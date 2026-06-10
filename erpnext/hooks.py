@@ -325,6 +325,7 @@ doc_events = {
 	},
 	"Quality Inspection": {
 		"on_submit": "erpnext.stock.services.quality_quarantine.process_inspection_result",
+		"on_cancel": "erpnext.stock.services.quality_quarantine.reverse_inspection_result",
 	},
 	"User": {
 		"validate": "erpnext.setup.doctype.employee.employee.validate_employee_role",
