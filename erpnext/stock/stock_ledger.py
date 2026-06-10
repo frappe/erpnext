@@ -260,6 +260,7 @@ def make_sl_entries(
 	                        stock)
 	"""
 	from erpnext.controllers.stock_controller import future_sle_exists, invalidate_future_sle_cache
+	from erpnext.stock.services.quality_warehouse import validate_quality_warehouse_exit
 
 	if sl_entries:
 		validate_stock_frozen_by_closing_entry(sl_entries)
@@ -277,6 +278,7 @@ def make_sl_entries(
 
 		sle_docs = []
 		for sle in sl_entries:
+			validate_quality_warehouse_exit(sle)
 			if cancelled:
 				sle["actual_qty"] = -flt(sle.get("actual_qty"))
 
