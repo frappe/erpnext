@@ -610,3 +610,4 @@ erpnext.patches.v17_0.set_payment_order_status
 erpnext.patches.v16_0.recalculate_purchase_receipt_billing_without_receipt_neutral_debit_notes
 erpnext.patches.v17_0.unflag_unpacked_product_bundle_rows
 erpnext.patches.v16_0.create_qc_release_stock_entry_type
+erpnext.patches.v16_0.create_quality_warehouse_type
