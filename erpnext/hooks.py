@@ -303,6 +303,9 @@ doc_events = {
 	("Item", "Item Group"): {
 		"validate": "erpnext.stock.doctype.item_quality_trigger.item_quality_trigger.validate_item_quality_triggers",
 	},
+	("Purchase Receipt", "Purchase Invoice", "Stock Entry", "Subcontracting Receipt"): {
+		"on_submit": "erpnext.stock.services.quality_quarantine.create_qc_lots",
+	},
 	"User": {
 		"validate": "erpnext.setup.doctype.employee.employee.validate_employee_role",
 		"on_update": [
