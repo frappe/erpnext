@@ -588,9 +588,9 @@ class StockController(AccountsController):
 		return qty_map
 
 	def validate_inspection(self):
-		from erpnext.stock.services.quality_inspection_service import QualityInspectionService
+		from erpnext.stock.services.quality_trigger_resolution import enforce_inspection_points
 
-		return QualityInspectionService(self).validate_inspection()
+		enforce_inspection_points(self)
 
 	def update_blanket_order(self, extra_blanket_orders=()):
 		"""Refresh ordered qty of the blanket orders on the items and of `extra_blanket_orders`."""

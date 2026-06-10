@@ -43,20 +43,18 @@ class SellingController(StockController):
 					)
 				)
 
-		if self.docstatus == 1 and self.doctype in ["Delivery Note", "Sales Invoice"]:
-			self.set_onload(
-				"allow_to_make_qc_after_submission",
-				frappe.get_single_value(
-					"Stock Settings", "allow_to_make_quality_inspection_after_purchase_or_delivery"
-				),
+		if (
+			self.get("company")
+			and (
+				default_selling_terms := frappe.get_value(
+					"Company", self.get("company"), "default_selling_terms"
+				)
 			)
-
-		if self.docstatus.is_draft() and self.get("company") and not self.get("terms"):
-			if not self.get("tc_name"):
-				self.tc_name = frappe.get_value("Company", self.company, "default_selling_terms")
-			tnc = frappe.get_cached_doc("Terms and Conditions", self.tc_name) if self.tc_name else None
-			if tnc and not tnc.disabled and tnc.get("selling"):
-				self.set_missing_terms_for_display()
+			and not self.get("tc_name")
+			and not self.get("terms")
+		):
+			self.tc_name = default_selling_terms
+			self.terms = frappe.get_value("Terms and Conditions", self.get("tc_name"), "terms")
 
 	def validate(self):
 		validate_terms_and_conditions(self.get("tc_name"), "selling")
