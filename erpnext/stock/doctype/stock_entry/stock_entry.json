@@ -15,6 +15,7 @@
   "stock_entry_type",
   "weight_per_piece",
   "purpose",
+  "quality_control_lot",
   "col2",
   "set_posting_time",
   "posting_date",
@@ -110,6 +111,15 @@
    "print_hide": 1,
    "reqd": 1,
    "set_only_once": 1
+  },
+  {
+   "depends_on": "eval:doc.purpose=='Quality Control Release'",
+   "description": "The quarantined lot this release takes out of the Quality Control warehouse.",
+   "fieldname": "quality_control_lot",
+   "fieldtype": "Link",
+   "label": "Quality Control Lot",
+   "mandatory_depends_on": "eval:doc.purpose=='Quality Control Release'",
+   "options": "Quality Control Lot"
   },
   {
    "fieldname": "stock_entry_type",
