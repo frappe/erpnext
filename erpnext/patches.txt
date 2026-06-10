@@ -612,3 +612,4 @@ erpnext.patches.v17_0.unflag_unpacked_product_bundle_rows
 erpnext.patches.v16_0.create_qc_release_stock_entry_type
 erpnext.patches.v16_0.create_quality_control_release_stock_entry_type
 erpnext.patches.v16_0.create_quality_warehouse_type
+erpnext.patches.v16_0.replace_is_rejected_warehouse_with_warehouse_type
