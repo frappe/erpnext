@@ -4,6 +4,7 @@
 // render
 frappe.listview_settings["Purchase Invoice"] = {
 	add_fields: [
+		"quality_status",
 		"supplier",
 		"supplier_name",
 		"credit_to",
@@ -19,6 +20,8 @@ frappe.listview_settings["Purchase Invoice"] = {
 		"is_internal_supplier",
 	],
 	get_indicator(doc) {
+		const quality = erpnext.utils.get_quality_indicator(doc);
+		if (quality) return quality;
 		if (doc.status == "Debit Note Issued") {
 			return [__(doc.status, null, "Purchase Invoice"), "gray", "status,=," + doc.status];
 		}
