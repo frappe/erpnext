@@ -794,34 +794,37 @@ class QualityInspection(UnitReadingsMixin, Document):
 		self.update_qc_reference()
 
 	def before_cancel(self):
-		self.validate_not_used_by_submitted_document()
+		self.protect_received_custody_verdict()
 
-	def validate_not_used_by_submitted_document(self):
-		if not (self.reference_type and self.reference_name) or frappe.db.get_single_value(
-			"Stock Settings", "allow_to_make_quality_inspection_after_purchase_or_delivery"
-		):
+	def protect_received_custody_verdict(self):
+		"""Units released into stock keep the verdict that released them.
+
+		A receipt drawn from a Goods Inward Note stands on the custody
+		verdicts; cancelling one from under it would leave received stock with
+		no verdict behind it. Cancel the receipt first.
+		"""
+		if self.reference_type != "Goods Inward Note" or not self.child_row_reference:
 			return
 
-		if frappe.db.get_value(self.reference_type, self.reference_name, "docstatus") != 1:
-			return
+		from erpnext.stock.doctype.goods_inward_note.goods_inward_note import get_custody_verdicts
 
-		if self.is_linked_on_reference():
-			frappe.throw(
-				_("Quality Inspection {0} is used by {1} {2}. Cancel {2} first.").format(
-					frappe.bold(self.name),
-					_(self.reference_type),
-					get_link_to_form(self.reference_type, self.reference_name),
-				)
-			)
-
-	def is_linked_on_reference(self):
-		if self.reference_type == "Job Card":
-			return frappe.db.get_value("Job Card", self.reference_name, "quality_inspection") == self.name
-
-		doctype = (
-			"Stock Entry Detail" if self.reference_type == "Stock Entry" else self.reference_type + " Item"
+		row = frappe.db.get_value(
+			"Goods Inward Note Item", self.child_row_reference, ["qty", "received_qty"], as_dict=True
 		)
-		return frappe.db.exists(doctype, {"parent": self.reference_name, "quality_inspection": self.name})
+		if not row or not flt(row.received_qty):
+			return
+
+		decided_without = get_custody_verdicts(
+			self.child_row_reference, exclude_inspection=self.name, row_qty=row.qty
+		).decided
+		if flt(flt(row.received_qty) - decided_without, 6) > 0:
+			frappe.throw(
+				_(
+					"{0} unit(s) of this custody row were already received on this verdict's "
+					"strength. Cancel the receipt before cancelling the inspection."
+				).format(row.received_qty),
+				title=_("Verdict Already Acted On"),
+			)
 
 	def on_cancel(self):
 		self.ignore_linked_doctypes = ("Serial and Batch Bundle",)
