@@ -890,12 +890,10 @@ class QualityInspection(UnitReadingsMixin, Document):
 					)
 				)
 
-				if self.batch_no and self.docstatus < 2:
-					if self.child_row_reference:
-						has_batch, has_no_batch = self.get_row_batch_conditions(doctype)
-						query = query.where(has_batch | has_no_batch)
-					else:
-						query = query.where(child_doc.batch_no == self.batch_no)
+				# not every referenced child table carries a batch column
+				# (a Goods Inward Note row has none)
+				if self.batch_no and self.docstatus < 2 and frappe.get_meta(doctype).has_field("batch_no"):
+					query = query.where(child_doc.batch_no == self.batch_no)
 
 				if self.docstatus == 2 or remove_reference:
 					query = query.where(child_doc.quality_inspection == self.name)
