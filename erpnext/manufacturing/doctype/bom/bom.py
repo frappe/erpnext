@@ -168,7 +168,6 @@ class BOM(WebsiteGenerator):
 		formula_tolerance: DF.Percent
 		has_variants: DF.Check
 		image: DF.AttachImage | None
-		inspection_required: DF.Check
 		is_active: DF.Check
 		is_default: DF.Check
 		is_phantom_bom: DF.Check
@@ -321,7 +320,6 @@ class BOM(WebsiteGenerator):
 	def _validate_setup(self):
 		self.validate_operations_enabled_in_manufacturing_settings()
 		self.clear_operations()
-		self.clear_inspection()
 		self.validate_main_item()
 		self.validate_currency()
 		self.set_operation_finished_goods()
@@ -851,13 +849,6 @@ class BOM(WebsiteGenerator):
 
 		if not self.with_operations and self.track_semi_finished_goods:
 			self.track_semi_finished_goods = 0
-
-		if not self.track_semi_finished_goods:
-			self.skip_semi_finished_goods = 0
-
-	def clear_inspection(self):
-		if not self.inspection_required:
-			self.quality_inspection_template = None
 
 	def validate_main_item(self):
 		"""Validate main FG item"""
