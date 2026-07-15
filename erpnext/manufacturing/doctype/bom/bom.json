@@ -49,10 +49,6 @@
   "is_active",
   "is_default",
   "allow_alternative_item",
-  "is_phantom_bom",
-  "quality_inspection_section_break",
-  "column_break_dxp7",
-  "quality_inspection_template",
   "default_warehouse_section",
   "default_source_warehouse",
   "default_target_warehouse",
@@ -208,12 +204,6 @@
    "fieldname": "allow_alternative_item",
    "fieldtype": "Check",
    "label": "Allow alternative raw material"
-  },
-  {
-   "fieldname": "quality_inspection_template",
-   "fieldtype": "Link",
-   "label": "Quality Inspection Template",
-   "options": "Quality Inspection Template"
   },
   {
    "collapsible": 1,
@@ -565,12 +555,6 @@
    "fieldname": "more_info_tab",
    "fieldtype": "Tab Break",
    "label": "More Info"
-  },
-  {
-   "depends_on": "eval:!doc.is_phantom_bom",
-   "fieldname": "quality_inspection_section_break",
-   "fieldtype": "Section Break",
-   "label": "Quality Inspection"
   },
   {
    "fieldname": "production_item_tab",
