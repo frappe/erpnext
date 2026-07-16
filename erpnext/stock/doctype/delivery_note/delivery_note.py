@@ -588,7 +588,11 @@ class DeliveryNote(SellingController):
 		self.update_stock_ledger()
 		self.make_gl_entries()
 		self.repost_future_sle_and_gle()
-		self.update_project_consumed_material_cost()
+		self.process_quality_control()
+
+	def before_cancel(self):
+		super().before_cancel()
+		self.validate_quality_control_cancel()
 
 	def on_cancel(self):
 		super().on_cancel()
@@ -621,6 +625,7 @@ class DeliveryNote(SellingController):
 		)
 
 		self.delete_auto_created_batches()
+		self.cancel_quality_control()
 
 	def check_credit_limit(self):
 		from erpnext.selling.doctype.customer.customer import (
