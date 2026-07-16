@@ -385,6 +385,9 @@ class PurchaseReceipt(BuyingController):
 		return po_qty, po_warehouse
 
 	# on submit
+	def before_submit(self):
+		self.validate_quality_receipt_flows()
+
 	def on_submit(self):
 		super().on_submit()
 
@@ -409,6 +412,46 @@ class PurchaseReceipt(BuyingController):
 		self.repost_future_sle_and_gle()
 		self.set_consumed_qty_in_subcontract_order()
 		PurchaseReceiptStockReservation(self).reserve_stock()
+		self.update_received_qty_if_from_pp()
+		self.process_quality_control()
+		self.update_quality_receipt_flows()
+
+	def update_received_qty_if_from_pp(self):
+		from frappe.query_builder.functions import Coalesce, NullIf, Sum
+
+		items_from_po = [item.purchase_order_item for item in self.items if item.purchase_order_item]
+		if items_from_po:
+			table = frappe.qb.DocType("Purchase Order Item")
+			subquery = (
+				frappe.qb.from_(table)
+				.select(table.production_plan_sub_assembly_item)
+				.distinct()
+				.where(
+					table.name.isin(items_from_po)
+					& Coalesce(table.production_plan_sub_assembly_item, "").ne("")
+				)
+			)
+			result = subquery.run(as_dict=True)
+			if result:
+				result = [item.production_plan_sub_assembly_item for item in result]
+				query = (
+					frappe.qb.from_(table)
+					.select(
+						table.production_plan_sub_assembly_item,
+						Sum(table.received_qty / NullIf(table.qty / NullIf(table.fg_item_qty, 0), 0)).as_(
+							"received_qty"
+						),
+					)
+					.where(table.production_plan_sub_assembly_item.isin(result))
+					.groupby(table.production_plan_sub_assembly_item)
+				)
+				for row in query.run(as_dict=True):
+					frappe.set_value(
+						"Production Plan Sub Assembly Item",
+						row.production_plan_sub_assembly_item,
+						"received_qty",
+						row.received_qty,
+					)
 
 	def on_cancel(self):
 		super().on_cancel()
@@ -432,30 +475,14 @@ class PurchaseReceipt(BuyingController):
 		)
 		self.delete_auto_created_batches()
 		self.set_consumed_qty_in_subcontract_order()
-		self.revalue_subcontracting_receipt_on_cancel()
-
-	def revalue_subcontracting_receipt_on_cancel(self):
-		"""Its Subcontracting Receipt drops the service's invoice difference this receipt held."""
-		if self.subcontracting_receipt and any(
-			flt(item.amount_difference_with_purchase_invoice) for item in self.get_doc_before_save().items
-		):
-			adjust_incoming_rate_for_scr(
-				frappe.get_doc("Subcontracting Receipt", self.subcontracting_receipt)
-			)
+		self.update_received_qty_if_from_pp()
+		self.cancel_quality_control()
+		self.update_quality_receipt_flows("on_cancel")
 
 	def before_cancel(self):
 		super().before_cancel()
 		self.remove_amount_difference_with_purchase_invoice()
-		self.cancel_stock_reservations_made_by_receipt()
-
-	def cancel_stock_reservations_made_by_receipt(self):
-		from erpnext.stock.doctype.stock_reservation_entry.stock_reservation_entry import (
-			cancel_stock_reservation_entries,
-		)
-
-		cancel_stock_reservation_entries(
-			from_voucher_type="Purchase Receipt", from_voucher_no=self.name, notify=False
-		)
+		self.validate_quality_control_cancel()
 
 	def remove_amount_difference_with_purchase_invoice(self):
 		for item in self.items:

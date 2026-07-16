@@ -241,42 +241,8 @@ class SubcontractingReceipt(SubcontractingController):
 		self.set_supplied_items_cost_center()
 		self.set_supplied_items_inventory_dimensions()
 
-	def validate_purchase_orders_share_terms(self):
-		if not can_combine_purchase_orders(purchase_orders := get_purchase_orders(self)):
-			frappe.throw(get_uncombinable_orders_message(purchase_orders), title=_("Cannot Combine Orders"))
-
-	def validate_return_supplier_warehouse(self):
-		if not (self.is_return and self.return_against):
-			return
-
-		original = frappe.db.get_value("Subcontracting Receipt", self.return_against, "supplier_warehouse")
-		if self.supplier_warehouse != original:
-			frappe.throw(
-				_("{0} must be {1}, the same as in {2}").format(
-					_(self.meta.get_label("supplier_warehouse")),
-					frappe.bold(original),
-					frappe.bold(self.return_against),
-				),
-				title=_("Warehouse Mismatch"),
-			)
-
-	def validate_with_previous_doc(self):
-		super().validate_with_previous_doc(
-			{
-				"Subcontracting Order Item": {
-					"ref_dn_field": "subcontracting_order_item",
-					"compare_fields": [["project", "="]],
-					"is_child_table": True,
-					"allow_duplicate_prev_row_id": True,
-				},
-				"Purchase Order Item": {
-					"ref_dn_field": "purchase_order_item",
-					"compare_fields": [["project", "="]],
-					"is_child_table": True,
-					"allow_duplicate_prev_row_id": True,
-				},
-			}
-		)
+	def before_submit(self):
+		self.validate_quality_receipt_flows()
 
 	def on_submit(self):
 		self.validate_closed_subcontracting_order()
@@ -300,30 +266,17 @@ class SubcontractingReceipt(SubcontractingController):
 		self.update_status()
 		self.auto_create_purchase_receipt()
 		self.update_job_card()
-		self.update_production_plan_received_qty()
-
-	def validate_consumed_batches(self):
-		from erpnext.stock.services.serial_batch_validation_service import SerialBatchValidationService
-
-		bundles = frappe._dict(
-			frappe.get_all(
-				"Subcontracting Receipt Supplied Item",
-				filters={"parent": self.name},
-				fields=["name", "serial_and_batch_bundle"],
-				as_list=True,
-			)
-		)
-		for row in self.supplied_items:
-			row.serial_and_batch_bundle = bundles.get(row.name) or row.serial_and_batch_bundle
-
-		SerialBatchValidationService(self).validate_outward_bundle_batches(
-			check_expiry=False, rows=self.supplied_items, qty_field="consumed_qty"
-		)
+		self.process_quality_control()
+		self.update_quality_receipt_flows()
 
 	def on_update(self):
 		for table_field in ["items", "supplied_items"]:
 			if self.get(table_field):
 				self.set_serial_and_batch_bundle(table_field)
+
+	def before_cancel(self):
+		super().before_cancel()
+		self.validate_quality_control_cancel()
 
 	def on_cancel(self):
 		self.ignore_linked_doctypes = (
@@ -345,7 +298,8 @@ class SubcontractingReceipt(SubcontractingController):
 		self.update_status()
 		self.delete_auto_created_batches()
 		self.update_job_card()
-		self.update_production_plan_received_qty()
+		self.cancel_quality_control()
+		self.update_quality_receipt_flows("on_cancel")
 
 	@frappe.whitelist()
 	def reset_raw_materials(self):
