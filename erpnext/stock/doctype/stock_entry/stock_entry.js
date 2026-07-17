@@ -24,11 +24,11 @@ function set_quarantine_warehouse_queries(frm) {
 
 	frm.set_query("t_warehouse", "items", function () {
 		// a Quality Control Release may also send rejected stock to a
-		// Rejected warehouse; everything else avoids both special types
+		// Rejected warehouse; everything else avoids the special types
 		if (frm.doc.purpose === "Quality Control Release") {
 			return {
 				filters: {
-					warehouse_type: ["!=", "Quality"],
+					warehouse_type: ["not in", ["Quality", "Transit"]],
 					is_group: 0,
 					company: frm.doc.company,
 				},
@@ -1142,6 +1142,7 @@ frappe.ui.form.on("Stock Entry", {
 	add_to_transit: function (frm) {
 		if (frm.doc.purpose == "Material Transfer") {
 			if (frm.doc.add_to_transit) {
+				filters["warehouse_type"] = ["in", ["Transit", ""]];
 				frm.set_value("to_warehouse", "");
 				(frm.doc.items || []).forEach((item) => {
 					if (item.t_warehouse) {
