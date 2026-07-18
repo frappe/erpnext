@@ -277,44 +277,19 @@ class QualityInspection(UnitReadingsMixin, Document):
 
 		if child_row_references := query.orderby(child_doc.idx).run(pluck=True):
 			self.child_row_reference = child_row_references[0]
-		elif frappe.get_meta(doctype).has_field("quality_inspection") and self.has_inspected_rows(doctype):
-			frappe.throw(
-				_("Every row of Item {0} in {1} {2} already has a Quality Inspection").format(
-					frappe.bold(self.item_code), _(self.reference_type), frappe.bold(self.reference_name)
-				)
-			)
+			return
 
-	def get_row_batch_conditions(self, doctype):
-		"""Rows holding this batch (on the row or in its bundle), and rows holding no batch."""
-		child_doc = frappe.qb.DocType(doctype)
-		bundle_entry = frappe.qb.DocType("Serial and Batch Entry")
-		batch_bundles = (
-			frappe.qb.from_(bundle_entry)
-			.select(bundle_entry.parent)
-			.where(bundle_entry.batch_no == self.batch_no)
-		)
-		row_batch = IfNull(child_doc.batch_no, "")
-		row_bundle = IfNull(child_doc.serial_and_batch_bundle, "")
-		has_batch = (row_batch == self.batch_no) | row_bundle.isin(batch_bundles)
-		has_no_batch = (row_batch == "") & (row_bundle == "")
-		if frappe.get_meta(doctype).has_field("rejected_serial_and_batch_bundle"):
-			# a fully rejected row holds its batch only in its rejected bundle
-			rejected_bundle = IfNull(child_doc.rejected_serial_and_batch_bundle, "")
-			fully_rejected = has_no_batch & (child_doc.qty == 0) & (rejected_bundle != "")
-			has_batch |= fully_rejected & rejected_bundle.isin(batch_bundles)
-			has_no_batch &= ~fully_rejected
-
-		return has_batch, has_no_batch
-
-	def has_inspected_rows(self, doctype):
-		return frappe.db.exists(
+		# every row of this item already carries a verdict — a further one (say,
+		# for another batch on the same row) binds the first row all the same
+		fallback = frappe.get_all(
 			doctype,
-			{
-				"parent": self.reference_name,
-				"item_code": self.item_code,
-				"quality_inspection": ("not in", ["", self.name]),
-			},
+			filters={"parent": self.reference_name, "item_code": self.item_code, "docstatus": ("<", 2)},
+			order_by="idx",
+			limit=1,
+			pluck="name",
 		)
+		if fallback:
+			self.child_row_reference = fallback[0]
 
 	def set_inspection_basis_from_lot(self):
 		"""Prefill how the stock is inspected (Sample / Each Quantity).
