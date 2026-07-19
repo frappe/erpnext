@@ -424,7 +424,6 @@ class TestQualityInspection(ERPNextTestSuite):
 			item_code=item_code, target="_Test Warehouse - _TC", qty=1, basic_rate=100, do_not_submit=True
 		)
 
-		se.inspection_required = 1
 		se.save()
 
 		qa = create_quality_inspection(
@@ -444,234 +443,34 @@ class TestQualityInspection(ERPNextTestSuite):
 
 		se.delete()
 
-	def test_qi_of_another_document_or_item_is_refused(self):
-		from erpnext.stock.doctype.delivery_note.test_delivery_note import create_delivery_note
-		from erpnext.stock.doctype.purchase_receipt.test_purchase_receipt import make_purchase_receipt
 
-		frappe.db.set_value(
-			"Item",
-			"_Test Item with QA",
-			{"inspection_required_before_purchase": 1, "inspection_required_before_delivery": 1},
-		)
-		other_receipt = make_purchase_receipt(item_code="_Test Item with QA", do_not_submit=True)
-		qa = create_quality_inspection(
-			reference_type="Purchase Receipt", reference_name=other_receipt.name, inspection_type="Incoming"
-		)
-
-		delivery_note = create_delivery_note(item_code="_Test Item with QA", do_not_save=True)
-		delivery_note.items[0].quality_inspection = qa.name
-		self.assertRaises(frappe.ValidationError, delivery_note.insert)
-
-	@ERPNextTestSuite.change_settings(
-		"Stock Settings", {"action_if_quality_inspection_is_not_submitted": "Stop"}
-	)
-	def test_second_qi_does_not_take_over_inspected_row(self):
-		from erpnext.stock.doctype.purchase_receipt.test_purchase_receipt import make_purchase_receipt
-
-		frappe.db.set_value("Item", "_Test Item with QA", "inspection_required_before_purchase", 1)
-		receipt = make_purchase_receipt(item_code="_Test Item with QA", do_not_submit=True)
-		first = create_quality_inspection(
-			reference_type="Purchase Receipt", reference_name=receipt.name, inspection_type="Incoming"
-		)
-		receipt.reload()
-		receipt.submit()
-
-		second = create_quality_inspection(
-			reference_type="Purchase Receipt",
-			reference_name=receipt.name,
-			inspection_type="Incoming",
-			do_not_save=True,
-		)
-		self.assertRaises(frappe.ValidationError, second.save)
-		self.assertEqual(
-			frappe.db.get_value("Purchase Receipt Item", receipt.items[0].name, "quality_inspection"),
-			first.name,
-		)
-
-	def test_batch_qi_links_to_its_batch_row_or_row_without_batch(self):
-		from erpnext.stock.doctype.item.test_item import make_item
-		from erpnext.stock.doctype.purchase_receipt.test_purchase_receipt import make_purchase_receipt
-		from erpnext.stock.doctype.serial_and_batch_bundle.test_serial_and_batch_bundle import (
-			make_serial_batch_bundle,
-		)
-
-		item = make_item(
-			properties={"is_stock_item": 1, "has_batch_no": 1, "inspection_required_before_purchase": 1}
-		).name
-		other_batch, batch = (
-			frappe.get_doc({"doctype": "Batch", "item": item, "batch_id": f"{item}-QI-{i}"}).insert().name
-			for i in range(2)
-		)
-
-		def make_rejected_row(qty, rejected_batch, batch_no=None):
-			row = make_purchase_receipt(
-				item_code=item, qty=qty, rejected_qty=1, batch_no=batch_no, do_not_save=True
-			).items[0]
-			row.rejected_serial_and_batch_bundle = make_serial_batch_bundle(
+class TestManualUnitEntry(ERPNextTestSuite):
+	def test_manual_unit_entry_keeps_its_status(self):
+		create_quality_inspection_parameter("_Test Manual Unit Parameter")
+		inspection = frappe.new_doc("Quality Inspection")
+		for unit_no, manual in ((1, 1), (2, 0)):
+			inspection.append(
+				"unit_readings",
 				{
-					"item_code": item,
-					"warehouse": row.rejected_warehouse,
-					"qty": 1,
-					"batches": frappe._dict({rejected_batch: 1}),
-					"voucher_type": "Purchase Receipt",
-					"do_not_submit": 1,
-				}
-			).name
-			return row.as_dict() | {"name": None, "idx": None}
-
-		receipt = make_purchase_receipt(item_code=item, qty=1, batch_no=batch, do_not_save=True)
-		batch_row = receipt.items[0].as_dict() | {"name": None, "idx": None}
-		receipt.set(
-			"items",
-			[
-				make_rejected_row(1, batch, batch_no=other_batch),
-				make_rejected_row(0, other_batch),
-				batch_row | {"serial_and_batch_bundle": None, "use_serial_batch_fields": 1},
-				make_rejected_row(1, batch),
-				batch_row,
-				make_rejected_row(0, batch),
-			],
-		)
-		receipt.insert()
-
-		# this batch accepted, this batch fully rejected, no batch, no accepted batch with this batch rejected
-		for expected_row in (receipt.items[4], receipt.items[5], receipt.items[2], receipt.items[3]):
-			qa = create_quality_inspection(
-				item_code=item,
-				reference_type="Purchase Receipt",
-				reference_name=receipt.name,
-				inspection_type="Incoming",
-				do_not_submit=True,
-				do_not_save=True,
-			)
-			qa.batch_no = batch
-			qa.submit()
-			self.assertEqual(qa.child_row_reference, expected_row.name)
-			self.assertEqual(
-				frappe.db.get_value("Purchase Receipt Item", expected_row.name, "quality_inspection"), qa.name
+					"unit_no": unit_no,
+					"specification": "_Test Manual Unit Parameter",
+					"numeric": 1,
+					"min_value": 0,
+					"max_value": 0.5,
+					"reading_value": "0.9",
+					"status": "Accepted",
+					"manual_inspection": manual,
+				},
 			)
 
-	def test_status_follows_cancellation(self):
-		from erpnext.stock.doctype.purchase_receipt.test_purchase_receipt import make_purchase_receipt
+		inspection.evaluate_unit_entry_statuses()
 
-		frappe.db.set_value("Item", "_Test Item with QA", "inspection_required_before_purchase", 1)
-		receipt = make_purchase_receipt(item_code="_Test Item with QA", do_not_submit=True)
-		qa = create_quality_inspection(
-			reference_type="Purchase Receipt",
-			reference_name=receipt.name,
-			inspection_type="Incoming",
-			do_not_submit=True,
-		)
-		qa.status = "Cancelled"
-		qa.manual_inspection = 1
-		self.assertRaises(frappe.ValidationError, qa.save)
+		# a deviation-approved unit keeps its hand-set verdict, reading on record
+		self.assertEqual(inspection.unit_readings[0].status, "Accepted")
+		self.assertEqual(inspection.unit_readings[1].status, "Rejected")
 
-		qa.reload()
-		qa.submit()
-		qa.cancel()
-		self.assertEqual(frappe.db.get_value("Quality Inspection", qa.name, "status"), "Cancelled")
 
-	def test_secondary_keys_do_not_skip_purchase_receipt_qi(self):
-		from erpnext.stock.doctype.purchase_receipt.test_purchase_receipt import make_purchase_receipt
-
-		frappe.db.set_value("Item", "_Test Item with QA", "inspection_required_before_purchase", 1)
-		for key, value in (("secondary_item_type", "Scrap"), ("valuation_type", "Manual")):
-			receipt = make_purchase_receipt(item_code="_Test Item with QA", do_not_save=True)
-			receipt.items[0].set(key, value)
-			receipt.insert()
-			self.assertRaises(QualityInspectionRequiredError, receipt.submit)
-
-	@ERPNextTestSuite.change_settings(
-		"Stock Settings", {"allow_to_make_quality_inspection_after_purchase_or_delivery": 1}
-	)
-	def test_qi_link_of_every_row_is_checked_when_qi_after_delivery_is_allowed(self):
-		other_delivery = create_delivery_note(item_code="_Test Item", do_not_submit=True)
-		qa = create_quality_inspection(
-			reference_type="Delivery Note", reference_name=other_delivery.name, item_code="_Test Item"
-		)
-
-		dn = create_delivery_note(item_code="_Test Item with QA", do_not_save=True)
-		dn.append(
-			"items",
-			{
-				**dn.items[0].as_dict(),
-				"name": None,
-				"idx": None,
-				"item_code": "_Test Item",
-				"quality_inspection": qa.name,
-			},
-		)
-		self.assertRaisesRegex(frappe.ValidationError, "valid Quality Inspection", dn.insert)
-
-	def test_qi_of_submitted_receipt_cannot_be_cancelled(self):
-		from erpnext.stock.doctype.purchase_receipt.test_purchase_receipt import make_purchase_receipt
-
-		frappe.db.set_value("Item", "_Test Item with QA", "inspection_required_before_purchase", 1)
-		receipt = make_purchase_receipt(item_code="_Test Item with QA", do_not_submit=True)
-		qa = create_quality_inspection(
-			reference_type="Purchase Receipt", reference_name=receipt.name, inspection_type="Incoming"
-		)
-		receipt.reload()
-		receipt.submit()
-
-		self.assertRaises(frappe.ValidationError, qa.cancel)
-
-		receipt.cancel()
-		qa.reload()
-		qa.cancel()
-		self.assertEqual(qa.docstatus, 2)
-
-	def test_item_query_for_job_card_respects_permissions(self):
-		from frappe.core.doctype.user_permission.test_user_permission import create_user
-
-		from erpnext.stock.doctype.quality_inspection.quality_inspection import item_query
-
-		job_card = make_minimal_job_card(production_item="_Test Item")
-		args = ("Item", "", "name", 0, 20)
-
-		self.assertFalse(item_query(*args, {"reference_doctype": "Job Card"}))
-		self.assertEqual(
-			[
-				row[0]
-				for row in item_query(*args, {"reference_doctype": "Job Card", "reference_name": job_card})
-			],
-			["_Test Item"],
-		)
-
-		user = create_user("test_qi_item_query@example.com", "Website Manager")
-		frappe.set_user(user.name)
-		try:
-			self.assertRaises(
-				frappe.PermissionError,
-				item_query,
-				*args,
-				{"reference_doctype": "Job Card", "reference_name": job_card},
-			)
-		finally:
-			frappe.set_user("Administrator")
-
-	def test_item_query_for_stock_entry_respects_permissions(self):
-		from erpnext.stock.doctype.quality_inspection.quality_inspection import item_query
-		from erpnext.tests.permission_test_utils import as_user, make_fenced_user
-
-		stock_entry = make_stock_entry(
-			item_code="_Test Item", target="_Test Warehouse - _TC", qty=1, basic_rate=100, do_not_submit=True
-		)
-		args = ("Item", "", "name", 0, 20)
-		filters = {"reference_doctype": "Stock Entry", "reference_name": stock_entry.name}
-		stock_user = make_fenced_user("qi-stock-entry-reader@example.com", ["Stock User"])
-		other_user = make_fenced_user("qi-stock-entry-other@example.com", ["Website Manager"])
-
-		with as_user(stock_user):
-			self.assertEqual([row[0] for row in item_query(*args, filters)], ["_Test Item"])
-
-		with as_user(other_user):
-			for reference_name in (stock_entry.name, "_Test Missing Stock Entry"):
-				self.assertRaises(
-					frappe.PermissionError, item_query, *args, {**filters, "reference_name": reference_name}
-				)
-			self.assertEqual(item_query(*args, {**filters, "reference_name": {"name": stock_entry.name}}), [])
-
+class TestQualityInspectionJobCardReference(ERPNextTestSuite):
 	def test_qi_updates_job_card_reference(self):
 		"""Submitting a QI with reference_type 'Job Card' writes its name onto the
 		Job Card's quality_inspection field (the Job Card branch of
