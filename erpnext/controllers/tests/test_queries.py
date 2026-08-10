@@ -130,6 +130,23 @@ class TestQueries(ERPNextTestSuite):
 
 		self.assertGreaterEqual(len(query(txt="_Test Project")), 1)
 
+		# Verify that Disabled projects are excluded from query results
+		# Create a test project with Disabled status if it doesn't exist
+		disabled_project_name = "_Test Disabled Project"
+		if not frappe.db.exists("Project", {"project_name": disabled_project_name}):
+			frappe.get_doc(
+				{
+					"doctype": "Project",
+					"project_name": disabled_project_name,
+					"status": "Disabled",
+					"company": "_Test Company",
+				}
+			).insert()
+
+		# Search for the disabled project - it should not appear in results
+		results = query(txt=disabled_project_name)
+		self.assertEqual(len([r for r in results if disabled_project_name in str(r)]), 0)
+
 	def test_tax_template_query_requires_item_read_permission(self):
 		query = add_default_params(queries.get_tax_template, "Item Tax Template")
 		item_code = "_Test Item Home Desktop 100"
