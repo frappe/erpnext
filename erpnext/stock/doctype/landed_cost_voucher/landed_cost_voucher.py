@@ -907,6 +907,8 @@ def get_item_account_wise_lcv_entries(doc):
 			for item in landed_cost_voucher_doc.items:
 				total_item_cost += item.get(based_on_field)
 
+		shares = get_lcv_charge_shares(landed_cost_voucher_doc)
+
 		for item in landed_cost_voucher_doc.items:
 			if item.receipt_document == doc.name:
 				charges = item_account_wise_cost.setdefault((item.item_code, item.get(row_fieldname)), {})
@@ -928,7 +930,11 @@ def get_item_account_wise_lcv_entries(doc):
 							dimensions=dimensions,
 						)
 
-					if total_item_cost > 0:
+					if shares:
+						amount, base_amount = shares[(item.name, account.name)]
+						item_row.amount += amount
+						item_row.base_amount += base_amount
+					elif total_item_cost > 0:
 						item_row.amount += account.amount * item.get(based_on_field) / total_item_cost
 
 						item_row.base_amount += (
@@ -942,3 +948,39 @@ def get_item_account_wise_lcv_entries(doc):
 						item_row.base_amount += item.applicable_charges
 
 	return {key: list(charges.values()) for key, charges in item_account_wise_cost.items()}
+
+
+def get_lcv_charge_shares(lcv):
+	precision = lcv.items[0].precision("applicable_charges") if lcv.items else 2
+	item_totals = get_running_totals([d.applicable_charges for d in lcv.items], precision)
+	tax_totals = get_running_totals([d.base_amount for d in lcv.taxes], precision)
+	if not (item_totals[-1] and tax_totals[-1]):
+		return {}
+
+	def base_upto(item_count, tax_count):
+		return flt(item_totals[item_count] * tax_totals[tax_count] / tax_totals[-1], precision)
+
+	def amount_upto(tax, item_count):
+		return flt(flt(tax.amount) * item_totals[item_count] / item_totals[-1], tax.precision("amount"))
+
+	shares = {}
+	for i, item in enumerate(lcv.items, 1):
+		for t, tax in enumerate(lcv.taxes, 1):
+			base_amount = flt(
+				base_upto(i, t) - base_upto(i - 1, t) - base_upto(i, t - 1) + base_upto(i - 1, t - 1),
+				precision,
+			)
+			amount = base_amount
+			if flt(tax.exchange_rate or 1) != 1:
+				amount = flt(amount_upto(tax, i) - amount_upto(tax, i - 1), tax.precision("amount"))
+
+			shares[(item.name, tax.name)] = (amount, base_amount)
+
+	return shares
+
+
+def get_running_totals(values, precision):
+	totals = [0.0]
+	for value in values:
+		totals.append(flt(totals[-1] + flt(value), precision))
+	return totals
