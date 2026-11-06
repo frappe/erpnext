@@ -1212,7 +1212,6 @@ def get_doctypes_to_be_ignored():
 		"Email Digest",
 		"Journal Entry Template",
 		"Loyalty Program",
-		"Payment Gateway Account",
 		"Plant Floor",
 		"Pricing Rule",
 		"Project",
