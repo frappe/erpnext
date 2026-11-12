@@ -379,7 +379,7 @@ class AccountsController(TransactionBase):
 
 			pos_check_field = "is_pos" if self.doctype == "Sales Invoice" else "is_paid"
 			if cint(self.allocate_advances_automatically) and not cint(self.get(pos_check_field)):
-				self.set_advances()
+				self._set_advances()
 
 			self.set_advance_gain_or_loss()
 
@@ -1837,6 +1837,21 @@ class AccountsController(TransactionBase):
 	def set_advances(self):
 		"""Returns list of advances against Account, Party, Reference"""
 
+		# Advance rows show voucher amounts and remarks. Saving the invoice fills them without this check.
+		if not self.flags.ignore_permissions and not (
+			frappe.has_permission("Payment Entry", "read") and frappe.has_permission("Journal Entry", "read")
+		):
+			frappe.throw(
+				_("You need read permission on {0} and {1} to get advances.").format(
+					_("Payment Entry"), _("Journal Entry")
+				),
+				frappe.PermissionError,
+				title=_("Not Permitted"),
+			)
+
+		self._set_advances()
+
+	def _set_advances(self):
 		res = self.get_advance_entries(
 			include_unallocated=not cint(self.get("only_include_allocated_payments"))
 		)
@@ -1879,14 +1894,17 @@ class AccountsController(TransactionBase):
 			amount_field = "credit_in_account_currency"
 			order_field = "sales_order"
 			order_doctype = "Sales Order"
-			party_account.append(self.debit_to)
+			party_account_field = "debit_to"
 		else:
 			party_type = "Supplier"
 			party = self.supplier
 			amount_field = "debit_in_account_currency"
 			order_field = "purchase_order"
 			order_doctype = "Purchase Order"
-			party_account.append(self.credit_to)
+			party_account_field = "credit_to"
+
+		self.validate_party_account_company(party_account_field)
+		party_account.append(self.get(party_account_field))
 
 		party_accounts = get_party_account(
 			party_type, party=party, company=self.company, include_advance=True
@@ -1915,6 +1933,27 @@ class AccountsController(TransactionBase):
 		res = journal_entries + payment_entries
 
 		return res
+
+	def validate_party_account_company(self, fieldname: str) -> None:
+		"""Advances are looked up by this account, so it must belong to the document's company."""
+		account = self.get(fieldname)
+		if not account:
+			return
+
+		if (
+			isinstance(account, str)
+			and frappe.get_cached_value("Account", account, "company") == self.company
+		):
+			return
+
+		frappe.throw(
+			_("{0} account {1} does not belong to company {2}").format(
+				frappe.bold(_(self.meta.get_label(fieldname))),
+				frappe.bold(account),
+				frappe.bold(self.company),
+			),
+			title=_("Invalid Account"),
+		)
 
 	def is_inclusive_tax(self):
 		is_inclusive = cint(frappe.get_single_value("Accounts Settings", "show_inclusive_tax_in_print"))
