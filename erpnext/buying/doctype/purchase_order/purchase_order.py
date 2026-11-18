@@ -678,7 +678,6 @@ def get_list_context(context=None):
 			"show_search": True,
 			"no_breadcrumbs": True,
 			"title": _("Purchase Orders"),
-			"list_template": "templates/includes/list/list.html",
 		}
 	)
 	return list_context

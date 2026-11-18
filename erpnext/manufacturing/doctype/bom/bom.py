@@ -1606,11 +1606,6 @@ def _get_last_valuation_rate_from_sle(item_code, company):
 	return flt(last_val_rate[0].get("valuation_rate")) if last_val_rate else 0
 
 
-def get_list_context(context):
-	context.title = _("Bill of Materials")
-	# context.introduction = _('Boms')
-
-
 def get_step_material_names(bom, operation_row_id):
 	return {row.name for row in bom.items if cint(row.operation_row_id) == cint(operation_row_id)}
 

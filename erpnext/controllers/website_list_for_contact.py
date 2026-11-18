@@ -1,9 +1,6 @@
 # Copyright (c) 2015, Frappe Technologies Pvt. Ltd. and Contributors
 # License: GNU General Public License v3. See license.txt
 
-
-import json
-
 import frappe
 from frappe import _
 from frappe.modules.utils import get_module_app
@@ -12,7 +9,6 @@ from frappe.query_builder.functions import Lower, Max
 from frappe.utils import cint, flt, get_email_addresses, has_common
 from frappe.utils.user import is_website_user
 
-# fields read by templates/includes/transaction_row.html
 PORTAL_ROW_FIELDS = (
 	"name",
 	"docstatus",
@@ -33,23 +29,7 @@ PORTAL_ROW_DISPLAY_KEYS = (
 
 
 def get_list_context(context=None):
-	return {
-		"global_number_format": frappe.db.get_default("number_format") or "#,###.##",
-		"currency": frappe.db.get_default("currency"),
-		"currency_symbols": json.dumps(
-			dict(
-				frappe.get_all(
-					"Currency",
-					filters={"enabled": 1},
-					fields=["name", "symbol"],
-					as_list=True,
-					limit_page_length=0,  # all enabled currencies are needed for the symbol map
-				)
-			)
-		),
-		"row_template": "templates/includes/transaction_row.html",
-		"get_list": get_transaction_list,
-	}
+	return {"get_list": get_transaction_list}
 
 
 def get_webform_list_context(module):
