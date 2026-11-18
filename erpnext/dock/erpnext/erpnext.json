@@ -92,17 +92,9 @@
    "link_to": "Support",
    "link_type": "Sidebar",
    "title": "Support"
-  },
-  {
-   "added": 0,
-   "hidden": 0,
-   "icon": "portal-user-soft",
-   "link_to": "Portal",
-   "link_type": "Sidebar",
-   "title": "Portal"
   }
  ],
- "modified": "2026-10-08 19:00:00.000000",
+ "modified": "2026-11-18 12:00:00.000000",
  "modified_by": "Administrator",
  "name": "erpnext",
  "owner": "Administrator",
