@@ -445,13 +445,23 @@ class Project(Document):
 		return amount
 
 	def update_sales_amount(self):
-		total_sales_amount = frappe.db.sql(
-			"""select sum(base_net_total)
-			from `tabSales Order` where project = %s and docstatus=1""",
+		"""Net amount of submitted Sales Order items for the project, split by item as billing is.
+		Items with an empty or cleared project take their order's project."""
+		from_order = frappe.db.sql(
+			"""select sum(so_item.base_net_amount)
+			from `tabSales Order` so join `tabSales Order Item` so_item on so_item.parent = so.name
+				where ifnull(so_item.project, '') = ''
+				and so.project = %s
+				and so.docstatus = 1""",
+			self.name,
+		)
+		from_item = frappe.db.sql(
+			"""select sum(base_net_amount)
+			from `tabSales Order Item` where project = %s and docstatus = 1""",
 			self.name,
 		)
 
-		self.total_sales_amount = total_sales_amount and total_sales_amount[0][0] or 0
+		self.total_sales_amount = flt(from_order[0][0]) + flt(from_item[0][0])
 
 	def update_billed_amount(self):
 		self.total_billed_amount = self.get_billed_amount_from_parent() + self.get_billed_amount_from_child()
