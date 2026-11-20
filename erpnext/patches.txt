@@ -595,3 +595,4 @@ erpnext.patches.v16_0.set_posting_date_in_payment_entry_reference
 erpnext.patches.v16_0.drop_warehouse_serial_no_index_from_serial_and_batch_entry
 erpnext.patches.v16_0.set_shipping_rule_tax_rows
 erpnext.patches.v16_0.set_entry_type_in_loyalty_point_entry
+erpnext.patches.v16_0.enable_loyalty_point_program_if_in_use
