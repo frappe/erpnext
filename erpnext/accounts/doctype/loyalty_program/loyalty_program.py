@@ -238,6 +238,9 @@ def validate_loyalty_points(ref_doc, points_to_redeem):
 
 	loyalty_program = get_loyalty_program(ref_doc)
 
+	if points_to_redeem and not loyalty_program:
+		frappe.throw(_("Customer {0} is not enrolled in a Loyalty Program").format(ref_doc.customer))
+
 	if (
 		loyalty_program
 		and frappe.db.get_value("Loyalty Program", loyalty_program, ["company"]) != ref_doc.company
