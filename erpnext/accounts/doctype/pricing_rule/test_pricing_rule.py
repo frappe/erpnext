@@ -2456,6 +2456,26 @@ class TestPricingRule(ERPNextTestSuite):
 		self.assertEqual(row.margin_type, "Percentage")
 		self.assertEqual(row.rate, 4620)
 
+	def test_partner_and_campaign_rules_apply_when_item_is_added(self):
+		partner = "_Test Sales Partner India - 1"
+		partner_item = make_item("PR Partner Item", {"is_stock_item": 0}).name
+		campaign_item = make_item("PR Campaign Item", {"is_stock_item": 0}).name
+		make_item_price(partner_item, "Standard Selling", 8500)
+		make_item_price(campaign_item, "Standard Selling", 4200)
+		make_item_pricing_rule(
+			partner_item, discount_percentage=10, applicable_for="Sales Partner", sales_partner=partner
+		)
+		make_item_pricing_rule(
+			campaign_item, discount_percentage=5, applicable_for="Campaign", campaign="_Test Campaign"
+		)
+
+		for item, rate in ((partner_item, 7650), (campaign_item, 3990)):
+			with self.subTest(item=item):
+				si = make_invoice_with_selected_item(
+					item, sales_partner=partner, utm_campaign="_Test Campaign"
+				)
+				self.assertEqual(si.items[0].rate, rate)
+
 
 def make_pricing_rule(**args):
 	args = frappe._dict(args)
