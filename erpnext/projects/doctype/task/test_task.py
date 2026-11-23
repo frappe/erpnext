@@ -228,6 +228,22 @@ class TestTask(FrappeTestCase):
 		with self.set_user(user.name):
 			self.assertRaises(frappe.DoesNotExistError, check_if_child_exists, "")
 
+	def test_reschedule_dependent_starting_on_predecessor_end_day(self):
+		prerequisite = create_task("_Test Task Ending On Dependent Start", nowdate(), add_days(nowdate(), 4))
+		dependent = create_task(
+			"_Test Task Starting On Prerequisite End",
+			add_days(nowdate(), 5),
+			add_days(nowdate(), 7),
+			prerequisite.name,
+		)
+
+		prerequisite.exp_end_date = add_days(nowdate(), 5)
+		prerequisite.save()
+
+		dependent.reload()
+		self.assertEqual(getdate(dependent.exp_start_date), getdate(add_days(nowdate(), 6)))
+		self.assertEqual(getdate(dependent.exp_end_date), getdate(add_days(nowdate(), 8)))
+
 	def test_reschedule_from_actual_end_after_expected_end(self):
 		prerequisite = create_task(
 			"_Test Task Running Late", add_days(nowdate(), -10), add_days(nowdate(), -6)
