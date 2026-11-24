@@ -521,10 +521,7 @@ def get_billed_against_so_for_fifo(so_details, dn_details: list, field: str) -> 
 	billed_against_so = get_billed_against_so(so_details, field)
 	for dnd in dn_details:
 		if dnd.si_detail:
-			billed_by_delivery = flt(dnd[field])
-			if field == "stock_qty":
-				billed_by_delivery -= flt(dnd.returned_qty)
-			billed_against_so[dnd.so_detail] = flt(billed_against_so.get(dnd.so_detail)) - billed_by_delivery
+			billed_against_so[dnd.so_detail] = flt(billed_against_so.get(dnd.so_detail)) - flt(dnd[field])
 
 	return {so_detail: max(flt(billed), 0) for so_detail, billed in billed_against_so.items()}
 
@@ -638,6 +635,8 @@ def get_invoiced_qty_of_rows(delivery_note: str, so_details: set) -> dict[str, f
 def get_invoiced_qty_based_on_so(so_details: set) -> dict[str, float]:
 	"""Invoiced qty per Delivery Note Item, distributed FIFO like the amount side."""
 	dn_details = get_delivery_rows_against_so(so_details)
+	# The returns of a delivery made from an invoice stay with that invoice: credit or deduct
+	# them there.
 	billed_stock_qty_against_so = get_billed_against_so_for_fifo(so_details, dn_details, "stock_qty")
 
 	billed_qty_against_dns = {}
