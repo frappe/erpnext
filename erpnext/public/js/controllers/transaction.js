@@ -679,6 +679,7 @@ erpnext.TransactionController = class TransactionController extends erpnext.taxe
 		this._doc_currency = this.frm.doc.currency;
 		this._schedule_base_date = this.get_schedule_base_date();
 		this._doc_conversion_rate = flt(this.frm.doc.conversion_rate);
+		this._applied_shipping_rule = this.frm.doc.shipping_rule;
 		this.set_dynamic_labels();
 		this.setup_sms();
 		this.setup_quality_inspection();
@@ -1685,7 +1686,9 @@ erpnext.TransactionController = class TransactionController extends erpnext.taxe
 				.call({
 					doc: this.frm.doc,
 					method: "apply_shipping_rule",
+					args: { previous_shipping_rule: this._applied_shipping_rule },
 					callback: function (r) {
+						me._applied_shipping_rule = me.frm.doc.shipping_rule;
 						me.calculate_discounted_totals();
 					},
 				})
