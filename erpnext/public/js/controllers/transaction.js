@@ -2355,16 +2355,9 @@ erpnext.TransactionController = class TransactionController extends erpnext.taxe
 								tax.cost_center = me.frm.doc.cost_center;
 							}
 						});
-						if (me.frm.doc.shipping_rule && me.frm.doc.taxes) {
-							for (let tax of taxes) {
-								me.frm.add_child("taxes", tax);
-							}
-
-							refresh_field("taxes");
-						} else {
-							me.frm.set_value("taxes", taxes);
-							me.calculate_taxes_and_totals();
-						}
+						// the server re-adds the shipping row after the template rows
+						me.frm.set_value("taxes", taxes);
+						me.calculate_taxes_and_totals();
 					}
 				}
 			});
