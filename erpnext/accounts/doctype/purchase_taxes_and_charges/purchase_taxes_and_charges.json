@@ -13,6 +13,7 @@
   "row_id",
   "included_in_print_rate",
   "included_in_paid_amount",
+  "set_by_shipping_rule",
   "col_break1",
   "account_head",
   "description",
@@ -230,6 +231,16 @@
    "label": "Considered In Paid Amount"
   },
   {
+   "default": "0",
+   "fieldname": "set_by_shipping_rule",
+   "fieldtype": "Check",
+   "hidden": 1,
+   "label": "Set by Shipping Rule",
+   "print_hide": 1,
+   "read_only": 1,
+   "report_hide": 1
+  },
+  {
    "fetch_from": "account_head.account_currency",
    "fieldname": "account_currency",
    "fieldtype": "Link",
@@ -265,7 +276,7 @@
  "idx": 1,
  "istable": 1,
  "links": [],
- "modified": "2026-05-01 00:38:29.543523",
+ "modified": "2026-12-01 12:00:00.000000",
  "modified_by": "Administrator",
  "module": "Accounts",
  "name": "Purchase Taxes and Charges",
