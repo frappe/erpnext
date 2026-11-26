@@ -4,6 +4,7 @@
 import frappe
 from frappe import _
 from frappe.model.document import Document
+from frappe.utils import get_user_display_id
 
 
 class AssetMaintenanceTeam(Document):
@@ -37,7 +38,7 @@ class AssetMaintenanceTeam(Document):
 			if row.team_member in members:
 				frappe.throw(
 					_("Row #{0}: {1} is already a member of this team.").format(
-						row.idx, frappe.bold(row.team_member)
+						row.idx, frappe.bold(get_user_display_id(row.team_member))
 					)
 				)
 			members.add(row.team_member)
@@ -52,7 +53,7 @@ class AssetMaintenanceTeam(Document):
 		if self.maintenance_manager and self.maintenance_manager not in self.get_members():
 			frappe.throw(
 				_("Maintenance Manager {0} must be a member of the team.").format(
-					frappe.bold(self.maintenance_manager)
+					frappe.bold(get_user_display_id(self.maintenance_manager))
 				)
 			)
 
@@ -76,7 +77,7 @@ class AssetMaintenanceTeam(Document):
 		if assignees:
 			frappe.throw(
 				_("Reassign the maintenance tasks of {0} before removing them from the team.").format(
-					", ".join(frappe.bold(assignee) for assignee in assignees)
+					", ".join(frappe.bold(get_user_display_id(assignee)) for assignee in assignees)
 				)
 			)
 
