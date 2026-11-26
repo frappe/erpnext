@@ -631,6 +631,66 @@ class TestTimesheet(ERPNextTestSuite):
 		to_time = timesheet.time_logs[0].to_time
 		self.assertEqual(to_time, add_to_date(from_time, hours=2, as_datetime=True))
 
+	def test_time_log_without_from_time_cannot_be_submitted(self):
+		emp = make_employee("test_employee_6@salary.com", company="_Test Company")
+		update_activity_type("_Test Activity Type")
+
+		timesheet = frappe.get_doc(
+			{
+				"doctype": "Timesheet",
+				"company": "_Test Company",
+				"employee": emp,
+				"time_logs": [
+					{"activity_type": "_Test Activity Type", "to_time": now_datetime(), "hours": 3}
+				],
+			}
+		).insert()
+		self.assertRaisesRegex(frappe.ValidationError, "From Time and To Time is mandatory", timesheet.submit)
+
+		# From Time and Hours are enough: To Time is filled in on save
+		timesheet = frappe.get_doc(
+			{
+				"doctype": "Timesheet",
+				"company": "_Test Company",
+				"employee": emp,
+				"time_logs": [
+					{
+						"activity_type": "_Test Activity Type",
+						"from_time": add_to_date(now_datetime(), hours=-10),
+						"hours": 3,
+					}
+				],
+			}
+		).insert()
+		timesheet.submit()
+		self.assertEqual(timesheet.docstatus, 1)
+
+		# a row submitted before From Time was required keeps only To Time, later saves still work
+		frappe.db.set_value("Timesheet Detail", timesheet.time_logs[0].name, "from_time", None)
+		timesheet.reload()
+		timesheet.title = "Legacy Timesheet"
+		timesheet.save()
+
+		# a row with From Time but no hours is refused for its hours, it starts after
+		# the log above as the overlap check runs a row without To Time until now
+		timesheet = frappe.get_doc(
+			{
+				"doctype": "Timesheet",
+				"company": "_Test Company",
+				"employee": emp,
+				"time_logs": [
+					{
+						"activity_type": "_Test Activity Type",
+						"from_time": add_to_date(now_datetime(), hours=10),
+						"hours": 0,
+					}
+				],
+			}
+		).insert()
+		self.assertRaisesRegex(
+			frappe.ValidationError, "Hours value must be greater than zero", timesheet.submit
+		)
+
 	def test_logs_entered_with_hours(self):
 		update_activity_type("_Test Activity Type")
 		time_log = {
