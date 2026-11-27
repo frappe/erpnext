@@ -78,6 +78,7 @@ class Timesheet(Document):
 		self.validate_tasks_not_cancelled()
 		self.set_dates()
 		self.set_exchange_rate()
+		self.keep_rates_on_currency_change()
 		self.update_cost()
 		self.calculate_total_amounts()
 		self.calculate_percentage_billed()
@@ -111,6 +112,24 @@ class Timesheet(Document):
 				).format(self.currency, self.get_company_currency(), formatdate(self.start_date)),
 				title=_("Exchange Rate Missing"),
 			)
+
+	def keep_rates_on_currency_change(self):
+		"""When the currency changes, a rate that was left as it was keeps its worth in
+		company currency."""
+		previous = self.get_doc_before_save()
+		if not previous or not previous.currency or previous.currency == self.currency:
+			return
+
+		conversion = (flt(previous.exchange_rate) or 1.0) / (flt(self.exchange_rate) or 1.0)
+		previous_logs = {row.name: row for row in previous.time_logs}
+		for time_log in self.time_logs:
+			previous_log = previous_logs.get(time_log.name)
+			if not previous_log:
+				continue
+
+			for fieldname in ("billing_rate", "costing_rate"):
+				if flt(time_log.get(fieldname)) == flt(previous_log.get(fieldname)):
+					time_log.set(fieldname, flt(previous_log.get(fieldname)) * conversion)
 
 	def get_company_currency(self):
 		if self.company:
