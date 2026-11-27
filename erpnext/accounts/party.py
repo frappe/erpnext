@@ -742,9 +742,6 @@ def get_due_date(posting_date, party_type, party, company=None, bill_date=None, 
 					due_date = get_due_date_from_template(template_name, posting_date, bill_date).strftime(
 						"%Y-%m-%d"
 					)
-	# If due date is calculated from bill_date, check this condition
-	if getdate(due_date) < getdate(posting_date):
-		due_date = posting_date
 	return due_date
 
 
@@ -792,7 +789,7 @@ def validate_due_date_with_template(posting_date, due_date, bill_date, template_
 	if not default_due_date:
 		return
 
-	if getdate(default_due_date) != getdate(posting_date) and getdate(due_date) > getdate(default_due_date):
+	if getdate(due_date) > getdate(default_due_date):
 		if frappe.get_single_value("Accounts Settings", "credit_controller") in frappe.get_roles():
 			party_type = "supplier" if doctype == "Purchase Invoice" else "customer"
 
