@@ -2433,22 +2433,37 @@ def get_pick_list_query(doctype, txt, searchfield, start, page_len, filters):
 	PICK_LIST_ITEM = frappe.qb.DocType("Pick List Item")
 	SALES_ORDER = frappe.qb.DocType("Sales Order")
 
+	# rows without a Sales Order belong to the Pick List's own customer
+	customer = Coalesce(SALES_ORDER.customer, PICK_LIST.customer)
 	query = (
 		frappe.qb.from_(PICK_LIST)
 		.join(PICK_LIST_ITEM)
 		.on(PICK_LIST.name == PICK_LIST_ITEM.parent)
-		.join(SALES_ORDER)
+		.left_join(SALES_ORDER)
 		.on(PICK_LIST_ITEM.sales_order == SALES_ORDER.name)
 		.select(
 			PICK_LIST.name,
+<<<<<<< HEAD
 			SALES_ORDER.customer,
 			Replace(GROUP_CONCAT(PICK_LIST_ITEM.sales_order).distinct(), ",", "<br>").as_("sales_order"),
+=======
+			customer.as_("customer"),
+			Replace(GroupConcat(PICK_LIST_ITEM.sales_order).distinct(), ",", "<br>").as_("sales_order"),
+>>>>>>> 355ee0b (fix(stock): list Pick Lists without a Sales Order in Get Items From of Delivery Note)
 		)
 		.where(PICK_LIST.docstatus == 1)
 		.where(PICK_LIST.status.isin(["Open", "Partly Delivered"]))
 		.where(PICK_LIST.company == filters.get("company"))
+<<<<<<< HEAD
 		.where(SALES_ORDER.customer == filters.get("customer"))
 		.groupby(PICK_LIST.name)
+=======
+		.where(customer == filters.get("customer"))
+		# customer is not Pick List's PK, so Postgres rejects it as a bare select under
+		# GROUP BY pick_list.name; it is pinned to one value by the filter above, so adding
+		# it to the GROUP BY is valid on Postgres and identical on MariaDB.
+		.groupby(PICK_LIST.name, customer)
+>>>>>>> 355ee0b (fix(stock): list Pick Lists without a Sales Order in Get Items From of Delivery Note)
 	)
 
 	if filters.get("sales_order"):
