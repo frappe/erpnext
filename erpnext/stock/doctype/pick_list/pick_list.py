@@ -2311,6 +2311,7 @@ def get_pick_list_query(doctype, txt, searchfield, start, page_len, filters):
 >>>>>>> 355ee0b (fix(stock): list Pick Lists without a Sales Order in Get Items From of Delivery Note)
 		)
 		.where(PICK_LIST.docstatus == 1)
+		.where(PICK_LIST.purpose == "Delivery")
 		.where(PICK_LIST.status.isin(["Open", "Partly Delivered"]))
 		.where(PICK_LIST.company == filters.get("company"))
 <<<<<<< HEAD
