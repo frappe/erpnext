@@ -1948,11 +1948,314 @@ class TestJobCard(FrappeTestCase):
 		nothing_done.set_process_loss()
 		self.assertEqual(nothing_done.process_loss_qty, 0)
 
+<<<<<<< HEAD
 		all_process_loss = frappe.new_doc("Job Card")
 		all_process_loss.for_quantity = 10
 		all_process_loss.process_loss_qty = 10
 		all_process_loss.set_process_loss()
 		self.assertEqual(all_process_loss.process_loss_qty, 10)
+=======
+		work_order = make_wo_order_test_record(
+			production_item=fg_item,
+			bom_no=bom.name,
+			qty=10,
+			skip_transfer=1,
+			source_warehouse="_Test Warehouse - _TC",
+		)
+		job_card = frappe.get_doc("Job Card", {"work_order": work_order.name})
+		from_time = now()
+		job_card.append(
+			"time_logs",
+			{"from_time": from_time, "to_time": add_to_date(from_time, hours=1), "completed_qty": 10},
+		)
+		job_card.save()
+		job_card.submit()
+
+		for qty in (5, 5):
+			stock_entry = frappe.get_doc(make_stock_entry_for_wo(work_order.name, "Manufacture", qty))
+			stock_entry.submit()
+			self.assertEqual(sum(row.amount for row in stock_entry.additional_costs), 300)
+
+	@ERPNextTestSuite.change_settings("Manufacturing Settings", {"disable_capacity_planning": 1})
+	def test_semi_fg_entry_adds_operating_cost_without_workstation_costs(self):
+		from erpnext.manufacturing.doctype.routing.test_routing import setup_operations
+		from erpnext.stock.doctype.item.test_item import make_item
+
+		warehouse = "Stores - _TC"
+		sfg_operation = {
+			"operation": "_Test Operation Without Costs",
+			"workstation": "_Test Workstation Without Costs",
+		}
+		final_operation = {
+			"operation": "_Test Final Operation Without Costs",
+			"workstation": "_Test Workstation Without Costs",
+		}
+		setup_operations([sfg_operation, final_operation])
+		rm_item = make_item("_Test RM Semi FG Without Workstation Costs", {"is_stock_item": 1}).name
+		sfg_item = make_item("_Test SFG Without Workstation Costs", {"is_stock_item": 1}).name
+		fg_item = make_item("_Test FG Semi FG Without Workstation Costs", {"is_stock_item": 1}).name
+		sfg_bom = frappe.get_doc(
+			{
+				"doctype": "BOM",
+				"item": sfg_item,
+				"company": "_Test Company",
+				"currency": "INR",
+				"quantity": 1,
+				"items": [{"item_code": rm_item, "qty": 1, "rate": 100}],
+			}
+		)
+		sfg_bom.insert()
+		sfg_bom.submit()
+		bom = frappe.get_doc(
+			{
+				"doctype": "BOM",
+				"item": fg_item,
+				"company": "_Test Company",
+				"currency": "INR",
+				"quantity": 1,
+				"with_operations": 1,
+				"track_semi_finished_goods": 1,
+				"items": [
+					{"item_code": rm_item, "qty": 1, "rate": 100, "operation_row_id": 1},
+					{"item_code": sfg_item, "qty": 1, "operation_row_id": 2},
+				],
+				"operations": [
+					dict(
+						sfg_operation,
+						time_in_mins=6,
+						hour_rate=600,
+						finished_good=sfg_item,
+						bom_no=sfg_bom.name,
+						finished_good_qty=1,
+						sequence_id=1,
+					),
+					dict(
+						final_operation,
+						time_in_mins=6,
+						hour_rate=300,
+						finished_good=fg_item,
+						finished_good_qty=1,
+						is_final_finished_good=1,
+						sequence_id=2,
+					),
+				],
+			}
+		)
+		bom.insert()
+		bom.submit()
+		make_stock_entry(item_code=rm_item, target=warehouse, qty=10, basic_rate=100)
+
+		work_order = make_wo_order_test_record(
+			production_item=fg_item,
+			bom_no=bom.name,
+			qty=10,
+			skip_transfer=1,
+			source_warehouse=warehouse,
+			wip_warehouse=warehouse,
+			fg_warehouse=warehouse,
+		)
+		operation_id = work_order.operations[0].name
+		job_card = frappe.get_doc("Job Card", {"work_order": work_order.name, "operation_id": operation_id})
+		job_card.append(
+			"time_logs",
+			{"from_time": "2024-02-01 08:00:00", "to_time": "2024-02-01 09:00:00", "completed_qty": 10},
+		)
+		job_card.submit()
+
+		entry = frappe.get_doc(job_card.make_stock_entry_for_semi_fg_item())
+		operating_costs = [
+			(row.operation_id, row.amount) for row in entry.additional_costs if row.has_operating_cost
+		]
+		self.assertEqual(operating_costs, [(operation_id, 600)])
+
+	@ERPNextTestSuite.change_settings("Manufacturing Settings", {"disable_capacity_planning": 1})
+	def test_semi_fg_entry_leaves_process_loss_out_of_operating_cost_qty(self):
+		from erpnext.manufacturing.doctype.routing.test_routing import setup_operations
+		from erpnext.stock.doctype.item.test_item import make_item
+
+		warehouse = "Stores - _TC"
+		operation = {
+			"operation": "_Test Operation Process Loss Cost",
+			"workstation": "_Test Workstation Process Loss Cost",
+			"hour_rate_labour": 600,
+		}
+		setup_operations([operation])
+		rm_item = make_item("_Test RM Process Loss Cost", {"is_stock_item": 1}).name
+		fg_item = make_item("_Test FG Process Loss Cost", {"is_stock_item": 1}).name
+		bom = frappe.get_doc(
+			{
+				"doctype": "BOM",
+				"item": fg_item,
+				"company": "_Test Company",
+				"currency": "INR",
+				"quantity": 1,
+				"with_operations": 1,
+				"track_semi_finished_goods": 1,
+				"items": [{"item_code": rm_item, "qty": 1, "rate": 100, "operation_row_id": 1}],
+				"operations": [
+					{
+						"operation": operation["operation"],
+						"workstation": operation["workstation"],
+						"time_in_mins": 60,
+						"finished_good": fg_item,
+						"finished_good_qty": 1,
+						"is_final_finished_good": 1,
+						"sequence_id": 1,
+						"source_warehouse": warehouse,
+						"fg_warehouse": warehouse,
+						"skip_material_transfer": 1,
+					}
+				],
+			}
+		)
+		bom.insert()
+		bom.submit()
+		make_stock_entry(item_code=rm_item, target=warehouse, qty=10, basic_rate=100)
+
+		work_order = make_wo_order_test_record(
+			production_item=fg_item,
+			bom_no=bom.name,
+			qty=6,
+			skip_transfer=1,
+			source_warehouse=warehouse,
+			fg_warehouse=warehouse,
+		)
+		operation_id = work_order.operations[0].name
+		first_card = frappe.get_doc("Job Card", {"work_order": work_order.name})
+		first_card.for_quantity = 3
+		first_card.save()
+		make_job_card(
+			work_order.name,
+			[
+				{
+					"name": operation_id,
+					"operation": operation["operation"],
+					"qty": 3,
+					"pending_qty": 3,
+					"skip_material_transfer": 1,
+				}
+			],
+		)
+
+		# each card makes 2 good units and loses 1
+		job_cards = frappe.get_all(
+			"Job Card", {"work_order": work_order.name}, pluck="name", order_by="creation"
+		)
+		for day, name in enumerate(job_cards, start=1):
+			job_card = frappe.get_doc("Job Card", name)
+			job_card.semi_fg_bom = bom.name
+			job_card.append(
+				"time_logs",
+				{
+					"from_time": f"2024-02-0{day} 08:00:00",
+					"to_time": f"2024-02-0{day} 09:00:00",
+					"completed_qty": 2,
+				},
+			)
+			job_card.submit()
+
+		# each card ran for an hour, so its 2 good units carry one hour of cost
+		for name in job_cards:
+			job_card = frappe.get_doc("Job Card", name)
+			entry = frappe.get_doc(job_card.make_stock_entry_for_semi_fg_item())
+			entry.submit()
+			operating_costs = [
+				(row.qty, row.amount) for row in entry.additional_costs if row.has_operating_cost
+			]
+			self.assertEqual(operating_costs, [(2, flt(job_card.hour_rate, 2))])
+
+	@ERPNextTestSuite.change_settings("Manufacturing Settings", {"job_card_excess_transfer": 0})
+	def test_stock_entry_needs_a_job_card_item_reference(self):
+		create_bom_with_multiple_operations()
+		work_order = make_wo_with_transfer_against_jc()
+		job_card = frappe.db.get_value("Job Card", {"work_order": work_order.name})
+
+		stock_entry = frappe.new_doc("Stock Entry")
+		stock_entry.job_card = job_card
+		stock_entry.purpose = "Material Transfer for Manufacture"
+		stock_entry.append(
+			"items",
+			{
+				"item_code": "_Test Item",
+				"s_warehouse": "Stores - _TC",
+				"qty": 1,
+				"job_card_item": None,
+			},
+		)
+
+		self.assertRaisesRegex(
+			frappe.ValidationError,
+			"job card item reference is missing",
+			stock_entry.validate_job_card_item,
+		)
+
+	def test_stock_entry_finished_good_must_match_the_job_card(self):
+		from erpnext.manufacturing.doctype.operation.test_operation import make_operation
+		from erpnext.stock.doctype.item.test_item import make_item
+
+		warehouse = "Stores - _TC"
+		raw_material = make_item("_Test JC FG Check RM", {"is_stock_item": 1}).name
+		finished_good = make_item("_Test JC FG Check FG", {"is_stock_item": 1}).name
+		unrelated_item = make_item("_Test JC FG Check Other", {"is_stock_item": 1}).name
+
+		operation = {
+			"operation": "_Test JC FG Check Op",
+			"workstation": "_Test Workstation A",
+			"finished_good": finished_good,
+			"finished_good_qty": 1,
+			"is_final_finished_good": 1,
+			"sequence_id": 1,
+			"time_in_mins": 60,
+			"source_warehouse": warehouse,
+			"fg_warehouse": warehouse,
+			"skip_material_transfer": 1,
+		}
+		make_workstation(operation)
+		make_operation(operation)
+
+		bom = frappe.new_doc(
+			"BOM",
+			company="_Test Company",
+			item=finished_good,
+			quantity=1,
+			with_operations=1,
+			track_semi_finished_goods=1,
+		)
+		bom.append("items", {"item_code": raw_material, "qty": 1, "operation_row_id": 1})
+		bom.append("operations", operation)
+		bom.insert()
+		bom.submit()
+
+		work_order = make_wo_order_test_record(
+			item=finished_good,
+			qty=1,
+			source_warehouse=warehouse,
+			fg_warehouse=warehouse,
+			bom_no=bom.name,
+			skip_transfer=1,
+			do_not_save=True,
+		)
+		work_order.operations[0].time_in_mins = 60
+		work_order.save()
+		work_order.submit()
+
+		job_card = frappe.db.get_value("Job Card", {"work_order": work_order.name})
+		self.assertEqual(frappe.db.get_value("Job Card", job_card, "finished_good"), finished_good)
+
+		mismatched = frappe.new_doc("Stock Entry")
+		mismatched.job_card = job_card
+		mismatched.append("items", {"item_code": unrelated_item, "is_finished_item": 1, "qty": 1})
+		self.assertRaisesRegex(
+			frappe.ValidationError,
+			f"Finished Good must be {finished_good}",
+			mismatched.validate_job_card_fg_item,
+		)
+
+		matching = frappe.new_doc("Stock Entry")
+		matching.job_card = job_card
+		matching.append("items", {"item_code": finished_good, "is_finished_item": 1, "qty": 1})
+		matching.validate_job_card_fg_item()
+>>>>>>> 05767fb (test: process loss stays out of the operating cost qty of a semi-finished good entry)
 
 	def test_lowered_overproduction_allowance_checks_only_job_card_operation(self):
 		from erpnext.manufacturing.doctype.operation.test_operation import make_operation
