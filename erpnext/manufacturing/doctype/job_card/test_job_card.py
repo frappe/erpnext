@@ -3872,6 +3872,12 @@ class TestJobCard(ERPNextTestSuite):
 
 		# packaging used the 6 received, so the rest of sterilization can still be submitted
 		frappe.get_doc("Job Card", second).submit()
+		completed_qty = frappe.db.get_value(
+			"Work Order Operation",
+			{"parent": work_order.name, "operation": sterilization["operation"]},
+			"completed_qty",
+		)
+		self.assertEqual(completed_qty, 6)
 
 	def make_semi_fg_work_order(self, prefix, qty=5):
 		"""Two-operation semi FG work order: Op A makes the SFG from RM 1, final Op B
