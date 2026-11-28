@@ -6,14 +6,9 @@ from collections import defaultdict
 
 import frappe
 from frappe import _, bold, throw
-<<<<<<< HEAD
+from frappe.query_builder import Order
 from frappe.query_builder.functions import Min
 from frappe.utils import cint, flt, get_link_to_form, nowtime
-=======
-from frappe.query_builder import Order
-from frappe.query_builder.functions import Min, Sum
-from frappe.utils import cint, escape_html, flt, get_link_to_form, nowtime
->>>>>>> 873de51 (refactor: order a row's reservations in the query, as stock_controller does)
 
 from erpnext.accounts.party import render_address
 from erpnext.controllers.accounts_controller import _get_taxes_and_charges
