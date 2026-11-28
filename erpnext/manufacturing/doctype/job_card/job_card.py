@@ -1288,6 +1288,7 @@ class JobCard(Document):
 			process_loss_qty = flt(data[0].process_loss_qty)
 			pending_qty = flt(data[0].pending_qty)
 
+<<<<<<< HEAD
 		wo = frappe.get_doc("Work Order", self.work_order)
 
 		if self.is_corrective_job_card:
@@ -1296,6 +1297,12 @@ class JobCard(Document):
 		elif self.operation_id:
 			self.validate_produced_quantity(for_quantity, process_loss_qty, wo)
 			self.update_work_order_data(for_quantity, process_loss_qty, pending_qty, time_in_mins, wo)
+=======
+		if self.track_semi_finished_goods:
+			for_quantity = get_semi_fg_completed_qty(self.get_submitted_operation_job_cards())
+
+		return for_quantity, time_in_mins, process_loss_qty, pending_qty
+>>>>>>> e3cacc0 (fix(manufacturing): keep a subcontracted operation's received qty when its next job card is submitted)
 
 	def update_semi_finished_good_details(self):
 		if not self.operation_id:
