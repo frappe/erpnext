@@ -2538,7 +2538,10 @@ def get_workstation_minutes(time_logs):
 
 def get_semi_fg_completed_qty(job_cards):
 	"""A subcontracted job card records its output in manufactured qty, not total completed qty."""
-	return sum(max(flt(row.manufactured_qty), flt(row.total_completed_qty)) for row in job_cards)
+	return flt(
+		sum(max(flt(row.manufactured_qty), flt(row.total_completed_qty)) for row in job_cards),
+		frappe.get_precision("Work Order Operation", "completed_qty"),
+	)
 
 
 def validate_job_card_submitted_for_manufacture(job_card):
