@@ -963,6 +963,7 @@ def make_production_plan(source_name: str, target_doc: str | dict | Document | N
 		get_items_from="Sales Order",
 		posting_date=nowdate(),
 	)
+	production_plan.check_permission("create")
 
 	open_so = [data.name for data in get_sales_orders(production_plan)]
 	if sales_order.name not in open_so:
