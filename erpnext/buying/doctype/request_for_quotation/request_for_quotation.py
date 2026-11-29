@@ -447,7 +447,8 @@ def can_link_portal_user(user, supplier):
 	if user.user_type != "Website User":
 		return False
 
-	return not frappe.db.exists("Portal User", {"user": user.name, "parent": ("!=", supplier)})
+	parties = frappe.get_all("Portal User", {"user": user.name}, ["parenttype", "parent"])
+	return all(party.parenttype == "Supplier" and party.parent == supplier for party in parties)
 
 
 @frappe.whitelist(methods=["POST"])
