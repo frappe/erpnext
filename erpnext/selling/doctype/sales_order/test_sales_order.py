@@ -1353,6 +1353,32 @@ class TestSalesOrder(AccountsTestMixin, FrappeTestCase):
 		self.assertEqual(so.items[0].conversion_factor, 2)
 		self.assertEqual(so.items[1].qty, 5)
 
+<<<<<<< HEAD
+=======
+	def test_update_child_preserves_conversion_factor_precision(self):
+		from erpnext.accounts.services.child_item_update import update_child_item_uom_and_weight
+
+		item = make_item(properties={"stock_uom": "Kg"}, uoms=[{"uom": "Box", "conversion_factor": 2}])
+		sales_order = make_sales_order(item_code=item.item_code, qty=6, uom="Box")
+		conversion_factor = 1.123456789123
+		row = sales_order.items[0]
+
+		update_child_item_uom_and_weight(row, {"conversion_factor": conversion_factor})
+
+		self.assertEqual(row.conversion_factor, conversion_factor)
+
+	def test_update_child_respects_max_discount(self):
+		item_code = make_item("_Test Item Max Discount Update", {"is_stock_item": 1, "max_discount": 10}).name
+		so = make_sales_order(item_code=item_code, qty=3, rate=100, do_not_save=True)
+		so.items[0].price_list_rate = 100
+		so.insert()
+		so.submit()
+
+		trans_item = json.dumps([{"item_code": item_code, "rate": 50, "qty": 3, "docname": so.items[0].name}])
+		self.assertRaises(frappe.ValidationError, update_child_qty_rate, "Sales Order", trans_item, so.name)
+		self.assertEqual(frappe.db.get_value("Sales Order Item", so.items[0].name, "rate"), 100)
+
+>>>>>>> 97db0e3 (test: Update Items respects the item's maximum discount)
 	def test_update_child_with_precision(self):
 		from frappe.custom.doctype.property_setter.property_setter import make_property_setter
 		from frappe.model.meta import get_field_precision
