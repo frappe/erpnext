@@ -116,11 +116,22 @@ erpnext.utils.get_party_details = function (frm, method, args, callback) {
 			if (r.message) {
 				frm.tax_withholding_category = r.message.tax_withholding_category;
 				frm.tax_withholding_group = r.message.tax_withholding_group;
+				const tax_category = frm.doc.tax_category;
 				frm.updating_party_details = true;
 				frappe.run_serially([
 					() => frm.set_value(r.message),
 					() => {
 						frm.updating_party_details = false;
+						// the tax_category trigger skips while party details are set
+						if (
+							cstr(frm.doc.tax_category) != cstr(tax_category) &&
+							frm.cscript.update_item_tax_map
+						) {
+							frappe.run_serially([
+								() => frm.cscript.update_item_tax_map(),
+								() => frm.cscript.calculate_taxes_and_totals(),
+							]);
+						}
 						if (callback) callback();
 						frm.refresh();
 						erpnext.utils.add_item(frm);
