@@ -61,7 +61,7 @@ def is_inspection_exempt_secondary_row(doc, row) -> bool:
 	if doc.doctype == "Stock Entry":
 		return doc.purpose in SECONDARY_ITEM_PURPOSES
 
-	return True
+	return doc.doctype == "Subcontracting Receipt"
 
 
 def stock_entry_row_requires_inspection(purpose, row):
