@@ -926,7 +926,7 @@ class GrossProfitGenerator:
 				return self.calculate_buying_amount_from_sle(
 					row,
 					my_sle,
-					self.sle_positions[(item_code, warehouse)],
+					self.get_sle_positions(item_code, warehouse),
 					(parenttype, parent, row.item_row),
 					item_code,
 				)
@@ -1422,10 +1422,21 @@ class GrossProfitGenerator:
 				)
 
 				self.sle[(item_code, warehouse)] = res
-				self.sle_positions[(item_code, warehouse)] = get_sle_positions(res)
 
 			return self.sle[(item_code, warehouse)]
 		return []
+
+	def get_sle_positions(self, item_code, warehouse):
+		"""Index of the first stock ledger entry of each voucher row."""
+		key = (item_code, warehouse)
+		if key not in self.sle_positions:
+			positions = {}
+			for i, entry in enumerate(self.sle[key]):
+				positions.setdefault((entry.voucher_type, entry.voucher_no, entry.voucher_detail_no), i)
+
+			self.sle_positions[key] = positions
+
+		return self.sle_positions[key]
 
 	def load_product_bundle(self):
 		self.product_bundles = {}
@@ -1482,12 +1493,3 @@ class GrossProfitGenerator:
 
 	def load_non_stock_items(self):
 		self.non_stock_items = frappe.get_all("Item", filters={"is_stock_item": 0}, pluck="name")
-
-
-def get_sle_positions(entries):
-	"""Index of the first entry of each voucher row."""
-	positions = {}
-	for i, entry in enumerate(entries):
-		positions.setdefault((entry.voucher_type, entry.voucher_no, entry.voucher_detail_no), i)
-
-	return positions
