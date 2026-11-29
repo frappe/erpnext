@@ -5,7 +5,7 @@
 				{{ _("Net Total") }}
 			</div>
 			<div class="item-grand-total col-4 text-right pr-0">
-				{% if doc.net_total is defined %}{{ doc.get_formatted("net_total") }}{% endif %}
+				{% if doc.net_total is number %}{{ doc.get_formatted("net_total") }}{% endif %}
 			</div>
 		</div>
 	</div>
@@ -26,8 +26,8 @@
 	{% endif %}
 {% endfor %}
 
-{%- set show_coupon_savings = doc.coupon_code and doc.items[0].price_list_rate is defined
-	and doc.items[0].discount_percentage is defined %}
+{%- set show_coupon_savings = doc.coupon_code and doc.items[0].price_list_rate is number
+	and doc.items[0].discount_percentage is number %}
 
 {% if doc.doctype == 'Quotation' %}
 	{% if show_coupon_savings %}
@@ -108,7 +108,7 @@
 			{{ _("Grand Total") }}
 		</div>
 		<div class="item-grand-total col-4 text-right pr-0">
-			{% if doc.grand_total is defined %}{{ doc.get_formatted("grand_total") }}{% endif %}
+			{% if doc.grand_total is number %}{{ doc.get_formatted("grand_total") }}{% endif %}
 		</div>
 	</div>
 </div>
