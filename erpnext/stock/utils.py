@@ -396,6 +396,16 @@ def get_incoming_rate(args: dict | str, raise_error_if_no_rate: bool = True, fal
 			if allowed_warehouses and warehouse not in allowed_warehouses:
 				frappe.throw(_("Not permitted for {0}").format(warehouse), frappe.PermissionError)
 
+<<<<<<< HEAD
+=======
+	# the caller-supplied company selects the standard rate of a Standard Cost item
+	if isinstance(args, dict | frappe._dict):
+		check_company(args.get("company"))
+
+	if warehouse:
+		check_company(frappe.get_cached_value("Warehouse", warehouse, "company"))
+
+>>>>>>> dc320bd (fix(stock): check the warehouse's company in get_incoming_rate)
 	return _get_incoming_rate(args, raise_error_if_no_rate, fallbacks)
 
 
