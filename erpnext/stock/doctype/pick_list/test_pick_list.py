@@ -4806,6 +4806,35 @@ class TestPickList(ERPNextTestSuite):
 		result = get_pick_list_query("Pick List", "", "name", 0, 20, filters)
 		self.assertIn(pick_list.name, [row["name"] for row in result])
 
+	def test_pick_list_query_follows_user_permissions(self):
+		from frappe.core.doctype.user_permission.test_user_permission import create_user
+		from frappe.permissions import add_user_permission
+
+		from erpnext.stock.doctype.pick_list.pick_list import get_pick_list_query
+
+		item = make_item().name
+		make_stock_entry(item=item, to_warehouse="_Test Warehouse - _TC", qty=10, basic_rate=100)
+		sales_order = make_sales_order(item_code=item, qty=5, rate=100)
+		pick_list = create_pick_list(sales_order.name)
+		pick_list.submit()
+
+		visible = {
+			("Customer", "_Test Customer 1"): False,
+			("Warehouse", "_Test Warehouse 1 - _TC"): False,
+			("Customer", sales_order.customer): True,
+		}
+		filters = {"company": sales_order.company, "customer": sales_order.customer}
+		self.addCleanup(frappe.set_user, "Administrator")
+
+		for (allow, value), expected in visible.items():
+			user = create_user(f"pick-list-query-{frappe.scrub(value)}@example.com", "Stock User").name
+			add_user_permission(allow, value, user)
+
+			frappe.set_user(user)
+			result = get_pick_list_query("Pick List", "", "name", 0, 20, filters)
+			self.assertEqual(pick_list.name in [row["name"] for row in result], expected, (allow, value))
+			frappe.set_user("Administrator")
+
 	def test_pick_list_query_refuses_a_company_that_is_not_text(self):
 		from erpnext.stock.doctype.pick_list.pick_list import get_pending_work_orders, get_pick_list_query
 
