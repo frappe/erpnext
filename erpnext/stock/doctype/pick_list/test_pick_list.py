@@ -4018,16 +4018,20 @@ class TestPickList(FrappeTestCase):
 		pick_list.submit()
 
 		visible = {
-			("Customer", "_Test Customer 1"): False,
-			("Warehouse", "_Test Warehouse 1 - _TC"): False,
-			("Customer", sales_order.customer): True,
+			("Customer", "_Test Customer 1", None): False,
+			("Customer", "_Test Customer 1", "Sales Order"): False,
+			("Warehouse", "_Test Warehouse 1 - _TC", None): False,
+			("Customer", sales_order.customer, None): True,
 		}
 		filters = {"company": sales_order.company, "customer": sales_order.customer}
 		self.addCleanup(frappe.set_user, "Administrator")
 
-		for (allow, value), expected in visible.items():
-			user = create_user(f"pick-list-query-{frappe.scrub(value)}@example.com", "Stock User").name
-			add_user_permission(allow, value, user)
+		for (allow, value, applicable_for), expected in visible.items():
+			email = (
+				f"pick-list-query-{frappe.scrub(value)}-{frappe.scrub(applicable_for or 'all')}@example.com"
+			)
+			user = create_user(email, "Stock User").name
+			add_user_permission(allow, value, user, applicable_for=applicable_for)
 
 			frappe.set_user(user)
 			result = get_pick_list_query("Pick List", "", "name", 0, 20, filters)
