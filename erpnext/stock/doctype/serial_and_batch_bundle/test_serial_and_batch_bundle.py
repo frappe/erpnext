@@ -530,6 +530,28 @@ class TestSerialandBatchBundle(ERPNextTestSuite):
 		)
 		self.assertEqual(flt(stock_value_difference, 2), -120)
 
+	def test_submitted_bundle_rate_cannot_be_changed(self):
+		from erpnext.stock.doctype.purchase_receipt.test_purchase_receipt import make_purchase_receipt
+
+		item_code = make_item(
+			"Batch Item Locked Rate",
+			{
+				"has_batch_no": 1,
+				"create_new_batch": 1,
+				"batch_number_series": "TEST-LOCKED-RATE-.#####",
+				"is_stock_item": 1,
+			},
+		).name
+		pr = make_purchase_receipt(item_code=item_code, warehouse="_Test Warehouse - _TC", qty=5, rate=10)
+
+		bundle = frappe.get_doc("Serial and Batch Bundle", pr.items[0].serial_and_batch_bundle)
+		bundle.entries[0].incoming_rate = 0.01
+		self.assertRaises(frappe.UpdateAfterSubmitError, bundle.save)
+
+		bundle.reload()
+		bundle.avg_rate = 0.01
+		self.assertRaises(frappe.UpdateAfterSubmitError, bundle.save)
+
 	def test_inward_outward_batch_valuation(self):
 		from erpnext.stock.doctype.delivery_note.test_delivery_note import create_delivery_note
 		from erpnext.stock.doctype.purchase_receipt.test_purchase_receipt import make_purchase_receipt
