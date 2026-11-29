@@ -956,6 +956,7 @@ def make_work_orders(items: str | dict, sales_order: str, company: str, project:
 def make_production_plan(source_name: str, target_doc: str | dict | Document | None = None):
 	sales_order = frappe.get_doc("Sales Order", source_name)
 	sales_order.check_permission("read")
+	frappe.has_permission("Production Plan", "create", throw=True)
 
 	production_plan = frappe.new_doc(
 		"Production Plan",
@@ -963,7 +964,6 @@ def make_production_plan(source_name: str, target_doc: str | dict | Document | N
 		get_items_from="Sales Order",
 		posting_date=nowdate(),
 	)
-	production_plan.check_permission("create")
 
 	open_so = [data.name for data in get_sales_orders(production_plan)]
 	if sales_order.name not in open_so:
