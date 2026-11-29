@@ -547,6 +547,11 @@ def get_delivery_notes_to_be_billed(
 @frappe.validate_and_sanitize_search_inputs
 def get_batch_no(doctype, txt, searchfield, start, page_len, filters):
 	doctype = "Batch"
+	# Item, not Batch: on this branch Stock User picks batches without any Batch permission
+	frappe.has_permission("Item", "select", doc=filters.get("item_code"), throw=True)
+	if filters.get("warehouse"):
+		erpnext.require_permission("Warehouse", filters.get("warehouse"), "select")
+
 	meta = frappe.get_meta(doctype, cached=True)
 	searchfields = meta.get_search_fields()
 	page_len = 300
