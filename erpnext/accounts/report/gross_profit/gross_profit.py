@@ -903,12 +903,8 @@ class GrossProfitGenerator:
 			return flt(row.qty) * item_rate
 
 		else:
-<<<<<<< HEAD
-			my_sle = self.get_stock_ledger_entries(item_code, row.warehouse)
-=======
-			warehouse = row.delivered_warehouse or row.warehouse
+			warehouse = row.warehouse
 			my_sle = self.get_stock_ledger_entries(item_code, warehouse)
->>>>>>> aaea097 (perf(selling): cache last purchase rate and stock ledger lookups in Gross Profit)
 			if (row.update_stock or row.dn_detail) and my_sle:
 				parenttype = row.parenttype
 				parent = row.invoice or row.parent
