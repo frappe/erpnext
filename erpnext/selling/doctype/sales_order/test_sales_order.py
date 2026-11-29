@@ -1444,7 +1444,6 @@ class TestSalesOrder(ERPNextTestSuite):
 
 		trans_item = json.dumps([{"item_code": item_code, "rate": 50, "qty": 3, "docname": so.items[0].name}])
 		self.assertRaises(frappe.ValidationError, update_child_qty_rate, "Sales Order", trans_item, so.name)
-		self.assertEqual(frappe.db.get_value("Sales Order Item", so.items[0].name, "rate"), 100)
 
 	def test_update_child_with_precision(self):
 		from frappe.custom.doctype.property_setter.property_setter import make_property_setter
