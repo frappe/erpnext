@@ -423,13 +423,13 @@ class StockBalanceReport:
 			if childrens:
 				query = query.where(doctype.warehouse.isin(childrens))
 
-		data = query.run(as_dict=True)
-		if not data:
+		voucher_detail_nos = [row.voucher_detail_no for row in query.run(as_dict=True) if row.count == 1]
+		if not voucher_detail_nos:
 			return
 
 		for sr_item in frappe.get_all(
 			"Stock Reconciliation Item",
-			filters={"name": ("in", [row.voucher_detail_no for row in data if row.count == 1])},
+			filters={"name": ("in", voucher_detail_nos)},
 			fields=["name", "current_qty", "qty"],
 		):
 			if sr_item.qty and sr_item.current_qty:
