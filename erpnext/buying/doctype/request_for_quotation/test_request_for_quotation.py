@@ -516,6 +516,38 @@ class TestRequestforQuotation(ERPNextTestSuite):
 		self.assertTrue(supplier_doc.portal_users[0].user)
 		self.assertIn("Supplier", frappe.get_roles(supplier_doc.portal_users[0].user))
 
+	def test_staff_user_is_not_made_portal_user(self):
+		supplier_doc = frappe.get_doc(
+			{
+				"doctype": "Supplier",
+				"supplier_name": "Test Supplier for RFQ Staff",
+				"supplier_group": "_Test Supplier Group",
+			}
+		).insert()
+		staff = frappe.get_doc(
+			{
+				"doctype": "User",
+				"email": "rfq_staff_user@example.com",
+				"first_name": "Staff",
+				"roles": [{"role": "Accounts Manager"}],
+			}
+		).insert()
+		self.assertEqual(staff.user_type, "System User")
+
+		rfq = make_request_for_quotation(
+			supplier_data=[
+				{
+					"supplier": supplier_doc.name,
+					"supplier_name": supplier_doc.supplier_name,
+					"email_id": staff.name,
+				}
+			],
+			do_not_submit=True,
+		)
+		rfq.update_supplier_contact(rfq.suppliers[0], rfq.get_link())
+
+		self.assertFalse(frappe.db.exists("Portal User", {"parent": supplier_doc.name, "user": staff.name}))
+
 	@ERPNextTestSuite.change_settings("Buying Settings", {"allow_zero_qty_in_request_for_quotation": 1})
 	def test_supplier_quotation_from_zero_qty_rfq(self):
 		rfq = make_request_for_quotation(qty=0)
