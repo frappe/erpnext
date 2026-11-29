@@ -631,6 +631,16 @@ class TestQualityInspection(ERPNextTestSuite):
 		qa.cancel()
 		self.assertEqual(frappe.db.get_value("Quality Inspection", qa.name, "status"), "Cancelled")
 
+	def test_secondary_keys_do_not_skip_purchase_receipt_qi(self):
+		from erpnext.stock.doctype.purchase_receipt.test_purchase_receipt import make_purchase_receipt
+
+		frappe.db.set_value("Item", "_Test Item with QA", "inspection_required_before_purchase", 1)
+		for key, value in (("secondary_item_type", "Scrap"), ("valuation_type", "Manual")):
+			receipt = make_purchase_receipt(item_code="_Test Item with QA", do_not_save=True)
+			receipt.items[0].set(key, value)
+			receipt.insert()
+			self.assertRaises(QualityInspectionRequiredError, receipt.submit)
+
 	def test_qi_of_submitted_receipt_cannot_be_cancelled(self):
 		from erpnext.stock.doctype.purchase_receipt.test_purchase_receipt import make_purchase_receipt
 
