@@ -1532,6 +1532,17 @@ class TestSalesOrder(ERPNextTestSuite):
 
 		self.assertEqual(row.conversion_factor, conversion_factor)
 
+	def test_update_child_respects_max_discount(self):
+		item_code = make_item("_Test Item Max Discount Update", {"is_stock_item": 1, "max_discount": 10}).name
+		so = make_sales_order(item_code=item_code, qty=3, rate=100, do_not_save=True)
+		so.items[0].price_list_rate = 100
+		so.insert()
+		so.submit()
+
+		trans_item = json.dumps([{"item_code": item_code, "rate": 50, "qty": 3, "docname": so.items[0].name}])
+		self.assertRaises(frappe.ValidationError, update_child_qty_rate, "Sales Order", trans_item, so.name)
+		self.assertEqual(frappe.db.get_value("Sales Order Item", so.items[0].name, "rate"), 100)
+
 	def test_update_child_with_precision(self):
 		from frappe.custom.doctype.property_setter.property_setter import make_property_setter
 		from frappe.model.meta import get_field_precision
