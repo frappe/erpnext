@@ -88,10 +88,13 @@ class calculate_taxes_and_totals:
 	def _calculate(self):
 		self.validate_conversion_rate()
 		self.calculate_item_values()
-		self.validate_item_tax_template()
 		self.update_item_tax_map()
 		self.initialize_taxes()
 		self.determine_exclusive_rate()
+		# rate bands of item tax templates apply to the rate without tax
+		if self.validate_item_tax_template():
+			self.update_item_tax_map()
+			self.determine_exclusive_rate()
 		self.apply_mapped_additional_discount()
 		self.calculate_net_total()
 		self.calculate_taxes()
@@ -100,12 +103,14 @@ class calculate_taxes_and_totals:
 		self.calculate_total_net_weight()
 
 	def validate_item_tax_template(self):
+		"""Return True if the template of a row was changed."""
 		if self.ignore_tax_template_validation:
-			return
+			return False
 
 		if self.doc.get("is_return") and self.doc.get("return_against"):
-			return
+			return False
 
+		changed = False
 		for item in self.doc.items:
 			if item.item_code and item.get("item_tax_template"):
 				item_doc = frappe.get_cached_doc("Item", item.item_code)
@@ -140,6 +145,7 @@ class calculate_taxes_and_totals:
 				if taxes:
 					if item.item_tax_template not in taxes:
 						item.item_tax_template = get_item_tax_template(ctx, item_doc)
+						changed = True
 						frappe.msgprint(
 							_(
 								"Row {0}: Item Tax template for {1} updated as per validity and rate applied"
@@ -151,6 +157,7 @@ class calculate_taxes_and_totals:
 							self.need_recomputation = True
 
 		self.validate_item_tax_templates_are_usable()
+		return changed
 
 	def validate_item_tax_templates_are_usable(self):
 		if self.doc.get("_action") not in ("save", "submit") or self.doc.flags.is_consolidated:
