@@ -516,7 +516,9 @@ class TestRequestforQuotation(ERPNextTestSuite):
 		self.assertTrue(supplier_doc.portal_users[0].user)
 		self.assertIn("Supplier", frappe.get_roles(supplier_doc.portal_users[0].user))
 
-	def test_staff_user_is_not_made_portal_user(self):
+	def test_staff_or_other_party_user_is_not_made_portal_user(self):
+		from frappe.core.doctype.user_permission.test_user_permission import create_user
+
 		supplier_doc = frappe.get_doc(
 			{
 				"doctype": "Supplier",
@@ -524,29 +526,42 @@ class TestRequestforQuotation(ERPNextTestSuite):
 				"supplier_group": "_Test Supplier Group",
 			}
 		).insert()
-		staff = frappe.get_doc(
+		customer = frappe.get_doc(
 			{
-				"doctype": "User",
-				"email": "rfq_staff_user@example.com",
-				"first_name": "Staff",
-				"roles": [{"role": "Accounts Manager"}],
+				"doctype": "Customer",
+				"customer_name": supplier_doc.name,
+				"customer_group": "_Test Customer Group",
+				"territory": "_Test Territory",
 			}
 		).insert()
+		self.assertEqual(customer.name, supplier_doc.name)
+
+		staff = create_user("rfq_staff_user@example.com", "Accounts Manager")
 		self.assertEqual(staff.user_type, "System User")
+		other_supplier_user = create_user("rfq_other_supplier_user@example.com", "Supplier").name
+		customer_user = create_user("rfq_customer_user@example.com", "Customer").name
+		for user, parenttype, parent in (
+			(other_supplier_user, "Supplier", "_Test Supplier 1"),
+			(customer_user, "Customer", customer.name),
+		):
+			frappe.new_doc(
+				"Portal User", user=user, parent=parent, parentfield="portal_users", parenttype=parenttype
+			).insert()
 
 		rfq = make_request_for_quotation(
-			supplier_data=[
-				{
-					"supplier": supplier_doc.name,
-					"supplier_name": supplier_doc.supplier_name,
-					"email_id": staff.name,
-				}
-			],
+			supplier_data=[{"supplier": supplier_doc.name, "supplier_name": supplier_doc.supplier_name}],
 			do_not_submit=True,
 		)
-		rfq.update_supplier_contact(rfq.suppliers[0], rfq.get_link())
+		rfq_supplier = rfq.suppliers[0]
+		for user in (staff.name, other_supplier_user, customer_user):
+			rfq_supplier.email_id = user
+			rfq.update_supplier_contact(rfq_supplier, rfq.get_link())
 
-		self.assertFalse(frappe.db.exists("Portal User", {"parent": supplier_doc.name, "user": staff.name}))
+			self.assertFalse(
+				frappe.db.exists(
+					"Portal User", {"parenttype": "Supplier", "parent": supplier_doc.name, "user": user}
+				)
+			)
 
 	@ERPNextTestSuite.change_settings("Buying Settings", {"allow_zero_qty_in_request_for_quotation": 1})
 	def test_supplier_quotation_from_zero_qty_rfq(self):
