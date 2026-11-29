@@ -3219,4 +3219,17 @@ class TestBatchPickerPermissions(ERPNextTestSuite):
 			with as_user(user):
 				self.assertRaises(frappe.PermissionError, self.get_batch_qty)
 				self.assertRaises(frappe.PermissionError, self.get_batch_qty, self.warehouses[1])
+<<<<<<< HEAD
 >>>>>>> 9e62c8c (test: batch pickers return only stock in warehouses the user may see)
+=======
+
+	def test_batch_pickers_check_item_permission(self):
+		with as_user(
+			make_fenced_user("batch-picker-item@example.com", ["Stock User"], [("Item", self.serial_item)])
+		):
+			self.assertRaises(frappe.PermissionError, self.get_auto_data, self.batch_item, "has_batch_no", 1)
+			self.assertRaises(frappe.PermissionError, self.get_batch_qty)
+			self.assertEqual(
+				self.get_auto_data(self.serial_item, "has_serial_no", 1), [(self.warehouses[0], 1)]
+			)
+>>>>>>> fb53e01 (test: batch pickers refuse an item outside the user's item permissions)
