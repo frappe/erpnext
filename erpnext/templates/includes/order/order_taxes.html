@@ -19,7 +19,7 @@
 					{{ d.description }}
 				</div>
 				<div class="item-grand-total col-4 text-right pr-0">
-					{{ d.get_formatted("tax_amount") }}
+					{% if d.tax_amount is number %}{{ d.get_formatted("tax_amount") }}{% endif %}
 				</div>
 			</div>
 		</div>
