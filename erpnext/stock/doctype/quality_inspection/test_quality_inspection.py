@@ -641,6 +641,19 @@ class TestQualityInspection(ERPNextTestSuite):
 			receipt.insert()
 			self.assertRaises(QualityInspectionRequiredError, receipt.submit)
 
+	@ERPNextTestSuite.change_settings(
+		"Stock Settings", {"allow_to_make_quality_inspection_after_purchase_or_delivery": 1}
+	)
+	def test_qi_link_of_every_row_is_checked_when_qi_after_delivery_is_allowed(self):
+		other_delivery = create_delivery_note(item_code="_Test Item with QA", do_not_submit=True)
+		qa = create_quality_inspection(reference_type="Delivery Note", reference_name=other_delivery.name)
+
+		dn = create_delivery_note(item_code="_Test Item with QA", do_not_save=True)
+		dn.append(
+			"items", {**dn.items[0].as_dict(), "name": None, "idx": None, "quality_inspection": qa.name}
+		)
+		self.assertRaises(frappe.ValidationError, dn.insert)
+
 	def test_qi_of_submitted_receipt_cannot_be_cancelled(self):
 		from erpnext.stock.doctype.purchase_receipt.test_purchase_receipt import make_purchase_receipt
 
