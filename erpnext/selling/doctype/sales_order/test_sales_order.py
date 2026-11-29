@@ -1542,6 +1542,24 @@ class TestSalesOrder(ERPNextTestSuite):
 		trans_item = json.dumps([{"item_code": item_code, "rate": 50, "qty": 3, "docname": so.items[0].name}])
 		self.assertRaises(frappe.ValidationError, update_child_qty_rate, "Sales Order", trans_item, so.name)
 
+	@ERPNextTestSuite.change_settings("Selling Settings", {"maintain_same_sales_rate": 1})
+	def test_update_child_keeps_rate_same_as_quotation(self):
+		from erpnext.selling.doctype.quotation.mapper import (
+			make_sales_order as make_sales_order_from_quotation,
+		)
+		from erpnext.selling.doctype.quotation.test_quotation import make_quotation
+
+		quotation = make_quotation(qty=3, rate=100)
+		so = make_sales_order_from_quotation(quotation.name)
+		so.delivery_date = add_days(nowdate(), 5)
+		so.items[0].delivery_date = so.delivery_date
+		so.submit()
+
+		trans_item = json.dumps(
+			[{"item_code": "_Test Item", "rate": 120, "qty": 3, "docname": so.items[0].name}]
+		)
+		self.assertRaises(frappe.ValidationError, update_child_qty_rate, "Sales Order", trans_item, so.name)
+
 	def test_update_child_with_precision(self):
 		from frappe.custom.doctype.property_setter.property_setter import make_property_setter
 		from frappe.model.meta import get_field_precision
