@@ -113,9 +113,12 @@ class TestLinkedCompanyPermission(FrappeTestCase):
 		self.assertNotIn(guarantee.name, names)
 
 	def test_process_subscription_skips_other_company_subscriptions(self):
-		create_plan()
+		create_plan(plan_name="_Test Linked Company INR Plan", currency="INR")
 		create_plan(plan_name="_Test Linked Company USD Plan", currency="USD")
-		own_subscription = create_subscription(company=OWN_COMPANY)
+		own_subscription = create_subscription(
+			company=OWN_COMPANY,
+			plans=[{"plan": "_Test Linked Company INR Plan", "qty": 1}],
+		)
 		other_subscription = create_subscription(
 			company=OTHER_COMPANY,
 			party="_Test Customer 1",
