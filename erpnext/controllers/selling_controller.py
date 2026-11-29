@@ -189,7 +189,7 @@ class SellingController(StockController):
 				ignore_permissions=self.flags.ignore_permissions,
 				doctype=self.doctype,
 				company=self.company,
-				posting_date=self.get("posting_date"),
+				posting_date=self.get("posting_date") or self.get("transaction_date"),
 				fetch_payment_terms_template=self.has_value_changed("company"),
 				party_address=self.customer_address,
 				shipping_address=self.shipping_address_name,
