@@ -955,6 +955,7 @@ def make_work_orders(items: str | dict, sales_order: str, company: str, project:
 @frappe.whitelist()
 def make_production_plan(source_name: str, target_doc: str | dict | Document | None = None):
 	sales_order = frappe.get_doc("Sales Order", source_name)
+	sales_order.check_permission("read")
 
 	production_plan = frappe.new_doc(
 		"Production Plan",
