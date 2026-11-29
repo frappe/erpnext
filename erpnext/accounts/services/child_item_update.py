@@ -203,6 +203,10 @@ class ChildItemUpdater:
 		parent.calculate_taxes_and_totals()
 		parent.set_total_in_words()
 
+		# before the packing list reprices bundle rows, as on save
+		if self.parent_doctype in ("Sales Order", "Quotation"):
+			parent.validate_max_discount()
+
 		if self.parent_doctype == "Sales Order" and not parent.is_subcontracted:
 			make_packing_list(parent, self._packed_items_before_update)
 			parent.set_gross_profit()
@@ -213,8 +217,6 @@ class ChildItemUpdater:
 			parent.doctype, parent.company, parent.base_grand_total, parent
 		)
 
-		if self.parent_doctype in ("Sales Order", "Quotation"):
-			parent.validate_max_discount()
 		if self.parent_doctype in ("Sales Order", "Purchase Order"):
 			parent.validate_maintain_same_rate()
 
