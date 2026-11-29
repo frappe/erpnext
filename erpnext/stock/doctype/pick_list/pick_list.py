@@ -16,9 +16,14 @@ from frappe.utils import ceil, cint, cstr, floor, flt, get_link_to_form
 from frappe.utils.nestedset import get_descendants_of
 from pypika.terms import ExistsCriterion
 
+<<<<<<< HEAD
 from erpnext.selling.doctype.sales_order.sales_order import (
 	make_delivery_note as create_delivery_note_from_sales_order,
 )
+=======
+from erpnext import require_party_permission
+from erpnext.selling.doctype.product_bundle.product_bundle import get_active_product_bundle
+>>>>>>> 848e137 (fix(stock): check Customer access in the Pick List search)
 from erpnext.stock.doctype.packed_item.packed_item import (
 	get_component_stock_qty_per_unit,
 	get_ordered_qty_per_unit,
@@ -2287,6 +2292,7 @@ def get_pick_list_query(doctype, txt, searchfield, start, page_len, filters):
 		frappe.throw(_("Please select a Company"))
 
 	check_pick_list_company(filters.get("company"))
+	require_party_permission("Customer", filters.get("customer"))
 
 	PICK_LIST = frappe.qb.DocType("Pick List")
 	PICK_LIST_ITEM = frappe.qb.DocType("Pick List Item")
