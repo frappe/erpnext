@@ -2976,6 +2976,7 @@ def get_serial_and_batch_ledger(**kwargs):
 @frappe.whitelist()
 def get_auto_data(**kwargs):
 	kwargs = frappe._dict(kwargs)
+	frappe.has_permission("Item", "select", doc=kwargs.item_code, throw=True)
 	if kwargs.warehouse:
 		require_permission("Warehouse", kwargs.warehouse, "select")
 
