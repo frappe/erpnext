@@ -16,7 +16,6 @@ from frappe.utils import ceil, cint, cstr, floor, flt, get_link_to_form
 from frappe.utils.nestedset import get_descendants_of
 from pypika.terms import ExistsCriterion
 
-from erpnext import require_party_permission
 from erpnext.selling.doctype.sales_order.sales_order import (
 	make_delivery_note as create_delivery_note_from_sales_order,
 )
@@ -42,6 +41,7 @@ from erpnext.stock.serial_batch_bundle import (
 	get_batches_from_bundle,
 	get_serial_nos_from_bundle,
 )
+from erpnext.utilities.query import get_user_permission_conditions_qb
 from erpnext.utilities.transaction_base import TransactionBase
 
 
@@ -2167,7 +2167,7 @@ def create_stock_entry(pick_list: str | dict):
 def get_pending_work_orders(doctype, txt, searchfield, start, page_length, filters, as_dict):
 	# same guard as the sibling get_pick_list_query; a Work Order guard would lose Stock and Manufacturing Manager
 	frappe.has_permission("Pick List", throw=True)
-	check_pick_list_company(filters.get("company") if isinstance(filters, dict) else None)
+	check_pick_list_company(filters.get("company"))
 
 	wo = frappe.qb.DocType("Work Order")
 	return (
@@ -2431,7 +2431,6 @@ def get_pick_list_query(doctype, txt, searchfield, start, page_len, filters):
 		frappe.throw(_("Please select a Company"))
 
 	check_pick_list_company(filters.get("company"))
-	require_party_permission("Customer", filters.get("customer"))
 
 	PICK_LIST = frappe.qb.DocType("Pick List")
 	PICK_LIST_ITEM = frappe.qb.DocType("Pick List Item")
@@ -2454,6 +2453,10 @@ def get_pick_list_query(doctype, txt, searchfield, start, page_len, filters):
 		.where(SALES_ORDER.customer == filters.get("customer"))
 		.groupby(PICK_LIST.name)
 	)
+
+	for permission_doctype, table in (("Pick List", PICK_LIST), ("Sales Order", SALES_ORDER)):
+		for condition in get_user_permission_conditions_qb(permission_doctype, table):
+			query = query.where(condition)
 
 	if filters.get("sales_order"):
 		query = query.where(PICK_LIST_ITEM.sales_order == filters.get("sales_order"))
