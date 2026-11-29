@@ -121,10 +121,10 @@
 						{{ d.get_formatted("qty") }}
 					</span>
 					<span class="order-rate pl-4 col-2">
-						{{ d.get_formatted("rate") }}
+						{% if d.rate is defined %}{{ d.get_formatted("rate") }}{% endif %}
 					</span>
 					<span class="col-2 text-right">
-						{{ d.get_formatted("amount") }}
+						{% if d.amount is defined %}{{ d.get_formatted("amount") }}{% endif %}
 					</span>
 				</div>
 				{% endfor %}
