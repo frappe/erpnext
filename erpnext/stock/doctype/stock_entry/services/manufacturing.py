@@ -26,6 +26,7 @@ from erpnext.stock.serial_batch_bundle.availability.batches import get_auto_batc
 from erpnext.stock.serial_batch_identity import SerialBatchIdentity, SerialBatchNotFoundError
 from erpnext.stock.utils import get_combine_datetime
 
+from .carried_cost import validate_consumption_cancel
 from .serial_batch import create_serial_and_batch_bundle
 from .stock_entry_base import BaseStockEntry
 
@@ -1578,6 +1579,10 @@ class RepackStockEntry(BaseManufactureStockEntry):
 class MaterialConsumptionForManufactureStockEntry(ManufactureStockEntry):
 	def before_validate(self):
 		self.set_default_warehouse()
+
+	def on_cancel(self):
+		validate_consumption_cancel(self.doc)
+		super().on_cancel()
 
 	def validate(self):
 		self.validate_work_order()

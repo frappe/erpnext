@@ -28,6 +28,13 @@ class PlantRun:
 				).format(work_order)
 			)
 
+		if self.work_order.skip_semi_finished_goods:
+			frappe.throw(
+				_(
+					"Work Order {0} skips semi-finished goods, so its stages have no output for the Plant Builder to move"
+				).format(work_order)
+			)
+
 	def get_flow(self):
 		return PlantFlow(self.work_order)
 

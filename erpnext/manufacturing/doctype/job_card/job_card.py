@@ -131,6 +131,7 @@ class JobCard(Document):
 		serial_and_batch_bundle: DF.Link | None
 		serial_no: DF.SmallText | None
 		skip_material_transfer: DF.Check
+		skip_semi_finished_goods: DF.Check
 		source_warehouse: DF.Link | None
 		status: DF.Literal[
 			"Open",
@@ -340,7 +341,14 @@ class JobCard(Document):
 		self.update_semi_finished_good_details()
 		self.set_status(update_status=True)
 
+	@property
+	def is_cost_carried_forward(self):
+		return bool(self.skip_semi_finished_goods and not self.finished_good)
+
 	def get_manufactured_qty(self):
+		if self.is_cost_carried_forward:
+			return self.get_consumed_for_qty()
+
 		table_name = "Subcontracting Receipt Item" if self.is_subcontracted else "Stock Entry"
 
 		table = frappe.qb.DocType(table_name)
@@ -357,6 +365,19 @@ class JobCard(Document):
 				.where((table.purpose == "Manufacture") & (child.is_finished_item == 1))
 			)
 
+		return query.run()[0][0] or 0.0
+
+	def get_consumed_for_qty(self):
+		table = frappe.qb.DocType("Stock Entry")
+		query = (
+			frappe.qb.from_(table)
+			.select(Sum(table.fg_completed_qty - table.process_loss_qty))
+			.where(
+				(table.job_card == self.name)
+				& (table.docstatus == 1)
+				& (table.purpose == "Material Consumption for Manufacture")
+			)
+		)
 		return query.run()[0][0] or 0.0
 
 	def validate_job_card_qty(self):
@@ -1187,6 +1208,7 @@ class JobCard(Document):
 
 		if (
 			not self.finished_good
+			and not self.is_cost_carried_forward
 			and not self.is_corrective_job_card
 			and self.items
 			and (self.transferred_qty < self.for_quantity or self.has_short_transferred_material())
@@ -1725,7 +1747,7 @@ class JobCard(Document):
 
 	def set_status(self, update_status=False):
 		self.status = {0: "Open", 1: "Submitted", 2: "Cancelled"}[self.docstatus or 0]
-		if self.finished_good and self.docstatus == 1:
+		if (self.finished_good or self.is_cost_carried_forward) and self.docstatus == 1:
 			self.set_finished_good_status()
 
 		if self.docstatus == 0 and self.time_logs:
@@ -2396,7 +2418,7 @@ class JobCard(Document):
 	def auto_submit_job_card(self, auto_submit):
 		self.submit()
 
-		if not self.finished_good:
+		if not self.finished_good and not self.is_cost_carried_forward:
 			return
 
 		self.make_stock_entry_for_semi_fg_item(auto_submit)
@@ -2429,7 +2451,11 @@ class JobCard(Document):
 		query = (
 			frappe.qb.from_(table)
 			.select(Sum(table.process_loss_qty))
-			.where((table.purpose == "Manufacture") & (table.job_card == self.name) & (table.docstatus == 1))
+			.where(
+				(table.purpose.isin(["Manufacture", "Material Consumption for Manufacture"]))
+				& (table.job_card == self.name)
+				& (table.docstatus == 1)
+			)
 		)
 		return query.run()[0][0] or 0
 
@@ -2445,7 +2471,9 @@ class JobCard(Document):
 				"skip_material_transfer": self.skip_material_transfer,
 				"backflush_from_wip_warehouse": self.backflush_from_wip_warehouse,
 				"work_order": self.work_order,
-				"purpose": "Manufacture",
+				"purpose": "Material Consumption for Manufacture"
+				if self.is_cost_carried_forward
+				else "Manufacture",
 				"production_item": self.finished_good,
 				"company": self.company,
 				"wip_warehouse": self.wip_warehouse,
@@ -2460,6 +2488,9 @@ class JobCard(Document):
 
 		ste.make_stock_entry()
 		ste.stock_entry.flags.ignore_mandatory = True
+		if self.is_cost_carried_forward:
+			return
+
 		wo_doc = frappe.get_doc("Work Order", self.work_order)
 		# the stored cost may predate the current costing
 		wo_doc.calculate_operating_cost()

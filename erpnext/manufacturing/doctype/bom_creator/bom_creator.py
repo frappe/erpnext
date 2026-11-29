@@ -79,6 +79,7 @@ class BOMCreator(Document):
 		rm_cost_as_per: DF.Literal["Valuation Rate", "Last Purchase Rate", "Price List"]
 		routing: DF.Link | None
 		set_rate_based_on_warehouse: DF.Check
+		skip_semi_finished_goods: DF.Check
 		status: DF.Literal[
 			"Draft", "Submitted", "In Progress", "Completed", "Failed", "Superseded", "Cancelled"
 		]

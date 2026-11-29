@@ -106,7 +106,8 @@ class ManufactureEntry:
 
 		self.prepare_source_warehouse()
 		self.add_raw_materials()
-		self.add_finished_good()
+		if self.purpose == "Manufacture":
+			self.add_finished_good()
 
 	def prepare_source_warehouse(self):
 		self.source_wh = {}

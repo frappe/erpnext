@@ -132,7 +132,9 @@ frappe.ui.form.on("BOM", {
 		if (!steps.some((row) => row.is_final_finished_good)) {
 			const makes_bom_item = steps.filter((row) => row.finished_good === frm.doc.item);
 			const last_step = steps[steps.length - 1];
-			if (makes_bom_item.length === 1) {
+			if (frm.doc.skip_semi_finished_goods) {
+				last_step.is_final_finished_good = 1;
+			} else if (makes_bom_item.length === 1) {
 				makes_bom_item[0].is_final_finished_good = 1;
 			} else if (!makes_bom_item.length && !last_step.finished_good) {
 				last_step.is_final_finished_good = 1;
@@ -155,6 +157,10 @@ frappe.ui.form.on("BOM", {
 	},
 
 	track_semi_finished_goods(frm) {
+		frm.trigger("toggle_fields_for_semi_finished_goods");
+	},
+
+	skip_semi_finished_goods(frm) {
 		frm.trigger("toggle_fields_for_semi_finished_goods");
 	},
 
@@ -232,6 +238,10 @@ frappe.ui.form.on("BOM", {
 		}
 
 		const makes = row.finished_good ? escape(row.finished_good) : __("Output Item not set");
+		const output =
+			frm.doc.skip_semi_finished_goods && !row.is_final_finished_good
+				? __("Cost goes to the Last Step")
+				: `${__("Makes")} ${makes}`;
 		const last = row.is_final_finished_good
 			? ` <span class="text-muted">(${__("Last Step")})</span>`
 			: "";
@@ -247,7 +257,7 @@ frappe.ui.form.on("BOM", {
 
 		return `<div style="display:flex;align-items:center;gap:12px;height:40px;padding:0 12px;${border}">
 			<span class="ellipsis" style="flex:2;">${row.idx}. ${escape(row.operation || "")}</span>
-			<span class="ellipsis" style="flex:3;">${__("Makes")} ${makes}${last}</span>
+			<span class="ellipsis" style="flex:3;">${output}${last}</span>
 			<span style="flex:2;"><span class="indicator-pill no-indicator-dot ${color}">${status}</span></span>
 			<span style="flex:0 0 140px;text-align:right;white-space:nowrap;">${add_button}</span>
 		</div>`;

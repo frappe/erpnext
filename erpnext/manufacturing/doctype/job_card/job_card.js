@@ -146,7 +146,7 @@ frappe.ui.form.on("Job Card", {
 		if (!can_make_stock_entry) return;
 
 		frm.add_custom_button(
-			__("Record Output"),
+			doc.finished_good ? __("Record Output") : __("Consume Materials"),
 			() => frm.events.confirm_record_output(frm),
 			null,
 			"primary"
@@ -155,21 +155,17 @@ frappe.ui.form.on("Job Card", {
 
 	confirm_record_output(frm) {
 		const { doc } = frm;
+		const message = doc.finished_good
+			? __("This makes a Stock Entry that puts {0} made in this Job Card into {1}.", [
+					frappe.utils.escape_html(doc.finished_good),
+					frappe.utils.escape_html(doc.target_warehouse || __("the target warehouse")),
+			  ])
+			: __(
+					"This makes a Stock Entry that consumes the materials of this Job Card. Their cost goes into the item of the Last Step."
+			  );
 		const dialog = new frappe.ui.Dialog({
-			title: __("Record Output"),
-			fields: [
-				{
-					fieldtype: "HTML",
-					fieldname: "message",
-					options: `<p>${__(
-						"This makes a Stock Entry that puts {0} made in this Job Card into {1}.",
-						[
-							frappe.utils.escape_html(doc.finished_good),
-							frappe.utils.escape_html(doc.target_warehouse || __("the target warehouse")),
-						]
-					)}</p>`,
-				},
-			],
+			title: doc.finished_good ? __("Record Output") : __("Consume Materials"),
+			fields: [{ fieldtype: "HTML", fieldname: "message", options: `<p>${message}</p>` }],
 			primary_action_label: __("Save and Submit"),
 			primary_action() {
 				dialog.hide();
@@ -234,7 +230,7 @@ frappe.ui.form.on("Job Card", {
 
 		frm.events.setup_material_transfer_buttons(frm, has_items);
 
-		if (doc.docstatus == 1 && !doc.is_corrective_job_card && !doc.finished_good) {
+		if (doc.docstatus == 1 && !doc.is_corrective_job_card && !doc.track_semi_finished_goods) {
 			frm.trigger("setup_corrective_job_card");
 		}
 
