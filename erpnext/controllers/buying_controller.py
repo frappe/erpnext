@@ -482,6 +482,8 @@ class BuyingController(SubcontractingController):
 					party_type="Supplier",
 					doctype=self.doctype,
 					company=self.company,
+					posting_date=self.get("posting_date") or self.get("transaction_date"),
+					bill_date=self.get("bill_date"),
 					party_address=self.get("supplier_address"),
 					shipping_address=self.get("shipping_address"),
 					dispatch_address=self.get("dispatch_address"),
