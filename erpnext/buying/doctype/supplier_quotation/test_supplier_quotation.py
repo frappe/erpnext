@@ -311,7 +311,9 @@ class TestPurchaseOrder(ERPNextTestSuite):
 			frappe.ValidationError, update_child_qty_rate, "Supplier Quotation", trans_item, sq.name
 		)
 
-	@ERPNextTestSuite.change_settings("Buying Settings", {"maintain_same_rate": 1})
+	@ERPNextTestSuite.change_settings(
+		"Buying Settings", {"maintain_same_rate": 1, "maintain_same_rate_action": "Stop"}
+	)
 	def test_update_purchase_order_rate_same_as_supplier_quotation(self):
 		sq = frappe.copy_doc(self.globalTestRecords["Supplier Quotation"][0])
 		sq.submit()
@@ -323,8 +325,13 @@ class TestPurchaseOrder(ERPNextTestSuite):
 		trans_item = json.dumps(
 			[{"item_code": row.item_code, "rate": row.rate + 10, "qty": row.qty, "docname": row.name}]
 		)
-		self.assertRaises(
-			frappe.ValidationError, update_child_qty_rate, "Purchase Order", trans_item, po.name
+		self.assertRaisesRegex(
+			frappe.ValidationError,
+			"Rate must be same as Supplier Quotation",
+			update_child_qty_rate,
+			"Purchase Order",
+			trans_item,
+			po.name,
 		)
 
 	def test_update_child_qty_with_conversion_factor_after_purchase(self):
