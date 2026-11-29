@@ -405,6 +405,9 @@ def get_incoming_rate(args: dict | str, raise_error_if_no_rate: bool = True, fal
 	if isinstance(args, dict | frappe._dict):
 		check_company(args.get("company"))
 
+	if warehouse:
+		check_company(frappe.get_cached_value("Warehouse", warehouse, "company"))
+
 	return _get_incoming_rate(args, raise_error_if_no_rate, fallbacks)
 
 
