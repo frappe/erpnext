@@ -190,6 +190,7 @@ class TestUtils(ERPNextTestSuite):
 		from erpnext.accounts.utils import update_reference_in_payment_entry
 
 		pe = frappe.new_doc("Payment Entry")
+		pe.company = "_Test Company"
 		pe.payment_type = "Receive"
 		pe.party_type = "Customer"
 		pe.party = "_Test Customer"
@@ -227,6 +228,7 @@ class TestUtils(ERPNextTestSuite):
 		frappe.clear_cache(doctype="Payment Entry Reference")
 		try:
 			pe = frappe.new_doc("Payment Entry")
+			pe.company = "_Test Company"
 			pe.payment_type = "Receive"
 			pe.party_type = "Customer"
 			pe.party = "_Test Customer"
@@ -286,6 +288,7 @@ class TestUtils(ERPNextTestSuite):
 		from erpnext.accounts.utils import update_reference_in_payment_entry
 
 		pe = frappe.new_doc("Payment Entry")
+		pe.company = "_Test Company"
 		pe.payment_type = "Receive"
 		pe.party_type = "Customer"
 		pe.party = "_Test Customer"
