@@ -2,14 +2,13 @@
 # License: GNU General Public License v3. See license.txt
 
 import frappe
-from frappe import _
 from frappe.model import default_fields, get_permitted_fields, optional_fields
 from frappe.permissions import get_role_permissions
 
 from erpnext.projects.doctype.project.project_overview import check_access
 
-# The most tasks the Tasks tab loads. It groups, sorts and searches them in the browser, so it
-# loads them all at once rather than a page at a time.
+# The most tasks the Tasks tab loads, the newest first. It groups, sorts and searches them in the
+# browser, so it loads them all at once rather than a page at a time.
 TASK_LIMIT = 2000
 
 TASK_FIELDS = (
@@ -22,12 +21,9 @@ TASK_FIELDS = (
 	"_assign",
 	"parent_task",
 	"is_group",
-	"is_milestone",
-	"actual_time",
 	"lft",
 	"rgt",
 	"creation",
-	"modified",
 )
 # what the tab changes on a task in place; the rest is changed in the task's dialog
 EDITABLE_FIELDS = ("status", "priority")
@@ -52,12 +48,11 @@ def get_project_task_list(project: str) -> dict:
 		# the owner decides write access where a role grants it only to the task's owner
 		fields=["name", "owner", *fields],
 		filters={"project": project},
-		order_by="creation asc",
-		limit=TASK_LIMIT + 1,
+		# the newest, so a task just added is always there
+		order_by="creation desc",
+		limit=TASK_LIMIT,
 		ignore_permissions=False,
 	).run(as_dict=True)
-	truncated = len(rows) > TASK_LIMIT
-	rows = rows[:TASK_LIMIT]
 
 	set_top_parents(rows)
 	set_write_access(rows)
@@ -74,7 +69,6 @@ def get_project_task_list(project: str) -> dict:
 	return {
 		"project": project,
 		"tasks": rows,
-		"truncated": truncated,
 		"fields": [
 			"assigned_to" if field == "_assign" else field for field in fields if field not in ("lft", "rgt")
 		],

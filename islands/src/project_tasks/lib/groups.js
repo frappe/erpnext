@@ -2,24 +2,24 @@ import { is_done, matches_search } from "./tasks.js";
 
 const __ = (...args) => window.__(...args);
 
-// statuses the system sets, so a task can't be added straight into them
-const SYSTEM_STATUSES = ["Overdue", "Template"];
-// shown even when empty, so there's always a place to add a task
-const ALWAYS_SHOWN = ["Open", "Working"];
 // finished groups start folded
 export const FOLDED_STATUSES = ["Completed", "Cancelled"];
 
-/** One group per status, in the order of the Status field's options. */
+/**
+ * One group per status, in the order of the Status field's options, then the tasks whose status is
+ * empty or no longer an option, as Customize Form can change them.
+ */
 export function status_groups(work, statuses = []) {
-	return statuses
+	const groups = statuses
 		.map((status) => ({
 			key: status,
 			label: __(status),
 			items: work.filter((task) => task.status === status),
-			defaults: { status },
-			can_add: !SYSTEM_STATUSES.includes(status) && status !== "Cancelled",
 		}))
-		.filter((group) => group.items.length || ALWAYS_SHOWN.includes(group.key));
+		.filter((group) => group.items.length);
+	const other = work.filter((task) => !statuses.includes(task.status));
+	if (other.length) groups.push({ key: "", label: __("No status"), items: other });
+	return groups;
 }
 
 /** A top-level parent task: grouped by parent task, it is a card's header, not a row. */
@@ -59,8 +59,6 @@ export function parent_groups(tasks, rows, text = "") {
 						under.filter((task) => !is_done(task)).flatMap((task) => task.assigned_to || [])
 					),
 				],
-				defaults: { parent_task: phase.name },
-				can_add: true,
 			};
 		})
 		.filter((group) => !text || group.items.length || found(group.phase));
@@ -71,8 +69,6 @@ export function parent_groups(tasks, rows, text = "") {
 			label: __("No parent task"),
 			phase: null,
 			items: loose,
-			defaults: {},
-			can_add: true,
 		});
 	}
 	return groups;
