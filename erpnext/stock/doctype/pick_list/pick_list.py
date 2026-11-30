@@ -40,6 +40,7 @@ from erpnext.stock.serial_batch_bundle import (
 	get_serial_nos_from_bundle,
 	set_bundle_header_values,
 )
+from erpnext.utilities.query import get_user_permission_conditions_qb
 from erpnext.utilities.transaction_base import TransactionBase
 
 
@@ -2318,6 +2319,10 @@ def get_pick_list_query(doctype, txt, searchfield, start, page_len, filters):
 		.where(customer == filters.get("customer"))
 		.groupby(PICK_LIST.name)
 	)
+
+	for permission_doctype, table in (("Pick List", PICK_LIST), ("Sales Order", SALES_ORDER)):
+		for condition in get_user_permission_conditions_qb(permission_doctype, table):
+			query = query.where(condition)
 
 	if filters.get("sales_order"):
 		query = query.where(PICK_LIST_ITEM.sales_order == filters.get("sales_order"))
