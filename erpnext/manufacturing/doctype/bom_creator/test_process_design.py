@@ -187,6 +187,16 @@ class TestProcessDesign(ERPNextTestSuite):
 		self.assertNotIn("<strong>", errors)
 		self.assertIn("_Test Ketchup Design step 1", errors)
 
+	def test_plant_builder_design_check_skips_stage_outputs(self):
+		from erpnext.manufacturing.page.plant_builder.plant_builder import check_design
+
+		design = make_ketchup_design().as_dict()
+		design.skip_semi_finished_goods = 1
+		for stage in design.operations:
+			stage.output_item = None
+
+		self.assertEqual(check_design(design)["errors"], [])
+
 	def test_plant_builder_design_check_needs_workstation_read(self):
 		from erpnext.manufacturing.page.plant_builder.plant_builder import check_design
 

@@ -80,6 +80,10 @@ frappe.ui.form.on("BOM Creator", {
 		frm.design_view?.refresh();
 	},
 
+	skip_semi_finished_goods(frm) {
+		frm.design_view?.render();
+	},
+
 	raw_material_warehouse(frm) {
 		frm.design_view?.render();
 	},

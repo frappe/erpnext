@@ -6,7 +6,7 @@ import SetupStatus from "../components/setup/SetupStatus.vue";
 import LoadFailed from "../components/LoadFailed.vue";
 import StagesSection from "../components/setup/StagesSection.vue";
 import { __, call } from "../lib/api";
-import { READ_ONLY, toScenePlant } from "../lib/plant";
+import { READ_ONLY, SKIPS_SEMI_FINISHED_GOODS, toScenePlant } from "../lib/plant";
 import { designRows, fromDesign, rowsKey, toDesign } from "../lib/design";
 import { previewView } from "../lib/scene";
 import { num } from "../lib/format";
@@ -15,7 +15,13 @@ import { useLoad } from "../lib/load";
 const props = defineProps({ design: Object, readOnly: Boolean });
 const emit = defineEmits(["change", "update"]);
 
-const HEADER_FIELDS = ["design_name", "item_code", "qty", "raw_material_warehouse"];
+const HEADER_FIELDS = [
+	"design_name",
+	"item_code",
+	"qty",
+	"raw_material_warehouse",
+	"skip_semi_finished_goods",
+];
 
 const catalog = ref(null);
 const doc = ref(null);
@@ -24,6 +30,10 @@ const animate = ref(true);
 const focus = ref(null);
 const readOnly = computed(() => props.readOnly);
 provide(READ_ONLY, readOnly);
+provide(
+	SKIPS_SEMI_FINISHED_GOODS,
+	computed(() => Boolean(props.design?.skip_semi_finished_goods))
+);
 
 let emittedKey = null;
 let checkTimer = null;
