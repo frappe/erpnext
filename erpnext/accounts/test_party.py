@@ -1,12 +1,16 @@
 import frappe
+from frappe.utils import getdate
 
 from erpnext.accounts.doctype.pos_profile.test_pos_profile import make_pos_profile
 from erpnext.accounts.party import (
 	get_address_tax_category,
 	get_default_price_list,
+	get_due_date,
 	get_party_details,
 	set_price_list,
+	validate_due_date,
 )
+from erpnext.controllers.accounts_controller import get_payment_terms
 from erpnext.tests.permission_test_utils import make_fenced_user
 from erpnext.tests.utils import ERPNextTestSuite
 
@@ -162,6 +166,32 @@ class PartyTestCase(ERPNextTestSuite):
 		self.assertEqual(
 			tax_category(address_without_category, self.create_customer().name, pos_profile.name),
 			"_Test Tax Category 3",
+		)
+
+	@ERPNextTestSuite.change_settings("Accounts Settings", {"credit_controller": ""})
+	def test_zero_credit_days_template_should_limit_the_due_date(self):
+		template = frappe.new_doc("Payment Terms Template")
+		template.template_name = frappe.generate_hash(length=10)
+		template.append(
+			"terms",
+			{"invoice_portion": 100, "due_date_based_on": "Day(s) after invoice date", "credit_days": 0},
+		)
+		template.insert()
+
+		(term,) = get_payment_terms(template.name, "2026-04-23", 100, 100, bill_date="2026-04-22")
+		self.assertEqual(getdate(term.due_date), getdate("2026-04-22"))
+		due_date = get_due_date(
+			"2026-04-23", "Supplier", "_Test Supplier", bill_date="2026-04-22", template_name=template.name
+		)
+		self.assertEqual(getdate(due_date), getdate("2026-04-22"))
+		validate_due_date("2026-04-22", term.due_date, "2026-04-22", template.name, "Purchase Invoice")
+		self.assertRaises(
+			frappe.ValidationError,
+			validate_due_date,
+			"2026-04-23",
+			"2026-05-23",
+			template_name=template.name,
+			doctype="Sales Invoice",
 		)
 
 	def create_address(self, tax_category=None):
