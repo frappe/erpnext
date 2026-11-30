@@ -380,6 +380,10 @@ def create_payment_entry_bts(
 	pe.project = project
 	pe.cost_center = cost_center
 
+	# the ledger rounds the party amount, so round it here to book the residual as exchange gain/loss
+	party_amount = "paid_amount" if payment_type == "Receive" else "received_amount"
+	pe.set(party_amount, flt(pe.get(party_amount), pe.precision(party_amount)))
+
 	if company_bank_account:
 		pe.bank_account = company_bank_account
 
