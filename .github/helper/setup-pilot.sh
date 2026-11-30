@@ -65,12 +65,6 @@ else
     pilot -b frappe-bench set-bench-config mariadb_password root
 fi
 pilot -b frappe-bench init --skip-frontend ${frappecommit:+--commit "$frappecommit"}
-if "$github_hosted"; then
-    if ! command -v wkhtmltopdf >/dev/null; then
-        wget -qO /tmp/wkhtmltox.deb https://github.com/wkhtmltopdf/packaging/releases/download/0.12.6.1-2/wkhtmltox_0.12.6.1-2.jammy_amd64.deb
-        sudo apt-get install -y -qq /tmp/wkhtmltox.deb
-    fi
-fi
 if [ "$DB" = postgres ] || "$mariadb_server"; then
     pilot -b frappe-bench frappe setup-chrome
 fi
