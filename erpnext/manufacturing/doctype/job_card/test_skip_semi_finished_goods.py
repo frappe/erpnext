@@ -1,6 +1,7 @@
 import frappe
 from frappe.utils import add_days, flt, today
 
+from erpnext.manufacturing.doctype.job_card.mapper import make_stock_entry as make_transfer_entry
 from erpnext.manufacturing.doctype.routing.test_routing import setup_operations
 from erpnext.manufacturing.doctype.work_order.test_work_order import make_wo_order_test_record
 from erpnext.stock.doctype.item.test_item import make_item
@@ -43,8 +44,8 @@ class TestSkipSemiFinishedGoods(ERPNextTestSuite):
 		)
 		return bom.insert()
 
-	def make_work_order(self, qty=5):
-		bom = self.make_bom()
+	def make_work_order(self, qty=5, **values):
+		bom = self.make_bom(**values)
 		bom.submit()
 		make_stock_entry(
 			item_code=self.flour,
@@ -128,6 +129,27 @@ class TestSkipSemiFinishedGoods(ERPNextTestSuite):
 		self.assertEqual(job_card.items[0].consumed_qty, 10)
 		self.assertEqual(job_card.manufactured_qty, 5)
 		self.assertEqual(job_card.status, "Completed")
+
+	def test_skipped_step_consumes_what_was_transferred(self):
+		frappe.db.set_single_value("Manufacturing Settings", "backflush_raw_materials_based_on", "BOM")
+		frappe.db.set_single_value("Manufacturing Settings", "job_card_excess_transfer", 1)
+		work_order = self.make_work_order(backflush_based_on="Material Transferred for Manufacture")
+		work_order.cancel()
+		work_order = frappe.copy_doc(work_order)
+		work_order.update({"skip_transfer": 0, "wip_warehouse": "_Test Warehouse - _TC"})
+		for row in work_order.operations:
+			row.skip_material_transfer = 0
+		work_order.submit()
+		job_card = frappe.get_doc(
+			"Job Card", {"work_order": work_order.name, "operation_id": work_order.operations[0].name}
+		)
+		make_stock_entry(item_code=self.flour, target=self.warehouse, qty=1, basic_rate=100)
+		transfer = frappe.get_doc(make_transfer_entry(job_card.name))
+		transfer.items[0].qty = transfer.items[0].transfer_qty = 11
+		transfer.submit()
+
+		entry = self.make_entry(self.complete_step(work_order, 0, 5, 1))
+		self.assertEqual([(row.item_code, row.qty) for row in entry.items], [(self.flour, 11)])
 
 	def test_last_step_carries_cost_of_skipped_step(self):
 		work_order = self.make_work_order()
