@@ -2077,8 +2077,6 @@ def setup_pricing_rule_data():
 		).insert()
 
 
-<<<<<<< HEAD
-<<<<<<< HEAD
 def delete_existing_pricing_rules():
 	for doctype in [
 		"Pricing Rule",
@@ -2087,18 +2085,28 @@ def delete_existing_pricing_rules():
 		"Pricing Rule Brand",
 	]:
 		frappe.db.sql(f"delete from `tab{doctype}`")
-=======
-def make_box_item_with_min_qty_pricing_rule():
-	"""0.57 Box x 100 is 56.99999999999999 Nos, just below the rule's Min Qty of 57."""
-=======
+
+
 def make_box_item_with_pricing_rule(**rule_fields):
 	"""Item in Nos with a Box of 100, so 0.57 Box is 56.99999999999999 Nos."""
->>>>>>> 2e50ad2 (test(accounts): a max qty rule in its own UOM applies at its boundary)
 	item = make_item(properties={"stock_uom": "Nos"}, uoms=[{"uom": "Box", "conversion_factor": 100}])
 	make_item_price(item.name, "_Test Price List", 100)
-	make_item_pricing_rule(item.name, discount_percentage=10, **rule_fields)
+	frappe.get_doc(
+		{
+			"doctype": "Pricing Rule",
+			"title": frappe.generate_hash(length=10),
+			"company": "_Test Company",
+			"currency": "INR",
+			"selling": 1,
+			"apply_on": "Item Code",
+			"price_or_product_discount": "Price",
+			"rate_or_discount": "Discount Percentage",
+			"discount_percentage": 10,
+			"items": [{"item_code": item.name, "uom": rule_fields.pop("uom", None)}],
+			**rule_fields,
+		}
+	).insert()
 	return item
->>>>>>> 0505c70 (test(accounts): price list applies a min qty pricing rule despite float noise)
 
 
 def get_box_item_details(item_code):
