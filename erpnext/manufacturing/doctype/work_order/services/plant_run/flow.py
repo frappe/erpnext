@@ -84,7 +84,17 @@ class PlantFlow:
 			if (row.item_code, row.source_warehouse) == (item_code, warehouse)
 		)
 
+	def get_earlier_stages(self, idx):
+		sequence_id = self.get_stage(idx).sequence_id
+		return [row for row in self.stages if row.sequence_id < sequence_id]
+
+	def waits_for_earlier_stages(self, idx):
+		return self.plan.skips_semi_finished_goods and bool(self.get_earlier_stages(idx))
+
 	def has_input(self, idx):
+		if self.waits_for_earlier_stages(idx):
+			return flt(self.get_output_limit(idx)) > EPSILON
+
 		inputs = self.get_inputs(idx)
 		return not inputs or (
 			all(row.made_qty > 0 for row in inputs) and any(row.waiting_qty > EPSILON for row in inputs)
@@ -94,6 +104,9 @@ class PlantFlow:
 		cards = self.get_cards(idx)
 		if not cards or any(card.docstatus == 0 for card in cards):
 			return False
+		if self.waits_for_earlier_stages(idx):
+			earlier = self.get_earlier_stages(idx)
+			return all(self.is_done(row.idx) for row in earlier) and not self.has_input(idx)
 		return all(self.is_done(row.stage_idx) and row.waiting_qty <= EPSILON for row in self.get_inputs(idx))
 
 	def get_lot_share(self, idx, passed):
@@ -112,7 +125,7 @@ class PlantFlow:
 
 	def get_output_limit(self, idx):
 		stage = self.get_stage(idx)
-		earlier = [row for row in self.stages if row.sequence_id < stage.sequence_id]
+		earlier = self.get_earlier_stages(idx)
 		if not earlier:
 			return None
 
@@ -134,14 +147,14 @@ class PlantFlow:
 
 	def get_planned_output(self, idx, share):
 		stage = self.get_stage(idx)
-		round_down = math_floor if is_whole_number(stage.output_item) else floor_qty
+		round_down = math_floor if is_whole_number(stage.count_item) else floor_qty
 		total = self.get_operation_qty(stage) * (self.get_done_share(idx) + share)
 		planned = round_down(total) - self.get_done_qty(idx)
 		limit = self.get_output_limit(idx)
 		return round_down(max(planned if limit is None else min(planned, limit), 0))
 
 	def get_closing_qty(self, idx):
-		round_up = math_ceil if is_whole_number(self.get_stage(idx).output_item) else ceil_qty
+		round_up = math_ceil if is_whole_number(self.get_stage(idx).count_item) else ceil_qty
 		order = self.work_order
 		return round_up(flt(order.qty) - flt(order.produced_qty) - flt(order.process_loss_qty))
 

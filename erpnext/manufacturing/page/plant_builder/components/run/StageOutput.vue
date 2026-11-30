@@ -31,11 +31,12 @@ const outputWeight = computed(() => {
 	return factor ? num(local.output[props.stage.idx]) / factor : null;
 });
 const unit = computed(() => plural(props.stage.output.uom || ""));
-const outputLabel = computed(() =>
-	props.meta.pack
-		? __("Good {0}", [unit.value.toLowerCase()])
-		: __("{0} Made ({1})", [props.stage.output.item_name, props.stage.output.uom])
-);
+const outputLabel = computed(() => {
+	const output = props.stage.output;
+	if (props.meta.pack) return __("Good {0}", [unit.value.toLowerCase()]);
+	if (output.carries_cost) return __("Quantity Done ({0})", [output.uom]);
+	return __("{0} Made ({1})", [output.item_name, output.uom]);
+});
 
 const errors = computed(() => {
 	const output = num(local.output[props.stage.idx]);
@@ -96,7 +97,12 @@ const facts = computed(() => {
 	return [
 		wentIn,
 		...(props.stage.output.uom !== plan.value.weight_uom
-			? [[__("Made"), `${fmt(round(outputWeight.value))} ${plan.value.weight_uom}`]]
+			? [
+					[
+						props.stage.output.carries_cost ? __("Done") : __("Made"),
+						`${fmt(round(outputWeight.value))} ${plan.value.weight_uom}`,
+					],
+			  ]
 			: []),
 		[
 			__("Lost in this stage"),

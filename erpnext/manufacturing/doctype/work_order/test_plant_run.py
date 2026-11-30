@@ -421,9 +421,67 @@ class TestPlantRun(ERPNextTestSuite):
 		self.assertEqual(frappe.db.get_value("Job Card", job_card.name, "status"), "Cancelled")
 		self.assertEqual(frappe.db.get_value("Workstation", "_Test Mixer", "status"), "Off")
 
+	def test_run_skipping_semi_finished_goods_carries_cost_to_the_last_stage(self):
+		stock_ketchup_materials()
+		work_order = make_skipped_ketchup_work_order()
+		with minutes_ago(200):
+			PlantRun(work_order.name).start()
+		flow = PlantRun(work_order.name).get_flow()
+		self.assertEqual([flow.has_input(stage.idx) for stage in flow.stages], [True, False, False])
+
+		run_stage(work_order, 180, 150, output_qty=1990, stage=1)
+		job_card = PlantRun(work_order.name).get_open_job_card(2)
+		self.assertFalse(job_card.items)
+		with minutes_ago(100):
+			PlantRun(work_order.name).produce(job_card.name, 1990)
+		run_stage(work_order, 80, 45, output_qty=1990, stage=3)
+
+		work_order.reload()
+		self.assertEqual((work_order.status, work_order.produced_qty), ("Completed", 1990))
+		entries = frappe.get_all(
+			"Stock Entry",
+			filters={"work_order": work_order.name, "docstatus": 1},
+			fields=["name", "purpose"],
+		)
+		purposes = sorted(entry.purpose for entry in entries)
+		self.assertEqual(purposes.count("Manufacture"), 1)
+		self.assertEqual(purposes.count("Material Consumption for Manufacture"), 1)
+
+		consumption = next(
+			row.name for row in entries if row.purpose == "Material Consumption for Manufacture"
+		)
+		manufacture = frappe.get_doc(
+			"Stock Entry", next(row.name for row in entries if row.purpose == "Manufacture")
+		)
+		consumed_value = -sum(
+			frappe.get_all(
+				"Stock Ledger Entry",
+				filters={"voucher_no": consumption, "is_cancelled": 0},
+				pluck="stock_value_difference",
+			)
+		)
+		carried = [
+			(row.operation_id, row.amount) for row in manufacture.additional_costs if row.has_carried_cost
+		]
+		self.assertEqual(carried, [(work_order.operations[0].name, consumed_value)])
+
+		state = PlantRunState(PlantRun(work_order.name)).as_dict()
+		self.assertEqual([stage.phase for stage in state.stages], ["done", "done", "done"])
+		self.assertEqual([stage.output.carries_cost for stage in state.stages], [True, True, False])
+		self.assertEqual(state.stages[1].output.completed_qty, 1990)
+
 
 def make_ketchup_work_order(qty=2000):
 	return make_process_work_order(make_ketchup_bom(make_ketchup_design()), qty)
+
+
+def make_skipped_ketchup_work_order(qty=2000):
+	design = make_ketchup_design()
+	design.skip_semi_finished_goods = 1
+	for stage in design.operations:
+		stage.output_item = None
+	design.save()
+	return make_process_work_order(make_ketchup_bom(design), qty)
 
 
 def start_with_sugar_batches():

@@ -28,12 +28,14 @@ const meta = computed(() => {
 		  ])
 		: __("{0} for {1} minutes.", [__(machine.value.verb), fmt(props.stage.planned_minutes)]) +
 		  (loss > 0 ? " " + __("About {0}% of the weight is lost here.", [fmt(loss)]) : "");
-	return {
-		pack,
-		instruction,
-		action: pack ? __("Produce Finished Goods") : __("Produce {0}", [props.stage.output.item_name]),
-	};
+	return { pack, instruction, action: actionLabel(pack) };
 });
+
+function actionLabel(pack) {
+	if (pack) return __("Produce Finished Goods");
+	if (props.stage.output.carries_cost) return __("Complete {0}", [props.stage.stage_name]);
+	return __("Produce {0}", [props.stage.output.item_name]);
+}
 
 const canStart = computed(() => props.stage.can_start && run.state.value.work_order.docstatus === 1);
 const status = computed(() => {
@@ -66,12 +68,14 @@ const badge = computed(() => {
 });
 const waitingFor = computed(() => {
 	const stages = props.stage.inputs.filter((row) => row.waiting_qty <= 0).map((row) => row.stage_name);
-	return [...new Set(stages)];
+	return [...new Set([...stages, ...(props.stage.waits_for || [])])];
 });
 const subtitle = computed(() => {
 	const { output, lot, phase, workstation } = props.stage;
 	if (phase === "done") {
-		const made = __("Made {0} {1} {2}", [fmt(output.completed_qty), output.uom, output.item_name]);
+		const made = output.carries_cost
+			? __("Done {0} {1}", [fmt(output.completed_qty), output.uom])
+			: __("Made {0} {1} {2}", [fmt(output.completed_qty), output.uom, output.item_name]);
 		return lot > 1 ? `${made} · ${__("{0} lots", [lot])}` : made;
 	}
 	if (

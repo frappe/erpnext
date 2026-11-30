@@ -28,13 +28,6 @@ class PlantRun:
 				).format(work_order)
 			)
 
-		if self.work_order.skip_semi_finished_goods:
-			frappe.throw(
-				_(
-					"Work Order {0} skips semi-finished goods, so its stages have no output for the Plant Builder to move"
-				).format(work_order)
-			)
-
 	def get_flow(self):
 		return PlantFlow(self.work_order)
 
@@ -179,8 +172,10 @@ class PlantRun:
 		job_card = self.get_job_card(job_card)
 		if job_card.is_paused:
 			frappe.throw(_("Resume the Work Order before you record the output"))
-		if not any(flt(row.transferred_qty) for row in job_card.items):
+		if job_card.items and not any(flt(row.transferred_qty) for row in job_card.items):
 			frappe.throw(_("Consume the materials of this stage first"))
+		if not job_card.items:
+			job_card.db_set("for_quantity", Lot(self.get_flow(), job_card, {}).for_quantity)
 
 		if readings and job_card.quality_inspection_template:
 			readings = [{**row, "reading_value": str(row.get("reading_value") or "")} for row in readings]
@@ -192,7 +187,10 @@ class PlantRun:
 		if output_qty + rejected_qty > for_quantity + EPSILON:
 			frappe.throw(
 				_("You cannot make more than {0} {1} from the materials that went in").format(
-					for_quantity, frappe.get_cached_value("Item", job_card.finished_good, "stock_uom")
+					for_quantity,
+					frappe.get_cached_value(
+						"Item", job_card.finished_good or self.work_order.production_item, "stock_uom"
+					),
 				)
 			)
 
@@ -208,7 +206,8 @@ class PlantRun:
 	def make_lots(self):
 		flow = self.get_flow()
 		for stage in flow.stages:
-			if stage.inputs and not flow.get_open_card(stage.idx) and flow.has_input(stage.idx):
+			waits = stage.inputs or flow.waits_for_earlier_stages(stage.idx)
+			if waits and not flow.get_open_card(stage.idx) and flow.has_input(stage.idx):
 				self.make_lot(flow, stage)
 
 	def make_lot(self, flow, stage):

@@ -347,7 +347,7 @@ class JobCard(Document):
 
 	def get_manufactured_qty(self):
 		if self.is_cost_carried_forward:
-			return self.get_consumed_for_qty()
+			return self.get_consumed_for_qty() if self.items else flt(self.total_completed_qty)
 
 		table_name = "Subcontracting Receipt Item" if self.is_subcontracted else "Stock Entry"
 
@@ -1143,12 +1143,16 @@ class JobCard(Document):
 		self.validate_later_operations()
 		self.update_work_order()
 		self.set_transferred_qty()
+		if self.is_cost_carried_forward and not self.items:
+			self.set_manufactured_qty()
 
 	def on_cancel(self):
 		self.ignore_linked_doctypes = ("Quality Inspection",)
 		self.validate_later_operations()
 		self.update_work_order()
 		self.set_transferred_qty()
+		if self.is_cost_carried_forward and not self.items:
+			self.update_semi_finished_good_details()
 
 	def validate_inspection(self):
 		bom_inspection_required = frappe.get_value("BOM", self.bom_no, "inspection_required")
@@ -2418,7 +2422,7 @@ class JobCard(Document):
 	def auto_submit_job_card(self, auto_submit):
 		self.submit()
 
-		if not self.finished_good and not self.is_cost_carried_forward:
+		if not self.finished_good and not (self.is_cost_carried_forward and self.items):
 			return
 
 		self.make_stock_entry_for_semi_fg_item(auto_submit)
