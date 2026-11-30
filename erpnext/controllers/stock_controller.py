@@ -512,16 +512,30 @@ class StockController(AccountsController):
 		items = frappe.get_all(
 			"Delivery Note Item",
 			filters={"parent": self.name, "parenttype": "Delivery Note"},
-			fields=["name", "qty", "returned_qty", "rate", "amount", "billed_amt", "closed"],
+			fields=[
+				"name",
+				"qty",
+				"returned_qty",
+				"conversion_factor",
+				"rate",
+				"amount",
+				"billed_amt",
+				"closed",
+			],
 		)
 		# A written off row leaves the basis. Once every row is written off there is
 		# nothing left to measure against, so fall back to the whole table.
 		items = [item for item in items if not item.closed] or items
 
+		returned_qty_by_row = {
+			item.name: flt(item.returned_qty) / (flt(item.conversion_factor) or 1) for item in items
+		}
 		weigh_by_amount = any(flt(item.amount) for item in items)
 		total_value = sum(flt(item.amount) if weigh_by_amount else abs(flt(item.qty)) for item in items)
 		total_returned = sum(
-			flt(item.returned_qty) * flt(item.rate) if weigh_by_amount else abs(flt(item.returned_qty))
+			flt(item.returned_qty) * flt(item.rate)
+			if weigh_by_amount
+			else abs(returned_qty_by_row[item.name])
 			for item in items
 		)
 		# Preserve the original basis once the entire Delivery Note is returned.
@@ -529,7 +543,7 @@ class StockController(AccountsController):
 
 		total_ref = total_billed = 0.0
 		for item in items:
-			basis_qty = flt(item.qty) - flt(item.returned_qty)
+			basis_qty = flt(item.qty) - returned_qty_by_row[item.name]
 			if weigh_by_amount:
 				ref = abs(
 					flt(item.amount)
