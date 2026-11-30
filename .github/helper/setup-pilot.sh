@@ -101,6 +101,8 @@ if [ ! -f sites/assets/assets.json ]; then
 fi
 pilot build --apps frappe payments erpnext
 pilot new-site test_site --admin-password admin --apps frappe payments erpnext --skip-assets
+# Pilot enables the scheduler on new sites; bench left it off.
+pilot -b frappe-bench frappe --site test_site disable-scheduler
 
 python - <<'PYTHON'
 import json
