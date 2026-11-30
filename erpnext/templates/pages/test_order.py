@@ -160,3 +160,27 @@ class TestOrder(ERPNextTestSuite):
 		self.assertEqual(page.select_one(".order-rate").get_text(strip=True), "")
 		self.assertNotIn("987.65", html)
 		self.assertNotIn("2,962.95", html)
+
+	def test_refused_and_missing_documents_render_the_same_page(self):
+		portal_user = make_portal_user("_test_portal_payer@example.com", "_Test Customer")
+		other_customers_order = make_sales_order(customer="_Test Customer 1").name
+		self.addCleanup(setattr, frappe.local, "request", None)
+
+		for user, doctype, name in (
+			("Guest", "Sales Order", other_customers_order),
+			("Guest", "User", "Administrator"),
+			(portal_user, "Sales Order", other_customers_order),
+			(portal_user, "Customer", "_Test Customer"),
+		):
+			with self.subTest(user=user, doctype=doctype), as_user(user):
+				self.assertEqual(
+					render_order_page(doctype, name), render_order_page(doctype, "_test-missing-document")
+				)
+
+
+def render_order_page(doctype, name):
+	with patch.dict(frappe.form_dict, {"doctype": doctype, "name": name}):
+		html = get_html_for_route("/order")
+
+	# only the page body; the first render in a process can add footer scripts
+	return str(BeautifulSoup(html, "html.parser").find("main"))
