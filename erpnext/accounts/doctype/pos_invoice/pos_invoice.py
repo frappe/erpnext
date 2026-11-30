@@ -638,8 +638,14 @@ class POSInvoice(SalesInvoice):
 		if self.customer and not (self.loyalty_program or self.is_return):
 			LoyaltyService(self).set_loyalty_program()
 
-		if self.redeem_loyalty_points and (
-			not self.loyalty_redemption_account or not self.loyalty_redemption_cost_center
+		# check before anything reads the program: a customer with no program must be refused
+		if self.redeem_loyalty_points and self.loyalty_points:
+			validate_loyalty_points(self, self.loyalty_points)
+
+		if (
+			self.redeem_loyalty_points
+			and self.loyalty_program
+			and (not self.loyalty_redemption_account or not self.loyalty_redemption_cost_center)
 		):
 			expense_account, cost_center = frappe.db.get_value(
 				"Loyalty Program", self.loyalty_program, ["expense_account", "cost_center"]
@@ -648,9 +654,6 @@ class POSInvoice(SalesInvoice):
 				self.loyalty_redemption_account = expense_account
 			if not self.loyalty_redemption_cost_center:
 				self.loyalty_redemption_cost_center = cost_center
-
-		if self.redeem_loyalty_points and self.loyalty_program and self.loyalty_points:
-			validate_loyalty_points(self, self.loyalty_points)
 
 	def set_status(self, update=False, status=None, update_modified=True):
 		if self.is_new():

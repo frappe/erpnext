@@ -1491,6 +1491,21 @@ class TestPOSInvoice(POSInvoiceTestMixin):
 		pos.loyalty_points = -5
 		self.assertRaisesRegex(frappe.ValidationError, "must be greater than 0", pos.save)
 
+	def test_redeem_without_program_is_refused(self):
+		customer = "Test Loyalty Customer"
+		frappe.db.set_value("Customer", customer, "loyalty_program", None)
+
+		pos = create_pos_invoice(customer=customer, rate=1000, do_not_save=1)
+		pos.redeem_loyalty_points = 1
+		pos.loyalty_points = 10
+		pos.loyalty_amount = 500
+		# with both accounts given, nothing reads the program, so only the points check can refuse it
+		pos.loyalty_redemption_account = "Loyalty - _TC"
+		pos.loyalty_redemption_cost_center = "Main - _TC"
+		pos.append("payments", {"mode_of_payment": "Cash", "amount": 500})
+
+		self.assertRaisesRegex(frappe.ValidationError, "not enrolled in a Loyalty Program", pos.insert)
+
 	def test_consolidation_does_not_count_coupon_again(self):
 		rule = frappe.get_doc(
 			{
