@@ -511,6 +511,9 @@ class SalesOrder(SellingController):
 			}
 		)
 
+		self.validate_maintain_same_rate()
+
+	def validate_maintain_same_rate(self):
 		if cint(frappe.get_single_value("Selling Settings", "maintain_same_sales_rate")):
 			self.validate_rate_with_reference_doc([["Quotation", "prevdoc_docname", "quotation_item"]])
 
@@ -687,7 +690,9 @@ class SalesOrder(SellingController):
 		if status == "Draft" and self.docstatus == 1:
 			self.check_credit_limit()
 		self.update_reserved_qty()
-		self.update_subcontracting_order_status()
+		# hold and reopen leave the inward orders as they are: a user may have closed them on purpose
+		if status == "Closed":
+			self.close_inward_orders()
 		self.notify_update()
 		clear_doctype_notifications(self)
 		self.update_blanket_order()
@@ -701,7 +706,7 @@ class SalesOrder(SellingController):
 				)
 			)
 
-	def update_subcontracting_order_status(self):
+	def close_inward_orders(self):
 		from erpnext.subcontracting.doctype.subcontracting_inward_order.subcontracting_inward_order import (
 			set_subcontracting_inward_order_status as update_scio_status,
 		)
@@ -710,7 +715,7 @@ class SalesOrder(SellingController):
 			for scio in frappe.get_all(
 				"Subcontracting Inward Order", {"sales_order": self.name, "docstatus": 1}, pluck="name"
 			):
-				update_scio_status(scio, "Closed" if self.status == "Closed" else None)
+				update_scio_status(scio, "Closed")
 
 	def update_reserved_qty(self, so_item_rows=None):
 		"""update requested qty (before ordered_qty is updated)"""
@@ -2005,7 +2010,7 @@ def make_purchase_order(source_name, selected_items=None, target_doc=None):
 		target.run_method("calculate_taxes_and_totals")
 
 	def update_item(source, target, source_parent):
-		target.schedule_date = source.delivery_date
+		target.schedule_date = max(getdate(source.delivery_date or nowdate()), getdate(nowdate()))
 		target.qty = qty_to_order[source.name]
 		target.stock_qty = target.qty * flt(source.conversion_factor)
 		target.project = source_parent.project
@@ -2127,7 +2132,9 @@ def set_delivery_date(items, sales_order):
 
 	for item in items:
 		if item.product_bundle:
-			item.schedule_date = delivery_by_item[item.product_bundle]
+			item.schedule_date = max(
+				getdate(delivery_by_item.get(item.product_bundle) or nowdate()), getdate(nowdate())
+			)
 
 
 def is_product_bundle(item_code):
@@ -2171,6 +2178,8 @@ def make_work_orders(items: str, sales_order: str, company: str, project: str | 
 @frappe.whitelist()
 def make_production_plan(source_name, target_doc=None):
 	sales_order = frappe.get_doc("Sales Order", source_name)
+	sales_order.check_permission("read")
+	frappe.has_permission("Production Plan", "create", throw=True)
 
 	production_plan = frappe.new_doc(
 		"Production Plan",

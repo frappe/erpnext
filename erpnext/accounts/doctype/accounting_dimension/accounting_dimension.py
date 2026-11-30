@@ -7,6 +7,7 @@ import json
 import frappe
 from frappe import _, scrub
 from frappe.custom.doctype.custom_field.custom_field import create_custom_field
+from frappe.custom.doctype.property_setter.property_setter import make_property_setter
 from frappe.database.schema import validate_column_name
 from frappe.model import core_doctypes_list
 from frappe.model.document import Document
@@ -122,6 +123,7 @@ class AccountingDimension(Document):
 			frappe.enqueue(
 				make_dimension_in_accounting_doctypes, doc=self, queue="long", enqueue_after_commit=True
 			)
+		update_dimension_filter_options()
 
 	def on_trash(self):
 		if frappe.in_test:
@@ -234,8 +236,31 @@ def delete_accounting_dimension(doc):
 	budget_against_property.value = "\nCost Center\nProject\n" + "\n".join(value_list)
 	budget_against_property.save()
 
+	for name in frappe.get_all(
+		"Accounting Dimension Filter", filters={"accounting_dimension": doc.document_type}, pluck="name"
+	):
+		frappe.delete_doc("Accounting Dimension Filter", name, ignore_permissions=True)
+
+	update_dimension_filter_options(exclude=doc.document_type)
+
 	for doctype in doclist:
 		frappe.clear_cache(doctype=doctype)
+
+
+def update_dimension_filter_options(exclude=None):
+	dimensions = frappe.get_all(
+		"Accounting Dimension",
+		filters={"document_type": ["!=", exclude]} if exclude else None,
+		pluck="document_type",
+		order_by="creation",
+	)
+	options = "\n".join(["", "Cost Center", "Project", *dimensions])
+
+	meta = frappe.get_meta("Accounting Dimension Filter")
+	if meta.get_field("accounting_dimension").options == options:
+		return
+
+	make_property_setter("Accounting Dimension Filter", "accounting_dimension", "options", options, "Text")
 
 
 @frappe.whitelist(methods=["POST"])
@@ -291,15 +316,6 @@ def get_accounting_dimensions(as_list=True):
 
 
 def get_checks_for_pl_and_bs_accounts():
-<<<<<<< HEAD
-	return frappe.db.sql(
-		"""SELECT p.label, p.disabled, p.fieldname, c.default_dimension, c.company, c.mandatory_for_pl, c.mandatory_for_bs
-			FROM `tabAccounting Dimension`p ,`tabAccounting Dimension Detail` c
-			WHERE p.name = c.parent AND p.disabled = 0""",
-		as_dict=1,
-	)
-
-=======
 	cache = frappe.db.value_cache["Accounting Dimension"]
 	detail_cache = frappe.db.value_cache["Accounting Dimension Detail"]
 	cache_key = ("get_checks_for_pl_and_bs_accounts",)
@@ -307,29 +323,14 @@ def get_checks_for_pl_and_bs_accounts():
 	if cache_key in cache and cache[cache_key] is detail_cache.get(cache_key):
 		return [d.copy() for d in cache[cache_key]]
 
-	AccountingDimension = frappe.qb.DocType("Accounting Dimension")
-	AccountingDimensionDetail = frappe.qb.DocType("Accounting Dimension Detail")
-
-	query = (
-		frappe.qb.from_(AccountingDimension)
-		.join(AccountingDimensionDetail)
-		.on(AccountingDimension.name == AccountingDimensionDetail.parent)
-		.select(
-			AccountingDimension.label,
-			AccountingDimension.disabled,
-			AccountingDimension.fieldname,
-			AccountingDimensionDetail.default_dimension,
-			AccountingDimensionDetail.company,
-			AccountingDimensionDetail.mandatory_for_pl,
-			AccountingDimensionDetail.mandatory_for_bs,
-		)
-		.where(AccountingDimension.disabled == 0)
+	cache[cache_key] = detail_cache[cache_key] = frappe.db.sql(
+		"""SELECT p.label, p.disabled, p.fieldname, c.default_dimension, c.company, c.mandatory_for_pl, c.mandatory_for_bs
+			FROM `tabAccounting Dimension`p ,`tabAccounting Dimension Detail` c
+			WHERE p.name = c.parent AND p.disabled = 0""",
+		as_dict=1,
 	)
-
-	cache[cache_key] = detail_cache[cache_key] = query.run(as_dict=1)
 	return [d.copy() for d in cache[cache_key]]
 
->>>>>>> 5162452 (fix(accounts): cache repeated transaction lookups)
 
 def get_dimension_with_children(doctype, dimensions):
 	if isinstance(dimensions, str):
@@ -345,7 +346,6 @@ def get_dimension_with_children(doctype, dimensions):
 	return all_dimensions
 
 
-@frappe.whitelist()
 def get_dimensions(with_cost_center_and_project=False):
 	c = frappe.qb.DocType("Accounting Dimension Detail")
 	p = frappe.qb.DocType("Accounting Dimension")
@@ -380,6 +380,20 @@ def get_dimensions(with_cost_center_and_project=False):
 		default_dimensions_map[dimension.company][dimension.fieldname] = dimension.default_dimension
 
 	return dimension_filters, default_dimensions_map
+
+
+@frappe.whitelist()
+def get_dimensions_for_user(with_cost_center_and_project=False):
+	"""`get_dimensions` for client scripts, with defaults only for the companies the user can see.
+
+	`override_whitelisted_methods` sends calls to `get_dimensions` here.
+	"""
+	# raises PermissionError for users without access to Company, such as Website Users
+	companies = set(frappe.get_list("Company", pluck="name"))
+	dimension_filters, default_dimensions_map = get_dimensions(with_cost_center_and_project)
+	return dimension_filters, {
+		company: defaults for company, defaults in default_dimensions_map.items() if company in companies
+	}
 
 
 def create_accounting_dimensions_for_doctype(doctype):

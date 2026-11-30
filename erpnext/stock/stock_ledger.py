@@ -170,6 +170,91 @@ def mark_stock_closing_outdated(sl_entries):
 	mark_closing_entries_outdated(company, min(posting_dates))
 
 
+def validate_standard_cost_posting_date(sl_entries):
+	"""R2: a Standard Cost item's stock transaction cannot be dated before the latest Item
+	Standard Cost effective date. A backdated entry would slip in behind the standard-rate
+	revaluation, making its on-hand snapshot stale and forcing a repost — which Standard Cost
+	deliberately avoids. Enforced here so every stock voucher is covered uniformly."""
+	checked = {}
+	for sle in sl_entries:
+		item_code, company = sle.get("item_code"), sle.get("company")
+		if not item_code or not company or not sle.get("posting_date"):
+			continue
+
+		if (item_code, company) not in checked:
+			checked[(item_code, company)] = get_standard_cost_boundary(item_code, company)
+
+		boundary = checked[(item_code, company)]
+		if not boundary or sle.get("voucher_no") == boundary.revaluation_entry:
+			continue
+
+		if is_before_standard_cost_boundary(sle, boundary):
+			throw_standard_cost_backdated_error(item_code, sle.get("posting_date"), boundary)
+
+
+def is_before_standard_cost_boundary(sle, boundary):
+	posting_datetime = get_combine_datetime(sle.get("posting_date"), sle.get("posting_time"))
+	if posting_datetime != boundary.posting_datetime:
+		return posting_datetime < boundary.posting_datetime
+
+	if not sle.get("is_cancelled") or not boundary.get("creation"):
+		return False
+
+	original_creation = frappe.db.get_value(
+		"Stock Ledger Entry",
+		{
+			"voucher_type": sle.get("voucher_type"),
+			"voucher_no": sle.get("voucher_no"),
+			"voucher_detail_no": sle.get("voucher_detail_no"),
+			"is_cancelled": 0,
+		},
+		"creation",
+	)
+	return bool(original_creation) and get_datetime(original_creation) < get_datetime(boundary.creation)
+
+
+def get_standard_cost_boundary(item_code, company):
+	if get_valuation_method(item_code, company) != "Standard Cost":
+		return None
+
+	latest_isc = frappe.db.get_value(
+		"Item Standard Cost",
+		{"item_code": item_code, "company": company, "docstatus": 1},
+		["name", "effective_date", "revaluation_entry"],
+		order_by="effective_date desc",
+		as_dict=True,
+	)
+	if not latest_isc:
+		return None
+
+	latest_isc.posting_datetime = get_datetime(latest_isc.effective_date)
+	if latest_isc.revaluation_entry:
+		posting_date, posting_time, creation = frappe.db.get_value(
+			"Stock Reconciliation", latest_isc.revaluation_entry, ["posting_date", "posting_time", "creation"]
+		)
+		latest_isc.posting_datetime = get_combine_datetime(posting_date, posting_time)
+		latest_isc.creation = creation
+
+	return latest_isc
+
+
+def throw_standard_cost_backdated_error(item_code, posting_date, latest_isc):
+	effective_date = frappe.bold(frappe.format(latest_isc.effective_date, "Date"))
+	frappe.throw(
+		_(
+			"Cannot post Standard Cost item {0} on {1}: it is before {2}, the effective date of its latest Standard Valuation Rate {3}."
+		).format(
+			get_link_to_form("Item", item_code),
+			frappe.bold(frappe.format(posting_date, "Date")),
+			effective_date,
+			get_link_to_form("Item Standard Cost", latest_isc.name),
+		)
+		+ "<br><br>"
+		+ _("Post this entry after the revaluation on {0}.").format(effective_date),
+		title=_("Backdated Entry Not Allowed"),
+	)
+
+
 def make_sl_entries(
 	sl_entries, allow_negative_stock=False, via_landed_cost_voucher=False, defer_dimension_checks=False
 ):
@@ -190,6 +275,7 @@ def make_sl_entries(
 		mark_stock_closing_outdated(sl_entries)
 
 		cancelled = sl_entries[0].get("is_cancelled")
+		validate_standard_cost_posting_date(sl_entries)
 		if cancelled:
 			validate_cancellation(sl_entries)
 			set_as_cancel(sl_entries[0].get("voucher_type"), sl_entries[0].get("voucher_no"))
@@ -1203,6 +1289,10 @@ class update_entries_after:
 		else:
 			dependant_sles = get_sle_by_voucher_detail_no(sle.dependant_sle_voucher_detail_no)
 
+		# secondary items of a Subcontracting Receipt are valued from its finished good row
+		if sle.voucher_type == "Subcontracting Receipt":
+			dependant_sles += self.get_secondary_item_sles_of_receipt(sle)
+
 		for depend_sle in dependant_sles:
 			item_wh_key = self.mark_walk_start(depend_sle)
 			if item_wh_key in self.distinct_dependant_item_wh:
@@ -1310,6 +1400,27 @@ class update_entries_after:
 			or []
 		)
 
+	@staticmethod
+	def get_secondary_item_sles_of_receipt(sle):
+		secondary_rows = frappe.get_all(
+			"Subcontracting Receipt Item",
+			filters={"parent": sle.voucher_no, "reference_name": sle.dependant_sle_voucher_detail_no},
+			pluck="name",
+		)
+		if not secondary_rows:
+			return []
+
+		return frappe.get_all(
+			"Stock Ledger Entry",
+			filters={
+				"voucher_type": sle.voucher_type,
+				"voucher_no": sle.voucher_no,
+				"voucher_detail_no": ("in", secondary_rows),
+				"is_cancelled": 0,
+			},
+			fields=["item_code", "warehouse", "posting_date", "posting_time", "posting_datetime", "creation"],
+		)
+
 	def has_stock_reco_with_serial_batch(self, sle):
 		if (
 			sle.voucher_type == "Stock Reconciliation"
@@ -1365,6 +1476,35 @@ class update_entries_after:
 				title=_("Warning on Negative Stock"),
 				indicator="blue",
 			)
+
+	def process_standard_cost(self, sle):
+		from erpnext.stock.doctype.item_standard_cost.item_standard_cost import get_item_standard_rate
+
+		rate = get_item_standard_rate(sle.item_code, self.company, sle.posting_date)
+		if rate is None:
+			frappe.throw(
+				_(
+					"No Standard Valuation Rate found for Item {0} in Company {1} as on {2}. Please create an Item Standard Cost record."
+				).format(bold(sle.item_code), bold(self.company), bold(sle.posting_date))
+			)
+
+		# an adjustment entry or a bundle leg moves stock rather than setting a balance
+		if (
+			sle.voucher_type == "Stock Reconciliation"
+			and sle.get("qty_after_transaction") is not None
+			and not sle.is_adjustment_entry
+			and not sle.serial_and_batch_bundle
+		):
+			self.wh_data.qty_after_transaction = flt(sle.qty_after_transaction)
+		else:
+			self.wh_data.qty_after_transaction += flt(sle.actual_qty)
+
+		self.wh_data.valuation_rate = rate
+		self.wh_data.stock_value = flt(self.wh_data.qty_after_transaction) * flt(rate)
+		self.wh_data.stock_queue = [[self.wh_data.qty_after_transaction, rate]]
+
+		if flt(sle.actual_qty) > 0:
+			sle.incoming_rate = rate
 
 	def process_sle(self, sle):
 		self.set_item_settings(sle.item_code)
@@ -1429,7 +1569,11 @@ class update_entries_after:
 
 		has_dimensions = self.has_inventory_dimensions(sle)
 
-		if self.has_bundle_valuation(sle):
+		if self.valuation_method == "Standard Cost":
+			# Inventory is always carried at the standard rate effective on the posting date;
+			# FIFO/Moving Average/serial-batch valuation is bypassed entirely.
+			self.process_standard_cost(sle)
+		elif self.has_bundle_valuation(sle):
 			self.calculate_valuation_for_serial_batch_bundle(sle)
 		elif sle.serial_no and not self.skip_serial_batch_valuation and not self.args.get("sle_id"):
 			# Only run in reposting
@@ -2178,7 +2322,9 @@ class update_entries_after:
 					as_dict=True,
 				)
 				if details.is_internal_supplier or (details.is_return and not details.return_against):
-					rate = outgoing_rate if details.is_return else sle.outgoing_rate
+					rate = (
+						outgoing_rate if details.is_return else self.get_internal_receipt_valuation_rate(sle)
+					)
 
 					frappe.db.set_value(
 						f"{sle.voucher_type} Item", sle.voucher_detail_no, "valuation_rate", rate
@@ -2194,6 +2340,16 @@ class update_entries_after:
 			doc.update_valuation_rate(reset_outgoing_rate=False)
 			for d in doc.items + doc.supplied_items:
 				d.db_update()
+
+	def get_internal_receipt_valuation_rate(self, sle):
+		"""Rate of the stock an internal receipt row accepted: what its transit leg gives back plus
+		the landed cost over the accepted qty, as the receipt itself values it."""
+		from erpnext.controllers.buying_controller import get_stock_qty
+
+		row = frappe.get_doc(sle.voucher_type + " Item", sle.voucher_detail_no)
+		return flt(sle.outgoing_rate) + get_landed_cost_rate(
+			row.doctype, row.name, get_stock_qty(row, row.qty)
+		)
 
 	def update_rate_on_subcontracting_receipt(self, sle, outgoing_rate):
 		if frappe.db.exists("Subcontracting Receipt Item", sle.voucher_detail_no):
@@ -2335,9 +2491,9 @@ class update_entries_after:
 				is_return_purchase_entry=self.is_return_purchase_entry(sle),
 			)
 
-		_qty, stock_value = stock_queue.get_total_stock_and_value()
+		queue_qty, queue_value = stock_queue.get_total_stock_and_value()
 
-		stock_value_difference = stock_value - prev_stock_value
+		stock_value_difference = queue_value - prev_stock_value
 
 		self.wh_data.stock_queue = stock_queue.state
 		self.wh_data.stock_value = round_off_if_near_zero(self.wh_data.stock_value + stock_value_difference)
@@ -2347,8 +2503,9 @@ class update_entries_after:
 				[0, sle.incoming_rate or sle.outgoing_rate or self.wh_data.valuation_rate]
 			)
 
-		if flt(self.wh_data.qty_after_transaction, self.flt_precision):
-			self.wh_data.valuation_rate = self.wh_data.stock_value / self.wh_data.qty_after_transaction
+		# running stock value is rounded to currency precision, the queue keeps the exact value
+		if flt(queue_qty, self.flt_precision):
+			self.wh_data.valuation_rate = queue_value / queue_qty
 
 	def is_return_purchase_entry(self, sle):
 		if self.skip_serial_batch_valuation:
@@ -2936,9 +3093,7 @@ def get_valuation_rate(
 		if rate := (
 			frappe.db.get_value("Item", item_code, "valuation_rate")
 			or frappe.db.get_value("Item", item_code, "standard_rate")
-			or frappe.db.get_value(
-				"Item Price", dict(item_code=item_code, buying=1, currency=currency), "price_list_rate"
-			)
+			or get_buying_price_per_stock_uom(item_code, currency)
 		):
 			return flt(rate)
 
@@ -2981,6 +3136,22 @@ def get_valuation_rate(
 		frappe.throw(msg=msg, title=_("Valuation Rate Missing"))
 
 
+def get_buying_price_per_stock_uom(item_code, currency):
+	"""A buying Item Price of the item, converted from the price's UOM to the stock UOM."""
+	from erpnext.stock.get_item_details import get_conversion_factor
+
+	price = frappe.db.get_value(
+		"Item Price",
+		{"item_code": item_code, "buying": 1, "currency": currency},
+		["price_list_rate", "uom"],
+		as_dict=True,
+	)
+	if not price:
+		return 0.0
+
+	return flt(price.price_list_rate) / get_conversion_factor(item_code, price.uom)["conversion_factor"]
+
+
 def update_qty_in_future_sle(args, allow_negative_stock=False):
 	"""Recalculate Qty after Transaction in future SLEs based on current SLE."""
 	qty_shift = args.actual_qty
@@ -3021,7 +3192,27 @@ def update_qty_in_future_sle(args, allow_negative_stock=False):
 
 	new_qty = sle.qty_after_transaction + qty_shift
 	valuation_method = get_valuation_method(args.get("item_code"), args.get("company"))
-	query = set_value_shift_in_future_sle(query, sle, args, new_qty, valuation_method)
+
+	if valuation_method == "Standard Cost":
+		# Standard Cost inventory is always carried at the standard rate, so a backdated entry only
+		# shifts future balances — no full repost is needed. Update qty and value in place:
+		# stock_value = qty_after_transaction * standard rate, which is constant across this range
+		# (a rate change posts a reconciliation that bounds it). stock_value_difference is unchanged
+		# because every future balance shifts by the same amount; the bounding reconciliation is
+		# not shifted and gets its difference recomputed by the repost queued for it.
+		from erpnext.stock.doctype.item_standard_cost.item_standard_cost import get_item_standard_rate
+
+		standard_rate = flt(
+			get_item_standard_rate(args.get("item_code"), args.get("company"), args.get("posting_date"))
+		)
+
+		# Set stock_value before qty_after_transaction: MariaDB evaluates SET left-to-right with the
+		# already-updated values, so stock_value must be computed while qty still holds its pre-shift
+		# value. (Postgres uses pre-update values throughout, so the result is the same either way.)
+		query = query.set(sle.stock_value, new_qty * standard_rate)
+	else:
+		query = set_value_shift_in_future_sle(query, sle, args, new_qty, valuation_method)
+
 	query = query.set(sle.qty_after_transaction, new_qty)
 	query.run()
 
@@ -3414,7 +3605,6 @@ def get_incoming_rate_for_inter_company_transfer(sle) -> float:
 	For inter company transfer, incoming rate is the average of the outgoing rate
 	"""
 	rate = 0.0
-	lcv_rate = 0.0
 
 	field = "delivery_note_item" if sle.voucher_type == "Purchase Receipt" else "sales_invoice_item"
 
@@ -3441,13 +3631,21 @@ def get_incoming_rate_for_inter_company_transfer(sle) -> float:
 			"incoming_rate",
 		)
 
-	# add lcv amount in incoming_rate
-	lcv_amount = frappe.db.get_value(child_doctype, sle.voucher_detail_no, "landed_cost_voucher_amount")
+	# the landed cost is added to the stock accepted, not to what leaves transit or was rejected
+	rejected_warehouse = frappe.get_cached_value(child_doctype, sle.voucher_detail_no, "rejected_warehouse")
+	if sle.actual_qty < 0 or sle.warehouse == rejected_warehouse:
+		return rate
 
-	if lcv_amount:
-		lcv_rate = flt(lcv_amount / abs(sle.actual_qty))
+	return rate + get_landed_cost_rate(child_doctype, sle.voucher_detail_no, abs(sle.actual_qty))
 
-	return rate + lcv_rate
+
+def get_landed_cost_rate(child_doctype, voucher_detail_no, stock_qty) -> float:
+	"""Landed cost of a receipt row per unit of stock_qty."""
+	if not stock_qty:
+		return 0.0
+
+	lcv_amount = frappe.db.get_value(child_doctype, voucher_detail_no, "landed_cost_voucher_amount")
+	return flt(lcv_amount) / stock_qty
 
 
 def is_internal_transfer(sle):

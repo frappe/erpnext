@@ -132,6 +132,7 @@ class SubcontractingOrder(SubcontractingController):
 		self.validate_header_with_purchase_order()
 		self.validate_rows_with_purchase_order()
 		self.validate_supplied_items()
+		self.validate_additional_cost_accounts()
 		self.set_missing_values()
 		self.validate_with_previous_doc()
 		self.reset_default_field_value("set_warehouse", "items", "warehouse")
@@ -276,9 +277,13 @@ class SubcontractingOrder(SubcontractingController):
 					frappe.throw(_(msg))
 
 	def set_missing_values(self):
-		self.calculate_additional_costs()
 		self.calculate_service_costs()
 		self.calculate_supplied_items_qty_and_amount()
+		for item in self.items:
+			# additional costs split by Amount use the cost before them
+			item.amount = item.qty * (item.rm_cost_per_qty + item.service_cost_per_qty)
+
+		self.calculate_additional_costs()
 		self.calculate_items_qty_and_amount()
 
 	def set_service_item_base_amounts(self):
@@ -500,6 +505,18 @@ class SubcontractingOrder(SubcontractingController):
 
 			frappe.db.set_value("Purchase Order Item", po_item, "subcontracted_qty", qty)
 
+	def get_raw_material_qty_at_supplier(self) -> dict:
+		"""Qty of each raw material sent for this order and not yet consumed or returned."""
+		self.initialized_fields()
+		self.subcontract_orders = [self.name]
+		self.get_available_materials()
+
+		qty_at_supplier = defaultdict(float)
+		for (rm_item_code, _finished_good, _order), details in self.available_materials.items():
+			qty_at_supplier[rm_item_code] += flt(details.qty)
+
+		return qty_at_supplier
+
 	@frappe.whitelist()
 	def reserve_raw_materials(self, items: list | None = None, stock_entry: str | None = None):
 		self.check_permission("write")
@@ -513,8 +530,7 @@ class SubcontractingOrder(SubcontractingController):
 				item_dict = {d["name"]: d for d in items}
 				items = [item for item in self.supplied_items if item.name in item_dict]
 
-			reservation_items = []
-			is_transfer = False
+			reservation_items, plan_items = [], []
 			for item in items or self.supplied_items:
 				data = frappe._dict(
 					{
@@ -539,7 +555,7 @@ class SubcontractingOrder(SubcontractingController):
 				elif self.production_plan:
 					fg_item = next(i for i in self.items if i.name == item.reference_name)
 					if production_plan_sub_assembly_item := fg_item.production_plan_sub_assembly_item:
-						from_voucher_detail_no, reserved_qty = frappe.get_value(
+						plan_item = frappe.get_value(
 							"Material Request Plan Item",
 							{
 								"parent": self.production_plan,
@@ -549,27 +565,30 @@ class SubcontractingOrder(SubcontractingController):
 								"docstatus": 1,
 							},
 							["name", "stock_reserved_qty"],
+							as_dict=True,
 						)
-						if flt(item.stock_reserved_qty) < reserved_qty:
-							is_transfer = True
+						if plan_item and flt(item.stock_reserved_qty) < flt(plan_item.stock_reserved_qty):
 							data.update(
 								{
 									"from_voucher_no": self.production_plan,
 									"from_voucher_type": "Production Plan",
-									"from_voucher_detail_no": from_voucher_detail_no,
+									"from_voucher_detail_no": plan_item.name,
 								}
 							)
+							plan_items.append(data)
+							continue
 
 				reservation_items.append(data)
 
-			sre = StockReservation(self, items=reservation_items)
-			if is_transfer:
-				sre.transfer_reservation_entries_to(
+			if plan_items:
+				StockReservation(self, items=plan_items).transfer_reservation_entries_to(
 					self.production_plan, from_doctype="Production Plan", to_doctype="Subcontracting Order"
 				)
-			else:
-				if sre.make_stock_reservation_entries():
-					frappe.msgprint(_("Stock Reservation Entries created"), alert=True, indicator="blue")
+			if (
+				reservation_items
+				and StockReservation(self, items=reservation_items).make_stock_reservation_entries()
+			):
+				frappe.msgprint(_("Stock Reservation Entries created"), alert=True, indicator="blue")
 
 	def get_unreserved_qty(self) -> dict[str, float]:
 		"""Qty of each supplied item row that is neither supplied nor reserved, for rows that have some."""
@@ -686,12 +705,25 @@ def update_subcontracted_qty(work_order: str):
 		if flt(row.subcontracted_qty) != qty:
 			row.db_set("subcontracted_qty", qty)
 	doc.update_reserved_qty_for_production()
+	doc.refresh_status()
 
 
 @frappe.whitelist()
 def make_subcontracting_receipt(source_name, target_doc=None):
 	items = frappe.flags.args.get("items") if frappe.flags.args else None
 	return get_mapped_subcontracting_receipt(source_name, target_doc, items=items)
+
+
+def get_mapped_process_loss_qty(row, received_before: float, process_loss_per: float) -> float:
+	"""For a whole-number UOM, whole units rounded on the order row's running received qty,
+	so that the receipts together lose the BOM's process loss."""
+	if not frappe.get_cached_value("UOM", row.stock_uom, "must_be_whole_number"):
+		return flt(row.qty * (process_loss_per / 100), row.precision("process_loss_qty"))
+
+	def whole_loss_on(received_qty):
+		return flt(received_qty * process_loss_per / 100, 0)
+
+	return whole_loss_on(received_before + flt(row.qty)) - whole_loss_on(received_before)
 
 
 def get_mapped_subcontracting_receipt(source_name, target_doc=None, items=None):
@@ -701,8 +733,8 @@ def get_mapped_subcontracting_receipt(source_name, target_doc=None, items=None):
 		target.qty = items.get(source.name) or (flt(source.qty) - flt(source.received_qty))
 		target.received_qty = target.qty
 		if process_loss_per := frappe.get_value("BOM", source.bom, "process_loss_percentage"):
-			target.process_loss_qty = flt(
-				target.qty * (process_loss_per / 100), target.precision("process_loss_qty")
+			target.process_loss_qty = get_mapped_process_loss_qty(
+				target, flt(source.received_qty), process_loss_per
 			)
 			target.qty -= target.process_loss_qty
 
@@ -735,9 +767,14 @@ def get_mapped_subcontracting_receipt(source_name, target_doc=None, items=None):
 				if not items
 				else doc.name in items,
 			},
+			"Landed Cost Taxes and Charges": {
+				"doctype": "Landed Cost Taxes and Charges",
+				"field_map": {"name": "subcontracting_order_cost"},
+			},
 		},
 		target_doc,
 	)
+	target_doc.set_additional_costs()
 
 	return target_doc
 

@@ -11,14 +11,18 @@ from frappe.desk.notifications import clear_doctype_notifications
 from frappe.model.document import Document
 from frappe.model.mapper import get_mapped_doc
 from frappe.query_builder.functions import Abs, CombineDatetime, IfNull, Sum
-from frappe.utils import cint, flt, get_datetime, getdate, now, nowdate
+from frappe.utils import cint, flt, get_datetime, getdate, nowdate
 from pypika import functions as fn
 
 import erpnext
 from erpnext.accounts.utils import get_account_currency
 from erpnext.assets.doctype.asset.asset import get_asset_account, is_cwip_accounting_enabled
 from erpnext.controllers.accounts_controller import merge_taxes
-from erpnext.controllers.buying_controller import BuyingController, get_received_stock_qty_status_args
+from erpnext.controllers.buying_controller import (
+	BuyingController,
+	get_received_stock_qty_status_args,
+	get_returned_stock_qty_status_args,
+)
 from erpnext.controllers.mapper import get_qty_already_mapped
 from erpnext.stock import get_warehouse_account
 from erpnext.stock.doctype.delivery_note.delivery_note import make_inter_company_transaction
@@ -266,7 +270,7 @@ class PurchaseReceipt(BuyingController):
 				"target_parent_dt": "Purchase Receipt",
 				"target_parent_field": "per_returned",
 				"target_ref_field": "received_stock_qty",
-				"source_field": "-1 * received_stock_qty",
+				**get_returned_stock_qty_status_args(),
 				"percent_join_field_parent": "return_against",
 			},
 		]
@@ -351,11 +355,7 @@ class PurchaseReceipt(BuyingController):
 			}
 		)
 
-		if (
-			cint(frappe.db.get_single_value("Buying Settings", "maintain_same_rate"))
-			and not self.is_return
-			and not self.is_internal_supplier
-		):
+		if cint(frappe.db.get_single_value("Buying Settings", "maintain_same_rate")) and not self.is_return:
 			self.validate_rate_with_reference_doc(
 				[["Purchase Order", "purchase_order", "purchase_order_item"]]
 			)
@@ -415,57 +415,6 @@ class PurchaseReceipt(BuyingController):
 		self.repost_future_sle_and_gle()
 		self.set_consumed_qty_in_subcontract_order()
 		self.reserve_stock()
-		self.update_received_qty_if_from_pp()
-
-	def update_received_qty_if_from_pp(self):
-		from frappe.query_builder.functions import Coalesce, Sum
-
-		items_from_po = [item.purchase_order_item for item in self.items if item.purchase_order_item]
-		if items_from_po:
-			table = frappe.qb.DocType("Purchase Order Item")
-			subquery = (
-				frappe.qb.from_(table)
-				.select(table.production_plan_sub_assembly_item)
-				.distinct()
-				.where(
-					table.name.isin(items_from_po)
-					& Coalesce(table.production_plan_sub_assembly_item, "").ne("")
-				)
-			)
-			result = subquery.run(as_dict=True)
-			if result:
-				result = [item.production_plan_sub_assembly_item for item in result]
-				production_plan_names = set(
-					frappe.db.get_all(
-						"Production Plan Sub Assembly Item",
-						filters={"name": ("in", result)},
-						pluck="parent",
-					)
-				)
-				query = (
-					frappe.qb.from_(table)
-					.select(
-						table.production_plan_sub_assembly_item,
-						Sum(table.received_qty / (table.qty / table.fg_item_qty)).as_("received_qty"),
-					)
-					.where(table.production_plan_sub_assembly_item.isin(result))
-					.groupby(table.production_plan_sub_assembly_item)
-				)
-				for row in query.run(as_dict=True):
-					frappe.db.set_value(
-						"Production Plan Sub Assembly Item",
-						row.production_plan_sub_assembly_item,
-						"received_qty",
-						row.received_qty,
-					)
-
-				for production_plan_name in production_plan_names:
-					frappe.db.set_value(
-						"Production Plan",
-						production_plan_name,
-						{"modified": now(), "modified_by": frappe.session.user},
-						update_modified=False,
-					)
 
 	def on_cancel(self):
 		super().on_cancel()
@@ -489,7 +438,6 @@ class PurchaseReceipt(BuyingController):
 		)
 		self.delete_auto_created_batches()
 		self.set_consumed_qty_in_subcontract_order()
-		self.update_received_qty_if_from_pp()
 
 	def before_cancel(self):
 		super().before_cancel()
@@ -786,13 +734,7 @@ class PurchaseReceipt(BuyingController):
 				divisional_loss -= rejected_item_cost
 
 			if divisional_loss:
-				loss_account = (
-					self.get_company_default("default_expense_account", ignore_validation=True)
-					or stock_asset_rbnb
-				)
-
-				if self.is_return and item.expense_account and item.expense_account != stock_asset_rbnb:
-					loss_account = item.expense_account
+				loss_account = self.get_divisional_loss_account(item, stock_asset_rbnb)
 
 				cost_center = item.cost_center or frappe.get_cached_value(
 					"Company", self.company, "cost_center"
@@ -916,6 +858,29 @@ class PurchaseReceipt(BuyingController):
 				+ ": \n"
 				+ "\n".join(warehouse_with_no_account)
 			)
+
+	def get_divisional_loss_account(self, item, stock_asset_rbnb):
+		"""Account that absorbs the difference between the document value and the value actually
+		booked into stock. For a Standard Cost item this difference is a purchase price variance
+		(receipt rate vs standard rate), so it goes to the Purchase Price Variance account; for all
+		other items it keeps the existing behaviour (default expense account, or the item's expense
+		account on a return)."""
+		from erpnext.stock.utils import get_valuation_method
+
+		if item.item_code and get_valuation_method(item.item_code, self.company) == "Standard Cost":
+			from erpnext.stock.doctype.item_standard_cost.item_standard_cost import (
+				get_purchase_price_variance_account,
+			)
+
+			return get_purchase_price_variance_account(item.item_code, self.company)
+
+		loss_account = (
+			self.get_company_default("default_expense_account", ignore_validation=True) or stock_asset_rbnb
+		)
+		if self.is_return and item.expense_account and item.expense_account != stock_asset_rbnb:
+			loss_account = item.expense_account
+
+		return loss_account
 
 	def add_provisional_gl_entry(
 		self, item, gl_entries, posting_date, provisional_account, reverse=0, item_amount=None

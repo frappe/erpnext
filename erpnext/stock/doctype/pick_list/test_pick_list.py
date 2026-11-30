@@ -93,6 +93,21 @@ class TestPickList(ERPNextTestSuite):
 
 		self.assertEqual(filtered_locations[0].serial_nos, ["SN-1", "SN-3"])
 
+	def test_filter_locations_offers_no_more_qty_than_free_serial_nos(self):
+		"""A partly transferred row still lists both picked serial nos while it holds only 1."""
+		from erpnext.stock.doctype.pick_list.pick_list import filter_locations_by_picked_materials
+
+		warehouse = "Test Warehouse"
+		locations = [
+			_dict(warehouse=warehouse, batch_no=None, qty=4, serial_nos=["SN-1", "SN-2", "SN-3", "SN-4"])
+		]
+		picked_item_details = {warehouse: {"picked_qty": 1, "serial_no": ["SN-1", "SN-2"]}}
+
+		filtered_locations = filter_locations_by_picked_materials(locations, picked_item_details)
+
+		self.assertEqual(filtered_locations[0].qty, 2)
+		self.assertEqual(filtered_locations[0].serial_nos, ["SN-3", "SN-4"])
+
 	def test_get_items_with_location_trims_allocated_serial_nos(self):
 		from erpnext.stock.doctype.pick_list.pick_list import get_items_with_location_and_quantity
 
@@ -2441,6 +2456,89 @@ class TestPickList(ERPNextTestSuite):
 			stock_entry.items[0].set(field, value)
 			self.assertRaises(frappe.ValidationError, stock_entry.insert)
 
+	@ERPNextTestSuite.change_settings("Manufacturing Settings", {"transfer_extra_materials_percentage": 50})
+	def test_stock_entry_against_work_order_pick_list_honours_transfer_allowance(self):
+		from erpnext.manufacturing.doctype.production_plan.test_production_plan import make_bom
+		from erpnext.manufacturing.doctype.work_order.test_work_order import make_wo_order_test_record
+		from erpnext.manufacturing.doctype.work_order.work_order import (
+			create_pick_list as create_pick_list_from_work_order,
+		)
+
+		raw_material = make_item(properties={"is_stock_item": 1}).name
+		finished_good = make_item(properties={"is_stock_item": 1}).name
+		bom = make_bom(item=finished_good, raw_materials=[raw_material], rm_qty=1)
+		make_stock_entry(item=raw_material, to_warehouse="_Test Warehouse - _TC", qty=50, basic_rate=100)
+		work_order = make_wo_order_test_record(
+			production_item=finished_good,
+			bom_no=bom.name,
+			qty=50,
+			source_warehouse="_Test Warehouse - _TC",
+			wip_warehouse="_Test Warehouse 1 - _TC",
+		)
+		pick_list = create_pick_list_from_work_order(work_order.name, None, 10)
+		pick_list.submit()
+
+		stock_entry = frappe.get_doc(create_stock_entry(pick_list.as_dict()))
+		stock_entry.items[0].qty = 15
+		stock_entry.insert()
+
+		stock_entry = frappe.get_doc(create_stock_entry(pick_list.as_dict()))
+		stock_entry.items[0].qty = 16
+		self.assertRaisesRegex(frappe.ValidationError, "more than the 15.0 allowed", stock_entry.insert)
+
+	@ERPNextTestSuite.change_settings("Manufacturing Settings", {"transfer_extra_materials_percentage": 50})
+	def test_over_transferred_row_keeps_pick_list_open_for_pending_rows(self):
+		from erpnext.manufacturing.doctype.production_plan.test_production_plan import make_bom
+		from erpnext.manufacturing.doctype.work_order.test_work_order import make_wo_order_test_record
+		from erpnext.manufacturing.doctype.work_order.work_order import (
+			create_pick_list as create_pick_list_from_work_order,
+		)
+
+		over_transferred = make_item(properties={"is_stock_item": 1}).name
+		pending = make_item(properties={"is_stock_item": 1}).name
+		finished_good = make_item(properties={"is_stock_item": 1}).name
+		bom = make_bom(item=finished_good, raw_materials=[over_transferred, pending], rm_qty=1)
+		for item in (over_transferred, pending):
+			make_stock_entry(item=item, to_warehouse="_Test Warehouse - _TC", qty=20, basic_rate=100)
+		work_order = make_wo_order_test_record(
+			production_item=finished_good,
+			bom_no=bom.name,
+			qty=20,
+			source_warehouse="_Test Warehouse - _TC",
+			wip_warehouse="_Test Warehouse 1 - _TC",
+		)
+		pick_list = create_pick_list_from_work_order(work_order.name, None, 10)
+		pick_list.submit()
+
+		stock_entry = frappe.get_doc(create_stock_entry(pick_list.as_dict()))
+		for row in stock_entry.items:
+			row.qty = 15 if row.item_code == over_transferred else 5
+		stock_entry.submit()
+
+		pick_list.reload()
+		self.assertEqual(pick_list.status, "Partially Transferred")
+		holds = {
+			row.item_code: row.picked_qty
+			for row in frappe.new_doc("Pick List")._get_pick_list_items(
+				[_dict(item_code=over_transferred), _dict(item_code=pending)]
+			)
+		}
+		self.assertEqual(holds, {over_transferred: 0, pending: 5})
+
+		other_work_order = make_wo_order_test_record(
+			production_item=finished_good,
+			bom_no=bom.name,
+			qty=20,
+			source_warehouse="_Test Warehouse - _TC",
+			wip_warehouse="_Test Warehouse 1 - _TC",
+		)
+		next_pick_list = create_pick_list_from_work_order(other_work_order.name, None, 20)
+		self.assertEqual(
+			{row.item_code: row.stock_qty for row in next_pick_list.locations},
+			{over_transferred: 5, pending: 10},
+		)
+		next_pick_list.submit()
+
 	def test_delivery_note_and_sales_invoice_both_count_as_delivered(self):
 		item = make_item(properties={"is_stock_item": 1}).name
 		make_stock_entry(item=item, to_warehouse="_Test Warehouse - _TC", qty=10, basic_rate=100)
@@ -4512,6 +4610,52 @@ class TestPickList(ERPNextTestSuite):
 				self.assertTrue(item1 in item_codes)
 				self.assertTrue(item2 in item_codes)
 
+	def test_pick_list_query_lists_pick_list_without_sales_order_for_its_customer(self):
+		from erpnext.stock.doctype.pick_list.pick_list import get_pick_list_query
+
+		warehouse = "_Test Warehouse - _TC"
+		item = make_item().name
+		make_stock_entry(item=item, to_warehouse=warehouse, qty=10, basic_rate=100)
+
+		def make_pick_list(purpose):
+			return frappe.get_doc(
+				{
+					"doctype": "Pick List",
+					"company": "_Test Company",
+					"purpose": purpose,
+					"customer": "_Test Customer",
+					"locations": [
+						{
+							"item_code": item,
+							"qty": 2,
+							"stock_qty": 2,
+							"conversion_factor": 1,
+							"warehouse": warehouse,
+						}
+					],
+				}
+			).submit()
+
+		def get_listed(customer):
+			filters = {"company": "_Test Company", "customer": customer}
+			return [row["name"] for row in get_pick_list_query("Pick List", "", "name", 0, 20, filters)]
+
+		pick_list = make_pick_list("Delivery")
+		transfer_pick_list = make_pick_list("Material Transfer")
+
+		self.assertIn(pick_list.name, get_listed("_Test Customer"))
+		self.assertNotIn(pick_list.name, get_listed("_Test Customer 1"))
+		self.assertNotIn(transfer_pick_list.name, get_listed("_Test Customer"))
+
+		# Get Items From fills the open form and leaves saving to the user
+		delivery_note = frappe.new_doc("Delivery Note", company="_Test Company", customer="_Test Customer")
+		delivery_note = create_dn_for_pick_lists(
+			pick_list.name, delivery_note.as_dict(), {"customer": "_Test Customer"}
+		)
+
+		self.assertTrue(delivery_note.is_new())
+		self.assertEqual([row.against_pick_list for row in delivery_note.items], [pick_list.name])
+
 	def test_pick_list_query_keeps_company_restricted_user_in_own_company(self):
 		from frappe.core.doctype.user_permission.test_user_permission import create_user
 		from frappe.permissions import add_user_permission
@@ -4543,13 +4687,79 @@ class TestPickList(ERPNextTestSuite):
 		result = get_pick_list_query("Pick List", "", "name", 0, 20, filters)
 		self.assertIn(pick_list.name, [row["name"] for row in result])
 
-	def test_pick_list_query_refuses_a_company_that_is_not_text(self):
+	def test_pick_list_query_follows_user_permissions(self):
+		from frappe.core.doctype.user_permission.test_user_permission import create_user
+		from frappe.permissions import add_user_permission
+
 		from erpnext.stock.doctype.pick_list.pick_list import get_pick_list_query
+
+		item = make_item().name
+		make_stock_entry(item=item, to_warehouse="_Test Warehouse - _TC", qty=10, basic_rate=100)
+		sales_order = make_sales_order(item_code=item, qty=5, rate=100)
+		pick_list = create_pick_list(sales_order.name)
+		pick_list.submit()
+
+		visible = {
+			("Customer", "_Test Customer 1", None): False,
+			("Customer", "_Test Customer 1", "Sales Order"): False,
+			("Warehouse", "_Test Warehouse 1 - _TC", None): False,
+			("Customer", sales_order.customer, None): True,
+		}
+		filters = {"company": sales_order.company, "customer": sales_order.customer}
+		self.addCleanup(frappe.set_user, "Administrator")
+
+		for (allow, value, applicable_for), expected in visible.items():
+			email = (
+				f"pick-list-query-{frappe.scrub(value)}-{frappe.scrub(applicable_for or 'all')}@example.com"
+			)
+			user = create_user(email, "Stock User").name
+			add_user_permission(allow, value, user, applicable_for=applicable_for)
+
+			frappe.set_user(user)
+			result = get_pick_list_query("Pick List", "", "name", 0, 20, filters)
+			self.assertEqual(pick_list.name in [row["name"] for row in result], expected, (allow, value))
+			frappe.set_user("Administrator")
+
+	def test_pick_list_query_refuses_a_company_that_is_not_text(self):
+		from erpnext.stock.doctype.pick_list.pick_list import get_pending_work_orders, get_pick_list_query
 
 		filters = {"company": 123, "customer": "_Test Customer"}
 		self.assertRaises(
 			frappe.ValidationError, get_pick_list_query, "Pick List", "", "name", 0, 20, filters
 		)
+		self.assertRaises(
+			frappe.ValidationError, get_pending_work_orders, "Work Order", "", "name", 0, 20, filters, False
+		)
+
+	def test_transferred_qty_is_no_longer_held_by_the_pick_list(self):
+		"""Stock a Stock Entry moved out for a Material Transfer pick list is not held there any more."""
+		warehouse = "_Test Warehouse - _TC"
+		item_code = make_item(properties={"is_stock_item": 1}).name
+		make_stock_entry(item_code=item_code, qty=10, rate=10, to_warehouse=warehouse)
+		row = {
+			"item_code": item_code,
+			"qty": 10,
+			"stock_qty": 10,
+			"picked_qty": 10,
+			"warehouse": warehouse,
+			"conversion_factor": 1,
+		}
+		pick_list = frappe.get_doc(
+			{
+				"doctype": "Pick List",
+				"company": "_Test Company",
+				"purpose": "Material Transfer",
+				"locations": [row],
+			}
+		).submit()
+
+		stock_entry = frappe.get_doc(create_stock_entry(pick_list.as_dict()))
+		stock_entry.items[0].qty = 6
+		stock_entry.items[0].t_warehouse = "_Test Warehouse 1 - _TC"
+		stock_entry.submit()
+
+		(held,) = frappe.new_doc("Pick List")._get_pick_list_items([_dict(item_code=item_code)])
+		self.assertEqual(held.picked_qty, 4)
 
 
 def make_work_order_pick_list_with_reserved_serials():

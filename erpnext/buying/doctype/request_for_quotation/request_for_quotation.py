@@ -264,6 +264,8 @@ class RequestforQuotation(BuyingController):
 
 		if frappe.db.exists("User", rfq_supplier.email_id):
 			user = frappe.get_doc("User", rfq_supplier.email_id)
+			if not can_link_portal_user(user, rfq_supplier.supplier):
+				return update_password_link, contact
 		else:
 			user, update_password_link = self.create_user(rfq_supplier, link)
 
@@ -442,6 +444,15 @@ class RequestforQuotation(BuyingController):
 					if (sqi_count.count) == 0:
 						quote_status = _("Pending")
 				supplier.quote_status = quote_status
+
+
+def can_link_portal_user(user, supplier):
+	"""Only a Website User that is no other party's portal user may become the supplier's portal user."""
+	if user.user_type != "Website User":
+		return False
+
+	parties = frappe.get_all("Portal User", {"user": user.name}, ["parenttype", "parent"])
+	return all(party.parenttype == "Supplier" and party.parent == supplier for party in parties)
 
 
 @frappe.whitelist(methods=["POST"])

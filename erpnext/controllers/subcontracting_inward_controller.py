@@ -6,6 +6,13 @@ from frappe.query_builder import Case, Order
 from frappe.query_builder.functions import Sum
 from frappe.utils import flt, get_link_to_form
 
+from erpnext.manufacturing.doctype.work_order.work_order import (
+	release_unused_inward_reservations,
+	restore_inward_reservations,
+)
+from erpnext.stock.doctype.stock_reservation_entry.stock_reservation_entry import (
+	get_sre_reserved_qty_details_for_voucher,
+)
 from erpnext.stock.serial_batch_bundle import get_batch_nos, get_serial_batch_list_from_item
 
 
@@ -141,6 +148,7 @@ class SubcontractingInwardController:
 			item.scio_detail = row_names.get((item.item_code, item.against_fg))
 
 	def validate_returns(self):
+		qty_by_row = defaultdict(float)
 		for item in self.items:
 			if not item.scio_detail:
 				frappe.throw(
@@ -162,6 +170,7 @@ class SubcontractingInwardController:
 					)
 				)
 
+			qty_by_row[item.scio_detail] += item.transfer_qty
 			precision = item.precision("transfer_qty")
 			if self.purpose == "Return Raw Material to Customer":
 				data = frappe.get_value(
@@ -170,7 +179,7 @@ class SubcontractingInwardController:
 					["received_qty", "returned_qty", "work_order_qty"],
 					as_dict=True,
 				)
-				if flt(data.returned_qty + item.transfer_qty, precision) > flt(
+				if flt(data.returned_qty + qty_by_row[item.scio_detail], precision) > flt(
 					data.received_qty - data.work_order_qty, precision
 				):
 					frappe.throw(
@@ -185,7 +194,9 @@ class SubcontractingInwardController:
 					["returned_qty", "delivered_qty"],
 					as_dict=True,
 				)
-				if flt(item.transfer_qty, precision) > flt(data.delivered_qty - data.returned_qty, precision):
+				if flt(qty_by_row[item.scio_detail], precision) > flt(
+					data.delivered_qty - data.returned_qty, precision
+				):
 					frappe.throw(
 						_(
 							"Row #{0}: Returned quantity cannot be greater than available quantity to return for Item {1}"
@@ -196,7 +207,7 @@ class SubcontractingInwardController:
 		customer_warehouse = frappe.get_cached_value(
 			"Subcontracting Inward Order", self.subcontracting_inward_order, "customer_warehouse"
 		)
-		item_codes = []
+		qty_by_item = defaultdict(float)
 		for item in self.items:
 			if not frappe.get_cached_value("Item", item.item_code, "is_customer_provided_item"):
 				continue
@@ -206,15 +217,6 @@ class SubcontractingInwardController:
 						item.idx,
 						get_link_to_form("Item", item.item_code),
 						get_link_to_form("Warehouse", customer_warehouse),
-					)
-				)
-			elif item.item_code in item_codes:
-				frappe.throw(
-					_(
-						"Row #{0}: Customer Provided Item {1} cannot be added multiple times in the Subcontracting Inward process."
-					).format(
-						item.idx,
-						get_link_to_form("Item", item.item_code),
 					)
 				)
 			else:
@@ -236,8 +238,10 @@ class SubcontractingInwardController:
 					}
 				)
 				if wo_item := wo_item_dict.get(item.item_code):
-					if wo_item.transferred_qty + item.transfer_qty > max(
-						wo_item.required_qty, wo_item.stock_reserved_qty
+					qty_by_item[item.item_code] += item.transfer_qty
+					precision = item.precision("transfer_qty")
+					if flt(wo_item.transferred_qty + qty_by_item[item.item_code], precision) > flt(
+						max(wo_item.required_qty, wo_item.stock_reserved_qty), precision
 					):
 						frappe.throw(
 							_(
@@ -248,8 +252,6 @@ class SubcontractingInwardController:
 								get_link_to_form("Work Order", self.work_order),
 							)
 						)
-					else:
-						item_codes.append(item.item_code)
 				else:
 					frappe.throw(
 						_("Row #{0}: Customer Provided Item {1} is not a part of Work Order {2}").format(
@@ -315,10 +317,12 @@ class SubcontractingInwardController:
 				}
 			)
 
-			item_codes = []
+			qty_by_item = defaultdict(float)
 			for item in items:
 				if rm := rm_item_dict.get(item.item_code):
-					if rm.qty + item.transfer_qty > rm.total_qty:
+					qty_by_item[item.item_code] += item.transfer_qty
+					precision = item.precision("transfer_qty")
+					if flt(rm.qty + qty_by_item[item.item_code], precision) > flt(rm.total_qty, precision):
 						frappe.throw(
 							_(
 								"Row #{0}: Customer Provided Item {1} exceeds quantity available through Subcontracting Inward Order"
@@ -334,17 +338,6 @@ class SubcontractingInwardController:
 								get_link_to_form("Warehouse", customer_warehouse),
 							)
 						)
-					elif item.item_code in item_codes:
-						frappe.throw(
-							_(
-								"Row #{0}: Customer Provided Item {1} cannot be added multiple times in the Subcontracting Inward process."
-							).format(
-								item.idx,
-								get_link_to_form("Item", item.item_code),
-							)
-						)
-					else:
-						item_codes.append(item.item_code)
 				else:
 					frappe.throw(
 						_(
@@ -369,10 +362,14 @@ class SubcontractingInwardController:
 					for wo_item in work_order_items
 				}
 			)
-			item_codes = []
+			qty_by_item = defaultdict(float)
 			for item in items:
 				if wo_item := wo_item_dict.get(item.item_code):
-					if wo_item.consumed_qty + item.transfer_qty > wo_item.transferred_qty:
+					qty_by_item[item.item_code] += item.transfer_qty
+					precision = item.precision("transfer_qty")
+					if flt(wo_item.consumed_qty + qty_by_item[item.item_code], precision) > flt(
+						wo_item.transferred_qty, precision
+					):
 						frappe.throw(
 							_(
 								"Row #{0}: Overconsumption of Customer Provided Item {1} against Work Order {2} is not allowed in the Subcontracting Inward process."
@@ -382,17 +379,6 @@ class SubcontractingInwardController:
 								get_link_to_form("Work Order", self.work_order),
 							)
 						)
-					elif item.item_code in item_codes:
-						frappe.throw(
-							_(
-								"Row #{0}: Customer Provided Item {1} cannot be added multiple times in the Subcontracting Inward process."
-							).format(
-								item.idx,
-								get_link_to_form("Item", item.item_code),
-							)
-						)
-					else:
-						item_codes.append(item.item_code)
 				else:
 					frappe.throw(
 						_("Row #{0}: Customer Provided Item {1} is not a part of Work Order {2}").format(
@@ -578,6 +564,7 @@ class SubcontractingInwardController:
 			"Selling Settings", "allow_delivery_of_overproduced_qty"
 		)
 
+		qty_by_row = defaultdict(float)
 		for item in self.items:
 			if not item.scio_detail:
 				frappe.throw(
@@ -588,6 +575,7 @@ class SubcontractingInwardController:
 					)
 				)
 
+			qty_by_row[item.scio_detail] += item.transfer_qty
 			from pypika.terms import ValueWrapper
 
 			table = frappe.qb.DocType("Subcontracting Inward Order Item")
@@ -620,7 +608,8 @@ class SubcontractingInwardController:
 				)
 				max_allowed_qty = query.run(pluck="max_allowed_qty")[0]
 
-			if item.transfer_qty > max_allowed_qty:
+			precision = item.precision("transfer_qty")
+			if flt(qty_by_row[item.scio_detail], precision) > flt(max_allowed_qty, precision):
 				frappe.throw(
 					_(
 						"Row #{0}: Quantity of Item {1} cannot be more than {2} {3} against Subcontracting Inward Order {4}"
@@ -687,6 +676,7 @@ class SubcontractingInwardController:
 				if item.secondary_item_type or item.valuation_type:
 					secondary_qty[(item.item_code, item.t_warehouse)] += item.transfer_qty
 
+			consumed_by_item = defaultdict(float)
 			for item in [item for item in self.items if not item.is_finished_item]:
 				if item.secondary_item_type or item.valuation_type:
 					scio_secondary_item = frappe.get_value(
@@ -715,6 +705,8 @@ class SubcontractingInwardController:
 						"Subcontracting Inward Order Received Item",
 						{
 							"docstatus": 1,
+							"parent": self.subcontracting_inward_order,
+							"reference_name": fg_item_name,
 							"rm_item_code": item.item_code,
 							"warehouse": item.s_warehouse,
 							"is_customer_provided_item": 0,
@@ -723,9 +715,12 @@ class SubcontractingInwardController:
 						["consumed_qty", "billed_qty", "returned_qty"],
 						as_dict=True,
 					)
-					if scio_rm_item and (scio_rm_item.billed_qty - scio_rm_item.returned_qty) > (
-						scio_rm_item.consumed_qty - item.transfer_qty
-					):
+					key = (item.item_code, item.s_warehouse)
+					consumed_by_item[key] += item.transfer_qty
+					precision = item.precision("transfer_qty")
+					if scio_rm_item and flt(
+						scio_rm_item.billed_qty - scio_rm_item.returned_qty, precision
+					) > flt(scio_rm_item.consumed_qty - consumed_by_item[key], precision):
 						frappe.throw(
 							_(
 								"Row #{0}: Cannot cancel this Manufacturing Stock Entry as billed quantity of Item {1} cannot be greater than consumed quantity."
@@ -771,12 +766,11 @@ class SubcontractingInwardController:
 				case "Manufacture":
 					self.update_inward_order_received_items_for_manufacture()
 				case "Return Raw Material to Customer":
-					scio_rm_names = {
-						item.scio_detail: item.transfer_qty
-						if self._action == "submit"
-						else -item.transfer_qty
-						for item in self.items
-					}
+					scio_rm_names = defaultdict(float)
+					for item in self.items:
+						scio_rm_names[item.scio_detail] += (
+							item.transfer_qty if self._action == "submit" else -item.transfer_qty
+						)
 					table = frappe.qb.DocType("Subcontracting Inward Order Received Item")
 					doc_updates = {
 						scio_rm_name: {"returned_qty": table.returned_qty + qty}
@@ -888,17 +882,16 @@ class SubcontractingInwardController:
 			for item in self.items
 			if not item.is_finished_item and not item.secondary_item_type and not item.valuation_type
 		]
-		item_code_wh = frappe._dict(
-			{
-				(
-					item.item_code,
-					customer_warehouse
-					if frappe.get_cached_value("Item", item.item_code, "is_customer_provided_item")
-					else item.s_warehouse,
-				): item.transfer_qty if self._action == "submit" else -item.transfer_qty
-				for item in items
-			}
-		)
+		item_code_wh = defaultdict(float)
+		for item in items:
+			warehouse = (
+				customer_warehouse
+				if frappe.get_cached_value("Item", item.item_code, "is_customer_provided_item")
+				else item.s_warehouse
+			)
+			item_code_wh[(item.item_code, warehouse)] += (
+				item.transfer_qty if self._action == "submit" else -item.transfer_qty
+			)
 		item_codes, warehouses = zip(*list(item_code_wh.keys()), strict=True)
 
 		table = frappe.qb.DocType("Subcontracting Inward Order Received Item")
@@ -929,6 +922,7 @@ class SubcontractingInwardController:
 		)
 
 		if data := data.run(as_dict=True):
+			precision = frappe.get_precision("Subcontracting Inward Order Received Item", "consumed_qty")
 			used_item_wh = []
 			doc_updates = {}
 			for d in data:
@@ -940,7 +934,7 @@ class SubcontractingInwardController:
 					)
 					used_item_wh.append((d.rm_item_code, d.warehouse))
 
-				qty = d.consumed_qty + item_code_wh[(d.rm_item_code, d.warehouse)]
+				qty = flt(d.consumed_qty + item_code_wh[(d.rm_item_code, d.warehouse)], precision)
 				if qty or d.is_customer_provided_item or not d.is_additional_item:
 					doc_updates[d.name] = {"consumed_qty": qty}
 				else:
@@ -957,13 +951,13 @@ class SubcontractingInwardController:
 				)
 
 			main_item_code = next(fg for fg in self.items if fg.is_finished_item).item_code
-			for extra_item in [
-				item
-				for item in items
-				if not frappe.get_cached_value("Item", item.item_code, "is_customer_provided_item")
-				and (item.item_code, item.s_warehouse)
-				not in [(d.rm_item_code, d.warehouse) for d in data if not d.is_customer_provided_item]
-			]:
+			existing_rows = [(d.rm_item_code, d.warehouse) for d in data if not d.is_customer_provided_item]
+			for (item_code, warehouse), qty in item_code_wh.items():
+				if (item_code, warehouse) in existing_rows or frappe.get_cached_value(
+					"Item", item_code, "is_customer_provided_item"
+				):
+					continue
+
 				doc = frappe.new_doc(
 					"Subcontracting Inward Order Received Item",
 					parent=self.subcontracting_inward_order,
@@ -975,14 +969,14 @@ class SubcontractingInwardController:
 					)
 					+ 1,
 					main_item_code=main_item_code,
-					rm_item_code=extra_item.item_code,
-					stock_uom=extra_item.stock_uom,
+					rm_item_code=item_code,
+					stock_uom=frappe.get_cached_value("Item", item_code, "stock_uom"),
 					reference_name=frappe.get_cached_value(
 						"Work Order", self.work_order, "subcontracting_inward_order_item"
 					),
 					required_qty=0,
-					consumed_qty=extra_item.transfer_qty,
-					warehouse=extra_item.s_warehouse,
+					consumed_qty=flt(qty, precision),
+					warehouse=warehouse,
 					is_additional_item=True,
 				)
 				doc.insert(ignore_permissions=True)
@@ -1084,6 +1078,7 @@ class SubcontractingInwardController:
 
 	def cancel_stock_reservation_entries_for_inward(self):
 		if self.purpose == "Receive from Customer":
+			self.release_unused_work_order_reservations()
 			self.adjust_inward_reservations(release=True)
 
 	def remove_reference_for_additional_items(self):
@@ -1196,7 +1191,36 @@ class SubcontractingInwardController:
 		if self.purpose == "Return Raw Material to Customer":
 			if self._action == "cancel":
 				self.validate_no_later_work_order_reservation()
-			self.adjust_inward_reservations(release=self._action == "submit")
+				self.adjust_inward_reservations(release=False)
+				restore_inward_reservations(self.subcontracting_inward_order, self.get_inward_row_qty())
+			else:
+				self.release_unused_work_order_reservations()
+				self.adjust_inward_reservations(release=True)
+
+	def get_inward_row_qty(self) -> dict[str, float]:
+		"""Stock qty of each inward order row in this entry."""
+		row_qty = defaultdict(float)
+		for item in self.items:
+			row_qty[item.scio_detail] += item.transfer_qty
+		return row_qty
+
+	def release_unused_work_order_reservations(self):
+		"""Take the qty the inward order no longer holds from the unused part of its Work Order reservations."""
+		row_qty = self.get_inward_row_qty()
+		reserved_qty = get_sre_reserved_qty_details_for_voucher(
+			"Subcontracting Inward Order", self.subcontracting_inward_order
+		)
+		short_qty = {}
+		for scio_detail, qty in row_qty.items():
+			if (missing_qty := qty - flt(reserved_qty.get(scio_detail))) > 0:
+				short_qty[scio_detail] = missing_qty
+
+		if short_qty:
+			release_unused_inward_reservations(
+				self.subcontracting_inward_order,
+				short_qty,
+				lower_voucher_qty=self.purpose == "Receive from Customer",
+			)
 
 	def adjust_inward_reservations(self, release):
 		for item in self.items:
