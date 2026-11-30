@@ -223,6 +223,29 @@ class TestPOSClosingEntry(ERPNextTestSuite):
 		closing_entry.save()
 		self.assertEqual(closing_entry.reload().currency, "CDF")
 
+	def test_invoice_rows_keep_invoice_currency(self):
+		from frappe.model.meta import get_field_currency
+
+		self.pos_profile.db_set("currency", "CDF")
+		frappe.db.set_value("Customer", "_Test Customer", "default_currency", "INR")
+		opening_entry = create_opening_entry(self.pos_profile, self.test_user.name, get_obj=True)
+		pos_inv = create_pos_invoice(rate=100, do_not_submit=1)
+		pos_inv.append("payments", {"mode_of_payment": "Cash", "account": "Cash - _TC", "amount": 100})
+		pos_inv.submit()
+		self.assertEqual(pos_inv.currency, "INR")
+
+		closing_entry = make_closing_entry_from_opening(opening_entry)
+		row = closing_entry.pos_invoices[0]
+		self.assertEqual(row.currency, pos_inv.currency)
+
+		closing_entry.payment_reconciliation[0].closing_amount = 100
+		closing_entry.insert()
+
+		row = closing_entry.pos_invoices[0]
+		grand_total = frappe.get_meta(row.doctype).get_field("grand_total")
+		self.assertEqual(closing_entry.currency, "CDF")
+		self.assertEqual(get_field_currency(grand_total, row), pos_inv.currency)
+
 	def test_currency_patch_uses_open_session_invoices(self):
 		from erpnext.patches.v16_0.set_currency_in_pos_opening_and_closing_entries import execute
 
