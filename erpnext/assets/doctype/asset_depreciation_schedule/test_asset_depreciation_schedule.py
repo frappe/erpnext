@@ -10,12 +10,7 @@ from erpnext.assets.doctype.asset.depreciation import (
 	_make_depreciation_entry,
 	post_depreciation_entries,
 )
-<<<<<<< HEAD
-from erpnext.assets.doctype.asset.test_asset import create_asset
-=======
-from erpnext.assets.doctype.asset.mapper import split_asset
 from erpnext.assets.doctype.asset.test_asset import create_asset, get_gl_entries
->>>>>>> 1f7d0d3 (test(assets): cover disposal in final depreciation period)
 from erpnext.assets.doctype.asset_depreciation_schedule.asset_depreciation_schedule import (
 	get_asset_depr_schedule_doc,
 	get_asset_depreciation_schedule,
