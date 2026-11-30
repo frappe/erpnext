@@ -1150,6 +1150,32 @@ class TestItem(ERPNextTestSuite):
 		conversion_factor = next(row.conversion_factor for row in item.uoms if row.uom == "Square Meter")
 		self.assertEqual(conversion_factor, custom_factor)
 
+	def test_default_uoms_need_conversion_when_uoms_are_restricted(self):
+		with self.change_settings("Stock Settings", {"allow_uom_with_conversion_rate_defined_in_item": 1}):
+			self.assertRaises(frappe.ValidationError, make_item, properties={"sales_uom": "Box"})
+			self.assertRaises(frappe.ValidationError, make_item, properties={"purchase_uom": "Box"})
+			make_item(
+				properties={"sales_uom": "Box", "purchase_uom": "Box"},
+				uoms=[{"uom": "Box", "conversion_factor": 12}],
+			)
+
+		with self.change_settings("Stock Settings", {"allow_uom_with_conversion_rate_defined_in_item": 0}):
+			make_item(properties={"sales_uom": "Box", "purchase_uom": "Box"})
+
+	def test_variant_default_uom_can_use_template_conversion(self):
+		template = make_item(
+			properties={"has_variants": 1, "attributes": [{"attribute": "Test Size"}]},
+			uoms=[{"uom": "Box", "conversion_factor": 12}],
+		)
+		variant = create_variant(template.name, {"Test Size": "Small"})
+		variant.uoms = []
+		variant.sales_uom = "Box"
+
+		with self.change_settings("Stock Settings", {"allow_uom_with_conversion_rate_defined_in_item": 1}):
+			variant.insert()
+
+		self.assertNotIn("Box", [row.uom for row in variant.uoms])
+
 	def test_uom_conv_intermediate(self):
 		factor = get_uom_conv_factor("Pound", "Gram")
 		self.assertAlmostEqual(factor, 453.592, 3)
@@ -1258,6 +1284,22 @@ class TestItem(ERPNextTestSuite):
 		).name
 
 		self.assertRaises(frappe.ValidationError, frappe.rename_doc, "Item", item, template, merge=True)
+
+	def test_item_can_be_merged_into_a_variant(self):
+		template = make_item(
+			properties={
+				"is_stock_item": 1,
+				"has_variants": 1,
+				"attributes": [{"attribute": "Test Size"}],
+			}
+		).name
+		variant = create_variant(template, {"Test Size": "Large"})
+		variant.save()
+		item = make_item(properties={"is_stock_item": 1}).name
+
+		frappe.rename_doc("Item", item, variant.name, merge=True)
+
+		self.assertFalse(frappe.db.exists("Item", item))
 
 	def test_add_item_barcode(self):
 		# Clean up
@@ -1407,6 +1449,22 @@ class TestItem(ERPNextTestSuite):
 			[(row.uom, row.conversion_factor) for row in item.uoms],
 			[("Nos", 1)],
 		)
+
+	def test_uom_used_by_item_price_cannot_be_removed(self):
+		item = make_item(uoms=[{"uom": "Box", "conversion_factor": 12}])
+		frappe.get_doc(
+			{
+				"doctype": "Item Price",
+				"item_code": item.name,
+				"price_list": "_Test Price List",
+				"uom": "Box",
+				"price_list_rate": 1200,
+			}
+		).insert()
+
+		item.reload()
+		item.uoms = [row for row in item.uoms if row.uom != "Box"]
+		self.assertRaises(frappe.ValidationError, item.save)
 
 	def test_validate_stock_item(self):
 		self.assertRaises(frappe.ValidationError, validate_is_stock_item, "_Test Non Stock Item")
@@ -1753,6 +1811,25 @@ class TestItem(ERPNextTestSuite):
 			"Stock Ledger Entry", {"item_code": item.name, "is_cancelled": 0}, "actual_qty"
 		)
 		self.assertEqual(actual_qty, 5)
+
+	@ERPNextTestSuite.change_settings("Global Defaults", {"default_company": "_Test Company"})
+	def test_opening_stock_as_string(self):
+		zero_stock_item = make_item(properties={"has_serial_no": 1, "opening_stock": "0"})
+
+		self.assertEqual(zero_stock_item.opening_stock, 0)
+		self.assertFalse(frappe.db.exists("Stock Reconciliation Item", {"item_code": zero_stock_item.name}))
+
+		stock_item = make_item(
+			properties={
+				"has_serial_no": 1,
+				"opening_stock": "5",
+				"serial_no_series": "SN-STR-.####",
+				"valuation_rate": 100,
+			}
+		)
+
+		self.assertEqual(stock_item.opening_stock, 5)
+		self.assertTrue(frappe.db.exists("Stock Reconciliation Item", {"item_code": stock_item.name}))
 
 	@ERPNextTestSuite.change_settings("Global Defaults", {"default_company": "_Test Company"})
 	def test_opening_stock_for_serial_batch(self):

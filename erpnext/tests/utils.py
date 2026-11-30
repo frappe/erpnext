@@ -177,6 +177,7 @@ class BootStrapTestData:
 		self.make_asset_maintenance_team()
 		self.make_asset_category()
 		self.update_stock_settings()
+		self.update_manufacturing_settings()
 		self.make_item()
 		self.make_product_bundle()
 		self.make_location()
@@ -252,6 +253,9 @@ class BootStrapTestData:
 		stock_settings.update_price_list_based_on = "Rate"
 		stock_settings.enable_serial_and_batch_no_for_item = 1
 		stock_settings.save()
+
+	def update_manufacturing_settings(self):
+		frappe.db.set_single_value("Manufacturing Settings", "enable_operations_and_job_cards", 1)
 
 	def make_records(self, key, records):
 		doctype = records[0].get("doctype")
@@ -335,7 +339,7 @@ class BootStrapTestData:
 				"selling": 0,
 			},
 		]
-		self.make_records(["price_list_name", "enabled", "selling", "buying", "currency"], records)
+		self.make_records(["price_list_name"], records)
 
 	def make_monthly_distribution(self):
 		records = [
@@ -3027,6 +3031,8 @@ class ERPNextTestSuite(unittest.TestCase):
 	def tearDown(self):
 		frappe.db.rollback()
 		frappe.local.request_cache.clear()
+		# values cached from rolled-back rows, e.g. a party's GL currency
+		frappe.local.cache.clear()
 		if hasattr(frappe.local, "future_sle"):
 			frappe.local.future_sle.clear()
 
