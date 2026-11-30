@@ -43,6 +43,7 @@ erpnext.PointOfSale.ItemSelector = class {
 	async get_parent_item_group() {
 		const r = await frappe.call({
 			method: "erpnext.selling.page.point_of_sale.point_of_sale.get_parent_item_group",
+			type: "GET",
 			args: {
 				pos_profile: this.pos_profile,
 			},
@@ -80,6 +81,7 @@ erpnext.PointOfSale.ItemSelector = class {
 
 		return frappe.call({
 			method: "erpnext.selling.page.point_of_sale.point_of_sale.get_items",
+			type: "GET",
 			freeze: true,
 			args: {
 				start,

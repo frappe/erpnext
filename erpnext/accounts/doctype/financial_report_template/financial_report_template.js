@@ -228,6 +228,7 @@ async function refresh_tree_view(dialog, account_rows) {
 	// get filtered accounts
 	const { message: filtered_accounts } = await frappe.call({
 		method: "erpnext.accounts.doctype.financial_report_template.financial_report_engine.get_filtered_accounts",
+		type: "QUERY",
 		args: { company: company, account_rows: account_rows },
 	});
 

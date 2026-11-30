@@ -225,6 +225,7 @@ frappe.ui.form.on("Company", {
 	delete_company_transactions: function (frm) {
 		frappe.call({
 			method: "erpnext.setup.doctype.transaction_deletion_record.transaction_deletion_record.is_deletion_doc_running",
+			type: "GET",
 			args: {
 				company: frm.doc.name,
 			},
@@ -274,6 +275,7 @@ erpnext.company.set_chart_of_accounts_options = function (frm) {
 	if (frm.doc.country) {
 		return frappe.call({
 			method: "erpnext.accounts.doctype.account.chart_of_accounts.chart_of_accounts.get_charts_for_country",
+			type: "GET",
 			args: {
 				country: frm.doc.country,
 				with_standard: true,

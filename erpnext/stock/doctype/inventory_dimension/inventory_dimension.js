@@ -96,6 +96,7 @@ frappe.ui.form.on("Inventory Dimension", {
 		} else if (document_type && frm.doc.istable) {
 			frappe.call({
 				method: "erpnext.stock.doctype.inventory_dimension.inventory_dimension.get_parent_fields",
+				type: "GET",
 				args: {
 					child_doctype: document_type,
 					dimension_name: reference_document,

@@ -134,6 +134,7 @@ erpnext.PointOfSale.Controller = class {
 
 		frappe.call({
 			method: "erpnext.selling.page.point_of_sale.point_of_sale.get_pos_profile_data",
+			type: "GET",
 			args: { pos_profile: this.pos_profile },
 			callback: (res) => {
 				const profile = res.message;
@@ -939,6 +940,7 @@ erpnext.PointOfSale.Controller = class {
 		const me = this;
 		return frappe.call({
 			method: "erpnext.accounts.doctype.pos_invoice.pos_invoice.get_stock_availability",
+			type: "QUERY",
 			args: {
 				item_code: item_code,
 				warehouse: warehouse,

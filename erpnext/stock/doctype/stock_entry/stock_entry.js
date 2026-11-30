@@ -235,7 +235,8 @@ frappe.ui.form.on("Stock Entry", {
 
 		let available_qty = await frappe.xcall(
 			"erpnext.manufacturing.doctype.work_order.work_order.get_disassembly_available_qty",
-			{ stock_entry_name: frm.doc.source_stock_entry }
+			{ stock_entry_name: frm.doc.source_stock_entry },
+			"GET"
 		);
 
 		// triggers get_items() via its onchange
@@ -255,6 +256,7 @@ frappe.ui.form.on("Stock Entry", {
 	toggle_enable_for_stock_uom_qty: function (frm) {
 		frappe.call({
 			method: "erpnext.stock.doctype.stock_settings.stock_settings.get_enable_stock_uom_editing",
+			type: "GET",
 			callback: (r) => {
 				if (r.message) {
 					frm.fields_dict["items"].grid.toggle_enable(
@@ -373,7 +375,8 @@ frappe.ui.form.on("Stock Entry", {
 					async function () {
 						let available_qty = await frappe.xcall(
 							"erpnext.manufacturing.doctype.work_order.work_order.get_disassembly_available_qty",
-							{ stock_entry_name: frm.doc.name }
+							{ stock_entry_name: frm.doc.name },
+							"GET"
 						);
 						frappe.prompt(
 							{
@@ -392,7 +395,8 @@ frappe.ui.form.on("Stock Entry", {
 											purpose: "Disassemble",
 											qty: data.qty,
 											source_stock_entry: frm.doc.name,
-										}
+										},
+										"QUERY"
 									);
 									if (stock_entry) {
 										frappe.model.sync(stock_entry);
@@ -508,6 +512,7 @@ frappe.ui.form.on("Stock Entry", {
 				function () {
 					frappe.call({
 						method: "erpnext.stock.doctype.stock_entry.services.serial_batch.get_expired_batch_items",
+						type: "GET",
 						freeze: true,
 						callback: function (r) {
 							if (!r.exc && r.message) {
@@ -638,9 +643,13 @@ frappe.ui.form.on("Stock Entry", {
 		}
 
 		const method = "erpnext.stock.doctype.stock_entry.services.serial_batch";
-		const mapping = await frappe.xcall(`${method}.get_fg_mapping`, {
-			stock_entry: frm.doc.name,
-		});
+		const mapping = await frappe.xcall(
+			`${method}.get_fg_mapping`,
+			{
+				stock_entry: frm.doc.name,
+			},
+			"GET"
+		);
 		const fg_rows = mapping.fg_values;
 		// the mapping is fixed on submit, so only the raw materials left unmapped can still be mapped
 		const raw_materials = is_submitted
@@ -897,6 +906,7 @@ frappe.ui.form.on("Stock Entry", {
 		if (item.item_code || item.serial_no) {
 			frappe.call({
 				method: "erpnext.stock.utils.get_incoming_rate",
+				type: "QUERY",
 				args: {
 					args: args,
 				},
@@ -913,6 +923,7 @@ frappe.ui.form.on("Stock Entry", {
 		if (!child.bom_no) {
 			frappe.call({
 				method: "erpnext.stock.doctype.stock_entry.stock_entry.get_warehouse_details",
+				type: "QUERY",
 				args: {
 					args: {
 						item_code: child.item_code,
@@ -1017,6 +1028,7 @@ frappe.ui.form.on("Stock Entry", {
 			if (!frm.doc.company) frappe.throw(__("Company field is required"));
 			frappe.call({
 				method: "erpnext.manufacturing.doctype.bom.bom.get_bom_items",
+				type: "GET",
 				args: values,
 				callback: function (r) {
 					if (!r.message) {
@@ -1225,6 +1237,7 @@ frappe.ui.form.on("Stock Entry Detail", {
 		if (d.uom && d.item_code) {
 			return frappe.call({
 				method: "erpnext.stock.doctype.stock_entry.stock_entry.get_uom_details",
+				type: "GET",
 				args: {
 					item_code: d.item_code,
 					uom: d.uom,
@@ -1338,6 +1351,7 @@ var validate_sample_quantity = function (frm, cdt, cdn) {
 	if (d.sample_quantity && d.transfer_qty && frm.doc.purpose == "Material Receipt") {
 		frappe.call({
 			method: "erpnext.stock.doctype.stock_entry.services.manufacturing.validate_sample_quantity",
+			type: "GET",
 			args: {
 				batch_no: d.batch_no,
 				item_code: d.item_code,
@@ -1694,6 +1708,7 @@ erpnext.stock.StockEntry = class StockEntry extends erpnext.stock.StockControlle
 
 		return frappe.call({
 			method: "erpnext.stock.doctype.stock_entry.stock_entry.get_work_order_details",
+			type: "GET",
 			args: {
 				work_order: me.frm.doc.work_order,
 				company: me.frm.doc.company,

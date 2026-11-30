@@ -94,6 +94,7 @@ erpnext.ProductionPlanVisualizer = class ProductionPlanVisualizer {
 		frappe
 			.call({
 				method: "erpnext.manufacturing.page.production_plan_visualizer.production_plan_visualizer.get_plan_overview",
+				type: "QUERY",
 				args: { production_plan: plan },
 			})
 			.then((r) => {

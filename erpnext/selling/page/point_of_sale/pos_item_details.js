@@ -401,6 +401,7 @@ erpnext.PointOfSale.ItemDetails = class {
 
 			const { message: batch_serial_map } = await frappe.call({
 				method: "erpnext.selling.page.point_of_sale.point_of_sale.get_serials_by_batch",
+				type: "GET",
 				args: {
 					item_code: this.current_item.item_code,
 					serial_nos: selected_serial_nos.join("\n"),
