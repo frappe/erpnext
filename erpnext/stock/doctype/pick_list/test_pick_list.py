@@ -4661,7 +4661,7 @@ class TestPickList(ERPNextTestSuite):
 			frappe.ValidationError, get_pick_list_query, "Pick List", "", "name", 0, 20, filters
 		)
 		self.assertRaises(
-			frappe.ValidationError, get_pending_work_orders, "Work Order", "", "name", 0, 20, filters
+			frappe.ValidationError, get_pending_work_orders, "Work Order", "", "name", 0, 20, filters, False
 		)
 
 	def test_transferred_qty_is_no_longer_held_by_the_pick_list(self):
