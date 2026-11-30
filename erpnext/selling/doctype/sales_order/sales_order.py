@@ -681,7 +681,6 @@ class SalesOrder(SellingController):
 		if status != "Closed" and self.status == "Closed":
 			validate_reopen_against_blanket_order(self)
 
-<<<<<<< HEAD
 		self.set_status(update=True, status=status)
 		# Upon Sales Order Re-open, check for credit limit.
 		# Limit should be checked after the 'Hold/Closed' status is reset.
@@ -701,17 +700,6 @@ class SalesOrder(SellingController):
 			frappe.throw(
 				_("Sales Order {0} has reserved stock. Unreserve it before closing.").format(
 					frappe.bold(self.name)
-=======
-	def validate_item_close(self, items):
-		"""Reserved stock, a bundle's on its packed items, has to be released deliberately before a row is closed."""
-		for item in items:
-			packed_rows = [row.name for row in self.packed_items if row.parent_detail_docname == item.name]
-			if any(has_reserved_stock(self.doctype, self.name, name) for name in [item.name, *packed_rows]):
-				frappe.throw(
-					_("Row #{0}: {1} has reserved stock. Unreserve it before closing the row.").format(
-						item.idx, frappe.bold(item.item_code)
-					)
->>>>>>> ecd1cbf (fix(selling): keep a bundle row with reserved components from closing)
 				)
 			)
 
