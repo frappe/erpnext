@@ -118,13 +118,13 @@
 					</span>
 
 					<span class="d-s-n col-3 pl-10">
-						{{ d.get_formatted("qty") }}
+						{% if d.qty is number %}{{ d.get_formatted("qty") }}{% endif %}
 					</span>
 					<span class="order-rate pl-4 col-2">
-						{{ d.get_formatted("rate") }}
+						{% if d.rate is number %}{{ d.get_formatted("rate") }}{% endif %}
 					</span>
 					<span class="col-2 text-right">
-						{{ d.get_formatted("amount") }}
+						{% if d.amount is number %}{{ d.get_formatted("amount") }}{% endif %}
 					</span>
 				</div>
 				{% endfor %}
@@ -172,7 +172,7 @@
 					{{ product_image(d.thumbnail or d.image, no_border=True) }}
 				{% else %}
 					<div class="no-image-cart-item" style="min-height: 100px;">
-						{{ frappe.utils.get_abbr(d.item_name) or "NA" }}
+						{{ d.item_name is string and frappe.utils.get_abbr(d.item_name) or "NA" }}
 					</div>
 				{% endif %}
 			</div>
@@ -183,7 +183,7 @@
 				{{ html2text(d.description or  "") | truncate(140) }}
 			</div>
 			<span class="text-muted mt-2 d-l-n order-qty">
-				{{ _("Qty ") }}({{ d.get_formatted("qty") }})
+				{{ _("Qty ") }}({% if d.qty is number %}{{ d.get_formatted("qty") }}{% endif %})
 			</span>
 		</div>
 	</div>
