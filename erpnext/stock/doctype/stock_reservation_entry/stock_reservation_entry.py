@@ -1504,6 +1504,9 @@ class StockReservation:
 
 	def get_voucher_qty(self, item, voucher_detail_no):
 		"""Returns the voucher row's full requirement, unless the limit is scoped to the source row."""
+		if item.get("voucher_qty"):
+			return item.voucher_qty
+
 		if item.get("from_voucher_type") in ["Stock Entry", "Production Plan"]:
 			return None
 
