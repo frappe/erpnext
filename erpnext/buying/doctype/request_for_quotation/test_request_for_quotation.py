@@ -459,16 +459,9 @@ class TestRequestforQuotation(FrappeTestCase):
 		supplier_doc.reload()
 		self.assertTrue(supplier_doc.portal_users[0].user)
 
-<<<<<<< HEAD
-<<<<<<< HEAD
-	@change_settings("Buying Settings", {"allow_zero_qty_in_request_for_quotation": 1})
-=======
-	def test_staff_user_is_not_made_portal_user(self):
-=======
 	def test_staff_or_other_party_user_is_not_made_portal_user(self):
 		from frappe.core.doctype.user_permission.test_user_permission import create_user
 
->>>>>>> 6eb8e2a (test: RFQ does not make another party's portal user a supplier portal user)
 		supplier_doc = frappe.get_doc(
 			{
 				"doctype": "Supplier",
@@ -513,8 +506,7 @@ class TestRequestforQuotation(FrappeTestCase):
 				)
 			)
 
-	@ERPNextTestSuite.change_settings("Buying Settings", {"allow_zero_qty_in_request_for_quotation": 1})
->>>>>>> 7e0037d (test: RFQ does not make a System User a supplier portal user)
+	@change_settings("Buying Settings", {"allow_zero_qty_in_request_for_quotation": 1})
 	def test_supplier_quotation_from_zero_qty_rfq(self):
 		rfq = make_request_for_quotation(qty=0)
 		sq = make_supplier_quotation_from_rfq(rfq.name, for_supplier=rfq.get("suppliers")[0].supplier)
