@@ -539,7 +539,8 @@ class StockController(AccountsController):
 		total_amount = sum(flt(item.amount) for item in items)
 		total_returned = sum(item.returned_qty * flt(item.rate) for item in items)
 		# Preserve the original basis once the entire Delivery Note is returned.
-		precision = frappe.get_precision("Delivery Note Item", "qty" if bill_by_qty else "amount")
+		qty_precision = frappe.get_precision("Delivery Note Item", "qty")
+		precision = qty_precision if bill_by_qty else frappe.get_precision("Delivery Note Item", "amount")
 		use_original_amount = flt(total_returned, precision) >= flt(total_amount, precision)
 
 		total_ref = total_billed = 0.0
@@ -556,7 +557,7 @@ class StockController(AccountsController):
 			amount_billed = min(abs(flt(item.billed_amt)), net_amount)
 
 			# Qty basis: raises billing when the invoiced amount is short (e.g. rate drop).
-			net_qty = flt(item.qty) - item.returned_qty
+			net_qty = flt(flt(item.qty) - item.returned_qty, qty_precision)
 			invoiced_qty = flt(invoiced_qty_map.get(item.name, 0))
 			qty_billed = net_amount * min(invoiced_qty / net_qty, 1) if net_qty else 0
 
