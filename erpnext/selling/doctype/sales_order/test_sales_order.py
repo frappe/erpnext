@@ -1347,6 +1347,15 @@ class TestSalesOrder(ERPNextTestSuite):
 		self.assertEqual(so.get("items")[-1].item_code, item_code)
 		self.assertEqual(so.get("items")[-1].warehouse, "_Test Warehouse - _TC")
 
+	def test_update_child_blocks_item_change_on_existing_row(self):
+		so = make_sales_order(item_code="_Test Item", qty=4)
+		trans_item = json.dumps(
+			[{"item_code": "_Test Item 2", "rate": 100, "qty": 4, "docname": so.items[0].name}]
+		)
+
+		self.assertRaises(frappe.ValidationError, update_child_qty_rate, "Sales Order", trans_item, so.name)
+		self.assertEqual(frappe.db.get_value("Sales Order Item", so.items[0].name, "item_code"), "_Test Item")
+
 	def test_update_child_removing_item(self):
 		so = make_sales_order(**{"item_list": [{"item_code": "_Test Item", "qty": 5, "rate": 1000}]})
 		create_dn_against_so(so.name, 2)
