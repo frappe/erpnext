@@ -205,12 +205,7 @@ class POSInvoiceMergeLog(Document):
 			credit_note.is_consolidated = 1
 			credit_note.flags.is_consolidated = True
 			credit_note.set_posting_time = 1
-<<<<<<< HEAD
 			credit_note.update_stock = 1
-			credit_note.posting_date = getdate(self.posting_date)
-			credit_note.posting_time = get_time(self.posting_time)
-=======
->>>>>>> 070445b (fix(accounts): preserve POS return stock during closing)
 			# TODO: return could be against multiple sales invoice which could also have been consolidated?
 			# credit_note.return_against = self.consolidated_invoice
 			credit_note.save()
@@ -619,26 +614,7 @@ def split_invoices(invoices):
 
 
 def create_merge_logs(invoice_by_customer, closing_entry=None):
-<<<<<<< HEAD
 	try:
-		for customer, invoices_acc_dim in invoice_by_customer.items():
-			for invoices in invoices_acc_dim.values():
-				for _invoices in split_invoices(invoices):
-					merge_log = frappe.new_doc("POS Invoice Merge Log")
-					merge_log.posting_date = (
-						getdate(closing_entry.get("posting_date")) if closing_entry else nowdate()
-					)
-					merge_log.posting_time = (
-						get_time(closing_entry.get("posting_time")) if closing_entry else nowtime()
-					)
-					merge_log.company = closing_entry.get("company") if closing_entry else None
-					merge_log.customer = customer
-					merge_log.pos_closing_entry = closing_entry.get("name") if closing_entry else None
-					merge_log.set("pos_invoices", _invoices)
-					merge_log.save(ignore_permissions=True)
-					merge_log.submit()
-=======
-	def merge_and_close():
 		invoice_groups = {
 			invoice.pos_invoice: (customer, dimension)
 			for customer, dimensions in invoice_by_customer.items()
@@ -670,7 +646,6 @@ def create_merge_logs(invoice_by_customer, closing_entry=None):
 				merge_log.set("pos_invoices", [{"pos_invoice": invoice.pos_invoice} for invoice in invoices])
 				merge_log.save(ignore_permissions=True)
 				merge_log.submit()
->>>>>>> 070445b (fix(accounts): preserve POS return stock during closing)
 		if closing_entry:
 			closing_entry.set_status(update=True, status="Submitted")
 			closing_entry.db_set("error_message", "")
@@ -692,9 +667,6 @@ def create_merge_logs(invoice_by_customer, closing_entry=None):
 
 
 def cancel_merge_logs(merge_logs, closing_entry=None):
-<<<<<<< HEAD
-	try:
-=======
 	# Undo later resales before their stock returns and the original sales.
 	merge_logs = frappe.get_all(
 		"POS Invoice Merge Log",
@@ -703,8 +675,7 @@ def cancel_merge_logs(merge_logs, closing_entry=None):
 		pluck="name",
 	)
 
-	def merge_cancel_and_close():
->>>>>>> 070445b (fix(accounts): preserve POS return stock during closing)
+	try:
 		for log in merge_logs:
 			merge_log = frappe.get_doc("POS Invoice Merge Log", log)
 			if merge_log.docstatus == 2:
