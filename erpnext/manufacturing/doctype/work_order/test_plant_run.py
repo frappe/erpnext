@@ -474,6 +474,101 @@ class TestPlantRun(ERPNextTestSuite):
 		self.assertEqual(state.stages[1].output.completed_qty, 1980)
 		self.assertEqual(state.stages[1].output.process_loss_qty, 10)
 
+	def test_pending_lot_keeps_the_rest_of_the_materials_in_the_machine(self):
+		stock_ketchup_materials()
+		work_order = make_ketchup_work_order()
+		run_stage(work_order, 180, 150, output_qty=1000, pending_qty=250, stage=1)
+
+		flow = PlantRun(work_order.name).get_flow()
+		pending = PlantRun(work_order.name).get_open_job_card(1)
+		self.assertEqual((pending.for_quantity, pending.skip_material_transfer), (250, 1))
+		self.assertEqual(
+			{row.item_code: row.required_qty for row in pending.items}["_Test Tomato Paste"], 100
+		)
+		self.assertEqual(get_stock_balance("_Test Tomato Paste", "_Test Mixer Warehouse - _TC"), 100)
+		self.assertEqual(get_stock_balance("_Test Ketchup Pre-mix", "_Test Mixer Warehouse - _TC"), 1000)
+		self.assertTrue(flow.can_start(1))
+		self.assertTrue(flow.get_open_card(2))
+
+		with minutes_ago(140):
+			PlantRun(work_order.name).start(pending.name)
+		state = PlantRunState(PlantRun(work_order.name)).as_dict()
+		self.assertEqual(state.stages[0].phase, "processing")
+		with minutes_ago(120):
+			PlantRun(work_order.name).produce(pending.name, 245, process_loss_qty=5)
+
+		self.assertEqual(get_stock_balance("_Test Tomato Paste", "_Test Mixer Warehouse - _TC"), 0)
+		self.assertEqual(get_stock_balance("_Test Ketchup Pre-mix", "_Test Mixer Warehouse - _TC"), 1245)
+		self.assertTrue(PlantRun(work_order.name).get_flow().is_done(1))
+
+	def test_produce_needs_done_loss_and_pending_to_add_up(self):
+		stock_ketchup_materials()
+		work_order = make_ketchup_work_order()
+		with minutes_ago(60):
+			run = PlantRun(work_order.name)
+			run.start()
+			job_card = run.get_open_job_card(1)
+			run.consume(job_card.name, get_quantities(run, job_card, {}))
+
+		self.assertRaisesRegex(
+			frappe.ValidationError,
+			"must add up to the lot quantity",
+			PlantRun(work_order.name).produce,
+			job_card.name,
+			1000,
+			pending_qty=100,
+			process_loss_qty=100,
+		)
+
+	def test_pending_lot_with_skipped_semi_finished_goods_carries_all_cost(self):
+		stock_ketchup_materials()
+		work_order = make_skipped_ketchup_work_order()
+		run_stage(work_order, 180, 150, output_qty=1500, pending_qty=500, stage=1)
+		self.assertTrue(PlantRun(work_order.name).get_flow().can_start(2))
+
+		self.produce_open_lot(work_order, 2, 140)
+		self.assertEqual(PlantRun(work_order.name).get_flow().get_done_qty(2), 1500)
+		self.produce_open_lot(work_order, 1, 120)
+		self.produce_open_lot(work_order, 2, 100)
+		run_stage(work_order, 80, 45, output_qty=2000, stage=3)
+
+		work_order.reload()
+		self.assertEqual((work_order.status, work_order.produced_qty), ("Completed", 2000))
+		consumptions = frappe.get_all(
+			"Stock Entry",
+			filters={
+				"work_order": work_order.name,
+				"docstatus": 1,
+				"purpose": "Material Consumption for Manufacture",
+			},
+			pluck="name",
+		)
+		self.assertEqual(len(consumptions), 2)
+		consumed_value = -sum(
+			frappe.get_all(
+				"Stock Ledger Entry",
+				filters={"voucher_no": ("in", consumptions), "is_cancelled": 0},
+				pluck="stock_value_difference",
+			)
+		)
+		manufacture = frappe.get_doc(
+			"Stock Entry", {"work_order": work_order.name, "purpose": "Manufacture", "docstatus": 1}
+		)
+		carried = sum(row.amount for row in manufacture.additional_costs if row.has_carried_cost)
+		self.assertAlmostEqual(carried, consumed_value, places=2)
+		self.assertEqual(get_stock_balance("_Test Tomato Paste", "_Test Mixer Warehouse - _TC"), 0)
+
+	def produce_open_lot(self, work_order, stage, start):
+		job_card = PlantRun(work_order.name).get_open_job_card(stage)
+		with minutes_ago(start):
+			if not job_card.time_logs:
+				PlantRun(work_order.name).start(job_card.name)
+			job_card.reload()
+			qty = Lot(PlantRun(work_order.name).get_flow(), job_card, {}).for_quantity
+			PlantRun(work_order.name).produce(
+				job_card.name, qty if not job_card.items else job_card.for_quantity
+			)
+
 
 def make_ketchup_work_order(qty=2000):
 	return make_process_work_order(make_ketchup_bom(make_ketchup_design()), qty)
@@ -518,7 +613,7 @@ def minutes_ago(minutes):
 	)
 
 
-def run_stage(work_order, start, end, output_qty, rejected_qty=0, actual=None, stage=None):
+def run_stage(work_order, start, end, output_qty, rejected_qty=0, actual=None, stage=None, pending_qty=0):
 	with minutes_ago(start):
 		run = PlantRun(work_order.name)
 		if run.work_order.docstatus == 0:
@@ -529,7 +624,8 @@ def run_stage(work_order, start, end, output_qty, rejected_qty=0, actual=None, s
 		run.consume(job_card.name, get_quantities(run, job_card, actual or {}))
 
 	with minutes_ago(end):
-		PlantRun(work_order.name).produce(job_card.name, output_qty, rejected_qty)
+		PlantRun(work_order.name).produce(job_card.name, output_qty, rejected_qty, pending_qty=pending_qty)
+	return job_card
 
 
 def get_next_stage(run):

@@ -8,6 +8,18 @@ const props = defineProps({ stage: Object, meta: Object });
 const run = inject("run");
 const local = run.local;
 const plan = computed(() => run.state.value.plan);
+const idx = computed(() => props.stage.idx);
+const plannedQty = computed(() => num(props.stage.output.planned_qty));
+const pendingQty = computed(() => num(local.pendingQty[idx.value]));
+const lossQty = computed({
+	get: () =>
+		local.lossQty[idx.value] ??
+		round(Math.max(plannedQty.value - num(local.output[idx.value]) - pendingQty.value, 0), 3),
+	set: (value) => (local.lossQty[idx.value] = value),
+});
+const doneShare = computed(() =>
+	plannedQty.value ? (plannedQty.value - pendingQty.value) / plannedQty.value : 1
+);
 
 const consumedWeight = computed(() =>
 	props.stage.items
@@ -39,18 +51,19 @@ const outputLabel = computed(() => {
 });
 
 const errors = computed(() => {
-	const output = num(local.output[props.stage.idx]);
+	const output = num(local.output[idx.value]);
 	if (output <= 0) return [__("Enter the quantity made")];
-	const units = output + num(local.rejected[props.stage.idx]);
+	if (num(lossQty.value) < 0 || pendingQty.value < 0) return [__("Quantities cannot be negative")];
+	const units = output + num(lossQty.value) + pendingQty.value;
 	if (props.meta.pack && units > packingSets.value + 0.001) {
 		return [
 			__("Only {0} sets of packing material were issued to the line", [fmt(round(packingSets.value))]),
 		];
 	}
-	if (units > num(props.stage.output.planned_qty) + 0.001) {
+	if (Math.abs(units - plannedQty.value) > 0.001) {
 		return [
-			__("You cannot make more than {0} {1} from the materials that went in", [
-				fmt(props.stage.output.planned_qty),
+			__("Done, Process Loss and Pending must add up to the lot quantity of {0} {1}", [
+				fmt(plannedQty.value),
 				props.stage.output.uom,
 			]),
 		];
@@ -78,9 +91,9 @@ function qualityErrors() {
 }
 
 const facts = computed(() => {
-	const output = num(local.output[props.stage.idx]);
+	const output = num(local.output[idx.value]);
 	if (props.meta.pack) {
-		const filled = (output + num(local.rejected[props.stage.idx])) * plan.value.weight_per_unit;
+		const filled = (output + num(lossQty.value)) * plan.value.weight_per_unit;
 		return [
 			[
 				__("Filled into {0}", [unit.value.toLowerCase()]),
@@ -89,11 +102,10 @@ const facts = computed(() => {
 			[__("Left in the line"), `${fmt(round(consumedWeight.value - filled))} ${plan.value.weight_uom}`],
 		];
 	}
-	const wentIn = [__("Went in"), `${fmt(round(consumedWeight.value))} ${plan.value.weight_uom}`];
+	const weightIn = consumedWeight.value * doneShare.value;
+	const wentIn = [__("Went in"), `${fmt(round(weightIn))} ${plan.value.weight_uom}`];
 	if (outputWeight.value === null) return [wentIn];
-	const yieldPercentage = consumedWeight.value
-		? round((outputWeight.value / consumedWeight.value) * 100, 1)
-		: 0;
+	const yieldPercentage = weightIn ? round((outputWeight.value / weightIn) * 100, 1) : 0;
 	return [
 		wentIn,
 		...(props.stage.output.uom !== plan.value.weight_uom
@@ -104,10 +116,7 @@ const facts = computed(() => {
 					],
 			  ]
 			: []),
-		[
-			__("Lost in this stage"),
-			`${fmt(round(consumedWeight.value - outputWeight.value))} ${plan.value.weight_uom}`,
-		],
+		[__("Lost in this stage"), `${fmt(round(weightIn - outputWeight.value))} ${plan.value.weight_uom}`],
 		[__("Yield"), `${fmt(yieldPercentage)}%`],
 	];
 });
@@ -115,14 +124,17 @@ const facts = computed(() => {
 
 <template>
 	<div class="space-y-4">
-		<div :class="meta.pack ? 'grid grid-cols-2 gap-3' : 'space-y-4'">
+		<div class="space-y-4">
 			<FormControl v-model="local.output[stage.idx]" type="number" :label="outputLabel" />
-			<FormControl
-				v-if="meta.pack"
-				v-model="local.rejected[stage.idx]"
-				type="number"
-				:label="__('Rejected {0}', [unit.toLowerCase()])"
-			/>
+			<div class="grid grid-cols-2 gap-3">
+				<FormControl v-model="lossQty" type="number" :label="__('Process Loss')" />
+				<FormControl
+					v-model="local.pendingQty[stage.idx]"
+					type="number"
+					:label="__('Pending')"
+					:description="__('Finished in a new lot')"
+				/>
+			</div>
 			<template v-if="stage.quality">
 				<FormControl
 					v-for="parameter in stage.quality.parameters.filter((p) => p.numeric)"

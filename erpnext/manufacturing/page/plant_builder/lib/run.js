@@ -16,7 +16,8 @@ export function useRun(workOrder) {
 		review: {},
 		actual: {},
 		output: {},
-		rejected: {},
+		lossQty: {},
+		pendingQty: {},
 		readings: {},
 		seeded: {},
 		preview: {},
@@ -115,7 +116,8 @@ export function useRun(workOrder) {
 			local.replan[stage.idx] = true;
 			if (stage.phase === "ready") schedulePreview(stage, 0);
 			local.output[stage.idx] = stage.output.expected_qty || stage.output.planned_qty;
-			local.rejected[stage.idx] = 0;
+			local.lossQty[stage.idx] = null;
+			local.pendingQty[stage.idx] = 0;
 			if (stage.quality) {
 				local.readings[stage.idx] = Object.fromEntries(
 					stage.quality.parameters.map((p) => [p.specification, ""])
@@ -200,7 +202,8 @@ export function useRun(workOrder) {
 		await act("produce_output", {
 			job_card: stage.job_card.name,
 			output_qty: local.output[stage.idx],
-			rejected_qty: local.rejected[stage.idx],
+			pending_qty: num(local.pendingQty[stage.idx]),
+			process_loss_qty: local.lossQty[stage.idx] ?? null,
 			readings,
 		});
 		delete local.review[stage.idx];

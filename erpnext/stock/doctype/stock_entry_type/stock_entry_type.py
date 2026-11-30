@@ -151,7 +151,10 @@ class ManufactureEntry:
 				_dict.item_code = item_code
 
 				if backflush_based_on != "BOM" and not self.skip_material_transfer:
-					calculated_qty = flt(_dict.transferred_qty) - flt(_dict.consumed_qty)
+					transferred_qty = flt(_dict.transferred_qty)
+					if getattr(self, "keeps_pending_materials", False):
+						transferred_qty *= production_share
+					calculated_qty = transferred_qty - flt(_dict.consumed_qty)
 					if calculated_qty < 0:
 						frappe.throw(
 							_("Consumed quantity of item {0} exceeds transferred quantity.").format(item_code)

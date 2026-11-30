@@ -125,6 +125,7 @@ class TestSkipSemiFinishedGoods(ERPNextTestSuite):
 		self.assertEqual(entry.purpose, "Material Consumption for Manufacture")
 		self.assertEqual([(row.item_code, row.qty) for row in entry.items], [(self.flour, 10)])
 		job_card.reload()
+		self.assertEqual(job_card.items[0].consumed_qty, 10)
 		self.assertEqual(job_card.manufactured_qty, 5)
 		self.assertEqual(job_card.status, "Completed")
 

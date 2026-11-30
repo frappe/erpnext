@@ -1517,7 +1517,9 @@ class JobCard(Document):
 			.on(sed.parent == se.name)
 			.select(sed.job_card_item, Sum(sed.transfer_qty))
 			.where(
-				(sed.job_card_item.isin(jc_item_names)) & (se.docstatus == 1) & (se.purpose == "Manufacture")
+				(sed.job_card_item.isin(jc_item_names))
+				& (se.docstatus == 1)
+				& (se.purpose.isin(["Manufacture", "Material Consumption for Manufacture"]))
 			)
 			.groupby(sed.job_card_item)
 		)
@@ -2474,6 +2476,7 @@ class JobCard(Document):
 				"job_card": self.name,
 				"skip_material_transfer": self.skip_material_transfer,
 				"backflush_from_wip_warehouse": self.backflush_from_wip_warehouse,
+				"keeps_pending_materials": self.flags.keeps_pending_materials,
 				"work_order": self.work_order,
 				"purpose": "Material Consumption for Manufacture"
 				if self.is_cost_carried_forward

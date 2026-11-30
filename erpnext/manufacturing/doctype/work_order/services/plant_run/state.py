@@ -90,7 +90,7 @@ class PlantRunState:
 			planned_minutes=flt(operation.time_in_mins),
 			phase=phase,
 			breakdown=self.get_breakdown(card),
-			can_start=bool(phase == "waiting" and card and card.docstatus == 0 and self.flow.has_input(idx)),
+			can_start=bool(phase == "waiting" and card and card.docstatus == 0 and self.flow.can_start(idx)),
 			lot=len(cards),
 			job_card=card,
 			job_cards=[row.name for row in cards],
@@ -119,8 +119,9 @@ class PlantRunState:
 			return "done"
 		if not card or card.docstatus == 1 or not card.started_at:
 			return "waiting"
-		if card.materials and not any(flt(row.transferred_qty) for row in card.materials):
-			return "ready"
+		if card.materials and not card.skip_material_transfer:
+			if not any(flt(row.transferred_qty) for row in card.materials):
+				return "ready"
 		return "processing"
 
 	def get_stage_items(self, idx, card):

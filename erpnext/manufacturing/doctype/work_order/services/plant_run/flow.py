@@ -19,6 +19,8 @@ JOB_CARD_FIELDS = [
 	"process_loss_qty",
 	"quality_inspection",
 	"quality_inspection_template",
+	"pending_qty",
+	"skip_material_transfer",
 ]
 EPSILON = 0.001
 
@@ -91,6 +93,10 @@ class PlantFlow:
 	def waits_for_earlier_stages(self, idx):
 		return self.plan.skips_semi_finished_goods and bool(self.get_earlier_stages(idx))
 
+	def can_start(self, idx):
+		card = self.get_open_card(idx)
+		return bool(card) and bool(card.skip_material_transfer or self.has_input(idx))
+
 	def has_input(self, idx):
 		if self.waits_for_earlier_stages(idx):
 			return flt(self.get_output_limit(idx)) > EPSILON
@@ -145,7 +151,11 @@ class PlantFlow:
 		return self.get_lot_share(idx, done) if done else 0
 
 	def get_done_qty(self, idx):
-		return sum(flt(card.for_quantity) for card in self.get_cards(idx) if card.docstatus == 1)
+		return sum(
+			flt(card.for_quantity) - flt(card.pending_qty)
+			for card in self.get_cards(idx)
+			if card.docstatus == 1
+		)
 
 	def get_planned_output(self, idx, share):
 		stage = self.get_stage(idx)
