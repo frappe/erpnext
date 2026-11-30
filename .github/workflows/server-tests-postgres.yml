@@ -155,7 +155,7 @@ jobs:
       - name: Install shard runtime (redis + wkhtmltopdf)
         run: |
           command -v redis-server >/dev/null || { sudo apt-get update -qq && sudo apt-get install -y -qq redis-server; }
-          # wkhtmltopdf (patched-qt build) for print-format / PDF tests — same .deb install.sh uses.
+          # wkhtmltopdf (patched-qt build) for print-format / PDF tests — same .deb setup-pilot.sh uses.
           if ! command -v wkhtmltopdf >/dev/null; then
             wget -qO /tmp/wkhtmltox.deb https://github.com/wkhtmltopdf/packaging/releases/download/0.12.6.1-2/wkhtmltox_0.12.6.1-2.jammy_amd64.deb
             sudo apt-get install -y -qq /tmp/wkhtmltox.deb
