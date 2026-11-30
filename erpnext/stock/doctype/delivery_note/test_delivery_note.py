@@ -2057,6 +2057,46 @@ class TestDeliveryNote(ERPNextTestSuite):
 			self.assertEqual(dn.per_billed, 100)
 			self.assertEqual(dn.status, "Completed")
 
+		with self.subTest("SO-linked partial return in non-stock UOM uses row UOM in FIFO"):
+			item = make_item(
+				properties={
+					"is_stock_item": 1,
+					"stock_uom": "Nos",
+					"uoms": [{"uom": "Box", "conversion_factor": 10}],
+				}
+			).name
+			make_stock_entry(item_code=item, target="_Test Warehouse - _TC", qty=100, basic_rate=10)
+
+			so = make_sales_order(item_code=item, qty=10, uom="Box", do_not_save=1)
+			so.items[0].conversion_factor = 10
+			so.items[0].rate = so.items[0].price_list_rate = 0
+			so.save()
+			so.submit()
+
+			dn1 = make_dn_from_so(so.name)
+			dn1.items[0].qty = 5
+			dn1.submit()
+
+			dn_return = make_sales_return(dn1.name)
+			dn_return.items[0].qty = -2
+			dn_return.submit()
+
+			dn2 = make_dn_from_so(so.name)
+			dn2.items[0].qty = 2
+			dn2.submit()
+
+			si = make_si_from_so(so.name)
+			si.items[0].qty = 5
+			si.submit()
+
+			dn1.reload()
+			dn2.reload()
+			self.assertEqual(dn1.items[0].returned_qty, 20)
+			self.assertEqual(dn1.per_billed, 100)
+			self.assertEqual(dn1.status, "Completed")
+			self.assertEqual(dn2.per_billed, 100)
+			self.assertEqual(dn2.status, "Completed")
+
 		with self.subTest("update_stock SI does not bill SO-linked DN"):
 			so = make_zero_rate_so(qty=10)
 			si = make_si_from_so(so.name)
