@@ -1,5 +1,5 @@
 <script setup>
-import { computed, inject } from "vue";
+import { computed, inject, ref } from "vue";
 import { Button, FormControl } from "frappe-ui";
 import { __ } from "../../lib/api";
 import { fmt, num, plural, round } from "../../lib/format";
@@ -11,13 +11,56 @@ const plan = computed(() => run.state.value.plan);
 const idx = computed(() => props.stage.idx);
 const plannedQty = computed(() => num(props.stage.output.planned_qty));
 const pendingQty = computed(() => num(local.pendingQty[idx.value]));
-const remainingQty = computed(() =>
-	round(Math.max(plannedQty.value - num(local.output[idx.value]) - pendingQty.value, 0), 3)
-);
-const lossQty = computed({
-	get: () => local.lossQty[idx.value] ?? remainingQty.value,
+const lossQty = computed(() => num(local.lossQty[idx.value]));
+const notice = ref("");
+const restAfter = (...quantities) =>
+	round(plannedQty.value - quantities.reduce((sum, qty) => sum + num(qty), 0), 3);
+const withUom = (qty) => `${fmt(qty)} ${props.stage.output.uom || ""}`;
+
+const doneModel = computed({
+	get: () => local.output[idx.value],
 	set: (value) => {
-		local.lossQty[idx.value] = num(value) === remainingQty.value ? null : value;
+		if (num(value) === num(local.output[idx.value])) return;
+		notice.value = "";
+		const pending = restAfter(value, lossQty.value);
+		if (pending < 0) {
+			value = restAfter(lossQty.value);
+			notice.value = __("Quantity Done cannot be greater than {0}", [withUom(value)]);
+		}
+		local.output[idx.value] = value;
+		local.pendingQty[idx.value] = Math.max(pending, 0);
+	},
+});
+const pendingModel = computed({
+	get: () => local.pendingQty[idx.value],
+	set: (value) => {
+		if (num(value) === num(local.pendingQty[idx.value])) return;
+		notice.value = "";
+		const loss = restAfter(local.output[idx.value], value);
+		if (loss < 0) {
+			notice.value = __("Pending cannot be greater than {0}", [
+				withUom(restAfter(local.output[idx.value])),
+			]);
+			value = 0;
+		}
+		local.pendingQty[idx.value] = value;
+		local.lossQty[idx.value] = restAfter(local.output[idx.value], value);
+	},
+});
+const lossModel = computed({
+	get: () => local.lossQty[idx.value],
+	set: (value) => {
+		if (num(value) === num(local.lossQty[idx.value])) return;
+		notice.value = "";
+		const pending = restAfter(local.output[idx.value], value);
+		if (pending < 0) {
+			notice.value = __("Process Loss cannot be greater than {0}", [
+				withUom(restAfter(local.output[idx.value])),
+			]);
+			value = 0;
+		}
+		local.lossQty[idx.value] = value;
+		local.pendingQty[idx.value] = restAfter(local.output[idx.value], value);
 	},
 });
 const doneShare = computed(() =>
@@ -138,11 +181,11 @@ const facts = computed(() => {
 <template>
 	<div class="space-y-4">
 		<div class="space-y-4">
-			<FormControl v-model="local.output[stage.idx]" type="number" :label="outputLabel" />
+			<FormControl v-model="doneModel" type="number" :label="outputLabel" />
 			<div class="grid grid-cols-2 gap-3">
-				<FormControl v-model="lossQty" type="number" :label="__('Process Loss')" />
+				<FormControl v-model="lossModel" type="number" :label="__('Process Loss')" />
 				<FormControl
-					v-model="local.pendingQty[stage.idx]"
+					v-model="pendingModel"
 					type="number"
 					:label="__('Pending')"
 					:description="__('Finished in a new lot')"
@@ -171,6 +214,7 @@ const facts = computed(() => {
 				<span class="shrink-0 tabular-nums text-ink-gray-8">{{ value }}</span>
 			</div>
 		</div>
+		<p v-if="notice" class="text-p-sm text-ink-amber-5">{{ notice }}</p>
 		<p v-for="error in errors" :key="error" class="text-p-sm text-ink-red-5">{{ error }}</p>
 		<Button
 			variant="solid"
