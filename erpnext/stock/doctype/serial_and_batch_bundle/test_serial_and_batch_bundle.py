@@ -3092,7 +3092,6 @@ class TestSerialandBatchBundlePermissions(FrappeTestCase):
 		add_serial_batch_ledgers(**self.filter_update_kwargs(draft))
 		self.assertNotEqual(frappe.db.get_value("Serial and Batch Bundle", draft, "modified"), modified)
 
-<<<<<<< HEAD
 	def test_add_serial_batch_ledgers_allows_a_bundle_inside_the_warehouse_fence(self):
 		fenced = make_fenced_user(
 			"sbb-update-in-fence@example.com", ["Stock User"], [("Warehouse", "Stores - _TC")]
@@ -3104,47 +3103,9 @@ class TestSerialandBatchBundlePermissions(FrappeTestCase):
 				self.fail("a user inside the fence was refused")
 			except frappe.ValidationError:
 				pass
-=======
-		with as_user(user):
-			self.assertEqual(self.add_ledgers(control).name, control)
-		self.assertEqual(self.get_entries(control), [(UP_BATCH_OUT, 3, UP_WAREHOUSE)])
-
-		for current_user in ("Administrator", user):
-			for bundle in ({"company": OTHER_COMPANY}, {"name": ["like", "%"]}):
-				before = self.get_bundle_state()
-				self.assertIn(outside, before)
-				self.assertIn(inside, before)
-				with as_user(current_user):
-					created = self.add_ledgers(bundle)
-				after = self.get_bundle_state()
-				self.assertNotIn(created.name, before)
-				del after[created.name]
-				self.assertEqual(after, before)
-
-	def test_add_serial_batch_ledgers_do_not_save_refuses_the_stored_row_and_bundle(self):
-		outside = self.make_draft_bundle(OTHER_COMPANY, UP_OTHER_WAREHOUSE, [UP_BATCH_IN])
-		inside = self.make_draft_bundle(UP_COMPANY, UP_WAREHOUSE, [UP_BATCH_IN])
-		other_receipt, other_row = self.make_receipt_row(OTHER_COMPANY, UP_OTHER_WAREHOUSE, inside)
-		receipt, row_with_outside = self.make_receipt_row(UP_COMPANY, UP_WAREHOUSE, outside)
-		receipt, row_with_inside = self.make_receipt_row(UP_COMPANY, UP_WAREHOUSE, inside)
-		before = self.get_entries(outside)
-		user = make_company_fenced_user(UP_STOCK_USER, ["Stock User"], UP_COMPANY)
-
-		with as_user(user):
-			assert_refused_without(self, [other_receipt], self.add_ledgers_from_row, other_row, inside)
-			assert_refused_without(self, [outside], self.add_ledgers_from_row, row_with_outside, inside)
-			for name in malformed_names():
-				assert_refused(self, self.add_ledgers_from_row, name, inside)
-		self.assertEqual(self.get_entries(outside), before)
-		self.assertEqual(self.get_entries(inside), [(UP_BATCH_IN, 2, UP_WAREHOUSE)])
-
-		with as_user(user):
-			self.add_ledgers_from_row(row_with_inside, outside)
-		self.assertEqual(self.get_entries(inside), [(UP_BATCH_OUT, 3, UP_WAREHOUSE)])
-		self.assertEqual(self.get_entries(outside), before)
 
 
-class TestBatchPickerPermissions(ERPNextTestSuite):
+class TestBatchPickerPermissions(FrappeTestCase):
 	def setUp(self):
 		self.warehouses = ("_Test Warehouse - _TC", "_Test Warehouse 1 - _TC")
 		self.batch_item = make_item(
@@ -3219,9 +3180,6 @@ class TestBatchPickerPermissions(ERPNextTestSuite):
 			with as_user(user):
 				self.assertRaises(frappe.PermissionError, self.get_batch_qty)
 				self.assertRaises(frappe.PermissionError, self.get_batch_qty, self.warehouses[1])
-<<<<<<< HEAD
->>>>>>> 9e62c8c (test: batch pickers return only stock in warehouses the user may see)
-=======
 
 	def test_batch_pickers_check_item_permission(self):
 		with as_user(
@@ -3232,4 +3190,3 @@ class TestBatchPickerPermissions(ERPNextTestSuite):
 			self.assertEqual(
 				self.get_auto_data(self.serial_item, "has_serial_no", 1), [(self.warehouses[0], 1)]
 			)
->>>>>>> fb53e01 (test: batch pickers refuse an item outside the user's item permissions)
