@@ -90,21 +90,31 @@ function qualityErrors() {
 		.filter(Boolean);
 }
 
+const carriesEarlierWork = computed(() => {
+	const stages = run.state.value.stages;
+	return (
+		stages.some((stage) => stage.output.carries_cost) &&
+		stages.some((stage) => stage.sequence_id < props.stage.sequence_id)
+	);
+});
+
 const facts = computed(() => {
 	const output = num(local.output[idx.value]);
 	if (props.meta.pack) {
 		const filled = (output + num(lossQty.value)) * plan.value.weight_per_unit;
+		const filledInto = [
+			__("Filled into {0}", [unit.value.toLowerCase()]),
+			`${fmt(round(filled))} ${plan.value.weight_uom}`,
+		];
+		if (carriesEarlierWork.value) return [filledInto];
 		return [
-			[
-				__("Filled into {0}", [unit.value.toLowerCase()]),
-				`${fmt(round(filled))} ${plan.value.weight_uom}`,
-			],
+			filledInto,
 			[__("Left in the line"), `${fmt(round(consumedWeight.value - filled))} ${plan.value.weight_uom}`],
 		];
 	}
 	const weightIn = consumedWeight.value * doneShare.value;
 	const wentIn = [__("Went in"), `${fmt(round(weightIn))} ${plan.value.weight_uom}`];
-	if (outputWeight.value === null) return [wentIn];
+	if (outputWeight.value === null || carriesEarlierWork.value) return [wentIn];
 	const yieldPercentage = weightIn ? round((outputWeight.value / weightIn) * 100, 1) : 0;
 	return [
 		wentIn,
