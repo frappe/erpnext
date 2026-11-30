@@ -4168,8 +4168,8 @@ def get_payment_term_details(
 		term_details.due_date = get_due_date(term, posting_date)
 		term_details.discount_date = get_discount_date(term, posting_date)
 
-	if getdate(term_details.due_date) < getdate(posting_date):
-		term_details.due_date = posting_date
+	if getdate(term_details.due_date) < getdate(bill_date or posting_date):
+		term_details.due_date = bill_date or posting_date
 
 	return term_details
 
