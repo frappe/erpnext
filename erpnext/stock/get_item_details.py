@@ -1592,8 +1592,12 @@ def validate_conversion_rate(args, meta):
 		args.conversion_rate = 1.0
 
 	if not args.ignore_conversion_rate and args.conversion_rate == 1 and args.currency != company_currency:
+		exchange_rate_side = (
+			"for_selling" if (args.parenttype or args.doctype) in sales_doctypes else "for_buying"
+		)
 		args.conversion_rate = (
-			get_exchange_rate(args.currency, company_currency, args.transaction_date, "for_buying") or 1.0
+			get_exchange_rate(args.currency, company_currency, args.transaction_date, exchange_rate_side)
+			or 1.0
 		)
 
 	# validate currency conversion rate
