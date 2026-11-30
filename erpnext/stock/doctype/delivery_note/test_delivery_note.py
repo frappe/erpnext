@@ -96,6 +96,40 @@ class TestDeliveryNote(ERPNextTestSuite):
 		so = make_sales_order(customer=customer.name, qty=4, rate=100)
 		self.assertRaises(frappe.ValidationError, create_dn_against_so, so.name, 4)
 
+	def test_credit_limit_for_freight_on_billed_zero_net_delivery(self):
+		from erpnext.selling.doctype.customer.test_customer import make_customer
+		from erpnext.selling.doctype.sales_order.mapper import make_delivery_note as make_dn_from_so
+		from erpnext.selling.doctype.sales_order.mapper import make_sales_invoice as make_si_from_so
+
+		customer = frappe.get_doc("Customer", make_customer("_Test Zero Net Freight Credit"))
+		customer.append(
+			"credit_limits",
+			{"company": "_Test Company", "credit_limit": 1000, "bypass_credit_limit_check": 1},
+		)
+		customer.save()
+		make_stock_entry(item_code="_Test Item", target="_Test Warehouse - _TC", qty=5, basic_rate=100)
+
+		so = make_sales_order(customer=customer.name, qty=5, do_not_save=1)
+		so.items[0].rate = so.items[0].price_list_rate = 0
+		so.save()
+		so.submit()
+		make_si_from_so(so.name).submit()
+
+		# The invoice bills every unit but not the delivery's freight.
+		dn = make_dn_from_so(so.name)
+		dn.append(
+			"taxes",
+			{
+				"charge_type": "Actual",
+				"account_head": "_Test Account Shipping Charges - _TC",
+				"cost_center": "_Test Cost Center - _TC",
+				"description": "Freight",
+				"tax_amount": 2000,
+			},
+		)
+		dn.save()
+		self.assertRaises(frappe.ValidationError, dn.submit)
+
 	def test_customer_outstanding_uses_delivery_base_net_amount(self):
 		from erpnext.selling.doctype.customer.customer import get_customer_outstanding
 		from erpnext.selling.doctype.customer.test_customer import make_customer
@@ -2109,6 +2143,47 @@ class TestDeliveryNote(ERPNextTestSuite):
 			dn.reload()
 			self.assertEqual(dn.per_billed, 0)
 			self.assertEqual(dn.status, "To Bill")
+
+	def test_dn_billing_status_after_return_in_non_stock_uom(self):
+		item = make_item(
+			properties={
+				"is_stock_item": 1,
+				"stock_uom": "Nos",
+				"uoms": [{"uom": "Box", "conversion_factor": 10}],
+			}
+		).name
+		make_stock_entry(item_code=item, target="_Test Warehouse - _TC", qty=20, basic_rate=10)
+
+		dn = create_delivery_note(item_code=item, qty=2, rate=100, do_not_save=True)
+		dn.items[0].update({"uom": "Box", "conversion_factor": 10})
+		dn.append(
+			"items",
+			dict(
+				dn.items[0].as_dict(),
+				name=None,
+				idx=None,
+				item_code="_Test Item",
+				uom="_Test UOM",
+				stock_uom="_Test UOM",
+				conversion_factor=1,
+				qty=1,
+			),
+		)
+		dn.insert()
+		dn.submit()
+
+		dn_return = make_sales_return(dn.name)
+		dn_return.items = [row for row in dn_return.items if row.item_code == item]
+		dn_return.items[0].qty = -1
+		dn_return.submit()
+
+		si = make_sales_invoice(dn.name)
+		si.items = [row for row in si.items if row.item_code == item]
+		si.submit()
+
+		# 1 Box of 100 billed out of the 200 still delivered
+		dn.reload()
+		self.assertEqual(dn.per_billed, 50)
 
 	def test_delivery_trip(self):
 		dn = create_delivery_note()
