@@ -20,6 +20,7 @@ from erpnext.accounts.doctype.pos_invoice_merge_log.pos_invoice_merge_log import
 	consolidate_pos_invoices,
 )
 from erpnext.accounts.doctype.pos_opening_entry.test_pos_opening_entry import create_opening_entry
+from erpnext.stock.doctype.item.test_item import make_item
 from erpnext.stock.doctype.serial_and_batch_bundle.test_serial_and_batch_bundle import (
 	get_serial_nos_from_bundle,
 )
@@ -69,9 +70,9 @@ def close_pos_session(session):
 	return closing_entry
 
 
-def sell_over_the_counter(lines, discount_percentage=0):
+def sell_over_the_counter(lines, discount_percentage=0, customer="_Test Customer"):
 	item_code, qty, rate = lines[0]
-	sale = create_pos_invoice(item_code=item_code, qty=qty, rate=rate, do_not_save=True)
+	sale = create_pos_invoice(item_code=item_code, qty=qty, rate=rate, customer=customer, do_not_save=True)
 	for item_code, qty, rate in lines[1:]:
 		sale.append(
 			"items",
@@ -171,6 +172,88 @@ class TestPOSInvoiceMergeLog(unittest.TestCase):
 			frappe.set_user("Administrator")
 			frappe.db.sql("delete from `tabPOS Profile`")
 			frappe.db.sql("delete from `tabPOS Invoice`")
+
+	def test_consolidation_preserves_stock_returned_before_resale(self):
+		accounts = {
+			"default_inventory_account": "Stock In Hand - _TC",
+			"stock_adjustment_account": "Stock Adjustment - _TC",
+		}
+		previous = frappe.db.get_value("Company", "_Test Company", list(accounts), as_dict=True)
+		frappe.db.set_value("Company", "_Test Company", accounts)
+		item = make_item("_Test POS Returned Stock", {"is_stock_item": 1})
+		bin_filters = {"item_code": item.name, "warehouse": "_Test Warehouse - _TC"}
+
+		try:
+			for customer in ("_Test Customer", "_Test Customer 2"):
+				with (
+					self.subTest(customer=customer),
+					change_settings("Stock Settings", {"allow_negative_stock": 0}),
+					perpetual_inventory("_Test Company"),
+				):
+					stock_entry = make_stock_entry(
+						item_code=item.name,
+						qty=2,
+						rate=50,
+						to_warehouse="_Test Warehouse - _TC",
+						expense_account="Stock Adjustment - _TC",
+					)
+
+					with pos_session() as session:
+						first_sale = sell_over_the_counter([(item.name, 1, 100)], customer=customer)
+						second_sale = sell_over_the_counter([(item.name, 1, 100)])
+						credit_note = refund_over_the_counter(second_sale)
+						last_sale = sell_over_the_counter([(item.name, 1, 100)], customer=customer)
+
+						closing_entry = close_pos_session(session)
+						for invoice in (first_sale, second_sale, credit_note, last_sale):
+							invoice.reload()
+							self.assertTrue(invoice.consolidated_invoice)
+						self.assertEqual(
+							first_sale.consolidated_invoice == second_sale.consolidated_invoice,
+							customer == second_sale.customer,
+						)
+						self.assertNotEqual(first_sale.consolidated_invoice, last_sale.consolidated_invoice)
+						consolidated_return = frappe.get_doc(
+							"Sales Invoice", credit_note.consolidated_invoice
+						)
+						self.assertEqual(consolidated_return.return_against, second_sale.consolidated_invoice)
+						self.assertEqual(consolidated_return.posting_time, credit_note.posting_time)
+						self.assertEqual(frappe.db.get_value("Bin", bin_filters, "actual_qty"), 0)
+						ledger = frappe.get_all(
+							"GL Entry",
+							filters={
+								"voucher_type": "Sales Invoice",
+								"voucher_no": [
+									"in",
+									[
+										doc.consolidated_invoice
+										for doc in (first_sale, second_sale, credit_note, last_sale)
+									],
+								],
+								"is_cancelled": 0,
+							},
+							fields=["account", "debit", "credit"],
+						)
+						self.assertEqual(sum(row.debit - row.credit for row in ledger), 0)
+						self.assertEqual(
+							sum(row.debit - row.credit for row in ledger if row.account == "Cash - _TC"), 200
+						)
+						self.assertEqual(
+							sum(
+								row.debit - row.credit
+								for row in ledger
+								if row.account == first_sale.items[0].expense_account
+							),
+							100,
+						)
+						closing_entry.cancel()
+						self.assertEqual(frappe.db.get_value("Bin", bin_filters, "actual_qty"), 2)
+						for invoice in (credit_note, last_sale, second_sale, first_sale):
+							invoice.reload().cancel()
+
+					stock_entry.cancel()
+		finally:
+			frappe.db.set_value("Company", "_Test Company", previous)
 
 	def test_consolidated_credit_note_creation(self):
 		frappe.db.sql("delete from `tabPOS Invoice`")
@@ -727,7 +810,6 @@ class TestPOSInvoiceMergeLog(unittest.TestCase):
 
 	def test_consolidating_standalone_return_without_stock_history(self):
 		from erpnext.accounts.doctype.pos_opening_entry.test_pos_opening_entry import create_opening_entry
-		from erpnext.stock.doctype.item.test_item import make_item
 
 		frappe.db.sql("delete from `tabPOS Invoice`")
 		inventory_account = frappe.db.get_value("Company", "_Test Company", "default_inventory_account")
