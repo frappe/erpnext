@@ -433,11 +433,14 @@ class TestPlantRun(ERPNextTestSuite):
 		job_card = PlantRun(work_order.name).get_open_job_card(2)
 		self.assertFalse(job_card.items)
 		with minutes_ago(100):
-			PlantRun(work_order.name).produce(job_card.name, 1990)
-		run_stage(work_order, 80, 45, output_qty=1990, stage=3)
+			PlantRun(work_order.name).produce(job_card.name, 1980)
+		flow = PlantRun(work_order.name).get_flow()
+		self.assertEqual(len(flow.get_cards(2)), 1)
+		self.assertEqual(flow.get_output_limit(3), 1980)
+		run_stage(work_order, 80, 45, output_qty=1980, stage=3)
 
 		work_order.reload()
-		self.assertEqual((work_order.status, work_order.produced_qty), ("Completed", 1990))
+		self.assertEqual((work_order.status, work_order.produced_qty), ("Completed", 1980))
 		entries = frappe.get_all(
 			"Stock Entry",
 			filters={"work_order": work_order.name, "docstatus": 1},
@@ -468,7 +471,8 @@ class TestPlantRun(ERPNextTestSuite):
 		state = PlantRunState(PlantRun(work_order.name)).as_dict()
 		self.assertEqual([stage.phase for stage in state.stages], ["done", "done", "done"])
 		self.assertEqual([stage.output.carries_cost for stage in state.stages], [True, True, False])
-		self.assertEqual(state.stages[1].output.completed_qty, 1990)
+		self.assertEqual(state.stages[1].output.completed_qty, 1980)
+		self.assertEqual(state.stages[1].output.process_loss_qty, 10)
 
 
 def make_ketchup_work_order(qty=2000):

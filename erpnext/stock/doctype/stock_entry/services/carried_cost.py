@@ -3,7 +3,7 @@ from functools import cached_property
 import frappe
 from frappe import _
 from frappe.query_builder.functions import Sum
-from frappe.utils import flt, get_link_to_form, now_datetime
+from frappe.utils import cint, flt, get_link_to_form, now_datetime
 
 from erpnext.stock.utils import get_combine_datetime
 
@@ -63,7 +63,9 @@ class CarriedCost:
 		precision = frappe.get_precision("Landed Cost Taxes and Charges", "amount")
 		amounts = {}
 		for (operation_id, expense_account), value in consumed.items():
-			remaining_qty = flt(consumed_qty.get(operation_id)) - carried_qty
+			remaining_qty = (
+				flt(consumed_qty.get(operation_id)) - self.get_later_loss(operation_id) - carried_qty
+			)
 			share = min(flt(self.doc.fg_completed_qty) / remaining_qty, 1) if remaining_qty > 0 else 1
 			amount = flt((value - flt(carried.get((operation_id, expense_account)))) * share, precision)
 			if amount:
@@ -187,13 +189,40 @@ class CarriedCost:
 			if (get_combine_datetime(entry.posting_date, entry.posting_time), entry.creation) < position
 		]
 
-	def get_descriptions(self):
-		operations = frappe.get_all(
+	@cached_property
+	def operations(self):
+		return frappe.get_all(
 			"Work Order Operation",
 			filters={"parent": self.doc.work_order, "parenttype": "Work Order"},
-			fields=["name", "operation"],
+			fields=["name", "operation", "idx", "sequence_id", "finished_good"],
 		)
-		return {row.name: _("Cost carried from {0}").format(row.operation) for row in operations}
+
+	@cached_property
+	def losses(self):
+		job_card = frappe.qb.DocType("Job Card")
+		return dict(
+			(
+				frappe.qb.from_(job_card)
+				.select(job_card.operation_id, Sum(job_card.process_loss_qty))
+				.where(
+					(job_card.work_order == self.doc.work_order)
+					& (job_card.docstatus == 1)
+					& (job_card.is_corrective_job_card == 0)
+				)
+				.groupby(job_card.operation_id)
+			).run()
+		)
+
+	def get_later_loss(self, operation_id):
+		sequence = {row.name: cint(row.sequence_id) or row.idx for row in self.operations}
+		return sum(
+			flt(self.losses.get(row.name))
+			for row in self.operations
+			if not row.finished_good and sequence[row.name] > sequence.get(operation_id, 0)
+		)
+
+	def get_descriptions(self):
+		return {row.name: _("Cost carried from {0}").format(row.operation) for row in self.operations}
 
 
 def get_carrying_entries(consumption_entry):

@@ -133,6 +133,8 @@ class PlantFlow:
 			self.get_made_qty(row.idx) * self.get_operation_qty(stage) / self.get_operation_qty(row)
 			for row in earlier
 		)
+		if self.waits_for_earlier_stages(idx):
+			return floor_qty(limit - self.get_done_qty(idx))
 		return floor_qty(limit - self.get_completed_qty(idx))
 
 	def get_operation_qty(self, stage):
