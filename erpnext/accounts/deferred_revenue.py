@@ -262,6 +262,8 @@ def get_booking_dates(doc, item, posting_date=None, prev_posting_date=None):
 
 	if end_date > getdate(posting_date):
 		end_date = posting_date
+		# The service goes on after the run's end, so this is not the last booking
+		last_gl_entry = False
 
 	if getdate(start_date) <= getdate(end_date):
 		return start_date, end_date, last_gl_entry
