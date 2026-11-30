@@ -41,8 +41,6 @@ tar -xzf "$pilot_tarball" -C "$HOME/pilot"
 mariadb_server=false
 if [ "$DB" = mariadb ] && [ "${TYPE:-}" = server ]; then
     mariadb_server=true
-    uv venv "$HOME/pilot/.admin-venv"
-    uv pip install --python "$HOME/pilot/.admin-venv/bin/python" -r "$HOME/pilot/pyproject.toml" --extra admin
 fi
 
 pilot new frappe-bench --frappe-branch "$frappebranch" --database "$DB" --admin-password 'PilotAdmin123!'
@@ -100,19 +98,9 @@ SQL
     exit 0
 fi
 
-if "$mariadb_server"; then
-    pilot -b frappe-bench setup requirements
-fi
 uv pip install --python env/bin/python -e "apps/frappe[test]"
 
-if "$mariadb_server"; then
-    pilot_log=${RUNNER_TEMP:-/tmp}/pilot.log
-    pilot -b frappe-bench start > "$pilot_log" 2>&1 &
-    curl --fail --silent --show-error --retry 30 --retry-connrefused --retry-delay 1 \
-        http://127.0.0.1:7000/api/v1/health || { cat "$pilot_log"; exit 1; }
-else
-    bash "$GITHUB_WORKSPACE/.github/helper/start-redis.sh"
-fi
+bash "$GITHUB_WORKSPACE/.github/helper/start-redis.sh"
 
 if [ ! -f sites/assets/assets.json ]; then
     mkdir -p sites/assets
