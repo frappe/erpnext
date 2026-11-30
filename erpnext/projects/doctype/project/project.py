@@ -7,6 +7,7 @@ from graphlib import TopologicalSorter
 import frappe
 from email_reply_parser import EmailReplyParser
 from frappe import _, qb
+from frappe.email.email_body import get_message_id
 from frappe.model.document import Document
 from frappe.query_builder import Case
 from frappe.query_builder.functions import Count, Date, Locate, Lower, Sum, UnixTimestamp
@@ -17,7 +18,9 @@ from frappe.utils import (
 	flt,
 	get_datetime,
 	get_link_to_form,
+	get_string_between,
 	get_time,
+	getdate,
 	nowdate,
 	nowtime,
 	today,
@@ -150,6 +153,7 @@ class Project(Document):
 				project_tasks.append(task)
 
 			self.dependency_mapping(tmp_task_details, project_tasks)
+			self.reschedule_tasks_moved_by_holidays(tmp_task_details, project_tasks)
 
 	def create_task_from_template(self, task_details):
 		return frappe.get_doc(
@@ -167,6 +171,8 @@ class Project(Document):
 			color=task_details.color,
 			template_task=task_details.name,
 			priority=task_details.priority,
+			expected_time=task_details.expected_time,
+			is_milestone=task_details.is_milestone,
 		).insert()
 
 	def calculate_start_date(self, task_details):
@@ -193,6 +199,18 @@ class Project(Document):
 			self.check_depends_on_value(template_task, project_task, project_tasks)
 			self.check_for_parent_tasks(template_task, project_task, project_tasks)
 
+	def reschedule_tasks_moved_by_holidays(self, template_tasks, project_tasks):
+		"""A holiday can push a task past the start of a task that depends on it."""
+		for template_task, project_task in zip(template_tasks, project_tasks, strict=True):
+			start_date = getdate(add_days(self.expected_start_date, template_task.start))
+			end_date = add_days(start_date, template_task.duration)
+			if (
+				getdate(project_task.exp_start_date) != start_date
+				or getdate(project_task.exp_end_date) != end_date
+			):
+				project_task.reload()
+				project_task.reschedule_dependent_tasks()
+
 	def set_consumed_material_cost(self):
 		self.total_consumed_material_cost = ProjectCostQueries(self.name).material_cost()
 
@@ -212,9 +230,23 @@ class Project(Document):
 		if template_task.get("parent_task") and not project_task.get("parent_task"):
 			for pt in project_tasks:
 				if pt.template_task == template_task.parent_task:
+					self.extend_group_to_cover(pt, project_task.exp_end_date, project_tasks)
 					project_task.parent_task = pt.name
 					project_task.save()
 					break
+
+	def extend_group_to_cover(self, group, end_date, project_tasks):
+		"""A holiday can push a child task past the end of its group, so the group ends later too."""
+		if not end_date or not group.exp_end_date or getdate(end_date) <= getdate(group.exp_end_date):
+			return
+
+		group.reload()
+		if group.parent_task:
+			parent_group = next(pt for pt in project_tasks if pt.name == group.parent_task)
+			self.extend_group_to_cover(parent_group, end_date, project_tasks)
+
+		group.exp_end_date = end_date
+		group.save()
 
 	def is_row_updated(self, row, existing_task_data, fields):
 		if self.get("__islocal") or not existing_task_data:
@@ -727,13 +759,38 @@ def send_project_update_email_to_users(project):
 		"Email Account", dict(enable_incoming=1, default_incoming=1), "email_id"
 	)
 
+	for recipient in get_users_email(doc):
+		send_project_update_copy(doc, project_update, recipient, incoming_email_account)
+
+
+def send_project_update_copy(
+	project: Document, project_update: Document, recipient: str, reply_to: str | None
+):
+	# Not linked to the Project Update, so its name stays off the timeline
+	# (Frappe also matches In-Reply-To by Communication name).
+	communication = frappe.get_doc(
+		{
+			"doctype": "Communication",
+			"communication_type": "Communication",
+			"communication_medium": "Email",
+			"sent_or_received": "Sent",
+			"subject": project.subject,
+			"content": project.message,
+			"recipients": recipient,
+			"message_id": get_string_between("<", get_message_id(), ">"),
+		}
+	).insert(ignore_permissions=True)
+	frappe.db.delete("Communication Link", {"parent": communication.name})
+
 	frappe.sendmail(
-		recipients=get_users_email(doc),
-		message=doc.message,
-		subject=doc.subject,
+		recipients=[recipient],
+		message=project.message,
+		subject=project.subject,
 		reference_doctype=project_update.doctype,
 		reference_name=project_update.name,
-		reply_to=incoming_email_account,
+		reply_to=reply_to,
+		message_id=communication.message_id,
+		communication=communication.name,
 	)
 
 
@@ -750,7 +807,7 @@ def collect_project_status():
 def get_uncollected_replies(project_update):
 	collected = Counter((row.user, row.project_status) for row in project_update.users)
 	new_replies = []
-	for reply in get_project_update_replies(project_update.name):
+	for reply in get_project_update_replies(project_update):
 		key = (reply["user"], reply["project_status"])
 		if collected[key]:
 			collected[key] -= 1
@@ -759,25 +816,32 @@ def get_uncollected_replies(project_update):
 	return new_replies
 
 
-def get_project_update_replies(project_update):
+def get_project_update_replies(project_update: Document) -> list[dict]:
 	replies = frappe.get_all(
 		"Communication",
-		fields=["content", "text_content", "sender"],
+		fields=["in_reply_to", "sender", "content", "text_content"],
 		filters=dict(
 			reference_doctype="Project Update",
-			reference_name=project_update,
+			reference_name=project_update.name,
 			communication_type="Communication",
 			sent_or_received="Received",
 		),
 		order_by="creation asc",
 	)
+	sent_copies = get_sent_copies(project_update.name)
+	project_users = set(
+		frappe.get_all(
+			"Project User", filters={"parent": project_update.project, "parenttype": "Project"}, pluck="user"
+		)
+	)
 
 	users = []
 	for d in replies:
-		user_data = frappe.db.get_value(
-			"User", {"email": d.sender}, ["full_name", "user_image", "name"], as_dict=True
+		author = get_reply_author(d, sent_copies)
+		user_data = author and frappe.db.get_value(
+			"User", {"email": author}, ["full_name", "user_image", "name"], as_dict=True
 		)
-		if not user_data:
+		if not user_data or user_data.name not in project_users:
 			continue
 
 		users.append(
@@ -792,6 +856,41 @@ def get_project_update_replies(project_update):
 			}
 		)
 	return users
+
+
+def get_sent_copies(project_update: str) -> dict[str, str]:
+	"""Map each copy's Communication name to its recipient."""
+	copies = frappe.get_all(
+		"Email Queue",
+		filters={
+			"reference_doctype": "Project Update",
+			"reference_name": project_update,
+			"communication": ["is", "set"],
+		},
+		pluck="communication",
+	)
+	if not copies:
+		return {}
+	# Emails sent from the form are queued too, but they are linked; copies are not.
+	return dict(
+		frappe.get_all(
+			"Communication",
+			filters={"name": ["in", copies], "reference_doctype": ["is", "not set"]},
+			fields=["name", "recipients"],
+			as_list=True,
+		)
+	)
+
+
+def get_reply_author(reply: dict, sent_copies: dict) -> str | None:
+	"""Credit only a direct reply to a copy, from the address the copy was sent to."""
+	if not sent_copies:
+		return reply.sender  # update sent before per-user copies (upgrade day only)
+
+	recipient = sent_copies.get(reply.in_reply_to)
+	if recipient and recipient.lower() == (reply.sender or "").lower():
+		return recipient
+	return None
 
 
 def send_project_status_email_to_users():

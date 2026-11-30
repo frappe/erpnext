@@ -5,7 +5,7 @@
 import frappe
 from frappe import _
 from frappe.model.document import Document
-from frappe.query_builder.functions import Sum
+from frappe.query_builder.functions import IfNull, Sum
 from frappe.utils import comma_or, flt, get_link_to_form, getdate, now, nowdate, safe_div
 
 from erpnext.controllers.item_close import closed_rows_settle, has_closable_items
@@ -229,27 +229,40 @@ class StatusUpdater(Document):
 		instead, so their invoices declare the link in `closed_source_links`.
 		"""
 		links = [
-			(args["source_dt"], args["join_field"], args["target_dt"], args["target_parent_dt"])
+			(
+				args["source_dt"],
+				args["join_field"],
+				args["target_dt"],
+				args["target_parent_dt"],
+				args.get("closed_check_exclude_if_field"),
+			)
 			for args in self.status_updater
 			if args.get("target_dt")
 			and args.get("target_parent_dt")
 			and has_closable_items(args["target_parent_dt"])
 		]
 
-		return links + list(getattr(self, "closed_source_links", []))
+		return links + [(*link, None) for link in getattr(self, "closed_source_links", [])]
 
 	def validate_closed_source_items(self):
 		"""Block submitting against rows that were closed on the source document."""
-		if self.docstatus != 1:
+		# returns are allowed against a closed document too
+		if self.docstatus != 1 or self.get("is_return"):
 			return
 
-		for source_dt, join_field, target_dt, target_parent_dt in self.get_closed_source_links():
+		for (
+			source_dt,
+			join_field,
+			target_dt,
+			target_parent_dt,
+			exclude_if_field,
+		) in self.get_closed_source_links():
 			if not frappe.get_meta(target_dt).has_field("closed"):
 				continue
 
 			row_idx = {}
 			for d in self.get_all_children(source_dt):
-				if d.get(join_field):
+				if d.get(join_field) and not (exclude_if_field and d.get(exclude_if_field)):
 					row_idx[d.get(join_field)] = d.idx
 
 			if not row_idx:
@@ -526,11 +539,12 @@ class StatusUpdater(Document):
 				.select(bundle.new_item_code)
 				.where((bundle.is_active == 1) & (bundle.docstatus == 1) & (bundle.disabled == 0))
 			)
-			query = (
-				query.join(item_table)
-				.on(item_table.name == item_field_col)
-				.where((item_table.is_stock_item == 1) | item_field_col.isin(active_bundle_items))
-			)
+			is_limited = (item_table.is_stock_item == 1) | item_field_col.isin(active_bundle_items)
+			if args["target_dt"] == "Purchase Order Item":
+				# a subcontracted service row is received with its finished goods, so limit it too
+				is_limited |= IfNull(doctype.fg_item, "") != ""
+
+			query = query.join(item_table).on(item_table.name == item_field_col).where(is_limited)
 
 		return query.run(as_dict=True)
 
@@ -711,9 +725,9 @@ class StatusUpdater(Document):
 					# nosemgrep: frappe-semgrep-rules.rules.security.frappe-sql-format-injection -- fields come from the controller's status_updater config
 					frappe.db.sql(
 						"""
-						(select coalesce(sum({source_field}), 0)
+						select coalesce(sum({source_field}), 0)
 							from `tab{source_dt}` where `{join_field}`=%(detail_id)s
-							and (docstatus=1 {cond}) {extra_cond})
+							and (docstatus=1 {cond}) {extra_cond}
 				""".format(**args),
 						{"detail_id": args["detail_id"]},
 					)[0][0]
@@ -723,7 +737,11 @@ class StatusUpdater(Document):
 				if args["second_source_condition"]:
 					args["source_dt_value"] += flt(args["second_source_condition"])
 
-				if args.get("round_to_target_precision"):
+				round_total = args.get("round_to_target_precision")
+				if callable(round_total):
+					round_total = round_total(d)
+
+				if round_total:
 					args["source_dt_value"] = flt(
 						args["source_dt_value"], frappe.get_precision(args["target_dt"], args["target_field"])
 					)

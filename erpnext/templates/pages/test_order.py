@@ -2,6 +2,7 @@ from unittest.mock import patch
 
 import frappe
 from bs4 import BeautifulSoup
+from frappe.custom.doctype.property_setter.property_setter import make_property_setter
 from frappe.utils import get_html_for_route
 
 from erpnext.accounts.doctype.payment_request.payment_request import get_portal_payment_args
@@ -143,3 +144,43 @@ class TestOrder(ERPNextTestSuite):
 				"csrf_token": 'portal-csrf-token"<&',
 			},
 		)
+
+	def test_desk_user_does_not_see_fields_above_their_permlevel(self):
+		make_property_setter("Sales Order Item", "rate", "permlevel", 1, "Int")
+		make_property_setter("Sales Order Item", "amount", "permlevel", 1, "Int")
+		make_property_setter("Sales Order", "grand_total", "permlevel", 1, "Int")
+		so = make_sales_order(qty=3, rate=987.65)
+		user = make_fenced_user("_test_portal_sales_user@example.com", ["Sales User"])
+
+		self.addCleanup(setattr, frappe.local, "request", None)
+		with as_user(user):
+			html = get_html_for_route(f"/orders/{so.name}")
+
+		page = BeautifulSoup(html, "html.parser")
+		self.assertEqual(page.select_one(".order-rate").get_text(strip=True), "")
+		self.assertNotIn("987.65", html)
+		self.assertNotIn("2,962.95", html)
+
+	def test_refused_and_missing_documents_render_the_same_page(self):
+		portal_user = make_portal_user("_test_portal_payer@example.com", "_Test Customer")
+		other_customers_order = make_sales_order(customer="_Test Customer 1").name
+		self.addCleanup(setattr, frappe.local, "request", None)
+
+		for user, doctype, name in (
+			("Guest", "Sales Order", other_customers_order),
+			("Guest", "User", "Administrator"),
+			(portal_user, "Sales Order", other_customers_order),
+			(portal_user, "Customer", "_Test Customer"),
+		):
+			with self.subTest(user=user, doctype=doctype), as_user(user):
+				self.assertEqual(
+					render_order_page(doctype, name), render_order_page(doctype, "_test-missing-document")
+				)
+
+
+def render_order_page(doctype, name):
+	with patch.dict(frappe.form_dict, {"doctype": doctype, "name": name}):
+		html = get_html_for_route("/order")
+
+	# only the page body; the first render in a process can add footer scripts
+	return str(BeautifulSoup(html, "html.parser").find("main"))

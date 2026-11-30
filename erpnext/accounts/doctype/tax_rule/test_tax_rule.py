@@ -2,7 +2,7 @@
 # See license.txt
 
 import frappe
-from frappe.utils import nowdate
+from frappe.utils import add_days, nowdate
 
 from erpnext.accounts.doctype.tax_rule.tax_rule import ConflictingTaxRule, get_tax_template
 from erpnext.crm.doctype.opportunity.mapper import make_quotation
@@ -37,6 +37,25 @@ class TestTaxRule(ERPNextTestSuite):
 		)
 
 		self.assertRaises(ConflictingTaxRule, tax_rule2.save)
+
+	def test_conflict_ignores_item_group(self):
+		# matching never reads the item group, so these rules apply to the same invoices
+		make_tax_rule(
+			customer="_Test Customer",
+			sales_tax_template="_Test Sales Taxes and Charges Template - _TC",
+			item_group="_Test Item Group",
+			priority=1,
+			save=1,
+		)
+
+		tax_rule = make_tax_rule(
+			customer="_Test Customer",
+			sales_tax_template="_Test Sales Taxes and Charges Template - _TC",
+			item_group="_Test Item Group Desktops",
+			priority=1,
+		)
+
+		self.assertRaises(ConflictingTaxRule, tax_rule.save)
 
 	def test_conflict_with_non_overlapping_dates(self):
 		tax_rule1 = make_tax_rule(
@@ -378,6 +397,39 @@ class TestTaxRule(ERPNextTestSuite):
 
 		# Check if accounts heads and rate fetched are also fetched from tax template or not
 		self.assertGreater(len(quotation.taxes), 0)
+
+	def test_dated_tax_rule_applies_to_orders_saved_without_template(self):
+		from_date = add_days(nowdate(), -30)
+		sales_template = "_Test Sales Taxes and Charges Template - _TC"
+		purchase_template = "_Test Purchase Taxes and Charges Template - _TC"
+		make_tax_rule(
+			customer="_Test Customer", sales_tax_template=sales_template, from_date=from_date, save=1
+		)
+		make_tax_rule(
+			supplier="_Test Supplier",
+			tax_type="Purchase",
+			purchase_tax_template=purchase_template,
+			from_date=from_date,
+			save=1,
+		)
+
+		item = {"item_code": "_Test Item", "qty": 1, "rate": 100, "warehouse": "_Test Warehouse - _TC"}
+		common = {"company": "_Test Company", "transaction_date": nowdate(), "items": [item]}
+		documents = {
+			sales_template: [
+				{"doctype": "Sales Order", "customer": "_Test Customer", "delivery_date": nowdate()},
+				{"doctype": "Quotation", "party_name": "_Test Customer"},
+			],
+			purchase_template: [
+				{"doctype": "Purchase Order", "supplier": "_Test Supplier", "schedule_date": nowdate()},
+				{"doctype": "Purchase Invoice", "supplier": "_Test Supplier", "posting_date": nowdate()},
+			],
+		}
+
+		for template, docs in documents.items():
+			for values in docs:
+				doc = frappe.get_doc({**common, **values}).insert()
+				self.assertEqual(doc.taxes_and_charges, template, doc.doctype)
 
 	def make_customer_address(self):
 		return (

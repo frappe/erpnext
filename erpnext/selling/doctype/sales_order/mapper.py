@@ -11,10 +11,10 @@ from frappe.model.mapper import get_mapped_doc
 from frappe.model.utils import get_fetch_values
 from frappe.query_builder import Case
 from frappe.query_builder.functions import Sum
-from frappe.utils import add_days, cint, flt, nowdate, strip_html
+from frappe.utils import add_days, cint, flt, getdate, nowdate, strip_html
 
 from erpnext.accounts.party import CROSS_PARTY_FIELD_NO_MAP, get_party_account
-from erpnext.buying.utils import check_on_hold_or_closed_status
+from erpnext.buying.utils import check_on_hold_or_closed_status, get_qty_to_order
 from erpnext.controllers.item_close import is_bundle_of_closed_row
 from erpnext.controllers.mapper import get_qty_already_mapped
 from erpnext.manufacturing.doctype.production_plan.production_plan import (
@@ -500,10 +500,12 @@ def make_sales_invoice(
 		)
 
 	def postprocess(source, target):
+		from erpnext.accounts.services.advances import set_advances
+
 		set_missing_values(source, target)
 		# Get the advance paid Journal Entries in Sales Invoice Advance
 		if target.get("allocate_advances_automatically"):
-			target.set_advances()
+			set_advances(target)
 
 		make_packing_list(target)
 		set_serial_batch_for_bundle_reservation(
@@ -751,7 +753,6 @@ def make_purchase_order(
 		target.apply_discount_on = ""
 		target.additional_discount_percentage = 0.0
 		target.discount_amount = 0.0
-		target.inter_company_order_reference = ""
 		target.shipping_rule = ""
 		target.tc_name = ""
 		target.terms = ""
@@ -788,9 +789,9 @@ def make_purchase_order(
 		target.run_method("calculate_taxes_and_totals")
 
 	def update_item(source, target, source_parent):
-		target.schedule_date = source.delivery_date
-		target.qty = flt(source.qty) - (flt(source.ordered_qty) / flt(source.conversion_factor))
-		target.stock_qty = flt(source.stock_qty) - flt(source.ordered_qty)
+		target.schedule_date = max(getdate(source.delivery_date or nowdate()), getdate(nowdate()))
+		target.qty = qty_to_order[source.name]
+		target.stock_qty = target.qty * flt(source.conversion_factor)
 		target.project = source_parent.project
 
 	def update_item_for_packed_item(source, target, _):
@@ -798,7 +799,7 @@ def make_purchase_order(
 
 	def filter_items(item, supplier):
 		if (
-			item.ordered_qty < item.stock_qty
+			qty_to_order[item.name] > 0
 			and not is_product_bundle(item.item_code)
 			and item.name in items_to_map
 			and items_to_map[item.name] == supplier
@@ -809,6 +810,7 @@ def make_purchase_order(
 
 	sales_order = frappe.get_doc("Sales Order", source_name)
 	sales_order.check_permission("read")
+	qty_to_order = get_qty_to_order(sales_order.items, "sales_order_item")
 	items_to_map = {}
 	for item in selected_items:
 		filters = {"name": item.get("name")} if item.get("name") else {"item_code": item.get("item_code")}
@@ -913,7 +915,9 @@ def set_delivery_date(items: list, sales_order: str) -> None:
 
 	for item in items:
 		if item.product_bundle:
-			item.schedule_date = delivery_by_bundle.get(item.product_bundle)
+			item.schedule_date = max(
+				getdate(delivery_by_bundle.get(item.product_bundle) or nowdate()), getdate(nowdate())
+			)
 
 
 @frappe.whitelist(methods=["POST"])
@@ -953,6 +957,8 @@ def make_work_orders(items: str | dict, sales_order: str, company: str, project:
 @frappe.whitelist()
 def make_production_plan(source_name: str, target_doc: str | dict | Document | None = None):
 	sales_order = frappe.get_doc("Sales Order", source_name)
+	sales_order.check_permission("read")
+	frappe.has_permission("Production Plan", "create", throw=True)
 
 	production_plan = frappe.new_doc(
 		"Production Plan",

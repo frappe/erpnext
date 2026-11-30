@@ -746,6 +746,15 @@ class TestIssue(TestSetUp):
 			self.assertFalse(frappe.has_website_permission(staff_issue, "delete"))
 			self.assertTrue(frappe.has_website_permission(own_issue, "write"))
 
+	def test_guest_has_no_website_permission(self):
+		from erpnext.tests.permission_test_utils import as_user
+
+		issue = make_issue(index=1).name
+		frappe.db.set_value("Issue", issue, "raised_by", "Guest")
+
+		with as_user("Guest"):
+			self.assertFalse(frappe.has_website_permission(frappe.get_doc("Issue", issue), "read"))
+
 	def test_sla_whitelisted_methods_use_session_permissions(self):
 		from erpnext.support.doctype.service_level_agreement.service_level_agreement import (
 			get_service_level_agreement_filters,

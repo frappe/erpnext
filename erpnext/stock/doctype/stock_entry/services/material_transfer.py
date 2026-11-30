@@ -3,7 +3,9 @@ from collections import defaultdict
 import frappe
 from frappe import _
 from frappe.query_builder.functions import Sum
-from frappe.utils import cint, cstr, flt, get_link_to_form
+from frappe.utils import cint, cstr, flt, format_datetime, get_link_to_form
+
+from erpnext.stock.utils import get_combine_datetime
 
 from .manufacturing import _check_bom_component_qty, get_bom_items
 from .stock_entry_base import BaseStockEntry
@@ -118,6 +120,30 @@ class BaseMaterialTransferStockEntry(BaseStockEntry):
 							).format(item.idx),
 							title=_("Invalid Source and Target Warehouse"),
 						)
+
+	def validate_posting_datetime_with_outgoing_entry(self):
+		"""The stock-in takes the cost of the outgoing entry, so it cannot be posted before it."""
+		if not self.doc.outgoing_stock_entry:
+			return
+
+		outgoing = frappe.db.get_value(
+			"Stock Entry", self.doc.outgoing_stock_entry, ["posting_date", "posting_time"], as_dict=True
+		)
+		outgoing_datetime = get_combine_datetime(outgoing.posting_date, outgoing.posting_time)
+		posting_datetime = get_combine_datetime(self.doc.posting_date, self.doc.posting_time)
+		if posting_datetime >= outgoing_datetime:
+			return
+
+		frappe.throw(
+			_(
+				"Posting Date and Time {0} cannot be before {1}, when Stock Entry {2} sent this material."
+			).format(
+				frappe.bold(format_datetime(posting_datetime)),
+				frappe.bold(format_datetime(outgoing_datetime)),
+				get_link_to_form("Stock Entry", self.doc.outgoing_stock_entry),
+			),
+			title=_("Invalid Posting Date and Time"),
+		)
 
 	def update_transferred_qty(self):
 		if not self.doc.outgoing_stock_entry:
@@ -243,6 +269,26 @@ class MaterialTransferStockEntry(BaseMaterialTransferStockEntry):
 	def validate(self):
 		self.validate_warehouse()
 		self.validate_same_source_target_warehouse()
+		self.validate_returned_qty_within_subcontracting_order()
+
+	def validate_returned_qty_within_subcontracting_order(self):
+		"""A Return of Components takes back at most what the order still has at the supplier."""
+		if not (self.doc.is_return and self.doc.get("subcontracting_order")):
+			return
+
+		order = frappe.get_doc("Subcontracting Order", self.doc.subcontracting_order)
+		qty_at_supplier = order.get_raw_material_qty_at_supplier()
+		returned_qty = defaultdict(float)
+		for row in self.doc.items:
+			precision = row.precision("transfer_qty")
+			returned_qty[row.item_code] += flt(self.get_stock_qty(row), precision)
+			allowed_qty = flt(qty_at_supplier[row.item_code], precision)
+			if flt(returned_qty[row.item_code], precision) > allowed_qty:
+				frappe.throw(
+					_(
+						"Row #{0}: Only {1} of Item {2} can be returned against Subcontracting Order {3}"
+					).format(row.idx, allowed_qty, row.item_code, order.name)
+				)
 
 	def on_submit(self):
 		self.update_transferred_qty()
@@ -270,7 +316,7 @@ class MaterialTransferForManufactureStockEntry(BaseMaterialTransferStockEntry):
 		self.validate_job_card_for_semi_finished_goods()
 		self.validate_work_order_status_for_return()
 		self.validate_returned_qty_within_work_order()
-		self.validate_component_and_quantities()
+		self.validate_returned_fg_qty_within_job_card()
 		self.validate_same_source_target_warehouse()
 		self.validate_alternative_items()
 
@@ -300,10 +346,13 @@ class MaterialTransferForManufactureStockEntry(BaseMaterialTransferStockEntry):
 		if not (self.doc.is_return and self.wo_doc) or self.wo_doc.status in ("Completed", "Closed"):
 			return
 
+		if self.doc.job_card and frappe.db.get_value("Job Card", self.doc.job_card, "docstatus") == 0:
+			return
+
 		frappe.throw(
-			_("Components can be returned only after Work Order {0} is Completed or Closed").format(
-				get_link_to_form("Work Order", self.doc.work_order)
-			),
+			_(
+				"Components can be returned only against a draft Job Card, or after Work Order {0} is Completed or Closed"
+			).format(get_link_to_form("Work Order", self.doc.work_order)),
 			title=_("Work Order Not Finished"),
 		)
 
@@ -311,25 +360,57 @@ class MaterialTransferForManufactureStockEntry(BaseMaterialTransferStockEntry):
 		if not (self.doc.is_return and self.wo_doc):
 			return
 
-		returnable_qty = self.get_returnable_qty()
-		for item_code, returned_qty in self.get_returned_qty_by_item().items():
+		returned_qty_by_item = self.get_returned_qty_by_item()
+		if self.doc.job_card:
+			self.validate_returned_qty_within(
+				returned_qty_by_item, "Job Card", self.doc.job_card, self.get_returnable_qty()
+			)
+
+		self.validate_returned_qty_within(
+			returned_qty_by_item,
+			"Work Order",
+			self.wo_doc.name,
+			self.get_returnable_qty(scope_to_job_card=False),
+		)
+
+	def validate_returned_qty_within(self, returned_qty_by_item, doctype, name, returnable_qty):
+		for item_code, returned_qty in returned_qty_by_item.items():
 			if flt(returned_qty, 6) > flt(returnable_qty[item_code], 6):
 				frappe.throw(
 					_(
-						"Item {0}: cannot return {1} to the store, Work Order {2} has only {3} of it left unconsumed."
+						"Item {0}: cannot return {1} to the store, {2} {3} has only {4} of it left unconsumed."
 					).format(
 						frappe.bold(item_code),
 						flt(returned_qty),
-						get_link_to_form("Work Order", self.wo_doc.name),
+						_(doctype),
+						get_link_to_form(doctype, name),
 						flt(returnable_qty[item_code]),
 					),
 					title=_("Excess Return"),
 				)
 
-	def get_returnable_qty(self) -> dict:
+	def validate_returned_fg_qty_within_job_card(self):
+		if not (self.doc.is_return and self.doc.job_card):
+			return
+
+		transferred_qty = frappe.db.get_value("Job Card", self.doc.job_card, "transferred_qty")
+		if flt(self.doc.fg_completed_qty, 6) > flt(transferred_qty, 6):
+			frappe.throw(
+				_(
+					"Return quantity {0} is more than the quantity {1} transferred against Job Card {2}."
+				).format(
+					flt(self.doc.fg_completed_qty),
+					flt(transferred_qty),
+					get_link_to_form("Job Card", self.doc.job_card),
+				),
+				title=_("Excess Return"),
+			)
+
+	def get_returnable_qty(self, scope_to_job_card=True) -> dict:
 		from .manufacturing import ManufactureStockEntry
 
 		available = ManufactureStockEntry(self.doc)
+		available.scope_return_to_job_card = scope_to_job_card
 		available.prepare_available_materials_based_on_transfer()
 		returnable_qty = defaultdict(float)
 		for row in available._transfer_entries or []:
@@ -349,6 +430,9 @@ class MaterialTransferForManufactureStockEntry(BaseMaterialTransferStockEntry):
 		return qty_by_item
 
 	def validate_component_and_quantities(self):
+		if self.doc.is_return:
+			return
+
 		if self.doc.fg_completed_qty:
 			if (
 				frappe.db.get_single_value("Manufacturing Settings", "validate_components_quantities_per_bom")
@@ -361,13 +445,7 @@ class MaterialTransferForManufactureStockEntry(BaseMaterialTransferStockEntry):
 			self._validate_no_excess_transfer()
 
 	def _validate_no_excess_transfer(self):
-		if self.doc.is_return:
-			return
-
-		if (
-			frappe.db.get_single_value("Manufacturing Settings", "backflush_raw_materials_based_on")
-			== "Material Transferred for Manufacture"
-		):
+		if self.backflush_based_on == "Material Transferred for Manufacture":
 			return
 
 		wo = self.wo_doc
@@ -592,7 +670,6 @@ class MaterialRequestStockEntry(BaseMaterialTransferStockEntry):
 	def validate(self):
 		self.validate_warehouse()
 		self.validate_same_source_target_warehouse()
-		self.validate_material_request()
 
 	def get_material_request(self, item_row):
 		material_request = item_row.material_request or None

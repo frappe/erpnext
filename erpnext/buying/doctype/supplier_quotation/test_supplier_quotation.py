@@ -311,6 +311,29 @@ class TestPurchaseOrder(ERPNextTestSuite):
 			frappe.ValidationError, update_child_qty_rate, "Supplier Quotation", trans_item, sq.name
 		)
 
+	@ERPNextTestSuite.change_settings(
+		"Buying Settings", {"maintain_same_rate": 1, "maintain_same_rate_action": "Stop"}
+	)
+	def test_update_purchase_order_rate_same_as_supplier_quotation(self):
+		sq = frappe.copy_doc(self.globalTestRecords["Supplier Quotation"][0])
+		sq.submit()
+		po = make_purchase_order(sq.name)
+		po.schedule_date = add_days(today(), 1)
+		po.submit()
+
+		row = po.items[0]
+		trans_item = json.dumps(
+			[{"item_code": row.item_code, "rate": row.rate + 10, "qty": row.qty, "docname": row.name}]
+		)
+		self.assertRaisesRegex(
+			frappe.ValidationError,
+			"Rate must be same as Supplier Quotation",
+			update_child_qty_rate,
+			"Purchase Order",
+			trans_item,
+			po.name,
+		)
+
 	def test_update_child_qty_with_conversion_factor_after_purchase(self):
 		from erpnext.stock.doctype.item.test_item import make_item
 
@@ -511,6 +534,20 @@ class TestPurchaseOrder(ERPNextTestSuite):
 		self.assertEqual(len(po.get("items")), 1)
 		self.assertEqual(po.get("items")[0].qty, 0)
 		self.assertEqual(po.get("items")[0].item_code, sq.get("items")[0].item_code)
+
+	@ERPNextTestSuite.change_settings("Stock Settings", {"allow_to_edit_stock_uom_qty_for_purchase": 1})
+	def test_map_purchase_order_qty_in_quoted_uom(self):
+		from erpnext.stock.doctype.item.test_item import make_item
+
+		item = make_item(
+			properties={"stock_uom": "Kg"}, uoms=[{"uom": "Box", "conversion_factor": 0.333333333}]
+		)
+		sq = frappe.copy_doc(self.globalTestRecords["Supplier Quotation"][0])
+		sq.items[0].update({"item_code": item.name, "qty": 1, "uom": "Box", "conversion_factor": 0.333333333})
+		sq.submit()
+
+		po = make_purchase_order(sq.name)
+		self.assertEqual(po.items[0].qty, 1)
 
 	def test_quotation_drops_terms_not_applicable_to_selling(self):
 		quotation = self.make_quotation_with_terms(selling=0)

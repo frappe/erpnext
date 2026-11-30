@@ -83,6 +83,7 @@ class RequestforQuotation(BuyingController):
 		self.validate_uom_is_integer("uom", "qty")
 		self.validate_uom_is_integer("stock_uom", "stock_qty")
 		self.update_email_id()
+		self.validate_with_previous_doc()
 
 		if self.docstatus < 1:
 			# after amend and save, status still shows as cancelled, until submit
@@ -125,6 +126,22 @@ class RequestforQuotation(BuyingController):
 
 			if not self.subject:
 				self.subject = data.subject
+
+	def validate_with_previous_doc(self):
+		super().validate_with_previous_doc(
+			{
+				"Material Request": {
+					"ref_dn_field": "material_request",
+					"compare_fields": [["company", "="]],
+				},
+				"Material Request Item": {
+					"ref_dn_field": "material_request_item",
+					"compare_fields": [["item_code", "="], ["uom", "="]],
+					"is_child_table": True,
+					"allow_duplicate_prev_row_id": True,
+				},
+			}
+		)
 
 	def validate_duplicate_supplier(self):
 		supplier_list = [d.supplier for d in self.suppliers]
@@ -238,6 +255,8 @@ class RequestforQuotation(BuyingController):
 
 		if frappe.db.exists("User", rfq_supplier.email_id):
 			user = frappe.get_doc("User", rfq_supplier.email_id)
+			if not can_link_portal_user(user, rfq_supplier.supplier):
+				return update_password_link, contact
 		else:
 			user, update_password_link = self.create_user(rfq_supplier, link)
 
@@ -421,6 +440,15 @@ class RequestforQuotation(BuyingController):
 					if sqi_count.count == 0:
 						quote_status = _("Pending")
 				supplier.quote_status = quote_status
+
+
+def can_link_portal_user(user, supplier):
+	"""Only a Website User that is no other party's portal user may become the supplier's portal user."""
+	if user.user_type != "Website User":
+		return False
+
+	parties = frappe.get_all("Portal User", {"user": user.name}, ["parenttype", "parent"])
+	return all(party.parenttype == "Supplier" and party.parent == supplier for party in parties)
 
 
 @frappe.whitelist(methods=["POST"])

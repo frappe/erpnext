@@ -287,6 +287,9 @@ class PurchaseOrder(BuyingController):
 			}
 		)
 
+		self.validate_maintain_same_rate()
+
+	def validate_maintain_same_rate(self):
 		if cint(frappe.db.get_single_value("Buying Settings", "maintain_same_rate")):
 			self.validate_rate_with_reference_doc(
 				[["Supplier Quotation", "supplier_quotation", "supplier_quotation_item"]]
@@ -438,6 +441,9 @@ class PurchaseOrder(BuyingController):
 
 	def is_item_closable(self, item):
 		return flt(item.received_qty) < flt(item.qty) or super().is_item_closable(item)
+
+	def validate_item_close(self, items):
+		SubcontractingService(self).validate_item_close(items)
 
 	def update_prevdoc_status(self):
 		if self.is_subcontracted:

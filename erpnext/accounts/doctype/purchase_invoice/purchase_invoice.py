@@ -5,7 +5,17 @@
 import frappe
 from frappe import _, throw
 from frappe.model.document import Document
-from frappe.utils import DateTimeLikeObject, cint, cstr, flt, formatdate, get_link_to_form, getdate, nowdate
+from frappe.utils import (
+	DateTimeLikeObject,
+	cint,
+	cstr,
+	flt,
+	formatdate,
+	get_link_to_form,
+	getdate,
+	nowdate,
+	sanitize_html,
+)
 
 import erpnext
 from erpnext.accounts.deferred_revenue import validate_service_stop_date
@@ -39,7 +49,7 @@ from erpnext.accounts.utils import (
 	update_voucher_outstanding,
 )
 from erpnext.assets.doctype.asset.asset import is_cwip_accounting_enabled
-from erpnext.controllers.buying_controller import BuyingController, get_stock_qty_status_args
+from erpnext.controllers.buying_controller import BuyingController, get_received_stock_qty_status_args
 from erpnext.manufacturing.doctype.production_plan.services.reservation import reserve_received_stock
 from erpnext.projects.doctype.project.project import update_purchase_cost
 from erpnext.stock.doctype.purchase_receipt.services.billing_status import (
@@ -53,6 +63,7 @@ from erpnext.stock.doctype.purchase_receipt.services.billing_status import (
 from erpnext.stock.doctype.stock_reservation_entry.stock_reservation_entry import (
 	cancel_stock_reservation_entries,
 )
+from erpnext.stock.services.internal_transfer import StockInternalTransferService
 
 
 class WarehouseMissingError(frappe.ValidationError):
@@ -250,6 +261,8 @@ class PurchaseInvoice(BuyingController):
 				"billing_flag": "update_billed_amount_in_purchase_order",
 				"extra_cond": """ and exists(select name from `tabPurchase Invoice`
 				where name=`tabPurchase Invoice Item`.parent and (is_return=0 or update_billed_amount_in_purchase_order=1))""",
+				# billing a receipt is allowed after its order row is closed
+				"closed_check_exclude_if_field": "purchase_receipt",
 			}
 		]
 		self.closed_source_links = [
@@ -282,6 +295,7 @@ class PurchaseInvoice(BuyingController):
 		self.validate_posting_date_with_po()
 
 		super().validate()
+		self.reset_receipt_qty()
 
 		if not self.is_return:
 			self.po_required()
@@ -346,6 +360,16 @@ class PurchaseInvoice(BuyingController):
 			self.validate_invoice_hold()
 
 		pre_submit_validation(self, check_prev_docstatus=True)
+
+	def reset_receipt_qty(self):
+		"""Clear qty left over from Update Stock once it is turned off."""
+		if self.update_stock:
+			return
+
+		for row in self.items:
+			if not row.pr_detail:
+				row.received_qty = 0
+				row.rejected_qty = 0
 
 	def set_percentage_received(self):
 		total_billed_qty = 0.0
@@ -504,6 +528,7 @@ class PurchaseInvoice(BuyingController):
 			if not for_validate:
 				if tax_withholding_category or tax_withholding_group:
 					self.apply_tds = 1
+					self.set_onload("apply_tds", 1)
 
 		super().set_missing_values(for_validate)
 
@@ -560,11 +585,7 @@ class PurchaseInvoice(BuyingController):
 			}
 		)
 
-		if (
-			cint(frappe.db.get_single_value("Buying Settings", "maintain_same_rate"))
-			and not self.is_return
-			and not self.is_internal_supplier
-		):
+		if cint(frappe.db.get_single_value("Buying Settings", "maintain_same_rate")) and not self.is_return:
 			self.validate_rate_with_reference_doc(
 				[
 					["Purchase Order", "purchase_order", "po_detail"],
@@ -710,9 +731,9 @@ class PurchaseInvoice(BuyingController):
 					"target_parent_dt": "Material Request",
 					"target_parent_field": "per_received",
 					"target_ref_field": "stock_qty",
-					**get_stock_qty_status_args(),
+					**get_received_stock_qty_status_args(),
 					"second_source_dt": "Purchase Receipt Item",
-					"second_source_field": get_stock_qty_status_args()["source_field"],
+					"second_source_field": "qty * conversion_factor",
 					"second_join_field": "material_request_item",
 					"extra_cond": """ and exists(select name from `tabPurchase Invoice`
 					where name=`tabPurchase Invoice Item`.parent and update_stock = 1)""",
@@ -894,6 +915,9 @@ class PurchaseInvoice(BuyingController):
 
 	def on_cancel(self):
 		check_if_return_invoice_linked_with_payment_entry(self)
+		if self.is_return and self.is_internal_supplier:
+			# cancelling a return gives its qty back to the invoice it returned
+			StockInternalTransferService(self).validate_internal_transfer_qty()
 
 		super().on_cancel()
 		PurchaseTaxWithholding(self).on_cancel()
@@ -952,7 +976,8 @@ class PurchaseInvoice(BuyingController):
 		self.refresh_subscription_status()
 
 	def update_project(self):
-		update_purchase_cost({d.project for d in self.items if d.project})
+		projects = {row.project or self.project for row in self.items}
+		update_purchase_cost(projects - {None, ""})
 
 	def validate_supplier_invoice(self):
 		if self.bill_no:
@@ -992,7 +1017,9 @@ class PurchaseInvoice(BuyingController):
 		self.release_date = release_date
 		self.validate_block_invoice()
 
-		self.db_set({"on_hold": 1, "hold_comment": cstr(hold_comment), "release_date": release_date})
+		self.db_set(
+			{"on_hold": 1, "hold_comment": sanitize_html(cstr(hold_comment)), "release_date": release_date}
+		)
 
 	@frappe.whitelist(methods=["POST"])
 	def unblock_invoice(self):

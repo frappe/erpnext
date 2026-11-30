@@ -23,8 +23,8 @@ from frappe.utils import nowdate, unique
 from pypika import Order
 
 import erpnext
-from erpnext.accounts.utils import build_qb_match_conditions
 from erpnext.selling.doctype.party_specific_item.party_specific_item import get_allowed_items_condition
+from erpnext.selling.doctype.quotation.mapper import get_existing_customer_name
 from erpnext.stock.doctype.company_restriction.company_restriction import get_restriction_criterion
 from erpnext.stock.doctype.item.item import get_allowed_uoms
 from erpnext.stock.doctype.item.item_search import get_item_search_candidates
@@ -43,14 +43,9 @@ def employee_query(
 	start: int,
 	page_len: int,
 	filters: dict | str | None = None,
-	reference_doctype: str | None = None,
-	ignore_user_permissions: bool = False,
 ):
 	doctype = "Employee"
 	fields = get_fields(doctype, ["name", "employee_name"])
-	ignore_user_permissions = bool(
-		reference_doctype and ignore_user_permissions and has_ignored_field(reference_doctype, doctype)
-	)
 
 	Employee = frappe.qb.DocType("Employee")
 	search_str = f"%{txt}%"
@@ -63,7 +58,6 @@ def employee_query(
 		fields=fields,
 		filters=filters,
 		ignore_permissions=False,
-		ignore_user_permissions=ignore_user_permissions,
 	)
 
 	query = (
@@ -943,10 +937,16 @@ def get_account_list(
 @frappe.whitelist()
 @frappe.validate_and_sanitize_search_inputs
 def get_blanket_orders(doctype: str, txt: str, searchfield: str, start: int, page_len: int, filters: dict):
+	party = filters.get("party")
+	if filters.get("quotation_to"):
+		party = get_existing_customer_name(filters.get("quotation_to"), party)
+
 	bo_filters = [
 		["docstatus", "=", 1],
 		["status", "!=", "Closed"],
+		["name", "like", f"%{txt}%"],
 		["blanket_order_type", "=", filters.get("blanket_order_type")],
+		["customer" if filters.get("blanket_order_type") == "Selling" else "supplier", "=", party],
 		["company", "=", filters.get("company")],
 	]
 
@@ -973,6 +973,8 @@ def get_blanket_orders(doctype: str, txt: str, searchfield: str, start: int, pag
 		filters=bo_filters,
 		fields=["name", "blanket_order_type", "to_date"],
 		group_by="name",
+		limit_start=start,
+		limit_page_length=page_len,
 		as_list=True,
 	)
 
@@ -1001,12 +1003,8 @@ def get_income_account(doctype: str, txt: str, searchfield: str, start: int, pag
 	if filters.get("company"):
 		condition.append(acc.company.eq(filters.get("company")))
 
-	user_perms = build_qb_match_conditions(dt)
-	condition.extend(user_perms)
-
 	return (
-		qb.from_(acc)
-		.select(acc.name)
+		frappe.qb.get_query(dt, fields=["name"], ignore_permissions=False)
 		.where(Criterion.all(condition))
 		.orderby(acc.idx, order=Order.desc)
 		.orderby(acc.name)
@@ -1109,10 +1107,11 @@ def get_expense_account(doctype: str, txt: str, searchfield: str, start: int, pa
 	if filters.get("company"):
 		condition.append(acc.company.eq(filters.get("company")))
 
-	user_perms = build_qb_match_conditions(dt)
-	condition.extend(user_perms)
-
-	return qb.from_(acc).select(acc.name).where(Criterion.all(condition)).run()
+	return (
+		frappe.qb.get_query(dt, fields=["name"], ignore_permissions=False)
+		.where(Criterion.all(condition))
+		.run()
+	)
 
 
 @frappe.whitelist()

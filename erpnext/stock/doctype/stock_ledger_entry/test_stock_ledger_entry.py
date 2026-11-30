@@ -1220,6 +1220,28 @@ class TestStockLedgerEntry(ERPNextTestSuite, StockTestMixin):
 		backdated.cancel()
 		self.assertEqual([1], ordered_qty_after_transaction())
 
+	@patch.dict(frappe.flags, {"dont_execute_stock_reposts": True})
+	def test_same_time_entries_keep_bin_value_without_repost(self):
+		item = make_item(properties={"is_stock_item": 1, "valuation_method": "Moving Average"}).name
+		warehouse = "_Test Warehouse - _TC"
+		posting = {"posting_date": add_days(today(), -1), "posting_time": "10:00:00"}
+
+		vouchers = [
+			make_stock_entry(item_code=item, target=warehouse, qty=10, basic_rate=5, **posting).name,
+			make_stock_entry(item_code=item, source=warehouse, qty=4, **posting).name,
+			make_stock_entry(item_code=item, target=warehouse, qty=2, basic_rate=7, **posting).name,
+		]
+
+		bin = frappe.db.get_value(
+			"Bin", {"item_code": item, "warehouse": warehouse}, ["actual_qty", "stock_value"], as_dict=True
+		)
+		self.assertEqual((bin.actual_qty, bin.stock_value), (8, 44))
+		self.assertFalse(
+			frappe.get_all(
+				"Repost Item Valuation", or_filters={"item_code": item, "voucher_no": ["in", vouchers]}
+			)
+		)
+
 	def test_repost_does_not_revive_entry_cancelled_midway(self):
 		from erpnext.stock.stock_ledger import update_entries_after
 
@@ -1559,6 +1581,24 @@ class TestStockLedgerEntry(ERPNextTestSuite, StockTestMixin):
 					get_stock_balance(item, warehouse, issue.posting_date, issue.posting_time), 0
 				)
 				self.assertEqual(get_stock_value_on(warehouses=warehouse, item_code=item), 0)
+
+	@ERPNextTestSuite.change_settings("System Settings", {"float_precision": 6, "currency_precision": 2})
+	def test_queue_rate_for_small_leftover(self):
+		"""A small leftover keeps its queue rate, not the rounding remainder of the stock value."""
+		warehouse = "_Test Warehouse - _TC"
+		for valuation_method in ("FIFO", "LIFO"):
+			with self.subTest(valuation_method=valuation_method):
+				item = make_item(properties={"valuation_method": valuation_method, "stock_uom": "Kg"}).name
+				make_stock_entry(item_code=item, target=warehouse, qty=532.804521, rate=2)
+				issue = make_stock_entry(item_code=item, source=warehouse, qty=532.804518)
+
+				valuation_rate = frappe.db.get_value(
+					"Stock Ledger Entry", {"voucher_no": issue.name, "is_cancelled": 0}, "valuation_rate"
+				)
+				self.assertEqual(valuation_rate, 2)
+
+				receipt = make_stock_entry(item_code=item, target=warehouse, qty=40)
+				self.assertEqual(receipt.items[0].basic_rate, 2)
 
 	@ERPNextTestSuite.change_settings("System Settings", {"float_precision": 4})
 	def test_negative_qty_with_precision(self):

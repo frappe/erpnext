@@ -516,6 +516,9 @@ class SalesOrder(SellingController):
 			}
 		)
 
+		self.validate_maintain_same_rate()
+
+	def validate_maintain_same_rate(self):
 		if cint(frappe.get_single_value("Selling Settings", "maintain_same_sales_rate")):
 			self.validate_rate_with_reference_doc([["Quotation", "prevdoc_docname", "quotation_item"]])
 
@@ -635,14 +638,20 @@ class SalesOrder(SellingController):
 	def on_trash(self):
 		DeliveryScheduleService(self).delete_delivery_schedule_items()
 
-	def update_project(self):
+	def update_project(self, previous_projects: set[str] | None = None):
+		"""Refresh the sales amount of every project the order names, and of `previous_projects`: the
+		ones it named before an update after submit."""
 		if frappe.get_single_value("Selling Settings", "sales_update_frequency") != "Each Transaction":
 			return
 
-		if self.project:
-			project = frappe.get_lazy_doc("Project", self.project)
+		for name in self.get_projects() | (previous_projects or set()):
+			project = frappe.get_lazy_doc("Project", name)
 			project.update_sales_amount()
 			project.db_update()
+
+	def get_projects(self) -> set[str]:
+		"""The order's project and the projects its rows name."""
+		return {project for project in (self.project, *(row.project for row in self.items)) if project}
 
 	def check_credit_limit(self):
 		if not is_sales_order_credit_check_bypassed(self.customer, self.company):
@@ -673,9 +682,10 @@ class SalesOrder(SellingController):
 		return flt(item.delivered_qty) < flt(item.qty) or super().is_item_closable(item)
 
 	def validate_item_close(self, items):
-		"""Reserved stock has to be released deliberately before a row is closed."""
+		"""Reserved stock, a bundle's on its packed items, has to be released deliberately before a row is closed."""
 		for item in items:
-			if has_reserved_stock(self.doctype, self.name, item.name):
+			packed_rows = [row.name for row in self.packed_items if row.parent_detail_docname == item.name]
+			if any(has_reserved_stock(self.doctype, self.name, name) for name in [item.name, *packed_rows]):
 				frappe.throw(
 					_("Row #{0}: {1} has reserved stock. Unreserve it before closing the row.").format(
 						item.idx, frappe.bold(item.item_code)
@@ -687,6 +697,9 @@ class SalesOrder(SellingController):
 
 	def on_update_after_submit(self):
 		self.check_credit_limit()
+		# a row's project can change after submit
+		doc_before_save = self.get_doc_before_save()
+		self.update_project(doc_before_save.get_projects() if doc_before_save else None)
 
 	def before_update_after_submit(self):
 		super().before_update_after_submit()
@@ -854,6 +867,8 @@ def get_events(start: str, end: str, filters: str | dict | None = None):
 	:param end: End date-time.
 	:param filters: Filters (JSON).
 	"""
+	if frappe.only_has_select_perm("Sales Order"):
+		frappe.throw(_("Not permitted"), frappe.PermissionError)
 
 	SalesOrder = frappe.qb.DocType("Sales Order")
 	SalesOrderItem = frappe.qb.DocType("Sales Order Item")
@@ -1135,10 +1150,11 @@ def get_potentially_billable_sales_orders(
 		ignore_permissions=False,
 	)
 
+	if not query.is_joined(so_item):
+		query = query.inner_join(so_item).on(so_item.parent == so.name)
+
 	return (
-		query.inner_join(so_item)
-		.on(so_item.parent == so.name)
-		.left_join(item)
+		query.left_join(item)
 		.on(item.name == so_item.item_code)
 		.where(get_potentially_billable_item_criterion(so, so_item, item))
 		.distinct()

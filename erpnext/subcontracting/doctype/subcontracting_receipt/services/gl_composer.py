@@ -48,6 +48,8 @@ class SubcontractingReceiptGLComposer(BaseStockGLComposer):
 				)
 			)
 
+		received_qty_ratios = doc.get_received_qty_ratios_for_return(doc.get_rejected_return_rows())
+		invoice_differences = doc.get_invoice_differences()
 		for item in doc.items:
 			if flt(item.rate) and flt(item.qty):
 				_inv_dict = doc.get_inventory_account_dict(item, inventory_account_map)
@@ -78,8 +80,17 @@ class SubcontractingReceiptGLComposer(BaseStockGLComposer):
 						item=item,
 					)
 
+					# the stock value holds the service cost of rejected and lost units too
+					if item.name in received_qty_ratios:
+						service_qty = flt(item.qty) * received_qty_ratios[item.name]
+					else:
+						service_qty = doc.get_qty_for_costing(item)
+
+					# the service's difference with its Purchase Invoice moves from the service account into stock
 					service_cost = flt(
-						flt(item.service_cost_per_qty) * flt(item.qty), item.precision("amount")
+						flt(item.service_cost_per_qty) * service_qty
+						+ flt(invoice_differences.get(item.name)),
+						item.precision("amount"),
 					)
 
 					self.add_gl_entry(
@@ -114,12 +125,13 @@ class SubcontractingReceiptGLComposer(BaseStockGLComposer):
 							"stock_adjustment_account", ignore_validation=True
 						)
 
+						# the receipt amount the ledger did not take into stock is a loss
 						self.add_gl_entry(
 							gl_entries=gl_entries,
 							account=loss_account,
 							cost_center=item.cost_center,
-							debit=0.0,
-							credit=divisional_loss,
+							debit=divisional_loss,
+							credit=0.0,
 							remarks=remarks,
 							against_account=item.expense_account,
 							account_currency=get_account_currency(loss_account),
@@ -130,8 +142,8 @@ class SubcontractingReceiptGLComposer(BaseStockGLComposer):
 							gl_entries=gl_entries,
 							account=item.expense_account,
 							cost_center=item.cost_center,
-							debit=divisional_loss,
-							credit=0.0,
+							debit=0.0,
+							credit=divisional_loss,
 							remarks=remarks,
 							against_account=loss_account,
 							account_currency=get_account_currency(item.expense_account),

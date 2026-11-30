@@ -13,6 +13,7 @@ from erpnext.accounts.doctype.purchase_invoice.test_purchase_invoice import make
 from erpnext.accounts.utils import update_gl_entries_after
 from erpnext.assets.doctype.asset.test_asset import create_fixed_asset_item
 from erpnext.stock.doctype.delivery_note.test_delivery_note import create_delivery_note
+from erpnext.stock.doctype.landed_cost_voucher.landed_cost_voucher import set_landed_cost_voucher_amount
 from erpnext.stock.doctype.purchase_receipt.test_purchase_receipt import (
 	get_gl_entries,
 	make_purchase_receipt,
@@ -343,14 +344,17 @@ class TestLandedCostVoucher(ERPNextTestSuite):
 		self.assertRaises(frappe.ValidationError, lcv.get_receipt_document_details, "Sales Invoice", "X")
 
 		user = create_user("test_lcv_reader@example.com", "Stock Manager")
+		stock_user = create_user("test_lcv_stock_user@example.com", "Stock User")
+		self.addCleanup(frappe.set_user, "Administrator")
+		frappe.set_user(stock_user.name)
+		self.assertRaises(
+			frappe.PermissionError, lcv.get_receipt_document_details, "Purchase Invoice", vendor_invoice
+		)
+
 		frappe.set_user(user.name)
-		try:
-			self.assertRaises(
-				frappe.PermissionError, lcv.get_receipt_document_details, "Purchase Invoice", vendor_invoice
-			)
-			self.assertRaises(frappe.PermissionError, lcv.get_vendor_invoice_amount, vendor_invoice)
-		finally:
-			frappe.set_user("Administrator")
+		details = lcv.get_receipt_document_details("Purchase Invoice", vendor_invoice)
+		self.assertEqual(details.grand_total, 1000)
+		self.assertRaises(frappe.PermissionError, lcv.get_vendor_invoice_amount, vendor_invoice)
 
 	def test_get_items_needs_receipt_access(self):
 		from frappe.core.doctype.user_permission.test_user_permission import create_user
@@ -380,6 +384,35 @@ class TestLandedCostVoucher(ERPNextTestSuite):
 		frappe.set_user(users["_Test Company"])
 		lcv.get_items_from_purchase_receipts()
 		self.assertEqual([item.item_code for item in lcv.items], ["_Test Item"])
+
+	def test_stock_manager_gets_items_from_purchase_invoice(self):
+		from frappe.core.doctype.user_permission.test_user_permission import create_user
+		from frappe.permissions import add_user_permission
+
+		invoice = make_purchase_invoice(qty=2, rate=100, update_stock=1)
+		lcv = frappe.new_doc("Landed Cost Voucher")
+		lcv.company = "_Test Company"
+		lcv.append(
+			"purchase_receipts",
+			{"receipt_document_type": "Purchase Invoice", "receipt_document": invoice.name},
+		)
+
+		stock_manager = create_user("lcv-invoice-stock-manager@example.com", "Stock Manager", "Stock User")
+		other_company_user = create_user(
+			"lcv-invoice-other-company@example.com", "Stock Manager", "Stock User"
+		)
+		if not frappe.db.exists("User Permission", {"user": other_company_user.name, "allow": "Company"}):
+			add_user_permission("Company", "_Test Company 1", other_company_user.name)
+		stock_user = create_user("lcv-invoice-stock-user@example.com", "Stock User")
+
+		self.addCleanup(frappe.set_user, "Administrator")
+		for user in (other_company_user, stock_user):
+			frappe.set_user(user.name)
+			self.assertRaises(frappe.PermissionError, lcv.get_items_from_purchase_receipts)
+
+		frappe.set_user(stock_manager.name)
+		lcv.get_items_from_purchase_receipts()
+		self.assertEqual([(item.item_code, item.qty) for item in lcv.items], [("_Test Item", 2)])
 
 	def test_landed_cost_voucher(self):
 		frappe.db.set_single_value("Buying Settings", "allow_multiple_items", 1)
@@ -944,6 +977,46 @@ class TestLandedCostVoucher(ERPNextTestSuite):
 		self.assertEqual(pr.items[0].landed_cost_voucher_amount, 100)
 		self.assertEqual(pr.items[1].landed_cost_voucher_amount, 100)
 
+	def test_landed_cost_of_all_receipt_rows_read_in_one_query(self):
+		pr = make_purchase_receipt(
+			company="_Test Company with perpetual inventory",
+			warehouse="Stores - TCP1",
+			supplier_warehouse="Stores - TCP1",
+			do_not_save=True,
+		)
+		for qty in (5, 10):
+			pr.append(
+				"items",
+				{
+					"item_code": "_Test Item",
+					"warehouse": "Stores - TCP1",
+					"cost_center": "Main - TCP1",
+					"qty": qty,
+					"rate": 100,
+				},
+			)
+		pr.submit()
+
+		make_landed_cost_voucher(
+			company=pr.company,
+			receipt_document_type="Purchase Receipt",
+			receipt_document=pr.name,
+			charges=350,
+		)
+
+		pr.load_from_db()
+		for row in pr.items:
+			row.landed_cost_voucher_amount = 0
+
+		with patch.object(frappe.db, "sql", wraps=frappe.db.sql) as queries:
+			set_landed_cost_voucher_amount(pr)
+
+		landed_cost_queries = [
+			call for call in queries.call_args_list if "tabLanded Cost Item" in str(call.args[0])
+		]
+		self.assertEqual(len(landed_cost_queries), 1)
+		self.assertEqual([row.landed_cost_voucher_amount for row in pr.items], [50, 100, 200])
+
 	def test_multi_currency_lcv(self):
 		from erpnext.setup.doctype.currency_exchange.test_currency_exchange import save_new_records
 
@@ -1236,7 +1309,7 @@ class TestLandedCostVoucher(ERPNextTestSuite):
 
 	def test_do_not_validate_landed_cost_voucher_with_serial_batch_for_legacy_pr(self):
 		from erpnext.stock.doctype.item.test_item import make_item
-		from erpnext.stock.doctype.serial_and_batch_bundle.serial_and_batch_bundle import get_auto_batch_nos
+		from erpnext.stock.serial_batch_bundle.availability.batches import get_auto_batch_nos
 
 		with patch.dict(
 			frappe.flags, {"ignore_serial_batch_bundle_validation": True, "use_serial_and_batch_fields": True}

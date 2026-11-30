@@ -3,7 +3,13 @@
 
 import frappe
 
+from erpnext.accounts.deferred_revenue import (
+	build_conditions,
+	convert_deferred_expense_to_expense,
+	convert_deferred_revenue_to_income,
+)
 from erpnext.accounts.doctype.account.test_account import create_account
+from erpnext.accounts.doctype.purchase_invoice.test_purchase_invoice import make_purchase_invoice
 from erpnext.accounts.doctype.sales_invoice.test_sales_invoice import (
 	check_gl_entries,
 	create_sales_invoice,
@@ -13,6 +19,54 @@ from erpnext.tests.utils import ERPNextTestSuite
 
 
 class TestProcessDeferredAccounting(ERPNextTestSuite):
+	@ERPNextTestSuite.change_settings(
+		"Accounts Settings",
+		{"book_deferred_entries_based_on": "Days", "book_deferred_entries_via_journal_entry": 0},
+	)
+	def test_invoice_submitted_after_its_service_month_is_processed(self):
+		"""A later run books an invoice whose service ended before the run's start date"""
+		deferred_account = create_account(
+			account_name="Deferred Revenue for Late Invoice",
+			parent_account="Current Liabilities - _TC",
+			company="_Test Company",
+		)
+
+		item = create_item("_Test Item for Deferred Accounting")
+		item.enable_deferred_revenue = 1
+		item.no_of_months = 12
+		item.save()
+
+		si = create_sales_invoice(item=item.name, rate=3100, posting_date="2026-10-31", do_not_submit=True)
+		si.items[0].enable_deferred_revenue = 1
+		si.items[0].service_start_date = "2026-10-01"
+		si.items[0].service_end_date = "2026-10-31"
+		si.items[0].deferred_revenue_account = deferred_account
+		si.save()
+
+		def process_deferred_accounting(start_date, end_date):
+			frappe.get_doc(
+				doctype="Process Deferred Accounting",
+				posting_date=end_date,
+				start_date=start_date,
+				end_date=end_date,
+				type="Income",
+				company="_Test Company",
+			).submit()
+
+		# October is processed before the invoice is submitted
+		process_deferred_accounting("2026-10-01", "2026-10-31")
+		si.submit()
+		process_deferred_accounting("2026-11-01", "2026-11-30")
+		process_deferred_accounting("2026-12-01", "2026-12-31")
+
+		# Booked once, on the last service day
+		income = frappe.get_all(
+			"GL Entry",
+			filters={"voucher_no": si.name, "account": "Sales - _TC", "is_cancelled": 0},
+			fields=["posting_date", "credit"],
+		)
+		self.assertEqual([(str(row.posting_date), row.credit) for row in income], [("2026-10-31", 3100.0)])
+
 	def test_creation_of_ledger_entry_on_submit(self):
 		"""test creation of gl entries on submission of document"""
 		change_acc_settings(acc_frozen_till_date="2023-05-31", book_deferred_entries_based_on="Months")
@@ -76,6 +130,54 @@ class TestProcessDeferredAccounting(ERPNextTestSuite):
 		check_gl_entries(self, si.name, original_gle, "2023-07-01")
 		change_acc_settings()
 
+	@ERPNextTestSuite.change_settings(
+		"Accounts Settings",
+		{"book_deferred_entries_based_on": "Days", "book_deferred_entries_via_journal_entry": 0},
+	)
+	def test_run_ending_inside_last_service_month(self):
+		"""A run that ends before the service end must not book the days after it"""
+		deferred_account = create_account(
+			account_name="Deferred Revenue for Run End",
+			parent_account="Current Liabilities - _TC",
+			company="_Test Company",
+		)
+
+		item = create_item("_Test Item for Deferred Accounting")
+		item.enable_deferred_revenue = 1
+		item.no_of_months = 12
+		item.save()
+
+		# 76 days at 100 a day
+		si = create_sales_invoice(item=item.name, rate=7600, posting_date="2026-04-01", do_not_submit=True)
+		si.items[0].enable_deferred_revenue = 1
+		si.items[0].service_start_date = "2026-04-01"
+		si.items[0].service_end_date = "2026-06-15"
+		si.items[0].deferred_revenue_account = deferred_account
+		si.save()
+		si.submit()
+
+		for start_date, end_date in (("2026-04-01", "2026-06-10"), ("2026-06-11", "2026-06-30")):
+			frappe.get_doc(
+				doctype="Process Deferred Accounting",
+				posting_date=end_date,
+				start_date=start_date,
+				end_date=end_date,
+				type="Income",
+				company="_Test Company",
+			).submit()
+
+		expected_gle = [
+			[deferred_account, 3000.0, 0.0, "2026-04-30"],
+			["Sales - _TC", 0.0, 3000.0, "2026-04-30"],
+			[deferred_account, 3100.0, 0.0, "2026-05-31"],
+			["Sales - _TC", 0.0, 3100.0, "2026-05-31"],
+			[deferred_account, 1000.0, 0.0, "2026-06-10"],
+			["Sales - _TC", 0.0, 1000.0, "2026-06-10"],
+			[deferred_account, 500.0, 0.0, "2026-06-15"],
+			["Sales - _TC", 0.0, 500.0, "2026-06-15"],
+		]
+		check_gl_entries(self, si.name, expected_gle, "2026-04-02")
+
 	def test_pda_submission_and_cancellation(self):
 		pda = frappe.get_doc(
 			doctype="Process Deferred Accounting",
@@ -87,6 +189,119 @@ class TestProcessDeferredAccounting(ERPNextTestSuite):
 		)
 		pda.submit()
 		pda.cancel()
+
+	def test_account_of_another_company_is_rejected(self):
+		for process_type, parent_account in (
+			("Income", "Current Liabilities - _TC1"),
+			("Expense", "Current Assets - _TC1"),
+		):
+			with self.subTest(process_type=process_type):
+				account = create_deferred_account(process_type, "_Test Company 1", parent_account)
+				pda = make_process_deferred_accounting(process_type, "_Test Company", account=account)
+
+				self.assertRaises(frappe.ValidationError, pda.insert)
+
+	def test_revenue_account_filter_books_only_invoices_of_the_company(self):
+		account = create_deferred_account("Income", "_Test Company 1", "Current Liabilities - _TC1")
+		si = make_deferred_sales_invoice_for_test_company_1(account)
+		pda = make_process_deferred_accounting("Income", "_Test Company").insert()
+
+		conditions = build_conditions("Income", account, "_Test Company")
+		convert_deferred_revenue_to_income(pda.name, "2023-05-01", "2023-06-30", conditions)
+		self.assertFalse(get_deferred_gl_entries(si.name))
+
+		conditions = build_conditions("Income", account, "_Test Company 1")
+		convert_deferred_revenue_to_income(pda.name, "2023-05-01", "2023-06-30", conditions)
+		self.assertTrue(get_deferred_gl_entries(si.name))
+
+	def test_expense_account_filter_books_only_invoices_of_the_company(self):
+		account = create_deferred_account("Expense", "_Test Company 1", "Current Assets - _TC1")
+		pi = make_deferred_purchase_invoice_for_test_company_1(account)
+		pda = make_process_deferred_accounting("Expense", "_Test Company").insert()
+
+		conditions = build_conditions("Expense", account, "_Test Company")
+		convert_deferred_expense_to_expense(pda.name, "2023-05-01", "2023-06-30", conditions)
+		self.assertFalse(get_deferred_gl_entries(pi.name))
+
+		conditions = build_conditions("Expense", account, "_Test Company 1")
+		convert_deferred_expense_to_expense(pda.name, "2023-05-01", "2023-06-30", conditions)
+		self.assertTrue(get_deferred_gl_entries(pi.name))
+
+
+def create_deferred_account(process_type, company, parent_account):
+	return create_account(
+		account_name=f"_Test Deferred {process_type} for Company Filter",
+		parent_account=parent_account,
+		company=company,
+	)
+
+
+def make_process_deferred_accounting(process_type, company, account=None):
+	return frappe.get_doc(
+		doctype="Process Deferred Accounting",
+		posting_date="2023-07-01",
+		start_date="2023-05-01",
+		end_date="2023-06-30",
+		type=process_type,
+		company=company,
+		account=account,
+	)
+
+
+def make_deferred_sales_invoice_for_test_company_1(deferred_account):
+	si = create_sales_invoice(
+		company="_Test Company 1",
+		debit_to="Debtors - _TC1",
+		cost_center="Main - _TC1",
+		income_account="Sales - _TC1",
+		expense_account="Cost of Goods Sold - _TC1",
+		warehouse="Stores - _TC1",
+		currency="USD",
+		rate=3000,
+		posting_date="2023-07-01",
+		do_not_submit=True,
+	)
+	si.items[0].enable_deferred_revenue = 1
+	si.items[0].service_start_date = "2023-05-01"
+	si.items[0].service_end_date = "2023-07-31"
+	si.items[0].deferred_revenue_account = deferred_account
+	si.save()
+	return si.submit()
+
+
+def make_deferred_purchase_invoice_for_test_company_1(deferred_account):
+	item = create_item("_Test Non Stock Item for Deferred Expense", is_stock_item=0, is_purchase_item=True)
+	pi = make_purchase_invoice(
+		company="_Test Company 1",
+		item=item.name,
+		qty=1,
+		rate=3000,
+		currency="USD",
+		cost_center="Main - _TC1",
+		expense_account="Cost of Goods Sold - _TC1",
+		warehouse="Stores - _TC1",
+		do_not_save=True,
+	)
+	pi.set_posting_time = 1
+	pi.posting_date = "2023-07-01"
+	pi.items[0].enable_deferred_expense = 1
+	pi.items[0].service_start_date = "2023-05-01"
+	pi.items[0].service_end_date = "2023-07-31"
+	pi.items[0].deferred_expense_account = deferred_account
+	pi.save()
+	return pi.submit()
+
+
+def get_deferred_gl_entries(voucher_no):
+	return frappe.get_all(
+		"GL Entry",
+		filters={
+			"voucher_no": voucher_no,
+			"against_voucher_type": "Process Deferred Accounting",
+			"is_cancelled": 0,
+		},
+		pluck="name",
+	)
 
 
 def change_acc_settings(
