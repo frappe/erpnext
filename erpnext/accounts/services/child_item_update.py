@@ -213,6 +213,11 @@ class ChildItemUpdater:
 			parent.doctype, parent.company, parent.base_grand_total, parent
 		)
 
+		if self.parent_doctype in ("Sales Order", "Quotation"):
+			parent.validate_max_discount()
+		if self.parent_doctype in ("Sales Order", "Purchase Order"):
+			parent.validate_maintain_same_rate()
+
 		if self.parent_doctype != "Supplier Quotation":
 			from erpnext.accounts.services.payment_schedule import PaymentScheduleService
 
