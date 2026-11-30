@@ -15,6 +15,7 @@ from erpnext.accounts.doctype.accounting_dimension.accounting_dimension import (
 	get_checks_for_pl_and_bs_accounts,
 )
 from erpnext.accounts.party import (
+	get_separate_advance_account,
 	validate_account_party_type,
 	validate_party_frozen_disabled,
 	validate_party_gle_currency,
@@ -296,8 +297,16 @@ class GLEntry(Document):
 				InvalidAccountCurrency,
 			)
 
-		if self.party_type and self.party:
-			validate_party_gle_currency(self.party_type, self.party, self.company, self.account_currency)
+		if not (self.party_type and self.party):
+			return
+
+		# A separate advance account may differ in currency from the party account.
+		if self.party_type in ("Customer", "Supplier") and self.account == get_separate_advance_account(
+			self.party_type, self.party, self.company
+		):
+			return
+
+		validate_party_gle_currency(self.party_type, self.party, self.company, self.account_currency)
 
 	def set_amount_in_reporting_currency(self):
 		default_currency, reporting_currency = frappe.get_cached_value(
