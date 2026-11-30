@@ -15,6 +15,7 @@ class POSInvoiceReference(Document):
 	if TYPE_CHECKING:
 		from frappe.types import DF
 
+		currency: DF.Link | None
 		customer: DF.Link
 		grand_total: DF.Currency
 		is_return: DF.Check

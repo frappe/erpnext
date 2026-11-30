@@ -489,6 +489,7 @@ def make_closing_entry_from_opening(opening_entry):
 			{
 				invoice: d.name,
 				"posting_date": d.posting_date,
+				"currency": d.currency,
 				"grand_total": d.grand_total,
 				"customer": d.customer,
 				"is_return": d.is_return,
@@ -521,6 +522,7 @@ def build_invoice_query(invoice_doctype, user, pos_profile, start, end):
 			InvoiceDocType.name,
 			InvoiceDocType.customer,
 			InvoiceDocType.posting_date,
+			InvoiceDocType.currency,
 			InvoiceDocType.grand_total,
 			InvoiceDocType.net_total,
 			InvoiceDocType.total_qty,

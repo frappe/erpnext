@@ -138,6 +138,7 @@ function add_to_transaction(d, frm) {
 	const field = d.doctype === "POS Invoice" ? "pos_invoices" : "sales_invoices";
 	frm.add_child(field, {
 		posting_date: d.posting_date,
+		currency: d.currency,
 		grand_total: d.grand_total,
 		customer: d.customer,
 		is_return: d.is_return,

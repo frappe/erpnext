@@ -67,11 +67,10 @@ def get_invoice_currency_by_closing_entry():
 def get_open_session_currency(pos_profile, user, start):
 	"""Currency of the invoices an open session has made so far, as its closing entry would collect them."""
 	for invoice_doctype in ("POS Invoice", "Sales Invoice"):
-		invoice = frappe.qb.DocType(invoice_doctype)
 		query = build_invoice_query(invoice_doctype, user, pos_profile, start, now_datetime())
-		rows = query.select(invoice.currency.as_("session_currency")).limit(1).run(as_dict=True)
+		rows = query.limit(1).run(as_dict=True)
 		if rows:
-			return rows[0].session_currency
+			return rows[0].currency
 
 
 def get_closing_entry_currency(closing_entries):
