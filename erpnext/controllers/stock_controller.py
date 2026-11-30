@@ -527,43 +527,42 @@ class StockController(AccountsController):
 		# nothing left to measure against, so fall back to the whole table.
 		items = [item for item in items if not item.closed] or items
 
-		returned_qty_by_row = {
-			item.name: flt(item.returned_qty) / (flt(item.conversion_factor) or 1) for item in items
-		}
-		weigh_by_amount = any(flt(item.amount) for item in items)
-		total_value = sum(flt(item.amount) if weigh_by_amount else abs(flt(item.qty)) for item in items)
-		total_returned = sum(
-			flt(item.returned_qty) * flt(item.rate)
-			if weigh_by_amount
-			else abs(returned_qty_by_row[item.name])
-			for item in items
-		)
+		# A zero-amount Delivery Note has no amount to bill against, so bill it by qty:
+		# value each unit at 1 and ignore billed_amt, which is the invoiced amount.
+		bill_by_qty = not any(flt(item.amount) for item in items)
+		qty_precision = frappe.get_precision("Delivery Note Item", "qty")
+		for item in items:
+			# returned_qty is in stock UOM
+			item.returned_qty = flt(
+				flt(item.returned_qty) / (flt(item.conversion_factor) or 1), qty_precision
+			)
+			if bill_by_qty:
+				item.update({"rate": 1, "amount": item.qty, "billed_amt": 0})
+
+		total_amount = sum(flt(item.amount) for item in items)
+		total_returned = sum(item.returned_qty * flt(item.rate) for item in items)
 		# Preserve the original basis once the entire Delivery Note is returned.
-		use_original = total_returned >= total_value
+		use_original_amount = total_returned >= total_amount
 
 		total_ref = total_billed = 0.0
 		for item in items:
-			basis_qty = flt(item.qty) - returned_qty_by_row[item.name]
-			if weigh_by_amount:
-				ref = abs(
-					flt(item.amount)
-					if use_original
-					else flt(item.amount) - flt(item.returned_qty) * flt(item.rate)
-				)
-				amount_billed = min(abs(flt(item.billed_amt)), ref)
-			else:
-				if use_original:
-					basis_qty = flt(item.qty)
-				ref = abs(basis_qty)
-				# Zero-amount Delivery Notes have no amount basis, so qty alone drives their billing.
-				amount_billed = 0.0
-			if not ref:
+			net_amount = abs(
+				flt(item.amount)
+				if use_original_amount
+				else flt(item.amount) - item.returned_qty * flt(item.rate)
+			)
+			if not net_amount:
 				continue
 
-			invoiced_qty = flt(invoiced_qty_map.get(item.name, 0))
-			qty_billed = ref * max(min(invoiced_qty / basis_qty, 1), 0) if basis_qty else 0.0
+			# Amount basis, capped at the delivery amount (mirrors _update_percent_field).
+			amount_billed = min(abs(flt(item.billed_amt)), net_amount)
 
-			total_ref += ref
+			# Qty basis: raises billing when the invoiced amount is short (e.g. rate drop).
+			net_qty = flt(item.qty) if use_original_amount else flt(item.qty) - item.returned_qty
+			invoiced_qty = flt(invoiced_qty_map.get(item.name, 0))
+			qty_billed = net_amount * min(invoiced_qty / net_qty, 1) if net_qty else 0
+
+			total_ref += net_amount
 			total_billed += max(amount_billed, qty_billed)
 
 		return round(total_billed / total_ref * 100, 6) if total_ref else 0
