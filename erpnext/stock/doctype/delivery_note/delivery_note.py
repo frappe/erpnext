@@ -618,7 +618,8 @@ class DeliveryNote(SellingController):
 			is_sales_order_credit_check_bypassed,
 		)
 
-		if self.per_billed == 100:
+		# A zero-net delivery's freight is never invoiced, so check it even when fully billed.
+		if self.per_billed == 100 and self.base_net_total:
 			return
 
 		extra_amount = 0
