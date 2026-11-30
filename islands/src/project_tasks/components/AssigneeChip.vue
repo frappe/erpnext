@@ -112,12 +112,17 @@ const label = computed(() =>
 		<template #trigger>
 			<button
 				type="button"
-				class="relative flex items-center rounded-full"
+				class="group/assign relative flex items-center gap-1 rounded-full"
 				:aria-label="label"
 				:title="label"
 			>
 				<RowAvatars v-if="assigned.length" :users="assigned" />
-				<span v-else class="lucide-circle-user-round size-5 text-ink-gray-4" aria-hidden="true" />
+				<span
+					class="flex size-5 items-center justify-center rounded-full bg-surface-gray-2 text-ink-gray-7 transition-colors group-hover/assign:bg-surface-gray-3"
+					aria-hidden="true"
+				>
+					<span class="lucide-plus size-3" />
+				</span>
 			</button>
 		</template>
 		<template #item-prefix="{ item }">
@@ -129,13 +134,18 @@ const label = computed(() =>
 	<button
 		v-else
 		type="button"
-		class="relative flex items-center rounded-full"
+		class="group/assign relative flex items-center gap-1 rounded-full"
 		:aria-label="label"
 		:title="label"
 		aria-haspopup="listbox"
 		@click="activate"
 	>
 		<RowAvatars v-if="assigned.length" :users="assigned" />
-		<span v-else class="lucide-circle-user-round size-5 text-ink-gray-4" aria-hidden="true" />
+		<span
+			class="flex size-5 items-center justify-center rounded-full bg-surface-gray-2 text-ink-gray-7 transition-colors group-hover/assign:bg-surface-gray-3"
+			aria-hidden="true"
+		>
+			<span class="lucide-plus size-3" />
+		</span>
 	</button>
 </template>

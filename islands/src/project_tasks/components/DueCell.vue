@@ -10,7 +10,8 @@ const props = defineProps({
 
 const __ = window.__;
 
-// only a quiet hint for what is coming up; past dates show as they are
+// only a quiet hint for what is coming up, in the title, as the column has room for the date only;
+// past dates show as they are
 const hint = computed(() => {
 	if (!props.date || !props.open) return null;
 	const days = days_until(props.date);
@@ -26,10 +27,9 @@ const hint = computed(() => {
 	     dates per row, too many for tooltip components. -->
 	<span
 		v-if="date"
-		class="relative flex min-w-0 items-baseline gap-2 truncate text-ink-gray-7"
-		:title="long_date(date)"
+		class="relative truncate text-base tabular-nums text-ink-gray-7"
+		:title="hint ? `${long_date(date)} · ${hint}` : long_date(date)"
 	>
-		<span class="text-base tabular-nums">{{ short_date(date) }}</span>
-		<span v-if="hint" class="text-sm max-lg:hidden">{{ hint }}</span>
+		{{ short_date(date) }}
 	</span>
 </template>
