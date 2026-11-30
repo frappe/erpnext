@@ -264,6 +264,7 @@ class SalesOrderSourcingService:
 		if self.doc.get_items_from == "Sales Order":
 			pi.sales_order = data.parent
 			pi.sales_order_item = data.name
+			pi.sales_order_packed_item = data.get("packed_item")
 			pi.description = data.description
 		elif self.doc.get_items_from == "Material Request":
 			pi.material_request = data.parent
@@ -295,6 +296,8 @@ class SalesOrderSourcingService:
 			ref = refs[po_item.bom_no]
 			po_item.planned_qty = ref["qty"]
 			po_item.pending_qty = ref["qty"]
+			if len(ref["so_details"]) > 1:
+				po_item.sales_order_packed_item = ""
 			if po_item.bom_no in combined:
 				po_item.sales_order = ""
 		self.add_pp_ref(combined)
