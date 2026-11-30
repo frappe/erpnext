@@ -1794,8 +1794,14 @@ def create_dn_for_pick_lists(
 
 	delivery_note = create_dn_from_so(pick_list, sales_orders, delivery_note=target_doc, kwargs=kwargs)
 
-	if not sales_order_arg and not all(item.sales_order for item in pick_list.locations):
-		if isinstance(delivery_note, str):
+	# rows without a Sales Order belong to the Pick List's own customer, if it has one
+	is_other_customer = customer_arg and pick_list.customer and customer_arg != pick_list.customer
+	if (
+		not sales_order_arg
+		and not is_other_customer
+		and not all(item.sales_order for item in pick_list.locations)
+	):
+		if isinstance(delivery_note, str | dict):
 			delivery_note = frappe.get_doc(frappe.parse_json(delivery_note))
 
 		delivery_note = create_dn_wo_so(pick_list, delivery_note, set(kwargs.get("filtered_children") or []))
@@ -1855,12 +1861,12 @@ def map_pl_locations(pick_list, item_mapper, delivery_note, sales_order=None, se
 		{d.name: d for d in frappe.get_doc("Sales Order", sales_order).items} if sales_order else {}
 	)
 	condition = item_mapper.get("condition")
-	moved_serial_nos = get_moved_serial_nos(
-		[location for location in pick_list.locations if location.sales_order == sales_order]
-	)
+	# an emptied Sales Order link is stored as ""
+	locations = [row for row in pick_list.locations if (row.sales_order or None) == sales_order]
+	moved_serial_nos = get_moved_serial_nos(locations)
 
-	for location in pick_list.locations:
-		if location.sales_order != sales_order or location.product_bundle_item:
+	for location in locations:
+		if location.product_bundle_item:
 			continue
 
 		if flt(location.picked_qty) - flt(location.delivered_qty) <= 0:
@@ -2292,21 +2298,24 @@ def get_pick_list_query(doctype, txt, searchfield, start, page_len, filters):
 	PICK_LIST_ITEM = frappe.qb.DocType("Pick List Item")
 	SALES_ORDER = frappe.qb.DocType("Sales Order")
 
+	# rows without a Sales Order belong to the Pick List's own customer
+	customer = Coalesce(SALES_ORDER.customer, PICK_LIST.customer)
 	query = (
 		frappe.qb.from_(PICK_LIST)
 		.join(PICK_LIST_ITEM)
 		.on(PICK_LIST.name == PICK_LIST_ITEM.parent)
-		.join(SALES_ORDER)
+		.left_join(SALES_ORDER)
 		.on(PICK_LIST_ITEM.sales_order == SALES_ORDER.name)
 		.select(
 			PICK_LIST.name,
-			SALES_ORDER.customer,
+			customer.as_("customer"),
 			Replace(GROUP_CONCAT(PICK_LIST_ITEM.sales_order).distinct(), ",", "<br>").as_("sales_order"),
 		)
 		.where(PICK_LIST.docstatus == 1)
+		.where(PICK_LIST.purpose == "Delivery")
 		.where(PICK_LIST.status.isin(["Open", "Partly Delivered"]))
 		.where(PICK_LIST.company == filters.get("company"))
-		.where(SALES_ORDER.customer == filters.get("customer"))
+		.where(customer == filters.get("customer"))
 		.groupby(PICK_LIST.name)
 	)
 
