@@ -1,17 +1,13 @@
 <script setup>
-import { Button } from "frappe-ui";
-
 // One group of the list as a bordered card: a header that folds it, then its tasks.
 defineProps({
 	label: { type: String, required: true },
+	// shown on hover, as a long label is cut off; the label itself when not given
+	title: { type: String, default: null },
 	expanded: { type: Boolean, default: true },
-	// the header's "+" adds a task that starts in this group
-	can_add: { type: Boolean, default: false },
 	has_rows: { type: Boolean, default: false },
 });
-const emit = defineEmits(["toggle", "add"]);
-
-const __ = window.__;
+const emit = defineEmits(["toggle"]);
 </script>
 
 <template>
@@ -24,6 +20,7 @@ const __ = window.__;
 				type="button"
 				class="flex min-w-0 items-center gap-1.5 rounded-4 text-left focus-visible:focus-ring"
 				:aria-expanded="expanded"
+				:title="title || label"
 				@click="emit('toggle')"
 			>
 				<span
@@ -36,14 +33,6 @@ const __ = window.__;
 			<slot name="meta" />
 			<span class="ms-auto flex items-center gap-2">
 				<slot name="end" />
-				<Button
-					v-if="can_add"
-					variant="ghost"
-					size="sm"
-					icon="lucide-plus"
-					:aria-label="__('Add task to {0}', [label])"
-					@click="emit('add')"
-				/>
 			</span>
 		</div>
 		<slot v-if="expanded && has_rows" />

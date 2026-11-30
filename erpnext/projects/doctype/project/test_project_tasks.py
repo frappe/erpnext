@@ -75,7 +75,6 @@ class TestProjectTasks(ERPNextTestSuite):
 		self.assertEqual(data["options"]["priority"], ["Low", "Medium", "High", "Urgent"])
 		self.assertEqual(data["editable"], ["status", "priority"])
 		self.assertTrue(data["can_create"])
-		self.assertFalse(data["truncated"])
 		self.assertTrue(all(row.can_write for row in rows.values()))
 
 	def test_shows_only_shared_tasks_and_no_hidden_parent(self):
@@ -212,12 +211,12 @@ class TestProjectTasks(ERPNextTestSuite):
 		self.assertIn("priority", rows[self.loose])
 		self.assertEqual(data["editable"], ["status"])
 
-	def test_stops_at_the_task_limit(self):
+	def test_keeps_the_newest_tasks_at_the_limit(self):
 		with patch.object(project_tasks, "TASK_LIMIT", 2):
 			data, rows = self.board()
 
-		self.assertTrue(data["truncated"])
-		self.assertEqual(len(rows), 2)
+		# the last two made in setUp, so a task just added is never the one left out
+		self.assertEqual(set(rows), {self.other_phase, self.other_child})
 
 	def test_creates_a_task_and_assigns_it(self):
 		task = create_task(

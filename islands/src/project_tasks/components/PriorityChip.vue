@@ -56,10 +56,12 @@ function pick(value) {
 			:is="editable ? 'button' : 'span'"
 			:type="editable ? 'button' : undefined"
 			class="relative flex items-center gap-1.5 rounded-4 text-base text-ink-gray-7"
-			:aria-label="__('Priority: {0}', [__(task.priority || '')])"
+			:class="!task.priority && 'h-6 w-16'"
+			:aria-label="task.priority ? __('Priority: {0}', [__(task.priority)]) : __('Set priority')"
 			:aria-haspopup="editable ? 'menu' : undefined"
 			@click="editable && !active && activate()"
 		>
+			<!-- no priority: a blank cell, which still opens the menu where the task can be changed -->
 			<template v-if="task.priority">
 				<span
 					:class="[
@@ -71,7 +73,6 @@ function pick(value) {
 				/>
 				{{ __(task.priority) }}
 			</template>
-			<span v-else class="lucide-signal size-4 text-ink-gray-4" aria-hidden="true" />
 		</component>
 	</component>
 </template>

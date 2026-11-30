@@ -25,12 +25,14 @@ const progress = computed(() => Math.round(props.task.progress || 0));
 
 <template>
 	<!-- A row can't be a button and hold buttons, so a button stretched over the row opens the
-	     task, and the controls after it sit above it with `relative`. -->
+	     task, and the controls after it sit above it with `relative`. The button takes the hover
+	     over the task's name too, so the full name, cut off in a narrow column, is its title. -->
 	<ListRow :value="task.name" class="rounded-4 hover:bg-surface-gray-1">
 		<button
 			type="button"
 			class="absolute inset-0 rounded-4 focus-visible:focus-ring"
 			:aria-label="__('Open {0}', [task.subject || task.name])"
+			:title="task.subject ? `${task.subject} · ${task.name}` : task.name"
 			@click="tasks.send('tasks-open-task', { name: task.name })"
 		/>
 		<template v-for="column in columns" :key="column.field">
@@ -39,7 +41,6 @@ const progress = computed(() => Math.round(props.task.progress || 0));
 					class="truncate text-base text-ink-gray-8"
 					:class="task.is_group && 'font-medium'"
 					:style="indent ? { paddingInlineStart: `${indent}px` } : null"
-					:title="`${task.subject} · ${task.name}`"
 				>
 					{{ task.subject }}
 				</span>
@@ -68,16 +69,11 @@ const progress = computed(() => Math.round(props.task.progress || 0));
 			</ListCell>
 
 			<ListCell v-else-if="column.field === 'progress'" class="justify-end">
-				<span
-					class="text-base tabular-nums"
-					:class="progress ? 'text-ink-gray-7' : 'text-ink-gray-4'"
-				>
-					{{ progress }}%
-				</span>
+				<span class="text-base tabular-nums text-ink-gray-7">{{ progress }}%</span>
 			</ListCell>
 
 			<!-- a gap after the right-aligned progress -->
-			<ListCell v-else-if="column.field === 'assigned_to'" class="pl-6">
+			<ListCell v-else-if="column.field === 'assigned_to'" class="pl-4">
 				<AssigneeChip :task="task" />
 			</ListCell>
 		</template>

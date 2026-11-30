@@ -11,7 +11,7 @@ const emit = defineEmits(["sort"]);
 <template>
 	<ListHeader>
 		<template v-for="column in columns" :key="column.field">
-			<ListHeaderCell v-if="column.unsorted" :class="column.field === 'assigned_to' && 'pl-6'">
+			<ListHeaderCell v-if="column.unsorted" :class="column.field === 'assigned_to' && 'pl-4'">
 				{{ column.label() }}
 			</ListHeaderCell>
 			<ListHeaderCellSort

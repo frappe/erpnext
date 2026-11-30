@@ -6,7 +6,7 @@
 frappe.provide("erpnext.tasks");
 
 const CREATE_TASK = "erpnext.projects.doctype.project.project_tasks.create_task";
-// the Task fields the dialog sets
+// the Task fields a new task's dialog asks for; editing a task also shows its expected hours
 const DIALOG_FIELDS = [
 	"subject",
 	"project",
@@ -15,9 +15,12 @@ const DIALOG_FIELDS = [
 	"parent_task",
 	"exp_start_date",
 	"exp_end_date",
-	"expected_time",
 	"description",
 ];
+// An untouched Text Editor still returns an empty paragraph. Text, or a pasted image or video
+// with none, is content.
+const is_empty_html = (html) => !strip_html(html || "").trim() && !/<(img|iframe|video)\b/i.test(html || "");
+
 const PRIORITY_ICONS = {
 	Urgent: "circle-alert",
 	High: "signal-high",
@@ -131,6 +134,7 @@ erpnext.tasks.open_dialog = function ({
 		],
 		primary_action_label: is_new ? __("Create task") : __("Save"),
 		primary_action: ({ subject, description }) => {
+			dialog.read_dates();
 			const { assigned_to, ...properties } = state;
 			const values = { subject, description, ...properties };
 			if (is_new) {
@@ -164,8 +168,12 @@ erpnext.tasks.open_dialog = function ({
 					secondary_action_label: __("Edit full form"),
 					secondary_action: () => {
 						dialog.hide();
+						dialog.read_dates();
 						const { assigned_to, ...properties } = state;
-						on_full_form({ ...dialog.get_values(true), ...properties }, assigned_to);
+						const values = { ...dialog.get_values(true), ...properties };
+						// "Create task" drops it too
+						if (is_empty_html(values.description)) values.description = null;
+						on_full_form(values, assigned_to);
 					},
 			  }
 			: {
@@ -195,8 +203,7 @@ erpnext.tasks.open_dialog = function ({
 
 	// Creates the task and its assignments in one request
 	function insert(values, assigned_to) {
-		// an untouched Text Editor still returns an empty paragraph
-		if (!strip_html(values.description || "").trim()) delete values.description;
+		if (is_empty_html(values.description)) delete values.description;
 		return frappe.xcall(CREATE_TASK, { task: values, assign_to: assigned_to }).then((created) => {
 			dialog.hide();
 			frappe.show_alert({ message: __("Task created"), indicator: "green" });
@@ -396,19 +403,40 @@ function make_properties(dialog, state, { statuses, priority_df, task, fixed_pro
 	});
 	$assign.append(assign.$trigger);
 
-	// dates only: a time an existing task already has is kept unless the range is changed
+	// Dates only, on Datetime fields: only a side whose day was changed is set, and it keeps the
+	// time of day it had, so moving the end leaves the start as it was
 	const day = (value) => (value ? String(value).slice(0, 10) : null);
+	const moved = (picked, before) =>
+		picked && before && String(before).length > 10
+			? `${picked} ${String(before).slice(11)}`
+			: picked || null;
+	// The box's text when it was last read, or as it first showed: it shows nothing for a task with
+	// only one of the two dates, which must not then be cleared
+	let read_text = "";
+	const read_dates = () => {
+		const text = dates.get_input_value();
+		if (text === read_text) return;
+		read_text = text;
+		const [start, end] = dates.get_value() || [];
+		if (day(start) !== day(state.exp_start_date)) {
+			state.exp_start_date = moved(start, state.exp_start_date);
+		}
+		if (day(end) !== day(state.exp_end_date)) {
+			state.exp_end_date = moved(end, state.exp_end_date);
+		}
+		// kept times can put the end before the start on one day; the start then has no time of day
+		const { exp_start_date: from, exp_end_date: to } = state;
+		if (from && to && String(from) > String(to)) state.exp_start_date = day(from);
+	};
+	// a cleared box doesn't run `change`, as the control has no doc to compare with, so the dialog
+	// also reads it when it saves
+	dialog.read_dates = read_dates;
 	const dates = frappe.ui.form.make_control({
 		df: {
 			fieldtype: "DateRange",
 			fieldname: "task_dates",
 			placeholder: __("Expected start – end"),
-			change: () => {
-				const [start, end] = dates.get_value() || [];
-				if (day(start) === day(state.exp_start_date) && day(end) === day(state.exp_end_date)) return;
-				state.exp_start_date = start || null;
-				state.exp_end_date = end || null;
-			},
+			change: read_dates,
 		},
 		parent: $dates,
 		only_input: true,
@@ -417,7 +445,9 @@ function make_properties(dialog, state, { statuses, priority_df, task, fixed_pro
 	// a form control keeps a field's bottom margin, which would lift it off the row's centre line
 	dates.$wrapper.css("margin-bottom", 0);
 	if (state.exp_start_date && state.exp_end_date) {
-		dates.set_value([day(state.exp_start_date), day(state.exp_end_date)]);
+		dates
+			.set_value([day(state.exp_start_date), day(state.exp_end_date)])
+			.then(() => (read_text = dates.get_input_value()));
 	}
 
 	if ($hours) {
@@ -555,6 +585,8 @@ if (!frappe.ui.form.TaskQuickEntryForm) {
 				) {
 					return super.setup();
 				}
+				// as super.setup() does; opening the new task afterwards reads `this.meta`
+				this.set_meta_and_mandatory_fields();
 				erpnext.tasks.open_dialog({
 					doc: this.doc,
 					on_created: (task) => this.created(task),

@@ -39,9 +39,7 @@ frappe.ui.form.on("Project", {
 		$(frm.wrapper).on("tasks-open-task", (event) =>
 			frm.events.open_task(frm, event.originalEvent.detail.name)
 		);
-		$(frm.wrapper).on("tasks-new-task", (event) =>
-			frm.events.new_task(frm, event.originalEvent.detail?.defaults)
-		);
+		$(frm.wrapper).on("tasks-new-task", () => frm.events.new_task(frm));
 		// a task changed in the tab changes the project's progress and status
 		$(frm.wrapper).on("tasks-changed", () => frm.events.refresh_project_progress(frm));
 	},
@@ -142,7 +140,7 @@ frappe.ui.form.on("Project", {
 		});
 	},
 
-	// `defaults` fills in fields the Tasks tab knows, such as the status of the board column
+	// `defaults` fills in what the Tasks tab knows, such as the status of the board column
 	create_task: function (frm, defaults = {}) {
 		frappe.model.with_doctype("Task", () => {
 			const task = frappe.model.get_new_doc("Task");
@@ -241,7 +239,7 @@ frappe.ui.form.on("Project", {
 	},
 
 	// A new task in this project from the Tasks tab, in the task dialog (task_quick_entry.js).
-	// `defaults` fills in what the tab knows, such as the status of the group the "+" was on.
+	// `defaults` fills in what the tab knows, such as the status of the board column.
 	new_task: function (frm, defaults = {}) {
 		frappe.model.with_doctype("Task", () => {
 			// a site that customised Task's quick entry keeps it
