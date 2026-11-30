@@ -2456,6 +2456,45 @@ class TestPricingRule(ERPNextTestSuite):
 		self.assertEqual(row.margin_type, "Percentage")
 		self.assertEqual(row.rate, 4620)
 
+	def test_coupon_rule_applies_when_item_is_added(self):
+		item = make_item("PR Coupon Item", {"is_stock_item": 0}).name
+		make_item_price(item, "Standard Selling", 4200)
+		rule = make_item_pricing_rule(item, discount_percentage=5, coupon_code_based=1)
+		coupon = frappe.get_doc(
+			{
+				"doctype": "Coupon Code",
+				"coupon_name": "PR Coupon On Item Add",
+				"coupon_code": "PRCOUPONADD",
+				"coupon_type": "Promotional",
+				"pricing_rule": rule.name,
+				"maximum_use": 10,
+			}
+		).insert()
+
+		si = make_invoice_with_selected_item(item, coupon_code=coupon.name)
+		self.assertEqual(si.items[0].discount_percentage, 5)
+		self.assertEqual(si.items[0].rate, 3990)
+
+	def test_partner_and_campaign_rules_apply_when_item_is_added(self):
+		partner = "_Test Sales Partner India - 1"
+		partner_item = make_item("PR Partner Item", {"is_stock_item": 0}).name
+		campaign_item = make_item("PR Campaign Item", {"is_stock_item": 0}).name
+		make_item_price(partner_item, "Standard Selling", 8500)
+		make_item_price(campaign_item, "Standard Selling", 4200)
+		make_item_pricing_rule(
+			partner_item, discount_percentage=10, applicable_for="Sales Partner", sales_partner=partner
+		)
+		make_item_pricing_rule(
+			campaign_item, discount_percentage=5, applicable_for="Campaign", campaign="_Test Campaign"
+		)
+
+		for item, rate in ((partner_item, 7650), (campaign_item, 3990)):
+			with self.subTest(item=item):
+				si = make_invoice_with_selected_item(
+					item, sales_partner=partner, utm_campaign="_Test Campaign"
+				)
+				self.assertEqual(si.items[0].rate, rate)
+
 
 def make_pricing_rule(**args):
 	args = frappe._dict(args)
