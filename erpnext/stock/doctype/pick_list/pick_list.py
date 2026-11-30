@@ -32,6 +32,7 @@ from erpnext.stock.serial_batch_bundle import (
 from erpnext.stock.serial_batch_bundle.availability.batches import get_auto_batch_nos
 from erpnext.stock.serial_batch_bundle.availability.reservations import get_reserved_serial_nos_for_sre
 from erpnext.stock.serial_batch_identity import SerialBatchIdentity
+from erpnext.utilities.query import get_user_permission_conditions_qb
 from erpnext.utilities.transaction_base import TransactionBase
 
 from .mapper import (
@@ -2112,6 +2113,10 @@ def get_pick_list_query(doctype: Any, txt: str, searchfield: Any, start: int, pa
 		# it to the GROUP BY is valid on Postgres and identical on MariaDB.
 		.groupby(PICK_LIST.name, customer)
 	)
+
+	for permission_doctype, table in (("Pick List", PICK_LIST), ("Sales Order", SALES_ORDER)):
+		for condition in get_user_permission_conditions_qb(permission_doctype, table):
+			query = query.where(condition)
 
 	if filters.get("sales_order"):
 		query = query.where(PICK_LIST_ITEM.sales_order == filters.get("sales_order"))
