@@ -1456,7 +1456,7 @@ class TestSalesOrder(ERPNextTestSuite):
 		"Selling Settings", {"maintain_same_sales_rate": 1, "maintain_same_rate_action": "Stop"}
 	)
 	def test_update_child_keeps_rate_same_as_quotation(self):
-		from erpnext.selling.doctype.quotation.mapper import (
+		from erpnext.selling.doctype.quotation.quotation import (
 			make_sales_order as make_sales_order_from_quotation,
 		)
 		from erpnext.selling.doctype.quotation.test_quotation import make_quotation

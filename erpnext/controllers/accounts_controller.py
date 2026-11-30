@@ -5173,6 +5173,11 @@ def update_child_qty_rate(
 		parent.doctype, parent.company, parent.base_grand_total, parent
 	)
 
+	if parent_doctype in ("Sales Order", "Quotation"):
+		parent.validate_max_discount()
+	if parent_doctype in ("Sales Order", "Purchase Order"):
+		parent.validate_maintain_same_rate()
+
 	if parent_doctype != "Supplier Quotation":
 		parent.set_payment_schedule()
 	if parent_doctype == "Purchase Order":
