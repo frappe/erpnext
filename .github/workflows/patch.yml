@@ -181,3 +181,13 @@ jobs:
           migrate_with_python python3.14
           EOF
 
+      - name: Show logs
+        if: ${{ failure() }}
+        run: |
+          for f in "$HOME"/pilot/benches/frappe-bench/logs/*.log "$HOME/mariadb.log"; do
+            if [ -f "$f" ]; then
+              echo "::group::$f"
+              cat "$f"
+              echo "::endgroup::"
+            fi
+          done
