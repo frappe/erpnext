@@ -496,7 +496,7 @@ class StockController(AccountsController):
 		}
 
 		if self.doctype == "Delivery Note":
-			# Bill by amount, falling back to qty when the invoiced amount is short (e.g. rate drop).
+			# Bill by amount, falling back to qty when the invoiced amount is short or zero.
 			args["billing_percentage"] = self.get_delivery_note_billing_percentage()
 		elif self.doctype == "Purchase Order" and is_billed_by_qty():
 			from erpnext.buying.doctype.purchase_order.services.status import StatusService
@@ -518,31 +518,38 @@ class StockController(AccountsController):
 		# nothing left to measure against, so fall back to the whole table.
 		items = [item for item in items if not item.closed] or items
 
-		total_amount = sum(flt(item.amount) for item in items)
-		total_returned = sum(flt(item.returned_qty) * flt(item.rate) for item in items)
-		# Preserve the original amount basis once the entire Delivery Note is returned.
-		use_original_amount = total_returned >= total_amount
+		weigh_by_amount = any(flt(item.amount) for item in items)
+		total_value = sum(flt(item.amount) if weigh_by_amount else abs(flt(item.qty)) for item in items)
+		total_returned = sum(
+			flt(item.returned_qty) * flt(item.rate) if weigh_by_amount else abs(flt(item.returned_qty))
+			for item in items
+		)
+		# Preserve the original basis once the entire Delivery Note is returned.
+		use_original = total_returned >= total_value
 
 		total_ref = total_billed = 0.0
 		for item in items:
-			net_amount = abs(
-				flt(item.amount)
-				if use_original_amount
-				else flt(item.amount) - flt(item.returned_qty) * flt(item.rate)
-			)
-			if not net_amount:
+			basis_qty = flt(item.qty) - flt(item.returned_qty)
+			if weigh_by_amount:
+				ref = abs(
+					flt(item.amount)
+					if use_original
+					else flt(item.amount) - flt(item.returned_qty) * flt(item.rate)
+				)
+				amount_billed = min(abs(flt(item.billed_amt)), ref)
+			else:
+				if use_original:
+					basis_qty = flt(item.qty)
+				ref = abs(basis_qty)
+				# Zero-amount Delivery Notes have no amount basis, so qty alone drives their billing.
+				amount_billed = 0.0
+			if not ref:
 				continue
 
-			# Amount basis, capped at the delivery amount (mirrors _update_percent_field).
-			amount_billed = min(abs(flt(item.billed_amt)), net_amount)
-
-			# Qty basis: only raises billing when the amount is short; SO/SI-linked rows have
-			# no invoiced qty here, so the amount basis wins via max() below.
-			net_qty = flt(item.qty) - flt(item.returned_qty)
 			invoiced_qty = flt(invoiced_qty_map.get(item.name, 0))
-			qty_billed = net_amount * min(invoiced_qty / net_qty, 1) if net_qty else 0
+			qty_billed = ref * max(min(invoiced_qty / basis_qty, 1), 0) if basis_qty else 0.0
 
-			total_ref += net_amount
+			total_ref += ref
 			total_billed += max(amount_billed, qty_billed)
 
 		return round(total_billed / total_ref * 100, 6) if total_ref else 0
@@ -555,6 +562,10 @@ class StockController(AccountsController):
 
 		so_details = {item.so_detail for item in self.items if item.so_detail}
 		qty_map = get_invoiced_qty_of_rows(self.name, so_details)
+
+		for item in self.items:
+			if item.si_detail and not self.is_return:
+				qty_map[item.name] = flt(item.qty)
 
 		# A return deducted on the original's invoice counts as credited.
 		if self.is_return and self.return_against:
