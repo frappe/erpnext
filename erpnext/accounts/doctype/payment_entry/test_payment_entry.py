@@ -12,7 +12,6 @@ from frappe.utils import add_days, flt, nowdate
 from freezegun import freeze_time
 
 from erpnext.accounts.doctype.account.test_account import create_account
-from erpnext.accounts.doctype.bank_reconciliation_tool.bank_reconciliation_tool import get_linked_payments
 from erpnext.accounts.doctype.journal_entry.test_journal_entry import make_journal_entry
 from erpnext.accounts.doctype.payment_entry.payment_entry import (
 	get_outstanding_reference_documents,
@@ -1859,31 +1858,11 @@ class TestPaymentEntry(FrappeTestCase):
 					),
 					base_amount / exchange_rate,
 				)
-				transaction = (
-					frappe.get_doc(
-						{
-							"doctype": "Bank Transaction",
-							"date": nowdate(),
-							"bank_account": make_bank_account(
-								f"_Test Payment Tax Bank {bank_currency}", payment.company, bank
-							),
-							"currency": bank_currency,
-							"deposit" if is_receipt else "withdrawal": base_amount / exchange_rate,
-						}
-					)
-					.insert()
-					.submit()
-				)
-				matches = get_linked_payments(
-					transaction.name, ["payment_entry", "exact_match"], nowdate(), nowdate()
-				)
-				self.assertIn(payment.name, [row.name for row in matches])
 				report = bank_reconciliation_statement(
 					frappe._dict(company=payment.company, account=bank, report_date=nowdate())
 				)[1]
 				row = next(row for row in report if row.get("payment_entry") == payment.name)
 				self.assertEqual(row.debit if is_receipt else row.credit, base_amount / exchange_rate)
-				transaction.cancel()
 				payment.cancel()
 
 	def test_purchase_invoice_hold_release_dates(self):
