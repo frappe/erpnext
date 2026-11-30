@@ -18,6 +18,7 @@ from frappe.utils import (
 	rounded,
 	today,
 )
+from pypika.terms import ExistsCriterion
 
 from erpnext.accounts.doctype.accounting_dimension.accounting_dimension import (
 	get_accounting_dimensions,
@@ -94,7 +95,7 @@ def convert_deferred_expense_to_expense(deferred_process, start_date=None, end_d
 		.distinct()
 		.where(
 			(item.service_start_date <= end_date)
-			& (item.service_end_date >= start_date)
+			& ((item.service_end_date >= start_date) | is_not_booked(item, "Purchase Invoice"))
 			& (item.enable_deferred_expense == 1)
 			& (item.docstatus == 1)
 			& (IfNull(item.amount, 0) > 0)
@@ -132,7 +133,7 @@ def convert_deferred_revenue_to_income(deferred_process, start_date=None, end_da
 		.distinct()
 		.where(
 			(item.service_start_date <= end_date)
-			& (item.service_end_date >= start_date)
+			& ((item.service_end_date >= start_date) | is_not_booked(item, "Sales Invoice"))
 			& (item.enable_deferred_revenue == 1)
 			& (item.docstatus == 1)
 			& (IfNull(item.amount, 0) > 0)
@@ -148,6 +149,48 @@ def convert_deferred_revenue_to_income(deferred_process, start_date=None, end_da
 
 	if frappe.flags.deferred_accounting_error:
 		send_mail(deferred_process)
+
+
+def is_not_booked(item, doctype):
+	"""Condition for invoice rows with no deferred entry yet.
+
+	The run picks rows whose service overlaps its dates. A row whose service ended
+	earlier is picked too when nothing is booked for it, for example an invoice
+	submitted after the run for its service month.
+	"""
+	if doctype == "Sales Invoice":
+		deferred_account, booked_column = item.deferred_revenue_account, "debit"
+	else:
+		deferred_account, booked_column = item.deferred_expense_account, "credit"
+
+	gle = frappe.qb.DocType("GL Entry")
+	gl_entries = (
+		frappe.qb.from_(gle)
+		.select(gle.name)
+		.where(
+			(gle.voucher_type == doctype)
+			& (gle.voucher_no == item.parent)
+			& (gle.voucher_detail_no == item.name)
+			& (gle.account == deferred_account)
+			& (gle[booked_column] > 0)
+			& (gle.is_cancelled == 0)
+		)
+	)
+
+	jea = frappe.qb.DocType("Journal Entry Account")
+	journal_entries = (
+		frappe.qb.from_(jea)
+		.select(jea.name)
+		.where(
+			(jea.reference_type == doctype)
+			& (jea.reference_name == item.parent)
+			& (jea.reference_detail_no == item.name)
+			& (jea.account == deferred_account)
+			& (jea.docstatus < 2)
+		)
+	)
+
+	return ExistsCriterion(gl_entries).negate() & ExistsCriterion(journal_entries).negate()
 
 
 def get_booking_dates(doc, item, posting_date=None, prev_posting_date=None):
