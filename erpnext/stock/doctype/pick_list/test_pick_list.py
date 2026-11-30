@@ -2083,6 +2083,25 @@ class TestPickList(ERPNextTestSuite):
 		pick_list = create_pick_list(sales_order.name)
 		self.assertEqual([row.item_code for row in pick_list.locations], [item])
 
+	def test_closed_sales_order_releases_the_stock_its_pick_list_holds(self):
+		warehouse = "_Test Warehouse - _TC"
+		item = make_item(properties={"is_stock_item": 1}).name
+		make_stock_entry(item=item, to_warehouse=warehouse, qty=20, basic_rate=100)
+		order_closed = make_sales_order(item_code=item, warehouse=warehouse, qty=10, rate=100)
+		create_pick_list(order_closed.name).submit()
+		order_closed.reload()
+		order_closed.update_status("Closed")
+
+		new_order = make_sales_order(item_code=item, warehouse=warehouse, qty=20, rate=100)
+		pick_list = create_pick_list(new_order.name)
+		self.assertEqual(sum(row.stock_qty for row in pick_list.locations), 20)
+
+		# reopening holds the stock again
+		order_closed.reload()
+		order_closed.update_status("Draft")
+		pick_list = create_pick_list(new_order.name)
+		self.assertEqual(sum(row.stock_qty for row in pick_list.locations), 10)
+
 	def test_delivery_note_leaves_out_unselected_bundles_and_rows_without_order(self):
 		warehouse = "_Test Warehouse - _TC"
 		item = make_item(properties={"is_stock_item": 1}).name
