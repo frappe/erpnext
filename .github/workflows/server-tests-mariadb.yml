@@ -82,9 +82,9 @@ jobs:
       - name: Add to Hosts
         run: echo "127.0.0.1 test_site" | sudo tee -a /etc/hosts
 
-      # MariaDB runs in-container on a datadir OUTSIDE the bench, because install.sh's next step
-      # does `rm -rf ~/frappe-bench`. After the reinstall, the datadir is moved into the bench so
-      # it ships in the artifact — test shards then start an already-loaded server (no restore).
+      # MariaDB runs in-container on a datadir OUTSIDE the bench, which does not exist yet. After
+      # the reinstall, the datadir is moved into the bench so it
+      # ships in the artifact — test shards then start an already-loaded server (no restore).
       - name: Start DB
         run: bash ${GITHUB_WORKSPACE}/.github/helper/start-db.sh
         env:
