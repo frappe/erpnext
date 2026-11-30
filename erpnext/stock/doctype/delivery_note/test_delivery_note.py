@@ -2029,6 +2029,34 @@ class TestDeliveryNote(ERPNextTestSuite):
 			self.assertEqual(dn_return.per_billed, 0)
 			self.assertEqual(dn_return.status, "Return")
 
+		with self.subTest("partial return in non-stock UOM uses row UOM for zero-amount DN"):
+			item = make_item(
+				properties={
+					"is_stock_item": 1,
+					"stock_uom": "Nos",
+					"uoms": [{"uom": "Box", "conversion_factor": 10}],
+				}
+			).name
+			make_stock_entry(item_code=item, target="_Test Warehouse - _TC", qty=20, basic_rate=10)
+
+			dn = create_delivery_note(item_code=item, qty=2, rate=0, do_not_save=True)
+			dn.items[0].update({"uom": "Box", "conversion_factor": 10})
+			dn.insert()
+			dn.submit()
+
+			dn_return = make_sales_return(dn.name)
+			dn_return.items[0].qty = -1
+			dn_return.submit()
+
+			si = make_sales_invoice(dn.name)
+			self.assertEqual(si.items[0].qty, 1)
+			si.submit()
+
+			dn.reload()
+			self.assertEqual(dn.items[0].returned_qty, 10)
+			self.assertEqual(dn.per_billed, 100)
+			self.assertEqual(dn.status, "Completed")
+
 		with self.subTest("update_stock SI does not bill SO-linked DN"):
 			so = make_zero_rate_so(qty=10)
 			si = make_si_from_so(so.name)
