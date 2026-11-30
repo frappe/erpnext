@@ -932,12 +932,14 @@ def register_worksight_webhook(public_url: str | None = None, away_after_min: in
 	"""Register this site's HTTPS webhook URL with WorkSight and save the signing secret."""
 	frappe.only_for(("System Manager", "HR Manager"))
 	settings = _get_settings()
-	target_url = (public_url or settings.public_webhook_url or "").strip()
+	target_url = (public_url or settings.public_webhook_url or "").strip().rstrip("/")
+	if not target_url and hasattr(frappe, "utils") and hasattr(frappe.utils, "get_url"):
+		target_url = (frappe.utils.get_url() or "").strip().rstrip("/")
 	if not target_url.startswith("https://"):
 		frappe.throw(_("WorkSight requires a public https:// webhook URL."))
 
 	if not target_url.endswith("worksight_hrms.api.webhook.receive_checkin"):
-		target_url = f"{target_url.rstrip('/')}/api/method/worksight_hrms.api.webhook.receive_checkin"
+		target_url = f"{target_url}/api/method/worksight_hrms.api.webhook.receive_checkin"
 
 	away_min = cint(away_after_min) if away_after_min is not None else (cint(getattr(settings, "away_after_minutes", 15)) or 15)
 	client = _get_client(settings)

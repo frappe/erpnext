@@ -7,6 +7,10 @@ app_license = "MIT"
 
 required_apps = ["erpnext", "hrms"]
 
+doctype_js = {
+	"Employee": "public/js/employee_worksight.js",
+}
+
 doc_events = {
 	"Attendance": {
 		"before_submit": "worksight_hrms.worksight_hrms.services.attendance_processor.before_attendance_submit",

@@ -290,6 +290,46 @@ class TestSecurityAndWebhook(unittest.TestCase):
 			self.assertEqual(mock_open.call_count, 2)
 			self.assertEqual(len(ts_rows[0]["days"]), 2)
 
+	def test_register_worksight_webhook_uses_site_url_fallback(self):
+		if HAS_REAL_FRAPPE:
+			self.skipTest("Runs with standalone in-memory stub")
+
+		import frappe
+		from worksight_hrms.worksight_hrms.services.worksight_client import register_worksight_webhook
+
+		self.settings.api_base_url = "https://worksight.hashnate.com/api/v1"
+		self.settings.api_key = "ws_live_test"
+		self.settings.public_webhook_url = ""
+
+		class FakeResp:
+			def read(self):
+				return json.dumps(
+					{
+						"success": True,
+						"data": {"id": "wh_fc_01", "secret": "whsec_live_123"},
+					}
+				).encode("utf-8")
+
+			def __enter__(self):
+				return self
+
+			def __exit__(self, *args):
+				return False
+
+		with (
+			patch.object(frappe.utils, "get_url", create=True, return_value="https://hrms-plg-akc.nvi.frappe.cloud"),
+			patch("urllib.request.urlopen", return_value=FakeResp()),
+		):
+			res = register_worksight_webhook()
+
+		self.assertEqual(res["webhook_id"], "wh_fc_01")
+		self.assertEqual(
+			res["url"],
+			"https://hrms-plg-akc.nvi.frappe.cloud/api/method/worksight_hrms.api.webhook.receive_checkin",
+		)
+		self.assertTrue(res["secret_saved"])
+		self.assertEqual(self.settings.worksight_webhook_id, "wh_fc_01")
+
 
 if __name__ == "__main__":
 	unittest.main()

@@ -56,12 +56,29 @@ bench --site <your-site> migrate
 4. Under **Late Arrival Policy** & **Overtime Policy**:
    - Link **Late Deduction Salary Component** (`Late Deduction`) and **Overtime Salary Component** (`Overtime`).
 
-## Connecting Real WorkSight & Removing Dummy Data
+## Connecting Real WorkSight & Removing Dummy Data (Local Bench)
 
 From `ERPnext_Master/worksight_hrms`:
 
 ```powershell
 powershell -ExecutionPolicy Bypass -File .\scripts\connect_real_worksight.ps1
+```
+
+## Deploying & Plugging Into Live Frappe Cloud (`https://hrms-plg-akc.nvi.frappe.cloud/`)
+
+1. **Publish standalone app repository** (Frappe Cloud requires `pyproject.toml` at the repository root; push only the `worksight_hrms/` subtree from your current working branch `afham` to a dedicated GitHub repo such as `Hashnate/worksight_hrms`).
+2. **Frappe Cloud Private Bench**:
+   - Add `worksight_hrms` from GitHub to your Private Bench (alongside `frappe`, `erpnext`, `hrms`) and **Deploy Bench**.
+   - Install `worksight_hrms` on your site (test on a staging clone first, then `https://hrms-plg-akc.nvi.frappe.cloud/`).
+   - Confirm **Scheduler** is enabled on the site.
+3. **Configure & Register Live Webhook**:
+   - Open `https://hrms-plg-akc.nvi.frappe.cloud/app/worksight-settings`.
+   - Enter your **WorkSight API Key**, **Default Company**, and Salary Components (`Late Deduction`, `Overtime`), then **Save**.
+   - Click **Actions → Register Live Webhook**, then **Actions → Test Webhook Delivery**, and **Actions → Sync All**.
+   - Or run the non-destructive Frappe Cloud setup script:
+
+```powershell
+powershell -ExecutionPolicy Bypass -File .\scripts\connect_frappe_cloud.ps1 -SiteUrl "https://hrms-plg-akc.nvi.frappe.cloud"
 ```
 
 ## Running Tests
