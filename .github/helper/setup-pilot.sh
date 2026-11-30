@@ -93,12 +93,7 @@ fi
 
 uv pip install --python env/bin/python -e "apps/frappe[test]"
 
-redis-server config/redis_cache.conf --daemonize yes
-redis-server config/redis_queue.conf --daemonize yes
-read -r cache_port queue_port < <(python -c 'import tomllib; r = tomllib.load(open("bench.toml", "rb"))["redis"]; print(r["cache_port"], r["queue_port"])')
-for port in "$cache_port" "$queue_port"; do
-    redis-cli -p "$port" ping | grep -qx PONG
-done
+bash "$GITHUB_WORKSPACE/.github/helper/start-redis.sh"
 
 if [ ! -f sites/assets/assets.json ]; then
     mkdir -p sites/assets
