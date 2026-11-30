@@ -159,49 +159,9 @@ def get_booking_dates(doc, item, posting_date=None, prev_posting_date=None):
 	)
 
 	if not prev_posting_date:
-		prev_gl_entry = frappe.get_all(
-			"GL Entry",
-			filters={
-				"company": doc.company,
-				"account": item.get(deferred_account),
-				"voucher_type": doc.doctype,
-				"voucher_no": doc.name,
-				"voucher_detail_no": item.name,
-				"is_cancelled": 0,
-			},
-			fields=["name", "posting_date"],
-			order_by="posting_date desc",
-			limit=1,
-		)
-
-		je = frappe.qb.DocType("Journal Entry")
-		jea = frappe.qb.DocType("Journal Entry Account")
-		prev_gl_via_je = (
-			frappe.qb.from_(je)
-			.inner_join(jea)
-			.on(je.name == jea.parent)
-			.select(je.name, je.posting_date)
-			.where(
-				(je.company == doc.company)
-				& (jea.account == item.get(deferred_account))
-				& (jea.reference_type == doc.doctype)
-				& (jea.reference_name == doc.name)
-				& (jea.reference_detail_no == item.name)
-				& (jea.docstatus < 2)
-			)
-			.orderby(je.posting_date, order=frappe.qb.desc)
-			.limit(1)
-			.run(as_dict=True)
-		)
-
-		if prev_gl_via_je:
-			if (not prev_gl_entry) or (
-				prev_gl_entry and prev_gl_entry[0].posting_date < prev_gl_via_je[0].posting_date
-			):
-				prev_gl_entry = prev_gl_via_je
-
-		if prev_gl_entry:
-			start_date = getdate(add_days(prev_gl_entry[0].posting_date, 1))
+		booked_upto = get_booked_upto_date(doc, item, item.get(deferred_account))
+		if booked_upto:
+			start_date = getdate(add_days(booked_upto, 1))
 		else:
 			start_date = item.service_start_date
 
@@ -222,6 +182,57 @@ def get_booking_dates(doc, item, posting_date=None, prev_posting_date=None):
 		return start_date, end_date, last_gl_entry
 	else:
 		return None, None, None
+
+
+def get_booked_upto_date(doc, item, deferred_account):
+	"""Last service date booked for the item, read from its deferred entries.
+
+	An entry for a frozen period is posted after the frozen date, so the end date
+	of its Process Deferred Accounting run is taken when it is earlier.
+	"""
+	gle = frappe.qb.DocType("GL Entry")
+	pda = frappe.qb.DocType("Process Deferred Accounting")
+	gl_entries = (
+		frappe.qb.from_(gle)
+		.left_join(pda)
+		.on((gle.against_voucher_type == "Process Deferred Accounting") & (gle.against_voucher == pda.name))
+		.select(gle.posting_date, pda.end_date)
+		.where(
+			(gle.company == doc.company)
+			& (gle.account == deferred_account)
+			& (gle.voucher_type == doc.doctype)
+			& (gle.voucher_no == doc.name)
+			& (gle.voucher_detail_no == item.name)
+			& (gle.is_cancelled == 0)
+		)
+		.run(as_dict=True)
+	)
+
+	je = frappe.qb.DocType("Journal Entry")
+	jea = frappe.qb.DocType("Journal Entry Account")
+	journal_entries = (
+		frappe.qb.from_(je)
+		.inner_join(jea)
+		.on(je.name == jea.parent)
+		.left_join(pda)
+		.on(je.process_deferred_accounting == pda.name)
+		.select(je.posting_date, pda.end_date)
+		.where(
+			(je.company == doc.company)
+			& (jea.account == deferred_account)
+			& (jea.reference_type == doc.doctype)
+			& (jea.reference_name == doc.name)
+			& (jea.reference_detail_no == item.name)
+			& (jea.docstatus < 2)
+		)
+		.run(as_dict=True)
+	)
+
+	booked_upto_dates = [
+		min(getdate(entry.posting_date), getdate(entry.end_date or entry.posting_date))
+		for entry in gl_entries + journal_entries
+	]
+	return max(booked_upto_dates, default=None)
 
 
 def calculate_monthly_amount(
