@@ -33,6 +33,10 @@ class InMemoryDoc(dict):
 		self._db.insert_doc(self)
 		return self
 
+	def save(self, ignore_permissions: bool = False):
+		self._db.save_doc(self)
+		return self
+
 	def submit(self):
 		self.docstatus = 1
 		self._db.save_doc(self)
@@ -164,6 +168,15 @@ class InMemoryDB:
 	def get_single_value(self, doctype: str, fieldname: str) -> Any:
 		doc = self.singles.get(doctype)
 		return doc.get(fieldname) if doc else None
+
+	def set_value(self, doctype: str, name: str, fieldname: str | dict[str, Any], value: Any = None) -> None:
+		doc = self.singles.get(doctype) if name == doctype else self.tables.get(doctype, {}).get(name)
+		if not doc:
+			return
+		if isinstance(fieldname, dict):
+			doc.update(fieldname)
+		else:
+			doc[fieldname] = value
 
 	def exists(self, doctype: str, filters: Any) -> str | None:
 		return self.get_value(doctype, filters, "name")
