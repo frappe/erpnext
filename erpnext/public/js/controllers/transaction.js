@@ -3554,7 +3554,7 @@ erpnext.TransactionController = class TransactionController extends erpnext.taxe
 						const existing = this.frm.cscript[dim];
 						this.frm.cscript[dim] = function (doc, cdt, cdn) {
 							erpnext.utils.copy_value_in_all_rows(doc, cdt, cdn, "items", dim);
-							if (!frappe.meta.get_docfield(cdt, dim).is_custom_field) {
+							if (!frappe.meta.get_docfield(cdt, dim)?.is_custom_field) {
 								return existing?.call(this, doc, cdt, cdn);
 							}
 						};
