@@ -120,7 +120,8 @@ class SalesInvoiceGLComposer(BaseGLComposer):
 	def _append_item_discount_gl_entries(self, item, gl_entries) -> None:
 		doc = self.doc
 		discount_amount = item.discount_amount * item.qty
-		income_account = self.get_item_income_account(item)
+		# Deferred revenue recognises only the net amount, so the discount is offset in income directly
+		income_account = item.income_account
 
 		account_currency = get_account_currency(item.discount_account)
 		gl_entries.append(
@@ -381,30 +382,42 @@ class SalesInvoiceGLComposer(BaseGLComposer):
 		income_account = self.get_item_income_account(item)
 
 		amount, base_amount = tax_service.get_amount_and_base_amount(item, enable_discount_accounting)
+		entries = [(income_account, amount, base_amount)]
+		if (
+			item.enable_deferred_revenue
+			and income_account == item.deferred_revenue_account
+			and flt(base_amount) != flt(item.base_net_amount)
+		):
+			# Deferred revenue recognises only the net amount, so the discount added back is booked as income
+			entries = [
+				(income_account, item.net_amount, item.base_net_amount),
+				(item.income_account, amount - item.net_amount, base_amount - item.base_net_amount),
+			]
 
-		account_currency = get_account_currency(income_account)
-		gl_entries.append(
-			self.get_gl_dict(
-				{
-					"account": income_account,
-					"voucher_detail_no": item.name
-					if doc.is_return and item.enable_deferred_revenue
-					else None,
-					"against": doc.customer,
-					"credit": flt(base_amount, item.precision("base_net_amount")),
-					"credit_in_account_currency": self._get_amount_in_account_currency(
-						account_currency,
-						flt(base_amount, item.precision("base_net_amount")),
-						flt(amount, item.precision("net_amount")),
-					),
-					"credit_in_transaction_currency": flt(amount, item.precision("net_amount")),
-					"cost_center": item.cost_center,
-					"project": item.project or doc.project,
-				},
-				account_currency,
-				item=item,
+		for account, amount, base_amount in entries:
+			account_currency = get_account_currency(account)
+			gl_entries.append(
+				self.get_gl_dict(
+					{
+						"account": account,
+						"voucher_detail_no": item.name
+						if doc.is_return and item.enable_deferred_revenue
+						else None,
+						"against": doc.customer,
+						"credit": flt(base_amount, item.precision("base_net_amount")),
+						"credit_in_account_currency": self._get_amount_in_account_currency(
+							account_currency,
+							flt(base_amount, item.precision("base_net_amount")),
+							flt(amount, item.precision("net_amount")),
+						),
+						"credit_in_transaction_currency": flt(amount, item.precision("net_amount")),
+						"cost_center": item.cost_center,
+						"project": item.project or doc.project,
+					},
+					account_currency,
+					item=item,
+				)
 			)
-		)
 
 	def get_item_income_account(self, item):
 		if not item.enable_deferred_revenue:
