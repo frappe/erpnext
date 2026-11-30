@@ -732,7 +732,9 @@ def get_basic_details(args, item, overwrite_warehouse=True):
 		).get("conversion_factor")
 
 	args.conversion_factor = out.conversion_factor
-	out.stock_qty = out.qty * out.conversion_factor
+	out.stock_qty = flt(
+		out.qty * out.conversion_factor, frappe.get_precision(f"{args.doctype} Item", "stock_qty")
+	)
 	args.stock_qty = out.stock_qty
 
 	# calculate last purchase rate
