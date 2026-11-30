@@ -631,6 +631,38 @@ class TestQualityInspection(ERPNextTestSuite):
 		qa.cancel()
 		self.assertEqual(frappe.db.get_value("Quality Inspection", qa.name, "status"), "Cancelled")
 
+	def test_secondary_keys_do_not_skip_purchase_receipt_qi(self):
+		from erpnext.stock.doctype.purchase_receipt.test_purchase_receipt import make_purchase_receipt
+
+		frappe.db.set_value("Item", "_Test Item with QA", "inspection_required_before_purchase", 1)
+		for key, value in (("secondary_item_type", "Scrap"), ("valuation_type", "Manual")):
+			receipt = make_purchase_receipt(item_code="_Test Item with QA", do_not_save=True)
+			receipt.items[0].set(key, value)
+			receipt.insert()
+			self.assertRaises(QualityInspectionRequiredError, receipt.submit)
+
+	@ERPNextTestSuite.change_settings(
+		"Stock Settings", {"allow_to_make_quality_inspection_after_purchase_or_delivery": 1}
+	)
+	def test_qi_link_of_every_row_is_checked_when_qi_after_delivery_is_allowed(self):
+		other_delivery = create_delivery_note(item_code="_Test Item", do_not_submit=True)
+		qa = create_quality_inspection(
+			reference_type="Delivery Note", reference_name=other_delivery.name, item_code="_Test Item"
+		)
+
+		dn = create_delivery_note(item_code="_Test Item with QA", do_not_save=True)
+		dn.append(
+			"items",
+			{
+				**dn.items[0].as_dict(),
+				"name": None,
+				"idx": None,
+				"item_code": "_Test Item",
+				"quality_inspection": qa.name,
+			},
+		)
+		self.assertRaisesRegex(frappe.ValidationError, "valid Quality Inspection", dn.insert)
+
 	def test_qi_of_submitted_receipt_cannot_be_cancelled(self):
 		from erpnext.stock.doctype.purchase_receipt.test_purchase_receipt import make_purchase_receipt
 
