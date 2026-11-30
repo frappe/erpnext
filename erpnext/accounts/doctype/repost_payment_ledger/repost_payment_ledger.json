@@ -96,13 +96,8 @@
    "label": "Repost Error Log"
   }
  ],
-<<<<<<< HEAD
  "index_web_pages_for_search": 1,
-=======
- "icon": "list-restart",
->>>>>>> 13bae6c (fix(accounts): fix repost payment ledger form and child grid)
  "is_submittable": 1,
- "link_display_mode": "Search",
  "links": [],
  "modified": "2026-11-25 21:27:00.000000",
  "modified_by": "Administrator",
@@ -162,12 +157,7 @@
    "write": 1
   }
  ],
-<<<<<<< HEAD
  "sort_field": "modified",
-=======
- "row_format": "Dynamic",
- "sort_field": "creation",
->>>>>>> 13bae6c (fix(accounts): fix repost payment ledger form and child grid)
  "sort_order": "DESC",
  "states": [],
  "track_changes": 1
