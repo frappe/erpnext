@@ -1887,6 +1887,161 @@ class TestDeliveryNote(ERPNextTestSuite):
 		self.assertEqual(dn.per_billed, 0)
 		self.assertEqual(dn.status, "To Bill")
 
+	def test_zero_amount_dn_billing_status(self):
+		from erpnext.accounts.doctype.sales_invoice.mapper import (
+			make_delivery_note as make_dn_from_si,
+		)
+		from erpnext.selling.doctype.sales_order.mapper import (
+			make_delivery_note as make_dn_from_so,
+		)
+		from erpnext.selling.doctype.sales_order.mapper import (
+			make_sales_invoice as make_si_from_so,
+		)
+
+		frappe.db.set_single_value("Stock Settings", "allow_negative_stock", 1)
+
+		def make_zero_rate_so(qty=5):
+			so = make_sales_order(qty=qty, do_not_save=1)
+			so.items[0].rate = so.items[0].price_list_rate = 0
+			so.save()
+			so.submit()
+			return so
+
+		with self.subTest("SO -> SI -> DN (from SI)"):
+			so = make_zero_rate_so()
+			si = make_si_from_so(so.name)
+			si.submit()
+
+			dn = make_dn_from_si(si.name)
+			dn.submit()
+			dn.reload()
+			self.assertEqual(dn.per_billed, 100)
+			self.assertEqual(dn.status, "Completed")
+
+		with self.subTest("SO -> SI -> DN (from SO) and cancel SI"):
+			so = make_zero_rate_so()
+			si = make_si_from_so(so.name)
+			si.submit()
+
+			dn = make_dn_from_so(so.name)
+			dn.submit()
+			dn.reload()
+			self.assertEqual(dn.per_billed, 100)
+			self.assertEqual(dn.status, "Completed")
+
+			si.cancel()
+			dn.reload()
+			self.assertEqual(dn.per_billed, 0)
+			self.assertEqual(dn.status, "To Bill")
+
+		with self.subTest("SO -> DN -> SI (from DN) and cancel SI"):
+			so = make_zero_rate_so()
+			dn = make_dn_from_so(so.name)
+			dn.submit()
+			self.assertEqual(dn.per_billed, 0)
+			self.assertEqual(dn.status, "To Bill")
+
+			si = make_sales_invoice(dn.name)
+			si.submit()
+			dn.reload()
+			self.assertEqual(dn.per_billed, 100)
+			self.assertEqual(dn.status, "Completed")
+
+			si.cancel()
+			dn.reload()
+			self.assertEqual(dn.per_billed, 0)
+			self.assertEqual(dn.status, "To Bill")
+
+		with self.subTest("SO -> DN -> SI (from SO)"):
+			so = make_zero_rate_so()
+			dn = make_dn_from_so(so.name)
+			dn.submit()
+
+			si = make_si_from_so(so.name)
+			si.submit()
+			dn.reload()
+			self.assertEqual(dn.per_billed, 100)
+			self.assertEqual(dn.status, "Completed")
+
+		with self.subTest("SI -> DN (without SO)"):
+			si = create_sales_invoice(qty=5, do_not_save=1)
+			si.price_list = "_Test Price List"
+			si.items[0].rate = si.items[0].price_list_rate = 0
+			si.save()
+			si.submit()
+
+			dn = make_dn_from_si(si.name)
+			dn.submit()
+			dn.reload()
+			self.assertEqual(dn.per_billed, 100)
+			self.assertEqual(dn.status, "Completed")
+
+		with self.subTest("partial SO billing combined with DN billing"):
+			so = make_zero_rate_so(qty=10)
+			si1 = make_si_from_so(so.name)
+			si1.items[0].qty = 4
+			si1.submit()
+
+			dn = make_dn_from_so(so.name)
+			dn.submit()
+			dn.reload()
+			self.assertEqual(dn.per_billed, 40)
+			self.assertEqual(dn.status, "Partially Billed")
+
+			si2 = make_sales_invoice(dn.name)
+			si2.items[0].qty = 6
+			si2.submit()
+			dn.reload()
+			self.assertEqual(dn.per_billed, 100)
+			self.assertEqual(dn.status, "Completed")
+
+		with self.subTest("partial return before billing DN"):
+			so = make_zero_rate_so(qty=10)
+			dn = make_dn_from_so(so.name)
+			dn.submit()
+
+			dn_return = make_sales_return(dn.name)
+			dn_return.items[0].qty = -4
+			dn_return.submit()
+
+			si = make_sales_invoice(dn.name)
+			self.assertEqual(si.items[0].qty, 6)
+			si.submit()
+			dn.reload()
+			self.assertEqual(dn.per_billed, 100)
+			self.assertEqual(dn.status, "Completed")
+
+		with self.subTest("full return of billed zero-amount DN"):
+			so = make_zero_rate_so(qty=5)
+			dn = make_dn_from_so(so.name)
+			dn.submit()
+
+			make_sales_invoice(dn.name).submit()
+
+			dn_return = make_sales_return(dn.name)
+			dn_return.submit()
+
+			dn.reload()
+			dn_return.reload()
+			self.assertEqual(dn.per_billed, 100)
+			self.assertEqual(dn.per_returned, 100)
+			self.assertEqual(dn.status, "Return Issued")
+			self.assertEqual(dn_return.per_billed, 0)
+			self.assertEqual(dn_return.status, "Return")
+
+		with self.subTest("update_stock SI does not bill SO-linked DN"):
+			so = make_zero_rate_so(qty=10)
+			si = make_si_from_so(so.name)
+			si.items[0].qty = 5
+			si.update_stock = 1
+			si.submit()
+
+			dn = make_dn_from_so(so.name)
+			dn.submit()
+			dn.reload()
+			self.assertEqual(dn.per_billed, 0)
+			self.assertEqual(dn.status, "To Bill")
+
 	def test_delivery_trip(self):
 		dn = create_delivery_note()
 		dt = make_delivery_trip(dn.name)
