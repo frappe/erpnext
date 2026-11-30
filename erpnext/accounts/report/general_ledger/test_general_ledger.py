@@ -46,6 +46,34 @@ class TestGeneralLedger(FrappeTestCase):
 		self.company = "_Test Company"
 		self.clear_old_entries()
 
+	def test_dimension_columns_link_to_their_doctype(self):
+		from erpnext.accounts.doctype.accounting_dimension.accounting_dimension import (
+			get_accounting_dimensions,
+		)
+
+		# a label that differs from the DocType
+		frappe.db.set_value("Accounting Dimension", {"document_type": "Branch"}, "label", "Sales Branch")
+		frappe.db.value_cache.clear()
+
+		columns, _ = execute(
+			frappe._dict(
+				company=self.company,
+				from_date=today(),
+				to_date=today(),
+				categorize_by="Categorize by Voucher (Consolidated)",
+				include_dimensions=1,
+			)
+		)
+		columns = {column["fieldname"]: column for column in columns}
+
+		# Link columns let the report show the record's title and open the record
+		dimensions = {"project": "Project", "cost_center": "Cost Center"}
+		dimensions.update({d.fieldname: d.document_type for d in get_accounting_dimensions(as_list=False)})
+		self.assertIn("Branch", dimensions.values())
+		for fieldname, doctype in dimensions.items():
+			self.assertEqual(columns[fieldname].get("fieldtype"), "Link", fieldname)
+			self.assertEqual(columns[fieldname].get("options"), doctype, fieldname)
+
 	def clear_old_entries(self):
 		doctype_list = [
 			"GL Entry",
