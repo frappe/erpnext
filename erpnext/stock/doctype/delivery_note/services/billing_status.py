@@ -579,7 +579,7 @@ def get_invoiced_qty_based_on_so(so_detail: str) -> dict[str, float]:
 			billed_qty_against_dn = billed_qty_against_dns.get(dnd.name, 0)
 
 		# Distribute qty billed directly against SO between DNs based on FIFO
-		if billed_qty_against_so and billed_qty_against_dn < net_qty:
+		if billed_qty_against_so > 0 and billed_qty_against_dn < net_qty:
 			pending_to_bill = net_qty - billed_qty_against_dn
 			if pending_to_bill <= billed_qty_against_so:
 				billed_qty_against_dn += pending_to_bill
