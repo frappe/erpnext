@@ -4687,12 +4687,48 @@ class TestPickList(ERPNextTestSuite):
 		result = get_pick_list_query("Pick List", "", "name", 0, 20, filters)
 		self.assertIn(pick_list.name, [row["name"] for row in result])
 
-	def test_pick_list_query_refuses_a_company_that_is_not_text(self):
+	def test_pick_list_query_follows_user_permissions(self):
+		from frappe.core.doctype.user_permission.test_user_permission import create_user
+		from frappe.permissions import add_user_permission
+
 		from erpnext.stock.doctype.pick_list.pick_list import get_pick_list_query
+
+		item = make_item().name
+		make_stock_entry(item=item, to_warehouse="_Test Warehouse - _TC", qty=10, basic_rate=100)
+		sales_order = make_sales_order(item_code=item, qty=5, rate=100)
+		pick_list = create_pick_list(sales_order.name)
+		pick_list.submit()
+
+		visible = {
+			("Customer", "_Test Customer 1", None): False,
+			("Customer", "_Test Customer 1", "Sales Order"): False,
+			("Warehouse", "_Test Warehouse 1 - _TC", None): False,
+			("Customer", sales_order.customer, None): True,
+		}
+		filters = {"company": sales_order.company, "customer": sales_order.customer}
+		self.addCleanup(frappe.set_user, "Administrator")
+
+		for (allow, value, applicable_for), expected in visible.items():
+			email = (
+				f"pick-list-query-{frappe.scrub(value)}-{frappe.scrub(applicable_for or 'all')}@example.com"
+			)
+			user = create_user(email, "Stock User").name
+			add_user_permission(allow, value, user, applicable_for=applicable_for)
+
+			frappe.set_user(user)
+			result = get_pick_list_query("Pick List", "", "name", 0, 20, filters)
+			self.assertEqual(pick_list.name in [row["name"] for row in result], expected, (allow, value))
+			frappe.set_user("Administrator")
+
+	def test_pick_list_query_refuses_a_company_that_is_not_text(self):
+		from erpnext.stock.doctype.pick_list.pick_list import get_pending_work_orders, get_pick_list_query
 
 		filters = {"company": 123, "customer": "_Test Customer"}
 		self.assertRaises(
 			frappe.ValidationError, get_pick_list_query, "Pick List", "", "name", 0, 20, filters
+		)
+		self.assertRaises(
+			frappe.ValidationError, get_pending_work_orders, "Work Order", "", "name", 0, 20, filters, False
 		)
 
 	def test_transferred_qty_is_no_longer_held_by_the_pick_list(self):
