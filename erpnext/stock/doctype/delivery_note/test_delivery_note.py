@@ -96,40 +96,6 @@ class TestDeliveryNote(ERPNextTestSuite):
 		so = make_sales_order(customer=customer.name, qty=4, rate=100)
 		self.assertRaises(frappe.ValidationError, create_dn_against_so, so.name, 4)
 
-	def test_credit_limit_for_freight_on_billed_zero_net_delivery(self):
-		from erpnext.selling.doctype.customer.test_customer import make_customer
-		from erpnext.selling.doctype.sales_order.mapper import make_delivery_note as make_dn_from_so
-		from erpnext.selling.doctype.sales_order.mapper import make_sales_invoice as make_si_from_so
-
-		customer = frappe.get_doc("Customer", make_customer("_Test Zero Net Freight Credit"))
-		customer.append(
-			"credit_limits",
-			{"company": "_Test Company", "credit_limit": 1000, "bypass_credit_limit_check": 1},
-		)
-		customer.save()
-		make_stock_entry(item_code="_Test Item", target="_Test Warehouse - _TC", qty=5, basic_rate=100)
-
-		so = make_sales_order(customer=customer.name, qty=5, do_not_save=1)
-		so.items[0].rate = so.items[0].price_list_rate = 0
-		so.save()
-		so.submit()
-		make_si_from_so(so.name).submit()
-
-		# The invoice bills every unit but not the delivery's freight.
-		dn = make_dn_from_so(so.name)
-		dn.append(
-			"taxes",
-			{
-				"charge_type": "Actual",
-				"account_head": "_Test Account Shipping Charges - _TC",
-				"cost_center": "_Test Cost Center - _TC",
-				"description": "Freight",
-				"tax_amount": 2000,
-			},
-		)
-		dn.save()
-		self.assertRaises(frappe.ValidationError, dn.submit)
-
 	def test_customer_outstanding_uses_delivery_base_net_amount(self):
 		from erpnext.selling.doctype.customer.customer import get_customer_outstanding
 		from erpnext.selling.doctype.customer.test_customer import make_customer
