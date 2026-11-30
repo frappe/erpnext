@@ -35,8 +35,10 @@ def get_context(context):
 	else:
 		context.print_format = "Standard"
 
-	if not (context.doc.has_permission("read") or frappe.has_website_permission(context.doc)):
-		frappe.throw(_("Not Permitted"), frappe.PermissionError)
+	if not frappe.has_website_permission(context.doc):
+		if not context.doc.has_permission("read"):
+			frappe.throw(_("Not Permitted"), frappe.PermissionError)
+		context.doc.apply_fieldlevel_read_permissions()
 
 	context.available_loyalty_points = 0.0
 	if context.doc.get("customer"):
