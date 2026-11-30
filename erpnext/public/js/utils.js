@@ -675,23 +675,42 @@ $.extend(erpnext.utils, {
 		}
 	},
 
-	set_withholding_amount: async function (cdt, cdn) {
-		const row = frappe.get_doc(cdt, cdn);
-		let digits = precision("withholding_amount", row);
+	// round off flag of each tax withholding category, as last read from the server
+	tax_withholding_round_off: {},
 
-		if (row.tax_withholding_category) {
-			const res = await frappe.db.get_value(
-				"Tax Withholding Category",
-				row.tax_withholding_category,
-				"round_off_tax_amount"
-			);
-			if (res.message?.round_off_tax_amount) {
-				digits = 0;
-			}
-		}
+	set_withholding_amount: function (cdt, cdn) {
+		const category = frappe.get_doc(cdt, cdn).tax_withholding_category;
+		const round_off = erpnext.utils.tax_withholding_round_off;
 
-		const withholding_amount = flt((row.taxable_amount * row.tax_rate) / 100, digits);
-		frappe.model.set_value(cdt, cdn, "withholding_amount", withholding_amount);
+		const set_amount = () => {
+			const row = frappe.get_doc(cdt, cdn);
+			if (!row || row.docstatus) return;
+
+			const digits = round_off[category] ? 0 : precision("withholding_amount", row);
+			const withholding_amount = flt((row.taxable_amount * row.tax_rate) / 100, digits);
+			frappe.model.set_value(cdt, cdn, "withholding_amount", withholding_amount);
+		};
+
+		// set the amount at once, so that a save right after the edit does not send the old one
+		set_amount();
+		if (!category) return;
+
+		// a save waits for this call, and the callback runs before the save goes on
+		frappe.call({
+			method: "frappe.client.get_value",
+			args: {
+				doctype: "Tax Withholding Category",
+				filters: { name: category },
+				fieldname: "round_off_tax_amount",
+			},
+			callback: (r) => {
+				const flag = cint(r.message?.round_off_tax_amount);
+				if (flag === round_off[category]) return;
+
+				round_off[category] = flag;
+				set_amount();
+			},
+		});
 	},
 });
 
