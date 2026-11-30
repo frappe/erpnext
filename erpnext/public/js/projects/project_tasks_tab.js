@@ -178,6 +178,16 @@ erpnext.ProjectTasksTab = class ProjectTasksTab {
 			board_name,
 			filters: [["Task", "project", "=", project]],
 		});
+		// a column's "Add Task" opens the tab's task dialog, as the toolbar's "Add task" does, so the
+		// Project stays open; desk's own would open the new task's form. It fills in what desk's
+		// does: the column, then the board's "=" filters, so the task shows on the board it came from.
+		this.board.add_document = (column) => {
+			const values = { [this.board.field_name]: column };
+			for (const [doctype, fieldname, operator, value] of this.board.get_effective_filters()) {
+				if (operator === "=" && doctype === "Task") values[fieldname] = value;
+			}
+			this.frm.events.new_task(this.frm, values);
+		};
 		this.board_filters();
 		await this.board.ready;
 		if (seq !== this.board_seq) return;

@@ -99,22 +99,32 @@ const no_match = computed(
 	() => searching.value && (props.group_by === "parent" ? !groups.value.length : !work.value.length)
 );
 
-// finished groups start folded, each time the grouping or the project changes; a search opens all
+// finished groups start folded, each time the grouping or the project changes
 const folded = ref(new Set());
 watch(
-	() => [props.group_by, data.value?.project],
+	// two sources, so a reload of the same project, which makes new task data, leaves the folds
+	[() => props.group_by, () => data.value?.project],
 	() => {
-		folded.value = new Set(props.group_by === "parent" ? finished_phases(groups.value) : FOLDED_STATUSES);
+		// from every parent task, not only the ones a search typed meanwhile leaves
+		folded.value = new Set(
+			props.group_by === "parent"
+				? finished_phases(parent_groups(all.value, rows.value))
+				: FOLDED_STATUSES
+		);
 	},
 	{ immediate: true }
 );
-const is_open = (group) => searching.value || !folded.value.has(group.key);
+// A search opens every group, so its matches show; a group folded while searching stays folded
+// for that search only, and the folds from before come back once the search is cleared.
+const search_folded = ref(new Set());
+watch(search_text, () => (search_folded.value = new Set()));
+const is_open = (group) => !(searching.value ? search_folded : folded).value.has(group.key);
 function toggle(group) {
-	const next = new Set(folded.value);
+	const set = searching.value ? search_folded : folded;
+	const next = new Set(set.value);
 	next.has(group.key) ? next.delete(group.key) : next.add(group.key);
-	folded.value = next;
+	set.value = next;
 }
-const add_to = (group) => send("tasks-new-task", { defaults: group.defaults });
 </script>
 
 <template>
@@ -172,16 +182,20 @@ const add_to = (group) => send("tasks-new-task", { defaults: group.defaults });
 					v-for="group in groups"
 					:key="group.key"
 					:label="group.label"
+					:title="
+						group.phase?.subject
+							? `${group.phase.subject} · ${group.phase.name}`
+							: group.phase?.name
+					"
 					:expanded="is_open(group)"
 					:has_rows="group.items.length > 0"
-					:can_add="group.can_add && data.can_create"
 					@toggle="toggle(group)"
-					@add="add_to(group)"
 				>
 					<template v-if="group.phase" #meta>
 						<PhaseMeta :phase="group.phase" :done="group.done" :total="group.total" />
 					</template>
-					<template v-if="group.people?.length" #end>
+					<!-- who is on the card's open tasks, while its rows are folded away -->
+					<template v-if="group.people?.length && !is_open(group)" #end>
 						<span class="max-sm:hidden"><AssigneeStack :users="group.people" /></span>
 					</template>
 					<List :columns="list_columns" :row-height="40" class="list-row-px-3">
@@ -194,9 +208,6 @@ const add_to = (group) => send("tasks-new-task", { defaults: group.defaults });
 						/>
 					</List>
 				</GroupCard>
-				<p v-if="data.truncated" class="text-sm text-ink-gray-5">
-					{{ __("Showing the first {0} tasks.", [data.tasks.length]) }}
-				</p>
 			</template>
 
 			<template v-else>
@@ -204,9 +215,6 @@ const add_to = (group) => send("tasks-new-task", { defaults: group.defaults });
 					<TaskListHeader :columns="columns" :sort="sort" @sort="sort_by" />
 					<TaskRows :tasks="work" :columns="columns" :view_key="view_key" />
 				</List>
-				<p v-if="data.truncated" class="text-sm text-ink-gray-5">
-					{{ __("Showing the first {0} tasks.", [data.tasks.length]) }}
-				</p>
 			</template>
 		</template>
 	</div>

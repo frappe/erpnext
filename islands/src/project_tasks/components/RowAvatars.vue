@@ -5,14 +5,14 @@ import { Avatar } from "frappe-ui";
 import { avatarTheme } from "../../project_overview/colors.js";
 import { person } from "../../project_overview/host.js";
 
-// The avatars in a list row: up to three, then "+N". Lighter than the Overview's stack, which
-// has a tooltip per avatar, as a long list has a stack per row; the names are on the row's
-// button instead.
+// The avatars in a list row: up to three, else two and "+N", which leaves room in the cell for the
+// add button after them. Lighter than the Overview's stack, which has a tooltip per avatar, as a
+// long list has a stack per row; the names are on the row's button instead.
 const props = defineProps({
 	users: { type: Array, required: true },
 });
 
-const MAX = 3;
+const MAX = 2;
 const people = computed(() => props.users.map(person));
 // one extra person shows instead of "+1"
 const shown = computed(() => (people.value.length <= MAX + 1 ? people.value : people.value.slice(0, MAX)));
