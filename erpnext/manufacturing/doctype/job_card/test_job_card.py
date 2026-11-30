@@ -3479,9 +3479,9 @@ class TestJobCard(ERPNextTestSuite):
 		me_b.submit()
 
 	def test_subcontracted_job_card_received_qty_counts_for_later_operations(self):
-		from erpnext.buying.doctype.purchase_order.mapper import make_subcontracting_order
+		from erpnext.buying.doctype.purchase_order.purchase_order import make_subcontracting_order
 		from erpnext.controllers.subcontracting_controller import make_rm_stock_entry
-		from erpnext.manufacturing.doctype.job_card.mapper import make_subcontracting_po
+		from erpnext.manufacturing.doctype.job_card.job_card import make_subcontracting_po
 		from erpnext.manufacturing.doctype.operation.test_operation import make_operation
 		from erpnext.stock.doctype.item.test_item import make_item
 		from erpnext.stock.doctype.warehouse.test_warehouse import create_warehouse
