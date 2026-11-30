@@ -528,21 +528,19 @@ class StockController(AccountsController):
 		items = [item for item in items if not item.closed] or items
 
 		# A zero-amount Delivery Note has no amount to bill against, so bill it by qty:
-		# value each unit at 1 and ignore billed_amt, which is the invoiced amount.
+		# value each unit at 1, making the amount its qty and the billed amount its invoiced qty.
 		bill_by_qty = not any(flt(item.amount) for item in items)
-		qty_precision = frappe.get_precision("Delivery Note Item", "qty")
 		for item in items:
 			# returned_qty is in stock UOM
-			item.returned_qty = flt(
-				flt(item.returned_qty) / (flt(item.conversion_factor) or 1), qty_precision
-			)
+			item.returned_qty = flt(item.returned_qty) / (flt(item.conversion_factor) or 1)
 			if bill_by_qty:
-				item.update({"rate": 1, "amount": item.qty, "billed_amt": 0})
+				item.update({"rate": 1, "amount": item.qty, "billed_amt": invoiced_qty_map.get(item.name)})
 
 		total_amount = sum(flt(item.amount) for item in items)
 		total_returned = sum(item.returned_qty * flt(item.rate) for item in items)
 		# Preserve the original basis once the entire Delivery Note is returned.
-		use_original_amount = total_returned >= total_amount
+		precision = frappe.get_precision("Delivery Note Item", "qty" if bill_by_qty else "amount")
+		use_original_amount = flt(total_returned, precision) >= flt(total_amount, precision)
 
 		total_ref = total_billed = 0.0
 		for item in items:
@@ -558,7 +556,7 @@ class StockController(AccountsController):
 			amount_billed = min(abs(flt(item.billed_amt)), net_amount)
 
 			# Qty basis: raises billing when the invoiced amount is short (e.g. rate drop).
-			net_qty = flt(item.qty) if use_original_amount else flt(item.qty) - item.returned_qty
+			net_qty = flt(item.qty) - item.returned_qty
 			invoiced_qty = flt(invoiced_qty_map.get(item.name, 0))
 			qty_billed = net_amount * min(invoiced_qty / net_qty, 1) if net_qty else 0
 
