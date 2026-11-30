@@ -66,8 +66,11 @@ erpnext.PointOfSale.Controller = class {
 		];
 		const fetch_pos_payment_methods = () => {
 			const pos_profile = dialog.fields_dict.pos_profile.get_value();
+			dialog.fields_dict.balance_details.df.data = [];
+			dialog.fields_dict.balance_details.grid.refresh();
 			if (!pos_profile) return;
 			frappe.db.get_doc("POS Profile", pos_profile).then(({ currency, payments }) => {
+				if (dialog.fields_dict.pos_profile.get_value() !== pos_profile) return;
 				dialog.fields_dict.balance_details.df.data = [];
 				dialog.fields_dict.balance_details.grid.update_docfield_property(
 					"currency",
