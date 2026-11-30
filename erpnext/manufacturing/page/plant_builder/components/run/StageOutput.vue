@@ -11,11 +11,14 @@ const plan = computed(() => run.state.value.plan);
 const idx = computed(() => props.stage.idx);
 const plannedQty = computed(() => num(props.stage.output.planned_qty));
 const pendingQty = computed(() => num(local.pendingQty[idx.value]));
+const remainingQty = computed(() =>
+	round(Math.max(plannedQty.value - num(local.output[idx.value]) - pendingQty.value, 0), 3)
+);
 const lossQty = computed({
-	get: () =>
-		local.lossQty[idx.value] ??
-		round(Math.max(plannedQty.value - num(local.output[idx.value]) - pendingQty.value, 0), 3),
-	set: (value) => (local.lossQty[idx.value] = value),
+	get: () => local.lossQty[idx.value] ?? remainingQty.value,
+	set: (value) => {
+		local.lossQty[idx.value] = num(value) === remainingQty.value ? null : value;
+	},
 });
 const doneShare = computed(() =>
 	plannedQty.value ? (plannedQty.value - pendingQty.value) / plannedQty.value : 1
