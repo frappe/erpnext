@@ -10,10 +10,9 @@
   "loyalty_program_tier",
   "entry_type",
   "customer",
-  "invoice_type",
-  "invoice",
+  "voucher_type",
+  "voucher_no",
   "redeem_against",
-  "reversal_of",
   "loyalty_points",
   "purchase_amount",
   "amount",
@@ -22,6 +21,7 @@
   "posting_date",
   "company",
   "discretionary_reason",
+  "remarks",
   "is_cancelled"
  ],
  "fields": [
@@ -43,13 +43,15 @@
    "in_list_view": 1,
    "label": "Customer",
    "options": "Customer",
-   "reqd": 1
+   "reqd": 1,
+   "search_index": 1
   },
   {
    "fieldname": "redeem_against",
    "fieldtype": "Link",
    "label": "Redeem Against",
-   "options": "Loyalty Point Entry"
+   "options": "Loyalty Point Entry",
+   "search_index": 1
   },
   {
    "fieldname": "loyalty_points",
@@ -84,22 +86,30 @@
    "reqd": 1
   },
   {
-   "fieldname": "invoice_type",
+   "fieldname": "voucher_type",
    "fieldtype": "Link",
-   "label": "Invoice Type",
+   "label": "Voucher Type",
    "options": "DocType"
   },
   {
-   "fieldname": "invoice",
+   "fieldname": "voucher_no",
    "fieldtype": "Dynamic Link",
    "in_list_view": 1,
-   "label": "Invoice",
-   "options": "invoice_type"
+   "label": "Voucher No",
+   "options": "voucher_type",
+   "search_index": 1
   },
   {
    "fieldname": "discretionary_reason",
    "fieldtype": "Data",
    "label": "Discretionary Reason"
+  },
+  {
+   "fieldname": "remarks",
+   "fieldtype": "Text",
+   "label": "Remarks",
+   "no_copy": 1,
+   "read_only": 1
   },
   {
    "fieldname": "entry_type",
@@ -119,13 +129,6 @@
    "read_only": 1
   },
   {
-   "fieldname": "reversal_of",
-   "fieldtype": "Link",
-   "label": "Reversal Of",
-   "options": "Loyalty Point Entry",
-   "read_only": 1
-  },
-  {
    "fieldname": "amount",
    "fieldtype": "Currency",
    "label": "Amount",
@@ -141,8 +144,9 @@
  ],
  "icon": "star",
  "in_create": 1,
+ "is_submittable": 1,
  "links": [],
- "modified": "2026-11-20 10:00:00.000000",
+ "modified": "2026-11-30 12:00:00.000000",
  "modified_by": "Administrator",
  "module": "Accounts",
  "name": "Loyalty Point Entry",

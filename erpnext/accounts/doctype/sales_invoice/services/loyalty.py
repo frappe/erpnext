@@ -8,8 +8,8 @@ from frappe import _
 from frappe.utils import add_days, cint, flt, getdate
 
 from erpnext.accounts.doctype.loyalty_point_entry.loyalty_point_entry import (
-	add_loyalty_point_entry,
-	make_reverse_entries,
+	make_entry,
+	make_reverse_loyalty_point_entries,
 )
 from erpnext.accounts.doctype.loyalty_program.loyalty_program import (
 	get_loyalty_program_details_with_points,
@@ -45,15 +45,15 @@ class LoyaltyService:
 			collection_factor = lp_details.collection_factor if lp_details.collection_factor else 1.0
 			points_earned = cint(eligible_amount / collection_factor)
 
-			add_loyalty_point_entry(
+			make_entry(
 				{
 					"company": doc.company,
 					"loyalty_program": lp_details.loyalty_program,
 					"loyalty_program_tier": lp_details.tier_name,
 					"customer": doc.customer,
 					"entry_type": "Earn",
-					"invoice_type": doc.doctype,
-					"invoice": doc.name,
+					"voucher_type": doc.doctype,
+					"voucher_no": doc.name,
 					"loyalty_points": points_earned,
 					"purchase_amount": eligible_amount,
 					"amount": flt(points_earned * lp_details.conversion_factor),
@@ -86,8 +86,8 @@ class LoyaltyService:
 		earned_entries = frappe.get_all(
 			"Loyalty Point Entry",
 			filters={
-				"invoice_type": doc.doctype,
-				"invoice": doc.name,
+				"voucher_type": doc.doctype,
+				"voucher_no": doc.name,
 				"loyalty_points": (">", 0),
 				"is_cancelled": 0,
 			},
@@ -98,7 +98,7 @@ class LoyaltyService:
 			redeemed_by = frappe.get_all(
 				"Loyalty Point Entry",
 				filters={"redeem_against": ("in", earned_entries), "is_cancelled": 0},
-				pluck="invoice",
+				pluck="voucher_no",
 			)
 			if redeemed_by:
 				frappe.throw(
@@ -108,7 +108,7 @@ class LoyaltyService:
 					).format(doc.doctype, doc.doctype, ", ".join(redeemed_by))
 				)
 
-		if make_reverse_entries(doc.doctype, doc.name):
+		if make_reverse_loyalty_point_entries(doc.doctype, doc.name):
 			self._set_loyalty_program_tier()
 
 	def apply_loyalty_points(self) -> None:
@@ -128,19 +128,19 @@ class LoyaltyService:
 
 		points_to_redeem = doc.loyalty_points
 		for lp_entry in loyalty_point_entries:
-			if lp_entry.invoice == doc.name:
+			if lp_entry.voucher_no == doc.name:
 				continue
 			available_points = lp_entry.loyalty_points - flt(redemption_details.get(lp_entry.name))
 			redeemed_points = min(available_points, points_to_redeem)
-			add_loyalty_point_entry(
+			make_entry(
 				{
 					"company": doc.company,
 					"loyalty_program": doc.loyalty_program,
 					"loyalty_program_tier": lp_entry.loyalty_program_tier,
 					"customer": doc.customer,
 					"entry_type": "Redeem",
-					"invoice_type": doc.doctype,
-					"invoice": doc.name,
+					"voucher_type": doc.doctype,
+					"voucher_no": doc.name,
 					"redeem_against": lp_entry.name,
 					"loyalty_points": -1 * redeemed_points,
 					# a redemption is not spend, so it must not move the customer's tier

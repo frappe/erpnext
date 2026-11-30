@@ -308,7 +308,11 @@ class POSInvoice(SalesInvoice):
 			frappe.throw(msg, title=_("Not Allowed"))
 
 	def on_cancel(self):
-		self.ignore_linked_doctypes = ["Payment Ledger Entry", "Serial and Batch Bundle"]
+		self.ignore_linked_doctypes = [
+			"Payment Ledger Entry",
+			"Serial and Batch Bundle",
+			"Loyalty Point Entry",
+		]
 		# run on cancel method of selling controller
 		super(SalesInvoice, self).on_cancel()
 		if not self.is_return and self.loyalty_program:
