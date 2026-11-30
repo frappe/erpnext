@@ -9,6 +9,7 @@
   "posting_date",
   "column_break_3",
   "customer",
+  "currency",
   "grand_total",
   "is_return",
   "return_against"
@@ -44,6 +45,15 @@
    "reqd": 1
   },
   {
+   "fetch_from": "pos_invoice.currency",
+   "fieldname": "currency",
+   "fieldtype": "Link",
+   "hidden": 1,
+   "label": "Currency",
+   "options": "Currency",
+   "read_only": 1
+  },
+  {
    "fetch_from": "pos_invoice.grand_total",
    "fieldname": "grand_total",
    "fieldtype": "Currency",
@@ -71,7 +81,7 @@
  ],
  "istable": 1,
  "links": [],
- "modified": "2026-10-23 16:00:00.000000",
+ "modified": "2026-11-30 12:00:00.000000",
  "modified_by": "Administrator",
  "module": "Accounts",
  "name": "POS Invoice Reference",
