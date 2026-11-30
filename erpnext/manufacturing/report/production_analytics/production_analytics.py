@@ -33,7 +33,10 @@ def get_columns(period_columns):
 
 
 def get_work_orders(filters):
-	date_range = [get_datetime(filters.get("from_date")), get_datetime(filters.get("to_date"))]
+	# `creation` and `actual_end_date` are datetime columns, so a bare date upper
+	# bound would coerce to midnight and drop records created later on the last day.
+	to_date = get_datetime(filters.get("to_date")).replace(hour=23, minute=59, second=59)
+	date_range = [get_datetime(filters.get("from_date")), to_date]
 
 	return frappe.get_list(
 		"Work Order",
