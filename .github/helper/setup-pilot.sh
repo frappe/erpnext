@@ -25,12 +25,15 @@ if [[ "$frappebranch" =~ ^[0-9a-f]{40}$ ]]; then
     frappebranch=develop
 fi
 
-if [ "$DB" = postgres ] && ! command -v uv >/dev/null; then
-    curl -fsSL https://astral.sh/uv/install.sh | sh
-fi
-if [ "$DB" = postgres ]; then
+# The self-hosted CI images ship these tools; GitHub-hosted runners do not.
+github_hosted=false
+[ "${RUNNER_ENVIRONMENT:-}" = github-hosted ] && github_hosted=true
+if "$github_hosted"; then
+    command -v uv >/dev/null || curl -fsSL https://astral.sh/uv/install.sh | sh
+    packages="redis-server libmariadb-dev"
+    [ "$DB" = mariadb ] && packages="$packages mariadb-client"
     sudo apt-get update -qq
-    sudo apt-get install -y -qq redis-server libmariadb-dev
+    sudo apt-get install -y -qq $packages
 fi
 mkdir -p "$HOME/pilot"
 pilot_tarball=${RUNNER_TEMP:-/tmp}/pilot.tar.gz
@@ -62,7 +65,7 @@ else
     pilot -b frappe-bench set-bench-config mariadb_password root
 fi
 pilot -b frappe-bench init --skip-frontend ${frappecommit:+--commit "$frappecommit"}
-if [ "$DB" = postgres ]; then
+if "$github_hosted"; then
     if ! command -v wkhtmltopdf >/dev/null; then
         wget -qO /tmp/wkhtmltox.deb https://github.com/wkhtmltopdf/packaging/releases/download/0.12.6.1-2/wkhtmltox_0.12.6.1-2.jammy_amd64.deb
         sudo apt-get install -y -qq /tmp/wkhtmltox.deb
