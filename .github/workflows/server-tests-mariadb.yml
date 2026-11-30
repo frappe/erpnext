@@ -116,9 +116,9 @@ jobs:
           # Don't bake a dirty datadir — fail if mariadbd didn't finish stopping, rather than ship
           # an inconsistent datadir the shards would have to crash-recover.
           [ -f "${CI_DB_DATADIR}/mysqld.pid" ] && { echo "mariadbd did not shut down cleanly"; exit 1; }
-          mv "${CI_DB_DATADIR}" /home/ci/pilot/benches/frappe-bench/mariadb-data
+          mv "${CI_DB_DATADIR}" "$BENCH_PATH/mariadb-data"
 
-      # Package the whole bench (apps, venv, node_modules, sites, the DB dump, and hydrate.sh)
+      # Package the whole bench (apps, venv, sites, the MariaDB datadir, and hydrate.sh)
       # into one artifact for the test shards to consume.
       # Single-node hand-off: stage the bench on a node-local hostPath instead of round-tripping
       # through GitHub artifact storage (~60s/shard). Setup and shards share the same disk, so
@@ -133,8 +133,8 @@ jobs:
           web: cd sites && "$BENCH_PATH/env/bin/python" -m frappe.utils.bench_helper frappe serve --port 8000
           worker: (cd sites && "$BENCH_PATH/env/bin/python" -m frappe.utils.bench_helper frappe worker) >> logs/worker.log 2>&1
           EOF
-          cp "${GITHUB_WORKSPACE}/.github/helper/hydrate.sh" /home/ci/pilot/benches/frappe-bench/hydrate.sh
-          cp "${GITHUB_WORKSPACE}/.github/helper/start-db.sh" /home/ci/pilot/benches/frappe-bench/start-db.sh
+          cp "${GITHUB_WORKSPACE}/.github/helper/hydrate.sh" "$BENCH_PATH/hydrate.sh"
+          cp "${GITHUB_WORKSPACE}/.github/helper/start-db.sh" "$BENCH_PATH/start-db.sh"
           mkdir -p /opt/ci-bench-staging
           # self-clean: drop bench tars from runs older than 24h
           find /opt/ci-bench-staging -maxdepth 1 -name '*.tar.*' -mmin +1440 -delete 2>/dev/null || true
@@ -182,12 +182,12 @@ jobs:
           echo "${BENCH_SHA256}  /tmp/bench.tar.zst" | sha256sum --check --strict -
           tar -I zstd -xpf /tmp/bench.tar.zst -C /home/ci
           rm /tmp/bench.tar.zst
-          ls -ld /home/ci/pilot/benches/frappe-bench
+          ls -ld "$BENCH_PATH"
         env:
           BENCH_SHA256: ${{ needs.setup.outputs.bench_sha256 }}
 
       - name: Hydrate staged MariaDB and Frappe
-        run: bash /home/ci/pilot/benches/frappe-bench/hydrate.sh
+        run: bash "$BENCH_PATH/hydrate.sh"
         env:
           CI_DB_DATADIR: /home/ci/pilot/benches/frappe-bench/mariadb-data
           DB_HOST: 127.0.0.1
