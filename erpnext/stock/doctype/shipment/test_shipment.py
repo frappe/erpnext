@@ -75,7 +75,7 @@ class TestShipment(ERPNextTestSuite):
 
 		from erpnext.stock.doctype.shipment.shipment import get_company_contact
 
-		user = create_user("test_shipment_stock_user@example.com", "Stock User")
+		user = create_user("test_shipment_stock_user@example.com", "Stock Manager")
 		user.db_set("phone", "9876543210")
 		frappe.set_user(user.name)
 		try:
