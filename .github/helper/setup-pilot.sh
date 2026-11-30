@@ -5,29 +5,24 @@ set -eo pipefail
 export PATH="$HOME/pilot/bin:$HOME/.local/bin:$PATH"
 export UV_PYTHON="${UV_PYTHON:-3.14}"
 
+# Global config, since Pilot overrides GIT_CONFIG_* for its own git calls. The helper reads the
+# token from the environment, so it is never written to disk.
 ci_github_token=${CI_GITHUB_TOKEN:-${GITHUB_TOKEN:-}}
 if [ -n "$ci_github_token" ]; then
     export CI_GITHUB_TOKEN="$ci_github_token"
-    export GIT_CONFIG_COUNT=3
-    export GIT_CONFIG_KEY_0="credential.helper"
-    export GIT_CONFIG_VALUE_0=""
-    export GIT_CONFIG_KEY_1="credential.https://github.com.username"
-    export GIT_CONFIG_VALUE_1="x-access-token"
-    export GIT_CONFIG_KEY_2="credential.https://github.com.helper"
-    export GIT_CONFIG_VALUE_2='!f() { test "$1" = get && echo "password=$CI_GITHUB_TOKEN"; }; f'
+    git config --global credential.https://github.com.username x-access-token
+    git config --global credential.https://github.com.helper \
+        '!f() { test "$1" = get && echo "password=$CI_GITHUB_TOKEN"; }; f'
 fi
 export GIT_TERMINAL_PROMPT=0
 
+# FRAPPE_BRANCH may be a commit sha (repository_dispatch); Pilot pins it on develop.
 frappeuser=${FRAPPE_USER:-frappe}
 frappebranch=${FRAPPE_BRANCH:-develop}
-probe=0
-git ls-remote --exit-code --heads "https://github.com/${frappeuser}/frappe" "$frappebranch" >/dev/null 2>&1 || probe=$?
-if [ "$probe" -eq 2 ]; then
-    echo "frappe has no branch ${frappebranch}, falling back to develop"
+frappecommit=""
+if [[ "$frappebranch" =~ ^[0-9a-f]{40}$ ]]; then
+    frappecommit=$frappebranch
     frappebranch=develop
-elif [ "$probe" -ne 0 ]; then
-    echo "could not reach frappe to check branch ${frappebranch} (git ls-remote exited ${probe})"
-    exit "$probe"
 fi
 
 if [ "$DB" = postgres ] && ! command -v uv >/dev/null; then
@@ -38,8 +33,10 @@ if [ "$DB" = postgres ]; then
     sudo apt-get install -y -qq redis-server libmariadb-dev
 fi
 mkdir -p "$HOME/pilot"
-curl -fsSL https://github.com/frappe/pilot/releases/download/v1.0.0-rc.5/pilot.tar.gz \
-    | tar -xz -C "$HOME/pilot"
+pilot_tarball=${RUNNER_TEMP:-/tmp}/pilot.tar.gz
+curl -fsSL -o "$pilot_tarball" https://github.com/frappe/pilot/releases/download/v1.0.0-rc.5/pilot.tar.gz
+echo "a77380b032344e132cac04b0c8c3ac111a7c6f16df5f70b8bef48cd800f9cc74  $pilot_tarball" | sha256sum --check --strict -
+tar -xzf "$pilot_tarball" -C "$HOME/pilot"
 
 mariadb_server=false
 if [ "$DB" = mariadb ] && [ "${TYPE:-}" = server ]; then
@@ -49,6 +46,9 @@ if [ "$DB" = mariadb ] && [ "${TYPE:-}" = server ]; then
 fi
 
 pilot new frappe-bench --frappe-branch "$frappebranch" --database "$DB" --admin-password 'PilotAdmin123!'
+bench_toml="$HOME/pilot/benches/frappe-bench/bench.toml"
+sed -i "s|\"https://github.com/frappe/frappe\"|\"https://github.com/${frappeuser}/frappe\"|" "$bench_toml"
+grep -qF "\"https://github.com/${frappeuser}/frappe\"" "$bench_toml"
 pilot -b frappe-bench set-bench-config python "$(command -v python)"
 pilot -b frappe-bench set-bench-config admin_allow_site_to_pilot_communication false
 pilot -b frappe-bench set-bench-config watch_apps_js false
@@ -63,7 +63,7 @@ else
     pilot -b frappe-bench set-bench-config mariadb_admin_user root
     pilot -b frappe-bench set-bench-config mariadb_password root
 fi
-pilot -b frappe-bench init --skip-frontend
+pilot -b frappe-bench init --skip-frontend ${frappecommit:+--commit "$frappecommit"}
 if [ "$DB" = postgres ]; then
     if ! command -v wkhtmltopdf >/dev/null; then
         wget -qO /tmp/wkhtmltox.deb https://github.com/wkhtmltopdf/packaging/releases/download/0.12.6.1-2/wkhtmltox_0.12.6.1-2.jammy_amd64.deb
@@ -80,12 +80,12 @@ cd "$HOME/pilot/benches/frappe-bench"
 git config --global --add safe.directory "$GITHUB_WORKSPACE"
 git config --global --add safe.directory "$GITHUB_WORKSPACE/.git"
 
-erpnext_branch=${GITHUB_REF_NAME:-$(git -C "$GITHUB_WORKSPACE" branch --show-current)}
-erpnext_commit=${GITHUB_SHA:-$(git -C "$GITHUB_WORKSPACE" rev-parse HEAD)}
+# By commit: a pull_request checkout is a detached merge commit with no branch to clone.
+erpnext_commit=$(git -C "$GITHUB_WORKSPACE" rev-parse HEAD)
 if [ "$DB" = postgres ] || "$mariadb_server"; then
     pilot get-app https://github.com/frappe/payments --branch develop --skip-assets
 fi
-pilot get-app "$GITHUB_WORKSPACE" --branch "$erpnext_branch" --commit "$erpnext_commit" --skip-assets
+pilot get-app "$GITHUB_WORKSPACE" --branch "$erpnext_commit" --skip-assets
 
 if [ "$DB" = mariadb ] && ! "$mariadb_server"; then
     mkdir -p sites/test_site
@@ -109,14 +109,9 @@ if "$mariadb_server"; then
     pilot_log=${RUNNER_TEMP:-/tmp}/pilot.log
     pilot -b frappe-bench start > "$pilot_log" 2>&1 &
     curl --fail --silent --show-error --retry 30 --retry-connrefused --retry-delay 1 \
-        http://127.0.0.1:7000/api/v1/health
+        http://127.0.0.1:7000/api/v1/health || { cat "$pilot_log"; exit 1; }
 else
-    redis-server config/redis_cache.conf --daemonize yes
-    redis-server config/redis_queue.conf --daemonize yes
-    read -r cache_port queue_port < <(python -c 'import tomllib; r = tomllib.load(open("bench.toml", "rb"))["redis"]; print(r["cache_port"], r["queue_port"])')
-    for port in "$cache_port" "$queue_port"; do
-        redis-cli -p "$port" ping | grep -qx PONG
-    done
+    bash "$GITHUB_WORKSPACE/.github/helper/start-redis.sh"
 fi
 
 if [ ! -f sites/assets/assets.json ]; then
@@ -125,6 +120,8 @@ if [ ! -f sites/assets/assets.json ]; then
 fi
 pilot build --apps frappe payments erpnext
 pilot new-site test_site --admin-password admin --apps frappe payments erpnext --skip-assets
+# Pilot enables the scheduler on new sites; bench left it off.
+pilot -b frappe-bench frappe --site test_site disable-scheduler
 
 python - <<'PYTHON'
 import json

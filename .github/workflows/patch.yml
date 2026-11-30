@@ -95,12 +95,8 @@ jobs:
           cd "$HOME/pilot/benches/frappe-bench"
           bench_path="$PWD"
 
-          redis-server config/redis_cache.conf --daemonize yes
-          redis-server config/redis_queue.conf --daemonize yes
-          read -r cache_port queue_port < <(python3 -c 'import tomllib; r = tomllib.load(open("bench.toml", "rb"))["redis"]; print(r["cache_port"], r["queue_port"])')
-          for port in "$cache_port" "$queue_port"; do
-            redis-cli -p "$port" ping | grep -qx PONG
-          done
+          redis_ports=$(bash "$GITHUB_WORKSPACE/.github/helper/start-redis.sh")
+          read -r cache_port queue_port <<< "$redis_ports"
 
           frappe_site() (
             cd "$bench_path/sites"
@@ -184,3 +180,14 @@ jobs:
           git -C "apps/erpnext" checkout -q -f ci-head
           migrate_with_python python3.14
           EOF
+
+      - name: Show logs
+        if: ${{ failure() }}
+        run: |
+          for f in "$HOME"/pilot/benches/frappe-bench/logs/*.log "$HOME/mariadb.log"; do
+            if [ -f "$f" ]; then
+              echo "::group::$f"
+              cat "$f"
+              echo "::endgroup::"
+            fi
+          done
