@@ -4,18 +4,31 @@
 
 import frappe
 from frappe.model.document import Document
-from frappe.utils import today
+from frappe.utils import now, today
 
 exclude_from_linked_with = True
 
 # Only these rows count towards the spend that decides a customer's tier.
 SPEND_ENTRY_TYPES = ("Earn", "Earn Reversal")
 
-# Type of the row that cancels a row of this type. Other types keep their own type.
-REVERSE_ENTRY_TYPES = {"Earn": "Earn Reversal", "Redeem": "Redeem Reversal"}
-
 # Fields a reverse row takes from the row it cancels, with the opposite sign.
 SIGNED_FIELDS = ("loyalty_points", "purchase_amount", "amount")
+
+# Fields a reverse row takes from the row it cancels, unchanged.
+COPIED_FIELDS = (
+	"company",
+	"customer",
+	"loyalty_program",
+	"loyalty_program_tier",
+	"entry_type",
+	"voucher_type",
+	"voucher_no",
+	"redeem_against",
+	"earn_rate",
+	"expiry_date",
+	"posting_date",
+	"discretionary_reason",
+)
 
 
 class LoyaltyPointEntry(Document):
@@ -36,8 +49,6 @@ class LoyaltyPointEntry(Document):
 			"", "Earn", "Redeem", "Earn Reversal", "Redeem Reversal", "Adjustment", "Opening", "Expiry"
 		]
 		expiry_date: DF.Date
-		invoice: DF.DynamicLink | None
-		invoice_type: DF.Link | None
 		is_cancelled: DF.Check
 		loyalty_points: DF.Int
 		loyalty_program: DF.Link
@@ -45,7 +56,9 @@ class LoyaltyPointEntry(Document):
 		posting_date: DF.Date
 		purchase_amount: DF.Currency
 		redeem_against: DF.Link | None
-		reversal_of: DF.Link | None
+		remarks: DF.Text | None
+		voucher_no: DF.DynamicLink | None
+		voucher_type: DF.Link | None
 	# end: auto-generated types
 
 	def validate(self):
@@ -60,67 +73,63 @@ class LoyaltyPointEntry(Document):
 		if self.redeem_against:
 			return "Redeem"
 
-		return "Earn" if self.invoice else "Adjustment"
+		return "Earn" if self.voucher_no else "Adjustment"
 
 
-def add_loyalty_point_entry(values: dict) -> LoyaltyPointEntry:
-	"""Add one row to the points ledger. Rows are never changed or deleted after this."""
-	entry = frappe.get_doc({"doctype": "Loyalty Point Entry", **values})
+def make_entry(args: dict) -> LoyaltyPointEntry:
+	"""Write one submitted points row. As in GL Entry, a row is never changed or deleted later."""
+	entry = frappe.new_doc("Loyalty Point Entry")
+	entry.update(args)
 	entry.flags.ignore_permissions = True
-	entry.insert()
+	if entry.is_cancelled:
+		entry.flags.ignore_links = True
+	entry.submit()
 	return entry
 
 
-def make_reverse_entries(voucher_type: str, voucher_no: str) -> int:
-	"""Cancel the live rows of a voucher the way GL Entry does.
+def make_reverse_loyalty_point_entries(voucher_type: str, voucher_no: str) -> int:
+	"""Cancel the voucher's points rows the way `make_reverse_gl_entries` does.
 
-	Flag each row as cancelled and add a flagged row with the opposite points. Readers that skip
-	cancelled rows see neither row, and a raw sum of all rows stays correct.
-	Return the number of rows cancelled.
+	Flag each row as cancelled and add a flagged mirror row with the opposite points. Readers skip
+	both, and a raw sum of all rows stays correct. Return the number of rows cancelled.
 	"""
-	entries = frappe.get_all(
-		"Loyalty Point Entry",
-		filters={"invoice_type": voucher_type, "invoice": voucher_no, "is_cancelled": 0},
-		fields=["*"],
-	)
+	entries = get_live_entries(voucher_type, voucher_no)
 	if not entries:
 		return 0
 
-	lpe = frappe.qb.DocType("Loyalty Point Entry")
-	(
-		frappe.qb.update(lpe).set(lpe.is_cancelled, 1).where(lpe.name.isin([entry.name for entry in entries]))
-	).run()
-
+	set_as_cancel(voucher_type, voucher_no)
 	for entry in entries:
-		add_loyalty_point_entry(get_reverse_entry(entry))
+		make_entry(get_reverse_entry(entry))
 
 	return len(entries)
 
 
+def set_as_cancel(voucher_type: str, voucher_no: str) -> None:
+	lpe = frappe.qb.DocType("Loyalty Point Entry")
+	(
+		frappe.qb.update(lpe)
+		.set(lpe.is_cancelled, 1)
+		.set(lpe.modified, now())
+		.set(lpe.modified_by, frappe.session.user)
+		.where((lpe.voucher_type == voucher_type) & (lpe.voucher_no == voucher_no) & (lpe.is_cancelled == 0))
+	).run()
+
+
+def get_live_entries(voucher_type: str, voucher_no: str) -> list[dict]:
+	lpe = frappe.qb.DocType("Loyalty Point Entry")
+	return (
+		frappe.qb.from_(lpe)
+		.select("*")
+		.where((lpe.voucher_type == voucher_type) & (lpe.voucher_no == voucher_no) & (lpe.is_cancelled == 0))
+		.for_update()
+	).run(as_dict=True)
+
+
 def get_reverse_entry(entry: dict) -> dict:
-	values = {
-		field: entry[field]
-		for field in (
-			"company",
-			"customer",
-			"loyalty_program",
-			"loyalty_program_tier",
-			"invoice_type",
-			"invoice",
-			"redeem_against",
-			"earn_rate",
-			"expiry_date",
-			"posting_date",
-		)
-	}
+	values = {field: entry[field] for field in COPIED_FIELDS}
 	values.update({field: -1 * (entry[field] or 0) for field in SIGNED_FIELDS})
-	values.update(
-		{
-			"entry_type": REVERSE_ENTRY_TYPES.get(entry.entry_type, entry.entry_type),
-			"reversal_of": entry.name,
-			"is_cancelled": 1,
-		}
-	)
+	values["remarks"] = f"On cancellation of {entry.voucher_no}"
+	values["is_cancelled"] = 1
 	return values
 
 
@@ -138,7 +147,14 @@ def get_loyalty_point_entries(customer, loyalty_program, company, expiry_date=No
 			"company": company,
 			"is_cancelled": 0,
 		},
-		fields=["name", "loyalty_points", "expiry_date", "loyalty_program_tier", "invoice_type", "invoice"],
+		fields=[
+			"name",
+			"loyalty_points",
+			"expiry_date",
+			"loyalty_program_tier",
+			"voucher_type",
+			"voucher_no",
+		],
 		order_by="expiry_date",
 	)
 
