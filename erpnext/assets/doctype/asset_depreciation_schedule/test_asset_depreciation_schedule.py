@@ -1149,6 +1149,7 @@ class TestAssetDepreciationSchedule(ERPNextTestSuite):
 
 	@ERPNextTestSuite.change_settings("Accounts Settings", {"calculate_depr_using_total_days": 0})
 	def test_asset_sale_in_final_partial_period(self):
+		disposal_account = frappe.get_cached_value("Company", "_Test Company", "disposal_account")
 		for salvage_value, partial_depreciation, full_depreciation in (
 			(0, 12444.45, 18666.67),
 			(12000, 11200, 16800),
@@ -1202,7 +1203,7 @@ class TestAssetDepreciationSchedule(ERPNextTestSuite):
 								flt(120000 - original_value + depreciation, 2),
 								0,
 							),
-							("_Test Gain/Loss on Asset Disposal - _TC", max(-gain, 0), max(gain, 0)),
+							(disposal_account, max(-gain, 0), max(gain, 0)),
 						],
 					)
 
