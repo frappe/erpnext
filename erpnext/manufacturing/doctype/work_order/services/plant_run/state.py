@@ -181,7 +181,10 @@ class PlantRunState:
 	def get_expected_qty(self, stage, card):
 		if not card or card.docstatus != 0:
 			return 0
-		return self.flow.get_planned_output(stage.idx, self.flow.get_card_share(stage.idx, card))
+		expected = self.flow.get_planned_output(stage.idx, self.flow.get_card_share(stage.idx, card))
+		if card.skip_material_transfer or any(flt(row.transferred_qty) for row in card.materials):
+			return min(expected, flt(card.for_quantity))
+		return expected
 
 	def get_entries(self):
 		entry = frappe.qb.DocType("Stock Entry")

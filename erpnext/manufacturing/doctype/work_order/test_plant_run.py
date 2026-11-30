@@ -526,6 +526,8 @@ class TestPlantRun(ERPNextTestSuite):
 		run_stage(work_order, 180, 150, output_qty=1500, pending_qty=500, stage=1)
 		self.assertTrue(PlantRun(work_order.name).get_flow().can_start(2))
 
+		state = PlantRunState(PlantRun(work_order.name)).as_dict()
+		self.assertEqual(state.stages[1].output.expected_qty, 1500)
 		self.produce_open_lot(work_order, 2, 140)
 		self.assertEqual(PlantRun(work_order.name).get_flow().get_done_qty(2), 1500)
 		self.produce_open_lot(work_order, 1, 120)

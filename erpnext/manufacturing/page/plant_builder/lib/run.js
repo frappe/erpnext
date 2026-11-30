@@ -101,7 +101,7 @@ export function useRun(workOrder) {
 	function seedLocal(data) {
 		data.stages.forEach((stage) => {
 			const waiting = stage.inputs.map((row) => row.waiting_qty).join();
-			const key = `${stage.job_card?.name}:${stage.phase}:${waiting}`;
+			const key = `${stage.job_card?.name}:${stage.phase}:${waiting}:${stage.output.expected_qty}`;
 			if (local.seeded[stage.idx] === key) return;
 			local.seeded[stage.idx] = key;
 			local.picks[stage.idx] = {};
