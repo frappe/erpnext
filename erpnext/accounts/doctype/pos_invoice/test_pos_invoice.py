@@ -796,7 +796,7 @@ class TestPOSInvoice(POSInvoiceTestMixin):
 
 		lpe = frappe.get_doc(
 			"Loyalty Point Entry",
-			{"invoice_type": "POS Invoice", "invoice": inv.name, "customer": inv.customer},
+			{"voucher_type": "POS Invoice", "voucher_no": inv.name, "customer": inv.customer},
 		)
 		after_lp_details = get_loyalty_program_details_with_points(
 			inv.customer, company=inv.company, loyalty_program=inv.loyalty_program
@@ -864,7 +864,7 @@ class TestPOSInvoice(POSInvoiceTestMixin):
 
 		pos_lpe = frappe.get_doc(
 			"Loyalty Point Entry",
-			{"invoice_type": "POS Invoice", "invoice": pos_inv.name, "customer": customer_name},
+			{"voucher_type": "POS Invoice", "voucher_no": pos_inv.name, "customer": customer_name},
 		)
 		self.assertEqual(pos_lpe.loyalty_points, 10)
 
@@ -876,7 +876,7 @@ class TestPOSInvoice(POSInvoiceTestMixin):
 
 		si_lpe = frappe.get_doc(
 			"Loyalty Point Entry",
-			{"invoice_type": "Sales Invoice", "invoice": si.name, "loyalty_points": ("<", 0)},
+			{"voucher_type": "Sales Invoice", "voucher_no": si.name, "loyalty_points": ("<", 0)},
 		)
 		self.assertEqual(si_lpe.loyalty_points, -5)
 		self.assertEqual(si_lpe.redeem_against, pos_lpe.name)

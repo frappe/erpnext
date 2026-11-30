@@ -617,6 +617,7 @@ class SalesInvoice(SellingController):
 		self.ignore_linked_doctypes = (
 			"GL Entry",
 			"Stock Ledger Entry",
+			"Loyalty Point Entry",
 			"Repost Item Valuation",
 			"Repost Payment Ledger",
 			"Repost Payment Ledger Items",

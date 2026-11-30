@@ -6,12 +6,12 @@ import frappe
 from frappe.query_builder.functions import Sum
 from frappe.utils import add_days, cint, flt, getdate, today
 
+from erpnext.accounts.doctype.accounts_settings.accounts_settings import (
+	toggle_loyalty_point_program_section,
+)
 from erpnext.accounts.doctype.loyalty_program.loyalty_program import (
 	get_loyalty_details,
 	get_loyalty_program_details_with_points,
-)
-from erpnext.accounts.doctype.accounts_settings.accounts_settings import (
-	toggle_loyalty_point_program_section,
 )
 from erpnext.accounts.party import get_dashboard_info
 from erpnext.patches.v16_0.enable_loyalty_point_program_if_in_use import (
@@ -34,8 +34,8 @@ class TestLoyaltyProgram(ERPNextTestSuite):
 		lpe = frappe.get_doc(
 			"Loyalty Point Entry",
 			{
-				"invoice_type": "Sales Invoice",
-				"invoice": si_original.name,
+				"voucher_type": "Sales Invoice",
+				"voucher_no": si_original.name,
 				"customer": si_original.customer,
 			},
 		)
@@ -56,11 +56,11 @@ class TestLoyaltyProgram(ERPNextTestSuite):
 
 		lpe_redeem = frappe.get_doc(
 			"Loyalty Point Entry",
-			{"invoice_type": "Sales Invoice", "invoice": si_redeem.name, "redeem_against": lpe.name},
+			{"voucher_type": "Sales Invoice", "voucher_no": si_redeem.name, "redeem_against": lpe.name},
 		)
 		lpe_earn = frappe.get_doc(
 			"Loyalty Point Entry",
-			{"invoice_type": "Sales Invoice", "invoice": si_redeem.name, "name": ["!=", lpe_redeem.name]},
+			{"voucher_type": "Sales Invoice", "voucher_no": si_redeem.name, "name": ["!=", lpe_redeem.name]},
 		)
 
 		self.assertEqual(lpe_earn.loyalty_points, earned_after_redemption)
@@ -90,8 +90,8 @@ class TestLoyaltyProgram(ERPNextTestSuite):
 		lpe = frappe.get_doc(
 			"Loyalty Point Entry",
 			{
-				"invoice_type": "Sales Invoice",
-				"invoice": si_original.name,
+				"voucher_type": "Sales Invoice",
+				"voucher_no": si_original.name,
 				"customer": si_original.customer,
 			},
 		)
@@ -112,11 +112,11 @@ class TestLoyaltyProgram(ERPNextTestSuite):
 
 		lpe_redeem = frappe.get_doc(
 			"Loyalty Point Entry",
-			{"invoice_type": "Sales Invoice", "invoice": si_redeem.name, "redeem_against": lpe.name},
+			{"voucher_type": "Sales Invoice", "voucher_no": si_redeem.name, "redeem_against": lpe.name},
 		)
 		lpe_earn = frappe.get_doc(
 			"Loyalty Point Entry",
-			{"invoice_type": "Sales Invoice", "invoice": si_redeem.name, "name": ["!=", lpe_redeem.name]},
+			{"voucher_type": "Sales Invoice", "voucher_no": si_redeem.name, "name": ["!=", lpe_redeem.name]},
 		)
 
 		self.assertEqual(lpe_earn.loyalty_points, earned_after_redemption)
@@ -137,14 +137,19 @@ class TestLoyaltyProgram(ERPNextTestSuite):
 
 		lpe = frappe.get_doc(
 			"Loyalty Point Entry",
-			{"invoice_type": "Sales Invoice", "invoice": si.name, "customer": si.customer},
+			{"voucher_type": "Sales Invoice", "voucher_no": si.name, "customer": si.customer},
 		)
 		self.assertEqual(True, lpe is not None)
 
 		# cancelling sales invoice keeps the row and flags it
 		si.cancel()
 		self.assertEqual(frappe.db.get_value("Loyalty Point Entry", lpe.name, "is_cancelled"), 1)
-		self.assertTrue(frappe.db.exists("Loyalty Point Entry", {"reversal_of": lpe.name}))
+		self.assertTrue(
+			frappe.db.exists(
+				"Loyalty Point Entry",
+				{"voucher_no": si.name, "loyalty_points": -lpe.loyalty_points, "is_cancelled": 1},
+			)
+		)
 
 	def test_sales_invoice_return(self):
 		frappe.db.set_value("Customer", "Test Loyalty Customer", "loyalty_program", "Test Single Loyalty")
@@ -158,8 +163,8 @@ class TestLoyaltyProgram(ERPNextTestSuite):
 		lpe_original = frappe.get_doc(
 			"Loyalty Point Entry",
 			{
-				"invoice_type": "Sales Invoice",
-				"invoice": si_original.name,
+				"voucher_type": "Sales Invoice",
+				"voucher_no": si_original.name,
 				"customer": si_original.customer,
 			},
 		)
@@ -174,14 +179,14 @@ class TestLoyaltyProgram(ERPNextTestSuite):
 		si_return.submit()
 
 		# fetch original invoice again as its status would have been updated
-		si_original = frappe.get_doc("Sales Invoice", lpe_original.invoice)
+		si_original = frappe.get_doc("Sales Invoice", lpe_original.voucher_no)
 
 		earned_points = get_points_earned(si_original)
 		lpe_after_return = frappe.get_doc(
 			"Loyalty Point Entry",
 			{
-				"invoice_type": "Sales Invoice",
-				"invoice": si_original.name,
+				"voucher_type": "Sales Invoice",
+				"voucher_no": si_original.name,
 				"customer": si_original.customer,
 			},
 		)
@@ -288,7 +293,7 @@ class TestLoyaltyProgram(ERPNextTestSuite):
 		)
 		self.assertEqual(after.loyalty_points, before.loyalty_points + 10)
 		self.assertEqual(
-			getdate(frappe.db.get_value("Loyalty Point Entry", {"invoice": si.name}, "expiry_date")),
+			getdate(frappe.db.get_value("Loyalty Point Entry", {"voucher_no": si.name}, "expiry_date")),
 			getdate("9999-12-31"),
 		)
 
@@ -357,8 +362,12 @@ class TestLoyaltyProgram(ERPNextTestSuite):
 		si.submit()
 
 		self.assertEqual(si.loyalty_program, "Test Single Loyalty")
-		self.assertEqual(frappe.db.get_value("Customer", customer.name, "loyalty_program"), "Test Single Loyalty")
-		self.assertEqual(frappe.db.get_value("Loyalty Point Entry", {"invoice": si.name}, "loyalty_points"), 10)
+		self.assertEqual(
+			frappe.db.get_value("Customer", customer.name, "loyalty_program"), "Test Single Loyalty"
+		)
+		self.assertEqual(
+			frappe.db.get_value("Loyalty Point Entry", {"voucher_no": si.name}, "loyalty_points"), 10
+		)
 
 	def test_invoice_of_other_company_earns_no_points(self):
 		program = make_loyalty_program(
@@ -374,7 +383,7 @@ class TestLoyaltyProgram(ERPNextTestSuite):
 		si.submit()
 
 		self.assertEqual(si.loyalty_program, program.name)
-		self.assertFalse(frappe.db.exists("Loyalty Point Entry", {"invoice": si.name}))
+		self.assertFalse(frappe.db.exists("Loyalty Point Entry", {"voucher_no": si.name}))
 
 	def test_disabled_program_earns_and_redeems_nothing(self):
 		frappe.db.set_value("Customer", "Test Loyalty Customer", "loyalty_program", "Test Single Loyalty")
@@ -387,7 +396,7 @@ class TestLoyaltyProgram(ERPNextTestSuite):
 			si_disabled = create_sales_invoice_record()
 			si_disabled.insert()
 			si_disabled.submit()
-			self.assertFalse(frappe.db.exists("Loyalty Point Entry", {"invoice": si_disabled.name}))
+			self.assertFalse(frappe.db.exists("Loyalty Point Entry", {"voucher_no": si_disabled.name}))
 
 			si_redeem = create_sales_invoice_record()
 			si_redeem.redeem_loyalty_points = 1
@@ -452,7 +461,7 @@ class TestLoyaltyProgram(ERPNextTestSuite):
 				"loyalty_program": "Test Single Loyalty",
 			}
 		).insert()
-		make_points_entry(customer.name, "Test Single Loyalty", 30, invoice_type="POS Invoice")
+		make_points_entry(customer.name, "Test Single Loyalty", 30, voucher_type="POS Invoice")
 		# not yet usable today, so not shown
 		make_points_entry(customer.name, "Test Single Loyalty", 40, posting_date=add_days(today(), 3))
 
@@ -559,14 +568,14 @@ def is_loyalty_program_setting_on():
 	return frappe.db.get_single_value("Accounts Settings", "enable_loyalty_point_program", cache=False)
 
 
-def make_points_entry(customer, loyalty_program, points, invoice_type="Sales Invoice", posting_date=None):
+def make_points_entry(customer, loyalty_program, points, voucher_type="Sales Invoice", posting_date=None):
 	return frappe.get_doc(
 		{
 			"doctype": "Loyalty Point Entry",
 			"loyalty_program": loyalty_program,
 			"customer": customer,
 			"entry_type": "Earn",
-			"invoice_type": invoice_type,
+			"voucher_type": voucher_type,
 			"loyalty_points": points,
 			"expiry_date": add_days(today(), 10),
 			"posting_date": posting_date or today(),
