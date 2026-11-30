@@ -428,14 +428,10 @@ class SalesOrder(SellingController):
 			}
 		)
 
-<<<<<<< HEAD
-		if cint(frappe.db.get_single_value("Selling Settings", "maintain_same_sales_rate")):
-=======
 		self.validate_maintain_same_rate()
 
 	def validate_maintain_same_rate(self):
-		if cint(frappe.get_single_value("Selling Settings", "maintain_same_sales_rate")):
->>>>>>> 098575e (fix: run max discount and same rate checks in Update Items)
+		if cint(frappe.db.get_single_value("Selling Settings", "maintain_same_sales_rate")):
 			self.validate_rate_with_reference_doc([["Quotation", "prevdoc_docname", "quotation_item"]])
 
 	def update_enquiry_status(self, prevdoc, flag):
