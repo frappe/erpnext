@@ -118,6 +118,7 @@ frappe.ui.form.on("Work Order", {
 		if (frm.doc.docstatus == 0 && frm.doc.bom_no) {
 			frappe.call({
 				method: "erpnext.manufacturing.doctype.work_order.work_order.check_if_scrap_warehouse_mandatory",
+				type: "GET",
 				args: {
 					bom_no: frm.doc.bom_no,
 				},
@@ -316,6 +317,106 @@ frappe.ui.form.on("Work Order", {
 		}
 	},
 
+<<<<<<< HEAD
+=======
+	add_change_finished_item_button: function (frm) {
+		if (
+			frm.doc.docstatus !== 1 ||
+			["Stopped", "Closed"].includes(frm.doc.status) ||
+			!frm.doc.__onload?.allow_alternative_finished_goods ||
+			!frm.doc.__onload?.has_alternative_finished_goods ||
+			!flt(frm.doc.produced_qty)
+		) {
+			return;
+		}
+
+		frm.add_custom_button(__("Change Finished Item"), () => {
+			frm.trigger("change_finished_item");
+		});
+	},
+
+	change_finished_item: function (frm) {
+		frappe.call({
+			method: "erpnext.manufacturing.doctype.work_order.mapper.get_fg_conversion_details",
+			type: "GET",
+			args: { work_order: frm.doc.name },
+			callback: function (r) {
+				if (!r.message.alternative_items.length) {
+					frappe.msgprint(
+						__(
+							"Please create Item Alternative records for the item {0} to change the finished item.",
+							[frappe.utils.get_form_link("Item", frm.doc.production_item, true)]
+						)
+					);
+					return;
+				}
+
+				if (!flt(r.message.available_qty)) {
+					frappe.msgprint(
+						__(
+							"The produced qty of the item {0} has already been converted or disassembled in full.",
+							[frm.doc.production_item.bold()]
+						)
+					);
+					return;
+				}
+
+				frm.events.show_change_finished_item_dialog(frm, r.message);
+			},
+		});
+	},
+
+	show_change_finished_item_dialog: function (frm, { alternative_items, available_qty }) {
+		const dialog = new frappe.ui.Dialog({
+			title: __("Change Finished Item"),
+			fields: [
+				{
+					fieldtype: "Link",
+					fieldname: "item_code",
+					label: __("Actual Finished Item"),
+					options: "Item",
+					reqd: 1,
+					default: alternative_items.length === 1 ? alternative_items[0] : undefined,
+					get_query: () => {
+						return { filters: { name: ["in", alternative_items] } };
+					},
+				},
+				{
+					fieldtype: "Float",
+					fieldname: "qty",
+					label: __("Qty to Convert"),
+					reqd: 1,
+					default: available_qty,
+					description: __("Available produced qty of the item {0} is {1}.", [
+						frm.doc.production_item.bold(),
+						cstr(available_qty).bold(),
+					]),
+				},
+			],
+			primary_action_label: __("Create Stock Entry"),
+			primary_action: (values) => {
+				dialog.hide();
+				frappe.call({
+					method: "erpnext.manufacturing.doctype.work_order.mapper.make_fg_conversion_entry",
+					args: {
+						work_order: frm.doc.name,
+						item_code: values.item_code,
+						qty: values.qty,
+					},
+					callback: function (r) {
+						if (!r.exc) {
+							let doc = frappe.model.sync(r.message);
+							frappe.set_route("Form", doc[0].doctype, doc[0].name);
+						}
+					},
+				});
+			},
+		});
+
+		dialog.show();
+	},
+
+>>>>>>> 4649709 (refactor: pass GET / QUERY on non commiting http calls)
 	create_stock_return_entry: function (frm) {
 		frappe.call({
 			method: "erpnext.manufacturing.doctype.work_order.work_order.make_stock_return_entry",
@@ -613,6 +714,7 @@ frappe.ui.form.on("Work Order", {
 		if (frm.doc.production_item) {
 			frappe.call({
 				method: "erpnext.manufacturing.doctype.work_order.work_order.get_item_details",
+				type: "QUERY",
 				args: {
 					item: frm.doc.production_item,
 					project: frm.doc.project,
@@ -707,6 +809,7 @@ frappe.ui.form.on("Work Order Item", {
 		} else if (row.source_warehouse) {
 			frappe.call({
 				method: "erpnext.stock.utils.get_latest_stock_qty",
+				type: "GET",
 				args: {
 					item_code: row.item_code,
 					warehouse: row.source_warehouse,
@@ -729,6 +832,7 @@ frappe.ui.form.on("Work Order Item", {
 		if (row.item_code) {
 			frappe.call({
 				method: "erpnext.stock.doctype.item.item.get_item_details",
+				type: "GET",
 				args: {
 					item_code: row.item_code,
 					company: frm.doc.company,
@@ -1042,6 +1146,7 @@ erpnext.work_order = {
 			let company = frm.doc.company;
 			frappe.call({
 				method: "erpnext.manufacturing.doctype.work_order.work_order.get_default_warehouse",
+				type: "GET",
 				args: {
 					company: company,
 				},

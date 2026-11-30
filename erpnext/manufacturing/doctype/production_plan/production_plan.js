@@ -516,6 +516,7 @@ frappe.ui.form.on("Production Plan", {
 	get_items_for_material_requests(frm, warehouses) {
 		frappe.call({
 			method: "erpnext.manufacturing.doctype.production_plan.production_plan.get_items_for_material_requests",
+			type: "QUERY",
 			freeze: true,
 			args: {
 				doc: frm.doc,
@@ -620,6 +621,7 @@ frappe.ui.form.on("Production Plan Item", {
 		if (row.item_code) {
 			frappe.call({
 				method: "erpnext.manufacturing.doctype.production_plan.production_plan.get_item_data",
+				type: "QUERY",
 				args: {
 					item_code: row.item_code,
 				},
@@ -638,7 +640,12 @@ frappe.ui.form.on("Material Request Plan Item", {
 		const row = locals[cdt][cdn];
 		if (row.warehouse && row.item_code && frm.doc.company) {
 			frappe.call({
+<<<<<<< HEAD
 				method: "erpnext.manufacturing.doctype.production_plan.production_plan.get_pooled_bin_details",
+=======
+				method: "erpnext.manufacturing.doctype.production_plan.services.planning_queries.get_pooled_bin_details",
+				type: "QUERY",
+>>>>>>> 4649709 (refactor: pass GET / QUERY on non commiting http calls)
 				args: {
 					row: row,
 					company: frm.doc.company,
@@ -683,6 +690,7 @@ frappe.ui.form.on("Production Plan Sales Order", {
 				callback(r) {
 					frappe.call({
 						method: "erpnext.manufacturing.doctype.production_plan.production_plan.get_so_details",
+						type: "QUERY",
 						args: { sales_order },
 						callback(r) {
 							const { transaction_date, customer, grand_total } = r.message;
@@ -709,7 +717,12 @@ frappe.ui.form.on("Production Plan Sub Assembly Item", {
 			};
 
 			frappe.call({
+<<<<<<< HEAD
 				method: "erpnext.manufacturing.doctype.production_plan.production_plan.get_pooled_bin_details",
+=======
+				method: "erpnext.manufacturing.doctype.production_plan.services.planning_queries.get_pooled_bin_details",
+				type: "QUERY",
+>>>>>>> 4649709 (refactor: pass GET / QUERY on non commiting http calls)
 				args: {
 					row: child_row,
 					company: frm.doc.company,

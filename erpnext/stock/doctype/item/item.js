@@ -333,6 +333,7 @@ frappe.ui.form.on("Item", {
 
 		frappe.call({
 			method: "erpnext.stock.doctype.item.item.get_asset_naming_series",
+			type: "GET",
 			callback: function (r) {
 				frm.set_value("is_stock_item", frm.doc.is_fixed_asset ? 0 : 1);
 				frm.events.set_asset_naming_series(frm, r.message);
@@ -477,6 +478,98 @@ function render_serial_batch_banner(wrapper) {
 }
 
 $.extend(erpnext.item, {
+<<<<<<< HEAD
+=======
+	populate_virtual_fields: function (frm, cdt, cdn, row) {
+		if (!frm.doc.item_group || !row.company) {
+			Object.values(virtual_field_map).forEach((vf) => frappe.model.set_value(cdt, cdn, vf, ""));
+			return;
+		}
+
+		const company = row.company;
+		const item_group = frm.doc.item_group;
+
+		frappe.call({
+			method: "frappe.client.get",
+			type: "QUERY",
+			args: { doctype: "Item Group", name: frm.doc.item_group },
+			freeze: false,
+			callback: function (r) {
+				if (!r.message) return;
+
+				const current_row = locals[cdt][cdn];
+				if (!current_row || current_row.company !== company || frm.doc.item_group !== item_group)
+					return;
+
+				const group_defaults =
+					(r.message.item_group_defaults || []).find((d) => d.company === company) || {};
+
+				// Set Item Group values immediately; collect fields that need company fallback
+				const needs_company_fallback = [];
+				Object.entries(virtual_field_map).forEach(([real_field, vf_field]) => {
+					if (group_defaults[real_field]) {
+						frappe.model.set_value(cdt, cdn, vf_field, group_defaults[real_field]);
+					} else {
+						frappe.model.set_value(cdt, cdn, vf_field, "");
+						needs_company_fallback.push(real_field);
+					}
+				});
+
+				if (!needs_company_fallback.length) {
+					setTimeout(() => erpnext.item.update_vf_labels(frm, cdn, {}), 50);
+					return;
+				}
+				frappe.call({
+					method: "erpnext.setup.doctype.item_group.item_group.get_company_resolved_defaults",
+					type: "GET",
+					args: { company: company },
+					freeze: false,
+					callback: function (cr) {
+						const current_row = locals[cdt][cdn];
+						if (
+							!current_row ||
+							current_row.company !== company ||
+							frm.doc.item_group !== item_group
+						)
+							return;
+
+						const company_defaults = cr.message || {};
+						const from_company = {};
+
+						needs_company_fallback.forEach((real_field) => {
+							const val = company_defaults[real_field] || "";
+							if (val) from_company[real_field] = val;
+							frappe.model.set_value(cdt, cdn, virtual_field_map[real_field], val || "—");
+						});
+
+						setTimeout(() => erpnext.item.update_vf_labels(frm, cdn, from_company), 50);
+					},
+				});
+			},
+		});
+	},
+
+	update_vf_labels: function (frm, cdn, from_company) {
+		const $grid_row = frm.fields_dict["item_defaults"].grid.wrapper.find(`.grid-row[data-name="${cdn}"]`);
+		if (!$grid_row.length) return;
+
+		Object.entries(virtual_field_map).forEach(([real_field, vf_field]) => {
+			const $label = $grid_row
+				.find(`[data-fieldname="${vf_field}"]`)
+				.find(".control-label, label")
+				.first();
+			if (!$label.length) return;
+
+			if (!$label.data("base-label")) {
+				$label.data("base-label", $label.text().trim());
+			}
+			const base = $label.data("base-label");
+
+			$label.text(from_company[real_field] ? `${base} (Company)` : `${base} (Item Group)`);
+		});
+	},
+
+>>>>>>> 4649709 (refactor: pass GET / QUERY on non commiting http calls)
 	setup_queries: function (frm) {
 		frm.fields_dict["item_defaults"].grid.get_field("expense_account").get_query = function (
 			doc,
@@ -982,6 +1075,7 @@ $.extend(erpnext.item, {
 			data.template = frm.doc.name;
 			frappe.call({
 				method: "erpnext.controllers.item_variant.get_variant",
+				type: "QUERY",
 				args: data,
 				callback: function (r) {
 					var doclist = frappe.model.sync(r.message);
@@ -1319,6 +1413,7 @@ $.extend(erpnext.item, {
 		d.set_primary_action(__("Create"), function (args) {
 			frappe.call({
 				method: "erpnext.controllers.item_variant.get_variant",
+				type: "QUERY",
 				btn: d.get_primary_btn(),
 				args: {
 					template: frm.doc.name,
@@ -1385,6 +1480,7 @@ $.extend(erpnext.item, {
 					var term = e.target.value;
 					frappe.call({
 						method: "erpnext.stock.doctype.item.item.get_item_attribute",
+						type: "GET",
 						args: {
 							parent: i,
 							attribute_value: term,
@@ -1454,6 +1550,7 @@ frappe.ui.form.on("UOM Conversion Detail", {
 		if (row.uom) {
 			frappe.call({
 				method: "erpnext.stock.doctype.item.item.get_uom_conv_factor",
+				type: "GET",
 				args: {
 					uom: row.uom,
 					stock_uom: frm.doc.stock_uom,
