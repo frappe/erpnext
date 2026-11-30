@@ -399,7 +399,7 @@ class ChildItemUpdater:
 				)
 
 	def _validate_item_codes_unchanged(self, data: list) -> None:
-		current_rows = {row.name: row for row in self.parent.get(self.child_docname)}
+		current_rows = {row.name: row for row in self.parent.items}
 		for d in data:
 			row = current_rows.get(d.get("docname"))
 			if row and d.get("item_code") and d.get("item_code") != row.item_code:
