@@ -3106,9 +3106,11 @@ class TestSerialandBatchBundlePermissions(FrappeTestCase):
 
 
 class TestBatchPickerPermissions(FrappeTestCase):
-	def setUp(self):
-		self.warehouses = ("_Test Warehouse - _TC", "_Test Warehouse 1 - _TC")
-		self.batch_item = make_item(
+	@classmethod
+	def setUpClass(cls):
+		super().setUpClass()
+		cls.warehouses = ("_Test Warehouse - _TC", "_Test Warehouse 1 - _TC")
+		cls.batch_item = make_item(
 			"_Test Batch Picker Item",
 			{
 				"has_batch_no": 1,
@@ -3117,18 +3119,18 @@ class TestBatchPickerPermissions(FrappeTestCase):
 				"is_stock_item": 1,
 			},
 		).name
-		self.serial_item = make_item(
+		cls.serial_item = make_item(
 			"_Test Serial Picker Item",
 			{"has_serial_no": 1, "serial_no_series": "BPPS-.#####", "is_stock_item": 1},
 		).name
-		for warehouse in self.warehouses:
-			make_stock_entry(item_code=self.batch_item, target=warehouse, qty=5, rate=100)
-			make_stock_entry(item_code=self.serial_item, target=warehouse, qty=3, rate=100)
-		self.fenced = make_fenced_user(
-			"batch-picker-fenced@example.com", ["Stock User"], [("Warehouse", self.warehouses[1])]
+		for warehouse in cls.warehouses:
+			make_stock_entry(item_code=cls.batch_item, target=warehouse, qty=5, rate=100)
+			make_stock_entry(item_code=cls.serial_item, target=warehouse, qty=3, rate=100)
+		cls.fenced = make_fenced_user(
+			"batch-picker-fenced@example.com", ["Stock User"], [("Warehouse", cls.warehouses[1])]
 		)
-		self.no_stock_role = make_fenced_user("batch-picker-projects@example.com", ["Projects User"])
-		self.website_user = make_fenced_user("batch-picker-website@example.com", [])
+		cls.no_stock_role = make_fenced_user("batch-picker-projects@example.com", ["Projects User"])
+		cls.website_user = make_fenced_user("batch-picker-website@example.com", [])
 
 	def get_auto_data(self, item, flag, qty, warehouse=None):
 		from erpnext.stock.doctype.serial_and_batch_bundle.serial_and_batch_bundle import get_auto_data
