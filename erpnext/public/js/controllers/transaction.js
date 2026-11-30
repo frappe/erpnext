@@ -3550,18 +3550,11 @@ erpnext.TransactionController = class TransactionController extends erpnext.taxe
 				if (r.message && r.message[0]) {
 					let dimensions = r.message[0].map((d) => d.fieldname);
 					dimensions.forEach((dim) => {
+						// Keep the form's own handler for a header field the dimension reuses, e.g. customer
 						const existing = this.frm.cscript[dim];
-						// Chain onto any existing trigger so party/field handlers keep running
 						this.frm.cscript[dim] = function (doc, cdt, cdn) {
-							const is_header = !cdt || cdt === (doc?.doctype || this.frm?.doctype);
-							const result =
-								is_header && typeof existing === "function"
-									? existing.call(this, doc, cdt, cdn)
-									: undefined;
-							if (doc && cdt && cdn) {
-								erpnext.utils.copy_value_in_all_rows(doc, cdt, cdn, "items", dim);
-							}
-							return result;
+							erpnext.utils.copy_value_in_all_rows(doc, cdt, cdn, "items", dim);
+							if (cdt === doc.doctype) return existing?.call(this, doc, cdt, cdn);
 						};
 					});
 				}
