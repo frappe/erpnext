@@ -4077,9 +4077,9 @@ class TestPickList(FrappeTestCase):
 
 	@change_settings("System Settings", {"apply_strict_user_permissions": 1})
 	def test_pick_list_query_follows_strict_user_permissions(self):
-		self.assert_pick_list_query_follows_user_permissions("strict-")
+		self.assert_pick_list_query_follows_user_permissions()
 
-	def assert_pick_list_query_follows_user_permissions(self, prefix=""):
+	def assert_pick_list_query_follows_user_permissions(self):
 		from frappe.core.doctype.user_permission.test_user_permission import create_user
 		from frappe.permissions import add_user_permission
 
@@ -4101,7 +4101,9 @@ class TestPickList(FrappeTestCase):
 		self.addCleanup(frappe.set_user, "Administrator")
 
 		for (allow, value, applicable_for), expected in visible.items():
-			email = f"{prefix}pick-list-query-{frappe.scrub(value)}-{frappe.scrub(applicable_for or 'all')}@example.com"
+			email = (
+				f"pick-list-query-{frappe.scrub(value)}-{frappe.scrub(applicable_for or 'all')}@example.com"
+			)
 			user = create_user(email, "Stock User").name
 			add_user_permission(allow, value, user, applicable_for=applicable_for)
 
