@@ -1128,7 +1128,7 @@ class StockController(AccountsController):
 		qty=0,
 		include_bundle=None,
 		exclude_serial_nos=None,
-<<<<<<< HEAD
+		exclude_batch_qty=None,
 	):
 		return make_bundle_for_material_transfer(
 			is_new=self.is_new(),
@@ -1143,23 +1143,7 @@ class StockController(AccountsController):
 			qty=qty,
 			include_bundle=include_bundle,
 			exclude_serial_nos=exclude_serial_nos,
-=======
-		total_qty=0,
-		exclude_batch_qty=None,
-	):
-		from erpnext.stock.services.serial_batch_bundle_service import SerialBatchBundleService
-
-		return SerialBatchBundleService(self).make_package_for_transfer(
-			serial_and_batch_bundle,
-			warehouse,
-			type_of_transaction,
-			do_not_submit,
-			qty,
-			include_bundle,
-			exclude_serial_nos,
-			total_qty,
-			exclude_batch_qty,
->>>>>>> d6718df (fix(stock): map only the serial and batch still in transit on end transit)
+			exclude_batch_qty=exclude_batch_qty,
 		)
 
 	def get_return_stock_qty(self, row, qty, warehouse) -> float:
@@ -2535,12 +2519,6 @@ def make_bundle_for_material_transfer(**kwargs):
 	return bundle_doc.name
 
 
-<<<<<<< HEAD
-def get_unusable_outward_bundle_batches(bundles, posting_date):
-	bundle = frappe.qb.DocType("Serial and Batch Bundle")
-	entry = frappe.qb.DocType("Serial and Batch Entry")
-	batch = frappe.qb.DocType("Batch")
-=======
 def remove_batch_qty(bundle_doc, batch_qty):
 	"""Take the given qty of each batch off the bundle entries, dropping the entries used up."""
 	batch_qty = defaultdict(float, batch_qty)
@@ -2558,9 +2536,10 @@ def remove_batch_qty(bundle_doc, batch_qty):
 	bundle_doc.entries = keep
 
 
-def get_ledger_entry_times(voucher_detail_no, docstatus):
-	"""When a voucher row was submitted and, if cancelled, cancelled: its first and last stock ledger entries.
->>>>>>> d6718df (fix(stock): map only the serial and batch still in transit on end transit)
+def get_unusable_outward_bundle_batches(bundles, posting_date):
+	bundle = frappe.qb.DocType("Serial and Batch Bundle")
+	entry = frappe.qb.DocType("Serial and Batch Entry")
+	batch = frappe.qb.DocType("Batch")
 
 	return (
 		frappe.qb.from_(entry)
