@@ -1806,9 +1806,9 @@ class TestDeliveryNote(FrappeTestCase):
 		self.assertEqual(dn.status, "To Bill")
 
 	def test_credit_note_against_so_bills_no_later_dn(self):
-		from erpnext.accounts.doctype.sales_invoice.mapper import make_delivery_note as make_dn_from_si
-		from erpnext.selling.doctype.sales_order.mapper import make_delivery_note as make_dn_from_so
-		from erpnext.selling.doctype.sales_order.mapper import make_sales_invoice as make_si_from_so
+		from erpnext.accounts.doctype.sales_invoice.sales_invoice import make_delivery_note as make_dn_from_si
+		from erpnext.selling.doctype.sales_order.sales_order import make_delivery_note as make_dn_from_so
+		from erpnext.selling.doctype.sales_order.sales_order import make_sales_invoice as make_si_from_so
 
 		frappe.db.set_single_value("Stock Settings", "allow_negative_stock", 1)
 		so = make_sales_order(qty=10)
