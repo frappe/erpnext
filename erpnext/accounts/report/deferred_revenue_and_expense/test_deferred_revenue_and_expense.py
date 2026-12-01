@@ -412,6 +412,17 @@ class TestDeferredRevenueAndExpense(ERPNextTestSuite, AccountsTestMixin):
 				self.assertEqual(row["apr_2021"], 500)
 				self.assertEqual(row["may_2021"], 0)
 
+	@ERPNextTestSuite.change_settings("Accounts Settings", {"book_deferred_entries_based_on": "Months"})
+	def test_forecast_last_month_ending_mid_month(self):
+		# 2.5 months, 3,040 a month; 1-15 June is the remainder
+		si = self.make_deferred_sales_invoice("2021-04-01", "2021-06-15", 7600)
+
+		row = next(
+			row for row in self.get_report_rows("2021-04-01", "2021-06-30") if row.get("name") == si.name
+		)
+
+		self.assertEqual([row["apr_2021"], row["may_2021"], row["jun_2021"]], [3040, 3040, 1520])
+
 	def make_deferred_sales_invoice(self, service_start_date, service_end_date, rate, customer=None):
 		si = create_sales_invoice(
 			company=self.company,
