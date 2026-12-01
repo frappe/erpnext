@@ -1712,7 +1712,9 @@ class TestWorkOrder(FrappeTestCase):
 		make_bom(item=fg_item, raw_materials=[rm_item])
 		user = make_user_with_roles("wo-manufacturing-user@example.com", "Manufacturing User")
 		with self.set_user(user):
-			wo = make_wo_order_test_record(item=fg_item, qty=2, batch_size=1, skip_transfer=1)
+			wo = make_wo_order_test_record(
+				item=fg_item, qty=2, batch_size=1, skip_transfer=1, source_warehouse="_Test Warehouse - _TC"
+			)
 
 		self.assertEqual(frappe.db.count("Batch", {"reference_name": wo.name}), 2)
 

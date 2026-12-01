@@ -365,7 +365,11 @@ def make_scheduled_job_card(workstation_name, shifts, minutes, planned_start, ho
 		qty=qty,
 		planned_start_date=planned_start,
 		skip_transfer=1,
+<<<<<<< HEAD
 		from_wip_warehouse=1,
+=======
+		source_warehouse="_Test Warehouse - _TC",
+>>>>>>> 27e7777 (test: set source warehouse on Work Orders submitted in other tests)
 	)
 	return frappe.get_doc("Job Card", {"work_order": work_order.name})
 
