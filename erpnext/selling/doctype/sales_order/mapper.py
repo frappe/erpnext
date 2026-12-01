@@ -1070,10 +1070,10 @@ def create_pick_list(source_name: str, target_doc: str | dict | Document | None 
 
 	precision = frappe.get_precision("Pick List Item", "stock_qty")
 
-	def get_qty_to_pick(stock_qty, picked_qty, delivered_qty, delivered_by_pick_lists) -> float:
+	def get_qty_to_pick(stock_qty, picked_qty, delivered_by_pick_lists, delivered_without_pick_list) -> float:
 		# a pick list's delivery is in its picked qty, unless it delivered more than it picked
 		picked_qty = max(flt(picked_qty), delivered_by_pick_lists)
-		return flt(stock_qty - picked_qty - max(delivered_qty - delivered_by_pick_lists, 0), precision)
+		return flt(stock_qty - picked_qty - max(delivered_without_pick_list, 0), precision)
 
 	def should_pick_packed_item(packed_item) -> bool:
 		# a bundle component is pickable only while its parent row is open, warehouse-delivered and has qty left
@@ -1088,21 +1088,29 @@ def create_pick_list(source_name: str, target_doc: str | dict | Document | None 
 		)
 
 	def get_packed_qty_to_pick(packed_item, parent) -> float:
-		# what is left on this component, as components of one bundle can be picked unevenly
-		delivered_qty = flt(packed_item.qty) * flt(parent.delivered_qty) / flt(parent.qty)
-		# a pick list delivers a repeated component from any of its rows, so each row takes its share
+		# components of one bundle can be picked unevenly; a delivery without a pick list is
+		# shared over the rows of a repeated component by qty
 		key = (parent.name, packed_item.item_code)
-		delivered_by_pick_lists = (
-			qty_delivered_by_pick_lists.get(key, 0) * flt(packed_item.qty) / component_qty[key]
+		delivered_without_pick_list = flt(packed_item.qty) * (
+			flt(parent.delivered_qty) / flt(parent.qty)
+			- qty_delivered_by_pick_lists.get(key, 0) / component_qty[key]
 		)
 		return get_qty_to_pick(
-			flt(packed_item.qty), packed_item.picked_qty, delivered_qty, delivered_by_pick_lists
+			flt(packed_item.qty),
+			packed_item.picked_qty,
+			qty_delivered_by_pick_lists.get(packed_item.name, 0),
+			delivered_without_pick_list,
 		)
 
 	def get_item_stock_qty_to_pick(item) -> float:
 		delivered_qty = flt(item.delivered_qty) * flt(item.conversion_factor)
 		delivered_by_pick_lists = qty_delivered_by_pick_lists.get((item.name, item.item_code), 0)
-		return get_qty_to_pick(flt(item.stock_qty), item.picked_qty, delivered_qty, delivered_by_pick_lists)
+		return get_qty_to_pick(
+			flt(item.stock_qty),
+			item.picked_qty,
+			delivered_by_pick_lists,
+			delivered_qty - delivered_by_pick_lists,
+		)
 
 	def update_item_quantity(source, target, source_parent) -> None:
 		# worked out in stock UOM, as a remainder rounded in the order's UOM may not convert to whole units
@@ -1170,14 +1178,16 @@ def create_pick_list(source_name: str, target_doc: str | dict | Document | None 
 
 
 def get_qty_delivered_by_pick_lists(sales_order: str) -> dict:
-	"""Stock qty delivered from submitted pick lists, by order row and item."""
+	"""Stock qty delivered from submitted pick lists, by order row and item, and by bundle component row."""
 	delivered_qty = defaultdict(float)
 	for row in frappe.get_all(
 		"Pick List Item",
 		filters={"sales_order": sales_order, "docstatus": 1, "delivered_qty": (">", 0)},
-		fields=["sales_order_item", "item_code", "delivered_qty"],
+		fields=["sales_order_item", "product_bundle_item", "item_code", "delivered_qty"],
 	):
 		delivered_qty[(row.sales_order_item, row.item_code)] += flt(row.delivered_qty)
+		if row.product_bundle_item:
+			delivered_qty[row.product_bundle_item] += flt(row.delivered_qty)
 
 	return delivered_qty
 
