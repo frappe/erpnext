@@ -196,6 +196,7 @@ frappe.ui.form.on("Journal Entry", {
 
 	posting_date: function (frm) {
 		if (!frm.doc.multi_currency || !frm.doc.posting_date) return;
+		if (frm.doc.voucher_type === "Exchange Gain Or Loss") return;
 
 		$.each(frm.doc.accounts || [], function (i, row) {
 			erpnext.journal_entry.set_exchange_rate(frm, row.doctype, row.name);
@@ -574,9 +575,6 @@ $.extend(erpnext.journal_entry, {
 	},
 
 	set_debit_credit_in_company_currency: function (frm, cdt, cdn) {
-		// Exchange gain/loss journals adjust base and account currency amounts independently.
-		if (frm.doc.voucher_type === "Exchange Gain Or Loss" && frm.doc.multi_currency) return;
-
 		var row = locals[cdt][cdn];
 
 		frappe.model.set_value(
