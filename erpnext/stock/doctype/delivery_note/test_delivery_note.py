@@ -1956,6 +1956,36 @@ class TestDeliveryNote(ERPNextTestSuite):
 		dn.reload()
 		self.assertEqual(dn.per_billed, 20)
 
+	def test_return_in_stock_uom_is_billed_in_row_uom(self):
+		from erpnext.selling.doctype.sales_order.mapper import make_sales_invoice as make_si_from_so
+
+		# returned_qty is in stock UOM: 1 Box returned is 4 units, not 4 Boxes
+		item = make_item(
+			properties={"valuation_rate": 100}, uoms=[{"uom": "Box", "conversion_factor": 4}]
+		).name
+
+		def bill_and_return_one_of_two_boxes(rate, invoice_from_so):
+			so = make_sales_order(item_code=item, qty=2, uom="Box", do_not_save=True)
+			so.items[0].rate = so.items[0].price_list_rate = rate
+			so.submit()
+			dn = create_dn_against_so(so.name, 2)
+
+			si = make_si_from_so(so.name) if invoice_from_so else make_sales_invoice(dn.name)
+			si.items[0].qty = 1
+			si.submit()
+
+			dn_return = make_sales_return(dn.name)
+			dn_return.items[0].qty = -1
+			dn_return.submit()
+
+			dn.reload()
+			self.assertEqual(dn.items[0].returned_qty, 4)
+			self.assertEqual(dn.per_billed, 100)
+
+		bill_and_return_one_of_two_boxes(rate=100, invoice_from_so=False)
+		# Zero-amount, invoiced against the Sales Order: billed by qty
+		bill_and_return_one_of_two_boxes(rate=0, invoice_from_so=True)
+
 	def test_delivery_trip(self):
 		dn = create_delivery_note()
 		dt = make_delivery_trip(dn.name)

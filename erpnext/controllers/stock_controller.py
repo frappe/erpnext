@@ -508,17 +508,30 @@ class StockController(AccountsController):
 		self._update_percent_field(args, update_modified)
 
 	def get_delivery_note_billing_percentage(self):
+		from erpnext.stock.doctype.delivery_note.services.billing_status import get_returned_qty_in_row_uom
+
 		invoiced_qty_map = self.get_invoiced_qty_map()
 
 		# Read fresh values; billed_amt is set on the rows just before this runs.
 		items = frappe.get_all(
 			"Delivery Note Item",
 			filters={"parent": self.name, "parenttype": "Delivery Note"},
-			fields=["name", "qty", "returned_qty", "rate", "amount", "billed_amt", "closed"],
+			fields=[
+				"name",
+				"qty",
+				"returned_qty",
+				"conversion_factor",
+				"rate",
+				"amount",
+				"billed_amt",
+				"closed",
+			],
 		)
 		# A written off row leaves the basis. Once every row is written off there is
 		# nothing left to measure against, so fall back to the whole table.
 		items = [item for item in items if not item.closed] or items
+		for item in items:
+			item.returned_qty = get_returned_qty_in_row_uom(item)
 
 		# A zero-amount Delivery Note has no amount to bill against, so bill it by qty.
 		if not any(flt(item.amount) for item in items):
