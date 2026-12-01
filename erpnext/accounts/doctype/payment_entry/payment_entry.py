@@ -472,10 +472,22 @@ class PaymentEntry(AccountsController):
 			self.set(field, bank_data.account)
 
 	def validate_payment_type_with_outstanding(self):
-		total_outstanding = sum(d.allocated_amount for d in self.get("references"))
-		if total_outstanding < 0 and self.party_type == "Customer" and self.payment_type == "Receive":
+		total_outstanding = sum(flt(d.allocated_amount) for d in self.get("references"))
+		if total_outstanding >= 0:
+			return
+
+		if self.party_type == "Customer" and self.payment_type == "Receive":
 			frappe.throw(
 				_("Cannot receive from customer against negative outstanding"),
+				title=_("Incorrect Payment Type"),
+			)
+
+		# the party owes the company, so the money has to be received
+		if self.payment_type == "Pay" and erpnext.get_party_account_type(self.party_type) == "Payable":
+			frappe.throw(
+				_(
+					"Cannot pay {0} against a net negative outstanding. Receive the balance against the negative documents on their own."
+				).format(_(self.party_type)),
 				title=_("Incorrect Payment Type"),
 			)
 
