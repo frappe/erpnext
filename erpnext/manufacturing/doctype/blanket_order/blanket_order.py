@@ -27,6 +27,15 @@ ORDER_TYPE_BY_DOCTYPE = {
 }
 
 
+def get_effective_base_rate(item, price_list_rate) -> float:
+	"""Blanket order rate in the row's UOM if the row has one, else the price list rate."""
+	if item.parenttype in ORDER_TYPE_BY_DOCTYPE and item.blanket_order_rate:
+		return flt(
+			item.blanket_order_rate * (flt(item.conversion_factor) or 1), item.precision("price_list_rate")
+		)
+	return flt(price_list_rate)
+
+
 class BlanketOrder(Document):
 	# begin: auto-generated types
 	# This code is auto-generated. Do not modify anything in this block.
@@ -209,6 +218,18 @@ class BlanketOrder(Document):
 					frappe.bold(order_doc.get(order_party_field)),
 				)
 			)
+
+		self.validate_order_items(order_doc)
+
+	def validate_order_items(self, order_doc) -> None:
+		item_codes = {row.item_code for row in self.items}
+		for row in order_doc.get("items"):
+			if row.blanket_order == self.name and row.item_code not in item_codes:
+				frappe.throw(
+					_("Row #{0}: Item {1} is not in Blanket Order {2}").format(
+						row.idx, frappe.bold(row.item_code), frappe.bold(self.name)
+					)
+				)
 
 	def set_order_rates(self, order_doc) -> None:
 		rates = {row.item_code: flt(row.rate) for row in self.items}

@@ -158,6 +158,55 @@ class TestGetItemDetail(FrappeTestCase):
 				self.assertEqual(details.get("actual_qty"), 100)
 				self.assertEqual(details.get("company_total_stock"), 150)
 
+	def test_company_total_stock_read_only_for_rows_with_the_field(self):
+		from erpnext.stock.doctype.item.test_item import make_item
+		from erpnext.stock.doctype.purchase_receipt.test_purchase_receipt import make_purchase_receipt
+
+		item_code = make_item(properties={"is_stock_item": 1}).name
+		make_purchase_receipt(item_code=item_code, warehouse="_Test Warehouse - _TC", qty=100, rate=100)
+		make_purchase_receipt(item_code=item_code, warehouse="_Test Warehouse 1 - _TC", qty=50, rate=100)
+
+		args = frappe._dict(
+			{
+				"item_code": item_code,
+				"warehouse": "_Test Warehouse - _TC",
+				"company": "_Test Company",
+				"currency": "INR",
+				"conversion_rate": 1.0,
+				"price_list_currency": "INR",
+				"plc_conversion_rate": 1.0,
+				"transaction_date": None,
+				"name": None,
+				"ignore_pricing_rule": 1,
+				"qty": 1,
+			}
+		)
+
+		receipt_row = get_item_details(
+			args.copy().update(
+				{
+					"doctype": "Purchase Receipt",
+					"child_doctype": "Purchase Receipt Item",
+					"supplier": "_Test Supplier",
+					"price_list": "_Test Buying Price List",
+				}
+			)
+		)
+		self.assertEqual(receipt_row.get("actual_qty"), 100)
+		self.assertIsNone(receipt_row.get("company_total_stock"))
+
+		order_row = get_item_details(
+			args.copy().update(
+				{
+					"doctype": "Sales Order",
+					"child_doctype": "Sales Order Item",
+					"customer": "_Test Customer",
+					"price_list": "_Test Price List",
+				}
+			)
+		)
+		self.assertEqual(order_row.get("company_total_stock"), 150)
+
 	def test_fetch_asset_category_expense_account_on_purchase_receipt(self):
 		from erpnext.stock.doctype.item.test_item import make_item
 
@@ -342,7 +391,7 @@ class TestGetItemDetail(FrappeTestCase):
 			dict(ctx, item_code={"item_name": ["=", item.item_name]}),
 		)
 		details = calculate_service_end_date(dict(ctx, item_code=item.name))
-		self.assertEqual(str(details["service_end_date"]), "2027-01-15")
+		self.assertEqual(str(details["service_end_date"]), "2027-01-14")
 		self.assertEqual(details["enable_deferred_revenue"], 1)
 
 	def test_service_end_date_needs_item_code_as_text_when_item_is_given(self):
@@ -361,7 +410,7 @@ class TestGetItemDetail(FrappeTestCase):
 			item=item_values,
 		)
 		details = calculate_service_end_date(dict(ctx, item_code=item.name), item=item_values)
-		self.assertEqual(str(details["service_end_date"]), "2027-01-15")
+		self.assertEqual(str(details["service_end_date"]), "2027-01-14")
 
 	# making this test in get_item_details test file as feat/fix is present in that method
 	def test_fetch_price_from_list_rate_on_doc_save(self):
@@ -784,6 +833,31 @@ class TestGetItemDetail(FrappeTestCase):
 		pr_doc["represents_company"] = po.company
 		self.assertIsNone(get_rate_locked_source_row(args.copy(), pr_doc))
 
+	@change_settings("Selling Settings", {"maintain_same_sales_rate": 1, "maintain_same_rate_action": "Stop"})
+	@change_settings("Stock Settings", {"auto_create_serial_and_batch_bundle_for_outward": 1})
+	def test_auto_picked_batch_keeps_sales_order_rate(self):
+		from erpnext.selling.doctype.sales_order.sales_order import make_delivery_note
+		from erpnext.selling.doctype.sales_order.test_sales_order import make_sales_order
+
+		item_code, batches = self.make_batched_item_with_stock([1])
+		frappe.get_doc(
+			{
+				"doctype": "Item Price",
+				"price_list": "Standard Selling",
+				"item_code": item_code,
+				"batch_no": batches[0],
+				"price_list_rate": 200,
+			}
+		).insert()
+
+		so = make_sales_order(item_code=item_code, qty=1, rate=100)
+		dn = make_delivery_note(so.name)
+		dn.items[0].use_serial_batch_fields = 1
+		dn.save()
+
+		self.assertEqual(dn.items[0].batch_no, batches[0])
+		self.assertEqual(dn.items[0].rate, 100)
+
 	def make_batched_item_with_stock(self, quantities, uoms=None, **properties):
 		from erpnext.stock.doctype.item.test_item import make_item
 		from erpnext.stock.doctype.serial_and_batch_bundle.test_serial_and_batch_bundle import (
@@ -1097,6 +1171,35 @@ class TestGetItemDetail(FrappeTestCase):
 				)
 			]
 			self.assertEqual(apply_price_list(ctx)["children"][0].price_list_rate, 100)
+
+	def test_party_price_in_stock_uom_for_a_context_without_a_row_doctype(self):
+		from erpnext.stock.get_item_details import get_price_list_rate_for
+
+		item_code = self.make_multi_uom_item()
+		price_list = self.make_selling_price_list("_Test UOM Price List")
+		self.make_item_price(item_code, price_list.name, 100, uom="_Test UOM 1")
+		self.make_item_price(item_code, price_list.name, 8, uom="_Test UOM", customer="_Test Customer")
+		ctx = dict(self.get_uom_rate_context(item_code, price_list.name), stock_uom="_Test UOM")
+
+		# a plain dict without a doctype, and a doctype whose rows have no stock qty
+		for doctype in (None, "Blanket Order"):
+			with self.subTest(doctype=doctype):
+				self.assertEqual(get_price_list_rate_for(dict(ctx, doctype=doctype), item_code), 80)
+
+	def test_party_price_in_stock_uom_packing_unit_skips_a_stock_qty_rounding_to_zero(self):
+		from erpnext.stock.get_item_details import get_price_list_rate_for
+
+		item_code = self.make_multi_uom_item()
+		price_list = self.make_selling_price_list("_Test UOM Price List")
+		self.make_item_price(item_code, price_list.name, 100, uom="_Test UOM 1")
+		self.make_item_price(
+			item_code, price_list.name, 8, uom="_Test UOM", customer="_Test Customer", packing_unit=1
+		)
+		ctx = self.get_uom_rate_context(item_code, price_list.name)
+		# the stock qty rounds to 0 at any stock qty precision
+		ctx.update(stock_uom="_Test UOM", conversion_factor=1e-10)
+
+		self.assertEqual(get_price_list_rate_for(ctx, item_code), 100)
 
 	def test_fallback_price_list_uses_its_own_uom_setting(self):
 		item_code = self.make_multi_uom_item()

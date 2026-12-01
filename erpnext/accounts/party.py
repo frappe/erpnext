@@ -280,7 +280,11 @@ def set_address_details(
 				billing_address=party_details.company_address,
 				billing_address_display=(
 					party_details.company_address_display
-					or render_address(party_details.company_address, check_permissions=False)
+					or render_address(
+						party_details.company_address,
+						check_permissions=not ignore_permissions
+						and not is_company_address(party_details.company_address, company),
+					)
 				),
 				**get_fetch_values(doctype, "billing_address", party_details.company_address),
 			)
@@ -566,7 +570,7 @@ def get_party_advance_account(party_type, party, company):
 
 def get_party_account_currency(party_type, party, company):
 	def generator():
-		party_account = get_party_account(party_type, party, company)
+		party_account = find_party_account(party_type, party, company)
 		return frappe.get_cached_value("Account", party_account, "account_currency")
 
 	return frappe.local_cache("party_account_currency", (party_type, party, company), generator)
@@ -726,9 +730,6 @@ def get_due_date(posting_date, party_type, party, company=None, bill_date=None, 
 					due_date = get_due_date_from_template(template_name, posting_date, bill_date).strftime(
 						"%Y-%m-%d"
 					)
-	# If due date is calculated from bill_date, check this condition
-	if getdate(due_date) < getdate(posting_date):
-		due_date = posting_date
 	return due_date
 
 
@@ -769,7 +770,7 @@ def validate_due_date_with_template(posting_date, due_date, bill_date, template_
 	if not default_due_date:
 		return
 
-	if getdate(default_due_date) != getdate(posting_date) and getdate(due_date) > getdate(default_due_date):
+	if getdate(due_date) > getdate(default_due_date):
 		if frappe.db.get_single_value("Accounts Settings", "credit_controller") in frappe.get_roles():
 			party_type = "supplier" if doctype == "Purchase Invoice" else "customer"
 
@@ -784,7 +785,17 @@ def validate_due_date_with_template(posting_date, due_date, bill_date, template_
 
 
 @frappe.whitelist()
-def get_address_tax_category(tax_category=None, billing_address=None, shipping_address=None):
+def get_address_tax_category(
+	tax_category=None,
+	billing_address=None,
+	shipping_address=None,
+	party_type=None,
+	party=None,
+	pos_profile=None,
+):
+	if party and not tax_category:
+		tax_category = get_party_tax_category(party_type, party, pos_profile)
+
 	addr_tax_category_from = frappe.db.get_single_value(
 		"Accounts Settings", "determine_address_tax_category_from"
 	)
@@ -796,6 +807,18 @@ def get_address_tax_category(tax_category=None, billing_address=None, shipping_a
 			tax_category = frappe.db.get_value("Address", billing_address, "tax_category") or tax_category
 
 	return cstr(tax_category)
+
+
+def get_party_tax_category(party_type, party, pos_profile=None):
+	tax_category = None
+	if party_type in ("Customer", "Supplier"):
+		frappe.has_permission(party_type, "select", party, throw=True)
+		tax_category = frappe.db.get_value(party_type, party, "tax_category")
+
+	if not tax_category and pos_profile:
+		tax_category = frappe.db.get_value("POS Profile", pos_profile, "tax_category")
+
+	return tax_category
 
 
 @frappe.whitelist()
@@ -919,7 +942,8 @@ def validate_account_party_type(self):
 
 def get_dashboard_info(party_type, party, loyalty_program=None):
 	doctype = "Sales Invoice" if party_type == "Customer" else "Purchase Invoice"
-	if not frappe.has_permission(doctype, "read"):
+	# totals cover all of the party's invoices, so a shared invoice is not enough
+	if not frappe.has_permission(doctype, "read", ignore_share_permissions=True):
 		return None
 
 	current_fiscal_year = get_fiscal_year(nowdate(), as_dict=True)
@@ -1163,6 +1187,14 @@ def add_party_account(party_type, party, company, account):
 def render_address(address, check_permissions=True):
 	# nosemgrep: frappe-semgrep-rules.rules.security.frappe-codeinjection-eval -- calls a local function
 	return frappe.call(_render_address, address, check_permissions=check_permissions)
+
+
+def is_company_address(address, company):
+	# the company's own addresses render without Address read, as in frappe's get_company_address
+	return bool(company) and frappe.db.exists(
+		"Dynamic Link",
+		{"parenttype": "Address", "parent": address, "link_doctype": "Company", "link_name": company},
+	)
 
 
 def validate_party_currency_before_merging(party_type, old_party, new_party):

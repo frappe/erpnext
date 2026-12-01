@@ -255,6 +255,9 @@ class POSInvoice(SalesInvoice):
 		self.make_bundle_for_sales_purchase_return()
 		for table_name in ["items", "packed_items"]:
 			self.make_bundle_using_old_serial_batch_fields(table_name)
+
+		self.make_packed_item_bundles()
+		for table_name in ["items", "packed_items"]:
 			self.submit_serial_batch_bundle(table_name)
 
 		if self.coupon_code:
@@ -804,7 +807,7 @@ class POSInvoice(SalesInvoice):
 			update_multi_mode_option(self, pos_profile)
 			self.paid_amount = 0
 
-	@frappe.whitelist()
+	@frappe.whitelist(methods=["POST"])
 	def create_payment_request(self):
 		for pay in self.payments:
 			if pay.type == "Phone":
@@ -819,6 +822,7 @@ class POSInvoice(SalesInvoice):
 					pay_req = self.get_new_payment_request(pay)
 					pay_req.submit()
 				else:
+					pay_req.check_permission("email")
 					pay_req.request_phone_payment()
 
 				return pay_req
