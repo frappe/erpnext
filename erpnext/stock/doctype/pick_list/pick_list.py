@@ -99,7 +99,7 @@ class PickList(TransactionBase):
 				"join_field": "material_request_item",
 				"target_ref_field": "stock_qty",
 				"source_field": "picked_qty",
-				"validate_qty": False,
+				"validate_overflow": False,
 			}
 		]
 
