@@ -344,7 +344,12 @@ class TestAssetRepair(ERPNextTestSuite):
 
 		increase_in_asset_value = get_asset_value_after_depreciation(asset.name) - initial_asset_value
 		self.assertEqual(asset_repair.repair_cost, increase_in_asset_value)
+		self.assertEqual(asset.value_after_depreciation, asset.finance_books[0].value_after_depreciation)
 		self.assertNotEqual(asset.status, "Out of Order")
+
+		asset_repair.cancel()
+		asset.reload()
+		self.assertEqual(asset.value_after_depreciation, asset.finance_books[0].value_after_depreciation)
 
 	def test_purchase_invoice(self):
 		asset_repair = create_asset_repair(
