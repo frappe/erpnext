@@ -103,11 +103,17 @@ welcome_email = "erpnext.setup.utils.welcome_email"
 setup_wizard_requires = "assets/erpnext/js/setup_wizard.js"
 setup_wizard_stages = "erpnext.setup.setup_wizard.setup_wizard.get_setup_stages"
 
-after_install = "erpnext.setup.install.after_install"
+after_install = [
+	"erpnext.setup.install.after_install",
+	"erpnext.erpnext_integrations.connector.ensure_gateway_client",
+]
 
 after_app_install = "erpnext.setup.install.after_app_install"
 after_app_uninstall = "erpnext.setup.install.after_app_uninstall"
-after_migrate = "erpnext.setup.doctype.territory.territory.restrict_customer_territory_permissions"
+after_migrate = [
+	"erpnext.setup.doctype.territory.territory.restrict_customer_territory_permissions",
+	"erpnext.erpnext_integrations.connector.ensure_gateway_client",
+]
 
 # patches that must stop the migration when they fail, even with `bench migrate --skip-failing`
 never_skip_patches = [
