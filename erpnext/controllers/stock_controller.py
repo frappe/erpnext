@@ -523,8 +523,7 @@ class StockController(AccountsController):
 		# A zero-amount Delivery Note has no amount to bill against, so bill it by qty.
 		if not any(flt(item.amount) for item in items):
 			for item in items:
-				item.rate, item.amount = 1, item.qty
-				item.billed_amt = invoiced_qty_map.get(item.name, 0)
+				item.rate, item.amount, item.billed_amt = 1, item.qty, 0
 
 		total_amount = sum(flt(item.amount) for item in items)
 		total_returned = sum(flt(item.returned_qty) * flt(item.rate) for item in items)
