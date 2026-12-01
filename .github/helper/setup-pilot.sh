@@ -38,6 +38,11 @@ curl -fsSL -o "$pilot_tarball" https://github.com/frappe/pilot/releases/download
 echo "a77380b032344e132cac04b0c8c3ac111a7c6f16df5f70b8bef48cd800f9cc74  $pilot_tarball" | sha256sum --check --strict -
 tar -xzf "$pilot_tarball" -C "$HOME/pilot"
 
+mariadb_server=false
+if [ "$DB" = mariadb ] && [ "${TYPE:-}" = server ]; then
+    mariadb_server=true
+fi
+
 pilot new frappe-bench --frappe-branch "$frappebranch" --database "$DB" --admin-password 'PilotAdmin123!'
 bench_toml="$HOME/pilot/benches/frappe-bench/bench.toml"
 sed -i "s|\"https://github.com/frappe/frappe\"|\"https://github.com/${frappeuser}/frappe\"|" "$bench_toml"
@@ -62,6 +67,8 @@ if [ "$DB" = postgres ]; then
         wget -qO /tmp/wkhtmltox.deb https://github.com/wkhtmltopdf/packaging/releases/download/0.12.6.1-2/wkhtmltox_0.12.6.1-2.jammy_amd64.deb
         sudo apt-get install -y -qq /tmp/wkhtmltox.deb
     fi
+fi
+if [ "$DB" = postgres ] || "$mariadb_server"; then
     pilot -b frappe-bench frappe setup-chrome
 fi
 
@@ -73,12 +80,12 @@ git config --global --add safe.directory "$GITHUB_WORKSPACE/.git"
 
 # By commit: a pull_request checkout is a detached merge commit with no branch to clone.
 erpnext_commit=$(git -C "$GITHUB_WORKSPACE" rev-parse HEAD)
-if [ "$DB" = postgres ]; then
+if [ "$DB" = postgres ] || "$mariadb_server"; then
     pilot get-app https://github.com/frappe/payments --branch develop --skip-assets
 fi
 pilot get-app "$GITHUB_WORKSPACE" --branch "$erpnext_commit" --skip-assets
 
-if [ "$DB" = mariadb ]; then
+if [ "$DB" = mariadb ] && ! "$mariadb_server"; then
     mkdir -p sites/test_site
     jq 'del(.install_apps)' "$GITHUB_WORKSPACE/.github/helper/site_config_mariadb.json" > sites/test_site/site_config.json
     printf 'frappe\nerpnext\n' > sites/apps.txt
@@ -109,7 +116,7 @@ import json
 import os
 from pathlib import Path
 
-defaults = Path(os.environ["GITHUB_WORKSPACE"]) / ".github/helper/site_config_postgres.json"
+defaults = Path(os.environ["GITHUB_WORKSPACE"]) / f".github/helper/site_config_{os.environ['DB']}.json"
 site = Path("sites/test_site/site_config.json")
 settings = json.loads(defaults.read_text())
 for key in ("db_name", "db_password", "install_apps"):
