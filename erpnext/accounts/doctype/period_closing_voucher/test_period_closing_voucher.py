@@ -1022,6 +1022,29 @@ class TestPeriodClosingVoucher(ERPNextTestSuite):
 			self.make_period_closing_voucher_with_mapreduce(posting_date="2021-12-31")
 		)
 
+	@ERPNextTestSuite.change_settings("System Settings", {"currency_precision": "5"})
+	def test_account_total_does_not_drift_in_legacy_controller(self):
+		for _ in range(20):
+			self.make_income_entry("2021-03-15", 895842708.22968)
+
+		pcv = self.make_period_closing_voucher(posting_date="2021-12-31")
+
+		rows = frappe.get_all(
+			"GL Entry",
+			{"voucher_no": pcv.name, "is_cancelled": 0},
+			["account", "debit", "credit"],
+			as_list=True,
+		)
+		self.assertEqual(
+			sorted(tuple(row) for row in rows),
+			[
+				(pcv.closing_account_head, 0.0, 17916854164.5936),
+				("Sales - TPC", 17916854164.5936, 0.0),
+			],
+		)
+		sales = self.get_gl_balance("Sales - TPC", "2021-12-31")
+		self.assertEqual(sales.debit, sales.credit)
+
 	def test_future_closing_voucher_message_shows_full_name(self):
 		self.make_income_entry("2021-03-15", 1000)
 		pcv = self.make_period_closing_voucher(posting_date="2021-12-31")
