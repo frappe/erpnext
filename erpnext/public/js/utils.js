@@ -746,12 +746,7 @@ erpnext.utils.update_child_items = function (opts) {
 								rate: me.doc.rate || price_list_rate,
 								price_list_rate: price_list_rate,
 								bom_no: bom_no,
-<<<<<<< HEAD
-								warehouse: me.doc.docname ? me.doc.warehouse : warehouse,
-=======
-								description: me.doc.description || description,
 								warehouse: warehouse,
->>>>>>> fa05471 (refactor: drop dead warehouse fallback in Update Items item change)
 							});
 							dialog.fields_dict.trans_items.grid.refresh();
 						}

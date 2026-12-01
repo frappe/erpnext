@@ -4594,6 +4594,17 @@ def update_child_qty_rate(
 					)
 				)
 
+	def validate_item_codes_unchanged(doc, data):
+		current_rows = {row.name: row for row in doc.items}
+		for d in data:
+			row = current_rows.get(d.get("docname"))
+			if row and d.get("item_code") and d.get("item_code") != row.item_code:
+				frappe.throw(
+					_(
+						"Row #{0}: Cannot change the item of an existing row from {1} to {2}. Remove the row and add a new one instead."
+					).format(row.idx, frappe.bold(row.item_code), frappe.bold(d.get("item_code")))
+				)
+
 	def validate_workflow_conditions(doc):
 		workflow = get_workflow_name(doc.doctype)
 		if not workflow:
@@ -4773,6 +4784,7 @@ def update_child_qty_rate(
 	rows_with_kept_reservation = get_rows_with_kept_reservation(parent)
 	validate_parent_status(parent)
 	validate_rows_belong_to_parent(parent, data)
+	validate_item_codes_unchanged(parent, data)
 	validate_blanket_order_changes(parent, data)
 	validate_changed_uoms(parent, data, child_docname)
 
