@@ -160,6 +160,39 @@ class TestTaxesAndTotals(ERPNextTestSuite):
 				self.assertEqual(quotation.taxes[0].total, 1516)
 				self.assertEqual(quotation.grand_total, 1516)
 
+	@ERPNextTestSuite.change_settings("Accounts Settings", {"round_row_wise_tax": 0})
+	@ERPNextTestSuite.change_settings(
+		"System Settings", {"currency_precision": 2, "rounding_method": "Commercial Rounding"}
+	)
+	def test_commercial_rounding_of_accumulated_tax(self):
+		for item_rates, expected_tax in (
+			([108, 152], 23.08),
+			([104, 388], 43.67),
+			([100, 112, 152], 32.31),
+			([260], 23.08),
+		):
+			with self.subTest(item_rates=item_rates):
+				quotation = frappe.get_doc(
+					{
+						"doctype": "Quotation",
+						"company": "_Test Company",
+						"currency": "INR",
+						"conversion_rate": 1,
+						"items": [{"item_code": "_Test Item", "qty": 1, "rate": rate} for rate in item_rates],
+						"taxes": [
+							{
+								"charge_type": "On Net Total",
+								"account_head": "_Test Account Service Tax - _TC",
+								"rate": 8.875,
+							}
+						],
+					}
+				)
+				calculate_taxes_and_totals(quotation)
+
+				self.assertEqual(quotation.taxes[0].tax_amount, expected_tax)
+				self.assertEqual(quotation.taxes[0].tax_amount_after_discount_amount, expected_tax)
+
 	def test_regional_round_off_accounts(self):
 		"""
 		Regional overrides cannot extend the list in-place — the return
