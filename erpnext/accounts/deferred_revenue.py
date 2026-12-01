@@ -303,22 +303,26 @@ def calculate_monthly_amount(
 		already_booked_amount, already_booked_amount_in_account_currency = get_already_booked_amount(
 			doc, item
 		)
-		base_amount = flt(item.base_net_amount / actual_months, item.precision("base_net_amount"))
-
-		if base_amount + already_booked_amount > item.base_net_amount:
-			base_amount = item.base_net_amount - already_booked_amount
-
-		if account_currency == doc.company_currency:
-			amount = base_amount
-		else:
-			amount = flt(item.net_amount / actual_months, item.precision("net_amount"))
-			if amount + already_booked_amount_in_account_currency > item.net_amount:
-				amount = item.net_amount - already_booked_amount_in_account_currency
+		# A service shorter than a month has a monthly amount above the row amount
+		base_amount = min(
+			flt(item.base_net_amount / actual_months, item.precision("base_net_amount")), item.base_net_amount
+		)
+		amount = min(flt(item.net_amount / actual_months, item.precision("net_amount")), item.net_amount)
 
 		if get_first_day(start_date) != start_date or get_last_day(end_date) != end_date:
 			partial_month = get_part_of_month(start_date, end_date)
 			base_amount = flt(partial_month * base_amount, item.precision("base_net_amount"))
 			amount = flt(partial_month * amount, item.precision("net_amount"))
+
+		# Cap after the part of month, so a run that ends inside the last month
+		# books its days of a full month, not the same part of the remainder
+		if base_amount + already_booked_amount > item.base_net_amount:
+			base_amount = item.base_net_amount - already_booked_amount
+
+		if account_currency == doc.company_currency:
+			amount = base_amount
+		elif amount + already_booked_amount_in_account_currency > item.net_amount:
+			amount = item.net_amount - already_booked_amount_in_account_currency
 	else:
 		already_booked_amount, already_booked_amount_in_account_currency = get_already_booked_amount(
 			doc, item
