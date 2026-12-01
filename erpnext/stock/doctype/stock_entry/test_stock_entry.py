@@ -6621,7 +6621,11 @@ class TestStockEntryCoverage(ERPNextTestSuite):
 		new_transfer_entry(own_work_order).insert()
 
 		other_work_order = make_wo_order_test_record(
-			production_item=fg_item, bom_no=other_bom.name, company="_Test Company 1", qty=1
+			production_item=fg_item,
+			bom_no=other_bom.name,
+			company="_Test Company 1",
+			qty=1,
+			source_warehouse="Stores - _TC1",
 		)
 		self.assertRaisesRegex(
 			frappe.ValidationError,
