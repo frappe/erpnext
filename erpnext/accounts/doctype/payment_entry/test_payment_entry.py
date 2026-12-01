@@ -1599,6 +1599,26 @@ class TestPaymentEntry(ERPNextTestSuite):
 
 		self.validate_gl_entries(pe.name, expected_gle)
 
+	def test_pay_supplier_against_net_negative_references(self):
+		pi = make_purchase_invoice(qty=1, rate=100)
+		debit_note = make_purchase_invoice(qty=-3, rate=100, is_return=1, do_not_save=1)
+		debit_note.update_outstanding_for_self = 1
+		debit_note.submit()
+
+		pe = create_payment_entry(paid_amount=200)
+		for reference_name, allocated_amount in ((pi.name, 100), (debit_note.name, -300)):
+			pe.append(
+				"references",
+				{
+					"reference_doctype": "Purchase Invoice",
+					"reference_name": reference_name,
+					"allocated_amount": allocated_amount,
+				},
+			)
+
+		# the supplier owes 200 net, so this is a receipt
+		self.assertRaisesRegex(frappe.ValidationError, "net negative outstanding", pe.save)
+
 	def test_payment_against_negative_sales_invoice(self):
 		si1 = create_sales_invoice()
 
