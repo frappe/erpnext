@@ -547,21 +547,19 @@ class PeriodClosingVoucher(AccountsController):
 		gle = frappe.qb.DocType("GL Entry")
 		account = frappe.qb.DocType("Account")
 
-		fields = [
-			gle.name,
-			gle.posting_date,
-			gle.account,
-			gle.account_currency,
-			gle.debit_in_account_currency,
-			gle.credit_in_account_currency,
-			gle.debit,
-			gle.credit,
-		]
-		fields += [gle[dimension] for dimension in self.accounting_dimension_fields]
+		group_by_fields = [gle.account]
+		group_by_fields += [gle[dimension] for dimension in self.accounting_dimension_fields]
 
 		query = (
 			frappe.qb.from_(gle)
-			.select(*fields)
+			.select(
+				*group_by_fields,
+				Max(gle.account_currency).as_("account_currency"),
+				Sum(gle.debit_in_account_currency).as_("debit_in_account_currency"),
+				Sum(gle.credit_in_account_currency).as_("credit_in_account_currency"),
+				Sum(gle.debit).as_("debit"),
+				Sum(gle.credit).as_("credit"),
+			)
 			.where(
 				(gle.company == self.company)
 				& (gle.voucher_type != "Period Closing Voucher")
@@ -570,6 +568,7 @@ class PeriodClosingVoucher(AccountsController):
 					frappe.qb.from_(account).select(account.name).where(account.report_type == report_type)
 				)
 			)
+			.groupby(*group_by_fields)
 		)
 
 		if only_opening_entries:
