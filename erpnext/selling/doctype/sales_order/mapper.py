@@ -1083,6 +1083,7 @@ def create_pick_list(source_name: str, target_doc: str | dict | Document | None 
 			and not parent.closed
 			and parent.delivered_by_supplier != 1
 			and abs(parent.delivered_qty) < abs(parent.qty)
+			and flt(packed_item.qty) > 0
 			and get_packed_qty_to_pick(packed_item, parent) > 0
 		)
 
