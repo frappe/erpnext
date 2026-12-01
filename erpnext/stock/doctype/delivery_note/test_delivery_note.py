@@ -1894,7 +1894,18 @@ class TestDeliveryNote(FrappeTestCase):
 		dn.reload()
 		self.assertEqual(dn.per_billed, 0)
 
+<<<<<<< HEAD
 >>>>>>> d163e1a (test: zero-amount delivery note is billed by qty)
+=======
+		# Invoiced 1 of 5 at a rate: still billed by qty
+		si = make_sales_invoice(dn.name)
+		si.items[0].qty = 1
+		si.items[0].rate = 100
+		si.submit()
+		dn.reload()
+		self.assertEqual(dn.per_billed, 20)
+
+>>>>>>> dea4bce (test: zero-amount delivery note invoiced at a rate is billed by qty)
 	def test_delivery_trip(self):
 		dn = create_delivery_note()
 		dt = make_delivery_trip(dn.name)
