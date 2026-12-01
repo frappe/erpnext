@@ -3,7 +3,7 @@
 
 import frappe
 from frappe import _
-from frappe.utils import flt
+from frappe.utils import flt, getdate
 
 from erpnext.assets.doctype.asset_depreciation_schedule.asset_depreciation_schedule import (
 	get_depr_schedule,
@@ -99,11 +99,12 @@ class AssetService:
 		precision = je_row.precision("debit")
 		for d in depr_schedule or []:
 			if (
-				d.schedule_date == self.doc.posting_date
+				getdate(d.schedule_date) == getdate(self.doc.posting_date)
 				and not d.journal_entry
 				and flt(d.depreciation_amount, precision) == flt(je_row.debit, precision)
 			):
 				frappe.db.set_value("Depreciation Schedule", d.name, "journal_entry", self.doc.name)
+				break
 
 	def update_asset_on_disposal(self) -> None:
 		"""Mark each referenced asset disposed (date + scrap entry) on an Asset Disposal."""
