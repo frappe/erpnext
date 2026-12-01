@@ -4,14 +4,13 @@ import { days_until, long_date, short_date } from "../lib/dates.js";
 
 const props = defineProps({
 	date: { type: String, default: null },
-	// a hint only for work still to do
+	// hint only for open work
 	open: { type: Boolean, default: false },
 });
 
 const __ = window.__;
 
-// only a quiet hint for what is coming up, in the title, as the column has room for the date only;
-// past dates show as they are
+// "Today" / "In N days", in the title
 const hint = computed(() => {
 	if (!props.date || !props.open) return null;
 	const days = days_until(props.date);
@@ -23,8 +22,7 @@ const hint = computed(() => {
 </script>
 
 <template>
-	<!-- no date: the cell stays blank. The full date is a native title: a long list has two
-	     dates per row, too many for tooltip components. -->
+	<!-- native title: cheaper than a tooltip per date in a long list -->
 	<span
 		v-if="date"
 		class="relative truncate text-base tabular-nums text-ink-gray-7"
