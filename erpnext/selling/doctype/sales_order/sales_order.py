@@ -236,6 +236,8 @@ class SalesOrder(SellingController):
 				"target_field": "ordered_qty",
 				"target_ref_field": "stock_qty",
 				"source_field": "stock_qty",
+				# a quotation is a price offer, so the customer may order more than quoted
+				"validate_overflow": False,
 			}
 		]
 
