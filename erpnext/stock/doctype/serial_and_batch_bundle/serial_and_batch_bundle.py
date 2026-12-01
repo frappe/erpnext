@@ -1007,14 +1007,14 @@ class SerialandBatchBundle(Document):
 				is_packed_item = True
 
 		stock_queue = []
-		batches = frappe.get_all(
-			"Batch",
-			filters={
-				"name": ("in", [d.batch_no for d in self.entries if d.batch_no]),
-				"use_batchwise_valuation": 0,
-			},
-			pluck="name",
-		)
+		batch_nos = {d.batch_no for d in self.entries if d.batch_no}
+		batches = []
+		if batch_nos and valuation_method in ("FIFO", "LIFO"):
+			batches = frappe.get_all(
+				"Batch",
+				filters={"name": ("in", list(batch_nos)), "use_batchwise_valuation": 0},
+				pluck="name",
+			)
 
 		if prev_sle and prev_sle.stock_queue and parse_json(prev_sle.stock_queue):
 			if batches and valuation_method in ("FIFO", "LIFO"):
