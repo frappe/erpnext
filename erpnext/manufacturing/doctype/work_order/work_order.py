@@ -50,6 +50,7 @@ from erpnext.stock.doctype.stock_reservation_entry.stock_reservation_entry impor
 	StockReservation,
 	clear_reserve_stock_if_disabled,
 	get_sre_reserved_qty_details_for_voucher,
+	has_reserved_stock,
 )
 from erpnext.stock.get_item_details import get_conversion_factor
 from erpnext.stock.stock_balance import get_planned_qty, update_bin_qty
@@ -867,6 +868,9 @@ class WorkOrder(Document):
 				self.db_set("status", status)
 
 		self.update_required_items()
+		if self.reserve_stock and self.docstatus == 1:
+			self.reload()
+			self.refresh_status()
 
 		return status or self.status
 
@@ -2599,7 +2603,6 @@ class WorkOrder(Document):
 	def update_consumed_qty_in_stock_reservation(self, item, consumed_qty, wip_warehouse):
 		filters = {
 			"voucher_no": self.name,
-			"item_code": item.item_code,
 			"voucher_detail_no": item.name,
 			"warehouse": wip_warehouse,
 			"docstatus": 1,
@@ -2807,7 +2810,7 @@ class WorkOrder(Document):
 					{
 						"voucher_no": self.name,
 						"voucher_type": self.doctype,
-						"voucher_detail_no": voucher_detail_no.get(row.item_code),
+						"voucher_detail_no": voucher_detail_no.get(row.original_item or row.item_code),
 						"item_code": row.item_code,
 						"warehouse": row.t_warehouse,
 						"stock_qty": row.transfer_qty,
@@ -2994,13 +2997,13 @@ class WorkOrder(Document):
 		)
 
 	def get_so_details(self):
+		filters = {"parent": self.sales_order, "item_code": self.production_item, "docstatus": 1}
+		if self.sales_order_item:
+			filters["name"] = self.sales_order_item
+
 		return frappe.get_all(
 			"Sales Order Item",
-			filters={
-				"parent": self.sales_order,
-				"item_code": self.production_item,
-				"docstatus": 1,
-			},
+			filters=filters,
 			fields=[
 				"item_code",
 				"name",
@@ -3227,7 +3230,7 @@ def reserve_stock_for_work_order(doc, items=None, is_transfer=True, notify=False
 	if doc.docstatus == 2 or doc.status == "Closed":
 		sre.cancel_stock_reservation_entries()
 	elif doc.docstatus == 1:
-		if doc.production_plan and is_transfer:
+		if doc.production_plan and is_transfer and has_reserved_stock("Production Plan", doc.production_plan):
 			sre.transfer_reservation_entries_to(
 				doc.production_plan, from_doctype="Production Plan", to_doctype="Work Order"
 			)
