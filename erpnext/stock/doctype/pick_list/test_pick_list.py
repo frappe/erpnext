@@ -2171,7 +2171,7 @@ class TestPickList(ERPNextTestSuite):
 
 		warehouse = "_Test Warehouse - _TC"
 		component = make_item(properties={"is_stock_item": 1}).name
-		make_stock_entry(item=component, to_warehouse=warehouse, qty=40, basic_rate=100)
+		make_stock_entry(item=component, to_warehouse=warehouse, qty=60, basic_rate=100)
 		bundle = make_item(properties={"is_stock_item": 0}).name
 		product_bundle = frappe.get_doc({"doctype": "Product Bundle", "new_item_code": bundle})
 		for qty in (1, 2):
@@ -2223,6 +2223,42 @@ class TestPickList(ERPNextTestSuite):
 			[(row.product_bundle_item, row.qty) for row in create_pick_list(sales_order.name).locations],
 			[(sales_order.packed_items[0].name, 1)],
 		)
+
+		# a bundle from a pick list short on the second row: its 3 components all land on the first row
+		sales_order = make_sales_order(item_code=bundle, warehouse=warehouse, qty=3, rate=100)
+		pick_list = create_pick_list(sales_order.name)
+		pick_list.locations[1].qty = pick_list.locations[1].stock_qty = 2
+		pick_list.submit()
+		create_delivery_note(pick_list.name).submit()
+
+		self.assertEqual(
+			[(row.product_bundle_item, row.qty) for row in create_pick_list(sales_order.name).locations],
+			[(sales_order.packed_items[1].name, 4)],
+		)
+
+	def test_short_pick_in_a_larger_uom_leaves_whole_stock_units_to_pick(self):
+		item = make_item(
+			properties={
+				"is_stock_item": 1,
+				"stock_uom": "Nos",
+				"uoms": [{"uom": "Hand", "conversion_factor": 6}],
+			}
+		).name
+		make_stock_entry(item=item, to_warehouse="_Test Warehouse - _TC", qty=10, basic_rate=100)
+		sales_order = make_sales_order(
+			item_code=item, warehouse="_Test Warehouse - _TC", qty=1, rate=100, do_not_submit=1
+		)
+		sales_order.items[0].update({"uom": "Hand", "conversion_factor": 6})
+		sales_order.submit()
+
+		pick_list = create_pick_list(sales_order.name)
+		pick_list.locations[0].update({"qty": 5 / 6, "stock_qty": 5})
+		pick_list.submit()
+
+		# the 1 Nos left is 0.1666 Hand, which rounded in Hand is not a whole Nos
+		pick_list = create_pick_list(sales_order.name)
+		self.assertEqual(pick_list.locations[0].stock_qty, 1)
+		pick_list.submit()
 
 	def test_orders_with_different_discounts_get_their_own_delivery_note(self):
 		item = make_item(properties={"is_stock_item": 1}).name
