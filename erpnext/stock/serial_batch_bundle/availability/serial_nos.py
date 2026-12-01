@@ -5,7 +5,7 @@ import frappe
 import frappe.query_builder
 from frappe.query_builder import Criterion
 from frappe.query_builder.functions import Coalesce, Concat_ws
-from frappe.utils import cint, create_batch, today
+from frappe.utils import cint, today
 
 from erpnext.stock.serial_batch_bundle.availability.reservations import (
 	get_other_doc_reserved_serials,
@@ -341,10 +341,21 @@ def get_stock_ledgers_for_serial_nos(kwargs):
 
 def get_legacy_serial_no_condition(stock_ledger_entry, serial_nos):
 	"""Match the legacy serial_no text, split into regexes under the database's ~30 KB pattern limit."""
-	escaped_serial_nos = [re.escape(sn) for sn in serial_nos]
-	batch_size = 10_000 // max(len(sn.encode()) + 1 for sn in escaped_serial_nos)
 	serial_no_text = Concat_ws("", "\n", stock_ledger_entry.serial_no, "\n")
 	return (stock_ledger_entry.serial_no != "") & Criterion.any(
-		serial_no_text.regexp(r"\n(" + "|".join(batch) + r")\n")
-		for batch in create_batch(escaped_serial_nos, batch_size)
+		serial_no_text.regexp(r"\n(" + "|".join(batch) + r")\n") for batch in get_regex_batches(serial_nos)
 	)
+
+
+def get_regex_batches(serial_nos):
+	batch, batch_bytes = [], 0
+	for serial_no in serial_nos:
+		escaped = re.escape(serial_no)
+		if batch and batch_bytes + len(escaped.encode()) > 10_000:
+			yield batch
+			batch, batch_bytes = [], 0
+
+		batch.append(escaped)
+		batch_bytes += len(escaped.encode()) + 1
+
+	yield batch
