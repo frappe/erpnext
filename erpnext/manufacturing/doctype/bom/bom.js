@@ -1218,6 +1218,7 @@ erpnext.bom.get_percentage_uom_factor = function (frm, row) {
 	frm._uom_factor_cache[key] = undefined; // mark in-flight so we only fetch once
 	frappe.call({
 		method: "erpnext.stock.doctype.item.item.get_uom_conv_factor",
+		type: "GET",
 		args: { uom: from_uom, stock_uom: to_uom },
 		callback(r) {
 			frm._uom_factor_cache[key] = flt(r.message);
@@ -1289,6 +1290,7 @@ frappe.ui.form.on("BOM Item", {
 		const requested_uom = row.uom;
 		frappe.call({
 			method: "erpnext.stock.get_item_details.get_conversion_factor",
+			type: "GET",
 			args: { item_code: requested_item, uom: requested_uom },
 			callback(r) {
 				if (r.exc) return;

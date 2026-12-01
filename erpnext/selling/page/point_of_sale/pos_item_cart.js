@@ -368,6 +368,7 @@ erpnext.PointOfSale.ItemCart = class {
 						if (loyalty_program) {
 							frappe.call({
 								method: "erpnext.accounts.doctype.loyalty_program.loyalty_program.get_loyalty_program_details_with_points",
+								type: "GET",
 								args: { customer, loyalty_program, silent: true },
 								callback: (r) => {
 									const { loyalty_points, conversion_factor } = r.message;
@@ -1003,6 +1004,7 @@ erpnext.PointOfSale.ItemCart = class {
 		frappe
 			.call({
 				method: "erpnext.selling.page.point_of_sale.point_of_sale.get_customer_recent_transactions",
+				type: "GET",
 				args: { customer: this.customer_info.customer },
 			})
 			.then((res) => {

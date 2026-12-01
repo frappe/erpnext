@@ -297,11 +297,15 @@ erpnext.PartyItems = class PartyItems {
 	}
 
 	call(method, args = {}) {
-		return frappe.xcall(`${this.method_path}.${method}`, {
-			party_type: this.party_type,
-			party: this.party,
-			...args,
-		});
+		return frappe.xcall(
+			`${this.method_path}.${method}`,
+			{
+				party_type: this.party_type,
+				party: this.party,
+				...args,
+			},
+			"GET"
+		);
 	}
 
 	count_label(count) {
