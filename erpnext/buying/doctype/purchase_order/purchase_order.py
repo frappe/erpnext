@@ -218,7 +218,8 @@ class PurchaseOrder(BuyingController):
 		self.validate_with_previous_doc()
 		self.validate_minimum_order_qty()
 		validate_against_blanket_order(self)
-		self.warn_about_overflow()
+		if self.docstatus.is_draft():
+			self.warn_about_overflow()
 
 		SubcontractingService(self).validate_fg_item_for_subcontracting()
 
