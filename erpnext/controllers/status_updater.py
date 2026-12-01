@@ -413,10 +413,7 @@ class StatusUpdater(Document):
 		)
 
 	def warn_about_overflow(self):
-		"""On draft save, warn about rows over the target qty where going over is allowed."""
-		if not self.docstatus.is_draft():
-			return
-
+		"""Warn about rows over the target qty where going over is allowed."""
 		for args in self.status_updater:
 			if args.get("warn_on_overflow"):
 				self.warn_about_rows_over_target_qty(args)
@@ -425,31 +422,34 @@ class StatusUpdater(Document):
 		join_field = args["join_field"]
 		# the source row holds its qty in the same field as the target row
 		qty_field = args["target_ref_field"]
-		rows = [row for row in self.get("items") if row.get(join_field)]
-		if not rows:
+		rows_by_target = {}
+		for row in self.get("items"):
+			if row.get(join_field):
+				rows_by_target.setdefault(row.get(join_field), []).append(row)
+
+		if not rows_by_target:
 			return
 
 		targets = frappe.get_all(
 			args["target_dt"],
-			filters={"name": ("in", {row.get(join_field) for row in rows})},
+			filters={"name": ("in", list(rows_by_target))},
 			fields=["name", "parent", "parenttype", qty_field, args["target_field"]],
 		)
-		targets = {target.name: target for target in targets}
-		pending_qty = {name: flt(t[qty_field]) - flt(t[args["target_field"]]) for name, t in targets.items()}
 		precision = frappe.get_precision(args["target_dt"], qty_field)
 
-		for row in rows:
-			target = targets.get(row.get(join_field))
-			if not target:
-				continue
+		for target in sorted(targets, key=lambda target: rows_by_target[target.name][0].idx):
+			rows = rows_by_target[target.name]
+			ordered_qty = flt(target[args["target_field"]])
+			# a submitted document's rows are already in the target's ordered qty
+			if self.docstatus.is_draft():
+				ordered_qty += sum(flt(row.get(qty_field)) for row in rows)
 
-			pending_qty[target.name] -= flt(row.get(qty_field))
-			over_qty = flt(-pending_qty[target.name], precision)
+			over_qty = flt(ordered_qty - flt(target[qty_field]), precision)
 			if over_qty > 0:
 				frappe.msgprint(
 					_("Row #{0}: Item {1} is over the qty in {2} {3} by {4}.").format(
-						row.idx,
-						frappe.bold(row.item_code),
+						rows[0].idx,
+						frappe.bold(rows[0].item_code),
 						_(target.parenttype),
 						get_link_to_form(target.parenttype, target.parent),
 						frappe.bold(over_qty),
