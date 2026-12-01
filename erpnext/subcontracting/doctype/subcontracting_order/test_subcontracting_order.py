@@ -604,9 +604,7 @@ class TestSubcontractingOrder(FrappeTestCase):
 		for transfer in transfers:
 			transfer.submit()
 
-		frappe.flags.args = {"rm_details": [sco.supplied_items[0].name]}
-		returned = get_materials_from_supplier(sco.name)
-		frappe.flags.args = None
+		returned = get_materials_from_supplier(sco.name, [sco.supplied_items[0].name])
 		returned.items = [item for item in returned.items if item.sco_rm_detail == sco.supplied_items[0].name]
 		returned.items[0].qty = 4
 		returned.submit()
