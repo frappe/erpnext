@@ -520,6 +520,11 @@ class StockController(AccountsController):
 		# nothing left to measure against, so fall back to the whole table.
 		items = [item for item in items if not item.closed] or items
 
+		# A zero-amount Delivery Note has no amount to bill against, so bill it by qty.
+		if not any(flt(item.amount) for item in items):
+			for item in items:
+				item.rate, item.amount, item.billed_amt = 1, item.qty, 0
+
 		total_amount = sum(flt(item.amount) for item in items)
 		total_returned = sum(flt(item.returned_qty) * flt(item.rate) for item in items)
 		# Preserve the original amount basis once the entire Delivery Note is returned.
@@ -538,8 +543,7 @@ class StockController(AccountsController):
 			# Amount basis, capped at the delivery amount (mirrors _update_percent_field).
 			amount_billed = min(abs(flt(item.billed_amt)), net_amount)
 
-			# Qty basis: only raises billing when the amount is short; SO/SI-linked rows have
-			# no invoiced qty here, so the amount basis wins via max() below.
+			# Qty basis: raises billing when the invoiced amount is short or zero.
 			net_qty = flt(item.qty) - flt(item.returned_qty)
 			invoiced_qty = flt(invoiced_qty_map.get(item.name, 0))
 			qty_billed = net_amount * min(invoiced_qty / net_qty, 1) if net_qty else 0
@@ -557,6 +561,11 @@ class StockController(AccountsController):
 
 		so_details = {item.so_detail for item in self.items if item.so_detail}
 		qty_map = get_invoiced_qty_of_rows(self.name, so_details)
+
+		# A row delivered against a Sales Invoice is invoiced in full.
+		for item in self.items:
+			if item.si_detail:
+				qty_map.setdefault(item.name, flt(item.qty))
 
 		# A return deducted on the original's invoice counts as credited.
 		if self.is_return and self.return_against:
