@@ -1604,4 +1604,4 @@ def make_quotation(**args):
 
 
 def has_over_order_warning():
-	return any("is over the qty in" in log["message"] for log in frappe.get_message_log())
+	return any("more than the quoted quantity" in log["message"] for log in frappe.get_message_log())
