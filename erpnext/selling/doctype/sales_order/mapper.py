@@ -1071,8 +1071,9 @@ def create_pick_list(source_name: str, target_doc: str | dict | Document | None 
 	precision = frappe.get_precision("Pick List Item", "stock_qty")
 
 	def get_qty_to_pick(stock_qty, picked_qty, delivered_qty, delivered_by_pick_lists) -> float:
-		# a pick list's delivery is in its picked qty already, so only a delivery without one is added
-		return flt(stock_qty - flt(picked_qty) - max(delivered_qty - delivered_by_pick_lists, 0), precision)
+		# a pick list's delivery is in its picked qty, unless it delivered more than it picked
+		picked_qty = max(flt(picked_qty), delivered_by_pick_lists)
+		return flt(stock_qty - picked_qty - max(delivered_qty - delivered_by_pick_lists, 0), precision)
 
 	def should_pick_packed_item(packed_item) -> bool:
 		# a bundle component is pickable only while its parent row is open, warehouse-delivered and has qty left
