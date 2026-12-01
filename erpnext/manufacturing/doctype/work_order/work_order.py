@@ -2600,7 +2600,6 @@ class WorkOrder(Document):
 	def update_consumed_qty_in_stock_reservation(self, item, consumed_qty, wip_warehouse):
 		filters = {
 			"voucher_no": self.name,
-			"item_code": item.item_code,
 			"voucher_detail_no": item.name,
 			"warehouse": wip_warehouse,
 			"docstatus": 1,
@@ -2808,7 +2807,7 @@ class WorkOrder(Document):
 					{
 						"voucher_no": self.name,
 						"voucher_type": self.doctype,
-						"voucher_detail_no": voucher_detail_no.get(row.item_code),
+						"voucher_detail_no": voucher_detail_no.get(row.original_item or row.item_code),
 						"item_code": row.item_code,
 						"warehouse": row.t_warehouse,
 						"stock_qty": row.transfer_qty,
