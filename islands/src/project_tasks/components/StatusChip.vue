@@ -14,8 +14,7 @@ const __ = window.__;
 const tasks = useTasks();
 const editable = computed(() => props.task.can_write && tasks.editable.value.includes("status"));
 
-// A long list has a menu per row; each is built the first time its row's chip is clicked, and
-// opens straight away.
+// built on first click, so a long list stays fast
 const active = ref(false);
 const open = ref(false);
 function activate() {
@@ -23,7 +22,7 @@ function activate() {
 	open.value = true;
 }
 
-// Overdue and Template are set by the system, so only the task's own one of them is offered
+// Overdue and Template are set by the system: offered only as the current status
 const options = computed(() =>
 	(tasks.options.value.status || [])
 		.filter((value) => !["Overdue", "Template"].includes(value) || value === props.task.status)

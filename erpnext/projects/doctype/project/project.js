@@ -35,13 +35,15 @@ frappe.ui.form.on("Project", {
 				?.set_active()
 		);
 		$(frm.wrapper).on("overview-new-task", () => frm.events.new_task(frm));
-		// and the Tasks tab for these, which open desk's own task dialogs
+		// and the Tasks tab's, which open desk's task dialogs
 		$(frm.wrapper).on("tasks-open-task", (event) =>
 			frm.events.open_task(frm, event.originalEvent.detail.name)
 		);
 		$(frm.wrapper).on("tasks-new-task", () => frm.events.new_task(frm));
-		// a task changed in the tab changes the project's progress and status
-		$(frm.wrapper).on("tasks-changed", () => frm.events.refresh_project_progress(frm));
+		// only a status edit changes the project's progress
+		$(frm.wrapper).on("tasks-changed", (event) => {
+			if (!event.originalEvent?.detail?.values) frm.events.refresh_project_progress(frm);
+		});
 	},
 	onload: function (frm) {
 		const so = frm.get_docfield("sales_order");
@@ -116,8 +118,7 @@ frappe.ui.form.on("Project", {
 		}
 		frm.trigger("set_custom_buttons");
 
-		// the Overview tab holds only this field, so hiding it hides the tab; the Tasks tab's fields
-		// are shown and hidden by erpnext.ProjectTasksTab
+		// hides the Overview tab; erpnext.ProjectTasksTab handles the Tasks tab's fields
 		frm.toggle_display("overview_dashboard", frappe.model.can_read("Task"));
 		frm.events.refresh_overview(frm);
 		// Budget records are an Accounts Manager's; without them the Budgets tab hides
@@ -140,7 +141,7 @@ frappe.ui.form.on("Project", {
 		});
 	},
 
-	// `defaults` fills in what the Tasks tab knows, such as the status of the board column
+	// `defaults`: values the Tasks tab knows, such as a board column's status
 	create_task: function (frm, defaults = {}) {
 		frappe.model.with_doctype("Task", () => {
 			const task = frappe.model.get_new_doc("Task");
@@ -207,12 +208,10 @@ frappe.ui.form.on("Project", {
 
 	// A task opened from the Tasks tab, read and updated without leaving the project
 	open_task: function (frm, name) {
-		// the permission check and the dialog read Task's meta, which a fresh page hasn't loaded;
-		// without it every task would look read only and open in its form
+		// the permission check and the dialog need Task's meta, which a fresh page hasn't loaded
 		Promise.all([
 			frappe.model.with_doctype("Task"),
-			// loaded as the form loads it, so the permissions come resolved for this task: If owner,
-			// user permissions and shares included
+			// as the form loads it, so the doc's own permissions apply
 			frappe.call({
 				method: "frappe.desk.form.load.getdoc",
 				type: "GET",
@@ -220,12 +219,12 @@ frappe.ui.form.on("Project", {
 			}),
 		]).then(([, response]) => {
 			const task = response.docs[0];
-			// the dialog only edits, so a task the user may not change opens read only in its form
+			// a task the user can't change opens read only in its form
 			if (!frappe.perm.has_perm("Task", 0, "write", task)) {
 				frappe.set_route("Form", "Task", name);
 				return;
 			}
-			// getdoc leaves out `_assign`; its docinfo has the open assignments, which the dialog changes
+			// getdoc leaves out `_assign`; docinfo has the open assignments
 			const assigned = (frappe.model.get_docinfo("Task", name)?.assignments || []).map(
 				(row) => row.owner
 			);
@@ -238,11 +237,10 @@ frappe.ui.form.on("Project", {
 		});
 	},
 
-	// A new task in this project from the Tasks tab, in the task dialog (task_quick_entry.js).
-	// `defaults` fills in what the tab knows, such as the status of the board column.
+	// A new task in this project, in the task dialog (task_quick_entry.js).
 	new_task: function (frm, defaults = {}) {
 		frappe.model.with_doctype("Task", () => {
-			// a site that customised Task's quick entry keeps it
+			// sites that customised Task's quick entry keep it
 			if (!erpnext.tasks.can_use_dialog()) {
 				frm.events.create_task(frm, defaults);
 				return;
@@ -262,20 +260,19 @@ frappe.ui.form.on("Project", {
 		});
 	},
 
-	// the people on this project's tasks, offered first when assigning
+	// people on this project's tasks, offered first in Assign to
 	task_people: function (frm) {
 		return [...new Set((frm.tasks_tab?.tasks?.tasks || []).flatMap((row) => row.assigned_to || []))];
 	},
 
-	// a task saved in a dialog leaves the Project as it was, so the tab and the progress reload
+	// a task saved in a dialog doesn't change the Project, so reload what shows it
 	after_task_change: function (frm) {
 		frm.tasks_tab?.reload();
 		frm.events.refresh_overview(frm);
 		frm.events.refresh_project_progress(frm);
 	},
 
-	// the Overview reads tasks, timesheets and invoices, which change without the Project, so the
-	// form asks it to reload on each refresh and after a task changes in a dialog
+	// the Overview reads data that changes without the Project, so it reloads on each refresh
 	refresh_overview: function (frm) {
 		frm.wrapper.dispatchEvent(
 			new CustomEvent("project-overview-refresh", { bubbles: true, detail: { project: frm.doc.name } })

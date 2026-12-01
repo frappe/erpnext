@@ -1,11 +1,9 @@
-// The Project form's Tasks tab: a desk toolbar above two views of the project's tasks.
-// List: a Vue island; the tab loads the tasks once and hands them, with the search and grouping,
-// to it. Board: the project's own Kanban Board, the same board its Kanban page shows.
+// The Project form's Tasks tab: a desk toolbar over the list (a Vue island) or the project's Kanban board.
 
 const TASK_LIST = "erpnext.projects.doctype.project.project_tasks.get_project_task_list";
 const PROJECT_BOARD = "erpnext.projects.doctype.project.project.create_kanban_board_if_not_exists";
 const SEARCH_DELAY = 150;
-// how the list groups its tasks; none by default, so every task shows in one list
+// list grouping; none by default
 const GROUPS = {
 	none: { label: () => __("None"), menu: () => __("No grouping"), icon: "list" },
 	status: { label: () => __("Status"), menu: () => __("Status"), icon: "circle-dot" },
@@ -34,23 +32,27 @@ erpnext.ProjectTasksTab = class ProjectTasksTab {
 		// the board's swimlane field, or null
 		this.lanes = null;
 		this.board = null;
-		// lets a late reply for an earlier load, or another project, be dropped
+		// drops late replies for an earlier load or project
 		this.load_seq = 0;
+		// the last load whose reply has come back
+		this.loaded_seq = 0;
 		this.board_seq = 0;
-		// the island asks for these with events from inside its shadow root
+		// events from the island's shadow root
 		$(frm.wrapper).on("tasks-clear-search", () => this.set_search(""));
-		// a save can change more than the field edited, such as progress on completion
-		$(frm.wrapper).on("tasks-changed", () => this.load());
+		// a row edit: its new values, or none when the list must reload
+		$(frm.wrapper).on("tasks-changed", (event) => {
+			const { name, values } = event.originalEvent?.detail || {};
+			values ? this.patch(name, values) : this.load();
+		});
 	}
 
-	// on every form refresh: another project opened, or a task changed in a dialog
+	// another project opened, or a task changed in a dialog
 	refresh() {
 		const { frm } = this;
 		const can_read = frappe.model.can_read("Task");
 		const shown = can_read && !frm.is_new();
 
-		// each project opens on the plain list: no grouping, no search, not the board, whatever
-		// the last project was left on
+		// each project opens on the plain list
 		const project = frm.is_new() ? null : frm.doc.name;
 		if (this.project !== project) {
 			this.project = project;
@@ -64,7 +66,7 @@ erpnext.ProjectTasksTab = class ProjectTasksTab {
 		}
 
 		frm.toggle_display("tasks_toolbar", shown);
-		// a new project still shows the list's "save first" message
+		// a new project shows the list's "save first" message
 		frm.toggle_display("tasks_list", can_read && this.view === "list");
 		frm.toggle_display("tasks_board", shown && this.view === "board");
 		if (!shown) return;
@@ -78,14 +80,14 @@ erpnext.ProjectTasksTab = class ProjectTasksTab {
 		return this.frm.get_active_tab?.()?.df?.fieldname === "tasks_tab";
 	}
 
-	// tasks change on their own forms too, so each visit to the tab loads them again
+	// tasks can change elsewhere, so each visit reloads
 	show() {
 		if (!this.is_active) return;
 		if (this.view === "board") this.show_board();
 		else this.load();
 	}
 
-	// after a task changed somewhere the tab can't see, such as its dialog
+	// after a change made outside the tab, such as in its dialog
 	reload() {
 		if (this.view === "board") this.board?.refresh();
 		else this.load();
@@ -109,19 +111,33 @@ erpnext.ProjectTasksTab = class ProjectTasksTab {
 		return frappe.xcall(TASK_LIST, { project }, "GET").then(
 			(tasks) => {
 				if (seq !== this.load_seq || project !== this.project) return;
+				this.loaded_seq = seq;
 				this.tasks = tasks;
 				this.failed = false;
 				this.push();
 			},
 			() => {
 				if (seq !== this.load_seq || project !== this.project) return;
+				this.loaded_seq = seq;
 				this.failed = true;
 				this.push();
 			}
 		);
 	}
 
-	// the island keeps these across the form's own prop updates, which merge into them
+	// updates one row without a reload; while a load is pending, its older reply would undo the
+	// edit, so load again instead
+	patch(name, values) {
+		const pending = this.loaded_seq !== this.load_seq;
+		if (pending || !this.tasks?.tasks.some((task) => task.name === name)) return this.load();
+		this.tasks = {
+			...this.tasks,
+			tasks: this.tasks.tasks.map((task) => (task.name === name ? { ...task, ...values } : task)),
+		};
+		this.push();
+	}
+
+	// the island merges these into its props
 	push() {
 		this.frm.get_field("tasks_list")?.island?.update({
 			tasks: this.tasks,
@@ -154,7 +170,7 @@ erpnext.ProjectTasksTab = class ProjectTasksTab {
 				frappe.require("kanban.bundle.js"),
 			]);
 		} catch (error) {
-			// desk has already shown the server's message
+			// desk has shown the server's message
 			if (seq === this.board_seq) {
 				$wrapper.empty().append(
 					frappe.ui.empty_state({
@@ -165,11 +181,11 @@ erpnext.ProjectTasksTab = class ProjectTasksTab {
 			}
 			return;
 		}
-		// another project opened, or the list came back, while the board was on its way
+		// another project, or the list, opened meanwhile
 		if (seq !== this.board_seq || project !== this.project || this.view !== "board") return;
 
 		$wrapper.empty();
-		// the board fills this and its columns scroll inside, as on the Kanban page
+		// columns scroll inside, as on the Kanban page
 		const $container = $(`<div class="project-tasks-board"></div>`)
 			.css({ height: "calc(100vh - 14rem)", minHeight: "26rem" })
 			.appendTo($wrapper);
@@ -178,9 +194,8 @@ erpnext.ProjectTasksTab = class ProjectTasksTab {
 			board_name,
 			filters: [["Task", "project", "=", project]],
 		});
-		// a column's "Add Task" opens the tab's task dialog, as the toolbar's "Add task" does, so the
-		// Project stays open; desk's own would open the new task's form. It fills in what desk's
-		// does: the column, then the board's "=" filters, so the task shows on the board it came from.
+		// a column's "Add Task" opens the tab's dialog, filled as desk's is (column, then "=" filters),
+		// so the Project stays open
 		this.board.add_document = (column) => {
 			const values = { [this.board.field_name]: column };
 			for (const [doctype, fieldname, operator, value] of this.board.get_effective_filters()) {
@@ -192,7 +207,7 @@ erpnext.ProjectTasksTab = class ProjectTasksTab {
 		await this.board.ready;
 		if (seq !== this.board_seq) return;
 		if (this.lanes) await this.board.set_group_by(this.lanes);
-		// its swimlane fields are known only once it has loaded
+		// swimlane fields are known once it has loaded
 		this.render_group_menu();
 	}
 
@@ -223,7 +238,7 @@ erpnext.ProjectTasksTab = class ProjectTasksTab {
 		this.board_filters();
 	}
 
-	// List: Group by none, status or parent task. Board: swimlanes by a field the board offers.
+	// list: grouping; board: swimlanes
 	render_group_menu() {
 		const dropdown =
 			this.view === "board"

@@ -5,11 +5,7 @@ const TASKS = Symbol("project-tasks");
 export const provideTasks = (context) => provide(TASKS, context);
 export const useTasks = () => inject(TASKS);
 
-/**
- * Edits shown before the server confirms them. The tasks come in as a prop that the form replaces
- * after each save, so an edit lives here, on top of them, until fresh tasks arrive. An edit still
- * being saved outlives a reload; one the server refuses is taken back.
- */
+/** Edits shown before the server confirms them, until fresh tasks arrive. Refused edits are undone. */
 export function useTaskEdits(source, send) {
 	const changes = ref({});
 	const saving = new Map();
@@ -28,7 +24,9 @@ export function useTaskEdits(source, send) {
 		saving.set(task.name, (saving.get(task.name) || 0) + 1);
 		try {
 			await write();
-			send("tasks-changed", { name: task.name });
+			// a status save can change progress, assignments and other tasks, so the list reloads;
+			// other edits change only this row
+			send("tasks-changed", "status" in values ? { name: task.name } : { name: task.name, values });
 		} catch {
 			const { [task.name]: _, ...rest } = changes.value;
 			changes.value = before ? { ...rest, [task.name]: before } : rest;

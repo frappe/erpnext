@@ -1,12 +1,10 @@
-// The task dialog: a title and a description, then the task's properties as a row of buttons.
-// It is Task's quick entry wherever desk opens one (the Task list, "Create a new Task" from a Link
-// field, a Kanban column's "+"), and how the Project form's Tasks tab creates and edits tasks.
-// Where a site or a caller customised Task's quick entry, desk's own quick entry is kept.
+// The task dialog: Task's quick entry, and the Tasks tab's add and edit dialog.
 
 frappe.provide("erpnext.tasks");
 
 const CREATE_TASK = "erpnext.projects.doctype.project.project_tasks.create_task";
-// the Task fields a new task's dialog asks for; editing a task also shows its expected hours
+const ASSIGN_TASK = "erpnext.projects.doctype.project.project_tasks.assign_task";
+// the fields a new task's dialog sets
 const DIALOG_FIELDS = [
 	"subject",
 	"project",
@@ -17,8 +15,7 @@ const DIALOG_FIELDS = [
 	"exp_end_date",
 	"description",
 ];
-// An untouched Text Editor still returns an empty paragraph. Text, or a pasted image or video
-// with none, is content.
+// empty: no text, image or video (an untouched Text Editor returns an empty paragraph)
 const is_empty_html = (html) => !strip_html(html || "").trim() && !/<(img|iframe|video)\b/i.test(html || "");
 
 const PRIORITY_ICONS = {
@@ -28,11 +25,7 @@ const PRIORITY_ICONS = {
 	Low: "signal-low",
 };
 
-/**
- * Whether Task's quick entry is as it ships: switched on, and asking for no field this dialog
- * doesn't have. A site that made another field mandatory or added one to the quick entry keeps
- * desk's quick entry, which shows those fields. Task's meta must be loaded.
- */
+/** Whether Task's quick entry is unchanged, so the dialog can stand in for it. Needs Task's meta. */
 erpnext.tasks.can_use_dialog = function () {
 	const meta = frappe.get_meta("Task");
 	if (!meta || cint(meta.quick_entry) !== 1) return false;
@@ -48,17 +41,16 @@ erpnext.tasks.can_use_dialog = function () {
 };
 
 /**
- * Opens the task dialog.
+ * Opens the task dialog: edits `task`, or creates a task from `doc`.
  *
- * @param {Object} [opts.task] An existing task to edit; without it the dialog makes a new one.
- * @param {string[]} [opts.assigned] The edited task's open assignments.
- * @param {Object} [opts.doc] A new task's starting values, such as project, status and parent_task.
- * @param {boolean} [opts.fixed_project] The page gives the project, so the dialog doesn't ask.
- * @param {string[]} [opts.people] Users offered first in Assign to, such as the project's team.
- * @param {function} [opts.on_created] Called with the new task as saved.
+ * @param {Object} [opts.task] Task to edit.
+ * @param {string[]} [opts.assigned] Its open assignments.
+ * @param {Object} [opts.doc] Starting values for a new task.
+ * @param {boolean} [opts.fixed_project] Hides the project picker.
+ * @param {string[]} [opts.people] Users offered first in Assign to.
+ * @param {function} [opts.on_created] Called with the created task.
  * @param {function} [opts.on_saved] Called after an edit is saved.
- * @param {function} [opts.on_full_form] New task only: shows "Edit full form", called with the values
- *   and the people picked in Assign to.
+ * @param {function} [opts.on_full_form] Adds "Edit full form"; called with the values and assignees.
  */
 erpnext.tasks.open_dialog = function ({
 	task = null,
@@ -72,23 +64,24 @@ erpnext.tasks.open_dialog = function ({
 } = {}) {
 	const is_new = !task;
 	const label = (fieldname) => __(frappe.meta.get_label("Task", fieldname));
-	// Overdue and Template are set by the system, so only the task's own one of them is offered;
-	// a new task can't start cancelled
+	// Overdue and Template are set by the system; a new task starts cancelled only when the opener
+	// asks, as a board's Cancelled column does
 	const statuses = frappe.meta
 		.get_docfield("Task", "status")
 		.options.split("\n")
 		.filter((value) =>
 			is_new
-				? !["Overdue", "Template", "Cancelled"].includes(value)
+				? !["Overdue", "Template", "Cancelled"].includes(value) ||
+				  (value === "Cancelled" && doc.status === "Cancelled")
 				: !["Overdue", "Template"].includes(value) || value === task.status
 		);
 	const priority_df = frappe.meta.get_docfield("Task", "priority");
-	// what the buttons set; the dialog's own fields hold the title and the description
+	// set by the property buttons
 	const state = is_new
 		? {
 				project: doc.project || null,
 				status: statuses.includes(doc.status) ? doc.status : "Open",
-				// as desk starts a new task: the field's default, else its first option
+				// the field's default, else its first option, as desk does
 				priority: doc.priority || priority_df.default || priority_df.options.split("\n")[0],
 				parent_task: doc.parent_task || null,
 				assigned_to: [],
@@ -103,8 +96,7 @@ erpnext.tasks.open_dialog = function ({
 				exp_end_date: task.exp_end_date,
 				expected_time: task.expected_time,
 		  };
-	// what the page that opened the dialog filled in beyond the dialog's own fields, such as the
-	// Issue a task is made from; a new task keeps it, as desk's quick entry does
+	// values from the opening page that the dialog doesn't show, such as `issue`
 	const carried = is_new
 		? Object.fromEntries(
 				Object.entries(doc).filter(
@@ -148,7 +140,7 @@ erpnext.tasks.open_dialog = function ({
 					on_saved?.();
 				});
 			if (values.status === "Cancelled" && task.status !== "Cancelled") {
-				// the confirmation counts as running, so a second ⌘↵ doesn't open another one
+				// counts as running, so a second ⌘↵ can't open another confirm
 				run(
 					() =>
 						new Promise((resolve, reject) =>
@@ -171,7 +163,6 @@ erpnext.tasks.open_dialog = function ({
 						dialog.read_dates();
 						const { assigned_to, ...properties } = state;
 						const values = { ...dialog.get_values(true), ...properties };
-						// "Create task" drops it too
 						if (is_empty_html(values.description)) values.description = null;
 						on_full_form(values, assigned_to);
 					},
@@ -185,9 +176,7 @@ erpnext.tasks.open_dialog = function ({
 			  }),
 	});
 
-	// One save at a time, as desk's quick entry does with `dialog.working`: ⌘↵ clicks the button
-	// from code, which a disabled button doesn't stop, so two quick presses would save twice. On an
-	// error the dialog stays open with what was typed, and desk has shown the server's message.
+	// One save at a time, like desk's `dialog.working`: ⌘↵ clicks even a disabled button.
 	function run(work) {
 		if (dialog.working) return;
 		dialog.working = true;
@@ -201,7 +190,6 @@ erpnext.tasks.open_dialog = function ({
 			});
 	}
 
-	// Creates the task and its assignments in one request
 	function insert(values, assigned_to) {
 		if (is_empty_html(values.description)) delete values.description;
 		return frappe.xcall(CREATE_TASK, { task: values, assign_to: assigned_to }).then((created) => {
@@ -212,7 +200,7 @@ erpnext.tasks.open_dialog = function ({
 	}
 
 	make_properties(dialog, state, { statuses, priority_df, task, fixed_project, people, label });
-	// a few lines to start with, as the description is often filled in later; it grows as you type
+	// starts small and grows with the text
 	dialog.get_field("description").$wrapper.find(".ql-editor").css({ height: "auto", "min-height": "6rem" });
 
 	dialog
@@ -221,17 +209,13 @@ erpnext.tasks.open_dialog = function ({
 			description: task ? task.description : doc.description,
 		})
 		.then(() => {
-			// each control shows a value in its own form, so edits are measured against these
+			// what edits are compared against
 			const { subject, description } = dialog.get_values(true);
 			const { assigned_to, ...properties } = state;
 			dialog.shown_values = { subject, description, ...properties };
 		});
 
-	// ⌘↵ (Ctrl+Enter) creates or saves, as the hint in the footer says
-	const key = frappe.utils.is_mac() ? "⌘" : "Ctrl";
-	$(`<span class="me-auto text-sm text-ink-gray-5 max-sm:hidden"></span>`)
-		.append($("<kbd>").text(key), " ", $("<kbd>").text("↵"))
-		.prependTo(dialog.$wrapper.find(".modal-footer"));
+	// ⌘↵ / Ctrl+Enter saves
 	dialog.$wrapper.on("keydown", (event) => {
 		if (event.key === "Enter" && (event.metaKey || event.ctrlKey)) {
 			event.preventDefault();
@@ -250,16 +234,15 @@ function make_properties(dialog, state, { statuses, priority_df, task, fixed_pro
 		$("<div></div>")
 			.css(width ? { width } : {})
 			.appendTo($row);
-	// a new task asks for its project unless the page gives it
 	const $project = !task && !fixed_project ? slot("14rem") : null;
 	const $status = slot();
 	const $priority = slot();
-	const $assign = slot("14rem");
 	const $parent = slot();
 	const $dates = slot("14rem");
 	const $hours = task ? slot("7rem") : null;
+	const $assign = slot();
 
-	// a new task can go under one of its project's parent tasks
+	// a new task's parent task options
 	let parents = [];
 	const load_parents = () => {
 		parents = [];
@@ -273,7 +256,7 @@ function make_properties(dialog, state, { statuses, priority_df, task, fixed_pro
 				limit: 0,
 			})
 			.then((rows) => {
-				// the project changed while these were on their way
+				// a reply for an earlier project
 				if (project !== state.project) return;
 				parents = rows;
 				render();
@@ -322,9 +305,9 @@ function make_properties(dialog, state, { statuses, priority_df, task, fixed_pro
 					onclick: pick("priority", value),
 				}))
 		);
-		// a new task only: an existing one changes its parent on its form
+		// new tasks only
 		const has_parent = !task && (parents.length || state.parent_task);
-		// an empty slot would still take a gap in the row
+		// hidden, so it leaves no gap
 		$parent.empty().toggle(Boolean(has_parent));
 		if (has_parent) {
 			menu(
@@ -372,8 +355,7 @@ function make_properties(dialog, state, { statuses, priority_df, task, fixed_pro
 		$project.append(project.$trigger);
 	}
 
-	// before anything is typed: the people already given (assigned here, or on the project), then
-	// other desk users; typing searches every desk user
+	// given people first, then other desk users; typing searches all of them
 	const person = (user, name) => {
 		const { fullname, image } = frappe.user_info(user) || {};
 		return { value: user, label: name || fullname || user, image, avatar: !image };
@@ -384,7 +366,7 @@ function make_properties(dialog, state, { statuses, priority_df, task, fixed_pro
 			.then((rows) => (rows || []).map((row) => person(row.value, row.label)));
 	const suggestions = () =>
 		search_users("").then((found) => {
-			// the search knows names desk may not have loaded yet
+			// the search has names desk may not have loaded
 			const names = Object.fromEntries(found.map((option) => [option.value, option.label]));
 			const first = [...new Set([...state.assigned_to, ...people])];
 			return [
@@ -392,26 +374,65 @@ function make_properties(dialog, state, { statuses, priority_df, task, fixed_pro
 				...found.filter((option) => !first.includes(option.value)),
 			];
 		});
+	// A compact face (a person-plus icon, or the people picked) keeps the row on one line. The
+	// picker's own field lies over it, see-through, for keyboard use; it ignores the mouse, as its
+	// pills (each with an "x") spill out of the face, so a click on the face opens the list.
+	const face = () => {
+		if (!state.assigned_to.length) {
+			return frappe.ui.button.html({ icon: "user-plus", attrs: { tabindex: "-1" } });
+		}
+		const avatars = state.assigned_to.map((user) => {
+			const { label, image } = person(user);
+			return { label, image };
+		});
+		return $(frappe.ui.button.html({ attrs: { tabindex: "-1" } }))
+			.html(frappe.ui.avatar_group.html({ avatars, size: "sm", max: 3 }))
+			.prop("outerHTML");
+	};
+	const $face = $(`<div aria-hidden="true"></div>`).appendTo($assign);
+	const show_face = () => $face.html(face());
+	let closed_at = 0;
 	const assign = new frappe.ui.MultiCombobox({
 		value: state.assigned_to.map((user) => person(user)),
 		placeholder: __("Assign to"),
 		search_placeholder: __("Search people"),
-		one_line: true,
 		filterable: false,
+		chevron: false,
 		options: (query) => (query ? search_users(query) : suggestions()),
-		on_change: (values) => (state.assigned_to = values),
+		on_change: (values) => {
+			state.assigned_to = values;
+			show_face();
+		},
+		on_close: () => (closed_at = Date.now()),
 	});
-	$assign.append(assign.$trigger);
+	show_face();
+	$assign.css("position", "relative");
+	assign.$trigger
+		.css({
+			position: "absolute",
+			inset: 0,
+			width: "100%",
+			height: "100%",
+			opacity: 0,
+			pointerEvents: "none",
+		})
+		.attr({ "aria-label": __("Assign to"), title: __("Assign to") })
+		.appendTo($assign);
+	// pressing the face while the list is open closes it first, so that click mustn't reopen it
+	$face.on("click", () => Date.now() - closed_at > 300 && assign.open());
+	// the field is see-through, so keyboard focus shows on the face
+	$assign.on("focusin focusout", () => {
+		const focused = $assign[0].querySelector(":focus-visible");
+		$face.children().css("outline", focused ? "var(--focus-outline-default)" : "");
+	});
 
-	// Dates only, on Datetime fields: only a side whose day was changed is set, and it keeps the
-	// time of day it had, so moving the end leaves the start as it was
+	// DateRange gives dates for Datetime fields: set only the side whose day changed, keeping its time
 	const day = (value) => (value ? String(value).slice(0, 10) : null);
 	const moved = (picked, before) =>
 		picked && before && String(before).length > 10
 			? `${picked} ${String(before).slice(11)}`
 			: picked || null;
-	// The box's text when it was last read, or as it first showed: it shows nothing for a task with
-	// only one of the two dates, which must not then be cleared
+	// the text last read; a task with one date shows an empty box, which must not clear it
 	let read_text = "";
 	const read_dates = () => {
 		const text = dates.get_input_value();
@@ -424,12 +445,11 @@ function make_properties(dialog, state, { statuses, priority_df, task, fixed_pro
 		if (day(end) !== day(state.exp_end_date)) {
 			state.exp_end_date = moved(end, state.exp_end_date);
 		}
-		// kept times can put the end before the start on one day; the start then has no time of day
+		// kept times can invert a same-day range; then drop the start's time
 		const { exp_start_date: from, exp_end_date: to } = state;
 		if (from && to && String(from) > String(to)) state.exp_start_date = day(from);
 	};
-	// a cleared box doesn't run `change`, as the control has no doc to compare with, so the dialog
-	// also reads it when it saves
+	// clearing the box fires no `change`, so the dialog also reads it on save
 	dialog.read_dates = read_dates;
 	const dates = frappe.ui.form.make_control({
 		df: {
@@ -442,7 +462,7 @@ function make_properties(dialog, state, { statuses, priority_df, task, fixed_pro
 		only_input: true,
 		render_input: true,
 	});
-	// a form control keeps a field's bottom margin, which would lift it off the row's centre line
+	// no bottom margin, so it lines up with the buttons
 	dates.$wrapper.css("margin-bottom", 0);
 	if (state.exp_start_date && state.exp_end_date) {
 		dates
@@ -467,7 +487,7 @@ function make_properties(dialog, state, { statuses, priority_df, task, fixed_pro
 		hours.$input.attr({ title: label("expected_time"), "aria-label": label("expected_time") });
 	}
 
-	// what already happened on the task, for context while planning it
+	// what already happened on the task
 	const notes = [
 		task?.act_start_date && __("Started {0}", [frappe.datetime.str_to_user(task.act_start_date)]),
 		flt(task?.actual_time) && __("{0} h logged", [flt(task.actual_time, 2)]),
@@ -477,13 +497,11 @@ function make_properties(dialog, state, { statuses, priority_df, task, fixed_pro
 	}
 }
 
-// Only the fields changed in the dialog are saved, on the task as it was opened, so a change made
-// meanwhile is refused rather than overwritten. Assignments are added and removed for the
-// difference only.
+// Saves only what changed in the dialog, on the task as opened, so a concurrent edit is refused.
 function save_task(task, values, shown, assigned, assigned_to) {
 	const add = assigned_to.filter((user) => !assigned.includes(user));
 	const remove = assigned.filter((user) => !assigned_to.includes(user));
-	// get_values leaves an empty field out, so a field cleared in the dialog is missing from `values`
+	// get_values leaves out cleared fields
 	const fields = new Set([...Object.keys(shown), ...Object.keys(values)]);
 	const changes = Object.fromEntries(
 		[...fields]
@@ -494,7 +512,7 @@ function save_task(task, values, shown, assigned, assigned_to) {
 		? frappe.xcall("frappe.client.save", { doc: { ...task, ...changes } })
 		: Promise.resolve();
 	return saved.then(async () => {
-		// one at a time: each call rewrites the task's `_assign`, and calls in parallel deadlock on its row
+		// one at a time: parallel calls deadlock on the task's `_assign`
 		if (add.length) {
 			await frappe.xcall("frappe.desk.form.assign_to.add", {
 				doctype: "Task",
@@ -513,18 +531,13 @@ function save_task(task, values, shown, assigned, assigned_to) {
 	});
 }
 
-// What a new task opened in its full form from the dialog still needs once it is first saved: the
-// people picked in Assign to, and the callback of the page that opened the dialog. Keyed by the
-// new task's local name, which desk maps to its saved name. A form left unsaved never matches.
+// For new tasks opened in their full form: assignees and callback to apply on the first save,
+// keyed by local name.
 const after_first_save = {};
 
-/**
- * "Edit full form" for a new task: opens `doc`, a new local Task, with the dialog's `values`.
- * A form can't hold assignments before its first save, so `assign_to` and `after_insert`, which
- * gets the saved task, wait for it.
- */
+/** "Edit full form" for a new task: opens `doc` with the dialog's values; the rest waits for its first save. */
 erpnext.tasks.open_new_in_full_form = function (doc, values, { assign_to = [], after_insert } = {}) {
-	// as the dialog left them, cleared ones too, as "Create task" saves them
+	// cleared fields too, as "Create task" saves them
 	Object.entries(values).forEach(([fieldname, value]) => {
 		doc[fieldname] = is_null(value) ? null : value;
 	});
@@ -532,8 +545,7 @@ erpnext.tasks.open_new_in_full_form = function (doc, values, { assign_to = [], a
 		after_first_save[doc.name] = {
 			assign_to,
 			after_insert,
-			// noted now: the save clears it when it fills the Link field, before the assignments
-			// come back
+			// read now: the save clears it before the assignments return
 			from_link: Boolean(frappe._from_link),
 		};
 	}
@@ -549,34 +561,27 @@ frappe.ui.form.on("Task", {
 		if (!local) return;
 		const { assign_to, after_insert, from_link } = after_first_save[local];
 		delete after_first_save[local];
-		// the Assign dialog's own endpoint, with its checks; desk shows why if it refuses someone
+		// the form is desk's one Task form, which a Link field's opener may show again meanwhile
+		const doc = frm.doc;
+		// as create_task assigns: assignees validated, and closed on a finished task
 		const assigned = assign_to.length
 			? frappe
-					.xcall("frappe.desk.form.assign_to.add", {
-						doctype: "Task",
-						name: frm.doc.name,
-						assign_to,
-						description: frm.doc.subject,
-					})
-					.then(() => frm.reload_doc())
+					.xcall(ASSIGN_TASK, { task: doc.name, assign_to })
+					.then(() => frm.doc.name === doc.name && frm.reload_doc())
 			: Promise.resolve();
-		// as desk's quick entry: the opener's callback gets the saved task, except where a Link field
-		// opened the dialog, as the save already filled that field
-		assigned.catch(() => {}).finally(() => !from_link && after_insert?.(frm.doc));
+		// as desk: the callback gets the task, unless a Link field opened the dialog (the save filled it)
+		assigned.catch(() => {}).finally(() => !from_link && after_insert?.(doc));
 	},
 });
 
-// Task's quick entry. Desk opens it for every new Task; it shows the task dialog unless desk's own
-// quick entry is what the caller or the site expects. Another app's TaskQuickEntryForm, loaded
-// after ERPNext, replaces this one.
+// Task's quick entry: the task dialog, unless desk's own is expected. An app that defines its own
+// TaskQuickEntryForm first keeps it.
 if (!frappe.ui.form.TaskQuickEntryForm) {
 	frappe.ui.form.TaskQuickEntryForm = class TaskQuickEntryForm extends frappe.ui.form.QuickEntryForm {
 		setup() {
 			return frappe.model.with_doctype(this.doctype).then(() => {
 				this.check_quick_entry_doc();
-				// desk's quick entry where it is what's expected: a caller adjusting it by init
-				// callback, a caller wanting the values without an insert, an existing task, or a
-				// site that customised Task's quick entry
+				// desk's own for init callbacks, skip_insert, existing tasks and customised quick entry
 				if (
 					this.init_callback ||
 					this.skip_insert ||
@@ -585,7 +590,7 @@ if (!frappe.ui.form.TaskQuickEntryForm) {
 				) {
 					return super.setup();
 				}
-				// as super.setup() does; opening the new task afterwards reads `this.meta`
+				// as super.setup() does; open_form_if_not_list reads it
 				this.set_meta_and_mandatory_fields();
 				erpnext.tasks.open_dialog({
 					doc: this.doc,
@@ -597,8 +602,7 @@ if (!frappe.ui.form.TaskQuickEntryForm) {
 			});
 		}
 
-		// as desk's quick entry does after an insert: fill the Link field that asked for the task,
-		// or run the caller's callback, or open the task
+		// as desk after an insert: fill the Link field, run the callback, or open the task
 		created(task) {
 			this.process_after_insert({ message: task });
 			if (frappe.route_hooks.after_save) {

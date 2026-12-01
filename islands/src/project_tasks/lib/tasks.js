@@ -1,5 +1,4 @@
-// Every active status has a colour; Cancelled stays grey. Overdue is set by the system when the
-// end date passes, so it keeps the red the Task list gives it.
+// Overdue keeps the Task list's red; Cancelled stays grey
 const STATUS_THEMES = {
 	Open: "blue",
 	Working: "amber",
@@ -19,13 +18,13 @@ export const PRIORITY_ICONS = {
 	Low: "lucide-signal-low",
 };
 
-/** Whether a task's subject or ID has `text`, already trimmed and lower case. */
+/** Whether the subject or ID contains `text` (trimmed, lower case). */
 export const matches_search = (task, text) =>
 	!text || (task.subject || "").toLowerCase().includes(text) || task.name.toLowerCase().includes(text);
 
 export const is_done = (task) => task.status === "Completed" || task.status === "Cancelled";
 
-// The sortable columns. `first` is the direction a column sorts in when first clicked.
+// sortable columns; `first` is the direction on the first click
 export const SORTS = {
 	subject: { first: "asc", get: (task) => (task.subject || "").toLowerCase() || null },
 	status: { first: "asc", select: true },
@@ -37,11 +36,7 @@ export const SORTS = {
 
 export const DEFAULT_SORT = { field: "exp_end_date", dir: "asc" };
 
-/**
- * A compare function for `sort`, with the rules the Tasks tab has always had: a Select field
- * sorts by its options (Priority runs Low to Urgent, Status follows the workflow), empty values
- * come last either way, and ties keep the order the tasks were created in.
- */
+/** Compare function for `sort`: Select fields by option order, empties last, ties by creation. */
 export function sorter(sort, options = {}) {
 	const spec = SORTS[sort.field];
 	const order = spec.select ? options[sort.field] || [] : null;

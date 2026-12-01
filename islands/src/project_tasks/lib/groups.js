@@ -1,14 +1,11 @@
-import { is_done, matches_search } from "./tasks.js";
+import { matches_search } from "./tasks.js";
 
 const __ = (...args) => window.__(...args);
 
 // finished groups start folded
 export const FOLDED_STATUSES = ["Completed", "Cancelled"];
 
-/**
- * One group per status, in the order of the Status field's options, then the tasks whose status is
- * empty or no longer an option, as Customize Form can change them.
- */
+/** One group per status, in the Status field's order, then "No status" for anything else. */
 export function status_groups(work, statuses = []) {
 	const groups = statuses
 		.map((status) => ({
@@ -22,12 +19,23 @@ export function status_groups(work, statuses = []) {
 	return groups;
 }
 
-/** A top-level parent task: grouped by parent task, it is a card's header, not a row. */
+/** A top-level parent task, shown as a card header when grouped by parent task. */
 export const is_card_parent = (task) => Boolean(task.is_group && !task.parent_task);
 
-/** Tasks under a top-level parent, however deep, that count towards its progress. */
-const tasks_under = (phase, tasks) =>
-	tasks.filter((task) => !task.is_group && task.top_parent === phase.name && task.status !== "Cancelled");
+/** Each top-level parent's done/total and people on open tasks, in one pass. Skips cancelled tasks. */
+function phase_stats(tasks) {
+	const stats = new Map();
+	for (const task of tasks) {
+		if (task.is_group || !task.top_parent || task.status === "Cancelled") continue;
+		let phase = stats.get(task.top_parent);
+		if (!phase) stats.set(task.top_parent, (phase = { done: 0, total: 0, people: new Set() }));
+		phase.total++;
+		if (task.status === "Completed") phase.done++;
+		else for (const user of task.assigned_to || []) phase.people.add(user);
+	}
+	return stats;
+}
+const NO_TASKS = { done: 0, total: 0, people: new Set() };
 
 const by_plan = (a, b) =>
 	(a.exp_start_date || "9999").localeCompare(b.exp_start_date || "9999") ||
@@ -35,34 +43,41 @@ const by_plan = (a, b) =>
 	String(a.creation).localeCompare(String(b.creation));
 
 /**
- * One group per top-level parent task, in plan order, then the tasks with no parent the user can
- * read. While searching, a card shows its matching tasks, or all of them when its parent task
- * matches; a card with neither is left out.
+ * One group per top-level parent task, in plan order, then "No parent task". While searching, a
+ * card shows its matching tasks, or all of them when the parent task itself matches.
  */
 export function parent_groups(tasks, rows, text = "") {
 	const found = (task) => matches_search(task, text);
+	const stats = phase_stats(tasks);
+	// rows by card, in order
+	const in_cards = new Map();
+	const loose = [];
+	for (const task of rows) {
+		if (!task.top_parent) {
+			if (found(task)) loose.push(task);
+		} else if (in_cards.has(task.top_parent)) {
+			in_cards.get(task.top_parent).push(task);
+		} else {
+			in_cards.set(task.top_parent, [task]);
+		}
+	}
 	const groups = tasks
 		.filter(is_card_parent)
 		.sort(by_plan)
 		.map((phase) => {
-			const under = tasks_under(phase, tasks);
-			const in_card = rows.filter((task) => task.top_parent === phase.name);
+			const in_card = in_cards.get(phase.name) || [];
+			const { done, total, people } = stats.get(phase.name) || NO_TASKS;
 			return {
 				key: phase.name,
 				label: phase.subject || phase.name,
 				phase,
 				items: found(phase) ? in_card : in_card.filter(found),
-				done: under.filter((task) => task.status === "Completed").length,
-				total: under.length,
-				people: [
-					...new Set(
-						under.filter((task) => !is_done(task)).flatMap((task) => task.assigned_to || [])
-					),
-				],
+				done,
+				total,
+				people: [...people],
 			};
 		})
 		.filter((group) => !text || group.items.length || found(group.phase));
-	const loose = rows.filter((task) => !task.top_parent && found(task));
 	if (loose.length) {
 		groups.push({
 			key: "",
