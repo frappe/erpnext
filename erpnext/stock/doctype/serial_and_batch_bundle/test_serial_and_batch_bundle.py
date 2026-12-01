@@ -3004,7 +3004,11 @@ class TestSerialandBatchBundleLogic(ERPNextTestSuite):
 		self.assertEqual(bundle_wise_serial_nos[bundles[0]], [serial_no])
 
 	def test_get_stock_ledgers_for_serial_nos_large_list(self):
+<<<<<<< HEAD
 		from erpnext.stock.doctype.serial_and_batch_bundle.serial_and_batch_bundle import (
+=======
+		from erpnext.stock.serial_batch_bundle.availability.serial_nos import (
+>>>>>>> fd82307 (test(stock): cover large serial no list in ledger lookup)
 			get_stock_ledgers_for_serial_nos,
 		)
 
