@@ -1,0 +1,293 @@
+{
+ "app": "worksight_hrms",
+ "charts": [],
+ "content": "[{\"id\": \"ws-hdr-shortcuts\", \"type\": \"header\", \"data\": {\"text\": \"<span class=\\\"h4\\\"><b>WorkSight HRMS</b></span>\", \"col\": 12}}, {\"id\": \"ws-sc-settings\", \"type\": \"shortcut\", \"data\": {\"shortcut_name\": \"WorkSight Settings\", \"col\": 4}}, {\"id\": \"ws-sc-checkins\", \"type\": \"shortcut\", \"data\": {\"shortcut_name\": \"WorkSight Checkin Log\", \"col\": 4}}, {\"id\": \"ws-sc-timesheets\", \"type\": \"shortcut\", \"data\": {\"shortcut_name\": \"WorkSight Daily Timesheet\", \"col\": 4}}, {\"id\": \"ws-sc-late\", \"type\": \"shortcut\", \"data\": {\"shortcut_name\": \"WorkSight Late Record\", \"col\": 4}}, {\"id\": \"ws-sc-ot\", \"type\": \"shortcut\", \"data\": {\"shortcut_name\": \"WorkSight Overtime Record\", \"col\": 4}}, {\"id\": \"ws-card-integration\", \"type\": \"card\", \"data\": {\"card_name\": \"WorkSight Integration\", \"col\": 6}}, {\"id\": \"ws-card-payroll\", \"type\": \"card\", \"data\": {\"card_name\": \"Attendance & Payroll\", \"col\": 6}}]",
+ "creation": "2026-12-01 10:00:00.000000",
+ "custom_blocks": [],
+ "docstatus": 0,
+ "doctype": "Workspace",
+ "for_user": "",
+ "hide_custom": 0,
+ "icon": "users",
+ "idx": 0,
+ "is_hidden": 0,
+ "label": "WorkSight HRMS",
+ "links": [
+  {
+   "hidden": 0,
+   "is_query_report": 0,
+   "label": "WorkSight Integration",
+   "link_count": 3,
+   "onboard": 0,
+   "type": "Card Break"
+  },
+  {
+   "hidden": 0,
+   "is_query_report": 0,
+   "label": "WorkSight Settings",
+   "link_count": 0,
+   "link_to": "WorkSight Settings",
+   "link_type": "DocType",
+   "onboard": 1,
+   "type": "Link"
+  },
+  {
+   "hidden": 0,
+   "is_query_report": 0,
+   "label": "WorkSight Checkin Log",
+   "link_count": 0,
+   "link_to": "WorkSight Checkin Log",
+   "link_type": "DocType",
+   "onboard": 0,
+   "type": "Link"
+  },
+  {
+   "hidden": 0,
+   "is_query_report": 0,
+   "label": "WorkSight Daily Timesheet",
+   "link_count": 0,
+   "link_to": "WorkSight Daily Timesheet",
+   "link_type": "DocType",
+   "onboard": 0,
+   "type": "Link"
+  },
+  {
+   "hidden": 0,
+   "is_query_report": 0,
+   "label": "Attendance & Payroll",
+   "link_count": 5,
+   "onboard": 0,
+   "type": "Card Break"
+  },
+  {
+   "hidden": 0,
+   "is_query_report": 0,
+   "label": "WorkSight Late Record",
+   "link_count": 0,
+   "link_to": "WorkSight Late Record",
+   "link_type": "DocType",
+   "onboard": 0,
+   "type": "Link"
+  },
+  {
+   "hidden": 0,
+   "is_query_report": 0,
+   "label": "WorkSight Overtime Record",
+   "link_count": 0,
+   "link_to": "WorkSight Overtime Record",
+   "link_type": "DocType",
+   "onboard": 0,
+   "type": "Link"
+  },
+  {
+   "hidden": 0,
+   "is_query_report": 0,
+   "label": "Employee Checkin",
+   "link_count": 0,
+   "link_to": "Employee Checkin",
+   "link_type": "DocType",
+   "onboard": 0,
+   "type": "Link"
+  },
+  {
+   "hidden": 0,
+   "is_query_report": 0,
+   "label": "Attendance",
+   "link_count": 0,
+   "link_to": "Attendance",
+   "link_type": "DocType",
+   "onboard": 0,
+   "type": "Link"
+  },
+  {
+   "hidden": 0,
+   "is_query_report": 0,
+   "label": "Additional Salary",
+   "link_count": 0,
+   "link_to": "Additional Salary",
+   "link_type": "DocType",
+   "onboard": 0,
+   "type": "Link"
+  }
+ ],
+ "modified": "2026-12-01 10:00:00.000000",
+ "modified_by": "Administrator",
+ "module": "WorkSight HRMS",
+ "name": "WorkSight HRMS",
+ "number_cards": [],
+ "owner": "Administrator",
+ "parent_page": "",
+ "public": 1,
+ "quick_lists": [],
+ "restrict_to_domain": "",
+ "roles": [],
+ "sequence_id": 25.0,
+ "shortcuts": [
+  {
+   "color": "Blue",
+   "doc_view": "",
+   "label": "WorkSight Settings",
+   "link_to": "WorkSight Settings",
+   "type": "DocType"
+  },
+  {
+   "color": "Green",
+   "doc_view": "List",
+   "label": "WorkSight Checkin Log",
+   "link_to": "WorkSight Checkin Log",
+   "type": "DocType"
+  },
+  {
+   "color": "Cyan",
+   "doc_view": "List",
+   "label": "WorkSight Daily Timesheet",
+   "link_to": "WorkSight Daily Timesheet",
+   "type": "DocType"
+  },
+  {
+   "color": "Orange",
+   "doc_view": "List",
+   "label": "WorkSight Late Record",
+   "link_to": "WorkSight Late Record",
+   "type": "DocType"
+  },
+  {
+   "color": "Purple",
+   "doc_view": "List",
+   "label": "WorkSight Overtime Record",
+   "link_to": "WorkSight Overtime Record",
+   "type": "DocType"
+  }
+ ],
+ "sidebar_items": [
+  {
+   "child": 0,
+   "collapsible": 1,
+   "icon": "house",
+   "indent": 0,
+   "keep_closed": 0,
+   "label": "Home",
+   "link_to": "WorkSight HRMS",
+   "link_type": "Workspace",
+   "open_in_new_tab": 0,
+   "show_arrow": 0,
+   "type": "Link"
+  },
+  {
+   "child": 0,
+   "collapsible": 1,
+   "icon": "settings",
+   "indent": 0,
+   "keep_closed": 0,
+   "label": "WorkSight Settings",
+   "link_to": "WorkSight Settings",
+   "link_type": "DocType",
+   "open_in_new_tab": 0,
+   "show_arrow": 0,
+   "type": "Link"
+  },
+  {
+   "child": 0,
+   "collapsible": 1,
+   "icon": "list-checks",
+   "indent": 0,
+   "keep_closed": 0,
+   "label": "WorkSight Checkin Log",
+   "link_to": "WorkSight Checkin Log",
+   "link_type": "DocType",
+   "open_in_new_tab": 0,
+   "show_arrow": 0,
+   "type": "Link"
+  },
+  {
+   "child": 0,
+   "collapsible": 1,
+   "icon": "clock",
+   "indent": 0,
+   "keep_closed": 0,
+   "label": "WorkSight Daily Timesheet",
+   "link_to": "WorkSight Daily Timesheet",
+   "link_type": "DocType",
+   "open_in_new_tab": 0,
+   "show_arrow": 0,
+   "type": "Link"
+  },
+  {
+   "child": 0,
+   "collapsible": 1,
+   "icon": "alarm-clock",
+   "indent": 0,
+   "keep_closed": 0,
+   "label": "WorkSight Late Record",
+   "link_to": "WorkSight Late Record",
+   "link_type": "DocType",
+   "open_in_new_tab": 0,
+   "show_arrow": 0,
+   "type": "Link"
+  },
+  {
+   "child": 0,
+   "collapsible": 1,
+   "icon": "timer",
+   "indent": 0,
+   "keep_closed": 0,
+   "label": "WorkSight Overtime Record",
+   "link_to": "WorkSight Overtime Record",
+   "link_type": "DocType",
+   "open_in_new_tab": 0,
+   "show_arrow": 0,
+   "type": "Link"
+  },
+  {
+   "child": 0,
+   "collapsible": 1,
+   "icon": "users",
+   "indent": 1,
+   "keep_closed": 1,
+   "label": "HRMS Records",
+   "link_type": "DocType",
+   "open_in_new_tab": 0,
+   "show_arrow": 0,
+   "type": "Section Break"
+  },
+  {
+   "child": 1,
+   "collapsible": 1,
+   "indent": 0,
+   "keep_closed": 0,
+   "label": "Employee Checkin",
+   "link_to": "Employee Checkin",
+   "link_type": "DocType",
+   "open_in_new_tab": 0,
+   "show_arrow": 0,
+   "type": "Link"
+  },
+  {
+   "child": 1,
+   "collapsible": 1,
+   "indent": 0,
+   "keep_closed": 0,
+   "label": "Attendance",
+   "link_to": "Attendance",
+   "link_type": "DocType",
+   "open_in_new_tab": 0,
+   "show_arrow": 0,
+   "type": "Link"
+  },
+  {
+   "child": 1,
+   "collapsible": 1,
+   "indent": 0,
+   "keep_closed": 0,
+   "label": "Additional Salary",
+   "link_to": "Additional Salary",
+   "link_type": "DocType",
+   "open_in_new_tab": 0,
+   "show_arrow": 0,
+   "type": "Link"
+  }
+ ],
+ "standard": 1,
+ "title": "WorkSight HRMS",
+ "type": "Workspace"
+}

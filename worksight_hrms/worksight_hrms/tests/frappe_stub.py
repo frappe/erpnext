@@ -12,7 +12,12 @@ class InMemoryDoc(dict):
 	def __init__(self, data: dict[str, Any], db: InMemoryDB):
 		super().__init__(data)
 		self._db = db
+		self._flags = types.SimpleNamespace()
 		self.setdefault("docstatus", 0)
+
+	@property
+	def flags(self) -> types.SimpleNamespace:
+		return self._flags
 
 	def __getattr__(self, key: str) -> Any:
 		try:
@@ -26,10 +31,16 @@ class InMemoryDoc(dict):
 		else:
 			self[key] = value
 
+	def set(self, key: str, value: Any) -> None:
+		self[key] = value
+
+	def as_dict(self) -> dict[str, Any]:
+		return dict(self)
+
 	def get_password(self, fieldname: str, raise_exception: bool = True) -> str:
 		return self.get(fieldname) or ""
 
-	def insert(self, ignore_permissions: bool = False):
+	def insert(self, ignore_permissions: bool = False, ignore_links: bool = False):
 		self._db.insert_doc(self)
 		return self
 
@@ -169,7 +180,14 @@ class InMemoryDB:
 		doc = self.singles.get(doctype)
 		return doc.get(fieldname) if doc else None
 
-	def set_value(self, doctype: str, name: str, fieldname: str | dict[str, Any], value: Any = None) -> None:
+	def set_value(
+		self,
+		doctype: str,
+		name: str,
+		fieldname: str | dict[str, Any],
+		value: Any = None,
+		update_modified: bool = True,
+	) -> None:
 		doc = self.singles.get(doctype) if name == doctype else self.tables.get(doctype, {}).get(name)
 		if not doc:
 			return
@@ -177,6 +195,9 @@ class InMemoryDB:
 			doc.update(fieldname)
 		else:
 			doc[fieldname] = value
+
+	def commit(self) -> None:
+		return None
 
 	def exists(self, doctype: str, filters: Any) -> str | None:
 		return self.get_value(doctype, filters, "name")
@@ -209,6 +230,7 @@ def install_frappe_stub() -> InMemoryDB:
 	frappe_mod.ValidationError = ValidationError
 	frappe_mod.form_dict = {}
 	frappe_mod.request = None
+	frappe_mod.flags = types.SimpleNamespace(in_import=False)
 	frappe_mod._ = lambda msg: msg
 
 	def whitelist(*args, **kwargs):
@@ -228,6 +250,12 @@ def install_frappe_stub() -> InMemoryDB:
 			return cur_db.tables[doctype][name]
 		raise KeyError(f"Missing {doctype} {name}")
 
+	def get_single(doctype: str):
+		cur_db = frappe_mod.db
+		if doctype not in cur_db.singles:
+			cur_db.set_single(doctype, {})
+		return cur_db.singles[doctype]
+
 	def get_doc(arg1, arg2=None):
 		cur_db = frappe_mod.db
 		if isinstance(arg1, dict):
@@ -246,6 +274,7 @@ def install_frappe_stub() -> InMemoryDB:
 	frappe_mod.whitelist = whitelist
 	frappe_mod.throw = throw
 	frappe_mod.get_cached_doc = get_cached_doc
+	frappe_mod.get_single = get_single
 	frappe_mod.get_doc = get_doc
 	frappe_mod.delete_doc = delete_doc
 	frappe_mod.log_error = log_error

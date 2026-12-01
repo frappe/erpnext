@@ -7,6 +7,8 @@ app_license = "MIT"
 
 required_apps = ["erpnext", "hrms"]
 
+after_install = "worksight_hrms.worksight_hrms.install.after_install"
+
 doctype_js = {
 	"Employee": "public/js/employee_worksight.js",
 }

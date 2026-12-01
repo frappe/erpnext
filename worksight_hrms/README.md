@@ -33,6 +33,16 @@ WorkSight Face Recognition & Cloud API (https://worksight.hashnate.com/api/v1)
 
 ## Installation (Frappe Bench)
 
+Install directly from the standalone plugin branch `worksight-hrms` on `Hashnate/ERPnext_Master`:
+
+```bash
+bench get-app --branch worksight-hrms https://github.com/Hashnate/ERPnext_Master.git
+bench --site <your-site> install-app worksight_hrms
+bench --site <your-site> migrate
+```
+
+Or install locally from a cloned monorepo:
+
 ```bash
 bench get-app --soft-link /path/to/ERPnext_Master/worksight_hrms
 bench --site <your-site> install-app worksight_hrms
@@ -41,9 +51,11 @@ bench --site <your-site> migrate
 
 **Prerequisites:** `erpnext` and `hrms` must be installed on the site.
 
+On `install-app`, the `after_install` hook automatically creates the default **Late Deduction** (`WSLD`) and **Overtime** (`WSOT`) Salary Components (if missing), links them in **WorkSight Settings**, and registers the **WorkSight HRMS** Desk Workspace.
+
 ## Configuration (`WorkSight Settings`)
 
-1. Open **WorkSight Settings** in Desk (`/desk/worksight-settings`).
+1. Open **WorkSight HRMS** Workspace (`/desk/worksight-hrms`) or **WorkSight Settings** (`/desk/worksight-settings`).
 2. Under **WorkSight API Connection**:
    - **WorkSight API Base URL**: `https://worksight.hashnate.com/api/v1` (HTTPS required)
    - **WorkSight API Key**: `ws_live_...`
@@ -54,7 +66,8 @@ bench --site <your-site> migrate
    - **Webhook Secret**: `whsec_...` (automatically stored by `register_worksight_webhook`)
    - **Default Office Timezone**: `Asia/Colombo`
 4. Under **Late Arrival Policy** & **Overtime Policy**:
-   - Link **Late Deduction Salary Component** (`Late Deduction`) and **Overtime Salary Component** (`Overtime`).
+   - Verify **Late Deduction Salary Component** (`Late Deduction`) and **Overtime Salary Component** (`Overtime`).
+5. Use the **Actions** menu on **WorkSight Settings** for **Sync All**, **Sync Timesheets**, **Register Live Webhook**, **Test Webhook Delivery**, **View Webhook Deliveries**, **Live Office Presence**, **Sync Payroll Inputs**, and **Initialize Default Components**.
 
 ## Connecting Real WorkSight & Removing Dummy Data (Local Bench)
 
@@ -66,9 +79,10 @@ powershell -ExecutionPolicy Bypass -File .\scripts\connect_real_worksight.ps1
 
 ## Deploying & Plugging Into Live Frappe Cloud (`https://hrms-plg-akc.nvi.frappe.cloud/`)
 
-1. **Publish standalone app repository** (Frappe Cloud requires `pyproject.toml` at the repository root; push only the `worksight_hrms/` subtree from your current working branch `afham` to a dedicated GitHub repo such as `Hashnate/worksight_hrms`).
+1. **Plugin branch on GitHub** (`Hashnate/ERPnext_Master`, branch `worksight-hrms`):
+   - Frappe Cloud requires `pyproject.toml` at the repository/branch root. The `worksight-hrms` branch is split from `afham`'s `worksight_hrms/` subtree so `pyproject.toml` sits at the root.
 2. **Frappe Cloud Private Bench**:
-   - Add `worksight_hrms` from GitHub to your Private Bench (alongside `frappe`, `erpnext`, `hrms`) and **Deploy Bench**.
+   - Add `Hashnate/ERPnext_Master` (branch **`worksight-hrms`**) from GitHub to your Private Bench (alongside `frappe`, `erpnext`, `hrms`) and **Deploy Bench**.
    - Install `worksight_hrms` on your site (test on a staging clone first, then `https://hrms-plg-akc.nvi.frappe.cloud/`).
    - Confirm **Scheduler** is enabled on the site.
 3. **Configure & Register Live Webhook**:
