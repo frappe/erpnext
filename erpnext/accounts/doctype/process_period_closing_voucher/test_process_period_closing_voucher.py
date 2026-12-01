@@ -10,6 +10,7 @@ from erpnext.accounts.doctype.journal_entry.test_journal_entry import make_journ
 from erpnext.accounts.doctype.process_period_closing_voucher import process_period_closing_voucher
 from erpnext.accounts.doctype.process_period_closing_voucher.process_period_closing_voucher import (
 	ProcessPeriodClosingVoucher,
+	build_dimension_wise_balance_dict,
 	cancel_pcv_processing,
 	pause_pcv_processing,
 	process_individual_date,
@@ -312,6 +313,22 @@ class TestProcessPeriodClosingVoucher(ERPNextTestSuite):
 					doctype, filters=filters, fields=["account", "debit", "credit"], as_list=True
 				)
 				self.assertEqual(sorted(tuple(row) for row in rows), expected)
+
+	def test_account_total_across_dates_does_not_drift(self):
+		row = frappe._dict(
+			account="Sales - _TC",
+			account_currency="INR",
+			debit=0,
+			debit_in_account_currency=0,
+			credit=895842708.22968,
+			credit_in_account_currency=895842708.22968,
+		)
+		(account_balances,) = build_dimension_wise_balance_dict([row] * 365).values()
+
+		balances = account_balances["Sales - _TC"]
+		self.assertEqual(balances.credit, 326982588503.8332)
+		self.assertEqual(balances.credit_in_account_currency, 326982588503.8332)
+		self.assertEqual(account_balances["balances"].balance_in_company_currency, -326982588503.8332)
 
 	def test_reject_duplicate_from_stale_transaction(self):
 		if frappe.db.db_type != "mariadb":
