@@ -151,7 +151,7 @@ erpnext.PointOfSale.ItemSelector = class {
 		} = sanitize_item;
 		const precision = flt(price_list_rate, 2) % 1 != 0 ? 2 : 0;
 		let indicator_color;
-		let qty_to_display = actual_qty;
+		let qty_to_display = flt(actual_qty);
 
 		if (item.is_stock_item) {
 			indicator_color = actual_qty > 10 ? "green" : actual_qty <= 0 ? "red" : "orange";
@@ -211,7 +211,7 @@ erpnext.PointOfSale.ItemSelector = class {
 								) || 0
 							}</div>
 							<div class="item-uom">${uom}</div>
-							<div class="item-qty-available">${qty_to_display || "Non stock item"}</div>
+							<div class="item-qty-available">${item.is_stock_item ? qty_to_display : __("Non stock item")}</div>
 							`
 					}
 				</div>
