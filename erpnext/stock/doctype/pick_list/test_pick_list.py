@@ -965,7 +965,7 @@ class TestPickList(ERPNextTestSuite):
 		sales_order = make_sales_order(
 			item_code=item, warehouse="_Test Warehouse - _TC", qty=10, do_not_submit=1
 		)
-		sales_order.append("items", {**sales_order.items[0].as_dict(), "name": None, "item_code": other_item})
+		sales_order.append("items", copy_of_row(sales_order.items[0], item_code=other_item))
 		sales_order.submit()
 
 		pick_lists = []
@@ -1340,7 +1340,7 @@ class TestPickList(ERPNextTestSuite):
 		sales_order = make_sales_order(
 			item_code=items[0], warehouse="_Test Warehouse - _TC", qty=5, do_not_submit=1
 		)
-		sales_order.append("items", {**sales_order.items[0].as_dict(), "name": None, "item_code": items[1]})
+		sales_order.append("items", copy_of_row(sales_order.items[0], item_code=items[1]))
 		sales_order.submit()
 		pick_list = create_pick_list(sales_order.name)
 		pick_list.submit()
@@ -2111,7 +2111,7 @@ class TestPickList(ERPNextTestSuite):
 		bundle, _components = create_product_bundle([1, 1], warehouse=warehouse)
 
 		sales_order = make_sales_order(item_code=item, warehouse=warehouse, qty=2, do_not_submit=1)
-		sales_order.append("items", {**sales_order.items[0].as_dict(), "name": None, "item_code": bundle})
+		sales_order.append("items", copy_of_row(sales_order.items[0], item_code=bundle))
 		sales_order.submit()
 		pick_list = create_pick_list(sales_order.name)
 		pick_list.append("locations", {"item_code": other_item, "warehouse": warehouse, "qty": 1})
@@ -2149,10 +2149,14 @@ class TestPickList(ERPNextTestSuite):
 		make_stock_entry(item=item, to_warehouse=warehouse, qty=20, basic_rate=100)
 		bundle, _components = create_product_bundle([2, 1], warehouse=warehouse)
 		sales_order = make_sales_order(item_code=item, warehouse=warehouse, qty=10, rate=100, do_not_submit=1)
+<<<<<<< HEAD
 		sales_order.append(
 			"items",
 			{**sales_order.items[0].as_dict(), "name": None, "idx": None, "item_code": bundle, "qty": 3},
 		)
+=======
+		sales_order.append("items", copy_of_row(sales_order.items[0], item_code=bundle, qty=3))
+>>>>>>> 289e6be (test: give copied sales order rows their own idx in pick list tests)
 		sales_order.submit()
 
 		# 4 of the item and 1 bundle go out without a pick list
@@ -2385,6 +2389,64 @@ class TestPickList(ERPNextTestSuite):
 		)
 		self.assertEqual(len(delivery_notes), 3)
 
+<<<<<<< HEAD
+=======
+	@ERPNextTestSuite.change_settings("Selling Settings", {"allow_multiple_items": 1})
+	@ERPNextTestSuite.change_settings("Stock Settings", {"enable_stock_reservation": 1})
+	def test_batch_pick_counts_unreserved_rows_after_partial_delivery(self):
+		from erpnext.stock.doctype.pick_list.mapper import create_delivery_note
+
+		item = make_item(properties={"is_stock_item": 1, "has_batch_no": 1}).name
+		batch = frappe.get_doc({"doctype": "Batch", "item": item, "batch_id": f"{item}-P1"}).insert()
+		make_stock_entry(
+			item=item,
+			to_warehouse="_Test Warehouse - _TC",
+			qty=10,
+			basic_rate=100,
+			batch_no=batch.name,
+			use_serial_batch_fields=1,
+		)
+		sales_order = make_sales_order(
+			item_code=item, warehouse="_Test Warehouse - _TC", qty=4, rate=100, do_not_submit=1
+		)
+		sales_order.append("items", copy_of_row(sales_order.items[0]))
+		sales_order.submit()
+		reserving_pick = create_pick_list(sales_order.name)
+		reserving_pick.submit()
+		reserving_pick.create_stock_reservation_entries(notify=False)
+		frappe.get_doc(
+			"Stock Reservation Entry",
+			{"from_voucher_no": reserving_pick.name, "voucher_detail_no": sales_order.items[1].name},
+		).cancel()
+		delivery_note = create_delivery_note(reserving_pick.name)
+		delivery_note.items = [
+			row for row in delivery_note.items if row.so_detail == sales_order.items[0].name
+		]
+		delivery_note.items[0].qty = 2
+		delivery_note.submit()
+
+		pick_list = frappe.get_doc(
+			{
+				"doctype": "Pick List",
+				"company": "_Test Company",
+				"purpose": "Material Transfer",
+				"pick_manually": 1,
+				"locations": [
+					{
+						"item_code": item,
+						"warehouse": "_Test Warehouse - _TC",
+						"qty": 3,
+						"picked_qty": 3,
+						"batch_no": batch.name,
+						"use_serial_batch_fields": 1,
+					}
+				],
+			}
+		)
+
+		self.assertRaises(frappe.ValidationError, pick_list.insert)
+
+>>>>>>> 289e6be (test: give copied sales order rows their own idx in pick list tests)
 	def test_discounted_orders_with_different_tax_rows_get_their_own_delivery_note(self):
 		item = make_item(properties={"is_stock_item": 1}).name
 		make_stock_entry(item=item, to_warehouse="_Test Warehouse - _TC", qty=10, basic_rate=100)
@@ -5081,3 +5143,8 @@ def deliver_bundle_from_first_of_two_warehouses(reserve_stock=0):
 	first_delivery.save()
 	first_delivery.submit()
 	return pick_list, first_delivery, other_location
+
+
+def copy_of_row(row, **values):
+	"""A new child row with the fields of `row`, placed after the existing rows."""
+	return {**row.as_dict(), "name": None, "idx": None, **values}
