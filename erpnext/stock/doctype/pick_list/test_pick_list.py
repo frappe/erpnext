@@ -2142,7 +2142,7 @@ class TestPickList(ERPNextTestSuite):
 		self.assertEqual(sum(row.stock_qty for row in pick_list.locations), 15)
 
 	def test_order_partly_delivered_without_a_pick_list_is_not_over_picked(self):
-		from erpnext.selling.doctype.sales_order.mapper import make_delivery_note
+		from erpnext.selling.doctype.sales_order.sales_order import make_delivery_note
 
 		warehouse = "_Test Warehouse - _TC"
 		item = make_item(properties={"is_stock_item": 1}).name
@@ -2167,7 +2167,7 @@ class TestPickList(ERPNextTestSuite):
 		self.assertEqual(create_pick_list(sales_order.name).locations, [])
 
 	def test_repeated_bundle_component_is_not_picked_again_after_a_partial_delivery(self):
-		from erpnext.selling.doctype.sales_order.mapper import make_delivery_note
+		from erpnext.selling.doctype.sales_order.sales_order import make_delivery_note
 
 		warehouse = "_Test Warehouse - _TC"
 		component = make_item(properties={"is_stock_item": 1}).name
@@ -2176,7 +2176,7 @@ class TestPickList(ERPNextTestSuite):
 		product_bundle = frappe.get_doc({"doctype": "Product Bundle", "new_item_code": bundle})
 		for qty in (1, 2):
 			product_bundle.append("items", {"item_code": component, "qty": qty})
-		product_bundle.insert().submit()
+		product_bundle.insert()
 
 		sales_order = make_sales_order(item_code=bundle, warehouse=warehouse, qty=3, rate=100)
 		pick_list = create_pick_list(sales_order.name)
@@ -2236,7 +2236,7 @@ class TestPickList(ERPNextTestSuite):
 		)
 
 	def test_repeated_bundle_component_picked_on_one_row_then_delivered_both_ways(self):
-		from erpnext.selling.doctype.sales_order.mapper import make_delivery_note
+		from erpnext.selling.doctype.sales_order.sales_order import make_delivery_note
 
 		warehouse = "_Test Warehouse - _TC"
 		component = make_item(properties={"is_stock_item": 1}).name
@@ -2245,7 +2245,7 @@ class TestPickList(ERPNextTestSuite):
 		product_bundle = frappe.get_doc({"doctype": "Product Bundle", "new_item_code": bundle})
 		for _row in range(2):
 			product_bundle.append("items", {"item_code": component, "qty": 1})
-		product_bundle.insert().submit()
+		product_bundle.insert()
 
 		# 2 picked on the first row only, one bundle delivered from the pick list and one without it
 		sales_order = make_sales_order(item_code=bundle, warehouse=warehouse, qty=4, rate=100)
@@ -2279,7 +2279,7 @@ class TestPickList(ERPNextTestSuite):
 		product_bundle = frappe.get_doc({"doctype": "Product Bundle", "new_item_code": bundle})
 		for _row in range(2):
 			product_bundle.append("items", {"item_code": component, "qty": 1})
-		product_bundle.insert().submit()
+		product_bundle.insert()
 
 		# 1 and 2 picked, 2 bundles delivered from the pick list: the first row's extra unit was not picked
 		sales_order = make_sales_order(item_code=bundle, warehouse=warehouse, qty=4, rate=100)
