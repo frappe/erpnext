@@ -1970,6 +1970,7 @@ class StockController(AccountsController):
 			if total_returned < total_amount:
 				target_ref_field = {"SUB": ["amount", {"MUL": ["returned_qty", "rate"]}], "as": "ref_amount"}
 
+<<<<<<< HEAD
 		self._update_percent_field(
 			{
 				"target_dt": self.doctype + " Item",
@@ -1981,6 +1982,89 @@ class StockController(AccountsController):
 			},
 			update_modified,
 		)
+=======
+		self._update_percent_field(args, update_modified)
+
+	def get_delivery_note_billing_percentage(self):
+		from erpnext.stock.doctype.delivery_note.services.billing_status import get_returned_qty_in_row_uom
+
+		invoiced_qty_map = self.get_invoiced_qty_map()
+
+		# Read fresh values; billed_amt is set on the rows just before this runs.
+		items = frappe.get_all(
+			"Delivery Note Item",
+			filters={"parent": self.name, "parenttype": "Delivery Note"},
+			fields=[
+				"name",
+				"qty",
+				"returned_qty",
+				"conversion_factor",
+				"rate",
+				"amount",
+				"billed_amt",
+				"closed",
+			],
+		)
+		# A written off row leaves the basis. Once every row is written off there is
+		# nothing left to measure against, so fall back to the whole table.
+		items = [item for item in items if not item.closed] or items
+		for item in items:
+			item.returned_qty = get_returned_qty_in_row_uom(item)
+
+		# A zero-amount Delivery Note has no amount to bill against, so bill it by qty.
+		if not any(flt(item.amount) for item in items):
+			for item in items:
+				item.rate, item.amount, item.billed_amt = 1, item.qty, 0
+
+		total_amount = sum(flt(item.amount) for item in items)
+		total_returned = sum(flt(item.returned_qty) * flt(item.rate) for item in items)
+		# Preserve the original amount basis once the entire Delivery Note is returned.
+		use_original_amount = total_returned >= total_amount
+
+		total_ref = total_billed = 0.0
+		for item in items:
+			net_amount = abs(
+				flt(item.amount)
+				if use_original_amount
+				else flt(item.amount) - flt(item.returned_qty) * flt(item.rate)
+			)
+			if not net_amount:
+				continue
+
+			# Amount basis, capped at the delivery amount (mirrors _update_percent_field).
+			amount_billed = min(abs(flt(item.billed_amt)), net_amount)
+
+			# Qty basis: raises billing when the invoiced amount is short or zero.
+			net_qty = flt(item.qty) - flt(item.returned_qty)
+			invoiced_qty = flt(invoiced_qty_map.get(item.name, 0))
+			qty_billed = net_amount * min(invoiced_qty / net_qty, 1) if net_qty else 0
+
+			total_ref += net_amount
+			total_billed += max(amount_billed, qty_billed)
+
+		return round(total_billed / total_ref * 100, 6) if total_ref else 0
+
+	def get_invoiced_qty_map(self):
+		from erpnext.stock.doctype.delivery_note.services.billing_status import (
+			get_invoiced_qty_of_rows,
+			get_settled_return_qty,
+		)
+
+		so_details = {item.so_detail for item in self.items if item.so_detail}
+		qty_map = get_invoiced_qty_of_rows(self.name, so_details)
+
+		# A row delivered against a Sales Invoice is invoiced in full.
+		for item in self.items:
+			if item.si_detail:
+				qty_map.setdefault(item.name, flt(item.qty))
+
+		# A return deducted on the original's invoice counts as credited.
+		if self.is_return and self.return_against:
+			for row, qty in get_settled_return_qty(self.return_against).items():
+				qty_map[row] = qty_map.get(row, 0) - qty
+
+		return qty_map
+>>>>>>> 93120b3 (fix(stock): compare a delivery note's returned qty in the row's uom)
 
 	def validate_inspection(self):
 		"""Checks if quality inspection is set/ is valid for Items that require inspection."""
