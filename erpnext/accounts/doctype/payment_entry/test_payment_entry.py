@@ -2340,6 +2340,57 @@ class TestPaymentEntry(ERPNextTestSuite):
 		self.assertEqual(flt(payment_entry.total_taxes_and_charges, 2), 180.0)
 		self.assertEqual(flt(payment_entry.unallocated_amount, 2), 1000.0)
 
+	def test_inclusive_tax_in_one_validation(self):
+		def make_receipt(paid_amount):
+			payment_entry = create_payment_entry(
+				payment_type="Receive",
+				party_type="Customer",
+				party="_Test Customer",
+				paid_from="Debtors - _TC",
+				paid_to="_Test Bank - _TC",
+				paid_amount=paid_amount,
+			)
+			payment_entry.append(
+				"taxes",
+				{
+					"account_head": "_Test Account Service Tax - _TC",
+					"charge_type": "On Paid Amount",
+					"rate": 10,
+					"included_in_paid_amount": 1,
+					"add_deduct_tax": "Add",
+					"description": "Service Tax",
+					"cost_center": "_Test Cost Center - _TC",
+				},
+			)
+			return payment_entry
+
+		# inserted as submitted: one validation pass
+		submitted = make_receipt(1100)
+		submitted.docstatus = 1
+		submitted.insert()
+
+		# saved, then the amount changed and submitted in one call
+		edited = make_receipt(2200)
+		edited.save()
+		edited.paid_amount = edited.received_amount = 3300
+		edited.submit()
+
+		for payment_entry, party_amount, tax_amount in ((submitted, 1000, 100), (edited, 3000, 300)):
+			self.assertEqual(payment_entry.unallocated_amount, party_amount)
+			self.validate_gl_entries(
+				payment_entry.name,
+				{
+					"_Test Bank - _TC": ["_Test Bank - _TC", party_amount + tax_amount, 0, None],
+					"Debtors - _TC": ["Debtors - _TC", 0, party_amount, None],
+					"_Test Account Service Tax - _TC": [
+						"_Test Account Service Tax - _TC",
+						0,
+						tax_amount,
+						None,
+					],
+				},
+			)
+
 	def test_payment_amounts_after_tax_use_bank_currency(self):
 		for payment_type, (bank_currency, exchange_rate), tax_type in product(
 			("Receive", "Pay"), (("INR", 1), ("USD", 80)), ("Add", "Deduct", "Inclusive", "None")
