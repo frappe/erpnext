@@ -3003,6 +3003,36 @@ class TestSerialandBatchBundleLogic(ERPNextTestSuite):
 		self.assertNotIn(bundles[1], bundle_wise_serial_nos)
 		self.assertEqual(bundle_wise_serial_nos[bundles[0]], [serial_no])
 
+	def test_get_stock_ledgers_for_serial_nos_large_list(self):
+		from erpnext.stock.doctype.serial_and_batch_bundle.serial_and_batch_bundle import (
+			get_stock_ledgers_for_serial_nos,
+		)
+
+		item_code = make_item(properties={"has_serial_no": 1, "serial_no_series": "TEST-LGSL-.#####"}).name
+		se_legacy = make_stock_entry(item_code=item_code, target="_Test Warehouse - _TC", qty=1, rate=100)
+		se_bundle = make_stock_entry(item_code=item_code, target="_Test Warehouse - _TC", qty=1, rate=100)
+		legacy_sn = get_serial_nos_from_bundle(se_legacy.items[0].serial_and_batch_bundle)[0]
+		bundle_sn = get_serial_nos_from_bundle(se_bundle.items[0].serial_and_batch_bundle)[0]
+
+		# Exercise both the bundle IN path and the legacy SLE.serial_no REGEXP path with >48KB of serial nos.
+		sle_name = frappe.db.get_value(
+			"Stock Ledger Entry", {"voucher_no": se_legacy.name, "is_cancelled": 0}
+		)
+		frappe.db.set_value(
+			"Stock Ledger Entry",
+			sle_name,
+			{"serial_and_batch_bundle": None, "serial_no": f"OTHER-SN\n{legacy_sn}"},
+			update_modified=False,
+		)
+
+		serial_nos = [bundle_sn] + [f"DUMMY-SN-{i:08d}" for i in range(4000)] + [legacy_sn]
+		rows = get_stock_ledgers_for_serial_nos(frappe._dict(item_code=item_code, serial_nos=serial_nos))
+		self.assertEqual(len(rows), 2)
+		self.assertEqual(
+			{r.serial_and_batch_bundle for r in rows},
+			{None, se_bundle.items[0].serial_and_batch_bundle},
+		)
+
 	@ERPNextTestSuite.change_settings(
 		"Stock Settings", {"auto_create_serial_and_batch_bundle_for_outward": 1}
 	)
