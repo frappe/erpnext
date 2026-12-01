@@ -747,7 +747,9 @@ class SellingController(StockController):
 					and not self.is_internal_transfer()
 					and not d.get("allow_zero_valuation_rate")
 				):
-					d.incoming_rate = d.rate
+					# the selling rate before taxes, in company currency and per stock unit
+					selling_rate = flt(d.get("base_net_rate") or d.get("base_rate") or d.get("rate"))
+					d.incoming_rate = selling_rate / flt(d.get("conversion_factor") or 1.0)
 
 				# For internal transfers use incoming rate as the valuation rate
 				if self.is_internal_transfer():

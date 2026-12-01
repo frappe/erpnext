@@ -5871,6 +5871,43 @@ class TestSalesInvoice(ERPNextTestSuite):
 		self.assertEqual(stock_ledger_entry.qty, 2.0)
 		self.assertEqual(stock_ledger_entry.stock_value_difference, 0.0)
 
+	def test_stand_alone_credit_note_without_valuation_excludes_inclusive_tax(self):
+		item_code = "_Test Item for Credit Note Inclusive Tax Valuation"
+		make_item_for_si(item_code, {"valuation_method": "FIFO"})
+
+		# the last valuation in the warehouse is zero, so the return falls back to the selling rate
+		se = make_stock_entry(
+			item_code=item_code, target="_Test Warehouse - _TC", qty=2, basic_rate=0, do_not_save=True
+		)
+		se.items[0].allow_zero_valuation_rate = 1
+		se.insert()
+		se.submit()
+		create_sales_invoice(item=item_code, qty=2, rate=1120, update_stock=1)
+
+		si = create_sales_invoice(
+			item=item_code, qty=-2, rate=1120, is_return=1, update_stock=1, do_not_save=1
+		)
+		si.append(
+			"taxes",
+			{
+				"charge_type": "On Net Total",
+				"account_head": "_Test Account Service Tax - _TC",
+				"cost_center": "_Test Cost Center - _TC",
+				"description": "VAT",
+				"rate": 12,
+				"included_in_print_rate": 1,
+			},
+		)
+		# the form computes the net rate before saving
+		si.calculate_taxes_and_totals()
+		si.insert()
+		si.submit()
+
+		incoming_rate = frappe.db.get_value(
+			"Stock Ledger Entry", {"voucher_type": "Sales Invoice", "voucher_no": si.name}, "incoming_rate"
+		)
+		self.assertEqual(incoming_rate, 1000.0)
+
 	def test_stand_alone_credit_note_uses_current_valuation_rate(self):
 		item_code = "_Test Item for Credit Note Current Valuation"
 		make_item_for_si(item_code, {"valuation_method": "FIFO"})
