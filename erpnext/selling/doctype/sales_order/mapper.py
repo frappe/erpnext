@@ -1070,10 +1070,9 @@ def create_pick_list(source_name: str, target_doc: str | dict | Document | None 
 
 	precision = frappe.get_precision("Pick List Item", "stock_qty")
 
-	def get_qty_to_pick(stock_qty, picked_qty, delivered_by_pick_lists, delivered_without_pick_list) -> float:
-		# a pick list's delivery is in its picked qty, unless it delivered more than it picked
-		picked_qty = max(flt(picked_qty), delivered_by_pick_lists)
-		return flt(stock_qty - picked_qty - max(delivered_without_pick_list, 0), precision)
+	def get_qty_to_pick(stock_qty, picked_qty, delivered_without_pick_list) -> float:
+		# a pick list's delivery is in its picked qty already, so only a delivery without one is added
+		return flt(stock_qty - flt(picked_qty) - max(delivered_without_pick_list, 0), precision)
 
 	def should_pick_packed_item(packed_item) -> bool:
 		# a bundle component is pickable only while its parent row is open, warehouse-delivered and has qty left
@@ -1090,7 +1089,8 @@ def create_pick_list(source_name: str, target_doc: str | dict | Document | None 
 	def get_packed_qty_to_pick(packed_item, parent) -> float:
 		# rows of a repeated component picked or delivered beyond their qty cover its other rows, in order
 		rows = component_rows[(parent.name, packed_item.item_code)]
-		balances = [get_packed_row_balance(row, parent, rows) for row in rows]
+		component_qty = sum(flt(row.qty) for row in rows)
+		balances = [get_packed_row_balance(row, parent, component_qty) for row in rows]
 		surplus = -sum(min(balance, 0) for balance in balances)
 		for row, balance in zip(rows, balances, strict=True):
 			qty_to_pick = max(balance, 0) - surplus
@@ -1098,31 +1098,20 @@ def create_pick_list(source_name: str, target_doc: str | dict | Document | None 
 				return flt(qty_to_pick, precision)
 			surplus = max(-qty_to_pick, 0)
 
-	def get_packed_row_balance(packed_item, parent, rows) -> float:
+	def get_packed_row_balance(packed_item, parent, component_qty) -> float:
 		"""Qty left to pick on a component row, below zero if picked or delivered beyond its qty."""
 		# components of one bundle can be picked unevenly; a delivery without a pick list is
 		# shared over the rows of a repeated component by qty
 		delivered_without_pick_list = flt(packed_item.qty) * (
 			flt(parent.delivered_qty) / flt(parent.qty)
-			- qty_delivered_by_pick_lists.get((parent.name, packed_item.item_code), 0)
-			/ sum(flt(row.qty) for row in rows)
+			- qty_delivered_by_pick_lists.get((parent.name, packed_item.item_code), 0) / component_qty
 		)
-		return get_qty_to_pick(
-			flt(packed_item.qty),
-			packed_item.picked_qty,
-			qty_delivered_by_pick_lists.get(packed_item.name, 0),
-			delivered_without_pick_list,
-		)
+		return get_qty_to_pick(flt(packed_item.qty), packed_item.picked_qty, delivered_without_pick_list)
 
 	def get_item_stock_qty_to_pick(item) -> float:
 		delivered_qty = flt(item.delivered_qty) * flt(item.conversion_factor)
 		delivered_by_pick_lists = qty_delivered_by_pick_lists.get((item.name, item.item_code), 0)
-		return get_qty_to_pick(
-			flt(item.stock_qty),
-			item.picked_qty,
-			delivered_by_pick_lists,
-			delivered_qty - delivered_by_pick_lists,
-		)
+		return get_qty_to_pick(flt(item.stock_qty), item.picked_qty, delivered_qty - delivered_by_pick_lists)
 
 	def update_item_quantity(source, target, source_parent) -> None:
 		# worked out in stock UOM, as a remainder rounded in the order's UOM may not convert to whole units
@@ -1190,16 +1179,17 @@ def create_pick_list(source_name: str, target_doc: str | dict | Document | None 
 
 
 def get_qty_delivered_by_pick_lists(sales_order: str) -> dict:
-	"""Stock qty delivered from submitted pick lists, by order row and item, and by bundle component row."""
+	"""Stock qty delivered from what submitted pick lists picked, by order row and item."""
 	delivered_qty = defaultdict(float)
 	for row in frappe.get_all(
 		"Pick List Item",
 		filters={"sales_order": sales_order, "docstatus": 1, "delivered_qty": (">", 0)},
-		fields=["sales_order_item", "product_bundle_item", "item_code", "delivered_qty"],
+		fields=["sales_order_item", "item_code", "picked_qty", "delivered_qty"],
 	):
-		delivered_qty[(row.sales_order_item, row.item_code)] += flt(row.delivered_qty)
-		if row.product_bundle_item:
-			delivered_qty[row.product_bundle_item] += flt(row.delivered_qty)
+		# a delivery beyond the pick, allowed by over delivery allowance, was not picked
+		delivered_qty[(row.sales_order_item, row.item_code)] += min(
+			flt(row.delivered_qty), flt(row.picked_qty)
+		)
 
 	return delivered_qty
 
