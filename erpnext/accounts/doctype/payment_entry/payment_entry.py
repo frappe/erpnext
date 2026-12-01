@@ -2561,8 +2561,11 @@ def get_split_invoice_rows(invoice: dict, payment_term_template: str, exc_rates:
 	payment_schedule = frappe.get_all(
 		"Payment Schedule", filters={"parent": invoice.voucher_no}, fields=["*"], order_by="due_date"
 	)
+	precision = get_field_precision(
+		frappe.get_meta("Payment Schedule").get_field("outstanding"), currency=invoice.currency
+	)
 	for payment_term in payment_schedule:
-		if payment_term.outstanding <= 0.1:
+		if flt(payment_term.outstanding, precision) <= 0:
 			continue
 
 		doc_details = exc_rates.get(payment_term.parent, None)

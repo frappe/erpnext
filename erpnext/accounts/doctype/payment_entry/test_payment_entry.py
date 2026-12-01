@@ -716,6 +716,55 @@ class TestPaymentEntry(ERPNextTestSuite):
 		self.assertEqual(si.payment_schedule[0].paid_amount, 200.0)
 		self.assertEqual(si.payment_schedule[1].paid_amount, 36.0)
 
+	def test_small_payment_term_balance_is_payable(self):
+		create_payment_term("Full Amount")
+		if not frappe.db.exists("Payment Terms Template", "Test Single Term Template"):
+			frappe.get_doc(
+				{
+					"doctype": "Payment Terms Template",
+					"template_name": "Test Single Term Template",
+					"allocate_payment_based_on_payment_terms": 1,
+					"terms": [
+						{
+							"payment_term": "Full Amount",
+							"invoice_portion": 100,
+							"credit_days_based_on": "Day(s) after invoice date",
+							"credit_days": 30,
+						}
+					],
+				}
+			).insert()
+
+		si = create_sales_invoice(rate=100.10, do_not_save=1)
+		si.disable_rounded_total = 1
+		si.payment_terms_template = "Test Single Term Template"
+		si.submit()
+
+		pe = get_payment_entry("Sales Invoice", si.name, party_amount=100, bank_account="_Test Cash - _TC")
+		pe.submit()
+		self.assertEqual(frappe.db.get_value("Sales Invoice", si.name, "outstanding_amount"), 0.1)
+
+		outstanding = get_outstanding_reference_documents(
+			{
+				"posting_date": nowdate(),
+				"company": si.company,
+				"party_type": "Customer",
+				"payment_type": "Receive",
+				"party": si.customer,
+				"party_account": si.debit_to,
+				"get_outstanding_invoices": True,
+			}
+		)
+		self.assertIn(
+			(si.name, "Full Amount", 0.1),
+			[(row.voucher_no, row.payment_term, flt(row.outstanding_amount, 2)) for row in outstanding],
+		)
+
+		pe = get_payment_entry("Sales Invoice", si.name, bank_account="_Test Cash - _TC")
+		pe.submit()
+		self.assertEqual(pe.references[0].allocated_amount, 0.1)
+		self.assertEqual(frappe.db.get_value("Sales Invoice", si.name, "outstanding_amount"), 0)
+
 	def test_payment_schedule_records_only_applied_discounts(self):
 		create_payment_terms_template_with_discount()
 		create_payment_term("Remaining Balance")
