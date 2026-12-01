@@ -2236,6 +2236,30 @@ class TestPickList(ERPNextTestSuite):
 			[(sales_order.packed_items[1].name, 4)],
 		)
 
+	def test_repeated_bundle_component_picked_on_one_row_then_delivered_both_ways(self):
+		from erpnext.selling.doctype.sales_order.mapper import make_delivery_note
+
+		warehouse = "_Test Warehouse - _TC"
+		component = make_item(properties={"is_stock_item": 1}).name
+		make_stock_entry(item=component, to_warehouse=warehouse, qty=20, basic_rate=100)
+		bundle = make_item(properties={"is_stock_item": 0}).name
+		product_bundle = frappe.get_doc({"doctype": "Product Bundle", "new_item_code": bundle})
+		for _row in range(2):
+			product_bundle.append("items", {"item_code": component, "qty": 1})
+		product_bundle.insert().submit()
+
+		# 2 picked on the first row only, one bundle delivered from the pick list and one without it
+		sales_order = make_sales_order(item_code=bundle, warehouse=warehouse, qty=4, rate=100)
+		pick_list = create_pick_list(sales_order.name)
+		pick_list.locations = pick_list.locations[:1]
+		pick_list.locations[0].qty = pick_list.locations[0].stock_qty = 2
+		pick_list.submit()
+		for delivery_note in (create_delivery_note(pick_list.name), make_delivery_note(sales_order.name)):
+			delivery_note.items[0].qty = 1
+			delivery_note.submit()
+
+		self.assertEqual(sum(row.qty for row in create_pick_list(sales_order.name).locations), 4)
+
 	def test_short_pick_in_a_larger_uom_leaves_whole_stock_units_to_pick(self):
 		item = make_item(
 			properties={
