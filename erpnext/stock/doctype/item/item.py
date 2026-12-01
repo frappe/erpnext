@@ -35,6 +35,7 @@ from erpnext.controllers.item_variant import (
 )
 from erpnext.setup.doctype.uom.uom import validate_uoms_are_enabled
 from erpnext.setup.utils import get_exchange_rate
+from erpnext.stock.doctype.item.item_series import validate_item_series
 from erpnext.stock.doctype.item_default.item_default import ItemDefault
 from erpnext.stock.utils import get_valuation_method
 
@@ -517,14 +518,7 @@ class Item(Document):
 			self.serial_no_series = None
 
 	def validate_naming_series(self):
-		for field in ["serial_no_series", "batch_number_series"]:
-			series = self.get(field)
-			if series and "#" in series and "." not in series:
-				frappe.throw(
-					_("Invalid naming series (. missing) for {0}").format(
-						frappe.bold(self.meta.get_field(field).label)
-					)
-				)
+		validate_item_series(self)
 
 	def check_for_active_boms(self):
 		if self.default_bom:
