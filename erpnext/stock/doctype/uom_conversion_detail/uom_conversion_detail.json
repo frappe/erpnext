@@ -25,12 +25,10 @@
   {
    "description": "Stock UOM of the Item. Conversion Factor is the quantity of Target UOM in 1 Source UOM.",
    "fieldname": "target_uom",
-   "fieldtype": "Link",
+   "fieldtype": "Data",
    "in_list_view": 1,
    "is_virtual": 1,
-   "label": "Target UOM",
-   "options": "UOM",
-   "read_only": 1
+   "label": "Target UOM"
   },
   {
    "fieldname": "conversion_factor",
@@ -50,7 +48,7 @@
  "idx": 1,
  "istable": 1,
  "links": [],
- "modified": "2026-11-16 12:00:00.000000",
+ "modified": "2026-12-01 12:00:00.000000",
  "modified_by": "Administrator",
  "module": "Stock",
  "name": "UOM Conversion Detail",

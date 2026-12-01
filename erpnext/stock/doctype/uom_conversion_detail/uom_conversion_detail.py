@@ -19,7 +19,7 @@ class UOMConversionDetail(Document):
 		parent: DF.Data
 		parentfield: DF.Data
 		parenttype: DF.Data
-		target_uom: DF.Link | None
+		target_uom: DF.Data | None
 		uom: DF.Link
 	# end: auto-generated types
 
