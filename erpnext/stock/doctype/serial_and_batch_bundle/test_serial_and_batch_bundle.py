@@ -3004,7 +3004,7 @@ class TestSerialandBatchBundleLogic(ERPNextTestSuite):
 		self.assertEqual(bundle_wise_serial_nos[bundles[0]], [serial_no])
 
 	def test_get_stock_ledgers_for_serial_nos_large_list(self):
-		from erpnext.stock.serial_batch_bundle.availability.serial_nos import (
+		from erpnext.stock.doctype.serial_and_batch_bundle.serial_and_batch_bundle import (
 			get_stock_ledgers_for_serial_nos,
 		)
 
