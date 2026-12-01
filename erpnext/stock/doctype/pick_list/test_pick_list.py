@@ -1590,7 +1590,8 @@ class TestPickList(FrappeTestCase):
 
 		self.assertEqual([row.qty for row in create_pick_list(sales_order.name).locations], [2, 4])
 
-		# one bundle from a pick list short on the first row, then one without it
+		# one bundle from a pick list short on the first row, then one without it:
+		# the second row's 4 picked units cover the 3 left
 		sales_order = make_sales_order(item_code=bundle, warehouse=warehouse, qty=3, rate=100)
 		pick_list = create_pick_list(sales_order.name)
 		pick_list.locations[0].qty = pick_list.locations[0].stock_qty = 1
@@ -1599,10 +1600,7 @@ class TestPickList(FrappeTestCase):
 			delivery_note.items[0].qty = 1
 			delivery_note.submit()
 
-		self.assertEqual(
-			[(row.product_bundle_item, row.qty) for row in create_pick_list(sales_order.name).locations],
-			[(sales_order.packed_items[0].name, 1)],
-		)
+		self.assertEqual(create_pick_list(sales_order.name).locations, [])
 
 		# a bundle from a pick list short on the second row: its 3 components all land on the first row
 		sales_order = make_sales_order(item_code=bundle, warehouse=warehouse, qty=3, rate=100)
@@ -1639,6 +1637,17 @@ class TestPickList(FrappeTestCase):
 			delivery_note.submit()
 
 		self.assertEqual(sum(row.qty for row in create_pick_list(sales_order.name).locations), 4)
+
+		# 4 picked on the first row: its 2 picked units left cover the first row, 2 more for the second
+		sales_order = make_sales_order(item_code=bundle, warehouse=warehouse, qty=4, rate=100)
+		pick_list = create_pick_list(sales_order.name)
+		pick_list.locations = pick_list.locations[:1]
+		pick_list.submit()
+		for delivery_note in (create_delivery_note(pick_list.name), make_delivery_note(sales_order.name)):
+			delivery_note.items[0].qty = 1
+			delivery_note.submit()
+
+		self.assertEqual(sum(row.qty for row in create_pick_list(sales_order.name).locations), 2)
 
 	def test_short_pick_in_a_larger_uom_leaves_whole_stock_units_to_pick(self):
 		item = make_item(
