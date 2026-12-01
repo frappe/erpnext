@@ -185,7 +185,8 @@ class TestPurchaseOrder(ERPNextTestSuite):
 		self.assertEqual(supplier_quotation.status, "Ordered")
 		self.assertEqual(make_purchase_order(supplier_quotation.name).items, [])
 
-	def test_purchase_order_cannot_exceed_supplier_quotation_qty(self):
+	@ERPNextTestSuite.change_settings("Stock Settings", {"over_delivery_receipt_allowance": 0})
+	def test_purchase_order_can_exceed_supplier_quotation_qty(self):
 		supplier_quotation = frappe.copy_doc(self.globalTestRecords["Supplier Quotation"][0])
 		supplier_quotation.items[0].qty = 5
 		supplier_quotation.submit()
@@ -196,7 +197,11 @@ class TestPurchaseOrder(ERPNextTestSuite):
 			purchase_order.items[0].schedule_date = add_days(today(), 1)
 
 		first_order.submit()
-		self.assertRaises(frappe.ValidationError, second_order.submit)
+		second_order.submit()
+
+		supplier_quotation.reload()
+		self.assertEqual(supplier_quotation.items[0].ordered_qty, 10)
+		self.assertEqual(supplier_quotation.status, "Ordered")
 
 	def test_removing_purchase_order_item_updates_quotation_status(self):
 		first_quotation = frappe.copy_doc(self.globalTestRecords["Supplier Quotation"][0])
