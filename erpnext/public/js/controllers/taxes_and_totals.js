@@ -2,6 +2,7 @@
 // License: GNU General Public License v3. See license.txt
 
 const NOT_APPLICABLE_TAX = "N/A";
+const TAX_ACCUMULATION_EXTRA_PRECISION = 7;
 
 // Per-charge_type base resolvers, mirror of the `erpnext_taxable_base_resolvers`
 // server hook. A localization registers `fn(calc, item, tax)` returning the per-item
@@ -600,8 +601,14 @@ erpnext.taxes_and_totals = class TaxesAndTotals extends erpnext.payments {
 					tax.charge_type != "Actual" &&
 					!(me.discount_amount_applied && me.frm.doc.apply_discount_on == "Grand Total")
 				) {
-					tax.tax_amount += current_tax_amount;
-					tax.net_amount += current_net_amount;
+					tax.tax_amount = flt(
+						tax.tax_amount + current_tax_amount,
+						precision("tax_amount", tax) + TAX_ACCUMULATION_EXTRA_PRECISION
+					);
+					tax.net_amount = flt(
+						tax.net_amount + current_net_amount,
+						precision("net_amount", tax) + TAX_ACCUMULATION_EXTRA_PRECISION
+					);
 				}
 
 				// store tax_amount for current item as it will be used for
@@ -609,7 +616,10 @@ erpnext.taxes_and_totals = class TaxesAndTotals extends erpnext.payments {
 				tax.tax_amount_for_current_item = current_tax_amount;
 
 				// tax amount after discount amount
-				tax.tax_amount_after_discount_amount += current_tax_amount;
+				tax.tax_amount_after_discount_amount = flt(
+					tax.tax_amount_after_discount_amount + current_tax_amount,
+					precision("tax_amount", tax) + TAX_ACCUMULATION_EXTRA_PRECISION
+				);
 
 				// for buying
 				if (tax.category) {

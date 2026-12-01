@@ -33,6 +33,8 @@ from erpnext.stock.get_item_details import (
 )
 from erpnext.utilities.regional import temporary_flag
 
+TAX_ACCUMULATION_EXTRA_PRECISION = 7
+
 
 class calculate_taxes_and_totals:
 	def __init__(self, doc: Document):
@@ -593,15 +595,24 @@ class calculate_taxes_and_totals:
 				if tax.charge_type != "Actual" and not (
 					self.discount_amount_applied and self.doc.apply_discount_on == "Grand Total"
 				):
-					tax.tax_amount += current_tax_amount
-					tax.net_amount += current_net_amount
+					tax.tax_amount = flt(
+						tax.tax_amount + current_tax_amount,
+						tax.precision("tax_amount") + TAX_ACCUMULATION_EXTRA_PRECISION,
+					)
+					tax.net_amount = flt(
+						tax.net_amount + current_net_amount,
+						tax.precision("net_amount") + TAX_ACCUMULATION_EXTRA_PRECISION,
+					)
 
 				# store tax_amount for current item as it will be used for
 				# charge type = 'On Previous Row Amount'
 				tax.tax_amount_for_current_item = current_tax_amount
 
 				# set tax after discount
-				tax.tax_amount_after_discount_amount += current_tax_amount
+				tax.tax_amount_after_discount_amount = flt(
+					tax.tax_amount_after_discount_amount + current_tax_amount,
+					tax.precision("tax_amount") + TAX_ACCUMULATION_EXTRA_PRECISION,
+				)
 
 				current_tax_amount = self.get_tax_amount_if_for_valuation_or_deduction(
 					current_tax_amount, tax
