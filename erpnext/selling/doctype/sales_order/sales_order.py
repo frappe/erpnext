@@ -285,7 +285,8 @@ class SalesOrder(SellingController):
 		self.validate_drop_ship()
 		SalesOrderStockReservation(self).validate_reserved_stock()
 		validate_against_blanket_order(self)
-		self.warn_about_overflow()
+		if self.docstatus.is_draft():
+			self.warn_about_overflow()
 		validate_inter_company_party(
 			self.doctype, self.customer, self.company, self.inter_company_order_reference
 		)

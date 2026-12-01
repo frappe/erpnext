@@ -273,6 +273,8 @@ class ChildItemUpdater:
 			parent.update_reserved_qty()
 			parent.update_project(self._projects_before_update)
 			parent.update_prevdoc_status("submit", update_quotation_qty=True)
+			if any_qty_changed or items_added_or_removed or any_conversion_factor_changed:
+				parent.warn_about_overflow()
 			parent.update_delivery_status()
 
 		elif self.parent_doctype == "Supplier Quotation":
