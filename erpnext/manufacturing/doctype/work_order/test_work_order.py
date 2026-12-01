@@ -6385,6 +6385,7 @@ class TestWorkOrder(ERPNextTestSuite):
 		)
 		self.assertEqual([(row.status, row.transferred_qty) for row in sre], [("Reserved", 0)])
 		self.assertEqual(get_bin(rm_item, source_warehouse).reserved_stock, 3)
+		self.assertEqual(frappe.db.get_value("Work Order", wo.name, "status"), "Stock Reserved")
 
 	@ERPNextTestSuite.change_settings("Stock Settings", {"enable_stock_reservation": 1})
 	def test_transfer_stays_on_the_oldest_reservation(self):

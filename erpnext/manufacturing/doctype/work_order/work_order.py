@@ -868,6 +868,9 @@ class WorkOrder(Document):
 				self.db_set("status", status)
 
 		self.update_required_items()
+		if self.reserve_stock and self.docstatus == 1:
+			self.reload()
+			self.refresh_status()
 
 		return status or self.status
 
