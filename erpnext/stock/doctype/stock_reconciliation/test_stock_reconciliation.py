@@ -964,6 +964,51 @@ class TestStockReconciliation(ERPNextTestSuite, StockTestMixin):
 		self.assertEqual(reco.difference_amount, (20000 - 12000) + (30000 - 10000))
 		self.assert_reco_difference_matches_gl(reco.name)
 
+	def test_count_without_rate_takes_ledger_rate_after_backdated_receipt(self):
+		from erpnext.stock.doctype.stock_entry.test_stock_entry import make_stock_entry
+
+		warehouse = "_Test Warehouse - _TC"
+		counted_item, revalued_item = self.make_item().name, self.make_item().name
+		for item_code in (counted_item, revalued_item):
+			make_stock_entry(
+				item_code=item_code,
+				target=warehouse,
+				qty=10,
+				basic_rate=100,
+				posting_date=add_days(nowdate(), -6),
+			)
+
+		count = create_stock_reconciliation(
+			item_code=counted_item, warehouse=warehouse, qty=8, posting_date=add_days(nowdate(), -3)
+		)
+		revaluation = create_stock_reconciliation(
+			item_code=revalued_item,
+			warehouse=warehouse,
+			qty=8,
+			rate=120,
+			posting_date=add_days(nowdate(), -3),
+		)
+
+		# the stock before both reconciliations becomes 20 @ 150
+		for item_code in (counted_item, revalued_item):
+			make_stock_entry(
+				item_code=item_code,
+				target=warehouse,
+				qty=10,
+				basic_rate=200,
+				posting_date=add_days(nowdate(), -4),
+			)
+
+		count.load_from_db()
+		self.assertEqual(count.items[0].valuation_rate, 150)
+		self.assertEqual(count.difference_amount, 8 * 150 - 20 * 150)
+		self.assert_reco_difference_matches_gl(count.name)
+
+		revaluation.load_from_db()
+		self.assertEqual(revaluation.items[0].valuation_rate, 120)
+		self.assertEqual(revaluation.difference_amount, 8 * 120 - 20 * 150)
+		self.assert_reco_difference_matches_gl(revaluation.name)
+
 	def test_difference_amount_synced_with_gl_after_repost_batched(self):
 		from erpnext.stock.doctype.landed_cost_voucher.test_landed_cost_voucher import (
 			make_landed_cost_voucher,
