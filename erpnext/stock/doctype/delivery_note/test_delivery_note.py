@@ -1948,6 +1948,14 @@ class TestDeliveryNote(ERPNextTestSuite):
 		dn.reload()
 		self.assertEqual(dn.per_billed, 0)
 
+		# Invoiced 1 of 5 at a rate: still billed by qty
+		si = make_sales_invoice(dn.name)
+		si.items[0].qty = 1
+		si.items[0].rate = 100
+		si.submit()
+		dn.reload()
+		self.assertEqual(dn.per_billed, 20)
+
 	def test_delivery_trip(self):
 		dn = create_delivery_note()
 		dt = make_delivery_trip(dn.name)
