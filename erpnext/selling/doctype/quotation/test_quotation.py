@@ -464,7 +464,12 @@ class TestQuotation(FrappeTestCase):
 		so = make_sales_order(quotation.name)
 		so.delivery_date = nowdate()
 		so.items[0].qty = 15
+		so.insert()
+		self.assertTrue(has_over_order_warning())
+
+		frappe.clear_messages()
 		so.submit()
+		self.assertFalse(has_over_order_warning())
 
 		quotation.reload()
 		self.assertEqual(quotation.items[0].ordered_qty, 15)
@@ -1486,3 +1491,7 @@ def make_quotation(**args):
 			qo.submit()
 
 	return qo
+
+
+def has_over_order_warning():
+	return any("is over the qty in" in log["message"] for log in frappe.get_message_log())
