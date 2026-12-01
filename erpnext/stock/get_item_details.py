@@ -303,6 +303,8 @@ def lock_source_rate(out: frappe._dict, source_row) -> None:
 
 
 def set_valuation_rate(out: ItemDetails | dict, ctx: ItemDetailsCtx):
+	from erpnext.stock.doctype.packed_item.packed_item import get_component_stock_qty_per_unit
+
 	if frappe.db.exists("Product Bundle", {"name": ctx.item_code, "disabled": 0}, cache=True):
 		valuation_rate = 0.0
 		bundled_items = frappe.get_doc("Product Bundle", ctx.item_code)
@@ -312,7 +314,7 @@ def set_valuation_rate(out: ItemDetails | dict, ctx: ItemDetailsCtx):
 				_get_valuation_rate(bundle_item.item_code, ctx.company, out.get("warehouse")).get(
 					"valuation_rate"
 				)
-				* bundle_item.qty
+				* get_component_stock_qty_per_unit(bundle_item, None)
 			)
 
 		out.update({"valuation_rate": valuation_rate})
@@ -441,7 +443,7 @@ def get_batch_qty_taken_by_rows(doc, item_code, warehouse):
 	# a later row without a warehouse yet may get this one from set_warehouse, item or POS defaults
 	rows = [
 		row
-		for row in [*doc.get("items"), *(doc.get("packed_items") or [])]
+		for row in [*doc.get("items"), *get_current_packed_items(doc)]
 		if row.get("warehouse") in (None, "", warehouse)
 	]
 	taken = [(row.get("batch_no"), get_row_stock_qty(row, item_code)) for row in rows if row.get("batch_no")]
@@ -460,6 +462,35 @@ def get_batch_qty_taken_by_rows(doc, item_code, warehouse):
 		taken.extend((entry.batch_no, abs(entry.qty)) for entry in entries)
 
 	return taken
+
+
+def get_current_packed_items(doc):
+	"""Packed rows at the qty this save gives them; the rows of a removed bundle row are left out."""
+	from erpnext.stock.doctype.packed_item.packed_item import get_kept_packed_items
+
+	if not doc.get("packed_items"):
+		return []
+
+	if not isinstance(doc, Document):
+		doc = frappe.get_doc(doc)
+
+	precision = frappe.get_precision("Packed Item", "qty")
+	return [
+		frappe._dict(
+			packed_row.as_dict(),
+			qty=flt(qty_per_unit * get_bundle_row_stock_qty(item_row), precision),
+		)
+		for packed_row, item_row, qty_per_unit in get_kept_packed_items(doc)
+	]
+
+
+def get_bundle_row_stock_qty(item_row):
+	"""The stock_qty set_qty_as_per_stock_uom gives a bundle row, which packing scales its components by."""
+	stock_qty = get_row_stock_qty(item_row, item_row.item_code)
+	if frappe.get_single_value("Stock Settings", "allow_to_edit_stock_uom_qty_for_sales"):
+		return flt(stock_qty, item_row.precision("stock_qty"))
+
+	return stock_qty
 
 
 def get_row_stock_qty(row, item_code):
@@ -488,7 +519,7 @@ def get_used_serial_nos(doc, table=None):
 	"""Serial nos held by the rows of ``table``, or of the items and packed items."""
 	from erpnext.stock.doctype.serial_no.serial_no import get_serial_nos
 
-	rows = doc.get(table) if table else [*doc.get("items"), *(doc.get("packed_items") or [])]
+	rows = doc.get(table) if table else [*doc.get("items"), *get_current_packed_items(doc)]
 	used = set()
 	for row in rows:
 		if row.get("serial_no"):
@@ -504,11 +535,14 @@ def update_bin_details(ctx: ItemDetailsCtx, out: ItemDetails, doc):
 		out.update(_get_bin_details(ctx.item_code, ctx.from_warehouse if is_permitted else None))
 
 	elif out.get("warehouse"):
-		bin_details = _get_bin_details(
-			ctx.item_code, out.warehouse, ctx.company, include_child_warehouses=True
-		)
+		company = ctx.company if needs_company_total_stock(ctx) else None
+		bin_details = _get_bin_details(ctx.item_code, out.warehouse, company, include_child_warehouses=True)
 
 		out.update(bin_details)
+
+
+def needs_company_total_stock(ctx: ItemDetailsCtx):
+	return not ctx.child_doctype or frappe.get_meta(ctx.child_doctype).has_field("company_total_stock")
 
 
 def get_item_code(barcode=None, serial_no=None):
@@ -723,7 +757,9 @@ def get_basic_details(ctx: ItemDetailsCtx, item, overwrite_warehouse=True) -> It
 		).get("conversion_factor")
 
 	ctx.conversion_factor = out.conversion_factor
-	out.stock_qty = out.qty * out.conversion_factor
+	out.stock_qty = flt(
+		out.qty * out.conversion_factor, frappe.get_precision(f"{ctx.doctype} Item", "stock_qty")
+	)
 	ctx.stock_qty = out.stock_qty
 
 	# calculate last purchase rate
@@ -1112,7 +1148,11 @@ def calculate_service_end_date(ctx: ItemDetailsCtx, item=None):
 		account = "deferred_expense_account"
 
 	service_start_date = ctx.service_start_date if ctx.service_start_date else ctx.transaction_date
-	service_end_date = add_months(service_start_date, item.get(no_of_months))
+	months = cint(item.get(no_of_months))
+	service_end_date = add_months(service_start_date, months)
+	# The end date is inclusive, so 12 months from 1 Apr end on 31 Mar.
+	if months > 0:
+		service_end_date = add_days(service_end_date, -1)
 	deferred_detail = {"service_start_date": service_start_date, "service_end_date": service_end_date}
 	deferred_detail[enable_deferred] = item.get(enable_deferred)
 	deferred_detail[account] = get_default_deferred_account(ctx, item, fieldname=account)
@@ -1674,8 +1714,11 @@ def validate_conversion_rate(ctx: ItemDetailsCtx, meta):
 		ctx.conversion_rate = 1.0
 
 	if not ctx.ignore_conversion_rate and ctx.conversion_rate == 1 and ctx.currency != company_currency:
+		exchange_rate_side = (
+			"for_selling" if (ctx.parenttype or ctx.doctype) in sales_doctypes else "for_buying"
+		)
 		ctx.conversion_rate = (
-			get_exchange_rate(ctx.currency, company_currency, ctx.transaction_date, "for_buying") or 1.0
+			get_exchange_rate(ctx.currency, company_currency, ctx.transaction_date, exchange_rate_side) or 1.0
 		)
 
 	# validate currency conversion rate

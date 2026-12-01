@@ -511,6 +511,9 @@ class SalesOrder(SellingController):
 			}
 		)
 
+		self.validate_maintain_same_rate()
+
+	def validate_maintain_same_rate(self):
 		if cint(frappe.get_single_value("Selling Settings", "maintain_same_sales_rate")):
 			self.validate_rate_with_reference_doc([["Quotation", "prevdoc_docname", "quotation_item"]])
 
@@ -634,14 +637,20 @@ class SalesOrder(SellingController):
 	def on_trash(self):
 		self.delete_delivery_schedule_items()
 
-	def update_project(self):
+	def update_project(self, previous_projects: set[str] | None = None):
+		"""Refresh the sales amount of every project the order names, and of `previous_projects`: the
+		ones it named before an update after submit."""
 		if frappe.get_single_value("Selling Settings", "sales_update_frequency") != "Each Transaction":
 			return
 
-		if self.project:
-			project = frappe.get_lazy_doc("Project", self.project)
+		for name in self.get_projects() | (previous_projects or set()):
+			project = frappe.get_lazy_doc("Project", name)
 			project.update_sales_amount()
 			project.db_update()
+
+	def get_projects(self) -> set[str]:
+		"""The order's project and the projects its rows name."""
+		return {project for project in (self.project, *(row.project for row in self.items)) if project}
 
 	def check_credit_limit(self):
 		if not is_sales_order_credit_check_bypassed(self.customer, self.company):
@@ -741,6 +750,9 @@ class SalesOrder(SellingController):
 
 	def on_update_after_submit(self):
 		self.check_credit_limit()
+		# a row's project can change after submit
+		doc_before_save = self.get_doc_before_save()
+		self.update_project(doc_before_save.get_projects() if doc_before_save else None)
 
 	def before_update_after_submit(self):
 		super().before_update_after_submit()
@@ -2007,7 +2019,7 @@ def make_purchase_order(source_name, selected_items=None, target_doc=None):
 		target.run_method("calculate_taxes_and_totals")
 
 	def update_item(source, target, source_parent):
-		target.schedule_date = source.delivery_date
+		target.schedule_date = max(getdate(source.delivery_date or nowdate()), getdate(nowdate()))
 		target.qty = qty_to_order[source.name]
 		target.stock_qty = target.qty * flt(source.conversion_factor)
 		target.project = source_parent.project
@@ -2129,7 +2141,9 @@ def set_delivery_date(items, sales_order):
 
 	for item in items:
 		if item.product_bundle:
-			item.schedule_date = delivery_by_item[item.product_bundle]
+			item.schedule_date = max(
+				getdate(delivery_by_item.get(item.product_bundle) or nowdate()), getdate(nowdate())
+			)
 
 
 def is_product_bundle(item_code):
@@ -2173,6 +2187,8 @@ def make_work_orders(items: str, sales_order: str, company: str, project: str | 
 @frappe.whitelist()
 def make_production_plan(source_name, target_doc=None):
 	sales_order = frappe.get_doc("Sales Order", source_name)
+	sales_order.check_permission("read")
+	frappe.has_permission("Production Plan", "create", throw=True)
 
 	production_plan = frappe.new_doc(
 		"Production Plan",

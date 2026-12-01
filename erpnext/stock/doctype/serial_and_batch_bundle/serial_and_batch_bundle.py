@@ -223,12 +223,36 @@ class SerialandBatchBundle(Document):
 			return
 
 		serial_nos = [d.serial_no for d in self.entries if d.serial_no]
+		if not serial_nos:
+			return
 
-		data = frappe.get_all(
-			"Serial and Batch Entry",
-			filters={"serial_no": ("in", serial_nos), "docstatus": 1, "qty": ("<", 0)},
-			fields=["serial_no", "parent"],
+		entry = frappe.qb.DocType("Serial and Batch Entry")
+		bundle = frappe.qb.DocType("Serial and Batch Bundle")
+		query = (
+			frappe.qb.from_(entry)
+			.join(bundle)
+			.on(bundle.name == entry.parent)
+			.select(entry.serial_no, entry.parent, bundle.voucher_type, bundle.voucher_no)
+			.where((entry.serial_no.isin(serial_nos)) & (entry.docstatus == 1) & (entry.qty < 0))
 		)
+		if self.docstatus == 0:
+			# a serial no still in stock may be moving (e.g. a batch split), so check it on submit
+			serial_no = frappe.qb.DocType("Serial No")
+			query = (
+				query.join(serial_no)
+				.on(serial_no.name == entry.serial_no)
+				.where(Coalesce(serial_no.warehouse, "") == "")
+			)
+
+		data = query.run(as_dict=True)
+
+		# a serial no issued by this same voucher is moved within it, not received again
+		moved = {
+			row.serial_no
+			for row in data
+			if row.voucher_type == self.voucher_type and row.voucher_no == self.voucher_no
+		}
+		data = [row for row in data if row.serial_no not in moved]
 
 		note = "<br><br> <b>Note</b>:<br>"
 		for row in data:
@@ -1446,6 +1470,8 @@ class SerialandBatchBundle(Document):
 
 	def get_subcontracting_return_rates(self) -> dict:
 		"""Rate the returned Subcontracting Receipt consumed each serial/batch of a supplied item at."""
+		from erpnext.stock.utils import get_valuation_method
+
 		if self.voucher_type != "Subcontracting Receipt" or not self.voucher_detail_no:
 			return {}
 
@@ -1459,8 +1485,12 @@ class SerialandBatchBundle(Document):
 			return {}
 
 		receipt = frappe.get_doc("Subcontracting Receipt", row.parent)
-		# rejected returns keep the row rate
-		if not receipt.is_return or row.reference_name in receipt.get_rejected_return_rows():
+		# rejected returns and Standard Cost items keep the row rate
+		if (
+			not receipt.is_return
+			or row.reference_name in receipt.get_rejected_return_rows()
+			or get_valuation_method(self.item_code, self.company) == "Standard Cost"
+		):
 			return {}
 
 		receipt_item = receipt.get("items", {"name": row.reference_name})[0].subcontracting_receipt_item
@@ -2946,10 +2976,42 @@ def get_serial_and_batch_ledger(**kwargs):
 @frappe.whitelist()
 def get_auto_data(**kwargs):
 	kwargs = frappe._dict(kwargs)
+	frappe.has_permission("Item", "select", doc=kwargs.item_code, throw=True)
+	if kwargs.warehouse:
+		require_permission("Warehouse", kwargs.warehouse, "select")
+
+	warehouses = frappe.get_list("Warehouse", pluck="name", limit=0)
+	if len(warehouses) == frappe.db.count("Warehouse"):
+		return get_auto_data_rows(kwargs)
+
+	return get_auto_data_rows_in_warehouses(kwargs, set(warehouses))
+
+
+def get_auto_data_rows(kwargs):
 	if cint(kwargs.has_serial_no):
 		return get_serial_nos_from_sre(kwargs) if kwargs.scio_detail else get_available_serial_nos(kwargs)
 	elif cint(kwargs.has_batch_no):
 		return get_batch_nos_from_sre(kwargs) if kwargs.scio_detail else get_auto_batch_nos(kwargs)
+
+
+def get_auto_data_rows_in_warehouses(kwargs, warehouses):
+	if not warehouses:
+		return []
+
+	if cint(kwargs.has_serial_no) and not kwargs.scio_detail:
+		kwargs.warehouse = kwargs.warehouse or list(warehouses)
+		return [row for row in get_available_serial_nos(kwargs) if row.warehouse in warehouses]
+
+	qty = flt(kwargs.qty)
+	kwargs.qty = 0
+	rows = [row for row in get_auto_data_rows(kwargs) or [] if row.warehouse in warehouses]
+	if not qty:
+		return rows
+
+	if cint(kwargs.has_serial_no):
+		return rows[: cint(qty)]
+
+	return get_qty_based_available_batches(rows, qty)
 
 
 def get_available_batches_qty(available_batches):
@@ -2980,7 +3042,9 @@ def get_available_serial_nos(kwargs):
 	# There might be chances that the serial no not exists in the warehouse during backdated stock transactions
 	if not kwargs.get("ignore_warehouse"):
 		filters["warehouse"] = ("is", "set")
-		if kwargs.warehouse:
+		if isinstance(kwargs.warehouse, list):
+			filters["warehouse"] = ("in", kwargs.warehouse)
+		elif kwargs.warehouse:
 			filters["warehouse"] = kwargs.warehouse
 
 	reserved_entries = [] if kwargs.get("ignore_reserved_stock") else get_reserved_serial_nos_for_sre(kwargs)
@@ -3434,7 +3498,9 @@ def get_reserved_serial_nos_for_sre(kwargs) -> list:
 		.orderby(sb_entry.idx)
 	)
 
-	if kwargs.warehouse:
+	if isinstance(kwargs.warehouse, list):
+		query = query.where(sre.warehouse.isin(kwargs.warehouse))
+	elif kwargs.warehouse:
 		query = query.where(sre.warehouse == kwargs.warehouse)
 
 	if kwargs.ignore_voucher_nos:

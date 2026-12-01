@@ -658,6 +658,102 @@ class TestSubcontractingReceipt(ERPNextTestSuite):
 		self.assertEqual(first.total_additional_costs, 400)
 		self.assertEqual(second.total_additional_costs, 600)
 
+	def test_receipt_after_one_without_linked_cost_rows_takes_the_order_cost_balance(self):
+		sco = make_order_with_additional_cost_and_transfer(1000)
+
+		first = make_subcontracting_receipt(sco.name)
+		first.items[0].qty = 4
+		first.save()
+		first.submit()
+		# stands in for a receipt submitted before cost rows were linked to the order
+		frappe.db.set_value(
+			"Landed Cost Taxes and Charges", {"parent": first.name}, "subcontracting_order_cost", None
+		)
+		second = make_subcontracting_receipt(sco.name)
+		second.save()
+
+		self.assertEqual(second.total_additional_costs, 600)
+
+	def test_receipt_after_older_ones_booked_the_order_cost_in_full_takes_nothing(self):
+		sco = make_order_with_additional_cost_and_transfer(1000)
+
+		first = make_subcontracting_receipt(sco.name)
+		first.items[0].qty = 4
+		first.save()
+		first.submit()
+		# stands in for a receipt submitted before cost rows were linked, which booked 1,200
+		frappe.db.set_value(
+			"Landed Cost Taxes and Charges", {"parent": first.name}, "subcontracting_order_cost", None
+		)
+		frappe.db.set_value(
+			"Subcontracting Receipt Item", first.items[0].name, "additional_cost_per_qty", 300
+		)
+		second = make_subcontracting_receipt(sco.name)
+		second.save()
+
+		self.assertEqual(second.total_additional_costs, 0)
+
+	def test_receipt_cannot_repeat_an_order_additional_cost_row(self):
+		sco = make_order_with_additional_cost_and_transfer(1000)
+
+		scr = make_subcontracting_receipt(sco.name)
+		scr.append("additional_costs", scr.additional_costs[0].as_dict(no_default_fields=True))
+
+		self.assertRaisesRegex(frappe.ValidationError, "repeats a cost", scr.save)
+
+	def test_draft_receipts_take_their_share_of_order_additional_costs(self):
+		sco = make_order_with_additional_cost_and_transfer(1000)
+
+		first = make_subcontracting_receipt(sco.name)
+		first.items[0].qty = 4
+		first.append(
+			"additional_costs",
+			{"expense_account": "Cost of Goods Sold - _TC", "description": "Handling", "amount": 500},
+		)
+		first.save()
+		second = make_subcontracting_receipt(sco.name)
+		second.items[0].qty = 6
+		second.save()
+		first.submit()
+		second.submit()
+
+		self.assertEqual([row.amount for row in first.additional_costs], [400, 500])
+		self.assertEqual([row.amount for row in second.additional_costs], [600])
+
+	def test_receipt_of_two_orders_takes_each_order_share_of_additional_costs(self):
+		first_order = make_order_with_additional_cost_and_transfer(1000)
+		second_order = make_order_with_additional_cost_and_transfer(100)
+
+		scr = make_subcontracting_receipt(first_order.name)
+		scr = get_mapped_subcontracting_receipt(second_order.name, target_doc=scr)
+		scr.items[0].qty = 5
+		scr.save()
+		scr.submit()
+		next_scr = make_subcontracting_receipt(first_order.name)
+
+		self.assertEqual([row.amount for row in scr.additional_costs], [500, 100])
+		self.assertEqual([row.amount for row in next_scr.additional_costs], [500])
+
+	def test_return_of_one_order_of_a_receipt_keeps_the_other_order_costs(self):
+		first_order = make_order_with_additional_cost_and_transfer(1000)
+		second_order = make_order_with_additional_cost_and_transfer(100)
+		scr = make_subcontracting_receipt(first_order.name)
+		scr = get_mapped_subcontracting_receipt(second_order.name, target_doc=scr)
+		scr.save()
+		scr.submit()
+
+		scr_return = make_return_doc("Subcontracting Receipt", scr.name)
+		scr_return.set(
+			"items", [row for row in scr_return.items if row.subcontracting_order == first_order.name]
+		)
+		scr_return.save()
+		scr_return.submit()
+		replacement = make_subcontracting_receipt(first_order.name)
+		replacement.save()
+
+		self.assertEqual([row.amount for row in scr_return.additional_costs], [-550, 0])
+		self.assertEqual(replacement.total_additional_costs, 550)
+
 	@ERPNextTestSuite.change_settings("Stock Settings", {"use_serial_batch_fields": 1})
 	@ERPNextTestSuite.change_settings("Buying Settings", {"set_valuation_rate_for_rejected_materials": 0})
 	def test_batch_return_uses_accepted_receipt_rate(self):
@@ -1544,6 +1640,121 @@ class TestSubcontractingReceipt(ERPNextTestSuite):
 		self.assertEqual(sorted(incoming_rates.values()), [100, 300])
 		self.assertEqual(incoming_rates, {row.name: row.rate for row in scr_return.supplied_items})
 
+	def test_standard_cost_raw_material_return_uses_current_standard_rate(self):
+		from erpnext.stock.doctype.item_standard_cost.test_item_standard_cost import (
+			create_item_standard_cost,
+			create_standard_cost_item,
+		)
+
+		rm_item = create_standard_cost_item().name
+		create_item_standard_cost(rm_item, rate=50, effective_date=add_days(today(), -1))
+		fg_item = make_item(properties={"is_stock_item": 1, "is_sub_contracted_item": 1}).name
+		make_bom(item=fg_item, raw_materials=[rm_item])
+		sco = get_subcontracting_order(
+			service_items=[
+				{
+					"warehouse": "_Test Warehouse - _TC",
+					"item_code": "Subcontracted Service Item 1",
+					"qty": 10,
+					"rate": 50,
+					"fg_item": fg_item,
+					"fg_item_qty": 10,
+				}
+			]
+		)
+		rm_items = get_rm_items(sco.supplied_items)
+		itemwise_details = make_stock_in_entry(rm_items=rm_items)
+		make_stock_transfer_entry(
+			sco_no=sco.name, rm_items=rm_items, itemwise_details=copy.deepcopy(itemwise_details)
+		)
+		scr = make_subcontracting_receipt(sco.name)
+		scr.items[0].qty = 6
+		scr.save()
+		scr.submit()
+		create_item_standard_cost(rm_item, rate=80)
+
+		scr_return = make_return_subcontracting_receipt(scr_name=scr.name, qty=-2)
+
+		stock_value_difference = frappe.db.get_value(
+			"Stock Ledger Entry",
+			{"voucher_no": scr_return.name, "item_code": rm_item, "is_cancelled": 0},
+			"stock_value_difference",
+		)
+		self.assertEqual(scr_return.supplied_items[0].rate, 80)
+		self.assertEqual(stock_value_difference, 2 * 80)
+
+	def test_standard_cost_raw_material_return_after_full_consumption_uses_current_standard_rate(self):
+		from erpnext.stock.doctype.item_standard_cost.test_item_standard_cost import (
+			create_item_standard_cost,
+			create_standard_cost_item,
+		)
+
+		rm_item = create_standard_cost_item().name
+		create_item_standard_cost(rm_item, rate=50, effective_date=add_days(today(), -1))
+		fg_item = make_item(properties={"is_stock_item": 1, "is_sub_contracted_item": 1}).name
+		make_bom(item=fg_item, raw_materials=[rm_item])
+		sco = get_subcontracting_order(
+			service_items=[
+				{
+					"warehouse": "_Test Warehouse - _TC",
+					"item_code": "Subcontracted Service Item 1",
+					"qty": 10,
+					"rate": 50,
+					"fg_item": fg_item,
+					"fg_item_qty": 10,
+				}
+			]
+		)
+		rm_items = get_rm_items(sco.supplied_items)
+		itemwise_details = make_stock_in_entry(rm_items=rm_items)
+		make_stock_transfer_entry(
+			sco_no=sco.name, rm_items=rm_items, itemwise_details=copy.deepcopy(itemwise_details)
+		)
+		scr = make_subcontracting_receipt(sco.name)
+		scr.submit()
+		create_item_standard_cost(rm_item, rate=80)
+
+		scr_return = make_return_subcontracting_receipt(scr_name=scr.name, qty=-2)
+
+		self.assertEqual(scr_return.supplied_items[0].rate, 80)
+
+	def test_standard_cost_serial_raw_material_return_uses_current_standard_rate(self):
+		from erpnext.stock.doctype.item_standard_cost.test_item_standard_cost import (
+			create_item_standard_cost,
+			create_standard_cost_item,
+		)
+
+		rm_item = create_standard_cost_item(
+			has_serial_no=1, serial_no_series="SCRS-.#####", use_serial_no_wise_valuation=1
+		).name
+		create_item_standard_cost(rm_item, rate=50, effective_date=add_days(today(), -1))
+		fg_item = make_item(properties={"is_stock_item": 1, "is_sub_contracted_item": 1}).name
+		make_bom(item=fg_item, raw_materials=[rm_item])
+		sco = get_subcontracting_order(
+			service_items=[
+				{
+					"warehouse": "_Test Warehouse - _TC",
+					"item_code": "Subcontracted Service Item 1",
+					"qty": 10,
+					"rate": 50,
+					"fg_item": fg_item,
+					"fg_item_qty": 10,
+				}
+			]
+		)
+		rm_items = get_rm_items(sco.supplied_items)
+		itemwise_details = make_stock_in_entry(rm_items=rm_items)
+		make_stock_transfer_entry(
+			sco_no=sco.name, rm_items=rm_items, itemwise_details=copy.deepcopy(itemwise_details)
+		)
+		scr = make_subcontracting_receipt(sco.name)
+		scr.submit()
+		create_item_standard_cost(rm_item, rate=80)
+
+		scr_return = make_return_subcontracting_receipt(scr_name=scr.name, qty=-2)
+
+		self.assertEqual(scr_return.supplied_items[0].rate, 80)
+
 	def test_subcontracting_receipt_over_return(self):
 		sco = get_subcontracting_order()
 		rm_items = get_rm_items(sco.supplied_items)
@@ -1899,6 +2110,186 @@ class TestSubcontractingReceipt(ERPNextTestSuite):
 			flt(scr_return.total_additional_costs, 2),
 			flt(-1 * original_row.qty * original_row.additional_cost_per_qty, 2),
 		)
+
+	def make_receipt_with_targeted_additional_cost(self):
+		"""Two finished good rows of 5 received: 100 spread over both, 300 on the second row only."""
+		service_items = [
+			{
+				"warehouse": "Stores - TCP1",
+				"item_code": service_item,
+				"qty": 5,
+				"rate": 100,
+				"fg_item": fg_item,
+				"fg_item_qty": 5,
+			}
+			for service_item, fg_item in (
+				("Subcontracted Service Item 7", "Subcontracted Item SA7"),
+				("Subcontracted Service Item 8", "Subcontracted Item SA8"),
+			)
+		]
+		sco = get_subcontracting_order(
+			company="_Test Company with perpetual inventory",
+			warehouse="Stores - TCP1",
+			supplier_warehouse="Work In Progress - TCP1",
+			service_items=service_items,
+		)
+		rm_items = get_rm_items(sco.supplied_items)
+		itemwise_details = make_stock_in_entry(rm_items=rm_items)
+		make_stock_transfer_entry(
+			sco_no=sco.name,
+			rm_items=rm_items,
+			itemwise_details=copy.deepcopy(itemwise_details),
+		)
+
+		scr = make_subcontracting_receipt(sco.name)
+		scr.items[0].qty = 3
+		scr.items[0].rejected_qty = 2
+		scr.items[0].rejected_warehouse = "Finished Goods - TCP1"
+		scr.items[0].process_loss_qty = 0
+		cost_row = {"expense_account": "Expenses Included In Valuation - TCP1", "description": "Freight"}
+		scr.append("additional_costs", {**cost_row, "amount": 100, "base_amount": 100})
+		scr.save()
+		scr.append(
+			"additional_costs",
+			{**cost_row, "amount": 300, "base_amount": 300, "item_row": scr.items[1].name},
+		)
+		scr.save()
+		return scr
+
+	def test_targeted_additional_cost_goes_to_its_row_only(self):
+		scr = self.make_receipt_with_targeted_additional_cost()
+
+		self.assertEqual([flt(row.additional_cost_per_qty, 2) for row in scr.items], [10.0, 70.0])
+
+	def test_resave_keeps_amount_based_split_with_targeted_additional_cost(self):
+		scr = self.make_receipt_with_targeted_additional_cost()
+		scr.distribute_additional_costs_based_on = "Amount"
+		scr.save()
+		costs = [flt(row.additional_cost_per_qty, 2) for row in scr.items]
+		scr.save()
+
+		self.assertEqual([flt(row.additional_cost_per_qty, 2) for row in scr.items], costs)
+
+	def test_amount_based_split_uses_the_qty_saved(self):
+		scr = self.make_receipt_with_targeted_additional_cost()
+		scr.distribute_additional_costs_based_on = "Amount"
+		scr.items[0].qty = 1
+		scr.save()
+		scr.items[0].qty = 3
+		scr.save()
+
+		self.assertEqual([flt(row.additional_cost_per_qty, 2) for row in scr.items], [10.0, 70.0])
+
+	@ERPNextTestSuite.change_settings("Buying Settings", {"allow_multiple_items": 1})
+	def test_resave_keeps_amount_based_split_with_a_co_product(self):
+		scr = self.make_amount_split_receipt_with_a_co_product()
+		# the first save reprices the mapped amounts with the BOM's cost allocation
+		scr.save()
+		scr.save()
+		costs = [flt(row.additional_cost_per_qty, 2) for row in scr.items if row.bom]
+		scr.save()
+
+		self.assertEqual([flt(row.additional_cost_per_qty, 2) for row in scr.items if row.bom], costs)
+
+	@ERPNextTestSuite.change_settings("Buying Settings", {"allow_multiple_items": 1})
+	def test_first_save_keeps_amount_based_split_with_a_co_product(self):
+		scr = self.make_amount_split_receipt_with_a_co_product()
+		scr.save()
+		# the first save adds the secondary rows outside tests
+		scr.get_secondary_items(recalculate_rate=True)
+		costs = [flt(row.additional_cost_per_qty, 2) for row in scr.items if row.bom]
+		scr.save()
+
+		self.assertEqual([flt(row.additional_cost_per_qty, 2) for row in scr.items if row.bom], costs)
+
+	def make_amount_split_receipt_with_a_co_product(self):
+		set_backflush_based_on("BOM")
+		rm_item = make_item(properties={"is_stock_item": 1, "valuation_rate": 100}).name
+		service_items = []
+		for co_product_allocation in (20, 0):
+			fg_item = make_item(properties={"is_stock_item": 1, "is_sub_contracted_item": 1}).name
+			bom = make_bom(
+				item=fg_item, raw_materials=[rm_item], rate=100, currency="INR", do_not_submit=True
+			)
+			if co_product_allocation:
+				bom.append(
+					"secondary_items",
+					{
+						"item_code": make_item(properties={"is_stock_item": 1}).name,
+						"secondary_item_type": "Co-Product",
+						"qty": 1,
+						"stock_qty": 1,
+						"valuation_type": "% of Component Cost",
+						"cost_allocation_per": co_product_allocation,
+					},
+				)
+			bom.save()
+			bom.submit()
+			service_items.append(
+				{
+					"warehouse": "_Test Warehouse - _TC",
+					"item_code": "Subcontracted Service Item 1",
+					"qty": 2,
+					"rate": 100,
+					"fg_item": fg_item,
+					"fg_item_qty": 2,
+				}
+			)
+		sco = get_subcontracting_order(service_items=service_items)
+		rm_items = get_rm_items(sco.supplied_items)
+		itemwise_details = make_stock_in_entry(rm_items=rm_items)
+		make_stock_transfer_entry(
+			sco_no=sco.name, rm_items=rm_items, itemwise_details=copy.deepcopy(itemwise_details)
+		)
+
+		scr = make_subcontracting_receipt(sco.name)
+		scr.distribute_additional_costs_based_on = "Amount"
+		scr.append(
+			"additional_costs",
+			{
+				"expense_account": "Expenses Included In Valuation - _TC",
+				"description": "Freight",
+				"amount": 100,
+			},
+		)
+		return scr
+
+	def test_return_takes_back_targeted_additional_cost_with_its_row(self):
+		scr = self.make_receipt_with_targeted_additional_cost()
+		scr.submit()
+
+		scr_return = make_return_doc("Subcontracting Receipt", scr.name)
+		scr_return.items = [scr_return.items[1]]
+		scr_return.save()
+
+		self.assertEqual([row.amount for row in scr_return.additional_costs], [-50.0, -300.0])
+
+	def test_return_spreads_netted_out_additional_costs_by_costing_qty(self):
+		scr = self.make_receipt_with_targeted_additional_cost()
+		scr.append(
+			"additional_costs",
+			{
+				"expense_account": "Expenses Included In Valuation - TCP1",
+				"description": "Discount",
+				"amount": -100,
+				"base_amount": -100,
+			},
+		)
+		scr.save()
+		scr.submit()
+
+		scr_return = make_return_doc("Subcontracting Receipt", scr.name)
+		scr_return.items = [scr_return.items[1]]
+		scr_return.save()
+
+		# the first row's rejected qty weighs in, as in the original split: 5 of 10, not 5 of 8
+		self.assertEqual([row.amount for row in scr_return.additional_costs], [-50.0, -300.0, 50.0])
+
+	def test_additional_cost_cannot_target_a_row_outside_the_receipt(self):
+		scr = self.make_receipt_with_targeted_additional_cost()
+		scr.additional_costs[1].item_row = "not-a-row"
+
+		self.assertRaises(frappe.ValidationError, scr.save)
 
 	def test_multi_row_return_keeps_original_additional_cost_per_qty(self):
 		scr = self.make_amount_distributed_receipt_with_rejected_qty()
@@ -3228,6 +3619,41 @@ class TestSubcontractingReceipt(ERPNextTestSuite):
 		expected_rates = {row["item_code"]: row["rate"] for row in rm_items}
 		self.assertEqual({row.rm_item_code: row.rate for row in scr.supplied_items}, expected_rates)
 
+	def test_value_short_of_the_receipt_amount_is_a_stock_adjustment_loss(self):
+		# 300000 finished goods at 13.333... reach the ledger at 3,999,999.90, 0.10 short of the amount
+		set_backflush_based_on("BOM")
+		company = "_Test Company with perpetual inventory"
+		rm_item = make_item(properties={"is_stock_item": 1}).name
+		fg_item = make_item(properties={"is_stock_item": 1, "is_sub_contracted_item": 1}).name
+		make_bom(item=fg_item, raw_materials=[rm_item], quantity=3, company=company, currency="INR")
+		make_stock_entry(
+			item_code=rm_item, qty=100000, target="Work In Progress - TCP1", basic_rate=10, company=company
+		)
+		sco = get_subcontracting_order(
+			company=company,
+			warehouse="Stores - TCP1",
+			supplier_warehouse="Work In Progress - TCP1",
+			service_items=[
+				{
+					"warehouse": "Stores - TCP1",
+					"item_code": "Subcontracted Service Item 7",
+					"qty": 300000,
+					"rate": 10,
+					"fg_item": fg_item,
+					"fg_item_qty": 300000,
+				}
+			],
+		)
+		scr = make_subcontracting_receipt(sco.name)
+		scr.submit()
+
+		balances = defaultdict(float)
+		for gle in get_gl_entries(scr.doctype, scr.name):
+			balances[gle.account] += gle.debit - gle.credit
+
+		stock_adjustment_account = frappe.get_cached_value("Company", company, "stock_adjustment_account")
+		self.assertEqual(flt(balances[stock_adjustment_account], 2), 0.1)
+
 	def test_subcontracting_receipt_for_batch_raw_materials_without_material_transfer(self):
 		set_backflush_based_on("BOM")
 
@@ -4469,6 +4895,76 @@ class TestSubcontractingReceipt(ERPNextTestSuite):
 		scr_return.items[0].warehouse = scr.items[0].warehouse
 		scr_return.save()
 		self.assertEqual(scr_return.items[0].service_cost_per_qty, scr.items[0].service_cost_per_qty)
+
+	def test_rejected_return_of_standard_cost_raw_materials_matches_the_ledger(self):
+		from erpnext.stock.doctype.item_standard_cost.test_item_standard_cost import (
+			create_item_standard_cost,
+			create_standard_cost_item,
+			ensure_ppv_account,
+		)
+		from erpnext.subcontracting.doctype.subcontracting_receipt.subcontracting_receipt import (
+			make_subcontract_return_against_rejected_warehouse,
+		)
+
+		company = "_Test Company with perpetual inventory"
+		ensure_ppv_account(company)
+		raw_material = create_standard_cost_item().name
+		create_item_standard_cost(
+			raw_material, rate=50, company=company, effective_date=add_days(today(), -1)
+		)
+		finished_good = make_item(properties={"is_stock_item": 1, "is_sub_contracted_item": 1}).name
+		make_bom(item=finished_good, raw_materials=[raw_material], company=company, currency="INR")
+
+		sco = get_subcontracting_order(
+			company=company,
+			warehouse="Stores - TCP1",
+			supplier_warehouse="Work In Progress - TCP1",
+			service_items=[
+				{
+					"warehouse": "Stores - TCP1",
+					"item_code": "Subcontracted Service Item 7",
+					"qty": 10,
+					"rate": 100,
+					"fg_item": finished_good,
+					"fg_item_qty": 10,
+				}
+			],
+		)
+		rm_items = get_rm_items(sco.supplied_items)
+		itemwise_details = make_stock_in_entry(rm_items=rm_items)
+		make_stock_transfer_entry(
+			sco_no=sco.name,
+			rm_items=rm_items,
+			itemwise_details=copy.deepcopy(itemwise_details),
+		)
+
+		scr = make_subcontracting_receipt(sco.name)
+		scr.items[0].qty = 8
+		scr.items[0].rejected_qty = 2
+		scr.items[0].rejected_warehouse = "Finished Goods - TCP1"
+		scr.save()
+		scr.submit()
+
+		scr_return = make_subcontract_return_against_rejected_warehouse(scr.name)
+		scr_return.save()
+		scr_return.reload()
+		scr_return.submit()
+
+		stock_value = sum(
+			frappe.get_all(
+				"Stock Ledger Entry",
+				filters={"voucher_no": scr_return.name, "warehouse": scr_return.supplier_warehouse},
+				pluck="stock_value_difference",
+			)
+		)
+		supplier_warehouse_account = get_inventory_account(company, scr_return.supplier_warehouse)
+		gl_value = sum(
+			gle.debit - gle.credit
+			for gle in get_gl_entries("Subcontracting Receipt", scr_return.name)
+			if gle.account == supplier_warehouse_account
+		)
+		self.assertTrue(stock_value)
+		self.assertEqual(gl_value, stock_value)
 
 	def test_purchase_receipt_maps_all_receipt_rows(self):
 		from erpnext.subcontracting.doctype.subcontracting_receipt.subcontracting_receipt import (

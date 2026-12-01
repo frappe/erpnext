@@ -2,7 +2,6 @@
 # License: GNU General Public License v3. See license.txt
 
 import frappe
-from frappe import _
 from frappe.sessions import get_csrf_token
 
 from erpnext.accounts.doctype.payment_request.payment_request import (
@@ -11,11 +10,21 @@ from erpnext.accounts.doctype.payment_request.payment_request import (
 )
 from erpnext.controllers.website_list_for_contact import has_website_permission
 
+PORTAL_ORDER_DOCTYPES = (
+	"Quotation",
+	"Sales Order",
+	"Delivery Note",
+	"Sales Invoice",
+	"Supplier Quotation",
+	"Purchase Order",
+	"Purchase Invoice",
+)
+
 
 def get_context(context):
 	context.no_cache = 1
 	context.show_sidebar = True
-	context.doc = frappe.get_doc(frappe.form_dict.doctype, frappe.form_dict.name)
+	context.doc = get_permitted_doc(frappe.form_dict.doctype, frappe.form_dict.name)
 	if hasattr(context.doc, "set_indicator"):
 		context.doc.set_indicator()
 
@@ -35,8 +44,8 @@ def get_context(context):
 	else:
 		context.print_format = "Standard"
 
-	if not (context.doc.has_permission("read") or frappe.has_website_permission(context.doc)):
-		frappe.throw(_("Not Permitted"), frappe.PermissionError)
+	if not frappe.has_website_permission(context.doc):
+		context.doc.apply_fieldlevel_read_permissions()
 
 	context.available_loyalty_points = 0.0
 	if context.doc.get("customer"):
@@ -60,6 +69,18 @@ def get_context(context):
 
 	if context.show_pay_button or context.show_make_pi_button:
 		context.csrf_token = get_csrf_token()
+
+
+def get_permitted_doc(doctype, name):
+	if doctype not in PORTAL_ORDER_DOCTYPES:
+		raise frappe.PermissionError
+
+	doc = frappe.get_doc(doctype, name)
+	if not (doc.has_permission("read") or frappe.has_website_permission(doc)):
+		# bare error, so the page matches the framework's 403 for a missing record
+		raise frappe.PermissionError
+
+	return doc
 
 
 def get_attachments(dt, dn):

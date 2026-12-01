@@ -180,6 +180,7 @@ class JobCard(Document):
 		if self.docstatus == 1 or self.time_logs or flt(self.process_loss_qty):
 			self.validate_sequence_id()
 		self.set_sub_operations()
+		self.link_secondary_items_to_bom()
 		self.update_sub_operation_status()
 		if self.sub_operations:
 			self.set_total_completed_qty_from_sub_operations()
@@ -446,6 +447,47 @@ class JobCard(Document):
 			}
 
 			self.append("secondary_items", secondary_item)
+
+	def link_secondary_items_to_bom(self):
+		"""Link a secondary item added or changed by hand to the BOM row of its item and type, so it keeps that row's valuation."""
+		bom_no = self.semi_fg_bom or self.bom_no
+		if not bom_no:
+			return
+
+		unlinked_rows = self.get_secondary_items_without_bom_row()
+		if not unlinked_rows:
+			return
+
+		bom_rows = {
+			(row.item_code, row.secondary_item_type): row.name
+			for row in frappe.get_all(
+				"BOM Secondary Item",
+				filters={"parent": bom_no, "parenttype": "BOM"},
+				fields=["name", "item_code", "secondary_item_type"],
+			)
+		}
+		for row in unlinked_rows:
+			row.bom_secondary_item = bom_rows.get((row.item_code, row.secondary_item_type))
+
+	def get_secondary_items_without_bom_row(self):
+		"""Rows with no BOM row, or whose item or type no longer matches the BOM row they link."""
+		links = [row.bom_secondary_item for row in self.secondary_items if row.bom_secondary_item]
+		if not links:
+			return self.secondary_items
+
+		linked_rows = {
+			row.name: (row.item_code, row.secondary_item_type)
+			for row in frappe.get_all(
+				"BOM Secondary Item",
+				filters={"name": ("in", links)},
+				fields=["name", "item_code", "secondary_item_type"],
+			)
+		}
+		return [
+			row
+			for row in self.secondary_items
+			if linked_rows.get(row.bom_secondary_item) != (row.item_code, row.secondary_item_type)
+		]
 
 	def validate_time_logs(self, save=False):
 		self.total_time_in_mins = 0.0
@@ -1246,6 +1288,9 @@ class JobCard(Document):
 			process_loss_qty = flt(data[0].process_loss_qty)
 			pending_qty = flt(data[0].pending_qty)
 
+		if self.track_semi_finished_goods:
+			for_quantity = get_semi_fg_completed_qty(self.get_submitted_operation_job_cards())
+
 		wo = frappe.get_doc("Work Order", self.work_order)
 
 		if self.is_corrective_job_card:
@@ -1263,18 +1308,8 @@ class JobCard(Document):
 		if work_order.production_plan:
 			ProductionPlanWorkOrderQuantities(work_order.production_plan).lock_plan_row(work_order)
 
-		job_cards = frappe.get_all(
-			"Job Card",
-			filters={
-				"work_order": self.work_order,
-				"operation_id": self.operation_id,
-				"docstatus": 1,
-				"is_corrective_job_card": 0,
-			},
-			fields=["manufactured_qty", "total_completed_qty"],
-		)
-
-		completed_qty = sum(max(flt(row.manufactured_qty), flt(row.total_completed_qty)) for row in job_cards)
+		job_cards = self.get_submitted_operation_job_cards()
+		completed_qty = get_semi_fg_completed_qty(job_cards)
 
 		frappe.db.set_value("Work Order Operation", self.operation_id, "completed_qty", completed_qty)
 		if self.finished_good and work_order.production_item == self.finished_good:
@@ -1361,6 +1396,18 @@ class JobCard(Document):
 
 		wo.status = wo.get_status()
 		wo.save()
+
+	def get_submitted_operation_job_cards(self):
+		return frappe.get_all(
+			"Job Card",
+			filters={
+				"work_order": self.work_order,
+				"operation_id": self.operation_id,
+				"docstatus": 1,
+				"is_corrective_job_card": 0,
+			},
+			fields=["manufactured_qty", "total_completed_qty"],
+		)
 
 	def get_current_operation_data(self):
 		return frappe.get_all(
@@ -1842,8 +1889,13 @@ class JobCard(Document):
 		if self.is_corrective_job_card or not (self.work_order and self.sequence_id and self.operation_id):
 			return
 
-		data = self.get_current_operation_data()
-		operation_qty = flt(data[0].completed_qty) if data else 0.0
+		if self.track_semi_finished_goods:
+			operation_qty = get_semi_fg_completed_qty(self.get_submitted_operation_job_cards())
+		else:
+			data = self.get_current_operation_data()
+			operation_qty = flt(data[0].completed_qty) if data else 0.0
+
+		operation_qty = flt(operation_qty, self.precision("total_completed_qty"))
 		later_operations = frappe.get_all(
 			"Work Order Operation",
 			filters={"parent": self.work_order, "sequence_id": (">", self.sequence_id)},
@@ -2311,6 +2363,8 @@ class JobCard(Document):
 		ste.make_stock_entry()
 		ste.stock_entry.flags.ignore_mandatory = True
 		wo_doc = frappe.get_doc("Work Order", self.work_order)
+		# the stored cost may predate the current costing
+		wo_doc.calculate_operating_cost()
 		add_additional_cost(ste.stock_entry, wo_doc, self)
 
 		ste.stock_entry.pro_doc = frappe.get_doc("Work Order", self.work_order)
@@ -2426,6 +2480,14 @@ def get_workstation_minutes(time_logs):
 	if current_end:
 		minutes += time_diff_in_minutes(current_end, current_start)
 	return minutes
+
+
+def get_semi_fg_completed_qty(job_cards):
+	"""A subcontracted job card records its output in manufactured qty, not total completed qty."""
+	return flt(
+		sum(max(flt(row.manufactured_qty), flt(row.total_completed_qty)) for row in job_cards),
+		frappe.get_precision("Work Order Operation", "completed_qty"),
+	)
 
 
 def validate_job_card_submitted_for_manufacture(job_card):

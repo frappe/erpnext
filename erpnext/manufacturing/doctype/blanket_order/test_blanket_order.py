@@ -416,13 +416,30 @@ class TestBlanketOrder(ERPNextTestSuite):
 		self.assertEqual(pricing["parent"]["conversion_rate"], 95.47)
 		expected_rate = flt(
 			100 / pricing["parent"]["conversion_rate"],
-			blanket_order.items[0].precision("rate"),
+			blanket_order.items[0].precision("price_list_rate"),
 		)
 		expected_base_rate = flt(
 			expected_rate * pricing["parent"]["conversion_rate"],
-			blanket_order.items[0].precision("base_rate"),
+			blanket_order.items[0].precision("base_price_list_rate"),
 		)
-		self.assertEqual(pricing["children"][0]["base_rate"], expected_base_rate)
+		self.assertEqual(pricing["children"][0]["base_price_list_rate"], expected_base_rate)
+		self.assertNotIn("rate", pricing["children"][0])
+
+	def test_typed_rate_is_kept_when_qty_or_exchange_rate_changes(self):
+		blanket_order, _price_list = make_priced_blanket_order(price_list_rate=100, qty=10)
+		blanket_order.items[0].name = "row-1"
+		blanket_order.items[0].rate = 90
+
+		blanket_order.items[0].qty = 12
+		pricing = apply_price_list(blanket_order.as_dict(), item_name="row-1")
+		self.assertEqual(pricing["children"][0]["price_list_rate"], 100)
+		self.assertNotIn("rate", pricing["children"][0])
+
+		pricing = apply_price_list(blanket_order.as_dict(), reset_plc_conversion_rate=True)
+		self.assertNotIn("rate", pricing["children"][0])
+
+		pricing = apply_price_list(blanket_order.as_dict(), item_name="row-1", reset_rate=True)
+		self.assertEqual(pricing["children"][0]["rate"], 100)
 
 	def test_blanket_order_lookup_filters_currency(self):
 		company_currency = get_company_currency("_Test Company")
@@ -491,6 +508,97 @@ class TestBlanketOrder(ERPNextTestSuite):
 		so.process_item_selection(item_idx=1)
 		self.assertEqual(so.items[0].blanket_order_rate, 100)
 		self.assertEqual(so.items[0].rate, 1200)
+
+		purchasing_bo = make_blanket_order(
+			blanket_order_type="Purchasing", quantity=100, item_code=item, rate=100
+		)
+		frappe.flags.args.doctype = "Purchase Order"
+		po = make_order(purchasing_bo.name)
+		po.currency = get_company_currency(po.company)
+		po.schedule_date = today()
+		po.items[0].update({"qty": 1, "uom": "Box", "conversion_factor": 12})
+		po.insert()
+
+		po.process_item_selection(item_idx=1)
+		self.assertEqual(po.items[0].blanket_order_rate, 100)
+		self.assertEqual(po.items[0].rate, 1200)
+
+	def test_saved_order_with_different_price_list_and_blanket_rate(self):
+		item = make_item("_Test BO Diff Price Item").name
+		if not frappe.db.exists("Item Price", {"item_code": item, "price_list": "_Test Price List"}):
+			frappe.get_doc(
+				{
+					"doctype": "Item Price",
+					"item_code": item,
+					"price_list": "_Test Price List",
+					"price_list_rate": 200,
+				}
+			).insert()
+
+		bo = make_blanket_order(blanket_order_type="Purchasing", quantity=100, item_code=item, rate=100)
+		frappe.flags.args.doctype = "Purchase Order"
+		po = make_order(bo.name)
+		po.currency = get_company_currency(po.company)
+		po.schedule_date = today()
+		po.buying_price_list = "_Test Price List"
+		po.items[0].price_list_rate = 200
+		po.items[0].rate = 100
+		po.save()
+
+		# Server should not calculate an accidental discount against price_list_rate
+		self.assertEqual(po.items[0].blanket_order_rate, 100)
+		self.assertEqual(po.items[0].price_list_rate, 200)
+		self.assertEqual(po.items[0].rate, 100)
+		self.assertEqual(po.items[0].discount_amount, 0)
+
+		# Reload / refresh and recalculate
+		po.reload()
+		po.calculate_taxes_and_totals()
+		self.assertEqual(po.items[0].rate, 100)
+		self.assertEqual(po.items[0].discount_amount, 0)
+
+		# process_item_selection should also preserve the blanket order rate without applying double discount
+		po.process_item_selection(item_idx=1)
+		self.assertEqual(po.items[0].blanket_order_rate, 100)
+		self.assertEqual(po.items[0].rate, 100)
+		self.assertEqual(po.items[0].discount_amount, 0)
+
+	def test_order_with_pricing_rule_can_be_invoiced_at_the_same_rate(self):
+		from erpnext.buying.doctype.purchase_order.purchase_order import make_purchase_invoice
+
+		item = make_item("_Test BO Pricing Rule Item", {"is_stock_item": 1}).name
+		frappe.get_doc(
+			{
+				"doctype": "Item Price",
+				"item_code": item,
+				"price_list": "_Test Price List",
+				"price_list_rate": 200,
+			}
+		).insert()
+		frappe.get_doc(
+			{
+				"doctype": "Pricing Rule",
+				"title": "_Test BO Pricing Rule",
+				"apply_on": "Item Code",
+				"items": [{"item_code": item}],
+				"buying": 1,
+				"rate_or_discount": "Discount Percentage",
+				"discount_percentage": 10,
+				"company": "_Test Company",
+				"currency": "INR",
+			}
+		).insert()
+
+		bo = make_blanket_order(blanket_order_type="Purchasing", quantity=100, item_code=item, rate=100)
+		po = make_purchase_order_against(bo, qty=10)
+		po.buying_price_list = "_Test Price List"
+		po.insert()
+		po.process_item_selection(item_idx=1)
+		po.submit()
+
+		pi = make_purchase_invoice(po.name)
+		pi.insert()
+		self.assertEqual(pi.items[0].rate, po.items[0].rate)
 
 	def test_order_must_match_blanket_order_party_type_and_currency(self):
 		bo = make_blanket_order(blanket_order_type="Purchasing", quantity=100)
@@ -664,6 +772,12 @@ class TestBlanketOrder(ERPNextTestSuite):
 
 		self.assertEqual(po.items[0].blanket_order_rate, 100)
 		self.assertIn("differs from the rate", str(frappe.message_log[-1]))
+
+		po.reload()
+		po.calculate_taxes_and_totals()
+		self.assertEqual(po.items[0].rate, 150)
+		self.assertEqual(po.items[0].discount_amount, 0)
+		self.assertEqual(po.items[0].margin_rate_or_amount, 50)
 
 	def test_order_row_item_must_be_in_the_blanket_order(self):
 		from erpnext.selling.doctype.sales_order.test_sales_order import make_sales_order

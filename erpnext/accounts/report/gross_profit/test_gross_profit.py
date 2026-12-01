@@ -1103,6 +1103,7 @@ class TestGrossProfit(ERPNextTestSuite):
 		dn.items[0].allow_zero_valuation_rate = 1
 		return dn.save().submit()
 
+	@ERPNextTestSuite.change_settings("Selling Settings", {"validate_selling_price": 1})
 	def test_debit_note_has_zero_buying_amount_and_full_gross_profit(self):
 		"""
 		Rate adjustment debit note (is_debit_note=1) should show buying_amount=0
@@ -1116,6 +1117,7 @@ class TestGrossProfit(ERPNextTestSuite):
 			qty=1,
 			basic_rate=100,
 		)
+		frappe.db.set_value("Item", self.item, "last_purchase_rate", 100)
 
 		sinv = self.create_sales_invoice(qty=1, rate=200, do_not_submit=True)
 		sinv.update_stock = 1

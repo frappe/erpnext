@@ -289,7 +289,11 @@ def set_address_details(
 				billing_address=party_details.company_address,
 				billing_address_display=(
 					party_details.company_address_display
-					or render_address(party_details.company_address, check_permissions=False)
+					or render_address(
+						party_details.company_address,
+						check_permissions=not ignore_permissions
+						and not is_company_address(party_details.company_address, company),
+					)
 				),
 				**get_fetch_values(doctype, "billing_address", party_details.company_address),
 			)
@@ -507,18 +511,12 @@ def find_party_account(party_type, party, company):
 
 		account = frappe.get_cached_value("Company", company, default_account_name)
 	else:
-		account = frappe.db.get_value(
-			"Party Account", {"parenttype": party_type, "parent": party, "company": company}, "account"
-		)
+		account = get_party_account_from_settings(party_type, party, company)
 
 		if not account and party_type in ["Customer", "Supplier"]:
 			party_group_doctype = "Customer Group" if party_type == "Customer" else "Supplier Group"
 			group = frappe.get_cached_value(party_type, party, scrub(party_group_doctype))
-			account = frappe.db.get_value(
-				"Party Account",
-				{"parenttype": party_group_doctype, "parent": group, "company": company},
-				"account",
-			)
+			account = get_party_account_from_settings(party_group_doctype, group, company)
 
 		if not account and party_type in ["Customer", "Supplier"]:
 			default_account_name = (
@@ -552,20 +550,12 @@ def check_account_permission(account):
 
 
 def get_party_advance_account(party_type, party, company):
-	account = frappe.db.get_value(
-		"Party Account",
-		{"parenttype": party_type, "parent": party, "company": company},
-		"advance_account",
-	)
+	account = get_party_account_from_settings(party_type, party, company, "advance_account")
 
 	if not account:
 		party_group_doctype = "Customer Group" if party_type == "Customer" else "Supplier Group"
 		group = frappe.get_cached_value(party_type, party, scrub(party_group_doctype))
-		account = frappe.db.get_value(
-			"Party Account",
-			{"parenttype": party_group_doctype, "parent": group, "company": company},
-			"advance_account",
-		)
+		account = get_party_account_from_settings(party_group_doctype, group, company, "advance_account")
 
 	if not account:
 		account_name = (
@@ -574,6 +564,23 @@ def get_party_advance_account(party_type, party, company):
 		account = frappe.get_cached_value("Company", company, account_name)
 
 	return account
+
+
+def get_party_account_from_settings(party_type, party, company, fieldname="account"):
+	cache = frappe.db.value_cache[party_type]
+	account_cache = frappe.db.value_cache["Party Account"]
+	cache_key = ("party_account", party_type, party, company)
+	# Parent saves and direct child updates must both invalidate the account mapping.
+	if cache_key not in cache or cache[cache_key] is not account_cache.get(cache_key):
+		cache[cache_key] = account_cache[cache_key] = frappe.db.get_values(
+			"Party Account",
+			{"parenttype": party_type, "parent": party, "company": company},
+			["account", "advance_account"],
+			as_dict=True,
+			limit=1,
+		)
+
+	return cache[cache_key][0].get(fieldname) if cache[cache_key] else None
 
 
 def get_party_account_currency(party_type, party, company):
@@ -738,9 +745,6 @@ def get_due_date(posting_date, party_type, party, company=None, bill_date=None, 
 					due_date = get_due_date_from_template(template_name, posting_date, bill_date).strftime(
 						"%Y-%m-%d"
 					)
-	# If due date is calculated from bill_date, check this condition
-	if getdate(due_date) < getdate(posting_date):
-		due_date = posting_date
 	return due_date
 
 
@@ -788,7 +792,7 @@ def validate_due_date_with_template(posting_date, due_date, bill_date, template_
 	if not default_due_date:
 		return
 
-	if getdate(default_due_date) != getdate(posting_date) and getdate(due_date) > getdate(default_due_date):
+	if getdate(due_date) > getdate(default_due_date):
 		if frappe.get_single_value("Accounts Settings", "credit_controller") in frappe.get_roles():
 			party_type = "supplier" if doctype == "Purchase Invoice" else "customer"
 
@@ -802,7 +806,17 @@ def validate_due_date_with_template(posting_date, due_date, bill_date, template_
 
 
 @frappe.whitelist()
-def get_address_tax_category(tax_category=None, billing_address=None, shipping_address=None):
+def get_address_tax_category(
+	tax_category=None,
+	billing_address=None,
+	shipping_address=None,
+	party_type=None,
+	party=None,
+	pos_profile=None,
+):
+	if party and not tax_category:
+		tax_category = get_party_tax_category(party_type, party, pos_profile)
+
 	addr_tax_category_from = frappe.get_single_value(
 		"Accounts Settings", "determine_address_tax_category_from"
 	)
@@ -814,6 +828,18 @@ def get_address_tax_category(tax_category=None, billing_address=None, shipping_a
 			tax_category = frappe.db.get_value("Address", billing_address, "tax_category") or tax_category
 
 	return cstr(tax_category)
+
+
+def get_party_tax_category(party_type, party, pos_profile=None):
+	tax_category = None
+	if party_type in ("Customer", "Supplier"):
+		frappe.has_permission(party_type, "select", party, throw=True)
+		tax_category = frappe.db.get_value(party_type, party, "tax_category")
+
+	if not tax_category and pos_profile:
+		tax_category = frappe.db.get_value("POS Profile", pos_profile, "tax_category")
+
+	return tax_category
 
 
 @frappe.whitelist()
@@ -1182,6 +1208,14 @@ def add_party_account(party_type, party, company, account):
 def render_address(address, check_permissions=True):
 	# nosemgrep: frappe-semgrep-rules.rules.security.frappe-codeinjection-eval -- calls a local function
 	return frappe.call(_render_address, address, check_permissions=check_permissions)
+
+
+def is_company_address(address, company):
+	# the company's own addresses render without Address read, as in frappe's get_company_address
+	return bool(company) and frappe.db.exists(
+		"Dynamic Link",
+		{"parenttype": "Address", "parent": address, "link_doctype": "Company", "link_name": company},
+	)
 
 
 def validate_party_currency_before_merging(party_type, old_party, new_party):
