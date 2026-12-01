@@ -36,10 +36,7 @@ if "$github_hosted"; then
     sudo apt-get install -y -qq $packages
 fi
 mkdir -p "$HOME/pilot"
-pilot_tarball=${RUNNER_TEMP:-/tmp}/pilot.tar.gz
-curl -fsSL -o "$pilot_tarball" https://github.com/frappe/pilot/releases/download/v1.0.0-rc.5/pilot.tar.gz
-echo "a77380b032344e132cac04b0c8c3ac111a7c6f16df5f70b8bef48cd800f9cc74  $pilot_tarball" | sha256sum --check --strict -
-tar -xzf "$pilot_tarball" -C "$HOME/pilot"
+curl -fsSL https://github.com/frappe/pilot/releases/latest/download/pilot.tar.gz | tar -xzf - -C "$HOME/pilot"
 
 mariadb_server=false
 if [ "$DB" = mariadb ] && [ "${TYPE:-}" = server ]; then
