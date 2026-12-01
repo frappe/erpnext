@@ -706,8 +706,7 @@ erpnext.utils.update_child_items = function (opts) {
 			fieldname: "item_code",
 			options: "Item",
 			in_list_view: 1,
-			read_only: 0,
-			disabled: 0,
+			read_only_depends_on: "eval:doc.docname",
 			label: __("Item Code"),
 			formatter: (value) => value,
 			get_query: function () {
@@ -747,7 +746,7 @@ erpnext.utils.update_child_items = function (opts) {
 								rate: me.doc.rate || price_list_rate,
 								price_list_rate: price_list_rate,
 								bom_no: bom_no,
-								warehouse: me.doc.docname ? me.doc.warehouse : warehouse,
+								warehouse: warehouse,
 							});
 							dialog.fields_dict.trans_items.grid.refresh();
 						}
