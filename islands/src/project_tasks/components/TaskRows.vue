@@ -3,14 +3,12 @@ import { computed, onBeforeUnmount, ref, watch } from "vue";
 
 import TaskRow from "./TaskRow.vue";
 
-// A list's rows, drawn a batch at a time: the first batch at once, the next ones as the list
-// scrolls near its end, so a project with thousands of tasks still groups and searches quickly.
+// Rows drawn in batches as the list nears its end, so thousands of tasks stay fast.
 const props = defineProps({
 	tasks: { type: Array, required: true },
 	columns: { type: Array, required: true },
 	indent: { type: Number, default: 0 },
-	// changes when the rows are another set (grouping, sort or search), not when a task is
-	// edited, so an edit doesn't scroll the list back
+	// changes for a new set of rows, not for an edit
 	view_key: { type: String, default: "" },
 	first: { type: Number, default: 60 },
 });
@@ -24,7 +22,7 @@ watch(
 const visible = computed(() => props.tasks.slice(0, shown.value));
 const more = computed(() => shown.value < props.tasks.length);
 
-// a marker after the last row; once it comes near the screen, the next batch is drawn
+// draws the next batch when this marker nears the screen
 const marker = ref(null);
 let observer = null;
 watch(marker, (element) => {

@@ -1,8 +1,8 @@
 <script setup>
-// One group of the list as a bordered card: a header that folds it, then its tasks.
+// A list group as a bordered card with a folding header.
 defineProps({
 	label: { type: String, required: true },
-	// shown on hover, as a long label is cut off; the label itself when not given
+	// hover text; the label by default
 	title: { type: String, default: null },
 	expanded: { type: Boolean, default: true },
 	has_rows: { type: Boolean, default: false },
@@ -13,7 +13,7 @@ const emit = defineEmits(["toggle"]);
 <template>
 	<section class="overflow-hidden rounded-5 border border-outline-gray-1">
 		<div
-			class="flex min-w-0 flex-wrap items-center gap-x-4 gap-y-1 px-3 py-2"
+			class="flex min-w-0 flex-wrap items-center gap-x-4 gap-y-1 px-1 py-2"
 			:class="expanded && has_rows && 'border-b border-outline-gray-1'"
 		>
 			<button

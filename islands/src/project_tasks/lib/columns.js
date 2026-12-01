@@ -1,9 +1,7 @@
 const __ = (...args) => window.__(...args);
 
-// The list's columns, in order. Which show depends on how wide the list is, as the form's sidebar
-// takes room too: Task and End date always, then Status and Assigned, then Priority, then Start
-// date and Progress, so the task name keeps at least ~180px. All of them fit the 870px a form
-// section is at most without Full Width. A column whose field the user may not read is left out.
+// Columns in order. `from` is the list width a column needs; all fit 870px, a form section's
+// width without Full Width. Columns the user can't read are left out.
 const COLUMNS = [
 	{ field: "subject", label: () => __("Task"), width: "minmax(0,1fr)", from: 0 },
 	{ field: "status", label: () => __("Status"), width: "8rem", from: 640 },
