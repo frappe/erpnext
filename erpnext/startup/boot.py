@@ -96,7 +96,11 @@ def boot_session(bootinfo):
 
 def get_boot_companies():
 	# every company is listed (currency is needed client-side); ledger defaults only where readable
-	companies = frappe.get_all("Company", fields=list(BOOT_COMPANY_FIELDS), limit_page_length=0)
+	companies = frappe.get_all(
+		"Company",
+		fields=[*BOOT_COMPANY_FIELDS, *get_business_module_fields()],
+		limit_page_length=0,
+	)
 	readable_defaults = get_readable_company_defaults()
 
 	for company in companies:
@@ -147,3 +151,11 @@ def bootinfo(bootinfo):
 		if employee:
 			bootinfo["user"]["employee"] = employee
 			frappe.session.data.employee = employee
+
+
+def get_business_module_fields() -> list[str]:
+	"""Company Check fields of all registered business modules. Example: ["stock", "pos"]"""
+	from frappe.utils.business_modules import get_business_modules
+
+	company_meta = frappe.get_meta("Company")
+	return [m["fieldname"] for m in get_business_modules() if company_meta.has_field(m["fieldname"])]
