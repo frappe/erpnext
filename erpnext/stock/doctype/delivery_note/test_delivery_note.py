@@ -1916,7 +1916,7 @@ class TestDeliveryNote(ERPNextTestSuite):
 		item = make_item(properties={"is_stock_item": 0}).name
 
 		def submit_at_zero_rate(doc):
-			doc.items[0].rate = 0
+			doc.items[0].rate = doc.items[0].price_list_rate = 0
 			doc.submit()
 			return doc
 
