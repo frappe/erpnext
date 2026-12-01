@@ -1757,6 +1757,27 @@ class TestDeliveryNote(ERPNextTestSuite):
 		self.assertEqual(dn.per_billed, 0)
 		self.assertEqual(dn.status, "To Bill")
 
+	def test_credit_note_against_so_bills_no_later_dn(self):
+		from erpnext.accounts.doctype.sales_invoice.sales_invoice import make_delivery_note as make_dn_from_si
+		from erpnext.selling.doctype.sales_order.sales_order import make_delivery_note as make_dn_from_so
+		from erpnext.selling.doctype.sales_order.sales_order import make_sales_invoice as make_si_from_so
+
+		frappe.db.set_single_value("Stock Settings", "allow_negative_stock", 1)
+		so = make_sales_order(qty=10)
+		si = make_si_from_so(so.name)
+		si.items[0].qty = 5
+		si.submit()
+		make_dn_from_si(si.name).submit()
+
+		credit_note = make_invoice_return(si.name)
+		credit_note.items[0].qty = -2
+		credit_note.submit()
+
+		dn = make_dn_from_so(so.name)
+		dn.submit()
+		self.assertEqual(dn.items[0].billed_amt, 0)
+		self.assertEqual(dn.per_billed, 0)
+
 	def test_delivery_trip(self):
 		dn = create_delivery_note()
 		dt = make_delivery_trip(dn.name)
