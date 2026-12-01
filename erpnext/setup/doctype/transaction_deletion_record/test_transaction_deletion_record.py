@@ -797,7 +797,6 @@ class TestTransactionDeletionRecord(ERPNextTestSuite):
 			"Journal Entry Template",
 			"Dunning Type",
 			"Bank Transaction Rule",
-			"Payment Gateway Account",
 			"Email Account",
 			"Communication",
 			"Email Digest",
