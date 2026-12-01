@@ -984,6 +984,44 @@ class TestPeriodClosingVoucher(ERPNextTestSuite):
 	def test_close_foreign_currency_balance_in_mapreduce_controller(self):
 		self.close_and_cancel_foreign_currency_income(self.make_period_closing_voucher_with_mapreduce)
 
+	def make_sub_precision_income(self, posting_date):
+		for income_account in ("Sales - TPC", "Service - TPC"):
+			jv = self.make_income_entry(posting_date, 100, income_account=income_account)
+			for field in ("debit", "credit"):
+				frappe.db.set_value("GL Entry", {"voucher_no": jv.name, field: 100}, field, 100.004)
+
+	def assert_profit_and_loss_fully_closed(self, pcv):
+		pcv.reload()
+		self.assertEqual(pcv.gle_processing_status, "Completed")
+
+		expected = [
+			(pcv.closing_account_head, 0.0, 200.0),
+			("Sales - TPC", 100.0, 0.0),
+			("Service - TPC", 100.0, 0.0),
+		]
+		for doctype, filters in (
+			("GL Entry", {"voucher_no": pcv.name, "is_cancelled": 0}),
+			(
+				"Account Closing Balance",
+				{"period_closing_voucher": pcv.name, "is_period_closing_voucher_entry": 1},
+			),
+		):
+			with self.subTest(doctype=doctype):
+				rows = frappe.get_all(
+					doctype, filters=filters, fields=["account", "debit", "credit"], as_list=True
+				)
+				self.assertEqual(sorted(tuple(row) for row in rows), sorted(expected))
+
+	def test_no_round_off_entry_in_legacy_controller(self):
+		self.make_sub_precision_income("2021-03-15")
+		self.assert_profit_and_loss_fully_closed(self.make_period_closing_voucher(posting_date="2021-12-31"))
+
+	def test_no_round_off_entry_in_mapreduce_controller(self):
+		self.make_sub_precision_income("2021-03-15")
+		self.assert_profit_and_loss_fully_closed(
+			self.make_period_closing_voucher_with_mapreduce(posting_date="2021-12-31")
+		)
+
 	def test_future_closing_voucher_message_shows_full_name(self):
 		self.make_income_entry("2021-03-15", 1000)
 		pcv = self.make_period_closing_voucher(posting_date="2021-12-31")

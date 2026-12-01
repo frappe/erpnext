@@ -277,6 +277,42 @@ class TestProcessPeriodClosingVoucher(ERPNextTestSuite):
 		self.assertEqual(frappe.db.count("GL Entry", gl_filters), gl_count)
 		self.assertEqual(frappe.db.count("Account Closing Balance", balance_filters), balance_count)
 
+	def test_no_round_off_entry_on_closing(self):
+		for income_account in ("Sales - _TC", "Service - _TC"):
+			jv = make_journal_entry(
+				posting_date=today(), amount=100, account1="Cash - _TC", account2=income_account, submit=True
+			)
+			for field in ("debit", "credit"):
+				frappe.db.set_value("GL Entry", {"voucher_no": jv.name, field: 100}, field, 100.004)
+
+		ppcv = self.make_process_pcv()
+		with patch.object(process_period_closing_voucher, "schedule_next_date"):
+			for row in ppcv.normal_balances + ppcv.z_opening_balances:
+				self.set_processing_date_status(row.name, "Running")
+				process_individual_date(
+					ppcv.name, row.name, row.processing_date, row.report_type, row.parentfield
+				)
+		ppcv.db_set("status", "Running")
+		summarize_and_post_ledger_entries(ppcv.name)
+
+		expected = [
+			("Retained Earnings - _TC", 0.0, 200.0),
+			("Sales - _TC", 100.0, 0.0),
+			("Service - _TC", 100.0, 0.0),
+		]
+		for doctype, filters in (
+			("GL Entry", {"voucher_no": self.pcv.name, "is_cancelled": 0}),
+			(
+				"Account Closing Balance",
+				{"period_closing_voucher": self.pcv.name, "is_period_closing_voucher_entry": 1},
+			),
+		):
+			with self.subTest(doctype=doctype):
+				rows = frappe.get_all(
+					doctype, filters=filters, fields=["account", "debit", "credit"], as_list=True
+				)
+				self.assertEqual(sorted(tuple(row) for row in rows), expected)
+
 	def test_reject_duplicate_from_stale_transaction(self):
 		if frappe.db.db_type != "mariadb":
 			self.skipTest(
