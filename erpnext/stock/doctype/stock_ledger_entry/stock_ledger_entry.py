@@ -2,14 +2,17 @@
 # License: GNU General Public License v3. See license.txt
 
 
-import re
 from datetime import date
 
 import frappe
 from frappe import _, bold
 from frappe.core.doctype.role.role import get_users
 from frappe.model.document import Document
+<<<<<<< HEAD
 from frappe.query_builder.functions import Concat_ws, Min, Sum
+=======
+from frappe.query_builder.functions import Max, Min, Sum
+>>>>>>> 6c3175f (fix(stock): batch serial no regex in inventory dimension check)
 from frappe.utils import add_days, cint, flt, formatdate, get_datetime, getdate
 
 from erpnext.accounts.utils import get_fiscal_year
@@ -17,7 +20,12 @@ from erpnext.controllers.item_variant import ItemTemplateCannotHaveStock
 from erpnext.stock.doctype.inventory_dimension.inventory_dimension import get_inventory_dimensions
 from erpnext.stock.doctype.serial_no.serial_no import get_serial_nos as get_parsed_serial_nos
 from erpnext.stock.serial_batch_bundle import SerialBatchBundle, get_serial_nos
+<<<<<<< HEAD
 from erpnext.stock.stock_ledger import get_previous_sle
+=======
+from erpnext.stock.serial_batch_bundle.availability.serial_nos import get_legacy_serial_no_condition
+from erpnext.stock.serial_batch_identity import SerialBatchIdentity
+>>>>>>> 6c3175f (fix(stock): batch serial no regex in inventory dimension check)
 from erpnext.stock.valuation_adjustment import validate_no_later_adjustment_entry
 
 
@@ -260,11 +268,9 @@ class StockLedgerEntry(Document):
 		sle = frappe.qb.DocType("Stock Ledger Entry")
 		serial_entry = frappe.qb.DocType("Serial and Batch Entry")
 		dimension_fields = [sle[dimension.fieldname].as_(dimension.fieldname) for dimension in dimensions]
-		escaped_serial_nos = [re.escape(serial_no) for serial_no in serial_nos]
-		legacy_serial_pattern = r"[\n,][[:space:]]*(" + "|".join(escaped_serial_nos) + r")[[:space:]]*[\n,]"
 		legacy_serial_condition = (
 			sle.serial_and_batch_bundle.isnull() | (sle.serial_and_batch_bundle == "")
-		) & Concat_ws("", "\n", sle.serial_no, "\n").regexp(legacy_serial_pattern)
+		) & get_legacy_serial_no_condition(sle, serial_nos, r"[\n,][[:space:]]*({})[[:space:]]*[\n,]")
 
 		rows = (
 			frappe.qb.from_(sle)
