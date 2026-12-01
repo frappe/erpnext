@@ -1064,9 +1064,9 @@ def create_pick_list(source_name: str, target_doc: str | dict | Document | None 
 	source_doc = frappe.get_doc("Sales Order", source_name)
 	so_items = {row.name: row for row in source_doc.items}
 	qty_delivered_by_pick_lists = get_qty_delivered_by_pick_lists(source_name)
-	component_qty = defaultdict(float)
+	component_rows = defaultdict(list)
 	for packed_item in source_doc.packed_items:
-		component_qty[(packed_item.parent_detail_docname, packed_item.item_code)] += flt(packed_item.qty)
+		component_rows[(packed_item.parent_detail_docname, packed_item.item_code)].append(packed_item)
 
 	precision = frappe.get_precision("Pick List Item", "stock_qty")
 
@@ -1088,12 +1088,24 @@ def create_pick_list(source_name: str, target_doc: str | dict | Document | None 
 		)
 
 	def get_packed_qty_to_pick(packed_item, parent) -> float:
+		# rows of a repeated component picked or delivered beyond their qty cover its other rows, in order
+		rows = component_rows[(parent.name, packed_item.item_code)]
+		balances = [get_packed_row_balance(row, parent, rows) for row in rows]
+		surplus = -sum(min(balance, 0) for balance in balances)
+		for row, balance in zip(rows, balances, strict=True):
+			qty_to_pick = max(balance, 0) - surplus
+			if row.name == packed_item.name:
+				return flt(qty_to_pick, precision)
+			surplus = max(-qty_to_pick, 0)
+
+	def get_packed_row_balance(packed_item, parent, rows) -> float:
+		"""Qty left to pick on a component row, below zero if picked or delivered beyond its qty."""
 		# components of one bundle can be picked unevenly; a delivery without a pick list is
 		# shared over the rows of a repeated component by qty
-		key = (parent.name, packed_item.item_code)
 		delivered_without_pick_list = flt(packed_item.qty) * (
 			flt(parent.delivered_qty) / flt(parent.qty)
-			- qty_delivered_by_pick_lists.get(key, 0) / component_qty[key]
+			- qty_delivered_by_pick_lists.get((parent.name, packed_item.item_code), 0)
+			/ sum(flt(row.qty) for row in rows)
 		)
 		return get_qty_to_pick(
 			flt(packed_item.qty),
