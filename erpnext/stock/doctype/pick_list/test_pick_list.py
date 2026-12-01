@@ -2150,7 +2150,8 @@ class TestPickList(ERPNextTestSuite):
 		bundle, _components = create_product_bundle([2, 1], warehouse=warehouse)
 		sales_order = make_sales_order(item_code=item, warehouse=warehouse, qty=10, rate=100, do_not_submit=1)
 		sales_order.append(
-			"items", {**sales_order.items[0].as_dict(), "name": None, "item_code": bundle, "qty": 3}
+			"items",
+			{**sales_order.items[0].as_dict(), "name": None, "idx": None, "item_code": bundle, "qty": 3},
 		)
 		sales_order.submit()
 
