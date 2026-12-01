@@ -458,8 +458,9 @@ def update_billed_amount_based_on_so(so_detail: str, update_modified: bool = Tru
 			)
 			billed_amt_against_dn = billed_amt_against_dn[0].amount or 0 if billed_amt_against_dn else 0
 
-		# Distribute billed amount directly against SO between DNs based on FIFO
-		if billed_against_so and billed_amt_against_dn < dnd.amount:
+		# Distribute billed amount directly against SO between DNs based on FIFO.
+		# It can go negative after a credit note, which bills no later DN.
+		if billed_against_so > 0 and billed_amt_against_dn < dnd.amount:
 			pending_to_bill = flt(dnd.amount) - billed_amt_against_dn
 			if pending_to_bill <= billed_against_so:
 				billed_amt_against_dn += pending_to_bill
@@ -572,7 +573,7 @@ def get_invoiced_qty_based_on_so(so_detail: str) -> dict[str, float]:
 			billed_qty_against_dn = billed_qty_against_dns.get(dnd.name, 0)
 
 		# Distribute qty billed directly against SO between DNs based on FIFO
-		if billed_qty_against_so and billed_qty_against_dn < net_qty:
+		if billed_qty_against_so > 0 and billed_qty_against_dn < net_qty:
 			pending_to_bill = net_qty - billed_qty_against_dn
 			if pending_to_bill <= billed_qty_against_so:
 				billed_qty_against_dn += pending_to_bill
