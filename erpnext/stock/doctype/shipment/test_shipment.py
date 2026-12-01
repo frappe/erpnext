@@ -70,6 +70,22 @@ class TestShipment(ERPNextTestSuite):
 
 		self.assertNotIn("gender", get_company_contact("Administrator"))
 
+	def test_company_contact_for_user_without_user_read_access(self):
+		from frappe.core.doctype.user_permission.test_user_permission import create_user
+
+		from erpnext.stock.doctype.shipment.shipment import get_company_contact
+
+		user = create_user("test_shipment_stock_user@example.com", "Stock Manager")
+		user.db_set("phone", "9876543210")
+		frappe.set_user(user.name)
+		try:
+			contact = get_company_contact(user.name)
+		finally:
+			frappe.set_user("Administrator")
+
+		self.assertEqual(contact.full_name, user.full_name)
+		self.assertEqual(contact.phone, "9876543210")
+
 	def test_return_delivery_note_cannot_be_shipped(self):
 		from erpnext.stock.doctype.delivery_note.delivery_note import make_sales_return
 
