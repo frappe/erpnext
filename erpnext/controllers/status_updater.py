@@ -412,6 +412,52 @@ class StatusUpdater(Document):
 			title=_("Limit Crossed"),
 		)
 
+	def warn_about_overflow(self):
+		"""On draft save, warn about rows over the target qty where going over is allowed."""
+		if not self.docstatus.is_draft():
+			return
+
+		for args in self.status_updater:
+			if args.get("warn_on_overflow"):
+				self.warn_about_rows_over_target_qty(args)
+
+	def warn_about_rows_over_target_qty(self, args):
+		join_field = args["join_field"]
+		# the source row holds its qty in the same field as the target row
+		qty_field = args["target_ref_field"]
+		rows = [row for row in self.get("items") if row.get(join_field)]
+		if not rows:
+			return
+
+		targets = frappe.get_all(
+			args["target_dt"],
+			filters={"name": ("in", {row.get(join_field) for row in rows})},
+			fields=["name", "parent", "parenttype", qty_field, args["target_field"]],
+		)
+		targets = {target.name: target for target in targets}
+		pending_qty = {name: flt(t[qty_field]) - flt(t[args["target_field"]]) for name, t in targets.items()}
+		precision = frappe.get_precision(args["target_dt"], qty_field)
+
+		for row in rows:
+			target = targets.get(row.get(join_field))
+			if not target:
+				continue
+
+			pending_qty[target.name] -= flt(row.get(qty_field))
+			over_qty = flt(-pending_qty[target.name], precision)
+			if over_qty > 0:
+				frappe.msgprint(
+					_("Row #{0}: Item {1} is over the qty in {2} {3} by {4}.").format(
+						row.idx,
+						frappe.bold(row.item_code),
+						_(target.parenttype),
+						get_link_to_form(target.parenttype, target.parent),
+						frappe.bold(over_qty),
+					),
+					title=_("Over Order"),
+					indicator="orange",
+				)
+
 	def warn_about_bypassing_with_role(self, item, qty_or_amount, role):
 		if qty_or_amount == "qty":
 			msg = _("Over Receipt/Delivery of {0} {1} ignored for item {2} because you have {3} role.")
