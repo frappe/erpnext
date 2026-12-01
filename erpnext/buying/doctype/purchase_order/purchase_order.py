@@ -187,6 +187,9 @@ class PurchaseOrder(BuyingController):
 				"target_field": "ordered_qty",
 				"target_ref_field": "stock_qty",
 				**get_stock_qty_status_args(),
+				# a supplier quotation is a price offer, so more than quoted may be ordered
+				"validate_overflow": False,
+				"warn_on_overflow": True,
 			},
 		]
 
@@ -215,6 +218,8 @@ class PurchaseOrder(BuyingController):
 		self.validate_with_previous_doc()
 		self.validate_minimum_order_qty()
 		validate_against_blanket_order(self)
+		if self.docstatus.is_draft():
+			self.warn_about_overflow()
 
 		SubcontractingService(self).validate_fg_item_for_subcontracting()
 
