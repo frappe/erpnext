@@ -458,6 +458,18 @@ class TestQuotation(FrappeTestCase):
 		self.assertEqual(sales_order.currency, "USD")
 		self.assertNotEqual(sales_order.currency, quotation.currency)
 
+	@change_settings("Stock Settings", {"over_delivery_receipt_allowance": 0})
+	def test_sales_order_qty_can_exceed_quotation_qty(self):
+		quotation = make_quotation(qty=10)
+		so = make_sales_order(quotation.name)
+		so.delivery_date = nowdate()
+		so.items[0].qty = 15
+		so.submit()
+
+		quotation.reload()
+		self.assertEqual(quotation.items[0].ordered_qty, 15)
+		self.assertEqual(quotation.status, "Ordered")
+
 	def test_make_sales_order(self):
 		from erpnext.selling.doctype.quotation.quotation import make_sales_order
 
