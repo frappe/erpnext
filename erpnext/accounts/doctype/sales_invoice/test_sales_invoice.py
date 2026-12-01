@@ -5871,6 +5871,40 @@ class TestSalesInvoice(ERPNextTestSuite):
 		self.assertEqual(stock_ledger_entry.qty, 2.0)
 		self.assertEqual(stock_ledger_entry.stock_value_difference, 0.0)
 
+	def test_stand_alone_credit_note_for_sold_out_batch_uses_last_valuation_rate(self):
+		item_code = "_Test Item for Credit Note Sold Out Batch"
+		make_item_for_si(
+			item_code,
+			{
+				"is_stock_item": 1,
+				"has_batch_no": 1,
+				"create_new_batch": 1,
+				"batch_number_series": "BATCH-TCNSOB.####",
+			},
+		)
+		se = make_stock_entry(item_code=item_code, target="_Test Warehouse - _TC", qty=10, basic_rate=31.09)
+		batch_no = get_batch_from_bundle(se.items[0].serial_and_batch_bundle)
+
+		# sell the whole batch, then return part of it without a reference to the invoice
+		for qty, is_return in ((10, 0), (-2, 1)):
+			si = create_sales_invoice(
+				item=item_code,
+				qty=qty,
+				rate=57,
+				is_return=is_return,
+				update_stock=1,
+				use_serial_batch_fields=1,
+				do_not_save=1,
+			)
+			si.items[0].batch_no = batch_no
+			si.insert()
+			si.submit()
+
+		incoming_rate = frappe.db.get_value(
+			"Stock Ledger Entry", {"voucher_type": "Sales Invoice", "voucher_no": si.name}, "incoming_rate"
+		)
+		self.assertEqual(incoming_rate, 31.09)
+
 	def test_stand_alone_credit_note_uses_current_valuation_rate(self):
 		item_code = "_Test Item for Credit Note Current Valuation"
 		make_item_for_si(item_code, {"valuation_method": "FIFO"})

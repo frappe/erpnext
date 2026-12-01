@@ -619,6 +619,26 @@ class SellingController(StockController):
 
 				sales_order.update_reserved_qty(so_item_rows)
 
+	def get_last_valuation_rate(self, row):
+		"""Valuation rate of the item's last stock ledger entry in the warehouse, e.g. for a batch that is out of stock"""
+		from erpnext.stock.stock_ledger import get_valuation_rate
+
+		return flt(
+			get_valuation_rate(
+				row.item_code,
+				row.warehouse,
+				self.doctype,
+				self.name,
+				company=self.company,
+				fallbacks=False,
+				raise_error_if_no_rate=False,
+				posting_datetime=get_combine_datetime(
+					self.get("posting_date") or self.get("transaction_date"),
+					self.get("posting_time") or nowtime(),
+				),
+			)
+		)
+
 	def set_incoming_rate(self):
 		def reset_incoming_rate():
 			old_item = next(
@@ -747,7 +767,7 @@ class SellingController(StockController):
 					and not self.is_internal_transfer()
 					and not d.get("allow_zero_valuation_rate")
 				):
-					d.incoming_rate = d.rate
+					d.incoming_rate = self.get_last_valuation_rate(d) or d.rate
 
 				# For internal transfers use incoming rate as the valuation rate
 				if self.is_internal_transfer():
