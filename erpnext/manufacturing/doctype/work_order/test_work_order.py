@@ -7041,6 +7041,43 @@ class TestWorkOrder(ERPNextTestSuite):
 		self.assertEqual(frappe.db.get_value("Work Order", wo.name, "status"), "Stock Reserved")
 
 	@ERPNextTestSuite.change_settings("Stock Settings", {"enable_stock_reservation": 1})
+	def test_alternative_item_transfer_uses_the_work_order_reservation(self):
+		source_warehouse = "Stores - _TC"
+		fg_item = make_item("Test Alternative Reservation FG", {"is_stock_item": 1}).name
+		rm_item = make_item(
+			"Test Alternative Reservation RM", {"is_stock_item": 1, "allow_alternative_item": 1}
+		)
+		alternative_item = make_item(
+			"Test Alternative Reservation RM Alternate", {"is_stock_item": 1, "allow_alternative_item": 1}
+		)
+		for item in (rm_item.name, alternative_item.name):
+			test_stock_entry.make_stock_entry(item_code=item, target=source_warehouse, qty=10, basic_rate=10)
+
+		frappe.get_doc(
+			{
+				"doctype": "Item Alternative",
+				"item_code": rm_item.name,
+				"alternative_item_code": alternative_item.name,
+				"two_way": 1,
+			}
+		).insert()
+		make_bom(item=fg_item, raw_materials=[rm_item.name], source_warehouse=source_warehouse)
+
+		wo = make_wo_order_test_record(
+			item=fg_item, qty=5, reserve_stock=1, source_warehouse=source_warehouse, allow_alternative_item=1
+		)
+		transfer = frappe.get_doc(make_stock_entry(wo.name, "Material Transfer for Manufacture", 5))
+		transfer.items[0].item_code = alternative_item.name
+		transfer.items[0].original_item = rm_item.name
+		transfer.submit()
+		self.assertEqual(get_bin(rm_item.name, source_warehouse).reserved_stock, 0)
+		self.assertEqual(get_bin(alternative_item.name, wo.wip_warehouse).reserved_stock, 5)
+
+		frappe.get_doc(make_stock_entry(wo.name, "Manufacture", 5)).submit()
+		self.assertEqual(frappe.db.get_value("Work Order", wo.name, "status"), "Completed")
+		self.assertEqual(get_bin(alternative_item.name, wo.wip_warehouse).reserved_stock, 0)
+
+	@ERPNextTestSuite.change_settings("Stock Settings", {"enable_stock_reservation": 1})
 	def test_stock_reservation_for_batched_raw_material(self):
 		from erpnext.stock.doctype.stock_entry.stock_entry_utils import (
 			make_stock_entry as make_stock_entry_test_record,
