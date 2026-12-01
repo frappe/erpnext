@@ -444,11 +444,11 @@ class WorkOrderStockReservation:
 		)
 
 	def get_so_details(self):
-		return frappe.get_all(
-			"Sales Order Item",
-			filters={"parent": self.doc.sales_order, "item_code": self.doc.production_item, "docstatus": 1},
-			fields=_SO_FIELDS,
-		)
+		filters = {"parent": self.doc.sales_order, "item_code": self.doc.production_item, "docstatus": 1}
+		if self.doc.sales_order_item:
+			filters["name"] = self.doc.sales_order_item
+
+		return frappe.get_all("Sales Order Item", filters=filters, fields=_SO_FIELDS)
 
 	def get_voucher_details(self, stock_entry):
 		if stock_entry.purpose == "Manufacture" and self.doc.sales_order:
