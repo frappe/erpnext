@@ -4201,11 +4201,11 @@ def get_stock_ledgers_for_serial_nos(kwargs):
 	return query.run(as_dict=True)
 
 
-def get_legacy_serial_no_condition(stock_ledger_entry, serial_nos):
+def get_legacy_serial_no_condition(stock_ledger_entry, serial_nos, pattern=r"\n({})\n"):
 	"""Match the legacy serial_no text, split into regexes under the database's ~30 KB pattern limit."""
 	serial_no_text = Concat_ws("", "\n", stock_ledger_entry.serial_no, "\n")
 	return (stock_ledger_entry.serial_no != "") & Criterion.any(
-		serial_no_text.regexp(r"\n(" + "|".join(batch) + r")\n") for batch in get_regex_batches(serial_nos)
+		serial_no_text.regexp(pattern.format("|".join(batch))) for batch in get_regex_batches(serial_nos)
 	)
 
 
