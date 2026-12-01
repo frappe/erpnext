@@ -25,6 +25,7 @@ from erpnext.stock.doctype.stock_reservation_entry.stock_reservation_entry impor
 	StockReservation,
 	clear_reserve_stock_if_disabled,
 	get_sre_reserved_qty_details_for_voucher,
+	has_reserved_stock,
 )
 
 _SCIO_FIELDS = [
@@ -624,7 +625,7 @@ def reserve_stock_for_work_order(
 
 
 def _reserve_or_transfer(sre, doc, is_transfer):
-	if doc.production_plan and is_transfer:
+	if doc.production_plan and is_transfer and has_reserved_stock("Production Plan", doc.production_plan):
 		hand_off_reserved_stock(doc.production_plan, "Work Order", sre.items)
 	elif doc.subcontracting_inward_order and is_transfer:
 		doc.set_qty_change()

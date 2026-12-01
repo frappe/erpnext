@@ -7016,6 +7016,31 @@ class TestWorkOrder(ERPNextTestSuite):
 		self.assertEqual(get_reserved_qty_for_production(item, warehouse), 10)
 
 	@ERPNextTestSuite.change_settings("Stock Settings", {"enable_stock_reservation": 1})
+	def test_work_order_reserves_available_stock_when_its_plan_holds_none(self):
+		source_warehouse = "Stores - _TC"
+		fg_item = make_item("Test Plan Without Reservation FG", {"is_stock_item": 1}).name
+		rm_item = make_item("Test Plan Without Reservation RM", {"is_stock_item": 1}).name
+		make_bom(item=fg_item, raw_materials=[rm_item], source_warehouse=source_warehouse, rm_qty=2)
+
+		plan = create_production_plan(
+			item_code=fg_item,
+			planned_qty=5,
+			ignore_existing_ordered_qty=1,
+			for_warehouse=source_warehouse,
+			reserve_stock=1,
+		)
+		test_stock_entry.make_stock_entry(item_code=rm_item, target=source_warehouse, qty=10, basic_rate=10)
+
+		plan.make_work_order()
+		wo = frappe.get_doc("Work Order", {"production_plan": plan.name})
+		wo.wip_warehouse = "_Test Warehouse - _TC"
+		wo.fg_warehouse = "_Test Warehouse 1 - _TC"
+		wo.submit()
+
+		self.assertEqual(get_bin(rm_item, source_warehouse).reserved_stock, 10)
+		self.assertEqual(frappe.db.get_value("Work Order", wo.name, "status"), "Stock Reserved")
+
+	@ERPNextTestSuite.change_settings("Stock Settings", {"enable_stock_reservation": 1})
 	def test_stock_reservation_for_batched_raw_material(self):
 		from erpnext.stock.doctype.stock_entry.stock_entry_utils import (
 			make_stock_entry as make_stock_entry_test_record,
