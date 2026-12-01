@@ -12,8 +12,7 @@ const props = defineProps({
 	task: { type: Object, required: true },
 });
 
-// A long list has a picker per row; each is built the first time its row's avatars are clicked,
-// and opens straight away.
+// built on first click, so a long list stays fast
 const active = ref(false);
 const open = ref(false);
 function activate() {
@@ -26,17 +25,18 @@ const tasks = useTasks();
 const me = window.frappe?.session?.user;
 
 const assigned = computed(() => props.task.assigned_to || []);
-// as in desk: anyone who can read a task assigns people to it, but taking someone else off it
-// needs write access
+// as in desk: removing someone else needs write access
 const can_remove = (user) => user === me || props.task.can_write;
 
-// people found by search; their names come from the search, as desk may not know them yet
+// search results, with their names
 const query = ref("");
 const found = ref([]);
 const searching = ref(false);
 let search_seq = 0;
 let search_timer = null;
 watch(query, (text) => {
+	// any change, clearing included, makes a search still on its way stale
+	const seq = ++search_seq;
 	clearTimeout(search_timer);
 	if (!text.trim()) {
 		found.value = [];
@@ -45,7 +45,6 @@ watch(query, (text) => {
 	}
 	searching.value = true;
 	search_timer = setTimeout(async () => {
-		const seq = ++search_seq;
 		const results = await search_users(text.trim());
 		if (seq !== search_seq) return;
 		found.value = results || [];
@@ -64,7 +63,7 @@ function option(user, label) {
 	};
 }
 
-// people already on this project's tasks first, then everyone else the search finds
+// people on this project first, then other search results
 const options = computed(() => {
 	const text = query.value.trim().toLowerCase();
 	const on_project = [...new Set([...assigned.value, ...tasks.people.value])]
@@ -128,7 +127,7 @@ const label = computed(() =>
 		<template #item-prefix="{ item }">
 			<Avatar size="xs" :label="item.label" :image="item.image" :theme="avatarTheme(item.label)" />
 		</template>
-		<!-- no Clear all / Select all: people are added and taken off one at a time -->
+		<!-- no Clear all / Select all -->
 		<template #footer><span /></template>
 	</MultiSelect>
 	<button

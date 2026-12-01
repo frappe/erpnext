@@ -14,8 +14,7 @@ const __ = window.__;
 const tasks = useTasks();
 const editable = computed(() => props.task.can_write && tasks.editable.value.includes("priority"));
 
-// A long list has a menu per row; each is built the first time its row's chip is clicked, and
-// opens straight away.
+// built on first click, so a long list stays fast
 const active = ref(false);
 const open = ref(false);
 function activate() {
@@ -25,7 +24,7 @@ function activate() {
 
 const icon = (priority) => PRIORITY_ICONS[priority] || "lucide-signal";
 
-// most urgent first, as the old Tasks tab offered them
+// most urgent first
 const options = computed(() =>
 	(tasks.options.value.priority || [])
 		.slice()
@@ -61,7 +60,7 @@ function pick(value) {
 			:aria-haspopup="editable ? 'menu' : undefined"
 			@click="editable && !active && activate()"
 		>
-			<!-- no priority: a blank cell, which still opens the menu where the task can be changed -->
+			<!-- no priority: blank, still clickable -->
 			<template v-if="task.priority">
 				<span
 					:class="[

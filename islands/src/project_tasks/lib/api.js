@@ -1,11 +1,10 @@
-// Writes go through desk, which holds the CSRF token. A refused write shows desk's own error
-// message, and the promise rejects so the tab can undo what it showed.
+// Writes go through desk, which shows any error; the promise rejects so the edit is undone.
 const desk = () => window.frappe;
 
 export const set_task_value = (name, fieldname, value) =>
 	desk().xcall("frappe.client.set_value", { doctype: "Task", name, fieldname, value });
 
-// One at a time: each call rewrites the task's `_assign`, and calls in parallel deadlock on its row.
+// one at a time: parallel calls deadlock on the task's `_assign`
 let assigning = Promise.resolve();
 
 export function change_assignees(task, add, remove) {
@@ -31,7 +30,7 @@ export function change_assignees(task, add, remove) {
 	return result;
 }
 
-// enabled desk users matching `text`, as the task dialog's Assigned to field finds them
+// enabled desk users matching `text`
 export const search_users = (text) =>
 	desk().db.get_link_options("User", text, { user_type: "System User", enabled: 1 }, 20);
 

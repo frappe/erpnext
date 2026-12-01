@@ -13,7 +13,7 @@ import StatusChip from "./StatusChip.vue";
 const props = defineProps({
 	task: { type: Object, required: true },
 	columns: { type: Array, required: true },
-	// inside a group card, so titles line up with the card's label
+	// lines titles up with a group card's label
 	indent: { type: Number, default: 0 },
 });
 
@@ -24,9 +24,8 @@ const progress = computed(() => Math.round(props.task.progress || 0));
 </script>
 
 <template>
-	<!-- A row can't be a button and hold buttons, so a button stretched over the row opens the
-	     task, and the controls after it sit above it with `relative`. The button takes the hover
-	     over the task's name too, so the full name, cut off in a narrow column, is its title. -->
+	<!-- A button stretched over the row opens the task; controls sit above it with `relative`.
+	     It also takes the hover over the name, so it carries the title. -->
 	<ListRow :value="task.name" class="rounded-4 hover:bg-surface-gray-1">
 		<button
 			type="button"
@@ -72,7 +71,6 @@ const progress = computed(() => Math.round(props.task.progress || 0));
 				<span class="text-base tabular-nums text-ink-gray-7">{{ progress }}%</span>
 			</ListCell>
 
-			<!-- a gap after the right-aligned progress -->
 			<ListCell v-else-if="column.field === 'assigned_to'" class="pl-4">
 				<AssigneeChip :task="task" />
 			</ListCell>

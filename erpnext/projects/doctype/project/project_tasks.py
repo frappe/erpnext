@@ -1,14 +1,15 @@
 # Copyright (c) 2026, Frappe Technologies Pvt. Ltd. and Contributors
 # License: GNU General Public License v3. See license.txt
 
+from bisect import bisect_left
+
 import frappe
 from frappe.model import default_fields, get_permitted_fields, optional_fields
 from frappe.permissions import get_role_permissions
 
 from erpnext.projects.doctype.project.project_overview import check_access
 
-# The most tasks the Tasks tab loads, the newest first. It groups, sorts and searches them in the
-# browser, so it loads them all at once rather than a page at a time.
+# loaded at once: the tab groups, sorts and searches in the browser
 TASK_LIMIT = 2000
 
 TASK_FIELDS = (
@@ -25,30 +26,27 @@ TASK_FIELDS = (
 	"rgt",
 	"creation",
 )
-# what the tab changes on a task in place; the rest is changed in the task's dialog
+# edited inline in the list
 EDITABLE_FIELDS = ("status", "priority")
 
 
 @frappe.whitelist(methods=["GET"])
 def get_project_task_list(project: str) -> dict:
-	"""Return the tasks of a project the user can read, for the Project form's Tasks tab.
+	"""Tasks of `project` the user can read, for the Project form's Tasks tab.
 
-	Rows are the tasks the Task list would show the user: role permissions, "only if owner",
-	user permissions and shared tasks all apply. Fields the user may not read are left out and
-	listed in neither `fields` nor `editable`, so the tab hides their columns. `_assign` comes back
-	parsed, as `assigned_to`.
+	Fields the user can't read are left out of the rows, `fields` and `editable`.
 	"""
 	check_access(project)
 
-	# the query engine lets anyone who can read a task read `_assign`, though no permlevel lists it
+	# optional fields such as `_assign` are readable by anyone who can read the task
 	readable = {*get_permitted_fields("Task", permission_type="read"), *optional_fields}
 	fields = [field for field in TASK_FIELDS if field in readable]
 	rows = frappe.qb.get_query(
 		"Task",
-		# the owner decides write access where a role grants it only to the task's owner
+		# for "only if owner" write access
 		fields=["name", "owner", *fields],
 		filters={"project": project},
-		# the newest, so a task just added is always there
+		# newest first, so new tasks are always within the limit
 		order_by="creation desc",
 		limit=TASK_LIMIT,
 		ignore_permissions=False,
@@ -63,8 +61,7 @@ def get_project_task_list(project: str) -> dict:
 		row.pop("owner", None)
 
 	meta = frappe.get_meta("Task")
-	# a save resets only fields above permlevel 0 that the user's roles can't write, so permlevel 0
-	# is writable wherever the task is (a task shared for writing included)
+	# permlevel 0 is writable wherever the task is, shared tasks included
 	write_levels = {0, *meta.get_permlevel_access("write")}
 	return {
 		"project": project,
@@ -78,7 +75,7 @@ def get_project_task_list(project: str) -> dict:
 			if field in readable and meta.get_field(field).permlevel in write_levels
 		],
 		"can_create": bool(frappe.has_permission("Task", "create")),
-		# Select fields sort by their options, which Customize Form can change
+		# the sort order of Select fields
 		"options": {
 			field: (meta.get_field(field).options or "").split("\n")
 			for field in ("status", "priority")
@@ -88,34 +85,31 @@ def get_project_task_list(project: str) -> dict:
 
 
 def set_top_parents(rows: list[dict]) -> None:
-	"""Set `top_parent` on each row: the top-level parent task it sits under, however deep.
-
-	Only parents in `rows` count, so the tab never names a task the user can't read: a task whose
-	top-level parent is hidden from the user gets none, and shows under "No parent task".
-	"""
-	tops = [
-		row
-		for row in rows
-		if row.get("is_group") and not row.get("parent_task") and row.get("lft") is not None
-	]
+	"""Set `top_parent` on each row, skipping parents the user can't read."""
+	# top-level tasks don't overlap, so only the last one starting before a task can hold it
+	tops = sorted(
+		(
+			row
+			for row in rows
+			if row.get("is_group") and not row.get("parent_task") and row.get("lft") is not None
+		),
+		key=lambda top: top.lft,
+	)
+	starts = [top.lft for top in tops]
 	for row in rows:
 		row.top_parent = None
 		if not row.get("parent_task") or row.get("lft") is None:
 			continue
-		for top in tops:
-			if top.lft < row.lft and row.rgt <= top.rgt:
-				row.top_parent = top.name
-				break
+		before = bisect_left(starts, row.lft) - 1
+		if before >= 0 and row.rgt <= tops[before].rgt:
+			row.top_parent = tops[before].name
 
 
 def set_write_access(rows: list[dict]) -> None:
-	"""Set `can_write` on each row, so the tab offers edits only where a save would go through.
+	"""Set `can_write` on each row.
 
-	Checking each task loads it, one query a task, and the tab loads on every visit and edit. So
-	the answer is worked out once for all rows, unless something can make it differ between tasks
-	in a way only the task itself shows: a permission hook, or a User Permission on what Task links
-	to. Without those, a task is writable when a role lets the user write any task, or only their
-	own and they made it, or it is shared with them for writing.
+	Decided once for all rows, unless a permission hook or a User Permission can make it differ
+	per task; then each task is checked, one query each.
 	"""
 	user = frappe.session.user
 	if user == "Administrator":
@@ -123,13 +117,11 @@ def set_write_access(rows: list[dict]) -> None:
 			row.can_write = True
 		return
 
-	# a role lets the user write every task, or only the ones they made; shares come separately
 	every_task = frappe.has_permission("Task", "write", ignore_share_permissions=True)
 	own_tasks = "write" in get_role_permissions(frappe.get_meta("Task"), user=user).get("if_owner", {})
 
 	if write_access_differs_per_task(user):
-		# Frappe's answer without a task leaves out "only if owner", so it can't stand in for the
-		# owner's own tasks; it is skipped only for a user who can write no task by any route
+		# without a task, has_permission ignores "only if owner", so it can't rule out own tasks
 		if not (every_task or own_tasks or frappe.share.get_shared("Task", user, ["write"], limit=1)):
 			for row in rows:
 				row.can_write = False
@@ -147,8 +139,7 @@ def set_write_access(rows: list[dict]) -> None:
 		)
 
 
-# ERPNext's own hook for every doctype; it denies only where a doctype links to a company-restricted
-# master, which Task doesn't
+# on every doctype, but only applies where it links to a company-restricted master
 INHERITED_PERMISSION = (
 	"erpnext.stock.doctype.company_restriction.company_restriction.has_inherited_permission"
 )
@@ -168,7 +159,7 @@ def write_access_differs_per_task(user: str) -> bool:
 	restricted = set(get_user_permissions(user))
 	if not restricted:
 		return False
-	# User Permissions apply through Task's links and its child tables' links
+	# User Permissions apply through the links of Task and its child tables
 	linked = {"Task"}
 	meta = frappe.get_meta("Task")
 	for each in [meta, *(frappe.get_meta(df.options) for df in meta.get_table_fields())]:
@@ -176,20 +167,16 @@ def write_access_differs_per_task(user: str) -> bool:
 	return bool(restricted & linked)
 
 
-# the task tree's fields, which the system keeps
+# nested set fields, kept by the system
 SYSTEM_FIELDS = {"lft", "rgt", "old_parent"}
 
 
 @frappe.whitelist(methods=["POST"])
 def create_task(task: dict | str, assign_to: list | str | None = None) -> dict:
-	"""Create a task from the task dialog and assign it, in one go; return the saved task.
+	"""Create a task from the task dialog and assign it in one request.
 
-	The dialog is Task's quick entry everywhere, so the project is optional, and `task` also holds
-	what the page that opened it filled in, such as the Issue the task is made from. Any Task field
-	is taken except the ones the system keeps. The task is inserted with the user's own
-	permissions and Task's usual checks, which also leave fields at a permlevel the user can't
-	write as they were, as desk's quick entry does. The assignments are added in the same request,
-	so a refused assignment leaves no task behind.
+	Takes any Task field except system ones, inserts with the user's permissions, and returns the
+	fields the user can read. A refused assignee leaves no task behind.
 	"""
 	values = frappe.parse_json(task) or {}
 	assign_to = frappe.parse_json(assign_to) or []
@@ -206,13 +193,26 @@ def create_task(task: dict | str, assign_to: list | str | None = None) -> dict:
 	doc.insert()
 
 	if assign_to:
-		from frappe.desk.form.assign_to import _add
-
-		# checked as the Assign dialog checks them: `add` checks assignees only when it is the
-		# endpoint called, not from Python, so a Website User or a disabled user would get through
-		_add(
-			{"doctype": "Task", "name": doc.name, "assign_to": assign_to, "description": doc.subject},
-			ignore_permissions=False,
-			validate_assignees=True,
-		)
+		assign(doc, assign_to)
 	return doc.copy_with_fieldlevel_read_permissions().as_dict()
+
+
+@frappe.whitelist(methods=["POST"])
+def assign_task(task: str, assign_to: list | str) -> None:
+	"""Assign a task first saved in its full form, as `create_task` does."""
+	if assign_to := frappe.parse_json(assign_to):
+		# `_add` checks read access; read_doc would hide fields unassign_todo needs, such as status
+		assign(frappe.get_doc("Task", task), assign_to)
+
+
+def assign(doc, assign_to: list) -> None:
+	from frappe.desk.form.assign_to import _add
+
+	# `add` validates assignees only when called as an endpoint
+	_add(
+		{"doctype": "Task", "name": doc.name, "assign_to": assign_to, "description": doc.subject},
+		ignore_permissions=False,
+		validate_assignees=True,
+	)
+	# a task closes or clears its assignments when completed or cancelled, but only on save
+	doc.unassign_todo()
