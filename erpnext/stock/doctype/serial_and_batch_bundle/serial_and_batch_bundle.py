@@ -34,6 +34,7 @@ from erpnext.buying.doctype.buying_settings.buying_settings import (
 	is_rejected_material_valued,
 )
 from erpnext.stock.doctype.purchase_receipt_item.purchase_receipt_item import PurchaseReceiptItem
+from erpnext.stock.doctype.serial_and_batch_bundle.entry_update import BundleEntryUpdate
 from erpnext.stock.serial_batch_bundle import (
 	BatchNoValuation,
 	SerialNoValuation,
@@ -1834,6 +1835,12 @@ class SerialandBatchBundle(Document):
 			for key, value in collections.Counter(batch_nos).items():
 				if value > 1:
 					self.throw_error_message(f"Duplicate Batch No {key} found")
+
+	def update_child_table(self, fieldname, df=None):
+		if fieldname == "entries" and BundleEntryUpdate(self).update_changed_entries():
+			return
+
+		super().update_child_table(fieldname, df)
 
 	def before_cancel(self):
 		self.delink_serial_and_batch_bundle()
