@@ -2994,13 +2994,13 @@ class WorkOrder(Document):
 		)
 
 	def get_so_details(self):
+		filters = {"parent": self.sales_order, "item_code": self.production_item, "docstatus": 1}
+		if self.sales_order_item:
+			filters["name"] = self.sales_order_item
+
 		return frappe.get_all(
 			"Sales Order Item",
-			filters={
-				"parent": self.sales_order,
-				"item_code": self.production_item,
-				"docstatus": 1,
-			},
+			filters=filters,
 			fields=[
 				"item_code",
 				"name",

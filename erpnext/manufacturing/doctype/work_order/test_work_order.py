@@ -6474,6 +6474,47 @@ class TestWorkOrder(ERPNextTestSuite):
 		self.assertEqual(get_bin(alternative_item.name, wo.wip_warehouse).reserved_stock, 0)
 
 	@ERPNextTestSuite.change_settings("Stock Settings", {"enable_stock_reservation": 1})
+	@ERPNextTestSuite.change_settings("Selling Settings", {"allow_multiple_items": 1})
+	def test_finished_good_is_reserved_for_the_sales_order_row_of_the_work_order(self):
+		source_warehouse = "Stores - _TC"
+		fg_warehouse = "_Test Warehouse 1 - _TC"
+		fg_item = make_item("Test Sales Order Row Reservation FG", {"is_stock_item": 1}).name
+		rm_item = make_item("Test Sales Order Row Reservation RM", {"is_stock_item": 1}).name
+		test_stock_entry.make_stock_entry(item_code=rm_item, target=source_warehouse, qty=10, basic_rate=10)
+		make_bom(item=fg_item, raw_materials=[rm_item], source_warehouse=source_warehouse)
+
+		sales_order = make_sales_order(item_code=fg_item, qty=2, warehouse=fg_warehouse, do_not_submit=True)
+		sales_order.append(
+			"items",
+			{
+				"item_code": fg_item,
+				"qty": 3,
+				"rate": 100,
+				"warehouse": fg_warehouse,
+				"delivery_date": sales_order.delivery_date,
+			},
+		)
+		sales_order.submit()
+
+		wo = make_wo_order_test_record(
+			item=fg_item,
+			qty=3,
+			reserve_stock=1,
+			source_warehouse=source_warehouse,
+			sales_order=sales_order.name,
+			do_not_save=True,
+		)
+		wo.sales_order_item = sales_order.items[1].name
+		wo.submit()
+		frappe.get_doc(make_stock_entry(wo.name, "Material Transfer for Manufacture", 3)).submit()
+		frappe.get_doc(make_stock_entry(wo.name, "Manufacture", 3)).submit()
+
+		reserved_qty = frappe.get_all(
+			"Sales Order Item", filters={"parent": sales_order.name}, fields=["idx", "stock_reserved_qty"]
+		)
+		self.assertEqual({row.idx: row.stock_reserved_qty for row in reserved_qty}, {1: 0, 2: 3})
+
+	@ERPNextTestSuite.change_settings("Stock Settings", {"enable_stock_reservation": 1})
 	def test_stock_reservation_for_batched_raw_material(self):
 		from erpnext.stock.doctype.stock_entry.stock_entry_utils import (
 			make_stock_entry as make_stock_entry_test_record,
