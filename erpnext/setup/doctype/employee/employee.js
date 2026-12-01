@@ -211,7 +211,22 @@ frappe.ui.form.on("Employee", {
 
 	update_contact: function (frm) {
 		var prefered_email_fieldname = frappe.model.scrub(frm.doc.prefered_contact_email) || "user_id";
-		frm.set_value("prefered_email", frm.fields_dict[prefered_email_fieldname].value);
+		if (prefered_email_fieldname !== "user_id") {
+			frm.set_value("prefered_email", frm.fields_dict[prefered_email_fieldname].value);
+			return;
+		}
+
+		const user = frm.doc.user_id;
+		if (!user) {
+			frm.set_value("prefered_email", "");
+			return;
+		}
+
+		frappe.db.get_list("User", { filters: { name: user }, fields: ["email"], limit: 1 }).then((users) => {
+			if (frm.doc.user_id === user) {
+				frm.set_value("prefered_email", users[0]?.email || "");
+			}
+		});
 	},
 });
 
