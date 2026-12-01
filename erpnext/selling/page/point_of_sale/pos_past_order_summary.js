@@ -127,6 +127,7 @@ erpnext.PointOfSale.PastOrderSummary = class {
 		async function get_returned_qty() {
 			const r = await frappe.call({
 				method: "erpnext.controllers.sales_and_purchase_return.get_invoice_item_returned_qty",
+				type: "GET",
 				args: {
 					doctype: doc.doctype,
 					invoice: doc.name,
@@ -489,6 +490,7 @@ erpnext.PointOfSale.PastOrderSummary = class {
 	async is_invoice_returnable(doctype, invoice) {
 		const r = await frappe.call({
 			method: "erpnext.controllers.sales_and_purchase_return.is_invoice_returnable",
+			type: "GET",
 			args: {
 				doctype: doctype,
 				invoice: invoice,

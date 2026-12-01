@@ -48,6 +48,7 @@ frappe.ui.form.on("Bank Reconciliation Tool", {
 		frm.add_custom_button(__("Upload Bank Statement"), () =>
 			frappe.call({
 				method: "erpnext.accounts.doctype.bank_statement_import.bank_statement_import.upload_bank_statement",
+				type: "GET",
 				args: {
 					dt: frm.doc.doctype,
 					dn: frm.doc.name,
@@ -144,6 +145,7 @@ frappe.ui.form.on("Bank Reconciliation Tool", {
 		if (frm.doc.company && frm.doc.bank_account && frm.doc.bank_statement_from_date) {
 			frappe.call({
 				method: "erpnext.accounts.doctype.bank_reconciliation_tool.bank_reconciliation_tool.get_account_opening_balance",
+				type: "GET",
 				args: {
 					bank_account: frm.doc.bank_account,
 					till_date: frappe.datetime.add_days(frm.doc.bank_statement_from_date, -1),
@@ -159,6 +161,7 @@ frappe.ui.form.on("Bank Reconciliation Tool", {
 		if (frm.doc.company && frm.doc.bank_account && frm.doc.bank_statement_to_date) {
 			return frappe.call({
 				method: "erpnext.accounts.doctype.bank_reconciliation_tool.bank_reconciliation_tool.get_account_balance",
+				type: "GET",
 				args: {
 					bank_account: frm.doc.bank_account,
 					till_date: frm.doc.bank_statement_to_date,

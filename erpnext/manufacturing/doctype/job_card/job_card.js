@@ -752,6 +752,7 @@ frappe.ui.form.on("Job Card", {
 
 		frappe.call({
 			method: "erpnext.manufacturing.doctype.job_card.job_card.get_operation_details",
+			type: "GET",
 			args: { work_order, operation },
 			callback(r) {
 				if (!is_current() || !r.message || !r.message.length) return;
