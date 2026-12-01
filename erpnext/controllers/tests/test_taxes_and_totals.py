@@ -162,7 +162,8 @@ class TestTaxesAndTotals(ERPNextTestSuite):
 
 	@ERPNextTestSuite.change_settings("Accounts Settings", {"round_row_wise_tax": 0})
 	@ERPNextTestSuite.change_settings(
-		"System Settings", {"currency_precision": 2, "rounding_method": "Commercial Rounding"}
+		"System Settings",
+		{"currency_precision": 2, "float_precision": 3, "rounding_method": "Commercial Rounding"},
 	)
 	def test_commercial_rounding_of_accumulated_tax(self):
 		for item_rates, expected_tax in (
