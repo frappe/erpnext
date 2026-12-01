@@ -28,6 +28,7 @@ class StockReconciliationItem(Document):
 		item_code: DF.Link
 		item_group: DF.Link | None
 		item_name: DF.Data | None
+		keep_current_valuation_rate: DF.Check
 		parent: DF.Data
 		parentfield: DF.Data
 		parenttype: DF.Data

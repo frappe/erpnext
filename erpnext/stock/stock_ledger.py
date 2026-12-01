@@ -1638,7 +1638,7 @@ class update_entries_after:
 				and not has_dimensions
 			):
 				# assert
-				self.wh_data.valuation_rate = sle.valuation_rate
+				self.wh_data.valuation_rate = self.get_reconciled_valuation_rate(sle)
 				self.wh_data.qty_after_transaction = sle.qty_after_transaction
 				self.wh_data.stock_value = flt(self.wh_data.qty_after_transaction) * flt(
 					self.wh_data.valuation_rate
@@ -2454,6 +2454,16 @@ class update_entries_after:
 			incoming_values += flt(incoming_rate[0][0]) if incoming_rate else 0
 
 		return incoming_values
+
+	def get_reconciled_valuation_rate(self, sle):
+		"""Rate a reconciliation row sets: its own, or the ledger rate just before it for a count
+		that left the rate unchanged."""
+		if flt(self.wh_data.qty_after_transaction) > 0 and frappe.db.get_value(
+			"Stock Reconciliation Item", sle.voucher_detail_no, "keep_current_valuation_rate"
+		):
+			return self.wh_data.valuation_rate
+
+		return sle.valuation_rate
 
 	def get_moving_average_values(self, sle):
 		actual_qty = flt(sle.actual_qty)

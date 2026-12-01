@@ -19,6 +19,7 @@
   "valuation_rate",
   "amount",
   "allow_zero_valuation_rate",
+  "keep_current_valuation_rate",
   "serial_no_and_batch_section",
   "add_serial_batch_bundle",
   "use_serial_batch_fields",
@@ -205,6 +206,16 @@
    "print_hide": 1
   },
   {
+   "default": "0",
+   "description": "Set when the row leaves the valuation rate unchanged, so a repost values it at the ledger rate.",
+   "fieldname": "keep_current_valuation_rate",
+   "fieldtype": "Check",
+   "hidden": 1,
+   "label": "Keep Current Valuation Rate",
+   "print_hide": 1,
+   "read_only": 1
+  },
+  {
    "depends_on": "barcode",
    "fieldname": "has_item_scanned",
    "fieldtype": "Data",
@@ -278,7 +289,7 @@
  "grid_page_length": 50,
  "istable": 1,
  "links": [],
- "modified": "2026-07-18 10:00:00.000000",
+ "modified": "2026-12-01 12:00:00.000000",
  "modified_by": "Administrator",
  "module": "Stock",
  "name": "Stock Reconciliation Item",

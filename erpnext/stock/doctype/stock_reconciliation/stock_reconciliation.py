@@ -784,6 +784,11 @@ class StockReconciliation(StockController):
 				if item.valuation_rate is None and (item_dict.get("rate") or item_dict.get("qty")):
 					item.valuation_rate = item_dict.get("rate")
 
+				# a count that leaves the rate as it is follows the ledger rate on repost
+				item.keep_current_valuation_rate = (
+					valuation_rate is None or valuation_rate == rate
+				) and not item.allow_zero_valuation_rate
+
 				if item_dict.get("serial_nos"):
 					item.current_serial_no = item_dict.get("serial_nos")
 					if self.purpose == "Stock Reconciliation" and not item.serial_no and item.qty:
@@ -1414,6 +1419,16 @@ class StockReconciliation(StockController):
 			self.set_adjustment_row_values(row, amount_difference)
 			return
 
+		if row.keep_current_valuation_rate:
+			row.valuation_rate = flt(
+				frappe.db.get_value(
+					"Stock Ledger Entry",
+					{"voucher_detail_no": row.name, "voucher_no": self.name, "is_cancelled": 0},
+					"valuation_rate",
+				),
+				row.precision("valuation_rate"),
+			)
+
 		amount = flt(flt(row.qty) * flt(row.valuation_rate), row.precision("amount"))
 		current_amount = flt(amount - amount_difference, row.precision("current_amount"))
 
@@ -1424,6 +1439,7 @@ class StockReconciliation(StockController):
 
 		row.db_set(
 			{
+				"valuation_rate": row.valuation_rate,
 				"amount": amount,
 				"current_qty": current_qty,
 				"current_valuation_rate": current_valuation_rate,
