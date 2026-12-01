@@ -200,6 +200,8 @@ class PurchaseOrder(BuyingController):
 				"target_field": "ordered_qty",
 				"target_ref_field": "stock_qty",
 				**get_stock_qty_status_args(),
+				# a supplier quotation is a price offer, so more than quoted may be ordered
+				"validate_overflow": False,
 			},
 		]
 
