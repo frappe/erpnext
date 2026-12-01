@@ -653,8 +653,7 @@ class PeriodClosingVoucher(AccountsController):
 
 		for dimensions, account_balances in balance_sheet_account_balances.items():
 			for acc, balances in account_balances.items():
-				balance_in_company_currency = flt(balances.debit) - flt(balances.credit)
-				if acc != "balances" and balance_in_company_currency:
+				if acc != "balances" and has_balance(balances):
 					closing_entries.append(self.get_closing_entry(acc, balances, dimensions))
 
 		return closing_entries
