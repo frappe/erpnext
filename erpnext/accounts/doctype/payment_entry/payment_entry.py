@@ -203,6 +203,8 @@ class PaymentEntry(AccountsController):
 		self.set_amounts()
 		self.validate_amounts()
 		self.apply_taxes()
+		# unallocated and difference amounts use the included taxes, which apply_taxes just changed
+		self.set_amounts()
 		self.set_amounts_after_tax()
 		self.clear_unallocated_reference_document_rows()
 		self.validate_transaction_reference()
