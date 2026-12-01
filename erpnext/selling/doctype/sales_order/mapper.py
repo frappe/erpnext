@@ -2,6 +2,7 @@
 # License: GNU General Public License v3. See license.txt
 
 import json
+from collections import defaultdict
 
 import frappe
 from frappe import _
@@ -1062,6 +1063,13 @@ def create_pick_list(source_name: str, target_doc: str | dict | Document | None 
 
 	source_doc = frappe.get_doc("Sales Order", source_name)
 	so_items = {row.name: row for row in source_doc.items}
+	qty_delivered_by_pick_lists = get_qty_delivered_by_pick_lists(source_name)
+
+	def get_qty_to_pick(row, delivered_qty, conversion_factor=1) -> float:
+		# a pick list's delivery is in its picked qty already, so only a delivery without one is added
+		delivered_qty -= qty_delivered_by_pick_lists.get(row.name, 0) / conversion_factor
+		picked_qty = flt(row.picked_qty) / conversion_factor
+		return flt(flt(row.qty) - picked_qty - max(delivered_qty, 0), row.precision("qty"))
 
 	def should_pick_packed_item(packed_item) -> bool:
 		# a bundle component is pickable only while its parent row is open, warehouse-delivered and has qty left
@@ -1077,14 +1085,13 @@ def create_pick_list(source_name: str, target_doc: str | dict | Document | None 
 	def get_packed_qty_to_pick(packed_item, parent) -> float:
 		# what is left on this component, as components of one bundle can be picked unevenly
 		delivered_qty = flt(packed_item.qty) * flt(parent.delivered_qty) / flt(parent.qty)
-		return flt(
-			flt(packed_item.qty) - max(flt(packed_item.picked_qty), delivered_qty),
-			packed_item.precision("qty"),
-		)
+		return get_qty_to_pick(packed_item, delivered_qty)
+
+	def get_item_qty_to_pick(item) -> float:
+		return get_qty_to_pick(item, flt(item.delivered_qty), flt(item.conversion_factor) or 1)
 
 	def update_item_quantity(source, target, source_parent) -> None:
-		picked_qty = flt(source.picked_qty) / (flt(source.conversion_factor) or 1)
-		qty_to_be_picked = flt(source.qty) - max(picked_qty, flt(source.delivered_qty))
+		qty_to_be_picked = get_item_qty_to_pick(source)
 
 		target.qty = qty_to_be_picked
 		target.stock_qty = qty_to_be_picked * flt(source.conversion_factor)
@@ -1105,6 +1112,7 @@ def create_pick_list(source_name: str, target_doc: str | dict | Document | None 
 			and item.delivered_by_supplier != 1
 			and not item.closed
 			and not is_product_bundle(item.item_code)
+			and get_item_qty_to_pick(item) > 0
 		)
 
 	# Don't allow a Pick List to be created against a Sales Order that has reserved stock.
@@ -1146,6 +1154,19 @@ def create_pick_list(source_name: str, target_doc: str | dict | Document | None 
 		doc.set_item_locations()
 
 	return doc
+
+
+def get_qty_delivered_by_pick_lists(sales_order: str) -> dict:
+	"""Stock qty delivered from submitted pick lists, by order row or bundle component row."""
+	delivered_qty = defaultdict(float)
+	for row in frappe.get_all(
+		"Pick List Item",
+		filters={"sales_order": sales_order, "docstatus": 1, "delivered_qty": (">", 0)},
+		fields=["sales_order_item", "product_bundle_item", "delivered_qty"],
+	):
+		delivered_qty[row.product_bundle_item or row.sales_order_item] += flt(row.delivered_qty)
+
+	return delivered_qty
 
 
 @frappe.whitelist()
