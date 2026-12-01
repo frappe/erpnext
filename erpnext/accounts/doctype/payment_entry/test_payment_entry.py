@@ -1147,10 +1147,54 @@ class TestPaymentEntry(ERPNextTestSuite):
 		pi.save()
 		pi.submit()
 
+		set_usd_inr_rate(80)
 		pe = get_payment_entry("Purchase Invoice", pi.name, bank_account="_Test Bank USD - _TC")
 		self.assertEqual(pe.paid_amount, 90)
 		self.assertEqual(pe.received_amount, 90)
 		self.assertEqual(pe.deductions[0].amount, -800)
+		self.assertEqual(pe.difference_amount, 0)
+
+	def test_early_payment_discount_at_payment_exchange_rate(self):
+		create_payment_terms_template_with_discount()
+		frappe.db.set_value("Company", "_Test Company", "default_discount_account", "Write Off - _TC")
+
+		# invoice at 80, paid into an INR bank at 83 and at an unchanged 80
+		for payment_rate, bank_amount in ((83, 7470), (80, 7200)):
+			with self.subTest(payment_rate=payment_rate):
+				set_usd_inr_rate(payment_rate)
+				si = create_sales_invoice(
+					customer="_Test Customer USD",
+					debit_to="_Test Receivable USD - _TC",
+					currency="USD",
+					conversion_rate=80,
+					do_not_save=1,
+				)
+				si.payment_terms_template = "Test Discount Template"
+				si.save()
+				si.submit()
+
+				pe = get_payment_entry("Sales Invoice", si.name, bank_account="_Test Bank - _TC")
+				pe.reference_no = si.name
+				pe.reference_date = nowdate()
+				self.assertEqual(pe.paid_amount, 90)
+				self.assertEqual(pe.received_amount, bank_amount)
+				self.assertEqual([row.amount for row in pe.deductions], [payment_rate * 10])
+
+				pe.submit()
+				self.assertEqual(pe.difference_amount, 0)
+				self.validate_gl_entries(
+					pe.name,
+					{
+						"_Test Receivable USD - _TC": [
+							"_Test Receivable USD - _TC",
+							0,
+							payment_rate * 100,
+							si.name,
+						],
+						"_Test Bank - _TC": ["_Test Bank - _TC", bank_amount, 0, None],
+						"Write Off - _TC": ["Write Off - _TC", payment_rate * 10, 0, None],
+					},
+				)
 
 	def test_early_payment_discount_on_usd_sales_order(self):
 		so = make_sales_order(customer="_Test Customer USD", currency="USD", qty=1, rate=100, do_not_save=1)
@@ -1252,9 +1296,8 @@ class TestPaymentEntry(ERPNextTestSuite):
 		si.save()
 		si.submit()
 
+		set_usd_inr_rate(50)
 		pe = get_payment_entry("Sales Invoice", si.name, bank_account="_Test Bank - _TC", bank_amount=4700)
-		pe.source_exchange_rate = 50
-		pe.set_amounts()
 		pe.reference_no = si.name
 		pe.reference_date = nowdate()
 
@@ -3897,6 +3940,15 @@ def create_payment_terms_template_with_discount(
 				],
 			}
 		).insert()
+
+
+def set_usd_inr_rate(rate):
+	frappe.db.set_value(
+		"Currency Exchange",
+		{"date": nowdate(), "from_currency": "USD", "to_currency": "INR"},
+		"exchange_rate",
+		rate,
+	)
 
 
 def create_payment_term(name):
