@@ -524,6 +524,7 @@ class StockController(AccountsController):
 		if not any(flt(item.amount) for item in items):
 			for item in items:
 				item.rate, item.amount = 1, item.qty
+				item.billed_amt = invoiced_qty_map.get(item.name, 0)
 
 		total_amount = sum(flt(item.amount) for item in items)
 		total_returned = sum(flt(item.returned_qty) * flt(item.rate) for item in items)
@@ -564,7 +565,7 @@ class StockController(AccountsController):
 
 		# A row delivered against a Sales Invoice is invoiced in full.
 		for item in self.items:
-			if item.si_detail and not self.is_return:
+			if item.si_detail:
 				qty_map.setdefault(item.name, flt(item.qty))
 
 		# A return deducted on the original's invoice counts as credited.
