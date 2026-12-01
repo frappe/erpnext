@@ -517,6 +517,7 @@ class WorkOrder(Document):
 				OverProductionError,
 			)
 
+<<<<<<< HEAD
 	def update_status(self, status=None):
 		"""Update status of work order if unknown"""
 		if self.status != "Closed":
@@ -720,6 +721,20 @@ class WorkOrder(Document):
 
 		self.update_status()
 		production_plan.run_method("update_produced_pending_qty", produced_qty, self.production_plan_item)
+=======
+	def validate_warehouse(self):
+		if not self.wip_warehouse and not self.skip_transfer:
+			frappe.throw(_("Work-in-Progress Warehouse is required before Submit"))
+		if not self.fg_warehouse and not self.track_semi_finished_goods:
+			frappe.throw(_("Target Warehouse is required before Submit"))
+		for row in self.required_items:
+			if not row.source_warehouse:
+				frappe.throw(
+					_("Row #{0}: Source Warehouse is required for item {1} before Submit").format(
+						row.idx, get_link_to_form("Item", row.item_code)
+					)
+				)
+>>>>>>> 7b8351f (fix(manufacturing): require source warehouse on Work Order required items at submit)
 
 	def before_submit(self):
 		self.create_serial_no_batch_no()
