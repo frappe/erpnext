@@ -533,6 +533,19 @@ class TestQuotation(ERPNextTestSuite):
 		self.assertEqual(quotation.items[0].ordered_qty, 15)
 		self.assertEqual(quotation.status, "Ordered")
 
+		trans_items = json.dumps(
+			[
+				{
+					"item_code": so.items[0].item_code,
+					"qty": 16,
+					"rate": so.items[0].rate,
+					"docname": so.items[0].name,
+				}
+			]
+		)
+		update_child_qty_rate("Sales Order", trans_items, so.name)
+		self.assertTrue(has_over_order_warning())
+
 	def test_get_items_rejects_quotation_with_mismatched_header(self):
 		quotation_a = make_quotation(party_name="_Test Customer", qty=1)
 		sales_order = make_sales_order(quotation_a.name)
