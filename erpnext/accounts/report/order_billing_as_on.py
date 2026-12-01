@@ -150,7 +150,7 @@ class OrderBillingPool:
 		if row.invoiced_row:
 			self.amount -= flt(row.amount)
 			return flt(row.amount)
-		if not self.amount or billed >= flt(row.amount):
+		if self.amount <= 0 or billed >= flt(row.amount):
 			return 0
 		share = min(flt(row.amount) - billed, self.amount)
 		self.amount -= share
