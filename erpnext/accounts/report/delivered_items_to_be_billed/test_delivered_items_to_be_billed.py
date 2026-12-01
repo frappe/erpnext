@@ -3,12 +3,8 @@
 
 import frappe
 
-<<<<<<< HEAD
+from erpnext.accounts.doctype.sales_invoice.sales_invoice import make_delivery_note as make_dn_from_si
 from erpnext.accounts.doctype.sales_invoice.sales_invoice import make_sales_return
-=======
-from erpnext.accounts.doctype.sales_invoice.mapper import make_delivery_note as make_dn_from_si
-from erpnext.accounts.doctype.sales_invoice.mapper import make_sales_return
->>>>>>> 5cb0f2e (test: credit note after the as on date is not deducted from a later delivery)
 from erpnext.accounts.report.delivered_items_to_be_billed.delivered_items_to_be_billed import execute
 from erpnext.selling.doctype.sales_order.sales_order import make_delivery_note
 from erpnext.selling.doctype.sales_order.sales_order import make_sales_invoice as make_si_from_so
