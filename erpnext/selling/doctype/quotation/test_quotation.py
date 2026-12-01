@@ -516,6 +516,36 @@ class TestQuotation(ERPNextTestSuite):
 		self.assertEqual(quotation.items[1].ordered_qty, 0)
 		self.assertEqual(quotation.status, "Open")
 
+	@ERPNextTestSuite.change_settings("Stock Settings", {"over_delivery_receipt_allowance": 0})
+	def test_sales_order_qty_can_exceed_quotation_qty(self):
+		quotation = make_quotation(qty=10)
+		so = make_sales_order(quotation.name)
+		so.delivery_date = nowdate()
+		so.items[0].qty = 15
+		so.insert()
+		self.assertTrue(has_over_order_warning())
+
+		frappe.clear_messages()
+		so.submit()
+		self.assertFalse(has_over_order_warning())
+
+		quotation.reload()
+		self.assertEqual(quotation.items[0].ordered_qty, 15)
+		self.assertEqual(quotation.status, "Ordered")
+
+		trans_items = json.dumps(
+			[
+				{
+					"item_code": so.items[0].item_code,
+					"qty": 16,
+					"rate": so.items[0].rate,
+					"docname": so.items[0].name,
+				}
+			]
+		)
+		update_child_qty_rate("Sales Order", trans_items, so.name)
+		self.assertTrue(has_over_order_warning())
+
 	def test_get_items_rejects_quotation_with_mismatched_header(self):
 		quotation_a = make_quotation(party_name="_Test Customer", qty=1)
 		sales_order = make_sales_order(quotation_a.name)
@@ -1904,3 +1934,7 @@ def make_quotation(**args):
 			qo.submit()
 
 	return qo
+
+
+def has_over_order_warning():
+	return any("exceeds the quantity in" in log["message"] for log in frappe.get_message_log())
