@@ -344,7 +344,7 @@ def get_legacy_serial_no_condition(stock_ledger_entry, serial_nos):
 	escaped_serial_nos = [re.escape(sn) for sn in serial_nos]
 	batch_size = 10_000 // max(len(sn.encode()) + 1 for sn in escaped_serial_nos)
 	serial_no_text = Concat_ws("", "\n", stock_ledger_entry.serial_no, "\n")
-	return Criterion.any(
+	return (stock_ledger_entry.serial_no != "") & Criterion.any(
 		serial_no_text.regexp(r"\n(" + "|".join(batch) + r")\n")
 		for batch in create_batch(escaped_serial_nos, batch_size)
 	)
