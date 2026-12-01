@@ -47,6 +47,15 @@ _SO_FIELDS = [
 	"parenttype as voucher_type",
 	"delivered_qty",
 ]
+_PACKED_ITEM_FIELDS = [
+	"item_code",
+	"name",
+	"qty",
+	"warehouse",
+	"parent_detail_docname",
+	"parent as voucher_no",
+	"parenttype as voucher_type",
+]
 _SERIAL_BATCH_FIELDS = [
 	"`tabSerial and Batch Entry`.`serial_no`",
 	"`tabSerial and Batch Entry`.`batch_no`",
@@ -71,12 +80,9 @@ class WorkOrderStockReservation:
 		):
 			return
 
-		warehouses = frappe.get_all(
-			"Sales Order Item",
-			filters={"parent": self.doc.sales_order, "item_code": self.doc.production_item},
-			pluck="warehouse",
-		)
-		if self.doc.fg_warehouse not in warehouses:
+		so_items, packed_items = self.get_sales_order_rows(["warehouse"], ["warehouse"])
+		warehouses = [d.warehouse for d in so_items + packed_items if d.warehouse]
+		if warehouses and self.doc.fg_warehouse not in warehouses:
 			self._throw_warehouse_not_allowed(warehouses)
 
 	def _throw_warehouse_not_allowed(self, warehouses):
@@ -284,8 +290,9 @@ class WorkOrderStockReservation:
 			return
 
 		items = frappe._dict()
+		unreserved_qty = {row.name: flt(row.transfer_qty) for row in stock_entry.items}
 		for item in item_details:
-			self._reserve_finished_good(items, item, stock_entry)
+			self._reserve_finished_good(items, item, stock_entry, unreserved_qty)
 		return items
 
 	def _finished_goods_item_details(self, stock_entry):
@@ -303,25 +310,29 @@ class WorkOrderStockReservation:
 		# Reserve the final product for the sales order.
 		return self.get_so_details()
 
-	def _reserve_finished_good(self, items, item, stock_entry):
+	def _reserve_finished_good(self, items, item, stock_entry, unreserved_qty):
+		precision = frappe.get_precision("Stock Reservation Entry", "reserved_qty")
 		qty_to_reserve = flt(
 			flt(item.stock_qty) - flt(item.stock_reserved_qty + item.get("delivered_qty", 0)),
-			frappe.get_precision("Stock Reservation Entry", "reserved_qty"),
+			precision,
 		)
-		if qty_to_reserve <= 0:
-			return
-
 		warehouse = self._reservation_warehouse(item)
 		for row in stock_entry.items:
-			if not self._is_reservable_fg_row(row, item, warehouse):
+			if qty_to_reserve <= 0:
+				return
+			if not self._is_reservable_fg_row(row, item, warehouse) or unreserved_qty[row.name] <= 0:
 				continue
 
-			reserved_qty = min(qty_to_reserve, row.transfer_qty)
-			qty_to_reserve = qty_to_reserve - row.transfer_qty if qty_to_reserve > row.transfer_qty else 0
-			if row.item_code not in items:
-				items[row.item_code] = self._fg_reservation_row(item, row, reserved_qty, stock_entry)
+			reserved_qty = flt(min(qty_to_reserve, unreserved_qty[row.name]), precision)
+			is_first_part = unreserved_qty[row.name] == flt(row.transfer_qty)
+			qty_to_reserve = flt(qty_to_reserve - reserved_qty, precision)
+			unreserved_qty[row.name] = flt(unreserved_qty[row.name] - reserved_qty, precision)
+
+			key = (row.item_code, item.name)
+			if key not in items:
+				items[key] = self._fg_reservation_row(item, row, reserved_qty, stock_entry, is_first_part)
 			else:
-				items[row.item_code]["stock_qty"] += reserved_qty
+				items[key]["stock_qty"] += reserved_qty
 
 	@staticmethod
 	def _is_reservable_fg_row(row, item, warehouse):
@@ -343,7 +354,7 @@ class WorkOrderStockReservation:
 		return item.warehouse
 
 	@staticmethod
-	def _fg_reservation_row(item, row, reserved_qty, stock_entry):
+	def _fg_reservation_row(item, row, reserved_qty, stock_entry, is_first_part):
 		return frappe._dict(
 			{
 				"voucher_no": item.voucher_no,
@@ -352,10 +363,11 @@ class WorkOrderStockReservation:
 				"item_code": row.item_code,
 				"warehouse": row.t_warehouse,
 				"stock_qty": reserved_qty,
+				"voucher_qty": item.stock_qty if item.voucher_type == "Sales Order" else None,
 				"from_voucher_no": stock_entry.name,
 				"from_voucher_type": stock_entry.doctype,
 				"from_voucher_detail_no": row.name,
-				"serial_and_batch_bundles": [row.serial_and_batch_bundle],
+				"serial_and_batch_bundles": [row.serial_and_batch_bundle] if is_first_part else [],
 			}
 		)
 
@@ -444,11 +456,50 @@ class WorkOrderStockReservation:
 		)
 
 	def get_so_details(self):
-		return frappe.get_all(
+		so_items, packed_items = self.get_sales_order_rows(_SO_FIELDS, _PACKED_ITEM_FIELDS)
+		return so_items + self.set_packed_item_qty(packed_items)
+
+	def get_sales_order_rows(self, so_item_fields, packed_item_fields):
+		filters = {"parent": self.doc.sales_order, "item_code": self.doc.production_item, "docstatus": 1}
+		row = self.doc.sales_order_item
+		so_items = frappe.get_all(
 			"Sales Order Item",
-			filters={"parent": self.doc.sales_order, "item_code": self.doc.production_item, "docstatus": 1},
-			fields=_SO_FIELDS,
+			filters={**filters, "name": row} if row else filters,
+			fields=so_item_fields,
+			order_by="idx",
 		)
+		packed_items = frappe.get_all(
+			"Packed Item",
+			filters={**filters, "parenttype": "Sales Order"},
+			or_filters={"name": row, "parent_detail_docname": row} if row else None,
+			fields=packed_item_fields,
+			order_by="idx",
+		)
+		return so_items, packed_items
+
+	def set_packed_item_qty(self, packed_items):
+		if not packed_items:
+			return packed_items
+
+		reserved = get_sre_reserved_qty_details_for_voucher("Sales Order", self.doc.sales_order)
+		bundle_rows = {
+			d.name: d
+			for d in frappe.get_all(
+				"Sales Order Item",
+				filters={"name": ("in", list({d.parent_detail_docname for d in packed_items}))},
+				fields=["name", "stock_qty", "delivered_qty", "conversion_factor"],
+			)
+		}
+		precision = frappe.get_precision("Packed Item", "qty")
+		for packed_item in packed_items:
+			bundle_row = bundle_rows[packed_item.parent_detail_docname]
+			delivered_bundle_qty = flt(bundle_row.delivered_qty) * flt(bundle_row.conversion_factor)
+			packed_item.stock_qty = packed_item.qty
+			packed_item.stock_reserved_qty = flt(reserved.get(packed_item.name))
+			packed_item.delivered_qty = flt(
+				delivered_bundle_qty * packed_item.qty / (flt(bundle_row.stock_qty) or 1), precision
+			)
+		return packed_items
 
 	def get_voucher_details(self, stock_entry):
 		if stock_entry.purpose == "Manufacture" and self.doc.sales_order:
