@@ -218,6 +218,9 @@ class TestPurchaseOrder(ERPNextTestSuite):
 		self.assertEqual(supplier_quotation.items[0].ordered_qty, 10)
 		self.assertEqual(supplier_quotation.status, "Ordered")
 
+		self.update_order_qty(second_order, 6)
+		self.assertTrue(has_over_order_warning())
+
 	def test_removing_purchase_order_item_updates_quotation_status(self):
 		first_quotation = frappe.copy_doc(self.globalTestRecords["Supplier Quotation"][0])
 		first_quotation.submit()
