@@ -447,14 +447,17 @@ class StatusUpdater(Document):
 			over_qty = flt(ordered_qty - flt(target[qty_field]), precision)
 			if over_qty > 0:
 				frappe.msgprint(
-					_("Row #{0}: Item {1} is over the qty in {2} {3} by {4}.").format(
+					_(
+						"Row #{0}: The total quantity of Item {1} ordered against {2} {3} is {4} {5} more than the quoted quantity. This is allowed, so you can still save and submit this order."
+					).format(
 						rows[0].idx,
 						frappe.bold(rows[0].item_code),
 						_(target.parenttype),
 						get_link_to_form(target.parenttype, target.parent),
 						frappe.bold(over_qty),
+						rows[0].stock_uom,
 					),
-					title=_("Over Order"),
+					title=_("Ordered More Than Quoted"),
 					indicator="orange",
 				)
 
