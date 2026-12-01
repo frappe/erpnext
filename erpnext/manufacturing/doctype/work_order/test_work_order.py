@@ -8193,6 +8193,11 @@ class TestWorkOrder(ERPNextTestSuite):
 		wo.track_semi_finished_goods = 0
 		self.assertRaises(frappe.ValidationError, wo.validate_warehouse)
 
+	def test_source_warehouse_required_for_required_items_on_submit(self):
+		wo = make_wo_order_test_record(do_not_submit=True)
+		wo.required_items[0].source_warehouse = None
+		self.assertRaises(frappe.ValidationError, wo.submit)
+
 	def test_semi_fg_job_card_qty_follows_operation_output_qty(self):
 		warehouse = "Stores - _TC"
 		wo = self.make_car_with_four_wheels_work_order(warehouse)
