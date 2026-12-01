@@ -8,6 +8,7 @@ from unittest.mock import patch
 import frappe
 from frappe.utils import add_days, today
 
+from erpnext.accounts.doctype.pricing_rule.pricing_rule import reset_pricing_rule_details
 from erpnext.accounts.doctype.purchase_invoice.test_purchase_invoice import make_purchase_invoice
 from erpnext.accounts.doctype.sales_invoice.test_sales_invoice import create_sales_invoice
 from erpnext.controllers.sales_and_purchase_return import make_return_doc
@@ -572,6 +573,12 @@ class TestPricingRule(ERPNextTestSuite):
 		so.load_from_db()
 		self.assertEqual(so.items[1].is_free_item, 1)
 		self.assertEqual(so.items[1].item_code, "_Test Item")
+
+		# The form drops the free row that a rule reset names.
+		details = reset_pricing_rule_details(
+			so.items[0].pricing_rules, frappe._dict(), item_code="_Test Item"
+		)
+		self.assertEqual(details.remove_free_item, "_Test Item")
 
 	def test_pricing_rule_for_product_discount_on_different_item(self):
 		frappe.delete_doc_if_exists("Pricing Rule", "_Test Pricing Rule")
