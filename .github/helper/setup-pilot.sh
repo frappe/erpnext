@@ -25,18 +25,18 @@ if [[ "$frappebranch" =~ ^[0-9a-f]{40}$ ]]; then
     frappebranch=develop
 fi
 
-if [ "$DB" = postgres ] && ! command -v uv >/dev/null; then
-    curl -fsSL https://astral.sh/uv/install.sh | sh
-fi
-if [ "$DB" = postgres ]; then
+# The self-hosted CI images ship these tools; GitHub-hosted runners do not.
+github_hosted=false
+[ "${RUNNER_ENVIRONMENT:-}" = github-hosted ] && github_hosted=true
+if "$github_hosted"; then
+    command -v uv >/dev/null || curl -fsSL https://astral.sh/uv/install.sh | sh
+    packages="redis-server libmariadb-dev"
+    [ "$DB" = mariadb ] && packages="$packages mariadb-client"
     sudo apt-get update -qq
-    sudo apt-get install -y -qq redis-server libmariadb-dev
+    sudo apt-get install -y -qq $packages
 fi
 mkdir -p "$HOME/pilot"
-pilot_tarball=${RUNNER_TEMP:-/tmp}/pilot.tar.gz
-curl -fsSL -o "$pilot_tarball" https://github.com/frappe/pilot/releases/download/v1.0.0-rc.5/pilot.tar.gz
-echo "a77380b032344e132cac04b0c8c3ac111a7c6f16df5f70b8bef48cd800f9cc74  $pilot_tarball" | sha256sum --check --strict -
-tar -xzf "$pilot_tarball" -C "$HOME/pilot"
+curl -fsSL https://github.com/frappe/pilot/releases/latest/download/pilot.tar.gz | tar -xzf - -C "$HOME/pilot"
 
 mariadb_server=false
 if [ "$DB" = mariadb ] && [ "${TYPE:-}" = server ]; then
@@ -62,12 +62,6 @@ else
     pilot -b frappe-bench set-bench-config mariadb_password root
 fi
 pilot -b frappe-bench init --skip-frontend ${frappecommit:+--commit "$frappecommit"}
-if [ "$DB" = postgres ]; then
-    if ! command -v wkhtmltopdf >/dev/null; then
-        wget -qO /tmp/wkhtmltox.deb https://github.com/wkhtmltopdf/packaging/releases/download/0.12.6.1-2/wkhtmltox_0.12.6.1-2.jammy_amd64.deb
-        sudo apt-get install -y -qq /tmp/wkhtmltox.deb
-    fi
-fi
 if [ "$DB" = postgres ] || "$mariadb_server"; then
     pilot -b frappe-bench frappe setup-chrome
 fi
