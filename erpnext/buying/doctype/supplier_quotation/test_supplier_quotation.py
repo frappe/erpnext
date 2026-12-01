@@ -21,6 +21,7 @@ from erpnext.buying.doctype.supplier_quotation.supplier_quotation import (
 )
 from erpnext.controllers.accounts_controller import InvalidQtyError, update_child_qty_rate
 from erpnext.patches.v16_0.set_supplier_quotation_order_status import execute as set_order_status
+from erpnext.selling.doctype.quotation.test_quotation import has_over_order_warning
 from erpnext.tests.utils import ERPNextTestSuite
 
 
@@ -206,7 +207,12 @@ class TestPurchaseOrder(ERPNextTestSuite):
 			purchase_order.items[0].schedule_date = add_days(today(), 1)
 
 		first_order.submit()
+		second_order.save()
+		self.assertTrue(has_over_order_warning())
+
+		frappe.clear_messages()
 		second_order.submit()
+		self.assertFalse(has_over_order_warning())
 
 		supplier_quotation.reload()
 		self.assertEqual(supplier_quotation.items[0].ordered_qty, 10)
