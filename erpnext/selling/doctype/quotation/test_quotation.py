@@ -567,6 +567,19 @@ class TestQuotation(ERPNextTestSuite):
 		self.assertEqual(quotation.items[0].ordered_qty, 15)
 		self.assertEqual(quotation.status, "Ordered")
 
+		trans_items = json.dumps(
+			[
+				{
+					"item_code": so.items[0].item_code,
+					"qty": 16,
+					"rate": so.items[0].rate,
+					"docname": so.items[0].name,
+				}
+			]
+		)
+		update_child_qty_rate("Sales Order", trans_items, so.name)
+		self.assertTrue(has_over_order_warning())
+
 	def test_make_sales_order(self):
 		from erpnext.selling.doctype.quotation.quotation import make_sales_order
 
