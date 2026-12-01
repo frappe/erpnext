@@ -441,6 +441,7 @@ def update_billed_amount_based_on_so(so_detail: str, update_modified: bool = Tru
 		.run(as_dict=True)
 	)
 
+	precision = frappe.get_precision("Delivery Note Item", "billed_amt")
 	updated_dn = []
 	for dnd in dn_details:
 		billed_amt_against_dn = 0
@@ -473,7 +474,7 @@ def update_billed_amount_based_on_so(so_detail: str, update_modified: bool = Tru
 			"Delivery Note Item",
 			dnd.name,
 			"billed_amt",
-			billed_amt_against_dn,
+			flt(billed_amt_against_dn, precision),
 			update_modified=update_modified,
 		)
 
