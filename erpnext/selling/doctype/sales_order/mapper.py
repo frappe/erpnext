@@ -1068,11 +1068,11 @@ def create_pick_list(source_name: str, target_doc: str | dict | Document | None 
 	for packed_item in source_doc.packed_items:
 		component_qty[(packed_item.parent_detail_docname, packed_item.item_code)] += flt(packed_item.qty)
 
-	def get_qty_to_pick(row, delivered_qty, delivered_by_pick_lists, conversion_factor=1) -> float:
+	precision = frappe.get_precision("Pick List Item", "stock_qty")
+
+	def get_qty_to_pick(stock_qty, picked_qty, delivered_qty, delivered_by_pick_lists) -> float:
 		# a pick list's delivery is in its picked qty already, so only a delivery without one is added
-		delivered_qty -= delivered_by_pick_lists / conversion_factor
-		picked_qty = flt(row.picked_qty) / conversion_factor
-		return flt(flt(row.qty) - picked_qty - max(delivered_qty, 0), row.precision("qty"))
+		return flt(stock_qty - flt(picked_qty) - max(delivered_qty - delivered_by_pick_lists, 0), precision)
 
 	def should_pick_packed_item(packed_item) -> bool:
 		# a bundle component is pickable only while its parent row is open, warehouse-delivered and has qty left
@@ -1093,19 +1093,19 @@ def create_pick_list(source_name: str, target_doc: str | dict | Document | None 
 		delivered_by_pick_lists = (
 			qty_delivered_by_pick_lists.get(key, 0) * flt(packed_item.qty) / component_qty[key]
 		)
-		return get_qty_to_pick(packed_item, delivered_qty, delivered_by_pick_lists)
-
-	def get_item_qty_to_pick(item) -> float:
-		delivered_by_pick_lists = qty_delivered_by_pick_lists.get((item.name, item.item_code), 0)
 		return get_qty_to_pick(
-			item, flt(item.delivered_qty), delivered_by_pick_lists, flt(item.conversion_factor) or 1
+			flt(packed_item.qty), packed_item.picked_qty, delivered_qty, delivered_by_pick_lists
 		)
 
-	def update_item_quantity(source, target, source_parent) -> None:
-		qty_to_be_picked = get_item_qty_to_pick(source)
+	def get_item_stock_qty_to_pick(item) -> float:
+		delivered_qty = flt(item.delivered_qty) * flt(item.conversion_factor)
+		delivered_by_pick_lists = qty_delivered_by_pick_lists.get((item.name, item.item_code), 0)
+		return get_qty_to_pick(flt(item.stock_qty), item.picked_qty, delivered_qty, delivered_by_pick_lists)
 
-		target.qty = qty_to_be_picked
-		target.stock_qty = qty_to_be_picked * flt(source.conversion_factor)
+	def update_item_quantity(source, target, source_parent) -> None:
+		# worked out in stock UOM, as a remainder rounded in the order's UOM may not convert to whole units
+		target.stock_qty = get_item_stock_qty_to_pick(source)
+		target.qty = target.stock_qty / (flt(source.conversion_factor) or 1)
 
 		# update available qty
 		bin_details = _get_bin_details(source.item_code, source.warehouse, source_parent.company)
@@ -1123,7 +1123,7 @@ def create_pick_list(source_name: str, target_doc: str | dict | Document | None 
 			and item.delivered_by_supplier != 1
 			and not item.closed
 			and not is_product_bundle(item.item_code)
-			and get_item_qty_to_pick(item) > 0
+			and get_item_stock_qty_to_pick(item) > 0
 		)
 
 	# Don't allow a Pick List to be created against a Sales Order that has reserved stock.
