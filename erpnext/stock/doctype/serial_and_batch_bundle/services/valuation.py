@@ -1,7 +1,8 @@
 import json
+from collections import defaultdict
 
 import frappe
-from frappe.utils import flt, parse_json
+from frappe.utils import create_batch, flt, now, parse_json
 
 from erpnext.buying.doctype.buying_settings.buying_settings import (
 	is_material_from_in_transit_warehouse,
@@ -85,6 +86,7 @@ class BundleValuation:
 
 		entry_rates = self.get_transfer_rates() or self.get_subcontracting_return_rates()
 		precision = frappe.get_precision("Serial and Batch Entry", "incoming_rate")
+		changed_entries = []
 		for d in self.doc.entries:
 			is_queue_valued = valuation_method in ("FIFO", "LIFO") and d.batch_no in batches
 
@@ -113,13 +115,9 @@ class BundleValuation:
 				d.stock_queue = json.dumps(stock_queue)
 
 			if save:
-				d.db_set(
-					{
-						"incoming_rate": d.incoming_rate,
-						"stock_value_difference": d.stock_value_difference,
-						"stock_queue": d.get("stock_queue"),
-					}
-				)
+				changed_entries.append(d)
+
+		save_entry_rates(changed_entries)
 
 	def set_incoming_rate_for_outward_transaction(self, row=None, save=False, allow_negative_stock=False):
 		from erpnext.stock.utils import get_valuation_method, is_serial_no_wise_valuation_disabled
@@ -149,6 +147,7 @@ class BundleValuation:
 
 		val_method = get_valuation_method(self.doc.item_code, self.doc.company)
 
+		changed_entries = []
 		for d in self.doc.entries:
 			available_qty = 0
 
@@ -190,13 +189,9 @@ class BundleValuation:
 			d.stock_value_difference = flt(d.qty) * flt(d.incoming_rate)
 
 			if save:
-				d.db_set(
-					{
-						"incoming_rate": d.incoming_rate,
-						"stock_value_difference": d.stock_value_difference,
-						"stock_queue": d.get("stock_queue"),
-					}
-				)
+				changed_entries.append(d)
+
+		save_entry_rates(changed_entries)
 
 	def get_sle_for_outward_transaction(self):
 		sle = frappe._dict(
@@ -336,3 +331,32 @@ class BundleValuation:
 
 		# sales_incoming_rate is per purchase UOM, but the entries of the bundle hold stock UOM qty
 		return flt(row.get("sales_incoming_rate")) / (flt(row.get("conversion_factor")) or 1.0)
+
+
+def save_entry_rates(entries):
+	entry = frappe.qb.DocType("Serial and Batch Entry")
+	modified, modified_by = now(), frappe.session.user
+
+	for (incoming_rate, stock_value_difference, stock_queue), names in group_by_rate(entries).items():
+		for batch in create_batch(names, 1000):
+			(
+				frappe.qb.update(entry)
+				.set(entry.incoming_rate, incoming_rate)
+				.set(entry.stock_value_difference, stock_value_difference)
+				.set(entry.stock_queue, stock_queue)
+				.set(entry.modified, modified)
+				.set(entry.modified_by, modified_by)
+				.where(entry.name.isin(batch))
+			).run()
+
+	for d in entries:
+		d.modified, d.modified_by = modified, modified_by
+
+
+def group_by_rate(entries):
+	groups = defaultdict(list)
+	for d in entries:
+		if d.name:
+			groups[(d.incoming_rate, d.stock_value_difference, d.get("stock_queue"))].append(d.name)
+
+	return groups
