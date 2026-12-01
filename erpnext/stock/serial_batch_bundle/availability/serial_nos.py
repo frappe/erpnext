@@ -316,16 +316,41 @@ def get_stock_ledgers_for_serial_nos(kwargs):
 	if serial_nos:
 		import re
 
-		escaped_serial_nos = [re.escape(sn) for sn in serial_nos if sn]
-		regex_pattern = r"\n(" + "|".join(escaped_serial_nos) + r")\n"
+		serial_nos = list(dict.fromkeys(sn for sn in serial_nos if sn))
+		if not serial_nos:
+			return []
+
+		chunks, chunk, chunk_len = [], [], 0
+		# MariaDB PCRE (>~30KB) and Postgres regex (~100KB) reject huge patterns; cap each chunk at 10KB.
+		for sn in serial_nos:
+			escaped = re.escape(sn)
+			if chunk and chunk_len + len(escaped) + 1 > 10_000:
+				chunks.append(chunk)
+				chunk, chunk_len = [], 0
+			chunk.append(escaped)
+			chunk_len += len(escaped) + 1
+		if chunk:
+			chunks.append(chunk)
+
+		padded = Concat_ws("", "\n", stock_ledger_entry.serial_no, "\n")
+		regex_condition = None
+		for group in chunks:
+			cond = padded.regexp(r"\n(" + "|".join(group) + r")\n")
+			regex_condition = cond if regex_condition is None else (regex_condition | cond)
+
+		legacy_guard = (
+			(
+				stock_ledger_entry.serial_and_batch_bundle.isnull()
+				| (stock_ledger_entry.serial_and_batch_bundle == "")
+			)
+			& stock_ledger_entry.serial_no.isnotnull()
+			& (stock_ledger_entry.serial_no != "")
+		)
 
 		query = (
 			query.left_join(serial_batch_entry)
 			.on(stock_ledger_entry.serial_and_batch_bundle == serial_batch_entry.parent)
-			.where(
-				serial_batch_entry.serial_no.isin(serial_nos)
-				| Concat_ws("", "\n", stock_ledger_entry.serial_no, "\n").regexp(regex_pattern)
-			)
+			.where(serial_batch_entry.serial_no.isin(serial_nos) | (legacy_guard & regex_condition))
 			.distinct()
 		)
 
