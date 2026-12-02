@@ -1,6 +1,5 @@
 <script setup>
 import { computed } from "vue";
-import { Badge } from "frappe-ui";
 import { List, ListCell, ListHeader, ListHeaderCell, ListRow, ListRows } from "frappe-ui/list";
 
 import { useFormat } from "../format.js";
@@ -63,12 +62,16 @@ const columns = computed(() =>
 							}}</span>
 						</ListCell>
 						<ListCell v-if="showStock" class="justify-end">
-							<Badge
+							<span
 								v-if="shortage(item) > 0"
-								:label="format.qty(shortage(item))"
-								theme="red"
-								variant="subtle"
-							/>
+								class="flex items-center gap-1.5 text-sm tabular-nums text-ink-gray-8"
+							>
+								<span
+									class="size-1.5 shrink-0 rounded-full bg-surface-red-7"
+									aria-hidden="true"
+								/>
+								{{ format.qty(shortage(item)) }}
+							</span>
 							<span v-else class="text-sm text-ink-green-5">{{ __("None") }}</span>
 						</ListCell>
 						<ListCell class="justify-end">
