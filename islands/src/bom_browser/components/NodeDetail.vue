@@ -48,7 +48,7 @@ const KINDS = {
 					<dt class="shrink-0 text-ink-gray-6">{{ __("In BOM") }}</dt>
 					<dd class="text-right tabular-nums text-ink-gray-8">
 						{{ format.qty(node.qty) }} {{ __(node.uom) }}
-						<span class="block text-xs text-ink-gray-5">
+						<span v-if="node.parent_bom_qty !== 1" class="block text-xs text-ink-gray-5">
 							{{
 								__("per {0} {1}", [format.qty(node.parent_bom_qty), __(node.parent_bom_uom)])
 							}}
