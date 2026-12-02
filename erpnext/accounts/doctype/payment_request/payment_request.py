@@ -338,14 +338,18 @@ class PaymentRequest(Document):
 			for subscription_plan in self.subscription_plans:
 				# these are custom fields of the payments app
 				if self.meta.has_field("payment_gateway"):
-					plan_account = frappe.db.get_value(
+					plan_gateway, plan_account = frappe.db.get_value(
 						"Subscription Plan", subscription_plan.plan, ["payment_gateway", "payment_account"]
-					)
-					if plan_account != (self.payment_gateway, self.payment_account):
+					) or (None, None)
+					# a plan without a payment gateway can be paid through any gateway
+					if plan_gateway and (
+						plan_gateway != self.payment_gateway
+						or (plan_account and plan_account != self.payment_account)
+					):
 						frappe.throw(
 							_(
 								"The payment gateway account in plan {0} is different from the payment gateway account in this payment request"
-							).format(subscription_plan.name)
+							).format(frappe.bold(subscription_plan.plan))
 						)
 
 				rate = get_plan_rate(subscription_plan.plan, quantity=subscription_plan.qty)
@@ -887,10 +891,32 @@ def make_payment_request(**args):
 		frappe.has_permission(args.dt, "read", args.dn, throw=True)
 
 	ref_doc = args.ref_doc or frappe.get_doc(args.dt, args.dn)
-	if not args.get("company"):
-		args.company = ref_doc.company
+	# the gateway lookups below use args.company, so it must be the reference document's company
+	if args.get("company") and args.company != ref_doc.company:
+		frappe.throw(
+			_("Company {0} does not match the company {1} of {2} {3}").format(
+				frappe.bold(args.company),
+				frappe.bold(ref_doc.company),
+				_(ref_doc.doctype),
+				frappe.bold(ref_doc.name),
+			),
+			title=_("Invalid Company"),
+		)
+	args.company = ref_doc.company
+
+	subscription_plans = get_subscription_plans(ref_doc.doctype, ref_doc.name)
+
+	# the payment gateway set on the subscription plans wins over the company default
+	use_plan_gateway = not (args.get("payment_gateway_account") or args.get("payment_gateway"))
+	if use_plan_gateway:
+		set_subscription_plan_gateway(args, subscription_plans)
 
 	gateway_account = get_gateway_details(args) or frappe._dict()
+	gateway_fields = {
+		"payment_gateway": gateway_account.get("parent"),
+		"payment_account": gateway_account.get("payment_account"),
+		"payment_channel": gateway_account.get("payment_channel"),
+	}
 
 	# Schedule-based PRs are allowed only if no Payment Entry exists for this document.
 	# Any existing Payment Entry forces legacy (amount-based) flow.
@@ -987,8 +1013,23 @@ def make_payment_request(**args):
 	if draft_payment_request:
 		pr = frappe.get_doc("Payment Request", draft_payment_request)
 
+		# a draft made before the plan's gateway was set would fail validate_subscription_details
+		# same rule as there: a plan without a payment account accepts any account of its gateway
+		update_gateway = (
+			use_plan_gateway
+			and args.get("payment_gateway")
+			and (
+				pr.get("payment_gateway") != args.payment_gateway
+				or (args.payment_account and pr.get("payment_account") != args.payment_account)
+			)
+		)
+		if update_gateway:
+			pr.update(gateway_fields)
+
 		if selected_payment_schedules:
 			apply_payment_references(pr, payment_reference)
+
+		if update_gateway or selected_payment_schedules:
 			pr.save()
 
 	else:
@@ -1012,12 +1053,9 @@ def make_payment_request(**args):
 			party_account = find_account(party_type, party, ref_doc.company)
 			party_account_currency = get_account_currency(party_account)
 
-		subscription_plans = get_subscription_plans(ref_doc.doctype, ref_doc.name)
 		pr.update(
 			{
-				"payment_gateway": gateway_account.get("parent"),
-				"payment_account": gateway_account.get("payment_account"),
-				"payment_channel": gateway_account.get("payment_channel"),
+				**gateway_fields,
 				"payment_request_type": args.get("payment_request_type"),
 				"currency": ref_doc.currency,
 				"party_account_currency": party_account_currency,
@@ -1545,6 +1583,34 @@ def get_dummy_message(doc):
 def get_subscription_details(reference_doctype: str, reference_name: str) -> list[dict]:
 	frappe.has_permission(reference_doctype, "read", reference_name, throw=True)
 	return get_subscription_plans(reference_doctype, reference_name)
+
+
+def set_subscription_plan_gateway(args: frappe._dict, subscription_plans: list[dict]):
+	"""Pay through the payment gateway set on the subscription plans, if any."""
+	# these are custom fields of the payments app
+	if not subscription_plans or not frappe.get_meta("Subscription Plan").has_field("payment_gateway"):
+		return
+
+	plan_gateways = frappe.get_all(
+		"Subscription Plan",
+		filters={"name": ["in", [row.plan for row in subscription_plans]], "payment_gateway": ["is", "set"]},
+		fields=["payment_gateway", "payment_account"],
+		distinct=True,
+		as_list=True,
+	)
+	if not plan_gateways:
+		return
+
+	# a plan without a payment account accepts any account of its gateway
+	gateways = {gateway for gateway, _account in plan_gateways}
+	accounts = {account for _gateway, account in plan_gateways if account}
+	if len(gateways) > 1 or len(accounts) > 1:
+		frappe.throw(
+			_("Subscription plans with different payment gateways cannot be paid in one payment request")
+		)
+
+	args.payment_gateway = gateways.pop()
+	args.payment_account = accounts.pop() if accounts else None
 
 
 def get_subscription_plans(reference_doctype: str, reference_name: str) -> list[dict]:
