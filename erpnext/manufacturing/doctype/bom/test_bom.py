@@ -1701,6 +1701,24 @@ class TestBOM(ERPNextTestSuite):
 		images = {row.item_code: row.image for row in get_children(doctype="BOM", parent=bom.name)}
 		self.assertEqual(images, {raw_material: image, plain_material: None})
 
+	def test_bom_tree_returns_row_uom_with_row_qty(self):
+		from erpnext.manufacturing.doctype.bom.mapper import get_children
+
+		bom = frappe.copy_doc(self.globalTestRecords["BOM"][2])
+		bom.items[0].uom = "_Test UOM 1"
+		bom.items[0].conversion_factor = 6
+		bom.insert()
+
+		row = next(
+			row
+			for row in get_children(doctype="BOM", parent=bom.name)
+			if row.item_code == bom.items[0].item_code
+		)
+		self.assertEqual(row.uom, "_Test UOM 1")
+		self.assertNotEqual(row.uom, row.stock_uom)
+		self.assertEqual(row.qty, bom.items[0].qty)
+		self.assertEqual(row.stock_qty, bom.items[0].qty * 6)
+
 	def test_update_cost_without_save_writes_nothing(self):
 		import json
 
