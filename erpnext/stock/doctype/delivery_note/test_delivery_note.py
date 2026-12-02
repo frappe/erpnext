@@ -1778,6 +1778,24 @@ class TestDeliveryNote(ERPNextTestSuite):
 		self.assertEqual(dn.items[0].billed_amt, 0)
 		self.assertEqual(dn.per_billed, 0)
 
+	def test_return_in_stock_uom_is_billed_in_row_uom(self):
+		# returned_qty is in stock UOM: 1 Box returned is 4 units, not 4 Boxes
+		item = make_item(uoms=[{"uom": "Box", "conversion_factor": 4}])
+		so = make_sales_order(item_code=item.name, qty=2, uom="Box")
+		dn = create_dn_against_so(so.name, 2)
+
+		si = make_sales_invoice(dn.name)
+		si.items[0].qty = 1
+		si.submit()
+
+		dn_return = make_sales_return(dn.name)
+		dn_return.items[0].qty = -1
+		dn_return.submit()
+
+		dn.reload()
+		self.assertEqual(dn.items[0].returned_qty, 4)
+		self.assertEqual(dn.per_billed, 100)
+
 	def test_delivery_trip(self):
 		dn = create_delivery_note()
 		dt = make_delivery_trip(dn.name)
