@@ -3895,7 +3895,9 @@ class TestProductionPlan(ERPNextTestSuite):
 		self.assertEqual(bin.reserved_qty_for_production_plan, 5)
 
 	def test_plan_reservation_released_when_last_work_order_is_closed(self):
-		from erpnext.manufacturing.doctype.work_order.work_order import close_work_order
+		from unittest.mock import patch
+
+		from erpnext.manufacturing.doctype.work_order.work_order import WorkOrder, close_work_order
 
 		plan, work_order = make_plan_with_sub_assembly()
 		work_order.submit()
@@ -3907,7 +3909,9 @@ class TestProductionPlan(ERPNextTestSuite):
 		sub_assembly_work_order.wip_warehouse = "_Test Warehouse 2 - _TC"
 		for item in sub_assembly_work_order.required_items:
 			item.source_warehouse = None
-		sub_assembly_work_order.submit()
+		# an order submitted before source warehouses were required
+		with patch.object(WorkOrder, "validate_warehouse"):
+			sub_assembly_work_order.submit()
 
 		make_stock_entry(
 			item_code=sub_assembly.production_item, qty=5, rate=10, target=work_order.source_warehouse

@@ -282,10 +282,11 @@ class TestWorkOrderStockReport(ERPNextTestSuite):
 			item_code=rm_item, warehouse=other, qty=500, rate=10, company="_Test Company 1"
 		)
 
-		wo = make_wo_order_test_record(production_item=fg_item, qty=1, do_not_submit=True)
-		for item in wo.required_items:
-			item.source_warehouse = None
-		wo.submit()
+		wo = make_wo_order_test_record(
+			production_item=fg_item, qty=1, source_warehouse="_Test Warehouse - _TC"
+		)
+		# rows of an order submitted before source warehouses were required
+		frappe.db.set_value("Work Order Item", {"parent": wo.name}, "source_warehouse", None)
 
 		filters = frappe._dict(company="_Test Company", warehouse=["_Test Warehouse - _TC", other])
 		row = next(row for row in execute(filters)[1] if row["work_order"] == wo.name)
@@ -301,10 +302,11 @@ class TestWorkOrderStockReport(ERPNextTestSuite):
 		child = create_warehouse("_Test WO Stock Report Child", properties={"parent_warehouse": group})
 		test_stock_entry.make_stock_entry(item_code=rm_item, target=child, qty=5, basic_rate=10)
 
-		wo = make_wo_order_test_record(production_item=fg_item, qty=1, do_not_submit=True)
-		for item in wo.required_items:
-			item.source_warehouse = None
-		wo.submit()
+		wo = make_wo_order_test_record(
+			production_item=fg_item, qty=1, source_warehouse="_Test Warehouse - _TC"
+		)
+		# rows of an order submitted before source warehouses were required
+		frappe.db.set_value("Work Order Item", {"parent": wo.name}, "source_warehouse", None)
 
 		# a group holds no stock itself, so the selection must expand to its child warehouses
 		row = self.get_rows(wo.name, company="_Test Company", warehouse=[group])[rm_item]
