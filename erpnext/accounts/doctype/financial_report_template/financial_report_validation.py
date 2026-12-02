@@ -15,6 +15,10 @@ import frappe
 from frappe import _, is_whitelisted
 from frappe.database.operator_map import OPERATOR_MAP
 from frappe.utils import escape_html
+<<<<<<< HEAD
+=======
+from frappe.utils.safe_exec import WHITELISTED_SAFE_EVAL_GLOBALS
+>>>>>>> 92fa686 (perf: Scoped requests as well just like fw imports)
 
 FORMULA_FUNCTIONS = {
 	"abs": abs,
@@ -28,6 +32,47 @@ FORMULA_FUNCTIONS = {
 	"floor": math.floor,
 }
 
+<<<<<<< HEAD
+=======
+# Some inbuilt functions that are allowed in formulas.
+ALLOWED_FUNCTIONS = frozenset(FORMULA_FUNCTIONS) | frozenset(
+	name for name in WHITELISTED_SAFE_EVAL_GLOBALS if not name.startswith("_")
+)
+
+# These nodes are not supported by Frappe's safe_eval, so they are not allowed in formulas.
+UNSUPPORTED_NODES = (ast.NamedExpr, ast.Lambda)
+
+
+def is_valid_color(color: str) -> bool:
+	"""Hex code (#RGB or #RRGGBB) or a color name that both the report and its Excel export accept."""
+	from xlsxwriter.color import Color
+
+	try:
+		Color(color)
+	except ValueError:
+		return False
+
+	return not color.startswith("#") or len(color) in (4, 7)
+
+
+API_METHODS_HOOK = "financial_report_template_methods"
+
+
+def get_valid_api_method(api_path: str, row_idx: int | None = None):
+	"""
+	Resolve `api_path` for a Custom API row.
+
+	The path must be registered by an installed app in the `financial_report_template_methods` hook.
+	The method must also be whitelisted and permit GET. The check runs before the method is imported.
+	"""
+	if not is_registered_api_method(api_path):
+		throw_api_method_error(
+			_("Method {0} is not registered in the {1} hook").format(
+				frappe.bold(escape_html(api_path)), frappe.bold(API_METHODS_HOOK)
+			),
+			row_idx,
+		)
+>>>>>>> 92fa686 (perf: Scoped requests as well just like fw imports)
 
 def get_valid_api_method(api_path: str):
 	"""Resolve `api_path`, ensuring it is whitelisted and permits GET (i.e. read-only)."""
