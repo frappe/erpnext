@@ -1121,6 +1121,82 @@ class TestPricingRule(ERPNextTestSuite):
 		item.delete()
 		group.delete()
 
+	def test_parent_item_group_uom_rate_rule_on_submit(self):
+		parent_group = frappe.get_doc(
+			doctype="Item Group", item_group_name="_Test Pricing Rule Parent Group UOM", is_group=1
+		).insert()
+		frappe.get_doc(
+			doctype="Item Group",
+			item_group_name="_Test Pricing Rule Child Group UOM",
+			parent_item_group=parent_group.name,
+		).insert()
+		make_item(
+			"Item with Parent Group UOM Rule",
+			{
+				"item_group": "_Test Pricing Rule Child Group UOM",
+				"stock_uom": "Nos",
+				"uoms": [dict(uom="Box", conversion_factor=10)],
+			},
+		)
+		frappe.get_doc(
+			{
+				"doctype": "Pricing Rule",
+				"title": "_Test Parent Item Group UOM Rule",
+				"apply_on": "Item Group",
+				"item_groups": [{"item_group": parent_group.name, "uom": "Box"}],
+				"selling": 1,
+				"currency": "INR",
+				"rate_or_discount": "Rate",
+				"rate": 101,
+				"company": "_Test Company",
+			}
+		).insert()
+
+		si = create_sales_invoice(
+			item_code="Item with Parent Group UOM Rule", uom="Box", conversion_factor=10, do_not_submit=True
+		)
+		self.assertEqual(si.items[0].rate, 101)
+
+		si.submit()
+		si.reload()
+		self.assertEqual(si.items[0].price_list_rate, 101)
+		self.assertEqual(si.items[0].rate, 101)
+
+	def test_uom_rate_rule_rows_keep_their_own_uom_on_submit(self):
+		for item_code in ("Item with Box UOM Rule Row", "Item with Blank UOM Rule Row"):
+			make_item(item_code, {"stock_uom": "Nos", "uoms": [dict(uom="Box", conversion_factor=10)]})
+
+		frappe.get_doc(
+			{
+				"doctype": "Pricing Rule",
+				"title": "_Test Box and Blank UOM Rule",
+				"apply_on": "Item Code",
+				"items": [
+					{"item_code": "Item with Box UOM Rule Row", "uom": "Box"},
+					{"item_code": "Item with Blank UOM Rule Row"},
+				],
+				"selling": 1,
+				"currency": "INR",
+				"rate_or_discount": "Rate",
+				"rate": 101,
+				"company": "_Test Company",
+			}
+		).insert()
+
+		si = create_sales_invoice(
+			item_code="Item with Box UOM Rule Row", uom="Box", conversion_factor=10, do_not_save=True
+		)
+		si.append(
+			"items",
+			{**si.items[0].as_dict(no_default_fields=True), "item_code": "Item with Blank UOM Rule Row"},
+		)
+		si.insert()
+		si.submit()
+		si.reload()
+
+		self.assertEqual(si.items[0].rate, 101)
+		self.assertEqual(si.items[1].rate, 1010)
+
 	def test_pricing_rule_for_different_currency(self):
 		make_item("Test Sanitizer Item")
 
