@@ -264,14 +264,17 @@ class BatchNoValuation(DeprecatedBatchNoValuation):
 		return conditions
 
 	def get_last_batch_rates(self, batches: list) -> dict:
-		"""Rate of each batch's latest entry, to value a batch that has no stock left."""
+		"""Rate of each batch's latest entry in ledger order, to value a batch that has no stock left."""
 		child = frappe.qb.DocType("Serial and Batch Entry")
+		sle = frappe.qb.DocType("Stock Ledger Entry")
 		entries = (
 			frappe.qb.from_(child)
+			.inner_join(sle)
+			.on((sle.serial_and_batch_bundle == child.parent) & (sle.is_cancelled == 0))
 			.select(child.batch_no, (child.stock_value_difference / child.qty).as_("rate"))
 			.where(self.get_batch_entry_conditions(child, batches) & (child.qty != 0))
 			.orderby(child.posting_datetime, order=Order.desc)
-			.orderby(child.creation, order=Order.desc)
+			.orderby(sle.creation, order=Order.desc)
 			.for_update()
 		).run(as_dict=True)
 
