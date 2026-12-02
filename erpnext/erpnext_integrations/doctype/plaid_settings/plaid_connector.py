@@ -2,14 +2,18 @@
 # For license information, please see license.txt
 
 import frappe
+<<<<<<< HEAD
 import plaid
 import requests
+=======
+>>>>>>> 2f818c0 (perf: Remove unused heavy imports and scope others)
 from frappe import _
-from plaid.errors import APIError, InvalidRequestError, ItemError
 
 
 class PlaidConnector:
 	def __init__(self, access_token=None):
+		import plaid
+
 		self.access_token = access_token
 		self.settings = frappe.get_single("Plaid Settings")
 		self.products = ["transactions"]
@@ -56,6 +60,8 @@ class PlaidConnector:
 		return args
 
 	def get_link_token(self, update_mode=False):
+		from plaid.errors import APIError, InvalidRequestError
+
 		token_request = self.get_token_request(update_mode)
 
 		try:
@@ -70,6 +76,8 @@ class PlaidConnector:
 			return response["link_token"]
 
 	def get_transactions(self, start_date, end_date, account_id=None):
+		from plaid.errors import ItemError
+
 		kwargs = dict(access_token=self.access_token, start_date=start_date, end_date=end_date)
 		if account_id:
 			kwargs.update(dict(account_ids=[account_id]))
