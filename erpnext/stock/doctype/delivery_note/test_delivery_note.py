@@ -553,9 +553,9 @@ class TestDeliveryNote(FrappeTestCase):
 	@change_settings("Selling Settings", {"allow_multiple_items": 1})
 	@change_settings("System Settings", {"float_precision": 2})
 	def test_row_of_a_return_whose_stock_qty_rounds_to_nothing_puts_back_nothing(self):
-		"""Of 504 Box at 0.004 Kg (2.02 Kg), rows of 502, 1 and 2 Box put back 2.01 Kg, nothing as the
+		"""Of 505 Box at 0.004 Kg (2.02 Kg), rows of 502, 1 and 2 Box put back 2.01 Kg, nothing as the
 		1 Box row's stock qty rounds to 0, and the 0.01 Kg left."""
-		dn = self.deliver_for_returns_of_parts(0.004, 504)
+		dn = self.deliver_for_returns_of_parts(0.004, 505)
 		dn_return = make_sales_return(dn.name)
 		row = dn_return.items[0].as_dict(no_default_fields=True)
 		dn_return.items = []
@@ -620,6 +620,23 @@ class TestDeliveryNote(FrappeTestCase):
 		last_return = make_sales_return(dn.name)
 		last_return.items[0].dn_detail = None
 		self.assertRaises(StockOverReturnError, last_return.submit)
+
+	@change_settings("System Settings", {"float_precision": 2})
+	@change_settings("Stock Settings", {"allow_to_edit_stock_uom_qty_for_sales": 1})
+	def test_full_return_without_dn_detail_counts_at_its_stored_stock_qty(self):
+		"""3 Box at 0.3356 Kg store 1.01 Kg, which an unlinked return of the 3 Box may put back."""
+		item = make_item(
+			"_Test Item For Unlinked Full Return",
+			{"stock_uom": "Kg", "uoms": [{"uom": "Box", "conversion_factor": 0.3356}]},
+		).name
+		make_stock_entry(item_code=item, target="_Test Warehouse - _TC", qty=10, basic_rate=100)
+		dn = create_delivery_note(item_code=item, qty=3, rate=100, do_not_submit=True)
+		dn.items[0].update({"uom": "Box", "conversion_factor": 0.3356})
+		dn.submit()
+
+		dn_return = make_sales_return(dn.name)
+		dn_return.items[0].dn_detail = None
+		dn_return.submit()
 
 	@change_settings("System Settings", {"float_precision": 2})
 	@change_settings("Stock Settings", {"allow_to_edit_stock_uom_qty_for_sales": 1})
@@ -1476,7 +1493,9 @@ class TestDeliveryNote(FrappeTestCase):
 		dn = create_dn_against_so(so.name, 2)
 
 		dn_return = make_sales_return(dn.name)
-		dn_return.items[0].update({"uom": item.stock_uom, "conversion_factor": 1, "qty": -4})
+		dn_return.items[0].update(
+			{"uom": item.stock_uom, "conversion_factor": 1, "qty": -4, "rate": dn_return.items[0].rate / 4}
+		)
 		dn_return.submit()
 
 		si = make_sales_invoice(dn.name)
@@ -1484,7 +1503,9 @@ class TestDeliveryNote(FrappeTestCase):
 		si.submit()
 
 		credit_note = make_credit_note(si.name)
-		credit_note.items[0].update({"uom": item.stock_uom, "conversion_factor": 1, "qty": -1})
+		credit_note.items[0].update(
+			{"uom": item.stock_uom, "conversion_factor": 1, "qty": -1, "rate": credit_note.items[0].rate / 4}
+		)
 		credit_note.submit()
 		self.assertEqual(make_sales_invoice(dn.name).items[0].qty, 0.25)
 
@@ -1784,6 +1805,45 @@ class TestDeliveryNote(FrappeTestCase):
 		self.assertEqual(dn.per_billed, 0)
 		self.assertEqual(dn.status, "To Bill")
 
+	def test_credit_note_against_so_bills_no_later_dn(self):
+		from erpnext.accounts.doctype.sales_invoice.sales_invoice import make_delivery_note as make_dn_from_si
+		from erpnext.selling.doctype.sales_order.sales_order import make_delivery_note as make_dn_from_so
+		from erpnext.selling.doctype.sales_order.sales_order import make_sales_invoice as make_si_from_so
+
+		frappe.db.set_single_value("Stock Settings", "allow_negative_stock", 1)
+		so = make_sales_order(qty=10)
+		si = make_si_from_so(so.name)
+		si.items[0].qty = 5
+		si.submit()
+		make_dn_from_si(si.name).submit()
+
+		credit_note = make_invoice_return(si.name)
+		credit_note.items[0].qty = -2
+		credit_note.submit()
+
+		dn = make_dn_from_so(so.name)
+		dn.submit()
+		self.assertEqual(dn.items[0].billed_amt, 0)
+		self.assertEqual(dn.per_billed, 0)
+
+	def test_return_in_stock_uom_is_billed_in_row_uom(self):
+		# returned_qty is in stock UOM: 1 Box returned is 4 units, not 4 Boxes
+		item = make_item(uoms=[{"uom": "Box", "conversion_factor": 4}])
+		so = make_sales_order(item_code=item.name, qty=2, uom="Box")
+		dn = create_dn_against_so(so.name, 2)
+
+		si = make_sales_invoice(dn.name)
+		si.items[0].qty = 1
+		si.submit()
+
+		dn_return = make_sales_return(dn.name)
+		dn_return.items[0].qty = -1
+		dn_return.submit()
+
+		dn.reload()
+		self.assertEqual(dn.items[0].returned_qty, 4)
+		self.assertEqual(dn.per_billed, 100)
+
 	def test_delivery_trip(self):
 		dn = create_delivery_note()
 		dt = make_delivery_trip(dn.name)
@@ -2020,34 +2080,91 @@ class TestDeliveryNote(FrappeTestCase):
 		{"use_serial_batch_fields": 1, "auto_create_serial_and_batch_bundle_for_outward": 1},
 	)
 	@change_settings("Selling Settings", {"allow_multiple_items": 1})
-	def test_auto_set_batch_skips_batch_qty_taken_by_a_packed_item(self):
-		item = make_item(
-			properties={
-				"is_stock_item": 1,
-				"has_batch_no": 1,
-				"create_new_batch": 1,
-				"batch_number_series": "TRPI-.#####",
-			}
-		)
-		bundle = make_item(properties={"is_stock_item": 0}).name
-		make_product_bundle(bundle, [item.name])
-		first = make_stock_entry(item_code=item.name, target="_Test Warehouse - _TC", qty=10, basic_rate=100)
-		second = make_stock_entry(item_code=item.name, target="_Test Warehouse - _TC", qty=10, basic_rate=100)
-		first_batch = get_batch_from_bundle(first.items[0].serial_and_batch_bundle)
-		second_batch = get_batch_from_bundle(second.items[0].serial_and_batch_bundle)
+	def test_auto_set_batch_counts_a_packed_item_at_its_bundle_row_qty_now(self):
+		item, bundle, first_batch, second_batch = make_bundle_of_a_batch_item("TRPQ-.#####")
+
+		dn = create_delivery_note(item_code=bundle, qty=5, do_not_submit=True)
+		dn.packed_items[0].update({"batch_no": first_batch, "use_serial_batch_fields": 1})
+		dn.save()
+		dn.items[0].qty = 10
+		dn.append("items", get_serial_batch_item_row(item, 5))
+		dn.save()
+		dn.submit()
+
+		self.assertEqual(dn.items[1].batch_no, second_batch)
+
+	@change_settings(
+		"Stock Settings",
+		{"use_serial_batch_fields": 1, "auto_create_serial_and_batch_bundle_for_outward": 1},
+	)
+	@change_settings("Selling Settings", {"allow_multiple_items": 1})
+	def test_auto_set_batch_skips_a_packed_item_of_a_removed_bundle_row(self):
+		item, bundle, first_batch, _second_batch = make_bundle_of_a_batch_item("TRPR-.#####")
 
 		dn = create_delivery_note(item_code=bundle, qty=10, do_not_submit=True)
 		dn.packed_items[0].update({"batch_no": first_batch, "use_serial_batch_fields": 1})
-		dn.append(
-			"items",
-			{
-				"item_code": item.name,
-				"qty": 5,
-				"rate": 100,
-				"warehouse": "_Test Warehouse - _TC",
-				"use_serial_batch_fields": 1,
-			},
+		dn.save()
+		dn.set("items", [get_serial_batch_item_row(item, 5)])
+		dn.save()
+
+		self.assertEqual(dn.items[0].batch_no, first_batch)
+
+	@change_settings(
+		"Stock Settings",
+		{
+			"use_serial_batch_fields": 1,
+			"auto_create_serial_and_batch_bundle_for_outward": 1,
+			"allow_to_edit_stock_uom_qty_for_sales": 1,
+		},
+	)
+	@change_settings("Selling Settings", {"allow_multiple_items": 1})
+	def test_auto_set_batch_counts_a_packed_item_at_its_rounded_bundle_row_stock_qty(self):
+		conversion_factor = 0.666666667
+		item = make_item(
+			properties={
+				"is_stock_item": 1,
+				"stock_uom": "Kg",
+				"has_batch_no": 1,
+				"create_new_batch": 1,
+				"batch_number_series": "TRPU-.#####",
+			}
+		).name
+		bundle = make_item(
+			properties={
+				"is_stock_item": 0,
+				"stock_uom": "Kg",
+				"uoms": [{"uom": "Box", "conversion_factor": conversion_factor}],
+			}
+		).name
+		make_product_bundle(bundle, [item], qty=10)
+		# leaves 1 Kg free only if the packed qty is counted from the unrounded bundle stock qty
+		batch_qty = flt(10 * conversion_factor, frappe.get_precision("Packed Item", "qty")) + 1
+		batch = get_batch_from_bundle(
+			make_stock_entry(item_code=item, target="_Test Warehouse - _TC", qty=batch_qty, basic_rate=100)
+			.items[0]
+			.serial_and_batch_bundle
 		)
+
+		dn = create_delivery_note(item_code=bundle, qty=1, do_not_submit=True)
+		dn.items[0].update({"uom": "Box", "conversion_factor": conversion_factor})
+		dn.save()
+		dn.packed_items[0].update({"batch_no": batch, "use_serial_batch_fields": 1})
+		dn.append("items", get_serial_batch_item_row(item, 1))
+		dn.save()
+
+		self.assertNotEqual(dn.items[1].batch_no, batch)
+
+	@change_settings(
+		"Stock Settings",
+		{"use_serial_batch_fields": 1, "auto_create_serial_and_batch_bundle_for_outward": 1},
+	)
+	@change_settings("Selling Settings", {"allow_multiple_items": 1})
+	def test_auto_set_batch_skips_batch_qty_taken_by_a_packed_item(self):
+		item, bundle, first_batch, second_batch = make_bundle_of_a_batch_item("TRPI-.#####")
+
+		dn = create_delivery_note(item_code=bundle, qty=10, do_not_submit=True)
+		dn.packed_items[0].update({"batch_no": first_batch, "use_serial_batch_fields": 1})
+		dn.append("items", get_serial_batch_item_row(item, 5))
 		dn.save()
 
 		self.assertEqual(dn.items[1].batch_no, second_batch)
@@ -2362,7 +2479,7 @@ class TestDeliveryNote(FrappeTestCase):
 
 		dn = create_delivery_note(item_code=bundle, qty=2, do_not_submit=True)
 		dn.save()
-		self.assertTrue(dn.packed_items[0].serial_and_batch_bundle)
+		self.assertFalse(dn.packed_items[0].serial_and_batch_bundle)
 
 		dn.append(
 			"items",
@@ -2378,6 +2495,131 @@ class TestDeliveryNote(FrappeTestCase):
 		dn.submit()
 
 		self.assertEqual(dn.docstatus, 1)
+
+	@change_settings("Stock Settings", {"use_serial_batch_fields": 1})
+	def test_packed_row_on_batch_fields_rejects_an_expired_batch(self):
+		from erpnext.controllers.stock_controller import BatchExpiredError
+
+		component = make_item(
+			properties={
+				"is_stock_item": 1,
+				"has_batch_no": 1,
+				"create_new_batch": 1,
+				"batch_number_series": "TPFE-.#####",
+			}
+		).name
+		bundle = make_item(properties={"is_stock_item": 0}).name
+		make_product_bundle(bundle, [component])
+		se = make_stock_entry(item_code=component, target="_Test Warehouse - _TC", qty=10, basic_rate=100)
+		batch_no = get_batch_from_bundle(se.items[0].serial_and_batch_bundle)
+		frappe.db.set_value("Batch", batch_no, "expiry_date", add_days(today(), -1))
+
+		dn = create_delivery_note(item_code=bundle, qty=1, do_not_submit=True)
+		dn.packed_items[0].batch_no = batch_no
+		self.assertRaises(BatchExpiredError, dn.save)
+
+	@change_settings(
+		"Stock Settings",
+		{"use_serial_batch_fields": 0, "auto_create_serial_and_batch_bundle_for_outward": 1},
+	)
+	@change_settings("Selling Settings", {"allow_multiple_items": 1})
+	def test_packed_row_skips_batch_qty_of_a_packed_row_bundle_set_on_the_draft(self):
+		component = make_item(
+			properties={
+				"is_stock_item": 1,
+				"has_batch_no": 1,
+				"create_new_batch": 1,
+				"batch_number_series": "TRBD-.#####",
+			}
+		).name
+		bundle = make_item(properties={"is_stock_item": 0}).name
+		make_product_bundle(bundle, [component])
+		se = make_stock_entry(item_code=component, target="_Test Warehouse - _TC", qty=2, basic_rate=100)
+		make_stock_entry(item_code=component, target="_Test Warehouse - _TC", qty=10, basic_rate=100)
+		first_batch = get_batch_from_bundle(se.items[0].serial_and_batch_bundle)
+
+		dn = create_delivery_note(item_code=bundle, qty=2, do_not_submit=True)
+		dn.packed_items[0].serial_and_batch_bundle = make_serial_batch_bundle(
+			{
+				"item_code": component,
+				"warehouse": "_Test Warehouse - _TC",
+				"qty": -2,
+				"batches": frappe._dict({first_batch: 2}),
+				"voucher_type": "Delivery Note",
+				"type_of_transaction": "Outward",
+				"do_not_submit": True,
+			}
+		).name
+		dn.append(
+			"items",
+			{
+				"item_code": bundle,
+				"qty": 1,
+				"rate": 100,
+				"warehouse": "_Test Warehouse - _TC",
+				"cost_center": dn.items[0].cost_center,
+				"expense_account": dn.items[0].expense_account,
+			},
+		)
+		dn.submit()
+
+		self.assertNotEqual(get_batch_from_bundle(dn.packed_items[1].serial_and_batch_bundle), first_batch)
+
+	@change_settings(
+		"Stock Settings",
+		{"use_serial_batch_fields": 0, "auto_create_serial_and_batch_bundle_for_outward": 1},
+	)
+	def test_packed_row_bundle_follows_bundle_qty_changed_on_a_saved_draft(self):
+		component = make_item(
+			properties={
+				"is_stock_item": 1,
+				"has_batch_no": 1,
+				"create_new_batch": 1,
+				"batch_number_series": "TRBQ-.#####",
+			}
+		).name
+		bundle = make_item(properties={"is_stock_item": 0}).name
+		make_product_bundle(bundle, [component])
+		make_stock_entry(item_code=component, target="_Test Warehouse - _TC", qty=10, basic_rate=100)
+
+		dn = create_delivery_note(item_code=bundle, qty=1, do_not_submit=True)
+		dn.save()
+		dn.items[0].qty = 2
+		dn.save()
+		dn.submit()
+
+		self.assertEqual(
+			frappe.db.get_value(
+				"Serial and Batch Bundle", dn.packed_items[0].serial_and_batch_bundle, "total_qty"
+			),
+			-2,
+		)
+
+	@change_settings(
+		"Stock Settings",
+		{"use_serial_batch_fields": 0, "auto_create_serial_and_batch_bundle_for_outward": 1},
+	)
+	def test_packed_row_bundle_made_at_submit_rejects_an_expired_batch(self):
+		from erpnext.controllers.stock_controller import BatchExpiredError
+
+		component = make_item(
+			properties={
+				"is_stock_item": 1,
+				"has_serial_no": 1,
+				"serial_no_series": "TPSE-.#####",
+				"has_batch_no": 1,
+				"create_new_batch": 1,
+				"batch_number_series": "TPBE-.#####",
+			}
+		).name
+		bundle = make_item(properties={"is_stock_item": 0}).name
+		make_product_bundle(bundle, [component])
+		se = make_stock_entry(item_code=component, target="_Test Warehouse - _TC", qty=2, basic_rate=100)
+		batch_no = get_batch_from_bundle(se.items[0].serial_and_batch_bundle)
+		frappe.db.set_value("Batch", batch_no, "expiry_date", add_days(today(), -1))
+
+		dn = create_delivery_note(item_code=bundle, qty=1, do_not_submit=True)
+		self.assertRaises(BatchExpiredError, dn.submit)
 
 	@change_settings(
 		"Stock Settings",
@@ -2562,6 +2804,7 @@ class TestDeliveryNote(FrappeTestCase):
 		dn.save()
 		dn.remove(dn.items[0])
 		dn.save()
+		dn.submit()
 
 		self.assertEqual(len(get_serial_nos_from_bundle(dn.packed_items[0].serial_and_batch_bundle)), 2)
 
@@ -4156,6 +4399,55 @@ class TestDeliveryNote(FrappeTestCase):
 				for d in bundle_data:
 					self.assertEqual(d.incoming_rate, serial_no_valuation[d.serial_no])
 
+	@change_settings(
+		"Stock Settings",
+		{"use_serial_batch_fields": 1, "auto_create_serial_and_batch_bundle_for_outward": 1},
+	)
+	@change_settings("Selling Settings", {"allow_multiple_items": 1})
+	def test_auto_set_serial_no_skips_serial_nos_taken_by_a_packed_item(self):
+		item, bundle, serial_nos = make_bundle_of_a_serial_item("TRPS-.#####")
+
+		dn = create_delivery_note(item_code=bundle, qty=2, do_not_submit=True)
+		dn.packed_items[0].update({"serial_no": "\n".join(serial_nos[:2]), "use_serial_batch_fields": 1})
+		dn.append("items", get_serial_batch_item_row(item, 1))
+		dn.save()
+
+		self.assertEqual(dn.items[1].serial_no, serial_nos[2])
+
+	@change_settings(
+		"Stock Settings",
+		{"use_serial_batch_fields": 1, "auto_create_serial_and_batch_bundle_for_outward": 1},
+	)
+	@change_settings("Selling Settings", {"allow_multiple_items": 1})
+	def test_auto_set_serial_no_skips_a_packed_item_of_a_removed_bundle_row(self):
+		item, bundle, serial_nos = make_bundle_of_a_serial_item("TRPX-.#####")
+
+		dn = create_delivery_note(item_code=bundle, qty=1, do_not_submit=True)
+		dn.packed_items[0].update({"serial_no": serial_nos[0], "use_serial_batch_fields": 1})
+		dn.save()
+		dn.set("items", [get_serial_batch_item_row(item, 3)])
+		dn.save()
+
+		self.assertEqual(sorted(dn.items[0].serial_no.split("\n")), sorted(serial_nos))
+
+	@change_settings(
+		"Stock Settings",
+		{"use_serial_batch_fields": 1, "auto_create_serial_and_batch_bundle_for_outward": 1},
+	)
+	@change_settings("Selling Settings", {"allow_multiple_items": 1})
+	def test_auto_set_serial_no_skips_serial_nos_taken_by_a_packed_item_of_a_new_mapped_dn(self):
+		from erpnext.selling.doctype.sales_order.sales_order import make_delivery_note
+
+		item, bundle, serial_nos = make_bundle_of_a_serial_item("TRMP-.#####")
+		so = make_sales_order(item_code=bundle, qty=2, warehouse="_Test Warehouse - _TC")
+
+		dn = make_delivery_note(so.name)
+		dn.packed_items[0].update({"serial_no": "\n".join(serial_nos[:2]), "use_serial_batch_fields": 1})
+		dn.append("items", get_serial_batch_item_row(item, 1))
+		dn.insert()
+
+		self.assertEqual(dn.items[1].serial_no, serial_nos[2])
+
 	def test_auto_set_serial_batch_for_draft_dn(self):
 		frappe.db.set_single_value("Stock Settings", "auto_create_serial_and_batch_bundle_for_outward", 1)
 		frappe.db.set_single_value("Stock Settings", "pick_serial_and_batch_based_on", "FIFO")
@@ -5547,6 +5839,50 @@ def make_so_with_reserved_produced_serial_no():
 	)
 
 	return so, reserved, unreserved
+
+
+def make_bundle_of_a_batch_item(batch_number_series):
+	"""A batch item with two batches of 10 in _Test Warehouse - _TC and a Product Bundle of it."""
+	item = make_item(
+		properties={
+			"is_stock_item": 1,
+			"has_batch_no": 1,
+			"create_new_batch": 1,
+			"batch_number_series": batch_number_series,
+		}
+	).name
+	bundle = make_item(properties={"is_stock_item": 0}).name
+	make_product_bundle(bundle, [item])
+	batches = [
+		get_batch_from_bundle(
+			make_stock_entry(item_code=item, target="_Test Warehouse - _TC", qty=10, basic_rate=100)
+			.items[0]
+			.serial_and_batch_bundle
+		)
+		for _ in range(2)
+	]
+	return item, bundle, *batches
+
+
+def get_serial_batch_item_row(item, qty):
+	return {
+		"item_code": item,
+		"qty": qty,
+		"rate": 100,
+		"warehouse": "_Test Warehouse - _TC",
+		"use_serial_batch_fields": 1,
+	}
+
+
+def make_bundle_of_a_serial_item(serial_no_series):
+	"""A serial item with 3 serial nos in _Test Warehouse - _TC and a Product Bundle of it."""
+	item = make_item(
+		properties={"is_stock_item": 1, "has_serial_no": 1, "serial_no_series": serial_no_series}
+	).name
+	bundle = make_item(properties={"is_stock_item": 0}).name
+	make_product_bundle(bundle, [item])
+	se = make_stock_entry(item_code=item, target="_Test Warehouse - _TC", qty=3, basic_rate=100)
+	return item, bundle, get_serial_nos_from_bundle(se.items[0].serial_and_batch_bundle)
 
 
 def create_delivery_note(**args):

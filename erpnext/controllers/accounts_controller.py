@@ -68,8 +68,11 @@ from erpnext.controllers.sales_and_purchase_return import validate_return
 from erpnext.exceptions import InvalidCurrency
 from erpnext.selling.doctype.party_specific_item.party_specific_item import get_party_specific_items
 from erpnext.setup.utils import get_exchange_rate
-from erpnext.stock.doctype.item.item import get_uom_conv_factor
-from erpnext.stock.doctype.packed_item.packed_item import make_packing_list
+from erpnext.stock.doctype.item.item import get_uom_conv_factor, validate_item_uoms
+from erpnext.stock.doctype.packed_item.packed_item import (
+	get_packed_items_of_order_rows,
+	make_packing_list,
+)
 from erpnext.stock.get_item_details import (
 	NOT_APPLICABLE_TAX,
 	_get_bin_details,
@@ -2990,7 +2993,6 @@ class AccountsController(TransactionBase):
 				"invoice_portion": schedule.invoice_portion,
 				"mode_of_payment": schedule.mode_of_payment,
 				"description": schedule.description,
-				"paid_amount": schedule.paid_amount,
 				"discount_type": schedule.discount_type,
 				"discount": schedule.discount,
 				"discount_date": schedule.discount_date,
@@ -4166,8 +4168,8 @@ def get_payment_term_details(
 		term_details.due_date = get_due_date(term, posting_date)
 		term_details.discount_date = get_discount_date(term, posting_date)
 
-	if getdate(term_details.due_date) < getdate(posting_date):
-		term_details.due_date = posting_date
+	if getdate(term_details.due_date) < getdate(bill_date or posting_date):
+		term_details.due_date = bill_date or posting_date
 
 	return term_details
 
@@ -4401,6 +4403,11 @@ def update_bin_on_delete(rows, parent):
 		frappe.get_doc("Material Request", material_request).update_requested_qty(items)
 
 
+def validate_changed_uoms(parent, data, child_docname) -> None:
+	current_uoms = {row.name: row.uom for row in parent.get(child_docname)}
+	validate_item_uoms([frappe._dict(d) for d in data if d.get("uom") != current_uoms.get(d.get("docname"))])
+
+
 def validate_blanket_order_changes(parent, data) -> None:
 	if parent.doctype not in ("Sales Order", "Purchase Order"):
 		return
@@ -4587,6 +4594,17 @@ def update_child_qty_rate(
 					)
 				)
 
+	def validate_item_codes_unchanged(doc, data):
+		current_rows = {row.name: row for row in doc.items}
+		for d in data:
+			row = current_rows.get(d.get("docname"))
+			if row and d.get("item_code") and d.get("item_code") != row.item_code:
+				frappe.throw(
+					_(
+						"Row #{0}: Cannot change the item of an existing row from {1} to {2}. Remove the row and add a new one instead."
+					).format(row.idx, frappe.bold(row.item_code), frappe.bold(d.get("item_code")))
+				)
+
 	def validate_workflow_conditions(doc):
 		workflow = get_workflow_name(doc.doctype)
 		if not workflow:
@@ -4766,7 +4784,13 @@ def update_child_qty_rate(
 	rows_with_kept_reservation = get_rows_with_kept_reservation(parent)
 	validate_parent_status(parent)
 	validate_rows_belong_to_parent(parent, data)
+	validate_item_codes_unchanged(parent, data)
 	validate_blanket_order_changes(parent, data)
+	validate_changed_uoms(parent, data, child_docname)
+
+	packed_items_before_update = {}
+	if parent_doctype == "Sales Order":
+		packed_items_before_update = get_packed_items_of_order_rows({row.name for row in parent.items})
 
 	if parent_doctype == "Quotation":
 		ordered_items = get_ordered_items(parent.name)
@@ -4947,13 +4971,18 @@ def update_child_qty_rate(
 	parent.set_total_in_words()
 	parent.validate_party_specific_items()
 	if parent_doctype == "Sales Order":
-		make_packing_list(parent)
+		make_packing_list(parent, packed_items_before_update)
 		parent.set_gross_profit()
 	elif parent_doctype == "Quotation":
 		make_packing_list(parent)
 	frappe.get_doc("Authorization Control").validate_approving_authority(
 		parent.doctype, parent.company, parent.base_grand_total, parent
 	)
+
+	if parent_doctype in ("Sales Order", "Quotation"):
+		parent.validate_max_discount()
+	if parent_doctype in ("Sales Order", "Purchase Order"):
+		parent.validate_maintain_same_rate()
 
 	if parent_doctype != "Supplier Quotation":
 		parent.set_payment_schedule()

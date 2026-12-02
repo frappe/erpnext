@@ -79,6 +79,16 @@ class TestSerialandBatchBundle(FrappeTestCase):
 			frappe.db.get_column_index("tabSerial and Batch Bundle", "voucher_type", unique=False)
 		)
 
+	def test_serial_no_is_indexed_with_posting_datetime(self):
+		if frappe.db.db_type != "mariadb":
+			self.skipTest("MariaDB index names")
+
+		self.assertTrue(frappe.db.has_index("tabSerial and Batch Entry", "serial_no_posting_datetime_index"))
+		self.assertFalse(frappe.db.get_column_index("tabSerial and Batch Entry", "serial_no", unique=False))
+		self.assertFalse(
+			frappe.db.has_index("tabSerial and Batch Entry", "warehouse_serial_no_posting_datetime_index")
+		)
+
 	def test_serial_availability_at_posting_cutoff(self):
 		from erpnext.stock.doctype.stock_reconciliation.stock_reconciliation import get_stock_balance_for
 
@@ -335,6 +345,54 @@ class TestSerialandBatchBundle(FrappeTestCase):
 			"Stock Ledger Entry", {"voucher_no": issue.name, "is_cancelled": 0}, "stock_value_difference"
 		)
 		self.assertEqual(flt(stock_value_difference, 2), -300)
+
+	def test_outward_serial_rate_ignores_inward_of_other_warehouse(self):
+		from erpnext.stock.serial_batch_bundle import SerialNoValuation
+
+		item_code, serial_no_ids = self.make_serials_received_again_in_other_warehouse()
+		sle = frappe._dict(
+			{"item_code": item_code, "warehouse": "_Test Warehouse - _TC", "serial_nos": serial_no_ids}
+		)
+		with patch.object(frappe.db, "sql", wraps=frappe.db.sql) as queries:
+			self.assertEqual(SerialNoValuation(sle=sle).stock_value_change, 200)
+
+		if frappe.db.db_type == "mariadb":
+			query, values = next(
+				call.args[:2]
+				for call in queries.call_args_list
+				if "`incoming_rate`" in str(call.args[0])
+				and "FROM `tabSerial and Batch Entry`" in str(call.args[0])
+			)
+			plan = frappe.db.sql(f"EXPLAIN {query}", values, as_dict=True)[0]
+			self.assertNotIn("warehouse_serial_no_posting_datetime_index", plan.possible_keys or "")
+
+	def make_serials_received_again_in_other_warehouse(self):
+		item_code = make_item(
+			"_Test Serial Rate Other Warehouse Item",
+			{"has_serial_no": 1, "serial_no_series": "TEST-SER-ROW-.#####", "is_stock_item": 1},
+		).name
+		warehouse = "_Test Warehouse - _TC"
+		receipt = make_stock_entry(
+			item_code=item_code, qty=2, rate=100, target=warehouse, posting_date=add_days(today(), -10)
+		)
+		serial_no_ids = get_serial_nos_from_bundle(receipt.items[0].serial_and_batch_bundle)
+		serial_nos = [frappe.db.get_value("Serial No", name, "serial_no") for name in serial_no_ids]
+		for days, rate, target, source in (
+			(-8, 0, None, warehouse),
+			(-6, 150, "_Test Warehouse 1 - _TC", None),
+		):
+			make_stock_entry(
+				item_code=item_code,
+				qty=2,
+				rate=rate,
+				target=target,
+				source=source,
+				serial_no=serial_nos,
+				posting_date=add_days(today(), days),
+				use_serial_batch_fields=1,
+			)
+
+		return item_code, serial_no_ids
 
 	def test_repost_values_serial_without_later_inward_on_same_posting_datetime(self):
 		item_code = make_item(
@@ -3103,3 +3161,92 @@ class TestSerialandBatchBundlePermissions(FrappeTestCase):
 				self.fail("a user inside the fence was refused")
 			except frappe.ValidationError:
 				pass
+
+
+class TestBatchPickerPermissions(FrappeTestCase):
+	@classmethod
+	def setUpClass(cls):
+		super().setUpClass()
+		cls.warehouses = ("_Test Warehouse - _TC", "_Test Warehouse 1 - _TC")
+		cls.batch_item = make_item(
+			"_Test Batch Picker Item",
+			{
+				"has_batch_no": 1,
+				"create_new_batch": 1,
+				"batch_number_series": "BPP-.#####",
+				"is_stock_item": 1,
+			},
+		).name
+		cls.serial_item = make_item(
+			"_Test Serial Picker Item",
+			{"has_serial_no": 1, "serial_no_series": "BPPS-.#####", "is_stock_item": 1},
+		).name
+		for warehouse in cls.warehouses:
+			make_stock_entry(item_code=cls.batch_item, target=warehouse, qty=5, rate=100)
+			make_stock_entry(item_code=cls.serial_item, target=warehouse, qty=3, rate=100)
+		cls.fenced = make_fenced_user(
+			"batch-picker-fenced@example.com", ["Stock User"], [("Warehouse", cls.warehouses[1])]
+		)
+		cls.no_stock_role = make_fenced_user("batch-picker-projects@example.com", ["Projects User"])
+		cls.website_user = make_fenced_user("batch-picker-website@example.com", [])
+
+	def get_auto_data(self, item, flag, qty, warehouse=None):
+		from erpnext.stock.doctype.serial_and_batch_bundle.serial_and_batch_bundle import get_auto_data
+
+		rows = get_auto_data(item_code=item, qty=qty, warehouse=warehouse, **{flag: 1})
+		return [(row.warehouse, row.get("qty", 1)) for row in rows]
+
+	def get_batch_qty(self, warehouse=None):
+		from erpnext.controllers.queries import get_batch_no
+
+		filters = {"item_code": self.batch_item, "warehouse": warehouse}
+		return sum(row[1] for row in get_batch_no("Batch", "", "name", 0, 20, filters))
+
+	def test_get_auto_data_fills_quantity_from_allowed_warehouses(self):
+		self.assertEqual(self.get_auto_data(self.batch_item, "has_batch_no", 5), [(self.warehouses[0], 5)])
+		self.assertEqual(
+			self.get_auto_data(self.serial_item, "has_serial_no", 2), [(self.warehouses[0], 1)] * 2
+		)
+		with as_user(self.fenced):
+			self.assertEqual(
+				self.get_auto_data(self.batch_item, "has_batch_no", 4), [(self.warehouses[1], 4)]
+			)
+			self.assertEqual(
+				self.get_auto_data(self.serial_item, "has_serial_no", 2), [(self.warehouses[1], 1)] * 2
+			)
+			self.assertRaises(
+				frappe.PermissionError,
+				self.get_auto_data,
+				self.batch_item,
+				"has_batch_no",
+				1,
+				self.warehouses[0],
+			)
+
+		for user in (self.no_stock_role, self.website_user):
+			with as_user(user):
+				self.assertRaises(
+					frappe.PermissionError, self.get_auto_data, self.batch_item, "has_batch_no", 1
+				)
+
+	def test_get_batch_no_returns_only_allowed_warehouses(self):
+		self.assertEqual(self.get_batch_qty(), 10)
+		with as_user(self.fenced):
+			self.assertEqual(self.get_batch_qty(), 5)
+			self.assertEqual(self.get_batch_qty(self.warehouses[1]), 5)
+			self.assertRaises(frappe.PermissionError, self.get_batch_qty, self.warehouses[0])
+
+		for user in (self.no_stock_role, self.website_user):
+			with as_user(user):
+				self.assertRaises(frappe.PermissionError, self.get_batch_qty)
+				self.assertRaises(frappe.PermissionError, self.get_batch_qty, self.warehouses[1])
+
+	def test_batch_pickers_check_item_permission(self):
+		with as_user(
+			make_fenced_user("batch-picker-item@example.com", ["Stock User"], [("Item", self.serial_item)])
+		):
+			self.assertRaises(frappe.PermissionError, self.get_auto_data, self.batch_item, "has_batch_no", 1)
+			self.assertRaises(frappe.PermissionError, self.get_batch_qty)
+			self.assertEqual(
+				self.get_auto_data(self.serial_item, "has_serial_no", 1), [(self.warehouses[0], 1)]
+			)

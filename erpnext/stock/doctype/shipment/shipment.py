@@ -255,6 +255,7 @@ def get_company_contact(user: str):
 		[
 			"first_name",
 			"last_name",
+			"full_name",
 			"email",
 			"phone",
 			"mobile_no",

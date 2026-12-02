@@ -491,9 +491,14 @@ def get_mapped_subcontracting_receipt(source_name, target_doc=None):
 				"postprocess": update_item,
 				"condition": lambda doc: abs(doc.received_qty) < abs(doc.qty),
 			},
+			"Landed Cost Taxes and Charges": {
+				"doctype": "Landed Cost Taxes and Charges",
+				"field_map": {"name": "subcontracting_order_cost"},
+			},
 		},
 		target_doc,
 	)
+	target_doc.set_additional_costs()
 
 	return target_doc
 

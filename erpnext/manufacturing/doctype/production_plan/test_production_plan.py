@@ -899,6 +899,94 @@ class TestProductionPlan(FrappeTestCase):
 
 		self.assertRaisesRegex(frappe.ValidationError, "does not belong to Item", pln.save)
 
+	def test_row_warehouse_of_another_company_is_rejected(self):
+		from erpnext.stock.utils import InvalidWarehouseCompany
+
+		fg_item = make_item(properties={"is_stock_item": 1}).name
+		rm_item = make_item(properties={"is_stock_item": 1}).name
+		make_bom(item=fg_item, raw_materials=[rm_item])
+		other_company_warehouse = "_Test Warehouse 2 - _TC1"
+		plan = create_production_plan(
+			item_code=fg_item,
+			planned_qty=10,
+			warehouse="_Test Warehouse - _TC",
+			do_not_save=1,
+			skip_getting_mr_items=1,
+		)
+		plan.append(
+			"mr_items",
+			{"item_code": rm_item, "warehouse": other_company_warehouse, "quantity": 7},
+		)
+		self.assertRaises(InvalidWarehouseCompany, plan.save)
+
+		plan.set("mr_items", [])
+		plan.append(
+			"sub_assembly_items",
+			{
+				"production_item": rm_item,
+				"fg_warehouse": other_company_warehouse,
+				"type_of_manufacturing": "In House",
+				"qty": 5,
+			},
+		)
+		self.assertRaises(InvalidWarehouseCompany, plan.save)
+
+		plan.set("sub_assembly_items", [])
+		plan.po_items[0].warehouse = other_company_warehouse
+		self.assertRaises(InvalidWarehouseCompany, plan.save)
+
+		plan.po_items[0].warehouse = "_Test Warehouse - _TC"
+		for fieldname in ("for_warehouse", "sub_assembly_warehouse"):
+			plan.set(fieldname, other_company_warehouse)
+			self.assertRaises(InvalidWarehouseCompany, plan.save)
+			plan.set(fieldname, None)
+
+		plan.append(
+			"mr_items",
+			{
+				"item_code": rm_item,
+				"warehouse": "_Test Warehouse - _TC",
+				"from_warehouse": other_company_warehouse,
+				"material_request_type": "Material Transfer",
+				"quantity": 7,
+			},
+		)
+		self.assertRaises(InvalidWarehouseCompany, plan.save)
+
+	def test_row_warehouse_of_plan_company_reserves_bin_on_submit(self):
+		fg_item = make_item(properties={"is_stock_item": 1}).name
+		rm_item = make_item(properties={"is_stock_item": 1}).name
+		make_bom(item=fg_item, raw_materials=[rm_item])
+		warehouse = "_Test Warehouse - _TC"
+		plan = create_production_plan(
+			item_code=fg_item,
+			planned_qty=10,
+			warehouse=warehouse,
+			do_not_save=1,
+			skip_getting_mr_items=1,
+		)
+		plan.append(
+			"mr_items",
+			{"item_code": rm_item, "warehouse": warehouse, "quantity": 7, "required_bom_qty": 7},
+		)
+
+		def reserved_qty():
+			return flt(
+				frappe.db.get_value(
+					"Bin",
+					{"item_code": rm_item, "warehouse": warehouse},
+					"reserved_qty_for_production_plan",
+				)
+			)
+
+		reserved_before = reserved_qty()
+		plan.insert()
+		plan.submit()
+		self.assertEqual(reserved_qty() - reserved_before, 7)
+
+		plan.cancel()
+		self.assertEqual(reserved_qty(), reserved_before)
+
 	def test_get_warehouse_list_group(self):
 		"Check if required child warehouses are returned."
 		warehouse_json = '[{"warehouse":"_Test Warehouse Group - _TC"}]'
@@ -1168,6 +1256,57 @@ class TestProductionPlan(FrappeTestCase):
 		pln.reload()
 		self.assertEqual(pln.po_items[0].ordered_qty, 0)
 
+	def test_sub_assembly_work_order_not_counted_against_sales_order_qty(self):
+		"""Sub-assembly Work Orders do not use up the Sales Order qty of the same item sold on its own."""
+		rm = make_item("_Test SO SubAsm RM", {"is_stock_item": 1, "valuation_rate": 100}).name
+		sub = make_item("_Test SO SubAsm Sub", {"is_stock_item": 1, "valuation_rate": 100}).name
+		fg = make_item("_Test SO SubAsm FG", {"is_stock_item": 1, "valuation_rate": 100}).name
+		make_bom(item=sub, raw_materials=[rm])
+		make_bom(item=fg, raw_materials=[sub])
+
+		so = make_sales_order(
+			item_list=[
+				{"item_code": fg, "qty": 2, "rate": 100, "warehouse": "_Test Warehouse - _TC"},
+				{"item_code": sub, "qty": 5, "rate": 100, "warehouse": "_Test Warehouse - _TC"},
+			]
+		)
+		pln = create_production_plan(
+			sales_order=so,
+			get_items_from="Sales Order",
+			sub_assembly_warehouse="Work In Progress - _TC",
+			skip_getting_mr_items=True,
+			do_not_submit=True,
+		)
+		pln.get_sub_assembly_items()
+		pln.submit()
+		pln.make_work_order()
+
+		work_orders = frappe.get_all(
+			"Work Order",
+			filters={"production_plan": pln.name, "production_item": sub},
+			fields=["name", "qty", "sales_order", "production_plan_sub_assembly_item"],
+		)
+		sub_assembly_wo = next(wo for wo in work_orders if wo.production_plan_sub_assembly_item)
+		sold_qty_wo = next(wo for wo in work_orders if not wo.production_plan_sub_assembly_item)
+		self.assertEqual((sub_assembly_wo.qty, sub_assembly_wo.sales_order), (2, so.name))
+		self.assertEqual(sold_qty_wo.qty, 5)
+
+		for name in (sub_assembly_wo.name, sold_qty_wo.name):
+			wo = frappe.get_doc("Work Order", name)
+			wo.update(
+				{
+					"wip_warehouse": "Work In Progress - _TC",
+					"fg_warehouse": "Finished Goods - _TC",
+					"source_warehouse": "_Test Warehouse - _TC",
+				}
+			)
+			wo.submit()
+
+		# The qty sold is still capped
+		extra = frappe.copy_doc(wo)
+		extra.update({"qty": 1, "production_plan": None, "production_plan_item": None})
+		self.assertRaises(OverProductionError, extra.insert)
+
 	def test_production_plan_pending_qty_with_sales_order(self):
 		"""
 		Test Prod Plan impact via: SO -> Prod Plan -> WO -> SE -> SE (cancel)
@@ -1346,12 +1485,20 @@ class TestProductionPlan(FrappeTestCase):
 			wo_doc = frappe.get_doc("Work Order", work_order)
 			if wo_doc.production_plan_item:
 				wo_doc.update(
-					{"wip_warehouse": "Work In Progress - _TC", "fg_warehouse": "Finished Goods - _TC"}
+					{
+						"wip_warehouse": "Work In Progress - _TC",
+						"fg_warehouse": "Finished Goods - _TC",
+						"source_warehouse": "Work In Progress - _TC",
+					}
 				)
 				fg_wo = wo_doc.name
 			else:
 				wo_doc.update(
-					{"wip_warehouse": "Work In Progress - _TC", "fg_warehouse": "Work In Progress - _TC"}
+					{
+						"wip_warehouse": "Work In Progress - _TC",
+						"fg_warehouse": "Work In Progress - _TC",
+						"source_warehouse": "Work In Progress - _TC",
+					}
 				)
 				sa_wo = wo_doc.name
 			wo_doc.submit()
@@ -2945,9 +3092,12 @@ class TestProductionPlan(FrappeTestCase):
 		self.assertEqual(get_reserved_qty_for_production_plan(rm_item, second_warehouse), 0)
 
 	def test_plan_reservation_kept_for_work_order_without_source_warehouse(self):
+		from unittest.mock import patch
+
 		from erpnext.manufacturing.doctype.production_plan.production_plan import (
 			get_reserved_qty_for_production_plan,
 		)
+		from erpnext.manufacturing.doctype.work_order.work_order import WorkOrder
 
 		rm_item = make_item(properties={"is_stock_item": 1, "valuation_rate": 10}).name
 		fg_item = make_item(properties={"is_stock_item": 1, "valuation_rate": 10}).name
@@ -2955,7 +3105,9 @@ class TestProductionPlan(FrappeTestCase):
 		make_bom(item=fg_item, raw_materials=[rm_item], source_warehouse=plan_warehouse)
 		plan = create_production_plan(item_code=fg_item, planned_qty=10, ignore_existing_ordered_qty=1)
 
-		submit_work_order_from_plan(plan, 5, None)
+		# an order submitted before source warehouses were required
+		with patch.object(WorkOrder, "validate_warehouse"):
+			submit_work_order_from_plan(plan, 5, None)
 
 		self.assertEqual(get_reserved_qty_for_production_plan(rm_item, plan_warehouse), 10)
 		self.assertEqual(
@@ -3006,7 +3158,9 @@ class TestProductionPlan(FrappeTestCase):
 		self.assertEqual(bin.reserved_qty_for_production_plan, 5)
 
 	def test_plan_reservation_released_when_last_work_order_is_closed(self):
-		from erpnext.manufacturing.doctype.work_order.work_order import close_work_order
+		from unittest.mock import patch
+
+		from erpnext.manufacturing.doctype.work_order.work_order import WorkOrder, close_work_order
 
 		plan, work_order = make_plan_with_sub_assembly()
 		work_order.submit()
@@ -3017,7 +3171,9 @@ class TestProductionPlan(FrappeTestCase):
 			"Work Order", {"production_plan": plan.name, "production_item": sub_assembly.production_item}
 		)
 		sub_assembly_work_order.wip_warehouse = "_Test Warehouse 2 - _TC"
-		sub_assembly_work_order.submit()
+		# an order submitted before source warehouses were required
+		with patch.object(WorkOrder, "validate_warehouse"):
+			sub_assembly_work_order.submit()
 
 		make_stock_entry(
 			item_code=sub_assembly.production_item, qty=5, rate=10, target=work_order.source_warehouse
@@ -3630,6 +3786,95 @@ class TestProductionPlan(FrappeTestCase):
 		self.assertEqual(warehouse_row[header.index("Warehouse")], "Finished Goods - _TC")
 		self.assertEqual(flt(warehouse_row[header.index("Available Qty In Hand")]), 7)
 		self.assertEqual(flt(warehouse_row[header.index("Planned Qty")]), 4)
+
+	def test_no_transfer_from_receiving_warehouse_to_itself(self):
+		rm_item = make_item(
+			properties={
+				"is_stock_item": 1,
+				"item_defaults": [{"company": "_Test Company", "default_warehouse": "Stores - _TC"}],
+			}
+		).name
+		fg_item = make_item(properties={"is_stock_item": 1}).name
+		make_bom(item=fg_item, raw_materials=[rm_item], rm_qty=2, currency="INR")
+		make_stock_entry(item_code=rm_item, target="Stores - _TC", qty=7, rate=100)
+
+		plan = create_production_plan(
+			item_code=fg_item,
+			planned_qty=10,
+			skip_getting_mr_items=True,
+			do_not_submit=1,
+		)
+		items = get_items_for_material_requests(
+			plan.as_dict(), warehouses=[{"warehouse": "Stores - _TC"}], get_parent_warehouse_data=True
+		)
+
+		# 7 of the 20 needed is already in Stores, so only 13 is bought
+		self.assertEqual(
+			[(d["material_request_type"], d.get("from_warehouse"), d["quantity"]) for d in items],
+			[("Purchase", None, 13)],
+		)
+
+	def test_receiving_warehouse_does_not_crowd_out_transfer_stock(self):
+		rm_item = make_item(
+			properties={
+				"is_stock_item": 1,
+				"item_defaults": [{"company": "_Test Company", "default_warehouse": "Stores - _TC"}],
+			}
+		).name
+		fg_item = make_item(properties={"is_stock_item": 1}).name
+		make_bom(item=fg_item, raw_materials=[rm_item], rm_qty=2, currency="INR")
+		make_stock_entry(item_code=rm_item, target="Stores - _TC", qty=7, rate=100)
+		make_stock_entry(item_code=rm_item, target="_Test Warehouse - _TC", qty=20, rate=100)
+
+		plan = create_production_plan(
+			item_code=fg_item,
+			planned_qty=10,
+			skip_getting_mr_items=True,
+			do_not_submit=1,
+		)
+		items = get_items_for_material_requests(
+			plan.as_dict(),
+			warehouses=[{"warehouse": "Stores - _TC"}, {"warehouse": "_Test Warehouse - _TC"}],
+			get_parent_warehouse_data=True,
+		)
+
+		# Stores is listed first, but the 13 short is all transferred from _Test Warehouse
+		self.assertEqual(
+			[(d["material_request_type"], d.get("from_warehouse"), d["quantity"]) for d in items],
+			[("Material Transfer", "_Test Warehouse - _TC", 13)],
+		)
+
+	def test_selected_item_group_warehouse_counts_as_available(self):
+		item_group = frappe.get_doc(
+			{
+				"doctype": "Item Group",
+				"item_group_name": "_Test PP Receiving Group",
+				"parent_item_group": "All Item Groups",
+				"item_group_defaults": [{"company": "_Test Company", "default_warehouse": "Stores - _TC"}],
+			}
+		).insert()
+		rm_item = make_item(properties={"is_stock_item": 1, "item_group": item_group.name}).name
+		# no item default, so the item group's Stores receives the material
+		frappe.db.delete("Item Default", {"parent": rm_item})
+		fg_item = make_item(properties={"is_stock_item": 1}).name
+		make_bom(item=fg_item, raw_materials=[rm_item], rm_qty=2, currency="INR")
+		make_stock_entry(item_code=rm_item, target="Stores - _TC", qty=7, rate=100)
+
+		plan = create_production_plan(
+			item_code=fg_item,
+			planned_qty=10,
+			skip_getting_mr_items=True,
+			do_not_submit=1,
+		)
+		items = get_items_for_material_requests(
+			plan.as_dict(), warehouses=[{"warehouse": "Stores - _TC"}], get_parent_warehouse_data=True
+		)
+
+		# 7 of the 20 needed is already in Stores, so only 13 is bought
+		self.assertEqual(
+			[(d["material_request_type"], d["warehouse"], d["quantity"]) for d in items],
+			[("Purchase", "Stores - _TC", 13)],
+		)
 
 	def test_requested_sub_assembly_components_are_not_requested(self):
 		for item in (

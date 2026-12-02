@@ -19,7 +19,13 @@ from pypika.terms import ExistsCriterion
 from erpnext.selling.doctype.sales_order.sales_order import (
 	make_delivery_note as create_delivery_note_from_sales_order,
 )
-from erpnext.stock.doctype.packed_item.packed_item import get_packed_items_of_order_rows
+from erpnext.stock.doctype.packed_item.packed_item import (
+	get_component_stock_qty_per_unit,
+	get_ordered_qty_per_unit,
+	get_packed_items_of_order_rows,
+	get_product_bundle_items,
+	pop_order_packed_item,
+)
 from erpnext.stock.doctype.serial_and_batch_bundle.serial_and_batch_bundle import (
 	get_auto_batch_nos,
 	get_batch_qty_for_stock,
@@ -34,6 +40,7 @@ from erpnext.stock.serial_batch_bundle import (
 	get_serial_nos_from_bundle,
 	set_bundle_header_values,
 )
+from erpnext.utilities.query import get_user_permission_conditions_qb
 from erpnext.utilities.transaction_base import TransactionBase
 
 
@@ -506,7 +513,7 @@ class PickList(TransactionBase):
 		if total_transferred <= 0:
 			return None
 
-		if total_transferred >= total_picked:
+		if all(flt(row.transferred_qty) >= flt(row.picked_qty) for row in self.locations):
 			return "Completed"
 
 		return "Partially Transferred"
@@ -845,18 +852,22 @@ class PickList(TransactionBase):
 			item.idx = idx
 
 	def update_bundle_picked_qty(self):
-		"""Set each bundle's Picked Qty to the whole bundles that all Pick Lists picked of its components."""
-		precision = frappe.get_precision("Stock Ledger Entry", "qty_after_transaction") or 6
-		for so_row, packed_items in get_packed_items_of_order_rows(self._get_product_bundles()).items():
-			picked_qty = min(
+		"""Set each bundle's Picked Qty to the whole bundles that all Pick Lists picked of its stock components."""
+		product_bundles = self._get_product_bundles()
+		product_bundle_qty_map = self._get_product_bundle_qty_map(product_bundles)
+		for so_row, packed_items in get_packed_items_of_order_rows(product_bundles).items():
+			picked_qty = defaultdict(float)
+			for row in packed_items:
+				picked_qty[row.item_code] += flt(row.picked_qty)
+
+			bundle_qty = min(
 				(
-					int(flt(flt(row.picked_qty) / row.qty_per_unit, precision))
-					for row in packed_items
-					if row.qty_per_unit
+					get_whole_bundle_count(picked_qty[item_code], qty_per_bundle)
+					for item_code, qty_per_bundle in product_bundle_qty_map[so_row].items()
 				),
 				default=0,
 			)
-			frappe.db.set_value("Sales Order Item", so_row, "picked_qty", picked_qty)
+			frappe.db.set_value("Sales Order Item", so_row, "picked_qty", bundle_qty)
 
 	def get_own_vouchers(self):
 		"""Vouchers whose stock reservations this pick list may pick."""
@@ -935,6 +946,8 @@ class PickList(TransactionBase):
 	def _get_pick_list_items(self, items):
 		pi = frappe.qb.DocType("Pick List")
 		pi_item = frappe.qb.DocType("Pick List Item")
+		pending_qty = pi_item.picked_qty - pi_item.delivered_qty - pi_item.transferred_qty
+		is_picked = (pi_item.picked_qty > 0) & (pi_item.docstatus == 1)
 		query = (
 			frappe.qb.from_(pi)
 			.inner_join(pi_item)
@@ -947,10 +960,8 @@ class PickList(TransactionBase):
 				pi_item.serial_no,
 				(
 					Case()
-					.when(
-						(pi_item.picked_qty > 0) & (pi_item.docstatus == 1),
-						pi_item.picked_qty - pi_item.delivered_qty - pi_item.transferred_qty,
-					)
+					.when(is_picked & (pending_qty > 0), pending_qty)
+					.when(is_picked, 0)
 					.else_(pi_item.stock_qty)
 				).as_("picked_qty"),
 			)
@@ -960,7 +971,7 @@ class PickList(TransactionBase):
 				& (pi.status != "Completed")
 				& (pi.status != "Cancelled")
 				& (pi_item.docstatus != 2)
-				& ExistsCriterion(get_delivered_sales_order_item_query(pi_item)).negate()
+				& ExistsCriterion(get_settled_sales_order_item_query(pi_item)).negate()
 			)
 		)
 
@@ -984,30 +995,50 @@ class PickList(TransactionBase):
 		)
 		return [name for name in so_item_names if name in existing]
 
-	def _get_product_bundle_qty_map(self, so_rows) -> dict[str, dict[str, float]]:
-		"""Component stock qty per bundle, by Sales Order row and item, as the order packed it."""
-		qty_map = defaultdict(lambda: defaultdict(float))
-		for so_row, packed_items in get_packed_items_of_order_rows(so_rows).items():
-			for row in packed_items:
-				if row.qty_per_unit:
-					qty_map[so_row][row.item_code] += row.qty_per_unit
+	def _get_product_bundle_qty_map(self, so_rows) -> dict[str, dict[str, list[float]]]:
+		"""Stock component qty per bundle of each packed row, by Sales Order row and item, as a delivery packs it."""
+		bundles = get_packed_items_of_order_rows(so_rows)
+		if not bundles:
+			return {}
+
+		item_codes = {row.item_code for packed_items in bundles.values() for row in packed_items}
+		stock_items = set(
+			frappe.get_all(
+				"Item", filters={"name": ("in", list(item_codes)), "is_stock_item": 1}, pluck="name"
+			)
+		)
+		components = {}
+		qty_map = defaultdict(lambda: defaultdict(list))
+		for so_row, packed_items in bundles.items():
+			parent_item = packed_items[0].parent_item
+			if parent_item not in components:
+				components[parent_item] = [
+					(component, get_component_stock_qty_per_unit(component, None))
+					for component in get_product_bundle_items(parent_item)
+				]
+
+			for component, qty_per_unit in components[parent_item]:
+				packed_item = pop_order_packed_item(packed_items, parent_item, component.item_code)
+				if packed_item and component.item_code in stock_items:
+					qty_map[so_row][component.item_code].append(
+						get_ordered_qty_per_unit(qty_per_unit, packed_item)
+					)
 
 		return qty_map
 
 	def _compute_picked_qty_for_bundle(self, bundle_row, bundle_items, pending_only=False) -> int:
-		"""Compute how many full bundles can be created from picked (or picked but undelivered) items."""
-		precision = frappe.get_precision("Stock Ledger Entry", "qty_after_transaction")
-		possible_bundles = {}
+		"""Whole bundles this Pick List's own rows picked (or left undelivered) of every stock component."""
+		picked_qty = defaultdict(float)
 		for item in self.locations:
-			if item.sales_order_item != bundle_row:
-				continue
+			if item.sales_order_item == bundle_row:
+				picked_qty[item.item_code] += flt(item.picked_qty) - (
+					flt(item.delivered_qty) if pending_only else 0
+				)
 
-			if qty_in_bundle := bundle_items.get(item.item_code):
-				qty = flt(item.picked_qty) - (flt(item.delivered_qty) if pending_only else 0)
-				possible_bundles.setdefault(item.item_code, 0)
-				possible_bundles[item.item_code] += qty / qty_in_bundle
-
-		return int(flt(min(possible_bundles.values()), precision or 6)) if possible_bundles else 0
+		return min(
+			(get_whole_bundle_count(picked_qty[item_code], qty) for item_code, qty in bundle_items.items()),
+			default=0,
+		)
 
 	def update_bundle_delivered_qty(self):
 		bundle_locations = defaultdict(list)
@@ -1167,6 +1198,24 @@ def validate_item_locations(pick_list):
 		frappe.throw(_("Add items in the Item Locations table"))
 
 
+def get_whole_bundle_count(qty: float, qty_per_bundle: list[float]) -> int:
+	"""Most whole bundles that fit in ``qty``, with each packed row's qty rounded the way a delivery packs it."""
+	precision = frappe.get_precision("Packed Item", "qty")
+	qty = flt(qty, precision)
+	bundles = int(qty / sum(qty_per_bundle))
+	while get_packed_bundle_qty(bundles + 1, qty_per_bundle, precision) <= qty:
+		bundles += 1
+
+	while bundles and get_packed_bundle_qty(bundles, qty_per_bundle, precision) > qty:
+		bundles -= 1
+
+	return bundles
+
+
+def get_packed_bundle_qty(bundles: int, qty_per_bundle: list[float], precision: int) -> float:
+	return sum(flt(bundles * qty_per_unit, precision) for qty_per_unit in qty_per_bundle)
+
+
 def get_items_with_location_and_quantity(item_doc, item_location_map, docstatus):
 	available_locations = item_location_map.get(item_doc.item_code)
 	locations = []
@@ -1222,12 +1271,19 @@ def get_items_with_location_and_quantity(item_doc, item_location_map, docstatus)
 	return locations
 
 
-def get_delivered_sales_order_item_query(pi_item):
+def get_settled_sales_order_item_query(pi_item):
+	"""Sales Order rows delivered in full or of a closed order, whose pick list rows no longer hold stock."""
+	so = frappe.qb.DocType("Sales Order")
 	so_item = frappe.qb.DocType("Sales Order Item")
 	return (
 		frappe.qb.from_(so_item)
+		.inner_join(so)
+		.on(so.name == so_item.parent)
 		.select(so_item.name)
-		.where((so_item.name == pi_item.sales_order_item) & (so_item.delivered_qty >= so_item.qty))
+		.where(
+			(so_item.name == pi_item.sales_order_item)
+			& ((so_item.delivered_qty >= so_item.qty) | (so.status == "Closed"))
+		)
 	)
 
 
@@ -1602,6 +1658,9 @@ def create_delivery_note(source_name: str, target_doc: str | dict | Document | N
 		delivery_note.flags.ignore_mandatory = True
 		delivery_note.save()
 
+	if not delivery_note:
+		frappe.throw(_("Nothing picked in this Pick List is left to deliver."))
+
 	frappe.msgprint(_("Delivery Note(s) created for the Pick List"))
 	return delivery_note
 
@@ -1689,7 +1748,8 @@ def get_sales_order_taxes(sales_orders):
 
 def create_dn_wo_so(pick_list, delivery_note=None, selected_locations=None):
 	if not delivery_note:
-		delivery_note = frappe.new_doc("Delivery Note")
+		# currency comes from the customer or company, not the global default
+		delivery_note = frappe.new_doc("Delivery Note", currency=None)
 
 	delivery_note.company = pick_list.company
 
@@ -1742,8 +1802,14 @@ def create_dn_for_pick_lists(
 
 	delivery_note = create_dn_from_so(pick_list, sales_orders, delivery_note=target_doc, kwargs=kwargs)
 
-	if not sales_order_arg and not all(item.sales_order for item in pick_list.locations):
-		if isinstance(delivery_note, str):
+	# rows without a Sales Order belong to the Pick List's own customer, if it has one
+	is_other_customer = customer_arg and pick_list.customer and customer_arg != pick_list.customer
+	if (
+		not sales_order_arg
+		and not is_other_customer
+		and not all(item.sales_order for item in pick_list.locations)
+	):
+		if isinstance(delivery_note, str | dict):
 			delivery_note = frappe.get_doc(frappe.parse_json(delivery_note))
 
 		delivery_note = create_dn_wo_so(pick_list, delivery_note, set(kwargs.get("filtered_children") or []))
@@ -1756,12 +1822,14 @@ def create_dn_with_so(sales_dict, pick_list):
 	delivery_note = None
 
 	for key in sales_dict:
-		delivery_note = create_dn_from_so(pick_list, sales_dict[key], None)
-		if delivery_note:
-			delivery_note.flags.ignore_mandatory = True
+		document = create_dn_from_so(pick_list, sales_dict[key], None)
+		# e.g. less than one product bundle is picked
+		if document and document.get("items"):
+			document.flags.ignore_mandatory = True
 			# updates packed_items on save
 			# save as multiple customers are possible
-			delivery_note.save()
+			document.save()
+			delivery_note = document
 
 	return delivery_note
 
@@ -1801,12 +1869,12 @@ def map_pl_locations(pick_list, item_mapper, delivery_note, sales_order=None, se
 		{d.name: d for d in frappe.get_doc("Sales Order", sales_order).items} if sales_order else {}
 	)
 	condition = item_mapper.get("condition")
-	moved_serial_nos = get_moved_serial_nos(
-		[location for location in pick_list.locations if location.sales_order == sales_order]
-	)
+	# an emptied Sales Order link is stored as ""
+	locations = [row for row in pick_list.locations if (row.sales_order or None) == sales_order]
+	moved_serial_nos = get_moved_serial_nos(locations)
 
-	for location in pick_list.locations:
-		if location.sales_order != sales_order or location.product_bundle_item:
+	for location in locations:
+		if location.product_bundle_item:
 			continue
 
 		if flt(location.picked_qty) - flt(location.delivered_qty) <= 0:
@@ -2238,23 +2306,30 @@ def get_pick_list_query(doctype, txt, searchfield, start, page_len, filters):
 	PICK_LIST_ITEM = frappe.qb.DocType("Pick List Item")
 	SALES_ORDER = frappe.qb.DocType("Sales Order")
 
+	# rows without a Sales Order belong to the Pick List's own customer
+	customer = Coalesce(SALES_ORDER.customer, PICK_LIST.customer)
 	query = (
 		frappe.qb.from_(PICK_LIST)
 		.join(PICK_LIST_ITEM)
 		.on(PICK_LIST.name == PICK_LIST_ITEM.parent)
-		.join(SALES_ORDER)
+		.left_join(SALES_ORDER)
 		.on(PICK_LIST_ITEM.sales_order == SALES_ORDER.name)
 		.select(
 			PICK_LIST.name,
-			SALES_ORDER.customer,
+			customer.as_("customer"),
 			Replace(GROUP_CONCAT(PICK_LIST_ITEM.sales_order).distinct(), ",", "<br>").as_("sales_order"),
 		)
 		.where(PICK_LIST.docstatus == 1)
+		.where(PICK_LIST.purpose == "Delivery")
 		.where(PICK_LIST.status.isin(["Open", "Partly Delivered"]))
 		.where(PICK_LIST.company == filters.get("company"))
-		.where(SALES_ORDER.customer == filters.get("customer"))
+		.where(customer == filters.get("customer"))
 		.groupby(PICK_LIST.name)
 	)
+
+	for permission_doctype, table in (("Pick List", PICK_LIST), ("Sales Order", SALES_ORDER)):
+		for condition in get_user_permission_conditions_qb(permission_doctype, table):
+			query = query.where(condition)
 
 	if filters.get("sales_order"):
 		query = query.where(PICK_LIST_ITEM.sales_order == filters.get("sales_order"))
