@@ -8,7 +8,7 @@ import frappe
 from frappe import _, scrub
 from frappe.model.document import Document, bulk_insert
 from frappe.query_builder import functions
-from frappe.utils import cint, flt, get_link_to_form, round_based_on_smallest_currency_fraction
+from frappe.utils import cint, flt, get_link_to_form, round_based_on_smallest_currency_fraction, rounded
 
 import erpnext
 from erpnext.accounts.doctype.journal_entry.journal_entry import get_exchange_rate
@@ -867,8 +867,8 @@ class calculate_taxes_and_totals:
 
 	def round_off_totals(self, tax):
 		if tax.account_head in frappe.flags.round_off_applicable_accounts:
-			tax.tax_amount = round(tax.tax_amount, 0)
-			tax.tax_amount_after_discount_amount = round(tax.tax_amount_after_discount_amount, 0)
+			tax.tax_amount = rounded(tax.tax_amount)
+			tax.tax_amount_after_discount_amount = rounded(tax.tax_amount_after_discount_amount)
 
 		tax.tax_amount = flt(tax.tax_amount, tax.precision("tax_amount"))
 		tax.net_amount = flt(tax.net_amount, tax.precision("net_amount"))
@@ -879,8 +879,8 @@ class calculate_taxes_and_totals:
 	def round_off_base_values(self, tax):
 		# Round off to nearest integer based on regional settings
 		if tax.account_head in frappe.flags.round_off_applicable_accounts:
-			tax.base_tax_amount = round(tax.base_tax_amount, 0)
-			tax.base_tax_amount_after_discount_amount = round(tax.base_tax_amount_after_discount_amount, 0)
+			tax.base_tax_amount = rounded(tax.base_tax_amount)
+			tax.base_tax_amount_after_discount_amount = rounded(tax.base_tax_amount_after_discount_amount)
 
 	@deprecated(
 		f"{__name__}.calculate_taxes_and_totals.manipulate_grand_total_for_inclusive_tax",
