@@ -124,12 +124,19 @@ def get_payment_entry(ref_doc, args: dict) -> dict | Document:
 	frappe.has_permission("Journal Entry", ptype="create", throw=True)
 
 	je = frappe.new_doc("Journal Entry")
-	je.update({"voucher_type": "Bank Entry", "company": ref_doc.company, "remark": args.get("remarks")})
+	je.update(
+		{
+			"voucher_type": "Bank Entry",
+			"company": ref_doc.company,
+			"posting_date": nowdate(),
+			"remark": args.get("remarks"),
+		}
+	)
 
 	cost_center = ref_doc.get("cost_center") or frappe.get_cached_value(
 		"Company", ref_doc.company, "cost_center"
 	)
-	exchange_rate = _reference_exchange_rate(ref_doc, args)
+	exchange_rate = _party_exchange_rate(je, ref_doc, args)
 
 	party_row = _append_party_row(je, ref_doc, args, cost_center, exchange_rate)
 	bank_row = _append_bank_row(je, ref_doc, args, cost_center, exchange_rate)
@@ -141,19 +148,20 @@ def get_payment_entry(ref_doc, args: dict) -> dict | Document:
 
 	je.set_amounts_in_company_currency()
 	je.set_total_debit_credit()
+	_set_exchange_gain_loss(je, args, bank_row)
 
 	return je if args.get("journal_entry") else je.as_dict()
 
 
-def _reference_exchange_rate(ref_doc, args: dict) -> float:
-	"""Exchange rate of the party account on the reference document's posting date."""
+def _party_exchange_rate(je, ref_doc, args: dict) -> float:
+	"""Exchange rate of the party account: the invoice's own rate, or the payment date's for an order."""
 	if not args.get("party_account"):
 		return 1
 
 	from erpnext.accounts.doctype.journal_entry.journal_entry import get_exchange_rate
 
 	return get_exchange_rate(
-		ref_doc.get("posting_date") or ref_doc.get("transaction_date"),
+		je.posting_date,
 		args.get("party_account"),
 		args.get("party_account_currency"),
 		ref_doc.company,
@@ -194,9 +202,8 @@ def _append_bank_row(je, ref_doc, args: dict, cost_center, exchange_rate: float)
 	bank_account = get_default_bank_cash_account(ref_doc.company, "Bank", account=args.get("bank_account"))
 	if bank_account:
 		bank_row.update(bank_account)
-		# posting date assumed to be the reference document's posting/transaction date
 		bank_row.exchange_rate = get_exchange_rate(
-			ref_doc.get("posting_date") or ref_doc.get("transaction_date"),
+			je.posting_date,
 			bank_account["account"],
 			bank_account["account_currency"],
 			ref_doc.company,
@@ -211,6 +218,26 @@ def _append_bank_row(je, ref_doc, args: dict, cost_center, exchange_rate: float)
 		bank_row.set(args.get("amount_field_bank"), amount * exchange_rate)
 
 	return bank_row
+
+
+def _set_exchange_gain_loss(je, args: dict, bank_row) -> None:
+	"""Book the difference between the invoice rate and the payment date rate of a foreign bank row."""
+	if (
+		not je.difference
+		or args.get("debit_in_account_currency")
+		or bank_row.account_currency != args.get("party_account_currency")
+		or flt(bank_row.exchange_rate) in (0, 1)  # no rate found for the payment date
+	):
+		return
+
+	if account := frappe.get_cached_value("Company", je.company, "exchange_gain_loss_account"):
+		je.get_balance(account)
+		je.accounts[-1].update(
+			{
+				"cost_center": bank_row.cost_center,
+				"account_currency": get_account_currency(account),
+			}
+		)
 
 
 @frappe.whitelist()
