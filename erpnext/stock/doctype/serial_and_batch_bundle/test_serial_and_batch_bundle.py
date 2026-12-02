@@ -142,6 +142,42 @@ class TestSerialandBatchBundle(ERPNextTestSuite):
 		self.assertEqual(balance["qty"], 3)
 		self.assertCountEqual(balance["serial_nos"].split("\n"), serial_nos)
 
+	def test_auto_created_serial_bundle_is_inserted_once(self):
+		from erpnext.stock.doctype.purchase_receipt.test_purchase_receipt import make_purchase_receipt
+
+		item_code = make_item(
+			"_Test Serial Insert Once Item",
+			{"has_serial_no": 1, "serial_no_series": "TEST-SER-INO-.#####", "is_stock_item": 1},
+		).name
+
+		with patch.object(frappe.db, "sql", wraps=frappe.db.sql) as queries:
+			receipt = make_purchase_receipt(item_code=item_code, qty=5, rate=100)
+
+		entry_rewrites = [
+			call
+			for call in queries.call_args_list
+			if " ".join(str(call.args[0]).split()).startswith(
+				"UPDATE `tabSerial and Batch Entry` SET `owner`"
+			)
+		]
+		self.assertEqual(len(entry_rewrites), 0)
+
+		bundle = frappe.db.get_value(
+			"Stock Ledger Entry", {"voucher_no": receipt.name, "is_cancelled": 0}, "serial_and_batch_bundle"
+		)
+		self.assertEqual(bundle, receipt.items[0].serial_and_batch_bundle)
+		self.assertEqual(frappe.db.get_value("Serial and Batch Bundle", bundle, "docstatus"), 1)
+		entries = frappe.get_all(
+			"Serial and Batch Entry",
+			filters={"parent": bundle},
+			fields=["docstatus", "incoming_rate", "stock_value_difference"],
+		)
+		self.assertEqual(len(entries), 5)
+		for entry in entries:
+			self.assertEqual(entry.docstatus, 1)
+			self.assertEqual(flt(entry.incoming_rate), 100)
+			self.assertEqual(flt(entry.stock_value_difference), 100)
+
 	def test_transfer_saves_entry_rates_with_one_update_per_rate(self):
 		item_code = make_item(
 			"_Test Serial Grouped Rate Item",
