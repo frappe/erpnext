@@ -9,6 +9,7 @@ from frappe.utils import flt, parse_json
 
 from erpnext.stock.doctype.serial_and_batch_bundle.csv_import import read_serial_batch_csv
 from erpnext.stock.doctype.serial_and_batch_bundle.services.batch_stock import BundleBatchStock
+from erpnext.stock.doctype.serial_and_batch_bundle.services.entry_update import BundleEntryUpdate
 from erpnext.stock.doctype.serial_and_batch_bundle.services.future_transactions import (
 	BundleFutureTransactions,
 )
@@ -125,6 +126,12 @@ class SerialandBatchBundle(Document):
 		validation.validate_docstatus()
 		validation.validate_serial_nos_inventory()
 		BundleBatchStock(self).validate_batch_quantity()
+
+	def update_child_table(self, fieldname, df=None):
+		if fieldname == "entries" and BundleEntryUpdate(self).update_changed_entries():
+			return
+
+		super().update_child_table(fieldname, df)
 
 	def before_cancel(self):
 		self.delink_serial_and_batch_bundle()

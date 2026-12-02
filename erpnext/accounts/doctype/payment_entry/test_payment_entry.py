@@ -716,6 +716,55 @@ class TestPaymentEntry(ERPNextTestSuite):
 		self.assertEqual(si.payment_schedule[0].paid_amount, 200.0)
 		self.assertEqual(si.payment_schedule[1].paid_amount, 36.0)
 
+	def test_small_payment_term_balance_is_payable(self):
+		create_payment_term("Full Amount")
+		if not frappe.db.exists("Payment Terms Template", "Test Single Term Template"):
+			frappe.get_doc(
+				{
+					"doctype": "Payment Terms Template",
+					"template_name": "Test Single Term Template",
+					"allocate_payment_based_on_payment_terms": 1,
+					"terms": [
+						{
+							"payment_term": "Full Amount",
+							"invoice_portion": 100,
+							"credit_days_based_on": "Day(s) after invoice date",
+							"credit_days": 30,
+						}
+					],
+				}
+			).insert()
+
+		si = create_sales_invoice(rate=100.10, do_not_save=1)
+		si.disable_rounded_total = 1
+		si.payment_terms_template = "Test Single Term Template"
+		si.submit()
+
+		pe = get_payment_entry("Sales Invoice", si.name, party_amount=100, bank_account="_Test Cash - _TC")
+		pe.submit()
+		self.assertEqual(frappe.db.get_value("Sales Invoice", si.name, "outstanding_amount"), 0.1)
+
+		outstanding = get_outstanding_reference_documents(
+			{
+				"posting_date": nowdate(),
+				"company": si.company,
+				"party_type": "Customer",
+				"payment_type": "Receive",
+				"party": si.customer,
+				"party_account": si.debit_to,
+				"get_outstanding_invoices": True,
+			}
+		)
+		self.assertIn(
+			(si.name, "Full Amount", 0.1),
+			[(row.voucher_no, row.payment_term, flt(row.outstanding_amount, 2)) for row in outstanding],
+		)
+
+		pe = get_payment_entry("Sales Invoice", si.name, bank_account="_Test Cash - _TC")
+		pe.submit()
+		self.assertEqual(pe.references[0].allocated_amount, 0.1)
+		self.assertEqual(frappe.db.get_value("Sales Invoice", si.name, "outstanding_amount"), 0)
+
 	def test_payment_schedule_records_only_applied_discounts(self):
 		create_payment_terms_template_with_discount()
 		create_payment_term("Remaining Balance")
@@ -1098,10 +1147,54 @@ class TestPaymentEntry(ERPNextTestSuite):
 		pi.save()
 		pi.submit()
 
+		set_usd_inr_rate(80)
 		pe = get_payment_entry("Purchase Invoice", pi.name, bank_account="_Test Bank USD - _TC")
 		self.assertEqual(pe.paid_amount, 90)
 		self.assertEqual(pe.received_amount, 90)
 		self.assertEqual(pe.deductions[0].amount, -800)
+		self.assertEqual(pe.difference_amount, 0)
+
+	def test_early_payment_discount_at_payment_exchange_rate(self):
+		create_payment_terms_template_with_discount()
+		frappe.db.set_value("Company", "_Test Company", "default_discount_account", "Write Off - _TC")
+
+		# invoice at 80, paid into an INR bank at 83 and at an unchanged 80
+		for payment_rate, bank_amount in ((83, 7470), (80, 7200)):
+			with self.subTest(payment_rate=payment_rate):
+				set_usd_inr_rate(payment_rate)
+				si = create_sales_invoice(
+					customer="_Test Customer USD",
+					debit_to="_Test Receivable USD - _TC",
+					currency="USD",
+					conversion_rate=80,
+					do_not_save=1,
+				)
+				si.payment_terms_template = "Test Discount Template"
+				si.save()
+				si.submit()
+
+				pe = get_payment_entry("Sales Invoice", si.name, bank_account="_Test Bank - _TC")
+				pe.reference_no = si.name
+				pe.reference_date = nowdate()
+				self.assertEqual(pe.paid_amount, 90)
+				self.assertEqual(pe.received_amount, bank_amount)
+				self.assertEqual([row.amount for row in pe.deductions], [payment_rate * 10])
+
+				pe.submit()
+				self.assertEqual(pe.difference_amount, 0)
+				self.validate_gl_entries(
+					pe.name,
+					{
+						"_Test Receivable USD - _TC": [
+							"_Test Receivable USD - _TC",
+							0,
+							payment_rate * 100,
+							si.name,
+						],
+						"_Test Bank - _TC": ["_Test Bank - _TC", bank_amount, 0, None],
+						"Write Off - _TC": ["Write Off - _TC", payment_rate * 10, 0, None],
+					},
+				)
 
 	def test_early_payment_discount_on_usd_sales_order(self):
 		so = make_sales_order(customer="_Test Customer USD", currency="USD", qty=1, rate=100, do_not_save=1)
@@ -1203,9 +1296,8 @@ class TestPaymentEntry(ERPNextTestSuite):
 		si.save()
 		si.submit()
 
+		set_usd_inr_rate(50)
 		pe = get_payment_entry("Sales Invoice", si.name, bank_account="_Test Bank - _TC", bank_amount=4700)
-		pe.source_exchange_rate = 50
-		pe.set_amounts()
 		pe.reference_no = si.name
 		pe.reference_date = nowdate()
 
@@ -1598,6 +1690,26 @@ class TestPaymentEntry(ERPNextTestSuite):
 		)
 
 		self.validate_gl_entries(pe.name, expected_gle)
+
+	def test_pay_supplier_against_net_negative_references(self):
+		pi = make_purchase_invoice(qty=1, rate=100)
+		debit_note = make_purchase_invoice(qty=-3, rate=100, is_return=1, do_not_save=1)
+		debit_note.update_outstanding_for_self = 1
+		debit_note.submit()
+
+		pe = create_payment_entry(paid_amount=200)
+		for reference_name, allocated_amount in ((pi.name, 100), (debit_note.name, -300)):
+			pe.append(
+				"references",
+				{
+					"reference_doctype": "Purchase Invoice",
+					"reference_name": reference_name,
+					"allocated_amount": allocated_amount,
+				},
+			)
+
+		# the supplier owes 200 net, so this is a receipt
+		self.assertRaisesRegex(frappe.ValidationError, "net negative outstanding", pe.save)
 
 	def test_payment_against_negative_sales_invoice(self):
 		si1 = create_sales_invoice()
@@ -2339,6 +2451,57 @@ class TestPaymentEntry(ERPNextTestSuite):
 		# 1180 incl 18% => 1000 base + 180 tax
 		self.assertEqual(flt(payment_entry.total_taxes_and_charges, 2), 180.0)
 		self.assertEqual(flt(payment_entry.unallocated_amount, 2), 1000.0)
+
+	def test_inclusive_tax_in_one_validation(self):
+		def make_receipt(paid_amount):
+			payment_entry = create_payment_entry(
+				payment_type="Receive",
+				party_type="Customer",
+				party="_Test Customer",
+				paid_from="Debtors - _TC",
+				paid_to="_Test Bank - _TC",
+				paid_amount=paid_amount,
+			)
+			payment_entry.append(
+				"taxes",
+				{
+					"account_head": "_Test Account Service Tax - _TC",
+					"charge_type": "On Paid Amount",
+					"rate": 10,
+					"included_in_paid_amount": 1,
+					"add_deduct_tax": "Add",
+					"description": "Service Tax",
+					"cost_center": "_Test Cost Center - _TC",
+				},
+			)
+			return payment_entry
+
+		# inserted as submitted: one validation pass
+		submitted = make_receipt(1100)
+		submitted.docstatus = 1
+		submitted.insert()
+
+		# saved, then the amount changed and submitted in one call
+		edited = make_receipt(2200)
+		edited.save()
+		edited.paid_amount = edited.received_amount = 3300
+		edited.submit()
+
+		for payment_entry, party_amount, tax_amount in ((submitted, 1000, 100), (edited, 3000, 300)):
+			self.assertEqual(payment_entry.unallocated_amount, party_amount)
+			self.validate_gl_entries(
+				payment_entry.name,
+				{
+					"_Test Bank - _TC": ["_Test Bank - _TC", party_amount + tax_amount, 0, None],
+					"Debtors - _TC": ["Debtors - _TC", 0, party_amount, None],
+					"_Test Account Service Tax - _TC": [
+						"_Test Account Service Tax - _TC",
+						0,
+						tax_amount,
+						None,
+					],
+				},
+			)
 
 	def test_payment_amounts_after_tax_use_bank_currency(self):
 		for payment_type, (bank_currency, exchange_rate), tax_type in product(
@@ -3797,6 +3960,15 @@ def create_payment_terms_template_with_discount(
 				],
 			}
 		).insert()
+
+
+def set_usd_inr_rate(rate):
+	frappe.db.set_value(
+		"Currency Exchange",
+		{"date": nowdate(), "from_currency": "USD", "to_currency": "INR"},
+		"exchange_rate",
+		rate,
+	)
 
 
 def create_payment_term(name):
