@@ -10,7 +10,6 @@ import frappe
 from frappe import _
 from frappe.model.document import Document
 from frappe.utils import cint, get_datetime, now_datetime, time_diff_in_hours
-from pyyoutube import Api
 
 YOUTUBE_DOMAINS = ("youtube.com", "youtu.be", "youtube-nocookie.com")
 YOUTUBE_VIDEO_ID = re.compile(r"[A-Za-z0-9_-]{11}")
@@ -62,6 +61,8 @@ class Video(Document):
 			self.youtube_video_id = get_id_from_url(self.url)
 
 	def set_youtube_statistics(self):
+		from pyyoutube import Api
+
 		api_key = frappe.db.get_single_value("Video Settings", "api_key")
 
 		try:
@@ -159,6 +160,8 @@ def batch_update_youtube_data():
 	frappe.has_permission("Video Settings", "write", throw=True)
 
 	def get_youtube_statistics(video_ids):
+		from pyyoutube import Api
+
 		api_key = frappe.db.get_single_value("Video Settings", "api_key")
 		api = Api(api_key=api_key)
 		try:
