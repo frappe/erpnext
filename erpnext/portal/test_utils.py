@@ -1,4 +1,7 @@
+from unittest.mock import patch
+
 import frappe
+from frappe.core.doctype.user.user import User
 
 from erpnext.tests.utils import ERPNextTestSuite
 
@@ -38,12 +41,14 @@ class TestSetDefaultRole(ERPNextTestSuite):
 				"roles": [{"role": "Accounts User"}],
 			}
 		).insert()
-		user = self.make_party_user(
-			"test_portal_profile@example.com",
-			"Supplier",
-			"_Test Supplier",
-			role_profiles=[{"role_profile": role_profile.name}],
-		)
+		with patch.object(User, "add_roles") as add_roles:
+			user = self.make_party_user(
+				"test_portal_profile@example.com",
+				"Supplier",
+				"_Test Supplier",
+				role_profiles=[{"role_profile": role_profile.name}],
+			)
 
+		add_roles.assert_not_called()
 		self.assertIn("Accounts User", frappe.get_roles(user.name))
 		self.assertNotIn("Supplier", frappe.get_roles(user.name))
