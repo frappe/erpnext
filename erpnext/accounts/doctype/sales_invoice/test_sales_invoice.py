@@ -438,6 +438,40 @@ class TestSalesInvoice(ERPNextTestSuite):
 		self.assertEqual(si.net_total, 3859.65)
 		self.assertEqual(si.grand_total, 4900.00)
 
+	def test_grand_total_discount_with_actual_charge_in_previous_row_total(self):
+		actual = {
+			"charge_type": "Actual",
+			"account_head": "_Test Account Customs Duty - _TC",
+			"tax_amount": 100,
+		}
+		vat = {"charge_type": "On Net Total", "account_head": "_Test Account VAT - _TC", "rate": 10}
+		cess = {
+			"charge_type": "On Previous Row Total",
+			"account_head": "_Test Account Service Tax - _TC",
+			"rate": 10,
+			"row_id": 2,
+		}
+
+		# the charge in row 1 is part of the running total of row 2, so row 3 taxes it in both orders
+		for taxes, tax_amounts in (
+			([actual, vat, cess], [100, 89.09, 108]),
+			([vat, actual, cess], [89.09, 100, 108]),
+		):
+			with self.subTest(first_row=taxes[0]["charge_type"]):
+				si = create_sales_invoice(qty=1, rate=1000, do_not_save=True)
+				si.disable_rounded_total = 1
+				si.apply_discount_on = "Grand Total"
+				si.discount_amount = 132
+				for tax in taxes:
+					si.append("taxes", {**tax, "description": tax["charge_type"]})
+				si.insert()
+				si.submit()
+
+				self.assertEqual(si.net_total, 890.91)
+				self.assertEqual([tax.tax_amount_after_discount_amount for tax in si.taxes], tax_amounts)
+				self.assertEqual(si.taxes[-1].total, 1188)
+				self.assertEqual(si.grand_total, 1188)
+
 	@ERPNextTestSuite.change_settings(
 		"System Settings",
 		{"number_format": "#,###.##", "currency_precision": 2, "rounding_method": "Commercial Rounding"},
