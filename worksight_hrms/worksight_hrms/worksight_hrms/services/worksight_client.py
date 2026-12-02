@@ -208,7 +208,7 @@ class WorkSightClient:
 		self,
 		url: str,
 		events: list[str] | None = None,
-		away_after_min: int = 15,
+		away_after_min: int = 1,
 		description: str = "ERPNext HRMS WorkSight Integration",
 	) -> dict[str, Any]:
 		payload: dict[str, Any] = {
@@ -253,6 +253,13 @@ def _get_office_timezone(settings=None) -> str:
 		or frappe.db.get_single_value("System Settings", "time_zone")
 		or "Asia/Colombo"
 	)
+
+
+def _get_away_after_minutes(settings=None, override: int | None = None) -> int:
+	if override is not None:
+		return cint(override) or 1
+	settings = settings or _get_settings()
+	return cint(getattr(settings, "away_after_minutes", 1)) or 1
 
 
 def _get_default_company(settings) -> str:
@@ -520,7 +527,7 @@ def sync_timesheets_from_worksight(
 	settings = settings or _get_settings()
 	client = client or _get_client(settings)
 	target_tz = _get_office_timezone(settings)
-	away_min = away_after_min if away_after_min is not None else (cint(getattr(settings, "away_after_minutes", 15)) or 15)
+	away_min = _get_away_after_minutes(settings, away_after_min)
 
 	rows = client.list_timesheets(
 		from_date=from_date,
@@ -861,7 +868,7 @@ def get_live_presence(away_after_min: int | None = None) -> dict[str, Any]:
 	frappe.only_for(("System Manager", "HR Manager", "HR User"))
 	settings = _get_settings()
 	client = _get_client(settings)
-	away_min = cint(away_after_min) if away_after_min is not None else (cint(getattr(settings, "away_after_minutes", 15)) or 15)
+	away_min = _get_away_after_minutes(settings, away_after_min)
 	return client.get_presence_now(away_after_min=away_min)
 
 
@@ -941,7 +948,7 @@ def register_worksight_webhook(public_url: str | None = None, away_after_min: in
 	if not target_url.endswith("worksight_hrms.api.webhook.receive_checkin"):
 		target_url = f"{target_url}/api/method/worksight_hrms.api.webhook.receive_checkin"
 
-	away_min = cint(away_after_min) if away_after_min is not None else (cint(getattr(settings, "away_after_minutes", 15)) or 15)
+	away_min = _get_away_after_minutes(settings, away_after_min)
 	client = _get_client(settings)
 	created = client.register_webhook(url=target_url, away_after_min=away_min)
 	if created.get("id"):

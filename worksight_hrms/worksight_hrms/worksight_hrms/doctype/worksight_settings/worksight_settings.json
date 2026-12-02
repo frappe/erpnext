@@ -92,7 +92,7 @@
             "options": "Company"
         },
         {
-            "default": "15",
+            "default": "1",
             "description": "Unseen minutes threshold (1-120) used for /timesheets, /presence/now, and webhook registration.",
             "fieldname": "away_after_minutes",
             "fieldtype": "Int",

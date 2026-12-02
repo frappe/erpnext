@@ -218,7 +218,7 @@ frappe.ui.form.on("WorkSight Settings", {
 							fieldname: "away_after_min",
 							fieldtype: "Int",
 							label: __("Away Threshold (Minutes)"),
-							default: frm.doc.away_after_minutes || 15,
+							default: frm.doc.away_after_minutes || 1,
 						},
 					],
 					(values) => {
@@ -288,7 +288,7 @@ frappe.ui.form.on("WorkSight Settings", {
 			() => {
 				callWorkSightAction(frm, {
 					method: "worksight_hrms.worksight_hrms.services.worksight_client.get_live_presence",
-					args: { away_after_min: frm.doc.away_after_minutes || 15 },
+					args: { away_after_min: frm.doc.away_after_minutes || 1 },
 					freezeMessage: __("Fetching live office presence from WorkSight..."),
 					onSuccess(data) {
 						frappe.msgprint({

@@ -60,7 +60,7 @@ On `install-app`, the `after_install` hook automatically creates the default **L
    - **WorkSight API Base URL**: `https://worksight.hashnate.com/api/v1` (HTTPS required)
    - **WorkSight API Key**: `ws_live_...`
    - **Default Company**: e.g. `Hashnate`
-   - **Away Threshold (Minutes)**: `15` (used for `/timesheets`, `/presence/now`, and webhooks)
+   - **Away Threshold (Minutes)**: `1` (used for `/timesheets`, `/presence/now`, and webhooks)
    - Enable **Enable Hourly WorkSight API Sync**, **Auto-Create Missing Employees from WorkSight**, and **Use WorkSight Timesheets for Payroll Hours**.
 3. Under **Webhook Security & Deduplication**:
    - **Webhook Secret**: `whsec_...` (automatically stored by `register_worksight_webhook`)

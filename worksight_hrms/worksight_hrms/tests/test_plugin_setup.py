@@ -116,6 +116,19 @@ class TestPluginSetup(unittest.TestCase):
 		emp_js = REPO_ROOT / "worksight_hrms" / hooks.doctype_js["Employee"]
 		self.assertTrue(emp_js.is_file())
 
+		settings_json = json.loads(
+			(
+				REPO_ROOT
+				/ "worksight_hrms"
+				/ "worksight_hrms"
+				/ "doctype"
+				/ "worksight_settings"
+				/ "worksight_settings.json"
+			).read_text(encoding="utf-8")
+		)
+		away_field = next(f for f in settings_json["fields"] if f["fieldname"] == "away_after_minutes")
+		self.assertEqual(away_field["default"], "1")
+
 		settings_js = (
 			REPO_ROOT
 			/ "worksight_hrms"

@@ -6,7 +6,7 @@ param(
     [string]$Username = "Administrator",
     [string]$FromDate,
     [string]$ToDate = (Get-Date -Format "yyyy-MM-dd"),
-    [int]$AwayAfterMinutes = 15,
+    [int]$AwayAfterMinutes = 1,
     [switch]$AutoCreateEmployees,
     [switch]$AutoApproveLate,
     [switch]$AutoApproveOvertime,
