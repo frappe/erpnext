@@ -3800,6 +3800,43 @@ class TestTaxWithholdingCategory(ERPNextTestSuite):
 
 		self.cleanup_invoices([pi])
 
+	def test_round_off_tax_once_for_swept_invoices(self):
+		"""Tax is rounded for the document, not for each earlier invoice that it covers"""
+		category = "Round Off Single And Cumulative TDS"
+		self.make_single_and_cumulative_category(round_off_tax_amount=1, name=category)
+
+		for method, supplier, rates, total_tax, withheld in (
+			("Banker's Rounding", "Test TDS Supplier6", [20005, 20005, 30005], 7002, [2000.5, 2000.5, 3001]),
+			(
+				"Commercial Rounding",
+				"Test TDS Supplier7",
+				[20005, 20005, 30005],
+				7002,
+				[2000.5, 2000.5, 3001],
+			),
+			(
+				"Banker's Rounding",
+				"Test TDS Supplier8",
+				[20004, 20004, 20004, 30004],
+				9002,
+				[2000.4, 2000.4, 2000.4, 3000.8],
+			),
+		):
+			with (
+				self.subTest(method=method, rates=rates),
+				self.change_settings("System Settings", rounding_method=method),
+			):
+				self.setup_party_with_category("Supplier", supplier, category)
+				for rate in rates:
+					pi = create_purchase_invoice(supplier=supplier, rate=rate)
+					pi.submit()
+
+				self.assertEqual(pi.taxes_and_charges_deducted, total_tax)
+				self.assertEqual(
+					sorted(entry.withholding_amount for entry in pi.tax_withholding_entries), withheld
+				)
+				self.assertEqual(self.get_gl_balance([pi.name], "TDS - _TC"), -total_tax)
+
 	def test_tax_withholding_entry_status_determination(self):
 		"""Test that Tax Withholding Entry status is correctly determined"""
 		from erpnext.accounts.doctype.tax_withholding_entry.tax_withholding_entry import (
