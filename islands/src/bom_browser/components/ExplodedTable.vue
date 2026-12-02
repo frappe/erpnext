@@ -1,5 +1,6 @@
 <script setup>
 import { computed } from "vue";
+import { Tooltip } from "frappe-ui";
 import { List, ListCell, ListHeader, ListHeaderCell, ListRow, ListRows } from "frappe-ui/list";
 
 import { useFormat } from "../format.js";
@@ -9,6 +10,7 @@ import { shortage } from "../tree.js";
 const props = defineProps({
 	rows: { type: Array, required: true },
 	showStock: { type: Boolean, default: true },
+	company: { type: String, default: "" },
 });
 
 const __ = window.__;
@@ -30,7 +32,14 @@ const columns = computed(() =>
 					<ListHeaderCell>{{ __("Raw Material") }}</ListHeaderCell>
 					<ListHeaderCell>{{ __("Used In") }}</ListHeaderCell>
 					<ListHeaderCell class="justify-end">{{ __("Required") }}</ListHeaderCell>
-					<ListHeaderCell v-if="showStock" class="justify-end">{{ __("In Stock") }}</ListHeaderCell>
+					<ListHeaderCell v-if="showStock" class="justify-end">
+						<Tooltip :text="__('Actual qty in all warehouses of {0}', [company])">
+							<span class="inline-flex items-center gap-1">
+								{{ __("In Stock") }}
+								<span class="lucide-info size-3 text-ink-gray-4" aria-hidden="true" />
+							</span>
+						</Tooltip>
+					</ListHeaderCell>
 					<ListHeaderCell v-if="showStock" class="justify-end">{{ __("Shortage") }}</ListHeaderCell>
 					<ListHeaderCell class="justify-end">{{ __("Amount") }}</ListHeaderCell>
 				</ListHeader>
@@ -57,9 +66,9 @@ const columns = computed(() =>
 							</span>
 						</ListCell>
 						<ListCell v-if="showStock" class="justify-end">
-							<span class="text-sm tabular-nums text-ink-gray-7">{{
-								format.qty(item.actual_qty)
-							}}</span>
+							<span class="text-sm tabular-nums text-ink-gray-7"
+								>{{ format.qty(item.actual_qty) }} {{ __(item.stock_uom) }}</span
+							>
 						</ListCell>
 						<ListCell v-if="showStock" class="justify-end">
 							<span

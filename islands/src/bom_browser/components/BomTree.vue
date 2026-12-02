@@ -1,5 +1,5 @@
 <script setup>
-import { Badge, Tree } from "frappe-ui";
+import { Badge, Tooltip, Tree } from "frappe-ui";
 
 import { useFormat } from "../format.js";
 import QtyCell from "./QtyCell.vue";
@@ -13,6 +13,7 @@ defineProps({
 	matches: { type: Set, default: null },
 	forLabel: { type: String, required: true },
 	showStock: { type: Boolean, default: true },
+	company: { type: String, default: "" },
 });
 const expanded = defineModel("expanded", { type: Array, required: true });
 const emit = defineEmits(["select"]);
@@ -31,7 +32,14 @@ const ICONS = { root: "lucide-package", sub: "lucide-layers", phantom: "lucide-g
 				<span class="min-w-0 flex-1">{{ __("Item") }}</span>
 				<span class="w-28 shrink-0 text-right">{{ __("Qty in BOM") }}</span>
 				<span class="w-28 shrink-0 text-right">{{ forLabel }}</span>
-				<span v-if="showStock" class="w-24 shrink-0 text-right">{{ __("In Stock") }}</span>
+				<div v-if="showStock" class="flex w-24 shrink-0 justify-end">
+					<Tooltip :text="__('Actual qty in all warehouses of {0}', [company])">
+						<span class="inline-flex items-center gap-1">
+							{{ __("In Stock") }}
+							<span class="lucide-info size-3 text-ink-gray-4" aria-hidden="true" />
+						</span>
+					</Tooltip>
+				</div>
 				<span class="w-28 shrink-0 text-right">{{ __("Amount") }}</span>
 			</div>
 

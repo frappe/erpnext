@@ -22,7 +22,21 @@ const format = createFormat(host, () => data.value?.currency);
 provideFormat(format);
 
 const qty_to_produce = ref(1);
-const qty = computed(() => Math.max(Number(qty_to_produce.value) || 0, 0));
+// A text field, not type="number": no spinner arrows, and desk's flt reads "1,000" in the user's
+// number format.
+const parse_qty = (value) => (window.flt ? window.flt(value) : Number(value)) || 0;
+const qty = computed(() => Math.max(parse_qty(qty_to_produce.value), 0));
+// Select the whole qty on focus. The mouseup of the click that focused the field would put the
+// caret back and drop the selection, so that one mouseup is cancelled.
+let keep_selection = false;
+const select_all = (event) => {
+	event.target.select();
+	keep_selection = true;
+};
+const keep_select_all = (event) => {
+	if (keep_selection) event.preventDefault();
+	keep_selection = false;
+};
 const view = ref("structure");
 const query = ref("");
 const expanded = ref([]);
@@ -179,8 +193,11 @@ const views = [
 					<div class="w-44">
 						<FormControl
 							v-model="qty_to_produce"
-							type="number"
+							type="text"
+							inputmode="decimal"
 							:label="__('Qty to Produce ({0})', [__(data.bom.uom)])"
+							@focus="select_all"
+							@mouseup="keep_select_all"
 						/>
 					</div>
 				</div>
@@ -228,6 +245,7 @@ const views = [
 						:matches="hits ? hits.direct : null"
 						:for-label="for_label"
 						:show-stock="data.show_stock"
+						:company="data.bom.company"
 						@select="(node) => (selected_id = node.name)"
 					/>
 					<div v-else class="flex flex-col items-center gap-2 py-12 text-center">
@@ -248,6 +266,7 @@ const views = [
 					v-else-if="view === 'exploded'"
 					:rows="exploded"
 					:show-stock="data.show_stock"
+					:company="data.bom.company"
 				/>
 				<OperationsTable v-else :rows="operations" />
 			</div>
