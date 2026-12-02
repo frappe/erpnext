@@ -721,18 +721,21 @@ class PaymentRequest(Document):
 		if not schedules or not payment_entry.references or not all(row.payment_term for row in schedules):
 			return
 
-		payment_entry.set(
-			"references",
-			get_reference_as_per_payment_terms(
-				schedules,
-				self.reference_doctype,
-				self.reference_name,
-				ref_doc,
-				payment_entry.references[0].total_amount,
-				self.outstanding_amount,
-				party_account_currency,
-			),
+		# A requested row may have been paid in another way since. The rest goes to the other rows.
+		schedules += [
+			row for row in ref_doc.payment_schedule if row.name not in requested and row.payment_term
+		]
+		references = get_reference_as_per_payment_terms(
+			schedules,
+			self.reference_doctype,
+			self.reference_name,
+			ref_doc,
+			payment_entry.references[0].total_amount,
+			self.outstanding_amount,
+			party_account_currency,
 		)
+		if references := [row for row in references if row["allocated_amount"]]:
+			payment_entry.set("references", references)
 
 	@frappe.whitelist(methods=["POST"])
 	def resend_payment_email(self):
