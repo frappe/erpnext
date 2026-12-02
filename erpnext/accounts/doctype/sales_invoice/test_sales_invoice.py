@@ -575,6 +575,47 @@ class TestSalesInvoice(ERPNextTestSuite):
 		self.assertEqual(si.taxes[0].tax_amount, 4545)
 		self.assertEqual(si.grand_total, 50000)
 
+	def test_net_total_discount_with_inclusive_tax(self):
+		for discount, net_total, tax_amount, grand_total in (
+			(0.2, 99.8, 17.96, 117.76),
+			(0.25, 99.75, 17.96, 117.71),
+			(1, 99, 17.82, 116.82),
+		):
+			with self.subTest(discount=discount):
+				si = create_sales_invoice(qty=1, rate=118, do_not_save=True)
+				si.disable_rounded_total = 1
+				si.apply_discount_on = "Net Total"
+				si.discount_amount = discount
+				si.append(
+					"taxes",
+					{
+						"charge_type": "On Net Total",
+						"account_head": "_Test Account VAT - _TC",
+						"description": "VAT",
+						"rate": 18,
+						"included_in_print_rate": 1,
+					},
+				)
+				si.insert()
+				si.submit()
+
+				self.assertEqual(si.net_total, net_total)
+				self.assertEqual(si.total_taxes_and_charges, tax_amount)
+				self.assertEqual(si.grand_total, grand_total)
+				self.assertCountEqual(
+					frappe.get_all(
+						"GL Entry",
+						filters={"voucher_type": si.doctype, "voucher_no": si.name},
+						fields=["account", "debit", "credit"],
+						as_list=True,
+					),
+					[
+						("Debtors - _TC", grand_total, 0),
+						("Sales - _TC", 0, net_total),
+						("_Test Account VAT - _TC", 0, tax_amount),
+					],
+				)
+
 	def test_inclusive_tax_decimal_value_currency(self):
 		"""Tax-included prices with decimal currency values must preserve gross total."""
 		si = create_sales_invoice(qty=1, rate=10000.04, do_not_save=True)
