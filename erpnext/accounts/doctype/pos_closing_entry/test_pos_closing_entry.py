@@ -952,6 +952,21 @@ class TestPOSClosingEntry(ERPNextTestSuite):
 		self.assertIn("and 1 more", message)
 		self.assertEqual(sum(name in message for name in late_sales), 10)
 
+	def test_invoice_of_another_user_names_the_cashier(self):
+		opening_entry = create_opening_entry(self.pos_profile, self.test_user.name)
+		invoice = make_paid_pos_invoice([("Cash", 90)])
+		closing_entry = make_closing_entry_from_opening(opening_entry)
+		# a manager closes the cashier's shift, and one invoice was made by someone else
+		closing_entry.owner = "Administrator"
+		invoice.db_set("owner", "Guest")
+
+		with self.assertRaises(frappe.ValidationError) as context:
+			closing_entry.validate_pos_invoices()
+
+		message = str(context.exception)
+		self.assertIn(frappe.utils.get_user_display_id(self.test_user.name), message)
+		self.assertNotIn("Administrator", message)
+
 
 MERGE_LOG_CLASS = "erpnext.accounts.doctype.pos_invoice_merge_log.pos_invoice_merge_log.POSInvoiceMergeLog"
 
