@@ -12,6 +12,7 @@ from erpnext.stock.doctype.stock_closing_entry.stock_closing_entry import (
 	StockClosing,
 	StockClosingEntry,
 	prepare_closing_stock_balance,
+	set_stock_value_and_valuation_rate,
 )
 from erpnext.stock.doctype.stock_entry.stock_entry_utils import make_stock_entry
 from erpnext.stock.doctype.warehouse.test_warehouse import create_warehouse
@@ -150,6 +151,44 @@ class TestStockClosingEntry(ERPNextTestSuite):
 				self.assertEqual(balance.actual_qty, expected_qty)
 				self.assertEqual(balance.stock_value_difference, expected_value)
 				self.assertEqual(entries[("Closing Test", WAREHOUSE)].stock_value_difference, 200)
+
+	def test_consumed_batch_with_qty_residue_gets_zero_valuation_rate(self):
+		module = "erpnext.stock.doctype.stock_closing_entry.stock_closing_entry"
+		item_details = frappe._dict(
+			item_group="All Item Groups", item_name="Closing Test", stock_uom="Nos", has_serial_no=0
+		)
+		# 0.1 + 0.2 - 0.3 leaves a float residue instead of 0, while the moving average batch keeps
+		# its share of the warehouse value.
+		rows = [
+			frappe._dict(
+				name=f"Closing SLE {index}",
+				item_code="Closing Test",
+				warehouse=WAREHOUSE,
+				batch_no="Closing Batch",
+				sabb_qty=qty,
+				sabb_stock_value_difference=value,
+				actual_qty=qty,
+				qty_after_transaction=None,
+				stock_value_difference=value,
+				posting_date="2026-01-01",
+			)
+			for index, (qty, value) in enumerate(((0.1, 10.0), (0.2, 20.0), (-0.3, -1986.05)))
+		]
+		with (
+			patch(f"{module}.get_inventory_dimensions", return_value=[]),
+			patch.object(StockClosing, "get_last_stock_closing_entry", return_value=None),
+			patch.object(StockClosing, "get_sle_entries", return_value=rows),
+			patch("frappe.get_cached_value", return_value=item_details),
+		):
+			entries = StockClosing(COMPANY, "2026-01-01", "2026-01-03").get_stock_closing_entries()
+
+		balance = entries[("Closing Test", WAREHOUSE, "Closing Batch")]
+		self.assertNotEqual(balance.actual_qty, 0.0)
+
+		set_stock_value_and_valuation_rate(balance)
+		self.assertEqual(balance.actual_qty, 0.0)
+		self.assertEqual(balance.stock_value, -1956.05)
+		self.assertEqual(balance.valuation_rate, 0.0)
 
 	def test_zero_value_batch_in_joined_closing_entries(self):
 		module = "erpnext.stock.doctype.stock_closing_entry.stock_closing_entry"

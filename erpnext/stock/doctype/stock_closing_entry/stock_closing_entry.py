@@ -364,13 +364,13 @@ class StockClosingEntry(Document):
 		for key in entries:
 			row = entries[key]
 
+			set_stock_value_and_valuation_rate(row)
 			if row.actual_qty == 0.0 and row.stock_value_difference == 0.0:
 				continue
 
 			if row.fifo_queue is not None:
 				row.fifo_queue = json.dumps(row.fifo_queue)
 
-			set_stock_value_and_valuation_rate(row)
 			new_doc = frappe.new_doc("Stock Closing Balance")
 			new_doc.update(row)
 			new_doc.posting_date = self.to_date
@@ -393,7 +393,16 @@ class StockClosingEntry(Document):
 		return frappe._dict({})
 
 
+# Scale of the `actual_qty` column (Float is stored as decimal(21,9)).
+STORED_QTY_PRECISION = 9
+
+
 def set_stock_value_and_valuation_rate(row):
+	# `actual_qty` is a running sum of float quantities, so a fully consumed batch can be left with a
+	# residue such as 1e-10 instead of 0 while still carrying a value (a moving average batch keeps
+	# its share of the warehouse value). Dividing that value by the residue gives a valuation rate
+	# too large for the column, so the rate is computed from the quantity as it is stored.
+	row.actual_qty = flt(row.actual_qty, STORED_QTY_PRECISION)
 	row.stock_value = flt(row.stock_value_difference)
 	row.valuation_rate = flt(row.stock_value / row.actual_qty) if row.actual_qty else 0.0
 
