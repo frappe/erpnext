@@ -72,12 +72,18 @@ class TestCodeListImport(ERPNextTestSuite):
 		mock_get.assert_not_called()
 
 	def test_import_genericode_rejects_file_scheme_url(self):
+<<<<<<< HEAD
 		self.set_upload_context(
 			file_name="trusted.xml",
 			file_url="file:///tmp/trusted.xml",
 		)
 
 		with patch("erpnext.edi.doctype.code_list.code_list_import.requests.get") as mock_get:
+=======
+		with self.upload_context(file_name="trusted.xml", file_url="file:///tmp/trusted.xml"), patch(
+			"requests.get"
+		) as mock_get:
+>>>>>>> 1dd645d (fix: Broken tests)
 			with self.assertRaisesRegex(
 				frappe.ValidationError, "Importing Code Lists from remote URLs is not allowed."
 			):
@@ -91,7 +97,7 @@ class TestCodeListImport(ERPNextTestSuite):
 		response.raise_for_status.return_value = None
 
 		with patch(
-			"erpnext.edi.doctype.code_list.code_list_import.requests.get",
+			"requests.get",
 			return_value=response,
 		) as mock_get:
 			import_result = code_list_import.import_genericode_from_url(
@@ -110,7 +116,7 @@ class TestCodeListImport(ERPNextTestSuite):
 
 	def test_import_genericode_from_trusted_url_propagates_fetch_errors(self):
 		with patch(
-			"erpnext.edi.doctype.code_list.code_list_import.requests.get",
+			"requests.get",
 			side_effect=requests.Timeout,
 		):
 			with self.assertRaises(requests.Timeout):
