@@ -15,7 +15,6 @@ from frappe import _, is_whitelisted
 from frappe.database.operator_map import OPERATOR_MAP
 from frappe.utils import escape_html
 from frappe.utils.safe_exec import WHITELISTED_SAFE_EVAL_GLOBALS
-from xlsxwriter.color import Color
 
 FORMULA_FUNCTIONS = {
 	"abs": abs,
@@ -40,6 +39,8 @@ UNSUPPORTED_NODES = (ast.NamedExpr, ast.Lambda)
 
 def is_valid_color(color: str) -> bool:
 	"""Hex code (#RGB or #RRGGBB) or a color name that both the report and its Excel export accept."""
+	from xlsxwriter.color import Color
+
 	try:
 		Color(color)
 	except ValueError:
