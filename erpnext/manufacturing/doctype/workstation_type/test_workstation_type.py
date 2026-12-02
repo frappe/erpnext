@@ -37,7 +37,9 @@ class TestWorkstationType(ERPNextTestSuite):
 		)
 		bom.submit()
 
-		work_order = make_wo_order_test_record(item=fg_item, bom_no=bom.name, qty=1)
+		work_order = make_wo_order_test_record(
+			item=fg_item, bom_no=bom.name, qty=1, source_warehouse="_Test Warehouse - _TC"
+		)
 		workstation = frappe.db.get_value("Job Card", {"work_order": work_order.name}, "workstation")
 		self.assertEqual(workstation, active.name)
 

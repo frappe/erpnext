@@ -4989,7 +4989,9 @@ class TestStockEntry(ERPNextTestSuite):
 		receipt.save()
 		receipt.submit()
 
-		wo = make_wo_order_test_record(production_item=fg_item, bom_no=bom_no, qty=10)
+		wo = make_wo_order_test_record(
+			production_item=fg_item, bom_no=bom_no, qty=10, source_warehouse="Stores - _TC"
+		)
 
 		transfer = frappe.get_doc(make_stock_entry_from_wo(wo.name, "Material Transfer for Manufacture", 10))
 		transfer.items[0].s_warehouse = "Stores - _TC"
@@ -5700,11 +5702,17 @@ class TestStockEntry(ERPNextTestSuite):
 				)
 			return entry
 
-		own_work_order = make_wo_order_test_record(production_item=fg_item, qty=1)
+		own_work_order = make_wo_order_test_record(
+			production_item=fg_item, qty=1, source_warehouse="_Test Warehouse - _TC"
+		)
 		new_transfer_entry(own_work_order).insert()
 
 		other_work_order = make_wo_order_test_record(
-			production_item=fg_item, bom_no=other_bom.name, company="_Test Company 1", qty=1
+			production_item=fg_item,
+			bom_no=other_bom.name,
+			company="_Test Company 1",
+			qty=1,
+			source_warehouse="Stores - _TC1",
 		)
 		self.assertRaisesRegex(
 			frappe.ValidationError,
