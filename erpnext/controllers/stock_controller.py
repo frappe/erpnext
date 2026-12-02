@@ -33,7 +33,6 @@ from erpnext.exceptions import (
 	QualityInspectionRejectedError,
 	QualityInspectionRequiredError,
 )
-from erpnext.projects.doctype.project.project import update_consumed_material_cost
 from erpnext.setup.doctype.brand.brand import get_brand_defaults
 from erpnext.setup.doctype.item_group.item_group import get_item_group_defaults
 from erpnext.stock import get_warehouse_account, get_warehouse_account_map
@@ -651,6 +650,8 @@ class StockController(AccountsController):
 		return StockLedgerService(self).repost_future_sle_and_gle(force, via_landed_cost_voucher)
 
 	def update_project_consumed_material_cost(self):
+		from erpnext.projects.doctype.project.project import update_consumed_material_cost
+
 		projects = {self.get("project"), *(d.get("project") for d in self.get("items"))}
 		update_consumed_material_cost(projects - {None, ""})
 

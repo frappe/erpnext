@@ -8,7 +8,6 @@ from contextlib import contextmanager
 
 import frappe
 from frappe import _, bold, qb, throw
-from frappe.automation.doctype.auto_repeat.auto_repeat import month_map
 from frappe.contacts.doctype.address.address import get_address_display
 from frappe.query_builder import DocType
 from frappe.query_builder.functions import Sum
@@ -637,6 +636,8 @@ class AccountsController(TransactionBase):
 
 	def shift_service_dates(self, reference_doc, auto_repeat_doc):
 		"""Move item service dates into the new invoice period (used by Auto Repeat)."""
+		from frappe.automation.doctype.auto_repeat.auto_repeat import month_map
+
 		if not (self.from_date and self.to_date and reference_doc.from_date and reference_doc.to_date):
 			return
 

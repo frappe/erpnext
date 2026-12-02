@@ -54,7 +54,7 @@ class TestCodeListImport(ERPNextTestSuite):
 	def test_import_genericode_rejects_remote_file_url(self):
 		with self.upload_context(
 			file_name="trusted.xml", file_url="https://example.com/codelists/trusted.xml"
-		), patch("erpnext.edi.doctype.code_list.code_list_import.requests.get") as mock_get:
+		), patch("requests.get") as mock_get:
 			with self.assertRaisesRegex(
 				frappe.ValidationError, "Importing Code Lists from remote URLs is not allowed."
 			):
