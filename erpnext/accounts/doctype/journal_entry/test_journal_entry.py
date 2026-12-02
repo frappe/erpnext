@@ -1056,6 +1056,37 @@ class TestJournalEntry(ERPNextTestSuite):
 		self.assertEqual(party_rows[0].reference_name, sales_order.name)
 		self.assertEqual(party_rows[0].is_advance, "Yes")
 
+	def test_exchange_rate_follows_posting_date_unless_typed(self):
+		from erpnext.accounts.doctype.journal_entry.journal_entry import get_exchange_rate
+
+		for date, rate in (("2026-06-01", 60), ("2026-11-12", 65)):
+			frappe.get_doc(
+				{
+					"doctype": "Currency Exchange",
+					"date": date,
+					"from_currency": "SGD",
+					"to_currency": "INR",
+					"exchange_rate": rate,
+					"for_buying": 1,
+					"for_selling": 1,
+				}
+			).insert()
+
+		def rate_on_first_june(exchange_rate, **kwargs):
+			return get_exchange_rate(
+				"2026-06-01",
+				"_Test Bank USD - _TC",
+				"SGD",
+				"_Test Company",
+				exchange_rate=exchange_rate,
+				**kwargs,
+			)
+
+		self.assertEqual(rate_on_first_june("65", previous_posting_date="2026-11-12"), 60)
+		# a typed rate and a call without the previous date keep the rate
+		self.assertEqual(rate_on_first_june("64.5", previous_posting_date="2026-11-12"), 64.5)
+		self.assertEqual(rate_on_first_june("65"), 65)
+
 	def test_make_inter_company_journal_entry_builds_linked_draft(self):
 		"""Characterize the mapper: the counterpart JE carries the company and back-reference."""
 		from erpnext.accounts.doctype.journal_entry.mapper import make_inter_company_journal_entry
