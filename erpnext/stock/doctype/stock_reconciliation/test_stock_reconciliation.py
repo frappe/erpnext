@@ -41,6 +41,13 @@ from erpnext.tests.utils import ERPNextTestSuite
 
 
 class TestStockReconciliation(ERPNextTestSuite, StockTestMixin):
+	@classmethod
+	def setUpClass(cls):
+		super().setUpClass()
+		# Creating the dimension alters tables, which commits the open transaction,
+		# so do it before setUp changes Stock Settings.
+		make_plant_dimension()
+
 	def setUp(self):
 		frappe.db.set_single_value("Stock Settings", "allow_negative_stock", 1)
 		frappe.local.future_sle = {}
