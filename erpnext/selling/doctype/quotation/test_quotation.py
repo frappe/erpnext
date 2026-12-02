@@ -1321,7 +1321,8 @@ class TestQuotation(ERPNextTestSuite):
 		usd_to_inr = flt(test_exchange_values["2016-01-15"])
 		self.assertEqual(quotation.conversion_rate, usd_to_inr / 3.64)
 
-	def test_over_order_limit(self):
+	@ERPNextTestSuite.change_settings("Stock Settings", {"over_delivery_receipt_allowance": 0})
+	def test_sales_orders_together_can_exceed_quotation_qty(self):
 		quotation = make_quotation(qty=5)
 		so1 = make_sales_order(quotation.name)
 		so2 = make_sales_order(quotation.name)
@@ -1329,7 +1330,13 @@ class TestQuotation(ERPNextTestSuite):
 		so2.delivery_date = nowdate()
 
 		so1.submit()
-		self.assertRaises(frappe.ValidationError, so2.submit)
+		so2.save()
+		self.assertTrue(has_over_order_warning())
+
+		so2.submit()
+		quotation.reload()
+		self.assertEqual(quotation.items[0].ordered_qty, 10)
+		self.assertEqual(quotation.status, "Ordered")
 
 	def test_quotation_status(self):
 		quotation = make_quotation()
