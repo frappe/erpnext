@@ -10,7 +10,12 @@ import re
 import frappe
 from frappe import _, throw
 from frappe.model.document import Document
+<<<<<<< HEAD
 from frappe.utils import cint, flt
+=======
+from frappe.utils import cint, flt, get_link_to_form
+from frappe.utils.nestedset import get_ancestors_of
+>>>>>>> 04f52ea (fix(accounts): keep pricing rule UOM rate on submit for parent item group and variant rules)
 
 # the transactions the pricing engine is called for, from transaction.js and the POS
 PRICING_TRANSACTION_DOCTYPES = frozenset(
@@ -427,8 +432,15 @@ def update_pricing_rule_uom(pricing_rule, args):
 
 	apply_on_field = frappe.scrub(pricing_rule.apply_on)
 
+	values = {args.get(apply_on_field)}
+	if apply_on_field == "item_group":
+		values.update(get_ancestors_of("Item Group", args.item_group))
+	elif apply_on_field == "item_code":
+		values.add(args.get("variant_of") or frappe.get_cached_value("Item", args.item_code, "variant_of"))
+
+	pricing_rule.uom = None
 	for row in pricing_rule.get(child_doc):
-		if row.get(apply_on_field) == args.get(apply_on_field):
+		if row.get(apply_on_field) in values and row.uom == args.get("uom"):
 			pricing_rule.uom = row.uom
 
 
