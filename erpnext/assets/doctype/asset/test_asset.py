@@ -1317,6 +1317,37 @@ class TestAsset(AssetSetup):
 
 		self.assertFalse(frappe.db.get_value("Asset", asset.name, "journal_entry_for_scrap"))
 
+	def test_accounts_user_can_submit_and_cancel_asset_with_receipt_movement(self):
+		from erpnext.assets.doctype.asset_movement.test_asset_movement import create_asset_movement
+
+		accounts_user = make_company_fenced_user("asset-au@example.com", ["Accounts User"], "_Test Company")
+		with as_user(accounts_user):
+			asset = create_asset(submit=1)
+			movement = frappe.db.get_value("Asset Movement Item", {"asset": asset.name}, "parent")
+			self.assertEqual(frappe.db.get_value("Asset Movement", movement, "docstatus"), 1)
+
+			asset.cancel()
+
+		self.assertEqual(frappe.db.get_value("Asset", asset.name, "docstatus"), 2)
+		self.assertEqual(frappe.db.get_value("Asset Movement", movement, "docstatus"), 2)
+
+		# movements made by a user still need Asset Movement rights: a Receipt shared with
+		# another asset, and a Transfer of this asset alone
+		for purpose, shared in (("Receipt", True), ("Transfer", False)):
+			asset, other_asset = create_asset(submit=1), create_asset(submit=1)
+			moved_assets = [asset.name, other_asset.name] if shared else [asset.name]
+			movement = create_asset_movement(
+				purpose=purpose,
+				company="_Test Company",
+				assets=[{"asset": name, "target_location": "Test Location 2"} for name in moved_assets],
+			)
+			with as_user(accounts_user):
+				self.assertRaises(frappe.PermissionError, asset.cancel)
+
+			self.assertEqual(frappe.db.get_value("Asset Movement", movement.name, "docstatus"), 1, purpose)
+			for name in moved_assets:
+				self.assertEqual(frappe.db.get_value("Asset", name, "location"), "Test Location 2", purpose)
+
 	def test_cwip_asset_is_capitalised_after_a_missed_daily_run(self):
 		from erpnext.assets.doctype.asset.asset import make_post_gl_entry
 
