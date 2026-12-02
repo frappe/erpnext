@@ -3573,8 +3573,13 @@ erpnext.TransactionController = class TransactionController extends erpnext.taxe
 				if (r.message && r.message[0]) {
 					let dimensions = r.message[0].map((d) => d.fieldname);
 					dimensions.forEach((dim) => {
+						// A dimension can reuse a standard fieldname, e.g. customer; keep that field's own handler
+						const existing = this.frm.cscript[dim];
 						this.frm.cscript[dim] = function (doc, cdt, cdn) {
 							erpnext.utils.copy_value_in_all_rows(doc, cdt, cdn, "items", dim);
+							if (!frappe.meta.get_docfield(cdt, dim)?.is_custom_field) {
+								return existing?.call(this, doc, cdt, cdn);
+							}
 						};
 					});
 				}
