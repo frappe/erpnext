@@ -573,15 +573,19 @@ def get_users_for_project(doctype: str, txt: str, searchfield: str, start: int, 
 
 	query = frappe.qb.get_query(
 		"User",
-		fields=["name", "full_name"],
+		fields=["name", "full_name", "email"],
 		filters=filters,
 		ignore_permissions=False,
 	)
 
+	search = User.name.like(f"{txt}%") | User.full_name.like(search_str) | User.email.like(search_str)
+	if searchfield not in ("name", "full_name", "email"):
+		search |= User[searchfield].like(search_str)
+
 	return (
 		query.where(User.enabled == 1)
 		.where(User.name.notin(["Guest", "Administrator"]))
-		.where(User[searchfield].like(search_str) | User.full_name.like(search_str))
+		.where(search)
 		.orderby(
 			Case()
 			.when(
