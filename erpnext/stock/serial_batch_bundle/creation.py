@@ -134,12 +134,8 @@ class SerialBatchCreation:
 		if not hasattr(self, "do_not_submit") or not self.do_not_submit:
 			doc.flags.ignore_voucher_validation = True
 			if self.get("sle"):
-				doc.flags.ignore_validate = True
-				doc.save()
+				doc.set_new_name()
 				self.sle.db_set("serial_and_batch_bundle", doc.name, update_modified=False)
-
-			if doc.flags.ignore_validate:
-				doc.flags.ignore_validate = False
 
 			doc.submit()
 		else:
