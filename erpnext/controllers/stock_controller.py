@@ -1443,10 +1443,14 @@ class StockController(AccountsController):
 			total_amount = total_returned = 0
 			for item in self.items:
 				total_amount += flt(item.amount)
-				total_returned += flt(item.returned_qty * item.rate)
+				# returned_qty is in stock UOM; bring it to the row's UOM
+				returned_qty = flt(
+					flt(item.returned_qty) / (flt(item.conversion_factor) or 1), item.precision("qty")
+				)
+				total_returned += returned_qty * flt(item.rate)
 
 			if total_returned < total_amount:
-				target_ref_field = "(amount - (returned_qty * rate))"
+				target_ref_field = "(amount - (returned_qty / conversion_factor * rate))"
 
 		self._update_percent_field(
 			{
