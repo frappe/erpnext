@@ -1327,8 +1327,12 @@ def get_exchange_rate(
 	debit: float | str | None = None,
 	credit: float | str | None = None,
 	exchange_rate: str | float | None = None,
+	previous_posting_date: str | date | None = None,
 ) -> float:
-	"""Resolve the exchange rate for an account row, by reference, balance or settings."""
+	"""Resolve the exchange rate for an account row, by reference, balance or settings.
+
+	A given `exchange_rate` is kept, unless it is the one fetched for `previous_posting_date`.
+	"""
 	# Ensure exchange_rate is always numeric to avoid calculation errors
 	if isinstance(exchange_rate, str):
 		exchange_rate = flt(exchange_rate) or 1
@@ -1356,6 +1360,13 @@ def get_exchange_rate(
 		# in as an argument to this function.
 		elif (not flt(exchange_rate) or flt(exchange_rate) == 1) and account_currency and posting_date:
 			exchange_rate = _get_exchange_rate(account_currency, company_currency, posting_date)
+		elif previous_posting_date and account_currency and posting_date:
+			previous_rate = _get_exchange_rate(account_currency, company_currency, previous_posting_date)
+			if flt(exchange_rate, 9) == flt(previous_rate, 9):
+				# keep the rate when there is none for the new date
+				exchange_rate = (
+					_get_exchange_rate(account_currency, company_currency, posting_date) or exchange_rate
+				)
 	else:
 		exchange_rate = 1
 
