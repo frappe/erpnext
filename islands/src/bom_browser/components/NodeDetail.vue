@@ -113,15 +113,14 @@ const KINDS = {
 						{{ node.kind === "sub" ? __("To Make") : __("Shortage") }}
 					</dt>
 					<dd
-						class="text-right tabular-nums"
-						:class="
-							short > 0
-								? node.kind === 'sub'
-									? 'text-ink-gray-8'
-									: 'text-ink-red-5'
-								: 'text-ink-green-5'
-						"
+						class="flex items-center justify-end gap-1.5 text-right tabular-nums"
+						:class="short > 0 ? 'text-ink-gray-8' : 'text-ink-green-5'"
 					>
+						<span
+							v-if="short > 0 && node.kind === 'raw'"
+							class="size-1.5 shrink-0 rounded-full bg-surface-red-7"
+							aria-hidden="true"
+						/>
 						{{ short > 0 ? `${format.qty(short)} ${__(node.stock_uom)}` : __("None") }}
 					</dd>
 				</div>
