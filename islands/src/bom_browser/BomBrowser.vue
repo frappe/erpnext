@@ -21,10 +21,15 @@ function browse(name) {
 	host.navigate?.(route_to("bom-browser", name));
 }
 
+// The title is the name the server returned, never the URL, so a crafted link cannot set it.
+function loaded(doc) {
+	emit("title", doc.name);
+}
+
 watch(
 	bom,
 	(name) => {
-		emit("title", name || __("BOM Browser"));
+		emit("title", __("BOM Browser"));
 		emit(
 			"actions",
 			name
@@ -41,7 +46,7 @@ watch(
 
 <template>
 	<div class="h-full bg-surface-base text-ink-gray-9">
-		<BomView v-if="bom" :key="bom" :bom="bom" @browse="browse" />
+		<BomView v-if="bom" :key="bom" :bom="bom" @browse="browse" @loaded="loaded" />
 		<BomList v-else @browse="browse" />
 	</div>
 </template>

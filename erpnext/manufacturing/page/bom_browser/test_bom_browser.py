@@ -79,3 +79,12 @@ class TestBOMBrowser(ERPNextTestSuite):
 
 		self.assertTrue(axle["bom_no"])
 		self.assertEqual(axle["children"], [])
+
+	def test_missing_bom_is_not_found_and_its_name_is_escaped(self):
+		name = '<a href="https://evil.example">Sign in again</a>'
+
+		with self.assertRaises(frappe.DoesNotExistError) as raised:
+			get_bom_tree(name)
+
+		self.assertNotIn("<a href", str(raised.exception))
+		self.assertIn("&lt;a href", str(raised.exception))

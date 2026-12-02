@@ -5,6 +5,7 @@ from collections import defaultdict
 
 import frappe
 from frappe import _
+from frappe.utils import escape_html
 
 BOM_FIELDS = [
 	"name",
@@ -53,6 +54,9 @@ def get_bom_tree(bom: str) -> dict:
 	Quantities are per the parent BOM's quantity. Each row has its qty in the row UOM and its
 	stock qty in the stock UOM, so the browser can show both.
 	"""
+	if not frappe.db.exists("BOM", bom):
+		frappe.throw(_("BOM {0} not found").format(escape_html(bom)), frappe.DoesNotExistError)
+
 	frappe.has_permission("BOM", "read", bom, throw=True)
 	return BOMTree(bom).as_dict()
 
@@ -97,7 +101,9 @@ class BOMTree:
 	def as_dict(self) -> dict:
 		self.load()
 		if self.root not in self.boms:
-			frappe.throw(_("Not permitted to read BOM {0}").format(self.root), frappe.PermissionError)
+			frappe.throw(
+				_("Not permitted to read BOM {0}").format(escape_html(self.root)), frappe.PermissionError
+			)
 
 		stock = self.get_stock()
 		root = self.boms[self.root]

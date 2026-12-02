@@ -1,6 +1,6 @@
 <script setup>
 import { computed, ref, watch } from "vue";
-import { Badge, ErrorMessage, FormControl, Skeleton, TabButtons, TextInput } from "frappe-ui";
+import { Badge, FormControl, Skeleton, TabButtons, TextInput } from "frappe-ui";
 import { useHost } from "@framework/ui/island";
 
 import { useBomTree } from "./api.js";
@@ -130,6 +130,15 @@ const status = computed(() => {
 	return null;
 });
 
+// Our own text, not the server's message: that message echoes the BOM name from the URL, and
+// frappe-ui's ErrorMessage renders HTML, so a crafted link could plant markup on the page.
+const error_text = computed(() => {
+	const type = call.error?.type;
+	if (type === "PermissionError") return __("You do not have permission to read BOM {0}", [props.bom]);
+	if (type === "DoesNotExistError") return __("BOM {0} not found", [props.bom]);
+	return __("Could not load BOM {0}", [props.bom]);
+});
+
 const views = [
 	{ label: __("Structure"), value: "structure" },
 	{ label: __("Exploded Materials"), value: "exploded" },
@@ -138,9 +147,7 @@ const views = [
 </script>
 
 <template>
-	<div v-if="call.error" class="p-5">
-		<ErrorMessage :message="call.error.message || __('Could not load this BOM')" />
-	</div>
+	<p v-if="call.error" role="alert" class="p-5 text-sm text-ink-red-7">{{ error_text }}</p>
 
 	<div v-else-if="!data" class="space-y-4 p-5" aria-busy="true">
 		<Skeleton class="h-8 w-72" />

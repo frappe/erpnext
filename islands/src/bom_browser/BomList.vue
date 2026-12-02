@@ -1,6 +1,6 @@
 <script setup>
 import { ref, watch } from "vue";
-import { Badge, ErrorMessage, TextInput, debounce } from "frappe-ui";
+import { Badge, TextInput, debounce } from "frappe-ui";
 import { List, ListCell, ListHeader, ListHeaderCell, ListRow, ListRows } from "frappe-ui/list";
 import { useHost } from "@framework/ui/island";
 
@@ -44,7 +44,7 @@ const quantity = (bom) =>
 			</TextInput>
 		</div>
 
-		<ErrorMessage v-if="call.error" :message="call.error.message" />
+		<p v-if="call.error" role="alert" class="text-sm text-ink-red-7">{{ __("Could not load BOMs") }}</p>
 		<List v-else :columns="['minmax(14rem,1fr)', '13rem', '7rem']" :row-height="52">
 			<ListHeader>
 				<ListHeaderCell>{{ __("Item") }}</ListHeaderCell>
