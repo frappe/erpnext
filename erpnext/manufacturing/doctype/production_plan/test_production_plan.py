@@ -4115,13 +4115,9 @@ class TestProductionPlan(ERPNextTestSuite):
 		self.assertEqual(get_reserved_qty_for_production_plan(rm_item, second_warehouse), 0)
 
 	def test_plan_reservation_kept_for_work_order_without_source_warehouse(self):
-<<<<<<< HEAD
-		from erpnext.manufacturing.doctype.production_plan.production_plan import (
-=======
 		from unittest.mock import patch
 
-		from erpnext.manufacturing.doctype.production_plan.services.reservation import (
->>>>>>> 7772280 (test: set source warehouse on remaining Work Orders submitted in tests)
+		from erpnext.manufacturing.doctype.production_plan.production_plan import (
 			get_reserved_qty_for_production_plan,
 		)
 		from erpnext.manufacturing.doctype.work_order.work_order import WorkOrder
