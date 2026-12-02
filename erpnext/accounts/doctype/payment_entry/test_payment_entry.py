@@ -3076,6 +3076,10 @@ class TestPaymentEntry(ERPNextTestSuite):
 			reference.invoice_amount, credit_note.base_rounded_total or credit_note.base_grand_total
 		)
 
+		args.update({"voucher_type": "Sales Invoice", "voucher_no": credit_note.name})
+		references = get_outstanding_reference_documents(args)
+		self.assertEqual([r.voucher_no for r in references], [credit_note.name])
+
 	def test_receive_payment_from_payable_party_type(self):
 		"""
 		Checks GL entries generated while receiving payments from a Payable Party Type.
