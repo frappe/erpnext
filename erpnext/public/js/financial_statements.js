@@ -158,6 +158,24 @@ erpnext.financial_statements = {
 			});
 		}
 	},
+<<<<<<< HEAD
+=======
+
+	get_accounting_dimension_options: function () {
+		const options = ["", "Cost Center", "Project"];
+		frappe
+			.call({
+				method: "erpnext.accounts.doctype.accounting_dimension.accounting_dimension.get_dimensions_for_user",
+				type: "GET",
+			})
+			.then((r) => {
+				r.message[0].forEach((dimension) => {
+					options.push(dimension.document_type);
+				});
+			});
+		return options;
+	},
+>>>>>>> 3f88685 (fix(accounts): read report dimension options through get_dimensions_for_user)
 };
 
 function get_filters() {
@@ -183,8 +201,13 @@ function get_filters() {
 			options: ["Fiscal Year", "Date Range"],
 			default: ["Fiscal Year"],
 			reqd: 1,
+<<<<<<< HEAD
 			on_change: function () {
 				let filter_based_on = frappe.query_report.get_filter_value("filter_based_on");
+=======
+			on_change: function (report) {
+				let filter_based_on = get_filter_value("filter_based_on");
+>>>>>>> 3f88685 (fix(accounts): read report dimension options through get_dimensions_for_user)
 				frappe.query_report.toggle_filter_display(
 					"from_fiscal_year",
 					filter_based_on === "Date Range"
@@ -199,7 +222,9 @@ function get_filters() {
 					filter_based_on === "Fiscal Year"
 				);
 
-				frappe.query_report.refresh();
+				if (!report._no_refresh) {
+					report.refresh();
+				}
 			},
 		},
 		{
