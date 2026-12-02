@@ -3,20 +3,27 @@ import frappe
 
 def set_default_role(doc, method):
 	"""Set customer, supplier, student, guardian based on email"""
-	if frappe.flags.setting_role or frappe.flags.in_migrate:
+	# role profiles set the user's roles, so a party role would not stick
+	if frappe.flags.setting_role or frappe.flags.in_migrate or doc.role_profiles:
 		return
 
 	roles = frappe.get_roles(doc.name)
 
 	contact_name = frappe.get_value("Contact", dict(email_id=doc.email))
-	if contact_name:
-		contact = frappe.get_doc("Contact", contact_name)
+	if not contact_name:
+		return
+
+	contact = frappe.get_doc("Contact", contact_name)
+	# add_roles saves the user again, which runs this hook
+	frappe.flags.setting_role = True
+	try:
 		for link in contact.links:
-			frappe.flags.setting_role = True
 			if link.link_doctype == "Customer" and "Customer" not in roles:
 				doc.add_roles("Customer")
 			elif link.link_doctype == "Supplier" and "Supplier" not in roles:
 				doc.add_roles("Supplier")
+	finally:
+		frappe.flags.setting_role = False
 
 
 def create_customer_or_supplier():
