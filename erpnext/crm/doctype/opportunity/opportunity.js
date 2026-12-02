@@ -274,6 +274,7 @@ frappe.ui.form.on("Opportunity Item", {
 		if (d.item_code) {
 			return frappe.call({
 				method: "erpnext.crm.doctype.opportunity.opportunity.get_item_details",
+				type: "GET",
 				args: { item_code: d.item_code },
 				callback: function (r) {
 					if (r.message) {

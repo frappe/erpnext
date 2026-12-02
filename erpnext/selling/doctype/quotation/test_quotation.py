@@ -2,6 +2,7 @@
 # License: GNU General Public License v3. See license.txt
 
 import json
+from unittest.mock import patch
 
 import frappe
 from frappe.tests import change_settings
@@ -11,6 +12,10 @@ from erpnext.controllers.accounts_controller import InvalidQtyError, update_chil
 from erpnext.crm.doctype.opportunity.test_opportunity import make_opportunity
 from erpnext.selling.doctype.quotation.mapper import make_revision, make_sales_invoice, make_sales_order
 from erpnext.selling.doctype.quotation.quotation import get_open_count
+from erpnext.setup.doctype.currency_exchange.test_currency_exchange import (
+	patched_requests_get,
+	test_exchange_values,
+)
 from erpnext.tests.utils import ERPNextTestSuite
 
 
@@ -435,6 +440,20 @@ class TestQuotation(ERPNextTestSuite):
 
 		frappe.db.set_single_value("Selling Settings", "maintain_same_sales_rate", maintain_rate)
 
+	@ERPNextTestSuite.change_settings(
+		"Selling Settings", {"maintain_same_sales_rate": 1, "maintain_same_rate_action": "Stop"}
+	)
+	def test_maintain_rate_from_quotation_for_internal_customer(self):
+		from erpnext.selling.doctype.customer.test_customer import create_internal_customer
+
+		customer = create_internal_customer(represents_company="_Test Company")
+		quotation = make_quotation(party_name=customer, rate=100)
+		sales_order = make_sales_order(quotation.name)
+		sales_order.delivery_date = add_days(nowdate(), 1)
+		sales_order.items[0].rate = 150
+
+		self.assertRaisesRegex(frappe.ValidationError, "Rate must be same as Quotation", sales_order.insert)
+
 	def test_make_sales_order_with_different_currency(self):
 		from erpnext.selling.doctype.quotation.mapper import make_sales_order
 
@@ -496,6 +515,36 @@ class TestQuotation(ERPNextTestSuite):
 		self.assertEqual(quotation.items[0].ordered_qty, 0)
 		self.assertEqual(quotation.items[1].ordered_qty, 0)
 		self.assertEqual(quotation.status, "Open")
+
+	@ERPNextTestSuite.change_settings("Stock Settings", {"over_delivery_receipt_allowance": 0})
+	def test_sales_order_qty_can_exceed_quotation_qty(self):
+		quotation = make_quotation(qty=10)
+		so = make_sales_order(quotation.name)
+		so.delivery_date = nowdate()
+		so.items[0].qty = 15
+		so.insert()
+		self.assertTrue(has_over_order_warning())
+
+		frappe.clear_messages()
+		so.submit()
+		self.assertFalse(has_over_order_warning())
+
+		quotation.reload()
+		self.assertEqual(quotation.items[0].ordered_qty, 15)
+		self.assertEqual(quotation.status, "Ordered")
+
+		trans_items = json.dumps(
+			[
+				{
+					"item_code": so.items[0].item_code,
+					"qty": 16,
+					"rate": so.items[0].rate,
+					"docname": so.items[0].name,
+				}
+			]
+		)
+		update_child_qty_rate("Sales Order", trans_items, so.name)
+		self.assertTrue(has_over_order_warning())
 
 	def test_get_items_rejects_quotation_with_mismatched_header(self):
 		quotation_a = make_quotation(party_name="_Test Customer", qty=1)
@@ -1696,24 +1745,19 @@ class TestQuotation(ERPNextTestSuite):
 		self.assertEqual(quotation.status, "Ordered")
 
 	@ERPNextTestSuite.change_settings("Accounts Settings", {"allow_pegged_currencies_exchange_rates": True})
-	def test_make_quotation_qar_to_inr(self):
+	@patch("requests.get", side_effect=patched_requests_get)
+	def test_make_quotation_qar_to_inr(self, mock_get):
+		# QAR is pegged to USD, so the USD to INR rate is fetched and divided by the peg
 		quotation = make_quotation(
 			currency="QAR",
-			transaction_date="2026-01-01",
+			transaction_date="2016-01-15",
 		)
 
-		cache = frappe.cache()
-		key = "currency_exchange_rate_{}:{}:{}".format("2026-01-01", "QAR", "INR")
-		value = cache.get_value(key)
-		expected_rate = flt(value) / 3.64
+		usd_to_inr = flt(test_exchange_values["2016-01-15"])
+		self.assertEqual(quotation.conversion_rate, usd_to_inr / 3.64)
 
-		self.assertEqual(
-			quotation.conversion_rate,
-			expected_rate,
-			f"Expected conversion rate {expected_rate}, got {quotation.conversion_rate}",
-		)
-
-	def test_over_order_limit(self):
+	@ERPNextTestSuite.change_settings("Stock Settings", {"over_delivery_receipt_allowance": 0})
+	def test_sales_orders_together_can_exceed_quotation_qty(self):
 		quotation = make_quotation(qty=5)
 		so1 = make_sales_order(quotation.name)
 		so2 = make_sales_order(quotation.name)
@@ -1721,7 +1765,13 @@ class TestQuotation(ERPNextTestSuite):
 		so2.delivery_date = nowdate()
 
 		so1.submit()
-		self.assertRaises(frappe.ValidationError, so2.submit)
+		so2.save()
+		self.assertTrue(has_over_order_warning())
+
+		so2.submit()
+		quotation.reload()
+		self.assertEqual(quotation.items[0].ordered_qty, 10)
+		self.assertEqual(quotation.status, "Ordered")
 
 	def test_quotation_status(self):
 		quotation = make_quotation()
@@ -1891,3 +1941,7 @@ def make_quotation(**args):
 			qo.submit()
 
 	return qo
+
+
+def has_over_order_warning():
+	return any("exceeds the quantity in" in log["message"] for log in frappe.get_message_log())

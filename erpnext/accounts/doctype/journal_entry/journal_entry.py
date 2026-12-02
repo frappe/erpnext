@@ -1049,7 +1049,7 @@ def get_default_bank_cash_account(
 	*,
 	fetch_balance: bool = True,
 ) -> dict:
-	from erpnext.accounts.doctype.sales_invoice.sales_invoice import get_bank_cash_account
+	from erpnext.accounts.doctype.sales_invoice.services.pos import get_bank_cash_account
 
 	# the company is the scope being authorised, and doc= brings User Permissions to bear. `select`,
 	# not `read`: this also runs server-side from get_payment_entry, and Auditor/HR User/Desk User
@@ -1057,6 +1057,7 @@ def get_default_bank_cash_account(
 	frappe.has_permission("Company", ptype="select", doc=company, throw=True)
 
 	if mode_of_payment:
+		frappe.has_permission("Mode of Payment", "select", mode_of_payment, throw=True)
 		account = get_bank_cash_account(mode_of_payment, company).get("account")
 
 	if not account:
@@ -1183,11 +1184,15 @@ def get_outstanding(
 		party = legacy_payload.get("party")
 		account_currency = legacy_payload.get("account_currency")
 
+	if doctype not in ("Journal Entry", "Sales Invoice", "Purchase Invoice"):
+		return None
+
+	frappe.has_permission(doctype, "read", doc=docname, throw=True)
+
 	if doctype == "Journal Entry":
 		return _get_journal_entry_outstanding(docname, account, party)
 
-	if doctype in ("Sales Invoice", "Purchase Invoice"):
-		return _get_invoice_outstanding(doctype, docname, company, account_currency)
+	return _get_invoice_outstanding(doctype, docname, company, account_currency)
 
 
 def _get_journal_entry_outstanding(docname: str, account: str | None, party: str | None) -> dict:
@@ -1267,8 +1272,7 @@ def get_account_details_and_party_type(
 	exchange_rate: float | str | None = None,
 ) -> dict:
 	"""Returns dict of account details and party type to be set in Journal Entry on selection of account."""
-	if not frappe.has_permission("Account"):
-		frappe.msgprint(_("No Permission"), raise_exception=1)
+	frappe.has_permission("Account", doc=account, throw=True)
 
 	company_currency = erpnext.get_company_currency(company)
 	account_details = frappe.get_cached_value(

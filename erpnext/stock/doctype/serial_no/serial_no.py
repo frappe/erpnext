@@ -10,6 +10,7 @@ from frappe.model.naming import make_autoname
 from frappe.query_builder.functions import Coalesce
 from frappe.utils import cint, cstr, escape_html, getdate, nowdate, safe_json_loads
 
+from erpnext import require_permission
 from erpnext.controllers.stock_controller import StockController
 from erpnext.stock.serial_batch_identity import SerialBatchIdentity
 
@@ -212,6 +213,7 @@ def auto_fetch_serial_number(
 	as_numbers: bool = False,
 ) -> list[str]:
 	frappe.has_permission("Item", "select", doc=item_code, throw=True)
+	require_permission("Warehouse", warehouse, "select")
 	filters = frappe._dict({"item_code": item_code, "warehouse": warehouse})
 
 	if exclude_sr_nos is None:
@@ -232,7 +234,7 @@ def auto_fetch_serial_number(
 
 	serial_numbers = []
 	if for_doctype == "POS Invoice":
-		from erpnext.stock.doctype.serial_and_batch_bundle.serial_and_batch_bundle import (
+		from erpnext.stock.serial_batch_bundle.availability.reservations import (
 			get_reserved_serial_nos_for_pos,
 		)
 
@@ -248,12 +250,12 @@ def auto_fetch_serial_number(
 
 @frappe.whitelist()
 def get_pos_reserved_serial_nos(filters: str | dict):
-	from erpnext.stock.doctype.serial_and_batch_bundle.serial_and_batch_bundle import (
-		get_reserved_serial_nos_for_pos,
-	)
+	from erpnext.stock.serial_batch_bundle.availability.reservations import get_reserved_serial_nos_for_pos
 
 	filters = frappe._dict(frappe.parse_json(filters))
+	frappe.has_permission("POS Invoice", "read", throw=True)
 	frappe.has_permission("Item", "select", doc=filters.item_code, throw=True)
+	require_permission("Warehouse", filters.warehouse, "select")
 	serial_ids = get_reserved_serial_nos_for_pos(frappe._dict(item_code=filters.item_code))
 	if not serial_ids:
 		return []
@@ -300,9 +302,7 @@ def fetch_serial_numbers(filters, qty, do_not_include=None):
 
 
 def get_serial_nos_for_outward(kwargs):
-	from erpnext.stock.doctype.serial_and_batch_bundle.serial_and_batch_bundle import (
-		get_available_serial_nos,
-	)
+	from erpnext.stock.serial_batch_bundle.availability.serial_nos import get_available_serial_nos
 
 	serial_nos = get_available_serial_nos(kwargs)
 

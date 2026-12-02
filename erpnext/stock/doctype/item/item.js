@@ -315,15 +315,16 @@ frappe.ui.form.on("Item", {
 		erpnext.item.render_item_prices(frm);
 
 		frm.add_custom_button(__("Duplicate"), function () {
-			var new_item = frappe.model.copy_doc(frm.doc);
-			// Duplicate item could have different name, causing "copy paste" error.
-			if (new_item.item_name === new_item.item_code) {
-				new_item.item_name = null;
-			}
-			if (new_item.item_code === new_item.description || new_item.item_code === new_item.description) {
-				new_item.description = null;
-			}
-			frappe.set_route("Form", "Item", new_item.name);
+			// frm.copy_doc skips link triggers, so stock_uom does not clear the copied UOMs
+			frm.copy_doc((new_item) => {
+				// Duplicate item could have different name, causing "copy paste" error.
+				if (new_item.item_name === new_item.item_code) {
+					new_item.item_name = null;
+				}
+				if (new_item.item_code === new_item.description) {
+					new_item.description = null;
+				}
+			});
 		});
 
 		const stock_exists = frm.doc.__onload && frm.doc.__onload.stock_exists ? 1 : 0;
@@ -356,6 +357,7 @@ frappe.ui.form.on("Item", {
 
 		frappe.call({
 			method: "erpnext.stock.doctype.item.item.get_asset_naming_series",
+			type: "GET",
 			callback: function (r) {
 				frm.set_value("is_stock_item", frm.doc.is_fixed_asset ? 0 : 1);
 				frm.events.set_asset_naming_series(frm, r.message);
@@ -558,6 +560,7 @@ $.extend(erpnext.item, {
 
 		frappe.call({
 			method: "frappe.client.get",
+			type: "QUERY",
 			args: { doctype: "Item Group", name: frm.doc.item_group },
 			freeze: false,
 			callback: function (r) {
@@ -587,6 +590,7 @@ $.extend(erpnext.item, {
 				}
 				frappe.call({
 					method: "erpnext.setup.doctype.item_group.item_group.get_company_resolved_defaults",
+					type: "GET",
 					args: { company: company },
 					freeze: false,
 					callback: function (cr) {
@@ -1139,6 +1143,7 @@ $.extend(erpnext.item, {
 			data.template = frm.doc.name;
 			frappe.call({
 				method: "erpnext.controllers.item_variant.get_variant",
+				type: "QUERY",
 				args: data,
 				callback: function (r) {
 					var doclist = frappe.model.sync(r.message);
@@ -1476,6 +1481,7 @@ $.extend(erpnext.item, {
 		d.set_primary_action(__("Create"), function (args) {
 			frappe.call({
 				method: "erpnext.controllers.item_variant.get_variant",
+				type: "QUERY",
 				btn: d.get_primary_btn(),
 				args: {
 					template: frm.doc.name,
@@ -1542,6 +1548,7 @@ $.extend(erpnext.item, {
 					var term = e.target.value;
 					frappe.call({
 						method: "erpnext.stock.doctype.item.item.get_item_attribute",
+						type: "GET",
 						args: {
 							parent: i,
 							attribute_value: term,
@@ -1611,6 +1618,7 @@ frappe.ui.form.on("UOM Conversion Detail", {
 		if (row.uom) {
 			frappe.call({
 				method: "erpnext.stock.doctype.item.item.get_uom_conv_factor",
+				type: "GET",
 				args: {
 					uom: row.uom,
 					stock_uom: frm.doc.stock_uom,

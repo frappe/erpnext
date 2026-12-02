@@ -22,10 +22,6 @@ from erpnext.stock.doctype.packed_item.packed_item import (
 	get_product_bundle_items_by_name,
 	pop_order_packed_item,
 )
-from erpnext.stock.doctype.serial_and_batch_bundle.serial_and_batch_bundle import (
-	get_auto_batch_nos,
-	get_reserved_serial_nos_for_sre,
-)
 from erpnext.stock.doctype.serial_no.serial_no import get_serial_nos
 from erpnext.stock.get_item_details import get_company_total_stock, get_conversion_factor
 from erpnext.stock.serial_batch_bundle import (
@@ -33,7 +29,10 @@ from erpnext.stock.serial_batch_bundle import (
 	get_batches_from_bundle,
 	get_serial_batch_list_from_item,
 )
+from erpnext.stock.serial_batch_bundle.availability.batches import get_auto_batch_nos
+from erpnext.stock.serial_batch_bundle.availability.reservations import get_reserved_serial_nos_for_sre
 from erpnext.stock.serial_batch_identity import SerialBatchIdentity
+from erpnext.utilities.query import get_user_permission_conditions_qb
 from erpnext.utilities.transaction_base import TransactionBase
 
 from .mapper import (
@@ -100,7 +99,7 @@ class PickList(TransactionBase):
 				"join_field": "material_request_item",
 				"target_ref_field": "stock_qty",
 				"source_field": "picked_qty",
-				"validate_qty": False,
+				"validate_overflow": False,
 			}
 		]
 
@@ -210,9 +209,7 @@ class PickList(TransactionBase):
 		return flt(row.stock_qty)
 
 	def validate_batch_stock_qty(self, picked_qty):
-		from erpnext.stock.doctype.serial_and_batch_bundle.serial_and_batch_bundle import (
-			get_batch_qty_for_stock,
-		)
+		from erpnext.stock.serial_batch_bundle.availability.batches import get_batch_qty_for_stock
 
 		if not picked_qty:
 			return
@@ -637,7 +634,7 @@ class PickList(TransactionBase):
 		if total_transferred <= 0:
 			return None
 
-		if total_transferred >= total_picked:
+		if all(flt(row.transferred_qty) >= flt(row.picked_qty) for row in self.locations):
 			return "Completed"
 
 		return "Partially Transferred"
@@ -1160,21 +1157,17 @@ class PickList(TransactionBase):
 		if not bundle_locations:
 			return
 
-		delivered_qty_by_key, delivered_serial_nos = self._get_delivered_bundle_component_qty(
-			{bundle_key[0] for bundle_key in bundle_locations}
+		delivered_qty_by_key, delivered_serial_nos = get_delivered_bundle_component_qty(
+			self.name, {bundle_key[0] for bundle_key in bundle_locations}
 		)
 		updates = {}
 		for bundle_key, locations in bundle_locations.items():
-			remaining_qty = max(delivered_qty_by_key.get(bundle_key, 0), 0)
-			# rows with serial nos take what they delivered first, the rest share the remaining qty
-			for location in sorted(locations, key=lambda row: not row.serial_no):
+			qty_by_location = self._get_bundle_location_delivered_qty(
+				locations, delivered_qty_by_key.get(bundle_key, 0), delivered_serial_nos[bundle_key]
+			)
+			for location in locations:
 				precision = location.precision("delivered_qty")
-				if location.serial_no:
-					picked_serial_nos = {number.lower() for number in get_serial_nos(location.serial_no)}
-					delivered_qty = len(picked_serial_nos & delivered_serial_nos[bundle_key])
-				else:
-					delivered_qty = flt(min(flt(location.picked_qty), remaining_qty), precision)
-				remaining_qty -= delivered_qty
+				delivered_qty = flt(qty_by_location[location.name], precision)
 				if flt(location.delivered_qty, precision) == delivered_qty:
 					continue
 
@@ -1186,58 +1179,22 @@ class PickList(TransactionBase):
 
 		self._set_delivery_status_from_items()
 
-	def _get_delivered_bundle_component_qty(self, sales_order_items):
-		"""Return the delivered qty and the lower-cased delivered serial nos by bundle location key."""
-		delivered_qty, delivered_serial_nos = defaultdict(float), defaultdict(set)
-		for parenttype in ("Delivery Note", "Sales Invoice"):
-			for row in self._get_delivered_packed_items(parenttype, sales_order_items):
-				key = (row.so_detail, row.item_code, row.warehouse, row.batch_no or "")
-				delivered_qty[key] += flt(row.delivered_qty)
-				delivered_serial_nos[key].update(number.lower() for number in get_serial_nos(row.serial_no))
-
-		return delivered_qty, delivered_serial_nos
-
-	def _get_delivered_packed_items(self, parenttype, sales_order_items):
-		packed_item = frappe.qb.DocType("Packed Item")
-		transaction_item = frappe.qb.DocType(f"{parenttype} Item")
-		query = (
-			frappe.qb.from_(transaction_item)
-			.inner_join(packed_item)
-			.on(
-				(packed_item.parent == transaction_item.parent)
-				& (packed_item.parent_detail_docname == transaction_item.name)
-				& (packed_item.parenttype == parenttype)
+	@staticmethod
+	def _get_bundle_location_delivered_qty(locations, delivered_qty, delivered_serial_nos):
+		"""Rows take their picked serial nos that were delivered, then the rest of the delivered qty by picked qty."""
+		qty_by_location = {
+			location.name: len(
+				{number.lower() for number in get_serial_nos(location.serial_no)} & delivered_serial_nos
 			)
-		)
-		conditions = (
-			(transaction_item.docstatus == 1)
-			& (transaction_item.against_pick_list == self.name)
-			& transaction_item.so_detail.isin(sales_order_items)
-		)
+			for location in locations
+		}
+		remaining_qty = max(delivered_qty - sum(qty_by_location.values()), 0)
+		for location in locations:
+			qty = min(flt(location.picked_qty) - qty_by_location[location.name], remaining_qty)
+			qty_by_location[location.name] += qty
+			remaining_qty -= qty
 
-		if parenttype == "Sales Invoice":
-			transaction = frappe.qb.DocType(parenttype)
-			query = query.inner_join(transaction).on(transaction.name == transaction_item.parent)
-			conditions &= transaction.update_stock == 1
-
-		return (
-			query.select(
-				transaction_item.so_detail,
-				packed_item.item_code,
-				packed_item.warehouse,
-				packed_item.batch_no,
-				packed_item.serial_no,
-				Sum(packed_item.qty).as_("delivered_qty"),
-			)
-			.where(conditions)
-			.groupby(
-				transaction_item.so_detail,
-				packed_item.item_code,
-				packed_item.warehouse,
-				packed_item.batch_no,
-				packed_item.serial_no,
-			)
-		).run(as_dict=True)
+		return qty_by_location
 
 	def _set_delivery_status_from_items(self):
 		per_delivered = self._calculate_target_parent_percentage(
@@ -1379,7 +1336,7 @@ def get_open_pick_list_items_query(item_codes, exclude_pick_list=None):
 			& (pi.status != "Completed")
 			& (pi.status != "Cancelled")
 			& (pi_item.docstatus != 2)
-			& ExistsCriterion(get_delivered_sales_order_item_query(pi_item)).negate()
+			& ExistsCriterion(get_settled_sales_order_item_query(pi_item)).negate()
 		)
 	)
 
@@ -1389,24 +1346,26 @@ def get_open_pick_list_items_query(item_codes, exclude_pick_list=None):
 	return query
 
 
-def get_delivered_sales_order_item_query(pi_item):
+def get_settled_sales_order_item_query(pi_item):
+	"""Sales Order rows delivered in full or closed, whose pick list rows no longer hold stock."""
+	so = frappe.qb.DocType("Sales Order")
 	so_item = frappe.qb.DocType("Sales Order Item")
 	return (
 		frappe.qb.from_(so_item)
+		.inner_join(so)
+		.on(so.name == so_item.parent)
 		.select(so_item.name)
-		.where((so_item.name == pi_item.sales_order_item) & (so_item.delivered_qty >= so_item.qty))
+		.where(
+			(so_item.name == pi_item.sales_order_item)
+			& ((so_item.delivered_qty >= so_item.qty) | (so_item.closed == 1) | (so.status == "Closed"))
+		)
 	)
 
 
 def get_holding_qty_case(pi_item):
-	return (
-		Case()
-		.when(
-			(pi_item.picked_qty > 0) & (pi_item.docstatus == 1),
-			pi_item.picked_qty - pi_item.delivered_qty,
-		)
-		.else_(pi_item.stock_qty)
-	)
+	pending_qty = pi_item.picked_qty - pi_item.delivered_qty - pi_item.transferred_qty
+	is_picked = (pi_item.picked_qty > 0) & (pi_item.docstatus == 1)
+	return Case().when(is_picked & (pending_qty > 0), pending_qty).when(is_picked, 0).else_(pi_item.stock_qty)
 
 
 def get_pick_list_holders(item_codes, warehouses=None, exclude_pick_list=None):
@@ -1820,6 +1779,8 @@ def filter_locations_by_picked_materials(locations, picked_item_details) -> list
 				row.serial_nos = [
 					serial_no for serial_no in row.serial_nos if serial_no not in picked_serial_nos
 				]
+				# a partly moved pick list row can still list more serial nos than it holds
+				row.qty = min(row.qty, len(row.serial_nos))
 
 		if flt(row.qty, precision) > 0:
 			filterd_locations.append(row)
@@ -2026,7 +1987,10 @@ def remove_serial_nos_reserved_for_others(item_code, locations, own_vouchers=Non
 
 def check_pick_list_company(company: str | None) -> None:
 	"""Keep a company-restricted caller inside their own companies; a no-op for everyone else."""
-	if not isinstance(company, str) or not company:
+	if company is not None and not isinstance(company, str):
+		frappe.throw(_("Company must be text"), frappe.ValidationError)
+
+	if not company:
 		return
 
 	from erpnext.stock.doctype.company_restriction.company_restriction import get_allowed_companies
@@ -2120,30 +2084,39 @@ def get_pick_list_query(doctype: Any, txt: str, searchfield: Any, start: int, pa
 	if not filters.get("company"):
 		frappe.throw(_("Please select a Company"))
 
+	check_pick_list_company(filters.get("company"))
+
 	PICK_LIST = frappe.qb.DocType("Pick List")
 	PICK_LIST_ITEM = frappe.qb.DocType("Pick List Item")
 	SALES_ORDER = frappe.qb.DocType("Sales Order")
 
+	# rows without a Sales Order belong to the Pick List's own customer
+	customer = Coalesce(SALES_ORDER.customer, PICK_LIST.customer)
 	query = (
 		frappe.qb.from_(PICK_LIST)
 		.join(PICK_LIST_ITEM)
 		.on(PICK_LIST.name == PICK_LIST_ITEM.parent)
-		.join(SALES_ORDER)
+		.left_join(SALES_ORDER)
 		.on(PICK_LIST_ITEM.sales_order == SALES_ORDER.name)
 		.select(
 			PICK_LIST.name,
-			SALES_ORDER.customer,
+			customer.as_("customer"),
 			Replace(GroupConcat(PICK_LIST_ITEM.sales_order).distinct(), ",", "<br>").as_("sales_order"),
 		)
 		.where(PICK_LIST.docstatus == 1)
+		.where(PICK_LIST.purpose == "Delivery")
 		.where(PICK_LIST.status.isin(["Open", "Partly Delivered"]))
 		.where(PICK_LIST.company == filters.get("company"))
-		.where(SALES_ORDER.customer == filters.get("customer"))
-		# customer is from the joined Sales Order, not Pick List's PK, so Postgres rejects it as a bare
-		# select under GROUP BY pick_list.name; it is pinned to one value by the filter above, so adding
+		.where(customer == filters.get("customer"))
+		# customer is not Pick List's PK, so Postgres rejects it as a bare select under
+		# GROUP BY pick_list.name; it is pinned to one value by the filter above, so adding
 		# it to the GROUP BY is valid on Postgres and identical on MariaDB.
-		.groupby(PICK_LIST.name, SALES_ORDER.customer)
+		.groupby(PICK_LIST.name, customer)
 	)
+
+	for permission_doctype, table in (("Pick List", PICK_LIST), ("Sales Order", SALES_ORDER)):
+		for condition in get_user_permission_conditions_qb(permission_doctype, table):
+			query = query.where(condition)
 
 	if filters.get("sales_order"):
 		query = query.where(PICK_LIST_ITEM.sales_order == filters.get("sales_order"))
@@ -2161,3 +2134,58 @@ def get_pick_list_query(doctype: Any, txt: str, searchfield: Any, start: int, pa
 		query = query.where(txt_condition)
 
 	return query.run(as_dict=True)
+
+
+def get_delivered_bundle_component_qty(pick_list, sales_order_items):
+	"""Return the delivered qty and the lower-cased delivered serial nos by bundle location key."""
+	delivered_qty, delivered_serial_nos = defaultdict(float), defaultdict(set)
+	for parenttype in ("Delivery Note", "Sales Invoice"):
+		for row in get_delivered_packed_items(pick_list, parenttype, sales_order_items):
+			key = (row.so_detail, row.item_code, row.warehouse, row.batch_no or "")
+			delivered_qty[key] += flt(row.delivered_qty)
+			delivered_serial_nos[key].update(number.lower() for number in get_serial_nos(row.serial_no))
+
+	return delivered_qty, delivered_serial_nos
+
+
+def get_delivered_packed_items(pick_list, parenttype, sales_order_items):
+	packed_item = frappe.qb.DocType("Packed Item")
+	transaction_item = frappe.qb.DocType(f"{parenttype} Item")
+	query = (
+		frappe.qb.from_(transaction_item)
+		.inner_join(packed_item)
+		.on(
+			(packed_item.parent == transaction_item.parent)
+			& (packed_item.parent_detail_docname == transaction_item.name)
+			& (packed_item.parenttype == parenttype)
+		)
+	)
+	conditions = (
+		(transaction_item.docstatus == 1)
+		& (transaction_item.against_pick_list == pick_list)
+		& transaction_item.so_detail.isin(sales_order_items)
+	)
+
+	if parenttype == "Sales Invoice":
+		transaction = frappe.qb.DocType(parenttype)
+		query = query.inner_join(transaction).on(transaction.name == transaction_item.parent)
+		conditions &= transaction.update_stock == 1
+
+	return (
+		query.select(
+			transaction_item.so_detail,
+			packed_item.item_code,
+			packed_item.warehouse,
+			packed_item.batch_no,
+			packed_item.serial_no,
+			Sum(packed_item.qty).as_("delivered_qty"),
+		)
+		.where(conditions)
+		.groupby(
+			transaction_item.so_detail,
+			packed_item.item_code,
+			packed_item.warehouse,
+			packed_item.batch_no,
+			packed_item.serial_no,
+		)
+	).run(as_dict=True)

@@ -11,6 +11,7 @@ from frappe.utils import (
 	add_months,
 	cint,
 	flt,
+	get_email_addresses,
 	get_last_day,
 	get_link_to_form,
 	getdate,
@@ -339,7 +340,7 @@ def notify_depr_entry_posting_error(failed_asset_names, error_log_names):
 
 	message = get_message_for_depr_entry_posting_error(asset_links, error_log_links)
 
-	frappe.sendmail(recipients=recipients, subject=subject, message=message)
+	frappe.sendmail(recipients=get_email_addresses(recipients), subject=subject, message=message)
 
 
 def get_comma_separated_links(names, doctype):
@@ -735,7 +736,7 @@ def get_asset_details(asset, finance_book=None, disposal_values: dict | None = N
 	fixed_asset_account, accumulated_depr_account, _ = get_depreciation_accounts(
 		asset.asset_category, asset.company
 	)
-	disposal_account, depreciation_cost_center = get_disposal_account_and_cost_center(asset.company)
+	disposal_account, depreciation_cost_center = _get_disposal_account_and_cost_center(asset.company)
 	depreciation_cost_center = asset.cost_center or depreciation_cost_center
 
 	return (
@@ -849,6 +850,11 @@ def get_profit_gl_entries(
 
 @frappe.whitelist()
 def get_disposal_account_and_cost_center(company: str):
+	frappe.has_permission("Company", "read", company, throw=True)
+	return _get_disposal_account_and_cost_center(company)
+
+
+def _get_disposal_account_and_cost_center(company: str):
 	disposal_account, depreciation_cost_center = frappe.get_cached_value(
 		"Company", company, ["disposal_account", "depreciation_cost_center"]
 	)
@@ -884,8 +890,12 @@ def calculate_value_after_depreciation_on_disposal_date(
 
 	validate_disposal_date(asset_doc.available_for_use_date, getdate(disposal_date), "available for use")
 
+	# start from the value the disposal entries credit, which includes revaluations and capitalised costs
 	if asset_doc.available_for_use_date == getdate(disposal_date):
-		return flt(asset_doc.net_purchase_amount - asset_doc.opening_accumulated_depreciation)
+		return flt(
+			get_gross_asset_value(asset_doc, finance_book) - flt(asset_doc.opening_accumulated_depreciation),
+			asset_doc.precision("net_purchase_amount"),
+		)
 
 	if not asset_doc.calculate_depreciation:
 		return flt(asset_doc.value_after_depreciation)
@@ -906,7 +916,7 @@ def calculate_value_after_depreciation_on_disposal_date(
 	].accumulated_depreciation_amount
 
 	return flt(
-		flt(asset_doc.net_purchase_amount) - accumulated_depr_amount,
+		get_gross_asset_value(asset_doc, finance_book) - flt(accumulated_depr_amount),
 		asset_doc.precision("net_purchase_amount"),
 	)
 

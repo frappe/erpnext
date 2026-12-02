@@ -6,6 +6,7 @@ from unittest.mock import patch
 
 import frappe
 from frappe import qb
+from frappe.cache_manager import clear_doctype_map
 from frappe.query_builder.functions import Sum
 from frappe.utils import add_days, getdate, nowdate
 from frappe.utils.data import getdate as convert_to_date
@@ -873,6 +874,35 @@ class TestAccountsController(ERPNextTestSuite):
 		self.assertEqual(tax_row.account_head, "_Test Account Excise Duty - _TC")
 		self.assertEqual(tax_row.category, "Total")
 		self.assertEqual(tax_row.add_deduct_tax, "Add")
+
+	@ERPNextTestSuite.change_settings(
+		"Accounts Settings",
+		{"add_taxes_from_item_tax_template": 1, "add_taxes_from_taxes_and_charges_template": 0},
+	)
+	def test_19c_item_tax_template_tax_row_has_description(self):
+		pinv = frappe.new_doc("Purchase Invoice")
+		pinv.supplier = "_Test Supplier"
+		pinv.company = self.company
+		pinv.currency = "INR"
+		item = pinv.append(
+			"items",
+			{
+				"item_code": "_Test Item",
+				"qty": 1,
+				"rate": 50,
+				"item_tax_template": "_Test Account Excise Duty @ 10 - _TC",
+			},
+		)
+
+		item_details = pinv.fetch_item_details(item)
+		pinv.add_taxes_from_item_template(item, item_details)
+
+		tax_row = pinv.taxes[0]
+		# description is fetched from the account head, same as a manually selected row
+		self.assertEqual(
+			tax_row.description,
+			frappe.get_cached_value("Account", "_Test Account Excise Duty - _TC", "account_name"),
+		)
 
 	def test_20_journal_against_sales_invoice(self):
 		# Invoice in Foreign Currency
@@ -2414,6 +2444,7 @@ class TestAccountsController(ERPNextTestSuite):
 		frappe.new_doc(
 			"Document Naming Rule", document_type="Sales Invoice", prefix="SI-.MM.-.YYYY.-"
 		).insert()
+		self.addCleanup(clear_doctype_map, "Document Naming Rule", "Sales Invoice")
 
 		si = create_sales_invoice(do_not_save=True)
 		si.set_posting_time = 1

@@ -4,7 +4,7 @@ import datetime
 from unittest.mock import patch
 
 import frappe
-from frappe.utils import add_to_date, now_datetime, nowdate
+from frappe.utils import add_to_date, getdate, now_datetime, nowdate
 
 from erpnext.accounts.doctype.sales_invoice.mapper import make_sales_return
 from erpnext.accounts.doctype.sales_invoice.test_sales_invoice import create_sales_invoice
@@ -16,9 +16,11 @@ from erpnext.projects.doctype.timesheet.timesheet import (
 )
 from erpnext.setup.doctype.employee.test_employee import make_employee
 from erpnext.tests.permission_test_utils import (
+	OTHER_COMPANY,
 	as_user,
 	assert_refused,
 	assert_refused_for_names,
+	make_company_fenced_user,
 	make_fenced_user,
 )
 from erpnext.tests.utils import ERPNextTestSuite
@@ -113,6 +115,27 @@ class TestTimesheet(ERPNextTestSuite):
 		completed.cancel()
 		self.assertEqual(task_status(), "Cancelled")
 
+	def test_task_completed_by_a_time_log_is_completed_on_the_log_date(self):
+		emp = make_employee("test_employee_completed_on@salary.com", company="_Test Company")
+		task = create_task("_Test Timesheet Completed On Task")
+
+		log = log_task_time(emp, task.name, days_ago=10, completed=1)
+
+		task.reload()
+		self.assertEqual(task.status, "Completed")
+		self.assertEqual(getdate(task.completed_on), getdate(log.to_time))
+
+	def test_task_completed_on_ignores_later_unchecked_time_logs(self):
+		emp = make_employee("test_employee_completed_on@salary.com", company="_Test Company")
+		task = create_task("_Test Timesheet Completed On Backdated Task")
+
+		log_task_time(emp, task.name, days_ago=5)
+		completed_log = log_task_time(emp, task.name, days_ago=10, completed=1)
+
+		task.reload()
+		self.assertEqual(task.status, "Completed")
+		self.assertEqual(getdate(task.completed_on), getdate(completed_log.to_time))
+
 	def test_timesheet_base_amount(self):
 		emp = make_employee("test_employee_6@salary.com", company="_Test Company")
 		timesheet = make_timesheet(emp, simulate=True, is_billable=1)
@@ -124,10 +147,109 @@ class TestTimesheet(ERPNextTestSuite):
 
 	def test_base_amounts_use_the_exchange_rate_being_saved(self):
 		emp = make_employee("test_employee_6@salary.com", company="_Test Company")
-		timesheet = make_timesheet(emp, simulate=True, is_billable=1, exchange_rate=2, do_not_submit=True)
+		with patch_usd_rate(2):
+			timesheet = make_timesheet(
+				emp,
+				simulate=True,
+				is_billable=1,
+				exchange_rate=3,
+				do_not_submit=True,
+				timesheet_currency="USD",
+			)
 
-		self.assertEqual(timesheet.time_logs[0].base_billing_amount, 200)
-		self.assertEqual(timesheet.base_total_billable_amount, 200)
+		# 50 INR is billed as 25 USD a hour and kept at the typed rate of 3
+		self.assertEqual(timesheet.exchange_rate, 3)
+		self.assertEqual(timesheet.time_logs[0].base_billing_amount, 150)
+		self.assertEqual(timesheet.base_total_billable_amount, 150)
+
+	def test_company_currency_timesheet_resets_a_foreign_exchange_rate(self):
+		emp = make_employee("test_employee_6@salary.com", company="_Test Company")
+		timesheet = make_timesheet(
+			emp, simulate=True, is_billable=1, exchange_rate=83, do_not_submit=True, timesheet_currency="INR"
+		)
+
+		self.assertEqual(timesheet.exchange_rate, 1)
+		self.assertEqual(timesheet.base_total_billable_amount, 100)
+		self.assertEqual(timesheet.base_total_costing_amount, 40)
+
+	def test_foreign_currency_timesheet_fetches_a_missing_exchange_rate(self):
+		emp = make_employee("test_employee_6@salary.com", company="_Test Company")
+		with patch_usd_rate(2):
+			timesheet = make_timesheet(
+				emp, simulate=True, is_billable=1, do_not_submit=True, timesheet_currency="USD"
+			)
+
+		self.assertEqual(timesheet.exchange_rate, 2)
+		self.assertEqual(timesheet.total_billable_amount, 50)
+		self.assertEqual(timesheet.base_total_billable_amount, 100)
+		self.assertEqual(timesheet.base_total_costing_amount, 40)
+
+	def test_foreign_currency_timesheet_keeps_an_exchange_rate_of_one(self):
+		emp = make_employee("test_employee_6@salary.com", company="_Test Company")
+		with patch_usd_rate(80):
+			timesheet = make_timesheet(
+				emp, simulate=True, exchange_rate=1, do_not_submit=True, timesheet_currency="USD"
+			)
+			timesheet.save()
+
+		self.assertEqual(timesheet.exchange_rate, 1)
+		self.assertEqual(timesheet.base_total_costing_amount, timesheet.total_costing_amount)
+
+	def test_foreign_currency_timesheet_gets_the_exchange_rate_on_its_start_date(self):
+		emp = make_employee("test_employee_6@salary.com", company="_Test Company")
+		timesheet = frappe.get_doc(
+			{
+				"doctype": "Timesheet",
+				"company": "_Test Company",
+				"employee": emp,
+				"currency": "USD",
+				"time_logs": [
+					{
+						"activity_type": "_Test Activity Type",
+						"from_time": "2026-09-25 10:00:00",
+						"hours": 2,
+						"costing_rate": 6,
+					}
+				],
+			}
+		)
+
+		def get_exchange_rate(from_currency, to_currency, transaction_date=None, *args):
+			return 80 if str(transaction_date) == "2026-09-25" else 62.9
+
+		with patch("erpnext.projects.doctype.timesheet.timesheet.get_exchange_rate", get_exchange_rate):
+			timesheet.insert()
+
+		self.assertEqual(timesheet.exchange_rate, 80)
+		self.assertEqual(timesheet.base_total_costing_amount, 960)
+
+	def test_foreign_currency_timesheet_without_an_exchange_rate_cannot_be_submitted(self):
+		emp = make_employee("test_employee_6@salary.com", company="_Test Company")
+		timesheet = make_usd_timesheet(emp, costing_rate=6)
+		# submit looks the rate up again, so it stays under the patch
+		with patch("erpnext.projects.doctype.timesheet.timesheet.get_exchange_rate", return_value=0):
+			timesheet.insert()
+			self.assertEqual(timesheet.exchange_rate, 0)
+			self.assertEqual(timesheet.base_total_costing_amount, 0)
+			self.assertRaises(frappe.ValidationError, timesheet.submit)
+
+	def test_draft_with_the_old_fallback_rate_of_one_cannot_be_submitted(self):
+		emp = make_employee("test_employee_6@salary.com", company="_Test Company")
+		timesheet = make_usd_timesheet(emp, exchange_rate=1, costing_rate=6)
+		with patch("erpnext.projects.doctype.timesheet.timesheet.get_exchange_rate", return_value=0):
+			timesheet.insert()
+			self.assertEqual(timesheet.exchange_rate, 0)
+			self.assertEqual(timesheet.base_total_costing_amount, 0)
+			self.assertRaises(frappe.ValidationError, timesheet.submit)
+
+	def test_draft_needing_an_activity_cost_saves_without_an_exchange_rate(self):
+		emp = make_employee("test_employee_6@salary.com", company="_Test Company")
+		update_activity_type("_Test Activity Type")
+		timesheet = make_usd_timesheet(emp)
+		with patch("erpnext.projects.doctype.timesheet.timesheet.get_exchange_rate", return_value=0):
+			timesheet.insert()
+			self.assertEqual(timesheet.time_logs[0].costing_rate, 0)
+			self.assertRaises(frappe.ValidationError, timesheet.submit)
 
 	def test_amounts_follow_the_rates_without_an_activity_type(self):
 		from_time = now_datetime()
@@ -916,6 +1038,71 @@ class TestTimesheet(ERPNextTestSuite):
 			)
 			self.assertEqual(get_activity_cost(employee, "_Test Activity Type")["billing_rate"], 150)
 
+	def test_time_logs_need_access_to_their_task_and_project(self):
+		f = make_timesheet_access_fixtures("Timesheet Fenced")
+
+		def tracked_figures():
+			return (
+				frappe.db.get_value("Project", f.other_project, "actual_time"),
+				frappe.db.get_value("Task", f.other_task, ["actual_time", "status"]),
+			)
+
+		start = add_to_date(now_datetime(), days=-30)
+		untouched = tracked_figures()
+		with as_user(f.user):
+			for links in (
+				{"project": f.other_project, "task": f.other_task},
+				{"task": f.other_task},
+				{"project": f.other_project},
+			):
+				assert_refused(self, make_logged_timesheet(start, **links).insert)
+
+			make_logged_timesheet(start, project=f.own_project, task=f.own_task).submit()
+		self.assertEqual(tracked_figures(), untouched)
+		self.assertEqual(frappe.db.get_value("Project", f.own_project, "actual_time"), 2)
+
+		submitted = make_logged_timesheet(
+			add_to_date(start, hours=4), project=f.other_project, task=f.other_task
+		).submit()
+		logged = tracked_figures()
+		with as_user(f.user):
+			submitted = frappe.get_doc("Timesheet", submitted.name)
+			# saves after submit, as Salary Slip makes them, do not re-check the existing rows
+			submitted.flags.ignore_validate_update_after_submit = True
+			submitted.save()
+			assert_refused(self, submitted.cancel)
+		self.assertEqual(tracked_figures(), logged)
+
+	def test_submitted_timesheet_changes_need_access(self):
+		f = make_timesheet_access_fixtures("Timesheet Submitted")
+		start = add_to_date(now_datetime(), days=-60)
+
+		def submitted_timesheet(hours_from_start, task):
+			return make_logged_timesheet(add_to_date(start, hours=hours_from_start), task=task).submit().name
+
+		emptied = submitted_timesheet(0, f.own_task)
+		moved = submitted_timesheet(4, f.own_task)
+		edited = submitted_timesheet(8, f.other_task)
+		with as_user(f.user):
+			# cancel does not validate, so it must not save rows it was sent
+			timesheet = frappe.get_doc("Timesheet", emptied)
+			timesheet.set("time_logs", [])
+			self.assertRaises(frappe.ValidationError, timesheet.cancel)
+
+			# a change after submit is checked again, even one that rounding would hide
+			timesheet = frappe.get_doc("Timesheet", edited)
+			timesheet.flags.ignore_validate_update_after_submit = True
+			timesheet.time_logs[0].hours = 2.0000000005
+			assert_refused(self, timesheet.save)
+
+		self.assertEqual(frappe.db.get_value("Timesheet Detail", {"parent": emptied}, "docstatus"), 1)
+		self.assertEqual(frappe.db.get_value("Task", f.other_task, "actual_time"), 2)
+
+		# cancel also checks the project the task is in now
+		frappe.db.set_value("Task", f.own_task, "project", f.other_project)
+		with as_user(f.user):
+			assert_refused(self, frappe.get_doc("Timesheet", moved).cancel)
+
 
 def make_portal_user(customer):
 	user = make_fenced_user("_test_timesheet_portal_user@example.com", ["Customer"])
@@ -923,6 +1110,17 @@ def make_portal_user(customer):
 	customer.append("portal_users", {"user": user})
 	customer.save()
 	return user
+
+
+def log_task_time(employee, task, days_ago, completed=0):
+	"""Submit a 2 hour time log on the task, `days_ago` days back."""
+	timesheet = make_timesheet(employee, simulate=True, task=task, do_not_submit=True)
+	log = timesheet.time_logs[0]
+	log.from_time = add_to_date(now_datetime(), days=-days_ago)
+	log.to_time = add_to_date(log.from_time, hours=2)
+	log.completed = completed
+	timesheet.submit()
+	return log
 
 
 def make_timesheet_without_employee(start, hours):
@@ -933,6 +1131,30 @@ def make_timesheet_without_employee(start, hours):
 			"time_logs": [{"from_time": start, "to_time": add_to_date(start, hours=hours)}],
 		}
 	)
+
+
+def make_timesheet_access_fixtures(label):
+	"""A project and task of _Test Company, a project and task of another company,
+	and a Projects User limited to _Test Company."""
+	from erpnext.projects.doctype.project.test_project import make_project
+
+	fixtures = frappe._dict()
+	for side, company in (("own", "_Test Company"), ("other", OTHER_COMPANY)):
+		project = make_project({"project_name": f"_Test Project {label} {side}", "company": company}).name
+		task = create_task(f"_Test {label} {side} Task", save=False)
+		task.project = project
+		task.save()
+		fixtures[f"{side}_project"], fixtures[f"{side}_task"] = project, task.name
+
+	email = f"{label.lower().replace(' ', '-')}@example.com"
+	fixtures.user = make_company_fenced_user(email, ["Projects User"], "_Test Company")
+	return fixtures
+
+
+def make_logged_timesheet(start, **links):
+	timesheet = make_timesheet_without_employee(start, 2)
+	timesheet.time_logs[0].update(links)
+	return timesheet
 
 
 def make_timesheet(
@@ -946,11 +1168,13 @@ def make_timesheet(
 	currency=None,
 	exchange_rate=None,
 	do_not_submit=False,
+	timesheet_currency=None,
 ):
 	update_activity_type(activity_type)
 	timesheet = frappe.new_doc("Timesheet")
 	timesheet.employee = employee
 	timesheet.company = company or "_Test Company"
+	timesheet.currency = timesheet_currency
 	timesheet.exchange_rate = exchange_rate
 	timesheet_detail = timesheet.append("time_logs", {})
 	timesheet_detail.is_billable = is_billable
@@ -978,6 +1202,33 @@ def make_timesheet(
 		timesheet.submit()
 
 	return timesheet
+
+
+def make_usd_timesheet(employee, exchange_rate=None, **time_log):
+	"""An unsaved USD Timesheet with one 2 hour time log."""
+	return frappe.get_doc(
+		{
+			"doctype": "Timesheet",
+			"company": "_Test Company",
+			"employee": employee,
+			"currency": "USD",
+			"exchange_rate": exchange_rate,
+			"time_logs": [
+				{"activity_type": "_Test Activity Type", "from_time": now_datetime(), "hours": 2, **time_log}
+			],
+		}
+	)
+
+
+def patch_usd_rate(inr_per_usd):
+	"""Patch the Timesheet exchange rate lookup with one USD to INR rate, both ways."""
+
+	def get_exchange_rate(from_currency, to_currency, *args, **kwargs):
+		if from_currency == to_currency:
+			return 1
+		return inr_per_usd if from_currency == "USD" else 1 / inr_per_usd
+
+	return patch("erpnext.projects.doctype.timesheet.timesheet.get_exchange_rate", get_exchange_rate)
 
 
 def update_activity_type(activity_type):

@@ -16,7 +16,17 @@ from frappe.model.naming import set_name_by_naming_series, set_name_from_naming_
 from frappe.model.utils.rename_doc import update_linked_doctypes
 from frappe.query_builder import CustomFunction, Field, functions
 from frappe.query_builder.functions import Cast, Coalesce, Max
-from frappe.utils import cint, cstr, flt, fmt_money, get_formatted_email, get_link_to_form, getdate, today
+from frappe.utils import (
+	cint,
+	cstr,
+	flt,
+	fmt_money,
+	get_email_addresses,
+	get_formatted_email,
+	get_link_to_form,
+	getdate,
+	today,
+)
 from frappe.utils.user import get_users_with_role
 
 from erpnext import get_company_currency
@@ -118,6 +128,10 @@ class Customer(TransactionBase):
 		"""Load address and contacts in `__onload`"""
 		load_address_and_contact(self)
 		self.load_dashboard_info()
+		self.set_onload(
+			"defer_overview",
+			not frappe.get_single_value("Selling Settings", "load_customer_overview"),
+		)
 
 	def load_dashboard_info(self):
 		info = get_dashboard_info(self.doctype, self.name, self.loyalty_program)
@@ -145,14 +159,14 @@ class Customer(TransactionBase):
 			name_prefix = f"{self.customer_name} - %"
 			Customer = frappe.qb.DocType("Customer")
 
-			if frappe.db.db_type == "postgres":
+			if frappe.db.db_type in {"postgres", "sqlite"}:
 				# Mirror MariaDB's CAST(SUBSTRING_INDEX(name, ' ', -1) AS UNSIGNED): take the last
 				# whitespace-delimited token, then its LEADING digits, and cast to int. So "X - 3" -> 3,
 				# "X - 3a" -> 3, "X - 1.5" -> 1, matching MariaDB exactly. A non-numeric token (e.g.
 				# "X - Foo") strips to '' which NULLIF turns into NULL: MAX() skips it and COALESCE floors
 				# to 0, matching MariaDB's CAST(... AS UNSIGNED) -> 0. (pypika's Substring is start/length,
-				# not a regex; UNSIGNED doesn't exist on postgres, and a raw CAST of a non-numeric token to
-				# INTEGER would raise instead of yielding NULL.)
+				# not a regex; UNSIGNED doesn't exist on these databases, and a raw CAST of a non-numeric
+				# token to INTEGER would either raise or produce backend-specific results.)
 				regexp_replace = CustomFunction("regexp_replace", ["source", "pattern", "replacement"])
 				nullif = CustomFunction("NULLIF", ["expr", "value"])
 				last_token = regexp_replace(Customer.name, r"^.*\s", "")
@@ -700,7 +714,9 @@ def send_emails(customer: str, company: str):
 		fmt_money(outstanding, currency=currency),
 		fmt_money(get_credit_limit(customer, company), currency=currency),
 	)
-	frappe.sendmail(recipients=get_credit_controller_users(), subject=subject, message=message)
+	frappe.sendmail(
+		recipients=get_email_addresses(get_credit_controller_users()), subject=subject, message=message
+	)
 
 
 def get_credit_controller_users():
@@ -885,6 +901,8 @@ def get_customer_outstanding(customer, company, ignore_outstanding_sales_order=F
 		.on((returned_items.name == SalesInvoiceItem.dn_detail) & (SalesInvoice.is_return == 1))
 		.select(billed_dn_detail.as_("dn_detail"), Sum(SalesInvoiceItem.stock_qty).as_("billed_qty"))
 		.where(SalesInvoiceItem.docstatus == 1)
+		.where(SalesInvoice.customer == customer)
+		.where(SalesInvoice.company == company)
 		.where((SalesInvoice.is_return == 0) | (SalesInvoice.update_billed_amount_in_delivery_note == 1))
 		.groupby(billed_dn_detail)
 	)

@@ -9,7 +9,7 @@ from frappe import _
 from frappe.core.doctype.user_permission.user_permission import get_user_permissions
 from frappe.permissions import get_allowed_docs_for_doctype
 from frappe.query_builder.functions import IfNull, Sum
-from frappe.utils import cint, flt, get_datetime
+from frappe.utils import cint, escape_html, flt, get_datetime
 from pypika import Order
 from pypika.analytics import RowNumber
 
@@ -153,6 +153,9 @@ def execute(filters=None):
 
 
 def formatter(value, column, data, default_formatter):
+	if column.get("serial_batch"):
+		return escape_html(value)
+
 	value = default_formatter(value, column, data)
 	if column.fieldname == "out_qty" and data.out_qty < 0:
 		value = f"<span style='color:red'>{value}</span>"
@@ -487,7 +490,7 @@ def get_columns(filters):
 
 def get_stock_ledger_entries(filters, items):
 	from_date = get_datetime(filters.from_date + " 00:00:00")
-	to_date = get_datetime(filters.to_date + " 23:59:59")
+	to_date = get_datetime(filters.to_date + " 23:59:59.999999")
 
 	sle = frappe.qb.DocType("Stock Ledger Entry")
 	query = (
@@ -512,6 +515,7 @@ def get_stock_ledger_entries(filters, items):
 			sle.serial_no,
 			sle.project,
 			sle.creation,
+			sle.name.as_("stock_ledger_entry"),
 		)
 		.where((sle.docstatus < 2) & (sle.is_cancelled == 0) & (sle.posting_datetime[from_date:to_date]))
 		.orderby(sle.posting_datetime)

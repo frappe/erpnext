@@ -37,6 +37,7 @@ from erpnext.selling.doctype.sales_order.sales_order import (
 	get_potentially_billable_sales_orders,
 	has_potentially_billable_items,
 )
+from erpnext.stock.doctype.item.item import make_item_price
 from erpnext.stock.doctype.item.test_item import make_item
 from erpnext.stock.doctype.stock_entry.stock_entry_utils import make_stock_entry
 from erpnext.stock.get_item_details import get_bin_details
@@ -102,6 +103,22 @@ class TestSalesOrder(ERPNextTestSuite):
 		self.assertEqual(mr.items[0].qty, 4)
 		mr = make_material_request(so.name)
 		self.assertEqual(mr.items[0].qty, 6)
+
+	def test_bundle_component_requested_in_another_uom_records_the_stock_qty(self):
+		component = make_item(
+			"_Test Bundle Component In Box",
+			{"is_stock_item": 1, "uoms": [{"uom": "Box", "conversion_factor": 10}]},
+		).name
+		bundle_item = make_item("_Test Bundle Of Boxed Component", {"is_stock_item": 0}).name
+		make_product_bundle(bundle_item, [component], qty=10)
+
+		so = make_sales_order(item_code=bundle_item, qty=2)
+		mr = make_material_request(so.name)
+		mr.items[0].update({"uom": "Box", "conversion_factor": 10, "qty": 1, "schedule_date": today()})
+		mr.submit()
+
+		self.assertEqual(frappe.db.get_value("Packed Item", so.packed_items[0].name, "requested_qty"), 10)
+		self.assertEqual(make_material_request(so.name).items[0].qty, 10)
 
 	def test_sales_order_with_full_material_request(self):
 		so = make_sales_order(item_code="_Test Item", qty=5, do_not_submit=True)
@@ -420,6 +437,54 @@ class TestSalesOrder(ERPNextTestSuite):
 		dn.items[0].qty = 5
 		self.assertRaises(frappe.ValidationError, dn.submit)
 
+	def test_cancel_releases_components_of_a_disabled_bundle(self):
+		component = make_item(properties={"is_stock_item": 1}).name
+		bundle = make_item(properties={"is_stock_item": 0}).name
+		product_bundle = make_product_bundle(bundle, [component], qty=2)
+
+		so = make_sales_order(item_code=bundle, qty=5, warehouse="_Test Warehouse - _TC")
+
+		def reserved_qty():
+			return frappe.db.get_value(
+				"Bin", {"item_code": component, "warehouse": "_Test Warehouse - _TC"}, "reserved_qty"
+			)
+
+		self.assertEqual(reserved_qty(), 10)
+
+		product_bundle.db_set("disabled", 1)
+		frappe.get_doc("Sales Order", so.name).cancel()
+		self.assertEqual(reserved_qty(), 0)
+
+	def test_deleting_a_disabled_bundle_row_releases_its_components(self):
+		component = make_item(properties={"is_stock_item": 1}).name
+		bundle = make_item(properties={"is_stock_item": 0}).name
+		product_bundle = make_product_bundle(bundle, [component], qty=2)
+
+		so = make_sales_order(item_code=bundle, qty=5, warehouse="_Test Warehouse - _TC", do_not_submit=True)
+		so.append("items", dict(so.items[0].as_dict(), name=None, item_code="_Test Item"))
+		so.submit()
+
+		def reserved_qty():
+			return frappe.db.get_value(
+				"Bin", {"item_code": component, "warehouse": "_Test Warehouse - _TC"}, "reserved_qty"
+			)
+
+		self.assertEqual(reserved_qty(), 10)
+
+		product_bundle.db_set("disabled", 1)
+		row = so.items[1]
+		trans_item = [
+			{
+				"docname": row.name,
+				"item_code": row.item_code,
+				"qty": row.qty,
+				"rate": row.rate,
+				"conversion_factor": row.conversion_factor,
+			}
+		]
+		update_child_qty_rate("Sales Order", json.dumps(trans_item), so.name)
+		self.assertEqual(reserved_qty(), 0)
+
 	def test_over_delivery_keeps_whole_number_uom_qty(self):
 		item = make_item(
 			"_Test Over Delivery Whole Item",
@@ -567,6 +632,22 @@ class TestSalesOrder(ERPNextTestSuite):
 			self.assertNotIn(so.name, [row.name for row in rows])
 
 			self.assertEqual(len(make_sales_invoice(so.name).get("items")), 0)
+
+	def test_billable_orders_filtered_by_item_code(self):
+		so = make_sales_order(qty=10, rate=100)
+
+		def is_offered(item_code):
+			filters = [
+				["Sales Order", "docstatus", "=", 1],
+				["Sales Order", "company", "=", so.company],
+				["Sales Order", "customer", "=", so.customer],
+				["Sales Order Item", "item_code", "=", item_code],
+			]
+			rows = get_potentially_billable_sales_orders("Sales Order", "", "name", 0, 50, filters)
+			return so.name in [row.name for row in rows]
+
+		self.assertTrue(is_offered(so.items[0].item_code))
+		self.assertFalse(is_offered("_Test Item 2"))
 
 	def test_full_qty_billed_below_amount_is_offered_with_zero_qty(self):
 		so = make_sales_order(qty=1, rate=1000)
@@ -759,7 +840,9 @@ class TestSalesOrder(ERPNextTestSuite):
 		dn.items[0].qty = 1
 		dn.submit()
 		dn_return = make_sales_return(dn.name)
-		dn_return.items[0].update({"uom": item.stock_uom, "conversion_factor": 1, "qty": -2})
+		dn_return.items[0].update(
+			{"uom": item.stock_uom, "conversion_factor": 1, "qty": -2, "rate": dn_return.items[0].rate / 12}
+		)
 		dn_return.submit()
 
 		si = make_sales_invoice(so.name)
@@ -767,7 +850,9 @@ class TestSalesOrder(ERPNextTestSuite):
 		si.items[0].qty = 1
 		si.submit()
 		credit_note = make_credit_note(si.name)
-		credit_note.items[0].update({"uom": item.stock_uom, "conversion_factor": 1, "qty": -4})
+		credit_note.items[0].update(
+			{"uom": item.stock_uom, "conversion_factor": 1, "qty": -4, "rate": credit_note.items[0].rate / 12}
+		)
 		credit_note.submit()
 
 		so.reload()
@@ -1262,6 +1347,15 @@ class TestSalesOrder(ERPNextTestSuite):
 		self.assertEqual(so.get("items")[-1].item_code, item_code)
 		self.assertEqual(so.get("items")[-1].warehouse, "_Test Warehouse - _TC")
 
+	def test_update_child_blocks_item_change_on_existing_row(self):
+		so = make_sales_order(item_code="_Test Item", qty=4)
+		trans_item = json.dumps(
+			[{"item_code": "_Test Item 2", "rate": 100, "qty": 4, "docname": so.items[0].name}]
+		)
+
+		self.assertRaises(frappe.ValidationError, update_child_qty_rate, "Sales Order", trans_item, so.name)
+		self.assertEqual(frappe.db.get_value("Sales Order Item", so.items[0].name, "item_code"), "_Test Item")
+
 	def test_update_child_removing_item(self):
 		so = make_sales_order(**{"item_list": [{"item_code": "_Test Item", "qty": 5, "rate": 1000}]})
 		create_dn_against_so(so.name, 2)
@@ -1328,6 +1422,16 @@ class TestSalesOrder(ERPNextTestSuite):
 			[{"item_code": "_Test Item", "rate": 200, "qty": 2, "docname": so.items[0].name}]
 		)
 		self.assertRaises(frappe.ValidationError, update_child_qty_rate, "Sales Order", trans_item, so.name)
+
+		other_so = make_sales_order(item_code="_Test Item", qty=4)
+		trans_item = json.dumps(
+			[
+				{"item_code": "_Test Item", "rate": 200, "qty": 7, "docname": so.items[0].name},
+				{"item_code": "_Test Item", "rate": 3, "qty": 9, "docname": other_so.items[0].name},
+			]
+		)
+		self.assertRaises(frappe.ValidationError, update_child_qty_rate, "Sales Order", trans_item, so.name)
+		self.assertEqual(frappe.db.get_value("Sales Order Item", other_so.items[0].name, "qty"), 4)
 
 	def test_update_child_qty_with_conversion_factor_after_delivery(self):
 		item = make_item(uoms=[{"uom": "Box", "conversion_factor": 5}])
@@ -1437,6 +1541,50 @@ class TestSalesOrder(ERPNextTestSuite):
 
 		self.assertEqual(row.conversion_factor, conversion_factor)
 
+	def test_update_child_respects_max_discount(self):
+		item_code = make_item("_Test Item Max Discount Update", {"is_stock_item": 1, "max_discount": 10}).name
+		so = make_sales_order(item_code=item_code, qty=3, rate=100, do_not_save=True)
+		so.items[0].price_list_rate = 100
+		so.insert()
+		so.submit()
+
+		trans_item = json.dumps([{"item_code": item_code, "rate": 50, "qty": 3, "docname": so.items[0].name}])
+		self.assertRaisesRegex(
+			frappe.ValidationError,
+			"Maximum discount",
+			update_child_qty_rate,
+			"Sales Order",
+			trans_item,
+			so.name,
+		)
+
+	@ERPNextTestSuite.change_settings(
+		"Selling Settings", {"maintain_same_sales_rate": 1, "maintain_same_rate_action": "Stop"}
+	)
+	def test_update_child_keeps_rate_same_as_quotation(self):
+		from erpnext.selling.doctype.quotation.mapper import (
+			make_sales_order as make_sales_order_from_quotation,
+		)
+		from erpnext.selling.doctype.quotation.test_quotation import make_quotation
+
+		quotation = make_quotation(qty=3, rate=100)
+		so = make_sales_order_from_quotation(quotation.name)
+		so.delivery_date = add_days(nowdate(), 5)
+		so.items[0].delivery_date = so.delivery_date
+		so.submit()
+
+		trans_item = json.dumps(
+			[{"item_code": "_Test Item", "rate": 120, "qty": 3, "docname": so.items[0].name}]
+		)
+		self.assertRaisesRegex(
+			frappe.ValidationError,
+			"Rate must be same as Quotation",
+			update_child_qty_rate,
+			"Sales Order",
+			trans_item,
+			so.name,
+		)
+
 	def test_update_child_with_precision(self):
 		from frappe.custom.doctype.property_setter.property_setter import make_property_setter
 		from frappe.model.meta import get_field_precision
@@ -1454,6 +1602,24 @@ class TestSalesOrder(ERPNextTestSuite):
 		so.reload()
 		self.assertEqual(so.items[0].rate, 200.34669)
 		make_property_setter("Sales Order Item", "rate", "precision", precision, "Currency")
+
+	def test_sales_invoice_does_not_show_an_address_the_user_cannot_read(self):
+		from erpnext.crm.doctype.prospect.test_prospect import make_address
+		from erpnext.selling.doctype.customer.test_customer import make_customer
+
+		allowed, restricted = (make_address(address_title=title).name for title in ("Allowed", "Restricted"))
+		test_user = create_user("test_so_address_perms@example.com", "Sales User", "Accounts User")
+		frappe.permissions.add_user_permission("Address", allowed, test_user.name, applicable_for="Address")
+		so = make_sales_order(customer=make_customer(frappe.generate_hash(length=10)))
+
+		with self.set_user(test_user.name):
+			self.assertTrue(make_sales_invoice(so.name).items)
+			self.assertRaises(
+				frappe.PermissionError,
+				make_sales_invoice,
+				so.name,
+				target_doc={"doctype": "Sales Invoice", "shipping_address_name": restricted},
+			)
 
 	def test_update_child_perm(self):
 		so = make_sales_order(item_code="_Test Item", qty=4)
@@ -1473,6 +1639,74 @@ class TestSalesOrder(ERPNextTestSuite):
 			self.assertRaises(
 				frappe.ValidationError, update_child_qty_rate, "Sales Order", trans_item, so.name
 			)
+
+	def test_make_sales_invoice_checks_item_permission_of_target_rows(self):
+		so = make_sales_order(item_code="_Test Item", qty=1)
+		user = create_user("test_so_target_item_perm@example.com", "Sales User", "Accounts User").name
+		frappe.permissions.add_user_permission("Item", "_Test Item", user, applicable_for="Item")
+		target = {"doctype": "Sales Invoice", "items": [{"item_code": "_Test Item 2", "qty": 1}]}
+
+		with self.set_user(user):
+			self.assertRaises(frappe.PermissionError, make_sales_invoice, so.name, target_doc=target)
+
+	def test_update_child_cannot_remove_item_linked_by_draft_purchase_order(self):
+		so = make_sales_order(
+			item_list=[
+				{"item_code": "_Test Item", "qty": 5, "rate": 1000},
+				{"item_code": "_Test Item 2", "qty": 2, "rate": 500},
+			]
+		)
+		make_purchase_order(
+			so.name,
+			selected_items=[
+				{"name": so.items[0].name, "item_code": "_Test Item", "supplier": "_Test Supplier"}
+			],
+		)
+
+		kept_row = so.items[1]
+		trans_item = json.dumps(
+			[{"item_code": kept_row.item_code, "qty": 2, "rate": 500, "docname": kept_row.name}]
+		)
+		self.assertRaisesRegex(
+			frappe.ValidationError,
+			"already ordered on Purchase Order",
+			update_child_qty_rate,
+			"Sales Order",
+			trans_item,
+			so.name,
+		)
+
+	def test_update_child_cannot_remove_bundle_row_ordered_on_purchase_order(self):
+		make_item("_Test Ordered Bundle", {"is_stock_item": 0})
+		make_item("_Test Ordered Bundle Component", {"is_stock_item": 1})
+		make_product_bundle("_Test Ordered Bundle", ["_Test Ordered Bundle Component"])
+		bundle_row = {
+			"item_code": "_Test Ordered Bundle",
+			"warehouse": "",
+			"qty": 2,
+			"rate": 400,
+			"delivered_by_supplier": 1,
+			"supplier": "_Test Supplier",
+		}
+		so = make_sales_order(item_list=[bundle_row, {"item_code": "_Test Item", "qty": 1, "rate": 100}])
+		purchase_order = make_purchase_order(
+			so.name, selected_items=[{**bundle_row, "name": so.items[0].name}]
+		)[0]
+		purchase_order.set_warehouse = "_Test Warehouse - _TC"
+		purchase_order.submit()
+
+		kept_row = so.items[1]
+		trans_item = json.dumps(
+			[{"item_code": kept_row.item_code, "qty": 1, "rate": 100, "docname": kept_row.name}]
+		)
+		self.assertRaisesRegex(
+			frappe.ValidationError,
+			"already ordered on Purchase Order",
+			update_child_qty_rate,
+			"Sales Order",
+			trans_item,
+			so.name,
+		)
 
 	def test_update_child_removing_item_without_cancel_and_delete_perms(self):
 		for workflow_name in frappe.get_all(
@@ -2220,6 +2454,30 @@ class TestSalesOrder(ERPNextTestSuite):
 		so.load_from_db()
 		so.cancel()
 
+	@ERPNextTestSuite.change_settings("Stock Settings", {"allow_to_edit_stock_uom_qty_for_purchase": 1})
+	def test_purchase_order_for_rest_of_row_ordered_in_parts(self):
+		item = make_item(
+			properties={"stock_uom": "Kg"}, uoms=[{"uom": "Box", "conversion_factor": 0.666666667}]
+		)
+		so = make_sales_order(item_code=item.name, qty=3, do_not_submit=True)
+		so.items[0].update({"uom": "Box", "conversion_factor": 0.666666667})
+		so.submit()
+
+		selected_items = [{"name": so.items[0].name, "item_code": item.name}]
+		for _ in range(2):
+			po = make_purchase_order(so.name, selected_items=selected_items)[0]
+			po.supplier = "_Test Supplier"
+			po.items[0].qty = 1
+			po.submit()
+
+		po = make_purchase_order(so.name, selected_items=selected_items)[0]
+		self.assertEqual(po.items[0].qty, 1)
+		po.supplier = "_Test Supplier"
+		po.submit()
+
+		so.reload()
+		self.assertEqual(so.items[0].ordered_qty, so.items[0].stock_qty)
+
 	def test_drop_shipping_full_for_default_suppliers(self):
 		"""Test if multiple POs are generated in one go against different default suppliers."""
 		if not frappe.db.exists("Item", "_Test Item for Drop Shipping 1"):
@@ -2437,6 +2695,27 @@ class TestSalesOrder(ERPNextTestSuite):
 		so.reload()
 		self.assertEqual(so.packed_items[0].ordered_qty, 2)
 		self.assertEqual(so.packed_items[1].ordered_qty, 2)
+
+	def test_make_purchase_order_from_overdue_sales_order(self):
+		so = make_sales_order(
+			item_code="_Test Item",
+			qty=10,
+			transaction_date=add_days(nowdate(), -20),
+			do_not_submit=True,
+		)
+		so.delivery_date = add_days(nowdate(), -10)
+		for item in so.items:
+			item.delivery_date = add_days(nowdate(), -10)
+		so.save()
+		so.submit()
+
+		selected_items = [
+			{"name": so.items[0].name, "item_code": so.items[0].item_code, "supplier": "_Test Supplier"}
+		]
+		po = make_purchase_order(so.name, selected_items=selected_items)[0]
+
+		self.assertEqual(getdate(po.items[0].schedule_date), getdate(nowdate()))
+		self.assertEqual(getdate(po.schedule_date), getdate(nowdate()))
 
 	def test_ordered_qty_is_reset_when_cancelled_sales_order_is_unlinked(self):
 		"""Cancelling a Sales Order unlinks its Purchase Orders, so `ordered_qty` must be recomputed."""
@@ -2894,6 +3173,33 @@ class TestSalesOrder(ERPNextTestSuite):
 		mr_doc = frappe.get_doc("Material Request", mr.get("name"))
 		self.assertEqual(mr_doc.items[0].sales_order, so.name)
 
+	def test_request_for_raw_materials_keeps_planned_uom(self):
+		from erpnext.manufacturing.doctype.production_plan.test_production_plan import make_bom
+		from erpnext.selling.doctype.sales_order.sales_order import get_work_order_items
+
+		frappe.db.set_value("UOM", "Box", "must_be_whole_number", 0)
+		frappe.db.set_value("UOM", "Nos", "must_be_whole_number", 1)
+		rm_item = make_item(
+			"_Test SO Fraction Box RM",
+			{
+				"is_stock_item": 1,
+				"stock_uom": "Nos",
+				"purchase_uom": "Box",
+				"uoms": [{"uom": "Nos", "conversion_factor": 1}, {"uom": "Box", "conversion_factor": 12}],
+			},
+		).name
+		fg_item = make_item("_Test SO Fraction Box FG", {"is_stock_item": 1}).name
+		make_bom(item=fg_item, raw_materials=[rm_item], rm_qty=13, currency="INR")
+
+		so = make_sales_order(item_list=[{"item_code": fg_item, "qty": 1, "rate": 1000}])
+		so.submit()
+		mr_dict = frappe._dict(
+			items=get_work_order_items(so.name, 1), include_exploded_items=0, ignore_existing_ordered_qty=1
+		)
+		mr = make_raw_material_request(mr_dict, so.company, so.name)
+
+		self.assertEqual((mr.items[0].qty, mr.items[0].uom, mr.items[0].stock_qty), (13, "Nos", 13))
+
 	def test_so_optional_blanket_order(self):
 		"""
 		Expected result: Blanket order Ordered Quantity should only be affected on Sales Order with against_blanket_order = 1.
@@ -2994,6 +3300,7 @@ class TestSalesOrder(ERPNextTestSuite):
 	def test_payment_terms_are_fetched_when_creating_sales_invoice(self):
 		from erpnext.accounts.doctype.payment_entry.test_payment_entry import (
 			create_payment_terms_template,
+			get_payment_entry,
 		)
 		from erpnext.accounts.doctype.sales_invoice.test_sales_invoice import create_sales_invoice
 
@@ -3002,6 +3309,11 @@ class TestSalesOrder(ERPNextTestSuite):
 		so.payment_terms_template = "Test Receivable Template"
 		so.submit()
 
+		pe = get_payment_entry("Sales Order", so.name, party_amount=400)
+		pe.reference_no = "1"
+		pe.reference_date = nowdate()
+		pe.submit()
+
 		si = create_sales_invoice(qty=10, uom="_Test UOM", do_not_save=1)
 		si.items[0].sales_order = so.name
 		si.items[0].so_detail = so.items[0].name
@@ -3009,6 +3321,7 @@ class TestSalesOrder(ERPNextTestSuite):
 
 		self.assertEqual(so.payment_terms_template, si.payment_terms_template)
 		compare_payment_schedules(self, so, si)
+		self.assertFalse(any(term.paid_amount for term in si.payment_schedule))
 
 	def test_zero_amount_sales_order_billing_status(self):
 		from erpnext.accounts.doctype.sales_invoice.test_sales_invoice import create_sales_invoice
@@ -4155,6 +4468,73 @@ class TestSalesOrder(ERPNextTestSuite):
 		self.assertEqual(si2.items[0].qty, 20)
 
 	@change_settings("Selling Settings", {"validate_selling_price": 1})
+	def test_selling_price_validation_for_product_bundle(self):
+		bundle = make_item("_Test Bundle For Selling Price Validation", {"is_stock_item": 0}).name
+		component = make_item(
+			"_Test Component For Selling Price Validation",
+			{
+				"is_stock_item": 1,
+				"item_defaults": [{"company": "_Test Company", "default_warehouse": "_Test Warehouse - _TC"}],
+			},
+		).name
+		make_stock_entry(item_code=component, target="_Test Warehouse - _TC", qty=1, basic_rate=100)
+		make_product_bundle(bundle, [component])
+
+		self.assertRaises(
+			frappe.ValidationError, make_sales_order, item_code=bundle, qty=1, rate=1, do_not_submit=True
+		)
+
+	@change_settings("Selling Settings", {"validate_selling_price": 1, "editable_bundle_item_rates": 1})
+	def test_selling_price_validation_for_bundle_priced_from_components(self):
+		bundle = make_item("_Test Bundle Priced From Components", {"is_stock_item": 0}).name
+		component = make_item("_Test Component Priced For Bundle", {"is_stock_item": 1}).name
+		make_stock_entry(item_code=component, target="_Test Warehouse - _TC", qty=1, basic_rate=100)
+		make_item_price(component, "Standard Selling", 400)
+		make_product_bundle(bundle, [component])
+
+		so = make_sales_order(item_code=bundle, qty=1, rate=1, do_not_submit=True)
+		self.assertEqual(so.items[0].rate, 400)
+
+	@change_settings("Selling Settings", {"validate_selling_price": 1})
+	def test_selling_price_validation_for_bundle_row_version(self):
+		bundle = make_item("_Test Bundle Checked From Its Version", {"is_stock_item": 0}).name
+		component = make_item("_Test Component Checked From Its Version", {"is_stock_item": 1}).name
+		make_stock_entry(item_code=component, target="_Test Warehouse - _TC", qty=1, basic_rate=100)
+		row_version = make_bundle_version(bundle, [{"item_code": component, "qty": 1}])
+		make_bundle_version(bundle, [{"item_code": component, "qty": 1}]).db_set("disabled", 1)
+
+		so = make_sales_order(item_code=bundle, qty=1, rate=1, do_not_save=True)
+		so.items[0].product_bundle = row_version.name
+		self.assertRaises(frappe.ValidationError, so.insert)
+
+	def test_product_bundle_valuation_rate_from_row_version(self):
+		bundle = make_item("_Test Bundle Valued From Its Version", {"is_stock_item": 0}).name
+		component = make_item("_Test Component Valued From Its Version", {"is_stock_item": 1}).name
+		make_stock_entry(item_code=component, target="_Test Warehouse - _TC", qty=1, basic_rate=100)
+		make_bundle_version(bundle, [{"item_code": component, "qty": 1}])
+		so = make_sales_order(item_code=bundle, qty=1, rate=150, do_not_submit=True)
+
+		make_bundle_version(bundle, [{"item_code": component, "qty": 10}])
+		so.save()
+		self.assertEqual(so.items[0].valuation_rate, 100)
+
+	def test_product_bundle_valuation_rate_in_component_stock_uom(self):
+		bundle = make_item("_Test Bundle Valued In Stock UOM", {"is_stock_item": 0}).name
+		component = make_item(
+			"_Test Component Valued In Stock UOM",
+			{
+				"is_stock_item": 1,
+				"stock_uom": "Kg",
+				"uoms": [{"uom": "Kg", "conversion_factor": 1}, {"uom": "Gram", "conversion_factor": 0.001}],
+			},
+		).name
+		make_stock_entry(item_code=component, target="_Test Warehouse - _TC", qty=1, basic_rate=100)
+		make_bundle_version(bundle, [{"item_code": component, "qty": 100, "uom": "Gram"}])
+
+		so = make_sales_order(item_code=bundle, qty=1, rate=20, do_not_submit=True)
+		self.assertEqual(so.items[0].valuation_rate, 10)
+
+	@change_settings("Selling Settings", {"validate_selling_price": 1})
 	def test_selling_price_validation_for_manufactured_item(self):
 		"""
 		Unit test to check the selling price validation for manufactured item, without last purchae rate in Item master.
@@ -4544,6 +4924,33 @@ class TestSalesOrder(ERPNextTestSuite):
 		)
 		self.assertNotIn("shipping_contact_person", purchase_details)
 
+	@ERPNextTestSuite.change_settings("Selling Settings", {"dont_reserve_sales_order_qty_on_sales_return": 1})
+	def test_replacement_delivery_after_return_reserves_nothing(self):
+		"""A row delivered again after a return must not take its negative share off other orders."""
+		from erpnext.stock.doctype.delivery_note.mapper import make_sales_return
+
+		item_code = make_item(properties={"is_stock_item": 1}).name
+		make_stock_entry(item_code=item_code, target="_Test Warehouse - _TC", qty=100, basic_rate=10)
+		make_sales_order(item_code=item_code, qty=5)
+		so = make_sales_order(item_code=item_code, qty=10)
+		dn = make_delivery_note(so.name)
+		dn.submit()
+
+		sales_return = make_sales_return(dn.name)
+		sales_return.items[0].qty = -4
+		sales_return.submit()
+		make_delivery_note(so.name).submit()
+
+		reserved_qty = frappe.db.get_value(
+			"Bin", {"item_code": item_code, "warehouse": "_Test Warehouse - _TC"}, "reserved_qty"
+		)
+		self.assertEqual(reserved_qty, 5)
+
+	def test_sales_order_without_items_raises_mandatory_error(self):
+		so = make_sales_order(do_not_save=True)
+		so.items = []
+		self.assertRaises(frappe.MandatoryError, so.insert)
+
 
 def compare_payment_schedules(doc, doc1, doc2):
 	for index, schedule in enumerate(doc1.get("payment_schedule")):
@@ -4710,3 +5117,10 @@ def make_sales_order_edit_perm_workflow():
 	workflow.insert(ignore_permissions=True)
 
 	return workflow
+
+
+def make_bundle_version(parent, items):
+	bundle = frappe.get_doc({"doctype": "Product Bundle", "new_item_code": parent, "items": items})
+	bundle.insert()
+	bundle.submit()
+	return bundle

@@ -4,6 +4,13 @@
 frappe.ui.form.on("Item Group", {
 	onload: function (frm) {
 		frm.list_route = "Tree/Item Group";
+		frm.set_df_property(
+			"item_group_defaults",
+			"description",
+			__(
+				"All populated defaults are copied to items without Item Defaults. Group changes do not replace copied values. Empty defaults still inherit."
+			)
+		);
 
 		//get query select item group
 		frm.fields_dict["parent_item_group"].get_query = function (doc, cdt, cdn) {
@@ -251,6 +258,7 @@ function populate_item_group_company_defaults(frm, cdt, cdn, row) {
 
 	frappe.call({
 		method: "erpnext.setup.doctype.item_group.item_group.get_company_resolved_defaults",
+		type: "GET",
 		args: { company: company },
 		freeze: false,
 		callback: function (r) {

@@ -13,8 +13,9 @@ erpnext.accounts.unreconcile_payment = {
 				return;
 			}
 
-			frappe.call({
+			return frappe.call({
 				method: "erpnext.accounts.doctype.unreconcile_payment.unreconcile_payment.doc_has_references",
+				type: "GET",
 				args: {
 					doctype: frm.doc.doctype,
 					docname: frm.doc.name,
@@ -112,6 +113,7 @@ erpnext.accounts.unreconcile_payment = {
 			// get linked payments
 			frappe.call({
 				method: "erpnext.accounts.doctype.unreconcile_payment.unreconcile_payment.get_linked_payments_for_doc",
+				type: "GET",
 				args: {
 					company: frm.doc.company,
 					doctype: frm.doc.doctype,

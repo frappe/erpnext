@@ -11,11 +11,15 @@ erpnext.utils.confirm_if_drafts_exist = async function (source_doc, target_docty
 
 	let drafts;
 	try {
-		drafts = await frappe.xcall("erpnext.controllers.draft_links.get_existing_drafts", {
-			source_doctype: source_doc.doctype,
-			source_name: source_doc.name,
-			target_doctype: target_doctype,
-		});
+		drafts = await frappe.xcall(
+			"erpnext.controllers.draft_links.get_existing_drafts",
+			{
+				source_doctype: source_doc.doctype,
+				source_name: source_doc.name,
+				target_doctype: target_doctype,
+			},
+			"GET"
+		);
 	} catch (e) {
 		console.error(e);
 		return true;

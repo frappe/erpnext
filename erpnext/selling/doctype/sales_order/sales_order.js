@@ -29,7 +29,10 @@ frappe.ui.form.on("Sales Order", {
 				color = "gray";
 			} else if (!doc.qty && frm.doc.has_unit_price_items) {
 				color = "yellow";
-			} else if (doc.stock_qty - doc.delivered_qty <= doc.actual_qty) {
+			} else if (
+				flt(doc.stock_qty - doc.delivered_qty * doc.conversion_factor, precision("stock_qty", doc)) <=
+				doc.actual_qty
+			) {
 				color = "green";
 			} else {
 				color = "orange";
@@ -144,6 +147,7 @@ frappe.ui.form.on("Sales Order", {
 			if (frm.doc.docstatus === 0 && !frm.doc.is_subcontracted) {
 				frappe.call({
 					method: "erpnext.selling.doctype.sales_order.sales_order.get_stock_reservation_status",
+					type: "GET",
 					callback: function (r) {
 						if (!r.message) {
 							frm.set_value("reserve_stock", 0);
@@ -298,12 +302,7 @@ frappe.ui.form.on("Sales Order", {
 						if (sales_order_item) {
 							frm.doc.items.forEach((item) => {
 								if (item.name === sales_order_item) {
-									let unreserved_qty =
-										(flt(item.stock_qty) -
-											(item.stock_reserved_qty
-												? flt(item.stock_reserved_qty)
-												: flt(item.delivered_qty) * flt(item.conversion_factor))) /
-										flt(item.conversion_factor);
+									let unreserved_qty = get_unreserved_qty(item);
 
 									if (unreserved_qty > 0) {
 										dialog.fields_dict.items.df.data.forEach((row) => {
@@ -439,12 +438,7 @@ frappe.ui.form.on("Sales Order", {
 
 		frm.doc.items.forEach((item) => {
 			if (item.reserve_stock) {
-				let unreserved_qty =
-					(flt(item.stock_qty) -
-						(item.stock_reserved_qty
-							? flt(item.stock_reserved_qty)
-							: flt(item.delivered_qty) * flt(item.conversion_factor))) /
-					flt(item.conversion_factor);
+				let unreserved_qty = get_unreserved_qty(item);
 
 				if (unreserved_qty > 0) {
 					dialog.fields_dict.items.df.data.push({
@@ -571,6 +565,7 @@ frappe.ui.form.on("Sales Order", {
 		frappe
 			.call({
 				method: "erpnext.stock.doctype.stock_reservation_entry.stock_reservation_entry.get_stock_reservation_entries_for_voucher",
+				type: "GET",
 				args: {
 					voucher_type: frm.doctype,
 					voucher_no: frm.docname,
@@ -816,6 +811,7 @@ frappe.ui.form.on("Sales Order", {
 	get_subcontracting_boms_for_finished_goods: function (fg_item) {
 		return frappe.call({
 			method: "erpnext.subcontracting.doctype.subcontracting_bom.subcontracting_bom.get_subcontracting_boms_for_finished_goods",
+			type: "QUERY",
 			args: {
 				fg_items: fg_item,
 			},
@@ -825,6 +821,7 @@ frappe.ui.form.on("Sales Order", {
 	get_subcontracting_boms_for_service_item: function (service_item) {
 		return frappe.call({
 			method: "erpnext.subcontracting.doctype.subcontracting_bom.subcontracting_bom.get_subcontracting_boms_for_service_item",
+			type: "QUERY",
 			args: {
 				service_item: service_item,
 			},
@@ -1192,27 +1189,18 @@ erpnext.selling.SalesOrderController = class SalesOrderController extends erpnex
 						this.frm.add_custom_button(__("Project"), () => this.make_project(), __("Create"));
 					}
 
-					if (
-						doc.docstatus === 1 &&
-						!doc.inter_company_order_reference &&
-						frappe.model.can_create("Purchase Order")
-					) {
-						let me = this;
-						let internal = me.frm.doc.is_internal_customer;
-						if (internal) {
-							let button_label =
-								me.frm.doc.company === me.frm.doc.represents_company
-									? __("Internal Purchase Order")
-									: __("Inter Company Purchase Order");
+					if (doc.docstatus === 1 && doc.is_internal_customer) {
+						let button_label =
+							doc.company === doc.represents_company
+								? __("Internal Purchase Order")
+								: __("Inter Company Purchase Order");
 
-							me.frm.add_custom_button(
-								button_label,
-								function () {
-									me.make_inter_company_order();
-								},
-								__("Create")
-							);
-						}
+						this.add_inter_company_button(
+							button_label,
+							"Purchase Order",
+							"sales_order_item",
+							() => this.make_inter_company_order()
+						);
 					}
 				}
 				// payment request
@@ -1307,6 +1295,7 @@ erpnext.selling.SalesOrderController = class SalesOrderController extends erpnex
 		var me = this;
 		me.frm.call({
 			method: "erpnext.selling.doctype.sales_order.sales_order.get_work_order_items",
+			type: "GET",
 			args: {
 				sales_order: this.frm.docname,
 			},
@@ -1459,6 +1448,7 @@ erpnext.selling.SalesOrderController = class SalesOrderController extends erpnex
 		var me = this;
 		this.frm.call({
 			method: "erpnext.selling.doctype.sales_order.sales_order.get_work_order_items",
+			type: "GET",
 			args: {
 				sales_order: this.frm.docname,
 				for_raw_material_request: 1,
@@ -1933,4 +1923,15 @@ function prevent_past_delivery_dates(frm) {
 			minDate: new Date(frm.doc.transaction_date),
 		});
 	}
+}
+
+function get_unreserved_qty(item) {
+	// stock_reserved_qty is what is still reserved, so the delivered qty comes off as well
+	const unreserved_stock_qty =
+		flt(item.stock_qty) -
+		flt(item.delivered_qty) * flt(item.conversion_factor) -
+		flt(item.stock_reserved_qty);
+	// left unrounded so the server gets back the stock qty it computes itself
+	if (flt(unreserved_stock_qty, precision("stock_qty", item)) <= 0) return 0;
+	return unreserved_stock_qty / flt(item.conversion_factor);
 }
