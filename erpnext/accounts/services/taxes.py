@@ -313,21 +313,8 @@ def validate_taxes_and_charges(tax) -> None:
 		tax.rate = None
 
 
-def validate_account_head(
-	idx: int,
-	account: str,
-	company: str,
-	context: str | None = None,
-	allow_party_account: bool = True,
-) -> None:
-	"""Throw a ValidationError if the account belongs to a different company or is a group account.
-
-	Pass allow_party_account=False for rows that never carry a party (income, expense, tax),
-	so a Receivable/Payable account is rejected on save instead of failing in the GL on submit.
-	"""
-	if not allow_party_account:
-		validate_account_is_not_party_account(idx, account, context)
-
+def validate_account_head(idx: int, account: str, company: str, context: str | None = None) -> None:
+	"""Throw a ValidationError if the account belongs to a different company or is a group account."""
 	if company != frappe.get_cached_value("Account", account, "company"):
 		frappe.throw(
 			_("Row {0}: The {3} Account {1} does not belong to the company {2}").format(
@@ -346,8 +333,6 @@ def validate_account_head(
 
 
 def validate_account_is_not_party_account(idx: int, account: str, context: str | None = None) -> None:
-	"""Receivable/Payable accounts need a Customer/Supplier on every GL row, which income,
-	expense and tax rows never have, so submitting would always fail."""
 	account_type = frappe.get_cached_value("Account", account, "account_type")
 	if account_type in ("Receivable", "Payable"):
 		frappe.throw(

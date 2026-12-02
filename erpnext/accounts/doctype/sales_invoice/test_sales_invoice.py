@@ -7002,7 +7002,6 @@ class TestSalesInvoice(ERPNextTestSuite):
 			si.save()
 
 	def test_party_account_not_allowed_as_income_or_tax_account(self):
-		"""Receivable/Payable accounts are rejected on save for item income and tax rows."""
 		si = create_sales_invoice(do_not_save=True)
 		si.items[0].income_account = "Creditors - _TC"
 		self.assertRaisesRegex(frappe.ValidationError, "is a Payable account", si.save)
