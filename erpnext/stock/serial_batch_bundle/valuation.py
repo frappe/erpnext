@@ -268,7 +268,7 @@ class BatchNoValuation(DeprecatedBatchNoValuation):
 		Entries with no SLE yet (unconsolidated POS Invoices) fall back to their own creation."""
 		child = frappe.qb.DocType("Serial and Batch Entry")
 		sle = frappe.qb.DocType("Stock Ledger Entry")
-		entries = (
+		query = (
 			frappe.qb.from_(child)
 			.left_join(sle)
 			.on((sle.serial_and_batch_bundle == child.parent) & (sle.is_cancelled == 0))
@@ -276,10 +276,12 @@ class BatchNoValuation(DeprecatedBatchNoValuation):
 			.where(self.get_batch_entry_conditions(child, batches) & (child.qty != 0))
 			.orderby(child.posting_datetime, order=Order.desc)
 			.orderby(Coalesce(sle.creation, child.creation), order=Order.desc)
-		).run(as_dict=True)
+		)
+		if frappe.db.db_type != "postgres":
+			query = query.for_update()
 
 		last_rates = {}
-		for entry in entries:
+		for entry in query.run(as_dict=True):
 			last_rates.setdefault(entry.batch_no, abs(flt(entry.rate)))
 
 		return last_rates
