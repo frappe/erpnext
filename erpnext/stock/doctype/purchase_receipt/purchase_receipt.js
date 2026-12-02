@@ -312,12 +312,8 @@ erpnext.stock.PurchaseReceiptController = class PurchaseReceiptController extend
 				function (values) {
 					if (values.return_for_rejected_warehouse) {
 						frappe.call({
-<<<<<<< HEAD
 							method: "erpnext.stock.doctype.purchase_receipt.purchase_receipt.make_purchase_return_against_rejected_warehouse",
-=======
-							method: "erpnext.stock.doctype.purchase_receipt.mapper.make_purchase_return_against_rejected_warehouse",
 							type: "GET",
->>>>>>> 4649709 (refactor: pass GET / QUERY on non commiting http calls)
 							args: {
 								source_name: cur_frm.doc.name,
 							},
@@ -350,12 +346,8 @@ erpnext.stock.PurchaseReceiptController = class PurchaseReceiptController extend
 
 	make_retention_stock_entry() {
 		frappe.call({
-<<<<<<< HEAD
 			method: "erpnext.stock.doctype.stock_entry.stock_entry.move_sample_to_retention_warehouse",
-=======
-			method: "erpnext.stock.doctype.stock_entry.services.manufacturing.move_sample_to_retention_warehouse",
 			type: "QUERY",
->>>>>>> 4649709 (refactor: pass GET / QUERY on non commiting http calls)
 			args: {
 				company: cur_frm.doc.company,
 				items: cur_frm.doc.items,
@@ -476,12 +468,8 @@ var validate_sample_quantity = function (frm, cdt, cdn) {
 	var d = locals[cdt][cdn];
 	if (d.sample_quantity && d.qty) {
 		frappe.call({
-<<<<<<< HEAD
 			method: "erpnext.stock.doctype.stock_entry.stock_entry.validate_sample_quantity",
-=======
-			method: "erpnext.stock.doctype.stock_entry.services.manufacturing.validate_sample_quantity",
 			type: "GET",
->>>>>>> 4649709 (refactor: pass GET / QUERY on non commiting http calls)
 			args: {
 				batch_no: d.batch_no,
 				item_code: d.item_code,

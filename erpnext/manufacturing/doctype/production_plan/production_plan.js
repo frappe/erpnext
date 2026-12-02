@@ -640,12 +640,8 @@ frappe.ui.form.on("Material Request Plan Item", {
 		const row = locals[cdt][cdn];
 		if (row.warehouse && row.item_code && frm.doc.company) {
 			frappe.call({
-<<<<<<< HEAD
 				method: "erpnext.manufacturing.doctype.production_plan.production_plan.get_pooled_bin_details",
-=======
-				method: "erpnext.manufacturing.doctype.production_plan.services.planning_queries.get_pooled_bin_details",
 				type: "QUERY",
->>>>>>> 4649709 (refactor: pass GET / QUERY on non commiting http calls)
 				args: {
 					row: row,
 					company: frm.doc.company,
@@ -717,12 +713,8 @@ frappe.ui.form.on("Production Plan Sub Assembly Item", {
 			};
 
 			frappe.call({
-<<<<<<< HEAD
 				method: "erpnext.manufacturing.doctype.production_plan.production_plan.get_pooled_bin_details",
-=======
-				method: "erpnext.manufacturing.doctype.production_plan.services.planning_queries.get_pooled_bin_details",
 				type: "QUERY",
->>>>>>> 4649709 (refactor: pass GET / QUERY on non commiting http calls)
 				args: {
 					row: child_row,
 					company: frm.doc.company,

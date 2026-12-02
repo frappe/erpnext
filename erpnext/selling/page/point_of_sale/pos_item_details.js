@@ -395,21 +395,10 @@ erpnext.PointOfSale.ItemDetails = class {
 				.filter((s) => s);
 			if (!selected_serial_nos.length) return;
 
-<<<<<<< HEAD
 			// find batch nos of the selected serial no
 			const serials_with_batch_no = await frappe.db.get_list("Serial No", {
 				filters: { name: ["in", selected_serial_nos] },
 				fields: ["batch_no", "name"],
-=======
-			const { message: batch_serial_map } = await frappe.call({
-				method: "erpnext.selling.page.point_of_sale.point_of_sale.get_serials_by_batch",
-				type: "GET",
-				args: {
-					item_code: this.current_item.item_code,
-					serial_nos: selected_serial_nos.join("\n"),
-					pos_profile: this.events.get_frm().doc.pos_profile,
-				},
->>>>>>> 4649709 (refactor: pass GET / QUERY on non commiting http calls)
 			});
 			const batch_serial_map = serials_with_batch_no.reduce((acc, r) => {
 				if (!acc[r.batch_no]) {

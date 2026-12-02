@@ -1197,12 +1197,8 @@ erpnext.TransactionController = class TransactionController extends erpnext.taxe
 		if (!frappe.model.can_create(target_doctype)) return;
 
 		frappe.call({
-<<<<<<< HEAD
 			method: "erpnext.accounts.doctype.sales_invoice.sales_invoice.get_received_items",
-=======
-			method: "erpnext.accounts.doctype.sales_invoice.mapper.get_received_items",
 			type: "GET",
->>>>>>> 4649709 (refactor: pass GET / QUERY on non commiting http calls)
 			args: {
 				reference_name: this.frm.doc.name,
 				doctype: target_doctype,
@@ -3482,12 +3478,8 @@ erpnext.TransactionController = class TransactionController extends erpnext.taxe
 	setup_accounting_dimension_triggers() {
 		frappe.call({
 			method: "erpnext.accounts.doctype.accounting_dimension.accounting_dimension.get_dimensions_for_user",
-<<<<<<< HEAD
-			callback: function (r) {
-=======
 			type: "GET",
-			callback: (r) => {
->>>>>>> 4649709 (refactor: pass GET / QUERY on non commiting http calls)
+			callback: function (r) {
 				if (r.message && r.message[0]) {
 					let dimensions = r.message[0].map((d) => d.fieldname);
 					dimensions.forEach((dim) => {

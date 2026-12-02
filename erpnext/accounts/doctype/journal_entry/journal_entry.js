@@ -179,6 +179,7 @@ frappe.ui.form.on("Journal Entry", {
 					company: args.company,
 				},
 				method: "erpnext.accounts.doctype.journal_entry.journal_entry.make_inter_company_journal_entry",
+				type: "GET",
 				callback: function (r) {
 					if (r.message) {
 						var doc = frappe.model.sync(r.message)[0];
@@ -228,7 +229,6 @@ frappe.ui.form.on("Journal Entry", {
 	voucher_type: function (frm) {
 		if (!frm.doc.company) return null;
 
-<<<<<<< HEAD
 		if (
 			!(frm.doc.accounts || []).length ||
 			((frm.doc.accounts || []).length === 1 && !frm.doc.accounts[0].account)
@@ -257,25 +257,6 @@ frappe.ui.form.on("Journal Entry", {
 				});
 			}
 		}
-=======
-		const accounts = frm.doc.accounts || [];
-		const has_account = accounts.length && !(accounts.length === 1 && !accounts[0].account);
-		if (has_account || !["Bank Entry", "Cash Entry"].includes(frm.doc.voucher_type)) return;
-
-		return frappe.call({
-			method: "erpnext.accounts.doctype.journal_entry.journal_entry.get_default_bank_cash_account",
-			type: "GET",
-			args: {
-				account_type: frm.doc.voucher_type == "Bank Entry" ? "Bank" : "Cash",
-				company: frm.doc.company,
-			},
-			callback: ({ message }) => {
-				if (message && !$.isEmptyObject(message)) {
-					erpnext.journal_entry.update_jv_details(frm, [message]);
-				}
-			},
-		});
->>>>>>> 4649709 (refactor: pass GET / QUERY on non commiting http calls)
 	},
 
 	from_template: function (frm) {
@@ -441,6 +422,7 @@ erpnext.accounts.JournalEntry = class JournalEntry extends frappe.ui.form.Contro
 
 		return frappe.call({
 			method: "erpnext.accounts.doctype.journal_entry.journal_entry.get_outstanding",
+			type: "GET",
 			args: { args: args },
 			callback: function (r) {
 				if (r.message) {
@@ -623,12 +605,8 @@ $.extend(erpnext.journal_entry, {
 			erpnext.journal_entry.set_debit_credit_in_company_currency(frm, cdt, cdn);
 		} else if (!row.exchange_rate || row.exchange_rate == 1 || row.account_type == "Bank") {
 			frappe.call({
-<<<<<<< HEAD
 				method: "erpnext.accounts.doctype.journal_entry.journal_entry.get_exchange_rate",
-=======
-				method: "erpnext.accounts.doctype.journal_entry.mapper.make_inter_company_journal_entry",
 				type: "GET",
->>>>>>> 4649709 (refactor: pass GET / QUERY on non commiting http calls)
 				args: {
 					posting_date: frm.doc.posting_date,
 					account: row.account,
@@ -747,220 +725,10 @@ $.extend(erpnext.journal_entry, {
 		dialog.show();
 	},
 
-<<<<<<< HEAD
 	account_query: function (frm) {
 		var filters = {
 			company: frm.doc.company,
 			is_group: 0,
-=======
-	save_quick_entry(frm, values) {
-		frm.set_value("posting_date", values.posting_date);
-		frm.set_value("naming_series", values.naming_series);
-		frm.set_value("custom_remark", values.remark ? 1 : 0);
-		frm.set_value("remark", values.remark || "");
-
-		// clear table in case a previous add left a partially populated row behind
-		frm.clear_table("accounts");
-
-		// grid.add_new_row() adds the row in the UI as well as locals, which the triggers need
-		erpnext.journal_entry.add_quick_entry_row(
-			frm,
-			values.debit_account,
-			"debit_in_account_currency",
-			values.debit
-		);
-		erpnext.journal_entry.add_quick_entry_row(
-			frm,
-			values.credit_account,
-			"credit_in_account_currency",
-			values.debit
-		);
-
-		frm.save();
-	},
-
-	add_quick_entry_row(frm, account, amount_field, amount) {
-		const row = frm.fields_dict.accounts.grid.add_new_row();
-		frappe.model.set_value(row.doctype, row.name, "account", account);
-		frappe.model.set_value(row.doctype, row.name, amount_field, amount);
-	},
-
-	get_outstanding(frm, reference_type, reference_name, child) {
-		return frappe.call({
-			method: "erpnext.accounts.doctype.journal_entry.journal_entry.get_outstanding",
-			type: "GET",
-			args: {
-				doctype: reference_type,
-				docname: reference_name,
-				company: frm.doc.company,
-				account: child.account,
-				party: child.party,
-				account_currency: child.account_currency,
-			},
-			callback: ({ message }) => {
-				if (!message) return;
-				Object.entries(message).forEach(([field, value]) =>
-					frappe.model.set_value(child.doctype, child.name, field, value)
-				);
-			},
-		});
-	},
-
-	set_account_details(frm, cdt, cdn) {
-		const row = frappe.get_doc(cdt, cdn);
-		if (!row.account) {
-			erpnext.journal_entry.clear_fields(frm, cdt, cdn);
-			return;
-		}
-		if (!frm.doc.company) frappe.throw(__("Please select Company first"));
-		if (!frm.doc.posting_date) frappe.throw(__("Please select Posting Date first"));
-
-		const { account_currency, exchange_rate } = row;
-		return frappe.call({
-			method: "erpnext.accounts.doctype.journal_entry.journal_entry.get_account_details_and_party_type",
-			type: "GET",
-			args: {
-				account: row.account,
-				date: frm.doc.posting_date,
-				company: frm.doc.company,
-				debit: flt(row.debit_in_account_currency),
-				credit: flt(row.credit_in_account_currency),
-			},
-			callback: ({ message }) => {
-				if (!message) return;
-				// keep a set rate only while the currency stays the same
-				if (message.account_currency == account_currency && ![0, 1].includes(flt(exchange_rate))) {
-					message.exchange_rate = exchange_rate;
-				}
-				$.extend(row, message);
-				erpnext.journal_entry.set_amount_on_last_row(frm, cdt, cdn);
-				erpnext.journal_entry.set_debit_credit_in_company_currency(frm, cdt, cdn);
-				frm.refresh_field("accounts");
-			},
-		});
-	},
-
-	set_amount_on_last_row(frm, cdt, cdn) {
-		const row = frappe.get_doc(cdt, cdn);
-		if (row.idx != frm.doc.accounts.length) return;
-
-		const difference = frm.doc.accounts.reduce((total, account) => {
-			return account.idx == row.idx ? total : total + account.debit - account.credit;
-		}, 0);
-		erpnext.journal_entry.set_balancing_amount(row, difference);
-	},
-
-	set_balancing_amount(row, difference) {
-		if (!difference) return;
-
-		const exchange_rate = row.exchange_rate || 1;
-		if (difference > 0) {
-			row.credit_in_account_currency = difference / exchange_rate;
-			row.credit = difference;
-		} else {
-			row.debit_in_account_currency = -difference / exchange_rate;
-			row.debit = -difference;
-		}
-	},
-
-	clear_fields(frm, cdt, cdn) {
-		const row = frappe.get_doc(cdt, cdn);
-		row.party_type = null;
-		row.party = null;
-		row.bank_account = null;
-		frm.refresh_field("accounts");
-	},
-
-	setup_queries(frm) {
-		frm.set_query("periodic_entry_difference_account", () => {
-			return { filters: { is_group: 0, company: frm.doc.company } };
-		});
-
-		frm.set_query("stock_asset_account", () => {
-			return { filters: { is_group: 0, account_type: "Stock", company: frm.doc.company } };
-		});
-
-		frm.set_query("project", "accounts", (doc, cdt, cdn) => {
-			const row = frappe.get_doc(cdt, cdn);
-			const filters = { company: doc.company };
-			if (row.party_type == "Customer") filters.customer = row.party;
-			return { query: "erpnext.controllers.queries.get_project_name", filters };
-		});
-
-		frm.set_query("account", "accounts", () => erpnext.journal_entry.account_query(frm));
-
-		frm.set_query("party_type", "accounts", (doc, cdt, cdn) => {
-			return {
-				query: "erpnext.setup.doctype.party_type.party_type.get_party_type",
-				filters: { account: frappe.get_doc(cdt, cdn).account },
-			};
-		});
-
-		frm.set_query("reference_name", "accounts", (doc, cdt, cdn) => {
-			return erpnext.journal_entry.reference_name_query(frappe.get_doc(cdt, cdn));
-		});
-	},
-
-	reference_name_query(row) {
-		if (row.reference_type === "Journal Entry") {
-			frappe.model.validate_missing(row, "account");
-			return {
-				query: "erpnext.accounts.doctype.journal_entry.journal_entry.get_against_jv",
-				filters: { account: row.account, party: row.party },
-			};
-		}
-
-		const out = { filters: [[row.reference_type, "docstatus", "=", 1]] };
-
-		if (["Sales Invoice", "Purchase Invoice"].includes(row.reference_type)) {
-			out.filters.push([row.reference_type, "outstanding_amount", "!=", 0]);
-			if (row.cost_center) {
-				out.filters.push([row.reference_type, "cost_center", "in", ["", row.cost_center]]);
-			}
-			frappe.model.validate_missing(row, "account");
-			const party_account_field = row.reference_type === "Sales Invoice" ? "debit_to" : "credit_to";
-			out.filters.push([row.reference_type, party_account_field, "=", row.account]);
-		}
-
-		if (["Sales Order", "Purchase Order"].includes(row.reference_type)) {
-			frappe.model.validate_missing(row, "party_type");
-			frappe.model.validate_missing(row, "party");
-			out.filters.push([row.reference_type, "per_billed", "<", 100]);
-		}
-
-		if (row.party_type && row.party) {
-			let party_field = "";
-			if (row.reference_type.indexOf("Sales") === 0) {
-				party_field = "customer";
-			} else if (row.reference_type.indexOf("Purchase") === 0) {
-				party_field = "supplier";
-			}
-			if (party_field) out.filters.push([row.reference_type, party_field, "=", row.party]);
-		}
-
-		return out;
-	},
-
-	account_query(frm) {
-		const filters = { company: frm.doc.company, is_group: 0 };
-		if (!frm.doc.multi_currency) {
-			const company_currency = erpnext.get_currency(frm.doc.company);
-			filters.account_currency = ["in", [company_currency, null]];
-		}
-		return { filters };
-	},
-
-	toggle_fields_based_on_currency(frm) {
-		const fields = ["currency_section", "account_currency", "exchange_rate", "debit", "credit"];
-		const grid = frm.get_field("accounts").grid;
-		if (!grid) return;
-
-		grid.set_column_disp(fields, frm.doc.multi_currency);
-
-		const field_label_map = {
-			debit_in_account_currency: "Debit",
-			credit_in_account_currency: "Credit",
->>>>>>> 4649709 (refactor: pass GET / QUERY on non commiting http calls)
 		};
 		if (!frm.doc.multi_currency) {
 			$.extend(filters, {
@@ -988,57 +756,10 @@ $.extend(erpnext.journal_entry, {
 			if (!frm.doc.company) frappe.throw(__("Please select Company first"));
 			if (!frm.doc.posting_date) frappe.throw(__("Please select Posting Date first"));
 
-<<<<<<< HEAD
 			const { account_currency, exchange_rate } = d;
 			return frappe.call({
 				method: "erpnext.accounts.doctype.journal_entry.journal_entry.get_account_details_and_party_type",
-=======
-	update_totals(frm) {
-		let total_debit = 0;
-		let total_credit = 0;
-		(frm.doc.accounts || []).forEach((row) => {
-			total_debit += flt(row.debit, precision("debit", row));
-			total_credit += flt(row.credit, precision("credit", row));
-		});
-
-		frm.doc.total_debit = flt(total_debit, precision("total_debit"));
-		frm.doc.total_credit = flt(total_credit, precision("total_credit"));
-		frm.doc.difference = flt(total_debit - total_credit, precision("difference"));
-		["total_debit", "total_credit", "difference"].forEach((field) => frm.refresh_field(field));
-	},
-
-	set_debit_credit_in_company_currency(frm, cdt, cdn) {
-		// Exchange gain/loss journals adjust base and account currency amounts independently.
-		if (frm.doc.voucher_type === "Exchange Gain Or Loss" && frm.doc.multi_currency) return;
-
-		const row = frappe.get_doc(cdt, cdn);
-		frappe.model.set_value(
-			cdt,
-			cdn,
-			"debit",
-			flt(flt(row.debit_in_account_currency) * row.exchange_rate, precision("debit", row))
-		);
-		frappe.model.set_value(
-			cdt,
-			cdn,
-			"credit",
-			flt(flt(row.credit_in_account_currency) * row.exchange_rate, precision("credit", row))
-		);
-		erpnext.journal_entry.update_totals(frm);
-	},
-
-	set_exchange_rate(frm, cdt, cdn) {
-		const row = frappe.get_doc(cdt, cdn);
-		const company_currency = erpnext.get_currency(frm.doc.company);
-
-		if (row.account_currency == company_currency || !frm.doc.multi_currency) {
-			row.exchange_rate = 1;
-			erpnext.journal_entry.set_debit_credit_in_company_currency(frm, cdt, cdn);
-		} else if (!row.exchange_rate || row.exchange_rate == 1 || row.account_type == "Bank") {
-			frappe.call({
-				method: "erpnext.accounts.doctype.journal_entry.journal_entry.get_exchange_rate",
 				type: "GET",
->>>>>>> 4649709 (refactor: pass GET / QUERY on non commiting http calls)
 				args: {
 					account: d.account,
 					date: frm.doc.posting_date,

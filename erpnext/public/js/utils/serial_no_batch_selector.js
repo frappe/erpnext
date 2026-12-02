@@ -74,51 +74,8 @@ erpnext.SerialBatchPackageSelector = class SerialNoBatchBundleUpdate {
 					frappe.model.set_value(this.item.doctype, this.item.name, "batch_no", "");
 				}
 
-<<<<<<< HEAD
 				this.dialog.fields_dict.entries.grid.refresh();
 			});
-=======
-		this.dialog.show();
-		this.$scan_btn = this.dialog.$wrapper.find(".link-btn");
-		this.$scan_btn.css("display", "inline");
-	}
-
-	async set_initial_entries(qty) {
-		if (this.bundle) return;
-
-		const serial_nos = (this.item[this.serial_field] || "")
-			.split(/[\n,]+/)
-			.map((number) => number.trim())
-			.filter(Boolean);
-		const batch_no = this.item.batch_no;
-		let batch_number;
-		if (batch_no) {
-			const numbers = await frappe.xcall(
-				"erpnext.stock.doctype.serial_and_batch_bundle.api.get_serial_batch_numbers",
-				{ item_code: this.item.item_code, doctype: "Batch", names: [batch_no] },
-				"GET"
-			);
-			batch_number = numbers[batch_no];
-			if (!batch_number) {
-				frappe.throw(__("Please select a valid Batch No for this Item in the transaction row"));
-			}
-			frappe.utils.add_link_title("Batch", batch_no, batch_number);
-		}
-
-		if (serial_nos.length) {
-			const table = this.dialog.fields_dict.entries;
-			table.df.data = serial_nos.map((serial_no) => ({
-				serial_number: serial_no,
-				batch_no,
-				qty: 1,
-				from_item_row: true,
-			}));
-			table.grid.refresh();
-			this.dialog.set_value("enter_manually", 0);
-			this.dialog.refresh_dependency();
-		} else if (batch_no) {
-			this.set_data([{ batch_no, qty }]);
->>>>>>> 4649709 (refactor: pass GET / QUERY on non commiting http calls)
 		}
 	}
 
@@ -409,17 +366,6 @@ erpnext.SerialBatchPackageSelector = class SerialNoBatchBundleUpdate {
 
 	upload_csv_file() {
 		const file_path = this.dialog.get_value("attach_serial_batch_csv");
-<<<<<<< HEAD
-=======
-		const [serials, batches] = file_path
-			? await frappe.xcall(
-					"erpnext.stock.doctype.serial_and_batch_bundle.csv_import.read_serial_batch_csv",
-					{ file_path },
-					"GET"
-			  )
-			: [[], []];
-		if (file_path !== this.dialog.get_value("attach_serial_batch_csv")) return;
->>>>>>> 4649709 (refactor: pass GET / QUERY on non commiting http calls)
 
 		frappe.call({
 			method: "erpnext.stock.doctype.serial_and_batch_bundle.serial_and_batch_bundle.upload_csv_file",
@@ -610,12 +556,8 @@ erpnext.SerialBatchPackageSelector = class SerialNoBatchBundleUpdate {
 
 		if (qty) {
 			frappe.call({
-<<<<<<< HEAD
 				method: "erpnext.stock.doctype.serial_and_batch_bundle.serial_and_batch_bundle.get_auto_data",
-=======
-				method: "erpnext.stock.doctype.serial_and_batch_bundle.api.get_auto_data",
 				type: "GET",
->>>>>>> 4649709 (refactor: pass GET / QUERY on non commiting http calls)
 				args: {
 					item_code: this.item.item_code,
 					warehouse: warehouse,
@@ -641,7 +583,6 @@ erpnext.SerialBatchPackageSelector = class SerialNoBatchBundleUpdate {
 		const { scan_serial_no, scan_batch_no } = this.dialog.get_values();
 
 		this.dialog.set_value("enter_manually", 0);
-<<<<<<< HEAD
 
 		if (scan_serial_no || scan_batch_no) {
 			frappe.call({
@@ -656,35 +597,6 @@ erpnext.SerialBatchPackageSelector = class SerialNoBatchBundleUpdate {
 					this.update_serial_batch_no();
 				},
 			});
-=======
-		this.pending_scans = (this.pending_scans || 0) + 1;
-		this.dialog.get_primary_btn().prop("disabled", true);
-		try {
-			const record = await frappe.xcall(
-				"erpnext.stock.doctype.serial_and_batch_bundle.api.get_serial_batch_scan",
-				{ item_code: this.item.item_code, number, doctype },
-				"GET"
-			);
-			if (!record.name && this.item.type_of_transaction === "Outward") {
-				frappe.throw(
-					__("{0} {1} does not exist for Item {2}", [
-						__(doctype),
-						frappe.utils.escape_html(number),
-						frappe.utils.escape_html(this.item.item_code),
-					])
-				);
-			}
-			if (record.name) {
-				frappe.utils.add_link_title(doctype, record.name, record.serial_no || record.batch_id);
-			}
-			if (record.batch_no && !frappe.utils.get_link_title("Batch", record.batch_no)) {
-				await frappe.utils.fetch_link_title("Batch", record.batch_no);
-			}
-			this.update_serial_batch_no(number, record);
-		} finally {
-			this.pending_scans -= 1;
-			this.dialog.get_primary_btn().prop("disabled", this.pending_scans > 0);
->>>>>>> 4649709 (refactor: pass GET / QUERY on non commiting http calls)
 		}
 	}
 

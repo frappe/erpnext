@@ -116,15 +116,9 @@ erpnext.accounts.PaymentReconciliationController = class PaymentReconciliationCo
 
 		// check for any running reconciliation jobs
 		if (this.frm.doc.receivable_payable_account) {
-<<<<<<< HEAD
 			this.frm.call({
 				doc: this.frm.doc,
 				method: "is_auto_process_enabled",
-=======
-			frappe.call({
-				method: "erpnext.accounts.doctype.payment_reconciliation.payment_reconciliation.is_auto_process_enabled",
-				type: "GET",
->>>>>>> 4649709 (refactor: pass GET / QUERY on non commiting http calls)
 				callback: (r) => {
 					if (r.message) {
 						this.frm

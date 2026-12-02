@@ -510,12 +510,8 @@ frappe.ui.form.on("Stock Entry", {
 				__("Expired Batches"),
 				function () {
 					frappe.call({
-<<<<<<< HEAD
 						method: "erpnext.stock.doctype.stock_entry.stock_entry.get_expired_batch_items",
-=======
-						method: "erpnext.stock.doctype.stock_entry.services.serial_batch.get_expired_batch_items",
 						type: "GET",
->>>>>>> 4649709 (refactor: pass GET / QUERY on non commiting http calls)
 						freeze: true,
 						callback: function (r) {
 							if (!r.exc && r.message) {
@@ -632,13 +628,7 @@ frappe.ui.form.on("Stock Entry", {
 			await frm.save();
 		}
 
-<<<<<<< HEAD
 		const method = "erpnext.stock.doctype.stock_entry.stock_entry";
-		const mapping = await frappe.xcall(`${method}.get_fg_mapping`, {
-			stock_entry: frm.doc.name,
-		});
-=======
-		const method = "erpnext.stock.doctype.stock_entry.services.serial_batch";
 		const mapping = await frappe.xcall(
 			`${method}.get_fg_mapping`,
 			{
@@ -646,7 +636,6 @@ frappe.ui.form.on("Stock Entry", {
 			},
 			"GET"
 		);
->>>>>>> 4649709 (refactor: pass GET / QUERY on non commiting http calls)
 		const fg_rows = mapping.fg_values;
 		// the mapping is fixed on submit, so only the raw materials left unmapped can still be mapped
 		const raw_materials = is_submitted
@@ -1377,12 +1366,8 @@ var validate_sample_quantity = function (frm, cdt, cdn) {
 	var d = locals[cdt][cdn];
 	if (d.sample_quantity && d.transfer_qty && frm.doc.purpose == "Material Receipt") {
 		frappe.call({
-<<<<<<< HEAD
 			method: "erpnext.stock.doctype.stock_entry.stock_entry.validate_sample_quantity",
-=======
-			method: "erpnext.stock.doctype.stock_entry.services.manufacturing.validate_sample_quantity",
 			type: "GET",
->>>>>>> 4649709 (refactor: pass GET / QUERY on non commiting http calls)
 			args: {
 				batch_no: d.batch_no,
 				item_code: d.item_code,
