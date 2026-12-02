@@ -13,6 +13,7 @@ from erpnext.accounts.doctype.loyalty_point_entry.loyalty_point_entry import (
 )
 from erpnext.accounts.doctype.loyalty_program.loyalty_program import (
 	get_loyalty_program_details_with_points,
+	is_loyalty_program_enabled,
 )
 
 NO_EXPIRY_DATE = "9999-12-31"
@@ -71,6 +72,9 @@ class LoyaltyService:
 
 		The customer has no company, so this is the first point where the company is known.
 		"""
+		if not is_loyalty_program_enabled():
+			return
+
 		doc = self.doc
 		programs = get_loyalty_programs(doc.customer, company=doc.company)
 		if len(programs) != 1:

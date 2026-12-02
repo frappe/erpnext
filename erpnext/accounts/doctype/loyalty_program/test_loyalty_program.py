@@ -369,6 +369,26 @@ class TestLoyaltyProgram(ERPNextTestSuite):
 			frappe.db.get_value("Loyalty Point Entry", {"voucher_no": si.name}, "loyalty_points"), 10
 		)
 
+	@patch("erpnext.selling.doctype.customer.customer.get_default_company", return_value="_Test Company 1")
+	def test_invoice_does_not_enrol_customer_when_program_is_disabled(self, _):
+		frappe.db.set_value("Loyalty Program", "Test Multiple Loyalty", "auto_opt_in", 0)
+		customer = frappe.get_doc(
+			{
+				"doctype": "Customer",
+				"customer_name": "_Test Loyalty Disabled Opt In Customer",
+				"customer_group": "_Test Customer Group",
+				"territory": "_Test Territory",
+			}
+		).insert()
+
+		with change_settings("Accounts Settings", enable_loyalty_point_program=0):
+			si = create_sales_invoice_record()
+			si.customer = customer.name
+			si.insert()
+
+		self.assertFalse(si.loyalty_program)
+		self.assertFalse(frappe.db.get_value("Customer", customer.name, "loyalty_program"))
+
 	def test_invoice_of_other_company_earns_no_points(self):
 		program = make_loyalty_program(
 			loyalty_program_name="_Test Other Company Rewards",
