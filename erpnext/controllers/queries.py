@@ -18,6 +18,7 @@ from pypika import Order
 import erpnext
 from erpnext.selling.doctype.party_specific_item.party_specific_item import get_allowed_items_condition
 from erpnext.stock.doctype.company_restriction.company_restriction import get_restriction_criterion
+from erpnext.stock.doctype.item.item import get_allowed_uoms
 from erpnext.stock.doctype.item.item_search import get_item_search_candidates
 from erpnext.stock.get_item_details import ItemDetailsCtx, _get_item_tax_template
 from erpnext.stock.utils import get_combine_datetime
@@ -33,16 +34,15 @@ def employee_query(
 	start,
 	page_len,
 	filters,
-	reference_doctype: str | None = None,
-	ignore_user_permissions: bool = False,
 ):
 	doctype = "Employee"
 	conditions = []
 	fields = get_fields(doctype, ["name", "employee_name"])
 	ignore_permissions = False
 
-	if reference_doctype and ignore_user_permissions:
-		ignore_permissions = has_ignored_field(reference_doctype, doctype) and has_permission(
+	# link search sets this only after checking that the field may skip user permissions
+	if frappe.flags.get("ignore_user_permissions_for_doctype") == doctype:
+		ignore_permissions = has_permission(
 			doctype,
 			ptype="select" if frappe.only_has_select_perm(doctype) else "read",
 		)
@@ -547,6 +547,17 @@ def get_delivery_notes_to_be_billed(
 @frappe.validate_and_sanitize_search_inputs
 def get_batch_no(doctype, txt, searchfield, start, page_len, filters):
 	doctype = "Batch"
+	# Item, not Batch: on this branch Stock User picks batches without any Batch permission
+	frappe.has_permission("Item", "select", doc=filters.get("item_code"), throw=True)
+	if filters.get("warehouse"):
+		erpnext.require_permission("Warehouse", filters.get("warehouse"), "select")
+	else:
+		warehouses = frappe.get_list("Warehouse", pluck="name", limit=0)
+		if not warehouses:
+			return []
+		if len(warehouses) < frappe.db.count("Warehouse"):
+			filters["warehouse"] = warehouses
+
 	meta = frappe.get_meta(doctype, cached=True)
 	searchfields = meta.get_search_fields()
 	page_len = 300
@@ -639,7 +650,9 @@ def get_batches_from_stock_ledger_entries(searchfields, txt, filters, start=0, p
 		Concat("EXP-", batch_table.expiry_date).as_("expiry_date"),
 	)
 
-	if filters.get("warehouse"):
+	if isinstance(filters.get("warehouse"), list):
+		query = query.where(stock_ledger_entry.warehouse.isin(filters.get("warehouse")))
+	elif filters.get("warehouse"):
 		query = query.where(stock_ledger_entry.warehouse == filters.get("warehouse"))
 
 	for field in searchfields:
@@ -701,7 +714,9 @@ def get_batches_from_serial_and_batch_bundle(searchfields, txt, filters, start=0
 		Concat("EXP-", batch_table.expiry_date),
 	)
 
-	if filters.get("warehouse"):
+	if isinstance(filters.get("warehouse"), list):
+		bundle_query = bundle_query.where(stock_ledger_entry.warehouse.isin(filters.get("warehouse")))
+	elif filters.get("warehouse"):
 		bundle_query = bundle_query.where(stock_ledger_entry.warehouse == filters.get("warehouse"))
 
 	for field in searchfields:
@@ -1252,23 +1267,14 @@ def get_filtered_child_rows(doctype, txt, searchfield, start, page_len, filters)
 def get_item_uom_query(doctype, txt, searchfield, start, page_len, filters):
 	if frappe.get_single_value("Stock Settings", "allow_uom_with_conversion_rate_defined_in_item"):
 		item_code = filters.get("item_code")
-		if not item_code or not frappe.get_list("Item", filters=[["name", "=", item_code]], pluck="name"):
+		items = item_code and frappe.get_list(
+			"Item", filters=[["name", "=", item_code]], fields=["name", "stock_uom", "variant_of"]
+		)
+		if not items:
 			return []
 
-		query_filters = {"parent": item_code, "parenttype": "Item"}
-
-		if txt:
-			query_filters["uom"] = ["like", f"%{txt}%"]
-
-		return frappe.get_all(
-			"UOM Conversion Detail",
-			filters=query_filters,
-			fields=["uom", "conversion_factor"],
-			limit_start=start,
-			limit_page_length=page_len,
-			order_by="idx",
-			as_list=1,
-		)
+		uoms = get_allowed_uoms(items)[items[0].name].items()
+		return [[uom, factor] for uom, factor in uoms if txt.lower() in uom.lower()][start : start + page_len]
 
 	return frappe.get_list(
 		"UOM",

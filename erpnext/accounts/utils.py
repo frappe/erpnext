@@ -1335,11 +1335,13 @@ def get_held_invoices(party_type, party):
 	held_invoices = None
 
 	if party_type == "Supplier":
-		held_invoices = frappe.db.sql(
-			"select name from `tabPurchase Invoice` where on_hold = 1 and release_date IS NOT NULL and release_date > CURDATE()",
-			as_dict=1,
+		held_invoices = frappe.get_all(
+			"Purchase Invoice",
+			filters={"on_hold": 1, "supplier": party},
+			or_filters=[["release_date", ">", nowdate()], ["release_date", "is", "not set"]],
+			pluck="name",
 		)
-		held_invoices = set(d["name"] for d in held_invoices)
+		held_invoices = set(held_invoices)
 
 	return held_invoices
 
@@ -2244,7 +2246,13 @@ def get_advance_ledger_entry(
 
 
 def create_payment_ledger_entry(
-	gl_entries, cancel=0, adv_adj=0, update_outstanding="Yes", from_repost=0, partial_cancel=False
+	gl_entries,
+	cancel=0,
+	adv_adj=0,
+	update_outstanding="Yes",
+	from_repost=0,
+	partial_cancel=False,
+	posting_date=None,
 ):
 	if gl_entries:
 		ple_map = get_payment_ledger_entries(gl_entries, cancel=cancel)
@@ -2257,7 +2265,7 @@ def create_payment_ledger_entry(
 					delink_original_entry(ple, partial_cancel=partial_cancel)
 				else:
 					ple.delinked = 0
-					ple.posting_date = frappe.form_dict.get("posting_date") or getdate()
+					ple.posting_date = posting_date or getdate()
 
 			ple.flags.ignore_permissions = 1
 			ple.flags.adv_adj = adv_adj

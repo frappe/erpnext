@@ -4,6 +4,7 @@
 import collections
 import csv
 import json
+import re
 from collections import Counter, defaultdict
 
 import frappe
@@ -12,9 +13,11 @@ from frappe import _, _dict, bold
 from frappe.model.document import Document
 from frappe.model.naming import make_autoname
 from frappe.permissions import get_user_permissions
+from frappe.query_builder import Criterion
 from frappe.query_builder.functions import Abs, Coalesce, Concat_ws, Sum
 from frappe.utils import (
 	cint,
+	create_batch,
 	cstr,
 	flt,
 	format_datetime,
@@ -34,6 +37,7 @@ from erpnext.buying.doctype.buying_settings.buying_settings import (
 	is_rejected_material_valued,
 )
 from erpnext.stock.doctype.purchase_receipt_item.purchase_receipt_item import PurchaseReceiptItem
+from erpnext.stock.doctype.serial_and_batch_bundle.entry_update import BundleEntryUpdate
 from erpnext.stock.serial_batch_bundle import (
 	BatchNoValuation,
 	SerialNoValuation,
@@ -223,12 +227,36 @@ class SerialandBatchBundle(Document):
 			return
 
 		serial_nos = [d.serial_no for d in self.entries if d.serial_no]
+		if not serial_nos:
+			return
 
-		data = frappe.get_all(
-			"Serial and Batch Entry",
-			filters={"serial_no": ("in", serial_nos), "docstatus": 1, "qty": ("<", 0)},
-			fields=["serial_no", "parent"],
+		entry = frappe.qb.DocType("Serial and Batch Entry")
+		bundle = frappe.qb.DocType("Serial and Batch Bundle")
+		query = (
+			frappe.qb.from_(entry)
+			.join(bundle)
+			.on(bundle.name == entry.parent)
+			.select(entry.serial_no, entry.parent, bundle.voucher_type, bundle.voucher_no)
+			.where((entry.serial_no.isin(serial_nos)) & (entry.docstatus == 1) & (entry.qty < 0))
 		)
+		if self.docstatus == 0:
+			# a serial no still in stock may be moving (e.g. a batch split), so check it on submit
+			serial_no = frappe.qb.DocType("Serial No")
+			query = (
+				query.join(serial_no)
+				.on(serial_no.name == entry.serial_no)
+				.where(Coalesce(serial_no.warehouse, "") == "")
+			)
+
+		data = query.run(as_dict=True)
+
+		# a serial no issued by this same voucher is moved within it, not received again
+		moved = {
+			row.serial_no
+			for row in data
+			if row.voucher_type == self.voucher_type and row.voucher_no == self.voucher_no
+		}
+		data = [row for row in data if row.serial_no not in moved]
 
 		note = "<br><br> <b>Note</b>:<br>"
 		for row in data:
@@ -816,6 +844,7 @@ class SerialandBatchBundle(Document):
 
 		val_method = get_valuation_method(self.item_code, self.company)
 
+		changed_entries = []
 		for d in self.entries:
 			available_qty = 0
 
@@ -857,13 +886,9 @@ class SerialandBatchBundle(Document):
 			d.stock_value_difference = flt(d.qty) * flt(d.incoming_rate)
 
 			if save:
-				d.db_set(
-					{
-						"incoming_rate": d.incoming_rate,
-						"stock_value_difference": d.stock_value_difference,
-						"stock_queue": d.get("stock_queue"),
-					}
-				)
+				changed_entries.append(d)
+
+		save_entry_rates(changed_entries)
 
 	def validate_negative_batch(self, batch_no, available_qty):
 		if available_qty < 0 and not self.is_stock_reco_for_valuation_adjustment(available_qty):
@@ -983,14 +1008,14 @@ class SerialandBatchBundle(Document):
 				is_packed_item = True
 
 		stock_queue = []
-		batches = frappe.get_all(
-			"Batch",
-			filters={
-				"name": ("in", [d.batch_no for d in self.entries if d.batch_no]),
-				"use_batchwise_valuation": 0,
-			},
-			pluck="name",
-		)
+		batch_nos = {d.batch_no for d in self.entries if d.batch_no}
+		batches = []
+		if batch_nos and valuation_method in ("FIFO", "LIFO"):
+			batches = frappe.get_all(
+				"Batch",
+				filters={"name": ("in", list(batch_nos)), "use_batchwise_valuation": 0},
+				pluck="name",
+			)
 
 		if prev_sle and prev_sle.stock_queue and parse_json(prev_sle.stock_queue):
 			if batches and valuation_method in ("FIFO", "LIFO"):
@@ -1011,6 +1036,7 @@ class SerialandBatchBundle(Document):
 
 		entry_rates = self.get_transfer_rates() or self.get_subcontracting_return_rates()
 		precision = frappe.get_precision("Serial and Batch Entry", "incoming_rate")
+		changed_entries = []
 		for d in self.entries:
 			is_queue_valued = valuation_method in ("FIFO", "LIFO") and d.batch_no in batches
 
@@ -1039,13 +1065,9 @@ class SerialandBatchBundle(Document):
 				d.stock_queue = json.dumps(stock_queue)
 
 			if save:
-				d.db_set(
-					{
-						"incoming_rate": d.incoming_rate,
-						"stock_value_difference": d.stock_value_difference,
-						"stock_queue": d.get("stock_queue"),
-					}
-				)
+				changed_entries.append(d)
+
+		save_entry_rates(changed_entries)
 
 	def set_serial_and_batch_values(self, parent, row, qty_field=None):
 		self.validate_not_linked_to_another_draft(parent, row)
@@ -1446,6 +1468,8 @@ class SerialandBatchBundle(Document):
 
 	def get_subcontracting_return_rates(self) -> dict:
 		"""Rate the returned Subcontracting Receipt consumed each serial/batch of a supplied item at."""
+		from erpnext.stock.utils import get_valuation_method
+
 		if self.voucher_type != "Subcontracting Receipt" or not self.voucher_detail_no:
 			return {}
 
@@ -1459,8 +1483,12 @@ class SerialandBatchBundle(Document):
 			return {}
 
 		receipt = frappe.get_doc("Subcontracting Receipt", row.parent)
-		# rejected returns keep the row rate
-		if not receipt.is_return or row.reference_name in receipt.get_rejected_return_rows():
+		# rejected returns and Standard Cost items keep the row rate
+		if (
+			not receipt.is_return
+			or row.reference_name in receipt.get_rejected_return_rows()
+			or get_valuation_method(self.item_code, self.company) == "Standard Cost"
+		):
 			return {}
 
 		receipt_item = receipt.get("items", {"name": row.reference_name})[0].subcontracting_receipt_item
@@ -1804,6 +1832,12 @@ class SerialandBatchBundle(Document):
 			for key, value in collections.Counter(batch_nos).items():
 				if value > 1:
 					self.throw_error_message(f"Duplicate Batch No {key} found")
+
+	def update_child_table(self, fieldname, df=None):
+		if fieldname == "entries" and BundleEntryUpdate(self).update_changed_entries():
+			return
+
+		super().update_child_table(fieldname, df)
 
 	def before_cancel(self):
 		self.delink_serial_and_batch_bundle()
@@ -2946,10 +2980,42 @@ def get_serial_and_batch_ledger(**kwargs):
 @frappe.whitelist()
 def get_auto_data(**kwargs):
 	kwargs = frappe._dict(kwargs)
+	frappe.has_permission("Item", "select", doc=kwargs.item_code, throw=True)
+	if kwargs.warehouse:
+		require_permission("Warehouse", kwargs.warehouse, "select")
+
+	warehouses = frappe.get_list("Warehouse", pluck="name", limit=0)
+	if len(warehouses) == frappe.db.count("Warehouse"):
+		return get_auto_data_rows(kwargs)
+
+	return get_auto_data_rows_in_warehouses(kwargs, set(warehouses))
+
+
+def get_auto_data_rows(kwargs):
 	if cint(kwargs.has_serial_no):
 		return get_serial_nos_from_sre(kwargs) if kwargs.scio_detail else get_available_serial_nos(kwargs)
 	elif cint(kwargs.has_batch_no):
 		return get_batch_nos_from_sre(kwargs) if kwargs.scio_detail else get_auto_batch_nos(kwargs)
+
+
+def get_auto_data_rows_in_warehouses(kwargs, warehouses):
+	if not warehouses:
+		return []
+
+	if cint(kwargs.has_serial_no) and not kwargs.scio_detail:
+		kwargs.warehouse = kwargs.warehouse or list(warehouses)
+		return [row for row in get_available_serial_nos(kwargs) if row.warehouse in warehouses]
+
+	qty = flt(kwargs.qty)
+	kwargs.qty = 0
+	rows = [row for row in get_auto_data_rows(kwargs) or [] if row.warehouse in warehouses]
+	if not qty:
+		return rows
+
+	if cint(kwargs.has_serial_no):
+		return rows[: cint(qty)]
+
+	return get_qty_based_available_batches(rows, qty)
 
 
 def get_available_batches_qty(available_batches):
@@ -2980,7 +3046,9 @@ def get_available_serial_nos(kwargs):
 	# There might be chances that the serial no not exists in the warehouse during backdated stock transactions
 	if not kwargs.get("ignore_warehouse"):
 		filters["warehouse"] = ("is", "set")
-		if kwargs.warehouse:
+		if isinstance(kwargs.warehouse, list):
+			filters["warehouse"] = ("in", kwargs.warehouse)
+		elif kwargs.warehouse:
 			filters["warehouse"] = kwargs.warehouse
 
 	reserved_entries = [] if kwargs.get("ignore_reserved_stock") else get_reserved_serial_nos_for_sre(kwargs)
@@ -3434,7 +3502,9 @@ def get_reserved_serial_nos_for_sre(kwargs) -> list:
 		.orderby(sb_entry.idx)
 	)
 
-	if kwargs.warehouse:
+	if isinstance(kwargs.warehouse, list):
+		query = query.where(sre.warehouse.isin(kwargs.warehouse))
+	elif kwargs.warehouse:
 		query = query.where(sre.warehouse == kwargs.warehouse)
 
 	if kwargs.ignore_voucher_nos:
@@ -4110,17 +4180,16 @@ def get_stock_ledgers_for_serial_nos(kwargs):
 		serial_nos = [serial_nos]
 
 	if serial_nos:
-		import re
-
-		escaped_serial_nos = [re.escape(sn) for sn in serial_nos if sn]
-		regex_pattern = r"\n(" + "|".join(escaped_serial_nos) + r")\n"
+		serial_nos = [sn for sn in serial_nos if sn]
+		if not serial_nos:
+			return []
 
 		query = (
 			query.left_join(serial_batch_entry)
 			.on(stock_ledger_entry.serial_and_batch_bundle == serial_batch_entry.parent)
 			.where(
 				serial_batch_entry.serial_no.isin(serial_nos)
-				| Concat_ws("", "\n", stock_ledger_entry.serial_no, "\n").regexp(regex_pattern)
+				| get_legacy_serial_no_condition(stock_ledger_entry, serial_nos)
 			)
 			.distinct()
 		)
@@ -4132,6 +4201,28 @@ def get_stock_ledgers_for_serial_nos(kwargs):
 		query = query.where(stock_ledger_entry.voucher_no != kwargs.voucher_no)
 
 	return query.run(as_dict=True)
+
+
+def get_legacy_serial_no_condition(stock_ledger_entry, serial_nos, pattern=r"\n({})\n"):
+	"""Match the legacy serial_no text, split into regexes under the database's ~30 KB pattern limit."""
+	serial_no_text = Concat_ws("", "\n", stock_ledger_entry.serial_no, "\n")
+	return (stock_ledger_entry.serial_no != "") & Criterion.any(
+		serial_no_text.regexp(pattern.format("|".join(batch))) for batch in get_regex_batches(serial_nos)
+	)
+
+
+def get_regex_batches(serial_nos):
+	batch, batch_bytes = [], 0
+	for serial_no in serial_nos:
+		escaped = re.escape(serial_no)
+		if batch and batch_bytes + len(escaped.encode()) > 10_000:
+			yield batch
+			batch, batch_bytes = [], 0
+
+		batch.append(escaped)
+		batch_bytes += len(escaped.encode()) + 1
+
+	yield batch
 
 
 def get_stock_ledgers_batches(kwargs):
@@ -4268,6 +4359,35 @@ def get_stock_reco_details(voucher_detail_no):
 		],
 		as_dict=True,
 	)
+
+
+def save_entry_rates(entries):
+	entry = frappe.qb.DocType("Serial and Batch Entry")
+	modified, modified_by = now(), frappe.session.user
+
+	for (incoming_rate, stock_value_difference, stock_queue), names in group_by_rate(entries).items():
+		for batch in create_batch(names, 1000):
+			(
+				frappe.qb.update(entry)
+				.set(entry.incoming_rate, incoming_rate)
+				.set(entry.stock_value_difference, stock_value_difference)
+				.set(entry.stock_queue, stock_queue)
+				.set(entry.modified, modified)
+				.set(entry.modified_by, modified_by)
+				.where(entry.name.isin(batch))
+			).run()
+
+	for d in entries:
+		d.modified, d.modified_by = modified, modified_by
+
+
+def group_by_rate(entries):
+	groups = defaultdict(list)
+	for d in entries:
+		if d.name:
+			groups[(d.incoming_rate, d.stock_value_difference, d.get("stock_queue"))].append(d.name)
+
+	return groups
 
 
 def on_doctype_update():

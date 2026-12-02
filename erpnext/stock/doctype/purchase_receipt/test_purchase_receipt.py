@@ -1997,6 +1997,41 @@ class TestPurchaseReceipt(ERPNextTestSuite):
 		self.assertEqual(package.warehouse, "Stores - _TC")
 		self.assertEqual([(d.batch_no, d.qty) for d in package.entries], picked)
 
+	def test_internal_transfer_receipt_cannot_be_posted_before_delivery(self):
+		from erpnext.stock.doctype.delivery_note.delivery_note import make_inter_company_purchase_receipt
+		from erpnext.stock.doctype.delivery_note.test_delivery_note import create_delivery_note
+		from erpnext.stock.doctype.stock_entry.test_stock_entry import make_stock_entry
+
+		item = make_item(properties={"is_stock_item": 1}).name
+		make_stock_entry(
+			item_code=item,
+			target="Stores - TCP1",
+			qty=7,
+			basic_rate=13.37,
+			posting_date=add_days(today(), -3),
+		)
+		dn = create_delivery_note(
+			item_code=item,
+			company="_Test Company with perpetual inventory",
+			customer="_Test Internal Customer 2",
+			cost_center="Main - TCP1",
+			expense_account="Cost of Goods Sold - TCP1",
+			qty=3,
+			warehouse="Stores - TCP1",
+			target_warehouse="Work In Progress - TCP1",
+			posting_date=add_days(today(), -1),
+			posting_time="10:30:00",
+		)
+		pr = make_inter_company_purchase_receipt(dn.name)
+		pr.items[0].warehouse = "Finished Goods - TCP1"
+		pr.update({"set_posting_time": 1, "posting_date": dn.posting_date, "posting_time": "10:29:59"})
+		self.assertRaisesRegex(frappe.ValidationError, "cannot be before", pr.save)
+
+		# received at the same time as the delivery
+		pr.posting_time = "10:30:00"
+		pr.submit()
+		self.assertEqual(pr.items[0].valuation_rate, 13.37)
+
 	def test_lcv_for_internal_transfer(self):
 		from erpnext.stock.doctype.delivery_note.delivery_note import make_inter_company_purchase_receipt
 		from erpnext.stock.doctype.delivery_note.test_delivery_note import create_delivery_note
@@ -4644,6 +4679,34 @@ class TestPurchaseReceipt(ERPNextTestSuite):
 		pr.items[0].received_qty = qty + rejected
 		pr.items[0].rejected_warehouse = wh.rejected
 		return pr, wh, company, batch_no
+
+	def test_return_of_only_the_rejected_batch_of_an_internal_transfer(self):
+		"""A return of only the rejected qty of an internal batch receipt puts it back in transit."""
+		from erpnext.controllers.sales_and_purchase_return import make_return_doc
+
+		item_doc = make_item(
+			properties={
+				"has_batch_no": 1,
+				"create_new_batch": 1,
+				"batch_number_series": "BT-RORB-.####",
+				"stock_uom": "Kg",
+			},
+			uoms=[{"uom": "Box", "conversion_factor": 0.5}],
+		)
+		pr, warehouses, *_ = self.make_transfer_receipt(
+			"Rejected Only Return", item_doc, 3, 3, uom="Box", conversion_factor=0.5
+		)
+		pr.submit()
+
+		pr_return = make_return_doc("Purchase Receipt", pr.name)
+		pr_return.items[0].update({"qty": 0, "rejected_qty": -3, "received_qty": -3})
+		pr_return.submit()
+
+		stock_qty = {d.warehouse: d.actual_qty for d in get_sl_entries("Purchase Receipt", pr_return.name)}
+		self.assertEqual(stock_qty, {warehouses.transit: 1.5, warehouses.rejected: -1.5})
+		self.assertEqual(
+			get_stock_value_by_warehouse(pr_return.name), {warehouses.transit: 150, warehouses.rejected: -150}
+		)
 
 	def test_internal_pr_with_rejected_stock_qty_rounding_to_zero(self):
 		"""A rejected qty that rounds to 0 in the stock UOM posts no rejected stock, and can be returned."""

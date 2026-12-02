@@ -225,6 +225,39 @@ class TestStockEntry(ERPNextTestSuite):
 
 		self.assertTrue(item_code in items)
 
+	def test_end_transit_entry_cannot_be_posted_before_transit_entry(self):
+		transit_warehouse = get_in_transit_warehouse("_Test Company")
+		item_code = make_item(properties={"is_stock_item": 1}).name
+		make_stock_entry(
+			item_code=item_code,
+			target="_Test Warehouse - _TC",
+			qty=7,
+			basic_rate=13.37,
+			posting_date=add_days(today(), -3),
+		)
+		transit_entry = make_stock_entry(
+			item_code=item_code,
+			source="_Test Warehouse - _TC",
+			target=transit_warehouse,
+			purpose="Material Transfer",
+			add_to_transit=1,
+			qty=3,
+			posting_date=add_days(today(), -1),
+			posting_time="10:30:00",
+		)
+
+		end_transit_entry = make_stock_in_entry(transit_entry.name)
+		end_transit_entry.items[0].t_warehouse = "_Test Warehouse 1 - _TC"
+		end_transit_entry.update(
+			{"set_posting_time": 1, "posting_date": transit_entry.posting_date, "posting_time": "10:29:59"}
+		)
+		self.assertRaisesRegex(frappe.ValidationError, "cannot be before", end_transit_entry.save)
+
+		# received at the same time as it was sent
+		end_transit_entry.posting_time = "10:30:00"
+		end_transit_entry.submit()
+		self.assertEqual(end_transit_entry.items[0].valuation_rate, 13.37)
+
 	def test_add_to_transit_entry(self):
 		from erpnext.stock.doctype.warehouse.test_warehouse import create_warehouse
 
@@ -468,6 +501,87 @@ class TestStockEntry(ERPNextTestSuite):
 
 		remaining_entry = make_stock_in_entry(transit_entry.name)
 		self.assertEqual(remaining_entry.items[0].qty, smallest_qty)
+
+	@ERPNextTestSuite.change_settings("Stock Settings", {"use_serial_batch_fields": 0})
+	def test_second_end_transit_maps_only_the_serial_and_batch_still_in_transit(self):
+		source_warehouse = "_Test Warehouse - _TC"
+		target_warehouse = "_Test Warehouse 1 - _TC"
+		transit_warehouse = get_in_transit_warehouse("_Test Company")
+
+		batch_item = make_item(
+			properties={
+				"is_stock_item": 1,
+				"has_batch_no": 1,
+				"create_new_batch": 1,
+				"batch_number_series": "TRB-.#####",
+			}
+		).name
+		serial_item = make_item(
+			properties={"is_stock_item": 1, "has_serial_no": 1, "serial_no_series": "TRS-.#####"}
+		).name
+		make_stock_entry(item_code=batch_item, target=source_warehouse, qty=6, basic_rate=100)
+		make_stock_entry(item_code=batch_item, target=source_warehouse, qty=4, basic_rate=100)
+		make_stock_entry(item_code=serial_item, target=source_warehouse, qty=10, basic_rate=100)
+
+		def get_entries(bundle):
+			return frappe.get_all(
+				"Serial and Batch Entry",
+				filters={"parent": bundle},
+				fields=["serial_no", "batch_no", "qty"],
+				order_by="idx",
+			)
+
+		for item_code in (batch_item, serial_item):
+			# the serial nos go out typed in the row, which keeps them after its bundle is made
+			typed_serial_nos = {}
+			if item_code == serial_item:
+				typed_serial_nos = {
+					"use_serial_batch_fields": 1,
+					"serial_no": "\n".join(
+						frappe.get_all("Serial No", {"item_code": item_code}, pluck="serial_no")
+					),
+				}
+			transit_entry = make_stock_entry(
+				item_code=item_code,
+				source=source_warehouse,
+				target=transit_warehouse,
+				purpose="Material Transfer",
+				add_to_transit=1,
+				qty=10,
+				basic_rate=100,
+				**typed_serial_nos,
+			)
+			sent = get_entries(transit_entry.items[0].serial_and_batch_bundle)
+
+			# the first receipt takes 4: four serial nos, or the batch that went out with 4
+			partial_entry = make_stock_in_entry(transit_entry.name)
+			row = partial_entry.items[0]
+			row.update({"qty": 4, "t_warehouse": target_warehouse, "serial_and_batch_bundle": None})
+			row.use_serial_batch_fields = 1
+			if item_code == serial_item:
+				row.serial_no = "\n".join(
+					frappe.db.get_value("Serial No", entry.serial_no, "serial_no") for entry in sent[:4]
+				)
+				in_transit = [(entry.serial_no, None, -1) for entry in sent[4:]]
+			else:
+				row.batch_no = next(entry.batch_no for entry in sent if entry.qty == -4)
+				in_transit = [(None, entry.batch_no, -6) for entry in sent if entry.qty == -6]
+			partial_entry.save().submit()
+
+			remaining_entry = make_stock_in_entry(transit_entry.name)
+			remaining_entry.items[0].t_warehouse = target_warehouse
+
+			self.assertEqual(remaining_entry.items[0].qty, 6)
+			self.assertEqual(
+				[
+					(entry.serial_no, entry.batch_no, entry.qty)
+					for entry in get_entries(remaining_entry.items[0].serial_and_batch_bundle)
+				],
+				in_transit,
+			)
+
+			remaining_entry.save().submit()
+			self.assertEqual(frappe.db.get_value("Stock Entry", transit_entry.name, "per_transferred"), 100)
 
 	def test_material_receipt_gl_entry(self):
 		company = frappe.db.get_value("Warehouse", "Stores - TCP1", "company")
@@ -4875,7 +4989,9 @@ class TestStockEntry(ERPNextTestSuite):
 		receipt.save()
 		receipt.submit()
 
-		wo = make_wo_order_test_record(production_item=fg_item, bom_no=bom_no, qty=10)
+		wo = make_wo_order_test_record(
+			production_item=fg_item, bom_no=bom_no, qty=10, source_warehouse="Stores - _TC"
+		)
 
 		transfer = frappe.get_doc(make_stock_entry_from_wo(wo.name, "Material Transfer for Manufacture", 10))
 		transfer.items[0].s_warehouse = "Stores - _TC"
@@ -5586,11 +5702,17 @@ class TestStockEntry(ERPNextTestSuite):
 				)
 			return entry
 
-		own_work_order = make_wo_order_test_record(production_item=fg_item, qty=1)
+		own_work_order = make_wo_order_test_record(
+			production_item=fg_item, qty=1, source_warehouse="_Test Warehouse - _TC"
+		)
 		new_transfer_entry(own_work_order).insert()
 
 		other_work_order = make_wo_order_test_record(
-			production_item=fg_item, bom_no=other_bom.name, company="_Test Company 1", qty=1
+			production_item=fg_item,
+			bom_no=other_bom.name,
+			company="_Test Company 1",
+			qty=1,
+			source_warehouse="Stores - _TC1",
 		)
 		self.assertRaisesRegex(
 			frappe.ValidationError,
@@ -6161,6 +6283,12 @@ class TestStockEntry(ERPNextTestSuite):
 
 			entry = new_stock_entry(purpose="Manufacture", work_order=other_work_order.name)
 			self.assertRaises(frappe.PermissionError, entry.get_stock_and_rate)
+
+	def test_ceil_qty_ignores_float_noise(self):
+		from erpnext.stock.doctype.stock_entry.stock_entry import ceil_qty_if_uom_has_whole_number
+
+		frappe.set_value("UOM", "Nos", "must_be_whole_number", 1)
+		self.assertEqual(ceil_qty_if_uom_has_whole_number(0.07 * 100, "Nos"), 7)
 
 	def test_disassemble_get_items_checks_manufacture_entry_permission(self):
 		from frappe.core.doctype.user_permission.test_user_permission import create_user

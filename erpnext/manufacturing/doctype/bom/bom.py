@@ -290,6 +290,7 @@ class BOM(WebsiteGenerator):
 		if not self.company:
 			frappe.throw(_("Please select a Company first."), title=_("Mandatory"))
 
+		self.validate_operations_enabled_in_manufacturing_settings()
 		self.clear_operations()
 		self.clear_inspection()
 		self.validate_main_item()
@@ -826,6 +827,25 @@ class BOM(WebsiteGenerator):
 			frappe.db.set_value("BOM", next_default, "is_default", 1)
 
 		frappe.db.set_value("Item", self.item, "default_bom", next_default)
+
+	def validate_operations_enabled_in_manufacturing_settings(self):
+		if not self.with_operations or frappe.get_single_value(
+			"Manufacturing Settings", "enable_operations_and_job_cards"
+		):
+			return
+
+		doc_before_save = self.get_doc_before_save()
+		if doc_before_save and doc_before_save.with_operations:
+			return
+
+		frappe.throw(
+			_("Cannot enable {0} as {1} is disabled in {2}").format(
+				bold(self.meta.get_translated_label("with_operations")),
+				bold(_("Enable Operations & Job Cards")),
+				get_link_to_form("Manufacturing Settings", "Manufacturing Settings"),
+			),
+			title=_("Operations Not Enabled"),
+		)
 
 	def clear_operations(self):
 		if not self.with_operations:
@@ -1934,7 +1954,7 @@ def get_children(doctype=None, parent=None, is_root=False, **filters):
 
 		bom_items = frappe.get_all(
 			"BOM Item",
-			fields=["item_code", "bom_no as value", "stock_qty", "qty", "is_phantom_item", "bom_no"],
+			fields=["item_code", "bom_no as value", "stock_qty", "qty", "uom", "is_phantom_item", "bom_no"],
 			filters=[["parent", "=", frappe.form_dict.parent]],
 			order_by="idx",
 		)
@@ -2026,16 +2046,21 @@ def _is_job_card_row(row, job_card, work_order):
 	return job_card.finished_good == work_order.production_item
 
 
-def get_component_operating_cost(wc, row, consumed_op_cost, total_component_rate):
-	cost = flt(row.actual_operating_cost) * flt(wc.operating_cost) / total_component_rate
-	return flt(cost - flt(consumed_op_cost.get("consumed_cost")), row.precision("actual_operating_cost"))
+def _split_by_component_rate(amount, workstation_cost, total_component_rate):
+	"""Amount per component by rate, rounded on the running total so the shares add up to it."""
+	precision = frappe.get_precision("Landed Cost Taxes and Charges", "amount")
+	amounts, allocated, cumulative_rate = [], 0.0, 0.0
+	for wc in workstation_cost:
+		cumulative_rate += flt(wc.operating_cost)
+		cumulative_amount = flt(amount * cumulative_rate / total_component_rate, precision)
+		amounts.append(flt(cumulative_amount - allocated, precision))
+		allocated = cumulative_amount
+	return amounts
 
 
 def add_operating_cost_component_wise(stock_entry, work_order=None, op_expense_account=None, job_card=None):
 	if not work_order:
 		return False
-
-	from erpnext.stock.doctype.stock_entry.stock_entry import get_consumed_operating_cost
 
 	cost_added = False
 	without_components = []
@@ -2054,50 +2079,32 @@ def add_operating_cost_component_wise(stock_entry, work_order=None, op_expense_a
 		if not (flt(row.actual_operating_cost) and total_component_rate):
 			continue
 
-		consumed_operating_cost = (
-			get_consumed_operating_cost(work_order.name, stock_entry.bom_no, row.name) or []
-		)
-		for wc in workstation_cost:
+		amount, qty = _get_operation_cost_and_qty(stock_entry, work_order, row)
+		if amount <= 0:
+			continue
+
+		# A row per component, even a zero amount, so each records the qty consumed
+		component_amounts = _split_by_component_rate(amount, workstation_cost, total_component_rate)
+		for wc, component_amount in zip(workstation_cost, component_amounts, strict=True):
 			expense_account = (
 				get_component_account(wc.operating_component, stock_entry.company) or op_expense_account
 			)
-			consumed_op_cost = next(
-				(
-					cost
-					for cost in consumed_operating_cost
-					if cost.get("operating_component") == wc.operating_component
-				),
-				{},
+			stock_entry.append(
+				"additional_costs",
+				{
+					"expense_account": expense_account,
+					"description": _("{0} Operating Cost for operation {1}").format(
+						wc.operating_component, row.operation
+					),
+					"amount": component_amount,
+					"has_operating_cost": 1,
+					"operation_id": row.name,
+					"operating_component": wc.operating_component,
+					"qty": qty,
+				},
 			)
-			actual_cp_operating_cost = get_component_operating_cost(
-				wc, row, consumed_op_cost, total_component_rate
-			)
 
-			remaining_qty = row.completed_qty - consumed_op_cost.get("consumed_qty", 0)
-			per_unit_cost = actual_cp_operating_cost / (remaining_qty or 1)
-			operating_cost = per_unit_cost * stock_entry.fg_completed_qty
-
-			if actual_cp_operating_cost:
-				stock_entry.append(
-					"additional_costs",
-					{
-						"expense_account": expense_account,
-						"description": _("{0} Operating Cost for operation {1}").format(
-							wc.operating_component, row.operation
-						),
-						# by size, so a negative component's credit is capped like a cost
-						"amount": flt(
-							min(operating_cost, actual_cp_operating_cost, key=abs),
-							frappe.get_precision("Landed Cost Taxes and Charges", "amount"),
-						),
-						"has_operating_cost": 1,
-						"operation_id": row.name,
-						"operating_component": wc.operating_component,
-						"qty": min(remaining_qty, stock_entry.fg_completed_qty),
-					},
-				)
-
-				cost_added = True
+		cost_added = True
 
 	if cost_added:
 		for row in without_components:
@@ -2114,7 +2121,8 @@ def _get_operating_components(row):
 	return frappe.get_all(
 		"Workstation Cost",
 		fields=["operating_component", "operating_cost"],
-		filters={"parent": parent, "parenttype": parenttype},
+		filters={"parent": parent, "parenttype": parenttype, "operating_cost": (">", 0)},
+		order_by="idx",
 	)
 
 
@@ -2137,6 +2145,10 @@ def _get_operation_cost_and_qty(stock_entry, work_order, operation):
 	remaining_qty = flt(operation.completed_qty) - max((flt(row.consumed_qty) for row in consumed), default=0)
 	if remaining_qty <= 0:
 		return 0, 0
+
+	# a job card entry's loss is its operation's own, which completed qty leaves out
+	if stock_entry.job_card:
+		qty = flt(qty - flt(stock_entry.process_loss_qty), stock_entry.precision("fg_completed_qty"))
 
 	qty = min(remaining_qty, qty)
 	return remaining_cost / remaining_qty * qty, qty
@@ -2249,37 +2261,16 @@ def add_operations_cost(stock_entry, work_order=None, expense_account=None, job_
 
 		return min([d.qty for d in query.run(as_dict=True)], default=0)
 
-	def get_utilised_corrective_cost():
-		table = frappe.qb.DocType("Stock Entry")
-		subquery = (
-			frappe.qb.from_(table)
-			.select(table.name)
-			.where(
-				(table.docstatus == 1)
-				& (table.work_order == work_order.name)
-				& (table.purpose == "Manufacture")
-			)
-		)
-		table = frappe.qb.DocType("Landed Cost Taxes and Charges")
-		query = (
-			frappe.qb.from_(table)
-			.select(Sum(table.amount).as_("amount"))
-			.where(table.parent.isin(subquery) & (table.has_corrective_cost == 1))
-		)
-		return query.run(as_dict=True)[0].amount or 0
-
 	if (
 		work_order
 		and work_order.corrective_operation_cost
 		and not makes_semi_finished_good(work_order, job_card)
-		and cint(
-			frappe.db.get_single_value(
-				"Manufacturing Settings", "add_corrective_operation_cost_in_finished_good_valuation"
-			)
-		)
+		and _corrective_cost_enabled()
 	):
 		max_qty = get_max_operation_quantity() - work_order.produced_qty
-		remaining_corrective_cost = work_order.corrective_operation_cost - get_utilised_corrective_cost()
+		remaining_corrective_cost = work_order.corrective_operation_cost - _utilised_corrective_cost(
+			work_order
+		)
 		stock_entry.append(
 			"additional_costs",
 			{
@@ -2289,6 +2280,136 @@ def add_operations_cost(stock_entry, work_order=None, expense_account=None, job_
 				"amount": remaining_corrective_cost / max_qty * flt(stock_entry.fg_completed_qty),
 			},
 		)
+
+
+def _corrective_cost_enabled():
+	return cint(
+		frappe.db.get_single_value(
+			"Manufacturing Settings", "add_corrective_operation_cost_in_finished_good_valuation"
+		)
+	)
+
+
+def _utilised_corrective_cost(work_order):
+	"""Corrective operation cost booked by Manufacture entries and Subcontracting Receipts, net of returns."""
+	charges = frappe.qb.DocType("Landed Cost Taxes and Charges")
+	on_entries = charges.parent.isin(_manufacture_stock_entries(work_order))
+	on_receipts = (
+		(charges.work_order == work_order.name)
+		& (charges.parenttype == "Subcontracting Receipt")
+		& (charges.docstatus == 1)
+	)
+	query = (
+		frappe.qb.from_(charges)
+		.select(Sum(charges.amount))
+		.where((charges.has_corrective_cost == 1) & (on_entries | on_receipts))
+	)
+	return flt(query.run()[0][0])
+
+
+def _manufacture_stock_entries(work_order):
+	stock_entry = frappe.qb.DocType("Stock Entry")
+	return (
+		frappe.qb.from_(stock_entry)
+		.select(stock_entry.name)
+		.where(
+			(stock_entry.docstatus == 1)
+			& (stock_entry.work_order == work_order.name)
+			& (stock_entry.purpose == "Manufacture")
+		)
+	)
+
+
+def get_subcontracted_work_order_costs(work_order, qty_by_item_row):
+	"""Additional cost rows of a Work Order for the finished goods of its subcontracted final operation."""
+	row = {
+		"expense_account": frappe.get_cached_value(
+			"Company", work_order.company, "default_operating_cost_account"
+		),
+		"work_order": work_order.name,
+	}
+	additional_per_unit = flt(work_order.additional_operating_cost) / flt(work_order.qty)
+	corrective_per_unit = _subcontracted_corrective_cost_per_unit(work_order, sum(qty_by_item_row.values()))
+	qtys = list(qty_by_item_row.values())
+	precision = frappe.get_precision(
+		"Landed Cost Taxes and Charges", "amount", currency=erpnext.get_company_currency(work_order.company)
+	)
+	amounts = zip(
+		qty_by_item_row,
+		_split_per_unit_cost(additional_per_unit, qtys, precision),
+		_split_per_unit_cost(corrective_per_unit, qtys, precision),
+		strict=True,
+	)
+
+	costs = []
+	for item_row, additional_amount, corrective_amount in amounts:
+		if additional_per_unit:
+			costs.append(
+				{
+					**row,
+					"item_row": item_row,
+					"description": "Additional Operating Cost",
+					"amount": additional_amount,
+				}
+			)
+		if corrective_per_unit:
+			costs.append(
+				{
+					**row,
+					"item_row": item_row,
+					"description": "Corrective Operation Cost",
+					"has_corrective_cost": 1,
+					"amount": corrective_amount,
+				}
+			)
+	return costs
+
+
+def _split_per_unit_cost(per_unit_cost, qtys, precision):
+	"""Cost of each qty, rounded on the running total so the shares add up to the cost of all qtys."""
+	amounts, allocated, cumulative_qty = [], 0.0, 0.0
+	for qty in qtys:
+		cumulative_qty += qty
+		cumulative_amount = flt(per_unit_cost * cumulative_qty, precision)
+		amounts.append(flt(cumulative_amount - allocated, precision))
+		allocated = cumulative_amount
+	return amounts
+
+
+def _subcontracted_corrective_cost_per_unit(work_order, receipt_qty):
+	"""Corrective operation cost left, over the qty left to produce, but at least over this receipt's qty."""
+	if not (work_order.corrective_operation_cost and _corrective_cost_enabled()):
+		return 0
+
+	# a subcontracted job card records no completed qty, so the Work Order qty is the limit
+	remaining_qty = max(flt(work_order.qty) - _subcontracted_qty_received(work_order), receipt_qty)
+	remaining_cost = flt(work_order.corrective_operation_cost) - _utilised_corrective_cost(work_order)
+	return remaining_cost / remaining_qty
+
+
+def _subcontracted_qty_received(work_order):
+	"""Finished good qty received for the subcontracted final operation, process loss included."""
+	job_card = frappe.qb.DocType("Job Card")
+	item = frappe.qb.DocType("Subcontracting Receipt Item")
+	returned = item.as_("returned")
+	query = (
+		frappe.qb.from_(item)
+		.inner_join(job_card)
+		.on(job_card.name == item.job_card)
+		.left_join(returned)
+		.on(returned.name == item.subcontracting_receipt_item)
+		.select(Sum(item.qty + item.process_loss_qty))
+		.where(
+			(item.docstatus == 1)
+			# a return from the rejected warehouse takes back no Work Order costs
+			& (returned.rejected_warehouse.isnull() | (item.warehouse != returned.rejected_warehouse))
+			& (job_card.work_order == work_order.name)
+			& (job_card.is_subcontracted == 1)
+			& (job_card.is_corrective_job_card == 0)
+			& (job_card.finished_good == work_order.production_item)
+		)
+	)
+	return flt(query.run()[0][0])
 
 
 @frappe.whitelist()

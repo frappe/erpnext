@@ -8,10 +8,10 @@ from itertools import chain
 import frappe
 from frappe import _, bold
 from frappe.model.utils.mask import mask_dict_results
-from frappe.query_builder import Case, Criterion, Tuple
+from frappe.query_builder import Case, Criterion, Order, Tuple
 from frappe.query_builder.functions import Count, Max, Min, Sum
 from frappe.query_builder.terms import ParameterizedValueWrapper
-from frappe.utils import cint, cstr, flt, get_datetime, get_link_to_form, getdate
+from frappe.utils import cint, cstr, flt, format_datetime, get_datetime, get_link_to_form, getdate
 
 import erpnext
 from erpnext.accounts.general_ledger import (
@@ -51,7 +51,7 @@ from erpnext.stock.doctype.serial_and_batch_bundle.serial_and_batch_bundle impor
 	get_batch_qty_for_stock,
 	get_type_of_transaction,
 )
-from erpnext.stock.stock_ledger import get_items_to_be_repost
+from erpnext.stock.stock_ledger import get_items_to_be_repost, get_next_stock_reco
 
 # Purposes whose inward (t_warehouse) row is inspected.
 QI_INCOMING_PURPOSES = (
@@ -88,7 +88,7 @@ def is_inspection_exempt_secondary_row(doc, row) -> bool:
 	if doc.doctype == "Stock Entry":
 		return doc.purpose in SECONDARY_ITEM_PURPOSES
 
-	return True
+	return doc.doctype == "Subcontracting Receipt"
 
 
 def stock_entry_row_requires_inspection(purpose, row):
@@ -404,7 +404,8 @@ class StockController(AccountsController):
 			is_material_issue = True
 
 		check_batches = self.is_batch_check_needed()
-		for d in self.get("items"):
+		# packed rows on batch fields get their bundle only at submit
+		for d in self.get("items") + self.get_current_packed_rows():
 			if hasattr(d, "serial_no") and hasattr(d, "batch_no") and d.serial_no and d.batch_no:
 				serial_nos = frappe.get_all(
 					"Serial No",
@@ -1397,6 +1398,7 @@ class StockController(AccountsController):
 		include_bundle=None,
 		exclude_serial_nos=None,
 		total_qty=0,
+		exclude_batch_qty=None,
 	):
 		return make_bundle_for_material_transfer(
 			is_new=self.is_new(),
@@ -1412,6 +1414,7 @@ class StockController(AccountsController):
 			include_bundle=include_bundle,
 			exclude_serial_nos=exclude_serial_nos,
 			total_qty=total_qty,
+			exclude_batch_qty=exclude_batch_qty,
 		)
 
 	def get_return_stock_qty(self, row, qty, warehouse) -> float:
@@ -1570,24 +1573,27 @@ class StockController(AccountsController):
 		return sl_dict
 
 	def set_landed_cost_voucher_amount(self):
+		landed_costs = self.get_landed_cost_by_receipt_row()
 		for d in self.get("items"):
-			lcv_item = frappe.qb.DocType("Landed Cost Item")
-			query = (
-				frappe.qb.from_(lcv_item)
-				.select(Sum(lcv_item.applicable_charges), lcv_item.cost_center)
-				.where((lcv_item.docstatus == 1) & (lcv_item.receipt_document == self.name))
-			)
+			amount, cost_center = landed_costs.get(d.name, (0.0, None))
+			d.landed_cost_voucher_amount = amount
+			if not d.cost_center and cost_center:
+				d.db_set("cost_center", cost_center)
 
-			if self.doctype == "Stock Entry":
-				query = query.where(lcv_item.stock_entry_item == d.name)
-			else:
-				query = query.where(lcv_item.purchase_receipt_item == d.name)
+	def get_landed_cost_by_receipt_row(self):
+		lcv_item = frappe.qb.DocType("Landed Cost Item")
+		receipt_row = (
+			lcv_item.stock_entry_item if self.doctype == "Stock Entry" else lcv_item.purchase_receipt_item
+		)
 
-			lc_voucher_data = query.run(as_list=True)
+		rows = (
+			frappe.qb.from_(lcv_item)
+			.select(receipt_row, Sum(lcv_item.applicable_charges), Max(lcv_item.cost_center))
+			.where((lcv_item.docstatus == 1) & (lcv_item.receipt_document == self.name))
+			.groupby(receipt_row)
+		).run(as_list=True)
 
-			d.landed_cost_voucher_amount = lc_voucher_data[0][0] if lc_voucher_data else 0.0
-			if not d.cost_center and lc_voucher_data and lc_voucher_data[0][1]:
-				d.db_set("cost_center", lc_voucher_data[0][1])
+		return {row: (amount, cost_center) for row, amount, cost_center in rows}
 
 	def has_landed_cost_amount(self):
 		for row in self.items:
@@ -1959,10 +1965,17 @@ class StockController(AccountsController):
 			total_amount = total_returned = 0
 			for item in self.items:
 				total_amount += flt(item.amount)
-				total_returned += flt(item.returned_qty * item.rate)
+				# returned_qty is in stock UOM; bring it to the row's UOM
+				returned_qty = flt(
+					flt(item.returned_qty) / (flt(item.conversion_factor) or 1), item.precision("qty")
+				)
+				total_returned += returned_qty * flt(item.rate)
 
 			if total_returned < total_amount:
-				target_ref_field = {"SUB": ["amount", {"MUL": ["returned_qty", "rate"]}], "as": "ref_amount"}
+				target_ref_field = {
+					"SUB": ["amount", {"MUL": [{"DIV": ["returned_qty", "conversion_factor"]}, "rate"]}],
+					"as": "ref_amount",
+				}
 
 		self._update_percent_field(
 			{
@@ -2020,7 +2033,7 @@ class StockController(AccountsController):
 				] and frappe.get_single_value(
 					"Stock Settings", "allow_to_make_quality_inspection_after_purchase_or_delivery"
 				):
-					return
+					continue
 
 				self.validate_qi_presence(row)
 				if self.docstatus == 1:
@@ -2099,6 +2112,7 @@ class StockController(AccountsController):
 				self.validate_in_transit_warehouses()
 				self.validate_multi_currency()
 				self.validate_packed_items()
+				self.validate_internal_transfer_posting_datetime()
 
 				if self.get("is_internal_supplier") and self.docstatus == 1 and not self.get("is_return"):
 					self.validate_internal_transfer_qty()
@@ -2141,6 +2155,40 @@ class StockController(AccountsController):
 	def validate_packed_items(self):
 		if self.doctype == "Sales Invoice" and self.get("packed_items"):
 			frappe.throw(_("Packed Items cannot be transferred internally"))
+
+	def validate_internal_transfer_posting_datetime(self):
+		"""The receipt takes the cost of the delivery, so it cannot be posted before the delivery."""
+		from erpnext.stock.utils import get_combine_datetime
+
+		if self.get("is_return") or not self.is_stock_receipt():
+			return
+
+		source_doctype, reference_field = {
+			"Purchase Receipt": ("Delivery Note", "inter_company_reference"),
+			"Purchase Invoice": ("Sales Invoice", "inter_company_invoice_reference"),
+		}[self.doctype]
+		source_name = self.get(reference_field)
+		if not source_name:
+			return
+
+		source_datetime = frappe.db.get_value(
+			"Stock Ledger Entry",
+			{"voucher_type": source_doctype, "voucher_no": source_name, "is_cancelled": 0},
+			"posting_datetime",
+		)
+		posting_datetime = get_combine_datetime(self.posting_date, self.posting_time)
+		if not source_datetime or posting_datetime >= get_datetime(source_datetime):
+			return
+
+		frappe.throw(
+			_("Posting Date and Time {0} cannot be before {1}, when {2} {3} sent this material.").format(
+				bold(format_datetime(posting_datetime)),
+				bold(format_datetime(source_datetime)),
+				source_doctype,
+				get_link_to_form(source_doctype, source_name),
+			),
+			title=_("Invalid Posting Date and Time"),
+		)
 
 	def validate_internal_transfer_qty(self):
 		if self.doctype not in ["Purchase Invoice", "Purchase Receipt"]:
@@ -2390,12 +2438,14 @@ class StockController(AccountsController):
 		if force or future_sle_exists(args, for_update=True) or repost_required_for_queue(self):
 			item_based_reposting = frappe.get_single_value("Stock Reposting Settings", "item_based_reposting")
 			if item_based_reposting:
-				create_item_wise_repost_entries(
+				repost_entries = create_item_wise_repost_entries(
 					voucher_type=self.doctype,
 					voucher_no=self.name,
 					via_landed_cost_voucher=via_landed_cost_voucher,
 					skip_unchanged_entries=True,
 				)
+				if force and not repost_entries and self.docstatus == 1:
+					create_accounting_repost_entry(self.doctype, self.name)
 			else:
 				create_repost_item_valuation_entry(args)
 
@@ -2468,6 +2518,8 @@ class StockController(AccountsController):
 						)
 					)
 				)
+				# serial and batch reservations first, so a qty one only takes what they did not match
+				.orderby(table.reservation_based_on, order=Order.desc)
 				.orderby(table.creation)
 			)
 			if purpose == "Return of Components" and self._action == "cancel":
@@ -3279,7 +3331,10 @@ def create_item_wise_repost_entries(
 ):
 	"""Using a voucher create repost item valuation records for all item-warehouse pairs."""
 
+	from erpnext.stock.utils import get_valuation_method
+
 	stock_ledger_entries = get_items_to_be_repost(voucher_type, voucher_no)
+	company, docstatus = frappe.db.get_value(voucher_type, voucher_no, ["company", "docstatus"])
 
 	distinct_item_warehouses = set()
 	repost_entries = []
@@ -3289,6 +3344,15 @@ def create_item_wise_repost_entries(
 		if item_wh in distinct_item_warehouses:
 			continue
 		distinct_item_warehouses.add(item_wh)
+
+		# Standard Cost items don't need a full repost: a backdated entry only shifts future balances
+		# (qty and value at the standard rate), which is done in place by update_qty_in_future_sle.
+		# A later Stock Reconciliation keeps its counted balance, so its stock value difference and
+		# GL depend on the shifted balance before it; only the repost recomputes those.
+		if get_valuation_method(sle.item_code, company) == "Standard Cost" and not get_next_stock_reco(
+			frappe._dict(sle, voucher_no=voucher_no, is_cancelled=docstatus == 2)
+		):
+			continue
 
 		repost_entry = frappe.new_doc("Repost Item Valuation")
 		repost_entry.based_on = "Item and Warehouse"
@@ -3306,6 +3370,23 @@ def create_item_wise_repost_entries(
 		repost_entries.append(repost_entry)
 
 	return repost_entries
+
+
+def create_accounting_repost_entry(voucher_type, voucher_no):
+	repost_entry = frappe.new_doc("Repost Item Valuation")
+	repost_entry.based_on = "Transaction"
+	repost_entry.voucher_type = voucher_type
+	repost_entry.voucher_no = voucher_no
+	repost_entry.update(
+		frappe.db.get_value(
+			voucher_type, voucher_no, ["company", "posting_date", "posting_time"], as_dict=True
+		)
+	)
+	repost_entry.repost_only_accounting_ledgers = 1
+	repost_entry.flags.ignore_links = True
+	repost_entry.flags.ignore_permissions = True
+	repost_entry.submit()
+	return repost_entry
 
 
 def make_bundle_for_material_transfer(**kwargs):
@@ -3334,10 +3415,14 @@ def make_bundle_for_material_transfer(**kwargs):
 			bundle_doc.append("entries", entry.as_dict(no_default_fields=True))
 
 	if kwargs.exclude_serial_nos:
-		keep = [row for row in bundle_doc.entries if row.serial_no not in set(kwargs.exclude_serial_nos)]
-		bundle_doc.entries = keep
-		for idx, row in enumerate(keep, start=1):
-			row.idx = idx
+		exclude_serial_nos = set(kwargs.exclude_serial_nos)
+		bundle_doc.entries = [row for row in bundle_doc.entries if row.serial_no not in exclude_serial_nos]
+
+	if kwargs.exclude_batch_qty:
+		remove_batch_qty(bundle_doc, kwargs.exclude_batch_qty)
+
+	for idx, row in enumerate(bundle_doc.entries, start=1):
+		row.idx = idx
 
 	qty = 0
 	if (
@@ -3379,6 +3464,23 @@ def make_bundle_for_material_transfer(**kwargs):
 			bundle_doc.check_future_entries_exists()
 
 	return bundle_doc.name
+
+
+def remove_batch_qty(bundle_doc, batch_qty):
+	"""Take the given qty of each batch off the bundle entries, dropping the entries used up."""
+	batch_qty = defaultdict(float, batch_qty)
+	precision = frappe.get_precision("Serial and Batch Entry", "qty")
+
+	keep = []
+	for row in bundle_doc.entries:
+		qty = abs(flt(row.qty))
+		used = min(qty, batch_qty[row.batch_no])
+		batch_qty[row.batch_no] -= used
+		row.qty = flt(qty - used, precision)
+		if row.qty > 0:
+			keep.append(row)
+
+	bundle_doc.entries = keep
 
 
 def get_ledger_entry_times(voucher_detail_no, docstatus):

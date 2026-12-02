@@ -518,6 +518,8 @@ def get_column_names():
 class GrossProfitGenerator:
 	def __init__(self, filters=None):
 		self.sle = {}
+		self.sle_positions = {}
+		self.last_purchase_rates = {}
 		self.data = []
 		self.average_buying_rate = {}
 		self.filters = frappe._dict(filters)
@@ -884,21 +886,18 @@ class GrossProfitGenerator:
 		delivered_qty = flt(frappe.db.get_value("Delivery Note Item", row.dn_detail, "stock_qty"))
 		return flt(row.qty) / delivered_qty if delivered_qty else 1
 
-	def calculate_buying_amount_from_sle(self, row, my_sle, parenttype, parent, item_row, item_code):
-		for i, sle in enumerate(my_sle):
-			# find the stock valution rate from stock ledger entry
-			if (
-				sle.voucher_type == parenttype
-				and parent == sle.voucher_no
-				and sle.voucher_detail_no == item_row
-			):
-				previous_stock_value = len(my_sle) > i + 1 and flt(my_sle[i + 1].stock_value) or 0.0
+	def calculate_buying_amount_from_sle(self, row, my_sle, sle_positions, voucher, item_code):
+		i = sle_positions.get(voucher)
+		if i is None:
+			return 0.0
 
-				if previous_stock_value:
-					return abs(previous_stock_value - flt(sle.stock_value)) * flt(row.qty) / abs(flt(sle.qty))
-				else:
-					return flt(row.qty) * self.get_average_buying_rate(row, item_code)
-		return 0.0
+		sle = my_sle[i]
+		previous_stock_value = len(my_sle) > i + 1 and flt(my_sle[i + 1].stock_value) or 0.0
+
+		if previous_stock_value:
+			return abs(previous_stock_value - flt(sle.stock_value)) * flt(row.qty) / abs(flt(sle.qty))
+		else:
+			return flt(row.qty) * self.get_average_buying_rate(row, item_code)
 
 	def get_buying_amount(self, row, item_code):
 		# IMP NOTE
@@ -915,7 +914,8 @@ class GrossProfitGenerator:
 			return flt(row.qty) * item_rate
 
 		else:
-			my_sle = self.get_stock_ledger_entries(item_code, row.delivered_warehouse or row.warehouse)
+			warehouse = row.delivered_warehouse or row.warehouse
+			my_sle = self.get_stock_ledger_entries(item_code, warehouse)
 			if (row.update_stock or row.dn_detail) and my_sle:
 				parenttype = row.parenttype
 				parent = row.invoice or row.parent
@@ -924,7 +924,11 @@ class GrossProfitGenerator:
 					parenttype, parent = "Delivery Note", row.delivery_note
 
 				return self.calculate_buying_amount_from_sle(
-					row, my_sle, parenttype, parent, row.item_row, item_code
+					row,
+					my_sle,
+					self.get_sle_positions(item_code, warehouse),
+					(parenttype, parent, row.item_row),
+					item_code,
 				)
 			elif row.item_row and self.delivery_notes.get(row.item_row):
 				dn = self.delivery_notes[row.item_row]
@@ -1058,6 +1062,13 @@ class GrossProfitGenerator:
 		return self.average_buying_rate[key]
 
 	def get_last_purchase_rate(self, item_code, row):
+		key = (item_code, row.project, row.cost_center)
+		if key not in self.last_purchase_rates:
+			self.last_purchase_rates[key] = self.query_last_purchase_rate(item_code, row)
+
+		return self.last_purchase_rates[key]
+
+	def query_last_purchase_rate(self, item_code, row):
 		purchase_invoice = frappe.qb.DocType("Purchase Invoice")
 		purchase_invoice_item = frappe.qb.DocType("Purchase Invoice Item")
 
@@ -1414,6 +1425,18 @@ class GrossProfitGenerator:
 
 			return self.sle[(item_code, warehouse)]
 		return []
+
+	def get_sle_positions(self, item_code, warehouse):
+		"""Index of the first stock ledger entry of each voucher row."""
+		key = (item_code, warehouse)
+		if key not in self.sle_positions:
+			positions = {}
+			for i, entry in enumerate(self.sle[key]):
+				positions.setdefault((entry.voucher_type, entry.voucher_no, entry.voucher_detail_no), i)
+
+			self.sle_positions[key] = positions
+
+		return self.sle_positions[key]
 
 	def load_product_bundle(self):
 		self.product_bundles = {}

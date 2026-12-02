@@ -1029,7 +1029,9 @@ class SalesInvoice(SellingController):
 	@frappe.whitelist()
 	def set_account_for_mode_of_payment(self):
 		for payment in self.payments:
-			payment.account = get_bank_cash_account(payment.mode_of_payment, self.company).get("account")
+			payment.account = get_mode_of_payment_account(payment.mode_of_payment, self.company).get(
+				"account"
+			)
 
 	def validate_time_sheets_are_submitted(self):
 		# Note: This validation is skipped for return invoices
@@ -1102,6 +1104,7 @@ class SalesInvoice(SellingController):
 			if pos.get("account_for_change_amount"):
 				self.account_for_change_amount = pos.get("account_for_change_amount")
 
+			previous_currency = self.currency
 			for fieldname in (
 				"currency",
 				"letter_head",
@@ -1116,6 +1119,8 @@ class SalesInvoice(SellingController):
 			):
 				if (not for_validate) or (for_validate and not self.get(fieldname)):
 					self.set(fieldname, pos.get(fieldname))
+			if self.currency != previous_currency:
+				self.conversion_rate = 0
 
 			if pos.get("company_address"):
 				self.company_address = pos.get("company_address")
@@ -2871,6 +2876,12 @@ def get_list_context(context=None):
 
 @frappe.whitelist()
 def get_bank_cash_account(mode_of_payment, company):
+	frappe.has_permission("Company", "select", company, throw=True)
+	frappe.has_permission("Mode of Payment", "select", mode_of_payment, throw=True)
+	return get_mode_of_payment_account(mode_of_payment, company)
+
+
+def get_mode_of_payment_account(mode_of_payment, company):
 	account = frappe.db.get_value(
 		"Mode of Payment Account", {"parent": mode_of_payment, "company": company}, "default_account"
 	)

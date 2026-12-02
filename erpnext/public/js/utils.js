@@ -586,6 +586,44 @@ $.extend(erpnext.utils, {
 			});
 		}
 	},
+
+	// round off flag of each tax withholding category, as last read from the server
+	tax_withholding_round_off: {},
+
+	set_withholding_amount: function (cdt, cdn) {
+		const category = frappe.get_doc(cdt, cdn).tax_withholding_category;
+		const round_off = erpnext.utils.tax_withholding_round_off;
+
+		const set_amount = () => {
+			const row = frappe.get_doc(cdt, cdn);
+			if (!row || row.docstatus) return;
+
+			const digits = round_off[category] ? 0 : precision("withholding_amount", row);
+			const withholding_amount = flt((row.taxable_amount * row.tax_rate) / 100, digits);
+			frappe.model.set_value(cdt, cdn, "withholding_amount", withholding_amount);
+		};
+
+		// set the amount at once, so that a save right after the edit does not send the old one
+		set_amount();
+		if (!category) return;
+
+		// a save waits for this call, and the callback runs before the save goes on
+		frappe.call({
+			method: "frappe.client.get_value",
+			args: {
+				doctype: "Tax Withholding Category",
+				filters: { name: category },
+				fieldname: "round_off_tax_amount",
+			},
+			callback: (r) => {
+				const flag = cint(r.message?.round_off_tax_amount);
+				if (flag === round_off[category]) return;
+
+				round_off[category] = flag;
+				set_amount();
+			},
+		});
+	},
 });
 
 erpnext.utils.select_alternate_items = function (opts) {
@@ -810,8 +848,7 @@ erpnext.utils.update_child_items = function (opts) {
 			fieldname: "item_code",
 			options: "Item",
 			in_list_view: 1,
-			read_only: 0,
-			disabled: 0,
+			read_only_depends_on: "eval:doc.docname",
 			label: __("Item Code"),
 			formatter: (value) => value,
 			get_query: function () {
@@ -866,7 +903,7 @@ erpnext.utils.update_child_items = function (opts) {
 								item_name: item_name,
 								bom_no: bom_no,
 								description: me.doc.description || description,
-								warehouse: me.doc.docname ? me.doc.warehouse : warehouse,
+								warehouse: warehouse,
 							});
 							dialog.fields_dict.trans_items.grid.refresh();
 						}
@@ -888,6 +925,10 @@ erpnext.utils.update_child_items = function (opts) {
 			read_only: 0,
 			label: __("UOM"),
 			reqd: 1,
+			get_query: (row) => ({
+				query: "erpnext.controllers.queries.get_item_uom_query",
+				filters: { item_code: row.item_code },
+			}),
 			onchange: function () {
 				frappe.call({
 					method: "erpnext.stock.get_item_details.get_conversion_factor",

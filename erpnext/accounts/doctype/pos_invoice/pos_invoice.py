@@ -835,7 +835,7 @@ class POSInvoice(SalesInvoice):
 			update_multi_mode_option(self, pos_profile)
 			self.paid_amount = 0
 
-	@frappe.whitelist()
+	@frappe.whitelist(methods=["POST"])
 	def create_payment_request(self):
 		for pay in self.payments:
 			if pay.type == "Phone":
@@ -850,6 +850,7 @@ class POSInvoice(SalesInvoice):
 					pay_req = self.get_new_payment_request(pay)
 					pay_req.submit()
 				else:
+					pay_req.check_permission("email")
 					pay_req.request_phone_payment()
 
 				return pay_req
@@ -1233,7 +1234,7 @@ def get_item_group(pos_profile):
 
 
 def create_payments_on_invoice(doc, idx, payment_details):
-	from erpnext.accounts.doctype.sales_invoice.sales_invoice import get_bank_cash_account
+	from erpnext.accounts.doctype.sales_invoice.sales_invoice import get_mode_of_payment_account
 
 	payment = frappe.new_doc("Sales Invoice Payment")
 	payment.idx = idx
@@ -1243,6 +1244,6 @@ def create_payments_on_invoice(doc, idx, payment_details):
 	payment.parent = doc.name
 	payment.parentfield = "payments"
 	payment.parenttype = doc.doctype
-	payment.account = get_bank_cash_account(payment.mode_of_payment, doc.company).get("account")
+	payment.account = get_mode_of_payment_account(payment.mode_of_payment, doc.company).get("account")
 
 	return payment
