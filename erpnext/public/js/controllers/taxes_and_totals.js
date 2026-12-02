@@ -1137,8 +1137,17 @@ erpnext.taxes_and_totals = class TaxesAndTotals extends erpnext.payments {
 				return;
 			}
 
-			const base_row = actual_taxes_dict[tax.row_id];
-			if (!base_row) return;
+			// record every row: a Previous Row Total row can refer to any row whose
+			// running total holds an actual charge
+			let base_row;
+			if (["On Previous Row Amount", "On Previous Row Total"].includes(tax.charge_type)) {
+				base_row = actual_taxes_dict[cint(tax.row_id)];
+			}
+
+			if (!base_row) {
+				update_actual_taxes_dict(tax, 0);
+				return;
+			}
 
 			// if charge type is 'On Previous Row Amount', calculate tax on previous row amount
 			// else (On Previous Row Total) calculate tax on cumulative total
