@@ -60,7 +60,9 @@ class TestWhitelistedMethodsPostOnly(ERPNextTestSuite):
 			with self.subTest(path=path):
 				method = resolve(path)
 				self.assertIn(method, frappe.whitelisted)
-				self.assertEqual(frappe.allowed_http_methods_for_whitelisted_func.get(method), ["POST"])
+				self.assertEqual(
+					list(frappe.allowed_http_methods_for_whitelisted_func.get(method, ())), ["POST"]
+				)
 
 
 def resolve(path: str):
