@@ -6767,6 +6767,46 @@ class TestSalesInvoice(ERPNextTestSuite):
 		)
 		self.assertEqual(incoming_rate, 31.09)
 
+	def test_stand_alone_credit_note_for_sold_out_batch_follows_ledger_order(self):
+		item_code = "_Test Item for Credit Note Same Time Batch"
+		make_item_for_si(
+			item_code,
+			{"has_batch_no": 1, "create_new_batch": 1, "batch_number_series": "BATCH-TCNSTB.####"},
+		)
+		warehouse = "_Test Warehouse - _TC"
+		posting_date = add_days(today(), -1)
+		se = make_stock_entry(
+			item_code=item_code,
+			target=warehouse,
+			qty=2,
+			basic_rate=10,
+			posting_date=posting_date,
+			posting_time="09:00:00",
+		)
+		batch_no = get_batch_from_bundle(se.items[0].serial_and_batch_bundle)
+
+		# same posting time, submitted in the reverse of the order they were drafted
+		args = {
+			"item_code": item_code,
+			"batch_no": batch_no,
+			"posting_date": posting_date,
+			"posting_time": "10:00:00",
+			"do_not_submit": True,
+		}
+		drafts = [
+			make_stock_entry(source=warehouse, qty=2, **args),
+			make_stock_entry(target=warehouse, qty=1, basic_rate=30, **args),
+			make_stock_entry(source=warehouse, qty=1, **args),
+		]
+		for draft in reversed(drafts):
+			draft.submit()
+
+		# the batch's last outward, in ledger order, went out at (10 + 30) / 2
+		si = create_sales_invoice(
+			item=item_code, qty=-1, rate=57, is_return=1, update_stock=1, batch_no=batch_no
+		)
+		self.assertEqual(si.items[0].incoming_rate, 20)
+
 	def test_stand_alone_credit_note_uses_current_valuation_rate(self):
 		item_code = "_Test Item for Credit Note Current Valuation"
 		make_item_for_si(item_code, {"valuation_method": "FIFO"})
