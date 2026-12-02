@@ -14,6 +14,7 @@ from erpnext.accounts.doctype.invoice_discounting.invoice_discounting import (
 )
 from erpnext.accounts.party import get_party_account
 from erpnext.accounts.utils import get_account_currency
+from erpnext.setup.utils import get_exchange_rate as get_currency_exchange_rate
 
 
 @frappe.whitelist()
@@ -158,16 +159,30 @@ def _party_exchange_rate(je, ref_doc, args: dict) -> float:
 	if not args.get("party_account"):
 		return 1
 
-	from erpnext.accounts.doctype.journal_entry.journal_entry import get_exchange_rate
-
-	return get_exchange_rate(
-		je.posting_date,
+	return _payment_date_rate(
+		je,
+		ref_doc,
 		args.get("party_account"),
 		args.get("party_account_currency"),
-		ref_doc.company,
 		ref_doc.doctype,
 		ref_doc.name,
 	)
+
+
+def _payment_date_rate(je, ref_doc, account, currency, reference_type=None, reference_name=None) -> float:
+	"""Exchange rate on the payment date, or on the reference document's date if there is none."""
+	from erpnext.accounts.doctype.journal_entry.journal_entry import get_exchange_rate
+
+	account_args = (account, currency, ref_doc.company, reference_type, reference_name)
+	exchange_rate = get_exchange_rate(je.posting_date, *account_args)
+	if flt(exchange_rate) != 1 or currency == ref_doc.company_currency:
+		return exchange_rate
+
+	# 1 also means that no rate was found
+	if get_currency_exchange_rate(currency, ref_doc.company_currency, je.posting_date):
+		return exchange_rate
+
+	return get_exchange_rate(ref_doc.get("posting_date") or ref_doc.get("transaction_date"), *account_args)
 
 
 def _append_party_row(je, ref_doc, args: dict, cost_center, exchange_rate: float):
@@ -193,20 +208,14 @@ def _append_party_row(je, ref_doc, args: dict, cost_center, exchange_rate: float
 
 def _append_bank_row(je, ref_doc, args: dict, cost_center, exchange_rate: float):
 	"""Append the bank/cash row, defaulting the account and converting the amount to it."""
-	from erpnext.accounts.doctype.journal_entry.journal_entry import (
-		get_default_bank_cash_account,
-		get_exchange_rate,
-	)
+	from erpnext.accounts.doctype.journal_entry.journal_entry import get_default_bank_cash_account
 
 	bank_row = je.append("accounts")
 	bank_account = get_default_bank_cash_account(ref_doc.company, "Bank", account=args.get("bank_account"))
 	if bank_account:
 		bank_row.update(bank_account)
-		bank_row.exchange_rate = get_exchange_rate(
-			je.posting_date,
-			bank_account["account"],
-			bank_account["account_currency"],
-			ref_doc.company,
+		bank_row.exchange_rate = _payment_date_rate(
+			je, ref_doc, bank_account["account"], bank_account["account_currency"]
 		)
 
 	bank_row.cost_center = cost_center

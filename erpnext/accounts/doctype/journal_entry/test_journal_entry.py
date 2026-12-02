@@ -1093,6 +1093,31 @@ class TestJournalEntry(ERPNextTestSuite):
 		self.assertEqual((party_row.exchange_rate, party_row.credit), (83, 8300))
 		self.assertEqual(bank_row.debit, 8300)
 
+	@ERPNextTestSuite.change_settings("Accounts Settings", {"allow_stale": 0, "stale_days": 1})
+	@ERPNextTestSuite.change_settings("Currency Exchange Settings", {"disabled": 1})
+	def test_order_payment_journal_uses_order_date_rate_if_payment_date_has_none(self):
+		from erpnext.accounts.doctype.journal_entry.mapper import get_payment_entry_against_order
+		from erpnext.selling.doctype.sales_order.test_sales_order import make_sales_order
+
+		for field in ("from_currency", "to_currency"):
+			frappe.db.delete("Currency Exchange", {field: "USD"})
+		order_date = add_days(nowdate(), -30)
+		self.make_usd_exchange_rate(order_date, 80)
+		sales_order = make_sales_order(
+			customer="_Test Customer USD",
+			currency="USD",
+			conversion_rate=80,
+			qty=1,
+			rate=100,
+			transaction_date=order_date,
+		)
+		je = get_payment_entry_against_order(
+			"Sales Order", sales_order.name, journal_entry=True, bank_account="_Test Bank - _TC"
+		)
+
+		party_row, bank_row = je.accounts
+		self.assertEqual((party_row.exchange_rate, party_row.credit, bank_row.debit), (80, 8000, 8000))
+
 	def test_invoice_payment_journal_uses_payment_date_rate_for_foreign_bank(self):
 		from erpnext.accounts.doctype.journal_entry.mapper import get_payment_entry_against_invoice
 		from erpnext.accounts.doctype.sales_invoice.test_sales_invoice import create_sales_invoice
