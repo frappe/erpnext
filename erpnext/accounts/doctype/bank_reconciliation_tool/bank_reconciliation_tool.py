@@ -481,7 +481,9 @@ def update_clearance_date(
 	frappe.get_doc("Account", account).check_permission("read")
 	voucher = frappe.get_doc(payment_document, payment_entry)
 	validate_clearance_date(voucher, clearance_date, account)
-	set_clearance_date(voucher, clearance_date, account)
+	set_clearance_date(
+		voucher, clearance_date, "Bank Reconciliation Tool", "Bank Reconciliation Tool", account=account
+	)
 
 
 @frappe.whitelist()
@@ -497,7 +499,7 @@ def clear_clearing_date(voucher_type: str, voucher_name: str):
 
 	payment_entry = frappe.get_doc(voucher_type, voucher_name)
 	validate_clearance_date(payment_entry, None, None)
-	set_clearance_date(payment_entry, None)
+	set_clearance_date(payment_entry, None, "Bank Reconciliation Tool", "Bank Reconciliation Tool")
 
 
 @frappe.whitelist(methods=["POST"])

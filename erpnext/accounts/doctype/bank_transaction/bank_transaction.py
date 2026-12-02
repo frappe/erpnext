@@ -266,7 +266,7 @@ class BankTransaction(Document):
 		if doctype not in get_doctypes_for_bank_reconciliation():
 			return
 
-		set_clearance_date(frappe.get_doc(doctype, docname), clearance_date)
+		set_clearance_date(frappe.get_doc(doctype, docname), clearance_date, self.doctype, self.name)
 
 	def update_linked_bank_transaction(self, bank_transaction_name, allocated_amount=None):
 		"""For when a second bank transaction has fixed another, e.g. refund"""

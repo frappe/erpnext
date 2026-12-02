@@ -749,9 +749,7 @@ class TestBankReconciliationTool(ERPNextTestSuite, AccountsTestMixin):
 	def test_clearance_date_changes_are_versioned(self):
 		def last_version(doc):
 			return json.loads(
-				frappe.get_last_doc(
-					"Version", filters={"ref_doctype": doc.doctype, "docname": doc.name}
-				).data
+				frappe.get_last_doc("Version", filters={"ref_doctype": doc.doctype, "docname": doc.name}).data
 			)
 
 		payment = create_payment_entry(
@@ -769,10 +767,20 @@ class TestBankReconciliationTool(ERPNextTestSuite, AccountsTestMixin):
 		update_clearance_date(payment.doctype, payment.name, self.bank, today())
 		self.assertEqual(last_version(payment)["changed"][0][0], "clearance_date")
 		self.assertTrue(last_version(payment)["changed"][0][2])
+		self.assertEqual(last_version(payment)["updater_reference"]["doctype"], "Bank Reconciliation Tool")
 
 		clear_clearing_date(payment.doctype, payment.name)
 		self.assertEqual(last_version(payment)["changed"][0][0], "clearance_date")
 		self.assertFalse(last_version(payment)["changed"][0][2])
+
+		transaction = self.make_bank_transaction(today())
+		reconcile_vouchers(
+			transaction.name, [{"payment_doctype": payment.doctype, "payment_name": payment.name}]
+		)
+		self.assertEqual(
+			last_version(payment)["updater_reference"],
+			{"doctype": transaction.doctype, "docname": transaction.name},
+		)
 
 		mode_of_payment = frappe.get_doc(
 			{

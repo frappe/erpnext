@@ -150,12 +150,8 @@ class BankClearance(Document):
 				)
 				if d.clearance_date or old_clearance_date:
 					sales_invoice = frappe.get_doc("Sales Invoice", d.payment_entry)
-					set_clearance_date(sales_invoice, d.clearance_date, self.account)
-					sales_invoice.add_comment(
-						"Comment",
-						_("Clearance date changed from {0} to {1} via Bank Clearance Tool").format(
-							old_clearance_date, d.clearance_date
-						),
+					set_clearance_date(
+						sales_invoice, d.clearance_date, self.doctype, self.name, account=self.account
 					)
 
 			else:
@@ -163,21 +159,13 @@ class BankClearance(Document):
 				old_clearance_date = payment_entry.clearance_date
 
 				if d.clearance_date or old_clearance_date:
-					set_clearance_date(payment_entry, d.clearance_date)
-
-					payment_entry.add_comment(
-						"Comment",
-						_("Clearance date changed from {0} to {1} via Bank Clearance Tool").format(
-							old_clearance_date, d.clearance_date
-						),
-					)
+					set_clearance_date(payment_entry, d.clearance_date, self.doctype, self.name)
 
 		self.get_payment_entries()
 		msgprint(_("Clearance Date updated"))
 
 
-def set_clearance_date(voucher, clearance_date, account=None):
-	"""Set clearance date on a submitted voucher and record the change in its version history."""
+def set_clearance_date(voucher, clearance_date, updater_doctype, updater_name, account=None):
 	voucher.load_doc_before_save()
 
 	if voucher.doctype == "Sales Invoice":
@@ -187,6 +175,7 @@ def set_clearance_date(voucher, clearance_date, account=None):
 	else:
 		voucher.db_set("clearance_date", clearance_date)
 
+	voucher.flags.updater_reference = {"doctype": updater_doctype, "docname": updater_name}
 	voucher.save_version()
 
 
