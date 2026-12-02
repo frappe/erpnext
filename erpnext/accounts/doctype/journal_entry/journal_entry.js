@@ -704,6 +704,8 @@ Object.assign(erpnext.journal_entry, {
 					exchange_rate: row.exchange_rate,
 					previous_posting_date: cstr(previous_posting_date),
 				},
+				// another date change must wait for the rate of this one
+				freeze: Boolean(previous_posting_date),
 				callback: ({ message }) => {
 					if (!message) return;
 					row.exchange_rate = message;
