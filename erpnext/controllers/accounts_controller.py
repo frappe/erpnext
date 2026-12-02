@@ -762,7 +762,7 @@ class AccountsController(TransactionBase):
 					self.paid_amount = flt(flt(self.grand_total), self.precision("paid_amount"))
 
 				elif not flt(self.paid_amount) and flt(self.outstanding_amount) > 0:
-					self.paid_amount = flt(flt(self.outstanding_amount), self.precision("paid_amount"))
+					self.set_default_paid_amount()
 
 				self.base_paid_amount = flt(
 					self.paid_amount * self.conversion_rate, self.precision("base_paid_amount")
@@ -770,6 +770,25 @@ class AccountsController(TransactionBase):
 			else:
 				self.paid_amount = 0
 				self.base_paid_amount = 0
+
+	def set_default_paid_amount(self):
+		"""Pay the whole outstanding. It is in party account currency, paid amount in invoice currency."""
+		in_invoice_currency = self.party_account_currency == self.currency
+		paid_amount = (
+			self.outstanding_amount
+			if in_invoice_currency
+			else (self.outstanding_amount / flt(self.conversion_rate))
+		)
+		self.paid_amount = flt(paid_amount, self.precision("paid_amount"))
+
+		paid_in_party_currency = (
+			self.paid_amount
+			if in_invoice_currency
+			else flt(self.paid_amount * self.conversion_rate, self.precision("base_paid_amount"))
+		)
+		self.outstanding_amount = flt(
+			self.outstanding_amount - paid_in_party_currency, self.precision("outstanding_amount")
+		)
 
 	def set_missing_values(self, for_validate=False):
 		if frappe.in_test:
