@@ -272,6 +272,7 @@ class BatchNoValuation(DeprecatedBatchNoValuation):
 			.where(self.get_batch_entry_conditions(child, batches) & (child.qty != 0))
 			.orderby(child.posting_datetime, order=Order.desc)
 			.orderby(child.creation, order=Order.desc)
+			.for_update()
 		).run(as_dict=True)
 
 		last_rates = {}
