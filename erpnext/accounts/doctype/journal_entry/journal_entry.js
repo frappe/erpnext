@@ -99,23 +99,19 @@ frappe.ui.form.on("Journal Entry", {
 	posting_date(frm) {
 		if (!frm.doc.posting_date) return;
 
-		// for a duplicate, this is still the date of the entry it was copied from
-		const previous_posting_date = frm.exchange_rate_date;
-		frm.exchange_rate_date = frm.doc.posting_date;
+		// one date change at a time: each compares the rates with those of the date before it
+		const docname = frm.doc.name;
+		const update = () =>
+			frm.doc.name === docname ? erpnext.journal_entry.update_exchange_rates(frm) : null;
+		const request = frm.exchange_rate_update ? frm.exchange_rate_update.then(update) : update();
+		if (!request) return;
 
-		if (!frm.doc.multi_currency) return;
-		if (frm.doc.voucher_type === "Exchange Gain Or Loss") return;
-
-		// these entries keep the rates of the document they were made from
-		const keep_rates = frm.doc.reversal_of || frm.doc.voucher_type === "Exchange Rate Revaluation";
-		(frm.doc.accounts || []).forEach((row) =>
-			erpnext.journal_entry.set_exchange_rate(
-				frm,
-				row.doctype,
-				row.name,
-				keep_rates ? null : previous_posting_date
-			)
-		);
+		const pending = Promise.resolve(request)
+			.catch(() => {})
+			.then(() => {
+				if (frm.exchange_rate_update === pending) frm.exchange_rate_update = null;
+			});
+		frm.exchange_rate_update = pending;
 	},
 
 	multi_currency(frm) {
@@ -676,7 +672,29 @@ Object.assign(erpnext.journal_entry, {
 		erpnext.journal_entry.update_totals(frm);
 	},
 
+	update_exchange_rates(frm) {
+		// for a duplicate, this is still the date of the entry it was copied from
+		const previous_posting_date = frm.exchange_rate_date;
+		frm.exchange_rate_date = frm.doc.posting_date;
+
+		if (!frm.doc.multi_currency || frm.doc.voucher_type === "Exchange Gain Or Loss") return;
+
+		// these entries keep the rates of the document they were made from
+		const keep_rates = frm.doc.reversal_of || frm.doc.voucher_type === "Exchange Rate Revaluation";
+		return Promise.all(
+			(frm.doc.accounts || []).map((row) =>
+				erpnext.journal_entry.set_exchange_rate(
+					frm,
+					row.doctype,
+					row.name,
+					keep_rates ? null : previous_posting_date
+				)
+			)
+		);
+	},
+
 	set_exchange_rate(frm, cdt, cdn, previous_posting_date) {
+		let request;
 		const row = frappe.get_doc(cdt, cdn);
 		const company_currency = erpnext.get_currency(frm.doc.company);
 
@@ -689,7 +707,7 @@ Object.assign(erpnext.journal_entry, {
 			row.account_type == "Bank" ||
 			previous_posting_date
 		) {
-			frappe.call({
+			request = frappe.call({
 				method: "erpnext.accounts.doctype.journal_entry.journal_entry.get_exchange_rate",
 				type: "GET",
 				args: {
@@ -704,8 +722,6 @@ Object.assign(erpnext.journal_entry, {
 					exchange_rate: row.exchange_rate,
 					previous_posting_date: cstr(previous_posting_date),
 				},
-				// another date change must wait for the rate of this one
-				freeze: Boolean(previous_posting_date),
 				callback: ({ message }) => {
 					if (!message) return;
 					row.exchange_rate = message;
@@ -716,5 +732,6 @@ Object.assign(erpnext.journal_entry, {
 			erpnext.journal_entry.set_debit_credit_in_company_currency(frm, cdt, cdn);
 		}
 		frm.get_field("accounts").grid.refresh_row(cdn);
+		return request;
 	},
 });
