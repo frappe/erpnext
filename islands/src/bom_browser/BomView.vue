@@ -128,9 +128,10 @@ const stats = computed(() => {
 		{ label: __("Raw Materials"), value: exploded.value.length },
 		data.value.show_stock && { label: __("Short for This Run"), value: short, negative: short > 0 },
 		{
-			label: for_label.value,
+			label: __("Cost for {0} {1}", [format.qty(qty.value), __(bom.uom)]),
 			value: format.money(per_unit * qty.value),
-			sub: __("{0} per {1}", [format.money(per_unit), __(bom.uom)]),
+			// for a qty of 1 the unit cost repeats the total
+			sub: qty.value !== 1 ? __("{0} per {1}", [format.money(per_unit), __(bom.uom)]) : "",
 		},
 	].filter(Boolean);
 });

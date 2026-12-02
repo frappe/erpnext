@@ -125,9 +125,7 @@ const ICONS = { root: "lucide-package", sub: "lucide-layers", phantom: "lucide-g
 								:stock-qty="node.stock_qty"
 								:stock-uom="node.stock_uom"
 								:note="
-									node.kind === 'root'
-										? __('BOM Quantity')
-										: node.parent_bom_qty !== 1
+									node.kind !== 'root' && node.parent_bom_qty !== 1
 										? __('per {0} {1}', [
 												format.qty(node.parent_bom_qty),
 												__(node.parent_bom_uom),
