@@ -70,53 +70,6 @@ class TestJobCard(FrappeTestCase):
 		job_cards = frappe.get_all(
 			"Job Card", filters={"work_order": self.work_order.name}, fields=["operation_id", "name"]
 		)
-<<<<<<< HEAD
-=======
-		final_bom.append("items", {"item_code": raw.name, "qty": 1})
-		final_bom.append(
-			"operations",
-			{
-				"operation": cutting.name,
-				"workstation": "_Test Workstation 1",
-				"bom_no": cut_bom,
-				"skip_material_transfer": 1,
-				"time_in_mins": 60,
-				"quality_inspection_required": 1,
-			},
-		)
-		final_bom.append(
-			"operations",
-			{
-				"operation": stitching.name,
-				"workstation": "_Test Workstation 1",
-				"bom_no": stitch_bom,
-				"skip_material_transfer": 1,
-				"time_in_mins": 60,
-			},
-		)
-		final_bom.append(
-			"operations",
-			{
-				"operation": ironing.name,
-				"workstation": "_Test Workstation 1",
-				"bom_no": final_bom.name,
-				"is_final_finished_good": 1,
-				"skip_material_transfer": 1,
-				"time_in_mins": 60,
-			},
-		)
-		final_bom.append("items", {"item_code": stitch_fg.name, "qty": 1, "operation_row_id": 3})
-		final_bom.insert()
-		final_bom.submit()
-		work_order = make_work_order(final_bom.name, final.name, 1, variant_items=[], use_multi_level_bom=0)
-		work_order.company = "_Test Company"
-		work_order.wip_warehouse = "Work In Progress - _TC"
-		work_order.fg_warehouse = "Finished Goods - _TC"
-		work_order.scrap_warehouse = "All Warehouses - _TC"
-		work_order.source_warehouse = "Stores - _TC"
-		for operation in work_order.operations:
-			operation.time_in_mins = 60
->>>>>>> 7772280 (test: set source warehouse on remaining Work Orders submitted in tests)
 
 		if job_cards:
 			job_card = job_cards[0]
