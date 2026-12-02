@@ -20,6 +20,7 @@ from erpnext.stock.doctype.landed_cost_voucher.test_landed_cost_voucher import (
 )
 from erpnext.stock.doctype.purchase_receipt.test_purchase_receipt import make_purchase_receipt
 from erpnext.stock.doctype.serial_and_batch_bundle.test_serial_and_batch_bundle import (
+	get_serial_nos_from_bundle,
 	make_serial_batch_bundle,
 )
 from erpnext.stock.doctype.stock_entry.stock_entry_utils import make_stock_entry
@@ -2234,6 +2235,18 @@ class TestStockLedgerEntry(ERPNextTestSuite, StockTestMixin):
 		self.assertSLEs(
 			issue, [{"qty_after_transaction": 0, "stock_value": 0, "stock_value_difference": -700}]
 		)
+
+	def test_last_inward_dimensions_with_many_serial_nos(self):
+		item_code = make_item(properties={"has_serial_no": 1, "serial_no_series": "TEST-LIDSN-.#####"}).name
+		receipt = make_stock_entry(item_code=item_code, target="_Test Warehouse - _TC", qty=1, rate=100)
+		serial_no = get_serial_nos_from_bundle(receipt.items[0].serial_and_batch_bundle)[0]
+		sle = frappe.get_doc("Stock Ledger Entry", {"voucher_no": receipt.name, "is_cancelled": 0})
+		sle.db_set({"serial_and_batch_bundle": None, "serial_no": f"OTHER-SN\n{serial_no}"})
+
+		# over 48 KB of serial nos for the legacy serial_no regex
+		serial_nos = [f"DUMMY-SN-{i:08d}" for i in range(4000)] + [serial_no]
+		last_inward = sle.get_last_inward_dimensions(serial_nos, [frappe._dict(fieldname="warehouse")])
+		self.assertEqual(last_inward[serial_no].warehouse, "_Test Warehouse - _TC")
 
 
 def make_transfer_with_later_receipts(valuation_method):
