@@ -136,35 +136,7 @@ class TestProcessDeferredAccounting(ERPNextTestSuite):
 	)
 	def test_run_ending_inside_last_service_month(self):
 		"""A run that ends before the service end must not book the days after it"""
-		deferred_account = create_account(
-			account_name="Deferred Revenue for Run End",
-			parent_account="Current Liabilities - _TC",
-			company="_Test Company",
-		)
-
-		item = create_item("_Test Item for Deferred Accounting")
-		item.enable_deferred_revenue = 1
-		item.no_of_months = 12
-		item.save()
-
-		# 76 days at 100 a day
-		si = create_sales_invoice(item=item.name, rate=7600, posting_date="2026-04-01", do_not_submit=True)
-		si.items[0].enable_deferred_revenue = 1
-		si.items[0].service_start_date = "2026-04-01"
-		si.items[0].service_end_date = "2026-06-15"
-		si.items[0].deferred_revenue_account = deferred_account
-		si.save()
-		si.submit()
-
-		for start_date, end_date in (("2026-04-01", "2026-06-10"), ("2026-06-11", "2026-06-30")):
-			frappe.get_doc(
-				doctype="Process Deferred Accounting",
-				posting_date=end_date,
-				start_date=start_date,
-				end_date=end_date,
-				type="Income",
-				company="_Test Company",
-			).submit()
+		deferred_account, si = make_invoice_processed_in_two_runs_of_june("Deferred Revenue for Run End")
 
 		expected_gle = [
 			[deferred_account, 3000.0, 0.0, "2026-04-30"],
@@ -175,6 +147,29 @@ class TestProcessDeferredAccounting(ERPNextTestSuite):
 			["Sales - _TC", 0.0, 1000.0, "2026-06-10"],
 			[deferred_account, 500.0, 0.0, "2026-06-15"],
 			["Sales - _TC", 0.0, 500.0, "2026-06-15"],
+		]
+		check_gl_entries(self, si.name, expected_gle, "2026-04-02")
+
+	@ERPNextTestSuite.change_settings(
+		"Accounts Settings",
+		{"book_deferred_entries_based_on": "Months", "book_deferred_entries_via_journal_entry": 0},
+	)
+	def test_run_ending_inside_last_service_month_on_months_basis(self):
+		"""On the Months basis, 1-10 June is 10/30 of a month, not 10/30 of the remainder"""
+		deferred_account, si = make_invoice_processed_in_two_runs_of_june(
+			"Deferred Revenue for Months Run End"
+		)
+
+		# 2.5 months, 3,040 a month; 15 June books the rest
+		expected_gle = [
+			[deferred_account, 3040.0, 0.0, "2026-04-30"],
+			["Sales - _TC", 0.0, 3040.0, "2026-04-30"],
+			[deferred_account, 3040.0, 0.0, "2026-05-31"],
+			["Sales - _TC", 0.0, 3040.0, "2026-05-31"],
+			[deferred_account, 1013.33, 0.0, "2026-06-10"],
+			["Sales - _TC", 0.0, 1013.33, "2026-06-10"],
+			[deferred_account, 506.67, 0.0, "2026-06-15"],
+			["Sales - _TC", 0.0, 506.67, "2026-06-15"],
 		]
 		check_gl_entries(self, si.name, expected_gle, "2026-04-02")
 
@@ -226,6 +221,41 @@ class TestProcessDeferredAccounting(ERPNextTestSuite):
 		conditions = build_conditions("Expense", account, "_Test Company 1")
 		convert_deferred_expense_to_expense(pda.name, "2023-05-01", "2023-06-30", conditions)
 		self.assertTrue(get_deferred_gl_entries(pi.name))
+
+
+def make_invoice_processed_in_two_runs_of_june(account_name):
+	"""Invoice of 7,600 for 1 April-15 June 2026, processed up to 10 June and then up to 30 June."""
+	deferred_account = create_account(
+		account_name=account_name,
+		parent_account="Current Liabilities - _TC",
+		company="_Test Company",
+	)
+
+	item = create_item("_Test Item for Deferred Accounting")
+	item.enable_deferred_revenue = 1
+	item.no_of_months = 12
+	item.save()
+
+	# 76 days at 100 a day
+	si = create_sales_invoice(item=item.name, rate=7600, posting_date="2026-04-01", do_not_submit=True)
+	si.items[0].enable_deferred_revenue = 1
+	si.items[0].service_start_date = "2026-04-01"
+	si.items[0].service_end_date = "2026-06-15"
+	si.items[0].deferred_revenue_account = deferred_account
+	si.save()
+	si.submit()
+
+	for start_date, end_date in (("2026-04-01", "2026-06-10"), ("2026-06-11", "2026-06-30")):
+		frappe.get_doc(
+			doctype="Process Deferred Accounting",
+			posting_date=end_date,
+			start_date=start_date,
+			end_date=end_date,
+			type="Income",
+			company="_Test Company",
+		).submit()
+
+	return deferred_account, si
 
 
 def create_deferred_account(process_type, company, parent_account):

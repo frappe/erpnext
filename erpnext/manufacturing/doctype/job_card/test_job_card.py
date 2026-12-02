@@ -150,6 +150,7 @@ class TestJobCard(ERPNextTestSuite):
 		work_order.wip_warehouse = "Work In Progress - _TC"
 		work_order.fg_warehouse = "Finished Goods - _TC"
 		work_order.scrap_warehouse = "All Warehouses - _TC"
+		work_order.source_warehouse = "Stores - _TC"
 		for operation in work_order.operations:
 			operation.time_in_mins = 60
 

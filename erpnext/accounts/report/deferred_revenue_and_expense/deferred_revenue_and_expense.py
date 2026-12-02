@@ -110,13 +110,15 @@ class Deferred_Item:
 		if not actual_months:
 			return self.base_net_amount - already_booked_amount
 
-		base_amount = self.base_net_amount / actual_months
-
-		if base_amount + already_booked_amount > self.base_net_amount:
-			base_amount = self.base_net_amount - already_booked_amount
+		# A service shorter than a month has a monthly amount above the row amount
+		base_amount = min(self.base_net_amount / actual_months, self.base_net_amount)
 
 		if get_first_day(start_date) != start_date or get_last_day(end_date) != end_date:
 			base_amount *= get_part_of_month(start_date, end_date)
+
+		# Cap after the part of month, as the booking does
+		if base_amount + already_booked_amount > self.base_net_amount:
+			base_amount = self.base_net_amount - already_booked_amount
 
 		return base_amount
 

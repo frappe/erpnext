@@ -100,8 +100,11 @@ if [ ! -f sites/assets/assets.json ]; then
     mkdir -p sites/assets
     printf '{}\n' > sites/assets/assets.json
 fi
-pilot build --apps frappe payments erpnext
+# The site install does not need the assets, so build them while it runs.
+pilot build --apps frappe payments erpnext &
+build_pid=$!
 pilot new-site test_site --admin-password admin --apps frappe payments erpnext --skip-assets
+wait "$build_pid"
 # Pilot enables the scheduler on new sites; bench left it off.
 pilot -b frappe-bench frappe --site test_site disable-scheduler
 

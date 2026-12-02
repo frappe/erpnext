@@ -301,10 +301,11 @@ frappe.ui.form.on("Shipment", {
 						frm.set_value("pickup_contact", "");
 					}
 					frappe.throw(
-						__("Full Name, Email or Phone/Mobile of the user are mandatory to continue.") +
-							"</br>" +
-							__("Please first set Full Name, Email and Phone for the user") +
-							` <a href="/app/user/${frappe.session.user}">${frappe.session.user}</a>`
+						__("Set your full name, email and phone or mobile number in {0} to continue.", [
+							`<a href="/app/user/${encodeURIComponent(frappe.session.user)}">${__(
+								"your profile"
+							)}</a>`,
+						])
 					);
 				}
 				let contact_display = r.full_name;
