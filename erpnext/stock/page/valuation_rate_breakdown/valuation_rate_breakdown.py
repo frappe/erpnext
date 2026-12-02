@@ -3,7 +3,7 @@ import json
 import frappe
 from frappe import _
 from frappe.query_builder import Order
-from frappe.utils import flt
+from frappe.utils import escape_html, flt
 from pypika.terms import ExistsCriterion
 
 from erpnext.stock.page.valuation_rate_breakdown import legacy
@@ -66,7 +66,7 @@ def repost_from_entry(entry: str) -> str:
 		as_dict=True,
 	)
 	if not row or row.is_cancelled:
-		frappe.throw(_("Stock Ledger Entry {0} does not exist").format(entry))
+		frappe.throw(_("Stock Ledger Entry {0} does not exist").format(escape_html(entry)))
 
 	check_access(row.item_code, row.warehouse)
 	frappe.has_permission("Repost Item Valuation", "create", throw=True)
@@ -98,8 +98,13 @@ def get_stock_breakdown(item_code: str, warehouse: str, upto: str) -> dict:
 
 def check_access(item_code, warehouse):
 	frappe.has_permission("Stock Ledger Entry", "read", throw=True)
-	frappe.has_permission("Item", "read", doc=item_code, throw=True)
-	frappe.has_permission("Warehouse", "read", doc=warehouse, throw=True)
+	for doctype, name in (("Item", item_code), ("Warehouse", warehouse)):
+		if not frappe.db.exists(doctype, name):
+			frappe.throw(
+				_("{0} {1} does not exist").format(_(doctype), escape_html(name)), frappe.DoesNotExistError
+			)
+
+		frappe.has_permission(doctype, "read", doc=name, throw=True)
 
 
 def make_result(item, warehouse, company, rows, previous):
@@ -125,7 +130,11 @@ def get_focus(item, batch_no, serial_no):
 	name = batch_no or serial_no
 	details = frappe.db.get_value(doctype, name, [item_field, label_field], as_dict=True)
 	if not details or details[item_field] != item.item_code:
-		frappe.throw(_("{0} {1} does not belong to item {2}").format(_(doctype), name, item.item_code))
+		frappe.throw(
+			_("{0} {1} does not belong to item {2}").format(
+				_(doctype), escape_html(name), escape_html(item.item_code)
+			)
+		)
 
 	frappe.has_permission(doctype, "read", doc=name, throw=True)
 	if item.valued_by != ("batch" if batch_no else "serial"):
@@ -231,7 +240,9 @@ def get_anchor(entry, item_code, warehouse):
 		as_dict=True,
 	)
 	if not anchor or anchor.item_code != item_code or anchor.warehouse != warehouse:
-		frappe.throw(_("Stock Ledger Entry {0} does not belong to this item and warehouse").format(entry))
+		frappe.throw(
+			_("Stock Ledger Entry {0} does not belong to this item and warehouse").format(escape_html(entry))
+		)
 
 	return anchor
 
