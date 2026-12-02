@@ -281,6 +281,16 @@ class TestPaymentOrder(ERPNextTestSuite):
 		self.assertEqual((bank_row.credit_in_account_currency, bank_row.credit), (100, 8300))
 		self.assertEqual(loss_row.debit, 300)
 
+	@ERPNextTestSuite.change_settings("Currency Exchange Settings", {"disabled": 1})
+	def test_journal_entry_needs_exchange_rate_of_bank_in_another_currency(self):
+		frappe.db.set_value("Account", self.gl_account, "account_currency", "CHF")
+		for field in ("from_currency", "to_currency"):
+			frappe.db.delete("Currency Exchange", {field: "CHF"})
+
+		self.assertRaisesRegex(
+			frappe.ValidationError, "Exchange rate from CHF to INR", self.make_usd_journal_entry
+		)
+
 	def make_usd_journal_entry(self):
 		"""Return the submitted Journal Entry that pays a USD 100 invoice booked at 80."""
 		purchase_invoice = make_purchase_invoice(

@@ -7,7 +7,7 @@ from collections import defaultdict
 import frappe
 from frappe import _
 from frappe.model.document import Document
-from frappe.utils import cint, flt, nowdate
+from frappe.utils import cint, flt, formatdate, nowdate
 
 from erpnext import get_company_currency
 from erpnext.accounts.doctype.journal_entry.journal_entry import get_exchange_rate
@@ -18,6 +18,7 @@ from erpnext.accounts.doctype.payment_request.payment_request import (
 )
 from erpnext.accounts.party import get_party_account
 from erpnext.accounts.utils import get_account_currency
+from erpnext.setup.utils import get_exchange_rate as get_currency_exchange_rate
 
 
 class PaymentOrder(Document):
@@ -339,12 +340,26 @@ def append_bank_row(je, bank_account, party_amount, party_currency):
 		bank_rate = get_exchange_rate(je.posting_date, bank_account, bank_currency, je.company)
 		bank_row.update({"account_currency": bank_currency, "exchange_rate": bank_rate})
 		if bank_currency != party_currency:
+			validate_bank_exchange_rate(je, bank_currency, bank_rate, company_currency)
 			je.set_amounts_in_company_currency()
 			bank_row["credit_in_account_currency"] = flt(sum(d.debit for d in je.accounts) / bank_rate)
 
 	je.append("accounts", bank_row)
 	if je.multi_currency:
 		set_exchange_gain_loss(je)
+
+
+def validate_bank_exchange_rate(je, bank_currency, bank_rate, company_currency):
+	# a missing rate becomes 1, and the bank row would then balance with the wrong amount
+	if bank_currency == company_currency or flt(bank_rate) != 1:
+		return
+
+	if not get_currency_exchange_rate(bank_currency, company_currency, je.posting_date):
+		frappe.throw(
+			_("Exchange rate from {0} to {1} on {2} is required to create Journal Entries").format(
+				bank_currency, company_currency, formatdate(je.posting_date)
+			)
+		)
 
 
 def set_exchange_gain_loss(je):
