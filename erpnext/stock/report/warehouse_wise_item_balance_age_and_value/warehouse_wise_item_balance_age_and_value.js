@@ -46,6 +46,7 @@ frappe.query_reports["Warehouse wise Item Balance Age and Value"] = {
 
 				let { message: data } = await frappe.call({
 					method: "erpnext.controllers.queries.item_query",
+					type: "QUERY",
 					args: {
 						doctype: "Item",
 						txt: txt,

@@ -8,7 +8,6 @@ from contextlib import contextmanager
 
 import frappe
 from frappe import _, bold, qb, throw
-from frappe.automation.doctype.auto_repeat.auto_repeat import month_map
 from frappe.contacts.doctype.address.address import get_address_display
 from frappe.query_builder import DocType
 from frappe.query_builder.functions import Sum
@@ -352,7 +351,9 @@ class AccountsController(TransactionBase):
 
 			pos_check_field = "is_pos" if self.doctype == "Sales Invoice" else "is_paid"
 			if cint(self.allocate_advances_automatically) and not cint(self.get(pos_check_field)):
-				self.set_advances()
+				from erpnext.accounts.services.advances import set_advances
+
+				set_advances(self)
 
 			self.set_advance_gain_or_loss()
 
@@ -635,6 +636,8 @@ class AccountsController(TransactionBase):
 
 	def shift_service_dates(self, reference_doc, auto_repeat_doc):
 		"""Move item service dates into the new invoice period (used by Auto Repeat)."""
+		from frappe.automation.doctype.auto_repeat.auto_repeat import month_map
+
 		if not (self.from_date and self.to_date and reference_doc.from_date and reference_doc.to_date):
 			return
 
@@ -1221,6 +1224,18 @@ class AccountsController(TransactionBase):
 	def set_advances(self):
 		from erpnext.accounts.services.advances import set_advances
 
+		# Advance rows show voucher amounts and remarks. Saving the invoice fills them without this check.
+		if not self.flags.ignore_permissions and not (
+			frappe.has_permission("Payment Entry", "read") and frappe.has_permission("Journal Entry", "read")
+		):
+			frappe.throw(
+				_("You need read permission on {0} and {1} to get advances.").format(
+					_("Payment Entry"), _("Journal Entry")
+				),
+				frappe.PermissionError,
+				title=_("Not Permitted"),
+			)
+
 		set_advances(self)
 
 	def get_advance_entries(self, include_unallocated=True):
@@ -1433,9 +1448,9 @@ class AccountsController(TransactionBase):
 			frappe.db.set_value("Sales Order Item", {"name": ["in", items]}, "ordered_qty", qty)
 
 	def get_company_default(self, fieldname, ignore_validation=False):
-		from erpnext.accounts.utils import get_company_default
+		from erpnext.accounts.utils import _get_company_default
 
-		return get_company_default(self.company, fieldname, ignore_validation=ignore_validation)
+		return _get_company_default(self.company, fieldname, ignore_validation=ignore_validation)
 
 	def get_stock_items(self):
 		stock_items = []

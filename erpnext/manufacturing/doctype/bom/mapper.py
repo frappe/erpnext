@@ -54,7 +54,7 @@ def get_children(doctype: str | None = None, parent: str | None = None, is_root:
 def _bom_child_items(parent):
 	return frappe.get_all(
 		"BOM Item",
-		fields=["item_code", "bom_no as value", "stock_qty", "qty", "is_phantom_item", "bom_no"],
+		fields=["item_code", "bom_no as value", "stock_qty", "qty", "uom", "is_phantom_item", "bom_no"],
 		filters=[["parent", "=", parent]],
 		order_by="idx",
 	)
@@ -71,7 +71,6 @@ def _enrich_bom_items(bom_items, bom_doc):
 		bom_item.update(next(item for item in items if item.get("name") == bom_item.get("item_code")))
 		bom_item.parent_bom_qty = bom_doc.quantity
 		bom_item.expandable = 0 if bom_item.value in ("", None) else 1
-		bom_item.image = frappe.db.escape(bom_item.image)
 
 
 @frappe.whitelist()

@@ -42,6 +42,7 @@ frappe.ui.form.on("Asset Maintenance", {
 		if (!frm.is_new()) {
 			frappe.call({
 				method: "erpnext.assets.doctype.asset_maintenance.asset_maintenance.get_maintenance_log",
+				type: "GET",
 				args: { asset_name: frm.doc.asset_name },
 				callback: (r) => {
 					if (!r.message) {
@@ -87,6 +88,7 @@ var get_next_due_date = function (frm, cdt, cdn) {
 	if (d.start_date && d.periodicity) {
 		return frappe.call({
 			method: "erpnext.assets.doctype.asset_maintenance.asset_maintenance.calculate_next_due_date",
+			type: "GET",
 			args: {
 				start_date: d.start_date,
 				periodicity: d.periodicity,

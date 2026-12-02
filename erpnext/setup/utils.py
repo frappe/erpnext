@@ -1,6 +1,7 @@
 # Copyright (c) 2015, Frappe Technologies Pvt. Ltd. and Contributors
 # License: GNU General Public License v3. See license.txt
 
+import os
 from math import isfinite
 from urllib.parse import quote
 
@@ -107,7 +108,7 @@ def get_exchange_rate(
 		# manqala 19/09/2016: Should this be an empty return or should it throw and exception?
 		return
 	for currency in (from_currency, to_currency):
-		if not isinstance(currency, str) or not frappe.db.exists("Currency", currency):
+		if not isinstance(currency, str) or not frappe.db.exists("Currency", currency, cache=True):
 			frappe.throw(_("Invalid currency: {0}").format(currency))
 
 	if from_currency == to_currency:
@@ -279,3 +280,15 @@ def set_root_as_default_parent(doc):
 	root = get_root_of(doc.doctype)
 	if root != doc.name:
 		doc.set(doc.nsm_parent_field, root)
+
+
+def validate_payments_compatibility():
+	if "payments" not in frappe.get_installed_apps():
+		return
+
+	# Payment Gateway Account moved to payments, so an older payments app doesn't ship it
+	doctype_json = frappe.get_app_path(
+		"payments", "payments", "doctype", "payment_gateway_account", "payment_gateway_account.json"
+	)
+	if not os.path.exists(doctype_json):
+		frappe.throw(_("Incompatible Payments app version detected. Please update the Payments app."))

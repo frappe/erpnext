@@ -33,6 +33,7 @@ class BuyingSettings(Document):
 		buying_price_list: DF.Link | None
 		disable_last_purchase_rate: DF.Check
 		fixed_email: DF.Link | None
+		load_supplier_overview: DF.Check
 		maintain_same_rate: DF.Check
 		maintain_same_rate_action: DF.Literal["Stop", "Warn"]
 		over_order_allowance: DF.Float
@@ -51,7 +52,8 @@ class BuyingSettings(Document):
 
 	def validate(self):
 		for key in ["supplier_group", "supp_master_name", "maintain_same_rate", "buying_price_list"]:
-			frappe.db.set_default(key, self.get(key, ""))
+			value = self.get(key)
+			frappe.db.set_default(key, "" if value is None else value)
 
 		self.update_supplier_naming_settings()
 

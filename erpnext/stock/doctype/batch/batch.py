@@ -9,12 +9,13 @@ import frappe
 from frappe import _
 from frappe.model.document import Document
 from frappe.model.naming import make_autoname, revert_series_if_last
-from frappe.utils import cint, cstr, flt, get_link_to_form, today
+from frappe.utils import cint, cstr, flt, get_link_to_form, nowtime, today
 from frappe.utils.data import DateTimeLikeObject, add_days
 
 import erpnext
-from erpnext.stock.doctype.serial_and_batch_bundle.serial_and_batch_bundle import get_batch_qty_for_stock
+from erpnext.stock.serial_batch_bundle.availability.batches import get_batch_qty_for_stock
 from erpnext.stock.serial_batch_identity import SerialBatchIdentity
+from erpnext.stock.utils import get_combine_datetime
 
 
 class UnableToSelectBatchError(frappe.ValidationError):
@@ -368,14 +369,18 @@ def split_batch(batch_no: str, item_code: str, warehouse: str, qty: float, new_b
 		qty=qty,
 	)
 
-	to_bundle_id = make_batch_bundle(
-		item_code=item_code,
-		warehouse=warehouse,
-		batches=frappe._dict({batch.name: qty}),
-		company=company,
-		type_of_transaction="Inward",
-		qty=qty,
-	)
+	if frappe.get_cached_value("Item", item_code, "has_serial_no"):
+		# move the picked serial nos into the new batch instead of creating new ones
+		to_bundle_id = make_split_serial_bundle(item_code, warehouse, company, from_bundle_id, batch.name)
+	else:
+		to_bundle_id = make_batch_bundle(
+			item_code=item_code,
+			warehouse=warehouse,
+			batches=frappe._dict({batch.name: qty}),
+			company=company,
+			type_of_transaction="Inward",
+			qty=qty,
+		)
 
 	stock_entry = frappe.get_doc(
 		doctype="Stock Entry",
@@ -421,9 +426,6 @@ def make_batch_bundle(
 	type_of_transaction: str,
 	qty: float,
 ):
-	from frappe.utils import nowtime, today
-
-	from erpnext.stock.doctype.serial_and_batch_bundle.serial_and_batch_bundle import combine_datetime
 	from erpnext.stock.serial_batch_bundle import SerialBatchCreation
 
 	return (
@@ -431,7 +433,7 @@ def make_batch_bundle(
 			{
 				"item_code": item_code,
 				"warehouse": warehouse,
-				"posting_datetime": combine_datetime(today(), nowtime()),
+				"posting_datetime": get_combine_datetime(today(), nowtime()),
 				"voucher_type": "Stock Entry",
 				"qty": qty,
 				"type_of_transaction": type_of_transaction,
@@ -443,6 +445,27 @@ def make_batch_bundle(
 		.make_serial_and_batch_bundle()
 		.name
 	)
+
+
+def make_split_serial_bundle(item_code, warehouse, company, from_bundle_id, batch_no):
+	from erpnext.stock.serial_batch_bundle import get_serial_nos
+
+	bundle = frappe.get_doc(
+		{
+			"doctype": "Serial and Batch Bundle",
+			"item_code": item_code,
+			"warehouse": warehouse,
+			"company": company,
+			"voucher_type": "Stock Entry",
+			"type_of_transaction": "Inward",
+			"posting_datetime": get_combine_datetime(today(), nowtime()),
+			"entries": [
+				{"serial_no": serial_no, "batch_no": batch_no, "qty": 1}
+				for serial_no in get_serial_nos(from_bundle_id)
+			],
+		}
+	)
+	return bundle.save().name
 
 
 def validate_serial_no_with_batch(serial_nos, item_code):
@@ -502,13 +525,13 @@ def get_pos_reserved_batch_qty(filters: dict | str):
 
 
 def get_available_batches(kwargs):
-	from erpnext.stock.doctype.serial_and_batch_bundle.serial_and_batch_bundle import (
-		combine_datetime,
-		get_auto_batch_nos,
-	)
+	from erpnext.stock.serial_batch_bundle.availability.batches import get_auto_batch_nos
+	from erpnext.stock.utils import get_combine_datetime
 
 	if kwargs.get("posting_date"):
-		kwargs["posting_datetime"] = combine_datetime(kwargs.get("posting_date"), kwargs.get("posting_time"))
+		kwargs["posting_datetime"] = get_combine_datetime(
+			kwargs.get("posting_date"), kwargs.get("posting_time")
+		)
 
 	batchwise_qty = OrderedDict()
 

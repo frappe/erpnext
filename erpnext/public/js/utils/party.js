@@ -111,16 +111,28 @@ erpnext.utils.get_party_details = function (frm, method, args, callback) {
 	args.doctype = frm.doc.doctype;
 	frappe.call({
 		method: method,
+		type: "QUERY",
 		args: args,
 		callback: function (r) {
 			if (r.message) {
 				frm.tax_withholding_category = r.message.tax_withholding_category;
 				frm.tax_withholding_group = r.message.tax_withholding_group;
+				const tax_category = frm.doc.tax_category;
 				frm.updating_party_details = true;
 				frappe.run_serially([
 					() => frm.set_value(r.message),
 					() => {
 						frm.updating_party_details = false;
+						// the tax_category trigger skips while party details are set
+						if (
+							cstr(frm.doc.tax_category) != cstr(tax_category) &&
+							frm.cscript.update_item_tax_map
+						) {
+							frappe.run_serially([
+								() => frm.cscript.update_item_tax_map(),
+								() => frm.cscript.calculate_taxes_and_totals(),
+							]);
+						}
 						if (callback) callback();
 						frm.refresh();
 						erpnext.utils.add_item(frm);
@@ -160,6 +172,7 @@ erpnext.utils.get_address_display = function (frm, address_field, display_field,
 	if (frm.doc[address_field]) {
 		frappe.call({
 			method: "frappe.contacts.doctype.address.address.get_address_display",
+			type: "GET",
 			args: { address_dict: frm.doc[address_field] },
 			callback: function (r) {
 				if (r.message) {
@@ -210,12 +223,17 @@ erpnext.utils.set_taxes_from_address = function (
 		);
 	}
 
+	const [party_type, party] = address_party(frm, billing_address_field);
+
 	frappe.call({
 		method: "erpnext.accounts.party.get_address_tax_category",
+		type: "GET",
 		args: {
-			tax_category: frm.doc.tax_category,
 			billing_address: frm.doc[billing_address_field],
 			shipping_address: frm.doc[shipping_address_field],
+			party_type,
+			party,
+			pos_profile: frm.doc.is_pos ? frm.doc.pos_profile : "",
 		},
 		callback: function (r) {
 			if (!r.exc) {
@@ -273,7 +291,7 @@ erpnext.utils.set_taxes = function (frm, triggered_from_field) {
 	if (frm.doc.lead) {
 		party_type = "Lead";
 		party = frm.doc.lead;
-	} else if (frm.doc.customer) {
+	} else if (frm.doctype != "Purchase Order" && frm.doc.customer) {
 		party_type = "Customer";
 		party = frm.doc.customer;
 	} else if (frm.doc.supplier) {
@@ -286,6 +304,7 @@ erpnext.utils.set_taxes = function (frm, triggered_from_field) {
 
 	frappe.call({
 		method: "erpnext.accounts.party.set_taxes",
+		type: "QUERY",
 		args: {
 			party: party,
 			party_type: party_type,
@@ -294,8 +313,7 @@ erpnext.utils.set_taxes = function (frm, triggered_from_field) {
 			customer_group: frm.doc.customer_group,
 			supplier_group: frm.doc.supplier_group,
 			tax_category: frm.doc.tax_category,
-			billing_address:
-				frm.doc.customer || frm.doc.lead ? frm.doc.customer_address : frm.doc.supplier_address,
+			billing_address: party_type === "Supplier" ? frm.doc.supplier_address : frm.doc.customer_address,
 			shipping_address: frm.doc.shipping_address_name,
 		},
 		callback: function (r) {
@@ -316,6 +334,7 @@ erpnext.utils.get_contact_details = function (frm) {
 
 	frappe.call({
 		method: "frappe.contacts.doctype.contact.contact.get_contact_details",
+		type: "GET",
 		args: { contact: frm.doc.contact_person },
 		callback: function (r) {
 			if (r.message) frm.set_value(r.message);
@@ -333,6 +352,7 @@ erpnext.utils.get_employee_contact_details = function (frm) {
 
 	frappe.call({
 		method: "erpnext.setup.doctype.employee.employee.get_contact_details",
+		type: "GET",
 		args: { employee: frm.doc.party },
 		callback: function (r) {
 			if (r.message) frm.set_value(r.message);
@@ -365,6 +385,7 @@ erpnext.utils.get_shipping_address = function (frm, callback) {
 		}
 		frappe.call({
 			method: "erpnext.accounts.custom.address.get_shipping_address",
+			type: "GET",
 			args: {
 				company: frm.doc.company,
 				address: frm.doc.shipping_address,
@@ -399,6 +420,16 @@ function party_field(frm, party_type) {
 		return "lead";
 	}
 	return ["customer", "supplier", "lead"].find((field) => frappe.meta.get_docfield(frm.doc.doctype, field));
+}
+
+function address_party(frm, billing_address_field) {
+	if (billing_address_field === "supplier_address") {
+		return ["Supplier", frm.doc.supplier];
+	}
+	if (frm.doc.quotation_to) {
+		return [frm.doc.quotation_to, frm.doc.party_name];
+	}
+	return ["Customer", frm.doc.customer];
 }
 
 function party_label(frm, party_type) {

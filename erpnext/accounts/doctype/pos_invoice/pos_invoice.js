@@ -172,6 +172,7 @@ erpnext.selling.POSInvoiceController = class POSInvoiceController extends erpnex
 
 		frappe.call({
 			method: "erpnext.selling.page.point_of_sale.point_of_sale.get_pos_profile_data",
+			type: "GET",
 			args: { pos_profile: frm.pos_profile },
 			callback: ({ message: profile }) => {
 				this.update_customer_groups_settings(profile?.customer_groups);
@@ -208,18 +209,12 @@ erpnext.selling.POSInvoiceController = class POSInvoiceController extends erpnex
 
 	write_off_outstanding_amount_automatically() {
 		if (cint(this.frm.doc.write_off_outstanding_amount_automatically)) {
-			frappe.model.round_floats_in(this.frm.doc, ["grand_total", "paid_amount"]);
-			// this will make outstanding amount 0
-			this.frm.set_value(
-				"write_off_amount",
-				flt(
-					this.frm.doc.grand_total - this.frm.doc.paid_amount - this.frm.doc.total_advance,
-					precision("write_off_amount")
-				)
-			);
+			this.frm.doc.write_off_amount = 0;
+			this.frm.doc.base_write_off_amount = 0;
 		}
 
 		this.calculate_outstanding_amount(false);
+		this.calculate_write_off_amount();
 		this.frm.refresh_fields();
 	}
 
@@ -376,6 +371,7 @@ frappe.ui.form.on("POS Invoice", {
 		} else {
 			frappe.call({
 				method: "erpnext.accounts.doctype.loyalty_program.loyalty_program.get_redeemption_factor",
+				type: "GET",
 				args: {
 					loyalty_program: frm.doc.loyalty_program,
 				},
@@ -393,6 +389,7 @@ frappe.ui.form.on("POS Invoice", {
 		if (frm.doc.customer && frm.doc.redeem_loyalty_points) {
 			frappe.call({
 				method: "erpnext.accounts.doctype.loyalty_program.loyalty_program.get_loyalty_program_details",
+				type: "GET",
 				args: {
 					customer: frm.doc.customer,
 					loyalty_program: frm.doc.loyalty_program,

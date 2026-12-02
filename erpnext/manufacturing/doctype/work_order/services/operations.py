@@ -11,6 +11,7 @@ are called from other modules.
 import frappe
 from dateutil.relativedelta import relativedelta
 from frappe import _
+from frappe.query_builder import Case
 from frappe.query_builder.functions import CombineDatetime, IfNull, Max, Min, Sum
 from frappe.utils import (
 	cint,
@@ -75,10 +76,11 @@ class OperationsService:
 			self.doc.actual_operating_cost += flt(d.actual_operating_cost)
 
 		variable_cost = self.doc.actual_operating_cost or self.doc.planned_operating_cost
-		self.doc.total_operating_cost = (
+		self.doc.total_operating_cost = flt(
 			flt(self.doc.additional_operating_cost)
 			+ flt(variable_cost)
-			+ flt(self.doc.corrective_operation_cost)
+			+ flt(self.doc.corrective_operation_cost),
+			self.doc.precision("total_operating_cost"),
 		)
 
 	@staticmethod
@@ -99,11 +101,24 @@ class OperationsService:
 			return {}
 
 		job_card = frappe.qb.DocType("Job Card")
+		operation = frappe.qb.DocType("Work Order Operation")
+		workstation = frappe.qb.DocType("Workstation")
+		# Job Cards made before they stored a rate: the operation's rate on its workstation, else their workstation's
+		legacy_rate = (
+			Case()
+			.when(job_card.workstation == operation.workstation, operation.hour_rate)
+			.else_(IfNull(workstation.hour_rate, 0))
+		)
+		hour_rate = Case().when(IfNull(job_card.hour_rate, 0) == 0, legacy_rate).else_(job_card.hour_rate)
 		rows = (
 			frappe.qb.from_(job_card)
+			.join(operation)
+			.on(operation.name == job_card.operation_id)
+			.left_join(workstation)
+			.on(workstation.name == job_card.workstation)
 			.select(
 				job_card.operation_id,
-				Sum(job_card.total_time_in_mins * job_card.hour_rate / 60.0).as_("cost"),
+				Sum(job_card.total_time_in_mins * hour_rate / 60.0).as_("cost"),
 			)
 			.where(
 				(job_card.work_order == self.doc.name)
@@ -122,14 +137,35 @@ class OperationsService:
 
 		for idx, row in enumerate(self.doc.operations):
 			qty = get_operation_qty(self.doc, row)
+			card_times = []
 			while qty > 0:
 				qty = split_qty_based_on_batch_size(self.doc, row, qty)
 				if row.job_card_qty > 0:
 					self.prepare_data_for_job_card(row, idx, plan_days, enable_capacity_planning)
+					card_times.append(
+						(get_datetime(row.planned_start_time), get_datetime(row.planned_end_time))
+					)
 
-		planned_end_date = self.doc.operations and self.doc.operations[-1].planned_end_time
-		if planned_end_date:
-			self.doc.db_set("planned_end_date", planned_end_date)
+			self.set_batch_operation_time(row, card_times)
+
+		# operations with the same Sequence ID run in parallel, so the last row may not end last
+		end_times = [
+			get_datetime(row.planned_end_time) for row in self.doc.operations if row.planned_end_time
+		]
+		if end_times:
+			self.doc.db_set("planned_end_date", max(end_times))
+
+	@staticmethod
+	def set_batch_operation_time(row, card_times):
+		"""Batch cards can be scheduled out of order, so the operation spans all of them."""
+		if len(card_times) < 2:
+			return
+
+		start = min(start for start, _end in card_times)
+		end = max(end for _start, end in card_times)
+		if (start, end) != card_times[-1]:
+			row.planned_start_time, row.planned_end_time = start, end
+			row.db_update()
 
 	def prepare_data_for_job_card(self, row, idx, plan_days, enable_capacity_planning):
 		self.set_operation_start_end_time(row, idx)
@@ -327,7 +363,7 @@ class OperationsService:
 		groups.append((self._bom_operations(self.doc.bom_no), bom_qty, 1, False))
 
 		all_rows = [d for rows, _qty, _units, _exploded in groups for d in rows]
-		batch_size_flags = self._get_batch_size_flags(d.operation for d in all_rows)
+		batch_size_flags = get_batch_size_flags(d.operation for d in all_rows)
 
 		operations = []
 		for rows, qty, units, exploded in groups:
@@ -341,23 +377,9 @@ class OperationsService:
 			"BOM Operation", filters={"parent": bom_no}, fields=_BOM_OPERATION_FIELDS, order_by="idx"
 		)
 
-	def _get_batch_size_flags(self, operation_names):
-		names = {name for name in operation_names if name}
-		if not names:
-			return {}
-		return dict(
-			frappe.get_all(
-				"Operation",
-				filters={"name": ["in", list(names)]},
-				fields=["name", "create_job_card_based_on_batch_size"],
-				as_list=True,
-				limit_page_length=0,
-			)
-		)
-
 	def _adjust_operation_row(self, d, qty, units, exploded, batch_size_flags):
 		if not d.fixed_time:
-			d.time_in_mins = _operation_time_per_unit(d, qty, units, exploded, batch_size_flags)
+			d.time_in_mins = get_operation_time_per_unit(d, qty, units, exploded, batch_size_flags)
 
 		d.status = "Pending"
 		d.output_qty = self._operation_output_qty(d, qty, exploded)
@@ -481,8 +503,9 @@ class OperationsService:
 			)
 
 
-def _operation_time_per_unit(d, qty, units, exploded, batch_size_flags):
-	if batch_size_flags.get(d.operation) and flt(d.batch_size):
+def get_operation_time_per_unit(d, qty, units, exploded, batch_size_flags):
+	is_per_batch = batch_size_flags.get(d.operation) or d.set_cost_based_on_bom_qty
+	if is_per_batch and flt(d.batch_size):
 		return d.time_in_mins * flt(units) / flt(d.batch_size)
 	return d.time_in_mins * flt(qty) if exploded else d.time_in_mins / flt(qty)
 
@@ -490,3 +513,18 @@ def _operation_time_per_unit(d, qty, units, exploded, batch_size_flags):
 @frappe.request_cache
 def get_hour_rate(workstation):
 	return frappe.get_cached_value("Workstation", workstation, "hour_rate") or 0.0
+
+
+def get_batch_size_flags(operation_names):
+	names = {name for name in operation_names if name}
+	if not names:
+		return {}
+	return dict(
+		frappe.get_all(
+			"Operation",
+			filters={"name": ["in", list(names)]},
+			fields=["name", "create_job_card_based_on_batch_size"],
+			as_list=True,
+			limit_page_length=0,
+		)
+	)

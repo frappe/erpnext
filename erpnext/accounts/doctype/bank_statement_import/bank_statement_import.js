@@ -136,6 +136,7 @@ frappe.ui.form.on("Bank Statement Import", {
 
 		frappe.call({
 			method: "erpnext.accounts.doctype.bank_statement_import.bank_statement_import.get_import_status",
+			type: "GET",
 			args: {
 				docname: frm.doc.name,
 			},
@@ -479,6 +480,7 @@ frappe.ui.form.on("Bank Statement Import", {
 	render_import_log(frm) {
 		frappe.call({
 			method: "erpnext.accounts.doctype.bank_statement_import.bank_statement_import.get_import_logs",
+			type: "GET",
 			args: {
 				docname: frm.doc.name,
 			},
@@ -577,6 +579,7 @@ frappe.ui.form.on("Bank Statement Import", {
 
 		frappe.call({
 			method: "frappe.client.get_count",
+			type: "QUERY",
 			args: {
 				doctype: "Data Import Log",
 				filters: {

@@ -94,6 +94,10 @@ class Supplier(TransactionBase):
 		"""Load address and contacts in `__onload`"""
 		load_address_and_contact(self)
 		self.load_dashboard_info()
+		self.set_onload(
+			"defer_overview",
+			not frappe.get_single_value("Buying Settings", "load_supplier_overview"),
+		)
 
 	def before_save(self):
 		if not self.on_hold:
@@ -143,13 +147,13 @@ class Supplier(TransactionBase):
 
 		if "System Manager" not in frappe.get_roles():
 			frappe.msgprint(
-				_("Please add 'Supplier' role to user {0}.").format(portal_user.user),
+				_("Please add 'Supplier' role to user {0}.").format(user_doc.email),
 				alert=True,
 			)
 			return
 
 		user_doc.add_roles("Supplier")
-		frappe.msgprint(_("Added Supplier Role to User {0}.").format(frappe.bold(user_doc.name)), alert=True)
+		frappe.msgprint(_("Added Supplier Role to User {0}.").format(frappe.bold(user_doc.email)), alert=True)
 
 	def validate(self):
 		self.flags.is_new_doc = self.is_new()
@@ -203,7 +207,7 @@ class Supplier(TransactionBase):
 
 	@frappe.whitelist()
 	def get_supplier_group_details(self):
-		doc = frappe.get_doc("Supplier Group", self.supplier_group)
+		doc = frappe.get_doc("Supplier Group", self.supplier_group, check_permission="read")
 		self.payment_terms = ""
 		self.accounts = []
 

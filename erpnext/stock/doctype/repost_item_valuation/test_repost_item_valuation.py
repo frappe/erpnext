@@ -23,6 +23,7 @@ from erpnext.stock.doctype.repost_item_valuation.repost_item_valuation import (
 	execute_reposting_entry,
 	in_configured_timeslot,
 	mark_covered_transaction_reposts,
+	notify_error_to_stock_managers,
 	repost,
 	run_parallel_reposting,
 )
@@ -560,6 +561,22 @@ class TestRepostItemValuation(ERPNextTestSuite, StockTestMixin):
 		repost_gle_for_stock_vouchers(stock_vouchers=vouchers, posting_date=posting_date, repost_doc=doc)
 
 		self.assertNotIn(call("gl_reposting_index", 1), doc.db_set.mock_calls)
+
+	def test_gl_repost_leaves_a_cancelled_voucher_alone(self):
+		company = "_Test Company with perpetual inventory"
+		stock_entry = make_stock_entry(company=company, qty=1, rate=2, target="Stores - TCP1")
+		stock_entry.cancel()
+		gl_entries = frappe.get_all("GL Entry", filters={"voucher_no": stock_entry.name}, pluck="name")
+
+		repost_gle_for_stock_vouchers(
+			stock_vouchers=[(stock_entry.doctype, stock_entry.name)], posting_date=today(), company=company
+		)
+
+		self.assertTrue(gl_entries)
+		self.assertEqual(
+			sorted(frappe.get_all("GL Entry", filters={"voucher_no": stock_entry.name}, pluck="name")),
+			sorted(gl_entries),
+		)
 
 	@patch.object(accounts_utils, "GL_REPOSTING_CHUNK", 2)
 	def test_gl_complete_gl_reposting(self):
@@ -1554,3 +1571,20 @@ class TestRepostItemValuation(ERPNextTestSuite, StockTestMixin):
 		self.assertEqual(kwargs["job_id"], f"{REPOSTING_JOB_ID_PREFIX}RIV-X")
 		self.assertTrue(kwargs["deduplicate"])
 		self.assertTrue(kwargs["continue_reposting"])
+
+	def test_reposting_error_email_is_sent_to_user_email(self):
+		from frappe.core.doctype.user.test_user import test_user
+
+		doc = frappe._dict(doctype="Repost Item Valuation", name="RIV-X")
+		with (
+			self.change_settings(
+				"Stock Reposting Settings", {"notify_reposting_error_to_role": "Stock Manager"}
+			),
+			test_user(roles=["Stock Manager"], generated_id=True) as user,
+			patch("frappe.sendmail") as sendmail,
+		):
+			notify_error_to_stock_managers(doc, "traceback")
+
+		recipients = sendmail.call_args.kwargs["recipients"]
+		self.assertIn(user.email, recipients)
+		self.assertNotIn(user.name, recipients)

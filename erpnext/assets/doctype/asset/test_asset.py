@@ -2,6 +2,7 @@
 # See license.txt
 
 from itertools import product
+from unittest.mock import patch
 
 import frappe
 from frappe.utils import (
@@ -26,6 +27,7 @@ from erpnext.assets.doctype.asset.asset import (
 	update_maintenance_status,
 )
 from erpnext.assets.doctype.asset.depreciation import (
+	notify_depr_entry_posting_error,
 	post_depreciation_entries,
 	restore_asset,
 	scrap_asset,
@@ -595,6 +597,43 @@ class TestAsset(AssetSetup):
 
 		gle = get_gl_entries("Sales Invoice", si.name)
 		self.assertCountEqual(gle, expected_gle)
+
+	def test_sale_on_last_schedule_date_takes_the_last_row(self):
+		from erpnext.accounts.doctype.sales_invoice.test_sales_invoice import create_sales_invoice
+
+		asset = create_asset(
+			calculate_depreciation=1,
+			purchase_date="2026-04-01",
+			available_for_use_date="2026-04-01",
+			depreciation_start_date="2026-04-30",
+			depreciation_method="Written Down Value",
+			rate_of_depreciation=40,
+			total_number_of_depreciations=4,
+			frequency_of_depreciation=1,
+			expected_value_after_useful_life=10000,
+			submit=1,
+		)
+		self.assertEqual(get_depr_schedule(asset.name, "Active")[-1].depreciation_amount, 80000.01)
+		post_depreciation_entries(date="2026-06-30")
+
+		sale = create_sales_invoice(
+			item_code="Macbook Pro", asset=asset.name, qty=1, rate=10000, posting_date="2026-07-31"
+		)
+
+		asset.load_from_db()
+		last_row = get_depr_schedule(asset.name, "Active")[-1]
+		self.assertEqual(
+			(getdate(last_row.schedule_date), last_row.depreciation_amount), (getdate("2026-07-31"), 80000.01)
+		)
+		self.assertEqual(asset.finance_books[0].value_after_depreciation, 10000)
+		self.assertCountEqual(
+			get_gl_entries("Sales Invoice", sale.name),
+			(
+				("_Test Accumulated Depreciations - _TC", 90000.0, 0.0),
+				("_Test Fixed Asset - _TC", 0.0, 100000.0),
+				("Debtors - _TC", 10000.0, 0.0),
+			),
+		)
 
 	def test_asset_with_maintenance_required_status_after_sale(self):
 		asset = create_asset(
@@ -1170,6 +1209,39 @@ class TestAsset(AssetSetup):
 				),
 			)
 
+	def test_value_on_disposal_date_includes_value_adjustment(self):
+		from erpnext.accounts.doctype.sales_invoice.test_sales_invoice import create_sales_invoice
+		from erpnext.assets.doctype.asset.depreciation import (
+			calculate_value_after_depreciation_on_disposal_date,
+		)
+		from erpnext.assets.doctype.asset_value_adjustment.test_asset_value_adjustment import (
+			make_asset_value_adjustment,
+		)
+
+		asset = create_asset(
+			net_purchase_amount=120000,
+			purchase_amount=120000,
+			calculate_depreciation=1,
+			purchase_date="2026-04-01",
+			available_for_use_date="2026-04-01",
+			depreciation_start_date="2026-04-30",
+			total_number_of_depreciations=12,
+			frequency_of_depreciation=1,
+			submit=1,
+		)
+		post_depreciation_entries(date="2026-08-31")
+		make_asset_value_adjustment(
+			asset=asset.name, date="2026-08-31", current_asset_value=70000, new_asset_value=84000
+		).submit()
+
+		self.assertEqual(calculate_value_after_depreciation_on_disposal_date(asset.name, "2026-09-15"), 78000)
+
+		create_sales_invoice(
+			item_code="Macbook Pro", asset=asset.name, qty=1, rate=50000, posting_date="2026-09-15"
+		)
+		asset.load_from_db()
+		self.assertEqual(asset.finance_books[0].value_after_depreciation, 78000)
+
 	def test_split_shares_value_adjustment(self):
 		from erpnext.assets.doctype.asset.depreciation import get_gross_asset_value
 		from erpnext.assets.doctype.asset_value_adjustment.test_asset_value_adjustment import (
@@ -1264,6 +1336,30 @@ class TestAsset(AssetSetup):
 				for account, debit, credit in get_gl_entries("Sales Invoice", sale.name)
 			],
 		)
+
+	def test_return_cancel_refused_after_depreciation_past_sale_date(self):
+		from erpnext.accounts.doctype.sales_invoice.test_sales_invoice import create_sales_invoice
+
+		asset = create_monthly_depreciating_asset(net_purchase_amount=120000, purchase_amount=120000)
+		post_depreciation_entries(date="2025-07-31")
+		sale_args = {"item_code": "Macbook Pro", "asset": asset.name, "rate": 50000}
+		sale = create_sales_invoice(qty=1, posting_date="2025-08-15", **sale_args)
+		sale_return = create_sales_invoice(
+			qty=-1, posting_date="2025-08-20", is_return=1, return_against=sale.name, **sale_args
+		)
+
+		post_depreciation_entries(date="2025-09-30")
+		self.assertRaises(frappe.ValidationError, sale_return.cancel)
+
+		for row in reversed(get_depr_schedule(asset.name, "Active")):
+			if row.journal_entry and getdate(row.schedule_date) > getdate("2025-08-15"):
+				frappe.get_doc("Journal Entry", row.journal_entry).cancel()
+
+		sale_return.reload()
+		sale_return.cancel()
+		asset.load_from_db()
+		self.assertEqual((asset.status, getdate(asset.disposal_date)), ("Sold", getdate("2025-08-15")))
+		self.assertEqual(asset.finance_books[0].value_after_depreciation, 75161.29)
 
 	def test_sale_and_return_gl_unchanged_on_repost(self):
 		from erpnext.accounts.doctype.repost_accounting_ledger.test_repost_accounting_ledger import (
@@ -2572,6 +2668,22 @@ class TestDepreciationBasics(AssetSetup):
 		# Verify original asset was updated
 		target_asset.reload()
 		self.assertEqual(target_asset.asset_quantity, 1)  # Remaining quantity
+
+	def test_depreciation_failure_email_is_sent_to_user_email(self):
+		from frappe.core.doctype.user.test_user import test_user
+
+		with (
+			self.change_settings(
+				"Accounts Settings", {"role_to_notify_on_depreciation_failure": "Accounts Manager"}
+			),
+			test_user(roles=["Accounts Manager"], generated_id=True) as user,
+			patch("frappe.sendmail") as sendmail,
+		):
+			notify_depr_entry_posting_error([], [])
+
+		recipients = sendmail.call_args.kwargs["recipients"]
+		self.assertIn(user.email, recipients)
+		self.assertNotIn(user.name, recipients)
 
 
 def get_gl_entries(doctype, docname):
