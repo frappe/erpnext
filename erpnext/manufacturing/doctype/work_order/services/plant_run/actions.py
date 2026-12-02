@@ -1,3 +1,5 @@
+import math
+
 import frappe
 from frappe import _
 from frappe.utils import flt, now_datetime
@@ -204,6 +206,9 @@ class PlantRun:
 		self.start_ready_stages()
 
 	def validate_output(self, job_card, output_qty, rejected_qty, pending_qty, process_loss_qty):
+		if not all(map(math.isfinite, (output_qty, rejected_qty, pending_qty, process_loss_qty))):
+			frappe.throw(_("Enter a number for each quantity"))
+
 		for_quantity = flt(job_card.for_quantity)
 		uom = frappe.get_cached_value(
 			"Item", job_card.finished_good or self.work_order.production_item, "stock_uom"

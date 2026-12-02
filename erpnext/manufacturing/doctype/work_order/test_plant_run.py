@@ -519,6 +519,15 @@ class TestPlantRun(ERPNextTestSuite):
 			pending_qty=100,
 			process_loss_qty=100,
 		)
+		for quantities in ({"pending_qty": float("nan")}, {"process_loss_qty": float("nan")}):
+			self.assertRaisesRegex(
+				frappe.ValidationError,
+				"Enter a number for each quantity",
+				PlantRun(work_order.name).produce,
+				job_card.name,
+				1250,
+				**quantities,
+			)
 
 	def test_pending_lot_with_skipped_semi_finished_goods_carries_all_cost(self):
 		stock_ketchup_materials()
