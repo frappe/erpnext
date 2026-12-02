@@ -3,6 +3,7 @@
 
 import frappe
 
+from erpnext.accounts.doctype.sales_invoice.sales_invoice import make_delivery_note as make_dn_from_si
 from erpnext.accounts.doctype.sales_invoice.sales_invoice import make_sales_return
 from erpnext.accounts.report.delivered_items_to_be_billed.delivered_items_to_be_billed import execute
 from erpnext.selling.doctype.sales_order.sales_order import make_delivery_note
@@ -176,6 +177,25 @@ class TestDeliveredItemsToBeBilled(ERPNextTestSuite):
 		self.assertEqual(
 			self.run_report(delivery_note=dn.name, posting_date="2026-06-03")[0].pending_amount, 1000
 		)
+
+	def test_credit_note_after_the_as_on_date_is_not_deducted_from_a_later_delivery(self):
+		self.stock_up_item()
+		so = make_sales_order(qty=10, rate=100, warehouse="Stores - _TC", transaction_date="2026-05-25")
+		si = make_invoice_from_order(so.name, qty=5, posting_date="2026-06-01")
+		dn_from_si = make_dn_from_si(si.name)
+		dn_from_si.posting_date = "2026-06-01"
+		dn_from_si.set_posting_time = 1
+		dn_from_si.submit()
+		dn = make_delivery_from_order(so.name, qty=5, posting_date="2026-06-02")
+
+		credit_note = make_sales_return(si.name)
+		credit_note.posting_date = "2026-06-20"
+		credit_note.set_posting_time = 1
+		credit_note.items[0].qty = -2
+		credit_note.submit()
+
+		row = self.run_report(delivery_note=dn.name, posting_date="2026-06-10")[0]
+		self.assertEqual((row.billed_amount, row.pending_amount), (0, 500))
 
 
 def make_delivery_from_order(sales_order, qty, posting_date):

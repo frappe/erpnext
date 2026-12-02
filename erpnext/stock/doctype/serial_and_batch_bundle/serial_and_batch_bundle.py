@@ -4,6 +4,7 @@
 import collections
 import csv
 import json
+import re
 from collections import Counter, defaultdict
 
 import frappe
@@ -12,6 +13,7 @@ from frappe import _, _dict, bold
 from frappe.model.document import Document
 from frappe.model.naming import make_autoname
 from frappe.permissions import get_user_permissions
+from frappe.query_builder import Criterion
 from frappe.query_builder.functions import Abs, Coalesce, Concat_ws, Sum
 from frappe.utils import (
 	cint,
@@ -35,6 +37,7 @@ from erpnext.buying.doctype.buying_settings.buying_settings import (
 	is_rejected_material_valued,
 )
 from erpnext.stock.doctype.purchase_receipt_item.purchase_receipt_item import PurchaseReceiptItem
+from erpnext.stock.doctype.serial_and_batch_bundle.entry_update import BundleEntryUpdate
 from erpnext.stock.serial_batch_bundle import (
 	BatchNoValuation,
 	SerialNoValuation,
@@ -1005,14 +1008,14 @@ class SerialandBatchBundle(Document):
 				is_packed_item = True
 
 		stock_queue = []
-		batches = frappe.get_all(
-			"Batch",
-			filters={
-				"name": ("in", [d.batch_no for d in self.entries if d.batch_no]),
-				"use_batchwise_valuation": 0,
-			},
-			pluck="name",
-		)
+		batch_nos = {d.batch_no for d in self.entries if d.batch_no}
+		batches = []
+		if batch_nos and valuation_method in ("FIFO", "LIFO"):
+			batches = frappe.get_all(
+				"Batch",
+				filters={"name": ("in", list(batch_nos)), "use_batchwise_valuation": 0},
+				pluck="name",
+			)
 
 		if prev_sle and prev_sle.stock_queue and parse_json(prev_sle.stock_queue):
 			if batches and valuation_method in ("FIFO", "LIFO"):
@@ -1829,6 +1832,12 @@ class SerialandBatchBundle(Document):
 			for key, value in collections.Counter(batch_nos).items():
 				if value > 1:
 					self.throw_error_message(f"Duplicate Batch No {key} found")
+
+	def update_child_table(self, fieldname, df=None):
+		if fieldname == "entries" and BundleEntryUpdate(self).update_changed_entries():
+			return
+
+		super().update_child_table(fieldname, df)
 
 	def before_cancel(self):
 		self.delink_serial_and_batch_bundle()
@@ -4171,17 +4180,16 @@ def get_stock_ledgers_for_serial_nos(kwargs):
 		serial_nos = [serial_nos]
 
 	if serial_nos:
-		import re
-
-		escaped_serial_nos = [re.escape(sn) for sn in serial_nos if sn]
-		regex_pattern = r"\n(" + "|".join(escaped_serial_nos) + r")\n"
+		serial_nos = [sn for sn in serial_nos if sn]
+		if not serial_nos:
+			return []
 
 		query = (
 			query.left_join(serial_batch_entry)
 			.on(stock_ledger_entry.serial_and_batch_bundle == serial_batch_entry.parent)
 			.where(
 				serial_batch_entry.serial_no.isin(serial_nos)
-				| Concat_ws("", "\n", stock_ledger_entry.serial_no, "\n").regexp(regex_pattern)
+				| get_legacy_serial_no_condition(stock_ledger_entry, serial_nos)
 			)
 			.distinct()
 		)
@@ -4193,6 +4201,28 @@ def get_stock_ledgers_for_serial_nos(kwargs):
 		query = query.where(stock_ledger_entry.voucher_no != kwargs.voucher_no)
 
 	return query.run(as_dict=True)
+
+
+def get_legacy_serial_no_condition(stock_ledger_entry, serial_nos, pattern=r"\n({})\n"):
+	"""Match the legacy serial_no text, split into regexes under the database's ~30 KB pattern limit."""
+	serial_no_text = Concat_ws("", "\n", stock_ledger_entry.serial_no, "\n")
+	return (stock_ledger_entry.serial_no != "") & Criterion.any(
+		serial_no_text.regexp(pattern.format("|".join(batch))) for batch in get_regex_batches(serial_nos)
+	)
+
+
+def get_regex_batches(serial_nos):
+	batch, batch_bytes = [], 0
+	for serial_no in serial_nos:
+		escaped = re.escape(serial_no)
+		if batch and batch_bytes + len(escaped.encode()) > 10_000:
+			yield batch
+			batch, batch_bytes = [], 0
+
+		batch.append(escaped)
+		batch_bytes += len(escaped.encode()) + 1
+
+	yield batch
 
 
 def get_stock_ledgers_batches(kwargs):
