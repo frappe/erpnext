@@ -525,6 +525,7 @@ class TestWorkOrder(ERPNextTestSuite):
 		work_order = frappe.get_doc("Work Order", {"production_plan": plan.name})
 		self.assertEqual(work_order.qty, 100)
 		work_order.wip_warehouse = "Work In Progress - _TC"
+		work_order.source_warehouse = "_Test Warehouse - _TC"
 		work_order.submit()
 		self.assertEqual(frappe.db.get_value("Sales Order Item", so.items[0].name, "work_order_qty"), 80)
 
@@ -11471,8 +11472,9 @@ def make_wo_order_test_record(**args):
 
 	if args.source_warehouse:
 		wo_order.source_warehouse = args.source_warehouse
-		for item in wo_order.get("required_items"):
-			item.source_warehouse = args.source_warehouse
+	# every required item needs a source warehouse to submit
+	for item in wo_order.get("required_items"):
+		item.source_warehouse = args.source_warehouse or item.source_warehouse or wo_order.wip_warehouse
 
 	if not args.do_not_save:
 		wo_order.insert()

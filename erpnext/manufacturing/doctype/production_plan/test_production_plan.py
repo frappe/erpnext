@@ -3092,7 +3092,13 @@ class TestProductionPlan(ERPNextTestSuite):
 
 		for name in (sub_assembly_wo.name, sold_qty_wo.name):
 			wo = frappe.get_doc("Work Order", name)
-			wo.update({"wip_warehouse": "Work In Progress - _TC", "fg_warehouse": "Finished Goods - _TC"})
+			wo.update(
+				{
+					"wip_warehouse": "Work In Progress - _TC",
+					"fg_warehouse": "Finished Goods - _TC",
+					"source_warehouse": "_Test Warehouse - _TC",
+				}
+			)
 			wo.submit()
 
 		# The qty sold is still capped
@@ -3611,12 +3617,20 @@ class TestProductionPlan(ERPNextTestSuite):
 			wo_doc = frappe.get_doc("Work Order", work_order)
 			if wo_doc.production_plan_item:
 				wo_doc.update(
-					{"wip_warehouse": "Work In Progress - _TC", "fg_warehouse": "Finished Goods - _TC"}
+					{
+						"wip_warehouse": "Work In Progress - _TC",
+						"fg_warehouse": "Finished Goods - _TC",
+						"source_warehouse": "Work In Progress - _TC",
+					}
 				)
 				fg_wo = wo_doc.name
 			else:
 				wo_doc.update(
-					{"wip_warehouse": "Work In Progress - _TC", "fg_warehouse": "Work In Progress - _TC"}
+					{
+						"wip_warehouse": "Work In Progress - _TC",
+						"fg_warehouse": "Work In Progress - _TC",
+						"source_warehouse": "Work In Progress - _TC",
+					}
 				)
 				sa_wo = wo_doc.name
 			wo_doc.submit()
@@ -3848,9 +3862,12 @@ class TestProductionPlan(ERPNextTestSuite):
 		self.assertEqual(get_reserved_qty_for_production_plan(rm_item, second_warehouse), 0)
 
 	def test_plan_reservation_kept_for_work_order_without_source_warehouse(self):
+		from unittest.mock import patch
+
 		from erpnext.manufacturing.doctype.production_plan.services.reservation import (
 			get_reserved_qty_for_production_plan,
 		)
+		from erpnext.manufacturing.doctype.work_order.work_order import WorkOrder
 
 		rm_item = make_item(properties={"is_stock_item": 1, "valuation_rate": 10}).name
 		fg_item = make_item(properties={"is_stock_item": 1, "valuation_rate": 10}).name
@@ -3858,7 +3875,9 @@ class TestProductionPlan(ERPNextTestSuite):
 		make_bom(item=fg_item, raw_materials=[rm_item], source_warehouse=plan_warehouse)
 		plan = create_production_plan(item_code=fg_item, planned_qty=10, ignore_existing_ordered_qty=1)
 
-		submit_work_order_from_plan(plan, 5, None)
+		# an order submitted before source warehouses were required
+		with patch.object(WorkOrder, "validate_warehouse"):
+			submit_work_order_from_plan(plan, 5, None)
 
 		self.assertEqual(get_reserved_qty_for_production_plan(rm_item, plan_warehouse), 10)
 		self.assertEqual(

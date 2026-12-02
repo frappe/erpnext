@@ -6958,6 +6958,7 @@ class TestStockEntryCoverage(ERPNextTestSuite):
 				"qty": 2.0,
 				"stock_uom": "Nos",
 				"wip_warehouse": wip_wh,
+				"source_warehouse": source_wh,
 			}
 		)
 		wo.insert()
@@ -7003,6 +7004,7 @@ class TestStockEntryCoverage(ERPNextTestSuite):
 				"qty": 2.0,
 				"stock_uom": "Nos",
 				"wip_warehouse": wip_wh,
+				"source_warehouse": source_wh,
 			}
 		)
 		wo.insert()
