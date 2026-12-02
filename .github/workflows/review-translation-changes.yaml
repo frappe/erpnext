@@ -24,6 +24,6 @@ jobs:
       pull-requests: write
 
     steps:
-      - uses: alyf-de/po-review-action@f40006d8450de7fd5b538e38603185bbee744117 # v1.3.0
+      - uses: alyf-de/po-review-action@f77a7f937a923a47087feb481a6c46f1df61cf9e # v1.4.0
         with:
           hidden-po-files: eo.po
