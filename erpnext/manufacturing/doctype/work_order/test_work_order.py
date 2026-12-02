@@ -1774,7 +1774,9 @@ class TestWorkOrder(ERPNextTestSuite):
 		make_bom(item=fg_item, raw_materials=[rm_item])
 		user = create_user_with_roles("wo-manufacturing-user@example.com", "Manufacturing User").name
 		with self.set_user(user):
-			wo = make_wo_order_test_record(item=fg_item, qty=2, batch_size=1, skip_transfer=1)
+			wo = make_wo_order_test_record(
+				item=fg_item, qty=2, batch_size=1, skip_transfer=1, source_warehouse="_Test Warehouse - _TC"
+			)
 
 		self.assertEqual(frappe.db.count("Batch", {"reference_name": wo.name}), 2)
 
@@ -9108,6 +9110,11 @@ class TestWorkOrder(ERPNextTestSuite):
 
 		wo.track_semi_finished_goods = 0
 		self.assertRaises(frappe.ValidationError, wo.validate_warehouse)
+
+	def test_source_warehouse_required_for_required_items_on_submit(self):
+		wo = make_wo_order_test_record(do_not_submit=True)
+		wo.required_items[0].source_warehouse = None
+		self.assertRaises(frappe.ValidationError, wo.submit)
 
 	def test_semi_fg_job_card_qty_follows_operation_output_qty(self):
 		warehouse = "Stores - _TC"
