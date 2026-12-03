@@ -102,11 +102,6 @@ class Timesheet(Document):
 			before.currency != self.currency and flt(before.exchange_rate) == flt(self.exchange_rate)
 		)
 
-	def get_previous_time_log(self, row):
-		before = self.get_doc_before_save()
-		previous = before and before.get("time_logs", {"name": row.name})
-		return previous[0] if previous else None
-
 	def validate_exchange_rate(self):
 		if not flt(self.exchange_rate):
 			frappe.throw(
@@ -147,7 +142,7 @@ class Timesheet(Document):
 		for row in self.time_logs:
 			if row.to_time and row.from_time:
 				row.calculate_hours()
-				row.update_billing_hours(self.get_previous_time_log(row))
+				row.update_billing_hours(row.get_doc_before_save())
 				row.validate_billing_hours()
 
 	def calculate_total_amounts(self):
@@ -403,7 +398,7 @@ class Timesheet(Document):
 
 	def clear_unchanged_rates(self, time_log):
 		"""Rates kept from the previous employee are fetched again for the new one."""
-		previous = self.get_previous_time_log(time_log)
+		previous = time_log.get_doc_before_save()
 		if not previous:
 			return
 
