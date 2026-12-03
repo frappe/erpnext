@@ -166,7 +166,7 @@ erpnext.stock_ledger_explain_link = function (value, data) {
 		"valuation-rate-breakdown",
 	])}?${params}" title="${title}" aria-label="${title}" class="d-inline-flex flex-shrink-0">${icon}</a>`;
 	const text = $("<div>").html(value).text();
-	return `<div class="d-flex align-items-center justify-content-end" style="gap: 4px">${link}<span class="ellipsis">${text}</span></div>`;
+	return `<div class="flex align-items-center justify-content-end" style="gap: 4px">${link}<span class="ellipsis">${text}</span></div>`;
 };
 
 erpnext.utils.add_inventory_dimensions("Stock Ledger", 10);
