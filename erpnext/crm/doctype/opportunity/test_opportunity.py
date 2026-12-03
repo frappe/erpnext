@@ -116,6 +116,14 @@ class TestOpportunity(ERPNextTestSuite):
 		rfq_item = make_request_for_quotation(opp.name).items[0]
 		self.assertEqual((rfq_item.uom, rfq_item.conversion_factor), ("_Test UOM 1", 12))
 
+	def test_customer_default_contact_is_fetched_on_save(self):
+		contact = frappe.db.get_value("Contact", {"email_id": "test_contact_customer@example.com"})
+		frappe.db.set_value("Contact", contact, "is_primary_contact", 1)
+
+		opportunity = make_opportunity()
+		self.assertEqual(opportunity.contact_person, contact)
+		self.assertEqual(opportunity.contact_email, "test_contact_customer@example.com")
+
 	def test_make_customer_refuses_duplicates(self):
 		lead_opportunity = make_opportunity(opportunity_from="Lead", lead=make_lead().name)
 		make_customer_from_opportunity(lead_opportunity.name).insert()
