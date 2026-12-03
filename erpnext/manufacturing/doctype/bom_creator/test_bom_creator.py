@@ -39,8 +39,7 @@ class TestBOMCreator(ERPNextTestSuite):
 		part.update({"item_code": boxed_item, "uom": "Box", "bom_no": bom_no, "do_not_explode": 0})
 		design.save()
 
-		# the form's UOM picker clears the conversion factor
-		part.update({"item_code": make_boxed_item(6), "uom": "Box", "conversion_factor": 0})
+		part.item_code = make_boxed_item(6)
 		design.save()
 		self.assertEqual((part.uom, part.conversion_factor, part.bom_no), ("Box", 6, None))
 
