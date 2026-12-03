@@ -459,7 +459,7 @@ class Asset(AccountsController):
 
 	def sync_salvage_values(self):
 		"""Derive salvage percentage or expected value from the other when only one changed, as the form does."""
-		if not self.calculate_depreciation or not flt(self.net_purchase_amount):
+		if self.split_from or not self.calculate_depreciation or not flt(self.net_purchase_amount):
 			return
 
 		before = self.get_doc_before_save()
@@ -468,17 +468,18 @@ class Asset(AccountsController):
 			previous = before and next((d for d in before.finance_books if d.name == row.name), None)
 			value_changed = _has_changed(row, previous, "expected_value_after_useful_life")
 			percentage_changed = _has_changed(row, previous, "salvage_value_percentage")
-			if value_changed and not percentage_changed:
-				row.salvage_value_percentage = flt(
-					flt(row.expected_value_after_useful_life) * 100 / flt(self.net_purchase_amount),
-					row.precision("salvage_value_percentage"),
-				)
-			elif not value_changed and (
-				percentage_changed or (purchase_amount_changed and flt(row.salvage_value_percentage))
-			):
+			if value_changed and percentage_changed:
+				continue
+
+			if percentage_changed or (purchase_amount_changed and flt(row.salvage_value_percentage)):
 				row.expected_value_after_useful_life = flt(
 					flt(self.net_purchase_amount) * flt(row.salvage_value_percentage) / 100,
 					self.precision("net_purchase_amount"),
+				)
+			elif value_changed:
+				row.salvage_value_percentage = flt(
+					flt(row.expected_value_after_useful_life) * 100 / flt(self.net_purchase_amount),
+					row.precision("salvage_value_percentage"),
 				)
 
 	def validate_category(self):
