@@ -2,6 +2,14 @@
 // License: GNU General Public License v3. See license.txt
 
 frappe.provide("erpnext.setup");
+
+// Preferred Contact Email option → the field its email is taken from
+const PREFERRED_EMAIL_FIELDS = {
+	"Company Email": "company_email",
+	"Personal Email": "personal_email",
+	"User Email": "user_id",
+};
+
 erpnext.setup.EmployeeController = class EmployeeController extends frappe.ui.form.Controller {
 	setup() {
 		this.frm.fields_dict.user_id.get_query = function (doc, cdt, cdn) {
@@ -210,12 +218,8 @@ frappe.ui.form.on("Employee", {
 	},
 
 	update_contact: function (frm) {
-		// Preferred Contact Email option → the field its email is taken from
-		const prefered_email_fieldname = {
-			"Company Email": "company_email",
-			"Personal Email": "personal_email",
-			"User Email": "user_id",
-		}[frm.doc.prefered_contact_email];
+		const prefered_email_fieldname = PREFERRED_EMAIL_FIELDS[frm.doc.prefered_contact_email];
+
 		if (prefered_email_fieldname !== "user_id") {
 			frm.set_value("prefered_email", frm.doc[prefered_email_fieldname] || "");
 			return;
