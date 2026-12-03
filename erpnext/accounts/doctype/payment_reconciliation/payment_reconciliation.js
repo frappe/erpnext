@@ -163,6 +163,7 @@ erpnext.accounts.PaymentReconciliationController = class PaymentReconciliationCo
 	set_query_for_dimension_filters() {
 		frappe.call({
 			method: "erpnext.accounts.doctype.payment_reconciliation.payment_reconciliation.get_queries_for_dimension_filters",
+			type: "GET",
 			args: {
 				company: this.frm.doc.company,
 			},
@@ -196,6 +197,7 @@ erpnext.accounts.PaymentReconciliationController = class PaymentReconciliationCo
 		if (!this.frm.doc.receivable_payable_account && this.frm.doc.party_type && this.frm.doc.party) {
 			return frappe.call({
 				method: "erpnext.accounts.party.get_party_account",
+				type: "GET",
 				args: {
 					company: this.frm.doc.company,
 					party_type: this.frm.doc.party_type,

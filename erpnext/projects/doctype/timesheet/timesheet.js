@@ -458,6 +458,7 @@ var fetch_activity_cost = function (frm, activity_type, callback) {
 	const transaction_date = get_start_date(frm);
 	frappe.call({
 		method: "erpnext.projects.doctype.timesheet.timesheet.get_activity_cost",
+		type: "GET",
 		args: {
 			employee: employee,
 			activity_type: activity_type,
@@ -492,6 +493,7 @@ var set_exchange_rate = function (frm) {
 	frm.set_value("exchange_rate", 0);
 	frappe.call({
 		method: "erpnext.setup.utils.get_exchange_rate",
+		type: "GET",
 		args: {
 			from_currency: frm.doc.currency,
 			to_currency: company_currency,

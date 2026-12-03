@@ -333,6 +333,7 @@ frappe.ui.form.on("Item", {
 
 		frappe.call({
 			method: "erpnext.stock.doctype.item.item.get_asset_naming_series",
+			type: "GET",
 			callback: function (r) {
 				frm.set_value("is_stock_item", frm.doc.is_fixed_asset ? 0 : 1);
 				frm.events.set_asset_naming_series(frm, r.message);
@@ -982,6 +983,7 @@ $.extend(erpnext.item, {
 			data.template = frm.doc.name;
 			frappe.call({
 				method: "erpnext.controllers.item_variant.get_variant",
+				type: "QUERY",
 				args: data,
 				callback: function (r) {
 					var doclist = frappe.model.sync(r.message);
@@ -1319,6 +1321,7 @@ $.extend(erpnext.item, {
 		d.set_primary_action(__("Create"), function (args) {
 			frappe.call({
 				method: "erpnext.controllers.item_variant.get_variant",
+				type: "QUERY",
 				btn: d.get_primary_btn(),
 				args: {
 					template: frm.doc.name,
@@ -1385,6 +1388,7 @@ $.extend(erpnext.item, {
 					var term = e.target.value;
 					frappe.call({
 						method: "erpnext.stock.doctype.item.item.get_item_attribute",
+						type: "GET",
 						args: {
 							parent: i,
 							attribute_value: term,
@@ -1454,6 +1458,7 @@ frappe.ui.form.on("UOM Conversion Detail", {
 		if (row.uom) {
 			frappe.call({
 				method: "erpnext.stock.doctype.item.item.get_uom_conv_factor",
+				type: "GET",
 				args: {
 					uom: row.uom,
 					stock_uom: frm.doc.stock_uom,
