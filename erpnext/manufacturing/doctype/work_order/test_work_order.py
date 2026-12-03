@@ -263,6 +263,30 @@ class TestWorkOrder(ERPNextTestSuite):
 
 		self.assertEqual(work_order.operations[0].hour_rate, 250)
 
+	def test_new_work_order_gets_operations_from_bom(self):
+		rm_item = make_item(properties={"is_stock_item": 1, "valuation_rate": 100}).name
+		fg_item = make_item(properties={"is_stock_item": 1}).name
+		operation, workstation = make_review_operation()
+		bom = make_review_bom(
+			fg_item,
+			[{"item_code": rm_item, "qty": 1}],
+			operations=[{"operation": operation, "workstation": workstation, "time_in_mins": 10}],
+		)
+
+		wo = frappe.get_doc(
+			{
+				"doctype": "Work Order",
+				"production_item": fg_item,
+				"bom_no": bom.name,
+				"qty": 2,
+				"company": "_Test Company",
+				"wip_warehouse": "_Test Warehouse 1 - _TC",
+				"fg_warehouse": "_Test Warehouse 2 - _TC",
+			}
+		).insert()
+
+		self.assertEqual([(row.operation, row.time_in_mins) for row in wo.operations], [(operation, 20)])
+
 	def test_reserved_qty_for_partial_completion(self):
 		item = "_Test Item"
 		warehouse = "_Test Warehouse - _TC"
