@@ -89,10 +89,19 @@ class Timesheet(Document):
 		company_currency = self.get_company_currency()
 		if not self.currency or self.currency == company_currency:
 			self.exchange_rate = 1
+		elif self.is_currency_changed():
+			self.exchange_rate = get_exchange_rate(self.currency, company_currency, self.start_date)
 		elif flt(self.exchange_rate) in (0, 1):
 			rate = get_exchange_rate(self.currency, company_currency, self.start_date)
 			if not rate or not flt(self.exchange_rate):
 				self.exchange_rate = rate
+
+	def is_currency_changed(self):
+		"""Currency changed but the exchange rate did not, e.g. through the API."""
+		before = self.get_doc_before_save()
+		return bool(before) and (
+			before.currency != self.currency and flt(before.exchange_rate) == flt(self.exchange_rate)
+		)
 
 	def validate_exchange_rate(self):
 		if not flt(self.exchange_rate):
