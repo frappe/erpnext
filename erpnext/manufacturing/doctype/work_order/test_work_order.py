@@ -239,6 +239,66 @@ class TestWorkOrder(FrappeTestCase):
 		wo_order.set_work_order_operations()
 		self.assertEqual(wo_order.planned_operating_cost, cost * 2)
 
+<<<<<<< HEAD
+=======
+	def test_hour_rate_follows_changed_workstation(self):
+		from erpnext.manufacturing.doctype.workstation.test_workstation import make_workstation
+
+		fg = make_item(properties={"is_stock_item": 1}).name
+		rm = make_item(properties={"is_stock_item": 1, "valuation_rate": 100}).name
+		workstation = make_workstation(
+			workstation=f"_Test WO Review Workstation {frappe.generate_hash(length=6)}", hour_rate_rent=100
+		).name
+		new_workstation = make_workstation(
+			workstation=f"_Test WO Review Workstation {frappe.generate_hash(length=6)}", hour_rate_rent=500
+		).name
+		operation = make_operation(
+			operation=f"_Test WO Review Operation {frappe.generate_hash(length=6)}", workstation=workstation
+		).name
+		bom = make_review_bom(
+			fg,
+			[{"item_code": rm, "qty": 1}],
+			operations=[{"operation": operation, "workstation": workstation, "time_in_mins": 60}],
+		)
+		work_order = make_review_work_order(fg, bom.name, 1, submit=False)
+
+		work_order.operations[0].workstation = new_workstation
+		work_order.save()
+
+		self.assertEqual(work_order.operations[0].hour_rate, 500)
+		self.assertEqual(work_order.planned_operating_cost, 500)
+
+		work_order.operations[0].workstation = workstation
+		work_order.operations[0].hour_rate = 250
+		work_order.save()
+
+		self.assertEqual(work_order.operations[0].hour_rate, 250)
+
+	def test_new_work_order_gets_operations_from_bom(self):
+		rm_item = make_item(properties={"is_stock_item": 1, "valuation_rate": 100}).name
+		fg_item = make_item(properties={"is_stock_item": 1}).name
+		operation, workstation = make_review_operation()
+		bom = make_review_bom(
+			fg_item,
+			[{"item_code": rm_item, "qty": 1}],
+			operations=[{"operation": operation, "workstation": workstation, "time_in_mins": 10}],
+		)
+
+		wo = frappe.get_doc(
+			{
+				"doctype": "Work Order",
+				"production_item": fg_item,
+				"bom_no": bom.name,
+				"qty": 2,
+				"company": "_Test Company",
+				"wip_warehouse": "_Test Warehouse 1 - _TC",
+				"fg_warehouse": "_Test Warehouse 2 - _TC",
+			}
+		).insert()
+
+		self.assertEqual([(row.operation, row.time_in_mins) for row in wo.operations], [(operation, 20)])
+
+>>>>>>> f33e0f5 (test: new work order gets its operations from the BOM)
 	def test_reserved_qty_for_partial_completion(self):
 		item = "_Test Item"
 		warehouse = "_Test Warehouse - _TC"
