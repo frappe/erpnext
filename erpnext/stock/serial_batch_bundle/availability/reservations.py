@@ -301,7 +301,7 @@ def get_reserved_batches_for_pos(kwargs) -> dict:
 		.on(POS_Invoice.name == POS_Invoice_Item.parent)
 		.select(
 			POS_Invoice_Item.batch_no,
-			POS_Invoice_Item.qty,
+			POS_Invoice_Item.stock_qty,
 			POS_Invoice.is_return,
 			POS_Invoice_Item.warehouse,
 			POS_Invoice_Item.name.as_("child_docname"),
@@ -364,11 +364,11 @@ def get_reserved_batches_for_pos(kwargs) -> dict:
 
 		key = (row.batch_no, row.warehouse)
 		if key in pos_batches:
-			pos_batches[key]["qty"] += row.qty * -1
+			pos_batches[key]["qty"] += row.stock_qty * -1
 		else:
 			pos_batches[key] = frappe._dict(
 				{
-					"qty": row.qty * -1,
+					"qty": row.stock_qty * -1,
 					"warehouse": row.warehouse,
 				}
 			)
