@@ -2,6 +2,8 @@
 # License: GNU General Public License v3. See license.txt
 
 
+import math
+
 import frappe
 from frappe import _
 from frappe.query_builder.functions import IfNull, Max
@@ -63,7 +65,10 @@ def execute(filters=None):
 					"minimum_qty": flt(child_item_detail.qty),
 					"company": company,
 				}
-				child_row["bundle_qty"] = max(0, child_row["actual_qty"] // child_row["minimum_qty"])
+				# round first, 1.2 / 0.4 is 2.9999999999999996 in floats
+				child_row["bundle_qty"] = max(
+					0, math.floor(flt(child_row["actual_qty"] / child_row["minimum_qty"], 9))
+				)
 				child_rows.append(child_row)
 
 			min_bundle_qty = min(map(lambda d: d["bundle_qty"], child_rows))
