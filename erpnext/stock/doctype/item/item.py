@@ -1248,6 +1248,7 @@ class Item(Document):
 		restricted_fields = (
 			"has_serial_no",
 			"is_stock_item",
+			"is_customer_provided_item",
 			"valuation_method",
 			"has_batch_no",
 		)
