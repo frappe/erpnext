@@ -1,10 +1,6 @@
 # Copyright (c) 2015, Frappe Technologies Pvt. Ltd. and Contributors
 # License: GNU General Public License v3. See license.txt
 
-<<<<<<< HEAD
-import frappe
-from frappe.tests.utils import FrappeTestCase
-=======
 from copy import deepcopy
 from unittest.mock import patch
 
@@ -12,25 +8,20 @@ import frappe
 from frappe.client import get, get_list
 from frappe.modules.utils import sync_customizations_for_doctype
 from frappe.permissions import reset_perms, setup_custom_perms
->>>>>>> 2f145dd (fix(territory): give the Customer role select only)
+from frappe.tests.utils import FrappeTestCase
 from frappe.utils.nestedset import get_root_of
 from frappe.utils.print_format import download_pdf
 from frappe.www.printview import get_context, validate_print_permission
 
-<<<<<<< HEAD
+from erpnext.setup.doctype.territory.territory import restrict_customer_territory_permissions
+from erpnext.tests.permission_test_utils import make_fenced_user
+
 test_records = frappe.get_test_records("Territory")
 
 test_ignore = ["Item Group"]
 
 
 class TestTerritory(FrappeTestCase):
-=======
-from erpnext.setup.doctype.territory.territory import restrict_customer_territory_permissions
-from erpnext.tests.permission_test_utils import make_fenced_user
-from erpnext.tests.utils import ERPNextTestSuite
-
-
-class TestTerritory(ERPNextTestSuite):
 	def setUp(self):
 		reset_perms("Territory")
 		frappe.clear_cache(doctype="Territory")
@@ -68,12 +59,12 @@ class TestTerritory(ERPNextTestSuite):
 		).insert()
 
 	def tearDown(self):
+		frappe.db.rollback()
 		super().tearDown()
 		frappe.clear_cache(doctype="Territory")
 		for user in (self.customer, self.portal_user, self.sales_user, self.customer_sales_user):
 			frappe.clear_cache(user=user)
 
->>>>>>> 2f145dd (fix(territory): give the Customer role select only)
 	def test_root_tree_records_can_be_saved(self):
 		for doctype in ("Territory", "Customer Group", "Supplier Group", "Sales Person"):
 			with self.subTest(doctype=doctype):
@@ -89,13 +80,13 @@ class TestTerritory(ERPNextTestSuite):
 				[{"name": self.territory.name}],
 			)
 			self.assertRaises(frappe.PermissionError, get, "Territory", self.territory.name)
-			self.assertEqual(
-				get_list(
-					"Territory",
-					fields=["name", "targets.target_amount"],
-					filters={"name": self.territory.name},
-				),
-				[{"name": self.territory.name}],
+			# version 15 refuses child table fields instead of dropping them
+			self.assertRaises(
+				frappe.PermissionError,
+				get_list,
+				"Territory",
+				fields=["name", "targets.target_amount"],
+				filters={"name": self.territory.name},
 			)
 
 	def test_customer_cannot_print_internal_fields(self):

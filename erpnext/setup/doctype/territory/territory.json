@@ -124,11 +124,7 @@
  "idx": 1,
  "is_tree": 1,
  "links": [],
-<<<<<<< HEAD
- "modified": "2026-09-16 12:00:00.000000",
-=======
  "modified": "2026-11-13 16:08:54.704076",
->>>>>>> 2f145dd (fix(territory): give the Customer role select only)
  "modified_by": "Administrator",
  "module": "Setup",
  "name": "Territory",
