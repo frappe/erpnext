@@ -14,6 +14,7 @@ from frappe.utils import comma_or, flt, get_fullname, today
 from pypika.terms import Criterion
 
 from erpnext.accounts.party import validate_party_frozen_disabled
+from erpnext.crm.doctype.lead.mapper import validate_lead_is_enabled
 from erpnext.crm.utils import (
 	CRMNote,
 	copy_comments,
@@ -434,6 +435,8 @@ class Opportunity(TransactionBase, CRMNote):
 	def validate_party(self) -> None:
 		if self.opportunity_from == "Customer":
 			validate_party_frozen_disabled(self.company, "Customer", self.party_name)
+		elif self.opportunity_from == "Lead" and self.party_name and self.has_party_changed():
+			validate_lead_is_enabled(self.party_name, "Opportunity")
 
 	def validate_party_contact_and_address(self):
 		"""Contact and address must be linked to the party, as the form's filters require."""
