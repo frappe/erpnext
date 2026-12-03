@@ -318,6 +318,59 @@ def get_ordered_qty_per_unit(qty_per_unit, so_packed_item=None):
 	return qty_per_unit
 
 
+<<<<<<< HEAD
+=======
+def get_component_conversion_factor(packing_item, stock_uom):
+	uom = packing_item.get("uom")
+	if not uom or uom == stock_uom:
+		return 1.0
+	return flt(get_conversion_factor(packing_item.item_code, uom).get("conversion_factor")) or 1.0
+
+
+def update_packed_item_stock_data(main_item_row, pi_row, packing_item, item_data, doc, so_packed_item=None):
+	# TODO batch_no, actual_batch_qty, incoming_rate
+	if so_packed_item and not doc.get("is_return"):
+		# reserved stock must ship from the reserved warehouse; otherwise keep any edit on this row
+		if so_packed_item.reserve_stock or not pi_row.warehouse:
+			pi_row.warehouse = so_packed_item.warehouse
+
+	reserved = so_packed_item and so_packed_item.reserve_stock and not doc.get("is_return")
+	if not reserved and is_on_old_row_warehouse(doc, main_item_row, pi_row):
+		pi_row.warehouse = main_item_row.warehouse
+
+	if not pi_row.warehouse:
+		fetch_warehouse = doc.get("is_pos") or item_data.is_stock_item or not item_data.default_warehouse
+		pi_row.warehouse = (
+			main_item_row.warehouse
+			if (fetch_warehouse and main_item_row.warehouse)
+			else item_data.default_warehouse
+		)
+
+	if not pi_row.target_warehouse:
+		pi_row.target_warehouse = main_item_row.get("target_warehouse")
+
+	if not item_data.is_stock_item:
+		pi_row.reserve_stock = 0
+
+	bin = get_packed_item_bin_qty(packing_item.item_code, pi_row.warehouse)
+	pi_row.actual_qty = flt(bin.get("actual_qty"))
+	pi_row.projected_qty = flt(bin.get("projected_qty"))
+	pi_row.use_serial_batch_fields = frappe.get_single_value("Stock Settings", "use_serial_batch_fields")
+
+
+def is_on_old_row_warehouse(doc, main_item_row, pi_row) -> bool:
+	"""The bundle row's warehouse changed since the last save and this packed row still has the old one."""
+	get_doc_before_save = getattr(doc, "get_doc_before_save", None)
+	before = get_doc_before_save() if callable(get_doc_before_save) else None
+	saved_row = before and before.get(main_item_row.parentfield, {"name": main_item_row.name})
+	if not saved_row:
+		return False
+
+	old_warehouse = saved_row[0].warehouse
+	return old_warehouse != main_item_row.warehouse and pi_row.warehouse == old_warehouse
+
+
+>>>>>>> 1fc2e79 (fix: packed items follow a changed bundle row warehouse on save)
 def get_order_packed_items(doc) -> dict:
 	"""Packed rows of the rows this document is made from, by that row in idx order:
 	the returned document's for a return, else the Sales Order's."""
