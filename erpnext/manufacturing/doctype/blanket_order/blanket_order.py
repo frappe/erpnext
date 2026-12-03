@@ -8,7 +8,11 @@ from frappe.model.document import Document
 from frappe.model.mapper import get_mapped_doc
 from frappe.query_builder import Case
 from frappe.query_builder.functions import IfNull, Sum
+<<<<<<< HEAD
 from frappe.utils import flt, getdate
+=======
+from frappe.utils import cint, flt, formatdate, getdate, today
+>>>>>>> 9b60520 (fix: treat a "0" against blanket order as unticked)
 
 from erpnext.setup.doctype.terms_and_conditions.terms_and_conditions import validate_terms_and_conditions
 from erpnext.stock.doctype.item.item import get_item_defaults
@@ -300,7 +304,7 @@ def make_order(source_name):
 def clear_unticked_blanket_orders(order_doc):
 	"""Clear the blanket order of rows not ordered against it, as the form does."""
 	for item in order_doc.get("items"):
-		if not item.against_blanket_order:
+		if not cint(item.against_blanket_order):
 			item.blanket_order = item.blanket_order_rate = None
 
 
