@@ -131,6 +131,27 @@ class TestStockEntry(ERPNextTestSuite):
 			{scrap: bom.secondary_items[0].name},
 		)
 
+	def test_explicit_bom_secondary_item_is_kept_without_a_type(self):
+		entry = frappe.new_doc("Stock Entry")
+		entry.update({"company": "_Test Company", "purpose": "Manufacture"})
+		item_code = make_item(properties={"is_stock_item": 1}).name
+		entry.add_to_stock_entry_detail(
+			{
+				"explicit": {"item_code": item_code, "qty": 1, "bom_secondary_item": "BOM-SECONDARY-ROW"},
+				"row name": {"item_code": item_code, "qty": 1, "name": "WORK-ORDER-ITEM-ROW"},
+				"secondary": {
+					"item_code": item_code,
+					"qty": 1,
+					"name": "BOM-ROW",
+					"secondary_item_type": "Scrap",
+				},
+			}
+		)
+
+		self.assertEqual(
+			[row.bom_secondary_item for row in entry.items], ["BOM-SECONDARY-ROW", None, "BOM-ROW"]
+		)
+
 	def test_material_receipt_without_rate_takes_buying_price_per_stock_uom(self):
 		item_code = make_item(
 			properties={"is_stock_item": 1}, uoms=[{"uom": "Box", "conversion_factor": 12}]
