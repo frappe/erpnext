@@ -459,7 +459,6 @@ erpnext.stock.PurchaseReceiptController = class PurchaseReceiptController extend
 	make_retention_stock_entry() {
 		frappe.call({
 			method: "erpnext.stock.doctype.stock_entry.services.manufacturing.move_sample_to_retention_warehouse",
-			type: "QUERY",
 			args: {
 				company: this.frm.doc.company,
 				items: this.frm.doc.items,
