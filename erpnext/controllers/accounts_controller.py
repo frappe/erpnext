@@ -887,8 +887,12 @@ class AccountsController(TransactionBase):
 				if self.price_list_currency == self.company_currency:
 					self.plc_conversion_rate = 1.0
 
-				elif not self.plc_conversion_rate or (
-					previous_price_list_currency and previous_price_list_currency != self.price_list_currency
+				elif self.price_list_currency != self.currency and (
+					not self.plc_conversion_rate
+					or (
+						previous_price_list_currency
+						and previous_price_list_currency != self.price_list_currency
+					)
 				):
 					self.plc_conversion_rate = get_exchange_rate(
 						self.price_list_currency, self.company_currency, transaction_date, args
@@ -904,6 +908,9 @@ class AccountsController(TransactionBase):
 				self.conversion_rate = get_exchange_rate(
 					self.currency, self.company_currency, transaction_date, args
 				)
+
+			if self.price_list_currency == self.currency:
+				self.plc_conversion_rate = self.conversion_rate
 
 	def on_recurring(self, reference_doc, auto_repeat_doc):
 		self.refresh_exchange_rates()
