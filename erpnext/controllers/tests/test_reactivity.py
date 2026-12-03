@@ -389,6 +389,70 @@ class TestReactivity(ERPNextTestSuite):
 		item = sales_order.items[0]
 		self.assertEqual((item.conversion_factor, item.rate), (12, 100))
 
+	def test_price_list_change_on_save_fetches_the_new_price(self):
+		from erpnext.selling.doctype.sales_order.test_sales_order import make_sales_order
+		from erpnext.stock.doctype.item.test_item import make_item
+
+		item = make_item(properties={"is_stock_item": 1}).name
+		price_list = frappe.get_doc(
+			{"doctype": "Price List", "price_list_name": "_Test Reactivity Price List", "selling": 1}
+		).insert(ignore_if_duplicate=True)
+		for name, rate in (("Standard Selling", 100), (price_list.name, 80)):
+			frappe.get_doc(
+				{"doctype": "Item Price", "item_code": item, "price_list": name, "price_list_rate": rate}
+			).insert()
+		sales_order = make_sales_order(
+			item_code=item, qty=2, selling_price_list="Standard Selling", do_not_save=True
+		)
+		sales_order.items[0].update({"discount_percentage": 10, "rate": 90})
+		sales_order.insert()
+
+		sales_order.selling_price_list = price_list.name
+		sales_order.save()
+
+		item_row = sales_order.items[0]
+		self.assertEqual(
+			(item_row.price_list_rate, item_row.discount_percentage, item_row.rate), (80, 10, 72)
+		)
+
+	def test_batch_change_on_save_fetches_the_batch_price(self):
+		from erpnext.stock.doctype.delivery_note.test_delivery_note import create_delivery_note
+		from erpnext.stock.doctype.item.test_item import make_item
+		from erpnext.stock.doctype.stock_entry.test_stock_entry import make_stock_entry
+
+		item = make_item(properties={"is_stock_item": 1, "has_batch_no": 1}).name
+		batches = [
+			frappe.get_doc({"doctype": "Batch", "batch_id": f"{item}-{idx}", "item": item}).insert().name
+			for idx in (1, 2)
+		]
+		for batch, rate in ((None, 100), (batches[1], 60)):
+			frappe.get_doc(
+				{
+					"doctype": "Item Price",
+					"item_code": item,
+					"price_list": "Standard Selling",
+					"batch_no": batch,
+					"price_list_rate": rate,
+				}
+			).insert()
+		for batch in batches:
+			entry = make_stock_entry(
+				item_code=item, target="_Test Warehouse - _TC", qty=5, basic_rate=10, do_not_save=True
+			)
+			entry.items[0].update({"use_serial_batch_fields": 1, "batch_no": batch})
+			entry.insert().submit()
+
+		delivery_note = create_delivery_note(
+			item_code=item, qty=1, use_serial_batch_fields=1, batch_no=batches[0], do_not_save=True
+		)
+		delivery_note.selling_price_list = "Standard Selling"
+		delivery_note.insert()
+
+		delivery_note.items[0].batch_no = batches[1]
+		delivery_note.save()
+
+		self.assertEqual((delivery_note.items[0].price_list_rate, delivery_note.items[0].rate), (60, 60))
+
 
 def make_order_with_changed_item():
 	"""A saved Sales Order whose row item is changed to one sold in boxes of 12 at 30 a unit."""
