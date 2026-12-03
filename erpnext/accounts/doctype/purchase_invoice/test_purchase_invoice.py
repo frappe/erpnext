@@ -4167,7 +4167,7 @@ class TestPurchaseInvoice(FrappeTestCase, StockTestMixin):
 		pr.submit()
 
 		self.assertEqual(pr.conversion_rate, 6300)
-		self.assertEqual(pr.plc_conversion_rate, 1)
+		self.assertEqual(pr.plc_conversion_rate, 6300)
 		self.assertEqual(pr.base_grand_total, 6300 * 10)
 
 		stock_value_difference = frappe.db.get_value(
