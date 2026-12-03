@@ -1065,6 +1065,14 @@ class TestTransactionDeletionRecord(ERPNextTestSuite):
 		with self.assertRaises(frappe.ValidationError):
 			tdr.insert()
 
+	def test_validation_prevents_excluded_doctypes(self):
+		tdr = frappe.new_doc("Transaction Deletion Record")
+		tdr.company = "_Test Company 7"
+		tdr.append("doctypes_to_delete", {"doctype_name": "Warehouse", "company_field": "company"})
+
+		with self.assertRaises(frappe.ValidationError):
+			tdr.insert()
+
 	def test_csv_export_import(self):
 		"""Test CSV export and import functionality with company_field column"""
 		company = "_Test Company 7"
