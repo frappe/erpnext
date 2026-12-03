@@ -93,6 +93,8 @@ async function update_time_slots(selected_date, selected_timezone) {
 	let timeslot_container = document.getElementById("timeslot-container");
 	window.slots = await get_time_slots(selected_date, selected_timezone);
 	clear_time_slots();
+	window.selected_time = null;
+	hide_next_button();
 	if (window.slots.length <= 0) {
 		let message_div = document.createElement("p");
 		message_div.innerHTML = __("There are no slots available on this date");
@@ -143,16 +145,11 @@ function select_time() {
 	if (this.classList.contains("unavailable")) {
 		return;
 	}
-	let selected_element = document.getElementsByClassName("selected");
-	if (!(selected_element.length > 0)) {
-		this.classList.add("selected");
-		show_next_button();
-		return;
+	for (const selected_element of Array.from(document.getElementsByClassName("selected"))) {
+		selected_element.classList.remove("selected");
 	}
-	selected_element = selected_element[0];
-	window.selected_time = this.id;
-	selected_element.classList.remove("selected");
 	this.classList.add("selected");
+	window.selected_time = this.id;
 	show_next_button();
 }
 
@@ -163,6 +160,8 @@ function set_default_timeslot() {
 		const timeslot = timeslots[i];
 		if (!timeslot.classList.contains("unavailable")) {
 			timeslot.classList.add("selected");
+			window.selected_time = timeslot.id;
+			show_next_button();
 			break;
 		}
 	}
