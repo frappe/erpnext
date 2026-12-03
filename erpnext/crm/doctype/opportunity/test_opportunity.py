@@ -61,6 +61,15 @@ class TestOpportunity(ERPNextTestSuite):
 		doc = frappe.get_doc("Opportunity", doc.name)
 		self.assertEqual(doc.status, "Quotation")
 
+	def test_item_uom_defaults_to_stock_uom(self):
+		opportunity = make_opportunity(with_items=1, do_not_save=True)
+		opportunity.items[0].uom = None
+		opportunity.insert()
+
+		self.assertEqual(
+			opportunity.items[0].uom, frappe.db.get_value("Item", opportunity.items[0].item_code, "stock_uom")
+		)
+
 	def test_expired_quotation_reopens_opportunity(self):
 		opp = make_opportunity(with_items=0)
 		submit_quotation(opp, transaction_date=add_days(today(), -5), valid_till=add_days(today(), -1))
@@ -628,7 +637,8 @@ def make_opportunity(**args):
 			},
 		)
 
-	opp_doc.insert()
+	if not args.do_not_save:
+		opp_doc.insert()
 	return opp_doc
 
 
