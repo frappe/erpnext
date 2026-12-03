@@ -151,8 +151,9 @@ class MaterialRequest(BuyingController):
 					)
 
 	def set_item_amounts(self):
+		precision = self.precision("amount", "items")
 		for item in self.items:
-			item.amount = flt(flt(item.qty) * flt(item.rate), item.precision("amount"))
+			item.amount = flt(flt(item.qty) * flt(item.rate), precision)
 
 	def validate(self):
 		self.clear_source_warehouse()
