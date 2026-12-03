@@ -420,7 +420,7 @@ class TransactionBase(StatusUpdater):
 			self.calculate_taxes_and_totals()
 
 	def refresh_changed_items(self):
-		"""Rows whose item or UOM changed since the last save are refreshed, as the form does."""
+		"""Rows whose item, UOM, batch or price list changed since the last save are refreshed, as the form does."""
 		before = self.get_doc_before_save()
 		# Material Request's form fetches item details its own way
 		if not before or self.doctype == "Material Request":
