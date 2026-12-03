@@ -1939,7 +1939,11 @@ class StockController(AccountsController):
 		return serialized_items
 
 	def validate_warehouse(self):
-		from erpnext.stock.utils import validate_disabled_warehouse, validate_warehouse_company
+		from erpnext.stock.utils import (
+			is_group_warehouse,
+			validate_disabled_warehouse,
+			validate_warehouse_company,
+		)
 
 		warehouses = list(set(d.warehouse for d in self.get("items") if getattr(d, "warehouse", None)))
 
@@ -1958,6 +1962,7 @@ class StockController(AccountsController):
 		for w in warehouses:
 			validate_disabled_warehouse(w)
 			validate_warehouse_company(w, self.company)
+			is_group_warehouse(w)
 
 	def update_billing_percentage(self, update_modified=True):
 		target_ref_field = "amount"
