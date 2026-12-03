@@ -167,25 +167,23 @@ class TestTimesheet(ERPNextTestSuite):
 		self.assertEqual(timesheet.time_logs[0].billing_hours, 3)
 
 	def test_rates_follow_a_changed_employee(self):
-		emp = make_employee("test_employee_6@salary.com", company="_Test Company")
-		other = make_employee("test_employee_7@salary.com", company="_Test Company")
-		if not frappe.db.exists("Activity Cost", {"employee": other, "activity_type": "_Test Activity Type"}):
-			frappe.get_doc(
-				{
-					"doctype": "Activity Cost",
-					"employee": other,
-					"activity_type": "_Test Activity Type",
-					"billing_rate": 70,
-					"costing_rate": 30,
-				}
-			).insert()
-		timesheet = make_timesheet(emp, simulate=True, is_billable=1, do_not_submit=True)
+		timesheet, other = make_timesheet_and_employee_with_rates()
 
 		timesheet.employee = other
 		timesheet.save()
 
 		row = timesheet.time_logs[0]
 		self.assertEqual((row.billing_rate, row.costing_rate), (70, 30))
+
+	def test_rate_changed_with_the_employee_is_kept(self):
+		timesheet, other = make_timesheet_and_employee_with_rates()
+
+		timesheet.employee = other
+		timesheet.time_logs[0].billing_rate = 55
+		timesheet.save()
+
+		row = timesheet.time_logs[0]
+		self.assertEqual((row.billing_rate, row.costing_rate), (55, 30))
 
 	def test_company_currency_timesheet_resets_a_foreign_exchange_rate(self):
 		emp = make_employee("test_employee_6@salary.com", company="_Test Company")
@@ -1193,6 +1191,23 @@ def patch_usd_rate(inr_per_usd):
 		return inr_per_usd if from_currency == "USD" else 1 / inr_per_usd
 
 	return patch("erpnext.projects.doctype.timesheet.timesheet.get_exchange_rate", get_exchange_rate)
+
+
+def make_timesheet_and_employee_with_rates():
+	"""A draft timesheet, and another employee with an Activity Cost of 70 billing and 30 costing."""
+	emp = make_employee("test_employee_6@salary.com", company="_Test Company")
+	other = make_employee("test_employee_7@salary.com", company="_Test Company")
+	if not frappe.db.exists("Activity Cost", {"employee": other, "activity_type": "_Test Activity Type"}):
+		frappe.get_doc(
+			{
+				"doctype": "Activity Cost",
+				"employee": other,
+				"activity_type": "_Test Activity Type",
+				"billing_rate": 70,
+				"costing_rate": 30,
+			}
+		).insert()
+	return make_timesheet(emp, simulate=True, is_billable=1, do_not_submit=True), other
 
 
 def update_activity_type(activity_type):
