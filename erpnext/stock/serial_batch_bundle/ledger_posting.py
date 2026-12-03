@@ -154,6 +154,13 @@ class SerialBatchBundle:
 		if self.sle.actual_qty > 0:
 			return {}
 
+		# names first: an OR of two IN subqueries makes MariaDB scan all bundle entries
+		bundles = self.get_bundles_on_voucher_rows(self.child_doctype) + self.get_bundles_on_voucher_rows(
+			"Packed Item"
+		)
+		if not bundles:
+			return {}
+
 		bundle = frappe.qb.DocType("Serial and Batch Bundle")
 		entry = frappe.qb.DocType("Serial and Batch Entry")
 		entries = (
@@ -162,10 +169,7 @@ class SerialBatchBundle:
 			.on(entry.parent == bundle.name)
 			.select(entry.serial_no, entry.batch_no, entry.qty, bundle.warehouse)
 			.where(
-				(
-					bundle.name.isin(self.get_bundles_on_voucher_rows(self.child_doctype))
-					| bundle.name.isin(self.get_bundles_on_voucher_rows("Packed Item"))
-				)
+				bundle.name.isin(bundles)
 				& (bundle.item_code == self.item_code)
 				& (bundle.type_of_transaction == "Outward")
 				& (bundle.docstatus == 0)
@@ -185,8 +189,13 @@ class SerialBatchBundle:
 		return (
 			frappe.qb.from_(row)
 			.select(row.serial_and_batch_bundle)
-			.where((row.parenttype == self.sle.voucher_type) & (row.parent == self.sle.voucher_no))
-		)
+			.where(
+				(row.parenttype == self.sle.voucher_type)
+				& (row.parent == self.sle.voucher_no)
+				& row.serial_and_batch_bundle.isnotnull()
+				& (row.serial_and_batch_bundle != "")
+			)
+		).run(pluck=True)
 
 	def validate_actual_qty(self, sn_doc):
 		link = get_link_to_form("Serial and Batch Bundle", sn_doc.name)
