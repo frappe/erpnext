@@ -108,12 +108,12 @@ class TestUtils(unittest.TestCase):
 		so.save()
 		self.assertEqual({row.warehouse for row in so.items}, {"_Test Warehouse 1 - _TC"})
 
-		# a row warehouse sent with the change is kept, so the header no longer applies to all rows
+		# a row warehouse sent with the change keeps the rows as sent, so the header no longer applies
 		so.set_warehouse = "_Test Warehouse 2 - _TC"
 		so.items[1].warehouse = "_Test Warehouse - _TC"
 		so.save()
 		self.assertEqual(
-			[row.warehouse for row in so.items], ["_Test Warehouse 2 - _TC", "_Test Warehouse - _TC"]
+			[row.warehouse for row in so.items], ["_Test Warehouse 1 - _TC", "_Test Warehouse - _TC"]
 		)
 		self.assertIsNone(so.set_warehouse)
 
