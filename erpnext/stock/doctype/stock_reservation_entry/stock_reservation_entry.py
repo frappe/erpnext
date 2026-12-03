@@ -711,10 +711,7 @@ class StockReservationEntry(Document):
 			and not self.from_voucher_type
 			and self.get("_action") == "submit"
 		):
-			# a Subcontracting Order reserves and sends what it took over, so new reservations leave it out
-			voucher_delivered_qty = flt(
-				frappe.db.get_value("Work Order Item", self.voucher_detail_no, "subcontracted_qty")
-			)
+			voucher_delivered_qty = self.get_work_order_row_used_qty()
 
 		allowed_qty = min(self.available_qty, (self.voucher_qty - voucher_delivered_qty - total_reserved_qty))
 		allowed_qty = flt(allowed_qty, self.precision("reserved_qty"))
@@ -764,6 +761,27 @@ class StockReservationEntry(Document):
 		if qty_to_be_reserved <= self.delivered_qty:
 			msg = _("Reserved Qty should be greater than Delivered Qty.")
 			frappe.throw(msg)
+
+	def get_work_order_row_used_qty(self) -> float:
+		"""Qty of the Work Order row a Subcontracting Order took over or moved to WIP without a reservation."""
+		subcontracted_qty, transferred_qty = frappe.db.get_value(
+			"Work Order Item", self.voucher_detail_no, ["subcontracted_qty", "transferred_qty"]
+		)
+
+		sre = frappe.qb.DocType("Stock Reservation Entry")
+		reserved_in_wip_qty = (
+			frappe.qb.from_(sre)
+			.select(Sum(sre.reserved_qty))
+			.where(
+				(sre.docstatus == 1)
+				& (sre.voucher_type == self.voucher_type)
+				& (sre.voucher_no == self.voucher_no)
+				& (sre.voucher_detail_no == self.voucher_detail_no)
+				& (sre.from_voucher_type == "Stock Entry")
+			)
+		).run()[0][0]
+
+		return flt(subcontracted_qty) + max(flt(transferred_qty) - flt(reserved_in_wip_qty), 0)
 
 	def get_total_reserved_qty(self) -> float:
 		"""Returns the qty other entries hold against the voucher row."""
