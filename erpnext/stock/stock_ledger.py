@@ -2717,6 +2717,9 @@ def get_sle_against_current_voucher(kwargs):
 	if not kwargs.get("cancelled"):
 		query = query.where(doctype.creation == kwargs.creation)
 
+	if frappe.db.db_type == "mariadb":
+		query = query.force_index("item_code_warehouse_posting_datetime_creation_index")
+
 	return query.run(as_dict=True)
 
 

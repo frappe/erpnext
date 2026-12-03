@@ -2042,6 +2042,30 @@ class TestStockLedgerEntry(ERPNextTestSuite, StockTestMixin):
 			[("range", "item_code_warehouse_posting_datetime_creation_index")],
 		)
 
+	def test_locking_read_of_current_voucher_sle_scans_only_its_item_warehouse(self):
+		from erpnext.stock.stock_ledger import get_sle_against_current_voucher
+
+		if frappe.db.db_type != "mariadb":
+			return
+
+		receipt = make_stock_entry(
+			item_code=make_item().name, to_warehouse="_Test Warehouse - _TC", qty=5, rate=10
+		)
+		sle = frappe.get_last_doc("Stock Ledger Entry", filters={"voucher_no": receipt.name})
+
+		rows = get_sle_against_current_voucher(
+			frappe._dict(
+				item_code=sle.item_code,
+				warehouse=sle.warehouse,
+				posting_datetime=sle.posting_datetime,
+				creation=sle.creation,
+			)
+		)
+		self.assertEqual([row.name for row in rows], [sle.name])
+
+		plan = frappe.db.sql(f"explain {frappe.db.last_query}", as_dict=True)
+		self.assertEqual([row.key for row in plan], ["item_code_warehouse_posting_datetime_creation_index"])
+
 	def test_repost_keeps_the_fifo_lot_of_a_serial_finished_good(self):
 		from erpnext.stock.doctype.repost_item_valuation.repost_item_valuation import repost_entries
 
