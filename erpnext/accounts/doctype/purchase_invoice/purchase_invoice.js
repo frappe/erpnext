@@ -693,6 +693,7 @@ frappe.ui.form.on("Purchase Invoice", {
 	make_lcv(frm) {
 		frappe.call({
 			method: "erpnext.stock.doctype.purchase_receipt.purchase_receipt.make_lcv",
+			type: "GET",
 			args: {
 				doctype: frm.doc.doctype,
 				docname: frm.doc.name,
@@ -750,6 +751,7 @@ frappe.ui.form.on("Purchase Invoice", {
 		if (frm.doc.company) {
 			frappe.call({
 				method: "erpnext.accounts.party.get_party_account",
+				type: "GET",
 				args: {
 					party_type: "Supplier",
 					party: frm.doc.supplier,

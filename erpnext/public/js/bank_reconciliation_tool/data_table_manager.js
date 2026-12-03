@@ -19,6 +19,7 @@ erpnext.accounts.bank_reconciliation.DataTableManager = class DataTableManager {
 		const me = this;
 		frappe.call({
 			method: "erpnext.accounts.doctype.bank_reconciliation_tool.bank_reconciliation_tool.get_bank_transactions",
+			type: "GET",
 			args: {
 				bank_account: this.bank_account,
 				from_date: this.bank_statement_from_date,
@@ -192,6 +193,7 @@ erpnext.accounts.bank_reconciliation.DataTableManager = class DataTableManager {
 		if (this.bank_account && this.bank_statement_to_date) {
 			return frappe.call({
 				method: "erpnext.accounts.doctype.bank_reconciliation_tool.bank_reconciliation_tool.get_account_balance",
+				type: "GET",
 				args: {
 					bank_account: this.bank_account,
 					till_date: this.bank_statement_to_date,

@@ -484,6 +484,7 @@ erpnext.accounts.SalesInvoiceController = class SalesInvoiceController extends (
 		if (this.frm.doc.customer) {
 			frappe.call({
 				method: "erpnext.accounts.doctype.sales_invoice.sales_invoice.get_loyalty_programs",
+				type: "GET",
 				args: {
 					customer: this.frm.doc.customer,
 				},
@@ -509,6 +510,7 @@ erpnext.accounts.SalesInvoiceController = class SalesInvoiceController extends (
 		if (this.frm.doc.debit_to) {
 			me.frm.call({
 				method: "frappe.client.get_value",
+				type: "QUERY",
 				args: {
 					doctype: "Account",
 					fieldname: "account_currency",
@@ -942,6 +944,7 @@ frappe.ui.form.on("Sales Invoice", {
 		} else {
 			frappe.call({
 				method: "erpnext.accounts.doctype.loyalty_program.loyalty_program.get_redeemption_factor",
+				type: "GET",
 				args: {
 					loyalty_program: frm.doc.loyalty_program,
 				},
@@ -987,6 +990,7 @@ frappe.ui.form.on("Sales Invoice", {
 		if (frm.doc.customer && frm.doc.redeem_loyalty_points) {
 			frappe.call({
 				method: "erpnext.accounts.doctype.loyalty_program.loyalty_program.get_loyalty_program_details",
+				type: "GET",
 				args: {
 					customer: frm.doc.customer,
 					loyalty_program: frm.doc.loyalty_program,
@@ -1110,6 +1114,7 @@ frappe.ui.form.on("Sales Invoice", {
 
 		return frappe.call({
 			method: "erpnext.setup.utils.get_exchange_rate",
+			type: "GET",
 			args: {
 				from_currency,
 				to_currency,
@@ -1189,6 +1194,7 @@ frappe.ui.form.on("Sales Invoice Payment", {
 var set_timesheet_detail_rate = function (cdt, cdn, currency, timelog) {
 	frappe.call({
 		method: "erpnext.projects.doctype.timesheet.timesheet.get_timesheet_detail_rate",
+		type: "GET",
 		args: {
 			timelog: timelog,
 			currency: currency,

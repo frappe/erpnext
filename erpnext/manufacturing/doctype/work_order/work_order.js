@@ -118,6 +118,7 @@ frappe.ui.form.on("Work Order", {
 		if (frm.doc.docstatus == 0 && frm.doc.bom_no) {
 			frappe.call({
 				method: "erpnext.manufacturing.doctype.work_order.work_order.check_if_scrap_warehouse_mandatory",
+				type: "GET",
 				args: {
 					bom_no: frm.doc.bom_no,
 				},
@@ -613,6 +614,7 @@ frappe.ui.form.on("Work Order", {
 		if (frm.doc.production_item) {
 			frappe.call({
 				method: "erpnext.manufacturing.doctype.work_order.work_order.get_item_details",
+				type: "QUERY",
 				args: {
 					item: frm.doc.production_item,
 					project: frm.doc.project,
@@ -707,6 +709,7 @@ frappe.ui.form.on("Work Order Item", {
 		} else if (row.source_warehouse) {
 			frappe.call({
 				method: "erpnext.stock.utils.get_latest_stock_qty",
+				type: "GET",
 				args: {
 					item_code: row.item_code,
 					warehouse: row.source_warehouse,
@@ -729,6 +732,7 @@ frappe.ui.form.on("Work Order Item", {
 		if (row.item_code) {
 			frappe.call({
 				method: "erpnext.stock.doctype.item.item.get_item_details",
+				type: "GET",
 				args: {
 					item_code: row.item_code,
 					company: frm.doc.company,
@@ -1042,6 +1046,7 @@ erpnext.work_order = {
 			let company = frm.doc.company;
 			frappe.call({
 				method: "erpnext.manufacturing.doctype.work_order.work_order.get_default_warehouse",
+				type: "GET",
 				args: {
 					company: company,
 				},

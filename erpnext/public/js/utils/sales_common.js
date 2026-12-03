@@ -136,6 +136,7 @@ erpnext.sales_common = {
 				if (this.frm.doc.company) {
 					frappe.call({
 						method: "erpnext.setup.doctype.company.company.get_default_company_address",
+						type: "GET",
 						args: {
 							name: this.frm.doc.company,
 							existing_address: this.frm.doc.company_address || "",
@@ -211,7 +212,8 @@ erpnext.sales_common = {
 							"erpnext.setup.doctype.sales_partner.sales_partner.get_commission_rate",
 							{
 								sales_partner: partner,
-							}
+							},
+							"GET"
 					  )
 					: 0;
 				if (partner === this.frm.doc.sales_partner) {
@@ -294,7 +296,8 @@ erpnext.sales_common = {
 				const commission_rate = sales_person
 					? await frappe.xcall(
 							"erpnext.setup.doctype.sales_person.sales_person.get_commission_rate",
-							{ sales_person }
+							{ sales_person },
+							"GET"
 					  )
 					: 0;
 				if (row.sales_person !== sales_person) return;
@@ -454,6 +457,7 @@ erpnext.sales_common = {
 				if (this.frm.doc.company_address) {
 					frappe.call({
 						method: "frappe.contacts.doctype.address.address.get_address_display",
+						type: "GET",
 						args: { address_dict: this.frm.doc.company_address },
 						callback: function (r) {
 							if (r.message) {
@@ -571,6 +575,7 @@ erpnext.sales_common = {
 					if (this.frm.doc.project) {
 						frappe.call({
 							method: "erpnext.projects.doctype.project.project.get_cost_center_name",
+							type: "GET",
 							args: { project: this.frm.doc.project },
 							callback: function (r, rt) {
 								if (!r.exc) {

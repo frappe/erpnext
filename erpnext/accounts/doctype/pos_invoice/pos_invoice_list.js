@@ -35,6 +35,7 @@ frappe.listview_settings["POS Invoice"] = {
 			const invoices = me.get_checked_items();
 			frappe.call({
 				method: "erpnext.accounts.doctype.pos_invoice.pos_invoice.make_merge_log",
+				type: "QUERY",
 				freeze: true,
 				args: {
 					invoices: invoices,

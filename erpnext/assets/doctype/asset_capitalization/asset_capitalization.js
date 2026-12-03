@@ -144,6 +144,7 @@ erpnext.assets.AssetCapitalization = class AssetCapitalization extends erpnext.s
 		if (target_asset) {
 			return me.frm.call({
 				method: "erpnext.assets.doctype.asset_capitalization.asset_capitalization.get_items_tagged_to_wip_composite_asset",
+				type: "QUERY",
 				args: {
 					params: {
 						target_asset: target_asset,
@@ -288,6 +289,7 @@ erpnext.assets.AssetCapitalization = class AssetCapitalization extends erpnext.s
 		if (me.frm.doc.target_item_code) {
 			return me.frm.call({
 				method: "erpnext.assets.doctype.asset_capitalization.asset_capitalization.get_target_item_details",
+				type: "QUERY",
 				args: {
 					item_code: me.frm.doc.target_item_code,
 					company: me.frm.doc.company,
@@ -307,6 +309,7 @@ erpnext.assets.AssetCapitalization = class AssetCapitalization extends erpnext.s
 		if (me.frm.doc.target_asset) {
 			return me.frm.call({
 				method: "erpnext.assets.doctype.asset_capitalization.asset_capitalization.get_target_asset_details",
+				type: "QUERY",
 				args: {
 					asset: me.frm.doc.target_asset,
 					company: me.frm.doc.company,
@@ -326,6 +329,7 @@ erpnext.assets.AssetCapitalization = class AssetCapitalization extends erpnext.s
 		if (row && row.item_code) {
 			return me.frm.call({
 				method: "erpnext.assets.doctype.asset_capitalization.asset_capitalization.get_consumed_stock_item_details",
+				type: "QUERY",
 				child: row,
 				args: {
 					ctx: {
@@ -358,6 +362,7 @@ erpnext.assets.AssetCapitalization = class AssetCapitalization extends erpnext.s
 		if (row && row.asset) {
 			return me.frm.call({
 				method: "erpnext.assets.doctype.asset_capitalization.asset_capitalization.get_consumed_asset_details",
+				type: "QUERY",
 				child: row,
 				args: {
 					ctx: {
@@ -385,6 +390,7 @@ erpnext.assets.AssetCapitalization = class AssetCapitalization extends erpnext.s
 		if (row && row.item_code) {
 			return me.frm.call({
 				method: "erpnext.assets.doctype.asset_capitalization.asset_capitalization.get_service_item_details",
+				type: "QUERY",
 				child: row,
 				args: {
 					ctx: {
