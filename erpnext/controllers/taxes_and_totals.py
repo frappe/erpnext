@@ -893,6 +893,10 @@ class calculate_taxes_and_totals:
 		return self.adjust_grand_total_for_inclusive_tax()
 
 	def adjust_grand_total_for_inclusive_tax(self):
+		# a net total discount also lowers the tax, so the inclusive total has nothing to match
+		if self.discount_amount_applied and self.doc.apply_discount_on == "Net Total":
+			return
+
 		# if any inclusive taxes and diff
 		if self.doc.get("taxes") and any(cint(t.included_in_print_rate) for t in self.doc.get("taxes")):
 			last_tax = self.doc.get("taxes")[-1]
