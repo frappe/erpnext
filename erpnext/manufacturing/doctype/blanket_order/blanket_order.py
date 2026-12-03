@@ -71,6 +71,17 @@ class BlanketOrder(Document):
 		self.set_currency()
 		self.set_conversion_rate()
 		blanket_order_pricing.set_price_list(self)
+		self.set_missing_rates()
+
+	def set_missing_rates(self):
+		"""Rows sent without a rate take it from the price list, as the form does."""
+		rows = {row.name: row for row in self.items if row.item_code and not flt(row.rate)}
+		if not rows:
+			return
+
+		for rate_details in blanket_order_pricing.get_price_list_rates(self):
+			if row := rows.get(rate_details.pop("name")):
+				row.update(rate_details)
 
 	def validate(self):
 		validate_terms_and_conditions(
