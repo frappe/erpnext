@@ -514,7 +514,9 @@ class Item(Document):
 		if self.has_serial_no == 1 and self.is_stock_item == 0 and not self.is_fixed_asset:
 			frappe.throw(_("'Has Serial No' can not be 'Yes' for non-stock item"))
 
-		if not self.is_stock_item and self.has_value_changed("is_stock_item"):
+		if not self.is_stock_item and any(
+			self.has_value_changed(field) for field in ("is_stock_item", "has_batch_no", "create_new_batch")
+		):
 			self.has_batch_no = self.create_new_batch = 0
 
 		if self.has_serial_no == 0 and self.serial_no_series:
