@@ -2148,6 +2148,29 @@ class TestPaymentEntry(ERPNextTestSuite):
 			self.assertIn(readable_si.name, vouchers)
 			self.assertNotIn(si.name, vouchers)
 
+	def test_outstanding_documents_filtered_by_voucher(self):
+		si = create_sales_invoice(qty=1, rate=100)
+		pe = get_payment_entry(si.doctype, si.name, bank_account="_Test Bank - _TC")
+		pe.reference_no, pe.reference_date = "1", nowdate()
+		pe.paid_amount = pe.received_amount = 60
+		pe.references[0].allocated_amount = 60
+		pe.submit()
+		credit_note = create_sales_invoice(qty=-1, rate=100, is_return=1)
+
+		args = {
+			"company": si.company,
+			"party_type": "Customer",
+			"party": si.customer,
+			"party_account": si.debit_to,
+			"get_outstanding_invoices": True,
+			"voucher_type": "Sales Invoice",
+		}
+		references = get_outstanding_reference_documents({**args, "voucher_no": si.name})
+		self.assertEqual([(r.voucher_no, r.outstanding_amount) for r in references], [(si.name, 40)])
+
+		references = get_outstanding_reference_documents({**args, "voucher_no": credit_note.name})
+		self.assertEqual([r.voucher_no for r in references], [credit_note.name])
+
 	def test_exchange_gain_loss_split_accounts(self):
 		gain_account = create_account(
 			account_name="_Test Exchange Gain",
