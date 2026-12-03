@@ -2544,9 +2544,9 @@ def _get_outstanding_reference_documents(args, validate=False):
 
 	# Get positive outstanding sales /purchase invoices
 	condition = ""
+	vouchers = args.get("vouchers") or None
 	if args.get("voucher_type") and args.get("voucher_no"):
-		common_filter.append(ple.voucher_type == args["voucher_type"])
-		common_filter.append(ple.voucher_no == args["voucher_no"])
+		vouchers = [frappe._dict(voucher_type=args["voucher_type"], voucher_no=args["voucher_no"])]
 
 	# Add cost center condition
 	if args.get("cost_center"):
@@ -2610,7 +2610,7 @@ def _get_outstanding_reference_documents(args, validate=False):
 			min_outstanding=args.get("outstanding_amt_greater_than"),
 			max_outstanding=args.get("outstanding_amt_less_than"),
 			accounting_dimensions=accounting_dimensions_filter,
-			vouchers=args.get("vouchers") or None,
+			vouchers=vouchers,
 		)
 
 		outstanding_invoices = split_invoices_based_on_payment_terms(
