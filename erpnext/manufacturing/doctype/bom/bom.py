@@ -24,6 +24,36 @@ from erpnext.stock.get_item_details import ItemDetailsCtx, get_conversion_factor
 form_grid_templates = {"items": "templates/form_grid/item_grid.html"}
 
 
+<<<<<<< HEAD
+=======
+# Backward-compatible re-exports: these were moved to mapper.py / services/.
+# Re-importing here preserves whitelist dotted-paths and external imports.
+from erpnext.manufacturing.doctype.bom.mapper import (
+	get_bom_diff,
+	get_children,
+	item_query,
+	make_variant_bom,
+)
+from erpnext.manufacturing.doctype.bom.services.costing import (
+	BOMCostingService,
+	get_exploded_good_qty,
+	get_secondary_process_loss_qty,
+)
+from erpnext.manufacturing.doctype.bom.services.exploded_items import (
+	BOMExplodedItemsService,
+)
+from erpnext.manufacturing.doctype.bom.services.operations_cost import (
+	add_additional_cost,
+	add_non_stock_items_cost,
+	add_operating_cost_component_wise,
+	add_operations_cost,
+	get_component_account,
+	get_op_cost_from_sub_assemblies,
+	get_secondary_items_from_sub_assemblies,
+)
+
+
+>>>>>>> c87146a (fix(manufacturing): scale sub-assembly operation time by its process loss)
 class BOMRecursionError(frappe.ValidationError):
 	pass
 
@@ -33,9 +63,11 @@ class BOMTree:
 
 	# specifying the attributes to save resources
 	# ref: https://docs.python.org/3/reference/datamodel.html#slots
-	__slots__ = ["name", "child_items", "is_bom", "item_code", "qty", "exploded_qty", "bom_qty"]
+	__slots__ = ["name", "child_items", "is_bom", "item_code", "qty", "exploded_qty", "bom_qty", "good_qty"]
 
-	def __init__(self, name: str, is_bom: bool = True, exploded_qty: float = 1.0, qty: float = 1) -> None:
+	def __init__(
+		self, name: str, is_bom: bool = True, exploded_qty: float = 1.0, qty: float = 1, is_root: bool = True
+	) -> None:
 		self.name = name  # name of node, BOM number if is_bom else item_code
 		self.child_items: list["BOMTree"] = []  # list of child items
 		self.is_bom = is_bom  # true if the node is a BOM and not a leaf item
@@ -45,18 +77,20 @@ class BOMTree:
 		if not self.is_bom:
 			self.item_code = self.name
 		else:
-			self.__create_tree()
+			self.__create_tree(is_root)
 
-	def __create_tree(self):
+	def __create_tree(self, is_root):
 		bom = frappe.get_cached_doc("BOM", self.name)
 		self.item_code = bom.item
 		self.bom_qty = bom.quantity
+		# a sub-assembly is made in excess of its process loss, as in the exploded items
+		self.good_qty = bom.quantity if is_root else get_exploded_good_qty(bom)
 
 		for item in bom.get("items", []):
-			qty = item.stock_qty / bom.quantity  # quantity per unit
+			qty = item.stock_qty / self.good_qty  # quantity per unit
 			exploded_qty = self.exploded_qty * qty
 			if item.bom_no:
-				child = BOMTree(item.bom_no, exploded_qty=exploded_qty, qty=qty)
+				child = BOMTree(item.bom_no, exploded_qty=exploded_qty, qty=qty, is_root=False)
 				self.child_items.append(child)
 			else:
 				self.child_items.append(
