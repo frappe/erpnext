@@ -267,6 +267,7 @@ class TransactionBase(StatusUpdater):
 
 		        doc.reset_default_field_value("set_from_warehouse", "items", "from_warehouse")
 		"""
+		self.copy_changed_default_field(default_field, child_table, child_table_field)
 		child_table_values = set()
 
 		for row in self.get(child_table):
@@ -338,6 +339,22 @@ class TransactionBase(StatusUpdater):
 		details = frappe._dict(contact_person=self.get("contact_person"))
 		complete_contact_details(details)
 		self.set_values_not_sent(details)
+
+	def copy_changed_default_field(self, default_field: str, child_table: str, child_table_field: str):
+		"""Copy a "Set default X" field changed since the last save to the saved rows that kept
+		their value, as the form does."""
+		before = self.get_doc_before_save()
+		value = self.get(default_field)
+		if not before or not value or before.get(default_field) == value:
+			return
+
+		saved_values = {row.name: row.get(child_table_field) for row in before.get(child_table)}
+		for row in self.get(child_table):
+			if default_field == "set_warehouse" and row.get("delivered_by_supplier"):
+				continue
+
+			if row.name in saved_values and saved_values[row.name] == row.get(child_table_field):
+				row.set(child_table_field, value)
 
 	def validate_currency_for_receivable_payable_and_advance_account(self):
 		if self.doctype in ["Customer", "Supplier"]:
