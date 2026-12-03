@@ -77,14 +77,14 @@ class TimesheetDetail(Document):
 		if not previous or flt(previous.billing_hours) != flt(self.billing_hours):
 			return False
 
-		# saved hours can carry more decimals than hours recalculated from the times
-		previous_hours = (
-			time_diff_in_hours(previous.to_time, previous.from_time)
-			if previous.from_time and previous.to_time
-			else previous.hours
-		)
 		precision = self.precision("hours")
-		return flt(previous_hours, precision) != flt(self.hours, precision)
+		return flt(previous.get_hours(), precision) != flt(self.get_hours(), precision)
+
+	def get_hours(self):
+		"""Hours from the times if set, as entered hours can carry more decimals."""
+		if self.from_time and self.to_time:
+			return time_diff_in_hours(self.to_time, self.from_time)
+		return flt(self.hours)
 
 	def update_cost(
 		self,
