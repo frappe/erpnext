@@ -1182,14 +1182,16 @@ class Asset(AccountsController):
 			return self.get_written_down_value_rate(args, rate_field_precision, on_validate)
 
 	def is_derived_rate_unchanged(self, row) -> bool:
-		"""A rate that was derived, not entered, and that this save did not change."""
+		"""A rate that was derived from the old values, not entered, and that this save did not change."""
 		before = self.get_doc_before_save()
 		previous = before and before.get("finance_books", {"name": row.name})
+		precision = row.precision("rate_of_depreciation")
 		return bool(
 			previous
 			and row.depreciation_method == "Written Down Value"
-			and not previous[0].is_rate_of_depreciation_entered
-			and flt(previous[0].rate_of_depreciation) == flt(row.rate_of_depreciation)
+			and flt(previous[0].rate_of_depreciation, precision) == flt(row.rate_of_depreciation, precision)
+			# rows saved before the entered flag existed have it unset, so judge by the old values
+			and not before.is_entered_depreciation_rate(previous[0])
 		)
 
 	def is_entered_depreciation_rate(self, settings: Document | dict) -> bool:
