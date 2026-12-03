@@ -9987,6 +9987,14 @@ class TestWorkOrder(ERPNextTestSuite):
 		row = wo.required_items[-1]
 		self.assertEqual((row.item_name, row.include_item_in_manufacturing), (added_item.item_name, 1))
 
+		# as the form adds it, with the check cleared by the user
+		wo.append(
+			"required_items",
+			{"item_code": added_item.name, "item_name": added_item.item_name, "required_qty": 1},
+		)
+		wo.save()
+		self.assertEqual(wo.required_items[-1].include_item_in_manufacturing, 0)
+
 	@ERPNextTestSuite.change_settings(
 		"Manufacturing Settings", {"allow_editing_of_items_and_quantities_in_work_order": 1}
 	)
