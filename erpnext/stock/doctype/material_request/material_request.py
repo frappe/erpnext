@@ -180,12 +180,17 @@ class MaterialRequest(BuyingController):
 						).format(actual_so_qty - already_indented, item, so_no)
 					)
 
+	def set_item_amounts(self):
+		for item in self.items:
+			item.amount = flt(flt(item.qty) * flt(item.rate), item.precision("amount"))
+
 	def validate(self):
 		self.clear_source_warehouse()
 		self.validate_material_request_type()
 		super().validate()
 
 		self.validate_schedule_date()
+		self.set_item_amounts()
 		self.check_for_on_hold_or_closed_status("Sales Order", "sales_order")
 		self.validate_with_previous_doc()
 		self.validate_uom_is_integer("uom", "qty")
