@@ -5701,6 +5701,40 @@ class TestJobCard(ERPNextTestSuite):
 		self.assertEqual([bool(log.to_time) for log in job_card.time_logs], [True, False])
 
 	@ERPNextTestSuite.change_settings("Manufacturing Settings", {"disable_capacity_planning": 1})
+	def test_job_card_inserted_without_items_gets_them(self):
+		workstation = make_jc_review_workstation()
+		operation = make_jc_review_operation(workstation)
+		raw_material = make_jc_review_item()
+		wo = make_jc_review_work_order(
+			make_jc_review_item(),
+			[{"item_code": raw_material, "qty": 1, "operation": operation}],
+			[{"operation": operation, "workstation": workstation, "time_in_mins": 60}],
+			transfer_material_against="Job Card",
+		)
+		mapped = get_jc_review_job_cards(wo.name)[0]
+		frappe.delete_doc("Job Card", mapped.name)
+
+		job_card = frappe.get_doc(
+			{
+				"doctype": "Job Card",
+				**{
+					field: mapped.get(field)
+					for field in (
+						"work_order",
+						"operation",
+						"operation_id",
+						"workstation",
+						"for_quantity",
+						"company",
+						"wip_warehouse",
+					)
+				},
+			}
+		).insert()
+
+		self.assertEqual([row.item_code for row in job_card.items], [raw_material])
+
+	@ERPNextTestSuite.change_settings("Manufacturing Settings", {"disable_capacity_planning": 1})
 	def test_pending_qty_cannot_exceed_what_is_left(self):
 		workstation = make_jc_review_workstation()
 		operation = make_jc_review_operation(workstation)
