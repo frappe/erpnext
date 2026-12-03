@@ -648,14 +648,28 @@ class BOM(WebsiteGenerator):
 				)
 
 	def update_stock_qty(self):
+<<<<<<< HEAD
 		for m in self.get("items"):
 			if not m.conversion_factor:
+=======
+		for m in self.get("items") + self.get("secondary_items"):
+			if not m.conversion_factor or self.is_uom_changed(m):
+>>>>>>> 9dce7bc (fix: refetch BOM item conversion factor when the item or UOM changes)
 				m.conversion_factor = flt(get_conversion_factor(m.item_code, m.uom)["conversion_factor"])
 			if m.uom and m.qty:
 				m.stock_qty = flt(m.conversion_factor) * flt(m.qty)
 			if not m.uom and m.stock_uom:
 				m.uom = m.stock_uom
 				m.qty = m.stock_qty
+
+	def is_uom_changed(self, row):
+		"""Item or UOM changed but the conversion factor did not, e.g. through the API."""
+		before = self.get_doc_before_save()
+		previous = before and before.get(row.parentfield, {"name": row.name})
+		if not previous or flt(previous[0].conversion_factor) != flt(row.conversion_factor):
+			return False
+
+		return (previous[0].item_code, previous[0].uom) != (row.item_code, row.uom)
 
 	def validate_uom_is_interger(self):
 		from erpnext.utilities.transaction_base import validate_uom_is_integer
