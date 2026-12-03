@@ -7,6 +7,15 @@ import frappe.share
 from frappe import _
 from frappe.utils import cint, flt, get_time, now_datetime
 
+<<<<<<< HEAD
+=======
+from erpnext.accounts.doctype.accounting_dimension.accounting_dimension import get_dimensions
+from erpnext.accounts.doctype.pricing_rule.pricing_rule import (
+	reset_pricing_rule_details,
+	validate_pricing_context,
+)
+from erpnext.accounts.party import complete_contact_details
+>>>>>>> a834045 (fix: keep contact details in step with the contact person on save)
 from erpnext.controllers.status_updater import StatusUpdater
 from erpnext.setup.doctype.uom.uom import validate_uoms_are_enabled
 
@@ -290,6 +299,26 @@ class TransactionBase(StatusUpdater):
 
 		# the save checked User Permissions on the rows before this copy
 		self.check_permission("write")
+
+	def set_values_not_sent(self, values: dict) -> None:
+		for fieldname, value in values.items():
+			if self.meta.has_field(fieldname) and not self.is_value_sent(fieldname):
+				self.set(fieldname, value)
+
+	def is_value_sent(self, fieldname: str) -> bool:
+		"""On insert a set value, on save a changed one."""
+		before_save = self.get_doc_before_save()
+		return bool(self.get(fieldname) != before_save.get(fieldname) if before_save else self.get(fieldname))
+
+	def set_contact_details(self) -> None:
+		"""Contact fields follow the contact person, as the form does."""
+		if not self.has_value_changed("contact_person"):
+			return
+
+		details = frappe._dict(contact_person=self.get("contact_person"))
+		complete_contact_details(details)
+		del details["contact_person"]
+		self.set_values_not_sent(details)
 
 	def validate_currency_for_receivable_payable_and_advance_account(self):
 		if self.doctype in ["Customer", "Supplier"]:
