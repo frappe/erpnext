@@ -192,11 +192,20 @@ class SubcontractingReceipt(SubcontractingController):
 			row_filter=lambda row: not row.is_scrap_item,
 		)
 
+<<<<<<< HEAD
 		# a return takes back the scrap rows of the receipt as they were received
 		if self.is_return:
 			self.set_scrap_item_references_for_return()
 		elif self.is_new() and self.get("_action") == "save" and not frappe.flags.in_test:
 			self.get_scrap_items()
+=======
+		self.set_missing_values()
+		# after set_missing_values, so the secondary rates are computed from the same
+		# calculated per-qty costs the Get Secondary Items button uses, and before
+		# validate_return, so a return validates the rows it saves
+		if self.is_new() and self.get("_action") in ("save", "submit") and not frappe.in_test:
+			self.get_secondary_items(recalculate_rate=True)
+>>>>>>> 00dd421 (fix: add secondary items to a subcontracting receipt inserted as submitted)
 
 		self.set_missing_values()
 		self.validate_with_previous_doc()
