@@ -654,13 +654,6 @@ def get_accountwise_gle(filters, accounting_dimensions, gl_entries, gle_map):
 				else:
 					update_value_in_dict(consolidated_gle, key, gle)
 
-		if filters.get("include_dimensions"):
-			dimensions = [*accounting_dimensions, "cost_center", "project"]
-
-			for dimension in dimensions:
-				if val := gle.get(dimension):
-					gle[dimension] = _(val)
-
 	for value in consolidated_gle.values():
 		update_value_in_dict(totals, "total", value)
 		update_value_in_dict(totals, "closing", value)
@@ -842,14 +835,34 @@ def get_columns(filters):
 		)
 
 	if filters.get("include_dimensions"):
-		columns.append({"label": _("Project"), "options": "Project", "fieldname": "project", "width": 100})
+		columns.append(
+			{
+				"label": _("Project"),
+				"fieldname": "project",
+				"fieldtype": "Link",
+				"options": "Project",
+				"width": 100,
+			}
+		)
 
 		for dim in get_accounting_dimensions(as_list=False):
 			columns.append(
-				{"label": _(dim.label), "options": dim.label, "fieldname": dim.fieldname, "width": 100}
+				{
+					"label": _(dim.label),
+					"fieldname": dim.fieldname,
+					"fieldtype": "Link",
+					"options": dim.document_type,
+					"width": 100,
+				}
 			)
 		columns.append(
-			{"label": _("Cost Center"), "options": "Cost Center", "fieldname": "cost_center", "width": 100}
+			{
+				"label": _("Cost Center"),
+				"fieldname": "cost_center",
+				"fieldtype": "Link",
+				"options": "Cost Center",
+				"width": 100,
+			}
 		)
 
 	columns.extend(
