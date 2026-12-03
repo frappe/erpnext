@@ -425,17 +425,14 @@ class SerialBatchBundle:
 				"Packed Item", {"parent_detail_docname": self.sle.voucher_detail_no}, update_values
 			)
 
-		frappe.db.set_value(
+		bundles = frappe.get_all(
 			"Serial and Batch Bundle",
-			{"voucher_no": self.sle.voucher_no, "voucher_type": self.sle.voucher_type},
-			{"is_cancelled": 1},
+			filters={"voucher_no": self.sle.voucher_no, "voucher_type": self.sle.voucher_type},
+			pluck="name",
 		)
-
-		frappe.db.set_value(
-			"Serial and Batch Entry",
-			{"voucher_no": self.sle.voucher_no, "voucher_type": self.sle.voucher_type},
-			{"is_cancelled": 1},
-		)
+		if bundles:
+			frappe.db.set_value("Serial and Batch Bundle", {"name": ("in", bundles)}, {"is_cancelled": 1})
+			frappe.db.set_value("Serial and Batch Entry", {"parent": ("in", bundles)}, {"is_cancelled": 1})
 
 		if self.sle.serial_and_batch_bundle:
 			frappe.get_cached_doc(

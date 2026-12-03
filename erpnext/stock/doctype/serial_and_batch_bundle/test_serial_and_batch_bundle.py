@@ -554,6 +554,32 @@ class TestSerialandBatchBundle(ERPNextTestSuite):
 			self.assertEqual(flt(entry.incoming_rate), 100)
 			self.assertEqual(flt(entry.stock_value_difference), 100)
 
+	def test_cancel_marks_bundle_entries_cancelled_by_parent(self):
+		item_code = make_item(
+			"_Test Serial Cancel By Parent Item",
+			{"has_serial_no": 1, "serial_no_series": "TEST-SER-CNP-.#####", "is_stock_item": 1},
+		).name
+		receipt = make_stock_entry(item_code=item_code, qty=3, rate=100, target="_Test Warehouse - _TC")
+		bundle = receipt.items[0].serial_and_batch_bundle
+
+		with patch.object(frappe.db, "sql", wraps=frappe.db.sql) as queries:
+			receipt.cancel()
+
+		entry_updates = [
+			" ".join(str(call.args[0]).split())
+			for call in queries.call_args_list
+			if str(call.args[0]).startswith("UPDATE `tabSerial and Batch Entry`")
+		]
+		self.assertTrue(entry_updates)
+		for query in entry_updates:
+			self.assertNotIn("`voucher_no`=", query)
+
+		self.assertEqual(frappe.db.get_value("Serial and Batch Bundle", bundle, "is_cancelled"), 1)
+		self.assertEqual(
+			frappe.get_all("Serial and Batch Entry", filters={"parent": bundle}, pluck="is_cancelled"),
+			[1, 1, 1],
+		)
+
 	def test_bundle_submit_updates_entries_in_one_query(self):
 		item_code = make_item(
 			"_Test Serial Submit Update Item",
