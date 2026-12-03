@@ -184,9 +184,10 @@ class RequiredItemsService:
 		bom_doc = frappe.get_cached_doc("BOM", self.doc.bom_no)
 		for d in edited_rows:
 			previous_row = previous_rows.get(d.name)
-			# details fetched with the new item are kept, the user may have changed its checks
-			if not d.item_name or (previous_row and d.item_name == previous_row.item_name):
-				d.update(_get_editable_item_details(d.item_code))
+			details = _get_editable_item_details(d.item_code)
+			# details the form fetched for the new item are kept, the user may have changed its checks
+			if d.item_name != details.item_name or (previous_row and previous_row.item_name == d.item_name):
+				d.update(details)
 			d.rate = flt(get_raw_material_rate(d, self.doc, bom_doc), d.precision("rate"))
 
 	def set_required_item_amounts(self):
@@ -608,7 +609,7 @@ def _get_editable_item_details(item_code):
 def _is_edited_item(row, previous_rows, bom_items):
 	if row.name in previous_rows:
 		return previous_rows[row.name].item_code != row.item_code
-	return not row.rate or not _find_bom_item(bom_items, row)
+	return not row.rate or not row.item_name or not _find_bom_item(bom_items, row)
 
 
 def _find_bom_item(item_dict, row):
