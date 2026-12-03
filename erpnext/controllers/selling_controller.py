@@ -194,12 +194,14 @@ class SellingController(StockController):
 				party_address=self.customer_address,
 				shipping_address=self.shipping_address_name,
 				company_address=self.get("company_address"),
+				contact_person=self.get("contact_person"),
 			)
 			if not self.meta.get_field("sales_team"):
 				party_details.pop("sales_team")
 			if self.get("sales_partner"):
 				party_details.pop("commission_rate", None)
 			self.update_if_missing(party_details)
+			self.set_contact_details()
 
 		elif lead:
 			from erpnext.crm.doctype.lead.lead import get_lead_details
