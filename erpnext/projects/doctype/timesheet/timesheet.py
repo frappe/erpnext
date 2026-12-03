@@ -132,7 +132,7 @@ class Timesheet(Document):
 				row.hours = time_diff_in_hours(row.to_time, row.from_time)
 =======
 				row.calculate_hours()
-				row.update_billing_hours(row.get_doc_before_save())
+				row.update_billing_hours()
 				row.validate_billing_hours()
 >>>>>>> 3499815 (fix: timesheet billing hours follow changed hours)
 
