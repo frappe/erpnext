@@ -169,22 +169,22 @@ class RequiredItemsService:
 	def set_details_for_edited_items(self):
 		"""Fetch item details and rate afresh for rows whose item was added or changed by hand."""
 		previous = self.doc.get_doc_before_save()
-		previous_items = {d.name: d.item_code for d in previous.required_items} if previous else {}
+		previous_rows = {d.name: d for d in previous.required_items} if previous else {}
 		bom_items = get_bom_items_as_dict(
 			self.doc.bom_no, self.doc.company, fetch_exploded=self.doc.use_multi_level_bom
 		)
 		edited_rows = [
-			d for d in self.doc.get("required_items") if _is_edited_item(d, previous_items, bom_items)
+			d for d in self.doc.get("required_items") if _is_edited_item(d, previous_rows, bom_items)
 		]
 		if not edited_rows:
 			return
 
 		bom_doc = frappe.get_cached_doc("BOM", self.doc.bom_no)
 		for d in edited_rows:
-			details = _get_editable_item_details(d.item_code)
-			# keep details the form fetched, the user may have changed its checks
-			if d.item_name != details.item_name:
-				d.update(details)
+			previous_row = previous_rows.get(d.name)
+			# details fetched with the new item are kept, the user may have changed its checks
+			if not d.item_name or (previous_row and d.item_name == previous_row.item_name):
+				d.update(_get_editable_item_details(d.item_code))
 			d.rate = flt(get_raw_material_rate(d, self.doc, bom_doc), d.precision("rate"))
 
 	def set_required_item_amounts(self):
@@ -603,9 +603,9 @@ def _get_editable_item_details(item_code):
 	)
 
 
-def _is_edited_item(row, previous_items, bom_items):
-	if row.name in previous_items:
-		return previous_items[row.name] != row.item_code
+def _is_edited_item(row, previous_rows, bom_items):
+	if row.name in previous_rows:
+		return previous_rows[row.name].item_code != row.item_code
 	return not row.rate or not _find_bom_item(bom_items, row)
 
 
