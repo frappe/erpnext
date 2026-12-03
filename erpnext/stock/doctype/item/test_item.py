@@ -115,6 +115,18 @@ class TestItem(ERPNextTestSuite):
 		item = make_item(properties={"is_stock_item": 0, "has_batch_no": 1, "create_new_batch": 1})
 		self.assertEqual((item.has_batch_no, item.create_new_batch), (0, 0))
 
+	def test_old_non_stock_batch_item_with_transactions_can_be_saved(self):
+		from erpnext.stock.doctype.delivery_note.test_delivery_note import create_delivery_note
+
+		item = make_item(properties={"is_stock_item": 0})
+		item.db_set("has_batch_no", 1)
+		create_delivery_note(item_code=item.name, qty=1, rate=10)
+
+		item.reload()
+		item.description = "Edited"
+		item.save()
+		self.assertEqual(item.has_batch_no, 1)
+
 	def test_merge_rename_runs_duplicate_stock_reco_check(self):
 		# after_rename(merge=True) calls validate_duplicate_item_in_stock_reconciliation, whose query
 		# uses HAVING Count(*) > 1. The raw version referenced the SELECT alias in HAVING, which
