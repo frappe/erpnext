@@ -48,6 +48,7 @@
   "job_card",
   "column_break_35",
   "work_order",
+  "mps",
   "connections_tab"
  ],
  "fields": [
@@ -322,6 +323,13 @@
    "options": "Work Order",
    "read_only": 1,
    "search_index": 1
+  },
+  {
+   "fieldname": "mps",
+   "fieldtype": "Link",
+   "label": "MPS",
+   "options": "Master Production Schedule",
+   "read_only": 1
   },
   {
    "fieldname": "terms_tab",

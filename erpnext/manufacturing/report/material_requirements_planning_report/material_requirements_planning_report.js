@@ -133,23 +133,37 @@ frappe.query_reports["Material Requirements Planning Report"] = {
 
 	onload(report) {
 		report.page.add_inner_button(__("Make Purchase / Work Order"), () => {
-			const indexes = frappe.query_report.datatable.rowmanager.getCheckedRows();
-			const selected_rows = indexes
-				.map((i) => frappe.query_report.data[i])
-				.filter((row) => row && row.item_code);
-
-			if (!selected_rows.length) {
-				frappe.throw(__("Please select a row to create a Reposting Entry"));
-			}
-
+			const selected_rows = get_selected_mrp_rows();
 			if (frappe.query_report.get_filter_value("show_in_bucket_view")) {
 				frappe.throw(__("Please uncheck 'Show in Bucket View' to create Orders"));
 			}
 
 			prompt_and_make_order(selected_rows);
 		});
+
+		report.page.add_inner_button(__("Make Material Request"), () => {
+			const selected_rows = get_selected_mrp_rows();
+			if (frappe.query_report.get_filter_value("show_in_bucket_view")) {
+				frappe.throw(__("Please uncheck 'Show in Bucket View' to create Material Requests"));
+			}
+
+			prompt_and_make_material_request(selected_rows);
+		});
 	},
 };
+
+function get_selected_mrp_rows() {
+	const indexes = frappe.query_report.datatable.rowmanager.getCheckedRows();
+	const selected_rows = indexes
+		.map((i) => frappe.query_report.data[i])
+		.filter((row) => row && row.item_code);
+
+	if (!selected_rows.length) {
+		frappe.throw(__("Please select a row to create a Reposting Entry"));
+	}
+
+	return selected_rows;
+}
 
 function items_missing_bom(selected_rows) {
 	const seen = new Set();
@@ -282,4 +296,47 @@ function prompt_and_make_order(selected_rows) {
 		},
 	});
 	dialog.show();
+}
+
+function prompt_and_make_material_request(selected_rows) {
+	frappe.prompt(
+		[
+			{
+				fieldname: "use_default_warehouse",
+				label: __("Use Default Warehouse"),
+				fieldtype: "Check",
+				default: 1,
+			},
+			{
+				fieldname: "warehouse",
+				label: __("Warehouse"),
+				fieldtype: "Link",
+				options: "Warehouse",
+				get_query: () => ({
+					filters: { company: frappe.query_report.get_filter_value("company") },
+				}),
+				depends_on: "eval:!doc.use_default_warehouse",
+				mandatory_depends_on: "eval:!doc.use_default_warehouse",
+			},
+		],
+		(values) => {
+			frappe.call({
+				method: "erpnext.manufacturing.report.material_requirements_planning_report.material_requirements_planning_report.make_material_request",
+				freeze: true,
+				args: {
+					selected_rows: selected_rows,
+					company: frappe.query_report.get_filter_value("company"),
+					warehouse: values.use_default_warehouse ? null : values.warehouse,
+					mps: frappe.query_report.get_filter_value("mps"),
+				},
+				callback: function (r) {
+					if (r.message) {
+						frappe.set_route("List", r.message);
+					}
+				},
+			});
+		},
+		__("Make Material Request"),
+		__("Create")
+	);
 }

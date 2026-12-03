@@ -23,6 +23,7 @@ from erpnext.manufacturing.report.material_requirements_planning_report.material
 	get_item_lead_times,
 	get_manufacture_lead_time,
 	get_purchase_lead_days,
+	make_material_request,
 	make_order,
 )
 from erpnext.selling.doctype.product_bundle.test_product_bundle import make_product_bundle
@@ -1020,6 +1021,85 @@ class TestMaterialRequirementsPlanningReport(ERPNextTestSuite):
 			for item in (plan.fg_item, plan.rm_item)
 		}
 		self.assertEqual(demand, {plan.fg_item: 10, plan.rm_item: 12})
+
+	def test_make_material_request_creates_draft_purchase_request(self):
+		plan = make_mrp_plan(self, planned_qty=10, rm_qty=2)
+		rm_row = next(row for row in plan.rows if row.item_code == plan.rm_item)
+
+		self.assertEqual(
+			make_material_request([rm_row], COMPANY, warehouse=WAREHOUSE, mps=plan.mps),
+			"Material Request",
+		)
+
+		material_request = get_created_order(plan.mps, "Material Request")
+		self.assertEqual(material_request.docstatus, 0)
+		self.assertEqual(material_request.material_request_type, "Purchase")
+		self.assertEqual(material_request.mps, plan.mps)
+		self.assertEqual(material_request.items[0].item_code, plan.rm_item)
+		self.assertEqual(material_request.items[0].qty, plan.planned_qty * plan.rm_qty)
+		self.assertEqual(getdate(material_request.items[0].schedule_date), getdate(rm_row.delivery_date))
+		self.assertEqual(material_request.items[0].warehouse, WAREHOUSE)
+
+	def test_make_material_request_skips_covered_and_manufacture_rows(self):
+		plan = make_mrp_plan(self, planned_qty=10, rm_qty=2)
+		fg_row = next(row for row in plan.rows if row.item_code == plan.fg_item)
+		rm_row = next(row for row in plan.rows if row.item_code == plan.rm_item)
+		covered = frappe._dict(rm_row)
+		covered.required_qty = 0
+
+		self.assertIsNone(make_material_request([fg_row, covered], COMPANY, warehouse=WAREHOUSE, mps=plan.mps))
+		self.assertFalse(frappe.get_all("Material Request", filters={"mps": plan.mps}, pluck="name"))
+
+	def test_open_material_request_nets_required_qty(self):
+		from erpnext.stock.doctype.material_request.test_material_request import make_material_request as create_mr
+
+		plan = make_mrp_plan(self, planned_qty=10, rm_qty=1)
+		create_mr(
+			item_code=plan.rm_item,
+			qty=4,
+			warehouse=WAREHOUSE,
+			company=COMPANY,
+			material_request_type="Purchase",
+		)
+
+		rows = get_mrp_rows(frappe.get_doc("Master Production Schedule", plan.mps))
+		self.assertEqual(rows[plan.rm_item].required_qty, 6)
+
+	def test_mps_is_carried_through_buying_documents(self):
+		from erpnext.buying.doctype.request_for_quotation.request_for_quotation import (
+			make_supplier_quotation_from_rfq,
+		)
+		from erpnext.buying.doctype.supplier_quotation.supplier_quotation import make_purchase_order
+		from erpnext.stock.doctype.material_request.material_request import (
+			make_purchase_order as make_po_from_mr,
+		)
+		from erpnext.stock.doctype.material_request.material_request import make_request_for_quotation
+
+		plan = make_mrp_plan(self, planned_qty=5, rm_qty=1)
+		rm_row = next(row for row in plan.rows if row.item_code == plan.rm_item)
+		make_material_request([rm_row], COMPANY, warehouse=WAREHOUSE, mps=plan.mps)
+		material_request = get_created_order(plan.mps, "Material Request")
+		material_request.submit()
+
+		direct_po = make_po_from_mr(material_request.name)
+		self.assertEqual(direct_po.mps, plan.mps)
+
+		rfq = make_request_for_quotation(material_request.name)
+		self.assertEqual(rfq.mps, plan.mps)
+		rfq.message_for_supplier = "Please quote"
+		rfq.append("suppliers", {"supplier": SUPPLIER})
+		rfq.insert()
+		rfq.submit()
+
+		supplier_quotation = make_supplier_quotation_from_rfq(rfq.name, for_supplier=SUPPLIER)
+		self.assertEqual(supplier_quotation.mps, plan.mps)
+		for item in supplier_quotation.items:
+			item.rate = 100
+		supplier_quotation.insert()
+		supplier_quotation.submit()
+
+		purchase_order = make_purchase_order(supplier_quotation.name)
+		self.assertEqual(purchase_order.mps, plan.mps)
 
 
 def make_chart_row(delivery_date, planned_qty=1):

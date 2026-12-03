@@ -44,6 +44,7 @@
   "letter_head",
   "more_info",
   "opportunity",
+  "mps",
   "title",
   "address_and_contact_tab",
   "billing_address",
@@ -227,6 +228,13 @@
    "label": "Opportunity",
    "options": "Opportunity",
    "print_hide": 1,
+   "read_only": 1
+  },
+  {
+   "fieldname": "mps",
+   "fieldtype": "Link",
+   "label": "MPS",
+   "options": "Master Production Schedule",
    "read_only": 1
   },
   {

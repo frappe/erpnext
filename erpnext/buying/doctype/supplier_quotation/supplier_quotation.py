@@ -76,6 +76,7 @@ class SupplierQuotation(BuyingController):
 		named_place: DF.Data | None
 		naming_series: DF.Literal["PUR-SQTN-.YYYY.-"]
 		net_total: DF.Currency
+		mps: DF.Link | None
 		opportunity: DF.Link | None
 		other_charges_calculation: DF.TextEditor | None
 		plc_conversion_rate: DF.Float

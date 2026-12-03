@@ -609,6 +609,13 @@ class MaterialRequirementsPlanningReport:
 				row.in_hand_qty = covered_qty
 				bin_details["actual_qty"] = flt(bin_details["actual_qty"]) - covered_qty
 
+	def add_indented_details(self, row):
+		if bin_details := self._bin_details.get(row.item_code):
+			indented_qty = flt(bin_details.get("indented_qty"))
+			if indented_qty > 0:
+				covered_qty = cover_demand(row, indented_qty)
+				bin_details["indented_qty"] = indented_qty - covered_qty
+
 	def add_po_details(self, row):
 		row.po_ordered_qty = flt(row.po_ordered_qty) + apply_dated_supply(row, self._po_details)
 
@@ -626,6 +633,7 @@ class MaterialRequirementsPlanningReport:
 		self.add_bin_details(row)
 		self.add_po_details(row)
 		self.add_wo_details(row)
+		self.add_indented_details(row)
 		row.pop("demand_parts", None)
 
 	def reserve_safety_stock(self, row):
@@ -1490,6 +1498,106 @@ def convert_to_daily_bucket_data(data):
 			)
 
 	return bucketed_data
+
+
+@frappe.whitelist()
+def make_material_request(
+	selected_rows: str | list, company: str, warehouse: str | None = None, mps: str | None = None
+):
+	if not frappe.has_permission("Material Request", "create"):
+		frappe.throw(_("Not permitted to make Material Requests"), frappe.PermissionError)
+
+	if isinstance(selected_rows, str):
+		selected_rows = parse_json(selected_rows)
+
+	if not frappe.db.exists("Company", company):
+		frappe.throw(_("Company {0} does not exist").format(company))
+
+	qty_precision = frappe.get_precision("Material Request Item", "qty")
+	requests_by_warehouse = {}
+	covered_rows = 0
+	skipped_manufacture = 0
+
+	for row in selected_rows:
+		row = frappe._dict(row)
+		if flt(row.required_qty, qty_precision) <= 0:
+			covered_rows += 1
+			continue
+
+		if row.type_of_material != "Purchase":
+			skipped_manufacture += 1
+			continue
+
+		target_warehouse = warehouse or row.default_warehouse or row.warehouse
+		if not target_warehouse:
+			frappe.throw(_("Warehouse is required to create Material Request for {0}").format(row.item_code))
+
+		if frappe.get_cached_value("Warehouse", target_warehouse, "is_group"):
+			frappe.throw(
+				_("Cannot create Material Request for item {0} in group warehouse {1}.").format(
+					frappe.bold(row.item_code), frappe.bold(target_warehouse)
+				)
+			)
+
+		requests_by_warehouse.setdefault(target_warehouse, []).append(row)
+
+	if not requests_by_warehouse:
+		if skipped_manufacture and not covered_rows:
+			frappe.msgprint(_("No purchase items selected to create Material Requests"))
+		else:
+			frappe.msgprint(
+				_("Nothing to request, the selected rows are already covered by stock or existing orders")
+				if covered_rows
+				else _("Nothing to request from the selected rows")
+			)
+		return
+
+	created = []
+	for target_warehouse, items in requests_by_warehouse.items():
+		mr = frappe.new_doc("Material Request")
+		mr.company = company
+		mr.material_request_type = "Purchase"
+		mr.mps = mps
+		mr.set_warehouse = target_warehouse
+		mr.transaction_date = today()
+
+		for item in items:
+			mr.append("items", get_material_request_item(item, target_warehouse))
+
+		mr.run_method("set_missing_values")
+		mr.insert()
+		created.append(mr.name)
+		frappe.msgprint(
+			_("Material Request {0} created").format(frappe.bold(mr.name)),
+			alert=True,
+		)
+
+	return "Material Request" if created else None
+
+
+def get_material_request_item(item, warehouse=None):
+	uom = item.purchase_uom or item.uom
+	if not uom:
+		uom_details = get_item_uom(item.item_code)
+		uom = uom_details.purchase_uom or uom_details.stock_uom
+
+	conversion_factor = flt(get_conversion_factor(item.item_code, uom).get("conversion_factor")) or 1.0
+	stock_qty = max(flt(item.required_qty), flt(item.min_order_qty))
+	qty = stock_qty / conversion_factor
+	if is_whole_number(uom):
+		qty = math.ceil(qty)
+		precision = frappe.get_precision("Material Request Item", "stock_qty")
+		if flt((qty - 1) * conversion_factor - stock_qty, precision) >= 0:
+			qty -= 1
+
+	return {
+		"item_code": item.item_code,
+		"qty": qty,
+		"uom": uom,
+		"conversion_factor": conversion_factor,
+		"schedule_date": item.delivery_date if item.delivery_date else today(),
+		"warehouse": warehouse or item.default_warehouse,
+	}
 
 
 @frappe.whitelist()
