@@ -1945,19 +1945,13 @@ class StockController(AccountsController):
 			validate_warehouse_company,
 		)
 
-		warehouses = list(set(d.warehouse for d in self.get("items") if getattr(d, "warehouse", None)))
-
-		target_warehouses = list(
-			set([d.target_warehouse for d in self.get("items") if getattr(d, "target_warehouse", None)])
-		)
-
-		warehouses.extend(target_warehouses)
-
-		from_warehouse = list(
-			set([d.from_warehouse for d in self.get("items") if getattr(d, "from_warehouse", None)])
-		)
-
-		warehouses.extend(from_warehouse)
+		rows = self.get("items") + (self.get("packed_items") or [])
+		warehouses = {
+			row.get(fieldname)
+			for row in rows
+			for fieldname in ("warehouse", "target_warehouse", "from_warehouse")
+			if row.get(fieldname)
+		}
 
 		for w in warehouses:
 			validate_disabled_warehouse(w)
