@@ -387,7 +387,7 @@ class Timesheet(Document):
 		return False
 
 	def update_cost(self):
-		employee_changed = not self.is_new() and self.has_value_changed("employee")
+		employee_changed = self.employee and not self.is_new() and self.has_value_changed("employee")
 		for time_log in self.time_logs:
 			if employee_changed and time_log.activity_type:
 				self.clear_unchanged_rates(time_log)
