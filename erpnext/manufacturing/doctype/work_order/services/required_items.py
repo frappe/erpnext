@@ -181,7 +181,10 @@ class RequiredItemsService:
 
 		bom_doc = frappe.get_cached_doc("BOM", self.doc.bom_no)
 		for d in edited_rows:
-			d.update(_get_editable_item_details(d.item_code))
+			details = _get_editable_item_details(d.item_code)
+			# keep details the form fetched, the user may have changed its checks
+			if d.item_name != details.item_name:
+				d.update(details)
 			d.rate = flt(get_raw_material_rate(d, self.doc, bom_doc), d.precision("rate"))
 
 	def set_required_item_amounts(self):
