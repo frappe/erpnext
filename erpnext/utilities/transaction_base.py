@@ -5,6 +5,7 @@
 import frappe
 import frappe.share
 from frappe import _
+from frappe.contacts.doctype.address.address import get_default_address
 from frappe.utils import cint, flt, get_time, now_datetime
 
 <<<<<<< HEAD
@@ -14,8 +15,12 @@ from erpnext.accounts.doctype.pricing_rule.pricing_rule import (
 	reset_pricing_rule_details,
 	validate_pricing_context,
 )
+<<<<<<< HEAD
 from erpnext.accounts.party import complete_contact_details
 >>>>>>> a834045 (fix: keep contact details in step with the contact person on save)
+=======
+from erpnext.accounts.party import complete_contact_details, get_default_contact, render_address
+>>>>>>> c1f8692 (fix: fetch the customer details of installation notes, warranty claims and maintenance docs on save)
 from erpnext.controllers.status_updater import StatusUpdater
 from erpnext.setup.doctype.uom.uom import validate_uoms_are_enabled
 
@@ -309,6 +314,36 @@ class TransactionBase(StatusUpdater):
 		"""On insert a set value, on save a changed one."""
 		before_save = self.get_doc_before_save()
 		return bool(self.get(fieldname) != before_save.get(fieldname) if before_save else self.get(fieldname))
+
+	def set_customer_details(self) -> None:
+		"""Fetch the customer's name, groups, address and contact, as the form does."""
+		if self.customer and self.has_value_changed("customer"):
+			self.set_values_not_sent(
+				frappe.get_cached_value(
+					"Customer", self.customer, ["customer_name", "territory", "customer_group"], as_dict=True
+				)
+			)
+
+		self.set_party_address_and_contact("Customer", "customer")
+
+	def set_party_address_and_contact(self, party_type: str, party_field: str) -> None:
+		"""Default the party's address and contact, then fill their details, as the form does."""
+		party = self.get(party_field)
+		if party and self.has_value_changed(party_field):
+			self.set_values_not_sent(
+				{
+					"customer_address": get_default_address(party_type, party),
+					"contact_person": get_default_contact(party_type, party),
+				}
+			)
+
+		if self.has_value_changed("customer_address") and not self.is_value_sent("address_display"):
+			address = self.get("customer_address")
+			self.address_display = address and render_address(
+				address, check_permissions=not self.flags.ignore_permissions
+			)
+
+		self.set_contact_details()
 
 	def set_contact_details(self) -> None:
 		"""Contact fields follow the contact person, as the form does."""
