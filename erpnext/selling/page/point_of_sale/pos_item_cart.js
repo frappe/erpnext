@@ -197,7 +197,7 @@ erpnext.PointOfSale.ItemCart = class {
 			me.toggle_checkout_btn(false);
 			me.disable_customer_selection();
 
-			me.allow_discount_change && me.$add_discount_elem.removeClass("d-none");
+			me.allow_discount_change && me.$add_discount_elem.removeClass("hidden");
 		});
 
 		this.$totals_section.on("click", ".edit-cart-btn", () => {

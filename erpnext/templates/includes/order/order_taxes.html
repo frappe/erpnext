@@ -1,5 +1,5 @@
 {% if doc.taxes %}
-	<div class="w-100 order-taxes mt-5">
+	<div class="w-full order-taxes mt-5">
 		<div class="col-4 flex  border-btm pb-5">
 			<div class="item-grand-total col-8">
 				{{ _("Net Total") }}
@@ -13,7 +13,7 @@
 
 {% for d in doc.taxes %}
 	{% if d.tax_amount %}
-		<div class="order-taxes w-100 mt-5">
+		<div class="order-taxes w-full mt-5">
 			<div class="col-4 flex  border-btm pb-5">
 				<div class="item-grand-total col-8">
 					{{ d.description }}
@@ -33,7 +33,7 @@
 
 {% if doc.doctype == 'Quotation' %}
 	{% if coupon.show_savings %}
-		<div class="w-100 mt-5 order-taxes font-weight-bold">
+		<div class="w-full mt-5 order-taxes font-weight-bold">
 			<div class="col-4 flex  border-btm pb-5">
 				<div class="item-grand-total col-8">
 					{{ _("Savings") }}
@@ -53,7 +53,7 @@
 
 {% if doc.doctype == 'Sales Order' %}
 	{% if coupon.show_savings %}
-		<div class="w-100 order-taxes mt-5">
+		<div class="w-full order-taxes mt-5">
 			<div class="col-4 flex  border-btm pb-5">
 				<div class="item-grand-total col-8">
 					{{ _("Total Amount") }}
@@ -69,7 +69,7 @@
 				</div>
 			</div>
 		</div>
-		<div class="order-taxes w-100 mt-5">
+		<div class="order-taxes w-full mt-5">
 			<div class="col-4 flex">
 				<div class="item-grand-total col-8">
 					{{ _("Applied Coupon Code") }}
@@ -104,7 +104,7 @@
 	{% endif %}
 {% endif %}
 
-<div class="w-100 mt-5 order-taxes font-weight-bold">
+<div class="w-full mt-5 order-taxes font-weight-bold">
 	<div class="col-4 flex">
 		<div class="item-grand-total col-8">
 			{{ _("Grand Total") }}
