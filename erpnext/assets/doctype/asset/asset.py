@@ -479,15 +479,13 @@ class Asset(AccountsController):
 		purchase_amount_changed = self.has_value_changed("net_purchase_amount")
 		for row in self.finance_books:
 			previous = before and next((d for d in before.finance_books if d.name == row.name), None)
-			if flt(row.expected_value_after_useful_life) and _has_changed(
-				row, previous, "expected_value_after_useful_life"
-			):
+			if _has_changed(row, previous, "expected_value_after_useful_life"):
 				row.salvage_value_percentage = flt(
 					flt(row.expected_value_after_useful_life) * 100 / flt(self.net_purchase_amount),
 					row.precision("salvage_value_percentage"),
 				)
-			elif flt(row.salvage_value_percentage) and (
-				purchase_amount_changed or _has_changed(row, previous, "salvage_value_percentage")
+			elif _has_changed(row, previous, "salvage_value_percentage") or (
+				purchase_amount_changed and flt(row.salvage_value_percentage)
 			):
 				row.expected_value_after_useful_life = flt(
 					flt(self.net_purchase_amount) * flt(row.salvage_value_percentage) / 100,
@@ -1474,4 +1472,5 @@ def get_values_from_purchase_doc(
 
 
 def _has_changed(row, previous, fieldname):
-	return not previous or flt(previous.get(fieldname)) != flt(row.get(fieldname))
+	"""A new row counts as changed from zero."""
+	return flt(previous.get(fieldname) if previous else 0) != flt(row.get(fieldname))
