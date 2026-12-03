@@ -818,6 +818,9 @@ erpnext.taxes_and_totals = class TaxesAndTotals extends erpnext.payments {
 	adjust_grand_total_for_inclusive_tax() {
 		var me = this;
 
+		// a net total discount also lowers the tax, so the inclusive total has nothing to match
+		if (me.discount_amount_applied && me.frm.doc.apply_discount_on === "Net Total") return;
+
 		// if any inclusive taxes and diff
 		if (this.frm.doc["taxes"] && this.frm.doc["taxes"].length) {
 			var any_inclusive_tax = false;
