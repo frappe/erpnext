@@ -421,12 +421,19 @@ class TransactionBase(StatusUpdater):
 		if not before:
 			return
 
+		previous_rows = {row.name: row for row in before.get("items")}
 		for item_obj in self.get("items"):
-			previous = before.get("items", {"name": item_obj.name})
-			if not item_obj.item_code or not previous or previous[0].item_code == item_obj.item_code:
+			previous = previous_rows.get(item_obj.name)
+			if (
+				not item_obj.item_code
+				or not previous
+				or previous.item_code == item_obj.item_code
+				# a new item name means the caller already fetched the new item's details, as the form does
+				or previous.item_name != item_obj.item_name
+			):
 				continue
 
-			sent_values = get_values_changed_since(item_obj, previous[0])
+			sent_values = get_values_changed_since(item_obj, previous)
 			self.refresh_item_details(item_obj, reset_item_details=True, from_client=False)
 			item_obj.update(sent_values)
 
