@@ -21,6 +21,37 @@ class TestBlanketOrder(ERPNextTestSuite):
 	def setUp(self):
 		frappe.flags.args = frappe._dict()
 
+	def test_unticked_row_is_not_ordered_against_the_blanket_order(self):
+		item = make_item(properties={"is_stock_item": 1}).name
+		bo = make_blanket_order(
+			blanket_order_type="Selling", customer="_Test Customer", item_code=item, quantity=100, rate=50
+		)
+		so = frappe.get_doc(
+			{
+				"doctype": "Sales Order",
+				"company": "_Test Company",
+				"customer": "_Test Customer",
+				"transaction_date": today(),
+				"delivery_date": add_days(today(), 5),
+				"items": [
+					{
+						"item_code": item,
+						"qty": 10,
+						"rate": 50,
+						"warehouse": "_Test Warehouse - _TC",
+						"against_blanket_order": 1,
+						"blanket_order": bo.name,
+					}
+				],
+			}
+		).insert()
+
+		so.items[0].against_blanket_order = 0
+		so.submit()
+
+		self.assertIsNone(so.items[0].blanket_order)
+		self.assertEqual(frappe.db.get_value("Blanket Order Item", {"parent": bo.name}, "ordered_qty"), 0)
+
 	def test_sales_order_creation(self):
 		bo = make_blanket_order(blanket_order_type="Selling")
 
