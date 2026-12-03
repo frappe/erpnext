@@ -166,6 +166,23 @@ class TestTimesheet(ERPNextTestSuite):
 
 		self.assertEqual(timesheet.time_logs[0].billing_hours, 3)
 
+	def test_billing_hours_are_kept_when_the_time_did_not_change(self):
+		emp = make_employee("test_employee_6@salary.com", company="_Test Company")
+		timesheet = frappe.get_doc(
+			{
+				"doctype": "Timesheet",
+				"company": "_Test Company",
+				"employee": emp,
+				"time_logs": [
+					{"is_billable": 1, "from_time": now_datetime(), "hours": 1 / 3, "billing_hours": 0.25}
+				],
+			}
+		).insert()
+
+		timesheet.save()
+
+		self.assertEqual(timesheet.time_logs[0].billing_hours, 0.25)
+
 	def test_rates_follow_a_changed_employee(self):
 		timesheet, other = make_timesheet_and_employee_with_rates()
 
