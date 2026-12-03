@@ -42,6 +42,13 @@ class TestMaterialRequest(ERPNextTestSuite):
 		mr.save()
 		self.assertEqual(mr.items[0].qty, 1)
 
+	def test_amount_follows_qty_and_rate(self):
+		mr = make_material_request(qty=2, do_not_submit=1)
+		mr.items[0].rate = 10
+		mr.items[0].qty = 5
+		mr.save()
+		self.assertEqual(mr.items[0].amount, 50)
+
 	def test_whole_number_stock_qty_must_not_be_fractional(self):
 		from erpnext.stock.doctype.item.test_item import make_item
 		from erpnext.utilities.transaction_base import UOMMustBeIntegerError
