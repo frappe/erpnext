@@ -480,23 +480,23 @@ class BuyingController(SubcontractingController):
 
 		# set contact and address details for supplier, if they are not mentioned
 		if getattr(self, "supplier", None):
-			self.clear_details_of_changed_party("supplier", ("buying_price_list", "supplier_group"))
-			self.update_if_missing(
-				_get_party_details(
-					self.supplier,
-					party_type="Supplier",
-					doctype=self.doctype,
-					company=self.company,
-					posting_date=self.get("posting_date") or self.get("transaction_date"),
-					bill_date=self.get("bill_date"),
-					party_address=self.get("supplier_address"),
-					shipping_address=self.get("shipping_address"),
-					dispatch_address=self.get("dispatch_address"),
-					company_address=self.get("billing_address"),
-					fetch_payment_terms_template=not self.get("ignore_default_payment_terms_template"),
-					ignore_permissions=self.flags.ignore_permissions,
-				)
+			party_details = _get_party_details(
+				self.supplier,
+				party_type="Supplier",
+				doctype=self.doctype,
+				company=self.company,
+				posting_date=self.get("posting_date") or self.get("transaction_date"),
+				bill_date=self.get("bill_date"),
+				price_list=self.get("buying_price_list"),
+				party_address=self.get("supplier_address"),
+				shipping_address=self.get("shipping_address"),
+				dispatch_address=self.get("dispatch_address"),
+				company_address=self.get("billing_address"),
+				fetch_payment_terms_template=not self.get("ignore_default_payment_terms_template"),
+				ignore_permissions=self.flags.ignore_permissions,
 			)
+			self.clear_details_of_changed_party("supplier", ("buying_price_list", "supplier_group"))
+			self.update_if_missing(party_details)
 			# the new supplier's price list may be in another currency
 			if not self.is_new() and self.has_value_changed("buying_price_list"):
 				self.set_price_list_currency("Buying")

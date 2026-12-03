@@ -184,16 +184,13 @@ class SellingController(StockController):
 		if customer:
 			from erpnext.accounts.party import _get_party_details
 
-			self.clear_details_of_changed_party(
-				"customer" if getattr(self, "customer", None) else "party_name",
-				("selling_price_list", "customer_group", "territory"),
-			)
 			party_details = _get_party_details(
 				customer,
 				ignore_permissions=self.flags.ignore_permissions,
 				doctype=self.doctype,
 				company=self.company,
 				posting_date=self.get("posting_date") or self.get("transaction_date"),
+				price_list=self.get("selling_price_list"),
 				fetch_payment_terms_template=self.has_value_changed("company"),
 				party_address=self.customer_address,
 				shipping_address=self.shipping_address_name,
@@ -203,6 +200,10 @@ class SellingController(StockController):
 				party_details.pop("sales_team")
 			if self.get("sales_partner"):
 				party_details.pop("commission_rate", None)
+			self.clear_details_of_changed_party(
+				"customer" if getattr(self, "customer", None) else "party_name",
+				("selling_price_list", "customer_group", "territory"),
+			)
 			self.update_if_missing(party_details)
 
 		elif lead:
