@@ -99,10 +99,8 @@ class OperationsService:
 		"""Workstation changed but the hour rate did not, e.g. through the API."""
 		before = self.doc.get_doc_before_save()
 		previous = before and before.get("operations", {"name": row.name})
-		precision = row.precision("hour_rate")
 		return bool(previous) and (
-			previous[0].workstation != row.workstation
-			and flt(previous[0].hour_rate, precision) == flt(row.hour_rate, precision)
+			previous[0].workstation != row.workstation and flt(previous[0].hour_rate) == flt(row.hour_rate)
 		)
 
 	def _job_card_operating_costs(self):
