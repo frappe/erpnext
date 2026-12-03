@@ -401,10 +401,12 @@ class Timesheet(Document):
 	def clear_unchanged_rates(self, time_log):
 		"""Rates kept from the previous employee are fetched again for the new one."""
 		previous = self.get_previous_time_log(time_log)
-		if previous and all(
-			flt(previous.get(field)) == flt(time_log.get(field)) for field in ("billing_rate", "costing_rate")
-		):
-			time_log.billing_rate = time_log.costing_rate = 0
+		if not previous:
+			return
+
+		for field in ("billing_rate", "costing_rate"):
+			if flt(previous.get(field)) == flt(time_log.get(field)):
+				time_log.set(field, 0)
 
 	def update_time_rates(self, ts_detail):
 		if not ts_detail.is_billable:
