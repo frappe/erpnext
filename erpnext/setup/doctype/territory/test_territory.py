@@ -1,12 +1,9 @@
 # Copyright (c) 2015, Frappe Technologies Pvt. Ltd. and Contributors
 # License: GNU General Public License v3. See license.txt
 
-<<<<<<< HEAD
-=======
 from copy import deepcopy
 from unittest.mock import patch
 
->>>>>>> 2f145dd (fix(territory): give the Customer role select only)
 import frappe
 from frappe.client import get, get_list
 from frappe.modules.utils import sync_customizations_for_doctype
