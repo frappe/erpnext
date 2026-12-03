@@ -419,6 +419,27 @@ class TestTaxesAndTotals(ERPNextTestSuite):
 		with self.assertRaisesRegex(frappe.ValidationError, "taxes in rows 1 - 2 must also be included"):
 			calculate_taxes_and_totals(so)
 
+	def test_rate_follows_a_changed_discount_margin_or_price(self):
+		so = make_sales_order(qty=1, price_list_rate=100, do_not_submit=True)
+
+		for row, rate in (
+			({"discount_percentage": 10}, 90),
+			({"discount_percentage": 0}, 100),
+			({"margin_type": "Percentage", "margin_rate_or_amount": 20}, 120),
+			({"price_list_rate": 50}, 60),
+		):
+			with self.subTest(row=row):
+				so.items[0].update(row)
+				so.save()
+				self.assertEqual(so.items[0].rate, rate)
+
+	def test_rate_sent_with_a_discount_is_kept(self):
+		so = make_sales_order(qty=1, price_list_rate=100, do_not_submit=True)
+		so.items[0].update({"discount_percentage": 10, "rate": 85})
+		so.save()
+
+		self.assertEqual((so.items[0].rate, so.items[0].discount_amount), (85, 15))
+
 	def make_sales_order_with_shipping_rule(self, rate):
 		so = make_sales_order(qty=1, rate=rate, do_not_save=True)
 		so.set("taxes", [])
