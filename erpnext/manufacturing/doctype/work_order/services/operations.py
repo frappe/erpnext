@@ -356,8 +356,8 @@ class OperationsService:
 			bom_tree = frappe.get_doc("BOM", self.doc.bom_no).get_tree_representation()
 			for node in reversed(bom_tree.level_order_traversal()):
 				if node.is_bom:
-					qty = node.exploded_qty / node.bom_qty
-					groups.append((self._bom_operations(node.name), qty, node.exploded_qty, True))
+					qty = node.exploded_qty / node.good_qty
+					groups.append((self._bom_operations(node.name), qty, qty * node.bom_qty, True))
 
 		bom_qty = frappe.get_cached_value("BOM", self.doc.bom_no, "quantity")
 		groups.append((self._bom_operations(self.doc.bom_no), bom_qty, 1, False))
