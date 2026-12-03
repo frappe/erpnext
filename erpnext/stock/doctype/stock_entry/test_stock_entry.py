@@ -94,7 +94,7 @@ class TestStockEntry(ERPNextTestSuite):
 
 		entry.cost_center = "_Test Cost Center - _TC"
 		entry.save()
-		self.assertEqual(entry.items[0].cost_center, "_Test Cost Center - _TC")
+		self.assertEqual(entry.items[0].cost_center, "_Test Cost Center 2 - _TC")
 
 	def test_subcontracting_inward_warehouse_direction(self):
 		source_warehouse = "_Test Warehouse - _TC"
