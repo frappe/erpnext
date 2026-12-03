@@ -489,8 +489,18 @@ erpnext.accounts.SalesInvoiceController = class SalesInvoiceController extends (
 					customer: this.frm.doc.customer,
 				},
 				callback: function (r) {
-					if (r.message && r.message.length > 1) {
+					if (!r.message || !r.message.length) return;
+					if (r.message.length > 1) {
 						select_loyalty_program(me.frm, r.message);
+					} else {
+						frappe.call({
+							method: "erpnext.accounts.doctype.sales_invoice.sales_invoice.set_loyalty_program",
+							type: "POST",
+							args: {
+								customer: me.frm.doc.customer,
+								loyalty_program: r.message[0],
+							},
+						});
 					}
 				},
 			});
