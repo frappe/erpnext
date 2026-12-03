@@ -63,6 +63,7 @@ class TestPackedItem(FrappeTestCase):
 		self.assertEqual(so.packed_items[0].item_code, self.bundle_items[0])
 		self.assertEqual(so.packed_items[0].qty, 2)
 
+<<<<<<< HEAD
 	def test_component_uom_is_converted_to_stock_qty(self):
 		"A component measured in a non-stock UOM packs the converted stock quantity."
 		component = make_item(
@@ -109,6 +110,20 @@ class TestPackedItem(FrappeTestCase):
 			)
 		)
 		self.assertEqual([i.qty for i in items], [24])  # 2 x 1 Box (= 12 Nos)
+=======
+	def test_packed_items_follow_a_changed_bundle_row_warehouse(self):
+		so = make_sales_order(item_code=self.bundle, qty=1, warehouse=self.warehouse, do_not_submit=True)
+		so.packed_items[1].warehouse = "_Test Warehouse 2 - _TC"
+		so.save()
+
+		so.items[0].warehouse = "_Test Warehouse 1 - _TC"
+		so.save()
+
+		# a packed row moved to its own warehouse keeps it
+		self.assertEqual(
+			[row.warehouse for row in so.packed_items], ["_Test Warehouse 1 - _TC", "_Test Warehouse 2 - _TC"]
+		)
+>>>>>>> 48d08e5 (test: packed items follow a changed bundle row warehouse)
 
 	def test_updating_bundle_item(self):
 		"Test impact on packed items if bundle item row is updated."
