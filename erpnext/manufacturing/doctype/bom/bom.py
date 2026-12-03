@@ -257,10 +257,7 @@ class BOM(WebsiteGenerator):
 	def before_validate(self):
 		for item in self.items:
 			if not item.conversion_factor:
-				# the template's and the global UOM conversions count too, as in the form
-				item.conversion_factor = (
-					flt(get_conversion_factor(item.item_code, item.uom).get("conversion_factor")) or 1
-				)
+				item.conversion_factor = get_conversion_factor(item.item_code, item.uom)["conversion_factor"]
 
 >>>>>>> a1c00c3 (fix: BOM item conversion factor uses template and global UOM conversions)
 	def validate(self):
