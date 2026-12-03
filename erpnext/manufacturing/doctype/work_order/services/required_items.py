@@ -166,8 +166,8 @@ class RequiredItemsService:
 			"operation_row_id": item.operation_row_id,
 		}
 
-	def set_rate_for_edited_items(self):
-		"""Fetch rate afresh for rows whose item was added or changed by hand."""
+	def set_details_for_edited_items(self):
+		"""Fetch item details and rate afresh for rows whose item was added or changed by hand."""
 		previous = self.doc.get_doc_before_save()
 		previous_items = {d.name: d.item_code for d in previous.required_items} if previous else {}
 		bom_items = get_bom_items_as_dict(
@@ -181,6 +181,7 @@ class RequiredItemsService:
 
 		bom_doc = frappe.get_cached_doc("BOM", self.doc.bom_no)
 		for d in edited_rows:
+			d.update(_get_editable_item_details(d.item_code))
 			d.rate = flt(get_raw_material_rate(d, self.doc, bom_doc), d.precision("rate"))
 
 	def set_required_item_amounts(self):
@@ -588,6 +589,15 @@ class RequiredItemsService:
 			"is_additional_item": 1,
 			"voucher_detail_reference": row.name,
 		}
+
+
+def _get_editable_item_details(item_code):
+	return frappe.get_cached_value(
+		"Item",
+		item_code,
+		["item_name", "description", "allow_alternative_item", "include_item_in_manufacturing"],
+		as_dict=True,
+	)
 
 
 def _is_edited_item(row, previous_items, bom_items):
