@@ -434,17 +434,20 @@ class TransactionBase(StatusUpdater):
 			):
 				continue
 
-			# a zero quantity stays zero, and the validation pass removes the previous
-			# pricing rules along with their free items
-			kept_values = get_values_changed_since(item_obj, previous) | {
-				"qty": item_obj.qty,
-				"pricing_rules": previous.pricing_rules,
-			}
-			self.refresh_item_details(item_obj, reset_item_details=True, from_client=False)
-			item_obj.update(kept_values)
+			# a zero quantity stays zero
+			sent_values = get_values_changed_since(item_obj, previous) | {"qty": item_obj.qty}
+			self.refresh_item_details(
+				item_obj, reset_item_details=True, from_client=False, sent_values=sent_values
+			)
+			# the validation pass removes the previous pricing rules along with their free items
+			item_obj.update(sent_values | {"pricing_rules": previous.pricing_rules})
 
 	def refresh_item_details(
-		self, item_obj: object, reset_item_details: bool = False, from_client: bool = True
+		self,
+		item_obj: object,
+		reset_item_details: bool = False,
+		from_client: bool = True,
+		sent_values: dict | None = None,
 	) -> None:
 		if cint(reset_item_details):
 			self.reset_pricing_rule_values(item_obj)
@@ -461,6 +464,9 @@ class TransactionBase(StatusUpdater):
 
 			if item_obj.get("mapped_additional_discount_amount"):
 				self.drop_mapped_discount(item_obj)
+
+		# fetch the details for the values the caller sent with the item, such as its UOM
+		item_obj.update(sent_values or {})
 
 		# 'item_details' has latest item related values
 		item_details = self.fetch_item_details(item_obj, from_client)
