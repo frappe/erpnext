@@ -2544,10 +2544,9 @@ def _get_outstanding_reference_documents(args, validate=False):
 
 	# Get positive outstanding sales /purchase invoices
 	condition = ""
+	vouchers = args.get("vouchers") or None
 	if args.get("voucher_type") and args.get("voucher_no"):
-		condition = f" and voucher_type={frappe.db.escape(args['voucher_type'])} and voucher_no={frappe.db.escape(args['voucher_no'])}"
-		common_filter.append(ple.voucher_type == args["voucher_type"])
-		common_filter.append(ple.voucher_no == args["voucher_no"])
+		vouchers = [frappe._dict(voucher_type=args["voucher_type"], voucher_no=args["voucher_no"])]
 
 	# Add cost center condition
 	if args.get("cost_center"):
@@ -2611,7 +2610,7 @@ def _get_outstanding_reference_documents(args, validate=False):
 			min_outstanding=args.get("outstanding_amt_greater_than"),
 			max_outstanding=args.get("outstanding_amt_less_than"),
 			accounting_dimensions=accounting_dimensions_filter,
-			vouchers=args.get("vouchers") or None,
+			vouchers=vouchers,
 		)
 
 		outstanding_invoices = split_invoices_based_on_payment_terms(
@@ -2643,6 +2642,8 @@ def _get_outstanding_reference_documents(args, validate=False):
 				party_account_currency,
 				company_currency,
 				condition=condition,
+				voucher_type=args.get("voucher_type"),
+				voucher_no=args.get("voucher_no"),
 			)
 
 	# Get all SO / PO which are not fully billed or against which full advance not paid
@@ -2880,13 +2881,21 @@ def get_negative_outstanding_invoices(
 	company_currency,
 	cost_center=None,
 	condition=None,
+	voucher_type=None,
+	voucher_no=None,
 ):
 	if party_type not in ["Customer", "Supplier"]:
 		return []
-	voucher_type = "Sales Invoice" if party_type == "Customer" else "Purchase Invoice"
-	account = "debit_to" if voucher_type == "Sales Invoice" else "credit_to"
+	invoice_type = "Sales Invoice" if party_type == "Customer" else "Purchase Invoice"
+	account = "debit_to" if invoice_type == "Sales Invoice" else "credit_to"
+	values = [party, party_account]
+	if voucher_type and voucher_no:
+		if voucher_type != invoice_type:
+			return []
+		condition = f"{condition or ''} and name = %s"
+		values.append(voucher_no)
 	supplier_condition = ""
-	if voucher_type == "Purchase Invoice":
+	if invoice_type == "Purchase Invoice":
 		supplier_condition = "and (release_date is null or release_date <= CURRENT_DATE)"
 	if party_account_currency == company_currency:
 		grand_total_field = "base_grand_total"
@@ -2917,14 +2926,14 @@ def get_negative_outstanding_invoices(
 				"condition": condition,
 				"rounded_total_field": rounded_total_field,
 				"grand_total_field": grand_total_field,
-				"voucher_type": voucher_type,
+				"voucher_type": invoice_type,
 				"party_type": scrub(party_type),
 				"party_account": "debit_to" if party_type == "Customer" else "credit_to",
 				"cost_center": cost_center,
 				"account": account,
 			}
 		),
-		(party, party_account),
+		values,
 		as_dict=True,
 	)
 
