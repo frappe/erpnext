@@ -137,6 +137,12 @@ class TestWorkstation(ERPNextTestSuite):
 			"delete",
 		)
 
+	def test_new_workstation_gets_default_holiday_list(self):
+		frappe.defaults.set_user_default("company", "_Test Company")
+		workstation = make_workstation(workstation_name="_Test Workstation Default Holidays")
+
+		self.assertEqual(workstation.holiday_list, "_Test Holiday List")
+
 	def test_validate_timings(self):
 		check_if_within_operating_hours(
 			"_Test Workstation 1", "Operation 1", "2013-02-02 11:00:00", "2013-02-02 19:00:00"
