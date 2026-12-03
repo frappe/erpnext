@@ -85,13 +85,13 @@ class BOMCreator(Document):
 	# end: auto-generated types
 
 	def validate(self):
+		self.reset_parts_with_changed_item()
 		if self.has_value_changed("design_file") and self.design_file:
 			self.import_design_file()
 
 		self.set_design_name()
 		self.item_group = self.item_group or frappe.db.get_single_value("Stock Settings", "item_group")
 		self.set_part_structure()
-		self.reset_parts_with_changed_item()
 		self.validate_part_models()
 		self.validate_existing_boms()
 		self.validate_finished_good()
