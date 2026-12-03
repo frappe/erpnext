@@ -330,7 +330,30 @@ class StockEntry(StockController, SubcontractingInwardController):
 				if not item.project:
 					item.project = self.project
 
+<<<<<<< HEAD
 		self.set_allow_alternative_item()
+=======
+	def set_default_cost_center(self):
+		header_changed = self.cost_center and not self.is_new() and self.has_value_changed("cost_center")
+		for row in self.items:
+			if header_changed or not row.cost_center:
+				row.cost_center = self.cost_center or get_default_cost_center(
+					row,
+					row,
+					get_item_group_defaults(row.item_code, self.company),
+					get_brand_defaults(row.item_code, self.company),
+					self.company,
+				)
+
+	def clear_links_hidden_for_purpose(self):
+		if self.purpose not in WORK_ORDER_PURPOSES:
+			self.work_order = None
+			self.job_card = None
+
+		if self.purpose not in FROM_BOM_PURPOSES:
+			self.from_bom = 0
+			self.bom_no = None
+>>>>>>> a5e4f0a (fix: copy the stock entry header cost center to its rows)
 
 	def set_allow_alternative_item(self):
 		"""Raw materials of a work order can be swapped only when both the work order and the item allow it."""
