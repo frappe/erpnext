@@ -497,7 +497,7 @@ class TransactionBase(StatusUpdater):
 			row
 			for row in self.get("items")
 			if row.name in previous_rows
-			and flt(row.qty, row.precision("qty")) != flt(previous_rows[row.name].qty)
+			and is_pack_qty_changed(row, previous_rows[row.name])
 			and not is_mapped_row(row)
 		]
 		if not (price_list and rows):
@@ -817,6 +817,13 @@ def get_values_to_keep(row, previous) -> dict:
 		values |= {fieldname: row.get(fieldname) for fieldname in pricing_fields}
 
 	return values
+
+
+def is_pack_qty_changed(row, previous) -> bool:
+	"""The row's qty changed to one that may fit a pack. A zero qty fits none."""
+	precision = row.precision("qty")
+	qty = flt(row.qty, precision)
+	return bool(qty) and qty != flt(previous.qty, precision)
 
 
 def is_mapped_row(row) -> bool:
