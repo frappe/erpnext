@@ -174,7 +174,9 @@ class RequiredItemsService:
 			self.doc.bom_no, self.doc.company, fetch_exploded=self.doc.use_multi_level_bom
 		)
 		edited_rows = [
-			d for d in self.doc.get("required_items") if _is_edited_item(d, previous_rows, bom_items)
+			d
+			for d in self.doc.get("required_items")
+			if d.item_code and _is_edited_item(d, previous_rows, bom_items)
 		]
 		if not edited_rows:
 			return
