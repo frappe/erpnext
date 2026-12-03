@@ -6,7 +6,7 @@ import json
 
 import frappe
 from frappe import _
-from frappe.contacts.doctype.contact.contact import get_full_name
+from frappe.contacts.doctype.contact.contact import get_default_contact, get_full_name
 from frappe.core.doctype.communication.email import make
 from frappe.desk.form.load import get_attachments
 from frappe.model.document import Document
@@ -87,7 +87,7 @@ class RequestforQuotation(BuyingController):
 		super().set_qty_as_per_stock_uom()
 		self.validate_uom_is_integer("uom", "qty")
 		self.validate_uom_is_integer("stock_uom", "stock_qty")
-		self.update_email_id()
+		self.set_contact_and_email_id()
 		self.validate_with_previous_doc()
 
 		if self.docstatus < 1:
@@ -176,8 +176,11 @@ class RequestforQuotation(BuyingController):
 					indicator="orange",
 				)
 
-	def update_email_id(self):
+	def set_contact_and_email_id(self):
 		for rfq_supplier in self.suppliers:
+			# as the form does, so the supplier gets the RFQ email
+			if not rfq_supplier.contact:
+				rfq_supplier.contact = get_default_contact("Supplier", rfq_supplier.supplier)
 			if not rfq_supplier.email_id:
 				rfq_supplier.email_id = frappe.db.get_value("Contact", rfq_supplier.contact, "email_id")
 
