@@ -283,6 +283,17 @@ class TestReactivity(ERPNextTestSuite):
 		item = sales_order.items[0]
 		self.assertEqual((item.uom, item.rate, item.qty), ("Box", 77, 3))
 
+	def test_item_change_on_save_keeps_the_details_the_form_fetched(self):
+		sales_order, _new_item = make_order_with_changed_item()
+		sales_order.process_item_selection(1, reset_item_details=True)
+		# the user switches back to the previous row's UOM
+		sales_order.items[0].update({"uom": "Nos", "conversion_factor": 1})
+
+		sales_order.save()
+
+		item = sales_order.items[0]
+		self.assertEqual((item.uom, item.conversion_factor, item.stock_qty), ("Nos", 1, 2))
+
 
 def make_order_with_changed_item():
 	"""A saved Sales Order whose row item is changed to one sold in boxes of 12 at 30 a unit."""
