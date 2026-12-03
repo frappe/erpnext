@@ -305,13 +305,9 @@ class BOM(WebsiteGenerator):
 	def before_validate(self):
 		for item in self.items:
 			if not item.conversion_factor:
+				# the template's and the global UOM conversions count too, as in the form
 				item.conversion_factor = (
-					frappe.get_value(
-						"UOM Conversion Detail",
-						{"parent": item.item_code, "uom": item.uom},
-						"conversion_factor",
-					)
-					or 1
+					flt(get_conversion_factor(item.item_code, item.uom).get("conversion_factor")) or 1
 				)
 
 	def validate(self):
