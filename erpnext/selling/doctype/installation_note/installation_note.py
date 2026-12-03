@@ -66,6 +66,7 @@ class InstallationNote(TransactionBase):
 		]
 
 	def validate(self):
+		self.set_customer_details()
 		self.validate_installation_date()
 		self.check_item_table()
 		self.validate_with_previous_doc()

@@ -177,6 +177,7 @@ class MaintenanceVisit(TransactionBase):
 				)
 
 	def validate(self):
+		self.set_customer_details()
 		self.validate_serial_no()
 		self.validate_schedule_details()
 		self.validate_warranty_claims()
