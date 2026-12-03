@@ -124,14 +124,30 @@ class TestOpportunity(unittest.TestCase):
 		frappe.db.set_value("Customer", "_Test Customer", "disabled", 0)
 		make_opportunity(with_items=0)
 
+<<<<<<< HEAD
 	def test_disabled_lead_not_blocked(self):
 		# Lead.disabled isn't enforced anywhere else (e.g. the Lead picker query only
 		# excludes Converted leads), so it shouldn't block Opportunity creation either.
+=======
+	def test_opportunity_from_must_be_a_party_doctype(self):
+		opp = frappe.get_doc(
+			{
+				"doctype": "Opportunity",
+				"company": "_Test Company",
+				"opportunity_from": "Supplier",
+				"party_name": "_Test Supplier",
+				"transaction_date": today(),
+			}
+		)
+		self.assertRaisesRegex(frappe.ValidationError, "Opportunity From", opp.insert)
+
+	def test_disabled_lead_is_refused(self):
+		# the form's Lead mapper and Quotation refuse it too
+>>>>>>> 85e3e32 (test: opportunity is refused for a disabled lead)
 		lead_doc = make_lead()
 		frappe.db.set_value("Lead", lead_doc.name, "disabled", 1)
 
-		opp_doc = make_opportunity(opportunity_from="Lead", lead=lead_doc.name)
-		self.assertEqual(opp_doc.party_name, lead_doc.name)
+		self.assertRaises(PartyDisabled, make_opportunity, opportunity_from="Lead", lead=lead_doc.name)
 
 	def test_carry_forward_of_email_and_comments(self):
 		frappe.db.set_single_value("CRM Settings", "carry_forward_communication_and_comments", 1)
