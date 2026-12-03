@@ -398,6 +398,7 @@ class Timesheet(Document):
 
 	def update_cost(self):
 <<<<<<< HEAD
+<<<<<<< HEAD
 		for data in self.time_logs:
 			self.update_billing_hours(data)
 			needs_rate = not flt(data.costing_rate) or (data.is_billable and not flt(data.billing_rate))
@@ -428,6 +429,9 @@ class Timesheet(Document):
 			)
 =======
 		employee_changed = not self.is_new() and self.has_value_changed("employee")
+=======
+		employee_changed = self.employee and not self.is_new() and self.has_value_changed("employee")
+>>>>>>> 4b8bc8d (fix: keep timesheet rates when the employee is cleared)
 		for time_log in self.time_logs:
 			if employee_changed and time_log.activity_type:
 				self.clear_unchanged_rates(time_log)
