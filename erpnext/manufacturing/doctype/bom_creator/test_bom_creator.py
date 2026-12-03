@@ -31,7 +31,7 @@ BICYCLE_LINKS = [
 
 
 class TestBOMCreator(ERPNextTestSuite):
-	def test_changed_part_item_takes_its_stock_uom(self):
+	def test_changed_part_item_resets_uom_and_bom(self):
 		design = make_mapped_design()
 		boxed_item = make_item(
 			properties={
@@ -41,13 +41,16 @@ class TestBOMCreator(ERPNextTestSuite):
 			}
 		).name
 		part = [row for row in design.items if row.item_code][-1]
-		part.update({"item_code": boxed_item, "uom": "Box"})
+		bom_no = make_test_bom(boxed_item, 1, {part.item_code: 1})
+		part.update({"item_code": boxed_item, "uom": "Box", "bom_no": bom_no, "do_not_explode": 0})
 		design.save()
 
 		part.item_code = make_item(properties={"is_stock_item": 1, "stock_uom": "Kg"}).name
 		design.save()
 
-		self.assertEqual((part.uom, part.conversion_factor, part.stock_qty), ("Kg", 1, part.qty))
+		self.assertEqual(
+			(part.uom, part.conversion_factor, part.stock_qty, part.bom_no), ("Kg", 1, part.qty, None)
+		)
 
 	def test_step_file_gives_assembly_tree_with_quantities(self):
 		design = read_step_file(make_step_content(BICYCLE_PRODUCTS, BICYCLE_LINKS))
