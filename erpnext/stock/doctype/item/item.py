@@ -1178,7 +1178,17 @@ class Item(Document):
 		if self.is_new():
 			return
 
+<<<<<<< HEAD
 		restricted_fields = ("has_serial_no", "is_stock_item", "valuation_method", "has_batch_no")
+=======
+		restricted_fields = (
+			"has_serial_no",
+			"is_stock_item",
+			"is_customer_provided_item",
+			"valuation_method",
+			"has_batch_no",
+		)
+>>>>>>> 8ad6e49 (fix: lock the customer provided item flag once the item has stock transactions)
 
 		values = frappe.db.get_value("Item", self.name, restricted_fields, as_dict=True)
 		if not values:
