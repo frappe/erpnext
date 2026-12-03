@@ -864,16 +864,9 @@ def get_filtered_dimensions(doctype, txt, searchfield, start, page_len, filters,
 		query_filters.append(["company", "=", filters.get("company")])
 
 	for field in searchfields:
-<<<<<<< HEAD
 		or_filters.append([field, "LIKE", "%%%s%%" % txt])
-		fields.append(field)
-=======
-		df = meta.get_field(field)
-		if not df or df.fieldtype != "Check":
-			or_filters.append([field, "LIKE", "%%%s%%" % txt])
 		if field not in fields:
 			fields.append(field)
->>>>>>> 654ef6a (fix(accounts): select name once in accounting dimension link query)
 
 	if dimension_filters:
 		if dimension_filters["allow_or_restrict"] == "Allow":
