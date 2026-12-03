@@ -328,6 +328,7 @@ class BOM(WebsiteGenerator):
 		self.set_materials_based_on_operation_bom()
 		self.set_conversion_rate()
 		self.set_plc_conversion_rate()
+		self.validate_uom_is_interger()
 
 	def _validate_materials_and_cost(self):
 		self.set_qty_from_percentage()
@@ -338,7 +339,6 @@ class BOM(WebsiteGenerator):
 		self.set_routing_operations()
 		self.validate_operations()
 		self.update_stock_qty()
-		self.validate_uom_is_interger()
 		self.calculate_cost()
 		self.update_exploded_items(save=False)
 		self.update_cost(update_parent=False, from_child_bom=True, update_hour_rate=False, save=False)
