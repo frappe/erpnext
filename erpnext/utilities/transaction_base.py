@@ -431,7 +431,7 @@ class TransactionBase(StatusUpdater):
 				self.set(fieldname, None)
 
 	def refresh_changed_items(self):
-		"""Rows whose item, UOM, batch or price list changed since the last save are refreshed, as the form does."""
+		"""Rows whose item, UOM or price inputs changed since the last save are refreshed, as the form does."""
 		before = self.get_doc_before_save()
 		# Material Request's form fetches item details its own way
 		if not before or self.doctype == "Material Request":
@@ -439,7 +439,9 @@ class TransactionBase(StatusUpdater):
 
 		previous_rows = {row.name: row for row in before.get("items")}
 		price_list_field = "selling_price_list" if self.get("selling_price_list") else "buying_price_list"
-		price_list_changed = before.get(price_list_field) != self.get(price_list_field)
+		price_list = self.get(price_list_field)
+		price_list_changed = before.get(price_list_field) != price_list
+		pack_priced_items = self.get_pack_priced_items_with_changed_qty(price_list, previous_rows)
 		for item_obj in self.get("items"):
 			previous = previous_rows.get(item_obj.name)
 			if not item_obj.item_code or not previous:
@@ -451,7 +453,7 @@ class TransactionBase(StatusUpdater):
 				sent_values = get_values_to_keep(item_obj, previous)
 				self.refresh_uom_details(item_obj, keep_conversion_factor="conversion_factor" in sent_values)
 				item_obj.update(sent_values)
-			elif price_list_changed or previous.get("batch_no") != item_obj.get("batch_no"):
+			elif price_list_changed or is_price_input_changed(item_obj, previous, pack_priced_items):
 				sent_values = get_values_to_keep(item_obj, previous)
 				self.refresh_item_price(item_obj)
 				item_obj.update(sent_values)
@@ -473,6 +475,28 @@ class TransactionBase(StatusUpdater):
 			item_obj.pricing_rules
 		)
 		item_obj.update(sent_values | {"pricing_rules": frappe.as_json(list(dict.fromkeys(rules)))})
+
+	def get_pack_priced_items_with_changed_qty(self, price_list: str | None, previous_rows: dict) -> set:
+		"""Items whose qty changed and that have a price for whole packs only, so their price depends on qty."""
+		item_codes = {
+			row.item_code
+			for row in self.get("items")
+			if row.name in previous_rows and flt(row.qty) != flt(previous_rows[row.name].qty)
+		}
+		if not (price_list and item_codes):
+			return set()
+
+		return set(
+			frappe.get_all(
+				"Item Price",
+				filters={
+					"price_list": price_list,
+					"item_code": ["in", list(item_codes)],
+					"packing_unit": [">", 0],
+				},
+				pluck="item_code",
+			)
+		)
 
 	def refresh_uom_details(self, item_obj: object, keep_conversion_factor: bool = False) -> None:
 		"""Fetch the conversion factor and price of the row's UOM, keeping its margin and discount."""
@@ -777,6 +801,14 @@ def get_values_to_keep(row, previous) -> dict:
 		values |= {fieldname: row.get(fieldname) for fieldname in pricing_fields}
 
 	return values
+
+
+def is_price_input_changed(row, previous, pack_priced_items: set) -> bool:
+	"""The row's batch changed, or its qty changed and its item is priced by whole packs."""
+	if previous.get("batch_no") != row.get("batch_no"):
+		return True
+
+	return row.item_code in pack_priced_items and flt(previous.qty) != flt(row.qty)
 
 
 def get_values_changed_since(row, previous) -> dict:
