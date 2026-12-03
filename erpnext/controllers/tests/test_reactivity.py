@@ -380,6 +380,18 @@ class TestReactivity(ERPNextTestSuite):
 			(price_list.name, "_Test Customer Group 1", "_Test Territory Rest Of The World", 80),
 		)
 
+	def test_party_change_on_save_keeps_the_price_list_if_the_new_party_has_none(self):
+		from erpnext.buying.doctype.purchase_order.test_purchase_order import create_purchase_order
+
+		purchase_order = create_purchase_order(do_not_save=True)
+		purchase_order.buying_price_list = "Standard Buying"
+		purchase_order.insert()
+
+		purchase_order.supplier = "_Test Supplier 1"
+		purchase_order.save()
+
+		self.assertEqual(purchase_order.buying_price_list, "Standard Buying")
+
 
 def make_order_with_changed_item():
 	"""A saved Sales Order whose row item is changed to one sold in boxes of 12 at 30 a unit."""
