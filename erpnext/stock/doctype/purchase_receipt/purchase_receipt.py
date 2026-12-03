@@ -498,6 +498,7 @@ class PurchaseReceipt(BuyingController):
 		)
 
 		exchange_rate_map, net_rate_map = get_purchase_document_details(self)
+		stock_value_differences = get_stock_value_differences(self.name)
 		rows_at_invoice_rate = get_rows_at_invoice_rate(self, net_rate_map)
 
 		def validate_account(account_type):
@@ -550,9 +551,7 @@ class PurchaseReceipt(BuyingController):
 
 			outgoing_amount = item.base_net_amount
 			if self.is_internal_transfer() and item.valuation_rate:
-				outgoing_amount = -1 * flt(
-					get_stock_value_difference(self.name, item.name, item.from_warehouse)
-				)
+				outgoing_amount = -1 * flt(stock_value_differences.get((item.name, item.from_warehouse)))
 				credit_amount = outgoing_amount
 			elif (
 				self.get("is_return")
@@ -571,7 +570,7 @@ class PurchaseReceipt(BuyingController):
 				and not self.is_internal_transfer()
 				and frappe.db.get_single_value("Buying Settings", "set_valuation_rate_for_rejected_materials")
 			):
-				outgoing_amount += get_stock_value_difference(self.name, item.name, item.rejected_warehouse)
+				outgoing_amount += flt(stock_value_differences.get((item.name, item.rejected_warehouse)))
 				if not flt(item.qty):
 					# Valuation charges are in the rejected stock value; the tax accounts are credited for them.
 					outgoing_amount -= flt(item.item_tax_amount)
@@ -730,7 +729,7 @@ class PurchaseReceipt(BuyingController):
 			)
 
 			if self.has_booked_rejected_material(item):
-				rejected_item_cost = get_stock_value_difference(self.name, item.name, item.rejected_warehouse)
+				rejected_item_cost = flt(stock_value_differences.get((item.name, item.rejected_warehouse)))
 				divisional_loss -= rejected_item_cost
 
 			if divisional_loss:
@@ -763,7 +762,7 @@ class PurchaseReceipt(BuyingController):
 			)
 			stock_value_diff = 0
 			if perpetual_inventory and d.item_code in stock_items and flt(d.qty):
-				stock_value_diff = get_stock_value_difference(self.name, d.name, d.warehouse)
+				stock_value_diff = flt(stock_value_differences.get((d.name, d.warehouse)))
 
 			if (
 				provisional_accounting_for_non_stock_items
@@ -843,7 +842,7 @@ class PurchaseReceipt(BuyingController):
 					else self.get_company_default("stock_received_but_not_billed")
 				)
 
-				stock_value_diff = get_stock_value_difference(self.name, d.name, d.rejected_warehouse)
+				stock_value_diff = flt(stock_value_differences.get((d.name, d.rejected_warehouse)))
 				_inv_dict = self.get_inventory_account_dict(d, inventory_account_map, "rejected_warehouse")
 
 				stock_asset_account_name = _inv_dict["account"]
@@ -1203,6 +1202,22 @@ def get_rows_at_invoice_rate(doc, net_rate_map: dict) -> set:
 		.run(pluck=True)
 	)
 	return {row.name for row in doc.items if row.purchase_receipt_item in original_rows}
+
+
+def get_stock_value_differences(voucher_no):
+	sle = frappe.qb.DocType("Stock Ledger Entry")
+	rows = (
+		frappe.qb.from_(sle)
+		.select(sle.voucher_detail_no, sle.warehouse, Sum(sle.stock_value_difference))
+		.where(
+			(sle.voucher_type == "Purchase Receipt")
+			& (sle.voucher_no == voucher_no)
+			& (sle.is_cancelled == 0)
+		)
+		.groupby(sle.voucher_detail_no, sle.warehouse)
+		.run()
+	)
+	return {(voucher_detail_no, warehouse): value for voucher_detail_no, warehouse, value in rows}
 
 
 def get_stock_value_difference(voucher_no, voucher_detail_no, warehouse):

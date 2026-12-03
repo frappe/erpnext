@@ -371,6 +371,40 @@ class TestPurchaseReceipt(ERPNextTestSuite):
 		# Raise the error for backdated deliver note entry cancel
 		# self.assertRaises(SerialNoExistsInFutureTransactionError, dn.cancel)
 
+	def test_gl_entries_read_stock_value_differences_in_one_query(self):
+		pr = make_purchase_receipt(
+			company="_Test Company with perpetual inventory",
+			warehouse="Stores - TCP1",
+			item_code=make_item(properties={"is_stock_item": 1}).name,
+			qty=5,
+			rate=100,
+			do_not_save=True,
+		)
+		for rate in (110, 120, 130, 140):
+			pr.append(
+				"items", {**pr.items[0].as_dict(), "name": None, "item_code": make_item().name, "rate": rate}
+			)
+		pr.insert()
+
+		with patch.object(frappe.db, "sql", wraps=frappe.db.sql) as queries:
+			pr.submit()
+
+		stock_value_reads = [
+			call
+			for call in queries.call_args_list
+			if "SUM(`stock_value_difference`)" in str(call.args[0])
+			and "`voucher_detail_no`" in str(call.args[0])
+		]
+		self.assertEqual(len(stock_value_reads), 1)
+
+		stock_in_hand = get_inventory_account(pr.company, "Stores - TCP1")
+		debit = frappe.db.get_value(
+			"GL Entry",
+			{"voucher_no": pr.name, "account": stock_in_hand, "is_cancelled": 0},
+			[{"SUM": "debit"}],
+		)
+		self.assertEqual(flt(debit), 5 * (100 + 110 + 120 + 130 + 140))
+
 	def test_purchase_receipt_gl_entry(self):
 		pr = make_purchase_receipt(
 			company="_Test Company with perpetual inventory",
