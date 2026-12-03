@@ -201,7 +201,7 @@ class SellingController(StockController):
 			if self.get("sales_partner"):
 				party_details.pop("commission_rate", None)
 			self.clear_details_of_changed_party(
-				"customer" if getattr(self, "customer", None) else "party_name",
+				"customer" if self.meta.has_field("customer") else "party_name",
 				("selling_price_list", "customer_group", "territory"),
 			)
 			self.update_if_missing(party_details)
