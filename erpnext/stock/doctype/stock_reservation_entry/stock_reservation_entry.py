@@ -1449,7 +1449,10 @@ class StockReservation:
 				)
 
 			qty = item.get(self.qty_field) or item.get("stock_qty")
-			if not qty:
+			if self.doc.doctype == "Work Order":
+				qty = min(flt(qty), self.get_work_order_unreserved_qty(item, child_doctype))
+
+			if flt(qty) <= 0:
 				continue
 
 			self.available_qty_to_reserve = self.get_available_qty_to_reserve(item_code, warehouse)
@@ -1706,6 +1709,18 @@ class StockReservation:
 
 		if data.serial_nos or data.batches:
 			move_serial_batch_delivered_qty(data.get("sre_names"), data)
+
+	def get_work_order_unreserved_qty(self, item, child_doctype) -> float:
+		"""Required qty of the Work Order row not yet moved to WIP, consumed, reserved or subcontracted."""
+		name = item.get(child_doctype) or item.get("name") or item.get("voucher_detail_no")
+		row = next((d for d in self.doc.get("required_items") if d.name == name), None)
+		if not row:
+			return flt(item.get(self.qty_field))
+
+		covered_qty = max(flt(row.stock_reserved_qty) + flt(row.consumed_qty), flt(row.transferred_qty))
+		return flt(
+			flt(row.required_qty) - flt(row.subcontracted_qty) - covered_qty, row.precision("required_qty")
+		)
 
 	def make_stock_reservation_entry(self, row):
 		fields = [
