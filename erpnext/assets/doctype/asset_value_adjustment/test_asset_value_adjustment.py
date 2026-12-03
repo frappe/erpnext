@@ -86,6 +86,8 @@ class TestAssetValueAdjustment(ERPNextTestSuite):
 			},
 		)
 		asset_doc.submit()
+		# A salvage value without a percentage stays fixed on adjustment
+		asset_doc.finance_books[0].db_set("salvage_value_percentage", 0)
 
 		first_asset_depr_schedule = get_asset_depr_schedule_doc(asset_doc.name, "Active")
 		self.assertEqual(first_asset_depr_schedule.status, "Active")
@@ -243,6 +245,8 @@ class TestAssetValueAdjustment(ERPNextTestSuite):
 			},
 		)
 		asset_doc.submit()
+		# A salvage value without a percentage stays fixed on adjustment
+		asset_doc.finance_books[0].db_set("salvage_value_percentage", 0)
 
 		post_depreciation_entries(getdate("2023-08-21"))
 
