@@ -382,10 +382,6 @@ class Employee(NestedSet):
 			validate_email_address(self.personal_email, True)
 
 	def set_preferred_email(self):
-		# imports and older code may still send the option's old name
-		if self.prefered_contact_email == "User ID":
-			self.prefered_contact_email = "User Email"
-
 		preferred_email_field = PREFERRED_EMAIL_FIELDS.get(self.prefered_contact_email)
 		self.prefered_email = self.get(preferred_email_field) if preferred_email_field else None
 		if preferred_email_field == "user_id" and self.prefered_email:

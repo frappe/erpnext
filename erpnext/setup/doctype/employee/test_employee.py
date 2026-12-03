@@ -836,17 +836,6 @@ class TestEmployee(ERPNextTestSuite):
 
 		self.assertEqual(get_employee_emails([employee.name]), ["_test_admin_employee@example.com"])
 
-	def test_old_user_id_option_is_taken_as_user_email(self):
-		from frappe.core.doctype.user.test_user import test_user
-
-		with test_user(roles=["Employee"], generated_id=True) as user:
-			employee = new_employee(user.name)
-			employee.prefered_contact_email = "User ID"
-			employee.set_preferred_email()
-
-			self.assertEqual(employee.prefered_contact_email, "User Email")
-			self.assertEqual(employee.prefered_email, user.email)
-
 	def test_changing_a_users_email_updates_their_preferred_email(self):
 		from frappe.core.doctype.user.test_user import test_user
 
