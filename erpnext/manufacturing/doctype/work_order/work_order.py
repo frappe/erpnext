@@ -331,7 +331,7 @@ class WorkOrder(Document):
 		):
 			self.set_required_items(reset_only_qty=len(self.get("required_items")))
 		else:
-			self.set_rate_for_edited_items()
+			self.set_details_for_edited_items()
 
 		self.set_required_item_amounts()
 		self.enable_auto_reserve_stock()
@@ -2853,10 +2853,15 @@ class WorkOrder(Document):
 			# Reserve the final product for the sales order.
 			item_details = self.get_so_details()
 
+<<<<<<< HEAD
 		for item in item_details:
 			qty_to_reserve = flt(item.stock_qty) - flt(item.stock_reserved_qty + item.delivered_qty)
 			if qty_to_reserve <= 0:
 				continue
+=======
+	def set_details_for_edited_items(self):
+		return RequiredItemsService(self).set_details_for_edited_items()
+>>>>>>> b457f00 (fix: fetch item details for work order rows added by hand)
 
 			warehouse = item.warehouse
 			if (
