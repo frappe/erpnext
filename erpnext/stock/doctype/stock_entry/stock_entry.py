@@ -5590,7 +5590,9 @@ class StockEntry(StockController, SubcontractingInwardController):
 			if item_row.get("valuation_type") == "Manual":
 				se_child.set_basic_rate_manually = 1
 				se_child.basic_rate = flt(item_row.get("manual_rate"))
-			se_child.bom_secondary_item = item_row.get("name") or item_row.get("bom_secondary_item")
+			se_child.bom_secondary_item = item_row.get("bom_secondary_item") or (
+				item_row.get("name") if item_row.get("secondary_item_type") else None
+			)
 
 			for field in [
 				self.subcontract_data.rm_detail_field,
