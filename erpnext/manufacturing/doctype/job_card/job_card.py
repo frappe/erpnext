@@ -1018,8 +1018,14 @@ class JobCard(Document):
 		)
 
 	def reset_required_items(self):
-		"""Rescale the items' Required Qty to a changed For Quantity."""
-		if self.is_new() or not self.items or not self.has_value_changed("for_quantity"):
+		"""Fill the items of a new card sent without them, as the form does, and rescale the items'
+		Required Qty to a changed For Quantity."""
+		if self.is_new():
+			if not self.items:
+				self.set_required_items()
+			return
+
+		if not self.items or not self.has_value_changed("for_quantity"):
 			return
 
 		self.set_required_items()
