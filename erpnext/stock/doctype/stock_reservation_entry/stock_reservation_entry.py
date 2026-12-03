@@ -770,16 +770,17 @@ class StockReservationEntry(Document):
 		if not flt(transferred_qty):
 			return flt(subcontracted_qty)
 
-		return flt(subcontracted_qty) + max(flt(transferred_qty) - self.get_qty_reserved_by_transfers(), 0)
+		return flt(subcontracted_qty) + max(flt(transferred_qty) - self.get_qty_reserved_in_wip(), 0)
 
-	def get_qty_reserved_by_transfers(self) -> float:
-		"""Qty the row's Material Transfers for Manufacture reserved in WIP."""
+	def get_qty_reserved_in_wip(self) -> float:
+		"""Qty of the row item reserved in WIP, by its Material Transfers for Manufacture or by hand."""
+		wip_warehouse = frappe.db.get_value("Work Order", self.voucher_no, "wip_warehouse")
 		sre = frappe.qb.DocType("Stock Reservation Entry")
 		ste = frappe.qb.DocType("Stock Entry")
 		reserved_qty = (
 			frappe.qb.from_(sre)
-			.inner_join(ste)
-			.on(ste.name == sre.from_voucher_no)
+			.left_join(ste)
+			.on((sre.from_voucher_type == "Stock Entry") & (ste.name == sre.from_voucher_no))
 			.select(Sum(sre.reserved_qty))
 			.where(
 				(sre.docstatus == 1)
@@ -787,8 +788,7 @@ class StockReservationEntry(Document):
 				& (sre.voucher_type == self.voucher_type)
 				& (sre.voucher_no == self.voucher_no)
 				& (sre.voucher_detail_no == self.voucher_detail_no)
-				& (sre.from_voucher_type == "Stock Entry")
-				& (ste.purpose == "Material Transfer for Manufacture")
+				& ((sre.warehouse == wip_warehouse) | (ste.purpose == "Material Transfer for Manufacture"))
 			)
 		).run()
 
