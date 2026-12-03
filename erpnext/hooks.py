@@ -449,7 +449,10 @@ doc_events = {
 	"User": {
 		"after_insert": "frappe.contacts.doctype.contact.contact.update_contact",
 		"validate": "erpnext.setup.doctype.employee.employee.validate_employee_role",
-		"on_update": "erpnext.portal.utils.set_default_role",
+		"on_update": [
+			"erpnext.portal.utils.set_default_role",
+			"erpnext.setup.doctype.employee.employee.update_preferred_email",
+		],
 	},
 	"Communication": {
 		"on_update": [

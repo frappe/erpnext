@@ -210,9 +210,14 @@ frappe.ui.form.on("Employee", {
 	},
 
 	update_contact: function (frm) {
-		var prefered_email_fieldname = frappe.model.scrub(frm.doc.prefered_contact_email) || "user_id";
+		// Preferred Contact Email option → the field its email is taken from
+		const prefered_email_fieldname = {
+			"Company Email": "company_email",
+			"Personal Email": "personal_email",
+			"User Email": "user_id",
+		}[frm.doc.prefered_contact_email];
 		if (prefered_email_fieldname !== "user_id") {
-			frm.set_value("prefered_email", frm.fields_dict[prefered_email_fieldname].value);
+			frm.set_value("prefered_email", frm.doc[prefered_email_fieldname] || "");
 			return;
 		}
 
