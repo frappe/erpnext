@@ -2497,7 +2497,7 @@ class TestJobCard(FrappeTestCase):
 		self.assertEqual(job_card.process_loss_qty, 1)
 
 		job_card.pending_qty = -1
-		self.assertRaises(frappe.ValidationError, job_card.save)
+		self.assertRaises(frappe.NonNegativeError, job_card.save)
 
 	@ERPNextTestSuite.change_settings("Manufacturing Settings", {"disable_capacity_planning": 1})
 >>>>>>> 4aeb364 (test: job card rejects a negative pending qty)
