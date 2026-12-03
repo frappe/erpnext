@@ -4249,6 +4249,20 @@ class TestSalesOrder(AccountsTestMixin, FrappeTestCase):
 		)
 		self.assertEqual(reserved_qty, 5)
 
+	def test_contact_details_follow_contact_person(self):
+		first, second = (
+			frappe.db.get_value("Contact", {"email_id": email})
+			for email in ("test_contact_customer@example.com", "test_contact_two_customer@example.com")
+		)
+		so = make_sales_order(do_not_save=True)
+		so.contact_person = second
+		so.save()
+		self.assertEqual(so.contact_email, "test_contact_two_customer@example.com")
+
+		so.contact_person = first
+		so.save()
+		self.assertEqual(so.contact_email, "test_contact_customer@example.com")
+
 	def test_sales_order_without_items_raises_mandatory_error(self):
 		so = make_sales_order(do_not_save=True)
 		so.items = []
