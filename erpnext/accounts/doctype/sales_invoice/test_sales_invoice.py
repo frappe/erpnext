@@ -5596,6 +5596,14 @@ class TestSalesInvoice(ERPNextTestSuite):
 		self.assertEqual(1, len(advances))
 		self.assertEqual(advances[0].reference_name, pe.name)
 
+		credit_note = create_sales_invoice(qty=-1, is_return=1, debit_to=debtors2, do_not_save=True)
+		credit_note.allocate_advances_automatically = 1
+		credit_note.save()
+		credit_note.set_advances()
+		self.assertFalse(credit_note.advances)
+		credit_note.save()
+		self.assertEqual(credit_note.outstanding_amount, credit_note.grand_total)
+
 	def test_set_advances_needs_read_permission_on_advance_vouchers(self):
 		payment_entry = create_customer_advance()
 		journal_entry = frappe.copy_doc(self.globalTestRecords["Journal Entry"][0])
