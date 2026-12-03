@@ -23,6 +23,32 @@ class DuplicateBudgetError(frappe.ValidationError):
 	pass
 
 
+class BudgetCheckConflictError(frappe.QueryDeadlockError, frappe.RetryBackgroundJobError):
+	# Frappe v15 and v16 do not set this on QueryDeadlockError
+	http_status_code = 508
+
+
+# A category that does not apply still has hidden actions, which are often Stop by default.
+CATEGORY_ACTION_FIELDS = {
+	"applicable_on_material_request": (
+		"action_if_annual_budget_exceeded_on_mr",
+		"action_if_accumulated_monthly_budget_exceeded_on_mr",
+	),
+	"applicable_on_purchase_order": (
+		"action_if_annual_budget_exceeded_on_po",
+		"action_if_accumulated_monthly_budget_exceeded_on_po",
+	),
+	"applicable_on_booking_actual_expenses": (
+		"action_if_annual_budget_exceeded",
+		"action_if_accumulated_monthly_budget_exceeded",
+	),
+	"applicable_on_cumulative_expense": (
+		"action_if_annual_exceeded_on_cumulative_expense",
+		"action_if_accumulated_monthly_exceeded_on_cumulative_expense",
+	),
+}
+
+
 class Budget(Document):
 	# begin: auto-generated types
 	# This code is auto-generated. Do not modify anything in this block.
@@ -46,6 +72,15 @@ class Budget(Document):
 		applicable_on_material_request: DF.Check
 		applicable_on_purchase_order: DF.Check
 		budget_against: DF.Literal["", "Cost Center", "Project"]
+<<<<<<< HEAD
+=======
+		budget_amount: DF.Currency
+		budget_distribution: DF.Table[BudgetDistribution]
+		budget_distribution_total: DF.Currency
+		budget_end_date: DF.Date | None
+		budget_start_date: DF.Date | None
+		commitment_version: DF.Int
+>>>>>>> 9cac7f2 (fix(accounts): lock matched Stop budgets during the budget check)
 		company: DF.Link
 		cost_center: DF.Link | None
 		fiscal_year: DF.Link
@@ -139,9 +174,203 @@ class Budget(Document):
 			self.applicable_on_booking_actual_expenses = 1
 
 
+<<<<<<< HEAD
 def validate_expense_against_budget(args, expense_amount=0):
 	args = frappe._dict(args)
 	if not frappe.get_all("Budget", limit=1):
+=======
+		params = frappe._dict(
+			{
+				"company": self.company,
+				"account": self.account,
+				"budget_start_date": self.budget_start_date,
+				"budget_end_date": self.budget_end_date,
+				"budget_against_field": frappe.scrub(self.budget_against),
+				"budget_against_doctype": frappe.unscrub(self.budget_against),
+			}
+		)
+
+		params[params.budget_against_field] = self.get(params.budget_against_field)
+
+		if frappe.get_cached_value("DocType", params.budget_against_doctype, "is_tree"):
+			params.is_tree = True
+		else:
+			params.is_tree = False
+
+		actual_spent = get_actual_expense(params)
+
+		if actual_spent > self.budget_amount:
+			frappe.throw(
+				_(
+					"Spending for Account {0} ({1}) between {2} and {3} "
+					"has already exceeded the new allocated budget. "
+					"Spent: {4}, Budget: {5}"
+				).format(
+					frappe.bold(self.account),
+					frappe.bold(self.company),
+					frappe.bold(self.budget_start_date),
+					frappe.bold(self.budget_end_date),
+					frappe.bold(frappe.utils.fmt_money(actual_spent)),
+					frappe.bold(frappe.utils.fmt_money(self.budget_amount)),
+				),
+				title=_("Budget Limit Exceeded"),
+			)
+
+	def before_save(self):
+		self.allocate_budget()
+		self.budget_distribution_total = sum(flt(row.amount) for row in self.budget_distribution)
+
+	def before_update_after_submit(self):
+		self.keep_commitment_version()
+
+	def before_cancel(self):
+		self.keep_commitment_version()
+
+	def keep_commitment_version(self):
+		self.commitment_version = self.get_doc_before_save().commitment_version
+
+	def on_update(self):
+		self.validate_distribution_totals()
+
+	def allocate_budget(self):
+		if self._should_skip_allocation():
+			return
+
+		if self._should_recalculate_manual_distribution():
+			self._recalculate_manual_distribution()
+			return
+
+		if not self.should_regenerate_budget_distribution():
+			return
+
+		self._regenerate_distribution()
+
+	def _should_skip_allocation(self):
+		return self.revision_of and not self.distribute_equally
+
+	def _should_recalculate_manual_distribution(self):
+		return (
+			not self.distribute_equally
+			and bool(self.budget_distribution)
+			and self._is_only_budget_amount_changed()
+		)
+
+	def _is_only_budget_amount_changed(self):
+		old = self.get_doc_before_save()
+		if not old:
+			return False
+
+		return (
+			old.budget_amount != self.budget_amount
+			and old.distribution_frequency == self.distribution_frequency
+			and old.budget_start_date == self.budget_start_date
+			and old.budget_end_date == self.budget_end_date
+		)
+
+	def _recalculate_manual_distribution(self):
+		for row in self.budget_distribution:
+			row.amount = flt((row.percent / 100) * self.budget_amount, 3)
+
+	def should_regenerate_budget_distribution(self):
+		"""Check whether budget distribution should be recalculated."""
+		old_doc = self.get_doc_before_save() if not self.is_new() else None
+		if not old_doc or not self.budget_distribution:
+			return True
+
+		if old_doc:
+			changed_fields = [
+				"from_fiscal_year",
+				"to_fiscal_year",
+				"budget_amount",
+				"distribution_frequency",
+			]
+			for field in changed_fields:
+				if old_doc.get(field) != self.get(field):
+					return True
+
+		return bool(self.distribute_equally)
+
+	def _regenerate_distribution(self):
+		self.set("budget_distribution", [])
+
+		periods = self.get_budget_periods()
+		total_periods = len(periods)
+		row_percent = 100 / total_periods if total_periods else 0
+
+		for start_date, end_date in periods:
+			row = self.append("budget_distribution", {})
+			row.start_date = start_date
+			row.end_date = end_date
+			self.add_allocated_amount(row, row_percent)
+
+		self.budget_distribution_total = self.budget_amount
+
+	def get_budget_periods(self):
+		"""Return list of (start_date, end_date) tuples based on frequency."""
+		frequency = self.distribution_frequency
+		periods = []
+
+		start_date = getdate(self.budget_start_date)
+		end_date = getdate(self.budget_end_date)
+
+		while start_date <= end_date:
+			period_start = get_first_day(start_date)
+			period_end = self.get_period_end(period_start, frequency)
+			period_end = min(period_end, end_date)
+
+			periods.append((period_start, period_end))
+			start_date = add_months(period_start, self.get_month_increment(frequency))
+
+		return periods
+
+	def get_period_end(self, start_date, frequency):
+		"""Return the correct end date for a given frequency."""
+		if frequency == "Monthly":
+			return get_last_day(start_date)
+		elif frequency == "Quarterly":
+			return get_last_day(add_months(start_date, 2))
+		elif frequency == "Half-Yearly":
+			return get_last_day(add_months(start_date, 5))
+		else:  # Yearly
+			return get_last_day(add_months(start_date, 11))
+
+	def get_month_increment(self, frequency):
+		"""Return how many months to move forward for the next period."""
+		return {
+			"Monthly": 1,
+			"Quarterly": 3,
+			"Half-Yearly": 6,
+			"Yearly": 12,
+		}.get(frequency, 1)
+
+	def add_allocated_amount(self, row, row_percent):
+		row.amount = flt(self.budget_amount * row_percent / 100, 3)
+		row.percent = flt(row_percent, 3)
+
+	def validate_distribution_totals(self):
+		if self.should_regenerate_budget_distribution():
+			return
+
+		total_amount = sum(flt(d.amount) for d in self.budget_distribution)
+		total_percent = sum(flt(d.percent) for d in self.budget_distribution)
+
+		if flt(abs(total_amount - self.budget_amount), 2) > 0.10:
+			frappe.throw(
+				_("Total distributed amount {0} must be equal to Budget Amount {1}").format(
+					flt(total_amount, 2), self.budget_amount
+				)
+			)
+
+		if flt(abs(total_percent - 100), 2) > 0.10:
+			frappe.throw(
+				_("Total distribution percent must equal 100 (currently {0})").format(round(total_percent, 2))
+			)
+
+
+def validate_expense_against_budget(params, expense_amount=0):
+	params = frappe._dict(params)
+	if not frappe.db.count("Budget", cache=True):
+>>>>>>> 9cac7f2 (fix(accounts): lock matched Stop budgets during the budget check)
 		return
 
 	if not args.fiscal_year:
@@ -222,7 +451,12 @@ def validate_expense_against_budget(args, expense_amount=0):
 				validate_budget_records(args, budget_records, expense_amount)
 
 
+<<<<<<< HEAD
 def validate_budget_records(args, budget_records, expense_amount):
+=======
+def validate_budget_records(params, budget_records, expense_amount):
+	claim_budgets([budget for budget in budget_records if "Stop" in get_actions(params, budget)])
+>>>>>>> 9cac7f2 (fix(accounts): lock matched Stop budgets during the budget check)
 	for budget in budget_records:
 		if flt(budget.budget_amount):
 			yearly_action, monthly_action = get_actions(args, budget)
@@ -256,8 +490,44 @@ def validate_budget_records(args, budget_records, expense_amount):
 				)
 
 
+<<<<<<< HEAD
 def compare_expense_with_budget(args, budget_amount, action_for, action, budget_against, amount=0):
 	args.actual_expense, args.requested_amount, args.ordered_amount = get_actual_expense(args), 0, 0
+=======
+def claim_budgets(budget_rows: list) -> None:
+	if not budget_rows:
+		return
+
+	# A row lock does not refresh the snapshot that the spend queries read, so compare versions.
+	filters = {"name": ("in", {row.name for row in budget_rows})}
+	fields = ["name", "commitment_version"]
+	snapshot = dict(frappe.db.get_values("Budget", filters, fields, order_by="name"))
+	locked = dict(frappe.db.get_values("Budget", filters, fields, order_by="name", for_update=True))
+	changed = [name for name, version in snapshot.items() if locked.get(name) != version]
+	if changed:
+		raise BudgetCheckConflictError(
+			_("Another transaction changed the committed amount of Budget {0}. Please try again.").format(
+				", ".join(changed)
+			)
+		)
+
+	frappe.db.bulk_update(
+		"Budget",
+		{name: {"commitment_version": version + 1} for name, version in locked.items()},
+		update_modified=False,
+	)
+
+
+def has_stop_action(budget) -> bool:
+	return any(
+		budget.get(applicable) and "Stop" in (budget.get(field) for field in action_fields)
+		for applicable, action_fields in CATEGORY_ACTION_FIELDS.items()
+	)
+
+
+def compare_expense_with_budget(params, budget_amount, action_for, action, budget_against, amount=0):
+	params.actual_expense, params.requested_amount, params.ordered_amount = get_actual_expense(params), 0, 0
+>>>>>>> 9cac7f2 (fix(accounts): lock matched Stop budgets during the budget check)
 	if not amount:
 		args.requested_amount, args.ordered_amount = get_requested_amount(args), get_ordered_amount(args)
 
