@@ -46,7 +46,7 @@ class StockInternalTransferService:
 				self.validate_internal_transfer_warehouse()
 
 	def validate_internal_transfer_warehouse(self):
-		for row in [*self.doc.items, *(self.doc.get("packed_items") or [])]:
+		for row in self.doc.items:
 			if row.get("target_warehouse"):
 				row.target_warehouse = None
 
