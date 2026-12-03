@@ -1386,14 +1386,17 @@ class JournalEntry(AccountsController):
 def get_default_bank_cash_account(
 	company, account_type=None, mode_of_payment=None, account=None, *, fetch_balance=True
 ):
-	from erpnext.accounts.doctype.sales_invoice.sales_invoice import get_mode_of_payment_account
+	from erpnext.accounts.doctype.sales_invoice.sales_invoice import (
+		check_mode_of_payment_permission,
+		get_mode_of_payment_account,
+	)
 
 	# `select`, not `read`: this also runs server-side from get_payment_entry, and Auditor/HR User/Desk
 	# User hold only the select row on Company. doc= brings User Permissions to bear.
 	frappe.has_permission("Company", ptype="select", doc=company, throw=True)
 
 	if mode_of_payment:
-		frappe.has_permission("Mode of Payment", "select", mode_of_payment, throw=True)
+		check_mode_of_payment_permission(mode_of_payment)
 		account = get_mode_of_payment_account(mode_of_payment, company).get("account")
 
 	if not account:

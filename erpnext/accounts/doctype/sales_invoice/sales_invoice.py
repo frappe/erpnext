@@ -2926,8 +2926,18 @@ def get_list_context(context=None):
 @frappe.whitelist()
 def get_bank_cash_account(mode_of_payment, company):
 	frappe.has_permission("Company", "select", company, throw=True)
-	frappe.has_permission("Mode of Payment", "select", mode_of_payment, throw=True)
+	check_mode_of_payment_permission(mode_of_payment)
 	return get_mode_of_payment_account(mode_of_payment, company)
+
+
+def check_mode_of_payment_permission(mode_of_payment: str) -> None:
+	if not frappe.get_list("Mode of Payment", filters={"name": mode_of_payment}, pluck="name", limit=1):
+		frappe.throw(
+			_("You do not have permission to select Mode of Payment {0}").format(
+				frappe.bold(mode_of_payment)
+			),
+			frappe.PermissionError,
+		)
 
 
 def get_mode_of_payment_account(mode_of_payment, company):
