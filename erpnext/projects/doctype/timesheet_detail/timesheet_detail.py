@@ -68,13 +68,15 @@ class TimesheetDetail(Document):
 			self.billing_hours = 0
 			return
 
-		if flt(self.billing_hours) == 0.0 or self.is_hours_changed(previous):
+		if flt(self.billing_hours) == 0.0 or self.is_time_changed(previous):
 			self.billing_hours = self.hours
 
-	def is_hours_changed(self, previous):
-		"""Hours changed but the billing hours did not, e.g. through the API."""
+	def is_time_changed(self, previous):
+		"""Time changed but the billing hours did not, e.g. through the API."""
 		return bool(previous) and (
-			flt(previous.hours) != flt(self.hours) and flt(previous.billing_hours) == flt(self.billing_hours)
+			(previous.from_time, previous.to_time)
+			!= (get_datetime(self.from_time), get_datetime(self.to_time))
+			and flt(previous.billing_hours) == flt(self.billing_hours)
 		)
 
 	def update_cost(
