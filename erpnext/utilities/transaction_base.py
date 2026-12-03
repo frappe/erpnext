@@ -27,12 +27,12 @@ from erpnext.stock.utils import _get_incoming_rate
 # a row's rate and the amounts it is worked out from, with its margin type
 PRICE_FIELDS = ("rate", "price_list_rate", "margin_rate_or_amount", "discount_percentage", "discount_amount")
 
-# row links to the source document, as in the form's `is_a_mapped_document`
+# links to the row a row was mapped from, see the form's `is_a_mapped_document`
 MAPPED_ROW_FIELDS = {
 	"Delivery Note": ("si_detail", "so_detail", "dn_detail"),
 	"Sales Invoice": ("dn_detail", "so_detail", "sales_invoice_item"),
 	"Purchase Receipt": ("purchase_order_item", "purchase_invoice_item", "purchase_receipt_item"),
-	"Purchase Invoice": ("purchase_order_item", "pr_detail", "po_detail"),
+	"Purchase Invoice": ("purchase_order_item", "pr_detail", "po_detail", "purchase_invoice_item"),
 	"Sales Order": ("prevdoc_docname", "quotation_item"),
 	"Purchase Order": ("supplier_quotation_item",),
 }
@@ -497,7 +497,7 @@ class TransactionBase(StatusUpdater):
 			row
 			for row in self.get("items")
 			if row.name in previous_rows
-			and flt(row.qty) != flt(previous_rows[row.name].qty)
+			and flt(row.qty, row.precision("qty")) != flt(previous_rows[row.name].qty)
 			and not is_mapped_row(row)
 		]
 		if not (price_list and rows):
