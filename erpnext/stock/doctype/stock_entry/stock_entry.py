@@ -334,9 +334,8 @@ class StockEntry(StockController, SubcontractingInwardController):
 		self.set_allow_alternative_item()
 =======
 	def set_default_cost_center(self):
-		header_changed = self.cost_center and not self.is_new() and self.has_value_changed("cost_center")
 		for row in self.items:
-			if header_changed or not row.cost_center:
+			if not row.cost_center:
 				row.cost_center = self.cost_center or get_default_cost_center(
 					row,
 					row,
