@@ -338,20 +338,23 @@ class TransactionBase(StatusUpdater):
 
 	def copy_changed_default_field(self, default_field: str, child_table: str, child_table_field: str):
 		"""Copy a "Set default X" field changed since the last save to the saved rows and their
-		packed rows that kept their value, as the form does."""
+		packed rows, as the form does. If the same update changed any row, the rows are kept as sent."""
 		before = self.get_doc_before_save()
 		value = self.get(default_field)
 		if not before or not value or before.get(default_field) == value:
 			return
 
-		for table in (child_table, "packed_items"):
-			saved_values = {row.name: row.get(child_table_field) for row in before.get(table) or []}
-			for row in self.get(table) or []:
-				if default_field == "set_warehouse" and row.get("delivered_by_supplier"):
-					continue
+		tables = (child_table, "packed_items")
+		saved_values = {
+			row.name: row.get(child_table_field) for table in tables for row in before.get(table) or []
+		}
+		saved_rows = [row for table in tables for row in self.get(table) or [] if row.name in saved_values]
+		if any(row.get(child_table_field) != saved_values[row.name] for row in saved_rows):
+			return
 
-				if row.name in saved_values and saved_values[row.name] == row.get(child_table_field):
-					row.set(child_table_field, value)
+		for row in saved_rows:
+			if default_field != "set_warehouse" or not row.get("delivered_by_supplier"):
+				row.set(child_table_field, value)
 
 >>>>>>> 233b253 (fix: copy a changed header warehouse to the rows on save)
 	def validate_currency_for_receivable_payable_and_advance_account(self):
