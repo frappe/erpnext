@@ -49,22 +49,7 @@ class MaterialCost:
 				design.price_list_currency, company_currency, args="for_buying"
 			)
 
-	def reset_rows_with_changed_item(self):
-		"""Rows whose item changed since the last save take its stock UOM and drop the old BOM, as the form does."""
-		before = self.design.get_doc_before_save()
-		saved_rows = {row.name: row for row in before.items} if before else {}
-		for row in self.design.items:
-			saved = saved_rows.get(row.name)
-			if not saved or saved.item_code == row.item_code:
-				continue
-
-			if row.uom == saved.uom:
-				row.uom = None
-			if row.bom_no == saved.bom_no:
-				row.bom_no = None
-
 	def set_conversion_factors(self):
-		self.reset_rows_with_changed_item()
 		rows = [row for row in self.design.items if row.item_code]
 		uom_factors = self.get_uom_factors([row.item_code for row in rows])
 		stock_uoms = self.get_stock_uoms([row.item_code for row in rows])

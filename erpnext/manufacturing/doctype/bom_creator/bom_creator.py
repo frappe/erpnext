@@ -91,6 +91,7 @@ class BOMCreator(Document):
 		self.set_design_name()
 		self.item_group = self.item_group or frappe.db.get_single_value("Stock Settings", "item_group")
 		self.set_part_structure()
+		self.reset_parts_with_changed_item()
 		self.validate_part_models()
 		self.validate_existing_boms()
 		self.validate_finished_good()
@@ -111,6 +112,7 @@ class BOMCreator(Document):
 		self.validate_cad_parts_unchanged()
 		self.validate_finished_good()
 		self.set_part_structure()
+		self.reset_parts_with_changed_item()
 		self.validate_part_models()
 		self.validate_existing_boms()
 		self.validate_operations_enabled_in_manufacturing_settings()
@@ -316,6 +318,20 @@ class BOMCreator(Document):
 
 			if row.placements and not isinstance(frappe.parse_json(row.placements), list):
 				frappe.throw(_("Row #{0}: the placements in the model are not valid.").format(row.idx))
+
+	def reset_parts_with_changed_item(self):
+		"""Parts whose item changed since the last save take its stock UOM and drop the old BOM, as the form does."""
+		before = self.get_doc_before_save()
+		saved_rows = {row.name: row for row in before.items} if before else {}
+		for row in self.items:
+			saved = saved_rows.get(row.name)
+			if not saved or saved.item_code == row.item_code:
+				continue
+
+			if row.uom == saved.uom:
+				row.uom = None
+			if row.bom_no == saved.bom_no:
+				row.bom_no = None
 
 	def validate_existing_boms(self):
 		rows = [
