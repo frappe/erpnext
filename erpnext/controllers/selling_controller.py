@@ -184,6 +184,10 @@ class SellingController(StockController):
 		if customer:
 			from erpnext.accounts.party import _get_party_details
 
+			self.clear_details_of_changed_party(
+				"customer" if getattr(self, "customer", None) else "party_name",
+				("selling_price_list", "customer_group", "territory"),
+			)
 			party_details = _get_party_details(
 				customer,
 				ignore_permissions=self.flags.ignore_permissions,

@@ -419,6 +419,17 @@ class TransactionBase(StatusUpdater):
 		if self.doctype != "Request for Quotation":
 			self.calculate_taxes_and_totals()
 
+	def clear_details_of_changed_party(self, party_field: str, fieldnames: tuple) -> None:
+		"""Clear what the previous party filled, so the new party's defaults are fetched.
+		Values sent with the party change are kept."""
+		before = self.get_doc_before_save()
+		if not before or before.get(party_field) == self.get(party_field):
+			return
+
+		for fieldname in fieldnames:
+			if self.meta.has_field(fieldname) and cstr(self.get(fieldname)) == cstr(before.get(fieldname)):
+				self.set(fieldname, None)
+
 	def refresh_changed_items(self):
 		"""Rows whose item, UOM, batch or price list changed since the last save are refreshed, as the form does."""
 		before = self.get_doc_before_save()

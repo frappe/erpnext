@@ -480,6 +480,7 @@ class BuyingController(SubcontractingController):
 
 		# set contact and address details for supplier, if they are not mentioned
 		if getattr(self, "supplier", None):
+			self.clear_details_of_changed_party("supplier", ("buying_price_list", "supplier_group"))
 			self.update_if_missing(
 				_get_party_details(
 					self.supplier,
@@ -496,6 +497,9 @@ class BuyingController(SubcontractingController):
 					ignore_permissions=self.flags.ignore_permissions,
 				)
 			)
+			# the new supplier's price list may be in another currency
+			if not self.is_new() and self.has_value_changed("buying_price_list"):
+				self.set_price_list_currency("Buying")
 
 		self.set_missing_item_details(for_validate)
 
