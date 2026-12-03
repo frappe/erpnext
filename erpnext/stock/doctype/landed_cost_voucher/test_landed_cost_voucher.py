@@ -189,6 +189,15 @@ class TestLandedCostVoucher(ERPNextTestSuite):
 			frappe.ValidationError, self.make_claiming_voucher(receipt, vendor_invoice, 5000).insert
 		)
 
+	def test_vendor_invoice_row_without_amount_claims_unclaimed_amount(self):
+		receipt = make_purchase_receipt(qty=10, rate=100)
+		vendor_invoice = make_purchase_invoice(item_code="_Test Non Stock Item", qty=1, rate=1000).name
+
+		lcv = self.make_claiming_voucher(receipt, vendor_invoice, 1000)
+		lcv.vendor_invoices[0].amount = 0
+		lcv.insert()
+		self.assertEqual(lcv.vendor_invoices[0].amount, 1000)
+
 	def test_stock_account_cannot_be_charge_account(self):
 		receipt = make_purchase_receipt(qty=10, rate=100)
 		stock_account = frappe.db.get_value(
