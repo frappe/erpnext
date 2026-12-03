@@ -558,6 +558,7 @@ class Asset(AccountsController):
 	def set_depreciation_rate(self):
 		for d in self.get("finance_books"):
 			self.validate_asset_finance_books(d)
+<<<<<<< HEAD
 			if self.docstatus == 0 or getattr(self, "_action", None) == "submit":
 				d.is_rate_of_depreciation_entered = self.is_entered_depreciation_rate(d)
 			if self.flags.increase_in_asset_value_due_to_repair and is_depreciation_rate_entered(self, d):
@@ -565,6 +566,16 @@ class Asset(AccountsController):
 
 			d.rate_of_depreciation = flt(
 				self.get_depreciation_rate(d, on_validate=True), d.precision("rate_of_depreciation")
+=======
+			if self.is_derived_rate_unchanged(d):
+				# the stored rate came from the old values, so derive it again from the new ones
+				d.rate_of_depreciation = 0
+
+			d.db_set(
+				"is_rate_of_depreciation_entered",
+				self.is_entered_depreciation_rate(d),
+				update_modified=False,
+>>>>>>> 5ba25f4 (fix: derive the written down value rate again when the asset values change)
 			)
 
 	def is_entered_depreciation_rate(self, settings) -> bool:
@@ -1063,7 +1074,50 @@ class Asset(AccountsController):
 		float_precision = cint(frappe.db.get_default("float_precision")) or 2
 
 		if args.get("depreciation_method") == "Double Declining Balance":
+<<<<<<< HEAD
 			return 200.0 / (
+=======
+			return self.get_double_declining_balance_rate(args, rate_field_precision)
+		elif args.get("depreciation_method") == "Written Down Value":
+			return self.get_written_down_value_rate(args, rate_field_precision, on_validate)
+
+	def is_derived_rate_unchanged(self, row) -> bool:
+		"""A rate that was derived, not entered, and that this save did not change."""
+		before = self.get_doc_before_save()
+		previous = before and before.get("finance_books", {"name": row.name})
+		return bool(
+			previous
+			and not previous[0].is_rate_of_depreciation_entered
+			and flt(previous[0].rate_of_depreciation) == flt(row.rate_of_depreciation)
+		)
+
+	def is_entered_depreciation_rate(self, settings: Document | dict) -> bool:
+		"""A Written Down Value rate is entered when it differs from the rate derived from the salvage value.
+
+		`settings` is a finance book row or a depreciation schedule that recorded its original values."""
+		rate = flt(settings.get("rate_of_depreciation"))
+		if settings.get("depreciation_method") != "Written Down Value" or not rate:
+			return False
+		if not flt(settings.get("expected_value_after_useful_life")):
+			return True
+
+		precision = frappe.get_precision("Asset Finance Book", "rate_of_depreciation")
+		return flt(rate, precision) != flt(self.get_initial_depreciation_rate(settings), precision)
+
+	def get_initial_depreciation_rate(self, settings: Document | dict) -> float:
+		fieldnames = (
+			"depreciation_method",
+			"expected_value_after_useful_life",
+			"total_number_of_depreciations",
+			"frequency_of_depreciation",
+		)
+		return self.get_depreciation_rate({fieldname: settings.get(fieldname) for fieldname in fieldnames})
+
+	def get_double_declining_balance_rate(self, args, rate_field_precision):
+		return flt(
+			200.0
+			/ (
+>>>>>>> 5ba25f4 (fix: derive the written down value rate again when the asset values change)
 				(
 					flt(args.get("total_number_of_depreciations"), 2)
 					* flt(args.get("frequency_of_depreciation"))
