@@ -1049,7 +1049,8 @@ def get_filtered_dimensions(
 		df = meta.get_field(field)
 		if not df or df.fieldtype != "Check":
 			or_filters.append([field, "LIKE", "%%%s%%" % txt])
-		fields.append(field)
+		if field not in fields:
+			fields.append(field)
 
 	if dimension_filters:
 		if dimension_filters["allow_or_restrict"] == "Allow":
