@@ -74,10 +74,16 @@ class TimesheetDetail(Document):
 	def is_hours_changed(self):
 		"""Hours changed but the billing hours did not, e.g. through the API."""
 		previous = self.get_doc_before_save()
-		return bool(previous) and (
-			time_diff_in_hours(previous.to_time, previous.from_time) != flt(self.hours)
-			and flt(previous.billing_hours) == flt(self.billing_hours)
+		if not previous or flt(previous.billing_hours) != flt(self.billing_hours):
+			return False
+
+		# saved hours can carry more decimals than hours recalculated from the times
+		previous_hours = (
+			time_diff_in_hours(previous.to_time, previous.from_time)
+			if previous.from_time and previous.to_time
+			else previous.hours
 		)
+		return flt(previous_hours) != flt(self.hours)
 
 	def update_cost(
 		self,
