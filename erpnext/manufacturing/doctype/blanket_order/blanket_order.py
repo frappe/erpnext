@@ -437,6 +437,10 @@ def validate_against_blanket_order(order_doc):
 		order_data = {}
 
 		for item in order_doc.get("items"):
+			if item.blanket_order and not item.against_blanket_order:
+				# unticked rows no longer count against the blanket order, as the form clears them
+				item.blanket_order = item.blanket_order_rate = None
+
 			if item.blanket_order:
 				stock_qty = flt(item.qty) * (flt(item.conversion_factor) or 1)
 				item_data = order_data.setdefault(item.blanket_order, {})
