@@ -10064,6 +10064,9 @@ class TestWorkOrder(ERPNextTestSuite):
 		wo.required_items[0].item_code = changed_item
 		wo.insert()
 		self.assertEqual((wo.required_items[0].rate, wo.required_items[0].amount), (250, 1250))
+		self.assertEqual(
+			wo.required_items[0].item_name, frappe.db.get_value("Item", changed_item, "item_name")
+		)
 
 	def test_variant_work_order_requires_the_template_row_in_stock_uom(self):
 		from erpnext.manufacturing.doctype.bom.test_bom import make_template_bom_with_box_row
