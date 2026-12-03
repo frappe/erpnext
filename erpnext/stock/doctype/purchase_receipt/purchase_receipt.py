@@ -6,6 +6,7 @@ import frappe
 from frappe import _, throw
 from frappe.desk.notifications import clear_doctype_notifications
 from frappe.model.document import Document
+from frappe.query_builder.functions import Sum
 from frappe.utils import cint, flt, getdate, nowdate
 
 import erpnext
@@ -522,22 +523,20 @@ class PurchaseReceipt(BuyingController):
 		).run()
 
 
-def get_stock_value_difference(voucher_no, voucher_detail_no, warehouse):
-	"""Stock value the row moved in the warehouse, 0 when it posts nothing there. A row can have
-	two entries in the in-transit warehouse, when its rejected material stays there."""
-	return flt(
-		frappe.db.get_value(
-			"Stock Ledger Entry",
-			{
-				"voucher_type": "Purchase Receipt",
-				"voucher_no": voucher_no,
-				"voucher_detail_no": voucher_detail_no,
-				"warehouse": warehouse,
-				"is_cancelled": 0,
-			},
-			[{"SUM": "stock_value_difference"}],
+def get_stock_value_differences(voucher_no):
+	sle = frappe.qb.DocType("Stock Ledger Entry")
+	rows = (
+		frappe.qb.from_(sle)
+		.select(sle.voucher_detail_no, sle.warehouse, Sum(sle.stock_value_difference))
+		.where(
+			(sle.voucher_type == "Purchase Receipt")
+			& (sle.voucher_no == voucher_no)
+			& (sle.is_cancelled == 0)
 		)
+		.groupby(sle.voucher_detail_no, sle.warehouse)
+		.run()
 	)
+	return {(voucher_detail_no, warehouse): value for voucher_detail_no, warehouse, value in rows}
 
 
 @frappe.whitelist()
