@@ -402,8 +402,9 @@ class Asset(AccountsController):
 			if value_changed and percentage_changed:
 				continue
 
+			# Same operation order as asset.js, so a form recalculation rounds alike
 			value_from_percentage = flt(
-				flt(self.net_purchase_amount) * flt(row.salvage_value_percentage) / 100, precision
+				flt(self.net_purchase_amount) * (flt(row.salvage_value_percentage) / 100), precision
 			)
 			if (
 				value_changed
