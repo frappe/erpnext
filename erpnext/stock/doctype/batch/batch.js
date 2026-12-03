@@ -88,18 +88,14 @@ frappe.ui.form.on("Batch", {
 		const request_id = frm.batch_dashboard_request_id;
 
 		if (!frm.is_new()) {
-			let for_stock_levels = 0;
-			if (!frm.doc.batch_qty && frm.doc.expiry_date) {
-				for_stock_levels = 1;
-			}
-
 			frappe.call({
 				method: "erpnext.stock.doctype.batch.batch.get_batch_qty",
 				type: "GET",
 				args: {
 					batch_no: frm.doc.name,
 					item_code: frm.doc.item,
-					for_stock_levels: for_stock_levels,
+					// include expired and disabled batches, they can still hold stock
+					for_stock_levels: 1,
 					consider_negative_batches: 1,
 					ignore_reserved_stock: 1,
 				},
@@ -142,6 +138,13 @@ frappe.ui.form.on("Batch", {
 							</div>`).appendTo(rows);
 						}
 					});
+
+					// a disabled batch cannot be moved, and a split of an expired one is rejected
+					// the server checks expiry against the site's date, not the user's
+					const site_today = frappe.datetime.system_datetime().split(" ")[0];
+					const expired = frm.doc.expiry_date && frm.doc.expiry_date < site_today;
+					if (frm.doc.disabled) rows.find(".btn-move").remove();
+					if (frm.doc.disabled || expired) rows.find(".btn-split").remove();
 
 					// move - ask for target warehouse and make stock entry
 					rows.find(".btn-move").on("click", function () {
