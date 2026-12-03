@@ -174,20 +174,15 @@ class RequiredItemsService:
 			self.doc.bom_no, self.doc.company, fetch_exploded=self.doc.use_multi_level_bom
 		)
 		edited_rows = [
-			d
-			for d in self.doc.get("required_items")
-			if d.item_code and _is_edited_item(d, previous_rows, bom_items)
+			d for d in self.doc.get("required_items") if _is_edited_item(d, previous_rows, bom_items)
 		]
 		if not edited_rows:
 			return
 
 		bom_doc = frappe.get_cached_doc("BOM", self.doc.bom_no)
 		for d in edited_rows:
-			previous_row = previous_rows.get(d.name)
-			details = _get_editable_item_details(d.item_code)
-			# details the form fetched for the new item are kept, the user may have changed its checks
-			if d.item_name != details.item_name or (previous_row and previous_row.item_name == d.item_name):
-				d.update(details)
+			if d.item_code:
+				_set_item_details(d, previous_rows.get(d.name))
 			d.rate = flt(get_raw_material_rate(d, self.doc, bom_doc), d.precision("rate"))
 
 	def set_required_item_amounts(self):
@@ -597,13 +592,16 @@ class RequiredItemsService:
 		}
 
 
-def _get_editable_item_details(item_code):
-	return frappe.get_cached_value(
+def _set_item_details(row, previous_row):
+	details = frappe.get_cached_value(
 		"Item",
-		item_code,
+		row.item_code,
 		["item_name", "description", "allow_alternative_item", "include_item_in_manufacturing"],
 		as_dict=True,
 	)
+	# details the form fetched for the new item are kept, the user may have changed its checks
+	if row.item_name != details.item_name or (previous_row and previous_row.item_name == row.item_name):
+		row.update(details)
 
 
 def _is_edited_item(row, previous_rows, bom_items):
