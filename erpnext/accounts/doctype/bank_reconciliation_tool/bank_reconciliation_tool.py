@@ -447,7 +447,7 @@ def get_older_unreconciled_transactions(bank_account: str, from_date: str | date
 	return {"count": 0, "oldest_date": None}
 
 
-@frappe.whitelist()
+@frappe.whitelist(methods=["POST"])
 def update_clearance_date(
 	payment_document: str, payment_entry: str | int, account: str, clearance_date: str | date | None
 ):
@@ -487,7 +487,7 @@ def update_clearance_date(
 		frappe.db.set_value(payment_document, payment_entry, "clearance_date", clearance_date)
 
 
-@frappe.whitelist()
+@frappe.whitelist(methods=["POST"])
 def clear_clearing_date(voucher_type: str, voucher_name: str | int):
 	"""
 	Clear the clearing date of a voucher
