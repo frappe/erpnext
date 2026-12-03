@@ -695,6 +695,7 @@ class Asset(AccountsController):
 			if self.is_derived_rate_unchanged(d):
 				# the stored rate came from the old values, so derive it again from the new ones
 				d.rate_of_depreciation = 0
+				d.db_set("rate_of_depreciation", self.get_depreciation_rate(d), update_modified=False)
 
 			d.db_set(
 				"is_rate_of_depreciation_entered",
@@ -1186,6 +1187,7 @@ class Asset(AccountsController):
 		previous = before and before.get("finance_books", {"name": row.name})
 		return bool(
 			previous
+			and row.depreciation_method == "Written Down Value"
 			and not previous[0].is_rate_of_depreciation_entered
 			and flt(previous[0].rate_of_depreciation) == flt(row.rate_of_depreciation)
 		)
