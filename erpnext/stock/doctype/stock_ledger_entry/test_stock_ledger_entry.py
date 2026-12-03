@@ -2055,6 +2055,20 @@ class TestStockLedgerEntry(ERPNextTestSuite, StockTestMixin):
 			[row.possible_keys for row in plan], ["item_code_warehouse_posting_datetime_creation_index"]
 		)
 
+	def test_internal_transfer_check_reads_only_the_receipt_header(self):
+		from erpnext.stock.stock_ledger import is_internal_transfer
+
+		receipt = make_purchase_receipt(item_code=make_item().name, qty=5, rate=10)
+		sle = frappe.get_last_doc("Stock Ledger Entry", filters={"voucher_no": receipt.name})
+		frappe.clear_document_cache("Purchase Receipt", receipt.name)
+
+		with patch.object(frappe.db, "sql", wraps=frappe.db.sql) as queries:
+			self.assertFalse(is_internal_transfer(sle))
+
+		self.assertFalse(
+			[call for call in queries.call_args_list if "`tabPurchase Receipt Item`" in str(call.args[0])]
+		)
+
 	def test_repost_keeps_the_fifo_lot_of_a_serial_finished_good(self):
 		from erpnext.stock.doctype.repost_item_valuation.repost_item_valuation import repost_entries
 
