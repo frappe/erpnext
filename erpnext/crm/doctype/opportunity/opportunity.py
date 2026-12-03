@@ -15,6 +15,7 @@ from frappe.utils import flt, get_fullname, today
 from pypika.terms import Criterion
 
 from erpnext.accounts.party import validate_party_frozen_disabled
+from erpnext.crm.doctype.lead.mapper import validate_lead_is_enabled
 from erpnext.crm.utils import (
 	CRMNote,
 	copy_comments,
@@ -417,7 +418,67 @@ class Opportunity(TransactionBase, CRMNote):
 
 	def validate_party(self) -> None:
 		if self.opportunity_from == "Customer":
+<<<<<<< HEAD
 			validate_party_frozen_disabled("Customer", self.party_name)
+=======
+			validate_party_frozen_disabled(self.company, "Customer", self.party_name)
+		elif self.opportunity_from == "Lead" and self.party_name and self.has_party_changed():
+			validate_lead_is_enabled(self.party_name, "Opportunity")
+
+	def validate_party_contact_and_address(self):
+		"""Contact and address must be linked to the party, as the form's filters require."""
+		if not self.party_name:
+			return
+
+		for fieldname, doctype in (("contact_person", "Contact"), ("customer_address", "Address")):
+			value = self.get(fieldname)
+			if not value or not (self.has_value_changed(fieldname) or self.has_party_changed()):
+				continue
+
+			if not self.is_linked_to_party(doctype, value):
+				frappe.throw(
+					_("{0} {1} is not linked to {2} {3}").format(
+						_(doctype), frappe.bold(value), _(self.opportunity_from), frappe.bold(self.party_name)
+					)
+				)
+
+	def is_linked_to_party(self, doctype: str, name: str) -> bool:
+		return bool(
+			frappe.db.exists(
+				"Dynamic Link",
+				{
+					"parenttype": doctype,
+					"parent": name,
+					"link_doctype": self.opportunity_from,
+					"link_name": self.party_name,
+				},
+			)
+		)
+
+	def refresh_party_fields(self):
+		"""On a party change, replace the title and party fields still holding the previous party's values."""
+		if self.is_new() or not self.has_party_changed():
+			return
+
+		previous = self.get_doc_before_save()
+		if not self.has_value_changed("title") and self.title == previous.customer_name:
+			self.title = self.customer_name
+
+		party_meta = frappe.get_meta(self.opportunity_from)
+		for fieldname in PARTY_DERIVED_FIELDS:
+			if party_meta.has_field(fieldname) and self.holds_previous_party_value(previous, fieldname):
+				self.set(fieldname, frappe.db.get_value(self.opportunity_from, self.party_name, fieldname))
+
+	def holds_previous_party_value(self, previous: "Opportunity", fieldname: str) -> bool:
+		"""True if `fieldname` was not edited in this save and still matches what the previous party supplies."""
+		if self.has_value_changed(fieldname):
+			return False
+
+		return self.get(fieldname) == get_party_field_value(previous, fieldname)
+
+	def has_party_changed(self) -> bool:
+		return self.has_value_changed("party_name") or self.has_value_changed("opportunity_from")
+>>>>>>> 52f23a9 (fix: refuse an opportunity for a disabled lead)
 
 	def validate_cust_name(self):
 		if self.party_name:
