@@ -217,13 +217,6 @@ class calculate_taxes_and_totals:
 
 		self.doc.conversion_rate = flt(self.doc.conversion_rate)
 
-	def get_saved_item(self, item):
-		"""The row as it was last saved, if this is a save."""
-		get_doc_before_save = getattr(self.doc, "get_doc_before_save", None)
-		before = get_doc_before_save() if callable(get_doc_before_save) else None
-		saved = before and before.get(item.parentfield, {"name": item.name})
-		return saved[0] if saved else None
-
 	def calculate_item_rate(self, item):
 		# An item no rule applied to may still hold "[]", which must not override the rate typed in
 		applied_rules = get_applied_pricing_rules(item.pricing_rules)
@@ -248,7 +241,7 @@ class calculate_taxes_and_totals:
 				pricing_rule = frappe.get_cached_doc("Pricing Rule", d)
 				apply_pricing_rule_margin(pricing_rule, item, self.doc)
 
-		saved_item = self.get_saved_item(item)
+		saved_item = item.get_doc_before_save()
 		item.rate_with_margin = get_rate_with_margin(item, base_rate)
 		if item.discount_percentage > 0:
 			item.discount_amount = flt(
