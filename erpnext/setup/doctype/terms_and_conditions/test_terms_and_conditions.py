@@ -341,9 +341,9 @@ class TestTermsTransactionValidation(FrappeTestCase):
 		).insert()
 		# saved before the terms sandbox lost frappe.db.get_value
 		terms.db_set("terms", "{{ frappe.db.get_value('Customer', customer, 'customer_group') }}")
-		sales_order = make_sales_order(do_not_save=True)
-		sales_order.tc_name = terms.name
-		sales_order.insert()
+		# saved before transactions rendered their terms on save
+		sales_order = make_sales_order(do_not_submit=True)
+		sales_order.db_set("tc_name", terms.name)
 
 		sales_order = frappe.get_doc("Sales Order", sales_order.name)
 		sales_order.run_method("onload")
@@ -358,9 +358,9 @@ class TestTermsTransactionValidation(FrappeTestCase):
 			selling=1,
 			terms="{{ frappe.db.get_list('Customer', limit=5) }}",
 		).insert()
-		sales_order = make_sales_order(do_not_save=True)
-		sales_order.tc_name = terms.name
-		sales_order.insert()
+		# saved before transactions rendered their terms on save
+		sales_order = make_sales_order(do_not_submit=True)
+		sales_order.db_set("tc_name", terms.name)
 
 		sales_order = frappe.get_doc("Sales Order", sales_order.name)
 		sales_order.run_method("onload")
@@ -382,6 +382,35 @@ class TestTermsTransactionValidation(FrappeTestCase):
 
 		with self.assertRaisesRegex(frappe.ValidationError, "could not be rendered"):
 			purchase_order.insert()
+
+	def test_transaction_renders_terms_on_save(self):
+		from erpnext.selling.doctype.sales_order.test_sales_order import make_sales_order
+
+		first, second = (
+			frappe.get_doc(
+				doctype="Terms and Conditions", title=f"Rendered terms {title}", selling=1, terms=terms
+			).insert()
+			for title, terms in (("one", "Terms for {{ customer }}"), ("two", "Other terms"))
+		)
+		sales_order = make_sales_order(do_not_save=True)
+		sales_order.tc_name = first.name
+		sales_order.insert()
+		self.assertEqual(sales_order.terms, "Terms for _Test Customer")
+
+		sales_order.tc_name = second.name
+		sales_order.save()
+		self.assertEqual(sales_order.terms, "Other terms")
+
+	def test_transaction_takes_company_default_terms(self):
+		from erpnext.selling.doctype.sales_order.test_sales_order import make_sales_order
+
+		terms = frappe.get_doc(
+			doctype="Terms and Conditions", title="Company default terms", selling=1, terms="Default terms"
+		).insert()
+		frappe.db.set_value("Company", "_Test Company", "default_selling_terms", terms.name)
+
+		sales_order = make_sales_order()
+		self.assertEqual((sales_order.tc_name, sales_order.terms), (terms.name, "Default terms"))
 
 	def test_render_cannot_bypass_flags_with_client_docstatus(self):
 		terms = frappe.get_doc(
