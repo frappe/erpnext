@@ -350,7 +350,13 @@ class TransactionBase(StatusUpdater):
 			if default_field != "set_warehouse" or not row.get("delivered_by_supplier"):
 				row.set(child_table_field, value)
 
+<<<<<<< HEAD
 >>>>>>> 233b253 (fix: copy a changed header warehouse to the rows on save)
+=======
+		# the save checked User Permissions on the rows before this copy
+		self.check_permission("write")
+
+>>>>>>> ce06851 (fix: check write permission again after copying a header warehouse to the rows)
 	def validate_currency_for_receivable_payable_and_advance_account(self):
 		if self.doctype in ["Customer", "Supplier"]:
 			account_type = "Receivable" if self.doctype == "Customer" else "Payable"
