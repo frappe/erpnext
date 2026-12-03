@@ -466,8 +466,7 @@ def update_packed_item_stock_data(main_item_row, pi_row, packing_item, item_data
 
 def is_on_old_row_warehouse(doc, main_item_row, pi_row) -> bool:
 	"""The bundle row's warehouse changed since the last save and this packed row still has the old one."""
-	get_doc_before_save = getattr(doc, "get_doc_before_save", None)
-	before = get_doc_before_save() if callable(get_doc_before_save) else None
+	before = doc.get_doc_before_save()
 	saved_row = before and before.get(main_item_row.parentfield, {"name": main_item_row.name})
 	if not saved_row:
 		return False
