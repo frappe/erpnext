@@ -244,9 +244,14 @@ class TestWorkOrder(FrappeTestCase):
 
 		fg = make_item(properties={"is_stock_item": 1}).name
 		rm = make_item(properties={"is_stock_item": 1, "valuation_rate": 100}).name
-		operation, workstation = make_review_operation()
+		workstation = make_workstation(
+			workstation=f"_Test WO Review Workstation {frappe.generate_hash(length=6)}", hour_rate_rent=100
+		).name
 		new_workstation = make_workstation(
 			workstation=f"_Test WO Review Workstation {frappe.generate_hash(length=6)}", hour_rate_rent=500
+		).name
+		operation = make_operation(
+			operation=f"_Test WO Review Operation {frappe.generate_hash(length=6)}", workstation=workstation
 		).name
 		bom = make_review_bom(
 			fg,
