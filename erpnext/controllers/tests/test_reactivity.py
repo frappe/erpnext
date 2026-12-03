@@ -262,3 +262,54 @@ class TestReactivity(ERPNextTestSuite):
 
 		# FIFO cost of the 5 units that leave on the posting date, not the queue average of 150
 		self.assertEqual(row.rate, 100)
+
+	def test_item_change_on_save_fetches_the_new_item_details(self):
+		sales_order, new_item = make_order_with_changed_item()
+
+		sales_order.save()
+
+		item = sales_order.items[0]
+		self.assertEqual(
+			(item.item_name, item.uom, item.conversion_factor, item.stock_qty, item.price_list_rate),
+			(new_item.item_name, "Box", 12, 24, 360),
+		)
+
+	def test_item_change_on_save_keeps_values_sent_with_it(self):
+		sales_order, _new_item = make_order_with_changed_item()
+		sales_order.items[0].update({"rate": 77, "qty": 3})
+
+		sales_order.save()
+
+		item = sales_order.items[0]
+		self.assertEqual((item.uom, item.rate, item.qty), ("Box", 77, 3))
+
+
+def make_order_with_changed_item():
+	"""A saved Sales Order whose row item is changed to one sold in boxes of 12 at 30 a unit."""
+	from erpnext.selling.doctype.sales_order.test_sales_order import make_sales_order
+	from erpnext.stock.doctype.item.test_item import make_item
+
+	old_item = make_item(properties={"is_stock_item": 1, "stock_uom": "Nos"}).name
+	new_item = make_item(
+		properties={
+			"is_stock_item": 1,
+			"stock_uom": "Nos",
+			"sales_uom": "Box",
+			"uoms": [{"uom": "Nos", "conversion_factor": 1}, {"uom": "Box", "conversion_factor": 12}],
+		}
+	)
+	frappe.get_doc(
+		{
+			"doctype": "Item Price",
+			"item_code": new_item.name,
+			"price_list": "Standard Selling",
+			"uom": "Nos",
+			"price_list_rate": 30,
+		}
+	).insert()
+
+	sales_order = make_sales_order(
+		item_code=old_item, qty=2, selling_price_list="Standard Selling", do_not_submit=True
+	)
+	sales_order.items[0].item_code = new_item.name
+	return sales_order, new_item
