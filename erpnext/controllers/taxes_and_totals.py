@@ -1172,11 +1172,14 @@ class calculate_taxes_and_totals:
 				update_actual_tax_dict(tax, tax.tax_amount)
 				continue
 
-			if not tax.row_id:
-				continue
+			# record every row: a Previous Row Total row can refer to any row whose
+			# running total holds an actual charge
+			base_row = None
+			if tax.charge_type in ["On Previous Row Amount", "On Previous Row Total"]:
+				base_row = actual_taxes_dict.get(cint(tax.row_id))
 
-			base_row = actual_taxes_dict.get(int(tax.row_id))
 			if not base_row:
+				update_actual_tax_dict(tax, 0)
 				continue
 
 			base_tax_amount = (
