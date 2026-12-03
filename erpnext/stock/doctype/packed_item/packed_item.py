@@ -441,7 +441,7 @@ def update_packed_item_stock_data(main_item_row, pi_row, packing_item, item_data
 			pi_row.warehouse = so_packed_item.warehouse
 
 	reserved = so_packed_item and so_packed_item.reserve_stock and not doc.get("is_return")
-	if not reserved and is_on_old_row_warehouse(doc, main_item_row, pi_row):
+	if not reserved and is_on_old_row_warehouse(main_item_row, pi_row):
 		pi_row.warehouse = main_item_row.warehouse
 
 	if not pi_row.warehouse:
@@ -464,15 +464,13 @@ def update_packed_item_stock_data(main_item_row, pi_row, packing_item, item_data
 	pi_row.use_serial_batch_fields = frappe.get_single_value("Stock Settings", "use_serial_batch_fields")
 
 
-def is_on_old_row_warehouse(doc, main_item_row, pi_row) -> bool:
+def is_on_old_row_warehouse(main_item_row, pi_row) -> bool:
 	"""The bundle row's warehouse changed since the last save and this packed row still has the old one."""
-	before = doc.get_doc_before_save()
-	saved_row = before and before.get(main_item_row.parentfield, {"name": main_item_row.name})
+	saved_row = main_item_row.get_doc_before_save()
 	if not saved_row:
 		return False
 
-	old_warehouse = saved_row[0].warehouse
-	return old_warehouse != main_item_row.warehouse and pi_row.warehouse == old_warehouse
+	return saved_row.warehouse != main_item_row.warehouse and pi_row.warehouse == saved_row.warehouse
 
 
 def get_order_packed_items(doc) -> dict:
