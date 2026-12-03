@@ -965,7 +965,7 @@ class TestPickList(ERPNextTestSuite):
 		sales_order = make_sales_order(
 			item_code=item, warehouse="_Test Warehouse - _TC", qty=10, do_not_submit=1
 		)
-		sales_order.append("items", {**sales_order.items[0].as_dict(), "name": None, "item_code": other_item})
+		sales_order.append("items", copy_of_row(sales_order.items[0], item_code=other_item))
 		sales_order.submit()
 
 		pick_lists = []
@@ -1340,7 +1340,7 @@ class TestPickList(ERPNextTestSuite):
 		sales_order = make_sales_order(
 			item_code=items[0], warehouse="_Test Warehouse - _TC", qty=5, do_not_submit=1
 		)
-		sales_order.append("items", {**sales_order.items[0].as_dict(), "name": None, "item_code": items[1]})
+		sales_order.append("items", copy_of_row(sales_order.items[0], item_code=items[1]))
 		sales_order.submit()
 		pick_list = create_pick_list(sales_order.name)
 		pick_list.submit()
@@ -2111,7 +2111,7 @@ class TestPickList(ERPNextTestSuite):
 		bundle, _components = create_product_bundle([1, 1], warehouse=warehouse)
 
 		sales_order = make_sales_order(item_code=item, warehouse=warehouse, qty=2, do_not_submit=1)
-		sales_order.append("items", {**sales_order.items[0].as_dict(), "name": None, "item_code": bundle})
+		sales_order.append("items", copy_of_row(sales_order.items[0], item_code=bundle))
 		sales_order.submit()
 		pick_list = create_pick_list(sales_order.name)
 		pick_list.append("locations", {"item_code": other_item, "warehouse": warehouse, "qty": 1})
@@ -2149,10 +2149,7 @@ class TestPickList(ERPNextTestSuite):
 		make_stock_entry(item=item, to_warehouse=warehouse, qty=20, basic_rate=100)
 		bundle, _components = create_product_bundle([2, 1], warehouse=warehouse)
 		sales_order = make_sales_order(item_code=item, warehouse=warehouse, qty=10, rate=100, do_not_submit=1)
-		sales_order.append(
-			"items",
-			{**sales_order.items[0].as_dict(), "name": None, "idx": None, "item_code": bundle, "qty": 3},
-		)
+		sales_order.append("items", copy_of_row(sales_order.items[0], item_code=bundle, qty=3))
 		sales_order.submit()
 
 		# 4 of the item and 1 bundle go out without a pick list
@@ -5081,3 +5078,8 @@ def deliver_bundle_from_first_of_two_warehouses(reserve_stock=0):
 	first_delivery.save()
 	first_delivery.submit()
 	return pick_list, first_delivery, other_location
+
+
+def copy_of_row(row, **values):
+	"""A new child row with the fields of `row`, placed after the existing rows."""
+	return {**row.as_dict(), "name": None, "idx": None, **values}
