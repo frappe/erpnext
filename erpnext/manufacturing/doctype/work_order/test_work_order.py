@@ -229,6 +229,26 @@ class TestWorkOrder(ERPNextTestSuite):
 		wo_order.set_work_order_operations()
 		self.assertEqual(wo_order.planned_operating_cost, cost * 2)
 
+	@ERPNextTestSuite.change_settings("Stock Settings", {"enable_stock_reservation": 1})
+	def test_reservation_leaves_out_qty_already_transferred(self):
+		from erpnext.manufacturing.doctype.work_order.services.reservation import (
+			make_stock_reservation_entries,
+		)
+
+		rm_item = make_item(properties={"is_stock_item": 1, "valuation_rate": 10}).name
+		fg_item = make_item(properties={"is_stock_item": 1}).name
+		bom = make_review_bom(fg_item, [{"item_code": rm_item, "qty": 1}])
+		test_stock_entry.make_stock_entry(
+			item_code=rm_item, target="_Test Warehouse - _TC", qty=30, basic_rate=10
+		)
+		wo = make_review_work_order(fg_item, bom.name, 10, reserve_stock=0)
+		frappe.get_doc(make_stock_entry(wo.name, "Material Transfer for Manufacture", 4)).submit()
+
+		make_stock_reservation_entries(wo.as_dict(), is_transfer=False)
+
+		wo.reload()
+		self.assertEqual(wo.required_items[0].stock_reserved_qty, 6)
+
 	def test_reserved_qty_for_partial_completion(self):
 		item = "_Test Item"
 		warehouse = "_Test Warehouse - _TC"
