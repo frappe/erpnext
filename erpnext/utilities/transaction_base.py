@@ -465,7 +465,9 @@ class TransactionBase(StatusUpdater):
 		item_details = self.fetch_item_details(item_obj, from_client=False)
 		item_obj.conversion_factor = item_details.conversion_factor
 		item_obj.price_list_rate = item_details.price_list_rate
-		self.set_item_rate_and_discounts(item_obj, item_details)
+		# a row without a price keeps its rate, as in the form
+		if get_effective_base_rate(item_obj, item_obj.price_list_rate):
+			self.set_item_rate_and_discounts(item_obj, item_details)
 		self.conversion_factor(item_obj, item_details)
 
 	def refresh_item_details(
