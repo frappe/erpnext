@@ -3517,21 +3517,22 @@ def update_address(doc, address_field, address_display_field, address_name):
 
 @frappe.whitelist()
 def get_loyalty_programs(customer: str):
-	"""sets applicable loyalty program to the customer or returns a list of applicable programs"""
+	"""Return applicable loyalty programs for the customer."""
 	from erpnext.selling.doctype.customer.customer import get_loyalty_programs
 
 	frappe.has_permission("Customer", "read", customer, throw=True)
-	customer = frappe.get_doc("Customer", customer)
-	if customer.loyalty_program:
-		return [customer.loyalty_program]
+	customer_doc = frappe.get_doc("Customer", customer)
+	if customer_doc.loyalty_program:
+		return [customer_doc.loyalty_program]
 
-	lp_details = get_loyalty_programs(customer)
+	return get_loyalty_programs(customer_doc)
 
-	if len(lp_details) == 1 and customer.has_permission("write"):
-		customer.db_set("loyalty_program", lp_details[0])
-		return lp_details
-	else:
-		return lp_details
+
+@frappe.whitelist(methods=["POST"])
+def set_loyalty_program(customer: str, loyalty_program: str) -> None:
+	frappe.has_permission("Customer", "write", throw=True)
+	if not frappe.db.get_value("Customer", customer, "loyalty_program"):
+		frappe.db.set_value("Customer", customer, "loyalty_program", loyalty_program)
 
 
 @frappe.whitelist()
