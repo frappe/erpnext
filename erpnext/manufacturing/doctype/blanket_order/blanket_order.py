@@ -297,10 +297,18 @@ def make_order(source_name):
 	return target_doc
 
 
+def clear_unticked_blanket_orders(order_doc):
+	"""Clear the blanket order of rows not ordered against it, as the form does."""
+	for item in order_doc.get("items"):
+		if not item.against_blanket_order:
+			item.blanket_order = item.blanket_order_rate = None
+
+
 def validate_against_blanket_order(order_doc):
 	if order_doc.doctype in ORDER_TYPE_BY_DOCTYPE:
 		order_data = {}
 		for item in order_doc.get("items"):
+<<<<<<< HEAD
 <<<<<<< HEAD
 			if item.against_blanket_order and item.blanket_order:
 =======
@@ -308,6 +316,8 @@ def validate_against_blanket_order(order_doc):
 				# unticked rows no longer count against the blanket order, as the form clears them
 				item.blanket_order = item.blanket_order_rate = None
 
+=======
+>>>>>>> 73c329f (fix: clear unticked blanket orders before pricing the rows)
 			if item.blanket_order:
 >>>>>>> 29966fd (fix: clear the blanket order of rows not ordered against it)
 				stock_qty = flt(item.qty) * (flt(item.conversion_factor) or 1)
