@@ -168,7 +168,7 @@ class SellingController(StockController):
 
 	def set_missing_lead_customer_details(self, for_validate=False):
 		customer, lead = None, None
-		if getattr(self, "customer", None):
+		if self.meta.has_field("customer"):
 			customer = self.customer
 		elif self.doctype == "Opportunity" and self.party_name:
 			if self.opportunity_from == "Customer":
