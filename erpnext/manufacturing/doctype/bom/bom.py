@@ -299,7 +299,13 @@ class BOM(WebsiteGenerator):
 		self.set_materials_based_on_operation_bom()
 		self.set_conversion_rate()
 		self.set_plc_conversion_rate()
+<<<<<<< HEAD
 		self.validate_uom_is_interger()
+=======
+
+	def _validate_materials_and_cost(self):
+		self.set_qty_from_percentage()
+>>>>>>> bf7d154 (fix: check whole-number UOMs after the BOM stock qty is set)
 		self.set_bom_material_details()
 		self.set_secondary_items_details()
 		self.validate_materials()
@@ -311,6 +317,7 @@ class BOM(WebsiteGenerator):
 		self.update_exploded_items(save=False)
 		self.update_cost(update_parent=False, from_child_bom=True, update_hour_rate=False, save=False)
 		self.set_process_loss_qty()
+		self.validate_uom_is_interger()
 		self.validate_uoms()
 		self.set_default_uom()
 		self.validate_semi_finished_goods()
