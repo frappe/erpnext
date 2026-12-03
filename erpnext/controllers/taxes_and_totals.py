@@ -247,7 +247,7 @@ class calculate_taxes_and_totals:
 			item.discount_amount = flt(
 				item.rate_with_margin * item.discount_percentage / 100.0, item.precision("discount_amount")
 			)
-		elif is_discount_percentage_cleared(item, saved_item):
+		elif not has_pricing_rules and is_discount_percentage_cleared(item, saved_item):
 			item.discount_amount = 0
 
 		calculated_rate = flt(item.rate_with_margin - item.discount_amount, item.precision("rate"))
