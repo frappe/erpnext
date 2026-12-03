@@ -392,8 +392,19 @@ class Timesheet(Document):
 		return False
 
 	def update_cost(self):
+		employee_changed = not self.is_new() and self.has_value_changed("employee")
 		for time_log in self.time_logs:
+			if employee_changed and time_log.activity_type:
+				self.clear_unchanged_rates(time_log)
 			time_log.update_cost(self.employee, self.currency, self.exchange_rate, self.start_date)
+
+	def clear_unchanged_rates(self, time_log):
+		"""Rates kept from the previous employee are fetched again for the new one."""
+		previous = self.get_previous_time_log(time_log)
+		if previous and all(
+			flt(previous.get(field)) == flt(time_log.get(field)) for field in ("billing_rate", "costing_rate")
+		):
+			time_log.billing_rate = time_log.costing_rate = 0
 
 	def update_time_rates(self, ts_detail):
 		if not ts_detail.is_billable:
