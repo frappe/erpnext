@@ -320,13 +320,13 @@ class BOMCreator(Document):
 				frappe.throw(_("Row #{0}: the placements in the model are not valid.").format(row.idx))
 
 	def reset_parts_with_changed_item(self):
-		"""Parts whose item changed since the last save drop the conversion factor and BOM of the old item."""
+		"""Parts whose item changed since the last save drop the conversion factor and BOM carried over from the old item."""
 		for row in self.items:
 			saved = row.get_doc_before_save()
 			if not saved or saved.item_code == row.item_code:
 				continue
 
-			if flt(row.conversion_factor) == flt(saved.conversion_factor):
+			if row.uom == saved.uom and flt(row.conversion_factor) == flt(saved.conversion_factor):
 				row.conversion_factor = 0
 			if row.bom_no == saved.bom_no:
 				row.bom_no = None
