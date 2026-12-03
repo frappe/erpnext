@@ -692,6 +692,10 @@ class Asset(AccountsController):
 	def set_depreciation_rate(self):
 		for d in self.get("finance_books"):
 			self.validate_asset_finance_books(d)
+			if self.is_derived_rate_unchanged(d):
+				# the stored rate came from the old values, so derive it again from the new ones
+				d.rate_of_depreciation = 0
+
 			d.db_set(
 				"is_rate_of_depreciation_entered",
 				self.is_entered_depreciation_rate(d),
@@ -1175,6 +1179,16 @@ class Asset(AccountsController):
 			return self.get_double_declining_balance_rate(args, rate_field_precision)
 		elif args.get("depreciation_method") == "Written Down Value":
 			return self.get_written_down_value_rate(args, rate_field_precision, on_validate)
+
+	def is_derived_rate_unchanged(self, row) -> bool:
+		"""A rate that was derived, not entered, and that this save did not change."""
+		before = self.get_doc_before_save()
+		previous = before and before.get("finance_books", {"name": row.name})
+		return bool(
+			previous
+			and not previous[0].is_rate_of_depreciation_entered
+			and flt(previous[0].rate_of_depreciation) == flt(row.rate_of_depreciation)
+		)
 
 	def is_entered_depreciation_rate(self, settings: Document | dict) -> bool:
 		"""A Written Down Value rate is entered when it differs from the rate derived from the salvage value.
