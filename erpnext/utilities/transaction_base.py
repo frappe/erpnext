@@ -27,6 +27,16 @@ from erpnext.stock.utils import _get_incoming_rate
 # a row's rate and the amounts it is worked out from, with its margin type
 PRICE_FIELDS = ("rate", "price_list_rate", "margin_rate_or_amount", "discount_percentage", "discount_amount")
 
+# row links to the source document, as in the form's `is_a_mapped_document`
+MAPPED_ROW_FIELDS = {
+	"Delivery Note": ("si_detail", "so_detail", "dn_detail"),
+	"Sales Invoice": ("dn_detail", "so_detail", "sales_invoice_item"),
+	"Purchase Receipt": ("purchase_order_item", "purchase_invoice_item", "purchase_receipt_item"),
+	"Purchase Invoice": ("purchase_order_item", "pr_detail", "po_detail"),
+	"Sales Order": ("prevdoc_docname", "quotation_item"),
+	"Purchase Order": ("supplier_quotation_item",),
+}
+
 
 class UOMMustBeIntegerError(frappe.ValidationError):
 	pass
@@ -441,7 +451,7 @@ class TransactionBase(StatusUpdater):
 		price_list_field = "selling_price_list" if self.get("selling_price_list") else "buying_price_list"
 		price_list = self.get(price_list_field)
 		price_list_changed = before.get(price_list_field) != price_list
-		pack_priced_items = self.get_pack_priced_items_with_changed_qty(price_list, previous_rows)
+		repriced_by_qty = self.get_rows_repriced_by_qty(price_list, previous_rows)
 		for item_obj in self.get("items"):
 			previous = previous_rows.get(item_obj.name)
 			if not item_obj.item_code or not previous:
@@ -453,7 +463,11 @@ class TransactionBase(StatusUpdater):
 				sent_values = get_values_to_keep(item_obj, previous)
 				self.refresh_uom_details(item_obj, keep_conversion_factor="conversion_factor" in sent_values)
 				item_obj.update(sent_values)
-			elif price_list_changed or is_price_input_changed(item_obj, previous, pack_priced_items):
+			elif (
+				price_list_changed
+				or previous.get("batch_no") != item_obj.get("batch_no")
+				or item_obj.name in repriced_by_qty
+			):
 				sent_values = get_values_to_keep(item_obj, previous)
 				self.refresh_item_price(item_obj)
 				item_obj.update(sent_values)
@@ -476,27 +490,29 @@ class TransactionBase(StatusUpdater):
 		)
 		item_obj.update(sent_values | {"pricing_rules": frappe.as_json(list(dict.fromkeys(rules)))})
 
-	def get_pack_priced_items_with_changed_qty(self, price_list: str | None, previous_rows: dict) -> set:
-		"""Items whose qty changed and that have a price for whole packs only, so their price depends on qty."""
-		item_codes = {
-			row.item_code
+	def get_rows_repriced_by_qty(self, price_list: str | None, previous_rows: dict) -> set:
+		"""Rows whose qty changed and whose item has a price for whole packs only, so their price depends on qty.
+		Rows mapped from another document keep its price, as in the form."""
+		rows = [
+			row
 			for row in self.get("items")
-			if row.name in previous_rows and flt(row.qty) != flt(previous_rows[row.name].qty)
-		}
-		if not (price_list and item_codes):
+			if row.name in previous_rows
+			and flt(row.qty) != flt(previous_rows[row.name].qty)
+			and not is_mapped_row(row)
+		]
+		if not (price_list and rows):
 			return set()
 
-		return set(
-			frappe.get_all(
-				"Item Price",
-				filters={
-					"price_list": price_list,
-					"item_code": ["in", list(item_codes)],
-					"packing_unit": [">", 0],
-				},
-				pluck="item_code",
-			)
+		pack_priced_items = frappe.get_all(
+			"Item Price",
+			filters={
+				"price_list": price_list,
+				"item_code": ["in", list({row.item_code for row in rows})],
+				"packing_unit": [">", 0],
+			},
+			pluck="item_code",
 		)
+		return {row.name for row in rows if row.item_code in pack_priced_items}
 
 	def refresh_uom_details(self, item_obj: object, keep_conversion_factor: bool = False) -> None:
 		"""Fetch the conversion factor and price of the row's UOM, keeping its margin and discount."""
@@ -803,12 +819,8 @@ def get_values_to_keep(row, previous) -> dict:
 	return values
 
 
-def is_price_input_changed(row, previous, pack_priced_items: set) -> bool:
-	"""The row's batch changed, or its qty changed and its item is priced by whole packs."""
-	if previous.get("batch_no") != row.get("batch_no"):
-		return True
-
-	return row.item_code in pack_priced_items and flt(previous.qty) != flt(row.qty)
+def is_mapped_row(row) -> bool:
+	return any(row.get(fieldname) for fieldname in MAPPED_ROW_FIELDS.get(row.parenttype, ()))
 
 
 def get_values_changed_since(row, previous) -> dict:
