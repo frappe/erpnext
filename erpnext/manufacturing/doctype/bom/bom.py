@@ -1120,8 +1120,18 @@ class BOM(WebsiteGenerator):
 
 	def set_routing_operations(self):
 		self.validate_routing()
-		if self.routing and self.with_operations and not self.operations:
+		if self.routing and self.with_operations and (not self.operations or self.is_routing_changed_alone()):
 			self.set_operations_from_routing()
+
+	def is_routing_changed_alone(self):
+		"""The routing changed but the operations still are the old routing's."""
+		before_save = self.get_doc_before_save()
+		if not before_save or before_save.routing == self.routing:
+			return False
+
+		return [(row.name, row.operation) for row in before_save.operations] == [
+			(row.name, row.operation) for row in self.operations
+		]
 
 	def validate_routing(self):
 		if not self.routing or not self.has_value_changed("routing"):
