@@ -256,6 +256,7 @@ class MaterialRequest(BuyingController):
 		price_not_uom_dependent = frappe.get_value(
 			"Price List", self.buying_price_list, "price_not_uom_dependent"
 		)
+		precision = self.precision("amount", "items")
 		for item in self.items:
 			rate = get_price_list_rate_for(
 				frappe._dict(
@@ -276,7 +277,7 @@ class MaterialRequest(BuyingController):
 					{
 						"price_list_rate": rate,
 						"rate": rate,
-						"amount": flt(rate * item.qty, item.precision("amount")),
+						"amount": flt(rate * item.qty, precision),
 					}
 				)
 
