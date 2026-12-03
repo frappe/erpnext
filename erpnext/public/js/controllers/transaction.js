@@ -2412,8 +2412,6 @@ erpnext.TransactionController = class TransactionController extends erpnext.taxe
 					conversion_factor: d.conversion_factor || 1.0,
 					discount_percentage: d.discount_percentage,
 					discount_amount: d.discount_amount,
-					margin_type: d.margin_type,
-					margin_rate_or_amount: d.margin_rate_or_amount,
 				});
 			}
 		};
