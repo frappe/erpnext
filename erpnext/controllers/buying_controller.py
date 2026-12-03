@@ -944,17 +944,10 @@ class BuyingController(SubcontractingController):
 				total_valuation_amount += amount
 				tax_accounts.append((d.account_head, multiplier))
 			elif d.charge_type == "Actual" and d.get("allocate_full_amount_to_stock_items"):
-<<<<<<< HEAD
 				# Capitalize the full amount onto stock/asset items only (e.g. Freight)
 				stock_item_charges.append(amount)
-			elif d.charge_type != "On Item Quantity":
-				all_item_charges.append(amount)
-=======
-				# Allocate the full amount to stock/asset items only (e.g. Freight)
-				total_actual_tax_on_stock_items += amount
 			elif not is_valued_by_item_wise_tax(d):
-				total_actual_tax_amount += amount
->>>>>>> 7084615 (fix(buying): value Previous Row charges by each item's own tax amount)
+				all_item_charges.append(amount)
 
 		return tax_accounts, total_valuation_amount, all_item_charges, stock_item_charges
 

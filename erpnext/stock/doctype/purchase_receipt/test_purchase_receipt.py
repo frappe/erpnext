@@ -10365,7 +10365,7 @@ class TestPurchaseReceipt(ERPNextTestSuite):
 		self.assertEqual(receipt.get_capitalized_valuation_tax()[charge.name], 50)
 
 	def test_return_values_previous_row_charge_as_its_receipt(self):
-		from erpnext.stock.doctype.purchase_receipt.mapper import make_purchase_return
+		from erpnext.stock.doctype.purchase_receipt.purchase_receipt import make_purchase_return
 
 		receipt = self.make_receipt_with_previous_row_charge()
 		receipt.submit()
@@ -10376,7 +10376,7 @@ class TestPurchaseReceipt(ERPNextTestSuite):
 		self.assertEqual([d.item_tax_amount for d in return_receipt.items], [-25, -25])
 
 	def test_charge_added_on_return_follows_each_item_tax(self):
-		from erpnext.stock.doctype.purchase_receipt.mapper import make_purchase_return
+		from erpnext.stock.doctype.purchase_receipt.purchase_receipt import make_purchase_return
 
 		receipt = self.make_receipt_with_previous_row_charge(with_charge=False)
 		receipt.submit()

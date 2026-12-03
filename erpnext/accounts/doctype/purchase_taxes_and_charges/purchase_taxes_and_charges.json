@@ -287,9 +287,6 @@
    "read_only": 1
   },
   {
-<<<<<<< HEAD
-   "fieldname": "section_break_mvae",
-=======
    "default": "0",
    "fieldname": "allocate_by_item_wise_tax",
    "fieldtype": "Check",
@@ -300,8 +297,7 @@
    "read_only": 1
   },
   {
-   "fieldname": "section_break_uhfl",
->>>>>>> 7084615 (fix(buying): value Previous Row charges by each item's own tax amount)
+   "fieldname": "section_break_mvae",
    "fieldtype": "Section Break"
   },
   {
@@ -313,11 +309,7 @@
  "idx": 1,
  "istable": 1,
  "links": [],
-<<<<<<< HEAD
- "modified": "2026-06-21 17:08:57.096729",
-=======
  "modified": "2026-12-03 12:00:00.000000",
->>>>>>> 7084615 (fix(buying): value Previous Row charges by each item's own tax amount)
  "modified_by": "Administrator",
  "module": "Accounts",
  "name": "Purchase Taxes and Charges",
