@@ -2267,6 +2267,14 @@ class TestWorkOrder(ERPNextTestSuite):
 		)
 		self.assertRaisesRegex(frappe.ValidationError, "Material Consumption is not set", consumption.save)
 
+	def test_stock_entry_takes_bom_from_work_order(self):
+		work_order = make_wo_order_test_record(planned_start_date=now(), qty=4)
+		entry = frappe.get_doc(make_stock_entry(work_order.name, "Material Transfer for Manufacture", 4))
+		entry.bom_no = None
+		entry.save()
+
+		self.assertEqual(entry.bom_no, work_order.bom_no)
+
 	def test_status_in_process_when_only_one_required_item_transferred(self):
 		"""Stock Entry created from a Pick List that picked only one of the required items:
 		min-fraction keeps material_transferred_for_manufacturing at 0, but the work order must
