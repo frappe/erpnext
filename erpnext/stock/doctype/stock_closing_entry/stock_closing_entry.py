@@ -2,6 +2,7 @@
 # For license information, please see license.txt
 import gzip
 import json
+from decimal import Decimal
 
 import frappe
 from frappe import _
@@ -24,6 +25,17 @@ from frappe.utils.caching import request_cache
 from erpnext.stock.doctype.inventory_dimension.inventory_dimension import get_inventory_dimensions
 
 SCOPE_FIELDS = ("warehouse", "item_code", "item_group", "warehouse_type")
+DECIMAL_ZERO = Decimal("0")
+# Closing balance qty/value columns store 9 decimal places (DECIMAL(21, 9)).
+STORED_SCALE = Decimal("0.000000001")
+
+
+def to_decimal(value) -> Decimal:
+	if isinstance(value, Decimal):
+		return value
+	if not value:
+		return DECIMAL_ZERO
+	return Decimal(str(value))
 
 
 def apply_unscoped_filters(filters):
@@ -459,7 +471,7 @@ class StockClosing:
 					value_difference = self.get_value_difference(row, dimension_fields, key, counted_sles)
 
 					if key in closing_stock:
-						actual_qty = row.sabb_qty if row.sabb_qty is not None else row.actual_qty
+						actual_qty = to_decimal(row.sabb_qty if row.sabb_qty is not None else row.actual_qty)
 						closing_stock[key].actual_qty += actual_qty
 						closing_stock[key].stock_value_difference += value_difference
 
@@ -468,7 +480,7 @@ class StockClosing:
 							and not row.actual_qty
 							and row.qty_after_transaction is not None
 						):
-							closing_stock[key].actual_qty = row.qty_after_transaction
+							closing_stock[key].actual_qty = to_decimal(row.qty_after_transaction)
 
 						fifo_queue = closing_stock[key].fifo_queue
 						if fifo_queue is not None:
@@ -477,6 +489,14 @@ class StockClosing:
 					else:
 						entries = self.get_initialized_entry(row, dimension_fields, value_difference)
 						closing_stock[key] = entries
+
+		for entry in closing_stock.values():
+			entry.actual_qty = float(entry.actual_qty.quantize(STORED_SCALE))
+			entry.stock_value_difference = float(entry.stock_value_difference.quantize(STORED_SCALE))
+			if entry.fifo_queue is not None:
+				entry.fifo_queue = [
+					[float(slot[0].quantize(STORED_SCALE)), slot[1]] for slot in entry.fifo_queue
+				]
 
 		return closing_stock
 
@@ -492,25 +512,26 @@ class StockClosing:
 		"""
 		if dimension_fields != ("item_code", "warehouse"):
 			if row.sabb_stock_value_difference is not None:
-				return flt(row.sabb_stock_value_difference)
-			return flt(row.stock_value_difference)
+				return to_decimal(row.sabb_stock_value_difference)
+			return to_decimal(row.stock_value_difference)
 
 		# Only the first of an entry's fanned out rows carries the entry level value.
 		if row.name:
 			if (key, row.name) in counted_sles:
-				return 0.0
+				return DECIMAL_ZERO
 
 			counted_sles.add((key, row.name))
 
-		return flt(row.stock_value_difference)
+		return to_decimal(row.stock_value_difference)
 
 	def update_fifo_queue(self, fifo_queue, actual_qty, posting_date):
-		if actual_qty > 0:
+		actual_qty = to_decimal(actual_qty)
+		if actual_qty > DECIMAL_ZERO:
 			fifo_queue.append([actual_qty, get_date_str(posting_date)])
 			return
 
 		qty_to_consume = abs(actual_qty)
-		while qty_to_consume > 0 and fifo_queue:
+		while qty_to_consume > DECIMAL_ZERO and fifo_queue:
 			if fifo_queue[0][0] > qty_to_consume:
 				fifo_queue[0][0] -= qty_to_consume
 				break
@@ -523,8 +544,12 @@ class StockClosing:
 			return None
 
 		if row.from_closing_balance and row.fifo_queue:
-			fifo_queue = json.loads(row.fifo_queue)
-			if not flt(sum(slot[0] for slot in fifo_queue) - actual_qty, 6):
+			fifo_queue = [[to_decimal(slot[0]), slot[1]] for slot in json.loads(row.fifo_queue)]
+			if (
+				actual_qty
+				and fifo_queue
+				and not flt(sum((slot[0] for slot in fifo_queue), DECIMAL_ZERO) - actual_qty, 6)
+			):
 				return fifo_queue
 
 		return [[actual_qty, get_date_str(row.posting_date)]] if actual_qty else []
@@ -541,7 +566,7 @@ class StockClosing:
 		# A carried forward Stock Closing Balance row has no qty_after_transaction, so an item that
 		# closed at zero qty (what an is_adjustment_entry write-off leaves behind) would seed the
 		# entry with None and break the next closing's `actual_qty +=`.
-		actual_qty = flt(
+		actual_qty = to_decimal(
 			row.sabb_qty if row.sabb_qty is not None else row.actual_qty or row.qty_after_transaction
 		)
 

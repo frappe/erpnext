@@ -190,6 +190,264 @@ class TestStockClosingEntry(ERPNextTestSuite):
 		self.assertEqual(total.actual_qty, -20)
 		self.assertEqual(total.stock_value_difference, -100)
 
+	def test_float_residue_zero_qty_batch_does_not_overflow_valuation_rate(self):
+		item = make_item(
+			properties={"is_stock_item": 1, "has_batch_no": 1, "valuation_method": "Moving Average"}
+		).name
+		batch_doc = frappe.get_doc(
+			{"doctype": "Batch", "batch_id": "_T-CBAL-FLOAT-RES", "item": item}
+		).insert(ignore_if_duplicate=True)
+		batch_doc.db_set("use_batchwise_valuation", 0)
+		batch = batch_doc.name
+		rows = [
+			frappe._dict(
+				name="CBAL-RES-1",
+				item_code=item,
+				warehouse=WAREHOUSE,
+				batch_no=None,
+				sabb_batch_no=batch,
+				sabb_qty=10.1,
+				sabb_stock_value_difference=1010.0,
+				actual_qty=10.1,
+				stock_value_difference=1010.0,
+				posting_date="2026-01-01",
+			),
+			frappe._dict(
+				name="CBAL-RES-2",
+				item_code=item,
+				warehouse=WAREHOUSE,
+				batch_no=None,
+				sabb_batch_no=batch,
+				sabb_qty=20.2,
+				sabb_stock_value_difference=2020.0,
+				actual_qty=20.2,
+				stock_value_difference=2020.0,
+				posting_date="2026-01-02",
+			),
+			frappe._dict(
+				name="CBAL-RES-3",
+				item_code=item,
+				warehouse=WAREHOUSE,
+				batch_no=batch,
+				sabb_batch_no=None,
+				sabb_qty=None,
+				sabb_stock_value_difference=None,
+				actual_qty=-30.3,
+				stock_value_difference=-4986.0535,
+				posting_date="2026-01-03",
+			),
+		]
+
+		module = "erpnext.stock.doctype.stock_closing_entry.stock_closing_entry"
+		with patch(f"{module}.enqueue"):
+			closing = self.make_stock_closing_entry("2026-01-01", "2026-01-03")
+
+		with (
+			patch(f"{module}.get_inventory_dimensions", return_value=[]),
+			patch.object(StockClosing, "get_last_stock_closing_entry", return_value=None),
+			patch.object(StockClosing, "get_sle_entries", return_value=rows),
+		):
+			closing.create_stock_closing_balance_entries()
+
+		row = frappe.db.get_value(
+			"Stock Closing Balance",
+			{"stock_closing_entry": closing.name, "item_code": item, "batch_no": batch},
+			["actual_qty", "stock_value", "valuation_rate", "fifo_queue"],
+			as_dict=True,
+		)
+		self.assertEqual(flt(row.actual_qty), 0.0)
+		self.assertEqual(flt(row.valuation_rate), 0.0)
+		self.assertEqual(row.fifo_queue, "[]")
+		self.assertAlmostEqual(flt(row.stock_value), -1956.0535, 4)
+
+	def test_closing_preserves_nine_decimal_quantities_values_and_fifo(self):
+		import json
+
+		module = "erpnext.stock.doctype.stock_closing_entry.stock_closing_entry"
+		item_details = frappe._dict(
+			item_group="All Item Groups", item_name="Sub Unit", stock_uom="Nos", has_serial_no=0
+		)
+
+		# Genuine 9-decimal qty and value must not be rounded off to zero.
+		tiny_rows = [
+			frappe._dict(
+				name="TINY-QTY",
+				item_code="TINY-QTY-ITEM",
+				warehouse=WAREHOUSE,
+				actual_qty=0.00000005,
+				stock_value_difference=5.0,
+				posting_date="2026-01-01",
+			),
+			frappe._dict(
+				name="TINY-VAL",
+				item_code="TINY-VAL-ITEM",
+				warehouse=WAREHOUSE,
+				actual_qty=0.0,
+				stock_value_difference=0.00000005,
+				posting_date="2026-01-01",
+			),
+		]
+		# 20 pairs of +1 and -0.99999995 leave 0.000001 across original receipt dates.
+		for idx in range(20):
+			receipt_date = add_days("2026-01-01", idx)
+			tiny_rows.append(
+				frappe._dict(
+					name=f"PAIR-IN-{idx}",
+					item_code="PAIR-FIFO-ITEM",
+					warehouse=WAREHOUSE,
+					actual_qty=1.0,
+					stock_value_difference=10.0,
+					posting_date=receipt_date,
+				)
+			)
+			tiny_rows.append(
+				frappe._dict(
+					name=f"PAIR-OUT-{idx}",
+					item_code="PAIR-FIFO-ITEM",
+					warehouse=WAREHOUSE,
+					actual_qty=-0.99999995,
+					stock_value_difference=-9.9999995,
+					posting_date=receipt_date,
+				)
+			)
+
+		with (
+			patch(f"{module}.get_inventory_dimensions", return_value=[]),
+			patch.object(StockClosing, "get_last_stock_closing_entry", return_value=None),
+			patch.object(StockClosing, "get_sle_entries", return_value=tiny_rows),
+			patch("frappe.get_cached_value", return_value=item_details),
+		):
+			entries = StockClosing(COMPANY, "2026-01-01", "2026-01-31").get_stock_closing_entries()
+
+		tiny_qty_entry = entries[("TINY-QTY-ITEM", WAREHOUSE)]
+		self.assertEqual(tiny_qty_entry.actual_qty, 0.00000005)
+		self.assertEqual(tiny_qty_entry.stock_value_difference, 5.0)
+
+		tiny_val_entry = entries[("TINY-VAL-ITEM", WAREHOUSE)]
+		self.assertEqual(tiny_val_entry.actual_qty, 0.0)
+		self.assertEqual(tiny_val_entry.stock_value_difference, 0.00000005)
+
+		pair_entry = entries[("PAIR-FIFO-ITEM", WAREHOUSE)]
+		self.assertEqual(pair_entry.actual_qty, 0.000001)
+		self.assertEqual(pair_entry.fifo_queue, [[0.000001, "2026-01-20"]])
+
+		# Carrying forward into the next closing keeps the original receipt dates.
+		carried_row = frappe._dict(
+			item_code="PAIR-FIFO-ITEM",
+			warehouse=WAREHOUSE,
+			actual_qty=pair_entry.actual_qty,
+			stock_value_difference=pair_entry.stock_value_difference,
+			posting_date="2026-01-31",
+			from_closing_balance=True,
+			fifo_queue=json.dumps(pair_entry.fifo_queue),
+		)
+		with (
+			patch(f"{module}.get_inventory_dimensions", return_value=[]),
+			patch.object(StockClosing, "get_last_stock_closing_entry", return_value=None),
+			patch.object(StockClosing, "get_sle_entries", return_value=[carried_row]),
+			patch("frappe.get_cached_value", return_value=item_details),
+		):
+			next_entries = StockClosing(COMPANY, "2026-02-01", "2026-02-28").get_stock_closing_entries()
+
+		self.assertEqual(next_entries[("PAIR-FIFO-ITEM", WAREHOUSE)].fifo_queue, pair_entry.fifo_queue)
+
+		legacy_row = frappe._dict(
+			item_code="LEGACY-FIFO-ITEM",
+			warehouse=WAREHOUSE,
+			actual_qty=1.199999999,
+			stock_value_difference=120.0,
+			posting_date="2026-01-31",
+			from_closing_balance=True,
+			fifo_queue='[[1.0, "2026-01-01"], [0.2, "2026-01-05"]]',
+		)
+		with (
+			patch(f"{module}.get_inventory_dimensions", return_value=[]),
+			patch.object(StockClosing, "get_last_stock_closing_entry", return_value=None),
+			patch.object(StockClosing, "get_sle_entries", return_value=[legacy_row]),
+			patch("frappe.get_cached_value", return_value=item_details),
+		):
+			legacy_entries = StockClosing(COMPANY, "2026-02-01", "2026-02-28").get_stock_closing_entries()
+
+		self.assertEqual(
+			legacy_entries[("LEGACY-FIFO-ITEM", WAREHOUSE)].fifo_queue,
+			[[1.0, "2026-01-01"], [0.2, "2026-01-05"]],
+		)
+
+	def test_many_decimal_additions_cancel_without_float_overflow(self):
+		item = make_item(
+			properties={"is_stock_item": 1, "has_batch_no": 1, "valuation_method": "Moving Average"}
+		).name
+		batch_doc = frappe.get_doc({"doctype": "Batch", "batch_id": "_T-CBAL-MANY-DEC", "item": item}).insert(
+			ignore_if_duplicate=True
+		)
+		batch_doc.db_set("use_batchwise_valuation", 0)
+		batch = batch_doc.name
+
+		rows = [
+			frappe._dict(
+				name="MANY-0",
+				item_code=item,
+				warehouse=WAREHOUSE,
+				batch_no=None,
+				sabb_batch_no=batch,
+				sabb_qty=1000000.0,
+				sabb_stock_value_difference=1000000.0,
+				actual_qty=1000000.0,
+				stock_value_difference=1000000.0,
+				posting_date="2026-01-01",
+			)
+		]
+		rows.extend(
+			frappe._dict(
+				name=f"MANY-{idx}",
+				item_code=item,
+				warehouse=WAREHOUSE,
+				batch_no=None,
+				sabb_batch_no=batch,
+				sabb_qty=0.1,
+				sabb_stock_value_difference=0.1,
+				actual_qty=0.1,
+				stock_value_difference=0.1,
+				posting_date="2026-01-02",
+			)
+			for idx in range(1, 10001)
+		)
+		rows.append(
+			frappe._dict(
+				name="MANY-OUT",
+				item_code=item,
+				warehouse=WAREHOUSE,
+				batch_no=batch,
+				sabb_batch_no=None,
+				sabb_qty=None,
+				sabb_stock_value_difference=None,
+				actual_qty=-1001000.0,
+				stock_value_difference=-1501000.0,
+				posting_date="2026-01-03",
+			)
+		)
+
+		module = "erpnext.stock.doctype.stock_closing_entry.stock_closing_entry"
+		with patch(f"{module}.enqueue"):
+			closing = self.make_stock_closing_entry("2026-01-01", "2026-01-03")
+
+		with (
+			patch(f"{module}.get_inventory_dimensions", return_value=[]),
+			patch.object(StockClosing, "get_last_stock_closing_entry", return_value=None),
+			patch.object(StockClosing, "get_sle_entries", return_value=rows),
+		):
+			closing.create_stock_closing_balance_entries()
+
+		row = frappe.db.get_value(
+			"Stock Closing Balance",
+			{"stock_closing_entry": closing.name, "item_code": item, "batch_no": batch},
+			["actual_qty", "stock_value", "valuation_rate"],
+			as_dict=True,
+		)
+		self.assertEqual(flt(row.actual_qty), 0.0)
+		self.assertEqual(flt(row.valuation_rate), 0.0)
+		self.assertEqual(flt(row.stock_value), -500000.0)
+
 	def test_closing_entry_reads_previous_closing_balance(self):
 		"""A closing entry created after another one must read the previous balance.
 
