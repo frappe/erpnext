@@ -139,6 +139,10 @@ class TestItem(FrappeTestCase):
 		item = make_item(properties={"is_stock_item": 0, "has_batch_no": 1, "create_new_batch": 1})
 		self.assertEqual((item.has_batch_no, item.create_new_batch), (0, 0))
 
+		item.update({"has_batch_no": 1, "create_new_batch": 1})
+		item.save()
+		self.assertEqual((item.has_batch_no, item.create_new_batch), (0, 0))
+
 	def test_old_non_stock_batch_item_with_transactions_can_be_saved(self):
 		from erpnext.stock.doctype.delivery_note.test_delivery_note import create_delivery_note
 
