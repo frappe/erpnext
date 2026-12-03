@@ -79,6 +79,7 @@ class TestLedgerPreviewPermission(ERPNextTestSuite):
 
 
 class TestStockControllerConversions(ERPNextTestSuite):
+<<<<<<< HEAD
 	@staticmethod
 	def _cancel_and_delete(doctype, name):
 		if not frappe.db.exists(doctype, name):
@@ -87,6 +88,13 @@ class TestStockControllerConversions(ERPNextTestSuite):
 		if doc.docstatus == 1:
 			doc.cancel()
 		frappe.delete_doc(doctype, name, force=1)
+=======
+	def test_group_warehouse_on_rows_is_rejected(self):
+		from erpnext.selling.doctype.sales_order.test_sales_order import make_sales_order
+
+		so = make_sales_order(warehouse="All Warehouses - _TC", do_not_save=True)
+		self.assertRaisesRegex(frappe.ValidationError, "Group node warehouse", so.insert)
+>>>>>>> 7b28049 (test: group warehouse on transaction rows is rejected)
 
 	def test_future_sle_exists_detects_later_entries(self):
 		# A later SLE for the same item+warehouse must be reported as a future entry, which
