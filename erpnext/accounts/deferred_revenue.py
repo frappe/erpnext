@@ -61,10 +61,10 @@ def build_conditions(process_type, account, company):
 		"item.deferred_revenue_account" if process_type == "Income" else "item.deferred_expense_account"
 	)
 
+	if company:
+		conditions += f" AND p.company = {frappe.db.escape(company)}"
 	if account:
-		conditions += f"AND {deferred_account}={frappe.db.escape(account)}"
-	elif company:
-		conditions += f"AND p.company = {frappe.db.escape(company)}"
+		conditions += f" AND {deferred_account}={frappe.db.escape(account)}"
 
 	return conditions
 
