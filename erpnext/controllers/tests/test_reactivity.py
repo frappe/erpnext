@@ -473,6 +473,44 @@ class TestReactivity(ERPNextTestSuite):
 
 		self.assertEqual((delivery_note.items[0].price_list_rate, delivery_note.items[0].rate), (60, 60))
 
+	def test_party_change_on_save_fetches_its_price_list_and_group(self):
+		from erpnext.selling.doctype.sales_order.test_sales_order import make_sales_order
+		from erpnext.stock.doctype.item.test_item import make_item
+
+		price_list = frappe.get_doc(
+			{"doctype": "Price List", "price_list_name": "_Test Party Price List", "selling": 1}
+		).insert(ignore_if_duplicate=True)
+		customer = frappe.get_doc(
+			{
+				"doctype": "Customer",
+				"customer_name": "_Test Reactivity Customer",
+				"customer_group": "_Test Customer Group 1",
+				"territory": "_Test Territory Rest Of The World",
+				"default_price_list": price_list.name,
+			}
+		).insert(ignore_if_duplicate=True)
+		item = make_item(properties={"is_stock_item": 1}).name
+		for name, rate in (("Standard Selling", 100), (price_list.name, 80)):
+			frappe.get_doc(
+				{"doctype": "Item Price", "item_code": item, "price_list": name, "price_list_rate": rate}
+			).insert()
+		sales_order = make_sales_order(
+			item_code=item, qty=1, selling_price_list="Standard Selling", do_not_submit=True
+		)
+
+		sales_order.customer = customer.name
+		sales_order.save()
+
+		self.assertEqual(
+			(
+				sales_order.selling_price_list,
+				sales_order.customer_group,
+				sales_order.territory,
+				sales_order.items[0].rate,
+			),
+			(price_list.name, "_Test Customer Group 1", "_Test Territory Rest Of The World", 80),
+		)
+
 
 def make_order_with_changed_item():
 	"""A saved Sales Order whose row item is changed to one sold in boxes of 12 at 30 a unit."""
