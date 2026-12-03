@@ -44,6 +44,9 @@ class QtyMismatchError(ValidationError):
 	pass
 
 
+PREVIOUS_ROW_CHARGE_TYPES = ("On Previous Row Amount", "On Previous Row Total")
+
+
 class BuyingController(SubcontractingController):
 	def __setup__(self):
 		self.flags.ignore_permlevel_for_fields = ["buying_price_list", "price_list_currency"]
@@ -87,6 +90,7 @@ class BuyingController(SubcontractingController):
 			self.set_landed_cost_voucher_amount()
 
 		if self.doctype in ("Purchase Receipt", "Purchase Invoice"):
+			self.set_allocate_by_item_wise_tax()
 			self.update_valuation_rate()
 			self.sync_accepted_packages()
 			self.set_serial_and_batch_bundle()
@@ -877,6 +881,32 @@ class BuyingController(SubcontractingController):
 
 		update_regional_item_valuation_rate(self)
 
+	def set_allocate_by_item_wise_tax(self):
+		"""Previous Row charges of documents valued before this flag keep their net amount split.
+		A return keeps the split of each charge it carries over from its original."""
+		original_split = self.get_original_previous_row_split()
+		for tax in self.get("taxes"):
+			allocate = 0
+			if tax.charge_type in PREVIOUS_ROW_CHARGE_TYPES:
+				allocate = original_split.get((tax.charge_type, tax.account_head), 1)
+
+			tax.allocate_by_item_wise_tax = cint(allocate)
+
+	def get_original_previous_row_split(self) -> dict:
+		if not (self.get("is_return") and self.get("return_against")):
+			return {}
+
+		charges = frappe.get_all(
+			"Purchase Taxes and Charges",
+			filters={
+				"parenttype": self.doctype,
+				"parent": self.return_against,
+				"charge_type": ["in", PREVIOUS_ROW_CHARGE_TYPES],
+			},
+			fields=["charge_type", "account_head", "allocate_by_item_wise_tax"],
+		)
+		return {(d.charge_type, d.account_head): d.allocate_by_item_wise_tax for d in charges}
+
 	def get_rejected_valuation_rate(self, row) -> float:
 		if not is_rejected_material_valued(self.doctype, row.name):
 			return 0.0
@@ -916,7 +946,7 @@ class BuyingController(SubcontractingController):
 			elif d.charge_type == "Actual" and d.get("allocate_full_amount_to_stock_items"):
 				# Capitalize the full amount onto stock/asset items only (e.g. Freight)
 				stock_item_charges.append(amount)
-			elif d.charge_type != "On Item Quantity":
+			elif not is_valued_by_item_wise_tax(d):
 				all_item_charges.append(amount)
 
 		return tax_accounts, total_valuation_amount, all_item_charges, stock_item_charges
@@ -959,12 +989,12 @@ class BuyingController(SubcontractingController):
 		for charge in stock_item_charges:
 			self._spread_charge_over_items(charge_per_item, charge, stock_items)
 		for tax in self.get("taxes"):
-			if tax.charge_type == "On Item Quantity" and tax.category in ("Valuation", "Valuation and Total"):
-				for item_idx, amount in self.get_quantity_based_tax_amounts(tax).items():
+			if tax.category in ("Valuation", "Valuation and Total") and is_valued_by_item_wise_tax(tax):
+				for item_idx, amount in self.get_item_wise_tax_amounts(tax).items():
 					charge_per_item[item_idx] = charge_per_item.get(item_idx, 0.0) + amount
 		return charge_per_item
 
-	def get_quantity_based_tax_amounts(self, tax):
+	def get_item_wise_tax_amounts(self, tax):
 		# Reuse the signed, rounded base amounts calculated for each item.
 		if self.get("_item_wise_tax_details"):
 			return {
@@ -1052,10 +1082,10 @@ class BuyingController(SubcontractingController):
 			if not amount:
 				continue
 
-			if tax.charge_type == "On Item Quantity":
+			if is_valued_by_item_wise_tax(tax):
 				amount = sum(
 					charge
-					for item_idx, charge in self.get_quantity_based_tax_amounts(tax).items()
+					for item_idx, charge in self.get_item_wise_tax_amounts(tax).items()
 					if item_idx in stock_item_idx
 				)
 			elif tax.charge_type == "Actual" and not tax.get("allocate_full_amount_to_stock_items"):
@@ -2085,6 +2115,19 @@ def get_purchase_expense_account(item_code, company):
 			field: details.get(field)
 			for field in ("purchase_expense_account", "purchase_expense_contra_account")
 		}
+	)
+
+
+def is_valued_by_item_wise_tax(tax) -> bool:
+	"""A valuation charge whose share of each item comes from the tax calculation."""
+	if tax.charge_type == "On Item Quantity":
+		return True
+
+	# a charge that totals zero spreads nothing, so no item gets a share that has no credit
+	return (
+		tax.charge_type in PREVIOUS_ROW_CHARGE_TYPES
+		and bool(tax.get("allocate_by_item_wise_tax"))
+		and bool(flt(tax.base_tax_amount_after_discount_amount))
 	)
 
 
