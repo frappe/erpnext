@@ -110,6 +110,27 @@ class TestAsset(AssetSetup):
 		asset.save()
 		self.assertEqual(asset.finance_books[0].salvage_value_percentage, 0)
 
+	def test_written_down_value_rate_follows_a_changed_salvage_value(self):
+		asset = create_asset(
+			calculate_depreciation=1,
+			depreciation_method="Written Down Value",
+			expected_value_after_useful_life=10000,
+			total_number_of_depreciations=3,
+			frequency_of_depreciation=12,
+			available_for_use_date="2026-01-01",
+			purchase_date="2026-01-01",
+			depreciation_start_date="2026-12-31",
+		)
+		# the form saves the derived rate on the row
+		asset.finance_books[0].db_set("rate_of_depreciation", 53.58)
+		asset.reload()
+
+		asset.finance_books[0].expected_value_after_useful_life = 30000
+		asset.save()
+
+		row = asset.finance_books[0]
+		self.assertEqual((row.rate_of_depreciation, row.is_rate_of_depreciation_entered), (33.06, 0))
+
 	def test_asset_category_is_fetched(self):
 		"""Tests if the Item's Asset Category value is assigned to the Asset, if the field is empty."""
 
