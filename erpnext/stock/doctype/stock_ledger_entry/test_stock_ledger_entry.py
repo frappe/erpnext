@@ -2066,6 +2066,35 @@ class TestStockLedgerEntry(ERPNextTestSuite, StockTestMixin):
 		plan = frappe.db.sql(f"explain {frappe.db.last_query}", as_dict=True)
 		self.assertEqual([row.key for row in plan], ["item_code_warehouse_posting_datetime_creation_index"])
 
+	def test_locking_read_of_next_stock_reco_scans_only_its_item_warehouse(self):
+		from erpnext.stock.stock_ledger import get_next_stock_reco
+
+		if frappe.db.db_type != "mariadb":
+			return
+
+		item = make_item().name
+		warehouse = "_Test Warehouse - _TC"
+		make_stock_entry(item_code=item, to_warehouse=warehouse, qty=5, rate=10, posting_date="2026-01-06")
+		reco = create_stock_reconciliation(
+			item_code=item, warehouse=warehouse, qty=8, rate=10, posting_date="2026-01-08"
+		)
+
+		next_reco = get_next_stock_reco(
+			frappe._dict(
+				item_code=item,
+				warehouse=warehouse,
+				voucher_no="",
+				posting_date="2026-01-07",
+				posting_time="10:00:00",
+			)
+		)
+		self.assertEqual([row.voucher_no for row in next_reco], [reco.name])
+
+		plan = frappe.db.sql(f"explain {frappe.db.last_query}", as_dict=True)
+		self.assertEqual(
+			[row.possible_keys for row in plan], ["item_code_warehouse_posting_datetime_creation_index"]
+		)
+
 	def test_repost_keeps_the_fifo_lot_of_a_serial_finished_good(self):
 		from erpnext.stock.doctype.repost_item_valuation.repost_item_valuation import repost_entries
 
