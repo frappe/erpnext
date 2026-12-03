@@ -4,6 +4,8 @@
 import frappe
 from frappe.model.document import Document
 
+from erpnext.utilities.bulk_insert import skip_if_bulk_inserted
+
 
 class SerialandBatchEntry(Document):
 	# begin: auto-generated types
@@ -39,7 +41,11 @@ class SerialandBatchEntry(Document):
 		warehouse: DF.Link | None
 	# end: auto-generated types
 
-	pass
+	def db_insert(self, *args, **kwargs):
+		if skip_if_bulk_inserted(self):
+			return
+
+		super().db_insert(*args, **kwargs)
 
 
 def on_doctype_update():
