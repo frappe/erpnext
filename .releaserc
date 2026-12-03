@@ -1,15 +1,20 @@
 {
+<<<<<<< HEAD
 	"branches": ["version-15"],
+=======
+	"branches": ["version-13"],
+	"parserOpts": {
+		"breakingHeaderPattern": "^(\\w*)(?:\\((.*)\\))?!: (.*)$"
+	},
+>>>>>>> 63a798a (ci(release): parse the ! notation with the angular preset)
 	"plugins": [
 		["@semantic-release/commit-analyzer", {
-			"preset": "conventionalcommits",
+			"preset": "angular",
 			"releaseRules": [
 				{"breaking": true, "release": "minor"}
 			]
 		}],
-		["@semantic-release/release-notes-generator", {
-			"preset": "conventionalcommits"
-		}],
+		"@semantic-release/release-notes-generator",
 		[
 			"@semantic-release/exec", {
 				"prepareCmd": 'sed -ir "s/[0-9]*\.[0-9]*\.[0-9]*/${nextRelease.version}/" erpnext/__init__.py'

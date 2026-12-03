@@ -23,7 +23,7 @@ jobs:
 
       - name: Setup dependencies
         run: |
-          npm install @semantic-release/git @semantic-release/exec conventional-changelog-conventionalcommits@9 --no-save
+          npm install @semantic-release/git @semantic-release/exec --no-save
       - name: Get Frappe Release Bot token
         id: app-token
         uses: actions/create-github-app-token@v3
