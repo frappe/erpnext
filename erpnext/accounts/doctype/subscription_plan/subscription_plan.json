@@ -74,6 +74,7 @@
   },
   {
    "depends_on": "eval:['Fixed Rate', 'Monthly Rate'].includes(doc.price_determination)",
+   "mandatory_depends_on": "eval:['Fixed Rate', 'Monthly Rate'].includes(doc.price_determination)",
    "fieldname": "cost",
    "fieldtype": "Currency",
    "in_list_view": 1,
@@ -82,6 +83,7 @@
   },
   {
    "depends_on": "eval:doc.price_determination==\"Based On Price List\"",
+   "mandatory_depends_on": "eval:doc.price_determination==\"Based On Price List\"",
    "fieldname": "price_list",
    "fieldtype": "Link",
    "label": "Price List",
@@ -145,7 +147,7 @@
  ],
  "icon": "calendar-sync",
  "links": [],
- "modified": "2026-11-06 18:00:00.000000",
+ "modified": "2026-12-03 12:00:00.000000",
  "modified_by": "Administrator",
  "module": "Accounts",
  "name": "Subscription Plan",
