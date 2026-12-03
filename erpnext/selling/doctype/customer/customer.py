@@ -11,6 +11,7 @@ from frappe.contacts.address_and_contact import (
 	delete_contact_and_address,
 	load_address_and_contact,
 )
+from frappe.contacts.doctype.address.address import render_address
 from frappe.model.document import Document
 from frappe.model.naming import set_name_by_naming_series, set_name_from_naming_options
 from frappe.model.utils.rename_doc import update_linked_doctypes
@@ -209,6 +210,10 @@ class Customer(TransactionBase):
 		self.flags.is_new_doc = self.is_new()
 		self.flags.old_lead = self.lead_name
 		self.validate_customer_group()
+		if self.has_value_changed("customer_primary_address"):
+			self.primary_address = render_address(
+				self.customer_primary_address, check_permissions=not self.flags.ignore_permissions
+			)
 		self.validate_lead_not_converted()
 		validate_party_accounts(self)
 		self.validate_duplicate_credit_limit_company()
