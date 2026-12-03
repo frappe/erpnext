@@ -94,3 +94,27 @@ class TestUtils(ERPNextTestSuite):
 		doc.reset_default_field_value("to_warehouse", "items", "t_warehouse")
 		self.assertEqual(doc.from_warehouse, None)
 		self.assertEqual(doc.to_warehouse, "Warehouse 2")
+
+	def test_changed_header_warehouse_is_copied_to_rows(self):
+		from frappe.utils import add_days, today
+
+		from erpnext.selling.doctype.sales_order.test_sales_order import make_sales_order
+
+		so = make_sales_order(qty=1, do_not_save=True)
+		so.set_warehouse = "_Test Warehouse - _TC"
+		so.append("items", {**so.items[0].as_dict(no_default_fields=True), "qty": 2})
+		so.delivery_date = add_days(today(), 5)
+		so.insert()
+
+		so.set_warehouse = "_Test Warehouse 1 - _TC"
+		so.save()
+		self.assertEqual({row.warehouse for row in so.items}, {"_Test Warehouse 1 - _TC"})
+
+		# a row warehouse sent with the change is kept, so the header no longer applies to all rows
+		so.set_warehouse = "_Test Warehouse 2 - _TC"
+		so.items[1].warehouse = "_Test Warehouse - _TC"
+		so.save()
+		self.assertEqual(
+			[row.warehouse for row in so.items], ["_Test Warehouse 2 - _TC", "_Test Warehouse - _TC"]
+		)
+		self.assertIsNone(so.set_warehouse)
