@@ -293,8 +293,8 @@ class OperationsService:
 
 	def sync_operations_with_bom(self, previous):
 		if previous is None:
-			# a new Work Order made outside the form has no operations yet
-			if not self.doc.operations:
+			# never filled from the BOM, as the API and reports can leave it; the form fills both tables
+			if not self.doc.operations and not self.doc.required_items:
 				self.set_work_order_operations()
 			return
 
