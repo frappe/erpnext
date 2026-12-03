@@ -6389,6 +6389,18 @@ class TestWorkOrder(FrappeTestCase):
 		wo.save()
 		self.assertEqual([(d.rate, d.amount) for d in wo.required_items], [(250, 1250), (40, 80)])
 
+	def test_scrap_warehouse_defaults_from_company(self):
+		frappe.db.set_value(
+			"Company", "_Test Company", "default_scrap_warehouse", "_Test Scrap Warehouse - _TC"
+		)
+		rm_item = make_item(properties={"is_stock_item": 1, "valuation_rate": 100}).name
+		fg_item = make_item(properties={"is_stock_item": 1}).name
+		bom = make_review_bom(fg_item, [{"item_code": rm_item, "qty": 1}])
+
+		wo = make_review_work_order(fg_item, bom.name, 1, submit=False)
+
+		self.assertEqual(wo.scrap_warehouse, "_Test Scrap Warehouse - _TC")
+
 	@ERPNextTestSuite.change_settings(
 		"Manufacturing Settings", {"allow_editing_of_items_and_quantities_in_work_order": 1}
 	)
