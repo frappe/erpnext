@@ -111,25 +111,28 @@ class TestAsset(AssetSetup):
 		self.assertEqual(asset.finance_books[0].salvage_value_percentage, 0)
 
 	def test_written_down_value_rate_follows_a_changed_salvage_value(self):
-		asset = create_asset(
-			calculate_depreciation=1,
-			depreciation_method="Written Down Value",
-			expected_value_after_useful_life=10000,
-			total_number_of_depreciations=3,
-			frequency_of_depreciation=12,
-			available_for_use_date="2026-01-01",
-			purchase_date="2026-01-01",
-			depreciation_start_date="2026-12-31",
-		)
-		# the form saves the derived rate on the row
-		asset.finance_books[0].db_set("rate_of_depreciation", 53.58)
-		asset.reload()
-
+		asset = create_written_down_value_asset(rate=53.58)
 		asset.finance_books[0].expected_value_after_useful_life = 30000
 		asset.save()
 
+		asset.reload()
 		row = asset.finance_books[0]
 		self.assertEqual((row.rate_of_depreciation, row.is_rate_of_depreciation_entered), (33.06, 0))
+
+	def test_written_down_value_rate_follows_a_changed_net_purchase_amount(self):
+		asset = create_written_down_value_asset(rate=53.58)
+		asset.net_purchase_amount = asset.purchase_amount = 200000
+		asset.save()
+
+		self.assertEqual(asset.finance_books[0].rate_of_depreciation, 63.16)
+
+	def test_typed_rate_saved_before_the_entered_flag_existed_is_kept(self):
+		# the entered flag stays unset, as on rows saved before it existed
+		asset = create_written_down_value_asset(rate=40)
+		asset.finance_books[0].expected_value_after_useful_life = 30000
+		asset.save()
+
+		self.assertEqual(asset.finance_books[0].rate_of_depreciation, 40)
 
 	def test_asset_category_is_fetched(self):
 		"""Tests if the Item's Asset Category value is assigned to the Asset, if the field is empty."""
@@ -2765,6 +2768,23 @@ def get_gl_entries(doctype, docname):
 		.orderby(gl_entry.account)
 		.run()
 	)
+
+
+def create_written_down_value_asset(rate):
+	asset = create_asset(
+		calculate_depreciation=1,
+		depreciation_method="Written Down Value",
+		expected_value_after_useful_life=10000,
+		total_number_of_depreciations=3,
+		frequency_of_depreciation=12,
+		available_for_use_date="2026-01-01",
+		purchase_date="2026-01-01",
+		depreciation_start_date="2026-12-31",
+	)
+	# the rate the form saves on the row
+	asset.finance_books[0].db_set("rate_of_depreciation", rate)
+	asset.reload()
+	return asset
 
 
 def create_asset(**args):
