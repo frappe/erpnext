@@ -83,6 +83,10 @@ class TestAsset(AssetSetup):
 		asset.save()
 		self.assertEqual(asset.finance_books[0].expected_value_after_useful_life, 20000)
 
+		asset.finance_books[0].salvage_value_percentage = 0
+		asset.save()
+		self.assertEqual(asset.finance_books[0].expected_value_after_useful_life, 0)
+
 	def test_asset_category_is_fetched(self):
 		"""Tests if the Item's Asset Category value is assigned to the Asset, if the field is empty."""
 
