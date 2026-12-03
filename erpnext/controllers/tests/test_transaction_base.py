@@ -118,3 +118,18 @@ class TestUtils(ERPNextTestSuite):
 			[row.warehouse for row in so.items], ["_Test Warehouse 2 - _TC", "_Test Warehouse - _TC"]
 		)
 		self.assertIsNone(so.set_warehouse)
+
+	def test_changed_header_warehouse_is_copied_to_packed_rows(self):
+		from erpnext.selling.doctype.product_bundle.test_product_bundle import make_product_bundle
+		from erpnext.stock.doctype.delivery_note.test_delivery_note import create_delivery_note
+		from erpnext.stock.doctype.item.test_item import make_item
+
+		bundle = make_item("_Test Header Warehouse Bundle", {"is_stock_item": 0}).name
+		make_product_bundle(bundle, ["_Test Item"])
+		dn = create_delivery_note(item_code=bundle, warehouse="_Test Warehouse - _TC", do_not_save=True)
+		dn.set_warehouse = "_Test Warehouse - _TC"
+		dn.insert()
+
+		dn.set_warehouse = "_Test Warehouse 1 - _TC"
+		dn.save()
+		self.assertEqual(dn.packed_items[0].warehouse, "_Test Warehouse 1 - _TC")
