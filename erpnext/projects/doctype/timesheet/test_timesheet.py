@@ -156,6 +156,16 @@ class TestTimesheet(ERPNextTestSuite):
 
 		self.assertEqual(timesheet.exchange_rate, 90)
 
+	def test_billing_hours_follow_changed_hours(self):
+		emp = make_employee("test_employee_6@salary.com", company="_Test Company")
+		timesheet = make_timesheet(emp, simulate=True, is_billable=1, do_not_submit=True)
+
+		row = timesheet.time_logs[0]
+		row.to_time = add_to_date(row.from_time, hours=3)
+		timesheet.save()
+
+		self.assertEqual(timesheet.time_logs[0].billing_hours, 3)
+
 	def test_company_currency_timesheet_resets_a_foreign_exchange_rate(self):
 		emp = make_employee("test_employee_6@salary.com", company="_Test Company")
 		timesheet = make_timesheet(
