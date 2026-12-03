@@ -71,6 +71,21 @@ class TestAsset(AssetSetup):
 		)
 		self.assertRaises(frappe.ValidationError, sale.insert)
 
+	def test_salvage_percentage_and_value_stay_in_step(self):
+		asset = create_asset(
+			calculate_depreciation=1,
+			net_purchase_amount=100000,
+			expected_value_after_useful_life=10000,
+			available_for_use_date="2026-01-01",
+			purchase_date="2026-01-01",
+			depreciation_start_date="2026-12-31",
+		)
+		self.assertEqual(asset.finance_books[0].salvage_value_percentage, 10)
+
+		asset.finance_books[0].salvage_value_percentage = 20
+		asset.save()
+		self.assertEqual(asset.finance_books[0].expected_value_after_useful_life, 20000)
+
 	def test_asset_category_is_fetched(self):
 		"""Tests if the Item's Asset Category value is assigned to the Asset, if the field is empty."""
 
