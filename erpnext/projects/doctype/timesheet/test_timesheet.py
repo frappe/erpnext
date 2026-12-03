@@ -74,7 +74,23 @@ class TestTimesheet(FrappeTestCase):
 		self.assertEqual(timesheet.time_logs[0].base_billing_amount, 150)
 		self.assertEqual(timesheet.base_total_billable_amount, 150)
 
+<<<<<<< HEAD
 	@change_settings("Global Defaults", {"default_currency": "INR"})
+=======
+	def test_exchange_rate_follows_a_changed_currency(self):
+		emp = make_employee("test_employee_6@salary.com", company="_Test Company")
+		with patch_usd_rate(80):
+			timesheet = make_timesheet(
+				emp, simulate=True, is_billable=1, do_not_submit=True, timesheet_currency="USD"
+			)
+
+		with patch("erpnext.projects.doctype.timesheet.timesheet.get_exchange_rate", return_value=90):
+			timesheet.currency = "EUR"
+			timesheet.save()
+
+		self.assertEqual(timesheet.exchange_rate, 90)
+
+>>>>>>> 0324e14 (test: timesheet exchange rate follows a changed currency)
 	def test_company_currency_timesheet_resets_a_foreign_exchange_rate(self):
 		emp = make_employee("test_employee_6@salary.com", company="_Test Company")
 		timesheet = make_timesheet(
