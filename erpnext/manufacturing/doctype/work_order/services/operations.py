@@ -293,6 +293,9 @@ class OperationsService:
 
 	def sync_operations_with_bom(self, previous):
 		if previous is None:
+			# a new Work Order made outside the form has no operations yet
+			if not self.doc.operations:
+				self.set_work_order_operations()
 			return
 
 		if previous.bom_no != self.doc.bom_no or previous.use_multi_level_bom != self.doc.use_multi_level_bom:
