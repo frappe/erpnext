@@ -99,6 +99,12 @@ class TestAssetMaintenance(ERPNextTestSuite):
 
 		self.assertEqual(getdate(task.next_due_date), add_months(getdate(task.start_date), 12))
 
+		asset_maintenance.reload()
+		task = asset_maintenance.asset_maintenance_tasks[0]
+		task.last_completion_date = add_days(nowdate(), 1)
+		asset_maintenance.save()
+		self.assertEqual(getdate(task.next_due_date), add_months(getdate(task.last_completion_date), 12))
+
 	def test_asset_is_in_maintenance_while_a_due_log_is_open(self):
 		from erpnext.assets.doctype.asset.asset import update_maintenance_status
 
