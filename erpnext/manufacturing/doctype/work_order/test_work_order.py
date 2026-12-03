@@ -273,19 +273,28 @@ class TestWorkOrder(ERPNextTestSuite):
 			operations=[{"operation": operation, "workstation": workstation, "time_in_mins": 10}],
 		)
 
-		wo = frappe.get_doc(
-			{
-				"doctype": "Work Order",
-				"production_item": fg_item,
-				"bom_no": bom.name,
-				"qty": 2,
-				"company": "_Test Company",
-				"wip_warehouse": "_Test Warehouse 1 - _TC",
-				"fg_warehouse": "_Test Warehouse 2 - _TC",
-			}
-		).insert()
+		def new_work_order():
+			return frappe.get_doc(
+				{
+					"doctype": "Work Order",
+					"production_item": fg_item,
+					"bom_no": bom.name,
+					"qty": 2,
+					"company": "_Test Company",
+					"wip_warehouse": "_Test Warehouse 1 - _TC",
+					"fg_warehouse": "_Test Warehouse 2 - _TC",
+				}
+			)
 
+		wo = new_work_order().insert()
 		self.assertEqual([(row.operation, row.time_in_mins) for row in wo.operations], [(operation, 20)])
+
+		# operations removed after filling from the BOM, as in the form, stay removed
+		wo = new_work_order()
+		wo.get_items_and_operations_from_bom()
+		wo.operations = []
+		wo.insert()
+		self.assertEqual(wo.operations, [])
 
 	def test_reserved_qty_for_partial_completion(self):
 		item = "_Test Item"
