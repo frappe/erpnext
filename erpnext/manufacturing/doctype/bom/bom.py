@@ -653,8 +653,12 @@ class BOM(WebsiteGenerator):
 			if not m.conversion_factor:
 =======
 		for m in self.get("items") + self.get("secondary_items"):
+<<<<<<< HEAD
 			if not m.conversion_factor or self.is_uom_changed(m):
 >>>>>>> 9dce7bc (fix: refetch BOM item conversion factor when the item or UOM changes)
+=======
+			if not m.conversion_factor or self.has_stale_conversion_factor(m):
+>>>>>>> 532185e (refactor: name the refetch checks after the stale value they detect)
 				m.conversion_factor = flt(get_conversion_factor(m.item_code, m.uom)["conversion_factor"])
 			if m.uom and m.qty:
 				m.stock_qty = flt(m.conversion_factor) * flt(m.qty)
@@ -662,7 +666,7 @@ class BOM(WebsiteGenerator):
 				m.uom = m.stock_uom
 				m.qty = m.stock_qty
 
-	def is_uom_changed(self, row):
+	def has_stale_conversion_factor(self, row):
 		"""Item or UOM changed but the conversion factor did not, e.g. through the API."""
 		before = self.get_doc_before_save()
 		previous = before and before.get(row.parentfield, {"name": row.name})
