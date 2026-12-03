@@ -323,9 +323,10 @@ class StockEntry(StockController, SubcontractingInwardController):
 					item.project = self.project
 
 	def set_default_cost_center(self):
+		header_changed = self.cost_center and not self.is_new() and self.has_value_changed("cost_center")
 		for row in self.items:
-			if not row.cost_center:
-				row.cost_center = get_default_cost_center(
+			if header_changed or not row.cost_center:
+				row.cost_center = self.cost_center or get_default_cost_center(
 					row,
 					row,
 					get_item_group_defaults(row.item_code, self.company),
