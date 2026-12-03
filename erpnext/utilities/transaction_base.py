@@ -341,14 +341,15 @@ class TransactionBase(StatusUpdater):
 		self.set_values_not_sent(details)
 
 	def copy_changed_default_field(self, default_field: str, child_table: str, child_table_field: str):
-		"""Copy a "Set default X" field changed since the last save to the saved rows and their
-		packed rows, as the form does. If the same update changed any row, the rows are kept as sent."""
+		"""Copy a "Set default X" field changed since the last save to the saved rows, as the form does.
+		If the same update changed any row, the rows are kept as sent."""
 		before = self.get_doc_before_save()
 		value = self.get(default_field)
 		if not before or not value or before.get(default_field) == value:
 			return
 
-		tables = (child_table, "packed_items")
+		# packed rows only take the source: a target there is kept even on a non-internal transfer
+		tables = (child_table, "packed_items") if default_field == "set_warehouse" else (child_table,)
 		saved_values = {
 			row.name: row.get(child_table_field) for table in tables for row in before.get(table) or []
 		}
