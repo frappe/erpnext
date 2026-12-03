@@ -523,6 +523,33 @@ class TestReactivity(ERPNextTestSuite):
 
 		self.assertEqual(purchase_order.buying_price_list, "Standard Buying")
 
+	def test_qty_change_on_save_fetches_a_pack_price(self):
+		from erpnext.selling.doctype.sales_order.test_sales_order import make_sales_order
+		from erpnext.stock.doctype.item.test_item import make_item
+
+		item = make_item(properties={"is_stock_item": 1}).name
+		frappe.get_doc(
+			{
+				"doctype": "Item Price",
+				"item_code": item,
+				"price_list": "Standard Selling",
+				"price_list_rate": 100,
+				"packing_unit": 12,
+			}
+		).insert()
+		sales_order = make_sales_order(
+			item_code=item, qty=12, selling_price_list="Standard Selling", do_not_submit=True
+		)
+		frappe.db.set_value(
+			"Item Price", {"item_code": item, "price_list": "Standard Selling"}, "price_list_rate", 90
+		)
+
+		# a qty that fits no pack keeps the price, as in the form
+		for qty, rate in ((13, 100), (24, 90)):
+			sales_order.items[0].qty = qty
+			sales_order.save()
+			self.assertEqual(sales_order.items[0].rate, rate)
+
 
 def make_order_with_changed_item():
 	"""A saved Sales Order whose row item is changed to one sold in boxes of 12 at 30 a unit."""
