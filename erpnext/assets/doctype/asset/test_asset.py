@@ -110,6 +110,11 @@ class TestAsset(AssetSetup):
 		self.assertEqual(asset.finance_books[0].salvage_value_percentage, 12.34)
 
 		asset.net_purchase_amount = asset.purchase_amount = 20
+		asset.finance_books[0].expected_value_after_useful_life = 3
+		asset.save()
+		self.assertEqual(asset.finance_books[0].salvage_value_percentage, 15)
+
+		asset.net_purchase_amount = asset.purchase_amount = 30
 		asset.finance_books[0].expected_value_after_useful_life = 0
 		asset.save()
 		self.assertEqual(asset.finance_books[0].salvage_value_percentage, 0)
