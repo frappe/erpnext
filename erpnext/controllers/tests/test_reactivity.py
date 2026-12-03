@@ -525,30 +525,32 @@ class TestReactivity(ERPNextTestSuite):
 
 	def test_qty_change_on_save_fetches_a_pack_price(self):
 		from erpnext.selling.doctype.sales_order.test_sales_order import make_sales_order
-		from erpnext.stock.doctype.item.test_item import make_item
 
-		item = make_item(properties={"is_stock_item": 1}).name
-		frappe.get_doc(
-			{
-				"doctype": "Item Price",
-				"item_code": item,
-				"price_list": "Standard Selling",
-				"price_list_rate": 100,
-				"packing_unit": 12,
-			}
-		).insert()
+		item = make_pack_priced_item()
 		sales_order = make_sales_order(
 			item_code=item, qty=12, selling_price_list="Standard Selling", do_not_submit=True
 		)
-		frappe.db.set_value(
-			"Item Price", {"item_code": item, "price_list": "Standard Selling"}, "price_list_rate", 90
-		)
+		frappe.db.set_value("Item Price", {"item_code": item}, "price_list_rate", 90)
 
 		# a qty that fits no pack keeps the price, as in the form
 		for qty, rate in ((13, 100), (24, 90)):
 			sales_order.items[0].qty = qty
 			sales_order.save()
 			self.assertEqual(sales_order.items[0].rate, rate)
+
+	def test_qty_change_on_save_keeps_the_price_of_a_mapped_row(self):
+		from erpnext.selling.doctype.sales_order.mapper import make_delivery_note
+		from erpnext.selling.doctype.sales_order.test_sales_order import make_sales_order
+
+		item = make_pack_priced_item()
+		sales_order = make_sales_order(item_code=item, qty=24, selling_price_list="Standard Selling")
+		frappe.db.set_value("Item Price", {"item_code": item}, "price_list_rate", 90)
+		delivery_note = make_delivery_note(sales_order.name).insert()
+
+		delivery_note.items[0].qty = 12
+		delivery_note.save()
+
+		self.assertEqual(delivery_note.items[0].rate, 100)
 
 
 def make_order_with_changed_item():
@@ -609,3 +611,20 @@ def make_order_in_boxes(**row):
 	)
 	sales_order.items[0].update(row)
 	return sales_order.insert()
+
+
+def make_pack_priced_item():
+	"""An item priced 100 in Standard Selling for whole packs of 12 only."""
+	from erpnext.stock.doctype.item.test_item import make_item
+
+	item = make_item(properties={"is_stock_item": 1}).name
+	frappe.get_doc(
+		{
+			"doctype": "Item Price",
+			"item_code": item,
+			"price_list": "Standard Selling",
+			"price_list_rate": 100,
+			"packing_unit": 12,
+		}
+	).insert()
+	return item
