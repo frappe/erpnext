@@ -8,6 +8,12 @@ from erpnext.tests.utils import ERPNextTestSuite
 
 
 class TestStockControllerConversions(ERPNextTestSuite):
+	def test_group_warehouse_on_rows_is_rejected(self):
+		from erpnext.selling.doctype.sales_order.test_sales_order import make_sales_order
+
+		so = make_sales_order(warehouse="All Warehouses - _TC", do_not_save=True)
+		self.assertRaisesRegex(frappe.ValidationError, "Group node warehouse", so.insert)
+
 	def test_future_sle_exists_detects_later_entries(self):
 		# future_sle_exists / get_conditions_to_validate_future_sle were converted to query builder
 		# (Count + Criterion.any). A later SLE for the same item+warehouse must be detected, which
