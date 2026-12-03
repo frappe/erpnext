@@ -466,15 +466,13 @@ class Asset(AccountsController):
 		purchase_amount_changed = self.has_value_changed("net_purchase_amount")
 		for row in self.finance_books:
 			previous = before and next((d for d in before.finance_books if d.name == row.name), None)
-			if flt(row.expected_value_after_useful_life) and _has_changed(
-				row, previous, "expected_value_after_useful_life"
-			):
+			if _has_changed(row, previous, "expected_value_after_useful_life"):
 				row.salvage_value_percentage = flt(
 					flt(row.expected_value_after_useful_life) * 100 / flt(self.net_purchase_amount),
 					row.precision("salvage_value_percentage"),
 				)
-			elif flt(row.salvage_value_percentage) and (
-				purchase_amount_changed or _has_changed(row, previous, "salvage_value_percentage")
+			elif _has_changed(row, previous, "salvage_value_percentage") or (
+				purchase_amount_changed and flt(row.salvage_value_percentage)
 			):
 				row.expected_value_after_useful_life = flt(
 					flt(self.net_purchase_amount) * flt(row.salvage_value_percentage) / 100,
@@ -1835,5 +1833,10 @@ def add_new_entries(journal_entry, entries_to_add, new_asset_name, depreciation_
 		journal_entry.append("accounts", entry)
 =======
 def _has_changed(row, previous, fieldname):
+<<<<<<< HEAD
 	return not previous or flt(previous.get(fieldname)) != flt(row.get(fieldname))
 >>>>>>> e7dc032 (fix: keep asset salvage percentage and expected value in step)
+=======
+	"""A new row counts as changed from zero."""
+	return flt(previous.get(fieldname) if previous else 0) != flt(row.get(fieldname))
+>>>>>>> 71762b9 (fix: keep asset salvage percentage and value in step when one is cleared)
