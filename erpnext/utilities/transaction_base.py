@@ -5,7 +5,8 @@
 import frappe
 import frappe.share
 from frappe import _
-from frappe.utils import cint, flt, get_time, now_datetime
+from frappe.model import no_value_fields, numeric_fieldtypes
+from frappe.utils import cint, cstr, flt, get_time, now_datetime
 
 from erpnext.accounts.doctype.accounting_dimension.accounting_dimension import get_dimensions
 from erpnext.accounts.doctype.pricing_rule.pricing_rule import (
@@ -339,7 +340,7 @@ class TransactionBase(StatusUpdater):
 						)
 					)
 
-	def fetch_item_details(self, item: dict) -> dict:
+	def fetch_item_details(self, item: dict, from_client: bool = True) -> dict:
 		ctx = frappe._dict(
 			{
 				"item_code": item.get("item_code"),
@@ -395,8 +396,9 @@ class TransactionBase(StatusUpdater):
 				"blanket_order": item.get("blanket_order"),
 			}
 		)
-		# the doc may be client-built, so check the parties and price list it names
-		validate_pricing_context(ctx)
+		if from_client:
+			# the doc may be client-built, so check the parties and price list it names
+			validate_pricing_context(ctx)
 		return _get_item_details(ctx, self)
 
 	@frappe.whitelist()
@@ -409,6 +411,28 @@ class TransactionBase(StatusUpdater):
 		if not item_obj or not item_obj.item_code:
 			return
 
+		self.refresh_item_details(item_obj, reset_item_details)
+		if self.doctype != "Request for Quotation":
+			self.calculate_taxes_and_totals()
+
+	def refresh_items_with_changed_item_code(self):
+		"""Rows whose item changed since the last save get the new item's details, as the form does."""
+		before = self.get_doc_before_save()
+		if not before:
+			return
+
+		for item_obj in self.get("items"):
+			previous = before.get("items", {"name": item_obj.name})
+			if not item_obj.item_code or not previous or previous[0].item_code == item_obj.item_code:
+				continue
+
+			sent_values = get_values_changed_since(item_obj, previous[0])
+			self.refresh_item_details(item_obj, reset_item_details=True, from_client=False)
+			item_obj.update(sent_values)
+
+	def refresh_item_details(
+		self, item_obj: object, reset_item_details: bool = False, from_client: bool = True
+	) -> None:
 		if cint(reset_item_details):
 			self.reset_pricing_rule_values(item_obj)
 			# Do not carry item-specific values from the previously selected item.
@@ -426,7 +450,7 @@ class TransactionBase(StatusUpdater):
 				self.drop_mapped_discount(item_obj)
 
 		# 'item_details' has latest item related values
-		item_details = self.fetch_item_details(item_obj)
+		item_details = self.fetch_item_details(item_obj, from_client)
 
 		self.set_fetched_values(item_obj, item_details)
 
@@ -438,7 +462,6 @@ class TransactionBase(StatusUpdater):
 		self.add_free_item(item_obj, item_details)
 		self.handle_internal_parties(item_obj, item_details)
 		self.conversion_factor(item_obj, item_details)
-		self.calculate_taxes_and_totals()
 
 	def reset_pricing_rule_values(self, item_obj: object) -> None:
 		"""Clear the margin that the previous item's pricing rules set. Item details reset the discount."""
@@ -669,6 +692,26 @@ class TransactionBase(StatusUpdater):
 		}
 		# TODO: test method call impact on document
 		_apply_price_list(ctx=args, as_doc=True, doc=self)
+
+
+def get_values_changed_since(row, previous) -> dict:
+	"""Values the caller set on `row` since `previous` was saved, other than its item code."""
+	changed = {}
+	for df in row.meta.get("fields"):
+		value = row.get(df.fieldname)
+		if df.fieldname == "item_code" or df.fieldtype in no_value_fields or value is None:
+			continue
+
+		old_value = previous.get(df.fieldname)
+		if df.fieldtype in numeric_fieldtypes:
+			is_changed = flt(value) != flt(old_value)
+		else:
+			is_changed = cstr(value) != cstr(old_value)
+
+		if is_changed:
+			changed[df.fieldname] = value
+
+	return changed
 
 
 def delete_events(ref_type, ref_name):

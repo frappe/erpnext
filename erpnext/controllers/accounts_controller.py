@@ -938,6 +938,9 @@ class AccountsController(TransactionBase):
 		from erpnext.stock.doctype.serial_no.serial_no import get_serial_nos
 
 		if hasattr(self, "items"):
+			if for_validate:
+				self.refresh_items_with_changed_item_code()
+
 			parent_dict = {}
 			for fieldname in self.meta.get_valid_columns():
 				parent_dict[fieldname] = self.get(fieldname)
