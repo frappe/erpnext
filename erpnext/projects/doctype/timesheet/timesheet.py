@@ -143,7 +143,7 @@ class Timesheet(Document):
 		for row in self.time_logs:
 			if row.to_time and row.from_time:
 				row.calculate_hours()
-				row.update_billing_hours(row.get_doc_before_save())
+				row.update_billing_hours()
 				row.validate_billing_hours()
 
 	def calculate_total_amounts(self):
