@@ -939,7 +939,7 @@ class AccountsController(TransactionBase):
 
 		if hasattr(self, "items"):
 			if for_validate:
-				self.refresh_items_with_changed_item_code()
+				self.refresh_changed_items()
 
 			parent_dict = {}
 			for fieldname in self.meta.get_valid_columns():

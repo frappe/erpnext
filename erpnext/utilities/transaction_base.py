@@ -419,8 +419,8 @@ class TransactionBase(StatusUpdater):
 		if self.doctype != "Request for Quotation":
 			self.calculate_taxes_and_totals()
 
-	def refresh_items_with_changed_item_code(self):
-		"""Rows whose item changed since the last save get the new item's details, as the form does."""
+	def refresh_changed_items(self):
+		"""Rows whose item or UOM changed since the last save are refreshed, as the form does."""
 		before = self.get_doc_before_save()
 		# Material Request's form fetches item details its own way
 		if not before or self.doctype == "Material Request":
@@ -429,26 +429,44 @@ class TransactionBase(StatusUpdater):
 		previous_rows = {row.name: row for row in before.get("items")}
 		for item_obj in self.get("items"):
 			previous = previous_rows.get(item_obj.name)
-			if (
-				not item_obj.item_code
-				or not previous
-				or previous.item_code == item_obj.item_code
-				# a new item name means the caller already fetched the new item's details, as the form does
-				or previous.item_name != item_obj.item_name
-			):
+			if not item_obj.item_code or not previous:
 				continue
 
-			# a zero quantity stays zero
-			sent_values = get_values_to_keep(item_obj, previous) | {"qty": item_obj.qty}
-			self.refresh_item_details(
-				item_obj, reset_item_details=True, from_client=False, sent_values=sent_values
-			)
-			# the validation pass drops the previous rules and any the refresh applied that no longer
-			# hold, along with their free items
-			rules = get_applied_pricing_rules(previous.pricing_rules) + get_applied_pricing_rules(
-				item_obj.pricing_rules
-			)
-			item_obj.update(sent_values | {"pricing_rules": frappe.as_json(list(dict.fromkeys(rules)))})
+			if previous.item_code != item_obj.item_code:
+				self.refresh_changed_item_code(item_obj, previous)
+			elif item_obj.uom and previous.uom != item_obj.uom:
+				sent_values = get_values_changed_since(item_obj, previous)
+				self.refresh_uom_details(item_obj, keep_conversion_factor="conversion_factor" in sent_values)
+				item_obj.update(sent_values)
+
+	def refresh_changed_item_code(self, item_obj: object, previous: object) -> None:
+		"""Fetch the new item's details, keeping the values the caller sent with it."""
+		# a new item name means the caller already fetched the new item's details, as the form does
+		if previous.item_name != item_obj.item_name:
+			return
+
+		# a zero quantity stays zero
+		sent_values = get_values_to_keep(item_obj, previous) | {"qty": item_obj.qty}
+		self.refresh_item_details(
+			item_obj, reset_item_details=True, from_client=False, sent_values=sent_values
+		)
+		# the validation pass drops the previous rules and any the refresh applied that no longer
+		# hold, along with their free items
+		rules = get_applied_pricing_rules(previous.pricing_rules) + get_applied_pricing_rules(
+			item_obj.pricing_rules
+		)
+		item_obj.update(sent_values | {"pricing_rules": frappe.as_json(list(dict.fromkeys(rules)))})
+
+	def refresh_uom_details(self, item_obj: object, keep_conversion_factor: bool = False) -> None:
+		"""Fetch the conversion factor and price of the row's UOM, keeping its margin and discount."""
+		if not keep_conversion_factor:
+			item_obj.conversion_factor = None
+
+		item_details = self.fetch_item_details(item_obj, from_client=False)
+		item_obj.conversion_factor = item_details.conversion_factor
+		item_obj.price_list_rate = item_details.price_list_rate
+		self.set_item_rate_and_discounts(item_obj, item_details)
+		self.conversion_factor(item_obj, item_details)
 
 	def refresh_item_details(
 		self,
