@@ -5677,6 +5677,28 @@ class TestJobCard(ERPNextTestSuite):
 		)
 
 	@ERPNextTestSuite.change_settings("Manufacturing Settings", {"disable_capacity_planning": 1})
+	def test_pause_and_resume_without_a_time_use_now(self):
+		workstation = make_jc_review_workstation()
+		operation = make_jc_review_operation(workstation)
+		wo = make_jc_review_work_order(
+			make_jc_review_item(),
+			[{"item_code": make_jc_review_item(), "qty": 1}],
+			[{"operation": operation, "workstation": workstation, "time_in_mins": 60}],
+			skip_transfer=1,
+		)
+		job_card = get_jc_review_job_cards(wo.name)[0]
+		job_card.start_timer(start_time=add_to_date(now(), hours=-1))
+
+		job_card.reload()
+		job_card.pause_job()
+		job_card.reload()
+		self.assertFalse([log for log in job_card.time_logs if not log.to_time])
+
+		job_card.resume_job()
+		job_card.reload()
+		self.assertEqual(len([log for log in job_card.time_logs if not log.to_time]), 1)
+
+	@ERPNextTestSuite.change_settings("Manufacturing Settings", {"disable_capacity_planning": 1})
 	def test_pending_qty_cannot_exceed_what_is_left(self):
 		workstation = make_jc_review_workstation()
 		operation = make_jc_review_operation(workstation)
