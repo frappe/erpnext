@@ -25,6 +25,30 @@ from erpnext.tests.utils import ERPNextTestSuite
 
 
 class TestRequestforQuotation(ERPNextTestSuite):
+	def test_supplier_gets_its_default_contact_and_email(self):
+		supplier = frappe.get_doc(
+			{
+				"doctype": "Supplier",
+				"supplier_name": "_Test RFQ Contact Supplier",
+				"supplier_group": "_Test Supplier Group",
+			}
+		).insert(ignore_if_duplicate=True)
+		contact = frappe.get_doc(
+			{
+				"doctype": "Contact",
+				"first_name": "_Test RFQ Contact",
+				"is_primary_contact": 1,
+				"email_ids": [{"email_id": "rfq.contact@example.com", "is_primary": 1}],
+				"links": [{"link_doctype": "Supplier", "link_name": supplier.name}],
+			}
+		).insert()
+
+		rfq = make_request_for_quotation(supplier_data=[{"supplier": supplier.name}], do_not_submit=True)
+
+		self.assertEqual(
+			(rfq.suppliers[0].contact, rfq.suppliers[0].email_id), (contact.name, "rfq.contact@example.com")
+		)
+
 	def test_rfq_qty(self):
 		rfq = make_request_for_quotation(qty=0, do_not_save=True)
 		with self.assertRaises(InvalidQtyError):
