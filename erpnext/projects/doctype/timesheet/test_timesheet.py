@@ -105,10 +105,25 @@ class TestTimesheet(FrappeTestCase):
 
 <<<<<<< HEAD
 <<<<<<< HEAD
+<<<<<<< HEAD
 >>>>>>> 2e6de73 (test: timesheet billing hours follow changed hours)
 =======
 =======
 	def test_billing_hours_are_kept_when_the_time_did_not_change(self):
+=======
+	def test_billing_hours_follow_hours_sent_without_to_time(self):
+		emp = make_employee("test_employee_6@salary.com", company="_Test Company")
+		timesheet = make_timesheet(emp, simulate=True, is_billable=1, do_not_submit=True)
+
+		row = timesheet.time_logs[0]
+		row.hours = 3
+		row.to_time = None
+		timesheet.save()
+
+		self.assertEqual(timesheet.time_logs[0].billing_hours, 3)
+
+	def test_billing_hours_are_kept_when_a_log_moves(self):
+>>>>>>> e6620ea (test: timesheet billing hours for moved and hours-only logs)
 		emp = make_employee("test_employee_6@salary.com", company="_Test Company")
 		timesheet = frappe.get_doc(
 			{
@@ -121,6 +136,9 @@ class TestTimesheet(FrappeTestCase):
 			}
 		).insert()
 
+		row = timesheet.time_logs[0]
+		row.from_time = add_to_date(row.from_time, days=1)
+		row.to_time = add_to_date(row.to_time, days=1)
 		timesheet.save()
 
 		self.assertEqual(timesheet.time_logs[0].billing_hours, 0.25)
