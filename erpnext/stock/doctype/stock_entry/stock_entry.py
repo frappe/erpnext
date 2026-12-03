@@ -306,6 +306,7 @@ class StockEntry(StockController, SubcontractingInwardController):
 		if self.purpose_cls and hasattr(self.purpose_cls, "before_validate"):
 			self.purpose_cls(self).before_validate()
 
+		self.set_bom_from_work_order()
 		self.set_default_cost_center()
 		self.set_allow_alternative_item()
 
@@ -321,6 +322,14 @@ class StockEntry(StockController, SubcontractingInwardController):
 			for item in self.items:
 				if not item.project:
 					item.project = self.project
+
+	def set_bom_from_work_order(self):
+		"""The form locks the BOM to the Work Order's; a Job Card brings its own."""
+		if self.job_card or self.is_fg_conversion or not self.pro_doc:
+			return
+
+		if not self.pro_doc.track_semi_finished_goods:
+			self.bom_no = self.pro_doc.bom_no
 
 	def set_default_cost_center(self):
 		for row in self.items:
