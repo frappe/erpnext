@@ -137,6 +137,7 @@ class Asset(AccountsController):
 		self.set_missing_values()
 		self.validate_gross_and_purchase_amount()
 		self.validate_finance_books()
+		self.sync_salvage_values()
 
 		if not self.split_from:
 			self.prepare_depreciation_data()
@@ -384,6 +385,30 @@ class Asset(AccountsController):
 				frappe.throw(
 					_("Row #{}: Finance Book should not be empty since you're using multiple.").format(d.idx),
 					title=_("Missing Finance Book"),
+				)
+
+	def sync_salvage_values(self):
+		"""Keep each finance book's salvage percentage and expected value in step, as the form does."""
+		if not self.calculate_depreciation or not flt(self.net_purchase_amount):
+			return
+
+		before = self.get_doc_before_save()
+		purchase_amount_changed = self.has_value_changed("net_purchase_amount")
+		for row in self.finance_books:
+			previous = before and next((d for d in before.finance_books if d.name == row.name), None)
+			if flt(row.expected_value_after_useful_life) and _has_changed(
+				row, previous, "expected_value_after_useful_life"
+			):
+				row.salvage_value_percentage = flt(
+					flt(row.expected_value_after_useful_life) * 100 / flt(self.net_purchase_amount),
+					row.precision("salvage_value_percentage"),
+				)
+			elif flt(row.salvage_value_percentage) and (
+				purchase_amount_changed or _has_changed(row, previous, "salvage_value_percentage")
+			):
+				row.expected_value_after_useful_life = flt(
+					flt(self.net_purchase_amount) * flt(row.salvage_value_percentage) / 100,
+					self.precision("net_purchase_amount"),
 				)
 
 	def validate_category(self):
@@ -1456,6 +1481,7 @@ def get_values_from_purchase_doc(purchase_doc_name, item_code, doctype, asset=No
 	}
 
 
+<<<<<<< HEAD
 @frappe.whitelist()
 def split_asset(asset_name: str, split_qty: int):
 	asset = frappe.get_doc("Asset", asset_name)
@@ -1702,3 +1728,7 @@ def add_reference_in_jv_on_split(entry_name, new_asset_name, old_asset_name, dep
 	journal_entry.make_gl_entries(1)
 	journal_entry.docstatus = 1
 	journal_entry.make_gl_entries()
+=======
+def _has_changed(row, previous, fieldname):
+	return not previous or flt(previous.get(fieldname)) != flt(row.get(fieldname))
+>>>>>>> e7dc032 (fix: keep asset salvage percentage and expected value in step)
