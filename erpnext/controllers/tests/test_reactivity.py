@@ -294,6 +294,27 @@ class TestReactivity(ERPNextTestSuite):
 		item = sales_order.items[0]
 		self.assertEqual((item.uom, item.conversion_factor, item.stock_qty), ("Nos", 1, 2))
 
+	def test_item_change_on_save_removes_the_previous_items_free_item(self):
+		from erpnext.accounts.doctype.pricing_rule.test_pricing_rule import make_pricing_rule
+		from erpnext.selling.doctype.sales_order.test_sales_order import make_sales_order
+		from erpnext.stock.doctype.item.test_item import make_item
+
+		old_item, new_item = make_item().name, make_item().name
+		make_pricing_rule(
+			item_code=old_item,
+			selling=1,
+			price_or_product_discount="Product",
+			free_item="_Test Item",
+			free_qty=1,
+		)
+		sales_order = make_sales_order(item_code=old_item, qty=2, do_not_submit=True)
+		self.assertEqual(len(sales_order.items), 2)
+
+		sales_order.items[0].item_code = new_item
+		sales_order.save()
+
+		self.assertEqual([row.item_code for row in sales_order.items], [new_item])
+
 
 def make_order_with_changed_item():
 	"""A saved Sales Order whose row item is changed to one sold in boxes of 12 at 30 a unit."""
