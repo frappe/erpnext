@@ -63,6 +63,17 @@ class TestBlanketOrder(ERPNextTestSuite):
 		self.assertEqual(so.items[0].discount_amount, 30)
 		self.assertEqual(frappe.db.get_value("Blanket Order Item", {"parent": bo.name}, "ordered_qty"), 0)
 
+	def test_terms_are_rendered_on_save(self):
+		terms = frappe.get_doc(
+			doctype="Terms and Conditions", title="Blanket order terms", selling=1, terms="BO terms"
+		).insert()
+		blanket_order = new_blanket_order("Selling", customer="_Test Customer")
+		blanket_order.tc_name = terms.name
+		blanket_order.append("items", {"item_code": "_Test Item", "qty": 10, "rate": 100})
+		blanket_order.insert()
+
+		self.assertEqual(blanket_order.terms, "BO terms")
+
 	def test_sales_order_creation(self):
 		bo = make_blanket_order(blanket_order_type="Selling")
 
