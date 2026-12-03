@@ -434,9 +434,14 @@ class TransactionBase(StatusUpdater):
 			):
 				continue
 
-			sent_values = get_values_changed_since(item_obj, previous)
+			# a zero quantity stays zero, and the validation pass removes the previous
+			# pricing rules along with their free items
+			kept_values = get_values_changed_since(item_obj, previous) | {
+				"qty": item_obj.qty,
+				"pricing_rules": previous.pricing_rules,
+			}
 			self.refresh_item_details(item_obj, reset_item_details=True, from_client=False)
-			item_obj.update(sent_values)
+			item_obj.update(kept_values)
 
 	def refresh_item_details(
 		self, item_obj: object, reset_item_details: bool = False, from_client: bool = True
