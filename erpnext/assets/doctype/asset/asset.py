@@ -232,9 +232,9 @@ class Asset(AccountsController):
 			update_modified=False,
 		)
 		if self.calculate_depreciation:
-			self.set_depreciation_rate()
 			for d in self.finance_books:
 				d.db_set("value_after_depreciation", self.value_after_depreciation)
+			self.set_depreciation_rate()
 		else:
 			self.finance_books = []
 
