@@ -367,7 +367,7 @@ class TestReactivity(ERPNextTestSuite):
 			item_code=item, qty=1, selling_price_list="Standard Selling", do_not_submit=True
 		)
 
-		sales_order.customer = customer.name
+		sales_order.update({"customer": customer.name, "customer_address": None})
 		sales_order.save()
 
 		self.assertEqual(
