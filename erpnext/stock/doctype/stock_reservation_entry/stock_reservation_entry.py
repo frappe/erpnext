@@ -1449,7 +1449,8 @@ class StockReservation:
 				)
 
 			qty = item.get(self.qty_field) or item.get("stock_qty")
-			if self.doc.doctype == "Work Order":
+			# rows from a Stock Entry or Job Card carry their own qty
+			if self.doc.doctype == "Work Order" and not item.get("voucher_type"):
 				qty = min(flt(qty), self.get_work_order_unreserved_qty(item, child_doctype))
 
 			if flt(qty) <= 0:
