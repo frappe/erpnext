@@ -896,10 +896,11 @@ class BOM(WebsiteGenerator):
 		"""Item or UOM changed but the conversion factor did not, e.g. through the API."""
 		before = self.get_doc_before_save()
 		previous = before and before.get(row.parentfield, {"name": row.name})
-		if not previous or flt(previous[0].conversion_factor) != flt(row.conversion_factor):
-			return False
-
-		return (previous[0].item_code, previous[0].uom) != (row.item_code, row.uom)
+		precision = row.precision("conversion_factor")
+		return bool(previous) and (
+			(previous[0].item_code, previous[0].uom) != (row.item_code, row.uom)
+			and flt(previous[0].conversion_factor, precision) == flt(row.conversion_factor, precision)
+		)
 
 	def validate_uom_is_interger(self):
 		from erpnext.utilities.transaction_base import validate_uom_is_integer
