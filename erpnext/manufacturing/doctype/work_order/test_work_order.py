@@ -6427,6 +6427,16 @@ class TestWorkOrder(FrappeTestCase):
 		wo.save()
 		self.assertEqual(wo.required_items[-1].include_item_in_manufacturing, 0)
 
+		# item changed through the API, details follow the new item
+		changed_item = make_item(
+			properties={"is_stock_item": 1, "valuation_rate": 30, "include_item_in_manufacturing": 0}
+		)
+		wo.required_items[0].item_code = changed_item.name
+		wo.save()
+
+		row = wo.required_items[0]
+		self.assertEqual((row.item_name, row.include_item_in_manufacturing), (changed_item.item_name, 0))
+
 	@ERPNextTestSuite.change_settings(
 		"Manufacturing Settings", {"allow_editing_of_items_and_quantities_in_work_order": 1}
 	)
