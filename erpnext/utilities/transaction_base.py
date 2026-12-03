@@ -517,6 +517,17 @@ class TransactionBase(StatusUpdater):
 		self.conversion_factor(item_obj, item_details)
 		self.calculate_taxes_and_totals()
 
+	def clear_details_of_changed_party(self, party_field: str, fieldnames: tuple) -> None:
+		"""Clear what the previous party filled, so the new party's defaults are fetched.
+		Values sent with the party change are kept."""
+		before = self.get_doc_before_save()
+		if not before or before.get(party_field) == self.get(party_field):
+			return
+
+		for fieldname in fieldnames:
+			if self.meta.has_field(fieldname) and cstr(self.get(fieldname)) == cstr(before.get(fieldname)):
+				self.set(fieldname, None)
+
 	def refresh_changed_items(self) -> None:
 		"""Rows whose item or UOM changed since the last save get their new details, as the form does.
 		Their price is left as it is."""
