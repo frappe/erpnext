@@ -77,8 +77,7 @@ class TimesheetDetail(Document):
 		if not previous or flt(previous.billing_hours) != flt(self.billing_hours):
 			return False
 
-		precision = self.precision("hours")
-		return flt(previous.get_hours(), precision) != flt(self.get_hours(), precision)
+		return previous.get_hours() != self.get_hours()
 
 	def get_hours(self):
 		"""Hours from the times if set, as entered hours can carry more decimals."""
