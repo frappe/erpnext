@@ -6318,8 +6318,8 @@ class TestWorkOrder(ERPNextTestSuite):
 		return sco
 
 	def test_subcontracted_final_operation_without_bom_supplies_only_its_own_materials(self):
-		from erpnext.buying.doctype.purchase_order.mapper import make_subcontracting_order
-		from erpnext.manufacturing.doctype.job_card.mapper import make_subcontracting_po
+		from erpnext.buying.doctype.purchase_order.purchase_order import make_subcontracting_order
+		from erpnext.manufacturing.doctype.job_card.job_card import make_subcontracting_po
 
 		company = "_Test Company"
 		cloth = make_item("Test SFO Cloth", {"is_stock_item": 1}).name
