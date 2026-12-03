@@ -103,7 +103,31 @@ class TestTimesheet(FrappeTestCase):
 
 		self.assertEqual(timesheet.time_logs[0].billing_hours, 3)
 
+<<<<<<< HEAD
 >>>>>>> 2e6de73 (test: timesheet billing hours follow changed hours)
+=======
+	def test_rates_follow_a_changed_employee(self):
+		emp = make_employee("test_employee_6@salary.com", company="_Test Company")
+		other = make_employee("test_employee_7@salary.com", company="_Test Company")
+		if not frappe.db.exists("Activity Cost", {"employee": other, "activity_type": "_Test Activity Type"}):
+			frappe.get_doc(
+				{
+					"doctype": "Activity Cost",
+					"employee": other,
+					"activity_type": "_Test Activity Type",
+					"billing_rate": 70,
+					"costing_rate": 30,
+				}
+			).insert()
+		timesheet = make_timesheet(emp, simulate=True, is_billable=1, do_not_submit=True)
+
+		timesheet.employee = other
+		timesheet.save()
+
+		row = timesheet.time_logs[0]
+		self.assertEqual((row.billing_rate, row.costing_rate), (70, 30))
+
+>>>>>>> 816b335 (test: timesheet rates follow a changed employee)
 	def test_company_currency_timesheet_resets_a_foreign_exchange_rate(self):
 		emp = make_employee("test_employee_6@salary.com", company="_Test Company")
 		timesheet = make_timesheet(
