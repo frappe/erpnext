@@ -479,7 +479,7 @@ class TransactionBase(StatusUpdater):
 	def refresh_item_price(self, item_obj: object) -> None:
 		"""Fetch the row's price again, keeping its margin and discount. A row with no price is left alone."""
 		item_details = self.fetch_item_details(item_obj, from_client=False)
-		price_list_rate = flt(item_details.price_list_rate)
+		price_list_rate = flt(item_details.price_list_rate, item_obj.precision("price_list_rate"))
 		if not price_list_rate or price_list_rate == flt(item_obj.price_list_rate):
 			return
 
