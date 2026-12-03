@@ -13,6 +13,7 @@ from erpnext.accounts.doctype.pricing_rule.pricing_rule import (
 	reset_pricing_rule_details,
 	validate_pricing_context,
 )
+from erpnext.accounts.doctype.pricing_rule.utils import get_applied_pricing_rules
 from erpnext.controllers.status_updater import StatusUpdater
 from erpnext.manufacturing.doctype.blanket_order.blanket_order_pricing import get_effective_base_rate
 from erpnext.setup.doctype.uom.uom import validate_uoms_are_enabled
@@ -439,8 +440,12 @@ class TransactionBase(StatusUpdater):
 			self.refresh_item_details(
 				item_obj, reset_item_details=True, from_client=False, sent_values=sent_values
 			)
-			# the validation pass removes the previous pricing rules along with their free items
-			item_obj.update(sent_values | {"pricing_rules": previous.pricing_rules})
+			# the validation pass drops the previous rules and any the refresh applied that no longer
+			# hold, along with their free items
+			rules = get_applied_pricing_rules(previous.pricing_rules) + get_applied_pricing_rules(
+				item_obj.pricing_rules
+			)
+			item_obj.update(sent_values | {"pricing_rules": frappe.as_json(list(dict.fromkeys(rules)))})
 
 	def refresh_item_details(
 		self,
