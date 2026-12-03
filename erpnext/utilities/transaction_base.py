@@ -418,7 +418,8 @@ class TransactionBase(StatusUpdater):
 	def refresh_items_with_changed_item_code(self):
 		"""Rows whose item changed since the last save get the new item's details, as the form does."""
 		before = self.get_doc_before_save()
-		if not before:
+		# Material Request's form fetches item details its own way
+		if not before or self.doctype == "Material Request":
 			return
 
 		previous_rows = {row.name: row for row in before.get("items")}
