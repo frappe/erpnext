@@ -13,6 +13,7 @@ from frappe.utils import (
 	add_days,
 	add_months,
 	add_years,
+	cstr,
 	get_email_address,
 	get_user_display_id,
 	getdate,
@@ -50,7 +51,7 @@ class AssetMaintenance(Document):
 		for task in self.get("asset_maintenance_tasks"):
 			if task.end_date and (getdate(task.start_date) >= getdate(task.end_date)):
 				throw(_("Start date should be less than end date for task {0}").format(task.maintenance_task))
-			if not task.next_due_date and task.periodicity:
+			if task.periodicity and (not task.next_due_date or self.is_schedule_changed(task)):
 				task.next_due_date = (
 					calculate_next_due_date(
 						task.periodicity, task.start_date, task.end_date, task.last_completion_date
@@ -61,6 +62,16 @@ class AssetMaintenance(Document):
 				throw(_("Row #{0}: Next Due Date cannot be before the Start Date").format(task.idx))
 			self.set_task_status(task)
 			self.validate_assignee(task, team_members)
+
+	def is_schedule_changed(self, task):
+		"""Schedule changed but the next due date did not, e.g. through the API."""
+		before = self.get_doc_before_save()
+		previous = before and before.get("asset_maintenance_tasks", {"name": task.name})
+		if not previous or cstr(previous[0].next_due_date) != cstr(task.next_due_date):
+			return False
+
+		fields = ("start_date", "periodicity", "end_date", "last_completion_date")
+		return any(cstr(previous[0].get(field)) != cstr(task.get(field)) for field in fields)
 
 	def validate_assignee(self, task, team_members: list[str]):
 		if task.maintenance_status == "Cancelled":
