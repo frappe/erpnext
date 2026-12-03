@@ -1381,7 +1381,7 @@ def get_loyalty_programs(customer: str) -> list:
 	from .services.loyalty import get_loyalty_programs as _get
 
 	frappe.has_permission("Customer", "read", customer, throw=True)
-	return _get(customer, set_single_program=frappe.has_permission("Customer", "write", customer))
+	return _get(customer)
 
 
 def check_if_return_invoice_linked_with_payment_entry(self):
