@@ -1705,7 +1705,7 @@ def make_sales_invoice(
 		set_missing_values(source, target)
 		# Get the advance paid Journal Entries in Sales Invoice Advance
 		if target.get("allocate_advances_automatically"):
-			target.set_advances()
+			target._set_advances()
 
 		make_packing_list(target)
 		set_serial_batch_for_bundle_reservation(
