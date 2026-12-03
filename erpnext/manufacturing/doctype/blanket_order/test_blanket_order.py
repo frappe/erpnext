@@ -21,6 +21,14 @@ class TestBlanketOrder(FrappeTestCase):
 
 	def test_unticked_row_is_not_ordered_against_the_blanket_order(self):
 		item = make_item(properties={"is_stock_item": 1}).name
+		frappe.get_doc(
+			{
+				"doctype": "Item Price",
+				"price_list": "Standard Selling",
+				"item_code": item,
+				"price_list_rate": 80,
+			}
+		).insert()
 		bo = make_blanket_order(
 			blanket_order_type="Selling", customer="_Test Customer", item_code=item, quantity=100, rate=50
 		)
@@ -29,6 +37,7 @@ class TestBlanketOrder(FrappeTestCase):
 				"doctype": "Sales Order",
 				"company": "_Test Company",
 				"customer": "_Test Customer",
+				"selling_price_list": "Standard Selling",
 				"transaction_date": today(),
 				"delivery_date": add_days(today(), 5),
 				"items": [
@@ -48,6 +57,7 @@ class TestBlanketOrder(FrappeTestCase):
 		so.submit()
 
 		self.assertIsNone(so.items[0].blanket_order)
+		self.assertEqual(so.items[0].discount_amount, 30)
 		self.assertEqual(frappe.db.get_value("Blanket Order Item", {"parent": bo.name}, "ordered_qty"), 0)
 
 	def test_sales_order_creation(self):
