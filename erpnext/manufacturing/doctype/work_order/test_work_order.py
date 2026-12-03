@@ -266,6 +266,12 @@ class TestWorkOrder(FrappeTestCase):
 		self.assertEqual(work_order.operations[0].hour_rate, 500)
 		self.assertEqual(work_order.planned_operating_cost, 500)
 
+		work_order.operations[0].workstation = workstation
+		work_order.operations[0].hour_rate = 250
+		work_order.save()
+
+		self.assertEqual(work_order.operations[0].hour_rate, 250)
+
 	def test_reserved_qty_for_partial_completion(self):
 		item = "_Test Item"
 		warehouse = "_Test Warehouse - _TC"

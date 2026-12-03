@@ -1443,6 +1443,12 @@ class TestBOM(FrappeTestCase):
 		self.assertEqual((bom.items[0].conversion_factor, bom.items[0].stock_qty), (12, 12))
 >>>>>>> 6697377 (test: BOM item conversion factor follows a changed UOM)
 
+		bom.items[0].uom = "Nos"
+		bom.items[0].conversion_factor = 2
+		bom.save()
+
+		self.assertEqual(bom.items[0].conversion_factor, 2)
+
 	def test_operation_hour_rate_follows_workstation_and_conversion_rate(self):
 		from erpnext.manufacturing.doctype.operation.test_operation import make_operation
 		from erpnext.manufacturing.doctype.workstation.test_workstation import make_workstation
