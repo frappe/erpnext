@@ -477,6 +477,7 @@ class Asset(AccountsController):
 
 		before = self.get_doc_before_save()
 		purchase_amount_changed = self.has_value_changed("net_purchase_amount")
+		precision = self.precision("net_purchase_amount")
 		for row in self.finance_books:
 			previous = before and next((d for d in before.finance_books if d.name == row.name), None)
 			value_changed = _has_changed(row, previous, "expected_value_after_useful_life")
@@ -484,16 +485,19 @@ class Asset(AccountsController):
 			if value_changed and percentage_changed:
 				continue
 
-			if percentage_changed or (purchase_amount_changed and flt(row.salvage_value_percentage)):
-				row.expected_value_after_useful_life = flt(
-					flt(self.net_purchase_amount) * flt(row.salvage_value_percentage) / 100,
-					self.precision("net_purchase_amount"),
-				)
-			elif value_changed:
+			value_from_percentage = flt(
+				flt(self.net_purchase_amount) * flt(row.salvage_value_percentage) / 100, precision
+			)
+			if (
+				value_changed
+				and flt(row.expected_value_after_useful_life, precision) != value_from_percentage
+			):
 				row.salvage_value_percentage = flt(
 					flt(row.expected_value_after_useful_life) * 100 / flt(self.net_purchase_amount),
 					row.precision("salvage_value_percentage"),
 				)
+			elif percentage_changed or (purchase_amount_changed and flt(row.salvage_value_percentage)):
+				row.expected_value_after_useful_life = value_from_percentage
 
 	def validate_category(self):
 		non_depreciable_category = frappe.db.get_value(
