@@ -316,6 +316,7 @@ $.extend(erpnext.stock_reservation, {
 	get_stock_reservation_entries(voucher_type, voucher_no) {
 		return frappe.call({
 			method: "erpnext.stock.doctype.stock_reservation_entry.stock_reservation_entry.get_stock_reservation_entries_for_voucher",
+			type: "GET",
 			args: {
 				voucher_type: voucher_type,
 				voucher_no: voucher_no,

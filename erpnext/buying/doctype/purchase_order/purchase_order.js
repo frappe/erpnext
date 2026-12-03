@@ -103,6 +103,7 @@ frappe.ui.form.on("Purchase Order", {
 				() => {
 					frm.call({
 						method: "erpnext.controllers.subcontracting_controller.get_materials_from_supplier",
+						type: "QUERY",
 						freeze: true,
 						freeze_message: __("Creating Stock Entry"),
 						args: {
@@ -146,6 +147,7 @@ frappe.ui.form.on("Purchase Order", {
 	get_subcontracting_boms_for_finished_goods: function (fg_item) {
 		return frappe.call({
 			method: "erpnext.subcontracting.doctype.subcontracting_bom.subcontracting_bom.get_subcontracting_boms_for_finished_goods",
+			type: "QUERY",
 			args: {
 				fg_items: fg_item,
 			},
@@ -155,6 +157,7 @@ frappe.ui.form.on("Purchase Order", {
 	get_subcontracting_boms_for_service_item: function (service_item) {
 		return frappe.call({
 			method: "erpnext.subcontracting.doctype.subcontracting_bom.subcontracting_bom.get_subcontracting_boms_for_service_item",
+			type: "QUERY",
 			args: {
 				service_item: service_item,
 			},
@@ -589,6 +592,7 @@ erpnext.buying.PurchaseOrderController = class PurchaseOrderController extends (
 				}
 				frappe.call({
 					method: "erpnext.buying.utils.get_linked_material_requests",
+					type: "QUERY",
 					args: {
 						items: my_items,
 					},
