@@ -83,7 +83,8 @@ class TimesheetDetail(Document):
 			if previous.from_time and previous.to_time
 			else previous.hours
 		)
-		return flt(previous_hours) != flt(self.hours)
+		precision = self.precision("hours")
+		return flt(previous_hours, precision) != flt(self.hours, precision)
 
 	def update_cost(
 		self,
