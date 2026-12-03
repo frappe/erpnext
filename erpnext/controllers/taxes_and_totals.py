@@ -8,7 +8,7 @@ import frappe
 from frappe import _, scrub
 from frappe.model.document import Document, bulk_insert
 from frappe.query_builder import functions
-from frappe.utils import cint, flt, get_link_to_form, round_based_on_smallest_currency_fraction, rounded
+from frappe.utils import cint, cstr, flt, get_link_to_form, round_based_on_smallest_currency_fraction, rounded
 
 import erpnext
 from erpnext.accounts.doctype.journal_entry.journal_entry import get_exchange_rate
@@ -217,6 +217,13 @@ class calculate_taxes_and_totals:
 
 		self.doc.conversion_rate = flt(self.doc.conversion_rate)
 
+	def get_saved_item(self, item):
+		"""The row as it was last saved, if this is a save."""
+		get_doc_before_save = getattr(self.doc, "get_doc_before_save", None)
+		before = get_doc_before_save() if callable(get_doc_before_save) else None
+		saved = before and before.get(item.parentfield, {"name": item.name})
+		return saved[0] if saved else None
+
 	def calculate_item_rate(self, item):
 		# An item no rule applied to may still hold "[]", which must not override the rate typed in
 		applied_rules = get_applied_pricing_rules(item.pricing_rules)
@@ -241,16 +248,19 @@ class calculate_taxes_and_totals:
 				pricing_rule = frappe.get_cached_doc("Pricing Rule", d)
 				apply_pricing_rule_margin(pricing_rule, item, self.doc)
 
+		saved_item = self.get_saved_item(item)
 		item.rate_with_margin = get_rate_with_margin(item, base_rate)
 		if item.discount_percentage > 0:
 			item.discount_amount = flt(
 				item.rate_with_margin * item.discount_percentage / 100.0, item.precision("discount_amount")
 			)
+		elif is_discount_percentage_cleared(item, saved_item):
+			item.discount_amount = 0
 
 		calculated_rate = flt(item.rate_with_margin - item.discount_amount, item.precision("rate"))
 
-		# if rate is 0 or pricing rules are applicable, calculated rate is preferred
-		if has_pricing_rules or not item.rate:
+		# if rate is 0, pricing rules are applicable or only the price changed, calculated rate is preferred
+		if has_pricing_rules or not item.rate or is_price_changed_but_not_rate(item, saved_item):
 			item.rate = calculated_rate
 			return
 
@@ -1418,6 +1428,27 @@ class calculate_taxes_and_totals:
 						"default": 1,
 					},
 				)
+
+
+def is_price_changed_but_not_rate(item, saved_item) -> bool:
+	"""Price list rate, margin or discount changed since the last save while the rate did not."""
+	if not saved_item or flt(saved_item.rate) != flt(item.rate):
+		return False
+
+	if cstr(saved_item.margin_type) != cstr(item.margin_type):
+		return True
+
+	fields = ("price_list_rate", "margin_rate_or_amount", "discount_percentage", "discount_amount")
+	return any(flt(saved_item.get(field)) != flt(item.get(field)) for field in fields)
+
+
+def is_discount_percentage_cleared(item, saved_item) -> bool:
+	"""Discount percentage removed since the last save while the discount amount it set was kept."""
+	return bool(
+		saved_item
+		and flt(saved_item.discount_percentage)
+		and flt(saved_item.discount_amount) == flt(item.discount_amount)
+	)
 
 
 def remove_discount(item):
