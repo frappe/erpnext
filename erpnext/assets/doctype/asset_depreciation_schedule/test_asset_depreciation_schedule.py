@@ -569,8 +569,6 @@ class TestAssetDepreciationSchedule(FrappeTestCase):
 		set_depreciation_settings_in_company()
 		asset = create_yearly_wdv_asset()
 		finance_book = asset.finance_books[0]
-		# A salvage value without a percentage stays fixed on adjustment
-		finance_book.db_set("salvage_value_percentage", 0)
 		self.assertFalse(finance_book.is_rate_of_depreciation_entered)
 		derived_rate = get_rate_of_depreciation(finance_book)
 
