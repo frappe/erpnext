@@ -2927,7 +2927,9 @@ def get_list_context(context=None):
 def get_bank_cash_account(mode_of_payment, company):
 	frappe.has_permission("Company", "select", company, throw=True)
 	check_mode_of_payment_permission(mode_of_payment)
-	return get_mode_of_payment_account(mode_of_payment, company)
+	result = get_mode_of_payment_account(mode_of_payment, company)
+	frappe.has_permission("Account", "select", result["account"], throw=True)
+	return result
 
 
 def check_mode_of_payment_permission(mode_of_payment: str) -> None:
