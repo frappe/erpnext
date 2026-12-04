@@ -412,6 +412,18 @@ class TestTermsTransactionValidation(FrappeTestCase):
 		sales_order = make_sales_order()
 		self.assertEqual((sales_order.tc_name, sales_order.terms), (terms.name, "Default terms"))
 
+	def test_transaction_skips_company_default_terms_of_the_other_side(self):
+		from erpnext.selling.doctype.sales_order.test_sales_order import make_sales_order
+
+		terms = frappe.get_doc(
+			doctype="Terms and Conditions", title="Default terms now buying", selling=1, terms="Terms"
+		).insert()
+		frappe.db.set_value("Company", "_Test Company", "default_selling_terms", terms.name)
+		terms.db_set({"selling": 0, "buying": 1})
+
+		sales_order = make_sales_order()
+		self.assertFalse(sales_order.tc_name)
+
 	def test_render_cannot_bypass_flags_with_client_docstatus(self):
 		terms = frappe.get_doc(
 			doctype="Terms and Conditions",
