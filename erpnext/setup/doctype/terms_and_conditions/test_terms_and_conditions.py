@@ -455,6 +455,22 @@ class TestTermsTransactionValidation(IntegrationTestCase):
 		self.assertFalse(with_default.tc_name)
 		self.assertFalse(with_template.terms)
 
+	def test_purchase_order_terms_use_its_final_schedule_date(self):
+		from erpnext.buying.doctype.purchase_order.test_purchase_order import create_purchase_order
+
+		terms = frappe.get_doc(
+			doctype="Terms and Conditions",
+			title="Required by terms",
+			buying=1,
+			terms="By {{ schedule_date }}",
+		).insert()
+		purchase_order = create_purchase_order(do_not_save=True)
+		purchase_order.tc_name = terms.name
+		purchase_order.schedule_date = None
+		purchase_order.insert()
+
+		self.assertEqual(purchase_order.terms, f"By {purchase_order.schedule_date}")
+
 	def test_render_cannot_bypass_flags_with_client_docstatus(self):
 		terms = frappe.get_doc(
 			doctype="Terms and Conditions",
