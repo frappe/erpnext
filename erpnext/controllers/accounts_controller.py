@@ -70,6 +70,7 @@ from erpnext.controllers.print_settings import (
 )
 from erpnext.controllers.sales_and_purchase_return import validate_return
 <<<<<<< HEAD
+<<<<<<< HEAD
 from erpnext.exceptions import InvalidCurrency
 from erpnext.selling.doctype.party_specific_item.party_specific_item import get_allowed_items_condition
 =======
@@ -79,6 +80,8 @@ from erpnext.setup.doctype.terms_and_conditions.terms_and_conditions import (
 	get_terms_module,
 )
 >>>>>>> 3c0d041 (fix: render the terms of the template and of the company default on save)
+=======
+>>>>>>> 2309dc4 (fix: render terms after the transaction sets its own fields)
 from erpnext.setup.utils import get_exchange_rate
 from erpnext.stock.doctype.item.item import get_uom_conv_factor, validate_item_uoms
 from erpnext.stock.doctype.packed_item.packed_item import (
@@ -409,6 +412,7 @@ class AccountsController(TransactionBase):
 		self.set_default_letter_head()
 		self.validate_company_in_accounting_dimension()
 <<<<<<< HEAD
+<<<<<<< HEAD
 		self.validate_party_address_and_contact()
 		self.validate_company_linked_addresses()
 
@@ -460,6 +464,8 @@ class AccountsController(TransactionBase):
 =======
 		self.set_terms()
 >>>>>>> 3c0d041 (fix: render the terms of the template and of the company default on save)
+=======
+>>>>>>> 2309dc4 (fix: render terms after the transaction sets its own fields)
 
 	def validate_price_list(self):
 		if self.get("selling_price_list"):
@@ -921,21 +927,6 @@ class AccountsController(TransactionBase):
 
 		set_print_templates_for_item_table(self, settings)
 		set_print_templates_for_taxes(self, settings)
-
-	def set_terms(self):
-		"""Render the terms of the template, and of the company default on insert, as the form does."""
-		module = get_terms_module(self)
-		if not module:
-			return
-
-		if self.is_new() and not self.get("tc_name") and not self.get("terms"):
-			self.tc_name = get_default_terms(self.company, module)
-
-		clear_stale_terms(self)
-		if self.get("tc_name") and not self.get("terms"):
-			# the form cannot render a template its user may not read either
-			if frappe.has_permission("Terms and Conditions", "read", self.tc_name):
-				self.set_missing_terms()
 
 	def set_missing_terms(self, raise_exception=True):
 		if not self.get("tc_name") or self.get("terms"):
