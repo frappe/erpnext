@@ -250,6 +250,21 @@ class TestContract(ERPNextTestSuite):
 			[term.requirement for term in self.contract_doc.fulfilment_terms], ["Deliver the goods"]
 		)
 
+	def test_unchecked_requires_fulfilment_is_kept(self):
+		template = frappe.get_doc(
+			{
+				"doctype": "Contract Template",
+				"title": "_Test Unchecked Fulfilment Template",
+				"requires_fulfilment": 1,
+				"fulfilment_terms": [{"requirement": "Deliver the goods"}],
+			}
+		).insert()
+		self.contract_doc.contract_template = template.name
+		self.contract_doc.append("fulfilment_terms", {"requirement": "Deliver the goods"})
+		self.contract_doc.insert()
+
+		self.assertFalse(self.contract_doc.requires_fulfilment)
+
 	def test_party_full_name_follows_the_party(self):
 		self.contract_doc.insert()
 		self.contract_doc.party_name = "_Test Customer 1"
