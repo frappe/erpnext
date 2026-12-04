@@ -352,6 +352,7 @@
    "hidden": 1,
    "label": "Is sub assembly Item",
    "no_copy": 1,
+   "print_hide": 1,
    "read_only": 1,
    "show_description_on_click": 1
   },
@@ -362,6 +363,7 @@
    "fieldtype": "Check",
    "hidden": 1,
    "label": "Is Phantom Item",
+   "print_hide": 1,
    "read_only": 1,
    "show_description_on_click": 1
   },
@@ -389,7 +391,7 @@
  "index_web_pages_for_search": 1,
  "istable": 1,
  "links": [],
- "modified": "2026-12-04 08:30:00.000000",
+ "modified": "2026-12-04 21:00:00.000000",
  "modified_by": "Administrator",
  "module": "Manufacturing",
  "name": "BOM Item",
