@@ -21,6 +21,7 @@ from erpnext.setup.doctype.uom.uom import validate_uoms_are_enabled
 from erpnext.stock.get_item_details import (
 	NOT_APPLICABLE_TAX,
 	_get_item_details,
+	get_conversion_factor,
 	has_source_doc_permission,
 )
 from erpnext.stock.utils import _get_incoming_rate
@@ -517,7 +518,7 @@ class TransactionBase(StatusUpdater):
 		self.calculate_taxes_and_totals()
 
 	def refresh_changed_items(self) -> None:
-		"""Rows whose item changed since the last save get the new item's details, as the form does.
+		"""Rows whose item or UOM changed since the last save get their new details, as the form does.
 		Their price is left as it is."""
 		before = self.get_doc_before_save()
 		# Material Request's form fetches item details its own way
@@ -530,9 +531,14 @@ class TransactionBase(StatusUpdater):
 			if not item_obj.item_code or not previous:
 				continue
 
-			# a new item name means the caller already fetched the new item's details, as the form does
-			if previous.item_code != item_obj.item_code and previous.item_name == item_obj.item_name:
-				self.refresh_item_details_except_price(item_obj, get_values_changed_since(item_obj, previous))
+			if previous.item_code != item_obj.item_code:
+				# a new item name means the caller already fetched the new item's details, as the form does
+				if previous.item_name == item_obj.item_name:
+					self.refresh_item_details_except_price(
+						item_obj, get_values_changed_since(item_obj, previous)
+					)
+			elif item_obj.uom and item_obj.uom != previous.uom:
+				self.refresh_conversion_factor(item_obj, previous)
 
 	def refresh_item_details_except_price(self, item_obj: object, sent_values: dict) -> None:
 		"""Fetch the row's item details other than its price, keeping the values sent with the item."""
@@ -547,6 +553,16 @@ class TransactionBase(StatusUpdater):
 		fields_to_keep = {*PRICE_FIELDS, "qty", *sent_values}
 		self.set_fetched_values(
 			item_obj, {key: value for key, value in item_details.items() if key not in fields_to_keep}
+		)
+
+	def refresh_conversion_factor(self, item_obj: object, previous: object) -> None:
+		"""Fetch the conversion factor of the row's new UOM, unless one was sent with it."""
+		if "conversion_factor" not in get_values_changed_since(item_obj, previous):
+			conversion = get_conversion_factor(item_obj.item_code, item_obj.uom)
+			item_obj.conversion_factor = conversion["conversion_factor"]
+		# valuation reads the stock qty before validation sets it
+		item_obj.stock_qty = flt(
+			flt(item_obj.qty) * flt(item_obj.conversion_factor), item_obj.precision("stock_qty")
 		)
 
 	def reset_pricing_rule_values(self, item_obj: object) -> None:
