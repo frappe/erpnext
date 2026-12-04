@@ -731,7 +731,10 @@ class AccountsController(TransactionBase):
 			if before_save.terms == self.terms:
 				self.terms = None
 
-		self.set_missing_terms()
+		if self.get("tc_name") and not self.get("terms"):
+			# the form cannot render a template its user may not read either
+			if frappe.has_permission("Terms and Conditions", "read", self.tc_name):
+				self.set_missing_terms()
 
 	def set_missing_terms(self, raise_exception=True):
 		if not self.get("tc_name") or self.get("terms"):
