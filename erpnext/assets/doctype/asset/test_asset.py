@@ -41,6 +41,7 @@ from erpnext.assets.doctype.asset_depreciation_schedule.asset_depreciation_sched
 	get_depreciation_amount,
 )
 from erpnext.controllers.sales_and_purchase_return import make_return_doc
+from erpnext.stock.doctype.item.test_item import make_item
 from erpnext.stock.doctype.purchase_receipt.purchase_receipt import (
 	make_purchase_invoice as make_invoice,
 )
@@ -127,6 +128,33 @@ class TestAsset(AssetSetup):
 		asset.save()
 
 		self.assertEqual(asset.asset_category, "Computers")
+
+	def test_finance_books_are_fetched_when_depreciation_is_enabled_on_a_draft(self):
+		category = frappe.copy_doc(frappe.get_doc("Asset Category", "Computers"))
+		category.asset_category_name = "_Test Computers With Finance Book"
+		category.append(
+			"finance_books",
+			{
+				"depreciation_method": "Straight Line",
+				"total_number_of_depreciations": 3,
+				"frequency_of_depreciation": 3,
+			},
+		)
+		category.insert(ignore_if_duplicate=True)
+
+		# Asset.asset_category is fetched from the item, so the item must use this category
+		item = make_item(
+			"_Test Asset Item With Finance Book",
+			{"is_stock_item": 0, "is_fixed_asset": 1, "asset_category": category.name},
+		)
+
+		asset = create_asset(item_code=item.name, asset_category=category.name)
+		asset.calculate_depreciation = 1
+		asset.save()
+
+		self.assertEqual(len(asset.finance_books), 1)
+		self.assertEqual(asset.finance_books[0].total_number_of_depreciations, 3)
+		self.assertTrue(get_asset_depr_schedule_doc(asset.name, "Draft"))
 
 	def test_gross_purchase_amount_is_mandatory(self):
 		asset = create_asset(item_code="Macbook Pro", do_not_save=1)
