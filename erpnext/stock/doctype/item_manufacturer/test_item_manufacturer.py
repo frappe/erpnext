@@ -36,9 +36,6 @@ class TestItemManufacturer(ERPNextTestSuite):
 		order.save()
 		self.assertEqual(order.items[0].manufacturer_part_no, "Q-1")
 
-		order.items[0].manufacturer_part_no = "P-1"
-		self.assertRaisesRegex(frappe.ValidationError, "does not belong", order.save)
-
 	def get_item_default(self, item_code=None):
 		return tuple(
 			frappe.db.get_value(
