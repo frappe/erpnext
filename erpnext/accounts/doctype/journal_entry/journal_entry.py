@@ -1049,7 +1049,7 @@ def get_default_bank_cash_account(
 	*,
 	fetch_balance: bool = True,
 ) -> dict:
-	from erpnext.accounts.doctype.sales_invoice.sales_invoice import get_bank_cash_account
+	from erpnext.accounts.doctype.sales_invoice.services.pos import get_bank_cash_account
 
 	# the company is the scope being authorised, and doc= brings User Permissions to bear. `select`,
 	# not `read`: this also runs server-side from get_payment_entry, and Auditor/HR User/Desk User
@@ -1057,6 +1057,7 @@ def get_default_bank_cash_account(
 	frappe.has_permission("Company", ptype="select", doc=company, throw=True)
 
 	if mode_of_payment:
+		frappe.has_permission("Mode of Payment", "select", mode_of_payment, throw=True)
 		account = get_bank_cash_account(mode_of_payment, company).get("account")
 
 	if not account:
@@ -1183,11 +1184,15 @@ def get_outstanding(
 		party = legacy_payload.get("party")
 		account_currency = legacy_payload.get("account_currency")
 
+	if doctype not in ("Journal Entry", "Sales Invoice", "Purchase Invoice"):
+		return None
+
+	frappe.has_permission(doctype, "read", doc=docname, throw=True)
+
 	if doctype == "Journal Entry":
 		return _get_journal_entry_outstanding(docname, account, party)
 
-	if doctype in ("Sales Invoice", "Purchase Invoice"):
-		return _get_invoice_outstanding(doctype, docname, company, account_currency)
+	return _get_invoice_outstanding(doctype, docname, company, account_currency)
 
 
 def _get_journal_entry_outstanding(docname: str, account: str | None, party: str | None) -> dict:
@@ -1267,8 +1272,7 @@ def get_account_details_and_party_type(
 	exchange_rate: float | str | None = None,
 ) -> dict:
 	"""Returns dict of account details and party type to be set in Journal Entry on selection of account."""
-	if not frappe.has_permission("Account"):
-		frappe.msgprint(_("No Permission"), raise_exception=1)
+	frappe.has_permission("Account", doc=account, throw=True)
 
 	company_currency = erpnext.get_company_currency(company)
 	account_details = frappe.get_cached_value(
@@ -1323,8 +1327,12 @@ def get_exchange_rate(
 	debit: float | str | None = None,
 	credit: float | str | None = None,
 	exchange_rate: str | float | None = None,
+	previous_posting_date: str | date | None = None,
 ) -> float:
-	"""Resolve the exchange rate for an account row, by reference, balance or settings."""
+	"""Resolve the exchange rate for an account row, by reference, balance or settings.
+
+	A given `exchange_rate` is kept, unless it is the one fetched for `previous_posting_date`.
+	"""
 	# Ensure exchange_rate is always numeric to avoid calculation errors
 	if isinstance(exchange_rate, str):
 		exchange_rate = flt(exchange_rate) or 1
@@ -1352,6 +1360,13 @@ def get_exchange_rate(
 		# in as an argument to this function.
 		elif (not flt(exchange_rate) or flt(exchange_rate) == 1) and account_currency and posting_date:
 			exchange_rate = _get_exchange_rate(account_currency, company_currency, posting_date)
+		elif previous_posting_date and account_currency and posting_date:
+			previous_rate = _get_exchange_rate(account_currency, company_currency, previous_posting_date)
+			if flt(exchange_rate, 9) == flt(previous_rate, 9):
+				# keep the rate when there is none for the new date
+				exchange_rate = (
+					_get_exchange_rate(account_currency, company_currency, posting_date) or exchange_rate
+				)
 	else:
 		exchange_rate = 1
 

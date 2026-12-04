@@ -8,12 +8,13 @@ import frappe
 from frappe import _, scrub
 from frappe.model.document import Document, bulk_insert
 from frappe.query_builder import functions
-from frappe.utils import cint, flt, get_link_to_form, round_based_on_smallest_currency_fraction
+from frappe.utils import cint, flt, get_link_to_form, round_based_on_smallest_currency_fraction, rounded
 
 import erpnext
 from erpnext.accounts.doctype.journal_entry.journal_entry import get_exchange_rate
 from erpnext.accounts.doctype.pricing_rule.pricing_rule import apply_pricing_rule_margin
 from erpnext.accounts.doctype.pricing_rule.utils import get_applied_pricing_rules
+from erpnext.accounts.doctype.shipping_rule.shipping_rule import remove_shipping_charges
 from erpnext.buying.doctype.buying_settings.buying_settings import (
 	get_billed_qty,
 	get_billed_stock_qty,
@@ -24,6 +25,7 @@ from erpnext.controllers.accounts_controller import (
 	validate_taxes_and_charges,
 )
 from erpnext.deprecation_dumpster import deprecated
+from erpnext.manufacturing.doctype.blanket_order.blanket_order_pricing import get_effective_base_rate
 from erpnext.stock.get_item_details import (
 	NOT_APPLICABLE_TAX,
 	_get_item_tax_map,
@@ -87,10 +89,13 @@ class calculate_taxes_and_totals:
 	def _calculate(self):
 		self.validate_conversion_rate()
 		self.calculate_item_values()
-		self.validate_item_tax_template()
 		self.update_item_tax_map()
 		self.initialize_taxes()
 		self.determine_exclusive_rate()
+		# rate bands of item tax templates apply to the rate without tax
+		if self.validate_item_tax_template():
+			self.update_item_tax_map()
+			self.determine_exclusive_rate()
 		self.apply_mapped_additional_discount()
 		self.calculate_net_total()
 		self.calculate_taxes()
@@ -99,12 +104,14 @@ class calculate_taxes_and_totals:
 		self.calculate_total_net_weight()
 
 	def validate_item_tax_template(self):
+		"""Return True if the template of a row was changed."""
 		if self.ignore_tax_template_validation:
-			return
+			return False
 
 		if self.doc.get("is_return") and self.doc.get("return_against"):
-			return
+			return False
 
+		changed = False
 		for item in self.doc.items:
 			if item.item_code and item.get("item_tax_template"):
 				item_doc = frappe.get_cached_doc("Item", item.item_code)
@@ -139,6 +146,7 @@ class calculate_taxes_and_totals:
 				if taxes:
 					if item.item_tax_template not in taxes:
 						item.item_tax_template = get_item_tax_template(ctx, item_doc)
+						changed = True
 						frappe.msgprint(
 							_(
 								"Row {0}: Item Tax template for {1} updated as per validity and rate applied"
@@ -150,9 +158,10 @@ class calculate_taxes_and_totals:
 							self.need_recomputation = True
 
 		self.validate_item_tax_templates_are_usable()
+		return changed
 
 	def validate_item_tax_templates_are_usable(self):
-		if self.doc.get("_action") not in ("save", "submit") or self.doc.get("is_consolidated"):
+		if self.doc.get("_action") not in ("save", "submit") or self.doc.flags.is_consolidated:
 			return
 
 		for template in self.get_changed_item_tax_templates():
@@ -209,15 +218,22 @@ class calculate_taxes_and_totals:
 		self.doc.conversion_rate = flt(self.doc.conversion_rate)
 
 	def calculate_item_rate(self, item):
-		if not item.price_list_rate:
+		# An item no rule applied to may still hold "[]", which must not override the rate typed in
+		applied_rules = get_applied_pricing_rules(item.pricing_rules)
+		has_pricing_rules = bool(applied_rules) and not self.doc.ignore_pricing_rule
+
+		# pricing rules apply on the price list rate, as on the invoices and receipts made from this order
+		base_rate = (
+			flt(item.price_list_rate)
+			if has_pricing_rules
+			else get_effective_base_rate(item, item.price_list_rate)
+		)
+		if not base_rate:
 			remove_margin(item)
 			remove_discount(item)
 			item.rate_with_margin = 0
 			return
 
-		# An item no rule applied to may still hold "[]", which must not override the rate typed in
-		applied_rules = get_applied_pricing_rules(item.pricing_rules)
-		has_pricing_rules = bool(applied_rules) and not self.doc.ignore_pricing_rule
 		if has_pricing_rules:
 			remove_margin(item)
 
@@ -225,7 +241,7 @@ class calculate_taxes_and_totals:
 				pricing_rule = frappe.get_cached_doc("Pricing Rule", d)
 				apply_pricing_rule_margin(pricing_rule, item, self.doc)
 
-		item.rate_with_margin = get_rate_with_margin(item)
+		item.rate_with_margin = get_rate_with_margin(item, base_rate)
 		if item.discount_percentage > 0:
 			item.discount_amount = flt(
 				item.rate_with_margin * item.discount_percentage / 100.0, item.precision("discount_amount")
@@ -243,22 +259,20 @@ class calculate_taxes_and_totals:
 			return
 
 		# item rate does not match calculated rate. prefer item rate, reset margin / discount
-		if item.rate > item.price_list_rate:
+		if item.rate > base_rate:
 			item.margin_type = "Amount"
-			item.margin_rate_or_amount = flt(
-				item.rate - item.price_list_rate, item.precision("margin_rate_or_amount")
-			)
+			item.margin_rate_or_amount = flt(item.rate - base_rate, item.precision("margin_rate_or_amount"))
 			item.rate_with_margin = item.rate
 			remove_discount(item)
 			return
 
-		item.rate_with_margin = item.price_list_rate
+		item.rate_with_margin = base_rate
 		item.discount_amount = flt(item.rate_with_margin - item.rate, item.precision("discount_amount"))
 		item.discount_percentage = 0
 		remove_margin(item)
 
 	def calculate_item_values(self):
-		if self.doc.get("is_consolidated") or self.discount_amount_applied:
+		if self.doc.flags.is_consolidated or self.discount_amount_applied:
 			return
 
 		do_not_round_fields = [
@@ -299,7 +313,7 @@ class calculate_taxes_and_totals:
 
 	@property
 	def has_mapped_discount(self):
-		return not self.doc.get("is_consolidated") and any(
+		return not self.doc.flags.is_consolidated and any(
 			item.get("mapped_additional_discount_amount") for item in self._items
 		)
 
@@ -531,15 +545,21 @@ class calculate_taxes_and_totals:
 		self.doc.round_floats_in(self.doc, ["total", "base_total", "net_total", "base_net_total"])
 
 	def calculate_shipping_charges(self):
+		if not hasattr(self.doc, "shipping_rule"):
+			return
+
+		if not self.doc.shipping_rule:
+			if remove_shipping_charges(self.doc):
+				self.calculate_discounted_totals()
+			return
+
 		# Do not apply shipping rule for POS
 		if self.doc.get("is_pos"):
 			return
 
-		if hasattr(self.doc, "shipping_rule") and self.doc.shipping_rule:
-			shipping_rule = frappe.get_doc("Shipping Rule", self.doc.shipping_rule)
-			shipping_rule.apply(self.doc)
-
-			self.calculate_discounted_totals()
+		shipping_rule = frappe.get_doc("Shipping Rule", self.doc.shipping_rule)
+		shipping_rule.apply(self.doc)
+		self.calculate_discounted_totals()
 
 	def calculate_taxes(self):
 		# reset value from earlier calculations
@@ -854,8 +874,8 @@ class calculate_taxes_and_totals:
 
 	def round_off_totals(self, tax):
 		if tax.account_head in frappe.flags.round_off_applicable_accounts:
-			tax.tax_amount = round(tax.tax_amount, 0)
-			tax.tax_amount_after_discount_amount = round(tax.tax_amount_after_discount_amount, 0)
+			tax.tax_amount = rounded(tax.tax_amount)
+			tax.tax_amount_after_discount_amount = rounded(tax.tax_amount_after_discount_amount)
 
 		tax.tax_amount = flt(tax.tax_amount, tax.precision("tax_amount"))
 		tax.net_amount = flt(tax.net_amount, tax.precision("net_amount"))
@@ -866,8 +886,8 @@ class calculate_taxes_and_totals:
 	def round_off_base_values(self, tax):
 		# Round off to nearest integer based on regional settings
 		if tax.account_head in frappe.flags.round_off_applicable_accounts:
-			tax.base_tax_amount = round(tax.base_tax_amount, 0)
-			tax.base_tax_amount_after_discount_amount = round(tax.base_tax_amount_after_discount_amount, 0)
+			tax.base_tax_amount = rounded(tax.base_tax_amount)
+			tax.base_tax_amount_after_discount_amount = rounded(tax.base_tax_amount_after_discount_amount)
 
 	@deprecated(
 		f"{__name__}.calculate_taxes_and_totals.manipulate_grand_total_for_inclusive_tax",
@@ -880,6 +900,10 @@ class calculate_taxes_and_totals:
 		return self.adjust_grand_total_for_inclusive_tax()
 
 	def adjust_grand_total_for_inclusive_tax(self):
+		# a net total discount also lowers the tax, so the inclusive total has nothing to match
+		if self.discount_amount_applied and self.doc.apply_discount_on == "Net Total":
+			return
+
 		# if any inclusive taxes and diff
 		if self.doc.get("taxes") and any(cint(t.included_in_print_rate) for t in self.doc.get("taxes")):
 			last_tax = self.doc.get("taxes")[-1]
@@ -972,7 +996,7 @@ class calculate_taxes_and_totals:
 					self.doc.total_net_weight += d.total_weight
 
 	def set_rounded_total(self):
-		if self.doc.get("is_consolidated") and self.doc.get("rounding_adjustment"):
+		if self.doc.flags.is_consolidated and self.doc.get("rounding_adjustment"):
 			return
 
 		if self.doc.meta.get_field("rounded_total"):
@@ -1052,6 +1076,7 @@ class calculate_taxes_and_totals:
 			)
 
 	def apply_discount_amount(self):
+		self.clear_distributed_discount()
 		if self.doc.discount_amount:
 			if not self.doc.apply_discount_on:
 				frappe.throw(_("Please select Apply Discount On"))
@@ -1127,6 +1152,10 @@ class calculate_taxes_and_totals:
 		else:
 			self.doc.base_discount_amount = 0
 
+	def clear_distributed_discount(self):
+		for item in self._items:
+			item.distributed_discount_amount = 0
+
 	def get_total_for_discount_amount(self):
 		doc = self.doc
 		if doc.apply_discount_on == "Net Total" or not doc.get("taxes"):
@@ -1154,11 +1183,14 @@ class calculate_taxes_and_totals:
 				update_actual_tax_dict(tax, tax.tax_amount)
 				continue
 
-			if not tax.row_id:
-				continue
+			# record every row: a Previous Row Total row can refer to any row whose
+			# running total holds an actual charge
+			base_row = None
+			if tax.charge_type in ["On Previous Row Amount", "On Previous Row Total"]:
+				base_row = actual_taxes_dict.get(cint(tax.row_id))
 
-			base_row = actual_taxes_dict.get(int(tax.row_id))
 			if not base_row:
+				update_actual_tax_dict(tax, 0)
 				continue
 
 			base_tax_amount = (
@@ -1283,7 +1315,7 @@ class calculate_taxes_and_totals:
 				self.doc.doctype == "Sales Invoice"
 				and self.doc.get("is_pos")
 				and self.doc.get("pos_profile")
-				and self.doc.get("is_consolidated")
+				and self.doc.flags.is_consolidated
 			):
 				write_off_limit = flt(
 					frappe.db.get_value("POS Profile", self.doc.pos_profile, "write_off_limit")
@@ -1295,7 +1327,7 @@ class calculate_taxes_and_totals:
 				self.doc.doctype == "Sales Invoice"
 				and self.doc.get("is_pos")
 				and self.doc.get("is_return")
-				and not self.doc.get("is_consolidated")
+				and not self.doc.flags.is_consolidated
 			):
 				self.set_total_amount_to_default_mop(total_amount_to_pay)
 				self.calculate_paid_amount()
@@ -1398,17 +1430,20 @@ def remove_margin(item):
 	item.margin_rate_or_amount = 0.0
 
 
-def get_rate_with_margin(item):
+def get_rate_with_margin(item, base_rate=None):
+	if base_rate is None:
+		base_rate = item.price_list_rate
+
 	if not item.margin_type:
-		return item.price_list_rate
+		return base_rate
 
 	if item.margin_type == "Percentage":
 		return flt(
-			item.price_list_rate * (1 + (item.margin_rate_or_amount / 100.0)),
+			base_rate * (1 + (item.margin_rate_or_amount / 100.0)),
 			item.precision("rate_with_margin"),
 		)
 
-	return flt(item.price_list_rate + item.margin_rate_or_amount, item.precision("rate_with_margin"))
+	return flt(base_rate + item.margin_rate_or_amount, item.precision("rate_with_margin"))
 
 
 def get_itemised_tax_breakup_html(doc):

@@ -229,6 +229,7 @@ frappe.ui.form.on("Asset", {
 			if (frm.doc.asset_type == "Composite Asset") {
 				frappe.call({
 					method: "erpnext.assets.doctype.asset.asset.has_active_capitalization",
+					type: "GET",
 					args: {
 						asset: frm.doc.name,
 					},
@@ -556,6 +557,7 @@ frappe.ui.form.on("Asset", {
 
 		frappe.call({
 			method: "erpnext.assets.doctype.asset.asset.get_item_details",
+			type: "GET",
 			args: {
 				item_code: item_code,
 				asset_category: frm.doc.asset_category,
@@ -811,6 +813,7 @@ frappe.ui.form.on("Asset", {
 	set_values_from_purchase_doc: (frm, doctype) => {
 		frappe.call({
 			method: "erpnext.assets.doctype.asset.asset.get_values_from_purchase_doc",
+			type: "GET",
 			args: {
 				purchase_doc_name: frm.doc.purchase_receipt || frm.doc.purchase_invoice,
 				item_code: frm.doc.item_code,
@@ -841,6 +844,10 @@ frappe.ui.form.on("Asset", {
 	},
 
 	set_depreciation_rate: function (frm, row) {
+		if (row.depreciation_method === "Written Down Value" && row.is_rate_of_depreciation_entered) {
+			return;
+		}
+
 		if (
 			row.total_number_of_depreciations &&
 			row.frequency_of_depreciation &&
@@ -852,13 +859,17 @@ frappe.ui.form.on("Asset", {
 				args: row,
 				callback: function (r) {
 					if (r.message) {
-						frappe.flags.dont_change_rate = true;
-						frappe.model.set_value(
-							row.doctype,
-							row.name,
-							"rate_of_depreciation",
-							flt(r.message, precision("rate_of_depreciation", row))
-						);
+						const rate = flt(r.message, precision("rate_of_depreciation", row));
+						frappe.model
+							.set_value(row.doctype, row.name, "rate_of_depreciation", rate)
+							.then(() => {
+								frappe.model.set_value(
+									row.doctype,
+									row.name,
+									"is_rate_of_depreciation_entered",
+									0
+								);
+							});
 					}
 				},
 			});
@@ -943,11 +954,8 @@ frappe.ui.form.on("Asset Finance Book", {
 	},
 
 	rate_of_depreciation: function (frm, cdt, cdn) {
-		if (!frappe.flags.dont_change_rate) {
-			frappe.model.set_value(cdt, cdn, "expected_value_after_useful_life", 0);
-		}
-
-		frappe.flags.dont_change_rate = false;
+		const row = locals[cdt][cdn];
+		frappe.model.set_value(cdt, cdn, "is_rate_of_depreciation_entered", row.rate_of_depreciation ? 1 : 0);
 	},
 
 	depreciation_start_date: function (frm, cdt, cdn) {

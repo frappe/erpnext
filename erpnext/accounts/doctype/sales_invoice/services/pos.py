@@ -89,6 +89,7 @@ class POSService:
 
 	def _copy_pos_profile_fields(self, pos, for_validate: bool) -> None:
 		doc = self.doc
+		previous_currency = doc.currency
 		for fieldname in (
 			"currency",
 			"letter_head",
@@ -103,6 +104,8 @@ class POSService:
 		):
 			if (not for_validate) or (for_validate and not doc.get(fieldname)):
 				doc.set(fieldname, pos.get(fieldname))
+		if doc.currency != previous_currency:
+			doc.conversion_rate = 0
 
 	def _set_selling_price_list(self, pos) -> None:
 		doc = self.doc
@@ -200,7 +203,7 @@ class POSService:
 		"""Validate payment modes and the amount paid on POS returns."""
 		doc = self.doc
 		# Consolidation posts payments already accepted on submitted POS invoices.
-		if not doc.get("is_consolidated"):
+		if not doc.flags.is_consolidated:
 			for payment in doc.get("payments") or []:
 				validate_enabled_mode_of_payment(payment.mode_of_payment)
 

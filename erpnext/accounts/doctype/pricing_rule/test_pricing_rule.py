@@ -7,6 +7,7 @@ from unittest.mock import patch
 import frappe
 from frappe.utils import add_days, today
 
+from erpnext.accounts.doctype.pricing_rule.pricing_rule import reset_pricing_rule_details
 from erpnext.accounts.doctype.purchase_invoice.test_purchase_invoice import make_purchase_invoice
 from erpnext.accounts.doctype.sales_invoice.test_sales_invoice import create_sales_invoice
 from erpnext.controllers.sales_and_purchase_return import make_return_doc
@@ -573,6 +574,12 @@ class TestPricingRule(ERPNextTestSuite):
 		so.load_from_db()
 		self.assertEqual(so.items[1].is_free_item, 1)
 		self.assertEqual(so.items[1].item_code, "_Test Item")
+
+		# The form drops the free row that a rule reset names.
+		details = reset_pricing_rule_details(
+			so.items[0].pricing_rules, frappe._dict(), item_code="_Test Item"
+		)
+		self.assertEqual(details.remove_free_item, "_Test Item")
 
 	def test_pricing_rule_for_product_discount_on_different_item(self):
 		frappe.delete_doc_if_exists("Pricing Rule", "_Test Pricing Rule")
@@ -2415,6 +2422,79 @@ class TestPricingRule(ERPNextTestSuite):
 		self.assertEqual(descendants.call_count, 1)
 		self.assertEqual([d.discount_percentage for d in si.items], [15, 0, 0])
 
+	def test_item_change_drops_margin_of_previous_item_rule(self):
+		old_item = make_item("PR Margin Old Item", {"is_stock_item": 0}).name
+		new_item = make_item("PR Margin New Item", {"is_stock_item": 0}).name
+		make_item_price(old_item, "Standard Selling", 8500)
+		make_item_price(new_item, "Standard Selling", 4200)
+		make_item_pricing_rule(old_item, margin_type="Percentage", margin_rate_or_amount=20)
+
+		si = make_invoice_with_selected_item(old_item)
+		row = si.items[0]
+		self.assertEqual(row.rate, 10200)
+
+		row.item_code = new_item
+		si.process_item_selection(row.idx, reset_item_details=True)
+		self.assertFalse(row.margin_type)
+		self.assertEqual(row.margin_rate_or_amount, 0)
+		self.assertEqual(row.rate, 4200)
+
+		si.insert()
+		self.assertEqual(si.items[0].rate, 4200)
+
+	def test_item_change_keeps_manual_margin_without_rule(self):
+		old_item = make_item("PR Margin Old Item", {"is_stock_item": 0}).name
+		new_item = make_item("PR Margin New Item", {"is_stock_item": 0}).name
+		make_item_price(new_item, "Standard Selling", 4200)
+
+		si = make_invoice_with_selected_item(old_item)
+		row = si.items[0]
+		row.margin_type = "Percentage"
+		row.margin_rate_or_amount = 10
+		row.item_code = new_item
+		si.process_item_selection(row.idx, reset_item_details=True)
+		self.assertEqual(row.margin_type, "Percentage")
+		self.assertEqual(row.rate, 4620)
+
+	def test_coupon_rule_applies_when_item_is_added(self):
+		item = make_item("PR Coupon Item", {"is_stock_item": 0}).name
+		make_item_price(item, "Standard Selling", 4200)
+		rule = make_item_pricing_rule(item, discount_percentage=5, coupon_code_based=1)
+		coupon = frappe.get_doc(
+			{
+				"doctype": "Coupon Code",
+				"coupon_name": "PR Coupon On Item Add",
+				"coupon_code": "PRCOUPONADD",
+				"coupon_type": "Promotional",
+				"pricing_rule": rule.name,
+				"maximum_use": 10,
+			}
+		).insert()
+
+		si = make_invoice_with_selected_item(item, coupon_code=coupon.name)
+		self.assertEqual(si.items[0].discount_percentage, 5)
+		self.assertEqual(si.items[0].rate, 3990)
+
+	def test_partner_and_campaign_rules_apply_when_item_is_added(self):
+		partner = "_Test Sales Partner India - 1"
+		partner_item = make_item("PR Partner Item", {"is_stock_item": 0}).name
+		campaign_item = make_item("PR Campaign Item", {"is_stock_item": 0}).name
+		make_item_price(partner_item, "Standard Selling", 8500)
+		make_item_price(campaign_item, "Standard Selling", 4200)
+		make_item_pricing_rule(
+			partner_item, discount_percentage=10, applicable_for="Sales Partner", sales_partner=partner
+		)
+		make_item_pricing_rule(
+			campaign_item, discount_percentage=5, applicable_for="Campaign", campaign="_Test Campaign"
+		)
+
+		for item, rate in ((partner_item, 7650), (campaign_item, 3990)):
+			with self.subTest(item=item):
+				si = make_invoice_with_selected_item(
+					item, sales_partner=partner, utm_campaign="_Test Campaign"
+				)
+				self.assertEqual(si.items[0].rate, rate)
+
 
 def make_pricing_rule(**args):
 	args = frappe._dict(args)
@@ -2556,3 +2636,13 @@ def get_pricing_details_for_row(doc, row):
 		"items": [{**row.as_dict(), "child_docname": row.name}],
 	}
 	return frappe._dict(apply_pricing_rule(args, doc=doc.as_dict())[0])
+
+
+def make_invoice_with_selected_item(item_code, **fields):
+	"""Add the item to a new invoice the way the form does, through process_item_selection."""
+	si = create_sales_invoice(item_code=item_code, do_not_save=True)
+	si.update({"selling_price_list": "Standard Selling", **fields})
+	si.items = []
+	row = si.append("items", {"item_code": item_code, "qty": 1})
+	si.process_item_selection(row.idx)
+	return si

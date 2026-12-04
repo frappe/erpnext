@@ -92,7 +92,10 @@ page_js = {"print": "public/js/print.js"}
 
 extend_doctype_class = {"Address": "erpnext.accounts.custom.address.ERPNextAddress"}
 
-override_whitelisted_methods = {"frappe.www.contact.send_message": "erpnext.templates.utils.send_message"}
+override_whitelisted_methods = {
+	"frappe.www.contact.send_message": "erpnext.templates.utils.send_message",
+	"erpnext.accounts.doctype.accounting_dimension.accounting_dimension.get_dimensions": "erpnext.accounts.doctype.accounting_dimension.accounting_dimension.get_dimensions_for_user",
+}
 
 welcome_email = "erpnext.setup.utils.welcome_email"
 
@@ -100,10 +103,14 @@ welcome_email = "erpnext.setup.utils.welcome_email"
 setup_wizard_requires = "assets/erpnext/js/setup_wizard.js"
 setup_wizard_stages = "erpnext.setup.setup_wizard.setup_wizard.get_setup_stages"
 
+before_install = "erpnext.setup.utils.validate_payments_compatibility"
 after_install = "erpnext.setup.install.after_install"
 
 after_app_install = "erpnext.setup.install.after_app_install"
 after_app_uninstall = "erpnext.setup.install.after_app_uninstall"
+after_migrate = "erpnext.setup.doctype.territory.territory.restrict_customer_territory_permissions"
+
+before_migrate = "erpnext.setup.utils.validate_payments_compatibility"
 
 # patches that must stop the migration when they fail, even with `bench migrate --skip-failing`
 never_skip_patches = [
@@ -344,8 +351,6 @@ sounds = [
 	{"name": "numpad-touch", "src": "/assets/erpnext/sounds/numpad-touch.mp3", "volume": 0.8},
 ]
 
-has_upload_permission = {"Employee": "erpnext.setup.doctype.employee.employee.has_upload_permission"}
-
 permission_query_conditions = {
 	"Employee": "erpnext.setup.doctype.employee.employee.get_permission_query_conditions",
 	"Asset Activity": "erpnext.assets.doctype.asset_activity.asset_activity.get_permission_query_conditions",
@@ -355,6 +360,16 @@ permission_query_conditions = {
 	"Supplier": "erpnext.stock.doctype.company_restriction.company_restriction.get_permission_query_conditions",
 	"Voice Call Settings": "erpnext.telephony.doctype.voice_call_settings.voice_call_settings.get_permission_query_conditions",
 	"Call Log": "erpnext.telephony.doctype.call_log.call_log.get_permission_query_conditions",
+	"Activity Cost": "erpnext.controllers.linked_company_permission.get_permission_query_conditions",
+	"Asset Maintenance Log": "erpnext.controllers.linked_company_permission.get_permission_query_conditions",
+	"Asset Shift Allocation": "erpnext.controllers.linked_company_permission.get_permission_query_conditions",
+	"Bank Guarantee": "erpnext.controllers.linked_company_permission.get_permission_query_conditions",
+	"Delivery Schedule Item": "erpnext.controllers.linked_company_permission.get_permission_query_conditions",
+	"Packing Slip": "erpnext.controllers.linked_company_permission.get_permission_query_conditions",
+	"Process Payment Reconciliation Log": "erpnext.controllers.linked_company_permission.get_permission_query_conditions",
+	"Process Period Closing Voucher": "erpnext.controllers.linked_company_permission.get_permission_query_conditions",
+	"Process Subscription": "erpnext.controllers.linked_company_permission.get_permission_query_conditions",
+	"Project Update": "erpnext.controllers.linked_company_permission.get_permission_query_conditions",
 	"*": "erpnext.stock.doctype.company_restriction.company_restriction.get_inherited_permission_query_conditions",
 }
 
@@ -367,6 +382,16 @@ has_permission = {
 	"Supplier": "erpnext.stock.doctype.company_restriction.company_restriction.has_permission",
 	"Voice Call Settings": "erpnext.telephony.doctype.voice_call_settings.voice_call_settings.has_permission",
 	"Call Log": "erpnext.telephony.doctype.call_log.call_log.has_permission",
+	"Activity Cost": "erpnext.controllers.linked_company_permission.has_permission",
+	"Asset Maintenance Log": "erpnext.controllers.linked_company_permission.has_permission",
+	"Asset Shift Allocation": "erpnext.controllers.linked_company_permission.has_permission",
+	"Bank Guarantee": "erpnext.controllers.linked_company_permission.has_permission",
+	"Delivery Schedule Item": "erpnext.controllers.linked_company_permission.has_permission",
+	"Packing Slip": "erpnext.controllers.linked_company_permission.has_permission",
+	"Process Payment Reconciliation Log": "erpnext.controllers.linked_company_permission.has_permission",
+	"Process Period Closing Voucher": "erpnext.controllers.linked_company_permission.has_permission",
+	"Process Subscription": "erpnext.controllers.linked_company_permission.has_permission",
+	"Project Update": "erpnext.controllers.linked_company_permission.has_permission",
 	"*": "erpnext.stock.doctype.company_restriction.company_restriction.has_inherited_permission",
 }
 
@@ -570,7 +595,7 @@ scheduler_events = {
 	],
 	"weekly": [
 		"erpnext.accounts.utils.auto_create_exchange_rate_revaluation_weekly",
-		"erpnext.stock.doctype.stock_reposting_settings.stock_reposting_settings.repost_incorrect_valuation_entries",
+		"erpnext.stock.stock_ledger_audit.audit_stock_ledger_entries",
 	],
 	"monthly_long": [
 		"erpnext.accounts.deferred_revenue.process_deferred_accounting",
@@ -798,3 +823,11 @@ data_import_providers = {
 # Expose method source code through the API discovery endpoints. Safe for open
 # source apps and helps API clients understand what a method does.
 expose_discovery_source = True
+
+# Financial Report Template
+# -------------------------
+# Methods that "Custom API" rows of a Financial Report Template can call, as exact dotted paths.
+# A method must also be whitelisted and permit GET. It runs as the user who runs the report,
+# so it must check that user's permissions and must not change data.
+# financial_report_template_methods = ["my_app.financial_reports.get_kpi_data"]
+financial_report_template_methods = []

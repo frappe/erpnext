@@ -43,14 +43,9 @@ def employee_query(
 	start: int,
 	page_len: int,
 	filters: dict | str | None = None,
-	reference_doctype: str | None = None,
-	ignore_user_permissions: bool = False,
 ):
 	doctype = "Employee"
 	fields = get_fields(doctype, ["name", "employee_name"])
-	ignore_user_permissions = bool(
-		reference_doctype and ignore_user_permissions and has_ignored_field(reference_doctype, doctype)
-	)
 
 	Employee = frappe.qb.DocType("Employee")
 	search_str = f"%{txt}%"
@@ -63,7 +58,6 @@ def employee_query(
 		fields=fields,
 		filters=filters,
 		ignore_permissions=False,
-		ignore_user_permissions=ignore_user_permissions,
 	)
 
 	query = (
@@ -950,6 +944,7 @@ def get_blanket_orders(doctype: str, txt: str, searchfield: str, start: int, pag
 	bo_filters = [
 		["docstatus", "=", 1],
 		["status", "!=", "Closed"],
+		["name", "like", f"%{txt}%"],
 		["blanket_order_type", "=", filters.get("blanket_order_type")],
 		["customer" if filters.get("blanket_order_type") == "Selling" else "supplier", "=", party],
 		["company", "=", filters.get("company")],
@@ -978,6 +973,8 @@ def get_blanket_orders(doctype: str, txt: str, searchfield: str, start: int, pag
 		filters=bo_filters,
 		fields=["name", "blanket_order_type", "to_date"],
 		group_by="name",
+		limit_start=start,
+		limit_page_length=page_len,
 		as_list=True,
 	)
 
@@ -1052,7 +1049,8 @@ def get_filtered_dimensions(
 		df = meta.get_field(field)
 		if not df or df.fieldtype != "Check":
 			or_filters.append([field, "LIKE", "%%%s%%" % txt])
-		fields.append(field)
+		if field not in fields:
+			fields.append(field)
 
 	if dimension_filters:
 		if dimension_filters["allow_or_restrict"] == "Allow":

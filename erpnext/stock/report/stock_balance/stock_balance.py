@@ -60,6 +60,17 @@ def execute_snapshot_report(filters: StockBalanceFilter | None = None):
 	return execute_from_snapshot(filters)
 
 
+def formatter(value, column, data, default_formatter):
+	value = default_formatter(value, column, data)
+
+	if column.fieldname == "out_qty" and data.out_qty > 0:
+		value = f"<span style='color:red'>{value}</span>"
+	elif column.fieldname == "in_qty" and data.in_qty > 0:
+		value = f"<span style='color:green'>{value}</span>"
+
+	return value
+
+
 class StockBalanceReport:
 	def __init__(self, filters: StockBalanceFilter | None) -> None:
 		self.filters = filters
@@ -426,20 +437,17 @@ class StockBalanceReport:
 			if childrens:
 				query = query.where(doctype.warehouse.isin(childrens))
 
-		data = query.run(as_dict=True)
-		if not data:
+		voucher_detail_nos = [row.voucher_detail_no for row in query.run(as_dict=True) if row.count == 1]
+		if not voucher_detail_nos:
 			return
 
-		for row in data:
-			if row.count != 1:
-				continue
-
-			sr_item = frappe.db.get_value(
-				"Stock Reconciliation Item", row.voucher_detail_no, ["current_qty", "qty"], as_dict=True
-			)
-
+		for sr_item in frappe.get_all(
+			"Stock Reconciliation Item",
+			filters={"name": ("in", voucher_detail_nos)},
+			fields=["name", "current_qty", "qty"],
+		):
 			if sr_item.qty and sr_item.current_qty:
-				self.stock_reco_voucher_wise_count[row.voucher_detail_no] = sr_item.current_qty
+				self.stock_reco_voucher_wise_count[sr_item.name] = sr_item.current_qty
 
 	def prepare_new_data(self):
 		if self.filters.get("show_stock_ageing_data"):

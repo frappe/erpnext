@@ -44,7 +44,7 @@ class PurchaseReceiptGLComposer(BaseStockGLComposer):
 		from erpnext.stock.doctype.landed_cost_voucher.landed_cost_voucher import (
 			get_custom_dimension_overrides,
 		)
-		from erpnext.stock.doctype.purchase_receipt.purchase_receipt import get_stock_value_difference
+		from erpnext.stock.doctype.purchase_receipt.purchase_receipt import get_stock_value_differences
 
 		doc = self.doc
 		provisional_accounting_for_non_stock_items = cint(
@@ -52,6 +52,8 @@ class PurchaseReceiptGLComposer(BaseStockGLComposer):
 		)
 
 		exchange_rate_map, net_rate_map = get_purchase_document_details(doc)
+		stock_value_differences = get_stock_value_differences(doc.name)
+		rows_at_invoice_rate = get_rows_at_invoice_rate(doc, net_rate_map)
 		stock_items = doc.get_stock_items()
 		perpetual_inventory = erpnext.is_perpetual_inventory_enabled(doc.company)
 		warehouse_with_no_account = []
@@ -103,9 +105,17 @@ class PurchaseReceiptGLComposer(BaseStockGLComposer):
 
 			outgoing_amount = item.base_net_amount
 			if doc.is_internal_transfer() and item.valuation_rate:
-				outgoing_amount = -1 * flt(
-					get_stock_value_difference(doc.name, item.name, item.from_warehouse)
-				)
+				outgoing_amount = -1 * flt(stock_value_differences.get((item.name, item.from_warehouse)))
+				credit_amount = outgoing_amount
+			elif (
+				doc.get("is_return")
+				and item.return_qty_from_rejected_warehouse
+				and not doc.is_internal_transfer()
+				and item.purchase_receipt_item
+				and flt(frappe.db.get_value("Purchase Receipt Item", item.purchase_receipt_item, "qty"))
+			):
+				# A receipt with accepted qty credited its rejected stock qty at the net rate, without charges.
+				outgoing_amount = flt(item.stock_qty) * flt(item.base_net_rate) / flt(item.conversion_factor)
 				credit_amount = outgoing_amount
 
 			if (
@@ -114,7 +124,7 @@ class PurchaseReceiptGLComposer(BaseStockGLComposer):
 				and not doc.is_internal_transfer()
 				and frappe.db.get_single_value("Buying Settings", "set_valuation_rate_for_rejected_materials")
 			):
-				outgoing_amount += get_stock_value_difference(doc.name, item.name, item.rejected_warehouse)
+				outgoing_amount += flt(stock_value_differences.get((item.name, item.rejected_warehouse)))
 				if not flt(item.qty):
 					# Valuation charges are in the rejected stock value; the tax accounts are credited for them.
 					outgoing_amount -= flt(item.item_tax_amount)
@@ -142,7 +152,7 @@ class PurchaseReceiptGLComposer(BaseStockGLComposer):
 					if (
 						exchange_rate_map[item.purchase_invoice]
 						and doc.conversion_rate != exchange_rate_map[item.purchase_invoice]
-						and item.net_rate == net_rate_map[item.purchase_invoice_item]
+						and item.name in rows_at_invoice_rate
 					):
 						discrepancy_caused_by_exchange_rate_difference = flt(
 							item.qty
@@ -269,7 +279,7 @@ class PurchaseReceiptGLComposer(BaseStockGLComposer):
 			)
 
 			if self.has_booked_rejected_material(item):
-				rejected_item_cost = get_stock_value_difference(doc.name, item.name, item.rejected_warehouse)
+				rejected_item_cost = flt(stock_value_differences.get((item.name, item.rejected_warehouse)))
 				divisional_loss -= rejected_item_cost
 
 			if divisional_loss:
@@ -298,7 +308,7 @@ class PurchaseReceiptGLComposer(BaseStockGLComposer):
 			)
 			stock_value_diff = 0
 			if perpetual_inventory and d.item_code in stock_items and flt(d.qty):
-				stock_value_diff = get_stock_value_difference(doc.name, d.name, d.warehouse)
+				stock_value_diff = flt(stock_value_differences.get((d.name, d.warehouse)))
 
 			if (
 				provisional_accounting_for_non_stock_items
@@ -374,7 +384,7 @@ class PurchaseReceiptGLComposer(BaseStockGLComposer):
 					else doc.get_company_default("stock_received_but_not_billed")
 				)
 
-				stock_value_diff = get_stock_value_difference(doc.name, d.name, d.rejected_warehouse)
+				stock_value_diff = flt(stock_value_differences.get((d.name, d.rejected_warehouse)))
 				_inv_dict = doc.get_inventory_account_dict(d, inventory_account_map, "rejected_warehouse")
 				stock_asset_account_name = _inv_dict["account"]
 
@@ -482,3 +492,22 @@ class PurchaseReceiptGLComposer(BaseStockGLComposer):
 					)
 
 					i += 1
+
+
+def get_rows_at_invoice_rate(doc, net_rate_map: dict) -> set:
+	"""Rows received at the Purchase Invoice net rate; a return row follows its original row."""
+	if not doc.is_return:
+		return {row.name for row in doc.items if row.net_rate == net_rate_map.get(row.purchase_invoice_item)}
+
+	receipt_item = frappe.qb.DocType("Purchase Receipt Item")
+	invoice_item = frappe.qb.DocType("Purchase Invoice Item")
+	original_rows = (
+		frappe.qb.from_(receipt_item)
+		.join(invoice_item)
+		.on(invoice_item.name == receipt_item.purchase_invoice_item)
+		.select(receipt_item.name)
+		.where(receipt_item.name.isin([row.purchase_receipt_item for row in doc.items]))
+		.where(receipt_item.net_rate == invoice_item.net_rate)
+		.run(pluck=True)
+	)
+	return {row.name for row in doc.items if row.purchase_receipt_item in original_rows}

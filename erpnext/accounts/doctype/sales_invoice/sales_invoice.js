@@ -18,7 +18,19 @@ erpnext.accounts.SalesInvoiceController = class SalesInvoiceController extends (
 		this.frm.make_methods = {
 			Dunning: this.make_dunning.bind(this),
 			"Invoice Discounting": this.make_invoice_discounting.bind(this),
+			"Payment Entry": () => this.make_payment_entry(),
 		};
+		this.frm.can_make_methods = { "Payment Entry": () => this.can_record_payment() };
+	}
+	can_record_payment() {
+		const doc = this.frm.doc;
+		return doc.docstatus == 1 && doc.outstanding_amount != 0 && frappe.model.can_create("Payment Entry");
+	}
+	add_record_payment_button() {
+		if (!this.can_record_payment()) return;
+		const label = this.frm.doc.outstanding_amount < 0 ? __("Record Refund") : __("Record Payment");
+		this.frm.add_custom_button(label, () => this.make_payment_entry());
+		this.frm.change_custom_button_type(label, null, "primary");
 	}
 	company() {
 		super.company();
@@ -86,16 +98,15 @@ erpnext.accounts.SalesInvoiceController = class SalesInvoiceController extends (
 
 		this.show_general_ledger();
 		erpnext.accounts.ledger_preview.show_accounting_ledger_preview(this.frm);
+		erpnext.accounts.show_payment_ledger(this.frm);
+		erpnext.accounts.ledger_preview.show_payment_ledger_preview(this.frm);
 
 		if (doc.update_stock) {
 			this.show_stock_ledger();
 			erpnext.accounts.ledger_preview.show_stock_ledger_preview(this.frm);
 		}
 
-		if (doc.docstatus == 1 && doc.outstanding_amount != 0 && frappe.model.can_create("Payment Entry")) {
-			this.frm.add_custom_button(__("Payment"), () => this.make_payment_entry(), __("Create"));
-			this.frm.page.set_inner_btn_group_as_primary(__("Create"));
-		}
+		const can_record_payment = this.can_record_payment();
 
 		if (doc.docstatus == 1 && !doc.is_return) {
 			var is_delivered_by_supplier = false;
@@ -113,7 +124,9 @@ erpnext.accounts.SalesInvoiceController = class SalesInvoiceController extends (
 					this.make_sales_return.bind(this),
 					__("Create")
 				);
-				this.frm.page.set_inner_btn_group_as_primary(__("Create"));
+				if (!can_record_payment) {
+					this.frm.page.set_inner_btn_group_as_primary(__("Create"));
+				}
 			}
 
 			if (cint(doc.update_stock) != 1 && frappe.model.can_create("Delivery Note")) {
@@ -170,52 +183,24 @@ erpnext.accounts.SalesInvoiceController = class SalesInvoiceController extends (
 				);
 			}
 		}
+
 		this.toggle_get_items();
 
 		this.set_default_print_format();
-		if (doc.docstatus == 1 && frappe.model.can_create("Purchase Invoice")) {
-			let internal = me.frm.doc.is_internal_customer;
-			if (internal) {
-				let button_label =
-					me.frm.doc.company === me.frm.doc.represents_company
-						? "Internal Purchase Invoice"
-						: "Inter Company Purchase Invoice";
+		if (doc.docstatus == 1 && doc.is_internal_customer) {
+			let button_label =
+				doc.company === doc.represents_company
+					? __("Internal Purchase Invoice")
+					: __("Inter Company Purchase Invoice");
 
-				frappe.call({
-					method: "erpnext.accounts.doctype.sales_invoice.mapper.get_received_items",
-					args: {
-						reference_name: me.frm.doc.name,
-						doctype: "Purchase Invoice",
-						reference_fieldname: "sales_invoice_item",
-					},
-					callback: function (r) {
-						if (r.exc) return;
-						const received_items = r.message || {};
-						// A Sales Invoice made from a Purchase Invoice links it without item references.
-						const is_made_from_purchase_invoice =
-							doc.inter_company_invoice_reference && $.isEmptyObject(received_items);
-						const has_pending_qty = me.frm.doc.items.some(
-							(item) =>
-								flt(
-									item.stock_qty - flt(received_items[item.name]),
-									precision("stock_qty", item)
-								) > 0
-						);
-						if (is_made_from_purchase_invoice || !has_pending_qty) return;
-
-						me.frm.add_custom_button(
-							__(button_label),
-							function () {
-								me.make_inter_company_invoice();
-							},
-							__("Create")
-						);
-					},
-				});
-			}
+			this.add_inter_company_button(button_label, "Purchase Invoice", "sales_invoice_item", () =>
+				this.make_inter_company_invoice()
+			);
 		}
 
-		erpnext.accounts.unreconcile_payment.add_unreconcile_btn(me.frm);
+		Promise.resolve(erpnext.accounts.unreconcile_payment.add_unreconcile_btn(me.frm)).then(() =>
+			this.add_record_payment_button()
+		);
 
 		if (this.frm.doc.is_created_using_pos && !this.frm.doc.is_return) {
 			erpnext.accounts.dimensions.update_dimension(this.frm, this.frm.doctype);
@@ -513,12 +498,23 @@ erpnext.accounts.SalesInvoiceController = class SalesInvoiceController extends (
 		if (this.frm.doc.customer) {
 			frappe.call({
 				method: "erpnext.accounts.doctype.sales_invoice.sales_invoice.get_loyalty_programs",
+				type: "GET",
 				args: {
 					customer: this.frm.doc.customer,
 				},
 				callback: function (r) {
-					if (r.message && r.message.length > 1) {
+					if (!r.message || !r.message.length) return;
+					if (r.message.length > 1) {
 						select_loyalty_program(me.frm, r.message);
+					} else {
+						frappe.call({
+							method: "erpnext.accounts.doctype.sales_invoice.services.loyalty.set_loyalty_program",
+							type: "POST",
+							args: {
+								customer: me.frm.doc.customer,
+								loyalty_program: r.message[0],
+							},
+						});
 					}
 				},
 			});
@@ -538,6 +534,7 @@ erpnext.accounts.SalesInvoiceController = class SalesInvoiceController extends (
 		if (this.frm.doc.debit_to) {
 			me.frm.call({
 				method: "frappe.client.get_value",
+				type: "QUERY",
 				args: {
 					doctype: "Account",
 					fieldname: "account_currency",
@@ -882,7 +879,6 @@ frappe.ui.form.on("Sales Invoice", {
 			"Delivery Note": "Delivery",
 			"Sales Invoice": "Return / Credit Note",
 			"Payment Request": "Payment Request",
-			"Payment Entry": "Payment",
 		};
 
 		frm.set_query("time_sheet", "timesheets", function (doc, cdt, cdn) {
@@ -981,6 +977,7 @@ frappe.ui.form.on("Sales Invoice", {
 		} else {
 			frappe.call({
 				method: "erpnext.accounts.doctype.loyalty_program.loyalty_program.get_redeemption_factor",
+				type: "GET",
 				args: {
 					loyalty_program: frm.doc.loyalty_program,
 				},
@@ -1026,6 +1023,7 @@ frappe.ui.form.on("Sales Invoice", {
 		if (frm.doc.customer && frm.doc.redeem_loyalty_points) {
 			frappe.call({
 				method: "erpnext.accounts.doctype.loyalty_program.loyalty_program.get_loyalty_program_details",
+				type: "GET",
 				args: {
 					customer: frm.doc.customer,
 					loyalty_program: frm.doc.loyalty_program,
@@ -1149,6 +1147,7 @@ frappe.ui.form.on("Sales Invoice", {
 
 		return frappe.call({
 			method: "erpnext.setup.utils.get_exchange_rate",
+			type: "GET",
 			args: {
 				from_currency,
 				to_currency,
@@ -1226,6 +1225,7 @@ frappe.ui.form.on("Sales Invoice Payment", {
 var set_timesheet_detail_rate = function (cdt, cdn, currency, timelog) {
 	frappe.call({
 		method: "erpnext.projects.doctype.timesheet.timesheet.get_timesheet_detail_rate",
+		type: "GET",
 		args: {
 			timelog: timelog,
 			currency: currency,

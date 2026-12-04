@@ -5,7 +5,17 @@
 import frappe
 from frappe import _, throw
 from frappe.model.document import Document
-from frappe.utils import DateTimeLikeObject, cint, cstr, flt, formatdate, get_link_to_form, getdate, nowdate
+from frappe.utils import (
+	DateTimeLikeObject,
+	cint,
+	cstr,
+	flt,
+	formatdate,
+	get_link_to_form,
+	getdate,
+	nowdate,
+	sanitize_html,
+)
 
 import erpnext
 from erpnext.accounts.deferred_revenue import validate_service_stop_date
@@ -251,6 +261,8 @@ class PurchaseInvoice(BuyingController):
 				"billing_flag": "update_billed_amount_in_purchase_order",
 				"extra_cond": """ and exists(select name from `tabPurchase Invoice`
 				where name=`tabPurchase Invoice Item`.parent and (is_return=0 or update_billed_amount_in_purchase_order=1))""",
+				# billing a receipt is allowed after its order row is closed
+				"closed_check_exclude_if_field": "purchase_receipt",
 			}
 		]
 		self.closed_source_links = [
@@ -283,6 +295,7 @@ class PurchaseInvoice(BuyingController):
 		self.validate_posting_date_with_po()
 
 		super().validate()
+		self.reset_receipt_qty()
 
 		if not self.is_return:
 			self.po_required()
@@ -347,6 +360,16 @@ class PurchaseInvoice(BuyingController):
 			self.validate_invoice_hold()
 
 		pre_submit_validation(self, check_prev_docstatus=True)
+
+	def reset_receipt_qty(self):
+		"""Clear qty left over from Update Stock once it is turned off."""
+		if self.update_stock:
+			return
+
+		for row in self.items:
+			if not row.pr_detail:
+				row.received_qty = 0
+				row.rejected_qty = 0
 
 	def set_percentage_received(self):
 		total_billed_qty = 0.0
@@ -505,6 +528,7 @@ class PurchaseInvoice(BuyingController):
 			if not for_validate:
 				if tax_withholding_category or tax_withholding_group:
 					self.apply_tds = 1
+					self.set_onload("apply_tds", 1)
 
 		super().set_missing_values(for_validate)
 
@@ -561,11 +585,7 @@ class PurchaseInvoice(BuyingController):
 			}
 		)
 
-		if (
-			cint(frappe.db.get_single_value("Buying Settings", "maintain_same_rate"))
-			and not self.is_return
-			and not self.is_internal_supplier
-		):
+		if cint(frappe.db.get_single_value("Buying Settings", "maintain_same_rate")) and not self.is_return:
 			self.validate_rate_with_reference_doc(
 				[
 					["Purchase Order", "purchase_order", "po_detail"],
@@ -718,7 +738,7 @@ class PurchaseInvoice(BuyingController):
 					"extra_cond": """ and exists(select name from `tabPurchase Invoice`
 					where name=`tabPurchase Invoice Item`.parent and update_stock = 1)""",
 					"percent_join_field": "material_request",
-					"validate_qty": False,
+					"validate_overflow": False,
 				}
 			)
 			if cint(self.is_return):
@@ -956,7 +976,8 @@ class PurchaseInvoice(BuyingController):
 		self.refresh_subscription_status()
 
 	def update_project(self):
-		update_purchase_cost({d.project for d in self.items if d.project})
+		projects = {row.project or self.project for row in self.items}
+		update_purchase_cost(projects - {None, ""})
 
 	def validate_supplier_invoice(self):
 		if self.bill_no:
@@ -996,7 +1017,9 @@ class PurchaseInvoice(BuyingController):
 		self.release_date = release_date
 		self.validate_block_invoice()
 
-		self.db_set({"on_hold": 1, "hold_comment": cstr(hold_comment), "release_date": release_date})
+		self.db_set(
+			{"on_hold": 1, "hold_comment": sanitize_html(cstr(hold_comment)), "release_date": release_date}
+		)
 
 	@frappe.whitelist(methods=["POST"])
 	def unblock_invoice(self):

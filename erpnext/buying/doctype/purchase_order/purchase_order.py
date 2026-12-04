@@ -187,6 +187,9 @@ class PurchaseOrder(BuyingController):
 				"target_field": "ordered_qty",
 				"target_ref_field": "stock_qty",
 				**get_stock_qty_status_args(),
+				# a supplier quotation is a price offer, so more than quoted may be ordered
+				"validate_overflow": False,
+				"warn_on_overflow": True,
 			},
 		]
 
@@ -215,6 +218,8 @@ class PurchaseOrder(BuyingController):
 		self.validate_with_previous_doc()
 		self.validate_minimum_order_qty()
 		validate_against_blanket_order(self)
+		if self.docstatus.is_draft():
+			self.warn_about_overflow()
 
 		SubcontractingService(self).validate_fg_item_for_subcontracting()
 
@@ -287,6 +292,9 @@ class PurchaseOrder(BuyingController):
 			}
 		)
 
+		self.validate_maintain_same_rate()
+
+	def validate_maintain_same_rate(self):
 		if cint(frappe.db.get_single_value("Buying Settings", "maintain_same_rate")):
 			self.validate_rate_with_reference_doc(
 				[["Supplier Quotation", "supplier_quotation", "supplier_quotation_item"]]
@@ -438,6 +446,9 @@ class PurchaseOrder(BuyingController):
 
 	def is_item_closable(self, item):
 		return flt(item.received_qty) < flt(item.qty) or super().is_item_closable(item)
+
+	def validate_item_close(self, items):
+		SubcontractingService(self).validate_item_close(items)
 
 	def update_prevdoc_status(self):
 		if self.is_subcontracted:

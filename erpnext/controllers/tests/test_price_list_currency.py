@@ -6,18 +6,82 @@ from unittest.mock import Mock, patch
 import frappe
 from frappe.tests import UnitTestCase
 
+from erpnext.accounts.doctype.sales_invoice.services.pos import POSService
 from erpnext.controllers.accounts_controller import AccountsController
 
 
 class TestPriceListCurrency(UnitTestCase):
+	def test_pos_profile_refreshes_invoice_rate_when_currency_changes(self):
+		invoice = Mock(
+			is_pos=1,
+			account_for_change_amount="Cash Account",
+			pos_profile="CDF POS",
+			customer=None,
+			company="Test Company",
+			meta=Mock(),
+			posting_date="2026-09-18",
+			selling_price_list="USD Price List",
+			price_list_currency="USD",
+			plc_conversion_rate=1,
+			company_currency="USD",
+			currency="USD",
+			conversion_rate=1,
+			items=[],
+			taxes=[],
+			tc_name=None,
+			terms=None,
+			taxes_and_charges=None,
+		)
+		invoice.flags.ignore_pos_profile = False
+		invoice.get.side_effect = lambda field: getattr(invoice, field)
+		invoice.set.side_effect = lambda field, value: setattr(invoice, field, value)
+		profile = frappe._dict(
+			name="CDF POS",
+			currency="CDF",
+			company="Test Company",
+			selling_price_list="CDF Price List",
+		)
+
+		with (
+			patch("erpnext.accounts.doctype.sales_invoice.services.pos.frappe.get_doc", return_value=profile),
+			patch("erpnext.accounts.doctype.sales_invoice.services.pos.update_multi_mode_option"),
+			patch("erpnext.controllers.accounts_controller.frappe") as mock_frappe,
+			patch(
+				"erpnext.controllers.accounts_controller.get_exchange_rate", return_value=0.000444444
+			) as exchange_rate,
+		):
+			mock_frappe.db.get_value.return_value = "CDF"
+			POSService(invoice).set_pos_fields()
+			AccountsController.set_price_list_currency(invoice, "Selling")
+			self.assertEqual(invoice.currency, "CDF")
+			self.assertEqual(invoice.price_list_currency, "CDF")
+			self.assertEqual(invoice.plc_conversion_rate, 0.000444444)
+			self.assertEqual(invoice.conversion_rate, 0.000444444)
+			self.assertEqual(exchange_rate.call_count, 1)
+
+			invoice.conversion_rate = 0.0005
+			exchange_rate.reset_mock()
+			POSService(invoice).set_pos_fields()
+			AccountsController.set_price_list_currency(invoice, "Selling")
+			self.assertEqual(invoice.conversion_rate, 0.0005)
+			exchange_rate.assert_not_called()
+
+			profile.currency = "USD"
+			POSService(invoice).set_pos_fields()
+			AccountsController.set_price_list_currency(invoice, "Selling")
+			self.assertEqual(invoice.currency, "USD")
+			self.assertEqual(invoice.conversion_rate, 1)
+			self.assertEqual(invoice.plc_conversion_rate, 0.0005)
+
 	def test_price_list_currency_transition(self):
 		cases = (
-			("USD", "CDF", 1, 0.000444444, True),
-			("EUR", "CDF", 1.2, 0.000444444, True),
+			("USD", "CDF", 1, 0.0004, False),
+			("EUR", "CDF", 1.2, 0.0004, False),
+			("USD", "EUR", 1, 0.000444444, True),
 			("CDF", "USD", 0.000444444, 1, False),
-			("CDF", "CDF", 0.0005, 0.0005, False),
-			("CDF", "CDF", 0, 0.000444444, True),
-			(None, "CDF", 0.0005, 0.0005, False),
+			("CDF", "CDF", 0.0005, 0.0004, False),
+			("CDF", "CDF", 0, 0.0004, False),
+			(None, "CDF", 0.0005, 0.0004, False),
 		)
 		for direction in ("Selling", "Buying"):
 			for previous_currency, currency, previous_rate, expected_rate, fetch_rate in cases:
@@ -36,7 +100,7 @@ class TestPriceListCurrency(UnitTestCase):
 						plc_conversion_rate=previous_rate,
 						company_currency="USD",
 						currency="CDF",
-						conversion_rate=0.000444444,
+						conversion_rate=0.0004,
 					)
 					with (
 						patch("erpnext.controllers.accounts_controller.frappe") as mock_frappe,
@@ -50,7 +114,7 @@ class TestPriceListCurrency(UnitTestCase):
 						AccountsController.set_price_list_currency(doc, direction)
 						self.assertEqual(doc.price_list_currency, currency)
 						self.assertEqual(doc.plc_conversion_rate, expected_rate)
-						self.assertEqual(doc.conversion_rate, 0.000444444)
+						self.assertEqual(doc.conversion_rate, 0.0004)
 						if fetch_rate:
 							exchange_rate.assert_called_once_with(
 								currency, "USD", "2026-09-18", f"for_{direction.lower()}"

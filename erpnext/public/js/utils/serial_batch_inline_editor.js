@@ -275,7 +275,7 @@ erpnext.stock.SerialBatchInlineEditor = class SerialBatchInlineEditor {
 				this.bundle
 			)}`;
 		} else {
-			url = `/api/method/erpnext.stock.doctype.serial_and_batch_bundle.serial_and_batch_bundle.download_blank_csv_template?content=${encodeURIComponent(
+			url = `/api/method/erpnext.stock.doctype.serial_and_batch_bundle.csv_import.download_blank_csv_template?content=${encodeURIComponent(
 				JSON.stringify(this.get_csv_columns())
 			)}`;
 		}
@@ -296,8 +296,9 @@ erpnext.stock.SerialBatchInlineEditor = class SerialBatchInlineEditor {
 
 	async import_csv_file(file_url) {
 		let [serials, batches] = await this.call(
-			"erpnext.stock.doctype.serial_and_batch_bundle.serial_and_batch_bundle.read_serial_batch_csv",
-			{ file_path: file_url }
+			"erpnext.stock.doctype.serial_and_batch_bundle.csv_import.read_serial_batch_csv",
+			{ file_path: file_url },
+			"GET"
 		);
 
 		let entries = serials.length ? serials : batches;
@@ -636,7 +637,7 @@ erpnext.stock.SerialBatchInlineEditor = class SerialBatchInlineEditor {
 
 	async auto_fetch_entries(qty, based_on, warehouse) {
 		let data = await this.call(
-			"erpnext.stock.doctype.serial_and_batch_bundle.serial_and_batch_bundle.get_auto_data",
+			"erpnext.stock.doctype.serial_and_batch_bundle.api.get_auto_data",
 			{
 				item_code: this.item_code,
 				warehouse: warehouse,
@@ -646,7 +647,8 @@ erpnext.stock.SerialBatchInlineEditor = class SerialBatchInlineEditor {
 				based_on: based_on,
 				posting_date: this.frm.doc.posting_date,
 				posting_time: this.frm.doc.posting_time,
-			}
+			},
+			"GET"
 		);
 
 		if (!data || !data.length) {
@@ -913,7 +915,8 @@ erpnext.stock.SerialBatchInlineEditor = class SerialBatchInlineEditor {
 					bundle: this.bundle,
 					start: this.start,
 					page_length: this.page_length,
-				}
+				},
+				"GET"
 			);
 			this.server_total_count = data.total_count;
 			this.server_total_qty = flt(data.total_qty);
@@ -1248,10 +1251,11 @@ erpnext.stock.SerialBatchInlineEditor = class SerialBatchInlineEditor {
 		);
 	}
 
-	call(method, args) {
+	call(method, args, type) {
 		return new Promise((resolve, reject) => {
 			frappe.call({
 				method: method,
+				type: type,
 				args: args,
 				callback: (r) => resolve(r.message),
 				error: reject,

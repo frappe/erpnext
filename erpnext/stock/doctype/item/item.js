@@ -357,6 +357,7 @@ frappe.ui.form.on("Item", {
 
 		frappe.call({
 			method: "erpnext.stock.doctype.item.item.get_asset_naming_series",
+			type: "GET",
 			callback: function (r) {
 				frm.set_value("is_stock_item", frm.doc.is_fixed_asset ? 0 : 1);
 				frm.events.set_asset_naming_series(frm, r.message);
@@ -559,6 +560,7 @@ $.extend(erpnext.item, {
 
 		frappe.call({
 			method: "frappe.client.get",
+			type: "QUERY",
 			args: { doctype: "Item Group", name: frm.doc.item_group },
 			freeze: false,
 			callback: function (r) {
@@ -588,6 +590,7 @@ $.extend(erpnext.item, {
 				}
 				frappe.call({
 					method: "erpnext.setup.doctype.item_group.item_group.get_company_resolved_defaults",
+					type: "GET",
 					args: { company: company },
 					freeze: false,
 					callback: function (cr) {
@@ -1543,6 +1546,7 @@ $.extend(erpnext.item, {
 					var term = e.target.value;
 					frappe.call({
 						method: "erpnext.stock.doctype.item.item.get_item_attribute",
+						type: "GET",
 						args: {
 							parent: i,
 							attribute_value: term,
@@ -1612,6 +1616,7 @@ frappe.ui.form.on("UOM Conversion Detail", {
 		if (row.uom) {
 			frappe.call({
 				method: "erpnext.stock.doctype.item.item.get_uom_conv_factor",
+				type: "GET",
 				args: {
 					uom: row.uom,
 					stock_uom: frm.doc.stock_uom,

@@ -9,7 +9,7 @@ from frappe import _
 from frappe.model.document import Document
 from frappe.model.meta import get_field_precision
 from frappe.query_builder.custom import ConstantColumn
-from frappe.query_builder.functions import Max, Sum
+from frappe.query_builder.functions import Coalesce, IfNull, Max, NullIf, Sum
 from frappe.utils import cint, flt
 
 import erpnext
@@ -472,12 +472,25 @@ class LandedCostVoucher(Document):
 		self.update_project_purchase_cost()
 
 	def update_project_purchase_cost(self):
+		if not self.vendor_invoices:
+			return
 		if frappe.db.get_single_value("Buying Settings", "project_update_frequency") != "Each Transaction":
 			return
 
-		receipts = {}
-		projects = {self.get_receipt_dimension(receipts, item, "project") for item in self.get("items")}
-		update_purchase_cost(projects - {None, ""})
+		invoices = {row.vendor_invoice for row in self.vendor_invoices}
+		invoice = frappe.qb.DocType("Purchase Invoice")
+		item = frappe.qb.DocType("Purchase Invoice Item")
+		projects = (
+			frappe.qb.from_(item)
+			.join(invoice)
+			.on(invoice.name == item.parent)
+			.select(Coalesce(NullIf(item.project, ""), invoice.project))
+			# A return takes the claim of the invoice it returns, so its project changes too.
+			.where(invoice.name.isin(invoices) | invoice.return_against.isin(invoices))
+			.distinct()
+			.run(pluck=True)
+		)
+		update_purchase_cost(set(projects) - {None, ""})
 
 	def update_claimed_landed_cost(self):
 		for vendor_invoice in {row.vendor_invoice for row in self.vendor_invoices}:
@@ -667,6 +680,10 @@ def get_pr_items(purchase_receipt):
 			pr_item.amount.as_("base_amount"),
 		)
 
+		# secondary items take their share of the cost from the finished good
+		query = query.where(IfNull(pr_item.secondary_item_type, "") == "")
+		query = query.where(IfNull(pr_item.valuation_type, "") == "")
+
 	elif purchase_receipt.receipt_document_type == "Stock Entry":
 		query = query.select(
 			pr_item.basic_rate.as_("base_rate"),
@@ -771,24 +788,28 @@ def get_vendor_invoice_query(filters):
 
 def set_landed_cost_voucher_amount(doc):
 	"""Set landed_cost_voucher_amount on the receipt document's items from submitted LCVs."""
+	landed_costs = get_landed_cost_by_receipt_row(doc)
 	for d in doc.get("items"):
-		lcv_item = frappe.qb.DocType("Landed Cost Item")
-		query = (
-			frappe.qb.from_(lcv_item)
-			.select(Sum(lcv_item.applicable_charges), Max(lcv_item.cost_center))
-			.where((lcv_item.docstatus == 1) & (lcv_item.receipt_document == doc.name))
-		)
+		amount, cost_center = landed_costs.get(d.name, (0.0, None))
+		d.landed_cost_voucher_amount = amount
+		if not d.cost_center and cost_center:
+			d.db_set("cost_center", cost_center)
 
-		if doc.doctype == "Stock Entry":
-			query = query.where(lcv_item.stock_entry_item == d.name)
-		else:
-			query = query.where(lcv_item.purchase_receipt_item == d.name)
 
-		lc_voucher_data = query.run(as_list=True)
+def get_landed_cost_by_receipt_row(doc):
+	lcv_item = frappe.qb.DocType("Landed Cost Item")
+	receipt_row = (
+		lcv_item.stock_entry_item if doc.doctype == "Stock Entry" else lcv_item.purchase_receipt_item
+	)
 
-		d.landed_cost_voucher_amount = lc_voucher_data[0][0] if lc_voucher_data else 0.0
-		if not d.cost_center and lc_voucher_data and lc_voucher_data[0][1]:
-			d.db_set("cost_center", lc_voucher_data[0][1])
+	rows = (
+		frappe.qb.from_(lcv_item)
+		.select(receipt_row, Sum(lcv_item.applicable_charges), Max(lcv_item.cost_center))
+		.where((lcv_item.docstatus == 1) & (lcv_item.receipt_document == doc.name))
+		.groupby(receipt_row)
+	).run(as_list=True)
+
+	return {row: (amount, cost_center) for row, amount, cost_center in rows}
 
 
 def has_landed_cost_amount(doc):

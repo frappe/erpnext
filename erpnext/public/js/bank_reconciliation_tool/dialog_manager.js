@@ -69,6 +69,7 @@ erpnext.accounts.bank_reconciliation.DialogManager = class DialogManager {
 		this.update_dt_cards = update_dt_cards;
 		frappe.call({
 			method: "frappe.client.get_value",
+			type: "GET",
 			args: {
 				doctype: "Bank Transaction",
 				filters: { name: this.bank_transaction_name },
@@ -139,6 +140,7 @@ erpnext.accounts.bank_reconciliation.DialogManager = class DialogManager {
 	get_linked_vouchers(document_types) {
 		frappe.call({
 			method: "erpnext.accounts.doctype.bank_reconciliation_tool.bank_reconciliation_tool.get_linked_payments",
+			type: "QUERY",
 			args: {
 				bank_transaction_name: this.bank_transaction_name,
 				document_types: document_types,
@@ -199,11 +201,13 @@ erpnext.accounts.bank_reconciliation.DialogManager = class DialogManager {
 				name: __("Reference Number"),
 				editable: false,
 				width: 200,
+				format: (value) => frappe.utils.escape_html(value),
 			},
 			{
 				name: __("Party"),
 				editable: false,
 				width: 100,
+				format: (value) => frappe.utils.escape_html(value),
 			},
 		];
 	}
@@ -277,6 +281,7 @@ erpnext.accounts.bank_reconciliation.DialogManager = class DialogManager {
 
 		frappe.call({
 			method: "erpnext.accounts.doctype.bank_transaction.bank_transaction.get_doctypes_for_bank_reconciliation",
+			type: "GET",
 			callback: (r) => {
 				$.each(r.message, (_i, entry) => {
 					if (_i % 3 == 0) {

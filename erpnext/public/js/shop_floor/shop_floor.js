@@ -58,17 +58,22 @@ class ShopFloor {
 	}
 
 	init() {
-		frappe.call("erpnext.manufacturing.page.shop_floor.shop_floor.get_shop_floor_context").then((r) => {
-			const ctx = r.message || {};
-			this.view = ctx.role_view === "manager" ? "manager" : "operator";
-			this.can_manage = !!ctx.can_manage;
-			this.user_employee = ctx.user_employee || null;
-			this.render_shell_controls();
-			this.render_view();
-			this.bind_keys();
-			this.initialized = true;
-			this.apply_route_options();
-		});
+		frappe
+			.call({
+				method: "erpnext.manufacturing.page.shop_floor.shop_floor.get_shop_floor_context",
+				type: "GET",
+			})
+			.then((r) => {
+				const ctx = r.message || {};
+				this.view = ctx.role_view === "manager" ? "manager" : "operator";
+				this.can_manage = !!ctx.can_manage;
+				this.user_employee = ctx.user_employee || null;
+				this.render_shell_controls();
+				this.render_view();
+				this.bind_keys();
+				this.initialized = true;
+				this.apply_route_options();
+			});
 	}
 
 	// ── App shell ────────────────────────────────────────────────────────────
@@ -299,6 +304,7 @@ class ShopFloor {
 
 		frappe.call({
 			method: "erpnext.manufacturing.page.shop_floor.shop_floor.get_work_orders",
+			type: "GET",
 			args: {
 				status_group: bucket,
 				page_length: page_length,
@@ -418,6 +424,15 @@ class ShopFloor {
 			.removeClass("sf-selected")
 			.filter(`[data-name="${$.escapeSelector(name)}"]`)
 			.addClass("sf-selected");
+		const runs_in_plant_builder = this.buckets[this.active_bucket]?.rows.find(
+			(row) => row.name === name
+		)?.track_semi_finished_goods;
+		const plant_builder =
+			runs_in_plant_builder && frappe.boot.page_info?.["plant-builder"]
+				? `<a class="btn btn-default btn-sm" href="/app/plant-builder/run/${encodeURIComponent(
+						name
+				  )}">${__("Open in Plant Builder")}</a>`
+				: "";
 		// The detail pane reuses the operator rendering for a single work order.
 		this.detail_container.html(`
 			<div class="sf-detail-head">
@@ -428,6 +443,7 @@ class ShopFloor {
 				<a class="btn btn-default btn-sm" href="/app/work-order/${encodeURIComponent(name)}" target="_blank">${__(
 			"Open"
 		)}</a>
+				${plant_builder}
 			</div>
 			<div class="sf-detail-body"></div>
 		`);
@@ -469,6 +485,7 @@ class ShopFloor {
 	load_operator_data($container, { workstation, work_order }) {
 		frappe.call({
 			method: "erpnext.manufacturing.page.shop_floor.shop_floor.get_data",
+			type: "GET",
 			args: {
 				workstation: work_order ? null : workstation,
 				work_order: work_order || null,
@@ -1000,6 +1017,7 @@ class ShopFloor {
 		const me = this;
 		frappe.call({
 			method: "erpnext.manufacturing.page.shop_floor.shop_floor.get_quality_inspection_checklist",
+			type: "GET",
 			args: { job_card: jc.name },
 			freeze: true,
 			freeze_message: __("Loading quality checklist..."),
@@ -1193,6 +1211,7 @@ class ShopFloor {
 		if (!jc_name) return;
 		frappe.call({
 			method: "erpnext.manufacturing.doctype.job_card.job_card.make_stock_entry",
+			type: "GET",
 			args: { source_name: jc_name },
 			callback: (r) => {
 				const doc = frappe.model.sync(r.message);

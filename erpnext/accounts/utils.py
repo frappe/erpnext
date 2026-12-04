@@ -1264,6 +1264,11 @@ def repost_advance_payment_ledger(doc):
 
 @frappe.whitelist()
 def get_company_default(company: str, fieldname: str, ignore_validation: bool = False):
+	frappe.has_permission("Company", "read", doc=company, throw=True)
+	return _get_company_default(company, fieldname, ignore_validation)
+
+
+def _get_company_default(company: str, fieldname: str, ignore_validation: bool = False):
 	value = frappe.get_cached_value("Company", company, fieldname)
 
 	if not ignore_validation and not value:
@@ -1630,13 +1635,20 @@ def create_payment_gateway_account(gateway, payment_channel="Email", company=Non
 		bank_account = create_bank_account({"company_name": company, "bank_account": _(gateway)})
 
 	if not bank_account:
-		frappe.msgprint(_("Payment Gateway Account not created, please create one manually."))
+		frappe.msgprint(
+			_("Payment Gateway Account not created, please create one under a Payment Gateway manually.")
+		)
 		return
 
 	# if payment gateway account exists, return
 	if frappe.db.exists(
 		"Payment Gateway Account",
-		{"payment_gateway": gateway, "currency": bank_account.account_currency},
+		{
+			"parent": gateway,
+			"parenttype": "Payment Gateway",
+			"company": company,
+			"currency": bank_account.account_currency,
+		},
 	):
 		return
 
@@ -1644,8 +1656,10 @@ def create_payment_gateway_account(gateway, payment_channel="Email", company=Non
 		frappe.get_doc(
 			{
 				"doctype": "Payment Gateway Account",
+				"parent": gateway,
+				"parenttype": "Payment Gateway",
+				"parentfield": "payment_gateway_account",
 				"is_default": 1,
-				"payment_gateway": gateway,
 				"payment_account": bank_account.name,
 				"currency": bank_account.account_currency,
 				"payment_channel": payment_channel,
@@ -1807,6 +1821,9 @@ def repost_gle_for_stock_vouchers(
 		for voucher_type, voucher_no in stock_vouchers_chunk:
 			existing_gle = gle.get((voucher_type, voucher_no), [])
 			voucher_obj = frappe.get_lazy_doc(voucher_type, voucher_no)
+			if voucher_obj.docstatus != 1:
+				continue
+
 			# Some transactions post credit as negative debit, this is handled while posting GLE
 			# but while comparing we need to make sure it's flipped so comparisons are accurate
 			inventory_account_map = voucher_obj.get_inventory_account_map()
@@ -1884,12 +1901,16 @@ def sort_stock_vouchers_by_posting_date(
 	return sorted_vouchers
 
 
-def get_future_stock_vouchers(posting_date, posting_time, for_warehouses=None, for_items=None, company=None):
+def get_future_stock_vouchers(
+	posting_date, posting_time, for_warehouses=None, for_items=None, company=None, to_datetime=None
+):
 	posting_datetime = get_combine_datetime(posting_date, posting_time)
 
 	SLE = DocType("Stock Ledger Entry")
 
 	conditions = (SLE.posting_datetime >= posting_datetime) & (SLE.is_cancelled == 0)
+	if to_datetime:
+		conditions &= SLE.posting_datetime <= to_datetime
 	if for_items:
 		conditions &= SLE.item_code.isin(for_items)
 	if for_warehouses:
@@ -2264,7 +2285,13 @@ def get_advance_ledger_entry(
 
 
 def create_payment_ledger_entry(
-	gl_entries, cancel=0, adv_adj=0, update_outstanding="Yes", from_repost=0, partial_cancel=False
+	gl_entries,
+	cancel=0,
+	adv_adj=0,
+	update_outstanding="Yes",
+	from_repost=0,
+	partial_cancel=False,
+	posting_date=None,
 ):
 	if gl_entries:
 		ple_map = get_payment_ledger_entries(gl_entries, cancel=cancel)
@@ -2277,7 +2304,7 @@ def create_payment_ledger_entry(
 					delink_original_entry(ple, partial_cancel=partial_cancel)
 				else:
 					ple.delinked = 0
-					ple.posting_date = frappe.form_dict.get("posting_date") or getdate()
+					ple.posting_date = posting_date or getdate()
 				ple.flags.ignore_links = True
 
 			ple.flags.ignore_permissions = 1
@@ -2492,62 +2519,47 @@ class QueryPaymentLedger:
 			filter_on_against_voucher_no.append(ple.against_voucher_no.like(f"%{self.voucher_no}%"))
 
 		# build outstanding amount filter
-		filter_on_outstanding_amount = []
-		if self.min_outstanding:
-			if self.min_outstanding > 0:
-				filter_on_outstanding_amount.append(
-					Table("outstanding").amount_in_account_currency >= self.min_outstanding
-				)
-			else:
-				filter_on_outstanding_amount.append(
-					Table("outstanding").amount_in_account_currency <= self.min_outstanding
-				)
-		if self.max_outstanding:
-			if self.max_outstanding > 0:
-				filter_on_outstanding_amount.append(
-					Table("outstanding").amount_in_account_currency <= self.max_outstanding
-				)
-			else:
-				filter_on_outstanding_amount.append(
-					Table("outstanding").amount_in_account_currency >= self.max_outstanding
-				)
+		filter_on_outstanding_amount = self.get_outstanding_amount_filters(
+			Table("outstanding").amount_in_account_currency
+		)
 
 		if self.limit and self.get_invoices:
+			own_row = (ple.voucher_no == ple.against_voucher_no) & (
+				ple.voucher_type == ple.against_voucher_type
+			)
+			own_row_matches_filters = Criterion.all(
+				[own_row, *self.dimensions_filter, *self.voucher_posting_date]
+			)
+			outstanding_amount = Sum(ple.amount_in_account_currency)
 			outstanding_vouchers = (
 				qb.from_(ple)
 				.select(
 					ple.against_voucher_no.as_("voucher_no"),
-					Sum(ple.amount_in_account_currency).as_("amount_in_account_currency"),
-					Max(
-						Case().when(
-							(
-								(ple.voucher_no == ple.against_voucher_no)
-								& (ple.voucher_type == ple.against_voucher_type)
-							),
-							(ple.posting_date),
-						)
-					).as_("invoice_date"),
+					outstanding_amount.as_("amount_in_account_currency"),
+					Max(Case().when(own_row, ple.posting_date)).as_("invoice_date"),
 				)
 				.where(ple.delinked == 0)
 				.where(Criterion.all(filter_on_against_voucher_no))
 				.where(Criterion.all(self.common_filter))
-				.where(Criterion.all(self.dimensions_filter))
-				.where(Criterion.all(self.voucher_posting_date))
 				.groupby(
 					ple.account, ple.against_voucher_type, ple.against_voucher_no, ple.party_type, ple.party
 				)
 				# order by the select aliases (postgres can't ORDER BY a non-existent ple column)
 				.orderby(qb.Field("invoice_date"), qb.Field("voucher_no"))
 				# postgres HAVING can't reference a select alias; use the aggregate expression
-				.having(Sum(ple.amount_in_account_currency) > 0)
+				.having(outstanding_amount > 0)
+				.having(Criterion.all(self.get_outstanding_amount_filters(outstanding_amount)))
+				.having(Max(Case().when(own_row_matches_filters, 1).else_(0)) == 1)
 				.limit(self.limit)
 				.run()
 			)
-			if outstanding_vouchers:
-				filter_on_voucher_no.append(ple.voucher_no.isin([x[0] for x in outstanding_vouchers]))
-				filter_on_against_voucher_no.append(
-					ple.against_voucher_no.isin([x[0] for x in outstanding_vouchers])
-				)
+			if not outstanding_vouchers:
+				return
+
+			filter_on_voucher_no.append(ple.voucher_no.isin([x[0] for x in outstanding_vouchers]))
+			filter_on_against_voucher_no.append(
+				ple.against_voucher_no.isin([x[0] for x in outstanding_vouchers])
+			)
 
 		# build query for voucher amount
 		# account is grouped, not aggregated: it is a join key against the outstanding CTE below, and
@@ -2725,6 +2737,18 @@ class QueryPaymentLedger:
 		self.query_for_outstanding()
 
 		return self.voucher_outstandings
+
+	def get_outstanding_amount_filters(self, amount):
+		filters = []
+		if self.min_outstanding:
+			filters.append(
+				amount >= self.min_outstanding if self.min_outstanding > 0 else amount <= self.min_outstanding
+			)
+		if self.max_outstanding:
+			filters.append(
+				amount <= self.max_outstanding if self.max_outstanding > 0 else amount >= self.max_outstanding
+			)
+		return filters
 
 
 def create_gain_loss_journal(
