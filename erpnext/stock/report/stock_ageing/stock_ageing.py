@@ -467,14 +467,18 @@ class FIFOSlots:
 		serial_nos = get_serial_nos(row.serial_no) if row.serial_no else []
 		batch_nos = self._get_row_batch_nos(row)
 
-		# streamed rows carry their bundle's entries; rows passed in directly are looked up
+		# streamed rows carry their bundle's entries; rows passed in directly are looked up.
+		# popped, so the item details cached from this row don't keep them for the whole run
+		bundle_serial_nos = row.pop("bundle_serial_nos", None)
+		bundle_batch_nos = row.pop("bundle_batch_nos", None)
+
 		if row.serial_and_batch_bundle:
 			if row.has_serial_no:
-				serial_nos = row.bundle_serial_nos
+				serial_nos = bundle_serial_nos
 				if serial_nos is None:
 					serial_nos = sorted(get_serial_nos_from_bundle(row.serial_and_batch_bundle))
 			elif row.has_batch_no:
-				batch_nos = row.bundle_batch_nos
+				batch_nos = bundle_batch_nos
 				if batch_nos is None:
 					batch_nos = self._get_bundle_batch_nos(row.serial_and_batch_bundle)
 
