@@ -26,37 +26,38 @@ from erpnext.tests.utils import ERPNextTestSuite
 
 class TestRequestforQuotation(ERPNextTestSuite):
 	def test_supplier_gets_its_default_contact_and_email(self):
-		supplier = frappe.get_doc(
-			{
-				"doctype": "Supplier",
-				"supplier_name": "_Test RFQ Contact Supplier",
-				"supplier_group": "_Test Supplier Group",
-			}
-		).insert(ignore_if_duplicate=True)
-		contact = frappe.get_doc(
-			{
-				"doctype": "Contact",
-				"first_name": "_Test RFQ Contact",
-				"is_primary_contact": 1,
-				"email_ids": [{"email_id": "rfq.contact@example.com", "is_primary": 1}],
-				"links": [{"link_doctype": "Supplier", "link_name": supplier.name}],
-			}
-		).insert()
+		supplier, contact = make_supplier_with_contact(
+			"_Test RFQ Contact Supplier", "rfq.contact@example.com"
+		)
 
-		rfq = make_request_for_quotation(supplier_data=[{"supplier": supplier.name}], do_not_submit=True)
+		rfq = make_request_for_quotation(supplier_data=[{"supplier": supplier}], do_not_submit=True)
 
 		self.assertEqual(
-			(rfq.suppliers[0].contact, rfq.suppliers[0].email_id), (contact.name, "rfq.contact@example.com")
+			(rfq.suppliers[0].contact, rfq.suppliers[0].email_id), (contact, "rfq.contact@example.com")
 		)
 
 		rfq = make_request_for_quotation(
-			supplier_data=[{"supplier": supplier.name, "email_id": "rfq.other@example.com"}],
+			supplier_data=[{"supplier": supplier, "email_id": "rfq.other@example.com"}],
 			do_not_submit=True,
 		)
 		rfq.save()
 
 		self.assertEqual(
 			(rfq.suppliers[0].contact, rfq.suppliers[0].email_id), (None, "rfq.other@example.com")
+		)
+
+	def test_supplier_change_refills_contact_and_email(self):
+		supplier, _ = make_supplier_with_contact("_Test RFQ Contact Supplier", "rfq.contact@example.com")
+		new_supplier, new_contact = make_supplier_with_contact(
+			"_Test RFQ New Supplier", "rfq.new@example.com"
+		)
+		rfq = make_request_for_quotation(supplier_data=[{"supplier": supplier}], do_not_submit=True)
+
+		rfq.suppliers[0].supplier = new_supplier
+		rfq.save()
+
+		self.assertEqual(
+			(rfq.suppliers[0].contact, rfq.suppliers[0].email_id), (new_contact, "rfq.new@example.com")
 		)
 
 	def test_rfq_qty(self):
@@ -650,6 +651,22 @@ def make_request_for_quotation(**args) -> "RequestforQuotation":
 			rfq.submit()
 
 	return rfq
+
+
+def make_supplier_with_contact(supplier_name, email_id):
+	supplier = frappe.get_doc(
+		{"doctype": "Supplier", "supplier_name": supplier_name, "supplier_group": "_Test Supplier Group"}
+	).insert(ignore_if_duplicate=True)
+	contact = frappe.get_doc(
+		{
+			"doctype": "Contact",
+			"first_name": supplier_name,
+			"is_primary_contact": 1,
+			"email_ids": [{"email_id": email_id, "is_primary": 1}],
+			"links": [{"link_doctype": "Supplier", "link_name": supplier.name}],
+		}
+	).insert()
+	return supplier.name, contact.name
 
 
 def get_supplier_data():
