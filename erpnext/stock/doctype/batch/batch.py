@@ -135,7 +135,7 @@ class Batch(Document):
 		if self.batch_id:
 			return
 
-		create_new_batch, batch_number_series = frappe.db.get_value(
+		create_new_batch, batch_number_series = frappe.get_cached_value(
 			"Item", self.item, ["create_new_batch", "batch_number_series"]
 		)
 
@@ -166,7 +166,7 @@ class Batch(Document):
 		self.validate_from_to_dates("manufacturing_date", "expiry_date")
 
 	def item_has_batch_enabled(self):
-		if frappe.db.get_value("Item", self.item, "has_batch_no") == 0:
+		if frappe.get_cached_value("Item", self.item, "has_batch_no") == 0:
 			frappe.throw(_("The selected item cannot have Batch"))
 
 	@frappe.whitelist()
@@ -200,7 +200,9 @@ class Batch(Document):
 			and self.reference_name
 			and frappe.get_meta(self.reference_doctype).has_field("company")
 		):
-			if company := frappe.db.get_value(self.reference_doctype, self.reference_name, "company"):
+			if company := frappe.db.get_value(
+				self.reference_doctype, self.reference_name, "company", cache=True
+			):
 				return company
 
 		return erpnext.get_default_company()
@@ -239,7 +241,7 @@ class Batch(Document):
 		self.manufacturing_date = self.manufacturing_date or today()
 
 	def set_expiry_date(self):
-		has_expiry_date, shelf_life_in_days = frappe.db.get_value(
+		has_expiry_date, shelf_life_in_days = frappe.get_cached_value(
 			"Item", self.item, ["has_expiry_date", "shelf_life_in_days"]
 		)
 
@@ -485,7 +487,7 @@ def validate_serial_no_with_batch(serial_nos, item_code):
 
 
 def make_batch(kwargs):
-	if frappe.db.get_value("Item", kwargs.item, "has_batch_no"):
+	if frappe.get_cached_value("Item", kwargs.item, "has_batch_no"):
 		kwargs.doctype = "Batch"
 		# auto-created like serial nos, so the voucher's user needs no Batch permissions
 		return frappe.get_doc(kwargs).insert(ignore_permissions=True).name
