@@ -538,6 +538,8 @@ class TransactionBase(StatusUpdater):
 		"""Fetch the row's item details other than its price, keeping the values sent with the item."""
 		for fieldname in ITEM_SPECIFIC_FIELDS:
 			item_obj.set(fieldname, None)
+		# the fetch only gives a total weight for an item with a weight
+		item_obj.total_weight = 0
 		# fetch the details for the values sent with the item, such as its UOM
 		item_obj.update(sent_values)
 
