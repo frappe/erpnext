@@ -8,11 +8,7 @@ from frappe.model.document import Document
 from frappe.model.mapper import get_mapped_doc
 from frappe.query_builder import Case
 from frappe.query_builder.functions import IfNull, Sum
-<<<<<<< HEAD
-from frappe.utils import flt, getdate
-=======
-from frappe.utils import cint, flt, formatdate, getdate, today
->>>>>>> 9b60520 (fix: treat a "0" against blanket order as unticked)
+from frappe.utils import cint, flt, getdate
 
 from erpnext.setup.doctype.terms_and_conditions.terms_and_conditions import validate_terms_and_conditions
 from erpnext.stock.doctype.item.item import get_item_defaults
@@ -312,18 +308,7 @@ def validate_against_blanket_order(order_doc):
 	if order_doc.doctype in ORDER_TYPE_BY_DOCTYPE:
 		order_data = {}
 		for item in order_doc.get("items"):
-<<<<<<< HEAD
-<<<<<<< HEAD
 			if item.against_blanket_order and item.blanket_order:
-=======
-			if item.blanket_order and not item.against_blanket_order:
-				# unticked rows no longer count against the blanket order, as the form clears them
-				item.blanket_order = item.blanket_order_rate = None
-
-=======
->>>>>>> 73c329f (fix: clear unticked blanket orders before pricing the rows)
-			if item.blanket_order:
->>>>>>> 29966fd (fix: clear the blanket order of rows not ordered against it)
 				stock_qty = flt(item.qty) * (flt(item.conversion_factor) or 1)
 				item_data = order_data.setdefault(item.blanket_order, {})
 				item_data[item.item_code] = item_data.get(item.item_code, 0) + stock_qty
