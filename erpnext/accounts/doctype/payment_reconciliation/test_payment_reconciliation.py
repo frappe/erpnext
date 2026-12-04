@@ -43,7 +43,7 @@ class TestPaymentReconciliation(ERPNextTestSuite):
 		self.advance_payable_account = "Advance Paid - _TC"
 		self.income_account = "Sales - _TC"
 		self.expense_account = "Cost of Goods Sold - _TC"
-		self.warehouse = "All Warehouses - _TC"
+		self.warehouse = "_Test Warehouse - _TC"
 		self.customer_usd = "_Test Customer USD"
 		self.debtors_usd = "_Test Receivable USD - _TC"
 		self.creditors_usd = "_Test Payable USD - _TC"
