@@ -825,7 +825,10 @@ erpnext.bom.BomController = class BomController extends erpnext.TransactionContr
 			child.do_not_explode = 1;
 		}
 
-		get_bom_material_detail(doc, cdt, cdn, secondary_items);
+		// percentage quantities are in the row's UOM, which the new item resets
+		Promise.resolve(get_bom_material_detail(doc, cdt, cdn, secondary_items)).then(() =>
+			erpnext.bom.set_qty_from_percentage(this.frm)
+		);
 	}
 
 	buying_price_list() {
