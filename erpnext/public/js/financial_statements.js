@@ -401,12 +401,13 @@ erpnext.financial_statements = {
 	get_accounting_dimension_options: function () {
 		const options = ["", "Cost Center", "Project"];
 		frappe
-			.call({
-				method: "erpnext.accounts.doctype.accounting_dimension.accounting_dimension.get_dimensions_for_user",
-				type: "GET",
-			})
-			.then((r) => {
-				r.message[0].forEach((dimension) => {
+			.xcall(
+				"erpnext.accounts.doctype.accounting_dimension.accounting_dimension.get_dimensions_for_user",
+				{},
+				"GET"
+			)
+			.then(([dimensions]) => {
+				dimensions.forEach((dimension) => {
 					options.push(dimension.document_type);
 				});
 			});
