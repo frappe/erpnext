@@ -1684,9 +1684,13 @@ class TestBOM(ERPNextTestSuite):
 			do_not_submit=True,
 		)
 		bom.routing = second.name
+		bom.track_semi_finished_goods = 1
 		bom.save()
 
-		self.assertEqual([row.time_in_mins for row in bom.operations], [90])
+		self.assertEqual(
+			[(row.time_in_mins, row.finished_good, row.is_final_finished_good) for row in bom.operations],
+			[(90, "_Test FG Item", 1)],
+		)
 
 	def test_bom_tree_returns_item_image_as_stored(self):
 		from erpnext.manufacturing.doctype.bom.mapper import get_children
