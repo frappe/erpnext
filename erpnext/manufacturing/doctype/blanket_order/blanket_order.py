@@ -82,12 +82,13 @@ class BlanketOrder(Document):
 
 	def set_missing_rates(self):
 		"""Rows sent without a rate take it from the price list, as the form does."""
+		config = blanket_order_pricing.get_order_type_config(self.blanket_order_type)
 		rows = {row.name: row for row in self.items if row.item_code and row.rate in (None, "")}
-		if not rows:
+		if not rows or not self.get(config["price_list_field"]):
 			return
 
 		if not self.flags.ignore_permissions:
-			party_field = blanket_order_pricing.get_order_type_config(self.blanket_order_type)["party_field"]
+			party_field = config["party_field"]
 			validate_pricing_parties(frappe._dict({party_field: self.get(party_field)}))
 
 		for rate_details in blanket_order_pricing.get_price_list_rates(self):
