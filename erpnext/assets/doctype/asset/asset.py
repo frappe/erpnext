@@ -232,9 +232,9 @@ class Asset(AccountsController):
 			update_modified=False,
 		)
 		if self.calculate_depreciation:
+			self.set_depreciation_rate()
 			for d in self.finance_books:
 				d.db_set("value_after_depreciation", self.value_after_depreciation)
-			self.set_depreciation_rate()
 		else:
 			self.finance_books = []
 
@@ -694,8 +694,7 @@ class Asset(AccountsController):
 			self.validate_asset_finance_books(d)
 			if self.is_derived_rate_unchanged(d):
 				# the stored rate came from the old values, so derive it again from the new ones
-				d.rate_of_depreciation = 0
-				d.db_set("rate_of_depreciation", self.get_depreciation_rate(d), update_modified=False)
+				d.db_set("rate_of_depreciation", self.get_initial_depreciation_rate(d), update_modified=False)
 
 			d.db_set(
 				"is_rate_of_depreciation_entered",
