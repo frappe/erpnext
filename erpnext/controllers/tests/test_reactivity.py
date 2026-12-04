@@ -263,6 +263,19 @@ class TestReactivity(ERPNextTestSuite):
 		# FIFO cost of the 5 units that leave on the posting date, not the queue average of 150
 		self.assertEqual(row.rate, 100)
 
+	def test_item_change_on_save_fetches_the_new_item_details_but_not_its_price(self):
+		sales_order, new_item = make_order_with_changed_item()
+		previous_price = (sales_order.items[0].price_list_rate, sales_order.items[0].rate)
+
+		sales_order.save()
+
+		item = sales_order.items[0]
+		self.assertEqual(
+			(item.item_name, item.uom, item.conversion_factor, item.stock_qty),
+			(new_item.item_name, "Box", 12, 24),
+		)
+		self.assertEqual((item.price_list_rate, item.rate), previous_price)
+
 	def test_item_change_on_save_keeps_values_sent_with_it(self):
 		sales_order, _new_item = make_order_with_changed_item()
 		sales_order.items[0].update({"rate": 77, "qty": 3})
