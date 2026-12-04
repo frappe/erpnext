@@ -2051,12 +2051,6 @@ erpnext.TransactionController = class TransactionController extends erpnext.taxe
 					"discount_percentage" : d.discount_percentage,
 					"discount_amount" : d.discount_amount,
 				});
-
-				// if doctype is Quotation Item / Sales Order Iten then add Margin Type and rate in item_list
-				if (in_list(["Quotation Item", "Sales Order Item", "Delivery Note Item", "Sales Invoice Item",  "Purchase Invoice Item", "Purchase Order Item", "Purchase Receipt Item"]), d.doctype) {
-					item_list[0]["margin_type"] = d.margin_type;
-					item_list[0]["margin_rate_or_amount"] = d.margin_rate_or_amount;
-				}
 			}
 		};
 
