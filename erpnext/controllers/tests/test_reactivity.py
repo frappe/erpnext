@@ -283,6 +283,16 @@ class TestReactivity(ERPNextTestSuite):
 		item = sales_order.items[0]
 		self.assertEqual((item.uom, item.rate, item.qty), ("Box", 77, 3))
 
+	def test_item_change_on_save_keeps_the_pricing_sent_with_it(self):
+		sales_order, _new_item = make_order_with_changed_item()
+		sales_order.items[0].rate = 50
+
+		sales_order.save()
+
+		# the new item's details are fetched, not its price
+		item = sales_order.items[0]
+		self.assertEqual((item.uom, item.stock_qty, item.price_list_rate, item.rate), ("Box", 24, 0, 50))
+
 	def test_item_change_on_save_keeps_the_details_the_form_fetched(self):
 		sales_order, _new_item = make_order_with_changed_item()
 		sales_order.process_item_selection(1, reset_item_details=True)
