@@ -4,18 +4,15 @@
 import frappe
 from frappe.utils import add_days, today
 
-<<<<<<< HEAD
 from erpnext.accounts.doctype.journal_entry.test_journal_entry import make_journal_entry
 from erpnext.controllers.stock_controller import (
 	show_accounting_ledger_preview,
 	show_stock_ledger_preview,
 )
-from erpnext.stock.doctype.purchase_receipt.test_purchase_receipt import make_purchase_receipt
-=======
 from erpnext.selling.doctype.product_bundle.test_product_bundle import make_product_bundle
 from erpnext.selling.doctype.sales_order.test_sales_order import make_sales_order
 from erpnext.stock.doctype.item.test_item import make_item
->>>>>>> d2a3b83 (test: group warehouse on packed item rows is rejected)
+from erpnext.stock.doctype.purchase_receipt.test_purchase_receipt import make_purchase_receipt
 from erpnext.tests.utils import ERPNextTestSuite
 
 
@@ -85,7 +82,6 @@ class TestLedgerPreviewPermission(ERPNextTestSuite):
 
 
 class TestStockControllerConversions(ERPNextTestSuite):
-<<<<<<< HEAD
 	@staticmethod
 	def _cancel_and_delete(doctype, name):
 		if not frappe.db.exists(doctype, name):
@@ -94,11 +90,10 @@ class TestStockControllerConversions(ERPNextTestSuite):
 		if doc.docstatus == 1:
 			doc.cancel()
 		frappe.delete_doc(doctype, name, force=1)
-=======
+
 	def test_group_warehouse_on_rows_is_rejected(self):
 		so = make_sales_order(warehouse="All Warehouses - _TC", do_not_save=True)
 		self.assertRaisesRegex(frappe.ValidationError, "Group node warehouse", so.insert)
->>>>>>> 7b28049 (test: group warehouse on transaction rows is rejected)
 
 	def test_group_warehouse_on_packed_items_is_rejected(self):
 		bundle = make_item(properties={"is_stock_item": 0}).name
