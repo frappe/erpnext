@@ -7298,7 +7298,14 @@ def make_item_for_si(item_code, properties=None):
 
 
 def set_advance_flag(company, flag, default_account):
-	frappe.db.set_value("Company", company, "book_advance_payments_in_separate_party_account", flag)
+	frappe.db.set_value(
+		"Company",
+		company,
+		{
+			"book_advance_received_in_separate_party_account": flag,
+			"book_advance_paid_in_separate_party_account": flag,
+		},
+	)
 	set_default_account(company, ADVANCE_RECEIVED, default_account)
 
 

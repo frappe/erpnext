@@ -81,7 +81,8 @@
   "column_break_dcdl",
   "default_deferred_expense_account",
   "advance_payments_section",
-  "book_advance_payments_in_separate_party_account",
+  "book_advance_received_in_separate_party_account",
+  "book_advance_paid_in_separate_party_account",
   "reconcile_on_advance_payment_date",
   "reconciliation_takes_effect_on",
   "column_break_fwcf",
@@ -848,26 +849,22 @@
    "label": "Advance Payments"
   },
   {
-   "depends_on": "eval:doc.book_advance_payments_in_separate_party_account",
    "description": "Only 'Payment Entries' made against this advance account are supported.",
    "documentation_url": "https://docs.erpnext.com/docs/user/manual/en/advance-in-separate-party-account",
    "fieldname": "default_advance_received_account",
    "fieldtype": "Link",
    "ignore_user_permissions": 1,
    "label": "Default Advance Received Account",
-   "mandatory_depends_on": "book_advance_payments_as_liability",
    "no_copy": 1,
    "options": "Account"
   },
   {
-   "depends_on": "eval:doc.book_advance_payments_in_separate_party_account",
    "description": "Only 'Payment Entries' made against this advance account are supported.",
    "documentation_url": "https://docs.erpnext.com/docs/user/manual/en/advance-in-separate-party-account",
    "fieldname": "default_advance_paid_account",
    "fieldtype": "Link",
    "ignore_user_permissions": 1,
    "label": "Default Advance Paid Account",
-   "mandatory_depends_on": "book_advance_payments_as_liability",
    "no_copy": 1,
    "options": "Account"
   },
@@ -877,10 +874,17 @@
   },
   {
    "default": "0",
-   "description": "Enabling this option will allow you to record - <br><br> 1. Advances Received in a <b>Liability Account</b> instead of the <b>Asset Account</b><br><br>2. Advances Paid in an <b>Asset Account</b> instead of the <b> Liability Account</b>",
-   "fieldname": "book_advance_payments_in_separate_party_account",
+   "description": "Tick <b>Book Advance Payments in Separate Party Account</b> on new Payment Entries for customers, so advances received are recorded in a <b>Liability Account</b> instead of the <b>Receivable Account</b>. Users can change it on each payment.",
+   "fieldname": "book_advance_received_in_separate_party_account",
    "fieldtype": "Check",
-   "label": "Book Advance Payments in Separate Party Account"
+   "label": "Book Advances Received in Separate Party Account"
+  },
+  {
+   "default": "0",
+   "description": "Tick <b>Book Advance Payments in Separate Party Account</b> on new Payment Entries for suppliers, so advances paid are recorded in an <b>Asset Account</b> instead of the <b>Payable Account</b>. Users can change it on each payment.",
+   "fieldname": "book_advance_paid_in_separate_party_account",
+   "fieldtype": "Check",
+   "label": "Book Advances Paid in Separate Party Account"
   },
   {
    "fieldname": "exchange_rate_revaluation_settings_section",
@@ -929,7 +933,7 @@
   },
   {
    "default": "0",
-   "depends_on": "eval: doc.book_advance_payments_in_separate_party_account",
+   "depends_on": "eval:doc.book_advance_received_in_separate_party_account || doc.book_advance_paid_in_separate_party_account || doc.default_advance_received_account || doc.default_advance_paid_account",
    "description": "If <b>Enabled</b> - Reconciliation happens on the <b>Advance Payment posting date</b><br>\nIf <b>Disabled</b> - Reconciliation happens on oldest of 2 Dates: <b>Invoice Date</b> or the <b>Advance Payment posting date</b><br>\n",
    "fieldname": "reconcile_on_advance_payment_date",
    "fieldtype": "Check",
@@ -1160,7 +1164,7 @@
  "image_field": "company_logo",
  "is_tree": 1,
  "links": [],
- "modified": "2026-09-06 12:00:00.000000",
+ "modified": "2026-12-04 16:14:40.265351",
  "modified_by": "Administrator",
  "module": "Setup",
  "name": "Company",

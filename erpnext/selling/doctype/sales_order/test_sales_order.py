@@ -3844,7 +3844,8 @@ class TestSalesOrder(ERPNextTestSuite):
 	def test_invoice_cancellation_retains_advance_payment_request(self, mocked_get_payment_url):
 		frappe.db.set_single_value("Accounts Settings", "unlink_payment_on_cancellation_of_invoice", 1)
 		company = frappe.get_doc("Company", "_Test Company")
-		company.book_advance_payments_in_separate_party_account = 0
+		company.book_advance_received_in_separate_party_account = 0
+		company.book_advance_paid_in_separate_party_account = 0
 		company.save()
 		so = make_sales_order(qty=1, rate=100)
 		pr = make_payment_request(

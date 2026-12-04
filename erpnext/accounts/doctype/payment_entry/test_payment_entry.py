@@ -3186,7 +3186,14 @@ class TestPaymentEntry(ERPNextTestSuite):
 			account_type="Receivable",
 		)
 
-		frappe.db.set_value("Company", company, "book_advance_payments_in_separate_party_account", 1)
+		frappe.db.set_value(
+			"Company",
+			company,
+			{
+				"book_advance_received_in_separate_party_account": 1,
+				"book_advance_paid_in_separate_party_account": 1,
+			},
+		)
 		set_default_account(company, ADVANCE_RECEIVED, advance_account)
 		# Advance Payment
 		pe = create_payment_entry(
@@ -3307,7 +3314,14 @@ class TestPaymentEntry(ERPNextTestSuite):
 			account_type="Payable",
 		)
 
-		frappe.db.set_value("Company", company, "book_advance_payments_in_separate_party_account", 1)
+		frappe.db.set_value(
+			"Company",
+			company,
+			{
+				"book_advance_received_in_separate_party_account": 1,
+				"book_advance_paid_in_separate_party_account": 1,
+			},
+		)
 		set_default_account(company, ADVANCE_PAID, advance_account)
 
 		po = create_purchase_order(supplier="_Test Supplier")
@@ -3524,7 +3538,14 @@ class TestPaymentEntry(ERPNextTestSuite):
 			account_type="Receivable",
 		)
 
-		frappe.db.set_value("Company", company, "book_advance_payments_in_separate_party_account", 1)
+		frappe.db.set_value(
+			"Company",
+			company,
+			{
+				"book_advance_received_in_separate_party_account": 1,
+				"book_advance_paid_in_separate_party_account": 1,
+			},
+		)
 		set_default_account(company, ADVANCE_RECEIVED, advance_account)
 		# Reverse Payment(essentially an Invoice)
 		reverse_pe = create_payment_entry(
@@ -3642,7 +3663,14 @@ class TestPaymentEntry(ERPNextTestSuite):
 		)
 
 		# Enable Advance in separate party account
-		frappe.db.set_value("Company", company, "book_advance_payments_in_separate_party_account", 1)
+		frappe.db.set_value(
+			"Company",
+			company,
+			{
+				"book_advance_received_in_separate_party_account": 1,
+				"book_advance_paid_in_separate_party_account": 1,
+			},
+		)
 		set_default_account(company, ADVANCE_RECEIVED, advance_account)
 		# Advance Payment
 		adv = create_payment_entry(
@@ -3663,7 +3691,14 @@ class TestPaymentEntry(ERPNextTestSuite):
 		self.assertNotEqual(gl_with_opening_set, [])
 
 		# Disable Advance in separate party account
-		frappe.db.set_value("Company", company, "book_advance_payments_in_separate_party_account", 0)
+		frappe.db.set_value(
+			"Company",
+			company,
+			{
+				"book_advance_received_in_separate_party_account": 0,
+				"book_advance_paid_in_separate_party_account": 0,
+			},
+		)
 		set_default_account(company, ADVANCE_RECEIVED, None)
 		payment = create_payment_entry(
 			party_type="Customer",
@@ -3680,6 +3715,177 @@ class TestPaymentEntry(ERPNextTestSuite):
 		)
 		# 'Is Opening' should always be 'No' for normal advance payments
 		self.assertEqual(gl_with_opening_set, [])
+
+	def test_advance_received_in_separate_account_only(self):
+		advance_received = create_account(
+			parent_account="Current Liabilities - _TC",
+			account_name="Customer Advances",
+			company="_Test Company",
+			account_type="Receivable",
+		)
+		frappe.db.set_value(
+			"Company",
+			"_Test Company",
+			{
+				"book_advance_received_in_separate_party_account": 1,
+				"book_advance_paid_in_separate_party_account": 0,
+				"default_advance_received_account": advance_received,
+				"default_advance_paid_account": None,
+			},
+		)
+
+		receipt = create_payment_entry(
+			party_type="Customer",
+			party="_Test Customer",
+			payment_type="Receive",
+			paid_from="Debtors - _TC",
+			paid_to="_Test Cash - _TC",
+			save=True,
+		)
+		self.assertEqual(receipt.paid_from, advance_received)
+		self.assertTrue(receipt.book_advance_payments_in_separate_party_account)
+
+		# No paid account is set, so this would throw if the received flag leaked to suppliers.
+		payment = create_payment_entry(save=True)
+		self.assertEqual(payment.paid_to, "Creditors - _TC")
+		self.assertFalse(payment.book_advance_payments_in_separate_party_account)
+
+		# Submitted on insert, so set_liability_account() only sets the flag.
+		direct_receipt = create_payment_entry(
+			party_type="Customer",
+			party="_Test Customer",
+			payment_type="Receive",
+			paid_from=advance_received,
+			paid_to="_Test Cash - _TC",
+		)
+		direct_receipt.submit()
+		self.assertTrue(direct_receipt.book_advance_payments_in_separate_party_account)
+
+		direct_payment = create_payment_entry()
+		direct_payment.submit()
+		self.assertFalse(direct_payment.book_advance_payments_in_separate_party_account)
+
+	def test_advance_paid_in_separate_account_only(self):
+		advance_paid = create_account(
+			parent_account="Current Assets - _TC",
+			account_name="Supplier Advances",
+			company="_Test Company",
+			account_type="Payable",
+		)
+		frappe.db.set_value(
+			"Company",
+			"_Test Company",
+			{
+				"book_advance_received_in_separate_party_account": 0,
+				"book_advance_paid_in_separate_party_account": 1,
+				"default_advance_received_account": None,
+				"default_advance_paid_account": advance_paid,
+			},
+		)
+
+		payment = create_payment_entry(save=True)
+		self.assertEqual(payment.paid_to, advance_paid)
+		self.assertTrue(payment.book_advance_payments_in_separate_party_account)
+
+		receipt = create_payment_entry(
+			party_type="Customer",
+			party="_Test Customer",
+			payment_type="Receive",
+			paid_from="Debtors - _TC",
+			paid_to="_Test Cash - _TC",
+			save=True,
+		)
+		self.assertEqual(receipt.paid_from, "Debtors - _TC")
+		self.assertFalse(receipt.book_advance_payments_in_separate_party_account)
+
+	def test_separate_account_advance_found_after_flag_turned_off(self):
+		advance_paid = create_account(
+			parent_account="Current Assets - _TC",
+			account_name="Supplier Advances",
+			company="_Test Company",
+			account_type="Payable",
+		)
+		frappe.db.set_value(
+			"Company",
+			"_Test Company",
+			{"book_advance_paid_in_separate_party_account": 1, "default_advance_paid_account": advance_paid},
+		)
+		advance = create_payment_entry(save=True, submit=True)
+
+		frappe.db.set_value("Company", "_Test Company", "book_advance_paid_in_separate_party_account", 0)
+		pi = make_purchase_invoice(do_not_save=True)
+		advances = [d.reference_name for d in pi.get_advance_entries()]
+		self.assertIn(advance.name, advances)
+
+	def test_both_sides_on_book_each_advance_in_its_own_account(self):
+		advance_received = create_account(
+			parent_account="Current Liabilities - _TC",
+			account_name="Both Sides Advance Received",
+			company="_Test Company",
+			account_type="Receivable",
+		)
+		company = frappe.get_doc("Company", "_Test Company")
+		company.update(
+			{
+				"book_advance_received_in_separate_party_account": 1,
+				"book_advance_paid_in_separate_party_account": 1,
+				"default_advance_received_account": advance_received,
+				"default_advance_paid_account": None,
+			}
+		)
+		company.save()
+
+		received = create_payment_entry(
+			payment_type="Receive",
+			party_type="Customer",
+			party="_Test Customer",
+			paid_from="Debtors - _TC",
+			paid_to="_Test Bank - _TC",
+			save=True,
+		)
+		self.assertEqual(received.paid_from, advance_received)
+		self.assertTrue(received.book_advance_payments_in_separate_party_account)
+
+		# Paid side is on with no advance account anywhere: refuse rather than book it as a normal payment.
+		with self.assertRaisesRegex(frappe.ValidationError, "Default Advance Paid Account"):
+			create_payment_entry(save=True)
+
+		advance_paid = create_account(
+			parent_account="Current Assets - _TC",
+			account_name="Both Sides Advance Paid",
+			company="_Test Company",
+			account_type="Payable",
+		)
+		company.default_advance_paid_account = advance_paid
+		company.save()
+		paid = create_payment_entry(save=True)
+		self.assertEqual(paid.paid_to, advance_paid)
+		self.assertTrue(paid.book_advance_payments_in_separate_party_account)
+
+		# Each account is checked against its own side.
+		company.default_advance_paid_account = advance_received
+		with self.assertRaisesRegex(frappe.ValidationError, "invalid"):
+			company.save()
+
+	def test_party_details_give_the_form_the_flag_of_its_side(self):
+		from erpnext.accounts.doctype.payment_entry.payment_entry import get_party_details
+
+		frappe.db.set_value(
+			"Company",
+			"_Test Company",
+			{
+				"book_advance_received_in_separate_party_account": 1,
+				"book_advance_paid_in_separate_party_account": 0,
+			},
+		)
+		flag = "book_advance_payments_in_separate_party_account"
+		for party_type, party, expected in (
+			("Customer", "_Test Customer", True),
+			("Supplier", "_Test Supplier", False),
+			("Employee", make_employee("party_details_flag@example.com", company="_Test Company"), False),
+		):
+			details = get_party_details("_Test Company", party_type, party, nowdate())
+			self.assertEqual(details[flag], expected, party_type)
 
 	@ERPNextTestSuite.change_settings("Accounts Settings", {"delete_linked_ledger_entries": 1})
 	def test_delete_linked_exchange_gain_loss_journal(self):

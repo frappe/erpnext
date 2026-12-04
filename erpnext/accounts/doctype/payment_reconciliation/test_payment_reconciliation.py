@@ -2332,7 +2332,14 @@ class TestPaymentReconciliation(ERPNextTestSuite):
 		"""
 		Reconcile an Advance payment against reverse payment, for a supplier.
 		"""
-		frappe.db.set_value("Company", self.company, "book_advance_payments_in_separate_party_account", 1)
+		frappe.db.set_value(
+			"Company",
+			self.company,
+			{
+				"book_advance_received_in_separate_party_account": 1,
+				"book_advance_paid_in_separate_party_account": 1,
+			},
+		)
 		set_default_account(self.company, ADVANCE_PAID, self.advance_payable_account)
 
 		self.supplier = "_Test Supplier"
@@ -2456,7 +2463,8 @@ class TestPaymentReconciliation(ERPNextTestSuite):
 			"Company",
 			self.company,
 			{
-				"book_advance_payments_in_separate_party_account": 1,
+				"book_advance_received_in_separate_party_account": 1,
+				"book_advance_paid_in_separate_party_account": 1,
 				"reconciliation_takes_effect_on": "Advance Payment Date",
 			},
 		)
@@ -2506,7 +2514,8 @@ class TestPaymentReconciliation(ERPNextTestSuite):
 			self.company,
 			[
 				"reconciliation_takes_effect_on",
-				"book_advance_payments_in_separate_party_account",
+				"book_advance_received_in_separate_party_account",
+				"book_advance_paid_in_separate_party_account",
 			],
 			as_dict=True,
 		)
@@ -2515,7 +2524,8 @@ class TestPaymentReconciliation(ERPNextTestSuite):
 			"Company",
 			self.company,
 			{
-				"book_advance_payments_in_separate_party_account": 1,
+				"book_advance_received_in_separate_party_account": 1,
+				"book_advance_paid_in_separate_party_account": 1,
 				"reconciliation_takes_effect_on": "Oldest Of Invoice Or Advance",
 			},
 		)
@@ -2567,7 +2577,8 @@ class TestPaymentReconciliation(ERPNextTestSuite):
 			"Company",
 			self.company,
 			{
-				"book_advance_payments_in_separate_party_account": 1,
+				"book_advance_received_in_separate_party_account": 1,
+				"book_advance_paid_in_separate_party_account": 1,
 				"reconciliation_takes_effect_on": "Oldest Of Invoice Or Advance",
 			},
 		)
@@ -2676,7 +2687,8 @@ class TestPaymentReconciliation(ERPNextTestSuite):
 			"Company",
 			self.company,
 			{
-				"book_advance_payments_in_separate_party_account": 1,
+				"book_advance_received_in_separate_party_account": 1,
+				"book_advance_paid_in_separate_party_account": 1,
 				"reconciliation_takes_effect_on": "Oldest Of Invoice Or Advance",
 			},
 		)
@@ -2904,7 +2916,8 @@ class TestPaymentReconciliation(ERPNextTestSuite):
 			"Company",
 			self.company,
 			{
-				"book_advance_payments_in_separate_party_account": 1,
+				"book_advance_received_in_separate_party_account": 1,
+				"book_advance_paid_in_separate_party_account": 1,
 				"reconciliation_takes_effect_on": "Reconciliation Date",
 			},
 		)
@@ -3003,7 +3016,8 @@ class TestPaymentReconciliation(ERPNextTestSuite):
 			"Company",
 			self.company,
 			[
-				"book_advance_payments_in_separate_party_account",
+				"book_advance_received_in_separate_party_account",
+				"book_advance_paid_in_separate_party_account",
 				"reconciliation_takes_effect_on",
 			],
 			as_dict=True,
@@ -3023,7 +3037,8 @@ class TestPaymentReconciliation(ERPNextTestSuite):
 			"Company",
 			self.company,
 			{
-				"book_advance_payments_in_separate_party_account": 1,
+				"book_advance_received_in_separate_party_account": 1,
+				"book_advance_paid_in_separate_party_account": 1,
 				"reconciliation_takes_effect_on": "Oldest Of Invoice Or Advance",
 			},
 		)

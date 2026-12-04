@@ -738,7 +738,6 @@
    "default": "0",
    "depends_on": "book_advance_payments_in_separate_party_account",
    "description": "Enabled when the Company books advances in a separate account and this payment is an advance.",
-   "fetch_from": "company.book_advance_payments_in_separate_party_account",
    "fieldname": "book_advance_payments_in_separate_party_account",
    "fieldtype": "Check",
    "label": "Book Advance Payments in Separate Party Account",
@@ -918,7 +917,7 @@
    "table_fieldname": "payment_entries"
   }
  ],
- "modified": "2026-11-26 02:05:51.335246",
+ "modified": "2026-12-03 14:03:02.772070",
  "modified_by": "Administrator",
  "module": "Accounts",
  "name": "Payment Entry",

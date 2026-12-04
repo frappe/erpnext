@@ -768,6 +768,8 @@ frappe.ui.form.on("Payment Entry", {
 			}
 		});
 
+		frm.set_value("book_advance_payments_in_separate_party_account", 0);
+
 		if (frm.doc.party) {
 			$.each(
 				[
@@ -826,6 +828,11 @@ frappe.ui.form.on("Payment Entry", {
 				callback: function (r, rt) {
 					if (r.message) {
 						frappe.run_serially([
+							() =>
+								frm.set_value(
+									"book_advance_payments_in_separate_party_account",
+									cint(r.message.book_advance_payments_in_separate_party_account)
+								),
 							() => {
 								if (frm.doc.payment_type == "Receive") {
 									frm.set_value("paid_from", r.message.party_account);

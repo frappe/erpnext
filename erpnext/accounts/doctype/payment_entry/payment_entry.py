@@ -346,18 +346,20 @@ class PaymentEntry(AccountsController):
 			self.repost_accounting_entries()
 
 	def set_liability_account(self):
+		if self.payment_type == "Internal Transfer":
+			return
+
 		# Auto setting liability account should only be done during 'draft' status
-		if self.docstatus > 0 or self.payment_type == "Internal Transfer":
+		if self.docstatus > 0:
+			# Submitted on insert: keep the account as given, but flag it as the company does.
+			if self.is_new():
+				self.book_advance_payments_in_separate_party_account = (
+					self.company_books_advance_in_separate_account()
+				)
 			return
 
 		self.book_advance_payments_in_separate_party_account = False
-		if self.party_type not in ("Customer", "Supplier"):
-			self.is_opening = "No"
-			return
-
-		if not frappe.db.get_value(
-			"Company", self.company, "book_advance_payments_in_separate_party_account"
-		):
+		if not self.company_books_advance_in_separate_account():
 			self.is_opening = "No"
 			return
 
@@ -407,6 +409,9 @@ class PaymentEntry(AccountsController):
 			),
 			alert=True,
 		)
+
+	def company_books_advance_in_separate_account(self) -> bool:
+		return company_books_advance_in_separate_account(self.company, self.party_type)
 
 	def on_cancel(self):
 		self.ignore_linked_doctypes = (
@@ -2795,7 +2800,19 @@ def get_party_details(company: str, party_type: str, party: str, date: str, cost
 		"party_account_currency": account_currency,
 		"party_bank_account": party_bank_account,
 		"bank_account": bank_account,
+		"book_advance_payments_in_separate_party_account": company_books_advance_in_separate_account(
+			company, party_type
+		),
 	}
+
+
+def company_books_advance_in_separate_account(company: str, party_type: str) -> bool:
+	"""Customer advances follow the received setting, supplier advances the paid setting."""
+	flag = {
+		"Customer": "book_advance_received_in_separate_party_account",
+		"Supplier": "book_advance_paid_in_separate_party_account",
+	}.get(party_type)
+	return bool(flag and frappe.db.get_value("Company", company, flag))
 
 
 @frappe.whitelist()

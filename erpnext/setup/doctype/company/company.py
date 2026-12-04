@@ -59,7 +59,8 @@ class Company(NestedSet):
 		auto_err_frequency: DF.Literal["Daily", "Weekly", "Monthly"]
 		auto_exchange_rate_revaluation: DF.Check
 		bank_charges_account: DF.Link | None
-		book_advance_payments_in_separate_party_account: DF.Check
+		book_advance_paid_in_separate_party_account: DF.Check
+		book_advance_received_in_separate_party_account: DF.Check
 		capital_work_in_progress_account: DF.Link | None
 		chart_of_accounts: DF.Literal[None]
 		company_description: DF.TextEditor | None

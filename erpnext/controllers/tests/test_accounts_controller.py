@@ -62,7 +62,14 @@ class TestAccountsController(ERPNextTestSuite):
 		frappe.flags.is_reverse_depr_entry = False
 
 	def setup_advance_accounts_in_party_master(self):
-		frappe.db.set_value("Company", self.company, "book_advance_payments_in_separate_party_account", 1)
+		frappe.db.set_value(
+			"Company",
+			self.company,
+			{
+				"book_advance_received_in_separate_party_account": 1,
+				"book_advance_paid_in_separate_party_account": 1,
+			},
+		)
 
 		customer = frappe.get_doc("Customer", self.customer)
 		customer.accounts = []
