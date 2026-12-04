@@ -8,7 +8,7 @@ const NOT_APPLICABLE_TAX = "N/A";
 // base, so the client preview matches the server for custom charge types.
 erpnext.taxable_base_resolvers = erpnext.taxable_base_resolvers || {};
 
-erpnext.taxes_and_totals = class TaxesAndTotals extends erpnext.payments {
+erpnext.taxes_and_totals = class TaxesAndTotals extends erpnext.stock.StockController {
 	setup() {
 		this.fetch_round_off_accounts();
 	}

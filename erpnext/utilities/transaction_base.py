@@ -579,10 +579,6 @@ class TransactionBase(StatusUpdater):
 			if frappe.flags.dont_fetch_price_list_rate:
 				return
 
-			if not frappe.flags.dont_fetch_price_list_rate and frappe.get_meta(self.doctype).has_field(
-				"price_list_currency"
-			):
-				self._apply_price_list(item_obj, True)
 			self.calculate_stock_uom_rate(item_obj)
 
 	def calculate_stock_uom_rate(self, item_obj: object) -> None:
@@ -619,56 +615,6 @@ class TransactionBase(StatusUpdater):
 	def calculate_net_weight(self):
 		self.total_net_weight = sum([x.get("total_weight") or 0 for x in self.items])
 		self.apply_shipping_rule()
-
-	def _apply_price_list(self, item_obj: object, reset_plc_conversion: bool) -> None:
-		if self.doctype == "Material Request":
-			return
-
-		if not reset_plc_conversion:
-			self.plc_conversion_rate = ""
-
-		if not self.items or not (item_obj.get("selling_price_list") or item_obj.get("buying_price_list")):
-			return
-
-		if self.get("in_apply_price_list"):
-			return
-
-		self.in_apply_price_list = True
-
-		from erpnext.stock.get_item_details import _apply_price_list
-
-		args = {
-			# pass child_docname so the maintain-same-rate lock in apply_price_list can
-			# match each row, consistent with the desk (JS) callers
-			"items": [{**x.as_dict(), "child_docname": x.name} for x in self.items],
-			"customer": self.customer or self.party_name,
-			"quotation_to": self.quotation_to,
-			"customer_group": self.customer_group,
-			"territory": self.territory,
-			"supplier": self.supplier,
-			"supplier_group": self.supplier_group,
-			"currency": self.currency,
-			"conversion_rate": self.conversion_rate,
-			"price_list": self.selling_price_list or self.buying_price_list,
-			"price_list_currency": self.price_list_currency,
-			"plc_conversion_rate": self.plc_conversion_rate,
-			"company": self.company,
-			"transaction_date": self.transaction_date or self.posting_date,
-			"campaign": self.get("utm_campaign"),
-			"sales_partner": self.sales_partner,
-			"ignore_pricing_rule": self.ignore_pricing_rule,
-			"doctype": self.doctype,
-			"name": self.name,
-			"is_return": self.is_return,
-			"update_stock": self.update_stock if self.doctype in ["Sales Invoice", "Purchase Invoice"] else 0,
-			"conversion_factor": self.conversion_factor,
-			"pos_profile": self.pos_profile if self.doctype == "Sales Invoice" else "",
-			"coupon_code": self.coupon_code,
-			"is_internal_supplier": self.is_internal_supplier,
-			"is_internal_customer": self.is_internal_customer,
-		}
-		# TODO: test method call impact on document
-		_apply_price_list(ctx=args, as_doc=True, doc=self)
 
 
 def delete_events(ref_type, ref_name):
