@@ -1069,7 +1069,12 @@ class TestBOM(FrappeTestCase):
 			with_operations=1,
 			do_not_submit=True,
 		)
+		bom.operations[0].hour_rate = 100 / 3
+		bom.save()
+
+		# more decimals than stored and a number sent as a string are not edits
 		bom.routing = second.name
+		bom.operations[0].time_in_mins = "45"
 		bom.track_semi_finished_goods = 1
 		bom.save()
 
