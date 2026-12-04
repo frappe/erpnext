@@ -210,6 +210,18 @@ def get_default_terms(company, module):
 		return tc_name
 
 
+def set_terms(doc, method=None):
+	"""Render the terms of the template, and of the company default on insert, as the form does."""
+	if doc.is_new() and not doc.tc_name and not doc.terms:
+		doc.tc_name = get_default_terms(doc.company, get_terms_module(doc))
+
+	clear_stale_terms(doc)
+	if doc.tc_name and not doc.terms:
+		# the form cannot render a template its user may not read either
+		if frappe.has_permission("Terms and Conditions", "read", doc.tc_name):
+			doc.set_missing_terms()
+
+
 def clear_stale_terms(doc):
 	"""Clear terms of the previous template when only the template changed, so the new one renders."""
 	before_save = doc.get_doc_before_save()

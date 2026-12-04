@@ -54,11 +54,6 @@ from erpnext.controllers.print_settings import (
 	set_print_templates_for_taxes,
 )
 from erpnext.controllers.sales_and_purchase_return import validate_return
-from erpnext.setup.doctype.terms_and_conditions.terms_and_conditions import (
-	clear_stale_terms,
-	get_default_terms,
-	get_terms_module,
-)
 from erpnext.setup.utils import get_exchange_rate
 from erpnext.stock.doctype.item.item import get_uom_conv_factor
 from erpnext.stock.get_item_details import _get_item_details
@@ -383,7 +378,6 @@ class AccountsController(TransactionBase):
 		self.set_total_in_words()
 		self.set_default_letter_head()
 		self.validate_company_in_accounting_dimension()
-		self.set_terms()
 
 	def validate_price_list(self):
 		if self.get("selling_price_list"):
@@ -717,21 +711,6 @@ class AccountsController(TransactionBase):
 
 		set_print_templates_for_item_table(self, settings)
 		set_print_templates_for_taxes(self, settings)
-
-	def set_terms(self):
-		"""Render the terms of the template, and of the company default on insert, as the form does."""
-		module = get_terms_module(self)
-		if not module:
-			return
-
-		if self.is_new() and not self.get("tc_name") and not self.get("terms"):
-			self.tc_name = get_default_terms(self.company, module)
-
-		clear_stale_terms(self)
-		if self.get("tc_name") and not self.get("terms"):
-			# the form cannot render a template its user may not read either
-			if frappe.has_permission("Terms and Conditions", "read", self.tc_name):
-				self.set_missing_terms()
 
 	def set_missing_terms(self, raise_exception=True):
 		if not self.get("tc_name") or self.get("terms"):
