@@ -513,8 +513,8 @@ class MaterialRequirementsPlanningReport:
 				row.capacity = get_item_capacity(row.item_code, self.filters.bucket_size)
 
 			self.set_lead_time(row)
+			row.row_id = frappe.generate_hash(length=10)
 			data.append(row)
-			row.row_id = len(data)
 			if rm_details.raw_materials:
 				self.update_rm_details(
 <<<<<<< HEAD
@@ -829,6 +829,7 @@ class MaterialRequirementsPlanningReport:
 					"delivery_date": delivery_date,
 					"indent": material.indent + 1,
 					"parent_bom": bom_no,
+					"row_id": frappe.generate_hash(length=10),
 					"parent_row_id": parent_row_id,
 					"bom_no": material.bom_no,
 					"warehouse": self.filters.get("warehouse"),
@@ -847,7 +848,6 @@ class MaterialRequirementsPlanningReport:
 			self.set_lead_time(row)
 
 			data.append(row)
-			row.row_id = len(data)
 
 			if material.raw_materials:
 				self.update_rm_details(
