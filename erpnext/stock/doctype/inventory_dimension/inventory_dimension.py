@@ -10,6 +10,13 @@ from frappe.model.base_document import BaseDocument
 from frappe.model.document import Document
 from frappe.utils.caching import request_cache
 
+IGNORED_DIMENSION_DOCTYPES = (
+	"Serial and Batch Bundle",
+	"Serial and Batch Entry",
+	"Pick List Item",
+	"Maintenance Visit Purpose",
+)
+
 
 class DoNotChangeError(frappe.ValidationError):
 	pass
@@ -66,6 +73,7 @@ class InventoryDimension(Document):
 		self.do_not_update_document()
 		self.reset_value()
 		self.set_source_and_target_fieldname()
+		self.validate_fieldname_conflicts()
 		self.set_type_of_transaction()
 
 	def set_type_of_transaction(self):
@@ -164,6 +172,43 @@ class InventoryDimension(Document):
 
 		if not self.target_fieldname:
 			self.target_fieldname = scrub(self.dimension_name)
+
+	def validate_fieldname_conflicts(self):
+		fields_by_doctype = {
+			"Stock Ledger Entry": [self.target_fieldname],
+			"Stock Closing Balance": [self.target_fieldname],
+		}
+
+		for doctype in self.get_dimension_doctypes():
+			if doctype in IGNORED_DIMENSION_DOCTYPES:
+				continue
+
+			fieldnames = fields_by_doctype.setdefault(doctype, [])
+			fieldnames.append(self.source_fieldname)
+
+			if doctype in ("Sales Invoice Item", "Delivery Note Item", "Stock Entry Detail"):
+				fieldnames.append(f"to_{self.source_fieldname}")
+			elif doctype in ("Purchase Invoice Item", "Purchase Receipt Item"):
+				fieldnames.extend((f"from_{self.source_fieldname}", f"rejected_{self.source_fieldname}"))
+
+		incompatible_fields = []
+		for doctype, fieldnames in fields_by_doctype.items():
+			meta = frappe.get_meta(doctype, cached=False)
+			for fieldname in fieldnames:
+				field = meta.get_field(fieldname)
+				if not field:
+					continue
+				if field.fieldtype != "Link" or field.options != self.reference_document:
+					incompatible_fields.append(f"{doctype}.{fieldname} ({field.fieldtype})")
+
+		if incompatible_fields:
+			frappe.throw(
+				_(
+					"Cannot create inventory dimension fields because incompatible fields already "
+					"exist: {0}. Choose a different dimension name."
+				).format(", ".join(incompatible_fields)),
+				title=_("Fieldname Conflict"),
+			)
 
 	def on_update(self):
 		self.add_custom_fields()
@@ -271,16 +316,9 @@ class InventoryDimension(Document):
 				custom_fields[dt] = dimension_field
 
 		filter_custom_fields = {}
-		ignore_doctypes = [
-			"Serial and Batch Bundle",
-			"Serial and Batch Entry",
-			"Pick List Item",
-			"Maintenance Visit Purpose",
-		]
-
 		if custom_fields:
 			for doctype, fields in custom_fields.items():
-				if doctype in ignore_doctypes:
+				if doctype in IGNORED_DIMENSION_DOCTYPES:
 					continue
 
 				if isinstance(fields, dict):
