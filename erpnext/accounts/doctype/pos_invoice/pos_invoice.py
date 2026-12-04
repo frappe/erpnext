@@ -246,28 +246,6 @@ class POSInvoice(SalesInvoice):
 		if self.coupon_code and self.counts_coupon_use():
 			validate_coupon_code(self.coupon_code, self.customer)
 
-	def validate_dropship_item(self):
-		"""Drop-ship items cannot be sold through POS, whether or not the invoice updates stock."""
-		if self.is_return:
-			return
-
-		drop_ship_item = next((item.item_code for item in self.items if item.delivered_by_supplier), None)
-
-		# a row keeps its own flag once set, so a row can say 0 for a drop-ship item: check the Item master
-		if not drop_ship_item and (
-			item_codes := list({item.item_code for item in self.items if item.item_code})
-		):
-			drop_ship_item = frappe.db.get_value(
-				"Item", {"name": ("in", item_codes), "delivered_by_supplier": 1}, "name"
-			)
-
-		if drop_ship_item:
-			frappe.throw(
-				_("Item {0} is delivered by the supplier (drop ship) and cannot be sold through POS.").format(
-					bold(drop_ship_item)
-				)
-			)
-
 	def before_submit(self):
 		POSService(self).validate_mandatory_pos_fields()
 		self.set_outstanding_amount()
