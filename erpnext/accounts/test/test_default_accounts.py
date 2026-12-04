@@ -12,6 +12,7 @@ from erpnext.accounts.default_accounts import (
 	EXCHANGE_LOSS,
 	PURCHASE_EXPENSE,
 	RECEIVABLE,
+	WRITE_OFF,
 	DefaultAccountPurpose,
 	get_default_account,
 	get_purpose,
@@ -118,17 +119,17 @@ class TestDefaultAccounts(ERPNextTestSuite):
 
 	def test_account_used_as_default_cannot_be_disabled(self):
 		account = create_account(
-			account_name="_Test Default Purchase Expense",
+			account_name="_Test Default Write Off",
 			parent_account="Indirect Expenses - _TC",
 			company=COMPANY,
 		)
 		company = frappe.get_doc("Company", COMPANY)
-		company.set_default_account(PURCHASE_EXPENSE, account)
+		company.set_default_account(WRITE_OFF, account)
 		company.save()
 
 		account_doc = frappe.get_doc("Account", account)
 		account_doc.disabled = 1
-		with self.assertRaisesRegex(frappe.ValidationError, "Purchase Expense Account"):
+		with self.assertRaisesRegex(frappe.ValidationError, "Write Off Account"):
 			account_doc.save()
 
 
