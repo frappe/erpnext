@@ -524,18 +524,7 @@ def find_party_account(party_type: str, party: str | None, company: str | None) 
 
 		account = frappe.get_cached_value("Company", company, default_account_name)
 	else:
-		account = get_party_account_from_settings(party_type, party, company)
-
-		if not account and party_type in ["Customer", "Supplier"]:
-			party_group_doctype = "Customer Group" if party_type == "Customer" else "Supplier Group"
-			group = frappe.get_cached_value(party_type, party, scrub(party_group_doctype))
-			account = get_party_account_from_settings(party_group_doctype, group, company)
-
-		if not account and party_type in ["Customer", "Supplier"]:
-			default_account_name = (
-				"default_receivable_account" if party_type == "Customer" else "default_payable_account"
-			)
-			account = frappe.get_cached_value("Company", company, default_account_name)
+		account = get_configured_party_account(party_type, party, company)
 
 		existing_gle_currency = get_party_gle_currency(party_type, party, company)
 		if existing_gle_currency:
@@ -549,6 +538,24 @@ def find_party_account(party_type: str, party: str | None, company: str | None) 
 			account_type = frappe.get_cached_value("Party Type", party_type, "account_type")
 			default_account_name = "default_" + account_type.lower() + "_account"
 			account = frappe.get_cached_value("Company", company, default_account_name)
+
+	return account
+
+
+def get_configured_party_account(party_type, party, company):
+	"""Return the account set on `party`, its group or the company, whatever its ledger holds."""
+	account = get_party_account_from_settings(party_type, party, company)
+
+	if not account and party_type in ["Customer", "Supplier"]:
+		party_group_doctype = "Customer Group" if party_type == "Customer" else "Supplier Group"
+		group = frappe.get_cached_value(party_type, party, scrub(party_group_doctype))
+		account = get_party_account_from_settings(party_group_doctype, group, company)
+
+	if not account and party_type in ["Customer", "Supplier"]:
+		default_account_name = (
+			"default_receivable_account" if party_type == "Customer" else "default_payable_account"
+		)
+		account = frappe.get_cached_value("Company", company, default_account_name)
 
 	return account
 
@@ -605,51 +612,55 @@ def get_party_account_currency(party_type, party, company):
 
 
 def get_party_gle_currency(party_type, party, company):
-	def generator():
-		gl = qb.DocType("GL Entry")
-		existing_gle_currency = (
-			qb.from_(gl)
-			.select(gl.account_currency)
-			.where(
-				(gl.docstatus == 1)
-				& (gl.company == company)
-				& (gl.party_type == party_type)
-				& (gl.party == party)
-				& (gl.is_cancelled == 0)
-			)
-			.limit(1)
-			.run()
-		)
-
-		return existing_gle_currency[0][0] if existing_gle_currency else None
-
 	return frappe.local_cache(
-		"party_gle_currency", (party_type, party, company), generator, regenerate_if_none=True
+		"party_gle_currency",
+		(party_type, party, company),
+		lambda: get_party_gle_value(party_type, party, company, "account_currency"),
+		regenerate_if_none=True,
 	)
 
 
 def get_party_gle_account(party_type, party, company):
-	def generator():
-		gl = qb.DocType("GL Entry")
-		existing_gle_account = (
-			qb.from_(gl)
-			.select(gl.account)
-			.where(
-				(gl.docstatus == 1)
-				& (gl.company == company)
-				& (gl.party_type == party_type)
-				& (gl.party == party)
-				& (gl.is_cancelled == 0)
-			)
-			.limit(1)
-			.run()
-		)
-
-		return existing_gle_account[0][0] if existing_gle_account else None
-
 	return frappe.local_cache(
-		"party_gle_account", (party_type, party, company), generator, regenerate_if_none=True
+		"party_gle_account",
+		(party_type, party, company),
+		lambda: get_party_gle_value(party_type, party, company, "account"),
+		regenerate_if_none=True,
 	)
+
+
+def get_party_gle_value(party_type, party, company, fieldname):
+	gl = qb.DocType("GL Entry")
+	query = (
+		qb.from_(gl)
+		.select(gl[fieldname])
+		.where(
+			(gl.docstatus == 1)
+			& (gl.company == company)
+			& (gl.party_type == party_type)
+			& (gl.party == party)
+			& (gl.is_cancelled == 0)
+		)
+		.limit(1)
+	)
+	if party_type in ("Customer", "Supplier"):
+		account = qb.DocType("Account")
+		# Separate advances use the same account type but the opposite balance sheet root.
+		query = (
+			query.inner_join(account)
+			.on(gl.account == account.name)
+			.where(
+				(account.account_type == erpnext.get_party_account_type(party_type))
+				& (account.root_type == ("Asset" if party_type == "Customer" else "Liability"))
+			)
+		)
+		# An advance account under the same root is excluded by name, unless it is the party account.
+		advance_account = party and get_party_advance_account(party_type, party, company)
+		if advance_account and advance_account != get_configured_party_account(party_type, party, company):
+			query = query.where(gl.account != advance_account)
+
+	result = query.run()
+	return result[0][0] if result else None
 
 
 def validate_party_gle_currency(party_type, party, company, party_account_currency=None):
