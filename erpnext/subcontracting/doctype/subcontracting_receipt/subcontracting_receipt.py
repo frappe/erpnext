@@ -168,6 +168,9 @@ class SubcontractingReceipt(SubcontractingController):
 		self.validate_items_qty()
 		self.set_items_bom()
 		self.set_items_received_qty()
+		self.set_items_accounting_defaults()
+
+	def set_items_accounting_defaults(self):
 		self.set_items_cost_center()
 
 		if self.company:
@@ -205,6 +208,8 @@ class SubcontractingReceipt(SubcontractingController):
 		# validate_return, so a return validates the rows it saves
 		if self.is_new() and self.get("_action") in ("save", "submit") and not frappe.in_test:
 			self.get_secondary_items(recalculate_rate=True)
+			# the secondary rows come after before_validate set the row accounts
+			self.set_items_accounting_defaults()
 
 		self.validate_with_previous_doc()
 		validate_return(self)
