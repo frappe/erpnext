@@ -160,32 +160,24 @@ def check_order_read_permission():
 def sync_service_and_finished_good_qty(doc) -> None:
 	"""Keep each row's service qty and finished good qty at its Subcontracting BOM's ratio.
 	Whichever of the two changed since the last save sets the other; when both changed, both are kept."""
-	if not doc.get("is_subcontracted"):
+	rows = [row for row in doc.items if row.fg_item and row.item_code] if doc.get("is_subcontracted") else []
+	if not rows:
 		return
 
-	rows = [row for row in doc.items if row.fg_item and row.item_code]
-	boms = (
-		{
-			bom.finished_good: bom
-			for bom in frappe.get_all(
-				"Subcontracting BOM",
-				filters={"is_active": 1, "finished_good": ["in", list({row.fg_item for row in rows})]},
-				fields=LOOKUP_FIELDS,
-			)
-		}
-		if rows
-		else {}
-	)
+	boms = {
+		bom.finished_good: bom
+		for bom in frappe.get_all(
+			"Subcontracting BOM",
+			filters={"is_active": 1, "finished_good": ["in", list({row.fg_item for row in rows})]},
+			fields=LOOKUP_FIELDS,
+		)
+	}
 	before = doc.get_doc_before_save()
 	saved_rows = {row.name: row for row in before.items} if before else {}
 	for row in rows:
 		bom = boms.get(row.fg_item)
-		if (
-			bom
-			and flt(bom.conversion_factor)
-			and (row.item_code, row.uom) == (bom.service_item, bom.service_item_uom)
-		):
-			sync_row_qty(row, saved_rows.get(row.name), flt(bom.conversion_factor))
+		if bom and (row.item_code, row.uom) == (bom.service_item, bom.service_item_uom):
+			sync_row_qty(row, saved_rows.get(row.name), bom.conversion_factor)
 
 
 def sync_row_qty(row, saved_row, conversion_factor: float) -> None:
