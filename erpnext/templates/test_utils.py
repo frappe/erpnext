@@ -82,7 +82,7 @@ class TestTemplateUtils(ERPNextTestSuite):
 	def test_contact_us_from_disabled_lead_skips_the_opportunity(self):
 		frappe.db.set_single_value("CRM Settings", "enable_opportunity_creation_from_contact_us", 1)
 		sender = "_test_contact_us_disabled_lead@example.com"
-		frappe.get_doc(
+		lead = frappe.get_doc(
 			{"doctype": "Lead", "lead_name": "Disabled Lead", "email_id": sender, "disabled": 1}
 		).insert()
 
@@ -90,9 +90,11 @@ class TestTemplateUtils(ERPNextTestSuite):
 			send_message(sender, "Need a quote", "Quote")
 
 		self.assertFalse(frappe.db.exists("Opportunity", {"contact_email": sender}))
+		communication = frappe.db.get_value("Communication", {"sender": sender, "subject": "Quote"})
 		self.assertTrue(
 			frappe.db.exists(
-				"Communication", {"sender": sender, "subject": "Quote", "reference_doctype": "Lead"}
+				"Communication Link",
+				{"parent": communication, "link_doctype": "Lead", "link_name": lead.name},
 			)
 		)
 
