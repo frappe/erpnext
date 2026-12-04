@@ -4,8 +4,10 @@
 import unittest
 from contextlib import contextmanager
 from typing import Any, NewType
+from unittest.mock import patch
 
 import frappe
+import requests
 from frappe import _
 from frappe.core.doctype.report.report import get_report_module_dotted_path
 from frappe.custom.doctype.custom_field.custom_field import create_custom_fields
@@ -3015,6 +3017,10 @@ class BootStrapTestData:
 BootStrapTestData()
 
 
+def refuse_network_call(request, **kwargs):
+	raise requests.ConnectionError(f"Tests must not make network calls: {request.url}")
+
+
 class ERPNextTestSuite(unittest.TestCase):
 	@classmethod
 	def registerAs(cls, _as):
@@ -3027,6 +3033,7 @@ class ERPNextTestSuite(unittest.TestCase):
 	@classmethod
 	def setUpClass(cls):
 		cls.globalTestRecords = {}
+		cls.enterClassContext(patch("requests.adapters.HTTPAdapter.send", side_effect=refuse_network_call))
 
 	def tearDown(self):
 		frappe.db.rollback()
