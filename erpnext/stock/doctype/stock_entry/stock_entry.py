@@ -235,6 +235,11 @@ class StockEntry(StockController):
 		if self.get("items") and apply_rule:
 			_apply_putaway_rule(self.doctype, self.get("items"), self.company, purpose=self.purpose)
 
+		if self.cost_center:
+			for item in self.items:
+				if not item.cost_center:
+					item.cost_center = self.cost_center
+
 		self.set_allow_alternative_item()
 
 	def clear_links_hidden_for_purpose(self):

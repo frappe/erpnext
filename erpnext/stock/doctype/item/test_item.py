@@ -119,6 +119,45 @@ class TestItem(FrappeTestCase):
 	def tearDown(self):
 		frappe.db.rollback()
 
+	def test_customer_provided_flag_is_locked_after_stock_transactions(self):
+		item = make_item(properties={"is_stock_item": 1, "valuation_rate": 10})
+		make_stock_entry(item_code=item.name, target="_Test Warehouse - _TC", qty=1, rate=10)
+
+		item.reload()
+		item.update(
+			{
+				"is_customer_provided_item": 1,
+				"is_purchase_item": 0,
+				"valuation_rate": 0,
+				"customer": "_Test Customer",
+			}
+		)
+		self.assertRaises(frappe.ValidationError, item.save)
+
+	def test_non_stock_item_has_no_batch_flags(self):
+		item = make_item(properties={"is_stock_item": 0, "has_batch_no": 1, "create_new_batch": 1})
+		self.assertEqual((item.has_batch_no, item.create_new_batch), (0, 0))
+
+		item.update({"has_batch_no": 1, "create_new_batch": 1})
+		item.save()
+		self.assertEqual((item.has_batch_no, item.create_new_batch), (0, 0))
+
+	def test_old_non_stock_batch_item_with_transactions_can_be_saved(self):
+		from erpnext.stock.doctype.delivery_note.test_delivery_note import create_delivery_note
+
+		item = make_item(properties={"is_stock_item": 0})
+		item.db_set({"has_batch_no": 1, "create_new_batch": 1})
+		create_delivery_note(item_code=item.name, qty=1, rate=10)
+
+		item.reload()
+		item.description = "Edited"
+		item.save()
+		self.assertEqual(item.has_batch_no, 1)
+
+		item.create_new_batch = 0
+		item.save()
+		self.assertEqual((item.has_batch_no, item.create_new_batch), (1, 0))
+
 	def get_item(self, idx):
 		item_code = test_records[idx].get("item_code")
 		if not frappe.db.exists("Item", item_code):
