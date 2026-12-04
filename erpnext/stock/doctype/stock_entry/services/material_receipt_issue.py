@@ -9,6 +9,7 @@ from .stock_entry_base import BaseStockEntry
 class MaterialReceiptStockEntry(BaseStockEntry):
 	def before_validate(self):
 		self.set_default_warehouse()
+		self.set_inspection_required()
 
 	def validate(self):
 		self.validate_warehouse()
@@ -19,6 +20,21 @@ class MaterialReceiptStockEntry(BaseStockEntry):
 			row.s_warehouse = None
 			if not row.t_warehouse and self.doc.to_warehouse:
 				row.t_warehouse = self.doc.to_warehouse
+
+	def set_inspection_required(self):
+		if self.doc.purpose != "Material Receipt" or self.doc.inspection_required:
+			return
+
+		item_codes = {row.item_code for row in self.doc.items if row.item_code}
+		if item_codes and frappe.db.exists(
+			"Item",
+			{
+				"name": ("in", list(item_codes)),
+				"is_customer_provided_item": 1,
+				"inspection_required_before_purchase": 1,
+			},
+		):
+			self.doc.inspection_required = 1
 
 	def validate_warehouse(self):
 		for row in self.doc.items:
