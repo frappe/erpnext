@@ -514,6 +514,11 @@ class Item(Document):
 		if self.has_serial_no == 1 and self.is_stock_item == 0 and not self.is_fixed_asset:
 			frappe.throw(_("'Has Serial No' can not be 'Yes' for non-stock item"))
 
+		if not cint(self.is_stock_item):
+			for field in ("has_batch_no", "create_new_batch"):
+				if self.has_value_changed(field) or self.has_value_changed("is_stock_item"):
+					self.set(field, 0)
+
 		if self.has_serial_no == 0 and self.serial_no_series:
 			self.serial_no_series = None
 
@@ -1178,7 +1183,13 @@ class Item(Document):
 		if self.is_new():
 			return
 
-		restricted_fields = ("has_serial_no", "is_stock_item", "valuation_method", "has_batch_no")
+		restricted_fields = (
+			"has_serial_no",
+			"is_stock_item",
+			"is_customer_provided_item",
+			"valuation_method",
+			"has_batch_no",
+		)
 
 		values = frappe.db.get_value("Item", self.name, restricted_fields, as_dict=True)
 		if not values:
