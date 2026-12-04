@@ -189,3 +189,13 @@ class SubAssemblyService:
 			pluck="status",
 		)
 		return all(s == "Completed" for s in wo_status)
+
+
+def reset_shared_temporary_names(po_items):
+	"""A row that shares an earlier row's temporary name (a copy) gets a fresh one, so sub-assemblies stay with the first."""
+	seen = set()
+	for row in po_items:
+		temporary_name = row.get("temporary_name")
+		if temporary_name and temporary_name in seen:
+			row.update({"temporary_name": frappe.generate_hash(length=10)})
+		seen.add(temporary_name)
