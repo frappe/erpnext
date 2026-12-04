@@ -552,6 +552,18 @@ class TestReactivity(ERPNextTestSuite):
 
 		self.assertEqual(delivery_note.items[0].rate, 100)
 
+	def test_qty_and_discount_change_on_save_discounts_the_pack_price(self):
+		from erpnext.selling.doctype.sales_order.test_sales_order import make_sales_order
+
+		item = make_pack_priced_item()
+		sales_order = make_sales_order(
+			item_code=item, qty=12, selling_price_list="Standard Selling", do_not_submit=True
+		)
+		sales_order.items[0].update({"qty": 24, "discount_percentage": 10})
+		sales_order.save()
+
+		self.assertEqual(sales_order.items[0].rate, 90)
+
 	def test_price_change_on_save_works_out_the_rate_again(self):
 		from erpnext.selling.doctype.sales_order.test_sales_order import make_sales_order
 

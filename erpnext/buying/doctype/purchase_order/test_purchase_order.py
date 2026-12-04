@@ -1033,6 +1033,19 @@ class TestPurchaseOrder(ERPNextTestSuite):
 		self.assertFalse(po.items[0].margin_rate_or_amount)
 		self.assertEqual(po.items[0].rate, 0)
 
+	def test_update_rate_as_per_last_purchase_again_keeps_its_margin(self):
+		item = make_item("_Test Last Purchase Margin", {"is_stock_item": 1}).name
+		last_order = create_purchase_order(item_code=item, do_not_save=True)
+		last_order.items[0].update({"price_list_rate": 100, "rate": 110})
+		last_order.submit()
+
+		po = create_purchase_order(item_code=item, rate=100, do_not_save=True)
+		for _ in range(2):
+			po.get_last_purchase_rate()
+			po.save()
+
+		self.assertEqual(po.items[0].rate, 110)
+
 	def test_rate_pricing_rule_drops_last_purchase_discount_amount(self):
 		from erpnext.accounts.doctype.pricing_rule.test_pricing_rule import make_pricing_rule
 
