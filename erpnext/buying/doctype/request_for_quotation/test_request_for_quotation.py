@@ -49,6 +49,16 @@ class TestRequestforQuotation(ERPNextTestSuite):
 			(rfq.suppliers[0].contact, rfq.suppliers[0].email_id), (contact.name, "rfq.contact@example.com")
 		)
 
+		rfq = make_request_for_quotation(
+			supplier_data=[{"supplier": supplier.name, "email_id": "rfq.other@example.com"}],
+			do_not_submit=True,
+		)
+		rfq.save()
+
+		self.assertEqual(
+			(rfq.suppliers[0].contact, rfq.suppliers[0].email_id), (None, "rfq.other@example.com")
+		)
+
 	def test_rfq_qty(self):
 		rfq = make_request_for_quotation(qty=0, do_not_save=True)
 		with self.assertRaises(InvalidQtyError):
