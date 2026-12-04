@@ -408,10 +408,14 @@ erpnext.financial_statements = {
 
 	get_accounting_dimension_options: function () {
 		const options = ["", "Cost Center", "Project"];
-		frappe.db
-			.get_list("Accounting Dimension", { fields: ["document_type"], filters: { disabled: 0 } })
-			.then((res) => {
-				res.forEach((dimension) => {
+		frappe
+			.xcall(
+				"erpnext.accounts.doctype.accounting_dimension.accounting_dimension.get_dimensions_for_user",
+				{},
+				"GET"
+			)
+			.then(([dimensions]) => {
+				dimensions.forEach((dimension) => {
 					options.push(dimension.document_type);
 				});
 			});
@@ -442,7 +446,7 @@ function get_filters() {
 			options: ["Fiscal Year", "Date Range"],
 			default: ["Fiscal Year"],
 			reqd: 1,
-			on_change: function () {
+			on_change: function (report) {
 				let filter_based_on = get_filter_value("filter_based_on");
 				frappe.query_report.toggle_filter_display(
 					"from_fiscal_year",
@@ -458,7 +462,9 @@ function get_filters() {
 					filter_based_on === "Fiscal Year"
 				);
 
-				frappe.query_report.refresh();
+				if (!report._no_refresh) {
+					report.refresh();
+				}
 			},
 		},
 		{
