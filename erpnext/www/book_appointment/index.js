@@ -142,9 +142,7 @@ function select_time() {
 	if (this.classList.contains("unavailable")) {
 		return;
 	}
-	for (const selected_element of Array.from(document.getElementsByClassName("selected"))) {
-		selected_element.classList.remove("selected");
-	}
+	document.querySelector(".time-slot.selected")?.classList.remove("selected");
 	this.classList.add("selected");
 	window.selected_time = this.id;
 	show_next_button();
