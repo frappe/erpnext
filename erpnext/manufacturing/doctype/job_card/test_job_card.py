@@ -5906,32 +5906,34 @@ class TestJobCard(ERPNextTestSuite):
 			[{"operation": operation, "workstation": workstation, "time_in_mins": 60}],
 			transfer_material_against="Job Card",
 		)
-		mapped = get_jc_review_job_cards(wo.name)[0]
-		frappe.delete_doc("Job Card", mapped.name)
-
-		job_card = frappe.get_doc(
-			{
-				"doctype": "Job Card",
-				**{
-					field: mapped.get(field)
-					for field in (
-						"work_order",
-						"operation",
-						"operation_id",
-						"workstation",
-						"for_quantity",
-						"company",
-						"wip_warehouse",
-					)
-				},
-			}
-		).insert()
+		job_card = reinsert_jc_review_job_card_without_items(get_jc_review_job_cards(wo.name)[0])
 
 		job_card.reload()
 		self.assertEqual(
 			[(row.item_code, row.stock_uom, row.item_group) for row in job_card.items],
 			[(raw_material, "Nos", "Products")],
 		)
+
+	@ERPNextTestSuite.change_settings("Manufacturing Settings", {"disable_capacity_planning": 1})
+	def test_job_card_inserted_for_a_repeated_operation_gets_only_its_row_materials(self):
+		workstation = make_jc_review_workstation()
+		operation = make_jc_review_operation(workstation)
+		first_material, second_material = make_jc_review_item(), make_jc_review_item()
+		operation_row = {"operation": operation, "workstation": workstation, "time_in_mins": 60}
+		wo = make_jc_review_work_order(
+			make_jc_review_item(),
+			[
+				{"item_code": first_material, "qty": 1, "operation": operation, "operation_row_id": 1},
+				{"item_code": second_material, "qty": 1, "operation": operation, "operation_row_id": 2},
+			],
+			[operation_row, dict(operation_row)],
+			transfer_material_against="Job Card",
+		)
+
+		job_card = reinsert_jc_review_job_card_without_items(get_jc_review_job_cards(wo.name)[1])
+
+		self.assertEqual(job_card.operation_row_id, 2)
+		self.assertEqual([row.item_code for row in job_card.items], [second_material])
 
 	@ERPNextTestSuite.change_settings("Manufacturing Settings", {"disable_capacity_planning": 1})
 	def test_pending_qty_cannot_exceed_what_is_left(self):
@@ -7290,6 +7292,23 @@ def get_jc_review_job_cards(work_order):
 			"Job Card", filters={"work_order": work_order}, order_by="sequence_id, creation", pluck="name"
 		)
 	]
+
+
+def reinsert_jc_review_job_card_without_items(job_card):
+	"""Delete a mapped card and insert it again with only the fields an API caller sends."""
+	frappe.delete_doc("Job Card", job_card.name)
+	fields = (
+		"work_order",
+		"operation",
+		"operation_id",
+		"workstation",
+		"for_quantity",
+		"company",
+		"wip_warehouse",
+	)
+	return frappe.get_doc(
+		{"doctype": "Job Card", **{field: job_card.get(field) for field in fields}}
+	).insert()
 
 
 def make_jc_review_job_cards(workstation, count):
