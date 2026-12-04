@@ -50,8 +50,10 @@ from erpnext.accounts.general_ledger import (
 )
 from erpnext.accounts.party import (
 	complete_contact_details,
+	find_party_account,
 	get_default_contact,
 	get_party_account,
+	get_party_advance_account,
 	validate_party_company,
 )
 from erpnext.accounts.utils import (
@@ -123,6 +125,7 @@ class PaymentEntry(AccountsController):
 		letter_head: DF.Link | None
 		mode_of_payment: DF.Link | None
 		naming_series: DF.Literal["ACC-PAY-.YYYY.-"]
+		override_advance_account_booking: DF.Check
 		override_tax_withholding_entries: DF.Check
 		paid_amount: DF.Currency
 		paid_amount_after_tax: DF.Currency
@@ -202,6 +205,7 @@ class PaymentEntry(AccountsController):
 		self.setup_party_account_field()
 		self.set_missing_values()
 		self.set_liability_account()
+		self.validate_advance_flag_matches_party_account()
 		self.set_missing_ref_details(force=True)
 		self.validate_payment_type()
 		self.validate_internal_transfer_accounts()
@@ -349,18 +353,18 @@ class PaymentEntry(AccountsController):
 		if self.payment_type == "Internal Transfer":
 			return
 
-		# Auto setting liability account should only be done during 'draft' status
-		if self.docstatus > 0:
-			# Submitted on insert: keep the account as given, but flag it as the company does.
-			if self.is_new():
-				self.book_advance_payments_in_separate_party_account = (
-					self.company_books_advance_in_separate_account()
-				)
+		# Nothing is posted before the first save, so an entry submitted on insert is set as a draft is.
+		if self.docstatus > 0 and not self.is_new():
 			return
 
+		if self.party_type not in ADVANCE_ACCOUNT_KINDS:
+			self.override_advance_account_booking = 0
+
+		book_in_separate_account = self.advance_booked_in_separate_account()
 		self.book_advance_payments_in_separate_party_account = False
-		if not self.company_books_advance_in_separate_account():
+		if not book_in_separate_account:
 			self.is_opening = "No"
+			self.move_off_advance_account()
 			return
 
 		# Important to set this flag for the gl building logic to work properly
@@ -381,8 +385,20 @@ class PaymentEntry(AccountsController):
 
 			# If there are referencers other than `allowed_types`, treat this as a normal payment entry
 			if reference_types - allowed_types:
+				if self.override_advance_account_booking:
+					frappe.throw(
+						_(
+							"A payment against an invoice is booked in the party account. Untick {0}, or remove the invoice rows."
+						).format(
+							frappe.bold(
+								_(self.meta.get_label("book_advance_payments_in_separate_party_account"))
+							)
+						),
+						title=_("Not an Advance"),
+					)
 				self.book_advance_payments_in_separate_party_account = False
 				self.is_opening = "No"
+				self.move_off_advance_account()
 				return
 
 		accounts = get_party_account(self.party_type, self.party, self.company, include_advance=True)
@@ -400,18 +416,73 @@ class PaymentEntry(AccountsController):
 
 		self.set(self.party_account_field, liability_account)
 
+	def company_books_advance_in_separate_account(self) -> bool:
+		return company_books_advance_in_separate_account(self.company, self.party_type)
+
+	def advance_booked_in_separate_account(self) -> bool:
+		"""The user's choice when they changed it on this payment, else the Company setting of its side."""
+		if self.override_advance_account_booking:
+			return bool(self.book_advance_payments_in_separate_party_account)
+		return self.company_books_advance_in_separate_account()
+
+	def move_off_advance_account(self):
+		"""A normal payment must not stay in the advance account a draft was saved with."""
+		advance_account = self.party_account_field and self.get(self.party_account_field)
+		if self.get_party_account_kind(advance_account) != "advance":
+			return
+
+		party_account = get_party_account(self.party_type, self.party, self.company)
 		frappe.msgprint(
 			_(
-				"Book Advance Payments as Liability option is chosen. Paid From account changed from {0} to {1}."
+				"This payment is not an advance in a separate party account. {0} changed from {1} to {2}."
 			).format(
-				frappe.bold(self.party_account),
-				frappe.bold(liability_account),
+				_(self.meta.get_label(self.party_account_field)),
+				frappe.bold(advance_account),
+				frappe.bold(party_account),
 			),
 			alert=True,
 		)
+		self.set(self.party_account_field, party_account)
+		self.party_account = party_account
 
-	def company_books_advance_in_separate_account(self) -> bool:
-		return company_books_advance_in_separate_account(self.company, self.party_type)
+	def validate_advance_flag_matches_party_account(self):
+		"""GL entries follow the flag, so it must agree with the account the payment posts to."""
+		if self.payment_type == "Internal Transfer":
+			return
+
+		party_account = self.party_account_field and self.get(self.party_account_field)
+		kind = self.get_party_account_kind(party_account)
+		label = _(self.meta.get_label(self.party_account_field)) if self.party_account_field else ""
+		if self.book_advance_payments_in_separate_party_account and kind == "regular":
+			frappe.throw(
+				_(
+					"This payment is an advance in a separate party account, but {0} is the regular account of the {1}. Set {2} to its advance account."
+				).format(frappe.bold(party_account), _(self.party_type), label),
+				title=_("Advance Account Mismatch"),
+			)
+		if not self.book_advance_payments_in_separate_party_account and kind == "advance":
+			frappe.throw(
+				_(
+					"{0} is an advance account, but this payment is not an advance in a separate party account. Set {1} to the regular account of the {2}."
+				).format(frappe.bold(party_account), label, _(self.party_type)),
+				title=_("Advance Account Mismatch"),
+			)
+
+	def get_party_account_kind(self, account: str | None) -> str | None:
+		"""Whether `account` is the party's "regular" account or an "advance" account. A party's
+		advance account may have any root type, so its current one counts, besides the usual kind."""
+		if self.party_type not in ADVANCE_ACCOUNT_KINDS or not self.party or not account:
+			return None
+
+		regular_account = find_party_account(self.party_type, self.party, self.company)
+		advance_account = get_party_advance_account(self.party_type, self.party, self.company)
+		if account == regular_account:
+			return None if account == advance_account else "regular"
+
+		kind = frappe.get_cached_value("Account", account, ["account_type", "root_type"])
+		if account == advance_account or tuple(kind or ()) == ADVANCE_ACCOUNT_KINDS[self.party_type]:
+			return "advance"
+		return None
 
 	def on_cancel(self):
 		self.ignore_linked_doctypes = (
@@ -2806,6 +2877,13 @@ def get_party_details(company: str, party_type: str, party: str, date: str, cost
 	}
 
 
+ADVANCE_ACCOUNT_KINDS = {
+	# party type: (account type, root type) of an advance account
+	"Customer": ("Receivable", "Liability"),
+	"Supplier": ("Payable", "Asset"),
+}
+
+
 def company_books_advance_in_separate_account(company: str, party_type: str) -> bool:
 	"""Customer advances follow the received setting, supplier advances the paid setting."""
 	flag = {
@@ -3175,6 +3253,7 @@ def get_payment_entry(
 
 	pe.setup_party_account_field()
 	pe.set_missing_values()
+	pe.set_liability_account()
 	pe.set_missing_ref_details()
 
 	update_accounting_dimensions(pe, doc)

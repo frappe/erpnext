@@ -3986,6 +3986,211 @@ class TestPaymentEntry(ERPNextTestSuite):
 			details = get_party_details("_Test Company", party_type, party, nowdate())
 			self.assertEqual(details[flag], expected, party_type)
 
+	def test_draft_leaves_advance_account_when_its_side_is_turned_off(self):
+		advance_received = self.set_advance_received_account("Draft Advance Received")
+		draft = self.create_customer_receipt(save=True)
+		self.assertEqual(draft.paid_from, advance_received)
+
+		frappe.db.set_value("Company", "_Test Company", "book_advance_received_in_separate_party_account", 0)
+		draft.save()
+		self.assertFalse(draft.book_advance_payments_in_separate_party_account)
+		self.assertEqual(draft.paid_from, "Debtors - _TC")
+
+	def test_invoice_payment_submitted_on_insert_is_a_normal_payment(self):
+		self.set_advance_received_account("Insert Advance Received")
+		si = create_sales_invoice()
+		payment = get_payment_entry("Sales Invoice", si.name, bank_account="_Test Cash - _TC")
+		payment.reference_no = "Test001"
+		payment.reference_date = nowdate()
+		payment.submit()
+		self.assertFalse(payment.book_advance_payments_in_separate_party_account)
+		self.assertEqual(payment.paid_from, "Debtors - _TC")
+		si.reload()
+		self.assertEqual(si.outstanding_amount, 0)
+
+	def test_flag_and_party_account_must_agree_on_submit(self):
+		advance_received = self.set_advance_received_account("Mismatch Advance Received")
+		advance = self.create_customer_receipt(save=True)
+		advance.paid_from = "Debtors - _TC"
+		with self.assertRaisesRegex(frappe.ValidationError, "regular account"):
+			advance.submit()
+
+		frappe.db.set_value("Company", "_Test Company", "book_advance_received_in_separate_party_account", 0)
+		normal = self.create_customer_receipt(save=True)
+		self.assertEqual(normal.paid_from, "Debtors - _TC")
+		normal.paid_from = advance_received
+		with self.assertRaisesRegex(frappe.ValidationError, "is an advance account"):
+			normal.submit()
+
+	def test_payment_can_be_booked_as_normal_while_its_side_is_on(self):
+		self.set_advance_received_account("Choice Advance Received")
+		receipt = self.create_customer_receipt()
+		receipt.override_advance_account_booking = 1
+		receipt.book_advance_payments_in_separate_party_account = 0
+		receipt.save().submit()
+		self.assertFalse(receipt.book_advance_payments_in_separate_party_account)
+		self.assertEqual(receipt.paid_from, "Debtors - _TC")
+		self.assertTrue(
+			frappe.db.exists(
+				"GL Entry", {"voucher_no": receipt.name, "account": "Debtors - _TC", "is_cancelled": 0}
+			)
+		)
+
+	def test_supplier_payment_can_be_booked_as_normal_while_its_side_is_on(self):
+		advance_paid = create_account(
+			parent_account="Current Assets - _TC",
+			account_name="Choice Advance Paid",
+			company="_Test Company",
+			account_type="Payable",
+		)
+		frappe.db.set_value(
+			"Company",
+			"_Test Company",
+			{"book_advance_paid_in_separate_party_account": 1, "default_advance_paid_account": advance_paid},
+		)
+		default = create_payment_entry(
+			party_type="Supplier",
+			party="_Test Supplier",
+			payment_type="Pay",
+			paid_from="_Test Cash - _TC",
+			paid_to="Creditors - _TC",
+			save=True,
+		)
+		self.assertTrue(default.book_advance_payments_in_separate_party_account)
+		self.assertEqual(default.paid_to, advance_paid)
+
+		payment = create_payment_entry(
+			party_type="Supplier",
+			party="_Test Supplier",
+			payment_type="Pay",
+			paid_from="_Test Cash - _TC",
+			paid_to=advance_paid,
+		)
+		payment.override_advance_account_booking = 1
+		payment.book_advance_payments_in_separate_party_account = 0
+		payment.save().submit()
+		self.assertFalse(payment.book_advance_payments_in_separate_party_account)
+		self.assertEqual(payment.paid_to, "Creditors - _TC")
+
+	def test_payment_can_be_booked_separately_while_its_side_is_off(self):
+		advance_received = create_account(
+			parent_account="Current Liabilities - _TC",
+			account_name="Customer Own Advances",
+			company="_Test Company",
+			account_type="Receivable",
+		)
+		customer = frappe.get_doc(
+			{
+				"doctype": "Customer",
+				"customer_name": "_Test Advance Choice Customer",
+				"customer_group": "_Test Customer Group",
+				"territory": "_Test Territory",
+				"accounts": [{"company": "_Test Company", "advance_account": advance_received}],
+			}
+		).insert()
+		frappe.db.set_value("Company", "_Test Company", "book_advance_received_in_separate_party_account", 0)
+
+		receipt = create_payment_entry(
+			party_type="Customer",
+			party=customer.name,
+			payment_type="Receive",
+			paid_from="Debtors - _TC",
+			paid_to="_Test Cash - _TC",
+		)
+		receipt.override_advance_account_booking = 1
+		receipt.book_advance_payments_in_separate_party_account = 1
+		receipt.save().submit()
+		self.assertTrue(receipt.book_advance_payments_in_separate_party_account)
+		self.assertEqual(receipt.paid_from, advance_received)
+
+	def test_side_off_payment_can_use_the_company_advance_account(self):
+		advance_received = self.set_advance_received_account("Kept Advance Received")
+		company = frappe.get_doc("Company", "_Test Company")
+		company.book_advance_received_in_separate_party_account = 0
+		company.save()
+		self.assertEqual(company.default_advance_received_account, advance_received)
+
+		receipt = self.create_customer_receipt()
+		receipt.override_advance_account_booking = 1
+		receipt.book_advance_payments_in_separate_party_account = 1
+		receipt.save().submit()
+		self.assertTrue(receipt.book_advance_payments_in_separate_party_account)
+		self.assertEqual(receipt.paid_from, advance_received)
+
+	def test_api_payment_follows_the_company_setting_while_its_side_is_off(self):
+		frappe.db.set_value("Company", "_Test Company", "book_advance_received_in_separate_party_account", 0)
+		receipt = self.create_customer_receipt()
+		receipt.book_advance_payments_in_separate_party_account = 1
+		receipt.save()
+		self.assertFalse(receipt.book_advance_payments_in_separate_party_account)
+		self.assertEqual(receipt.paid_from, "Debtors - _TC")
+
+	def test_choosing_the_separate_account_needs_an_advance_account(self):
+		frappe.db.set_value(
+			"Company",
+			"_Test Company",
+			{"book_advance_received_in_separate_party_account": 0, "default_advance_received_account": None},
+		)
+		receipt = self.create_customer_receipt()
+		receipt.override_advance_account_booking = 1
+		receipt.book_advance_payments_in_separate_party_account = 1
+		with self.assertRaisesRegex(frappe.ValidationError, "Please set default"):
+			receipt.save()
+
+	def test_invoice_payment_cannot_be_chosen_as_an_advance(self):
+		self.set_advance_received_account("Invoice Choice Advance Received")
+		si = create_sales_invoice()
+		payment = get_payment_entry("Sales Invoice", si.name, bank_account="_Test Cash - _TC")
+		payment.reference_no = "Test001"
+		payment.reference_date = nowdate()
+		payment.override_advance_account_booking = 1
+		payment.book_advance_payments_in_separate_party_account = 1
+		with self.assertRaisesRegex(frappe.ValidationError, "booked in the party account"):
+			payment.save()
+
+	def test_order_payment_opens_with_the_company_setting(self):
+		advance_account = self.set_advance_received_account("Order Advance Received")
+		so = make_sales_order()
+		payment = get_payment_entry("Sales Order", so.name, bank_account="_Test Cash - _TC")
+		self.assertTrue(payment.book_advance_payments_in_separate_party_account)
+		self.assertEqual(payment.paid_from, advance_account)
+
+	def test_choice_applies_to_customers_and_suppliers_only(self):
+		employee = make_employee("advance_choice@example.com", company="_Test Company")
+		payment = create_payment_entry(party_type="Employee", party=employee, paid_to="Creditors - _TC")
+		payment.override_advance_account_booking = 1
+		payment.book_advance_payments_in_separate_party_account = 1
+		payment.validate()
+		self.assertFalse(payment.override_advance_account_booking)
+		self.assertFalse(payment.book_advance_payments_in_separate_party_account)
+
+	def set_advance_received_account(self, account_name: str) -> str:
+		account = create_account(
+			parent_account="Current Liabilities - _TC",
+			account_name=account_name,
+			company="_Test Company",
+			account_type="Receivable",
+		)
+		frappe.db.set_value(
+			"Company",
+			"_Test Company",
+			{
+				"book_advance_received_in_separate_party_account": 1,
+				"default_advance_received_account": account,
+			},
+		)
+		return account
+
+	def create_customer_receipt(self, **args):
+		return create_payment_entry(
+			party_type="Customer",
+			party="_Test Customer",
+			payment_type="Receive",
+			paid_from="Debtors - _TC",
+			paid_to="_Test Cash - _TC",
+			**args,
+		)
+
 	@ERPNextTestSuite.change_settings("Accounts Settings", {"delete_linked_ledger_entries": 1})
 	def test_delete_linked_exchange_gain_loss_journal(self):
 		from erpnext.accounts.doctype.account.test_account import create_account

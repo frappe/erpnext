@@ -768,7 +768,7 @@ frappe.ui.form.on("Payment Entry", {
 			}
 		});
 
-		frm.set_value("book_advance_payments_in_separate_party_account", 0);
+		frm.events.set_advance_flag_from_company(frm, 0);
 
 		if (frm.doc.party) {
 			$.each(
@@ -829,9 +829,9 @@ frappe.ui.form.on("Payment Entry", {
 					if (r.message) {
 						frappe.run_serially([
 							() =>
-								frm.set_value(
-									"book_advance_payments_in_separate_party_account",
-									cint(r.message.book_advance_payments_in_separate_party_account)
+								frm.events.set_advance_flag_from_company(
+									frm,
+									r.message.book_advance_payments_in_separate_party_account
 								),
 							() => {
 								if (frm.doc.payment_type == "Receive") {
@@ -848,6 +848,9 @@ frappe.ui.form.on("Payment Entry", {
 									);
 								}
 							},
+							() =>
+								frm.doc.book_advance_payments_in_separate_party_account &&
+								frm.events.set_advance_party_account(frm),
 							() => frm.set_value("party_name", r.message.party_name),
 							() => frm.events.set_party_description(frm),
 							() => {
@@ -910,6 +913,58 @@ frappe.ui.form.on("Payment Entry", {
 			});
 		}
 		frm.clear_table("tax_withholding_entries");
+	},
+
+	set_advance_flag_from_company: async function (frm, value) {
+		frm.advance_flag_from_company = true;
+		try {
+			await frm.set_value({
+				override_advance_account_booking: 0,
+				book_advance_payments_in_separate_party_account: cint(value),
+			});
+		} finally {
+			frm.advance_flag_from_company = false;
+		}
+	},
+
+	book_advance_payments_in_separate_party_account: function (frm) {
+		if (frm.advance_flag_from_company) return;
+		frm.set_value("override_advance_account_booking", 1);
+		frm.events.set_advance_party_account(frm);
+	},
+
+	set_advance_party_account: function (frm) {
+		const fieldname = { Receive: "paid_from", Pay: "paid_to" }[frm.doc.payment_type];
+		if (!fieldname || !["Customer", "Supplier"].includes(frm.doc.party_type) || !frm.doc.party) {
+			return;
+		}
+		return frappe.call({
+			method: "erpnext.accounts.party.get_party_account",
+			type: "GET",
+			args: {
+				company: frm.doc.company,
+				party_type: frm.doc.party_type,
+				party: frm.doc.party,
+				include_advance: 1,
+			},
+			callback: (r) => {
+				const [party_account, advance_account] = r.message || [];
+				const account = frm.doc.book_advance_payments_in_separate_party_account
+					? advance_account
+					: party_account;
+				if (account) {
+					frm.set_value(fieldname, account);
+				} else if (frm.doc.book_advance_payments_in_separate_party_account) {
+					frappe.show_alert({
+						message: __(
+							"{0} {1} has no advance account. Set one for it, for its group, or as the default in Company {2}.",
+							[__(frm.doc.party_type), frm.doc.party, frm.doc.company]
+						),
+						indicator: "orange",
+					});
+				}
+			},
+		});
 	},
 
 	paid_from: function (frm) {
