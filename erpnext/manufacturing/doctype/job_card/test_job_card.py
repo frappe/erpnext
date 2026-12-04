@@ -2530,7 +2530,11 @@ class TestJobCard(FrappeTestCase):
 			}
 		).insert()
 
-		self.assertEqual([row.item_code for row in job_card.items], [raw_material])
+		job_card.reload()
+		self.assertEqual(
+			[(row.item_code, row.stock_uom, row.item_group) for row in job_card.items],
+			[(raw_material, "Nos", "Products")],
+		)
 
 	@ERPNextTestSuite.change_settings("Manufacturing Settings", {"disable_capacity_planning": 1})
 	def test_pending_qty_cannot_exceed_what_is_left(self):
