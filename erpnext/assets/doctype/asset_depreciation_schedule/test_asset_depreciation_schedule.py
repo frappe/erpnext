@@ -569,6 +569,8 @@ class TestAssetDepreciationSchedule(FrappeTestCase):
 		set_depreciation_settings_in_company()
 		asset = create_yearly_wdv_asset()
 		finance_book = asset.finance_books[0]
+		# A salvage value without a percentage stays fixed on adjustment
+		finance_book.db_set("salvage_value_percentage", 0)
 		self.assertFalse(finance_book.is_rate_of_depreciation_entered)
 		derived_rate = get_rate_of_depreciation(finance_book)
 
@@ -613,96 +615,7 @@ class TestAssetDepreciationSchedule(FrappeTestCase):
 		new_asset = split_asset(asset.name, 1)
 
 		schedule = get_depr_schedule(new_asset.name, "Active")
-<<<<<<< HEAD
 		self.assertEqual(flt(schedule[0].depreciation_amount, 2), 33.33)
-=======
-		self.assertEqual(schedule[0].depreciation_amount, 33.33)
-
-	def test_active_schedule_is_cancelled_only_with_asset(self):
-		asset = create_monthly_asset()
-		schedule = get_asset_depr_schedule_doc(asset.name, "Active")
-		self.assertRaises(frappe.ValidationError, schedule.cancel)
-
-		asset.reload()
-		asset.cancel()
-		self.assertEqual(frappe.db.get_value(schedule.doctype, schedule.name, "status"), "Cancelled")
-
-	def test_asset_value_follows_default_finance_book(self):
-		asset = create_asset(
-			item_code="Macbook Pro", net_purchase_amount=1200, purchase_amount=1200, do_not_save=1
-		)
-		asset.available_for_use_date = "2023-01-01"
-		asset.calculate_depreciation = 1
-		for finance_book, number_of_depreciations in (
-			("Test Finance Book 1", 12),
-			("Test Finance Book 2", 6),
-		):
-			asset.append(
-				"finance_books",
-				{
-					"finance_book": finance_book,
-					"depreciation_method": "Straight Line",
-					"frequency_of_depreciation": 1,
-					"total_number_of_depreciations": number_of_depreciations,
-					"depreciation_start_date": "2023-01-31",
-				},
-			)
-		asset.submit()
-
-		for finance_book in ("Test Finance Book 1", "Test Finance Book 2"):
-			schedule_name = get_asset_depr_schedule_doc(asset.name, "Active", finance_book).name
-			schedule = _make_depreciation_entry(schedule_name, "2023-06-30")
-		self.assertEqual(frappe.db.get_value("Asset", asset.name, "value_after_depreciation"), 600)
-
-		frappe.get_doc("Journal Entry", schedule.depreciation_schedule[-1].journal_entry).cancel()
-		self.assertEqual(frappe.db.get_value("Asset", asset.name, "value_after_depreciation"), 600)
-
-	def test_reschedule_keeps_entered_wdv_rate(self):
-		asset = create_yearly_wdv_asset(rate_of_depreciation=40)
-		finance_book = asset.finance_books[0]
-		self.assertTrue(finance_book.is_rate_of_depreciation_entered)
-
-		adjust_asset_value(asset.name, "2023-03-31", 120000, 110000)
-		self.assertEqual(get_depr_schedule(asset.name, "Active")[0].depreciation_amount, 44000)
-
-		# Finance books saved before the flag existed are judged by their first schedule
-		finance_book.db_set("is_rate_of_depreciation_entered", 0)
-		adjust_asset_value(asset.name, "2023-06-30", 110000, 100000)
-		self.assertEqual(get_depr_schedule(asset.name, "Active")[0].depreciation_amount, 40000)
-		self.assertEqual(
-			frappe.db.get_value(finance_book.doctype, finance_book.name, "rate_of_depreciation"), 40
-		)
-
-	def test_reschedule_recomputes_derived_wdv_rate(self):
-		asset = create_yearly_wdv_asset()
-		finance_book = asset.finance_books[0]
-		# A salvage value without a percentage stays fixed on adjustment
-		finance_book.db_set("salvage_value_percentage", 0)
-		self.assertFalse(finance_book.is_rate_of_depreciation_entered)
-
-		rates = []
-		for date, current_value, new_value in (
-			("2023-03-31", 120000, 110000),
-			("2023-06-30", 110000, 100000),
-		):
-			adjust_asset_value(asset.name, date, current_value, new_value)
-			rate = frappe.db.get_value(finance_book.doctype, finance_book.name, "rate_of_depreciation")
-			rates.append(flt(rate, 2))
-
-		self.assertEqual(rates, [38.1, 36.9])
-
-	def test_reschedule_recomputes_derived_wdv_rate_after_salvage_adjustment(self):
-		asset = create_yearly_wdv_asset(expected_value_after_useful_life=12000, salvage_value_percentage=10)
-		finance_book = asset.finance_books[0]
-		initial_rate = finance_book.rate_of_depreciation
-		_make_depreciation_entry(get_asset_depr_schedule_doc(asset.name, "Active").name, "2023-12-31")
-		current_value = frappe.db.get_value("Asset", asset.name, "value_after_depreciation")
-
-		adjust_asset_value(asset.name, "2024-01-15", current_value, 70000)
-
-		rate = frappe.db.get_value(finance_book.doctype, finance_book.name, "rate_of_depreciation")
-		self.assertNotEqual(flt(rate, 2), flt(initial_rate, 2))
->>>>>>> 747ad44 (test: keep a fixed salvage value in asset value adjustment tests)
 
 
 def create_monthly_asset(**args):

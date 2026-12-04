@@ -6,21 +6,7 @@ import frappe
 from frappe import _, throw
 from frappe.desk.form import assign_to
 from frappe.model.document import Document
-<<<<<<< HEAD
-from frappe.utils import add_days, add_months, add_years, getdate, nowdate
-=======
-from frappe.utils import (
-	DateTimeLikeObject,
-	add_days,
-	add_months,
-	add_years,
-	cstr,
-	get_email_address,
-	get_user_display_id,
-	getdate,
-	nowdate,
-)
->>>>>>> b46a89a (fix: recompute asset maintenance next due date when its schedule changes)
+from frappe.utils import add_days, add_months, add_years, cstr, getdate, nowdate
 
 
 class AssetMaintenance(Document):
@@ -56,16 +42,10 @@ class AssetMaintenance(Document):
 					)
 					or None
 				)
-<<<<<<< HEAD
 			if task.maintenance_status != "Cancelled" and getdate(task.next_due_date) < getdate(nowdate()):
 				task.maintenance_status = "Overdue"
 			if not task.assign_to and self.docstatus == 0:
 				throw(_("Row #{}: Please asign task to a member.").format(task.idx))
-=======
-			if task.next_due_date and getdate(task.next_due_date) < getdate(task.start_date):
-				throw(_("Row #{0}: Next Due Date cannot be before the Start Date").format(task.idx))
-			self.set_task_status(task)
-			self.validate_assignee(task, team_members)
 
 	def is_schedule_changed(self, task):
 		"""Schedule changed but the next due date did not, e.g. through the API."""
@@ -76,31 +56,6 @@ class AssetMaintenance(Document):
 
 		fields = ("start_date", "periodicity", "end_date", "last_completion_date")
 		return any(cstr(previous[0].get(field)) != cstr(task.get(field)) for field in fields)
-
-	def validate_assignee(self, task, team_members: list[str]):
-		if task.maintenance_status == "Cancelled":
-			return
-		if not task.assign_to and self.docstatus == 0:
-			throw(_("Row #{}: Please assign task to a member.").format(task.idx))
-		if task.assign_to and task.assign_to not in team_members:
-			throw(
-				_("Row #{0}: {1} is not a member of the maintenance team {2}").format(
-					task.idx, get_user_display_id(task.assign_to), self.maintenance_team
-				)
-			)
-
-	def validate_asset(self):
-		if frappe.db.get_value("Asset", self.asset_name, "docstatus") != 1:
-			throw(_("Asset {0} must be submitted").format(self.asset_name))
-
-	def set_task_status(self, task):
-		if task.maintenance_status == "Cancelled":
-			return
-		if getdate(task.next_due_date) < getdate(nowdate()):
-			task.maintenance_status = "Overdue"
-		elif task.maintenance_status == "Overdue":
-			task.maintenance_status = "Planned"
->>>>>>> b46a89a (fix: recompute asset maintenance next due date when its schedule changes)
 
 	def on_update(self):
 		for task in self.get("asset_maintenance_tasks"):

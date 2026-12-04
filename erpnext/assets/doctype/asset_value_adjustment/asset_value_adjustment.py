@@ -71,7 +71,6 @@ class AssetValueAdjustment(Document):
 				title=_("Asset Split"),
 			)
 
-<<<<<<< HEAD
 	def validate_finance_book(self):
 		if self.finance_book or not frappe.db.get_value("Asset", self.asset, "calculate_depreciation"):
 			return
@@ -87,11 +86,10 @@ class AssetValueAdjustment(Document):
 				),
 				title=_("Missing Finance Book"),
 			)
-=======
+
 	def validate_asset_submitted(self):
 		if frappe.db.get_value("Asset", self.asset, "docstatus") != 1:
 			frappe.throw(_("Asset {0} must be submitted").format(get_link_to_form("Asset", self.asset)))
->>>>>>> fe046c5 (fix: asset value adjustment needs a submitted asset)
 
 	def validate_asset_not_disposed(self):
 		status, disposal_date = frappe.db.get_value("Asset", self.asset, ["status", "disposal_date"])

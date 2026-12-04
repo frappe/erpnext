@@ -389,12 +389,12 @@ class Asset(AccountsController):
 
 	def sync_salvage_values(self):
 		"""Derive salvage percentage or expected value from the other when only one changed, as the form does."""
-		if self.split_from or not self.calculate_depreciation or not flt(self.net_purchase_amount):
+		if self.split_from or not self.calculate_depreciation or not flt(self.gross_purchase_amount):
 			return
 
 		before = self.get_doc_before_save()
-		purchase_amount_changed = self.has_value_changed("net_purchase_amount")
-		precision = self.precision("net_purchase_amount")
+		purchase_amount_changed = self.has_value_changed("gross_purchase_amount")
+		precision = self.precision("gross_purchase_amount")
 		for row in self.finance_books:
 			previous = before and next((d for d in before.finance_books if d.name == row.name), None)
 			value_changed = _has_changed(row, previous, "expected_value_after_useful_life")
@@ -404,14 +404,14 @@ class Asset(AccountsController):
 
 			# Same operation order as asset.js, so a form recalculation rounds alike
 			value_from_percentage = flt(
-				flt(self.net_purchase_amount) * (flt(row.salvage_value_percentage) / 100), precision
+				flt(self.gross_purchase_amount) * (flt(row.salvage_value_percentage) / 100), precision
 			)
 			if (
 				value_changed
 				and flt(row.expected_value_after_useful_life, precision) != value_from_percentage
 			):
 				row.salvage_value_percentage = flt(
-					flt(row.expected_value_after_useful_life) * 100 / flt(self.net_purchase_amount),
+					flt(row.expected_value_after_useful_life) * 100 / flt(self.gross_purchase_amount),
 					row.precision("salvage_value_percentage"),
 				)
 			elif percentage_changed or (purchase_amount_changed and flt(row.salvage_value_percentage)):
@@ -1396,6 +1396,11 @@ def make_asset_movement(assets, purpose=None):
 		return asset_movement.as_dict()
 
 
+def _has_changed(row, previous, fieldname):
+	"""A new row counts as changed from zero."""
+	return flt(previous.get(fieldname) if previous else 0) != flt(row.get(fieldname))
+
+
 def is_cwip_accounting_enabled(asset_category):
 	return cint(frappe.db.get_value("Asset Category", asset_category, "enable_cwip_accounting"))
 
@@ -1487,7 +1492,6 @@ def get_values_from_purchase_doc(purchase_doc_name, item_code, doctype, asset=No
 	}
 
 
-<<<<<<< HEAD
 @frappe.whitelist()
 def split_asset(asset_name: str, split_qty: int):
 	asset = frappe.get_doc("Asset", asset_name)
@@ -1734,12 +1738,3 @@ def add_reference_in_jv_on_split(entry_name, new_asset_name, old_asset_name, dep
 	journal_entry.make_gl_entries(1)
 	journal_entry.docstatus = 1
 	journal_entry.make_gl_entries()
-=======
-def _has_changed(row, previous, fieldname):
-<<<<<<< HEAD
-	return not previous or flt(previous.get(fieldname)) != flt(row.get(fieldname))
->>>>>>> e7dc032 (fix: keep asset salvage percentage and expected value in step)
-=======
-	"""A new row counts as changed from zero."""
-	return flt(previous.get(fieldname) if previous else 0) != flt(row.get(fieldname))
->>>>>>> 71762b9 (fix: keep asset salvage percentage and value in step when one is cleared)

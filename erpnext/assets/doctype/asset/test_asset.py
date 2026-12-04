@@ -83,7 +83,7 @@ class TestAsset(AssetSetup):
 	def test_salvage_percentage_and_value_stay_in_step(self):
 		asset = create_asset(
 			calculate_depreciation=1,
-			net_purchase_amount=100000,
+			gross_purchase_amount=100000,
 			expected_value_after_useful_life=10000,
 			available_for_use_date="2026-01-01",
 			purchase_date="2026-01-01",
@@ -104,17 +104,17 @@ class TestAsset(AssetSetup):
 		asset.save()
 		self.assertEqual(asset.finance_books[0].salvage_value_percentage, 12.34)
 
-		asset.net_purchase_amount = asset.purchase_amount = 10
+		asset.gross_purchase_amount = asset.purchase_amount = 10
 		asset.finance_books[0].expected_value_after_useful_life = 1.23
 		asset.save()
 		self.assertEqual(asset.finance_books[0].salvage_value_percentage, 12.34)
 
-		asset.net_purchase_amount = asset.purchase_amount = 20
+		asset.gross_purchase_amount = asset.purchase_amount = 20
 		asset.finance_books[0].expected_value_after_useful_life = 3
 		asset.save()
 		self.assertEqual(asset.finance_books[0].salvage_value_percentage, 15)
 
-		asset.net_purchase_amount = asset.purchase_amount = 30
+		asset.gross_purchase_amount = asset.purchase_amount = 30
 		asset.finance_books[0].expected_value_after_useful_life = 0
 		asset.save()
 		self.assertEqual(asset.finance_books[0].salvage_value_percentage, 0)
