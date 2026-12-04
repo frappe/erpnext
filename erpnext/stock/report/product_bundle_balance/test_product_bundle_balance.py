@@ -14,13 +14,8 @@ from erpnext.stock.report.product_bundle_balance.product_bundle_balance import e
 WH = "Stores - _TC"
 
 
-<<<<<<< HEAD
 class TestProductBundleBalanceQuantity(TestCase):
-	def test_bundle_qty_with_non_positive_component_stock(self):
-=======
-class TestProductBundleBalanceQuantity(UnitTestCase):
 	def test_bundle_qty_from_component_stock(self):
->>>>>>> 0a769cf (test(stock): fractional component qty in product bundle balance)
 		parent = "Office Stationery Kit"
 		child_a = "Notebook"
 		child_b = "Pen"
