@@ -423,6 +423,9 @@ class PurchaseOrder(BuyingController):
 						d.price_list_rate = d.rate = d.last_purchase_rate = d.base_rate / conversion_rate
 						remove_margin(d)
 
+		# fit the margin and discount to the rate, so saving keeps it
+		self.calculate_taxes_and_totals()
+
 	def update_ordered_qty(self, po_item_rows=None):
 		"""update requested qty (before ordered_qty is updated)"""
 		item_wh_list = []
