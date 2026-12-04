@@ -107,7 +107,7 @@ class LandedCostVoucher(Document):
 			is_stale = (
 				saved and saved.vendor_invoice != row.vendor_invoice and flt(saved.amount) == flt(row.amount)
 			)
-			if row.vendor_invoice and (not row.amount or is_stale):
+			if row.vendor_invoice and (not flt(row.amount) or is_stale):
 				frappe.has_permission("Purchase Invoice", "read", row.vendor_invoice, throw=True)
 				row.amount = get_unclaimed_amount(row.vendor_invoice, self.company)
 
