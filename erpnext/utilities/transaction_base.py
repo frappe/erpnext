@@ -681,7 +681,7 @@ class TransactionBase(StatusUpdater):
 
 		if item_obj.discount_amount:
 			item_rate = flt(
-				(item_obj.rate_with_margin) - (item_obj.discount_amount), item_obj.precision("rate")
+				flt(item_obj.rate_with_margin) - flt(item_obj.discount_amount), item_obj.precision("rate")
 			)
 
 		item_obj.rate = item_rate
