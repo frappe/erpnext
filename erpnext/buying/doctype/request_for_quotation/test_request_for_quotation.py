@@ -23,10 +23,7 @@ from erpnext.stock.doctype.material_request.test_material_request import make_ma
 from erpnext.templates.pages.rfq import check_supplier_has_docname_access
 
 
-<<<<<<< HEAD
 class TestRequestforQuotation(FrappeTestCase):
-=======
-class TestRequestforQuotation(ERPNextTestSuite):
 	def test_supplier_gets_its_default_contact_and_email(self):
 		supplier, contact = make_supplier_with_contact(
 			"_Test RFQ Contact Supplier", "rfq.contact@example.com"
@@ -38,9 +35,6 @@ class TestRequestforQuotation(ERPNextTestSuite):
 			(rfq.suppliers[0].contact, rfq.suppliers[0].email_id), (contact, "rfq.contact@example.com")
 		)
 
-<<<<<<< HEAD
->>>>>>> 64931c0 (test: RFQ supplier gets its default contact and email)
-=======
 		rfq = make_request_for_quotation(
 			supplier_data=[{"supplier": supplier, "email_id": "rfq.other@example.com"}],
 			do_not_submit=True,
@@ -51,9 +45,6 @@ class TestRequestforQuotation(ERPNextTestSuite):
 			(rfq.suppliers[0].contact, rfq.suppliers[0].email_id), (None, "rfq.other@example.com")
 		)
 
-<<<<<<< HEAD
->>>>>>> 346f34a (test: RFQ supplier keeps its own email over the default contact)
-=======
 	def test_supplier_change_refills_contact_and_email(self):
 		supplier, contact = make_supplier_with_contact(
 			"_Test RFQ Contact Supplier", "rfq.contact@example.com"
@@ -72,9 +63,6 @@ class TestRequestforQuotation(ERPNextTestSuite):
 			(rfq.suppliers[0].contact, rfq.suppliers[0].email_id), (new_contact, "rfq.new@example.com")
 		)
 
-<<<<<<< HEAD
->>>>>>> 08f039f (test: RFQ supplier change refills the new supplier's contact and email)
-=======
 		rfq = make_request_for_quotation(
 			supplier_data=[{"supplier": supplier, "email_id": "rfq.other@example.com"}], do_not_submit=True
 		)
@@ -86,7 +74,6 @@ class TestRequestforQuotation(ERPNextTestSuite):
 			(rfq.suppliers[0].contact, rfq.suppliers[0].email_id), (None, "rfq.sent@example.com")
 		)
 
->>>>>>> 034a42d (test: RFQ supplier change keeps a sent email on a row without contact)
 	def test_rfq_qty(self):
 		rfq = make_request_for_quotation(qty=0, do_not_save=True)
 		with self.assertRaises(InvalidQtyError):

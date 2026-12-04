@@ -16,15 +16,12 @@ from frappe.utils.html_utils import sanitize_html
 from frappe.utils.print_format import download_pdf
 from frappe.utils.user import get_user_fullname
 
-<<<<<<< HEAD
 from erpnext.accounts.party import (
 	_get_party_details,
+	get_default_contact,
 	get_party_account_currency,
 	validate_party_frozen_disabled,
 )
-=======
-from erpnext.accounts.party import get_default_contact, validate_party_frozen_disabled
->>>>>>> d90a244 (fix: pick the RFQ supplier's default contact the way the form does)
 from erpnext.buying.utils import validate_for_items
 from erpnext.controllers.buying_controller import BuyingController
 from erpnext.stock.doctype.material_request.material_request import set_missing_values
@@ -192,12 +189,16 @@ class RequestforQuotation(BuyingController):
 
 	def clear_previous_supplier_contact(self, rfq_supplier):
 		"""Clear the contact and email left from the row's previous supplier."""
-		if not rfq_supplier.has_value_changed("supplier"):
+		previous_doc = self.get_doc_before_save()
+		previous = previous_doc and next(
+			(row for row in previous_doc.suppliers if row.name == rfq_supplier.name), None
+		)
+		if not previous or previous.supplier == rfq_supplier.supplier:
 			return
 		# email_id is fetched from an unchanged contact before validate, so it was not sent
-		if rfq_supplier.contact and not rfq_supplier.has_value_changed("contact"):
+		if rfq_supplier.contact and previous.contact == rfq_supplier.contact:
 			rfq_supplier.contact = rfq_supplier.email_id = None
-		elif not rfq_supplier.has_value_changed("email_id"):
+		elif previous.email_id == rfq_supplier.email_id:
 			rfq_supplier.email_id = None
 
 	def validate_email_id(self, args):
