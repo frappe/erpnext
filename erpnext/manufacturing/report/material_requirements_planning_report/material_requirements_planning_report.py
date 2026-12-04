@@ -1511,8 +1511,7 @@ def make_order(selected_rows: str | list, company: str, warehouse: str | None = 
 		make_purchase_orders(purchase_orders, company, warehouse=warehouse, mps=mps)
 
 	if work_orders:
-		single_level_parents = get_parents_selected_with_sub_assemblies(selected_rows)
-		make_work_orders(work_orders, company, single_level_parents, warehouse=warehouse, mps=mps)
+		make_work_orders(work_orders, company, warehouse=warehouse, mps=mps)
 
 
 def make_purchase_orders(purchase_orders, company, warehouse=None, mps=None):
@@ -1564,34 +1563,11 @@ def get_purchase_order_item(item, warehouse=None):
 	}
 
 
-def get_parents_selected_with_sub_assemblies(rows):
-	"""Return (BOM, release date) of each parent row selected with all its sub-assemblies."""
-	selected_sub_assemblies = {}
-	for row in rows:
-		if row.get("parent_bom") and row.get("bom_no"):
-			# a sub-assembly row is due on its parent row's release date
-			key = (row["parent_bom"], row["delivery_date"])
-			selected_sub_assemblies.setdefault(key, set()).add(row["bom_no"])
-
-	if not selected_sub_assemblies:
-		return set()
-
-	sub_assemblies = {}
-	for bom_item in frappe.get_all(
-		"BOM Item",
-		filters={"parent": ["in", [key[0] for key in selected_sub_assemblies]], "bom_no": ["is", "set"]},
-		fields=["parent", "bom_no"],
-	):
-		sub_assemblies.setdefault(bom_item.parent, set()).add(bom_item.bom_no)
-
-	return {
-		key
-		for key, boms in selected_sub_assemblies.items()
-		if boms.issuperset(sub_assemblies.get(key[0], set()))
+def make_work_orders(work_orders, company, warehouse=None, mps=None):
+	# a sub-assembly row is due on its parent row's release date
+	parents_of_sub_assemblies = {
+		(item.parent_bom, item.delivery_date) for item in work_orders if item.parent_bom
 	}
-
-
-def make_work_orders(work_orders, company, single_level_parents, warehouse=None, mps=None):
 	for item in work_orders:
 		uom = get_item_uom(item.item_code).stock_uom
 		if is_whole_number(uom):
@@ -1603,8 +1579,8 @@ def make_work_orders(work_orders, company, single_level_parents, warehouse=None,
 		wo.company = company
 		wo.qty = item.required_qty
 		wo.mps = mps
-		if (item.bom_no, item.release_date) in single_level_parents:
-			# the sub-assemblies are planned on their own rows
+		if (item.bom_no, item.release_date) in parents_of_sub_assemblies:
+			# the sub-assembly's own work order plans its materials
 			wo.use_multi_level_bom = 0
 		wo.stock_uom = uom
 		wo.wip_warehouse = item.default_warehouse
