@@ -140,7 +140,7 @@ class QualityInspection(Document):
 			.orderby(child_doc.idx)
 		)
 		if self.batch_no and frappe.get_meta(doctype).has_field("batch_no"):
-			query = query.where(child_doc.batch_no == self.batch_no)
+			query = query.where(self.batch_condition(child_doc))
 
 		if child_row_references := query.run(pluck=True):
 			self.child_row_reference = child_row_references[0]
@@ -150,6 +150,18 @@ class QualityInspection(Document):
 					frappe.bold(self.item_code), _(self.reference_type), frappe.bold(self.reference_name)
 				)
 			)
+
+	def batch_condition(self, child_doc):
+		# The row holds its batch in batch_no or, when serial/batch fields are not used, in its bundle
+		bundle_entry = frappe.qb.DocType("Serial and Batch Entry")
+		bundles_with_batch = (
+			frappe.qb.from_(bundle_entry)
+			.select(bundle_entry.parent)
+			.where(bundle_entry.batch_no == self.batch_no)
+		)
+		return (child_doc.batch_no == self.batch_no) | child_doc.serial_and_batch_bundle.isin(
+			bundles_with_batch
+		)
 
 	def has_inspected_rows(self, doctype):
 		return frappe.db.exists(
@@ -187,11 +199,34 @@ class QualityInspection(Document):
 
 	def before_submit(self):
 		self.validate_sample_size()
+		self.validate_batch_no_mandatory()
 		self.validate_readings_status_mandatory()
 
 	def validate_sample_size(self):
 		if flt(self.sample_size) <= 0:
 			frappe.throw(_("Sample Size must be greater than zero"), title=_("Invalid Sample Size"))
+
+	def validate_batch_no_mandatory(self):
+		if self.batch_no:
+			return
+
+		has_batch_no, create_new_batch = frappe.get_cached_value(
+			"Item", self.item_code, ["has_batch_no", "create_new_batch"]
+		)
+		# An auto-created batch is made only when the receipt or entry is submitted, after its inspection
+		if (
+			not has_batch_no
+			or self.inspection_type == "In Process"
+			or (create_new_batch and self.inspection_type == "Incoming")
+		):
+			return
+
+		frappe.throw(
+			_("Batch No is mandatory for Item {0} because it is a batch-tracked item").format(
+				get_link_to_form("Item", self.item_code)
+			),
+			title=_("Batch No Required"),
+		)
 
 	@frappe.whitelist()
 	def get_item_specification_details(self):
@@ -315,7 +350,7 @@ class QualityInspection(Document):
 				)
 
 				if self.batch_no and self.docstatus < 2:
-					query = query.where(child_doc.batch_no == self.batch_no)
+					query = query.where(self.batch_condition(child_doc))
 
 				if self.docstatus == 2 or remove_reference:
 					query = query.where(child_doc.quality_inspection == self.name)
