@@ -432,13 +432,16 @@ class TestTermsTransactionValidation(FrappeTestCase):
 		terms = frappe.get_doc(
 			doctype="Terms and Conditions", title="Unreadable sales terms", selling=1, terms="Terms"
 		).insert()
+		frappe.db.set_value("Company", "_Test Company", "default_selling_terms", terms.name)
 		user = create_user("terms-maintenance-user@example.com", "Maintenance User")
-		sales_order = make_sales_order(do_not_save=True)
-		sales_order.tc_name = terms.name
+		with_default, with_template = make_sales_order(do_not_save=True), make_sales_order(do_not_save=True)
+		with_template.tc_name = terms.name
 		with self.set_user(user.name):
-			sales_order.insert()
+			with_default.insert()
+			with_template.insert()
 
-		self.assertFalse(sales_order.terms)
+		self.assertFalse(with_default.tc_name)
+		self.assertFalse(with_template.terms)
 
 	def test_render_cannot_bypass_flags_with_client_docstatus(self):
 		terms = frappe.get_doc(
