@@ -190,7 +190,9 @@ def sync_row_qty(row, saved_row, bom) -> None:
 	row.fg_item_qty = flt(row.fg_item_qty, row.precision("fg_item_qty"))
 	if saved_row:
 		qty_changed = has_qty_changed(row, saved_row, "qty")
-		fg_changed = saved_row.fg_item != row.fg_item or has_qty_changed(row, saved_row, "fg_item_qty")
+		fg_changed = has_qty_changed(row, saved_row, "fg_item_qty") or (
+			saved_row.fg_item != row.fg_item and not qty_changed
+		)
 	else:
 		qty_changed, fg_changed = bool(row.qty), bool(row.fg_item_qty)
 
