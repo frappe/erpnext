@@ -10677,14 +10677,10 @@ class TestPurchaseReceipt(ERPNextTestSuite):
 
 	def test_previous_row_charge_that_totals_zero_spreads_nothing(self):
 		frappe.local.enable_perpetual_inventory["_Test Company"] = 1
-		frappe.db.set_value(
-			"Company",
-			"_Test Company",
-			{
-				"stock_received_but_not_billed": "Stock Received But Not Billed - _TC",
-				"default_inventory_account": "Stock In Hand - _TC",
-			},
+		set_default_account(
+			"_Test Company", STOCK_RECEIVED_BUT_NOT_BILLED, "Stock Received But Not Billed - _TC"
 		)
+		set_default_account("_Test Company", INVENTORY, "Stock In Hand - _TC")
 		receipt = self.make_receipt_with_previous_row_charge(tax_rates=(10, -10), second_is_stock=0)
 		receipt.submit()
 
