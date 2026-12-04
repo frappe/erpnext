@@ -137,6 +137,7 @@ class Asset(AccountsController):
 		self.set_missing_values()
 		self.validate_gross_and_purchase_amount()
 		self.validate_finance_books()
+		self.sync_salvage_values()
 
 		if self.calculate_depreciation:
 			# Is Fully Depreciated is only applicable to manually entered existing assets
@@ -455,6 +456,36 @@ class Asset(AccountsController):
 					_("Row #{}: Finance Book should not be empty since you're using multiple.").format(d.idx),
 					title=_("Missing Finance Book"),
 				)
+
+	def sync_salvage_values(self):
+		"""Derive salvage percentage or expected value from the other when only one changed, as the form does."""
+		if self.split_from or not self.calculate_depreciation or not flt(self.net_purchase_amount):
+			return
+
+		before = self.get_doc_before_save()
+		purchase_amount_changed = self.has_value_changed("net_purchase_amount")
+		precision = self.precision("net_purchase_amount")
+		for row in self.finance_books:
+			previous = before and next((d for d in before.finance_books if d.name == row.name), None)
+			value_changed = _has_changed(row, previous, "expected_value_after_useful_life")
+			percentage_changed = _has_changed(row, previous, "salvage_value_percentage")
+			if value_changed and percentage_changed:
+				continue
+
+			# Same operation order as asset.js, so a form recalculation rounds alike
+			value_from_percentage = flt(
+				flt(self.net_purchase_amount) * (flt(row.salvage_value_percentage) / 100), precision
+			)
+			if (
+				value_changed
+				and flt(row.expected_value_after_useful_life, precision) != value_from_percentage
+			):
+				row.salvage_value_percentage = flt(
+					flt(row.expected_value_after_useful_life) * 100 / flt(self.net_purchase_amount),
+					row.precision("salvage_value_percentage"),
+				)
+			elif percentage_changed or (purchase_amount_changed and flt(row.salvage_value_percentage)):
+				row.expected_value_after_useful_life = value_from_percentage
 
 	def validate_category(self):
 		non_depreciable_category = frappe.db.get_value(
@@ -1807,3 +1838,8 @@ def add_new_entries(journal_entry, entries_to_add, new_asset_name, depreciation_
 		entry.idx = idx
 		idx += 1
 		journal_entry.append("accounts", entry)
+
+
+def _has_changed(row, previous, fieldname):
+	"""A new row counts as changed from zero."""
+	return flt(previous.get(fieldname) if previous else 0) != flt(row.get(fieldname))
