@@ -95,6 +95,7 @@ class LandedCostVoucher(Document):
 		"""A row without an amount claims what is left on the invoice, as the form does."""
 		for row in self.vendor_invoices:
 			if row.vendor_invoice and not row.amount:
+				frappe.has_permission("Purchase Invoice", "read", row.vendor_invoice, throw=True)
 				row.amount = get_unclaimed_amount(row.vendor_invoice, self.company)
 
 	def set_total_vendor_invoices_cost(self):
