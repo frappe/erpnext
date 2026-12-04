@@ -15,7 +15,11 @@ from erpnext.controllers.item_close import clear_closed_rows_on_amend, validate_
 from erpnext.controllers.status_updater import StatusUpdater
 from erpnext.manufacturing.doctype.blanket_order import blanket_order_pricing
 from erpnext.selling.doctype.quotation.mapper import get_existing_customer_name
-from erpnext.setup.doctype.terms_and_conditions.terms_and_conditions import validate_terms_and_conditions
+from erpnext.setup.doctype.terms_and_conditions.terms_and_conditions import (
+	clear_stale_terms,
+	get_terms_and_conditions,
+	validate_terms_and_conditions,
+)
 from erpnext.stock.doctype.item.item import get_item_defaults
 
 FULFILLED_QTY_FIELD = {"Sales Order": "delivered_qty", "Purchase Order": "received_qty"}
@@ -89,6 +93,9 @@ class BlanketOrder(StatusUpdater):
 		self.set_party_item_code()
 		self.set_base_rates()
 		clear_closed_rows_on_amend(self)
+		clear_stale_terms(self)
+		if self.tc_name and not self.terms:
+			self.terms = get_terms_and_conditions(self.tc_name, self.as_dict())
 
 	def before_update_after_submit(self):
 		self.validate_dates()
