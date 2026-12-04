@@ -84,7 +84,8 @@ class BlanketOrder(StatusUpdater):
 			return
 
 		if not self.flags.ignore_permissions:
-			validate_pricing_parties(self)
+			party_field = blanket_order_pricing.get_order_type_config(self.blanket_order_type)["party_field"]
+			validate_pricing_parties(frappe._dict({party_field: self.get(party_field)}))
 
 		for rate_details in blanket_order_pricing.get_price_list_rates(self):
 			if row := rows.get(rate_details.pop("name")):
