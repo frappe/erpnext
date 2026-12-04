@@ -9,6 +9,13 @@ from frappe.custom.doctype.property_setter.property_setter import delete_propert
 from frappe.model.document import Document
 from frappe.utils.caching import request_cache
 
+IGNORED_DIMENSION_DOCTYPES = (
+	"Serial and Batch Bundle",
+	"Serial and Batch Entry",
+	"Pick List Item",
+	"Maintenance Visit Purpose",
+)
+
 
 class DoNotChangeError(frappe.ValidationError):
 	pass
@@ -165,6 +172,9 @@ class InventoryDimension(Document):
 		}
 
 		for doctype in self.get_dimension_doctypes():
+			if doctype in IGNORED_DIMENSION_DOCTYPES:
+				continue
+
 			fieldnames = fields_by_doctype.setdefault(doctype, [])
 			fieldnames.append(self.source_fieldname)
 
@@ -297,16 +307,9 @@ class InventoryDimension(Document):
 				custom_fields[dt] = dimension_field
 
 		filter_custom_fields = {}
-		ignore_doctypes = [
-			"Serial and Batch Bundle",
-			"Serial and Batch Entry",
-			"Pick List Item",
-			"Maintenance Visit Purpose",
-		]
-
 		if custom_fields:
 			for doctype, fields in custom_fields.items():
-				if doctype in ignore_doctypes:
+				if doctype in IGNORED_DIMENSION_DOCTYPES:
 					continue
 
 				if isinstance(fields, dict):
