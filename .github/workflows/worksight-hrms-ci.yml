@@ -98,9 +98,11 @@ jobs:
           bench set-config -g redis_cache "redis://127.0.0.1:6379/0"
           bench set-config -g redis_queue "redis://127.0.0.1:6379/1"
           bench set-config -g redis_socketio "redis://127.0.0.1:6379/2"
-          bench get-app --branch version-15 --resolve-deps https://github.com/frappe/erpnext
-          bench get-app --branch version-15 --resolve-deps https://github.com/frappe/hrms
-          bench get-app --soft-link "${GITHUB_WORKSPACE}/worksight_hrms"
+          bench get-app --branch version-15 --skip-assets https://github.com/frappe/erpnext
+          bench get-app --branch version-15 --skip-assets https://github.com/frappe/hrms
+          ln -s "${GITHUB_WORKSPACE}/worksight_hrms" ~/frappe-bench/apps/worksight_hrms
+          ~/frappe-bench/env/bin/pip install --quiet --no-build-isolation -e ~/frappe-bench/apps/worksight_hrms
+          echo "worksight_hrms" >> ~/frappe-bench/sites/apps.txt
           bench new-site test_site.localhost \
             --db-root-password root \
             --admin-password admin \
