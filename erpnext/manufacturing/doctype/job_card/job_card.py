@@ -1867,6 +1867,8 @@ class JobCard(Document):
 		if not self.is_paused:
 			frappe.throw(_("Job Card {0} is not paused.").format(bold(self.name)), title=_("Not Paused"))
 
+		self.validate_not_already_started(self.employee)
+
 		if isinstance(kwargs, dict):
 			kwargs = frappe._dict(kwargs)
 
@@ -2258,6 +2260,10 @@ class JobCard(Document):
 
 		self.validate_docstatus()
 		self.validate_transfer_qty()
+		if self.is_paused:
+			frappe.throw(
+				_("Job Card {0} is paused. Resume it instead.").format(bold(self.name)), title=_("Paused")
+			)
 
 		if isinstance(kwargs, dict):
 			kwargs = frappe._dict(kwargs)
