@@ -211,13 +211,9 @@ class TestUtils(ERPNextTestSuite):
 				"allocated_amount": 150,
 			}
 		)
-		self.assertRaises(
-			frappe.ValidationError,
-			update_reference_in_payment_entry,
-			entry,
-			pe,
-			do_not_save=True,
-		)
+		with self.assertRaises(frappe.ValidationError) as cm:
+			update_reference_in_payment_entry(entry, pe, do_not_save=True)
+		self.assertIn("refresh the unreconciled entries", str(cm.exception))
 
 	def test_update_reference_in_payment_entry_three_decimal_split(self):
 		from frappe.custom.doctype.property_setter.property_setter import make_property_setter

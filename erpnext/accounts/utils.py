@@ -787,7 +787,8 @@ def update_reference_in_payment_entry(
 		if flt(excess_amount, precision) > 0:
 			frappe.throw(
 				_(
-					"Cannot allocate {0} against {1} {2}. Only {3} is unallocated in row #{4} of {5} {6}."
+					"Cannot allocate {0} against {1} {2}. Only {3} is unallocated in row #{4} of {5} {6}. "
+					"Please refresh the unreconciled entries and allocate again."
 				).format(
 					d.allocated_amount,
 					d.against_voucher_type,
@@ -796,7 +797,8 @@ def update_reference_in_payment_entry(
 					existing_row.idx,
 					payment_entry.doctype,
 					payment_entry.name,
-				)
+				),
+				title=_("Over Allocation"),
 			)
 
 		# A difference below the allocation precision must not create a negative advance balance.
