@@ -54,7 +54,7 @@ class TestPaymentReconciliation(FrappeTestCase):
 
 		self.company = company.name
 		self.cost_center = company.cost_center
-		self.warehouse = "All Warehouses - _PR"
+		self.warehouse = "Stores - _PR"
 		self.income_account = "Sales - _PR"
 		self.expense_account = "Cost of Goods Sold - _PR"
 		self.debit_to = "Debtors - _PR"
