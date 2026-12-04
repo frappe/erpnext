@@ -98,7 +98,7 @@ class BuyingController(SubcontractingController):
 			self.set_serial_and_batch_bundle()
 
 	def set_manufacturer_part_no(self):
-		"""A part number left as it was follows a changed manufacturer, unless the new one has it too."""
+		"""As in the form, a part number left as it was follows a changed manufacturer that has one."""
 		before_save = self.get_doc_before_save()
 		if not before_save:
 			return
@@ -119,8 +119,9 @@ class BuyingController(SubcontractingController):
 					},
 				)
 			):
-				row.manufacturer_part_no = row.manufacturer and _get_item_manufacturer_part_no(
-					row.item_code, row.manufacturer
+				row.manufacturer_part_no = (
+					_get_item_manufacturer_part_no(row.item_code, row.manufacturer)
+					or row.manufacturer_part_no
 				)
 
 	def onload(self):
