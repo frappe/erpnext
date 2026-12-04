@@ -46,7 +46,7 @@ jobs:
         run: python -m unittest discover -s worksight_hrms/tests -v
 
   frappe-tests:
-    name: Frappe Bench Integration Check (v15)
+    name: Frappe Bench Integration Check (v16)
     runs-on: ubuntu-latest
     timeout-minutes: 45
 
@@ -72,15 +72,15 @@ jobs:
       - name: Checkout repository
         uses: actions/checkout@v4
 
-      - name: Set up Python 3.11
+      - name: Set up Python 3.14
         uses: actions/setup-python@v5
         with:
-          python-version: "3.11"
+          python-version: "3.14"
 
-      - name: Set up Node.js 20 and Yarn
+      - name: Set up Node.js 24 and Yarn
         uses: actions/setup-node@v4
         with:
-          node-version: "20"
+          node-version: "24"
 
       - name: Install system prerequisites, yarn, and frappe-bench
         run: |
@@ -91,15 +91,15 @@ jobs:
 
       - name: Initialize bench and install ERPNext + HRMS + worksight_hrms
         run: |
-          bench init --skip-redis-config-generation --skip-assets --frappe-branch version-15 ~/frappe-bench
+          bench init --skip-redis-config-generation --skip-assets --frappe-branch version-16 ~/frappe-bench
           cd ~/frappe-bench
           bench set-config -g db_host 127.0.0.1
           bench set-config -g db_port 3306
           bench set-config -g redis_cache "redis://127.0.0.1:6379/0"
           bench set-config -g redis_queue "redis://127.0.0.1:6379/1"
           bench set-config -g redis_socketio "redis://127.0.0.1:6379/2"
-          bench get-app --branch version-15 --skip-assets https://github.com/frappe/erpnext
-          bench get-app --branch version-15 --skip-assets https://github.com/frappe/hrms
+          bench get-app --branch version-16 --skip-assets https://github.com/frappe/erpnext
+          bench get-app --branch version-16 --skip-assets https://github.com/frappe/hrms
           ln -s "${GITHUB_WORKSPACE}/worksight_hrms" ~/frappe-bench/apps/worksight_hrms
           ~/frappe-bench/env/bin/pip install --quiet --no-build-isolation -e ~/frappe-bench/apps/worksight_hrms
           echo "worksight_hrms" >> ~/frappe-bench/sites/apps.txt
