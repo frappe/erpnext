@@ -1189,6 +1189,7 @@ class Asset(AccountsController):
 			previous
 			and row.depreciation_method == "Written Down Value"
 			and flt(row.expected_value_after_useful_life)
+			and not row.is_rate_of_depreciation_entered
 			and flt(previous[0].rate_of_depreciation, precision) == flt(row.rate_of_depreciation, precision)
 			# rows saved before the entered flag existed have it unset, so judge by the old values
 			and not before.is_entered_depreciation_rate(previous[0])
