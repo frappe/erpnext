@@ -844,26 +844,37 @@ class TestMaterialRequirementsPlanningReport(ERPNextTestSuite):
 		self.assertEqual(sum(flt(row.adhoc_qty) for row in rows if row.item_code == plan.fg_item), 10)
 
 	def test_sub_assembly_work_order_uses_the_stock_uom(self):
-		plan = make_mrp_plan(self)
+		plan = make_sub_assembly_plan(self)
 		sub_assembly = frappe.get_doc("Item", plan.fg_item)
 		sub_assembly.append("uoms", {"uom": "Box", "conversion_factor": 12})
 		sub_assembly.purchase_uom = "Box"
 		sub_assembly.save()
-		parent_item = make_item(
-			properties={
-				"is_stock_item": 1,
-				"item_defaults": [{"company": COMPANY, "default_warehouse": WAREHOUSE}],
-			}
-		).name
-		make_bom(item=parent_item, raw_materials=[plan.fg_item], rate=100)
-		mps = frappe.get_doc("Master Production Schedule", plan.mps)
-		mps.items[0].item_code = parent_item
-		mps.save()
 
-		make_order(get_mrp_row_list(mps), COMPANY, warehouse=WAREHOUSE, mps=plan.mps)
+		make_order(get_mrp_row_list(plan.mps_doc), COMPANY, warehouse=WAREHOUSE, mps=plan.mps)
 
 		work_order = frappe.get_doc("Work Order", {"mps": plan.mps, "production_item": plan.fg_item})
 		self.assertEqual(work_order.stock_uom, sub_assembly.stock_uom)
+
+	def test_only_the_parent_ordered_with_its_sub_assembly_skips_its_materials(self):
+		plan = make_sub_assembly_plan(self)
+		# a second demand for the parent on the same date, so both parent rows have the same dates
+		plan.mps_doc.append("items", plan.mps_doc.items[0].as_dict(no_default_fields=True))
+		plan.mps_doc.save()
+		# both parents and the first parent's sub-assembly
+		rows = [row for row in get_mrp_row_list(plan.mps_doc) if row.type_of_material == "Manufacture"][:3]
+
+		make_order(rows, COMPANY, warehouse=WAREHOUSE, mps=plan.mps)
+
+		work_orders = frappe.get_all(
+			"Work Order",
+			filters={"mps": plan.mps, "production_item": plan.parent_item},
+			order_by="name",
+			pluck="name",
+		)
+		required_items = [
+			[d.item_code for d in frappe.get_doc("Work Order", name).required_items] for name in work_orders
+		]
+		self.assertEqual(required_items, [[plan.fg_item], [plan.rm_item]])
 
 	def test_planned_purchase_order_shows_every_order_used(self):
 		plan = make_mrp_plan(self, rm_qty=1)
@@ -1144,6 +1155,22 @@ def make_mrp_plan(test_case, planned_qty=10, rm_qty=2):
 		rm_qty=rm_qty,
 		rows=rows,
 	)
+
+
+def make_sub_assembly_plan(test_case):
+	"""Return an MRP plan whose finished good is a sub-assembly of the item the MPS demands."""
+	plan = make_mrp_plan(test_case)
+	plan.parent_item = make_item(
+		properties={
+			"is_stock_item": 1,
+			"item_defaults": [{"company": COMPANY, "default_warehouse": WAREHOUSE}],
+		}
+	).name
+	make_bom(item=plan.parent_item, raw_materials=[plan.fg_item], rate=100)
+	plan.mps_doc = frappe.get_doc("Master Production Schedule", plan.mps)
+	plan.mps_doc.items[0].item_code = plan.parent_item
+	plan.mps_doc.save()
+	return plan
 
 
 def make_forecast_with_mps_demand(planned_qty):
