@@ -186,8 +186,8 @@ def sync_service_and_finished_good_qty(doc) -> None:
 
 def sync_row_qty(row, saved_row, conversion_factor: float) -> None:
 	if saved_row:
-		qty_changed = flt(saved_row.qty) != flt(row.qty)
-		fg_changed = (saved_row.fg_item, flt(saved_row.fg_item_qty)) != (row.fg_item, flt(row.fg_item_qty))
+		qty_changed = has_qty_changed(row, saved_row, "qty")
+		fg_changed = saved_row.fg_item != row.fg_item or has_qty_changed(row, saved_row, "fg_item_qty")
 	else:
 		qty_changed, fg_changed = bool(flt(row.qty)), bool(flt(row.fg_item_qty))
 
@@ -195,6 +195,11 @@ def sync_row_qty(row, saved_row, conversion_factor: float) -> None:
 		row.qty = flt(flt(row.fg_item_qty) * conversion_factor, row.precision("qty"))
 	elif qty_changed and not fg_changed:
 		row.fg_item_qty = flt(flt(row.qty) / conversion_factor, row.precision("fg_item_qty"))
+
+
+def has_qty_changed(row, saved_row, fieldname: str) -> bool:
+	precision = row.precision(fieldname)
+	return flt(row.get(fieldname), precision) != flt(saved_row.get(fieldname), precision)
 
 
 @frappe.whitelist()
