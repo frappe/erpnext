@@ -4831,8 +4831,11 @@ def update_child_qty_rate(
 	validate_changed_uoms(parent, data, child_docname)
 
 	packed_items_before_update = {}
+	projects_before_update = set()
 	if parent_doctype == "Sales Order":
 		packed_items_before_update = get_packed_items_of_order_rows({row.name for row in parent.items})
+		# a removed row's project drops its amount too
+		projects_before_update = parent.get_projects()
 
 	if parent_doctype == "Quotation":
 		ordered_items = get_ordered_items(parent.name)
@@ -5073,7 +5076,7 @@ def update_child_qty_rate(
 		parent.validate_for_duplicate_items()
 		parent.validate_warehouse()
 		parent.update_reserved_qty()
-		parent.update_project()
+		parent.update_project(projects_before_update)
 		parent.update_prevdoc_status("submit")
 		parent.update_delivery_status()
 
