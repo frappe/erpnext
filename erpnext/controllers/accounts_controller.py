@@ -55,6 +55,7 @@ from erpnext.controllers.print_settings import (
 )
 from erpnext.controllers.sales_and_purchase_return import validate_return
 from erpnext.setup.doctype.terms_and_conditions.terms_and_conditions import (
+	clear_stale_terms,
 	get_default_terms,
 	get_terms_module,
 )
@@ -726,11 +727,7 @@ class AccountsController(TransactionBase):
 		if self.is_new() and not self.get("tc_name") and not self.get("terms"):
 			self.tc_name = get_default_terms(self.company, module)
 
-		before_save = self.get_doc_before_save()
-		if self.get("tc_name") and before_save and before_save.tc_name != self.tc_name:
-			if before_save.terms == self.terms:
-				self.terms = None
-
+		clear_stale_terms(self)
 		if self.get("tc_name") and not self.get("terms"):
 			# the form cannot render a template its user may not read either
 			if frappe.has_permission("Terms and Conditions", "read", self.tc_name):
