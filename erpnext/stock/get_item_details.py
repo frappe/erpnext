@@ -1889,7 +1889,7 @@ def get_conversion_factor(item_code, uom, throw_if_missing: bool = False):
 		.join(child)
 		.on(parent.name == child.parent)
 		.select(child.conversion_factor)
-		.where((parent.name.isin(item_codes)) & (child.uom == uom))
+		.where(parent.name.isin(item_codes) & (parent.stock_uom == item.stock_uom) & (child.uom == uom))
 		.orderby(parent.has_variants)
 		.limit(1)
 	)
