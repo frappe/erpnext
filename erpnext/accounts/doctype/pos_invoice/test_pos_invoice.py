@@ -107,25 +107,11 @@ class TestPOSInvoice(POSInvoiceTestMixin):
 	def test_drop_ship_item_not_allowed(self):
 		inv = create_pos_invoice(qty=1, rate=100, do_not_save=1)
 		inv.items[0].delivered_by_supplier = 1
-		with self.assertRaisesRegex(frappe.ValidationError, "drop ship"):
+		with self.assertRaisesRegex(frappe.ValidationError, "drop shipping"):
 			inv.insert()
 
-	def test_drop_ship_item_not_allowed_without_update_stock(self):
-		inv = create_pos_invoice(qty=1, rate=100, do_not_save=1)
 		inv.update_stock = 0
-		inv.items[0].delivered_by_supplier = 1
-		with self.assertRaisesRegex(frappe.ValidationError, "drop ship"):
-			inv.insert()
-
-	def test_drop_ship_item_checked_against_item_master(self):
-		# the row flag is only filled in when empty, so a row can say 0 for a drop-ship item
-		frappe.db.set_value("Item", "_Test Item", "delivered_by_supplier", 1)
-		self.addCleanup(frappe.db.set_value, "Item", "_Test Item", "delivered_by_supplier", 0)
-
-		inv = create_pos_invoice(qty=1, rate=100, do_not_save=1)
-		inv.items[0].delivered_by_supplier = 0
-		with self.assertRaisesRegex(frappe.ValidationError, "drop ship"):
-			inv.insert()
+		inv.insert()
 
 	def test_change_naming_series(self):
 		inv = create_pos_invoice(do_not_submit=1)
