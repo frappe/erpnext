@@ -101,10 +101,13 @@ class SubAssemblyService:
 	def set_sub_assembly_items_based_on_level(self, row, bom_data, manufacturing_type=None):
 		"Modify bom_data, set additional details."
 		is_group_warehouse = frappe.db.get_value("Warehouse", self.doc.sub_assembly_warehouse, "is_group")
+		if not row.name:
+			# the row is not saved yet; validate links the sub-assemblies through this name
+			row.temporary_name = frappe.generate_hash(length=10)
 
 		for data in bom_data:
 			data.qty = data.stock_qty
-			data.production_plan_item = row.name
+			data.production_plan_item = row.name or row.temporary_name
 			data.schedule_date = row.planned_start_date
 			data.type_of_manufacturing = manufacturing_type or (
 				"Subcontract" if data.is_sub_contracted_item else "In House"
