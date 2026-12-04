@@ -195,7 +195,7 @@ class RequestforQuotation(BuyingController):
 		if not rfq_supplier.has_value_changed("supplier"):
 			return
 		# email_id is fetched from an unchanged contact before validate, so it was not sent
-		if not rfq_supplier.has_value_changed("contact"):
+		if rfq_supplier.contact and not rfq_supplier.has_value_changed("contact"):
 			rfq_supplier.contact = rfq_supplier.email_id = None
 		elif not rfq_supplier.has_value_changed("email_id"):
 			rfq_supplier.email_id = None
