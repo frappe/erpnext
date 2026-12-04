@@ -973,10 +973,14 @@ erpnext.utils.update_child_items = function (opts) {
 					}
 				} else if (frm.doc.doctype == "Purchase Order") {
 					if (frm.doc.is_subcontracted) {
-						filters = { is_stock_item: 0 };
+						filters = { is_purchase_item: 1, is_stock_item: 0 };
 					} else {
 						filters = { is_purchase_item: 1 };
 					}
+				} else if (frm.doc.doctype == "Quotation") {
+					filters = { is_sales_item: 1 };
+				} else if (frm.doc.doctype == "Supplier Quotation") {
+					filters = { is_purchase_item: 1 };
 				}
 				return {
 					query: "erpnext.controllers.queries.item_query",
