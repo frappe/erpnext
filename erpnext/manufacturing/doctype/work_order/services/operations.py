@@ -381,12 +381,24 @@ class OperationsService:
 		if not d.fixed_time:
 			d.time_in_mins = get_operation_time_per_unit(d, qty, units, exploded, batch_size_flags)
 
-		# in Work Order units, so batch Job Cards split on what a sub-assembly operation makes
-		d.batch_size = flt(d.batch_size) / flt(units)
 		d.status = "Pending"
 		d.output_qty = self._operation_output_qty(d, qty, exploded)
+		d.batch_size = self._operation_batch_size(d, units)
 		if self.doc.track_semi_finished_goods and not d.sequence_id:
 			d.sequence_id = d.idx
+
+	def _operation_batch_size(self, d, units):
+		"""Batch size in the qty Job Cards split on, so they follow a sub-assembly operation's batches."""
+		if self.doc.track_semi_finished_goods and d.output_qty:
+			return d.batch_size
+
+		# a Job Card qty is in Work Order units: keep the BOM batch size if a batch is not a qty
+		# a card can hold (e.g. 8 sub-assemblies at 3 per finished good)
+		batch_size = flt(d.batch_size) / flt(units)
+		precision = self.doc.precision("qty")
+		return (
+			flt(batch_size, precision) if flt(batch_size, 9) == flt(batch_size, precision) else d.batch_size
+		)
 
 	def _operation_output_qty(self, d, qty, exploded):
 		finished_good_qty = flt(d.pop("finished_good_qty", 0))
