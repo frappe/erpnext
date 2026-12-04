@@ -513,7 +513,10 @@ class MaterialRequirementsPlanningReport:
 				row.capacity = get_item_capacity(row.item_code, self.filters.bucket_size)
 
 			self.set_lead_time(row)
-			row.row_id = frappe.generate_hash(length=10)
+			# the MPS row, or the sales order or forecast demand of that item and date
+			row.row_id = (
+				row.name or f"{row.item_code}/{row.delivery_date}/{'so' if row.is_adhoc else 'forecast'}"
+			)
 			data.append(row)
 			if rm_details.raw_materials:
 				self.update_rm_details(
@@ -829,7 +832,7 @@ class MaterialRequirementsPlanningReport:
 					"delivery_date": delivery_date,
 					"indent": material.indent + 1,
 					"parent_bom": bom_no,
-					"row_id": frappe.generate_hash(length=10),
+					"row_id": f"{parent_row_id}/{material.bom_item}",
 					"parent_row_id": parent_row_id,
 					"bom_no": material.bom_no,
 					"warehouse": self.filters.get("warehouse"),
@@ -984,6 +987,7 @@ class MaterialRequirementsPlanningReport:
 			"BOM",
 			filters=[["BOM Item", "parent", "=", bom_no], ["BOM", "docstatus", "=", 1]],
 			fields=[
+				"`tabBOM Item`.`name` as bom_item",
 				"`tabBOM Item`.`item_code`",
 				"`tabBOM Item`.`stock_qty`",
 				"`tabBOM`.quantity as parent_qty",
