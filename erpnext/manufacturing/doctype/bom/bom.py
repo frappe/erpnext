@@ -12,8 +12,14 @@ from frappe.core.doctype.version.version import get_diff
 from frappe.model.document import Document
 from frappe.model.mapper import get_mapped_doc
 from frappe.query_builder import Field
+<<<<<<< HEAD
 from frappe.query_builder.functions import Count, IfNull, Sum
 from frappe.utils import cint, cstr, flt, get_link_to_form, parse_json, today
+=======
+from frappe.query_builder.functions import Count, IfNull, Max, Min, NullIf, Sum
+from frappe.utils import cast, cint, cstr, flt, get_link_to_form, parse_json, today
+from frappe.utils.caching import request_cache
+>>>>>>> f9ce270 (fix: compare operations by stored type and precision on a routing change)
 from frappe.website.website_generator import WebsiteGenerator
 
 import erpnext
@@ -1544,7 +1550,19 @@ class BOM(WebsiteGenerator):
 	def get_operation_values(cls, doc):
 		"""Caller-set operation values. Operating cost is recomputed on save, so it is left out."""
 		fields = ["name", *(f for f in cls._get_routing_fields() if f != "operating_cost")]
-		return [[row.get(field) for field in fields] for row in doc.operations]
+		return [[cls.get_typed_value(row, field) for field in fields] for row in doc.operations]
+
+	@staticmethod
+	def get_typed_value(row, fieldname):
+		"""Value cast to its field type and precision, so a string number or extra decimals are not an edit."""
+		df = row.meta.get_field(fieldname)
+		if not df:
+			return row.get(fieldname)
+
+		if df.fieldtype in ("Currency", "Float", "Percent"):
+			return flt(row.get(fieldname), row.precision(fieldname))
+
+		return cast(df.fieldtype, row.get(fieldname))
 
 	def validate_routing(self):
 		if not self.routing or not self.has_value_changed("routing"):
