@@ -332,9 +332,6 @@ class FIFOSlots:
 
 				for row in adjustment_netting.net_by_lot(stock_ledger_entries, item_field="name"):
 					self._process_stock_ledger_entry(row, bundle_wise_serial_nos, bundle_wise_batch_nos)
-
-				# Note that stock_ledger_entries is an iterator, you can not reuse it like a list
-				del stock_ledger_entries
 		else:
 			# entries passed in directly as a list: no streaming cursor is opened, so the batchwise
 			# valuation flags can be resolved lazily — a nested get_value here is safe on postgres too
