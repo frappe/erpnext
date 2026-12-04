@@ -6417,6 +6417,7 @@ class TestSalesInvoice(ERPNextTestSuite):
 
 		with traced_field_context(si.__class__, "loyalty_program", forbidden_values=[None]):
 			si.insert()
+		self.assertEqual(si.paid_amount, 50)
 		si.submit()
 
 		# Check if loyalty points are applied correctly
