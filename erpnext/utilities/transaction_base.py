@@ -503,16 +503,30 @@ class TransactionBase(StatusUpdater):
 		if not (price_list and rows):
 			return set()
 
+		item_codes = {row.item_code for row in rows}
+		# a variant without its own price takes its template's
+		templates = dict(
+			frappe.get_all(
+				"Item",
+				filters={"name": ["in", list(item_codes)], "variant_of": ["is", "set"]},
+				fields=["name", "variant_of"],
+				as_list=True,
+			)
+		)
 		pack_priced_items = frappe.get_all(
 			"Item Price",
 			filters={
 				"price_list": price_list,
-				"item_code": ["in", list({row.item_code for row in rows})],
+				"item_code": ["in", list(item_codes | set(templates.values()))],
 				"packing_unit": [">", 0],
 			},
 			pluck="item_code",
 		)
-		return {row.name for row in rows if row.item_code in pack_priced_items}
+		return {
+			row.name
+			for row in rows
+			if row.item_code in pack_priced_items or templates.get(row.item_code) in pack_priced_items
+		}
 
 	def refresh_uom_details(self, item_obj: object, keep_conversion_factor: bool = False) -> None:
 		"""Fetch the conversion factor and price of the row's UOM, keeping its margin and discount."""
