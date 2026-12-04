@@ -325,6 +325,7 @@ class DeliveryNote(SellingController):
 
 		self.validate_against_stock_reservation_entries()
 		self.reset_default_field_value("set_warehouse", "items", "warehouse")
+		self.reset_default_field_value("set_target_warehouse", "items", "target_warehouse")
 		pre_submit_validation(self, check_credit_limit=True, check_packed_qty=True)
 
 	def get_unbilled_original_rows(self) -> set:
