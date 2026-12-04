@@ -151,11 +151,7 @@
   }
  ],
  "links": [],
-<<<<<<< HEAD
- "modified": "2024-01-14 17:59:34.687977",
-=======
  "modified": "2026-12-03 12:00:00.000000",
->>>>>>> 980e436 (fix: make subscription plan cost and price list mandatory when they apply)
  "modified_by": "Administrator",
  "module": "Accounts",
  "name": "Subscription Plan",
