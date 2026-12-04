@@ -159,9 +159,7 @@ function set_default_timeslot() {
 	for (let i = 0; i < timeslots.length; i++) {
 		const timeslot = timeslots[i];
 		if (!timeslot.classList.contains("unavailable")) {
-			timeslot.classList.add("selected");
-			window.selected_time = timeslot.id;
-			show_next_button();
+			select_time.call(timeslot);
 			break;
 		}
 	}
