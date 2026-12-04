@@ -93,7 +93,7 @@ jobs:
 
       - name: Install
         run: |
-          pip install frappe-bench
+          pip install frappe-bench "uv<0.13"
           bash ${GITHUB_WORKSPACE}/.github/helper/install.sh
         env:
           DB: mariadb
