@@ -254,10 +254,22 @@ frappe.ui.form.on("Timesheet", {
 
 	validate: function (frm) {
 		// a save waits for the exchange rate, so that the rates are sent in the new currency
-		return Promise.resolve(frm.exchange_rate_request).then(
-			() => frm.exchange_rate_applied,
-			() => {}
-		);
+		return Promise.resolve(frm.exchange_rate_request)
+			.then(
+				() => frm.exchange_rate_applied,
+				() => {}
+			)
+			.then(() => {
+				if (frm.kept_rates && !flt(frm.doc.exchange_rate)) {
+					frappe.throw({
+						title: __("Exchange Rate Missing"),
+						message: __(
+							"No exchange rate was found for {0}. Set the Exchange Rate so that the time log rates are converted to {0}.",
+							[frm.doc.currency]
+						),
+					});
+				}
+			});
 	},
 
 	after_save: function (frm) {
