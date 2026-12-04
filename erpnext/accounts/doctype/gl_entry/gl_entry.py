@@ -268,7 +268,7 @@ class GLEntry(Document):
 			)
 
 	def validate_dimensions_are_not_groups(self):
-		if self.is_cancelled:
+		if self.is_cancelled or self.flags.from_reversal or frappe.flags.through_repost_accounting_ledger:
 			return
 
 		for dimension in get_accounting_dimensions(as_list=False):
