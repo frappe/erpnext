@@ -109,6 +109,37 @@ class TestSubcontractingReceipt(ERPNextTestSuite):
 		scr.submit()
 		self.assertEqual(scr.docstatus, 1)
 
+	def test_receipt_inserted_as_submitted_gets_secondary_items(self):
+		set_backflush_based_on("BOM")
+		fg_item = "Subcontracted Item SA1"
+		make_bom_with_secondary_item(fg_item)
+		sco = get_subcontracting_order(
+			service_items=[
+				{
+					"warehouse": "_Test Warehouse - _TC",
+					"item_code": "Subcontracted Service Item 1",
+					"qty": 10,
+					"rate": 100,
+					"fg_item": fg_item,
+					"fg_item_qty": 10,
+				}
+			]
+		)
+		rm_items = get_rm_items(sco.supplied_items)
+		make_stock_transfer_entry(
+			sco_no=sco.name, rm_items=rm_items, itemwise_details=make_stock_in_entry(rm_items=rm_items)
+		)
+
+		scr = make_subcontracting_receipt(sco.name)
+		# outside tests, the insert adds the secondary rows
+		with patch.object(frappe, "in_test", False):
+			scr.submit()
+
+		secondary_row = next(row for row in scr.items if row.secondary_item_type)
+		self.assertEqual(flt(secondary_row.qty), 5)
+		self.assertTrue(secondary_row.expense_account)
+		self.assertEqual(flt(scr.items[0].rate), 195)
+
 	def test_project_is_carried_over_from_subcontracting_order(self):
 		project = make_project({"project_name": "_Test SCR Project"}).name
 		po = make_subcontracted_purchase_order(project)
