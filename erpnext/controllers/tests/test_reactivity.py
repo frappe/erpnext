@@ -342,7 +342,7 @@ class TestReactivity(ERPNextTestSuite):
 		item = sales_order.items[0]
 		self.assertEqual((item.conversion_factor, item.stock_qty, item.price_list_rate), (10, 20, 30))
 
-	def test_party_change_on_save_fetches_its_price_list_and_group(self):
+	def test_party_change_on_save_fetches_its_price_list_and_group_but_not_the_price(self):
 		from erpnext.selling.doctype.sales_order.test_sales_order import make_sales_order
 		from erpnext.stock.doctype.item.test_item import make_item
 
@@ -377,7 +377,7 @@ class TestReactivity(ERPNextTestSuite):
 				sales_order.territory,
 				sales_order.items[0].rate,
 			),
-			(price_list.name, "_Test Customer Group 1", "_Test Territory Rest Of The World", 80),
+			(price_list.name, "_Test Customer Group 1", "_Test Territory Rest Of The World", 100),
 		)
 
 	def test_party_change_on_save_keeps_the_price_list_if_the_new_party_has_none(self):
