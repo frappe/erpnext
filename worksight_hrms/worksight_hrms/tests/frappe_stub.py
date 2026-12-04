@@ -131,7 +131,11 @@ class InMemoryDB:
 							val_cmp = date.fromisoformat(val)
 					else:
 						val_cmp = val
-					if isinstance(start, date) and not isinstance(start, datetime) and isinstance(val_cmp, datetime):
+					if (
+						isinstance(start, date)
+						and not isinstance(start, datetime)
+						and isinstance(val_cmp, datetime)
+					):
 						val_cmp = val_cmp.date()
 					if val_cmp < start or val_cmp > end:
 						return False
@@ -179,6 +183,15 @@ class InMemoryDB:
 	def get_single_value(self, doctype: str, fieldname: str) -> Any:
 		doc = self.singles.get(doctype)
 		return doc.get(fieldname) if doc else None
+
+	def set_single_value(
+		self,
+		doctype: str,
+		fieldname: str | dict[str, Any],
+		value: Any = None,
+		update_modified: bool = True,
+	) -> None:
+		self.set_value(doctype, doctype, fieldname, value, update_modified=update_modified)
 
 	def set_value(
 		self,

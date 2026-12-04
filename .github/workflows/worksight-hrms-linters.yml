@@ -1,0 +1,65 @@
+name: WorkSight HRMS Linters
+
+on:
+  push:
+    branches:
+      - afham
+      - main
+    paths:
+      - "worksight_hrms/**"
+      - ".github/workflows/worksight-hrms-linters.yml"
+  pull_request:
+    paths:
+      - "worksight_hrms/**"
+      - ".github/workflows/worksight-hrms-linters.yml"
+
+jobs:
+  ruff:
+    name: Ruff Lint & Format Check
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: worksight_hrms
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up Python 3.11
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+
+      - name: Install Ruff
+        run: pip install ruff
+
+      - name: Run Ruff check
+        run: ruff check .
+
+      - name: Run Ruff format check
+        run: ruff format --check .
+
+  semgrep:
+    name: Frappe Semgrep Rules
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: worksight_hrms
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up Python 3.11
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+
+      - name: Download Frappe Semgrep rules
+        run: git clone --depth 1 https://github.com/frappe/semgrep-rules.git /tmp/frappe-semgrep-rules
+
+      - name: Install Semgrep
+        run: pip install semgrep
+
+      - name: Run Semgrep security & Frappe checks
+        run: semgrep scan --no-git-ignore --config /tmp/frappe-semgrep-rules/rules --config r/python.lang.correctness --error worksight_hrms

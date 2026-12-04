@@ -15,7 +15,7 @@ def send_signed_webhook(base_url: str, webhook_secret: str, payload: dict) -> di
 	endpoint = f"{base_url.rstrip('/')}/api/method/worksight_hrms.api.webhook.receive_checkin"
 	body_bytes = json.dumps(payload, separators=(",", ":")).encode("utf-8")
 	ts = str(int(time.time()))
-	signed_payload = f"{ts}.".encode("utf-8") + body_bytes
+	signed_payload = f"{ts}.".encode() + body_bytes
 	sig_hex = hmac.new(webhook_secret.encode("utf-8"), signed_payload, hashlib.sha256).hexdigest()
 	sig_header = f"t={ts},v1={sig_hex}"
 

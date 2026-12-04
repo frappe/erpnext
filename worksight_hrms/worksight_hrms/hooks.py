@@ -2,7 +2,7 @@ app_name = "worksight_hrms"
 app_title = "WorkSight HRMS"
 app_publisher = "Hasnet"
 app_description = "WorkSight API 1.0.0 and webhook integration for ERPNext HRMS attendance, timesheets, late/overtime, and payroll"
-app_email = "dev@hasnet.local"
+app_email = "afhamsathath2002@gmail.com"
 app_license = "MIT"
 
 required_apps = ["erpnext", "hrms"]

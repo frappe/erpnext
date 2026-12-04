@@ -345,7 +345,9 @@ def _ensure_shift_type(schedule: dict[str, Any], process_after: str | None = Non
 		shift.allow_check_out_after_shift_end_time = shift.allow_check_out_after_shift_end_time or 240
 		shift.enable_late_entry_marking = 1
 		shift.late_entry_grace_period = grace
-		if process_after and (not shift.process_attendance_after or str(shift.process_attendance_after) > process_after):
+		if process_after and (
+			not shift.process_attendance_after or str(shift.process_attendance_after) > process_after
+		):
 			shift.process_attendance_after = process_after
 		shift.save(ignore_permissions=True)
 		return shift.name
@@ -431,7 +433,9 @@ def sync_work_schedules_and_employees(
 	for sched in schedules:
 		synced_shifts.append(_ensure_shift_type(sched, process_after=process_after))
 
-	updated_since = settings.last_employee_sync if incremental and getattr(settings, "last_employee_sync", None) else None
+	updated_since = (
+		settings.last_employee_sync if incremental and getattr(settings, "last_employee_sync", None) else None
+	)
 	employees = client.list_employees(updated_since=updated_since)
 	created = 0
 	updated = 0
@@ -444,7 +448,11 @@ def sync_work_schedules_and_employees(
 			max_updated_at = ws_emp["updatedAt"]
 
 		ws_sched = ws_emp.get("workSchedule")
-		shift_name = _ensure_shift_type(ws_sched, process_after=process_after) if isinstance(ws_sched, dict) and ws_sched.get("name") else None
+		shift_name = (
+			_ensure_shift_type(ws_sched, process_after=process_after)
+			if isinstance(ws_sched, dict) and ws_sched.get("name")
+			else None
+		)
 		dept_name = _ensure_department(ws_emp.get("department"), company)
 		desig_name = _ensure_designation(ws_emp.get("jobTitle"))
 		emp_type = _resolve_employment_type(ws_emp.get("employmentType"))
@@ -504,7 +512,7 @@ def sync_work_schedules_and_employees(
 			skipped += 1
 
 	if max_updated_at:
-		frappe.db.set_value("WorkSight Settings", "WorkSight Settings", "last_employee_sync", max_updated_at)
+		frappe.db.set_single_value("WorkSight Settings", "last_employee_sync", max_updated_at)
 
 	return {
 		"departments_synced": synced_departments,
@@ -555,10 +563,14 @@ def sync_timesheets_from_worksight(
 
 			check_in_str = None
 			if day.get("checkIn"):
-				check_in_str = parse_checkin_timestamp(day["checkIn"], target_timezone=target_tz).strftime("%Y-%m-%d %H:%M:%S")
+				check_in_str = parse_checkin_timestamp(day["checkIn"], target_timezone=target_tz).strftime(
+					"%Y-%m-%d %H:%M:%S"
+				)
 			last_seen_str = None
 			if day.get("lastSeen"):
-				last_seen_str = parse_checkin_timestamp(day["lastSeen"], target_timezone=target_tz).strftime("%Y-%m-%d %H:%M:%S")
+				last_seen_str = parse_checkin_timestamp(day["lastSeen"], target_timezone=target_tz).strftime(
+					"%Y-%m-%d %H:%M:%S"
+				)
 
 			inside_min = cint(day.get("insideMinutes"))
 			existing_att = frappe.db.get_value(
@@ -624,7 +636,11 @@ def _upsert_checkin_from_attendance(
 		["name", "employee_checkin"],
 		as_dict=True,
 	)
-	if existing_log and existing_log.employee_checkin and frappe.db.exists("Employee Checkin", existing_log.employee_checkin):
+	if (
+		existing_log
+		and existing_log.employee_checkin
+		and frappe.db.exists("Employee Checkin", existing_log.employee_checkin)
+	):
 		checkin_doc = frappe.get_doc("Employee Checkin", existing_log.employee_checkin)
 		if str(checkin_doc.time) != time_str and not checkin_doc.attendance:
 			checkin_doc.time = time_str
@@ -764,7 +780,7 @@ def sync_attendance_from_worksight(
 			touched_shifts.add(emp_shift)
 
 	if max_updated_at:
-		frappe.db.set_value("WorkSight Settings", "WorkSight Settings", "last_attendance_sync", max_updated_at)
+		frappe.db.set_single_value("WorkSight Settings", "last_attendance_sync", max_updated_at)
 
 	ts_summary: dict[str, Any] = {}
 	ts_from = from_date or min_date
@@ -791,10 +807,15 @@ def sync_attendance_from_worksight(
 			if not cint(shift_doc.enable_auto_attendance):
 				continue
 			changed = False
-			if process_after and (not shift_doc.process_attendance_after or str(shift_doc.process_attendance_after) > process_after):
+			if process_after and (
+				not shift_doc.process_attendance_after
+				or str(shift_doc.process_attendance_after) > process_after
+			):
 				shift_doc.process_attendance_after = process_after
 				changed = True
-			if not shift_doc.last_sync_of_checkin or get_datetime(shift_doc.last_sync_of_checkin) < get_datetime(sync_cutoff):
+			if not shift_doc.last_sync_of_checkin or get_datetime(
+				shift_doc.last_sync_of_checkin
+			) < get_datetime(sync_cutoff):
 				shift_doc.last_sync_of_checkin = sync_cutoff
 				changed = True
 			if changed:
@@ -886,7 +907,9 @@ def push_employee_to_worksight(employee: str) -> dict[str, Any]:
 
 	dept_name = None
 	if emp_doc.department:
-		dept_name = frappe.db.get_value("Department", emp_doc.department, "department_name") or emp_doc.department
+		dept_name = (
+			frappe.db.get_value("Department", emp_doc.department, "department_name") or emp_doc.department
+		)
 
 	payload: dict[str, Any] = {
 		"fullName": emp_doc.employee_name,
@@ -935,7 +958,9 @@ def manual_check_out(employee: str, at: str | None = None) -> dict[str, Any]:
 
 
 @frappe.whitelist()
-def register_worksight_webhook(public_url: str | None = None, away_after_min: int | None = None) -> dict[str, Any]:
+def register_worksight_webhook(
+	public_url: str | None = None, away_after_min: int | None = None
+) -> dict[str, Any]:
 	"""Register this site's HTTPS webhook URL with WorkSight and save the signing secret."""
 	frappe.only_for(("System Manager", "HR Manager"))
 	settings = _get_settings()

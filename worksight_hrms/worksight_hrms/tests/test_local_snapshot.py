@@ -12,6 +12,7 @@ if str(REPO_ROOT) not in sys.path:
 
 try:
 	import frappe  # noqa: F401
+
 	HAS_REAL_FRAPPE = True
 except ImportError:
 	HAS_REAL_FRAPPE = False

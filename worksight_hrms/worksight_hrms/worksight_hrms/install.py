@@ -134,7 +134,11 @@ def _apply_env_and_site_config(settings) -> list[str]:
 			continue
 
 		if fieldname in _PASSWORD_FIELDS:
-			current = settings.get_password(fieldname, raise_exception=False) if getattr(settings, fieldname, None) else ""
+			current = (
+				settings.get_password(fieldname, raise_exception=False)
+				if getattr(settings, fieldname, None)
+				else ""
+			)
 		else:
 			current = getattr(settings, fieldname, None)
 
@@ -228,7 +232,9 @@ def verify_plugin_setup() -> dict[str, Any]:
 	settings = frappe.get_single("WorkSight Settings")
 
 	has_api_key = bool(
-		settings.get_password("api_key", raise_exception=False) if getattr(settings, "api_key", None) else False
+		settings.get_password("api_key", raise_exception=False)
+		if getattr(settings, "api_key", None)
+		else False
 	)
 	has_webhook_secret = bool(
 		settings.get_password("webhook_secret", raise_exception=False)
@@ -246,7 +252,9 @@ def verify_plugin_setup() -> dict[str, Any]:
 	workspace_ready = bool(frappe.db.exists("Workspace", "WorkSight HRMS"))
 
 	installed_apps = list(frappe.get_installed_apps()) if hasattr(frappe, "get_installed_apps") else None
-	required_apps_ok = True if installed_apps is None else ("erpnext" in installed_apps and "hrms" in installed_apps)
+	required_apps_ok = (
+		True if installed_apps is None else ("erpnext" in installed_apps and "hrms" in installed_apps)
+	)
 
 	salary_components_ready = late_comp_exists and ot_comp_exists
 	settings_ready = bool(

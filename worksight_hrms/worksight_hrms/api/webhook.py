@@ -85,7 +85,9 @@ def _extract_events_from_request() -> list[dict[str, Any]]:
 
 def _resolve_employee(identifier: str, match_field: str) -> str | None:
 	primary = match_field if match_field in _ALLOWED_MATCH_FIELDS else "attendance_device_id"
-	search_order = [primary] + [f for f in ("attendance_device_id", "employee_number", "name") if f != primary]
+	search_order = [primary] + [
+		f for f in ("attendance_device_id", "employee_number", "name") if f != primary
+	]
 	candidates = [identifier]
 	upper_id = identifier.upper()
 	if upper_id != identifier:
@@ -175,11 +177,15 @@ def _write_checkin_log(
 def process_checkin_event(raw_event: dict[str, Any], settings=None) -> dict[str, Any]:
 	"""Validate, deduplicate, and ingest a WorkSight webhook event into Employee Checkin."""
 	settings = settings or _get_settings()
-	target_tz = settings.default_timezone or frappe.db.get_single_value("System Settings", "time_zone") or "UTC"
+	target_tz = (
+		settings.default_timezone or frappe.db.get_single_value("System Settings", "time_zone") or "UTC"
+	)
 	normalized = normalize_checkin_payload(raw_event, target_timezone=target_tz)
 
 	if normalized.get("is_test"):
-		existing_test = frappe.db.get_value("WorkSight Checkin Log", {"event_id": normalized["event_id"]}, "name")
+		existing_test = frappe.db.get_value(
+			"WorkSight Checkin Log", {"event_id": normalized["event_id"]}, "name"
+		)
 		if not existing_test:
 			_write_checkin_log(
 				normalized,
@@ -278,7 +284,8 @@ def process_checkin_event(raw_event: dict[str, Any], settings=None) -> dict[str,
 	}
 
 
-@frappe.whitelist(allow_guest=True, methods=["POST"])
+# Authenticated via HMAC-SHA256 / Bearer token inside _authenticate_request
+@frappe.whitelist(allow_guest=True, methods=["POST"])  # nosemgrep
 def receive_checkin() -> dict[str, Any]:
 	"""Webhook endpoint for WorkSight v1 events (`employee.arrived`, `employee.went_away`, `employee.came_back`, `webhook.test`)."""
 	settings = _get_settings()
@@ -315,7 +322,8 @@ def receive_checkin() -> dict[str, Any]:
 	}
 
 
-@frappe.whitelist(allow_guest=True, methods=["POST"])
+# Authenticated via HMAC-SHA256 / Bearer token inside _authenticate_request
+@frappe.whitelist(allow_guest=True, methods=["POST"])  # nosemgrep
 def receive_checkins() -> dict[str, Any]:
 	"""Batch alias for receive_checkin."""
 	return receive_checkin()

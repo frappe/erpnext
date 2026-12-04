@@ -16,6 +16,7 @@ if str(REPO_ROOT) not in sys.path:
 
 try:
 	import frappe  # noqa: F401
+
 	HAS_REAL_FRAPPE = True
 except ImportError:
 	HAS_REAL_FRAPPE = False
@@ -111,6 +112,7 @@ class TestSecurityAndWebhook(unittest.TestCase):
 			self.skipTest("Runs with standalone in-memory stub")
 
 		import frappe
+
 		from worksight_hrms.api.webhook import receive_checkin
 		from worksight_hrms.worksight_hrms.services.security import (
 			normalize_checkin_payload,
@@ -127,7 +129,7 @@ class TestSecurityAndWebhook(unittest.TestCase):
 			raw = json.dumps(payload_dict).encode("utf-8")
 			sig = hmac.new(
 				b"super-secret-key",
-				f"{now_ts}.".encode("utf-8") + raw,
+				f"{now_ts}.".encode() + raw,
 				hashlib.sha256,
 			).hexdigest()
 			return (
@@ -232,10 +234,15 @@ class TestSecurityAndWebhook(unittest.TestCase):
 			self.skipTest("Runs with standalone in-memory stub")
 
 		import frappe
+
 		from worksight_hrms.api.webhook import receive_checkin
 
 		raw_bytes = json.dumps(
-			{"id": "bad-1", "event": "employee.arrived", "data": {"employeeCode": "EMP-009", "at": "2026-11-26T09:00:00+05:30"}}
+			{
+				"id": "bad-1",
+				"event": "employee.arrived",
+				"data": {"employeeCode": "EMP-009", "at": "2026-11-26T09:00:00+05:30"},
+			}
 		).encode("utf-8")
 		frappe.request = types.SimpleNamespace(
 			headers={"X-WorkSight-Signature": "t=1700000000,v1=invalid"},
@@ -284,7 +291,9 @@ class TestSecurityAndWebhook(unittest.TestCase):
 			rows = client.list_employees()
 			self.assertEqual([r["employeeCode"] for r in rows], ["EMP-001", "EMP-009"])
 
-		with patch("urllib.request.urlopen", side_effect=[FakeResp(ts_chunks[0]), FakeResp(ts_chunks[1])]) as mock_open:
+		with patch(
+			"urllib.request.urlopen", side_effect=[FakeResp(ts_chunks[0]), FakeResp(ts_chunks[1])]
+		) as mock_open:
 			client = WorkSightClient("https://worksight.hashnate.com/api/v1", "ws_live_test")
 			ts_rows = client.list_timesheets("2026-08-01", "2026-11-15")
 			self.assertEqual(mock_open.call_count, 2)
@@ -295,6 +304,7 @@ class TestSecurityAndWebhook(unittest.TestCase):
 			self.skipTest("Runs with standalone in-memory stub")
 
 		import frappe
+
 		from worksight_hrms.worksight_hrms.services.worksight_client import register_worksight_webhook
 
 		self.settings.api_base_url = "https://worksight.hashnate.com/api/v1"
@@ -317,7 +327,9 @@ class TestSecurityAndWebhook(unittest.TestCase):
 				return False
 
 		with (
-			patch.object(frappe.utils, "get_url", create=True, return_value="https://hrms-plg-akc.nvi.frappe.cloud"),
+			patch.object(
+				frappe.utils, "get_url", create=True, return_value="https://hrms-plg-akc.nvi.frappe.cloud"
+			),
 			patch("urllib.request.urlopen", return_value=FakeResp()),
 		):
 			res = register_worksight_webhook()

@@ -81,10 +81,12 @@ def _fetch_docs(
 	order_by: str = "creation asc",
 ) -> list[dict[str, Any]]:
 	names = frappe.get_all(doctype, filters=filters or {}, pluck="name", order_by=order_by)
-	return [_clean_doc_dict(frappe.get_doc(doctype, name).as_dict(), child_tables=child_tables) for name in names]
+	return [
+		_clean_doc_dict(frappe.get_doc(doctype, name).as_dict(), child_tables=child_tables) for name in names
+	]
 
 
-@frappe.whitelist()
+@frappe.whitelist(methods=["POST"])
 def configure_local_test_defaults(
 	webhook_secret: str = DEFAULT_WEBHOOK_SECRET,
 	admin_password: str | None = None,
@@ -112,7 +114,8 @@ def configure_local_test_defaults(
 
 		update_password("Administrator", admin_password)
 
-	frappe.db.commit()
+	# Required so CLI `bench execute` persists local test settings when no HTTP request commits.
+	frappe.db.commit()  # nosemgrep
 	return {
 		"ok": True,
 		"enabled": cint(settings.enabled),
@@ -123,7 +126,7 @@ def configure_local_test_defaults(
 	}
 
 
-@frappe.whitelist()
+@frappe.whitelist(methods=["POST"])
 def export_snapshot(output_path: str | None = None) -> dict[str, Any]:
 	"""Export a sanitized portable JSON snapshot of all WorkSight + HRMS test records."""
 	frappe.only_for(("System Manager", "Administrator"))
@@ -182,7 +185,14 @@ def export_snapshot(output_path: str | None = None) -> dict[str, Any]:
 		"company": [
 			{
 				k: c[k]
-				for k in ("name", "company_name", "abbr", "default_currency", "country", "default_holiday_list")
+				for k in (
+					"name",
+					"company_name",
+					"abbr",
+					"default_currency",
+					"country",
+					"default_holiday_list",
+				)
 				if k in c
 			}
 			for c in companies
@@ -220,7 +230,11 @@ def _resolve_target_company(snapshot: dict[str, Any], target_company: str | None
 		if not frappe.db.exists("Company", target_company):
 			frappe.throw(f"Target Company {target_company!r} does not exist.")
 		abbr = frappe.db.get_value("Company", target_company, "abbr") or src_abbr
-		return target_company, abbr, frappe.db.get_value("Company", target_company, "default_currency") or "LKR"
+		return (
+			target_company,
+			abbr,
+			frappe.db.get_value("Company", target_company, "default_currency") or "LKR",
+		)
 
 	if frappe.db.exists("Company", src_company):
 		abbr = frappe.db.get_value("Company", src_company, "abbr") or src_abbr
@@ -267,7 +281,11 @@ def _remap_company_refs(
 				if frappe.db.exists(doctype, candidate):
 					out[acct_field] = candidate
 				else:
-					fallback = frappe.db.get_value("Company", dst_company, "default_payroll_payable_account" if doctype == "Account" else "cost_center")
+					fallback = frappe.db.get_value(
+						"Company",
+						dst_company,
+						"default_payroll_payable_account" if doctype == "Account" else "cost_center",
+					)
 					if fallback:
 						out[acct_field] = fallback
 	for key in ("employees", "earnings", "deductions"):
@@ -324,7 +342,7 @@ def _insert_preserved_doc(
 	return doc.name
 
 
-@frappe.whitelist()
+@frappe.whitelist(methods=["POST"])
 def import_snapshot(
 	snapshot_path: str | None = None,
 	target_company: str | None = None,
@@ -389,30 +407,42 @@ def import_snapshot(
 			_insert_preserved_doc("Salary Component", sc, stats)
 
 		for ss in snapshot.get("salary_structure", []):
-			remapped = _remap_company_refs(ss, src_company, src_abbr, dst_company, dst_abbr, dst_currency, dept_map)
+			remapped = _remap_company_refs(
+				ss, src_company, src_abbr, dst_company, dst_abbr, dst_currency, dept_map
+			)
 			_insert_preserved_doc("Salary Structure", remapped, stats, ignore_links=True)
 
 		for emp in snapshot.get("employee", []):
-			remapped = _remap_company_refs(emp, src_company, src_abbr, dst_company, dst_abbr, dst_currency, dept_map)
+			remapped = _remap_company_refs(
+				emp, src_company, src_abbr, dst_company, dst_abbr, dst_currency, dept_map
+			)
 			_insert_preserved_doc("Employee", remapped, stats, ignore_links=True)
 
 		for ssa in snapshot.get("salary_structure_assignment", []):
-			remapped = _remap_company_refs(ssa, src_company, src_abbr, dst_company, dst_abbr, dst_currency, dept_map)
+			remapped = _remap_company_refs(
+				ssa, src_company, src_abbr, dst_company, dst_abbr, dst_currency, dept_map
+			)
 			_insert_preserved_doc("Salary Structure Assignment", remapped, stats, ignore_links=True)
 
 		checkin_att_links: list[tuple[str, str]] = []
 		for chk in snapshot.get("employee_checkin", []):
 			if chk.get("attendance"):
 				checkin_att_links.append((chk["name"], chk["attendance"]))
-			_insert_preserved_doc("Employee Checkin", chk, stats, ignore_links=True, drop_fields=("attendance",))
+			_insert_preserved_doc(
+				"Employee Checkin", chk, stats, ignore_links=True, drop_fields=("attendance",)
+			)
 
 		for att in snapshot.get("attendance", []):
-			remapped = _remap_company_refs(att, src_company, src_abbr, dst_company, dst_abbr, dst_currency, dept_map)
+			remapped = _remap_company_refs(
+				att, src_company, src_abbr, dst_company, dst_abbr, dst_currency, dept_map
+			)
 			_insert_preserved_doc("Attendance", remapped, stats, ignore_links=True)
 
 		for chk_name, att_name in checkin_att_links:
 			if frappe.db.exists("Employee Checkin", chk_name) and frappe.db.exists("Attendance", att_name):
-				frappe.db.set_value("Employee Checkin", chk_name, "attendance", att_name, update_modified=False)
+				frappe.db.set_value(
+					"Employee Checkin", chk_name, "attendance", att_name, update_modified=False
+				)
 
 		for log in snapshot.get("worksight_checkin_log", []):
 			if frappe.db.exists("WorkSight Checkin Log", {"event_id": log.get("event_id")}):
@@ -421,27 +451,39 @@ def import_snapshot(
 			_insert_preserved_doc("WorkSight Checkin Log", log, stats, ignore_links=True)
 
 		for ts in snapshot.get("worksight_daily_timesheet", []):
-			remapped = _remap_company_refs(ts, src_company, src_abbr, dst_company, dst_abbr, dst_currency, dept_map)
+			remapped = _remap_company_refs(
+				ts, src_company, src_abbr, dst_company, dst_abbr, dst_currency, dept_map
+			)
 			_insert_preserved_doc("WorkSight Daily Timesheet", remapped, stats, ignore_links=True)
 
 		for add_sal in snapshot.get("additional_salary", []):
-			remapped = _remap_company_refs(add_sal, src_company, src_abbr, dst_company, dst_abbr, dst_currency, dept_map)
+			remapped = _remap_company_refs(
+				add_sal, src_company, src_abbr, dst_company, dst_abbr, dst_currency, dept_map
+			)
 			_insert_preserved_doc("Additional Salary", remapped, stats, ignore_links=True)
 
 		for late in snapshot.get("worksight_late_record", []):
-			remapped = _remap_company_refs(late, src_company, src_abbr, dst_company, dst_abbr, dst_currency, dept_map)
+			remapped = _remap_company_refs(
+				late, src_company, src_abbr, dst_company, dst_abbr, dst_currency, dept_map
+			)
 			_insert_preserved_doc("WorkSight Late Record", remapped, stats, ignore_links=True)
 
 		for ot in snapshot.get("worksight_overtime_record", []):
-			remapped = _remap_company_refs(ot, src_company, src_abbr, dst_company, dst_abbr, dst_currency, dept_map)
+			remapped = _remap_company_refs(
+				ot, src_company, src_abbr, dst_company, dst_abbr, dst_currency, dept_map
+			)
 			_insert_preserved_doc("WorkSight Overtime Record", remapped, stats, ignore_links=True)
 
 		for pe in snapshot.get("payroll_entry", []):
-			remapped = _remap_company_refs(pe, src_company, src_abbr, dst_company, dst_abbr, dst_currency, dept_map)
+			remapped = _remap_company_refs(
+				pe, src_company, src_abbr, dst_company, dst_abbr, dst_currency, dept_map
+			)
 			_insert_preserved_doc("Payroll Entry", remapped, stats, ignore_links=True)
 
 		for slip in snapshot.get("salary_slip", []):
-			remapped = _remap_company_refs(slip, src_company, src_abbr, dst_company, dst_abbr, dst_currency, dept_map)
+			remapped = _remap_company_refs(
+				slip, src_company, src_abbr, dst_company, dst_abbr, dst_currency, dept_map
+			)
 			_insert_preserved_doc("Salary Slip", remapped, stats, ignore_links=True)
 
 		ws_snap = snapshot.get("worksight_settings") or {}
@@ -459,7 +501,8 @@ def import_snapshot(
 		ws_settings.webhook_secret = webhook_secret or DEFAULT_WEBHOOK_SECRET
 		ws_settings.save(ignore_permissions=True)
 
-		frappe.db.commit()
+		# Required so CLI `bench execute` persists local test settings when no HTTP request commits.
+		frappe.db.commit()  # nosemgrep
 	finally:
 		frappe.flags.in_import = False
 

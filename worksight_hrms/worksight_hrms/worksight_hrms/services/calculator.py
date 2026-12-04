@@ -92,7 +92,9 @@ def compute_late_deduction(
 		return 0.0
 
 	calculators = {
-		"Hourly Rate": lambda: (billable_late_minutes / 60.0) * float(hourly_rate or 0) * float(hourly_multiplier or 1.0),
+		"Hourly Rate": lambda: (
+			(billable_late_minutes / 60.0) * float(hourly_rate or 0) * float(hourly_multiplier or 1.0)
+		),
 		"Per Minute": lambda: billable_late_minutes * float(rate_per_minute or 0),
 		"Per Hour": lambda: (billable_late_minutes / 60.0) * float(rate_per_hour or 0),
 		"Fixed Per Incident": lambda: float(fixed_amount or 0),
@@ -126,17 +128,17 @@ def compute_overtime_metrics(
 			sched = (
 				int(scheduled_minutes)
 				if scheduled_minutes is not None and int(scheduled_minutes) > 0
-				else int(round(float(standard_shift_hours or 0) * 60))
+				else round(float(standard_shift_hours or 0) * 60)
 			)
 			raw_ot_minutes = max(0, inside_val - sched)
 	elif is_holiday:
-		raw_ot_minutes = max(0, int(round(float(working_hours or 0) * 60)))
+		raw_ot_minutes = max(0, round(float(working_hours or 0) * 60))
 	elif shift_end_dt is not None and actual_out_dt is not None:
 		delta_seconds = (actual_out_dt - shift_end_dt).total_seconds()
 		raw_ot_minutes = max(0, int(delta_seconds // 60))
 	else:
 		extra_hours = max(0.0, float(working_hours or 0) - float(standard_shift_hours or 0))
-		raw_ot_minutes = int(round(extra_hours * 60))
+		raw_ot_minutes = round(extra_hours * 60)
 
 	threshold = max(0, int(threshold_minutes or 0))
 	if raw_ot_minutes == 0 or raw_ot_minutes < threshold:

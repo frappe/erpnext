@@ -14,6 +14,7 @@ if str(REPO_ROOT) not in sys.path:
 
 try:
 	import frappe  # noqa: F401
+
 	HAS_REAL_FRAPPE = True
 except ImportError:
 	HAS_REAL_FRAPPE = False
@@ -29,6 +30,7 @@ class TestPluginSetup(unittest.TestCase):
 
 		db = install_frappe_stub()
 		import frappe
+
 		from worksight_hrms.worksight_hrms.install import after_install, initialize_defaults
 
 		db.set_single("System Settings", {"time_zone": "Asia/Colombo"})
@@ -71,6 +73,7 @@ class TestPluginSetup(unittest.TestCase):
 
 		db = install_frappe_stub()
 		import frappe
+
 		from worksight_hrms.worksight_hrms.install import after_install
 
 		db.insert_doc(
@@ -191,6 +194,7 @@ class TestPluginSetup(unittest.TestCase):
 
 		db = install_frappe_stub()
 		import frappe
+
 		from worksight_hrms.worksight_hrms.install import (
 			after_install,
 			after_migrate,
@@ -266,7 +270,9 @@ class TestPluginSetup(unittest.TestCase):
 		for token in ("install-app worksight_hrms", "migrate", "enable-scheduler", "verify_plugin_setup"):
 			self.assertIn(token, plug_text)
 
-		self.assertIn('"$MODE" == "app-only" || "$MODE" == "plugin"', setup_script.read_text(encoding="utf-8"))
+		self.assertIn(
+			'"$MODE" == "app-only" || "$MODE" == "plugin"', setup_script.read_text(encoding="utf-8")
+		)
 		self.assertIn("WORKSIGHT_API_KEY=", env_example.read_text(encoding="utf-8"))
 		self.assertIn(".env", gitignore.read_text(encoding="utf-8"))
 

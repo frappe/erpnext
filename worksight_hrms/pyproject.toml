@@ -1,15 +1,21 @@
 [project]
 name = "worksight_hrms"
 authors = [
-    { name = "Hasnet", email = "dev@hasnet.local" }
+    { name = "Hasnet", email = "afhamsathath2002@gmail.com" }
 ]
 description = "WorkSight to ERPNext HRMS integration: check-in webhooks, late and overtime records, and payroll inputs."
 requires-python = ">=3.10"
 readme = "README.md"
+license = { text = "MIT" }
 dynamic = ["version"]
 dependencies = [
     "tzdata; sys_platform == 'win32'",
 ]
+
+[project.urls]
+Homepage = "https://github.com/Hashnate/ERPnext_Master/tree/afham/worksight_hrms"
+Repository = "https://github.com/Hashnate/ERPnext_Master"
+Issues = "https://github.com/Hashnate/ERPnext_Master/issues"
 
 [build-system]
 requires = ["flit_core >=3.4,<4"]

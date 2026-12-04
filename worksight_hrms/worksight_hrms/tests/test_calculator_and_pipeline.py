@@ -11,6 +11,7 @@ if str(REPO_ROOT) not in sys.path:
 
 try:
 	import frappe  # noqa: F401
+
 	HAS_REAL_FRAPPE = True
 except ImportError:
 	HAS_REAL_FRAPPE = False
@@ -97,6 +98,7 @@ class TestCalculatorAndPipeline(unittest.TestCase):
 
 		db = install_frappe_stub()
 		import frappe
+
 		from worksight_hrms.worksight_hrms.services.attendance_processor import (
 			on_attendance_cancel,
 			on_attendance_submit,
@@ -107,6 +109,7 @@ class TestCalculatorAndPipeline(unittest.TestCase):
 			on_overtime_record_cancel,
 			on_overtime_record_submit,
 		)
+
 		db.register_hook("WorkSight Late Record", "on_submit", on_late_record_submit)
 		db.register_hook("WorkSight Late Record", "on_cancel", on_late_record_cancel)
 		db.register_hook("WorkSight Overtime Record", "on_submit", on_overtime_record_submit)
