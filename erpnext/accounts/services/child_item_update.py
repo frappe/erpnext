@@ -5,6 +5,7 @@
 
 from collections import defaultdict
 from functools import cached_property
+from types import SimpleNamespace
 
 import frappe
 from frappe import _
@@ -67,6 +68,7 @@ class ChildItemUpdater:
 		self._validate_parent_status()
 		self._validate_rows_belong_to_parent(data)
 		self._validate_item_codes_unchanged(data)
+		self._validate_new_item_types(data)
 		self._validate_changed_uoms(data)
 
 		if self.parent_doctype == "Sales Order":
@@ -400,6 +402,18 @@ class ChildItemUpdater:
 						frappe.bold(d.get("docname")), _(self.parent_doctype), frappe.bold(self.parent.name)
 					)
 				)
+
+	def _validate_new_item_types(self, data: list) -> None:
+		"""Added rows must be items this order can sell or buy, as a normal save checks."""
+		from erpnext.controllers.buying_controller import validate_item_type
+
+		new_rows = SimpleNamespace(
+			items=[frappe._dict(item_code=d.get("item_code")) for d in data if not d.get("docname")]
+		)
+		if self.parent_doctype in ("Sales Order", "Quotation"):
+			validate_item_type(new_rows, "is_sales_item", "sales")
+		else:
+			validate_item_type(new_rows, "is_purchase_item", "purchase")
 
 	def _validate_item_codes_unchanged(self, data: list) -> None:
 		current_rows = {row.name: row for row in self.parent.items}
