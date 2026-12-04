@@ -136,13 +136,14 @@ def sync_service_and_finished_good_qty(doc) -> None:
 		if not bom or row.item_code != bom.service_item:
 			continue
 
-		if not row.uom and not flt(row.qty):
+		if not row.uom and row.qty is None:
 			row.uom = bom.service_item_uom
 		if row.uom == bom.service_item_uom:
 			sync_row_qty(row, saved_rows.get(row.name), bom)
 
 
 def sync_row_qty(row, saved_row, bom) -> None:
+	qty_sent = row.qty is not None
 	row.qty = flt(row.qty, row.precision("qty"))
 	row.fg_item_qty = flt(row.fg_item_qty, row.precision("fg_item_qty"))
 	if saved_row:
@@ -151,7 +152,7 @@ def sync_row_qty(row, saved_row, bom) -> None:
 			saved_row.fg_item != row.fg_item and not qty_changed
 		)
 	else:
-		qty_changed, fg_changed = bool(row.qty), bool(row.fg_item_qty)
+		qty_changed, fg_changed = qty_sent, bool(row.fg_item_qty)
 
 	if fg_changed and not qty_changed:
 		row.qty = flt(row.fg_item_qty * bom.service_item_qty / bom.finished_good_qty, row.precision("qty"))
