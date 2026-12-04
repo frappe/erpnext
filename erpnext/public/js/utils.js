@@ -702,12 +702,12 @@ $.extend(erpnext.utils, {
 		// a save waits for this call, and the callback runs before the save goes on;
 		// frappe.db.get_value would run it in a later promise, after the save resumes
 		frappe.call({
-			url: `/api/v2/document/Tax%20Withholding%20Category/${encodeURIComponent(category)}/`,
+			url: "/api/v2/document/Tax%20Withholding%20Category",
 			type: "GET",
 			api_version: "v2",
-			args: { fields: ["round_off_tax_amount"] },
+			args: { fields: ["round_off_tax_amount"], filters: { name: category }, limit: 1 },
 			callback: (r) => {
-				const flag = cint(r.data?.round_off_tax_amount);
+				const flag = cint(r.data[0]?.round_off_tax_amount);
 				if (flag === round_off[category]) return;
 
 				round_off[category] = flag;
