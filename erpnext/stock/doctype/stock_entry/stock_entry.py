@@ -350,8 +350,11 @@ class StockEntry(StockController, SubcontractingInwardController):
 		if self.job_card or self.is_fg_conversion or not self.work_order:
 			return
 
-		if not self.pro_doc.track_semi_finished_goods:
-			self.bom_no = self.pro_doc.bom_no
+		work_order = frappe.db.get_value(
+			"Work Order", self.work_order, ["bom_no", "track_semi_finished_goods"], as_dict=True
+		)
+		if work_order and not work_order.track_semi_finished_goods:
+			self.bom_no = work_order.bom_no
 
 	def set_default_cost_center(self):
 		for row in self.items:
