@@ -26,11 +26,14 @@ from erpnext.setup.utils import get_exchange_rate
 
 def set_advances(doc) -> None:
 	"""Populate the advances child table from open advance entries."""
+	doc.set("advances", [])
+	if doc.get("is_return"):
+		return
+
 	res = get_advance_entries(
 		doc, include_unallocated=not frappe.utils.cint(doc.get("only_include_allocated_payments"))
 	)
 
-	doc.set("advances", [])
 	advance_allocated = 0
 	for d in res:
 		if doc.get("party_account_currency") == doc.company_currency:
