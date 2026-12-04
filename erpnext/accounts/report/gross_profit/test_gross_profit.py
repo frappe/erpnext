@@ -1445,6 +1445,34 @@ class TestGrossProfit(ERPNextTestSuite):
 		_, data = execute(frappe._dict(filters, group_by="Invoice"))
 		self.assertEqual(data[-1].buying_amount, -520)
 
+	def test_so_non_bundle_skips_bundle_delivery_query(self):
+		"""Non-bundle Sales Order invoices should not query bundle deliveries even when bundles exist."""
+		from erpnext.selling.doctype.sales_order.mapper import make_delivery_note, make_sales_invoice
+		from erpnext.selling.doctype.sales_order.test_sales_order import make_sales_order
+
+		bundle = self.make_stocked_bundle()
+		self.create_delivery_note(item=bundle, qty=1, rate=500)
+
+		item = create_item("_Test Gross Profit Regular SO Item").name
+		make_stock_entry(company=self.company, item_code=item, target=self.warehouse, qty=2, basic_rate=100)
+		so = make_sales_order(
+			customer=self.customer, company=self.company, warehouse=self.warehouse, item=item, qty=2, rate=200
+		)
+		make_delivery_note(so.name).submit()
+		sinv = make_sales_invoice(so.name).submit()
+
+		with patch.object(frappe.db, "sql", wraps=frappe.db.sql) as sql:
+			self.assertEqual(self.get_invoice_buying_amount(sinv.name), 200)
+
+		so_bundle_queries = [
+			call
+			for call in sql.call_args_list
+			if "Delivery Note Item" in str(call.args[0])
+			and "so_detail" in str(call.args[0])
+			and "against_sales_invoice" in str(call.args[0])
+		]
+		self.assertFalse(so_bundle_queries)
+
 	def test_sales_order_delivered_in_parts_uses_qty_weighted_rate(self):
 		from erpnext.selling.doctype.sales_order.sales_order import make_delivery_note, make_sales_invoice
 		from erpnext.selling.doctype.sales_order.test_sales_order import make_sales_order
