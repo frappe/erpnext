@@ -13,7 +13,7 @@ from frappe.utils.html_utils import sanitize_html
 from frappe.utils.print_format import download_pdf
 from frappe.utils.user import get_user_fullname
 
-from erpnext.accounts.party import validate_party_frozen_disabled
+from erpnext.accounts.party import get_default_contact, validate_party_frozen_disabled
 from erpnext.buying.utils import validate_for_items
 from erpnext.controllers.buying_controller import BuyingController
 
@@ -80,7 +80,7 @@ class RequestforQuotation(BuyingController):
 		super().set_qty_as_per_stock_uom()
 		self.validate_uom_is_integer("uom", "qty")
 		self.validate_uom_is_integer("stock_uom", "stock_qty")
-		self.update_email_id()
+		self.set_contact_and_email_id()
 		self.validate_with_previous_doc()
 
 		if self.docstatus < 1:
@@ -169,10 +169,25 @@ class RequestforQuotation(BuyingController):
 					indicator="orange",
 				)
 
-	def update_email_id(self):
+	def set_contact_and_email_id(self):
 		for rfq_supplier in self.suppliers:
-			if not rfq_supplier.email_id:
-				rfq_supplier.email_id = frappe.db.get_value("Contact", rfq_supplier.contact, "email_id")
+			self.clear_previous_supplier_contact(rfq_supplier)
+			if rfq_supplier.email_id:
+				continue
+			# as the form does, so the supplier gets the RFQ email
+			if not rfq_supplier.contact:
+				rfq_supplier.contact = get_default_contact("Supplier", rfq_supplier.supplier)
+			rfq_supplier.email_id = frappe.db.get_value("Contact", rfq_supplier.contact, "email_id")
+
+	def clear_previous_supplier_contact(self, rfq_supplier):
+		"""Clear the contact and email left from the row's previous supplier."""
+		if not rfq_supplier.has_value_changed("supplier"):
+			return
+		# email_id is fetched from an unchanged contact before validate, so it was not sent
+		if rfq_supplier.contact and not rfq_supplier.has_value_changed("contact"):
+			rfq_supplier.contact = rfq_supplier.email_id = None
+		elif not rfq_supplier.has_value_changed("email_id"):
+			rfq_supplier.email_id = None
 
 	def validate_email_id(self, args):
 		if not args.email_id:
