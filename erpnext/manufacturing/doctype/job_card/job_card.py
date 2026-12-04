@@ -195,6 +195,7 @@ class JobCard(Document):
 		self.validate_time_logs()
 		self.set_status()
 		self.set_operation_id()
+		self.set_operation_row_id()
 		self.reset_required_items()
 		self.set_hour_rate()
 		# A draft without time logs or loss can be edited. Start, progress and submit follow the sequence.
@@ -1850,6 +1851,11 @@ class JobCard(Document):
 					"Operation {0} is added multiple times in the work order {1}. Please select the operation row."
 				).format(bold(self.operation), get_link_to_form("Work Order", self.work_order))
 			)
+
+	def set_operation_row_id(self):
+		"""Materials of a repeated operation are matched by row, so a card sent with only the operation_id needs it."""
+		if self.operation_id and not self.operation_row_id:
+			self.operation_row_id = frappe.db.get_value("Work Order Operation", self.operation_id, "idx")
 
 	@frappe.whitelist()
 	def pause_job(self, **kwargs):
