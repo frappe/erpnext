@@ -82,7 +82,7 @@ class BlanketOrder(Document):
 
 	def set_missing_rates(self):
 		"""Rows sent without a rate take it from the price list, as the form does."""
-		rows = {row.name: row for row in self.items if row.item_code and row.rate is None}
+		rows = {row.name: row for row in self.items if row.item_code and row.rate in (None, "")}
 		if not rows:
 			return
 
