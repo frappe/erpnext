@@ -580,19 +580,13 @@ class TestQualityInspection(ERPNextTestSuite):
 			for i in range(2)
 		)
 
-		# first row holds the other batch in its bundle only
+		# rows: other batch in a bundle, no batch, this batch in a bundle
 		receipt = make_purchase_receipt(item_code=item, qty=1, batch_no=other_batch, do_not_save=True)
-		for batch_no in (None, batch):
-			row = receipt.items[0].as_dict()
-			row.update(
-				{
-					"name": None,
-					"serial_and_batch_bundle": None,
-					"use_serial_batch_fields": 1,
-					"batch_no": batch_no,
-				}
-			)
-			receipt.append("items", row)
+		row = receipt.items[0].as_dict()
+		row.update({"name": None, "serial_and_batch_bundle": None, "use_serial_batch_fields": 1})
+		receipt.append("items", row)
+		batch_receipt = make_purchase_receipt(item_code=item, qty=1, batch_no=batch, do_not_save=True)
+		receipt.append("items", batch_receipt.items[0].as_dict() | {"name": None})
 		receipt.insert()
 
 		for expected_row in (receipt.items[2], receipt.items[1]):
