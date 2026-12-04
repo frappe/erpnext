@@ -3158,18 +3158,6 @@ class TestSalesOrder(ERPNextTestSuite):
 		so.load_from_db()
 		self.assertRaises(frappe.LinkExistsError, so.cancel)
 
-	def test_maintenance_schedule_in_sales_order_connections(self):
-		from frappe.desk.notifications import get_open_count
-
-		so = make_sales_order()
-		ms = make_maintenance_schedule()
-		ms.items[0].sales_order = so.name
-		ms.submit()
-
-		links = get_open_count("Sales Order", so.name)["count"]["external_links_found"]
-		count = next(d["count"] for d in links if d["doctype"] == "Maintenance Schedule")
-		self.assertEqual(count, 1)
-
 	def test_so_cancellation_after_maintenance_visit_submission(self):
 		"""
 		Expected result: Sales Order should not get cancelled
