@@ -189,6 +189,38 @@ class TestQualityInspection(ERPNextTestSuite):
 		qa.delete()
 		dn.delete()
 
+	def test_formula_based_on_previous_rows(self):
+		dn = create_delivery_note(item_code="_Test Item with QA", do_not_submit=True)
+		readings = [
+			{"specification": "Iron Content", "reading_1": "0.4", "reading_2": "0.6"},
+			{"specification": "Calcium Content", "reading_1": "0.8"},
+			{
+				"specification": "Mg Content",
+				"formula_based_criteria": 1,
+				"acceptance_formula": "reading_1 < (row_1.mean + row_2.reading_1) / 2",
+				"reading_1": "0.6",
+			},
+			{
+				"specification": "Mg Content",
+				"formula_based_criteria": 1,
+				"acceptance_formula": "reading_1 < row_3.reading_1",
+				"reading_1": "0.7",
+			},
+		]
+
+		qa = create_quality_inspection(
+			reference_type="Delivery Note", reference_name=dn.name, readings=readings, do_not_save=True
+		)
+		qa.save()
+
+		self.assertEqual(qa.readings[2].status, "Accepted")
+		self.assertEqual(qa.readings[3].status, "Rejected")
+
+		# a formula may use only rows above it
+		qa.readings[0].formula_based_criteria = 1
+		qa.readings[0].acceptance_formula = "reading_1 < row_2.reading_1"
+		self.assertRaises(frappe.ValidationError, qa.save)
+
 	def test_make_quality_inspections_from_linked_document(self):
 		dn = create_delivery_note(item_code="_Test Item with QA", do_not_submit=True)
 		if dn.doctype in ["Purchase Receipt", "Purchase Invoice", "Subcontracting Receipt"]:
