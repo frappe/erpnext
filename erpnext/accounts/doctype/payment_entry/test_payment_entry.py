@@ -41,6 +41,7 @@ from erpnext.accounts.doctype.sales_invoice.test_sales_invoice import (
 	create_sales_invoice,
 	create_sales_invoice_against_cost_center,
 )
+from erpnext.accounts.party import get_party_account, get_party_accounts_with_advances
 from erpnext.accounts.report.bank_reconciliation_statement.bank_reconciliation_statement import (
 	execute as bank_reconciliation_statement,
 )
@@ -2844,8 +2845,6 @@ class TestPaymentEntry(ERPNextTestSuite):
 		self.assertRaises(frappe.ValidationError, pe_draft.submit)
 
 	def test_details_update_on_reference_table(self):
-		from erpnext.accounts.party import get_party_account
-
 		so = make_sales_order(
 			customer="_Test Customer USD", currency="USD", qty=1, rate=100, do_not_submit=True
 		)
@@ -3798,7 +3797,19 @@ class TestPaymentEntry(ERPNextTestSuite):
 		self.assertEqual(receipt.paid_from, "Debtors - _TC")
 		self.assertFalse(receipt.book_advance_payments_in_separate_party_account)
 
-	def test_separate_account_advance_found_after_flag_turned_off(self):
+	def test_separate_account_advance_found_after_advance_account_removed(self):
+		self.check_advance_found_after_advance_account_changes(replacement=None)
+
+	def test_separate_account_advance_found_after_advance_account_changed(self):
+		replacement = create_account(
+			parent_account="Current Assets - _TC",
+			account_name="Newer Supplier Advances",
+			company="_Test Company",
+			account_type="Advance Paid",
+		)
+		self.check_advance_found_after_advance_account_changes(replacement=replacement)
+
+	def check_advance_found_after_advance_account_changes(self, replacement: str | None):
 		advance_paid = create_account(
 			parent_account="Current Assets - _TC",
 			account_name="Supplier Advances",
@@ -3811,11 +3822,99 @@ class TestPaymentEntry(ERPNextTestSuite):
 			{"book_advance_paid_in_separate_party_account": 1, "default_advance_paid_account": advance_paid},
 		)
 		advance = create_payment_entry(save=True, submit=True)
+		self.assertEqual(advance.paid_to, advance_paid)
 
-		frappe.db.set_value("Company", "_Test Company", "book_advance_paid_in_separate_party_account", 0)
+		company = frappe.get_doc("Company", "_Test Company")
+		company.default_advance_paid_account = replacement
+		company.save()
+		self.assertEqual(
+			get_party_account("Supplier", "_Test Supplier", "_Test Company", include_advance=True),
+			["Creditors - _TC", replacement] if replacement else ["Creditors - _TC"],
+		)
+
 		pi = make_purchase_invoice(do_not_save=True)
 		advances = [d.reference_name for d in pi.get_advance_entries()]
 		self.assertIn(advance.name, advances)
+
+		pi.save().submit()
+		pr = frappe.get_doc(
+			{
+				"doctype": "Payment Reconciliation",
+				"company": "_Test Company",
+				"party_type": "Supplier",
+				"party": "_Test Supplier",
+				"receivable_payable_account": "Creditors - _TC",
+				# As the form fills it in: the Company's current advance account.
+				"default_advance_account": replacement,
+			}
+		)
+		pr.get_unreconciled_entries()
+		payments = [p.as_dict() for p in pr.payments if p.reference_name == advance.name]
+		invoices = [i.as_dict() for i in pr.invoices if i.invoice_number == pi.name]
+		self.assertTrue(payments)
+		self.assertTrue(invoices)
+		pr.allocate_entries(frappe._dict({"invoices": invoices, "payments": payments}))
+		pr.reconcile()
+
+		allocated = min(advance.unallocated_amount, pi.outstanding_amount)
+		pi.reload()
+		advance.reload()
+		self.assertEqual(pi.outstanding_amount, flt(pi.grand_total - allocated))
+		self.assertEqual(advance.unallocated_amount, flt(advance.paid_amount - allocated))
+
+		self.assertIn(
+			advance_paid, get_party_accounts_with_advances("Supplier", "_Test Supplier", "_Test Company")
+		)
+
+	def test_earlier_advance_accounts_need_read_permission(self):
+		advance_paid = create_account(
+			parent_account="Current Assets - _TC",
+			account_name="Restricted Supplier Advances",
+			company="_Test Company",
+			account_type="Payable",
+		)
+		frappe.db.set_value(
+			"Company",
+			"_Test Company",
+			{"book_advance_paid_in_separate_party_account": 1, "default_advance_paid_account": advance_paid},
+		)
+		create_payment_entry(save=True, submit=True)
+		company = frappe.get_doc("Company", "_Test Company")
+		company.default_advance_paid_account = None
+		company.save()
+
+		user = "test_advance_account_permission@example.com"
+		if not frappe.db.exists("User", user):
+			frappe.get_doc(
+				{
+					"doctype": "User",
+					"email": user,
+					"first_name": "Advance",
+					"roles": [{"role": "Accounts User"}],
+				}
+			).insert()
+		frappe.permissions.add_user_permission("Account", "Creditors - _TC", user)
+		pr = frappe.get_doc(
+			{
+				"doctype": "Payment Reconciliation",
+				"company": "_Test Company",
+				"party_type": "Supplier",
+				"party": "_Test Supplier",
+				"receivable_payable_account": "Creditors - _TC",
+			}
+		)
+
+		frappe.set_user(user)
+		try:
+			with self.assertRaises(frappe.PermissionError):
+				get_party_accounts_with_advances("Supplier", "_Test Supplier", "_Test Company")
+			with self.assertRaises(frappe.PermissionError):
+				pr.get_unreconciled_entries()
+			pr.default_advance_account = advance_paid
+			with self.assertRaises(frappe.PermissionError):
+				pr.get_unreconciled_entries()
+		finally:
+			frappe.set_user("Administrator")
 
 	def test_both_sides_on_book_each_advance_in_its_own_account(self):
 		advance_received = create_account(

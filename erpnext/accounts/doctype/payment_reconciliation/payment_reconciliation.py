@@ -672,8 +672,9 @@ class PaymentReconciliation(Document):
 	def validate_access(self):
 		if self.company:
 			erpnext.require_permission("Company", self.company, "select")
-		if self.receivable_payable_account:
-			erpnext.require_permission("Account", self.receivable_payable_account)
+		for account in (self.receivable_payable_account, self.default_advance_account):
+			if account:
+				erpnext.require_permission("Account", account)
 		erpnext.require_party_permission(self.party_type, self.party)
 
 	def check_mandatory_to_fetch(self):

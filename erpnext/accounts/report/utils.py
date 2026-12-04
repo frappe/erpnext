@@ -15,7 +15,7 @@ from erpnext.accounts.doctype.accounting_dimension.accounting_dimension import (
 	get_dimension_filter_condition,
 )
 from erpnext.accounts.doctype.fiscal_year.fiscal_year import get_from_and_to_date
-from erpnext.accounts.party import get_party_account
+from erpnext.accounts.party import get_party_accounts_with_advances
 from erpnext.setup.utils import get_exchange_rate
 
 __exchange_rates = {}
@@ -531,7 +531,7 @@ def filter_invoices_based_on_dimensions(filters, query, parent_doc):
 
 def get_opening_row(party_type, party, from_date, company):
 	frappe.has_permission(party_type, "read", party, throw=True)
-	party_account = get_party_account(party_type, party, company, include_advance=True)
+	party_account = get_party_accounts_with_advances(party_type, party, company)
 	gle = frappe.qb.DocType("GL Entry")
 	return (
 		frappe.qb.from_(gle)

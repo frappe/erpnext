@@ -565,6 +565,40 @@ def check_account_permission(account: str) -> None:
 	frappe.throw(_("User don't have permissions to select/read this account."), exc=frappe.PermissionError)
 
 
+def get_party_accounts_with_advances(party_type: str, party: str, company: str) -> list[str]:
+	"""The party account, its advance account, and each account an earlier separate-account
+	advance of the party was booked in. Reports need all of them, because the advance account
+	can be changed or removed after advances were booked in it."""
+	accounts = get_party_account(party_type, party, company, include_advance=True)
+	return list(dict.fromkeys([*accounts, *get_booked_advance_accounts(party_type, party, company)]))
+
+
+def get_booked_advance_accounts(party_type: str, party: str, company: str) -> list[str]:
+	"""Accounts that separate-account advances of the party were booked in. Each one needs read
+	permission, as `get_party_account` checks for the advance account it returns."""
+	ple = frappe.qb.DocType("Payment Ledger Entry")
+	payment_entry = frappe.qb.DocType("Payment Entry")
+	accounts = (
+		frappe.qb.from_(ple)
+		.inner_join(payment_entry)
+		.on(payment_entry.name == ple.voucher_no)
+		.select(ple.account)
+		.distinct()
+		.where(
+			(ple.company == company)
+			& (ple.party_type == party_type)
+			& (ple.party == party)
+			& (ple.voucher_type == "Payment Entry")
+			& (ple.delinked == 0)
+			& (payment_entry.book_advance_payments_in_separate_party_account == 1)
+		)
+	).run(pluck=True)
+
+	for account in accounts:
+		check_account_permission(account)
+	return accounts
+
+
 def get_party_advance_account(party_type, party, company):
 	account = get_party_account_from_settings(party_type, party, company, "advance_account")
 
