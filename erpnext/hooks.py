@@ -531,7 +531,7 @@ doc_events = {
 	"Integration Request": {
 		"validate": "erpnext.accounts.doctype.payment_request.payment_request.validate_payment"
 	},
-	# after the controller's validate and the erpnext validate hooks above, so the terms see the values they set
+	# after the controller's validate and the doctype's own validate hooks above, so the terms see the values they set
 	(
 		"Quotation",
 		"Sales Order",
