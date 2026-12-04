@@ -143,7 +143,12 @@ class JobCard(Document):
 	def validate(self):
 		self.validate_time_logs()
 		self.set_status()
+<<<<<<< HEAD
 		self.validate_operation_id()
+=======
+		self.set_operation_id()
+		self.set_operation_row_id()
+>>>>>>> 968db9f (fix: set the operation row of a job card sent with only the operation id)
 		self.reset_required_items()
 		self.set_hour_rate()
 		self.validate_sequence_id()
@@ -1267,8 +1272,51 @@ class JobCard(Document):
 		):
 			work_order = bold(get_link_to_form("Work Order", self.work_order))
 			frappe.throw(
+<<<<<<< HEAD
 				_("Operation {0} does not belong to the work order {1}").format(
 					bold(self.operation), work_order
+=======
+				_(
+					"Operation {0} is added multiple times in the work order {1}. Please select the operation row."
+				).format(bold(self.operation), get_link_to_form("Work Order", self.work_order))
+			)
+
+	def set_operation_row_id(self):
+		"""Materials of a repeated operation are matched by row, so a card sent with only the operation_id needs it."""
+		if self.operation_id and not self.operation_row_id:
+			self.operation_row_id = frappe.db.get_value("Work Order Operation", self.operation_id, "idx")
+
+	@frappe.whitelist()
+	def pause_job(self, **kwargs):
+		frappe.has_permission("Job Card", "write", doc=self, throw=True)
+
+		self.validate_docstatus()
+		if self.is_paused:
+			frappe.throw(
+				_("Job Card {0} is already paused.").format(bold(self.name)), title=_("Already Paused")
+			)
+
+		if isinstance(kwargs, dict):
+			kwargs = frappe._dict(kwargs)
+
+		self.db_set("is_paused", 1)
+		self.add_time_logs(
+			to_time=kwargs.end_time or now_datetime(), completed_qty=0.0, employees=self.employee
+		)
+
+	@frappe.whitelist()
+	def resume_job(self, **kwargs):
+		frappe.has_permission("Job Card", "write", doc=self, throw=True)
+
+		self.validate_docstatus()
+		if not self.is_paused:
+			frappe.throw(_("Job Card {0} is not paused.").format(bold(self.name)), title=_("Not Paused"))
+
+		if any(log.from_time and not log.to_time for log in self.time_logs):
+			frappe.throw(
+				_("Job Card {0} still has a running time log. Set its To Time, then resume.").format(
+					bold(self.name)
+>>>>>>> 968db9f (fix: set the operation row of a job card sent with only the operation id)
 				),
 				OperationMismatchError,
 			)
