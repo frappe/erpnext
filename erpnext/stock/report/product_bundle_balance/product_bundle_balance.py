@@ -3,6 +3,7 @@
 
 
 import math
+from decimal import Decimal
 
 import frappe
 from frappe import _
@@ -65,9 +66,12 @@ def execute(filters=None):
 					"minimum_qty": flt(child_item_detail.qty),
 					"company": company,
 				}
-				# round first, 1.2 / 0.4 is 2.9999999999999996 in floats
+				# divide as decimals, 1.2 / 0.4 is 2.9999999999999996 in floats
 				child_row["bundle_qty"] = max(
-					0, math.floor(flt(child_row["actual_qty"] / child_row["minimum_qty"], 9))
+					0,
+					math.floor(
+						Decimal(str(child_row["actual_qty"])) / Decimal(str(child_row["minimum_qty"]))
+					),
 				)
 				child_rows.append(child_row)
 
