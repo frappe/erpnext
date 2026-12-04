@@ -876,7 +876,6 @@ class GrossProfitGenerator:
 					"dn_detail": delivered_row.name,
 					"delivery_note": delivered_row.parent,
 					"item_row": delivered_row.name,
-					"qty": delivered_row.stock_qty,
 				}
 			)
 			buying_amount += self.get_buying_amount_from_product_bundle(
@@ -903,11 +902,9 @@ class GrossProfitGenerator:
 				delivery = row.copy()
 				delivery.update(
 					{
-						"is_return": 0,
 						"dn_detail": delivered_row.name,
 						"delivery_note": delivered_row.parent,
 						"item_row": delivered_row.name,
-						"qty": delivered_row.stock_qty,
 					}
 				)
 				total_delivered_cost += self.get_buying_amount_from_product_bundle(
@@ -1512,10 +1509,20 @@ class GrossProfitGenerator:
 		self.bundle_deliveries = {}
 		self.so_bundle_deliveries = {}
 		self.so_bundle_rates = {}
-		invoices = {row.parent for row in self.si_list}
-		if not invoices:
+		delivery_note_bundles = self.product_bundles.get("Delivery Note", {})
+		if not self.si_list or not delivery_note_bundles:
 			return
 
+		bundle_items = {item_code for bundles in delivery_note_bundles.values() for item_code in bundles}
+		bundle_rows = [
+			row
+			for row in self.si_list
+			if not row.update_stock and not row.dn_detail and row.item_code in bundle_items
+		]
+		if not bundle_rows:
+			return
+
+		invoices = {row.parent for row in bundle_rows}
 		dni = qb.DocType("Delivery Note Item")
 		delivered_rows = (
 			qb.from_(dni)
@@ -1526,7 +1533,6 @@ class GrossProfitGenerator:
 			.run(as_dict=True)
 		)
 
-		delivery_note_bundles = self.product_bundles.get("Delivery Note", {})
 		for delivered_row in delivered_rows:
 			if packed_items := delivery_note_bundles.get(delivered_row.parent, {}).get(
 				delivered_row.item_code
@@ -1536,7 +1542,7 @@ class GrossProfitGenerator:
 				)
 
 		# Also find bundle deliveries linked through Sales Orders (SO -> SI and SO -> DN)
-		so_details = {row.so_detail for row in self.si_list if row.so_detail}
+		so_details = {row.so_detail for row in bundle_rows if row.so_detail}
 		if so_details:
 			so_delivered_rows = (
 				qb.from_(dni)
