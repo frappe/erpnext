@@ -192,7 +192,7 @@ class BundleBatchStock:
 		return query.run(as_dict=True)
 
 	def get_batch_query_from_stock_ledger(self):
-		batches = [d.batch_no for d in self.doc.entries if d.batch_no]
+		batches = self.get_unique_batch_nos()
 		sle = frappe.qb.DocType("Stock Ledger Entry")
 
 		query = (
@@ -213,7 +213,7 @@ class BundleBatchStock:
 		return query, sle
 
 	def get_batch_query_from_sabb(self):
-		batches = [d.batch_no for d in self.doc.entries if d.batch_no]
+		batches = self.get_unique_batch_nos()
 		child = frappe.qb.DocType("Serial and Batch Entry")
 
 		query = (
@@ -232,6 +232,9 @@ class BundleBatchStock:
 		)
 
 		return query, child
+
+	def get_unique_batch_nos(self):
+		return list({d.batch_no for d in self.doc.entries if d.batch_no})
 
 
 def allow_negative_stock_for_batch(batch_no):
