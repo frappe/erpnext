@@ -10,7 +10,8 @@ from typing import Any, Union
 
 import frappe
 from frappe import _
-from frappe.database.operator_map import OPERATOR_MAP
+from frappe.database.operator_map import NESTED_SET_OPERATORS, OPERATOR_MAP
+from frappe.database.query import get_nested_set_hierarchy_result
 from frappe.model import numeric_fieldtypes
 from frappe.query_builder import Case
 from frappe.query_builder.functions import Cast_, Sum
@@ -32,6 +33,7 @@ from erpnext.accounts.doctype.financial_report_template.financial_report_validat
 	AccountFilterValidator,
 	CalculationFormulaValidator,
 	DependencyValidator,
+	get_tree_doctype_for_account_field,
 	get_valid_api_method,
 )
 from erpnext.accounts.report.financial_statements import (
@@ -881,6 +883,10 @@ class FilterExpressionParser:
 			return None
 
 		field = getattr(table, field_name, None)
+
+		if operator.casefold() in NESTED_SET_OPERATORS:
+			return self._build_nested_set_condition(field, field_name, operator.casefold(), value)
+
 		operator_fn = OPERATOR_MAP.get(operator.casefold())
 
 		if "like" in operator.casefold():
@@ -894,6 +900,16 @@ class FilterExpressionParser:
 				field = Cast_(field, "varchar")
 
 		return operator_fn(field, value)
+
+	def _build_nested_set_condition(self, field, field_name: str, operator: str, value: str):
+		"""Build condition for nested set operators, reusing Frappe's hierarchy helper"""
+		tree_doctype = get_tree_doctype_for_account_field(field_name)
+		if not tree_doctype:
+			return None
+
+		names = get_nested_set_hierarchy_result(tree_doctype, value, operator)
+		operator_fn = OPERATOR_MAP["not in"] if operator.startswith("not ") else OPERATOR_MAP["in"]
+		return operator_fn(field, names or ("",))
 
 	def _build_logical_condition(self, condition_dict: dict, table):
 		"""Build SQL condition from logical {"and/or": [...]} format"""

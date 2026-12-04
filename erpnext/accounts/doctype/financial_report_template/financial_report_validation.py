@@ -12,7 +12,7 @@ from typing import Any
 
 import frappe
 from frappe import _, is_whitelisted
-from frappe.database.operator_map import OPERATOR_MAP
+from frappe.database.operator_map import NESTED_SET_OPERATORS, OPERATOR_MAP
 from frappe.utils import escape_html
 from frappe.utils.safe_exec import WHITELISTED_SAFE_EVAL_GLOBALS
 
@@ -575,8 +575,13 @@ class AccountFilterValidator(Validator):
 
 			normalized_operator = operator.casefold()
 
-			if normalized_operator not in OPERATOR_MAP:
+			is_nested_set_operator = normalized_operator in NESTED_SET_OPERATORS
+
+			if normalized_operator not in OPERATOR_MAP and not is_nested_set_operator:
 				return _("Invalid operator '{0}'.").format(operator)
+
+			if is_nested_set_operator and not get_tree_doctype_for_account_field(field):
+				return _("'{0}' works only with tree fields like Account or Parent Account.").format(operator)
 
 			if normalized_operator in ["in", "not in"] and not isinstance(value, list):
 				return _("Operator '{0}' requires a list value.").format(operator)
@@ -705,3 +710,15 @@ def extract_reference_codes_from_formula(formula: str, available_codes: set[str]
 
 	# sorted so the order is the same in every process
 	return sorted(found)
+
+
+def get_tree_doctype_for_account_field(field_name: str) -> str | None:
+	"""Get the tree DocType associated with this Account field, if there is one."""
+	if field_name == "name":
+		return "Account"
+
+	df = frappe.get_meta("Account").get_field(field_name)
+	if not df or df.fieldtype != "Link":
+		return None
+
+	return df.options if frappe.get_meta(df.options).is_nested_set() else None

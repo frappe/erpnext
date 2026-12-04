@@ -546,6 +546,39 @@ class TestAccountFilter(FinancialReportTemplateTestCase):
 		)
 		self.assertEqual(sorted(get_filtered_accounts(company, "[]")), sorted(expected))
 
+	def test_nested_set_operators_allowed_on_tree_fields(self):
+		from frappe.database.operator_map import NESTED_SET_OPERATORS
+
+		validator = AccountFilterValidator()
+		for field in ("name", "parent_account"):
+			for operator in NESTED_SET_OPERATORS:
+				row = self._row(frappe.as_json([field, operator.title(), "Current Assets"]))
+				self.assertTrue(validator.validate_filter(row).is_valid, f"{field} {operator}")
+
+	def test_nested_set_operators_rejected_on_non_tree_fields(self):
+		validator = AccountFilterValidator()
+		row = self._row('["account_type", "descendants of", "Bank"]')
+		self.assertFalse(validator.validate_filter(row).is_valid)
+
+	def test_endpoint_applies_nested_set_operators(self):
+		from erpnext.accounts.doctype.financial_report_template.financial_report_engine import (
+			get_filtered_accounts,
+		)
+
+		company = frappe.get_all("Company", limit=1, pluck="name")[0]
+		filters = {"company": company, "disabled": 0, "is_group": 0}
+		group = frappe.get_all("Account", filters=filters, pluck="parent_account", limit=1)[0]
+
+		for operator in ("descendants of (inclusive)", "not descendants of"):
+			rows = frappe.as_json(
+				[{"calculation_formula": frappe.as_json(["parent_account", operator, group])}]
+			)
+			expected = frappe.get_all(
+				"Account", filters={**filters, "parent_account": [operator, group]}, pluck="name"
+			)
+			self.assertTrue(expected)
+			self.assertEqual(sorted(get_filtered_accounts(company, rows)), sorted(expected))
+
 
 class TestFormulaEnvironment(FinancialReportTemplateTestCase):
 	"""Validator and engine must evaluate a formula in the same environment."""
