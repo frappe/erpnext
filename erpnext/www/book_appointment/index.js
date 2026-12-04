@@ -61,13 +61,14 @@ function show_next_button() {
 function on_date_or_timezone_select() {
 	let date_picker = document.getElementById("appointment-date");
 	let timezone = document.getElementById("appointment-timezone");
-	window.selected_date = date_picker.value;
-	window.selected_timezone = timezone.value;
 	if (date_picker.value === "") {
+		window.slots_request = null;
 		clear_time_slots();
 		hide_next_button();
 		frappe.throw(__("Please select a date"));
 	}
+	window.selected_date = date_picker.value;
+	window.selected_timezone = timezone.value;
 	update_time_slots(date_picker.value, timezone.value);
 	let lead_text = document.getElementById("lead-text");
 	lead_text.innerHTML = __("Select Time");
@@ -91,9 +92,11 @@ async function update_time_slots(selected_date, selected_timezone) {
 	clear_time_slots();
 	window.selected_time = null;
 	hide_next_button();
-	window.slots = await get_time_slots(selected_date, selected_timezone);
-	// a newer date or timezone was picked while these slots loaded
-	if (selected_date !== window.selected_date || selected_timezone !== window.selected_timezone) return;
+	const request = get_time_slots(selected_date, selected_timezone);
+	window.slots_request = request;
+	window.slots = await request;
+	// a newer date or timezone was picked, or the date cleared, while these slots loaded
+	if (request !== window.slots_request) return;
 	if (window.slots.length <= 0) {
 		let message_div = document.createElement("p");
 		message_div.innerHTML = __("There are no slots available on this date");
