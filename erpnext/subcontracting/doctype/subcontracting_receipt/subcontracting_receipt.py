@@ -2,6 +2,7 @@
 # For license information, please see license.txt
 
 from collections import defaultdict
+from itertools import combinations
 
 import frappe
 from frappe import _
@@ -596,20 +597,28 @@ class SubcontractingReceipt(SubcontractingController):
 
 	@staticmethod
 	def pair_legacy_secondary_rows(fg_row, fg_qty, receipt_rows):
-		"""Pair receipt rows made before v16 with the BOM rows of their item, closest qty for the receipt's
-		finished goods first, as migration may reorder the BOM."""
+		"""Pair receipt rows made before v16 with the BOM rows of their item by qty rank, as migration may
+		reorder the BOM. A receipt without some of them skips the BOM rows that fit its qty least."""
 		bom = frappe.get_cached_doc("BOM", fg_row.bom)
-		candidates = sorted(
-			(abs(fg_qty * bom_row.stock_qty / bom.quantity - receipt_row.qty), receipt_row.name, bom_row.name)
-			for receipt_row in receipt_rows
-			for bom_row in bom.secondary_items
-			if bom_row.item_code == receipt_row.item_code
-		)
 		pairs = {}
-		for _distance, receipt_row, bom_row in candidates:
-			key = (fg_row.subcontracting_receipt_item, bom_row)
-			if key not in pairs and receipt_row not in pairs.values():
-				pairs[key] = receipt_row
+		for item_code in {row.item_code for row in receipt_rows}:
+			by_qty = sorted(
+				(row for row in receipt_rows if row.item_code == item_code), key=lambda row: row.qty
+			)
+			bom_by_qty = sorted(
+				(row for row in bom.secondary_items if row.item_code == item_code),
+				key=lambda row: row.stock_qty,
+			)
+			received_bom_rows = min(
+				combinations(bom_by_qty, len(by_qty)),
+				key=lambda bom_rows: sum(
+					abs(fg_qty * bom_row.stock_qty / bom.quantity - receipt_row.qty)
+					for receipt_row, bom_row in zip(by_qty, bom_rows, strict=True)
+				),
+				default=bom_by_qty,
+			)
+			for receipt_row, bom_row in zip(by_qty, received_bom_rows, strict=False):
+				pairs[(fg_row.subcontracting_receipt_item, bom_row.name)] = receipt_row.name
 
 		return pairs
 
