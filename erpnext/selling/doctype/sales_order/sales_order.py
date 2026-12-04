@@ -30,6 +30,7 @@ from erpnext.buying.utils import check_on_hold_or_closed_status, get_qty_to_orde
 from erpnext.controllers.mapper import get_qty_already_mapped
 from erpnext.controllers.selling_controller import SellingController
 from erpnext.manufacturing.doctype.blanket_order.blanket_order import (
+	clear_unticked_blanket_orders,
 	validate_against_blanket_order,
 )
 from erpnext.manufacturing.doctype.production_plan.production_plan import (
@@ -282,6 +283,7 @@ class SalesOrder(SellingController):
 	def before_validate(self):
 		self.set_has_unit_price_items()
 		self.flags.allow_zero_qty = self.has_unit_price_items
+		clear_unticked_blanket_orders(self)
 
 	def validate(self):
 		super().validate()
