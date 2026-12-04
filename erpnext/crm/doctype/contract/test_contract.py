@@ -260,10 +260,10 @@ class TestContract(ERPNextTestSuite):
 			}
 		).insert()
 		self.contract_doc.contract_template = template.name
-		self.contract_doc.append("fulfilment_terms", {"requirement": "Deliver the goods"})
 		self.contract_doc.insert()
 
 		self.assertFalse(self.contract_doc.requires_fulfilment)
+		self.assertFalse(self.contract_doc.fulfilment_terms)
 
 	def test_party_full_name_follows_the_party(self):
 		self.contract_doc.insert()
