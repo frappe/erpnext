@@ -469,11 +469,12 @@ class TransactionBase(StatusUpdater):
 				or item_obj.name in repriced_by_qty
 			):
 				sent_values = get_values_to_keep(item_obj, previous)
+				# first, as a price refresh that finds the same price leaves the rate as it is
+				self.refresh_item_rate(item_obj, previous)
 				self.refresh_item_price(item_obj)
 				item_obj.update(sent_values)
-
-			# a refresh that leaves the price as it was leaves the rate to this
-			self.refresh_item_rate(item_obj, previous)
+			else:
+				self.refresh_item_rate(item_obj, previous)
 
 	def refresh_changed_item_code(self, item_obj: object, previous: object) -> None:
 		"""Fetch the new item's details, keeping the values the caller sent with it."""
@@ -561,11 +562,12 @@ class TransactionBase(StatusUpdater):
 		as the form does. Pricing rules set the rate themselves."""
 		from erpnext.controllers.taxes_and_totals import apply_margin_and_discount
 
-		# a change below the field's precision is no change
-		self.round_floats_in(item_obj, PRICE_FIELDS)
 		changed = get_fields_changed_since(item_obj, previous, (*PRICE_FIELDS, "margin_type"))
 		if not changed or "rate" in changed or get_applied_pricing_rules(item_obj.pricing_rules):
 			return
+
+		# work it out on the values the totals round to
+		self.round_floats_in(item_obj, PRICE_FIELDS)
 
 		# as in the form, a discount sent one way replaces the one set the other way
 		sent_discount = changed & {"discount_percentage", "discount_amount"}
@@ -889,17 +891,20 @@ def get_values_changed_since(row, previous) -> dict:
 
 
 def get_fields_changed_since(row, previous, fieldnames: tuple) -> set:
-	"""Which of `fieldnames` changed on `row` since `previous` was saved, including values cleared."""
+	"""Which of `fieldnames` changed on `row` since `previous` was saved, at field precision,
+	including values cleared."""
 	return {
 		df.fieldname
 		for df in row.meta.get("fields", {"fieldname": ("in", fieldnames)})
-		if is_value_changed(df, row.get(df.fieldname), previous.get(df.fieldname))
+		if is_value_changed(
+			df, row.get(df.fieldname), previous.get(df.fieldname), row.precision(df.fieldname)
+		)
 	}
 
 
-def is_value_changed(df, value, old_value) -> bool:
+def is_value_changed(df, value, old_value, precision: int | None = None) -> bool:
 	if df.fieldtype in numeric_fieldtypes:
-		return flt(value) != flt(old_value)
+		return flt(value, precision) != flt(old_value, precision)
 	return cstr(value) != cstr(old_value)
 
 
