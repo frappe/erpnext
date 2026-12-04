@@ -77,20 +77,21 @@ jobs:
         with:
           python-version: "3.11"
 
-      - name: Set up Node.js 18
+      - name: Set up Node.js 20 and Yarn
         uses: actions/setup-node@v4
         with:
-          node-version: "18"
+          node-version: "20"
 
-      - name: Install system prerequisites and frappe-bench
+      - name: Install system prerequisites, yarn, and frappe-bench
         run: |
           sudo apt-get update
-          sudo apt-get install -y git mariadb-client redis-tools pkg-config default-libmysqlclient-dev
+          sudo apt-get install -y git build-essential python3-dev mariadb-client redis-tools pkg-config default-libmysqlclient-dev
+          sudo npm install -g yarn
           pip install frappe-bench
 
       - name: Initialize bench and install ERPNext + HRMS + worksight_hrms
         run: |
-          bench init --skip-redis-config-generation --frappe-branch version-15 ~/frappe-bench
+          bench init --skip-redis-config-generation --skip-assets --frappe-branch version-15 ~/frappe-bench
           cd ~/frappe-bench
           bench set-config -g db_host 127.0.0.1
           bench set-config -g db_port 3306
@@ -101,7 +102,7 @@ jobs:
           bench get-app --branch version-15 --resolve-deps https://github.com/frappe/hrms
           bench get-app --soft-link "${GITHUB_WORKSPACE}/worksight_hrms"
           bench new-site test_site.localhost \
-            --mariadb-root-password root \
+            --db-root-password root \
             --admin-password admin \
             --no-mariadb-socket
           bench --site test_site.localhost install-app erpnext

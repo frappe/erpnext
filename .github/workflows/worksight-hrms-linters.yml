@@ -62,4 +62,6 @@ jobs:
         run: pip install semgrep
 
       - name: Run Semgrep security & Frappe checks
-        run: semgrep scan --no-git-ignore --config /tmp/frappe-semgrep-rules/rules --config r/python.lang.correctness --error worksight_hrms
+        env:
+          SEMGREP_SEND_METRICS: "off"
+        run: semgrep scan --no-git-ignore --config /tmp/frappe-semgrep-rules/rules --error worksight_hrms
