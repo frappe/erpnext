@@ -218,11 +218,10 @@ def set_terms(doc, method=None):
 	if doc.is_new() and not doc.tc_name and not doc.terms:
 		doc.tc_name = get_default_terms(doc.company, get_terms_module(doc))
 
-	clear_stale_terms(doc)
-	if doc.tc_name and not doc.terms:
-		# the form cannot render a template its user may not read either
-		if frappe.has_permission("Terms and Conditions", "read", doc.tc_name):
-			doc.set_missing_terms()
+	# the form cannot render a template its user may not read either, and keeps the terms
+	if doc.tc_name and frappe.has_permission("Terms and Conditions", "read", doc.tc_name):
+		clear_stale_terms(doc)
+		doc.set_missing_terms()
 
 
 def clear_stale_terms(doc):
