@@ -1258,6 +1258,29 @@ class TestSalesOrder(ERPNextTestSuite):
 			so.name,
 		)
 
+	def test_update_child_prices_a_new_item_sent_without_a_rate(self):
+		so = make_sales_order(item_code="_Test Item", qty=1, rate=100)
+		new_item = make_item(properties={"is_stock_item": 1}).name
+		frappe.get_doc(
+			{
+				"doctype": "Item Price",
+				"item_code": new_item,
+				"price_list": so.selling_price_list,
+				"price_list_rate": 250,
+			}
+		).insert()
+		trans_item = json.dumps(
+			[
+				{"docname": so.items[0].name, "item_code": "_Test Item", "qty": 1, "rate": 100},
+				{"item_code": new_item, "qty": 2},
+			]
+		)
+
+		update_child_qty_rate("Sales Order", trans_item, so.name)
+
+		so.reload()
+		self.assertEqual((so.items[1].price_list_rate, so.items[1].rate), (250, 250))
+
 	def test_update_child_adding_new_item_with_warehouse(self):
 		so = make_sales_order(item_code="_Test Item", qty=4)
 
