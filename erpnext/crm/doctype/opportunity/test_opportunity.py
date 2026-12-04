@@ -149,6 +149,14 @@ class TestOpportunity(unittest.TestCase):
 
 		self.assertRaises(PartyDisabled, make_opportunity, opportunity_from="Lead", lead=lead_doc.name)
 
+	def test_inbound_email_from_disabled_lead_creates_opportunity(self):
+		lead_doc = make_lead()
+		frappe.db.set_value("Lead", lead_doc.name, "disabled", 1)
+
+		opportunity = frappe.new_doc("Opportunity", contact_email=lead_doc.email_id, company="_Test Company")
+		opportunity.insert()
+		self.assertEqual(opportunity.party_name, lead_doc.name)
+
 	def test_carry_forward_of_email_and_comments(self):
 		frappe.db.set_single_value("CRM Settings", "carry_forward_communication_and_comments", 1)
 		lead_doc = make_lead()
