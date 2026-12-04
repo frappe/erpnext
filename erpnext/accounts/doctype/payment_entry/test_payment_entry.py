@@ -18,6 +18,7 @@ from erpnext.accounts.default_accounts import (
 	EXCHANGE_GAIN_LOSS,
 	EXCHANGE_LOSS,
 	PAYMENT_DISCOUNT,
+	ROUND_OFF,
 	get_default_account,
 	set_default_account,
 )
@@ -1082,8 +1083,8 @@ class TestPaymentEntry(ERPNextTestSuite):
 			template_name=template_name,
 		)
 		si.payment_terms_template = template_name
-		frappe.db.set_value("Company", si.company, "default_discount_account", "Write Off - _TC")
-		frappe.db.set_value("Company", si.company, "round_off_account", round_off_account)
+		set_default_account(si.company, PAYMENT_DISCOUNT, "Write Off - _TC")
+		set_default_account(si.company, ROUND_OFF, round_off_account)
 
 		for account_head, description in (
 			("_Test Account VAT - _TC", "VAT"),
@@ -1140,7 +1141,7 @@ class TestPaymentEntry(ERPNextTestSuite):
 				bank_account="_Test Cash - _TC",
 			)
 		finally:
-			frappe.db.set_value("Company", si.company, "round_off_account", "Round Off - _TC")
+			set_default_account(si.company, ROUND_OFF, "Round Off - _TC")
 
 	def test_early_payment_discount_on_usd_purchase_invoice_from_usd_bank(self):
 		pi = make_purchase_invoice(
@@ -1167,7 +1168,7 @@ class TestPaymentEntry(ERPNextTestSuite):
 
 	def test_early_payment_discount_at_payment_exchange_rate(self):
 		create_payment_terms_template_with_discount()
-		frappe.db.set_value("Company", "_Test Company", "default_discount_account", "Write Off - _TC")
+		set_default_account("_Test Company", PAYMENT_DISCOUNT, "Write Off - _TC")
 
 		# invoice at 80, paid into an INR bank at 83 and at an unchanged 80
 		for payment_rate, bank_amount in ((83, 7470), (80, 7200)):

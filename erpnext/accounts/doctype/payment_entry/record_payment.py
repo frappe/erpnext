@@ -6,6 +6,7 @@ from frappe.query_builder.functions import Sum
 from frappe.utils import cstr, flt, fmt_money, get_link_to_form
 
 import erpnext
+from erpnext.accounts.default_accounts import BANK_CHARGES, WRITE_OFF, get_default_account, get_purpose
 from erpnext.accounts.doctype.payment_entry.payment_entry import get_payment_entry
 
 PAYABLE_DOCTYPES = ("Sales Invoice", "Purchase Invoice", "Sales Order", "Purchase Order")
@@ -214,9 +215,7 @@ class RecordPayment:
 
 		values = self.values
 		if self.is_receive and flt(values.bank_charges):
-			self.add_deduction(
-				values.bank_charges, self.get_company_account("bank_charges_account"), _("Bank Charges")
-			)
+			self.add_deduction(values.bank_charges, self.get_company_account(BANK_CHARGES), _("Bank Charges"))
 		if self.is_receive and flt(values.tax_withheld):
 			if not values.tax_withheld_account:
 				frappe.throw(_("Select the account for Tax Withheld."))
@@ -232,9 +231,7 @@ class RecordPayment:
 		remaining = self.outstanding - settled
 		if remaining > 0:
 			sign = 1 if self.is_receive else -1
-			self.add_deduction(
-				sign * remaining, self.get_company_account("write_off_account"), _("Write Off")
-			)
+			self.add_deduction(sign * remaining, self.get_company_account(WRITE_OFF), _("Write Off"))
 
 	def add_deduction(self, amount: float, account: str, description: str):
 		payment_entry = self.payment_entry
@@ -252,13 +249,13 @@ class RecordPayment:
 			},
 		)
 
-	def get_company_account(self, fieldname: str) -> str:
+	def get_company_account(self, purpose: str) -> str:
 		company = self.payment_entry.company
-		account = frappe.get_cached_value("Company", company, fieldname)
+		account = get_default_account(company, purpose)
 		if not account:
 			frappe.throw(
 				_("Set {0} in Company {1}.").format(
-					_(frappe.get_meta("Company").get_label(fieldname)), get_link_to_form("Company", company)
+					_(get_purpose(purpose).label), get_link_to_form("Company", company)
 				)
 			)
 		return account
