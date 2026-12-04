@@ -44,6 +44,9 @@ class TestWarrantyClaim(ERPNextTestSuite):
 		visit.submit()
 		return visit
 
+	@ERPNextTestSuite.change_settings(
+		"Selling Settings", {"territory": "All Territories", "customer_group": "All Customer Groups"}
+	)
 	def test_customer_details_are_fetched_on_save(self):
 		contact = frappe.db.get_value("Contact", {"email_id": "test_contact_customer@example.com"})
 		frappe.db.set_value("Contact", contact, "is_primary_contact", 1)
