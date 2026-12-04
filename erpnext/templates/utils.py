@@ -42,6 +42,10 @@ def send_message(sender: str, message: str, subject: str = "Website Query"):
 
 	if not customer:
 		lead = frappe.db.get_value("Lead", dict(email_id=sender))
+		if lead and frappe.db.get_value("Lead", lead, "disabled"):
+			# a disabled lead gets no new opportunity; the message is already recorded above
+			return
+
 		if not lead:
 			new_lead = frappe.get_doc(
 				doctype="Lead", email_id=sender, lead_name=sender.split("@")[0].title()
