@@ -5,13 +5,10 @@ import frappe
 from frappe.tests.utils import FrappeTestCase, change_settings
 from frappe.utils import add_days, today
 
-<<<<<<< HEAD
-=======
 from erpnext.selling.doctype.product_bundle.test_product_bundle import make_product_bundle
 from erpnext.selling.doctype.sales_order.test_sales_order import make_sales_order
 from erpnext.stock.doctype.item.test_item import make_item
-from erpnext.tests.utils import ERPNextTestSuite
->>>>>>> d2a3b83 (test: group warehouse on packed item rows is rejected)
+
 
 class TestStockControllerConversions(FrappeTestCase):
 	def tearDown(self):
@@ -30,16 +27,10 @@ class TestStockControllerConversions(FrappeTestCase):
 			doc.cancel()
 		frappe.delete_doc(doctype, name, force=1)
 
-<<<<<<< HEAD
-=======
-class TestStockControllerConversions(ERPNextTestSuite):
 	def test_group_warehouse_on_rows_is_rejected(self):
 		so = make_sales_order(warehouse="All Warehouses - _TC", do_not_save=True)
 		self.assertRaisesRegex(frappe.ValidationError, "Group node warehouse", so.insert)
 
-<<<<<<< HEAD
->>>>>>> 7b28049 (test: group warehouse on transaction rows is rejected)
-=======
 	def test_group_warehouse_on_packed_items_is_rejected(self):
 		bundle = make_item(properties={"is_stock_item": 0}).name
 		make_product_bundle(bundle, [make_item(properties={"is_stock_item": 1}).name])
@@ -48,7 +39,6 @@ class TestStockControllerConversions(ERPNextTestSuite):
 		so.packed_items[0].warehouse = "All Warehouses - _TC"
 		self.assertRaisesRegex(frappe.ValidationError, "Group node warehouse", so.save)
 
->>>>>>> d2a3b83 (test: group warehouse on packed item rows is rejected)
 	def test_future_sle_exists_detects_later_entries(self):
 		# A later SLE for the same item+warehouse must be reported as a future entry, which
 		# exercises the GROUP BY query in future_sle_exists on both engines.

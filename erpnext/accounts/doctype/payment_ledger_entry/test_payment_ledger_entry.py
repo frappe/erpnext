@@ -45,7 +45,7 @@ class TestPaymentLedgerEntry(FrappeTestCase):
 
 		self.company = company.name
 		self.cost_center = company.cost_center
-		self.warehouse = "All Warehouses - _PL"
+		self.warehouse = "Stores - _PL"
 		self.income_account = "Sales - _PL"
 		self.expense_account = "Cost of Goods Sold - _PL"
 		self.debit_to = "Debtors - _PL"

@@ -25,7 +25,6 @@ test_dependencies = ["Item"]
 
 class TestPaymentReconciliation(FrappeTestCase):
 	def setUp(self):
-<<<<<<< HEAD
 		self.create_company()
 		self.create_item()
 		self.create_customer()
@@ -55,7 +54,7 @@ class TestPaymentReconciliation(FrappeTestCase):
 
 		self.company = company.name
 		self.cost_center = company.cost_center
-		self.warehouse = "All Warehouses - _PR"
+		self.warehouse = "Stores - _PR"
 		self.income_account = "Sales - _PR"
 		self.expense_account = "Cost of Goods Sold - _PR"
 		self.debit_to = "Debtors - _PR"
@@ -145,25 +144,6 @@ class TestPaymentReconciliation(FrappeTestCase):
 				)
 				acc = frappe.get_doc("Account", name)
 			setattr(self, x.attribute, acc.name)
-=======
-		self.company = "_Test Company"
-		self.debit_to = "Debtors - _TC"
-		self.creditors = "Creditors - _TC"
-		self.bank = "HDFC - _TC"
-		self.cash = "Cash - _TC"
-		self.item = "_Test Item"
-		self.cost_center = self.main_cc = "Main - _TC"
-		self.sub_cc = "Sub - _TC"
-		self.customer = "_Test Customer"
-		self.advance_receivable_account = "Advance Received - _TC"
-		self.advance_payable_account = "Advance Paid - _TC"
-		self.income_account = "Sales - _TC"
-		self.expense_account = "Cost of Goods Sold - _TC"
-		self.warehouse = "_Test Warehouse - _TC"
-		self.customer_usd = "_Test Customer USD"
-		self.debtors_usd = "_Test Receivable USD - _TC"
-		self.creditors_usd = "_Test Payable USD - _TC"
->>>>>>> 55ea5d7 (test: use a leaf warehouse in payment reconciliation tests)
 
 	def test_allocation_cannot_exceed_invoice_balance(self):
 		pr = frappe.get_doc("Payment Reconciliation")
