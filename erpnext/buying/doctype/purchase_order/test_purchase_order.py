@@ -34,7 +34,6 @@ from erpnext.stock.doctype.purchase_receipt.purchase_receipt import (
 class TestPurchaseOrder(FrappeTestCase):
 =======
 class TestPurchaseOrder(ERPNextTestSuite):
-	@ERPNextTestSuite.change_settings("Buying Settings", {"allow_multiple_items": 1})
 	def test_service_qty_and_finished_good_qty_stay_in_step(self):
 		from erpnext.manufacturing.doctype.production_plan.test_production_plan import make_bom
 		from erpnext.subcontracting.doctype.subcontracting_bom.test_subcontracting_bom import (
@@ -49,13 +48,14 @@ class TestPurchaseOrder(ERPNextTestSuite):
 		)
 		po = create_purchase_order(
 			item_code=service_item,
-			qty=20,
+			qty=0,
 			is_subcontracted=1,
 			supplier_warehouse="_Test Warehouse 1 - _TC",
 			do_not_save=True,
 		)
 		po.items[0].update({"fg_item": fg_item, "fg_item_qty": 10})
 		po.insert()
+		self.assertEqual(po.items[0].qty, 20)
 
 		for row, expected in (
 			({"fg_item_qty": 12}, (12, 24)),
@@ -67,7 +67,11 @@ class TestPurchaseOrder(ERPNextTestSuite):
 				po.save()
 				self.assertEqual((po.items[0].fg_item_qty, po.items[0].qty), expected)
 
+<<<<<<< HEAD
 >>>>>>> 6786885 (test: service qty and finished good qty stay in step)
+=======
+	@ERPNextTestSuite.change_settings("Buying Settings", {"allow_multiple_items": 1})
+>>>>>>> 0da407e (test: new subcontracted row without qty or UOM gets its qty)
 	def test_purchase_order_qty(self):
 		po = create_purchase_order(qty=1, do_not_save=True)
 
