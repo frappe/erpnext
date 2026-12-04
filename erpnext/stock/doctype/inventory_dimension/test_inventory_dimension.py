@@ -64,6 +64,17 @@ class TestInventoryDimension(ERPNextTestSuite):
 		with self.assertRaisesRegex(frappe.ValidationError, "Stock Entry.purpose.*Select"):
 			dimension.insert()
 
+	def test_fieldname_conflict_ignores_doctypes_without_dimension_fields(self):
+		dimension = frappe.new_doc(
+			"Inventory Dimension",
+			reference_document="Employee",
+			dimension_name="Service Person",
+			apply_to_all_doctypes=1,
+		)
+		dimension.set_source_and_target_fieldname()
+
+		dimension.validate_fieldname_conflicts()
+
 	def test_delete_inventory_dimension(self):
 		inv_dim1 = create_inventory_dimension(
 			reference_document="Shelf",
