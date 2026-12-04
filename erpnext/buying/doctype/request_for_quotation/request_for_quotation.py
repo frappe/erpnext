@@ -194,9 +194,11 @@ class RequestforQuotation(BuyingController):
 		"""Clear the contact and email left from the row's previous supplier."""
 		if not rfq_supplier.has_value_changed("supplier"):
 			return
-		for fieldname in ("contact", "email_id"):
-			if not rfq_supplier.has_value_changed(fieldname):
-				rfq_supplier.set(fieldname, None)
+		# email_id is fetched from an unchanged contact before validate, so it was not sent
+		if not rfq_supplier.has_value_changed("contact"):
+			rfq_supplier.contact = rfq_supplier.email_id = None
+		elif not rfq_supplier.has_value_changed("email_id"):
+			rfq_supplier.email_id = None
 
 	def validate_email_id(self, args):
 		if not args.email_id:
