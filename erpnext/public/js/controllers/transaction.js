@@ -2029,7 +2029,6 @@ erpnext.TransactionController = class TransactionController extends erpnext.taxe
 		var append_item = function(d) {
 			if (d.item_code) {
 				item_list.push({
-<<<<<<< HEAD
 					"doctype": d.doctype,
 					"name": d.name,
 					"child_docname": d.name,
@@ -2052,36 +2051,6 @@ erpnext.TransactionController = class TransactionController extends erpnext.taxe
 					"discount_percentage" : d.discount_percentage,
 					"discount_amount" : d.discount_amount,
 				});
-
-				// if doctype is Quotation Item / Sales Order Iten then add Margin Type and rate in item_list
-				if (in_list(["Quotation Item", "Sales Order Item", "Delivery Note Item", "Sales Invoice Item",  "Purchase Invoice Item", "Purchase Order Item", "Purchase Receipt Item"]), d.doctype) {
-					item_list[0]["margin_type"] = d.margin_type;
-					item_list[0]["margin_rate_or_amount"] = d.margin_rate_or_amount;
-				}
-=======
-					doctype: d.doctype,
-					name: d.name,
-					child_docname: d.name,
-					item_code: d.item_code,
-					item_group: d.item_group,
-					brand: d.brand,
-					qty: d.qty,
-					stock_qty: d.stock_qty,
-					uom: d.uom,
-					stock_uom: d.stock_uom,
-					parenttype: d.parenttype,
-					parent: d.parent,
-					pricing_rules: d.pricing_rules,
-					is_free_item: d.is_free_item,
-					warehouse: d.warehouse,
-					serial_no: d.serial_no,
-					batch_no: d.batch_no,
-					price_list_rate: d.price_list_rate,
-					conversion_factor: d.conversion_factor || 1.0,
-					discount_percentage: d.discount_percentage,
-					discount_amount: d.discount_amount,
-				});
->>>>>>> 563781f (fix: send each row's own margin when applying pricing rules)
 			}
 		};
 
