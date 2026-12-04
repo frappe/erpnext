@@ -47,11 +47,15 @@ class TestRequestforQuotation(ERPNextTestSuite):
 		)
 
 	def test_supplier_change_refills_contact_and_email(self):
-		supplier, _ = make_supplier_with_contact("_Test RFQ Contact Supplier", "rfq.contact@example.com")
+		supplier, contact = make_supplier_with_contact(
+			"_Test RFQ Contact Supplier", "rfq.contact@example.com"
+		)
 		new_supplier, new_contact = make_supplier_with_contact(
 			"_Test RFQ New Supplier", "rfq.new@example.com"
 		)
 		rfq = make_request_for_quotation(supplier_data=[{"supplier": supplier}], do_not_submit=True)
+		# the old contact's new email is fetched on save, it must not stick to the new supplier
+		frappe.db.set_value("Contact", contact, "email_id", "rfq.changed@example.com")
 
 		rfq.suppliers[0].supplier = new_supplier
 		rfq.save()
