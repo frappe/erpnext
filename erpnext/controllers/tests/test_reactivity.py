@@ -415,6 +415,26 @@ class TestReactivity(ERPNextTestSuite):
 			(item_row.price_list_rate, item_row.discount_percentage, item_row.rate), (80, 10, 72)
 		)
 
+	def test_price_list_change_on_save_keeps_a_free_item_free(self):
+		from erpnext.selling.doctype.sales_order.test_sales_order import make_sales_order
+		from erpnext.stock.doctype.item.test_item import make_item
+
+		item = make_item().name
+		price_list = frappe.get_doc(
+			{"doctype": "Price List", "price_list_name": "_Test Reactivity Price List", "selling": 1}
+		).insert(ignore_if_duplicate=True)
+		frappe.get_doc(
+			{"doctype": "Item Price", "item_code": item, "price_list": price_list.name, "price_list_rate": 80}
+		).insert()
+		sales_order = make_sales_order(item_code=item, qty=1, do_not_save=True)
+		sales_order.items[0].update({"is_free_item": 1, "rate": 0})
+		sales_order.insert()
+
+		sales_order.selling_price_list = price_list.name
+		sales_order.save()
+
+		self.assertEqual(sales_order.items[0].rate, 0)
+
 	def test_batch_change_on_save_fetches_the_batch_price(self):
 		from erpnext.stock.doctype.delivery_note.test_delivery_note import create_delivery_note
 		from erpnext.stock.doctype.item.test_item import make_item
