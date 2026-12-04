@@ -51,19 +51,9 @@ frappe.ui.form.on("Supplier Scorecard Scoring Criteria", {
 	criteria_name: function (frm, cdt, cdn) {
 		var d = frappe.get_doc(cdt, cdn);
 		if (d.criteria_name) {
-			return frm.call({
-				method: "frappe.client.get",
-				args: {
-					fieldname: "weight",
-					doctype: "Supplier Scorecard Criteria",
-					filters: { name: d.criteria_name },
-				},
-				callback: function (r) {
-					if (r.message) {
-						d.weight = r.message.weight;
-						frm.refresh_field("criteria", "weight");
-					}
-				},
+			return frappe.db.get_doc("Supplier Scorecard Criteria", d.criteria_name).then((criteria) => {
+				d.weight = criteria.weight;
+				frm.refresh_field("criteria", "weight");
 			});
 		}
 	},

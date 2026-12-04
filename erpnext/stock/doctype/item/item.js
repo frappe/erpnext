@@ -558,63 +558,49 @@ $.extend(erpnext.item, {
 		const company = row.company;
 		const item_group = frm.doc.item_group;
 
-		frappe.call({
-			method: "frappe.client.get",
-			type: "QUERY",
-			args: { doctype: "Item Group", name: frm.doc.item_group },
-			freeze: false,
-			callback: function (r) {
-				if (!r.message) return;
+		frappe.db.get_doc("Item Group", frm.doc.item_group).then((group) => {
+			const current_row = locals[cdt][cdn];
+			if (!current_row || current_row.company !== company || frm.doc.item_group !== item_group) return;
 
-				const current_row = locals[cdt][cdn];
-				if (!current_row || current_row.company !== company || frm.doc.item_group !== item_group)
-					return;
+			const group_defaults = (group.item_group_defaults || []).find((d) => d.company === company) || {};
 
-				const group_defaults =
-					(r.message.item_group_defaults || []).find((d) => d.company === company) || {};
-
-				// Set Item Group values immediately; collect fields that need company fallback
-				const needs_company_fallback = [];
-				Object.entries(virtual_field_map).forEach(([real_field, vf_field]) => {
-					if (group_defaults[real_field]) {
-						frappe.model.set_value(cdt, cdn, vf_field, group_defaults[real_field]);
-					} else {
-						frappe.model.set_value(cdt, cdn, vf_field, "");
-						needs_company_fallback.push(real_field);
-					}
-				});
-
-				if (!needs_company_fallback.length) {
-					setTimeout(() => erpnext.item.update_vf_labels(frm, cdn, {}), 50);
-					return;
+			// Set Item Group values immediately; collect fields that need company fallback
+			const needs_company_fallback = [];
+			Object.entries(virtual_field_map).forEach(([real_field, vf_field]) => {
+				if (group_defaults[real_field]) {
+					frappe.model.set_value(cdt, cdn, vf_field, group_defaults[real_field]);
+				} else {
+					frappe.model.set_value(cdt, cdn, vf_field, "");
+					needs_company_fallback.push(real_field);
 				}
-				frappe.call({
-					method: "erpnext.setup.doctype.item_group.item_group.get_company_resolved_defaults",
-					type: "GET",
-					args: { company: company },
-					freeze: false,
-					callback: function (cr) {
-						const current_row = locals[cdt][cdn];
-						if (
-							!current_row ||
-							current_row.company !== company ||
-							frm.doc.item_group !== item_group
-						)
-							return;
+			});
 
-						const company_defaults = cr.message || {};
-						const from_company = {};
+			if (!needs_company_fallback.length) {
+				setTimeout(() => erpnext.item.update_vf_labels(frm, cdn, {}), 50);
+				return;
+			}
+			frappe.call({
+				method: "erpnext.setup.doctype.item_group.item_group.get_company_resolved_defaults",
+				type: "GET",
+				args: { company: company },
+				freeze: false,
+				callback: function (cr) {
+					const current_row = locals[cdt][cdn];
+					if (!current_row || current_row.company !== company || frm.doc.item_group !== item_group)
+						return;
 
-						needs_company_fallback.forEach((real_field) => {
-							const val = company_defaults[real_field] || "";
-							if (val) from_company[real_field] = val;
-							frappe.model.set_value(cdt, cdn, virtual_field_map[real_field], val || "—");
-						});
+					const company_defaults = cr.message || {};
+					const from_company = {};
 
-						setTimeout(() => erpnext.item.update_vf_labels(frm, cdn, from_company), 50);
-					},
-				});
-			},
+					needs_company_fallback.forEach((real_field) => {
+						const val = company_defaults[real_field] || "";
+						if (val) from_company[real_field] = val;
+						frappe.model.set_value(cdt, cdn, virtual_field_map[real_field], val || "—");
+					});
+
+					setTimeout(() => erpnext.item.update_vf_labels(frm, cdn, from_company), 50);
+				},
+			});
 		});
 	},
 
@@ -1386,22 +1372,16 @@ $.extend(erpnext.item, {
 							let attr = res.message || {};
 
 							if (!attr.numeric_values) {
-								frappe
-									.call({
-										method: "frappe.client.get_list",
-										args: {
-											doctype: "Item Attribute Value",
-											filters: [["parent", "=", d.attribute]],
-											fields: ["attribute_value"],
-											limit_page_length: 0,
-											parent: "Item Attribute",
-											order_by: "idx",
-										},
+								frappe.db
+									.get_list("Item Attribute Value", {
+										filters: [["parent", "=", d.attribute]],
+										pluck: "attribute_value",
+										limit: 0,
+										parent_doctype: "Item Attribute",
+										order_by: "idx",
 									})
-									.then((r) => {
-										attr_val_fields[d.attribute] = (r.message || []).map(
-											(row) => row.attribute_value
-										);
+									.then((values) => {
+										attr_val_fields[d.attribute] = values;
 										resolve();
 									});
 							} else {
