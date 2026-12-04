@@ -338,7 +338,8 @@ class TransactionBase(StatusUpdater):
 	def set_party_address_and_contact(self, party_type: str, party_field: str) -> None:
 		"""Default the party's address and contact, then fill their details, as the form does."""
 		party = self.get(party_field)
-		if party and self.has_value_changed(party_field):
+		party_changed = party and self.has_value_changed(party_field)
+		if party_changed:
 			self.set_values_not_sent(
 				{
 					"customer_address": self.get_readable_default_address(party_type, party),
@@ -346,7 +347,8 @@ class TransactionBase(StatusUpdater):
 				}
 			)
 
-		if self.has_value_changed("customer_address") and not self.is_value_sent("address_display"):
+		address_changed = party_changed or self.has_value_changed("customer_address")
+		if address_changed and not self.is_value_sent("address_display"):
 			address = self.get("customer_address")
 			self.address_display = address and render_address(
 				address, check_permissions=not self.flags.ignore_permissions
