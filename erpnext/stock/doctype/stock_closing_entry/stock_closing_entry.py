@@ -366,11 +366,15 @@ class StockClosingEntry(Document):
 
 		stk_cl_obj = StockClosing(self.company, self.from_date, self.to_date)
 
+		qty_precision = frappe.get_precision("Stock Closing Balance", "actual_qty")
+
 		entries = stk_cl_obj.get_stock_closing_entries()
 		for key in entries:
 			row = entries[key]
 
-			if row.actual_qty == 0.0 and row.stock_value_difference == 0.0:
+			# Float sums leave residues like 1e-13 on a batch that closes at zero qty.
+			row.actual_qty = flt(row.actual_qty, qty_precision)
+			if not row.actual_qty and not row.stock_value_difference:
 				continue
 
 			if row.fifo_queue is not None:
