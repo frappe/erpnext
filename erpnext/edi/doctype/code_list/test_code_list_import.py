@@ -52,18 +52,12 @@ SAMPLE_GENERICODE = b"""<?xml version="1.0" encoding="UTF-8"?>
 
 class TestCodeListImport(ERPNextTestSuite):
 	def test_import_genericode_rejects_remote_file_url(self):
-<<<<<<< HEAD
 		self.set_upload_context(
 			file_name="trusted.xml",
 			file_url="https://example.com/codelists/trusted.xml",
 		)
 
-		with patch("erpnext.edi.doctype.code_list.code_list_import.requests.get") as mock_get:
-=======
-		with self.upload_context(
-			file_name="trusted.xml", file_url="https://example.com/codelists/trusted.xml"
-		), patch("requests.get") as mock_get:
->>>>>>> 92fa686 (perf: Scoped requests as well just like fw imports)
+		with patch("requests.get") as mock_get:
 			with self.assertRaisesRegex(
 				frappe.ValidationError, "Importing Code Lists from remote URLs is not allowed."
 			):
@@ -72,18 +66,12 @@ class TestCodeListImport(ERPNextTestSuite):
 		mock_get.assert_not_called()
 
 	def test_import_genericode_rejects_file_scheme_url(self):
-<<<<<<< HEAD
 		self.set_upload_context(
 			file_name="trusted.xml",
 			file_url="file:///tmp/trusted.xml",
 		)
 
-		with patch("erpnext.edi.doctype.code_list.code_list_import.requests.get") as mock_get:
-=======
-		with self.upload_context(file_name="trusted.xml", file_url="file:///tmp/trusted.xml"), patch(
-			"requests.get"
-		) as mock_get:
->>>>>>> 1dd645d (fix: Broken tests)
+		with patch("requests.get") as mock_get:
 			with self.assertRaisesRegex(
 				frappe.ValidationError, "Importing Code Lists from remote URLs is not allowed."
 			):

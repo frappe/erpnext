@@ -2,11 +2,6 @@
 # For license information, please see license.txt
 
 import frappe
-<<<<<<< HEAD
-import plaid
-import requests
-=======
->>>>>>> 2f818c0 (perf: Remove unused heavy imports and scope others)
 from frappe import _
 
 

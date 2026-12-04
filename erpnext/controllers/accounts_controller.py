@@ -7,12 +7,7 @@ from collections import defaultdict
 from contextlib import contextmanager
 
 import frappe
-<<<<<<< HEAD
 from frappe import _, _dict, bold, qb, throw
-from frappe.automation.doctype.auto_repeat.auto_repeat import month_map
-=======
-from frappe import _, bold, qb, throw
->>>>>>> 3251a58 (perf: Single use imports loading all top level modules)
 from frappe.contacts.doctype.address.address import get_address_display
 from frappe.model.document import Document
 from frappe.model.workflow import get_workflow_name
