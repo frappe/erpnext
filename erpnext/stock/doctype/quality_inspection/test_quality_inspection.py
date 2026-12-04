@@ -611,6 +611,39 @@ class TestQualityInspection(ERPNextTestSuite):
 
 		self.assertEqual(qa.child_row_reference, receipt.items[1].name)
 
+	def test_batch_qi_links_to_row_without_batch(self):
+		from erpnext.stock.doctype.item.test_item import make_item
+		from erpnext.stock.doctype.purchase_receipt.test_purchase_receipt import make_purchase_receipt
+
+		item = make_item(
+			properties={"is_stock_item": 1, "has_batch_no": 1, "inspection_required_before_purchase": 1}
+		).name
+		other_batch, batch = (
+			frappe.get_doc({"doctype": "Batch", "item": item, "batch_id": f"{item}-QI-{i}"}).insert().name
+			for i in range(2)
+		)
+
+		receipt = make_purchase_receipt(item_code=item, qty=1, do_not_save=True, use_serial_batch_fields=1)
+		receipt.items[0].batch_no = other_batch
+		for batch_no in (None, batch):
+			row = receipt.items[0].as_dict().copy()
+			row.update({"name": None, "batch_no": batch_no})
+			receipt.append("items", row)
+		receipt.insert()
+
+		for expected_row in (receipt.items[2], receipt.items[1]):
+			qa = create_quality_inspection(
+				item_code=item,
+				reference_type="Purchase Receipt",
+				reference_name=receipt.name,
+				inspection_type="Incoming",
+				do_not_submit=True,
+				do_not_save=True,
+			)
+			qa.batch_no = batch
+			qa.save()
+			self.assertEqual(qa.child_row_reference, expected_row.name)
+
 	def test_status_follows_cancellation(self):
 		from erpnext.stock.doctype.purchase_receipt.test_purchase_receipt import make_purchase_receipt
 
