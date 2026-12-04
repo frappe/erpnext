@@ -182,11 +182,12 @@ class RequestforQuotation(BuyingController):
 
 	def set_contact_and_email_id(self):
 		for rfq_supplier in self.suppliers:
+			if rfq_supplier.email_id:
+				continue
 			# as the form does, so the supplier gets the RFQ email
 			if not rfq_supplier.contact:
 				rfq_supplier.contact = get_default_contact("Supplier", rfq_supplier.supplier)
-			if not rfq_supplier.email_id:
-				rfq_supplier.email_id = frappe.db.get_value("Contact", rfq_supplier.contact, "email_id")
+			rfq_supplier.email_id = frappe.db.get_value("Contact", rfq_supplier.contact, "email_id")
 
 	def validate_email_id(self, args):
 		if not args.email_id:
