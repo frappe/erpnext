@@ -806,7 +806,14 @@ def update_reference_in_payment_entry(
 	payment_entry.set_amounts()
 
 	payment_entry.make_exchange_gain_loss_journal(
-		frappe._dict({"difference_posting_date": d.difference_posting_date}), dimensions_dict
+		frappe._dict(
+			{
+				"difference_posting_date": d.difference_posting_date,
+				"difference_account": d.difference_account,
+				"reference_idx": row.idx,
+			}
+		),
+		dimensions_dict,
 	)
 
 	# Ledgers will be reposted by Reconciliation tool

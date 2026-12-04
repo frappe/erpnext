@@ -2220,6 +2220,8 @@ class AccountsController(TransactionBase):
 						gain_loss_account = frappe.get_cached_value(
 							"Company", self.company, "exchange_gain_loss_account"
 						)
+						if args and args.get("difference_account") and args.get("reference_idx") == d.idx:
+							gain_loss_account = args.difference_account
 						je = create_gain_loss_journal(
 							self.company,
 							args.get("difference_posting_date") if args else self.posting_date,
