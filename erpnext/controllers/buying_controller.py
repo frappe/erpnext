@@ -88,7 +88,7 @@ class BuyingController(SubcontractingController):
 			self.set_serial_and_batch_bundle()
 
 	def set_manufacturer_part_no(self):
-		"""A part number left as it was follows a changed manufacturer, as in the form."""
+		"""A part number left as it was follows a changed manufacturer, unless the new one has it too."""
 		before_save = self.get_doc_before_save()
 		if not before_save:
 			return
@@ -100,6 +100,14 @@ class BuyingController(SubcontractingController):
 				saved_row
 				and row.manufacturer != saved_row.manufacturer
 				and row.manufacturer_part_no == saved_row.manufacturer_part_no
+				and not frappe.db.exists(
+					"Item Manufacturer",
+					{
+						"item_code": row.item_code,
+						"manufacturer": row.manufacturer,
+						"manufacturer_part_no": row.manufacturer_part_no,
+					},
+				)
 			):
 				row.manufacturer_part_no = row.manufacturer and _get_item_manufacturer_part_no(
 					row.item_code, row.manufacturer
