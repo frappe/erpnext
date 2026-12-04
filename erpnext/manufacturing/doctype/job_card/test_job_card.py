@@ -5694,6 +5694,7 @@ class TestJobCard(ERPNextTestSuite):
 		job_card.pause_job()
 		job_card.reload()
 		self.assertEqual([bool(log.to_time) for log in job_card.time_logs], [True])
+		self.assertRaises(frappe.ValidationError, job_card.start_timer)
 
 		job_card.resume_job()
 		job_card.reload()
