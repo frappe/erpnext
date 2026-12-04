@@ -209,6 +209,14 @@ def get_default_terms(company, module):
 		return tc_name
 
 
+def clear_stale_terms(doc):
+	"""Clear terms of the previous template when only the template changed, so the new one renders."""
+	before_save = doc.get_doc_before_save()
+	if doc.get("tc_name") and before_save and before_save.tc_name != doc.tc_name:
+		if before_save.terms == doc.terms:
+			doc.terms = None
+
+
 def clear_inapplicable_terms(doc):
 	"""Clear a template mapped from the other side, and the terms rendered from it."""
 	module = get_terms_module(doc)

@@ -18,6 +18,7 @@ from erpnext.setup.doctype.terms_and_conditions.terms_and_conditions import vali
 =======
 from erpnext.selling.doctype.quotation.mapper import get_existing_customer_name
 from erpnext.setup.doctype.terms_and_conditions.terms_and_conditions import (
+	clear_stale_terms,
 	get_terms_and_conditions,
 	validate_terms_and_conditions,
 )
@@ -96,6 +97,7 @@ class BlanketOrder(Document):
 <<<<<<< HEAD
 =======
 		clear_closed_rows_on_amend(self)
+		clear_stale_terms(self)
 		if self.tc_name and not self.terms:
 			self.terms = get_terms_and_conditions(self.tc_name, self.as_dict())
 >>>>>>> 83b75b2 (fix: render the blanket order terms of its template on save)
