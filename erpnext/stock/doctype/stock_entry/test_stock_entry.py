@@ -80,6 +80,20 @@ class TestStockEntry(ERPNextTestSuite):
 		self.load_test_records("Stock Entry")
 		frappe.local.flags.dont_execute_stock_reposts = False
 
+	def test_header_cost_center_is_copied_to_rows(self):
+		item = make_item(properties={"is_stock_item": 1, "valuation_rate": 10}).name
+		entry = make_stock_entry(
+			item_code=item, target="_Test Warehouse - _TC", qty=1, basic_rate=10, do_not_save=True
+		)
+		entry.cost_center = "_Test Cost Center 2 - _TC"
+		entry.items[0].cost_center = None
+		entry.insert()
+		self.assertEqual(entry.items[0].cost_center, "_Test Cost Center 2 - _TC")
+
+		entry.cost_center = "_Test Cost Center - _TC"
+		entry.save()
+		self.assertEqual(entry.items[0].cost_center, "_Test Cost Center 2 - _TC")
+
 	def test_stock_entry_qty(self):
 		item_code = "_Test Item 2"
 		warehouse = "_Test Warehouse - _TC"
