@@ -350,6 +350,17 @@ class TestReactivity(ERPNextTestSuite):
 		item = sales_order.items[0]
 		self.assertEqual((item.conversion_factor, item.price_list_rate), (10, 300))
 
+	def test_uom_change_on_save_keeps_the_pricing_sent_with_it(self):
+		sales_order = make_order_in_boxes(rate=30)
+		sales_order.items[0].update({"uom": "Box", "rate": 300})
+		sales_order.save()
+
+		# the new UOM's factor is fetched, not its price
+		item = sales_order.items[0]
+		self.assertEqual(
+			(item.conversion_factor, item.stock_qty, item.price_list_rate, item.rate), (12, 24, 30, 300)
+		)
+
 	@ERPNextTestSuite.change_settings("Stock Settings", {"auto_insert_price_list_rate_if_missing": 0})
 	def test_uom_change_on_save_keeps_the_rate_of_a_row_without_a_price(self):
 		from erpnext.selling.doctype.sales_order.test_sales_order import make_sales_order
