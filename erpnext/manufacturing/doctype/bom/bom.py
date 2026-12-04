@@ -1533,14 +1533,17 @@ class BOM(WebsiteGenerator):
 			self.set_operation_finished_goods()
 
 	def is_routing_changed_alone(self):
-		"""The routing changed but the operations still are the old routing's."""
+		"""The routing changed but the operations are as last saved."""
 		before_save = self.get_doc_before_save()
 		if not before_save or before_save.routing == self.routing:
 			return False
 
-		return [(row.name, row.operation) for row in before_save.operations] == [
-			(row.name, row.operation) for row in self.operations
-		]
+		return self.get_operation_values(before_save) == self.get_operation_values(self)
+
+	@classmethod
+	def get_operation_values(cls, doc):
+		fields = ["name", *cls._get_routing_fields()]
+		return [[row.get(field) for field in fields] for row in doc.operations]
 
 	def validate_routing(self):
 		if not self.routing or not self.has_value_changed("routing"):
