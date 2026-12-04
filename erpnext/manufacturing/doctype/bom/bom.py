@@ -1134,7 +1134,8 @@ class BOM(WebsiteGenerator):
 
 	@classmethod
 	def get_operation_values(cls, doc):
-		fields = ["name", *cls._get_routing_fields()]
+		"""Caller-set operation values. Costs are recomputed on save, so they are left out."""
+		fields = ["name", *(f for f in cls._get_routing_fields() if f not in ("hour_rate", "operating_cost"))]
 		return [[row.get(field) for field in fields] for row in doc.operations]
 
 	def validate_routing(self):
