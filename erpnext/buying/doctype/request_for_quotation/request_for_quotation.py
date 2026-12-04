@@ -186,12 +186,21 @@ class RequestforQuotation(BuyingController):
 
 	def set_contact_and_email_id(self):
 		for rfq_supplier in self.suppliers:
+			self.clear_previous_supplier_contact(rfq_supplier)
 			if rfq_supplier.email_id:
 				continue
 			# as the form does, so the supplier gets the RFQ email
 			if not rfq_supplier.contact:
 				rfq_supplier.contact = get_default_contact("Supplier", rfq_supplier.supplier)
 			rfq_supplier.email_id = frappe.db.get_value("Contact", rfq_supplier.contact, "email_id")
+
+	def clear_previous_supplier_contact(self, rfq_supplier):
+		"""Clear the contact and email left from the row's previous supplier."""
+		if not rfq_supplier.has_value_changed("supplier"):
+			return
+		for fieldname in ("contact", "email_id"):
+			if not rfq_supplier.has_value_changed(fieldname):
+				rfq_supplier.set(fieldname, None)
 
 	def validate_email_id(self, args):
 		if not args.email_id:
