@@ -9359,7 +9359,7 @@ class TestWorkOrder(ERPNextTestSuite):
 		job_cards = get_job_cards(1, 50, 8)
 		self.assertEqual([(d.for_quantity, d.time_required) for d in job_cards], [(4, 40), (4, 40)])
 
-		# a batch of 8 at 3 sub-assemblies per finished good is not a card qty: split as before
+		# a batch of 8 at 3 sub-assemblies per finished good is not whole finished goods: split as before
 		job_cards = get_job_cards(3, 0, 8)
 		self.assertEqual([(d.for_quantity, d.time_required) for d in job_cards], [(8, 120)])
 
