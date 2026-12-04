@@ -183,7 +183,7 @@ erpnext.PointOfSale.ItemSelector = class {
 		const precision =
 			flt(shown.price, 6) % 1 == 0 ? 0 : rate_df ? frappe.meta.get_field_precision(rate_df, doc) : 2;
 		let indicator_color;
-		let qty_to_display = flt(actual_qty);
+		let qty_to_display = actual_qty;
 
 		if (item.is_stock_item) {
 			indicator_color = actual_qty > 10 ? "green" : actual_qty <= 0 ? "red" : "orange";
