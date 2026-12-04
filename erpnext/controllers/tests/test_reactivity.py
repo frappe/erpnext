@@ -317,6 +317,31 @@ class TestReactivity(ERPNextTestSuite):
 
 		self.assertEqual([row.item_code for row in sales_order.items], [new_item])
 
+	def test_uom_change_on_save_fetches_its_conversion_factor_but_not_its_price(self):
+		sales_order = make_order_in_boxes(discount_percentage=10, rate=27)
+		sales_order.items[0].uom = "Box"
+		sales_order.save()
+
+		item = sales_order.items[0]
+		self.assertEqual(
+			(
+				item.conversion_factor,
+				item.stock_qty,
+				item.price_list_rate,
+				item.discount_percentage,
+				item.rate,
+			),
+			(12, 24, 30, 10, 27),
+		)
+
+	def test_uom_change_on_save_keeps_a_conversion_factor_sent_with_it(self):
+		sales_order = make_order_in_boxes(rate=30)
+		sales_order.items[0].update({"uom": "Box", "conversion_factor": 10})
+		sales_order.save()
+
+		item = sales_order.items[0]
+		self.assertEqual((item.conversion_factor, item.stock_qty, item.price_list_rate), (10, 20, 30))
+
 
 def make_order_with_changed_item():
 	"""A saved Sales Order whose row item is changed to one sold in boxes of 12 at 30 a unit."""
@@ -347,3 +372,32 @@ def make_order_with_changed_item():
 	)
 	sales_order.items[0].item_code = new_item.name
 	return sales_order, new_item
+
+
+def make_order_in_boxes(**row):
+	"""A saved Sales Order of 2 Nos of an item priced 30 a Nos, also sold in boxes of 12."""
+	from erpnext.selling.doctype.sales_order.test_sales_order import make_sales_order
+	from erpnext.stock.doctype.item.test_item import make_item
+
+	item = make_item(
+		properties={
+			"is_stock_item": 1,
+			"stock_uom": "Nos",
+			"uoms": [{"uom": "Nos", "conversion_factor": 1}, {"uom": "Box", "conversion_factor": 12}],
+		}
+	).name
+	frappe.get_doc(
+		{
+			"doctype": "Item Price",
+			"item_code": item,
+			"price_list": "Standard Selling",
+			"uom": "Nos",
+			"price_list_rate": 30,
+		}
+	).insert()
+
+	sales_order = make_sales_order(
+		item_code=item, qty=2, uom="Nos", selling_price_list="Standard Selling", do_not_save=True
+	)
+	sales_order.items[0].update(row)
+	return sales_order.insert()
