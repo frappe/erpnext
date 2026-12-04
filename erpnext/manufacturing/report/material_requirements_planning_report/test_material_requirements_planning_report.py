@@ -857,17 +857,8 @@ class TestMaterialRequirementsPlanningReport(ERPNextTestSuite):
 
 	def test_only_the_parent_ordered_with_its_sub_assembly_skips_its_materials(self):
 		plan = make_sub_assembly_plan(self)
-		first_row = plan.mps_doc.items[0]
-		plan.mps_doc.append(
-			"items",
-			{
-				"item_code": plan.parent_item,
-				"warehouse": first_row.warehouse,
-				"delivery_date": add_days(first_row.delivery_date, 30),
-				"planned_qty": first_row.planned_qty,
-				"uom": first_row.uom,
-			},
-		)
+		# a second demand for the parent on the same date, so both parent rows have the same dates
+		plan.mps_doc.append("items", plan.mps_doc.items[0].as_dict(no_default_fields=True))
 		plan.mps_doc.save()
 		# both parents and the first parent's sub-assembly
 		rows = [row for row in get_mrp_row_list(plan.mps_doc) if row.type_of_material == "Manufacture"][:3]
@@ -877,7 +868,7 @@ class TestMaterialRequirementsPlanningReport(ERPNextTestSuite):
 		work_orders = frappe.get_all(
 			"Work Order",
 			filters={"mps": plan.mps, "production_item": plan.parent_item},
-			order_by="planned_end_date",
+			order_by="name",
 			pluck="name",
 		)
 		required_items = [
