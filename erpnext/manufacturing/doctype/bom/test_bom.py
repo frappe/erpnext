@@ -1688,6 +1688,50 @@ class TestBOM(ERPNextTestSuite):
 			[(row.operation, row.time_in_mins) for row in bom.operations], [("_Test Operation 1", 45)]
 		)
 
+	def test_routing_change_replaces_operations(self):
+		from erpnext.manufacturing.doctype.production_plan.test_production_plan import make_bom
+		from erpnext.manufacturing.doctype.routing.test_routing import create_routing
+
+		first, second = (
+			create_routing(
+				routing_name="_Test BOM Routing Change",
+				operations=[
+					{
+						"operation": "_Test Operation 1",
+						"workstation": "_Test Workstation 1",
+						"time_in_mins": mins,
+					}
+				],
+			)
+			for mins in (45, 90)
+		)
+		bom = make_bom(
+			item="_Test FG Item",
+			raw_materials=["_Test Item"],
+			routing=first.name,
+			with_operations=1,
+			do_not_submit=True,
+		)
+		bom.operations[0].hour_rate = 100 / 3
+		bom.save()
+
+		# more decimals than stored and a number sent as a string are not edits
+		bom.routing = second.name
+		bom.operations[0].time_in_mins = "45"
+		bom.track_semi_finished_goods = 1
+		bom.save()
+
+		self.assertEqual(
+			[(row.time_in_mins, row.finished_good, row.is_final_finished_good) for row in bom.operations],
+			[(90, "_Test FG Item", 1)],
+		)
+
+		bom.routing = first.name
+		bom.operations[0].time_in_mins = 30
+		bom.save()
+
+		self.assertEqual([row.time_in_mins for row in bom.operations], [30])
+
 	def test_bom_tree_returns_item_image_as_stored(self):
 		from erpnext.manufacturing.doctype.bom.mapper import get_children
 		from erpnext.manufacturing.doctype.production_plan.test_production_plan import make_bom
