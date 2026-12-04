@@ -16,16 +16,13 @@ from frappe.utils.html_utils import sanitize_html
 from frappe.utils.print_format import download_pdf
 from frappe.utils.user import get_user_fullname
 
-<<<<<<< HEAD
 from erpnext.accounts.doctype.accounting_dimension.accounting_dimension import get_accounting_dimensions
 from erpnext.accounts.party import (
 	_get_party_details,
+	get_default_contact,
 	get_party_account_currency,
 	validate_party_frozen_disabled,
 )
-=======
-from erpnext.accounts.party import get_default_contact, validate_party_frozen_disabled
->>>>>>> d90a244 (fix: pick the RFQ supplier's default contact the way the form does)
 from erpnext.buying.utils import validate_for_items
 from erpnext.controllers.buying_controller import BuyingController
 from erpnext.stock.doctype.material_request.material_request import set_missing_values
