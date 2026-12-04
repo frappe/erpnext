@@ -46,12 +46,11 @@ class TestPurchaseOrder(ERPNextTestSuite):
 		)
 		po = create_purchase_order(
 			item_code=service_item,
-			qty=0,
 			is_subcontracted=1,
 			supplier_warehouse="_Test Warehouse 1 - _TC",
 			do_not_save=True,
 		)
-		po.items[0].update({"fg_item": fg_item, "fg_item_qty": 10})
+		po.items[0].update({"fg_item": fg_item, "fg_item_qty": 10, "qty": None})
 		po.insert()
 		self.assertEqual(po.items[0].qty, 20)
 
