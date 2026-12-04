@@ -600,6 +600,73 @@ class TestQualityInspection(ERPNextTestSuite):
 
 		self.assertEqual(qa.child_row_reference, receipt.items[1].name)
 
+	def test_batch_no_mandatory_for_batch_item(self):
+		for use_serial_batch_fields in (1, 0):
+			with self.subTest(use_serial_batch_fields=use_serial_batch_fields), self.change_settings(
+				"Stock Settings", {"use_serial_batch_fields": use_serial_batch_fields}
+			):
+				self.check_batch_no_mandatory_for_batch_item()
+
+	def check_batch_no_mandatory_for_batch_item(self):
+		from erpnext.stock.doctype.item.test_item import make_item
+		from erpnext.stock.doctype.purchase_receipt.test_purchase_receipt import make_purchase_receipt
+
+		item = make_item(
+			properties={"is_stock_item": 1, "has_batch_no": 1, "inspection_required_before_purchase": 1}
+		).name
+		batch = frappe.get_doc({"doctype": "Batch", "item": item, "batch_id": f"{item}-QI"}).insert().name
+		receipt = make_purchase_receipt(item_code=item, qty=1, do_not_submit=True, batch_no=batch)
+
+		qa = create_quality_inspection(
+			item_code=item,
+			reference_type="Purchase Receipt",
+			reference_name=receipt.name,
+			inspection_type="Incoming",
+			do_not_submit=True,
+		)
+		self.assertRaises(frappe.ValidationError, qa.submit)
+		qa.delete()
+
+		qa = create_quality_inspection(
+			item_code=item,
+			reference_type="Purchase Receipt",
+			reference_name=receipt.name,
+			inspection_type="Incoming",
+			do_not_save=True,
+		)
+		qa.batch_no = batch
+		qa.save()
+		qa.submit()
+
+		receipt.reload()
+		self.assertEqual(receipt.items[0].quality_inspection, qa.name)
+		receipt.submit()
+
+	def test_batch_no_not_mandatory_for_auto_created_batch(self):
+		from erpnext.stock.doctype.item.test_item import make_item
+		from erpnext.stock.doctype.purchase_receipt.test_purchase_receipt import make_purchase_receipt
+
+		item = make_item(
+			properties={
+				"is_stock_item": 1,
+				"has_batch_no": 1,
+				"create_new_batch": 1,
+				"batch_number_series": "QI-AUTO-.#####",
+				"inspection_required_before_purchase": 1,
+			}
+		).name
+		receipt = make_purchase_receipt(item_code=item, qty=1, do_not_submit=True)
+
+		create_quality_inspection(
+			item_code=item,
+			reference_type="Purchase Receipt",
+			reference_name=receipt.name,
+			inspection_type="Incoming",
+		)
+		receipt.reload()
+		receipt.submit()
+		self.assertTrue(frappe.db.exists("Batch", {"item": item}))
+
 	def test_status_follows_cancellation(self):
 		from erpnext.stock.doctype.purchase_receipt.test_purchase_receipt import make_purchase_receipt
 
