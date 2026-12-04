@@ -235,25 +235,12 @@ class StockEntry(StockController):
 		if self.get("items") and apply_rule:
 			_apply_putaway_rule(self.doctype, self.get("items"), self.company, purpose=self.purpose)
 
-<<<<<<< HEAD
-		self.set_allow_alternative_item()
-=======
-		if self.project:
+		if self.cost_center:
 			for item in self.items:
-				if not item.project:
-					item.project = self.project
+				if not item.cost_center:
+					item.cost_center = self.cost_center
 
-	def set_default_cost_center(self):
-		for row in self.items:
-			if not row.cost_center:
-				row.cost_center = self.cost_center or get_default_cost_center(
-					row,
-					row,
-					get_item_group_defaults(row.item_code, self.company),
-					get_brand_defaults(row.item_code, self.company),
-					self.company,
-				)
->>>>>>> a5e4f0a (fix: copy the stock entry header cost center to its rows)
+		self.set_allow_alternative_item()
 
 	def clear_links_hidden_for_purpose(self):
 		if self.purpose not in WORK_ORDER_PURPOSES:

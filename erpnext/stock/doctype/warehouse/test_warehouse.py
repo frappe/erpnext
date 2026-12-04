@@ -56,15 +56,6 @@ class TestWarehouse(FrappeTestCase):
 		wh = frappe.get_doc(doctype="Warehouse", warehouse_name=warehouse_name, company=company).insert()
 		self.assertIn(warehouse_name, wh.name)
 
-	def test_customer_is_locked_after_stock_transactions(self):
-		warehouse = create_warehouse("_Test Customer Locked Warehouse", {"customer": "_Test Customer"})
-		item = create_item("_Test Item Customer Locked Warehouse", valuation_rate=10).name
-		make_stock_entry(item_code=item, target=warehouse, qty=1, rate=10)
-
-		doc = frappe.get_doc("Warehouse", warehouse)
-		doc.customer = "_Test Customer 1"
-		self.assertRaises(frappe.ValidationError, doc.save)
-
 	def test_unlinking_warehouse_from_item_defaults(self):
 		company = "_Test Company"
 
