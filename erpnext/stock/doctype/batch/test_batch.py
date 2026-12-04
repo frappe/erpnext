@@ -2,6 +2,7 @@
 # License: GNU General Public License v3. See license.txt
 
 import json
+from unittest.mock import patch
 
 import frappe
 from frappe.exceptions import ValidationError
@@ -9,7 +10,7 @@ from frappe.utils import cint, flt
 from frappe.utils.data import add_to_date, getdate
 
 from erpnext.accounts.doctype.purchase_invoice.test_purchase_invoice import make_purchase_invoice
-from erpnext.stock.doctype.batch.batch import get_batch_qty
+from erpnext.stock.doctype.batch.batch import get_batch_qty, make_batch
 from erpnext.stock.doctype.item.test_item import make_item
 from erpnext.stock.doctype.purchase_receipt.test_purchase_receipt import make_purchase_receipt
 from erpnext.stock.doctype.serial_and_batch_bundle.serial_and_batch_bundle import (
@@ -1047,6 +1048,19 @@ class TestBatch(ERPNextTestSuite):
 		batch.reload()
 
 		self.assertEqual(getdate(batch.expiry_date), getdate(expiry_date))
+
+	def test_auto_created_batch_reads_item_values_from_cache(self):
+		item_code = make_item(
+			properties={"has_batch_no": 1, "create_new_batch": 1, "batch_number_series": "BCACHE-.###"}
+		).name
+		make_batch(frappe._dict(item=item_code))
+
+		with patch.object(frappe.db, "sql", wraps=frappe.db.sql) as queries:
+			batch_no = make_batch(frappe._dict(item=item_code))
+
+		item_queries = [call for call in queries.call_args_list if "`tabItem`" in str(call.args[0])]
+		self.assertEqual(item_queries, [])
+		self.assertEqual(frappe.db.get_value("Batch", batch_no, "item"), item_code)
 
 	def test_auto_created_batch_expiry_counts_from_receipt_date(self):
 		item_code = make_item(
