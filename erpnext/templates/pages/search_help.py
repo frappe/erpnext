@@ -1,5 +1,4 @@
 import frappe
-import requests
 from frappe import _
 from frappe.core.utils import html2text
 from frappe.utils import sanitize_html
@@ -48,6 +47,8 @@ def get_help_results_sections(text):
 
 
 def get_response(api, text):
+	import requests
+
 	response = requests.get(api.base_url + "/" + api.query_route, data={api.search_term_param_name: text})
 
 	response.raise_for_status()
