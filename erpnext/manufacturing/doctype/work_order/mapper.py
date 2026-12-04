@@ -549,14 +549,11 @@ def split_qty_based_on_batch_size(wo_doc, row, qty):
 	if not cint(frappe.get_cached_value("Operation", row.operation, "create_job_card_based_on_batch_size")):
 		row.batch_size = row.get("qty") or get_operation_qty(wo_doc, row)
 
-	row.job_card_qty = qty
-	precision = wo_doc.precision("qty")
-	if row.batch_size and flt(qty - row.batch_size, precision) > 0:
+	row.job_card_qty = row.batch_size
+	if row.batch_size and qty >= row.batch_size:
 		qty -= row.batch_size
-		# a sub-assembly batch size can be fractional: a card is the rounded qty before it less the
-		# rounded qty after it, so the cards add up to the operation qty
-		row.job_card_qty = flt(flt(row.job_card_qty, precision) - flt(qty, precision), precision)
-	else:
+	elif qty > 0:
+		row.job_card_qty = qty
 		qty = 0
 
 	get_serial_nos_for_job_card(row, wo_doc)
