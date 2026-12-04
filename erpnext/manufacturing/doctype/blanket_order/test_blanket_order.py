@@ -22,6 +22,47 @@ class TestBlanketOrder(ERPNextTestSuite):
 	def setUp(self):
 		frappe.flags.args = frappe._dict()
 
+	def test_unticked_row_is_not_ordered_against_the_blanket_order(self):
+		item = make_item(properties={"is_stock_item": 1}).name
+		frappe.get_doc(
+			{
+				"doctype": "Item Price",
+				"price_list": "Standard Selling",
+				"item_code": item,
+				"price_list_rate": 80,
+			}
+		).insert()
+		bo = make_blanket_order(
+			blanket_order_type="Selling", customer="_Test Customer", item_code=item, quantity=100, rate=50
+		)
+		so = frappe.get_doc(
+			{
+				"doctype": "Sales Order",
+				"company": "_Test Company",
+				"customer": "_Test Customer",
+				"selling_price_list": "Standard Selling",
+				"transaction_date": today(),
+				"delivery_date": add_days(today(), 5),
+				"items": [
+					{
+						"item_code": item,
+						"qty": 10,
+						"rate": 50,
+						"warehouse": "_Test Warehouse - _TC",
+						"against_blanket_order": 1,
+						"blanket_order": bo.name,
+					}
+				],
+			}
+		).insert()
+
+		so.items[0].against_blanket_order = 0
+		so.submit()
+
+		self.assertIsNone(so.items[0].blanket_order)
+		self.assertEqual(so.items[0].discount_amount, 30)
+		self.assertEqual(frappe.db.get_value("Blanket Order Item", {"parent": bo.name}, "ordered_qty"), 0)
+
 	def test_sales_order_creation(self):
 		bo = make_blanket_order(blanket_order_type="Selling")
 
@@ -606,13 +647,14 @@ class TestBlanketOrder(ERPNextTestSuite):
 		bo.update_status("Submitted")
 		po.save()
 
-	def test_linked_row_is_checked_without_against_blanket_order(self):
+	def test_unticked_row_is_not_checked_against_the_blanket_order(self):
 		bo = make_blanket_order(blanket_order_type="Purchasing", quantity=100)
 		po = make_purchase_order_against(bo, qty=10)
 		po.items[0].against_blanket_order = 0
 
 		bo.update_status("Closed")
-		self.assertRaises(frappe.InvalidStatusError, po.save)
+		po.save()
+		self.assertIsNone(po.items[0].blanket_order)
 
 	def test_update_items_cannot_raise_qty_against_closed_blanket_order(self):
 		bo = make_blanket_order(blanket_order_type="Purchasing", quantity=100)

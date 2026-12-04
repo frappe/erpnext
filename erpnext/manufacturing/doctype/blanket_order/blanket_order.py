@@ -7,7 +7,7 @@ from frappe import _
 from frappe.model.mapper import get_mapped_doc
 from frappe.query_builder import Case
 from frappe.query_builder.functions import IfNull, Sum
-from frappe.utils import flt, formatdate, getdate, today
+from frappe.utils import cint, flt, formatdate, getdate, today
 
 from erpnext import get_company_currency
 from erpnext.accounts.services.taxes import validate_conversion_rate
@@ -430,6 +430,13 @@ def make_order(source_name: str):
 		target_doc.set_missing_values()
 
 	return target_doc
+
+
+def clear_unticked_blanket_orders(order_doc):
+	"""Clear the blanket order of rows not ordered against it, as the form does."""
+	for item in order_doc.get("items"):
+		if not cint(item.against_blanket_order):
+			item.blanket_order = item.blanket_order_rate = None
 
 
 def validate_against_blanket_order(order_doc):
