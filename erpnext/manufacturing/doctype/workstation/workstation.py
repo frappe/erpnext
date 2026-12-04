@@ -68,7 +68,7 @@ class Workstation(Document):
 <<<<<<< HEAD
 =======
 	def before_insert(self):
-		if not self.holiday_list:
+		if self.holiday_list is None:
 			self.holiday_list = get_default_holiday_list()
 
 	def validate(self):
