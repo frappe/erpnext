@@ -392,13 +392,10 @@ class OperationsService:
 		if self.doc.track_semi_finished_goods and d.output_qty:
 			return d.batch_size
 
-		# a Job Card qty is in Work Order units: keep the BOM batch size if a batch is not a qty
-		# a card can hold (e.g. 8 sub-assemblies at 3 per finished good)
-		batch_size = flt(d.batch_size) / flt(units)
-		precision = self.doc.precision("qty")
-		return (
-			flt(batch_size, precision) if flt(batch_size, 9) == flt(batch_size, precision) else d.batch_size
-		)
+		# a Job Card qty is in Work Order units: keep the BOM batch size if a batch is not a whole
+		# number of them (e.g. 8 sub-assemblies at 3 per finished good)
+		batch_size = flt(flt(d.batch_size) / flt(units), 9)
+		return batch_size if batch_size.is_integer() else d.batch_size
 
 	def _operation_output_qty(self, d, qty, exploded):
 		finished_good_qty = flt(d.pop("finished_good_qty", 0))
