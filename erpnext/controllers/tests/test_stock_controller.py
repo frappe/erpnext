@@ -9,6 +9,9 @@ from erpnext.controllers.stock_controller import (
 	show_accounting_ledger_preview,
 	show_stock_ledger_preview,
 )
+from erpnext.selling.doctype.product_bundle.test_product_bundle import make_product_bundle
+from erpnext.selling.doctype.sales_order.test_sales_order import make_sales_order
+from erpnext.stock.doctype.item.test_item import make_item
 from erpnext.stock.doctype.purchase_receipt.test_purchase_receipt import make_purchase_receipt
 from erpnext.tests.utils import ERPNextTestSuite
 
@@ -87,6 +90,18 @@ class TestStockControllerConversions(ERPNextTestSuite):
 		if doc.docstatus == 1:
 			doc.cancel()
 		frappe.delete_doc(doctype, name, force=1)
+
+	def test_group_warehouse_on_rows_is_rejected(self):
+		so = make_sales_order(warehouse="All Warehouses - _TC", do_not_save=True)
+		self.assertRaisesRegex(frappe.ValidationError, "Group node warehouse", so.insert)
+
+	def test_group_warehouse_on_packed_items_is_rejected(self):
+		bundle = make_item(properties={"is_stock_item": 0}).name
+		make_product_bundle(bundle, [make_item(properties={"is_stock_item": 1}).name])
+
+		so = make_sales_order(item_code=bundle, do_not_submit=True)
+		so.packed_items[0].warehouse = "All Warehouses - _TC"
+		self.assertRaisesRegex(frappe.ValidationError, "Group node warehouse", so.save)
 
 	def test_future_sle_exists_detects_later_entries(self):
 		# A later SLE for the same item+warehouse must be reported as a future entry, which
