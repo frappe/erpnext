@@ -563,7 +563,7 @@ class SubcontractingReceipt(SubcontractingController):
 		}
 
 	def link_returned_secondary_items(self, original_rows):
-		"""Link each rebuilt secondary row of a return to its row on the returned receipt."""
+		"""Link each rebuilt secondary row of a return to its receipt row; drop the rows the receipt lacks."""
 		if not original_rows:
 			return
 
@@ -582,11 +582,13 @@ class SubcontractingReceipt(SubcontractingController):
 				)
 
 		returned_fg_rows = {row.name: row.subcontracting_receipt_item for row in self.items if row.bom}
-		for row in self.items:
+		for row in list(self.items):
 			if row.bom_secondary_item:
 				row.subcontracting_receipt_item = secondary_rows.get(
 					(returned_fg_rows.get(row.reference_name), row.bom_secondary_item)
 				)
+				if not row.subcontracting_receipt_item:
+					self.remove(row)
 
 	@staticmethod
 	def pair_legacy_secondary_rows(fg_row, receipt_rows):
