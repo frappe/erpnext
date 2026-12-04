@@ -513,19 +513,21 @@ class TransactionBase(StatusUpdater):
 				as_list=True,
 			)
 		)
-		pack_priced_items = frappe.get_all(
+		prices = frappe.get_all(
 			"Item Price",
 			filters={
 				"price_list": price_list,
 				"item_code": ["in", list(item_codes | set(templates.values()))],
-				"packing_unit": [">", 0],
 			},
-			pluck="item_code",
+			fields=["item_code", "packing_unit"],
 		)
+		priced_items = {price.item_code for price in prices}
+		pack_priced_items = {price.item_code for price in prices if price.packing_unit}
 		return {
 			row.name
 			for row in rows
-			if row.item_code in pack_priced_items or templates.get(row.item_code) in pack_priced_items
+			if row.item_code in pack_priced_items
+			or (row.item_code not in priced_items and templates.get(row.item_code) in pack_priced_items)
 		}
 
 	def refresh_uom_details(self, item_obj: object, keep_conversion_factor: bool = False) -> None:
