@@ -88,7 +88,16 @@ class JournalEntryGLComposer(BaseGLComposer):
 			"advance_voucher_no": d.advance_voucher_no,
 		}
 
-		if d.reference_type in advance_doctypes:
+		if is_link_used_as_reference_only(doc, d):
+			row.update(
+				{
+					"against_voucher_type": None,
+					"against_voucher": None,
+					"advance_voucher_type": None,
+					"advance_voucher_no": None,
+				}
+			)
+		elif d.reference_type in advance_doctypes:
 			row.update(
 				{
 					"against_voucher_type": doc.doctype,
@@ -97,9 +106,6 @@ class JournalEntryGLComposer(BaseGLComposer):
 					"advance_voucher_no": d.reference_name,
 				}
 			)
-
-		if is_link_used_as_reference_only(doc, d):
-			row.update({"against_voucher_type": None, "against_voucher": None})
 
 		# set flag to skip party validation
 		account_type = frappe.get_cached_value("Account", d.account, "account_type")
