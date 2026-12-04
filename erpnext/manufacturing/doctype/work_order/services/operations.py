@@ -381,6 +381,8 @@ class OperationsService:
 		if not d.fixed_time:
 			d.time_in_mins = get_operation_time_per_unit(d, qty, units, exploded, batch_size_flags)
 
+		# in Work Order units, so batch Job Cards split on what a sub-assembly operation makes
+		d.batch_size = flt(d.batch_size) / flt(units)
 		d.status = "Pending"
 		d.output_qty = self._operation_output_qty(d, qty, exploded)
 		if self.doc.track_semi_finished_goods and not d.sequence_id:
