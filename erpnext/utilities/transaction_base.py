@@ -483,7 +483,7 @@ class TransactionBase(StatusUpdater):
 		if not price_list_rate or price_list_rate == flt(item_obj.price_list_rate):
 			return
 
-		item_obj.price_list_rate = price_list_rate
+		item_obj.price_list_rate = item_details.price_list_rate = price_list_rate
 		self.set_item_rate_and_discounts(item_obj, item_details)
 
 	def refresh_item_details(
