@@ -34,6 +34,38 @@ from erpnext.tests.utils import ERPNextTestSuite
 
 
 class TestPurchaseOrder(ERPNextTestSuite):
+	def test_service_qty_and_finished_good_qty_stay_in_step(self):
+		from erpnext.manufacturing.doctype.production_plan.test_production_plan import make_bom
+		from erpnext.subcontracting.doctype.subcontracting_bom.test_subcontracting_bom import (
+			create_subcontracting_bom,
+		)
+
+		fg_item = make_item(properties={"is_stock_item": 1, "is_sub_contracted_item": 1}).name
+		bom = make_bom(item=fg_item, raw_materials=[make_item(properties={"is_stock_item": 1}).name])
+		service_item = make_item(properties={"is_stock_item": 0}).name
+		create_subcontracting_bom(
+			finished_good=fg_item, finished_good_bom=bom.name, service_item=service_item, service_item_qty=2
+		)
+		po = create_purchase_order(
+			item_code=service_item,
+			is_subcontracted=1,
+			supplier_warehouse="_Test Warehouse 1 - _TC",
+			do_not_save=True,
+		)
+		po.items[0].update({"fg_item": fg_item, "fg_item_qty": 10, "qty": None})
+		po.insert()
+		self.assertEqual(po.items[0].qty, 20)
+
+		for row, expected in (
+			({"fg_item_qty": 12}, (12, 24)),
+			({"qty": 30}, (15, 30)),
+			({"fg_item_qty": 7, "qty": 10}, (7, 10)),
+		):
+			with self.subTest(row=row):
+				po.items[0].update(row)
+				po.save()
+				self.assertEqual((po.items[0].fg_item_qty, po.items[0].qty), expected)
+
 	@ERPNextTestSuite.change_settings("Buying Settings", {"allow_multiple_items": 1})
 	def test_purchase_order_qty(self):
 		po = create_purchase_order(qty=1, do_not_save=True)
