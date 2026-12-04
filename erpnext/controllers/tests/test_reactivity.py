@@ -552,6 +552,53 @@ class TestReactivity(ERPNextTestSuite):
 
 		self.assertEqual(delivery_note.items[0].rate, 100)
 
+	def test_price_change_on_save_works_out_the_rate_again(self):
+		from erpnext.selling.doctype.sales_order.test_sales_order import make_sales_order
+
+		sales_order = make_sales_order(qty=1, price_list_rate=100, do_not_submit=True)
+		for row, rate in (
+			({"discount_percentage": 10}, 90),
+			({"discount_amount": 15}, 85),
+			({"discount_percentage": 20}, 80),
+			({"discount_percentage": 0}, 100),
+			({"margin_type": "Percentage", "margin_rate_or_amount": 20}, 120),
+			({"margin_type": ""}, 100),
+			({"price_list_rate": 50}, 50),
+		):
+			with self.subTest(row=row):
+				sales_order.items[0].update(row)
+				sales_order.save()
+				self.assertEqual(sales_order.items[0].rate, rate)
+
+	def test_price_change_on_save_keeps_a_rate_sent_with_it(self):
+		from erpnext.selling.doctype.sales_order.test_sales_order import make_sales_order
+
+		sales_order = make_sales_order(qty=1, price_list_rate=100, do_not_submit=True)
+		sales_order.items[0].update({"discount_percentage": 10, "rate": 85})
+		sales_order.save()
+
+		item = sales_order.items[0]
+		self.assertEqual((item.rate, item.discount_amount), (85, 15))
+
+	def test_rate_cleared_on_save_takes_the_valuation_rate_on_a_standalone_debit_note(self):
+		from erpnext.accounts.doctype.purchase_invoice.test_purchase_invoice import make_purchase_invoice
+		from erpnext.stock.doctype.item.test_item import make_item
+		from erpnext.stock.doctype.stock_entry.stock_entry_utils import make_stock_entry
+
+		item = make_item(properties={"is_stock_item": 1}).name
+		make_stock_entry(item_code=item, target="_Test Warehouse - _TC", qty=10, basic_rate=42)
+		debit_note = make_purchase_invoice(
+			item_code=item, qty=-2, price_list_rate=1000, is_return=1, update_stock=1, do_not_save=True
+		)
+		debit_note.items[0].rate = 0
+		debit_note.insert()
+
+		# the valuation rate is the saved rate, so only the discount the debit note clears changes
+		debit_note.items[0].rate = 0
+		debit_note.save()
+
+		self.assertEqual(debit_note.items[0].rate, 42)
+
 
 def make_order_with_changed_item():
 	"""A saved Sales Order whose row item is changed to one sold in boxes of 12 at 30 a unit."""
