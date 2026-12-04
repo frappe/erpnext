@@ -9,6 +9,7 @@ import frappe
 from frappe import _
 from frappe.model.document import Document
 from frappe.model.mapper import get_mapped_doc
+from frappe.query_builder import Order
 from frappe.query_builder.functions import IfNull
 from frappe.utils import cint, cstr, flt, get_link_to_form
 from frappe.utils.number_format import NUMBER_FORMAT_MAP, NumberFormat
@@ -137,12 +138,14 @@ class QualityInspection(Document):
 				& (child_doc.docstatus < 2)
 				& (qi_doc.name.isnull())
 			)
-			.orderby(child_doc.idx)
 		)
 		if self.batch_no and frappe.get_meta(doctype).has_field("batch_no"):
-			query = query.where(child_doc.batch_no == self.batch_no)
+			row_batch = IfNull(child_doc.batch_no, "")
+			query = query.where(row_batch.isin([self.batch_no, ""])).orderby(
+				row_batch == self.batch_no, order=Order.desc
+			)
 
-		if child_row_references := query.run(pluck=True):
+		if child_row_references := query.orderby(child_doc.idx).run(pluck=True):
 			self.child_row_reference = child_row_references[0]
 		elif frappe.get_meta(doctype).has_field("quality_inspection") and self.has_inspected_rows(doctype):
 			frappe.throw(
