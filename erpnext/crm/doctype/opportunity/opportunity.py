@@ -136,6 +136,7 @@ class Opportunity(TransactionBase, CRMNote):
 
 	def validate(self):
 		self.set_opportunity_type()
+		self.validate_lead()
 		self.make_new_lead_if_required()
 		self.validate_opportunity_from()
 		self.validate_item_details()
@@ -465,7 +466,10 @@ class Opportunity(TransactionBase, CRMNote):
 	def validate_party(self) -> None:
 		if self.opportunity_from == "Customer":
 			validate_party_frozen_disabled(self.company, "Customer", self.party_name)
-		elif self.opportunity_from == "Lead" and self.party_name and self.has_party_changed():
+
+	def validate_lead(self) -> None:
+		"""Runs before make_new_lead_if_required, so an inbound email from a disabled lead still gets its Opportunity."""
+		if self.opportunity_from == "Lead" and self.party_name and self.has_party_changed():
 			validate_lead_is_enabled(self.party_name, "Opportunity")
 
 	def validate_party_contact_and_address(self):
