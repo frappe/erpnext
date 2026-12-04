@@ -2594,6 +2594,35 @@ class TestSerialandBatchBundle(ERPNextTestSuite):
 			"Stock Ledger Entry", {"voucher_no": voucher_no, "is_cancelled": 0}, "stock_value_difference"
 		)
 
+	def test_receipt_submit_loads_bundle_entries_once(self):
+		item_code = make_item(
+			"_Test Serial Bundle Load Item",
+			{"has_serial_no": 1, "serial_no_series": "TEST-SER-BLD-.#####", "is_stock_item": 1},
+		).name
+
+		with patch.object(frappe.db, "sql", wraps=frappe.db.sql) as queries:
+			receipt = make_stock_entry(item_code=item_code, qty=5, rate=100, target="_Test Warehouse - _TC")
+
+		entry_loads = [
+			call
+			for call in queries.call_args_list
+			if " ".join(str(call.args[0]).split())
+			.upper()
+			.startswith("SELECT * FROM `TABSERIAL AND BATCH ENTRY` WHERE `PARENT`")
+		]
+		self.assertEqual(len(entry_loads), 1)
+
+		bundle = frappe.db.get_value(
+			"Serial and Batch Bundle",
+			receipt.items[0].serial_and_batch_bundle,
+			["docstatus", "total_qty", "avg_rate", "total_amount"],
+			as_dict=True,
+		)
+		self.assertEqual(bundle.docstatus, 1)
+		self.assertEqual(flt(bundle.total_qty), 5)
+		self.assertEqual(flt(bundle.avg_rate), 100)
+		self.assertEqual(flt(bundle.total_amount), 500)
+
 	def test_serial_no_wise_valuation_uses_serial_rate_when_enabled(self):
 		warehouse = "_Test Warehouse - _TC"
 		item = self.make_serial_item_for_valuation("_Test Serial Wise Valuation On", 1)
