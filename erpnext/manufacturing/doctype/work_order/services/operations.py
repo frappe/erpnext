@@ -83,9 +83,8 @@ class OperationsService:
 			self.doc.precision("total_operating_cost"),
 		)
 
-	@staticmethod
-	def _set_operation_cost(d, job_card_costs):
-		if not d.hour_rate and d.workstation:
+	def _set_operation_cost(self, d, job_card_costs):
+		if d.workstation and (not d.hour_rate or self._has_stale_hour_rate(d)):
 			d.hour_rate = get_hour_rate(d.workstation)
 
 		d.planned_operating_cost = flt(
@@ -95,6 +94,14 @@ class OperationsService:
 		if actual_cost is None:
 			actual_cost = flt(d.hour_rate) * (flt(d.actual_operation_time) / 60.0)
 		d.actual_operating_cost = flt(actual_cost, d.precision("actual_operating_cost"))
+
+	def _has_stale_hour_rate(self, row):
+		"""Workstation changed but the hour rate did not, e.g. through the API."""
+		before = self.doc.get_doc_before_save()
+		previous = before and before.get("operations", {"name": row.name})
+		return bool(previous) and (
+			previous[0].workstation != row.workstation and flt(previous[0].hour_rate) == flt(row.hour_rate)
+		)
 
 	def _job_card_operating_costs(self):
 		if self.doc.docstatus != 1 or not self.doc.get("operations"):
