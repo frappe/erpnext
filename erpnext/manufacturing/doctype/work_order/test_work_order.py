@@ -9300,6 +9300,72 @@ class TestWorkOrder(ERPNextTestSuite):
 		)
 
 	@ERPNextTestSuite.change_settings("Manufacturing Settings", {"disable_capacity_planning": 1})
+<<<<<<< HEAD
+=======
+	def test_multi_level_operation_time_includes_sub_assembly_process_loss(self):
+		rm_item = make_item(properties={"is_stock_item": 1, "valuation_rate": 100}).name
+		sub_assembly = make_item(properties={"is_stock_item": 1}).name
+		fg_item = make_item(properties={"is_stock_item": 1}).name
+		operation, workstation = make_review_operation()
+		sub_assembly_bom = make_review_bom(
+			sub_assembly,
+			[{"item_code": rm_item, "qty": 4}],
+			quantity=4,
+			process_loss_percentage=25,
+			operations=[{"operation": operation, "workstation": workstation, "time_in_mins": 40}],
+		)
+		fg_bom = make_review_bom(
+			fg_item, [{"item_code": sub_assembly, "qty": 1, "bom_no": sub_assembly_bom.name}]
+		)
+
+		# 12 good sub-assemblies need 16 made, i.e. 4 batches of 40 mins
+		wo = make_review_work_order(fg_item, fg_bom.name, 12, submit=False, use_multi_level_bom=1)
+		self.assertEqual(
+			[(row.bom, row.time_in_mins) for row in wo.operations], [(sub_assembly_bom.name, 160)]
+		)
+
+	@ERPNextTestSuite.change_settings("Manufacturing Settings", {"disable_capacity_planning": 1})
+	def test_sub_assembly_batch_job_cards_split_on_sub_assembly_qty(self):
+		rm_item = make_item(properties={"is_stock_item": 1, "valuation_rate": 100}).name
+		fg_item = make_item(properties={"is_stock_item": 1}).name
+		operation, workstation = make_review_operation()
+		frappe.db.set_value("Operation", operation, "create_job_card_based_on_batch_size", 1)
+		batch_operation = [
+			{"operation": operation, "workstation": workstation, "time_in_mins": 40, "batch_size": 8}
+		]
+
+		def get_job_cards(sub_assembly_qty, process_loss_percentage, qty):
+			sub_assembly = make_item(properties={"is_stock_item": 1}).name
+			sub_assembly_bom = make_review_bom(
+				sub_assembly,
+				[{"item_code": rm_item, "qty": 8}],
+				quantity=8,
+				process_loss_percentage=process_loss_percentage,
+				operations=batch_operation,
+			)
+			fg_bom = make_review_bom(
+				fg_item,
+				[{"item_code": sub_assembly, "qty": sub_assembly_qty, "bom_no": sub_assembly_bom.name}],
+			)
+			wo = make_review_work_order(fg_item, fg_bom.name, qty, use_multi_level_bom=1)
+			return frappe.get_all(
+				"Job Card",
+				filters={"work_order": wo.name},
+				fields=["for_quantity", "time_required"],
+				order_by="name",
+			)
+
+		# 8 good sub-assemblies need 16 made: 2 batches of 8, each for 4 finished goods
+		job_cards = get_job_cards(1, 50, 8)
+		self.assertEqual([(d.for_quantity, d.time_required) for d in job_cards], [(4, 40), (4, 40)])
+
+		# 3 batches of 8 per 8 finished goods: fractional cards still add up to the Work Order qty
+		job_cards = get_job_cards(3, 0, 8)
+		self.assertEqual(len(job_cards), 3)
+		self.assertAlmostEqual(sum(d.for_quantity for d in job_cards), 8)
+
+	@ERPNextTestSuite.change_settings("Manufacturing Settings", {"disable_capacity_planning": 1})
+>>>>>>> cb68d9a (test: sub-assembly batch job cards split on the sub-assembly qty)
 	def test_multi_level_bom_fetches_sub_assembly_operations_without_fg_operations(self):
 		rm_item = make_item(properties={"is_stock_item": 1, "valuation_rate": 100}).name
 		sub_assembly = make_item(properties={"is_stock_item": 1}).name
