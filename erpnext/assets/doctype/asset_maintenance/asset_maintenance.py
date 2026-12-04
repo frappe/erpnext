@@ -6,21 +6,7 @@ import frappe
 from frappe import _, throw
 from frappe.desk.form import assign_to
 from frappe.model.document import Document
-<<<<<<< HEAD
-from frappe.utils import add_days, add_months, add_years, getdate, nowdate
-=======
-from frappe.utils import (
-	DateTimeLikeObject,
-	add_days,
-	add_months,
-	add_years,
-	cstr,
-	get_email_address,
-	get_user_display_id,
-	getdate,
-	nowdate,
-)
->>>>>>> b46a89a (fix: recompute asset maintenance next due date when its schedule changes)
+from frappe.utils import add_days, add_months, add_years, cstr, getdate, nowdate
 
 
 class AssetMaintenance(Document):

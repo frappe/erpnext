@@ -1617,7 +1617,6 @@ def get_values_from_purchase_doc(
 	}
 
 
-<<<<<<< HEAD
 @frappe.whitelist()
 def split_asset(asset_name, split_qty):
 	"""Split an asset into two based on the given quantity."""
@@ -1839,12 +1838,8 @@ def add_new_entries(journal_entry, entries_to_add, new_asset_name, depreciation_
 		entry.idx = idx
 		idx += 1
 		journal_entry.append("accounts", entry)
-=======
+
+
 def _has_changed(row, previous, fieldname):
-<<<<<<< HEAD
-	return not previous or flt(previous.get(fieldname)) != flt(row.get(fieldname))
->>>>>>> e7dc032 (fix: keep asset salvage percentage and expected value in step)
-=======
 	"""A new row counts as changed from zero."""
 	return flt(previous.get(fieldname) if previous else 0) != flt(row.get(fieldname))
->>>>>>> 71762b9 (fix: keep asset salvage percentage and value in step when one is cleared)
