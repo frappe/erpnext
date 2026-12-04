@@ -306,7 +306,6 @@ def get_reserved_batches_for_pos(kwargs) -> dict:
 			POS_Invoice_Item.warehouse,
 			POS_Invoice_Item.name.as_("child_docname"),
 			POS_Invoice.name.as_("parent_docname"),
-			POS_Invoice_Item.use_serial_batch_fields,
 			POS_Invoice_Item.serial_and_batch_bundle,
 		)
 		.where(
@@ -335,7 +334,7 @@ def get_reserved_batches_for_pos(kwargs) -> dict:
 	ids = [
 		pos_invoice.serial_and_batch_bundle
 		for pos_invoice in pos_invoices
-		if pos_invoice.serial_and_batch_bundle and not pos_invoice.use_serial_batch_fields
+		if pos_invoice.serial_and_batch_bundle
 	]
 
 	if ids:
@@ -356,7 +355,7 @@ def get_reserved_batches_for_pos(kwargs) -> dict:
 
 	# POS invoices having batch without bundle (to handle old POS invoices)
 	for row in pos_invoices:
-		if not row.batch_no or row.serial_and_batch_bundle in ids:
+		if not row.batch_no or row.serial_and_batch_bundle:
 			continue
 
 		if batch_nos and row.batch_no not in batch_nos:
