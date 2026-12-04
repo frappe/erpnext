@@ -3530,8 +3530,7 @@ def get_loyalty_programs(customer: str):
 
 @frappe.whitelist(methods=["POST"])
 def set_loyalty_program(customer: str, loyalty_program: str) -> None:
-	frappe.has_permission("Customer", "write", throw=True)
-	if not frappe.db.get_value("Customer", customer, "loyalty_program"):
+	if frappe.has_permission("Customer", "write"):
 		frappe.db.set_value("Customer", customer, "loyalty_program", loyalty_program)
 
 
