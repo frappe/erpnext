@@ -404,8 +404,17 @@ class BuyingController(SubcontractingController):
 			row.item_code, get_serial_nos(row.get("rejected_serial_no")), ignore_permissions=True
 		)
 
+	@property
+	def is_standalone_debit_note(self) -> bool:
+		return bool(self.get("is_return") and self.get("update_stock") and not self.get("return_against"))
+
+	def refresh_item_rate(self, item_obj: object, previous: object) -> None:
+		# a standalone debit note has already priced its rows at their valuation rate
+		if not self.is_standalone_debit_note:
+			super().refresh_item_rate(item_obj, previous)
+
 	def set_rate_for_standalone_debit_note(self):
-		if self.get("is_return") and self.get("update_stock") and not self.return_against:
+		if self.is_standalone_debit_note:
 			# set_missing_values sets the supplier and exchange rate only later
 			self.set_supplier_from_item_default()
 			self.set_price_list_currency("Buying")

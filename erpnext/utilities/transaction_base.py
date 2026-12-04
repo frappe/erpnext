@@ -37,6 +37,16 @@ MAPPED_ROW_FIELDS = {
 	"Purchase Order": ("supplier_quotation_item",),
 }
 
+# a row's rate and the values it is worked out from
+RATE_FIELDS = (
+	"rate",
+	"price_list_rate",
+	"margin_type",
+	"margin_rate_or_amount",
+	"discount_percentage",
+	"discount_amount",
+)
+
 
 class UOMMustBeIntegerError(frappe.ValidationError):
 	pass
@@ -471,6 +481,8 @@ class TransactionBase(StatusUpdater):
 				sent_values = get_values_to_keep(item_obj, previous)
 				self.refresh_item_price(item_obj)
 				item_obj.update(sent_values)
+			else:
+				self.refresh_item_rate(item_obj, previous)
 
 	def refresh_changed_item_code(self, item_obj: object, previous: object) -> None:
 		"""Fetch the new item's details, keeping the values the caller sent with it."""
@@ -552,6 +564,27 @@ class TransactionBase(StatusUpdater):
 
 		item_obj.price_list_rate = item_details.price_list_rate = price_list_rate
 		self.set_item_rate_and_discounts(item_obj, item_details)
+
+	def refresh_item_rate(self, item_obj: object, previous: object) -> None:
+		"""Work the rate out again when the row's price, margin or discount changed but its rate did not,
+		as the form does. Pricing rules set the rate themselves."""
+		changed = get_fields_changed_since(item_obj, previous, RATE_FIELDS)
+		if not changed or "rate" in changed or get_applied_pricing_rules(item_obj.pricing_rules):
+			return
+
+		# as in the form, a discount sent one way replaces the one set the other way
+		sent_discount = changed & {"discount_percentage", "discount_amount"}
+		if sent_discount == {"discount_percentage"}:
+			item_obj.discount_amount = 0
+		elif sent_discount == {"discount_amount"}:
+			item_obj.discount_percentage = 0
+
+		if not item_obj.margin_type:
+			item_obj.margin_rate_or_amount = 0
+
+		# a row without a price keeps its rate, as in the form
+		if get_effective_base_rate(item_obj, item_obj.price_list_rate):
+			self.set_item_rate_and_discounts(item_obj, item_obj)
 
 	def refresh_item_details(
 		self,
@@ -854,16 +887,25 @@ def get_values_changed_since(row, previous) -> dict:
 		if df.fieldname == "item_code" or df.fieldtype in no_value_fields or value is None:
 			continue
 
-		old_value = previous.get(df.fieldname)
-		if df.fieldtype in numeric_fieldtypes:
-			is_changed = flt(value) != flt(old_value)
-		else:
-			is_changed = cstr(value) != cstr(old_value)
-
-		if is_changed:
+		if is_value_changed(df, value, previous.get(df.fieldname)):
 			changed[df.fieldname] = value
 
 	return changed
+
+
+def get_fields_changed_since(row, previous, fieldnames: tuple) -> set:
+	"""Which of `fieldnames` changed on `row` since `previous` was saved, including values cleared."""
+	return {
+		df.fieldname
+		for df in row.meta.get("fields", {"fieldname": ("in", fieldnames)})
+		if is_value_changed(df, row.get(df.fieldname), previous.get(df.fieldname))
+	}
+
+
+def is_value_changed(df, value, old_value) -> bool:
+	if df.fieldtype in numeric_fieldtypes:
+		return flt(value) != flt(old_value)
+	return cstr(value) != cstr(old_value)
 
 
 def delete_events(ref_type, ref_name):
