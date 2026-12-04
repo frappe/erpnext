@@ -589,6 +589,13 @@ def reconcile_against_document(
 		frappe.flags.ignore_party_validation = False
 
 
+def get_payment_party_account(payment_entry: str) -> str:
+	payment_type, paid_from, paid_to = frappe.db.get_value(
+		"Payment Entry", payment_entry, ["payment_type", "paid_from", "paid_to"]
+	)
+	return paid_from if payment_type == "Receive" else paid_to
+
+
 def check_if_advance_entry_modified(args):
 	"""
 	check if there is already a voucher reference
