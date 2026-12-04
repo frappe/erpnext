@@ -18,7 +18,6 @@ from erpnext.stock.doctype.serial_and_batch_bundle.services.validation import Bu
 from erpnext.stock.doctype.serial_and_batch_bundle.services.valuation import BundleValuation
 from erpnext.stock.doctype.serial_and_batch_bundle.services.voucher_link import BundleVoucherLink
 from erpnext.stock.serial_batch_bundle.bundle_entries import parse_serial_nos
-from erpnext.utilities.bulk_insert import bulk_insert_rows
 
 
 class SerialandBatchBundle(Document):
@@ -127,10 +126,6 @@ class SerialandBatchBundle(Document):
 		validation.validate_docstatus()
 		validation.validate_serial_nos_inventory()
 		BundleBatchStock(self).validate_batch_quantity()
-
-	def db_insert(self, *args, **kwargs):
-		super().db_insert(*args, **kwargs)
-		bulk_insert_rows(self.entries)
 
 	def update_child_table(self, fieldname, df=None):
 		if fieldname == "entries" and BundleEntryUpdate(self).update_changed_entries():
