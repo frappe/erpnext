@@ -196,9 +196,13 @@ def validate_terms_and_conditions(template_name, module=None):
 
 
 def get_default_terms(company, module):
-	"""The company's default template for the module, unless it is disabled."""
+	"""The company's default template for the module, if it is enabled and applicable."""
 	tc_name = frappe.get_cached_value("Company", company, f"default_{module}_terms")
-	if tc_name and not cint(frappe.get_cached_value("Terms and Conditions", tc_name, "disabled")):
+	if not tc_name:
+		return
+
+	disabled, applicable = frappe.get_cached_value("Terms and Conditions", tc_name, ["disabled", module])
+	if not cint(disabled) and cint(applicable):
 		return tc_name
 
 
