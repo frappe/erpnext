@@ -198,6 +198,22 @@ class TestLandedCostVoucher(ERPNextTestSuite):
 		lcv.insert()
 		self.assertEqual(lcv.vendor_invoices[0].amount, 1000)
 
+	def test_vendor_invoice_change_refetches_amount_left_unchanged(self):
+		receipt = make_purchase_receipt(qty=10, rate=100)
+		first = make_purchase_invoice(item_code="_Test Non Stock Item", qty=1, rate=1000).name
+		second = make_purchase_invoice(item_code="_Test Non Stock Item", qty=1, rate=600).name
+
+		lcv = self.make_claiming_voucher(receipt, first, 1000)
+		lcv.insert()
+		lcv.vendor_invoices[0].vendor_invoice = second
+		lcv.save()
+		self.assertEqual(lcv.vendor_invoices[0].amount, 600)
+
+		lcv.vendor_invoices[0].vendor_invoice = first
+		lcv.vendor_invoices[0].amount = 400
+		lcv.save()
+		self.assertEqual(lcv.vendor_invoices[0].amount, 400)
+
 	def test_stock_account_cannot_be_charge_account(self):
 		receipt = make_purchase_receipt(qty=10, rate=100)
 		stock_account = frappe.db.get_value(
