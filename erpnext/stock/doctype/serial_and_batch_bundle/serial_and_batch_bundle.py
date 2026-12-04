@@ -2554,7 +2554,6 @@ def make_batch_nos(item_code, batch_nos):
 
 	batch_nos_details = []
 	user = frappe.session.user
-	manufacturing_date = today()
 	for batch_no in batch_nos:
 		if frappe.db.exists("Batch", batch_no):
 			continue
@@ -2571,7 +2570,6 @@ def make_batch_nos(item_code, batch_nos):
 				item.item_name,
 				item.description,
 				item.stock_uom,
-				manufacturing_date,
 				1,
 			)
 		)
@@ -2587,7 +2585,6 @@ def make_batch_nos(item_code, batch_nos):
 		"item_name",
 		"description",
 		"stock_uom",
-		"manufacturing_date",
 		"use_batchwise_valuation",
 	]
 
