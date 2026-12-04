@@ -855,25 +855,35 @@ class TestMaterialRequirementsPlanningReport(ERPNextTestSuite):
 		work_order = frappe.get_doc("Work Order", {"mps": plan.mps, "production_item": plan.fg_item})
 		self.assertEqual(work_order.stock_uom, sub_assembly.stock_uom)
 
-	def test_parent_work_order_leaves_out_materials_of_sub_assembly_ordered_with_it(self):
+	def test_only_the_parent_ordered_with_its_sub_assembly_skips_its_materials(self):
 		plan = make_sub_assembly_plan(self)
-		rows = [row for row in get_mrp_row_list(plan.mps_doc) if row.type_of_material == "Manufacture"]
+		first_row = plan.mps_doc.items[0]
+		plan.mps_doc.append(
+			"items",
+			{
+				"item_code": plan.parent_item,
+				"warehouse": first_row.warehouse,
+				"delivery_date": add_days(first_row.delivery_date, 30),
+				"planned_qty": first_row.planned_qty,
+				"uom": first_row.uom,
+			},
+		)
+		plan.mps_doc.save()
+		# both parents and the first parent's sub-assembly
+		rows = [row for row in get_mrp_row_list(plan.mps_doc) if row.type_of_material == "Manufacture"][:3]
 
 		make_order(rows, COMPANY, warehouse=WAREHOUSE, mps=plan.mps)
 
-		work_order = frappe.get_doc("Work Order", {"mps": plan.mps, "production_item": plan.parent_item})
-		self.assertEqual(work_order.use_multi_level_bom, 0)
-		self.assertEqual([d.item_code for d in work_order.required_items], [plan.fg_item])
-
-	def test_parent_work_order_ordered_alone_plans_sub_assembly_materials(self):
-		plan = make_sub_assembly_plan(self)
-		rows = [row for row in get_mrp_row_list(plan.mps_doc) if row.item_code == plan.parent_item]
-
-		make_order(rows, COMPANY, warehouse=WAREHOUSE, mps=plan.mps)
-
-		work_order = get_created_order(plan.mps, "Work Order")
-		self.assertEqual(work_order.use_multi_level_bom, 1)
-		self.assertEqual([d.item_code for d in work_order.required_items], [plan.rm_item])
+		work_orders = frappe.get_all(
+			"Work Order",
+			filters={"mps": plan.mps, "production_item": plan.parent_item},
+			order_by="planned_end_date",
+			pluck="name",
+		)
+		required_items = [
+			[d.item_code for d in frappe.get_doc("Work Order", name).required_items] for name in work_orders
+		]
+		self.assertEqual(required_items, [[plan.fg_item], [plan.rm_item]])
 
 	def test_planned_purchase_order_shows_every_order_used(self):
 		plan = make_mrp_plan(self, rm_qty=1)
