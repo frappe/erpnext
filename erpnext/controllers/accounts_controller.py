@@ -5,6 +5,7 @@
 import json
 from collections import defaultdict
 from contextlib import contextmanager
+from types import SimpleNamespace
 
 import frappe
 from frappe import _, bold, qb, throw
@@ -4647,6 +4648,18 @@ def update_child_qty_rate(
 					).format(row.idx, frappe.bold(row.item_code), frappe.bold(d.get("item_code")))
 				)
 
+	def validate_new_item_types(data):
+		"""Added rows must be items this order can sell or buy, as a normal save checks."""
+		from erpnext.controllers.buying_controller import validate_item_type
+
+		new_rows = SimpleNamespace(
+			items=[frappe._dict(item_code=d.get("item_code")) for d in data if not d.get("docname")]
+		)
+		if parent_doctype in ("Sales Order", "Quotation"):
+			validate_item_type(new_rows, "is_sales_item", "sales")
+		else:
+			validate_item_type(new_rows, "is_purchase_item", "purchase")
+
 	def validate_workflow_conditions(doc):
 		workflow = get_workflow_name(doc.doctype)
 		if not workflow:
@@ -4827,6 +4840,7 @@ def update_child_qty_rate(
 	validate_parent_status(parent)
 	validate_rows_belong_to_parent(parent, data)
 	validate_item_codes_unchanged(parent, data)
+	validate_new_item_types(data)
 	validate_blanket_order_changes(parent, data)
 	validate_changed_uoms(parent, data, child_docname)
 
