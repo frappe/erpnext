@@ -39,6 +39,11 @@ class TestItemManufacturer(FrappeTestCase):
 		order.save()
 		self.assertEqual(order.items[0].manufacturer_part_no, "Q-1")
 
+		self.make_row("_Test IM Maker 1", "Q-1")
+		order.items[0].manufacturer = "_Test IM Maker 1"
+		order.save()
+		self.assertEqual(order.items[0].manufacturer_part_no, "Q-1")
+
 	def get_item_default(self, item_code=None):
 		return tuple(
 			frappe.db.get_value(
