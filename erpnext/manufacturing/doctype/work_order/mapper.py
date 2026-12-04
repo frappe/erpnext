@@ -551,8 +551,10 @@ def split_qty_based_on_batch_size(wo_doc, row, qty):
 
 	row.job_card_qty = row.batch_size
 	if row.batch_size and qty >= row.batch_size:
-		# a decimal batch size can leave a float remainder below the precision
-		qty = flt(qty - row.batch_size, wo_doc.precision("qty"))
+		qty -= row.batch_size
+		# a decimal batch size can leave a float remainder smaller than a Float field stores (9 decimals)
+		if not flt(qty, 9):
+			qty = 0
 	elif qty > 0:
 		row.job_card_qty = qty
 		qty = 0
