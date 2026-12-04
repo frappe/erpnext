@@ -347,7 +347,7 @@ class StockEntry(StockController, SubcontractingInwardController):
 =======
 	def set_bom_from_work_order(self):
 		"""The form locks the BOM to the Work Order's; a Job Card brings its own."""
-		if self.job_card or self.is_fg_conversion or not self.pro_doc:
+		if self.job_card or self.is_fg_conversion or not self.work_order:
 			return
 
 		if not self.pro_doc.track_semi_finished_goods:
