@@ -1122,6 +1122,7 @@ class BOM(WebsiteGenerator):
 		self.validate_routing()
 		if self.routing and self.with_operations and (not self.operations or self.is_routing_changed_alone()):
 			self.set_operations_from_routing()
+			self.set_operation_finished_goods()
 
 	def is_routing_changed_alone(self):
 		"""The routing changed but the operations still are the old routing's."""
