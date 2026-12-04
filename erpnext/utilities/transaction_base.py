@@ -24,6 +24,9 @@ from erpnext.stock.get_item_details import (
 )
 from erpnext.stock.utils import _get_incoming_rate
 
+# a row's rate and the amounts it is worked out from, with its margin type
+PRICE_FIELDS = ("rate", "price_list_rate", "margin_rate_or_amount", "discount_percentage", "discount_amount")
+
 
 class UOMMustBeIntegerError(frappe.ValidationError):
 	pass
@@ -436,7 +439,7 @@ class TransactionBase(StatusUpdater):
 				continue
 
 			# a zero quantity stays zero
-			sent_values = get_values_changed_since(item_obj, previous) | {"qty": item_obj.qty}
+			sent_values = get_values_to_keep(item_obj, previous) | {"qty": item_obj.qty}
 			self.refresh_item_details(
 				item_obj, reset_item_details=True, from_client=False, sent_values=sent_values
 			)
@@ -716,6 +719,17 @@ class TransactionBase(StatusUpdater):
 		}
 		# TODO: test method call impact on document
 		_apply_price_list(ctx=args, as_doc=True, doc=self)
+
+
+def get_values_to_keep(row, previous) -> dict:
+	"""Values the caller changed since `previous` was saved. If it changed any of the row's pricing, or the row
+	is a free item, all of its pricing is kept, so a refresh only fetches the other details."""
+	values = get_values_changed_since(row, previous)
+	pricing_fields = (*PRICE_FIELDS, "margin_type")
+	if row.get("is_free_item") or values.keys() & set(pricing_fields):
+		values |= {fieldname: row.get(fieldname) for fieldname in pricing_fields}
+
+	return values
 
 
 def get_values_changed_since(row, previous) -> dict:
