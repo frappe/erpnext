@@ -2217,7 +2217,7 @@ class SerialandBatchBundle(Document):
 		return query.run(as_dict=True)
 
 	def get_stock_ledger_batch_query(self, for_update=True):
-		batches = [d.batch_no for d in self.entries if d.batch_no]
+		batches = self.get_unique_batch_nos()
 		sle = frappe.qb.DocType("Stock Ledger Entry")
 
 		query = frappe.qb.from_(sle).where(
@@ -2246,7 +2246,7 @@ class SerialandBatchBundle(Document):
 		return query.run(as_dict=True)
 
 	def get_sabb_batch_query(self, for_update=True):
-		batches = [d.batch_no for d in self.entries if d.batch_no]
+		batches = self.get_unique_batch_nos()
 		child = frappe.qb.DocType("Serial and Batch Entry")
 
 		query = frappe.qb.from_(child).where(
@@ -2260,6 +2260,9 @@ class SerialandBatchBundle(Document):
 		)
 
 		return query.for_update() if for_update else query
+
+	def get_unique_batch_nos(self):
+		return list({d.batch_no for d in self.entries if d.batch_no})
 
 	def validate_voucher_no_docstatus(self):
 		if self.is_cancelled:
