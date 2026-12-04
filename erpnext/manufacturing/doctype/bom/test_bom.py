@@ -1078,6 +1078,12 @@ class TestBOM(FrappeTestCase):
 			[(90, "_Test FG Item", 1)],
 		)
 
+		bom.routing = first.name
+		bom.operations[0].time_in_mins = 30
+		bom.save()
+
+		self.assertEqual([row.time_in_mins for row in bom.operations], [30])
+
 	def test_bom_tree_returns_item_image_as_stored(self):
 		from erpnext.manufacturing.doctype.bom.mapper import get_children
 		from erpnext.manufacturing.doctype.production_plan.test_production_plan import make_bom
