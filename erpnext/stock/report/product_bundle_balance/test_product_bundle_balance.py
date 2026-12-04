@@ -25,6 +25,7 @@ class TestProductBundleBalanceQuantity(UnitTestCase):
 			(2, 5, 2),
 			(0.4, 1.2, 3),
 			(0.4, 1.19, 2),
+			(0.001, 4194.306, 4194306),
 		):
 			with self.subTest(qty=qty, actual_qty=actual_qty):
 				items = (
