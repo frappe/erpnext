@@ -546,13 +546,6 @@ class TransactionBase(StatusUpdater):
 		self.set_fetched_values(
 			item_obj, {key: value for key, value in item_details.items() if key not in fields_to_keep}
 		)
-		self.set_total_weight(item_obj)
-
-	def set_total_weight(self, item_obj: object) -> None:
-		item_obj.total_weight = flt(
-			flt(item_obj.qty) * flt(item_obj.conversion_factor) * flt(item_obj.weight_per_unit),
-			item_obj.precision("total_weight"),
-		)
 
 	def reset_pricing_rule_values(self, item_obj: object) -> None:
 		"""Clear the margin that the previous item's pricing rules set. Item details reset the discount."""
