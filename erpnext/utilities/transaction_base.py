@@ -435,7 +435,7 @@ class TransactionBase(StatusUpdater):
 			if previous.item_code != item_obj.item_code:
 				self.refresh_changed_item_code(item_obj, previous)
 			elif item_obj.uom and previous.uom != item_obj.uom:
-				sent_values = get_values_changed_since(item_obj, previous)
+				sent_values = get_values_to_keep(item_obj, previous)
 				self.refresh_uom_details(item_obj, keep_conversion_factor="conversion_factor" in sent_values)
 				item_obj.update(sent_values)
 
