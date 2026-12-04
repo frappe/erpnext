@@ -9359,10 +9359,9 @@ class TestWorkOrder(ERPNextTestSuite):
 		job_cards = get_job_cards(1, 50, 8)
 		self.assertEqual([(d.for_quantity, d.time_required) for d in job_cards], [(4, 40), (4, 40)])
 
-		# 3 batches of 8 per 8 finished goods: fractional cards still add up to the Work Order qty
+		# a batch of 8 at 3 sub-assemblies per finished good is not a card qty: split as before
 		job_cards = get_job_cards(3, 0, 8)
-		self.assertEqual(len(job_cards), 3)
-		self.assertAlmostEqual(sum(d.for_quantity for d in job_cards), 8)
+		self.assertEqual([(d.for_quantity, d.time_required) for d in job_cards], [(8, 120)])
 
 	@ERPNextTestSuite.change_settings("Manufacturing Settings", {"disable_capacity_planning": 1})
 >>>>>>> cb68d9a (test: sub-assembly batch job cards split on the sub-assembly qty)
