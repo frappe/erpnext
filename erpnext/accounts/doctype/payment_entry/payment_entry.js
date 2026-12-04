@@ -1901,12 +1901,11 @@ frappe.ui.form.on("Payment Entry", {
 			)
 				return;
 
-			if (r.message.name) {
-				frm.set_company_bank_account_based_on_coa = true;
-				return frm.set_value("bank_account", r.message.name).finally(() => {
-					frm.set_company_bank_account_based_on_coa = false;
-				});
-			}
+			// an account with no bank account clears the field
+			frm.set_company_bank_account_based_on_coa = true;
+			return frm.set_value("bank_account", r.message.name).finally(() => {
+				frm.set_company_bank_account_based_on_coa = false;
+			});
 		});
 	},
 
