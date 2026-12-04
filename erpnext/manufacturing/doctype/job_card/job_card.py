@@ -1282,8 +1282,8 @@ class JobCard(Document):
 			)
 
 	def set_operation_row_id(self):
-		"""Materials of a repeated operation are matched by row, so a card sent with only the operation_id needs it."""
-		if self.operation_id and not self.operation_row_id:
+		"""Materials are matched by operation row, so keep it in step with the operation_id."""
+		if self.operation_id:
 			self.operation_row_id = frappe.db.get_value("Work Order Operation", self.operation_id, "idx")
 
 	@frappe.whitelist()
