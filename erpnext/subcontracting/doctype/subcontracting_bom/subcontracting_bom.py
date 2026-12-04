@@ -179,7 +179,8 @@ def sync_service_and_finished_good_qty(doc) -> None:
 		if not bom or row.item_code != bom.service_item:
 			continue
 
-		row.uom = row.uom or bom.service_item_uom
+		if not row.uom and not flt(row.qty):
+			row.uom = bom.service_item_uom
 		if row.uom == bom.service_item_uom:
 			sync_row_qty(row, saved_rows.get(row.name), bom.conversion_factor)
 
