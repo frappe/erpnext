@@ -580,11 +580,18 @@ class TestQualityInspection(ERPNextTestSuite):
 			for i in range(2)
 		)
 
-		receipt = make_purchase_receipt(item_code=item, qty=1, do_not_save=True, use_serial_batch_fields=1)
-		receipt.items[0].batch_no = other_batch
+		# first row holds the other batch in its bundle only
+		receipt = make_purchase_receipt(item_code=item, qty=1, batch_no=other_batch, do_not_save=True)
 		for batch_no in (None, batch):
 			row = receipt.items[0].as_dict()
-			row.update({"name": None, "batch_no": batch_no})
+			row.update(
+				{
+					"name": None,
+					"serial_and_batch_bundle": None,
+					"use_serial_batch_fields": 1,
+					"batch_no": batch_no,
+				}
+			)
 			receipt.append("items", row)
 		receipt.insert()
 
@@ -598,8 +605,11 @@ class TestQualityInspection(ERPNextTestSuite):
 				do_not_save=True,
 			)
 			qa.batch_no = batch
-			qa.save()
+			qa.submit()
 			self.assertEqual(qa.child_row_reference, expected_row.name)
+			self.assertEqual(
+				frappe.db.get_value("Purchase Receipt Item", expected_row.name, "quality_inspection"), qa.name
+			)
 
 	def test_status_follows_cancellation(self):
 		from erpnext.stock.doctype.purchase_receipt.test_purchase_receipt import make_purchase_receipt
