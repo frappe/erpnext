@@ -91,12 +91,12 @@ async function get_time_slots(date, timezone) {
 
 async function update_time_slots(selected_date, selected_timezone) {
 	let timeslot_container = document.getElementById("timeslot-container");
-	window.slots = await get_time_slots(selected_date, selected_timezone);
-	// a newer date or timezone was picked while these slots loaded
-	if (selected_date !== window.selected_date || selected_timezone !== window.selected_timezone) return;
 	clear_time_slots();
 	window.selected_time = null;
 	hide_next_button();
+	window.slots = await get_time_slots(selected_date, selected_timezone);
+	// a newer date or timezone was picked while these slots loaded
+	if (selected_date !== window.selected_date || selected_timezone !== window.selected_timezone) return;
 	if (window.slots.length <= 0) {
 		let message_div = document.createElement("p");
 		message_div.innerHTML = __("There are no slots available on this date");
