@@ -108,6 +108,7 @@ class BuyingController(SubcontractingController):
 			saved_row = saved_rows.get(row.name)
 			if (
 				saved_row
+				and row.manufacturer
 				and row.manufacturer != saved_row.manufacturer
 				and row.manufacturer_part_no == saved_row.manufacturer_part_no
 				and not frappe.db.exists(
