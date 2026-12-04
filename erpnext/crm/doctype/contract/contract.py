@@ -9,6 +9,11 @@ from frappe.permissions import filter_allowed_docs_for_doctype, get_user_permiss
 from frappe.utils import get_datetime, getdate, nowdate
 from pypika.terms import Criterion
 
+from erpnext.crm.doctype.contract_template.contract_template import (
+	get_render_context,
+	render_contract_terms,
+)
+
 ROLE_PARTY_TYPES = {"Sales Manager": "Customer", "Purchase Manager": "Supplier", "HR Manager": "Employee"}
 
 
@@ -67,6 +72,27 @@ class Contract(Document):
 			field = self.party_type.lower() + "_name"
 			if res := frappe.db.get_value(self.party_type, self.party_name, field):
 				self.party_full_name = res
+
+		if self.contract_template and not self.contract_terms:
+			self.set_template_details()
+
+	def set_template_details(self):
+		"""Apply the template as the form does. The form fills the terms, so filled terms mean it is applied."""
+		template = frappe.get_cached_doc("Contract Template", self.contract_template)
+		if not self.flags.ignore_permissions:
+			template.check_permission()
+
+		if not self.requires_fulfilment:
+			self.requires_fulfilment = template.requires_fulfilment
+
+		if self.requires_fulfilment and not self.fulfilment_terms:
+			for term in template.fulfilment_terms:
+				self.append("fulfilment_terms", {"requirement": term.requirement})
+
+		if template.contract_terms:
+			self.contract_terms = render_contract_terms(
+				template.contract_terms, get_render_context(self.as_dict())
+			)
 
 	def before_submit(self):
 		self.signed_by_company = frappe.session.user
