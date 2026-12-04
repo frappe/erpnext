@@ -640,8 +640,8 @@ def set_order_defaults(
 def set_rate_from_price_list(p_doc, child_item, trans_item: dict) -> None:
 	"""Price a new row sent without a rate at its price list rate, as the Update Items dialog does."""
 	details = p_doc.fetch_item_details({**child_item.as_dict(), "qty": trans_item.get("qty")})
-	price_list_rate = flt(details.price_list_rate, child_item.precision("price_list_rate"))
-	trans_item["price_list_rate"] = trans_item["rate"] = price_list_rate
+	trans_item["price_list_rate"] = flt(details.price_list_rate, child_item.precision("price_list_rate"))
+	trans_item["rate"] = details.price_list_rate
 
 
 def get_new_child_item_warehouse(p_doc, item, trans_item: dict, child_doctype: str) -> str | None:
