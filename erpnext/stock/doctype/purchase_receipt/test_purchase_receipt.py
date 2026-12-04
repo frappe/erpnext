@@ -8248,6 +8248,25 @@ class TestPurchaseReceipt(FrappeTestCase):
 		self.assertEqual(get_amount_differences([pr]), [78])
 
 	@change_settings(
+		"Buying Settings", {"maintain_same_rate": 0, "set_landed_cost_based_on_purchase_invoice_rate": 1}
+	)
+	def test_receipt_return_row_without_reference_skips_other_debit_notes(self):
+		from erpnext.stock.doctype.purchase_receipt.purchase_receipt import (
+			get_returned_receipts_with_invoice_debit_notes,
+		)
+
+		_, pi = make_invoiced_receipt(invoice_rate=120)
+		debit_note = make_debit_note_against_invoice(pi.name, qty=-6, rate=10.5)
+		frappe.db.set_value("Purchase Invoice Item", debit_note.items[0].name, "pr_detail", "")
+
+		receipt_return = make_receipt_return(make_purchase_receipt(qty=6, rate=100).name, qty=2)
+		frappe.db.set_value(
+			"Purchase Receipt Item", receipt_return.items[0].name, "purchase_receipt_item", ""
+		)
+
+		self.assertEqual(get_returned_receipts_with_invoice_debit_notes([receipt_return.name]), [])
+
+	@change_settings(
 		"Buying Settings", {"set_landed_cost_based_on_purchase_invoice_rate": 1, "maintain_same_rate": 0}
 	)
 	def test_srbnb_with_inclusive_tax_and_rate_change_in_pi(self):
