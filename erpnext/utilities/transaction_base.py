@@ -471,8 +471,9 @@ class TransactionBase(StatusUpdater):
 				sent_values = get_values_to_keep(item_obj, previous)
 				self.refresh_item_price(item_obj)
 				item_obj.update(sent_values)
-			else:
-				self.refresh_item_rate(item_obj, previous)
+
+			# a refresh that leaves the price as it was leaves the rate to this
+			self.refresh_item_rate(item_obj, previous)
 
 	def refresh_changed_item_code(self, item_obj: object, previous: object) -> None:
 		"""Fetch the new item's details, keeping the values the caller sent with it."""
