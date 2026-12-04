@@ -134,6 +134,15 @@ class TestAsset(AssetSetup):
 
 		self.assertEqual(asset.finance_books[0].rate_of_depreciation, 40)
 
+	def test_rate_entered_with_a_changed_salvage_value_is_kept(self):
+		asset = create_written_down_value_asset(rate=53.58)
+		row = asset.finance_books[0]
+		row.expected_value_after_useful_life = 30000
+		row.is_rate_of_depreciation_entered = 1
+		asset.save()
+
+		self.assertEqual(row.rate_of_depreciation, 53.58)
+
 	def test_derived_rate_of_existing_asset_is_kept_on_save(self):
 		asset = create_written_down_value_asset(
 			rate=50,
