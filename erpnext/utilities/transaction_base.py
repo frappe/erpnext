@@ -316,9 +316,13 @@ class TransactionBase(StatusUpdater):
 				self.set(fieldname, value)
 
 	def is_value_sent(self, fieldname: str) -> bool:
-		"""On insert a set value, on save a changed one."""
+		"""On insert a value other than the default, on save a changed one."""
 		before_save = self.get_doc_before_save()
-		return bool(self.get(fieldname) != before_save.get(fieldname) if before_save else self.get(fieldname))
+		if before_save:
+			return self.get(fieldname) != before_save.get(fieldname)
+
+		value = self.get(fieldname)
+		return bool(value) and value != frappe.new_doc(self.doctype, as_dict=True).get(fieldname)
 
 	def set_customer_details(self) -> None:
 		"""Fetch the customer's name, groups, address and contact, as the form does."""
@@ -357,7 +361,6 @@ class TransactionBase(StatusUpdater):
 
 		details = frappe._dict(contact_person=self.get("contact_person"))
 		complete_contact_details(details)
-		del details["contact_person"]
 		self.set_values_not_sent(details)
 
 	def validate_currency_for_receivable_payable_and_advance_account(self):
