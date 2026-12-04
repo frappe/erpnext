@@ -176,7 +176,11 @@ def sync_service_and_finished_good_qty(doc) -> None:
 	saved_rows = {row.name: row for row in before.items} if before else {}
 	for row in rows:
 		bom = boms.get(row.fg_item)
-		if bom and (row.item_code, row.uom) == (bom.service_item, bom.service_item_uom):
+		if not bom or row.item_code != bom.service_item:
+			continue
+
+		row.uom = row.uom or bom.service_item_uom
+		if row.uom == bom.service_item_uom:
 			sync_row_qty(row, saved_rows.get(row.name), bom.conversion_factor)
 
 
