@@ -3,7 +3,7 @@
 
 
 from collections.abc import Iterator
-from itertools import groupby
+from itertools import chain, groupby
 from operator import itemgetter
 
 import frappe
@@ -1196,19 +1196,23 @@ class FIFOSlots:
 	def _group_bundle_entries(rows: Iterator[dict]) -> Iterator[dict]:
 		"Yields each stock ledger entry once, with the serial and batch nos of its bundle."
 		for _sle_name, entries in groupby(rows, key=itemgetter("sle_name")):
-			entries = list(entries)
-			row = entries[0]
-			row.bundle_serial_nos = [entry.bundle_serial_no for entry in entries if entry.bundle_serial_no]
-			row.bundle_batch_nos = [
-				[
-					entry.bundle_batch_no.upper(),
-					entry.use_batchwise_valuation,
-					entry.bundle_qty,
-					entry.bundle_stock_value_difference,
-				]
-				for entry in entries
-				if entry.bundle_batch_no
-			]
+			row = next(entries)
+			row.bundle_serial_nos, row.bundle_batch_nos = [], []
+
+			# only the first row is kept, so a large bundle never holds all its rows at once
+			for entry in chain([row], entries):
+				if entry.bundle_serial_no:
+					row.bundle_serial_nos.append(entry.bundle_serial_no)
+				if entry.bundle_batch_no:
+					row.bundle_batch_nos.append(
+						[
+							entry.bundle_batch_no.upper(),
+							entry.use_batchwise_valuation,
+							entry.bundle_qty,
+							entry.bundle_stock_value_difference,
+						]
+					)
+
 			yield row
 
 	def _get_bundle_batch_nos(self, bundle: str) -> list:
