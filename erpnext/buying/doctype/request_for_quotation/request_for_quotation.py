@@ -4,7 +4,7 @@
 
 import frappe
 from frappe import _
-from frappe.contacts.doctype.contact.contact import get_default_contact, get_full_name
+from frappe.contacts.doctype.contact.contact import get_full_name
 from frappe.core.doctype.communication.email import make
 from frappe.desk.form.load import get_attachments
 from frappe.model.document import Document
@@ -13,7 +13,7 @@ from frappe.utils.html_utils import sanitize_html
 from frappe.utils.print_format import download_pdf
 from frappe.utils.user import get_user_fullname
 
-from erpnext.accounts.party import validate_party_frozen_disabled
+from erpnext.accounts.party import get_default_contact, validate_party_frozen_disabled
 from erpnext.buying.utils import validate_for_items
 from erpnext.controllers.buying_controller import BuyingController
 
