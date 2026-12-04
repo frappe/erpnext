@@ -8,7 +8,6 @@ import frappe
 from email_reply_parser import EmailReplyParser
 from frappe import _, qb
 from frappe.desk.reportview import get_match_cond
-from frappe.email.email_body import get_message_id
 from frappe.model.document import Document
 from frappe.query_builder import Case, Interval
 from frappe.query_builder.functions import Count, CurDate, Date, Sum, UnixTimestamp
@@ -751,6 +750,8 @@ def send_project_update_copy(
 ):
 	# Not linked to the Project Update, so its name stays off the timeline
 	# (Frappe also matches In-Reply-To by Communication name).
+	from frappe.email.email_body import get_message_id
+
 	communication = frappe.get_doc(
 		{
 			"doctype": "Communication",
