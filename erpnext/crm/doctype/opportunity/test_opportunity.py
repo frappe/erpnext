@@ -62,6 +62,15 @@ class TestOpportunity(ERPNextTestSuite):
 		doc = frappe.get_doc("Opportunity", doc.name)
 		self.assertEqual(doc.status, "Quotation")
 
+	def test_item_uom_defaults_to_stock_uom(self):
+		opportunity = make_opportunity(with_items=1, do_not_save=True)
+		opportunity.items[0].uom = None
+		opportunity.insert()
+
+		self.assertEqual(
+			opportunity.items[0].uom, frappe.db.get_value("Item", opportunity.items[0].item_code, "stock_uom")
+		)
+
 	def test_expired_quotation_reopens_opportunity(self):
 		opp = make_opportunity(with_items=0)
 		submit_quotation(opp, transaction_date=add_days(today(), -5), valid_till=add_days(today(), -1))
@@ -181,14 +190,20 @@ class TestOpportunity(ERPNextTestSuite):
 		)
 		self.assertRaisesRegex(frappe.ValidationError, "Opportunity From", opp.insert)
 
-	def test_disabled_lead_not_blocked(self):
-		# Lead.disabled isn't enforced anywhere else (e.g. the Lead picker query only
-		# excludes Converted leads), so it shouldn't block Opportunity creation either.
+	def test_disabled_lead_is_refused(self):
+		# the form's Lead mapper and Quotation refuse it too
 		lead_doc = make_lead()
 		frappe.db.set_value("Lead", lead_doc.name, "disabled", 1)
 
-		opp_doc = make_opportunity(opportunity_from="Lead", lead=lead_doc.name)
-		self.assertEqual(opp_doc.party_name, lead_doc.name)
+		self.assertRaises(PartyDisabled, make_opportunity, opportunity_from="Lead", lead=lead_doc.name)
+
+	def test_inbound_email_from_disabled_lead_creates_opportunity(self):
+		lead_doc = make_lead()
+		frappe.db.set_value("Lead", lead_doc.name, "disabled", 1)
+
+		opportunity = frappe.new_doc("Opportunity", contact_email=lead_doc.email_id, company="_Test Company")
+		opportunity.insert()
+		self.assertEqual(opportunity.party_name, lead_doc.name)
 
 	def test_carry_forward_of_email_and_comments(self):
 		frappe.db.set_single_value("CRM Settings", "carry_forward_communication_and_comments", 1)
@@ -643,7 +658,8 @@ def make_opportunity(**args):
 			},
 		)
 
-	opp_doc.insert()
+	if not args.do_not_save:
+		opp_doc.insert()
 	return opp_doc
 
 
