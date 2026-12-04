@@ -1352,6 +1352,8 @@ class update_entries_after:
 		if not frappe.in_test:
 			# To maintain the state of the reposting, so if timeout happens, it can be resumed from the last posted voucher
 			frappe.db.commit()  # nosemgrep
+			# the commit released the prefetched rows' locks, so they may be renamed or cancelled now
+			self._sle_batch = {}
 
 		release_reposting_memory()
 
