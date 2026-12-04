@@ -30,6 +30,7 @@ from erpnext.controllers.subcontracting_controller import SubcontractingControll
 from erpnext.setup.doctype.terms_and_conditions.terms_and_conditions import validate_terms_and_conditions
 from erpnext.setup.utils import get_exchange_rate
 from erpnext.stock.doctype.item.item import validate_item_uoms
+from erpnext.stock.doctype.item_manufacturer.item_manufacturer import _get_item_manufacturer_part_no
 from erpnext.stock.doctype.serial_no.serial_no import get_serial_nos
 from erpnext.stock.get_item_details import (
 	NOT_APPLICABLE_TAX,
@@ -60,6 +61,7 @@ class BuyingController(SubcontractingController):
 			self.supplier_name = frappe.db.get_value("Supplier", self.supplier, "supplier_name")
 
 		self.validate_items()
+		self.set_manufacturer_part_no()
 		validate_item_uoms(self.get("items"))
 		self.set_received_qty()
 		self.set_qty_as_per_stock_uom()
@@ -94,6 +96,34 @@ class BuyingController(SubcontractingController):
 			self.update_valuation_rate()
 			self.sync_accepted_packages()
 			self.set_serial_and_batch_bundle()
+
+	def set_manufacturer_part_no(self):
+		"""As in the form, a part number left as it was follows a changed manufacturer that has one."""
+		before_save = self.get_doc_before_save()
+		if not before_save:
+			return
+
+		saved_rows = {row.name: row for row in before_save.get("items")}
+		for row in self.get("items"):
+			saved_row = saved_rows.get(row.name)
+			if (
+				saved_row
+				and row.manufacturer
+				and row.manufacturer != saved_row.manufacturer
+				and row.manufacturer_part_no == saved_row.manufacturer_part_no
+				and not frappe.db.exists(
+					"Item Manufacturer",
+					{
+						"item_code": row.item_code,
+						"manufacturer": row.manufacturer,
+						"manufacturer_part_no": row.manufacturer_part_no,
+					},
+				)
+			):
+				row.manufacturer_part_no = (
+					_get_item_manufacturer_part_no(row.item_code, row.manufacturer)
+					or row.manufacturer_part_no
+				)
 
 	def onload(self):
 		super().onload()
