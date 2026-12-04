@@ -108,22 +108,6 @@ class TestPointOfSaleGetItems(ERPNextTestSuite):
 		item_codes = self._get_item_codes(self.item_code)
 		self.assertNotIn(self.item_code, item_codes)
 
-	def test_drop_ship_item_is_excluded(self):
-		# POS always updates stock, so drop-ship items must not be offered.
-		self.assertIn(self.item_code, self._get_item_codes(self.item_code))
-		frappe.db.set_value("Item", self.item_code, "delivered_by_supplier", 1)
-		self.assertNotIn(self.item_code, self._get_item_codes(self.item_code))
-
-	def test_search_by_term_refuses_drop_ship_item(self):
-		from erpnext.selling.page.point_of_sale.point_of_sale import search_by_term
-
-		barcode = random_string(12)
-		self.item.append("barcodes", {"barcode": barcode})
-		self.item.delivered_by_supplier = 1
-		self.item.save()
-		with self.assertRaisesRegex(frappe.ValidationError, "drop ship"):
-			search_by_term(barcode, None, "Standard Selling", self.pos_profile)
-
 	def test_hide_unavailable_items_filters_on_bin_actual_qty(self):
 		# Covers the hide_unavailable_items branch: the Bin left-join only keeps a
 		# stock item when bin.warehouse == profile warehouse AND bin.actual_qty > 0.

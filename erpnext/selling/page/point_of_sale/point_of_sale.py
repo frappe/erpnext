@@ -31,13 +31,6 @@ def search_by_term(search_term, warehouse, price_list):
 	if not item_doc:
 		return
 
-	if item_doc.delivered_by_supplier:
-		frappe.throw(
-			_("Item {0} is delivered by the supplier (drop ship) and cannot be sold through POS.").format(
-				frappe.bold(item_doc.name)
-			)
-		)
-
 	item = {
 		"barcode": barcode,
 		"batch_no": batch_no,
@@ -214,9 +207,6 @@ def get_items(start, page_length, price_list, item_group, pos_profile, search_te
 			& (item.has_variants == 0)
 			& (item.is_sales_item == 1)
 			& (item.is_fixed_asset == 0)
-			& (
-				item.delivered_by_supplier == 0
-			)  # Drop-ship items are delivered by the supplier, but POS always updates stock.
 			& (item.item_group.isin(item_group_subquery))
 			& get_conditions(search_term, item)
 		)
