@@ -89,8 +89,12 @@ class TestTemplateUtils(ERPNextTestSuite):
 		with self.set_user("Guest"):
 			send_message(sender, "Need a quote", "Quote")
 
-		self.assertTrue(frappe.db.exists("Communication", {"sender": sender}))
 		self.assertFalse(frappe.db.exists("Opportunity", {"contact_email": sender}))
+		self.assertTrue(
+			frappe.db.exists(
+				"Communication", {"sender": sender, "subject": "Quote", "reference_doctype": "Lead"}
+			)
+		)
 
 >>>>>>> 6eedca0 (test: contact us message from a disabled lead skips the opportunity)
 	def test_contact_us_guest_is_not_filed_against_a_customer(self):
