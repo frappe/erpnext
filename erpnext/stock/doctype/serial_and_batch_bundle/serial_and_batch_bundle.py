@@ -276,12 +276,15 @@ class SerialandBatchBundle(Document):
 			self.avg_rate = flt(self.total_amount) / flt(self.total_qty)
 
 		if save:
-			self.db_set(
+			frappe.db.set_value(
+				self.doctype,
+				self.name,
 				{
 					"total_qty": self.total_qty,
 					"avg_rate": self.avg_rate,
 					"total_amount": self.total_amount,
-				}
+				},
+				update_modified=False,
 			)
 
 	@property
