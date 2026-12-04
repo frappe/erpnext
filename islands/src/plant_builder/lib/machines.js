@@ -1,4 +1,4 @@
-import MACHINE_SHAPES from "../../../doctype/workstation_type/machine_shapes.json";
+import MACHINE_SHAPES from "../../../../erpnext/manufacturing/doctype/workstation_type/machine_shapes.json";
 import { num } from "./format";
 
 const MACHINES = {
