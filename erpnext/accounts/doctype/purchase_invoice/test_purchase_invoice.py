@@ -4379,6 +4379,15 @@ class TestPurchaseInvoice(FrappeTestCase, StockTestMixin):
 					"default_currency": "JPY",
 				}
 			).insert()
+		frappe.get_doc(
+			{
+				"doctype": "Currency Exchange",
+				"date": today(),
+				"from_currency": "JPY",
+				"to_currency": "INR",
+				"exchange_rate": 0.567,
+			}
+		).insert()
 
 		pi = make_purchase_invoice(
 			supplier="_Test Supplier JPY",
