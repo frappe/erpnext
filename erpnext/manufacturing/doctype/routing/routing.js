@@ -39,7 +39,7 @@ frappe.ui.form.on("BOM Operation", {
 
 		if (!d.operation) return;
 
-		frappe.db.get_doc("Operation", d.operation).then((doc) => {
+		return frappe.db.get_doc("Operation", d.operation).then((doc) => {
 			if (doc.description) {
 				frappe.model.set_value(d.doctype, d.name, "description", doc.description);
 			}
@@ -55,7 +55,7 @@ frappe.ui.form.on("BOM Operation", {
 	workstation: function (frm, cdt, cdn) {
 		const d = locals[cdt][cdn];
 		if (!d.workstation) return;
-		frappe.db.get_doc("Workstation", d.workstation).then((doc) => {
+		return frappe.db.get_doc("Workstation", d.workstation).then((doc) => {
 			frappe.model.set_value(d.doctype, d.name, "hour_rate", doc.hour_rate);
 			frm.events.calculate_operating_cost(frm, d);
 		});

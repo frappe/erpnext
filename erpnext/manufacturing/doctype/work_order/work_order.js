@@ -888,7 +888,7 @@ frappe.ui.form.on("Work Order Operation", {
 	workstation: function (frm, cdt, cdn) {
 		var d = locals[cdt][cdn];
 		if (d.workstation) {
-			frappe.db.get_doc("Workstation", d.workstation).then((doc) => {
+			return frappe.db.get_doc("Workstation", d.workstation).then((doc) => {
 				frappe.model.set_value(d.doctype, d.name, "hour_rate", doc.hour_rate);
 				erpnext.work_order.calculate_cost(frm.doc);
 				erpnext.work_order.calculate_total_cost(frm);

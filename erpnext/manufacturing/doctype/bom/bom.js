@@ -1085,7 +1085,7 @@ frappe.ui.form.on("BOM Operation", "operation", function (frm, cdt, cdn) {
 
 	if (!d.operation) return;
 
-	frappe.db.get_doc("Operation", d.operation).then((doc) => {
+	return frappe.db.get_doc("Operation", d.operation).then((doc) => {
 		if (doc.description) {
 			frappe.model.set_value(d.doctype, d.name, "description", doc.description);
 		}
@@ -1098,7 +1098,7 @@ frappe.ui.form.on("BOM Operation", "operation", function (frm, cdt, cdn) {
 frappe.ui.form.on("BOM Operation", "workstation", function (frm, cdt, cdn) {
 	var d = locals[cdt][cdn];
 	if (!d.workstation) return;
-	frappe.db.get_doc("Workstation", d.workstation).then((doc) => {
+	return frappe.db.get_doc("Workstation", d.workstation).then((doc) => {
 		frappe.model.set_value(d.doctype, d.name, "base_hour_rate", doc.hour_rate);
 		frappe.model.set_value(
 			d.doctype,
@@ -1121,7 +1121,7 @@ frappe.ui.form.on("BOM Operation", "workstation_type", function (frm, cdt, cdn) 
 		frappe.model.set_value(cdt, cdn, "workstation", "");
 	}
 
-	frappe.db.get_doc("Workstation Type", d.workstation_type).then((doc) => {
+	return frappe.db.get_doc("Workstation Type", d.workstation_type).then((doc) => {
 		frappe.model.set_value(d.doctype, d.name, "base_hour_rate", doc.hour_rate);
 		frappe.model.set_value(
 			d.doctype,
