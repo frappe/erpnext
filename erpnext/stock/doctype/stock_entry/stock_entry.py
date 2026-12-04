@@ -330,6 +330,11 @@ class StockEntry(StockController, SubcontractingInwardController):
 				if not item.project:
 					item.project = self.project
 
+		if self.cost_center:
+			for item in self.items:
+				if not item.cost_center:
+					item.cost_center = self.cost_center
+
 		self.set_allow_alternative_item()
 
 	def set_allow_alternative_item(self):
