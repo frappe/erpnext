@@ -373,6 +373,7 @@ doc_events = {
 		"validate": "erpnext.accounts.doctype.accounting_period.accounting_period.validate_accounting_period_on_doc_save",
 	},
 <<<<<<< HEAD
+<<<<<<< HEAD
 	"Stock Entry": {
 		"on_submit": "erpnext.stock.doctype.material_request.material_request.update_completed_and_requested_qty",
 		"on_cancel": "erpnext.stock.doctype.material_request.material_request.update_completed_and_requested_qty",
@@ -393,6 +394,8 @@ doc_events = {
 	): {
 		"validate": "erpnext.setup.doctype.terms_and_conditions.terms_and_conditions.set_terms",
 	},
+=======
+>>>>>>> 792ab59 (fix: render terms after the other validate hooks)
 	("Item", "Customer", "Supplier"): {
 		"validate": "erpnext.stock.doctype.company_restriction.company_restriction.validate_allowed_companies",
 >>>>>>> 2309dc4 (fix: render terms after the transaction sets its own fields)
@@ -455,6 +458,22 @@ doc_events = {
 	},
 	"Integration Request": {
 		"validate": "erpnext.accounts.doctype.payment_request.payment_request.validate_payment"
+	},
+	# last, after the controller's and the other validate hooks, so the terms see the values they set
+	(
+		"Quotation",
+		"Sales Order",
+		"Delivery Note",
+		"Sales Invoice",
+		"POS Invoice",
+		"Supplier Quotation",
+		"Purchase Order",
+		"Purchase Receipt",
+		"Purchase Invoice",
+		"Material Request",
+		"Request for Quotation",
+	): {
+		"validate": "erpnext.setup.doctype.terms_and_conditions.terms_and_conditions.set_terms",
 	},
 }
 
