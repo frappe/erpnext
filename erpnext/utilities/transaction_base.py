@@ -468,9 +468,9 @@ class TransactionBase(StatusUpdater):
 				or previous.get("batch_no") != item_obj.get("batch_no")
 				or item_obj.name in repriced_by_qty
 			):
-				sent_values = get_values_to_keep(item_obj, previous)
-				# first, as a price refresh that finds the same price leaves the rate as it is
+				# first, so the price refresh keeps the rate worked out from the pricing the caller sent
 				self.refresh_item_rate(item_obj, previous)
+				sent_values = get_values_to_keep(item_obj, previous)
 				self.refresh_item_price(item_obj)
 				item_obj.update(sent_values)
 			else:
