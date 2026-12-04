@@ -293,6 +293,9 @@ class OperationsService:
 
 	def sync_operations_with_bom(self, previous):
 		if previous is None:
+			# never filled from the BOM, as the API and reports can leave it; the form fills both tables
+			if not self.doc.operations and not self.doc.required_items:
+				self.set_work_order_operations()
 			return
 
 		if previous.bom_no != self.doc.bom_no or previous.use_multi_level_bom != self.doc.use_multi_level_bom:
