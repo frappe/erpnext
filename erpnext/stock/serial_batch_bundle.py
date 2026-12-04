@@ -520,7 +520,7 @@ class SerialBatchBundle:
 			return
 
 		if self.sle.serial_and_batch_bundle:
-			docstatus = frappe.get_cached_value(
+			docstatus = frappe.db.get_value(
 				"Serial and Batch Bundle", self.sle.serial_and_batch_bundle, "docstatus"
 			)
 
