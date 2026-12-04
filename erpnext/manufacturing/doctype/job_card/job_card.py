@@ -1805,7 +1805,13 @@ class JobCard(Document):
 		if not self.is_paused:
 			frappe.throw(_("Job Card {0} is not paused.").format(bold(self.name)), title=_("Not Paused"))
 
-		self.validate_not_already_started(self.employee)
+		if any(log.from_time and not log.to_time for log in self.time_logs):
+			frappe.throw(
+				_("Job Card {0} still has a running time log. Set its To Time, then resume.").format(
+					bold(self.name)
+				),
+				title=_("Running Time Log"),
+			)
 
 		if isinstance(kwargs, dict):
 			kwargs = frappe._dict(kwargs)
