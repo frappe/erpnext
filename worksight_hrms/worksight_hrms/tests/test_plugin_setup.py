@@ -2,9 +2,11 @@ from __future__ import annotations
 
 import importlib
 import json
+import os
 import sys
 import unittest
 from pathlib import Path
+from unittest.mock import patch
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
 if str(REPO_ROOT) not in sys.path:
@@ -101,7 +103,7 @@ class TestPluginSetup(unittest.TestCase):
 		self.assertIn("hrms", hooks.required_apps)
 
 		# Verify dotted hook targets resolve cleanly
-		dotted_targets = [hooks.after_install]
+		dotted_targets = [hooks.after_install, hooks.after_migrate]
 		for events in hooks.doc_events.values():
 			dotted_targets.extend(events.values())
 		for items in hooks.scheduler_events.values():
@@ -182,6 +184,91 @@ class TestPluginSetup(unittest.TestCase):
 				i = j
 			else:
 				i += 1
+
+	def test_company_after_insert_and_env_site_config_auto_plug(self):
+		if HAS_REAL_FRAPPE:
+			self.skipTest("Runs with standalone in-memory stub")
+
+		db = install_frappe_stub()
+		import frappe
+		from worksight_hrms.worksight_hrms.install import (
+			after_install,
+			after_migrate,
+			on_company_insert,
+			verify_plugin_setup,
+		)
+
+		# Simulate fresh install BEFORE Setup Wizard creates any Company
+		after_install()
+		settings = db.singles["WorkSight Settings"]
+		self.assertIsNone(settings.get("default_company"))
+
+		# First Company created -> automatically bound to WorkSight Settings
+		first_co = frappe.get_doc({"doctype": "Company", "name": "Acme Ltd", "company_name": "Acme Ltd"})
+		db.insert_doc(first_co)
+		on_company_insert(first_co)
+		self.assertEqual(settings["default_company"], "Acme Ltd")
+
+		# Second Company created -> does NOT overwrite existing default_company
+		second_co = frappe.get_doc({"doctype": "Company", "name": "Beta Ltd", "company_name": "Beta Ltd"})
+		db.insert_doc(second_co)
+		on_company_insert(second_co)
+		self.assertEqual(settings["default_company"], "Acme Ltd")
+
+		# Env vars and site_config.json (frappe.conf) apply cleanly on migrate
+		frappe.conf = {
+			"worksight_api_key": "ws_live_conf_key",
+			"worksight_default_timezone": "UTC",
+		}
+		try:
+			with patch.dict(
+				os.environ,
+				{
+					"WORKSIGHT_DEFAULT_COMPANY": "Beta Ltd",
+					"WORKSIGHT_PUBLIC_WEBHOOK_URL": "https://erp.example.com/",
+					"WORKSIGHT_WEBHOOK_SECRET": "whsec_env_secret",
+					"WORKSIGHT_AWAY_AFTER_MINUTES": "5",
+				},
+				clear=False,
+			):
+				after_migrate()
+		finally:
+			frappe.conf = {}
+
+		self.assertEqual(settings["default_company"], "Beta Ltd")
+		self.assertEqual(settings["default_timezone"], "UTC")
+		self.assertEqual(settings["api_key"], "ws_live_conf_key")
+		self.assertEqual(settings["public_webhook_url"], "https://erp.example.com")
+		self.assertEqual(settings["webhook_secret"], "whsec_env_secret")
+		self.assertEqual(settings["away_after_minutes"], 5)
+
+		# Verify readiness diagnostics
+		db.insert_doc(frappe.get_doc({"doctype": "Workspace", "name": "WorkSight HRMS"}))
+		status = verify_plugin_setup()
+		self.assertTrue(status["ok"])
+		self.assertTrue(status["salary_components_ready"])
+		self.assertTrue(status["workspace_ready"])
+		self.assertTrue(status["settings_ready"])
+		self.assertTrue(status["ready_for_sync"])
+		self.assertTrue(status["ready_for_webhook"])
+
+	def test_auto_plug_scripts_and_env_template_exist(self):
+		plug_script = REPO_ROOT / "scripts" / "plug_into_erpnext.sh"
+		setup_script = REPO_ROOT / "scripts" / "setup_local_bench.sh"
+		env_example = REPO_ROOT / ".env.example"
+		gitignore = REPO_ROOT / ".gitignore"
+
+		self.assertTrue(plug_script.is_file())
+		self.assertTrue(setup_script.is_file())
+		self.assertTrue(env_example.is_file())
+
+		plug_text = plug_script.read_text(encoding="utf-8")
+		for token in ("install-app worksight_hrms", "migrate", "enable-scheduler", "verify_plugin_setup"):
+			self.assertIn(token, plug_text)
+
+		self.assertIn('"$MODE" == "app-only" || "$MODE" == "plugin"', setup_script.read_text(encoding="utf-8"))
+		self.assertIn("WORKSIGHT_API_KEY=", env_example.read_text(encoding="utf-8"))
+		self.assertIn(".env", gitignore.read_text(encoding="utf-8"))
 
 
 if __name__ == "__main__":

@@ -8,12 +8,16 @@ app_license = "MIT"
 required_apps = ["erpnext", "hrms"]
 
 after_install = "worksight_hrms.worksight_hrms.install.after_install"
+after_migrate = "worksight_hrms.worksight_hrms.install.after_migrate"
 
 doctype_js = {
 	"Employee": "public/js/employee_worksight.js",
 }
 
 doc_events = {
+	"Company": {
+		"after_insert": "worksight_hrms.worksight_hrms.install.on_company_insert",
+	},
 	"Attendance": {
 		"before_submit": "worksight_hrms.worksight_hrms.services.attendance_processor.before_attendance_submit",
 		"on_submit": "worksight_hrms.worksight_hrms.services.attendance_processor.on_attendance_submit",

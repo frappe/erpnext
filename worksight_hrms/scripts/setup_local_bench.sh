@@ -23,7 +23,7 @@ Usage: setup_local_bench.sh --site <site_name> [options]
 Options:
   --bench-dir <path>       Path to Frappe Bench directory (auto-detected if run inside bench)
   --site <site_name>       Target site name (e.g. test.localhost or erpnext.localhost)
-  --mode <mode>            import-json (default), db-restore, or app-only
+  --mode <mode>            import-json (default), db-restore, app-only, or plugin
   --company <name>         Optional existing Company name to remap records into (import-json mode)
   --webhook-secret <sec>   Local webhook secret (default: worksight-local-test-secret)
   --admin-password <pwd>   Reset Administrator password after db-restore (e.g. admin)
@@ -56,21 +56,24 @@ if [[ -z "$BENCH_DIR" ]]; then
   fi
 fi
 
-# bench get-app --soft-link requires the app folder to be a git repository.
-if [[ ! -d "$APP_DIR/.git" ]]; then
-  echo "--- Initializing git metadata in $APP_DIR (required by bench get-app --soft-link) ---"
-  git -C "$APP_DIR" init -q
-  git -C "$APP_DIR" config user.email "local-tester@worksight.local"
-  git -C "$APP_DIR" config user.name "Local Tester"
-  git -C "$APP_DIR" add -A
-  git -C "$APP_DIR" commit -q -m "Local share snapshot of worksight_hrms"
-fi
-
 cd "$BENCH_DIR"
 
 if [[ ! -e "apps/worksight_hrms" ]]; then
-  echo "--- Linking worksight_hrms into bench ($BENCH_DIR) ---"
-  bench get-app --soft-link "$APP_DIR"
+  if [[ -d "$APP_DIR/.git" ]]; then
+    echo "--- Linking worksight_hrms into bench ($BENCH_DIR) ---"
+    bench get-app --soft-link "$APP_DIR"
+  else
+    echo "--- Symlinking $APP_DIR -> $BENCH_DIR/apps/worksight_hrms ---"
+    ln -s "$APP_DIR" "$BENCH_DIR/apps/worksight_hrms"
+    if [[ -x "$BENCH_DIR/env/bin/pip" ]]; then
+      "$BENCH_DIR/env/bin/pip" install -q -e "$BENCH_DIR/apps/worksight_hrms" || "$BENCH_DIR/env/bin/pip" install -q --no-build-isolation -e "$BENCH_DIR/apps/worksight_hrms"
+    fi
+    touch "$BENCH_DIR/sites/apps.txt"
+    if ! grep -qx "worksight_hrms" "$BENCH_DIR/sites/apps.txt"; then
+      printf '\nworksight_hrms\n' >> "$BENCH_DIR/sites/apps.txt"
+      python3 -c 'p=open(__import__("sys").argv[1]); lines=[l.strip() for l in p if l.strip()]; open(__import__("sys").argv[1],"w").write("\n".join(lines)+"\n")' "$BENCH_DIR/sites/apps.txt"
+    fi
+  fi
 fi
 
 if ! bench --site "$SITE_NAME" list-apps | grep -qx "worksight_hrms"; then
@@ -103,10 +106,13 @@ elif [[ "$MODE" == "import-json" ]]; then
   KWARGS=$(python3 -c 'import json, sys; print(json.dumps({"snapshot_path": sys.argv[1], "target_company": sys.argv[2] or None, "webhook_secret": sys.argv[3]}))' "$SNAPSHOT_FILE" "$COMPANY" "$WEBHOOK_SECRET")
   echo "--- Importing all records from $SNAPSHOT_FILE into $SITE_NAME ---"
   bench --site "$SITE_NAME" execute worksight_hrms.worksight_hrms.services.local_snapshot.import_snapshot --kwargs "$KWARGS"
-elif [[ "$MODE" == "app-only" ]]; then
-  echo "--- Skipping data import (--mode app-only) ---"
+elif [[ "$MODE" == "app-only" || "$MODE" == "plugin" ]]; then
+  echo "--- Skipping data import (--mode $MODE) ---"
+  bench build --app worksight_hrms || true
+  bench --site "$SITE_NAME" enable-scheduler || true
+  bench --site "$SITE_NAME" execute worksight_hrms.worksight_hrms.install.verify_plugin_setup
 else
-  echo "Error: Unsupported --mode '$MODE'. Use import-json, db-restore, or app-only." >&2
+  echo "Error: Unsupported --mode '$MODE'. Use import-json, db-restore, app-only, or plugin." >&2
   exit 1
 fi
 

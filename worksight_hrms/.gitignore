@@ -5,3 +5,6 @@ __pycache__/
 .ruff_cache/
 dist/
 build/
+.env
+.env.*
+!.env.example
