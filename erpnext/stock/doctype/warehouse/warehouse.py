@@ -75,6 +75,7 @@ class Warehouse(NestedSet):
 		self.validate_inventory_account()
 		self.validate_group_conversion()
 		self.validate_company_change()
+		self.validate_customer_change()
 		self.validate_parent_warehouse()
 		self.validate_disable_with_stock()
 		self.validate_default_in_transit_warehouse()
@@ -138,6 +139,17 @@ class Warehouse(NestedSet):
 		if self.check_if_child_exists():
 			throw(
 				_("Company cannot be changed for Warehouse {0} as it has child warehouses").format(
+					frappe.bold(self.name)
+				)
+			)
+
+	def validate_customer_change(self):
+		if self.is_new() or not self.has_value_changed("customer"):
+			return
+
+		if self.get_doc_before_save().customer and self.check_if_sle_exists(non_cancelled_only=True):
+			throw(
+				_("Customer cannot be changed for Warehouse {0} as it has stock transactions").format(
 					frappe.bold(self.name)
 				)
 			)
