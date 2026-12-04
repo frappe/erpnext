@@ -106,6 +106,14 @@ class TestAccountingDimension(unittest.TestCase):
 		self.assertEqual(gle.get("department"), "_Test Department - _TC")
 		self.assertEqual(gle1.get("department"), "_Test Department - _TC")
 
+	def test_group_dimension_value_not_allowed_in_journal_entry(self):
+		je = make_journal_entry("Sales - _TC", "Sales Expenses - _TC", 500, save=False)
+		for row in je.accounts:
+			row.update({"department": "All Departments", "location": "Block 1"})
+
+		je.save()
+		self.assertRaisesRegex(frappe.ValidationError, "is a group", je.submit)
+
 	def test_mandatory(self):
 		si = create_sales_invoice(do_not_save=1)
 		si.append(

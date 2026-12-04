@@ -4429,7 +4429,7 @@ class TestSalesInvoice(FrappeTestCase):
 		si = create_sales_invoice(
 			customer=customer, parent_cost_center="_Test Cost Center - _TC", do_not_submit=True
 		)
-		si.department = "All Departments"
+		si.department = "_Test Department - _TC"
 		si.save().submit()
 
 		# check outstanding of sales invoice
@@ -4446,7 +4446,7 @@ class TestSalesInvoice(FrappeTestCase):
 				"party": si.customer,
 				"reference_type": si.doctype,
 				"reference_name": si.name,
-				"department": "All Departments",
+				"department": "_Test Department - _TC",
 			},
 			pluck="credit_in_account_currency",
 		)
