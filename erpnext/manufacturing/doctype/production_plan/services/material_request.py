@@ -338,12 +338,11 @@ def _collect_item_details(doc, po_items):
 	for data in po_items:
 		if not data.get("include_exploded_items") and doc.get("sub_assembly_items"):
 			data["include_exploded_items"] = 1
+		row_name = data.get("name") or data.get("temporary_name")
 		data["requested_sub_assemblies"] = (
-			all_requested if combined else requested_sub_assemblies.get(data.get("name"), set())
+			all_requested if combined else requested_sub_assemblies.get(row_name, set())
 		)
-		data["planned_sub_assemblies"] = (
-			all_planned if combined else planned_sub_assemblies.get(data.get("name"), {})
-		)
+		data["planned_sub_assemblies"] = all_planned if combined else planned_sub_assemblies.get(row_name, {})
 		item_details = _item_details_for_row(
 			doc, data, company, sub_assembly_items, existing_sub_assembly_items
 		)
