@@ -42,8 +42,10 @@ def send_message(sender: str, message: str, subject: str = "Website Query"):
 	if not customer:
 		lead = frappe.db.get_value("Lead", dict(email_id=sender))
 		if lead and frappe.db.get_value("Lead", lead, "disabled"):
-			# a disabled lead gets no new opportunity
-			add_communication(sender, subject, message, "Lead", lead)
+			# a disabled lead gets no new opportunity; a timeline link leaves its status and assignment alone
+			add_communication(
+				sender, subject, message, timeline_links=[{"link_doctype": "Lead", "link_name": lead}]
+			)
 			return
 
 		if not lead:
@@ -70,11 +72,14 @@ def send_message(sender: str, message: str, subject: str = "Website Query"):
 
 	opportunity.insert(ignore_permissions=True)
 
-	add_communication(sender, subject, message, "Opportunity", opportunity.name)
+	add_communication(
+		sender, subject, message, reference_doctype="Opportunity", reference_name=opportunity.name
+	)
 
 
-def add_communication(sender: str, subject: str, message: str, reference_doctype: str, reference_name: str):
+def add_communication(sender: str, subject: str, message: str, **links):
 	frappe.get_doc(
+<<<<<<< HEAD
 		{
 			"doctype": "Communication",
 			"subject": subject,
@@ -88,6 +93,14 @@ def add_communication(sender: str, subject: str, message: str, reference_doctype
 	)
 	comm.insert(ignore_permissions=True)
 =======
+=======
+		doctype="Communication",
+		subject=subject,
+		content=message,
+		sender=sender,
+		sent_or_received="Received",
+		**links,
+>>>>>>> 0184a49 (fix: link a disabled lead's Contact Us message on its timeline)
 	).insert(ignore_permissions=True)
 
 
