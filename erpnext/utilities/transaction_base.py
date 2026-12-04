@@ -37,16 +37,6 @@ MAPPED_ROW_FIELDS = {
 	"Purchase Order": ("supplier_quotation_item",),
 }
 
-# a row's rate and the values it is worked out from
-RATE_FIELDS = (
-	"rate",
-	"price_list_rate",
-	"margin_type",
-	"margin_rate_or_amount",
-	"discount_percentage",
-	"discount_amount",
-)
-
 
 class UOMMustBeIntegerError(frappe.ValidationError):
 	pass
@@ -568,7 +558,11 @@ class TransactionBase(StatusUpdater):
 	def refresh_item_rate(self, item_obj: object, previous: object) -> None:
 		"""Work the rate out again when the row's price, margin or discount changed but its rate did not,
 		as the form does. Pricing rules set the rate themselves."""
-		changed = get_fields_changed_since(item_obj, previous, RATE_FIELDS)
+		from erpnext.controllers.taxes_and_totals import apply_margin_and_discount
+
+		# a change below the field's precision is no change
+		self.round_floats_in(item_obj, PRICE_FIELDS)
+		changed = get_fields_changed_since(item_obj, previous, (*PRICE_FIELDS, "margin_type"))
 		if not changed or "rate" in changed or get_applied_pricing_rules(item_obj.pricing_rules):
 			return
 
@@ -582,9 +576,9 @@ class TransactionBase(StatusUpdater):
 		if not item_obj.margin_type:
 			item_obj.margin_rate_or_amount = 0
 
-		# a row without a price keeps its rate, as in the form
-		if get_effective_base_rate(item_obj, item_obj.price_list_rate):
-			self.set_item_rate_and_discounts(item_obj, item_obj)
+		# a row without a price keeps its rate, as in the totals
+		if base_rate := get_effective_base_rate(item_obj, item_obj.price_list_rate):
+			item_obj.rate = apply_margin_and_discount(item_obj, base_rate)
 
 	def refresh_item_details(
 		self,

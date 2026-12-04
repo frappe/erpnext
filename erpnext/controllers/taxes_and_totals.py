@@ -241,13 +241,7 @@ class calculate_taxes_and_totals:
 				pricing_rule = frappe.get_cached_doc("Pricing Rule", d)
 				apply_pricing_rule_margin(pricing_rule, item, self.doc)
 
-		item.rate_with_margin = get_rate_with_margin(item, base_rate)
-		if item.discount_percentage > 0:
-			item.discount_amount = flt(
-				item.rate_with_margin * item.discount_percentage / 100.0, item.precision("discount_amount")
-			)
-
-		calculated_rate = flt(item.rate_with_margin - item.discount_amount, item.precision("rate"))
+		calculated_rate = apply_margin_and_discount(item, base_rate)
 
 		# if rate is 0 or pricing rules are applicable, calculated rate is preferred
 		if has_pricing_rules or not item.rate:
@@ -1428,6 +1422,17 @@ def remove_discount(item):
 def remove_margin(item):
 	item.margin_type = None
 	item.margin_rate_or_amount = 0.0
+
+
+def apply_margin_and_discount(item, base_rate: float) -> float:
+	"""Set the row's rate with margin and discount amount on `base_rate`, and return the rate they give."""
+	item.rate_with_margin = get_rate_with_margin(item, base_rate)
+	if item.discount_percentage > 0:
+		item.discount_amount = flt(
+			item.rate_with_margin * item.discount_percentage / 100.0, item.precision("discount_amount")
+		)
+
+	return flt(item.rate_with_margin - item.discount_amount, item.precision("rate"))
 
 
 def get_rate_with_margin(item, base_rate=None):
