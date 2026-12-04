@@ -281,6 +281,21 @@ class TestPaymentReconciliation(ERPNextTestSuite):
 		je.submit()
 		return je
 
+	def create_foreign_currency_payment_entry(self, debtors_account, exchange_rate):
+		pe = create_payment_entry(
+			company=self.company,
+			payment_type="Receive",
+			party_type="Customer",
+			party=self.customer_usd,
+			paid_from=debtors_account,
+			paid_to=self.bank,
+			paid_amount=100,
+		)
+		pe.source_exchange_rate = exchange_rate
+		pe.received_amount = 100 * exchange_rate
+		pe.save().submit()
+		return pe
+
 	def test_voucher_outstanding_metadata_comes_from_one_ledger_entry(self):
 		"""cost_center and remarks must describe the same Payment Ledger Entry.
 
@@ -1590,8 +1605,16 @@ class TestPaymentReconciliation(ERPNextTestSuite):
 			company=self.company,
 		)
 
+		for make_payment in (
+			self.create_foreign_currency_journal_payment,
+			self.create_foreign_currency_payment_entry,
+		):
+			with self.subTest(payment=make_payment.__name__):
+				self.assert_difference_account_override(make_payment, loss_account, override_account)
+
+	def assert_difference_account_override(self, make_payment, loss_account, override_account):
 		si = self.create_foreign_currency_sales_invoice(conversion_rate=85)
-		self.create_foreign_currency_journal_payment(self.debtors_usd, exchange_rate=80)
+		make_payment(self.debtors_usd, exchange_rate=80)
 
 		pr = self.create_payment_reconciliation()
 		pr.party = self.customer_usd
