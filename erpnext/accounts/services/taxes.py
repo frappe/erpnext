@@ -124,6 +124,7 @@ class TaxService:
 		doc = self.doc
 		for d in doc.get("taxes"):
 			if d.account_head:
+				validate_account_is_not_party_account(d.idx, d.account_head, _("Taxes and Charges"))
 				tax_account_company = frappe.get_cached_value("Account", d.account_head, "company")
 				if tax_account_company != doc.company:
 					frappe.throw(
@@ -327,6 +328,17 @@ def validate_account_head(idx: int, account: str, company: str, context: str | N
 			_(
 				"You selected the account group {1} as {2} Account in row {0}. Please select a single account."
 			).format(idx, frappe.bold(account), context or ""),
+			title=_("Invalid Account"),
+		)
+
+
+def validate_account_is_not_party_account(idx: int, account: str, context: str | None = None) -> None:
+	account_type = frappe.get_cached_value("Account", account, "account_type")
+	if account_type in ("Receivable", "Payable"):
+		frappe.throw(
+			_(
+				"Row {0}: {1} is a {2} account and cannot be used as {3} Account. Please select a different account."
+			).format(idx, frappe.bold(account), _(account_type), context or ""),
 			title=_("Invalid Account"),
 		)
 
