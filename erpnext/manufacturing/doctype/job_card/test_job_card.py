@@ -5936,6 +5936,40 @@ class TestJobCard(ERPNextTestSuite):
 		self.assertEqual([row.item_code for row in job_card.items], [second_material])
 
 	@ERPNextTestSuite.change_settings("Manufacturing Settings", {"disable_capacity_planning": 1})
+	def test_job_card_moved_to_another_operation_gets_its_materials(self):
+		workstation = make_jc_review_workstation()
+		first_operation = make_jc_review_operation(workstation)
+		second_operation = make_jc_review_operation(workstation)
+		first_material, second_material = make_jc_review_item(), make_jc_review_item()
+		wo = make_jc_review_work_order(
+			make_jc_review_item(),
+			[
+				{"item_code": first_material, "qty": 1, "operation": first_operation, "operation_row_id": 1},
+				{
+					"item_code": second_material,
+					"qty": 1,
+					"operation": second_operation,
+					"operation_row_id": 2,
+				},
+			],
+			[
+				{"operation": first_operation, "workstation": workstation, "time_in_mins": 60},
+				{"operation": second_operation, "workstation": workstation, "time_in_mins": 60},
+			],
+			transfer_material_against="Job Card",
+		)
+		first_card, second_card = get_jc_review_job_cards(wo.name)
+		frappe.delete_doc("Job Card", second_card.name)
+
+		first_card.operation = second_operation
+		first_card.operation_id = second_card.operation_id
+		first_card.for_quantity = 5
+		first_card.save()
+
+		self.assertEqual(first_card.operation_row_id, 2)
+		self.assertEqual([row.item_code for row in first_card.items], [second_material])
+
+	@ERPNextTestSuite.change_settings("Manufacturing Settings", {"disable_capacity_planning": 1})
 	def test_pending_qty_cannot_exceed_what_is_left(self):
 		workstation = make_jc_review_workstation()
 		operation = make_jc_review_operation(workstation)
