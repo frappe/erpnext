@@ -35,11 +35,8 @@ def set_advances(doc) -> None:
 	)
 
 	advance_allocated = 0
+	amount = get_amount_to_allocate(doc)
 	for d in res:
-		if doc.get("party_account_currency") == doc.company_currency:
-			amount = doc.get("base_rounded_total") or doc.base_grand_total
-		else:
-			amount = doc.get("rounded_total") or doc.grand_total
 		allocated_amount = min(amount - advance_allocated, d.amount)
 		advance_allocated += flt(allocated_amount)
 
@@ -60,6 +57,16 @@ def set_advances(doc) -> None:
 			advance_row["account"] = d.paid_to
 
 		doc.append("advances", advance_row)
+
+
+def get_amount_to_allocate(doc) -> float:
+	# The write-off settles part of the invoice, so advances can only cover the rest.
+	if doc.get("party_account_currency") == doc.company_currency:
+		grand_total = doc.get("base_rounded_total") or doc.base_grand_total
+		return grand_total - flt(doc.get("base_write_off_amount"))
+
+	grand_total = doc.get("rounded_total") or doc.grand_total
+	return grand_total - flt(doc.get("write_off_amount"))
 
 
 def get_advance_entries(doc, include_unallocated: bool = True) -> list:
