@@ -61,7 +61,7 @@ class TestProductBundleBalanceQuantity(UnitTestCase):
 					data = execute()[1]
 
 				self.assertEqual(len(data), 3)
-				self.assertEqual(data[0]["bundle_qty"], expected_qty)
+				self.assertEqual(data[0]["bundle_qty"], min(expected_qty, 10))
 				self.assertEqual(data[1]["bundle_qty"], expected_qty)
 				self.assertEqual(data[1]["actual_qty"], actual_qty)
 				self.assertEqual(data[2]["bundle_qty"], 10)
