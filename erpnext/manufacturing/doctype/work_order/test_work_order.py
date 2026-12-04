@@ -9300,6 +9300,29 @@ class TestWorkOrder(ERPNextTestSuite):
 		)
 
 	@ERPNextTestSuite.change_settings("Manufacturing Settings", {"disable_capacity_planning": 1})
+	def test_multi_level_operation_time_includes_sub_assembly_process_loss(self):
+		rm_item = make_item(properties={"is_stock_item": 1, "valuation_rate": 100}).name
+		sub_assembly = make_item(properties={"is_stock_item": 1}).name
+		fg_item = make_item(properties={"is_stock_item": 1}).name
+		operation, workstation = make_review_operation()
+		sub_assembly_bom = make_review_bom(
+			sub_assembly,
+			[{"item_code": rm_item, "qty": 4}],
+			quantity=4,
+			process_loss_percentage=25,
+			operations=[{"operation": operation, "workstation": workstation, "time_in_mins": 40}],
+		)
+		fg_bom = make_review_bom(
+			fg_item, [{"item_code": sub_assembly, "qty": 1, "bom_no": sub_assembly_bom.name}]
+		)
+
+		# 12 good sub-assemblies need 16 made, i.e. 4 batches of 40 mins
+		wo = make_review_work_order(fg_item, fg_bom.name, 12, submit=False, use_multi_level_bom=1)
+		self.assertEqual(
+			[(row.bom, row.time_in_mins) for row in wo.operations], [(sub_assembly_bom.name, 160)]
+		)
+
+	@ERPNextTestSuite.change_settings("Manufacturing Settings", {"disable_capacity_planning": 1})
 	def test_multi_level_bom_fetches_sub_assembly_operations_without_fg_operations(self):
 		rm_item = make_item(properties={"is_stock_item": 1, "valuation_rate": 100}).name
 		sub_assembly = make_item(properties={"is_stock_item": 1}).name
