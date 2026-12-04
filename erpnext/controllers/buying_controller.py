@@ -53,7 +53,6 @@ class BuyingController(SubcontractingController):
 
 		self.validate_items()
 		self.set_manufacturer_part_no()
-		self.validate_manufacturer_part_no()
 		validate_item_uoms(self.get("items"))
 		self.set_received_qty()
 		self.set_qty_as_per_stock_uom()
@@ -104,34 +103,6 @@ class BuyingController(SubcontractingController):
 			):
 				row.manufacturer_part_no = row.manufacturer and _get_item_manufacturer_part_no(
 					row.item_code, row.manufacturer
-				)
-
-	def validate_manufacturer_part_no(self):
-		rows = [row for row in self.get("items") if row.get("manufacturer_part_no")]
-		if not rows:
-			return
-
-		valid_parts = {
-			tuple(part)
-			for part in frappe.get_all(
-				"Item Manufacturer",
-				filters={"item_code": ["in", {row.item_code for row in rows}]},
-				fields=["item_code", "manufacturer", "manufacturer_part_no"],
-				as_list=True,
-			)
-		}
-		for row in rows:
-			if (row.item_code, row.manufacturer, row.manufacturer_part_no) not in valid_parts:
-				frappe.throw(
-					_(
-						"Row #{0}: Manufacturer Part Number {1} does not belong to Manufacturer {2} for Item {3}"
-					).format(
-						row.idx,
-						frappe.bold(row.manufacturer_part_no),
-						frappe.bold(row.manufacturer),
-						frappe.bold(row.item_code),
-					),
-					title=_("Invalid Part Number"),
 				)
 
 	def onload(self):
