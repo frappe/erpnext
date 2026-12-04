@@ -307,6 +307,7 @@ class StockEntry(StockController, SubcontractingInwardController):
 		if self.purpose_cls and hasattr(self.purpose_cls, "before_validate"):
 			self.purpose_cls(self).before_validate()
 
+		self.set_bom_from_work_order()
 		self.set_default_cost_center()
 		self.set_allow_alternative_item()
 
@@ -322,6 +323,17 @@ class StockEntry(StockController, SubcontractingInwardController):
 			for item in self.items:
 				if not item.project:
 					item.project = self.project
+
+	def set_bom_from_work_order(self):
+		"""The form locks the BOM to the Work Order's; a Job Card brings its own."""
+		if self.job_card or self.is_fg_conversion or not self.work_order:
+			return
+
+		work_order = frappe.db.get_value(
+			"Work Order", self.work_order, ["bom_no", "track_semi_finished_goods"], as_dict=True
+		)
+		if work_order and not work_order.track_semi_finished_goods:
+			self.bom_no = work_order.bom_no
 
 	def set_default_cost_center(self):
 		for row in self.items:

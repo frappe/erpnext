@@ -196,6 +196,31 @@ class TestLandedCostVoucher(ERPNextTestSuite):
 			frappe.ValidationError, self.make_claiming_voucher(receipt, vendor_invoice, 5000).insert
 		)
 
+	def test_vendor_invoice_row_without_amount_claims_unclaimed_amount(self):
+		receipt = make_purchase_receipt(qty=10, rate=100)
+		vendor_invoice = make_purchase_invoice(item_code="_Test Non Stock Item", qty=1, rate=1000).name
+
+		lcv = self.make_claiming_voucher(receipt, vendor_invoice, 1000)
+		lcv.vendor_invoices[0].amount = 0
+		lcv.insert()
+		self.assertEqual(lcv.vendor_invoices[0].amount, 1000)
+
+	def test_vendor_invoice_change_refetches_amount_left_unchanged(self):
+		receipt = make_purchase_receipt(qty=10, rate=100)
+		first = make_purchase_invoice(item_code="_Test Non Stock Item", qty=1, rate=1000).name
+		second = make_purchase_invoice(item_code="_Test Non Stock Item", qty=1, rate=600).name
+
+		lcv = self.make_claiming_voucher(receipt, first, 1000)
+		lcv.insert()
+		lcv.vendor_invoices[0].vendor_invoice = second
+		lcv.save()
+		self.assertEqual(lcv.vendor_invoices[0].amount, 600)
+
+		lcv.vendor_invoices[0].vendor_invoice = first
+		lcv.vendor_invoices[0].amount = 400
+		lcv.save()
+		self.assertEqual(lcv.vendor_invoices[0].amount, 400)
+
 	def test_stock_account_cannot_be_charge_account(self):
 		receipt = make_purchase_receipt(qty=10, rate=100)
 		stock_account = frappe.db.get_value(
@@ -361,6 +386,8 @@ class TestLandedCostVoucher(ERPNextTestSuite):
 		details = lcv.get_receipt_document_details("Purchase Invoice", vendor_invoice)
 		self.assertEqual(details.grand_total, 1000)
 		self.assertRaises(frappe.PermissionError, lcv.get_vendor_invoice_amount, vendor_invoice)
+		lcv.append("vendor_invoices", {"vendor_invoice": vendor_invoice})
+		self.assertRaises(frappe.PermissionError, lcv.set_vendor_invoice_amounts)
 
 	def test_get_items_needs_receipt_access(self):
 		from frappe.core.doctype.user_permission.test_user_permission import create_user
