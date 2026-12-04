@@ -43,7 +43,8 @@ def send_message(sender: str, message: str, subject: str = "Website Query"):
 	if not customer:
 		lead = frappe.db.get_value("Lead", dict(email_id=sender))
 		if lead and frappe.db.get_value("Lead", lead, "disabled"):
-			# a disabled lead gets no new opportunity; the message is already recorded above
+			# a disabled lead gets no new opportunity
+			add_communication(sender, subject, message, "Lead", lead)
 			return
 
 		if not lead:
@@ -68,15 +69,37 @@ def send_message(sender: str, message: str, subject: str = "Website Query"):
 
 	opportunity.insert(ignore_permissions=True)
 
-	comm = frappe.get_doc(
+	add_communication(sender, subject, message, "Opportunity", opportunity.name)
+
+
+def add_communication(sender: str, subject: str, message: str, reference_doctype: str, reference_name: str):
+	frappe.get_doc(
 		{
 			"doctype": "Communication",
 			"subject": subject,
 			"content": message,
 			"sender": sender,
 			"sent_or_received": "Received",
-			"reference_doctype": "Opportunity",
-			"reference_name": opportunity.name,
+			"reference_doctype": reference_doctype,
+			"reference_name": reference_name,
 		}
+<<<<<<< HEAD
 	)
 	comm.insert(ignore_permissions=True)
+=======
+	).insert(ignore_permissions=True)
+
+
+def get_customer_from_contact_email(sender: str):
+	dl = frappe.qb.DocType("Dynamic Link")
+	contact = frappe.qb.DocType("Contact")
+	return (
+		frappe.qb.from_(dl)
+		.left_join(contact)
+		.on(dl.parent == contact.name)
+		.select(dl.link_name)
+		.distinct()
+		.where((dl.link_doctype == "Customer") & (Lower(contact.email_id) == sender.lower()))
+		.run()
+	)
+>>>>>>> 9c9a0ae (fix: keep the Contact Us subject for a disabled lead)
