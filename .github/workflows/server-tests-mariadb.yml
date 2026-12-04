@@ -4,13 +4,8 @@ on:
   repository_dispatch:
     types: [frappe-framework-change]
   pull_request:
-<<<<<<< HEAD
-=======
     # 'labeled' so adding the 'run CI' label to an open PR triggers a run.
     types: [opened, reopened, synchronize, labeled]
-    paths-ignore:
-      - '**/locale/main.pot'
->>>>>>> 4181b8f (ci: run server and patch tests on PRs with the 'run CI' label)
   workflow_dispatch:
     inputs:
       user:
