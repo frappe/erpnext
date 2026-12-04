@@ -596,21 +596,20 @@ class SubcontractingReceipt(SubcontractingController):
 
 	@staticmethod
 	def pair_legacy_secondary_rows(fg_row, fg_qty, receipt_rows):
-		"""Pair receipt rows made before v16 with the BOM row of their item whose qty for the receipt's
-		finished goods is closest, as migration may reorder the BOM."""
+		"""Pair receipt rows made before v16 with the BOM rows of their item, closest qty for the receipt's
+		finished goods first, as migration may reorder the BOM."""
 		bom = frappe.get_cached_doc("BOM", fg_row.bom)
-		unpaired = list(bom.secondary_items)
+		candidates = sorted(
+			(abs(fg_qty * bom_row.stock_qty / bom.quantity - receipt_row.qty), receipt_row.name, bom_row.name)
+			for receipt_row in receipt_rows
+			for bom_row in bom.secondary_items
+			if bom_row.item_code == receipt_row.item_code
+		)
 		pairs = {}
-		for receipt_row in receipt_rows:
-			bom_rows = [row for row in unpaired if row.item_code == receipt_row.item_code]
-			if not bom_rows:
-				continue
-
-			bom_row = min(
-				bom_rows, key=lambda row: abs(fg_qty * row.stock_qty / bom.quantity - receipt_row.qty)
-			)
-			unpaired.remove(bom_row)
-			pairs[(fg_row.subcontracting_receipt_item, bom_row.name)] = receipt_row.name
+		for _distance, receipt_row, bom_row in candidates:
+			key = (fg_row.subcontracting_receipt_item, bom_row)
+			if key not in pairs and receipt_row not in pairs.values():
+				pairs[key] = receipt_row
 
 		return pairs
 
