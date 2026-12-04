@@ -546,16 +546,16 @@ def get_operation_target_qty(work_order, operation):
 
 
 def split_qty_based_on_batch_size(wo_doc, row, qty):
-	if not cint(frappe.db.get_value("Operation", row.operation, "create_job_card_based_on_batch_size")):
+	if not cint(frappe.get_cached_value("Operation", row.operation, "create_job_card_based_on_batch_size")):
 		row.batch_size = row.get("qty") or get_operation_qty(wo_doc, row)
 
-	# a sub-assembly batch size can be fractional: round each card's qty as the difference of the
-	# rounded qty before and after it, so the cards add up to the operation qty
+	row.job_card_qty = qty
 	precision = wo_doc.precision("qty")
-	row.job_card_qty = flt(qty, precision)
 	if row.batch_size and flt(qty - row.batch_size, precision) > 0:
 		qty -= row.batch_size
-		row.job_card_qty = flt(row.job_card_qty - flt(qty, precision), precision)
+		# a sub-assembly batch size can be fractional: a card is the rounded qty before it less the
+		# rounded qty after it, so the cards add up to the operation qty
+		row.job_card_qty = flt(flt(row.job_card_qty, precision) - flt(qty, precision), precision)
 	else:
 		qty = 0
 
