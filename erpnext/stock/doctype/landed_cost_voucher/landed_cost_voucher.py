@@ -99,9 +99,15 @@ class LandedCostVoucher(Document):
 		self.validate_mandatory_dimensions()
 
 	def set_vendor_invoice_amounts(self):
-		"""A row without an amount claims what is left on the invoice, as the form does."""
+		"""Claim what is left on the invoice when the amount is blank or kept from a changed invoice."""
+		before = self.get_doc_before_save()
+		saved_rows = {row.name: row for row in before.vendor_invoices} if before else {}
 		for row in self.vendor_invoices:
-			if row.vendor_invoice and not row.amount:
+			saved = saved_rows.get(row.name)
+			is_stale = (
+				saved and saved.vendor_invoice != row.vendor_invoice and flt(saved.amount) == flt(row.amount)
+			)
+			if row.vendor_invoice and (not row.amount or is_stale):
 				frappe.has_permission("Purchase Invoice", "read", row.vendor_invoice, throw=True)
 				row.amount = get_unclaimed_amount(row.vendor_invoice, self.company)
 
