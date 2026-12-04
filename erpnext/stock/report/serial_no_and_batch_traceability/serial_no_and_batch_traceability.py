@@ -82,7 +82,35 @@ class ReportData:
 
 			self.parse_batch_details(batch_details, result_data, "Forward")
 
+		self.set_quality_inspections(result_data)
 		return result_data
+
+	def set_quality_inspections(self, data):
+		rows = [row for row in data if row.get("reference_name")]
+		if not rows:
+			return
+
+		inspections = frappe.get_all(
+			"Quality Inspection",
+			filters={"reference_name": ("in", {row["reference_name"] for row in rows}), "docstatus": 1},
+			fields=["name", "reference_type", "reference_name", "item_code", "batch_no"],
+			order_by="creation desc",
+		)
+		by_voucher = {}
+		for inspection in inspections:
+			key = (inspection.reference_type, inspection.reference_name, inspection.item_code)
+			by_voucher.setdefault(key, []).append(inspection)
+
+		for row in rows:
+			key = (row["reference_doctype"], row["reference_name"], row["item_code"])
+			row["quality_inspection"] = next(
+				(
+					inspection.name
+					for inspection in by_voucher.get(key, [])
+					if not inspection.batch_no or inspection.batch_no == row["batch_no"]
+				),
+				None,
+			)
 
 	def parse_batch_details(self, sabb_data_details, data, direction, indent=0):
 		for key in sabb_data_details:
@@ -729,6 +757,13 @@ class ReportData:
 					"fieldtype": "Dynamic Link",
 					"options": "reference_doctype",
 					"width": 200,
+				},
+				{
+					"fieldname": "quality_inspection",
+					"label": _("Quality Inspection"),
+					"fieldtype": "Link",
+					"options": "Quality Inspection",
+					"width": 160,
 				},
 				{
 					"fieldname": "warehouse",
