@@ -6,6 +6,7 @@ from unittest.mock import patch
 import frappe
 from frappe.utils import add_days, flt, nowdate
 
+from erpnext.accounts.default_accounts import EXCHANGE_GAIN_LOSS, get_default_account
 from erpnext.accounts.doctype.account.test_account import create_account, get_inventory_account
 from erpnext.accounts.doctype.journal_entry.journal_entry import StockAccountInvalidTransaction
 from erpnext.exceptions import InvalidAccountCurrency
@@ -1173,7 +1174,7 @@ class TestJournalEntry(ERPNextTestSuite):
 		self.assertEqual((bank_row.exchange_rate, bank_row.debit), (83, 8300))
 		self.assertEqual(
 			(gain_row.account, gain_row.credit),
-			(frappe.db.get_value("Company", "_Test Company", "exchange_gain_loss_account"), 300),
+			(get_default_account("_Test Company", EXCHANGE_GAIN_LOSS), 300),
 		)
 
 		je.cheque_no, je.cheque_date = "_Test", nowdate()
