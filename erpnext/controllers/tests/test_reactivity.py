@@ -591,6 +591,28 @@ class TestReactivity(ERPNextTestSuite):
 				sales_order.save()
 				self.assertEqual(sales_order.items[0].rate, rate)
 
+	def test_price_list_change_on_save_works_the_rate_out_from_a_discount_sent_with_it(self):
+		from erpnext.selling.doctype.sales_order.test_sales_order import make_sales_order
+		from erpnext.stock.doctype.item.test_item import make_item
+
+		item = make_item().name
+		price_list = frappe.get_doc(
+			{"doctype": "Price List", "price_list_name": "_Test Reactivity Price List", "selling": 1}
+		).insert(ignore_if_duplicate=True)
+		for name in ("Standard Selling", price_list.name):
+			frappe.get_doc(
+				{"doctype": "Item Price", "item_code": item, "price_list": name, "price_list_rate": 100}
+			).insert()
+		sales_order = make_sales_order(item_code=item, qty=1, rate=90, do_not_save=True)
+		sales_order.items[0].discount_percentage = 10
+		sales_order.insert()
+
+		sales_order.selling_price_list = price_list.name
+		sales_order.items[0].discount_percentage = 25
+		sales_order.save()
+
+		self.assertEqual(sales_order.items[0].rate, 75)
+
 	def test_price_change_on_save_keeps_a_rate_sent_with_it(self):
 		from erpnext.selling.doctype.sales_order.test_sales_order import make_sales_order
 
