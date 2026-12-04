@@ -530,6 +530,7 @@ auto_cancel_exempted_doctypes = [
 	# May be linked to Period Closing Voucher, but cancelled with custom logic in PCV.
 	# This is better to avoid stale docs when cancelling PCV from backend.
 	"Account Closing Balance",
+	"Asset Depreciation Schedule",
 ]
 
 scheduler_events = {
