@@ -87,7 +87,7 @@ class Contract(Document):
 				template.contract_terms, get_render_context(self.as_dict())
 			)
 
-		if not self.requires_fulfilment:
+		if not self.requires_fulfilment and not self.fulfilment_terms:
 			self.requires_fulfilment = template.requires_fulfilment
 
 		if self.requires_fulfilment and not self.fulfilment_terms:
