@@ -216,7 +216,7 @@ class ProductionPlan(Document):
 
 		data = sales_order_query(filters={"company": self.company, "sales_orders": sales_orders})
 
-		title = _("Production Plan Already Submitted")
+		title = _("Nothing to Produce")
 		if not data and sales_orders:
 			msg = _("No items are available in the sales order {0} for production").format(sales_orders[0])
 			if len(sales_orders) > 1:
