@@ -77,6 +77,19 @@ class TestTemplateUtils(ERPNextTestSuite):
 		self.assertNotIn("<script>", communication.content)
 		self.assertIn("&lt;script&gt;", communication.content)
 
+	def test_contact_us_from_disabled_lead_skips_the_opportunity(self):
+		frappe.db.set_single_value("CRM Settings", "enable_opportunity_creation_from_contact_us", 1)
+		sender = "_test_contact_us_disabled_lead@example.com"
+		frappe.get_doc(
+			{"doctype": "Lead", "lead_name": "Disabled Lead", "email_id": sender, "disabled": 1}
+		).insert()
+
+		with self.set_user("Guest"):
+			send_message(sender, "Need a quote", "Quote")
+
+		self.assertTrue(frappe.db.exists("Communication", {"sender": sender}))
+		self.assertFalse(frappe.db.exists("Opportunity", {"contact_email": sender}))
+
 	def test_contact_us_guest_is_not_filed_against_a_customer(self):
 		frappe.db.set_single_value("CRM Settings", "enable_opportunity_creation_from_contact_us", 1)
 		self.addCleanup(frappe.db.set_default, "company", frappe.db.get_default("company"))
