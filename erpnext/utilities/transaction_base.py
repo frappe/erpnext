@@ -441,7 +441,7 @@ class TransactionBase(StatusUpdater):
 				self.refresh_uom_details(item_obj, keep_conversion_factor="conversion_factor" in sent_values)
 				item_obj.update(sent_values)
 			elif price_list_changed or previous.get("batch_no") != item_obj.get("batch_no"):
-				sent_values = get_values_changed_since(item_obj, previous)
+				sent_values = get_values_to_keep(item_obj, previous)
 				self.refresh_item_price(item_obj)
 				item_obj.update(sent_values)
 
