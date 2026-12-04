@@ -87,8 +87,12 @@ class TestTemplateUtils(ERPNextTestSuite):
 		with self.set_user("Guest"):
 			send_message(sender, "Need a quote", "Quote")
 
-		self.assertTrue(frappe.db.exists("Communication", {"sender": sender}))
 		self.assertFalse(frappe.db.exists("Opportunity", {"contact_email": sender}))
+		self.assertTrue(
+			frappe.db.exists(
+				"Communication", {"sender": sender, "subject": "Quote", "reference_doctype": "Lead"}
+			)
+		)
 
 	def test_contact_us_guest_is_not_filed_against_a_customer(self):
 		frappe.db.set_single_value("CRM Settings", "enable_opportunity_creation_from_contact_us", 1)
