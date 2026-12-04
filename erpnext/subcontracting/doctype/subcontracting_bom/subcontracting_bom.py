@@ -139,20 +139,24 @@ def sync_service_and_finished_good_qty(doc) -> None:
 		if not row.uom and not flt(row.qty):
 			row.uom = bom.service_item_uom
 		if row.uom == bom.service_item_uom:
-			sync_row_qty(row, saved_rows.get(row.name), bom.conversion_factor)
+			sync_row_qty(row, saved_rows.get(row.name), bom)
 
 
-def sync_row_qty(row, saved_row, conversion_factor: float) -> None:
+def sync_row_qty(row, saved_row, bom) -> None:
+	row.qty = flt(row.qty, row.precision("qty"))
+	row.fg_item_qty = flt(row.fg_item_qty, row.precision("fg_item_qty"))
 	if saved_row:
 		qty_changed = has_qty_changed(row, saved_row, "qty")
 		fg_changed = saved_row.fg_item != row.fg_item or has_qty_changed(row, saved_row, "fg_item_qty")
 	else:
-		qty_changed, fg_changed = bool(flt(row.qty)), bool(flt(row.fg_item_qty))
+		qty_changed, fg_changed = bool(row.qty), bool(row.fg_item_qty)
 
 	if fg_changed and not qty_changed:
-		row.qty = flt(flt(row.fg_item_qty) * conversion_factor, row.precision("qty"))
+		row.qty = flt(row.fg_item_qty * bom.service_item_qty / bom.finished_good_qty, row.precision("qty"))
 	elif qty_changed and not fg_changed:
-		row.fg_item_qty = flt(flt(row.qty) / conversion_factor, row.precision("fg_item_qty"))
+		row.fg_item_qty = flt(
+			row.qty * bom.finished_good_qty / bom.service_item_qty, row.precision("fg_item_qty")
+		)
 
 
 def has_qty_changed(row, saved_row, fieldname: str) -> bool:
