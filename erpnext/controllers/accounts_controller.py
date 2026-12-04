@@ -1859,11 +1859,14 @@ class AccountsController(TransactionBase):
 		self._set_advances()
 
 	def _set_advances(self):
+		self.set("advances", [])
+		if self.get("is_return"):
+			return
+
 		res = self.get_advance_entries(
 			include_unallocated=not cint(self.get("only_include_allocated_payments"))
 		)
 
-		self.set("advances", [])
 		advance_allocated = 0
 		for d in res:
 			if self.get("party_account_currency") == self.company_currency:
