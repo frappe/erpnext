@@ -89,7 +89,7 @@ erpnext.PointOfSale.ItemSelector = class {
 		const { item_image, serial_no, batch_no, barcode, actual_qty, uom, price_list_rate } = item;
 		const precision = flt(price_list_rate, 2) % 1 != 0 ? 2 : 0;
 		let indicator_color;
-		let qty_to_display = flt(actual_qty);
+		let qty_to_display = actual_qty;
 
 		if (item.is_stock_item) {
 			indicator_color = actual_qty > 10 ? "green" : actual_qty <= 0 ? "red" : "orange";
