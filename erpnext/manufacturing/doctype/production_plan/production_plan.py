@@ -51,6 +51,7 @@ from erpnext.manufacturing.doctype.production_plan.services.sales_order_planning
 )
 from erpnext.manufacturing.doctype.production_plan.services.sub_assembly import (
 	SubAssemblyService,
+	reset_shared_temporary_names,
 )
 from erpnext.manufacturing.doctype.production_plan.services.work_order_planning import (
 	WorkOrderCreationService,
@@ -323,6 +324,7 @@ class ProductionPlan(Document):
 
 		Attempt to fix linkages by using temporary names to map final row names.
 		"""
+		reset_shared_temporary_names(self.po_items)
 		new_name_map = {d.temporary_name: d.name for d in self.po_items if d.temporary_name}
 		actual_names = {d.name for d in self.po_items}
 
