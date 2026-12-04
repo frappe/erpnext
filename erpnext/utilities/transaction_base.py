@@ -6,7 +6,8 @@ import frappe
 import frappe.share
 from frappe import _
 from frappe.contacts.doctype.address.address import get_default_address
-from frappe.utils import cint, flt, get_time, now_datetime
+from frappe.model import no_value_fields, numeric_fieldtypes
+from frappe.utils import cint, cstr, flt, get_time, now_datetime
 
 from erpnext.accounts.doctype.accounting_dimension.accounting_dimension import get_dimensions
 from erpnext.accounts.doctype.pricing_rule.pricing_rule import (
@@ -23,6 +24,24 @@ from erpnext.stock.get_item_details import (
 	has_source_doc_permission,
 )
 from erpnext.stock.utils import _get_incoming_rate
+
+# details a row carries over from its item, so they are cleared when the item changes
+ITEM_SPECIFIC_FIELDS = ("weight_per_unit", "weight_uom", "uom", "conversion_factor", "barcode")
+# a row's price and what it is worked out from, which a save-time refresh leaves as they are
+PRICE_FIELDS = (
+	"price_list_rate",
+	"base_price_list_rate",
+	"rate",
+	"base_rate",
+	"rate_with_margin",
+	"base_rate_with_margin",
+	"margin_type",
+	"margin_rate_or_amount",
+	"discount_percentage",
+	"discount_amount",
+	"blanket_order_rate",
+	"pricing_rules",
+)
 
 
 class UOMMustBeIntegerError(frappe.ValidationError):
@@ -402,7 +421,7 @@ class TransactionBase(StatusUpdater):
 						)
 					)
 
-	def fetch_item_details(self, item: dict) -> dict:
+	def fetch_item_details(self, item: dict, from_client: bool = True) -> dict:
 		ctx = frappe._dict(
 			{
 				"item_code": item.get("item_code"),
@@ -458,8 +477,9 @@ class TransactionBase(StatusUpdater):
 				"blanket_order": item.get("blanket_order"),
 			}
 		)
-		# the doc may be client-built, so check the parties and price list it names
-		validate_pricing_context(ctx)
+		if from_client:
+			# the doc may be client-built, so check the parties and price list it names
+			validate_pricing_context(ctx)
 		return _get_item_details(ctx, self)
 
 	@frappe.whitelist()
@@ -475,14 +495,7 @@ class TransactionBase(StatusUpdater):
 		if cint(reset_item_details):
 			self.reset_pricing_rule_values(item_obj)
 			# Do not carry item-specific values from the previously selected item.
-			for fieldname in (
-				"weight_per_unit",
-				"weight_uom",
-				"uom",
-				"conversion_factor",
-				"barcode",
-				"pricing_rules",
-			):
+			for fieldname in (*ITEM_SPECIFIC_FIELDS, "pricing_rules"):
 				item_obj.set(fieldname, None)
 
 			if item_obj.get("mapped_additional_discount_amount"):
@@ -502,6 +515,44 @@ class TransactionBase(StatusUpdater):
 		self.handle_internal_parties(item_obj, item_details)
 		self.conversion_factor(item_obj, item_details)
 		self.calculate_taxes_and_totals()
+
+	def refresh_changed_items(self) -> None:
+		"""Rows whose item changed since the last save get the new item's details, as the form does.
+		Their price is left as it is."""
+		before = self.get_doc_before_save()
+		# Material Request's form fetches item details its own way
+		if not before or self.doctype == "Material Request":
+			return
+
+		previous_rows = {row.name: row for row in before.get("items")}
+		for item_obj in self.get("items"):
+			previous = previous_rows.get(item_obj.name)
+			if not item_obj.item_code or not previous:
+				continue
+
+			# a new item name means the caller already fetched the new item's details, as the form does
+			if previous.item_code != item_obj.item_code and previous.item_name == item_obj.item_name:
+				self.refresh_item_details_except_price(item_obj, get_values_changed_since(item_obj, previous))
+
+	def refresh_item_details_except_price(self, item_obj: object, sent_values: dict) -> None:
+		"""Fetch the row's item details other than its price, keeping the values sent with the item."""
+		for fieldname in ITEM_SPECIFIC_FIELDS:
+			item_obj.set(fieldname, None)
+		# fetch the details for the values sent with the item, such as its UOM
+		item_obj.update(sent_values)
+
+		item_details = self.fetch_item_details(item_obj, from_client=False)
+		fields_to_keep = {*PRICE_FIELDS, "qty", *sent_values}
+		self.set_fetched_values(
+			item_obj, {key: value for key, value in item_details.items() if key not in fields_to_keep}
+		)
+		self.set_total_weight(item_obj)
+
+	def set_total_weight(self, item_obj: object) -> None:
+		item_obj.total_weight = flt(
+			flt(item_obj.qty) * flt(item_obj.conversion_factor) * flt(item_obj.weight_per_unit),
+			item_obj.precision("total_weight"),
+		)
 
 	def reset_pricing_rule_values(self, item_obj: object) -> None:
 		"""Clear the margin that the previous item's pricing rules set. Item details reset the discount."""
@@ -678,6 +729,26 @@ class TransactionBase(StatusUpdater):
 	def calculate_net_weight(self):
 		self.total_net_weight = sum([x.get("total_weight") or 0 for x in self.items])
 		self.apply_shipping_rule()
+
+
+def get_values_changed_since(row, previous) -> dict:
+	"""Values set on `row` since `previous` was saved, other than its item code."""
+	changed = {}
+	for df in row.meta.get("fields"):
+		value = row.get(df.fieldname)
+		if df.fieldname == "item_code" or df.fieldtype in no_value_fields or value is None:
+			continue
+
+		old_value = previous.get(df.fieldname)
+		if df.fieldtype in numeric_fieldtypes:
+			is_changed = flt(value) != flt(old_value)
+		else:
+			is_changed = cstr(value) != cstr(old_value)
+
+		if is_changed:
+			changed[df.fieldname] = value
+
+	return changed
 
 
 def delete_events(ref_type, ref_name):
