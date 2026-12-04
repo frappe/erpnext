@@ -1,6 +1,5 @@
 import json
 
-import click
 import frappe
 from frappe import _
 
@@ -202,6 +201,8 @@ def is_crm_installed():
 
 
 def remove_allowed_users_on_crm_install():
+	import click
+
 	try:
 		CRMSettings = frappe.get_single("CRM Settings")
 
@@ -216,6 +217,8 @@ def remove_allowed_users_on_crm_install():
 
 
 def disable_frappe_crm_data_synchronization_on_crm_uninstall():
+	import click
+
 	try:
 		CRMSettings = frappe.get_single("CRM Settings")
 
