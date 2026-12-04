@@ -330,7 +330,8 @@ class QualityInspection(Document):
 
 				if self.batch_no and self.docstatus < 2:
 					has_batch, has_no_batch = self.get_row_batch_conditions(child_doc)
-					query = query.where(has_batch | has_no_batch)
+					# a row without a batch only when this inspection holds it
+					query = query.where((has_batch | has_no_batch) if self.child_row_reference else has_batch)
 
 				if self.docstatus == 2 or remove_reference:
 					query = query.where(child_doc.quality_inspection == self.name)
