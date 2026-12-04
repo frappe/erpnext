@@ -105,6 +105,7 @@
    "default": "Journal Entry",
    "fieldname": "voucher_type",
    "fieldtype": "Select",
+   "in_list_view": 1,
    "in_standard_filter": 1,
    "label": "Entry Type",
    "oldfieldname": "voucher_type",
@@ -681,7 +682,7 @@
    "table_fieldname": "payment_entries"
   }
  ],
- "modified": "2026-11-15 00:15:49.322062",
+ "modified": "2026-12-04 12:30:20.786269",
  "modified_by": "Administrator",
  "module": "Accounts",
  "name": "Journal Entry",
