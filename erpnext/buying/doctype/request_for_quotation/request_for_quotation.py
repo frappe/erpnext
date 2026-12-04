@@ -82,7 +82,6 @@ class RequestforQuotation(BuyingController):
 		self.validate_uom_is_integer("stock_uom", "stock_qty")
 		self.set_contact_and_email_id()
 		self.validate_with_previous_doc()
-		self.set_terms()
 
 		if self.docstatus < 1:
 			# after amend and save, status still shows as cancelled, until submit
