@@ -1564,8 +1564,10 @@ def get_purchase_order_item(item, warehouse=None):
 
 
 def make_work_orders(work_orders, company, warehouse=None, mps=None):
-	# a parent whose sub-assemblies get their own work orders here must not plan their materials again
-	sub_assembly_parent_boms = {item.parent_bom for item in work_orders if item.parent_bom}
+	# a sub-assembly row is due on its parent row's release date
+	parents_of_sub_assemblies = {
+		(item.parent_bom, item.delivery_date) for item in work_orders if item.parent_bom
+	}
 	for item in work_orders:
 		uom = get_item_uom(item.item_code).stock_uom
 		if is_whole_number(uom):
@@ -1577,7 +1579,9 @@ def make_work_orders(work_orders, company, warehouse=None, mps=None):
 		wo.company = company
 		wo.qty = item.required_qty
 		wo.mps = mps
-		wo.use_multi_level_bom = item.bom_no not in sub_assembly_parent_boms
+		if (item.bom_no, item.release_date) in parents_of_sub_assemblies:
+			# the sub-assembly's own work order plans its materials
+			wo.use_multi_level_bom = 0
 		wo.stock_uom = uom
 		wo.wip_warehouse = item.default_warehouse
 		wo.fg_warehouse = warehouse or item.default_warehouse
