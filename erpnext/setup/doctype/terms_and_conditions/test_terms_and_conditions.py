@@ -443,6 +443,24 @@ class TestTermsTransactionValidation(FrappeTestCase):
 		self.assertFalse(with_default.tc_name)
 		self.assertFalse(with_template.terms)
 
+	def test_template_change_keeps_terms_when_user_cannot_read_it(self):
+		from frappe.core.doctype.user_permission.test_user_permission import create_user
+
+		from erpnext.selling.doctype.sales_order.test_sales_order import make_sales_order
+
+		terms = frappe.get_doc(
+			doctype="Terms and Conditions", title="Unreadable new terms", selling=1, terms="New terms"
+		).insert()
+		user = create_user("terms-maintenance-user@example.com", "Maintenance User")
+		sales_order = make_sales_order(do_not_save=True)
+		sales_order.terms = "Agreed terms"
+		sales_order.insert()
+		sales_order.tc_name = terms.name
+		with self.set_user(user.name):
+			sales_order.save()
+
+		self.assertEqual(sales_order.terms, "Agreed terms")
+
 	def test_purchase_order_terms_use_its_final_schedule_date(self):
 		from erpnext.buying.doctype.purchase_order.test_purchase_order import create_purchase_order
 
