@@ -10,6 +10,7 @@ from erpnext.accounts.doctype.budget.budget import (
 	BudgetError,
 	claim_budgets,
 	get_accumulated_monthly_budget,
+	get_unbilled_order_amount,
 	has_stop_action,
 )
 from erpnext.accounts.utils import get_fiscal_year
@@ -234,11 +235,7 @@ class BudgetValidation:
 				qb.from_(po)
 				.inner_join(poi)
 				.on(po.name == poi.parent)
-				.select(
-					Sum(
-						(IfNull(poi.amount, 0) - IfNull(poi.billed_amt, 0)) * IfNull(po.conversion_rate, 1)
-					).as_("amount")
-				)
+				.select(Sum(get_unbilled_order_amount(poi, po)).as_("amount"))
 				.where(Criterion.all(conditions))
 				.run(as_dict=True)
 			):
