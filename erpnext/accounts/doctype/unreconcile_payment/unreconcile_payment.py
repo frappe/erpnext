@@ -263,7 +263,12 @@ def doc_has_references(doctype: str | None = None, docname: str | None = None):
 	if doctype in ["Sales Invoice", "Purchase Invoice"]:
 		count = frappe.db.count(
 			"Payment Ledger Entry",
-			filters={"delinked": 0, "against_voucher_no": docname, "amount": ["<", 0]},
+			filters={
+				"delinked": 0,
+				"against_voucher_no": docname,
+				"amount": ["<", 0],
+				"voucher_type": ["in", SUPPORTED_VOUCHER_TYPES],
+			},
 		)
 	else:
 		count = frappe.db.count(
@@ -299,6 +304,7 @@ def get_linked_payments_for_doc(
 				(ple.delinked == 0),
 				(ple.against_voucher_no == _dn),
 				(ple.amount < 0),
+				(ple.voucher_type.isin(SUPPORTED_VOUCHER_TYPES)),
 			]
 
 			res = (
