@@ -140,10 +140,8 @@ class QualityInspection(Document):
 			)
 		)
 		if self.batch_no and frappe.get_meta(doctype).has_field("batch_no"):
-			row_batch = IfNull(child_doc.batch_no, "")
-			query = query.where(row_batch.isin([self.batch_no, ""])).orderby(
-				row_batch == self.batch_no, order=Order.desc
-			)
+			has_batch, has_no_batch = self.get_row_batch_conditions(child_doc)
+			query = query.where(has_batch | has_no_batch).orderby(has_batch, order=Order.desc)
 
 		if child_row_references := query.orderby(child_doc.idx).run(pluck=True):
 			self.child_row_reference = child_row_references[0]
@@ -153,6 +151,19 @@ class QualityInspection(Document):
 					frappe.bold(self.item_code), _(self.reference_type), frappe.bold(self.reference_name)
 				)
 			)
+
+	def get_row_batch_conditions(self, child_doc):
+		"""Rows holding this batch (on the row or in its bundle), and rows holding no batch."""
+		bundle_entry = frappe.qb.DocType("Serial and Batch Entry")
+		batch_bundles = (
+			frappe.qb.from_(bundle_entry)
+			.select(bundle_entry.parent)
+			.where(bundle_entry.batch_no == self.batch_no)
+		)
+		row_batch = IfNull(child_doc.batch_no, "")
+		row_bundle = IfNull(child_doc.serial_and_batch_bundle, "")
+		has_batch = (row_batch == self.batch_no) | row_bundle.isin(batch_bundles)
+		return has_batch, (row_batch == "") & (row_bundle == "")
 
 	def has_inspected_rows(self, doctype):
 		return frappe.db.exists(
