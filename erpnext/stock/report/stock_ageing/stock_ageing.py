@@ -322,7 +322,7 @@ class FIFOSlots:
 		if stock_ledger_entries is None:
 			# streaming path: nested queries invalidate the streaming cursor below,
 			# so batchwise valuation flags and item valuation methods must be resolved beforehand
-			self._prefetch_batchwise_valuations()
+			self._prefetch_batchwise_valuations(adjustment_netting)
 			self._prefetch_valuation_methods()
 			# building the query runs queries too, so it must happen before the streaming cursor opens
 			sle_query = self._get_stock_ledger_query()
@@ -536,7 +536,7 @@ class FIFOSlots:
 
 		return self.batchwise_valuation_by_batch[batch_no]
 
-	def _prefetch_batchwise_valuations(self) -> None:
+	def _prefetch_batchwise_valuations(self, adjustment_netting: AdjustmentNetting) -> None:
 		sle = frappe.qb.DocType("Stock Ledger Entry")
 		batch = frappe.qb.DocType("Batch")
 		to_date = get_datetime(self.filters.get("to_date") + " 23:59:59.999999")
@@ -559,6 +559,22 @@ class FIFOSlots:
 
 		for batch_no, use_batchwise_valuation in query.run():
 			self.batchwise_valuation_by_batch[batch_no] = use_batchwise_valuation
+
+		# adjustment netting splits a reset into rows per batch, whose batches may be only in bundles
+		adjusted_batches = {
+			batch_no
+			for changes in adjustment_netting.lot_changes.values()
+			for batch_no in changes["batch_no"]
+		}
+		if adjusted_batches:
+			self.batchwise_valuation_by_batch.update(
+				frappe.get_all(
+					"Batch",
+					filters={"name": ("in", list(adjusted_batches))},
+					fields=["name", "use_batchwise_valuation"],
+					as_list=True,
+				)
+			)
 
 	def _get_item_valuation_method(self, item_code: str) -> str:
 		from erpnext.stock.utils import get_valuation_method
