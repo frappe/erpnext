@@ -341,6 +341,33 @@ class TestLandedCostVoucher(FrappeTestCase):
 
 		self.assertEqual([flt(row.applicable_charges) for row in lcv.items], [100.0, 0.0])
 
+<<<<<<< HEAD
+=======
+	def test_receipt_reads_need_document_access(self):
+		from frappe.core.doctype.user_permission.test_user_permission import create_user
+
+		vendor_invoice = make_purchase_invoice(item_code="_Test Non Stock Item", qty=1, rate=1000).name
+		lcv = frappe.new_doc("Landed Cost Voucher")
+		lcv.company = "_Test Company"
+
+		self.assertRaises(frappe.ValidationError, lcv.get_receipt_document_details, "Sales Invoice", "X")
+
+		user = create_user("test_lcv_reader@example.com", "Stock Manager")
+		stock_user = create_user("test_lcv_stock_user@example.com", "Stock User")
+		self.addCleanup(frappe.set_user, "Administrator")
+		frappe.set_user(stock_user.name)
+		self.assertRaises(
+			frappe.PermissionError, lcv.get_receipt_document_details, "Purchase Invoice", vendor_invoice
+		)
+
+		frappe.set_user(user.name)
+		details = lcv.get_receipt_document_details("Purchase Invoice", vendor_invoice)
+		self.assertEqual(details.grand_total, 1000)
+		self.assertRaises(frappe.PermissionError, lcv.get_vendor_invoice_amount, vendor_invoice)
+		lcv.append("vendor_invoices", {"vendor_invoice": vendor_invoice})
+		self.assertRaises(frappe.PermissionError, lcv.set_vendor_invoice_amounts)
+
+>>>>>>> 48eee04 (test: a blank landed cost claim needs invoice read access)
 	def test_get_items_needs_receipt_access(self):
 		from frappe.core.doctype.user_permission.test_user_permission import create_user
 		from frappe.permissions import add_user_permission
