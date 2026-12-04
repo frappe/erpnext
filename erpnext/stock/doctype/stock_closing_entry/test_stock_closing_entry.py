@@ -340,8 +340,7 @@ class TestStockClosingEntry(ERPNextTestSuite):
 		)
 		self.assertEqual(balance.actual_qty, 0)
 		self.assertEqual(balance.valuation_rate, 0)
-		value_precision = frappe.get_precision("Stock Closing Balance", "stock_value_difference")
-		self.assertEqual(balance.stock_value, flt(239.1606, value_precision))
+		self.assertEqual(balance.stock_value, 239.1606)
 
 	def make_stock_closing_entry(self, from_date, to_date):
 		entry = frappe.get_doc(
