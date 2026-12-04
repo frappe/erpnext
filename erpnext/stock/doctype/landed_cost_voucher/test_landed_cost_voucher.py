@@ -363,6 +363,8 @@ class TestLandedCostVoucher(ERPNextTestSuite):
 		details = lcv.get_receipt_document_details("Purchase Invoice", vendor_invoice)
 		self.assertEqual(details.grand_total, 1000)
 		self.assertRaises(frappe.PermissionError, lcv.get_vendor_invoice_amount, vendor_invoice)
+		lcv.append("vendor_invoices", {"vendor_invoice": vendor_invoice})
+		self.assertRaises(frappe.PermissionError, lcv.set_vendor_invoice_amounts)
 
 	def test_get_items_needs_receipt_access(self):
 		from frappe.core.doctype.user_permission.test_user_permission import create_user
