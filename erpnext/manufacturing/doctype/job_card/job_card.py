@@ -18,6 +18,7 @@ from frappe.utils import (
 	get_link_to_form,
 	get_time,
 	getdate,
+	now_datetime,
 	time_diff,
 	time_diff_in_hours,
 )
@@ -1792,7 +1793,9 @@ class JobCard(Document):
 			kwargs = frappe._dict(kwargs)
 
 		self.db_set("is_paused", 1)
-		self.add_time_logs(to_time=kwargs.end_time, completed_qty=0.0, employees=self.employee)
+		self.add_time_logs(
+			to_time=kwargs.end_time or now_datetime(), completed_qty=0.0, employees=self.employee
+		)
 
 	@frappe.whitelist()
 	def resume_job(self, **kwargs):
@@ -1802,12 +1805,20 @@ class JobCard(Document):
 		if not self.is_paused:
 			frappe.throw(_("Job Card {0} is not paused.").format(bold(self.name)), title=_("Not Paused"))
 
+		if any(log.from_time and not log.to_time for log in self.time_logs):
+			frappe.throw(
+				_("Job Card {0} still has a running time log. Set its To Time, then resume.").format(
+					bold(self.name)
+				),
+				title=_("Running Time Log"),
+			)
+
 		if isinstance(kwargs, dict):
 			kwargs = frappe._dict(kwargs)
 
 		self.db_set("is_paused", 0)
 		self.add_time_logs(
-			from_time=kwargs.start_time,
+			from_time=kwargs.start_time or now_datetime(),
 			employees=self.employee,
 			completed_qty=0.0,
 		)
@@ -2165,6 +2176,10 @@ class JobCard(Document):
 		frappe.has_permission("Job Card", "write", doc=self, throw=True)
 		self.validate_docstatus()
 		self.validate_transfer_qty()
+		if self.is_paused:
+			frappe.throw(
+				_("Job Card {0} is paused. Resume it instead.").format(bold(self.name)), title=_("Paused")
+			)
 
 		if isinstance(kwargs, dict):
 			kwargs = frappe._dict(kwargs)
@@ -2174,8 +2189,7 @@ class JobCard(Document):
 
 		self.validate_not_already_started(kwargs.employees)
 
-		if kwargs.start_time:
-			self.add_time_logs(from_time=kwargs.start_time, employees=kwargs.employees)
+		self.add_time_logs(from_time=kwargs.start_time or now_datetime(), employees=kwargs.employees)
 
 	def validate_not_already_started(self, employees: list | None) -> None:
 		"""Block a second open log for the same employee; other employees may still join."""
