@@ -428,7 +428,8 @@ class TestOpportunity(ERPNextTestSuite):
 		opp.contact_person = other_contact.name
 		opp.save()
 		opp.party_name = "_Test Customer"
-		self.assertRaisesRegex(frappe.ValidationError, "is not linked to", opp.save)
+		opp.save()
+		self.assertNotEqual(opp.contact_person, other_contact.name)
 
 	def test_party_change_keeps_hand_set_territory(self):
 		frappe.db.set_value(
