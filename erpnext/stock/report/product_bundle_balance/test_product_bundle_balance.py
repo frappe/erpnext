@@ -14,19 +14,35 @@ from erpnext.stock.report.product_bundle_balance.product_bundle_balance import e
 WH = "Stores - _TC"
 
 
+<<<<<<< HEAD
 class TestProductBundleBalanceQuantity(TestCase):
 	def test_bundle_qty_with_non_positive_component_stock(self):
+=======
+class TestProductBundleBalanceQuantity(UnitTestCase):
+	def test_bundle_qty_from_component_stock(self):
+>>>>>>> 0a769cf (test(stock): fractional component qty in product bundle balance)
 		parent = "Office Stationery Kit"
 		child_a = "Notebook"
 		child_b = "Pen"
-		items = (
-			{parent: frappe._dict(item_name=parent)},
-			{parent: [frappe._dict(item_code=child_a, qty=2), frappe._dict(item_code=child_b, qty=1)]},
-			[parent],
-			[child_a, child_b],
-		)
-		for actual_qty, expected_qty in ((-5, 0), (0, 0), (5, 2)):
-			with self.subTest(actual_qty=actual_qty):
+		for qty, actual_qty, expected_qty in (
+			(2, -5, 0),
+			(2, 0, 0),
+			(2, 5, 2),
+			(0.4, 1.2, 3),
+			(0.4, 1.19, 2),
+		):
+			with self.subTest(qty=qty, actual_qty=actual_qty):
+				items = (
+					{parent: frappe._dict(item_name=parent)},
+					{
+						parent: [
+							frappe._dict(item_code=child_a, qty=qty),
+							frappe._dict(item_code=child_b, qty=1),
+						]
+					},
+					[parent],
+					[child_a, child_b],
+				)
 				stock_balance = {
 					child_a: {WH: frappe._dict(qty_after_transaction=actual_qty, company="_Test Company")},
 					child_b: {WH: frappe._dict(qty_after_transaction=10, company="_Test Company")},
