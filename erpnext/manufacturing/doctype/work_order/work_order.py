@@ -358,7 +358,7 @@ class WorkOrder(Document):
 		):
 			self.set_required_items(reset_only_qty=len(self.get("required_items")))
 		else:
-			self.set_rate_for_edited_items()
+			self.set_details_for_edited_items()
 
 		self.set_required_item_amounts()
 		WorkOrderStockReservation(self).enable_auto_reserve_stock()
@@ -628,6 +628,8 @@ class WorkOrder(Document):
 			self.wip_warehouse = frappe.get_cached_value("Company", self.company, "default_wip_warehouse")
 		if not self.fg_warehouse:
 			self.fg_warehouse = self.get_default_fg_warehouse()
+		if not self.scrap_warehouse:
+			self.scrap_warehouse = frappe.get_cached_value("Company", self.company, "default_scrap_warehouse")
 
 	def get_default_fg_warehouse(self):
 		return (
@@ -1234,8 +1236,8 @@ class WorkOrder(Document):
 	def set_required_items(self, reset_only_qty=False, reset_source_warehouse=False):
 		return RequiredItemsService(self).set_required_items(reset_only_qty, reset_source_warehouse)
 
-	def set_rate_for_edited_items(self):
-		return RequiredItemsService(self).set_rate_for_edited_items()
+	def set_details_for_edited_items(self):
+		return RequiredItemsService(self).set_details_for_edited_items()
 
 	def set_required_item_amounts(self):
 		return RequiredItemsService(self).set_required_item_amounts()

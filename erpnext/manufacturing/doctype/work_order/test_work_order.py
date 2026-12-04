@@ -10719,6 +10719,54 @@ class TestWorkOrder(ERPNextTestSuite):
 		wo.save()
 		self.assertEqual([(d.rate, d.amount) for d in wo.required_items], [(250, 1250), (40, 80)])
 
+	def test_scrap_warehouse_defaults_from_company(self):
+		frappe.db.set_value(
+			"Company", "_Test Company", "default_scrap_warehouse", "_Test Scrap Warehouse - _TC"
+		)
+		rm_item = make_item(properties={"is_stock_item": 1, "valuation_rate": 100}).name
+		fg_item = make_item(properties={"is_stock_item": 1}).name
+		bom = make_review_bom(fg_item, [{"item_code": rm_item, "qty": 1}])
+
+		wo = make_review_work_order(fg_item, bom.name, 1, submit=False)
+
+		self.assertEqual(wo.scrap_warehouse, "_Test Scrap Warehouse - _TC")
+
+	@ERPNextTestSuite.change_settings(
+		"Manufacturing Settings", {"allow_editing_of_items_and_quantities_in_work_order": 1}
+	)
+	def test_added_required_item_gets_item_details(self):
+		rm_item = make_item(properties={"is_stock_item": 1, "valuation_rate": 100}).name
+		added_item = make_item(
+			properties={"is_stock_item": 1, "valuation_rate": 40, "include_item_in_manufacturing": 1}
+		)
+		fg_item = make_item(properties={"is_stock_item": 1}).name
+		bom = make_review_bom(fg_item, [{"item_code": rm_item, "qty": 1}])
+
+		wo = make_review_work_order(fg_item, bom.name, 5, submit=False)
+		wo.append("required_items", {"item_code": added_item.name, "required_qty": 2})
+		wo.save()
+
+		row = wo.required_items[-1]
+		self.assertEqual((row.item_name, row.include_item_in_manufacturing), (added_item.item_name, 1))
+
+		# as the form adds it, with the check cleared by the user
+		wo.append(
+			"required_items",
+			{"item_code": added_item.name, "item_name": added_item.item_name, "required_qty": 1},
+		)
+		wo.save()
+		self.assertEqual(wo.required_items[-1].include_item_in_manufacturing, 0)
+
+		# item changed through the API, details follow the new item
+		changed_item = make_item(
+			properties={"is_stock_item": 1, "valuation_rate": 30, "include_item_in_manufacturing": 0}
+		)
+		wo.required_items[0].item_code = changed_item.name
+		wo.save()
+
+		row = wo.required_items[0]
+		self.assertEqual((row.item_name, row.include_item_in_manufacturing), (changed_item.item_name, 0))
+
 	@ERPNextTestSuite.change_settings(
 		"Manufacturing Settings", {"allow_editing_of_items_and_quantities_in_work_order": 1}
 	)
@@ -10778,6 +10826,9 @@ class TestWorkOrder(ERPNextTestSuite):
 		wo.required_items[0].item_code = changed_item
 		wo.insert()
 		self.assertEqual((wo.required_items[0].rate, wo.required_items[0].amount), (250, 1250))
+		self.assertEqual(
+			wo.required_items[0].item_name, frappe.db.get_value("Item", changed_item, "item_name")
+		)
 
 	def test_variant_work_order_requires_the_template_row_in_stock_uom(self):
 		from erpnext.manufacturing.doctype.bom.test_bom import make_template_bom_with_box_row
