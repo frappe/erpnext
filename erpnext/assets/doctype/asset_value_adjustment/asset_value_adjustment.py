@@ -45,6 +45,7 @@ class AssetValueAdjustment(Document):
 	# end: auto-generated types
 
 	def validate(self):
+		self.validate_asset_submitted()
 		self.validate_asset_not_disposed()
 		self.validate_date()
 		self.validate_new_asset_value()
@@ -70,6 +71,10 @@ class AssetValueAdjustment(Document):
 				).format(get_link_to_form("Asset", self.asset), get_link_to_form("Asset", split_asset)),
 				title=_("Asset Split"),
 			)
+
+	def validate_asset_submitted(self):
+		if frappe.db.get_value("Asset", self.asset, "docstatus") != 1:
+			frappe.throw(_("Asset {0} must be submitted").format(get_link_to_form("Asset", self.asset)))
 
 	def validate_asset_not_disposed(self):
 		status, disposal_date = frappe.db.get_value("Asset", self.asset, ["status", "disposal_date"])
