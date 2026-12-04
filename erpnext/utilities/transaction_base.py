@@ -734,7 +734,8 @@ def get_values_changed_since(row, previous) -> dict:
 
 		old_value = previous.get(df.fieldname)
 		if df.fieldtype in numeric_fieldtypes:
-			is_changed = flt(value) != flt(old_value)
+			precision = row.precision(df.fieldname)
+			is_changed = flt(value, precision) != flt(old_value, precision)
 		else:
 			is_changed = cstr(value) != cstr(old_value)
 
