@@ -1587,7 +1587,7 @@ class MaterialConsumptionForManufactureStockEntry(ManufactureStockEntry):
 		self.validate_alternative_items()
 
 	def validate_material_consumption_enabled(self):
-		# with it off, Manufacture backflushes the full BOM share again
+		# with it off, Manufacture does not account for consumption entries
 		if not frappe.db.get_single_value("Manufacturing Settings", "material_consumption"):
 			frappe.throw(_("Material Consumption is not set in Manufacturing Settings."))
 
