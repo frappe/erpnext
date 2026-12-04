@@ -351,8 +351,27 @@ class TestMaintenanceVisit(ERPNextTestSuite):
 
 		self.assertEqual(visit.purposes[0].serial_no, serial.name)
 
+	def test_visit_skips_default_address_the_user_cannot_read(self):
+		from frappe.core.doctype.user_permission.test_user_permission import create_user
 
-def make_maintenance_visit():
+		frappe.get_doc(
+			doctype="Address",
+			address_title="_Test Customer",
+			address_type="Billing",
+			address_line1="1 Main Street",
+			city="Pune",
+			country="India",
+			is_primary_address=1,
+			links=[{"link_doctype": "Customer", "link_name": "_Test Customer"}],
+		).insert()
+		user = create_user("maintenance-manager@example.com", "Maintenance Manager")
+		with self.set_user(user.name):
+			visit = make_maintenance_visit(ignore_permissions=False)
+
+		self.assertFalse(visit.customer_address)
+
+
+def make_maintenance_visit(ignore_permissions=True):
 	mv = frappe.new_doc("Maintenance Visit")
 	mv.company = "_Test Company"
 	mv.customer = "_Test Customer"
@@ -369,6 +388,6 @@ def make_maintenance_visit():
 			"service_person": "_Test Sales Person",
 		},
 	)
-	mv.insert(ignore_permissions=True)
+	mv.insert(ignore_permissions=ignore_permissions)
 
 	return mv
