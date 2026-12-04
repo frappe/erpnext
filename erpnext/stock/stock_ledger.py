@@ -1124,7 +1124,7 @@ class update_entries_after:
 		self._sle_batch.update({row.name: row for row in get_sle_entries_by_names(missing)})
 		self._sle_batch = {name: self._sle_batch[name] for name in names if name in self._sle_batch}
 
-		return self._sle_batch.pop(queued_sle.name, None)
+		return self._sle_batch.pop(queued_sle.name, None) or get_renamed_sle(queued_sle)
 
 	def sort_sles(self, sles):
 		return sorted(
@@ -2662,6 +2662,25 @@ def get_sle_entries_by_names(names):
 		{"names": names},
 		as_dict=1,
 	)
+
+
+def get_renamed_sle(queued_sle):
+	"""Fetch and lock a queued entry that `rename_gle_sle_docs` renamed after it was queued."""
+	sle = frappe.qb.DocType("Stock Ledger Entry")
+	rows = (
+		frappe.qb.from_(sle)
+		.select(sle.star, sle.posting_datetime.as_("timestamp"))
+		.where(
+			(sle.item_code == queued_sle.item_code)
+			& (sle.warehouse == queued_sle.warehouse)
+			& (sle.posting_datetime == queued_sle.posting_datetime)
+			& (sle.creation == queued_sle.creation)
+			& (sle.is_cancelled == 0)
+		)
+		.for_update()
+		.run(as_dict=True)
+	)
+	return rows[0] if rows else None
 
 
 def get_sle_by_voucher_detail_no(voucher_detail_no):
