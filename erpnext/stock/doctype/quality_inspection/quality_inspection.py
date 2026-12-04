@@ -328,15 +328,17 @@ class QualityInspection(Document):
 					)
 				)
 
-				if self.child_row_reference:
-					query = query.where(child_doc.name == self.child_row_reference)
-				elif self.batch_no and self.docstatus < 2:
-					query = query.where(child_doc.batch_no == self.batch_no)
+				if self.batch_no and self.docstatus < 2:
+					has_batch, has_no_batch = self.get_row_batch_conditions(child_doc)
+					query = query.where(has_batch | has_no_batch)
 
 				if self.docstatus == 2 or remove_reference:
 					query = query.where(child_doc.quality_inspection == self.name)
 				else:
 					query = query.where(IfNull(child_doc.quality_inspection, "").isin(["", self.name]))
+
+				if self.child_row_reference:
+					query = query.where(child_doc.name == self.child_row_reference)
 
 				query.run()
 
