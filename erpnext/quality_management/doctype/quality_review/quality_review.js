@@ -5,7 +5,7 @@ frappe.ui.form.on("Quality Review", {
 	goal: function (frm) {
 		frappe.db.get_doc("Quality Goal", frm.doc.goal).then((goal) => {
 			frm.clear_table("reviews");
-			for (const d of goal.objectives || []) {
+			for (const d of goal.objectives) {
 				frm.add_child("reviews", { objective: d.objective, target: d.target, uom: d.uom });
 			}
 			frm.refresh();
