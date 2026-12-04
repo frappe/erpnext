@@ -336,7 +336,7 @@ class TransactionBase(StatusUpdater):
 		if party and self.has_value_changed(party_field):
 			self.set_values_not_sent(
 				{
-					"customer_address": get_default_address(party_type, party),
+					"customer_address": self.get_readable_default_address(party_type, party),
 					"contact_person": get_default_contact(party_type, party),
 				}
 			)
@@ -348,6 +348,12 @@ class TransactionBase(StatusUpdater):
 			)
 
 		self.set_contact_details()
+
+	def get_readable_default_address(self, party_type: str, party: str) -> str | None:
+		"""The party's default address, skipped when the user may not read it."""
+		address = get_default_address(party_type, party)
+		if self.flags.ignore_permissions or frappe.has_permission("Address", "read", address):
+			return address
 
 	def set_contact_details(self) -> None:
 		"""Contact fields follow the contact person, as the form does."""
