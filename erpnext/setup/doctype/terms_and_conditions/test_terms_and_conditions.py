@@ -436,6 +436,22 @@ class TestTermsTransactionValidation(IntegrationTestCase):
 		sales_order = make_sales_order()
 		self.assertFalse(sales_order.tc_name)
 
+	def test_transaction_saves_when_user_cannot_read_terms(self):
+		from frappe.core.doctype.user_permission.test_user_permission import create_user
+
+		from erpnext.selling.doctype.sales_order.test_sales_order import make_sales_order
+
+		terms = frappe.get_doc(
+			doctype="Terms and Conditions", title="Unreadable sales terms", selling=1, terms="Terms"
+		).insert()
+		user = create_user("terms-maintenance-user@example.com", "Maintenance User")
+		sales_order = make_sales_order(do_not_save=True)
+		sales_order.tc_name = terms.name
+		with self.set_user(user.name):
+			sales_order.insert()
+
+		self.assertFalse(sales_order.terms)
+
 	def test_render_cannot_bypass_flags_with_client_docstatus(self):
 		terms = frappe.get_doc(
 			doctype="Terms and Conditions",
