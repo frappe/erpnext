@@ -1617,6 +1617,7 @@ def get_returned_receipts_with_invoice_debit_notes(return_receipts):
 		.where(
 			(receipt.name.isin(list(return_receipts)))
 			& (receipt.is_return == 1)
+			& (return_item.purchase_receipt_item != "")
 			& (invoice_item.docstatus == 1)
 			& is_invoice_debit_note(invoice, invoice_item)
 		)
