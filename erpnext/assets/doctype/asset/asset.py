@@ -238,9 +238,9 @@ class Asset(AccountsController):
 			update_modified=False,
 		)
 		if self.calculate_depreciation:
-			self.set_depreciation_rate()
 			for d in self.finance_books:
 				d.db_set("value_after_depreciation", self.value_after_depreciation)
+			self.set_depreciation_rate()
 		else:
 			self.finance_books = []
 
@@ -698,14 +698,29 @@ class Asset(AccountsController):
 		asset_movement.submit()
 
 	def set_depreciation_rate(self):
+		before = self.get_doc_before_save()
 		for d in self.get("finance_books"):
 			self.validate_asset_finance_books(d)
+			previous = before and next((row for row in before.finance_books if row.name == d.name), None)
+			keep_rate = not self.is_unchanged_derived_rate(d, previous, before)
+			d.rate_of_depreciation = flt(self.get_depreciation_rate(d, on_validate=keep_rate))
 			d.db_set(
-				"is_rate_of_depreciation_entered",
-				self.is_entered_depreciation_rate(d),
+				{
+					"rate_of_depreciation": d.rate_of_depreciation,
+					"is_rate_of_depreciation_entered": self.is_entered_depreciation_rate(d),
+				},
 				update_modified=False,
 			)
-			d.rate_of_depreciation = self.get_depreciation_rate(d, on_validate=True)
+
+	@staticmethod
+	def is_unchanged_derived_rate(row, previous, before) -> bool:
+		# Re-derive it from the current salvage and life, as the form does
+		return (
+			bool(previous)
+			and not row.is_rate_of_depreciation_entered
+			and not _has_changed(row, previous, "rate_of_depreciation")
+			and not before.is_entered_depreciation_rate(previous)
+		)
 
 	def validate_asset_finance_books(self, row):
 		row.expected_value_after_useful_life = flt(

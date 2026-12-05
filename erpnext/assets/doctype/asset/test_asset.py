@@ -1809,7 +1809,10 @@ class TestDepreciationMethods(AssetSetup):
 			frequency_of_depreciation=12,
 		)
 
-		self.assertEqual(asset.finance_books[0].rate_of_depreciation, 50.0)
+		finance_book = asset.finance_books[0]
+		self.assertEqual(
+			frappe.db.get_value(finance_book.doctype, finance_book.name, "rate_of_depreciation"), 50.0
+		)
 
 		expected_schedules = [
 			["2030-12-31", 50000.0, 50000.0],
@@ -1827,6 +1830,29 @@ class TestDepreciationMethods(AssetSetup):
 		]
 
 		self.assertEqual(schedules, expected_schedules)
+
+		# A derived rate follows a later salvage change
+		asset.reload()
+		asset.finance_books[0].expected_value_after_useful_life = 21600
+		asset.save()
+		self.assertEqual(
+			frappe.db.get_value(finance_book.doctype, finance_book.name, "rate_of_depreciation"), 40.0
+		)
+		self.assertEqual(get_depr_schedule(asset.name, "Draft")[0].depreciation_amount, 40000.0)
+
+		# and a net amount change, with the salvage percentage synced
+		asset.net_purchase_amount = 200000
+		asset.save()
+		self.assertEqual(
+			frappe.db.get_value(finance_book.doctype, finance_book.name, "rate_of_depreciation"), 40.0
+		)
+
+		# and is kept when the salvage value is cleared
+		asset.finance_books[0].expected_value_after_useful_life = 0
+		asset.save()
+		self.assertEqual(
+			frappe.db.get_value(finance_book.doctype, finance_book.name, "rate_of_depreciation"), 40.0
+		)
 
 	# WDV: Written Down Value method
 	def test_pro_rata_depreciation_entry_for_wdv(self):
