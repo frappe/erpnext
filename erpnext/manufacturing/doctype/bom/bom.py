@@ -1,16 +1,16 @@
 # Copyright (c) 2022, Frappe Technologies Pvt. Ltd. and Contributors
 # License: GNU General Public License v3. See license.txt
 
+import functools
 import re
 from collections import deque
+from operator import itemgetter
 
 import frappe
 from frappe import _, bold
-from frappe.model.document import Document
-from frappe.query_builder import Field
-from frappe.query_builder.functions import Count, IfNull, Max, Min, NullIf, Sum
-from frappe.utils import cint, cstr, flt, get_link_to_form, parse_json, today
-from frappe.utils.caching import request_cache
+from frappe.core.doctype.version.version import get_diff
+from frappe.model.mapper import get_mapped_doc
+from frappe.utils import cint, cstr, flt, get_link_to_form, today
 from frappe.website.website_generator import WebsiteGenerator
 
 import erpnext
@@ -19,32 +19,6 @@ from erpnext.stock.doctype.item.item import _get_item_details
 from erpnext.stock.get_item_details import get_conversion_factor, get_price_list_rate
 
 form_grid_templates = {"items": "templates/form_grid/item_grid.html"}
-
-
-# Backward-compatible re-exports: these were moved to mapper.py / services/.
-# Re-importing here preserves whitelist dotted-paths and external imports.
-from erpnext.manufacturing.doctype.bom.mapper import (
-	get_bom_diff,
-	get_children,
-	item_query,
-	make_variant_bom,
-)
-from erpnext.manufacturing.doctype.bom.services.costing import (
-	BOMCostingService,
-	get_secondary_process_loss_qty,
-)
-from erpnext.manufacturing.doctype.bom.services.exploded_items import (
-	BOMExplodedItemsService,
-)
-from erpnext.manufacturing.doctype.bom.services.operations_cost import (
-	add_additional_cost,
-	add_non_stock_items_cost,
-	add_operating_cost_component_wise,
-	add_operations_cost,
-	get_component_account,
-	get_op_cost_from_sub_assemblies,
-	get_secondary_items_from_sub_assemblies,
-)
 
 
 class BOMRecursionError(frappe.ValidationError):
@@ -137,35 +111,28 @@ class BOM(WebsiteGenerator):
 		from erpnext.manufacturing.doctype.bom_explosion_item.bom_explosion_item import BOMExplosionItem
 		from erpnext.manufacturing.doctype.bom_item.bom_item import BOMItem
 		from erpnext.manufacturing.doctype.bom_operation.bom_operation import BOMOperation
-		from erpnext.manufacturing.doctype.bom_secondary_item.bom_secondary_item import BOMSecondaryItem
+		from erpnext.manufacturing.doctype.bom_scrap_item.bom_scrap_item import BOMScrapItem
 
 		allow_alternative_item: DF.Check
 		amended_from: DF.Link | None
-		backflush_based_on: DF.Literal["", "BOM", "Material Transferred for Manufacture"]
 		base_operating_cost: DF.Currency
 		base_raw_material_cost: DF.Currency
-		base_secondary_items_cost: DF.Currency
+		base_scrap_material_cost: DF.Currency
 		base_total_cost: DF.Currency
 		bom_creator: DF.Link | None
 		bom_creator_item: DF.Data | None
 		buying_price_list: DF.Link | None
 		company: DF.Link
 		conversion_rate: DF.Float
-		cost_allocation: DF.Currency
-		cost_allocation_per: DF.Percent
 		currency: DF.Link
-		default_source_warehouse: DF.Link | None
-		default_target_warehouse: DF.Link | None
-		description: DF.TextEditor | None
+		description: DF.SmallText | None
 		exploded_items: DF.Table[BOMExplosionItem]
 		fg_based_operating_cost: DF.Check
-		formula_tolerance: DF.Percent
 		has_variants: DF.Check
 		image: DF.AttachImage | None
 		inspection_required: DF.Check
 		is_active: DF.Check
 		is_default: DF.Check
-		is_phantom_bom: DF.Check
 		item: DF.Link
 		item_name: DF.Data | None
 		items: DF.Table[BOMItem]
@@ -183,9 +150,9 @@ class BOM(WebsiteGenerator):
 		rm_cost_as_per: DF.Literal["Valuation Rate", "Last Purchase Rate", "Price List"]
 		route: DF.SmallText | None
 		routing: DF.Link | None
-		secondary_items: DF.Table[BOMSecondaryItem]
-		secondary_items_cost: DF.Currency
-		set_qty_based_on_percentage: DF.Check
+		scrap_items: DF.Table[BOMScrapItem]
+		scrap_material_cost: DF.Currency
+		set_rate_of_sub_assembly_item_based_on_bom: DF.Check
 		show_in_website: DF.Check
 		show_items: DF.Check
 		show_operations: DF.Check
@@ -207,13 +174,28 @@ class BOM(WebsiteGenerator):
 
 	def autoname(self):
 		# ignore amended documents while calculating current index
+
 		search_key = f"{self.doctype}-{self.item}%"
 		existing_boms = frappe.get_all(
 			"BOM", filters={"name": search_key, "amended_from": ["is", "not set"]}, pluck="name"
 		)
 
 		index = self.get_index_for_bom(existing_boms)
-		name = self._build_bom_name(index)
+
+		prefix = self.doctype
+		suffix = "%.3i" % index  # convert index to string (1 -> "001")
+		bom_name = f"{prefix}-{self.item}-{suffix}"
+
+		if len(bom_name) <= 140:
+			name = bom_name
+		else:
+			# since max characters for name is 140, remove enough characters from the
+			# item name to fit the prefix, suffix and the separators
+			truncated_length = 140 - (len(prefix) + len(suffix) + 2)
+			truncated_item_name = self.item[:truncated_length]
+			# if a partial word is found after truncate, remove the extra characters
+			truncated_item_name = truncated_item_name.rsplit(" ", 1)[0]
+			name = f"{prefix}-{truncated_item_name}-{suffix}"
 
 		if frappe.db.exists("BOM", name):
 			existing_boms = frappe.get_all(
@@ -221,25 +203,10 @@ class BOM(WebsiteGenerator):
 			)
 
 			index = self.get_index_for_bom(existing_boms)
-			name = f"{self.doctype}-{self.item}-{'%.3i' % index}"
+			suffix = "%.3i" % index
+			name = f"{prefix}-{self.item}-{suffix}"
 
 		self.name = name
-
-	def _build_bom_name(self, index):
-		prefix = self.doctype
-		suffix = "%.3i" % index  # convert index to string (1 -> "001")
-		bom_name = f"{prefix}-{self.item}-{suffix}"
-
-		if len(bom_name) <= 140:
-			return bom_name
-
-		# since max characters for name is 140, remove enough characters from the
-		# item name to fit the prefix, suffix and the separators
-		truncated_length = 140 - (len(prefix) + len(suffix) + 2)
-		truncated_item_name = self.item[:truncated_length]
-		# if a partial word is found after truncate, remove the extra characters
-		truncated_item_name = truncated_item_name.rsplit(" ", 1)[0]
-		return f"{prefix}-{truncated_item_name}-{suffix}"
 
 	def get_index_for_bom(self, existing_boms):
 		index = 1
@@ -251,20 +218,9 @@ class BOM(WebsiteGenerator):
 	def onload(self):
 		super().onload()
 
-		self.set_onload_for_multi_level_bom()
-		# the form previews these per batch, as is_costed_per_batch does
-		operations = list({row.operation for row in self.operations if row.operation})
-		self.set_onload(
-			"batch_based_operations",
-			operations
-			and frappe.get_all(
-				"Operation",
-				filters={"name": ("in", operations), "create_job_card_based_on_batch_size": 1},
-				pluck="name",
-			),
-		)
+		self.set_onload_for_muulti_level_bom()
 
-	def set_onload_for_multi_level_bom(self):
+	def set_onload_for_muulti_level_bom(self):
 		use_multi_level_bom = frappe.db.get_value(
 			"Property Setter",
 			{"field_name": "use_multi_level_bom", "doc_type": "Work Order", "property": "default"},
@@ -296,44 +252,21 @@ class BOM(WebsiteGenerator):
 
 		return index
 
-	def before_validate(self):
-		for item in self.items:
-			if not item.conversion_factor:
-				item.conversion_factor = (
-					frappe.get_value(
-						"UOM Conversion Detail",
-						{"parent": item.item_code, "uom": item.uom},
-						"conversion_factor",
-					)
-					or 1
-				)
-
 	def validate(self):
 		self.route = frappe.scrub(self.name).replace("_", "-")
 
 		if not self.company:
 			frappe.throw(_("Please select a Company first."), title=_("Mandatory"))
 
-		self._validate_setup()
-		self._validate_materials_and_cost()
-		self._validate_uoms_and_goods()
-
-	def _validate_setup(self):
-		self.validate_operations_enabled_in_manufacturing_settings()
 		self.clear_operations()
 		self.clear_inspection()
 		self.validate_main_item()
 		self.validate_currency()
-		self.set_operation_finished_goods()
-		self.set_materials_based_on_operation_bom()
 		self.set_conversion_rate()
 		self.set_plc_conversion_rate()
 		self.validate_uom_is_interger()
-
-	def _validate_materials_and_cost(self):
-		self.set_qty_from_percentage()
 		self.set_bom_material_details()
-		self.set_secondary_items_details()
+		self.set_bom_scrap_items_detail()
 		self.validate_materials()
 		self.validate_transfer_against()
 		self.set_routing_operations()
@@ -342,162 +275,9 @@ class BOM(WebsiteGenerator):
 		self.calculate_cost()
 		self.update_exploded_items(save=False)
 		self.update_cost(update_parent=False, from_child_bom=True, update_hour_rate=False, save=False)
-
-	def _validate_uoms_and_goods(self):
 		self.set_process_loss_qty()
-		self.validate_uoms()
+		self.validate_scrap_items()
 		self.set_default_uom()
-		self.validate_semi_finished_goods()
-		self.validate_batch_split_operations()
-		self.validate_secondary_items()
-		self.validate_secondary_items_cost()
-		self.validate_total_cost_allocation()
-
-	def set_operation_finished_goods(self):
-		"""Fill each operation's FG item where it is unambiguous: the final operation produces
-		this BOM's item, an operation with a BOM produces that BOM's item. Runs before
-		set_materials_based_on_operation_bom so derived rows get their materials expanded."""
-		if not self.track_semi_finished_goods:
-			return
-
-		for row in self.operations:
-			if row.bom_no and not row.finished_good:
-				row.finished_good = frappe.get_cached_value("BOM", row.bom_no, "item")
-
-		self.set_default_last_step()
-
-		for row in self.operations:
-			if row.is_final_finished_good and not row.finished_good:
-				row.finished_good = self.item
-
-	def set_default_last_step(self):
-		if not self.operations or any(row.is_final_finished_good for row in self.operations):
-			return
-
-		makes_bom_item = [row for row in self.operations if row.finished_good == self.item]
-		if len(makes_bom_item) == 1:
-			makes_bom_item[0].is_final_finished_good = 1
-		elif not makes_bom_item and not self.operations[-1].finished_good:
-			self.operations[-1].is_final_finished_good = 1
-
-	def validate_semi_finished_goods(self):
-		if not self.track_semi_finished_goods or not self.operations:
-			return
-
-		problems = self.get_output_item_problems() + self.get_last_step_problems()
-		if self.docstatus == 1:
-			problems.extend(self.get_raw_material_problems())
-
-		if problems:
-			frappe.throw(problems, title=_("Fix These Steps"), as_list=True)
-
-	def get_step_label(self, row):
-		return _("Step {0} ({1})").format(row.idx, bold(row.operation))
-
-	def get_output_item_problems(self):
-		problems = []
-		for row in self.operations:
-			if not row.finished_good:
-				problems.append(
-					_("{0}: choose the Output Item, that is the item this step makes.").format(
-						self.get_step_label(row)
-					)
-				)
-			elif row.is_final_finished_good and row.finished_good != self.item:
-				problems.append(
-					_("{0}: this is the Last Step, so its Output Item must be {1}.").format(
-						self.get_step_label(row), bold(self.item)
-					)
-				)
-
-		return problems
-
-	def get_last_step_problems(self):
-		last_steps = [row for row in self.operations if row.is_final_finished_good]
-		if not last_steps:
-			return [
-				_("Tick Last Step on the step that makes {0}. Its Output Item must be {0}.").format(
-					bold(self.item)
-				)
-			]
-
-		if len(last_steps) > 1:
-			return [
-				_("Only one step can be the Last Step, but it is ticked on steps {0}.").format(
-					", ".join(str(row.idx) for row in last_steps)
-				)
-			]
-
-		return []
-
-	def get_raw_material_problems(self):
-		steps_with_materials = {cint(row.operation_row_id) for row in self.items if row.operation_row_id}
-
-		return [
-			_(
-				"{0} has no raw materials. Click Add Raw Materials for this step in the Steps section, or select a BOM for its output item {1}."
-			).format(self.get_step_label(row), bold(row.finished_good))
-			for row in self.operations
-			if row.finished_good and not row.bom_no and row.idx not in steps_with_materials
-		]
-
-	def validate_batch_split_operations(self):
-		for row in self.operations:
-			if not row.get("batch_split"):
-				continue
-
-			if not self.track_semi_finished_goods:
-				frappe.throw(
-					_(
-						"Row #{0}: Batch Split is only supported when 'Produce Item per Operation' is enabled."
-					).format(row.idx)
-				)
-
-			if flt(row.weight_per_piece) <= 0:
-				frappe.throw(
-					_("Row #{0}: Weight Per Piece is required for the Batch Split operation {1}.").format(
-						row.idx, bold(row.operation)
-					)
-				)
-
-			if row.finished_good:
-				item_details = frappe.get_cached_value(
-					"Item", row.finished_good, ["has_batch_no", "create_new_batch"], as_dict=1
-				)
-				if not item_details.has_batch_no or not item_details.create_new_batch:
-					frappe.throw(
-						_(
-							"Row #{0}: The item {1} must have 'Has Batch No' and 'Automatically Create New Batch' enabled as the operation {2} is marked as Batch Split."
-						).format(row.idx, bold(row.finished_good), bold(row.operation))
-					)
-
-	def validate_secondary_items(self):
-		seen_items = set()
-		for item in self.secondary_items:
-			# every consumer merges secondary rows by item and type, so duplicates cannot
-			# keep their own quantities, percentages or valuation mode
-			key = (item.item_code, item.secondary_item_type or "")
-			if key in seen_items:
-				frappe.throw(
-					_(
-						"Row #{0}: Item {1} is already added with the same Type in the Secondary Items table."
-					).format(item.idx, get_link_to_form("Item", item.item_code))
-				)
-			seen_items.add(key)
-
-			if item.valuation_type != "Valuation Rate" and item.item_code == self.item:
-				frappe.throw(
-					_(
-						"Row #{0}: Finished Good Item {1} cannot be added in the Secondary Items table."
-					).format(item.idx, get_link_to_form("Item", item.item_code))
-				)
-
-			if item.process_loss_per >= 100:
-				frappe.throw(
-					_("Row #{0}: Process Loss Percentage should be less than 100% for {1} Item {2}").format(
-						item.idx, item.secondary_item_type, get_link_to_form("Item", item.item_code)
-					)
-				)
 
 	def set_default_uom(self):
 		if not self.get("items"):
@@ -552,39 +332,6 @@ class BOM(WebsiteGenerator):
 		doc = frappe.get_doc("BOM Creator", self.bom_creator)
 		doc.set_status(save=True)
 
-	def set_fg_cost_allocation(self):
-		self.cost_allocation_per = flt(self.cost_allocation_per)
-		total_secondary_items_per = 0
-		own_cost = 0
-		for item in self.secondary_items:
-			if item.valuation_type in ("Valuation Rate", "Manual"):
-				item.cost_allocation_per = 0
-				own_cost += flt(item.cost)
-			total_secondary_items_per += flt(item.cost_allocation_per)
-
-		self.cost_allocation_per = flt(100 - total_secondary_items_per, self.precision("cost_allocation_per"))
-
-		self.cost_allocation = flt(
-			(self.raw_material_cost - own_cost) * self.cost_allocation_per / 100,
-			self.precision("cost_allocation"),
-		)
-
-	def validate_secondary_items_cost(self):
-		if flt(self.secondary_items_cost) > flt(self.raw_material_cost):
-			frappe.throw(
-				_("The cost of the secondary items cannot exceed the raw material cost of {0}.").format(
-					frappe.bold(flt(self.raw_material_cost))
-				)
-			)
-
-	def validate_total_cost_allocation(self):
-		total_cost_allocation_per = flt(self.cost_allocation_per)
-		for item in self.secondary_items:
-			total_cost_allocation_per += flt(item.cost_allocation_per)
-
-		if flt(total_cost_allocation_per, self.precision("cost_allocation_per")) != 100:
-			frappe.throw(_("Cost allocation between finished goods and secondary items should equal 100%"))
-
 	def on_update_after_submit(self):
 		self.validate_bom_links()
 		self.manage_default_bom()
@@ -605,35 +352,31 @@ class BOM(WebsiteGenerator):
 		self.set_operations_from_routing()
 
 	def set_operations_from_routing(self):
-		if not self.routing:
-			return
+		if self.routing:
+			self.set("operations", [])
+			fields = [
+				"sequence_id",
+				"operation",
+				"workstation",
+				"workstation_type",
+				"description",
+				"time_in_mins",
+				"batch_size",
+				"operating_cost",
+				"idx",
+				"hour_rate",
+				"set_cost_based_on_bom_qty",
+				"fixed_time",
+			]
 
-		self.set("operations", [])
-		for row in frappe.get_all(
-			"BOM Operation",
-			fields=self._get_routing_fields(),
-			filters={"parenttype": "Routing", "parent": self.routing},
-			order_by="sequence_id, idx",
-		):
-			child = self.append("operations", row)
-			child.hour_rate = flt(row.hour_rate / self.conversion_rate, child.precision("hour_rate"))
-
-	@staticmethod
-	def _get_routing_fields():
-		return [
-			"sequence_id",
-			"operation",
-			"workstation",
-			"workstation_type",
-			"description",
-			"time_in_mins",
-			"batch_size",
-			"operating_cost",
-			"idx",
-			"hour_rate",
-			"set_cost_based_on_bom_qty",
-			"fixed_time",
-		]
+			for row in frappe.get_all(
+				"BOM Operation",
+				fields=fields,
+				filters={"parenttype": "Routing", "parent": self.routing},
+				order_by="sequence_id, idx",
+			):
+				child = self.append("operations", row)
+				child.hour_rate = flt(row.hour_rate / self.conversion_rate, child.precision("hour_rate"))
 
 	def set_bom_material_details(self):
 		for item in self.get("items"):
@@ -656,9 +399,6 @@ class BOM(WebsiteGenerator):
 					"conversion_factor": item.conversion_factor,
 					"sourced_by_supplier": item.sourced_by_supplier,
 					"do_not_explode": item.do_not_explode,
-					"set_rate_of_sub_assembly_item_based_on_bom": item.set_rate_of_sub_assembly_item_based_on_bom,
-					"source_warehouse": item.source_warehouse or self.default_source_warehouse,
-					"fetch_rate": True,
 				}
 			)
 
@@ -666,13 +406,13 @@ class BOM(WebsiteGenerator):
 				if not item.get(r):
 					item.set(r, ret[r])
 
-	def set_secondary_items_details(self):
-		for item in self.get("secondary_items"):
+	def set_bom_scrap_items_detail(self):
+		for item in self.get("scrap_items"):
 			args = {
 				"item_code": item.item_code,
 				"company": self.company,
-				"uom": item.uom,
-				"fetch_rate": False,
+				"scrap_items": True,
+				"bom_no": "",
 			}
 			ret = self.get_bom_material_detail(args)
 			for key, value in ret.items():
@@ -680,12 +420,19 @@ class BOM(WebsiteGenerator):
 					item.set(key, value)
 
 	@frappe.whitelist()
-	def get_bom_material_detail(self, args: dict | str | None = None):
+	def get_bom_material_detail(self, args=None):
 		"""Get raw material details like uom, desc and rate"""
-		args = self._normalize_material_args(args)
+		if not args:
+			args = frappe.form_dict.get("args")
+
+		if isinstance(args, str):
+			import json
+
+			args = json.loads(args)
+
 		item = self.get_item_det(args["item_code"])
 
-		args["bom_no"] = args.get("bom_no") or item and cstr(item["default_bom"]) or ""
+		args["bom_no"] = args["bom_no"] or item and cstr(item["default_bom"]) or ""
 		args["transfer_for_manufacture"] = (
 			cstr(args.get("include_item_in_manufacturing", ""))
 			or item
@@ -696,22 +443,7 @@ class BOM(WebsiteGenerator):
 
 		# the form may send a stale price list exchange rate
 		self.set_plc_conversion_rate()
-		rate = self.get_rm_rate(args) if args.get("fetch_rate") else 0
-		return self._build_rm_detail(args, item, rate)
-
-	@staticmethod
-	def _normalize_material_args(kwargs):
-		if not kwargs:
-			kwargs = frappe.form_dict.get("args")
-
-		if isinstance(kwargs, str):
-			import json
-
-			kwargs = frappe.parse_json(kwargs)
-
-		return kwargs
-
-	def _build_rm_detail(self, args, item, rate):
+		rate = self.get_rm_rate(args)
 		ret_item = {
 			"item_name": item and args["item_name"] or "",
 			"description": item and args["description"] or "",
@@ -720,9 +452,6 @@ class BOM(WebsiteGenerator):
 			"uom": args["uom"] if args.get("uom") else item and args["stock_uom"] or "",
 			"conversion_factor": args["conversion_factor"] if args.get("conversion_factor") else 1,
 			"bom_no": args["bom_no"],
-			"is_phantom_item": frappe.get_value("BOM", args["bom_no"], "is_phantom_bom")
-			if args["bom_no"]
-			else 0,
 			"rate": rate,
 			"qty": args.get("qty") or args.get("stock_qty") or 1,
 			"stock_qty": args.get("stock_qty") or args.get("qty") or 1,
@@ -731,13 +460,123 @@ class BOM(WebsiteGenerator):
 			"sourced_by_supplier": args.get("sourced_by_supplier", 0),
 		}
 
-		if ret_item["is_phantom_item"]:
-			ret_item["do_not_explode"] = 0
-
 		if args.get("do_not_explode"):
 			ret_item["bom_no"] = ""
 
 		return ret_item
+
+	def validate_bom_currency(self, item):
+		if item.get("bom_no") and frappe.db.get_value("BOM", item.get("bom_no"), "currency") != self.currency:
+			frappe.throw(
+				_("Row {0}: Currency of the BOM #{1} should be equal to the selected currency {2}").format(
+					item.idx, item.bom_no, self.currency
+				)
+			)
+
+	def get_rm_rate(self, arg, notify=True):
+		"""Get raw material rate as per selected method, if bom exists takes bom cost"""
+		rate = 0
+		if not self.rm_cost_as_per:
+			self.rm_cost_as_per = "Valuation Rate"
+
+		if arg.get("scrap_items"):
+			rate = get_valuation_rate(arg)
+		elif arg:
+			# Customer Provided parts and Supplier sourced parts will have zero rate
+			if not frappe.db.get_value("Item", arg["item_code"], "is_customer_provided_item") and not arg.get(
+				"sourced_by_supplier"
+			):
+				if arg.get("bom_no") and self.set_rate_of_sub_assembly_item_based_on_bom:
+					rate = flt(self.get_bom_unitcost(arg["bom_no"])) * (arg.get("conversion_factor") or 1)
+				else:
+					rate = get_bom_item_rate(arg, self)
+					if self.rm_cost_as_per == "Price List":
+						rate = flt(rate) * flt(self.plc_conversion_rate or 1)
+
+					if not rate:
+						if self.rm_cost_as_per == "Price List":
+							frappe.msgprint(
+								_("Price not found for item {0} in price list {1}").format(
+									arg["item_code"], self.buying_price_list
+								),
+								alert=True,
+							)
+						elif notify:
+							frappe.msgprint(
+								_("{0} not found for item {1}").format(self.rm_cost_as_per, arg["item_code"]),
+								alert=True,
+							)
+		return flt(rate) / (self.conversion_rate or 1)
+
+	@frappe.whitelist()
+	def update_cost(self, update_parent=True, from_child_bom=False, update_hour_rate=True, save=True):
+		if cint(save) and not self.is_new():
+			self.load_from_db()
+			self.check_permission("write")
+
+		self._update_cost(
+			update_parent=cint(update_parent) and cint(save),
+			from_child_bom=from_child_bom,
+			update_hour_rate=update_hour_rate,
+			save=cint(save),
+		)
+
+	def _update_cost(self, update_parent=True, from_child_bom=False, update_hour_rate=True, save=True):
+		if self.docstatus == 2:
+			return
+
+		self.flags.cost_updated = False
+		existing_costs = (self.total_cost, self.base_total_cost)
+
+		if self.docstatus == 1:
+			self.flags.ignore_validate_update_after_submit = True
+
+		self.set_plc_conversion_rate()
+		self.calculate_cost(save_updates=save, update_hour_rate=update_hour_rate)
+
+		if save:
+			self.db_update()
+
+		# update parent BOMs
+		if update_parent and (self.total_cost, self.base_total_cost) != existing_costs:
+			parent_boms = frappe.db.sql_list(
+				"""select distinct parent from `tabBOM Item`
+				where bom_no = %s and docstatus=1 and parenttype='BOM'""",
+				self.name,
+			)
+
+			for bom in parent_boms:
+				frappe.get_doc("BOM", bom)._update_cost(from_child_bom=True)
+
+		if not from_child_bom:
+			msg = "Cost Updated"
+			if not self.flags.cost_updated:
+				msg = "No changes in cost found"
+
+			frappe.msgprint(_(msg), alert=True)
+
+	def update_parent_cost(self):
+		if self.total_cost:
+			cost = self.total_cost / get_good_qty(self)
+
+			bom_item = frappe.qb.DocType("BOM Item")
+			(
+				frappe.qb.update(bom_item)
+				.set(bom_item.rate, cost)
+				.set(bom_item.amount, bom_item.stock_qty * cost)
+				.where(
+					(bom_item.bom_no == self.name) & (bom_item.docstatus < 2) & (bom_item.parenttype == "BOM")
+				)
+			).run()
+
+	def get_bom_unitcost(self, bom_no):
+		bom_table = frappe.qb.DocType("BOM")
+		bom = (
+			frappe.qb.from_(bom_table)
+			.select(bom_table.base_total_cost, bom_table.quantity, bom_table.process_loss_qty)
+			.where((bom_table.is_active == 1) & (bom_table.name == bom_no))
+		).run(as_dict=1)
+		return flt(bom[0].base_total_cost) / get_good_qty(bom[0]) if bom else 0
 
 	def manage_default_bom(self):
 		"""Uncheck others if current one is selected as default or
@@ -745,7 +584,12 @@ class BOM(WebsiteGenerator):
 		update default bom in item master
 		"""
 		if self.is_default and self.is_active:
-			self._set_as_default_bom()
+			from frappe.model.utils import set_default
+
+			set_default(self, "item")
+			item = frappe.get_doc("Item", self.item)
+			if item.default_bom != self.name:
+				frappe.db.set_value("Item", self.item, "default_bom", self.name)
 		elif (
 			not frappe.db.exists(dict(doctype="BOM", docstatus=1, item=self.item, is_default=1))
 			and self.is_active
@@ -754,14 +598,6 @@ class BOM(WebsiteGenerator):
 			frappe.db.set_value("Item", self.item, "default_bom", self.name)
 		else:
 			self._unset_default_bom()
-
-	def _set_as_default_bom(self):
-		from frappe.model.utils import set_default
-
-		set_default(self, "item")
-		item = frappe.get_doc("Item", self.item)
-		if item.default_bom != self.name:
-			frappe.db.set_value("Item", self.item, "default_bom", self.name)
 
 	def _unset_default_bom(self):
 		self.db_set("is_default", 0)
@@ -779,31 +615,9 @@ class BOM(WebsiteGenerator):
 
 		frappe.db.set_value("Item", self.item, "default_bom", next_default)
 
-	def validate_operations_enabled_in_manufacturing_settings(self):
-		if not self.with_operations or frappe.get_single_value(
-			"Manufacturing Settings", "enable_operations_and_job_cards"
-		):
-			return
-
-		doc_before_save = self.get_doc_before_save()
-		if doc_before_save and doc_before_save.with_operations:
-			return
-
-		frappe.throw(
-			_("Cannot enable {0} as {1} is disabled in {2}").format(
-				bold(self.meta.get_translated_label("with_operations")),
-				bold(_("Enable Operations & Job Cards")),
-				get_link_to_form("Manufacturing Settings", "Manufacturing Settings"),
-			),
-			title=_("Operations Not Enabled"),
-		)
-
 	def clear_operations(self):
 		if not self.with_operations:
 			self.set("operations", [])
-
-		if not self.with_operations and self.track_semi_finished_goods:
-			self.track_semi_finished_goods = 0
 
 	def clear_inspection(self):
 		if not self.inspection_required:
@@ -823,82 +637,6 @@ class BOM(WebsiteGenerator):
 		if not self.quantity:
 			frappe.throw(_("Quantity should be greater than 0"))
 
-	def set_qty_from_percentage(self):
-		if not self.set_qty_based_on_percentage or not self.get("items"):
-			return
-
-		if self.track_semi_finished_goods:
-			frappe.throw(
-				_(
-					"'Set Component Quantities Based On Percentage' cannot be used together with 'Produce Item per Operation', as the component rows are derived from the operation BOMs."
-				),
-				title=_("Invalid Formulation"),
-			)
-
-		percentage_rows = self.get("items")
-		for row in percentage_rows:
-			if not flt(row.percentage) and not row.is_balance_item:
-				frappe.throw(
-					_(
-						"Row #{0}: A Percentage is required for the Item {1} as 'Set Component Quantities Based On Percentage' is enabled."
-					).format(row.idx, bold(row.item_code)),
-					title=_("Invalid Formulation"),
-				)
-
-		self._set_balance_item_percentage(percentage_rows)
-		self._validate_total_percentage(percentage_rows)
-
-		for row in percentage_rows:
-			if not row.uom:
-				row.uom = frappe.get_cached_value("Item", row.item_code, "stock_uom")
-
-			row.qty = flt(
-				flt(row.percentage) / 100 * flt(self.quantity) * self._uom_factor_from_batch_uom(row),
-				row.precision("qty"),
-			)
-
-	def _validate_total_percentage(self, percentage_rows):
-		total = sum(flt(row.percentage) for row in percentage_rows)
-		if abs(total - 100) > 0.0001:
-			frappe.throw(
-				_(
-					"The percentages of the components must total 100%. The current total is {0}%. To fill the remaining percentage automatically, mark one component as Balance Item."
-				).format(flt(total)),
-				title=_("Invalid Formulation"),
-			)
-
-	def _set_balance_item_percentage(self, percentage_rows):
-		balance_rows = [row for row in percentage_rows if row.is_balance_item]
-		if not balance_rows:
-			return
-
-		if len(balance_rows) > 1:
-			frappe.throw(_("Only one component can be marked as Balance Item."))
-
-		remaining = 100 - sum(flt(row.percentage) for row in percentage_rows if not row.is_balance_item)
-		if remaining <= 0:
-			frappe.throw(
-				_(
-					"The other components already total {0}%, so no percentage remains for the Balance Item {1}."
-				).format(flt(100 - remaining), bold(balance_rows[0].item_code)),
-				title=_("Invalid Formulation"),
-			)
-
-		balance_rows[0].percentage = remaining
-
-	def _uom_factor_from_batch_uom(self, row):
-		from erpnext.stock.doctype.item.item import get_uom_conv_factor
-
-		factor = get_uom_conv_factor(self.uom, row.uom)
-		if not factor:
-			frappe.throw(
-				_(
-					"Row #{0}: The quantity of the Item {1} cannot be derived from its percentage because there is no UOM Conversion Factor from {2} to {3}."
-				).format(row.idx, bold(row.item_code), bold(self.uom), bold(row.uom))
-			)
-
-		return flt(factor)
-
 	def validate_currency(self):
 		if self.rm_cost_as_per == "Price List":
 			price_list_currency = frappe.db.get_value("Price List", self.buying_price_list, "currency")
@@ -910,7 +648,7 @@ class BOM(WebsiteGenerator):
 				)
 
 	def update_stock_qty(self):
-		for m in self.get("items") + self.get("secondary_items"):
+		for m in self.get("items"):
 			if not m.conversion_factor or self.has_stale_conversion_factor(m):
 				m.conversion_factor = flt(get_conversion_factor(m.item_code, m.uom)["conversion_factor"])
 			if m.uom and m.qty:
@@ -984,27 +722,16 @@ class BOM(WebsiteGenerator):
 			frappe.throw(_("Raw Materials cannot be blank."))
 
 		check_list = []
-		items = []
 		for m in self.get("items"):
 			if m.bom_no:
 				validate_production_bom(m.item_code, m.bom_no)
 			if flt(m.qty) <= 0:
 				frappe.throw(_("Quantity required for Item {0} in row {1}").format(m.item_code, m.idx))
 			check_list.append(m)
-			items.append(m.item_code)
 
-		if fixed_asset_items := frappe.db.get_all(
-			"Item", filters={"item_code": ("in", items), "is_fixed_asset": 1}, pluck="name"
-		):
-			frappe.throw(
-				_("Fixed Asset item {0} cannot be used in BOMs.").format(
-					", ".join(get_link_to_form("Item", item) for item in fixed_asset_items)
-				)
-			)
-
-		bom_items = {self.item, *items}
-		bom_items.update(d.item_code for d in self.get("secondary_items"))
-		bom_items.update(d.finished_good for d in self.get("operations") if d.finished_good)
+		bom_items = {self.item}
+		bom_items.update(d.item_code for d in self.get("items"))
+		bom_items.update(d.item_code for d in self.get("scrap_items"))
 
 		if disabled_items := frappe.db.get_all(
 			"Item", filters={"item_code": ("in", list(bom_items)), "disabled": 1}, pluck="name"
@@ -1015,8 +742,22 @@ class BOM(WebsiteGenerator):
 				)
 			)
 
-	def check_recursion(self):
+	def check_recursion(self, bom_list=None):
 		"""Check whether recursion occurs in any bom"""
+
+		def _throw_error(bom_name, production_item=None):
+			msg = _("BOM recursion: {1} cannot be parent or child of {0}").format(self.name, bom_name)
+			if production_item and bom_name != self.name:
+				msg += "<br><br>"
+				msg += _(
+					"Note: If you want to use the finished good {0} as a raw material, then enable the 'Do Not Explode' checkbox in the Items table against the same raw material."
+				).format(bold(production_item))
+
+			frappe.throw(
+				msg,
+				exc=BOMRecursionError,
+			)
+
 		bom_list = self.traverse_tree()
 		child_items = frappe.get_all(
 			"BOM Item",
@@ -1025,176 +766,320 @@ class BOM(WebsiteGenerator):
 		)
 
 		for item in child_items:
-			self._check_item_recursion(item)
+			if self.name == item.bom_no:
+				_throw_error(self.name)
+			if self.item == item.item_code and item.bom_no:
+				# Same item but with different BOM should not be allowed.
+				# Same item can appear recursively once as long as it doesn't have BOM.
+				_throw_error(item.bom_no, self.item)
 
 		if self.name in {d.bom_no for d in self.items}:
-			self._throw_recursion_error(self.name)
+			_throw_error(self.name)
 
-	def _check_item_recursion(self, item):
-		if self.name == item.bom_no:
-			self._throw_recursion_error(self.name)
-		if self.item == item.item_code and item.bom_no:
-			# Same item but with different BOM should not be allowed.
-			# Same item can appear recursively once as long as it doesn't have BOM.
-			self._throw_recursion_error(item.bom_no, self.item)
+	def traverse_tree(self, bom_list=None):
+		def _get_children(bom_no):
+			children = frappe.cache().hget("bom_children", bom_no)
+			if children is None:
+				children = frappe.db.sql_list(
+					"""SELECT `bom_no` FROM `tabBOM Item`
+					WHERE `parent`=%s AND `bom_no`!='' AND `parenttype`='BOM'""",
+					bom_no,
+				)
+				frappe.cache().hset("bom_children", bom_no, children)
+			return children
 
-	def _throw_recursion_error(self, bom_name, production_item=None):
-		msg = _("BOM recursion: {1} cannot be parent or child of {0}").format(self.name, bom_name)
-		if production_item and bom_name != self.name:
-			msg += "<br><br>"
-			msg += _(
-				"Note: If you want to use the finished good {0} as a raw material, then enable the 'Do Not Explode' checkbox in the Items table against the same raw material."
-			).format(bold(production_item))
+		count = 0
+		if not bom_list:
+			bom_list = []
 
-		frappe.throw(
-			msg,
-			exc=BOMRecursionError,
+		if self.name not in bom_list:
+			bom_list.append(self.name)
+
+		while count < len(bom_list):
+			for child_bom in _get_children(bom_list[count]):
+				if child_bom not in bom_list:
+					bom_list.append(child_bom)
+			count += 1
+		bom_list.reverse()
+		return bom_list
+
+	def calculate_cost(self, save_updates=False, update_hour_rate=False):
+		"""Calculate bom totals"""
+		self.calculate_op_cost(update_hour_rate, save=save_updates)
+		self.calculate_rm_cost(save=save_updates)
+		self.calculate_sm_cost(save=save_updates)
+		if save_updates:
+			# not via doc event, table is not regenerated and needs updation
+			self.calculate_exploded_cost()
+
+		old_cost = self.total_cost
+
+		self.total_cost = self.operating_cost + self.raw_material_cost - self.scrap_material_cost
+		self.base_total_cost = flt(
+			self.base_operating_cost + self.base_raw_material_cost - self.base_scrap_material_cost,
+			self.precision("base_total_cost"),
 		)
 
-	def set_materials_based_on_operation_bom(self):
-		if not self.track_semi_finished_goods:
+		if self.total_cost != old_cost:
+			self.flags.cost_updated = True
+
+	def calculate_op_cost(self, update_hour_rate=False, save=True):
+		"""Update workstation rate and calculates totals"""
+		self.operating_cost = 0
+		self.base_operating_cost = 0
+		if self.get("with_operations"):
+			for d in self.get("operations"):
+				if d.workstation:
+					self.update_rate_and_time(d, update_hour_rate, save)
+
+				operating_cost = d.operating_cost
+				base_operating_cost = d.base_operating_cost
+				if d.set_cost_based_on_bom_qty:
+					operating_cost = flt(d.cost_per_unit) * flt(self.quantity)
+					base_operating_cost = flt(d.base_cost_per_unit) * flt(self.quantity)
+
+				self.operating_cost += flt(operating_cost)
+				self.base_operating_cost += flt(base_operating_cost)
+
+		elif self.get("fg_based_operating_cost"):
+			total_operating_cost = flt(self.get("quantity")) * flt(
+				self.get("operating_cost_per_bom_quantity")
+			)
+			self.operating_cost = total_operating_cost
+			self.base_operating_cost = total_operating_cost * self.conversion_rate
+
+		self.base_operating_cost = flt(self.base_operating_cost, self.precision("base_operating_cost"))
+
+	def update_rate_and_time(self, row, update_hour_rate=False, save=True):
+		self.update_stale_hour_rate(row)
+
+		if not row.hour_rate or update_hour_rate:
+			hour_rate = flt(frappe.get_cached_value("Workstation", row.workstation, "hour_rate"))
+
+			if hour_rate:
+				row.hour_rate = flt(hour_rate / (flt(self.conversion_rate) or 1), row.precision("hour_rate"))
+
+		row.base_hour_rate = flt(
+			flt(row.hour_rate) * flt(self.conversion_rate), row.precision("base_hour_rate")
+		)
+
+		if row.time_in_mins:
+			row.operating_cost = flt(row.hour_rate) * flt(row.time_in_mins) / 60.0
+			base_operating_cost = flt(row.operating_cost) * flt(self.conversion_rate)
+			row.base_operating_cost = flt(base_operating_cost, row.precision("base_operating_cost"))
+			row.cost_per_unit = row.operating_cost / (row.batch_size or 1.0)
+			row.base_cost_per_unit = base_operating_cost / (row.batch_size or 1.0)
+
+		if update_hour_rate and save:
+			row.db_update()
+
+	def update_stale_hour_rate(self, row):
+		"""Workstation or conversion rate changed but the hour rate did not, e.g. through the API."""
+		before = self.get_doc_before_save()
+		previous = before and before.get("operations", {"name": row.name})
+		if not previous or flt(previous[0].hour_rate) != flt(row.hour_rate):
 			return
 
-		for row in self.get("operations"):
-			if row.bom_no and row.finished_good:
-				self.add_materials_from_bom(
-					row.finished_good,
-					row.bom_no,
-					row.idx,
-					qty=row.finished_good_qty,
-					replace=self.operation_bom_changed(row),
+		old_rate, new_rate = flt(before.conversion_rate), flt(self.conversion_rate)
+		if any(
+			cstr(previous[0].get(field)) != cstr(row.get(field))
+			for field in ("workstation", "workstation_type")
+		):
+			row.hour_rate = 0
+		elif old_rate and new_rate and old_rate != new_rate:
+			# keeps the rate in company currency, also a manual one
+			row.hour_rate = flt(flt(row.hour_rate) * old_rate / new_rate, row.precision("hour_rate"))
+
+	def calculate_rm_cost(self, save=False):
+		"""Fetch RM rate as per today's valuation rate and calculate totals"""
+
+		total_rm_cost = 0
+		base_total_rm_cost = 0
+
+		for d in self.get("items"):
+			old_rate, old_base_amount = d.rate, d.base_amount
+			if d.is_stock_item:
+				d.rate = self.get_rm_rate(
+					{
+						"company": self.company,
+						"item_code": d.item_code,
+						"bom_no": d.bom_no,
+						"qty": d.qty,
+						"uom": d.uom,
+						"stock_uom": d.stock_uom,
+						"conversion_factor": d.conversion_factor,
+						"sourced_by_supplier": d.sourced_by_supplier,
+					},
+					notify=False,
 				)
 
-	def operation_bom_changed(self, row):
-		doc_before_save = self.get_doc_before_save()
-		if not doc_before_save:
-			return False
+			d.base_rate = flt(d.rate) * flt(self.conversion_rate)
+			d.amount = flt(
+				flt(d.rate, d.precision("rate")) * flt(d.qty, d.precision("qty")), d.precision("amount")
+			)
+			d.base_amount = flt(d.amount * flt(self.conversion_rate), d.precision("base_amount"))
+			d.qty_consumed_per_unit = flt(d.stock_qty, d.precision("stock_qty")) / flt(
+				self.quantity, self.precision("quantity")
+			)
 
-		old_row = next((d for d in doc_before_save.operations if d.name == row.name), None)
-		if not old_row or old_row.bom_no == row.bom_no:
-			return False
+			total_rm_cost += d.amount
+			base_total_rm_cost += d.base_amount
+			if save and (old_rate != d.rate or old_base_amount != d.base_amount):
+				d.db_update()
 
-		return get_step_material_names(doc_before_save, old_row.idx) == get_step_material_names(self, row.idx)
+		self.raw_material_cost = total_rm_cost
+		self.base_raw_material_cost = flt(base_total_rm_cost, self.precision("base_raw_material_cost"))
 
-	def remove_operation_materials(self, operation_row_id):
-		self.set("items", [row for row in self.items if cint(row.operation_row_id) != cint(operation_row_id)])
+	def calculate_sm_cost(self, save=False):
+		"""Fetch RM rate as per today's valuation rate and calculate totals"""
+		total_sm_cost = 0
+		base_total_sm_cost = 0
 
-	@frappe.whitelist()
-	def add_raw_materials(self, operation_row_id: int, items: str | list):
-		if isinstance(items, str):
-			items = parse_json(items)
+		for d in self.get("scrap_items"):
+			d.base_rate = flt(d.rate, d.precision("rate")) * flt(
+				self.conversion_rate, self.precision("conversion_rate")
+			)
+			d.amount = flt(
+				flt(d.rate, d.precision("rate")) * flt(d.stock_qty, d.precision("stock_qty")),
+				d.precision("amount"),
+			)
+			d.base_amount = flt(d.amount, d.precision("amount")) * flt(
+				self.conversion_rate, self.precision("conversion_rate")
+			)
+			total_sm_cost += d.amount
+			base_total_sm_cost += d.base_amount
+			if save:
+				d.db_update()
 
-		for row in items:
-			self._add_raw_material_row(operation_row_id, row)
+		self.scrap_material_cost = total_sm_cost
+		self.base_scrap_material_cost = base_total_sm_cost
 
-		self.save()
+	def calculate_exploded_cost(self):
+		"Set exploded row cost from the BOM rows and sub-assembly BOMs."
+		self.get_exploded_items()
 
-	def _add_raw_material_row(self, operation_row_id, row):
-		row = parse_json(row)
+		for row in self.get("exploded_items"):
+			old_rate = flt(row.rate)
+			current = self.cur_exploded_items.get(row.item_code)
+			row.rate = current.rate if current else 0
+			row.amount = flt(row.stock_qty) * flt(row.rate)
 
-		row.update(_get_item_details(row.get("item_code")))
-		row.operation_row_id = operation_row_id
+			if old_rate != row.rate:
+				# Only db_update if changed
+				row.db_update()
 
-		item_row = self.get_item_data(row.item_code, operation_row_id)
+	def update_exploded_items(self, save=True):
+		"""Update Flat BOM, following will be correct data"""
+		self.get_exploded_items()
+		self.add_exploded_items(save=save)
 
-		if item_row:
-			item_row.qty = row.get("qty")
-		else:
-			row.idx = None
-			row.name = None
-			row.do_not_explode = 1
-			row.is_sub_assembly_item = self.is_sub_assembly_item(row.item_code)
-
-			self.append("items", row)
-
-	def is_sub_assembly_item(self, item_code):
-		if not self.operations:
-			return False
-
-		for row in self.operations:
-			if row.finished_good == item_code:
-				return True
-
-		return False
-
-	def get_item_data(self, item_code, operation_row_id):
-		for row in self.items:
-			if row.item_code == item_code and cint(row.operation_row_id) == cint(operation_row_id):
-				return row
-
-	@frappe.whitelist()
-	def add_materials_from_bom(
-		self,
-		finished_good: str,
-		bom_no: str,
-		operation_row_id: int,
-		qty: float | None = None,
-		replace: bool = False,
-	):
-		if not frappe.db.exists("BOM", {"item": finished_good, "name": bom_no, "docstatus": 1}):
-			frappe.throw(_("BOM {0} not found for the item {1}").format(bom_no, finished_good))
-
-		if replace:
-			self.remove_operation_materials(operation_row_id)
-
-		if self.items and not self.items[0].item_code:
-			self.set("items", [])
-
-		if not qty:
-			qty = 1
-
-		for row in self.items:
-			if row.operation_row_id == operation_row_id:
-				return
-
-		bom_items = get_bom_items(bom_no, self.company, qty=qty, fetch_exploded=0)
-		for row in bom_items:
-			self._append_bom_material_row(row, operation_row_id)
-
-	def _append_bom_material_row(self, row, operation_row_id):
-		# get_bom_items returns the qty in stock UOM
-		row.uom = row.stock_uom
-		row.conversion_factor = 1
-		row.operation_row_id = operation_row_id
-		row.idx = None
-		row.do_not_explode = 1
-		row.is_sub_assembly_item = self.is_sub_assembly_item(row.item_code)
-
-		self.append("items", row)
-
-	def traverse_tree(self):
-		"""Return this BOM and every descendant BOM. The whole sub-tree is fetched in one recursive
-		CTE (frappe.qb) instead of a query-per-node walk; the only caller (check_recursion) uses the
-		result purely as a membership set. Portable across postgres and mariadb 10.2+."""
-		bom_item = frappe.qb.DocType("BOM Item")
-		tree = frappe.qb.Table("bom_tree")
-
-		seed = (
-			frappe.qb.from_(bom_item)
-			.select(bom_item.bom_no.as_("bom"))
-			.where((bom_item.parent == self.name) & (bom_item.bom_no != "") & (bom_item.parenttype == "BOM"))
-		)
-		recursion = (
-			frappe.qb.from_(bom_item)
-			.join(tree)
-			.on(bom_item.parent == tree.bom)
-			.select(bom_item.bom_no)
-			.where((bom_item.bom_no != "") & (bom_item.parenttype == "BOM"))
-		)
-		descendants = (
-			frappe.qb.with_(seed + recursion, "bom_tree", recursive=True).from_(tree).select(tree.bom)
-		).run(pluck=True)
-
-		return [self.name, *descendants]
+	def get_exploded_items(self):
+		"""Get all raw materials including items from child bom"""
+		self.cur_exploded_items = {}
+		for d in self.get("items"):
+			if d.bom_no:
+				self.get_child_exploded_items(d.bom_no, d.stock_qty)
+			elif d.item_code:
+				self.add_to_cur_exploded_items(
+					frappe._dict(
+						{
+							"item_code": d.item_code,
+							"item_name": d.item_name,
+							"operation": d.operation,
+							"source_warehouse": d.source_warehouse,
+							"description": d.description,
+							"image": d.image,
+							"stock_uom": d.stock_uom,
+							"stock_qty": flt(d.stock_qty),
+							"rate": flt(d.base_rate) / (flt(d.conversion_factor) or 1.0),
+							"include_item_in_manufacturing": d.include_item_in_manufacturing,
+							"sourced_by_supplier": d.sourced_by_supplier,
+						}
+					)
+				)
 
 	def company_currency(self):
 		return erpnext.get_company_currency(self.company)
+
+	def add_to_cur_exploded_items(self, args):
+		existing = self.cur_exploded_items.get(args.item_code)
+		if not existing:
+			self.cur_exploded_items[args.item_code] = args
+			return
+
+		# the same item at another rate, e.g. from a sub-assembly: merge at the weighted rate
+		amount = flt(existing.stock_qty) * flt(existing.rate) + flt(args.stock_qty) * flt(args.rate)
+		existing.stock_qty += args.stock_qty
+		existing.rate = amount / existing.stock_qty
+
+	def get_child_exploded_items(self, bom_no, stock_qty):
+		"""Add all items from Flat BOM of child BOM"""
+		# Did not use qty_consumed_per_unit in the query, as it leads to rounding loss
+		child_fb_items = frappe.db.sql(
+			"""
+			SELECT
+				bom_item.item_code,
+				bom_item.item_name,
+				bom_item.description,
+				bom_item.source_warehouse,
+				bom_item.operation,
+				bom_item.stock_uom,
+				bom_item.stock_qty,
+				bom_item.rate,
+				bom_item.include_item_in_manufacturing,
+				bom_item.sourced_by_supplier,
+				bom_item.stock_qty / ifnull(bom.quantity, 1) AS qty_consumed_per_unit
+			FROM `tabBOM Explosion Item` bom_item, `tabBOM` bom
+			WHERE
+				bom_item.parent = bom.name
+				AND bom.name = %s
+				AND bom.docstatus = 1
+		""",
+			bom_no,
+			as_dict=1,
+		)
+
+		for d in child_fb_items:
+			self.add_to_cur_exploded_items(
+				frappe._dict(
+					{
+						"item_code": d["item_code"],
+						"item_name": d["item_name"],
+						"source_warehouse": d["source_warehouse"],
+						"operation": d["operation"],
+						"description": d["description"],
+						"stock_uom": d["stock_uom"],
+						"stock_qty": d["qty_consumed_per_unit"] * stock_qty,
+						"rate": flt(d["rate"]),
+						"include_item_in_manufacturing": d.get("include_item_in_manufacturing", 0),
+						"sourced_by_supplier": d.get("sourced_by_supplier", 0),
+					}
+				)
+			)
+
+	def add_exploded_items(self, save=True):
+		"Add items to Flat BOM table"
+		self.set("exploded_items", [])
+
+		if save:
+			frappe.db.sql("""delete from `tabBOM Explosion Item` where parent=%s""", self.name)
+
+		for d in sorted(self.cur_exploded_items, key=itemgetter(0)):
+			ch = self.append("exploded_items", {})
+			for i in self.cur_exploded_items[d].keys():
+				ch.set(i, self.cur_exploded_items[d][i])
+			ch.amount = flt(ch.stock_qty) * flt(ch.rate)
+			ch.qty_consumed_per_unit = flt(ch.stock_qty) / flt(self.quantity)
+			ch.docstatus = self.docstatus
+
+			if save:
+				ch.db_insert()
 
 	def validate_child_boms_on_reactivation(self):
 		if not self.is_active or not self.has_value_changed("is_active"):
 			return
 
-		child_boms = {row.bom_no for row in self.items + self.operations if row.get("bom_no")}
+		child_boms = {row.bom_no for row in self.items if row.bom_no}
 		if not child_boms:
 			return
 
@@ -1214,26 +1099,16 @@ class BOM(WebsiteGenerator):
 	def validate_bom_links(self):
 		self.validate_child_boms_on_reactivation()
 		if not self.is_active:
-			bom = frappe.qb.DocType("BOM")
-			for doctype in ("BOM Item", "BOM Operation"):
-				child = frappe.qb.DocType(doctype)
-				act_pbom = (
-					frappe.qb.from_(child)
-					.join(bom)
-					.on(bom.name == child.parent)
-					.select(child.parent)
-					.where(
-						(child.bom_no == self.name)
-						& (child.docstatus == 1)
-						& (child.parenttype == "BOM")
-						& (bom.docstatus == 1)
-						& (bom.is_active == 1)
-					)
-					.limit(1)
-				).run()
+			act_pbom = frappe.db.sql(
+				"""select distinct bom_item.parent from `tabBOM Item` bom_item
+				where bom_item.bom_no = %s and bom_item.docstatus = 1 and bom_item.parenttype='BOM'
+				and exists (select * from `tabBOM` where name = bom_item.parent
+					and docstatus = 1 and is_active = 1)""",
+				self.name,
+			)
 
-				if act_pbom and act_pbom[0][0]:
-					frappe.throw(_("Cannot deactivate or cancel BOM as it is linked with other BOMs"))
+			if act_pbom and act_pbom[0][0]:
+				frappe.throw(_("Cannot deactivate or cancel BOM as it is linked with other BOMs"))
 
 			if subcontracting_bom := frappe.db.exists(
 				"Subcontracting BOM", {"finished_good_bom": self.name, "is_active": 1}
@@ -1247,11 +1122,9 @@ class BOM(WebsiteGenerator):
 	def validate_transfer_against(self):
 		if not self.with_operations:
 			self.transfer_material_against = "Work Order"
-		if not self.transfer_material_against and not self.track_semi_finished_goods and not self.is_new():
+		if not self.transfer_material_against and not self.is_new():
 			frappe.throw(
-				_("Setting {0} is required").format(
-					self.meta.get_translated_label("transfer_material_against")
-				),
+				_("Setting {0} is required").format(_(self.meta.get_label("transfer_material_against"))),
 				title=_("Missing value"),
 			)
 
@@ -1273,26 +1146,23 @@ class BOM(WebsiteGenerator):
 
 		if self.with_operations:
 			for d in self.operations:
-				self._validate_operation_row(d)
+				if not d.description:
+					d.description = frappe.db.get_value("Operation", d.operation, "description")
+				if not d.batch_size or d.batch_size <= 0:
+					d.batch_size = 1
 
-	def _validate_operation_row(self, d):
-		if not d.description:
-			d.description = frappe.db.get_value("Operation", d.operation, "description")
-		if not d.batch_size or d.batch_size <= 0:
-			d.batch_size = 1
-
-		if not d.workstation and not d.workstation_type:
-			frappe.throw(
-				_("Row {0}: Workstation or Workstation Type is mandatory for an operation {1}").format(
-					d.idx, d.operation
-				)
-			)
-		if not d.time_in_mins or d.time_in_mins <= 0:
-			frappe.throw(
-				_("Row {0}: Operation time should be greater than 0 for operation {1}").format(
-					d.idx, d.operation
-				)
-			)
+				if not d.workstation and not d.workstation_type:
+					frappe.throw(
+						_(
+							"Row {0}: Workstation or Workstation Type is mandatory for an operation {1}"
+						).format(d.idx, d.operation)
+					)
+				if not d.time_in_mins or d.time_in_mins <= 0:
+					frappe.throw(
+						_("Row {0}: Operation time should be greater than 0 for operation {1}").format(
+							d.idx, d.operation
+						)
+					)
 
 	def get_tree_representation(self) -> BOMTree:
 		"""Get a complete tree representation preserving order of child items."""
@@ -1303,108 +1173,15 @@ class BOM(WebsiteGenerator):
 			flt(self.quantity) * flt(self.process_loss_percentage) / 100, self.precision("process_loss_qty")
 		)
 
-		for item in self.secondary_items:
-			item.process_loss_qty = get_secondary_process_loss_qty(item)
+	def validate_scrap_items(self):
+		must_be_whole_number = frappe.get_value("UOM", self.uom, "must_be_whole_number")
 
-	def validate_uoms(self):
-		self.validate_uom(self.item, self.uom, self.process_loss_percentage, self.process_loss_qty)
-		for item in self.secondary_items:
-			self.validate_uom(item.item_code, item.stock_uom, item.process_loss_per, item.process_loss_qty)
-
-	def validate_uom(self, item_code, uom, process_loss_per, process_loss_qty):
-		must_be_whole_number = frappe.get_value("UOM", uom, "must_be_whole_number")
-
-		if process_loss_per and process_loss_per > 100:
+		if self.process_loss_percentage and self.process_loss_percentage > 100:
 			frappe.throw(_("Process Loss Percentage cannot be greater than 100"))
 
-		if process_loss_qty and must_be_whole_number and process_loss_qty % 1 != 0:
-			msg = _(
-				"Item: {0} with Stock UOM: {1} cannot have fractional process loss qty as UOM {2} is a whole number."
-			).format(frappe.bold(item_code), frappe.bold(uom), frappe.bold(uom))
+		if self.process_loss_qty and must_be_whole_number and self.process_loss_qty % 1 != 0:
+			msg = f"Item: {frappe.bold(self.item)} with Stock UOM: {frappe.bold(self.uom)} can't have fractional process loss qty as UOM {frappe.bold(self.uom)} is a whole Number."
 			frappe.throw(msg, title=_("Invalid Process Loss Configuration"))
-
-	def has_scrap_items(self):
-		return any(
-			d.get("secondary_item_type") == "Scrap" or d.get("valuation_type") == "Valuation Rate"
-			for d in self.get("secondary_items")
-		)
-
-	def validate_bom_currency(self, item):
-		return BOMCostingService(self).validate_bom_currency(item)
-
-	def get_rm_rate(self, arg, notify=True):
-		return BOMCostingService(self).get_rm_rate(arg, notify)
-
-	@frappe.whitelist()
-	def update_cost(
-		self,
-		update_parent: bool = True,
-		from_child_bom: bool = False,
-		update_hour_rate: bool = True,
-		save: bool = True,
-	):
-		if cint(save) and not self.is_new():
-			self.load_from_db()
-			self.check_permission("write")
-
-		return BOMCostingService(self).update_cost(
-			update_parent=cint(update_parent) and cint(save),
-			from_child_bom=from_child_bom,
-			update_hour_rate=update_hour_rate,
-			save=cint(save),
-		)
-
-	def update_parent_cost(self):
-		return BOMCostingService(self).update_parent_cost()
-
-	def get_bom_unitcost(self, bom_no):
-		return BOMCostingService(self).get_bom_unitcost(bom_no)
-
-	def calculate_cost(self, save_updates=False, update_hour_rate=False):
-		return BOMCostingService(self).calculate_cost(save_updates, update_hour_rate)
-
-	def calculate_op_cost(self, update_hour_rate=False):
-		return BOMCostingService(self).calculate_op_cost(update_hour_rate)
-
-	def update_rate_and_time(self, row, update_hour_rate=False):
-		return BOMCostingService(self).update_rate_and_time(row, update_hour_rate)
-
-	def calculate_rm_cost(self, save=False):
-		return BOMCostingService(self).calculate_rm_cost(save)
-
-	def calculate_secondary_items_costs(self, save=False):
-		return BOMCostingService(self).calculate_secondary_items_costs(save)
-
-	def calculate_exploded_cost(self):
-		return BOMCostingService(self).calculate_exploded_cost()
-
-	def update_exploded_items(self, save=True):
-		return BOMExplodedItemsService(self).update_exploded_items(save)
-
-	def get_exploded_items(self):
-		return BOMExplodedItemsService(self).get_exploded_items()
-
-	def add_to_cur_exploded_items(self, args):
-		return BOMExplodedItemsService(self).add_to_cur_exploded_items(args)
-
-	def get_child_exploded_items(self, bom_no, stock_qty, operation=None):
-		return BOMExplodedItemsService(self).get_child_exploded_items(bom_no, stock_qty, operation)
-
-	def add_exploded_items(self, save=True):
-		return BOMExplodedItemsService(self).add_exploded_items(save)
-
-
-def _get_bom_children(bom_no):
-	children = frappe.cache().hget("bom_children", bom_no)
-	if children is None:
-		bom_item = frappe.qb.DocType("BOM Item")
-		children = (
-			frappe.qb.from_(bom_item)
-			.select(bom_item.bom_no)
-			.where((bom_item.parent == bom_no) & (bom_item.bom_no != "") & (bom_item.parenttype == "BOM"))
-		).run(pluck=True)
-		frappe.cache().hset("bom_children", bom_no, children)
-	return children
 
 
 def get_bom_item_rate(args, bom_doc):
@@ -1416,71 +1193,44 @@ def get_bom_item_rate(args, bom_doc):
 			or flt(frappe.db.get_value("Item", args["item_code"], "last_purchase_rate"))
 		) * (args.get("conversion_factor") or 1)
 	elif bom_doc.rm_cost_as_per == "Price List":
-		rate = _get_price_list_item_rate(args, bom_doc)
+		if not bom_doc.buying_price_list:
+			frappe.throw(_("Please select Price List"))
+		bom_args = frappe._dict(
+			{
+				"doctype": "BOM",
+				"price_list": bom_doc.buying_price_list,
+				"qty": args.get("qty") or 1,
+				"uom": args.get("uom") or args.get("stock_uom"),
+				"stock_uom": args.get("stock_uom"),
+				"transaction_type": "buying",
+				"company": bom_doc.company,
+				"currency": bom_doc.currency,
+				"transaction_date": today(),
+				"conversion_rate": 1,  # Passed conversion rate as 1 purposefully, as conversion rate is applied at the end of the function
+				"conversion_factor": args.get("conversion_factor") or 1,
+				"plc_conversion_rate": 1,
+				"ignore_party": True,
+				"ignore_conversion_rate": True,
+			}
+		)
+		item_doc = frappe.get_cached_doc("Item", args.get("item_code"))
+		price_list_data = get_price_list_rate(bom_args, item_doc)
+		rate = price_list_data.price_list_rate
 
 	return flt(rate)
 
 
-def _get_price_list_item_rate(args, bom_doc):
-	if not bom_doc.buying_price_list:
-		frappe.throw(_("Please select Price List"))
-
-	ctx = frappe._dict(
-		{
-			"doctype": "BOM",
-			"price_list": bom_doc.buying_price_list,
-			"qty": args.get("qty") or 1,
-			"uom": args.get("uom") or args.get("stock_uom"),
-			"stock_uom": args.get("stock_uom"),
-			"transaction_type": "buying",
-			"company": bom_doc.company,
-			"currency": bom_doc.currency,
-			"transaction_date": today(),
-			"conversion_rate": 1,  # Passed conversion rate as 1 purposefully, as conversion rate is applied at the end of the function
-			"conversion_factor": args.get("conversion_factor") or 1,
-			"plc_conversion_rate": 1,
-			"ignore_party": True,
-			"ignore_conversion_rate": True,
-		}
-	)
-	item_doc = frappe.get_cached_doc("Item", args.get("item_code"))
-	price_list_data = get_price_list_rate(ctx, item_doc)
-	return price_list_data.price_list_rate
-
-
-@frappe.whitelist()
-def get_secondary_item_valuation_rate(item_code: str, company: str, warehouse: str | None = None) -> float:
-	"""Company currency rate a Valuation Rate secondary item is costed at."""
-	frappe.has_permission("BOM", "read", throw=True)
-	return get_valuation_rate(
-		{"item_code": item_code, "company": company, "warehouse": warehouse, "set_rate_based_on_warehouse": 1}
-	)
-
-
 def get_valuation_rate(data):
 	"""
-	1) Get average valuation rate from the scoping warehouse if one is passed
-	   (source warehouse for raw materials, default target warehouse for secondary
-	   items), else from all warehouses
-	2) If no value, get last valuation rate from the company's SLE
+	1) Get average valuation rate from all warehouses
+	2) If no value, get last valuation rate from SLE
 	3) If no value, get valuation rate from Item
 	"""
-	item_code, company = data.get("item_code"), data.get("company")
-
-	valuation_rate = _get_avg_valuation_rate_from_bins(item_code, company, data)
-
-	# None: no Bin, e.g. a source warehouse that never held the item
-	if flt(valuation_rate) <= 0:
-		valuation_rate = _get_last_valuation_rate_from_sle(item_code, company)
-
-	if not valuation_rate:
-		valuation_rate = frappe.db.get_value("Item", item_code, "valuation_rate")
-
-	return flt(valuation_rate)
-
-
-def _get_avg_valuation_rate_from_bins(item_code, company, data):
+	from frappe.query_builder.functions import Count, IfNull, Sum
 	from pypika import Case
+
+	item_code, company = data.get("item_code"), data.get("company")
+	valuation_rate = 0.0
 
 	bin_table = frappe.qb.DocType("Bin")
 	wh_table = frappe.qb.DocType("Warehouse")
@@ -1491,8 +1241,7 @@ def _get_avg_valuation_rate_from_bins(item_code, company, data):
 		.select(
 			Case()
 			.when(
-				Count(bin_table.name) > 0,
-				IfNull(Sum(bin_table.stock_value) / NullIf(Sum(bin_table.actual_qty), 0), 0.0),
+				Count(bin_table.name) > 0, IfNull(Sum(bin_table.stock_value) / Sum(bin_table.actual_qty), 0.0)
 			)
 			.else_(None)
 			.as_("valuation_rate")
@@ -1500,33 +1249,31 @@ def _get_avg_valuation_rate_from_bins(item_code, company, data):
 		.where((bin_table.item_code == item_code) & (wh_table.company == company))
 	)
 
-	warehouse = data.get("source_warehouse")
 	if data.get("set_rate_based_on_warehouse") and data.get("warehouse"):
-		warehouse = data.get("warehouse")
+		item_valuation = item_valuation.where(bin_table.warehouse == data.get("warehouse"))
 
-	if warehouse:
-		item_valuation = item_valuation.where(bin_table.warehouse == warehouse)
+	item_valuation = item_valuation.run(as_dict=True)[0]
 
-	return item_valuation.run(as_dict=True)[0].get("valuation_rate")
+	valuation_rate = item_valuation.get("valuation_rate")
 
+	if (valuation_rate is not None) and valuation_rate <= 0:
+		# Explicit null value check. If None, Bins don't exist, neither does SLE
+		sle = frappe.qb.DocType("Stock Ledger Entry")
+		last_val_rate = (
+			frappe.qb.from_(sle)
+			.select(sle.valuation_rate)
+			.where((sle.item_code == item_code) & (sle.valuation_rate > 0) & (sle.is_cancelled == 0))
+			.orderby(sle.posting_datetime, order=frappe.qb.desc)
+			.orderby(sle.creation, order=frappe.qb.desc)
+			.limit(1)
+		).run(as_dict=True)
 
-def _get_last_valuation_rate_from_sle(item_code, company):
-	sle = frappe.qb.DocType("Stock Ledger Entry")
-	last_val_rate = (
-		frappe.qb.from_(sle)
-		.select(sle.valuation_rate)
-		.where(
-			(sle.item_code == item_code)
-			& (sle.company == company)
-			& (sle.valuation_rate > 0)
-			& (sle.is_cancelled == 0)
-		)
-		.orderby(sle.posting_datetime, order=frappe.qb.desc)
-		.orderby(sle.creation, order=frappe.qb.desc)
-		.limit(1)
-	).run(as_dict=True)
+		valuation_rate = flt(last_val_rate[0].get("valuation_rate")) if last_val_rate else 0
 
-	return flt(last_val_rate[0].get("valuation_rate")) if last_val_rate else 0
+	if not valuation_rate:
+		valuation_rate = frappe.db.get_value("Item", item_code, "valuation_rate")
+
+	return flt(valuation_rate)
 
 
 def get_list_context(context):
@@ -1534,16 +1281,12 @@ def get_list_context(context):
 	# context.introduction = _('Boms')
 
 
-def get_step_material_names(bom, operation_row_id):
-	return {row.name for row in bom.items if cint(row.operation_row_id) == cint(operation_row_id)}
-
-
 def get_bom_items_as_dict(
 	bom,
 	company,
 	qty=1,
 	fetch_exploded=1,
-	fetch_secondary_items=0,
+	fetch_scrap_items=0,
 	include_non_stock_items=False,
 	fetch_qty_in_stock_uom=True,
 	ignore_permissions=True,
@@ -1552,286 +1295,85 @@ def get_bom_items_as_dict(
 		frappe.has_permission("BOM", "read", doc=bom, throw=True)
 
 	item_dict = {}
-	opts = frappe._dict(
-		qty=qty,
-		fetch_exploded=fetch_exploded,
-		fetch_secondary_items=fetch_secondary_items,
-		include_non_stock_items=include_non_stock_items,
-		fetch_qty_in_stock_uom=fetch_qty_in_stock_uom,
-		ignore_permissions=ignore_permissions,
-	)
-
-	items = _query_bom_items(bom, company, opts)
-
-	for item in items:
-		_add_bom_item_to_dict(item_dict, item, company, opts)
-
-	_set_default_accounts_for_items(item_dict, company)
-
-	return item_dict
-
-
-def _query_bom_items(bom, company, opts):
-	track_semi_finished_goods = frappe.get_cached_value("BOM", bom, "track_semi_finished_goods")
-	if track_semi_finished_goods or opts.fetch_secondary_items:
-		opts.fetch_exploded = 0
 
 	# Did not use qty_consumed_per_unit in the query, as it leads to rounding loss
-	t = _get_bom_item_tables(opts)
-	query = _build_base_bom_items_query(bom, company, opts.qty, t)
-	query, group_by = _add_bom_item_columns(query, t, bom, opts, track_semi_finished_goods)
-	# qualify + aggregate idx: bare "idx" is ambiguous across the joined tables and isn't grouped
-	# (idx is unique per BOM item, so Min() preserves the original ordering) — needed for postgres
-	rows = query.groupby(*group_by).orderby(Min(t.bom_item.idx)).run(as_dict=True)
+	query = """select
+				bom_item.item_code,
+				bom_item.idx,
+				item.item_name,
+				sum(bom_item.{qty_field}/ifnull(bom.quantity, 1)) * %(qty)s as qty,
+				item.image,
+				bom.project,
+				bom_item.rate,
+				sum(bom_item.{qty_field}/ifnull(bom.quantity, 1)) * bom_item.rate * %(qty)s as amount,
+				item.stock_uom,
+				item.item_group,
+				item.allow_alternative_item,
+				item_default.default_warehouse,
+				item_default.expense_account as expense_account,
+				item_default.buying_cost_center as cost_center
+				{select_columns}
+			from
+				`tab{table}` bom_item
+				JOIN `tabBOM` bom ON bom_item.parent = bom.name
+				JOIN `tabItem` item ON item.name = bom_item.item_code
+				LEFT JOIN `tabItem Default` item_default
+					ON item_default.parent = item.name and item_default.company = %(company)s
+			where
+				bom_item.docstatus < 2
+				and bom.name = %(bom)s
+				and item.is_stock_item in (1, {is_stock_item})
+				{where_conditions}
+				group by item_code, stock_uom
+				order by idx"""
 
-	if not opts.fetch_secondary_items:
-		doctype = "BOM Explosion Item" if cint(opts.fetch_exploded) else "BOM Item"
-		# key only on group-by columns that belong to the line table. stock_uom is grouped from Item
-		# and can differ from the line's stored copy once an item's stock UOM is changed after the
-		# BOM was submitted; keying on it would miss and blank the row. It is functionally dependent
-		# on item_code anyway, so dropping it from the key loses nothing.
-		keys = [field.name for field in group_by if field.table is t.bom_item]
-		_apply_representative_lines(rows, doctype, bom, keys)
-
-	return rows
-
-
-def _line_columns_for(doctype):
-	columns = ["description", "source_warehouse"]
-	if doctype == "BOM Item":
-		# uom only means something beside its own conversion_factor, so they travel together
-		columns += ["uom", "conversion_factor"]
-	return columns
-
-
-def _apply_representative_lines(rows, doctype, bom, keys):
-	"""Fill the line-level columns from a single real BOM line per group.
-
-	They describe a line, not an item, so a BOM listing the same item more than once holds several
-	values per group. Aggregating each independently can pair one line's description with another's
-	warehouse -- or a uom with the wrong conversion_factor -- and Max() over text is a sort, which
-	MariaDB (case-folding) and PostgreSQL (byte order) resolve differently. Take the first by idx.
-	"""
-	repeated = [row for row in rows if (row.pop("line_count", 1) or 1) > 1]
-	if not repeated:
-		return
-
-	columns = _line_columns_for(doctype)
-	representative = _representative_lines(doctype, bom, tuple(keys), tuple(columns))
-
-	for row in repeated:
-		line = representative.get(tuple(row.get(key) for key in keys))
-		if not line:
-			continue
-		for column in columns:
-			row[column] = line.get(column)
-
-
-@request_cache
-def _representative_lines(doctype, bom, keys, columns):
-	"""Cached per request: get_bom_items_as_dict recurses through phantom BOMs, and the same
-	sub-BOM is commonly reached more than once."""
-	representative = {}
-	for line in frappe.get_all(
-		doctype,
-		filters={"parent": bom, "parenttype": "BOM", "docstatus": ("<", 2)},
-		fields=[*keys, *columns],
-		order_by="idx",
-	):
-		representative.setdefault(tuple(line.get(key) for key in keys), line)
-
-	return representative
-
-
-def _get_bom_item_tables(opts):
-	if cint(opts.fetch_exploded):
-		bom_item = frappe.qb.DocType("BOM Explosion Item")
-		qty_field_col = bom_item.stock_qty
-	elif opts.fetch_secondary_items:
-		bom_item = frappe.qb.DocType("BOM Secondary Item")
-		qty_field_col = bom_item.stock_qty
-	else:
-		bom_item = frappe.qb.DocType("BOM Item")
-		qty_field_col = bom_item.stock_qty if opts.fetch_qty_in_stock_uom else bom_item.qty
-
-	return frappe._dict(
-		bom_item=bom_item,
-		qty_field_col=qty_field_col,
-		bom_doc=frappe.qb.DocType("BOM"),
-		item_doc=frappe.qb.DocType("Item"),
-		item_default=frappe.qb.DocType("Item Default"),
-	)
-
-
-def _build_base_bom_items_query(bom, company, qty, t):
-	return (
-		frappe.qb.from_(t.bom_item)
-		.join(t.bom_doc)
-		.on(t.bom_item.parent == t.bom_doc.name)
-		.join(t.item_doc)
-		.on(t.item_doc.name == t.bom_item.item_code)
-		.left_join(t.item_default)
-		.on((t.item_default.parent == t.item_doc.name) & (t.item_default.company == company))
-		.select(
-			t.bom_item.item_code,
-			# every non-grouped column here is functionally dependent on the grouped item_code
-			# (item attributes / the single BOM's project / per-item Item Default), so Max()/Min()
-			# returns the value MySQL picked arbitrarily while making the GROUP BY valid on postgres.
-			Min(t.bom_item.idx).as_("idx"),
-			Max(t.item_doc.item_name).as_("item_name"),
-			(Sum(t.qty_field_col / IfNull(t.bom_doc.quantity, 1)) * qty).as_("qty"),
-			(Sum(t.bom_item.stock_qty / IfNull(t.bom_doc.quantity, 1)) * qty).as_("stock_qty"),
-			Max(t.item_doc.image).as_("image"),
-			Max(t.bom_doc.project).as_("project"),
-			Max(t.item_doc.stock_uom).as_("stock_uom"),
-			Max(t.item_doc.item_group).as_("item_group"),
-			Max(t.item_doc.allow_alternative_item).as_("allow_alternative_item"),
-			Max(t.item_default.default_warehouse).as_("default_warehouse"),
-			Max(t.item_default.expense_account).as_("expense_account"),
-			Max(t.item_default.buying_cost_center).as_("cost_center"),
+	is_stock_item = 0 if include_non_stock_items else 1
+	if cint(fetch_exploded):
+		query = query.format(
+			table="BOM Explosion Item",
+			where_conditions="",
+			is_stock_item=is_stock_item,
+			qty_field="stock_qty",
+			select_columns=""", bom_item.source_warehouse, bom_item.operation,
+				bom_item.include_item_in_manufacturing, bom_item.description, bom_item.rate, bom_item.sourced_by_supplier,
+				(Select idx from `tabBOM Item` where item_code = bom_item.item_code and parent = %(parent)s limit 1) as idx""",
 		)
-		.where((t.bom_item.docstatus < 2) & (t.bom_doc.name == bom))
-	)
 
+		items = frappe.db.sql(
+			query, {"parent": bom, "qty": qty, "bom": bom, "company": company}, as_dict=True
+		)
+	elif fetch_scrap_items:
+		query = query.format(
+			table="BOM Scrap Item",
+			where_conditions="",
+			select_columns=", item.description",
+			is_stock_item=is_stock_item,
+			qty_field="stock_qty",
+		)
 
-def _add_bom_item_columns(query, t, bom, opts, track_semi_finished_goods):
-	is_stock_item = cint(not opts.include_non_stock_items)
-	stock_item_condition = t.item_doc.is_stock_item.isin([1, is_stock_item])
-	if opts.fetch_secondary_items:
-		return _add_secondary_item_columns(query, t, opts.qty, stock_item_condition)
-
-	# BOM Item rate is per row UOM, while BOM Explosion Item rate is per stock UOM. Select the
-	# matching quantity so a normal BOM row's conversion factor is not applied twice.
-	qty_col = t.bom_item.stock_qty if cint(opts.fetch_exploded) else t.bom_item.qty
-	amount_col = (Sum(qty_col / IfNull(t.bom_doc.quantity, 1) * t.bom_item.rate) * opts.qty).as_("amount")
-
-	if cint(opts.fetch_exploded):
-		return _add_exploded_item_columns(query, t, bom, amount_col, stock_item_condition)
-
-	rate_col = t.bom_item.base_rate
-	if opts.fetch_qty_in_stock_uom:
-		rate_col = rate_col / IfNull(NullIf(t.bom_item.conversion_factor, 0), 1)
-
-	return _add_normal_item_columns(
-		query, t, amount_col, rate_col, stock_item_condition, track_semi_finished_goods
-	)
-
-
-def _add_exploded_item_columns(query, t, bom, amount_col, stock_item_condition):
-	bom_item_table = frappe.qb.DocType("BOM Item")
-	idx_subquery = (
-		frappe.qb.from_(bom_item_table)
-		.select(bom_item_table.idx)
-		.where((bom_item_table.item_code == t.bom_item.item_code) & (bom_item_table.parent == bom))
-		.limit(1)
-	)
-
-	# non-grouped columns are constant per grouped item_code -> Max() preserves the value while
-	# keeping the GROUP BY postgres-valid; the correlated idx subquery references only item_code
-	# (a grouped column) so it stays valid and still overrides the explosion idx for display.
-	query = query.select(
-		Max(t.bom_item.description).as_("description"),
-		Max(t.bom_item.source_warehouse).as_("source_warehouse"),
-		Count(t.bom_item.name).distinct().as_("line_count"),
-		Max(t.bom_item.operation).as_("operation"),
-		Max(t.bom_item.include_item_in_manufacturing).as_("include_item_in_manufacturing"),
-		Max(t.bom_item.rate).as_("rate"),
-		Max(t.bom_item.sourced_by_supplier).as_("sourced_by_supplier"),
-		amount_col,
-		idx_subquery.as_("idx"),
-	).where(stock_item_condition)
-
-	return query, [t.bom_item.item_code, t.item_doc.stock_uom, t.bom_item.operation]
-
-
-def _add_secondary_item_columns(query, t, qty, stock_item_condition):
-	# grouped by (item_code, secondary_item_type), which the BOM keeps unique, so every Max()
-	# below returns the single grouped row's own value while keeping the GROUP BY valid on
-	# postgres.
-	query = query.select(
-		Max(t.item_doc.description).as_("description"),
-		Max(t.bom_item.cost_allocation_per).as_("cost_allocation_per"),
-		(Sum(t.bom_item.process_loss_qty / IfNull(t.bom_doc.quantity, 1)) * qty).as_("process_loss_qty"),
-		t.bom_item.secondary_item_type,
-		Max(t.bom_item.name).as_("name"),
-	).where(stock_item_condition)
-
-	return query, [t.bom_item.item_code, t.bom_item.secondary_item_type]
-
-
-def _add_normal_item_columns(query, t, amount_col, rate_col, stock_item_condition, track_semi_finished_goods):
-	# Grouped also by bom_no/is_phantom_item: the pair MUST come from the same BOM Item row --
-	# _add_bom_item_to_dict recurses into bom_no when is_phantom_item is set, so independent Max()
-	# per column could pair one line's phantom flag with another line's bom_no and explode the
-	# wrong sub-BOM (same fix as sub_assembly_queries). The remaining non-grouped columns are
-	# constant per grouped item_code (+operation/operation_row_id) -> Max() keeps the GROUP BY
-	# valid on postgres while returning the value MySQL picked arbitrarily.
-	# rate_col is base_rate, per stock UOM when the qty is in stock UOM.
-	query = query.select(
-		Max(t.bom_item.description).as_("description"),
-		Max(t.bom_item.source_warehouse).as_("source_warehouse"),
-		Count(t.bom_item.name).distinct().as_("line_count"),
-		Max(t.bom_item.operation).as_("operation"),
-		Max(t.bom_item.include_item_in_manufacturing).as_("include_item_in_manufacturing"),
-		Max(t.bom_item.sourced_by_supplier).as_("sourced_by_supplier"),
-		Max(t.bom_item.uom).as_("uom"),
-		Max(t.bom_item.conversion_factor).as_("conversion_factor"),
-		amount_col,
-		Max(rate_col).as_("rate"),
-		Max(t.bom_item.operation_row_id).as_("operation_row_id"),
-		t.bom_item.is_phantom_item,
-		t.bom_item.bom_no,
-	).where(stock_item_condition | (t.bom_item.is_phantom_item == 1))
-
-	if track_semi_finished_goods:
-		group_by = [t.bom_item.item_code, t.bom_item.operation_row_id, t.item_doc.stock_uom]
+		items = frappe.db.sql(query, {"qty": qty, "bom": bom, "company": company}, as_dict=True)
 	else:
-		group_by = [t.bom_item.item_code, t.item_doc.stock_uom, t.bom_item.operation]
-	group_by += [t.bom_item.bom_no, t.bom_item.is_phantom_item]
+		rate_col = "bom_item.base_rate"
+		if fetch_qty_in_stock_uom:
+			rate_col += " / ifnull(nullif(bom_item.conversion_factor, 0), 1)"
 
-	return query, group_by
+		query = query.format(
+			table="BOM Item",
+			where_conditions="",
+			is_stock_item=is_stock_item,
+			qty_field="stock_qty" if fetch_qty_in_stock_uom else "qty",
+			select_columns=f""", bom_item.uom, bom_item.conversion_factor, bom_item.source_warehouse,
+				bom_item.operation, bom_item.include_item_in_manufacturing, bom_item.sourced_by_supplier,
+				bom_item.description, {rate_col} as rate """,
+		)
+		items = frappe.db.sql(query, {"qty": qty, "bom": bom, "company": company}, as_dict=True)
 
-
-def _add_bom_item_to_dict(item_dict, item, company, opts):
-	key = item.item_code
-	if opts.fetch_secondary_items:
-		key = (item.item_code, item.secondary_item_type or "")
-
-	if item.operation_row_id:
-		key = (item.item_code, item.operation_row_id)
-
-	if item.operation:
-		key = (item.item_code, item.operation)
-
-	stock_qty = item.pop("stock_qty")
-	if item.get("is_phantom_item"):
-		_merge_phantom_bom_items(item_dict, item, stock_qty, company, opts)
-	elif key in item_dict:
-		item_dict[key]["qty"] += flt(item.qty)
-	else:
-		item_dict[key] = item
-
-
-def _merge_phantom_bom_items(item_dict, item, stock_qty, company, opts):
-	data = get_bom_items_as_dict(
-		item.get("bom_no"),
-		company,
-		qty=stock_qty,
-		fetch_exploded=opts.fetch_exploded,
-		fetch_secondary_items=opts.fetch_secondary_items,
-		include_non_stock_items=opts.include_non_stock_items,
-		fetch_qty_in_stock_uom=opts.fetch_qty_in_stock_uom,
-		ignore_permissions=opts.ignore_permissions,
-	)
-
-	for k, v in data.items():
-		if item_dict.get(k):
-			item_dict[k]["qty"] += flt(v.qty)
+	for item in items:
+		if item.item_code in item_dict:
+			item_dict[item.item_code]["qty"] += flt(item.qty)
 		else:
-			item_dict[k] = v
+			item_dict[item.item_code] = item
 
-
-def _set_default_accounts_for_items(item_dict, company):
 	fields = [
 		["Account", "expense_account", "stock_adjustment_account"],
 		["Cost Center", "cost_center", "cost_center"],
@@ -1858,24 +1400,36 @@ def _set_default_accounts_for_items(item_dict, company):
 			if not item_details.get(d[1]) or (company_in_record and company != company_in_record):
 				item_dict[item][d[1]] = frappe.get_cached_value("Company", company, d[2]) if d[2] else None
 
+	return item_dict
+
 
 @frappe.whitelist()
-def get_bom_items(bom: str, company: str, qty: float = 1, fetch_exploded: int = 1):
+def get_bom_items(bom, company, qty=1, fetch_exploded=1):
 	frappe.has_permission("BOM", "read", doc=bom, throw=True)
 
 	items = get_bom_items_as_dict(
 		bom, company, qty, fetch_exploded, include_non_stock_items=True, ignore_permissions=False
 	).values()
 	items = list(items)
-	items.sort(key=lambda item: item.item_code)
+	items.sort(key=functools.cmp_to_key(lambda a, b: a.item_code > b.item_code and 1 or -1))
 	return items
 
 
 def validate_bom_no(item, bom_no):
 	"""Validate BOM No of sub-contracted items"""
 	bom = get_usable_bom(bom_no)
-	if item and not _bom_contains_item(bom, item):
-		frappe.throw(_("BOM {0} does not belong to Item {1}").format(bom_no, item))
+	if item:
+		rm_item_exists = False
+		for d in bom.items:
+			if d.item_code.lower() == item.lower():
+				rm_item_exists = True
+		for d in bom.scrap_items:
+			if d.item_code.lower() == item.lower():
+				rm_item_exists = True
+		if _bom_produces_item(bom, item):
+			rm_item_exists = True
+		if not rm_item_exists:
+			frappe.throw(_("BOM {0} does not belong to Item {1}").format(bom_no, item))
 
 
 def validate_production_bom(item, bom_no):
@@ -1890,41 +1444,462 @@ def get_usable_bom(bom_no):
 	if not bom.is_active:
 		frappe.throw(_("BOM {0} must be active").format(bom_no))
 	if bom.docstatus != 1:
-		if not frappe.in_test:
+		if not getattr(frappe.flags, "in_test", False):
 			frappe.throw(_("BOM {0} must be submitted").format(bom_no))
 	return bom
 
 
-def _bom_contains_item(bom, item):
-	item_lower = item.lower()
-	for d in bom.items:
-		if d.item_code.lower() == item_lower:
-			return True
-	for d in bom.secondary_items:
-		if d.item_code.lower() == item_lower:
-			return True
-
-	return _bom_produces_item(bom, item)
-
-
 def _bom_produces_item(bom, item):
-	item_lower = item.lower()
-	# Use the original-cased `item` for the Item lookup: names are case-sensitive on Postgres,
-	# so a lowercased name would miss the record and drop the variant->template BOM match.
 	return (
-		bom.item.lower() == item_lower
+		bom.item.lower() == item.lower()
 		or bom.item.lower() == cstr(frappe.db.get_value("Item", item, "variant_of")).lower()
 	)
 
 
-def get_backflush_based_on(bom_no=None):
-	backflush_based_on = None
-	if bom_no:
-		backflush_based_on = frappe.db.get_value("BOM", bom_no, "backflush_based_on")
+@frappe.whitelist()
+def get_children(doctype=None, parent=None, is_root=False, **filters):
+	if not parent or parent == "BOM":
+		frappe.msgprint(_("Please select a BOM"))
+		return
 
-	if not backflush_based_on:
-		backflush_based_on = frappe.db.get_single_value(
-			"Manufacturing Settings", "backflush_raw_materials_based_on"
+	if parent:
+		frappe.form_dict.parent = parent
+
+	if frappe.form_dict.parent:
+		bom_doc = frappe.get_cached_doc("BOM", frappe.form_dict.parent)
+		frappe.has_permission("BOM", doc=bom_doc, throw=True)
+
+		bom_items = frappe.get_all(
+			"BOM Item",
+			fields=["item_code", "bom_no as value", "stock_qty", "qty"],
+			filters=[["parent", "=", frappe.form_dict.parent]],
+			order_by="idx",
 		)
 
-	return backflush_based_on
+		item_names = tuple(d.get("item_code") for d in bom_items)
+
+		items = frappe.get_list(
+			"Item",
+			fields=["image", "description", "name", "stock_uom", "item_name", "is_sub_contracted_item"],
+			filters=[["name", "in", item_names]],
+		)  # to get only required item dicts
+
+		for bom_item in bom_items:
+			# extend bom_item dict with respective item dict
+			bom_item.update(
+				# returns an item dict from items list which matches with item_code
+				next(item for item in items if item.get("name") == bom_item.get("item_code"))
+			)
+
+			bom_item.parent_bom_qty = bom_doc.quantity
+			bom_item.expandable = 0 if bom_item.value in ("", None) else 1
+
+		return bom_items
+
+
+def add_additional_cost(stock_entry, work_order):
+	# Add non stock items cost in the additional cost
+	stock_entry.additional_costs = []
+	company_account = frappe.db.get_value(
+		"Company",
+		work_order.company,
+		["expenses_included_in_valuation", "default_operating_cost_account"],
+		as_dict=1,
+	)
+
+	expense_account = (
+		company_account.default_operating_cost_account or company_account.expenses_included_in_valuation
+	)
+	add_non_stock_items_cost(stock_entry, work_order, expense_account)
+	add_operations_cost(stock_entry, work_order, expense_account)
+
+
+def add_non_stock_items_cost(stock_entry, work_order, expense_account):
+	bom = frappe.get_doc("BOM", work_order.bom_no)
+	table = "exploded_items" if work_order.get("use_multi_level_bom") else "items"
+
+	items = frappe._dict()
+	for d in bom.get(table):
+		items.setdefault(d.item_code, 0)
+		items[d.item_code] += flt(d.base_amount if table == "items" else d.amount)
+
+	non_stock_items = frappe.get_all(
+		"Item",
+		fields="name",
+		filters={"name": ("in", list(items.keys())), "ifnull(is_stock_item, 0)": 0},
+		as_list=1,
+	)
+
+	non_stock_items_cost = 0.0
+	for name in non_stock_items:
+		non_stock_items_cost += (
+			flt(items.get(name[0])) * flt(stock_entry.fg_completed_qty) / flt(bom.quantity)
+		)
+
+	if non_stock_items_cost:
+		stock_entry.append(
+			"additional_costs",
+			{
+				"expense_account": expense_account,
+				"description": _("Non stock items"),
+				"amount": non_stock_items_cost,
+			},
+		)
+
+
+def add_operations_cost(stock_entry, work_order=None, expense_account=None):
+	from erpnext.stock.doctype.stock_entry.stock_entry import (
+		get_consumed_operating_cost,
+		get_operating_cost_per_unit,
+	)
+
+	def append_operating_cost(amount, operation=None, qty=None):
+		if amount:
+			row = {
+				"expense_account": expense_account,
+				"description": _("Operating Cost as per Work Order / BOM"),
+				"amount": flt(
+					amount,
+					frappe.get_precision("Landed Cost Taxes and Charges", "amount"),
+				),
+				"has_operating_cost": 1,
+			}
+			if operation:
+				row["operation_id"] = operation.name
+			if qty is not None:
+				row["qty"] = qty
+			stock_entry.append(
+				"additional_costs",
+				row,
+			)
+
+	if (
+		work_order
+		and stock_entry.bom_no
+		and frappe.db.get_single_value("Manufacturing Settings", "set_op_cost_and_scrap_from_sub_assemblies")
+		and work_order.get("use_multi_level_bom")
+	):
+		operating_cost_per_unit = get_operating_cost_per_unit(work_order, stock_entry.bom_no)
+		append_operating_cost(
+			operating_cost_per_unit * flt(stock_entry.fg_completed_qty),
+			qty=flt(stock_entry.fg_completed_qty),
+		)
+	elif work_order and work_order.get("operations"):
+		for operation in work_order.get("operations"):
+			qty = flt(stock_entry.fg_completed_qty)
+			amount = 0
+
+			if flt(operation.completed_qty):
+				consumed_cost = get_consumed_operating_cost(
+					work_order.name, stock_entry.bom_no, operation.name
+				)
+				remaining_cost = flt(
+					flt(operation.actual_operating_cost) - flt(consumed_cost.get("consumed_cost")),
+					operation.precision("actual_operating_cost"),
+				)
+				remaining_qty = flt(operation.completed_qty) - flt(consumed_cost.get("consumed_qty"))
+
+				if remaining_cost <= 0 or remaining_qty <= 0:
+					continue
+
+				qty = min(remaining_qty, flt(stock_entry.fg_completed_qty))
+				amount = remaining_cost / remaining_qty * qty
+			elif work_order.qty:
+				amount = flt(operation.planned_operating_cost) / flt(work_order.qty) * qty
+
+			append_operating_cost(amount, operation=operation, qty=qty)
+	else:
+		operating_cost_per_unit = get_operating_cost_per_unit(work_order, stock_entry.bom_no)
+		append_operating_cost(
+			operating_cost_per_unit * flt(stock_entry.fg_completed_qty),
+			qty=flt(stock_entry.fg_completed_qty),
+		)
+
+	if work_order and work_order.additional_operating_cost and work_order.qty:
+		additional_operating_cost_per_unit = flt(work_order.additional_operating_cost) / flt(work_order.qty)
+
+		if additional_operating_cost_per_unit:
+			stock_entry.append(
+				"additional_costs",
+				{
+					"expense_account": expense_account,
+					"description": "Additional Operating Cost",
+					"amount": additional_operating_cost_per_unit * flt(stock_entry.fg_completed_qty),
+				},
+			)
+
+	def get_max_operation_quantity():
+		from frappe.query_builder.functions import Sum
+
+		table = frappe.qb.DocType("Job Card")
+		query = (
+			frappe.qb.from_(table)
+			.select(Sum(table.total_completed_qty).as_("qty"))
+			.where(
+				(table.docstatus == 1)
+				& (table.work_order == work_order.name)
+				& (table.is_corrective_job_card == 0)
+			)
+			.groupby(table.operation)
+		)
+		return min([d.qty for d in query.run(as_dict=True)], default=0)
+
+	def get_utilised_corrective_cost():
+		from frappe.query_builder.functions import Sum
+
+		table = frappe.qb.DocType("Stock Entry")
+		subquery = (
+			frappe.qb.from_(table)
+			.select(table.name)
+			.where(
+				(table.docstatus == 1)
+				& (table.work_order == work_order.name)
+				& (table.purpose == "Manufacture")
+			)
+		)
+		table = frappe.qb.DocType("Landed Cost Taxes and Charges")
+		query = (
+			frappe.qb.from_(table)
+			.select(Sum(table.amount).as_("amount"))
+			.where(table.parent.isin(subquery) & (table.has_corrective_cost == 1))
+		)
+		return query.run(as_dict=True)[0].amount or 0
+
+	if (
+		work_order
+		and work_order.corrective_operation_cost
+		and cint(
+			frappe.db.get_single_value(
+				"Manufacturing Settings", "add_corrective_operation_cost_in_finished_good_valuation"
+			)
+		)
+	):
+		max_qty = get_max_operation_quantity() - work_order.produced_qty
+		remaining_corrective_cost = work_order.corrective_operation_cost - get_utilised_corrective_cost()
+		stock_entry.append(
+			"additional_costs",
+			{
+				"expense_account": expense_account,
+				"description": "Corrective Operation Cost",
+				"has_corrective_cost": 1,
+				"amount": remaining_corrective_cost / max_qty * flt(stock_entry.fg_completed_qty),
+			},
+		)
+
+
+@frappe.whitelist()
+def get_bom_diff(bom1: str, bom2: str):
+	if bom1 == bom2:
+		frappe.throw(
+			_("BOM 1 {0} and BOM 2 {1} should not be same").format(frappe.bold(bom1), frappe.bold(bom2))
+		)
+
+	doc1 = frappe.get_doc("BOM", bom1)
+	doc2 = frappe.get_doc("BOM", bom2)
+	doc1.check_permission()
+	doc2.check_permission()
+
+	out = get_diff(doc1, doc2)
+	out.row_changed = []
+	out.added = []
+	out.removed = []
+
+	for df in doc1.meta.fields:
+		diff_table_field(df, doc1, doc2, out)
+
+	return out
+
+
+def diff_table_field(df, doc1, doc2, out):
+	from frappe.model import table_fields
+
+	if df.fieldtype not in table_fields:
+		return
+
+	identifiers = {
+		"operations": "operation",
+		"items": "item_code",
+		"scrap_items": "item_code",
+		"exploded_items": "item_code",
+	}
+	identifier = identifiers.get(df.fieldname)
+	if not identifier:
+		return
+	old_rows = {}
+	for row in doc1.get(df.fieldname):
+		old_rows.setdefault(row.get(identifier), []).append(row)
+
+	unmatched_rows = []
+	for index, row in enumerate(doc2.get(df.fieldname)):
+		if not pop_unchanged_row(old_rows.get(row.get(identifier), []), row):
+			unmatched_rows.append((index, row))
+
+	collect_row_changes(df, identifier, old_rows, unmatched_rows, out)
+	for rows in old_rows.values():
+		out.removed.extend([df.fieldname, row.as_dict()] for row in rows)
+
+
+def pop_unchanged_row(candidates, row):
+	for index, candidate in enumerate(candidates):
+		if not get_diff(candidate, row, for_child=True):
+			return candidates.pop(index)
+
+
+def collect_row_changes(df, identifier, old_rows, unmatched_rows, out):
+	for index, row in unmatched_rows:
+		candidates = old_rows.get(row.get(identifier))
+		if not candidates:
+			out.added.append([df.fieldname, row.as_dict()])
+			continue
+
+		diff = get_diff(candidates.pop(0), row, for_child=True)
+		if diff and diff.changed:
+			out.row_changed.append((df.fieldname, index, row.get(identifier), diff.changed))
+
+
+@frappe.whitelist()
+@frappe.validate_and_sanitize_search_inputs
+def item_query(doctype, txt, searchfield, start, page_len, filters):
+	meta = frappe.get_meta("Item", cached=True)
+	searchfields = meta.get_search_fields()
+
+	order_by = "idx desc, name, item_name"
+
+	fields = ["name", "item_name", "item_group", "description"]
+	fields.extend([field for field in searchfields if field not in ["name", "item_group", "description"]])
+
+	if not searchfields:
+		searchfields = ["name"]
+
+	query_filters = {"disabled": 0, "ifnull(end_of_life, '3099-12-31')": (">", today())}
+
+	or_cond_filters = []
+	if txt:
+		for s_field in searchfields:
+			or_cond_filters.append([s_field, "like", f"%{txt}%"])
+
+		barcodes = frappe.get_all(
+			"Item Barcode",
+			fields=["distinct parent as item_code"],
+			filters={"barcode": ("like", f"%{txt}%")},
+		)
+
+		barcodes = [d.item_code for d in barcodes]
+		if barcodes:
+			or_cond_filters.append(["name", "in", barcodes])
+
+	if filters and filters.get("item_code"):
+		has_variants = frappe.get_cached_value("Item", filters.get("item_code"), "has_variants")
+		if not has_variants:
+			query_filters["has_variants"] = 0
+
+	if filters:
+		for fieldname, value in filters.items():
+			query_filters[fieldname] = value
+
+	return frappe.get_list(
+		"Item",
+		fields=fields,
+		filters=query_filters,
+		or_filters=or_cond_filters,
+		order_by=order_by,
+		limit_start=start,
+		limit_page_length=page_len,
+		as_list=1,
+	)
+
+
+@frappe.whitelist()
+def make_variant_bom(source_name, bom_no, item, variant_items, target_doc=None):
+	from erpnext.manufacturing.doctype.work_order.work_order import add_variant_item
+
+	def postprocess(source, doc):
+		doc.item = item
+
+		item_data = _get_item_details(item)
+		doc.update(
+			{
+				"item_name": item_data.item_name,
+				"description": item_data.description,
+				"uom": item_data.stock_uom,
+				"allow_alternative_item": item_data.allow_alternative_item,
+			}
+		)
+
+		mapped_rows = len(doc.items)
+		add_variant_item(variant_items, doc, source_name)
+		for row in doc.items[mapped_rows:]:
+			row.qty = flt(row.qty) * (flt(source.quantity) or 1)
+
+	doc = get_mapped_doc(
+		"BOM",
+		source_name,
+		{
+			"BOM": {"doctype": "BOM", "validation": {"docstatus": ["=", 1]}},
+			"BOM Item": {
+				"doctype": "BOM Item",
+				# stop get_mapped_doc copying parent bom_no to children
+				"field_no_map": ["bom_no"],
+				"condition": lambda doc: doc.has_variants == 0,
+			},
+		},
+		target_doc,
+		postprocess,
+	)
+
+	return doc
+
+
+def get_op_cost_from_sub_assemblies(bom_no, op_cost=0):
+	return flt(op_cost) + _get_unit_operating_cost(bom_no, {})
+
+
+def _get_unit_operating_cost(bom_no, unit_costs):
+	if bom_no in unit_costs:
+		return unit_costs[bom_no]
+
+	bom = frappe.get_cached_value("BOM", bom_no, ["operating_cost", "quantity"], as_dict=True)
+	quantity = flt(bom.quantity) or 1
+	cost = flt(bom.operating_cost) / quantity
+
+	for row in frappe.get_all(
+		"BOM Item",
+		filters={"parent": bom_no, "parenttype": "BOM", "docstatus": 1, "bom_no": ("is", "set")},
+		fields=["bom_no", "stock_qty"],
+	):
+		cost += flt(row.stock_qty) / quantity * _get_unit_operating_cost(row.bom_no, unit_costs)
+
+	unit_costs[bom_no] = cost
+	return cost
+
+
+def get_good_qty(bom):
+	good_qty = flt(bom.quantity) - flt(bom.process_loss_qty)
+	return good_qty if good_qty > 0 else flt(bom.quantity) or 1
+
+
+def get_scrap_items_from_sub_assemblies(bom_no, company, qty, scrap_items=None):
+	if not scrap_items:
+		scrap_items = {}
+
+	bom_items = frappe.get_all(
+		"BOM Item",
+		filters={"parent": bom_no, "docstatus": 1},
+		fields=["bom_no", "qty"],
+		order_by="idx asc",
+	)
+	# fetch Scrap Items for Parent Bom
+	items = get_bom_items_as_dict(bom_no, company, qty=qty, fetch_exploded=0, fetch_scrap_items=1)
+	scrap_items.update(items)
+
+	for row in bom_items:
+		if not row.bom_no:
+			continue
+
+		qty = flt(row.qty) * flt(qty)
+		items = get_bom_items_as_dict(row.bom_no, company, qty=qty, fetch_exploded=0, fetch_scrap_items=1)
+		scrap_items.update(items)
+
+		get_scrap_items_from_sub_assemblies(row.bom_no, company, qty, scrap_items)
+
+	return scrap_items
