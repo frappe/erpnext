@@ -6397,6 +6397,8 @@ class TestWorkOrder(ERPNextTestSuite):
 		"Stock Settings", {"enable_stock_reservation": 1, "allow_negative_stock": 0}
 	)
 	def test_work_order_update_keeps_the_reservation_sent_to_subcontractor(self):
+		from erpnext.controllers.subcontracting_controller import get_materials_from_supplier
+
 		warehouse = "Stores - _TC"
 		fabric, stitched, fg_bom = make_subcontracted_ironing_bom()
 		test_stock_entry.make_stock_entry(item_code=fabric, target=warehouse, qty=20, basic_rate=100)
@@ -6431,16 +6433,25 @@ class TestWorkOrder(ERPNextTestSuite):
 		)
 		stitching_jc.submit()
 		frappe.get_doc(stitching_jc.make_stock_entry_for_semi_fg_item()).submit()
-		send_ironing_to_subcontractor(wo.name, warehouse)
+		sent = send_ironing_to_subcontractor(wo.name, warehouse)
 
-		frappe.get_doc("Work Order", wo.name).update_status()
+		def update_and_get_reservation():
+			frappe.get_doc("Work Order", wo.name).update_status()
+			sre = frappe.get_all(
+				"Stock Reservation Entry",
+				filters={"voucher_no": wo.name, "item_code": stitched, "docstatus": 1},
+				fields=["status", "transferred_qty"],
+			)
+			return [(row.status, row.transferred_qty) for row in sre]
 
-		sre = frappe.get_all(
-			"Stock Reservation Entry",
-			filters={"voucher_no": wo.name, "item_code": stitched, "docstatus": 1},
-			fields=["status", "transferred_qty"],
-		)
-		self.assertEqual([(row.status, row.transferred_qty) for row in sre], [("Closed", 10)])
+		self.assertEqual(update_and_get_reservation(), [("Closed", 10)])
+
+		# components the subcontractor returns are reserved again
+		sco = frappe.get_doc("Subcontracting Order", sent.subcontracting_order)
+		frappe.flags.args = {"rm_details": [row.name for row in sco.supplied_items]}
+		get_materials_from_supplier(sco.name).submit()
+		frappe.flags.args = None
+		self.assertEqual(update_and_get_reservation(), [("Reserved", 0)])
 
 	def test_subcontracting_order_takes_over_the_subcontracted_operation_inputs(self):
 		from erpnext.stock.doctype.warehouse.test_warehouse import create_warehouse
