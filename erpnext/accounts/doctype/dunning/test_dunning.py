@@ -566,6 +566,19 @@ class TestDunning(ERPNextTestSuite):
 		self.assertEqual(sales_invoice.status, "Overdue")
 		self.assertEqual(dunning.status, "Unresolved")
 
+		# a payment without a payment term settles the oldest installment first
+		template = frappe.get_doc("Payment Terms Template", "_Test 50-50 for Dunning")
+		template.db_set("allocate_payment_based_on_payment_terms", 0)
+		self.addCleanup(template.db_set, "allocate_payment_based_on_payment_terms", 1)
+		pe = get_payment_entry("Sales Invoice", sales_invoice.name)
+		pe.paid_amount = pe.received_amount = pe.references[0].allocated_amount = 50
+		pe.reference_no, pe.reference_date = "2", nowdate()
+		pe.insert().submit()
+
+		self.assertFalse(pe.references[0].payment_term)
+		self.assertEqual(sales_invoice.reload().payment_schedule[0].outstanding, 50)
+		self.assertEqual(dunning.reload().status, "Resolved")
+
 	def test_payment_against_invoice_with_multiple_overdue_installments_in_dunning(self):
 		"""
 		When an invoice has more than one overdue installment, its Dunning holds one
