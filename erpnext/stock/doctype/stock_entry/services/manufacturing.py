@@ -1366,9 +1366,11 @@ class ManufactureStockEntry(BaseManufactureStockEntry):
 		)
 
 	def _adjust_secondary_item_qtys(self, secondary_items, used_secondary_items, pending_qty):
+		# the part made past the Job Card's completed qty has no recorded output
+		covered_qty = min(flt(self.doc.fg_completed_qty), flt(pending_qty))
 		for row in secondary_items:
 			row.stock_qty -= flt(used_secondary_items.get(get_secondary_item_key(row)))
-			row.stock_qty = row.stock_qty * flt(self.doc.fg_completed_qty) / flt(pending_qty)
+			row.stock_qty = row.stock_qty * covered_qty / flt(pending_qty)
 
 	def get_used_secondary_items(self):
 		data = self._query_used_secondary_items()
