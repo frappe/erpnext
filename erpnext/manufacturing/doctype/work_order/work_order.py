@@ -1882,6 +1882,7 @@ class WorkOrder(Document):
 
 				d.status = "Pending"
 				d.output_qty = self._operation_output_qty(d, qty, exploded)
+				d.batch_size = self._operation_batch_size(d, units)
 
 				if self.track_semi_finished_goods and not d.sequence_id:
 					d.sequence_id = d.idx
@@ -1894,6 +1895,16 @@ class WorkOrder(Document):
 		self.set("operations", operations)
 		self.calculate_time()
 		self.set_operation_warehouses()
+
+	def _operation_batch_size(self, d, units):
+		"""Batch size in the qty Job Cards split on, so they follow a sub-assembly operation's batches."""
+		if self.track_semi_finished_goods and d.output_qty:
+			return d.batch_size
+
+		# a Job Card qty is in Work Order units: keep the BOM batch size if a batch is not a whole
+		# number of them (e.g. 8 sub-assemblies at 3 per finished good)
+		batch_size = flt(flt(d.batch_size) / flt(units), 9)
+		return batch_size if batch_size.is_integer() else d.batch_size
 
 	def _operation_output_qty(self, d, qty, exploded):
 		finished_good_qty = flt(d.pop("finished_good_qty", 0))
@@ -3992,7 +4003,7 @@ def get_operation_target_qty(work_order, operation):
 
 
 def split_qty_based_on_batch_size(wo_doc, row, qty):
-	if not cint(frappe.db.get_value("Operation", row.operation, "create_job_card_based_on_batch_size")):
+	if not cint(frappe.get_cached_value("Operation", row.operation, "create_job_card_based_on_batch_size")):
 		row.batch_size = row.get("qty") or get_operation_qty(wo_doc, row)
 
 	row.job_card_qty = row.batch_size

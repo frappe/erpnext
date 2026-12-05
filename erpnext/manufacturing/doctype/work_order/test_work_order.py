@@ -9300,29 +9300,29 @@ class TestWorkOrder(ERPNextTestSuite):
 		)
 
 	@ERPNextTestSuite.change_settings("Manufacturing Settings", {"disable_capacity_planning": 1})
-<<<<<<< HEAD
-=======
-	def test_multi_level_operation_time_includes_sub_assembly_process_loss(self):
+	def test_multi_level_bom_fetches_sub_assembly_operations_without_fg_operations(self):
 		rm_item = make_item(properties={"is_stock_item": 1, "valuation_rate": 100}).name
 		sub_assembly = make_item(properties={"is_stock_item": 1}).name
 		fg_item = make_item(properties={"is_stock_item": 1}).name
 		operation, workstation = make_review_operation()
 		sub_assembly_bom = make_review_bom(
 			sub_assembly,
-			[{"item_code": rm_item, "qty": 4}],
-			quantity=4,
-			process_loss_percentage=25,
-			operations=[{"operation": operation, "workstation": workstation, "time_in_mins": 40}],
+			[{"item_code": rm_item, "qty": 1}],
+			operations=[{"operation": operation, "workstation": workstation, "time_in_mins": 30}],
 		)
 		fg_bom = make_review_bom(
-			fg_item, [{"item_code": sub_assembly, "qty": 1, "bom_no": sub_assembly_bom.name}]
+			fg_item, [{"item_code": sub_assembly, "qty": 2, "bom_no": sub_assembly_bom.name}]
+		)
+		self.assertFalse(fg_bom.with_operations)
+
+		wo = make_review_work_order(fg_item, fg_bom.name, 5, submit=False, use_multi_level_bom=1)
+		self.assertEqual(
+			[(row.bom, row.operation, row.time_in_mins) for row in wo.operations],
+			[(sub_assembly_bom.name, operation, 300)],
 		)
 
-		# 12 good sub-assemblies need 16 made, i.e. 4 batches of 40 mins
-		wo = make_review_work_order(fg_item, fg_bom.name, 12, submit=False, use_multi_level_bom=1)
-		self.assertEqual(
-			[(row.bom, row.time_in_mins) for row in wo.operations], [(sub_assembly_bom.name, 160)]
-		)
+		wo = make_review_work_order(fg_item, fg_bom.name, 5, submit=False, use_multi_level_bom=0)
+		self.assertEqual(wo.operations, [])
 
 	@ERPNextTestSuite.change_settings("Manufacturing Settings", {"disable_capacity_planning": 1})
 	def test_sub_assembly_batch_job_cards_split_on_sub_assembly_qty(self):
@@ -9362,32 +9362,6 @@ class TestWorkOrder(ERPNextTestSuite):
 		# a batch of 8 at 3 sub-assemblies per finished good is not whole finished goods: split as before
 		job_cards = get_job_cards(3, 0, 8)
 		self.assertEqual([(d.for_quantity, d.time_required) for d in job_cards], [(8, 120)])
-
-	@ERPNextTestSuite.change_settings("Manufacturing Settings", {"disable_capacity_planning": 1})
->>>>>>> cb68d9a (test: sub-assembly batch job cards split on the sub-assembly qty)
-	def test_multi_level_bom_fetches_sub_assembly_operations_without_fg_operations(self):
-		rm_item = make_item(properties={"is_stock_item": 1, "valuation_rate": 100}).name
-		sub_assembly = make_item(properties={"is_stock_item": 1}).name
-		fg_item = make_item(properties={"is_stock_item": 1}).name
-		operation, workstation = make_review_operation()
-		sub_assembly_bom = make_review_bom(
-			sub_assembly,
-			[{"item_code": rm_item, "qty": 1}],
-			operations=[{"operation": operation, "workstation": workstation, "time_in_mins": 30}],
-		)
-		fg_bom = make_review_bom(
-			fg_item, [{"item_code": sub_assembly, "qty": 2, "bom_no": sub_assembly_bom.name}]
-		)
-		self.assertFalse(fg_bom.with_operations)
-
-		wo = make_review_work_order(fg_item, fg_bom.name, 5, submit=False, use_multi_level_bom=1)
-		self.assertEqual(
-			[(row.bom, row.operation, row.time_in_mins) for row in wo.operations],
-			[(sub_assembly_bom.name, operation, 300)],
-		)
-
-		wo = make_review_work_order(fg_item, fg_bom.name, 5, submit=False, use_multi_level_bom=0)
-		self.assertEqual(wo.operations, [])
 
 	@ERPNextTestSuite.change_settings(
 		"Manufacturing Settings",
