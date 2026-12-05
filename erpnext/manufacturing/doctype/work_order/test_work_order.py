@@ -7334,6 +7334,26 @@ class TestWorkOrder(ERPNextTestSuite):
 			frappe.db.get_value("Work Order Item", items[0]["work_order_item"], "stock_reserved_qty"), 6
 		)
 
+	@ERPNextTestSuite.change_settings("Stock Settings", {"enable_stock_reservation": 1})
+	def test_reservation_counts_qty_transferred_without_reservation(self):
+		rm_item = make_item(properties={"is_stock_item": 1, "valuation_rate": 10}).name
+		fg_item = make_item(properties={"is_stock_item": 1}).name
+		bom = make_review_bom(fg_item, [{"item_code": rm_item, "qty": 1}])
+		test_stock_entry.make_stock_entry(
+			item_code=rm_item, target="_Test Warehouse - _TC", qty=30, basic_rate=10
+		)
+		wo = make_review_work_order(fg_item, bom.name, 10, reserve_stock=0)
+		frappe.get_doc(make_stock_entry(wo.name, "Material Transfer for Manufacture", 4)).submit()
+		items = get_unreserved_items(wo)
+
+		self.assertRaises(
+			frappe.ValidationError, make_stock_reservation_entries, wo, items=items, is_transfer=0
+		)
+
+		make_stock_reservation_entries(wo, items=[{**items[0], "required_qty": 6}], is_transfer=0)
+		wo.reload()
+		self.assertEqual(wo.required_items[0].stock_reserved_qty, 6)
+
 	@ERPNextTestSuite.change_settings(
 		"Stock Settings",
 		{"enable_stock_reservation": 1, "allow_partial_reservation": 1},
