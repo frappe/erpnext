@@ -175,6 +175,7 @@ class JobCard(Document):
 		self.validate_time_logs()
 		self.set_status()
 		self.set_operation_id()
+		self.set_operation_row_id()
 		self.reset_required_items()
 		self.set_hour_rate()
 		# A draft without time logs or loss can be edited. Start, progress and submit follow the sequence.
@@ -975,8 +976,14 @@ class JobCard(Document):
 		)
 
 	def reset_required_items(self):
-		"""Rescale the items' Required Qty to a changed For Quantity."""
-		if self.is_new() or not self.items or not self.has_value_changed("for_quantity"):
+		"""Fill the items of a new card sent without them, as the form does, and rescale the items'
+		Required Qty to a changed For Quantity."""
+		if self.is_new():
+			if not self.items:
+				self.set_required_items()
+			return
+
+		if not self.items or not self.has_value_changed("for_quantity"):
 			return
 
 		self.set_required_items()
@@ -1045,12 +1052,16 @@ class JobCard(Document):
 			row.required_qty = max(required_qty, flt(row.transferred_qty))
 			return
 
+		# Rows added in validate miss the link fetches, so set the fetched fields here.
+		item = frappe.get_cached_value("Item", d.item_code, ["stock_uom", "item_group"], as_dict=True)
 		self.append(
 			"items",
 			{
 				"item_code": d.item_code,
 				"source_warehouse": self.source_warehouse or d.source_warehouse,
-				"uom": frappe.db.get_value("Item", d.item_code, "stock_uom"),
+				"uom": item.stock_uom,
+				"stock_uom": item.stock_uom,
+				"item_group": item.item_group,
 				"item_name": d.item_name,
 				"description": d.description,
 				"required_qty": required_qty,
@@ -1778,6 +1789,11 @@ class JobCard(Document):
 					"Operation {0} is added multiple times in the work order {1}. Please select the operation row."
 				).format(bold(self.operation), get_link_to_form("Work Order", self.work_order))
 			)
+
+	def set_operation_row_id(self):
+		"""Materials are matched by operation row, so keep it in step with the operation_id."""
+		if self.operation_id:
+			self.operation_row_id = frappe.db.get_value("Work Order Operation", self.operation_id, "idx")
 
 	@frappe.whitelist()
 	def pause_job(self, **kwargs):
