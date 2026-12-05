@@ -2537,6 +2537,9 @@ def make_serial_nos(item_code, serial_nos):
 
 
 def make_batch_nos(item_code, batch_nos):
+	item = frappe.get_cached_value(
+		"Item", item_code, ["description", "item_code", "item_name", "stock_uom"], as_dict=1
+	)
 	batch_nos = [d.get("batch_no") for d in batch_nos if d.get("batch_no")]
 
 	existing_batches = frappe.get_all("Batch", filters={"name": ("in", batch_nos)})
@@ -2549,11 +2552,43 @@ def make_batch_nos(item_code, batch_nos):
 
 	frappe.has_permission("Serial and Batch Bundle", "create", throw=True)
 
-	description = frappe.get_cached_value("Item", item_code, "description")
+	batch_nos_details = []
+	user = frappe.session.user
 	for batch_no in batch_nos:
-		frappe.get_doc(
-			{"doctype": "Batch", "batch_id": batch_no, "item": item_code, "description": description}
-		).insert(ignore_permissions=True)
+		if frappe.db.exists("Batch", batch_no):
+			continue
+
+		batch_nos_details.append(
+			(
+				batch_no,
+				batch_no,
+				now(),
+				now(),
+				user,
+				user,
+				item.item_code,
+				item.item_name,
+				item.description,
+				item.stock_uom,
+				1,
+			)
+		)
+
+	fields = [
+		"name",
+		"batch_id",
+		"creation",
+		"modified",
+		"owner",
+		"modified_by",
+		"item",
+		"item_name",
+		"description",
+		"stock_uom",
+		"use_batchwise_valuation",
+	]
+
+	frappe.db.bulk_insert("Batch", fields=fields, values=set(batch_nos_details))
 
 	frappe.msgprint(_("Batch Nos are created successfully"), alert=True)
 
