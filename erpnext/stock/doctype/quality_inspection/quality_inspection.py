@@ -428,7 +428,7 @@ class QualityInspection(Document):
 		if not cint(reading.numeric):
 			reading_value = reading.get("reading_value") or ""
 			value = reading.get("value") or ""
-			result = reading_value == value
+			result = reading_value.strip().casefold() == value.strip().casefold()
 		else:
 			# numeric readings
 			result = self.min_max_criteria_passed(reading)
