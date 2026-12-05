@@ -514,6 +514,16 @@ class TestAssetValueAdjustment(ERPNextTestSuite):
 		)
 		self.assertEqual(getdate(adjustment.date), getdate("2023-02-15"))
 
+		default_book_value = frappe.db.get_value("Asset", asset.name, "value_after_depreciation")
+		adjustment.submit()
+		self.assertEqual(
+			frappe.db.get_value("Asset", asset.name, "value_after_depreciation"), default_book_value
+		)
+		adjustment.cancel()
+		self.assertEqual(
+			frappe.db.get_value("Asset", asset.name, "value_after_depreciation"), default_book_value
+		)
+
 	def test_negative_new_asset_value_is_refused(self):
 		asset = create_asset_for_value_adjustment()
 		self.assertRaises(

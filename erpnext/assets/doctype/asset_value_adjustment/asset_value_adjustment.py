@@ -288,10 +288,11 @@ class AssetValueAdjustment(Document):
 					row.value_after_depreciation = row.value_after_depreciation + flt(difference_amount)
 					row.value_adjustment_amount = flt(row.value_adjustment_amount) + flt(difference_amount)
 					row.db_update()
+			asset.sync_value_after_depreciation()
 		else:
 			asset.value_adjustment_amount = flt(asset.value_adjustment_amount) + flt(difference_amount)
+			asset.value_after_depreciation += flt(difference_amount)
 
-		asset.value_after_depreciation += flt(difference_amount)
 		asset.db_update()
 		return asset
 
