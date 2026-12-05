@@ -361,7 +361,7 @@ class StatusUpdater(Document):
 						if flt(d.child_doc.get("qty")) * flt(d.child_doc.get("rate")) > 0
 					]
 
-			if items_to_validate and not skip_on_cancel:
+			if items_to_validate and args.get("validate_overflow") is not False and not skip_on_cancel:
 				pp_sub_assembly_items = [
 					item.production_plan_sub_assembly_item
 					for item in items_to_validate
