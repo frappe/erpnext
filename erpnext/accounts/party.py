@@ -143,7 +143,12 @@ def _get_party_details(
 		ptype = "select" if frappe.only_has_select_perm(party_type) else "read"
 		frappe.has_permission(party_type, ptype, party, throw=True)
 
-	currency = party.get("default_currency") or currency or get_company_currency(company)
+	currency = (
+		party.get("default_currency")
+		or currency
+		or (pos_profile and frappe.get_cached_value("POS Profile", pos_profile, "currency"))
+		or get_company_currency(company)
+	)
 
 	party_address, shipping_address = set_address_details(
 		party_details,
