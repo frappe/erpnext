@@ -1111,7 +1111,12 @@ class TestSalesOrder(AccountsTestMixin, FrappeTestCase):
 
 	def test_update_child_prices_a_new_item_sent_without_a_rate(self):
 		so = make_sales_order(item_code="_Test Item", qty=1, rate=100)
-		new_item = make_item(properties={"is_stock_item": 1}).name
+		new_item = make_item(
+			properties={
+				"is_stock_item": 1,
+				"item_defaults": [{"company": so.company, "default_warehouse": so.items[0].warehouse}],
+			}
+		).name
 		frappe.get_doc(
 			{
 				"doctype": "Item Price",
