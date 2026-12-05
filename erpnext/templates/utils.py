@@ -41,13 +41,6 @@ def send_message(sender: str, message: str, subject: str = "Website Query"):
 
 	if not customer:
 		lead = frappe.db.get_value("Lead", dict(email_id=sender))
-		if lead and frappe.db.get_value("Lead", lead, "disabled"):
-			# a disabled lead gets no new opportunity; a timeline link leaves its status and assignment alone
-			add_communication(
-				sender, subject, message, timeline_links=[{"link_doctype": "Lead", "link_name": lead}]
-			)
-			return
-
 		if not lead:
 			new_lead = frappe.get_doc(
 				dict(doctype="Lead", email_id=sender, lead_name=sender.split("@")[0].title())
@@ -72,48 +65,15 @@ def send_message(sender: str, message: str, subject: str = "Website Query"):
 
 	opportunity.insert(ignore_permissions=True)
 
-	add_communication(
-		sender, subject, message, reference_doctype="Opportunity", reference_name=opportunity.name
-	)
-
-
-def add_communication(sender: str, subject: str, message: str, **links):
-	frappe.get_doc(
-<<<<<<< HEAD
+	comm = frappe.get_doc(
 		{
 			"doctype": "Communication",
 			"subject": subject,
 			"content": message,
 			"sender": sender,
 			"sent_or_received": "Received",
-			"reference_doctype": reference_doctype,
-			"reference_name": reference_name,
+			"reference_doctype": "Opportunity",
+			"reference_name": opportunity.name,
 		}
-<<<<<<< HEAD
 	)
 	comm.insert(ignore_permissions=True)
-=======
-=======
-		doctype="Communication",
-		subject=subject,
-		content=message,
-		sender=sender,
-		sent_or_received="Received",
-		**links,
->>>>>>> 0184a49 (fix: link a disabled lead's Contact Us message on its timeline)
-	).insert(ignore_permissions=True)
-
-
-def get_customer_from_contact_email(sender: str):
-	dl = frappe.qb.DocType("Dynamic Link")
-	contact = frappe.qb.DocType("Contact")
-	return (
-		frappe.qb.from_(dl)
-		.left_join(contact)
-		.on(dl.parent == contact.name)
-		.select(dl.link_name)
-		.distinct()
-		.where((dl.link_doctype == "Customer") & (Lower(contact.email_id) == sender.lower()))
-		.run()
-	)
->>>>>>> 9c9a0ae (fix: keep the Contact Us subject for a disabled lead)

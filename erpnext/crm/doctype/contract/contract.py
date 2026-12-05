@@ -9,11 +9,6 @@ from frappe.permissions import filter_allowed_docs_for_doctype, get_user_permiss
 from frappe.utils import getdate, nowdate
 from pypika.terms import Criterion
 
-from erpnext.crm.doctype.contract_template.contract_template import (
-	get_render_context,
-	render_contract_terms,
-)
-
 ROLE_PARTY_TYPES = {"Sales Manager": "Customer", "Purchase Manager": "Supplier", "HR Manager": "Employee"}
 
 
@@ -84,8 +79,8 @@ class Contract(Document):
 				self.append("fulfilment_terms", {"requirement": term.requirement})
 
 		if template.contract_terms:
-			self.contract_terms = render_contract_terms(
-				template.contract_terms, get_render_context(self.as_dict())
+			self.contract_terms = frappe.render_template(
+				template.contract_terms, self.as_dict(), restrict_globals=True
 			)
 
 	def before_submit(self):

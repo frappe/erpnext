@@ -115,114 +115,6 @@ class TestContract(FrappeTestCase):
 
 		self.assertEqual(self.contract_doc.fulfilment_status, "Lapsed")
 
-<<<<<<< HEAD
-=======
-	def test_daily_job_lapses_fulfilment_after_the_deadline(self):
-		contract = self.make_signed_contract(fulfilment_deadline=nowdate())
-		self.assertEqual(contract.fulfilment_status, "Unfulfilled")
-
-		with patch("erpnext.crm.doctype.contract.contract.nowdate", return_value=add_days(nowdate(), 1)):
-			update_status_for_contracts()
-		self.assertEqual(frappe.db.get_value("Contract", contract.name, "fulfilment_status"), "Lapsed")
-
-	def test_fulfilment_terms_cannot_be_replaced_after_submit(self):
-		contract = self.make_signed_contract()
-		contract.fulfilment_terms = []
-		contract.append("fulfilment_terms", {"requirement": "Nothing", "fulfilled": 1})
-		self.assertRaises(frappe.UpdateAfterSubmitError, contract.save)
-
-		contract.reload()
-		contract.fulfilment_terms[0].fulfilled = 1
-		contract.save()
-		self.assertEqual(contract.fulfilment_status, "Fulfilled")
-
-	def test_signature_is_required_and_kept_after_submit(self):
-		self.contract_doc.is_signed = 1
-		self.assertRaises(frappe.ValidationError, self.contract_doc.insert)
-
-		contract = self.make_signed_contract()
-		contract.is_signed = 0
-		contract.signee = "Someone else"
-		self.assertRaises(frappe.UpdateAfterSubmitError, contract.save)
-
-	def test_missing_signature_details_can_be_filled_after_submit(self):
-		contract = self.make_signed_contract()
-		frappe.db.set_value("Contract", contract.name, {"signee": None, "signed_on": None})
-		contract.reload()
-
-		sign(contract)
-		contract.fulfilment_terms[0].fulfilled = 1
-		contract.save()
-		self.assertEqual(frappe.db.get_value("Contract", contract.name, "signee"), "Test Signee")
-
-		contract.signee = "Someone else"
-		self.assertRaises(frappe.UpdateAfterSubmitError, contract.save)
-
-	def test_cancelled_contract_status(self):
-		contract = self.make_signed_contract()
-		contract.cancel()
-		self.assertEqual(frappe.db.get_value("Contract", contract.name, "status"), "Cancelled")
-
-	def test_template_terms_and_fulfilment_are_copied_on_save(self):
-		template = frappe.get_doc(
-			{
-				"doctype": "Contract Template",
-				"title": "_Test Fulfilment Contract Template",
-				"contract_terms": "Party: {{ party_name }}",
-				"requires_fulfilment": 1,
-				"fulfilment_terms": [{"requirement": "Deliver the goods"}],
-			}
-		).insert()
-		self.contract_doc.contract_terms = None
-		self.contract_doc.contract_template = template.name
-		self.contract_doc.insert()
-
-		self.assertEqual(self.contract_doc.contract_terms, "Party: _Test Customer")
-		self.assertTrue(self.contract_doc.requires_fulfilment)
-		self.assertEqual(
-			[term.requirement for term in self.contract_doc.fulfilment_terms], ["Deliver the goods"]
-		)
-
-	def test_unchecked_requires_fulfilment_is_kept(self):
-		template = frappe.get_doc(
-			{
-				"doctype": "Contract Template",
-				"title": "_Test Unchecked Fulfilment Template",
-				"requires_fulfilment": 1,
-				"fulfilment_terms": [{"requirement": "Deliver the goods"}],
-			}
-		).insert()
-		self.contract_doc.contract_template = template.name
-		self.contract_doc.insert()
-
-		self.assertFalse(self.contract_doc.requires_fulfilment)
-		self.assertFalse(self.contract_doc.fulfilment_terms)
-
-	def test_party_full_name_follows_the_party(self):
-		self.contract_doc.insert()
-		self.contract_doc.party_name = "_Test Customer 1"
-		self.contract_doc.save()
-
-		customer_name = frappe.db.get_value("Customer", "_Test Customer 1", "customer_name")
-		self.assertEqual(self.contract_doc.party_full_name, customer_name)
-
-	def test_linked_document_must_belong_to_the_party(self):
-		project = frappe.get_doc(
-			{
-				"doctype": "Project",
-				"project_name": "_Test Contract Project",
-				"customer": "_Test Customer 1",
-				"company": "_Test Company",
-			}
-		).insert()
-		self.contract_doc.document_type = "Project"
-		self.contract_doc.document_name = project.name
-		self.assertRaises(frappe.ValidationError, self.contract_doc.insert)
-
-		self.contract_doc.party_name = "_Test Customer 1"
-		self.contract_doc.insert()
-
->>>>>>> 81110b7 (test: contract copies the template's terms and fulfilment requirements)
 	def test_party_managers_reach_only_contracts_of_their_party_type(self):
 		contracts = self.make_party_contracts()
 		purchase_manager = create_user("contract-purchase-manager@example.com", "Purchase Manager")
@@ -313,6 +205,41 @@ class TestContract(FrappeTestCase):
 		contract.fulfilment_terms[0].fulfilled = 1
 		contract.save()
 		self.assertEqual(contract.fulfilment_status, "Fulfilled")
+
+	def test_template_terms_and_fulfilment_are_copied_on_save(self):
+		template = frappe.get_doc(
+			{
+				"doctype": "Contract Template",
+				"title": "_Test Fulfilment Contract Template",
+				"contract_terms": "Party: {{ party_name }}",
+				"requires_fulfilment": 1,
+				"fulfilment_terms": [{"requirement": "Deliver the goods"}],
+			}
+		).insert()
+		self.contract_doc.contract_terms = None
+		self.contract_doc.contract_template = template.name
+		self.contract_doc.insert()
+
+		self.assertEqual(self.contract_doc.contract_terms, "Party: _Test Customer")
+		self.assertTrue(self.contract_doc.requires_fulfilment)
+		self.assertEqual(
+			[term.requirement for term in self.contract_doc.fulfilment_terms], ["Deliver the goods"]
+		)
+
+	def test_unchecked_requires_fulfilment_is_kept(self):
+		template = frappe.get_doc(
+			{
+				"doctype": "Contract Template",
+				"title": "_Test Unchecked Fulfilment Template",
+				"requires_fulfilment": 1,
+				"fulfilment_terms": [{"requirement": "Deliver the goods"}],
+			}
+		).insert()
+		self.contract_doc.contract_template = template.name
+		self.contract_doc.insert()
+
+		self.assertFalse(self.contract_doc.requires_fulfilment)
+		self.assertFalse(self.contract_doc.fulfilment_terms)
 
 	def make_signed_contract(self, **fields):
 		self.contract_doc.update(
