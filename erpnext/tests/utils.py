@@ -3438,6 +3438,11 @@ def change_settings(doctype, settings_dict=None, /, **settings) -> None:
 	settings.save(ignore_permissions=True)
 
 
+def get_query_texts(sql_mock) -> list[str]:
+	"""Queries a patched `frappe.db.sql` ran, in MariaDB quotes and single spaces, to match them on any database."""
+	return [" ".join(str(call.args[0]).replace('"', "`").split()) for call in sql_mock.call_args_list]
+
+
 def make_email_template(subject: str, response: str) -> str:
 	"""Insert a test Email Template and return its name."""
 	template = frappe.get_doc(
