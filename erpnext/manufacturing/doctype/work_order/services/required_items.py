@@ -194,9 +194,12 @@ class RequiredItemsService:
 			return
 
 		transferred_items = self._material_transfer_qty_by_item(is_return=0)
+		reservation = WorkOrderStockReservation(self.doc)
 		row_wise_serial_batch = frappe._dict({})
+		sent_to_subcontractor = {}
 		if self.doc.reserve_stock:
 			row_wise_serial_batch = get_row_wise_serial_batch(self.doc.name)
+			sent_to_subcontractor = reservation.get_subcontract_transferred_qty_by_item()
 
 		transferred_by_row = distribute_transfers_over_rows(
 			self.doc.required_items, self._material_transfer_qty_by_item_warehouse_and_operation()
@@ -205,9 +208,13 @@ class RequiredItemsService:
 			transferred_qty = transferred_by_row[row.name]
 			row.db_set("transferred_qty", transferred_qty, update_modified=False)
 			if self.doc.reserve_stock:
-				WorkOrderStockReservation(self.doc).update_qty_in_stock_reservation(
-					row, transferred_qty, row_wise_serial_batch
+				# stock sent to a subcontractor uses the reservation too; rows of the same item share it
+				key = (row.item_code, row.source_warehouse)
+				sent_qty = sent_to_subcontractor.get(key, 0.0)
+				unused_qty = reservation.update_qty_in_stock_reservation(
+					row, transferred_qty + sent_qty, row_wise_serial_batch
 				)
+				sent_to_subcontractor[key] = min(sent_qty, unused_qty)
 
 		self.recompute_material_transferred_for_manufacturing(transferred_items)
 
