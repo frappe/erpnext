@@ -193,8 +193,9 @@ class TestTermsPermissions(FrappeTestCase):
 		).insert()
 		sales_order = make_sales_order(do_not_save=True)
 		sales_order.tc_name = terms.name
-		sales_order.terms = None
 		sales_order.insert()
+		# save renders the terms as Administrator; the draft under test has none yet
+		sales_order.db_set("terms", None)
 
 		frappe.set_user(self.author)
 		sales_order.run_method("onload")
