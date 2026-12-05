@@ -239,11 +239,7 @@ class DepreciationScheduleController(StraightLineMethod, WDVMethod):
 		then from date should be 01-04-2024
 		"""
 		if self.asset_doc.opening_number_of_booked_depreciations > 0:
-			from_date = add_days(
-				add_months(self.fb_row.depreciation_start_date, (self.fb_row.frequency_of_depreciation * -1)),
-				1,
-			)
-			return from_date
+			return add_days(self.get_next_schedule_date(-1), 1)
 		else:
 			return self.asset_doc.available_for_use_date
 
@@ -400,8 +396,6 @@ class DepreciationScheduleController(StraightLineMethod, WDVMethod):
 			from_date = add_days(self.depreciation_schedule[-1].schedule_date, 1)
 		else:
 			from_date = self._get_modified_available_for_use_date_for_existing_assets()
-			if is_last_day_of_the_month(getdate(self.asset_doc.available_for_use_date)):
-				from_date = get_last_day(from_date)
 
 		remaining_depreciation = self.pending_depreciation_amount - flt(
 			self.fb_row.expected_value_after_useful_life
