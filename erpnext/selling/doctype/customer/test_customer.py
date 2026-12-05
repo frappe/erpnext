@@ -68,6 +68,14 @@ class TestCustomer(ERPNextTestSuite):
 		self.assertNotEqual(flt(quotation.conversion_rate), 0.0)
 		self.assertEqual(flt(quotation.conversion_rate), rate)
 
+	def test_primary_address_text_follows_primary_address(self):
+		address = frappe.db.get_value("Address", {"address_title": "_Test Billing Address Title"})
+		customer = frappe.get_doc("Customer", "_Test Customer 2")
+		customer.customer_primary_address = address
+		customer.save()
+
+		self.assertIn("Address line 1", customer.primary_address)
+
 	def test_buying_price_list_cannot_be_customer_default(self):
 		customer = frappe.get_doc(
 			{
