@@ -4,7 +4,7 @@ import csv
 import io
 
 import frappe
-from frappe.tests.utils import FrappeTestCase
+from frappe.tests.utils import FrappeTestCase, change_settings
 from frappe.utils import add_to_date, flt, getdate, now_datetime, nowdate
 
 from erpnext.controllers.item_variant import create_variant
@@ -1075,6 +1075,32 @@ class TestProductionPlan(FrappeTestCase):
 		plan.item_code = make_item("Test PP Item Without Sales Order", {"is_stock_item": 1}).name
 		plan.get_open_sales_orders()
 		self.assertFalse(plan.sales_orders)
+
+	@change_settings("Stock Settings", {"over_delivery_receipt_allowance": 25})
+	def test_fully_delivered_sales_orders_are_not_planned(self):
+		from erpnext.manufacturing.doctype.production_plan.production_plan import sales_order_query
+
+		item = "Test Production Item 1"
+		make_stock_entry(item_code=item, target="_Test Warehouse - _TC", qty=22, basic_rate=100)
+		sales_orders = [make_sales_order(item_code=item, qty=10) for _ in range(2)]
+		for so, delivered_qty in zip(sales_orders, (10, 12), strict=True):
+			dn = make_delivery_note(so.name)
+			dn.items[0].qty = delivered_qty
+			dn.submit()
+		names = [so.name for so in sales_orders]
+
+		plan = frappe.new_doc("Production Plan")
+		plan.update({"company": "_Test Company", "get_items_from": "Sales Order", "item_code": item})
+		plan.get_open_sales_orders()
+		self.assertFalse({row.sales_order for row in plan.sales_orders} & set(names))
+		self.assertFalse(sales_order_query(filters={"company": "_Test Company", "sales_orders": names}))
+
+		plan = frappe.new_doc("Production Plan")
+		plan.update({"company": "_Test Company", "get_items_from": "Sales Order"})
+		for so in sales_orders:
+			plan.append("sales_orders", {"sales_order": so.name})
+		plan.get_items()
+		self.assertFalse(plan.po_items)
 
 	def test_get_sales_order_with_variant(self):
 		"Check if Template BOM is fetched in absence of Variant BOM."
