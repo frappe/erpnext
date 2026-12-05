@@ -40,6 +40,7 @@ from erpnext.stock.doctype.stock_entry.stock_entry_utils import make_stock_entry
 from erpnext.stock.get_item_details import get_bin_details
 from erpnext.stock.utils import InvalidWarehouseCompany
 from erpnext.tests.permission_test_utils import make_fenced_user
+from erpnext.tests.utils import create_customer_contact
 
 
 class TestSalesOrder(AccountsTestMixin, FrappeTestCase):
@@ -4248,6 +4249,20 @@ class TestSalesOrder(AccountsTestMixin, FrappeTestCase):
 			"Bin", {"item_code": item_code, "warehouse": "_Test Warehouse - _TC"}, "reserved_qty"
 		)
 		self.assertEqual(reserved_qty, 5)
+
+	def test_contact_details_follow_contact_person(self):
+		first, second = (
+			create_customer_contact(email)
+			for email in ("test_contact_customer@example.com", "test_contact_two_customer@example.com")
+		)
+		so = make_sales_order(do_not_save=True)
+		so.contact_person = second
+		so.save()
+		self.assertEqual(so.contact_email, "test_contact_two_customer@example.com")
+
+		so.contact_person = first
+		so.save()
+		self.assertEqual(so.contact_email, "test_contact_customer@example.com")
 
 	def test_sales_order_without_items_raises_mandatory_error(self):
 		so = make_sales_order(do_not_save=True)
