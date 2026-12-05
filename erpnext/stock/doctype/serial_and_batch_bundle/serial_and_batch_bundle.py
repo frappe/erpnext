@@ -2549,35 +2549,13 @@ def make_batch_nos(item_code, batch_nos):
 
 	frappe.has_permission("Serial and Batch Bundle", "create", throw=True)
 
-	batch_values = get_new_batch_values(item_code)
-
-	batch_nos_details = []
-	user = frappe.session.user
+	description = frappe.get_cached_value("Item", item_code, "description")
 	for batch_no in batch_nos:
-		if frappe.db.exists("Batch", batch_no):
-			continue
-
-		batch_nos_details.append((batch_no, batch_no, now(), now(), user, user, *batch_values.values()))
-
-	fields = ["name", "batch_id", "creation", "modified", "owner", "modified_by", *batch_values]
-
-	frappe.db.bulk_insert("Batch", fields=fields, values=set(batch_nos_details))
+		frappe.get_doc(
+			{"doctype": "Batch", "batch_id": batch_no, "item": item_code, "description": description}
+		).insert(ignore_permissions=True)
 
 	frappe.msgprint(_("Batch Nos are created successfully"), alert=True)
-
-
-def get_new_batch_values(item_code):
-	"""Values for a new Batch of the item, with its `item` fetch_from fields resolved."""
-	batch = frappe.new_doc("Batch")
-	fields_to_fetch = batch.meta.get_fields_to_fetch("item")
-	source_fields = [df.fetch_from.split(".")[-1] for df in fields_to_fetch]
-	item = frappe.get_cached_value("Item", item_code, ["item_code", "description", *source_fields], as_dict=1)
-	for df in fields_to_fetch:
-		batch.set_fetch_from_value("Item", df, item)
-
-	batch.update({"item": item.item_code, "description": item.description, "use_batchwise_valuation": 1})
-	fieldnames = ["item", "description", "use_batchwise_valuation", *(df.fieldname for df in fields_to_fetch)]
-	return {fieldname: batch.get(fieldname) for fieldname in fieldnames}
 
 
 @frappe.whitelist()
