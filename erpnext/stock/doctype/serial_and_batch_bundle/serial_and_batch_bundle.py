@@ -2543,7 +2543,9 @@ def make_serial_nos(item_code, serial_nos):
 
 
 def make_batch_nos(item_code, batch_nos):
-	item = frappe.get_cached_value("Item", item_code, ["description", "item_code"], as_dict=1)
+	item = frappe.get_cached_value(
+		"Item", item_code, ["description", "item_code", "item_name", "stock_uom"], as_dict=1
+	)
 	batch_nos = [d.get("batch_no") for d in batch_nos if d.get("batch_no")]
 
 	existing_batches = frappe.get_all("Batch", filters={"name": ("in", batch_nos)})
@@ -2573,6 +2575,7 @@ def make_batch_nos(item_code, batch_nos):
 				item.item_code,
 				item.item_name,
 				item.description,
+				item.stock_uom,
 				1,
 			)
 		)
@@ -2587,6 +2590,7 @@ def make_batch_nos(item_code, batch_nos):
 		"item",
 		"item_name",
 		"description",
+		"stock_uom",
 		"use_batchwise_valuation",
 	]
 
