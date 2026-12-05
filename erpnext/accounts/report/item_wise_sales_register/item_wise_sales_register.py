@@ -125,10 +125,14 @@ def formatter(value, column, data, default_formatter):
 	return default_formatter(value, column, data)
 
 
+# no group started yet; a group's value can itself be None or ""
+NO_GROUP = object()
+
+
 def get_grouped_data(filters: dict, rows: list[tuple[dict, dict]], tax_columns: list[str]) -> list[dict]:
 	data = []
 	total_row_map = {}
-	prev_group_by_value = ""
+	prev_group_by_value = NO_GROUP
 	grand_total = sum(flt(row["total"]) for _item, row in rows)
 	group_by_field, subtotal_display_field = get_group_by_and_display_fields(filters)
 
@@ -148,7 +152,7 @@ def get_grouped_data(filters: dict, rows: list[tuple[dict, dict]], tax_columns: 
 		add_sub_total_row(row, total_row_map, d.get(group_by_field, ""), tax_columns)
 		data.append(row)
 
-	total_row = total_row_map.get(prev_group_by_value or d.get("item_name"))
+	total_row = total_row_map.get(prev_group_by_value)
 	total_row["percent_gt"] = get_percent(total_row["total"], grand_total)
 	data.append(total_row)
 	data.append({})
@@ -737,7 +741,7 @@ def add_total_row(
 	tax_columns,
 ):
 	if prev_group_by_value != item.get(group_by_field, ""):
-		if prev_group_by_value:
+		if prev_group_by_value is not NO_GROUP:
 			total_row = total_row_map.get(prev_group_by_value)
 			data.append(total_row)
 			data.append({})
