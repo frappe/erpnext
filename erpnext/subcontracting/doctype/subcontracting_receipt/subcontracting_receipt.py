@@ -161,6 +161,9 @@ class SubcontractingReceipt(SubcontractingController):
 		super().before_validate()
 		self.validate_items_qty()
 		self.set_items_bom()
+		self.set_items_accounting_defaults()
+
+	def set_items_accounting_defaults(self):
 		self.set_items_cost_center()
 
 		if self.company:
@@ -195,8 +198,11 @@ class SubcontractingReceipt(SubcontractingController):
 		# a return takes back the scrap rows of the receipt as they were received
 		if self.is_return:
 			self.set_scrap_item_references_for_return()
-		elif self.is_new() and self.get("_action") == "save" and not frappe.flags.in_test:
+		elif self.is_new() and self.get("_action") in ("save", "submit") and not frappe.flags.in_test:
 			self.get_scrap_items()
+			# the scrap rows come after the row defaults and item checks above
+			self.set_items_accounting_defaults()
+			self.validate_items()
 
 		self.set_missing_values()
 		self.validate_with_previous_doc()
