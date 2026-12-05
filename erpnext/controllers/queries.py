@@ -20,7 +20,7 @@ from frappe.query_builder.functions import (
 	Sum,
 )
 from frappe.utils import nowdate, unique
-from pypika import Order
+from pypika import CustomFunction, Order
 
 import erpnext
 from erpnext.selling.doctype.party_specific_item.party_specific_item import get_allowed_items_condition
@@ -320,9 +320,11 @@ def item_query(
 		query_select.append(item[field])
 
 	if "description" in searchfields:
+		# MariaDB's LENGTH counts bytes, postgres' counts characters
+		byte_length = CustomFunction("OCTET_LENGTH", ["text"]) if frappe.db.db_type == "postgres" else Length
 		description_col = (
 			Case()
-			.when(Length(item.description) > 40, Concat(Substring(item.description, 1, 40), "..."))
+			.when(byte_length(item.description) > 40, Concat(Substring(item.description, 1, 40), "..."))
 			.else_(item.description)
 		).as_("description")
 
