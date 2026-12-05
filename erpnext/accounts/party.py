@@ -159,11 +159,7 @@ def _get_party_details(
 		dispatch_address,
 		ignore_permissions=ignore_permissions,
 	)
-<<<<<<< HEAD
-	set_contact_details(party_details, party, party_type)
-=======
-	set_contact_details(party_details, party, party_type, doctype, contact_person)
->>>>>>> a834045 (fix: keep contact details in step with the contact person on save)
+	set_contact_details(party_details, party, party_type, contact_person)
 	set_other_values(party_details, party, party_type)
 	set_price_list(party_details, party, party_type, price_list, pos_profile, doctype)
 
@@ -369,13 +365,8 @@ def complete_contact_details(party_details):
 	party_details.update(contact_details)
 
 
-<<<<<<< HEAD
-def set_contact_details(party_details, party, party_type):
-	party_details.contact_person = get_default_contact(party_type, party.name)
-=======
-def set_contact_details(party_details, party, party_type, doctype=None, contact_person=None):
+def set_contact_details(party_details, party, party_type, contact_person=None):
 	party_details.contact_person = contact_person or get_default_contact(party_type, party.name)
->>>>>>> a834045 (fix: keep contact details in step with the contact person on save)
 	complete_contact_details(party_details)
 
 
