@@ -652,6 +652,7 @@ class calculate_taxes_and_totals:
 			)
 
 			self.round_off_base_values(tax)
+			self.set_fixed_base_tax_amount(tax)
 			self.set_cumulative_total(i, tax)
 
 			self._set_in_company_currency(tax, ["total"])
@@ -888,6 +889,14 @@ class calculate_taxes_and_totals:
 		if tax.account_head in frappe.flags.round_off_applicable_accounts:
 			tax.base_tax_amount = rounded(tax.base_tax_amount)
 			tax.base_tax_amount_after_discount_amount = rounded(tax.base_tax_amount_after_discount_amount)
+
+	def set_fixed_base_tax_amount(self, tax):
+		# keep the withholding entry's base amount; the ledger round off absorbs the conversion gap
+		base_amount = tax.get("_fixed_base_tax_amount")
+		if base_amount is not None:
+			tax.base_tax_amount = tax.base_tax_amount_after_discount_amount = flt(
+				base_amount, tax.precision("base_tax_amount")
+			)
 
 	@deprecated(
 		f"{__name__}.calculate_taxes_and_totals.manipulate_grand_total_for_inclusive_tax",
