@@ -253,6 +253,32 @@ class TestBudget(ERPNextTestSuite):
 		with assert_raises_with_savepoint(self, BudgetError):
 			make_purchase_commitment("Material Request", "_Test Budget Requested Item", cost_center, 1050)
 
+	def test_budget_counts_purchase_order_after_additional_discount(self):
+		for use_legacy_controller in (False, True):
+			frappe.db.set_single_value(
+				"Accounts Settings", "use_legacy_budget_controller", use_legacy_controller
+			)
+			cost_center = make_budget_for_new_cost_center(
+				f"_Test Budget Additional Discount {use_legacy_controller}"
+			)
+
+			# 1100 less a 10% additional discount commits 990, within the budget of 1000
+			order = make_purchase_commitment(
+				"Purchase Order",
+				"_Test Budget Discounted Item",
+				cost_center,
+				1100,
+				additional_discount_percentage=10,
+			)
+			with assert_raises_with_savepoint(self, BudgetError):
+				make_purchase_commitment("Purchase Order", "_Test Budget Open Row Item", cost_center, 20)
+
+			# billing 550 of the order frees its share, so 495 stays committed and only 505 more fits
+			frappe.db.set_value("Purchase Order Item", order.items[0].name, "billed_amt", 550)
+			with assert_raises_with_savepoint(self, BudgetError):
+				make_purchase_commitment("Purchase Order", "_Test Budget Open Row Item", cost_center, 506)
+			make_purchase_commitment("Purchase Order", "_Test Budget Open Row Item", cost_center, 505)
+
 	def test_budget_counts_requested_amount_in_purchase_uom(self):
 		make_item(
 			"_Test Budget Boxed Item",
@@ -897,13 +923,25 @@ def make_budget_for_new_cost_center(cost_center_name):
 	).cost_center
 
 
-def make_purchase_commitment(doctype, item_code, cost_center, rate, qty=1, uom="Nos", conversion_factor=1):
+def make_purchase_commitment(
+	doctype,
+	item_code,
+	cost_center,
+	rate,
+	qty=1,
+	uom="Nos",
+	conversion_factor=1,
+	additional_discount_percentage=0,
+):
 	make_item(item_code, {"is_stock_item": 0, "stock_uom": "Nos"})
 	doc = frappe.new_doc(doctype)
 	doc.company = "_Test Company"
 	doc.transaction_date = doc.schedule_date = nowdate()
 	if doctype == "Purchase Order":
 		doc.supplier = "_Test Supplier"
+		if additional_discount_percentage:
+			doc.apply_discount_on = "Net Total"
+			doc.additional_discount_percentage = additional_discount_percentage
 	else:
 		doc.material_request_type = "Purchase"
 
