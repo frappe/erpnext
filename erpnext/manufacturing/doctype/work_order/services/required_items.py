@@ -214,7 +214,8 @@ class RequiredItemsService:
 				unused_qty = reservation.update_qty_in_stock_reservation(
 					row, transferred_qty + sent_qty, row_wise_serial_batch
 				)
-				sent_to_subcontractor[key] = min(sent_qty, unused_qty)
+				# a serial and batch reservation can match more than the row's share and return less than 0
+				sent_to_subcontractor[key] = max(min(sent_qty, unused_qty), 0.0)
 
 		self.recompute_material_transferred_for_manufacturing(transferred_items)
 
