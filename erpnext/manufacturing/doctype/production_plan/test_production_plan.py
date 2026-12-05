@@ -3030,6 +3030,24 @@ class TestProductionPlan(ERPNextTestSuite):
 		plan.get_open_sales_orders()
 		self.assertFalse(plan.sales_orders)
 
+	@ERPNextTestSuite.change_settings("Stock Settings", {"over_delivery_receipt_allowance": 25})
+	def test_fully_delivered_sales_orders_are_not_planned(self):
+		item = "Test Production Item 1"
+		make_stock_entry(item_code=item, target="_Test Warehouse - _TC", qty=22, basic_rate=100)
+		sales_orders = [make_sales_order(item_code=item, qty=10) for _ in range(2)]
+		for so, delivered_qty in zip(sales_orders, (10, 12), strict=True):
+			dn = make_delivery_note(so.name)
+			dn.items[0].qty = delivered_qty
+			dn.submit()
+		names = [so.name for so in sales_orders]
+
+		plan = frappe.new_doc("Production Plan")
+		plan.update({"company": "_Test Company", "get_items_from": "Sales Order", "item_code": item})
+		plan.get_open_sales_orders()
+		self.assertFalse({row.sales_order for row in plan.sales_orders} & set(names))
+		self.assertFalse(sales_order_query(filters={"company": "_Test Company", "sales_orders": names}))
+		self.assertFalse(make_plan_from_sales_orders(sales_orders).po_items)
+
 	def test_get_sales_order_with_variant(self):
 		"Check if Template BOM is fetched in absence of Variant BOM."
 		rm_item = create_item("PIV_RM", valuation_rate=100)
