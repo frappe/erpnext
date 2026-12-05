@@ -287,7 +287,11 @@ class TestBatch(ERPNextTestSuite):
 		)
 
 		frappe.db.set_single_value("POS Settings", "invoice_type", "POS Invoice")
-		item_code = "_Test POS Expired Batch Item"
+		item_code = make_item(
+			"_Test POS Expired Batch Item",
+			{"has_batch_no": 1, "create_new_batch": 1},
+			uoms=[{"uom": "Box", "conversion_factor": 3}],
+		).name
 		batch_no = create_batch_item_with_batch(item_code, "TestBatch-POS-EXP 01")
 		make_stock_entry(
 			target="_Test Warehouse - _TC",
@@ -301,8 +305,10 @@ class TestBatch(ERPNextTestSuite):
 		session_user = frappe.session.user
 		test_user, pos_profile = init_user_and_profile()
 		create_opening_entry(pos_profile, test_user.name)
-		pos_inv = create_pos_invoice(item=item_code, rate=300, qty=3, do_not_save=1)
-		pos_inv.append("payments", {"mode_of_payment": "Cash", "amount": 900})
+		pos_inv = create_pos_invoice(item=item_code, rate=300, qty=1, do_not_save=1)
+		pos_inv.append("payments", {"mode_of_payment": "Cash", "amount": 300})
+		pos_inv.items[0].uom = "Box"
+		pos_inv.items[0].conversion_factor = 3
 		pos_inv.items[0].use_serial_batch_fields = 1
 		pos_inv.items[0].batch_no = batch_no
 		pos_inv.submit()
