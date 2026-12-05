@@ -325,6 +325,7 @@ class DeliveryNote(SellingController):
 
 		self.validate_against_stock_reservation_entries()
 		self.reset_default_field_value("set_warehouse", "items", "warehouse")
+		self.reset_default_field_value("set_target_warehouse", "items", "target_warehouse")
 
 	def set_internal_return_target_warehouse(self):
 		"""An internal return brings material back from the warehouse the delivery put it in."""
