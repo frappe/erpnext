@@ -1110,8 +1110,12 @@ class SellingController(StockController):
 			frappe.msgprint(msg, title="Internal Transfer", alert=True)
 =======
 			msg += " " + _("This {0} will be treated as material transfer.").format(_(self.doctype))
+<<<<<<< HEAD
 			frappe.msgprint(msg, title=_("Internal Transfer"), alert=True)
 >>>>>>> 2a2a57f (fix: translate dialog titles, buttons and alert titles)
+=======
+			frappe.msgprint(msg, alert=True)
+>>>>>>> 3ae0a37 (fix: drop unused title from internal transfer alert)
 
 	def validate_items(self):
 		# validate items to see if they have is_sales_item enabled
