@@ -14,7 +14,11 @@ from erpnext import get_company_currency
 from erpnext.accounts.doctype.pricing_rule.pricing_rule import validate_pricing_parties
 from erpnext.controllers.accounts_controller import validate_conversion_rate
 from erpnext.manufacturing.doctype.blanket_order import blanket_order_pricing
-from erpnext.setup.doctype.terms_and_conditions.terms_and_conditions import validate_terms_and_conditions
+from erpnext.setup.doctype.terms_and_conditions.terms_and_conditions import (
+	clear_stale_terms,
+	get_terms_and_conditions,
+	validate_terms_and_conditions,
+)
 from erpnext.stock.doctype.item.item import get_item_defaults
 
 FULFILLED_QTY_FIELD = {"Sales Order": "delivered_qty", "Purchase Order": "received_qty"}
@@ -102,6 +106,9 @@ class BlanketOrder(Document):
 		self.validate_item_qty()
 		self.set_party_item_code()
 		self.set_base_rates()
+		clear_stale_terms(self)
+		if self.tc_name and not self.terms:
+			self.terms = get_terms_and_conditions(self.tc_name, self.as_dict())
 
 	def before_update_after_submit(self):
 		self.validate_dates()
