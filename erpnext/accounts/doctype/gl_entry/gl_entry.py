@@ -488,9 +488,15 @@ def on_doctype_update():
 		frappe.db.add_index(
 			"GL Entry",
 			["company", "account", "posting_date"],
-			index_name="gle_active_cover",
+			index_name="gle_active_balance",
 			where="is_cancelled = 0",
-			include=["debit", "credit"],
+			include=[
+				"debit",
+				"credit",
+				"debit_in_account_currency",
+				"credit_in_account_currency",
+				"finance_book",
+			],
 		)
 
 
