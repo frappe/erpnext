@@ -460,6 +460,7 @@ class QualityInspection(Document):
 
 		condition = reading.acceptance_formula
 		data = self.get_formula_evaluation_data(reading)
+		data.update(self.get_previous_rows_data(reading))
 
 		try:
 			result = frappe.safe_eval(condition, None, data)
@@ -494,6 +495,13 @@ class QualityInspection(Document):
 			data["mean"] = self.calculate_mean(reading)
 
 		return data
+
+	def get_previous_rows_data(self, reading):
+		return {
+			f"row_{row.idx}": frappe._dict(self.get_formula_evaluation_data(row))
+			for row in self.readings
+			if row.idx < reading.idx
+		}
 
 	def calculate_mean(self, reading):
 		"""Calculate mean of all non-empty readings."""
