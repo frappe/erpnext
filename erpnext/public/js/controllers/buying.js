@@ -200,11 +200,15 @@ erpnext.buying = {
 
 			supplier_address() {
 				erpnext.utils.get_address_display(this.frm);
+				// Supplier Quotation has no dispatch address
+				const shipping_field = this.frm.get_field("dispatch_address")
+					? "dispatch_address"
+					: "supplier_address";
 				erpnext.utils.set_taxes_from_address(
 					this.frm,
 					"supplier_address",
 					"supplier_address",
-					"supplier_address"
+					shipping_field
 				);
 			}
 
@@ -357,6 +361,12 @@ erpnext.buying = {
 					"dispatch_address",
 					"dispatch_address_display",
 					true
+				);
+				erpnext.utils.set_taxes_from_address(
+					this.frm,
+					"dispatch_address",
+					"supplier_address",
+					"dispatch_address"
 				);
 			}
 
