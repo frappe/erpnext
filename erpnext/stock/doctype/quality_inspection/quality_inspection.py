@@ -153,7 +153,7 @@ class QualityInspection(Document):
 			)
 
 	def get_row_batch_conditions(self, doctype):
-		"""Rows holding this batch (on the row or in its bundles), and rows holding no batch."""
+		"""Rows holding this batch (on the row or in its bundle), and rows holding no batch."""
 		child_doc = frappe.qb.DocType(doctype)
 		bundle_entry = frappe.qb.DocType("Serial and Batch Entry")
 		batch_bundles = (
@@ -162,12 +162,14 @@ class QualityInspection(Document):
 			.where(bundle_entry.batch_no == self.batch_no)
 		)
 		row_batch = IfNull(child_doc.batch_no, "")
-		has_batch, has_no_batch = row_batch == self.batch_no, row_batch == ""
-		for field in ("serial_and_batch_bundle", "rejected_serial_and_batch_bundle"):
-			if frappe.get_meta(doctype).has_field(field):
-				row_bundle = IfNull(child_doc[field], "")
-				has_batch |= row_bundle.isin(batch_bundles)
-				has_no_batch &= row_bundle == ""
+		row_bundle = IfNull(child_doc.serial_and_batch_bundle, "")
+		has_batch = (row_batch == self.batch_no) | row_bundle.isin(batch_bundles)
+		has_no_batch = (row_batch == "") & (row_bundle == "")
+		if frappe.get_meta(doctype).has_field("rejected_serial_and_batch_bundle"):
+			# a fully rejected row holds its batch only in its rejected bundle
+			rejected_bundle = IfNull(child_doc.rejected_serial_and_batch_bundle, "")
+			has_batch |= has_no_batch & rejected_bundle.isin(batch_bundles)
+			has_no_batch &= rejected_bundle == ""
 
 		return has_batch, has_no_batch
 
