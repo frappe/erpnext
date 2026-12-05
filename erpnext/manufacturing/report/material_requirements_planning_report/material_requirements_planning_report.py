@@ -520,17 +520,12 @@ class MaterialRequirementsPlanningReport:
 			data.append(row)
 			if rm_details.raw_materials:
 				self.update_rm_details(
-<<<<<<< HEAD
-					rm_details.raw_materials, row.release_date, row.required_qty, rm_details.bom_no, data
-=======
 					rm_details.raw_materials,
 					row.release_date,
 					row.required_qty,
 					rm_details.bom_no,
 					data,
-					row.get("warehouse") or row.get("parent_warehouse"),
 					row.row_id,
->>>>>>> e67e158 (fix(mrp): match a sub-assembly to its own parent row)
 				)
 
 		return data
@@ -813,13 +808,7 @@ class MaterialRequirementsPlanningReport:
 
 		return query.run(as_dict=True)
 
-<<<<<<< HEAD
-	def update_rm_details(self, raw_materials, delivery_date, planned_qty, bom_no, data):
-=======
-	def update_rm_details(
-		self, raw_materials, delivery_date, planned_qty, bom_no, data, warehouse=None, parent_row_id=None
-	):
->>>>>>> e67e158 (fix(mrp): match a sub-assembly to its own parent row)
+	def update_rm_details(self, raw_materials, delivery_date, planned_qty, bom_no, data, parent_row_id=None):
 		for material in raw_materials:
 			row = frappe._dict(
 				{
@@ -854,17 +843,12 @@ class MaterialRequirementsPlanningReport:
 
 			if material.raw_materials:
 				self.update_rm_details(
-<<<<<<< HEAD
-					material.raw_materials, row.release_date, row.required_qty, material.bom_no, data
-=======
 					material.raw_materials,
 					row.release_date,
 					row.required_qty,
 					material.bom_no,
 					data,
-					warehouse,
 					row.row_id,
->>>>>>> e67e158 (fix(mrp): match a sub-assembly to its own parent row)
 				)
 
 	def get_mps_data(self, from_date=None, to_date=None):
