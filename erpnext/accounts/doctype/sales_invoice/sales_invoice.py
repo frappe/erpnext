@@ -52,6 +52,7 @@ from .services.loyalty import LoyaltyService
 from .services.pos import (
 	PartialPaymentValidationError,
 	POSService,
+	check_mode_of_payment_permission,
 	get_all_mode_of_payments,
 	get_mode_of_payment_info,
 	get_mode_of_payments_info,
@@ -1374,8 +1375,10 @@ def make_regional_gl_entries(gl_entries, doc):
 @frappe.whitelist()
 def get_bank_cash_account(mode_of_payment: str, company: str) -> dict:
 	frappe.has_permission("Company", "select", company, throw=True)
-	frappe.has_permission("Mode of Payment", "select", mode_of_payment, throw=True)
-	return _get_bank_cash_account(mode_of_payment, company)
+	check_mode_of_payment_permission(mode_of_payment)
+	result = _get_bank_cash_account(mode_of_payment, company)
+	frappe.has_permission("Account", "select", result["account"], throw=True)
+	return result
 
 
 @frappe.whitelist()
