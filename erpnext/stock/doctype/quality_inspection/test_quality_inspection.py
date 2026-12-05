@@ -594,43 +594,38 @@ class TestQualityInspection(ERPNextTestSuite):
 			for i in range(2)
 		)
 
-		def make_rejected_bundle(batch_no):
-			return make_serial_batch_bundle(
+		def make_rejected_row(qty, rejected_batch, batch_no=None):
+			row = make_purchase_receipt(
+				item_code=item, qty=qty, rejected_qty=1, batch_no=batch_no, do_not_save=True
+			).items[0]
+			row.rejected_serial_and_batch_bundle = make_serial_batch_bundle(
 				{
 					"item_code": item,
-					"warehouse": "_Test Rejected Warehouse - _TC",
+					"warehouse": row.rejected_warehouse,
 					"qty": 1,
-					"batches": frappe._dict({batch_no: 1}),
+					"batches": frappe._dict({rejected_batch: 1}),
 					"voucher_type": "Purchase Receipt",
 					"do_not_submit": 1,
 				}
 			).name
+			return row.as_dict() | {"name": None}
 
-		# rows: other batch accepted and this batch rejected, other batch only rejected, no batch,
-		# this batch in a bundle
-		receipt = make_purchase_receipt(item_code=item, qty=1, batch_no=other_batch, do_not_save=True)
-		row = receipt.items[0].as_dict()
-		receipt.items[0].update(
-			{
-				"rejected_qty": 1,
-				"received_qty": 2,
-				"rejected_warehouse": "_Test Rejected Warehouse - _TC",
-				"rejected_serial_and_batch_bundle": make_rejected_bundle(batch),
-			}
-		)
-		rejected_receipt = make_purchase_receipt(item_code=item, qty=0, rejected_qty=1, do_not_save=True)
-		receipt.append(
+		receipt = make_purchase_receipt(item_code=item, qty=1, batch_no=batch, do_not_save=True)
+		batch_row = receipt.items[0].as_dict() | {"name": None}
+		receipt.set(
 			"items",
-			rejected_receipt.items[0].as_dict()
-			| {"name": None, "rejected_serial_and_batch_bundle": make_rejected_bundle(other_batch)},
+			[
+				make_rejected_row(1, batch, batch_no=other_batch),
+				make_rejected_row(0, other_batch),
+				batch_row | {"serial_and_batch_bundle": None, "use_serial_batch_fields": 1},
+				make_rejected_row(1, batch),
+				batch_row,
+			],
 		)
-		row.update({"name": None, "serial_and_batch_bundle": None, "use_serial_batch_fields": 1})
-		receipt.append("items", row)
-		batch_receipt = make_purchase_receipt(item_code=item, qty=1, batch_no=batch, do_not_save=True)
-		receipt.append("items", batch_receipt.items[0].as_dict() | {"name": None})
 		receipt.insert()
 
-		for expected_row in (receipt.items[3], receipt.items[2]):
+		# this batch accepted, then no batch, then no accepted batch with this batch rejected
+		for expected_row in (receipt.items[4], receipt.items[2], receipt.items[3]):
 			qa = create_quality_inspection(
 				item_code=item,
 				reference_type="Purchase Receipt",
