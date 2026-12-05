@@ -6402,21 +6402,7 @@ class TestWorkOrder(ERPNextTestSuite):
 		warehouse = "Stores - _TC"
 		fabric, stitched, fg_bom = make_subcontracted_ironing_bom()
 		test_stock_entry.make_stock_entry(item_code=fabric, target=warehouse, qty=20, basic_rate=100)
-
-		wo = make_wo_order_test_record(
-			production_item=fg_bom.item,
-			qty=10,
-			bom_no=fg_bom.name,
-			reserve_stock=1,
-			source_warehouse=warehouse,
-			wip_warehouse="_Test Warehouse - _TC",
-			fg_warehouse="Finished Goods - _TC",
-			do_not_save=True,
-		)
-		wo.operations[0].time_in_mins = 60
-		wo.operations[1].time_in_mins = 60
-		wo.save()
-		wo.submit()
+		wo = make_ironing_work_order(fg_bom)
 
 		stitching_jc = frappe.db.get_value(
 			"Job Card", {"work_order": wo.name, "operation": "Test S2S Stitching"}
@@ -6452,6 +6438,52 @@ class TestWorkOrder(ERPNextTestSuite):
 		get_materials_from_supplier(sco.name).submit()
 		frappe.flags.args = None
 		self.assertEqual(update_and_get_reservation(), [("Reserved", 0)])
+
+	@ERPNextTestSuite.change_settings(
+		"Stock Settings", {"enable_stock_reservation": 1, "allow_negative_stock": 0}
+	)
+	def test_shared_subcontracting_order_releases_only_the_reservation_of_the_sent_work_order(self):
+		fabric, _, fg_bom = make_subcontracted_ironing_bom(ironing_uses_fabric=True)
+		test_stock_entry.make_stock_entry(item_code=fabric, target="Stores - _TC", qty=60, basic_rate=100)
+		wo_a, wo_b = make_ironing_work_order(fg_bom), make_ironing_work_order(fg_bom)
+
+		sco = make_ironing_subcontracting_order([wo_a.name, wo_b.name], "Stores - _TC")
+		rows_of_a = [
+			row.name
+			for row in sco.supplied_items
+			if row.reference_name == sco.items[0].name and row.rm_item_code == fabric
+		]
+		transfer_supplied_items(sco, dict.fromkeys(rows_of_a, 10))
+
+		for wo in (wo_b, wo_a):
+			frappe.get_doc("Work Order", wo.name).update_status()
+			self.assertEqual(get_reservation_transferred_qty(wo_a.name, fabric), 10)
+			self.assertEqual(get_reservation_transferred_qty(wo_b.name, fabric), 0)
+
+	@ERPNextTestSuite.change_settings(
+		"Stock Settings", {"enable_stock_reservation": 1, "allow_negative_stock": 0}
+	)
+	def test_send_to_subcontractor_keeps_the_qty_moved_to_wip(self):
+		fabric, _, fg_bom = make_subcontracted_ironing_bom(ironing_uses_fabric=True)
+		test_stock_entry.make_stock_entry(item_code=fabric, target="Stores - _TC", qty=30, basic_rate=100)
+		wo = make_ironing_work_order(fg_bom)
+
+		stitching_jc = frappe.db.get_value(
+			"Job Card", {"work_order": wo.name, "operation": "Test S2S Stitching"}
+		)
+		transfer = frappe.get_doc(make_stock_entry_from_jc(stitching_jc))
+		for row in transfer.items:
+			row.qty = 6
+		transfer.submit()
+
+		sco = make_ironing_subcontracting_order([wo.name], "Stores - _TC")
+		fabric_rows = [row.name for row in sco.supplied_items if row.rm_item_code == fabric]
+		transfer_supplied_items(sco, dict.fromkeys(fabric_rows, 6))
+		transfer_supplied_items(sco, dict.fromkeys(fabric_rows, 6), is_return=True)
+		transfer_supplied_items(sco, dict.fromkeys(fabric_rows, 2))
+
+		# 6 moved to WIP and 2 at the subcontractor
+		self.assertEqual(get_reservation_transferred_qty(wo.name, fabric), 8)
 
 	def test_subcontracting_order_takes_over_the_subcontracted_operation_inputs(self):
 		from erpnext.stock.doctype.warehouse.test_warehouse import create_warehouse
@@ -11072,7 +11104,7 @@ def make_operation(**kwargs):
 	return operation_doc
 
 
-def make_subcontracted_ironing_bom():
+def make_subcontracted_ironing_bom(ironing_uses_fabric=False):
 	"""T-Shirt BOM: internal Stitching makes the Stitched Shirt, then Ironing is subcontracted."""
 	company = "_Test Company"
 
@@ -11096,6 +11128,8 @@ def make_subcontracted_ironing_bom():
 	tshirt_from_stitched.item = tshirt
 	tshirt_from_stitched.quantity = 1
 	tshirt_from_stitched.append("items", {"item_code": stitched, "qty": 1})
+	if ironing_uses_fabric:
+		tshirt_from_stitched.append("items", {"item_code": fabric, "qty": 1})
 	tshirt_from_stitched.insert()
 	tshirt_from_stitched.submit()
 
@@ -11153,21 +11187,55 @@ def make_subcontracted_ironing_bom():
 		},
 	)
 	fg_bom.append("items", {"item_code": stitched, "qty": 1, "operation_row_id": 2})
+	if ironing_uses_fabric:
+		fg_bom.append("items", {"item_code": fabric, "qty": 1, "operation_row_id": 2})
 	fg_bom.insert()
 	fg_bom.submit()
 
 	return fabric, stitched, fg_bom
 
 
+def make_ironing_work_order(fg_bom):
+	wo = make_wo_order_test_record(
+		production_item=fg_bom.item,
+		qty=10,
+		bom_no=fg_bom.name,
+		reserve_stock=1,
+		source_warehouse="Stores - _TC",
+		wip_warehouse="_Test Warehouse - _TC",
+		fg_warehouse="Finished Goods - _TC",
+		do_not_save=True,
+	)
+	for operation in wo.operations:
+		operation.time_in_mins = 60
+	wo.save()
+	wo.submit()
+	return wo
+
+
 def send_ironing_to_subcontractor(work_order, warehouse):
-	from erpnext.buying.doctype.purchase_order.mapper import make_subcontracting_order
 	from erpnext.controllers.subcontracting_controller import make_rm_stock_entry
+
+	sco = make_ironing_subcontracting_order([work_order], warehouse)
+	ste = frappe.new_doc("Stock Entry").update(make_rm_stock_entry(sco.name))
+	ste.insert()
+	ste.submit()
+	return ste
+
+
+def make_ironing_subcontracting_order(work_orders, warehouse):
+	"""One Subcontracting Order for the Ironing Job Cards of all `work_orders`."""
+	from erpnext.buying.doctype.purchase_order.mapper import make_subcontracting_order
 	from erpnext.manufacturing.doctype.job_card.mapper import make_subcontracting_po
 
 	supplier_warehouse = create_warehouse("Test S2S Supplier WH", company="_Test Company")
-	# Subcontract the Ironing operation: Job Card -> Subcontracting PO -> Subcontracting Order.
-	ironing_jc = frappe.db.get_value("Job Card", {"work_order": work_order, "operation": "Test S2S Ironing"})
-	po = frappe.get_doc(make_subcontracting_po(ironing_jc))
+	job_cards = [
+		frappe.db.get_value("Job Card", {"work_order": work_order, "operation": "Test S2S Ironing"})
+		for work_order in work_orders
+	]
+	po = frappe.get_doc(make_subcontracting_po(job_cards[0]))
+	for job_card in job_cards[1:]:
+		po.append("items", {**po.items[0].as_dict(no_default_fields=True), "job_card": job_card})
 	po.supplier = "_Test Supplier"
 	po.supplier_warehouse = supplier_warehouse
 	po.schedule_date = nowdate()
@@ -11182,11 +11250,34 @@ def send_ironing_to_subcontractor(work_order, warehouse):
 		item.reserve_warehouse = warehouse
 	sco.insert()
 	sco.submit()
+	return sco
 
-	ste = frappe.new_doc("Stock Entry").update(make_rm_stock_entry(sco.name))
-	ste.insert()
+
+def transfer_supplied_items(sco, qty_by_row, is_return=False):
+	"""Send the given qty of each supplied row of `sco` to the subcontractor, or take it back."""
+	from erpnext.controllers.subcontracting_controller import get_materials_from_supplier, make_rm_stock_entry
+
+	if is_return:
+		frappe.flags.args = {"rm_details": list(qty_by_row)}
+		ste = get_materials_from_supplier(sco.name)
+		frappe.flags.args = None
+	else:
+		ste = frappe.new_doc("Stock Entry").update(make_rm_stock_entry(sco.name))
+
+	ste.items = [row for row in ste.items if row.sco_rm_detail in qty_by_row]
+	for row in ste.items:
+		row.qty = qty_by_row[row.sco_rm_detail]
 	ste.submit()
-	return ste
+
+
+def get_reservation_transferred_qty(work_order, item_code):
+	return sum(
+		frappe.get_all(
+			"Stock Reservation Entry",
+			filters={"voucher_no": work_order, "item_code": item_code, "docstatus": 1},
+			pluck="transferred_qty",
+		)
+	)
 
 
 def make_workstation(**kwargs):
