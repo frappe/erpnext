@@ -1287,8 +1287,9 @@ class ManufactureStockEntry(BaseManufactureStockEntry):
 
 		secondary_items = self.get_secondary_items_from_job_card()
 		bom_rows = self.get_bom_secondary_item_details(secondary_items)
+		precision = frappe.get_precision("Stock Entry Detail", "qty")
 		for row in secondary_items:
-			if row.stock_qty <= 0:
+			if flt(row.stock_qty, precision) <= 0:
 				continue
 
 			row.uom = row.uom or row.stock_uom
@@ -1346,6 +1347,10 @@ class ManufactureStockEntry(BaseManufactureStockEntry):
 		if not secondary_items:
 			return []
 		pending_qty = self._get_pending_secondary_qty()
+		# overproduction past the Job Card's completed qty has no recorded output left
+		if flt(pending_qty, self.doc.precision("fg_completed_qty")) <= 0:
+			return []
+
 		used_secondary_items = self.get_used_secondary_items()
 		self._adjust_secondary_item_qtys(secondary_items, used_secondary_items, pending_qty)
 		return secondary_items
