@@ -1,9 +1,8 @@
-import unittest
-
 import frappe
+from frappe.tests.utils import FrappeTestCase, change_settings
 
 
-class TestUtils(unittest.TestCase):
+class TestUtils(FrappeTestCase):
 	def test_reset_default_field_value(self):
 		doc = frappe.get_doc(
 			{
@@ -93,7 +92,7 @@ class TestUtils(unittest.TestCase):
 		self.assertEqual(doc.from_warehouse, None)
 		self.assertEqual(doc.to_warehouse, "Warehouse 2")
 
-	@ERPNextTestSuite.change_settings("Selling Settings", {"allow_multiple_items": 1})
+	@change_settings("Selling Settings", {"allow_multiple_items": 1})
 	def test_changed_header_warehouse_is_copied_to_rows(self):
 		from frappe.utils import add_days, today
 

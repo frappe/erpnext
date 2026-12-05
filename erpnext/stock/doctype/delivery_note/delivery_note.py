@@ -325,25 +325,7 @@ class DeliveryNote(SellingController):
 
 		self.validate_against_stock_reservation_entries()
 		self.reset_default_field_value("set_warehouse", "items", "warehouse")
-<<<<<<< HEAD
-=======
 		self.reset_default_field_value("set_target_warehouse", "items", "target_warehouse")
-		pre_submit_validation(self, check_credit_limit=True, check_packed_qty=True)
-
-	def get_unbilled_original_rows(self) -> set:
-		"""Original rows the return comes from that were never billed: their cost still sits in SDBNB."""
-		original_rows = [d.dn_detail for d in self.items if d.dn_detail]
-		if not original_rows:
-			return set()
-
-		return set(
-			frappe.get_all(
-				"Delivery Note Item",
-				filters={"name": ("in", original_rows), "billed_amt": 0},
-				pluck="name",
-			)
-		)
->>>>>>> 5b2b992 (fix: copy a changed header target warehouse to the rows on save)
 
 	def set_internal_return_target_warehouse(self):
 		"""An internal return brings material back from the warehouse the delivery put it in."""

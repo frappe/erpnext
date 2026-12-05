@@ -390,25 +390,7 @@ class SalesInvoice(SellingController):
 
 		self.allow_write_off_only_on_pos()
 		self.reset_default_field_value("set_warehouse", "items", "warehouse")
-<<<<<<< HEAD
-=======
 		self.reset_default_field_value("set_target_warehouse", "items", "target_warehouse")
-		self.validate_subcontracted_sales_order()
-		self.validate_scio_self_rm_qty()
-		pre_submit_validation(self, check_prev_docstatus=True, check_credit_limit=True)
-
-	def validate_update_stock_for_pick_list_reference(self):
-		if self.update_stock or self.is_return:
-			return
-
-		for row in self.items:
-			if row.get("against_pick_list"):
-				frappe.throw(
-					_(
-						"Row {0}: Update Stock must be checked for item {1} because it is against Pick List {2}."
-					).format(row.idx, frappe.bold(row.item_code), frappe.bold(row.against_pick_list))
-				)
->>>>>>> 5b2b992 (fix: copy a changed header target warehouse to the rows on save)
 
 	def validate_accounts(self):
 		self.validate_write_off_account()
