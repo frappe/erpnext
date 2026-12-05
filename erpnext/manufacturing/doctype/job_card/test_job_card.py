@@ -2471,36 +2471,7 @@ class TestJobCard(FrappeTestCase):
 			(operation_row.actual_operation_time, operation_row.actual_operating_cost), (60, 600)
 		)
 
-<<<<<<< HEAD
 	@change_settings("Manufacturing Settings", {"disable_capacity_planning": 1})
-=======
-	@ERPNextTestSuite.change_settings("Manufacturing Settings", {"disable_capacity_planning": 1})
-	def test_pending_qty_cannot_exceed_what_is_left(self):
-		workstation = make_jc_review_workstation()
-		operation = make_jc_review_operation(workstation)
-		wo = make_jc_review_work_order(
-			make_jc_review_item(),
-			[{"item_code": make_jc_review_item(), "qty": 1}],
-			[{"operation": operation, "workstation": workstation, "time_in_mins": 60}],
-			skip_transfer=1,
-		)
-
-		job_card = get_jc_review_job_cards(wo.name)[0]
-		job_card.append("time_logs", jc_review_log("2031-03-06 08:00:00", 60, 8))
-		job_card.pending_qty = 5
-		self.assertRaisesRegex(frappe.ValidationError, "cannot be more than", job_card.save)
-
-		job_card.reload()
-		job_card.append("time_logs", jc_review_log("2031-03-06 08:00:00", 60, 8))
-		job_card.pending_qty = 1
-		job_card.save()
-		self.assertEqual(job_card.process_loss_qty, 1)
-
-		job_card.pending_qty = -1
-		self.assertRaises(frappe.NonNegativeError, job_card.save)
-
-	@ERPNextTestSuite.change_settings("Manufacturing Settings", {"disable_capacity_planning": 1})
->>>>>>> 4aeb364 (test: job card rejects a negative pending qty)
 	def test_job_card_with_materials_partly_transferred_cannot_be_submitted(self):
 		workstation = make_jc_review_workstation()
 		operation = make_jc_review_operation(workstation)

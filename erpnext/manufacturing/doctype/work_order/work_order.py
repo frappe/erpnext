@@ -381,7 +381,9 @@ class WorkOrder(Document):
 		if not self.fg_warehouse:
 			self.fg_warehouse = self.get_default_fg_warehouse()
 		if not self.scrap_warehouse:
-			self.scrap_warehouse = frappe.get_cached_value("Company", self.company, "default_scrap_warehouse")
+			self.scrap_warehouse = frappe.db.get_single_value(
+				"Manufacturing Settings", "default_scrap_warehouse"
+			)
 
 	def get_default_fg_warehouse(self):
 		return (
@@ -1565,17 +1567,19 @@ class WorkOrder(Document):
 
 			self.set_available_qty()
 
-	def set_rate_for_edited_items(self):
-		"""Fetch rate afresh for rows whose item was added or changed by hand."""
+	def set_details_for_edited_items(self):
+		"""Fetch item details and rate afresh for rows whose item was added or changed by hand."""
 		previous = self.get_doc_before_save()
-		previous_items = {d.name: d.item_code for d in previous.required_items} if previous else {}
+		previous_rows = {d.name: d for d in previous.required_items} if previous else {}
 		bom_items = get_bom_items_as_dict(self.bom_no, self.company, fetch_exploded=self.use_multi_level_bom)
-		edited_rows = [d for d in self.get("required_items") if is_edited_item(d, previous_items, bom_items)]
+		edited_rows = [d for d in self.get("required_items") if is_edited_item(d, previous_rows, bom_items)]
 		if not edited_rows:
 			return
 
 		bom_doc = frappe.get_cached_doc("BOM", self.bom_no)
 		for d in edited_rows:
+			if d.item_code:
+				set_item_details(d, previous_rows.get(d.name))
 			d.rate = flt(get_raw_material_rate(d, self, bom_doc), d.precision("rate"))
 
 	def set_required_item_amounts(self):
@@ -1836,153 +1840,6 @@ class WorkOrder(Document):
 			row["batch_size"] = flt(bom_qty) or 1
 		return row
 
-<<<<<<< HEAD
-=======
-	def calculate_operating_cost(self):
-		return OperationsService(self).calculate_operating_cost()
-
-	def set_work_order_operations(self):
-		return OperationsService(self).set_work_order_operations()
-
-	def set_operation_warehouses(self):
-		return OperationsService(self).set_operation_warehouses()
-
-	def update_operation_status(self, operation_id=None):
-		return OperationsService(self).update_operation_status(operation_id)
-
-	def set_actual_dates(self):
-		return OperationsService(self).set_actual_dates()
-
-	def create_job_card_from_wo(self):
-		return OperationsService(self).create_job_card()
-
-	def update_required_items(self):
-		RequiredItemsService(self).update_required_items()
-		self.update_subcontracting_inward_order_received_items()
-
-	def update_reserved_qty_for_production(self, items=None):
-		return RequiredItemsService(self).update_reserved_qty_for_production(items)
-
-	@frappe.whitelist()
-	def get_items_and_operations_from_bom(self):
-		return RequiredItemsService(self).get_items_and_operations_from_bom()
-
-	def set_available_qty(self):
-		return RequiredItemsService(self).set_available_qty()
-
-	def set_required_items(self, reset_only_qty=False, reset_source_warehouse=False):
-		return RequiredItemsService(self).set_required_items(reset_only_qty, reset_source_warehouse)
-
-	def set_details_for_edited_items(self):
-		return RequiredItemsService(self).set_details_for_edited_items()
-
-	def set_required_item_amounts(self):
-		return RequiredItemsService(self).set_required_item_amounts()
-
-	def update_transferred_qty_for_required_items(self):
-		return RequiredItemsService(self).update_transferred_qty_for_required_items()
-
-	def refresh_material_transferred_for_manufacturing(self):
-		return RequiredItemsService(self).refresh_material_transferred_for_manufacturing()
-
-	def update_returned_qty(self):
-		return RequiredItemsService(self).update_returned_qty()
-
-	def update_consumed_qty_for_required_items(self):
-		return RequiredItemsService(self).update_consumed_qty_for_required_items()
-
-	def remove_additional_items(self, stock_entry):
-		return RequiredItemsService(self).remove_additional_items(stock_entry)
-
-	def add_additional_items(self, stock_entry):
-		return RequiredItemsService(self).add_additional_items(stock_entry)
-
-	def validate_work_order_against_so(self):
-		return StatusService(self).validate_work_order_against_so()
-
-	def update_status(self, status=None):
-		return StatusService(self).update_status(status)
-
-	def refresh_status(self):
-		return StatusService(self).refresh_status()
-
-	def get_status(self, status=None):
-		return StatusService(self).get_status(status)
-
-	def update_work_order_qty(self):
-		return StatusService(self).update_work_order_qty()
-
-	def update_disassembled_qty(self, qty, is_cancel=False):
-		return StatusService(self).update_disassembled_qty(qty, is_cancel)
-
-	def get_transferred_or_manufactured_qty(self, purpose, fieldname):
-		return StatusService(self).get_transferred_or_manufactured_qty(purpose, fieldname)
-
-	def set_process_loss_qty(self):
-		return StatusService(self).set_process_loss_qty()
-
-	def update_production_plan_status(self):
-		return StatusService(self).update_production_plan_status()
-
-	def update_planned_qty(self):
-		return StatusService(self).update_planned_qty()
-
-	def set_produced_qty_for_sub_assembly_item(self):
-		return StatusService(self).set_produced_qty_for_sub_assembly_item()
-
-	def update_ordered_qty(self):
-		return StatusService(self).update_ordered_qty()
-
-	def update_work_order_qty_in_sales_orders(self):
-		return StatusService(self).update_work_order_qty_in_sales_orders()
-
-	def update_work_order_qty_in_so(self):
-		return StatusService(self).update_work_order_qty_in_so()
-
-	def update_work_order_qty_in_combined_so(self):
-		return StatusService(self).update_work_order_qty_in_combined_so()
-
-	def update_completed_qty_in_material_request(self):
-		return StatusService(self).update_completed_qty_in_material_request()
-
-
-def get_work_order_allocated_qty(scio_item_name: str, rm_item_codes: list[str]) -> dict[str, float]:
-	"""Qty of each raw material held by the submitted Work Orders of an inward order item: a closed order the qty it used or still holds, any other its required qty or the qty it used if more."""
-	work_order = frappe.qb.DocType("Work Order")
-	work_order_item = frappe.qb.DocType("Work Order Item")
-	used_qty = (
-		Case()
-		.when(
-			work_order_item.transferred_qty > work_order_item.consumed_qty,
-			work_order_item.transferred_qty - work_order_item.returned_qty,
-		)
-		.else_(work_order_item.consumed_qty - work_order_item.returned_qty)
-	)
-	return dict(
-		frappe.qb.from_(work_order_item)
-		.join(work_order)
-		.on(work_order.name == work_order_item.parent)
-		.select(
-			work_order_item.item_code,
-			Sum(
-				Case()
-				.when(
-					(work_order.status == "Closed") | (used_qty > work_order_item.required_qty),
-					used_qty,
-				)
-				.else_(work_order_item.required_qty)
-			),
-		)
-		.where(
-			(work_order.docstatus == 1)
-			& (work_order.subcontracting_inward_order_item == scio_item_name)
-			& (work_order_item.item_code.isin(rm_item_codes))
-		)
-		.groupby(work_order_item.item_code)
-		.run()
-	)
-
->>>>>>> b457f00 (fix: fetch item details for work order rows added by hand)
 
 @frappe.whitelist()
 @frappe.validate_and_sanitize_search_inputs
@@ -2179,10 +2036,22 @@ def get_raw_material_rate(args, wo_doc, bom_doc):
 	return rate * flt(bom_doc.conversion_rate or 1)
 
 
-def is_edited_item(row, previous_items, bom_items):
-	if row.name in previous_items:
-		return previous_items[row.name] != row.item_code
-	return not row.rate or row.item_code not in bom_items
+def set_item_details(row, previous_row):
+	details = frappe.get_cached_value(
+		"Item",
+		row.item_code,
+		["item_name", "description", "allow_alternative_item", "include_item_in_manufacturing"],
+		as_dict=True,
+	)
+	# details the form fetched for the new item are kept, the user may have changed its checks
+	if row.item_name != details.item_name or (previous_row and previous_row.item_name == row.item_name):
+		row.update(details)
+
+
+def is_edited_item(row, previous_rows, bom_items):
+	if row.name in previous_rows:
+		return previous_rows[row.name].item_code != row.item_code
+	return not row.rate or not row.item_name or row.item_code not in bom_items
 
 
 def get_template_rm_item(wo_doc, item_code):
