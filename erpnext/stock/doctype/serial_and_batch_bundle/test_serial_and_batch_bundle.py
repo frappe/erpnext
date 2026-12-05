@@ -1462,7 +1462,7 @@ class TestSerialandBatchBundle(FrappeTestCase):
 		self.assertEqual(batch.use_batchwise_valuation, 1)
 		self.assertEqual(batch.item_name, item_details.item_name)
 		self.assertEqual(batch.stock_uom, item_details.stock_uom)
-		self.assertEqual(str(batch.manufacturing_date), today())
+		self.assertIsNone(batch.manufacturing_date)
 
 		batch_id = "TEST-BATTCCH-VAL-00001"
 		batch_nos = [{"batch_no": batch_id, "qty": 1}]
