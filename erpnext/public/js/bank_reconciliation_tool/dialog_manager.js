@@ -67,31 +67,25 @@ erpnext.accounts.bank_reconciliation.DialogManager = class DialogManager {
 	show_dialog(bank_transaction_name, update_dt_cards) {
 		this.bank_transaction_name = bank_transaction_name;
 		this.update_dt_cards = update_dt_cards;
-		frappe.call({
-			method: "frappe.client.get_value",
-			type: "GET",
-			args: {
-				doctype: "Bank Transaction",
-				filters: { name: this.bank_transaction_name },
-				fieldname: [
-					"date",
-					"deposit",
-					"withdrawal",
-					"currency",
-					"description",
-					"name",
-					"bank_account",
-					"company",
-					"reference_number",
-					"party_type",
-					"party",
-					"unallocated_amount",
-					"allocated_amount",
-					"transaction_type",
-				],
-			},
-			callback: (r) => {
-				if (r.message) {
+		frappe.db
+			.get_value("Bank Transaction", this.bank_transaction_name, [
+				"date",
+				"deposit",
+				"withdrawal",
+				"currency",
+				"description",
+				"name",
+				"bank_account",
+				"company",
+				"reference_number",
+				"party_type",
+				"party",
+				"unallocated_amount",
+				"allocated_amount",
+				"transaction_type",
+			])
+			.then((r) => {
+				if (r.message.name) {
 					this.bank_transaction = r.message;
 					r.message.payment_entry = 1;
 					r.message.journal_entry = 1;
@@ -100,8 +94,7 @@ erpnext.accounts.bank_reconciliation.DialogManager = class DialogManager {
 					this.copy_data_to_voucher();
 					this.dialog.show();
 				}
-			},
-		});
+			});
 	}
 
 	get_voucher_types() {

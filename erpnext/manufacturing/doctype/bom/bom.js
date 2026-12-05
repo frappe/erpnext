@@ -1103,45 +1103,31 @@ frappe.ui.form.on("BOM Operation", "operation", function (frm, cdt, cdn) {
 
 	if (!d.operation) return;
 
-	frappe.call({
-		method: "frappe.client.get",
-		args: {
-			doctype: "Operation",
-			name: d.operation,
-		},
-		callback: function (data) {
-			if (data.message.description) {
-				frappe.model.set_value(d.doctype, d.name, "description", data.message.description);
-			}
-			if (data.message.workstation) {
-				frappe.model.set_value(d.doctype, d.name, "workstation", data.message.workstation);
-			}
-		},
+	return frappe.db.get_doc("Operation", d.operation).then((doc) => {
+		if (doc.description) {
+			frappe.model.set_value(d.doctype, d.name, "description", doc.description);
+		}
+		if (doc.workstation) {
+			frappe.model.set_value(d.doctype, d.name, "workstation", doc.workstation);
+		}
 	});
 });
 
 frappe.ui.form.on("BOM Operation", "workstation", function (frm, cdt, cdn) {
 	var d = locals[cdt][cdn];
 	if (!d.workstation) return;
-	frappe.call({
-		method: "frappe.client.get",
-		args: {
-			doctype: "Workstation",
-			name: d.workstation,
-		},
-		callback: function (data) {
-			frappe.model.set_value(d.doctype, d.name, "base_hour_rate", data.message.hour_rate);
-			frappe.model.set_value(
-				d.doctype,
-				d.name,
-				"hour_rate",
-				flt(flt(data.message.hour_rate) / flt(frm.doc.conversion_rate)),
-				2
-			);
+	return frappe.db.get_doc("Workstation", d.workstation).then((doc) => {
+		frappe.model.set_value(d.doctype, d.name, "base_hour_rate", doc.hour_rate);
+		frappe.model.set_value(
+			d.doctype,
+			d.name,
+			"hour_rate",
+			flt(flt(doc.hour_rate) / flt(frm.doc.conversion_rate)),
+			2
+		);
 
-			erpnext.bom.calculate_op_cost(frm.doc);
-			erpnext.bom.calculate_total(frm.doc);
-		},
+		erpnext.bom.calculate_op_cost(frm.doc);
+		erpnext.bom.calculate_total(frm.doc);
 	});
 });
 
@@ -1153,25 +1139,18 @@ frappe.ui.form.on("BOM Operation", "workstation_type", function (frm, cdt, cdn) 
 		frappe.model.set_value(cdt, cdn, "workstation", "");
 	}
 
-	frappe.call({
-		method: "frappe.client.get",
-		args: {
-			doctype: "Workstation Type",
-			name: d.workstation_type,
-		},
-		callback: function (data) {
-			frappe.model.set_value(d.doctype, d.name, "base_hour_rate", data.message.hour_rate);
-			frappe.model.set_value(
-				d.doctype,
-				d.name,
-				"hour_rate",
-				flt(flt(data.message.hour_rate) / flt(frm.doc.conversion_rate)),
-				2
-			);
+	return frappe.db.get_doc("Workstation Type", d.workstation_type).then((doc) => {
+		frappe.model.set_value(d.doctype, d.name, "base_hour_rate", doc.hour_rate);
+		frappe.model.set_value(
+			d.doctype,
+			d.name,
+			"hour_rate",
+			flt(flt(doc.hour_rate) / flt(frm.doc.conversion_rate)),
+			2
+		);
 
-			erpnext.bom.calculate_op_cost(frm.doc);
-			erpnext.bom.calculate_total(frm.doc);
-		},
+		erpnext.bom.calculate_op_cost(frm.doc);
+		erpnext.bom.calculate_total(frm.doc);
 	});
 });
 

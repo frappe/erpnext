@@ -565,7 +565,7 @@ frappe.ui.form.on("Project", {
 				.filter(([field, value]) => !frappe.utils.deep_equal(value, shown[field] ?? null))
 		);
 		const saved = Object.keys(changes).length
-			? frappe.xcall("frappe.client.save", { doc: { ...task, ...changes } })
+			? frappe.db.set_value("Task", task.name, { ...task, ...changes })
 			: Promise.resolve();
 		return saved
 			.then(async () => {
