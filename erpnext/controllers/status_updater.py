@@ -269,7 +269,12 @@ class StatusUpdater(Document):
 							),
 						)
 
-				if d.doctype == args["source_dt"] and d.get(args["join_field"]) and not skip_on_cancel:
+				if (
+					d.doctype == args["source_dt"]
+					and d.get(args["join_field"])
+					and args.get("validate_overflow") is not False
+					and not skip_on_cancel
+				):
 					args["name"] = d.get(args["join_field"])
 
 					# installation consumes delivered-minus-returned qty (returned_qty is in stock UOM)
