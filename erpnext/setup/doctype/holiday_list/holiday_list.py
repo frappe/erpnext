@@ -187,7 +187,7 @@ def get_events(start: DateTimeLikeObject, end: DateTimeLikeObject, filters: str 
 		filters = []
 
 	if start:
-		filters.append(["Holiday", "holiday_date", ">", getdate(start)])
+		filters.append(["Holiday", "holiday_date", ">=", getdate(start)])
 	if end:
 		filters.append(["Holiday", "holiday_date", "<", getdate(end)])
 
