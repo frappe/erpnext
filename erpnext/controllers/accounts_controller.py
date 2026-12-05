@@ -36,6 +36,7 @@ from erpnext.accounts.doctype.accounting_dimension.accounting_dimension import (
 	get_accounting_dimensions,
 	get_dimensions,
 )
+from erpnext.accounts.doctype.pricing_rule.pricing_rule import validate_pricing_context
 from erpnext.accounts.doctype.pricing_rule.utils import (
 	apply_pricing_rule_for_free_items,
 	apply_pricing_rule_on_transaction,
@@ -4327,6 +4328,9 @@ def set_order_defaults(parent_doctype, parent_doctype_name, child_doctype, child
 	child_item.warehouse = get_new_child_item_warehouse(p_doc, item, trans_item, child_doctype)
 	conversion_factor = flt(get_conversion_factor(item.item_code, child_item.uom).get("conversion_factor"))
 	child_item.conversion_factor = flt(trans_item.get("conversion_factor")) or conversion_factor
+	if "rate" not in trans_item:
+		set_rate_from_price_list(p_doc, child_item, trans_item)
+
 	child_item.price_list_rate = flt(trans_item.get("price_list_rate"))
 	child_item.update(_get_bin_details(child_item.item_code, child_item.warehouse, p_doc.get("company")))
 
@@ -4338,6 +4342,42 @@ def set_order_defaults(parent_doctype, parent_doctype_name, child_doctype, child
 	set_child_tax_template_and_map(item, child_item, p_doc)
 	add_taxes_from_tax_template(child_item, p_doc)
 	return child_item
+
+
+def set_rate_from_price_list(p_doc, child_item, trans_item: dict) -> None:
+	"""Price a new row sent without a rate at its price list rate, as the Update Items dialog does."""
+	parent_fields = (
+		"set_warehouse",
+		"quotation_to",
+		"supplier",
+		"currency",
+		"is_internal_supplier",
+		"is_internal_customer",
+		"conversion_rate",
+		"price_list_currency",
+		"plc_conversion_rate",
+		"company",
+		"order_type",
+		"is_subcontracted",
+		"ignore_pricing_rule",
+		"tax_category",
+		"is_old_subcontracting_flow",
+	)
+	child_fields = ("item_code", "warehouse", "uom", "stock_uom", "conversion_factor")
+	args = frappe._dict({field: p_doc.get(field) for field in parent_fields})
+	args.update({field: child_item.get(field) for field in child_fields})
+	args.update(
+		customer=p_doc.get("customer") or p_doc.get("party_name"),
+		price_list=p_doc.get("selling_price_list") or p_doc.get("buying_price_list"),
+		doctype=p_doc.doctype,
+		name=p_doc.name,
+		child_doctype=child_item.doctype,
+		qty=trans_item.get("qty") or 1,
+	)
+	validate_pricing_context(args)
+	details = _get_item_details(args, p_doc)
+	price_list_rate = flt(details.price_list_rate, child_item.precision("price_list_rate"))
+	trans_item["price_list_rate"] = trans_item["rate"] = price_list_rate
 
 
 def get_new_child_item_warehouse(p_doc, item, trans_item: dict, child_doctype: str) -> str | None:
