@@ -409,7 +409,6 @@ class TestBlanketOrder(ERPNextTestSuite):
 				{
 					"price_list": "_Test Price List",
 					"customer": "_Test Customer",
-					"supplier": None,
 					"transaction_date": blanket_order.from_date,
 				}
 			),
