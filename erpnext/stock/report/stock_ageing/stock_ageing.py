@@ -2,7 +2,6 @@
 # License: GNU General Public License v3. See license.txt
 
 
-from collections.abc import Iterator
 from operator import itemgetter
 
 import frappe
@@ -323,23 +322,16 @@ class FIFOSlots:
 		if stock_ledger_entries is None:
 			# streaming path: nested queries invalidate the streaming cursor below,
 			# so batchwise valuation flags and item valuation methods must be resolved beforehand
-			self._prefetch_batchwise_valuations()
+			self._prefetch_batchwise_valuations(adjustment_netting)
 			self._prefetch_valuation_methods()
+			# building the query runs queries too, so it must happen before the streaming cursor opens
+			sle_query = self._get_stock_ledger_query()
 
-			if frappe.db.db_type == "postgres":
-				# postgres server-side cursors can't run nested queries mid-iteration; _get_stock_ledger_entries
-				# returns a buffered result there, so process it directly (no unbuffered cursor).
-				for row in adjustment_netting.net_by_lot(self._get_stock_ledger_entries(), item_field="name"):
+			with frappe.db.unbuffered_cursor():
+				stock_ledger_entries = sle_query.run(as_dict=True, as_iterator=True)
+
+				for row in adjustment_netting.net_by_lot(stock_ledger_entries, item_field="name"):
 					self._process_stock_ledger_entry(row, bundle_wise_serial_nos, bundle_wise_batch_nos)
-			else:
-				with frappe.db.unbuffered_cursor():
-					stock_ledger_entries = self._get_stock_ledger_entries()
-
-					for row in adjustment_netting.net_by_lot(stock_ledger_entries, item_field="name"):
-						self._process_stock_ledger_entry(row, bundle_wise_serial_nos, bundle_wise_batch_nos)
-
-					# Note that stock_ledger_entries is an iterator, you can not reuse it like a list
-					del stock_ledger_entries
 		else:
 			# entries passed in directly as a list: no streaming cursor is opened, so the batchwise
 			# valuation flags can be resolved lazily — a nested get_value here is safe on postgres too
@@ -541,7 +533,7 @@ class FIFOSlots:
 
 		return self.batchwise_valuation_by_batch[batch_no]
 
-	def _prefetch_batchwise_valuations(self) -> None:
+	def _prefetch_batchwise_valuations(self, adjustment_netting: AdjustmentNetting) -> None:
 		sle = frappe.qb.DocType("Stock Ledger Entry")
 		batch = frappe.qb.DocType("Batch")
 		to_date = get_datetime(self.filters.get("to_date") + " 23:59:59.999999")
@@ -564,6 +556,22 @@ class FIFOSlots:
 
 		for batch_no, use_batchwise_valuation in query.run():
 			self.batchwise_valuation_by_batch[batch_no] = use_batchwise_valuation
+
+		# adjustment netting splits a reset into rows per batch, whose batches may be only in bundles
+		adjusted_batches = {
+			batch_no
+			for changes in adjustment_netting.lot_changes.values()
+			for batch_no in changes["batch_no"]
+		}
+		if adjusted_batches:
+			self.batchwise_valuation_by_batch.update(
+				frappe.get_all(
+					"Batch",
+					filters={"name": ("in", list(adjusted_batches))},
+					fields=["name", "use_batchwise_valuation"],
+					as_list=True,
+				)
+			)
 
 	def _get_item_valuation_method(self, item_code: str) -> str:
 		from erpnext.stock.utils import get_valuation_method
@@ -1123,7 +1131,7 @@ class FIFOSlots:
 
 		return item_aggregated_data
 
-	def _get_stock_ledger_entries(self) -> Iterator[dict]:
+	def _get_stock_ledger_query(self):
 		sle = frappe.qb.DocType("Stock Ledger Entry")
 		item = self._get_item_query()  # used as derived table in sle query
 		to_date = get_datetime(self.filters.get("to_date") + " 23:59:59.999999")
@@ -1180,11 +1188,7 @@ class FIFOSlots:
 			if warehouses:
 				sle_query = sle_query.where(sle.warehouse.isin(warehouses))
 
-		sle_query = sle_query.orderby(sle.posting_datetime, sle.creation)
-
-		# postgres server-side (named) cursors can't run nested queries mid-iteration, which
-		# _process_stock_ledger_entry needs; fall back to a buffered fetch there. MariaDB streams.
-		return sle_query.run(as_dict=True, as_iterator=frappe.db.db_type != "postgres")
+		return sle_query.orderby(sle.posting_datetime, sle.creation)
 
 	def _get_bundle_wise_serial_nos(self) -> dict:
 		bundle = frappe.qb.DocType("Serial and Batch Bundle")
