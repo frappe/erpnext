@@ -458,6 +458,23 @@ class TestQuotation(FrappeTestCase):
 		self.assertEqual(sales_order.currency, "USD")
 		self.assertNotEqual(sales_order.currency, quotation.currency)
 
+	@change_settings("Stock Settings", {"over_delivery_receipt_allowance": 0})
+	def test_sales_order_qty_can_exceed_quotation_qty(self):
+		quotation = make_quotation(qty=10)
+		so = make_sales_order(quotation.name)
+		so.delivery_date = nowdate()
+		so.items[0].qty = 15
+		so.insert()
+		self.assertTrue(has_over_order_warning())
+
+		frappe.clear_messages()
+		so.submit()
+		self.assertFalse(has_over_order_warning())
+
+		quotation.reload()
+		self.assertEqual(quotation.items[0].ordered_qty, 15)
+		self.assertEqual(quotation.status, "Ordered")
+
 	def test_make_sales_order(self):
 		from erpnext.selling.doctype.quotation.quotation import make_sales_order
 
@@ -1189,7 +1206,8 @@ class TestQuotation(FrappeTestCase):
 		usd_to_inr = flt(test_exchange_values["2016-01-15"])
 		self.assertEqual(quotation.conversion_rate, usd_to_inr / 3.64)
 
-	def test_over_order_limit(self):
+	@change_settings("Stock Settings", {"over_delivery_receipt_allowance": 0})
+	def test_sales_orders_together_can_exceed_quotation_qty(self):
 		from erpnext.selling.doctype.quotation.quotation import make_sales_order
 
 		quotation = make_quotation(qty=5)
@@ -1199,7 +1217,13 @@ class TestQuotation(FrappeTestCase):
 		so2.delivery_date = nowdate()
 
 		so1.submit()
-		self.assertRaises(frappe.ValidationError, so2.submit)
+		so2.save()
+		self.assertTrue(has_over_order_warning())
+
+		so2.submit()
+		quotation.reload()
+		self.assertEqual(quotation.items[0].ordered_qty, 10)
+		self.assertEqual(quotation.status, "Ordered")
 
 	def test_quotation_status(self):
 		quotation = make_quotation()
@@ -1474,3 +1498,7 @@ def make_quotation(**args):
 			qo.submit()
 
 	return qo
+
+
+def has_over_order_warning():
+	return any("exceeds the quantity in" in log["message"] for log in frappe.get_message_log())

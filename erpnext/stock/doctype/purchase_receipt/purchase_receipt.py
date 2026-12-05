@@ -201,7 +201,7 @@ class PurchaseReceipt(BuyingController):
 				"second_source_extra_cond": """ and exists(select name from `tabPurchase Invoice`
 				where name=`tabPurchase Invoice Item`.parent and update_stock = 1)""",
 				"percent_join_field": "material_request",
-				"validate_qty": False,
+				"validate_overflow": False,
 			},
 			{
 				"source_dt": "Purchase Receipt Item",
