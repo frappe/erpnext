@@ -11,11 +11,18 @@ from erpnext.accounts.doctype.account_closing_balance.account_closing_balance im
 )
 from erpnext.accounts.doctype.gl_entry.gl_entry import rename_gle_sle_docs
 from erpnext.accounts.doctype.journal_entry.test_journal_entry import make_journal_entry
-from erpnext.accounts.general_ledger import make_round_off_gle
+from erpnext.accounts.general_ledger import get_debit_credit_difference, make_round_off_gle
 from erpnext.tests.utils import ERPNextTestSuite
 
 
 class TestGLEntry(ERPNextTestSuite):
+	def test_debit_credit_difference_ignores_float_drift(self):
+		gl_map = [
+			frappe._dict(debit=debit, credit=credit)
+			for debit, credit in [(98765432.12345, 0)] * 1000 + [(0, 98765432.12345)] * 1000
+		]
+		self.assertEqual(get_debit_credit_difference(gl_map, 5), (0, 0))
+
 	def test_unregistered_party_type_is_rejected_without_a_party(self):
 		entry = frappe.get_doc(doctype="GL Entry", account="Debtors - _TC", party_type="User", is_cancelled=0)
 		self.assertRaises(frappe.ValidationError, entry.validate_party)

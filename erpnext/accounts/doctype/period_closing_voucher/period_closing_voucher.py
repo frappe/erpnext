@@ -3,9 +3,11 @@
 
 
 import copy
+import math
 
 import frappe
 from frappe import _, qb
+from frappe.model.meta import get_field_precision
 from frappe.query_builder.custom import ConstantColumn
 from frappe.query_builder.functions import Count, Max, Min, Sum
 from frappe.utils import (
@@ -452,7 +454,7 @@ class PeriodClosingVoucher(AccountsController):
 
 			self.pl_accounts_reverse_gle.extend(pl_entries)
 			self.closing_account_gle.append(
-				self.get_gle_for_closing_account(account_balances["balances"], dimensions)
+				self.get_gle_for_closing_account(get_closing_balance(pl_entries, self.company), dimensions)
 			)
 
 		return self.pl_accounts_reverse_gle + self.closing_account_gle
@@ -545,21 +547,19 @@ class PeriodClosingVoucher(AccountsController):
 		gle = frappe.qb.DocType("GL Entry")
 		account = frappe.qb.DocType("Account")
 
-		fields = [
-			gle.name,
-			gle.posting_date,
-			gle.account,
-			gle.account_currency,
-			gle.debit_in_account_currency,
-			gle.credit_in_account_currency,
-			gle.debit,
-			gle.credit,
-		]
-		fields += [gle[dimension] for dimension in self.accounting_dimension_fields]
+		group_by_fields = [gle.account]
+		group_by_fields += [gle[dimension] for dimension in self.accounting_dimension_fields]
 
 		query = (
 			frappe.qb.from_(gle)
-			.select(*fields)
+			.select(
+				*group_by_fields,
+				Max(gle.account_currency).as_("account_currency"),
+				Sum(gle.debit_in_account_currency).as_("debit_in_account_currency"),
+				Sum(gle.credit_in_account_currency).as_("credit_in_account_currency"),
+				Sum(gle.debit).as_("debit"),
+				Sum(gle.credit).as_("credit"),
+			)
 			.where(
 				(gle.company == self.company)
 				& (gle.voucher_type != "Period Closing Voucher")
@@ -568,6 +568,7 @@ class PeriodClosingVoucher(AccountsController):
 					frappe.qb.from_(account).select(account.name).where(account.report_type == report_type)
 				)
 			)
+			.groupby(*group_by_fields)
 		)
 
 		if only_opening_entries:
@@ -1025,7 +1026,9 @@ def post_summarized_ledger(pcv, result):
 			continue
 
 		pl_accounts_reverse_gle.extend(pl_entries)
-		closing_account_gle.append(get_gle_for_closing_account(pcv, account_balances["balances"], dimensions))
+		closing_account_gle.append(
+			get_gle_for_closing_account(pcv, get_closing_balance(pl_entries, pcv.company), dimensions)
+		)
 
 	gl_entries = pl_accounts_reverse_gle + closing_account_gle
 	if gl_entries:
@@ -1051,6 +1054,19 @@ def has_balance(balances):
 		flt(balances.debit) - flt(balances.credit)
 		or flt(balances.debit_in_account_currency) - flt(balances.credit_in_account_currency)
 	)
+
+
+def get_closing_balance(pl_entries, company):
+	precision = get_field_precision(
+		frappe.get_meta("GL Entry").get_field("debit"),
+		currency=frappe.get_cached_value("Company", company, "default_currency"),
+	)
+	for entry in pl_entries:
+		entry.debit = flt(entry.debit, precision)
+		entry.credit = flt(entry.credit, precision)
+
+	balance = math.fsum(entry.credit - entry.debit for entry in pl_entries)
+	return frappe._dict(balance_in_company_currency=flt(balance, precision))
 
 
 def is_within_stock_value_tolerance(stock_value, difference):
