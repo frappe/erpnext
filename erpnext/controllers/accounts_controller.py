@@ -41,6 +41,7 @@ from erpnext.accounts.doctype.pricing_rule.utils import (
 	apply_pricing_rule_on_transaction,
 	get_applied_pricing_rules,
 )
+from erpnext.accounts.doctype.shipping_rule.shipping_rule import validate_untaxed_shipping_charge
 from erpnext.accounts.general_ledger import get_round_off_account_and_cost_center
 from erpnext.accounts.party import (
 	PURCHASE_TRANSACTION_TYPES,
@@ -328,6 +329,8 @@ class AccountsController(TransactionBase):
 
 		if self.meta.get_field("currency"):
 			self.calculate_taxes_and_totals()
+			if self.get("shipping_rule") and self.get("_action") in ("save", "submit"):
+				validate_untaxed_shipping_charge(self)
 
 			if not self.meta.get_field("is_return") or not self.is_return:
 				self.validate_value("base_grand_total", ">=", 0)
@@ -1738,6 +1741,8 @@ class AccountsController(TransactionBase):
 		if self.shipping_rule:
 			shipping_rule = frappe.get_doc("Shipping Rule", self.shipping_rule)
 			shipping_rule.apply(self)
+
+		if self.shipping_rule or self.get("taxes", {"set_by_shipping_rule": 1}):
 			self.calculate_taxes_and_totals()
 
 	def get_shipping_address(self):
@@ -3824,7 +3829,7 @@ def validate_inclusive_tax(tax, doc):
 			[cint(t.included_in_print_rate) for t in doc.get("taxes")[: cint(tax.row_id)]]
 		):
 			# all rows about the referred tax should be inclusive
-			_on_previous_row_error("1 - %d" % (tax.row_id,))
+			_on_previous_row_error("1 - %d" % cint(tax.row_id))
 		elif tax.get("category") == "Valuation":
 			frappe.throw(_("Valuation type charges can not be marked as Inclusive"))
 

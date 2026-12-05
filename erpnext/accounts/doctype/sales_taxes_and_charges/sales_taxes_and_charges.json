@@ -13,6 +13,7 @@
   "description",
   "included_in_print_rate",
   "included_in_paid_amount",
+  "set_by_shipping_rule",
   "accounting_dimensions_section",
   "cost_center",
   "dimension_col_break",
@@ -208,6 +209,16 @@
   },
   {
    "default": "0",
+   "fieldname": "set_by_shipping_rule",
+   "fieldtype": "Check",
+   "hidden": 1,
+   "label": "Set by Shipping Rule",
+   "print_hide": 1,
+   "read_only": 1,
+   "report_hide": 1
+  },
+  {
+   "default": "0",
    "fieldname": "dont_recompute_tax",
    "fieldtype": "Check",
    "hidden": 1,
@@ -244,7 +255,7 @@
  "index_web_pages_for_search": 1,
  "istable": 1,
  "links": [],
- "modified": "2026-05-01 00:37:57.880071",
+ "modified": "2026-12-01 12:00:00.000000",
  "modified_by": "Administrator",
  "module": "Accounts",
  "name": "Sales Taxes and Charges",
