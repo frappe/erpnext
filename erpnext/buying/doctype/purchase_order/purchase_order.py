@@ -236,7 +236,6 @@ class PurchaseOrder(BuyingController):
 			self.doctype, self.supplier, self.company, self.inter_company_order_reference
 		)
 		self.reset_default_field_value("set_warehouse", "items", "warehouse")
-		self.set_missing_terms()
 
 	def set_last_purchase_rate(self):
 		if frappe.db.get_single_value("Buying Settings", "disable_last_purchase_rate"):
