@@ -5288,6 +5288,7 @@ def update_child_qty_rate(
 
 		if any_qty_changed or items_added_or_removed or any_conversion_factor_changed:
 			parent.update_prevdoc_status()
+			parent.warn_about_overflow()
 
 		parent.update_requested_qty()
 		parent.update_ordered_qty()

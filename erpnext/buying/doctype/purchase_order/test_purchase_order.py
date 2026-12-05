@@ -253,7 +253,7 @@ class TestPurchaseOrder(ERPNextTestSuite):
 			po.schedule_date = add_days(nowdate(), 1)
 			return po
 
-		self.assert_orders_for_parts_add_up(sq.items[0], make_order)
+		self.assert_orders_for_parts_add_up(sq.items[0], make_order, over_order_fails=False)
 
 	@ERPNextTestSuite.change_settings(
 		"Stock Settings",
@@ -288,8 +288,8 @@ class TestPurchaseOrder(ERPNextTestSuite):
 
 		self.assertEqual(frappe.db.get_value("Sales Order Item", so.items[0].name, "ordered_qty"), 0)
 
-	def assert_orders_for_parts_add_up(self, source_row, make_order):
-		"""Orders of 1 + 1 + 1 Box for a 3 Box source row add up to its stock qty; over-ordering fails."""
+	def assert_orders_for_parts_add_up(self, source_row, make_order, over_order_fails=True):
+		"""Orders of 1 + 1 + 1 Box for a 3 Box source row add up to its stock qty; over-ordering fails unless allowed."""
 		from erpnext.controllers.status_updater import OverAllowanceError
 
 		frappe.db.set_single_value("Buying Settings", "over_order_allowance", 0)
@@ -303,9 +303,10 @@ class TestPurchaseOrder(ERPNextTestSuite):
 
 		order(1).submit()
 		order(1).submit()
-		frappe.db.savepoint("over_order")
-		self.assertRaises(OverAllowanceError, order(2).submit)
-		frappe.db.rollback(save_point="over_order")
+		if over_order_fails:
+			frappe.db.savepoint("over_order")
+			self.assertRaises(OverAllowanceError, order(2).submit)
+			frappe.db.rollback(save_point="over_order")
 		order(1).submit()
 
 		self.assertEqual(

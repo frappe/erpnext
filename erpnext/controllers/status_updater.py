@@ -540,11 +540,7 @@ class StatusUpdater(Document):
 		):
 			return
 
-		if args["source_dt"] != "Pick List Item" and args["target_dt"] not in [
-			"Quotation Item",
-			"Supplier Quotation Item",
-			"Packed Item",
-		]:
+		if args["source_dt"] != "Pick List Item" and args["target_dt"] != "Packed Item":
 			if args.get("target_dt") == "Material Request Item":
 				action_msg = _('To allow over ordering, update "Over Order Allowance" in Buying Settings.')
 			elif qty_or_amount == "qty":
