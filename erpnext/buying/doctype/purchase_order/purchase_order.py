@@ -27,17 +27,12 @@ from erpnext.setup.doctype.item_group.item_group import get_item_group_defaults
 from erpnext.stock.doctype.item.item import get_item_defaults, get_last_purchase_details
 from erpnext.stock.get_item_details import get_default_bom
 from erpnext.stock.stock_balance import get_ordered_qty, update_bin_qty
-<<<<<<< HEAD
 from erpnext.stock.utils import get_bin
 from erpnext.subcontracting.doctype.subcontracting_bom.subcontracting_bom import (
 	get_subcontracting_boms_for_finished_goods,
-)
-from erpnext.utilities.transaction_base import get_whole_number_uoms, validate_qty_is_integer
-=======
-from erpnext.subcontracting.doctype.subcontracting_bom.subcontracting_bom import (
 	sync_service_and_finished_good_qty,
 )
->>>>>>> 82f3640 (fix: keep subcontracted service qty and finished good qty in step on save)
+from erpnext.utilities.transaction_base import get_whole_number_uoms, validate_qty_is_integer
 
 form_grid_templates = {"items": "templates/form_grid/item_grid.html"}
 
