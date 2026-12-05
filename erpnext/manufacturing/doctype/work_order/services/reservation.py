@@ -120,6 +120,9 @@ class WorkOrderStockReservation:
 		for name in self.get_reservations_to_update(filters, "transferred_qty"):
 			transferred_qty = self._apply_transferred_qty(name, transferred_qty, row_wise_serial_batch)
 
+		# qty none of the reservations could take
+		return transferred_qty
+
 	def get_reservations_to_update(self, filters: dict, field: str) -> list[str]:
 		"""Submitted reservations; on a closed Work Order also the cancelled ones that still hold `field`.
 
@@ -503,7 +506,7 @@ class WorkOrderStockReservation:
 		Note: only qty-based reservations are handled here; serial/batch reservations are left to
 		the existing material-transfer machinery.
 		"""
-		sent = self._subcontract_transferred_qty_by_item()
+		sent = self.get_subcontract_transferred_qty_by_item()
 
 		entries = frappe.get_all(
 			"Stock Reservation Entry",
@@ -538,7 +541,7 @@ class WorkOrderStockReservation:
 		self.doc.reload()
 		self.doc.refresh_status()
 
-	def _subcontract_transferred_qty_by_item(self):
+	def get_subcontract_transferred_qty_by_item(self):
 		"""Qty sent to subcontractors for this Work Order, keyed by (item_code, source warehouse).
 
 		The transfer Stock Entries are linked to the Work Order through its subcontracted Job Cards
