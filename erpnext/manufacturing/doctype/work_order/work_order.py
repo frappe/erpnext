@@ -1453,8 +1453,9 @@ def query_sales_order(doctype: str, txt: str, searchfield: str, start: int, page
 			["Sales Order Item", "item_code", "=", filters.get("production_item")],
 			["Packed Item", "item_code", "=", filters.get("production_item")],
 		],
+		# group_by, not distinct: frappe drops the default newest-first order from a distinct query on postgres
+		group_by="name",
 		as_list=True,
-		distinct=True,
 	)
 
 
