@@ -252,6 +252,11 @@ class BOM(WebsiteGenerator):
 
 		return index
 
+	def before_validate(self):
+		for item in self.items:
+			if not item.conversion_factor and item.uom:
+				item.conversion_factor = get_conversion_factor(item.item_code, item.uom)["conversion_factor"]
+
 	def validate(self):
 		self.route = frappe.scrub(self.name).replace("_", "-")
 
