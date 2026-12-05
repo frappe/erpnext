@@ -65,6 +65,7 @@ def get_data(filters):
 		.where(gle.is_cancelled == 0)
 		.groupby(gle.voucher_type, gle.voucher_no)
 		.having(Sum(gle.debit) != Sum(gle.credit))
+		.orderby(gle.voucher_type, gle.voucher_no)
 	)
 	return apply_filters(query, filters, gle).run(as_dict=True)
 
