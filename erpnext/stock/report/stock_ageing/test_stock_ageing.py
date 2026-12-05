@@ -1346,6 +1346,32 @@ class TestStockAgeing(ERPNextTestSuite):
 		transfer_bucket = fifo_slots.transferred_item_details[("002", "Flask Item", "WH 1")]
 		self.assertFalse(transfer_bucket)
 
+	def test_transfer_data_kept_for_latest_posting_date_only(self):
+		sle = [
+			frappe._dict(
+				name="Flask Item",
+				actual_qty=qty,
+				qty_after_transaction=balance,
+				stock_value_difference=qty,
+				warehouse="WH 1",
+				posting_date=posting_date,
+				voucher_type="Stock Entry",
+				voucher_no=voucher_no,
+				has_serial_no=False,
+				serial_no=None,
+			)
+			for qty, balance, posting_date, voucher_no in (
+				(30, 30, "2021-12-01", "001"),
+				(-10, 20, "2021-12-02", "002"),
+				(-5, 15, "2021-12-03", "003"),
+			)
+		]
+		fifo_slots = FIFOSlots(self.filters, sle)
+		slots = fifo_slots.generate()
+
+		self.assertEqual(list(fifo_slots.transferred_item_details), [("003", "Flask Item", "WH 1")])
+		self.assertEqual(slots["Flask Item"]["fifo_queue"][0][0], 15.0)
+
 	def test_negative_stock_same_voucher(self):
 		"""
 		Test negative stock scenario in transfer bucket via repack entry (same wh).
