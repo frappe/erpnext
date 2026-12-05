@@ -82,7 +82,7 @@ class TestAccountingDimensionFilter(unittest.TestCase):
 		doc = frappe.get_doc(
 			{
 				"doctype": "Accounting Dimension Filter",
-				"accounting_dimension": "Branch",
+				"accounting_dimension": "Project",
 				"allow_or_restrict": "Restrict",
 				"apply_restriction_on_values": 0,
 				"company": "_Test Company",
