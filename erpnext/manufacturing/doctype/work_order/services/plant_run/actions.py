@@ -1,3 +1,5 @@
+import math
+
 import frappe
 from frappe import _
 from frappe.utils import flt, now_datetime
@@ -64,14 +66,14 @@ class PlantRun:
 		flow = self.get_flow()
 		names = [job_card] if job_card else [card.name for card in self.get_startable_cards(flow)]
 		for card in map(self.get_job_card, names):
-			if not flow.has_input(card.operation_row_id):
+			if not flow.can_start(card.operation_row_id):
 				frappe.throw(_("{0} waits for the stages before it").format(card.operation))
 			self.validate_machine_is_free(card)
 			self.start_job_card(card)
 
 	@staticmethod
 	def get_startable_cards(flow):
-		cards = [flow.get_open_card(stage.idx) for stage in flow.stages if flow.has_input(stage.idx)]
+		cards = [flow.get_open_card(stage.idx) for stage in flow.stages if flow.can_start(stage.idx)]
 		return [card for card in cards if card and not card.started_at]
 
 	@staticmethod
@@ -168,40 +170,92 @@ class PlantRun:
 			frappe.throw(_("This stage does not consume that material"))
 		return get_pick_options(row.item_code, row.source_warehouse)
 
-	def produce(self, job_card, output_qty, rejected_qty=0, readings=None):
+	def produce(
+		self, job_card, output_qty, rejected_qty=0, readings=None, pending_qty=0, process_loss_qty=None
+	):
 		job_card = self.get_job_card(job_card)
 		if job_card.is_paused:
 			frappe.throw(_("Resume the Work Order before you record the output"))
-		if not any(flt(row.transferred_qty) for row in job_card.items):
+		if needs_consumption(job_card):
 			frappe.throw(_("Consume the materials of this stage first"))
+		if not job_card.items:
+			job_card.db_set("for_quantity", Lot(self.get_flow(), job_card, {}).for_quantity)
 
 		if readings and job_card.quality_inspection_template:
 			readings = [{**row, "reading_value": str(row.get("reading_value") or "")} for row in readings]
 			submit_quality_inspection(job_card.name, frappe.as_json(readings))
 			job_card.reload()
 
-		output_qty, rejected_qty = flt(output_qty), flt(rejected_qty)
+		output_qty, pending_qty = flt(output_qty), flt(pending_qty)
 		for_quantity = flt(job_card.for_quantity)
-		if output_qty + rejected_qty > for_quantity + EPSILON:
-			frappe.throw(
-				_("You cannot make more than {0} {1} from the materials that went in").format(
-					for_quantity, frappe.get_cached_value("Item", job_card.finished_good, "stock_uom")
-				)
-			)
+		if process_loss_qty is None:
+			process_loss_qty = for_quantity - output_qty - pending_qty
+		self.validate_output(job_card, output_qty, flt(rejected_qty), pending_qty, flt(process_loss_qty))
 
+		job_card.flags.keeps_pending_materials = bool(pending_qty)
 		job_card.complete_job_card(
 			qty=output_qty,
-			process_loss_qty=for_quantity - output_qty,
+			process_loss_qty=flt(process_loss_qty),
+			pending_qty=pending_qty,
 			end_time=now_datetime(),
 			auto_submit=1,
 		)
+		if pending_qty:
+			self.make_pending_lot(job_card, pending_qty)
 		self.make_lots()
 		self.start_ready_stages()
+
+	def validate_output(self, job_card, output_qty, rejected_qty, pending_qty, process_loss_qty):
+		if not all(map(math.isfinite, (output_qty, rejected_qty, pending_qty, process_loss_qty))):
+			frappe.throw(_("Enter a number for each quantity"))
+
+		for_quantity = flt(job_card.for_quantity)
+		uom = frappe.get_cached_value(
+			"Item", job_card.finished_good or self.work_order.production_item, "stock_uom"
+		)
+		if output_qty + max(rejected_qty, process_loss_qty, 0) + pending_qty > for_quantity + EPSILON:
+			frappe.throw(
+				_("You cannot make more than {0} {1} from the materials that went in").format(
+					for_quantity, uom
+				)
+			)
+		if min(output_qty, rejected_qty, pending_qty, process_loss_qty) < 0:
+			frappe.throw(_("Quantities cannot be negative"))
+		if abs(output_qty + process_loss_qty + pending_qty - for_quantity) > EPSILON:
+			frappe.throw(
+				_("Done, Process Loss and Pending must add up to the lot quantity of {0} {1}").format(
+					for_quantity, uom
+				)
+			)
+
+	def make_pending_lot(self, job_card, pending_qty):
+		job_card.reload()
+		leftover = {
+			row.item_code: flt(row.transferred_qty) - flt(row.consumed_qty)
+			for row in job_card.items
+			if flt(row.transferred_qty) - flt(row.consumed_qty) > EPSILON
+		}
+		operation = self.work_order.operations[job_card.operation_row_id - 1]
+		lot = create_job_card(
+			self.work_order,
+			frappe._dict(
+				operation.as_dict(),
+				job_card_qty=pending_qty,
+				skip_material_transfer=bool(leftover),
+				backflush_from_wip_warehouse=bool(leftover),
+			),
+			auto_create=True,
+		)
+		lot.set("items", [row for row in lot.items if row.item_code in leftover])
+		for row in lot.items:
+			row.required_qty = leftover[row.item_code]
+		lot.save()
 
 	def make_lots(self):
 		flow = self.get_flow()
 		for stage in flow.stages:
-			if stage.inputs and not flow.get_open_card(stage.idx) and flow.has_input(stage.idx):
+			waits = stage.inputs or flow.waits_for_earlier_stages(stage.idx)
+			if waits and not flow.get_open_card(stage.idx) and flow.has_input(stage.idx):
 				self.make_lot(flow, stage)
 
 	def make_lot(self, flow, stage):
@@ -248,6 +302,12 @@ class PlantRun:
 			pluck="name",
 		)
 		return busy if len(busy) >= job_card.get_production_capacity() else []
+
+
+def needs_consumption(job_card):
+	if not job_card.items or job_card.skip_material_transfer:
+		return False
+	return not any(flt(row.transferred_qty) for row in job_card.items)
 
 
 def is_broken_down(workstation):

@@ -76,10 +76,12 @@ function holding(i) {
 	const stage = run.stages.value[i];
 	if (stage.breakdown) return __("Breakdown");
 	const weight = num(state.levels.machines[stage.workstation]);
-	if (weight < 1) return __("Empty");
 	const machine = machineOf(stage.machine_model);
-	const item =
-		stage.phase === "processing" || stage.phase === "review" ? __(machine.verb) : stage.output.item_name;
+	const busy = stage.phase === "processing" || stage.phase === "review";
+	if (weight < 1 && busy)
+		return `${__(machine.verb)} · ${fmt(stage.output.planned_qty)} ${stage.output.uom}`;
+	if (weight < 1) return __("Empty");
+	const item = busy ? __(machine.verb) : stage.output.item_name;
 	return `${item} · ${fmt(Math.round(weight))} ${state.plan.weight_uom}`;
 }
 

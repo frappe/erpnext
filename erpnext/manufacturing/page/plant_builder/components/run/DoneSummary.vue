@@ -48,7 +48,11 @@ const chain = computed(() => {
 			fmtTimer(Math.floor(stage.worked_seconds || 0)),
 		];
 		const { icon } = machineOf(stage.machine_model);
-		return { title: stage.output.item_name, meta: parts.filter(Boolean).join(" · "), icon };
+		return {
+			title: stage.output.item_name || stage.stage_name,
+			meta: parts.filter(Boolean).join(" · "),
+			icon,
+		};
 	});
 	return [raw, ...steps];
 });
