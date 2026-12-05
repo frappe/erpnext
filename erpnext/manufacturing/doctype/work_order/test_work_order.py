@@ -6425,6 +6425,41 @@ class TestWorkOrder(ERPNextTestSuite):
 		frappe.flags.args = None
 		self.assertEqual(update_and_get_reservation(), [("Reserved", 0)])
 
+	@ERPNextTestSuite.change_settings(
+		"Stock Settings", {"enable_stock_reservation": 1, "allow_negative_stock": 0}
+	)
+	def test_return_of_components_updates_the_reservation_sent_to_subcontractor(self):
+		warehouse = "Stores - _TC"
+		fabric, stitched, fg_bom = make_subcontracted_ironing_bom()
+		test_stock_entry.make_stock_entry(item_code=fabric, target=warehouse, qty=20, basic_rate=100)
+		# Stitched Shirts no reservation holds
+		test_stock_entry.make_stock_entry(item_code=stitched, target=warehouse, qty=10, basic_rate=100)
+		wo = make_ironing_work_order(fg_bom)
+
+		complete_stitching(wo.name)
+		sco = frappe.get_doc(
+			"Subcontracting Order", send_ironing_to_subcontractor(wo.name, warehouse).subcontracting_order
+		)
+		supplied_row = next(row.name for row in sco.supplied_items if row.rm_item_code == stitched)
+
+		def get_reservation():
+			sre = frappe.get_all(
+				"Stock Reservation Entry",
+				filters={"voucher_no": wo.name, "item_code": stitched, "docstatus": 1},
+				fields=["status", "transferred_qty"],
+			)
+			return [(row.status, row.transferred_qty) for row in sre]
+
+		returned = transfer_supplied_items(sco, {supplied_row: 10}, is_return=True)
+		self.assertEqual(get_reservation(), [("Reserved", 0)])
+
+		transfer_supplied_items(sco, {supplied_row: 2})
+		self.assertEqual(get_reservation()[0][1], 2)
+
+		# all 12 sent Stitched Shirts are with the subcontractor again
+		returned.cancel()
+		self.assertEqual(get_reservation(), [("Closed", 10)])
+
 	@ERPNextTestSuite.change_settings("Buying Settings", {"allow_multiple_items": 1})
 	@ERPNextTestSuite.change_settings(
 		"Stock Settings", {"enable_stock_reservation": 1, "allow_negative_stock": 0}
@@ -11295,6 +11330,7 @@ def transfer_supplied_items(sco, qty_by_row, is_return=False):
 	for row in ste.items:
 		row.qty = qty_by_row[row.sco_rm_detail]
 	ste.submit()
+	return ste
 
 
 def get_reservation_transferred_qty(work_order, item_code):
