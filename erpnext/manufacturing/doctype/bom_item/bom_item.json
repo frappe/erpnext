@@ -13,10 +13,16 @@
   "operation_row_id",
   "column_break_3",
   "do_not_explode",
-  "set_rate_of_sub_assembly_item_based_on_bom",
   "bom_no",
+  "source_warehouse",
+  "allow_alternative_item",
+  "is_stock_item",
+  "section_break_5",
+  "description",
+  "col_break1",
+  "image",
+  "image_view",
   "quantity_and_rate",
-  "percentage",
   "qty",
   "uom",
   "col_break2",
@@ -29,26 +35,16 @@
   "column_break_21",
   "amount",
   "base_amount",
-  "section_break_5",
-  "description",
-  "col_break1",
-  "image",
-  "image_view",
   "section_break_18",
   "qty_consumed_per_unit",
-  "section_break_zpik",
-  "source_warehouse",
-  "column_break_aetd",
-  "sourced_by_supplier",
   "section_break_27",
-  "is_stock_item",
-  "is_sub_assembly_item",
-  "is_phantom_item",
-  "allow_alternative_item",
   "has_variants",
   "include_item_in_manufacturing",
-  "is_balance_item",
-  "original_item"
+  "original_item",
+  "column_break_33",
+  "sourced_by_supplier",
+  "is_sub_assembly_item",
+  "is_phantom_item"
  ],
  "fields": [
   {
@@ -68,7 +64,7 @@
    "columns": 3,
    "fieldname": "item_name",
    "fieldtype": "Data",
-   "label": "Item name"
+   "label": "Item Name"
   },
   {
    "depends_on": "eval:parent.with_operations == 1",
@@ -79,8 +75,7 @@
   },
   {
    "fieldname": "column_break_3",
-   "fieldtype": "Column Break",
-   "label": "Sub assembly"
+   "fieldtype": "Column Break"
   },
   {
    "depends_on": "eval:!doc.do_not_explode",
@@ -95,17 +90,6 @@
    "print_width": "150px",
    "search_index": 1,
    "width": "150px"
-  },
-  {
-   "allow_on_submit": 1,
-   "default": "1",
-   "depends_on": "eval:doc.bom_no && !doc.is_phantom_item",
-   "description": "Cost this sub-assembly by rolling up its BOM cost instead of the item's own valuation or price-list rate. Applies only to this component.",
-   "fieldname": "set_rate_of_sub_assembly_item_based_on_bom",
-   "fieldtype": "Check",
-   "label": "Set rate based on sub-assembly BOM",
-   "print_hide": 1,
-   "show_description_on_click": 1
   },
   {
    "fieldname": "source_warehouse",
@@ -153,22 +137,12 @@
   },
   {
    "columns": 2,
-   "depends_on": "eval:parent.set_qty_based_on_percentage",
-   "fieldname": "percentage",
-   "fieldtype": "Percent",
-   "in_list_view": 1,
-   "label": "Percentage (%)",
-   "read_only_depends_on": "eval:doc.is_balance_item"
-  },
-  {
-   "columns": 2,
    "fieldname": "qty",
    "fieldtype": "Float",
    "in_list_view": 1,
    "label": "Qty",
    "oldfieldname": "qty",
    "oldfieldtype": "Currency",
-   "read_only_depends_on": "eval:parent.set_qty_based_on_percentage",
    "reqd": 1
   },
   {
@@ -275,19 +249,17 @@
   },
   {
    "default": "0",
-   "description": "Allow this component to be swapped for a defined alternative during production. Copied from the item's setting, works only when the BOM's \"Allow alternative raw materials\" is on.",
    "fieldname": "allow_alternative_item",
    "fieldtype": "Check",
    "label": "Allow Alternative Item",
-   "print_hide": 1,
-   "show_description_on_click": 1
+   "print_hide": 1
   },
   {
    "default": "0",
    "fetch_from": "item_code.include_item_in_manufacturing",
    "fieldname": "include_item_in_manufacturing",
    "fieldtype": "Check",
-   "label": "Include Item in manufacturing",
+   "label": "Include Item In Manufacturing",
    "print_hide": 1
   },
   {
@@ -304,11 +276,14 @@
    "fetch_from": "item_code.has_variants",
    "fieldname": "has_variants",
    "fieldtype": "Check",
-   "hidden": 1,
-   "label": "Has variants",
+   "label": "Has Variants",
    "no_copy": 1,
    "print_hide": 1,
    "read_only": 1
+  },
+  {
+   "fieldname": "column_break_33",
+   "fieldtype": "Column Break"
   },
   {
    "default": "0",
@@ -320,20 +295,18 @@
   },
   {
    "default": "0",
-   "description": "A sub-assembly is a component with its own BOM. By default it's broken down into its own raw materials; enable this to keep it as a single finished part.",
    "fieldname": "do_not_explode",
    "fieldtype": "Check",
-   "label": "Do not explode",
+   "label": "Do Not Explode",
    "print_hide": 1,
-   "read_only_depends_on": "eval:doc.is_phantom_item",
-   "show_description_on_click": 1
+   "read_only_depends_on": "eval:doc.is_phantom_item"
   },
   {
    "default": "0",
    "fetch_from": "item_code.is_stock_item",
    "fieldname": "is_stock_item",
    "fieldtype": "Check",
-   "label": "Is stock Item",
+   "label": "Is Stock Item",
    "print_hide": 1,
    "read_only": 1
   },
@@ -347,45 +320,20 @@
   {
    "default": "0",
    "depends_on": "eval:!doc.is_phantom_item",
-   "description": "Set automatically when this component is a semi-finished good produced by an operation in this BOM. It's made in-house during the process, so it's excluded from raw-material requirement and explosion calculations to avoid double-counting.",
    "fieldname": "is_sub_assembly_item",
    "fieldtype": "Check",
-   "hidden": 1,
-   "label": "Is sub assembly Item",
+   "label": "Is Sub Assembly Item",
    "no_copy": 1,
    "print_hide": 1,
-   "read_only": 1,
-   "show_description_on_click": 1
+   "read_only": 1
   },
   {
    "default": "0",
-   "description": "When this is enabled it defines the BOM as a logical grouping of raw materials without producing an item. The Production Item must be non-stock and will be automatically exploded when used as a raw material in another BOM.",
    "fieldname": "is_phantom_item",
    "fieldtype": "Check",
-   "hidden": 1,
    "label": "Is Phantom Item",
    "print_hide": 1,
-   "read_only": 1,
-   "show_description_on_click": 1
-  },
-  {
-   "default": "0",
-   "depends_on": "eval:parent.set_qty_based_on_percentage || parent.track_semi_finished_goods",
-   "description": "This component absorbs the percentage remaining after all other percentage rows, or tops a Plant Builder batch up to its weight",
-   "fieldname": "is_balance_item",
-   "fieldtype": "Check",
-   "label": "Is Balance Item",
-   "print_hide": 1,
-   "show_description_on_click": 1
-  },
-  {
-   "fieldname": "section_break_zpik",
-   "fieldtype": "Section Break",
-   "label": "Source details"
-  },
-  {
-   "fieldname": "column_break_aetd",
-   "fieldtype": "Column Break"
+   "read_only": 1
   }
  ],
  "idx": 1,
