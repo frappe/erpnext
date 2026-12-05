@@ -17,6 +17,7 @@ import json
 import frappe
 from frappe import _
 from frappe.contacts.doctype.address.address import get_address_display
+from frappe.query_builder import Order
 from frappe.query_builder.functions import Sum
 from frappe.utils import flt, getdate
 
@@ -283,10 +284,35 @@ class Dunning(AccountsController):
 
 	def validate_overdue_payments(self):
 		daily_interest = self.rate_of_interest / 100 / 365
+		paid_dunning_dates = self.get_paid_dunning_dates()
 
 		for row in self.overdue_payments:
 			row.overdue_days = (getdate(self.posting_date) - getdate(row.due_date)).days or 0
-			row.interest = flt(row.outstanding * daily_interest * row.overdue_days, row.precision("interest"))
+			row.interest_from = paid_dunning_dates.get(
+				(row.sales_invoice, row.payment_schedule or None), row.due_date
+			)
+			interest_days = max((getdate(self.posting_date) - getdate(row.interest_from)).days, 0)
+			row.interest = flt(row.outstanding * daily_interest * interest_days, row.precision("interest"))
+
+	def get_paid_dunning_dates(self) -> dict:
+		# interest up to a paid dunning's date has already been collected
+		invoices = {row.sales_invoice for row in self.overdue_payments if row.sales_invoice}
+		earlier_rows = get_earlier_dunning_rows(invoices, exclude_dunning=self.name or "") if invoices else []
+		if not earlier_rows:
+			return {}
+
+		paid_amounts = get_paid_dunning_amounts({row.parent for row in earlier_rows})
+		precision = self.precision("base_dunning_amount")
+		paid_dunning_dates = {}
+		# rows come latest dunning first, so the first paid one per installment wins
+		for row in earlier_rows:
+			key = (row.sales_invoice, row.payment_schedule or None)
+			if key not in paid_dunning_dates and flt(paid_amounts.get(row.parent), precision) >= flt(
+				row.base_dunning_amount, precision
+			):
+				paid_dunning_dates[key] = row.posting_date
+
+		return paid_dunning_dates
 
 	def validate_totals(self):
 		total_outstanding = sum(row.outstanding for row in self.overdue_payments)
@@ -576,6 +602,10 @@ def set_dunning_status(dunning, has_outstanding_payments: bool, respect_manual_r
 
 def get_paid_dunning_amount(dunning: str) -> float:
 	"""Interest and fee collected for this dunning, in company currency."""
+	return get_paid_dunning_amounts([dunning]).get(dunning, 0.0)
+
+
+def get_paid_dunning_amounts(dunnings) -> dict:
 	deduction = frappe.qb.DocType("Payment Entry Deduction")
 	payment_entry = frappe.qb.DocType("Payment Entry")
 	dunning_doc = frappe.qb.DocType("Dunning")
@@ -586,9 +616,9 @@ def get_paid_dunning_amount(dunning: str) -> float:
 		.on(payment_entry.name == deduction.parent)
 		.join(dunning_doc)
 		.on(dunning_doc.name == deduction.dunning)
-		.select(Sum(deduction.amount))
+		.select(deduction.dunning, Sum(deduction.amount))
 		.where(
-			(deduction.dunning == dunning)
+			(deduction.dunning.isin(list(dunnings)))
 			& (payment_entry.docstatus == 1)
 			& (payment_entry.payment_type == "Receive")
 			& (payment_entry.party_type == "Customer")
@@ -597,10 +627,38 @@ def get_paid_dunning_amount(dunning: str) -> float:
 			& (deduction.account == dunning_doc.income_account)
 			& (deduction.amount < 0)
 		)
+		.groupby(deduction.dunning)
 	).run()
 
 	# the dunning amount is booked as a negative deduction, against the income account
-	return -flt(paid[0][0]) if paid else 0.0
+	return {dunning: -flt(amount) for dunning, amount in paid}
+
+
+def get_earlier_dunning_rows(invoices, exclude_dunning: str) -> list:
+	overdue_payment = frappe.qb.DocType("Overdue Payment")
+	dunning = frappe.qb.DocType("Dunning")
+
+	return (
+		frappe.qb.from_(overdue_payment)
+		.join(dunning)
+		.on(dunning.name == overdue_payment.parent)
+		.select(
+			overdue_payment.parent,
+			overdue_payment.sales_invoice,
+			overdue_payment.payment_schedule,
+			dunning.posting_date,
+			dunning.base_dunning_amount,
+		)
+		.where(
+			(overdue_payment.parenttype == "Dunning")
+			& (overdue_payment.sales_invoice.isin(list(invoices)))
+			& (overdue_payment.parent != exclude_dunning)
+			& (overdue_payment.interest > 0)
+			& (dunning.docstatus == 1)
+		)
+		.orderby(dunning.posting_date, order=Order.desc)
+		.orderby(dunning.creation, order=Order.desc)
+	).run(as_dict=True)
 
 
 def get_current_outstanding(overdue_payment, in_account_currency=False) -> float:
