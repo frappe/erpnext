@@ -521,32 +521,35 @@ class WorkOrderStockReservation:
 			# a serial and batch reservation can match more than the row's share and return less than 0
 			sent_to_subcontractor[key] = max(min(sent_qty, unused_qty), 0.0)
 
-	def set_sent_qty_on_other_reservations(self, sent_to_subcontractor, recomputed_warehouses):
+	def set_sent_qty_on_other_reservations(self, sent, recomputed_warehouses):
 		"""Set the sent qty on the qty reservations not recomputed, e.g. a semi-finished good in its own warehouse.
 
 		`recomputed_warehouses` maps a required row to the warehouse whose reservations were recomputed.
 		"""
 		entries = frappe.get_all(
 			"Stock Reservation Entry",
-			filters={
-				"voucher_no": self.doc.name,
-				"voucher_type": "Work Order",
-				"reservation_based_on": "Qty",
-				"docstatus": 1,
-			},
-			fields=["name", "item_code", "warehouse", "voucher_detail_no"],
+			filters={"voucher_no": self.doc.name, "voucher_type": "Work Order", "docstatus": 1},
+			fields=["name", "item_code", "warehouse", "reservation_based_on", "voucher_detail_no"],
 			order_by="creation",
 		)
+
 		for entry in entries:
+			if entry.reservation_based_on == "Serial and Batch":
+				continue
 			if entry.warehouse == recomputed_warehouses.get(entry.voucher_detail_no):
 				continue
 
 			key = (entry.item_code, entry.warehouse)
 			sre = frappe.get_doc("Stock Reservation Entry", entry.name)
-			# 0 when nothing is sent, so cancelling the send restores the reservation
+
+			# Cap at what is still reservable (qty not already delivered/consumed). Always set the
+			# value -- including back to 0 when nothing (or less) is now sent -- so cancelling a
+			# transfer restores the reservation.
 			available = flt(sre.reserved_qty) - flt(sre.consumed_qty) - flt(sre.delivered_qty)
-			qty_to_set = max(min(sent_to_subcontractor.get(key, 0.0), available), 0.0)
-			sent_to_subcontractor[key] = sent_to_subcontractor.get(key, 0.0) - qty_to_set
+			qty_to_set = max(min(flt(sent.get(key, 0.0)), available), 0.0)
+			if key in sent:
+				sent[key] = flt(sent[key]) - qty_to_set
+
 			if flt(sre.transferred_qty) == qty_to_set:
 				continue
 
