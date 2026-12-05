@@ -188,6 +188,7 @@ def get_data(filters, conditions):
 		data1 = (
 			base.select(*conditions["based_on_select"], *conditions["period_wise_select"])
 			.groupby(*conditions["group_by"])
+			.orderby(*conditions["group_by"])
 			.run(as_list=1)
 		)
 
@@ -198,7 +199,13 @@ def get_data(filters, conditions):
 			data.append(dt)
 
 			# to get distinct value of col specified by group_by in filter
-			row = base.select(sel_col).distinct().where(based_on_key == data1[d][0]).run(as_list=1)
+			row = (
+				base.select(sel_col)
+				.distinct()
+				.where(based_on_key == data1[d][0])
+				.orderby(sel_col)
+				.run(as_list=1)
+			)
 
 			for i in range(len(row)):
 				des = ["" for q in range(len(conditions["columns"]))]
@@ -234,6 +241,7 @@ def get_data(filters, conditions):
 		data = (
 			base.select(*conditions["based_on_select"], *conditions["period_wise_select"])
 			.groupby(*conditions["group_by"])
+			.orderby(*conditions["group_by"])
 			.run(as_list=1)
 		)
 
