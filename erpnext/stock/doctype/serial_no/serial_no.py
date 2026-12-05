@@ -301,10 +301,10 @@ def fetch_serial_numbers(filters, qty, do_not_include=None):
 	return serial_numbers
 
 
-def get_serial_nos_for_outward(kwargs):
+def get_serial_nos_for_outward(kwargs, include_expired_batches=False):
 	from erpnext.stock.serial_batch_bundle.availability.serial_nos import get_available_serial_nos
 
-	serial_nos = get_available_serial_nos(kwargs)
+	serial_nos = get_available_serial_nos(kwargs, include_expired_batches)
 
 	if not serial_nos:
 		return []

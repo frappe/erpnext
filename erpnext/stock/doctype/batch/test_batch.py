@@ -277,6 +277,33 @@ class TestBatch(ERPNextTestSuite):
 		batches = get_batch_qty(batch_no=batch_1, item_code=item_code, consider_negative_batches=1)
 		self.assertEqual([(d.batch_no, d.qty) for d in batches], [(batch_1, 5)])
 
+	def test_expired_batch_of_serial_item_can_be_transferred(self):
+		item_code = make_item(
+			"_Test Expired Serial Batch Item",
+			{
+				"has_batch_no": 1,
+				"create_new_batch": 1,
+				"batch_number_series": "TEST-EXP-SB-.#####",
+				"has_serial_no": 1,
+				"serial_no_series": "TEST-EXP-SN-.#####",
+			},
+		).name
+		receipt = make_stock_entry(item_code=item_code, target="_Test Warehouse - _TC", qty=2, basic_rate=100)
+		batch_no = get_batch_from_bundle(receipt.items[0].serial_and_batch_bundle)
+		frappe.db.set_value("Batch", batch_no, "expiry_date", add_to_date(getdate(), days=-1))
+
+		transfer = make_stock_entry(
+			item_code=item_code,
+			batch_no=batch_no,
+			qty=2,
+			from_warehouse="_Test Warehouse - _TC",
+			to_warehouse="_Test Warehouse 1 - _TC",
+		)
+		self.assertEqual(
+			get_serial_nos_from_bundle(transfer.items[0].serial_and_batch_bundle),
+			get_serial_nos_from_bundle(receipt.items[0].serial_and_batch_bundle),
+		)
+
 	def test_stock_entry_incoming(self):
 		"""Test batch creation via Stock Entry (Work Order)"""
 
