@@ -539,6 +539,7 @@ def get_delivery_notes_against_sales_order(item_list):
 			.where(dn_item.docstatus == 1)
 			.where(dn_item.so_detail.isin(so_item_rows))
 			.groupby(dn_item.so_detail, dn_item.parent)
+			.orderby(dn_item.so_detail, dn_item.parent)
 			.run(as_dict=True)
 		)
 
