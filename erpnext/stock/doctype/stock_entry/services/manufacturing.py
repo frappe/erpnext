@@ -1289,11 +1289,11 @@ class ManufactureStockEntry(BaseManufactureStockEntry):
 		bom_rows = self.get_bom_secondary_item_details(secondary_items)
 		precision = frappe.get_precision("Stock Entry Detail", "qty")
 		for row in secondary_items:
-			if flt(row.stock_qty, precision) <= 0:
+			row.qty = flt(ceil_qty_if_uom_has_whole_number(row.stock_qty, row.stock_uom), precision)
+			if row.qty <= 0:
 				continue
 
 			row.uom = row.uom or row.stock_uom
-			row.qty = ceil_qty_if_uom_has_whole_number(row.stock_qty, row.stock_uom)
 			row.transfer_qty = row.qty
 			row.s_warehouse = None
 			row.t_warehouse = self.get_secondary_item_warehouse(row.secondary_item_type)
