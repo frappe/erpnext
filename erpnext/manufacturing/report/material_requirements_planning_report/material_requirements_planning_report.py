@@ -513,10 +513,19 @@ class MaterialRequirementsPlanningReport:
 				row.capacity = get_item_capacity(row.item_code, self.filters.bucket_size)
 
 			self.set_lead_time(row)
+			# the MPS row, or the sales order or forecast demand of that item and date
+			row.row_id = (
+				row.name or f"{row.item_code}/{row.delivery_date}/{'so' if row.is_adhoc else 'forecast'}"
+			)
 			data.append(row)
 			if rm_details.raw_materials:
 				self.update_rm_details(
-					rm_details.raw_materials, row.release_date, row.required_qty, rm_details.bom_no, data
+					rm_details.raw_materials,
+					row.release_date,
+					row.required_qty,
+					rm_details.bom_no,
+					data,
+					row.row_id,
 				)
 
 		return data
@@ -799,7 +808,7 @@ class MaterialRequirementsPlanningReport:
 
 		return query.run(as_dict=True)
 
-	def update_rm_details(self, raw_materials, delivery_date, planned_qty, bom_no, data):
+	def update_rm_details(self, raw_materials, delivery_date, planned_qty, bom_no, data, parent_row_id=None):
 		for material in raw_materials:
 			row = frappe._dict(
 				{
@@ -812,6 +821,8 @@ class MaterialRequirementsPlanningReport:
 					"delivery_date": delivery_date,
 					"indent": material.indent + 1,
 					"parent_bom": bom_no,
+					"row_id": f"{parent_row_id}/{material.bom_item}",
+					"parent_row_id": parent_row_id,
 					"bom_no": material.bom_no,
 					"warehouse": self.filters.get("warehouse"),
 					"min_order_qty": flt(material.get("min_order_qty", 0)),
@@ -832,7 +843,12 @@ class MaterialRequirementsPlanningReport:
 
 			if material.raw_materials:
 				self.update_rm_details(
-					material.raw_materials, row.release_date, row.required_qty, material.bom_no, data
+					material.raw_materials,
+					row.release_date,
+					row.required_qty,
+					material.bom_no,
+					data,
+					row.row_id,
 				)
 
 	def get_mps_data(self, from_date=None, to_date=None):
@@ -955,6 +971,7 @@ class MaterialRequirementsPlanningReport:
 			"BOM",
 			filters=[["BOM Item", "parent", "=", bom_no], ["BOM", "docstatus", "=", 1]],
 			fields=[
+				"`tabBOM Item`.`name` as bom_item",
 				"`tabBOM Item`.`item_code`",
 				"`tabBOM Item`.`stock_qty`",
 				"`tabBOM`.quantity as parent_qty",
@@ -1564,6 +1581,7 @@ def get_purchase_order_item(item, warehouse=None):
 
 
 def make_work_orders(work_orders, company, warehouse=None, mps=None):
+	parents_of_sub_assemblies = {item.parent_row_id for item in work_orders if item.parent_row_id}
 	for item in work_orders:
 		uom = get_item_uom(item.item_code).stock_uom
 		if is_whole_number(uom):
@@ -1575,6 +1593,9 @@ def make_work_orders(work_orders, company, warehouse=None, mps=None):
 		wo.company = company
 		wo.qty = item.required_qty
 		wo.mps = mps
+		if item.row_id in parents_of_sub_assemblies:
+			# the sub-assembly's own work order plans its materials
+			wo.use_multi_level_bom = 0
 		wo.stock_uom = uom
 		wo.wip_warehouse = item.default_warehouse
 		wo.fg_warehouse = warehouse or item.default_warehouse
