@@ -205,8 +205,9 @@ class TestTermsPermissions(IntegrationTestCase):
 		).insert()
 		sales_order = make_sales_order(do_not_save=True)
 		sales_order.tc_name = terms.name
-		sales_order.terms = None
 		sales_order.insert()
+		# save renders the terms as Administrator; the draft under test has none yet
+		sales_order.db_set("terms", None)
 
 		frappe.set_user(self.author)
 		sales_order.run_method("onload")
@@ -353,9 +354,9 @@ class TestTermsTransactionValidation(IntegrationTestCase):
 		).insert()
 		# saved before the terms sandbox lost frappe.db.get_value
 		terms.db_set("terms", "{{ frappe.db.get_value('Customer', customer, 'customer_group') }}")
-		sales_order = make_sales_order(do_not_save=True)
-		sales_order.tc_name = terms.name
-		sales_order.insert()
+		# saved before transactions rendered their terms on save
+		sales_order = make_sales_order(do_not_submit=True)
+		sales_order.db_set("tc_name", terms.name)
 
 		sales_order = frappe.get_doc("Sales Order", sales_order.name)
 		sales_order.run_method("onload")
@@ -370,9 +371,9 @@ class TestTermsTransactionValidation(IntegrationTestCase):
 			selling=1,
 			terms="{{ frappe.db.get_list('Customer', limit=5) }}",
 		).insert()
-		sales_order = make_sales_order(do_not_save=True)
-		sales_order.tc_name = terms.name
-		sales_order.insert()
+		# saved before transactions rendered their terms on save
+		sales_order = make_sales_order(do_not_submit=True)
+		sales_order.db_set("tc_name", terms.name)
 
 		sales_order = frappe.get_doc("Sales Order", sales_order.name)
 		sales_order.run_method("onload")
@@ -394,6 +395,100 @@ class TestTermsTransactionValidation(IntegrationTestCase):
 
 		with self.assertRaisesRegex(frappe.ValidationError, "could not be rendered"):
 			purchase_order.insert()
+
+	def test_transaction_renders_terms_on_save(self):
+		from erpnext.selling.doctype.sales_order.test_sales_order import make_sales_order
+
+		first, second = (
+			frappe.get_doc(
+				doctype="Terms and Conditions", title=f"Rendered terms {title}", selling=1, terms=terms
+			).insert()
+			for title, terms in (("one", "Terms for {{ customer }}"), ("two", "Other terms"))
+		)
+		sales_order = make_sales_order(do_not_save=True)
+		sales_order.tc_name = first.name
+		sales_order.insert()
+		self.assertEqual(sales_order.terms, "Terms for _Test Customer")
+
+		sales_order.tc_name = second.name
+		sales_order.save()
+		self.assertEqual(sales_order.terms, "Other terms")
+
+	def test_transaction_takes_company_default_terms(self):
+		from erpnext.selling.doctype.sales_order.test_sales_order import make_sales_order
+
+		terms = frappe.get_doc(
+			doctype="Terms and Conditions", title="Company default terms", selling=1, terms="Default terms"
+		).insert()
+		frappe.db.set_value("Company", "_Test Company", "default_selling_terms", terms.name)
+
+		sales_order = make_sales_order()
+		self.assertEqual((sales_order.tc_name, sales_order.terms), (terms.name, "Default terms"))
+
+	def test_transaction_skips_company_default_terms_of_the_other_side(self):
+		from erpnext.selling.doctype.sales_order.test_sales_order import make_sales_order
+
+		terms = frappe.get_doc(
+			doctype="Terms and Conditions", title="Default terms now buying", selling=1, terms="Terms"
+		).insert()
+		frappe.db.set_value("Company", "_Test Company", "default_selling_terms", terms.name)
+		terms.db_set({"selling": 0, "buying": 1})
+
+		sales_order = make_sales_order()
+		self.assertFalse(sales_order.tc_name)
+
+	def test_transaction_saves_when_user_cannot_read_terms(self):
+		from frappe.core.doctype.user_permission.test_user_permission import create_user
+
+		from erpnext.selling.doctype.sales_order.test_sales_order import make_sales_order
+
+		terms = frappe.get_doc(
+			doctype="Terms and Conditions", title="Unreadable sales terms", selling=1, terms="Terms"
+		).insert()
+		frappe.db.set_value("Company", "_Test Company", "default_selling_terms", terms.name)
+		user = create_user("terms-maintenance-user@example.com", "Maintenance User")
+		with_default, with_template = make_sales_order(do_not_save=True), make_sales_order(do_not_save=True)
+		with_template.tc_name = terms.name
+		with self.set_user(user.name):
+			with_default.insert()
+			with_template.insert()
+
+		self.assertFalse(with_default.tc_name)
+		self.assertFalse(with_template.terms)
+
+	def test_template_change_keeps_terms_when_user_cannot_read_it(self):
+		from frappe.core.doctype.user_permission.test_user_permission import create_user
+
+		from erpnext.selling.doctype.sales_order.test_sales_order import make_sales_order
+
+		terms = frappe.get_doc(
+			doctype="Terms and Conditions", title="Unreadable new terms", selling=1, terms="New terms"
+		).insert()
+		user = create_user("terms-maintenance-user@example.com", "Maintenance User")
+		sales_order = make_sales_order(do_not_save=True)
+		sales_order.terms = "Agreed terms"
+		sales_order.insert()
+		sales_order.tc_name = terms.name
+		with self.set_user(user.name):
+			sales_order.save()
+
+		self.assertEqual(sales_order.terms, "Agreed terms")
+
+	def test_purchase_order_terms_use_its_final_schedule_date(self):
+		from erpnext.buying.doctype.purchase_order.test_purchase_order import create_purchase_order
+
+		terms = frappe.get_doc(
+			doctype="Terms and Conditions",
+			title="Required by terms",
+			buying=1,
+			terms="By {{ schedule_date }}",
+		).insert()
+		purchase_order = create_purchase_order(do_not_save=True)
+		purchase_order.tc_name = terms.name
+		purchase_order.schedule_date = None
+		purchase_order.insert()
+
+		self.assertEqual(purchase_order.terms, f"By {purchase_order.schedule_date}")
 
 	def test_render_cannot_bypass_flags_with_client_docstatus(self):
 		terms = frappe.get_doc(
