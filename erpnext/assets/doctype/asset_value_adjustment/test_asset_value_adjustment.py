@@ -72,6 +72,7 @@ class TestAssetValueAdjustment(ERPNextTestSuite):
 		asset_doc.calculate_depreciation = 1
 		asset_doc.available_for_use_date = "2023-01-15"
 		asset_doc.purchase_date = "2023-01-15"
+		asset_doc.cost_center = "_Test Cost Center - _TC"
 
 		asset_doc.append(
 			"finance_books",
@@ -99,6 +100,7 @@ class TestAssetValueAdjustment(ERPNextTestSuite):
 			current_asset_value=current_value,
 			new_asset_value=50000.0,
 			date="2023-08-21",
+			cost_center=None,
 		)
 		adj_doc.submit()
 
@@ -109,14 +111,14 @@ class TestAssetValueAdjustment(ERPNextTestSuite):
 		self.assertEqual(first_asset_depr_schedule.status, "Cancelled")
 
 		expected_gle = (
-			("_Test Difference Account - _TC", 4625.29, 0.0),
-			("_Test Fixed Asset - _TC", 0.0, 4625.29),
+			("_Test Difference Account - _TC", 4625.29, 0.0, "_Test Cost Center - _TC"),
+			("_Test Fixed Asset - _TC", 0.0, 4625.29, "_Test Cost Center - _TC"),
 		)
 
 		gle = frappe.get_all(
 			"GL Entry",
 			filters={"voucher_type": "Journal Entry", "voucher_no": adj_doc.journal_entry},
-			fields=["account", "debit", "credit"],
+			fields=["account", "debit", "credit", "cost_center"],
 			order_by="account",
 			as_list=True,
 		)
@@ -577,7 +579,7 @@ def make_asset_value_adjustment(**args):
 			"date": args.date or nowdate(),
 			"new_asset_value": args.new_asset_value,
 			"current_asset_value": args.current_asset_value,
-			"cost_center": args.cost_center or "Main - _TC",
+			"cost_center": args.get("cost_center", "Main - _TC"),
 			"difference_account": make_difference_account(),
 		}
 	).insert()
