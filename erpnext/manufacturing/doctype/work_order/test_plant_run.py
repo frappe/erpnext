@@ -529,6 +529,54 @@ class TestPlantRun(ERPNextTestSuite):
 				**quantities,
 			)
 
+	def test_skipped_transfer_stages_wait_for_the_stages_before_them(self):
+		stock_ketchup_materials()
+		work_order = make_skipped_ketchup_work_order()
+		work_order.skip_transfer = 1
+		work_order.save()
+		with minutes_ago(120):
+			PlantRun(work_order.name).start()
+
+		flow = PlantRun(work_order.name).get_flow()
+		self.assertEqual([flow.can_start(stage.idx) for stage in flow.stages], [True, False, False])
+		self.assertRaisesRegex(
+			frappe.ValidationError,
+			"waits for the stages before it",
+			PlantRun(work_order.name).start,
+			flow.get_open_card(3).name,
+		)
+
+		self.produce_open_lot(work_order, 1, 100)
+		flow = PlantRun(work_order.name).get_flow()
+		self.assertEqual([flow.can_start(stage.idx) for stage in flow.stages], [False, True, False])
+		consumption = frappe.get_all(
+			"Stock Entry",
+			filters={"work_order": work_order.name, "purpose": "Material Consumption for Manufacture"},
+			pluck="name",
+		)
+		consumed_from = frappe.get_all(
+			"Stock Entry Detail", filters={"parent": ("in", consumption)}, pluck="s_warehouse"
+		)
+		self.assertEqual(set(consumed_from), {STORE})
+
+	def test_skipped_transfer_run_makes_one_lot_for_each_stage(self):
+		stock_ketchup_materials()
+		work_order = make_ketchup_work_order()
+		work_order.skip_transfer = 1
+		work_order.save()
+		with minutes_ago(120):
+			PlantRun(work_order.name).start()
+
+		self.produce_open_lot(work_order, 1, 100)
+		state = PlantRunState(PlantRun(work_order.name)).as_dict()
+		self.assertEqual(state.stages[1].output.expected_qty, 1000)
+		self.produce_open_lot(work_order, 2, 80)
+		self.produce_open_lot(work_order, 3, 60)
+
+		work_order.reload()
+		self.assertEqual(work_order.produced_qty, 2000)
+		self.assertEqual(frappe.db.count("Job Card", {"work_order": work_order.name, "docstatus": 1}), 3)
+
 	def test_pending_lot_with_skipped_semi_finished_goods_carries_all_cost(self):
 		stock_ketchup_materials()
 		work_order = make_skipped_ketchup_work_order()
