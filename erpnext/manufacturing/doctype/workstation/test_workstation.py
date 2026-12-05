@@ -98,6 +98,21 @@ class TestWorkstation(FrappeTestCase):
 		self.assertEqual(material.transferred_qty, 2)
 		self.assertEqual(material.source_warehouse, "_Test Warehouse - _TC")
 
+	def test_new_workstation_gets_default_holiday_list(self):
+		frappe.defaults.set_user_default("company", "_Test Company")
+		workstation = make_workstation(workstation_name="_Test Workstation Default Holidays")
+
+		self.assertEqual(workstation.holiday_list, "_Test Holiday List")
+
+		cleared = frappe.get_doc(
+			{
+				"doctype": "Workstation",
+				"workstation_name": "_Test Workstation No Holidays",
+				"holiday_list": "",
+			}
+		).insert()
+		self.assertFalse(cleared.holiday_list)
+
 	def test_validate_timings(self):
 		check_if_within_operating_hours(
 			"_Test Workstation 1", "Operation 1", "2013-02-02 11:00:00", "2013-02-02 19:00:00"
