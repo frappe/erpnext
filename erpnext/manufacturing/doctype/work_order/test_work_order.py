@@ -7347,10 +7347,10 @@ class TestWorkOrder(ERPNextTestSuite):
 		items = get_unreserved_items(wo)
 
 		self.assertRaises(
-			frappe.ValidationError, make_stock_reservation_entries, wo.as_dict(), items=items, is_transfer=0
+			frappe.ValidationError, make_stock_reservation_entries, wo, items=items, is_transfer=0
 		)
 
-		make_stock_reservation_entries(wo.as_dict(), items=[{**items[0], "required_qty": 6}], is_transfer=0)
+		make_stock_reservation_entries(wo, items=[{**items[0], "required_qty": 6}], is_transfer=0)
 		wo.reload()
 		self.assertEqual(wo.required_items[0].stock_reserved_qty, 6)
 
