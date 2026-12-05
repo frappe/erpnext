@@ -39,6 +39,8 @@ class Lot:
 
 	@cached_property
 	def is_last(self):
+		if self.flow.waits_for_earlier_stages(self.idx):
+			return all(self.flow.is_done(row.idx) for row in self.flow.get_earlier_stages(self.idx))
 		return all(
 			self.flow.is_done(row.stage_idx) and self.get_passed(row) >= row.waiting_qty - EPSILON
 			for row in self.inputs.values()
@@ -104,6 +106,8 @@ class Lot:
 	@property
 	def error(self):
 		if self.share <= 0 or self.output_qty <= 0:
+			if self.flow.waits_for_earlier_stages(self.idx):
+				return _("Finish some of the quantity in the stages before this one first")
 			return _("Pass some of the semi-finished goods to this stage first")
 
 	@cached_property

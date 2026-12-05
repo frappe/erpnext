@@ -31,6 +31,7 @@ from frappe.utils import (
 import erpnext
 from erpnext.stock.doctype.bin.bin import update_bin_columns, update_qty_from_sle
 from erpnext.stock.doctype.inventory_dimension.inventory_dimension import get_inventory_dimensions
+from erpnext.stock.doctype.stock_entry.services.carried_cost import CarriedCost, get_carrying_entries
 from erpnext.stock.utils import (
 	_get_stock_balance,
 	get_combine_datetime,
@@ -1100,6 +1101,9 @@ class update_entries_after:
 			if sle.dependant_sle_voucher_detail_no:
 				self.include_dependant_sle_in_reposting(sle)
 				self.update_item_wh_wise_last_posted_sle(sle)
+			elif self.is_carried_consumption(sle):
+				self.include_carrying_entries_in_reposting(sle)
+				self.update_item_wh_wise_last_posted_sle(sle)
 
 			if self.is_settled(sle, saved_balance):
 				self.pause_item_wh(sle)
@@ -1327,6 +1331,39 @@ class update_entries_after:
 		if sle.voucher_type == "Subcontracting Receipt":
 			dependant_sles += self.get_secondary_item_sles_of_receipt(sle)
 
+		self.queue_dependant_sles(dependant_sles, produced_by_manufacture)
+
+	@staticmethod
+	def is_carried_consumption(sle):
+		return (
+			sle.voucher_type == "Stock Entry"
+			and flt(sle.actual_qty) < 0
+			and frappe.db.get_value("Stock Entry", sle.voucher_no, "purpose", cache=True)
+			== "Material Consumption for Manufacture"
+		)
+
+	def include_carrying_entries_in_reposting(self, sle):
+		if carrying_entries := get_carrying_entries(sle.voucher_no):
+			dependant_sles = frappe.get_all(
+				"Stock Ledger Entry",
+				filters={
+					"voucher_type": "Stock Entry",
+					"voucher_no": ("in", carrying_entries),
+					"actual_qty": (">", 0),
+					"is_cancelled": 0,
+				},
+				fields=[
+					"item_code",
+					"warehouse",
+					"posting_date",
+					"posting_time",
+					"posting_datetime",
+					"creation",
+				],
+			)
+			self.queue_dependant_sles(dependant_sles)
+
+	def queue_dependant_sles(self, dependant_sles, produced_by_manufacture=False):
 		for depend_sle in dependant_sles:
 			item_wh_key = self.mark_walk_start(depend_sle)
 			if item_wh_key in self.distinct_dependant_item_wh:
@@ -2319,6 +2356,8 @@ class update_entries_after:
 		stock_entry.flags.via_repost = True
 		stock_entry.calculate_rate_and_amount(reset_outgoing_rate=False, raise_error_if_no_rate=False)
 		stock_entry.db_update()
+		if CarriedCost(stock_entry).has_carried_cost:
+			stock_entry.update_child_table("additional_costs")
 		update_additional_cost_rows = bool(stock_entry.get("additional_costs"))
 		for d in stock_entry.items:
 			# Additional costs are redistributed across all incoming rows.
