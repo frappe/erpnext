@@ -256,6 +256,39 @@ class TestWorkOrder(ERPNextTestSuite):
 
 		self.assertEqual(work_order.operations[0].hour_rate, 250)
 
+	def test_new_work_order_gets_operations_from_bom(self):
+		rm_item = make_item(properties={"is_stock_item": 1, "valuation_rate": 100}).name
+		fg_item = make_item(properties={"is_stock_item": 1}).name
+		operation, workstation = make_review_operation()
+		bom = make_review_bom(
+			fg_item,
+			[{"item_code": rm_item, "qty": 1}],
+			operations=[{"operation": operation, "workstation": workstation, "time_in_mins": 10}],
+		)
+
+		def new_work_order():
+			return frappe.get_doc(
+				{
+					"doctype": "Work Order",
+					"production_item": fg_item,
+					"bom_no": bom.name,
+					"qty": 2,
+					"company": "_Test Company",
+					"wip_warehouse": "_Test Warehouse 1 - _TC",
+					"fg_warehouse": "_Test Warehouse 2 - _TC",
+				}
+			)
+
+		wo = new_work_order().insert()
+		self.assertEqual([(row.operation, row.time_in_mins) for row in wo.operations], [(operation, 20)])
+
+		# operations removed after filling from the BOM, as in the form, stay removed
+		wo = new_work_order()
+		wo.get_items_and_operations_from_bom()
+		wo.operations = []
+		wo.insert()
+		self.assertEqual(wo.operations, [])
+
 	def test_reserved_qty_for_partial_completion(self):
 		item = "_Test Item"
 		warehouse = "_Test Warehouse - _TC"
@@ -7333,6 +7366,26 @@ class TestWorkOrder(ERPNextTestSuite):
 		self.assertEqual(
 			frappe.db.get_value("Work Order Item", items[0]["work_order_item"], "stock_reserved_qty"), 6
 		)
+
+	@ERPNextTestSuite.change_settings("Stock Settings", {"enable_stock_reservation": 1})
+	def test_reservation_counts_qty_transferred_without_reservation(self):
+		rm_item = make_item(properties={"is_stock_item": 1, "valuation_rate": 10}).name
+		fg_item = make_item(properties={"is_stock_item": 1}).name
+		bom = make_review_bom(fg_item, [{"item_code": rm_item, "qty": 1}])
+		test_stock_entry.make_stock_entry(
+			item_code=rm_item, target="_Test Warehouse - _TC", qty=30, basic_rate=10
+		)
+		wo = make_review_work_order(fg_item, bom.name, 10, reserve_stock=0)
+		frappe.get_doc(make_stock_entry(wo.name, "Material Transfer for Manufacture", 4)).submit()
+		items = get_unreserved_items(wo)
+
+		self.assertRaises(
+			frappe.ValidationError, make_stock_reservation_entries, wo, items=items, is_transfer=0
+		)
+
+		make_stock_reservation_entries(wo, items=[{**items[0], "required_qty": 6}], is_transfer=0)
+		wo.reload()
+		self.assertEqual(wo.required_items[0].stock_reserved_qty, 6)
 
 	@ERPNextTestSuite.change_settings(
 		"Stock Settings",
