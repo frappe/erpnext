@@ -66,6 +66,11 @@ frappe.ui.form.on("Sales Order", {
 			});
 		}
 	},
+	order_type(frm) {
+		if (frm.doc.order_type !== "Maintenance" && frm.doc.skip_delivery_note) {
+			frm.set_value("skip_delivery_note", 0);
+		}
+	},
 	transaction_date(frm) {
 		prevent_past_delivery_dates(frm);
 		frm.set_value("delivery_date", "");
