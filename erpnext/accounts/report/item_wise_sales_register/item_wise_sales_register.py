@@ -743,7 +743,8 @@ def add_total_row(
 	tax_columns,
 ):
 	if prev_group_by_value != item.get(group_by_field, ""):
-		if prev_group_by_value:
+		# close the previous group, even when its value is blank
+		if data:
 			total_row = total_row_map.get(prev_group_by_value)
 			data.append(total_row)
 			data.append({})
