@@ -2176,7 +2176,7 @@ class TestWorkOrder(FrappeTestCase):
 		)
 		self.assertRaisesRegex(frappe.ValidationError, "closed Work Order", consumption.submit)
 
-	@ERPNextTestSuite.change_settings("Manufacturing Settings", {"material_consumption": 0})
+	@change_settings("Manufacturing Settings", {"material_consumption": 0})
 	def test_material_consumption_refused_when_setting_is_off(self):
 		rm_item = make_item(properties={"is_stock_item": 1}).name
 		fg_item = make_item(properties={"is_stock_item": 1}).name
@@ -2490,7 +2490,7 @@ class TestWorkOrder(FrappeTestCase):
 
 		self.assertFalse(serial_nos)
 
-	@ERPNextTestSuite.change_settings("Manufacturing Settings", {"material_consumption": 1})
+	@change_settings("Manufacturing Settings", {"material_consumption": 1})
 	def test_backflushed_batch_raw_materials_based_on_transferred_autosabb(self):
 		frappe.db.set_single_value(
 			"Manufacturing Settings",
@@ -2557,7 +2557,7 @@ class TestWorkOrder(FrappeTestCase):
 		)
 		self.assertEqual(manufacture_ste_doc.items[0].qty, 4.0)
 
-	@ERPNextTestSuite.change_settings("Manufacturing Settings", {"material_consumption": 1})
+	@change_settings("Manufacturing Settings", {"material_consumption": 1})
 	def test_backflushed_serial_no_raw_materials_based_on_transferred_autosabb(self):
 		frappe.db.set_single_value(
 			"Manufacturing Settings",
@@ -5542,7 +5542,7 @@ class TestWorkOrder(FrappeTestCase):
 
 		self.assertEqual(frappe.db.get_value("Work Order", wo.name, "produced_qty"), 4)
 
-	@ERPNextTestSuite.change_settings("Manufacturing Settings", {"material_consumption": 1})
+	@change_settings("Manufacturing Settings", {"material_consumption": 1})
 	def test_closed_work_order_refuses_entries_marked_as_return(self):
 		rm_item = make_item(properties={"is_stock_item": 1, "valuation_rate": 100}).name
 		fg_item = make_item(properties={"is_stock_item": 1}).name

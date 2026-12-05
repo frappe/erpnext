@@ -121,101 +121,6 @@ class TestLandedCostVoucher(FrappeTestCase):
 		with self.assertRaisesRegex(frappe.ValidationError, "of all items is zero"):
 			lcv.set_applicable_charges_on_item()
 
-<<<<<<< HEAD
-=======
-	def test_get_vendor_invoices_runs(self):
-		# get_vendor_invoice_query filters unclaimed vendor invoices; the threshold moved from a HAVING
-		# (which referenced a SELECT alias with no GROUP BY -- invalid on Postgres) to a WHERE.
-		from erpnext.stock.doctype.landed_cost_voucher.landed_cost_voucher import get_vendor_invoices
-
-		pi = make_purchase_invoice(item_code="_Test Non Stock Item", qty=1, rate=100)
-
-		rows = get_vendor_invoices(
-			"Purchase Invoice", "", "name", 0, 20, {"company": "_Test Company", "name": pi.name}
-		)
-		self.assertTrue(any(r[0] == pi.name for r in rows))
-
-	def test_vendor_invoice_search_applies_company_user_permission(self):
-		from frappe.core.doctype.user_permission.test_user_permission import create_user
-		from frappe.permissions import add_user_permission
-
-		from erpnext.stock.doctype.landed_cost_voucher.landed_cost_voucher import get_vendor_invoices
-
-		vendor_invoice = make_purchase_invoice(item_code="_Test Non Stock Item", qty=1, rate=100).name
-		filters = {"company": "_Test Company", "name": vendor_invoice}
-		self.addCleanup(frappe.set_user, "Administrator")
-
-		for company, expected in (("_Test Company 1", []), ("_Test Company", [vendor_invoice])):
-			user = create_user(f"lcv-vendor-{frappe.scrub(company)}@example.com", "Purchase User")
-			if not frappe.db.exists("User Permission", {"user": user.name, "allow": "Company"}):
-				add_user_permission("Company", company, user.name)
-			frappe.set_user(user.name)
-			rows = get_vendor_invoices("Purchase Invoice", "", "name", 0, 20, filters)
-			self.assertEqual([row[0] for row in rows], expected)
-			frappe.set_user("Administrator")
-
-	def make_claiming_voucher(self, receipt, vendor_invoice, amount):
-		lcv = make_landed_cost_voucher(
-			receipt_document_type=receipt.doctype,
-			receipt_document=receipt.name,
-			charges=amount,
-			do_not_save=True,
-		)
-		lcv.append("vendor_invoices", {"vendor_invoice": vendor_invoice, "amount": amount})
-		return lcv
-
-	def test_vendor_invoice_claims_add_up_and_are_capped(self):
-		receipt = make_purchase_receipt(qty=10, rate=100)
-		vendor_invoice = make_purchase_invoice(item_code="_Test Non Stock Item", qty=1, rate=1000).name
-
-		first = self.make_claiming_voucher(receipt, vendor_invoice, 400)
-		first.insert()
-		first.submit()
-		second = self.make_claiming_voucher(receipt, vendor_invoice, 600)
-		second.insert()
-		second.submit()
-		self.assertEqual(
-			frappe.db.get_value("Purchase Invoice", vendor_invoice, "claimed_landed_cost_amount"), 1000
-		)
-
-		first.cancel()
-		self.assertEqual(
-			frappe.db.get_value("Purchase Invoice", vendor_invoice, "claimed_landed_cost_amount"), 600
-		)
-
-		self.assertRaises(
-			frappe.ValidationError, self.make_claiming_voucher(receipt, vendor_invoice, 5000).insert
-		)
-
-	def test_vendor_invoice_row_without_amount_claims_unclaimed_amount(self):
-		receipt = make_purchase_receipt(qty=10, rate=100)
-		vendor_invoice = make_purchase_invoice(item_code="_Test Non Stock Item", qty=1, rate=1000).name
-
-		lcv = self.make_claiming_voucher(receipt, vendor_invoice, 1000)
-		lcv.vendor_invoices[0].amount = 0
-		lcv.insert()
-		self.assertEqual(lcv.vendor_invoices[0].amount, 1000)
-
-<<<<<<< HEAD
->>>>>>> 22c60e0 (test: landed cost vendor invoice row without amount claims the unclaimed amount)
-=======
-	def test_vendor_invoice_change_refetches_amount_left_unchanged(self):
-		receipt = make_purchase_receipt(qty=10, rate=100)
-		first = make_purchase_invoice(item_code="_Test Non Stock Item", qty=1, rate=1000).name
-		second = make_purchase_invoice(item_code="_Test Non Stock Item", qty=1, rate=600).name
-
-		lcv = self.make_claiming_voucher(receipt, first, 1000)
-		lcv.insert()
-		lcv.vendor_invoices[0].vendor_invoice = second
-		lcv.save()
-		self.assertEqual(lcv.vendor_invoices[0].amount, 600)
-
-		lcv.vendor_invoices[0].vendor_invoice = first
-		lcv.vendor_invoices[0].amount = 400
-		lcv.save()
-		self.assertEqual(lcv.vendor_invoices[0].amount, 400)
-
->>>>>>> 832801c (test: landed cost claim follows a changed vendor invoice)
 	def test_stock_account_cannot_be_charge_account(self):
 		receipt = make_purchase_receipt(qty=10, rate=100)
 		stock_account = frappe.db.get_value(
@@ -360,33 +265,6 @@ class TestLandedCostVoucher(FrappeTestCase):
 
 		self.assertEqual([flt(row.applicable_charges) for row in lcv.items], [100.0, 0.0])
 
-<<<<<<< HEAD
-=======
-	def test_receipt_reads_need_document_access(self):
-		from frappe.core.doctype.user_permission.test_user_permission import create_user
-
-		vendor_invoice = make_purchase_invoice(item_code="_Test Non Stock Item", qty=1, rate=1000).name
-		lcv = frappe.new_doc("Landed Cost Voucher")
-		lcv.company = "_Test Company"
-
-		self.assertRaises(frappe.ValidationError, lcv.get_receipt_document_details, "Sales Invoice", "X")
-
-		user = create_user("test_lcv_reader@example.com", "Stock Manager")
-		stock_user = create_user("test_lcv_stock_user@example.com", "Stock User")
-		self.addCleanup(frappe.set_user, "Administrator")
-		frappe.set_user(stock_user.name)
-		self.assertRaises(
-			frappe.PermissionError, lcv.get_receipt_document_details, "Purchase Invoice", vendor_invoice
-		)
-
-		frappe.set_user(user.name)
-		details = lcv.get_receipt_document_details("Purchase Invoice", vendor_invoice)
-		self.assertEqual(details.grand_total, 1000)
-		self.assertRaises(frappe.PermissionError, lcv.get_vendor_invoice_amount, vendor_invoice)
-		lcv.append("vendor_invoices", {"vendor_invoice": vendor_invoice})
-		self.assertRaises(frappe.PermissionError, lcv.set_vendor_invoice_amounts)
-
->>>>>>> 48eee04 (test: a blank landed cost claim needs invoice read access)
 	def test_get_items_needs_receipt_access(self):
 		from frappe.core.doctype.user_permission.test_user_permission import create_user
 		from frappe.permissions import add_user_permission
