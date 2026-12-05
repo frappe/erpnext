@@ -100,9 +100,9 @@ const AutoRunRuleItem = () => {
     const automaticallyRunRulesOnUnreconciledTransactions = accountsSettings?.automatically_run_rules_on_unreconciled_transactions ? true : false
 
     const onAutoClassifyTransactions = (checked: boolean) => {
-        toast.promise(db.updateDoc<AccountsSettings>("Accounts Settings", "Accounts Settings", {
+        toast.promise(mutate(db.updateDoc<AccountsSettings>("Accounts Settings", "Accounts Settings", {
             automatically_run_rules_on_unreconciled_transactions: checked ? 1 : 0
-        }).then((doc) => mutate(doc, { revalidate: false })), {
+        }), { revalidate: false }), {
             loading: _("Updating..."),
             success: checked ? _("Scheduled job enabled. Transactions will be auto classified.") : _("Scheduled job disabled. Transactions will not be auto classified."),
             error: _("Failed to update auto classify transactions settings")
