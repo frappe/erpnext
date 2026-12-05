@@ -241,6 +241,7 @@ class SalesOrder(SellingController):
 
 	def validate(self):
 		super().validate()
+		self.reset_skip_delivery_note()
 		self.validate_delivery_date()
 		self.validate_proj_cust()
 		self.validate_po()
@@ -272,6 +273,11 @@ class SalesOrder(SellingController):
 			self.delivery_status = "Not Delivered"
 
 		self.reset_default_field_value("set_warehouse", "items", "warehouse")
+
+	def reset_skip_delivery_note(self):
+		"""Clear the flag when its field is hidden, i.e. on non-Maintenance orders."""
+		if self.order_type != "Maintenance":
+			self.skip_delivery_note = 0
 
 	def set_has_unit_price_items(self):
 		"""
