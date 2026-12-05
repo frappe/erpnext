@@ -143,6 +143,7 @@ class Opportunity(TransactionBase, CRMNote):
 		self.validate_uom_is_integer("uom", "qty")
 		self.validate_cust_name()
 		self.validate_party()
+		self.set_party_address_and_contact(self.opportunity_from, "party_name")
 		self.validate_party_contact_and_address()
 		self.refresh_party_fields()
 		self.validate_party_specific_items()

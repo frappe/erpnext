@@ -43,6 +43,19 @@ class TestWarrantyClaim(ERPNextTestSuite):
 		visit.submit()
 		return visit
 
+	@ERPNextTestSuite.change_settings(
+		"Selling Settings", {"territory": "All Territories", "customer_group": "All Customer Groups"}
+	)
+	def test_customer_details_are_fetched_on_save(self):
+		contact = frappe.db.get_value("Contact", {"email_id": "test_contact_customer@example.com"})
+		frappe.db.set_value("Contact", contact, "is_primary_contact", 1)
+
+		claim = self.make_warranty_claim()
+		customer = frappe.db.get_value("Customer", "_Test Customer", ["territory", "customer_group"])
+		self.assertEqual((claim.territory, claim.customer_group), customer)
+		self.assertEqual(claim.contact_person, contact)
+		self.assertEqual(claim.contact_email, "test_contact_customer@example.com")
+
 	def test_cancel_blocked_by_active_maintenance_visit(self):
 		claim = self.make_warranty_claim()
 		self.make_maintenance_visit_for_claim(claim, "Partially Completed")
