@@ -38,7 +38,7 @@ from erpnext.tests.permission_test_utils import (
 	make_fenced_user,
 	malformed_names,
 )
-from erpnext.tests.utils import ERPNextTestSuite
+from erpnext.tests.utils import ERPNextTestSuite, get_query_texts
 
 
 class TestSerialBatchBundleEntry(ERPNextTestSuite):
@@ -494,11 +494,9 @@ class TestSerialandBatchBundle(ERPNextTestSuite):
 			)
 
 		rate_updates = [
-			call
-			for call in queries.call_args_list
-			if " ".join(str(call.args[0]).split()).startswith(
-				"UPDATE `tabSerial and Batch Entry` SET `incoming_rate`"
-			)
+			query
+			for query in get_query_texts(queries)
+			if query.startswith("UPDATE `tabSerial and Batch Entry` SET `incoming_rate`")
 		]
 		self.assertEqual(len(rate_updates), 1)
 
@@ -530,11 +528,9 @@ class TestSerialandBatchBundle(ERPNextTestSuite):
 			receipt = make_purchase_receipt(item_code=item_code, qty=5, rate=100)
 
 		entry_rewrites = [
-			call
-			for call in queries.call_args_list
-			if " ".join(str(call.args[0]).split()).startswith(
-				"UPDATE `tabSerial and Batch Entry` SET `owner`"
-			)
+			query
+			for query in get_query_texts(queries)
+			if query.startswith("UPDATE `tabSerial and Batch Entry` SET `owner`")
 		]
 		self.assertEqual(len(entry_rewrites), 0)
 
@@ -598,11 +594,7 @@ class TestSerialandBatchBundle(ERPNextTestSuite):
 			delivery.submit()
 
 		self.assertFalse(
-			[
-				call
-				for call in queries.call_args_list
-				if "IN (SELECT `serial_and_batch_bundle`" in str(call.args[0])
-			]
+			[query for query in get_query_texts(queries) if "IN (SELECT `serial_and_batch_bundle`" in query]
 		)
 		bundles = [
 			frappe.db.get_value(
@@ -626,9 +618,9 @@ class TestSerialandBatchBundle(ERPNextTestSuite):
 			receipt.cancel()
 
 		entry_updates = [
-			" ".join(str(call.args[0]).split())
-			for call in queries.call_args_list
-			if str(call.args[0]).startswith("UPDATE `tabSerial and Batch Entry`")
+			query
+			for query in get_query_texts(queries)
+			if query.startswith("UPDATE `tabSerial and Batch Entry`")
 		]
 		self.assertTrue(entry_updates)
 		for query in entry_updates:
@@ -662,9 +654,9 @@ class TestSerialandBatchBundle(ERPNextTestSuite):
 			)
 
 		row_by_row_writes = [
-			call
-			for call in queries.call_args_list
-			if " ".join(str(call.args[0]).split()).startswith(
+			query
+			for query in get_query_texts(queries)
+			if query.startswith(
 				("UPDATE `tabSerial and Batch Entry` SET `owner`", "DELETE FROM `tabSerial and Batch Entry`")
 			)
 		]

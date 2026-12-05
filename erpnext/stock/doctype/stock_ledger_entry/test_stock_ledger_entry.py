@@ -27,7 +27,7 @@ from erpnext.stock.doctype.stock_reconciliation.test_stock_reconciliation import
 from erpnext.stock.stock_ledger import get_previous_sle
 from erpnext.stock.tests.test_utils import StockTestMixin
 from erpnext.stock.utils import get_stock_balance, get_stock_value_on
-from erpnext.tests.utils import ERPNextTestSuite
+from erpnext.tests.utils import ERPNextTestSuite, get_query_texts
 
 
 class TestStockLedgerEntry(ERPNextTestSuite, StockTestMixin):
@@ -2066,7 +2066,7 @@ class TestStockLedgerEntry(ERPNextTestSuite, StockTestMixin):
 			self.assertFalse(is_internal_transfer(sle))
 
 		self.assertFalse(
-			[call for call in queries.call_args_list if "`tabPurchase Receipt Item`" in str(call.args[0])]
+			[query for query in get_query_texts(queries) if "`tabPurchase Receipt Item`" in query]
 		)
 
 	def test_repost_keeps_the_fifo_lot_of_a_serial_finished_good(self):

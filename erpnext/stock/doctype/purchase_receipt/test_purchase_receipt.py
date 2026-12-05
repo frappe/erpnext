@@ -42,7 +42,7 @@ from erpnext.stock.doctype.serial_and_batch_bundle.test_serial_and_batch_bundle 
 from erpnext.stock.doctype.warehouse.test_warehouse import create_warehouse, get_warehouse
 from erpnext.stock.get_item_details import get_conversion_factor
 from erpnext.tests.assertions import assert_raises_with_savepoint
-from erpnext.tests.utils import ERPNextTestSuite
+from erpnext.tests.utils import ERPNextTestSuite, get_query_texts
 
 
 class TestPurchaseReceipt(ERPNextTestSuite):
@@ -417,10 +417,9 @@ class TestPurchaseReceipt(ERPNextTestSuite):
 			pr.submit()
 
 		stock_value_reads = [
-			call
-			for call in queries.call_args_list
-			if "SUM(`stock_value_difference`)" in str(call.args[0])
-			and "`voucher_detail_no`" in str(call.args[0])
+			query
+			for query in get_query_texts(queries)
+			if "SUM(`stock_value_difference`)" in query and "`voucher_detail_no`" in query
 		]
 		self.assertEqual(len(stock_value_reads), 1)
 
