@@ -1842,6 +1842,9 @@ class TestStockEntry(ERPNextTestSuite):
 				"skip_transfer": 1,
 			}
 		)
+		# no operations, so manufacture needs no job cards
+		work_order.get_items_and_operations_from_bom()
+		work_order.operations = []
 		work_order.insert()
 		work_order.submit()
 
