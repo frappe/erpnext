@@ -28,6 +28,7 @@ from erpnext.assets.doctype.asset.depreciation import (
 	_get_disposal_account_and_cost_center,
 	get_comma_separated_links,
 	get_depreciation_accounts,
+	get_gross_asset_value,
 )
 from erpnext.assets.doctype.asset_activity.asset_activity import add_asset_activity
 from erpnext.assets.doctype.asset_category.asset_category import get_asset_category_account
@@ -882,20 +883,25 @@ class Asset(AccountsController):
 			else:
 				expected_value_after_useful_life = 0
 				value_after_depreciation = self.value_after_depreciation
+				finance_book = None
+				additional_asset_cost = 0
 
 				if self.calculate_depreciation:
-					idx = self.get_default_finance_book_idx() or 0
-					expected_value_after_useful_life = self.finance_books[
-						idx
-					].expected_value_after_useful_life
-					value_after_depreciation = self.finance_books[idx].value_after_depreciation
+					row = self.finance_books[self.get_default_finance_book_idx() or 0]
+					expected_value_after_useful_life = row.expected_value_after_useful_life
+					value_after_depreciation = row.value_after_depreciation
+					finance_book = row.finance_book
+					# only finance book values rise by stock consumed in an uncapitalised repair
+					additional_asset_cost = flt(self.additional_asset_cost)
 
 				if (
 					flt(value_after_depreciation) <= expected_value_after_useful_life
 					or self.is_fully_depreciated
 				):
 					status = "Fully Depreciated"
-				elif flt(value_after_depreciation) < flt(self.gross_purchase_amount):
+				elif flt(value_after_depreciation) < (
+					get_gross_asset_value(self, finance_book) + additional_asset_cost
+				):
 					status = "Partially Depreciated"
 		elif self.docstatus == 2:
 			status = "Cancelled"
