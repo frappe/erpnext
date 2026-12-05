@@ -127,7 +127,8 @@ def get_default_price_list(doc):
 
 def get_price_list_rates(doc, item_name=None, reset_rate=False):
 	"""Refresh price list rates; keep a typed Rate unless `reset_rate` or it is empty."""
-	price_list = doc.get(get_order_type_config(doc.blanket_order_type)["price_list_field"])
+	config = get_order_type_config(doc.blanket_order_type)
+	price_list = doc.get(config["price_list_field"])
 	items = [item for item in doc.items if item.item_code and (not item_name or item.name == item_name)]
 	if not items:
 		return []
@@ -146,8 +147,7 @@ def get_price_list_rates(doc, item_name=None, reset_rate=False):
 	ctx = frappe._dict(
 		{
 			"price_list": price_list,
-			"customer": doc.customer,
-			"supplier": doc.supplier,
+			config["party_field"]: doc.get(config["party_field"]),
 			"transaction_date": doc.from_date,
 		}
 	)
