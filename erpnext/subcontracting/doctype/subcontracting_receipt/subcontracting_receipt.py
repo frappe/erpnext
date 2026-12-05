@@ -482,6 +482,7 @@ class SubcontractingReceipt(SubcontractingController):
 							"item_name": scrap_item.item_name,
 							"qty": qty,
 							"stock_uom": scrap_item.stock_uom,
+							"conversion_factor": 1,
 							"rate": rate,
 							"rm_cost_per_qty": 0,
 							"service_cost_per_qty": 0,

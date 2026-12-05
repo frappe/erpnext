@@ -152,6 +152,12 @@ class TestSubcontractingReceipt(FrappeTestCase):
 		self.assertEqual(flt(scrap_row.qty), 5)
 		self.assertTrue(scrap_row.expense_account)
 		self.assertEqual(flt(scr.items[0].rate), 195)
+		scrap_stock_qty = frappe.db.get_value(
+			"Stock Ledger Entry",
+			{"voucher_no": scr.name, "item_code": scrap_item, "is_cancelled": 0},
+			"actual_qty",
+		)
+		self.assertEqual(flt(scrap_stock_qty), 5)
 
 	def test_project_is_carried_over_from_subcontracting_order(self):
 		project = make_project({"project_name": "_Test SCR Project"}).name
