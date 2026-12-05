@@ -62,6 +62,27 @@ class Contract(Document):
 			if res := frappe.db.get_value(self.party_type, self.party_name, field):
 				self.party_full_name = res
 
+		if self.contract_template and not self.contract_terms:
+			self.set_template_details()
+
+	def set_template_details(self):
+		"""Apply the template as the form does. The form fills the terms, so filled terms mean it is applied."""
+		template = frappe.get_cached_doc("Contract Template", self.contract_template)
+		if not self.flags.ignore_permissions:
+			template.check_permission()
+
+		if not self.requires_fulfilment:
+			self.requires_fulfilment = template.requires_fulfilment
+
+		if self.requires_fulfilment and not self.fulfilment_terms:
+			for term in template.fulfilment_terms:
+				self.append("fulfilment_terms", {"requirement": term.requirement})
+
+		if template.contract_terms:
+			self.contract_terms = frappe.render_template(
+				template.contract_terms, self.as_dict(), restrict_globals=True
+			)
+
 	def before_submit(self):
 		self.signed_by_company = frappe.session.user
 
