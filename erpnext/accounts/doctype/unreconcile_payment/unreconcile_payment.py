@@ -99,6 +99,10 @@ class UnreconcilePayment(Document):
 		for alloc in self.allocations:
 			doc = frappe.get_doc(alloc.reference_doctype, alloc.reference_name)
 			unlink_ref_doc_from_payment_entries(doc, self.voucher_no)
+			if self.voucher_type == "Payment Entry" and alloc.reference_doctype == "Payment Entry":
+				# A reverse payment in another account holds a mirror reference back to this payment
+				voucher = frappe.get_doc(self.voucher_type, self.voucher_no)
+				unlink_ref_doc_from_payment_entries(voucher, alloc.reference_name)
 			cancel_exchange_gain_loss_journal(doc, self.voucher_type, self.voucher_no)
 
 			# update outstanding amounts

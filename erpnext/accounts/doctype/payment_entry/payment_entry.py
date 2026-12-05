@@ -60,6 +60,7 @@ from erpnext.accounts.utils import (
 	get_advance_payment_doctypes,
 	get_balance_on,
 	get_outstanding_invoices,
+	get_payment_party_account,
 	get_reconciliation_effect_date,
 	sync_payment_schedule_outstanding,
 )
@@ -1625,11 +1626,9 @@ class PaymentEntry(AccountsController):
 			return "debit", reference.account
 
 		if reference.reference_doctype == "Payment Entry":
-			# reference.account_type and reference.payment_type is only available for Reverse payments
-			if reference.account_type == "Receivable" and reference.payment_type == "Pay":
-				return "credit", self.party_account
-			else:
-				return "debit", self.party_account
+			# Reverse the balance of this payment, in the account of the reverse payment
+			dr_or_cr = "credit" if self.payment_type == "Receive" else "debit"
+			return dr_or_cr, get_payment_party_account(reference.reference_name)
 
 		if reference.reference_doctype == "Journal Entry":
 			if self.party_type == "Customer" and self.payment_type == "Receive":
@@ -1658,6 +1657,11 @@ class PaymentEntry(AccountsController):
 			frappe.db.set_value("Payment Entry Reference", invoice.name, "reconcile_effect_on", posting_date)
 
 		dr_or_cr, account = self.get_dr_and_account_for_advances(invoice)
+		against_voucher_type, against_voucher = invoice.reference_doctype, invoice.reference_name
+		if invoice.reference_doctype == "Payment Entry" and account != self.party_account:
+			# The reverse payment points at this payment, so the transfer must be against this payment too
+			against_voucher_type, against_voucher = self.doctype, self.name
+
 		base_allocated_amount = self.calculate_base_allocated_amount_for_reference(invoice)
 		args_dict["account"] = account
 		args_dict[dr_or_cr] = base_allocated_amount
@@ -1670,8 +1674,8 @@ class PaymentEntry(AccountsController):
 
 		args_dict.update(
 			{
-				"against_voucher_type": invoice.reference_doctype,
-				"against_voucher": invoice.reference_name,
+				"against_voucher_type": against_voucher_type,
+				"against_voucher": against_voucher,
 				"advance_voucher_type": invoice.advance_voucher_type,
 				"advance_voucher_no": invoice.advance_voucher_no,
 				"posting_date": posting_date,

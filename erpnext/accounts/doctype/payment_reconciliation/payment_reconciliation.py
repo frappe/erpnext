@@ -23,6 +23,7 @@ from erpnext.accounts.utils import (
 	QueryPaymentLedger,
 	create_gain_loss_journal,
 	get_outstanding_invoices,
+	get_payment_party_account,
 	reconcile_against_document,
 )
 
@@ -604,12 +605,68 @@ class PaymentReconciliation(Document):
 
 				payment_details = self.get_payment_details(row, dr_or_cr)
 				reconciled_entry.append(payment_details)
+				if self.is_reverse_payment_in_other_account(row):
+					reconciled_entry.append(self.get_mirror_payment_details(payment_details))
 
 		if entry_list:
 			reconcile_against_document(entry_list, skip_ref_details_update_for_pe, self.dimensions)
 
 		if dr_or_cr_notes:
 			reconcile_dr_cr_note(dr_or_cr_notes, self.company, self.dimensions)
+
+	def is_reverse_payment_in_other_account(self, row):
+		"""Payment and reverse payment are booked in different party accounts.
+		One of them must be in the advance account, the other in the selected party account."""
+		if row.reference_type != "Payment Entry" or row.invoice_type != "Payment Entry":
+			return False
+
+		payment_account = get_payment_party_account(row.reference_name)
+		reverse_account = get_payment_party_account(row.invoice_number)
+		if payment_account == reverse_account:
+			return False
+
+		advance_account = (
+			reverse_account if payment_account == self.receivable_payable_account else payment_account
+		)
+		advance_payment = row.invoice_number if advance_account == reverse_account else row.reference_name
+		is_supported = (
+			self.receivable_payable_account in (payment_account, reverse_account)
+			and frappe.db.get_value(
+				"Payment Entry", advance_payment, "book_advance_payments_in_separate_party_account"
+			)
+			and not row.reference_row
+			and not flt(row.difference_amount)
+		)
+		if not is_supported:
+			frappe.throw(
+				_("Row #{0}: Cannot reconcile {1} in {2} against {3} in {4}").format(
+					row.idx,
+					frappe.bold(row.reference_name),
+					frappe.bold(payment_account),
+					frappe.bold(row.invoice_number),
+					frappe.bold(reverse_account),
+				)
+			)
+
+		return True
+
+	def get_mirror_payment_details(self, payment_details):
+		"""Allocate the reverse payment back to the payment, so that both payments are knocked off.
+		The payment in the advance account posts the transfer into the party account."""
+		unallocated_amount = frappe.db.get_value(
+			"Payment Entry", payment_details.against_voucher, "unallocated_amount"
+		)
+		mirror = payment_details.copy()
+		mirror.update(
+			{
+				"voucher_no": payment_details.against_voucher,
+				"voucher_detail_no": None,
+				"against_voucher": payment_details.voucher_no,
+				"unreconciled_amount": unallocated_amount,
+				"unadjusted_amount": unallocated_amount,
+			}
+		)
+		return mirror
 
 	@frappe.whitelist()
 	def reconcile(self):
