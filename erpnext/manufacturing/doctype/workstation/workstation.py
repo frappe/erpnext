@@ -65,6 +65,10 @@ class Workstation(Document):
 		workstation_type: DF.Link | None
 	# end: auto-generated types
 
+	def before_insert(self):
+		if self.holiday_list is None:
+			self.holiday_list = get_default_holiday_list()
+
 	def before_save(self):
 		self._set_data_based_on_workstation_type()
 		self.set_hour_rate()
