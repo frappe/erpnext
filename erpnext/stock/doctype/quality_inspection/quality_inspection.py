@@ -140,7 +140,7 @@ class QualityInspection(Document):
 			)
 		)
 		if self.batch_no and frappe.get_meta(doctype).has_field("batch_no"):
-			has_batch, has_no_batch = self.get_row_batch_conditions(child_doc)
+			has_batch, has_no_batch = self.get_row_batch_conditions(doctype)
 			query = query.where(has_batch | has_no_batch).orderby(has_batch, order=Order.desc)
 
 		if child_row_references := query.orderby(child_doc.idx).run(pluck=True):
@@ -152,8 +152,9 @@ class QualityInspection(Document):
 				)
 			)
 
-	def get_row_batch_conditions(self, child_doc):
-		"""Rows holding this batch (on the row or in its bundle), and rows holding no batch."""
+	def get_row_batch_conditions(self, doctype):
+		"""Rows holding this batch (on the row or in its bundles), and rows holding no batch."""
+		child_doc = frappe.qb.DocType(doctype)
 		bundle_entry = frappe.qb.DocType("Serial and Batch Entry")
 		batch_bundles = (
 			frappe.qb.from_(bundle_entry)
@@ -161,9 +162,14 @@ class QualityInspection(Document):
 			.where(bundle_entry.batch_no == self.batch_no)
 		)
 		row_batch = IfNull(child_doc.batch_no, "")
-		row_bundle = IfNull(child_doc.serial_and_batch_bundle, "")
-		has_batch = (row_batch == self.batch_no) | row_bundle.isin(batch_bundles)
-		return has_batch, (row_batch == "") & (row_bundle == "")
+		has_batch, has_no_batch = row_batch == self.batch_no, row_batch == ""
+		for field in ("serial_and_batch_bundle", "rejected_serial_and_batch_bundle"):
+			if frappe.get_meta(doctype).has_field(field):
+				row_bundle = IfNull(child_doc[field], "")
+				has_batch |= row_bundle.isin(batch_bundles)
+				has_no_batch &= row_bundle == ""
+
+		return has_batch, has_no_batch
 
 	def has_inspected_rows(self, doctype):
 		return frappe.db.exists(
@@ -330,7 +336,7 @@ class QualityInspection(Document):
 
 				if self.batch_no and self.docstatus < 2:
 					if self.child_row_reference:
-						has_batch, has_no_batch = self.get_row_batch_conditions(child_doc)
+						has_batch, has_no_batch = self.get_row_batch_conditions(doctype)
 						query = query.where(has_batch | has_no_batch)
 					else:
 						query = query.where(child_doc.batch_no == self.batch_no)
