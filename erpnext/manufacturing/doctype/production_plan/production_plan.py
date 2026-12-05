@@ -484,7 +484,9 @@ class ProductionPlan(Document):
 				item.reserved_work_order_output_qty
 			)
 			pending_qty = flt(item.qty) - max(item.work_order_qty, delivered_or_reserved_qty, 0)
-			item.pending_qty = flt(min(pending_qty, flt(item.qty) - flt(item.production_plan_qty)), precision)
+			item.pending_qty = flt(
+				max(min(pending_qty, flt(item.qty) - flt(item.production_plan_qty)), 0), precision
+			)
 
 		pi = frappe.qb.DocType("Packed Item")
 
@@ -2308,6 +2310,7 @@ def get_sales_orders(self):
 			& (so.status.notin(["Stopped", "Closed"]))
 			& (so.company == self.company)
 			& ((so_item.stock_qty - _reserved_qty_from_stock(so_item)) > so_item.production_plan_qty)
+			& (so_item.delivered_qty < so_item.qty)
 		)
 	)
 
@@ -3203,6 +3206,7 @@ def sales_order_query(doctype=None, txt=None, searchfield=None, start=None, page
 		.distinct()
 		.where(
 			((table.stock_qty - _reserved_qty_from_stock(table)) > table.production_plan_qty)
+			& (table.delivered_qty < table.qty)
 			& (table.docstatus == 1)
 		)
 	)
