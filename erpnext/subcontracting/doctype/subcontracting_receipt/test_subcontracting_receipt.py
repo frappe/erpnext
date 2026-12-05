@@ -4,6 +4,7 @@
 
 import copy
 from collections import defaultdict
+from unittest.mock import patch
 
 import frappe
 from frappe.tests.utils import FrappeTestCase, change_settings
@@ -113,6 +114,44 @@ class TestSubcontractingReceipt(FrappeTestCase):
 		scr.save()
 		scr.submit()
 		self.assertEqual(scr.docstatus, 1)
+
+	def test_receipt_inserted_as_submitted_gets_scrap_items(self):
+		set_backflush_based_on("BOM")
+		fg_item = "Subcontracted Item SA1"
+		raw_material = make_item(properties={"is_stock_item": 1, "valuation_rate": 100}).name
+		scrap_item = make_item(properties={"is_stock_item": 1, "stock_uom": "Nos", "valuation_rate": 10}).name
+		bom = make_bom(
+			item=fg_item, raw_materials=[raw_material], rate=100, currency="INR", do_not_submit=True
+		)
+		bom.append("scrap_items", {"item_code": scrap_item, "stock_qty": 0.5, "rate": 10})
+		bom.save()
+		bom.submit()
+		sco = get_subcontracting_order(
+			service_items=[
+				{
+					"warehouse": "_Test Warehouse - _TC",
+					"item_code": "Subcontracted Service Item 1",
+					"qty": 10,
+					"rate": 100,
+					"fg_item": fg_item,
+					"fg_item_qty": 10,
+				}
+			]
+		)
+		rm_items = get_rm_items(sco.supplied_items)
+		make_stock_transfer_entry(
+			sco_no=sco.name, rm_items=rm_items, itemwise_details=make_stock_in_entry(rm_items=rm_items)
+		)
+
+		scr = make_subcontracting_receipt(sco.name)
+		# outside tests, the insert adds the scrap rows
+		with patch.dict(frappe.flags, {"in_test": False}):
+			scr.submit()
+
+		scrap_row = next(row for row in scr.items if row.is_scrap_item)
+		self.assertEqual(flt(scrap_row.qty), 5)
+		self.assertTrue(scrap_row.expense_account)
+		self.assertEqual(flt(scr.items[0].rate), 195)
 
 	def test_project_is_carried_over_from_subcontracting_order(self):
 		project = make_project({"project_name": "_Test SCR Project"}).name
