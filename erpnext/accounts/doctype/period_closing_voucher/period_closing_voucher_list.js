@@ -4,12 +4,6 @@
 frappe.listview_settings["Period Closing Voucher"] = {
 	add_fields: ["gle_processing_status"],
 	get_indicator: function (doc) {
-		const status_colors = {
-			Draft: "red",
-			Submitted: "blue",
-			Cancelled: "red",
-		};
-
 		const gle_processing_status = {
 			"In Progress": [__("Processing GL Entries", null, "Period Closing Voucher"), "blue"],
 			Completed: [__("Period Closed", null, "Period Closing Voucher"), "green"],
@@ -22,11 +16,5 @@ frappe.listview_settings["Period Closing Voucher"] = {
 				"gle_processing_status,=," + doc.gle_processing_status,
 			];
 		}
-
-		return [
-			__(doc.docstatus, null, "Period Closing Voucher"),
-			status_colors[doc.docstatus],
-			"docstatus,=," + doc.docstatus,
-		];
 	},
 };
