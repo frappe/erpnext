@@ -120,6 +120,9 @@ class WorkOrderStockReservation:
 		for name in self.get_reservations_to_update(filters, "transferred_qty"):
 			transferred_qty = self._apply_transferred_qty(name, transferred_qty, row_wise_serial_batch)
 
+		# qty none of the reservations could take
+		return transferred_qty
+
 	def get_reservations_to_update(self, filters: dict, field: str) -> list[str]:
 		"""Submitted reservations; on a closed Work Order also the cancelled ones that still hold `field`.
 
@@ -491,29 +494,49 @@ class WorkOrderStockReservation:
 			self.doc.db_set("status", self.doc.get_status())
 
 	def release_reserved_qty_for_subcontract_transfer(self):
-		"""Free this Work Order's own reservation for items sent to a subcontractor.
+		"""Free the reservation of the items sent to subcontractors, so the negative-stock guard lets them go."""
+		sent_to_subcontractor = self.get_subcontract_transferred_qty_by_item()
+		recomputed_warehouses = {}
+		# as on a Work Order update, which leaves the reservations of a Work Order that skips the transfer alone
+		if not self.doc.skip_transfer:
+			self.update_transferred_qty_in_reservations(
+				{row.name: flt(row.transferred_qty) for row in self.doc.required_items}, sent_to_subcontractor
+			)
+			recomputed_warehouses = {row.name: row.source_warehouse for row in self.doc.required_items}
 
-		A ``Send to Subcontractor`` Stock Entry raised against a Work Order consumes stock that
-		the same Work Order reserved (e.g. the semi-finished item of a subcontracted operation).
-		The sent qty is recorded as ``transferred_qty`` on the matching Stock Reservation Entries
-		so the negative-stock guard stops treating it as reserved for "other transactions". The
-		figure is recomputed from every submitted ``Send to Subcontractor`` entry for the Work
-		Order, so it self-corrects on cancellation / reposting.
+		self.set_sent_qty_on_other_reservations(sent_to_subcontractor, recomputed_warehouses)
+		self.doc.reload()
+		self.doc.refresh_status()
 
-		Note: only qty-based reservations are handled here; serial/batch reservations are left to
-		the existing material-transfer machinery.
+	def update_transferred_qty_in_reservations(self, transferred_by_row, sent_to_subcontractor):
+		"""Set each row's reservation to its qty moved to WIP plus the qty sent to subcontractors."""
+		row_wise_serial_batch = get_row_wise_serial_batch(self.doc.name)
+		for row in self.doc.required_items:
+			# rows of the same item share the qty sent to subcontractors
+			key = (row.item_code, row.source_warehouse)
+			sent_qty = sent_to_subcontractor.get(key, 0.0)
+			unused_qty = self.update_qty_in_stock_reservation(
+				row, transferred_by_row[row.name] + sent_qty, row_wise_serial_batch
+			)
+			# a serial and batch reservation can match more than the row's share and return less than 0
+			sent_to_subcontractor[key] = max(min(sent_qty, unused_qty), 0.0)
+
+	def set_sent_qty_on_other_reservations(self, sent, recomputed_warehouses):
+		"""Set the sent qty on the qty reservations not recomputed, e.g. a semi-finished good in its own warehouse.
+
+		`recomputed_warehouses` maps a required row to the warehouse whose reservations were recomputed.
 		"""
-		sent = self._subcontract_transferred_qty_by_item()
-
 		entries = frappe.get_all(
 			"Stock Reservation Entry",
 			filters={"voucher_no": self.doc.name, "voucher_type": "Work Order", "docstatus": 1},
-			fields=["name", "item_code", "warehouse", "reservation_based_on"],
+			fields=["name", "item_code", "warehouse", "reservation_based_on", "voucher_detail_no"],
 			order_by="creation",
 		)
 
 		for entry in entries:
 			if entry.reservation_based_on == "Serial and Batch":
+				continue
+			if entry.warehouse == recomputed_warehouses.get(entry.voucher_detail_no):
 				continue
 
 			key = (entry.item_code, entry.warehouse)
@@ -535,16 +558,12 @@ class WorkOrderStockReservation:
 			sre.update_reserved_stock_in_bin()
 			sre.update_reserved_qty_in_voucher()
 
-		self.doc.reload()
-		self.doc.refresh_status()
+	def get_subcontract_transferred_qty_by_item(self):
+		"""Qty sent to subcontractors for this Work Order, less what they returned, keyed by (item_code, warehouse).
 
-	def _subcontract_transferred_qty_by_item(self):
-		"""Qty sent to subcontractors for this Work Order, keyed by (item_code, source warehouse).
-
-		The transfer Stock Entries are linked to the Work Order through its subcontracted Job Cards
-		(Job Card -> Subcontracting Order / Purchase Order -> Send to Subcontractor entry), since the
-		entry itself does not retain ``work_order``. Only submitted (docstatus 1) entries contribute,
-		so a cancelled transfer drops out and the reservation is restored on the next recompute.
+		A transfer row belongs to the Work Order whose subcontracted Job Card is on the order row of its
+		supplied item, as one Subcontracting Order can hold the Job Cards of several Work Orders. Only
+		submitted entries count, so a cancelled transfer restores the reservation on the next recompute.
 		"""
 		job_cards = frappe.get_all(
 			"Job Card", filters={"work_order": self.doc.name, "is_subcontracted": 1}, pluck="name"
@@ -555,36 +574,36 @@ class WorkOrderStockReservation:
 		sco_names = frappe.get_all(
 			"Subcontracting Order Item", filters={"job_card": ["in", job_cards]}, pluck="parent"
 		)
-		po_names = frappe.get_all(
-			"Purchase Order Item", filters={"job_card": ["in", job_cards]}, pluck="parent"
-		)
-		if not sco_names and not po_names:
+		if not sco_names:
 			return {}
 
 		ste = frappe.qb.DocType("Stock Entry")
 		ste_child = frappe.qb.DocType("Stock Entry Detail")
+		supplied_item = frappe.qb.DocType("Subcontracting Order Supplied Item")
+		order_item = frappe.qb.DocType("Subcontracting Order Item")
 
-		link = None
-		if sco_names:
-			link = ste.subcontracting_order.isin(list(set(sco_names)))
-		if po_names:
-			po_link = ste.purchase_order.isin(list(set(po_names)))
-			link = po_link if link is None else (link | po_link)
-
+		is_return = (ste.purpose == "Material Transfer") & (ste.is_return == 1)
+		warehouse = Case().when(is_return, ste_child.t_warehouse).else_(ste_child.s_warehouse)
+		qty = Case().when(is_return, -ste_child.transfer_qty).else_(ste_child.transfer_qty)
 		rows = (
 			frappe.qb.from_(ste)
 			.inner_join(ste_child)
 			.on(ste_child.parent == ste.name)
-			.select(ste_child.item_code, ste_child.s_warehouse, fn.Sum(ste_child.transfer_qty).as_("qty"))
+			.inner_join(supplied_item)
+			.on(supplied_item.name == ste_child.sco_rm_detail)
+			.inner_join(order_item)
+			.on(order_item.name == supplied_item.reference_name)
+			.select(ste_child.item_code, warehouse.as_("warehouse"), fn.Sum(qty).as_("qty"))
 			.where(
 				(ste.docstatus == 1)
-				& (ste.purpose == "Send to Subcontractor")
-				& (ste_child.s_warehouse.isnotnull())
-				& link
+				& ((ste.purpose == "Send to Subcontractor") | is_return)
+				& ste.subcontracting_order.isin(sco_names)
+				& order_item.job_card.isin(job_cards)
+				& warehouse.isnotnull()
 			)
-			.groupby(ste_child.item_code, ste_child.s_warehouse)
+			.groupby(ste_child.item_code, warehouse)
 		).run(as_dict=1)
-		return {(d.item_code, d.s_warehouse): flt(d.qty) for d in rows}
+		return {(d.item_code, d.warehouse): flt(d.qty) for d in rows if flt(d.qty) > 0}
 
 
 @frappe.whitelist()

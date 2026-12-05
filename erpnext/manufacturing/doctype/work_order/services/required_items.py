@@ -23,7 +23,6 @@ from erpnext.manufacturing.doctype.work_order.mapper import (
 from erpnext.manufacturing.doctype.work_order.services.reservation import (
 	CONSUMPTION_PURPOSES,
 	WorkOrderStockReservation,
-	get_row_wise_serial_batch,
 )
 from erpnext.manufacturing.doctype.work_order.services.status import StatusService
 from erpnext.setup.doctype.item_group.item_group import get_item_group_defaults
@@ -194,20 +193,17 @@ class RequiredItemsService:
 			return
 
 		transferred_items = self._material_transfer_qty_by_item(is_return=0)
-		row_wise_serial_batch = frappe._dict({})
-		if self.doc.reserve_stock:
-			row_wise_serial_batch = get_row_wise_serial_batch(self.doc.name)
-
 		transferred_by_row = distribute_transfers_over_rows(
 			self.doc.required_items, self._material_transfer_qty_by_item_warehouse_and_operation()
 		)
 		for row in self.doc.required_items:
-			transferred_qty = transferred_by_row[row.name]
-			row.db_set("transferred_qty", transferred_qty, update_modified=False)
-			if self.doc.reserve_stock:
-				WorkOrderStockReservation(self.doc).update_qty_in_stock_reservation(
-					row, transferred_qty, row_wise_serial_batch
-				)
+			row.db_set("transferred_qty", transferred_by_row[row.name], update_modified=False)
+
+		if self.doc.reserve_stock:
+			reservation = WorkOrderStockReservation(self.doc)
+			reservation.update_transferred_qty_in_reservations(
+				transferred_by_row, reservation.get_subcontract_transferred_qty_by_item()
+			)
 
 		self.recompute_material_transferred_for_manufacturing(transferred_items)
 
