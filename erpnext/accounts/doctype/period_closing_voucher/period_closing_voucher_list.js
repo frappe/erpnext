@@ -11,9 +11,9 @@ frappe.listview_settings["Period Closing Voucher"] = {
 		};
 
 		const gle_processing_status = {
-			"In Progress": [__("Processing GL Entries"), "blue"],
-			Completed: [__("Period Closed"), "green"],
-			Failed: [__("Period Closing Failed"), "red"],
+			"In Progress": [__("Processing GL Entries", null, "Period Closing Voucher"), "blue"],
+			Completed: [__("Period Closed", null, "Period Closing Voucher"), "green"],
+			Failed: [__("Period Closing Failed", null, "Period Closing Voucher"), "red"],
 		};
 		if (doc.docstatus == 1) {
 			return [
@@ -23,6 +23,10 @@ frappe.listview_settings["Period Closing Voucher"] = {
 			];
 		}
 
-		return [__(doc.docstatus), status_colors[doc.docstatus], "docstatus,=," + doc.docstatus];
+		return [
+			__(doc.docstatus, null, "Period Closing Voucher"),
+			status_colors[doc.docstatus],
+			"docstatus,=," + doc.docstatus,
+		];
 	},
 };

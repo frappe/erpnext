@@ -13,6 +13,10 @@ frappe.listview_settings["Subcontracting Inward Order"] = {
 			Closed: "grey",
 			Cancelled: "red",
 		};
-		return [__(doc.status), status_colors[doc.status], "status,=," + doc.status];
+		return [
+			__(doc.status, null, "Subcontracting Inward Order"),
+			status_colors[doc.status],
+			"status,=," + doc.status,
+		];
 	},
 };
