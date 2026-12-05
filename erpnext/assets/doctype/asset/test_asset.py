@@ -735,8 +735,8 @@ class TestAsset(AssetSetup):
 
 		self.assertEqual(frappe.db.get_value("Asset", asset.name, "status"), "Sold")
 
-	def test_asset_under_due_maintenance_keeps_depreciating(self):
-		from unittest.mock import patch
+	def test_asset_under_maintenance_or_repair_keeps_depreciating(self):
+		from erpnext.assets.doctype.asset_repair.test_asset_repair import create_asset_repair
 
 		asset = create_asset(
 			calculate_depreciation=1,
@@ -764,6 +764,20 @@ class TestAsset(AssetSetup):
 			)
 		)
 		self.assertEqual(frappe.db.get_value("Asset", asset.name, "status"), "In Maintenance")
+
+		create_asset_repair(asset=asset)
+		self.assertEqual(frappe.db.get_value("Asset", asset.name, "status"), "Out of Order")
+
+		post_depreciation_entries(date="2021-11-01")
+
+		self.assertTrue(
+			frappe.db.get_value(
+				"Depreciation Schedule",
+				{"parent": get_asset_depr_schedule_doc(asset.name, "Active").name, "idx": 2},
+				"journal_entry",
+			)
+		)
+		self.assertEqual(frappe.db.get_value("Asset", asset.name, "status"), "Out of Order")
 
 	def test_asset_splitting(self):
 		asset = create_asset(
