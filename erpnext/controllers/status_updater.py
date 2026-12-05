@@ -240,8 +240,7 @@ class StatusUpdater(Document):
 		self.global_amount_allowance = None
 
 		for args in self.status_updater:
-			if "target_ref_field" not in args or args.get("validate_qty") is False:
-				# if target_ref_field is not specified or validate_qty is explicitly set to False, skip validation
+			if "target_ref_field" not in args:
 				continue
 
 			is_installation = args.get("overflow_type") == "installation"
