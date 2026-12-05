@@ -95,13 +95,16 @@ class TestRepostQueue(FrappeTestCase):
 		)
 
 	def test_repost_fails_when_renamed_entry_is_ambiguous(self):
-		item, warehouse, issue = make_issue_tied_with_receipt("_Test Repost Ambiguous Rename Item")
+		item, warehouse, issue, _ = make_issue_tied_with_receipt("_Test Repost Ambiguous Rename Item")
 
 		with self.assertRaises(frappe.ValidationError):
 			repost_after_queue(item, warehouse, lambda: rename_entries_of(issue.name))
 
 	def test_repost_applies_tied_entry_once_when_queued_voucher_is_deleted(self):
-		item, warehouse, issue = make_issue_tied_with_receipt("_Test Repost Deleted Entry Item")
+		item, warehouse, issue, receipt = make_issue_tied_with_receipt("_Test Repost Deleted Entry Item")
+		# exact ties are queued in name order: repost the receipt before the issue is looked up
+		sle = frappe.qb.DocType("Stock Ledger Entry")
+		frappe.qb.update(sle).set(sle.name, "0" * 10).where(sle.voucher_no == receipt.name).run()
 
 		repost_after_queue(
 			item, warehouse, lambda: frappe.db.delete("Stock Ledger Entry", {"voucher_no": issue.name})
@@ -131,7 +134,7 @@ def make_issue_tied_with_receipt(item_name):
 	sle = frappe.qb.DocType("Stock Ledger Entry")
 	creation = frappe.db.get_value("Stock Ledger Entry", {"voucher_no": issue.name}, "creation")
 	frappe.qb.update(sle).set(sle.creation, creation).where(sle.voucher_no == receipt.name).run()
-	return item, warehouse, issue
+	return item, warehouse, issue, receipt
 
 
 def rename_entries_of(voucher_no):
