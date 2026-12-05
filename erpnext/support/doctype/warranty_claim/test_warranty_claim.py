@@ -2,10 +2,11 @@
 # See license.txt
 
 import frappe
-from frappe.tests.utils import FrappeTestCase
+from frappe.tests.utils import FrappeTestCase, change_settings
 from frappe.utils.data import today
 
 from erpnext.setup.doctype.employee.test_employee import make_employee
+from erpnext.tests.utils import create_customer_contact
 
 test_records = frappe.get_test_records("Warranty Claim")
 
@@ -47,6 +48,18 @@ class TestWarrantyClaim(FrappeTestCase):
 		visit.insert(ignore_permissions=True)
 		visit.submit()
 		return visit
+
+	@change_settings(
+		"Selling Settings", {"territory": "All Territories", "customer_group": "All Customer Groups"}
+	)
+	def test_customer_details_are_fetched_on_save(self):
+		contact = create_customer_contact("test_contact_customer@example.com", is_primary_contact=1)
+
+		claim = self.make_warranty_claim()
+		customer = frappe.db.get_value("Customer", "_Test Customer", ["territory", "customer_group"])
+		self.assertEqual((claim.territory, claim.customer_group), customer)
+		self.assertEqual(claim.contact_person, contact)
+		self.assertEqual(claim.contact_email, "test_contact_customer@example.com")
 
 	def test_visit_records_the_user_of_the_service_person(self):
 		user = "test_warranty_service_person@example.com"

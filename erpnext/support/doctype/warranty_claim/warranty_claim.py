@@ -50,6 +50,7 @@ class WarrantyClaim(TransactionBase):
 	# end: auto-generated types
 
 	def validate(self):
+		self.set_customer_details()
 		self.warn_if_serial_no_not_delivered_to_customer()
 		if session["user"] != "Guest" and not self.customer:
 			frappe.throw(_("Customer is required"))
