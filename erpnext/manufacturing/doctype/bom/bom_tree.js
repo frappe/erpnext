@@ -8,7 +8,7 @@ frappe.treeview_settings["BOM"] = {
 			label: __("BOM"),
 		},
 	],
-	title: "BOM",
+	title: __("BOM"),
 	breadcrumb: "Manufacturing",
 	disable_add_node: true,
 	root_label: "BOM", //fieldname from filters
