@@ -58,6 +58,9 @@ from erpnext.stock.get_item_details import (
 	get_price_list_rate,
 )
 from erpnext.stock.stock_balance import get_reserved_qty, update_bin_qty
+from erpnext.subcontracting.doctype.subcontracting_bom.subcontracting_bom import (
+	sync_service_and_finished_good_qty,
+)
 
 form_grid_templates = {"items": "templates/form_grid/item_grid.html"}
 
@@ -281,6 +284,7 @@ class SalesOrder(SellingController):
 		return result
 
 	def before_validate(self):
+		sync_service_and_finished_good_qty(self)
 		self.set_has_unit_price_items()
 		self.flags.allow_zero_qty = self.has_unit_price_items
 		clear_unticked_blanket_orders(self)
