@@ -80,6 +80,19 @@ class TestProductionPlan(FrappeTestCase):
 		items = get_items_for_material_requests(plan.as_dict())
 		self.assertEqual([d["item_code"] for d in items], ["_Test Linked Board"])
 
+	def test_sub_assemblies_stay_with_row_copied_before_save(self):
+		plan = self.make_unsaved_plan_with_sub_assembly()
+		plan.sub_assembly_items[0].type_of_manufacturing = "Material Request"
+		plan.append("po_items", plan.po_items[0].as_dict(no_default_fields=True))
+
+		items = get_items_for_material_requests(plan.as_dict())
+		self.assertEqual(sorted(d["item_code"] for d in items), ["_Test Linked Board", "_Test Linked Wire"])
+
+		plan.insert()
+		self.assertEqual(
+			[row.production_plan_item for row in plan.sub_assembly_items], [plan.po_items[0].name]
+		)
+
 	def tearDown(self) -> None:
 		frappe.db.rollback()
 
