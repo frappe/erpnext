@@ -2123,6 +2123,36 @@ class TestBOM(ERPNextTestSuite):
 		detail = bom.get_bom_material_detail({"item_code": rm_item, "qty": 1, "fetch_rate": True})
 		self.assertEqual(detail["rate"], 10)
 
+	def test_conversion_factor_follows_changed_uom(self):
+		rm = make_item(
+			properties={
+				"is_stock_item": 1,
+				"valuation_rate": 10,
+				"stock_uom": "Nos",
+				"uoms": [{"uom": "Nos", "conversion_factor": 1}, {"uom": "Box", "conversion_factor": 12}],
+			}
+		).name
+		bom = frappe.get_doc(
+			{
+				"doctype": "BOM",
+				"item": make_item(properties={"is_stock_item": 1}).name,
+				"company": "_Test Company",
+				"rm_cost_as_per": "Valuation Rate",
+				"items": [{"item_code": rm, "qty": 1, "uom": "Nos"}],
+			}
+		).insert()
+
+		bom.items[0].uom = "Box"
+		bom.save()
+
+		self.assertEqual((bom.items[0].conversion_factor, bom.items[0].stock_qty), (12, 12))
+
+		bom.items[0].uom = "Nos"
+		bom.items[0].conversion_factor = 2
+		bom.save()
+
+		self.assertEqual(bom.items[0].conversion_factor, 2)
+
 	def test_operation_hour_rate_follows_workstation_and_conversion_rate(self):
 		from erpnext.manufacturing.doctype.operation.test_operation import make_operation
 		from erpnext.manufacturing.doctype.workstation.test_workstation import make_workstation
