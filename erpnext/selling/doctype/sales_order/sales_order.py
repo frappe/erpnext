@@ -287,6 +287,7 @@ class SalesOrder(SellingController):
 
 	def validate(self):
 		super().validate()
+		self.reset_skip_delivery_note()
 		self.validate_delivery_date()
 		self.validate_proj_cust()
 		self.validate_po()
@@ -357,6 +358,11 @@ class SalesOrder(SellingController):
 	def enable_auto_reserve_stock(self):
 		if self.is_new() and frappe.get_single_value("Stock Settings", "auto_reserve_stock"):
 			self.reserve_stock = 1
+
+	def reset_skip_delivery_note(self):
+		"""Clear the flag when its field is hidden, i.e. on non-Maintenance orders."""
+		if self.order_type != "Maintenance":
+			self.skip_delivery_note = 0
 
 	def set_has_unit_price_items(self):
 		"""
