@@ -53,6 +53,20 @@ def create_test_contact_and_address():
 	contact_two.insert()
 
 
+def create_customer_contact(email: str, is_primary_contact: int = 0) -> str:
+	"""A contact of _Test Customer with the given email."""
+	contact = frappe.get_doc(
+		{
+			"doctype": "Contact",
+			"first_name": email,
+			"is_primary_contact": is_primary_contact,
+			"links": [{"link_doctype": "Customer", "link_name": "_Test Customer"}],
+		}
+	)
+	contact.add_email(email, is_primary=True)
+	return contact.insert().name
+
+
 def execute_script_report(
 	report_name: ReportName,
 	module: str,

@@ -128,6 +128,7 @@ class Opportunity(TransactionBase, CRMNote):
 		self.validate_cust_name()
 		self.validate_party()
 		self.validate_party_specific_items()
+		self.set_party_address_and_contact(self.opportunity_from, "party_name")
 		self.map_fields()
 		self.validate_qty()
 		self.validate_status()
