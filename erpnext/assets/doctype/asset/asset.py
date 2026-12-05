@@ -694,7 +694,7 @@ class Asset(AccountsController):
 				"reference_doctype": reference_doctype,
 				"reference_name": reference_docname,
 			}
-		).insert()
+		).insert(ignore_permissions=True)
 		asset_movement.submit()
 
 	def set_depreciation_rate(self):
@@ -875,6 +875,8 @@ class Asset(AccountsController):
 
 		for movement in movements:
 			movement = frappe.get_doc("Asset Movement", movement.get("name"))
+			if movement.purpose == "Receipt" and {d.asset for d in movement.assets} == {self.name}:
+				movement.flags.ignore_permissions = True
 			movement.cancel()
 
 	def delete_depreciation_entries(self):
