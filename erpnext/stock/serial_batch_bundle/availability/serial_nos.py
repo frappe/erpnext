@@ -17,7 +17,7 @@ from erpnext.stock.serial_batch_bundle.availability.reservations import (
 from erpnext.stock.serial_batch_bundle.bundle_entries import parse_serial_nos
 
 
-def get_available_serial_nos(kwargs):
+def get_available_serial_nos(kwargs, include_expired_batches=False):
 	from erpnext.stock.utils import get_combine_datetime
 
 	fields = ["name as serial_no", "warehouse"]
@@ -61,7 +61,9 @@ def get_available_serial_nos(kwargs):
 		if reserved_serial_nos := get_reserved_serial_nos_for_voucher(
 			kwargs, reserved_entries, reserved_voucher_details
 		):
-			picked = get_reserved_serial_nos_in_stock(filters, fields, order_by, kwargs, reserved_serial_nos)
+			picked = get_reserved_serial_nos_in_stock(
+				filters, fields, order_by, kwargs, reserved_serial_nos, include_expired_batches
+			)
 			pending_qty = cint(kwargs.qty) - len(picked)
 			if pending_qty <= 0:
 				return picked
@@ -71,7 +73,8 @@ def get_available_serial_nos(kwargs):
 			return picked + get_available_serial_nos(
 				frappe._dict(
 					kwargs, qty=pending_qty, ignore_serial_nos=skip_serial_nos, pick_reserved_items=False
-				)
+				),
+				include_expired_batches,
 			)
 
 		# Check if serial nos are reserved for other vouchers then ignore those serial nos
@@ -111,17 +114,19 @@ def get_available_serial_nos(kwargs):
 	elif kwargs.get("serial_nos"):
 		filters["name"] = ("in", kwargs.get("serial_nos"))
 
-	if not set_batch_filter(filters, kwargs):
+	if not set_batch_filter(filters, kwargs, include_expired_batches):
 		return []
 
 	return get_serial_nos_based_on_filters(filters, fields, order_by, kwargs)
 
 
-def get_reserved_serial_nos_in_stock(filters, fields, order_by, kwargs, reserved_serial_nos) -> list:
+def get_reserved_serial_nos_in_stock(
+	filters, fields, order_by, kwargs, reserved_serial_nos, include_expired_batches=False
+) -> list:
 	"""Reserved serial nos available in the asked warehouse and batches."""
 	ignore = set(kwargs.get("ignore_serial_nos") or [])
 	reserved_serial_nos = [sn for sn in reserved_serial_nos if sn not in ignore]
-	if not reserved_serial_nos or not set_batch_filter(filters, kwargs):
+	if not reserved_serial_nos or not set_batch_filter(filters, kwargs, include_expired_batches):
 		return []
 
 	return get_serial_nos_based_on_filters(
@@ -129,13 +134,15 @@ def get_reserved_serial_nos_in_stock(filters, fields, order_by, kwargs, reserved
 	)
 
 
-def set_batch_filter(filters, kwargs):
-	if not kwargs.get("batches"):
+def set_batch_filter(filters, kwargs, include_expired_batches=False):
+	batches = kwargs.get("batches")
+	if not batches:
 		return True
 
-	batches = get_non_expired_batches(kwargs.get("batches"))
-	if not batches:
-		return False
+	if not include_expired_batches:
+		batches = get_non_expired_batches(batches)
+		if not batches:
+			return False
 
 	filters["batch_no"] = ("in", batches)
 	return True
