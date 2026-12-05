@@ -315,3 +315,5 @@ def get_serial_nos_for_outward(kwargs):
 def on_doctype_update():
 	frappe.db.add_index("Serial No", ["item_code", "warehouse"])
 	SerialBatchIdentity("Serial No").add_unique_constraint()
+	for field in ("name", "serial_no", "item_code"):
+		frappe.db.add_index("Serial No", [field], using="gin_trgm")

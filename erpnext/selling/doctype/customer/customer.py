@@ -1075,3 +1075,16 @@ def get_customer_primary(doctype: str, txt: str, searchfield: str, start: int, p
 		query = query.select(type_doctype.email_id)
 
 	return query.run()
+
+
+def on_doctype_update():
+	for field in (
+		"name",
+		"customer_name",
+		"customer_group",
+		"territory",
+		"mobile_no",
+		"primary_address",
+		"alias",
+	):
+		frappe.db.add_index("Customer", [field], using="gin_trgm")

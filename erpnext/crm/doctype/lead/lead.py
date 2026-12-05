@@ -427,3 +427,8 @@ def add_lead_to_prospect(lead: str, prospect: str):
 		title=_("Lead -> Prospect"),
 		indicator="green",
 	)
+
+
+def on_doctype_update():
+	for field in ("name", "lead_name", "company_name", "lead_owner", "status"):
+		frappe.db.add_index("Lead", [field], using="gin_trgm")
