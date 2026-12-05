@@ -3,14 +3,7 @@
 
 
 from collections.abc import Iterator
-<<<<<<< HEAD
-<<<<<<< HEAD
-=======
-from itertools import groupby
->>>>>>> 6a1a971 (fix(stock): stream bundle entries with stock ageing ledger entries)
-=======
 from itertools import chain, groupby
->>>>>>> e204032 (fix(stock): group bundle entries in one pass, keeping only the first row)
 from operator import itemgetter
 
 import frappe
@@ -330,24 +323,10 @@ class FIFOSlots:
 			self._prefetch_batchwise_valuations()
 			self._prefetch_valuation_methods()
 
-<<<<<<< HEAD
 		with frappe.db.unbuffered_cursor():
 			if stock_ledger_entries is None:
-				stock_ledger_entries = self._get_stock_ledger_entries()
+				stock_ledger_entries = self._group_bundle_entries(self._get_stock_ledger_entries())
 
-=======
-			with frappe.db.unbuffered_cursor():
-				stock_ledger_entries = self._group_bundle_entries(
-					sle_query.run(as_dict=True, as_iterator=True)
-				)
-
-				for row in adjustment_netting.net_by_lot(stock_ledger_entries, item_field="name"):
-					self._process_stock_ledger_entry(row)
-		else:
-			# entries passed in directly as a list: no streaming cursor is opened, so the batchwise
-			# valuation flags can be resolved lazily — a nested get_value here is safe on postgres too
-			# (running it inside an unbuffered/named cursor would raise on postgres).
->>>>>>> 6a1a971 (fix(stock): stream bundle entries with stock ageing ledger entries)
 			for row in adjustment_netting.net_by_lot(stock_ledger_entries, item_field="name"):
 				self._process_stock_ledger_entry(row)
 
@@ -1184,13 +1163,9 @@ class FIFOSlots:
 			if warehouses:
 				sle_query = sle_query.where(sle.warehouse.isin(warehouses))
 
-<<<<<<< HEAD
-		sle_query = sle_query.orderby(sle.posting_datetime, sle.creation)
+		sle_query = sle_query.orderby(sle.posting_datetime, sle.creation, sle.name, entry.idx)
 
 		return sle_query.run(as_dict=True, as_iterator=True)
-=======
-		return sle_query.orderby(sle.posting_datetime, sle.creation, sle.name, entry.idx)
->>>>>>> 6a1a971 (fix(stock): stream bundle entries with stock ageing ledger entries)
 
 	@staticmethod
 	def _group_bundle_entries(rows: Iterator[dict]) -> Iterator[dict]:
