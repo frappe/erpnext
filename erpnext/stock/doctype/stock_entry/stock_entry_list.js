@@ -12,7 +12,7 @@ frappe.listview_settings["Stock Entry"] = {
 	get_indicator: function (doc) {
 		if (doc.is_return === 1 && doc.purpose === "Material Transfer for Manufacture") {
 			return [
-				__("Material Returned from WIP", null, "Stock Entry"),
+				__("Material Returned from WIP"),
 				"orange",
 				"is_return,=,1|purpose,=,Material Transfer for Manufacture|docstatus,<,2",
 			];
@@ -33,7 +33,7 @@ frappe.listview_settings["Stock Entry"] = {
 			// not delivered & overdue
 			return [__("Goods In Transit", null, "Stock Entry"), "grey", "per_transferred,<,100"];
 		} else if (doc.purpose === "Send to Warehouse" && doc.per_transferred === 100) {
-			return [__("Goods Transferred", null, "Stock Entry"), "green", "per_transferred,=,100"];
+			return [__("Goods Transferred"), "green", "per_transferred,=,100"];
 		} else if (doc.docstatus === 2) {
 			return [__("Cancelled", null, "Stock Entry"), "red", "docstatus,=,2"];
 		} else {
