@@ -32,6 +32,7 @@ from erpnext.stock.stock_balance import get_ordered_qty, update_bin_qty
 from erpnext.stock.utils import get_bin
 from erpnext.subcontracting.doctype.subcontracting_bom.subcontracting_bom import (
 	get_subcontracting_boms_for_finished_goods,
+	sync_service_and_finished_good_qty,
 )
 from erpnext.utilities.transaction_base import get_whole_number_uoms, validate_qty_is_integer
 
@@ -196,6 +197,7 @@ class PurchaseOrder(BuyingController):
 		self.set_onload("can_update_items", self.can_update_items())
 
 	def before_validate(self):
+		sync_service_and_finished_good_qty(self)
 		self.set_has_unit_price_items()
 		self.flags.allow_zero_qty = self.has_unit_price_items
 		clear_unticked_blanket_orders(self)
