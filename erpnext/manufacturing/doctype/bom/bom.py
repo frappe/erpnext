@@ -12,14 +12,8 @@ from frappe.core.doctype.version.version import get_diff
 from frappe.model.document import Document
 from frappe.model.mapper import get_mapped_doc
 from frappe.query_builder import Field
-<<<<<<< HEAD
 from frappe.query_builder.functions import Count, IfNull, Sum
-from frappe.utils import cint, cstr, flt, get_link_to_form, parse_json, today
-=======
-from frappe.query_builder.functions import Count, IfNull, Max, Min, NullIf, Sum
 from frappe.utils import cast, cint, cstr, flt, get_link_to_form, parse_json, today
-from frappe.utils.caching import request_cache
->>>>>>> f9ce270 (fix: compare operations by stored type and precision on a routing change)
 from frappe.website.website_generator import WebsiteGenerator
 
 import erpnext
@@ -548,29 +542,31 @@ class BOM(WebsiteGenerator):
 	def set_operations_from_routing(self):
 		if self.routing:
 			self.set("operations", [])
-			fields = [
-				"sequence_id",
-				"operation",
-				"workstation",
-				"workstation_type",
-				"description",
-				"time_in_mins",
-				"batch_size",
-				"operating_cost",
-				"idx",
-				"hour_rate",
-				"set_cost_based_on_bom_qty",
-				"fixed_time",
-			]
-
 			for row in frappe.get_all(
 				"BOM Operation",
-				fields=fields,
+				fields=self._get_routing_fields(),
 				filters={"parenttype": "Routing", "parent": self.routing},
 				order_by="sequence_id, idx",
 			):
 				child = self.append("operations", row)
 				child.hour_rate = flt(row.hour_rate / self.conversion_rate, child.precision("hour_rate"))
+
+	@staticmethod
+	def _get_routing_fields():
+		return [
+			"sequence_id",
+			"operation",
+			"workstation",
+			"workstation_type",
+			"description",
+			"time_in_mins",
+			"batch_size",
+			"operating_cost",
+			"idx",
+			"hour_rate",
+			"set_cost_based_on_bom_qty",
+			"fixed_time",
+		]
 
 	def set_bom_material_details(self):
 		for item in self.get("items"):

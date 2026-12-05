@@ -1657,15 +1657,13 @@ class TestBOM(ERPNextTestSuite):
 			[(row.operation, row.time_in_mins) for row in bom.operations], [("_Test Operation 1", 45)]
 		)
 
-<<<<<<< HEAD
-=======
 	def test_routing_change_replaces_operations(self):
 		from erpnext.manufacturing.doctype.production_plan.test_production_plan import make_bom
 		from erpnext.manufacturing.doctype.routing.test_routing import create_routing
 
 		first, second = (
 			create_routing(
-				routing_name="_Test BOM Routing Change",
+				routing_name=f"_Test BOM Routing Change {mins}",
 				operations=[
 					{
 						"operation": "_Test Operation 1",
@@ -1703,20 +1701,6 @@ class TestBOM(ERPNextTestSuite):
 
 		self.assertEqual([row.time_in_mins for row in bom.operations], [30])
 
-	def test_bom_tree_returns_item_image_as_stored(self):
-		from erpnext.manufacturing.doctype.bom.mapper import get_children
-		from erpnext.manufacturing.doctype.production_plan.test_production_plan import make_bom
-
-		image = "/files/bom tree <b>part</b>'s photo.png"
-		raw_material = make_item("_Test BOM Tree Image RM", {"is_stock_item": 1, "image": image}).name
-		plain_material = make_item("_Test BOM Tree Plain RM", {"is_stock_item": 1}).name
-		finished_good = make_item("_Test BOM Tree Image FG", {"is_stock_item": 1}).name
-		bom = make_bom(item=finished_good, raw_materials=[raw_material, plain_material])
-
-		images = {row.item_code: row.image for row in get_children(doctype="BOM", parent=bom.name)}
-		self.assertEqual(images, {raw_material: image, plain_material: None})
-
->>>>>>> 0f44ed1 (test: BOM operations follow a routing change)
 	def test_update_cost_without_save_writes_nothing(self):
 		import json
 
