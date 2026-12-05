@@ -473,28 +473,6 @@ class PurchaseReceipt(BuyingController):
 
 		return False
 
-	def update_assets(self, item, valuation_rate):
-		assets = frappe.db.get_all(
-			"Asset",
-			filters={
-				"purchase_receipt": self.name,
-				"item_code": item.item_code,
-				"purchase_receipt_item": ("in", [item.name, ""]),
-			},
-			fields=["name", "asset_quantity"],
-		)
-
-		for asset in assets:
-			purchase_amount = flt(valuation_rate) * flt(item.conversion_factor or 1) * asset.asset_quantity
-			frappe.db.set_value(
-				"Asset",
-				asset.name,
-				{
-					"net_purchase_amount": purchase_amount,
-					"purchase_amount": purchase_amount,
-				},
-			)
-
 	def update_status(self, status):
 		if status != "Closed" and self.status == "Closed":
 			validate_parent_reopen(self)
