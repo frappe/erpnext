@@ -168,8 +168,9 @@ class QualityInspection(Document):
 		if frappe.get_meta(doctype).has_field("rejected_serial_and_batch_bundle"):
 			# a fully rejected row holds its batch only in its rejected bundle
 			rejected_bundle = IfNull(child_doc.rejected_serial_and_batch_bundle, "")
-			has_batch |= has_no_batch & rejected_bundle.isin(batch_bundles)
-			has_no_batch &= rejected_bundle == ""
+			fully_rejected = has_no_batch & (child_doc.qty == 0) & (rejected_bundle != "")
+			has_batch |= fully_rejected & rejected_bundle.isin(batch_bundles)
+			has_no_batch &= ~fully_rejected
 
 		return has_batch, has_no_batch
 
