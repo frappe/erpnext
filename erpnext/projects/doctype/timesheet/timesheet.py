@@ -97,10 +97,19 @@ class Timesheet(Document):
 		company_currency = self.get_company_currency()
 		if not self.currency or self.currency == company_currency:
 			self.exchange_rate = 1
+		elif self.is_currency_changed():
+			self.exchange_rate = get_exchange_rate(self.currency, company_currency, self.start_date)
 		elif flt(self.exchange_rate) in (0, 1):
 			rate = get_exchange_rate(self.currency, company_currency, self.start_date)
 			if not rate or not flt(self.exchange_rate):
 				self.exchange_rate = rate
+
+	def is_currency_changed(self):
+		"""Currency changed but the exchange rate did not, e.g. through the API."""
+		before = self.get_doc_before_save()
+		return bool(before) and (
+			before.currency != self.currency and flt(before.exchange_rate) == flt(self.exchange_rate)
+		)
 
 	def validate_exchange_rate(self):
 		if not flt(self.exchange_rate):
@@ -153,7 +162,7 @@ class Timesheet(Document):
 
 	def update_billing_hours(self, args):
 		if args.is_billable:
-			if flt(args.billing_hours) == 0.0:
+			if flt(args.billing_hours) == 0.0 or self.is_hours_changed(args):
 				args.billing_hours = args.hours
 			elif flt(args.billing_hours) > flt(args.hours):
 				frappe.msgprint(
@@ -163,6 +172,19 @@ class Timesheet(Document):
 				)
 		else:
 			args.billing_hours = 0
+
+	def is_hours_changed(self, time_log):
+		"""Hours changed but the billing hours did not, e.g. through the API."""
+		previous = self.get_saved_time_log(time_log)
+		if not previous or flt(previous.billing_hours) != flt(time_log.billing_hours):
+			return False
+
+		return get_hours(previous) != get_hours(time_log)
+
+	def get_saved_time_log(self, time_log):
+		previous = self.get_doc_before_save()
+		if previous:
+			return next((row for row in previous.time_logs if row.name == time_log.name), None)
 
 	def set_status(self):
 		self.status = {"0": "Draft", "1": "Submitted", "2": "Cancelled"}[str(self.docstatus or 0)]
@@ -382,7 +404,10 @@ class Timesheet(Document):
 		return False
 
 	def update_cost(self):
+		employee_changed = self.employee and not self.is_new() and self.has_value_changed("employee")
 		for data in self.time_logs:
+			if employee_changed and data.activity_type:
+				self.clear_unchanged_rates(data)
 			self.update_billing_hours(data)
 			needs_rate = not flt(data.costing_rate) or (data.is_billable and not flt(data.billing_rate))
 			# a draft without an exchange rate cannot convert the activity cost either
@@ -411,9 +436,26 @@ class Timesheet(Document):
 				data.costing_amount * exchange_rate, data.precision("base_costing_amount")
 			)
 
+	def clear_unchanged_rates(self, time_log):
+		"""Rates kept from the previous employee are fetched again for the new one."""
+		previous = self.get_saved_time_log(time_log)
+		if not previous:
+			return
+
+		for field in ("billing_rate", "costing_rate"):
+			if flt(previous.get(field)) == flt(time_log.get(field)):
+				time_log.set(field, 0)
+
 	def update_time_rates(self, ts_detail):
 		if not ts_detail.is_billable:
 			ts_detail.billing_rate = 0.0
+
+
+def get_hours(time_log: Document) -> float:
+	"""Hours from the times if set, as entered hours can carry more decimals."""
+	if time_log.from_time and time_log.to_time:
+		return time_diff_in_hours(time_log.to_time, time_log.from_time)
+	return flt(time_log.hours)
 
 
 def get_values_used_in_totals(time_log: Document | None) -> tuple | None:
