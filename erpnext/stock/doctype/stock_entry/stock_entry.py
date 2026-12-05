@@ -374,7 +374,9 @@ class StockEntry(StockController, SubcontractingInwardController):
 		self.validate_customer_provided_item()
 		self.set_transfer_qty()
 		self.validate_warehouse_of_sabb()
+		self.validate_material_consumption_enabled()
 		self.validate_work_order()
+		self.set_bom_from_work_order()
 		self.validate_qty_against_transferred_qty()
 		self.validate_work_order_status_for_return()
 		self.validate_job_card_for_semi_finished_goods()
@@ -1348,6 +1350,24 @@ class StockEntry(StockController, SubcontractingInwardController):
 				self.check_duplicate_entry_for_work_order()
 		elif self.purpose != "Material Transfer":
 			self.work_order = None
+
+	def validate_material_consumption_enabled(self):
+		# with it off, Manufacture does not account for consumption entries
+		if self.purpose == "Material Consumption for Manufacture" and not frappe.db.get_single_value(
+			"Manufacturing Settings", "material_consumption"
+		):
+			frappe.throw(_("Material Consumption is not set in Manufacturing Settings."))
+
+	def set_bom_from_work_order(self):
+		"""The form locks the BOM to the Work Order's; a Job Card brings its own."""
+		if self.job_card or not self.work_order:
+			return
+
+		work_order = frappe.db.get_value(
+			"Work Order", self.work_order, ["bom_no", "track_semi_finished_goods"], as_dict=True
+		)
+		if work_order and not work_order.track_semi_finished_goods:
+			self.bom_no = work_order.bom_no
 
 	def validate_qty_against_transferred_qty(self):
 		"""Once material is transferred to the Work Order, refuse to manufacture more than it covers,
