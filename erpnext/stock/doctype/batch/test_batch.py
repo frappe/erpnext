@@ -9,7 +9,7 @@ from frappe.utils import cint, flt
 from frappe.utils.data import add_to_date, getdate
 
 from erpnext.accounts.doctype.purchase_invoice.test_purchase_invoice import make_purchase_invoice
-from erpnext.stock.doctype.batch.batch import get_batch_qty
+from erpnext.stock.doctype.batch.batch import get_batch_qty, get_batch_stock_levels
 from erpnext.stock.doctype.item.test_item import make_item
 from erpnext.stock.doctype.purchase_receipt.test_purchase_receipt import make_purchase_receipt
 from erpnext.stock.doctype.serial_and_batch_bundle.serial_and_batch_bundle import (
@@ -275,6 +275,72 @@ class TestBatch(ERPNextTestSuite):
 
 		batches = get_batch_qty(batch_no=batch_1, item_code=item_code, consider_negative_batches=1)
 		self.assertEqual([(d.batch_no, d.qty) for d in batches], [(batch_1, 5)])
+
+	def test_stock_levels_of_expired_batch_exclude_legacy_pos_sales(self):
+		from erpnext.accounts.doctype.pos_closing_entry.test_pos_closing_entry import (
+			init_user_and_profile,
+		)
+		from erpnext.accounts.doctype.pos_invoice.test_pos_invoice import create_pos_invoice
+		from erpnext.accounts.doctype.pos_opening_entry.test_pos_opening_entry import create_opening_entry
+		from erpnext.stock.doctype.stock_reconciliation.test_stock_reconciliation import (
+			create_batch_item_with_batch,
+		)
+
+		frappe.db.set_single_value("POS Settings", "invoice_type", "POS Invoice")
+		item_code = "_Test POS Expired Batch Item"
+		batch_no = create_batch_item_with_batch(item_code, "TestBatch-POS-EXP 01")
+		make_stock_entry(
+			target="_Test Warehouse - _TC",
+			item_code=item_code,
+			qty=5,
+			basic_rate=100,
+			batch_no=batch_no,
+			use_serial_batch_fields=1,
+		)
+
+		session_user = frappe.session.user
+		test_user, pos_profile = init_user_and_profile()
+		create_opening_entry(pos_profile, test_user.name)
+		pos_inv = create_pos_invoice(item=item_code, rate=300, qty=3, do_not_save=1)
+		pos_inv.append("payments", {"mode_of_payment": "Cash", "amount": 900})
+		pos_inv.items[0].use_serial_batch_fields = 1
+		pos_inv.items[0].batch_no = batch_no
+		pos_inv.submit()
+		frappe.set_user(session_user)
+
+		# a POS Invoice from before v15 has the batch on its row and no bundle
+		frappe.db.set_value("POS Invoice Item", pos_inv.items[0].name, "serial_and_batch_bundle", None)
+		frappe.db.set_value("Batch", batch_no, "expiry_date", add_to_date(getdate(), days=-1))
+
+		batches = get_batch_stock_levels(batch_no, item_code)
+		self.assertEqual([(d.warehouse, d.qty) for d in batches], [("_Test Warehouse - _TC", 2)])
+
+	def test_expired_batch_of_serial_item_can_be_transferred(self):
+		item_code = make_item(
+			"_Test Expired Serial Batch Item",
+			{
+				"has_batch_no": 1,
+				"create_new_batch": 1,
+				"batch_number_series": "TEST-EXP-SB-.#####",
+				"has_serial_no": 1,
+				"serial_no_series": "TEST-EXP-SN-.#####",
+			},
+		).name
+		receipt = make_stock_entry(item_code=item_code, target="_Test Warehouse - _TC", qty=2, basic_rate=100)
+		batch_no = get_batch_from_bundle(receipt.items[0].serial_and_batch_bundle)
+		frappe.db.set_value("Batch", batch_no, "expiry_date", add_to_date(getdate(), days=-1))
+
+		transfer = make_stock_entry(
+			item_code=item_code,
+			batch_no=batch_no,
+			qty=2,
+			from_warehouse="_Test Warehouse - _TC",
+			to_warehouse="_Test Warehouse 1 - _TC",
+		)
+		self.assertEqual(
+			sorted(get_serial_nos_from_bundle(transfer.items[0].serial_and_batch_bundle)),
+			sorted(get_serial_nos_from_bundle(receipt.items[0].serial_and_batch_bundle)),
+		)
 
 	def test_stock_entry_incoming(self):
 		"""Test batch creation via Stock Entry (Work Order)"""
