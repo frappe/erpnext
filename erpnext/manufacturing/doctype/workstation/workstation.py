@@ -65,28 +65,10 @@ class Workstation(Document):
 		workstation_type: DF.Link | None
 	# end: auto-generated types
 
-<<<<<<< HEAD
-=======
 	def before_insert(self):
 		if self.holiday_list is None:
 			self.holiday_list = get_default_holiday_list()
 
-	def validate(self):
-		self.validate_duplicate_operating_component()
-
-	def validate_duplicate_operating_component(self):
-		components = []
-		for row in self.workstation_costs:
-			if row.operating_component not in components:
-				components.append(row.operating_component)
-			else:
-				frappe.throw(
-					_("Duplicate Operating Component {0} found in Operating Components").format(
-						bold(row.operating_component)
-					)
-				)
-
->>>>>>> a3b3942 (fix: default the workstation holiday list on insert)
 	def before_save(self):
 		self._set_data_based_on_workstation_type()
 		self.set_hour_rate()
