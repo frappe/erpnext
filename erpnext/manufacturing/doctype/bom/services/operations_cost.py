@@ -43,8 +43,28 @@ def add_non_stock_items_cost(stock_entry, work_order, expense_account, job_card=
 def _is_job_card_row(row, job_card, work_order):
 	"""Whether the row is charged on this card's output; rows of no operation go to the last one."""
 	if row.operation_row_id or row.operation:
-		return job_card.is_own_material(row)
+		return job_card.is_own_material(row) or _is_carried_row(row, work_order, job_card)
 	return job_card.finished_good == work_order.production_item
+
+
+def _is_carried_row(row, work_order, job_card):
+	operations = get_carried_operations(work_order, job_card)
+	if row.operation_row_id:
+		return cint(row.operation_row_id) in {cint(operation.idx) for operation in operations}
+	return row.operation in {operation.operation for operation in operations}
+
+
+def get_carried_operations(work_order, job_card):
+	if not (work_order.skip_semi_finished_goods and job_card.finished_good == work_order.production_item):
+		return []
+
+	return [row for row in work_order.operations if not row.finished_good]
+
+
+def get_costed_operations(work_order, job_card):
+	return [
+		row for row in work_order.operations if row.name == job_card.operation_id
+	] + get_carried_operations(work_order, job_card)
 
 
 def _bom_items_table(work_order, job_card):
@@ -85,9 +105,7 @@ def add_operating_cost_component_wise(stock_entry, work_order=None, op_expense_a
 
 	cost_added = False
 	without_components = []
-	for row in work_order.operations:
-		if job_card and job_card.operation_id != row.name:
-			continue
+	for row in get_costed_operations(work_order, job_card) if job_card else work_order.operations:
 		if not row.actual_operation_time:
 			continue
 
@@ -192,7 +210,7 @@ def _add_remaining_operating_cost(stock_entry, work_order, expense_account, job_
 		_add_fg_based_operating_cost(stock_entry, work_order, expense_account, job_card)
 		return
 	if job_card:
-		for operation in work_order.get("operations", {"name": job_card.operation_id}):
+		for operation in get_costed_operations(work_order, job_card):
 			_add_operation_cost(stock_entry, work_order, operation, expense_account)
 		return
 

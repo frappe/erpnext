@@ -187,10 +187,16 @@ def produce_output(
 	output_qty: float,
 	rejected_qty: float = 0,
 	readings: str | list | None = None,
+	pending_qty: float = 0,
+	process_loss_qty: float | None = None,
 ) -> dict:
 	readings = frappe.parse_json(readings) if readings else None
+	process_loss_qty = None if process_loss_qty in (None, "") else flt(process_loss_qty)
 	return run_action(
-		work_order, lambda run: run.produce(job_card, flt(output_qty), flt(rejected_qty), readings)
+		work_order,
+		lambda run: run.produce(
+			job_card, flt(output_qty), flt(rejected_qty), readings, flt(pending_qty), process_loss_qty
+		),
 	)
 
 

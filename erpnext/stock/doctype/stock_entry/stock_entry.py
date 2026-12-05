@@ -49,6 +49,7 @@ from erpnext.stock.utils import (
 	validate_warehouse_company,
 )
 
+from .services.carried_cost import CarriedCost
 from .services.disassemble import DisassembleStockEntry
 from .services.manufacturing import (
 	DuplicateEntryForWorkOrderError,
@@ -742,6 +743,7 @@ class StockEntry(StockController, SubcontractingInwardController):
 
 	def calculate_rate_and_amount(self, reset_outgoing_rate=True, raise_error_if_no_rate=True):
 		self.set_basic_rate(reset_outgoing_rate, raise_error_if_no_rate)
+		CarriedCost(self).set_rows()
 		init_landed_taxes_and_totals(self)
 		self.distribute_additional_costs()
 		self.update_valuation_rate()
@@ -835,7 +837,7 @@ class StockEntry(StockController, SubcontractingInwardController):
 		if any(d.s_warehouse for d in self.get("items")):
 			return True
 
-		return self.is_rm_cost_from_consumption_entries()
+		return self.is_rm_cost_from_consumption_entries() or CarriedCost(self).has_carried_cost
 
 	def has_running_total_share(self) -> bool:
 		"""A Manufacture whose whole-number raw materials follow the Work Order's running total."""
@@ -877,14 +879,18 @@ class StockEntry(StockController, SubcontractingInwardController):
 	def get_consumption_entries(self) -> list[str]:
 		# Cached: queried in both has_consumption_basis() and _get_rm_cost_for_manufacture()
 		if getattr(self, "_consumption_entries", None) is None:
-			self._consumption_entries = frappe.get_all(
-				"Stock Entry",
-				filters={
-					"docstatus": 1,
-					"work_order": self.work_order,
-					"purpose": "Material Consumption for Manufacture",
-				},
-				pluck="name",
+			self._consumption_entries = (
+				[]
+				if CarriedCost(self).has_carried_cost
+				else frappe.get_all(
+					"Stock Entry",
+					filters={
+						"docstatus": 1,
+						"work_order": self.work_order,
+						"purpose": "Material Consumption for Manufacture",
+					},
+					pluck="name",
+				)
 			)
 		return self._consumption_entries
 

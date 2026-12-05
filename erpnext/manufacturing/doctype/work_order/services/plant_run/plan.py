@@ -20,6 +20,10 @@ class RunPlan:
 		)
 
 	@property
+	def skips_semi_finished_goods(self):
+		return bool(self.work_order.skip_semi_finished_goods)
+
+	@property
 	def weight_uom(self):
 		return self.item.weight_uom
 
@@ -66,8 +70,9 @@ class RunPlan:
 
 	def get_stage(self, operation):
 		is_packing = operation.idx == len(self.operations)
+		carries_cost = self.skips_semi_finished_goods and not is_packing
 		output_item = self.work_order.production_item if is_packing else operation.finished_good
-		output_qty = flt(self.work_order.qty) if is_packing else flt(operation.output_qty)
+		output_qty = flt(self.work_order.qty) if is_packing or carries_cost else flt(operation.output_qty)
 		return frappe._dict(
 			idx=operation.idx,
 			stage_name=operation.operation,
@@ -77,10 +82,14 @@ class RunPlan:
 			time_in_mins=flt(operation.time_in_mins),
 			sequence_id=cint(operation.sequence_id) or operation.idx,
 			is_packing=is_packing,
+			carries_cost=carries_cost,
 			output_item=output_item,
+			count_item=output_item or self.work_order.production_item,
 			output_qty=output_qty,
 			output_weight=flt(
-				output_qty * self.weight_per_unit if is_packing else self.get_weight(output_item, output_qty),
+				output_qty * self.weight_per_unit
+				if is_packing or carries_cost
+				else self.get_weight(output_item, output_qty),
 				3,
 			),
 		)
