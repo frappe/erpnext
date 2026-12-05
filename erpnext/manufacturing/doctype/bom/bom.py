@@ -256,7 +256,7 @@ class BOM(WebsiteGenerator):
 =======
 	def before_validate(self):
 		for item in self.items:
-			if not item.conversion_factor:
+			if not item.conversion_factor and item.uom:
 				item.conversion_factor = get_conversion_factor(item.item_code, item.uom)["conversion_factor"]
 
 >>>>>>> a1c00c3 (fix: BOM item conversion factor uses template and global UOM conversions)
