@@ -27,7 +27,12 @@ frappe.listview_settings["Sales Invoice"] = {
 			"Partly Paid": "yellow",
 			"Internal Transfer": "darkgrey",
 		};
+<<<<<<< HEAD
 		return [__(doc.status), status_colors[doc.status], "status,=," + doc.status];
+=======
+
+		return [__(doc.status, null, "Sales Invoice"), status_colors[doc.status], "status,=," + doc.status];
+>>>>>>> 5cb0e84 (fix: pass DocType as translation context in list view indicators)
 	},
 	right_column: "grand_total",
 

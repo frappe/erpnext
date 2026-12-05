@@ -6,6 +6,6 @@ frappe.listview_settings["Email Campaign"] = {
 			"In Progress": "orange",
 			Completed: "green",
 		};
-		return [__(doc.status), colors[doc.status], "status,=," + doc.status];
+		return [__(doc.status, null, "Email Campaign"), colors[doc.status], "status,=," + doc.status];
 	},
 };

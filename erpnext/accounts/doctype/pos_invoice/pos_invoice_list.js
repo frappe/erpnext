@@ -27,7 +27,7 @@ frappe.listview_settings["POS Invoice"] = {
 			"Partly Paid and Discounted": "yellow",
 			Overdue: "red",
 		};
-		return [__(doc.status), status_color[doc.status], "status,=," + doc.status];
+		return [__(doc.status, null, "POS Invoice"), status_color[doc.status], "status,=," + doc.status];
 	},
 	right_column: "grand_total",
 	onload: function (me) {
