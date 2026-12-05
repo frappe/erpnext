@@ -473,9 +473,6 @@ class PurchaseInvoiceGLComposer(BaseGLComposer):
 							item.item_tax_amount, item.precision("item_tax_amount")
 						)
 
-			if item.is_fixed_asset and item.landed_cost_voucher_amount:
-				self.update_net_purchase_amount_for_linked_assets(item)
-
 	def get_provisional_accounts(self):
 		from erpnext.stock.doctype.purchase_receipt.services.provisional_accounting import (
 			get_order_billing_provisional_reversals,
@@ -551,30 +548,6 @@ class PurchaseInvoiceGLComposer(BaseGLComposer):
 				reverse=1,
 				item_amount=qty * flt(row.rate) * flt(row.conversion_rate),
 				pr_detail=row.name,
-			)
-
-	def update_net_purchase_amount_for_linked_assets(self, item):
-		doc = self.doc
-		assets = frappe.db.get_all(
-			"Asset",
-			filters={
-				"purchase_invoice": doc.name,
-				"item_code": item.item_code,
-				"purchase_invoice_item": ("in", [item.name, ""]),
-			},
-			fields=["name", "asset_quantity"],
-		)
-		for asset in assets:
-			purchase_amount = (
-				flt(item.valuation_rate) * flt(item.conversion_factor or 1) * asset.asset_quantity
-			)
-			frappe.db.set_value(
-				"Asset",
-				asset.name,
-				{
-					"net_purchase_amount": purchase_amount,
-					"purchase_amount": purchase_amount,
-				},
 			)
 
 	def get_stock_variance_account(self, item):
