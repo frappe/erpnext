@@ -374,6 +374,35 @@ class TestTimesheet(ERPNextTestSuite):
 		self.assertEqual(timesheet.time_logs[0].billing_amount, 0)
 		self.assertEqual(timesheet.total_billable_amount, 0)
 
+	def test_completed_timer_bills_the_measured_hours(self):
+		start = now_datetime()
+		timesheet = make_timesheet_without_employee(start, 2)
+		timesheet.time_logs[0].update({"is_billable": 1, "billing_hours": 2})
+		timesheet.insert()
+
+		# Billing hours keep the planned value, as Frappe restores it for users without billing access
+		row = timesheet.time_logs[0]
+		row.to_time = add_to_date(start, minutes=30)
+		row.completed = 1
+		timesheet.save()
+
+		self.assertEqual(row.hours, 0.5)
+		self.assertEqual(row.billing_hours, 0.5)
+		self.assertEqual(timesheet.total_billable_hours, 0.5)
+
+	def test_marking_complete_keeps_custom_billing_hours(self):
+		timesheet = make_timesheet_without_employee(now_datetime(), 2)
+		timesheet.time_logs[0].update({"is_billable": 1, "billing_hours": 1})
+		timesheet.insert()
+
+		row = timesheet.time_logs[0]
+		row.completed = 1
+		timesheet.save()
+
+		self.assertEqual(row.hours, 2)
+		self.assertEqual(row.billing_hours, 1)
+		self.assertEqual(timesheet.total_billable_hours, 1)
+
 	def test_sales_invoice_from_timesheet(self):
 		emp = make_employee("test_employee_6@salary.com", company="_Test Company")
 
