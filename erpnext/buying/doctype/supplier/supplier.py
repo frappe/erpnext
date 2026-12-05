@@ -9,6 +9,7 @@ from frappe.contacts.address_and_contact import (
 	delete_contact_and_address,
 	load_address_and_contact,
 )
+from frappe.contacts.doctype.address.address import render_address
 from frappe.model.naming import set_name_by_naming_series, set_name_from_naming_options
 from frappe.utils import get_link_to_form, getdate, nowdate
 
@@ -162,6 +163,10 @@ class Supplier(TransactionBase):
 		validate_party_accounts(self)
 		validate_default_price_list_side(self.default_price_list, "buying")
 		self.validate_supplier_group()
+		if self.has_value_changed("supplier_primary_address"):
+			self.primary_address = render_address(
+				self.supplier_primary_address, check_permissions=not self.flags.ignore_permissions
+			)
 		self.validate_internal_supplier()
 		self.validate_primary_contact_and_address()
 		self.add_role_for_user()
