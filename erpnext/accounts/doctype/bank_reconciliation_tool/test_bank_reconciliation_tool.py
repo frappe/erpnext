@@ -32,6 +32,9 @@ from erpnext.tests.permission_test_utils import (
 	make_fenced_user,
 )
 
+TOOL_MODULE = "erpnext.accounts.doctype.bank_reconciliation_tool.bank_reconciliation_tool"
+PAYMENT_ENTRY_MODULE = "erpnext.accounts.doctype.payment_entry.payment_entry"
+
 
 class TestBankReconciliationTool(AccountsTestMixin, FrappeTestCase):
 	def setUp(self):
@@ -337,6 +340,64 @@ class TestBankReconciliationTool(AccountsTestMixin, FrappeTestCase):
 				from_reference_date=from_date,
 				to_reference_date=to_date,
 			)
+
+	def test_payment_entry_bts_rounds_the_party_amount(self):
+		self.create_usd_receivable_account()
+		self.create_customer("_Test Customer USD", "USD", self.debtors_usd, self.company)
+		if not frappe.db.get_value("Company", self.company, "exchange_gain_loss_account"):
+			frappe.db.set_value(
+				"Company", self.company, "exchange_gain_loss_account", "Exchange Gain/Loss - _TC"
+			)
+		txn = (
+			frappe.get_doc(
+				{
+					"doctype": "Bank Transaction",
+					"date": today(),
+					"deposit": 1000,
+					"bank_account": self.bank_account,
+					"currency": "INR",
+					"reference_number": "TEST-FX-REF",
+				}
+			)
+			.save()
+			.submit()
+		)
+
+		def exchange_rate(from_currency, to_currency, posting_date=None, *args, **kwargs):
+			if from_currency == to_currency:
+				return 1
+			return 83 if (from_currency, to_currency) == ("USD", "INR") else 1 / 83
+
+		with (
+			patch(f"{TOOL_MODULE}.get_exchange_rate", side_effect=exchange_rate),
+			patch(f"{PAYMENT_ENTRY_MODULE}.get_exchange_rate", side_effect=exchange_rate),
+		):
+			create_payment_entry_bts(
+				txn.name,
+				party_type="Customer",
+				party=self.customer,
+				posting_date=today(),
+				reference_number="TEST-FX-RECEIVE",
+				reference_date=today(),
+			)
+
+		payment_name = frappe.get_value(
+			"Bank Transaction Payments",
+			{"parent": txn.name, "payment_document": "Payment Entry"},
+			"payment_entry",
+		)
+		pe = frappe.get_doc("Payment Entry", payment_name)
+		self.assertEqual((pe.paid_amount, pe.received_amount), (12.05, 1000))
+		self.assertTrue(pe.deductions[0].is_exchange_gain_loss)
+		self.assertEqual(pe.deductions[0].amount, 0.15)
+
+		entries = frappe.get_all(
+			"GL Entry",
+			filters={"voucher_type": "Payment Entry", "voucher_no": pe.name},
+			fields=["account", "debit", "credit"],
+		)
+		self.assertTrue(any(row.account == "Exchange Gain/Loss - _TC" for row in entries))
+		self.assertFalse(any(row.account == "Round Off - _TC" for row in entries))
 
 
 class TestBankReconciliationToolPermissions(AccountsTestMixin, FrappeTestCase):

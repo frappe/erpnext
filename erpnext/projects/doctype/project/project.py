@@ -301,10 +301,13 @@ class Project(Document):
 					project=%s and status in ('Cancelled', 'Completed')""",
 					self.name,
 				)[0][0]
-				self.percent_complete = flt(flt(completed) / total * 100, 2)
+				self.percent_complete = round_percent_complete(
+					flt(completed) / total * 100, unfinished=completed < total
+				)
 
 			if self.percent_complete_method in ("Task Progress", "Task Weight") and total > 0:
-				self.percent_complete = flt(self.get_task_progress(), 2)
+				progress, unfinished = self.get_task_progress()
+				self.percent_complete = round_percent_complete(progress, unfinished)
 
 		# don't update status if it is manually set to cancelled or on hold
 		if self.status in ("Cancelled", "On hold"):
@@ -327,8 +330,10 @@ class Project(Document):
 				title=_("Cannot set Project to Completed"),
 			)
 
-	def get_task_progress(self) -> float:
-		"""Average task progress, weighted for Task Weight. Completed and cancelled tasks count as done."""
+	def get_task_progress(self) -> tuple[float, bool]:
+		"""Average task progress, weighted for Task Weight, and whether a task that counts is unfinished.
+
+		Completed and cancelled tasks count as done."""
 		tasks = frappe.get_all(
 			"Task", filters={"project": self.name}, fields=["status", "progress", "task_weight"]
 		)
@@ -339,7 +344,14 @@ class Project(Document):
 		progress = [
 			100 if task.status in ("Completed", "Cancelled") else flt(task.progress) for task in tasks
 		]
-		return sum(p * w for p, w in zip(progress, weights, strict=True)) / sum(weights)
+		weighted_progress = 0
+		unfinished = False
+		for p, w in zip(progress, weights, strict=True):
+			weighted_progress += p * w
+			if w and p < 100:
+				unfinished = True
+
+		return weighted_progress / sum(weights), unfinished
 
 	def update_costing(self):
 		from frappe.query_builder.functions import Max, Min, Sum
@@ -433,13 +445,23 @@ class Project(Document):
 		return amount
 
 	def update_sales_amount(self):
-		total_sales_amount = frappe.db.sql(
-			"""select sum(base_net_total)
-			from `tabSales Order` where project = %s and docstatus=1""",
+		"""Net amount of submitted Sales Order items for the project, split by item as billing is.
+		Items with an empty or cleared project take their order's project."""
+		from_order = frappe.db.sql(
+			"""select sum(so_item.base_net_amount)
+			from `tabSales Order` so join `tabSales Order Item` so_item on so_item.parent = so.name
+				where ifnull(so_item.project, '') = ''
+				and so.project = %s
+				and so.docstatus = 1""",
+			self.name,
+		)
+		from_item = frappe.db.sql(
+			"""select sum(base_net_amount)
+			from `tabSales Order Item` where project = %s and docstatus = 1""",
 			self.name,
 		)
 
-		self.total_sales_amount = total_sales_amount and total_sales_amount[0][0] or 0
+		self.total_sales_amount = flt(from_order[0][0]) + flt(from_item[0][0])
 
 	def update_billed_amount(self):
 		self.total_billed_amount = self.get_billed_amount_from_parent() + self.get_billed_amount_from_child()
@@ -448,7 +470,7 @@ class Project(Document):
 		total_billed_amount = frappe.db.sql(
 			"""select sum(base_net_amount)
 			from `tabSales Invoice` si join `tabSales Invoice Item` si_item on si_item.parent = si.name
-				where si_item.project is null
+				where ifnull(si_item.project, '') = ''
 				and si.project is not null
 				and si.project = %s
 				and si.docstatus = 1""",
@@ -521,6 +543,14 @@ class Project(Document):
 
 		revoke_access_for_project_users(removed_users)
 		grant_access_for_project_users(new_users)
+
+
+def round_percent_complete(percent: float, unfinished: bool) -> float:
+	"""Round % Complete to 2 decimals, keeping unfinished work below 100 so the project stays Open."""
+	if not unfinished:
+		return 100.0
+
+	return min(flt(percent, 2), 99.99)
 
 
 def get_timeline_data(doctype: str, name: str) -> dict[int, int]:

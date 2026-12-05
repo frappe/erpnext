@@ -46,6 +46,7 @@ class TestTimesheet(FrappeTestCase):
 			[log.name for log in get_projectwise_timesheet_data(parent=timesheet.name)], [time_log]
 		)
 
+	@change_settings("Global Defaults", {"default_currency": "INR"})
 	def test_timesheet_base_amount(self):
 		emp = make_employee("test_employee_6@salary.com")
 		timesheet = make_timesheet(emp, simulate=True, is_billable=1)
@@ -54,6 +55,188 @@ class TestTimesheet(FrappeTestCase):
 		self.assertEqual(timesheet.time_logs[0].base_costing_rate, 20)
 		self.assertEqual(timesheet.time_logs[0].base_billing_amount, 100)
 		self.assertEqual(timesheet.time_logs[0].base_costing_amount, 40)
+
+	@change_settings("Global Defaults", {"default_currency": "INR"})
+	def test_base_amounts_use_the_exchange_rate_being_saved(self):
+		emp = make_employee("test_employee_6@salary.com", company="_Test Company")
+		with patch_usd_rate(2):
+			timesheet = make_timesheet(
+				emp,
+				simulate=True,
+				is_billable=1,
+				exchange_rate=3,
+				do_not_submit=True,
+				timesheet_currency="USD",
+			)
+
+		# 50 INR is billed as 25 USD a hour and kept at the typed rate of 3
+		self.assertEqual(timesheet.exchange_rate, 3)
+		self.assertEqual(timesheet.time_logs[0].base_billing_amount, 150)
+		self.assertEqual(timesheet.base_total_billable_amount, 150)
+
+	def test_exchange_rate_follows_a_changed_currency(self):
+		emp = make_employee("test_employee_6@salary.com", company="_Test Company")
+		with patch_usd_rate(80):
+			timesheet = make_timesheet(
+				emp, simulate=True, is_billable=1, do_not_submit=True, timesheet_currency="USD"
+			)
+
+		with patch("erpnext.projects.doctype.timesheet.timesheet.get_exchange_rate", return_value=90):
+			timesheet.currency = "EUR"
+			timesheet.save()
+
+		self.assertEqual(timesheet.exchange_rate, 90)
+
+	def test_billing_hours_follow_changed_hours(self):
+		emp = make_employee("test_employee_6@salary.com", company="_Test Company")
+		timesheet = make_timesheet(emp, simulate=True, is_billable=1, do_not_submit=True)
+
+		row = timesheet.time_logs[0]
+		row.to_time = add_to_date(row.from_time, hours=3)
+		timesheet.save()
+
+		self.assertEqual(timesheet.time_logs[0].billing_hours, 3)
+
+	def test_billing_hours_follow_hours_sent_without_to_time(self):
+		emp = make_employee("test_employee_6@salary.com", company="_Test Company")
+		timesheet = make_timesheet(emp, simulate=True, is_billable=1, do_not_submit=True)
+
+		row = timesheet.time_logs[0]
+		row.hours = 3
+		row.to_time = None
+		timesheet.save()
+
+		self.assertEqual(timesheet.time_logs[0].billing_hours, 3)
+
+	def test_billing_hours_are_kept_when_a_log_moves(self):
+		emp = make_employee("test_employee_6@salary.com", company="_Test Company")
+		timesheet = frappe.get_doc(
+			{
+				"doctype": "Timesheet",
+				"company": "_Test Company",
+				"employee": emp,
+				"time_logs": [
+					{"is_billable": 1, "from_time": now_datetime(), "hours": 1 / 3, "billing_hours": 0.25}
+				],
+			}
+		).insert()
+
+		row = timesheet.time_logs[0]
+		row.from_time = add_to_date(row.from_time, days=1)
+		row.to_time = add_to_date(row.to_time, days=1)
+		timesheet.save()
+
+		self.assertEqual(timesheet.time_logs[0].billing_hours, 0.25)
+
+	def test_rates_follow_a_changed_employee(self):
+		timesheet, other = make_timesheet_and_employee_with_rates()
+
+		timesheet.employee = other
+		timesheet.save()
+
+		row = timesheet.time_logs[0]
+		self.assertEqual((row.billing_rate, row.costing_rate), (70, 30))
+
+	def test_rate_changed_with_the_employee_is_kept(self):
+		timesheet, other = make_timesheet_and_employee_with_rates()
+
+		timesheet.employee = other
+		timesheet.time_logs[0].billing_rate = 55
+		timesheet.save()
+
+		row = timesheet.time_logs[0]
+		self.assertEqual((row.billing_rate, row.costing_rate), (55, 30))
+
+	@change_settings("Global Defaults", {"default_currency": "INR"})
+	def test_company_currency_timesheet_resets_a_foreign_exchange_rate(self):
+		emp = make_employee("test_employee_6@salary.com", company="_Test Company")
+		timesheet = make_timesheet(
+			emp, simulate=True, is_billable=1, exchange_rate=83, do_not_submit=True, timesheet_currency="INR"
+		)
+
+		self.assertEqual(timesheet.exchange_rate, 1)
+		self.assertEqual(timesheet.base_total_billable_amount, 100)
+		self.assertEqual(timesheet.base_total_costing_amount, 40)
+
+	@change_settings("Global Defaults", {"default_currency": "INR"})
+	def test_foreign_currency_timesheet_fetches_a_missing_exchange_rate(self):
+		emp = make_employee("test_employee_6@salary.com", company="_Test Company")
+		with patch_usd_rate(2):
+			timesheet = make_timesheet(
+				emp, simulate=True, is_billable=1, do_not_submit=True, timesheet_currency="USD"
+			)
+
+		self.assertEqual(timesheet.exchange_rate, 2)
+		self.assertEqual(timesheet.total_billable_amount, 50)
+		self.assertEqual(timesheet.base_total_billable_amount, 100)
+		self.assertEqual(timesheet.base_total_costing_amount, 40)
+
+	def test_foreign_currency_timesheet_keeps_an_exchange_rate_of_one(self):
+		emp = make_employee("test_employee_6@salary.com", company="_Test Company")
+		with patch_usd_rate(80):
+			timesheet = make_timesheet(
+				emp, simulate=True, exchange_rate=1, do_not_submit=True, timesheet_currency="USD"
+			)
+			timesheet.save()
+
+		self.assertEqual(timesheet.exchange_rate, 1)
+		self.assertEqual(timesheet.base_total_costing_amount, timesheet.total_costing_amount)
+
+	def test_foreign_currency_timesheet_gets_the_exchange_rate_on_its_start_date(self):
+		emp = make_employee("test_employee_6@salary.com", company="_Test Company")
+		timesheet = frappe.get_doc(
+			{
+				"doctype": "Timesheet",
+				"company": "_Test Company",
+				"employee": emp,
+				"currency": "USD",
+				"time_logs": [
+					{
+						"activity_type": "_Test Activity Type",
+						"from_time": "2026-09-25 10:00:00",
+						"hours": 2,
+						"costing_rate": 6,
+					}
+				],
+			}
+		)
+
+		def get_exchange_rate(from_currency, to_currency, transaction_date=None, *args):
+			return 80 if str(transaction_date) == "2026-09-25" else 62.9
+
+		with patch("erpnext.projects.doctype.timesheet.timesheet.get_exchange_rate", get_exchange_rate):
+			timesheet.insert()
+
+		self.assertEqual(timesheet.exchange_rate, 80)
+		self.assertEqual(timesheet.base_total_costing_amount, 960)
+
+	def test_foreign_currency_timesheet_without_an_exchange_rate_cannot_be_submitted(self):
+		emp = make_employee("test_employee_6@salary.com", company="_Test Company")
+		timesheet = make_usd_timesheet(emp, costing_rate=6)
+		# submit looks the rate up again, so it stays under the patch
+		with patch("erpnext.projects.doctype.timesheet.timesheet.get_exchange_rate", return_value=0):
+			timesheet.insert()
+			self.assertEqual(timesheet.exchange_rate, 0)
+			self.assertEqual(timesheet.base_total_costing_amount, 0)
+			self.assertRaises(frappe.ValidationError, timesheet.submit)
+
+	def test_draft_with_the_old_fallback_rate_of_one_cannot_be_submitted(self):
+		emp = make_employee("test_employee_6@salary.com", company="_Test Company")
+		timesheet = make_usd_timesheet(emp, exchange_rate=1, costing_rate=6)
+		with patch("erpnext.projects.doctype.timesheet.timesheet.get_exchange_rate", return_value=0):
+			timesheet.insert()
+			self.assertEqual(timesheet.exchange_rate, 0)
+			self.assertEqual(timesheet.base_total_costing_amount, 0)
+			self.assertRaises(frappe.ValidationError, timesheet.submit)
+
+	def test_draft_needing_an_activity_cost_saves_without_an_exchange_rate(self):
+		emp = make_employee("test_employee_6@salary.com", company="_Test Company")
+		update_activity_type("_Test Activity Type")
+		timesheet = make_usd_timesheet(emp)
+		with patch("erpnext.projects.doctype.timesheet.timesheet.get_exchange_rate", return_value=0):
+			timesheet.insert()
+			self.assertEqual(timesheet.time_logs[0].costing_rate, 0)
+			self.assertRaises(frappe.ValidationError, timesheet.submit)
 
 	def test_timesheet_billing_amount(self):
 		emp = make_employee("test_employee_6@salary.com")
@@ -756,12 +939,16 @@ def make_timesheet(
 	project=None,
 	task=None,
 	company=None,
+	exchange_rate=None,
 	do_not_submit=False,
+	timesheet_currency=None,
 ):
 	update_activity_type(activity_type)
 	timesheet = frappe.new_doc("Timesheet")
 	timesheet.employee = employee
 	timesheet.company = company or "_Test Company"
+	timesheet.currency = timesheet_currency
+	timesheet.exchange_rate = exchange_rate
 	timesheet_detail = timesheet.append("time_logs", {})
 	timesheet_detail.is_billable = is_billable
 	timesheet_detail.activity_type = activity_type
@@ -787,6 +974,50 @@ def make_timesheet(
 		timesheet.submit()
 
 	return timesheet
+
+
+def make_usd_timesheet(employee, exchange_rate=None, **time_log):
+	"""An unsaved USD Timesheet with one 2 hour time log."""
+	return frappe.get_doc(
+		{
+			"doctype": "Timesheet",
+			"company": "_Test Company",
+			"employee": employee,
+			"currency": "USD",
+			"exchange_rate": exchange_rate,
+			"time_logs": [
+				{"activity_type": "_Test Activity Type", "from_time": now_datetime(), "hours": 2, **time_log}
+			],
+		}
+	)
+
+
+def patch_usd_rate(inr_per_usd):
+	"""Patch the Timesheet exchange rate lookup with one USD to INR rate, both ways."""
+
+	def get_exchange_rate(from_currency, to_currency, *args, **kwargs):
+		if from_currency == to_currency:
+			return 1
+		return inr_per_usd if from_currency == "USD" else 1 / inr_per_usd
+
+	return patch("erpnext.projects.doctype.timesheet.timesheet.get_exchange_rate", get_exchange_rate)
+
+
+def make_timesheet_and_employee_with_rates():
+	"""A draft timesheet, and another employee with an Activity Cost of 70 billing and 30 costing."""
+	emp = make_employee("test_employee_6@salary.com", company="_Test Company")
+	other = make_employee("test_employee_7@salary.com", company="_Test Company")
+	if not frappe.db.exists("Activity Cost", {"employee": other, "activity_type": "_Test Activity Type"}):
+		frappe.get_doc(
+			{
+				"doctype": "Activity Cost",
+				"employee": other,
+				"activity_type": "_Test Activity Type",
+				"billing_rate": 70,
+				"costing_rate": 30,
+			}
+		).insert()
+	return make_timesheet(emp, simulate=True, is_billable=1, do_not_submit=True), other
 
 
 def update_activity_type(activity_type):

@@ -4,7 +4,7 @@
 from unittest.mock import patch
 
 import frappe
-from frappe.tests.utils import FrappeTestCase
+from frappe.tests.utils import FrappeTestCase, change_settings
 from frappe.utils import add_days, getdate, nowdate
 
 from erpnext.projects.doctype.project.project import create_kanban_board_if_not_exists, get_cost_center_name
@@ -476,6 +476,33 @@ class TestProject(FrappeTestCase):
 			self.assertEqual(project.percent_complete, 100)
 			self.assertEqual(project.status, "Completed")
 
+	def test_unfinished_task_does_not_round_project_to_completed(self):
+		project, tasks = self._project_with_tasks("Task Progress", 3)
+		frappe.db.set_value("Task", tasks[0], "status", "Completed")
+		frappe.db.set_value("Task", tasks[1], "status", "Completed")
+		frappe.db.set_value("Task", tasks[2], {"status": "Working", "progress": 99.99})
+		project.update_percent_complete()
+		self.assertEqual(project.percent_complete, 99.99)  # 99.9967 is not rounded up to 100
+		self.assertEqual(project.status, "Open")
+
+		project, tasks = self._project_with_tasks("Task Weight", 2)
+		frappe.db.set_value("Task", tasks[0], {"status": "Completed", "task_weight": 1000})
+		frappe.db.set_value("Task", tasks[1], {"status": "Working", "progress": 50, "task_weight": 0.01})
+		project.update_percent_complete()
+		self.assertEqual(project.percent_complete, 99.99)  # 99.9995
+		self.assertEqual(project.status, "Open")
+
+		# 99.9999999 even at six decimals, but the small task is still Working
+		frappe.db.set_value("Task", tasks[1], "progress", 99.99)
+		project.update_percent_complete()
+		self.assertEqual(project.percent_complete, 99.99)
+		self.assertEqual(project.status, "Open")
+
+		frappe.db.set_value("Task", tasks[1], "status", "Completed")
+		project.update_percent_complete()
+		self.assertEqual(project.percent_complete, 100)
+		self.assertEqual(project.status, "Completed")
+
 	def test_completed_status_is_refused_until_tasks_are_done(self):
 		project, tasks = self._project_with_tasks("Task Progress", 1)
 		project.status = "Completed"
@@ -835,6 +862,80 @@ class TestProject(FrappeTestCase):
 			self.assertEqual(get_cost_center_name(project.name), "_Test Cost Center - _TC")
 		with self.set_user(website_user):
 			self.assertRaises(frappe.PermissionError, get_cost_center_name, project.name)
+
+	@change_settings(
+		"Selling Settings", {"sales_update_frequency": "Each Transaction", "allow_multiple_items": 1}
+	)
+	def test_sales_amount_follows_sales_order_row_project(self):
+		"""Each Sales Order row counts for its own project. A row with an empty or cleared project
+		counts for the order's project."""
+		header, row, row_only = (
+			make_project({"project_name": f"_Test SO Row Project {frappe.generate_hash(length=6)}"})
+			for _ in range(3)
+		)
+
+		def order_row(rate, project):
+			return {
+				"item_code": "_Test Item",
+				"warehouse": "_Test Warehouse - _TC",
+				"qty": 1,
+				"rate": rate,
+				"project": project,
+			}
+
+		order = make_sales_order(
+			item_list=[order_row(3000, header.name), order_row(2000, row.name), order_row(1000, "")],
+			do_not_save=True,
+		)
+		order.project = header.name
+		order.insert()
+		order.submit()
+		make_sales_order(item_list=[order_row(4000, row_only.name)])
+
+		def sales_amount(project):
+			return frappe.db.get_value("Project", project.name, "total_sales_amount")
+
+		self.assertEqual(sales_amount(header), 4000)
+		self.assertEqual(sales_amount(row), 2000)
+		self.assertEqual(sales_amount(row_only), 4000)
+
+		order.cancel()
+		self.assertEqual(sales_amount(header), 0)
+		self.assertEqual(sales_amount(row), 0)
+
+	@change_settings(
+		"Selling Settings", {"sales_update_frequency": "Each Transaction", "allow_multiple_items": 1}
+	)
+	def test_sales_amount_moves_with_row_project_changed_after_submit(self):
+		"""A row's project can change on a submitted order, and Update Items can remove a row. The
+		projects the order no longer names drop the amount."""
+		from erpnext.controllers.accounts_controller import update_child_qty_rate
+
+		header, before, after = (
+			make_project({"project_name": f"_Test SO Row Move {frappe.generate_hash(length=6)}"})
+			for _ in range(3)
+		)
+		order = make_sales_order(qty=1, rate=3000, do_not_save=True)
+		order.project = header.name
+		order.append(
+			"items", {**order.items[0].as_dict(no_default_fields=True), "rate": 2000, "project": before.name}
+		)
+		order.insert()
+		order.submit()
+
+		def sales_amount(project):
+			return frappe.db.get_value("Project", project.name, "total_sales_amount")
+
+		order.items[1].project = after.name
+		order.save()
+		self.assertEqual((sales_amount(before), sales_amount(after)), (0, 2000))
+
+		first = order.items[0]
+		trans_items = [
+			{"item_code": first.item_code, "rate": first.rate, "qty": first.qty, "docname": first.name}
+		]
+		update_child_qty_rate("Sales Order", frappe.as_json(trans_items), order.name)
+		self.assertEqual((sales_amount(header), sales_amount(after)), (3000, 0))
 
 
 def get_project(name, template):

@@ -1047,6 +1047,35 @@ class TestPOSInvoice(unittest.TestCase):
 			dict.fromkeys(batch_nos, 9),
 		)
 
+	def test_credit_note_for_batch_sold_out_by_unconsolidated_pos_invoice(self):
+		item_code = make_item(
+			"_Test Item Sold Out By POS Batch",
+			{"has_batch_no": 1, "create_new_batch": 1, "batch_number_series": "BATCH-TSOPB.####"},
+		).name
+		warehouse = "_Test Warehouse - _TC"
+		se = make_stock_entry(
+			item_code=item_code, target=warehouse, qty=1, basic_rate=10, posting_date=add_days(nowdate(), -2)
+		)
+		batch_no = get_batch_from_bundle(se.items[0].serial_and_batch_bundle)
+		make_stock_entry(
+			item_code=item_code,
+			target=warehouse,
+			qty=1,
+			basic_rate=30,
+			batch_no=batch_no,
+			posting_date=add_days(nowdate(), -1),
+		)
+
+		pos_inv = create_pos_invoice(item=item_code, rate=57, qty=2, batch_no=batch_no, do_not_submit=1)
+		pos_inv.append("payments", {"mode_of_payment": "Cash", "amount": pos_inv.grand_total})
+		pos_inv.submit()
+
+		# the POS Invoice has no stock ledger entry until it is consolidated, but its batch went out at 20
+		si = create_sales_invoice(
+			item=item_code, qty=-1, rate=57, is_return=1, update_stock=1, batch_no=batch_no
+		)
+		self.assertEqual(si.items[0].incoming_rate, 20)
+
 	def test_pos_batch_item_qty_validation(self):
 		from erpnext.stock.doctype.serial_and_batch_bundle.serial_and_batch_bundle import (
 			BatchNegativeStockError,
@@ -1252,6 +1281,33 @@ class TestPOSInvoice(unittest.TestCase):
 		self.assertRaises(ProductBundleStockValidationError, pos_inv_insufficient.submit)
 
 		frappe.set_user("test@example.com")
+
+	def test_resending_phone_payment_request_needs_email_permission(self):
+		from unittest.mock import patch
+
+		from erpnext.accounts.doctype.payment_request.payment_request import PaymentRequest
+		from erpnext.accounts.doctype.pos_invoice.pos_invoice import POSInvoice
+
+		invoice = frappe.new_doc("POS Invoice")
+		invoice.contact_mobile = "9999900000"
+		invoice.append("payments", {"type": "Phone", "amount": 100})
+		with as_user("Administrator"):
+			sales_user = make_fenced_user("pos-resend-sales@example.com", ["Sales User"])
+			accounts_user = make_fenced_user("pos-resend-accounts@example.com", ["Accounts User"])
+
+		with (
+			patch.object(
+				POSInvoice, "get_existing_payment_request", return_value=frappe.new_doc("Payment Request")
+			),
+			patch.object(PaymentRequest, "request_phone_payment") as request_phone_payment,
+		):
+			with as_user(sales_user):
+				self.assertRaises(frappe.PermissionError, invoice.create_payment_request)
+			request_phone_payment.assert_not_called()
+
+			with as_user(accounts_user):
+				invoice.create_payment_request()
+			request_phone_payment.assert_called_once()
 
 	def test_serial_and_batch_item_with_only_batch_in_fields(self):
 		from frappe.tests.utils import change_settings

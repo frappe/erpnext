@@ -19,6 +19,7 @@ from erpnext.crm.utils import get_linked_communication_list
 from erpnext.exceptions import PartyDisabled
 from erpnext.selling.doctype.quotation.quotation import set_expired_status
 from erpnext.stock.doctype.item.test_item import make_item
+from erpnext.tests.utils import create_customer_contact
 
 test_records = frappe.get_test_records("Opportunity")
 
@@ -35,6 +36,15 @@ class TestOpportunity(unittest.TestCase):
 
 		doc = frappe.get_doc("Opportunity", doc.name)
 		self.assertEqual(doc.status, "Quotation")
+
+	def test_item_uom_defaults_to_stock_uom(self):
+		opportunity = make_opportunity(with_items=1, do_not_save=True)
+		opportunity.items[0].uom = None
+		opportunity.insert()
+
+		self.assertEqual(
+			opportunity.items[0].uom, frappe.db.get_value("Item", opportunity.items[0].item_code, "stock_uom")
+		)
 
 	def test_expired_quotation_reopens_opportunity(self):
 		opp = make_opportunity(with_items=0)
@@ -81,6 +91,14 @@ class TestOpportunity(unittest.TestCase):
 
 		rfq_item = make_request_for_quotation(opp.name).items[0]
 		self.assertEqual((rfq_item.uom, rfq_item.conversion_factor), ("_Test UOM 1", 12))
+
+	def test_customer_default_contact_is_fetched_on_save(self):
+		contact = create_customer_contact("test_contact_customer@example.com", is_primary_contact=1)
+		self.addCleanup(frappe.db.set_value, "Contact", contact, "is_primary_contact", 0)
+
+		opportunity = make_opportunity()
+		self.assertEqual(opportunity.contact_person, contact)
+		self.assertEqual(opportunity.contact_email, "test_contact_customer@example.com")
 
 	def test_make_new_lead_if_required(self):
 		opp_doc = make_opportunity_from_lead()
@@ -367,7 +385,8 @@ def make_opportunity(**args):
 			},
 		)
 
-	opp_doc.insert()
+	if not args.do_not_save:
+		opp_doc.insert()
 	return opp_doc
 
 

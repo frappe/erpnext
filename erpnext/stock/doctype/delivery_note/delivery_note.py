@@ -325,6 +325,7 @@ class DeliveryNote(SellingController):
 
 		self.validate_against_stock_reservation_entries()
 		self.reset_default_field_value("set_warehouse", "items", "warehouse")
+		self.reset_default_field_value("set_target_warehouse", "items", "target_warehouse")
 
 	def set_internal_return_target_warehouse(self):
 		"""An internal return brings material back from the warehouse the delivery put it in."""
@@ -1082,6 +1083,7 @@ def update_billed_amount_based_on_so(so_detail, update_modified=True):
 		.run(as_dict=True)
 	)
 
+	precision = frappe.get_precision("Delivery Note Item", "billed_amt")
 	updated_dn = []
 	for dnd in dn_details:
 		billed_amt_agianst_dn = 0
@@ -1099,8 +1101,9 @@ def update_billed_amount_based_on_so(so_detail, update_modified=True):
 			)
 			billed_amt_agianst_dn = billed_amt_agianst_dn and billed_amt_agianst_dn[0][0] or 0
 
-		# Distribute billed amount directly against SO between DNs based on FIFO
-		if billed_against_so and billed_amt_agianst_dn < dnd.amount:
+		# Distribute billed amount directly against SO between DNs based on FIFO.
+		# It can go negative after a credit note, which bills no later DN.
+		if billed_against_so > 0 and billed_amt_agianst_dn < dnd.amount:
 			pending_to_bill = flt(dnd.amount) - billed_amt_agianst_dn
 			if pending_to_bill <= billed_against_so:
 				billed_amt_agianst_dn += pending_to_bill
@@ -1113,7 +1116,7 @@ def update_billed_amount_based_on_so(so_detail, update_modified=True):
 			"Delivery Note Item",
 			dnd.name,
 			"billed_amt",
-			billed_amt_agianst_dn,
+			flt(billed_amt_agianst_dn, precision),
 			update_modified=update_modified,
 		)
 

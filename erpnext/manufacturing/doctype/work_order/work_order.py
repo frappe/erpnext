@@ -193,7 +193,7 @@ class WorkOrder(Document):
 		):
 			self.set_required_items(reset_only_qty=len(self.get("required_items")))
 		else:
-			self.set_rate_for_edited_items()
+			self.set_details_for_edited_items()
 
 		self.set_required_item_amounts()
 		self.validate_operations_sequence()
@@ -238,6 +238,9 @@ class WorkOrder(Document):
 
 	def sync_operations_with_bom(self, previous):
 		if previous is None:
+			# never filled from the BOM, as the API and reports can leave it; the form fills both tables
+			if not self.operations and not self.required_items:
+				self.set_work_order_operations()
 			return
 
 		if previous.bom_no != self.bom_no or previous.use_multi_level_bom != self.use_multi_level_bom:
@@ -380,6 +383,10 @@ class WorkOrder(Document):
 			self.wip_warehouse = frappe.db.get_single_value("Manufacturing Settings", "default_wip_warehouse")
 		if not self.fg_warehouse:
 			self.fg_warehouse = self.get_default_fg_warehouse()
+		if not self.scrap_warehouse:
+			self.scrap_warehouse = frappe.db.get_single_value(
+				"Manufacturing Settings", "default_scrap_warehouse"
+			)
 
 	def get_default_fg_warehouse(self):
 		return (
@@ -425,9 +432,8 @@ class WorkOrder(Document):
 			self.precision("total_operating_cost"),
 		)
 
-	@staticmethod
-	def set_operation_cost(d, job_card_costs):
-		if not d.hour_rate and d.workstation:
+	def set_operation_cost(self, d, job_card_costs):
+		if d.workstation and (not d.hour_rate or self.has_stale_hour_rate(d)):
 			d.hour_rate = get_hour_rate(d.workstation)
 
 		d.planned_operating_cost = flt(
@@ -438,16 +444,37 @@ class WorkOrder(Document):
 			actual_cost = flt(d.hour_rate) * (flt(d.actual_operation_time) / 60.0)
 		d.actual_operating_cost = flt(actual_cost, d.precision("actual_operating_cost"))
 
+	def has_stale_hour_rate(self, row):
+		"""Workstation changed but the hour rate did not, e.g. through the API."""
+		before = self.get_doc_before_save()
+		previous = before and before.get("operations", {"name": row.name})
+		return bool(previous) and (
+			previous[0].workstation != row.workstation and flt(previous[0].hour_rate) == flt(row.hour_rate)
+		)
+
 	def get_job_card_operating_costs(self):
 		if self.docstatus != 1 or not self.get("operations"):
 			return {}
 
 		job_card = frappe.qb.DocType("Job Card")
+		operation = frappe.qb.DocType("Work Order Operation")
+		workstation = frappe.qb.DocType("Workstation")
+		# Job Cards made before they stored a rate: the operation's rate on its workstation, else their workstation's
+		legacy_rate = (
+			Case()
+			.when(job_card.workstation == operation.workstation, operation.hour_rate)
+			.else_(IfNull(workstation.hour_rate, 0))
+		)
+		hour_rate = Case().when(IfNull(job_card.hour_rate, 0) == 0, legacy_rate).else_(job_card.hour_rate)
 		rows = (
 			frappe.qb.from_(job_card)
+			.join(operation)
+			.on(operation.name == job_card.operation_id)
+			.left_join(workstation)
+			.on(workstation.name == job_card.workstation)
 			.select(
 				job_card.operation_id,
-				Sum(job_card.total_time_in_mins * job_card.hour_rate / 60.0).as_("cost"),
+				Sum(job_card.total_time_in_mins * hour_rate / 60.0).as_("cost"),
 			)
 			.where(
 				(job_card.work_order == self.name)
@@ -711,11 +738,21 @@ class WorkOrder(Document):
 	def before_submit(self):
 		self.create_serial_no_batch_no()
 
-	def on_submit(self):
+	def validate_warehouse(self):
 		if not self.wip_warehouse and not self.skip_transfer:
 			frappe.throw(_("Work-in-Progress Warehouse is required before Submit"))
 		if not self.fg_warehouse:
 			frappe.throw(_("For Warehouse is required before Submit"))
+		for row in self.required_items:
+			if not row.source_warehouse:
+				frappe.throw(
+					_("Row #{0}: Source Warehouse is required for item {1} before Submit").format(
+						row.idx, get_link_to_form("Item", row.item_code)
+					)
+				)
+
+	def on_submit(self):
+		self.validate_warehouse()
 
 		if self.production_plan and frappe.db.exists(
 			"Production Plan Item Reference", {"parent": self.production_plan}
@@ -1540,17 +1577,19 @@ class WorkOrder(Document):
 
 			self.set_available_qty()
 
-	def set_rate_for_edited_items(self):
-		"""Fetch rate afresh for rows whose item was added or changed by hand."""
+	def set_details_for_edited_items(self):
+		"""Fetch item details and rate afresh for rows whose item was added or changed by hand."""
 		previous = self.get_doc_before_save()
-		previous_items = {d.name: d.item_code for d in previous.required_items} if previous else {}
+		previous_rows = {d.name: d for d in previous.required_items} if previous else {}
 		bom_items = get_bom_items_as_dict(self.bom_no, self.company, fetch_exploded=self.use_multi_level_bom)
-		edited_rows = [d for d in self.get("required_items") if is_edited_item(d, previous_items, bom_items)]
+		edited_rows = [d for d in self.get("required_items") if is_edited_item(d, previous_rows, bom_items)]
 		if not edited_rows:
 			return
 
 		bom_doc = frappe.get_cached_doc("BOM", self.bom_no)
 		for d in edited_rows:
+			if d.item_code:
+				set_item_details(d, previous_rows.get(d.name))
 			d.rate = flt(get_raw_material_rate(d, self, bom_doc), d.precision("rate"))
 
 	def set_required_item_amounts(self):
@@ -2007,10 +2046,22 @@ def get_raw_material_rate(args, wo_doc, bom_doc):
 	return rate * flt(bom_doc.conversion_rate or 1)
 
 
-def is_edited_item(row, previous_items, bom_items):
-	if row.name in previous_items:
-		return previous_items[row.name] != row.item_code
-	return not row.rate or row.item_code not in bom_items
+def set_item_details(row, previous_row):
+	details = frappe.get_cached_value(
+		"Item",
+		row.item_code,
+		["item_name", "description", "allow_alternative_item", "include_item_in_manufacturing"],
+		as_dict=True,
+	)
+	# details the form fetched for the new item are kept, the user may have changed its checks
+	if row.item_name != details.item_name or (previous_row and previous_row.item_name == row.item_name):
+		row.update(details)
+
+
+def is_edited_item(row, previous_rows, bom_items):
+	if row.name in previous_rows:
+		return previous_rows[row.name].item_code != row.item_code
+	return not row.rate or not row.item_name or row.item_code not in bom_items
 
 
 def get_template_rm_item(wo_doc, item_code):

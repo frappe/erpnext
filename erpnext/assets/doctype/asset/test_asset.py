@@ -41,6 +41,7 @@ from erpnext.assets.doctype.asset_depreciation_schedule.asset_depreciation_sched
 	get_depreciation_amount,
 )
 from erpnext.controllers.sales_and_purchase_return import make_return_doc
+from erpnext.stock.doctype.item.test_item import make_item
 from erpnext.stock.doctype.purchase_receipt.purchase_receipt import (
 	make_purchase_invoice as make_invoice,
 )
@@ -70,6 +71,55 @@ class AssetSetup(unittest.TestCase):
 
 
 class TestAsset(AssetSetup):
+	def test_asset_sold_must_belong_to_the_invoiced_item(self):
+		from erpnext.accounts.doctype.sales_invoice.test_sales_invoice import create_sales_invoice
+
+		create_fixed_asset_item("_Test Other Sold Asset Item")
+		asset = create_asset(item_code="Macbook Pro", submit=1)
+		sale = create_sales_invoice(
+			item_code="_Test Other Sold Asset Item", asset=asset.name, qty=1, rate=100, do_not_save=1
+		)
+		self.assertRaises(frappe.ValidationError, sale.insert)
+
+	def test_salvage_percentage_and_value_stay_in_step(self):
+		asset = create_asset(
+			calculate_depreciation=1,
+			gross_purchase_amount=100000,
+			expected_value_after_useful_life=10000,
+			available_for_use_date="2026-01-01",
+			purchase_date="2026-01-01",
+			depreciation_start_date="2026-12-31",
+		)
+		self.assertEqual(asset.finance_books[0].salvage_value_percentage, 10)
+
+		asset.finance_books[0].salvage_value_percentage = 20
+		asset.save()
+		self.assertEqual(asset.finance_books[0].expected_value_after_useful_life, 20000)
+
+		asset.finance_books[0].salvage_value_percentage = 0
+		asset.save()
+		self.assertEqual(asset.finance_books[0].expected_value_after_useful_life, 0)
+
+		asset.finance_books[0].salvage_value_percentage = 12.34
+		asset.finance_books[0].expected_value_after_useful_life = 12345
+		asset.save()
+		self.assertEqual(asset.finance_books[0].salvage_value_percentage, 12.34)
+
+		asset.gross_purchase_amount = asset.purchase_amount = 10
+		asset.finance_books[0].expected_value_after_useful_life = 1.23
+		asset.save()
+		self.assertEqual(asset.finance_books[0].salvage_value_percentage, 12.34)
+
+		asset.gross_purchase_amount = asset.purchase_amount = 20
+		asset.finance_books[0].expected_value_after_useful_life = 3
+		asset.save()
+		self.assertEqual(asset.finance_books[0].salvage_value_percentage, 15)
+
+		asset.gross_purchase_amount = asset.purchase_amount = 30
+		asset.finance_books[0].expected_value_after_useful_life = 0
+		asset.save()
+		self.assertEqual(asset.finance_books[0].salvage_value_percentage, 0)
+
 	def test_asset_category_is_fetched(self):
 		"""Tests if the Item's Asset Category value is assigned to the Asset, if the field is empty."""
 
@@ -78,6 +128,33 @@ class TestAsset(AssetSetup):
 		asset.save()
 
 		self.assertEqual(asset.asset_category, "Computers")
+
+	def test_finance_books_are_fetched_when_depreciation_is_enabled_on_a_draft(self):
+		category = frappe.copy_doc(frappe.get_doc("Asset Category", "Computers"))
+		category.asset_category_name = "_Test Computers With Finance Book"
+		category.append(
+			"finance_books",
+			{
+				"depreciation_method": "Straight Line",
+				"total_number_of_depreciations": 3,
+				"frequency_of_depreciation": 3,
+			},
+		)
+		category.insert(ignore_if_duplicate=True)
+
+		# Asset.asset_category is fetched from the item, so the item must use this category
+		item = make_item(
+			"_Test Asset Item With Finance Book",
+			{"is_stock_item": 0, "is_fixed_asset": 1, "asset_category": category.name},
+		)
+
+		asset = create_asset(item_code=item.name, asset_category=category.name)
+		asset.calculate_depreciation = 1
+		asset.save()
+
+		self.assertEqual(len(asset.finance_books), 1)
+		self.assertEqual(asset.finance_books[0].total_number_of_depreciations, 3)
+		self.assertTrue(get_asset_depr_schedule_doc(asset.name, "Draft"))
 
 	def test_gross_purchase_amount_is_mandatory(self):
 		asset = create_asset(item_code="Macbook Pro", do_not_save=1)

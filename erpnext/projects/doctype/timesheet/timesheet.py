@@ -13,13 +13,14 @@ from frappe.utils import (
 	cint,
 	cstr,
 	flt,
+	formatdate,
 	get_datetime,
 	getdate,
-	nowdate,
 	time_diff_in_hours,
 	time_diff_in_seconds,
 )
 
+import erpnext
 from erpnext import _refuse, require_permission
 from erpnext.controllers.queries import get_match_cond
 from erpnext.setup.utils import get_exchange_rate
@@ -83,10 +84,46 @@ class Timesheet(Document):
 		self.calculate_hours()
 		self.validate_time_logs()
 		self.check_task_and_project_access(self.time_logs)
+		self.set_dates()
+		self.set_exchange_rate()
 		self.update_cost()
 		self.calculate_total_amounts()
 		self.calculate_percentage_billed()
-		self.set_dates()
+
+	def set_exchange_rate(self):
+		"""A company currency Timesheet always has rate 1. A foreign one without a rate gets
+		the rate on its start date. A set rate is kept, but 1 only while a rate exists:
+		drafts used to get 1 when none was found."""
+		company_currency = self.get_company_currency()
+		if not self.currency or self.currency == company_currency:
+			self.exchange_rate = 1
+		elif self.is_currency_changed():
+			self.exchange_rate = get_exchange_rate(self.currency, company_currency, self.start_date)
+		elif flt(self.exchange_rate) in (0, 1):
+			rate = get_exchange_rate(self.currency, company_currency, self.start_date)
+			if not rate or not flt(self.exchange_rate):
+				self.exchange_rate = rate
+
+	def is_currency_changed(self):
+		"""Currency changed but the exchange rate did not, e.g. through the API."""
+		before = self.get_doc_before_save()
+		return bool(before) and (
+			before.currency != self.currency and flt(before.exchange_rate) == flt(self.exchange_rate)
+		)
+
+	def validate_exchange_rate(self):
+		if not flt(self.exchange_rate):
+			frappe.throw(
+				_(
+					"No exchange rate was found for {0} to {1} on {2}. Please set the Exchange Rate, or create a Currency Exchange record for a rate of 1."
+				).format(self.currency, self.get_company_currency(), formatdate(self.start_date)),
+				title=_("Exchange Rate Missing"),
+			)
+
+	def get_company_currency(self):
+		if self.company:
+			return erpnext.get_company_currency(self.company)
+		return erpnext.get_default_currency() or frappe.defaults.get_global_default("currency")
 
 	def calculate_hours(self):
 		for row in self.time_logs:
@@ -125,7 +162,7 @@ class Timesheet(Document):
 
 	def update_billing_hours(self, args):
 		if args.is_billable:
-			if flt(args.billing_hours) == 0.0:
+			if flt(args.billing_hours) == 0.0 or self.is_hours_changed(args):
 				args.billing_hours = args.hours
 			elif flt(args.billing_hours) > flt(args.hours):
 				frappe.msgprint(
@@ -135,6 +172,19 @@ class Timesheet(Document):
 				)
 		else:
 			args.billing_hours = 0
+
+	def is_hours_changed(self, time_log):
+		"""Hours changed but the billing hours did not, e.g. through the API."""
+		previous = self.get_saved_time_log(time_log)
+		if not previous or flt(previous.billing_hours) != flt(time_log.billing_hours):
+			return False
+
+		return get_hours(previous) != get_hours(time_log)
+
+	def get_saved_time_log(self, time_log):
+		previous = self.get_doc_before_save()
+		if previous:
+			return next((row for row in previous.time_logs if row.name == time_log.name), None)
 
 	def set_status(self):
 		self.status = {"0": "Draft", "1": "Submitted", "2": "Cancelled"}[str(self.docstatus or 0)]
@@ -172,6 +222,9 @@ class Timesheet(Document):
 
 	def on_cancel(self):
 		self.update_task_and_project()
+
+	def before_submit(self):
+		self.validate_exchange_rate()
 
 	def on_submit(self):
 		self.validate_mandatory_fields()
@@ -351,12 +404,16 @@ class Timesheet(Document):
 		return False
 
 	def update_cost(self):
+		employee_changed = self.employee and not self.is_new() and self.has_value_changed("employee")
 		for data in self.time_logs:
+			if employee_changed and data.activity_type:
+				self.clear_unchanged_rates(data)
 			self.update_billing_hours(data)
 			needs_rate = not flt(data.costing_rate) or (data.is_billable and not flt(data.billing_rate))
+			# a draft without an exchange rate cannot convert the activity cost either
 			rate = (
-				_get_activity_cost(self.employee, data.activity_type, self.currency)
-				if data.activity_type and needs_rate
+				_get_activity_cost(self.employee, data.activity_type, self.currency, self.start_date)
+				if data.activity_type and needs_rate and flt(self.exchange_rate)
 				else {}
 			)
 			data.billing_rate = flt(data.billing_rate) or flt(rate.get("billing_rate"))
@@ -365,7 +422,7 @@ class Timesheet(Document):
 			data.billing_amount = data.billing_rate * flt(data.billing_hours)
 			data.costing_amount = data.costing_rate * flt(data.hours)
 
-			exchange_rate = flt(self.get("exchange_rate")) or 1.0
+			exchange_rate = flt(self.get("exchange_rate"))
 			data.base_billing_rate = flt(
 				data.billing_rate * exchange_rate, data.precision("base_billing_rate")
 			)
@@ -379,9 +436,26 @@ class Timesheet(Document):
 				data.costing_amount * exchange_rate, data.precision("base_costing_amount")
 			)
 
+	def clear_unchanged_rates(self, time_log):
+		"""Rates kept from the previous employee are fetched again for the new one."""
+		previous = self.get_saved_time_log(time_log)
+		if not previous:
+			return
+
+		for field in ("billing_rate", "costing_rate"):
+			if flt(previous.get(field)) == flt(time_log.get(field)):
+				time_log.set(field, 0)
+
 	def update_time_rates(self, ts_detail):
 		if not ts_detail.is_billable:
 			ts_detail.billing_rate = 0.0
+
+
+def get_hours(time_log: Document) -> float:
+	"""Hours from the times if set, as entered hours can carry more decimals."""
+	if time_log.from_time and time_log.to_time:
+		return time_diff_in_hours(time_log.to_time, time_log.from_time)
+	return flt(time_log.hours)
 
 
 def get_values_used_in_totals(time_log: Document | None) -> tuple | None:
@@ -609,7 +683,7 @@ def make_sales_invoice(
 
 
 @frappe.whitelist()
-def get_activity_cost(employee=None, activity_type=None, currency=None):
+def get_activity_cost(employee=None, activity_type=None, currency=None, transaction_date=None):
 	if not frappe.has_permission("Timesheet", "read"):
 		_refuse()
 	activity_type = cstr(activity_type)
@@ -625,10 +699,10 @@ def get_activity_cost(employee=None, activity_type=None, currency=None):
 			"Employee", "read", doc=employee
 		):
 			_refuse()
-	return _get_activity_cost(employee, activity_type, currency)
+	return _get_activity_cost(employee, activity_type, currency, transaction_date)
 
 
-def _get_activity_cost(employee=None, activity_type=None, currency=None):
+def _get_activity_cost(employee=None, activity_type=None, currency=None, transaction_date=None):
 	base_currency = frappe.defaults.get_global_default("currency")
 	rate = frappe.db.get_values(
 		"Activity Cost",
@@ -651,12 +725,12 @@ def _get_activity_cost(employee=None, activity_type=None, currency=None):
 			as_dict=True,
 		)
 	if rate and currency and currency != base_currency:
-		exchange_rate = get_exchange_rate(base_currency, currency)
+		exchange_rate = get_exchange_rate(base_currency, currency, transaction_date)
 		if not exchange_rate:
 			frappe.throw(
 				_(
 					"Unable to find exchange rate for {0} to {1} for key date {2}. Please create a Currency Exchange record manually."
-				).format(base_currency, currency, nowdate())
+				).format(base_currency, currency, getdate(transaction_date))
 			)
 
 		rate[0]["costing_rate"] = rate[0]["costing_rate"] * exchange_rate

@@ -427,6 +427,16 @@ def get_permitted_delivery_note_criterion(delivery_note):
 def get_batch_no(doctype, txt, searchfield, start, page_len, filters):
 	doctype = "Batch"
 	frappe.has_permission(doctype, "select", throw=True)
+	frappe.has_permission("Item", "select", doc=filters.get("item_code"), throw=True)
+	if filters.get("warehouse"):
+		erpnext.require_permission("Warehouse", filters.get("warehouse"), "select")
+	else:
+		warehouses = frappe.get_list("Warehouse", pluck="name", limit=0)
+		if not warehouses:
+			return []
+		if len(warehouses) < frappe.db.count("Warehouse"):
+			filters["warehouse"] = warehouses
+
 	meta = frappe.get_meta(doctype, cached=True)
 	searchfields = meta.get_search_fields()
 	page_len = 300
@@ -529,7 +539,9 @@ def get_batches_from_stock_ledger_entries(searchfields, txt, filters, start=0, p
 		Concat("EXP-", batch_table.expiry_date).as_("expiry_date"),
 	)
 
-	if filters.get("warehouse"):
+	if isinstance(filters.get("warehouse"), list):
+		query = query.where(stock_ledger_entry.warehouse.isin(filters.get("warehouse")))
+	elif filters.get("warehouse"):
 		query = query.where(stock_ledger_entry.warehouse == filters.get("warehouse"))
 
 	for field in searchfields:
@@ -591,7 +603,9 @@ def get_batches_from_serial_and_batch_bundle(searchfields, txt, filters, start=0
 		Concat("EXP-", batch_table.expiry_date),
 	)
 
-	if filters.get("warehouse"):
+	if isinstance(filters.get("warehouse"), list):
+		bundle_query = bundle_query.where(stock_ledger_entry.warehouse.isin(filters.get("warehouse")))
+	elif filters.get("warehouse"):
 		bundle_query = bundle_query.where(stock_ledger_entry.warehouse == filters.get("warehouse"))
 
 	for field in searchfields:
@@ -726,7 +740,8 @@ def get_filtered_dimensions(doctype, txt, searchfield, start, page_len, filters,
 
 	for field in searchfields:
 		or_filters.append([field, "LIKE", "%%%s%%" % txt])
-		fields.append(field)
+		if field not in fields:
+			fields.append(field)
 
 	if dimension_filters:
 		if dimension_filters["allow_or_restrict"] == "Allow":

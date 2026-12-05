@@ -4,6 +4,7 @@
 
 import copy
 from collections import defaultdict
+from unittest.mock import patch
 
 import frappe
 from frappe.tests.utils import FrappeTestCase, change_settings
@@ -39,6 +40,7 @@ from erpnext.stock.doctype.stock_reconciliation.test_stock_reconciliation import
 	create_stock_reconciliation,
 )
 from erpnext.subcontracting.doctype.subcontracting_order.subcontracting_order import (
+	get_mapped_subcontracting_receipt,
 	make_subcontracting_receipt,
 )
 from erpnext.subcontracting.doctype.subcontracting_order.test_subcontracting_order import (
@@ -112,6 +114,50 @@ class TestSubcontractingReceipt(FrappeTestCase):
 		scr.save()
 		scr.submit()
 		self.assertEqual(scr.docstatus, 1)
+
+	def test_receipt_inserted_as_submitted_gets_scrap_items(self):
+		set_backflush_based_on("BOM")
+		fg_item = "Subcontracted Item SA1"
+		raw_material = make_item(properties={"is_stock_item": 1, "valuation_rate": 100}).name
+		scrap_item = make_item(properties={"is_stock_item": 1, "stock_uom": "Nos", "valuation_rate": 10}).name
+		bom = make_bom(
+			item=fg_item, raw_materials=[raw_material], rate=100, currency="INR", do_not_submit=True
+		)
+		bom.append("scrap_items", {"item_code": scrap_item, "stock_qty": 0.5, "rate": 10})
+		bom.save()
+		bom.submit()
+		sco = get_subcontracting_order(
+			service_items=[
+				{
+					"warehouse": "_Test Warehouse - _TC",
+					"item_code": "Subcontracted Service Item 1",
+					"qty": 10,
+					"rate": 100,
+					"fg_item": fg_item,
+					"fg_item_qty": 10,
+				}
+			]
+		)
+		rm_items = get_rm_items(sco.supplied_items)
+		make_stock_transfer_entry(
+			sco_no=sco.name, rm_items=rm_items, itemwise_details=make_stock_in_entry(rm_items=rm_items)
+		)
+
+		scr = make_subcontracting_receipt(sco.name)
+		# outside tests, the insert adds the scrap rows
+		with patch.dict(frappe.flags, {"in_test": False}):
+			scr.submit()
+
+		scrap_row = next(row for row in scr.items if row.is_scrap_item)
+		self.assertEqual(flt(scrap_row.qty), 5)
+		self.assertTrue(scrap_row.expense_account)
+		self.assertEqual(flt(scr.items[0].rate), 195)
+		scrap_stock_qty = frappe.db.get_value(
+			"Stock Ledger Entry",
+			{"voucher_no": scr.name, "item_code": scrap_item, "is_cancelled": 0},
+			"actual_qty",
+		)
+		self.assertEqual(flt(scrap_stock_qty), 5)
 
 	def test_project_is_carried_over_from_subcontracting_order(self):
 		project = make_project({"project_name": "_Test SCR Project"}).name
@@ -442,6 +488,102 @@ class TestSubcontractingReceipt(FrappeTestCase):
 		second.submit()
 
 		self.assertEqual(first.total_additional_costs + second.total_additional_costs, 1000)
+
+	def test_receipt_after_one_without_linked_cost_rows_takes_the_order_cost_balance(self):
+		sco = make_order_with_additional_cost_and_transfer(1000)
+
+		first = make_subcontracting_receipt(sco.name)
+		first.items[0].qty = 4
+		first.save()
+		first.submit()
+		# stands in for a receipt submitted before cost rows were linked to the order
+		frappe.db.set_value(
+			"Landed Cost Taxes and Charges", {"parent": first.name}, "subcontracting_order_cost", None
+		)
+		second = make_subcontracting_receipt(sco.name)
+		second.save()
+
+		self.assertEqual(second.total_additional_costs, 600)
+
+	def test_receipt_after_older_ones_booked_the_order_cost_in_full_takes_nothing(self):
+		sco = make_order_with_additional_cost_and_transfer(1000)
+
+		first = make_subcontracting_receipt(sco.name)
+		first.items[0].qty = 4
+		first.save()
+		first.submit()
+		# stands in for a receipt submitted before cost rows were linked, which booked 1,200
+		frappe.db.set_value(
+			"Landed Cost Taxes and Charges", {"parent": first.name}, "subcontracting_order_cost", None
+		)
+		frappe.db.set_value(
+			"Subcontracting Receipt Item", first.items[0].name, "additional_cost_per_qty", 300
+		)
+		second = make_subcontracting_receipt(sco.name)
+		second.save()
+
+		self.assertEqual(second.total_additional_costs, 0)
+
+	def test_receipt_cannot_repeat_an_order_additional_cost_row(self):
+		sco = make_order_with_additional_cost_and_transfer(1000)
+
+		scr = make_subcontracting_receipt(sco.name)
+		scr.append("additional_costs", scr.additional_costs[0].as_dict(no_default_fields=True))
+
+		self.assertRaisesRegex(frappe.ValidationError, "repeats a cost", scr.save)
+
+	def test_draft_receipts_take_their_share_of_order_additional_costs(self):
+		sco = make_order_with_additional_cost_and_transfer(1000)
+
+		first = make_subcontracting_receipt(sco.name)
+		first.items[0].qty = 4
+		first.append(
+			"additional_costs",
+			{"expense_account": "Cost of Goods Sold - _TC", "description": "Handling", "amount": 500},
+		)
+		first.save()
+		second = make_subcontracting_receipt(sco.name)
+		second.items[0].qty = 6
+		second.save()
+		first.submit()
+		second.submit()
+
+		self.assertEqual([row.amount for row in first.additional_costs], [400, 500])
+		self.assertEqual([row.amount for row in second.additional_costs], [600])
+
+	def test_receipt_of_two_orders_takes_each_order_share_of_additional_costs(self):
+		first_order = make_order_with_additional_cost_and_transfer(1000)
+		second_order = make_order_with_additional_cost_and_transfer(100)
+
+		scr = make_subcontracting_receipt(first_order.name)
+		scr = get_mapped_subcontracting_receipt(second_order.name, target_doc=scr)
+		scr.items[0].qty = 5
+		scr.save()
+		scr.submit()
+		next_scr = make_subcontracting_receipt(first_order.name)
+
+		self.assertEqual([row.amount for row in scr.additional_costs], [500, 100])
+		self.assertEqual([row.amount for row in next_scr.additional_costs], [500])
+
+	def test_return_of_one_order_of_a_receipt_keeps_the_other_order_costs(self):
+		first_order = make_order_with_additional_cost_and_transfer(1000)
+		second_order = make_order_with_additional_cost_and_transfer(100)
+		scr = make_subcontracting_receipt(first_order.name)
+		scr = get_mapped_subcontracting_receipt(second_order.name, target_doc=scr)
+		scr.save()
+		scr.submit()
+
+		scr_return = make_return_doc("Subcontracting Receipt", scr.name)
+		scr_return.set(
+			"items", [row for row in scr_return.items if row.subcontracting_order == first_order.name]
+		)
+		scr_return.save()
+		scr_return.submit()
+		replacement = make_subcontracting_receipt(first_order.name)
+		replacement.save()
+
+		self.assertEqual([row.amount for row in scr_return.additional_costs], [-550, 0])
+		self.assertEqual(replacement.total_additional_costs, 550)
 
 	@change_settings("Stock Settings", {"use_serial_batch_fields": 1})
 	@change_settings("Buying Settings", {"set_valuation_rate_for_rejected_materials": 0})

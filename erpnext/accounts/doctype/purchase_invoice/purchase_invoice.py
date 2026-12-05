@@ -867,7 +867,7 @@ class PurchaseInvoice(BuyingController):
 					"extra_cond": """ and exists(select name from `tabPurchase Invoice`
 					where name=`tabPurchase Invoice Item`.parent and update_stock = 1)""",
 					"percent_join_field": "material_request",
-					"validate_qty": False,
+					"validate_overflow": False,
 				}
 			)
 			if cint(self.is_return):
@@ -2111,13 +2111,18 @@ class PurchaseInvoice(BuyingController):
 			"Buying Settings", "set_landed_cost_based_on_purchase_invoice_rate"
 		)
 
-		for pr in set(updated_pr):
-			from erpnext.stock.doctype.purchase_receipt.purchase_receipt import update_billing_percentage
+		from erpnext.stock.doctype.purchase_receipt.purchase_receipt import (
+			update_billing_percentage,
+			update_landed_cost_of_returned_receipts,
+		)
 
+		for pr in set(updated_pr):
 			pr_doc = frappe.get_doc("Purchase Receipt", pr)
 			update_billing_percentage(
 				pr_doc, update_modified=update_modified, adjust_incoming_rate=adjust_incoming_rate
 			)
+
+		update_landed_cost_of_returned_receipts(set(updated_pr), update_modified)
 
 	def get_pr_details_billed_amt(self):
 		# Get billed amount based on purchase receipt item reference (pr_detail) in purchase invoice

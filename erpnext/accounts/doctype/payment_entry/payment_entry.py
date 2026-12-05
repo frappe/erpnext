@@ -53,6 +53,7 @@ from erpnext.accounts.utils import (
 	get_balance_on,
 	get_outstanding_invoices,
 	get_reconciliation_effect_date,
+	sync_payment_schedule_outstanding,
 )
 from erpnext.controllers.accounts_controller import (
 	AccountsController,
@@ -293,6 +294,7 @@ class PaymentEntry(AccountsController):
 		self.update_outstanding_amounts()
 		self.update_linked_dunnings()
 		self.delink_advance_entry_references()
+		self.sync_payment_schedules()
 		self.set_status()
 
 	def update_payment_requests(self, cancel=False):
@@ -492,6 +494,12 @@ class PaymentEntry(AccountsController):
 			# Check for negative outstanding invoices as well
 			if allocated_amount < 0 and total_allocated_amount < outstanding_amount:
 				frappe.throw(fail_message.format(d.idx))
+
+	def sync_payment_schedules(self):
+		"""Reconciled references carry no payment term, so cancel cannot reverse them term by term."""
+		for reference in {(d.reference_doctype, d.reference_name) for d in self.references}:
+			if reference[0] in ("Sales Invoice", "Purchase Invoice"):
+				sync_payment_schedule_outstanding(*reference)
 
 	def delink_advance_entry_references(self):
 		for reference in self.references:
@@ -738,7 +746,7 @@ class PaymentEntry(AccountsController):
 							)
 						)
 
-					if ref_doc.doctype == "Purchase Invoice" and ref_doc.get("on_hold"):
+					if ref_doc.doctype == "Purchase Invoice" and ref_doc.invoice_is_blocked():
 						frappe.throw(
 							_("{0} {1} is on hold").format(_(d.reference_doctype), d.reference_name),
 							title=_("Invalid Purchase Invoice"),
@@ -845,12 +853,15 @@ class PaymentEntry(AccountsController):
 						"discount",
 						"outstanding",
 						"discount_type",
+						"discounted_amount",
 					],
 				)
 				for term in payment_schedule:
 					invoice_key = (term.payment_term, ref.reference_name, ref.reference_doctype)
 					invoice_paid_amount_map.setdefault(invoice_key, {})
 					invoice_paid_amount_map[invoice_key]["outstanding"] = term.outstanding
+					invoice_paid_amount_map[invoice_key]["paid_amount"] = term.paid_amount
+					invoice_paid_amount_map[invoice_key]["discounted_amount"] = term.discounted_amount
 					# Older payments booked the configured discount, even when it was not applied.
 					if self.payment_term_discounts_calculated or not (term.discount_type and term.discount):
 						continue
@@ -877,6 +888,14 @@ class PaymentEntry(AccountsController):
 
 			outstanding = flt(invoice_paid_amount_map.get(key, {}).get("outstanding"))
 			discounted_amt = flt(invoice_paid_amount_map.get(key, {}).get("discounted_amt"))
+
+			if cancel:
+				# Reconciliation can move paid amounts between terms, so reverse only what this term
+				# still has paid and discounted. sync_payment_schedules puts back the rest.
+				term = invoice_paid_amount_map.get(key, {})
+				discounted_amt = min(discounted_amt, flt(term.get("discounted_amount")))
+				paid = min(allocated_amount - discounted_amt, flt(term.get("paid_amount")))
+				allocated_amount = max(paid, 0) + discounted_amt
 
 			conversion_rate = frappe.db.get_value(key[2], {"name": key[1]}, "conversion_rate")
 			base_paid_amount_precision = get_field_precision(
@@ -1170,32 +1189,25 @@ class PaymentEntry(AccountsController):
 			self.received_amount = self.paid_amount
 
 	def set_amounts_after_tax(self):
-		applicable_tax = 0
-		base_applicable_tax = 0
-		for tax in self.get("taxes"):
-			if tax.included_in_paid_amount:
-				continue
-
-			amount = -1 * tax.tax_amount if tax.add_deduct_tax == "Deduct" else tax.tax_amount
-			base_amount = -1 * tax.base_tax_amount if tax.add_deduct_tax == "Deduct" else tax.base_tax_amount
-
-			applicable_tax += amount
-			base_applicable_tax += base_amount
+		base_applicable_tax = sum(
+			(-1 if tax.add_deduct_tax == "Deduct" else 1) * flt(tax.base_tax_amount)
+			for tax in self.get("taxes")
+			if not tax.included_in_paid_amount
+		)
 
 		self.paid_amount_after_tax = flt(
-			flt(self.paid_amount) + flt(applicable_tax), self.precision("paid_amount_after_tax")
+			self.paid_amount + base_applicable_tax / self.source_exchange_rate,
+			self.precision("paid_amount_after_tax"),
 		)
 		self.base_paid_amount_after_tax = flt(
-			flt(self.paid_amount_after_tax) * flt(self.source_exchange_rate),
-			self.precision("base_paid_amount_after_tax"),
+			self.base_paid_amount + base_applicable_tax, self.precision("base_paid_amount_after_tax")
 		)
-
 		self.received_amount_after_tax = flt(
-			flt(self.received_amount) + flt(applicable_tax), self.precision("paid_amount_after_tax")
+			self.received_amount + base_applicable_tax / self.target_exchange_rate,
+			self.precision("received_amount_after_tax"),
 		)
 		self.base_received_amount_after_tax = flt(
-			flt(self.received_amount_after_tax) * flt(self.target_exchange_rate),
-			self.precision("base_paid_amount_after_tax"),
+			self.base_received_amount + base_applicable_tax, self.precision("base_received_amount_after_tax")
 		)
 
 	def set_amounts_in_company_currency(self):
@@ -2100,7 +2112,13 @@ class PaymentEntry(AccountsController):
 		precision = self.precision("paid_amount")
 		total_positive_outstanding_including_order = 0
 		total_negative_outstanding = 0
-		paid_amount -= sum(flt(d.amount, precision) for d in self.deductions)
+		deductions = sum(flt(d.amount) for d in self.deductions if not d.is_exchange_gain_loss)
+		if deductions:
+			# Deductions are in company currency; references use the party account currency.
+			paid_amount += (
+				deductions / self.get_exchange_rate() * (1 if self.payment_type == "Receive" else -1)
+			)
+		paid_amount = flt(paid_amount, precision)
 
 		for ref in self.references:
 			reference_outstanding_amount = flt(ref.outstanding_amount)
@@ -2526,10 +2544,9 @@ def _get_outstanding_reference_documents(args, validate=False):
 
 	# Get positive outstanding sales /purchase invoices
 	condition = ""
+	vouchers = args.get("vouchers") or None
 	if args.get("voucher_type") and args.get("voucher_no"):
-		condition = f" and voucher_type={frappe.db.escape(args['voucher_type'])} and voucher_no={frappe.db.escape(args['voucher_no'])}"
-		common_filter.append(ple.voucher_type == args["voucher_type"])
-		common_filter.append(ple.voucher_no == args["voucher_no"])
+		vouchers = [frappe._dict(voucher_type=args["voucher_type"], voucher_no=args["voucher_no"])]
 
 	# Add cost center condition
 	if args.get("cost_center"):
@@ -2593,7 +2610,7 @@ def _get_outstanding_reference_documents(args, validate=False):
 			min_outstanding=args.get("outstanding_amt_greater_than"),
 			max_outstanding=args.get("outstanding_amt_less_than"),
 			accounting_dimensions=accounting_dimensions_filter,
-			vouchers=args.get("vouchers") or None,
+			vouchers=vouchers,
 		)
 
 		outstanding_invoices = split_invoices_based_on_payment_terms(
@@ -2625,6 +2642,8 @@ def _get_outstanding_reference_documents(args, validate=False):
 				party_account_currency,
 				company_currency,
 				condition=condition,
+				voucher_type=args.get("voucher_type"),
+				voucher_no=args.get("voucher_no"),
 			)
 
 	# Get all SO / PO which are not fully billed or against which full advance not paid
@@ -2862,13 +2881,21 @@ def get_negative_outstanding_invoices(
 	company_currency,
 	cost_center=None,
 	condition=None,
+	voucher_type=None,
+	voucher_no=None,
 ):
 	if party_type not in ["Customer", "Supplier"]:
 		return []
-	voucher_type = "Sales Invoice" if party_type == "Customer" else "Purchase Invoice"
-	account = "debit_to" if voucher_type == "Sales Invoice" else "credit_to"
+	invoice_type = "Sales Invoice" if party_type == "Customer" else "Purchase Invoice"
+	account = "debit_to" if invoice_type == "Sales Invoice" else "credit_to"
+	values = [party, party_account]
+	if voucher_type and voucher_no:
+		if voucher_type != invoice_type:
+			return []
+		condition = f"{condition or ''} and name = %s"
+		values.append(voucher_no)
 	supplier_condition = ""
-	if voucher_type == "Purchase Invoice":
+	if invoice_type == "Purchase Invoice":
 		supplier_condition = "and (release_date is null or release_date <= CURRENT_DATE)"
 	if party_account_currency == company_currency:
 		grand_total_field = "base_grand_total"
@@ -2899,14 +2926,14 @@ def get_negative_outstanding_invoices(
 				"condition": condition,
 				"rounded_total_field": rounded_total_field,
 				"grand_total_field": grand_total_field,
-				"voucher_type": voucher_type,
+				"voucher_type": invoice_type,
 				"party_type": scrub(party_type),
 				"party_account": "debit_to" if party_type == "Customer" else "credit_to",
 				"cost_center": cost_center,
 				"account": account,
 			}
 		),
-		(party, party_account),
+		values,
 		as_dict=True,
 	)
 
@@ -3670,18 +3697,27 @@ def set_pending_discount_loss(pe, doc, discount_amount, base_total_discount_loss
 	discount_amount = flt(discount_amount - base_total_discount_loss, doc.precision("grand_total"))
 
 	# Set base discount amount (discount loss/pending rounding loss) in deductions
-	if discount_amount > 0.0:
+	if discount_amount:
 		positive_negative = -1 if pe.payment_type == "Pay" else 1
 
 		# If tax loss booking is enabled, pending loss will be rounding loss.
 		# Otherwise it will be the total discount loss.
 		book_tax_loss = frappe.db.get_single_value("Accounts Settings", "book_tax_discount_loss")
 		account_type = "round_off_account" if book_tax_loss else "default_discount_account"
+		account = frappe.get_cached_value("Company", pe.company, account_type)
+
+		if book_tax_loss and not account:
+			label = frappe.get_meta("Company").get_translated_label(account_type)
+			frappe.throw(
+				_("Please set {0} in Company {1}").format(
+					frappe.bold(label), get_link_to_form("Company", pe.company)
+				)
+			)
 
 		pe.append(
 			"deductions",
 			{
-				"account": frappe.get_cached_value("Company", pe.company, account_type),
+				"account": account,
 				"cost_center": pe.cost_center
 				or frappe.get_cached_value("Company", pe.company, "cost_center"),
 				"amount": discount_amount * positive_negative,
@@ -3709,8 +3745,7 @@ def get_early_payment_discount_loss(
 	Does not need a Payment Entry, so that other documents can book the same discount.
 
 	Returns the rows (`account`, `cost_center`, `amount`) and the total loss. Amounts are
-	negative for payment type "Pay". The total loss can differ from the sum of the rows
-	by a rounding difference.
+	negative for payment type "Pay".
 	"""
 	total_discount_percent = get_total_discount_percent(doc, valid_discounts)
 
@@ -3749,9 +3784,9 @@ def get_early_payment_discount_loss(
 			}
 		)
 
-	# Round off total loss rather than individual losses to reduce rounding error
-	base_loss_on_taxes = sum(base_loss_by_tax_account.values())
-	base_total_discount_loss = flt(base_loss_on_income + base_loss_on_taxes, doc.precision("grand_total"))
+	base_total_discount_loss = flt(
+		sum(flt(row["amount"]) for row in rows) * positive_negative, doc.precision("grand_total")
+	)
 
 	return rows, base_total_discount_loss
 

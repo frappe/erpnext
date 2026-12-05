@@ -1,7 +1,7 @@
 import frappe
 from frappe.permissions import get_allowed_docs_for_doctype, get_user_permissions
 from frappe.query_builder.functions import IfNull
-from pypika.terms import Criterion, ExistsCriterion
+from pypika.terms import Criterion, ExistsCriterion, Not
 
 
 def get_user_permission_conditions_qb(doctype, table):
@@ -14,7 +14,8 @@ def get_user_permission_conditions_qb(doctype, table):
 		*frappe.get_meta(doctype).get_link_fields(),
 	]
 	refused = get_refused_link_conditions(table, link_fields, doctype, user_permissions)
-	conditions = [Criterion.any(refused).negate()] if refused else []
+	# negate() on a NOT IN keeps it NOT IN
+	conditions = [Not(Criterion.any(refused))] if refused else []
 	return conditions + get_child_user_permission_conditions_qb(doctype, table, user_permissions)
 
 

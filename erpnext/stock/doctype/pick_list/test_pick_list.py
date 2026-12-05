@@ -1543,6 +1543,27 @@ class TestPickList(FrappeTestCase):
 
 		pick_list.reload()
 		self.assertEqual(pick_list.status, "Partially Transferred")
+		holds = {
+			row.item_code: row.picked_qty
+			for row in frappe.new_doc("Pick List")._get_pick_list_items(
+				[_dict(item_code=over_transferred), _dict(item_code=pending)]
+			)
+		}
+		self.assertEqual(holds, {over_transferred: 0, pending: 5})
+
+		other_work_order = make_wo_order_test_record(
+			production_item=finished_good,
+			bom_no=bom.name,
+			qty=20,
+			source_warehouse="_Test Warehouse - _TC",
+			wip_warehouse="_Test Warehouse 1 - _TC",
+		)
+		next_pick_list = create_pick_list_from_work_order(other_work_order.name, None, 20)
+		self.assertEqual(
+			{row.item_code: row.stock_qty for row in next_pick_list.locations},
+			{over_transferred: 5, pending: 10},
+		)
+		next_pick_list.submit()
 
 	def test_picklist_reserved_qty_validation(self):
 		from erpnext.selling.doctype.sales_order.test_sales_order import make_sales_order
@@ -3376,7 +3397,7 @@ class TestPickList(FrappeTestCase):
 		sales_order = make_sales_order(
 			item_code=item, warehouse="_Test Warehouse - _TC", qty=10, do_not_submit=1
 		)
-		sales_order.append("items", {**sales_order.items[0].as_dict(), "name": None, "item_code": other_item})
+		sales_order.append("items", copy_of_row(sales_order.items[0], item_code=other_item))
 		sales_order.submit()
 
 		pick_lists = []
@@ -3489,7 +3510,7 @@ class TestPickList(FrappeTestCase):
 		sales_order = make_sales_order(
 			item_code=items[0], warehouse="_Test Warehouse - _TC", qty=5, do_not_submit=1
 		)
-		sales_order.append("items", {**sales_order.items[0].as_dict(), "name": None, "item_code": items[1]})
+		sales_order.append("items", copy_of_row(sales_order.items[0], item_code=items[1]))
 		sales_order.submit()
 		pick_list = create_pick_list(sales_order.name)
 		pick_list.submit()
@@ -3519,6 +3540,202 @@ class TestPickList(FrappeTestCase):
 
 		self.assertEqual(sum(row.stock_qty for row in pick_list.locations), 15)
 
+	def test_order_partly_delivered_without_a_pick_list_is_not_over_picked(self):
+		from erpnext.selling.doctype.sales_order.sales_order import make_delivery_note
+
+		warehouse = "_Test Warehouse - _TC"
+		item = make_item(properties={"is_stock_item": 1}).name
+		make_stock_entry(item=item, to_warehouse=warehouse, qty=20, basic_rate=100)
+		bundle, _components = create_product_bundle([2, 1], warehouse=warehouse)
+		sales_order = make_sales_order(item_code=item, warehouse=warehouse, qty=10, rate=100, do_not_submit=1)
+		sales_order.append("items", copy_of_row(sales_order.items[0], item_code=bundle, qty=3))
+		sales_order.submit()
+
+		# 4 of the item and 1 bundle go out without a pick list
+		delivery_note = make_delivery_note(sales_order.name)
+		delivery_note.items[0].qty = 4
+		delivery_note.items[1].qty = 1
+		delivery_note.submit()
+
+		pick_list = create_pick_list(sales_order.name)
+		self.assertEqual([row.stock_qty for row in pick_list.locations], [6, 4, 2])
+		pick_list.submit()
+
+		self.assertEqual(create_pick_list(sales_order.name).locations, [])
+
+	def test_repeated_bundle_component_is_not_picked_again_after_a_partial_delivery(self):
+		from erpnext.selling.doctype.sales_order.sales_order import make_delivery_note
+
+		warehouse = "_Test Warehouse - _TC"
+		component = make_item(properties={"is_stock_item": 1}).name
+		make_stock_entry(item=component, to_warehouse=warehouse, qty=60, basic_rate=100)
+		bundle = make_item(properties={"is_stock_item": 0}).name
+		product_bundle = frappe.get_doc({"doctype": "Product Bundle", "new_item_code": bundle})
+		for qty in (1, 2):
+			product_bundle.append("items", {"item_code": component, "qty": qty})
+		product_bundle.insert()
+
+		sales_order = make_sales_order(item_code=bundle, warehouse=warehouse, qty=3, rate=100)
+		pick_list = create_pick_list(sales_order.name)
+		pick_list.submit()
+
+		# the delivered 3 components all land on the first pick list row
+		delivery_note = create_delivery_note(pick_list.name)
+		delivery_note.items[0].qty = 1
+		delivery_note.submit()
+
+		self.assertEqual(create_pick_list(sales_order.name).locations, [])
+
+		# a row picked short gets the rest, not the other row of the same component
+		sales_order = make_sales_order(item_code=bundle, warehouse=warehouse, qty=3, rate=100)
+		pick_list = create_pick_list(sales_order.name)
+		pick_list.locations[0].qty = pick_list.locations[0].stock_qty = 1
+		pick_list.submit()
+
+		pick_list = create_pick_list(sales_order.name)
+		self.assertEqual(
+			[(row.product_bundle_item, row.qty) for row in pick_list.locations],
+			[(sales_order.packed_items[0].name, 2)],
+		)
+		pick_list.submit()
+
+		# a bundle delivered without a pick list leaves each row its own share to pick
+		sales_order = make_sales_order(item_code=bundle, warehouse=warehouse, qty=3, rate=100)
+		delivery_note = make_delivery_note(sales_order.name)
+		delivery_note.items[0].qty = 1
+		delivery_note.submit()
+
+		self.assertEqual([row.qty for row in create_pick_list(sales_order.name).locations], [2, 4])
+
+		# one bundle from a pick list short on the first row, then one without it:
+		# the second row's 4 picked units cover the 3 left
+		sales_order = make_sales_order(item_code=bundle, warehouse=warehouse, qty=3, rate=100)
+		pick_list = create_pick_list(sales_order.name)
+		pick_list.locations[0].qty = pick_list.locations[0].stock_qty = 1
+		pick_list.submit()
+		for delivery_note in (create_delivery_note(pick_list.name), make_delivery_note(sales_order.name)):
+			delivery_note.items[0].qty = 1
+			delivery_note.submit()
+
+		self.assertEqual(create_pick_list(sales_order.name).locations, [])
+
+		# a bundle from a pick list short on the second row: its 3 components all land on the first row,
+		# so the second row's 2 picked units stay with it and each row gets 2 more
+		sales_order = make_sales_order(item_code=bundle, warehouse=warehouse, qty=3, rate=100)
+		pick_list = create_pick_list(sales_order.name)
+		pick_list.locations[1].qty = pick_list.locations[1].stock_qty = 2
+		pick_list.submit()
+		create_delivery_note(pick_list.name).submit()
+
+		self.assertEqual(
+			[(row.product_bundle_item, row.qty) for row in create_pick_list(sales_order.name).locations],
+			[(sales_order.packed_items[0].name, 2), (sales_order.packed_items[1].name, 2)],
+		)
+
+	def test_repeated_bundle_component_picked_on_one_row_then_delivered_both_ways(self):
+		from erpnext.selling.doctype.sales_order.sales_order import make_delivery_note
+
+		warehouse = "_Test Warehouse - _TC"
+		component = make_item(properties={"is_stock_item": 1}).name
+		make_stock_entry(item=component, to_warehouse=warehouse, qty=20, basic_rate=100)
+		bundle = make_item(properties={"is_stock_item": 0}).name
+		product_bundle = frappe.get_doc({"doctype": "Product Bundle", "new_item_code": bundle})
+		for _row in range(2):
+			product_bundle.append("items", {"item_code": component, "qty": 1})
+		product_bundle.insert()
+
+		# 2 picked on the first row only, one bundle delivered from the pick list and one without it
+		sales_order = make_sales_order(item_code=bundle, warehouse=warehouse, qty=4, rate=100)
+		pick_list = create_pick_list(sales_order.name)
+		pick_list.locations = pick_list.locations[:1]
+		pick_list.locations[0].qty = pick_list.locations[0].stock_qty = 2
+		pick_list.submit()
+		for delivery_note in (create_delivery_note(pick_list.name), make_delivery_note(sales_order.name)):
+			delivery_note.items[0].qty = 1
+			delivery_note.submit()
+
+		self.assertEqual(sum(row.qty for row in create_pick_list(sales_order.name).locations), 4)
+
+		# 4 picked on the first row: its 2 picked units left cover the first row, 2 more for the second
+		sales_order = make_sales_order(item_code=bundle, warehouse=warehouse, qty=4, rate=100)
+		pick_list = create_pick_list(sales_order.name)
+		pick_list.locations = pick_list.locations[:1]
+		pick_list.submit()
+		for delivery_note in (create_delivery_note(pick_list.name), make_delivery_note(sales_order.name)):
+			delivery_note.items[0].qty = 1
+			delivery_note.submit()
+
+		self.assertEqual(sum(row.qty for row in create_pick_list(sales_order.name).locations), 2)
+
+	@change_settings("Stock Settings", {"over_delivery_receipt_allowance": 100})
+	def test_repeated_bundle_component_delivered_beyond_its_pick_leaves_whole_qty_to_pick(self):
+		warehouse = "_Test Warehouse - _TC"
+		component = make_item(properties={"is_stock_item": 1}).name
+		make_stock_entry(item=component, to_warehouse=warehouse, qty=20, basic_rate=100)
+		bundle = make_item(properties={"is_stock_item": 0}).name
+		product_bundle = frappe.get_doc({"doctype": "Product Bundle", "new_item_code": bundle})
+		for _row in range(2):
+			product_bundle.append("items", {"item_code": component, "qty": 1})
+		product_bundle.insert()
+
+		# 1 and 2 picked, 2 bundles delivered from the pick list: the first row's extra unit was not picked
+		sales_order = make_sales_order(item_code=bundle, warehouse=warehouse, qty=4, rate=100)
+		pick_list = create_pick_list(sales_order.name)
+		for location, qty in zip(pick_list.locations, (1, 2), strict=True):
+			location.qty = location.stock_qty = qty
+		pick_list.submit()
+		delivery_note = create_delivery_note(pick_list.name)
+		delivery_note.items[0].qty = 2
+		delivery_note.submit()
+
+		self.assertEqual(
+			[(row.product_bundle_item, row.qty) for row in create_pick_list(sales_order.name).locations],
+			[(sales_order.packed_items[0].name, 2), (sales_order.packed_items[1].name, 2)],
+		)
+
+	def test_short_pick_in_a_larger_uom_leaves_whole_stock_units_to_pick(self):
+		item = make_item(
+			properties={
+				"is_stock_item": 1,
+				"stock_uom": "Nos",
+				"uoms": [{"uom": "Hand", "conversion_factor": 6}],
+			}
+		).name
+		make_stock_entry(item=item, to_warehouse="_Test Warehouse - _TC", qty=10, basic_rate=100)
+		sales_order = make_sales_order(
+			item_code=item, warehouse="_Test Warehouse - _TC", qty=1, rate=100, do_not_submit=1
+		)
+		sales_order.items[0].update({"uom": "Hand", "conversion_factor": 6})
+		sales_order.submit()
+
+		pick_list = create_pick_list(sales_order.name)
+		pick_list.locations[0].update({"qty": 5 / 6, "stock_qty": 5})
+		pick_list.submit()
+
+		# the 1 Nos left is 0.1666 Hand, which rounded in Hand is not a whole Nos
+		pick_list = create_pick_list(sales_order.name)
+		self.assertEqual(pick_list.locations[0].stock_qty, 1)
+		pick_list.submit()
+
+	def test_closed_sales_order_releases_the_stock_its_pick_list_holds(self):
+		warehouse = "_Test Warehouse - _TC"
+		item = make_item(properties={"is_stock_item": 1}).name
+		make_stock_entry(item=item, to_warehouse=warehouse, qty=20, basic_rate=100)
+		order_closed = make_sales_order(item_code=item, warehouse=warehouse, qty=10, rate=100)
+		create_pick_list(order_closed.name).submit()
+		order_closed.reload()
+		order_closed.update_status("Closed")
+
+		new_order = make_sales_order(item_code=item, warehouse=warehouse, qty=20, rate=100)
+		pick_list = create_pick_list(new_order.name)
+		self.assertEqual(sum(row.stock_qty for row in pick_list.locations), 20)
+
+		# reopening holds the stock again
+		order_closed.reload()
+		order_closed.update_status("Draft")
+		pick_list = create_pick_list(new_order.name)
+		self.assertEqual(sum(row.stock_qty for row in pick_list.locations), 10)
+
 	def test_delivery_note_leaves_out_unselected_bundles_and_rows_without_order(self):
 		warehouse = "_Test Warehouse - _TC"
 		item = make_item(properties={"is_stock_item": 1}).name
@@ -3528,7 +3745,7 @@ class TestPickList(FrappeTestCase):
 		bundle, _components = create_product_bundle([1, 1], warehouse=warehouse)
 
 		sales_order = make_sales_order(item_code=item, warehouse=warehouse, qty=2, do_not_submit=1)
-		sales_order.append("items", {**sales_order.items[0].as_dict(), "name": None, "item_code": bundle})
+		sales_order.append("items", copy_of_row(sales_order.items[0], item_code=bundle))
 		sales_order.submit()
 		pick_list = create_pick_list(sales_order.name)
 		pick_list.append("locations", {"item_code": other_item, "warehouse": warehouse, "qty": 1})
@@ -3974,6 +4191,52 @@ class TestPickList(FrappeTestCase):
 		self.assertEqual(pick_list.locations[0].transferred_qty, 0.013)
 		self.assertEqual(pick_list.status, "Completed")
 
+	def test_pick_list_query_lists_pick_list_without_sales_order_for_its_customer(self):
+		from erpnext.stock.doctype.pick_list.pick_list import get_pick_list_query
+
+		warehouse = "_Test Warehouse - _TC"
+		item = make_item().name
+		make_stock_entry(item=item, to_warehouse=warehouse, qty=10, basic_rate=100)
+
+		def make_pick_list(purpose):
+			return frappe.get_doc(
+				{
+					"doctype": "Pick List",
+					"company": "_Test Company",
+					"purpose": purpose,
+					"customer": "_Test Customer",
+					"locations": [
+						{
+							"item_code": item,
+							"qty": 2,
+							"stock_qty": 2,
+							"conversion_factor": 1,
+							"warehouse": warehouse,
+						}
+					],
+				}
+			).submit()
+
+		def get_listed(customer):
+			filters = {"company": "_Test Company", "customer": customer}
+			return [row["name"] for row in get_pick_list_query("Pick List", "", "name", 0, 20, filters)]
+
+		pick_list = make_pick_list("Delivery")
+		transfer_pick_list = make_pick_list("Material Transfer")
+
+		self.assertIn(pick_list.name, get_listed("_Test Customer"))
+		self.assertNotIn(pick_list.name, get_listed("_Test Customer 1"))
+		self.assertNotIn(transfer_pick_list.name, get_listed("_Test Customer"))
+
+		# Get Items From fills the open form and leaves saving to the user
+		delivery_note = frappe.new_doc("Delivery Note", company="_Test Company", customer="_Test Customer")
+		delivery_note = create_dn_for_pick_lists(
+			pick_list.name, delivery_note.as_dict(), {"customer": "_Test Customer"}
+		)
+
+		self.assertTrue(delivery_note.is_new())
+		self.assertEqual([row.against_pick_list for row in delivery_note.items], [pick_list.name])
+
 	def test_pick_list_query_keeps_company_restricted_user_in_own_company(self):
 		from frappe.core.doctype.user_permission.test_user_permission import create_user
 		from frappe.permissions import add_user_permission
@@ -4004,6 +4267,46 @@ class TestPickList(FrappeTestCase):
 		frappe.set_user(users["_Test Company"])
 		result = get_pick_list_query("Pick List", "", "name", 0, 20, filters)
 		self.assertIn(pick_list.name, [row["name"] for row in result])
+
+	def test_pick_list_query_follows_user_permissions(self):
+		self.assert_pick_list_query_follows_user_permissions()
+
+	@change_settings("System Settings", {"apply_strict_user_permissions": 1})
+	def test_pick_list_query_follows_strict_user_permissions(self):
+		self.assert_pick_list_query_follows_user_permissions()
+
+	def assert_pick_list_query_follows_user_permissions(self):
+		from frappe.core.doctype.user_permission.test_user_permission import create_user
+		from frappe.permissions import add_user_permission
+
+		from erpnext.stock.doctype.pick_list.pick_list import get_pick_list_query
+
+		item = make_item().name
+		make_stock_entry(item=item, to_warehouse="_Test Warehouse - _TC", qty=10, basic_rate=100)
+		sales_order = make_sales_order(item_code=item, qty=5, rate=100)
+		pick_list = create_pick_list(sales_order.name)
+		pick_list.submit()
+
+		visible = {
+			("Customer", "_Test Customer 1", None): False,
+			("Customer", "_Test Customer 1", "Sales Order"): False,
+			("Warehouse", "_Test Warehouse 1 - _TC", None): False,
+			("Customer", sales_order.customer, None): True,
+		}
+		filters = {"company": sales_order.company, "customer": sales_order.customer}
+		self.addCleanup(frappe.set_user, "Administrator")
+
+		for (allow, value, applicable_for), expected in visible.items():
+			email = (
+				f"pick-list-query-{frappe.scrub(value)}-{frappe.scrub(applicable_for or 'all')}@example.com"
+			)
+			user = create_user(email, "Stock User").name
+			add_user_permission(allow, value, user, applicable_for=applicable_for)
+
+			frappe.set_user(user)
+			result = get_pick_list_query("Pick List", "", "name", 0, 20, filters)
+			self.assertEqual(pick_list.name in [row["name"] for row in result], expected, (allow, value))
+			frappe.set_user("Administrator")
 
 	def test_pick_list_query_refuses_a_company_that_is_not_text(self):
 		from erpnext.stock.doctype.pick_list.pick_list import get_pick_list_query
@@ -4088,3 +4391,8 @@ def deliver_bundle_from_first_of_two_warehouses(reserve_stock=0):
 	first_delivery.save()
 	first_delivery.submit()
 	return pick_list, first_delivery, other_location
+
+
+def copy_of_row(row, **values):
+	"""A new child row with the fields of `row`, placed after the existing rows."""
+	return {**row.as_dict(), "name": None, "idx": None, **values}

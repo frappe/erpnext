@@ -131,6 +131,7 @@ def _get_party_details(
 	shipping_address=None,
 	dispatch_address=None,
 	pos_profile=None,
+	contact_person=None,
 ):
 	party_details = frappe._dict(
 		set_account_and_due_date(party, account, party_type, company, posting_date, bill_date, doctype)
@@ -156,7 +157,7 @@ def _get_party_details(
 		dispatch_address,
 		ignore_permissions=ignore_permissions,
 	)
-	set_contact_details(party_details, party, party_type)
+	set_contact_details(party_details, party, party_type, contact_person)
 	set_other_values(party_details, party, party_type)
 	set_price_list(party_details, party, party_type, price_list, pos_profile, doctype)
 
@@ -280,7 +281,11 @@ def set_address_details(
 				billing_address=party_details.company_address,
 				billing_address_display=(
 					party_details.company_address_display
-					or render_address(party_details.company_address, check_permissions=False)
+					or render_address(
+						party_details.company_address,
+						check_permissions=not ignore_permissions
+						and not is_company_address(party_details.company_address, company),
+					)
 				),
 				**get_fetch_values(doctype, "billing_address", party_details.company_address),
 			)
@@ -351,8 +356,8 @@ def complete_contact_details(party_details):
 	party_details.update(contact_details)
 
 
-def set_contact_details(party_details, party, party_type):
-	party_details.contact_person = get_default_contact(party_type, party.name)
+def set_contact_details(party_details, party, party_type, contact_person=None):
+	party_details.contact_person = contact_person or get_default_contact(party_type, party.name)
 	complete_contact_details(party_details)
 
 
@@ -726,9 +731,6 @@ def get_due_date(posting_date, party_type, party, company=None, bill_date=None, 
 					due_date = get_due_date_from_template(template_name, posting_date, bill_date).strftime(
 						"%Y-%m-%d"
 					)
-	# If due date is calculated from bill_date, check this condition
-	if getdate(due_date) < getdate(posting_date):
-		due_date = posting_date
 	return due_date
 
 
@@ -769,7 +771,7 @@ def validate_due_date_with_template(posting_date, due_date, bill_date, template_
 	if not default_due_date:
 		return
 
-	if getdate(default_due_date) != getdate(posting_date) and getdate(due_date) > getdate(default_due_date):
+	if getdate(due_date) > getdate(default_due_date):
 		if frappe.db.get_single_value("Accounts Settings", "credit_controller") in frappe.get_roles():
 			party_type = "supplier" if doctype == "Purchase Invoice" else "customer"
 
@@ -1186,6 +1188,14 @@ def add_party_account(party_type, party, company, account):
 def render_address(address, check_permissions=True):
 	# nosemgrep: frappe-semgrep-rules.rules.security.frappe-codeinjection-eval -- calls a local function
 	return frappe.call(_render_address, address, check_permissions=check_permissions)
+
+
+def is_company_address(address, company):
+	# the company's own addresses render without Address read, as in frappe's get_company_address
+	return bool(company) and frappe.db.exists(
+		"Dynamic Link",
+		{"parenttype": "Address", "parent": address, "link_doctype": "Company", "link_name": company},
+	)
 
 
 def validate_party_currency_before_merging(party_type, old_party, new_party):

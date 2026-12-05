@@ -66,6 +66,11 @@ frappe.ui.form.on("Sales Order", {
 			});
 		}
 	},
+	order_type(frm) {
+		if (frm.doc.order_type !== "Maintenance" && frm.doc.skip_delivery_note) {
+			frm.set_value("skip_delivery_note", 0);
+		}
+	},
 	transaction_date(frm) {
 		prevent_past_delivery_dates(frm);
 		frm.set_value("delivery_date", "");
@@ -770,10 +775,11 @@ erpnext.selling.SalesOrderController = class SalesOrderController extends erpnex
 								? __("Internal Purchase Order")
 								: __("Inter Company Purchase Order");
 
-						this.add_inter_company_order_button(
+						this.add_inter_company_button(
 							button_label,
 							"Purchase Order",
-							"sales_order_item"
+							"sales_order_item",
+							() => this.make_inter_company_order()
 						);
 					}
 				}

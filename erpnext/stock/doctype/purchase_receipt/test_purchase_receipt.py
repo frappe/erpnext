@@ -8179,6 +8179,94 @@ class TestPurchaseReceipt(FrappeTestCase):
 		)
 
 	@change_settings(
+		"Buying Settings", {"maintain_same_rate": 0, "set_landed_cost_based_on_purchase_invoice_rate": 1}
+	)
+	def test_rate_debit_note_lowers_landed_cost(self):
+		pr, pi = make_invoiced_receipt(invoice_rate=120)
+		make_debit_note_against_invoice(pi.name, qty=-6, rate=10.5)
+
+		pr.reload()
+		self.assertEqual(get_amount_differences([pr]), [57])
+		self.assertEqual(pr.per_billed, 100)
+		self.assertEqual(
+			frappe.db.get_value(
+				"Stock Ledger Entry", {"voucher_no": pr.name, "is_cancelled": 0}, "stock_value_difference"
+			),
+			657,
+		)
+
+	@change_settings(
+		"Buying Settings", {"maintain_same_rate": 0, "set_landed_cost_based_on_purchase_invoice_rate": 1}
+	)
+	def test_rate_debit_note_on_part_of_invoiced_qty(self):
+		pr, pi = make_invoiced_receipt(invoice_rate=120)
+		make_debit_note_against_invoice(pi.name, qty=-2, rate=10.5)
+
+		self.assertEqual(get_amount_differences([pr]), [99])
+
+	@change_settings(
+		"Buying Settings", {"maintain_same_rate": 0, "set_landed_cost_based_on_purchase_invoice_rate": 0}
+	)
+	def test_rate_debit_note_leaves_receipt_cost_without_invoice_rate_landed_cost(self):
+		pr, pi = make_invoiced_receipt(invoice_rate=100)
+		make_debit_note_against_invoice(pi.name, qty=-6, rate=10.5)
+
+		self.assertEqual(get_amount_differences([pr]), [0])
+
+	@change_settings(
+		"Buying Settings", {"maintain_same_rate": 0, "set_landed_cost_based_on_purchase_invoice_rate": 1}
+	)
+	def test_debit_note_for_returned_goods_keeps_landed_cost(self):
+		pr, pi = make_invoiced_receipt(invoice_rate=120)
+		make_receipt_return(pr.name, qty=2)
+		make_debit_note_against_invoice(pi.name, qty=-2, rate=120)
+
+		self.assertEqual(get_amount_differences([pr]), [120])
+
+	@change_settings(
+		"Buying Settings", {"maintain_same_rate": 0, "set_landed_cost_based_on_purchase_invoice_rate": 1}
+	)
+	def test_receipt_return_after_debit_note_keeps_landed_cost(self):
+		pr, pi = make_invoiced_receipt(invoice_rate=120)
+		make_debit_note_against_invoice(pi.name, qty=-2, rate=120)
+		make_receipt_return(pr.name, qty=2)
+
+		self.assertEqual(get_amount_differences([pr]), [120])
+
+	@change_settings(
+		"Buying Settings", {"maintain_same_rate": 0, "set_landed_cost_based_on_purchase_invoice_rate": 1}
+	)
+	def test_debit_note_of_receipt_return_leaves_rate_debit_note_a_rate_change(self):
+		pr, pi = make_invoiced_receipt(invoice_rate=120)
+		receipt_return = make_receipt_return(pr.name, qty=2)
+		make_debit_note_against_invoice(pi.name, qty=-4, rate=10.5)
+
+		return_debit_note = make_purchase_invoice(receipt_return.name)
+		return_debit_note.items[0].rate = 120
+		return_debit_note.submit()
+
+		self.assertEqual(get_amount_differences([pr]), [78])
+
+	@change_settings(
+		"Buying Settings", {"maintain_same_rate": 0, "set_landed_cost_based_on_purchase_invoice_rate": 1}
+	)
+	def test_receipt_return_row_without_reference_skips_other_debit_notes(self):
+		from erpnext.stock.doctype.purchase_receipt.purchase_receipt import (
+			get_returned_receipts_with_invoice_debit_notes,
+		)
+
+		_, pi = make_invoiced_receipt(invoice_rate=120)
+		debit_note = make_debit_note_against_invoice(pi.name, qty=-6, rate=10.5)
+		frappe.db.set_value("Purchase Invoice Item", debit_note.items[0].name, "pr_detail", "")
+
+		receipt_return = make_receipt_return(make_purchase_receipt(qty=6, rate=100).name, qty=2)
+		frappe.db.set_value(
+			"Purchase Receipt Item", receipt_return.items[0].name, "purchase_receipt_item", ""
+		)
+
+		self.assertEqual(get_returned_receipts_with_invoice_debit_notes([receipt_return.name]), [])
+
+	@change_settings(
 		"Buying Settings", {"set_landed_cost_based_on_purchase_invoice_rate": 1, "maintain_same_rate": 0}
 	)
 	def test_srbnb_with_inclusive_tax_and_rate_change_in_pi(self):
@@ -9582,6 +9670,46 @@ def make_auto_asset_item(item_code: str, **properties) -> str:
 			**properties,
 		},
 	).name
+
+
+def get_amount_differences(receipts: list) -> list:
+	return [
+		frappe.db.get_value(
+			"Purchase Receipt Item", pr.items[0].name, "amount_difference_with_purchase_invoice"
+		)
+		for pr in receipts
+	]
+
+
+def make_invoiced_receipt(invoice_rate: float):
+	pr = make_purchase_receipt(qty=6, rate=100)
+	pi = make_purchase_invoice(pr.name)
+	pi.items[0].rate = invoice_rate
+	pi.submit()
+
+	return pr, pi
+
+
+def make_debit_note_against_invoice(purchase_invoice: str, qty: float, rate: float):
+	from erpnext.accounts.doctype.purchase_invoice.purchase_invoice import make_debit_note
+
+	debit_note = make_debit_note(purchase_invoice)
+	debit_note.items[0].qty = qty
+	debit_note.items[0].rate = rate
+	debit_note.submit()
+
+	return debit_note
+
+
+def make_receipt_return(purchase_receipt: str, qty: float):
+	from erpnext.stock.doctype.purchase_receipt.purchase_receipt import make_purchase_return
+
+	receipt_return = make_purchase_return(purchase_receipt)
+	receipt_return.items[0].qty = -qty
+	receipt_return.items[0].received_qty = -qty
+	receipt_return.submit()
+
+	return receipt_return
 
 
 def make_invoice_against_order(purchase_order: str, qty: float, rate: float):

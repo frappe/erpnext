@@ -26,6 +26,23 @@ class TestAssetValueAdjustment(unittest.TestCase):
 			"Company", "_Test Company", "capital_work_in_progress_account", "CWIP Account - _TC"
 		)
 
+	def test_asset_must_be_submitted(self):
+		from erpnext.assets.doctype.asset.test_asset import create_asset
+
+		asset = create_asset(
+			calculate_depreciation=1,
+			available_for_use_date="2026-01-01",
+			purchase_date="2026-01-01",
+			depreciation_start_date="2026-12-31",
+		)
+		self.assertRaises(
+			frappe.ValidationError,
+			make_asset_value_adjustment,
+			asset=asset.name,
+			new_asset_value=50000,
+			date=nowdate(),
+		)
+
 	def test_current_asset_value(self):
 		pr = make_purchase_receipt(item_code="Macbook Pro", qty=1, rate=100000.0, location="Test Location")
 
@@ -73,6 +90,8 @@ class TestAssetValueAdjustment(unittest.TestCase):
 			},
 		)
 		asset_doc.submit()
+		# A salvage value without a percentage stays fixed on adjustment
+		asset_doc.finance_books[0].db_set("salvage_value_percentage", 0)
 
 		first_asset_depr_schedule = get_asset_depr_schedule_doc(asset_doc.name, "Active")
 		self.assertEqual(first_asset_depr_schedule.status, "Active")
@@ -230,6 +249,8 @@ class TestAssetValueAdjustment(unittest.TestCase):
 			},
 		)
 		asset_doc.submit()
+		# A salvage value without a percentage stays fixed on adjustment
+		asset_doc.finance_books[0].db_set("salvage_value_percentage", 0)
 
 		post_depreciation_entries(getdate("2023-08-21"))
 

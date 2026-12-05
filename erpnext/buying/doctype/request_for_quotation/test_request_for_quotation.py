@@ -24,6 +24,56 @@ from erpnext.templates.pages.rfq import check_supplier_has_docname_access
 
 
 class TestRequestforQuotation(FrappeTestCase):
+	def test_supplier_gets_its_default_contact_and_email(self):
+		supplier, contact = make_supplier_with_contact(
+			"_Test RFQ Contact Supplier", "rfq.contact@example.com"
+		)
+
+		rfq = make_request_for_quotation(supplier_data=[{"supplier": supplier}], do_not_submit=True)
+
+		self.assertEqual(
+			(rfq.suppliers[0].contact, rfq.suppliers[0].email_id), (contact, "rfq.contact@example.com")
+		)
+
+		rfq = make_request_for_quotation(
+			supplier_data=[{"supplier": supplier, "email_id": "rfq.other@example.com"}],
+			do_not_submit=True,
+		)
+		rfq.save()
+
+		self.assertEqual(
+			(rfq.suppliers[0].contact, rfq.suppliers[0].email_id), (None, "rfq.other@example.com")
+		)
+
+	def test_supplier_change_refills_contact_and_email(self):
+		supplier, contact = make_supplier_with_contact(
+			"_Test RFQ Contact Supplier", "rfq.contact@example.com"
+		)
+		new_supplier, new_contact = make_supplier_with_contact(
+			"_Test RFQ New Supplier", "rfq.new@example.com"
+		)
+		rfq = make_request_for_quotation(supplier_data=[{"supplier": supplier}], do_not_submit=True)
+		# the old contact's new email is fetched on save, it must not stick to the new supplier
+		frappe.db.set_value("Contact", contact, "email_id", "rfq.changed@example.com")
+
+		rfq.suppliers[0].supplier = new_supplier
+		rfq.save()
+
+		self.assertEqual(
+			(rfq.suppliers[0].contact, rfq.suppliers[0].email_id), (new_contact, "rfq.new@example.com")
+		)
+
+		rfq = make_request_for_quotation(
+			supplier_data=[{"supplier": supplier, "email_id": "rfq.other@example.com"}], do_not_submit=True
+		)
+		rfq.suppliers[0].supplier = new_supplier
+		rfq.suppliers[0].email_id = "rfq.sent@example.com"
+		rfq.save()
+
+		self.assertEqual(
+			(rfq.suppliers[0].contact, rfq.suppliers[0].email_id), (None, "rfq.sent@example.com")
+		)
+
 	def test_rfq_qty(self):
 		rfq = make_request_for_quotation(qty=0, do_not_save=True)
 		with self.assertRaises(InvalidQtyError):
@@ -459,6 +509,53 @@ class TestRequestforQuotation(FrappeTestCase):
 		supplier_doc.reload()
 		self.assertTrue(supplier_doc.portal_users[0].user)
 
+	def test_staff_or_other_party_user_is_not_made_portal_user(self):
+		from frappe.core.doctype.user_permission.test_user_permission import create_user
+
+		supplier_doc = frappe.get_doc(
+			{
+				"doctype": "Supplier",
+				"supplier_name": "Test Supplier for RFQ Staff",
+				"supplier_group": "_Test Supplier Group",
+			}
+		).insert()
+		customer = frappe.get_doc(
+			{
+				"doctype": "Customer",
+				"customer_name": supplier_doc.name,
+				"customer_group": "_Test Customer Group",
+				"territory": "_Test Territory",
+			}
+		).insert()
+		self.assertEqual(customer.name, supplier_doc.name)
+
+		staff = create_user("rfq_staff_user@example.com", "Accounts Manager")
+		self.assertEqual(staff.user_type, "System User")
+		other_supplier_user = create_user("rfq_other_supplier_user@example.com", "Supplier").name
+		customer_user = create_user("rfq_customer_user@example.com", "Customer").name
+		for user, parenttype, parent in (
+			(other_supplier_user, "Supplier", "_Test Supplier 1"),
+			(customer_user, "Customer", customer.name),
+		):
+			frappe.new_doc(
+				"Portal User", user=user, parent=parent, parentfield="portal_users", parenttype=parenttype
+			).insert()
+
+		rfq = make_request_for_quotation(
+			supplier_data=[{"supplier": supplier_doc.name, "supplier_name": supplier_doc.supplier_name}],
+			do_not_submit=True,
+		)
+		rfq_supplier = rfq.suppliers[0]
+		for user in (staff.name, other_supplier_user, customer_user):
+			rfq_supplier.email_id = user
+			rfq.update_supplier_contact(rfq_supplier, rfq.get_link())
+
+			self.assertFalse(
+				frappe.db.exists(
+					"Portal User", {"parenttype": "Supplier", "parent": supplier_doc.name, "user": user}
+				)
+			)
+
 	@change_settings("Buying Settings", {"allow_zero_qty_in_request_for_quotation": 1})
 	def test_supplier_quotation_from_zero_qty_rfq(self):
 		rfq = make_request_for_quotation(qty=0)
@@ -528,6 +625,22 @@ def make_request_for_quotation(**args) -> "RequestforQuotation":
 			rfq.submit()
 
 	return rfq
+
+
+def make_supplier_with_contact(supplier_name, email_id):
+	supplier = frappe.get_doc(
+		{"doctype": "Supplier", "supplier_name": supplier_name, "supplier_group": "_Test Supplier Group"}
+	).insert(ignore_if_duplicate=True)
+	contact = frappe.get_doc(
+		{
+			"doctype": "Contact",
+			"first_name": supplier_name,
+			"is_primary_contact": 1,
+			"email_ids": [{"email_id": email_id, "is_primary": 1}],
+			"links": [{"link_doctype": "Supplier", "link_name": supplier.name}],
+		}
+	).insert()
+	return supplier.name, contact.name
 
 
 def get_supplier_data():

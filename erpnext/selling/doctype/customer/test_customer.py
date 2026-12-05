@@ -32,6 +32,24 @@ class TestCustomer(FrappeTestCase):
 		if frappe.db.exists("Customer", "_Test Customer"):
 			set_credit_limit("_Test Customer", "_Test Company", 0)
 
+	def test_primary_address_text_follows_primary_address(self):
+		address = frappe.get_doc(
+			{
+				"doctype": "Address",
+				"address_type": "Billing",
+				"address_line1": "Address line 1",
+				"address_title": "_Test Primary Address Title",
+				"city": "Lagos",
+				"country": "Nigeria",
+				"links": [{"link_doctype": "Customer", "link_name": "_Test Customer 2"}],
+			}
+		).insert()
+		customer = frappe.get_doc("Customer", "_Test Customer 2")
+		customer.customer_primary_address = address.name
+		customer.save()
+
+		self.assertIn("Address line 1", customer.primary_address)
+
 	def test_get_customer_group_details(self):
 		doc = frappe.new_doc("Customer Group")
 		doc.customer_group_name = "_Testing Customer Group"

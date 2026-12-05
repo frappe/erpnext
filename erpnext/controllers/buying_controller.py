@@ -5,7 +5,7 @@
 import frappe
 from frappe import ValidationError, _, msgprint
 from frappe.contacts.doctype.address.address import render_address
-from frappe.query_builder.functions import Abs, Sum
+from frappe.query_builder.functions import Abs, Max, Sum
 from frappe.utils import cint, flt, get_link_to_form, getdate
 from frappe.utils.data import nowtime
 
@@ -28,6 +28,7 @@ from erpnext.controllers.subcontracting_controller import SubcontractingControll
 from erpnext.setup.doctype.terms_and_conditions.terms_and_conditions import validate_terms_and_conditions
 from erpnext.setup.utils import get_exchange_rate
 from erpnext.stock.doctype.item.item import validate_item_uoms
+from erpnext.stock.doctype.item_manufacturer.item_manufacturer import _get_item_manufacturer_part_no
 from erpnext.stock.doctype.serial_no.serial_no import get_serial_nos
 from erpnext.stock.get_item_details import get_conversion_factor
 from erpnext.stock.utils import _get_incoming_rate
@@ -51,6 +52,7 @@ class BuyingController(SubcontractingController):
 			self.supplier_name = frappe.db.get_value("Supplier", self.supplier, "supplier_name")
 
 		self.validate_items()
+		self.set_manufacturer_part_no()
 		validate_item_uoms(self.get("items"))
 		self.set_received_qty()
 		self.set_qty_as_per_stock_uom()
@@ -84,6 +86,34 @@ class BuyingController(SubcontractingController):
 			self.update_valuation_rate()
 			self.sync_accepted_packages()
 			self.set_serial_and_batch_bundle()
+
+	def set_manufacturer_part_no(self):
+		"""As in the form, a part number left as it was follows a changed manufacturer that has one."""
+		before_save = self.get_doc_before_save()
+		if not before_save:
+			return
+
+		saved_rows = {row.name: row for row in before_save.get("items")}
+		for row in self.get("items"):
+			saved_row = saved_rows.get(row.name)
+			if (
+				saved_row
+				and row.manufacturer
+				and row.manufacturer != saved_row.manufacturer
+				and row.manufacturer_part_no == saved_row.manufacturer_part_no
+				and not frappe.db.exists(
+					"Item Manufacturer",
+					{
+						"item_code": row.item_code,
+						"manufacturer": row.manufacturer,
+						"manufacturer_part_no": row.manufacturer_part_no,
+					},
+				)
+			):
+				row.manufacturer_part_no = (
+					_get_item_manufacturer_part_no(row.item_code, row.manufacturer)
+					or row.manufacturer_part_no
+				)
 
 	def onload(self):
 		super().onload()
@@ -421,8 +451,10 @@ class BuyingController(SubcontractingController):
 					company_address=self.get("billing_address"),
 					fetch_payment_terms_template=not self.get("ignore_default_payment_terms_template"),
 					ignore_permissions=self.flags.ignore_permissions,
+					contact_person=self.get("contact_person"),
 				)
 			)
+			self.set_contact_details()
 
 		self.set_missing_item_details(for_validate)
 
@@ -609,16 +641,25 @@ class BuyingController(SubcontractingController):
 		return [d.item_code for d in self.items if d.is_fixed_asset]
 
 	def set_landed_cost_voucher_amount(self):
+		landed_costs = self.get_landed_cost_by_receipt_row()
 		for d in self.get("items"):
-			lc_voucher_data = frappe.db.sql(
-				"""select sum(applicable_charges), cost_center
-				from `tabLanded Cost Item`
-				where docstatus = 1 and purchase_receipt_item = %s and receipt_document = %s""",
-				(d.name, self.name),
+			amount, cost_center = landed_costs.get(d.name, (0.0, None))
+			d.landed_cost_voucher_amount = amount
+			if not d.cost_center and cost_center:
+				d.db_set("cost_center", cost_center)
+
+	def get_landed_cost_by_receipt_row(self):
+		lcv_item = frappe.qb.DocType("Landed Cost Item")
+		rows = (
+			frappe.qb.from_(lcv_item)
+			.select(
+				lcv_item.purchase_receipt_item, Sum(lcv_item.applicable_charges), Max(lcv_item.cost_center)
 			)
-			d.landed_cost_voucher_amount = lc_voucher_data[0][0] if lc_voucher_data else 0.0
-			if not d.cost_center and lc_voucher_data and lc_voucher_data[0][1]:
-				d.db_set("cost_center", lc_voucher_data[0][1])
+			.where((lcv_item.docstatus == 1) & (lcv_item.receipt_document == self.name))
+			.groupby(lcv_item.purchase_receipt_item)
+		).run(as_list=True)
+
+		return {row: (amount, cost_center) for row, amount, cost_center in rows}
 
 	def validate_from_warehouse(self):
 		for item in self.get("items"):

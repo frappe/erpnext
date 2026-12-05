@@ -108,6 +108,7 @@ class UnreconcilePayment(Document):
 				alloc.account,
 				alloc.party_type,
 				alloc.party,
+				update_payment_schedule=True,
 			)
 
 			frappe.db.set_value("Unreconcile Payment Entries", alloc.name, "unlinked", True)
@@ -376,7 +377,7 @@ def get_linked_advances(company, docname):
 	)
 
 
-@frappe.whitelist()
+@frappe.whitelist(methods=["POST"])
 def create_unreconcile_doc_for_selection(selections=None):
 	if selections:
 		selections = json.loads(selections)

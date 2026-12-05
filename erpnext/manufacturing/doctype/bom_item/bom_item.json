@@ -159,6 +159,7 @@
    "label": "Stock Qty",
    "oldfieldname": "stock_qty",
    "oldfieldtype": "Currency",
+   "print_hide": 1,
    "read_only": 1
   },
   {
@@ -174,7 +175,8 @@
    "fieldname": "conversion_factor",
    "fieldtype": "Float",
    "label": "Conversion Factor",
-   "precision": "9"
+   "precision": "9",
+   "print_hide": 1
   },
   {
    "fieldname": "rate_amount_section",
@@ -244,14 +246,16 @@
    "default": "0",
    "fieldname": "allow_alternative_item",
    "fieldtype": "Check",
-   "label": "Allow Alternative Item"
+   "label": "Allow Alternative Item",
+   "print_hide": 1
   },
   {
    "default": "0",
    "fetch_from": "item_code.include_item_in_manufacturing",
    "fieldname": "include_item_in_manufacturing",
    "fieldtype": "Check",
-   "label": "Include Item In Manufacturing"
+   "label": "Include Item In Manufacturing",
+   "print_hide": 1
   },
   {
    "fieldname": "original_item",
@@ -259,6 +263,7 @@
    "hidden": 1,
    "label": "Original Item",
    "options": "Item",
+   "print_hide": 1,
    "read_only": 1
   },
   {
@@ -279,13 +284,15 @@
    "default": "0",
    "fieldname": "sourced_by_supplier",
    "fieldtype": "Check",
-   "label": "Sourced by Supplier"
+   "label": "Sourced by Supplier",
+   "print_hide": 1
   },
   {
    "default": "0",
    "fieldname": "do_not_explode",
    "fieldtype": "Check",
-   "label": "Do Not Explode"
+   "label": "Do Not Explode",
+   "print_hide": 1
   },
   {
    "default": "0",
@@ -293,6 +300,7 @@
    "fieldname": "is_stock_item",
    "fieldtype": "Check",
    "label": "Is Stock Item",
+   "print_hide": 1,
    "read_only": 1
   }
  ],
@@ -300,7 +308,7 @@
  "index_web_pages_for_search": 1,
  "istable": 1,
  "links": [],
- "modified": "2026-08-07 17:31:31.732720",
+ "modified": "2026-12-04 22:00:00.000000",
  "modified_by": "Administrator",
  "module": "Manufacturing",
  "name": "BOM Item",

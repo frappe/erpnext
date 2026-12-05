@@ -93,6 +93,20 @@ class TestAssetMaintenance(unittest.TestCase):
 			getdate(asset_maintenance.asset_maintenance_tasks[0].next_due_date), add_months(getdate(), 1)
 		)
 
+	def test_next_due_date_follows_a_changed_periodicity(self):
+		asset_maintenance = self.make_asset_maintenance(get_maintenance_tasks()[:1])
+		task = asset_maintenance.asset_maintenance_tasks[0]
+		task.periodicity = "Yearly"
+		asset_maintenance.save()
+
+		self.assertEqual(getdate(task.next_due_date), add_months(getdate(task.start_date), 12))
+
+		asset_maintenance.reload()
+		task = asset_maintenance.asset_maintenance_tasks[0]
+		task.last_completion_date = add_days(nowdate(), 1)
+		asset_maintenance.save()
+		self.assertEqual(getdate(task.next_due_date), add_months(getdate(task.last_completion_date), 12))
+
 	def test_asset_is_in_maintenance_while_a_due_log_is_open(self):
 		from erpnext.assets.doctype.asset.asset import update_maintenance_status
 

@@ -293,11 +293,17 @@ def update_bin_details(args, out, doc):
 		out.update(_get_bin_details(args.item_code, args.get("from_warehouse") if is_permitted else None))
 
 	elif out.get("warehouse"):
-		bin_details = _get_bin_details(
-			args.item_code, out.warehouse, args.company, include_child_warehouses=True
-		)
+		company = args.company if needs_company_total_stock(args) else None
+		bin_details = _get_bin_details(args.item_code, out.warehouse, company, include_child_warehouses=True)
 
 		out.update(bin_details)
+
+
+def needs_company_total_stock(args):
+	if not args.get("child_doctype"):
+		return True
+
+	return frappe.get_meta(args.child_doctype).has_field("company_total_stock")
 
 
 def update_stock(ctx, out, doc=None, has_locked_rate=False):
@@ -732,7 +738,9 @@ def get_basic_details(args, item, overwrite_warehouse=True):
 		).get("conversion_factor")
 
 	args.conversion_factor = out.conversion_factor
-	out.stock_qty = out.qty * out.conversion_factor
+	out.stock_qty = flt(
+		out.qty * out.conversion_factor, frappe.get_precision(f"{args.doctype} Item", "stock_qty")
+	)
 	args.stock_qty = out.stock_qty
 
 	# calculate last purchase rate
@@ -1084,7 +1092,11 @@ def calculate_service_end_date(args, item=None):
 		account = "deferred_expense_account"
 
 	service_start_date = args.service_start_date if args.service_start_date else args.transaction_date
-	service_end_date = add_months(service_start_date, item.get(no_of_months))
+	months = cint(item.get(no_of_months))
+	service_end_date = add_months(service_start_date, months)
+	# The end date is inclusive, so 12 months from 1 Apr end on 31 Mar.
+	if months > 0:
+		service_end_date = add_days(service_end_date, -1)
 	deferred_detail = {"service_start_date": service_start_date, "service_end_date": service_end_date}
 	deferred_detail[enable_deferred] = item.get(enable_deferred)
 	deferred_detail[account] = get_default_deferred_account(args, item, fieldname=account)
@@ -1588,8 +1600,12 @@ def validate_conversion_rate(args, meta):
 		args.conversion_rate = 1.0
 
 	if not args.ignore_conversion_rate and args.conversion_rate == 1 and args.currency != company_currency:
+		exchange_rate_side = (
+			"for_selling" if (args.parenttype or args.doctype) in sales_doctypes else "for_buying"
+		)
 		args.conversion_rate = (
-			get_exchange_rate(args.currency, company_currency, args.transaction_date, "for_buying") or 1.0
+			get_exchange_rate(args.currency, company_currency, args.transaction_date, exchange_rate_side)
+			or 1.0
 		)
 
 	# validate currency conversion rate

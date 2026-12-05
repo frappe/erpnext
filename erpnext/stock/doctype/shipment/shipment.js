@@ -283,11 +283,10 @@ frappe.ui.form.on("Shipment", {
 		}
 	},
 	set_company_contact: function (frm, delivery_type) {
-		frappe.db.get_value(
-			"User",
-			{ name: frappe.session.user },
-			["full_name", "email", "phone", "mobile_no"],
-			(r) => {
+		frappe.call({
+			method: "erpnext.stock.doctype.shipment.shipment.get_company_contact",
+			args: { user: frappe.session.user },
+			callback: ({ message: r }) => {
 				if (!(r.full_name && r.email && (r.phone || r.mobile_no))) {
 					if (delivery_type == "Delivery") {
 						frm.set_value("delivery_company", "");
@@ -324,8 +323,8 @@ frappe.ui.form.on("Shipment", {
 						frm.set_value("pickup_contact_email", r.email);
 					}
 				}
-			}
-		);
+			},
+		});
 		frm.set_value("pickup_contact_person", frappe.session.user);
 	},
 	pickup_company: function (frm) {

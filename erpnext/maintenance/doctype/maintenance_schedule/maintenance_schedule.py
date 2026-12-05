@@ -265,6 +265,7 @@ class MaintenanceSchedule(TransactionBase):
 		return len(self.schedules) != sum(d.no_of_visits for d in self.items)
 
 	def validate(self):
+		self.set_customer_details()
 		self.validate_end_date_visits()
 		self.validate_maintenance_detail()
 		self.validate_sales_order()

@@ -4,6 +4,7 @@
 
 from collections import defaultdict
 from itertools import chain
+from urllib.parse import urlencode
 
 import frappe
 from frappe import _
@@ -100,11 +101,10 @@ class SalesPerson(NestedSet):
 		).run(as_dict=True)
 
 		if query:
+			customers_url = f"{get_url_to_list('Customer')}?{urlencode({'sales_person': self.name})}"
 			frappe.throw(
 				_("The Sales Person is linked with {0}").format(
-					frappe.bold(
-						f"""<a href="{get_url_to_list("Customer")}?sales_person={self.name}">{"Customers"}</a>"""
-					)
+					frappe.bold(f"""<a href="{customers_url}">{"Customers"}</a>""")
 				)
 			)
 
