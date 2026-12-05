@@ -367,7 +367,6 @@ def on_doctype_update():
 			index_name="sabb_active_item_wh",
 			where="is_cancelled = 0",
 		)
-		return
 
 	frappe.db.add_index("Serial and Batch Bundle", ["voucher_no", "voucher_type"])
 
