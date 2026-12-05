@@ -3,29 +3,29 @@ frappe.listview_settings["Asset"] = {
 	has_indicator_for_draft: 1,
 	get_indicator: function (doc) {
 		if (doc.status === "Fully Depreciated") {
-			return [__("Fully Depreciated"), "green", "status,=,Fully Depreciated"];
+			return [__("Fully Depreciated", null, "Asset"), "green", "status,=,Fully Depreciated"];
 		} else if (doc.status === "Partially Depreciated") {
-			return [__("Partially Depreciated"), "grey", "status,=,Partially Depreciated"];
+			return [__("Partially Depreciated", null, "Asset"), "grey", "status,=,Partially Depreciated"];
 		} else if (doc.status === "Sold") {
-			return [__("Sold"), "green", "status,=,Sold"];
+			return [__("Sold", null, "Asset"), "green", "status,=,Sold"];
 		} else if (doc.status === "Work In Progress") {
-			return [__("Work In Progress"), "orange", "status,=,Work In Progress"];
+			return [__("Work In Progress", null, "Asset"), "orange", "status,=,Work In Progress"];
 		} else if (doc.status === "Capitalized") {
-			return [__("Capitalized"), "grey", "status,=,Capitalized"];
+			return [__("Capitalized", null, "Asset"), "grey", "status,=,Capitalized"];
 		} else if (doc.status === "Scrapped") {
-			return [__("Scrapped"), "grey", "status,=,Scrapped"];
+			return [__("Scrapped", null, "Asset"), "grey", "status,=,Scrapped"];
 		} else if (doc.status === "In Maintenance") {
-			return [__("In Maintenance"), "orange", "status,=,In Maintenance"];
+			return [__("In Maintenance", null, "Asset"), "orange", "status,=,In Maintenance"];
 		} else if (doc.status === "Out of Order") {
-			return [__("Out of Order"), "grey", "status,=,Out of Order"];
+			return [__("Out of Order", null, "Asset"), "grey", "status,=,Out of Order"];
 		} else if (doc.status === "Issue") {
-			return [__("Issue"), "orange", "status,=,Issue"];
+			return [__("Issue", null, "Asset"), "orange", "status,=,Issue"];
 		} else if (doc.status === "Receipt") {
-			return [__("Receipt"), "green", "status,=,Receipt"];
+			return [__("Receipt", null, "Asset"), "green", "status,=,Receipt"];
 		} else if (doc.status === "Submitted") {
-			return [__("Submitted"), "blue", "status,=,Submitted"];
+			return [__("Submitted", null, "Asset"), "blue", "status,=,Submitted"];
 		} else if (doc.status === "Draft" || doc.docstatus === 0) {
-			return [__("Draft"), "red", "status,=,Draft"];
+			return [__("Draft", null, "Asset"), "red", "status,=,Draft"];
 		}
 	},
 	onload: function (me) {
