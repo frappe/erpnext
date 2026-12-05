@@ -277,7 +277,12 @@ class SalesOrder(SellingController):
 	def reset_skip_delivery_note(self):
 		"""Clear the flag carried over when the order type changes from Maintenance."""
 		previous = self.get_doc_before_save()
-		if previous and previous.order_type == "Maintenance" and self.order_type != "Maintenance":
+		if (
+			previous
+			and previous.skip_delivery_note
+			and previous.order_type == "Maintenance"
+			and self.order_type != "Maintenance"
+		):
 			self.skip_delivery_note = 0
 
 	def set_has_unit_price_items(self):
