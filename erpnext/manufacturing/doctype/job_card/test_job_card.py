@@ -5722,6 +5722,9 @@ class TestJobCard(ERPNextTestSuite):
 		job_card.save()
 		self.assertEqual(job_card.process_loss_qty, 1)
 
+		job_card.pending_qty = -1
+		self.assertRaises(frappe.NonNegativeError, job_card.save)
+
 	@ERPNextTestSuite.change_settings("Manufacturing Settings", {"disable_capacity_planning": 1})
 	def test_job_card_with_materials_partly_transferred_cannot_be_submitted(self):
 		workstation = make_jc_review_workstation()
