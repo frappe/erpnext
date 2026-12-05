@@ -7,9 +7,13 @@ frappe.listview_settings["Journal Entry"] = {
 			return [__("Cancelled", "grey", "docstatus,=,2")];
 		} else if (doc.docstatus === 1) {
 			if (doc.reversal_of && doc.voucher_type == "Exchange Rate Revaluation") {
-				return [__("Reversal Of Exchange Rate Revaluation"), "blue"];
+				return [__("Reversal Of Exchange Rate Revaluation", null, "Journal Entry"), "blue"];
 			}
-			return [__(doc.voucher_type), "blue", `voucher_type,=,${doc.voucher_type}`];
+			return [
+				__(doc.voucher_type, null, "Journal Entry"),
+				"blue",
+				`voucher_type,=,${doc.voucher_type}`,
+			];
 		}
 	},
 };
