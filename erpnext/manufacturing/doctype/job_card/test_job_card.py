@@ -2471,34 +2471,7 @@ class TestJobCard(FrappeTestCase):
 			(operation_row.actual_operation_time, operation_row.actual_operating_cost), (60, 600)
 		)
 
-<<<<<<< HEAD
 	@change_settings("Manufacturing Settings", {"disable_capacity_planning": 1})
-=======
-	@ERPNextTestSuite.change_settings("Manufacturing Settings", {"disable_capacity_planning": 1})
-	def test_timer_actions_without_a_time_use_now(self):
-		workstation = make_jc_review_workstation()
-		operation = make_jc_review_operation(workstation)
-		wo = make_jc_review_work_order(
-			make_jc_review_item(),
-			[{"item_code": make_jc_review_item(), "qty": 1}],
-			[{"operation": operation, "workstation": workstation, "time_in_mins": 60}],
-			skip_transfer=1,
-		)
-		job_card = get_jc_review_job_cards(wo.name)[0]
-		job_card.start_timer()
-		job_card.reload()
-		self.assertEqual([bool(log.to_time) for log in job_card.time_logs], [False])
-
-		job_card.pause_job()
-		job_card.reload()
-		self.assertEqual([bool(log.to_time) for log in job_card.time_logs], [True])
-		self.assertRaises(frappe.ValidationError, job_card.start_timer)
-
-		job_card.resume_job()
-		job_card.reload()
-		self.assertEqual([bool(log.to_time) for log in job_card.time_logs], [True, False])
-
-	@ERPNextTestSuite.change_settings("Manufacturing Settings", {"disable_capacity_planning": 1})
 	def test_job_card_inserted_without_items_gets_them(self):
 		workstation = make_jc_review_workstation()
 		operation = make_jc_review_operation(workstation)
@@ -2517,88 +2490,7 @@ class TestJobCard(FrappeTestCase):
 			[(raw_material, "Nos", "Products")],
 		)
 
-	@ERPNextTestSuite.change_settings("Manufacturing Settings", {"disable_capacity_planning": 1})
-	def test_job_card_inserted_for_a_repeated_operation_gets_only_its_row_materials(self):
-		workstation = make_jc_review_workstation()
-		operation = make_jc_review_operation(workstation)
-		first_material, second_material = make_jc_review_item(), make_jc_review_item()
-		operation_row = {"operation": operation, "workstation": workstation, "time_in_mins": 60}
-		wo = make_jc_review_work_order(
-			make_jc_review_item(),
-			[
-				{"item_code": first_material, "qty": 1, "operation": operation, "operation_row_id": 1},
-				{"item_code": second_material, "qty": 1, "operation": operation, "operation_row_id": 2},
-			],
-			[operation_row, dict(operation_row)],
-			transfer_material_against="Job Card",
-		)
-
-		job_card = reinsert_jc_review_job_card_without_items(get_jc_review_job_cards(wo.name)[1])
-
-		self.assertEqual(job_card.operation_row_id, 2)
-		self.assertEqual([row.item_code for row in job_card.items], [second_material])
-
-	@ERPNextTestSuite.change_settings("Manufacturing Settings", {"disable_capacity_planning": 1})
-	def test_job_card_moved_to_another_operation_gets_its_materials(self):
-		workstation = make_jc_review_workstation()
-		first_operation = make_jc_review_operation(workstation)
-		second_operation = make_jc_review_operation(workstation)
-		first_material, second_material = make_jc_review_item(), make_jc_review_item()
-		wo = make_jc_review_work_order(
-			make_jc_review_item(),
-			[
-				{"item_code": first_material, "qty": 1, "operation": first_operation, "operation_row_id": 1},
-				{
-					"item_code": second_material,
-					"qty": 1,
-					"operation": second_operation,
-					"operation_row_id": 2,
-				},
-			],
-			[
-				{"operation": first_operation, "workstation": workstation, "time_in_mins": 60},
-				{"operation": second_operation, "workstation": workstation, "time_in_mins": 60},
-			],
-			transfer_material_against="Job Card",
-		)
-		first_card, second_card = get_jc_review_job_cards(wo.name)
-		frappe.delete_doc("Job Card", second_card.name)
-
-		first_card.operation = second_operation
-		first_card.operation_id = second_card.operation_id
-		first_card.for_quantity = 5
-		first_card.save()
-
-		self.assertEqual(first_card.operation_row_id, 2)
-		self.assertEqual([row.item_code for row in first_card.items], [second_material])
-
-	@ERPNextTestSuite.change_settings("Manufacturing Settings", {"disable_capacity_planning": 1})
-	def test_pending_qty_cannot_exceed_what_is_left(self):
-		workstation = make_jc_review_workstation()
-		operation = make_jc_review_operation(workstation)
-		wo = make_jc_review_work_order(
-			make_jc_review_item(),
-			[{"item_code": make_jc_review_item(), "qty": 1}],
-			[{"operation": operation, "workstation": workstation, "time_in_mins": 60}],
-			skip_transfer=1,
-		)
-
-		job_card = get_jc_review_job_cards(wo.name)[0]
-		job_card.append("time_logs", jc_review_log("2031-03-06 08:00:00", 60, 8))
-		job_card.pending_qty = 5
-		self.assertRaisesRegex(frappe.ValidationError, "cannot be more than", job_card.save)
-
-		job_card.reload()
-		job_card.append("time_logs", jc_review_log("2031-03-06 08:00:00", 60, 8))
-		job_card.pending_qty = 1
-		job_card.save()
-		self.assertEqual(job_card.process_loss_qty, 1)
-
-		job_card.pending_qty = -1
-		self.assertRaises(frappe.NonNegativeError, job_card.save)
-
-	@ERPNextTestSuite.change_settings("Manufacturing Settings", {"disable_capacity_planning": 1})
->>>>>>> 2c97aaf (test: job card inserted without items gets them)
+	@change_settings("Manufacturing Settings", {"disable_capacity_planning": 1})
 	def test_job_card_with_materials_partly_transferred_cannot_be_submitted(self):
 		workstation = make_jc_review_workstation()
 		operation = make_jc_review_operation(workstation)
