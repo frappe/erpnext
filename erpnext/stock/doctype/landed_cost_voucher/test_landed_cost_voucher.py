@@ -1125,29 +1125,42 @@ class TestLandedCostVoucher(ERPNextTestSuite):
 		if not frappe.db.exists("Item", "Macbook Pro"):
 			create_fixed_asset_item()
 
-		pr = make_purchase_receipt(item_code="Macbook Pro", qty=1, rate=50000)
-
-		# check if draft asset was created
-		assets = frappe.db.get_all("Asset", filters={"purchase_receipt": pr.name})
-		self.assertEqual(len(assets), 1)
-
-		lcv = make_landed_cost_voucher(
-			company=pr.company,
-			receipt_document_type="Purchase Receipt",
-			receipt_document=pr.name,
-			charges=80,
-			expense_account="Expenses Included In Valuation - _TC",
+		frappe.db.set_value(
+			"Asset Category Account",
+			{"parent": "Computers", "company_name": "_Test Company"},
+			"capital_work_in_progress_account",
+			"CWIP Account - _TC",
 		)
 
-		lcv.save()
-		lcv.submit()
+		receipts = (
+			make_purchase_receipt(item_code="Macbook Pro", qty=1, rate=50000),
+			make_purchase_invoice(
+				item_code="Macbook Pro", qty=1, rate=50000, update_stock=1, location="Test Location"
+			),
+		)
+		for receipt in receipts:
+			# check if draft asset was created
+			assets = frappe.db.get_all("Asset", filters={frappe.scrub(receipt.doctype): receipt.name})
+			self.assertEqual(len(assets), 1)
 
-		# lcv updates amount in draft asset
-		self.assertEqual(frappe.db.get_value("Asset", assets[0].name, "net_purchase_amount"), 50080)
+			lcv = make_landed_cost_voucher(
+				company=receipt.company,
+				receipt_document_type=receipt.doctype,
+				receipt_document=receipt.name,
+				charges=80,
+				expense_account="Expenses Included In Valuation - _TC",
+			)
 
-		# tear down
-		lcv.cancel()
-		pr.cancel()
+			lcv.save()
+			lcv.submit()
+
+			# lcv updates amount in draft asset
+			self.assertEqual(frappe.db.get_value("Asset", assets[0].name, "net_purchase_amount"), 50080)
+
+			lcv.cancel()
+			self.assertEqual(frappe.db.get_value("Asset", assets[0].name, "net_purchase_amount"), 50000)
+
+			receipt.reload().cancel()
 
 	def test_landed_cost_voucher_with_serial_batch_for_legacy_pr(self):
 		from erpnext.stock.doctype.item.test_item import make_item
