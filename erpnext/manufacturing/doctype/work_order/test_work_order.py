@@ -6404,21 +6404,7 @@ class TestWorkOrder(ERPNextTestSuite):
 		test_stock_entry.make_stock_entry(item_code=fabric, target=warehouse, qty=20, basic_rate=100)
 		wo = make_ironing_work_order(fg_bom)
 
-		stitching_jc = frappe.db.get_value(
-			"Job Card", {"work_order": wo.name, "operation": "Test S2S Stitching"}
-		)
-		frappe.get_doc(make_stock_entry_from_jc(stitching_jc)).submit()
-		stitching_jc = frappe.get_doc("Job Card", stitching_jc)
-		stitching_jc.append(
-			"time_logs",
-			{
-				"from_time": "2024-01-01 08:00:00",
-				"to_time": "2024-01-01 09:00:00",
-				"completed_qty": stitching_jc.for_quantity,
-			},
-		)
-		stitching_jc.submit()
-		frappe.get_doc(stitching_jc.make_stock_entry_for_semi_fg_item()).submit()
+		complete_stitching(wo.name)
 		sent = send_ironing_to_subcontractor(wo.name, warehouse)
 
 		def update_and_get_reservation():
@@ -6439,6 +6425,7 @@ class TestWorkOrder(ERPNextTestSuite):
 		frappe.flags.args = None
 		self.assertEqual(update_and_get_reservation(), [("Reserved", 0)])
 
+	@ERPNextTestSuite.change_settings("Buying Settings", {"allow_multiple_items": 1})
 	@ERPNextTestSuite.change_settings(
 		"Stock Settings", {"enable_stock_reservation": 1, "allow_negative_stock": 0}
 	)
@@ -6484,6 +6471,27 @@ class TestWorkOrder(ERPNextTestSuite):
 
 		# 6 moved to WIP and 2 at the subcontractor
 		self.assertEqual(get_reservation_transferred_qty(wo.name, fabric), 8)
+
+	@ERPNextTestSuite.change_settings(
+		"Stock Settings", {"enable_stock_reservation": 1, "allow_negative_stock": 0}
+	)
+	def test_send_to_subcontractor_frees_a_semi_finished_good_reserved_in_its_own_warehouse(self):
+		stitched_warehouse = create_warehouse("Test S2S Stitched WH", company="_Test Company")
+		fabric, stitched, fg_bom = make_subcontracted_ironing_bom(stitched_warehouse=stitched_warehouse)
+		test_stock_entry.make_stock_entry(item_code=fabric, target="Stores - _TC", qty=20, basic_rate=100)
+		wo = make_ironing_work_order(fg_bom)
+		complete_stitching(wo.name)
+
+		sent = send_ironing_to_subcontractor(wo.name, stitched_warehouse)
+		sre = frappe.get_doc(
+			"Stock Reservation Entry",
+			{"voucher_no": wo.name, "item_code": stitched, "warehouse": stitched_warehouse, "docstatus": 1},
+		)
+		self.assertEqual((sre.status, sre.transferred_qty), ("Closed", 10))
+
+		sent.cancel()
+		sre.reload()
+		self.assertEqual((sre.status, sre.transferred_qty), ("Reserved", 0))
 
 	def test_subcontracting_order_takes_over_the_subcontracted_operation_inputs(self):
 		from erpnext.stock.doctype.warehouse.test_warehouse import create_warehouse
@@ -11104,7 +11112,7 @@ def make_operation(**kwargs):
 	return operation_doc
 
 
-def make_subcontracted_ironing_bom(ironing_uses_fabric=False):
+def make_subcontracted_ironing_bom(ironing_uses_fabric=False, stitched_warehouse=None):
 	"""T-Shirt BOM: internal Stitching makes the Stitched Shirt, then Ironing is subcontracted."""
 	company = "_Test Company"
 
@@ -11170,6 +11178,7 @@ def make_subcontracted_ironing_bom(ironing_uses_fabric=False):
 			"bom_no": sfg_bom.name,
 			"time_in_mins": 60,
 			"sequence_id": 1,
+			"fg_warehouse": stitched_warehouse,
 		},
 	)
 	fg_bom.append(
@@ -11184,6 +11193,7 @@ def make_subcontracted_ironing_bom(ironing_uses_fabric=False):
 			"bom_no": tshirt_from_stitched.name,
 			"time_in_mins": 60,
 			"sequence_id": 2,
+			"source_warehouse": stitched_warehouse,
 		},
 	)
 	fg_bom.append("items", {"item_code": stitched, "qty": 1, "operation_row_id": 2})
@@ -11193,6 +11203,23 @@ def make_subcontracted_ironing_bom(ironing_uses_fabric=False):
 	fg_bom.submit()
 
 	return fabric, stitched, fg_bom
+
+
+def complete_stitching(work_order):
+	"""Move the Fabric to WIP, finish the Stitching Job Card and make the Stitched Shirt."""
+	job_card = frappe.db.get_value("Job Card", {"work_order": work_order, "operation": "Test S2S Stitching"})
+	frappe.get_doc(make_stock_entry_from_jc(job_card)).submit()
+	job_card = frappe.get_doc("Job Card", job_card)
+	job_card.append(
+		"time_logs",
+		{
+			"from_time": "2024-01-01 08:00:00",
+			"to_time": "2024-01-01 09:00:00",
+			"completed_qty": job_card.for_quantity,
+		},
+	)
+	job_card.submit()
+	frappe.get_doc(job_card.make_stock_entry_for_semi_fg_item()).submit()
 
 
 def make_ironing_work_order(fg_bom):
