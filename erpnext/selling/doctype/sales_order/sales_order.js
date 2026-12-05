@@ -19,6 +19,7 @@ frappe.ui.form.on("Sales Order", {
 			"Payment Entry": "Payment",
 			"Work Order": "Work Order",
 			"Production Plan": "Production Plan",
+			"Maintenance Schedule": "Maintenance Schedule",
 		};
 		frm.add_fetch("customer", "tax_id", "tax_id");
 
