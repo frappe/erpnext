@@ -30,10 +30,7 @@ from erpnext.stock.doctype.purchase_receipt.purchase_receipt import (
 )
 
 
-<<<<<<< HEAD
 class TestPurchaseOrder(FrappeTestCase):
-=======
-class TestPurchaseOrder(ERPNextTestSuite):
 	def test_service_qty_and_finished_good_qty_stay_in_step(self):
 		from erpnext.manufacturing.doctype.production_plan.test_production_plan import make_bom
 		from erpnext.subcontracting.doctype.subcontracting_bom.test_subcontracting_bom import (
@@ -66,11 +63,6 @@ class TestPurchaseOrder(ERPNextTestSuite):
 				po.save()
 				self.assertEqual((po.items[0].fg_item_qty, po.items[0].qty), expected)
 
-<<<<<<< HEAD
->>>>>>> 6786885 (test: service qty and finished good qty stay in step)
-=======
-	@ERPNextTestSuite.change_settings("Buying Settings", {"allow_multiple_items": 1})
->>>>>>> 0da407e (test: new subcontracted row without qty or UOM gets its qty)
 	def test_purchase_order_qty(self):
 		po = create_purchase_order(qty=1, do_not_save=True)
 

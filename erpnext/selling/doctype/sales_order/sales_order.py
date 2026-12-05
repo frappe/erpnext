@@ -41,7 +41,6 @@ from erpnext.selling.doctype.customer.customer import (
 	check_credit_limit,
 	is_sales_order_credit_check_bypassed,
 )
-<<<<<<< HEAD
 from erpnext.setup.doctype.item_group.item_group import get_item_group_defaults
 from erpnext.stock.doctype.item.item import get_item_defaults
 from erpnext.stock.doctype.stock_reservation_entry.stock_reservation_entry import (
@@ -51,18 +50,6 @@ from erpnext.stock.doctype.stock_reservation_entry.stock_reservation_entry impor
 )
 from erpnext.stock.get_item_details import _get_bin_details, get_default_bom, get_price_list_rate
 from erpnext.stock.stock_balance import get_reserved_qty, update_bin_qty
-=======
-from erpnext.selling.doctype.sales_order.services.delivery_schedule import DeliveryScheduleService
-from erpnext.selling.doctype.sales_order.services.reservation import SalesOrderStockReservation
-from erpnext.selling.doctype.sales_order.services.status import StatusService
-from erpnext.selling.doctype.sales_order.services.subcontracting import SubcontractingService
-from erpnext.stock.doctype.packed_item.packed_item import make_packing_list
-from erpnext.stock.doctype.stock_reservation_entry.stock_reservation_entry import has_reserved_stock
-from erpnext.stock.get_item_details import get_default_bom
-from erpnext.subcontracting.doctype.subcontracting_bom.subcontracting_bom import (
-	sync_service_and_finished_good_qty,
-)
->>>>>>> 82f3640 (fix: keep subcontracted service qty and finished good qty in step on save)
 
 form_grid_templates = {"items": "templates/form_grid/item_grid.html"}
 
@@ -250,7 +237,6 @@ class SalesOrder(SellingController):
 			)
 
 	def before_validate(self):
-		sync_service_and_finished_good_qty(self)
 		self.set_has_unit_price_items()
 		self.flags.allow_zero_qty = self.has_unit_price_items
 		clear_unticked_blanket_orders(self)
