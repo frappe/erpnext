@@ -582,6 +582,9 @@ class TestQualityInspection(ERPNextTestSuite):
 	def test_batch_qi_links_to_its_batch_row_or_row_without_batch(self):
 		from erpnext.stock.doctype.item.test_item import make_item
 		from erpnext.stock.doctype.purchase_receipt.test_purchase_receipt import make_purchase_receipt
+		from erpnext.stock.doctype.serial_and_batch_bundle.test_serial_and_batch_bundle import (
+			make_serial_batch_bundle,
+		)
 
 		item = make_item(
 			properties={"is_stock_item": 1, "has_batch_no": 1, "inspection_required_before_purchase": 1}
@@ -591,8 +594,24 @@ class TestQualityInspection(ERPNextTestSuite):
 			for i in range(2)
 		)
 
-		# rows: other batch in a bundle, no batch, this batch in a bundle
+		# rows: other batch in a bundle, other batch in a rejected bundle, no batch, this batch in a bundle
 		receipt = make_purchase_receipt(item_code=item, qty=1, batch_no=other_batch, do_not_save=True)
+		rejected_receipt = make_purchase_receipt(item_code=item, qty=0, rejected_qty=1, do_not_save=True)
+		rejected_bundle = make_serial_batch_bundle(
+			{
+				"item_code": item,
+				"warehouse": "_Test Rejected Warehouse - _TC",
+				"qty": 1,
+				"batches": frappe._dict({other_batch: 1}),
+				"voucher_type": "Purchase Receipt",
+				"do_not_submit": 1,
+			}
+		).name
+		receipt.append(
+			"items",
+			rejected_receipt.items[0].as_dict()
+			| {"name": None, "rejected_serial_and_batch_bundle": rejected_bundle},
+		)
 		row = receipt.items[0].as_dict()
 		row.update({"name": None, "serial_and_batch_bundle": None, "use_serial_batch_fields": 1})
 		receipt.append("items", row)
@@ -600,7 +619,7 @@ class TestQualityInspection(ERPNextTestSuite):
 		receipt.append("items", batch_receipt.items[0].as_dict() | {"name": None})
 		receipt.insert()
 
-		for expected_row in (receipt.items[2], receipt.items[1]):
+		for expected_row in (receipt.items[3], receipt.items[2]):
 			qa = create_quality_inspection(
 				item_code=item,
 				reference_type="Purchase Receipt",
