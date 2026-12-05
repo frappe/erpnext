@@ -85,6 +85,23 @@ class TestBlanketOrder(FrappeTestCase):
 		so1.currency = get_company_currency(so1.company)
 		self.assertEqual(so1.items[0].qty, (bo.items[0].qty - bo.items[0].ordered_qty))
 
+	def test_terms_are_rendered_on_save(self):
+		terms, other_terms = (
+			frappe.get_doc(
+				doctype="Terms and Conditions", title=f"Blanket order {title}", selling=1, terms=title
+			).insert()
+			for title in ("terms", "other terms")
+		)
+		blanket_order = new_blanket_order("Selling")
+		blanket_order.customer = "_Test Customer"
+		blanket_order.tc_name = terms.name
+		blanket_order.insert()
+		self.assertEqual(blanket_order.terms, "terms")
+
+		blanket_order.tc_name = other_terms.name
+		blanket_order.save()
+		self.assertEqual(blanket_order.terms, "other terms")
+
 	def test_purchase_order_creation(self):
 		bo = make_blanket_order(blanket_order_type="Purchasing")
 
