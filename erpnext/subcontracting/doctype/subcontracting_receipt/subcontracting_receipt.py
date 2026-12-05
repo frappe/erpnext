@@ -1496,7 +1496,7 @@ class SubcontractingReceipt(SubcontractingController):
 						"source_field": "-1 * received_qty",
 						"percent_join_field_parent": "return_against",
 						# validate_return checks over-returns
-						"validate_qty": False,
+						"validate_overflow": False,
 					},
 				]
 			)
