@@ -4,7 +4,7 @@ import frappe
 import frappe.query_builder
 from frappe import _, _dict, bold
 from frappe.query_builder.functions import Coalesce, Sum
-from frappe.utils import cint
+from frappe.utils import cint, flt
 
 from erpnext.stock.serial_batch_bundle.bundle_entries import _get_serial_batch_ledgers, parse_serial_nos
 from erpnext.stock.serial_batch_identity import SerialBatchIdentity
@@ -337,8 +337,10 @@ def get_reserved_batches_for_pos(kwargs) -> dict:
 		if pos_invoice.serial_and_batch_bundle
 	]
 
+	active_bundles = set()
 	if ids:
 		for d in _get_serial_batch_ledgers(kwargs.item_code, docstatus=1, name=ids):
+			active_bundles.add(d.name)
 			if batch_nos and d.batch_no not in batch_nos:
 				continue
 
@@ -353,21 +355,23 @@ def get_reserved_batches_for_pos(kwargs) -> dict:
 			else:
 				pos_batches[key].qty += d.qty
 
-	# POS invoices having batch without bundle (to handle old POS invoices)
+	# POS invoices having batch without an active bundle (to handle old POS invoices)
 	for row in pos_invoices:
-		if not row.batch_no or row.serial_and_batch_bundle:
+		if not row.batch_no or row.serial_and_batch_bundle in active_bundles:
 			continue
 
 		if batch_nos and row.batch_no not in batch_nos:
 			continue
 
+		# rounded as a bundle entry would be
+		qty = flt(row.stock_qty, frappe.get_precision("Serial and Batch Entry", "qty")) * -1
 		key = (row.batch_no, row.warehouse)
 		if key in pos_batches:
-			pos_batches[key]["qty"] += row.stock_qty * -1
+			pos_batches[key]["qty"] += qty
 		else:
 			pos_batches[key] = frappe._dict(
 				{
-					"qty": row.stock_qty * -1,
+					"qty": qty,
 					"warehouse": row.warehouse,
 				}
 			)

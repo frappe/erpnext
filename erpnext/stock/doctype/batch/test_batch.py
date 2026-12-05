@@ -277,6 +277,47 @@ class TestBatch(ERPNextTestSuite):
 		batches = get_batch_qty(batch_no=batch_1, item_code=item_code, consider_negative_batches=1)
 		self.assertEqual([(d.batch_no, d.qty) for d in batches], [(batch_1, 5)])
 
+	def test_pos_reserved_batch_qty_in_stock_uom(self):
+		from erpnext.accounts.doctype.pos_closing_entry.test_pos_closing_entry import (
+			init_user_and_profile,
+		)
+		from erpnext.accounts.doctype.pos_invoice.test_pos_invoice import create_pos_invoice
+		from erpnext.accounts.doctype.pos_opening_entry.test_pos_opening_entry import create_opening_entry
+		from erpnext.stock.doctype.stock_reconciliation.test_stock_reconciliation import (
+			create_batch_item_with_batch,
+		)
+
+		frappe.db.set_single_value("POS Settings", "invoice_type", "POS Invoice")
+		item_code = make_item(
+			"_Test POS Batch UOM Item",
+			{"has_batch_no": 1, "create_new_batch": 1},
+			uoms=[{"uom": "Box", "conversion_factor": 12}],
+		).name
+		batch_no = create_batch_item_with_batch(item_code, "TestBatch-POS-UOM 01")
+		make_stock_entry(
+			target="_Test Warehouse - _TC",
+			item_code=item_code,
+			qty=15,
+			basic_rate=100,
+			batch_no=batch_no,
+			use_serial_batch_fields=1,
+		)
+
+		session_user = frappe.session.user
+		test_user, pos_profile = init_user_and_profile()
+		create_opening_entry(pos_profile, test_user.name)
+		pos_inv = create_pos_invoice(item=item_code, rate=1200, qty=1, do_not_save=1)
+		pos_inv.append("payments", {"mode_of_payment": "Cash", "amount": 1200})
+		pos_inv.items[0].uom = "Box"
+		pos_inv.items[0].conversion_factor = 12
+		pos_inv.items[0].use_serial_batch_fields = 1
+		pos_inv.items[0].batch_no = batch_no
+		pos_inv.submit()
+		frappe.set_user(session_user)
+
+		qty = get_batch_qty(batch_no=batch_no, warehouse="_Test Warehouse - _TC", item_code=item_code)
+		self.assertEqual(qty, 3)
+
 	def test_stock_entry_incoming(self):
 		"""Test batch creation via Stock Entry (Work Order)"""
 
