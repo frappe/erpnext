@@ -74,9 +74,6 @@ class TestTimesheet(FrappeTestCase):
 		self.assertEqual(timesheet.time_logs[0].base_billing_amount, 150)
 		self.assertEqual(timesheet.base_total_billable_amount, 150)
 
-<<<<<<< HEAD
-	@change_settings("Global Defaults", {"default_currency": "INR"})
-=======
 	def test_exchange_rate_follows_a_changed_currency(self):
 		emp = make_employee("test_employee_6@salary.com", company="_Test Company")
 		with patch_usd_rate(80):
@@ -90,9 +87,6 @@ class TestTimesheet(FrappeTestCase):
 
 		self.assertEqual(timesheet.exchange_rate, 90)
 
-<<<<<<< HEAD
->>>>>>> 0324e14 (test: timesheet exchange rate follows a changed currency)
-=======
 	def test_billing_hours_follow_changed_hours(self):
 		emp = make_employee("test_employee_6@salary.com", company="_Test Company")
 		timesheet = make_timesheet(emp, simulate=True, is_billable=1, do_not_submit=True)
@@ -103,14 +97,6 @@ class TestTimesheet(FrappeTestCase):
 
 		self.assertEqual(timesheet.time_logs[0].billing_hours, 3)
 
-<<<<<<< HEAD
-<<<<<<< HEAD
-<<<<<<< HEAD
->>>>>>> 2e6de73 (test: timesheet billing hours follow changed hours)
-=======
-=======
-	def test_billing_hours_are_kept_when_the_time_did_not_change(self):
-=======
 	def test_billing_hours_follow_hours_sent_without_to_time(self):
 		emp = make_employee("test_employee_6@salary.com", company="_Test Company")
 		timesheet = make_timesheet(emp, simulate=True, is_billable=1, do_not_submit=True)
@@ -123,7 +109,6 @@ class TestTimesheet(FrappeTestCase):
 		self.assertEqual(timesheet.time_logs[0].billing_hours, 3)
 
 	def test_billing_hours_are_kept_when_a_log_moves(self):
->>>>>>> e6620ea (test: timesheet billing hours for moved and hours-only logs)
 		emp = make_employee("test_employee_6@salary.com", company="_Test Company")
 		timesheet = frappe.get_doc(
 			{
@@ -143,7 +128,6 @@ class TestTimesheet(FrappeTestCase):
 
 		self.assertEqual(timesheet.time_logs[0].billing_hours, 0.25)
 
->>>>>>> acbd70e (test: timesheet billing hours kept when the time did not change)
 	def test_rates_follow_a_changed_employee(self):
 		timesheet, other = make_timesheet_and_employee_with_rates()
 
@@ -153,9 +137,6 @@ class TestTimesheet(FrappeTestCase):
 		row = timesheet.time_logs[0]
 		self.assertEqual((row.billing_rate, row.costing_rate), (70, 30))
 
-<<<<<<< HEAD
->>>>>>> 816b335 (test: timesheet rates follow a changed employee)
-=======
 	def test_rate_changed_with_the_employee_is_kept(self):
 		timesheet, other = make_timesheet_and_employee_with_rates()
 
@@ -166,7 +147,7 @@ class TestTimesheet(FrappeTestCase):
 		row = timesheet.time_logs[0]
 		self.assertEqual((row.billing_rate, row.costing_rate), (55, 30))
 
->>>>>>> 3b770be (test: timesheet rate changed with the employee is kept)
+	@change_settings("Global Defaults", {"default_currency": "INR"})
 	def test_company_currency_timesheet_resets_a_foreign_exchange_rate(self):
 		emp = make_employee("test_employee_6@salary.com", company="_Test Company")
 		timesheet = make_timesheet(
