@@ -1522,6 +1522,40 @@ class TestSalesInvoice(ERPNextTestSuite):
 		self.assertEqual(pos_return.get("payments")[0].amount, -500)
 		self.assertEqual(pos_return.get("payments")[1].amount, -500)
 
+	def test_partial_pos_return_refunds_total(self):
+		from erpnext.accounts.doctype.sales_invoice.mapper import make_sales_return
+
+		pos_profile = make_pos_profile()
+		pos_profile.payments = []
+		pos_profile.append("payments", {"default": 1, "mode_of_payment": "Cash"})
+		pos_profile.save()
+
+		for payments, currency, conversion_rate, refund_mode in (
+			({"Cash": 200}, "INR", 1, "Cash"),
+			({"Bank Draft": 200}, "INR", 1, "Bank Draft"),
+			({"Cash": 100, "Bank Draft": 100}, "INR", 1, "Cash"),
+			({"Cash": 200}, "USD", 50, "Cash"),
+		):
+			with self.subTest(payments=payments, currency=currency):
+				pos = create_sales_invoice(
+					qty=2, rate=100, currency=currency, conversion_rate=conversion_rate, do_not_save=True
+				)
+				pos.is_pos = 1
+				pos.pos_profile = pos_profile.name
+				pos.disable_rounded_total = 1
+				for mode_of_payment, amount in payments.items():
+					pos.append("payments", {"mode_of_payment": mode_of_payment, "amount": amount})
+				pos.save().submit()
+
+				pos_return = make_sales_return(pos.name)
+				pos_return.items[0].qty = -1
+				pos_return.save()
+
+				refunds = [(row.mode_of_payment, row.amount) for row in pos_return.payments if row.amount]
+				self.assertEqual(refunds, [(refund_mode, -100)])
+				self.assertEqual(pos_return.base_paid_amount, -100 * conversion_rate)
+				self.assertEqual(pos_return.outstanding_amount, 0)
+
 	def test_pos_change_amount(self):
 		make_pos_profile(
 			company="_Test Company with perpetual inventory",
