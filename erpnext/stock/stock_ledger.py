@@ -1124,7 +1124,15 @@ class update_entries_after:
 		self._sle_batch.update({row.name: row for row in get_sle_entries_by_names(missing)})
 		self._sle_batch = {name: self._sle_batch[name] for name in names if name in self._sle_batch}
 
-		return self._sle_batch.pop(queued_sle.name, None) or get_renamed_sle(queued_sle)
+		if sle := self._sle_batch.pop(queued_sle.name, None):
+			return sle
+
+		sle = get_renamed_sle(queued_sle)
+		# a deleted entry can match another entry with the same key, which is reposted only once
+		if sle and sle.name in self.distinct_sles:
+			return None
+
+		return sle
 
 	def sort_sles(self, sles):
 		return sorted(
