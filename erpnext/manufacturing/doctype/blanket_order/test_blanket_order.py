@@ -62,6 +62,18 @@ class TestBlanketOrder(ERPNextTestSuite):
 		self.assertEqual(so.items[0].discount_amount, 30)
 		self.assertEqual(frappe.db.get_value("Blanket Order Item", {"parent": bo.name}, "ordered_qty"), 0)
 
+	def test_row_without_a_rate_takes_the_price_list_rate(self):
+		price_list = make_blanket_order_price_list("INR", 800)
+		rates = []
+		for rate in (None, 0, 300):
+			bo = new_blanket_order("Selling", customer="_Test Customer")
+			bo.selling_price_list = price_list
+			bo.append("items", {"item_code": "_Test Item", "qty": 10, "rate": rate})
+			bo.insert()
+			rates.append(bo.items[0].rate)
+
+		self.assertEqual(rates, [800, 0, 300])
+
 	def test_sales_order_creation(self):
 		bo = make_blanket_order(blanket_order_type="Selling")
 
@@ -414,7 +426,6 @@ class TestBlanketOrder(ERPNextTestSuite):
 				{
 					"price_list": "_Test Price List",
 					"customer": "_Test Customer",
-					"supplier": None,
 					"transaction_date": blanket_order.from_date,
 				}
 			),
