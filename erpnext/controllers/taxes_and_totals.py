@@ -219,8 +219,8 @@ class calculate_taxes_and_totals:
 
 	def calculate_item_rate(self, item):
 		# An item no rule applied to may still hold "[]", which must not override the rate typed in
-		applied_rules = get_applied_pricing_rules(item.pricing_rules)
-		has_pricing_rules = bool(applied_rules) and not self.doc.ignore_pricing_rule
+		applied_rules = self.get_rules_to_apply(item)
+		has_pricing_rules = bool(applied_rules)
 
 		# pricing rules apply on the price list rate, as on the invoices and receipts made from this order
 		base_rate = (
@@ -237,8 +237,7 @@ class calculate_taxes_and_totals:
 		if has_pricing_rules:
 			remove_margin(item)
 
-			for d in applied_rules:
-				pricing_rule = frappe.get_cached_doc("Pricing Rule", d)
+			for pricing_rule in applied_rules:
 				apply_pricing_rule_margin(pricing_rule, item, self.doc)
 
 		item.rate_with_margin = get_rate_with_margin(item, base_rate)
@@ -270,6 +269,16 @@ class calculate_taxes_and_totals:
 		item.discount_amount = flt(item.rate_with_margin - item.rate, item.precision("discount_amount"))
 		item.discount_percentage = 0
 		remove_margin(item)
+
+	def get_rules_to_apply(self, item):
+		if self.doc.ignore_pricing_rule:
+			return []
+
+		rules = [
+			frappe.get_cached_doc("Pricing Rule", d) for d in get_applied_pricing_rules(item.pricing_rules)
+		]
+		# a validate-only rule checks the row on save and never changes it
+		return [rule for rule in rules if not rule.validate_applied_rule]
 
 	def calculate_item_values(self):
 		if self.doc.flags.is_consolidated or self.discount_amount_applied:
