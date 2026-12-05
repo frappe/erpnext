@@ -78,41 +78,10 @@ def send_message(sender: str, message: str, subject: str = "Website Query"):
 
 def add_communication(sender: str, subject: str, message: str, **links):
 	frappe.get_doc(
-<<<<<<< HEAD
-		{
-			"doctype": "Communication",
-			"subject": subject,
-			"content": message,
-			"sender": sender,
-			"sent_or_received": "Received",
-			"reference_doctype": reference_doctype,
-			"reference_name": reference_name,
-		}
-<<<<<<< HEAD
-	)
-	comm.insert(ignore_permissions=True)
-=======
-=======
 		doctype="Communication",
 		subject=subject,
 		content=message,
 		sender=sender,
 		sent_or_received="Received",
 		**links,
->>>>>>> 0184a49 (fix: link a disabled lead's Contact Us message on its timeline)
 	).insert(ignore_permissions=True)
-
-
-def get_customer_from_contact_email(sender: str):
-	dl = frappe.qb.DocType("Dynamic Link")
-	contact = frappe.qb.DocType("Contact")
-	return (
-		frappe.qb.from_(dl)
-		.left_join(contact)
-		.on(dl.parent == contact.name)
-		.select(dl.link_name)
-		.distinct()
-		.where((dl.link_doctype == "Customer") & (Lower(contact.email_id) == sender.lower()))
-		.run()
-	)
->>>>>>> 9c9a0ae (fix: keep the Contact Us subject for a disabled lead)

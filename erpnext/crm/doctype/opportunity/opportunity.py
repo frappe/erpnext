@@ -16,7 +16,7 @@ from frappe.utils import comma_or, flt, get_fullname, get_link_to_form, today
 from pypika.terms import Criterion
 
 from erpnext.accounts.party import validate_party_frozen_disabled
-from erpnext.crm.doctype.lead.mapper import validate_lead_is_enabled
+from erpnext.crm.doctype.lead.lead import validate_lead_is_enabled
 from erpnext.crm.utils import (
 	CRMNote,
 	copy_comments,
