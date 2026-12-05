@@ -214,6 +214,16 @@ class TestSalesOrder(ERPNextTestSuite):
 		so.reload()
 		self.assertEqual(so.status, "Completed")
 
+	def test_skip_delivery_note_cleared_on_non_maintenance_order(self):
+		so = make_sales_order(do_not_submit=True)
+		so.order_type = "Maintenance"
+		so.skip_delivery_note = 1
+		so.save()
+
+		so.order_type = "Sales"
+		so.save()
+		self.assertEqual(so.skip_delivery_note, 0)
+
 	@ERPNextTestSuite.change_settings(
 		"Selling Settings", {"allow_multiple_items": 1, "allow_negative_rates_for_items": 1}
 	)
