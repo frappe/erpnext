@@ -597,10 +597,10 @@ class TestQualityInspection(ERPNextTestSuite):
 					"do_not_submit": 1,
 				}
 			).name
-			return row.as_dict() | {"name": None}
+			return row.as_dict() | {"name": None, "idx": None}
 
 		receipt = make_purchase_receipt(item_code=item, qty=1, batch_no=batch, do_not_save=True)
-		batch_row = receipt.items[0].as_dict() | {"name": None}
+		batch_row = receipt.items[0].as_dict() | {"name": None, "idx": None}
 		receipt.set(
 			"items",
 			[
@@ -609,12 +609,13 @@ class TestQualityInspection(ERPNextTestSuite):
 				batch_row | {"serial_and_batch_bundle": None, "use_serial_batch_fields": 1},
 				make_rejected_row(1, batch),
 				batch_row,
+				make_rejected_row(0, batch),
 			],
 		)
 		receipt.insert()
 
-		# this batch accepted, then no batch, then no accepted batch with this batch rejected
-		for expected_row in (receipt.items[4], receipt.items[2], receipt.items[3]):
+		# this batch accepted, this batch fully rejected, no batch, no accepted batch with this batch rejected
+		for expected_row in (receipt.items[4], receipt.items[5], receipt.items[2], receipt.items[3]):
 			qa = create_quality_inspection(
 				item_code=item,
 				reference_type="Purchase Receipt",
