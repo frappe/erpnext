@@ -32,6 +32,8 @@ from erpnext.stock.get_item_details import _get_item_tax_template
 from erpnext.stock.utils import get_combine_datetime
 from erpnext.utilities.query import get_filter_conditions_qb
 
+BARCODE_MATCH_LIMIT = 1000
+
 
 # searches for active employees
 @frappe.whitelist()
@@ -352,11 +354,9 @@ def item_query(
 			search_conditions.append(item[fieldname].like(search_str))
 			searched_fields.append(fieldname)
 
-	barcode_tbl = DocType("Item Barcode")
-	barcode_subquery = (
-		frappe.qb.from_(barcode_tbl).select(barcode_tbl.parent).where(barcode_tbl.barcode.like(search_str))
-	)
-	search_conditions.append(item.item_code.isin(barcode_subquery))
+	barcode_condition = get_barcode_condition(item, search_str)
+	if barcode_condition is not None:
+		search_conditions.append(barcode_condition)
 
 	# Condition for the description
 	if frappe.db.estimate_count("Item") < 50000 and "description" not in fields_to_process:
@@ -411,6 +411,16 @@ def item_query(
 		query = query.where(allowed_items_condition)
 
 	return query.run(as_dict=as_dict)
+
+
+def get_barcode_condition(item, search_str):
+	barcode = DocType("Item Barcode")
+	matches = frappe.qb.from_(barcode).select(barcode.parent).where(barcode.barcode.like(search_str))
+	parents = matches.limit(BARCODE_MATCH_LIMIT + 1).run(pluck=True)
+	if len(parents) > BARCODE_MATCH_LIMIT:
+		return item.name.isin(matches)
+
+	return item.name.isin(unique(parents)) if parents else None
 
 
 @frappe.whitelist()
