@@ -11,6 +11,7 @@ from frappe.utils import create_batch, flt, fmt_money, now
 
 import erpnext
 from erpnext.accounts.doctype.accounting_dimension.accounting_dimension import (
+	get_accounting_dimensions,
 	get_checks_for_pl_and_bs_accounts,
 )
 from erpnext.accounts.party import (
@@ -84,6 +85,7 @@ class GLEntry(Document):
 		if not self.flags.from_repost and self.voucher_type != "Period Closing Voucher":
 			self.check_mandatory()
 			self.validate_cost_center()
+			self.validate_dimensions_are_not_groups()
 			self.check_pl_account()
 			self.validate_party()
 			self.validate_currency()
@@ -269,6 +271,25 @@ class GLEntry(Document):
 					"""{0} {1}: Cost Center {2} is a group cost center and group cost centers cannot be used in transactions"""
 				).format(self.voucher_type, self.voucher_no, frappe.bold(self.cost_center))
 			)
+
+	def validate_dimensions_are_not_groups(self):
+		if self.is_cancelled or self.flags.from_reversal or frappe.flags.through_repost_accounting_ledger:
+			return
+
+		for dimension in get_accounting_dimensions(as_list=False):
+			value = self.get(dimension.fieldname)
+			if not value or not frappe.get_meta(dimension.document_type).has_field("is_group"):
+				continue
+
+			if frappe.get_cached_value(dimension.document_type, value, "is_group"):
+				frappe.throw(
+					_("{0} {1}: {2} {3} is a group and group values cannot be used in transactions").format(
+						self.voucher_type,
+						self.voucher_no,
+						_(dimension.label),
+						frappe.bold(value),
+					)
+				)
 
 	def validate_party(self):
 		validate_party_frozen_disabled(self.party_type, self.party)
