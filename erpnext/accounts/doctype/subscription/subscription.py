@@ -480,7 +480,7 @@ class Subscription(Document):
 		self._set_invoice_party(invoice)
 		self._set_invoice_currency(invoice)
 		self._apply_accounting_dimensions(invoice)
-		self._append_invoice_items(invoice)
+		self._append_invoice_items(invoice, to_date)
 		self._apply_taxes(invoice)
 		self._apply_payment_schedule(invoice)
 		self._apply_discounts(invoice)
@@ -532,9 +532,9 @@ class Subscription(Document):
 			if self.get(dimension):
 				invoice.update({dimension: self.get(dimension)})
 
-	def _append_invoice_items(self, invoice: Document) -> None:
+	def _append_invoice_items(self, invoice: Document, to_date: DateTimeLikeObject | None = None) -> None:
 		# Subscription is better suited for service items, so `update_stock` is left untouched
-		for item in self.get_items_from_plans(self.plans, is_prorate()):
+		for item in self.get_items_from_plans(self.plans, is_prorate(), to_date):
 			invoice.append("items", item)
 
 	def _apply_taxes(self, invoice: Document) -> None:
@@ -596,7 +596,9 @@ class Subscription(Document):
 
 		return invoice
 
-	def get_items_from_plans(self, plans: list[dict[str, str]], prorate: int = 0) -> list[dict]:
+	def get_items_from_plans(
+		self, plans: list[dict[str, str]], prorate: int = 0, to_date: DateTimeLikeObject | None = None
+	) -> list[dict]:
 		"""
 		Returns the `Item`s linked to `Subscription Plan`
 		"""
@@ -642,7 +644,7 @@ class Subscription(Document):
 					{
 						deferred_field: deferred,
 						"service_start_date": self.next_billing_period_start,
-						"service_end_date": self.next_billing_period_end,
+						"service_end_date": to_date or self.next_billing_period_end,
 					}
 				)
 
