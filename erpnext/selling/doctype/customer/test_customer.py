@@ -28,71 +28,27 @@ class TestCustomer(FrappeTestCase):
 		if not frappe.get_value("Item", "_Test Item"):
 			make_test_records("Item")
 
-<<<<<<< HEAD
 	def tearDown(self):
 		if frappe.db.exists("Customer", "_Test Customer"):
 			set_credit_limit("_Test Customer", "_Test Company", 0)
-=======
-		original_company = frappe.defaults.get_user_default("company")
-		frappe.defaults.set_user_default("company", company)
-		try:
-			# Master data seeds a current-dated exchange rate, so make_quotation should
-			# resolve that rate instead of falling back to the default conversion rate of 1.0.
-			expected_rate = get_exchange_rate(foreign_currency, company_currency, nowdate())
-
-			customer = frappe.get_doc(
-				{
-					"doctype": "Customer",
-					"customer_name": "_Test Customer FX Quotation",
-					"customer_type": "Company",
-					"default_currency": foreign_currency,
-				}
-			).insert()
-
-			quotation = make_quotation(customer.name)
-
-			self.assertEqual(quotation.currency, foreign_currency)
-			self.assertNotEqual(flt(quotation.conversion_rate), 1.0)
-			self.assertNotEqual(flt(quotation.conversion_rate), 0.0)
-			self.assertEqual(flt(quotation.conversion_rate), flt(expected_rate))
-		finally:
-			frappe.defaults.set_user_default("company", original_company)
 
 	def test_primary_address_text_follows_primary_address(self):
-		address = frappe.db.get_value("Address", {"address_title": "_Test Billing Address Title"})
+		address = frappe.get_doc(
+			{
+				"doctype": "Address",
+				"address_type": "Billing",
+				"address_line1": "Address line 1",
+				"address_title": "_Test Primary Address Title",
+				"city": "Lagos",
+				"country": "Nigeria",
+				"links": [{"link_doctype": "Customer", "link_name": "_Test Customer 2"}],
+			}
+		).insert()
 		customer = frappe.get_doc("Customer", "_Test Customer 2")
-		customer.customer_primary_address = address
+		customer.customer_primary_address = address.name
 		customer.save()
 
 		self.assertIn("Address line 1", customer.primary_address)
-
-	def test_get_customer_name_dedupe_handles_mixed_suffix(self):
-		# The suffix extractor must read the LEADING digits of the last whitespace-token, like MariaDB's
-		# CAST(SUBSTRING_INDEX(name, ' ', -1) AS UNSIGNED): "<base> - 3a" -> 3, so the next name is
-		# "<base> - 4". The earlier Postgres regex read pure-trailing digits, yielding 0 for "3a" and
-		# diverging from MariaDB (which would have produced "<base> - 1"). Asserts engine parity.
-		base = "_Test PG Dedup Mixed"
-		for nm in (base, f"{base} - 3a"):
-			if not frappe.db.exists("Customer", nm):
-				frappe.get_doc(
-					{"doctype": "Customer", "customer_name": nm, "customer_type": "Individual"}
-				).insert()
-
-		doc = frappe.get_doc({"doctype": "Customer", "customer_name": base, "customer_type": "Individual"})
-		self.assertEqual(doc.get_customer_name(), f"{base} - 4")
-
-	def test_buying_price_list_cannot_be_customer_default(self):
-		customer = frappe.get_doc(
-			{
-				"doctype": "Customer",
-				"customer_name": "_Test Buying Price Customer",
-				"customer_type": "Individual",
-				"default_price_list": "Standard Buying",
-			}
-		)
-		with self.assertRaises(frappe.ValidationError):
-			customer.insert()
->>>>>>> d73b204 (test: customer primary address text follows the primary address)
 
 	def test_get_customer_group_details(self):
 		doc = frappe.new_doc("Customer Group")

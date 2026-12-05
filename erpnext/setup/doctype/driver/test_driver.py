@@ -1,12 +1,11 @@
 # Copyright (c) 2017, Frappe Technologies Pvt. Ltd. and Contributors
 # See license.txt
 
-import unittest
-
 import frappe
+from frappe.tests.utils import FrappeTestCase
 
 
-class TestDriver(unittest.TestCase):
+class TestDriver(FrappeTestCase):
 	def test_expiry_cannot_precede_issuing_date(self):
 		driver = frappe.get_doc(
 			{

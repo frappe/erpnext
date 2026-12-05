@@ -38,20 +38,6 @@ class Driver(Document):
 	def validate(self):
 		if self.issuing_date and self.expiry_date and getdate(self.expiry_date) < getdate(self.issuing_date):
 			frappe.throw(_("The licence expiry date cannot precede its issuing date."))
-<<<<<<< HEAD
-=======
-
-		employee_user = frappe.get_value("Employee", self.employee, "user_id") if self.employee else None
-		if employee_user:
-			self.user = employee_user
-		elif (
-			(previous := self.get_doc_before_save())
-			and previous.employee
-			and self.has_value_changed("employee")
-			and not self.has_value_changed("user")
-			and self.user == frappe.get_value("Employee", previous.employee, "user_id")
-		):
-			self.user = None
 
 		self.set_transporter_address()
 
@@ -64,4 +50,3 @@ class Driver(Document):
 		is_address_sent = self.address != previous.address if previous else bool(self.address)
 		if not is_address_sent:
 			self.address = get_default_address("Supplier", self.transporter)
->>>>>>> 000c166 (fix: default the driver address to the transporter's on save)
