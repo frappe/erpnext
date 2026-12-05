@@ -390,6 +390,7 @@ erpnext.TransactionController = class TransactionController extends erpnext.taxe
 
 	onload() {
 		var me = this;
+		erpnext.utils.set_taxes_party(this.frm);
 
 		if (this.frm.doc.__islocal) {
 			var currency = frappe.defaults.get_user_default("currency");
