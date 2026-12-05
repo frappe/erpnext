@@ -206,6 +206,41 @@ class TestContract(FrappeTestCase):
 		contract.save()
 		self.assertEqual(contract.fulfilment_status, "Fulfilled")
 
+	def test_template_terms_and_fulfilment_are_copied_on_save(self):
+		template = frappe.get_doc(
+			{
+				"doctype": "Contract Template",
+				"title": "_Test Fulfilment Contract Template",
+				"contract_terms": "Party: {{ party_name }}",
+				"requires_fulfilment": 1,
+				"fulfilment_terms": [{"requirement": "Deliver the goods"}],
+			}
+		).insert()
+		self.contract_doc.contract_terms = None
+		self.contract_doc.contract_template = template.name
+		self.contract_doc.insert()
+
+		self.assertEqual(self.contract_doc.contract_terms, "Party: _Test Customer")
+		self.assertTrue(self.contract_doc.requires_fulfilment)
+		self.assertEqual(
+			[term.requirement for term in self.contract_doc.fulfilment_terms], ["Deliver the goods"]
+		)
+
+	def test_unchecked_requires_fulfilment_is_kept(self):
+		template = frappe.get_doc(
+			{
+				"doctype": "Contract Template",
+				"title": "_Test Unchecked Fulfilment Template",
+				"requires_fulfilment": 1,
+				"fulfilment_terms": [{"requirement": "Deliver the goods"}],
+			}
+		).insert()
+		self.contract_doc.contract_template = template.name
+		self.contract_doc.insert()
+
+		self.assertFalse(self.contract_doc.requires_fulfilment)
+		self.assertFalse(self.contract_doc.fulfilment_terms)
+
 	def make_signed_contract(self, **fields):
 		self.contract_doc.update(
 			{
