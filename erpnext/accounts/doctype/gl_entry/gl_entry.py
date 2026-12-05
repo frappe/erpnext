@@ -479,6 +479,12 @@ def rename_temporarily_named_docs(doctype):
 	autoname = frappe.get_meta(doctype).autoname
 
 	for batch in create_batch(docs_to_rename, 100):
+		if doctype == "Stock Ledger Entry" and frappe.db.exists(
+			"Repost Item Valuation", {"status": "In Progress"}
+		):
+			# a running repost fetches its queued entries by name; checked per batch, as one can start mid-run
+			return
+
 		for doc in batch:
 			oldname = doc.name
 			set_name_from_naming_options(autoname, doc)
