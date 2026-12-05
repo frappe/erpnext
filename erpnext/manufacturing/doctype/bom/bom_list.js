@@ -8,7 +8,7 @@ frappe.listview_settings["BOM"] = {
 		} else if (doc.is_active) {
 			return [__("Active", null, "BOM"), "blue", "is_active,=,1"];
 		} else if (!doc.is_active) {
-			return [__("Not active", null, "BOM"), "gray", "is_active,=,0"];
+			return [__("Not active"), "gray", "is_active,=,0"];
 		}
 	},
 };

@@ -26,7 +26,7 @@ frappe.listview_settings["Purchase Invoice"] = {
 			if (!doc.release_date) {
 				return [__("On Hold", null, "Purchase Invoice"), "darkgrey"];
 			} else if (frappe.datetime.get_diff(doc.release_date, frappe.datetime.nowdate()) > 0) {
-				return [__("Temporarily on Hold", null, "Purchase Invoice"), "darkgrey"];
+				return [__("Temporarily on Hold"), "darkgrey"];
 			}
 		}
 
