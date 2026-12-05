@@ -275,8 +275,9 @@ class SalesOrder(SellingController):
 		self.reset_default_field_value("set_warehouse", "items", "warehouse")
 
 	def reset_skip_delivery_note(self):
-		"""Clear the flag when its field is hidden, i.e. on non-Maintenance orders."""
-		if self.order_type != "Maintenance":
+		"""Clear the flag carried over when the order type changes from Maintenance."""
+		previous = self.get_doc_before_save()
+		if previous and previous.order_type == "Maintenance" and self.order_type != "Maintenance":
 			self.skip_delivery_note = 0
 
 	def set_has_unit_price_items(self):
