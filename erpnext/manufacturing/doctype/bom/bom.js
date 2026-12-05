@@ -814,6 +814,11 @@ erpnext.bom.BomController = class BomController extends erpnext.TransactionContr
 			child.bom_no = "";
 		}
 
+		// the previous item's UOM does not apply to the new item
+		child.uom = "";
+		child.conversion_factor = 0;
+		child.stock_qty = 0;
+
 		if (doc.item == child.item_code) {
 			child.do_not_explode = 1;
 		}
