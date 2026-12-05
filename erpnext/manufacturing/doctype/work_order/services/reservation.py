@@ -494,52 +494,26 @@ class WorkOrderStockReservation:
 			self.doc.db_set("status", self.doc.get_status())
 
 	def release_reserved_qty_for_subcontract_transfer(self):
-		"""Free this Work Order's own reservation for items sent to a subcontractor.
-
-		A ``Send to Subcontractor`` Stock Entry raised against a Work Order consumes stock that
-		the same Work Order reserved (e.g. the semi-finished item of a subcontracted operation).
-		The sent qty is recorded as ``transferred_qty`` on the matching Stock Reservation Entries
-		so the negative-stock guard stops treating it as reserved for "other transactions". The
-		figure is recomputed from every submitted ``Send to Subcontractor`` entry for the Work
-		Order, so it self-corrects on cancellation / reposting.
-
-		Note: only qty-based reservations are handled here; serial/batch reservations are left to
-		the existing material-transfer machinery.
-		"""
-		sent = self.get_subcontract_transferred_qty_by_item()
-
-		entries = frappe.get_all(
-			"Stock Reservation Entry",
-			filters={"voucher_no": self.doc.name, "voucher_type": "Work Order", "docstatus": 1},
-			fields=["name", "item_code", "warehouse", "reservation_based_on"],
-			order_by="creation",
+		"""Free the reservation of the items sent to subcontractors, so the negative-stock guard lets them go."""
+		self.update_transferred_qty_in_reservations(
+			{row.name: flt(row.transferred_qty) for row in self.doc.required_items}
 		)
-
-		for entry in entries:
-			if entry.reservation_based_on == "Serial and Batch":
-				continue
-
-			key = (entry.item_code, entry.warehouse)
-			sre = frappe.get_doc("Stock Reservation Entry", entry.name)
-
-			# Cap at what is still reservable (qty not already delivered/consumed). Always set the
-			# value -- including back to 0 when nothing (or less) is now sent -- so cancelling a
-			# transfer restores the reservation.
-			available = flt(sre.reserved_qty) - flt(sre.consumed_qty) - flt(sre.delivered_qty)
-			qty_to_set = max(min(flt(sent.get(key, 0.0)), available), 0.0)
-			if key in sent:
-				sent[key] = flt(sent[key]) - qty_to_set
-
-			if flt(sre.transferred_qty) == qty_to_set:
-				continue
-
-			sre.db_set("transferred_qty", qty_to_set, update_modified=False)
-			sre.update_status()
-			sre.update_reserved_stock_in_bin()
-			sre.update_reserved_qty_in_voucher()
-
 		self.doc.reload()
 		self.doc.refresh_status()
+
+	def update_transferred_qty_in_reservations(self, transferred_by_row):
+		"""Set each row's reservation to its qty moved to WIP plus the qty sent to subcontractors."""
+		row_wise_serial_batch = get_row_wise_serial_batch(self.doc.name)
+		sent_to_subcontractor = self.get_subcontract_transferred_qty_by_item()
+		for row in self.doc.required_items:
+			# rows of the same item share the qty sent to subcontractors
+			key = (row.item_code, row.source_warehouse)
+			sent_qty = sent_to_subcontractor.get(key, 0.0)
+			unused_qty = self.update_qty_in_stock_reservation(
+				row, transferred_by_row[row.name] + sent_qty, row_wise_serial_batch
+			)
+			# a serial and batch reservation can match more than the row's share and return less than 0
+			sent_to_subcontractor[key] = max(min(sent_qty, unused_qty), 0.0)
 
 	def get_subcontract_transferred_qty_by_item(self):
 		"""Qty sent to subcontractors for this Work Order, less what they returned, keyed by (item_code, warehouse).
