@@ -393,9 +393,9 @@ class ProductionPlan(Document):
 		items = items_query.run(as_dict=True)
 
 		for item in items:
-			item.pending_qty = (
-				flt(item.qty) - max(item.work_order_qty, item.delivered_qty, 0)
-			) * item.conversion_factor
+			item.pending_qty = max(
+				(flt(item.qty) - max(item.work_order_qty, item.delivered_qty, 0)) * item.conversion_factor, 0
+			)
 
 		pi = frappe.qb.DocType("Packed Item")
 
@@ -1780,6 +1780,7 @@ def get_sales_orders(self):
 			& (so.status.notin(["Stopped", "Closed"]))
 			& (so.company == self.company)
 			& (so_item.qty > so_item.production_plan_qty)
+			& (so_item.delivered_qty < so_item.qty)
 		)
 	)
 
@@ -2544,7 +2545,11 @@ def sales_order_query(doctype=None, txt=None, searchfield=None, start=None, page
 		.on(table.parent == so_table.name)
 		.select(table.parent)
 		.distinct()
-		.where((table.qty > table.production_plan_qty) & (table.docstatus == 1))
+		.where(
+			(table.qty > table.production_plan_qty)
+			& (table.delivered_qty < table.qty)
+			& (table.docstatus == 1)
+		)
 	)
 
 	if filters.get("company"):
