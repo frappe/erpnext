@@ -140,6 +140,16 @@ class TestItemWiseSalesRegister(ERPNextTestSuite, AccountsTestMixin):
 		self.assertIsNone(data[0]["item_code"])
 		self.assertEqual(data[-1]["invoice"], "Total")
 
+	def test_group_by_item_when_no_line_has_an_item_code(self):
+		si = self.create_sales_invoice(do_not_submit=True)
+		si.items[0].item_code = None
+		si.save().submit()
+
+		data = self.get_grouped_data(group_by="Item")
+
+		self.assertEqual(data[-1]["invoice"], "Total")
+		self.assertEqual(data[-1]["total"], 100)
+
 	def test_percent_of_grand_total_follows_filters(self):
 		self.create_sales_invoice()
 		self.customer = "_Test Customer 1"
