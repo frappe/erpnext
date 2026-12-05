@@ -8,7 +8,7 @@ frappe.listview_settings["BOM Update Log"] = {
 			Failed: "red",
 		};
 
-		return [__(doc.status), status_map[doc.status], "status,=," + doc.status];
+		return [__(doc.status, null, "BOM Update Log"), status_map[doc.status], "status,=," + doc.status];
 	},
 	onload: () => {
 		if (!frappe.model.can_write("Log Settings")) {

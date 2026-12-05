@@ -5,7 +5,11 @@ frappe.listview_settings["Journal Entry"] = {
 			if (doc.reversal_of && doc.voucher_type == "Exchange Rate Revaluation") {
 				return [__("Reversal Of Exchange Rate Revaluation"), "blue"];
 			}
-			return [__(doc.voucher_type), "blue", `voucher_type,=,${doc.voucher_type}`];
+			return [
+				__(doc.voucher_type, null, "Journal Entry"),
+				"blue",
+				`voucher_type,=,${doc.voucher_type}`,
+			];
 		}
 	},
 };
