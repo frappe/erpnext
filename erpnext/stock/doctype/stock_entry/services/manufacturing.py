@@ -26,7 +26,7 @@ from erpnext.stock.serial_batch_bundle.availability.batches import get_auto_batc
 from erpnext.stock.serial_batch_identity import SerialBatchIdentity, SerialBatchNotFoundError
 from erpnext.stock.utils import get_combine_datetime
 
-from .carried_cost import validate_consumption_cancel
+from .carried_cost import is_skipped_step_consumption, validate_consumption_cancel
 from .serial_batch import create_serial_and_batch_bundle
 from .stock_entry_base import BaseStockEntry
 
@@ -1593,6 +1593,9 @@ class MaterialConsumptionForManufactureStockEntry(ManufactureStockEntry):
 
 	def validate_material_consumption_enabled(self):
 		# with it off, Manufacture does not account for consumption entries
+		if is_skipped_step_consumption(self.doc):
+			return
+
 		if not frappe.db.get_single_value("Manufacturing Settings", "material_consumption"):
 			frappe.throw(_("Material Consumption is not set in Manufacturing Settings."))
 

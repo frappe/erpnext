@@ -118,6 +118,7 @@ class TestSkipSemiFinishedGoods(ERPNextTestSuite):
 		bom.operations[0].is_subcontracted = 1
 		self.assertRaises(frappe.ValidationError, bom.save)
 
+	@ERPNextTestSuite.change_settings("Manufacturing Settings", {"material_consumption": 0})
 	def test_skipped_step_consumes_its_materials(self):
 		work_order = self.make_work_order()
 		job_card = self.complete_step(work_order, 0, 5, 1)

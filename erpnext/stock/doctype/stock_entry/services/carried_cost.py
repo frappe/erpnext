@@ -225,6 +225,15 @@ class CarriedCost:
 		return {row.name: _("Cost carried from {0}").format(row.operation) for row in self.operations}
 
 
+def is_skipped_step_consumption(entry):
+	return bool(
+		entry.purpose == CONSUMPTION
+		and entry.job_card
+		and entry.work_order
+		and frappe.get_cached_value("Work Order", entry.work_order, "skip_semi_finished_goods")
+	)
+
+
 def get_carrying_entries(consumption_entry):
 	entry = frappe.db.get_value(
 		"Stock Entry",
@@ -232,12 +241,7 @@ def get_carrying_entries(consumption_entry):
 		["work_order", "purpose", "job_card", "posting_date", "posting_time"],
 		as_dict=True,
 	)
-	if not (
-		entry
-		and entry.purpose == CONSUMPTION
-		and entry.job_card
-		and frappe.get_cached_value("Work Order", entry.work_order, "skip_semi_finished_goods")
-	):
+	if not (entry and is_skipped_step_consumption(entry)):
 		return []
 
 	posting = get_combine_datetime(entry.posting_date, entry.posting_time)
