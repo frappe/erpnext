@@ -2,10 +2,11 @@
 # See license.txt
 
 import frappe
-from frappe.tests.utils import FrappeTestCase
+from frappe.tests.utils import FrappeTestCase, change_settings
 from frappe.utils.data import today
 
 from erpnext.setup.doctype.employee.test_employee import make_employee
+from erpnext.tests.utils import create_customer_contact
 
 test_records = frappe.get_test_records("Warranty Claim")
 
@@ -48,17 +49,11 @@ class TestWarrantyClaim(FrappeTestCase):
 		visit.submit()
 		return visit
 
-<<<<<<< HEAD
-<<<<<<< HEAD
-=======
-=======
-	@ERPNextTestSuite.change_settings(
+	@change_settings(
 		"Selling Settings", {"territory": "All Territories", "customer_group": "All Customer Groups"}
 	)
->>>>>>> 41b45dd (test: warranty claim fetches the customer's territory over the default)
 	def test_customer_details_are_fetched_on_save(self):
-		contact = frappe.db.get_value("Contact", {"email_id": "test_contact_customer@example.com"})
-		frappe.db.set_value("Contact", contact, "is_primary_contact", 1)
+		contact = create_customer_contact("test_contact_customer@example.com", is_primary_contact=1)
 
 		claim = self.make_warranty_claim()
 		customer = frappe.db.get_value("Customer", "_Test Customer", ["territory", "customer_group"])
@@ -66,65 +61,6 @@ class TestWarrantyClaim(FrappeTestCase):
 		self.assertEqual(claim.contact_person, contact)
 		self.assertEqual(claim.contact_email, "test_contact_customer@example.com")
 
-	def test_make_maintenance_visit_maps_new_visit_when_none_completed(self):
-		# No "Fully Completed" visit yet -> converted query returns nothing,
-		# so a fresh Maintenance Visit draft is mapped from the claim.
-		claim = self.make_warranty_claim()
-
-		target = make_maintenance_visit(claim.name)
-
-		self.assertIsNotNone(target)
-		self.assertEqual(target.doctype, "Maintenance Visit")
-		self.assertTrue(target.is_new())
-		# item_code present -> a purpose row is mapped and back-linked to the claim
-		self.assertEqual(len(target.purposes), 1)
-		row = target.purposes[0]
-		self.assertEqual(row.item_code, "_Test Item")
-		self.assertEqual(row.prevdoc_doctype, "Warranty Claim")
-		self.assertEqual(row.prevdoc_docname, claim.name)
-
-	def test_make_maintenance_visit_returns_none_when_fully_completed_exists(self):
-		# A submitted, "Fully Completed" visit pointing at the claim must be
-		# found by the converted join query -> no new visit is mapped.
-		claim = self.make_warranty_claim()
-		visit = self.make_maintenance_visit_for_claim(claim, "Fully Completed")
-
-		# Sanity: the seeded visit really is the one the query should match.
-		self.assertEqual(visit.docstatus, 1)
-		self.assertEqual(visit.completion_status, "Fully Completed")
-		self.assertEqual(visit.purposes[0].prevdoc_docname, claim.name)
-
-		self.assertIsNone(make_maintenance_visit(claim.name))
-
-	def test_make_maintenance_visit_ignores_partially_completed(self):
-		# A "Partially Completed" visit must NOT satisfy the query, so a new
-		# visit is still mapped (the completion_status filter is exercised).
-		claim = self.make_warranty_claim()
-		self.make_maintenance_visit_for_claim(claim, "Partially Completed")
-
-		target = make_maintenance_visit(claim.name)
-
-		self.assertIsNotNone(target)
-		self.assertTrue(target.is_new())
-		self.assertEqual(target.doctype, "Maintenance Visit")
-
-	def test_cancel_blocked_by_active_maintenance_visit(self):
-		claim = self.make_warranty_claim()
-		self.make_maintenance_visit_for_claim(claim, "Partially Completed")
-
-		claim.reload()
-		claim.status = "Cancelled"
-		self.assertRaises(frappe.ValidationError, claim.save)
-
-	def test_cancel_allowed_when_no_active_visit(self):
-		claim = self.make_warranty_claim()
-
-		claim.status = "Cancelled"
-		claim.save()
-
-		self.assertEqual(frappe.db.get_value("Warranty Claim", claim.name, "status"), "Cancelled")
-
->>>>>>> 6e0a4bf (test: warranty claim fetches the customer details on save)
 	def test_visit_records_the_user_of_the_service_person(self):
 		user = "test_warranty_service_person@example.com"
 		frappe.db.set_value(

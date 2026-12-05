@@ -307,6 +307,6 @@ def make_maintenance_visit(ignore_permissions=True):
 
 def make_sales_person(name):
 	sales_person = frappe.get_doc({"doctype": "Sales Person", "sales_person_name": name})
-	sales_person.insert(ignore_if_duplicate=True)
+	sales_person.insert(ignore_if_duplicate=True, ignore_permissions=True)
 
 	return sales_person

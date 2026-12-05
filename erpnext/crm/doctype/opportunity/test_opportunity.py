@@ -19,6 +19,7 @@ from erpnext.crm.utils import get_linked_communication_list
 from erpnext.exceptions import PartyDisabled
 from erpnext.selling.doctype.quotation.quotation import set_expired_status
 from erpnext.stock.doctype.item.test_item import make_item
+from erpnext.tests.utils import create_customer_contact
 
 test_records = frappe.get_test_records("Opportunity")
 
@@ -91,25 +92,14 @@ class TestOpportunity(unittest.TestCase):
 		rfq_item = make_request_for_quotation(opp.name).items[0]
 		self.assertEqual((rfq_item.uom, rfq_item.conversion_factor), ("_Test UOM 1", 12))
 
-<<<<<<< HEAD
-=======
 	def test_customer_default_contact_is_fetched_on_save(self):
-		contact = frappe.db.get_value("Contact", {"email_id": "test_contact_customer@example.com"})
-		frappe.db.set_value("Contact", contact, "is_primary_contact", 1)
+		contact = create_customer_contact("test_contact_customer@example.com", is_primary_contact=1)
+		self.addCleanup(frappe.db.set_value, "Contact", contact, "is_primary_contact", 0)
 
 		opportunity = make_opportunity()
 		self.assertEqual(opportunity.contact_person, contact)
 		self.assertEqual(opportunity.contact_email, "test_contact_customer@example.com")
 
-	def test_make_customer_refuses_duplicates(self):
-		lead_opportunity = make_opportunity(opportunity_from="Lead", lead=make_lead().name)
-		make_customer_from_opportunity(lead_opportunity.name).insert()
-		self.assertRaises(frappe.ValidationError, make_customer_from_opportunity, lead_opportunity.name)
-
-		customer_opportunity = make_opportunity(with_items=0)
-		self.assertRaises(frappe.ValidationError, make_customer_from_opportunity, customer_opportunity.name)
-
->>>>>>> 1b4ddf7 (test: opportunity fetches the customer's default contact on save)
 	def test_make_new_lead_if_required(self):
 		opp_doc = make_opportunity_from_lead()
 
@@ -285,97 +275,6 @@ class TestOpportunity(unittest.TestCase):
 		opp.run_method("onload")
 		self.assertNotIn(contact.name, [c.name for c in opp.get("__onload").contact_list])
 
-<<<<<<< HEAD
-=======
-	def test_contact_and_title_follow_the_party(self):
-		frappe.db.set_value("Customer", "_Test Customer", "territory", "_Test Territory India")
-		frappe.db.set_value("Customer", "_Test Customer 1", "territory", "_Test Territory Rest Of The World")
-		other_contact = frappe.get_doc(
-			{
-				"doctype": "Contact",
-				"first_name": "_Test Opportunity Other Buyer",
-				"links": [{"link_doctype": "Customer", "link_name": "_Test Customer 1"}],
-			}
-		).insert()
-
-		opp = make_opportunity(with_items=0)
-		opp.contact_person = other_contact.name
-		self.assertRaisesRegex(frappe.ValidationError, "is not linked to", opp.save)
-
-		opp.reload()
-		opp.party_name = "_Test Customer 1"
-		opp.save()
-		self.assertEqual(opp.title, frappe.db.get_value("Customer", "_Test Customer 1", "customer_name"))
-		self.assertEqual(opp.territory, "_Test Territory Rest Of The World")
-
-		opp.contact_person = other_contact.name
-		opp.save()
-		opp.party_name = "_Test Customer"
-		opp.save()
-		self.assertNotEqual(opp.contact_person, other_contact.name)
-
-	def test_party_change_keeps_hand_set_territory(self):
-		frappe.db.set_value(
-			"Customer",
-			"_Test Customer",
-			{"territory": "_Test Territory India", "customer_group": "_Test Customer Group"},
-		)
-		frappe.db.set_value(
-			"Customer",
-			"_Test Customer 1",
-			{"territory": "_Test Territory Rest Of The World", "customer_group": "_Test Customer Group 1"},
-		)
-
-		opp = make_opportunity(with_items=0)
-		opp.territory = "_Test Territory Maharashtra"
-		opp.save()
-
-		opp.party_name = "_Test Customer 1"
-		opp.save()
-		self.assertEqual(opp.territory, "_Test Territory Maharashtra")
-		self.assertEqual(opp.customer_group, "_Test Customer Group 1")
-
-	def test_party_change_keeps_explicit_edits_matching_previous_party(self):
-		frappe.db.set_value(
-			"Customer",
-			"_Test Customer",
-			{"territory": "_Test Territory India", "customer_group": "_Test Customer Group"},
-		)
-		frappe.db.set_value(
-			"Customer",
-			"_Test Customer 1",
-			{"territory": "_Test Territory Rest Of The World", "customer_group": "_Test Customer Group 1"},
-		)
-
-		opp = make_opportunity(with_items=0)
-		opp.territory = "_Test Territory Maharashtra"
-		opp.customer_group = "_Test Customer Group 1"
-		opp.title = "_Test Opportunity Custom Title"
-		opp.save()
-
-		previous_customer_name = opp.customer_name
-		opp.party_name = "_Test Customer 1"
-		opp.title = previous_customer_name
-		opp.territory = "_Test Territory India"
-		opp.customer_group = "_Test Customer Group"
-		opp.save()
-		self.assertEqual(opp.title, previous_customer_name)
-		self.assertEqual(opp.territory, "_Test Territory India")
-		self.assertEqual(opp.customer_group, "_Test Customer Group")
-
-	def test_get_item_details(self):
-		details = get_item_details("_Test Item")
-		self.assertEqual(details["item_name"], frappe.db.get_value("Item", "_Test Item", "item_name"))
-		self.assertEqual(details["uom"], frappe.db.get_value("Item", "_Test Item", "stock_uom"))
-
-		# an unknown item returns blank fields rather than erroring
-		self.assertEqual(get_item_details("_Non Existent Item XYZ")["item_name"], "")
-
-		self.addCleanup(frappe.set_user, "Administrator")
-		frappe.set_user("Guest")
-		self.assertRaises(frappe.PermissionError, get_item_details, "_Test Item")
-
->>>>>>> f3312bf (test: opportunity contact follows a party change)
 	def test_auto_close_replied_opportunity(self):
 		days = frappe.db.get_single_value("CRM Settings", "close_opportunity_after_days") or 15
 

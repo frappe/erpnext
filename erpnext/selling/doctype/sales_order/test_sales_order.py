@@ -40,6 +40,7 @@ from erpnext.stock.doctype.stock_entry.stock_entry_utils import make_stock_entry
 from erpnext.stock.get_item_details import get_bin_details
 from erpnext.stock.utils import InvalidWarehouseCompany
 from erpnext.tests.permission_test_utils import make_fenced_user
+from erpnext.tests.utils import create_customer_contact
 
 
 class TestSalesOrder(AccountsTestMixin, FrappeTestCase):
@@ -4251,7 +4252,7 @@ class TestSalesOrder(AccountsTestMixin, FrappeTestCase):
 
 	def test_contact_details_follow_contact_person(self):
 		first, second = (
-			frappe.db.get_value("Contact", {"email_id": email})
+			create_customer_contact(email)
 			for email in ("test_contact_customer@example.com", "test_contact_two_customer@example.com")
 		)
 		so = make_sales_order(do_not_save=True)

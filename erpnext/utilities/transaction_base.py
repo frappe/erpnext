@@ -8,19 +8,7 @@ from frappe import _
 from frappe.contacts.doctype.address.address import get_default_address
 from frappe.utils import cint, flt, get_time, now_datetime
 
-<<<<<<< HEAD
-=======
-from erpnext.accounts.doctype.accounting_dimension.accounting_dimension import get_dimensions
-from erpnext.accounts.doctype.pricing_rule.pricing_rule import (
-	reset_pricing_rule_details,
-	validate_pricing_context,
-)
-<<<<<<< HEAD
-from erpnext.accounts.party import complete_contact_details
->>>>>>> a834045 (fix: keep contact details in step with the contact person on save)
-=======
 from erpnext.accounts.party import complete_contact_details, get_default_contact, render_address
->>>>>>> c1f8692 (fix: fetch the customer details of installation notes, warranty claims and maintenance docs on save)
 from erpnext.controllers.status_updater import StatusUpdater
 from erpnext.setup.doctype.uom.uom import validate_uoms_are_enabled
 
