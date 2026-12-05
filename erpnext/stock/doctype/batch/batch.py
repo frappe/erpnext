@@ -338,6 +338,7 @@ def get_batch_qty(
 @frappe.whitelist()
 def get_batch_stock_levels(batch_no: str, item_code: str):
 	"""Stock of the batch in each warehouse, less open POS sales, even if it is expired or disabled."""
+	frappe.has_permission("Batch", "read", batch_no, throw=True)
 	batches = get_batch_qty(
 		batch_no=batch_no,
 		item_code=item_code,
