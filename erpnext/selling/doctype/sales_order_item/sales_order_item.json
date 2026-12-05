@@ -879,7 +879,8 @@
    "hidden": 1,
    "label": "quotation_item",
    "no_copy": 1,
-   "read_only": 1
+   "read_only": 1,
+   "search_index": 1
   },
   {
    "fieldname": "material_request",
@@ -1049,7 +1050,11 @@
  "idx": 1,
  "istable": 1,
  "links": [],
+<<<<<<< HEAD
  "modified": "2026-10-30 12:00:00.000000",
+=======
+ "modified": "2026-12-05 12:00:00.000000",
+>>>>>>> 844825c (perf: index the quotation row a Sales Order row is made from)
  "modified_by": "Administrator",
  "module": "Selling",
  "name": "Sales Order Item",
