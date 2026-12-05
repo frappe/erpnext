@@ -148,7 +148,7 @@ def get_grouped_data(filters: dict, rows: list[tuple[dict, dict]], tax_columns: 
 		add_sub_total_row(row, total_row_map, d.get(group_by_field, ""), tax_columns)
 		data.append(row)
 
-	total_row = total_row_map.get(prev_group_by_value or d.get("item_name"))
+	total_row = total_row_map.get(prev_group_by_value)
 	total_row["percent_gt"] = get_percent(total_row["total"], grand_total)
 	data.append(total_row)
 	data.append({})
