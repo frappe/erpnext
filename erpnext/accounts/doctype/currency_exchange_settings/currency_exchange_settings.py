@@ -5,7 +5,6 @@ from math import isfinite
 from urllib.parse import parse_qsl, urlencode, urlsplit, urlunsplit
 
 import frappe
-import requests
 from frappe import _
 from frappe.model.document import Document
 from frappe.utils import nowdate
@@ -89,6 +88,8 @@ class CurrencyExchangeSettings(Document):
 			self.append("req_params", {"key": "date", "value": "{transaction_date}"})
 
 	def validate_parameters(self):
+		import requests
+
 		params = {}
 		for row in self.req_params:
 			params[row.key] = row.value.format(

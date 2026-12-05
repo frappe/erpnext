@@ -8,7 +8,7 @@ import frappe
 from frappe import _
 from frappe.model.document import Document
 from frappe.query_builder.functions import Coalesce, Concat, Date, Round
-from frappe.utils import cint, cstr, flt, formatdate, get_datetime, getdate
+from frappe.utils import add_to_date, cint, cstr, flt, formatdate, get_datetime, getdate
 from frappe.utils.deprecations import deprecated
 
 import erpnext
@@ -70,6 +70,7 @@ class Timesheet(Document):
 	def validate(self):
 		self.set_status()
 		self.set_user()
+		self.set_missing_from_time()
 		self.validate_dates()
 		self.calculate_hours()
 		self.validate_time_logs()
@@ -88,10 +89,19 @@ class Timesheet(Document):
 		company_currency = self.get_company_currency()
 		if not self.currency or self.currency == company_currency:
 			self.exchange_rate = 1
+		elif self.is_currency_changed():
+			self.exchange_rate = get_exchange_rate(self.currency, company_currency, self.start_date)
 		elif flt(self.exchange_rate) in (0, 1):
 			rate = get_exchange_rate(self.currency, company_currency, self.start_date)
 			if not rate or not flt(self.exchange_rate):
 				self.exchange_rate = rate
+
+	def is_currency_changed(self):
+		"""Currency changed but the exchange rate did not, e.g. through the API."""
+		before = self.get_doc_before_save()
+		return bool(before) and (
+			before.currency != self.currency and flt(before.exchange_rate) == flt(self.exchange_rate)
+		)
 
 	def validate_exchange_rate(self):
 		if not flt(self.exchange_rate):
@@ -133,8 +143,8 @@ class Timesheet(Document):
 		for row in self.time_logs:
 			if row.to_time and row.from_time:
 				row.calculate_hours()
-				row.validate_billing_hours()
 				row.update_billing_hours()
+				row.validate_billing_hours()
 
 	def calculate_total_amounts(self):
 		self.total_hours = 0.0
@@ -211,12 +221,14 @@ class Timesheet(Document):
 		self.validate_exchange_rate()
 
 	def on_submit(self):
-		self.validate_mandatory_fields()
+		self.validate_mandatory_fields(require_from_time=True)
 		self.update_task_and_project()
 
-	def validate_mandatory_fields(self):
+	def validate_mandatory_fields(self, require_from_time=False):
 		for data in self.time_logs:
-			if not data.from_time and not data.to_time:
+			# From Time is set from To Time and Hours on save, so a row still without it has no
+			# Hours. Rows submitted before From Time was required may lack it, so later saves accept either.
+			if not data.from_time and (require_from_time or not data.to_time):
 				frappe.throw(_("Row {0}: From Time and To Time is mandatory.").format(data.idx))
 
 			if not data.activity_type and self.employee:
@@ -247,6 +259,15 @@ class Timesheet(Document):
 			project_doc = frappe.get_doc("Project", project)
 			project_doc.update_project()
 			project_doc.save(ignore_permissions=True)
+
+	def set_missing_from_time(self):
+		# a log with To Time and Hours but no From Time, as the API or Data Import can add, starts
+		# Hours before To Time, so its dates and the overlap check use the real start
+		for time_log in self.time_logs:
+			if not time_log.from_time and time_log.to_time and flt(time_log.hours) > 0:
+				time_log.from_time = add_to_date(
+					time_log.to_time, hours=-flt(time_log.hours), as_datetime=True
+				)
 
 	def validate_dates(self):
 		for time_log in self.time_logs:
@@ -381,8 +402,21 @@ class Timesheet(Document):
 		return False
 
 	def update_cost(self):
+		employee_changed = self.employee and not self.is_new() and self.has_value_changed("employee")
 		for time_log in self.time_logs:
+			if employee_changed and time_log.activity_type:
+				self.clear_unchanged_rates(time_log)
 			time_log.update_cost(self.employee, self.currency, self.exchange_rate, self.start_date)
+
+	def clear_unchanged_rates(self, time_log):
+		"""Rates kept from the previous employee are fetched again for the new one."""
+		previous = time_log.get_doc_before_save()
+		if not previous:
+			return
+
+		for field in ("billing_rate", "costing_rate"):
+			if flt(previous.get(field)) == flt(time_log.get(field)):
+				time_log.set(field, 0)
 
 	def update_time_rates(self, ts_detail):
 		if not ts_detail.is_billable:

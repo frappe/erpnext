@@ -2784,6 +2784,9 @@ def get_sle_against_current_voucher(kwargs):
 	if not kwargs.get("cancelled"):
 		query = query.where(doctype.creation == kwargs.creation)
 
+	if frappe.db.db_type == "mariadb":
+		query = query.force_index("item_code_warehouse_posting_datetime_creation_index")
+
 	return query.run(as_dict=True)
 
 
@@ -3408,9 +3411,8 @@ def get_next_stock_reco(kwargs):
 		.limit(1)
 	)
 
-	# The caller's UPDATE shifts the latest committed rows, so find the bounding reco among them too.
 	if frappe.db.db_type == "mariadb":
-		query = query.for_update()
+		query = query.force_index("item_code_warehouse_posting_datetime_creation_index").for_update()
 
 	next_reco = query.run(as_dict=True)
 	if next_reco and is_batch_reco(next_reco[0]):
@@ -3665,7 +3667,7 @@ def get_landed_cost_rate(child_doctype, voucher_detail_no, stock_qty) -> float:
 
 
 def is_internal_transfer(sle):
-	data = frappe.get_cached_value(
+	data = frappe.db.get_value(
 		sle.voucher_type,
 		sle.voucher_no,
 		["is_internal_supplier", "represents_company", "company"],

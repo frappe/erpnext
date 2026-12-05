@@ -9,6 +9,7 @@ from unittest.mock import patch
 import frappe
 from frappe.utils import add_days, cstr, flt, getdate, nowdate, nowtime, today
 
+from erpnext.accounts.default_accounts import STOCK_DELIVERED_BUT_NOT_BILLED
 from erpnext.accounts.doctype.account.test_account import get_inventory_account
 from erpnext.accounts.doctype.cost_center.test_cost_center import create_cost_center
 from erpnext.accounts.doctype.sales_invoice.mapper import make_sales_return as make_invoice_return
@@ -59,7 +60,7 @@ class TestDeliveryNote(ERPNextTestSuite):
 	def get_perpetual_defaults(self):
 		company = frappe.get_doc("Company", "_Test SDBNB Company")
 		self.perpetual_company = company.name
-		self.perpetual_account = company.stock_delivered_but_not_billed
+		self.perpetual_account = company.get_default_account(STOCK_DELIVERED_BUT_NOT_BILLED)
 		self.perpetual_cost_center = company.cost_center
 		self.perpetual_warehouse = f"Stores - {company.abbr}"
 		self.perpetual_expense_account = f"Cost of Goods Sold - {company.abbr}"
@@ -856,6 +857,41 @@ class TestDeliveryNote(ERPNextTestSuite):
 		return_dn.save().submit()
 
 		self.assertEqual(return_dn.items[0].incoming_rate, 150)
+
+	@ERPNextTestSuite.change_settings(
+		"Stock Settings",
+		{"use_serial_batch_fields": 1, "auto_create_serial_and_batch_bundle_for_outward": 1},
+	)
+	def test_sales_return_of_serial_batch_item_delivered_with_only_batch_no(self):
+		item = make_item(
+			properties={
+				"is_stock_item": 1,
+				"has_serial_no": 1,
+				"serial_no_series": "TRSB-.#####",
+				"has_batch_no": 1,
+				"create_new_batch": 1,
+				"batch_number_series": "TRSBB-.#####",
+			}
+		).name
+		receipt = make_stock_entry(item_code=item, target="_Test Warehouse - _TC", qty=5, basic_rate=100)
+		batch = get_batch_from_bundle(receipt.items[0].serial_and_batch_bundle)
+
+		dn = create_delivery_note(item_code=item, qty=3, batch_no=batch, use_serial_batch_fields=1)
+		delivered = get_serial_nos_from_bundle(dn.items[0].serial_and_batch_bundle)
+		self.assertFalse(dn.items[0].serial_no)
+
+		first_return = make_sales_return(dn.name)
+		first_return.items[0].qty = -1
+		first_return.submit()
+		second_return = make_sales_return(dn.name)
+		second_return.submit()
+
+		first_serial_nos = get_serial_nos_from_bundle(first_return.items[0].serial_and_batch_bundle)
+		second_serial_nos = get_serial_nos_from_bundle(second_return.items[0].serial_and_batch_bundle)
+		self.assertEqual(second_return.items[0].qty, -2)
+		self.assertEqual(sorted(first_serial_nos + second_serial_nos), sorted(delivered))
+		self.assertEqual(get_batch_from_bundle(second_return.items[0].serial_and_batch_bundle), batch)
+		self.assertEqual(frappe.db.count("Serial No", {"item_code": item}), 5)
 
 	def test_sales_return_against_serial_batch_bundle(self):
 		frappe.db.set_single_value(
@@ -1886,6 +1922,105 @@ class TestDeliveryNote(ERPNextTestSuite):
 		self.assertEqual(dn.get("items")[0].billed_amt, 0)
 		self.assertEqual(dn.per_billed, 0)
 		self.assertEqual(dn.status, "To Bill")
+
+	def test_credit_note_against_so_bills_no_later_dn(self):
+		from erpnext.accounts.doctype.sales_invoice.mapper import make_delivery_note as make_dn_from_si
+		from erpnext.selling.doctype.sales_order.mapper import make_delivery_note as make_dn_from_so
+		from erpnext.selling.doctype.sales_order.mapper import make_sales_invoice as make_si_from_so
+
+		frappe.db.set_single_value("Stock Settings", "allow_negative_stock", 1)
+		so = make_sales_order(qty=10)
+		si = make_si_from_so(so.name)
+		si.items[0].qty = 5
+		si.submit()
+		make_dn_from_si(si.name).submit()
+
+		credit_note = make_invoice_return(si.name)
+		credit_note.items[0].qty = -2
+		credit_note.submit()
+
+		dn = make_dn_from_so(so.name)
+		dn.submit()
+		self.assertEqual(dn.items[0].billed_amt, 0)
+		self.assertEqual(dn.per_billed, 0)
+
+	def test_zero_amount_dn_is_billed_by_qty(self):
+		from erpnext.accounts.doctype.sales_invoice.mapper import make_delivery_note as make_dn_from_si
+		from erpnext.selling.doctype.sales_order.mapper import make_delivery_note as make_dn_from_so
+		from erpnext.selling.doctype.sales_order.mapper import make_sales_invoice as make_si_from_so
+
+		item = make_item(properties={"is_stock_item": 0}).name
+
+		def submit_at_zero_rate(doc):
+			doc.items[0].rate = doc.items[0].price_list_rate = 0
+			doc.submit()
+			return doc
+
+		# SO -> SI for 2 of 5 -> DN for 5
+		so = submit_at_zero_rate(make_sales_order(item_code=item, qty=5, do_not_save=True))
+		si = make_si_from_so(so.name)
+		si.items[0].qty = 2
+		si.submit()
+		dn = make_dn_from_so(so.name)
+		dn.submit()
+		self.assertEqual(dn.per_billed, 40)
+
+		# SI -> DN
+		si = submit_at_zero_rate(create_sales_invoice(item_code=item, qty=5, do_not_save=True))
+		dn = make_dn_from_si(si.name)
+		dn.submit()
+		self.assertEqual(dn.per_billed, 100)
+
+		# SO -> DN -> SI, then cancel the SI
+		so = submit_at_zero_rate(make_sales_order(item_code=item, qty=5, do_not_save=True))
+		dn = make_dn_from_so(so.name)
+		dn.submit()
+		si = make_sales_invoice(dn.name)
+		si.submit()
+		dn.reload()
+		self.assertEqual(dn.per_billed, 100)
+
+		si.cancel()
+		dn.reload()
+		self.assertEqual(dn.per_billed, 0)
+
+		# Invoiced 1 of 5 at a rate: still billed by qty
+		si = make_sales_invoice(dn.name)
+		si.items[0].qty = 1
+		si.items[0].rate = 100
+		si.submit()
+		dn.reload()
+		self.assertEqual(dn.per_billed, 20)
+
+	def test_return_in_stock_uom_is_billed_in_row_uom(self):
+		from erpnext.selling.doctype.sales_order.mapper import make_sales_invoice as make_si_from_so
+
+		# returned_qty is in stock UOM: 1 Box returned is 4 units, not 4 Boxes
+		item = make_item(
+			properties={"valuation_rate": 100}, uoms=[{"uom": "Box", "conversion_factor": 4}]
+		).name
+
+		def bill_and_return_one_of_two_boxes(rate, invoice_from_so):
+			so = make_sales_order(item_code=item, qty=2, uom="Box", do_not_save=True)
+			so.items[0].rate = so.items[0].price_list_rate = rate
+			so.submit()
+			dn = create_dn_against_so(so.name, 2)
+
+			si = make_si_from_so(so.name) if invoice_from_so else make_sales_invoice(dn.name)
+			si.items[0].qty = 1
+			si.submit()
+
+			dn_return = make_sales_return(dn.name)
+			dn_return.items[0].qty = -1
+			dn_return.submit()
+
+			dn.reload()
+			self.assertEqual(dn.items[0].returned_qty, 4)
+			self.assertEqual(dn.per_billed, 100)
+
+		bill_and_return_one_of_two_boxes(rate=100, invoice_from_so=False)
+		# Zero-amount, invoiced against the Sales Order: billed by qty
+		bill_and_return_one_of_two_boxes(rate=0, invoice_from_so=True)
 
 	def test_delivery_trip(self):
 		dn = create_delivery_note()

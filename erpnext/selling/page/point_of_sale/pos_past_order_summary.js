@@ -90,7 +90,7 @@ erpnext.PointOfSale.PastOrderSummary = class {
 						}
 						<div class="customer-email">${frappe.utils.escape_html(this.customer_email)}</div>
 					</div>
-					<div class="cashier">${__("Sold by")}: ${frappe.utils.escape_html(doc.owner)}</div>
+					<div class="cashier">${__("Sold by")}: ${frappe.utils.escape_html(frappe.user.full_name(doc.owner))}</div>
 				</div>
 				<div class="right-section">
 					<div class="paid-amount">${format_currency(doc.paid_amount, doc.currency)}</div>
@@ -127,6 +127,7 @@ erpnext.PointOfSale.PastOrderSummary = class {
 		async function get_returned_qty() {
 			const r = await frappe.call({
 				method: "erpnext.controllers.sales_and_purchase_return.get_invoice_item_returned_qty",
+				type: "GET",
 				args: {
 					doctype: doc.doctype,
 					invoice: doc.name,
@@ -227,8 +228,8 @@ erpnext.PointOfSale.PastOrderSummary = class {
 			this.events.delete_order(this.doc.name);
 			this.show_summary_placeholder();
 			// this.toggle_component(false);
-			// this.$component.find('.no-summary-placeholder').removeClass('d-none');
-			// this.$summary_wrapper.addClass('d-none');
+			// this.$component.find('.no-summary-placeholder').removeClass('hidden');
+			// this.$summary_wrapper.addClass('hidden');
 		});
 
 		this.$summary_container.on("click", ".new-btn", () => {
@@ -489,6 +490,7 @@ erpnext.PointOfSale.PastOrderSummary = class {
 	async is_invoice_returnable(doctype, invoice) {
 		const r = await frappe.call({
 			method: "erpnext.controllers.sales_and_purchase_return.is_invoice_returnable",
+			type: "GET",
 			args: {
 				doctype: doctype,
 				invoice: invoice,

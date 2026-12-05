@@ -22,10 +22,14 @@ from erpnext.buying.utils import validate_for_items
 from erpnext.controllers.buying_controller import BuyingController, get_stock_qty_status_args
 from erpnext.controllers.taxes_and_totals import remove_margin
 from erpnext.manufacturing.doctype.blanket_order.blanket_order import (
+	clear_unticked_blanket_orders,
 	validate_against_blanket_order,
 )
 from erpnext.stock.doctype.item.item import get_last_purchase_details
 from erpnext.stock.stock_balance import get_ordered_qty, update_bin_qty
+from erpnext.subcontracting.doctype.subcontracting_bom.subcontracting_bom import (
+	sync_service_and_finished_good_qty,
+)
 
 form_grid_templates = {"items": "templates/form_grid/item_grid.html"}
 
@@ -187,6 +191,9 @@ class PurchaseOrder(BuyingController):
 				"target_field": "ordered_qty",
 				"target_ref_field": "stock_qty",
 				**get_stock_qty_status_args(),
+				# a supplier quotation is a price offer, so more than quoted may be ordered
+				"validate_overflow": False,
+				"warn_on_overflow": True,
 			},
 		]
 
@@ -195,8 +202,10 @@ class PurchaseOrder(BuyingController):
 		self.set_onload("has_pending_receivable_qty", self.has_pending_receivable_qty())
 
 	def before_validate(self):
+		sync_service_and_finished_good_qty(self)
 		self.set_has_unit_price_items()
 		self.flags.allow_zero_qty = self.has_unit_price_items
+		clear_unticked_blanket_orders(self)
 
 	def validate(self):
 		super().validate()
@@ -215,6 +224,8 @@ class PurchaseOrder(BuyingController):
 		self.validate_with_previous_doc()
 		self.validate_minimum_order_qty()
 		validate_against_blanket_order(self)
+		if self.docstatus.is_draft():
+			self.warn_about_overflow()
 
 		SubcontractingService(self).validate_fg_item_for_subcontracting()
 
@@ -225,7 +236,6 @@ class PurchaseOrder(BuyingController):
 			self.doctype, self.supplier, self.company, self.inter_company_order_reference
 		)
 		self.reset_default_field_value("set_warehouse", "items", "warehouse")
-		self.set_missing_terms()
 
 	def set_last_purchase_rate(self):
 		if frappe.db.get_single_value("Buying Settings", "disable_last_purchase_rate"):
@@ -287,6 +297,9 @@ class PurchaseOrder(BuyingController):
 			}
 		)
 
+		self.validate_maintain_same_rate()
+
+	def validate_maintain_same_rate(self):
 		if cint(frappe.db.get_single_value("Buying Settings", "maintain_same_rate")):
 			self.validate_rate_with_reference_doc(
 				[["Supplier Quotation", "supplier_quotation", "supplier_quotation_item"]]

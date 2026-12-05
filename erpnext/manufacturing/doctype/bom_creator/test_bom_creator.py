@@ -31,6 +31,22 @@ BICYCLE_LINKS = [
 
 
 class TestBOMCreator(ERPNextTestSuite):
+	def test_changed_part_item_resets_uom_and_bom(self):
+		design = make_mapped_design()
+		part = [row for row in design.items if row.item_code][-1]
+		boxed_item = make_boxed_item(12)
+		bom_no = make_test_bom(boxed_item, 1, {part.item_code: 1})
+		part.update({"item_code": boxed_item, "uom": "Box", "bom_no": bom_no, "do_not_explode": 0})
+		design.save()
+
+		part.item_code = make_boxed_item(6)
+		design.save()
+		self.assertEqual((part.uom, part.conversion_factor, part.bom_no), ("Box", 6, None))
+
+		part.item_code = make_item(properties={"is_stock_item": 1, "stock_uom": "Kg"}).name
+		design.save()
+		self.assertEqual((part.uom, part.conversion_factor, part.stock_qty), ("Kg", 1, part.qty))
+
 	def test_step_file_gives_assembly_tree_with_quantities(self):
 		design = read_step_file(make_step_content(BICYCLE_PRODUCTS, BICYCLE_LINKS))
 
@@ -1133,6 +1149,19 @@ def make_mapped_design(produce_item_at_each_operation: bool = False):
 
 	design.save()
 	return design
+
+
+def make_boxed_item(units_per_box: float) -> str:
+	return make_item(
+		properties={
+			"is_stock_item": 1,
+			"stock_uom": "Nos",
+			"uoms": [
+				{"uom": "Nos", "conversion_factor": 1},
+				{"uom": "Box", "conversion_factor": units_per_box},
+			],
+		}
+	).name
 
 
 def make_test_bom(item_code: str, quantity: float, materials: dict, boms: dict | None = None) -> str:

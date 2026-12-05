@@ -407,6 +407,7 @@ frappe.ui.form.on("Subcontracting Order", {
 		frappe
 			.call({
 				method: "erpnext.stock.doctype.stock_reservation_entry.stock_reservation_entry.get_stock_reservation_entries_for_voucher",
+				type: "GET",
 				args: {
 					voucher_type: frm.doctype,
 					voucher_no: frm.doc.name,
@@ -706,6 +707,7 @@ erpnext.buying.SubcontractingOrderController = class SubcontractingOrderControll
 	make_stock_entry() {
 		frappe.call({
 			method: "erpnext.controllers.subcontracting_controller.make_rm_stock_entry",
+			type: "GET",
 			args: {
 				subcontract_order: this.frm.doc.name,
 				order_doctype: this.frm.doc.doctype,

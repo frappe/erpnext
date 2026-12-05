@@ -170,12 +170,18 @@ class MaterialRequest(BuyingController):
 						).format(actual_so_qty - already_indented, item, so_no)
 					)
 
+	def set_item_amounts(self):
+		precision = self.precision("amount", "items")
+		for item in self.items:
+			item.amount = flt(flt(item.qty) * flt(item.rate), precision)
+
 	def validate(self):
 		self.clear_source_warehouse()
 		self.validate_material_request_type()
 		super().validate()
 
 		self.validate_schedule_date()
+		self.set_item_amounts()
 		self.check_for_on_hold_or_closed_status("Sales Order", "sales_order")
 		self.validate_with_previous_doc()
 		self.validate_uom_is_integer("uom", "qty")
@@ -240,6 +246,7 @@ class MaterialRequest(BuyingController):
 		price_not_uom_dependent = frappe.get_value(
 			"Price List", self.buying_price_list, "price_not_uom_dependent"
 		)
+		precision = self.precision("amount", "items")
 		for item in self.items:
 			rate = get_price_list_rate_for(
 				frappe._dict(
@@ -260,7 +267,7 @@ class MaterialRequest(BuyingController):
 					{
 						"price_list_rate": rate,
 						"rate": rate,
-						"amount": flt(rate * item.qty, item.precision("amount")),
+						"amount": flt(rate * item.qty, precision),
 					}
 				)
 

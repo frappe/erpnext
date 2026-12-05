@@ -90,6 +90,7 @@ frappe.ui.form.on("POS Closing Entry", {
 	get_invoices(frm) {
 		return frappe.call({
 			method: "erpnext.accounts.doctype.pos_closing_entry.pos_closing_entry.get_invoices",
+			type: "GET",
 			args: {
 				start: frappe.datetime.get_datetime_as_string(frm.doc.period_start_date),
 				end: frappe.datetime.get_datetime_as_string(frm.doc.period_end_date),

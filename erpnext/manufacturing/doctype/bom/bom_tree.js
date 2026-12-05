@@ -91,8 +91,10 @@ function get_bom_node(node) {
 		if (node.data.item_name && node.data.item_code !== node.data.item_name) {
 			label += `: ${escape(node.data.item_name)}`;
 		}
+		// `qty` is in the BOM row's UOM, which can differ from the item's stock UOM
+		const uom = node.data.uom || node.data.stock_uom;
 		return `${label} <span class="badge badge-pill badge-light">${node.data.qty} ${escape(
-			__(node.data.stock_uom)
+			__(uom)
 		)}</span>`;
 	} else {
 		return node.data.item_code || node.data.value;

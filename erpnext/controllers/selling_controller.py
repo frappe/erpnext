@@ -10,6 +10,7 @@ from frappe.query_builder import Order
 from frappe.query_builder.functions import Min, Sum
 from frappe.utils import cint, escape_html, flt, get_link_to_form, nowtime
 
+from erpnext.accounts.default_accounts import INCOME, get_default_account
 from erpnext.accounts.party import render_address
 from erpnext.accounts.services.taxes import _get_taxes_and_charges
 from erpnext.controllers.sales_and_purchase_return import get_rate_for_return, is_batch_expired
@@ -189,17 +190,19 @@ class SellingController(StockController):
 				ignore_permissions=self.flags.ignore_permissions,
 				doctype=self.doctype,
 				company=self.company,
-				posting_date=self.get("posting_date"),
+				posting_date=self.get("posting_date") or self.get("transaction_date"),
 				fetch_payment_terms_template=self.has_value_changed("company"),
 				party_address=self.customer_address,
 				shipping_address=self.shipping_address_name,
 				company_address=self.get("company_address"),
+				contact_person=self.get("contact_person"),
 			)
 			if not self.meta.get_field("sales_team"):
 				party_details.pop("sales_team")
 			if self.get("sales_partner"):
 				party_details.pop("commission_rate", None)
 			self.update_if_missing(party_details)
+			self.set_contact_details()
 
 		elif lead:
 			from erpnext.crm.doctype.lead.lead import get_lead_details
@@ -228,22 +231,6 @@ class SellingController(StockController):
 			self.company_contact_person = frappe.get_cached_value(
 				"Company", self.company, "default_sales_contact"
 			)
-
-	def remove_shipping_charge(self):
-		if self.shipping_rule:
-			shipping_rule = frappe.get_last_doc("Shipping Rule", self.shipping_rule)
-			existing_shipping_charge = self.get(
-				"taxes",
-				{
-					"doctype": "Sales Taxes and Charges",
-					"charge_type": "Actual",
-					"account_head": shipping_rule.account,
-					"cost_center": shipping_rule.cost_center,
-				},
-			)
-			if existing_shipping_charge:
-				self.get("taxes").remove(existing_shipping_charge[-1])
-				self.calculate_taxes_and_totals()
 
 	def set_total_in_words(self):
 		from frappe.utils import money_in_words
@@ -456,7 +443,12 @@ class SellingController(StockController):
 				title=_("Invalid Selling Price"),
 			)
 
-		if self.get("is_return") or not frappe.get_single_value("Selling Settings", "validate_selling_price"):
+		# a debit note's rate is an extra charge on an earlier sale, not a selling price
+		if (
+			self.get("is_return")
+			or self.get("is_debit_note")
+			or not frappe.get_single_value("Selling Settings", "validate_selling_price")
+		):
 			return
 
 		# an internal transfer is not a sale, so neither rate applies
@@ -1403,7 +1395,7 @@ def set_default_income_account_for_item(obj):
 	Args:
 	    obj: Transaction document containing items table with income_account field
 	"""
-	company_default = frappe.get_cached_value("Company", obj.company, "default_income_account")
+	company_default = get_default_account(obj.company, INCOME)
 	for d in sorted(obj.get("items", default=[]), key=lambda row: row.item_code or ""):
 		income_account = getattr(d, "income_account", None)
 		if d.item_code and income_account and income_account != company_default:

@@ -9,6 +9,7 @@ from frappe.utils import flt, parse_json
 
 from erpnext.stock.doctype.serial_and_batch_bundle.csv_import import read_serial_batch_csv
 from erpnext.stock.doctype.serial_and_batch_bundle.services.batch_stock import BundleBatchStock
+from erpnext.stock.doctype.serial_and_batch_bundle.services.entry_update import BundleEntryUpdate
 from erpnext.stock.doctype.serial_and_batch_bundle.services.future_transactions import (
 	BundleFutureTransactions,
 )
@@ -125,6 +126,12 @@ class SerialandBatchBundle(Document):
 		validation.validate_docstatus()
 		validation.validate_serial_nos_inventory()
 		BundleBatchStock(self).validate_batch_quantity()
+
+	def update_child_table(self, fieldname, df=None):
+		if fieldname == "entries" and BundleEntryUpdate(self).update_changed_entries():
+			return
+
+		super().update_child_table(fieldname, df)
 
 	def before_cancel(self):
 		self.delink_serial_and_batch_bundle()
@@ -269,12 +276,15 @@ class SerialandBatchBundle(Document):
 			self.avg_rate = flt(self.total_amount) / flt(self.total_qty)
 
 		if save:
-			self.db_set(
+			frappe.db.set_value(
+				self.doctype,
+				self.name,
 				{
 					"total_qty": self.total_qty,
 					"avg_rate": self.avg_rate,
 					"total_amount": self.total_amount,
-				}
+				},
+				update_modified=False,
 			)
 
 	@property

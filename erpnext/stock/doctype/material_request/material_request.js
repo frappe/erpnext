@@ -401,6 +401,7 @@ frappe.ui.form.on("Material Request", {
 				if (!frm.doc.company) frappe.throw(__("Company field is required"));
 				frappe.call({
 					method: "erpnext.manufacturing.doctype.bom.bom.get_bom_items",
+					type: "GET",
 					args: values,
 					callback: function (r) {
 						if (!r.message) {
@@ -433,6 +434,7 @@ frappe.ui.form.on("Material Request", {
 	make_purchase_order: function (frm) {
 		frappe.call({
 			method: "erpnext.stock.doctype.material_request.mapper.get_item_default_suppliers",
+			type: "QUERY",
 			args: {
 				source_name: frm.doc.name,
 				filtered_children: (frm.get_selected() || {}).items || [],
@@ -657,6 +659,7 @@ frappe.ui.form.on("Material Request", {
 			(values) => {
 				frappe.call({
 					method: "erpnext.stock.doctype.material_request.mapper.make_in_transit_stock_entry",
+					type: "QUERY",
 					args: {
 						source_name: frm.doc.name,
 						in_transit_warehouse: values.in_transit_warehouse,

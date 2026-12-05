@@ -8,10 +8,22 @@ from unittest.mock import patch
 
 import frappe
 from frappe import qb
+from frappe.core.doctype.user_permission.test_user_permission import create_user
 from frappe.model.dynamic_links import get_dynamic_link_map
 from frappe.utils import add_days, add_to_date, cint, flt, format_date, getdate, nowdate, today
 
 import erpnext
+from erpnext.accounts.default_accounts import (
+	ADVANCE_RECEIVED,
+	ASSET_DISPOSAL,
+	INVENTORY,
+	ROUND_OFF,
+	ROUND_OFF_FOR_OPENING,
+	STOCK_RECEIVED_BUT_NOT_BILLED,
+	UNREALIZED_PROFIT_LOSS,
+	get_default_account,
+	set_default_account,
+)
 from erpnext.accounts.deferred_revenue import (
 	book_deferred_income_or_expense,
 	get_already_booked_amount,
@@ -437,6 +449,40 @@ class TestSalesInvoice(ERPNextTestSuite):
 		self.assertEqual(si.net_total, 3859.65)
 		self.assertEqual(si.grand_total, 4900.00)
 
+	def test_grand_total_discount_with_actual_charge_in_previous_row_total(self):
+		actual = {
+			"charge_type": "Actual",
+			"account_head": "_Test Account Customs Duty - _TC",
+			"tax_amount": 100,
+		}
+		vat = {"charge_type": "On Net Total", "account_head": "_Test Account VAT - _TC", "rate": 10}
+		cess = {
+			"charge_type": "On Previous Row Total",
+			"account_head": "_Test Account Service Tax - _TC",
+			"rate": 10,
+			"row_id": 2,
+		}
+
+		# the charge in row 1 is part of the running total of row 2, so row 3 taxes it in both orders
+		for taxes, tax_amounts in (
+			([actual, vat, cess], [100, 89.09, 108]),
+			([vat, actual, cess], [89.09, 100, 108]),
+		):
+			with self.subTest(first_row=taxes[0]["charge_type"]):
+				si = create_sales_invoice(qty=1, rate=1000, do_not_save=True)
+				si.disable_rounded_total = 1
+				si.apply_discount_on = "Grand Total"
+				si.discount_amount = 132
+				for tax in taxes:
+					si.append("taxes", {**tax, "description": tax["charge_type"]})
+				si.insert()
+				si.submit()
+
+				self.assertEqual(si.net_total, 890.91)
+				self.assertEqual([tax.tax_amount_after_discount_amount for tax in si.taxes], tax_amounts)
+				self.assertEqual(si.taxes[-1].total, 1188)
+				self.assertEqual(si.grand_total, 1188)
+
 	@ERPNextTestSuite.change_settings(
 		"System Settings",
 		{"number_format": "#,###.##", "currency_precision": 2, "rounding_method": "Commercial Rounding"},
@@ -539,6 +585,47 @@ class TestSalesInvoice(ERPNextTestSuite):
 		self.assertEqual(si.items[0].net_amount, 45455)
 		self.assertEqual(si.taxes[0].tax_amount, 4545)
 		self.assertEqual(si.grand_total, 50000)
+
+	def test_net_total_discount_with_inclusive_tax(self):
+		for discount, net_total, tax_amount, grand_total in (
+			(0.2, 99.8, 17.96, 117.76),
+			(0.25, 99.75, 17.96, 117.71),
+			(1, 99, 17.82, 116.82),
+		):
+			with self.subTest(discount=discount):
+				si = create_sales_invoice(qty=1, rate=118, do_not_save=True)
+				si.disable_rounded_total = 1
+				si.apply_discount_on = "Net Total"
+				si.discount_amount = discount
+				si.append(
+					"taxes",
+					{
+						"charge_type": "On Net Total",
+						"account_head": "_Test Account VAT - _TC",
+						"description": "VAT",
+						"rate": 18,
+						"included_in_print_rate": 1,
+					},
+				)
+				si.insert()
+				si.submit()
+
+				self.assertEqual(si.net_total, net_total)
+				self.assertEqual(si.total_taxes_and_charges, tax_amount)
+				self.assertEqual(si.grand_total, grand_total)
+				self.assertCountEqual(
+					frappe.get_all(
+						"GL Entry",
+						filters={"voucher_type": si.doctype, "voucher_no": si.name},
+						fields=["account", "debit", "credit"],
+						as_list=True,
+					),
+					[
+						("Debtors - _TC", grand_total, 0),
+						("Sales - _TC", 0, net_total),
+						("_Test Account VAT - _TC", 0, tax_amount),
+					],
+				)
 
 	def test_inclusive_tax_decimal_value_currency(self):
 		"""Tax-included prices with decimal currency values must preserve gross total."""
@@ -851,7 +938,7 @@ class TestSalesInvoice(ERPNextTestSuite):
 		self.assertEqual(si.rounding_adjustment, 0.0)
 
 	def test_discount_amount_gl_entry(self):
-		frappe.db.set_value("Company", "_Test Company", "round_off_account", "Round Off - _TC")
+		set_default_account("_Test Company", ROUND_OFF, "Round Off - _TC")
 		si = frappe.copy_doc(self.globalTestRecords["Sales Invoice"][3])
 		si.discount_amount = 104.94
 		si.append(
@@ -2257,7 +2344,7 @@ class TestSalesInvoice(ERPNextTestSuite):
 			rate=90000,
 		)
 
-		disposal_account = frappe.get_cached_value("Company", "_Test Company", "disposal_account")
+		disposal_account = get_default_account("_Test Company", ASSET_DISPOSAL)
 
 		# Asset value is 100,000 but it was sold for 90,000, so there should be a loss of 10,000
 		loss_for_si = frappe.get_all(
@@ -2878,7 +2965,7 @@ class TestSalesInvoice(ERPNextTestSuite):
 		self.assertEqual(si.base_rounding_adjustment, -0.22)
 		self.assertEqual(si.base_rounded_total, 964.47)
 
-		round_off_account = frappe.get_cached_value("Company", si.company, "round_off_account")
+		round_off_account = get_default_account(si.company, ROUND_OFF)
 		gl_entries = frappe.get_all(
 			"GL Entry",
 			filters={"voucher_type": "Sales Invoice", "voucher_no": si.name},
@@ -2970,7 +3057,7 @@ class TestSalesInvoice(ERPNextTestSuite):
 		self.assertEqual(si.total_taxes_and_charges, 229)
 		self.assertEqual(si.rounding_adjustment, -0.20)
 
-		round_off_account = frappe.get_cached_value("Company", "_Test Company", "round_off_account")
+		round_off_account = get_default_account("_Test Company", ROUND_OFF)
 		expected_values = {
 			"_Test Account Service Tax - _TC": [0.0, 114.50],
 			"_Test Account VAT - _TC": [0.0, 114.50],
@@ -3033,7 +3120,7 @@ class TestSalesInvoice(ERPNextTestSuite):
 		self.assertEqual(si.total_taxes_and_charges, 480.86)
 		self.assertEqual(si.rounding_adjustment, -0.02)
 
-		round_off_account = frappe.get_cached_value("Company", "_Test Company", "round_off_account")
+		round_off_account = get_default_account("_Test Company", ROUND_OFF)
 		expected_values = dict(
 			(d[0], d)
 			for d in [
@@ -3090,8 +3177,8 @@ class TestSalesInvoice(ERPNextTestSuite):
 
 		self.assertEqual(si.net_total, 1250)
 
-		self.assertEqual(si.total_taxes_and_charges, 468.85)
-		self.assertEqual(si.grand_total, 1718.85)
+		self.assertEqual(si.total_taxes_and_charges, 577.05)
+		self.assertEqual(si.grand_total, 1827.05)
 
 	def test_create_invoice_without_terms(self):
 		si = create_sales_invoice(do_not_save=1)
@@ -3447,6 +3534,62 @@ class TestSalesInvoice(ERPNextTestSuite):
 		check_gl_entries(self, si.name, expected_gle, "2019-01-30")
 
 	@ERPNextTestSuite.change_settings(
+		"Accounts Settings",
+		{"book_deferred_entries_based_on": "Days", "book_deferred_entries_via_journal_entry": 0},
+	)
+	def test_deferred_revenue_with_service_stop_date_in_processed_period(self):
+		deferred_account = create_account(
+			account_name="Deferred Revenue",
+			parent_account="Current Liabilities - _TC",
+			company="_Test Company",
+		)
+
+		item = create_item("_Test Item for Deferred Accounting")
+		item.enable_deferred_revenue = 1
+		item.item_defaults[0].deferred_revenue_account = deferred_account
+		item.no_of_months = 12
+		item.save()
+
+		si = create_sales_invoice(item=item.name, posting_date="2019-01-01", rate=36500, do_not_submit=True)
+		si.items[0].enable_deferred_revenue = 1
+		si.items[0].service_start_date = "2019-01-01"
+		si.items[0].service_end_date = "2019-12-31"
+		si.items[0].deferred_revenue_account = deferred_account
+		si.save()
+		si.submit()
+
+		def process_deferred_accounting(start_date, end_date):
+			frappe.get_doc(
+				doctype="Process Deferred Accounting",
+				posting_date=end_date,
+				start_date=start_date,
+				end_date=end_date,
+				type="Income",
+				company="_Test Company",
+			).submit()
+
+		process_deferred_accounting("2019-01-01", "2019-03-31")
+
+		si.reload()
+		si.items[0].service_stop_date = "2019-03-31"
+		si.save()
+
+		process_deferred_accounting("2019-04-01", "2019-12-31")
+
+		expected_gle = [
+			[deferred_account, 3100.0, 0.0, "2019-01-31"],
+			["Sales - _TC", 0.0, 3100.0, "2019-01-31"],
+			[deferred_account, 2800.0, 0.0, "2019-02-28"],
+			["Sales - _TC", 0.0, 2800.0, "2019-02-28"],
+			[deferred_account, 3100.0, 0.0, "2019-03-31"],
+			["Sales - _TC", 0.0, 3100.0, "2019-03-31"],
+			[deferred_account, 27500.0, 0.0, "2019-04-01"],
+			["Sales - _TC", 0.0, 27500.0, "2019-04-01"],
+		]
+
+		check_gl_entries(self, si.name, expected_gle, "2019-01-31")
+
+	@ERPNextTestSuite.change_settings(
 		"Accounts Settings", {"automatically_process_deferred_accounting_entry": 0}
 	)
 	def test_credit_note_for_unrecognized_deferred_revenue(self):
@@ -3700,6 +3843,62 @@ class TestSalesInvoice(ERPNextTestSuite):
 		)
 		credit_note.cancel()
 
+	@ERPNextTestSuite.change_settings(
+		"Accounts Settings",
+		{"book_deferred_entries_based_on": "Days", "book_deferred_entries_via_journal_entry": 0},
+	)
+	def test_first_open_month_after_frozen_period_is_booked(self):
+		"""Entries moved past the frozen date must not mark the next month as booked"""
+		deferred_account = create_account(
+			account_name="Deferred Revenue for Frozen Period",
+			parent_account="Current Liabilities - _TC",
+			company="_Test Company",
+		)
+
+		item = create_item("_Test Item for Deferred Accounting")
+		item.enable_deferred_revenue = 1
+		item.no_of_months = 12
+		item.save()
+
+		# 365 days at 100 a day
+		si = create_sales_invoice(item=item.name, rate=36500, posting_date="2026-04-01", do_not_submit=True)
+		si.items[0].enable_deferred_revenue = 1
+		si.items[0].service_start_date = "2026-04-01"
+		si.items[0].service_end_date = "2027-03-31"
+		si.items[0].deferred_revenue_account = deferred_account
+		si.save()
+		si.submit()
+
+		frappe.db.set_value("Company", "_Test Company", "accounts_frozen_till_date", "2026-06-30")
+		for start_date, end_date in (
+			("2026-04-01", "2026-06-30"),
+			("2026-07-01", "2026-07-31"),
+			("2026-08-01", "2026-08-31"),
+		):
+			frappe.get_doc(
+				doctype="Process Deferred Accounting",
+				posting_date=end_date,
+				start_date=start_date,
+				end_date=end_date,
+				type="Income",
+				company="_Test Company",
+			).submit()
+
+		# April to June are moved to 31 July, and July books its own 3,100
+		expected_gle = [
+			[deferred_account, 3000.0, 0.0, "2026-07-31"],
+			["Sales - _TC", 0.0, 3000.0, "2026-07-31"],
+			[deferred_account, 3100.0, 0.0, "2026-07-31"],
+			["Sales - _TC", 0.0, 3100.0, "2026-07-31"],
+			[deferred_account, 3000.0, 0.0, "2026-07-31"],
+			["Sales - _TC", 0.0, 3000.0, "2026-07-31"],
+			[deferred_account, 3100.0, 0.0, "2026-07-31"],
+			["Sales - _TC", 0.0, 3100.0, "2026-07-31"],
+			[deferred_account, 3100.0, 0.0, "2026-08-31"],
+			["Sales - _TC", 0.0, 3100.0, "2026-08-31"],
+		]
+		check_gl_entries(self, si.name, expected_gle, "2026-04-02")
+
 	def test_deferred_revenue_missing_account(self):
 		si = create_sales_invoice(posting_date="2019-01-10", do_not_submit=True)
 		si.items[0].enable_deferred_revenue = 1
@@ -3745,16 +3944,67 @@ class TestSalesInvoice(ERPNextTestSuite):
 		pda1.insert()
 		pda1.submit()
 
+		# 16 of 31 days in January, and March gets the rest
 		expected_gle = [
-			[deferred_account, 10000.0, 0.0, "2019-01-31"],
-			["Sales - _TC", 0.0, 10000.0, "2019-01-31"],
+			[deferred_account, 10322.58, 0.0, "2019-01-31"],
+			["Sales - _TC", 0.0, 10322.58, "2019-01-31"],
 			[deferred_account, 20000.0, 0.0, "2019-02-28"],
 			["Sales - _TC", 0.0, 20000.0, "2019-02-28"],
-			[deferred_account, 20000.0, 0.0, "2019-03-31"],
-			["Sales - _TC", 0.0, 20000.0, "2019-03-31"],
+			[deferred_account, 19677.42, 0.0, "2019-03-31"],
+			["Sales - _TC", 0.0, 19677.42, "2019-03-31"],
 		]
 
 		check_gl_entries(self, si.name, expected_gle, "2019-01-30")
+
+	@ERPNextTestSuite.change_settings(
+		"Accounts Settings",
+		{"book_deferred_entries_based_on": "Months", "book_deferred_entries_via_journal_entry": 0},
+	)
+	def test_fixed_deferred_revenue_does_not_depend_on_run_dates(self):
+		"""Two runs in one month book the same amount as one run for the month"""
+		deferred_account = create_account(
+			account_name="Deferred Revenue",
+			parent_account="Current Liabilities - _TC",
+			company="_Test Company",
+		)
+
+		item = create_item("_Test Item for Deferred Accounting")
+		item.enable_deferred_revenue = 1
+		item.no_of_months = 12
+		item.save()
+
+		si = create_sales_invoice(item=item.name, posting_date="2027-01-01", rate=12000, do_not_submit=True)
+		si.items[0].enable_deferred_revenue = 1
+		si.items[0].service_start_date = "2027-01-01"
+		si.items[0].service_end_date = "2027-12-31"
+		si.items[0].deferred_revenue_account = deferred_account
+		si.save()
+		si.submit()
+
+		for start_date, end_date in (
+			("2027-01-01", "2027-01-20"),
+			("2027-01-21", "2027-01-31"),
+			("2027-02-01", "2027-02-28"),
+		):
+			frappe.get_doc(
+				doctype="Process Deferred Accounting",
+				posting_date=end_date,
+				start_date=start_date,
+				end_date=end_date,
+				type="Income",
+				company="_Test Company",
+			).submit()
+
+		# 20 and 11 of 31 days of the 1,000 a month
+		expected_gle = [
+			[deferred_account, 645.16, 0.0, "2027-01-20"],
+			["Sales - _TC", 0.0, 645.16, "2027-01-20"],
+			[deferred_account, 354.84, 0.0, "2027-01-31"],
+			["Sales - _TC", 0.0, 354.84, "2027-01-31"],
+			[deferred_account, 1000.0, 0.0, "2027-02-28"],
+			["Sales - _TC", 0.0, 1000.0, "2027-02-28"],
+		]
+		check_gl_entries(self, si.name, expected_gle, "2027-01-02")
 
 	def test_validate_inter_company_transaction_address_links(self):
 		def _validate_address_link(address, link_doctype, link_name):
@@ -4231,16 +4481,12 @@ class TestSalesInvoice(ERPNextTestSuite):
 
 		old_perpetual_inventory = erpnext.is_perpetual_inventory_enabled("_Test Company 1")
 		frappe.local.enable_perpetual_inventory["_Test Company 1"] = 1
-		old_inventory_account = frappe.db.get_value("Company", "_Test Company 1", "default_inventory_account")
+		old_inventory_account = get_default_account("_Test Company 1", INVENTORY)
 
-		frappe.db.set_value(
-			"Company",
-			"_Test Company 1",
-			{
-				"stock_received_but_not_billed": "Stock Received But Not Billed - _TC1",
-				"default_inventory_account": "Stock In Hand - _TC1",
-			},
+		set_default_account(
+			"_Test Company 1", STOCK_RECEIVED_BUT_NOT_BILLED, "Stock Received But Not Billed - _TC1"
 		)
+		set_default_account("_Test Company 1", INVENTORY, "Stock In Hand - _TC1")
 
 		# companies are created with their Stores warehouse as Default Warehouse; clear it so the
 		# item genuinely maps without one
@@ -4282,7 +4528,7 @@ class TestSalesInvoice(ERPNextTestSuite):
 
 		# tear down
 		frappe.local.enable_perpetual_inventory["_Test Company 1"] = old_perpetual_inventory
-		frappe.db.set_value("Company", "_Test Company 1", "default_inventory_account", old_inventory_account)
+		set_default_account("_Test Company 1", INVENTORY, old_inventory_account)
 		frappe.db.set_single_value("Stock Settings", "allow_negative_stock", old_negative_stock)
 
 	def test_sle_for_target_warehouse(self):
@@ -5870,6 +6116,80 @@ class TestSalesInvoice(ERPNextTestSuite):
 		self.assertEqual(1, len(advances))
 		self.assertEqual(advances[0].reference_name, pe.name)
 
+		credit_note = create_sales_invoice(qty=-1, is_return=1, debit_to=debtors2, do_not_save=True)
+		credit_note.allocate_advances_automatically = 1
+		credit_note.save()
+		credit_note.set_advances()
+		self.assertFalse(credit_note.advances)
+		credit_note.save()
+		self.assertEqual(credit_note.outstanding_amount, credit_note.grand_total)
+
+	def test_set_advances_needs_read_permission_on_advance_vouchers(self):
+		payment_entry = create_customer_advance()
+		journal_entry = frappe.copy_doc(self.globalTestRecords["Journal Entry"][0])
+		journal_entry.accounts[0].is_advance = "Yes"
+		journal_entry.insert()
+		journal_entry.submit()
+
+		with self.set_user(create_user("advance-sales-user@example.com", "Sales User").name):
+			self.assertRaises(frappe.PermissionError, make_unsaved_invoice("POS Invoice").set_advances)
+
+		with self.set_user(create_user("advance-accounts-user@example.com", "Accounts User").name):
+			invoice = make_unsaved_invoice("Sales Invoice")
+			invoice.set_advances()
+
+		advances = {row.reference_name for row in invoice.advances}
+		self.assertTrue({payment_entry.name, journal_entry.name}.issubset(advances))
+
+	def test_advances_come_only_from_the_invoice_company(self):
+		user = create_user("advance-company-user@example.com", "Accounts User").name
+		frappe.permissions.add_user_permission("Company", "_Test Company", user)
+
+		with self.set_user(user):
+			for debit_to in ("Debtors - TCP1", ["Debtors - _TC", "Debtors - TCP1"]):
+				invoice = make_unsaved_invoice("Sales Invoice", debit_to=debit_to)
+				self.assertRaisesRegex(
+					frappe.ValidationError, "does not belong to company", invoice.set_advances
+				)
+
+			invoice = create_sales_invoice(do_not_save=True)
+			invoice.debit_to = "Debtors - TCP1"
+			invoice.allocate_advances_automatically = 1
+			self.assertRaisesRegex(frappe.ValidationError, "does not belong to company", invoice.insert)
+
+	def test_invoice_clerk_gets_advances_on_save_without_voucher_read(self):
+		from erpnext.selling.doctype.sales_order.mapper import make_sales_invoice as make_invoice_from_order
+		from erpnext.selling.doctype.sales_order.test_sales_order import make_sales_order
+
+		payment_entry = create_customer_advance()
+		sales_order = make_sales_order()
+		role = "_Test Advance Invoice Clerk"
+		frappe.get_doc({"doctype": "Role", "role_name": role, "desk_access": 1}).insert(
+			ignore_if_duplicate=True
+		)
+		frappe.permissions.add_permission("Sales Invoice", role)
+		for ptype in ("write", "create"):
+			frappe.permissions.update_permission_property("Sales Invoice", role, 0, ptype, 1)
+		self.addCleanup(frappe.clear_cache, doctype="Sales Invoice")
+		user = create_user("advance-invoice-clerk@example.com", "Sales User", role).name
+
+		with self.set_user(user):
+			self.assertFalse(frappe.has_permission("Payment Entry", "read"))
+			self.assertRaises(frappe.PermissionError, make_unsaved_invoice("Sales Invoice").set_advances)
+
+			# rows with nothing allocated are dropped on save, so the total must cover the advance
+			invoice = create_sales_invoice(rate=10000, do_not_save=True)
+			invoice.allocate_advances_automatically = 1
+			invoice.insert()
+
+			mapped_invoice = make_invoice_from_order(
+				sales_order.name,
+				target_doc={"doctype": "Sales Invoice", "allocate_advances_automatically": 1},
+			)
+
+		for doc in (invoice, mapped_invoice):
+			self.assertIn(payment_entry.name, [row.reference_name for row in doc.advances])
+
 	def test_taxes_merging_from_delivery_note(self):
 		from erpnext.stock.doctype.delivery_note.test_delivery_note import create_delivery_note
 
@@ -6025,7 +6345,7 @@ class TestSalesInvoice(ERPNextTestSuite):
 				"company": company_name,
 			},
 		):
-			frappe.db.set_value("Company", company_name, "round_off_for_opening", acc)
+			set_default_account(company_name, ROUND_OFF_FOR_OPENING, acc)
 		else:
 			acc = frappe.new_doc("Account")
 			acc.company = company_name
@@ -6033,7 +6353,7 @@ class TestSalesInvoice(ERPNextTestSuite):
 			acc.account_name = "Round Off for Opening"
 			acc.account_type = "Round Off for Opening"
 			acc.save()
-			frappe.db.set_value("Company", company_name, "round_off_for_opening", acc.name)
+			set_default_account(company_name, ROUND_OFF_FOR_OPENING, acc.name)
 
 	def test_opening_invoice_with_rounding_adjustment(self):
 		si = create_sales_invoice(qty=1, rate=99.98, do_not_submit=True)
@@ -6118,7 +6438,7 @@ class TestSalesInvoice(ERPNextTestSuite):
 				"taxes": [{"tax_type": "_Test Account Service Tax - _TC", "tax_rate": 21}],
 			}
 		).insert()
-		frappe.db.set_value("Company", "_Test Company", "round_off_for_opening", None)
+		set_default_account("_Test Company", ROUND_OFF_FOR_OPENING, None)
 
 		for round_off_configured in (False, True):
 			with self.subTest(round_off_configured=round_off_configured):
@@ -6572,6 +6892,67 @@ class TestSalesInvoice(ERPNextTestSuite):
 		self.assertEqual(stock_ledger_entry.qty, 2.0)
 		self.assertEqual(stock_ledger_entry.stock_value_difference, 0.0)
 
+	def test_stand_alone_credit_note_for_sold_out_batch_uses_batch_rate(self):
+		item_code = "_Test Item for Credit Note Sold Out Batch"
+		make_item_for_si(
+			item_code,
+			{"has_batch_no": 1, "create_new_batch": 1, "batch_number_series": "BATCH-TCNSOB.####"},
+		)
+		se = make_stock_entry(item_code=item_code, target="_Test Warehouse - _TC", qty=10, basic_rate=31.09)
+		batch_no = get_batch_from_bundle(se.items[0].serial_and_batch_bundle)
+		make_stock_entry(item_code=item_code, target="_Test Warehouse - _TC", qty=10, basic_rate=50)
+
+		# sell the whole first batch, then return part of it without a reference to the invoice
+		create_sales_invoice(item=item_code, qty=10, rate=57, update_stock=1, batch_no=batch_no)
+		si = create_sales_invoice(
+			item=item_code, qty=-2, rate=57, is_return=1, update_stock=1, batch_no=batch_no
+		)
+
+		incoming_rate = frappe.db.get_value(
+			"Stock Ledger Entry", {"voucher_type": "Sales Invoice", "voucher_no": si.name}, "incoming_rate"
+		)
+		self.assertEqual(incoming_rate, 31.09)
+
+	def test_stand_alone_credit_note_for_sold_out_batch_follows_ledger_order(self):
+		item_code = "_Test Item for Credit Note Same Time Batch"
+		make_item_for_si(
+			item_code,
+			{"has_batch_no": 1, "create_new_batch": 1, "batch_number_series": "BATCH-TCNSTB.####"},
+		)
+		warehouse = "_Test Warehouse - _TC"
+		posting_date = add_days(today(), -1)
+		se = make_stock_entry(
+			item_code=item_code,
+			target=warehouse,
+			qty=2,
+			basic_rate=10,
+			posting_date=posting_date,
+			posting_time="09:00:00",
+		)
+		batch_no = get_batch_from_bundle(se.items[0].serial_and_batch_bundle)
+
+		# same posting time, submitted in the reverse of the order they were drafted
+		args = {
+			"item_code": item_code,
+			"batch_no": batch_no,
+			"posting_date": posting_date,
+			"posting_time": "10:00:00",
+			"do_not_submit": True,
+		}
+		drafts = [
+			make_stock_entry(source=warehouse, qty=2, **args),
+			make_stock_entry(target=warehouse, qty=1, basic_rate=30, **args),
+			make_stock_entry(source=warehouse, qty=1, **args),
+		]
+		for draft in reversed(drafts):
+			draft.submit()
+
+		# the batch's last outward, in ledger order, went out at (10 + 30) / 2
+		si = create_sales_invoice(
+			item=item_code, qty=-1, rate=57, is_return=1, update_stock=1, batch_no=batch_no
+		)
+		self.assertEqual(si.items[0].incoming_rate, 20)
+
 	def test_stand_alone_credit_note_uses_current_valuation_rate(self):
 		item_code = "_Test Item for Credit Note Current Valuation"
 		make_item_for_si(item_code, {"valuation_method": "FIFO"})
@@ -6816,11 +7197,16 @@ class TestSalesInvoice(ERPNextTestSuite):
 		frappe.db.set_value("Company", "_Test Company 1", "cost_center", cost_center)
 
 	def test_debit_note_with_update_stock_validation(self):
-		"""Test that saving a Debit Note with Update Stock enabled raises ValidationError."""
+		"""A Debit Note cannot update stock, and skips the selling price check."""
 		si = create_sales_invoice(do_not_save=True)
 		si.is_debit_note = 1
 		si.update_stock = 1
 		self.assertRaises(frappe.ValidationError, si.save)
+
+		si.update_stock = 0
+		frappe.db.set_value("Item", si.items[0].item_code, "last_purchase_rate", si.items[0].rate * 5)
+		with self.change_settings("Selling Settings", {"validate_selling_price": 1}):
+			si.save()
 
 
 def make_item_for_si(item_code, properties=None):
@@ -6833,14 +7219,8 @@ def make_item_for_si(item_code, properties=None):
 
 
 def set_advance_flag(company, flag, default_account):
-	frappe.db.set_value(
-		"Company",
-		company,
-		{
-			"book_advance_payments_in_separate_party_account": flag,
-			"default_advance_received_account": default_account,
-		},
-	)
+	frappe.db.set_value("Company", company, "book_advance_payments_in_separate_party_account", flag)
+	set_default_account(company, ADVANCE_RECEIVED, default_account)
 
 
 def check_gl_entries(doc, voucher_no, expected_gle, posting_date, voucher_type="Sales Invoice"):
@@ -7083,7 +7463,7 @@ def create_internal_parties():
 		company="_Test Company",
 	)
 
-	frappe.db.set_value("Company", "_Test Company", "unrealized_profit_loss_account", account)
+	set_default_account("_Test Company", UNREALIZED_PROFIT_LOSS, account)
 
 	create_internal_supplier(
 		supplier_name="_Test Internal Supplier",
@@ -7127,9 +7507,7 @@ def setup_accounts():
 		company="_Test Company with perpetual inventory",
 	)
 
-	frappe.db.set_value(
-		"Company", "_Test Company with perpetual inventory", "unrealized_profit_loss_account", account
-	)
+	set_default_account("_Test Company with perpetual inventory", UNREALIZED_PROFIT_LOSS, account)
 
 
 def add_taxes(doc):
@@ -7182,3 +7560,32 @@ def make_recurring_invoice(reference, from_date, to_date):
 	auto_repeat = frappe._dict(frequency="Monthly")
 	new_invoice.run_method("on_recurring", reference_doc=reference, auto_repeat_doc=auto_repeat)
 	return new_invoice.insert()
+
+
+def create_customer_advance():
+	from erpnext.accounts.doctype.payment_entry.test_payment_entry import create_payment_entry
+
+	return create_payment_entry(
+		company="_Test Company",
+		payment_type="Receive",
+		party_type="Customer",
+		party="_Test Customer",
+		paid_from="Debtors - _TC",
+		paid_to="Cash - _TC",
+		paid_amount=500,
+		save=True,
+		submit=True,
+	)
+
+
+def make_unsaved_invoice(doctype, **fields):
+	"""Build an invoice the way a client sends it to `run_doc_method`. `set_advances` allocates against `grand_total`."""
+	return frappe.get_doc(
+		{
+			"doctype": doctype,
+			"company": "_Test Company",
+			"customer": "_Test Customer",
+			"grand_total": 0,
+			**fields,
+		}
+	)

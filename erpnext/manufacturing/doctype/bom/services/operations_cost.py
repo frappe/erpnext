@@ -13,16 +13,13 @@ from frappe.query_builder.functions import IfNull, Sum
 from frappe.utils import cint, flt
 
 import erpnext
+from erpnext.accounts.default_accounts import OPERATING_COST, get_default_account
 
 
 def add_additional_cost(stock_entry, work_order, job_card=None):
 	# Add non stock items cost in the additional cost
 	stock_entry.additional_costs = []
-	expense_account = frappe.get_value(
-		"Company",
-		work_order.company,
-		"default_operating_cost_account",
-	)
+	expense_account = get_default_account(work_order.company, OPERATING_COST)
 	add_non_stock_items_cost(stock_entry, work_order, expense_account, job_card=job_card)
 	add_operations_cost(stock_entry, work_order, expense_account, job_card=job_card)
 
@@ -246,6 +243,10 @@ def _get_operation_cost_and_qty(stock_entry, work_order, operation):
 	if remaining_qty <= 0:
 		return 0, 0
 
+	# a job card entry's loss is its operation's own, which completed qty leaves out
+	if stock_entry.job_card:
+		qty = flt(qty - flt(stock_entry.process_loss_qty), stock_entry.precision("fg_completed_qty"))
+
 	qty = min(remaining_qty, qty)
 	return remaining_cost / remaining_qty * qty, qty
 
@@ -379,9 +380,7 @@ def _manufacture_stock_entries(work_order):
 def get_subcontracted_work_order_costs(work_order, qty_by_item_row):
 	"""Additional cost rows of a Work Order for the finished goods of its subcontracted final operation."""
 	row = {
-		"expense_account": frappe.get_cached_value(
-			"Company", work_order.company, "default_operating_cost_account"
-		),
+		"expense_account": get_default_account(work_order.company, OPERATING_COST),
 		"work_order": work_order.name,
 	}
 	additional_per_unit = flt(work_order.additional_operating_cost) / flt(work_order.qty)

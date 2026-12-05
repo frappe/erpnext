@@ -22,6 +22,76 @@ class TestBlanketOrder(ERPNextTestSuite):
 	def setUp(self):
 		frappe.flags.args = frappe._dict()
 
+	def test_unticked_row_is_not_ordered_against_the_blanket_order(self):
+		item = make_item(properties={"is_stock_item": 1}).name
+		frappe.get_doc(
+			{
+				"doctype": "Item Price",
+				"price_list": "Standard Selling",
+				"item_code": item,
+				"price_list_rate": 80,
+			}
+		).insert()
+		bo = make_blanket_order(
+			blanket_order_type="Selling", customer="_Test Customer", item_code=item, quantity=100, rate=50
+		)
+		so = frappe.get_doc(
+			{
+				"doctype": "Sales Order",
+				"company": "_Test Company",
+				"customer": "_Test Customer",
+				"selling_price_list": "Standard Selling",
+				"transaction_date": today(),
+				"delivery_date": add_days(today(), 5),
+				"items": [
+					{
+						"item_code": item,
+						"qty": 10,
+						"rate": 50,
+						"warehouse": "_Test Warehouse - _TC",
+						"against_blanket_order": 1,
+						"blanket_order": bo.name,
+					}
+				],
+			}
+		).insert()
+
+		so.items[0].against_blanket_order = 0
+		so.submit()
+
+		self.assertIsNone(so.items[0].blanket_order)
+		self.assertEqual(so.items[0].discount_amount, 30)
+		self.assertEqual(frappe.db.get_value("Blanket Order Item", {"parent": bo.name}, "ordered_qty"), 0)
+
+	def test_row_without_a_rate_takes_the_price_list_rate(self):
+		price_list = make_blanket_order_price_list("INR", 800)
+		rates = []
+		for rate in (None, 0, 300):
+			bo = new_blanket_order("Selling", customer="_Test Customer")
+			bo.selling_price_list = price_list
+			bo.append("items", {"item_code": "_Test Item", "qty": 10, "rate": rate})
+			bo.insert()
+			rates.append(bo.items[0].rate)
+
+		self.assertEqual(rates, [800, 0, 300])
+
+	def test_terms_are_rendered_on_save(self):
+		terms, other_terms = (
+			frappe.get_doc(
+				doctype="Terms and Conditions", title=f"Blanket order {title}", selling=1, terms=title
+			).insert()
+			for title in ("terms", "other terms")
+		)
+		blanket_order = new_blanket_order("Selling", customer="_Test Customer")
+		blanket_order.tc_name = terms.name
+		blanket_order.append("items", {"item_code": "_Test Item", "qty": 10, "rate": 100})
+		blanket_order.insert()
+		self.assertEqual(blanket_order.terms, "terms")
+
+		blanket_order.tc_name = other_terms.name
+		blanket_order.save()
+		self.assertEqual(blanket_order.terms, "other terms")
+
 	def test_sales_order_creation(self):
 		bo = make_blanket_order(blanket_order_type="Selling")
 
@@ -606,13 +676,14 @@ class TestBlanketOrder(ERPNextTestSuite):
 		bo.update_status("Submitted")
 		po.save()
 
-	def test_linked_row_is_checked_without_against_blanket_order(self):
+	def test_unticked_row_is_not_checked_against_the_blanket_order(self):
 		bo = make_blanket_order(blanket_order_type="Purchasing", quantity=100)
 		po = make_purchase_order_against(bo, qty=10)
 		po.items[0].against_blanket_order = 0
 
 		bo.update_status("Closed")
-		self.assertRaises(frappe.InvalidStatusError, po.save)
+		po.save()
+		self.assertIsNone(po.items[0].blanket_order)
 
 	def test_update_items_cannot_raise_qty_against_closed_blanket_order(self):
 		bo = make_blanket_order(blanket_order_type="Purchasing", quantity=100)

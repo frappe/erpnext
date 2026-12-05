@@ -166,21 +166,23 @@ class RequiredItemsService:
 			"operation_row_id": item.operation_row_id,
 		}
 
-	def set_rate_for_edited_items(self):
-		"""Fetch rate afresh for rows whose item was added or changed by hand."""
+	def set_details_for_edited_items(self):
+		"""Fetch item details and rate afresh for rows whose item was added or changed by hand."""
 		previous = self.doc.get_doc_before_save()
-		previous_items = {d.name: d.item_code for d in previous.required_items} if previous else {}
+		previous_rows = {d.name: d for d in previous.required_items} if previous else {}
 		bom_items = get_bom_items_as_dict(
 			self.doc.bom_no, self.doc.company, fetch_exploded=self.doc.use_multi_level_bom
 		)
 		edited_rows = [
-			d for d in self.doc.get("required_items") if _is_edited_item(d, previous_items, bom_items)
+			d for d in self.doc.get("required_items") if _is_edited_item(d, previous_rows, bom_items)
 		]
 		if not edited_rows:
 			return
 
 		bom_doc = frappe.get_cached_doc("BOM", self.doc.bom_no)
 		for d in edited_rows:
+			if d.item_code:
+				_set_item_details(d, previous_rows.get(d.name))
 			d.rate = flt(get_raw_material_rate(d, self.doc, bom_doc), d.precision("rate"))
 
 	def set_required_item_amounts(self):
@@ -590,10 +592,22 @@ class RequiredItemsService:
 		}
 
 
-def _is_edited_item(row, previous_items, bom_items):
-	if row.name in previous_items:
-		return previous_items[row.name] != row.item_code
-	return not row.rate or not _find_bom_item(bom_items, row)
+def _set_item_details(row, previous_row):
+	details = frappe.get_cached_value(
+		"Item",
+		row.item_code,
+		["item_name", "description", "allow_alternative_item", "include_item_in_manufacturing"],
+		as_dict=True,
+	)
+	# details the form fetched for the new item are kept, the user may have changed its checks
+	if row.item_name != details.item_name or (previous_row and previous_row.item_name == row.item_name):
+		row.update(details)
+
+
+def _is_edited_item(row, previous_rows, bom_items):
+	if row.name in previous_rows:
+		return previous_rows[row.name].item_code != row.item_code
+	return not row.rate or not row.item_name or not _find_bom_item(bom_items, row)
 
 
 def _find_bom_item(item_dict, row):

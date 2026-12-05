@@ -679,7 +679,8 @@
   {
    "fieldname": "pending_qty",
    "fieldtype": "Float",
-   "label": "Pending qty"
+   "label": "Pending qty",
+   "non_negative": 1
   },
   {
    "fieldname": "section_break_wpjf",
@@ -716,7 +717,7 @@
  "icon": "clipboard-list",
  "is_submittable": 1,
  "links": [],
- "modified": "2026-11-29 10:28:23.284090",
+ "modified": "2026-12-05 05:30:00.000000",
  "modified_by": "Administrator",
  "module": "Manufacturing",
  "name": "Job Card",

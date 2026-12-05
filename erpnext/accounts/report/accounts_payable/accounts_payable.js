@@ -242,6 +242,7 @@ function create_payment_entries_from_payable_report(report) {
 	// validate against live state: only unpaid/partly-paid invoices with real outstanding are payable
 	frappe.call({
 		method: "erpnext.accounts.bulk_payment.get_payable_invoices",
+		type: "QUERY",
 		args: { invoices: rows.map((r) => ({ voucher_no: r.voucher_no })) },
 		callback: ({ message }) => {
 			const { payable = [], excluded = [], currency } = message || {};

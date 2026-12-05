@@ -229,6 +229,7 @@ frappe.ui.form.on("Asset", {
 			if (frm.doc.asset_type == "Composite Asset") {
 				frappe.call({
 					method: "erpnext.assets.doctype.asset.asset.has_active_capitalization",
+					type: "GET",
 					args: {
 						asset: frm.doc.name,
 					},
@@ -556,6 +557,7 @@ frappe.ui.form.on("Asset", {
 
 		frappe.call({
 			method: "erpnext.assets.doctype.asset.asset.get_item_details",
+			type: "GET",
 			args: {
 				item_code: item_code,
 				asset_category: frm.doc.asset_category,
@@ -811,6 +813,7 @@ frappe.ui.form.on("Asset", {
 	set_values_from_purchase_doc: (frm, doctype) => {
 		frappe.call({
 			method: "erpnext.assets.doctype.asset.asset.get_values_from_purchase_doc",
+			type: "GET",
 			args: {
 				purchase_doc_name: frm.doc.purchase_receipt || frm.doc.purchase_invoice,
 				item_code: frm.doc.item_code,

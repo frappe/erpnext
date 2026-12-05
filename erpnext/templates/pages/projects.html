@@ -20,7 +20,7 @@
 
 {% block page_content %}
   <div class="web-list-item transaction-list-item">
-    <div class="row align-items-center">
+    <div class="row items-center">
       <div class="col-sm-4 "><b>{{ _("Status") }}: {{ _(doc.status) }}</b></div>
       <div class="col-sm-4 "><b>{{ _("Progress") }}: {{ doc.get_formatted("percent_complete") }}</b></div>
       <div class="col-sm-4 "><b>{{ _("Hours Spent") }}: {{ doc.get_formatted("actual_time") }}</b></div>
@@ -31,7 +31,7 @@
 
   <hr>
 
-  <div class="row align-items-center">
+  <div class="row items-center">
     <div class="col-sm-6 my-account-header"> <h4>{{ _("Tasks") }}</h4></div>
     <div class="col-sm-6 text-right">
       <a class="btn btn-secondary btn-light btn-sm" href='/tasks/new?project={{ doc.project_name | urlencode }}'>{{ _("New task") }}</a>
@@ -41,7 +41,7 @@
   <div class="website-list">
     <div class="result">
       <div class="web-list-item transaction-list-item">
-        <div class="row align-items-center">
+        <div class="row items-center">
           <div class="col-sm-4"><b>{{ _("Tasks") }}</b></div>
           <div class="col-sm-2"><b>{{ _("Status") }}</b></div>
           <div class="col-sm-2"><b>{{ _("End Date") }}</b></div>
@@ -61,7 +61,7 @@
     <div class="website-list">
       <div class="result">
         <div class="web-list-item transaction-list-item">
-          <div class="row align-items-center">
+          <div class="row items-center">
             <div class="col-xs-2"><b>{{ _("Timesheet") }}</b></div>
             <div class="col-xs-2"><b>{{ _("Status") }}</b></div>
             <div class="col-xs-2"><b>{{ _("From") }}</b></div>
@@ -122,7 +122,7 @@
 
 
 {% macro empty_state(section_name) %}
-<div class="frappe-list align-items-center">
+<div class="frappe-list items-center">
   <div class=" text-muted flex justify-center align-center" style="">
     <div class=" text-muted flex text-center">
       <div class="msg-box no-border">

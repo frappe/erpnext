@@ -71,6 +71,7 @@ frappe.ui.form.on("Quick Stock Balance", {
 			}
 			frappe.call({
 				method: "erpnext.stock.doctype.quick_stock_balance.quick_stock_balance.get_stock_item_details",
+				type: "QUERY",
 				args: filters,
 				callback: (r) => {
 					if (r.message) {

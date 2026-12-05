@@ -25,6 +25,7 @@ from erpnext.stock.doctype.stock_reservation_entry.stock_reservation_entry impor
 	StockReservation,
 	clear_reserve_stock_if_disabled,
 	get_sre_reserved_qty_details_for_voucher,
+	has_reserved_stock,
 )
 
 _SCIO_FIELDS = [
@@ -180,7 +181,6 @@ class WorkOrderStockReservation:
 	def update_consumed_qty_in_stock_reservation(self, item, consumed_qty, wip_warehouse):
 		filters = {
 			"voucher_no": self.doc.name,
-			"item_code": item.item_code,
 			"voucher_detail_no": item.name,
 			"warehouse": wip_warehouse,
 		}
@@ -267,7 +267,7 @@ class WorkOrderStockReservation:
 			{
 				"voucher_no": self.doc.name,
 				"voucher_type": self.doc.doctype,
-				"voucher_detail_no": voucher_detail_no.get(row.item_code),
+				"voucher_detail_no": voucher_detail_no.get(row.original_item or row.item_code),
 				"item_code": row.item_code,
 				"warehouse": row.t_warehouse,
 				"stock_qty": row.transfer_qty,
@@ -444,11 +444,11 @@ class WorkOrderStockReservation:
 		)
 
 	def get_so_details(self):
-		return frappe.get_all(
-			"Sales Order Item",
-			filters={"parent": self.doc.sales_order, "item_code": self.doc.production_item, "docstatus": 1},
-			fields=_SO_FIELDS,
-		)
+		filters = {"parent": self.doc.sales_order, "item_code": self.doc.production_item, "docstatus": 1}
+		if self.doc.sales_order_item:
+			filters["name"] = self.doc.sales_order_item
+
+		return frappe.get_all("Sales Order Item", filters=filters, fields=_SO_FIELDS)
 
 	def get_voucher_details(self, stock_entry):
 		if stock_entry.purpose == "Manufacture" and self.doc.sales_order:
@@ -624,7 +624,7 @@ def reserve_stock_for_work_order(
 
 
 def _reserve_or_transfer(sre, doc, is_transfer):
-	if doc.production_plan and is_transfer:
+	if doc.production_plan and is_transfer and has_reserved_stock("Production Plan", doc.production_plan):
 		hand_off_reserved_stock(doc.production_plan, "Work Order", sre.items)
 	elif doc.subcontracting_inward_order and is_transfer:
 		doc.set_qty_change()

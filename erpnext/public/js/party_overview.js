@@ -198,7 +198,7 @@ erpnext.PartyOverview = class PartyOverview {
 		this.companies_ready = false;
 		this.load();
 		this.companies_request = frappe
-			.xcall(`${this.method_path}.get_${this.party_key}_companies`, { [this.party_key]: party })
+			.xcall(`${this.method_path}.get_${this.party_key}_companies`, { [this.party_key]: party }, "GET")
 			.then((companies) => {
 				if (party !== this.party || token !== this.company_seq) return;
 				if (!companies.length) {
@@ -252,11 +252,15 @@ erpnext.PartyOverview = class PartyOverview {
 		this[key] = { loading: true };
 		this.render(key);
 		frappe
-			.xcall(`${this.method_path}.${method}`, {
-				[this.party_key]: this.party,
-				company: this.state.company,
-				...args,
-			})
+			.xcall(
+				`${this.method_path}.${method}`,
+				{
+					[this.party_key]: this.party,
+					company: this.state.company,
+					...args,
+				},
+				"QUERY"
+			)
 			.then((data) => (data ? { data } : { none: true }))
 			.catch(() => ({ error: true }))
 			.then((result) => {
@@ -576,12 +580,16 @@ erpnext.PartyOverview = class PartyOverview {
 			],
 			get_data() {
 				if (!me.state.company) return Promise.resolve([]);
-				return frappe.xcall(`${me.method_path}.get_${me.party_key}_transactions`, {
-					[me.party_key]: me.frm.doc.name,
-					company: me.state.company,
-					doc_type: me.state.doc_type,
-					limit: RECENT_LIMIT,
-				});
+				return frappe.xcall(
+					`${me.method_path}.get_${me.party_key}_transactions`,
+					{
+						[me.party_key]: me.frm.doc.name,
+						company: me.state.company,
+						doc_type: me.state.doc_type,
+						limit: RECENT_LIMIT,
+					},
+					"GET"
+				);
 			},
 		});
 		this.refresh_list();

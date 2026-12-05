@@ -111,16 +111,28 @@ erpnext.utils.get_party_details = function (frm, method, args, callback) {
 	args.doctype = frm.doc.doctype;
 	frappe.call({
 		method: method,
+		type: "QUERY",
 		args: args,
 		callback: function (r) {
 			if (r.message) {
 				frm.tax_withholding_category = r.message.tax_withholding_category;
 				frm.tax_withholding_group = r.message.tax_withholding_group;
+				const tax_category = frm.doc.tax_category;
 				frm.updating_party_details = true;
 				frappe.run_serially([
 					() => frm.set_value(r.message),
 					() => {
 						frm.updating_party_details = false;
+						// the tax_category trigger skips while party details are set
+						if (
+							cstr(frm.doc.tax_category) != cstr(tax_category) &&
+							frm.cscript.update_item_tax_map
+						) {
+							frappe.run_serially([
+								() => frm.cscript.update_item_tax_map(),
+								() => frm.cscript.calculate_taxes_and_totals(),
+							]);
+						}
 						if (callback) callback();
 						frm.refresh();
 						erpnext.utils.add_item(frm);
@@ -160,6 +172,7 @@ erpnext.utils.get_address_display = function (frm, address_field, display_field,
 	if (frm.doc[address_field]) {
 		frappe.call({
 			method: "frappe.contacts.doctype.address.address.get_address_display",
+			type: "GET",
 			args: { address_dict: frm.doc[address_field] },
 			callback: function (r) {
 				if (r.message) {
@@ -214,6 +227,7 @@ erpnext.utils.set_taxes_from_address = function (
 
 	frappe.call({
 		method: "erpnext.accounts.party.get_address_tax_category",
+		type: "GET",
 		args: {
 			billing_address: frm.doc[billing_address_field],
 			shipping_address: frm.doc[shipping_address_field],
@@ -290,6 +304,7 @@ erpnext.utils.set_taxes = function (frm, triggered_from_field) {
 
 	frappe.call({
 		method: "erpnext.accounts.party.set_taxes",
+		type: "QUERY",
 		args: {
 			party: party,
 			party_type: party_type,
@@ -319,6 +334,7 @@ erpnext.utils.get_contact_details = function (frm) {
 
 	frappe.call({
 		method: "frappe.contacts.doctype.contact.contact.get_contact_details",
+		type: "GET",
 		args: { contact: frm.doc.contact_person },
 		callback: function (r) {
 			if (r.message) frm.set_value(r.message);
@@ -336,6 +352,7 @@ erpnext.utils.get_employee_contact_details = function (frm) {
 
 	frappe.call({
 		method: "erpnext.setup.doctype.employee.employee.get_contact_details",
+		type: "GET",
 		args: { employee: frm.doc.party },
 		callback: function (r) {
 			if (r.message) frm.set_value(r.message);
@@ -368,6 +385,7 @@ erpnext.utils.get_shipping_address = function (frm, callback) {
 		}
 		frappe.call({
 			method: "erpnext.accounts.custom.address.get_shipping_address",
+			type: "GET",
 			args: {
 				company: frm.doc.company,
 				address: frm.doc.shipping_address,

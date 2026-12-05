@@ -224,6 +224,24 @@ class TestValuationRateBreakdown(ERPNextTestSuite):
 		with self.assertRaises(frappe.ValidationError):
 			get_valuation_steps(item_code, WAREHOUSE, upto=self.get_entry_name(other.name))
 
+	def test_error_messages_show_request_values_as_text(self):
+		item_code = self.make_item("Moving Average")
+		self.receive(item_code, 50, 1)
+		link = '<a href="https://example.com">Log in again</a>'
+		calls = (
+			lambda: get_valuation_steps(item_code, WAREHOUSE, upto=link),
+			lambda: get_valuation_steps(link, WAREHOUSE),
+			lambda: get_valuation_steps(item_code, link),
+			lambda: get_valuation_steps(item_code, WAREHOUSE, batch_no=link),
+			lambda: repost_from_entry(link),
+		)
+		for call in calls:
+			with self.assertRaises(frappe.ValidationError) as error:
+				call()
+
+			self.assertNotIn("<a", str(error.exception))
+			self.assertIn("&lt;a", str(error.exception))
+
 	def make_user(self, email, role):
 		user = frappe.get_doc(
 			{"doctype": "User", "email": email, "first_name": "Valuation", "send_welcome_email": 0}

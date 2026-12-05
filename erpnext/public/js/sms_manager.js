@@ -43,6 +43,7 @@ erpnext.SMSManager = function SMSManager(doc) {
 	this.get_contact_number = function (contact, ref_doctype, ref_name) {
 		frappe.call({
 			method: "frappe.core.doctype.sms_settings.sms_settings.get_contact_number",
+			type: "GET",
 			args: {
 				contact_name: contact,
 				ref_doctype: ref_doctype,

@@ -1,6 +1,5 @@
 import json
 
-import click
 import frappe
 from frappe import _
 
@@ -13,7 +12,8 @@ def create_prospect_against_crm_deal():
 	prospect = frappe.new_doc("Prospect")
 	prospect.company_name = doc.organization or doc.lead_name
 	prospect.no_of_employees = doc.no_of_employees
-	prospect.prospect_owner = doc.deal_owner
+	# CRM may be on another site, so the owner comes as an email (Administrator by name)
+	prospect.prospect_owner = frappe.utils.get_user_by_email(doc.deal_owner) or doc.deal_owner
 	prospect.company = doc.erpnext_company
 	prospect.crm_deal = doc.crm_deal
 	prospect.territory = doc.territory
@@ -216,6 +216,8 @@ def is_crm_installed():
 
 
 def remove_allowed_users_on_crm_install():
+	import click
+
 	try:
 		CRMSettings = frappe.get_single("CRM Settings")
 
@@ -230,6 +232,8 @@ def remove_allowed_users_on_crm_install():
 
 
 def disable_frappe_crm_data_synchronization_on_crm_uninstall():
+	import click
+
 	try:
 		CRMSettings = frappe.get_single("CRM Settings")
 

@@ -79,6 +79,7 @@ frappe.listview_settings["Sales Order"] = {
 			listview.page.add_action_item(__("Delivery Note"), () => {
 				frappe.call({
 					method: "erpnext.selling.doctype.sales_order.sales_order.is_enable_cutoff_date_on_bulk_delivery_note_creation",
+					type: "GET",
 					callback: (r) => {
 						if (r.message) {
 							var dialog = new frappe.ui.Dialog({

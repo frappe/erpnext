@@ -12,6 +12,7 @@ from frappe.utils import cint, flt, format_date, get_link_to_form, getdate
 from frappe.utils.data import nowtime
 
 import erpnext
+from erpnext.accounts.default_accounts import PURCHASE_EXPENSE, PURCHASE_EXPENSE_CONTRA, get_default_account
 from erpnext.accounts.doctype.accounting_dimension.accounting_dimension import get_dimensions
 from erpnext.accounts.doctype.budget.budget import validate_expense_against_budget
 from erpnext.accounts.party import _get_party_details
@@ -30,6 +31,7 @@ from erpnext.controllers.subcontracting_controller import SubcontractingControll
 from erpnext.setup.doctype.terms_and_conditions.terms_and_conditions import validate_terms_and_conditions
 from erpnext.setup.utils import get_exchange_rate
 from erpnext.stock.doctype.item.item import validate_item_uoms
+from erpnext.stock.doctype.item_manufacturer.item_manufacturer import _get_item_manufacturer_part_no
 from erpnext.stock.doctype.serial_no.serial_no import get_serial_nos
 from erpnext.stock.get_item_details import (
 	NOT_APPLICABLE_TAX,
@@ -43,6 +45,9 @@ from erpnext.utilities.transaction_base import get_whole_number_uoms
 
 class QtyMismatchError(ValidationError):
 	pass
+
+
+PREVIOUS_ROW_CHARGE_TYPES = ("On Previous Row Amount", "On Previous Row Total")
 
 
 class BuyingController(SubcontractingController):
@@ -62,6 +67,7 @@ class BuyingController(SubcontractingController):
 			self.supplier_name = frappe.db.get_value("Supplier", self.supplier, "supplier_name")
 
 		self.validate_items()
+		self.set_manufacturer_part_no()
 		validate_item_uoms(self.get("items"))
 		self.set_received_qty()
 		self.set_qty_as_per_stock_uom()
@@ -87,9 +93,38 @@ class BuyingController(SubcontractingController):
 			set_landed_cost_voucher_amount(self)
 
 		if self.doctype in ("Purchase Receipt", "Purchase Invoice"):
+			self.set_allocate_by_item_wise_tax()
 			self.update_valuation_rate()
 			self.sync_accepted_packages()
 			self.set_serial_and_batch_bundle()
+
+	def set_manufacturer_part_no(self):
+		"""As in the form, a part number left as it was follows a changed manufacturer that has one."""
+		before_save = self.get_doc_before_save()
+		if not before_save:
+			return
+
+		saved_rows = {row.name: row for row in before_save.get("items")}
+		for row in self.get("items"):
+			saved_row = saved_rows.get(row.name)
+			if (
+				saved_row
+				and row.manufacturer
+				and row.manufacturer != saved_row.manufacturer
+				and row.manufacturer_part_no == saved_row.manufacturer_part_no
+				and not frappe.db.exists(
+					"Item Manufacturer",
+					{
+						"item_code": row.item_code,
+						"manufacturer": row.manufacturer,
+						"manufacturer_part_no": row.manufacturer_part_no,
+					},
+				)
+			):
+				row.manufacturer_part_no = (
+					_get_item_manufacturer_part_no(row.item_code, row.manufacturer)
+					or row.manufacturer_part_no
+				)
 
 	def onload(self):
 		super().onload()
@@ -482,14 +517,18 @@ class BuyingController(SubcontractingController):
 					party_type="Supplier",
 					doctype=self.doctype,
 					company=self.company,
+					posting_date=self.get("posting_date") or self.get("transaction_date"),
+					bill_date=self.get("bill_date"),
 					party_address=self.get("supplier_address"),
 					shipping_address=self.get("shipping_address"),
 					dispatch_address=self.get("dispatch_address"),
 					company_address=self.get("billing_address"),
 					fetch_payment_terms_template=not self.get("ignore_default_payment_terms_template"),
 					ignore_permissions=self.flags.ignore_permissions,
+					contact_person=self.get("contact_person"),
 				)
 			)
+			self.set_contact_details()
 
 		self.set_missing_item_details(for_validate)
 
@@ -711,9 +750,13 @@ class BuyingController(SubcontractingController):
 		fields = ("purchase_expense_account", "purchase_expense_contra_account")
 		details = get_purchase_expense_account(item_code, self.company)
 
-		for field in fields:
+		company_purposes = {
+			"purchase_expense_account": PURCHASE_EXPENSE,
+			"purchase_expense_contra_account": PURCHASE_EXPENSE_CONTRA,
+		}
+		for field, purpose in company_purposes.items():
 			if not details.get(field):
-				details[field] = frappe.get_cached_value("Company", self.company, field)
+				details[field] = get_default_account(self.company, purpose)
 
 		for field in fields:
 			if not details.get(field):
@@ -879,6 +922,32 @@ class BuyingController(SubcontractingController):
 
 		update_regional_item_valuation_rate(self)
 
+	def set_allocate_by_item_wise_tax(self):
+		"""Previous Row charges of documents valued before this flag keep their net amount split.
+		A return keeps the split of each charge it carries over from its original."""
+		original_split = self.get_original_previous_row_split()
+		for tax in self.get("taxes"):
+			allocate = 0
+			if tax.charge_type in PREVIOUS_ROW_CHARGE_TYPES:
+				allocate = original_split.get((tax.charge_type, tax.account_head), 1)
+
+			tax.allocate_by_item_wise_tax = cint(allocate)
+
+	def get_original_previous_row_split(self) -> dict:
+		if not (self.get("is_return") and self.get("return_against")):
+			return {}
+
+		charges = frappe.get_all(
+			"Purchase Taxes and Charges",
+			filters={
+				"parenttype": self.doctype,
+				"parent": self.return_against,
+				"charge_type": ["in", PREVIOUS_ROW_CHARGE_TYPES],
+			},
+			fields=["charge_type", "account_head", "allocate_by_item_wise_tax"],
+		)
+		return {(d.charge_type, d.account_head): d.allocate_by_item_wise_tax for d in charges}
+
 	def get_rejected_valuation_rate(self, row) -> float:
 		if not is_rejected_material_valued(self.doctype, row.name):
 			return 0.0
@@ -915,7 +984,7 @@ class BuyingController(SubcontractingController):
 			elif d.charge_type == "Actual" and d.get("allocate_full_amount_to_stock_items"):
 				# Allocate the full amount to stock/asset items only (e.g. Freight)
 				total_actual_tax_on_stock_items += amount
-			elif d.charge_type != "On Item Quantity":
+			elif not is_valued_by_item_wise_tax(d):
 				total_actual_tax_amount += amount
 
 		return tax_accounts, total_valuation_amount, total_actual_tax_amount, total_actual_tax_on_stock_items
@@ -952,12 +1021,12 @@ class BuyingController(SubcontractingController):
 		self._spread_charge_over_items(charge_per_item, total_on_all_items, all_items)
 		self._spread_charge_over_items(charge_per_item, total_on_stock_items, stock_items)
 		for tax in self.get("taxes"):
-			if tax.charge_type == "On Item Quantity" and tax.category in ("Valuation", "Valuation and Total"):
-				for item_idx, amount in self.get_quantity_based_tax_amounts(tax).items():
+			if tax.category in ("Valuation", "Valuation and Total") and is_valued_by_item_wise_tax(tax):
+				for item_idx, amount in self.get_item_wise_tax_amounts(tax).items():
 					charge_per_item[item_idx] = charge_per_item.get(item_idx, 0.0) + amount
 		return charge_per_item
 
-	def get_quantity_based_tax_amounts(self, tax):
+	def get_item_wise_tax_amounts(self, tax):
 		# Reuse the signed, rounded base amounts calculated for each item.
 		if self.get("_item_wise_tax_details"):
 			return {
@@ -1045,10 +1114,10 @@ class BuyingController(SubcontractingController):
 			if not amount:
 				continue
 
-			if tax.charge_type == "On Item Quantity":
+			if is_valued_by_item_wise_tax(tax):
 				amount = sum(
 					charge
-					for item_idx, charge in self.get_quantity_based_tax_amounts(tax).items()
+					for item_idx, charge in self.get_item_wise_tax_amounts(tax).items()
 					if item_idx in stock_item_idx
 				)
 			elif tax.charge_type == "Actual" and not tax.get("allocate_full_amount_to_stock_items"):
@@ -2027,6 +2096,19 @@ def get_purchase_expense_account(item_code, company):
 			field: details.get(field)
 			for field in ("purchase_expense_account", "purchase_expense_contra_account")
 		}
+	)
+
+
+def is_valued_by_item_wise_tax(tax) -> bool:
+	"""A valuation charge whose share of each item comes from the tax calculation."""
+	if tax.charge_type == "On Item Quantity":
+		return True
+
+	# a charge that totals zero spreads nothing, so no item gets a share that has no credit
+	return (
+		tax.charge_type in PREVIOUS_ROW_CHARGE_TYPES
+		and bool(tax.get("allocate_by_item_wise_tax"))
+		and bool(flt(tax.base_tax_amount_after_discount_amount))
 	)
 
 

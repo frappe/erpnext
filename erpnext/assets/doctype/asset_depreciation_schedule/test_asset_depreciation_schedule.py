@@ -1505,6 +1505,8 @@ class TestAssetDepreciationSchedule(ERPNextTestSuite):
 	def test_reschedule_recomputes_derived_wdv_rate(self):
 		asset = create_yearly_wdv_asset()
 		finance_book = asset.finance_books[0]
+		# A salvage value without a percentage stays fixed on adjustment
+		finance_book.db_set("salvage_value_percentage", 0)
 		self.assertFalse(finance_book.is_rate_of_depreciation_entered)
 
 		rates = []

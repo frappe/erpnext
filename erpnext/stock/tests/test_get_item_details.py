@@ -9,6 +9,7 @@ from erpnext.stock.get_item_details import (
 	get_price_list_currency_and_exchange_rate,
 	get_projected_qty,
 	get_valuation_rate,
+	validate_conversion_rate,
 )
 from erpnext.stock.utils import get_latest_stock_qty
 from erpnext.tests.permission_test_utils import as_user, assert_refused, make_fenced_user
@@ -72,6 +73,23 @@ class TestGetItemDetail(ERPNextTestSuite):
 		)
 
 		self.assertEqual(details.conversion_factor, 1.0)
+
+	def test_variant_with_own_stock_uom_skips_template_uom_conversion(self):
+		from erpnext.controllers.item_variant import create_variant
+		from erpnext.stock.doctype.item.test_item import make_item
+
+		frappe.db.set_single_value("Item Variant Settings", "allow_different_uom", 1)
+		template = make_item(
+			properties={"stock_uom": "Nos", "has_variants": 1, "attributes": [{"attribute": "Test Size"}]},
+			uoms=[{"uom": "Kg", "conversion_factor": 2}],
+		)
+		variant = create_variant(template.name, {"Test Size": "Large"})
+		variant.stock_uom = "Gram"
+		variant.uoms = []
+		variant.insert()
+
+		# the template's Kg row is per Nos, so a Gram variant uses the global Kg to Gram factor
+		self.assertEqual(get_conversion_factor(variant.name, "Kg")["conversion_factor"], 1000)
 
 	def test_get_item_detail_purchase_order(self):
 		args = frappe._dict(
@@ -338,7 +356,7 @@ class TestGetItemDetail(ERPNextTestSuite):
 			dict(ctx, item_code={"item_name": ["=", item.item_name]}),
 		)
 		details = calculate_service_end_date(dict(ctx, item_code=item.name))
-		self.assertEqual(str(details["service_end_date"]), "2027-01-15")
+		self.assertEqual(str(details["service_end_date"]), "2027-01-14")
 		self.assertEqual(details["enable_deferred_revenue"], 1)
 
 	# making this test in get_item_details test file as feat/fix is present in that method
@@ -1363,7 +1381,7 @@ class TestGetItemDetail(ERPNextTestSuite):
 		self.make_item_price(item_code, "Standard Buying", 0)
 		return item_code
 
-	def test_supplier_quotation_uses_buying_price_list_exchange_rate(self):
+	def test_exchange_rates_follow_the_doctype_side(self):
 		for exchange_rate, for_buying in ((90, 1), (95, 0)):
 			frappe.get_doc(
 				{
@@ -1390,6 +1408,17 @@ class TestGetItemDetail(ERPNextTestSuite):
 		)
 
 		self.assertEqual(details.plc_conversion_rate, 90)
+
+		for doctype, expected_rate in (("Supplier Quotation", 90), ("Sales Order", 95)):
+			ctx = frappe._dict(
+				doctype=doctype,
+				company="_Test Company",
+				currency="EUR",
+				conversion_rate=1,
+				transaction_date=today(),
+			)
+			validate_conversion_rate(ctx, frappe.get_meta(doctype))
+			self.assertEqual(ctx.conversion_rate, expected_rate)
 
 	def make_multi_uom_item(self) -> str:
 		from erpnext.stock.doctype.item.test_item import make_item

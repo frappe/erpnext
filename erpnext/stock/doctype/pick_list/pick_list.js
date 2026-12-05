@@ -604,11 +604,15 @@ function get_holding_tree_rows_html(row) {
 
 function get_item_details(item_code, uom = null, warehouse = null, company = null) {
 	if (item_code) {
-		return frappe.xcall("erpnext.stock.doctype.pick_list.pick_list.get_item_details", {
-			item_code,
-			uom,
-			warehouse,
-			company,
-		});
+		return frappe.xcall(
+			"erpnext.stock.doctype.pick_list.pick_list.get_item_details",
+			{
+				item_code,
+				uom,
+				warehouse,
+				company,
+			},
+			"GET"
+		);
 	}
 }

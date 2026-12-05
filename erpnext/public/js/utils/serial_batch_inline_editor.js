@@ -220,35 +220,10 @@ erpnext.stock.SerialBatchInlineEditor = class SerialBatchInlineEditor {
 					</div>
 					<div style="flex: 1; display: flex; gap: 8px; align-items: center; justify-content: flex-end;">
 					<div class="sbie-summary text-muted small"></div>
-					<div class="dropdown" style="display: inline-block;">
-						<button type="button" class="btn btn-sm btn-default sbie-menu" data-toggle="dropdown"
-							aria-expanded="false" style="height: 28px; padding: 2px 8px;">
-							${frappe.utils.icon("ellipsis", "sm")}
-						</button>
-						<div class="dropdown-menu dropdown-menu-right">
-							${
-								this.get_type_of_transaction() === "Outward"
-									? `<a class="dropdown-item sbie-auto-fetch-action">${
-											cint(this.item.has_serial_no)
-												? __("Auto Fetch Serial Nos")
-												: __("Auto Fetch Batch Nos")
-									  }</a>`
-									: ""
-							}
-							<a class="dropdown-item sbie-scan-action">${
-								cint(this.item.has_serial_no) ? __("Scan Serial Nos") : __("Scan Batch Nos")
-							}</a>
-							${
-								cint(this.item.has_serial_no)
-									? `<a class="dropdown-item sbie-range-action">${__(
-											"Create Serial Nos from Range"
-									  )}</a>`
-									: ""
-							}
-							<a class="dropdown-item sbie-download-csv">${__("Download")}</a>
-							<a class="dropdown-item sbie-upload-csv">${__("Upload")}</a>
-						</div>
-					</div>
+					<button type="button" class="btn btn-sm btn-default sbie-menu"
+						aria-label="${__("Menu")}" style="height: 28px; padding: 2px 8px;">
+						${frappe.utils.icon("ellipsis", "sm")}
+					</button>
 					</div>
 				</div>
 			</div>
@@ -297,7 +272,8 @@ erpnext.stock.SerialBatchInlineEditor = class SerialBatchInlineEditor {
 	async import_csv_file(file_url) {
 		let [serials, batches] = await this.call(
 			"erpnext.stock.doctype.serial_and_batch_bundle.csv_import.read_serial_batch_csv",
-			{ file_path: file_url }
+			{ file_path: file_url },
+			"GET"
 		);
 
 		let entries = serials.length ? serials : batches;
@@ -546,8 +522,11 @@ erpnext.stock.SerialBatchInlineEditor = class SerialBatchInlineEditor {
 
 	bind_events() {
 		this.wrapper.find(".sbie-add-row").on("click", () => this.add_new_row());
-		this.wrapper.find(".sbie-upload-csv").on("click", () => this.upload_csv());
-		this.wrapper.find(".sbie-download-csv").on("click", () => this.download_csv());
+		new frappe.ui.Dropdown({
+			trigger: this.wrapper.find(".sbie-menu"),
+			align: "end",
+			options: () => this.get_menu_options(),
+		});
 		this.wrapper.find(".sbie-prev").on("click", () => this.change_page(-1));
 		this.wrapper.find(".sbie-next").on("click", () => this.change_page(1));
 		this.wrapper.find(".sbie-first-page").on("click", () => this.go_to_page(1));
@@ -564,9 +543,28 @@ erpnext.stock.SerialBatchInlineEditor = class SerialBatchInlineEditor {
 			.on("blur", (e) => this.go_to_page(e.target.value))
 			.on("focus", (e) => e.target.select());
 		this.wrapper.find(".sbie-delete").on("click", () => this.delete_selected());
-		this.wrapper.find(".sbie-scan-action").on("click", () => this.open_scan_dialog());
-		this.wrapper.find(".sbie-range-action").on("click", () => this.open_range_dialog());
-		this.wrapper.find(".sbie-auto-fetch-action").on("click", () => this.open_auto_fetch_dialog());
+	}
+
+	get_menu_options() {
+		const has_serial_no = cint(this.item.has_serial_no);
+		return [
+			{
+				label: has_serial_no ? __("Auto Fetch Serial Nos") : __("Auto Fetch Batch Nos"),
+				condition: () => this.get_type_of_transaction() === "Outward",
+				onclick: () => this.open_auto_fetch_dialog(),
+			},
+			{
+				label: has_serial_no ? __("Scan Serial Nos") : __("Scan Batch Nos"),
+				onclick: () => this.open_scan_dialog(),
+			},
+			{
+				label: __("Create Serial Nos from Range"),
+				condition: () => has_serial_no,
+				onclick: () => this.open_range_dialog(),
+			},
+			{ label: __("Download"), onclick: () => this.download_csv() },
+			{ label: __("Upload"), onclick: () => this.upload_csv() },
+		];
 	}
 
 	get_type_of_transaction() {
@@ -635,16 +633,20 @@ erpnext.stock.SerialBatchInlineEditor = class SerialBatchInlineEditor {
 	}
 
 	async auto_fetch_entries(qty, based_on, warehouse) {
-		let data = await this.call("erpnext.stock.doctype.serial_and_batch_bundle.api.get_auto_data", {
-			item_code: this.item_code,
-			warehouse: warehouse,
-			has_serial_no: this.item.has_serial_no,
-			has_batch_no: this.item.has_batch_no,
-			qty: qty,
-			based_on: based_on,
-			posting_date: this.frm.doc.posting_date,
-			posting_time: this.frm.doc.posting_time,
-		});
+		let data = await this.call(
+			"erpnext.stock.doctype.serial_and_batch_bundle.api.get_auto_data",
+			{
+				item_code: this.item_code,
+				warehouse: warehouse,
+				has_serial_no: this.item.has_serial_no,
+				has_batch_no: this.item.has_batch_no,
+				qty: qty,
+				based_on: based_on,
+				posting_date: this.frm.doc.posting_date,
+				posting_time: this.frm.doc.posting_time,
+			},
+			"GET"
+		);
 
 		if (!data || !data.length) {
 			frappe.msgprint(
@@ -910,7 +912,8 @@ erpnext.stock.SerialBatchInlineEditor = class SerialBatchInlineEditor {
 					bundle: this.bundle,
 					start: this.start,
 					page_length: this.page_length,
-				}
+				},
+				"GET"
 			);
 			this.server_total_count = data.total_count;
 			this.server_total_qty = flt(data.total_qty);
@@ -1245,10 +1248,11 @@ erpnext.stock.SerialBatchInlineEditor = class SerialBatchInlineEditor {
 		);
 	}
 
-	call(method, args) {
+	call(method, args, type) {
 		return new Promise((resolve, reject) => {
 			frappe.call({
 				method: method,
+				type: type,
 				args: args,
 				callback: (r) => resolve(r.message),
 				error: reject,

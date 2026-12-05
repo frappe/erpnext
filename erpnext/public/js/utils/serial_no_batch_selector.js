@@ -77,7 +77,8 @@ erpnext.SerialBatchPackageSelector = class SerialNoBatchBundleUpdate {
 		if (batch_no) {
 			const numbers = await frappe.xcall(
 				"erpnext.stock.doctype.serial_and_batch_bundle.api.get_serial_batch_numbers",
-				{ item_code: this.item.item_code, doctype: "Batch", names: [batch_no] }
+				{ item_code: this.item.item_code, doctype: "Batch", names: [batch_no] },
+				"GET"
 			);
 			batch_number = numbers[batch_no];
 			if (!batch_number) {
@@ -370,7 +371,8 @@ erpnext.SerialBatchPackageSelector = class SerialNoBatchBundleUpdate {
 		const [serials, batches] = file_path
 			? await frappe.xcall(
 					"erpnext.stock.doctype.serial_and_batch_bundle.csv_import.read_serial_batch_csv",
-					{ file_path }
+					{ file_path },
+					"GET"
 			  )
 			: [[], []];
 		if (file_path !== this.dialog.get_value("attach_serial_batch_csv")) return;
@@ -423,6 +425,7 @@ erpnext.SerialBatchPackageSelector = class SerialNoBatchBundleUpdate {
 		let warehouse = this.item.s_warehouse || this.item.t_warehouse || this.item.warehouse;
 		frappe.call({
 			method: "erpnext.stock.doctype.batch.batch.get_batch_qty",
+			type: "GET",
 			args: {
 				batch_no: batch_no,
 				warehouse: warehouse,
@@ -577,6 +580,7 @@ erpnext.SerialBatchPackageSelector = class SerialNoBatchBundleUpdate {
 		if (qty) {
 			frappe.call({
 				method: "erpnext.stock.doctype.serial_and_batch_bundle.api.get_auto_data",
+				type: "GET",
 				args: {
 					item_code: this.item.item_code,
 					warehouse: warehouse,
@@ -620,7 +624,8 @@ erpnext.SerialBatchPackageSelector = class SerialNoBatchBundleUpdate {
 		try {
 			const record = await frappe.xcall(
 				"erpnext.stock.doctype.serial_and_batch_bundle.api.get_serial_batch_scan",
-				{ item_code: this.item.item_code, number, doctype }
+				{ item_code: this.item.item_code, number, doctype },
+				"GET"
 			);
 			if (!record.name && this.item.type_of_transaction === "Outward") {
 				frappe.throw(

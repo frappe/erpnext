@@ -813,6 +813,7 @@ frappe.ui.form.on("Payment Entry", {
 
 			return frappe.call({
 				method: "erpnext.accounts.doctype.payment_entry.payment_entry.get_party_details",
+				type: "GET",
 				args: {
 					company: frm.doc.company,
 					party_type: frm.doc.party_type,
@@ -951,6 +952,7 @@ frappe.ui.form.on("Payment Entry", {
 		if (frm.doc.posting_date && account) {
 			frappe.call({
 				method: "erpnext.accounts.doctype.payment_entry.payment_entry.get_account_details",
+				type: "GET",
 				args: {
 					account: account,
 					date: frm.doc.posting_date,
@@ -1043,6 +1045,7 @@ frappe.ui.form.on("Payment Entry", {
 	set_current_exchange_rate: function (frm, exchange_rate_field, from_currency, to_currency) {
 		frappe.call({
 			method: "erpnext.setup.utils.get_exchange_rate",
+			type: "GET",
 			args: {
 				transaction_date: frm.doc.posting_date,
 				from_currency: from_currency,
@@ -1395,6 +1398,7 @@ frappe.ui.form.on("Payment Entry", {
 
 		return frappe.call({
 			method: "erpnext.accounts.doctype.payment_entry.payment_entry.get_outstanding_reference_documents",
+			type: "QUERY",
 			args: {
 				args: args,
 			},
@@ -1757,8 +1761,8 @@ frappe.ui.form.on("Payment Entry", {
 			const is_single_currency =
 				frm.doc.paid_from_account_currency === frm.doc.paid_to_account_currency;
 			const account =
-				(is_single_currency && company_defaults?.bank_charges_account) ||
-				company_defaults?.[account_fieldname] ||
+				(is_single_currency && erpnext.utils.get_default_account(frm.doc.company, "BANK_CHARGES")) ||
+				erpnext.utils.get_default_account(frm.doc.company, "EXCHANGE_GAIN_LOSS") ||
 				(await prompt_for_missing_account(frm, account_fieldname));
 
 			row = frm.add_child("deductions");
@@ -1831,6 +1835,7 @@ frappe.ui.form.on("Payment Entry", {
 		if (bank_account && ["Pay", "Receive"].includes(payment_type)) {
 			frappe.call({
 				method: "erpnext.accounts.doctype.bank_account.bank_account.get_bank_account_details",
+				type: "GET",
 				args: {
 					bank_account,
 				},
@@ -1849,6 +1854,7 @@ frappe.ui.form.on("Payment Entry", {
 						} else {
 							frappe.call({
 								method: "frappe.client.get_value",
+								type: "QUERY",
 								args: {
 									doctype: "Mode of Payment Account",
 									filters: {
@@ -1893,6 +1899,7 @@ frappe.ui.form.on("Payment Entry", {
 
 		frappe.call({
 			method: "frappe.client.get_value",
+			type: "QUERY",
 			args: {
 				doctype: "Bank Account",
 				filters: {
@@ -1947,6 +1954,7 @@ frappe.ui.form.on("Payment Entry", {
 
 		frappe.call({
 			method: "erpnext.controllers.accounts_controller.get_taxes_and_charges",
+			type: "GET",
 			args: {
 				master_doctype: master_doctype,
 				master_name: taxes_and_charges,
@@ -2277,6 +2285,7 @@ frappe.ui.form.on("Payment Entry", {
 		return new Promise((resolve, reject) => {
 			frappe.call({
 				method: "erpnext.accounts.doctype.payment_entry.payment_entry.get_linked_bank_transactions",
+				type: "GET",
 				args: { payment_entry: frm.doc.name },
 				callback: function (r) {
 					const linked = r.message || [];
@@ -2314,6 +2323,7 @@ frappe.ui.form.on("Payment Entry Reference", {
 		if (row.reference_name && row.reference_doctype) {
 			return frappe.call({
 				method: "erpnext.accounts.doctype.payment_entry.payment_entry.get_reference_details",
+				type: "GET",
 				args: {
 					reference_doctype: row.reference_doctype,
 					reference_name: row.reference_name,
@@ -2385,6 +2395,16 @@ frappe.ui.form.on("Advance Taxes and Charges", {
 	},
 });
 
+frappe.ui.form.on("Tax Withholding Entry", {
+	taxable_amount: function (frm, cdt, cdn) {
+		erpnext.utils.set_withholding_amount(cdt, cdn);
+	},
+
+	tax_rate: function (frm, cdt, cdn) {
+		erpnext.utils.set_withholding_amount(cdt, cdn);
+	},
+});
+
 frappe.ui.form.on("Payment Entry Deduction", {
 	before_deductions_remove: function (doc, cdt, cdn) {
 		const row = frappe.get_doc(cdt, cdn);
@@ -2441,6 +2461,7 @@ function get_included_taxes(frm) {
 function get_company_defaults(company) {
 	return frappe.call({
 		method: "erpnext.accounts.doctype.payment_entry.payment_entry.get_company_defaults",
+		type: "GET",
 		args: {
 			company: company,
 		},

@@ -14,6 +14,7 @@ from frappe.utils import comma_or, flt, get_fullname, today
 from pypika.terms import Criterion
 
 from erpnext.accounts.party import validate_party_frozen_disabled
+from erpnext.crm.doctype.lead.mapper import validate_lead_is_enabled
 from erpnext.crm.utils import (
 	CRMNote,
 	copy_comments,
@@ -132,6 +133,7 @@ class Opportunity(TransactionBase, CRMNote):
 
 	def validate(self):
 		self.set_opportunity_type()
+		self.validate_lead()
 		self.make_new_lead_if_required()
 		self.validate_opportunity_from()
 		self.validate_item_details()
@@ -139,6 +141,7 @@ class Opportunity(TransactionBase, CRMNote):
 		self.validate_cust_name()
 		self.validate_party()
 		self.validate_party_specific_items()
+		self.set_party_address_and_contact(self.opportunity_from, "party_name")
 		self.validate_party_contact_and_address()
 		self.refresh_party_fields()
 		self.map_fields()
@@ -435,6 +438,11 @@ class Opportunity(TransactionBase, CRMNote):
 		if self.opportunity_from == "Customer":
 			validate_party_frozen_disabled(self.company, "Customer", self.party_name)
 
+	def validate_lead(self) -> None:
+		"""Runs before make_new_lead_if_required, so an inbound email from a disabled lead still gets its Opportunity."""
+		if self.opportunity_from == "Lead" and self.party_name and self.has_party_changed():
+			validate_lead_is_enabled(self.party_name, "Opportunity")
+
 	def validate_party_contact_and_address(self):
 		"""Contact and address must be linked to the party, as the form's filters require."""
 		if not self.party_name:
@@ -510,16 +518,16 @@ class Opportunity(TransactionBase, CRMNote):
 			return
 
 		# set missing values
-		item_fields = ("item_name", "description", "item_group", "brand")
+		item_fields = ("item_name", "description", "item_group", "brand", "stock_uom as uom")
 
 		for d in self.items:
 			if not d.item_code:
 				continue
 
 			item = frappe.db.get_value("Item", d.item_code, item_fields, as_dict=True)
-			for key in item_fields:
+			for key, value in item.items():
 				if not d.get(key):
-					d.set(key, item.get(key))
+					d.set(key, value)
 
 	def get_notification_email(self):
 		"""Hook to return the target email address for notifications."""

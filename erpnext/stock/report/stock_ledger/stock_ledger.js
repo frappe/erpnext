@@ -47,6 +47,7 @@ frappe.query_reports["Stock Ledger"] = {
 			get_data: async function (txt) {
 				let { message: data } = await frappe.call({
 					method: "erpnext.controllers.queries.item_query",
+					type: "QUERY",
 					args: {
 						doctype: "Item",
 						txt: txt,
@@ -164,9 +165,9 @@ erpnext.stock_ledger_explain_link = function (value, data) {
 	const icon = frappe.utils.icon("info", "xs");
 	const link = `<a href="${frappe.router.make_url([
 		"valuation-rate-breakdown",
-	])}?${params}" title="${title}" aria-label="${title}" class="d-inline-flex flex-shrink-0">${icon}</a>`;
+	])}?${params}" title="${title}" aria-label="${title}" class="inline-flex flex-shrink-0">${icon}</a>`;
 	const text = $("<div>").html(value).text();
-	return `<div class="d-flex align-items-center justify-content-end" style="gap: 4px">${link}<span class="ellipsis">${text}</span></div>`;
+	return `<div class="flex items-center justify-end" style="gap: 4px">${link}<span class="ellipsis">${text}</span></div>`;
 };
 
 erpnext.utils.add_inventory_dimensions("Stock Ledger", 10);

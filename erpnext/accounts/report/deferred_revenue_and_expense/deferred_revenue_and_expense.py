@@ -9,6 +9,7 @@ from frappe.query_builder.custom import ConstantColumn
 from frappe.utils import add_days, date_diff, flt, get_first_day, get_last_day, getdate, rounded
 from pypika.terms import Bracket, LiteralValue
 
+from erpnext.accounts.deferred_revenue import get_part_of_month
 from erpnext.accounts.report.financial_statements import get_period_list
 from erpnext.accounts.utils import get_fiscal_year
 
@@ -109,16 +110,15 @@ class Deferred_Item:
 		if not actual_months:
 			return self.base_net_amount - already_booked_amount
 
-		base_amount = self.base_net_amount / actual_months
-
-		if base_amount + already_booked_amount > self.base_net_amount:
-			base_amount = self.base_net_amount - already_booked_amount
+		# A service shorter than a month has a monthly amount above the row amount
+		base_amount = min(self.base_net_amount / actual_months, self.base_net_amount)
 
 		if get_first_day(start_date) != start_date or get_last_day(end_date) != end_date:
-			partial_month = flt(date_diff(end_date, start_date)) / flt(
-				date_diff(get_last_day(end_date), get_first_day(start_date))
-			)
-			base_amount *= rounded(partial_month, 1)
+			base_amount *= get_part_of_month(start_date, end_date)
+
+		# Cap after the part of month, as the booking does
+		if base_amount + already_booked_amount > self.base_net_amount:
+			base_amount = self.base_net_amount - already_booked_amount
 
 		return base_amount
 

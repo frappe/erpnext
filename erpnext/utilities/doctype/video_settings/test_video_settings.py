@@ -12,7 +12,7 @@ class TestVideoSettings(ERPNextTestSuite):
 		for values in ({"api_key": None, "frequency": "1 hr"}, {"api_key": "test-key", "frequency": None}):
 			settings = frappe.get_doc("Video Settings")
 			settings.update({"enable_youtube_tracking": 1, **values})
-			with patch("erpnext.utilities.doctype.video_settings.video_settings.Api"):
+			with patch("pyyoutube.Api"):
 				self.assertRaises(frappe.ValidationError, settings.save)
 
 	def test_removed_frequency_is_saved_as_hourly(self):

@@ -16,6 +16,7 @@ from erpnext.stock.doctype.landed_cost_voucher.test_landed_cost_voucher import (
 )
 from erpnext.stock.doctype.purchase_receipt.test_purchase_receipt import make_purchase_receipt
 from erpnext.stock.doctype.serial_and_batch_bundle.test_serial_and_batch_bundle import (
+	get_serial_nos_from_bundle,
 	make_serial_batch_bundle,
 )
 from erpnext.stock.doctype.stock_entry.stock_entry_utils import make_stock_entry
@@ -1959,6 +1960,115 @@ class TestStockLedgerEntry(ERPNextTestSuite, StockTestMixin):
 		if frappe.db.db_type == "mariadb":
 			self.assertIn("for update", frappe.db.last_query.lower())
 
+	def test_locking_future_sle_read_scans_only_item_warehouse_ranges(self):
+		from erpnext.controllers.stock_controller import future_sle_exists
+
+		if frappe.db.db_type != "mariadb":
+			return
+
+		warehouse = "_Test Warehouse - _TC"
+		items = [make_item().name for _ in range(20)]
+		for item in items:
+			make_stock_entry(
+				item_code=item, to_warehouse=warehouse, qty=10, rate=10, posting_date="2026-01-06"
+			)
+			make_stock_entry(item_code=item, from_warehouse=warehouse, qty=5, posting_date="2026-01-08")
+
+		receipt = make_stock_entry(
+			item_code=items[0],
+			to_warehouse=warehouse,
+			qty=10,
+			rate=10,
+			posting_date="2026-01-07",
+			do_not_save=True,
+		)
+		for item in items[1:]:
+			receipt.append(
+				"items", {"item_code": item, "t_warehouse": warehouse, "qty": 10, "basic_rate": 10}
+			)
+		receipt.submit()
+
+		args = frappe._dict(
+			voucher_type=receipt.doctype,
+			voucher_no=receipt.name,
+			posting_date=receipt.posting_date,
+			posting_time=receipt.posting_time,
+		)
+		self.assertEqual(future_sle_exists(args, for_update=True), 20)
+
+		plan = frappe.db.sql(f"explain {frappe.db.last_query}", as_dict=True)
+		self.assertEqual(
+			[(row.type, row.key) for row in plan],
+			[("range", "item_code_warehouse_posting_datetime_creation_index")],
+		)
+
+	def test_locking_read_of_current_voucher_sle_scans_only_its_item_warehouse(self):
+		from erpnext.stock.stock_ledger import get_sle_against_current_voucher
+
+		if frappe.db.db_type != "mariadb":
+			return
+
+		receipt = make_stock_entry(
+			item_code=make_item().name, to_warehouse="_Test Warehouse - _TC", qty=5, rate=10
+		)
+		sle = frappe.get_last_doc("Stock Ledger Entry", filters={"voucher_no": receipt.name})
+
+		rows = get_sle_against_current_voucher(
+			frappe._dict(
+				item_code=sle.item_code,
+				warehouse=sle.warehouse,
+				posting_datetime=sle.posting_datetime,
+				creation=sle.creation,
+			)
+		)
+		self.assertEqual([row.name for row in rows], [sle.name])
+
+		plan = frappe.db.sql(f"explain {frappe.db.last_query}", as_dict=True)
+		self.assertEqual([row.key for row in plan], ["item_code_warehouse_posting_datetime_creation_index"])
+
+	def test_locking_read_of_next_stock_reco_scans_only_its_item_warehouse(self):
+		from erpnext.stock.stock_ledger import get_next_stock_reco
+
+		if frappe.db.db_type != "mariadb":
+			return
+
+		item = make_item().name
+		warehouse = "_Test Warehouse - _TC"
+		make_stock_entry(item_code=item, to_warehouse=warehouse, qty=5, rate=10, posting_date="2026-01-06")
+		reco = create_stock_reconciliation(
+			item_code=item, warehouse=warehouse, qty=8, rate=10, posting_date="2026-01-08"
+		)
+
+		next_reco = get_next_stock_reco(
+			frappe._dict(
+				item_code=item,
+				warehouse=warehouse,
+				voucher_no="",
+				posting_date="2026-01-07",
+				posting_time="10:00:00",
+			)
+		)
+		self.assertEqual([row.voucher_no for row in next_reco], [reco.name])
+
+		plan = frappe.db.sql(f"explain {frappe.db.last_query}", as_dict=True)
+		self.assertEqual(
+			[row.possible_keys for row in plan], ["item_code_warehouse_posting_datetime_creation_index"]
+		)
+
+	def test_internal_transfer_check_reads_only_the_receipt_header(self):
+		from erpnext.stock.stock_ledger import is_internal_transfer
+
+		receipt = make_purchase_receipt(item_code=make_item().name, qty=5, rate=10)
+		sle = frappe.get_last_doc("Stock Ledger Entry", filters={"voucher_no": receipt.name})
+		frappe.clear_document_cache("Purchase Receipt", receipt.name)
+
+		with patch.object(frappe.db, "sql", wraps=frappe.db.sql) as queries:
+			self.assertFalse(is_internal_transfer(sle))
+
+		self.assertFalse(
+			[call for call in queries.call_args_list if "`tabPurchase Receipt Item`" in str(call.args[0])]
+		)
+
 	def test_repost_keeps_the_fifo_lot_of_a_serial_finished_good(self):
 		from erpnext.stock.doctype.repost_item_valuation.repost_item_valuation import repost_entries
 
@@ -2194,6 +2304,18 @@ class TestStockLedgerEntry(ERPNextTestSuite, StockTestMixin):
 		self.assertSLEs(
 			issue, [{"qty_after_transaction": 0, "stock_value": 0, "stock_value_difference": -700}]
 		)
+
+	def test_last_inward_dimensions_with_many_serial_nos(self):
+		item_code = make_item(properties={"has_serial_no": 1, "serial_no_series": "TEST-LIDSN-.#####"}).name
+		receipt = make_stock_entry(item_code=item_code, target="_Test Warehouse - _TC", qty=1, rate=100)
+		serial_no = get_serial_nos_from_bundle(receipt.items[0].serial_and_batch_bundle)[0]
+		sle = frappe.get_doc("Stock Ledger Entry", {"voucher_no": receipt.name, "is_cancelled": 0})
+		sle.db_set({"serial_and_batch_bundle": None, "serial_no": f"OTHER-SN\n{serial_no}"})
+
+		# over 48 KB of serial nos for the legacy serial_no regex
+		serial_nos = [f"DUMMY-SN-{i:08d}" for i in range(4000)] + [serial_no]
+		last_inward = sle.get_last_inward_dimensions(serial_nos, [frappe._dict(fieldname="warehouse")])
+		self.assertEqual(last_inward[serial_no].warehouse, "_Test Warehouse - _TC")
 
 
 def make_transfer_with_later_receipts(valuation_method):

@@ -164,13 +164,17 @@ frappe.ui.form.on("Project", {
 			const list = new frappe.ui.EmbeddedList({
 				wrapper: $wrapper,
 				get_page: ({ start, page_length, txt }) =>
-					frappe.xcall("erpnext.projects.doctype.project.project.get_project_tasks", {
-						project,
-						...frm.tasks_sort,
-						start,
-						page_length,
-						txt,
-					}),
+					frappe.xcall(
+						"erpnext.projects.doctype.project.project.get_project_tasks",
+						{
+							project,
+							...frm.tasks_sort,
+							start,
+							page_length,
+							txt,
+						},
+						"QUERY"
+					),
 				empty_message: __("No Tasks in this Project yet."),
 				add_button: frappe.model.can_create("Task") && {
 					label: __("Add Task"),

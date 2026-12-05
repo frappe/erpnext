@@ -358,8 +358,7 @@ class StatusUpdater(Document):
 		buying_doctypes = ("Purchase Order", "Purchase Invoice", "Purchase Receipt")
 
 		for args in self.status_updater:
-			if "target_ref_field" not in args or args.get("validate_qty") is False:
-				# if target_ref_field is not specified or validate_qty is explicitly set to False, skip validation
+			if "target_ref_field" not in args:
 				continue
 
 			# Reset per-args so each config block uses its own allowance source without
@@ -563,19 +562,15 @@ class StatusUpdater(Document):
 			self.item_allowance,
 			self.global_qty_allowance,
 			self.global_amount_allowance,
-		) = (
-			get_allowance_for(
-				item["item_code"],
-				self.item_allowance,
-				self.global_qty_allowance,
-				self.global_amount_allowance,
-				qty_or_amount,
-				global_qty_allowance_field,
-				global_qty_allowance_doctype,
-				item_qty_allowance_field,
-			)
-			if args["source_dt"] != "Pick List Item"
-			else (0, {}, None, None)
+		) = get_allowance_for(
+			item["item_code"],
+			self.item_allowance,
+			self.global_qty_allowance,
+			self.global_amount_allowance,
+			qty_or_amount,
+			global_qty_allowance_field,
+			global_qty_allowance_doctype,
+			item_qty_allowance_field,
 		)
 
 		role = None
@@ -614,11 +609,7 @@ class StatusUpdater(Document):
 		):
 			return
 
-		if args["source_dt"] != "Pick List Item" and args["target_dt"] not in [
-			"Quotation Item",
-			"Supplier Quotation Item",
-			"Packed Item",
-		]:
+		if args["target_dt"] != "Packed Item":
 			if args.get("target_dt") == "Material Request Item":
 				action_msg = _('To allow over ordering, update "Over Order Allowance" in Buying Settings.')
 			elif qty_or_amount == "qty":
@@ -646,6 +637,56 @@ class StatusUpdater(Document):
 			OverAllowanceError,
 			title=_("Limit Crossed"),
 		)
+
+	def warn_about_overflow(self):
+		"""Warn about rows over the target qty where going over is allowed."""
+		for args in self.status_updater:
+			if args.get("warn_on_overflow"):
+				self.warn_about_rows_over_target_qty(args)
+
+	def warn_about_rows_over_target_qty(self, args):
+		join_field = args["join_field"]
+		# the source row holds its qty in the same field as the target row
+		qty_field = args["target_ref_field"]
+		rows_by_target = {}
+		for row in self.get("items"):
+			if row.get(join_field):
+				rows_by_target.setdefault(row.get(join_field), []).append(row)
+
+		if not rows_by_target:
+			return
+
+		targets = frappe.get_all(
+			args["target_dt"],
+			filters={"name": ("in", list(rows_by_target))},
+			fields=["name", "parent", "parenttype", qty_field, args["target_field"]],
+		)
+		precision = frappe.get_precision(args["target_dt"], qty_field)
+
+		for target in sorted(targets, key=lambda target: rows_by_target[target.name][0].idx):
+			rows = rows_by_target[target.name]
+			ordered_qty = flt(target[args["target_field"]])
+			# a submitted document's rows are already in the target's ordered qty
+			if self.docstatus.is_draft():
+				ordered_qty += sum(flt(row.get(qty_field)) for row in rows)
+
+			over_qty = flt(ordered_qty - flt(target[qty_field]), precision)
+			if over_qty > 0:
+				uom = rows[0].stock_uom if qty_field == "stock_qty" else rows[0].uom
+				frappe.msgprint(
+					_(
+						"Row #{0}: Item {1} exceeds the quantity in {2} {3} by {4} {5}, counting all documents made against it."
+					).format(
+						rows[0].idx,
+						frappe.bold(rows[0].item_code),
+						_(target.parenttype),
+						get_link_to_form(target.parenttype, target.parent),
+						frappe.bold(over_qty),
+						uom,
+					),
+					title=_("Quantity Exceeded"),
+					indicator="orange",
+				)
 
 	def warn_about_bypassing_with_role(self, item, qty_or_amount, role):
 		if qty_or_amount == "qty":

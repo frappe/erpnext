@@ -262,11 +262,33 @@ export class DesignView {
 	}
 
 	get_matcher(part) {
-		let top = part;
-		while (this.get_part(top.parent_node_id)) top = this.get_part(top.parent_node_id);
+		const [top = part, ...ancestors] = this.get_ancestors(part);
 		const names = this.get_names(part);
-		return (path) =>
-			[top.part_name, top.part_number].includes(this.get_top_name(path)) && names.has(path.at(-1));
+		const has_name = (row, name) => [row.part_name, row.part_number].includes(name);
+		return (path) => {
+			let index = this.get_top_index(path);
+			if (!has_name(top, path[index])) return false;
+
+			for (const ancestor of ancestors) {
+				const found = path.findIndex(
+					(name, position) => position > index && has_name(ancestor, name)
+				);
+				if (found > index) index = found;
+			}
+			return path.slice(top === part ? index : index + 1).some((name) => names.has(name));
+		};
+	}
+
+	get_ancestors(part) {
+		const ancestors = [];
+		for (
+			let parent = this.get_part(part.parent_node_id);
+			parent;
+			parent = this.get_part(parent.parent_node_id)
+		) {
+			ancestors.unshift(parent);
+		}
+		return ancestors;
 	}
 
 	get_names(part) {
@@ -277,11 +299,11 @@ export class DesignView {
 		return names;
 	}
 
-	get_top_name(path) {
+	get_top_index(path) {
 		const root = path.findIndex((name) =>
 			[this.frm.doc.design_name, this.frm.doc.part_number].includes(name)
 		);
-		return path[root >= 0 ? root + 1 : path.findIndex(Boolean)];
+		return root >= 0 ? root + 1 : path.findIndex(Boolean);
 	}
 
 	get_node_ids_for_path(path) {

@@ -52,7 +52,8 @@ def get_columns():
 			"label": _("Owner"),
 			"fieldname": "owner",
 			"fieldtype": "Link",
-			"options": "user",
+			"options": "User",
+			"ignore_user_permissions": 1,
 			"width": 120,
 		},
 		{

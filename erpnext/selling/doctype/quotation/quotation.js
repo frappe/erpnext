@@ -302,6 +302,7 @@ erpnext.selling.QuotationController = class QuotationController extends erpnext.
 
 		frappe.call({
 			method: "erpnext.crm.doctype.lead.lead.get_lead_details",
+			type: "GET",
 			args: {
 				lead: this.frm.doc.party_name,
 				posting_date: this.frm.doc.transaction_date,

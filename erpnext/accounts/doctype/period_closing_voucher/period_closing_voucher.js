@@ -25,6 +25,7 @@ frappe.ui.form.on("Period Closing Voucher", {
 		if (frm.doc.fiscal_year) {
 			frappe.call({
 				method: "erpnext.accounts.doctype.period_closing_voucher.period_closing_voucher.get_period_start_end_date",
+				type: "GET",
 				args: {
 					fiscal_year: frm.doc.fiscal_year,
 					company: frm.doc.company,

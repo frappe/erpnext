@@ -95,6 +95,7 @@ frappe.ui.form.on("Batch", {
 
 			frappe.call({
 				method: "erpnext.stock.doctype.batch.batch.get_batch_qty",
+				type: "GET",
 				args: {
 					batch_no: frm.doc.name,
 					item_code: frm.doc.item,
