@@ -229,6 +229,7 @@ class StockEntry(StockController):
 		from erpnext.stock.doctype.putaway_rule.putaway_rule import _apply_putaway_rule
 
 		self.clear_links_hidden_for_purpose()
+		self.set_bom_from_work_order()
 
 		apply_rule = self.apply_putaway_rule and (self.purpose in ["Material Transfer", "Material Receipt"])
 
@@ -250,6 +251,14 @@ class StockEntry(StockController):
 		if self.purpose not in FROM_BOM_PURPOSES:
 			self.from_bom = 0
 			self.bom_no = None
+
+	def set_bom_from_work_order(self):
+		"""The form locks the BOM to the Work Order's; a Job Card brings its own."""
+		if self.job_card or not self.work_order:
+			return
+
+		if bom_no := frappe.db.get_value("Work Order", self.work_order, "bom_no"):
+			self.bom_no = bom_no
 
 	def set_allow_alternative_item(self):
 		"""Raw materials of a work order can be swapped only when both the work order and the item allow it."""
@@ -288,6 +297,7 @@ class StockEntry(StockController):
 		self.validate_customer_provided_item()
 		self.set_transfer_qty()
 		self.validate_warehouse_of_sabb()
+		self.validate_material_consumption_enabled()
 		self.validate_work_order()
 		self.validate_qty_against_transferred_qty()
 		self.validate_returned_qty_within_work_order()
@@ -1217,6 +1227,13 @@ class StockEntry(StockController):
 				self.check_duplicate_entry_for_work_order()
 		elif self.purpose != "Material Transfer":
 			self.work_order = None
+
+	def validate_material_consumption_enabled(self):
+		# with it off, Manufacture does not account for consumption entries
+		if self.purpose == "Material Consumption for Manufacture" and not frappe.db.get_single_value(
+			"Manufacturing Settings", "material_consumption"
+		):
+			frappe.throw(_("Material Consumption is not set in Manufacturing Settings."))
 
 	def validate_qty_against_transferred_qty(self):
 		"""Once material is transferred to the Work Order, refuse to manufacture more than it covers,
