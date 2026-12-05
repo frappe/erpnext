@@ -288,6 +288,7 @@ class FIFOSlots:
 	def __init__(self, filters: dict | None = None, sle: list | None = None):
 		self.item_details = {}
 		self.transferred_item_details = {}
+		self.transfer_posting_date = None
 		self.serial_no_details = {}
 		self.batch_no_details = {}
 		self.batches_with_negative_slots = set()
@@ -586,6 +587,11 @@ class FIFOSlots:
 		key = (row.name, row.warehouse)
 		self.item_details.setdefault(key, {"details": row, "fifo_queue": []})
 		fifo_queue = self.item_details[key]["fifo_queue"]
+
+		if row.posting_date != self.transfer_posting_date:
+			# transfers pair rows of one voucher, so earlier dates are no longer needed
+			self.transferred_item_details.clear()
+			self.transfer_posting_date = row.posting_date
 
 		transferred_item_key = (row.voucher_no, row.name, row.warehouse)
 		self.transferred_item_details.setdefault(transferred_item_key, [])
