@@ -102,14 +102,22 @@ class TestRepostQueue(ERPNextTestSuite):
 			repost_after_queue(item, warehouse, lambda: rename_entries_of(issue.name))
 
 	def test_repost_applies_tied_entry_once_when_queued_voucher_is_deleted(self):
-		item, warehouse, issue, receipt = make_issue_tied_with_receipt("_Test Repost Deleted Entry Item")
-		# exact ties are queued in name order: repost the receipt before the issue is looked up
-		sle = frappe.qb.DocType("Stock Ledger Entry")
-		frappe.qb.update(sle).set(sle.name, "0" * 10).where(sle.voucher_no == receipt.name).run()
+		from unittest.mock import patch
 
-		repost_after_queue(
-			item, warehouse, lambda: frappe.db.delete("Stock Ledger Entry", {"voucher_no": issue.name})
-		)
+		import erpnext.stock.stock_ledger as stock_ledger
+
+		item, warehouse, issue, receipt = make_issue_tied_with_receipt("_Test Repost Deleted Entry Item")
+		receipt_sle = frappe.db.get_value("Stock Ledger Entry", {"voucher_no": receipt.name})
+		get_future_entries_to_repost = stock_ledger.update_entries_after.get_future_entries_to_repost
+
+		def receipt_first(walk, kwargs):
+			# exact ties keep the fetched order: repost the receipt before the issue is looked up
+			return sorted(get_future_entries_to_repost(walk, kwargs), key=lambda row: row.name != receipt_sle)
+
+		with patch.object(stock_ledger.update_entries_after, "get_future_entries_to_repost", receipt_first):
+			repost_after_queue(
+				item, warehouse, lambda: frappe.db.delete("Stock Ledger Entry", {"voucher_no": issue.name})
+			)
 
 		self.assertEqual(
 			frappe.db.get_value("Bin", {"item_code": item, "warehouse": warehouse}, "actual_qty"), 15
