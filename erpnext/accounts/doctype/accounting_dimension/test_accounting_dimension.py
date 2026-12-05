@@ -199,6 +199,35 @@ class TestAccountingDimension(ERPNextTestSuite):
 		dimension = frappe.get_doc({"doctype": "Accounting Dimension", "document_type": "Sales Team"})
 		self.assertRaises(frappe.ValidationError, dimension.insert)
 
+	def test_dimension_not_allowed_when_disabled(self):
+		frappe.db.set_single_value("Accounts Settings", "enable_accounting_dimensions", 0)
+		dimension = frappe.get_doc({"doctype": "Accounting Dimension", "document_type": "Customer Group"})
+		self.assertRaisesRegex(frappe.ValidationError, "Accounting Dimensions are disabled", dimension.insert)
+
+	def test_patch_enables_dimensions_if_in_use(self):
+		from erpnext.accounts.doctype.accounts_settings.accounts_settings import (
+			create_property_setter_for_hiding_field,
+		)
+		from erpnext.patches.v16_0.enable_accounting_dimensions import execute
+
+		def run_patch():
+			frappe.db.set_single_value("Accounts Settings", "enable_accounting_dimensions", 0)
+			execute()
+			return frappe.db.get_single_value("Accounts Settings", "enable_accounting_dimensions")
+
+		# sections hidden by the toggle
+		create_property_setter_for_hiding_field("GL Entry", "accounting_dimensions_section", 1)
+		self.assertFalse(run_patch())
+
+		# upgraded site: sections were never hidden
+		frappe.db.delete(
+			"Property Setter", {"doc_type": "GL Entry", "field_name": "accounting_dimensions_section"}
+		)
+		self.assertTrue(run_patch())
+
+		frappe.db.delete("Accounting Dimension")
+		self.assertFalse(run_patch())
+
 	def test_single_doctype_not_allowed_as_dimension(self):
 		dimension = frappe.get_doc({"doctype": "Accounting Dimension", "document_type": "Selling Settings"})
 		self.assertRaises(frappe.ValidationError, dimension.insert)
