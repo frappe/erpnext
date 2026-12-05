@@ -544,10 +544,9 @@ class WorkOrderStockReservation:
 	def get_subcontract_transferred_qty_by_item(self):
 		"""Qty sent to subcontractors for this Work Order, less what they returned, keyed by (item_code, warehouse).
 
-		The transfer Stock Entries are linked to the Work Order through its subcontracted Job Cards
-		(Job Card -> Subcontracting Order / Purchase Order -> Send to Subcontractor entry), since the
-		entry itself does not retain ``work_order``. Only submitted (docstatus 1) entries contribute,
-		so a cancelled transfer drops out and the reservation is restored on the next recompute.
+		A transfer row belongs to the Work Order whose subcontracted Job Card is on the order row of its
+		supplied item, as one Subcontracting Order can hold the Job Cards of several Work Orders. Only
+		submitted entries count, so a cancelled transfer restores the reservation on the next recompute.
 		"""
 		job_cards = frappe.get_all(
 			"Job Card", filters={"work_order": self.doc.name, "is_subcontracted": 1}, pluck="name"
@@ -558,21 +557,13 @@ class WorkOrderStockReservation:
 		sco_names = frappe.get_all(
 			"Subcontracting Order Item", filters={"job_card": ["in", job_cards]}, pluck="parent"
 		)
-		po_names = frappe.get_all(
-			"Purchase Order Item", filters={"job_card": ["in", job_cards]}, pluck="parent"
-		)
-		if not sco_names and not po_names:
+		if not sco_names:
 			return {}
 
 		ste = frappe.qb.DocType("Stock Entry")
 		ste_child = frappe.qb.DocType("Stock Entry Detail")
-
-		link = None
-		if sco_names:
-			link = ste.subcontracting_order.isin(list(set(sco_names)))
-		if po_names:
-			po_link = ste.purchase_order.isin(list(set(po_names)))
-			link = po_link if link is None else (link | po_link)
+		supplied_item = frappe.qb.DocType("Subcontracting Order Supplied Item")
+		order_item = frappe.qb.DocType("Subcontracting Order Item")
 
 		is_return = (ste.purpose == "Material Transfer") & (ste.is_return == 1)
 		warehouse = Case().when(is_return, ste_child.t_warehouse).else_(ste_child.s_warehouse)
@@ -581,12 +572,17 @@ class WorkOrderStockReservation:
 			frappe.qb.from_(ste)
 			.inner_join(ste_child)
 			.on(ste_child.parent == ste.name)
+			.inner_join(supplied_item)
+			.on(supplied_item.name == ste_child.sco_rm_detail)
+			.inner_join(order_item)
+			.on(order_item.name == supplied_item.reference_name)
 			.select(ste_child.item_code, warehouse.as_("warehouse"), fn.Sum(qty).as_("qty"))
 			.where(
 				(ste.docstatus == 1)
 				& ((ste.purpose == "Send to Subcontractor") | is_return)
+				& ste.subcontracting_order.isin(sco_names)
+				& order_item.job_card.isin(job_cards)
 				& warehouse.isnotnull()
-				& link
 			)
 			.groupby(ste_child.item_code, warehouse)
 		).run(as_dict=1)
