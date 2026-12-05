@@ -545,6 +545,9 @@ class WorkOrder(Document):
 
 	def sync_operations_with_bom(self, previous):
 		if previous is None:
+			# never filled from the BOM, as the API and reports can leave it; the form fills both tables
+			if not self.operations and not self.required_items:
+				self.set_work_order_operations()
 			return
 
 		if previous.bom_no != self.bom_no or previous.use_multi_level_bom != self.use_multi_level_bom:
