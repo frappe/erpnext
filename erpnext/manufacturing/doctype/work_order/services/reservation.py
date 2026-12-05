@@ -542,7 +542,7 @@ class WorkOrderStockReservation:
 		self.doc.refresh_status()
 
 	def get_subcontract_transferred_qty_by_item(self):
-		"""Qty sent to subcontractors for this Work Order, keyed by (item_code, source warehouse).
+		"""Qty sent to subcontractors for this Work Order, less what they returned, keyed by (item_code, warehouse).
 
 		The transfer Stock Entries are linked to the Work Order through its subcontracted Job Cards
 		(Job Card -> Subcontracting Order / Purchase Order -> Send to Subcontractor entry), since the
@@ -574,20 +574,23 @@ class WorkOrderStockReservation:
 			po_link = ste.purchase_order.isin(list(set(po_names)))
 			link = po_link if link is None else (link | po_link)
 
+		is_return = (ste.purpose == "Material Transfer") & (ste.is_return == 1)
+		warehouse = Case().when(is_return, ste_child.t_warehouse).else_(ste_child.s_warehouse)
+		qty = Case().when(is_return, -ste_child.transfer_qty).else_(ste_child.transfer_qty)
 		rows = (
 			frappe.qb.from_(ste)
 			.inner_join(ste_child)
 			.on(ste_child.parent == ste.name)
-			.select(ste_child.item_code, ste_child.s_warehouse, fn.Sum(ste_child.transfer_qty).as_("qty"))
+			.select(ste_child.item_code, warehouse.as_("warehouse"), fn.Sum(qty).as_("qty"))
 			.where(
 				(ste.docstatus == 1)
-				& (ste.purpose == "Send to Subcontractor")
-				& (ste_child.s_warehouse.isnotnull())
+				& ((ste.purpose == "Send to Subcontractor") | is_return)
+				& warehouse.isnotnull()
 				& link
 			)
-			.groupby(ste_child.item_code, ste_child.s_warehouse)
+			.groupby(ste_child.item_code, warehouse)
 		).run(as_dict=1)
-		return {(d.item_code, d.s_warehouse): flt(d.qty) for d in rows}
+		return {(d.item_code, d.warehouse): flt(d.qty) for d in rows if flt(d.qty) > 0}
 
 
 @frappe.whitelist()
