@@ -340,7 +340,9 @@ def _set_so_item_pending_qty(items):
 			item.reserved_work_order_output_qty
 		)
 		pending_qty = flt(item.qty) - max(item.work_order_qty, delivered_or_reserved_qty, 0)
-		item.pending_qty = flt(min(pending_qty, flt(item.qty) - flt(item.production_plan_qty)), precision)
+		item.pending_qty = flt(
+			max(min(pending_qty, flt(item.qty) - flt(item.production_plan_qty)), 0), precision
+		)
 
 
 def _set_packed_item_pending_qty(items):
