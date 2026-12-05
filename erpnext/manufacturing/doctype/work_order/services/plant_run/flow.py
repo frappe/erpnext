@@ -21,6 +21,7 @@ JOB_CARD_FIELDS = [
 	"quality_inspection_template",
 	"pending_qty",
 	"skip_material_transfer",
+	"backflush_from_wip_warehouse",
 ]
 EPSILON = 0.001
 
@@ -79,7 +80,7 @@ class PlantFlow:
 
 	def get_passed_qty(self, idx, item_code, warehouse, docstatus=None):
 		return sum(
-			flt(row.transferred_qty)
+			flt(row.transferred_qty) + (flt(row.consumed_qty) if takes_from_source(card) else 0)
 			for card in self.get_cards(idx)
 			if docstatus is None or card.docstatus == docstatus
 			for row in card.materials
@@ -95,7 +96,10 @@ class PlantFlow:
 
 	def can_start(self, idx):
 		card = self.get_open_card(idx)
-		return bool(card) and bool(card.skip_material_transfer or self.has_input(idx))
+		return bool(card) and (self.has_input(idx) or self.has_pending_lot(idx))
+
+	def has_pending_lot(self, idx):
+		return any(card.docstatus == 1 and flt(card.pending_qty) > EPSILON for card in self.get_cards(idx))
 
 	def has_input(self, idx):
 		if self.waits_for_earlier_stages(idx):
@@ -171,10 +175,19 @@ class PlantFlow:
 		return round_up(flt(order.qty) - flt(order.produced_qty) - flt(order.process_loss_qty))
 
 	def get_card_share(self, idx, card):
+		if takes_from_source(card) and card.docstatus == 0:
+			waiting = {(row.item_code, row.warehouse): row.waiting_qty for row in self.get_inputs(idx)}
+			return self.get_lot_share(idx, waiting)
+
 		passed = defaultdict(float)
 		for row in card.materials:
 			passed[(row.item_code, row.source_warehouse)] += flt(row.transferred_qty)
 		return self.get_lot_share(idx, passed)
+
+
+def takes_from_source(card):
+	"""A card that skips the transfer consumes from the source warehouse, not from what was moved in."""
+	return bool(card.skip_material_transfer and not card.backflush_from_wip_warehouse)
 
 
 def is_whole_number(item_code):
