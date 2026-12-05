@@ -71,28 +71,42 @@ class TestAssetMovement(ERPNextTestSuite):
 		self.assertEqual(frappe.db.get_value("Asset", asset.name, "location"), "Test Location 2")
 
 		employee = make_employee("testassetmovemp@example.com", company="_Test Company")
+		# an asset without a custodian is issued with no From Employee
 		create_asset_movement(
-			purpose="Issue",
+			purpose="Transfer and Issue",
 			company=asset.company,
-			assets=[{"asset": asset.name, "source_location": "Test Location 2", "to_employee": employee}],
+			assets=[
+				{
+					"asset": asset.name,
+					"source_location": "Test Location 2",
+					"target_location": "Test Location",
+					"to_employee": employee,
+				}
+			],
 			reference_doctype="Purchase Receipt",
 			reference_name=pr.name,
 		)
-
-		# after issuing, asset should belong to an employee not at a location
-		self.assertEqual(frappe.db.get_value("Asset", asset.name, "location"), "Test Location 2")
+		self.assertEqual(frappe.db.get_value("Asset", asset.name, "location"), "Test Location")
 		self.assertEqual(frappe.db.get_value("Asset", asset.name, "custodian"), employee)
+
+		movement = create_asset_movement(
+			purpose="Transfer and Issue",
+			company=asset.company,
+			assets=[{"asset": asset.name, "target_location": "Test Location 2", "to_employee": employee}],
+			do_not_save=1,
+		)
+		self.assertRaisesRegex(frappe.ValidationError, "From Employee is required", movement.insert)
 
 		create_asset_movement(
 			purpose="Receipt",
 			company=asset.company,
-			assets=[{"asset": asset.name, "from_employee": employee, "target_location": "Test Location"}],
+			assets=[{"asset": asset.name, "from_employee": employee, "target_location": "Test Location 2"}],
 			reference_doctype="Purchase Receipt",
 			reference_name=pr.name,
 		)
 
 		# after receiving, asset should belong to a location not at an employee
-		self.assertEqual(frappe.db.get_value("Asset", asset.name, "location"), "Test Location")
+		self.assertEqual(frappe.db.get_value("Asset", asset.name, "location"), "Test Location 2")
 
 	def test_last_movement_cancellation(self):
 		pr = make_purchase_receipt(item_code="Macbook Pro", qty=1, rate=100000.0, location="Test Location")

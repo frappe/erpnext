@@ -142,17 +142,12 @@ class AssetMovement(Document):
 				)
 
 	def validate_employee(self, d, asset, employee_companies):
-		if self.purpose == "Transfer and Issue":
-			if not d.from_employee:
-				frappe.throw(_("From Employee is required while issuing Asset {0}").format(d.asset))
+		current_custodian = asset.custodian
+		if self.purpose == "Transfer and Issue" and current_custodian and not d.from_employee:
+			frappe.throw(_("From Employee is required while issuing Asset {0}").format(d.asset))
 
-		if d.from_employee:
-			current_custodian = asset.custodian
-
-			if current_custodian != d.from_employee:
-				frappe.throw(
-					_("Asset {0} does not belong to the custodian {1}").format(d.asset, d.from_employee)
-				)
+		if d.from_employee and current_custodian != d.from_employee:
+			frappe.throw(_("Asset {0} does not belong to the custodian {1}").format(d.asset, d.from_employee))
 
 		if not d.to_employee:
 			frappe.throw(_("Employee is required while issuing Asset {0}").format(d.asset))
