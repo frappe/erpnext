@@ -2679,16 +2679,20 @@ def get_renamed_sle(queued_sle):
 		.for_update()
 		.run(as_dict=True)
 	)
+	active_rows = [row for row in rows if not row.is_cancelled]
+	if not active_rows or any(row.name == queued_sle.name for row in rows):
+		# the entry was cancelled after it was queued
+		return None
+
 	if len(rows) > 1:
-		# the rename keeps no link to the old name, so a tie cannot be broken safely.
-		# Cancelled rows count too, so a cancelled entry is never swapped for another.
+		# the rename keeps no link to the old name, so a tie cannot be broken safely
 		frappe.throw(
 			_(
 				"Cannot repost renamed Stock Ledger Entry {0}: {1} entries have the same item, warehouse, posting datetime and creation"
 			).format(queued_sle.name, len(rows))
 		)
 
-	return rows[0] if rows and not rows[0].is_cancelled else None
+	return active_rows[0]
 
 
 def get_sle_by_voucher_detail_no(voucher_detail_no):
