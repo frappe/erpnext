@@ -208,6 +208,7 @@ class ProductionPlan(Document):
 
 		Attempt to fix linkages by using temporary names to map final row names.
 		"""
+		reset_shared_temporary_names(self.po_items)
 		new_name_map = {d.temporary_name: d.name for d in self.po_items if d.temporary_name}
 		actual_names = {d.name for d in self.po_items}
 
@@ -1205,6 +1206,16 @@ def _get_sub_assemblies_by_plan_row(doc):
 	return requested, planned
 
 
+def reset_shared_temporary_names(po_items):
+	"""A row that shares an earlier row's temporary name (a copy) gets a fresh one, so sub-assemblies stay with the first."""
+	seen = set()
+	for row in po_items:
+		temporary_name = row.get("temporary_name")
+		if temporary_name and temporary_name in seen:
+			row.update({"temporary_name": frappe.generate_hash(length=10)})
+		seen.add(temporary_name)
+
+
 def round_up_whole_uom(quantity, uom):
 	if uom and frappe.get_cached_value("UOM", uom, "must_be_whole_number"):
 		return ceil(flt(quantity, frappe.get_precision("Material Request Plan Item", "quantity")))
@@ -2006,6 +2017,7 @@ def get_items_for_material_requests(doc, warehouses=None, get_parent_warehouse_d
 	all_requested = set().union(*requested_sub_assemblies.values())
 	all_planned = {key: value for rows in planned_sub_assemblies.values() for key, value in rows.items()}
 	combined = doc.get("combine_sub_items")
+	reset_shared_temporary_names(po_items)
 	for data in po_items:
 		if not data.get("include_exploded_items") and doc.get("sub_assembly_items"):
 			data["include_exploded_items"] = 1
