@@ -326,7 +326,10 @@ def reschedule_depr_for_updated_asset(existing_asset, new_asset, fb_row, scaling
 		current_depr_schedule_doc, existing_asset, new_asset, is_new_asset, fb_row
 	)
 
-	update_depreciation_terms(new_depr_schedule_doc, scaling_factor)
+	split_schedule_doc = (
+		None if is_new_asset else get_asset_depr_schedule_doc(new_asset.name, "Active", fb_row.finance_book)
+	)
+	update_depreciation_terms(new_depr_schedule_doc, scaling_factor, split_schedule_doc)
 	add_depr_schedule_notes(new_depr_schedule_doc, existing_asset, new_asset, is_new_asset)
 	new_depr_schedule_doc.flags.is_rescheduled = True
 
@@ -346,18 +349,23 @@ def create_new_depr_schedule(current_depr_schedule_doc, existing_asset, new_asse
 	return new_depr_schedule_doc
 
 
-def update_depreciation_terms(new_depr_schedule_doc, scaling_factor):
-	"""Update depreciation terms with scaled amounts."""
-	accumulated_depreciation = flt(new_depr_schedule_doc.opening_accumulated_depreciation)
-	for term in new_depr_schedule_doc.get("depreciation_schedule"):
-		depreciation_amount = flt(
-			term.depreciation_amount * scaling_factor, term.precision("depreciation_amount")
-		)
-		term.depreciation_amount = depreciation_amount
-		accumulated_depreciation = flt(
-			accumulated_depreciation + depreciation_amount, term.precision("depreciation_amount")
-		)
-		term.accumulated_depreciation_amount = accumulated_depreciation
+def update_depreciation_terms(new_depr_schedule_doc, scaling_factor, split_schedule_doc=None):
+	split_terms = split_schedule_doc.get("depreciation_schedule") if split_schedule_doc else []
+	previous_accumulated = flt(new_depr_schedule_doc.opening_accumulated_depreciation)
+	# scale accumulated amounts, not rows, so per-row rounding does not pile up
+	for idx, term in enumerate(new_depr_schedule_doc.get("depreciation_schedule")):
+		precision = term.precision("depreciation_amount")
+		if split_terms:
+			# the remaining part keeps what the split part did not take, matching the split JEs
+			accumulated = (
+				term.accumulated_depreciation_amount - split_terms[idx].accumulated_depreciation_amount
+			)
+		else:
+			accumulated = term.accumulated_depreciation_amount * scaling_factor
+
+		term.accumulated_depreciation_amount = flt(accumulated, precision)
+		term.depreciation_amount = flt(term.accumulated_depreciation_amount - previous_accumulated, precision)
+		previous_accumulated = term.accumulated_depreciation_amount
 
 
 def add_depr_schedule_notes(new_depr_schedule_doc, existing_asset, new_asset, is_new_asset):
