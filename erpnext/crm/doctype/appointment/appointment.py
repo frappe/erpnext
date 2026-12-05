@@ -246,11 +246,14 @@ class Appointment(Document):
 
 	def reassign_if_agent_busy(self):
 		"""On reschedule, move the appointment to a free agent if its agent is busy at the new time."""
-		if not (self._assign and self.has_value_changed("scheduled_time")):
+		if not self.has_value_changed("scheduled_time"):
+			return
+
+		current_agents = self.get_assigned_agents()
+		if not current_agents:
 			return
 
 		busy_agents = get_busy_agents(self.scheduled_time, exclude_appointment=self.name)
-		current_agents = frappe.parse_json(self._assign)
 		if not busy_agents.intersection(current_agents):
 			return
 
@@ -340,8 +343,14 @@ class Appointment(Document):
 
 		self.party = lead.insert(ignore_permissions=True).name
 
+	def get_assigned_agents(self) -> list[str]:
+		"""Users the appointment is assigned to, read from the database.
+
+		A Desk save does not send `_assign`, and assigning an agent only updates the database."""
+		return frappe.parse_json(frappe.db.get_value(self.doctype, self.name, "_assign") or "[]")
+
 	def auto_assign(self):
-		if self._assign:
+		if self.get_assigned_agents():
 			return
 
 		if agent := self.get_free_agent(get_busy_agents(self.scheduled_time, exclude_appointment=self.name)):
@@ -403,8 +412,9 @@ class Appointment(Document):
 	def get_event_participants(self):
 		participants = [dict(reference_doctype=self.appointment_with, reference_docname=self.party)]
 
-		if employee := _get_employee_from_user(self._assign):
-			participants.append(dict(reference_doctype="Employee", reference_docname=employee.name))
+		for agent in self.get_assigned_agents():
+			if employee := _get_employee_from_user(agent):
+				participants.append(dict(reference_doctype="Employee", reference_docname=employee.name))
 
 		return participants
 
