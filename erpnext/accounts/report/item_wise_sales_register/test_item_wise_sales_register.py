@@ -149,6 +149,31 @@ class TestItemWiseSalesRegister(ERPNextTestSuite, AccountsTestMixin):
 		self.assertEqual(self.get_grand_total_row(data)["total"], 0)
 		self.assertEqual(self.get_grand_total_row(data)["percent_gt"], 0)
 
+	def test_grouped_report_includes_rows_without_item(self):
+		si = self.create_sales_invoice(do_not_submit=True)
+		si.append(
+			"items",
+			{
+				"item_name": "Installation",
+				"description": "Installation",
+				"qty": 1,
+				"rate": 50,
+				"uom": "Nos",
+				"conversion_factor": 1,
+				"income_account": si.items[0].income_account,
+				"cost_center": self.cost_center,
+			},
+		)
+		si.save().submit()
+
+		filters = frappe._dict(
+			from_date=today(), to_date=today(), company=self.company, customer=self.customer, group_by="Item"
+		)
+		subtotals = [row for row in execute(filters)[1] if row.get("bold")]
+
+		self.assertCountEqual([row["total"] for row in subtotals if row["invoice"] != "Total"], [50, 100])
+		self.assertEqual(next(row["total"] for row in subtotals if row["invoice"] == "Total"), 150)
+
 	def test_tax_columns_are_split_by_account(self):
 		self.create_sales_invoice(
 			taxes=[
