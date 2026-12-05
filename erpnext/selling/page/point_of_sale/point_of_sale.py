@@ -184,6 +184,7 @@ def get_items(start, page_length, price_list, item_group, pos_profile, search_te
 			item.stock_uom,
 			item.image AS item_image,
 			item.is_stock_item,
+<<<<<<< HEAD
 			item.sales_uom
 		FROM
 			`tabItem` item {bin_join_selection}
@@ -209,6 +210,37 @@ def get_items(start, page_length, price_list, item_group, pos_profile, search_te
 		),
 		{"warehouse": warehouse},
 		as_dict=1,
+=======
+			item.sales_uom,
+		)
+		.where(
+			(item.disabled == 0)
+			& (item.has_variants == 0)
+			& (item.is_sales_item == 1)
+			& (item.is_fixed_asset == 0)
+			& (item.item_group.isin(item_group_subquery))
+			& get_conditions(search_term, item)
+		)
+	)
+
+	item_group_condition = get_item_group_condition(pos_profile, item)
+	if item_group_condition is not None:
+		query = query.where(item_group_condition)
+
+	if hide_unavailable_items:
+		bin_dt = frappe.qb.DocType("Bin")
+		query = (
+			query.left_join(bin_dt)
+			.on(bin_dt.item_code == item.name)
+			.where(
+				(item.is_stock_item == 0)
+				| ((item.is_stock_item == 1) & (bin_dt.warehouse == warehouse) & (bin_dt.actual_qty > 0))
+			)
+		)
+
+	items_data = (
+		query.orderby(item.name, order=Order.asc).limit(cint(page_length)).offset(cint(start)).run(as_dict=1)
+>>>>>>> 8c78524 (fix(pos): prevent drop-ship items from being sold through pos)
 	)
 
 	# return (empty) list if there are no results
