@@ -344,6 +344,9 @@ class POSInvoiceMergeLog(Document):
 			],
 		)
 		invoice.flags.keep_change_amount = True
+		# the write-offs of the POS invoices are summed above, the flag of the last one mapped
+		# would write off the unpaid balance of all of them
+		invoice.write_off_outstanding_amount_automatically = 0
 		invoice.additional_discount_percentage = 0
 		invoice.discount_amount = 0.0
 		invoice.taxes_and_charges = None
