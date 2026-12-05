@@ -342,7 +342,9 @@ class FIFOSlots:
 				self._process_stock_ledger_entry(row, bundle_wise_serial_nos, bundle_wise_batch_nos)
 =======
 			with frappe.db.unbuffered_cursor():
-				stock_ledger_entries = self._group_bundle_entries(sle_query.run(as_dict=True, as_iterator=True))
+				stock_ledger_entries = self._group_bundle_entries(
+					sle_query.run(as_dict=True, as_iterator=True)
+				)
 
 				for row in adjustment_netting.net_by_lot(stock_ledger_entries, item_field="name"):
 					self._process_stock_ledger_entry(row)
