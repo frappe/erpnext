@@ -171,6 +171,36 @@ class TestGLEntry(ERPNextTestSuite):
 		)[0][0]
 		self.assertEqual(old_naming_series_current_value + 2, new_naming_series_current_value)
 
+	def test_stock_ledger_entries_are_not_renamed_while_a_repost_runs(self):
+		from erpnext.stock.doctype.stock_entry.stock_entry_utils import make_stock_entry
+
+		entry = make_stock_entry(
+			item_code="_Test Item", target="_Test Warehouse - _TC", qty=1, basic_rate=100
+		)
+		repost = frappe.get_doc(
+			{
+				"doctype": "Repost Item Valuation",
+				"based_on": "Item and Warehouse",
+				"item_code": "_Test Item",
+				"warehouse": "_Test Warehouse - _TC",
+				"company": "_Test Company",
+				"posting_date": entry.posting_date,
+			}
+		)
+		repost.flags.dont_run_in_test = True
+		repost.submit()
+		repost.set_status("In Progress")
+
+		def is_renamed():
+			return not frappe.db.get_value("Stock Ledger Entry", {"voucher_no": entry.name}, "to_rename")
+
+		rename_gle_sle_docs()
+		self.assertFalse(is_renamed())
+
+		repost.set_status("Completed")
+		rename_gle_sle_docs()
+		self.assertTrue(is_renamed())
+
 	def test_validate_account_party_type(self):
 		jv = make_journal_entry(
 			"_Test Account Cost for Goods Sold - _TC",
