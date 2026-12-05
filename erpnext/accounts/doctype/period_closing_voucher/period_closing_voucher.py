@@ -755,41 +755,10 @@ class PeriodClosingVoucher(AccountsController):
 		return date_splits
 
 	def generate_tasks_for_normal_balance(self):
-		# estimation can be wrong by a factor of 2
 		gl = qb.DocType("GL Entry")
-		raw_query = (
-			qb.from_(gl)
-			.select(Count(gl.star))
-			.where(
-				gl.is_cancelled.eq(0) & gl.posting_date.between(self.period_start_date, self.period_end_date)
-			)
-			.get_sql()
+		estimated_count = get_estimated_gl_entry_count(
+			gl.is_cancelled.eq(0) & gl.posting_date.between(self.period_start_date, self.period_end_date)
 		)
-
-		# estimation can be wrong by a factor of 2
-		correction_factor = 2
-		if frappe.db.db_type == "postgres":
-			analyzer = frappe.json.loads(
-				# nosemgrep: frappe-semgrep-rules.rules.security.frappe-sql-format-injection -- explains a query built with frappe.qb
-				(
-					frappe.db.sql(
-						f"explain (format json) {raw_query}",
-					)
-				)[0][0]
-			)
-
-			estimated_count = analyzer[0].get("Plan").get("Plans")[0].get("Plan Rows") * correction_factor
-		else:
-			estimated_count = (
-				cint(
-					# nosemgrep: frappe-semgrep-rules.rules.security.frappe-sql-format-injection -- explains a query built with frappe.qb
-					frappe.db.sql(
-						f"explain {raw_query}",
-						as_dict=True,
-					)[0].rows
-				)
-				* correction_factor
-			)
 
 		job_count = (
 			1 if estimated_count / 2000000 < 1 else ceil(estimated_count / 2000000)
@@ -809,37 +778,9 @@ class PeriodClosingVoucher(AccountsController):
 			min = qb.from_(gl).select(Min(gl.posting_date)).run()[0][0]
 			max = qb.from_(gl).select(Max(gl.posting_date)).run()[0][0]
 
-			raw_query = (
-				qb.from_(gl)
-				.select(Count(gl.star))
-				.where(gl.is_cancelled.eq(0) & gl.is_opening.eq("Yes") & gl.posting_date.between(min, max))
-				.get_sql()
+			estimated_count = get_estimated_gl_entry_count(
+				gl.is_cancelled.eq(0) & gl.is_opening.eq("Yes") & gl.posting_date.between(min, max)
 			)
-
-			# estimation can be wrong by a factor of 2
-			correction_factor = 2
-			if frappe.db.db_type == "postgres":
-				analyzer = frappe.json.loads(
-					# nosemgrep: frappe-semgrep-rules.rules.security.frappe-sql-format-injection -- explains a query built with frappe.qb
-					(
-						frappe.db.sql(
-							f"explain (format json) {raw_query}",
-						)
-					)[0][0]
-				)
-
-				estimated_count = analyzer[0].get("Plan").get("Plans")[0].get("Plan Rows") * correction_factor
-			else:
-				estimated_count = (
-					cint(
-						# nosemgrep: frappe-semgrep-rules.rules.security.frappe-sql-format-injection -- explains a query built with frappe.qb
-						frappe.db.sql(
-							f"explain {raw_query};",
-							as_dict=True,
-						)[0].rows
-					)
-					* correction_factor
-				)
 
 			job_count = (
 				1 if estimated_count / 2000000 < 1 else ceil(estimated_count / 2000000)
@@ -849,6 +790,23 @@ class PeriodClosingVoucher(AccountsController):
 			tasks = self.get_period_range_for_tasks(min, max, step_size, "Balance Sheet", "Opening Balance")
 
 		return tasks
+
+
+def get_estimated_gl_entry_count(condition):
+	"""Planner's estimate of GL Entries matching condition, doubled as it can be off by a factor of 2."""
+	gl = qb.DocType("GL Entry")
+	if frappe.db.db_type == "postgres":
+		# explain rows, not a count: a parallel count plan's child node only counts its workers
+		query = qb.from_(gl).select(gl.name).where(condition).get_sql()
+		# nosemgrep: frappe-semgrep-rules.rules.security.frappe-sql-format-injection -- explains a query built with frappe.qb
+		plan = frappe.json.loads(frappe.db.sql(f"explain (format json) {query}")[0][0])
+		estimated_count = plan[0]["Plan"]["Plan Rows"]
+	else:
+		query = qb.from_(gl).select(Count(gl.star)).where(condition).get_sql()
+		# nosemgrep: frappe-semgrep-rules.rules.security.frappe-sql-format-injection -- explains a query built with frappe.qb
+		estimated_count = frappe.db.sql(f"explain {query}", as_dict=True)[0].rows
+
+	return cint(estimated_count) * 2
 
 
 def process_gl_and_closing_entries(doc):
