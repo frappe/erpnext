@@ -138,9 +138,27 @@ erpnext.PointOfSale.ItemSelector = class {
 					<div class="item-name">
 						${frappe.utils.escape_html(frappe.ellipsis(item.item_name, 18))}
 					</div>
+<<<<<<< HEAD
 					<div class="item-rate">${
 						format_currency(price_list_rate, item.currency, precision) || 0
 					} / ${frappe.utils.escape_html(uom)}</div>
+=======
+					${
+						!me.hide_images
+							? `<div class="item-rate">
+								${frappe.utils.escape_html(format_currency(shown.price, shown.currency, precision)) || 0} / ${uom}
+							</div>`
+							: `
+							<div class="item-price">${
+								frappe.utils.escape_html(
+									format_currency(shown.price, shown.currency, precision)
+								) || 0
+							}</div>
+							<div class="item-uom">${uom}</div>
+							<div class="item-qty-available">${item.is_stock_item ? qty_to_display : __("Non stock item")}</div>
+							`
+					}
+>>>>>>> f0ec0b0 (fix(pos): show zero quantity in item selector)
 				</div>
 			</div>`;
 	}
