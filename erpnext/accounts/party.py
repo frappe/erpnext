@@ -99,10 +99,11 @@ def get_party_details(
 	shipping_address: str | None = None,
 	dispatch_address: str | None = None,
 	pos_profile: str | None = None,
+	fallback_tax_template: bool = False,
 ):
 	if not party:
 		return frappe._dict()
-	return _get_party_details(
+	party_details = _get_party_details(
 		party,
 		account,
 		party_type,
@@ -120,6 +121,20 @@ def get_party_details(
 		dispatch_address,
 		pos_profile,
 	)
+	# on a party change, the form would otherwise keep the previous party's template
+	if cint(fallback_tax_template) and "taxes_and_charges" not in party_details:
+		party_details["taxes_and_charges"] = get_fallback_tax_template(doctype, company, pos_profile)
+
+	return party_details
+
+
+def get_fallback_tax_template(doctype: str | None, company: str | None, pos_profile: str | None):
+	if pos_profile and (template := frappe.get_value("POS Profile", pos_profile, "taxes_and_charges")):
+		return template
+
+	if doctype in TRANSACTION_TYPES and company:
+		master_doctype = frappe.get_meta(doctype).get_field("taxes_and_charges").options
+		return frappe.db.get_value(master_doctype, {"is_default": 1, "company": company})
 
 
 def _get_party_details(

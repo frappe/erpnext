@@ -106,6 +106,8 @@ erpnext.utils.get_party_details = function (frm, method, args, callback) {
 		);
 	}
 
+	// a reload of the same party (amend, mapping) keeps the doc's own template
+	args.fallback_tax_template = cint(frm.doc.__taxes_party != args.party);
 	args.currency = frm.doc.currency;
 	args.company = frm.doc.company;
 	args.doctype = frm.doc.doctype;
@@ -118,6 +120,8 @@ erpnext.utils.get_party_details = function (frm, method, args, callback) {
 				frm.tax_withholding_category = r.message.tax_withholding_category;
 				frm.tax_withholding_group = r.message.tax_withholding_group;
 				const tax_category = frm.doc.tax_category;
+				const taxes_and_charges = frm.doc.taxes_and_charges;
+				frm.doc.__taxes_party = args.party;
 				frm.updating_party_details = true;
 				frappe.run_serially([
 					() => frm.set_value(r.message),
@@ -133,6 +137,15 @@ erpnext.utils.get_party_details = function (frm, method, args, callback) {
 								() => frm.cscript.calculate_taxes_and_totals(),
 							]);
 						}
+						// no template for the new party, so the previous one's rows go too
+						if (
+							taxes_and_charges &&
+							!frm.doc.taxes_and_charges &&
+							frm.cscript.calculate_taxes_and_totals
+						) {
+							frm.clear_table("taxes");
+							frm.cscript.calculate_taxes_and_totals();
+						}
 						if (callback) callback();
 						frm.refresh();
 						erpnext.utils.add_item(frm);
@@ -141,6 +154,14 @@ erpnext.utils.get_party_details = function (frm, method, args, callback) {
 			}
 		},
 	});
+};
+
+// the party the doc's taxes were set for
+erpnext.utils.set_taxes_party = function (frm) {
+	frm.doc.__taxes_party =
+		frm.doc.doctype == "Purchase Order"
+			? frm.doc.supplier
+			: frm.doc.customer || frm.doc.party_name || frm.doc.supplier;
 };
 
 erpnext.utils.add_item = function (frm) {

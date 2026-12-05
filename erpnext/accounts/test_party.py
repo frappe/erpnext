@@ -236,6 +236,39 @@ class PartyTestCase(ERPNextTestSuite):
 			"_Test Tax Category 3",
 		)
 
+	def test_party_change_without_tax_rule_should_fall_back_to_a_default_template(self):
+		customer = self.create_customer().name
+		pos_profile = make_pos_profile()
+		pos_profile.db_set("taxes_and_charges", "_Test Sales Taxes and Charges Template - _TC")
+
+		def tax_template(**kwargs):
+			details = get_party_details(
+				party=customer,
+				party_type="Customer",
+				company="_Test Company",
+				doctype="Sales Invoice",
+				**kwargs,
+			)
+			return details.get("taxes_and_charges", "missing")
+
+		# a reload of the same party leaves the template alone
+		self.assertEqual(tax_template(), "missing")
+		self.assertIsNone(tax_template(fallback_tax_template=1))
+
+		frappe.db.set_value(
+			"Sales Taxes and Charges Template",
+			"_Test Sales Taxes and Charges Template 1 - _TC",
+			"is_default",
+			1,
+		)
+		self.assertEqual(
+			tax_template(fallback_tax_template=1), "_Test Sales Taxes and Charges Template 1 - _TC"
+		)
+		self.assertEqual(
+			tax_template(fallback_tax_template=1, pos_profile=pos_profile.name),
+			"_Test Sales Taxes and Charges Template - _TC",
+		)
+
 	@ERPNextTestSuite.change_settings("Accounts Settings", {"credit_controller": ""})
 	def test_zero_credit_days_template_should_limit_the_due_date(self):
 		template = frappe.new_doc("Payment Terms Template")
