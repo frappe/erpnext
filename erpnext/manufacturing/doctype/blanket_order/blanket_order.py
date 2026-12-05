@@ -11,14 +11,8 @@ from frappe.query_builder.functions import IfNull, Sum
 from frappe.utils import cint, flt, getdate
 
 from erpnext import get_company_currency
-<<<<<<< HEAD
-from erpnext.controllers.accounts_controller import validate_conversion_rate
-=======
 from erpnext.accounts.doctype.pricing_rule.pricing_rule import validate_pricing_parties
-from erpnext.accounts.services.taxes import validate_conversion_rate
-from erpnext.controllers.item_close import clear_closed_rows_on_amend, validate_parent_reopen
-from erpnext.controllers.status_updater import StatusUpdater
->>>>>>> 1362026 (fix: check the blanket order party before filling missing rates on save)
+from erpnext.controllers.accounts_controller import validate_conversion_rate
 from erpnext.manufacturing.doctype.blanket_order import blanket_order_pricing
 from erpnext.setup.doctype.terms_and_conditions.terms_and_conditions import validate_terms_and_conditions
 from erpnext.stock.doctype.item.item import get_item_defaults
