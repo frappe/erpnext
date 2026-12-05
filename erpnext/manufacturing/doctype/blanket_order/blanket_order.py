@@ -10,22 +10,11 @@ from frappe.query_builder import Case
 from frappe.query_builder.functions import IfNull, Sum
 from frappe.utils import cint, flt, getdate
 
-<<<<<<< HEAD
-from erpnext.setup.doctype.terms_and_conditions.terms_and_conditions import validate_terms_and_conditions
-=======
-from erpnext import get_company_currency
-from erpnext.accounts.doctype.pricing_rule.pricing_rule import validate_pricing_parties
-from erpnext.accounts.services.taxes import validate_conversion_rate
-from erpnext.controllers.item_close import clear_closed_rows_on_amend, validate_parent_reopen
-from erpnext.controllers.status_updater import StatusUpdater
-from erpnext.manufacturing.doctype.blanket_order import blanket_order_pricing
-from erpnext.selling.doctype.quotation.mapper import get_existing_customer_name
 from erpnext.setup.doctype.terms_and_conditions.terms_and_conditions import (
 	clear_stale_terms,
 	get_terms_and_conditions,
 	validate_terms_and_conditions,
 )
->>>>>>> 83b75b2 (fix: render the blanket order terms of its template on save)
 from erpnext.stock.doctype.item.item import get_item_defaults
 
 ORDER_DOCTYPES_BY_TYPE = {
@@ -91,57 +80,9 @@ class BlanketOrder(Document):
 		self.validate_duplicate_items()
 		self.validate_item_qty()
 		self.set_party_item_code()
-<<<<<<< HEAD
-=======
-		self.set_base_rates()
-		clear_closed_rows_on_amend(self)
 		clear_stale_terms(self)
 		if self.tc_name and not self.terms:
 			self.terms = get_terms_and_conditions(self.tc_name, self.as_dict())
-
-	def before_update_after_submit(self):
-		self.validate_dates()
-
-	def on_submit(self):
-		self.set_status(update=True)
-
-	def on_cancel(self):
-		self.set_status(update=True)
-
-	def update_status(self, status: str) -> None:
-		if status != "Closed" and self.status == "Closed":
-			validate_parent_reopen(self)
-
-		self.set_status(update=True, status=status)
-		self.notify_update()
-
-	def is_item_closable(self, item) -> bool:
-		return flt(item.ordered_qty) < flt(item.qty)
-
-	def validate_can_be_ordered(self, order_date) -> None:
-		self.validate_is_open()
-		self.validate_not_expired(order_date)
-
-	def validate_qty_can_be_ordered(self, item_data: dict, order_doctype: str) -> None:
-		allowance = flt(
-			frappe.db.get_single_value(
-				"Selling Settings" if order_doctype == "Sales Order" else "Buying Settings",
-				"blanket_order_allowance",
-			)
-		)
-		for item in self.get("items"):
-			if item.item_code not in item_data:
-				continue
-
-			precision = item.precision("qty")
-			allowed_qty = flt(item.qty + (item.qty * allowance / 100) - item.ordered_qty, precision)
-			if item.qty and allowed_qty < flt(item_data[item.item_code], precision):
-				frappe.throw(
-					_("Item {0} cannot be ordered more than {1} against Blanket Order {2}.").format(
-						item.item_code, allowed_qty, self.name
-					)
-				)
->>>>>>> 83b75b2 (fix: render the blanket order terms of its template on save)
 
 	def validate_party(self):
 		party_field = "customer" if self.blanket_order_type == "Selling" else "supplier"
