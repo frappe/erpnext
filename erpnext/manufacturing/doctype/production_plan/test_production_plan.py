@@ -55,6 +55,44 @@ class TestProductionPlan(FrappeTestCase):
 			if not frappe.db.get_value("BOM", {"item": item}):
 				make_bom(item=item, raw_materials=raw_materials)
 
+	def make_unsaved_plan_with_sub_assembly(self):
+		from erpnext.manufacturing.doctype.bom.test_bom import create_nested_bom
+
+		create_nested_bom(
+			{"_Test Linked Laptop": {"_Test Linked Board": {"_Test Linked Wire": {}}}}, prefix=""
+		)
+		plan = create_production_plan(item_code="_Test Linked Laptop", skip_getting_mr_items=1, do_not_save=1)
+		plan.get_sub_assembly_items()
+		return plan
+
+	def test_sub_assembly_items_fetched_before_save_stay_linked(self):
+		plan = self.make_unsaved_plan_with_sub_assembly()
+		plan.insert()
+
+		self.assertEqual(
+			[row.production_plan_item for row in plan.sub_assembly_items], [plan.po_items[0].name]
+		)
+
+	def test_raw_materials_skip_sub_assembly_requested_before_save(self):
+		plan = self.make_unsaved_plan_with_sub_assembly()
+		plan.sub_assembly_items[0].type_of_manufacturing = "Material Request"
+
+		items = get_items_for_material_requests(plan.as_dict())
+		self.assertEqual([d["item_code"] for d in items], ["_Test Linked Board"])
+
+	def test_sub_assemblies_stay_with_row_copied_before_save(self):
+		plan = self.make_unsaved_plan_with_sub_assembly()
+		plan.sub_assembly_items[0].type_of_manufacturing = "Material Request"
+		plan.append("po_items", plan.po_items[0].as_dict(no_default_fields=True))
+
+		items = get_items_for_material_requests(plan.as_dict())
+		self.assertEqual(sorted(d["item_code"] for d in items), ["_Test Linked Board", "_Test Linked Wire"])
+
+		plan.insert()
+		self.assertEqual(
+			[row.production_plan_item for row in plan.sub_assembly_items], [plan.po_items[0].name]
+		)
+
 	def tearDown(self) -> None:
 		frappe.db.rollback()
 
