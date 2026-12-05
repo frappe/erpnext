@@ -200,7 +200,10 @@ class RequiredItemsService:
 			row.db_set("transferred_qty", transferred_by_row[row.name], update_modified=False)
 
 		if self.doc.reserve_stock:
-			WorkOrderStockReservation(self.doc).update_transferred_qty_in_reservations(transferred_by_row)
+			reservation = WorkOrderStockReservation(self.doc)
+			reservation.update_transferred_qty_in_reservations(
+				transferred_by_row, reservation.get_subcontract_transferred_qty_by_item()
+			)
 
 		self.recompute_material_transferred_for_manufacturing(transferred_items)
 

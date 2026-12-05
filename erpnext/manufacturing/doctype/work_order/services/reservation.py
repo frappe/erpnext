@@ -495,16 +495,17 @@ class WorkOrderStockReservation:
 
 	def release_reserved_qty_for_subcontract_transfer(self):
 		"""Free the reservation of the items sent to subcontractors, so the negative-stock guard lets them go."""
+		sent_to_subcontractor = self.get_subcontract_transferred_qty_by_item()
 		self.update_transferred_qty_in_reservations(
-			{row.name: flt(row.transferred_qty) for row in self.doc.required_items}
+			{row.name: flt(row.transferred_qty) for row in self.doc.required_items}, sent_to_subcontractor
 		)
+		self.release_sent_qty_outside_source_warehouse(sent_to_subcontractor)
 		self.doc.reload()
 		self.doc.refresh_status()
 
-	def update_transferred_qty_in_reservations(self, transferred_by_row):
+	def update_transferred_qty_in_reservations(self, transferred_by_row, sent_to_subcontractor):
 		"""Set each row's reservation to its qty moved to WIP plus the qty sent to subcontractors."""
 		row_wise_serial_batch = get_row_wise_serial_batch(self.doc.name)
-		sent_to_subcontractor = self.get_subcontract_transferred_qty_by_item()
 		for row in self.doc.required_items:
 			# rows of the same item share the qty sent to subcontractors
 			key = (row.item_code, row.source_warehouse)
@@ -514,6 +515,38 @@ class WorkOrderStockReservation:
 			)
 			# a serial and batch reservation can match more than the row's share and return less than 0
 			sent_to_subcontractor[key] = max(min(sent_qty, unused_qty), 0.0)
+
+	def release_sent_qty_outside_source_warehouse(self, sent_to_subcontractor):
+		"""Set the sent qty on reservations held outside their row's source warehouse, e.g. a semi-finished good."""
+		source_warehouses = {row.name: row.source_warehouse for row in self.doc.required_items}
+		entries = frappe.get_all(
+			"Stock Reservation Entry",
+			filters={
+				"voucher_no": self.doc.name,
+				"voucher_type": "Work Order",
+				"reservation_based_on": "Qty",
+				"docstatus": 1,
+			},
+			fields=["name", "item_code", "warehouse", "voucher_detail_no"],
+			order_by="creation",
+		)
+		for entry in entries:
+			if entry.warehouse == source_warehouses.get(entry.voucher_detail_no):
+				continue
+
+			key = (entry.item_code, entry.warehouse)
+			sre = frappe.get_doc("Stock Reservation Entry", entry.name)
+			# 0 when nothing is sent, so cancelling the send restores the reservation
+			available = flt(sre.reserved_qty) - flt(sre.consumed_qty) - flt(sre.delivered_qty)
+			qty_to_set = max(min(sent_to_subcontractor.get(key, 0.0), available), 0.0)
+			sent_to_subcontractor[key] = sent_to_subcontractor.get(key, 0.0) - qty_to_set
+			if flt(sre.transferred_qty) == qty_to_set:
+				continue
+
+			sre.db_set("transferred_qty", qty_to_set, update_modified=False)
+			sre.update_status()
+			sre.update_reserved_stock_in_bin()
+			sre.update_reserved_qty_in_voucher()
 
 	def get_subcontract_transferred_qty_by_item(self):
 		"""Qty sent to subcontractors for this Work Order, less what they returned, keyed by (item_code, warehouse).
