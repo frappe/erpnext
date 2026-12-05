@@ -2745,7 +2745,10 @@ def get_job_cards_for_calendar(filters):
 
 	if filters := frappe.parse_json(filters):
 		filtered = frappe.qb.get_query(
-			"Job Card", fields=["name"], filters=[list(f) for f in normalize_calendar_filters(filters)]
+			"Job Card",
+			fields=["name"],
+			filters=normalize_calendar_filters(filters),
+			ignore_permissions=False,
 		)
 		query = query.where(jc.name.isin(filtered))
 
