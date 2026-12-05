@@ -1403,10 +1403,13 @@ class ProductionPlan(Document):
 	def set_sub_assembly_items_based_on_level(self, row, bom_data, manufacturing_type=None):
 		"Modify bom_data, set additional details."
 		is_group_warehouse = frappe.db.get_value("Warehouse", self.sub_assembly_warehouse, "is_group")
+		if not row.name:
+			# the row is not saved yet; validate links the sub-assemblies through this name
+			row.temporary_name = frappe.generate_hash(length=10)
 
 		for data in bom_data:
 			data.qty = data.stock_qty
-			data.production_plan_item = row.name
+			data.production_plan_item = row.name or row.temporary_name
 			data.schedule_date = row.planned_start_date
 			data.type_of_manufacturing = manufacturing_type or (
 				"Subcontract" if data.is_sub_contracted_item else "In House"
@@ -2545,12 +2548,11 @@ def get_items_for_material_requests(
 		if not data.get("include_exploded_items") and doc.get("sub_assembly_items"):
 			data["include_exploded_items"] = 1
 
+		row_name = data.get("name") or data.get("temporary_name")
 		data["requested_sub_assemblies"] = (
-			all_requested if combined else requested_sub_assemblies.get(data.get("name"), set())
+			all_requested if combined else requested_sub_assemblies.get(row_name, set())
 		)
-		data["planned_sub_assemblies"] = (
-			all_planned if combined else planned_sub_assemblies.get(data.get("name"), {})
-		)
+		data["planned_sub_assemblies"] = all_planned if combined else planned_sub_assemblies.get(row_name, {})
 
 		planned_qty = data.get("required_qty") or data.get("planned_qty")
 		if data.get("bom_no") and not data.get("required_qty"):
