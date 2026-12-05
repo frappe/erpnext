@@ -132,6 +132,7 @@ def _get_party_details(
 	shipping_address=None,
 	dispatch_address=None,
 	pos_profile=None,
+	contact_person=None,
 ):
 	party_details = frappe._dict(
 		set_account_and_due_date(party, account, party_type, company, posting_date, bill_date, doctype)
@@ -158,7 +159,7 @@ def _get_party_details(
 		dispatch_address,
 		ignore_permissions=ignore_permissions,
 	)
-	set_contact_details(party_details, party, party_type)
+	set_contact_details(party_details, party, party_type, contact_person)
 	set_other_values(party_details, party, party_type)
 	set_price_list(party_details, party, party_type, price_list, pos_profile, doctype)
 
@@ -364,8 +365,8 @@ def complete_contact_details(party_details):
 	party_details.update(contact_details)
 
 
-def set_contact_details(party_details, party, party_type):
-	party_details.contact_person = get_default_contact(party_type, party.name)
+def set_contact_details(party_details, party, party_type, contact_person=None):
+	party_details.contact_person = contact_person or get_default_contact(party_type, party.name)
 	complete_contact_details(party_details)
 
 
