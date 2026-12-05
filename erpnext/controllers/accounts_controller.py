@@ -328,7 +328,7 @@ class AccountsController(TransactionBase):
 		self.set_taxes_and_charges()
 
 		if self.meta.get_field("currency"):
-			self.calculate_taxes_and_totals()
+			self.calculate_taxes_and_totals_with_advances()
 
 			if not self.meta.get_field("is_return") or not self.is_return:
 				self.validate_value("base_grand_total", ">=", 0)
@@ -353,10 +353,6 @@ class AccountsController(TransactionBase):
 						frappe.bold(_("Advance Payments")),
 					)
 				)
-
-			pos_check_field = "is_pos" if self.doctype == "Sales Invoice" else "is_paid"
-			if cint(self.allocate_advances_automatically) and not cint(self.get(pos_check_field)):
-				self._set_advances()
 
 			self.set_advance_gain_or_loss()
 
@@ -951,6 +947,25 @@ class AccountsController(TransactionBase):
 				if self.meta.get_field(fieldname) and not self.get(fieldname):
 					self.set(fieldname, today())
 					break
+
+	def calculate_taxes_and_totals_with_advances(self):
+		if not self.should_allocate_advances():
+			self.calculate_taxes_and_totals()
+			return
+
+		# rows of the previous save may be used up elsewhere; allocation needs fresh totals and vice versa
+		self.set("advances", [])
+		self.calculate_taxes_and_totals()
+		self._set_advances()
+		if self.advances:
+			self.calculate_taxes_and_totals()
+
+	def should_allocate_advances(self) -> bool:
+		if self.doctype not in ("Sales Invoice", "Purchase Invoice"):
+			return False
+
+		pos_check_field = "is_pos" if self.doctype == "Sales Invoice" else "is_paid"
+		return bool(cint(self.allocate_advances_automatically) and not cint(self.get(pos_check_field)))
 
 	def calculate_taxes_and_totals(self):
 		from erpnext.controllers.taxes_and_totals import calculate_taxes_and_totals
