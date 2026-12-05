@@ -163,6 +163,8 @@ def make_stock_entry(**args):
 					"company": s.company,
 					"posting_datetime": posting_datetime,
 					"rate": args.rate or args.basic_rate,
+					# a transfer or issue may move an expired batch
+					"include_expired_batches": s.purpose in ("Material Transfer", "Material Issue"),
 					"do_not_submit": True,
 				}
 			)

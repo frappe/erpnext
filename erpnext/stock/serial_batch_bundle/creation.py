@@ -228,8 +228,7 @@ class SerialBatchCreation:
 		):
 			# If only one batch is available and no serial no is available
 			kwargs["batches"] = list(self.get("batches"))
-			# the caller named the batch, so the voucher's own validation decides if an expired one may move
-			kwargs["include_expired_batches"] = True
+			kwargs["include_expired_batches"] = self.get("include_expired_batches")
 			self.serial_nos = get_serial_nos_for_outward(kwargs)
 		elif self.has_serial_no and not self.get("serial_nos"):
 			self.serial_nos = get_serial_nos_for_outward(kwargs)
