@@ -312,6 +312,7 @@ class AssetRepair(AccountsController):
 		self.asset_doc.flags.ignore_validate_update_after_submit = True
 		self.asset_doc.flags.ignore_permissions = True
 		self.asset_doc.save()
+		self.asset_doc.sync_value_after_depreciation()
 
 	def update_value_after_depreciation(self, total_repair_cost: float):
 		# repairs submitted before asset_value_updated existed never raised the value, so don't lower it
