@@ -5,6 +5,7 @@ import frappe
 from frappe.utils import flt
 
 import erpnext
+from erpnext.accounts.doctype.journal_entry.services.reference_validator import is_link_used_as_reference_only
 from erpnext.accounts.services.base_gl_composer import BaseGLComposer
 from erpnext.accounts.utils import get_advance_payment_doctypes
 
@@ -87,7 +88,16 @@ class JournalEntryGLComposer(BaseGLComposer):
 			"advance_voucher_no": d.advance_voucher_no,
 		}
 
-		if d.reference_type in advance_doctypes:
+		if is_link_used_as_reference_only(doc, d):
+			row.update(
+				{
+					"against_voucher_type": None,
+					"against_voucher": None,
+					"advance_voucher_type": None,
+					"advance_voucher_no": None,
+				}
+			)
+		elif d.reference_type in advance_doctypes:
 			row.update(
 				{
 					"against_voucher_type": doc.doctype,
