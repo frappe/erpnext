@@ -496,10 +496,15 @@ class WorkOrderStockReservation:
 	def release_reserved_qty_for_subcontract_transfer(self):
 		"""Free the reservation of the items sent to subcontractors, so the negative-stock guard lets them go."""
 		sent_to_subcontractor = self.get_subcontract_transferred_qty_by_item()
-		self.update_transferred_qty_in_reservations(
-			{row.name: flt(row.transferred_qty) for row in self.doc.required_items}, sent_to_subcontractor
-		)
-		self.release_sent_qty_outside_source_warehouse(sent_to_subcontractor)
+		recomputed_warehouses = {}
+		# as on a Work Order update, which leaves the reservations of a Work Order that skips the transfer alone
+		if not self.doc.skip_transfer:
+			self.update_transferred_qty_in_reservations(
+				{row.name: flt(row.transferred_qty) for row in self.doc.required_items}, sent_to_subcontractor
+			)
+			recomputed_warehouses = {row.name: row.source_warehouse for row in self.doc.required_items}
+
+		self.set_sent_qty_on_other_reservations(sent_to_subcontractor, recomputed_warehouses)
 		self.doc.reload()
 		self.doc.refresh_status()
 
@@ -516,9 +521,11 @@ class WorkOrderStockReservation:
 			# a serial and batch reservation can match more than the row's share and return less than 0
 			sent_to_subcontractor[key] = max(min(sent_qty, unused_qty), 0.0)
 
-	def release_sent_qty_outside_source_warehouse(self, sent_to_subcontractor):
-		"""Set the sent qty on reservations held outside their row's source warehouse, e.g. a semi-finished good."""
-		source_warehouses = {row.name: row.source_warehouse for row in self.doc.required_items}
+	def set_sent_qty_on_other_reservations(self, sent_to_subcontractor, recomputed_warehouses):
+		"""Set the sent qty on the qty reservations not recomputed, e.g. a semi-finished good in its own warehouse.
+
+		`recomputed_warehouses` maps a required row to the warehouse whose reservations were recomputed.
+		"""
 		entries = frappe.get_all(
 			"Stock Reservation Entry",
 			filters={
@@ -531,7 +538,7 @@ class WorkOrderStockReservation:
 			order_by="creation",
 		)
 		for entry in entries:
-			if entry.warehouse == source_warehouses.get(entry.voucher_detail_no):
+			if entry.warehouse == recomputed_warehouses.get(entry.voucher_detail_no):
 				continue
 
 			key = (entry.item_code, entry.warehouse)
