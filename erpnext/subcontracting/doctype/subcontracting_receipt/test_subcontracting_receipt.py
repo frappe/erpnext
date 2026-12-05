@@ -487,6 +487,23 @@ class TestSubcontractingReceipt(ERPNextTestSuite):
 		self.assertEqual(scr.per_returned, 100)
 		self.assertEqual(scr.status, "Return Issued")
 
+	def test_return_of_a_receipt_made_before_v16_without_the_smaller_row_of_an_item(self):
+		fg_item = "Subcontracted Item SA1"
+		bom = make_bom_with_secondary_item(
+			fg_item, secondary_qty=1, secondary_item_types=("Scrap", "Co-Product")
+		)
+		smaller = bom.secondary_items[0]
+		frappe.db.set_value("BOM Secondary Item", smaller.name, {"qty": 0.01, "stock_qty": 0.01})
+		scr = make_receipt_with_secondary_items(fg_item, 2)
+		frappe.db.delete(
+			"Subcontracting Receipt Item", {"parent": scr.name, "bom_secondary_item": smaller.name}
+		)
+		make_secondary_rows_pre_v16(scr.name)
+
+		scr_return = make_partial_return(scr.name, 1)
+
+		self.assertEqual([row.qty for row in scr_return.items], [-1, -1])
+
 	def test_partial_returns_add_up_to_the_received_secondary_qty(self):
 		fg_item = "Subcontracted Item SA1"
 		make_bom_with_secondary_item(fg_item, quantity=3, secondary_qty=2)
@@ -643,6 +660,17 @@ class TestSubcontractingReceipt(ERPNextTestSuite):
 		scr_return.submit()
 
 		self.assertEqual(scr_return.items[0].rate, scr.items[0].rate)
+
+	def test_return_of_a_receipt_without_the_co_product_does_not_return_it(self):
+		scr = make_receipt_with_scrap(co_product_allocation=20, do_not_submit=True)
+		scr.items = [row for row in scr.items if row.secondary_item_type != "Co-Product"]
+		scr.submit()
+
+		scr_return = make_return_doc("Subcontracting Receipt", scr.name)
+		scr_return.save()
+		scr_return.get_secondary_items(recalculate_rate=True)
+
+		self.assertEqual([row.item_code for row in scr_return.items], [row.item_code for row in scr.items])
 
 	def test_return_values_percentage_secondary_items_at_the_receipt_rate(self):
 		scr = make_receipt_with_scrap(co_product_allocation=10)
