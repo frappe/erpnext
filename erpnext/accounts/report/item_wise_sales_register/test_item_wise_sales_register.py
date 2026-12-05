@@ -139,6 +139,7 @@ class TestItemWiseSalesRegister(ERPNextTestSuite, AccountsTestMixin):
 
 		self.assertIsNone(data[0]["item_code"])
 		self.assertEqual(data[-1]["invoice"], "Total")
+		self.assertEqual(data[-1]["total"], 200)
 
 	def test_group_by_item_when_no_line_has_an_item_code(self):
 		si = self.create_sales_invoice(do_not_submit=True)
