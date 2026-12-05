@@ -63,12 +63,11 @@ class TestCustomer(ERPNextTestSuite):
 
 		quotation = make_quotation(customer.name)
 
-<<<<<<< HEAD
 		self.assertEqual(quotation.currency, foreign_currency)
 		self.assertNotEqual(flt(quotation.conversion_rate), 1.0)
 		self.assertNotEqual(flt(quotation.conversion_rate), 0.0)
 		self.assertEqual(flt(quotation.conversion_rate), rate)
-=======
+
 	def test_primary_address_text_follows_primary_address(self):
 		address = frappe.db.get_value("Address", {"address_title": "_Test Billing Address Title"})
 		customer = frappe.get_doc("Customer", "_Test Customer 2")
@@ -76,22 +75,6 @@ class TestCustomer(ERPNextTestSuite):
 		customer.save()
 
 		self.assertIn("Address line 1", customer.primary_address)
-
-	def test_get_customer_name_dedupe_handles_mixed_suffix(self):
-		# The suffix extractor must read the LEADING digits of the last whitespace-token, like MariaDB's
-		# CAST(SUBSTRING_INDEX(name, ' ', -1) AS UNSIGNED): "<base> - 3a" -> 3, so the next name is
-		# "<base> - 4". The earlier Postgres regex read pure-trailing digits, yielding 0 for "3a" and
-		# diverging from MariaDB (which would have produced "<base> - 1"). Asserts engine parity.
-		base = "_Test PG Dedup Mixed"
-		for nm in (base, f"{base} - 3a"):
-			if not frappe.db.exists("Customer", nm):
-				frappe.get_doc(
-					{"doctype": "Customer", "customer_name": nm, "customer_type": "Individual"}
-				).insert()
-
-		doc = frappe.get_doc({"doctype": "Customer", "customer_name": base, "customer_type": "Individual"})
-		self.assertEqual(doc.get_customer_name(), f"{base} - 4")
->>>>>>> d73b204 (test: customer primary address text follows the primary address)
 
 	def test_buying_price_list_cannot_be_customer_default(self):
 		customer = frappe.get_doc(
