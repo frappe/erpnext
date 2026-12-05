@@ -6388,6 +6388,9 @@ def make_receipt_with_rejected_qty_and_scrap():
 	scr.items[0].rejected_qty = 1
 	scr.items[0].rejected_warehouse = create_warehouse("_Test Rejected Warehouse Without Secondary Items")
 	scr.save()
+	# tests skip adding secondary items on save
+	scr.get_secondary_items()
+	scr.save()
 	scr.submit()
 
 	return scr, scrap_item
