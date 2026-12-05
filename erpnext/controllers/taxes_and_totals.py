@@ -246,6 +246,10 @@ class calculate_taxes_and_totals:
 
 				base_rate, has_pricing_rules, applied_rules = self.get_item_base_rate(item)
 
+				# record a rate of 0 entered with no discount as a full discount, as the form does
+				if item.flags.keep_zero_rate and base_rate and not has_pricing_rules:
+					item.discount_percentage = 100
+
 				if item.discount_percentage == 100:
 					item.rate = 0.0
 				elif base_rate:
