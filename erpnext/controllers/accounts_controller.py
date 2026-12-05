@@ -311,6 +311,7 @@ class AccountsController(TransactionBase):
 		):
 			self.validate_zero_qty_for_return_invoices_with_stock()
 
+		self.flag_zero_rates_entered()
 		if self.get("_action") and self._action != "update_after_submit":
 			self.set_missing_values(for_validate=True)
 
@@ -973,6 +974,18 @@ class AccountsController(TransactionBase):
 			else:
 				self.paid_amount = 0
 				self.base_paid_amount = 0
+
+	def flag_zero_rates_entered(self):
+		# set_missing_values fills a left-out rate with 0, so a 0 entered with no discount or margin is told apart here
+		for item in self.get("items") or []:
+			item.flags.keep_zero_rate = (
+				item.get("rate") is not None
+				and not flt(item.rate)
+				and not any(
+					flt(item.get(field))
+					for field in ("discount_percentage", "discount_amount", "margin_rate_or_amount")
+				)
+			)
 
 	def set_missing_values(self, for_validate=False):
 		if frappe.in_test:

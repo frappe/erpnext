@@ -242,7 +242,7 @@ class calculate_taxes_and_totals:
 		calculated_rate = flt(item.rate_with_margin - item.discount_amount, item.precision("rate"))
 
 		# if rate is 0 or pricing rules are applicable, calculated rate is preferred
-		if has_pricing_rules or not item.rate:
+		if has_pricing_rules or (not item.rate and not item.flags.keep_zero_rate):
 			item.rate = calculated_rate
 			return
 
