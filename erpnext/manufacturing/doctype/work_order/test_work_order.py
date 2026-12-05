@@ -2251,8 +2251,6 @@ class TestWorkOrder(ERPNextTestSuite):
 		)
 		self.assertRaisesRegex(frappe.ValidationError, "closed Work Order", consumption.submit)
 
-<<<<<<< HEAD
-=======
 	@ERPNextTestSuite.change_settings("Manufacturing Settings", {"material_consumption": 0})
 	def test_material_consumption_refused_when_setting_is_off(self):
 		rm_item = make_item(properties={"is_stock_item": 1}).name
@@ -2275,39 +2273,6 @@ class TestWorkOrder(ERPNextTestSuite):
 
 		self.assertEqual(entry.bom_no, work_order.bom_no)
 
-	def test_status_in_process_when_only_one_required_item_transferred(self):
-		"""Stock Entry created from a Pick List that picked only one of the required items:
-		min-fraction keeps material_transferred_for_manufacturing at 0, but the work order must
-		still move to In Process because material is already in WIP."""
-		from erpnext.manufacturing.doctype.work_order.mapper import create_pick_list
-		from erpnext.stock.doctype.pick_list.mapper import create_stock_entry
-
-		work_order = make_wo_order_test_record(
-			planned_start_date=now(), qty=2, source_warehouse="Stores - _TC"
-		)
-		test_stock_entry.make_stock_entry(
-			item_code="_Test Item", target="Stores - _TC", qty=10, basic_rate=5000.0
-		)
-		test_stock_entry.make_stock_entry(
-			item_code="_Test Item Home Desktop 100", target="Stores - _TC", qty=10, basic_rate=1000.0
-		)
-
-		pick_list = create_pick_list(work_order.name, for_qty=work_order.qty)
-		# pick only _Test Item; the other required item is left out of this pick list
-		pick_list.pick_manually = 1
-		pick_list.locations = [loc for loc in pick_list.locations if loc.item_code == "_Test Item"]
-		pick_list.save()
-		pick_list.submit()
-
-		stock_entry = frappe.get_doc(create_stock_entry(pick_list.as_dict()))
-		self.assertEqual(stock_entry.fg_completed_qty, 0.0)
-		stock_entry.submit()
-
-		work_order.reload()
-		self.assertEqual(work_order.material_transferred_for_manufacturing, 0.0)
-		self.assertEqual(work_order.status, "In Process")
-
->>>>>>> 5d17606 (test: material consumption entry is refused when the setting is off)
 	def test_work_order_material_request_and_bom_details(self):
 		from erpnext.stock.doctype.material_request.material_request import (
 			make_stock_entry as mr_to_stock_entry,
