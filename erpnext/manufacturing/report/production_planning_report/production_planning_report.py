@@ -99,6 +99,8 @@ class ProductionPlanReport:
 				)
 
 				if order_by == "Delivery Date":
+					# undated rows first, where MariaDB sorts NULLs
+					query = query.orderby(child.delivery_date.isnull(), order=Order.desc)
 					query = query.orderby(child.delivery_date, order=Order.asc)
 				elif order_by == "Total Amount":
 					query = query.orderby(parent.base_grand_total, order=Order.desc)
