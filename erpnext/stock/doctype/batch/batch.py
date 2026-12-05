@@ -13,7 +13,11 @@ from frappe.utils import cint, cstr, flt, get_link_to_form, nowtime, today
 from frappe.utils.data import DateTimeLikeObject, add_days
 
 import erpnext
-from erpnext.stock.serial_batch_bundle.availability.batches import get_batch_qty_for_stock
+from erpnext.stock.serial_batch_bundle.availability.batches import (
+	get_batch_qty_for_stock,
+	update_available_batches,
+)
+from erpnext.stock.serial_batch_bundle.availability.reservations import get_reserved_batches_for_pos
 from erpnext.stock.serial_batch_identity import SerialBatchIdentity
 from erpnext.stock.utils import get_combine_datetime
 
@@ -329,6 +333,21 @@ def get_batch_qty(
 		)
 	)
 	return [row for row in batches if row.warehouse in warehouses]
+
+
+@frappe.whitelist()
+def get_batch_stock_levels(batch_no: str, item_code: str):
+	"""Stock of the batch in each warehouse, less open POS sales, even if it is expired or disabled."""
+	batches = get_batch_qty(
+		batch_no=batch_no,
+		item_code=item_code,
+		for_stock_levels=True,
+		consider_negative_batches=True,
+		ignore_reserved_stock=True,
+	)
+	pos_sales = get_reserved_batches_for_pos(frappe._dict(batch_no=batch_no, item_code=item_code))
+	update_available_batches(batches, pos_sales, add_missing=False)
+	return batches
 
 
 @frappe.whitelist()

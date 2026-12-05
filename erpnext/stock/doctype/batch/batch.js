@@ -93,15 +93,11 @@ frappe.ui.form.on("Batch", {
 			const expired = frm.doc.expiry_date && frm.doc.expiry_date < site_today;
 
 			frappe.call({
-				method: "erpnext.stock.doctype.batch.batch.get_batch_qty",
+				method: "erpnext.stock.doctype.batch.batch.get_batch_stock_levels",
 				type: "GET",
 				args: {
 					batch_no: frm.doc.name,
 					item_code: frm.doc.item,
-					// stock levels include expired and disabled batches but ignore POS sales, so ask only for those
-					for_stock_levels: frm.doc.disabled || expired ? 1 : 0,
-					consider_negative_batches: 1,
-					ignore_reserved_stock: 1,
 				},
 				callback: (r) => {
 					if (request_id !== frm.batch_dashboard_request_id) {
