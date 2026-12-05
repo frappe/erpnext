@@ -23,7 +23,7 @@ class TestSupportSettings(ERPNextTestSuite):
 		forum_response = MagicMock()
 		forum_response.json.return_value = {"topic_list": {"topics": [{"id": 1}]}}
 
-		with patch.object(help_page.requests, "get", return_value=forum_response) as get:
+		with patch.object(requests, "get", return_value=forum_response) as get:
 			with change_settings(
 				"Support Settings", get_started_sections=None, show_latest_forum_posts=0, **FORUM_SETTINGS
 			):
@@ -39,7 +39,7 @@ class TestSupportSettings(ERPNextTestSuite):
 				self.assertIn("timeout", get.call_args.kwargs)
 
 	def test_help_page_loads_when_the_forum_times_out(self):
-		with patch.object(help_page.requests, "get", side_effect=requests.Timeout):
+		with patch.object(requests, "get", side_effect=requests.Timeout):
 			with change_settings("Support Settings", show_latest_forum_posts=1, **FORUM_SETTINGS):
 				context = frappe._dict()
 				help_page.get_context(context)
