@@ -166,6 +166,7 @@ def get_asset_categories_for_grouped_by_category(filters):
 		.where(asset.purchase_date <= filters.to_date)
 		.where(asset.name.notin(capitalized_before_from_date))
 		.groupby(asset.asset_category)
+		.orderby(asset.asset_category.isnotnull(), asset.asset_category)
 	)
 
 	if filters.get("asset_category"):
@@ -515,6 +516,7 @@ def get_asset_details_for_grouped_by_category(filters):
 		.where(asset.name.notin(capitalized_before_from_date))
 		.where(asset.name.isin(frappe.qb.get_query("Asset", fields=["name"], ignore_permissions=False)))
 		.groupby(asset.name)
+		.orderby(asset.name)
 	)
 
 	if filters.get("asset"):

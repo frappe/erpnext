@@ -6,7 +6,6 @@ from typing import Any
 
 import frappe
 from frappe import _, bold
-from frappe.model import default_fields
 from frappe.model.document import Document
 from frappe.query_builder import Case, Criterion
 from frappe.query_builder.functions import IfNull, Max, Min, Sum
@@ -2683,50 +2682,6 @@ def time_diff_in_minutes(string_ed_date, string_st_date):
 	return time_diff(string_ed_date, string_st_date).total_seconds() / 60
 
 
-# Maps a filter operator to a callable that builds the query builder condition
-# for a given column and value. Avoids a long if/elif chain.
-FILTER_OPERATORS = {
-	"=": lambda column, value: column == value,
-	"!=": lambda column, value: column != value,
-	">": lambda column, value: column > value,
-	"<": lambda column, value: column < value,
-	">=": lambda column, value: column >= value,
-	"<=": lambda column, value: column <= value,
-	"like": lambda column, value: column.like(value),
-	"not like": lambda column, value: column.not_like(value),
-	"in": lambda column, value: column.isin(value),
-	"not in": lambda column, value: column.notin(value),
-	"between": lambda column, value: column.between(value[0], value[1]),
-	"is": lambda column, value: (
-		(column.isnotnull() & (column != "")) if value == "set" else (column.isnull() | (column == ""))
-	),
-}
-
-
-def get_job_card_filter_conditions(jc, filters):
-	"""Build query builder conditions for the calendar filters on the Job Card table.
-
-	Replaces the previous raw SQL ``get_filters_cond`` based filtering so that all
-	user supplied values are passed as bound parameters via the query builder.
-	"""
-	filters = frappe.parse_json(filters)
-
-	if not filters:
-		return []
-
-	conditions = []
-	meta = frappe.get_meta("Job Card")
-	for field, operator, value in normalize_calendar_filters(filters):
-		if not (meta.has_field(field) or field in default_fields):
-			frappe.throw(_("{0} is not a field of Job Card").format(field))
-
-		builder = FILTER_OPERATORS.get((operator or "=").lower())
-		if builder:
-			conditions.append(builder(jc[field], value))
-
-	return conditions
-
-
 def normalize_calendar_filters(filters):
 	"""Normalize the supported filter formats into (field, operator, value) tuples."""
 	if isinstance(filters, dict):
@@ -2788,7 +2743,16 @@ def get_job_cards_for_calendar(filters):
 		.groupby(jc.name)
 	)
 
-	for condition in get_job_card_filter_conditions(jc, filters) + get_match_conditions_qb("Job Card", jc):
+	if filters := frappe.parse_json(filters):
+		filtered = frappe.qb.get_query(
+			"Job Card",
+			fields=["name"],
+			filters=normalize_calendar_filters(filters),
+			ignore_permissions=False,
+		)
+		return query.where(jc.name.isin(filtered)).run(as_dict=True)
+
+	for condition in get_match_conditions_qb("Job Card", jc):
 		query = query.where(condition)
 
 	return query.run(as_dict=True)

@@ -6568,6 +6568,27 @@ class TestJobCard(ERPNextTestSuite):
 			self.assertEqual(len(get_data(work_order=allowed.name)["job_cards"]), 1)
 
 	@ERPNextTestSuite.change_settings("Manufacturing Settings", {"disable_capacity_planning": 1})
+	def test_calendar_is_set_filter_on_a_date_field(self):
+		from erpnext.manufacturing.doctype.job_card.job_card import get_job_details
+
+		workstation = make_jc_review_workstation()
+		operation = make_jc_review_operation(workstation)
+		rows = [{"item_code": make_jc_review_item(), "qty": 1}]
+		operations = [{"operation": operation, "workstation": workstation, "time_in_mins": 60}]
+		work_order = make_jc_review_work_order(make_jc_review_item(), rows, operations, skip_transfer=1)
+		card = get_jc_review_job_cards(work_order.name)[0]
+		card.append("time_logs", jc_review_log("2031-03-10 08:00:00", 60, 0))
+		card.save()
+		card.db_set("expected_start_date", None)
+
+		def calendar_cards(operator):
+			filters = [["work_order", "=", work_order.name], ["expected_start_date", "is", operator]]
+			return [event["name"] for event in get_job_details(None, None, frappe.as_json(filters))]
+
+		self.assertEqual(calendar_cards("not set"), [card.name])
+		self.assertEqual(calendar_cards("set"), [])
+
+	@ERPNextTestSuite.change_settings("Manufacturing Settings", {"disable_capacity_planning": 1})
 	def test_shop_floor_inspection_only_for_permitted_draft_job_cards(self):
 		from frappe.core.doctype.user_permission.test_user_permission import create_user
 		from frappe.permissions import add_user_permission

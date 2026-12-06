@@ -422,18 +422,23 @@ def apply_order_by_conditions(doctype, query, filters):
 
 	if not filters.get("group_by"):
 		query = query.orderby(invoice.posting_date, order=Order.desc)
-		query = query.orderby(invoice_item.item_group, order=Order.desc)
+		query = order_with_mariadb_nulls(query, invoice_item.item_group, Order.desc)
 	elif filters.get("group_by") == "Invoice":
 		query = query.orderby(invoice_item.parent, order=Order.desc)
 	elif filters.get("group_by") == "Item":
-		query = query.orderby(invoice_item.item_code)
+		query = order_with_mariadb_nulls(query, invoice_item.item_code, Order.asc)
 	elif filters.get("group_by") == "Item Group":
-		query = query.orderby(invoice_item.item_group)
+		query = order_with_mariadb_nulls(query, invoice_item.item_group, Order.asc)
 	elif filters.get("group_by") in ("Customer", "Customer Group", "Territory", "Supplier"):
-		filter_field = frappe.scrub(filters.get("group_by"))
-		query = query.orderby(filter_field, order=Order.desc)
+		filter_field = invoice[frappe.scrub(filters.get("group_by"))]
+		query = order_with_mariadb_nulls(query, filter_field, Order.desc)
 
 	return query
+
+
+def order_with_mariadb_nulls(query, field, order):
+	# NULLs first for ASC and last for DESC on every database; get_grouped_data relies on it
+	return query.orderby(field.isnotnull(), order=order).orderby(field, order=order)
 
 
 def get_items(filters, additional_query_columns, additional_conditions=None):
@@ -540,6 +545,7 @@ def get_delivery_notes_against_sales_order(item_list):
 			.where(dn_item.docstatus == 1)
 			.where(dn_item.so_detail.isin(so_item_rows))
 			.groupby(dn_item.so_detail, dn_item.parent)
+			.orderby(dn_item.so_detail, dn_item.parent)
 			.run(as_dict=True)
 		)
 
