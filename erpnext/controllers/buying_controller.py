@@ -1577,7 +1577,7 @@ class BuyingController(SubcontractingController):
 					)
 
 		for message in messages:
-			frappe.msgprint(message, title="Success", indicator="green")
+			frappe.msgprint(message, title=_("Success"), indicator="green")
 
 	def make_asset(self, row, accounting_dimensions, is_grouped_asset=False):
 		if not row.asset_location:

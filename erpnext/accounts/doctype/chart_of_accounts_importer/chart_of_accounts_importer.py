@@ -400,7 +400,7 @@ def validate_accounts(file_doc, extension):
 
 	account_types = {account.get("account_type") for account in accounts}
 	missing = [
-		_(account["account_type"])
+		_(account.get("account_type"))
 		for account in get_mandatory_account_types()
 		if account["account_type"] not in account_types
 	]

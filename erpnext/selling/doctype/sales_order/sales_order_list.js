@@ -14,37 +14,41 @@ frappe.listview_settings["Sales Order"] = {
 	get_indicator: function (doc) {
 		if (doc.status === "Closed") {
 			// Closed
-			return [__("Closed"), "green", "status,=,Closed"];
+			return [__("Closed", null, "Sales Order"), "green", "status,=,Closed"];
 		} else if (doc.status === "On Hold") {
 			// on hold
-			return [__("On Hold"), "orange", "status,=,On Hold"];
+			return [__("On Hold", null, "Sales Order"), "orange", "status,=,On Hold"];
 		} else if (doc.status === "Completed") {
-			return [__("Completed"), "green", "status,=,Completed"];
+			return [__("Completed", null, "Sales Order"), "green", "status,=,Completed"];
 		} else if (!doc.skip_delivery_note && flt(doc.per_delivered) < 100) {
 			if (frappe.datetime.get_diff(doc.delivery_date) < 0) {
 				// not delivered & overdue
 				return [
-					__("Overdue"),
+					__("Overdue", null, "Sales Order"),
 					"red",
 					"per_delivered,<,100|delivery_date,<,Today|status,!=,Closed|docstatus,=,1",
 				];
 			} else if (flt(doc.grand_total) === 0) {
 				// not delivered (zeroount order)
 				return [
-					__("To Deliver"),
+					__("To Deliver", null, "Sales Order"),
 					"orange",
 					"per_delivered,<,100|grand_total,=,0|status,!=,Closed|docstatus,=,1",
 				];
 			} else if (flt(doc.per_billed) < 100) {
 				// not delivered & not billed
 				return [
-					__("To Deliver and Bill"),
+					__("To Deliver and Bill", null, "Sales Order"),
 					"orange",
 					"per_delivered,<,100|per_billed,<,100|status,!=,Closed",
 				];
 			} else {
 				// not billed
-				return [__("To Deliver"), "orange", "per_delivered,<,100|per_billed,=,100|status,!=,Closed"];
+				return [
+					__("To Deliver", null, "Sales Order"),
+					"orange",
+					"per_delivered,<,100|per_billed,=,100|status,!=,Closed",
+				];
 			}
 		} else if (
 			flt(doc.per_delivered) === 100 &&
@@ -52,9 +56,13 @@ frappe.listview_settings["Sales Order"] = {
 			flt(doc.per_billed) < 100
 		) {
 			// to bill
-			return [__("To Bill"), "orange", "per_delivered,=,100|per_billed,<,100|status,!=,Closed"];
+			return [
+				__("To Bill", null, "Sales Order"),
+				"orange",
+				"per_delivered,=,100|per_billed,<,100|status,!=,Closed",
+			];
 		} else if (doc.skip_delivery_note && flt(doc.per_billed) < 100) {
-			return [__("To Bill"), "orange", "per_billed,<,100|status,!=,Closed"];
+			return [__("To Bill", null, "Sales Order"), "orange", "per_billed,<,100|status,!=,Closed"];
 		}
 	},
 	onload: function (listview) {
