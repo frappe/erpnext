@@ -126,20 +126,12 @@ def _execute(filters=None, additional_table_columns=None, additional_conditions=
 	return columns, [row for _item, row in rows], None, None, None, 0
 
 
-<<<<<<< HEAD
-=======
-def formatter(value, column, data, default_formatter):
-	"""Lets the server build the PDF; the print grid already bolds subtotal rows."""
-	return default_formatter(value, column, data)
-
-
 # no group started yet; a group's value can itself be None or ""
 NO_GROUP = object()
 # grand total key in total_row_map; no group value can equal it
 GRAND_TOTAL = object()
 
 
->>>>>>> 15b7fd4 (fix: item-wise registers keep the subtotal of rows without a group value)
 def get_grouped_data(filters: dict, rows: list[tuple[dict, dict]], tax_columns: list[str]) -> list[dict]:
 	data = []
 	total_row_map = {}
