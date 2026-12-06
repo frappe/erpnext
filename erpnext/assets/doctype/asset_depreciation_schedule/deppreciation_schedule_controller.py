@@ -208,6 +208,7 @@ class DepreciationScheduleController(StraightLineMethod, WDVMethod):
 					self.asset_doc.opening_number_of_booked_depreciations,
 				)
 			)
+		self.first_period_share = flt(days) / flt(total_days)
 		if days < total_days:
 			self.has_pro_rata = True
 			self.has_wdv_or_dd_non_yearly_pro_rata = True
@@ -486,11 +487,7 @@ class DepreciationScheduleController(StraightLineMethod, WDVMethod):
 	def add_depr_schedule_row(self, row_idx):
 		shift = None
 		if self.shift_based:
-			shift = (
-				self.schedules_before_clearing[row_idx].shift
-				if (self.schedules_before_clearing and len(self.schedules_before_clearing) > row_idx)
-				else get_default_shift_name()
-			)
+			shift = self.get_row_shift(row_idx) or get_default_shift_name()
 
 		self.append(
 			"depreciation_schedule",
@@ -500,6 +497,16 @@ class DepreciationScheduleController(StraightLineMethod, WDVMethod):
 				"shift": shift,
 			},
 		)
+
+	def get_row_shift(self, row_idx):
+		rows = self.schedules_before_clearing
+		shift = rows[row_idx].shift if row_idx < len(rows) else None
+
+		# a shift allocation on a submitted asset drops rows to end the schedule early
+		if not shift and self.asset_doc.docstatus == 0:
+			return get_default_shift_name()
+
+		return shift
 
 	def set_accumulated_depreciation(self):
 		accumulated_depreciation = flt(self.opening_accumulated_depreciation)
