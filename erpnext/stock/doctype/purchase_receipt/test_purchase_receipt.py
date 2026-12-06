@@ -4928,6 +4928,24 @@ class TestPurchaseReceipt(ERPNextTestSuite):
 
 		self.assertEqual(frappe.db.get_value("Batch", batch_no, "batch_qty"), 10)
 
+	def test_auto_batch_creation_error_names_the_row(self):
+		from frappe.custom.doctype.property_setter.property_setter import make_property_setter
+
+		make_property_setter("Batch", "expiry_date", "reqd", 1, "Check")
+		batch_item = make_item(
+			"_Test Batch Item With Mandatory Expiry",
+			{"has_batch_no": 1, "create_new_batch": 1, "batch_number_series": "BT-BIME-.####"},
+		).name
+
+		pr = make_purchase_receipt(qty=1, do_not_save=1)
+		pr.append(
+			"items", {"item_code": batch_item, "qty": 1, "rate": 100, "warehouse": pr.items[0].warehouse}
+		)
+		pr.insert()
+
+		with self.assertRaisesRegex(frappe.MandatoryError, "Row #2: Could not create a new Batch"):
+			pr.submit()
+
 	def test_rejecting_serial_numbers_after_the_package_was_built(self):
 		"""Rejecting material after the row already has a package tops that package up, so it still
 		covers everything that left the in-transit warehouse."""
