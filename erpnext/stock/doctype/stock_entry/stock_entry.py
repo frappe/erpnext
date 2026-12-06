@@ -4986,7 +4986,7 @@ class StockEntry(StockController, SubcontractingInwardController):
 					"uom": row.stock_uom,
 					"stock_uom": row.stock_uom,
 					"from_warehouse": "",
-					"qty": row.stock_qty,
+					"qty": flt(row.stock_qty, precision),
 					"conversion_factor": 1,
 					"secondary_item_type": row.secondary_item_type,
 					"valuation_type": bom_row.get("valuation_type"),
@@ -5085,10 +5085,12 @@ class StockEntry(StockController, SubcontractingInwardController):
 			return []
 
 		used_secondary_items = self.get_used_secondary_items()
+		# the part made past the Job Card's completed qty has no recorded output
+		covered_qty = min(flt(self.fg_completed_qty), flt(pending_qty))
 		for row in other:
 			key = get_secondary_item_key(row)
 			row.stock_qty -= flt(used_secondary_items.get(key))
-			row.stock_qty = (row.stock_qty) * flt(self.fg_completed_qty) / flt(pending_qty)
+			row.stock_qty = (row.stock_qty) * covered_qty / flt(pending_qty)
 
 			if cint(frappe.get_cached_value("UOM", row.stock_uom, "must_be_whole_number")):
 				row.stock_qty = frappe.utils.ceil(row.stock_qty)
