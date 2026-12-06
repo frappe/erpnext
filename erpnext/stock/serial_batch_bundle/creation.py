@@ -364,7 +364,9 @@ class SerialBatchCreation:
 			if row_idx := self.get_voucher_row_idx():
 				message = _("Row #{0}: {1}").format(row_idx, message)
 
-			frappe.throw(message, exc=frappe.MandatoryError, title=_("Cannot Create Batch"))
+			# msgprint, not throw: desk hides the missing field messages when one message raises
+			frappe.msgprint(message, title=_("Cannot Create Batch"), indicator="red")
+			raise
 
 	def get_voucher_row_idx(self):
 		if not (self.get("voucher_type") and self.get("voucher_detail_no")):
