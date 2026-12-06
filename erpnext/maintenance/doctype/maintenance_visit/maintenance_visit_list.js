@@ -3,7 +3,7 @@ frappe.listview_settings["Maintenance Visit"] = {
 	get_indicator: function (doc) {
 		var s = doc.completion_status || "Pending";
 		return [
-			__(s),
+			__(s, null, "Maintenance Visit"),
 			{
 				Pending: "blue",
 				"Partially Completed": "orange",

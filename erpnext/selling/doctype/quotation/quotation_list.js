@@ -27,15 +27,15 @@ frappe.listview_settings["Quotation"] = {
 
 	get_indicator: function (doc) {
 		if (doc.status === "Open") {
-			return [__("Open"), "orange", "status,=,Open"];
+			return [__("Open", null, "Quotation"), "orange", "status,=,Open"];
 		} else if (doc.status === "Partially Ordered") {
-			return [__("Partially Ordered"), "yellow", "status,=,Partially Ordered"];
+			return [__("Partially Ordered", null, "Quotation"), "yellow", "status,=,Partially Ordered"];
 		} else if (doc.status === "Ordered") {
-			return [__("Ordered"), "green", "status,=,Ordered"];
+			return [__("Ordered", null, "Quotation"), "green", "status,=,Ordered"];
 		} else if (doc.status === "Lost") {
-			return [__("Lost"), "gray", "status,=,Lost"];
+			return [__("Lost", null, "Quotation"), "gray", "status,=,Lost"];
 		} else if (doc.status === "Expired") {
-			return [__("Expired"), "gray", "status,=,Expired"];
+			return [__("Expired", null, "Quotation"), "gray", "status,=,Expired"];
 		}
 	},
 };
