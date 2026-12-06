@@ -1082,7 +1082,7 @@ class TestAsset(AssetSetup):
 	def test_partial_asset_sale(self):
 		date = nowdate()
 		purchase_date = add_months(get_first_day(date), -2)
-		depreciation_start_date = add_months(get_last_day(date), -2)
+		depreciation_start_date = get_last_day(add_months(date, -2))
 
 		# create an asset
 		asset = create_asset(
@@ -1135,7 +1135,7 @@ class TestAsset(AssetSetup):
 	def test_asset_splitting_for_non_existing_asset(self):
 		date = nowdate()
 		purchase_date = add_months(get_first_day(date), -2)
-		depreciation_start_date = add_months(get_last_day(date), -2)
+		depreciation_start_date = get_last_day(add_months(date, -2))
 
 		asset_qty = 10
 		asset_rate = 100000.0
@@ -1912,6 +1912,31 @@ class TestDepreciationMethods(AssetSetup):
 				flt(d.accumulated_depreciation_amount, 2),
 			]
 			for d in get_depr_schedule(asset.name, "Draft")
+		]
+
+		self.assertEqual(schedules, expected_schedules)
+
+		mid_month_asset = create_asset(
+			calculate_depreciation=1,
+			available_for_use_date="2030-01-01",
+			purchase_date="2030-01-01",
+			net_purchase_amount=93000,
+			purchase_amount=93000,
+			depreciation_start_date="2030-01-15",
+			total_number_of_depreciations=3,
+			frequency_of_depreciation=1,
+		)
+
+		expected_schedules = [
+			["2030-01-15", 15000.0, 15000.0],
+			["2030-02-15", 31000.0, 46000.0],
+			["2030-03-15", 31000.0, 77000.0],
+			["2030-04-01", 16000.0, 93000.0],
+		]
+
+		schedules = [
+			[cstr(d.schedule_date), flt(d.depreciation_amount, 2), flt(d.accumulated_depreciation_amount, 2)]
+			for d in get_depr_schedule(mid_month_asset.name, "Draft")
 		]
 
 		self.assertEqual(schedules, expected_schedules)
