@@ -3,6 +3,7 @@
 
 
 import frappe
+from frappe.query_builder.functions import Sum
 from frappe.utils import add_days, add_years, cint, flt, getdate, nowdate, today
 from frappe.utils.data import getdate as convert_to_date
 
@@ -2450,6 +2451,184 @@ class TestPaymentReconciliation(ERPNextTestSuite):
 			},
 		]
 		self.assertEqual(pl_entries, expected_ple)
+
+	def test_reverse_payment_in_advance_account_against_payment_for_customer(self):
+		"""
+		Payment is in Debtors. Its reverse payment is booked in the advance account.
+		Reconciliation must clear both payments and move the balance out of the advance account.
+		"""
+		amount = 1000
+		pe = self.create_payment_entry(amount=amount).save().submit()
+
+		self.enable_advance_account()
+		reverse_pe = self.create_reverse_payment(amount, payment_type="Pay")
+		self.assertEqual(reverse_pe.paid_to, self.advance_receivable_account)
+
+		pr = self.reconcile_reverse_payment(pe, reverse_pe)
+		self.assertEqual(pr.invoices, [])
+		self.assertEqual(pr.payments, [])
+		self.assert_unallocated(pe, 0)
+		self.assert_unallocated(reverse_pe, 0)
+
+		gl_entries = frappe.db.get_all(
+			"GL Entry",
+			filters={"voucher_no": reverse_pe.name, "is_cancelled": 0},
+			fields=["account", "against_voucher", "debit", "credit"],
+		)
+		expected_gle = [
+			{"account": self.bank, "against_voucher": None, "debit": 0.0, "credit": amount},
+			{
+				"account": self.advance_receivable_account,
+				"against_voucher": reverse_pe.name,
+				"debit": amount,
+				"credit": 0.0,
+			},
+			{
+				"account": self.advance_receivable_account,
+				"against_voucher": reverse_pe.name,
+				"debit": 0.0,
+				"credit": amount,
+			},
+			{"account": self.debit_to, "against_voucher": reverse_pe.name, "debit": amount, "credit": 0.0},
+		]
+		self.assertCountEqual(gl_entries, expected_gle)
+		self.assertEqual(self.get_party_balance(self.advance_receivable_account), 0)
+		self.assertEqual(self.get_party_balance(self.debit_to), 0)
+
+		# Unreconcile restores both payments
+		unreconcile = frappe.new_doc("Unreconcile Payment")
+		unreconcile.company = self.company
+		unreconcile.voucher_type = "Payment Entry"
+		unreconcile.voucher_no = pe.name
+		unreconcile.add_references()
+		unreconcile.save().submit()
+
+		self.assert_unallocated(pe, amount)
+		self.assert_unallocated(reverse_pe, amount)
+		self.assertEqual(self.get_party_balance(self.advance_receivable_account), amount)
+		self.assertEqual(self.get_party_balance(self.debit_to), -amount)
+
+	def test_advance_payment_against_reverse_payment_in_party_account_for_customer(self):
+		"""
+		Payment is booked in the advance account. Its reverse payment is in Debtors.
+		"""
+		amount = 1000
+		reverse_pe = self.create_reverse_payment(amount, payment_type="Pay")
+		self.assertEqual(reverse_pe.paid_to, self.debit_to)
+
+		self.enable_advance_account()
+		pe = self.create_payment_entry(amount=amount).save().submit()
+		self.assertEqual(pe.paid_from, self.advance_receivable_account)
+
+		pr = self.reconcile_reverse_payment(pe, reverse_pe)
+		self.assertEqual(pr.invoices, [])
+		self.assertEqual(pr.payments, [])
+		self.assert_unallocated(pe, 0)
+		self.assert_unallocated(reverse_pe, 0)
+
+		gl_entries = frappe.db.get_all(
+			"GL Entry",
+			filters={"voucher_no": pe.name, "is_cancelled": 0},
+			fields=["account", "against_voucher", "debit", "credit"],
+		)
+		expected_gle = [
+			{"account": self.bank, "against_voucher": None, "debit": amount, "credit": 0.0},
+			{
+				"account": self.advance_receivable_account,
+				"against_voucher": pe.name,
+				"debit": 0.0,
+				"credit": amount,
+			},
+			{
+				"account": self.advance_receivable_account,
+				"against_voucher": pe.name,
+				"debit": amount,
+				"credit": 0.0,
+			},
+			{"account": self.debit_to, "against_voucher": pe.name, "debit": 0.0, "credit": amount},
+		]
+		self.assertCountEqual(gl_entries, expected_gle)
+		self.assertEqual(self.get_party_balance(self.advance_receivable_account), 0)
+		self.assertEqual(self.get_party_balance(self.debit_to), 0)
+
+	def test_reverse_payment_in_advance_account_against_payment_for_supplier(self):
+		"""
+		Payment is in Creditors. Its reverse payment is booked in the advance account.
+		"""
+		self.supplier = "_Test Supplier"
+		amount = 1000
+		pe = self.create_payment_entry(amount=amount)
+		pe.party_type = "Supplier"
+		pe.party = self.supplier
+		pe.payment_type = "Pay"
+		pe.paid_from = self.cash
+		pe.paid_to = self.creditors
+		pe.save().submit()
+
+		self.enable_advance_account()
+		reverse_pe = self.create_payment_entry(amount=amount)
+		reverse_pe.party_type = "Supplier"
+		reverse_pe.party = self.supplier
+		reverse_pe.paid_from = self.creditors
+		reverse_pe.paid_to = self.cash
+		reverse_pe.save().submit()
+		self.assertEqual(reverse_pe.paid_from, self.advance_payable_account)
+
+		pr = self.reconcile_reverse_payment(pe, reverse_pe, party_is_customer=False)
+		self.assertEqual(pr.invoices, [])
+		self.assertEqual(pr.payments, [])
+		self.assert_unallocated(pe, 0)
+		self.assert_unallocated(reverse_pe, 0)
+		self.assertEqual(self.get_party_balance(self.advance_payable_account, self.supplier), 0)
+		self.assertEqual(self.get_party_balance(self.creditors, self.supplier), 0)
+
+	def enable_advance_account(self):
+		frappe.db.set_value(
+			"Company",
+			self.company,
+			{
+				"book_advance_payments_in_separate_party_account": 1,
+				"default_advance_received_account": self.advance_receivable_account,
+				"default_advance_paid_account": self.advance_payable_account,
+			},
+		)
+
+	def create_reverse_payment(self, amount, payment_type):
+		reverse_pe = self.create_payment_entry(amount=amount)
+		reverse_pe.payment_type = payment_type
+		reverse_pe.paid_from = self.bank
+		reverse_pe.paid_to = self.debit_to
+		return reverse_pe.save().submit()
+
+	def reconcile_reverse_payment(self, pe, reverse_pe, party_is_customer=True):
+		pr = self.create_payment_reconciliation(party_is_customer=party_is_customer)
+		pr.default_advance_account = (
+			self.advance_receivable_account if party_is_customer else self.advance_payable_account
+		)
+		pr.get_unreconciled_entries()
+		self.assertEqual([x.invoice_number for x in pr.invoices], [reverse_pe.name])
+		self.assertEqual([x.reference_name for x in pr.payments], [pe.name])
+
+		invoices = [invoice.as_dict() for invoice in pr.invoices]
+		payments = [payment.as_dict() for payment in pr.payments]
+		pr.allocate_entries(frappe._dict({"invoices": invoices, "payments": payments}))
+		pr.reconcile()
+		return pr
+
+	def assert_unallocated(self, payment, amount):
+		self.assertEqual(frappe.db.get_value("Payment Entry", payment.name, "unallocated_amount"), amount)
+
+	def get_party_balance(self, account, party=None):
+		gle = frappe.qb.DocType("GL Entry")
+		balance = (
+			frappe.qb.from_(gle)
+			.select(Sum(gle.debit) - Sum(gle.credit))
+			.where(
+				(gle.account == account) & (gle.party == (party or self.customer)) & (gle.is_cancelled == 0)
+			)
+			.run()
+		)
+		return flt(balance[0][0])
 
 	def test_advance_payment_reconciliation_date(self):
 		frappe.db.set_value(
