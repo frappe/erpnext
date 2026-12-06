@@ -2597,6 +2597,34 @@ class TestSerialandBatchBundle(ERPNextTestSuite):
 		# the batch ends at 20, but the issue would go to -3 without the backdated receipt
 		self.assertRaises(NegativeStockError, backdated.cancel)
 
+	def test_batch_quantity_check_follows_ledger_order(self):
+		item_code = "Test Batch Check Ledger Order Item"
+		(batch_no,) = self._setup_negative_batch_item(item_code, ["TBCLO-BATCH-001"])
+		posting = {"posting_date": add_days(today(), -2), "posting_time": "10:00:00"}
+
+		# the issue's bundle is saved before the receipt at the same time is posted
+		issue = make_stock_entry(
+			item_code=item_code,
+			qty=3,
+			source="_Test Warehouse - _TC",
+			batch_no=batch_no,
+			do_not_submit=True,
+			**posting,
+		)
+		make_stock_entry(
+			item_code=item_code,
+			qty=5,
+			rate=100,
+			target="_Test Warehouse - _TC",
+			use_serial_batch_fields=True,
+			batch_no=batch_no,
+			**posting,
+		)
+
+		issue.reload()
+		issue.submit()
+		self.assertEqual(issue.docstatus, 1)
+
 	def test_batch_quantity_check_sums_entries_before_posting_time(self):
 		item_code = "Test Batch Quantity Before Posting Item"
 		(batch_no,) = self._setup_negative_batch_item(item_code, ["TBQBP-BATCH-001"])
