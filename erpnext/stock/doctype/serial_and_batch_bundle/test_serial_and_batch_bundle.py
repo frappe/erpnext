@@ -148,10 +148,13 @@ class TestSerialandBatchBundle(ERPNextTestSuite):
 			)
 
 	def test_voucher_no_and_voucher_type_are_indexed(self):
-		if frappe.db.db_type != "mariadb":
-			self.skipTest("MariaDB index names")
+		index_name = "voucher_no_voucher_type_index"
+		if frappe.db.db_type == "postgres":
+			index_name = f"tabSerial and Batch Bundle_{index_name}"
+		elif frappe.db.db_type != "mariadb":
+			self.skipTest("MariaDB and Postgres index names")
 
-		self.assertTrue(frappe.db.has_index("tabSerial and Batch Bundle", "voucher_no_voucher_type_index"))
+		self.assertTrue(frappe.db.has_index("tabSerial and Batch Bundle", index_name))
 		self.assertFalse(
 			frappe.db.get_column_index("tabSerial and Batch Bundle", "voucher_type", unique=False)
 		)
