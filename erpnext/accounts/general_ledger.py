@@ -859,8 +859,8 @@ def check_freezing_date(posting_date, company, adv_adj=False):
 			frozen_accounts_modifier = frappe.db.get_value(
 				"Company", company, "role_allowed_for_frozen_entries"
 			)
-			if getdate(posting_date) <= getdate(acc_frozen_till_date) and (
-				frozen_accounts_modifier not in frappe.get_roles() or frappe.session.user == "Administrator"
+			if getdate(posting_date) <= getdate(acc_frozen_till_date) and not can_post_in_frozen_period(
+				frozen_accounts_modifier
 			):
 				frappe.throw(
 					_("You are not authorized to add or update entries before {0}").format(
@@ -946,3 +946,8 @@ def validate_allowed_dimensions(gl_entry, dimension_filter_map):
 						),
 						InvalidAccountDimensionError,
 					)
+
+
+def can_post_in_frozen_period(role_allowed_for_frozen_entries):
+	# Administrator has every role, so it is blocked explicitly
+	return frappe.session.user != "Administrator" and role_allowed_for_frozen_entries in frappe.get_roles()
