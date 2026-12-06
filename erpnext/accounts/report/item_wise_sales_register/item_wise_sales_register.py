@@ -125,10 +125,16 @@ def formatter(value, column, data, default_formatter):
 	return default_formatter(value, column, data)
 
 
+# no group started yet; a group's value can itself be None or ""
+NO_GROUP = object()
+# grand total key in total_row_map; no group value can equal it
+GRAND_TOTAL = object()
+
+
 def get_grouped_data(filters: dict, rows: list[tuple[dict, dict]], tax_columns: list[str]) -> list[dict]:
 	data = []
 	total_row_map = {}
-	prev_group_by_value = ""
+	prev_group_by_value = NO_GROUP
 	grand_total = sum(flt(row["total"]) for _item, row in rows)
 	group_by_field, subtotal_display_field = get_group_by_and_display_fields(filters)
 
@@ -148,12 +154,12 @@ def get_grouped_data(filters: dict, rows: list[tuple[dict, dict]], tax_columns: 
 		add_sub_total_row(row, total_row_map, d.get(group_by_field, ""), tax_columns)
 		data.append(row)
 
-	total_row = total_row_map.get(prev_group_by_value or d.get("item_name"))
+	total_row = total_row_map.get(prev_group_by_value)
 	total_row["percent_gt"] = get_percent(total_row["total"], grand_total)
 	data.append(total_row)
 	data.append({})
-	add_sub_total_row(total_row, total_row_map, "total_row", tax_columns)
-	data.append(total_row_map.get("total_row"))
+	add_sub_total_row(total_row, total_row_map, GRAND_TOTAL, tax_columns)
+	data.append(total_row_map.get(GRAND_TOTAL))
 	return data
 
 
@@ -737,11 +743,11 @@ def add_total_row(
 	tax_columns,
 ):
 	if prev_group_by_value != item.get(group_by_field, ""):
-		if prev_group_by_value:
+		if prev_group_by_value is not NO_GROUP:
 			total_row = total_row_map.get(prev_group_by_value)
 			data.append(total_row)
 			data.append({})
-			add_sub_total_row(total_row, total_row_map, "total_row", tax_columns)
+			add_sub_total_row(total_row, total_row_map, GRAND_TOTAL, tax_columns)
 
 		prev_group_by_value = item.get(group_by_field, "")
 
@@ -760,7 +766,7 @@ def add_total_row(
 		)
 
 		total_row_map.setdefault(
-			"total_row",
+			GRAND_TOTAL,
 			{
 				subtotal_display_field: "Total",
 				"stock_qty": 0.0,
@@ -778,7 +784,7 @@ def add_total_row(
 
 def get_display_value(filters, group_by_field, item):
 	if filters.get("group_by") == "Item":
-		if item.get("item_code") != item.get("item_name"):
+		if item.get("item_code") and item.get("item_code") != item.get("item_name"):
 			value = f"{item.get('item_code')}: {item.get('item_name')}"
 		else:
 			value = item.get("item_code", "")
