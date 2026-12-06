@@ -83,6 +83,9 @@ class AssetCapitalizationGLComposer(BaseStockGLComposer):
 		for item in doc.asset_items:
 			asset = frappe.get_doc("Asset", item.asset)
 			if asset.asset_type == "Composite Component":
+				self._get_gl_entries_for_composite_component(
+					gl_entries, item, asset, target_account, target_against
+				)
 				continue
 
 			fixed_asset_gl_entries = get_gl_entries_on_asset_disposal(
@@ -98,6 +101,26 @@ class AssetCapitalizationGLComposer(BaseStockGLComposer):
 				gle["against"] = target_account
 				gl_entries.append(self.get_gl_dict(gle, item=item))
 				target_against.add(gle["account"])
+
+	def _get_gl_entries_for_composite_component(
+		self, gl_entries: list, item, asset, target_account: str, target_against: set
+	) -> None:
+		# a component's value stays in the account its purchase booked until it is capitalized
+		account = get_composite_component_account(asset)
+		target_against.add(account)
+		gl_entries.append(
+			self.get_gl_dict(
+				{
+					"account": account,
+					"against": target_account,
+					"cost_center": item.cost_center,
+					"project": item.get("project") or self.doc.get("project"),
+					"remarks": self.doc.get("remarks") or _("Accounting Entry for Asset"),
+					"credit": flt(item.asset_value, self.precision),
+				},
+				item=item,
+			)
+		)
 
 	def _get_gl_entries_for_consumed_service_items(
 		self, gl_entries: list, target_account: str, target_against: set
@@ -140,3 +163,9 @@ class AssetCapitalizationGLComposer(BaseStockGLComposer):
 					item=doc,
 				)
 			)
+
+
+def get_composite_component_account(asset) -> str:
+	if not asset.booked_fixed_asset and asset.validate_make_gl_entry():
+		return asset.get_cwip_account()
+	return asset.get_fixed_asset_account()
