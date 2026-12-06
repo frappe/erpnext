@@ -189,11 +189,32 @@ class BundleBatchStock:
 
 	def get_available_qty_from_sabb(self, posting_datetime=None):
 		query, child = self.get_batch_query_from_sabb()
-		query = query.select(child.qty, child.posting_datetime, child.creation)
+		query = query.select(child.qty, child.posting_datetime, child.creation, child.parent)
 		if posting_datetime:
 			query = query.where(child.posting_datetime >= posting_datetime)
 
-		return query.run(as_dict=True)
+		entries = query.run(as_dict=True)
+		self.set_ledger_creation(entries)
+		return entries
+
+	def set_ledger_creation(self, entries):
+		"""Order bundle rows as the ledger does: a bundle saved in draft predates its ledger entry."""
+		if not entries:
+			return
+
+		ledger_creation = dict(
+			frappe.get_all(
+				"Stock Ledger Entry",
+				filters={
+					"serial_and_batch_bundle": ("in", list({d.parent for d in entries})),
+					"is_cancelled": 0,
+				},
+				fields=["serial_and_batch_bundle", "creation"],
+				as_list=True,
+			)
+		)
+		for d in entries:
+			d.creation = ledger_creation.get(d.parent, d.creation)
 
 	def get_batch_query_from_stock_ledger(self):
 		batches = self.get_unique_batch_nos()
