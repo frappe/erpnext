@@ -549,10 +549,9 @@ class StockEntry(StockController, SubcontractingInwardController):
 
 		self.adjust_stock_reservation_entries_for_return()
 		self.update_stock_reservation_entries()
-		# Release the Work Order's own reservation for items being sent to the subcontractor
-		# before the negative-stock guard runs in update_stock_ledger().
-		self.update_wo_reservation_for_subcontracting()
+		self.update_wo_reservation_for_subcontracting(before_stock_ledger=True)
 		self.update_stock_ledger()
+		self.update_wo_reservation_for_subcontracting(before_stock_ledger=False)
 		# finished good serial / batch nos exist only after the stock ledger is posted
 		set_fg_mapping_on_submit(self)
 		self.make_stock_reserve_for_wip_and_fg()
@@ -589,6 +588,7 @@ class StockEntry(StockController, SubcontractingInwardController):
 
 		self.cancel_stock_reservation_entries_for_inward()
 		self.cancel_stock_reservation_entries_for_subcontracting()
+		self.update_wo_reservation_for_subcontracting(before_stock_ledger=True)
 		self.update_stock_ledger()
 
 		self.ignore_linked_doctypes = (
@@ -605,8 +605,7 @@ class StockEntry(StockController, SubcontractingInwardController):
 		self.update_quality_inspection()
 		self.adjust_stock_reservation_entries_for_return()
 		self.update_stock_reservation_entries()
-		# Recompute (now excludes this cancelled entry) so the freed reservation is restored.
-		self.update_wo_reservation_for_subcontracting()
+		self.update_wo_reservation_for_subcontracting(before_stock_ledger=False)
 		self.delete_auto_created_batches()
 		self.delete_linked_stock_entry()
 		super().on_cancel_subcontracting_inward()
@@ -1881,16 +1880,23 @@ class StockEntry(StockController, SubcontractingInwardController):
 		self.db_set("docstatus", 1, update_modified=False)
 		self.pro_doc.update_required_items()
 
-	def update_wo_reservation_for_subcontracting(self):
-		# A "Send to Subcontractor" entry never keeps its `work_order` (validate clears it for this
-		# purpose), so the owning Work Order is derived from the Subcontracting Order / Purchase Order
-		# that raised the transfer. Each such Work Order that reserves stock gets its reservation for
-		# the sent items released, so the negative-stock guard stops blocking the consumption.
+	def update_wo_reservation_for_subcontracting(self, before_stock_ledger: bool):
+		"""Free a Work Order's reservation before its stock leaves for a subcontractor, and reserve it again after it comes back.
+
+		The owning Work Orders are found through the order, since a send does not keep `work_order`.
+		"""
 		from erpnext.manufacturing.doctype.work_order.services.reservation import (
 			WorkOrderStockReservation,
 		)
 
-		if self.purpose != "Send to Subcontractor":
+		is_send = self.purpose == "Send to Subcontractor"
+		is_return = self.purpose == "Material Transfer" and self.is_return and self.subcontracting_order
+		if not (is_send or is_return):
+			return
+
+		# a submitted send and a cancelled return take the stock out of the reserved warehouse
+		takes_stock_out = is_send == (self.docstatus == 1)
+		if takes_stock_out != before_stock_ledger:
 			return
 
 		for wo_name in self.get_reserved_work_orders_for_subcontracting():
