@@ -171,6 +171,7 @@ class BOM(WebsiteGenerator):
 		show_in_website: DF.Check
 		show_items: DF.Check
 		show_operations: DF.Check
+		skip_semi_finished_goods: DF.Check
 		thumbnail: DF.Data | None
 		total_cost: DF.Currency
 		track_semi_finished_goods: DF.Check
@@ -335,12 +336,24 @@ class BOM(WebsiteGenerator):
 			if row.is_final_finished_good and not row.finished_good:
 				row.finished_good = self.item
 
+		self.clear_skipped_semi_finished_goods()
+
+	def clear_skipped_semi_finished_goods(self):
+		if not self.skip_semi_finished_goods:
+			return
+
+		for row in self.operations:
+			if not row.is_final_finished_good:
+				row.update({"finished_good": None, "bom_no": None, "finished_good_qty": 0})
+
 	def set_default_last_step(self):
 		if not self.operations or any(row.is_final_finished_good for row in self.operations):
 			return
 
 		makes_bom_item = [row for row in self.operations if row.finished_good == self.item]
-		if len(makes_bom_item) == 1:
+		if self.skip_semi_finished_goods:
+			self.operations[-1].is_final_finished_good = 1
+		elif len(makes_bom_item) == 1:
 			makes_bom_item[0].is_final_finished_good = 1
 		elif not makes_bom_item and not self.operations[-1].finished_good:
 			self.operations[-1].is_final_finished_good = 1
@@ -350,6 +363,7 @@ class BOM(WebsiteGenerator):
 			return
 
 		problems = self.get_output_item_problems() + self.get_last_step_problems()
+		problems.extend(self.get_skipped_step_problems())
 		if self.docstatus == 1:
 			problems.extend(self.get_raw_material_problems())
 
@@ -362,7 +376,7 @@ class BOM(WebsiteGenerator):
 	def get_output_item_problems(self):
 		problems = []
 		for row in self.operations:
-			if not row.finished_good:
+			if not row.finished_good and (row.is_final_finished_good or not self.skip_semi_finished_goods):
 				problems.append(
 					_("{0}: choose the Output Item, that is the item this step makes.").format(
 						self.get_step_label(row)
@@ -393,9 +407,37 @@ class BOM(WebsiteGenerator):
 				)
 			]
 
+		if self.skip_semi_finished_goods and not self.operations[-1].is_final_finished_good:
+			return [
+				_(
+					"{0} is the Last Step, so move it to the end. With Skip Semi-Finished Goods, the steps after it have no item to carry their cost to."
+				).format(self.get_step_label(last_steps[0]))
+			]
+
 		return []
 
+	def get_skipped_step_problems(self):
+		if not self.skip_semi_finished_goods:
+			return []
+
+		problems = []
+		for row in self.operations:
+			if row.is_final_finished_good:
+				continue
+
+			if row.is_subcontracted:
+				problems.append(
+					_("{0}: a subcontracted step must make an item, so untick Is Subcontracted.").format(
+						self.get_step_label(row)
+					)
+				)
+
+		return problems
+
 	def get_raw_material_problems(self):
+		if self.skip_semi_finished_goods:
+			return []
+
 		steps_with_materials = {cint(row.operation_row_id) for row in self.items if row.operation_row_id}
 
 		return [
@@ -855,6 +897,9 @@ class BOM(WebsiteGenerator):
 
 		if not self.with_operations and self.track_semi_finished_goods:
 			self.track_semi_finished_goods = 0
+
+		if not self.track_semi_finished_goods:
+			self.skip_semi_finished_goods = 0
 
 	def clear_inspection(self):
 		if not self.inspection_required:
@@ -2157,8 +2202,28 @@ def add_non_stock_items_cost(stock_entry, work_order, expense_account, job_card=
 def _is_job_card_row(row, job_card, work_order):
 	"""Whether the row is charged on this card's output; rows of no operation go to the last one."""
 	if row.operation_row_id or row.operation:
-		return job_card.is_own_material(row)
+		return job_card.is_own_material(row) or _is_carried_row(row, work_order, job_card)
 	return job_card.finished_good == work_order.production_item
+
+
+def _is_carried_row(row, work_order, job_card):
+	operations = get_carried_operations(work_order, job_card)
+	if row.operation_row_id:
+		return cint(row.operation_row_id) in {cint(operation.idx) for operation in operations}
+	return row.operation in {operation.operation for operation in operations}
+
+
+def get_carried_operations(work_order, job_card):
+	if not (work_order.skip_semi_finished_goods and job_card.finished_good == work_order.production_item):
+		return []
+
+	return [row for row in work_order.operations if not row.finished_good]
+
+
+def get_costed_operations(work_order, job_card):
+	return [
+		row for row in work_order.operations if row.name == job_card.operation_id
+	] + get_carried_operations(work_order, job_card)
 
 
 def _split_by_component_rate(amount, workstation_cost, total_component_rate):
@@ -2179,10 +2244,7 @@ def add_operating_cost_component_wise(stock_entry, work_order=None, op_expense_a
 
 	cost_added = False
 	without_components = []
-	for row in work_order.operations:
-		if job_card and job_card.operation_id != row.name:
-			continue
-
+	for row in get_costed_operations(work_order, job_card) if job_card else work_order.operations:
 		if not row.actual_operation_time:
 			continue
 
@@ -2353,7 +2415,7 @@ def add_operations_cost(stock_entry, work_order=None, expense_account=None, job_
 					stock_entry, expense_account, remaining_operating_cost * flt(stock_entry.fg_completed_qty)
 				)
 		else:
-			for operation in work_order.get("operations", {"name": job_card.operation_id}):
+			for operation in get_costed_operations(work_order, job_card):
 				_add_operation_cost(stock_entry, work_order, operation, expense_account)
 
 	_add_additional_operating_cost(stock_entry, work_order, expense_account, job_card)

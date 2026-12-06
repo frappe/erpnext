@@ -50,6 +50,27 @@ class TestProcessDesign(ERPNextTestSuite):
 		self.assertEqual(items[(3, "_Test Cooked Ketchup Base")].qty, 1000)
 		self.assertEqual(items[(3, "_Test Ketchup PET Bottle")].qty, 2000)
 
+	def test_skipped_stages_make_no_semi_finished_goods(self):
+		design = make_ketchup_design()
+		design.skip_semi_finished_goods = 1
+		for stage in design.operations:
+			stage.output_item = None
+		design.save()
+		self.assertEqual(ProcessFormula(design).get_problems(), [])
+
+		bom = frappe.get_doc("BOM", make_ketchup_bom(design))
+		self.assertTrue(bom.track_semi_finished_goods and bom.skip_semi_finished_goods)
+		self.assertEqual([row.finished_good for row in bom.operations], [None, None, design.item_code])
+		self.assertEqual(
+			{(row.operation_row_id, row.item_code) for row in bom.items},
+			{
+				(1, "_Test Tomato Paste"),
+				(1, "_Test Process Water"),
+				(1, "_Test Ketchup Sugar"),
+				(3, "_Test Ketchup PET Bottle"),
+			},
+		)
+
 	def test_problems_list_what_is_missing(self):
 		design = make_ketchup_design()
 		design.materials[1].is_balance_item = 0
@@ -165,6 +186,16 @@ class TestProcessDesign(ERPNextTestSuite):
 		self.assertIn("set the operation time", errors)
 		self.assertNotIn("<strong>", errors)
 		self.assertIn("_Test Ketchup Design step 1", errors)
+
+	def test_plant_builder_design_check_skips_stage_outputs(self):
+		from erpnext.manufacturing.page.plant_builder.plant_builder import check_design
+
+		design = make_ketchup_design().as_dict()
+		design.skip_semi_finished_goods = 1
+		for stage in design.operations:
+			stage.output_item = None
+
+		self.assertEqual(check_design(design)["errors"], [])
 
 	def test_plant_builder_design_check_needs_workstation_read(self):
 		from erpnext.manufacturing.page.plant_builder.plant_builder import check_design
