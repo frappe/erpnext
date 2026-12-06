@@ -3860,7 +3860,9 @@ class StockEntry(StockController):
 			item.from_warehouse = ""
 			item.is_scrap_item = 1
 
+		precision = frappe.get_precision("Stock Entry Detail", "qty")
 		for row in self.get_scrap_items_from_job_card():
+			row.stock_qty = flt(row.stock_qty, precision)
 			if row.stock_qty <= 0:
 				continue
 
@@ -3922,11 +3924,16 @@ class StockEntry(StockController):
 			- flt(self.pro_doc.produced_qty)
 			+ max(get_upstream_process_loss(self.pro_doc) - flt(self.pro_doc.process_loss_qty), 0)
 		)
+		# overproduction past the Job Card's completed qty has no recorded output left
+		if flt(pending_qty, self.precision("fg_completed_qty")) <= 0:
+			return []
 
 		used_scrap_items = self.get_used_scrap_items()
+		# the part made past the Job Card's completed qty has no recorded output
+		covered_qty = min(flt(self.fg_completed_qty), flt(pending_qty))
 		for row in scrap_items:
 			row.stock_qty -= flt(used_scrap_items.get(row.item_code))
-			row.stock_qty = (row.stock_qty) * flt(self.fg_completed_qty) / flt(pending_qty)
+			row.stock_qty = (row.stock_qty) * covered_qty / flt(pending_qty)
 
 			if used_scrap_items.get(row.item_code):
 				used_scrap_items[row.item_code] -= row.stock_qty
