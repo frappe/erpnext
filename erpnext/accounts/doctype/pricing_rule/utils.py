@@ -14,7 +14,9 @@ from frappe.utils import cint, flt, fmt_money, get_link_to_form, getdate, today
 from frappe.utils.caching import request_cache
 from frappe.utils.nestedset import get_descendants_of
 
+import erpnext
 from erpnext.setup.doctype.item_group.item_group import get_child_item_groups
+from erpnext.setup.utils import get_exchange_rate
 from erpnext.stock.doctype.warehouse.warehouse import get_child_warehouses
 from erpnext.stock.get_item_details import get_conversion_factor
 
@@ -350,7 +352,11 @@ def filter_pricing_rules(args, pricing_rules, doc=None):
 					continue
 
 				msg = validate_quantity_and_amount_for_suggestion(
-					d, stock_qty, amount, args.get("item_code"), args.get("transaction_type")
+					d,
+					stock_qty,
+					flt(get_amount_in_rule_currency(amount, d, args)),
+					args.get("item_code"),
+					args.get("transaction_type"),
 				)
 
 				if msg:
@@ -433,7 +439,7 @@ def validate_quantity_and_amount_for_suggestion(args, qty, amount, item_code, tr
 	return msg
 
 
-def filter_pricing_rules_for_qty_amount(qty, rate, pricing_rules, args=None):
+def filter_pricing_rules_for_qty_amount(qty, rate, pricing_rules, args=None, doc=None):
 	rules = []
 	# strip float noise only: Float and Currency columns hold 9 decimals, so no stored value is cut
 	precision = 9
@@ -456,18 +462,33 @@ def filter_pricing_rules_for_qty_amount(qty, rate, pricing_rules, args=None):
 		if args and rule.get("uom") == args.get("uom"):
 			conversion_factor = 1.0
 
-		if status and (
-			rate >= flt(flt(rule.min_amt) * conversion_factor, precision)
-			and (rate <= flt(rule.max_amt * conversion_factor, precision) if rule.max_amt else True)
-		):
-			status = True
-		else:
-			status = False
+		amount = get_amount_in_rule_currency(rate, rule, doc or args) if status else None
+		if amount is None:
+			continue
 
-		if status:
+		amount = flt(amount, precision)
+		if amount >= flt(flt(rule.min_amt) * conversion_factor, precision) and (
+			amount <= flt(rule.max_amt * conversion_factor, precision) if rule.max_amt else True
+		):
 			rules.append(rule)
 
 	return rules
+
+
+def get_amount_in_rule_currency(amount, rule, doc):
+	# Min Amt / Max Amt are in the rule currency; None when no exchange rate is found
+	currency = doc.get("currency") if doc else None
+	if not (rule.min_amt or rule.max_amt) or not currency or currency == rule.currency:
+		return amount
+
+	conversion_rate = flt(doc.get("conversion_rate"))
+	if conversion_rate and rule.currency == erpnext.get_company_currency(doc.get("company")):
+		return amount * conversion_rate
+
+	exchange_rate = get_exchange_rate(
+		currency, rule.currency, doc.get("transaction_date") or doc.get("posting_date")
+	)
+	return amount * flt(exchange_rate) if exchange_rate else None
 
 
 def if_all_rules_same(pricing_rules, fields):
@@ -548,7 +569,7 @@ def get_qty_and_rate_for_other_item(doc, pr_doc, pricing_rules, row_item):
 
 			stock_qty = row.get("qty") * (row.get("conversion_factor") or 1.0)
 			amount = stock_qty * (flt(row.get("price_list_rate")) or flt(row.get("rate")))
-			pricing_rules = filter_pricing_rules_for_qty_amount(stock_qty, amount, pricing_rules, row)
+			pricing_rules = filter_pricing_rules_for_qty_amount(stock_qty, amount, pricing_rules, row, doc)
 
 			if pricing_rules and pricing_rules[0]:
 				pricing_rules[0].apply_rule_on_other_items = other_items
@@ -572,7 +593,7 @@ def get_cumulative_qty_and_amount_for_row(pr_doc, args, doc=None):
 
 
 def get_cumulative_totals(pr_doc, doc, items=None):
-	return get_cumulative_qty_and_amount(
+	totals = get_cumulative_qty_and_amount(
 		pr_doc.name,
 		doc.get("parenttype") or doc.doctype,
 		doc.get("company"),
@@ -580,6 +601,21 @@ def get_cumulative_totals(pr_doc, doc, items=None):
 		doc.get("name"),
 		str(doc.get("modified")),
 	)
+	return {
+		value: (
+			sum(row.qty for row in rows),
+			sum(get_past_amount_in_doc_currency(row, pr_doc, doc) for row in rows),
+		)
+		for value, rows in totals.items()
+	}
+
+
+def get_past_amount_in_doc_currency(row, pr_doc, doc):
+	# the caller converts the total to the rule currency, so keep amounts already in it exact
+	if row.currency == pr_doc.currency == doc.get("currency"):
+		return row.amount
+
+	return row.base_amount / (flt(doc.get("conversion_rate")) or 1)
 
 
 @request_cache
@@ -596,10 +632,10 @@ def get_cumulative_qty_and_amount(pricing_rule, doctype, company, items, transac
 		frappe.qb.from_(child)
 		.inner_join(parent)
 		.on(child.parent == parent.name)
-		.select(apply_on, Sum(child.stock_qty), Sum(child.amount))
+		.select(apply_on, parent.currency, Sum(child.stock_qty), Sum(child.amount), Sum(child.base_amount))
 		.where(parent.docstatus == 1)
 		.where(parent[date_field][pr_doc.valid_from : pr_doc.valid_upto])
-		.groupby(apply_on)
+		.groupby(apply_on, parent.currency)
 	)
 
 	if company:
@@ -612,7 +648,12 @@ def get_cumulative_qty_and_amount(pricing_rule, doctype, company, items, transac
 		query = query.where(apply_on.isin(items))
 
 	query = filter_cumulative_query_by_applicable_for(query, parent, pr_doc, doctype)
-	return {value: (flt(qty), flt(amount)) for value, qty, amount in query.run()}
+	totals = {}
+	for value, currency, qty, amount, base_amount in query.run():
+		row = frappe._dict(currency=currency, qty=flt(qty), amount=flt(amount), base_amount=flt(base_amount))
+		totals.setdefault(value, []).append(row)
+
+	return totals
 
 
 def filter_cumulative_query_by_applicable_for(query, parent, pr_doc, doctype):
@@ -660,7 +701,7 @@ def apply_pricing_rule_on_transaction(doc):
 	applied_rules = []
 
 	if pricing_rules:
-		pricing_rules = filter_pricing_rules_for_qty_amount(doc.total_qty, doc.total, pricing_rules)
+		pricing_rules = filter_pricing_rules_for_qty_amount(doc.total_qty, doc.total, pricing_rules, doc=doc)
 		pricing_rules = filter_pricing_rule_based_on_condition(pricing_rules, doc)
 
 	remove_free_item(doc, {d.name for d in pricing_rules})
@@ -760,7 +801,7 @@ def get_transaction_pricing_rules(doc):
 	# nosemgrep: frappe-semgrep-rules.rules.security.frappe-sql-format-injection -- transaction_type is validated; values use placeholders or are escaped
 	coupon_rules = frappe.db.sql(f"select * from `tabPricing Rule` where {conditions}", values, as_dict=True)
 	coupon_rules = filter_pricing_rules_for_qty_amount(
-		doc_before_save.total_qty, doc_before_save.total, coupon_rules
+		doc_before_save.total_qty, doc_before_save.total, coupon_rules, doc=doc_before_save
 	)
 	for rule in filter_pricing_rule_based_on_condition(coupon_rules, doc_before_save):
 		field = "additional_discount_percentage" if rule.discount_percentage else "discount_amount"
