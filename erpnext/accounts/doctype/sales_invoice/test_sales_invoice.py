@@ -3650,23 +3650,30 @@ class TestSalesInvoice(ERPNextTestSuite):
 						expected_entries = [
 							(
 								invoice.items[0].deferred_revenue_account,
-								base_returned_amount * (1 + discount_accounting),
+								base_returned_amount,
 								0,
-								returned_amount * (1 + discount_accounting),
+								returned_amount,
 								0,
 							),
 							(invoice.debit_to, 0, base_returned_amount, 0, returned_amount),
 						]
 						if discount_accounting:
-							expected_entries.append(
+							expected_entries += [
 								(
 									invoice.items[0].discount_account,
 									0,
 									base_returned_amount,
 									0,
 									returned_amount,
-								)
-							)
+								),
+								(
+									invoice.items[0].income_account,
+									base_returned_amount,
+									0,
+									returned_amount,
+									0,
+								),
+							]
 						self.assertCountEqual(
 							frappe.get_all(
 								"GL Entry",
@@ -4005,6 +4012,64 @@ class TestSalesInvoice(ERPNextTestSuite):
 			["Sales - _TC", 0.0, 1000.0, "2027-02-28"],
 		]
 		check_gl_entries(self, si.name, expected_gle, "2027-01-02")
+
+	@ERPNextTestSuite.change_settings("Selling Settings", {"enable_discount_accounting": 1})
+	@ERPNextTestSuite.change_settings(
+		"Accounts Settings",
+		{"book_deferred_entries_based_on": "Days", "book_deferred_entries_via_journal_entry": 0},
+	)
+	def test_deferred_revenue_with_discount_accounting(self):
+		deferred_account = create_account(
+			account_name="Deferred Revenue",
+			parent_account="Current Liabilities - _TC",
+			company="_Test Company",
+		)
+		discount_account = create_account(
+			account_name="Discount Account",
+			parent_account="Indirect Expenses - _TC",
+			company="_Test Company",
+		)
+
+		item = create_item("_Test Item for Deferred Accounting")
+		item.enable_deferred_revenue = 1
+		item.item_defaults[0].deferred_revenue_account = deferred_account
+		item.no_of_months = 12
+		item.save()
+
+		si = create_sales_invoice(item=item.name, posting_date="2019-01-01", rate=1000, do_not_save=True)
+		si.items[0].price_list_rate = 1200
+		si.items[0].discount_amount = 200
+		si.items[0].discount_account = discount_account
+		si.items[0].enable_deferred_revenue = 1
+		si.items[0].service_start_date = "2019-01-01"
+		si.items[0].service_end_date = "2019-03-31"
+		si.items[0].deferred_revenue_account = deferred_account
+		si.apply_discount_on = "Net Total"
+		si.discount_amount = 100
+		si.additional_discount_account = discount_account
+		si.insert()
+		si.submit()
+
+		frappe.get_doc(
+			doctype="Process Deferred Accounting",
+			posting_date="2019-03-31",
+			start_date="2019-01-01",
+			end_date="2019-03-31",
+			type="Income",
+			company="_Test Company",
+		).submit()
+
+		balances = {}
+		for gle in frappe.get_all(
+			"GL Entry",
+			filters={"voucher_type": "Sales Invoice", "voucher_no": si.name, "is_cancelled": 0},
+			fields=["account", "debit", "credit"],
+		):
+			balances[gle.account] = balances.get(gle.account, 0) + gle.debit - gle.credit
+		self.assertEqual(si.items[0].base_net_amount, 900)
+		self.assertEqual(balances[deferred_account], 0)
+		self.assertEqual(balances[discount_account], 300)
+		self.assertEqual(balances[si.items[0].income_account], -1200)
 
 	def test_validate_inter_company_transaction_address_links(self):
 		def _validate_address_link(address, link_doctype, link_name):
