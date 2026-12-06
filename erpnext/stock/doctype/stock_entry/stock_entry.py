@@ -3793,7 +3793,7 @@ class StockEntry(StockController, SubcontractingInwardController):
 
 		if self.job_card:
 			job_doc = frappe.get_doc("Job Card", self.job_card)
-			if self.purpose != "Manufacture":
+			if self.purpose != "Manufacture" and not is_skipped_step_consumption(self):
 				job_doc.set_transferred_qty(update_status=True)
 				job_doc.set_transferred_qty_in_job_card_item(self)
 			else:
