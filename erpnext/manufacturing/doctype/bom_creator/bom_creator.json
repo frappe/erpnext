@@ -17,6 +17,7 @@
   "company",
   "design_file",
   "track_semi_finished_goods",
+  "skip_semi_finished_goods",
   "design_view_section",
   "design_view",
   "items",
@@ -107,6 +108,16 @@
    "fieldtype": "Check",
    "label": "Process Manufacturing",
    "description": "Make the finished good in stages from a formula. Each stage is one machine that makes a semi-finished good from its own raw materials and the output of the stages before it. Stages that run with each other start at the same time. The last stage packs the finished good. Turn it off to build the BOM from parts or a design file.",
+   "show_description_on_click": 1
+  },
+  {
+   "allow_on_submit": 1,
+   "default": "0",
+   "depends_on": "track_semi_finished_goods",
+   "description": "Only the last stage makes an item. The other stages consume their raw materials, and their cost goes into the finished good.",
+   "fieldname": "skip_semi_finished_goods",
+   "fieldtype": "Check",
+   "label": "Skip Semi-Finished Goods",
    "show_description_on_click": 1
   },
   {
@@ -428,7 +439,7 @@
    "group": "Revisions"
   }
  ],
- "modified": "2026-11-05 17:00:00.000000",
+ "modified": "2026-11-29 10:35:17.940526",
  "modified_by": "Administrator",
  "module": "Manufacturing",
  "name": "BOM Creator",

@@ -25,8 +25,9 @@
   "operations_section_section",
   "with_operations",
   "track_semi_finished_goods",
-  "formula_tolerance",
   "column_break_23",
+  "skip_semi_finished_goods",
+  "formula_tolerance",
   "transfer_material_against",
   "routing",
   "fg_based_section_section",
@@ -658,6 +659,15 @@
    "fieldname": "track_semi_finished_goods",
    "fieldtype": "Check",
    "label": "Produce Item per Operation"
+  },
+  {
+   "default": "0",
+   "depends_on": "track_semi_finished_goods",
+   "description": "Only the last step makes an item. The other steps consume their raw materials, and their cost goes into the item of the last step.",
+   "fieldname": "skip_semi_finished_goods",
+   "fieldtype": "Check",
+   "label": "Skip Semi-Finished Goods",
+   "show_description_on_click": 1
   },
   {
    "fieldname": "default_source_warehouse",
