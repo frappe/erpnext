@@ -47,6 +47,7 @@ _SO_FIELDS = [
 	"parent as voucher_no",
 	"parenttype as voucher_type",
 	"delivered_qty",
+	"conversion_factor",
 ]
 _SERIAL_BATCH_FIELDS = [
 	"`tabSerial and Batch Entry`.`serial_no`",
@@ -305,7 +306,9 @@ class WorkOrderStockReservation:
 
 	def _reserve_finished_good(self, items, item, stock_entry):
 		qty_to_reserve = flt(
-			flt(item.stock_qty) - flt(item.stock_reserved_qty + item.get("delivered_qty", 0)),
+			flt(item.stock_qty)
+			- flt(item.stock_reserved_qty)
+			- flt(item.get("delivered_qty")) * flt(item.get("conversion_factor") or 1),
 			frappe.get_precision("Stock Reservation Entry", "reserved_qty"),
 		)
 		if qty_to_reserve <= 0:
