@@ -782,7 +782,7 @@ def add_total_row(
 
 def get_display_value(filters, group_by_field, item):
 	if filters.get("group_by") == "Item":
-		if item.get("item_code") != item.get("item_name"):
+		if item.get("item_code") and item.get("item_code") != item.get("item_name"):
 			value = f"{item.get('item_code')}: {item.get('item_name')}"
 		else:
 			value = item.get("item_code", "")
