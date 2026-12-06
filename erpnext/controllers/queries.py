@@ -354,16 +354,18 @@ def item_query(
 			search_conditions.append(item[fieldname].like(search_str))
 			searched_fields.append(fieldname)
 
-	barcode_condition = get_barcode_condition(item, search_str)
-	if barcode_condition is not None:
-		search_conditions.append(barcode_condition)
-
 	# Condition for the description
 	if frappe.db.estimate_count("Item") < 50000 and "description" not in fields_to_process:
 		search_conditions.append(item.description.like(search_str))
 		searched_fields.append("description")
 
 	candidates = get_item_search_candidates(txt, searched_fields)
+	if candidates == []:
+		return [] if as_dict else ()
+
+	barcode_condition = get_barcode_condition(item, search_str, candidates)
+	if barcode_condition is not None:
+		search_conditions.append(barcode_condition)
 
 	txt_no_percent = txt.replace("%", "")
 
@@ -399,9 +401,7 @@ def item_query(
 		.offset(start)
 	)
 
-	if candidates is not None:
-		if not candidates:
-			return [] if as_dict else ()
+	if candidates:
 		query = query.where(item.name.isin(candidates))
 
 	if company:
@@ -413,9 +413,12 @@ def item_query(
 	return query.run(as_dict=as_dict)
 
 
-def get_barcode_condition(item, search_str):
+def get_barcode_condition(item, search_str, candidates):
 	barcode = DocType("Item Barcode")
 	matches = frappe.qb.from_(barcode).select(barcode.parent).where(barcode.barcode.like(search_str))
+	if candidates:
+		matches = matches.where(barcode.parent.isin(candidates))
+
 	parents = matches.limit(BARCODE_MATCH_LIMIT + 1).run(pluck=True)
 	if len(parents) > BARCODE_MATCH_LIMIT:
 		return item.name.isin(matches)
