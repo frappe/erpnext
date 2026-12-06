@@ -39,7 +39,7 @@ class SerialandBatchEntry(Document):
 		warehouse: DF.Link | None
 	# end: auto-generated types
 
-	pass
+	insert_in_bulk = True
 
 
 def on_doctype_update():

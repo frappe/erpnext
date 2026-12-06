@@ -766,6 +766,78 @@ class TestSerialandBatchBundle(ERPNextTestSuite):
 		saved_qty = frappe.get_all("Serial and Batch Entry", filters={"parent": bundle.name}, pluck="qty")
 		self.assertEqual(sorted(saved_qty), [4, 5])
 
+	def test_bundle_entries_are_inserted_in_one_query(self):
+		item_code = make_item(
+			"_Test Serial Bulk Insert Item",
+			{"has_serial_no": 1, "serial_no_series": "TEST-SER-BLK-.#####", "is_stock_item": 1},
+		).name
+
+		with patch.object(frappe.db, "sql", wraps=frappe.db.sql) as queries:
+			receipt = make_stock_entry(item_code=item_code, qty=5, rate=100, target="_Test Warehouse - _TC")
+
+		entry_inserts = [
+			call
+			for call in queries.call_args_list
+			if " ".join(str(call.args[0]).split()).startswith("INSERT INTO `tabSerial and Batch Entry`")
+		]
+		self.assertEqual(len(entry_inserts), 1)
+
+		bundle = receipt.items[0].serial_and_batch_bundle
+		entries = frappe.get_all(
+			"Serial and Batch Entry",
+			filters={"parent": bundle},
+			fields=["serial_no", "qty", "idx", "parenttype", "parentfield", "docstatus", "incoming_rate"],
+			order_by="idx",
+		)
+		self.assertEqual(len(entries), 5)
+		self.assertEqual(len({entry.serial_no for entry in entries}), 5)
+		self.assertEqual([entry.idx for entry in entries], [1, 2, 3, 4, 5])
+		for entry in entries:
+			self.assertEqual(entry.qty, 1)
+			self.assertEqual(entry.parenttype, "Serial and Batch Bundle")
+			self.assertEqual(entry.parentfield, "entries")
+			self.assertEqual(entry.docstatus, 1)
+			self.assertEqual(flt(entry.incoming_rate), 100)
+
+	def test_entry_added_to_saved_draft_bundle_is_inserted(self):
+		item_code = make_item(
+			"_Test Batch Draft Add Item",
+			{
+				"has_batch_no": 1,
+				"create_new_batch": 1,
+				"batch_number_series": "TST-BDA-.#####",
+				"is_stock_item": 1,
+			},
+		).name
+		batches = []
+		for batch_id in ("TST-BDA-A", "TST-BDA-B"):
+			if not frappe.db.exists("Batch", {"item": item_code, "batch_id": batch_id}):
+				frappe.get_doc(
+					{"doctype": "Batch", "batch_id": batch_id, "item": item_code, "company": "_Test Company"}
+				).insert(ignore_permissions=True)
+			batches.append(frappe.db.get_value("Batch", {"item": item_code, "batch_id": batch_id}, "name"))
+
+		bundle = make_serial_batch_bundle(
+			{
+				"item_code": item_code,
+				"warehouse": "_Test Warehouse - _TC",
+				"voucher_type": "Stock Entry",
+				"qty": 2,
+				"batches": frappe._dict({batches[0]: 2}),
+				"type_of_transaction": "Inward",
+				"do_not_submit": True,
+			}
+		)
+
+		bundle = frappe.get_doc("Serial and Batch Bundle", bundle.name)
+		bundle.append("entries", {"batch_no": batches[1], "qty": 3})
+		bundle.save()
+
+		saved = frappe.get_all(
+			"Serial and Batch Entry", filters={"parent": bundle.name}, fields=["batch_no", "qty"]
+		)
+		self.assertEqual({row.batch_no: row.qty for row in saved}, {batches[0]: 2, batches[1]: 3})
+
 	def test_repost_values_serial_without_later_inward_on_same_posting_datetime(self):
 		item_code = make_item(
 			"_Test Serial Same Posting Datetime Item",
