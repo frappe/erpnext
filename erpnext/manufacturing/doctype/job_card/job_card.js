@@ -493,8 +493,10 @@ frappe.ui.form.on("Job Card", {
 					);
 
 					if (remaining < 0) {
-						const max_completed_qty =
-							flt(dialog.get_value("for_quantity")) - flt(dialog.get_value("process_loss_qty"));
+						const max_completed_qty = flt(
+							dialog.get_value("for_quantity") - dialog.get_value("process_loss_qty"),
+							qty_precision
+						);
 						dialog.set_value("completed_qty", max_completed_qty);
 						frappe.throw(
 							__("Completed Quantity cannot be greater than {0}", [
@@ -528,8 +530,10 @@ frappe.ui.form.on("Job Card", {
 						frappe.throw(
 							__("Pending Quantity cannot be greater than {0}", [
 								get_qty_with_uom(
-									flt(dialog.get_value("for_quantity")) -
-										flt(dialog.get_value("completed_qty")),
+									flt(
+										dialog.get_value("for_quantity") - dialog.get_value("completed_qty"),
+										qty_precision
+									),
 									frm.doc.stock_uom
 								),
 							])
@@ -560,8 +564,10 @@ frappe.ui.form.on("Job Card", {
 						frappe.throw(
 							__("Process Loss Quantity cannot be greater than {0}", [
 								get_qty_with_uom(
-									flt(dialog.get_value("for_quantity")) -
-										flt(dialog.get_value("completed_qty")),
+									flt(
+										dialog.get_value("for_quantity") - dialog.get_value("completed_qty"),
+										qty_precision
+									),
 									frm.doc.stock_uom
 								),
 							])
