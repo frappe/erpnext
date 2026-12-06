@@ -2750,7 +2750,7 @@ def get_job_cards_for_calendar(filters):
 			filters=normalize_calendar_filters(filters),
 			ignore_permissions=False,
 		)
-		query = query.where(jc.name.isin(filtered))
+		return query.where(jc.name.isin(filtered)).run(as_dict=True)
 
 	for condition in get_match_conditions_qb("Job Card", jc):
 		query = query.where(condition)
