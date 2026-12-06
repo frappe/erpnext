@@ -808,6 +808,14 @@ def on_doctype_update():
 	frappe.db.add_index("Repost Item Valuation", ["warehouse", "item_code"], "item_warehouse")
 	frappe.db.add_index("Repost Item Valuation", ["voucher_no", "voucher_type", "status"], "voucher_status")
 
+	if frappe.db.db_type == "postgres":
+		frappe.db.add_index(
+			"Repost Item Valuation",
+			["company", "posting_date"],
+			index_name="riv_open",
+			where="docstatus = 1 and status in ('Queued', 'In Progress')",
+		)
+
 
 def repost(doc):
 	try:
