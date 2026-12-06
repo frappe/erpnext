@@ -86,6 +86,22 @@ payment_gateways = [
 	},
 	{
 		"doctype": "Payment Gateway",
+		"gateway": "_Test Gateway Subscription",
+		"payment_gateway_account": [
+			{
+				"payment_account": "_Test Bank - _TC",
+				"currency": "INR",
+				"company": "_Test Company",
+			},
+			{
+				"payment_account": "_Test Bank USD - _TC",
+				"currency": "USD",
+				"company": "_Test Company",
+			},
+		],
+	},
+	{
+		"doctype": "Payment Gateway",
 		"gateway": "_Test Gateway Phone",
 		"payment_gateway_account": [
 			{
@@ -3096,6 +3112,143 @@ class TestPaymentRequestV2Gateway(ERPNextTestSuite):
 		self.assertEqual(subscription_plan.qty, 1)
 		self.assertEqual(payment_request.reference_doctype, "Sales Invoice")
 		self.assertEqual(payment_request.reference_name, invoice_name)
+
+	def make_subscription_invoice(self, plans):
+		"""plans: {plan name: (payment gateway, payment account)}"""
+		for plan_name, (payment_gateway, payment_account) in plans.items():
+			# each plan needs its own item, since an invoice rejects the same item twice
+			item = make_item(f"{plan_name} Item", {"is_stock_item": 0}).name
+			create_plan(plan_name=plan_name, item=item, cost=900, currency="INR")
+			frappe.db.set_value(
+				"Subscription Plan",
+				plan_name,
+				{"payment_gateway": payment_gateway, "payment_account": payment_account},
+			)
+		subscription = create_subscription(
+			plans=[{"plan": plan_name, "qty": 1} for plan_name in plans],
+			start_date=nowdate(),
+			generate_invoice_at="Prepaid (bill at period start)",
+			submit_invoice=1,
+		)
+		return frappe.get_value(
+			"Sales Invoice", {"subscription": subscription.name, "docstatus": 1, "is_return": 0}, "name"
+		)
+
+	@change_settings("Accounts Settings", {"create_pr_in_draft_status": 0})
+	def test_payment_request_uses_subscription_plan_gateway(self):
+		invoice_name = self.make_subscription_invoice(
+			{"_Test Plan Own Gateway": ("_Test Gateway Subscription", "_Test Bank - _TC")}
+		)
+
+		payment_request = make_payment_request(
+			dt="Sales Invoice", dn=invoice_name, recipient_id="test@example.com", return_doc=1
+		)
+
+		self.assertEqual(payment_request.payment_gateway, "_Test Gateway Subscription")
+		self.assertEqual(payment_request.payment_account, "_Test Bank - _TC")
+		payment_request.insert()
+
+	@change_settings("Accounts Settings", {"create_pr_in_draft_status": 0})
+	def test_subscription_plan_without_gateway_uses_default_gateway(self):
+		invoice_name = self.make_subscription_invoice({"_Test Plan No Gateway": (None, None)})
+
+		payment_request = make_payment_request(
+			dt="Sales Invoice", dn=invoice_name, recipient_id="test@example.com", return_doc=1
+		)
+
+		self.assertEqual(payment_request.payment_gateway, "_Test Gateway")
+		payment_request.insert()
+
+	@change_settings("Accounts Settings", {"create_pr_in_draft_status": 0})
+	def test_plans_sharing_a_gateway_use_the_named_account(self):
+		invoice_name = self.make_subscription_invoice(
+			{
+				"_Test Plan Shared Gateway A": ("_Test Gateway Subscription", None),
+				"_Test Plan Shared Gateway B": ("_Test Gateway Subscription", "_Test Bank USD - _TC"),
+			}
+		)
+
+		payment_request = make_payment_request(
+			dt="Sales Invoice", dn=invoice_name, recipient_id="test@example.com", return_doc=1
+		)
+
+		self.assertEqual(payment_request.payment_gateway, "_Test Gateway Subscription")
+		self.assertEqual(payment_request.payment_account, "_Test Bank USD - _TC")
+		payment_request.insert()
+
+	def test_plans_with_different_gateways_are_rejected(self):
+		invoice_name = self.make_subscription_invoice(
+			{
+				"_Test Plan Gateway A": ("_Test Gateway", "_Test Bank - _TC"),
+				"_Test Plan Gateway B": ("_Test Gateway Subscription", "_Test Bank - _TC"),
+			}
+		)
+
+		self.assertRaisesRegex(
+			frappe.ValidationError,
+			"different payment gateways",
+			make_payment_request,
+			dt="Sales Invoice",
+			dn=invoice_name,
+			recipient_id="test@example.com",
+			return_doc=1,
+		)
+
+	@change_settings("Accounts Settings", {"create_pr_in_draft_status": 1})
+	def test_draft_payment_request_keeps_its_account_of_the_plan_gateway(self):
+		invoice_name = self.make_subscription_invoice(
+			{"_Test Plan Draft Account": ("_Test Gateway Subscription", None)}
+		)
+		draft = make_payment_request(
+			dt="Sales Invoice", dn=invoice_name, recipient_id="test@example.com", return_doc=1
+		)
+		# a plan without an account accepts any account of its gateway
+		draft.payment_account = "_Test Bank USD - _TC"
+		draft.save()
+
+		payment_request = make_payment_request(
+			dt="Sales Invoice", dn=invoice_name, recipient_id="test@example.com", return_doc=1
+		)
+
+		self.assertEqual(payment_request.name, draft.name)
+		self.assertEqual(payment_request.payment_account, "_Test Bank USD - _TC")
+
+	def test_company_must_match_reference_document(self):
+		si = create_sales_invoice()
+		# a caller-supplied company must not pick another company's gateway
+		self.assertRaisesRegex(
+			frappe.ValidationError,
+			"does not match the company",
+			make_payment_request,
+			dt="Sales Invoice",
+			dn=si.name,
+			recipient_id="test@example.com",
+			company="_Test Company 1",
+			return_doc=1,
+		)
+
+	@change_settings("Accounts Settings", {"create_pr_in_draft_status": 1})
+	def test_draft_payment_request_takes_subscription_plan_gateway(self):
+		invoice_name = self.make_subscription_invoice({"_Test Plan Draft Gateway": (None, None)})
+		draft = make_payment_request(
+			dt="Sales Invoice", dn=invoice_name, recipient_id="test@example.com", return_doc=1
+		)
+		self.assertEqual(draft.payment_gateway, "_Test Gateway")
+
+		frappe.db.set_value(
+			"Subscription Plan",
+			"_Test Plan Draft Gateway",
+			{"payment_gateway": "_Test Gateway Subscription", "payment_account": "_Test Bank - _TC"},
+		)
+		payment_request = make_payment_request(
+			dt="Sales Invoice", dn=invoice_name, recipient_id="test@example.com", return_doc=1
+		)
+
+		self.assertEqual(payment_request.name, draft.name)
+		self.assertEqual(
+			frappe.db.get_value("Payment Request", draft.name, "payment_gateway"),
+			"_Test Gateway Subscription",
+		)
 
 	def test_payment_request_without_subscription(self):
 		si = create_sales_invoice()
