@@ -691,7 +691,11 @@ class StockReservationEntry(Document):
 		total_reserved_qty = self.get_total_reserved_qty()
 
 		voucher_delivered_qty = 0
-		if self.voucher_type == "Sales Order":
+		# a limit scoped to the source row (see get_voucher_qty) does not cover the row's deliveries
+		if self.voucher_type == "Sales Order" and self.from_voucher_type not in [
+			"Stock Entry",
+			"Production Plan",
+		]:
 			voucher_detail_no = self.voucher_detail_no
 			is_packed_item = not frappe.db.exists("Sales Order Item", self.voucher_detail_no)
 			if is_packed_item:
