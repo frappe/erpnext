@@ -360,8 +360,6 @@ def item_query(
 		searched_fields.append("description")
 
 	candidates = get_item_search_candidates(txt, searched_fields)
-	if candidates == []:
-		return [] if as_dict else ()
 
 	barcode_condition = get_barcode_condition(item, search_str, candidates)
 	if barcode_condition is not None:
@@ -401,7 +399,9 @@ def item_query(
 		.offset(start)
 	)
 
-	if candidates:
+	if candidates is not None:
+		if not candidates:
+			return [] if as_dict else ()
 		query = query.where(item.name.isin(candidates))
 
 	if company:
@@ -414,12 +414,13 @@ def item_query(
 
 
 def get_barcode_condition(item, search_str, candidates):
+	if candidates == []:
+		return None
+
 	barcode = DocType("Item Barcode")
 	matches = frappe.qb.from_(barcode).select(barcode.parent).where(barcode.barcode.like(search_str))
-	if candidates:
-		matches = matches.where(barcode.parent.isin(candidates))
-
-	parents = matches.limit(BARCODE_MATCH_LIMIT + 1).run(pluck=True)
+	lookup = matches.where(barcode.parent.isin(candidates)) if candidates else matches
+	parents = lookup.limit(BARCODE_MATCH_LIMIT + 1).run(pluck=True)
 	if len(parents) > BARCODE_MATCH_LIMIT:
 		return item.name.isin(matches)
 
