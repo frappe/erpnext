@@ -4943,8 +4943,10 @@ class TestPurchaseReceipt(ERPNextTestSuite):
 		)
 		pr.insert()
 
-		with self.assertRaisesRegex(frappe.MandatoryError, "Row #2: Could not create a new Batch"):
+		with self.assertRaises(frappe.MandatoryError):
 			pr.submit()
+
+		self.assertIn("Row #2: Could not create a new Batch", frappe.get_message_log()[-1]["message"])
 
 	def test_rejecting_serial_numbers_after_the_package_was_built(self):
 		"""Rejecting material after the row already has a package tops that package up, so it still
