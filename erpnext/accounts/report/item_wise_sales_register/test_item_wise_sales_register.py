@@ -4,6 +4,7 @@ from frappe.utils import getdate, today
 from erpnext.accounts.doctype.sales_invoice.test_sales_invoice import create_sales_invoice
 from erpnext.accounts.report.item_wise_sales_register.item_wise_sales_register import execute
 from erpnext.accounts.test.accounts_mixin import AccountsTestMixin
+from erpnext.stock.doctype.item.test_item import make_item
 from erpnext.stock.doctype.stock_entry.stock_entry_utils import make_stock_entry
 from erpnext.tests.utils import ERPNextTestSuite
 
@@ -150,7 +151,9 @@ class TestItemWiseSalesRegister(ERPNextTestSuite, AccountsTestMixin):
 		self.assertEqual(self.get_grand_total_row(data)["percent_gt"], 0)
 
 	def test_grouped_report_includes_rows_without_item(self):
-		si = self.create_sales_invoice(do_not_submit=True)
+		# an item code must not collide with the grand total
+		item = make_item("total_row", {"is_stock_item": 0}).name
+		si = self.create_sales_invoice(item=item, do_not_submit=True)
 		si.append(
 			"items",
 			{
