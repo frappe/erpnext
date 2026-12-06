@@ -202,16 +202,15 @@ class BundleBatchStock:
 		if not entries:
 			return
 
+		sle = frappe.qb.DocType("Stock Ledger Entry")
 		ledger_creation = dict(
-			frappe.get_all(
-				"Stock Ledger Entry",
-				filters={
-					"serial_and_batch_bundle": ("in", list({d.parent for d in entries})),
-					"is_cancelled": 0,
-				},
-				fields=["serial_and_batch_bundle", "creation"],
-				as_list=True,
+			frappe.qb.from_(sle)
+			.select(sle.serial_and_batch_bundle, sle.creation)
+			.where(
+				sle.serial_and_batch_bundle.isin(list({d.parent for d in entries})) & (sle.is_cancelled == 0)
 			)
+			.for_update()
+			.run()
 		)
 		for d in entries:
 			d.creation = ledger_creation.get(d.parent, d.creation)
