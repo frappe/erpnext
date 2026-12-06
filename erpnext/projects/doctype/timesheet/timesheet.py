@@ -533,7 +533,8 @@ def get_projectwise_timesheet_data(
 	if from_time and to_time:
 		query = query.where(Date(tsd.from_time).between(from_time, to_time))
 
-	return query.orderby(tsd.from_time).run(as_dict=1)
+	# rows without a start time first, where MariaDB sorts NULLs
+	return query.orderby(tsd.from_time.isnotnull()).orderby(tsd.from_time).run(as_dict=1)
 
 
 @frappe.whitelist()
