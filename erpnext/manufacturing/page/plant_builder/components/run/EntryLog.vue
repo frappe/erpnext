@@ -7,16 +7,21 @@ const run = inject("run");
 const ICONS = {
 	Manufacture: "lucide-package-check",
 	"Material Transfer for Manufacture": "lucide-arrow-down-to-line",
+	"Material Consumption for Manufacture": "lucide-package-minus",
 };
+
+function titleOf(entry, finished) {
+	const stage = run.state.value.stages.find((s) => s.job_cards.includes(entry.job_card));
+	if (entry.purpose === "Manufacture") return __("Manufacture · {0}", [finished?.item_name || ""]);
+	if (entry.purpose === "Material Consumption for Manufacture")
+		return __("Consumption · {0}", [stage?.stage_name || ""]);
+	return __("Material Transfer · {0}", [stage?.stage_name || ""]);
+}
 
 const rows = computed(() =>
 	run.state.value.entries.map((entry) => {
 		const finished = entry.items.find((row) => row.is_finished_item);
-		const stage = run.state.value.stages.find((s) => s.job_cards.includes(entry.job_card));
-		const title =
-			entry.purpose === "Manufacture"
-				? __("Manufacture · {0}", [finished?.item_name || ""])
-				: __("Material Transfer · {0}", [stage?.stage_name || ""]);
+		const title = titleOf(entry, finished);
 		const detail = finished
 			? [`${fmt(finished.qty)} ${finished.uom}`, finished.batch_ids.join(", ")]
 					.filter(Boolean)
