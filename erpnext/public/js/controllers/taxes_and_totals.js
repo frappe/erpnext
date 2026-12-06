@@ -1174,6 +1174,7 @@ erpnext.taxes_and_totals = class TaxesAndTotals extends erpnext.stock.StockContr
 
 		if (this.frm.doc.write_off_outstanding_amount_automatically) {
 			this.frm.doc.write_off_amount = 0;
+			this.frm.doc.base_write_off_amount = 0;
 		}
 
 		this.calculate_outstanding_amount(update_paid_amount);
@@ -1419,8 +1420,12 @@ erpnext.taxes_and_totals = class TaxesAndTotals extends erpnext.stock.StockContr
 
 	calculate_write_off_amount() {
 		if (this.frm.doc.write_off_outstanding_amount_automatically) {
+			// without a match, the outstanding is in company currency
+			let in_invoice_currency = this.frm.doc.party_account_currency == this.frm.doc.currency;
 			this.frm.doc.write_off_amount = flt(
-				this.frm.doc.outstanding_amount,
+				in_invoice_currency
+					? this.frm.doc.outstanding_amount
+					: this.frm.doc.outstanding_amount / this.frm.doc.conversion_rate,
 				precision("write_off_amount")
 			);
 			this.frm.doc.base_write_off_amount = flt(
