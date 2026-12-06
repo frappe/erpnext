@@ -12,10 +12,10 @@ frappe.listview_settings["Work Order"] = {
 	filters: [["status", "!=", "Stopped"]],
 	get_indicator: function (doc) {
 		if (doc.status === "Submitted") {
-			return [__("Not Started"), "orange", "status,=,Submitted"];
+			return [__("Not Started", null, "Work Order"), "orange", "status,=,Submitted"];
 		} else {
 			return [
-				__(doc.status),
+				__(doc.status, null, "Work Order"),
 				{
 					Draft: "red",
 					Stopped: "red",
