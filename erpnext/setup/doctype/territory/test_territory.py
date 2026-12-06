@@ -5,7 +5,6 @@ from copy import deepcopy
 from unittest.mock import patch
 
 import frappe
-from frappe.client import get, get_list
 from frappe.modules.utils import sync_customizations_for_doctype
 from frappe.permissions import reset_perms, setup_custom_perms
 from frappe.utils.nestedset import get_root_of
@@ -71,12 +70,12 @@ class TestTerritory(ERPNextTestSuite):
 		with self.set_user(self.customer):
 			self.assertEqual(frappe.get_cached_value("User", self.customer, "user_type"), "Website User")
 			self.assertEqual(
-				get_list("Territory", filters={"name": self.territory.name}),
+				frappe.get_list("Territory", filters={"name": self.territory.name}),
 				[{"name": self.territory.name}],
 			)
-			self.assertRaises(frappe.PermissionError, get, "Territory", self.territory.name)
+			self.assertRaises(frappe.PermissionError, frappe.read_doc, "Territory", self.territory.name)
 			self.assertEqual(
-				get_list(
+				frappe.get_list(
 					"Territory",
 					fields=["name", "targets.target_amount"],
 					filters={"name": self.territory.name},
@@ -107,7 +106,7 @@ class TestTerritory(ERPNextTestSuite):
 	def test_sales_roles_can_print_internal_fields(self):
 		for user in (self.sales_user, self.customer_sales_user):
 			with self.subTest(user=user), self.set_user(user):
-				self.assertEqual(get("Territory", self.territory.name)["name"], self.territory.name)
+				self.assertEqual(frappe.read_doc("Territory", self.territory.name).name, self.territory.name)
 				body = self.print_context()["body"]
 				self.assertIn(self.manager.name, body)
 				self.assertIn(self.territory.targets[0].get_formatted("target_amount"), body)
@@ -138,7 +137,8 @@ class TestTerritory(ERPNextTestSuite):
 		with self.set_user(self.customer):
 			self.assertRaises(frappe.PermissionError, self.print_context)
 			self.assertEqual(
-				get_list("Territory", filters={"name": self.territory.name}), [{"name": self.territory.name}]
+				frappe.get_list("Territory", filters={"name": self.territory.name}),
+				[{"name": self.territory.name}],
 			)
 		self.assertEqual(self.territory.reload().as_dict(), before)
 
