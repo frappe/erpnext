@@ -159,6 +159,7 @@ class WorkOrder(Document):
 		sales_order_item: DF.Data | None
 		scrap_warehouse: DF.Link | None
 		secondary_items: DF.Table[WorkOrderAdditionalItem]
+		skip_semi_finished_goods: DF.Check
 		skip_transfer: DF.Check
 		source_warehouse: DF.Link | None
 		status: DF.Literal[
