@@ -272,7 +272,7 @@ class Batch(Document):
 
 def on_doctype_update():
 	SerialBatchIdentity("Batch").add_unique_constraint()
-	for field in ("name", "batch_id"):
+	for field in ("name", "batch_id", "item"):
 		frappe.db.add_index("Batch", [field], using="gin_trgm")
 
 
