@@ -2939,6 +2939,34 @@ class TestJobCard(FrappeTestCase):
 		self.assertEqual(stock_entry.process_loss_qty, 2)
 		self.assertEqual([row.qty for row in stock_entry.items if row.item_code == "JC Loss Scrap"], [3])
 
+	@change_settings(
+		"Manufacturing Settings",
+		{"backflush_raw_materials_based_on": "BOM", "overproduction_percentage_for_work_order": 100},
+	)
+	def test_overproduction_past_job_card_qty_gets_no_job_card_scrap_items(self):
+		stock_entry = self.make_job_card_scrap_entry(completed_qty=10)
+		stock_entry.submit()
+		overproduction = frappe.get_doc(
+			make_stock_entry_for_work_order(stock_entry.work_order, "Manufacture", 1)
+		)
+		self.assertFalse([row for row in overproduction.items if row.item_code == "JC Loss Scrap"])
+
+	@change_settings(
+		"Manufacturing Settings",
+		{"backflush_raw_materials_based_on": "BOM", "overproduction_percentage_for_work_order": 100},
+	)
+	def test_overproduction_gets_only_the_job_card_scrap_items_left(self):
+		stock_entry = self.make_job_card_scrap_entry(completed_qty=10)
+		stock_entry.fg_completed_qty = 5
+		stock_entry.get_items()
+		stock_entry.submit()
+		# 5 left on the Job Card, 5 past it
+		overproduction = frappe.get_doc(
+			make_stock_entry_for_work_order(stock_entry.work_order, "Manufacture", 10)
+		)
+		# the Job Card recorded 3 and the first entry booked 2
+		self.assertEqual([row.qty for row in overproduction.items if row.item_code == "JC Loss Scrap"], [1])
+
 	def make_job_card_scrap_entry(self, completed_qty, process_loss_percentage=0):
 		"""Manufacture entry for 10 after a Job Card records 3 scrap."""
 		from erpnext.manufacturing.doctype.operation.test_operation import make_operation
