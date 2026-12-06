@@ -4,6 +4,7 @@ from frappe.utils import getdate, today
 from erpnext.accounts.doctype.sales_invoice.test_sales_invoice import create_sales_invoice
 from erpnext.accounts.report.item_wise_sales_register.item_wise_sales_register import execute
 from erpnext.accounts.test.accounts_mixin import AccountsTestMixin
+from erpnext.stock.doctype.item.test_item import make_item
 from erpnext.stock.doctype.stock_entry.stock_entry_utils import make_stock_entry
 from erpnext.tests.utils import ERPNextTestSuite
 
@@ -148,6 +149,33 @@ class TestItemWiseSalesRegister(ERPNextTestSuite, AccountsTestMixin):
 
 		self.assertEqual(self.get_grand_total_row(data)["total"], 0)
 		self.assertEqual(self.get_grand_total_row(data)["percent_gt"], 0)
+
+	def test_grouped_report_includes_rows_without_item(self):
+		# an item code must not collide with the grand total
+		item = make_item("total_row", {"is_stock_item": 0}).name
+		si = self.create_sales_invoice(item=item, do_not_submit=True)
+		si.append(
+			"items",
+			{
+				"item_name": "Installation",
+				"description": "Installation",
+				"qty": 1,
+				"rate": 50,
+				"uom": "Nos",
+				"conversion_factor": 1,
+				"income_account": si.items[0].income_account,
+				"cost_center": self.cost_center,
+			},
+		)
+		si.save().submit()
+
+		filters = frappe._dict(
+			from_date=today(), to_date=today(), company=self.company, customer=self.customer, group_by="Item"
+		)
+		subtotals = [row for row in execute(filters)[1] if row.get("bold")]
+
+		self.assertCountEqual([row["total"] for row in subtotals if row["invoice"] != "Total"], [50, 100])
+		self.assertEqual(next(row["total"] for row in subtotals if row["invoice"] == "Total"), 150)
 
 	def test_tax_columns_are_split_by_account(self):
 		self.create_sales_invoice(
