@@ -7,7 +7,6 @@ import json
 import frappe
 from frappe import _
 from frappe.model.document import Document
-from frappe.query_builder import Order
 from frappe.query_builder.functions import Coalesce, Concat, Date, Round
 from frappe.utils import add_to_date, cint, cstr, flt, formatdate, get_datetime, getdate
 from frappe.utils.deprecations import deprecated
@@ -535,7 +534,7 @@ def get_projectwise_timesheet_data(
 		query = query.where(Date(tsd.from_time).between(from_time, to_time))
 
 	# rows without a start time first, where MariaDB sorts NULLs
-	return query.orderby(tsd.from_time.isnull(), order=Order.desc).orderby(tsd.from_time).run(as_dict=1)
+	return query.orderby(tsd.from_time.isnotnull()).orderby(tsd.from_time).run(as_dict=1)
 
 
 @frappe.whitelist()

@@ -5,7 +5,6 @@
 
 import frappe
 from frappe import _
-from frappe.query_builder import Order
 from frappe.utils import flt, getdate, parse_json
 
 
@@ -93,7 +92,7 @@ class DeliveryScheduleService:
 			.select(schedule.name, schedule.qty)
 			.where((schedule.sales_order_item == child_row.name) & (schedule.sales_order == self.doc.name))
 			# undated schedules first, where MariaDB sorts NULLs
-			.orderby(schedule.delivery_date.isnull(), order=Order.desc)
+			.orderby(schedule.delivery_date.isnotnull())
 			.orderby(schedule.delivery_date)
 			.orderby(schedule.creation)
 			.run(as_dict=True)

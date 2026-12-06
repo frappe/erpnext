@@ -6,7 +6,6 @@ import math
 import frappe
 from frappe import _, bold
 from frappe.model.document import Document
-from frappe.query_builder import Order
 from frappe.query_builder.functions import IfNull
 from frappe.utils import add_days, flt, get_link_to_form, getdate, parse_json
 
@@ -362,8 +361,7 @@ class MasterProductionSchedule(Document):
 				& (so_item.closed == 0)
 			)
 			.orderby(doctype.sales_order_item)
-			# undated schedules first, where MariaDB sorts NULLs
-			.orderby(doctype.delivery_date.isnull(), order=Order.desc)
+			.orderby(doctype.delivery_date.isnotnull())  # undated rows first on every database
 			.orderby(doctype.delivery_date)
 		)
 
