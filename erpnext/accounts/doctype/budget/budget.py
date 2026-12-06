@@ -5,7 +5,7 @@
 import frappe
 from frappe import _
 from frappe.model.document import Document
-from frappe.query_builder import Criterion
+from frappe.query_builder import Case, Criterion
 from frappe.query_builder.functions import Coalesce, Sum
 from frappe.utils import add_months, flt, fmt_money, get_last_day, getdate
 from frappe.utils.data import get_first_day
@@ -788,11 +788,7 @@ def get_ordered_amount(params):
 		frappe.qb.from_(child)
 		.join(parent)
 		.on(parent.name == child.parent)
-		.select(
-			Coalesce(Sum((child.amount - child.billed_amt) * Coalesce(parent.conversion_rate, 1)), 0).as_(
-				"amount"
-			)
-		)
+		.select(Coalesce(Sum(get_unbilled_order_amount(child, parent)), 0).as_("amount"))
 		.where(
 			(parent.docstatus == 1)
 			& (child.amount > child.billed_amt)
@@ -804,6 +800,18 @@ def get_ordered_amount(params):
 	)
 
 	return data[0][0] if data else 0
+
+
+def get_unbilled_order_amount(item, order):
+	"""Unbilled share of a Purchase Order row's net amount in company currency, as the invoice books
+	the expense after the order's additional discount. A row without amount, which a return can leave
+	billed below zero, keeps its unbilled amount at the order's exchange rate."""
+	unbilled = item.amount - Coalesce(item.billed_amt, 0)
+	return (
+		Case()
+		.when(item.amount == 0, unbilled * Coalesce(order.conversion_rate, 1))
+		.else_(unbilled * Coalesce(item.base_net_amount, 0) / item.amount)
+	)
 
 
 def get_other_condition(params, child, parent, for_doc):
