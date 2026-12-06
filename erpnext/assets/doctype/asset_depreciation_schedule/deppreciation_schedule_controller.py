@@ -53,10 +53,7 @@ class DepreciationScheduleController(StraightLineMethod, WDVMethod):
 			if self.skip_row:
 				continue
 
-			self.has_fiscal_year_changed(row_idx)
-			if self.fiscal_year_changed:
-				self.yearly_opening_wdv = self.pending_depreciation_amount
-
+			self.set_yearly_opening_wdv(row_idx)
 			self.get_prev_depreciation_amount(row_idx)
 
 			self.schedule_date = self.get_next_schedule_date(row_idx)
@@ -148,7 +145,7 @@ class DepreciationScheduleController(StraightLineMethod, WDVMethod):
 		self.depreciation_amount = 0
 		self.prev_per_day_depr = True
 		self.prev_depreciation_amount = 0
-		self.current_fiscal_year_end_date = None
+		self.current_fiscal_year_start_date = None
 		self.yearly_opening_wdv = self.pending_depreciation_amount
 		self.get_number_of_pending_months()
 		self.get_final_number_of_depreciations()
@@ -362,21 +359,27 @@ class DepreciationScheduleController(StraightLineMethod, WDVMethod):
 		else:
 			self.total_pending_years = self.pending_months / 12
 
-	def has_fiscal_year_changed(self, row_idx):
-		self.fiscal_year_changed = False
-
+	def set_yearly_opening_wdv(self, row_idx):
 		schedule_date = get_last_day(
 			add_months(
 				self.fb_row.depreciation_start_date, row_idx * cint(self.fb_row.frequency_of_depreciation)
 			)
 		)
+		fy_start_date = self.get_fiscal_year(schedule_date)[0]
+		if fy_start_date == self.current_fiscal_year_start_date:
+			return
 
-		if not self.current_fiscal_year_end_date:
-			self.current_fiscal_year_end_date = self.get_fiscal_year(self.fb_row.depreciation_start_date)[1]
-			self.fiscal_year_changed = True
-		elif getdate(schedule_date) > getdate(self.current_fiscal_year_end_date):
-			self.current_fiscal_year_end_date = add_years(self.current_fiscal_year_end_date, 1)
-			self.fiscal_year_changed = True
+		self.current_fiscal_year_start_date = fy_start_date
+		self.yearly_opening_wdv = self.get_fiscal_year_opening_value(fy_start_date)
+
+	def get_fiscal_year_opening_value(self, fy_start_date):
+		# a reschedule can start mid-year: add back what is already booked since the year start
+		booked_in_year = sum(
+			flt(row.depreciation_amount)
+			for row in self.schedules_before_clearing
+			if row.journal_entry and getdate(row.schedule_date) >= getdate(fy_start_date)
+		)
+		return flt(self.pending_depreciation_amount) + booked_in_year
 
 	def get_prev_depreciation_amount(self, row_idx):
 		if row_idx > 1:
