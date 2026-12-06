@@ -422,6 +422,28 @@ class TestPricingRule(FrappeTestCase):
 
 		self.assertEqual(details.discount_percentage, 10)
 
+	def test_min_amount_in_rule_currency(self):
+		item = make_box_item_with_pricing_rule(min_amt=50)
+
+		# 2 USD at 50 is 100 INR, above the rule's 50 INR
+		self.assertEqual(make_usd_invoice(item.name).items[0].discount_percentage, 10)
+
+	def test_cumulative_min_amount_in_rule_currency(self):
+		item = make_box_item_with_pricing_rule(
+			is_cumulative=1,
+			min_amt=1000,
+			valid_from=add_days(today(), -30),
+			valid_upto=add_days(today(), 30),
+		).name
+
+		# 800 INR sold + 2 USD at 50 is 900 INR
+		create_sales_invoice(item_code=item, qty=8)
+		self.assertEqual(make_usd_invoice(item).items[0].discount_percentage, 0)
+
+		# 900 INR sold (1 USD at 100 among it) + 2 USD at 50 is 1000 INR
+		make_usd_invoice(item, conversion_rate=100).submit()
+		self.assertEqual(make_usd_invoice(item).items[0].discount_percentage, 10)
+
 	def test_pricing_rule_max_qty_in_rule_uom_with_conversion_factor_float_precision(self):
 		item = make_box_item_with_pricing_rule(uom="Box", min_qty=0.5, max_qty=0.57)
 
@@ -2315,6 +2337,22 @@ def get_box_item_details(item_code):
 			qty=0.57,
 		)
 	)
+
+
+def make_usd_invoice(item_code, conversion_rate=50):
+	si = create_sales_invoice(
+		item_code=item_code,
+		customer="_Test Customer USD",
+		debit_to="_Test Receivable USD - _TC",
+		currency="USD",
+		conversion_rate=conversion_rate,
+		do_not_save=True,
+	)
+	si.selling_price_list = "_Test Price List"
+	# the item is priced 100 INR
+	si.items[0].price_list_rate = 100 / conversion_rate
+	si.items[0].rate = None
+	return si.insert()
 
 
 def make_item_price(item, price_list_name, item_price):
