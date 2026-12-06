@@ -90,16 +90,22 @@ class PlantRunState:
 			planned_minutes=flt(operation.time_in_mins),
 			phase=phase,
 			breakdown=self.get_breakdown(card),
-			can_start=bool(phase == "waiting" and card and card.docstatus == 0 and self.flow.has_input(idx)),
+			can_start=bool(phase == "waiting" and card and card.docstatus == 0 and self.flow.can_start(idx)),
 			lot=len(cards),
 			job_card=card,
 			job_cards=[row.name for row in cards],
 			worked_seconds=sum(row.worked_seconds for row in cards),
 			inputs=self.flow.get_inputs(idx),
+			waits_for=self.get_earlier_stage_names(idx),
 			items=self.get_stage_items(idx, card),
 			output=self.get_output(stage, cards, card),
 			quality=get_quality(card),
 		)
+
+	def get_earlier_stage_names(self, idx):
+		if not self.flow.waits_for_earlier_stages(idx) or self.flow.has_input(idx):
+			return []
+		return [row.stage_name for row in self.flow.get_earlier_stages(idx)]
 
 	def get_breakdown(self, card):
 		if not card or card.docstatus != 0 or not card.is_paused:
@@ -113,8 +119,9 @@ class PlantRunState:
 			return "done"
 		if not card or card.docstatus == 1 or not card.started_at:
 			return "waiting"
-		if not any(flt(row.transferred_qty) for row in card.materials):
-			return "ready"
+		if card.materials and not card.skip_material_transfer:
+			if not any(flt(row.transferred_qty) for row in card.materials):
+				return "ready"
 		return "processing"
 
 	def get_stage_items(self, idx, card):
@@ -149,22 +156,35 @@ class PlantRunState:
 
 	def get_output(self, stage, cards, card):
 		done = [row for row in cards if row.docstatus == 1]
+		is_open = card and card.docstatus == 0
 		return frappe._dict(
 			item_code=stage.output_item,
 			item_name=frappe.get_cached_value("Item", stage.output_item, "item_name"),
-			uom=frappe.get_cached_value("Item", stage.output_item, "stock_uom"),
-			weight_factor=flt(self.plan.weight_factors.get(stage.output_item)),
-			planned_qty=flt(card.for_quantity) if card and card.docstatus == 0 else stage.output_qty,
+			uom=frappe.get_cached_value("Item", stage.count_item, "stock_uom"),
+			carries_cost=stage.carries_cost,
+			weight_factor=self.get_output_weight_factor(stage),
+			planned_qty=self.get_planned_qty(stage, card) if is_open else stage.output_qty,
 			expected_qty=self.get_expected_qty(stage, card),
 			done_qty=self.flow.get_done_qty(stage.idx),
 			completed_qty=sum(flt(row.total_completed_qty) for row in done),
 			process_loss_qty=sum(flt(row.process_loss_qty) for row in done),
 		)
 
+	def get_output_weight_factor(self, stage):
+		if stage.carries_cost:
+			return 1 / self.plan.weight_per_unit if self.plan.weight_per_unit else 0
+		return flt(self.plan.weight_factors.get(stage.output_item))
+
+	def get_planned_qty(self, stage, card):
+		return flt(card.for_quantity) if card.materials else self.get_expected_qty(stage, card)
+
 	def get_expected_qty(self, stage, card):
 		if not card or card.docstatus != 0:
 			return 0
-		return self.flow.get_planned_output(stage.idx, self.flow.get_card_share(stage.idx, card))
+		expected = self.flow.get_planned_output(stage.idx, self.flow.get_card_share(stage.idx, card))
+		if card.skip_material_transfer or any(flt(row.transferred_qty) for row in card.materials):
+			return min(expected, flt(card.for_quantity))
+		return expected
 
 	def get_entries(self):
 		entry = frappe.qb.DocType("Stock Entry")

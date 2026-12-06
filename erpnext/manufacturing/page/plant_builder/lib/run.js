@@ -16,7 +16,8 @@ export function useRun(workOrder) {
 		review: {},
 		actual: {},
 		output: {},
-		rejected: {},
+		lossQty: {},
+		pendingQty: {},
 		readings: {},
 		seeded: {},
 		preview: {},
@@ -100,7 +101,7 @@ export function useRun(workOrder) {
 	function seedLocal(data) {
 		data.stages.forEach((stage) => {
 			const waiting = stage.inputs.map((row) => row.waiting_qty).join();
-			const key = `${stage.job_card?.name}:${stage.phase}:${waiting}`;
+			const key = `${stage.job_card?.name}:${stage.phase}:${waiting}:${stage.output.expected_qty}`;
 			if (local.seeded[stage.idx] === key) return;
 			local.seeded[stage.idx] = key;
 			local.picks[stage.idx] = {};
@@ -115,7 +116,11 @@ export function useRun(workOrder) {
 			local.replan[stage.idx] = true;
 			if (stage.phase === "ready") schedulePreview(stage, 0);
 			local.output[stage.idx] = stage.output.expected_qty || stage.output.planned_qty;
-			local.rejected[stage.idx] = 0;
+			local.lossQty[stage.idx] = 0;
+			local.pendingQty[stage.idx] = round(
+				Math.max(num(stage.output.planned_qty) - num(local.output[stage.idx]), 0),
+				3
+			);
 			if (stage.quality) {
 				local.readings[stage.idx] = Object.fromEntries(
 					stage.quality.parameters.map((p) => [p.specification, ""])
@@ -200,7 +205,8 @@ export function useRun(workOrder) {
 		await act("produce_output", {
 			job_card: stage.job_card.name,
 			output_qty: local.output[stage.idx],
-			rejected_qty: local.rejected[stage.idx],
+			pending_qty: num(local.pendingQty[stage.idx]),
+			process_loss_qty: num(local.lossQty[stage.idx]),
 			readings,
 		});
 		delete local.review[stage.idx];
