@@ -2160,7 +2160,7 @@ class TestDepreciationBasics(AssetSetup):
 
 		self.assertRaises(frappe.ValidationError, asset.save)
 
-	def test_depreciation_start_date_is_before_available_for_use_date(self):
+	def test_depreciation_start_date_against_available_for_use_date(self):
 		asset = create_asset(
 			item_code="Macbook Pro",
 			calculate_depreciation=1,
@@ -2172,6 +2172,13 @@ class TestDepreciationBasics(AssetSetup):
 		)
 
 		self.assertRaises(frappe.ValidationError, asset.save)
+
+		# a whole period after it would stretch the asset's life
+		asset.finance_books[0].depreciation_start_date = "2021-12-31"
+		self.assertRaises(frappe.ValidationError, asset.save)
+
+		asset.finance_books[0].depreciation_start_date = "2020-12-31"
+		asset.save()
 
 	def test_finance_books_are_present_if_calculate_depreciation_is_enabled(self):
 		asset = create_asset(item_code="Macbook Pro", do_not_save=1)
