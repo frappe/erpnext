@@ -104,3 +104,80 @@ class TestCurrencyExchangeSettings(UnitTestCase):
 			frappe.local.conf.db_name = "site_two"
 			self.assertEqual(get_exchange_rate("USD", "INR", "2026-01-01"), 90)
 			self.assertEqual(request.call_count, 2)
+
+	def test_validation_uses_default_company_currency_and_list_result_keys(self):
+		# Bank of Canada style provider: only quotes rates into CAD and returns them inside a list.
+		settings = frappe.get_doc(
+			{
+				"doctype": "Currency Exchange Settings",
+				"service_provider": "Custom",
+				"api_endpoint": "https://example.com/FX{from_currency}{to_currency}/json",
+				"req_params": [{"key": "start_date", "value": "{transaction_date}"}],
+				"result_key": [
+					{"key": "observations"},
+					{"key": "0"},
+					{"key": "FX{from_currency}{to_currency}"},
+					{"key": "v"},
+				],
+			}
+		)
+		module = "erpnext.accounts.doctype.currency_exchange_settings.currency_exchange_settings"
+		with (
+			patch(f"{module}.erpnext.get_default_currency", return_value="CAD"),
+			patch("requests.get") as request,
+		):
+			request.return_value.url = "https://example.com/FXUSDCAD/json"
+			request.return_value.json.return_value = {"observations": [{"FXUSDCAD": {"v": "1.4257"}}]}
+			response, value = settings.validate_parameters()
+			settings.validate_result(response, value)
+
+		self.assertEqual(request.call_args.args[0], "https://example.com/FXUSDCAD/json")
+
+		with patch(f"{module}.erpnext.get_default_currency", return_value="USD"):
+			args = settings.get_test_args()
+		self.assertEqual((args["from_currency"], args["to_currency"]), ("EUR", "USD"))
+
+	def get_custom_settings(self, **kwargs):
+		return frappe.get_doc(
+			{
+				"doctype": "Currency Exchange Settings",
+				"service_provider": "Custom",
+				"api_endpoint": "https://example.com/json",
+				"req_params": [],
+				"result_key": [{"key": "observations"}, {"key": "0"}, {"key": "v"}],
+				"url": "https://example.com/old",
+				**kwargs,
+			}
+		)
+
+	def test_failed_provider_check_warns_without_blocking_save(self):
+		import requests
+
+		not_found = requests.Response()
+		not_found.status_code = 404
+		not_found.reason = "Not Found"
+		not_found.url = "https://example.com/json?access_key=secret"
+		no_rate_today = Mock(text='{"observations": []}')
+		no_rate_today.json.return_value = {"observations": []}
+
+		for case in (
+			{"return_value": no_rate_today},
+			{"return_value": not_found},
+			{"side_effect": requests.ConnectionError("https://example.com/json?access_key=secret")},
+		):
+			with (
+				self.subTest(case=case),
+				patch.object(frappe, "in_test", False),
+				patch.object(frappe, "msgprint") as msgprint,
+				patch("requests.get", **case),
+			):
+				settings = self.get_custom_settings()
+				settings.validate()
+				msgprint.assert_called_once()
+				self.assertNotIn("secret", msgprint.call_args.args[0])
+				self.assertFalse(settings.url)
+
+	def test_disabled_settings_skip_provider_check(self):
+		with patch.object(frappe, "in_test", False), patch("requests.get") as request:
+			self.get_custom_settings(disabled=1).validate()
+		request.assert_not_called()
