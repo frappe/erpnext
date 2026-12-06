@@ -22,13 +22,8 @@ frappe.listview_settings["Sales Order"] = {
 		} else if (doc.status === "Completed") {
 			return [__("Completed", null, "Sales Order"), "green", "status,=,Completed"];
 		} else if (doc.advance_payment_status === "Requested") {
-<<<<<<< HEAD
-			return [__("To Pay"), "gray", "advance_payment_status,=,Requested"];
-		} else if (!doc.skip_delivery_note && flt(doc.per_delivered) < 100) {
-=======
 			return [__("To Pay", null, "Sales Order"), "gray", "advance_payment_status,=,Requested"];
-		} else if (flt(doc.per_delivered) < 100 && !doc.skip_delivery_note) {
->>>>>>> 5cb0e84 (fix: pass DocType as translation context in list view indicators)
+		} else if (!doc.skip_delivery_note && flt(doc.per_delivered) < 100) {
 			if (frappe.datetime.get_diff(doc.delivery_date) < 0) {
 				// not delivered & overdue
 				return [
@@ -64,17 +59,13 @@ frappe.listview_settings["Sales Order"] = {
 			flt(doc.per_billed) < 100
 		) {
 			// to bill
-<<<<<<< HEAD
-			return [__("To Bill"), "orange", "per_delivered,=,100|per_billed,<,100|status,!=,Closed"];
-		} else if (doc.skip_delivery_note && flt(doc.per_billed) < 100) {
-			return [__("To Bill"), "orange", "per_billed,<,100|status,!=,Closed"];
-=======
 			return [
 				__("To Bill", null, "Sales Order"),
 				"orange",
 				"per_delivered,=,100|per_billed,<,100|status,!=,Closed",
 			];
->>>>>>> 5cb0e84 (fix: pass DocType as translation context in list view indicators)
+		} else if (doc.skip_delivery_note && flt(doc.per_billed) < 100) {
+			return [__("To Bill", null, "Sales Order"), "orange", "per_billed,<,100|status,!=,Closed"];
 		}
 	},
 	onload: function (listview) {

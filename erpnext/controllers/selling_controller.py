@@ -1105,17 +1105,8 @@ class SellingController(StockController):
 
 		if not self.get("is_internal_customer") and any(d.get("target_warehouse") for d in items):
 			msg = _("Target Warehouse is set for some items but the customer is not an internal customer.")
-<<<<<<< HEAD
 			msg += " " + _("This {} will be treated as material transfer.").format(_(self.doctype))
-			frappe.msgprint(msg, title="Internal Transfer", alert=True)
-=======
-			msg += " " + _("This {0} will be treated as material transfer.").format(_(self.doctype))
-<<<<<<< HEAD
-			frappe.msgprint(msg, title=_("Internal Transfer"), alert=True)
->>>>>>> 2a2a57f (fix: translate dialog titles, buttons and alert titles)
-=======
 			frappe.msgprint(msg, alert=True)
->>>>>>> 3ae0a37 (fix: drop unused title from internal transfer alert)
 
 	def validate_items(self):
 		# validate items to see if they have is_sales_item enabled
