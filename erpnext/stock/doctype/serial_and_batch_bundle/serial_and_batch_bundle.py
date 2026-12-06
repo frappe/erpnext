@@ -351,10 +351,8 @@ class SerialandBatchBundle(Document):
 def on_doctype_update():
 	if frappe.db.db_type == "postgres":
 		# Bundle-direct lookups (get_ledgers_from_serial_batch_bundle, get_picked_*) always filter
-		# `is_cancelled = 0` and scope by voucher_no or item_code+warehouse -- none of which the parent
-		# bundle is otherwise indexed on (only voucher_type/voucher_detail_no are). Partial indexes keep
-		# only the active bundles. Postgres-only (`where` is a no-op on MariaDB, and MariaDB's optimizer
-		# ignores partial predicates anyway).
+		# `is_cancelled = 0` and scope by voucher_no or item_code+warehouse. Partial indexes keep
+		# only the active bundles. Postgres-only (`where` is a no-op on MariaDB).
 		frappe.db.add_index(
 			"Serial and Batch Bundle",
 			["voucher_no"],
@@ -367,7 +365,6 @@ def on_doctype_update():
 			index_name="sabb_active_item_wh",
 			where="is_cancelled = 0",
 		)
-		return
 
 	frappe.db.add_index("Serial and Batch Bundle", ["voucher_no", "voucher_type"])
 
