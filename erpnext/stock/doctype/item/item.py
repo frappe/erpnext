@@ -2137,10 +2137,5 @@ def get_default_warehouse_for_opening_stock(item, company: str, warehouse: str |
 
 
 def on_doctype_update():
-	if frappe.db.db_type == "postgres":
-		# The Item link-search (erpnext.controllers.queries.item_query) filters
-		# `item_code/item_name LIKE '%txt%'` -- a leading-wildcard LIKE no btree can serve. pg_trgm
-		# GIN indexes accelerate it. Item is read-heavy/write-light master data, so GIN maintenance
-		# cost is negligible. Postgres-only (`using` is a no-op on MariaDB, which has its own FULLTEXT).
-		frappe.db.add_index("Item", ["item_code"], using="gin_trgm")
-		frappe.db.add_index("Item", ["item_name"], using="gin_trgm")
+	for field in ("name", "item_code", "item_name", "item_group", "description", "customer_code"):
+		frappe.db.add_index("Item", [field], using="gin_trgm")
