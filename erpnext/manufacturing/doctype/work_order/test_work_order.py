@@ -6712,6 +6712,41 @@ class TestWorkOrder(ERPNextTestSuite):
 		self.assertEqual({row.idx: row.stock_reserved_qty for row in reserved_qty}, {1: 0, 2: 3})
 
 	@ERPNextTestSuite.change_settings("Stock Settings", {"enable_stock_reservation": 1})
+	def test_finished_good_is_reserved_for_a_partly_delivered_sales_order_row(self):
+		from erpnext.selling.doctype.sales_order.mapper import make_delivery_note
+
+		source_warehouse = "Stores - _TC"
+		fg_warehouse = "_Test Warehouse 1 - _TC"
+		fg_item = make_item(
+			"Test Partly Delivered Reservation FG",
+			{"is_stock_item": 1, "uoms": [{"uom": "Box", "conversion_factor": 12}]},
+		).name
+		rm_item = make_item("Test Partly Delivered Reservation RM", {"is_stock_item": 1}).name
+		test_stock_entry.make_stock_entry(item_code=rm_item, target=source_warehouse, qty=24, basic_rate=10)
+		test_stock_entry.make_stock_entry(item_code=fg_item, target=fg_warehouse, qty=12, basic_rate=10)
+		make_bom(item=fg_item, raw_materials=[rm_item], source_warehouse=source_warehouse)
+
+		sales_order = make_sales_order(item_code=fg_item, qty=2, uom="Box", warehouse=fg_warehouse)
+		delivery_note = make_delivery_note(sales_order.name)
+		delivery_note.items[0].qty = 1
+		delivery_note.submit()
+
+		wo = make_wo_order_test_record(
+			item=fg_item,
+			qty=24,
+			reserve_stock=1,
+			source_warehouse=source_warehouse,
+			sales_order=sales_order.name,
+		)
+		frappe.get_doc(make_stock_entry(wo.name, "Material Transfer for Manufacture", 24)).submit()
+		frappe.get_doc(make_stock_entry(wo.name, "Manufacture", 24)).submit()
+
+		# 2 Box ordered and 1 Box delivered leaves 12 units to reserve
+		self.assertEqual(
+			frappe.db.get_value("Sales Order Item", sales_order.items[0].name, "stock_reserved_qty"), 12
+		)
+
+	@ERPNextTestSuite.change_settings("Stock Settings", {"enable_stock_reservation": 1})
 	def test_stock_reservation_for_batched_raw_material(self):
 		from erpnext.stock.doctype.stock_entry.stock_entry_utils import (
 			make_stock_entry as make_stock_entry_test_record,
