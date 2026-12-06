@@ -25,6 +25,7 @@
   "operations_section_section",
   "with_operations",
   "track_semi_finished_goods",
+  "formula_tolerance",
   "column_break_23",
   "transfer_material_against",
   "routing",
@@ -784,6 +785,15 @@
    "fieldtype": "Select",
    "label": "Based On",
    "options": "\nBOM\nMaterial Transferred for Manufacture",
+   "show_description_on_click": 1
+  },
+  {
+   "depends_on": "track_semi_finished_goods",
+   "description": "How far, in percent, the quantity used of each raw material can be from this BOM when a stage runs in the Plant Builder.",
+   "fieldname": "formula_tolerance",
+   "fieldtype": "Percent",
+   "label": "Formula Tolerance",
+   "non_negative": 1,
    "show_description_on_click": 1
   }
  ],

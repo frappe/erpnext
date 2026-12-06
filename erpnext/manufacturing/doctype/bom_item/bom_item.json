@@ -349,11 +349,12 @@
   },
   {
    "default": "0",
-   "depends_on": "eval:parent.set_qty_based_on_percentage",
-   "description": "This component absorbs the percentage remaining after all other percentage rows",
+   "depends_on": "eval:parent.set_qty_based_on_percentage || parent.track_semi_finished_goods",
+   "description": "This component absorbs the percentage remaining after all other percentage rows, or tops a Plant Builder batch up to its weight",
    "fieldname": "is_balance_item",
    "fieldtype": "Check",
-   "label": "Is Balance Item"
+   "label": "Is Balance Item",
+   "show_description_on_click": 1
   }
  ],
  "idx": 1,
