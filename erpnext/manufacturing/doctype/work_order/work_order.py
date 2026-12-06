@@ -4086,6 +4086,14 @@ def validate_operation_data(row):
 def create_job_card(work_order, row, enable_capacity_planning=False, auto_create=False):
 	doc = frappe.new_doc("Job Card")
 	qty = row.job_card_qty or work_order.get("qty", 0)
+	moves_material = not work_order.skip_transfer or work_order.from_wip_warehouse
+	if work_order.track_semi_finished_goods and moves_material and row.get("wip_warehouse"):
+		wip_warehouse = row.get("wip_warehouse")
+	elif moves_material:
+		wip_warehouse = work_order.wip_warehouse or row.get("wip_warehouse")
+	else:
+		wip_warehouse = work_order.source_warehouse or row.get("source_warehouse")
+
 	doc.update(
 		{
 			"work_order": work_order.name,
@@ -4105,9 +4113,7 @@ def create_job_card(work_order, row, enable_capacity_planning=False, auto_create
 			"time_required": (row.get("time_in_mins", 0) / get_operation_qty(work_order, row)) * qty,
 			"source_warehouse": row.get("source_warehouse") or work_order.get("source_warehouse"),
 			"target_warehouse": row.get("fg_warehouse") or work_order.get("fg_warehouse"),
-			"wip_warehouse": work_order.wip_warehouse or row.get("wip_warehouse")
-			if not work_order.skip_transfer or work_order.from_wip_warehouse
-			else work_order.source_warehouse or row.get("source_warehouse"),
+			"wip_warehouse": wip_warehouse,
 			"skip_material_transfer": row.get("skip_material_transfer"),
 			"backflush_from_wip_warehouse": row.get("backflush_from_wip_warehouse"),
 			"finished_good": row.get("finished_good"),
