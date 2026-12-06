@@ -969,11 +969,7 @@
  "index_web_pages_for_search": 1,
  "istable": 1,
  "links": [],
-<<<<<<< HEAD
- "modified": "2026-09-30 23:24:44.044604",
-=======
  "modified": "2026-12-05 12:00:00.000000",
->>>>>>> 349c535 (perf: index the supplier quotation row a Purchase Order row is made from)
  "modified_by": "Administrator",
  "module": "Buying",
  "name": "Purchase Order Item",
