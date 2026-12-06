@@ -6,7 +6,7 @@ from unittest.mock import patch
 
 import frappe
 from frappe.tests.utils import FrappeTestCase, change_settings
-from frappe.utils import add_to_date, now_datetime, nowdate
+from frappe.utils import add_to_date, get_datetime, now_datetime, nowdate
 
 from erpnext.accounts.doctype.sales_invoice.sales_invoice import make_sales_return
 from erpnext.accounts.doctype.sales_invoice.test_sales_invoice import create_sales_invoice
@@ -530,6 +530,80 @@ class TestTimesheet(FrappeTestCase):
 
 		to_time = timesheet.time_logs[0].to_time
 		self.assertEqual(to_time, add_to_date(from_time, hours=2, as_datetime=True))
+
+	def test_time_log_without_from_time(self):
+		emp = make_employee("test_employee_6@salary.com", company="_Test Company")
+		update_activity_type("_Test Activity Type")
+
+		# To Time and Hours are enough: From Time is set Hours before To Time on save
+		to_time = get_datetime(now_datetime().replace(microsecond=0))
+		timesheet = frappe.get_doc(
+			{
+				"doctype": "Timesheet",
+				"company": "_Test Company",
+				"employee": emp,
+				"time_logs": [{"activity_type": "_Test Activity Type", "to_time": to_time, "hours": 3}],
+			}
+		).insert()
+		timesheet.submit()
+		self.assertEqual(get_datetime(timesheet.time_logs[0].from_time), add_to_date(to_time, hours=-3))
+
+		# without Hours there is no From Time to set, so it is refused on submit
+		timesheet = frappe.get_doc(
+			{
+				"doctype": "Timesheet",
+				"company": "_Test Company",
+				"employee": emp,
+				"time_logs": [
+					{"activity_type": "_Test Activity Type", "to_time": add_to_date(to_time, hours=-20)}
+				],
+			}
+		).insert()
+		self.assertRaisesRegex(frappe.ValidationError, "From Time and To Time is mandatory", timesheet.submit)
+
+		# From Time and Hours are enough: To Time is filled in on save
+		timesheet = frappe.get_doc(
+			{
+				"doctype": "Timesheet",
+				"company": "_Test Company",
+				"employee": emp,
+				"time_logs": [
+					{
+						"activity_type": "_Test Activity Type",
+						"from_time": add_to_date(now_datetime(), hours=-10),
+						"hours": 3,
+					}
+				],
+			}
+		).insert()
+		timesheet.submit()
+		self.assertEqual(timesheet.docstatus, 1)
+
+		# a row submitted before From Time was required keeps only To Time, later saves still work
+		frappe.db.set_value("Timesheet Detail", timesheet.time_logs[0].name, "from_time", None)
+		timesheet.reload()
+		timesheet.title = "Legacy Timesheet"
+		timesheet.save()
+
+		# a row with From Time but no hours is refused for its hours, it starts after
+		# the log above as the overlap check runs a row without To Time until now
+		timesheet = frappe.get_doc(
+			{
+				"doctype": "Timesheet",
+				"company": "_Test Company",
+				"employee": emp,
+				"time_logs": [
+					{
+						"activity_type": "_Test Activity Type",
+						"from_time": add_to_date(now_datetime(), hours=10),
+						"hours": 0,
+					}
+				],
+			}
+		).insert()
+		self.assertRaisesRegex(
+			frappe.ValidationError, "Hours value must be greater than zero", timesheet.submit
+		)
 
 	def test_logs_entered_with_hours(self):
 		update_activity_type("_Test Activity Type")
