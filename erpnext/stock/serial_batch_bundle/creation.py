@@ -349,15 +349,30 @@ class SerialBatchCreation:
 				if batch_no := frappe.db.get_value("Serial and Batch Entry", {"parent": bundle}, "batch_no"):
 					return batch_no
 
-		return make_batch(
-			frappe._dict(
-				{
-					"item": self.get("item_code"),
-					"reference_doctype": self.get("voucher_type"),
-					"reference_name": self.get("voucher_no"),
-				}
+		try:
+			return make_batch(
+				frappe._dict(
+					{
+						"item": self.get("item_code"),
+						"reference_doctype": self.get("voucher_type"),
+						"reference_name": self.get("voucher_no"),
+					}
+				)
 			)
-		)
+		except frappe.MandatoryError:
+			message = _("Could not create a new Batch for Item {0}.").format(bold(self.get("item_code")))
+			if row_idx := self.get_voucher_row_idx():
+				message = _("Row #{0}: {1}").format(row_idx, message)
+
+			frappe.throw(message, exc=frappe.MandatoryError, title=_("Cannot Create Batch"))
+
+	def get_voucher_row_idx(self):
+		if not (self.get("voucher_type") and self.get("voucher_detail_no")):
+			return None
+
+		for table_field in frappe.get_meta(self.voucher_type).get_table_fields():
+			if idx := frappe.db.get_value(table_field.options, self.voucher_detail_no, "idx"):
+				return idx
 
 	def get_auto_created_serial_nos(self):
 		sr_nos = []
