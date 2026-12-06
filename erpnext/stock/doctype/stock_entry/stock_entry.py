@@ -83,6 +83,8 @@ from erpnext.stock.utils import (
 	validate_warehouse_company,
 )
 
+from .services.carried_cost import CarriedCost, is_skipped_step_consumption, validate_consumption_cancel
+
 
 class FinishedGoodError(frappe.ValidationError):
 	pass
@@ -838,6 +840,9 @@ class StockEntry(StockController, SubcontractingInwardController):
 		self.validate_reserved_stock_not_moved_on()
 
 	def on_cancel(self):
+		if self.purpose == "Material Consumption for Manufacture":
+			validate_consumption_cancel(self)
+
 		self.validate_asset_repair_is_cancelled()
 		self.delink_asset_repair_sabb()
 		self.validate_closed_subcontracting_order()
@@ -1353,6 +1358,9 @@ class StockEntry(StockController, SubcontractingInwardController):
 
 	def validate_material_consumption_enabled(self):
 		# with it off, Manufacture does not account for consumption entries
+		if is_skipped_step_consumption(self):
+			return
+
 		if self.purpose == "Material Consumption for Manufacture" and not frappe.db.get_single_value(
 			"Manufacturing Settings", "material_consumption"
 		):
@@ -2223,6 +2231,7 @@ class StockEntry(StockController, SubcontractingInwardController):
 
 	def calculate_rate_and_amount(self, reset_outgoing_rate=True, raise_error_if_no_rate=True):
 		self.set_basic_rate(reset_outgoing_rate, raise_error_if_no_rate)
+		CarriedCost(self).set_rows()
 		init_landed_taxes_and_totals(self)
 		self.distribute_additional_costs()
 		self.update_valuation_rate()
@@ -2369,7 +2378,7 @@ class StockEntry(StockController, SubcontractingInwardController):
 		if any(d.s_warehouse for d in self.get("items")):
 			return True
 
-		return self.is_rm_cost_from_consumption_entries()
+		return self.is_rm_cost_from_consumption_entries() or CarriedCost(self).has_carried_cost
 
 	def is_rm_cost_from_consumption_entries(self) -> bool:
 		settings = frappe.get_single("Manufacturing Settings")
@@ -2381,14 +2390,18 @@ class StockEntry(StockController, SubcontractingInwardController):
 	def get_consumption_entries(self) -> list[str]:
 		# Cached: queried in both has_consumption_basis() and get_basic_rate_for_manufactured_item()
 		if getattr(self, "_consumption_entries", None) is None:
-			self._consumption_entries = frappe.get_all(
-				"Stock Entry",
-				filters={
-					"docstatus": 1,
-					"work_order": self.work_order,
-					"purpose": "Material Consumption for Manufacture",
-				},
-				pluck="name",
+			self._consumption_entries = (
+				[]
+				if CarriedCost(self).has_carried_cost
+				else frappe.get_all(
+					"Stock Entry",
+					filters={
+						"docstatus": 1,
+						"work_order": self.work_order,
+						"purpose": "Material Consumption for Manufacture",
+					},
+					pluck="name",
+				)
 			)
 		return self._consumption_entries
 
