@@ -12,6 +12,10 @@ frappe.listview_settings["Process Period Closing Voucher"] = {
 			Completed: "green",
 			Cancelled: "red",
 		};
-		return [__(doc.status), status_colors[doc.status], "status,=," + doc.status];
+		return [
+			__(doc.status, null, "Process Period Closing Voucher"),
+			status_colors[doc.status],
+			"status,=," + doc.status,
+		];
 	},
 };
