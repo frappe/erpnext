@@ -973,6 +973,46 @@ class TestPOSInvoiceMergeLog(ERPNextTestSuite):
 			[20],
 		)
 
+	def test_write_off_flag_of_last_pos_invoice_does_not_write_off_other_sales(self):
+		self.pos_profile.allow_partial_payment = 1
+		self.pos_profile.save()
+
+		part_paid_sale = create_pos_invoice(rate=100, do_not_submit=1)
+		part_paid_sale.append("payments", {"mode_of_payment": "Cash", "account": "Cash - _TC", "amount": 50})
+		part_paid_sale.save().submit()
+		self.assertEqual(part_paid_sale.outstanding_amount, 50)
+
+		written_off_sale = create_pos_invoice(rate=100, do_not_submit=1)
+		# the POS form sets the write-off from the flag
+		written_off_sale.write_off_outstanding_amount_automatically = 1
+		written_off_sale.write_off_amount = 0.5
+		written_off_sale.append(
+			"payments", {"mode_of_payment": "Cash", "account": "Cash - _TC", "amount": 99.5}
+		)
+		written_off_sale.save().submit()
+		self.assertEqual(written_off_sale.outstanding_amount, 0)
+
+		self.make_closing_entry()
+
+		consolidated_invoice = frappe.get_doc(
+			"Sales Invoice", frappe.db.get_value("POS Invoice", part_paid_sale.name, "consolidated_invoice")
+		)
+		self.assertEqual(consolidated_invoice.write_off_outstanding_amount_automatically, 0)
+		self.assertEqual(consolidated_invoice.write_off_amount, 0.5)
+		self.assertEqual(consolidated_invoice.outstanding_amount, 50)
+		self.assertEqual(
+			frappe.get_all(
+				"GL Entry",
+				filters={
+					"voucher_no": consolidated_invoice.name,
+					"account": "_Test Write Off - _TC",
+					"is_cancelled": 0,
+				},
+				pluck="debit",
+			),
+			[0.5],
+		)
+
 	def test_customer_group_merge_refuses_invoice_of_customer_outside_group(self):
 		sale = create_pos_invoice(rate=700, do_not_submit=1)
 		sale.append("payments", {"mode_of_payment": "Cash", "account": "Cash - _TC", "amount": 700})
