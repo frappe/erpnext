@@ -14,6 +14,9 @@ from frappe.utils import ceil, cint, floor, flt, now_datetime, nowdate, nowtime,
 from erpnext.stock.serial_batch_identity import SerialBatchIdentity
 from erpnext.stock.utils import _get_stock_balance, get_or_make_bin
 
+# a reservation from these is limited to its own source row
+SOURCE_ROW_LIMITED_VOUCHER_TYPES = ("Stock Entry", "Production Plan")
+
 
 class StockReservationEntry(Document):
 	# begin: auto-generated types
@@ -702,7 +705,11 @@ class StockReservationEntry(Document):
 		total_reserved_qty = self.get_total_reserved_qty()
 
 		voucher_delivered_qty = 0
-		if self.voucher_type == "Sales Order":
+		# the row's deliveries do not reduce a limit set by the source row
+		if (
+			self.voucher_type == "Sales Order"
+			and self.from_voucher_type not in SOURCE_ROW_LIMITED_VOUCHER_TYPES
+		):
 			voucher_detail_no = self.voucher_detail_no
 			is_packed_item = not frappe.db.exists("Sales Order Item", self.voucher_detail_no)
 			if is_packed_item:
@@ -811,7 +818,7 @@ class StockReservationEntry(Document):
 			return self.get_row_reserved_qty()
 
 		from_voucher_detail_no = None
-		if self.from_voucher_type in ["Stock Entry", "Production Plan"]:
+		if self.from_voucher_type in SOURCE_ROW_LIMITED_VOUCHER_TYPES:
 			from_voucher_detail_no = self.from_voucher_detail_no
 
 		return get_sre_reserved_qty_for_voucher_detail_no(
@@ -1533,7 +1540,7 @@ class StockReservation:
 
 	def get_voucher_qty(self, item, voucher_detail_no):
 		"""Returns the voucher row's full requirement, unless the limit is scoped to the source row."""
-		if item.get("from_voucher_type") in ["Stock Entry", "Production Plan"]:
+		if item.get("from_voucher_type") in SOURCE_ROW_LIMITED_VOUCHER_TYPES:
 			return None
 
 		rows = self.doc.get(self.table_name, {"name": voucher_detail_no})
