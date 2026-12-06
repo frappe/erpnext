@@ -927,6 +927,19 @@ class TestSubscription(ERPNextTestSuite):
 			getdate(subscription.next_billing_period_start), getdate(add_days(invoice.to_date, 1))
 		)
 
+	def test_current_invoice_skips_undated_invoice(self):
+		subscription = create_subscription(
+			start_date=nowdate(), generate_invoice_at="Prepaid (bill at period start)"
+		)
+		dated = subscription.get_current_invoice()
+		undated = frappe.copy_doc(dated)
+		undated.from_date = undated.to_date = None
+		undated.insert()
+
+		subscription._set_current_invoice_dates()
+		self.assertEqual(subscription.get_current_invoice().name, dated.name)
+		self.assertEqual(getdate(subscription.current_invoice_end), getdate(dated.to_date))
+
 	def test_first_invoice_not_generated_on_create_during_trial(self):
 		subscription = create_subscription(
 			start_date=nowdate(),
