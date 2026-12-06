@@ -2631,6 +2631,37 @@ class TestSerialandBatchBundle(ERPNextTestSuite):
 		)
 		self.assertRaises(NegativeStockError, backdated.submit)
 
+	def test_cancelling_backdated_inward_cannot_make_future_batch_stock_negative(self):
+		from erpnext.stock.stock_ledger import NegativeStockError
+
+		item_code = "Test Cancel Inward Neg Batch Item"
+		ballast_batch, batch_no = self._setup_negative_batch_item(
+			item_code, ["TCINB-BALLAST-001", "TCINB-BATCH-001"]
+		)
+		warehouse = "_Test Warehouse - _TC"
+
+		def make_entry(batch, qty, days, is_inward=True):
+			return make_stock_entry(
+				item_code=item_code,
+				qty=qty,
+				rate=100,
+				target=warehouse if is_inward else None,
+				source=None if is_inward else warehouse,
+				use_serial_batch_fields=True,
+				batch_no=batch,
+				posting_date=add_days(today(), days),
+				posting_time="10:00:00",
+			)
+
+		make_entry(ballast_batch, 1000, -10)
+		make_entry(batch_no, 12, -10)
+		backdated = make_entry(batch_no, 3, -6)
+		make_entry(batch_no, 15, -4, is_inward=False)
+		make_entry(batch_no, 20, -1)
+
+		# the batch ends at 20, but the issue would go to -3 without the backdated receipt
+		self.assertRaises(NegativeStockError, backdated.cancel)
+
 	def test_batch_quantity_check_sums_entries_before_posting_time(self):
 		item_code = "Test Batch Quantity Before Posting Item"
 		(batch_no,) = self._setup_negative_batch_item(item_code, ["TBQBP-BATCH-001"])
