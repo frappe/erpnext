@@ -18,6 +18,11 @@ frappe.ui.form.on("Sales Order", {
 			Project: "Project",
 			"Payment Entry": "Payment",
 			"Work Order": "Work Order",
+<<<<<<< HEAD
+=======
+			"Production Plan": "Production Plan",
+			"Maintenance Schedule": "Maintenance Schedule",
+>>>>>>> b256906 (fix(selling): create Maintenance Schedule from Connections via the mapper)
 		};
 		frm.add_fetch("customer", "tax_id", "tax_id");
 
