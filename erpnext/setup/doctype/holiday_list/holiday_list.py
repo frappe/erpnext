@@ -170,7 +170,7 @@ def get_events(start, end, filters=None):
 		filters = []
 
 	if start:
-		filters.append(["Holiday", "holiday_date", ">", getdate(start)])
+		filters.append(["Holiday", "holiday_date", ">=", getdate(start)])
 	if end:
 		filters.append(["Holiday", "holiday_date", "<", getdate(end)])
 
