@@ -127,6 +127,8 @@ def formatter(value, column, data, default_formatter):
 
 # no group started yet; a group's value can itself be None or ""
 NO_GROUP = object()
+# grand total key in total_row_map; no group value can equal it
+GRAND_TOTAL = object()
 
 
 def get_grouped_data(filters: dict, rows: list[tuple[dict, dict]], tax_columns: list[str]) -> list[dict]:
@@ -156,8 +158,8 @@ def get_grouped_data(filters: dict, rows: list[tuple[dict, dict]], tax_columns: 
 	total_row["percent_gt"] = get_percent(total_row["total"], grand_total)
 	data.append(total_row)
 	data.append({})
-	add_sub_total_row(total_row, total_row_map, "total_row", tax_columns)
-	data.append(total_row_map.get("total_row"))
+	add_sub_total_row(total_row, total_row_map, GRAND_TOTAL, tax_columns)
+	data.append(total_row_map.get(GRAND_TOTAL))
 	return data
 
 
@@ -745,7 +747,7 @@ def add_total_row(
 			total_row = total_row_map.get(prev_group_by_value)
 			data.append(total_row)
 			data.append({})
-			add_sub_total_row(total_row, total_row_map, "total_row", tax_columns)
+			add_sub_total_row(total_row, total_row_map, GRAND_TOTAL, tax_columns)
 
 		prev_group_by_value = item.get(group_by_field, "")
 
@@ -764,7 +766,7 @@ def add_total_row(
 		)
 
 		total_row_map.setdefault(
-			"total_row",
+			GRAND_TOTAL,
 			{
 				subtotal_display_field: "Total",
 				"stock_qty": 0.0,
