@@ -414,13 +414,13 @@ def item_query(
 
 
 def get_barcode_condition(item, search_str, candidates):
-	if candidates == []:
-		return None
-
+	"""Literal parents let Postgres use the trigram indexes; search candidates already narrow the scan."""
 	barcode = DocType("Item Barcode")
 	matches = frappe.qb.from_(barcode).select(barcode.parent).where(barcode.barcode.like(search_str))
-	lookup = matches.where(barcode.parent.isin(candidates)) if candidates else matches
-	parents = lookup.limit(BARCODE_MATCH_LIMIT + 1).run(pluck=True)
+	if candidates is not None:
+		return item.name.isin(matches)
+
+	parents = matches.limit(BARCODE_MATCH_LIMIT + 1).run(pluck=True)
 	if len(parents) > BARCODE_MATCH_LIMIT:
 		return item.name.isin(matches)
 
