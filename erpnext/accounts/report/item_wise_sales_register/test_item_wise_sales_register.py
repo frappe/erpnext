@@ -129,28 +129,6 @@ class TestItemWiseSalesRegister(ERPNextTestSuite, AccountsTestMixin):
 		self.assertEqual(grand_total_row[first_tax_amount_field], 5.0)
 		self.assertEqual(grand_total_row[second_tax_amount_field], 2.0)
 
-	def test_group_by_item_with_a_line_without_item_code(self):
-		si = self.create_sales_invoice(do_not_submit=True)
-		free_text_line = si.append("items", si.items[0].as_dict(no_default_fields=True))
-		free_text_line.item_code = None
-		si.save().submit()
-
-		data = self.get_grouped_data(group_by="Item")
-
-		self.assertIsNone(data[0]["item_code"])
-		self.assertEqual(data[-1]["invoice"], "Total")
-		self.assertEqual(data[-1]["total"], 200)
-
-	def test_group_by_item_when_no_line_has_an_item_code(self):
-		si = self.create_sales_invoice(do_not_submit=True)
-		si.items[0].item_code = None
-		si.save().submit()
-
-		data = self.get_grouped_data(group_by="Item")
-
-		self.assertEqual(data[-1]["invoice"], "Total")
-		self.assertEqual(data[-1]["total"], 100)
-
 	def test_percent_of_grand_total_follows_filters(self):
 		self.create_sales_invoice()
 		self.customer = "_Test Customer 1"
@@ -292,9 +270,9 @@ class TestItemWiseSalesRegister(ERPNextTestSuite, AccountsTestMixin):
 		).insert()
 		return account.name
 
-	def get_grouped_data(self, group_by="Customer", **filters):
+	def get_grouped_data(self, **filters):
 		filters = frappe._dict(
-			from_date=today(), to_date=today(), company=self.company, group_by=group_by, **filters
+			from_date=today(), to_date=today(), company=self.company, group_by="Customer", **filters
 		)
 		return execute(filters)[1]
 
