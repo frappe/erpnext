@@ -24,6 +24,7 @@ from erpnext.accounts.party import get_party_account
 from erpnext.accounts.utils import get_fiscal_year
 from erpnext.buying.doctype.purchase_order.test_purchase_order import create_purchase_order
 from erpnext.controllers.sales_and_purchase_return import make_return_doc
+from erpnext.selling.doctype.sales_order.test_sales_order import make_sales_order
 from erpnext.setup.doctype.employee.test_employee import make_employee
 from erpnext.tests.utils import ERPNextTestSuite
 
@@ -1453,6 +1454,111 @@ class TestPaymentReconciliation(ERPNextTestSuite):
 		self.assertEqual(len(pr.payments), 1)
 		self.assertEqual(pr.payments[0].amount, amount)
 		self.assertEqual(pr.payments[0].currency, "USD")
+
+	def test_exchange_gain_for_order_advance_and_unallocated_payment_on_one_invoice(self):
+		so = make_sales_order(customer=self.customer_usd, currency="USD", qty=1, rate=200, do_not_save=True)
+		so.conversion_rate = 85
+		so.save().submit()
+
+		pay = self.create_payment_entry(amount=200, customer=self.customer_usd)
+		pay.paid_from = self.debtors_usd
+		pay.paid_from_account_currency = "USD"
+		pay.source_exchange_rate = 85
+		pay.received_amount = 17000
+		pay.append(
+			"references",
+			{"reference_doctype": "Sales Order", "reference_name": so.name, "allocated_amount": 100},
+		)
+		pay.save().submit()
+
+		si = self.create_sales_invoice(qty=1, rate=200, do_not_save=True, do_not_submit=True)
+		si.customer = self.customer_usd
+		si.currency = "USD"
+		si.conversion_rate = 80
+		si.debit_to = self.debtors_usd
+		si.save().submit()
+
+		pr = self.create_payment_reconciliation()
+		pr.party = self.customer_usd
+		pr.receivable_payable_account = self.debtors_usd
+		# the order advance first, then the unallocated part of the same payment
+		for is_order_advance in (True, False):
+			pr.get_unreconciled_entries()
+			payments = [p.as_dict() for p in pr.payments if bool(p.reference_row) == is_order_advance]
+			invoices = [x.as_dict() for x in pr.invoices if x.invoice_number == si.name]
+			pr.allocate_entries(frappe._dict({"payments": payments, "invoices": invoices}))
+			pr.reconcile()
+
+		balance = frappe.db.sql(
+			"""select sum(debit - credit), sum(debit_in_account_currency - credit_in_account_currency)
+			from `tabGL Entry` where is_cancelled = 0 and account = %s and against_voucher = %s""",
+			(self.debtors_usd, si.name),
+		)[0]
+		self.assertEqual(frappe.db.get_value("Sales Invoice", si.name, "outstanding_amount"), 0)
+		self.assertEqual([flt(x) for x in balance], [0, 0])
+
+	def test_exchange_gain_of_booked_invoice_row_not_rebooked_after_order_advance_reconciliation(self):
+		so = make_sales_order(customer=self.customer_usd, currency="USD", qty=1, rate=100, do_not_save=True)
+		so.conversion_rate = 85
+		so.save().submit()
+
+		invoices = []
+		for _i in range(2):
+			si = self.create_sales_invoice(qty=1, rate=100, do_not_save=True, do_not_submit=True)
+			si.customer = self.customer_usd
+			si.currency = "USD"
+			si.conversion_rate = 80
+			si.debit_to = self.debtors_usd
+			invoices.append(si.save().submit().name)
+
+		# the order row comes before the invoice row, whose gain is booked on submit
+		pay = self.create_payment_entry(amount=200, customer=self.customer_usd)
+		pay.paid_from = self.debtors_usd
+		pay.paid_from_account_currency = "USD"
+		pay.source_exchange_rate = 85
+		pay.received_amount = 17000
+		pay.append(
+			"references",
+			{"reference_doctype": "Sales Order", "reference_name": so.name, "allocated_amount": 100},
+		)
+		pay.append(
+			"references",
+			{"reference_doctype": "Sales Invoice", "reference_name": invoices[0], "allocated_amount": 100},
+		)
+		pay.save().submit()
+
+		pr = self.create_payment_reconciliation()
+		pr.party = self.customer_usd
+		pr.receivable_payable_account = self.debtors_usd
+		pr.get_unreconciled_entries()
+		payments = [p.as_dict() for p in pr.payments if p.reference_row]
+		pr.allocate_entries(
+			frappe._dict(
+				{
+					"payments": payments,
+					"invoices": [x.as_dict() for x in pr.invoices if x.invoice_number == invoices[1]],
+				}
+			)
+		)
+		pr.reconcile()
+
+		pay.reload()
+		self.assertEqual(
+			[(row.idx, row.reference_name) for row in pay.references],
+			[(2, invoices[0]), (3, invoices[1])],
+		)
+		for invoice in invoices:
+			gain_journals = frappe.get_all(
+				"Journal Entry",
+				filters=[
+					["voucher_type", "=", "Exchange Gain Or Loss"],
+					["docstatus", "=", 1],
+					["Journal Entry Account", "reference_name", "=", invoice],
+				],
+				pluck="name",
+				distinct=True,
+			)
+			self.assertEqual(len(gain_journals), 1)
 
 	def test_difference_amount_via_journal_entry(self):
 		# Make Sale Invoice
