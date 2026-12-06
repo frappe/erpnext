@@ -563,11 +563,9 @@ def _fetch_job_cards(filters, mode):
 	In work_order mode the whole routing is shown (incl. completed/submitted job cards), ordered
 	by the operation sequence so the operator reads them in manufacturing order.
 	"""
-	order_by = (
-		"sequence_id asc, expected_start_date, expected_end_date"
-		if mode == "work_order"
-		else "expected_start_date, expected_end_date"
-	)
+	order_by = "expected_start_date asc nulls first, expected_end_date asc nulls first"
+	if mode == "work_order":
+		order_by = f"sequence_id asc, {order_by}"
 	# Drafts are the operator's working set; submitted "To Manufacture" cards are also kept so
 	# the station shows what still needs a Manufacture Stock Entry (its own section, client-side).
 	# This must be part of the query, not a post-filter: a busy workstation's history would
