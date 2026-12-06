@@ -196,7 +196,7 @@ frappe.ui.form.on("Journal Entry Account", {
 
 	reference_name(frm, cdt, cdn) {
 		const row = frappe.get_doc(cdt, cdn);
-		if (!row.reference_name) return;
+		if (!row.reference_name || erpnext.journal_entry.is_link_used_as_reference_only(frm.doc, row)) return;
 
 		if (row.reference_type === "Purchase Invoice" && !flt(row.debit)) {
 			erpnext.journal_entry.get_outstanding(frm, "Purchase Invoice", row.reference_name, row);
@@ -234,6 +234,9 @@ frappe.ui.form.on("Journal Entry Account", {
 });
 
 Object.assign(erpnext.journal_entry, {
+	// Determines if a row is used as a reference only, without affecting the actual accounting.
+	is_link_used_as_reference_only: () => false,
+
 	load_defaults(frm) {
 		if (!(frm.doc.__islocal && frm.doc.company)) return;
 
