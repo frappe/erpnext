@@ -1421,6 +1421,29 @@ class TestAssetDepreciationSchedule(ERPNextTestSuite):
 		schedule = get_depr_schedule(asset.name, "Active")
 		self.assertEqual([d.depreciation_amount for d in schedule if not d.journal_entry], [90] * 7)
 
+	@ERPNextTestSuite.change_settings("Accounts Settings", {"calculate_depr_using_total_days": 0})
+	def test_daily_prorata_reschedule_counts_booked_days(self):
+		asset = create_monthly_asset(
+			net_purchase_amount=120000,
+			available_for_use_date="2026-04-16",
+			depreciation_start_date="2026-04-30",
+			daily_prorata_based=1,
+		)
+		_make_depreciation_entry(get_asset_depr_schedule_doc(asset.name, "Active").name, "2026-06-30")
+		original_schedule = [
+			(d.schedule_date, d.depreciation_amount) for d in get_depr_schedule(asset.name, "Active")
+		]
+
+		adjustment = make_asset_value_adjustment(
+			asset=asset.name, date="2026-07-01", current_asset_value=95013.70, new_asset_value=94913.70
+		)
+		adjustment.submit()
+		adjustment.cancel()
+
+		schedule = [(d.schedule_date, d.depreciation_amount) for d in get_depr_schedule(asset.name, "Active")]
+		self.assertEqual(schedule, original_schedule)
+		self.assertEqual(schedule[3][1], 10191.78)
+
 	def test_reschedule_of_fully_booked_schedule_adds_no_rows(self):
 		asset = create_monthly_asset(expected_value_after_useful_life=200)
 		_make_depreciation_entry(get_asset_depr_schedule_doc(asset.name, "Active").name, "2023-12-31")
