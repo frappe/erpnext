@@ -140,6 +140,7 @@ class BOM(WebsiteGenerator):
 		description: DF.SmallText | None
 		exploded_items: DF.Table[BOMExplosionItem]
 		fg_based_operating_cost: DF.Check
+		formula_tolerance: DF.Percent
 		has_variants: DF.Check
 		image: DF.AttachImage | None
 		inspection_required: DF.Check
@@ -165,10 +166,12 @@ class BOM(WebsiteGenerator):
 		routing: DF.Link | None
 		secondary_items: DF.Table[BOMSecondaryItem]
 		secondary_items_cost: DF.Currency
+		set_qty_based_on_percentage: DF.Check
 		set_rate_of_sub_assembly_item_based_on_bom: DF.Check
 		show_in_website: DF.Check
 		show_items: DF.Check
 		show_operations: DF.Check
+		skip_semi_finished_goods: DF.Check
 		thumbnail: DF.Data | None
 		total_cost: DF.Currency
 		track_semi_finished_goods: DF.Check
@@ -297,6 +300,7 @@ class BOM(WebsiteGenerator):
 		self.set_conversion_rate()
 		self.set_plc_conversion_rate()
 		self.validate_uom_is_interger()
+		self.set_qty_from_percentage()
 		self.set_bom_material_details()
 		self.set_secondary_items_details()
 		self.validate_materials()
@@ -332,12 +336,24 @@ class BOM(WebsiteGenerator):
 			if row.is_final_finished_good and not row.finished_good:
 				row.finished_good = self.item
 
+		self.clear_skipped_semi_finished_goods()
+
+	def clear_skipped_semi_finished_goods(self):
+		if not self.skip_semi_finished_goods:
+			return
+
+		for row in self.operations:
+			if not row.is_final_finished_good:
+				row.update({"finished_good": None, "bom_no": None, "finished_good_qty": 0})
+
 	def set_default_last_step(self):
 		if not self.operations or any(row.is_final_finished_good for row in self.operations):
 			return
 
 		makes_bom_item = [row for row in self.operations if row.finished_good == self.item]
-		if len(makes_bom_item) == 1:
+		if self.skip_semi_finished_goods:
+			self.operations[-1].is_final_finished_good = 1
+		elif len(makes_bom_item) == 1:
 			makes_bom_item[0].is_final_finished_good = 1
 		elif not makes_bom_item and not self.operations[-1].finished_good:
 			self.operations[-1].is_final_finished_good = 1
@@ -347,6 +363,7 @@ class BOM(WebsiteGenerator):
 			return
 
 		problems = self.get_output_item_problems() + self.get_last_step_problems()
+		problems.extend(self.get_skipped_step_problems())
 		if self.docstatus == 1:
 			problems.extend(self.get_raw_material_problems())
 
@@ -359,7 +376,7 @@ class BOM(WebsiteGenerator):
 	def get_output_item_problems(self):
 		problems = []
 		for row in self.operations:
-			if not row.finished_good:
+			if not row.finished_good and (row.is_final_finished_good or not self.skip_semi_finished_goods):
 				problems.append(
 					_("{0}: choose the Output Item, that is the item this step makes.").format(
 						self.get_step_label(row)
@@ -390,9 +407,37 @@ class BOM(WebsiteGenerator):
 				)
 			]
 
+		if self.skip_semi_finished_goods and not self.operations[-1].is_final_finished_good:
+			return [
+				_(
+					"{0} is the Last Step, so move it to the end. With Skip Semi-Finished Goods, the steps after it have no item to carry their cost to."
+				).format(self.get_step_label(last_steps[0]))
+			]
+
 		return []
 
+	def get_skipped_step_problems(self):
+		if not self.skip_semi_finished_goods:
+			return []
+
+		problems = []
+		for row in self.operations:
+			if row.is_final_finished_good:
+				continue
+
+			if row.is_subcontracted:
+				problems.append(
+					_("{0}: a subcontracted step must make an item, so untick Is Subcontracted.").format(
+						self.get_step_label(row)
+					)
+				)
+
+		return problems
+
 	def get_raw_material_problems(self):
+		if self.skip_semi_finished_goods:
+			return []
+
 		steps_with_materials = {cint(row.operation_row_id) for row in self.items if row.operation_row_id}
 
 		return [
@@ -853,6 +898,9 @@ class BOM(WebsiteGenerator):
 		if not self.with_operations and self.track_semi_finished_goods:
 			self.track_semi_finished_goods = 0
 
+		if not self.track_semi_finished_goods:
+			self.skip_semi_finished_goods = 0
+
 	def clear_inspection(self):
 		if not self.inspection_required:
 			self.quality_inspection_template = None
@@ -870,6 +918,82 @@ class BOM(WebsiteGenerator):
 
 		if not self.quantity:
 			frappe.throw(_("Quantity should be greater than 0"))
+
+	def set_qty_from_percentage(self):
+		if not self.set_qty_based_on_percentage or not self.get("items"):
+			return
+
+		if self.track_semi_finished_goods:
+			frappe.throw(
+				_(
+					"'Set Component Quantities Based On Percentage' cannot be used together with 'Track Semi Finished Goods', as the component rows are derived from the operation BOMs."
+				),
+				title=_("Invalid Formulation"),
+			)
+
+		percentage_rows = self.get("items")
+		for row in percentage_rows:
+			if not flt(row.percentage) and not row.is_balance_item:
+				frappe.throw(
+					_(
+						"Row #{0}: A Percentage is required for the Item {1} as 'Set Component Quantities Based On Percentage' is enabled."
+					).format(row.idx, bold(row.item_code)),
+					title=_("Invalid Formulation"),
+				)
+
+		self._set_balance_item_percentage(percentage_rows)
+		self._validate_total_percentage(percentage_rows)
+
+		for row in percentage_rows:
+			if not row.uom:
+				row.uom = frappe.get_cached_value("Item", row.item_code, "stock_uom")
+
+			row.qty = flt(
+				flt(row.percentage) / 100 * flt(self.quantity) * self._uom_factor_from_batch_uom(row),
+				row.precision("qty"),
+			)
+
+	def _validate_total_percentage(self, percentage_rows):
+		total = sum(flt(row.percentage) for row in percentage_rows)
+		if abs(total - 100) > 0.0001:
+			frappe.throw(
+				_(
+					"The percentages of the components must total 100%. The current total is {0}%. To fill the remaining percentage automatically, mark one component as Balance Item."
+				).format(flt(total)),
+				title=_("Invalid Formulation"),
+			)
+
+	def _set_balance_item_percentage(self, percentage_rows):
+		balance_rows = [row for row in percentage_rows if row.is_balance_item]
+		if not balance_rows:
+			return
+
+		if len(balance_rows) > 1:
+			frappe.throw(_("Only one component can be marked as Balance Item."))
+
+		remaining = 100 - sum(flt(row.percentage) for row in percentage_rows if not row.is_balance_item)
+		if remaining <= 0:
+			frappe.throw(
+				_(
+					"The other components already total {0}%, so no percentage remains for the Balance Item {1}."
+				).format(flt(100 - remaining), bold(balance_rows[0].item_code)),
+				title=_("Invalid Formulation"),
+			)
+
+		balance_rows[0].percentage = remaining
+
+	def _uom_factor_from_batch_uom(self, row):
+		from erpnext.stock.doctype.item.item import get_uom_conv_factor
+
+		factor = get_uom_conv_factor(self.uom, row.uom)
+		if not factor:
+			frappe.throw(
+				_(
+					"Row #{0}: The quantity of the Item {1} cannot be derived from its percentage because there is no UOM Conversion Factor from {2} to {3}."
+				).format(row.idx, bold(row.item_code), bold(self.uom), bold(row.uom))
+			)
+
+		return flt(factor)
 
 	def validate_currency(self):
 		if self.rm_cost_as_per == "Price List":
@@ -2078,8 +2202,28 @@ def add_non_stock_items_cost(stock_entry, work_order, expense_account, job_card=
 def _is_job_card_row(row, job_card, work_order):
 	"""Whether the row is charged on this card's output; rows of no operation go to the last one."""
 	if row.operation_row_id or row.operation:
-		return job_card.is_own_material(row)
+		return job_card.is_own_material(row) or _is_carried_row(row, work_order, job_card)
 	return job_card.finished_good == work_order.production_item
+
+
+def _is_carried_row(row, work_order, job_card):
+	operations = get_carried_operations(work_order, job_card)
+	if row.operation_row_id:
+		return cint(row.operation_row_id) in {cint(operation.idx) for operation in operations}
+	return row.operation in {operation.operation for operation in operations}
+
+
+def get_carried_operations(work_order, job_card):
+	if not (work_order.skip_semi_finished_goods and job_card.finished_good == work_order.production_item):
+		return []
+
+	return [row for row in work_order.operations if not row.finished_good]
+
+
+def get_costed_operations(work_order, job_card):
+	return [
+		row for row in work_order.operations if row.name == job_card.operation_id
+	] + get_carried_operations(work_order, job_card)
 
 
 def _split_by_component_rate(amount, workstation_cost, total_component_rate):
@@ -2100,10 +2244,7 @@ def add_operating_cost_component_wise(stock_entry, work_order=None, op_expense_a
 
 	cost_added = False
 	without_components = []
-	for row in work_order.operations:
-		if job_card and job_card.operation_id != row.name:
-			continue
-
+	for row in get_costed_operations(work_order, job_card) if job_card else work_order.operations:
 		if not row.actual_operation_time:
 			continue
 
@@ -2274,7 +2415,7 @@ def add_operations_cost(stock_entry, work_order=None, expense_account=None, job_
 					stock_entry, expense_account, remaining_operating_cost * flt(stock_entry.fg_completed_qty)
 				)
 		else:
-			for operation in work_order.get("operations", {"name": job_card.operation_id}):
+			for operation in get_costed_operations(work_order, job_card):
 				_add_operation_cost(stock_entry, work_order, operation, expense_account)
 
 	_add_additional_operating_cost(stock_entry, work_order, expense_account, job_card)
