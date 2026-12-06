@@ -1047,6 +1047,39 @@ class TestPOSInvoice(unittest.TestCase):
 			dict.fromkeys(batch_nos, 9),
 		)
 
+	def test_pos_batch_reservation_in_stock_uom(self):
+		item = make_item(
+			properties={"is_stock_item": 1, "has_batch_no": 1, "create_new_batch": 1, "stock_uom": "Nos"},
+			uoms=[{"uom": "Box", "conversion_factor": 12}],
+		)
+		se = make_stock_entry(target="_Test Warehouse - _TC", item_code=item.name, qty=24, basic_rate=100)
+		batch_no = get_batch_from_bundle(se.items[0].serial_and_batch_bundle)
+
+		# 1 Box and 3 Nos of the same batch reserve 15 Nos
+		pos_inv = create_pos_invoice(
+			item=item.name, batch_no=batch_no, use_serial_batch_fields=1, rate=100, do_not_save=1
+		)
+		pos_inv.items[0].update({"uom": "Box", "conversion_factor": 12})
+		pos_inv.append("items", copy.deepcopy(pos_inv.items[0])).update(
+			{"uom": "Nos", "conversion_factor": 1, "qty": 3}
+		)
+		pos_inv.append("payments", {"mode_of_payment": "Cash", "amount": 400})
+		pos_inv.insert().submit()
+
+		batch_args = frappe._dict(item_code=item.name, warehouse="_Test Warehouse - _TC")
+		self.assertEqual(
+			{batch.batch_no: batch.qty for batch in get_auto_batch_nos(batch_args)}, {batch_no: 9}
+		)
+
+		# returning the Box frees 12 Nos
+		pos_return = make_sales_return(pos_inv.name)
+		pos_return.items = [row for row in pos_return.items if row.uom == "Box"]
+		pos_return.payments[0].amount = -100
+		pos_return.insert().submit()
+		self.assertEqual(
+			{batch.batch_no: batch.qty for batch in get_auto_batch_nos(batch_args)}, {batch_no: 21}
+		)
+
 	def test_credit_note_for_batch_sold_out_by_unconsolidated_pos_invoice(self):
 		item_code = make_item(
 			"_Test Item Sold Out By POS Batch",
