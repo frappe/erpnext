@@ -109,6 +109,15 @@ class TestPOSInvoice(unittest.TestCase):
 		time.sleep(1)
 		self.assertRaises(frappe.TimestampMismatchError, w2.save)
 
+	def test_drop_ship_item_not_allowed(self):
+		inv = create_pos_invoice(qty=1, rate=100, do_not_save=1)
+		inv.items[0].delivered_by_supplier = 1
+		with self.assertRaisesRegex(frappe.ValidationError, "drop shipping"):
+			inv.insert()
+
+		inv.update_stock = 0
+		inv.insert()
+
 	def test_change_naming_series(self):
 		inv = create_pos_invoice(do_not_submit=1)
 		inv.naming_series = "TEST-"
