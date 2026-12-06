@@ -2624,6 +2624,42 @@ class TestDepreciationBasics(AssetSetup):
 		asset.reload()
 		self.assertEqual(asset.get_value_after_depreciation(), 100000)
 
+	def test_manual_depreciation_entry_links_depreciation_schedule(self):
+		asset = create_asset(
+			item_code="Macbook Pro",
+			calculate_depreciation=1,
+			purchase_date="2020-01-30",
+			available_for_use_date="2020-01-30",
+			expected_value_after_useful_life=10000,
+			total_number_of_depreciations=10,
+			frequency_of_depreciation=1,
+			submit=1,
+		)
+		depr_expense_account = frappe.get_doc("Account", "_Test Depreciations - _TC")
+		depr_expense_account.root_type = "Expense"
+		depr_expense_account.parent_account = "Expenses - _TC"
+		depr_expense_account.save()
+
+		schedule = get_depr_schedule(asset.name, "Active")[0]
+		# Posting date as a string, the way it comes from the desk or the API
+		jv = make_journal_entry(
+			"_Test Depreciations - _TC",
+			"_Test Accumulated Depreciations - _TC",
+			schedule.depreciation_amount,
+			posting_date=str(schedule.schedule_date),
+			save=False,
+		)
+		for d in jv.accounts:
+			d.reference_type = "Asset"
+			d.reference_name = asset.name
+		jv.voucher_type = "Depreciation Entry"
+		jv.insert()
+		jv.submit()
+
+		self.assertEqual(
+			frappe.db.get_value("Depreciation Schedule", schedule.name, "journal_entry"), jv.name
+		)
+
 	def test_manual_depreciation_with_incorrect_jv_voucher_type(self):
 		asset = create_asset(
 			item_code="Macbook Pro",
