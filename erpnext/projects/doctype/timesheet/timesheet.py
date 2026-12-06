@@ -140,9 +140,21 @@ class Timesheet(Document):
 		self.validate_time_logs()
 
 	def calculate_hours(self):
+		doc_before_save = self.get_doc_before_save()
+		rows_before_save = {d.name: d for d in doc_before_save.time_logs} if doc_before_save else {}
 		for row in self.time_logs:
 			if row.to_time and row.from_time:
 				row.calculate_hours()
+				before = rows_before_save.get(row.name)
+				if (
+					row.completed
+					and before
+					and not before.completed
+					and flt(before.billing_hours) == flt(before.hours)
+					and flt(row.billing_hours) == flt(before.billing_hours)
+				):
+					# Billing hours left at the planned hours follow the time the timer measured
+					row.billing_hours = 0
 				row.update_billing_hours()
 				row.validate_billing_hours()
 
