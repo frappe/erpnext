@@ -16,13 +16,7 @@ frappe.listview_settings["Purchase Order"] = {
 		} else if (doc.status === "On Hold") {
 			return [__("On Hold", null, "Purchase Order"), "orange", "status,=,On Hold"];
 		} else if (doc.status === "Delivered") {
-<<<<<<< HEAD
-			return [__("Delivered"), "green", "status,=,Closed"];
-=======
 			return [__("Delivered", null, "Purchase Order"), "green", "status,=,Closed"];
-		} else if (doc.advance_payment_status == "Initiated") {
-			return [__("To Pay", null, "Purchase Order"), "gray", "advance_payment_status,=,Initiated"];
->>>>>>> 5cb0e84 (fix: pass DocType as translation context in list view indicators)
 		} else if (flt(doc.per_received) < 100 && doc.status !== "Closed") {
 			if (flt(doc.per_billed) < 100) {
 				return [

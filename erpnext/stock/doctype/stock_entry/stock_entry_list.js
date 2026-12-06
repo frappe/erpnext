@@ -35,11 +35,7 @@ frappe.listview_settings["Stock Entry"] = {
 		} else if (doc.purpose === "Send to Warehouse" && doc.per_transferred === 100) {
 			return [__("Goods Transferred"), "green", "per_transferred,=,100"];
 		} else if (doc.docstatus === 2) {
-<<<<<<< HEAD
-			return [__("Canceled"), "red", "docstatus,=,2"];
-=======
-			return [__("Cancelled", null, "Stock Entry"), "red", "docstatus,=,2"];
->>>>>>> 5cb0e84 (fix: pass DocType as translation context in list view indicators)
+			return [__("Canceled", null, "Stock Entry"), "red", "docstatus,=,2"];
 		} else {
 			return [__("Submitted", null, "Stock Entry"), "blue", "docstatus,=,1"];
 		}

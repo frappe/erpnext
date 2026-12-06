@@ -592,15 +592,9 @@ erpnext.buying.get_items_from_product_bundle = function(frm) {
 				"default": 1
 			}
 		],
-<<<<<<< HEAD
-		primary_action_label: 'Get Items',
+		primary_action_label: __("Get Items"),
 		primary_action(args){
 			if(!args) return;
-=======
-		primary_action_label: __("Get Items"),
-		primary_action(args) {
-			if (!args) return;
->>>>>>> 2a2a57f (fix: translate dialog titles, buttons and alert titles)
 			dialog.hide();
 			return frappe.call({
 				type: "GET",

@@ -50,11 +50,7 @@ frappe.listview_settings["Material Request"] = {
 			} else if (["Purchase", "Manufacture", "Subcontracting"].includes(doc.material_request_type)) {
 				return [__("Ordered", null, "Material Request"), "green", "per_ordered,=,100"];
 			} else if (doc.material_request_type == "Material Transfer") {
-<<<<<<< HEAD
 				return [__("Transfered"), "green", "per_ordered,=,100"];
-=======
-				return [__("Transferred", null, "Material Request"), "green", "per_ordered,=,100"];
->>>>>>> 5cb0e84 (fix: pass DocType as translation context in list view indicators)
 			} else if (doc.material_request_type == "Material Issue") {
 				return [__("Issued", null, "Material Request"), "green", "per_ordered,=,100"];
 			} else if (doc.material_request_type == "Customer Provided") {

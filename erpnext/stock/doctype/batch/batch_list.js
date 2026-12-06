@@ -13,7 +13,7 @@ frappe.listview_settings["Batch"] = {
 				"expiry_date,not in,|expiry_date,<,Today|batch_qty,>,0|disabled,=,0",
 			];
 		} else if (!doc.batch_qty) {
-			return [__("Empty", null, "Batch"), "gray", "batch_qty,=,0|disabled,=,0"];
+			return [__("Empty"), "gray", "batch_qty,=,0|disabled,=,0"];
 		} else {
 			return [__("Active", null, "Batch"), "green", "batch_qty,>,0|disabled,=,0"];
 		}

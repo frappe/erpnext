@@ -8,15 +8,9 @@ frappe.listview_settings["Invoice Discounting"] = {
 		} else if (doc.status == "Disbursed") {
 			return [__("Disbursed", null, "Invoice Discounting"), "blue", "status,=,Disbursed"];
 		} else if (doc.status == "Settled") {
-<<<<<<< HEAD
-			return [__("Settled"), "orange", "status,=,Settled"];
-		} else if (doc.status == "Canceled") {
-			return [__("Canceled"), "red", "status,=,Canceled"];
-=======
 			return [__("Settled", null, "Invoice Discounting"), "orange", "status,=,Settled"];
-		} else if (doc.status == "Cancelled") {
-			return [__("Cancelled", null, "Invoice Discounting"), "red", "status,=,Cancelled"];
->>>>>>> 5cb0e84 (fix: pass DocType as translation context in list view indicators)
+		} else if (doc.status == "Canceled") {
+			return [__("Canceled", null, "Invoice Discounting"), "red", "status,=,Canceled"];
 		}
 	},
 };
