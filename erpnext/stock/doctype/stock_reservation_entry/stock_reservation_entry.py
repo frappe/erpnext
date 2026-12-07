@@ -1458,6 +1458,8 @@ class StockReservation:
 		allow_partial_reservation = frappe.get_single_value("Stock Settings", "allow_partial_reservation")
 
 		is_sre_created = False
+		# a bundle can be split over several entries, so each takes what the earlier ones left
+		picked_qty = defaultdict(float)
 		for item in items:
 			sre = frappe.new_doc("Stock Reservation Entry")
 			sre.flags.ignore_permissions = True
@@ -1528,7 +1530,7 @@ class StockReservation:
 
 			if item.get("serial_and_batch_bundles"):
 				sre.reservation_based_on = "Serial and Batch"
-				self.set_serial_batch(sre, item.serial_and_batch_bundles)
+				self.set_serial_batch(sre, item.serial_and_batch_bundles, picked_qty)
 
 			sre.submit()
 			is_sre_created = True
@@ -1543,20 +1545,23 @@ class StockReservation:
 		rows = self.doc.get(self.table_name, {"name": voucher_detail_no})
 		return rows[0].get(self.qty_field) if rows else None
 
-	def set_serial_batch(self, sre, serial_batch_bundles):
+	def set_serial_batch(self, sre, serial_batch_bundles, picked_qty):
 		bundle_details = frappe.get_all(
 			"Serial and Batch Entry",
-			fields=["serial_no", "batch_no", "qty"],
+			fields=["name", "serial_no", "batch_no", "qty"],
 			filters={"parent": ("in", serial_batch_bundles)},
 			order_by="creation",
 		)
 
 		qty_to_reserve = sre.reserved_qty
 		for detail in bundle_details:
-			qty = flt(min(abs(detail.qty), qty_to_reserve), sre.precision("reserved_qty"))
+			qty = flt(
+				min(abs(detail.qty) - picked_qty[detail.name], qty_to_reserve), sre.precision("reserved_qty")
+			)
 			if qty <= 0:
-				break
+				continue
 
+			picked_qty[detail.name] += qty
 			qty_to_reserve -= qty
 			sre.append(
 				"sb_entries",
