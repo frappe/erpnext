@@ -6,7 +6,7 @@ from frappe.share import add as share_add
 
 from erpnext.manufacturing.doctype.bom.bom import get_children
 from erpnext.manufacturing.doctype.bom.test_bom import create_nested_bom, make_user_with_roles
-from erpnext.manufacturing.page.bom_browser.bom_browser import get_bom_tree, get_boms
+from erpnext.manufacturing.page.bom_browser.bom_browser import get_bom_tree
 from erpnext.stock.doctype.item.test_item import make_item
 from erpnext.tests.utils import ERPNextTestSuite
 
@@ -60,7 +60,6 @@ class TestBOMBrowser(ERPNextTestSuite):
 		frappe.set_user(user)
 		try:
 			self.assertRaises(frappe.PermissionError, get_bom_tree, bom)
-			self.assertRaises(frappe.PermissionError, get_boms)
 		finally:
 			frappe.set_user("Administrator")
 

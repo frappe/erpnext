@@ -14,12 +14,12 @@ export function useBomTree(bom) {
 	});
 }
 
-/** Submitted BOMs, filtered by `txt`. */
-export function useBoms(txt) {
+/** Submitted BOMs that match `txt`, from the search desk's Link field uses. */
+export function useBomSearch(txt) {
 	return useCall({
-		url: `${METHOD}.get_boms`,
+		url: "/api/v2/method/frappe.desk.search.search_link",
 		method: "GET",
-		params: () => ({ txt: txt() }),
-		refetch: true,
+		params: () => ({ doctype: "BOM", txt: txt(), filters: { docstatus: 1 } }),
+		immediate: false,
 	});
 }
