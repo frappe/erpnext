@@ -6058,6 +6058,7 @@ class StockEntry(StockController, SubcontractingInwardController):
 		"Updates rate and availability of all the items of mapped doc."
 		self.set_transfer_qty()
 		self.set_actual_qty()
+		self.validate_customer_provided_item()
 		self.calculate_rate_and_amount()
 
 
