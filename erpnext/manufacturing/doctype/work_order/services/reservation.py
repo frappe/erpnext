@@ -47,6 +47,7 @@ _SO_FIELDS = [
 	"parent as voucher_no",
 	"parenttype as voucher_type",
 	"delivered_qty",
+	"conversion_factor",
 ]
 _SERIAL_BATCH_FIELDS = [
 	"`tabSerial and Batch Entry`.`serial_no`",
@@ -284,8 +285,9 @@ class WorkOrderStockReservation:
 			return
 
 		items = frappe._dict()
+		unreserved_qty = {row.name: row.transfer_qty for row in stock_entry.items}
 		for item in item_details:
-			self._reserve_finished_good(items, item, stock_entry)
+			self._reserve_finished_good(items, item, stock_entry, unreserved_qty)
 		return items
 
 	def _finished_goods_item_details(self, stock_entry):
@@ -303,25 +305,30 @@ class WorkOrderStockReservation:
 		# Reserve the final product for the sales order.
 		return self.get_so_details()
 
-	def _reserve_finished_good(self, items, item, stock_entry):
+	def _reserve_finished_good(self, items, item, stock_entry, unreserved_qty):
+		"""Reserve the voucher row's open qty from finished goods no other row took."""
+		precision = frappe.get_precision("Stock Reservation Entry", "reserved_qty")
 		qty_to_reserve = flt(
-			flt(item.stock_qty) - flt(item.stock_reserved_qty + item.get("delivered_qty", 0)),
-			frappe.get_precision("Stock Reservation Entry", "reserved_qty"),
+			flt(item.stock_qty)
+			- flt(item.stock_reserved_qty)
+			- flt(item.get("delivered_qty")) * flt(item.get("conversion_factor") or 1),
+			precision,
 		)
 		if qty_to_reserve <= 0:
 			return
 
 		warehouse = self._reservation_warehouse(item)
 		for row in stock_entry.items:
-			if not self._is_reservable_fg_row(row, item, warehouse):
+			reserved_qty = min(qty_to_reserve, unreserved_qty[row.name])
+			if reserved_qty <= 0 or not self._is_reservable_fg_row(row, item, warehouse):
 				continue
 
-			reserved_qty = min(qty_to_reserve, row.transfer_qty)
-			qty_to_reserve = qty_to_reserve - row.transfer_qty if qty_to_reserve > row.transfer_qty else 0
-			if row.item_code not in items:
-				items[row.item_code] = self._fg_reservation_row(item, row, reserved_qty, stock_entry)
+			unreserved_qty[row.name] = flt(unreserved_qty[row.name] - reserved_qty, precision)
+			qty_to_reserve = flt(qty_to_reserve - reserved_qty, precision)
+			if item.name not in items:
+				items[item.name] = self._fg_reservation_row(item, row, reserved_qty, stock_entry)
 			else:
-				items[row.item_code]["stock_qty"] += reserved_qty
+				items[item.name]["stock_qty"] += reserved_qty
 
 	@staticmethod
 	def _is_reservable_fg_row(row, item, warehouse):
@@ -432,6 +439,7 @@ class WorkOrderStockReservation:
 		return (
 			(item.item_code == self.doc.production_item)
 			& (wo.docstatus == 1)
+			& (wo.status != "Closed")
 			& (wo.production_plan == self.doc.production_plan)
 			& (IfNull(wo.production_plan_sub_assembly_item, "") != self.doc.production_plan_sub_assembly_item)
 		)
@@ -448,7 +456,7 @@ class WorkOrderStockReservation:
 		if self.doc.sales_order_item:
 			filters["name"] = self.doc.sales_order_item
 
-		return frappe.get_all("Sales Order Item", filters=filters, fields=_SO_FIELDS)
+		return frappe.get_all("Sales Order Item", filters=filters, fields=_SO_FIELDS, order_by="idx")
 
 	def get_voucher_details(self, stock_entry):
 		if stock_entry.purpose == "Manufacture" and self.doc.sales_order:
