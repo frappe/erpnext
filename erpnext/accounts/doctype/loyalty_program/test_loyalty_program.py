@@ -181,17 +181,17 @@ class TestLoyaltyProgram(ERPNextTestSuite):
 		# fetch original invoice again as its status would have been updated
 		si_original = frappe.get_doc("Sales Invoice", lpe_original.voucher_no)
 
-		earned_points = get_points_earned(si_original)
-		lpe_after_return = frappe.get_doc(
-			"Loyalty Point Entry",
-			{
-				"voucher_type": "Sales Invoice",
-				"voucher_no": si_original.name,
-				"customer": si_original.customer,
-			},
+		# the original row stays, and the credit note takes its share back in a row of its own
+		self.assertEqual(
+			frappe.db.get_value("Loyalty Point Entry", lpe_original.name, "loyalty_points"),
+			lpe_original.loyalty_points,
 		)
-		self.assertEqual(lpe_after_return.loyalty_points, earned_points)
-		self.assertEqual(True, (lpe_original.loyalty_points > lpe_after_return.loyalty_points))
+		reversal = frappe.get_doc("Loyalty Point Entry", {"voucher_no": si_return.name})
+		self.assertEqual(reversal.entry_type, "Earn Reversal")
+		self.assertEqual(reversal.redeem_against, lpe_original.name)
+		self.assertEqual(
+			lpe_original.loyalty_points + reversal.loyalty_points, get_points_earned(si_original)
+		)
 
 		# cancel and delete
 		for d in [si_return, si_original]:

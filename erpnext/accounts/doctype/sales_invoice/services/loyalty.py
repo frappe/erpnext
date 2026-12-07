@@ -8,6 +8,7 @@ from frappe import _
 from frappe.utils import add_days, cint, flt, getdate
 
 from erpnext.accounts.doctype.loyalty_point_entry.loyalty_point_entry import (
+	get_live_entries,
 	get_open_lots,
 	make_entry,
 	make_reverse_loyalty_point_entries,
@@ -90,18 +91,21 @@ class LoyaltyService:
 				"voucher_type": doc.doctype,
 				"voucher_no": doc.name,
 				"loyalty_points": (">", 0),
+				"redeem_against": ("is", "not set"),
 				"is_cancelled": 0,
 			},
 			pluck="name",
 		)
 
 		if earned_entries:
-			redeemed_by = frappe.get_all(
+			used = frappe.get_all(
 				"Loyalty Point Entry",
 				filters={"redeem_against": ("in", earned_entries), "is_cancelled": 0},
-				pluck="voucher_no",
+				fields=["voucher_no", "loyalty_points"],
 			)
-			if redeemed_by:
+			# points that a return gave back are not in use
+			if sum(row.loyalty_points for row in used) < 0:
+				redeemed_by = sorted({row.voucher_no for row in used if row.loyalty_points < 0})
 				frappe.throw(
 					_(
 						"{0} cannot be cancelled since the Loyalty Points earned has been redeemed. "
@@ -125,7 +129,6 @@ class LoyaltyService:
 			doc.doctype,
 			doc.return_against,
 			[
-				"grand_total",
 				"loyalty_points",
 				"loyalty_amount",
 				"loyalty_redemption_account",
@@ -133,8 +136,7 @@ class LoyaltyService:
 			],
 			as_dict=True,
 		)
-		returned_share = min(abs(flt(doc.grand_total)) / flt(original.grand_total), 1) if redeemed else 0
-		points = cint(flt(-redeemed * returned_share, 0))
+		points = self._get_points_to_reverse(-redeemed, "Redeem Reversal") if redeemed else 0
 
 		doc.redeem_loyalty_points = cint(bool(points))
 		doc.loyalty_points = -points
@@ -147,6 +149,124 @@ class LoyaltyService:
 		doc.loyalty_redemption_cost_center = original.loyalty_redemption_cost_center
 		# the money to refund is the total less the points given back
 		doc.calculate_taxes_and_totals()
+
+	def make_return_entries(self) -> None:
+		original_rows = get_live_entries(self.doc.doctype, self.doc.return_against)
+		if not original_rows:
+			return
+
+		self._make_earn_reversal(original_rows)
+		self._make_redeem_reversals(original_rows)
+		LoyaltyService(frappe.get_doc(self.doc.doctype, self.doc.return_against))._set_loyalty_program_tier()
+
+	def _make_earn_reversal(self, original_rows: list) -> None:
+		doc = self.doc
+		earned = next((row for row in original_rows if row.entry_type == "Earn"), None)
+		if not earned:
+			return
+
+		points = self._get_points_to_reverse(earned.loyalty_points, "Earn Reversal")
+		rate = flt(earned.amount) / earned.loyalty_points if earned.loyalty_points else 0
+		# written even for 0 points, because the money returned lowers the spend that decides the tier
+		self._make_return_entry(
+			earned,
+			entry_type="Earn Reversal",
+			redeem_against=earned.name,
+			loyalty_points=-points,
+			purchase_amount=flt(doc.grand_total) - flt(doc.loyalty_amount),
+			amount=flt(-points * rate),
+		)
+
+	def _make_redeem_reversals(self, original_rows: list) -> None:
+		doc = self.doc
+		points = -cint(doc.loyalty_points) if doc.redeem_loyalty_points else 0
+		if points <= 0:
+			return
+
+		rate = flt(doc.loyalty_amount) / doc.loyalty_points
+		restored = self._get_points_restored_by_lot()
+		redemptions = [row for row in original_rows if row.entry_type == "Redeem"]
+		# give back the points with the most time left first
+		for row in sorted(redemptions, key=lambda d: getdate(d.expiry_date), reverse=True):
+			share = min(points, -row.loyalty_points - restored.get(row.redeem_against, 0))
+			if share <= 0:
+				continue
+
+			self._make_return_entry(
+				row,
+				entry_type="Redeem Reversal",
+				redeem_against=row.redeem_against,
+				loyalty_points=share,
+				amount=flt(share * rate),
+			)
+			points -= share
+
+	def _make_return_entry(self, original_row: dict, **values) -> None:
+		doc = self.doc
+		make_entry(
+			{
+				"company": original_row.company,
+				"customer": original_row.customer,
+				"loyalty_program": original_row.loyalty_program,
+				"loyalty_program_tier": original_row.loyalty_program_tier,
+				"earn_rate": original_row.earn_rate,
+				"expiry_date": original_row.expiry_date,
+				"voucher_type": doc.doctype,
+				"voucher_no": doc.name,
+				"posting_date": doc.posting_date,
+				**values,
+			}
+		)
+
+	def _get_points_to_reverse(self, points: int, entry_type: str) -> int:
+		"""Measure the share over all returns, so that rounding cannot leave a point behind."""
+		doc = self.doc
+		returns = self._get_other_returns()
+		rows = self._get_rows_of_returns(returns)
+		with_rows = {row.voucher_no for row in rows}
+
+		# a return without rows of its own is already counted in the rows of the original
+		total = flt(frappe.db.get_value(doc.doctype, doc.return_against, "grand_total")) + sum(
+			flt(d.grand_total) for d in returns if d.name not in with_rows
+		)
+		if total <= 0:
+			return 0
+
+		returned = abs(flt(doc.grand_total)) + sum(
+			abs(flt(d.grand_total)) for d in returns if d.name in with_rows
+		)
+		reversed_points = abs(sum(row.loyalty_points for row in rows if row.entry_type == entry_type))
+		return max(cint(flt(points * min(returned / total, 1), 0)) - reversed_points, 0)
+
+	def _get_points_restored_by_lot(self) -> dict[str, int]:
+		restored = {}
+		for row in self._get_rows_of_returns(self._get_other_returns()):
+			if row.entry_type == "Redeem Reversal":
+				restored[row.redeem_against] = restored.get(row.redeem_against, 0) + row.loyalty_points
+
+		return restored
+
+	def _get_other_returns(self) -> list:
+		doc = self.doc
+		filters = {"return_against": doc.return_against, "is_return": 1, "docstatus": 1}
+		if doc.name:
+			filters["name"] = ("!=", doc.name)
+
+		return frappe.get_all(doc.doctype, filters=filters, fields=["name", "grand_total"])
+
+	def _get_rows_of_returns(self, returns: list) -> list:
+		if not returns:
+			return []
+
+		return frappe.get_all(
+			"Loyalty Point Entry",
+			filters={
+				"voucher_type": self.doc.doctype,
+				"voucher_no": ("in", [d.name for d in returns]),
+				"is_cancelled": 0,
+			},
+			fields=["voucher_no", "entry_type", "redeem_against", "loyalty_points"],
+		)
 
 	def _get_original_points(self, entry_type: str) -> int:
 		rows = frappe.get_all(

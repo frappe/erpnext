@@ -401,6 +401,32 @@ class TestLoyaltyRedemptionAndReturns(ERPNextTestSuite):
 		)
 		self.assertEqual(sum(entry.debit - entry.credit for entry in entries), 50)
 
+	def test_partial_returns_reverse_their_share_of_the_points(self):
+		invoice = self.make_redeeming_invoice()
+		original_rows = self.get_rows(invoice)
+
+		first_return = self.make_return(invoice, qty=1)
+
+		# takes back 10 of the 99 earned, gives back 5 of the 50 redeemed and refunds 995
+		self.assertEqual((first_return.loyalty_points, first_return.outstanding_amount), (-5, -995))
+		self.assertEqual(self.get_rows(first_return), [("Earn Reversal", -10), ("Redeem Reversal", 5)])
+		self.assertEqual(self.get_rows(invoice), original_rows)
+		self.assertEqual(self.get_points(), 94)
+
+		second_return = self.make_return(invoice, qty=9)
+		self.assertEqual(self.get_rows(second_return), [("Earn Reversal", -89), ("Redeem Reversal", 45)])
+		self.assertEqual(self.get_points(), 50)
+
+	def get_rows(self, invoice):
+		return sorted(
+			(row.entry_type, row.loyalty_points)
+			for row in frappe.get_all(
+				"Loyalty Point Entry",
+				{"voucher_type": invoice.doctype, "voucher_no": invoice.name, "is_cancelled": 0},
+				["entry_type", "loyalty_points"],
+			)
+		)
+
 	def make_redeeming_invoice(self):
 		# frappe/erpnext#68503: INV-0 left 50 points, and INV-1 redeems them and earns 99
 		self.add_points(50)
