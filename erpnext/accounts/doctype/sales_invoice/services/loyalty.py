@@ -85,6 +85,9 @@ class LoyaltyService:
 
 	def reverse_loyalty_point_entries(self) -> None:
 		doc = self.doc
+		if doc.is_return:
+			self._validate_restored_points_not_spent()
+
 		earned_entries = frappe.get_all(
 			"Loyalty Point Entry",
 			filters={
@@ -280,6 +283,34 @@ class LoyaltyService:
 			pluck="loyalty_points",
 		)
 		return sum(rows)
+
+	def _validate_restored_points_not_spent(self) -> None:
+		doc = self.doc
+		restored = frappe.get_all(
+			"Loyalty Point Entry",
+			filters={
+				"voucher_type": doc.doctype,
+				"voucher_no": doc.name,
+				"entry_type": "Redeem Reversal",
+				"is_cancelled": 0,
+			},
+			fields=["redeem_against", "loyalty_points"],
+		)
+		for row in restored:
+			lot_points = frappe.db.get_value(
+				"Loyalty Point Entry", {"name": row.redeem_against, "is_cancelled": 0}, "loyalty_points"
+			)
+			used = frappe.get_all(
+				"Loyalty Point Entry",
+				filters={"redeem_against": row.redeem_against, "is_cancelled": 0},
+				pluck="loyalty_points",
+			)
+			if cint(lot_points) + sum(used) < row.loyalty_points:
+				frappe.throw(
+					_(
+						"{0} {1} cannot be cancelled since the Loyalty Points it gave back have been redeemed again."
+					).format(_(doc.doctype), doc.name)
+				)
 
 	def apply_loyalty_points(self) -> None:
 		doc = self.doc
