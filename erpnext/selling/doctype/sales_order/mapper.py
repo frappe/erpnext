@@ -24,6 +24,7 @@ from erpnext.manufacturing.doctype.production_plan.production_plan import (
 )
 from erpnext.selling.doctype.sales_order.sales_order import get_credit_note_return_criterion
 from erpnext.setup.doctype.item_group.item_group import get_item_group_defaults
+from erpnext.stock.doctype.delivery_note.services.billing_status import is_rate_adjustment
 from erpnext.stock.doctype.item.item import get_item_defaults
 from erpnext.stock.doctype.packed_item.packed_item import (
 	get_order_packed_item_pairs,
@@ -475,7 +476,11 @@ def make_sales_invoice(
 						"credit_note_returned_qty"
 					),
 				)
-				.where((invoice_item.docstatus == 1) & (sales_order_item.parent == source_name))
+				.where(
+					(invoice_item.docstatus == 1)
+					& (sales_order_item.parent == source_name)
+					& ~is_rate_adjustment(invoice)
+				)
 				.groupby(sales_order_item.name)
 			).run(as_dict=True)
 			invoiced_qty_by_item = {row.so_detail: row for row in rows}

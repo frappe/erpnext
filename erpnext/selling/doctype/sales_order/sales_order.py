@@ -34,6 +34,7 @@ from erpnext.selling.doctype.sales_order.services.delivery_schedule import Deliv
 from erpnext.selling.doctype.sales_order.services.reservation import SalesOrderStockReservation
 from erpnext.selling.doctype.sales_order.services.status import StatusService
 from erpnext.selling.doctype.sales_order.services.subcontracting import SubcontractingService
+from erpnext.stock.doctype.delivery_note.services.billing_status import is_rate_adjustment
 from erpnext.stock.doctype.packed_item.packed_item import make_packing_list
 from erpnext.stock.doctype.stock_reservation_entry.stock_reservation_entry import has_reserved_stock
 from erpnext.stock.get_item_details import get_default_bom
@@ -1040,14 +1041,21 @@ def get_credit_note_return_criterion(invoice):
 
 def get_billed_qty_query(sales_order_item):
 	"""Return the qty billed against a Sales Order Item by submitted Sales Invoices."""
+	invoice = qb.DocType("Sales Invoice")
 	invoice_item = qb.DocType("Sales Invoice Item")
 	return (
 		qb.from_(invoice_item)
+		.inner_join(invoice)
+		.on(invoice.name == invoice_item.parent)
 		.select(
 			IfNull(Sum(invoice_item.qty * invoice_item.conversion_factor), 0)
 			/ sales_order_item.conversion_factor
 		)
-		.where((invoice_item.docstatus == 1) & (invoice_item.so_detail == sales_order_item.name))
+		.where(
+			(invoice_item.docstatus == 1)
+			& (invoice_item.so_detail == sales_order_item.name)
+			& ~is_rate_adjustment(invoice)
+		)
 	)
 
 
