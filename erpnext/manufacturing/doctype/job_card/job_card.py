@@ -2026,7 +2026,7 @@ class JobCard(Document):
 			self.process_loss_qty = flt(
 				self.process_loss_qty - excess_qty, self.precision("process_loss_qty")
 			)
-			self.for_quantity = flt(self.for_quantity - excess_qty, self.precision("for_quantity"))
+			self.reduce_for_quantity(excess_qty)
 			return
 
 		frappe.throw(
@@ -2043,6 +2043,15 @@ class JobCard(Document):
 			),
 			OperationSequenceError,
 		)
+
+	def reduce_for_quantity(self, qty):
+		"""Lower For Quantity by qty and the items' Required Qty in proportion."""
+		for_quantity = flt(self.for_quantity - qty, self.precision("for_quantity"))
+		for row in self.items:
+			row.required_qty = flt(
+				flt(row.required_qty) * for_quantity / flt(self.for_quantity), row.precision("required_qty")
+			)
+		self.for_quantity = for_quantity
 
 	def validate_previous_operation_manufactured_qty(self, row, current_operation_qty):
 		manufactured_qty = flt(row.manufactured_qty)
