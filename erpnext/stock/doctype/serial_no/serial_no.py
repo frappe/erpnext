@@ -312,19 +312,10 @@ def fetch_serial_numbers(filters, qty, do_not_include=None):
 	return serial_numbers
 
 
-<<<<<<< HEAD
-<<<<<<< HEAD
 def get_serial_nos_for_outward(kwargs):
 	from erpnext.stock.doctype.serial_and_batch_bundle.serial_and_batch_bundle import (
 		get_available_serial_nos,
 	)
-=======
-def get_serial_nos_for_outward(kwargs, include_expired_batches=False):
-=======
-def get_serial_nos_for_outward(kwargs):
->>>>>>> 1b68543 (refactor: pass include_expired_batches in the serial no kwargs)
-	from erpnext.stock.serial_batch_bundle.availability.serial_nos import get_available_serial_nos
->>>>>>> c4022eb (fix(stock): show stock levels of an expired batch on the batch form)
 
 	serial_nos = get_available_serial_nos(kwargs)
 
