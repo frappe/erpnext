@@ -8,22 +8,26 @@ def execute():
 	if not frappe.get_single_value("Stock Settings", "allow_to_edit_stock_uom_qty_for_purchase"):
 		return
 
+	recalculate_ordered_qty(get_ordered_rows_of_open_requests())
+
+
+def recalculate_ordered_qty(rows):
 	precision = frappe.get_precision("Material Request Item", "ordered_qty")
 	updates, requests = {}, {}
-	for row in get_ordered_rows_of_open_requests():
+	for row in rows:
 		ordered_qty = flt(row.qty, precision)
 		if ordered_qty != flt(row.ordered_qty):
 			updates[row.name] = {"ordered_qty": ordered_qty}
 			requests.setdefault(row.parent, []).append(row.name)
 
 	frappe.db.bulk_update("Material Request Item", updates, update_modified=False)
-	for name, rows in requests.items():
+	for name, request_rows in requests.items():
 		request = frappe.get_doc("Material Request", name)
 		request.update_per_ordered(update_modified=False)
-		request.update_requested_qty(rows)
+		request.update_requested_qty(request_rows)
 
 
-def get_ordered_rows_of_open_requests():
+def get_ordered_rows_of_open_requests(request_items=None):
 	"""Rows of Material Requests not stopped, with the qty their submitted Purchase Orders add up to."""
 	request = frappe.qb.DocType("Material Request")
 	request_item = frappe.qb.DocType("Material Request Item")
@@ -37,7 +41,7 @@ def get_ordered_rows_of_open_requests():
 		.else_(order_item.qty * order_item.conversion_factor)
 	)
 
-	return (
+	query = (
 		frappe.qb.from_(request_item)
 		.join(request)
 		.on(request.name == request_item.parent)
@@ -53,4 +57,8 @@ def get_ordered_rows_of_open_requests():
 		)
 		.where((request.docstatus == 1) & (request.status != "Stopped") & (order.docstatus == 1))
 		.groupby(request_item.name, request_item.parent, request_item.ordered_qty)
-	).run(as_dict=True)
+	)
+	if request_items is not None:
+		query = query.where(request_item.name.isin(request_items))
+
+	return query.run(as_dict=True)
