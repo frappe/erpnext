@@ -41,12 +41,8 @@ frappe.listview_settings["Material Request"] = {
 		} else if (doc.docstatus == 1 && flt(doc.per_ordered, precision) < 100) {
 			return [__("Partially Ordered", null, "Material Request"), "yellow", "per_ordered,<,100"];
 		} else if (doc.docstatus == 1 && flt(doc.per_ordered, precision) == 100) {
-			if (doc.status == "Partially Received") {
-				return [
-					__("Partially Received", null, "Material Request"),
-					"yellow",
-					"status,=,Partially Received",
-				];
+			if (["Partially Ordered", "Partially Received"].includes(doc.status)) {
+				return [__(doc.status, null, "Material Request"), "yellow", `status,=,${doc.status}`];
 			} else if (["Purchase", "Manufacture", "Subcontracting"].includes(doc.material_request_type)) {
 				return [__("Ordered", null, "Material Request"), "green", "per_ordered,=,100"];
 			} else if (doc.material_request_type == "Material Transfer") {
