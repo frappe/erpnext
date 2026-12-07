@@ -281,6 +281,31 @@ class TestLoyaltyRedemptionAndReturns(ERPNextTestSuite):
 			posting_date=add_days(today(), -30),
 		)
 
+	def test_backdated_redemption_uses_only_lots_of_that_date(self):
+		lot_x = self.add_points(50, posting_date=add_days(today(), -40))
+		# earned after the invoice date, and expires first
+		lot_y = self.add_points(50, posting_date=add_days(today(), -20), expiry_date=add_days(today(), 10))
+
+		self.make_invoice(qty=1, rate=30, redeem=30, posting_date=add_days(today(), -30))
+
+		self.assertEqual(self.get_points_taken_from(lot_x), 30)
+		self.assertEqual(self.get_points_taken_from(lot_y), 0)
+		self.assertEqual(self.get_points(on=add_days(today(), 11)), 20)
+
+	def test_backdated_redemption_cannot_use_points_spent_later(self):
+		self.add_points(10, posting_date=add_days(today(), -40))
+		self.make_invoice(qty=1, rate=10, redeem=10)
+
+		self.assertRaisesRegex(
+			frappe.ValidationError,
+			"enough Loyalty Points",
+			self.make_invoice,
+			qty=1,
+			redeem=5,
+			posting_date=add_days(today(), -30),
+			do_not_submit=True,
+		)
+
 	def add_points(self, points, posting_date=None, expiry_date=None, voucher_type="Sales Invoice"):
 		return make_entry(
 			{

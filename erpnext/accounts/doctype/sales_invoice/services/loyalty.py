@@ -8,6 +8,7 @@ from frappe import _
 from frappe.utils import add_days, cint, flt, getdate
 
 from erpnext.accounts.doctype.loyalty_point_entry.loyalty_point_entry import (
+	get_open_lots,
 	make_entry,
 	make_reverse_loyalty_point_entries,
 )
@@ -112,45 +113,33 @@ class LoyaltyService:
 			self._set_loyalty_program_tier()
 
 	def apply_loyalty_points(self) -> None:
-		from erpnext.accounts.doctype.loyalty_point_entry.loyalty_point_entry import (
-			get_loyalty_point_entries,
-			get_redemption_details,
-		)
-
 		doc = self.doc
-		loyalty_point_entries = get_loyalty_point_entries(
-			doc.customer, doc.loyalty_program, doc.company, doc.posting_date
-		)
-		redemption_details = get_redemption_details(doc.customer, doc.loyalty_program, doc.company)
+		lots = get_open_lots(doc.customer, doc.loyalty_program, doc.company, doc.posting_date)
 		conversion_factor = flt(
 			frappe.get_cached_value("Loyalty Program", doc.loyalty_program, "conversion_factor")
 		)
 
 		points_to_redeem = doc.loyalty_points
-		for lp_entry in loyalty_point_entries:
-			if (lp_entry.voucher_type, lp_entry.voucher_no) == (doc.doctype, doc.name):
-				continue
-			# redeemed points are stored as negative numbers
-			available_points = lp_entry.loyalty_points + flt(redemption_details.get(lp_entry.name))
-			if available_points <= 0:
+		for lot in lots:
+			if (lot.voucher_type, lot.voucher_no) == (doc.doctype, doc.name):
 				continue
 
-			redeemed_points = min(available_points, points_to_redeem)
+			redeemed_points = min(lot.available_points, points_to_redeem)
 			make_entry(
 				{
 					"company": doc.company,
 					"loyalty_program": doc.loyalty_program,
-					"loyalty_program_tier": lp_entry.loyalty_program_tier,
+					"loyalty_program_tier": lot.loyalty_program_tier,
 					"customer": doc.customer,
 					"entry_type": "Redeem",
 					"voucher_type": doc.doctype,
 					"voucher_no": doc.name,
-					"redeem_against": lp_entry.name,
+					"redeem_against": lot.name,
 					"loyalty_points": -1 * redeemed_points,
 					# a redemption is not spend, so it must not move the customer's tier
 					"purchase_amount": 0,
 					"amount": flt(-1 * redeemed_points * conversion_factor),
-					"expiry_date": lp_entry.expiry_date,
+					"expiry_date": lot.expiry_date,
 					"posting_date": doc.posting_date,
 				}
 			)

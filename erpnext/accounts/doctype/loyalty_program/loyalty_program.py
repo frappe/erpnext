@@ -9,6 +9,8 @@ from frappe.model.document import Document
 from frappe.query_builder.functions import Sum
 from frappe.utils import cint, flt, get_link_to_form, getdate, today
 
+from erpnext.accounts.doctype.loyalty_point_entry.loyalty_point_entry import get_open_lots
+
 
 class LoyaltyProgram(Document):
 	# begin: auto-generated types
@@ -242,7 +244,12 @@ def validate_loyalty_points(ref_doc, points_to_redeem):
 			ref_doc.customer, loyalty_program, posting_date, ref_doc.company
 		)
 
-		if points_to_redeem > loyalty_program_details.loyalty_points:
+		lots = get_open_lots(ref_doc.customer, loyalty_program, ref_doc.company, posting_date)
+		# the balance of a past date can hold points that a later invoice has already spent
+		available_points = min(
+			flt(loyalty_program_details.loyalty_points), sum(lot.available_points for lot in lots)
+		)
+		if points_to_redeem > available_points:
 			frappe.throw(_("You don't have enough Loyalty Points to redeem"))
 
 		loyalty_amount = flt(points_to_redeem * loyalty_program_details.conversion_factor)
