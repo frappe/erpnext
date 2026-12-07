@@ -76,7 +76,6 @@ class StockLedgerEntry(Document):
 		stock_uom: DF.Link | None
 		stock_value: DF.Currency
 		stock_value_difference: DF.Currency
-		to_rename: DF.Check
 		valuation_rate: DF.Currency
 		voucher_detail_no: DF.Data | None
 		voucher_no: DF.DynamicLink | None
@@ -85,13 +84,8 @@ class StockLedgerEntry(Document):
 	# end: auto-generated types
 
 	def autoname(self):
-		"""
-		Temporarily name doc for fast insertion
-		name will be changed using autoname options (in a scheduled job)
-		"""
-		self.name = frappe.generate_hash(txt="", length=10)
-		if self.meta.autoname == "hash":
-			self.to_rename = 0
+		"""Always hash: a naming series locks its counter row on every insert."""
+		self.name = frappe.generate_hash(length=10)
 
 	def validate(self):
 		self.flags.ignore_submit_comment = True
