@@ -13,13 +13,3 @@ export function useBomTree(bom) {
 		refetch: true,
 	});
 }
-
-/** Submitted BOMs that match `txt`, from the search desk's Link field uses. */
-export function useBomSearch(txt) {
-	return useCall({
-		url: "/api/v2/method/frappe.desk.search.search_link",
-		method: "GET",
-		params: () => ({ doctype: "BOM", txt: txt(), filters: { docstatus: 1 } }),
-		immediate: false,
-	});
-}

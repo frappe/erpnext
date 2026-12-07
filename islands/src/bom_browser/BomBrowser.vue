@@ -1,9 +1,9 @@
 <script setup>
 import { computed, watch } from "vue";
+import { Link } from "@framework/ui";
 import { useHost } from "@framework/ui/island";
 
 import BomView from "./BomView.vue";
-import BomLink from "./components/BomLink.vue";
 
 // A desk page island: `route` is the URL below the page, such as ["BOM-0001"].
 const props = defineProps({
@@ -42,7 +42,14 @@ watch(
 <template>
 	<div class="flex h-full flex-col bg-surface-base text-ink-gray-9">
 		<div class="flex items-center border-b border-outline-gray-1 px-3 py-2 sm:px-5">
-			<BomLink class="w-80" :model-value="bom" @update:model-value="browse" />
+			<Link
+				class="w-80"
+				doctype="BOM"
+				:filters="{ docstatus: 1 }"
+				:placeholder="__('Select BOM')"
+				:model-value="bom || null"
+				@update:model-value="browse"
+			/>
 		</div>
 
 		<div class="min-h-0 flex-1">
