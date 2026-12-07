@@ -92,6 +92,7 @@ class TestBankReconciliationTool(ERPNextTestSuite, AccountsTestMixin):
 		).save()
 		payment.reference_no = "123"
 		payment = payment.save().submit()
+		frappe.copy_doc(payment).submit()
 
 		# make bank transaction
 		bank_transaction = (
@@ -99,7 +100,7 @@ class TestBankReconciliationTool(ERPNextTestSuite, AccountsTestMixin):
 				{
 					"doctype": "Bank Transaction",
 					"date": to_date,
-					"deposit": 100,
+					"deposit": 200,
 					"bank_account": self.bank_account,
 					"reference_number": "123",
 					"currency": "INR",
@@ -125,6 +126,12 @@ class TestBankReconciliationTool(ERPNextTestSuite, AccountsTestMixin):
 		# assert API output post reconciliation
 		transactions = get_bank_transactions(self.bank_account, from_date, to_date)
 		self.assertEqual(len(transactions), 0)
+
+		# assert unreconciling removes both payments
+		bank_transaction.reload()
+		self.assertEqual(len(bank_transaction.payment_entries), 2)
+		bank_transaction.remove_payment_entries()
+		self.assertEqual(bank_transaction.reload().payment_entries, [])
 
 	def make_bank_transaction(self, date, deposit=100, withdrawal=0):
 		return (
