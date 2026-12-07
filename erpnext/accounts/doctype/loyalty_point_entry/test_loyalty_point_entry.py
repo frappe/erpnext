@@ -384,6 +384,23 @@ class TestLoyaltyRedemptionAndReturns(ERPNextTestSuite):
 		self.assertEqual(sum(credited), -9950)
 		self.assertEqual(self.get_points(), 50)
 
+	def test_return_reverses_the_loyalty_expense(self):
+		invoice = self.make_redeeming_invoice()
+		credit_note = self.make_return(invoice)
+		# the same 50 points are spent again
+		second_invoice = self.make_invoice(qty=1, rate=1000, redeem=50)
+
+		entries = frappe.get_all(
+			"GL Entry",
+			{
+				"account": "Loyalty - _TC",
+				"voucher_no": ("in", [invoice.name, credit_note.name, second_invoice.name]),
+				"is_cancelled": 0,
+			},
+			["debit", "credit"],
+		)
+		self.assertEqual(sum(entry.debit - entry.credit for entry in entries), 50)
+
 	def make_redeeming_invoice(self):
 		# frappe/erpnext#68503: INV-0 left 50 points, and INV-1 redeems them and earns 99
 		self.add_points(50)
