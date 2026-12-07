@@ -6713,7 +6713,7 @@ class TestWorkOrder(ERPNextTestSuite):
 
 	@ERPNextTestSuite.change_settings("Stock Settings", {"enable_stock_reservation": 1})
 	def test_finished_good_is_reserved_for_a_partly_delivered_sales_order_row(self):
-		from erpnext.selling.doctype.sales_order.mapper import make_delivery_note
+		from erpnext.selling.doctype.sales_order.sales_order import make_delivery_note
 
 		source_warehouse = "Stores - _TC"
 		fg_warehouse = "_Test Warehouse 1 - _TC"
@@ -6749,7 +6749,7 @@ class TestWorkOrder(ERPNextTestSuite):
 	@ERPNextTestSuite.change_settings("Stock Settings", {"enable_stock_reservation": 1})
 	@ERPNextTestSuite.change_settings("Selling Settings", {"allow_multiple_items": 1})
 	def test_finished_good_is_split_over_partly_delivered_sales_order_rows(self):
-		from erpnext.selling.doctype.sales_order.mapper import make_delivery_note
+		from erpnext.selling.doctype.sales_order.sales_order import make_delivery_note
 
 		source_warehouse = "Stores - _TC"
 		fg_warehouse = "_Test Warehouse 1 - _TC"
