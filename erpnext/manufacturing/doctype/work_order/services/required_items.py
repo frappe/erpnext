@@ -251,8 +251,9 @@ class RequiredItemsService:
 			flt(transferred_items.get(item_code) or 0) / required_qty
 			for item_code, required_qty in required_by_item.items()
 		)
-		min_fraction = min(min_fraction, 1.0)
-		material_transferred = max(min_fraction * flt(self.doc.qty), sum_fg_completed_qty)
+		material_transferred = max(
+			min(min_fraction * flt(self.doc.qty), self.doc.target_qty), sum_fg_completed_qty
+		)
 		self.doc.db_set(
 			"material_transferred_for_manufacturing",
 			flt(material_transferred, self.doc.precision("material_transferred_for_manufacturing")),
@@ -298,7 +299,7 @@ class RequiredItemsService:
 				continue
 
 			pending = flt(
-				get_allowed_transfer_qty(required_by_item[item_code])
+				get_allowed_transfer_qty(required_by_item[item_code], self.doc)
 				- flt(transferred.get(item_code))
 				- flt(requested.get(item_code))
 				- flt(picked.get(item_code)),
@@ -644,12 +645,13 @@ def distribute_transfers_over_rows(rows, qty_by_item_warehouse_and_operation):
 	return qty_by_row
 
 
-def get_allowed_transfer_qty(required_qty):
-	"""Required qty plus the Transfer Extra Materials Percentage allowance."""
+def get_allowed_transfer_qty(required_qty, work_order=None):
+	"""Required qty for the Work Order's target qty, plus the Transfer Extra Materials Percentage allowance."""
 	extra_pct = flt(
 		frappe.db.get_single_value("Manufacturing Settings", "transfer_extra_materials_percentage")
 	)
-	return flt(required_qty) + flt(required_qty) * extra_pct / 100
+	target_qty = work_order.get_required_qty_for_target(required_qty) if work_order else flt(required_qty)
+	return target_qty + flt(required_qty) * extra_pct / 100
 
 
 def is_row_of_operation(row, operation):
