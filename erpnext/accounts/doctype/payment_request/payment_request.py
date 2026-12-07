@@ -953,8 +953,9 @@ def make_payment_request(**args):
 	if not grand_total:
 		frappe.throw(_("Payment Entry is already created"))
 
-	if args.loyalty_points and ref_doc.doctype == "Sales Order":
-		grand_total -= apply_loyalty_points(ref_doc, cint(args.loyalty_points))
+	loyalty_points = cint(args.loyalty_points) if ref_doc.doctype == "Sales Order" else 0
+	if loyalty_points:
+		grand_total -= apply_loyalty_points(ref_doc, loyalty_points)
 	# fetches existing payment request `grand_total` amount
 	existing_payment_request_amount = get_existing_payment_request_amount(ref_doc)
 
@@ -1084,6 +1085,9 @@ def make_payment_request(**args):
 			pr.flags.ignore_permissions = is_portal_payment
 			pr.submit()
 
+		if ref_doc.doctype == "Sales Order" and not loyalty_points:
+			clear_loyalty_points(ref_doc, pr)
+
 	if args.order_type == "Shopping Cart":
 		frappe.local.response["type"] = "redirect"
 		frappe.local.response["location"] = pr.get_payment_url()
@@ -1139,6 +1143,20 @@ def apply_loyalty_points(sales_order, loyalty_points: int) -> float:
 	validate_loyalty_points_used_in_other_orders(sales_order, loyalty_points)
 	sales_order.db_update()
 	return loyalty_amount
+
+
+def clear_loyalty_points(sales_order, payment_request):
+	if not (sales_order.loyalty_points or sales_order.loyalty_amount):
+		return
+
+	# a request that is not submitted can be discarded, so it must not drop the points of a submitted one
+	if not payment_request.docstatus and frappe.db.exists(
+		"Payment Request",
+		{"reference_doctype": sales_order.doctype, "reference_name": sales_order.name, "docstatus": 1},
+	):
+		return
+
+	sales_order.db_set({"loyalty_points": 0, "loyalty_amount": 0}, update_modified=False)
 
 
 def validate_loyalty_points_used_in_other_orders(sales_order, loyalty_points: int):

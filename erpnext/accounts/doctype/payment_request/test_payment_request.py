@@ -1991,6 +1991,38 @@ class TestPaymentRequest(ERPNextTestSuite):
 			mute_email=1,
 		)
 
+	def test_later_payment_request_replaces_the_points_on_the_order(self):
+		customer = make_customer_with_loyalty_points()
+		so = make_shopping_cart_order(customer, 1000)
+
+		def order_loyalty():
+			return frappe.db.get_value("Sales Order", so.name, ["loyalty_points", "loyalty_amount"])
+
+		def request(**args):
+			return make_payment_request(
+				dt="Sales Order", dn=so.name, mute_email=1, submit_doc=1, return_doc=1, **args
+			)
+
+		first = request(loyalty_points=50)
+		self.assertEqual(order_loyalty(), (50, 50))
+
+		# a request that is not submitted leaves the points of the submitted one
+		draft = make_payment_request(dt="Sales Order", dn=so.name, mute_email=1, return_doc=1)
+		self.assertEqual(order_loyalty(), (50, 50))
+
+		if not draft.is_new():
+			draft.delete()
+		first.cancel()
+		second = request(loyalty_points=20)
+		self.assertEqual(second.grand_total, 980)
+		self.assertEqual(order_loyalty(), (20, 20))
+
+		second.cancel()
+		third = request()
+		self.assertEqual(third.grand_total, 1000)
+		self.assertEqual(order_loyalty(), (0, 0))
+		self.assertFalse(make_sales_invoice(so.name).redeem_loyalty_points)
+
 	def test_payment_request_party_follows_reference(self):
 		si = create_sales_invoice(qty=1, rate=1000)
 		pr = make_payment_request(
@@ -2039,6 +2071,13 @@ def make_shopping_cart_order(customer, rate=1000):
 	so.save()
 	so.submit()
 	return so
+
+
+def make_customer_with_loyalty_points():
+	customer = frappe.db.get_value("Customer", {"customer_name": "Test Loyalty Customer"})
+	frappe.db.set_value("Customer", customer, "loyalty_program", "Test Single Loyalty")
+	create_sales_invoice(customer=customer, qty=1, rate=100000)
+	return customer
 
 
 def get_accounts_user():
