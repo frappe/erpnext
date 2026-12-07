@@ -1,0 +1,26 @@
+{
+ "app": "worksight_hrms",
+ "docstatus": 0,
+ "doctype": "Desktop Icon",
+ "hidden": 0,
+ "icon": "users",
+ "icon_type": "Link",
+ "idx": 1,
+ "label": "WorkSight HRMS",
+ "link_to": "WorkSight HRMS",
+ "link_type": "Workspace Sidebar",
+ "logo_url": "/assets/worksight_hrms/images/worksight-logo.svg",
+ "name": "WorkSight HRMS",
+ "roles": [
+  {
+   "role": "System Manager"
+  },
+  {
+   "role": "HR Manager"
+  },
+  {
+   "role": "HR User"
+  }
+ ],
+ "standard": 1
+}

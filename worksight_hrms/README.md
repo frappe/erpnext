@@ -31,9 +31,9 @@ WorkSight Face Recognition & Cloud API (https://worksight.hashnate.com/api/v1)
 
 > Face photos, face data, and camera video remain inside WorkSight; this app consumes attendance, timesheet, and organization APIs only.
 
-## Installation & Auto-Plug Setup (Frappe Bench)
+## Installation & Auto-Plug Setup (Frappe Bench — All Versions)
 
-**Prerequisites:** `erpnext` and `hrms` must be installed on the target site.
+**Prerequisites:** `erpnext` (any version: v14, v15, v16, or v17-dev) must be installed on the target site. (`hrms` is optional; if installed, payroll/attendance sync hooks into `Salary Component` and `Additional Salary` automatically.)
 
 ### Option A: Direct `bench get-app` (Recommended for New Sites)
 

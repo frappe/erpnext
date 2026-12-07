@@ -23,6 +23,8 @@ SKIP_SCHEDULER=0
 COPY_APP=0
 RELINK=0
 RESTART_BENCH=0
+INSTALL_HRMS=0
+HRMS_BRANCH="version-16"
 
 usage() {
   cat <<'EOF'
@@ -49,6 +51,8 @@ Options:
   --copy                  Copy app into bench/apps instead of symlinking
   --relink                Replace existing bench/apps/worksight_hrms link/folder before migrating
   --skip-scheduler        Do not run `bench --site <site> enable-scheduler`
+  --install-hrms          Download (if missing) and install `hrms` before `worksight_hrms`
+  --hrms-branch <branch>  Git branch to use when downloading `hrms` (default: version-16)
   --restart               Run `bench restart` after installation
   -h, --help              Show this help message
 EOF
@@ -74,6 +78,8 @@ while [[ $# -gt 0 ]]; do
     --copy) COPY_APP=1; shift ;;
     --relink) RELINK=1; shift ;;
     --skip-scheduler) SKIP_SCHEDULER=1; shift ;;
+    --install-hrms) INSTALL_HRMS=1; shift ;;
+    --hrms-branch) HRMS_BRANCH="$2"; shift 2 ;;
     --restart) RESTART_BENCH=1; shift ;;
     -h|--help) usage; exit 0 ;;
     *)
@@ -200,10 +206,27 @@ cd "$BENCH_DIR"
 echo "=== Plugging WorkSight HRMS into Bench: $BENCH_DIR (Site: $SITE_NAME) ==="
 
 INSTALLED_APPS="$(bench --site "$SITE_NAME" list-apps)"
+if [[ "$INSTALL_HRMS" -eq 1 ]] && ! printf '%s\n' "$INSTALLED_APPS" | grep -qx "hrms"; then
+  if [[ ! -d "$BENCH_DIR/apps/hrms" ]]; then
+    echo "--- Downloading Frappe HRMS ($HRMS_BRANCH) ---"
+    bench get-app --branch "$HRMS_BRANCH" --skip-assets hrms
+  fi
+  echo "--- Installing hrms on $SITE_NAME ---"
+  bench --site "$SITE_NAME" install-app hrms
+  INSTALLED_APPS="$(bench --site "$SITE_NAME" list-apps)"
+fi
+
 for req in erpnext hrms; do
   if ! printf '%s\n' "$INSTALLED_APPS" | grep -qx "$req"; then
     echo "Error: Required app '$req' is not installed on site '$SITE_NAME'." >&2
-    echo "Install prerequisites first: bench --site $SITE_NAME install-app $req" >&2
+    if [[ "$req" == "hrms" && ! -d "$BENCH_DIR/apps/hrms" ]]; then
+      echo "Download and install HRMS (v16) first:" >&2
+      echo "  bench get-app --branch $HRMS_BRANCH --skip-assets hrms" >&2
+      echo "  bench --site $SITE_NAME install-app hrms" >&2
+      echo "Or re-run this script with --install-hrms (uses --branch $HRMS_BRANCH)." >&2
+    else
+      echo "Install prerequisites first: bench --site $SITE_NAME install-app $req" >&2
+    fi
     exit 1
   fi
 done

@@ -1,0 +1,73 @@
+{
+ "app": "worksight_hrms",
+ "docstatus": 0,
+ "doctype": "Workspace Sidebar",
+ "header_icon": "users",
+ "idx": 0,
+ "items": [
+  {
+   "child": 0,
+   "collapsible": 1,
+   "icon": "settings",
+   "indent": 0,
+   "keep_closed": 0,
+   "label": "WorkSight Settings",
+   "link_to": "WorkSight Settings",
+   "link_type": "DocType",
+   "show_arrow": 0,
+   "type": "Link"
+  },
+  {
+   "child": 0,
+   "collapsible": 1,
+   "icon": "log-in",
+   "indent": 0,
+   "keep_closed": 0,
+   "label": "WorkSight Checkin Log",
+   "link_to": "WorkSight Checkin Log",
+   "link_type": "DocType",
+   "show_arrow": 0,
+   "type": "Link"
+  },
+  {
+   "child": 0,
+   "collapsible": 1,
+   "icon": "clock",
+   "indent": 0,
+   "keep_closed": 0,
+   "label": "WorkSight Daily Timesheet",
+   "link_to": "WorkSight Daily Timesheet",
+   "link_type": "DocType",
+   "show_arrow": 0,
+   "type": "Link"
+  },
+  {
+   "child": 0,
+   "collapsible": 1,
+   "icon": "alert-circle",
+   "indent": 0,
+   "keep_closed": 0,
+   "label": "WorkSight Late Record",
+   "link_to": "WorkSight Late Record",
+   "link_type": "DocType",
+   "show_arrow": 0,
+   "type": "Link"
+  },
+  {
+   "child": 0,
+   "collapsible": 1,
+   "icon": "trending-up",
+   "indent": 0,
+   "keep_closed": 0,
+   "label": "WorkSight Overtime Record",
+   "link_to": "WorkSight Overtime Record",
+   "link_type": "DocType",
+   "show_arrow": 0,
+   "type": "Link"
+  }
+ ],
+ "module": "WorkSight HRMS",
+ "name": "WorkSight HRMS",
+ "standard": 1,
+ "title": "WorkSight HRMS"
+}

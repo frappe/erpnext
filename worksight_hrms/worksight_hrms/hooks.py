@@ -5,7 +5,16 @@ app_description = "WorkSight API 1.0.0 and webhook integration for ERPNext HRMS 
 app_email = "afhamsathath2002@gmail.com"
 app_license = "MIT"
 
-required_apps = ["erpnext", "hrms"]
+required_apps = ["erpnext"]
+
+add_to_apps_screen = [
+	{
+		"name": app_name,
+		"logo": "/assets/worksight_hrms/images/worksight-logo.svg",
+		"title": app_title,
+		"route": "/desk/worksight-hrms",
+	}
+]
 
 after_install = "worksight_hrms.worksight_hrms.install.after_install"
 after_migrate = "worksight_hrms.worksight_hrms.install.after_migrate"
