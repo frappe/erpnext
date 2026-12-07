@@ -1,6 +1,6 @@
 <script setup>
 import { computed, inject, ref, watch } from "vue";
-import { Button, FormControl } from "frappe-ui";
+import { Button, TextInput } from "frappe-ui";
 import StepHeader from "./StepHeader.vue";
 import { __ } from "../../lib/api";
 import { fmt, num, plural, round } from "../../lib/format";
@@ -85,7 +85,7 @@ const subtitle = computed(() =>
 			:badge="badge"
 		/>
 		<div v-if="!started" class="space-y-4 px-3 pb-4">
-			<FormControl
+			<TextInput
 				v-model="qty"
 				type="number"
 				:label="__('{0} to Make', [plural(unit)])"
