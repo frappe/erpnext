@@ -456,11 +456,10 @@ class PurchaseOrder(BuyingController):
 		SubcontractingService(self).validate_item_close(items)
 
 	def update_prevdoc_status(self):
-		if self.is_subcontracted:
-			# old subcontracting flow rows have no finished good, so they add up their stock qty
-			stock_qty = get_stock_qty_status_args()["source_field"]
-			source_field = f"case when coalesce(fg_item, '') != '' then fg_item_qty else {stock_qty} end"
-			self.status_updater[0]["source_field"] = source_field
+		# rows with a finished good add up its qty; other rows, old subcontracting flow ones too, their stock qty
+		stock_qty = get_stock_qty_status_args()["source_field"]
+		source_field = f"case when coalesce(fg_item, '') != '' then fg_item_qty else {stock_qty} end"
+		self.status_updater[0]["source_field"] = source_field
 
 		super().update_prevdoc_status()
 
