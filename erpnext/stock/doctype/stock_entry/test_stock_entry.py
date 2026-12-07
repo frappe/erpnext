@@ -2687,8 +2687,8 @@ class TestStockEntry(FrappeTestCase):
 			item_code=item_code,
 			purpose="Material Transfer",
 			qty=1,
-			from_warehouse="Stores - _TC",
-			to_warehouse="_Test Warehouse - _TC",
+			source="Stores - TCP1",
+			target="Finished Goods - TCP1",
 			do_not_save=True,
 		)
 
