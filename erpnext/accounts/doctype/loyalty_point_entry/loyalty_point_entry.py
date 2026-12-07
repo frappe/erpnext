@@ -4,7 +4,7 @@
 
 import frappe
 from frappe.model.document import Document
-from frappe.utils import now, today
+from frappe.utils import flt, now, today
 
 exclude_from_linked_with = True
 
@@ -128,6 +128,16 @@ def get_reverse_entry(entry: dict) -> dict:
 	return values
 
 
+def get_open_lots(customer, loyalty_program, company, date=None) -> list[dict]:
+	redeemed = get_redemption_details(customer, loyalty_program, company)
+	lots = get_loyalty_point_entries(customer, loyalty_program, company, date)
+	for lot in lots:
+		# redeemed points are stored as negative numbers
+		lot.available_points = lot.loyalty_points + flt(redeemed.get(lot.name))
+
+	return [lot for lot in lots if lot.available_points > 0]
+
+
 def get_loyalty_point_entries(customer, loyalty_program, company, expiry_date=None):
 	if not expiry_date:
 		expiry_date = today()
@@ -137,6 +147,7 @@ def get_loyalty_point_entries(customer, loyalty_program, company, expiry_date=No
 		filters={
 			"customer": customer,
 			"loyalty_program": loyalty_program,
+			"posting_date": ["<=", expiry_date],
 			"expiry_date": [">=", expiry_date],
 			"loyalty_points": [">", 0],
 			"company": company,
