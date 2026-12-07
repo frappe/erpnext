@@ -83,8 +83,9 @@ class StockLedgerEntry(Document):
 	# end: auto-generated types
 
 	def autoname(self):
-		"""Always hash: a naming series locks its counter row on every insert."""
-		self.name = make_autoname("hash", self.doctype)
+		"""Hash even when a v11 Property Setter sets a series: a series locks its counter row on every insert."""
+		if self.meta.autoname != "hash":
+			self.name = make_autoname("hash", self.doctype)
 
 	def validate(self):
 		self.flags.ignore_submit_comment = True
