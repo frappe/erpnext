@@ -507,16 +507,22 @@ class WorkOrderStockReservation:
 		the existing material-transfer machinery.
 		"""
 		sent = self.get_subcontract_transferred_qty_by_item()
+		# update_transferred_qty_for_required_items owns these, as transfers to WIP share them
+		recomputed = set()
+		if not self.doc.skip_transfer:
+			recomputed = {(row.name, row.source_warehouse) for row in self.doc.required_items}
 
 		entries = frappe.get_all(
 			"Stock Reservation Entry",
 			filters={"voucher_no": self.doc.name, "voucher_type": "Work Order", "docstatus": 1},
-			fields=["name", "item_code", "warehouse", "reservation_based_on"],
+			fields=["name", "item_code", "warehouse", "voucher_detail_no", "reservation_based_on"],
 			order_by="creation",
 		)
 
 		for entry in entries:
 			if entry.reservation_based_on == "Serial and Batch":
+				continue
+			if (entry.voucher_detail_no, entry.warehouse) in recomputed:
 				continue
 
 			key = (entry.item_code, entry.warehouse)

@@ -1897,11 +1897,9 @@ class StockEntry(StockController, SubcontractingInwardController):
 
 		for wo_name in self.get_reserved_work_orders_for_subcontracting():
 			pro_doc = frappe.get_doc("Work Order", wo_name)
-			if pro_doc.skip_transfer:
-				WorkOrderStockReservation(pro_doc).release_reserved_qty_for_subcontract_transfer()
-			else:
-				# also counts the transfers to WIP, which share the reservations
-				pro_doc.update_transferred_qty_for_required_items()
+			# the reservations at the rows' source warehouses also count the transfers to WIP
+			pro_doc.update_transferred_qty_for_required_items()
+			WorkOrderStockReservation(pro_doc).release_reserved_qty_for_subcontract_transfer()
 
 	def get_reserved_work_orders_for_subcontracting(self):
 		job_cards = set()
