@@ -107,7 +107,7 @@ class OrderBillingAsOn:
 				self.sum_till_date(invoice_item.amount).as_("amount_then"),
 			)
 			.where(self.invoice.docstatus == 1)
-			.where((self.invoice.is_return == 0) | (self.invoice[self.links.billing_flag] == 1))
+			.where(updates_billing(self.invoice, self.links))
 			.groupby(link_field)
 		)
 
@@ -169,6 +169,14 @@ class OrderBillingPool:
 			self.qty *= 1 - share / self.amount
 		self.amount -= share
 		return share
+
+
+def updates_billing(invoice, links: frappe._dict):
+	"""Invoices that update the billed amount of delivery / receipt rows."""
+	condition = (invoice.is_return == 0) | (invoice[links.billing_flag] == 1)
+	if links.excluded_invoice:
+		condition &= ~links.excluded_invoice(invoice)
+	return condition
 
 
 def group_by_order_line(rows: list[frappe._dict]) -> dict[str, list[frappe._dict]]:

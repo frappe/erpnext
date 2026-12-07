@@ -9,7 +9,8 @@ from frappe.utils import flt
 from pypika.queries import QueryBuilder, Table
 
 from erpnext import get_default_currency
-from erpnext.accounts.report.order_billing_as_on import OrderBillingAsOn
+from erpnext.accounts.report.order_billing_as_on import OrderBillingAsOn, updates_billing
+from erpnext.stock.doctype.delivery_note.services.billing_status import is_rate_adjustment
 
 BILLING_LINKS = {
 	"Delivery Note": frappe._dict(
@@ -19,6 +20,7 @@ BILLING_LINKS = {
 		invoice_order_link="so_detail",
 		invoiced_row_link="si_detail",
 		billing_flag="update_billed_amount_in_delivery_note",
+		excluded_invoice=is_rate_adjustment,
 		return_link="dn_detail",
 		returned_qty="stock_qty",
 		billed_by_qty=True,
@@ -160,7 +162,7 @@ def get_billed_against_rows(links: frappe._dict, field: str = "amount") -> Query
 		.on(invoice.name == invoice_item.parent)
 		.select(invoice_item[links.invoice_link].as_("detail"), Sum(invoice_item[field]).as_(field))
 		.where(invoice.docstatus == 1)
-		.where((invoice.is_return == 0) | (invoice[links.billing_flag] == 1))
+		.where(updates_billing(invoice, links))
 		.where(invoice_item[links.invoice_link].isnotnull())
 		.groupby(invoice_item[links.invoice_link])
 	)
