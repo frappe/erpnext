@@ -7230,6 +7230,25 @@ class TestSalesInvoice(ERPNextTestSuite):
 		invoice.items[0].rate = 50
 		self.assertRaises(frappe.ValidationError, invoice.save)
 
+	@ERPNextTestSuite.change_settings(
+		"Accounts Settings", {"over_billing_allowance": 0, "role_allowed_to_over_bill": ""}
+	)
+	def test_debit_note_skips_overbilling_checks(self):
+		"""A rate adjustment debit note bills on top of a fully billed Sales Order and Delivery Note."""
+		from erpnext.selling.doctype.sales_order.mapper import make_delivery_note
+		from erpnext.selling.doctype.sales_order.test_sales_order import make_sales_order
+
+		so = make_sales_order(qty=1, rate=450)
+		dn = make_delivery_note(so.name)
+		dn.submit()
+		si = make_sales_invoice(dn.name)
+		si.submit()
+
+		make_rate_adjustment_debit_note(si, rate=50).submit()
+
+		self.assertEqual(frappe.db.get_value("Sales Order Item", so.items[0].name, "billed_amt"), 500)
+		self.assertEqual(frappe.db.get_value("Delivery Note Item", dn.items[0].name, "billed_amt"), 500)
+
 
 def make_rate_adjustment_debit_note(si, rate):
 	debit_note = frappe.copy_doc(si)
