@@ -502,7 +502,7 @@ class SalesInvoiceGLComposer(BaseGLComposer):
 						+ " for the Loyalty Program",
 						"credit": doc.loyalty_amount,
 						"credit_in_transaction_currency": doc.loyalty_amount,
-						"against_voucher": doc.return_against if cint(doc.is_return) else doc.name,
+						"against_voucher": self._resolve_against_voucher(),
 						"against_voucher_type": doc.doctype,
 						"cost_center": doc.cost_center,
 					},
