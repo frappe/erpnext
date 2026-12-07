@@ -399,6 +399,38 @@ class TestBankReconciliationTool(AccountsTestMixin, FrappeTestCase):
 		self.assertTrue(any(row.account == "Exchange Gain/Loss - _TC" for row in entries))
 		self.assertFalse(any(row.account == "Round Off - _TC" for row in entries))
 
+	def test_journal_entry_bts_rounds_the_foreign_amount(self):
+		self.create_usd_receivable_account()
+		self.create_customer("_Test Customer USD", "USD", self.debtors_usd, self.company)
+
+		def exchange_rate(from_currency, to_currency, posting_date=None):
+			return 83 if from_currency == "USD" else 1
+
+		for side, amount in (
+			("credit", {"deposit": 1000}),
+			("debit", {"deposit": 0, "withdrawal": 1000}),
+		):
+			txn = self.make_bank_transaction(today(), **amount)
+			with patch(f"{TOOL_MODULE}.get_exchange_rate", side_effect=exchange_rate):
+				create_journal_entry_bts(
+					txn.name,
+					entry_type="Bank Entry",
+					second_account=self.debtors_usd,
+					party_type="Customer",
+					party=self.customer,
+					posting_date=today(),
+					reference_number="TEST-FX-JE",
+					reference_date=today(),
+				)
+
+			txn.reload()
+			je = frappe.get_doc("Journal Entry", txn.payment_entries[0].payment_entry)
+			party_row = je.accounts[0]
+			self.assertEqual((je.docstatus, je.total_debit, je.total_credit), (1, 1000, 1000))
+			self.assertEqual(
+				(party_row.get(side), party_row.get(f"{side}_in_account_currency")), (1000, 12.05)
+			)
+
 
 class TestBankReconciliationToolPermissions(AccountsTestMixin, FrappeTestCase):
 	def setUp(self):
