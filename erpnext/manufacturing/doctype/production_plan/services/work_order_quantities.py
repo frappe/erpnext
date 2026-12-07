@@ -165,7 +165,7 @@ class ProductionPlanWorkOrderQuantities:
 				"qty",
 				"produced_qty",
 				"process_loss_qty",
-				"remake_process_loss_qty",
+				"complete_work_order_based_on",
 				"status",
 			],
 			filters=filters,
@@ -220,7 +220,7 @@ class ProductionPlanWorkOrderQuantities:
 		)
 
 		loss_percentage = get_planned_loss_percentage(planned_loss_percentage)
-		if work_order.get("remake_process_loss_qty"):
+		if work_order.get("complete_work_order_based_on") == "Manufactured Qty":
 			process_loss_qty = 0
 		good_qty = flt(work_order.qty) - max(
 			flt(process_loss_qty), flt(work_order.qty) * loss_percentage / 100

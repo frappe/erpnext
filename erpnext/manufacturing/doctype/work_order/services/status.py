@@ -631,4 +631,4 @@ def qty_against_sales_order(wo, plan_item):
 
 
 def counted_process_loss_qty(wo):
-	return Case().when(wo.remake_process_loss_qty == 1, 0).else_(wo.process_loss_qty)
+	return Case().when(wo.complete_work_order_based_on == "Manufactured Qty", 0).else_(wo.process_loss_qty)

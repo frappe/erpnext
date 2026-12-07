@@ -97,7 +97,7 @@
   "status",
   "track_semi_finished_goods",
   "skip_semi_finished_goods",
-  "remake_process_loss_qty",
+  "complete_work_order_based_on",
   "column_break_cvuw",
   "amended_from",
   "connections_tab"
@@ -624,13 +624,12 @@
    "read_only": 1
   },
   {
-   "default": "0",
-   "depends_on": "remake_process_loss_qty",
-   "description": "The Work Order stays In Process until the Manufactured Qty reaches the Qty To Manufacture. Process loss is manufactured again.",
-   "fieldname": "remake_process_loss_qty",
-   "fieldtype": "Check",
-   "label": "Remake Process Loss Qty",
+   "depends_on": "complete_work_order_based_on",
+   "fieldname": "complete_work_order_based_on",
+   "fieldtype": "Select",
+   "label": "Complete Work Order Based On",
    "no_copy": 1,
+   "options": "Manufactured Qty + Process Loss Qty\nManufactured Qty",
    "read_only": 1
   },
   {
@@ -785,7 +784,7 @@
  "image_field": "image",
  "is_submittable": 1,
  "links": [],
- "modified": "2026-12-07 04:45:51.143253",
+ "modified": "2026-12-07 05:52:03.819850",
  "modified_by": "Administrator",
  "module": "Manufacturing",
  "name": "Work Order",

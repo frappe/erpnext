@@ -645,8 +645,10 @@ class TestWorkOrder(ERPNextTestSuite):
 
 		self.assertEqual(frappe.db.get_value("Sales Order Item", so.items[0].name, "work_order_qty"), 70)
 
-	@ERPNextTestSuite.change_settings("Manufacturing Settings", {"remake_process_loss_qty": 1})
-	def test_sales_order_work_order_qty_ignores_remade_process_loss(self):
+	@ERPNextTestSuite.change_settings(
+		"Manufacturing Settings", {"complete_work_order_based_on": "Manufactured Qty"}
+	)
+	def test_sales_order_work_order_qty_ignores_loss_made_again(self):
 		fg_item = make_item(properties={"is_stock_item": 1, "stock_uom": "Kg"}).name
 		rm_item = make_item(properties={"is_stock_item": 1, "stock_uom": "Kg"}).name
 		make_bom(item=fg_item, raw_materials=[rm_item])
@@ -676,12 +678,14 @@ class TestWorkOrder(ERPNextTestSuite):
 
 		self.assertEqual(frappe.db.get_value("Sales Order Item", so.items[0].name, "work_order_qty"), 80)
 
-	def test_production_plan_counts_remade_process_loss_as_output(self):
+	def test_production_plan_ignores_loss_made_again(self):
 		quantities = ProductionPlanWorkOrderQuantities("_Test Production Plan")
-		work_order = frappe._dict(qty=10, produced_qty=8, process_loss_qty=2, remake_process_loss_qty=1)
+		work_order = frappe._dict(
+			qty=10, produced_qty=8, process_loss_qty=2, complete_work_order_based_on="Manufactured Qty"
+		)
 		self.assertEqual(quantities._get_committed_qty(work_order, 2, 0), 10)
 
-		work_order.remake_process_loss_qty = 0
+		work_order.complete_work_order_based_on = "Manufactured Qty + Process Loss Qty"
 		self.assertEqual(quantities._get_committed_qty(work_order, 2, 0), 8)
 
 	def test_work_order_with_non_stock_item(self):
@@ -10389,10 +10393,12 @@ class TestWorkOrder(ERPNextTestSuite):
 		)
 		self.assertEqual(planned_qty, 5)
 
-	@ERPNextTestSuite.change_settings("Manufacturing Settings", {"remake_process_loss_qty": 1})
-	def test_work_order_remakes_process_loss_before_completion(self):
+	@ERPNextTestSuite.change_settings(
+		"Manufacturing Settings", {"complete_work_order_based_on": "Manufactured Qty"}
+	)
+	def test_work_order_completed_on_manufactured_qty_makes_lost_qty_again(self):
 		wo = make_work_order_with_process_loss()
-		self.assertEqual(wo.remake_process_loss_qty, 1)
+		self.assertEqual(wo.complete_work_order_based_on, "Manufactured Qty")
 		self.assertEqual((wo.produced_qty, wo.process_loss_qty, wo.status), (8, 2, "In Process"))
 		self.assertEqual(get_pending_fg_qty(wo, "Material Transfer for Manufacture"), 2)
 
@@ -10408,13 +10414,15 @@ class TestWorkOrder(ERPNextTestSuite):
 
 	def test_process_loss_completes_work_order_by_default(self):
 		wo = make_work_order_with_process_loss()
-		self.assertEqual(wo.remake_process_loss_qty, 0)
+		self.assertEqual(wo.complete_work_order_based_on, "Manufactured Qty + Process Loss Qty")
 		self.assertEqual((wo.produced_qty, wo.process_loss_qty, wo.status), (8, 2, "Completed"))
 		self.assertEqual(get_pending_fg_qty(wo, "Material Transfer for Manufacture"), 0)
 		self.assertEqual(get_pending_fg_qty(wo, "Manufacture"), 0)
 
-	@ERPNextTestSuite.change_settings("Manufacturing Settings", {"remake_process_loss_qty": 1})
-	def test_work_order_with_operations_does_not_remake_process_loss(self):
+	@ERPNextTestSuite.change_settings(
+		"Manufacturing Settings", {"complete_work_order_based_on": "Manufactured Qty"}
+	)
+	def test_work_order_with_operations_completes_with_process_loss(self):
 		rm_item = make_item(properties={"is_stock_item": 1, "valuation_rate": 100}).name
 		fg_item = make_item(properties={"is_stock_item": 1}).name
 		operation, workstation = make_review_operation()
@@ -10426,10 +10434,12 @@ class TestWorkOrder(ERPNextTestSuite):
 
 		wo = make_review_work_order(fg_item, bom.name, 10, submit=False)
 
-		self.assertEqual(wo.remake_process_loss_qty, 0)
+		self.assertEqual(wo.complete_work_order_based_on, "Manufactured Qty + Process Loss Qty")
 
-	@ERPNextTestSuite.change_settings("Manufacturing Settings", {"remake_process_loss_qty": 1})
-	def test_planned_qty_keeps_remade_process_loss(self):
+	@ERPNextTestSuite.change_settings(
+		"Manufacturing Settings", {"complete_work_order_based_on": "Manufactured Qty"}
+	)
+	def test_planned_qty_keeps_loss_made_again(self):
 		rm_item = make_item(properties={"is_stock_item": 1, "valuation_rate": 100}).name
 		fg_item = make_item(properties={"is_stock_item": 1, "stock_uom": "Kg"}).name
 		bom = make_review_bom(fg_item, [{"item_code": rm_item, "qty": 1}], process_loss_percentage=20)

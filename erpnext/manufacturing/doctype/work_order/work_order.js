@@ -1220,8 +1220,9 @@ erpnext.work_order = {
 	},
 
 	get_target_qty: (frm) => {
-		const remade_loss_qty = frm.doc.remake_process_loss_qty ? flt(frm.doc.process_loss_qty) : 0;
-		return flt(frm.doc.qty) + remade_loss_qty;
+		const lost_qty_to_make =
+			frm.doc.complete_work_order_based_on === "Manufactured Qty" ? flt(frm.doc.process_loss_qty) : 0;
+		return flt(frm.doc.qty) + lost_qty_to_make;
 	},
 
 	get_pending_operation_process_loss: (frm) => {

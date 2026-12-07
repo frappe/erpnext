@@ -138,6 +138,7 @@ class WorkOrder(Document):
 		batch_size: DF.Float
 		bom_no: DF.Link
 		company: DF.Link
+		complete_work_order_based_on: DF.Literal["Manufactured Qty + Process Loss Qty", "Manufactured Qty"]
 		corrective_operation_cost: DF.Currency
 		description: DF.TextEditor | None
 		disassembled_qty: DF.Float
@@ -169,7 +170,6 @@ class WorkOrder(Document):
 		production_plan_sub_assembly_item: DF.Data | None
 		project: DF.Link | None
 		qty: DF.Float
-		remake_process_loss_qty: DF.Check
 		required_items: DF.Table[WorkOrderItem]
 		reserve_stock: DF.Check
 		sales_order: DF.Link | None
@@ -239,14 +239,13 @@ class WorkOrder(Document):
 
 	@property
 	def target_qty(self):
-		if self.remake_process_loss_qty:
+		if self.complete_work_order_based_on == "Manufactured Qty":
 			return flt(self.qty) + flt(self.process_loss_qty)
 		return flt(self.qty)
 
 	def get_required_qty_for_target(self, required_qty):
-		if not self.remake_process_loss_qty:
-			return flt(required_qty)
-		return flt(required_qty) * self.target_qty / flt(self.qty)
+		extra_qty = self.target_qty - flt(self.qty)
+		return flt(required_qty) + flt(required_qty) * extra_qty / flt(self.qty)
 
 	@property
 	def secondary_items(self):
@@ -354,7 +353,7 @@ class WorkOrder(Document):
 		self.validate_qty()
 		self.validate_transfer_against()
 		self.validate_operations()
-		self.set_remake_process_loss_qty()
+		self.set_complete_work_order_based_on()
 		self.status = self.get_status()
 		self.validate_workstation_type()
 		WorkOrderStockReservation(self).clear_reserve_stock_if_disabled()
@@ -1099,11 +1098,11 @@ class WorkOrder(Document):
 			if d.time_in_mins <= 0:
 				frappe.throw(_("Operation Time must be greater than 0 for Operation {0}").format(d.operation))
 
-	def set_remake_process_loss_qty(self):
-		self.remake_process_loss_qty = cint(
-			not self.operations
-			and frappe.db.get_single_value("Manufacturing Settings", "remake_process_loss_qty")
-		)
+	def set_complete_work_order_based_on(self):
+		based_on = frappe.db.get_single_value("Manufacturing Settings", "complete_work_order_based_on")
+		if self.operations or based_on != "Manufactured Qty":
+			based_on = "Manufactured Qty + Process Loss Qty"
+		self.complete_work_order_based_on = based_on
 
 	@frappe.whitelist()
 	def make_bom(self):

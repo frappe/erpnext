@@ -27,6 +27,7 @@ class ManufacturingSettings(Document):
 		allow_production_on_holidays: DF.Check
 		backflush_raw_materials_based_on: DF.Literal["BOM", "Material Transferred for Manufacture"]
 		capacity_planning_for_days: DF.Int
+		complete_work_order_based_on: DF.Literal["Manufactured Qty + Process Loss Qty", "Manufactured Qty"]
 		disable_capacity_planning: DF.Check
 		enable_operations_and_job_cards: DF.Check
 		enforce_time_logs: DF.Check
@@ -37,7 +38,6 @@ class ManufacturingSettings(Document):
 		mins_between_operations: DF.Int
 		overproduction_percentage_for_sales_order: DF.Percent
 		overproduction_percentage_for_work_order: DF.Percent
-		remake_process_loss_qty: DF.Check
 		set_op_cost_and_secondary_items_from_sub_assemblies: DF.Check
 		transfer_extra_materials_percentage: DF.Percent
 		update_bom_costs_automatically: DF.Check
