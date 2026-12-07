@@ -506,7 +506,7 @@ def is_rate_adjustment_debit_note(invoice):
 
 def bills_no_qty(invoice) -> bool:
 	"""Whether a Sales Invoice is a rate adjustment debit note or a credit note of one."""
-	if invoice.is_return and invoice.return_against:
+	if invoice.is_return and invoice.return_against and not invoice.is_debit_note:
 		invoice = frappe.db.get_value(
 			"Sales Invoice", invoice.return_against, ["is_debit_note", "return_against"], as_dict=True
 		)
