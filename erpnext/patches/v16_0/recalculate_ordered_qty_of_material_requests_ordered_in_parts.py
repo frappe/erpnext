@@ -1,6 +1,6 @@
 import frappe
 from frappe.query_builder import Case
-from frappe.query_builder.functions import Sum
+from frappe.query_builder.functions import IfNull, Sum
 from frappe.utils import flt
 
 
@@ -29,10 +29,11 @@ def get_ordered_rows_of_open_requests():
 	request_item = frappe.qb.DocType("Material Request Item")
 	order = frappe.qb.DocType("Purchase Order")
 	order_item = frappe.qb.DocType("Purchase Order Item")
-	# a subcontracted order adds up its finished good qty, as its status updater does
+	# a subcontracted order adds up its finished good qty, as its status updater does;
+	# old subcontracting flow orders have no finished good
 	ordered_qty = (
 		Case()
-		.when(order.is_subcontracted == 1, order_item.fg_item_qty)
+		.when((order.is_subcontracted == 1) & (IfNull(order_item.fg_item, "") != ""), order_item.fg_item_qty)
 		.else_(order_item.qty * order_item.conversion_factor)
 	)
 
