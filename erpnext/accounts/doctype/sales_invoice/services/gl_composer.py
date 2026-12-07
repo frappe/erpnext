@@ -514,7 +514,7 @@ class SalesInvoiceGLComposer(BaseGLComposer):
 				self.get_gl_dict(
 					{
 						"account": doc.loyalty_redemption_account,
-						"cost_center": doc.cost_center or doc.loyalty_redemption_cost_center,
+						"cost_center": doc.loyalty_redemption_cost_center or doc.cost_center,
 						"against": doc.customer,
 						"debit": doc.loyalty_amount,
 						"debit_in_transaction_currency": doc.loyalty_amount,

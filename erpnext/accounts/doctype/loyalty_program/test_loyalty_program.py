@@ -115,6 +115,24 @@ class TestLoyaltyProgram(ERPNextTestSuite):
 		program.save()
 		self.assertEqual(customer_tier(), "Gold")
 
+	def test_redemption_is_booked_in_the_redemption_cost_center(self):
+		frappe.db.set_value("Customer", "Test Loyalty Customer", "loyalty_program", "Test Single Loyalty")
+		create_sales_invoice_record().insert().submit()
+
+		si = create_sales_invoice_record()
+		si.cost_center = "Main - _TC"
+		si.redeem_loyalty_points = 1
+		si.loyalty_points = 5
+		si.loyalty_redemption_cost_center = "_Test Cost Center - _TC"
+		si.insert().submit()
+
+		redemption_cost_center = frappe.db.get_value(
+			"GL Entry",
+			{"voucher_no": si.name, "account": si.loyalty_redemption_account, "is_cancelled": 0},
+			"cost_center",
+		)
+		self.assertEqual(redemption_cost_center, "_Test Cost Center - _TC")
+
 	def test_loyalty_points_earned_multiple_tier(self):
 		frappe.db.set_value("Customer", "Test Loyalty Customer", "loyalty_program", "Test Multiple Loyalty")
 		# assign multiple tier program to the customer
