@@ -8,6 +8,8 @@ from frappe import _
 from frappe.query_builder.functions import Sum
 from frappe.utils import cint, flt, fmt_money
 
+from erpnext.stock.doctype.delivery_note.services.billing_status import is_rate_adjustment
+
 
 class BillingValidationService:
 	def __init__(self, doc):
@@ -155,8 +157,11 @@ class BillingValidationService:
 			based_on_field = based_on_field * item_doctype.conversion_factor
 		join_field = item_doctype[item_ref_dn]
 
+		invoice = frappe.qb.DocType(self.doc.doctype)
 		query = (
 			frappe.qb.from_(item_doctype)
+			.inner_join(invoice)
+			.on(invoice.name == item_doctype.parent)
 			.select(join_field, Sum(based_on_field))
 			.where(join_field.isin(reference_names))
 			.where((item_doctype.docstatus == 1) & (item_doctype.parent != self.doc.name))
@@ -164,12 +169,9 @@ class BillingValidationService:
 		)
 
 		if billing_flag:
-			invoice = frappe.qb.DocType(self.doc.doctype)
-			query = (
-				query.inner_join(invoice)
-				.on(invoice.name == item_doctype.parent)
-				.where((invoice.is_return == 0) | (invoice[billing_flag] == 1))
-			)
+			query = query.where((invoice.is_return == 0) | (invoice[billing_flag] == 1))
+		if self.doc.doctype == "Sales Invoice":
+			query = query.where(~is_rate_adjustment(invoice))
 
 		return frappe._dict(query.run())
 
