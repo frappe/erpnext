@@ -1,0 +1,21 @@
+version: '3.9'
+
+services:
+
+  postgres:
+    image: postgres:16
+    container_name: mprime-postgres
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: mprime
+      POSTGRES_PASSWORD: mprime123
+      POSTGRES_DB: mprime
+    volumes:
+      - postgres_data:/var/lib/postgresql/data
+    ports:
+      - "5432:5432"
+
+  metabase:
+    image: metabase/metabase:latest
+    container_name: mprime-metabase
+    restart:
