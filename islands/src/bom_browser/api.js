@@ -13,13 +13,3 @@ export function useBomTree(bom) {
 		refetch: true,
 	});
 }
-
-/** Submitted BOMs, filtered by `txt`. */
-export function useBoms(txt) {
-	return useCall({
-		url: `${METHOD}.get_boms`,
-		method: "GET",
-		params: () => ({ txt: txt() }),
-		refetch: true,
-	});
-}
