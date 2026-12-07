@@ -17,6 +17,7 @@ from erpnext.assets.doctype.asset.depreciation import (
 	get_gl_entries_on_asset_disposal,
 	get_gl_entries_on_asset_regain,
 )
+from erpnext.stock.doctype.delivery_note.services.billing_status import bills_no_qty
 
 
 class SalesInvoiceGLComposer(BaseGLComposer):
@@ -166,6 +167,9 @@ class SalesInvoiceGLComposer(BaseGLComposer):
 	def stock_delivered_but_not_billed_gl_entries(self, gl_entries):
 		doc = self.doc
 		if doc.update_stock or not cint(erpnext.is_perpetual_inventory_enabled(doc.company)):
+			return
+		# A rate adjustment bills no qty, so it moves no delivered cost.
+		if bills_no_qty(doc):
 			return
 
 		for item in doc.get("items"):
