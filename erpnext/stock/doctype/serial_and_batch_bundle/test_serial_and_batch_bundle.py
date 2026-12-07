@@ -2564,6 +2564,65 @@ class TestSerialandBatchBundle(ERPNextTestSuite):
 		)
 		self.assertRaises(NegativeStockError, backdated.submit)
 
+	def test_cancelling_backdated_inward_cannot_make_future_batch_stock_negative(self):
+		from erpnext.stock.stock_ledger import NegativeStockError
+
+		item_code = "Test Cancel Inward Neg Batch Item"
+		ballast_batch, batch_no = "TCINB-BALLAST-001", "TCINB-BATCH-001"
+		self._setup_negative_batch_item(item_code, [ballast_batch, batch_no])
+		warehouse = "_Test Warehouse - _TC"
+
+		def make_entry(batch, qty, days, is_inward=True):
+			return make_stock_entry(
+				item_code=item_code,
+				qty=qty,
+				rate=100,
+				target=warehouse if is_inward else None,
+				source=None if is_inward else warehouse,
+				use_serial_batch_fields=True,
+				batch_no=batch,
+				posting_date=add_days(today(), days),
+				posting_time="10:00:00",
+			)
+
+		make_entry(ballast_batch, 1000, -10)
+		make_entry(batch_no, 12, -10)
+		backdated = make_entry(batch_no, 3, -6)
+		make_entry(batch_no, 15, -4, is_inward=False)
+		make_entry(batch_no, 20, -1)
+
+		# the batch ends at 20, but the issue would go to -3 without the backdated receipt
+		self.assertRaises(NegativeStockError, backdated.cancel)
+
+	def test_batch_quantity_check_follows_ledger_order(self):
+		item_code = "Test Batch Check Ledger Order Item"
+		batch_no = "TBCLO-BATCH-001"
+		self._setup_negative_batch_item(item_code, [batch_no])
+		posting = {"posting_date": add_days(today(), -2), "posting_time": "10:00:00"}
+
+		# the issue's bundle is saved before the receipt at the same time is posted
+		issue = make_stock_entry(
+			item_code=item_code,
+			qty=3,
+			source="_Test Warehouse - _TC",
+			batch_no=batch_no,
+			do_not_submit=True,
+			**posting,
+		)
+		make_stock_entry(
+			item_code=item_code,
+			qty=5,
+			rate=100,
+			target="_Test Warehouse - _TC",
+			use_serial_batch_fields=True,
+			batch_no=batch_no,
+			**posting,
+		)
+
+		issue.reload()
+		issue.submit()
+		self.assertEqual(issue.docstatus, 1)
+
 	def make_serial_item_for_valuation(self, item_code, use_serial_no_wise_valuation):
 		return make_item(
 			item_code,
