@@ -6765,10 +6765,16 @@ class TestDeliveryNote(ERPNextTestSuite):
 		si.submit()
 		debit_note = make_rate_adjustment_debit_note(si, rate=1)
 		debit_note.submit()
+		credit_note = make_invoice_return(debit_note.name)
+		credit_note.submit()
+		for note in (debit_note, credit_note):
+			self.assertFalse(
+				frappe.db.exists("GL Entry", {"voucher_no": note.name, "account": self.perpetual_account})
+			)
+
 		rest = make_sales_invoice(dn.name)
 		rest.submit()
-
-		vouchers = [("Delivery Note", dn.name)] + [("Sales Invoice", d.name) for d in (si, debit_note, rest)]
+		vouchers = [("Delivery Note", dn.name)] + [("Sales Invoice", d.name) for d in (si, rest)]
 		sdbnb_balance = sum(
 			gle.debit - gle.credit
 			for voucher in vouchers
