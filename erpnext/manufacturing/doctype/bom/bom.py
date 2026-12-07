@@ -2853,14 +2853,9 @@ def get_secondary_items_from_sub_assemblies(bom_no, company, qty, secondary_item
 	return secondary_items
 
 
-def get_backflush_based_on(bom_no):
-	backflush_based_on = None
-	if bom_no:
-		backflush_based_on = frappe.get_cached_value("BOM", bom_no, "backflush_based_on")
+def get_backflush_based_on(*bom_nos):
+	for bom_no in filter(None, bom_nos):
+		if backflush_based_on := frappe.get_cached_value("BOM", bom_no, "backflush_based_on"):
+			return backflush_based_on
 
-	if not backflush_based_on:
-		backflush_based_on = frappe.db.get_single_value(
-			"Manufacturing Settings", "backflush_raw_materials_based_on"
-		)
-
-	return backflush_based_on
+	return frappe.db.get_single_value("Manufacturing Settings", "backflush_raw_materials_based_on")
