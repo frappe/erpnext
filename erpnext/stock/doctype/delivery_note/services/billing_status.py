@@ -153,7 +153,11 @@ def get_billed_stock_qty(original_rows: set) -> dict:
 			frappe.qb.from_(sii)
 			.join(si)
 			.on(si.name == sii.parent)
-			.select(sii.dn_detail, Sum(sii.stock_qty).as_("stock_qty"), Sum(sii.amount).as_("amount"))
+			.select(
+				sii.dn_detail,
+				Sum(Case().when(is_rate_adjustment(si), 0).else_(sii.stock_qty)).as_("stock_qty"),
+				Sum(sii.amount).as_("amount"),
+			)
 			.where(
 				sii.dn_detail.isin(list(original_rows))
 				& (sii.docstatus == 1)
