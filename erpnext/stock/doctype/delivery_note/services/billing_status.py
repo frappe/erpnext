@@ -351,6 +351,7 @@ def get_so_overbilled_stock_qty(so_details: set) -> dict[str, float]:
 			& (si_item.docstatus == 1)
 			& (si.is_return == 0)
 			& (si.update_stock == 0)
+			& ~is_rate_adjustment(si)
 		)
 		.groupby(si_item.so_detail)
 		.run()
