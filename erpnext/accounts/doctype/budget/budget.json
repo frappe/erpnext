@@ -29,7 +29,8 @@
   "action_if_annual_budget_exceeded",
   "action_if_accumulated_monthly_budget_exceeded",
   "section_break_21",
-  "accounts"
+  "accounts",
+  "commitment_version"
  ],
  "fields": [
   {
@@ -194,6 +195,15 @@
    "reqd": 1
   },
   {
+   "default": "0",
+   "fieldname": "commitment_version",
+   "fieldtype": "Int",
+   "hidden": 1,
+   "label": "Commitment Version",
+   "no_copy": 1,
+   "read_only": 1
+  },
+  {
    "fieldname": "naming_series",
    "fieldtype": "Select",
    "label": "Series",
@@ -207,7 +217,7 @@
  "index_web_pages_for_search": 1,
  "is_submittable": 1,
  "links": [],
- "modified": "2025-06-16 15:57:13.114981",
+ "modified": "2026-12-04 13:08:19.194814",
  "modified_by": "Administrator",
  "module": "Accounts",
  "name": "Budget",
