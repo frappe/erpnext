@@ -483,6 +483,11 @@ def update_billed_amount_based_on_so(so_detail: str, update_modified: bool = Tru
 	return updated_dn
 
 
+def is_rate_adjustment(invoice):
+	"""Match debit notes that change the rate of an earlier invoice and bill no qty."""
+	return (invoice.is_debit_note == 1) & invoice.return_against.isnotnull() & (invoice.return_against != "")
+
+
 def get_invoiced_qty_against_dn(
 	*, delivery_note: str | None = None, dn_details: list[str] | None = None
 ) -> dict[str, float]:
@@ -496,7 +501,9 @@ def get_invoiced_qty_against_dn(
 		.on(si.name == si_item.parent)
 		.select(si_item.dn_detail, Sum(si_item.qty).as_("qty"))
 		.where(
-			(si_item.docstatus == 1) & ((si.is_return == 0) | (si.update_billed_amount_in_delivery_note == 1))
+			(si_item.docstatus == 1)
+			& ((si.is_return == 0) | (si.update_billed_amount_in_delivery_note == 1))
+			& ~is_rate_adjustment(si)
 		)
 		.groupby(si_item.dn_detail)
 	)
@@ -534,6 +541,7 @@ def get_invoiced_qty_based_on_so(so_detail: str) -> dict[str, float]:
 			& ((si_item.dn_detail.isnull()) | (si_item.dn_detail == ""))
 			& (si_item.docstatus == 1)
 			& (si.update_stock == 0)
+			& ~is_rate_adjustment(si)
 		)
 		.run()
 	)

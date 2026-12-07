@@ -20,7 +20,10 @@ from erpnext.controllers.item_close import is_bundle_of_closed_row
 from erpnext.controllers.mapper import get_qty_already_mapped
 from erpnext.controllers.sales_and_purchase_return import get_returned_serial_nos
 from erpnext.setup.doctype.terms_and_conditions.terms_and_conditions import clear_inapplicable_terms
-from erpnext.stock.doctype.delivery_note.services.billing_status import get_settled_return_qty
+from erpnext.stock.doctype.delivery_note.services.billing_status import (
+	get_settled_return_qty,
+	is_rate_adjustment,
+)
 from erpnext.stock.doctype.packed_item.packed_item import is_product_bundle
 from erpnext.stock.serial_batch_bundle import get_serial_batch_list_from_item
 from erpnext.stock.serial_batch_identity import SerialBatchIdentity
@@ -28,6 +31,7 @@ from erpnext.stock.serial_batch_identity import SerialBatchIdentity
 
 def get_invoiced_qty_map(delivery_note: str) -> dict:
 	"""returns a map: {dn_detail: invoiced_qty}"""
+	si = DocType("Sales Invoice")
 	sii = DocType("Sales Invoice Item")
 	dni = DocType("Delivery Note Item")
 
@@ -36,8 +40,10 @@ def get_invoiced_qty_map(delivery_note: str) -> dict:
 			frappe.qb.from_(sii)
 			.join(dni)
 			.on(dni.name == sii.dn_detail)
+			.join(si)
+			.on(si.name == sii.parent)
 			.select(dni.name, (Sum(sii.qty * sii.conversion_factor) / dni.conversion_factor).as_("qty"))
-			.where((sii.delivery_note == delivery_note) & (sii.docstatus == 1))
+			.where((sii.delivery_note == delivery_note) & (sii.docstatus == 1) & ~is_rate_adjustment(si))
 			.groupby(dni.name)
 		).run()
 	)
