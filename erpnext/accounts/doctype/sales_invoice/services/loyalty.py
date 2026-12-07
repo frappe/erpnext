@@ -128,7 +128,7 @@ class LoyaltyService:
 
 		points_to_redeem = doc.loyalty_points
 		for lp_entry in loyalty_point_entries:
-			if lp_entry.voucher_no == doc.name:
+			if (lp_entry.voucher_type, lp_entry.voucher_no) == (doc.doctype, doc.name):
 				continue
 			# redeemed points are stored as negative numbers
 			available_points = lp_entry.loyalty_points + flt(redemption_details.get(lp_entry.name))
@@ -157,6 +157,9 @@ class LoyaltyService:
 			points_to_redeem -= redeemed_points
 			if points_to_redeem < 1:
 				break
+
+		if points_to_redeem >= 1:
+			frappe.throw(_("You don't have enough Loyalty Points to redeem"))
 
 	def _set_loyalty_program_tier(self) -> None:
 		doc = self.doc
