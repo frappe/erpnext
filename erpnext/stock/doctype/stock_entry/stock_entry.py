@@ -2468,6 +2468,8 @@ class StockEntry(StockController, SubcontractingInwardController):
 		"Updates rate and availability of all the items of mapped doc."
 		self.set_transfer_qty()
 		self.set_actual_qty()
+		# Customer Provided rows are zero-rated, so mark them before the rates are fetched
+		self.validate_customer_provided_item()
 		self.calculate_rate_and_amount()
 
 

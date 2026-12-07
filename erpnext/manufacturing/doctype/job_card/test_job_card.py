@@ -767,6 +767,58 @@ class TestJobCard(ERPNextTestSuite):
 
 		self.assertRaises(frappe.ValidationError, transfer_entry_1.insert)
 
+	def test_material_transfer_from_job_card_for_customer_provided_item(self):
+		"""A Customer Provided Item with no stock history in the source warehouse
+		is transferred at a zero rate, without asking for a valuation rate."""
+		from erpnext.manufacturing.doctype.operation.test_operation import make_operation
+		from erpnext.stock.doctype.item.test_item import make_item
+		from erpnext.stock.doctype.warehouse.test_warehouse import create_warehouse
+
+		source_warehouse = create_warehouse("_Test JC Customer Provided Warehouse")
+		rm = make_item(
+			"_Test JC Customer Provided RM",
+			{
+				"is_stock_item": 1,
+				"is_customer_provided_item": 1,
+				"customer": "_Test Customer",
+				"is_purchase_item": 0,
+			},
+		).name
+		fg = make_item("_Test JC Customer Provided FG", {"is_stock_item": 1}).name
+
+		operation = {"operation": "_Test JC Customer Provided Op", "workstation": "_Test Workstation A"}
+		make_workstation(operation)
+		make_operation(operation)
+
+		bom = frappe.new_doc(
+			"BOM",
+			company="_Test Company",
+			item=fg,
+			quantity=1,
+			with_operations=1,
+			transfer_material_against="Job Card",
+		)
+		bom.append("operations", {**operation, "time_in_mins": 60})
+		bom.append("items", {"item_code": rm, "qty": 2, "operation": operation["operation"]})
+		bom.insert()
+		bom.submit()
+
+		work_order = make_wo_order_test_record(
+			item=fg,
+			qty=2,
+			bom_no=bom.name,
+			source_warehouse=source_warehouse,
+			transfer_material_against="Job Card",
+		)
+		job_card = frappe.get_last_doc("Job Card", {"work_order": work_order.name})
+
+		with patch("erpnext.is_perpetual_inventory_enabled", return_value=1):
+			transfer_entry = make_stock_entry_from_jc(job_card.name)
+
+		self.assertEqual(transfer_entry.items[0].item_code, rm)
+		self.assertEqual(transfer_entry.items[0].allow_zero_valuation_rate, 1)
+		self.assertEqual(flt(transfer_entry.items[0].basic_rate), 0)
+
 	def test_job_card_partial_material_transfer(self):
 		"Test partial material transfer against Job Card"
 		self.transfer_material_against = "Job Card"
