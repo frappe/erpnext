@@ -100,11 +100,12 @@
   },
   {
    "default": "Manufactured Qty + Process Loss Qty",
-   "description": "With Manufactured Qty, process loss does not count towards the Qty To Manufacture. The Work Order stays In Process until the Manufactured Qty reaches the Qty To Manufacture, so you can transfer raw materials again and manufacture the lost qty. Work Orders with operations always use Manufactured Qty + Process Loss Qty.",
+   "description": "With <b>Manufactured Qty</b>, Process Loss is not counted towards the Qty To Manufacture. The Work Order stays <b>In Process</b> until the Manufactured Qty reaches the Qty To Manufacture. This allows you to transfer raw materials again and manufacture the lost quantity.<br><br>For Work Orders with operations, the system always considers <b>Manufactured Qty + Process Loss Qty</b>.",
    "fieldname": "complete_work_order_based_on",
    "fieldtype": "Select",
    "label": "Complete Work Order Based On",
-   "options": "Manufactured Qty + Process Loss Qty\nManufactured Qty"
+   "options": "Manufactured Qty + Process Loss Qty\nManufactured Qty",
+   "show_description_on_click": 1
   },
   {
    "default": "BOM",
@@ -280,7 +281,7 @@
  "index_web_pages_for_search": 1,
  "issingle": 1,
  "links": [],
- "modified": "2026-12-07 05:52:03.819850",
+ "modified": "2026-12-07 06:53:05.523752",
  "modified_by": "Administrator",
  "module": "Manufacturing",
  "name": "Manufacturing Settings",
