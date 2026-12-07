@@ -4,6 +4,7 @@ import frappe
 from frappe import _
 from frappe.utils import flt
 
+from erpnext.manufacturing.doctype.job_card.job_card import get_actual_qty_map
 from erpnext.manufacturing.doctype.work_order.services.plant_run.flow import EPSILON
 from erpnext.stock.stock_ledger import is_negative_stock_allowed
 
@@ -93,15 +94,7 @@ class Lot:
 
 	@cached_property
 	def stock(self):
-		bins = frappe.get_all(
-			"Bin",
-			filters={
-				"item_code": ("in", [row.item_code for row in self.job_card.items]),
-				"warehouse": ("in", [row.source_warehouse for row in self.job_card.items]),
-			},
-			fields=["item_code", "warehouse", "actual_qty"],
-		)
-		return {(row.item_code, row.warehouse): flt(row.actual_qty) for row in bins}
+		return get_actual_qty_map(self.job_card.items)
 
 	@property
 	def error(self):
