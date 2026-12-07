@@ -517,6 +517,69 @@ class TestBudget(unittest.TestCase):
 
 		self.assertRaisesRegex(frappe.ValidationError, "_Test Bank - _TC", budget.insert)
 
+	def test_concurrent_purchase_orders_respect_stop_budget(self):
+		frappe.db.rollback()  # the test commits, so do not commit what earlier tests left
+		cost_center = make_budget_for_new_cost_center("_Test Budget Race PO")
+		self.assert_second_purchase_order_rejected(cost_center)
+
+	def assert_second_purchase_order_rejected(self, cost_center):
+		first, second = (make_draft_purchase_order(cost_center, 700) for _ in range(2))
+		self.addCleanup(undo_commits, first, second, get_budget(cost_center))
+		frappe.db.commit()  # nosemgrep
+		primary_connection = frappe.local.db
+		frappe.connect()
+		secondary_connection = frappe.local.db
+		try:
+			disable_snapshot_isolation()
+			frappe.get_doc(second.doctype, second.name)  # starts the snapshot
+			frappe.local.db = primary_connection
+			frappe.get_doc(first.doctype, first.name).submit()
+			frappe.db.commit()  # nosemgrep
+
+			frappe.local.db = secondary_connection
+			with self.assertRaises((BudgetError, frappe.QueryDeadlockError)):
+				frappe.get_doc(second.doctype, second.name).submit()
+			frappe.db.rollback()
+			with self.assertRaises(BudgetError):
+				frappe.get_doc(second.doctype, second.name).submit()
+		finally:
+			secondary_connection.rollback()
+			secondary_connection.close()
+			frappe.local.db = primary_connection
+
+	def test_warn_only_budget_is_not_claimed(self):
+		self.addCleanup(frappe.db.rollback)
+		cost_center = make_budget_for_new_cost_center("_Test Budget Warn Only")
+		budget = get_budget(cost_center)
+		# the hidden Material Request action stays Stop
+		frappe.db.set_value(
+			"Budget",
+			budget.name,
+			{
+				"applicable_on_material_request": 0,
+				"action_if_annual_budget_exceeded": "Warn",
+				"action_if_annual_budget_exceeded_on_po": "Warn",
+			},
+		)
+
+		make_purchase_commitment("Purchase Order", "_Test Budget Warn Only Item", cost_center, 600)
+
+		self.assertEqual(frappe.db.get_value("Budget", budget.name, "commitment_version"), 0)
+
+	def test_budget_opened_before_a_claim_can_be_saved_and_cancelled(self):
+		self.addCleanup(frappe.db.rollback)
+		cost_center = make_budget_for_new_cost_center("_Test Budget Stale Form")
+		budget = get_budget(cost_center)
+		make_purchase_commitment("Purchase Order", "_Test Budget Stale Form Item", cost_center, 100)
+
+		budget.action_if_annual_budget_exceeded_on_po = "Warn"
+		budget.save()
+		self.assertEqual(frappe.db.get_value("Budget", budget.name, "commitment_version"), 1)
+
+		budget.commitment_version = 0
+		budget.cancel()
+		self.assertEqual(frappe.db.get_value("Budget", budget.name, "commitment_version"), 1)
+
 
 def set_total_expense_zero(posting_date, budget_against_field=None, budget_against_CC=None):
 	if budget_against_field == "project":
@@ -670,3 +733,32 @@ def make_budget(**args):
 	budget.submit()
 
 	return budget
+
+
+def get_budget(cost_center):
+	return frappe.get_last_doc("Budget", {"cost_center": cost_center, "docstatus": 1})
+
+
+def make_draft_purchase_order(cost_center, rate):
+	make_item("_Test Budget Race Item", {"is_stock_item": 0, "stock_uom": "Nos"})
+	po = create_purchase_order(item_code="_Test Budget Race Item", qty=1, rate=rate, do_not_save=True)
+	po.items[0].update(
+		{"cost_center": cost_center, "expense_account": "_Test Account Cost for Goods Sold - _TC"}
+	)
+	po.set_missing_values()
+	return po.insert()
+
+
+def disable_snapshot_isolation():
+	# MariaDB rejects a stale locking read by itself when this is on
+	if frappe.db.db_type == "mariadb" and frappe.db.sql("show variables like 'innodb_snapshot_isolation'"):
+		frappe.db.sql("set session innodb_snapshot_isolation = 0")
+
+
+def undo_commits(*docs):
+	frappe.db.rollback()
+	for doc in docs:
+		if doc.reload().docstatus == 1:
+			doc.cancel()
+		doc.delete()
+	frappe.db.commit()  # nosemgrep

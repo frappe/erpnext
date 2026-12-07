@@ -23,6 +23,11 @@ class DuplicateBudgetError(frappe.ValidationError):
 	pass
 
 
+class BudgetCheckConflictError(frappe.QueryDeadlockError, frappe.RetryBackgroundJobError):
+	# Frappe v15 and v16 do not set this on QueryDeadlockError
+	http_status_code = 508
+
+
 class Budget(Document):
 	# begin: auto-generated types
 	# This code is auto-generated. Do not modify anything in this block.
@@ -46,6 +51,7 @@ class Budget(Document):
 		applicable_on_material_request: DF.Check
 		applicable_on_purchase_order: DF.Check
 		budget_against: DF.Literal["", "Cost Center", "Project"]
+		commitment_version: DF.Int
 		company: DF.Link
 		cost_center: DF.Link | None
 		fiscal_year: DF.Link
@@ -61,6 +67,15 @@ class Budget(Document):
 		self.validate_accounts()
 		self.set_null_value()
 		self.validate_applicable_for()
+
+	def before_update_after_submit(self):
+		self.keep_commitment_version()
+
+	def before_cancel(self):
+		self.keep_commitment_version()
+
+	def keep_commitment_version(self):
+		self.commitment_version = self.get_doc_before_save().commitment_version
 
 	def validate_duplicate(self):
 		budget_against_field = frappe.scrub(self.budget_against)
@@ -200,7 +215,7 @@ def validate_expense_against_budget(args, expense_amount=0):
 			budget_records = frappe.db.sql(
 				f"""
 				select
-					b.{budget_against} as budget_against, ba.budget_amount, b.monthly_distribution,
+					b.name, b.{budget_against} as budget_against, ba.budget_amount, b.monthly_distribution,
 					ifnull(b.applicable_on_material_request, 0) as for_material_request,
 					ifnull(applicable_on_purchase_order, 0) as for_purchase_order,
 					ifnull(applicable_on_booking_actual_expenses,0) as for_actual_expenses,
@@ -223,6 +238,7 @@ def validate_expense_against_budget(args, expense_amount=0):
 
 
 def validate_budget_records(args, budget_records, expense_amount):
+	claim_budgets([budget for budget in budget_records if "Stop" in get_actions(args, budget)])
 	for budget in budget_records:
 		if flt(budget.budget_amount):
 			yearly_action, monthly_action = get_actions(args, budget)
@@ -254,6 +270,30 @@ def validate_budget_records(args, budget_records, expense_amount):
 					budget.budget_against,
 					expense_amount,
 				)
+
+
+def claim_budgets(budget_rows: list) -> None:
+	if not budget_rows:
+		return
+
+	# A row lock does not refresh the snapshot that the spend queries read, so compare versions.
+	filters = {"name": ("in", {row.name for row in budget_rows})}
+	fields = ["name", "commitment_version"]
+	snapshot = dict(frappe.db.get_values("Budget", filters, fields, order_by="name"))
+	locked = dict(frappe.db.get_values("Budget", filters, fields, order_by="name", for_update=True))
+	changed = [name for name, version in snapshot.items() if locked.get(name) != version]
+	if changed:
+		raise BudgetCheckConflictError(
+			_("Another transaction changed the committed amount of Budget {0}. Please try again.").format(
+				", ".join(changed)
+			)
+		)
+
+	frappe.db.bulk_update(
+		"Budget",
+		{name: {"commitment_version": version + 1} for name, version in locked.items()},
+		update_modified=False,
+	)
 
 
 def compare_expense_with_budget(args, budget_amount, action_for, action, budget_against, amount=0):
