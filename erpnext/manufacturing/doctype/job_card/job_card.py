@@ -2045,12 +2045,11 @@ class JobCard(Document):
 		)
 
 	def reduce_for_quantity(self, qty):
-		"""Lower For Quantity by qty and the items' Required Qty in proportion."""
+		"""Lower For Quantity by qty and the items' Required Qty in proportion, not below what was moved."""
 		for_quantity = flt(self.for_quantity - qty, self.precision("for_quantity"))
 		for row in self.items:
-			row.required_qty = flt(
-				flt(row.required_qty) * for_quantity / flt(self.for_quantity), row.precision("required_qty")
-			)
+			required_qty = flt(row.required_qty) * for_quantity / flt(self.for_quantity)
+			row.required_qty = flt(max(required_qty, flt(row.transferred_qty)), row.precision("required_qty"))
 		self.for_quantity = for_quantity
 
 	def validate_previous_operation_manufactured_qty(self, row, current_operation_qty):
