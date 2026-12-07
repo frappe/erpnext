@@ -29,7 +29,8 @@ class LoyaltyService:
 	def make_loyalty_point_entry(self) -> None:
 		doc = self.doc
 		returned_amount = self._get_returned_amount()
-		current_amount = flt(doc.grand_total) - cint(doc.loyalty_amount)
+		redeemed_amount = cint(doc.loyalty_amount) if doc.redeem_loyalty_points else 0
+		current_amount = flt(doc.grand_total) - redeemed_amount
 		eligible_amount = current_amount - returned_amount
 		lp_details = get_loyalty_program_details_with_points(
 			doc.customer,

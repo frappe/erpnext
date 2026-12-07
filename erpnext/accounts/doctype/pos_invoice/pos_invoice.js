@@ -368,7 +368,11 @@ frappe.ui.form.set_controller("POS Invoice", erpnext.selling.POSInvoiceControlle
 
 frappe.ui.form.on("POS Invoice", {
 	redeem_loyalty_points: function (frm) {
-		frm.events.get_loyalty_details(frm);
+		if (frm.doc.redeem_loyalty_points) {
+			frm.events.get_loyalty_details(frm);
+		} else {
+			frm.set_value({ loyalty_points: 0, loyalty_amount: 0 });
+		}
 	},
 
 	loyalty_points: function (frm) {
