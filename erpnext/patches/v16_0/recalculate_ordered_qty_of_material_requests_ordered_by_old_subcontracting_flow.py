@@ -2,7 +2,7 @@ import frappe
 from frappe.query_builder.functions import IfNull
 
 from erpnext.patches.v16_0.recalculate_ordered_qty_of_material_requests_ordered_in_parts import (
-	get_ordered_rows_of_open_requests,
+	get_ordered_rows,
 	recalculate_ordered_qty,
 )
 
@@ -23,4 +23,4 @@ def execute():
 		)
 	)
 
-	recalculate_ordered_qty(get_ordered_rows_of_open_requests(request_items))
+	recalculate_ordered_qty(get_ordered_rows(request_items))
