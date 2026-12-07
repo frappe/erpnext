@@ -1672,18 +1672,25 @@ class JobCard(Document):
 			filters={"parent": self.work_order, "parenttype": "Work Order"},
 			fields=["item_code", "required_qty", "operation", "operation_row_id"],
 		)
-		rows = {row.item_code: row for row in self.items}
+		item_totals = {}
+		for row in self.items:
+			totals = item_totals.setdefault(
+				row.item_code, frappe._dict(required_qty=0.0, transferred_qty=0.0)
+			)
+			totals.required_qty += flt(row.required_qty)
+			totals.transferred_qty += flt(row.transferred_qty)
+
 		other_job_cards_qty = self.get_other_job_cards_qty()
 		precision = self.precision("transferred_qty", "items")
 		for item in wo_items:
 			if not self.is_own_material(item):
 				continue
-			row = rows.get(item.item_code, frappe._dict())
+			totals = item_totals.get(item.item_code, frappe._dict())
 			expected = self.get_required_qty(item, wo_qty, other_job_cards_qty)
-			if row:
-				# Required Qty is editable, so a row moved up to it is enough.
-				expected = min(expected, flt(row.required_qty))
-			if flt(row.transferred_qty, precision) < flt(expected, precision):
+			if totals:
+				# Required Qty is editable, so moving up to it is enough.
+				expected = min(expected, totals.required_qty)
+			if flt(totals.transferred_qty, precision) < flt(expected, precision):
 				return True
 		return False
 
