@@ -3,9 +3,11 @@
 
 import frappe
 from frappe.query_builder.functions import Sum
-from frappe.utils import today
+from frappe.utils import add_days, today
 
+from erpnext.accounts.doctype.loyalty_point_entry.loyalty_point_entry import make_entry
 from erpnext.accounts.doctype.loyalty_program.loyalty_program import get_loyalty_details
+from erpnext.accounts.doctype.loyalty_program.test_loyalty_program import make_loyalty_program
 from erpnext.accounts.doctype.sales_invoice.test_sales_invoice import create_sales_invoice
 from erpnext.patches.v16_0.align_loyalty_point_entry_with_ledgers import label_entries, submit_entries
 from erpnext.tests.utils import ERPNextTestSuite
@@ -217,3 +219,70 @@ class TestLoyaltyPointEntry(ERPNextTestSuite):
 		return (
 			frappe.qb.from_(lpe).select(Sum(lpe.loyalty_points)).where(lpe.customer == self.customer_name)
 		).run()[0][0]
+
+
+class TestLoyaltyRedemptionAndReturns(ERPNextTestSuite):
+	# the numbers of frappe/erpnext#68503: 1 point per 100 spent, 1 point is worth 1.00
+	program = "_Test Redemption Rewards"
+	customer = "_Test Redemption Customer"
+
+	def setUp(self):
+		make_loyalty_program(
+			loyalty_program_name=self.program,
+			from_date=add_days(today(), -90),
+			expiry_duration=365,
+			collection_rules=[{"tier_name": "Base", "collection_factor": 100, "min_spent": 0}],
+		).insert()
+		frappe.get_doc(
+			{
+				"doctype": "Customer",
+				"customer_name": self.customer,
+				"customer_group": "_Test Customer Group",
+				"territory": "_Test Territory",
+				"loyalty_program": self.program,
+			}
+		).insert()
+
+	def test_redemption_takes_only_the_points_left_in_a_lot(self):
+		lot_a = self.add_points(10, expiry_date=add_days(today(), 5))
+		lot_b = self.add_points(10, expiry_date=add_days(today(), 30))
+
+		self.make_invoice(qty=1, rate=50, redeem=6)
+		self.make_invoice(qty=1, rate=50, redeem=6)
+
+		self.assertEqual(self.get_points_taken_from(lot_a), 10)
+		self.assertEqual(self.get_points_taken_from(lot_b), 2)
+		self.assertEqual(self.get_points(on=add_days(today(), 6)), 8)
+
+	def add_points(self, points, posting_date=None, expiry_date=None, voucher_type="Sales Invoice"):
+		return make_entry(
+			{
+				"company": "_Test Company",
+				"customer": self.customer,
+				"loyalty_program": self.program,
+				"entry_type": "Earn",
+				"voucher_type": voucher_type,
+				"loyalty_points": points,
+				"posting_date": posting_date or today(),
+				"expiry_date": expiry_date or add_days(today(), 365),
+			}
+		).name
+
+	def make_invoice(self, qty=10, rate=1000, redeem=0, do_not_submit=False, **fields):
+		si = create_sales_invoice(customer=self.customer, qty=qty, rate=rate, do_not_save=True, **fields)
+		if redeem:
+			si.redeem_loyalty_points = 1
+			si.loyalty_points = redeem
+		si.insert()
+		if not do_not_submit:
+			si.submit()
+		return si
+
+	def get_points(self, on=None):
+		return get_loyalty_details(self.customer, self.program, on, "_Test Company").get("loyalty_points")
+
+	def get_points_taken_from(self, lot):
+		rows = frappe.get_all(
+			"Loyalty Point Entry", {"redeem_against": lot, "is_cancelled": 0}, pluck="loyalty_points"
+		)
+		return -sum(rows)
