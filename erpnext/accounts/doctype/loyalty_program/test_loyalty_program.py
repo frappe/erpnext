@@ -75,6 +75,22 @@ class TestLoyaltyProgram(ERPNextTestSuite):
 		for d in [si_redeem, si_original]:
 			d.cancel()
 
+	def test_amount_left_after_redeem_is_off_does_not_lower_the_points_earned(self):
+		frappe.db.set_value("Customer", "Test Loyalty Customer", "loyalty_program", "Test Single Loyalty")
+		si = create_sales_invoice_record()
+		si.redeem_loyalty_points = 0
+		si.loyalty_amount = 5000
+		si.insert().submit()
+
+		earned = frappe.db.get_value(
+			"Loyalty Point Entry",
+			{"voucher_type": si.doctype, "voucher_no": si.name, "entry_type": "Earn"},
+			["loyalty_points", "purchase_amount", "earn_rate"],
+			as_dict=True,
+		)
+		self.assertEqual(earned.purchase_amount, si.grand_total)
+		self.assertEqual(earned.loyalty_points, cint(si.grand_total / earned.earn_rate))
+
 	def test_loyalty_points_earned_multiple_tier(self):
 		frappe.db.set_value("Customer", "Test Loyalty Customer", "loyalty_program", "Test Multiple Loyalty")
 		# assign multiple tier program to the customer
