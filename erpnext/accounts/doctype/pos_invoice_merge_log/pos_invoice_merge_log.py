@@ -331,7 +331,7 @@ class POSInvoiceMergeLog(Document):
 				)
 				item_tax_details.append(row)
 
-		if loyalty_points_sum:
+		if loyalty_points_sum or loyalty_amount_sum:
 			invoice.redeem_loyalty_points = 1
 			invoice.loyalty_points = loyalty_points_sum
 			invoice.loyalty_amount = loyalty_amount_sum
