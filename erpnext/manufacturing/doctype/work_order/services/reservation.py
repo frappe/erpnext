@@ -564,14 +564,18 @@ class WorkOrderStockReservation:
 		ste_child = frappe.qb.DocType("Stock Entry Detail")
 		supplied_item = frappe.qb.DocType("Subcontracting Order Supplied Item")
 		order_item = frappe.qb.DocType("Subcontracting Order Item")
+		order = frappe.qb.DocType("Subcontracting Order")
 
-		is_return = (ste.purpose == "Material Transfer") & (ste.is_return == 1)
+		# an order that reserves stock reserves the components returned to it itself
+		is_return = (ste.purpose == "Material Transfer") & (ste.is_return == 1) & (order.reserve_stock == 0)
 		warehouse = Case().when(is_return, ste_child.t_warehouse).else_(ste_child.s_warehouse)
 		qty = Case().when(is_return, -ste_child.transfer_qty).else_(ste_child.transfer_qty)
 		rows = (
 			frappe.qb.from_(ste)
 			.inner_join(ste_child)
 			.on(ste_child.parent == ste.name)
+			.inner_join(order)
+			.on(order.name == ste.subcontracting_order)
 			.left_join(supplied_item)
 			.on(supplied_item.name == ste_child.sco_rm_detail)
 			.left_join(order_item)
