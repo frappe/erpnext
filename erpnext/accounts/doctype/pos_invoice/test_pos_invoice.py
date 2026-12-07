@@ -4,8 +4,9 @@ import copy
 
 import frappe
 from frappe import _
-from frappe.utils import add_days, add_to_date, nowdate, nowtime
+from frappe.utils import add_days, add_to_date, nowdate, nowtime, today
 
+from erpnext.accounts.doctype.loyalty_point_entry.loyalty_point_entry import make_entry
 from erpnext.accounts.doctype.mode_of_payment.test_mode_of_payment import (
 	set_default_account_for_mode_of_payment,
 )
@@ -1505,6 +1506,40 @@ class TestPOSInvoice(POSInvoiceTestMixin):
 		pos.append("payments", {"mode_of_payment": "Cash", "amount": 500})
 
 		self.assertRaisesRegex(frappe.ValidationError, "not enrolled in a Loyalty Program", pos.insert)
+
+	def test_redemption_is_checked_on_the_posting_date(self):
+		customer = "Test Loyalty Customer"
+		frappe.db.set_value("Customer", customer, "loyalty_program", "Test Single Loyalty")
+		# valid on the invoice date, expired today
+		lot = make_entry(
+			{
+				"company": "_Test Company",
+				"customer": customer,
+				"loyalty_program": "Test Single Loyalty",
+				"entry_type": "Earn",
+				"loyalty_points": 50,
+				"posting_date": add_days(today(), -40),
+				"expiry_date": add_days(today(), -10),
+			}
+		)
+
+		# a session left open since that day is how a POS Invoice gets a past date
+		invoice_date = add_days(today(), -20)
+		frappe.db.set_value(
+			"POS Opening Entry", self.opening_entry.name, "period_start_date", f"{invoice_date} 00:00:00"
+		)
+		pos = create_pos_invoice(
+			customer=customer, rate=1000, posting_date=invoice_date, posting_time="12:00:00", do_not_save=1
+		)
+		pos.redeem_loyalty_points = 1
+		pos.loyalty_points = 20
+		pos.append("payments", {"mode_of_payment": "Cash", "amount": 980})
+		pos.insert()
+		pos.submit()
+
+		self.assertEqual(
+			frappe.db.get_value("Loyalty Point Entry", {"redeem_against": lot.name}, "loyalty_points"), -20
+		)
 
 	def test_consolidation_does_not_count_coupon_again(self):
 		rule = frappe.get_doc(
