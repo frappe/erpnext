@@ -8,7 +8,7 @@ def execute():
 	if not frappe.get_single_value("Stock Settings", "allow_to_edit_stock_uom_qty_for_purchase"):
 		return
 
-	recalculate_ordered_qty(get_ordered_rows_of_open_requests())
+	recalculate_ordered_qty(get_ordered_rows())
 
 
 def recalculate_ordered_qty(rows):
@@ -29,18 +29,23 @@ def recalculate_ordered_qty(rows):
 		request.update_requested_qty(request_rows)
 
 
-def get_ordered_rows_of_open_requests(request_items=None):
-	"""Rows of Material Requests not stopped, with the qty their submitted Purchase Orders add up to."""
+def get_ordered_rows(request_items=None):
+	"""Rows of submitted Material Requests, with the qty their submitted Purchase Orders add up to."""
 	request = frappe.qb.DocType("Material Request")
 	request_item = frappe.qb.DocType("Material Request Item")
 	order = frappe.qb.DocType("Purchase Order")
 	order_item = frappe.qb.DocType("Purchase Order Item")
+	# as the status updater does: stock qty, or qty * conversion factor when stock qty can be edited
+	stock_qty = order_item.stock_qty
+	if frappe.get_single_value("Stock Settings", "allow_to_edit_stock_uom_qty_for_purchase"):
+		stock_qty = order_item.qty * order_item.conversion_factor
+
 	# a subcontracted order adds up its finished good qty, as its status updater does;
 	# old subcontracting flow orders have no finished good
 	ordered_qty = (
 		Case()
 		.when((order.is_subcontracted == 1) & (IfNull(order_item.fg_item, "") != ""), order_item.fg_item_qty)
-		.else_(order_item.qty * order_item.conversion_factor)
+		.else_(stock_qty)
 	)
 
 	query = (
@@ -57,7 +62,7 @@ def get_ordered_rows_of_open_requests(request_items=None):
 			request_item.ordered_qty,
 			Sum(ordered_qty).as_("qty"),
 		)
-		.where((request.docstatus == 1) & (request.status != "Stopped") & (order.docstatus == 1))
+		.where((request.docstatus == 1) & (order.docstatus == 1))
 		.groupby(request_item.name, request_item.parent, request_item.ordered_qty)
 	)
 	if request_items is not None:
