@@ -19,7 +19,11 @@ from erpnext.accounts.general_ledger import get_round_off_account_and_cost_cente
 from erpnext.accounts.services.base_gl_composer import BaseGLComposer
 from erpnext.accounts.services.taxes import TaxService
 from erpnext.accounts.utils import get_account_currency
-from erpnext.controllers.buying_controller import get_stock_qty, get_transit_amount
+from erpnext.controllers.buying_controller import (
+	get_asset_purchase_amounts,
+	get_stock_qty,
+	get_transit_amount,
+)
 
 
 class PurchaseInvoiceGLComposer(BaseGLComposer):
@@ -561,13 +565,13 @@ class PurchaseInvoiceGLComposer(BaseGLComposer):
 				"purchase_invoice": doc.name,
 				"item_code": item.item_code,
 				"purchase_invoice_item": ("in", [item.name, ""]),
+				"docstatus": ("!=", 2),
 			},
 			fields=["name", "asset_quantity"],
 		)
-		for asset in assets:
-			purchase_amount = (
-				flt(item.valuation_rate) * flt(item.conversion_factor or 1) * asset.asset_quantity
-			)
+		unit_amount = flt(item.valuation_rate) * flt(item.conversion_factor or 1)
+		purchase_amounts = get_asset_purchase_amounts(unit_amount, [asset.asset_quantity for asset in assets])
+		for asset, purchase_amount in zip(assets, purchase_amounts, strict=True):
 			frappe.db.set_value(
 				"Asset",
 				asset.name,
