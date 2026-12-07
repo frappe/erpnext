@@ -2878,8 +2878,15 @@ class WorkOrder(Document):
 			# Reserve the final product for the sales order.
 			item_details = self.get_so_details()
 
+		precision = frappe.get_precision("Stock Reservation Entry", "reserved_qty")
+		unreserved_qty = {row.name: row.transfer_qty for row in stock_entry.items}
 		for item in item_details:
-			qty_to_reserve = flt(item.stock_qty) - flt(item.stock_reserved_qty + item.delivered_qty)
+			qty_to_reserve = flt(
+				flt(item.stock_qty)
+				- flt(item.stock_reserved_qty)
+				- flt(item.get("delivered_qty")) * flt(item.get("conversion_factor") or 1),
+				precision,
+			)
 			if qty_to_reserve <= 0:
 				continue
 
@@ -2892,23 +2899,20 @@ class WorkOrder(Document):
 				warehouse = item.wip_warehouse
 
 			for row in stock_entry.items:
+				reserved_qty = min(qty_to_reserve, unreserved_qty[row.name])
 				if (
-					not row.t_warehouse
+					reserved_qty <= 0
+					or not row.t_warehouse
 					or not row.is_finished_item
 					or row.t_warehouse != warehouse
 					or row.item_code != item.item_code
 				):
 					continue
 
-				reserved_qty = qty_to_reserve
-				if qty_to_reserve > row.transfer_qty:
-					reserved_qty = row.transfer_qty
-					qty_to_reserve -= row.transfer_qty
-				else:
-					qty_to_reserve = 0
-
-				if row.item_code not in items:
-					items[row.item_code] = frappe._dict(
+				unreserved_qty[row.name] = flt(unreserved_qty[row.name] - reserved_qty, precision)
+				qty_to_reserve = flt(qty_to_reserve - reserved_qty, precision)
+				if item.name not in items:
+					items[item.name] = frappe._dict(
 						{
 							"voucher_no": item.voucher_no,
 							"voucher_type": item.voucher_type,
@@ -2923,7 +2927,7 @@ class WorkOrder(Document):
 						}
 					)
 				else:
-					items[row.item_code]["stock_qty"] += reserved_qty
+					items[item.name]["stock_qty"] += reserved_qty
 
 		return items
 
@@ -2999,6 +3003,7 @@ class WorkOrder(Document):
 			.where(
 				(child_doctype.item_code == self.production_item)
 				& (doctype.docstatus == 1)
+				& (doctype.status != "Closed")
 				& (doctype.production_plan == self.production_plan)
 				& (
 					IfNull(doctype.production_plan_sub_assembly_item, "")
@@ -3045,7 +3050,9 @@ class WorkOrder(Document):
 				"parent as voucher_no",
 				"parenttype as voucher_type",
 				"delivered_qty",
+				"conversion_factor",
 			],
+			order_by="idx",
 		)
 
 	def get_voucher_details(self, stock_entry):
