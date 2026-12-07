@@ -4,7 +4,16 @@
 
 import frappe
 from frappe import _
+<<<<<<< HEAD
 from frappe.utils import add_days, cstr, flt, formatdate
+=======
+from frappe.query_builder.functions import IfNull, Sum
+from frappe.utils import add_days, flt, formatdate
+
+from erpnext.accounts.default_accounts import DEPRECIATION_EXPENSE, get_default_account
+from erpnext.accounts.report.trial_balance.trial_balance import validate_company_permission
+from erpnext.accounts.report.utils import validate_date_range
+>>>>>>> 860c6f6 (fix: check company permission in reports filtered by company)
 
 DISPOSAL_VALUE_FIELDS = {
 	"Sold": "value_of_sold_asset",
@@ -16,6 +25,7 @@ from erpnext.accounts.report.utils import validate_date_range
 
 
 def execute(filters=None):
+	validate_company_permission(filters.company)
 	validate_date_range(filters)
 	filters.day_before_from_date = add_days(filters.from_date, -1)
 	columns, data = get_columns(filters), get_data(filters)

@@ -8,8 +8,11 @@ from frappe.query_builder import Case
 from frappe.query_builder.functions import IfNull, Sum
 from pypika import analytics
 
+from erpnext.accounts.report.trial_balance.trial_balance import validate_company_permission
+
 
 def execute(filters=None):
+	validate_company_permission(filters.get("company"))
 	data = get_data(filters) or []
 	columns = get_columns()
 
