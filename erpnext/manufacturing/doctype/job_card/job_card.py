@@ -1586,15 +1586,6 @@ class JobCard(Document):
 		if not (self.work_order and flt(self.for_quantity)):
 			return False
 
-		wo_qty = self.get_work_order_qty_details().operation_qty
-		if not wo_qty:
-			return False
-
-		wo_items = frappe.get_all(
-			"Work Order Item",
-			filters={"parent": self.work_order, "parenttype": "Work Order"},
-			fields=["item_code", "required_qty", "operation", "operation_row_id"],
-		)
 		item_totals = {}
 		for row in self.items:
 			totals = item_totals.setdefault(
@@ -1603,19 +1594,34 @@ class JobCard(Document):
 			totals.required_qty += flt(row.required_qty)
 			totals.transferred_qty += flt(row.transferred_qty)
 
-		other_job_cards_qty = self.get_other_job_cards_qty()
 		precision = self.precision("transferred_qty", "items")
-		for item in wo_items:
-			if not self.is_own_material(item):
-				continue
-			totals = item_totals.get(item.item_code, frappe._dict())
-			expected = self.get_required_qty(item, wo_qty, other_job_cards_qty)
+		for item_code, expected in self.get_material_shares().items():
+			totals = item_totals.get(item_code, frappe._dict())
 			if totals:
 				# Required Qty is editable, so moving up to it is enough.
 				expected = min(expected, totals.required_qty)
 			if flt(totals.transferred_qty, precision) < flt(expected, precision):
 				return True
 		return False
+
+	def get_material_shares(self):
+		"""The card's share of each material of its operation, by item code."""
+		wo_qty = self.get_work_order_qty_details().operation_qty
+		if not wo_qty:
+			return {}
+
+		wo_items = frappe.get_all(
+			"Work Order Item",
+			filters={"parent": self.work_order, "parenttype": "Work Order"},
+			fields=["item_code", "required_qty", "operation", "operation_row_id"],
+		)
+		other_job_cards_qty = self.get_other_job_cards_qty()
+		shares = {}
+		for item in wo_items:
+			if self.is_own_material(item):
+				share = self.get_required_qty(item, wo_qty, other_job_cards_qty)
+				shares[item.item_code] = shares.get(item.item_code, 0.0) + share
+		return shares
 
 	def is_own_material(self, row):
 		if row.operation_row_id and self.operation_row_id:
