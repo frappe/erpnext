@@ -259,9 +259,7 @@ class POSInvoice(SalesInvoice):
 		if not self.is_return and self.loyalty_program and is_loyalty_program_enabled():
 			LoyaltyService(self).make_loyalty_point_entry()
 		elif self.is_return and self.return_against and self.loyalty_program:
-			against_psi_doc = frappe.get_doc("POS Invoice", self.return_against)
-			LoyaltyService(against_psi_doc).reverse_loyalty_point_entries()
-			LoyaltyService(against_psi_doc).make_loyalty_point_entry()
+			LoyaltyService(self).make_return_entries()
 		if (
 			self.redeem_loyalty_points
 			and self.loyalty_points
@@ -319,12 +317,8 @@ class POSInvoice(SalesInvoice):
 		]
 		# run on cancel method of selling controller
 		super(SalesInvoice, self).on_cancel()
-		if not self.is_return and self.loyalty_program:
+		if self.loyalty_program:
 			LoyaltyService(self).reverse_loyalty_point_entries()
-		elif self.is_return and self.return_against and self.loyalty_program:
-			against_psi_doc = frappe.get_doc("POS Invoice", self.return_against)
-			LoyaltyService(against_psi_doc).reverse_loyalty_point_entries()
-			LoyaltyService(against_psi_doc).make_loyalty_point_entry()
 
 		self.db_set("status", "Cancelled")
 		self.update_status_of_return_against()

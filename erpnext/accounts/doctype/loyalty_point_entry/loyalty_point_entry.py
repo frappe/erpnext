@@ -151,6 +151,8 @@ def get_loyalty_point_entries(customer, loyalty_program, company, expiry_date=No
 			"posting_date": ["<=", expiry_date],
 			"expiry_date": [">=", expiry_date],
 			"loyalty_points": [">", 0],
+			# a lot is a row that no other row is written against
+			"redeem_against": ["is", "not set"],
 			"company": company,
 			"is_cancelled": 0,
 		},
@@ -173,7 +175,7 @@ def get_redemption_details(customer, loyalty_program, company):
 		filters={
 			"customer": customer,
 			"loyalty_program": loyalty_program,
-			"loyalty_points": ["<", 0],
+			"redeem_against": ["is", "set"],
 			"company": company,
 			"is_cancelled": 0,
 		},
