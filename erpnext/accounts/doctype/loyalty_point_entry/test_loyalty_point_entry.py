@@ -433,6 +433,31 @@ class TestLoyaltyRedemptionAndReturns(ERPNextTestSuite):
 
 		self.assertRaisesRegex(frappe.ValidationError, "gave back", credit_note.cancel)
 
+	def test_return_after_the_points_were_spent_takes_them_from_other_lots(self):
+		invoice = self.make_invoice_expiring_soon(qty=5)
+		self.make_invoice(qty=10, redeem=50)  # spends them and earns 99
+
+		self.make_return(invoice, qty=1)
+
+		self.assertEqual(self.get_points(), 89)
+		self.assertEqual(self.get_points(on=add_days(today(), 6)), 89)
+
+	def test_return_with_no_points_left_leaves_a_negative_balance(self):
+		invoice = self.make_invoice_expiring_soon(qty=5)
+		self.make_invoice(qty=1, rate=50, redeem=50)
+
+		self.make_return(invoice, qty=1)
+
+		self.assertEqual(self.get_points(), -10)
+		self.assertEqual(self.get_points(on=add_days(today(), 6)), -10)
+
+	def make_invoice_expiring_soon(self, qty):
+		invoice = self.make_invoice(qty=qty)
+		frappe.db.set_value(
+			"Loyalty Point Entry", {"voucher_no": invoice.name}, "expiry_date", add_days(today(), 5)
+		)
+		return invoice
+
 	def get_rows(self, invoice):
 		return sorted(
 			(row.entry_type, row.loyalty_points)
