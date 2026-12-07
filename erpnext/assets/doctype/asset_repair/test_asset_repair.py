@@ -455,6 +455,56 @@ class TestAssetRepair(ERPNextTestSuite):
 			asset_repair_module.get_unallocated_repair_cost(pi.name, "Administrative Expenses - _TC"), 0
 		)
 
+	def test_repair_cost_excludes_returned_amount(self):
+		from erpnext.accounts.doctype.purchase_invoice.test_purchase_invoice import make_purchase_invoice
+		from erpnext.controllers.sales_and_purchase_return import make_return_doc
+
+		expense_account = "Administrative Expenses - _TC"
+		asset = create_asset(item_code="Macbook Pro", submit=1)
+		pi = make_purchase_invoice(
+			company=asset.company,
+			item="_Test Non Stock Item",
+			expense_account=expense_account,
+			cost_center="Main - _TC",
+			qty=2,
+			rate=1000,
+		)
+
+		debit_note = make_return_doc("Purchase Invoice", pi.name)
+		debit_note.items[0].qty = -1
+		debit_note.submit()
+		self.assertEqual(asset_repair_module.get_unallocated_repair_cost(pi.name, expense_account), 1000)
+
+		asset_repair = frappe.new_doc("Asset Repair")
+		asset_repair.update(
+			{
+				"asset": asset.name,
+				"failure_date": nowdate(),
+				"company": asset.company,
+				"capitalize_repair_cost": 1,
+				"repair_status": "Completed",
+				"completion_date": nowdate(),
+			}
+		)
+		asset_repair.append(
+			"invoices", {"purchase_invoice": pi.name, "expense_account": expense_account, "repair_cost": 1500}
+		)
+		self.assertRaises(frappe.ValidationError, asset_repair.submit)
+
+		asset_repair.invoices[0].repair_cost = 1000
+		asset_repair.submit()
+
+		debit_note = make_return_doc("Purchase Invoice", pi.name)
+		debit_note.items[0].qty = -1
+		self.assertRaises(frappe.ValidationError, debit_note.submit)
+
+		other_pi = make_purchase_invoice(
+			item="_Test Non Stock Item", expense_account=expense_account, cost_center="Main - _TC"
+		)
+		debit_note = make_return_doc("Purchase Invoice", other_pi.name)
+		debit_note.items[0].expense_account = "Miscellaneous Expenses - _TC"
+		debit_note.submit()
+
 	def test_gl_entries_with_perpetual_inventory(self):
 		company = "_Test Company with perpetual inventory"
 		set_depreciation_settings_in_company(company)
