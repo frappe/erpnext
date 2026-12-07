@@ -1,5 +1,6 @@
 import frappe
 from frappe.utils import get_email_address
+from frappe.website.doctype.website_settings.website_settings import get_signup_roles
 
 
 def set_default_role(doc, method):
@@ -29,19 +30,8 @@ def create_customer_or_supplier():
 	if frappe.db.get_value("User", user, "user_type") != "Website User":
 		return
 
-	user_roles = frappe.get_roles()
-	portal_settings = frappe.get_single("Portal Settings")
-	default_role = portal_settings.default_role
-
-	if default_role not in ["Customer", "Supplier"]:
-		return
-
-	# create customer / supplier if the user has that role
-	if portal_settings.default_role and portal_settings.default_role in user_roles:
-		doctype = portal_settings.default_role
-	else:
-		doctype = None
-
+	user_roles = set(frappe.get_roles()) & set(get_signup_roles())
+	doctype = next((role for role in ("Customer", "Supplier") if role in user_roles), None)
 	if not doctype:
 		return
 

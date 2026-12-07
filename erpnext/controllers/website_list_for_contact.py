@@ -42,7 +42,7 @@ def get_webform_transaction_list(
 	doctype, txt=None, filters=None, limit_start=0, limit_page_length=20, order_by="creation"
 ):
 	"""Get List of transactions for custom doctypes"""
-	from frappe.www.list import get_list
+	from frappe.website.doctype.web_form.web_form import get_list
 
 	if not filters:
 		filters = []
@@ -139,7 +139,7 @@ def get_list_for_transactions(
 	order_by=None,
 ):
 	"""Get List of transactions like Invoices, Orders"""
-	from frappe.www.list import get_list
+	from frappe.website.doctype.web_form.web_form import get_list
 
 	meta = frappe.get_meta(doctype)
 	data = []
