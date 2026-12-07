@@ -3074,6 +3074,30 @@ class TestDeliveryNote(ERPNextTestSuite):
 		# the moving average, not the zero of a bundle without serial no rates
 		self.assertEqual(frappe.db.get_value("Packed Item", dn.packed_items[0].name, "incoming_rate"), 25)
 
+	def test_draft_saved_before_stock_arrives_takes_the_posted_cost_on_submit(self):
+		item = make_item(properties={"is_stock_item": 1, "valuation_rate": 300}).name
+		posting_date = add_days(nowdate(), -1)
+
+		dn = create_delivery_note(
+			item_code=item, qty=5, posting_date=posting_date, posting_time="10:00:00", do_not_submit=True
+		)
+		self.assertEqual(dn.items[0].incoming_rate, 300)
+
+		make_stock_entry(
+			item_code=item,
+			target="_Test Warehouse - _TC",
+			qty=5,
+			basic_rate=200,
+			posting_date=posting_date,
+			posting_time="11:00:00",
+		)
+
+		dn.reload()
+		dn.posting_time = "12:00:00"
+		dn.submit()
+
+		self.assertEqual(frappe.db.get_value("Delivery Note Item", dn.items[0].name, "incoming_rate"), 200)
+
 	def test_delivery_note_bundle_with_batched_item(self):
 		frappe.db.set_single_value("Stock Settings", "use_serial_batch_fields", 0)
 
