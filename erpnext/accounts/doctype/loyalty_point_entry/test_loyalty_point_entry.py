@@ -12,6 +12,7 @@ from erpnext.accounts.doctype.loyalty_program.loyalty_program import (
 	validate_loyalty_points,
 )
 from erpnext.accounts.doctype.loyalty_program.test_loyalty_program import make_loyalty_program
+from erpnext.accounts.doctype.sales_invoice.mapper import make_sales_return
 from erpnext.accounts.doctype.sales_invoice.test_sales_invoice import create_sales_invoice
 from erpnext.patches.v16_0.align_loyalty_point_entry_with_ledgers import label_entries, submit_entries
 from erpnext.selling.doctype.sales_order.test_sales_order import make_sales_order
@@ -365,6 +366,36 @@ class TestLoyaltyRedemptionAndReturns(ERPNextTestSuite):
 			do_not_submit=True,
 		)
 		self.make_invoice(qty=1, redeem=20)
+
+	def test_credit_note_refunds_only_the_money_paid(self):
+		invoice = self.make_redeeming_invoice()
+
+		credit_note = self.make_return(invoice)
+
+		self.assertEqual((credit_note.loyalty_points, credit_note.loyalty_amount), (-50, -50))
+		# 10,000 sold, 9,950 payable and 9,950 credited back
+		self.assertEqual(frappe.db.get_value("Sales Invoice", invoice.name, "outstanding_amount"), 9950)
+		self.assertEqual(frappe.db.get_value("Sales Invoice", credit_note.name, "outstanding_amount"), -9950)
+		credited = frappe.get_all(
+			"Payment Ledger Entry",
+			{"against_voucher_no": credit_note.name, "delinked": 0},
+			pluck="amount",
+		)
+		self.assertEqual(sum(credited), -9950)
+		self.assertEqual(self.get_points(), 50)
+
+	def make_redeeming_invoice(self):
+		# frappe/erpnext#68503: INV-0 left 50 points, and INV-1 redeems them and earns 99
+		self.add_points(50)
+		return self.make_invoice(qty=10, rate=1000, redeem=50)
+
+	def make_return(self, invoice, qty=None):
+		credit_note = make_sales_return(invoice.name)
+		if qty:
+			credit_note.items[0].qty = -qty
+		credit_note.insert()
+		credit_note.submit()
+		return credit_note
 
 	def add_points(self, points, posting_date=None, expiry_date=None, voucher_type="Sales Invoice"):
 		row = get_earn_row(self.customer, self.program, points)

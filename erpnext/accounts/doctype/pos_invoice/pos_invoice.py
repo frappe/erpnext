@@ -262,7 +262,11 @@ class POSInvoice(SalesInvoice):
 			against_psi_doc = frappe.get_doc("POS Invoice", self.return_against)
 			LoyaltyService(against_psi_doc).reverse_loyalty_point_entries()
 			LoyaltyService(against_psi_doc).make_loyalty_point_entry()
-		if self.redeem_loyalty_points and self.loyalty_points:
+		if (
+			self.redeem_loyalty_points
+			and self.loyalty_points
+			and not LoyaltyService(self).is_return_of_invoice()
+		):
 			LoyaltyService(self).apply_loyalty_points()
 		self.check_phone_payments()
 		self.set_status(update=True)
@@ -639,7 +643,9 @@ class POSInvoice(SalesInvoice):
 			LoyaltyService(self).set_loyalty_program()
 
 		# check before anything reads the program: a customer with no program must be refused
-		if self.redeem_loyalty_points and self.loyalty_points:
+		if LoyaltyService(self).is_return_of_invoice():
+			LoyaltyService(self).set_return_points()
+		elif self.redeem_loyalty_points and self.loyalty_points:
 			validate_loyalty_points(self, self.loyalty_points)
 
 		if (

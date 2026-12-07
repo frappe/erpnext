@@ -1541,6 +1541,35 @@ class TestPOSInvoice(POSInvoiceTestMixin):
 			frappe.db.get_value("Loyalty Point Entry", {"redeem_against": lot.name}, "loyalty_points"), -20
 		)
 
+	def test_return_gives_back_redeemed_points_instead_of_money(self):
+		customer = "Test Loyalty Customer"
+		frappe.db.set_value("Customer", customer, "loyalty_program", "Test Single Loyalty")
+		make_entry(
+			{
+				"company": "_Test Company",
+				"customer": customer,
+				"loyalty_program": "Test Single Loyalty",
+				"entry_type": "Earn",
+				"loyalty_points": 50,
+				"posting_date": today(),
+				"expiry_date": add_days(today(), 10),
+			}
+		)
+		pos = create_pos_invoice(customer=customer, rate=1000, do_not_save=1)
+		pos.redeem_loyalty_points = 1
+		pos.loyalty_points = 50
+		pos.append("payments", {"mode_of_payment": "Cash", "amount": 950})
+		pos.insert()
+		pos.submit()
+
+		pos_return = make_sales_return(pos.name)
+		pos_return.insert()
+		pos_return.submit()
+
+		self.assertEqual((pos_return.loyalty_points, pos_return.loyalty_amount), (-50, -50))
+		self.assertEqual(sum(row.amount for row in pos_return.payments), -950)
+		self.assertEqual(pos_return.paid_amount, -1000)
+
 	def test_consolidation_does_not_count_coupon_again(self):
 		rule = frappe.get_doc(
 			{

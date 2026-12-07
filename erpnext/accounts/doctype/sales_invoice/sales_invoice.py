@@ -319,6 +319,9 @@ class SalesInvoice(SellingController):
 		self.validate_auto_set_posting_time()
 		super().validate()
 
+		if LoyaltyService(self).is_return_of_invoice() and not self.is_consolidated:
+			LoyaltyService(self).set_return_points()
+
 		self.is_subcontracted()
 
 		if not (self.is_pos or self.is_debit_note):
@@ -406,7 +409,12 @@ class SalesInvoice(SellingController):
 		if self.customer and not (self.loyalty_program or self.is_return or self.is_consolidated):
 			LoyaltyService(self).set_loyalty_program()
 
-		if self.redeem_loyalty_points and self.loyalty_points and not self.is_consolidated:
+		if (
+			self.redeem_loyalty_points
+			and self.loyalty_points
+			and not self.is_consolidated
+			and not LoyaltyService(self).is_return_of_invoice()
+		):
 			validate_loyalty_points(self, self.loyalty_points)
 
 		POSService(self).allow_write_off_only_on_pos()
@@ -541,7 +549,12 @@ class SalesInvoice(SellingController):
 			against_si_doc = frappe.get_doc("Sales Invoice", self.return_against)
 			LoyaltyService(against_si_doc).reverse_loyalty_point_entries()
 			LoyaltyService(against_si_doc).make_loyalty_point_entry()
-		if self.redeem_loyalty_points and not self.is_consolidated and self.loyalty_points:
+		if (
+			self.redeem_loyalty_points
+			and not self.is_consolidated
+			and self.loyalty_points
+			and not LoyaltyService(self).is_return_of_invoice()
+		):
 			LoyaltyService(self).apply_loyalty_points()
 
 		self.process_common_party_accounting()

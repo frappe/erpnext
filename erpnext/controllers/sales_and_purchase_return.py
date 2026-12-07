@@ -938,6 +938,12 @@ def make_return_doc(doctype: str, source_name: str, target_doc=None, return_agai
 		else:
 			doc.run_method("calculate_taxes_and_totals")
 
+		if doctype in ("Sales Invoice", "POS Invoice"):
+			from erpnext.accounts.doctype.sales_invoice.services.loyalty import LoyaltyService
+
+			# set on the draft too, so the form asks for only the money to refund
+			LoyaltyService(doc).set_return_points()
+
 	def update_packed_items(doc):
 		# key each packed row to its bundle row by idx, as packing does on a new document,
 		# so packing keeps the row (and its warehouse) instead of rebuilding it
