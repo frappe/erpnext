@@ -6,8 +6,13 @@ import frappe
 from frappe import _
 from frappe.model.document import Document
 from frappe.model.meta import get_field_precision
+<<<<<<< HEAD
 from frappe.model.naming import set_name_from_naming_options
 from frappe.utils import create_batch, flt, fmt_money, now
+=======
+from frappe.query_builder.functions import Sum
+from frappe.utils import flt, fmt_money
+>>>>>>> c05bcbf (fix(accounts): stop renaming GL entries after insert)
 
 import erpnext
 from erpnext.accounts.doctype.accounting_dimension.accounting_dimension import (
@@ -57,7 +62,11 @@ class GLEntry(Document):
 		posting_date: DF.Date | None
 		project: DF.Link | None
 		remarks: DF.Text | None
+<<<<<<< HEAD
 		to_rename: DF.Check
+=======
+		reporting_currency_exchange_rate: DF.Float
+>>>>>>> c05bcbf (fix(accounts): stop renaming GL entries after insert)
 		transaction_currency: DF.Link | None
 		transaction_date: DF.Date | None
 		transaction_exchange_rate: DF.Float
@@ -68,13 +77,8 @@ class GLEntry(Document):
 	# end: auto-generated types
 
 	def autoname(self):
-		"""
-		Temporarily name doc for fast insertion
-		name will be changed using autoname options (in a scheduled job)
-		"""
-		self.name = frappe.generate_hash(txt="", length=10)
-		if self.meta.autoname == "hash":
-			self.to_rename = 0
+		"""Always hash: a naming series locks its counter row on every insert."""
+		self.name = frappe.generate_hash(length=10)
 
 	def validate(self):
 		self.flags.ignore_submit_comment = True
@@ -442,6 +446,7 @@ def on_doctype_update():
 	frappe.db.add_index("GL Entry", ["posting_date", "company"])
 	frappe.db.add_index("GL Entry", ["party_type", "party"])
 
+<<<<<<< HEAD
 
 def rename_gle_sle_docs():
 	rename_temporarily_named_docs("GL Entry")
@@ -468,3 +473,29 @@ def rename_temporarily_named_docs(doctype):
 
 		# nosemgrep: frappe-semgrep-rules.rules.frappe-manual-commit -- background job saves progress or failure status
 		frappe.db.commit()
+=======
+	if frappe.db.db_type == "postgres":
+		# Postgres-only partial/covering indexes for the financial reports (General Ledger, Trial
+		# Balance, Balance Sheet, P&L), which always filter `is_cancelled = 0` and scope by company.
+		# `where`/`include` are no-ops on MariaDB and its optimizer ignores these anyway, so they are
+		# added only on postgres to avoid dead write overhead on this insert-hot table.
+		frappe.db.add_index(
+			"GL Entry",
+			["company", "posting_date", "account"],
+			index_name="gle_active_detail",
+			where="is_cancelled = 0",
+		)
+		frappe.db.add_index(
+			"GL Entry",
+			["company", "account", "posting_date"],
+			index_name="gle_active_balance",
+			where="is_cancelled = 0",
+			include=[
+				"debit",
+				"credit",
+				"debit_in_account_currency",
+				"credit_in_account_currency",
+				"finance_book",
+			],
+		)
+>>>>>>> c05bcbf (fix(accounts): stop renaming GL entries after insert)
