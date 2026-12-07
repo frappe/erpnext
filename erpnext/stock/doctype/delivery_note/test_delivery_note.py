@@ -6727,6 +6727,19 @@ class TestDeliveryNote(ERPNextTestSuite):
 
 		self.assertEqual(frappe.db.get_value("Delivery Note", dn_return.name, "per_billed"), 100)
 
+	def test_credit_note_of_rate_adjustment_does_not_unbill_qty(self):
+		"""Crediting a debit note takes back its amount, not invoiced qty."""
+		dn = create_delivery_note(qty=10, rate=45)
+		si = make_sales_invoice(dn.name)
+		si.items[0].qty = 5
+		si.submit()
+		debit_note = make_rate_adjustment_debit_note(si, rate=1)
+		debit_note.submit()
+
+		make_invoice_return(debit_note.name).submit()
+
+		self.assertEqual(make_sales_invoice(dn.name).items[0].qty, 5)
+
 
 def make_rate_adjustment_debit_note(si, rate):
 	debit_note = frappe.copy_doc(si)
