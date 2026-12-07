@@ -44,8 +44,12 @@ def get_ordered_rows(request_items=None):
 	if is_stock_qty_editable():
 		stock_qty = order_item.qty * order_item.conversion_factor
 
-	# rows with a finished good add up its qty, as the status updater does
-	ordered_qty = Case().when(IfNull(order_item.fg_item, "") != "", order_item.fg_item_qty).else_(stock_qty)
+	# subcontracted rows with a finished good add up its qty, as the status updater does
+	ordered_qty = (
+		Case()
+		.when((order.is_subcontracted == 1) & (IfNull(order_item.fg_item, "") != ""), order_item.fg_item_qty)
+		.else_(stock_qty)
+	)
 
 	query = (
 		frappe.qb.from_(request_item)
