@@ -6740,6 +6740,43 @@ class TestDeliveryNote(ERPNextTestSuite):
 
 		self.assertEqual(make_sales_invoice(dn.name).items[0].qty, 5)
 
+	def test_sdbnb_not_reversed_by_rate_adjustment_debit_note(self):
+		"""A debit note bills no qty, so the delivered cost moves only with the invoiced units."""
+		self.get_perpetual_defaults()
+		item_code = make_item("SDBNB Rate Adjustment Item", properties={"is_stock_item": 1}).name
+		make_stock_entry(
+			item_code=item_code,
+			target=self.perpetual_warehouse,
+			qty=10,
+			basic_rate=100,
+			company=self.perpetual_company,
+		)
+		dn = create_delivery_note(
+			item_code=item_code,
+			qty=10,
+			rate=150,
+			company=self.perpetual_company,
+			warehouse=self.perpetual_warehouse,
+			cost_center=self.perpetual_cost_center,
+			expense_account=self.perpetual_expense_account,
+		)
+		si = make_sales_invoice(dn.name)
+		si.items[0].qty = 5
+		si.submit()
+		debit_note = make_rate_adjustment_debit_note(si, rate=1)
+		debit_note.submit()
+		rest = make_sales_invoice(dn.name)
+		rest.submit()
+
+		vouchers = [("Delivery Note", dn.name)] + [("Sales Invoice", d.name) for d in (si, debit_note, rest)]
+		sdbnb_balance = sum(
+			gle.debit - gle.credit
+			for voucher in vouchers
+			for gle in get_gl_entries(*voucher)
+			if gle.account == self.perpetual_account
+		)
+		self.assertEqual(sdbnb_balance, 0)
+
 
 def make_rate_adjustment_debit_note(si, rate):
 	debit_note = frappe.copy_doc(si)
