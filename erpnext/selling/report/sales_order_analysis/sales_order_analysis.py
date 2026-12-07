@@ -13,6 +13,7 @@ from frappe.utils.nestedset import get_descendants_of
 
 import erpnext
 from erpnext.accounts.report.utils import get_filter_values, validate_date_range
+from erpnext.stock.doctype.delivery_note.services.billing_status import is_rate_adjustment
 
 
 def execute(filters=None):
@@ -84,10 +85,10 @@ def get_data(filters):
 	is_closed = (so.status == "Closed") | (soi.closed == 1)
 	no_delay = so.status.isin(["Completed", "To Bill"]) | is_closed
 
-	# credit notes don't reduce the order's billed_amt, so exclude them to keep billed qty in step
-	counts_as_billed = (Coalesce(si.is_return, 0) == 0) | (
-		Coalesce(si.update_billed_amount_in_sales_order, 0) == 1
-	)
+	# credit notes and rate adjustments leave the order's billed_amt as is, so skip them for billed qty
+	counts_as_billed = (
+		(Coalesce(si.is_return, 0) == 0) | (Coalesce(si.update_billed_amount_in_sales_order, 0) == 1)
+	) & ~is_rate_adjustment(si)
 
 	query = (
 		qb.from_(so)
