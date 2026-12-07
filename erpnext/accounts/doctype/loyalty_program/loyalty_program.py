@@ -225,7 +225,6 @@ def validate_desk_access(customer: str | None) -> None:
 
 def validate_loyalty_points(ref_doc, points_to_redeem):
 	loyalty_program = None
-	posting_date = None
 
 	if points_to_redeem and not is_loyalty_program_enabled():
 		frappe.throw(
@@ -234,10 +233,8 @@ def validate_loyalty_points(ref_doc, points_to_redeem):
 			).format(get_link_to_form("Accounts Settings", "Accounts Settings"))
 		)
 
-	if ref_doc.doctype == "Sales Invoice":
-		posting_date = ref_doc.posting_date
-	else:
-		posting_date = today()
+	# a Sales Order has no posting date
+	posting_date = ref_doc.get("posting_date") or today()
 
 	if hasattr(ref_doc, "loyalty_program") and ref_doc.loyalty_program:
 		loyalty_program = ref_doc.loyalty_program
