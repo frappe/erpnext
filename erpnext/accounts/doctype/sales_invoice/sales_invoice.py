@@ -716,20 +716,17 @@ class SalesInvoice(SellingController):
 			is_sales_order_credit_check_bypassed,
 		)
 
-		validate_against_credit_limit = False
 		bypass_credit_limit_check_at_sales_order = is_sales_order_credit_check_bypassed(
 			self.customer, self.company
 		)
-
-		if bypass_credit_limit_check_at_sales_order:
-			validate_against_credit_limit = True
-
-		for d in self.get("items"):
-			if not (d.sales_order or d.delivery_note):
-				validate_against_credit_limit = True
-				break
-		if validate_against_credit_limit:
+		if bypass_credit_limit_check_at_sales_order or self.adds_credit_exposure():
 			check_credit_limit(self.customer, self.company, bypass_credit_limit_check_at_sales_order)
+
+	def adds_credit_exposure(self) -> bool:
+		"""Whether the invoice adds to what the customer owes instead of billing an order or delivery."""
+		if self.is_debit_note and self.return_against:
+			return True
+		return any(not (d.sales_order or d.delivery_note) for d in self.get("items"))
 
 	def check_overdue_billing_threshold(self):
 		from erpnext.selling.doctype.customer.customer import check_overdue_billing_threshold

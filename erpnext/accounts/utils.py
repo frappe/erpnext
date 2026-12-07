@@ -3014,10 +3014,7 @@ def _check_credit_limit_warn(doc):
 		bypass = is_sales_order_credit_check_bypassed(doc.customer, doc.company)
 
 		if doc.doctype == "Sales Invoice":
-			validate_against_credit_limit = bypass or any(
-				not (d.sales_order or d.delivery_note) for d in doc.get("items")
-			)
-			if validate_against_credit_limit:
+			if bypass or doc.adds_credit_exposure():
 				check_credit_limit(doc.customer, doc.company, bypass, extra_amount=flt(doc.base_grand_total))
 
 		elif doc.doctype == "Sales Order":
