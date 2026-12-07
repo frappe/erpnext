@@ -572,8 +572,4 @@ erpnext.patches.v16_0.encrypt_bank_plaid_access_token
 erpnext.patches.v16_0.enable_operations_and_job_cards
 erpnext.patches.v16_0.set_accounting_dimension_filter_options
 erpnext.patches.v16_0.drop_warehouse_serial_no_index_from_serial_and_batch_entry
-<<<<<<< HEAD
-=======
-erpnext.patches.v16_0.set_shipping_rule_tax_rows
 erpnext.patches.v16_0.recalculate_ordered_qty_of_material_requests_ordered_by_old_subcontracting_flow
->>>>>>> 1e2e9ae (fix(buying): recalculate ordered qty of material requests ordered by old subcontracting flow)
