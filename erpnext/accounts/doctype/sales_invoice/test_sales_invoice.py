@@ -7302,6 +7302,23 @@ class TestSalesInvoice(ERPNextTestSuite):
 		rest.submit()
 		self.assertEqual(frappe.db.get_value("Delivery Note", dn.name, "per_billed"), 100)
 
+	def test_debit_note_is_credit_limit_checked(self):
+		"""A rate adjustment debit note adds to what the customer owes, so the credit limit applies."""
+		from erpnext.selling.doctype.customer.customer import get_customer_outstanding
+		from erpnext.selling.doctype.customer.test_customer import set_credit_limit
+		from erpnext.selling.doctype.sales_order.mapper import make_sales_invoice as make_si_from_so
+		from erpnext.selling.doctype.sales_order.test_sales_order import make_sales_order
+		from erpnext.stock.doctype.delivery_note.test_delivery_note import make_rate_adjustment_debit_note
+
+		so = make_sales_order(qty=1, rate=100)
+		si = make_si_from_so(so.name)
+		si.submit()
+		set_credit_limit(so.customer, so.company, get_customer_outstanding(so.customer, so.company) + 1)
+
+		self.assertRaisesRegex(
+			frappe.ValidationError, "(?i)credit limit", make_rate_adjustment_debit_note(si, rate=50).submit
+		)
+
 	@ERPNextTestSuite.change_settings(
 		"Accounts Settings", {"over_billing_allowance": 0, "role_allowed_to_over_bill": ""}
 	)
