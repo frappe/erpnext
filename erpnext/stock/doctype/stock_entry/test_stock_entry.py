@@ -2694,7 +2694,7 @@ class TestStockEntry(FrappeTestCase):
 
 		se.set_missing_values()
 
-		self.assertEqual(se.items[0].allow_zero_valuation_rate, 1)
+		self.assertFalse(se.items[0].allow_zero_valuation_rate)
 		self.assertEqual(se.items[0].basic_rate, 0)
 
 	def test_zero_incoming_rate(self):
