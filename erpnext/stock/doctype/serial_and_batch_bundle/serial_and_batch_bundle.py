@@ -3039,11 +3039,14 @@ def get_available_serial_nos(kwargs):
 
 
 def set_batch_filter(filters, kwargs) -> bool:
-	"""Limit the filters to the non-expired batches asked for; returns False when none are."""
-	if not kwargs.get("batches"):
+	"""Limit the filters to the batches asked for, non-expired unless `include_expired_batches`; False when none are."""
+	batches = kwargs.get("batches")
+	if not batches:
 		return True
 
-	batches = get_non_expired_batches(kwargs.get("batches"))
+	if not kwargs.get("include_expired_batches"):
+		batches = get_non_expired_batches(batches)
+
 	filters["batch_no"] = ("in", batches)
 	return bool(batches)
 

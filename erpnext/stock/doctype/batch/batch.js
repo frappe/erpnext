@@ -73,16 +73,7 @@ frappe.ui.form.on("Batch", {
 					ignore_reserved_stock: 1,
 				},
 				callback: (r) => {
-<<<<<<< HEAD
-					if (!r.message) {
-=======
-					if (request_id !== frm.batch_dashboard_request_id) {
-						return;
-					}
-
 					if (!r.message?.some((d) => d.qty != 0)) {
-						frm.dashboard.add_comment(__("No stock available for this batch."), "Blue", true);
->>>>>>> c4022eb (fix(stock): show stock levels of an expired batch on the batch form)
 						return;
 					}
 
