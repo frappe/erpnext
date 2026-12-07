@@ -7248,6 +7248,62 @@ class TestWorkOrder(ERPNextTestSuite):
 		)
 
 	@ERPNextTestSuite.change_settings("Stock Settings", {"enable_stock_reservation": 1})
+	@ERPNextTestSuite.change_settings("Selling Settings", {"allow_multiple_items": 1})
+	def test_finished_good_is_split_over_partly_delivered_sales_order_rows(self):
+		from erpnext.selling.doctype.sales_order.mapper import make_delivery_note
+
+		source_warehouse = "Stores - _TC"
+		fg_warehouse = "_Test Warehouse 1 - _TC"
+		fg_item = make_item(
+			"Test Split Reservation FG",
+			{"is_stock_item": 1, "has_serial_no": 1, "serial_no_series": "TSRFG-.#####"},
+		).name
+		rm_item = make_item("Test Split Reservation RM", {"is_stock_item": 1}).name
+		test_stock_entry.make_stock_entry(item_code=rm_item, target=source_warehouse, qty=4, basic_rate=10)
+		test_stock_entry.make_stock_entry(item_code=fg_item, target=fg_warehouse, qty=6, basic_rate=10)
+		make_bom(item=fg_item, raw_materials=[rm_item], source_warehouse=source_warehouse)
+
+		sales_order = make_sales_order(item_code=fg_item, qty=5, warehouse=fg_warehouse, do_not_submit=True)
+		sales_order.append(
+			"items",
+			{
+				"item_code": fg_item,
+				"qty": 5,
+				"rate": 100,
+				"warehouse": fg_warehouse,
+				"delivery_date": sales_order.delivery_date,
+			},
+		)
+		sales_order.submit()
+		delivery_note = make_delivery_note(sales_order.name)
+		for row in delivery_note.items:
+			row.qty = 3
+		delivery_note.submit()
+
+		wo = make_wo_order_test_record(
+			item=fg_item,
+			qty=4,
+			reserve_stock=1,
+			source_warehouse=source_warehouse,
+			sales_order=sales_order.name,
+		)
+		frappe.get_doc(make_stock_entry(wo.name, "Material Transfer for Manufacture", 4)).submit()
+		frappe.get_doc(make_stock_entry(wo.name, "Manufacture", 4)).submit()
+
+		# each row has 2 left to deliver, so the 4 made are split and no serial no is reserved twice
+		reserved_qty = frappe.get_all(
+			"Sales Order Item", filters={"parent": sales_order.name}, fields=["idx", "stock_reserved_qty"]
+		)
+		self.assertEqual({row.idx: row.stock_reserved_qty for row in reserved_qty}, {1: 2, 2: 2})
+		sre_names = frappe.get_all(
+			"Stock Reservation Entry", filters={"voucher_no": sales_order.name, "docstatus": 1}, pluck="name"
+		)
+		serial_nos = frappe.get_all(
+			"Serial and Batch Entry", filters={"parent": ("in", sre_names)}, pluck="serial_no"
+		)
+		self.assertEqual(len(set(serial_nos)), 4)
+
+	@ERPNextTestSuite.change_settings("Stock Settings", {"enable_stock_reservation": 1})
 	def test_stock_reservation_for_batched_raw_material(self):
 		from erpnext.stock.doctype.stock_entry.stock_entry_utils import (
 			make_stock_entry as make_stock_entry_test_record,
