@@ -17,7 +17,10 @@ from erpnext.accounts.deferred_revenue import (
 	validate_deferred_revenue_return_cancellation,
 	validate_service_stop_date,
 )
-from erpnext.accounts.doctype.loyalty_program.loyalty_program import validate_loyalty_points
+from erpnext.accounts.doctype.loyalty_program.loyalty_program import (
+	is_loyalty_program_enabled,
+	validate_loyalty_points,
+)
 from erpnext.accounts.doctype.pricing_rule.utils import (
 	update_coupon_code_count,
 	validate_coupon_code,
@@ -316,6 +319,9 @@ class SalesInvoice(SellingController):
 		self.validate_auto_set_posting_time()
 		super().validate()
 
+		if LoyaltyService(self).is_return_of_invoice() and not self.is_consolidated:
+			LoyaltyService(self).set_return_points()
+
 		self.is_subcontracted()
 
 		if not (self.is_pos or self.is_debit_note):
@@ -400,7 +406,15 @@ class SalesInvoice(SellingController):
 		if self.is_pos and self.is_return:
 			POSService(self).verify_payment_amount_is_negative()
 
-		if self.redeem_loyalty_points and self.loyalty_points and not self.is_consolidated:
+		if self.customer and not (self.loyalty_program or self.is_return or self.is_consolidated):
+			LoyaltyService(self).set_loyalty_program()
+
+		if (
+			self.redeem_loyalty_points
+			and self.loyalty_points
+			and not self.is_consolidated
+			and not LoyaltyService(self).is_return_of_invoice()
+		):
 			validate_loyalty_points(self, self.loyalty_points)
 
 		POSService(self).allow_write_off_only_on_pos()
@@ -528,13 +542,17 @@ class SalesInvoice(SellingController):
 			and not self.is_consolidated
 			and self.loyalty_program
 			and not self.dont_create_loyalty_points
+			and is_loyalty_program_enabled()
 		):
 			LoyaltyService(self).make_loyalty_point_entry()
 		elif self.is_return and self.return_against and not self.is_consolidated and self.loyalty_program:
-			against_si_doc = frappe.get_doc("Sales Invoice", self.return_against)
-			LoyaltyService(against_si_doc).delete_loyalty_point_entry()
-			LoyaltyService(against_si_doc).make_loyalty_point_entry()
-		if self.redeem_loyalty_points and not self.is_consolidated and self.loyalty_points:
+			LoyaltyService(self).make_return_entries()
+		if (
+			self.redeem_loyalty_points
+			and not self.is_consolidated
+			and self.loyalty_points
+			and not LoyaltyService(self).is_return_of_invoice()
+		):
 			LoyaltyService(self).apply_loyalty_points()
 
 		self.process_common_party_accounting()
@@ -597,12 +615,8 @@ class SalesInvoice(SellingController):
 			update_company_current_month_sales(self.company)
 			self.update_project()
 
-		if not self.is_return and not self.is_consolidated and self.loyalty_program:
-			LoyaltyService(self).delete_loyalty_point_entry()
-		elif self.is_return and self.return_against and not self.is_consolidated and self.loyalty_program:
-			against_si_doc = frappe.get_doc("Sales Invoice", self.return_against)
-			LoyaltyService(against_si_doc).delete_loyalty_point_entry()
-			LoyaltyService(against_si_doc).make_loyalty_point_entry()
+		if not self.is_consolidated and self.loyalty_program:
+			LoyaltyService(self).reverse_loyalty_point_entries()
 
 		unlink_inter_company_doc(self.doctype, self.name, self.inter_company_invoice_reference)
 
@@ -610,6 +624,7 @@ class SalesInvoice(SellingController):
 		self.ignore_linked_doctypes = (
 			"GL Entry",
 			"Stock Ledger Entry",
+			"Loyalty Point Entry",
 			"Repost Item Valuation",
 			"Repost Payment Ledger",
 			"Repost Payment Ledger Items",
@@ -1379,11 +1394,11 @@ def get_bank_cash_account(mode_of_payment: str, company: str) -> dict:
 
 
 @frappe.whitelist()
-def get_loyalty_programs(customer: str) -> list:
+def get_loyalty_programs(customer: str, company: str | None = None) -> list:
 	from .services.loyalty import get_loyalty_programs as _get
 
 	frappe.has_permission("Customer", "read", customer, throw=True)
-	return _get(customer)
+	return _get(customer, company=company)
 
 
 def check_if_return_invoice_linked_with_payment_entry(self):

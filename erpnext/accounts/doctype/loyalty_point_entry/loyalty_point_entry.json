@@ -8,16 +8,21 @@
  "field_order": [
   "loyalty_program",
   "loyalty_program_tier",
+  "entry_type",
   "customer",
-  "invoice_type",
-  "invoice",
+  "voucher_type",
+  "voucher_no",
   "redeem_against",
   "loyalty_points",
   "purchase_amount",
+  "amount",
+  "earn_rate",
   "expiry_date",
   "posting_date",
   "company",
-  "discretionary_reason"
+  "discretionary_reason",
+  "remarks",
+  "is_cancelled"
  ],
  "fields": [
   {
@@ -38,13 +43,15 @@
    "in_list_view": 1,
    "label": "Customer",
    "options": "Customer",
-   "reqd": 1
+   "reqd": 1,
+   "search_index": 1
   },
   {
    "fieldname": "redeem_against",
    "fieldtype": "Link",
    "label": "Redeem Against",
-   "options": "Loyalty Point Entry"
+   "options": "Loyalty Point Entry",
+   "search_index": 1
   },
   {
    "fieldname": "loyalty_points",
@@ -79,29 +86,67 @@
    "reqd": 1
   },
   {
-   "fieldname": "invoice_type",
+   "fieldname": "voucher_type",
    "fieldtype": "Link",
-   "label": "Invoice Type",
-   "options": "DocType",
-   "reqd": 1
+   "label": "Voucher Type",
+   "options": "DocType"
   },
   {
-   "fieldname": "invoice",
+   "fieldname": "voucher_no",
    "fieldtype": "Dynamic Link",
    "in_list_view": 1,
-   "label": "Invoice",
-   "options": "invoice_type"
+   "label": "Voucher No",
+   "options": "voucher_type",
+   "search_index": 1
   },
   {
    "fieldname": "discretionary_reason",
    "fieldtype": "Data",
    "label": "Discretionary Reason"
+  },
+  {
+   "fieldname": "remarks",
+   "fieldtype": "Text",
+   "label": "Remarks",
+   "no_copy": 1,
+   "read_only": 1
+  },
+  {
+   "fieldname": "entry_type",
+   "fieldtype": "Select",
+   "in_list_view": 1,
+   "in_standard_filter": 1,
+   "label": "Entry Type",
+   "options": "\nEarn\nRedeem\nEarn Reversal\nRedeem Reversal\nAdjustment\nOpening\nExpiry",
+   "read_only": 1
+  },
+  {
+   "default": "0",
+   "fieldname": "is_cancelled",
+   "fieldtype": "Check",
+   "in_standard_filter": 1,
+   "label": "Is Cancelled",
+   "read_only": 1
+  },
+  {
+   "fieldname": "amount",
+   "fieldtype": "Currency",
+   "label": "Amount",
+   "options": "Company:company:default_currency",
+   "read_only": 1
+  },
+  {
+   "fieldname": "earn_rate",
+   "fieldtype": "Float",
+   "label": "Earn Rate",
+   "read_only": 1
   }
  ],
  "icon": "star",
  "in_create": 1,
+ "is_submittable": 1,
  "links": [],
- "modified": "2024-07-01 08:51:13.927009",
+ "modified": "2026-12-07 14:37:09.628118",
  "modified_by": "Administrator",
  "module": "Accounts",
  "name": "Loyalty Point Entry",

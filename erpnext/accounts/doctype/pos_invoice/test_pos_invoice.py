@@ -4,8 +4,9 @@ import copy
 
 import frappe
 from frappe import _
-from frappe.utils import add_days, add_to_date, nowdate, nowtime
+from frappe.utils import add_days, add_to_date, nowdate, nowtime, today
 
+from erpnext.accounts.doctype.loyalty_point_entry.loyalty_point_entry import make_entry
 from erpnext.accounts.doctype.mode_of_payment.test_mode_of_payment import (
 	set_default_account_for_mode_of_payment,
 )
@@ -796,7 +797,7 @@ class TestPOSInvoice(POSInvoiceTestMixin):
 
 		lpe = frappe.get_doc(
 			"Loyalty Point Entry",
-			{"invoice_type": "POS Invoice", "invoice": inv.name, "customer": inv.customer},
+			{"voucher_type": "POS Invoice", "voucher_no": inv.name, "customer": inv.customer},
 		)
 		after_lp_details = get_loyalty_program_details_with_points(
 			inv.customer, company=inv.company, loyalty_program=inv.loyalty_program
@@ -864,7 +865,7 @@ class TestPOSInvoice(POSInvoiceTestMixin):
 
 		pos_lpe = frappe.get_doc(
 			"Loyalty Point Entry",
-			{"invoice_type": "POS Invoice", "invoice": pos_inv.name, "customer": customer_name},
+			{"voucher_type": "POS Invoice", "voucher_no": pos_inv.name, "customer": customer_name},
 		)
 		self.assertEqual(pos_lpe.loyalty_points, 10)
 
@@ -876,7 +877,7 @@ class TestPOSInvoice(POSInvoiceTestMixin):
 
 		si_lpe = frappe.get_doc(
 			"Loyalty Point Entry",
-			{"invoice_type": "Sales Invoice", "invoice": si.name, "loyalty_points": ("<", 0)},
+			{"voucher_type": "Sales Invoice", "voucher_no": si.name, "loyalty_points": ("<", 0)},
 		)
 		self.assertEqual(si_lpe.loyalty_points, -5)
 		self.assertEqual(si_lpe.redeem_against, pos_lpe.name)
@@ -1490,6 +1491,84 @@ class TestPOSInvoice(POSInvoiceTestMixin):
 		pos.reload()
 		pos.loyalty_points = -5
 		self.assertRaisesRegex(frappe.ValidationError, "must be greater than 0", pos.save)
+
+	def test_redeem_without_program_is_refused(self):
+		customer = "Test Loyalty Customer"
+		frappe.db.set_value("Customer", customer, "loyalty_program", None)
+
+		pos = create_pos_invoice(customer=customer, rate=1000, do_not_save=1)
+		pos.redeem_loyalty_points = 1
+		pos.loyalty_points = 10
+		pos.loyalty_amount = 500
+		# with both accounts given, nothing reads the program, so only the points check can refuse it
+		pos.loyalty_redemption_account = "Loyalty - _TC"
+		pos.loyalty_redemption_cost_center = "Main - _TC"
+		pos.append("payments", {"mode_of_payment": "Cash", "amount": 500})
+
+		self.assertRaisesRegex(frappe.ValidationError, "not enrolled in a Loyalty Program", pos.insert)
+
+	def test_redemption_is_checked_on_the_posting_date(self):
+		customer = "Test Loyalty Customer"
+		frappe.db.set_value("Customer", customer, "loyalty_program", "Test Single Loyalty")
+		# valid on the invoice date, expired today
+		lot = make_entry(
+			{
+				"company": "_Test Company",
+				"customer": customer,
+				"loyalty_program": "Test Single Loyalty",
+				"entry_type": "Earn",
+				"loyalty_points": 50,
+				"posting_date": add_days(today(), -40),
+				"expiry_date": add_days(today(), -10),
+			}
+		)
+
+		# a session left open since that day is how a POS Invoice gets a past date
+		invoice_date = add_days(today(), -20)
+		frappe.db.set_value(
+			"POS Opening Entry", self.opening_entry.name, "period_start_date", f"{invoice_date} 00:00:00"
+		)
+		pos = create_pos_invoice(
+			customer=customer, rate=1000, posting_date=invoice_date, posting_time="12:00:00", do_not_save=1
+		)
+		pos.redeem_loyalty_points = 1
+		pos.loyalty_points = 20
+		pos.append("payments", {"mode_of_payment": "Cash", "amount": 980})
+		pos.insert()
+		pos.submit()
+
+		self.assertEqual(
+			frappe.db.get_value("Loyalty Point Entry", {"redeem_against": lot.name}, "loyalty_points"), -20
+		)
+
+	def test_return_gives_back_redeemed_points_instead_of_money(self):
+		customer = "Test Loyalty Customer"
+		frappe.db.set_value("Customer", customer, "loyalty_program", "Test Single Loyalty")
+		make_entry(
+			{
+				"company": "_Test Company",
+				"customer": customer,
+				"loyalty_program": "Test Single Loyalty",
+				"entry_type": "Earn",
+				"loyalty_points": 50,
+				"posting_date": today(),
+				"expiry_date": add_days(today(), 10),
+			}
+		)
+		pos = create_pos_invoice(customer=customer, rate=1000, do_not_save=1)
+		pos.redeem_loyalty_points = 1
+		pos.loyalty_points = 50
+		pos.append("payments", {"mode_of_payment": "Cash", "amount": 950})
+		pos.insert()
+		pos.submit()
+
+		pos_return = make_sales_return(pos.name)
+		pos_return.insert()
+		pos_return.submit()
+
+		self.assertEqual((pos_return.loyalty_points, pos_return.loyalty_amount), (-50, -50))
+		self.assertEqual(sum(row.amount for row in pos_return.payments), -950)
+		self.assertEqual(pos_return.paid_amount, -1000)
 
 	def test_consolidation_does_not_count_coupon_again(self):
 		rule = frappe.get_doc(

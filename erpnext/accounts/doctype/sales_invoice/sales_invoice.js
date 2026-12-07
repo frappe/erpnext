@@ -501,6 +501,7 @@ erpnext.accounts.SalesInvoiceController = class SalesInvoiceController extends (
 				type: "GET",
 				args: {
 					customer: this.frm.doc.customer,
+					company: this.frm.doc.company,
 				},
 				callback: function (r) {
 					if (!r.message || !r.message.length) return;

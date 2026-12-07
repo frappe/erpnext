@@ -14,7 +14,10 @@ from frappe.utils.nestedset import get_descendants_of
 
 from erpnext import _refuse
 from erpnext.accounts.default_accounts import CASH, get_default_account
-from erpnext.accounts.doctype.loyalty_program.loyalty_program import validate_loyalty_points
+from erpnext.accounts.doctype.loyalty_program.loyalty_program import (
+	is_loyalty_program_enabled,
+	validate_loyalty_points,
+)
 from erpnext.accounts.doctype.payment_request.payment_request import make_payment_request
 from erpnext.accounts.doctype.pricing_rule.utils import validate_coupon_code
 from erpnext.accounts.doctype.sales_invoice.sales_invoice import (
@@ -253,13 +256,15 @@ class POSInvoice(SalesInvoice):
 
 	def on_submit(self):
 		# create the loyalty point ledger entry if the customer is enrolled in any loyalty program
-		if not self.is_return and self.loyalty_program:
+		if not self.is_return and self.loyalty_program and is_loyalty_program_enabled():
 			LoyaltyService(self).make_loyalty_point_entry()
 		elif self.is_return and self.return_against and self.loyalty_program:
-			against_psi_doc = frappe.get_doc("POS Invoice", self.return_against)
-			LoyaltyService(against_psi_doc).delete_loyalty_point_entry()
-			LoyaltyService(against_psi_doc).make_loyalty_point_entry()
-		if self.redeem_loyalty_points and self.loyalty_points:
+			LoyaltyService(self).make_return_entries()
+		if (
+			self.redeem_loyalty_points
+			and self.loyalty_points
+			and not LoyaltyService(self).is_return_of_invoice()
+		):
 			LoyaltyService(self).apply_loyalty_points()
 		self.check_phone_payments()
 		self.set_status(update=True)
@@ -305,15 +310,15 @@ class POSInvoice(SalesInvoice):
 			frappe.throw(msg, title=_("Not Allowed"))
 
 	def on_cancel(self):
-		self.ignore_linked_doctypes = ["Payment Ledger Entry", "Serial and Batch Bundle"]
+		self.ignore_linked_doctypes = [
+			"Payment Ledger Entry",
+			"Serial and Batch Bundle",
+			"Loyalty Point Entry",
+		]
 		# run on cancel method of selling controller
 		super(SalesInvoice, self).on_cancel()
-		if not self.is_return and self.loyalty_program:
-			LoyaltyService(self).delete_loyalty_point_entry()
-		elif self.is_return and self.return_against and self.loyalty_program:
-			against_psi_doc = frappe.get_doc("POS Invoice", self.return_against)
-			LoyaltyService(against_psi_doc).delete_loyalty_point_entry()
-			LoyaltyService(against_psi_doc).make_loyalty_point_entry()
+		if self.loyalty_program:
+			LoyaltyService(self).reverse_loyalty_point_entries()
 
 		self.db_set("status", "Cancelled")
 		self.update_status_of_return_against()
@@ -628,8 +633,19 @@ class POSInvoice(SalesInvoice):
 		self.outstanding_amount = flt(total - paid_amount, precision) if total > paid_amount else 0
 
 	def validate_loyalty_transaction(self):
-		if self.redeem_loyalty_points and (
-			not self.loyalty_redemption_account or not self.loyalty_redemption_cost_center
+		if self.customer and not (self.loyalty_program or self.is_return):
+			LoyaltyService(self).set_loyalty_program()
+
+		# check before anything reads the program: a customer with no program must be refused
+		if LoyaltyService(self).is_return_of_invoice():
+			LoyaltyService(self).set_return_points()
+		elif self.redeem_loyalty_points and self.loyalty_points:
+			validate_loyalty_points(self, self.loyalty_points)
+
+		if (
+			self.redeem_loyalty_points
+			and self.loyalty_program
+			and (not self.loyalty_redemption_account or not self.loyalty_redemption_cost_center)
 		):
 			expense_account, cost_center = frappe.db.get_value(
 				"Loyalty Program", self.loyalty_program, ["expense_account", "cost_center"]
@@ -638,9 +654,6 @@ class POSInvoice(SalesInvoice):
 				self.loyalty_redemption_account = expense_account
 			if not self.loyalty_redemption_cost_center:
 				self.loyalty_redemption_cost_center = cost_center
-
-		if self.redeem_loyalty_points and self.loyalty_program and self.loyalty_points:
-			validate_loyalty_points(self, self.loyalty_points)
 
 	def set_status(self, update=False, status=None, update_modified=True):
 		if self.is_new():
