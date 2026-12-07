@@ -2580,6 +2580,42 @@ class TestPurchaseOrder(ERPNextTestSuite):
 			frappe.db.get_value("Material Request Item", material_request.items[0].name, "ordered_qty"), 5
 		)
 
+	def test_material_request_ordered_qty_adds_up_each_subcontracted_purchase_order_row(self):
+		from erpnext.stock.doctype.material_request.test_material_request import make_material_request
+
+		material_request = make_material_request(
+			item_code="Subcontracted Item SA1", qty=20, material_request_type="Subcontracting"
+		)
+		regular_po = create_purchase_order(item_code="Subcontracted Item SA1", qty=5, do_not_save=True)
+		subcontracted_po = create_purchase_order(
+			rm_items=[
+				{
+					"warehouse": "_Test Warehouse - _TC",
+					"item_code": "Subcontracted Service Item 1",
+					"qty": 20,
+					"rate": 100,
+					"fg_item": "Subcontracted Item SA1",
+					"fg_item_qty": 10,
+				}
+			],
+			is_subcontracted=1,
+			supplier_warehouse="_Test Warehouse 1 - _TC",
+			do_not_save=True,
+		)
+		for po in (regular_po, subcontracted_po):
+			po.items[0].material_request = material_request.name
+			po.items[0].material_request_item = material_request.items[0].name
+			po.insert()
+			po.submit()
+
+		def ordered_qty():
+			return frappe.db.get_value("Material Request Item", material_request.items[0].name, "ordered_qty")
+
+		self.assertEqual(ordered_qty(), 15)
+
+		subcontracted_po.cancel()
+		self.assertEqual(ordered_qty(), 5)
+
 	def test_internal_sales_order_links_back_to_purchase_order(self):
 		po = make_internal_purchase_order()
 
