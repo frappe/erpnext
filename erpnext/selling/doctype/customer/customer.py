@@ -40,6 +40,7 @@ from erpnext.controllers.website_list_for_contact import (
 	add_role_for_portal_user,
 	link_portal_users_to_contacts,
 )
+from erpnext.stock.doctype.delivery_note.services.billing_status import is_rate_adjustment
 from erpnext.stock.doctype.price_list.price_list import validate_default_price_list_side
 from erpnext.utilities.transaction_base import TransactionBase
 
@@ -909,6 +910,7 @@ def get_customer_outstanding(customer, company, ignore_outstanding_sales_order=F
 		.where(SalesInvoice.customer == customer)
 		.where(SalesInvoice.company == company)
 		.where((SalesInvoice.is_return == 0) | (SalesInvoice.update_billed_amount_in_delivery_note == 1))
+		.where(~is_rate_adjustment(SalesInvoice))
 		.groupby(billed_dn_detail)
 	)
 	returned_qty = IfNull(DeliveryNoteItem.returned_qty, 0.0)
