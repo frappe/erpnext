@@ -2023,6 +2023,22 @@ class TestPaymentRequest(ERPNextTestSuite):
 		self.assertEqual(order_loyalty(), (0, 0))
 		self.assertFalse(make_sales_invoice(so.name).redeem_loyalty_points)
 
+	def test_portal_customer_redeems_points_on_own_order(self):
+		customer = make_customer_with_loyalty_points()
+		so = make_shopping_cart_order(customer, 1000)
+		user = make_portal_user("_test_portal_payer@example.com", customer)
+		self.addCleanup(setattr, frappe.local, "response", frappe._dict())
+
+		with as_user(user):
+			pr = make_payment_request(
+				dt="Sales Order", dn=so.name, submit_doc=1, order_type="Shopping Cart", loyalty_points="50"
+			)
+
+		self.assertEqual(pr.grand_total, 950)
+		self.assertEqual(
+			frappe.db.get_value("Sales Order", so.name, ["loyalty_points", "loyalty_amount"]), (50, 50)
+		)
+
 	def test_payment_request_party_follows_reference(self):
 		si = create_sales_invoice(qty=1, rate=1000)
 		pr = make_payment_request(
