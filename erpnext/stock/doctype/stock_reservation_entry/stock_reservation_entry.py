@@ -721,6 +721,8 @@ class StockReservationEntry(Document):
 			voucher_delivered_qty = self.get_work_order_row_used_qty()
 
 		allowed_qty = min(self.available_qty, (self.voucher_qty - voucher_delivered_qty - total_reserved_qty))
+		if self.voucher_type == "Sales Order" and self.from_voucher_type in SOURCE_ROW_LIMITED_VOUCHER_TYPES:
+			allowed_qty = min(allowed_qty, self.get_sales_order_row_pending_qty())
 		allowed_qty = flt(allowed_qty, self.precision("reserved_qty"))
 		qty_to_be_reserved = flt(qty_to_be_reserved, self.precision("reserved_qty"))
 
@@ -768,6 +770,16 @@ class StockReservationEntry(Document):
 		if qty_to_be_reserved <= self.delivered_qty:
 			msg = _("Reserved Qty should be greater than Delivered Qty.")
 			frappe.throw(msg)
+
+	def get_sales_order_row_pending_qty(self) -> float:
+		"""Stock qty of the Sales Order row not delivered yet and not held by other entries."""
+		stock_qty, delivered_qty, conversion_factor = frappe.db.get_value(
+			"Sales Order Item", self.voucher_detail_no, ["stock_qty", "delivered_qty", "conversion_factor"]
+		)
+		reserved_qty = get_sre_reserved_qty_for_voucher_detail_no(
+			self.item_code, self.voucher_type, self.voucher_no, self.voucher_detail_no, ignore_sre=self.name
+		)
+		return flt(stock_qty) - flt(delivered_qty) * flt(conversion_factor) - reserved_qty
 
 	def get_work_order_row_used_qty(self) -> float:
 		"""Qty of the Work Order row a Subcontracting Order took over or moved to WIP without a reservation."""
