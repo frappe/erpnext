@@ -457,7 +457,10 @@ class PurchaseOrder(BuyingController):
 
 	def update_prevdoc_status(self):
 		if self.is_subcontracted:
-			self.status_updater[0]["source_field"] = "fg_item_qty"
+			# rows with a finished good add up its qty; other rows, such as old subcontracting flow ones, their stock qty
+			stock_qty = get_stock_qty_status_args()["source_field"]
+			source_field = f"case when coalesce(fg_item, '') != '' then fg_item_qty else {stock_qty} end"
+			self.status_updater[0]["source_field"] = source_field
 
 		super().update_prevdoc_status()
 
