@@ -468,6 +468,28 @@ class TestLoyaltyRedemptionAndReturns(ERPNextTestSuite):
 		self.assertEqual(self.get_rows(invoice) + self.get_rows(credit_note), [])
 		self.assertFalse(self.get_points())
 
+	def test_return_keeps_the_earn_rate_of_the_sale(self):
+		invoice = self.make_invoice(qty=10)  # earns 100 points
+		program = frappe.get_doc("Loyalty Program", self.program)
+		program.collection_rules[0].collection_factor = 50
+		program.save()
+
+		self.make_return(invoice, qty=1)
+
+		self.assertEqual(self.get_points(), 90)
+
+	def test_return_reverses_points_after_the_customer_left_the_program(self):
+		invoice = self.make_redeeming_invoice()
+		frappe.db.set_value("Customer", self.customer, "loyalty_program", None)
+
+		credit_note = self.make_return(invoice, qty=1)
+
+		self.assertEqual((credit_note.loyalty_program, credit_note.loyalty_points), (self.program, -5))
+		self.assertEqual(self.get_points(), 94)
+
+		credit_note.cancel()
+		self.assertEqual(self.get_points(), 99)
+
 	def get_rows(self, invoice):
 		return sorted(
 			(row.entry_type, row.loyalty_points)

@@ -125,6 +125,8 @@ class LoyaltyService:
 
 	def set_return_points(self) -> None:
 		doc = self.doc
+		# not the customer's program of today: the return reverses what the sale did
+		doc.loyalty_program = frappe.db.get_value(doc.doctype, doc.return_against, "loyalty_program")
 		redeemed = self._get_original_points("Redeem")
 		if not redeemed and not doc.redeem_loyalty_points:
 			return
