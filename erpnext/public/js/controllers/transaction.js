@@ -1323,10 +1323,12 @@ erpnext.TransactionController = class TransactionController extends erpnext.taxe
 			if (!party_name) {
 				set_currency();
 			} else if (frappe.model.can_read(party_type)) {
-				// a select-only user gets no default_currency; keep the currency then
 				frappe.db.get_value(party_type, party_name, "default_currency").then((r) => {
 					set_currency(r.message.default_currency);
 				});
+			} else {
+				// a select-only user gets no default_currency; keep the currency
+				set_currency(me.frm.doc.currency);
 			}
 		};
 
