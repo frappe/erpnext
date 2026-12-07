@@ -1233,7 +1233,7 @@ def remove_ref_doc_link_from_pe(
 			msg += _("Please cancel payment entry manually first")
 			frappe.throw(msg, exc=PaymentEntryUnlinkError, title=_("Payment Unlink Error"))
 
-		if pe_doc.docstatus == 1 and not pe_doc.book_advance_payments_in_separate_party_account:
+		if pe_doc.docstatus == 1:
 			repost_advance_payment_ledger(pe_doc)
 
 		(
@@ -1255,7 +1255,11 @@ def remove_ref_doc_link_from_pe(
 
 def repost_advance_payment_ledger(doc):
 	_delete_adv_pl_entries(doc.doctype, doc.name)
-	for entry in get_payment_ledger_entries(doc.build_gl_map()):
+	gl_map = doc.build_gl_map()
+	# With advances in a separate party account, each invoice allocation posts its own
+	# advance GL entries, which build_gl_map does not include.
+	doc.add_advance_gl_entries(gl_map, None)
+	for entry in get_payment_ledger_entries(gl_map):
 		if entry.doctype == "Advance Payment Ledger Entry":
 			adv = frappe.get_doc(entry)
 			adv.flags.ignore_permissions = 1

@@ -1196,6 +1196,7 @@ class TestPaymentRequest(ERPNextTestSuite):
 				self.assertEqual((request.reload().status, request.outstanding_amount), ("Paid", 0))
 				self.assertEqual(payment.reload().total_allocated_amount, 100)
 				self.assertEqual(payment.unallocated_amount, 0)
+				self.assertEqual(order.reload().advance_paid, 100)
 				party_account = invoice.debit_to if order_type == "Sales Order" else invoice.credit_to
 				for ledger in ("GL Entry", "Payment Ledger Entry"):
 					table = frappe.qb.DocType(ledger)
