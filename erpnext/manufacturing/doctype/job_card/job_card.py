@@ -270,12 +270,7 @@ class JobCard(Document):
 		)
 
 	def get_rows_to_move(self):
-		precision = self.precision("transferred_qty", "items")
-		return [
-			row
-			for row in self.items
-			if flt(row.transferred_qty, precision) < flt(row.required_qty, precision)
-		]
+		return [row for row in self.items if flt(row.transferred_qty) < flt(row.required_qty)]
 
 	@frappe.whitelist()
 	def get_material_shortages(self):
@@ -1592,7 +1587,8 @@ class JobCard(Document):
 		if not (self.work_order and flt(self.for_quantity)):
 			return False
 
-		if self.get_rows_to_move():
+		precision = self.precision("transferred_qty", "items")
+		if any(flt(row.transferred_qty, precision) < flt(row.required_qty, precision) for row in self.items):
 			return True
 
 		return self.has_missing_material({row.item_code for row in self.items})
