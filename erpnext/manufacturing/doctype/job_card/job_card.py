@@ -1615,13 +1615,18 @@ class JobCard(Document):
 			filters={"parent": self.work_order, "parenttype": "Work Order"},
 			fields=["item_code", "required_qty", "operation", "operation_row_id"],
 		)
-		other_job_cards_qty = self.get_other_job_cards_qty()
-		shares = {}
+		required_qty = {}
 		for item in wo_items:
 			if self.is_own_material(item):
-				share = self.get_required_qty(item, wo_qty, other_job_cards_qty)
-				shares[item.item_code] = shares.get(item.item_code, 0.0) + share
-		return shares
+				required_qty[item.item_code] = required_qty.get(item.item_code, 0.0) + flt(item.required_qty)
+
+		other_job_cards_qty = self.get_other_job_cards_qty()
+		return {
+			item_code: self.get_required_qty(
+				frappe._dict(item_code=item_code, required_qty=qty), wo_qty, other_job_cards_qty
+			)
+			for item_code, qty in required_qty.items()
+		}
 
 	def is_own_material(self, row):
 		if row.operation_row_id and self.operation_row_id:
