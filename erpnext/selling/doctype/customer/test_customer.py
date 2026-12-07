@@ -711,6 +711,27 @@ class TestCustomer(ERPNextTestSuite):
 		self.assertIn(user.email, recipients)
 		self.assertNotIn(user.name, recipients)
 
+	def test_rate_adjustment_debit_note_keeps_unbilled_delivery_in_outstanding(self):
+		"""A debit note adds its own amount and leaves the unbilled delivered qty outstanding."""
+		from erpnext.stock.doctype.delivery_note.mapper import make_sales_invoice
+		from erpnext.stock.doctype.delivery_note.test_delivery_note import (
+			create_delivery_note,
+			make_rate_adjustment_debit_note,
+		)
+
+		dn = create_delivery_note(qty=10, rate=45)
+		si = make_sales_invoice(dn.name)
+		si.items[0].qty = 5
+		si.submit()
+		outstanding = get_customer_outstanding(dn.customer, dn.company)
+
+		debit_note = make_rate_adjustment_debit_note(si, rate=1)
+		debit_note.submit()
+
+		self.assertEqual(
+			get_customer_outstanding(dn.customer, dn.company), outstanding + debit_note.grand_total
+		)
+
 
 def get_customer_dict(customer_name):
 	return {
