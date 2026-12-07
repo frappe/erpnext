@@ -10,6 +10,7 @@ from frappe.model.document import Document
 from frappe.utils import cint, flt
 
 from erpnext.accounts.default_accounts import STOCK_ADJUSTMENT, get_default_account
+from erpnext.manufacturing.doctype.bom.bom import get_backflush_based_on
 from erpnext.stock.serial_batch_bundle import SerialBatchCreation
 from erpnext.stock.utils import get_combine_datetime
 
@@ -170,11 +171,7 @@ class ManufactureEntry:
 
 	def get_backflush_based_on(self):
 		work_order_bom = self.work_order and frappe.db.get_value("Work Order", self.work_order, "bom_no")
-		for bom_no in filter(None, (self.bom_no, work_order_bom)):
-			if based_on := frappe.get_cached_value("BOM", bom_no, "backflush_based_on"):
-				return based_on
-
-		return frappe.db.get_single_value("Manufacturing Settings", "backflush_raw_materials_based_on")
+		return get_backflush_based_on(self.bom_no, work_order_bom)
 
 	def get_production_share(self):
 		"""Fraction of the job card's for_quantity this entry accounts for; raw materials are
