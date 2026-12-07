@@ -46,6 +46,29 @@ class LoyaltyProgram(Document):
 		self.validate_factors()
 		self.validate_lowest_tier()
 
+	def on_update(self):
+		self.update_customer_tiers()
+
+	def update_customer_tiers(self):
+		if not self.collection_rules:
+			return
+
+		customers = frappe.get_all(
+			"Customer", filters={"loyalty_program": self.name}, fields=["name", "loyalty_program_tier"]
+		)
+		if not customers:
+			return
+
+		total_spent = get_total_spent_by_customer(self.name, self.company)
+		outdated = {}
+		for customer in customers:
+			tier = get_tier(self.collection_rules, flt(total_spent.get(customer.name))).tier_name
+			if customer.loyalty_program_tier != tier:
+				outdated.setdefault(tier, []).append(customer.name)
+
+		for tier, names in outdated.items():
+			frappe.db.set_value("Customer", {"name": ["in", names]}, "loyalty_program_tier", tier)
+
 	def validate_dates(self):
 		if self.to_date and getdate(self.to_date) < getdate(self.from_date):
 			frappe.throw(_("To Date cannot be before From Date."))
@@ -140,18 +163,35 @@ def get_loyalty_program_details_with_points(
 	)
 	lp_details.update(loyalty_details)
 
-	tier_spent_level = sorted(
-		[d.as_dict() for d in loyalty_program.collection_rules],
-		key=lambda rule: rule.min_spent,
-	)
-	for i, d in enumerate(tier_spent_level):
-		if i == 0 or (lp_details.total_spent + current_transaction_amount) >= d.min_spent:
-			lp_details.tier_name = d.tier_name
-			lp_details.collection_factor = d.collection_factor
-		else:
-			break
+	if loyalty_program.collection_rules:
+		total_spent = flt(lp_details.total_spent) + current_transaction_amount
+		rule = get_tier(loyalty_program.collection_rules, total_spent)
+		lp_details.tier_name = rule.tier_name
+		lp_details.collection_factor = rule.collection_factor
 
 	return lp_details
+
+
+def get_tier(collection_rules: list, total_spent: float):
+	rules = sorted(collection_rules, key=lambda rule: rule.min_spent)
+	# the lowest tier holds every customer, also one with a negative spend after returns
+	return next((rule for rule in reversed(rules[1:]) if total_spent >= rule.min_spent), rules[0])
+
+
+def get_total_spent_by_customer(loyalty_program: str, company: str) -> dict:
+	entry = frappe.qb.DocType("Loyalty Point Entry")
+	return dict(
+		frappe.qb.from_(entry)
+		.select(entry.customer, Sum(entry.purchase_amount))
+		.where(
+			(entry.loyalty_program == loyalty_program)
+			& (entry.company == company)
+			& (entry.posting_date <= today())
+			& (entry.is_cancelled == 0)
+		)
+		.groupby(entry.customer)
+		.run()
+	)
 
 
 @frappe.whitelist()

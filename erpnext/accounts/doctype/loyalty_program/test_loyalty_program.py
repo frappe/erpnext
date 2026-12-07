@@ -91,6 +91,34 @@ class TestLoyaltyProgram(ERPNextTestSuite):
 		self.assertEqual(earned.purchase_amount, si.grand_total)
 		self.assertEqual(earned.loyalty_points, cint(si.grand_total / earned.earn_rate))
 
+	def test_saving_the_program_updates_the_tier_of_its_customers(self):
+		program = make_loyalty_program(
+			loyalty_program_name="_Test Tier Change Loyalty",
+			loyalty_program_type="Multiple Tier Program",
+			collection_rules=[
+				{"tier_name": "Bronze", "collection_factor": 1000, "min_spent": 0},
+				{"tier_name": "Silver", "collection_factor": 1000, "min_spent": 10000},
+				{"tier_name": "Gold", "collection_factor": 1000, "min_spent": 25000},
+			],
+		).insert()
+		frappe.db.set_value("Customer", "Test Loyalty Customer", "loyalty_program", program.name)
+
+		def customer_tier():
+			return frappe.db.get_value("Customer", "Test Loyalty Customer", "loyalty_program_tier")
+
+		create_sales_invoice_record(qty=2).insert().submit()
+		cancelled_sale = create_sales_invoice_record()
+		cancelled_sale.insert().submit()
+		cancelled_sale.cancel()
+
+		# the cancelled sale must not count as spend
+		program.save()
+		self.assertEqual(customer_tier(), "Silver")
+
+		program.collection_rules[2].min_spent = 15000
+		program.save()
+		self.assertEqual(customer_tier(), "Gold")
+
 	def test_loyalty_points_earned_multiple_tier(self):
 		frappe.db.set_value("Customer", "Test Loyalty Customer", "loyalty_program", "Test Multiple Loyalty")
 		# assign multiple tier program to the customer
