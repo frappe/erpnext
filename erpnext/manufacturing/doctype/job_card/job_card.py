@@ -1156,6 +1156,7 @@ class JobCard(Document):
 		if flt(self.transferred_qty, 6) < 0:
 			self.throw_components_already_returned()
 
+<<<<<<< HEAD
 		self.db_set("transferred_qty", self.transferred_qty)
 
 		qty = 0
@@ -1174,6 +1175,44 @@ class JobCard(Document):
 
 				if min_qty:
 					qty = min(min_qty)
+=======
+	def has_short_transferred_material(self):
+		"""A row transferred below its Required Qty, or a material of the operation with no row."""
+		if not (self.work_order and flt(self.for_quantity)):
+			return False
+
+		items = frappe.get_all(
+			"Job Card Item",
+			filters={"parent": self.name, "parenttype": "Job Card"},
+			fields=["item_code", "required_qty", "transferred_qty"],
+		)
+		precision = self.precision("transferred_qty", "items")
+		if any(flt(item.transferred_qty, precision) < flt(item.required_qty, precision) for item in items):
+			return True
+
+		return self.has_missing_material({item.item_code for item in items})
+
+	def has_missing_material(self, item_codes):
+		"""Whether the card has no row for a material of its operation that it has a share of."""
+		wo_qty = self.get_work_order_qty_details().operation_qty
+		if not wo_qty:
+			return False
+
+		wo_items = frappe.get_all(
+			"Work Order Item",
+			filters={"parent": self.work_order, "parenttype": "Work Order"},
+			fields=["item_code", "required_qty", "operation", "operation_row_id"],
+		)
+		missing = [row for row in wo_items if self.is_own_material(row) and row.item_code not in item_codes]
+		if not missing:
+			return False
+
+		other_job_cards_qty = self.get_other_job_cards_qty()
+		precision = self.precision("required_qty", "items")
+		return any(
+			flt(self.get_required_qty(row, wo_qty, other_job_cards_qty), precision) > 0 for row in missing
+		)
+>>>>>>> 1e23b43 (fix(manufacturing): check a Job Card's transfer against its own Required Qty)
 
 				doc.db_set("material_transferred_for_manufacturing", qty)
 
