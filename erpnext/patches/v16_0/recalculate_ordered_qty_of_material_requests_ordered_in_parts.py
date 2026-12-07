@@ -5,14 +5,18 @@ from frappe.utils import flt
 
 
 def execute():
-	if not frappe.get_single_value("Stock Settings", "allow_to_edit_stock_uom_qty_for_purchase"):
+	if not is_stock_qty_editable():
 		return
 
 	recalculate_ordered_qty(get_ordered_rows())
 
 
 def recalculate_ordered_qty(rows):
-	precision = frappe.get_precision("Material Request Item", "ordered_qty")
+	# as the status updater does, round the total only when it adds up qty * conversion factor
+	precision = None
+	if is_stock_qty_editable():
+		precision = frappe.get_precision("Material Request Item", "ordered_qty")
+
 	updates, requests = {}, {}
 	for row in rows:
 		ordered_qty = flt(row.qty, precision)
@@ -37,7 +41,7 @@ def get_ordered_rows(request_items=None):
 	order_item = frappe.qb.DocType("Purchase Order Item")
 	# as the status updater does: stock qty, or qty * conversion factor when stock qty can be edited
 	stock_qty = order_item.stock_qty
-	if frappe.get_single_value("Stock Settings", "allow_to_edit_stock_uom_qty_for_purchase"):
+	if is_stock_qty_editable():
 		stock_qty = order_item.qty * order_item.conversion_factor
 
 	# rows with a finished good add up its qty, as the status updater does
@@ -64,3 +68,7 @@ def get_ordered_rows(request_items=None):
 		query = query.where(request_item.name.isin(request_items))
 
 	return query.run(as_dict=True)
+
+
+def is_stock_qty_editable():
+	return frappe.get_single_value("Stock Settings", "allow_to_edit_stock_uom_qty_for_purchase")
