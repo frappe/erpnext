@@ -1320,15 +1320,14 @@ erpnext.TransactionController = class TransactionController extends erpnext.taxe
 				party_type = frappe.meta.has_field(me.frm.doc.doctype, "supplier") ? "Supplier" : "Customer";
 				party_name = me.frm.doc[party_type.toLowerCase()];
 			}
-			if (!party_name) {
-				set_currency();
-			} else if (frappe.model.can_read(party_type)) {
+			if (party_name) {
 				frappe.db.get_value(party_type, party_name, "default_currency").then((r) => {
-					set_currency(r.message.default_currency);
+					// a select-only user gets no default_currency; keep the currency then
+					const can_read = "default_currency" in r.message;
+					set_currency(can_read ? r.message.default_currency : me.frm.doc.currency);
 				});
 			} else {
-				// a select-only user gets no default_currency; keep the currency
-				set_currency(me.frm.doc.currency);
+				set_currency();
 			}
 		};
 
