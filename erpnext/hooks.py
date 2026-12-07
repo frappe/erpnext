@@ -120,7 +120,6 @@ never_skip_patches = [
 
 boot_session = "erpnext.startup.boot.boot_session"
 notification_config = "erpnext.startup.notifications.get_notification_config"
-get_help_messages = "erpnext.utilities.activation.get_help_messages"
 filters_config = "erpnext.startup.filters.get_filters_config"
 additional_print_settings = "erpnext.controllers.print_settings.get_print_settings"
 
@@ -626,10 +625,6 @@ default_mail_footer = """
 """
 
 get_translated_dict = {("doctype", "Global Defaults"): "frappe.geo.country_info.get_translated_dict"}
-
-bot_parsers = [
-	"erpnext.utilities.bot.FindItemBot",
-]
 
 get_site_info = "erpnext.utilities.get_site_info"
 
