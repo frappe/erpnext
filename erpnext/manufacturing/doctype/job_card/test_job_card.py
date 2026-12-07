@@ -5893,6 +5893,48 @@ class TestJobCard(ERPNextTestSuite):
 		self.assertEqual(job_card.docstatus, 1)
 
 	@ERPNextTestSuite.change_settings("Manufacturing Settings", {"disable_capacity_planning": 1})
+	def test_job_card_lowered_by_previous_loss_can_be_submitted_after_its_transfer(self):
+		workstation = make_jc_review_workstation()
+		first_operation = make_jc_review_operation(workstation)
+		second_operation = make_jc_review_operation(workstation)
+		raw_material = make_jc_review_item()
+		make_stock_entry(item_code=raw_material, target="_Test Warehouse - _TC", qty=30, basic_rate=100)
+
+		wo = make_jc_review_work_order(
+			make_jc_review_item(),
+			[{"item_code": raw_material, "qty": 3, "operation": second_operation}],
+			[
+				{
+					"operation": first_operation,
+					"workstation": workstation,
+					"time_in_mins": 60,
+					"sequence_id": 1,
+				},
+				{
+					"operation": second_operation,
+					"workstation": workstation,
+					"time_in_mins": 60,
+					"sequence_id": 2,
+				},
+			],
+			transfer_material_against="Job Card",
+		)
+		first, second = get_jc_review_job_cards(wo.name)
+		first.append("time_logs", jc_review_log("2031-03-07 08:00:00", 60, 8))
+		first.submit()
+
+		transfer = frappe.get_doc(make_stock_entry_from_jc(second.name))
+		transfer.fg_completed_qty = 8
+		transfer.items[0].qty = 24
+		transfer.submit()
+
+		second.reload()
+		second.append("time_logs", jc_review_log("2031-03-07 10:00:00", 60, 8))
+		second.submit()
+
+		self.assertEqual((second.for_quantity, second.items[0].required_qty), (8, 24))
+
+	@ERPNextTestSuite.change_settings("Manufacturing Settings", {"disable_capacity_planning": 1})
 	def test_job_card_with_fractional_material_can_be_submitted_after_full_transfer(self):
 		workstation = make_jc_review_workstation()
 		operation = make_jc_review_operation(workstation)
