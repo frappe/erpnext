@@ -1690,10 +1690,7 @@ class JobCard(Document):
 			return False
 
 		other_job_cards_qty = self.get_other_job_cards_qty()
-		precision = self.precision("required_qty", "items")
-		return any(
-			flt(self.get_required_qty(row, wo_qty, other_job_cards_qty), precision) > 0 for row in missing
-		)
+		return any(self.get_required_qty(row, wo_qty, other_job_cards_qty) > 0 for row in missing)
 
 	def is_own_material(self, row):
 		if row.operation_row_id and self.operation_row_id:
