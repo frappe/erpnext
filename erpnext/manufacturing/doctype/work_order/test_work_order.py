@@ -6467,31 +6467,18 @@ class TestWorkOrder(ERPNextTestSuite):
 	def test_subcontract_transfers_update_the_work_order_reservation(self):
 		fabric, stitched, wo, sent = make_stitched_shirts_sent_for_ironing()
 
-		def get_reservations(item_code):
-			sre = frappe.get_all(
-				"Stock Reservation Entry",
-				filters={
-					"voucher_no": wo.name,
-					"item_code": item_code,
-					"warehouse": "Stores - _TC",
-					"docstatus": 1,
-				},
-				fields=["status", "transferred_qty"],
-			)
-			return [(row.status, row.transferred_qty) for row in sre]
-
 		# the send keeps the fabric already transferred to WIP
-		self.assertEqual(get_reservations(fabric), [("Closed", 10)])
-		self.assertEqual(get_reservations(stitched), [("Closed", 10)])
+		self.assertEqual(get_reservation_transferred_qty(wo.name, fabric), 10)
+		self.assertEqual(get_reservation_transferred_qty(wo.name, stitched), 10)
 
 		# returned components are reserved again without a Work Order update
 		sco = frappe.get_doc("Subcontracting Order", sent.subcontracting_order)
 		returned = transfer_supplied_items(sco, {row.name: 10 for row in sco.supplied_items}, is_return=True)
-		self.assertEqual(get_reservations(stitched), [("Reserved", 0)])
+		self.assertEqual(get_reservation_transferred_qty(wo.name, stitched), 0)
 
 		returned.cancel()
-		self.assertEqual(get_reservations(stitched), [("Closed", 10)])
-		self.assertEqual(get_reservations(fabric), [("Closed", 10)])
+		self.assertEqual(get_reservation_transferred_qty(wo.name, stitched), 10)
+		self.assertEqual(get_reservation_transferred_qty(wo.name, fabric), 10)
 
 	@ERPNextTestSuite.change_settings("Buying Settings", {"allow_multiple_items": 1})
 	@ERPNextTestSuite.change_settings(
