@@ -376,9 +376,9 @@ class SalesInvoice(SellingController):
 
 		from erpnext.accounts.services.billing_validation import BillingValidationService
 
+		self.validate_delivery_note_rows_billed_by_invoice()
 		self.validate_closed_delivery_notes()
-		if not self.is_debit_note:
-			self.validate_delivery_note_rows_billed_by_invoice()
+		if not (self.is_debit_note and self.return_against):
 			BillingValidationService(self).validate_multiple_billing("Delivery Note", "dn_detail", "amount")
 
 		if self.is_return and self.return_against:
@@ -880,7 +880,7 @@ class SalesInvoice(SellingController):
 		if (
 			cint(frappe.get_single_value("Selling Settings", "maintain_same_sales_rate"))
 			and not self.is_return
-			and not self.is_debit_note
+			and not (self.is_debit_note and self.return_against)
 		):
 			self.validate_rate_with_reference_doc(
 				[["Sales Order", "sales_order", "so_detail"], ["Delivery Note", "delivery_note", "dn_detail"]]
