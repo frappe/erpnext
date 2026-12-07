@@ -1660,18 +1660,9 @@ class JobCard(Document):
 		return flt(result[0][0]) if result and result[0][0] else 0
 
 	def has_short_transferred_material(self):
-		"""A row transferred below its Required Qty, or a material of the operation with no row."""
 		if not (self.work_order and flt(self.for_quantity)):
 			return False
 
-		precision = self.precision("transferred_qty", "items")
-		if any(flt(row.transferred_qty, precision) < flt(row.required_qty, precision) for row in self.items):
-			return True
-
-		return self.has_missing_material({row.item_code for row in self.items})
-
-	def has_missing_material(self, item_codes):
-		"""Whether the card has no row for a material of its operation that it has a share of."""
 		wo_qty = self.get_work_order_qty_details().operation_qty
 		if not wo_qty:
 			return False
@@ -1681,12 +1672,20 @@ class JobCard(Document):
 			filters={"parent": self.work_order, "parenttype": "Work Order"},
 			fields=["item_code", "required_qty", "operation", "operation_row_id"],
 		)
-		missing = [row for row in wo_items if self.is_own_material(row) and row.item_code not in item_codes]
-		if not missing:
-			return False
-
+		rows = {row.item_code: row for row in self.items}
 		other_job_cards_qty = self.get_other_job_cards_qty()
-		return any(self.get_required_qty(row, wo_qty, other_job_cards_qty) > 0 for row in missing)
+		precision = self.precision("transferred_qty", "items")
+		for item in wo_items:
+			if not self.is_own_material(item):
+				continue
+			row = rows.get(item.item_code, frappe._dict())
+			expected = self.get_required_qty(item, wo_qty, other_job_cards_qty)
+			if row:
+				# Required Qty is editable, so a row moved up to it is enough.
+				expected = min(expected, flt(row.required_qty))
+			if flt(row.transferred_qty, precision) < flt(expected, precision):
+				return True
+		return False
 
 	def is_own_material(self, row):
 		if row.operation_row_id and self.operation_row_id:
@@ -2109,7 +2108,7 @@ class JobCard(Document):
 			self.process_loss_qty = flt(
 				self.process_loss_qty - excess_qty, self.precision("process_loss_qty")
 			)
-			self.reduce_for_quantity(excess_qty)
+			self.for_quantity = flt(self.for_quantity - excess_qty, self.precision("for_quantity"))
 			return
 
 		frappe.throw(
@@ -2126,14 +2125,6 @@ class JobCard(Document):
 			),
 			OperationSequenceError,
 		)
-
-	def reduce_for_quantity(self, qty):
-		"""Lower For Quantity by qty and the items' Required Qty in proportion, not below what was moved."""
-		for_quantity = flt(self.for_quantity - qty, self.precision("for_quantity"))
-		for row in self.items:
-			required_qty = flt(row.required_qty) * for_quantity / flt(self.for_quantity)
-			row.required_qty = flt(max(required_qty, flt(row.transferred_qty)), row.precision("required_qty"))
-		self.for_quantity = for_quantity
 
 	def validate_previous_operation_manufactured_qty(self, row, current_operation_qty):
 		manufactured_qty = flt(row.manufactured_qty)
