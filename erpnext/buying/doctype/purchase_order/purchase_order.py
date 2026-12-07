@@ -456,7 +456,8 @@ class PurchaseOrder(BuyingController):
 		SubcontractingService(self).validate_item_close(items)
 
 	def update_prevdoc_status(self):
-		if self.is_subcontracted:
+		# old subcontracting flow orders have no finished good, so they add up their stock qty
+		if self.is_subcontracted and all(d.fg_item for d in self.items):
 			self.status_updater[0]["source_field"] = "fg_item_qty"
 
 		super().update_prevdoc_status()
