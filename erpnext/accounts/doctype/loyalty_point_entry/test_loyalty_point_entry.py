@@ -254,6 +254,33 @@ class TestLoyaltyRedemptionAndReturns(ERPNextTestSuite):
 		self.assertEqual(self.get_points_taken_from(lot_b), 2)
 		self.assertEqual(self.get_points(on=add_days(today(), 6)), 8)
 
+	def test_redemption_matches_lots_by_voucher_type_and_name(self):
+		lot = self.add_points(50, voucher_type="POS Invoice")
+		si = self.make_invoice(qty=1, redeem=50, do_not_submit=True)
+		# a POS Invoice with the same name, as custom naming can give
+		frappe.db.set_value("Loyalty Point Entry", lot, "voucher_no", si.name)
+
+		si.submit()
+		self.assertEqual(self.get_points_taken_from(lot), 50)
+
+		si.cancel()
+		self.assertEqual(frappe.db.get_value("Loyalty Point Entry", lot, "is_cancelled"), 0)
+
+	def test_redemption_is_refused_when_the_points_cannot_be_taken(self):
+		self.add_points(10, posting_date=add_days(today(), -40))
+		# paid fully with the points, so it earns none of its own
+		self.make_invoice(qty=1, rate=10, redeem=10)
+
+		# dated before the invoice that has already spent the points
+		self.assertRaisesRegex(
+			frappe.ValidationError,
+			"enough Loyalty Points",
+			self.make_invoice,
+			qty=1,
+			redeem=5,
+			posting_date=add_days(today(), -30),
+		)
+
 	def add_points(self, points, posting_date=None, expiry_date=None, voucher_type="Sales Invoice"):
 		return make_entry(
 			{
