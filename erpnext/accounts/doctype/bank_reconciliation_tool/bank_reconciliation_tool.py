@@ -254,13 +254,22 @@ def create_journal_entry_bts(
 	# if second account is of foreign currency, convert and set debit and credit fields.
 	if second_account_currency != company_default_currency:
 		exc_rate = get_exchange_rate(second_account_currency, company_default_currency, posting_date)
+		precision = frappe.get_precision(
+			"Journal Entry Account", "credit_in_account_currency", second_account_currency
+		)
+		credit = flt(deposit_in_company_currency / exc_rate, precision)
+		debit = flt(withdrawal_in_company_currency / exc_rate, precision)
+		if credit or debit:
+			# Journal Entry recalculates the base amount, so use the rate that gives back the bank amount
+			exc_rate = (deposit_in_company_currency + withdrawal_in_company_currency) / (credit + debit)
+
 		second_account_dict.update(
 			{
 				"exchange_rate": exc_rate,
 				"credit": deposit_in_company_currency,
 				"debit": withdrawal_in_company_currency,
-				"credit_in_account_currency": flt(deposit_in_company_currency / exc_rate) or 0,
-				"debit_in_account_currency": flt(withdrawal_in_company_currency / exc_rate) or 0,
+				"credit_in_account_currency": credit,
+				"debit_in_account_currency": debit,
 			}
 		)
 	else:
