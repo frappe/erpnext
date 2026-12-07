@@ -68,10 +68,7 @@ class LoyaltyService:
 			self._set_loyalty_program_tier()
 
 	def set_loyalty_program(self) -> None:
-		"""Enrol the customer in the single auto opt-in program of the invoice's company.
-
-		The customer has no company, so this is the first point where the company is known.
-		"""
+		"""The customer has no company, so the invoice is the first point where the auto opt-in program can be picked."""
 		if not is_loyalty_program_enabled():
 			return
 
@@ -85,7 +82,6 @@ class LoyaltyService:
 			frappe.db.set_value("Customer", doc.customer, "loyalty_program", programs[0])
 
 	def reverse_loyalty_point_entries(self) -> None:
-		"""Cancel the invoice's points rows with reverse rows. No row is deleted."""
 		doc = self.doc
 		earned_entries = frappe.get_all(
 			"Loyalty Point Entry",

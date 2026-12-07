@@ -69,7 +69,6 @@ class LoyaltyPointEntry(Document):
 			self.purchase_amount = 0
 
 	def get_default_entry_type(self):
-		"""Type of a row written without one, for example by a custom app."""
 		if self.redeem_against:
 			return "Redeem"
 
@@ -77,7 +76,7 @@ class LoyaltyPointEntry(Document):
 
 
 def make_entry(args: dict) -> LoyaltyPointEntry:
-	"""Write one submitted points row. As in GL Entry, a row is never changed or deleted later."""
+	"""Submit one points row. Like GL Entry, a row is never changed or deleted later."""
 	entry = frappe.new_doc("Loyalty Point Entry")
 	entry.update(args)
 	entry.flags.ignore_permissions = True
@@ -88,11 +87,7 @@ def make_entry(args: dict) -> LoyaltyPointEntry:
 
 
 def make_reverse_loyalty_point_entries(voucher_type: str, voucher_no: str) -> int:
-	"""Cancel the voucher's points rows the way `make_reverse_gl_entries` does.
-
-	Flag each row as cancelled and add a flagged mirror row with the opposite points. Readers skip
-	both, and a raw sum of all rows stays correct. Return the number of rows cancelled.
-	"""
+	"""Flag the voucher's rows as cancelled, add flagged mirror rows, and return the number of rows cancelled."""
 	entries = get_live_entries(voucher_type, voucher_no)
 	if not entries:
 		return 0
