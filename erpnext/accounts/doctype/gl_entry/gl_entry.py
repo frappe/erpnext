@@ -501,8 +501,7 @@ def on_doctype_update():
 
 
 def rename_gle_sle_docs():
-	for doctype in ["GL Entry", "Stock Ledger Entry"]:
-		rename_temporarily_named_docs(doctype)
+	rename_temporarily_named_docs("GL Entry")
 
 
 def rename_temporarily_named_docs(doctype):
@@ -524,10 +523,9 @@ def rename_temporarily_named_docs(doctype):
 				.where(dt.name == oldname)
 			).run()
 
-			for hook_type in ("on_gle_rename", "on_sle_rename"):
-				for hook in frappe.get_hooks(hook_type):
-					# nosemgrep: frappe-semgrep-rules.rules.security.frappe-codeinjection-eval -- hook paths come from hooks.py
-					frappe.call(hook, newname=newname, oldname=oldname)
+			for hook in frappe.get_hooks("on_gle_rename"):
+				# nosemgrep: frappe-semgrep-rules.rules.security.frappe-codeinjection-eval -- hook paths come from hooks.py
+				frappe.call(hook, newname=newname, oldname=oldname)
 
 		if not frappe.in_test:
 			# nosemgrep: frappe-semgrep-rules.rules.frappe-manual-commit -- background job saves progress or failure status
