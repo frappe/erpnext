@@ -517,9 +517,7 @@ erpnext.PointOfSale.ItemCart = class {
 
 		this.render_net_total(frm.doc.net_total);
 		this.render_total_item_qty(frm.doc.items);
-		const grand_total = cint(frappe.sys_defaults.disable_rounded_total)
-			? frm.doc.grand_total
-			: frm.doc.rounded_total;
+		const grand_total = erpnext.PointOfSale.get_payable_total(frm.doc);
 		this.render_grand_total(grand_total);
 
 		this.render_taxes(frm.doc.taxes);

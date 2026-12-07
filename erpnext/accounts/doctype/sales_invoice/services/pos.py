@@ -85,6 +85,7 @@ class POSService:
 		if not doc.customer:
 			doc.customer = pos.customer
 		doc.ignore_pricing_rule = pos.ignore_pricing_rule
+		doc.disable_rounded_total = cint(pos.disable_rounded_total)
 
 	def _copy_pos_profile_fields(self, pos, for_validate: bool) -> None:
 		doc = self.doc
