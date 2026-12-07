@@ -130,7 +130,11 @@ class LoyaltyService:
 		for lp_entry in loyalty_point_entries:
 			if lp_entry.voucher_no == doc.name:
 				continue
-			available_points = lp_entry.loyalty_points - flt(redemption_details.get(lp_entry.name))
+			# redeemed points are stored as negative numbers
+			available_points = lp_entry.loyalty_points + flt(redemption_details.get(lp_entry.name))
+			if available_points <= 0:
+				continue
+
 			redeemed_points = min(available_points, points_to_redeem)
 			make_entry(
 				{
