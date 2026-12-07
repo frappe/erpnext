@@ -589,6 +589,8 @@ class StockEntry(StockController, SubcontractingInwardController):
 
 		self.cancel_stock_reservation_entries_for_inward()
 		self.cancel_stock_reservation_entries_for_subcontracting()
+		# before the stock ledger, so cancelling a return does not hit the Work Order's reservation
+		self.update_wo_reservation_for_subcontracting()
 		self.update_stock_ledger()
 
 		self.ignore_linked_doctypes = (
@@ -605,8 +607,6 @@ class StockEntry(StockController, SubcontractingInwardController):
 		self.update_quality_inspection()
 		self.adjust_stock_reservation_entries_for_return()
 		self.update_stock_reservation_entries()
-		# Recompute (now excludes this cancelled entry) so the freed reservation is restored.
-		self.update_wo_reservation_for_subcontracting()
 		self.delete_auto_created_batches()
 		self.delete_linked_stock_entry()
 		super().on_cancel_subcontracting_inward()
@@ -1885,17 +1885,23 @@ class StockEntry(StockController, SubcontractingInwardController):
 		# A "Send to Subcontractor" entry never keeps its `work_order` (validate clears it for this
 		# purpose), so the owning Work Order is derived from the Subcontracting Order / Purchase Order
 		# that raised the transfer. Each such Work Order that reserves stock gets its reservation for
-		# the sent items released, so the negative-stock guard stops blocking the consumption.
+		# the sent items released, so the negative-stock guard stops blocking the consumption, and
+		# reserved again for the items the subcontractor returns.
 		from erpnext.manufacturing.doctype.work_order.services.reservation import (
 			WorkOrderStockReservation,
 		)
 
-		if self.purpose != "Send to Subcontractor":
+		is_component_return = self.purpose == "Material Transfer" and self.is_return
+		if self.purpose != "Send to Subcontractor" and not is_component_return:
 			return
 
 		for wo_name in self.get_reserved_work_orders_for_subcontracting():
 			pro_doc = frappe.get_doc("Work Order", wo_name)
-			WorkOrderStockReservation(pro_doc).release_reserved_qty_for_subcontract_transfer()
+			if pro_doc.skip_transfer:
+				WorkOrderStockReservation(pro_doc).release_reserved_qty_for_subcontract_transfer()
+			else:
+				# also counts the transfers to WIP, which share the reservations
+				pro_doc.update_transferred_qty_for_required_items()
 
 	def get_reserved_work_orders_for_subcontracting(self):
 		job_cards = set()
