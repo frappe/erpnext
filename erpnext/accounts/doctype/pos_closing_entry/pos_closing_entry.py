@@ -11,6 +11,7 @@ from frappe.utils import flt
 
 from erpnext.accounts.doctype.pos_invoice_merge_log.pos_invoice_merge_log import (
 	consolidate_pos_invoices,
+	is_merge_job_running,
 	unconsolidate_pos_invoices,
 )
 from erpnext.controllers.status_updater import StatusUpdater
@@ -241,8 +242,11 @@ class POSClosingEntry(StatusUpdater):
 
 		self.update_sales_invoices_closing_entry()
 
+	def onload(self):
+		self.set_onload("is_stuck_in_queue", self.is_stuck_in_queue())
+
 	def before_cancel(self):
-		if self.status != "Failed":
+		if not self.can_retry():
 			self.check_pce_is_cancellable()
 
 	def on_cancel(self):
@@ -253,8 +257,10 @@ class POSClosingEntry(StatusUpdater):
 	@frappe.whitelist(methods=["POST"])
 	def retry(self):
 		self.load_from_db()
-		if self.docstatus == 0 or self.status != "Failed":
-			frappe.throw(_("Only a POS Closing Entry with status Failed can be retried"))
+		if self.docstatus == 0 or not self.can_retry():
+			frappe.throw(
+				_("Only a POS Closing Entry that is Failed, or Queued with no running job, can be retried")
+			)
 
 		if self.docstatus == 2:
 			self.check_permission("cancel")
@@ -264,6 +270,13 @@ class POSClosingEntry(StatusUpdater):
 			self.check_permission("submit")
 			self.validate_session_invoices_are_included()
 			consolidate_pos_invoices(closing_entry=self)
+
+	def can_retry(self):
+		return self.status == "Failed" or self.is_stuck_in_queue()
+
+	def is_stuck_in_queue(self):
+		# A killed worker skips the job's except block, so the status stays Queued with no job behind it.
+		return self.status == "Queued" and not is_merge_job_running(self.name)
 
 	def update_opening_entry(self, for_cancel=False):
 		opening_entry = frappe.get_doc("POS Opening Entry", self.pos_opening_entry)
