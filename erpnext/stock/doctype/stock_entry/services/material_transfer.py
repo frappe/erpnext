@@ -460,7 +460,7 @@ class MaterialTransferForManufactureStockEntry(BaseMaterialTransferStockEntry):
 		for r in wo.required_items:
 			pending_by_item[r.item_code] = (
 				pending_by_item.get(r.item_code, 0.0)
-				+ get_allowed_transfer_qty(r.required_qty)
+				+ get_allowed_transfer_qty(r.required_qty, wo)
 				- flt(r.transferred_qty)
 			)
 
@@ -542,11 +542,13 @@ class MaterialTransferForManufactureStockEntry(BaseMaterialTransferStockEntry):
 			self.doc.fg_completed_qty
 		)
 		limit_pct = extra_materials_pct or overproduction_pct
-		transfer_limit_qty = max_qty + (max_qty * limit_pct / 100)
+		transfer_limit_qty = self.wo_doc.target_qty + (max_qty * limit_pct / 100)
 		return transfer_limit_qty >= to_transfer_qty
 
 	def _calculate_item_transfer_qty(self, item_details, allow_overproduction, max_qty):
-		pending_to_issue = flt(item_details.required_qty) - flt(item_details.transferred_qty)
+		pending_to_issue = self.wo_doc.get_required_qty_for_target(item_details.required_qty) - flt(
+			item_details.transferred_qty
+		)
 		desire_to_transfer = flt(self.doc.fg_completed_qty) * flt(item_details.required_qty) / max_qty
 		can_transfer = (
 			desire_to_transfer <= pending_to_issue
@@ -595,7 +597,7 @@ class MaterialTransferForManufactureStockEntry(BaseMaterialTransferStockEntry):
 			return
 		if consider_job_card and not self._is_row_of_job_card_operation(d):
 			return
-		transfer_pending = get_allowed_transfer_qty(d.required_qty) > flt(d.transferred_qty)
+		transfer_pending = get_allowed_transfer_qty(d.required_qty, work_order) > flt(d.transferred_qty)
 		can_transfer = transfer_pending or self.backflush_based_on == "Material Transferred for Manufacture"
 		if not can_transfer or not d.include_item_in_manufacturing:
 			return

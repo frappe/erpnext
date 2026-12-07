@@ -2621,13 +2621,13 @@ def get_pending_fg_qty(work_order, purpose):
 	if purpose == "Disassemble":
 		qty = flt(work_order.produced_qty) - flt(work_order.disassembled_qty)
 	elif purpose == "Material Transfer for Manufacture":
-		qty = flt(work_order.qty) - flt(work_order.material_transferred_for_manufacturing)
+		qty = work_order.target_qty - flt(work_order.material_transferred_for_manufacturing)
 	elif purpose == "Manufacture":
 		transferred_qty = (
 			0 if work_order.skip_transfer else flt(work_order.material_transferred_for_manufacturing)
 		)
 		# extra material transferred is no allowance to produce more
-		planned_qty = min(transferred_qty or flt(work_order.qty), flt(work_order.qty))
+		planned_qty = min(transferred_qty or work_order.target_qty, work_order.target_qty)
 		qty = planned_qty - flt(work_order.produced_qty) - flt(work_order.process_loss_qty)
 	else:
 		qty = flt(work_order.qty) - flt(work_order.produced_qty)

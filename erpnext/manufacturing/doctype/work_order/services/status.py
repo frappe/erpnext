@@ -176,7 +176,7 @@ class StatusService:
 		)
 		precision = frappe.get_precision("Work Order", "produced_qty")
 		total_qty = flt(self.doc.produced_qty, precision) + flt(self.doc.process_loss_qty, precision)
-		if flt(total_qty, precision) >= flt(self.doc.qty, precision):
+		if flt(total_qty, precision) >= flt(self.doc.target_qty, precision):
 			status = "Completed"
 		return status
 
@@ -228,7 +228,7 @@ class StatusService:
 
 		precision = frappe.get_precision("Work Order", "produced_qty")
 		total_qty = flt(self.doc.produced_qty, precision) + flt(self.doc.process_loss_qty, precision)
-		return flt(self.doc.qty, precision) > flt(total_qty, precision)
+		return flt(self.doc.target_qty, precision) > flt(total_qty, precision)
 
 	def _reservation_status(self, status):
 		rows = self.doc.required_items
@@ -273,7 +273,7 @@ class StatusService:
 			return
 
 		qty = self.get_transferred_or_manufactured_qty(purpose, fieldname)
-		completed_qty = self.doc.qty + (self._qty_allowance(purpose) / 100 * self.doc.qty)
+		completed_qty = self.doc.target_qty + (self._qty_allowance(purpose) / 100 * self.doc.qty)
 		qty_to_validate = qty + flt(self.doc.process_loss_qty) if purpose == "Manufacture" else qty
 		precision = self.doc.precision(fieldname)
 		if flt(qty_to_validate, precision) > flt(completed_qty, precision):
@@ -624,8 +624,11 @@ def qty_against_sales_order(wo, plan_item):
 	"""Good output a Work Order counts against its Sales Order, after recorded or planned process loss."""
 	loss_percentage = IfNull(plan_item.process_loss_percentage, 0)
 	planned_loss_qty = wo.qty * loss_percentage / 100
-	loss_qty = (
-		Case().when(wo.process_loss_qty > planned_loss_qty, wo.process_loss_qty).else_(planned_loss_qty)
-	)
+	recorded_loss_qty = counted_process_loss_qty(wo)
+	loss_qty = Case().when(recorded_loss_qty > planned_loss_qty, recorded_loss_qty).else_(planned_loss_qty)
 	output_qty = Case().when(wo.produced_qty > wo.qty - loss_qty, wo.produced_qty).else_(wo.qty - loss_qty)
 	return Case().when(wo.status == "Closed", wo.produced_qty).else_(output_qty)
+
+
+def counted_process_loss_qty(wo):
+	return Case().when(wo.complete_work_order_based_on == "Manufactured Qty", 0).else_(wo.process_loss_qty)

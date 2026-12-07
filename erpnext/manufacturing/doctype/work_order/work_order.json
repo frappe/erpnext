@@ -97,6 +97,7 @@
   "status",
   "track_semi_finished_goods",
   "skip_semi_finished_goods",
+  "complete_work_order_based_on",
   "column_break_cvuw",
   "amended_from",
   "connections_tab"
@@ -623,6 +624,15 @@
    "read_only": 1
   },
   {
+   "depends_on": "complete_work_order_based_on",
+   "fieldname": "complete_work_order_based_on",
+   "fieldtype": "Select",
+   "label": "Complete Work Order Based On",
+   "no_copy": 1,
+   "options": "Manufactured Qty + Process Loss Qty\nManufactured Qty",
+   "read_only": 1
+  },
+  {
    "default": "0",
    "fieldname": "reserve_stock",
    "fieldtype": "Check",
@@ -774,7 +784,7 @@
  "image_field": "image",
  "is_submittable": 1,
  "links": [],
- "modified": "2026-11-29 10:28:23.284090",
+ "modified": "2026-12-07 05:52:03.819850",
  "modified_by": "Administrator",
  "module": "Manufacturing",
  "name": "Work Order",

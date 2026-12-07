@@ -27,6 +27,7 @@ class ManufacturingSettings(Document):
 		allow_production_on_holidays: DF.Check
 		backflush_raw_materials_based_on: DF.Literal["BOM", "Material Transferred for Manufacture"]
 		capacity_planning_for_days: DF.Int
+		complete_work_order_based_on: DF.Literal["Manufactured Qty + Process Loss Qty", "Manufactured Qty"]
 		disable_capacity_planning: DF.Check
 		enable_operations_and_job_cards: DF.Check
 		enforce_time_logs: DF.Check
