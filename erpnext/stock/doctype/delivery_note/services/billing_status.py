@@ -157,7 +157,7 @@ def get_billed_stock_qty(original_rows: set) -> dict:
 			.select(
 				sii.dn_detail,
 				Sum(Case().when(is_rate_adjustment(si), 0).else_(sii.stock_qty)).as_("stock_qty"),
-				Sum(sii.amount).as_("amount"),
+				Sum(Case().when(is_rate_adjustment(si), 0).else_(sii.amount)).as_("amount"),
 			)
 			.where(
 				sii.dn_detail.isin(list(original_rows))
@@ -424,6 +424,7 @@ def update_billed_amount_based_on_so(so_detail: str, update_modified: bool = Tru
 			& ((si_item.dn_detail.isnull()) | (si_item.dn_detail == ""))
 			& (si_item.docstatus == 1)
 			& (si.update_stock == 0)
+			& ~is_rate_adjustment(si)
 		)
 		.run()
 	)
@@ -457,13 +458,7 @@ def update_billed_amount_based_on_so(so_detail: str, update_modified: bool = Tru
 			billed_amt_against_dn = flt(dnd.amount)
 			billed_against_so -= billed_amt_against_dn
 		else:
-			# Get billed amount directly against Delivery Note
-			billed_amt_against_dn = frappe.get_all(
-				"Sales Invoice Item",
-				filters={"dn_detail": dnd.name, "docstatus": 1},
-				fields=[{"SUM": "amount", "as": "amount"}],
-			)
-			billed_amt_against_dn = billed_amt_against_dn[0].amount or 0 if billed_amt_against_dn else 0
+			billed_amt_against_dn = get_billed_amount_against_row(dnd.name)
 
 		# Distribute billed amount directly against SO between DNs based on FIFO.
 		# It can go negative after a credit note, which bills no later DN.
@@ -489,8 +484,22 @@ def update_billed_amount_based_on_so(so_detail: str, update_modified: bool = Tru
 	return updated_dn
 
 
+def get_billed_amount_against_row(dn_detail: str) -> float:
+	"""Amount invoiced directly against a Delivery Note Item."""
+	si = frappe.qb.DocType("Sales Invoice")
+	si_item = frappe.qb.DocType("Sales Invoice Item")
+	billed_amount = (
+		frappe.qb.from_(si_item)
+		.join(si)
+		.on(si.name == si_item.parent)
+		.select(Sum(si_item.amount))
+		.where((si_item.dn_detail == dn_detail) & (si_item.docstatus == 1) & ~is_rate_adjustment(si))
+	).run()
+	return flt(billed_amount[0][0])
+
+
 def is_rate_adjustment(invoice):
-	"""Match rate adjustment debit notes and their credit notes, which bill no qty."""
+	"""Match rate adjustment debit notes and their credit notes, which bill no order or delivery rows."""
 	debit_note = frappe.qb.DocType("Sales Invoice").as_("debit_note")
 	credits_rate_adjustment = ExistsCriterion(
 		frappe.qb.from_(debit_note)

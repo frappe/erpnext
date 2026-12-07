@@ -37,6 +37,7 @@ from erpnext.controllers.accounts_controller import validate_account_head
 from erpnext.controllers.selling_controller import SellingController
 from erpnext.setup.doctype.company.company import update_company_current_month_sales
 from erpnext.stock.doctype.delivery_note.services.billing_status import (
+	get_billed_amount_against_row,
 	is_rate_adjustment,
 	update_billed_amount_based_on_so,
 	update_billing_percentage_of_returns,
@@ -1206,27 +1207,13 @@ class SalesInvoice(SellingController):
 			return
 
 		updated_delivery_notes = []
-
-		SalesInvoiceItem = frappe.qb.DocType("Sales Invoice Item")
-		from frappe.query_builder.functions import Coalesce, Sum
-
 		for d in self.get("items"):
 			if d.dn_detail:
-				query = (
-					frappe.qb.from_(SalesInvoiceItem)
-					.select(Coalesce(Sum(SalesInvoiceItem.amount), 0))
-					.where(SalesInvoiceItem.dn_detail == d.dn_detail)
-					.where(SalesInvoiceItem.docstatus == 1)
-				)
-
-				res = query.run()
-				billed_amt = res[0][0] if res else 0
-
 				frappe.db.set_value(
 					"Delivery Note Item",
 					d.dn_detail,
 					"billed_amt",
-					billed_amt,
+					get_billed_amount_against_row(d.dn_detail),
 					update_modified=update_modified,
 				)
 				updated_delivery_notes.append(d.delivery_note)
