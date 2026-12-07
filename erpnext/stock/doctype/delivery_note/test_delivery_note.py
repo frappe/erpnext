@@ -2826,26 +2826,6 @@ class TestDeliveryNote(FrappeTestCase):
 					frappe.db.get_value("Packed Item", dn.packed_items[0].name, "incoming_rate"), 10
 				)
 
-<<<<<<< HEAD
-=======
-	@ERPNextTestSuite.change_settings(
-		"Stock Settings", {"auto_create_serial_and_batch_bundle_for_outward": 1}
-	)
-	def test_packed_item_incoming_rate_of_serial_nos_valued_as_a_pool(self):
-		bundle = make_bundle_received_at_two_rates(
-			{
-				"has_serial_no": 1,
-				"serial_no_series": "DNPSP-.#####",
-				"use_serial_no_wise_valuation": 0,
-				"valuation_method": "Moving Average",
-			}
-		)
-
-		dn = create_delivery_note(item_code=bundle, qty=1)
-
-		# the moving average, not the zero of a bundle without serial no rates
-		self.assertEqual(frappe.db.get_value("Packed Item", dn.packed_items[0].name, "incoming_rate"), 25)
-
 	def test_draft_saved_before_stock_arrives_takes_the_posted_cost_on_submit(self):
 		item = make_item(properties={"is_stock_item": 1, "valuation_rate": 300}).name
 		posting_date = add_days(nowdate(), -1)
@@ -2870,7 +2850,6 @@ class TestDeliveryNote(FrappeTestCase):
 
 		self.assertEqual(frappe.db.get_value("Delivery Note Item", dn.items[0].name, "incoming_rate"), 200)
 
->>>>>>> 0db1f95 (fix(stock): take a delivery's cost from the stock it posts on submit)
 	def test_delivery_note_bundle_with_batched_item(self):
 		frappe.db.set_single_value("Stock Settings", "use_serial_batch_fields", 0)
 
