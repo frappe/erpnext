@@ -376,9 +376,10 @@ class SalesInvoice(SellingController):
 
 		from erpnext.accounts.services.billing_validation import BillingValidationService
 
-		self.validate_delivery_note_rows_billed_by_invoice()
 		self.validate_closed_delivery_notes()
-		BillingValidationService(self).validate_multiple_billing("Delivery Note", "dn_detail", "amount")
+		if not self.is_debit_note:
+			self.validate_delivery_note_rows_billed_by_invoice()
+			BillingValidationService(self).validate_multiple_billing("Delivery Note", "dn_detail", "amount")
 
 		if self.is_return and self.return_against:
 			for row in self.timesheets:

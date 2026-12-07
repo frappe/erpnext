@@ -419,7 +419,9 @@ class StatusUpdater(Document):
 			# cancelling a note only reduces it, so don't re-enforce the limit on cancel
 			skip_on_cancel = self.docstatus == 2 and args.get("overflow_type") == "installation"
 
-			if self.get("is_return") and args.get("overflow_type") == "billing":
+			if self.get("is_debit_note") and args.get("overflow_type") == "billing":
+				items_to_validate = []
+			elif self.get("is_return") and args.get("overflow_type") == "billing":
 				if args.get("billing_flag") and not self.get(args["billing_flag"]):
 					# the return never changes the order's billed amount
 					items_to_validate = []
