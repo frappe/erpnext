@@ -17,8 +17,7 @@ def execute():
 		.on(order.name == order_item.parent)
 		.select(order_item.material_request_item)
 		.where(
-			(order.docstatus == 1)
-			& (order.is_subcontracted == 1)
+			(order.is_subcontracted == 1)
 			& (IfNull(order_item.fg_item, "") == "")
 			& (IfNull(order_item.material_request_item, "") != "")
 		)
