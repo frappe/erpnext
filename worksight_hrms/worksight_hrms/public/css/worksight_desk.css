@@ -1,0 +1,68 @@
+/* WorkSight HRMS Desk accessibility and layout fixes (BUG-001, BUG-002, BUG-003) */
+
+/* BUG-001: Visible keyboard focus ring on workspace shortcut cards and links */
+.widget.shortcut-widget-box:focus-visible,
+.widget.shortcut-widget-box:has(:focus-visible),
+.widget.shortcut-widget-box a:focus-visible,
+.widget.shortcut-widget-box [tabindex]:focus-visible,
+.widget.links-widget-box .link-item:focus-visible,
+.widget.links-widget-box .link-item a:focus-visible,
+.ce-block .widget.shortcut-widget-box:focus-within {
+	outline: 2px solid var(--primary, #2490ef) !important;
+	outline-offset: 2px !important;
+	box-shadow: 0 0 0 3px rgba(36, 144, 239, 0.25) !important;
+	border-radius: var(--border-radius-md, 8px);
+}
+
+/* BUG-002: Prevent Password strength meter from overlapping the Webhook Secret label */
+[data-page-route*="WorkSight"] .frappe-control[data-fieldtype="Password"] .control-input-wrapper,
+body[data-route*="WorkSight"] .frappe-control[data-fieldtype="Password"] .control-input-wrapper {
+	position: relative;
+}
+
+[data-page-route*="WorkSight"] .password-strength-indicator,
+body[data-route*="WorkSight"] .password-strength-indicator {
+	position: static !important;
+	top: auto !important;
+	right: auto !important;
+	left: auto !important;
+	transform: none !important;
+	float: none !important;
+	display: flex !important;
+	align-items: center;
+	justify-content: flex-end;
+	margin-top: 6px !important;
+	margin-bottom: 2px !important;
+	width: 100%;
+	clear: both !important;
+}
+
+/* BUG-003: Prevent select chevron/triangle from overlapping standard filter label/placeholder */
+.standard-filter-section .form-group[data-fieldtype="Select"],
+.standard-filter-section .form-group[data-fieldtype="Select"] .control-input,
+.list-sidebar .form-group[data-fieldtype="Select"] {
+	position: relative;
+}
+
+.standard-filter-section .form-group[data-fieldtype="Select"] select.form-control,
+.list-sidebar .form-group[data-fieldtype="Select"] select.form-control {
+	appearance: none;
+	-webkit-appearance: none;
+	padding-right: 28px !important;
+	text-overflow: ellipsis;
+}
+
+.standard-filter-section .form-group[data-fieldtype="Select"] .placeholder {
+	right: 26px !important;
+	overflow: hidden;
+	text-overflow: ellipsis;
+	white-space: nowrap;
+	pointer-events: none;
+}
+
+.standard-filter-section .form-group[data-fieldtype="Select"] .select-icon,
+.list-sidebar .form-group[data-fieldtype="Select"] .select-icon {
+	right: 8px !important;
+	left: auto !important;
+	pointer-events: none;
+}

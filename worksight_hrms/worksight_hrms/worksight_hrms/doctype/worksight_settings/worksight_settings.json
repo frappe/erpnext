@@ -96,7 +96,8 @@
             "description": "Unseen minutes threshold (1-120) used for /timesheets, /presence/now, and webhook registration.",
             "fieldname": "away_after_minutes",
             "fieldtype": "Int",
-            "label": "Away Threshold (Minutes)"
+            "label": "Away Threshold (Minutes)",
+            "reqd": 1
         },
         {
             "fieldname": "column_break_api",
@@ -201,11 +202,11 @@
             "label": "Employee & Check-in Mapping"
         },
         {
-            "default": "attendance_device_id",
+            "default": "Attendance Device ID",
             "fieldname": "employee_match_field",
             "fieldtype": "Select",
             "label": "Employee Match Field",
-            "options": "attendance_device_id\nname\nemployee_number"
+            "options": "Attendance Device ID\nEmployee ID\nEmployee Number"
         },
         {
             "default": "Use Payload or Alternate",

@@ -380,13 +380,24 @@ def _split_full_name(full_name: str) -> tuple[str, str]:
 
 
 def _find_erp_employee(employee_code: str, email: str | None = None) -> str | None:
+	from worksight_hrms.worksight_hrms.doctype.worksight_settings.worksight_settings import (
+		resolve_employee_match_field,
+	)
+
+	preferred = resolve_employee_match_field(
+		frappe.db.get_single_value("WorkSight Settings", "employee_match_field")
+	)
+	search_fields = [preferred] + [
+		field for field in ("attendance_device_id", "employee_number", "name") if field != preferred
+	]
+
 	candidates = [employee_code.strip()]
 	upper_code = candidates[0].upper()
 	if upper_code not in candidates:
 		candidates.append(upper_code)
 
 	for cand in candidates:
-		for field in ("attendance_device_id", "employee_number", "name"):
+		for field in search_fields:
 			match = frappe.db.get_value("Employee", {field: cand}, "name")
 			if match:
 				return match
@@ -561,18 +572,35 @@ def sync_timesheets_from_worksight(
 				continue
 			doc_name = f"{erp_emp}-{att_date}"
 
+			check_in_dt = None
 			check_in_str = None
 			if day.get("checkIn"):
-				check_in_str = parse_checkin_timestamp(day["checkIn"], target_timezone=target_tz).strftime(
-					"%Y-%m-%d %H:%M:%S"
-				)
+				check_in_dt = parse_checkin_timestamp(day["checkIn"], target_timezone=target_tz)
+				check_in_str = check_in_dt.strftime("%Y-%m-%d %H:%M:%S")
+			last_seen_dt = None
 			last_seen_str = None
 			if day.get("lastSeen"):
-				last_seen_str = parse_checkin_timestamp(day["lastSeen"], target_timezone=target_tz).strftime(
-					"%Y-%m-%d %H:%M:%S"
+				last_seen_dt = parse_checkin_timestamp(day["lastSeen"], target_timezone=target_tz)
+				last_seen_str = last_seen_dt.strftime("%Y-%m-%d %H:%M:%S")
+
+			if check_in_dt and last_seen_dt and last_seen_dt < check_in_dt:
+				raise WorkSightAPIError(
+					f"Invalid timesheet for {code} on {att_date}: lastSeen ({last_seen_str}) is earlier than checkIn ({check_in_str})."
 				)
 
-			inside_min = cint(day.get("insideMinutes"))
+			raw_inside = cint(day.get("insideMinutes"))
+			raw_away = cint(day.get("awayMinutes"))
+			raw_span = cint(day.get("spanMinutes"))
+			raw_late = cint(day.get("lateByMinutes"))
+			if raw_inside < 0 or raw_away < 0 or raw_span < 0 or raw_late < 0 or scheduled_minutes < 0:
+				raise WorkSightAPIError(
+					f"Invalid negative duration in timesheet for {code} on {att_date}."
+				)
+
+			span_min = raw_span
+			inside_min = min(raw_inside, span_min)
+			away_min = min(raw_away, max(0, span_min - inside_min))
+
 			existing_att = frappe.db.get_value(
 				"Attendance",
 				{"employee": erp_emp, "attendance_date": att_date, "docstatus": ["!=", 2]},
@@ -592,11 +620,11 @@ def sync_timesheets_from_worksight(
 				"scheduled_minutes": scheduled_minutes,
 				"inside_minutes": inside_min,
 				"inside_hours": round(inside_min / 60.0, 2),
-				"away_minutes": cint(day.get("awayMinutes")),
-				"times_away": cint(day.get("timesAway")),
-				"span_minutes": cint(day.get("spanMinutes")),
+				"away_minutes": away_min,
+				"times_away": max(0, cint(day.get("timesAway"))),
+				"span_minutes": span_min,
 				"is_late": 1 if day.get("isLate") else 0,
-				"late_by_minutes": cint(day.get("lateByMinutes")),
+				"late_by_minutes": raw_late,
 				"is_early_departure": 1 if day.get("isEarlyDeparture") else 0,
 			}
 

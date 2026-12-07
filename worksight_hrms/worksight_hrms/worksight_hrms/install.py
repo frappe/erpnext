@@ -197,9 +197,53 @@ def after_install() -> None:
 	_setup_defaults()
 
 
+
+def _migrate_legacy_data() -> None:
+	"""Migrate legacy WorkSight Settings match field labels and reconcile rounded Daily Timesheet spans."""
+	try:
+		if frappe.db.exists("DocType", "WorkSight Settings") or frappe.db.exists("WorkSight Settings"):
+			label_map = {
+				"attendance_device_id": "Attendance Device ID",
+				"name": "Employee ID",
+				"employee_number": "Employee Number",
+			}
+			current = frappe.db.get_single_value("WorkSight Settings", "employee_match_field")
+			if current in label_map:
+				frappe.db.set_single_value("WorkSight Settings", "employee_match_field", label_map[current])
+	except Exception:
+		pass
+
+	try:
+		if frappe.db.table_exists("WorkSight Daily Timesheet"):
+			rows = frappe.db.get_all(
+				"WorkSight Daily Timesheet",
+				fields=["name", "inside_minutes", "away_minutes", "span_minutes"],
+			)
+			for row in rows:
+				span_min = max(0, cint(row.get("span_minutes")))
+				inside_min = max(0, cint(row.get("inside_minutes")))
+				away_min = max(0, cint(row.get("away_minutes")))
+				new_inside = min(inside_min, span_min)
+				new_away = min(away_min, max(0, span_min - new_inside))
+				if new_inside != inside_min or new_away != away_min:
+					frappe.db.set_value(
+						"WorkSight Daily Timesheet",
+						row["name"],
+						{
+							"inside_minutes": new_inside,
+							"inside_hours": round(new_inside / 60.0, 2),
+							"away_minutes": new_away,
+						},
+						update_modified=False,
+					)
+	except Exception:
+		pass
+
+
 def after_migrate() -> None:
 	"""Frappe after_migrate hook: keep defaults and env/site_config overrides plugged in."""
 	_setup_defaults()
+	_migrate_legacy_data()
 
 
 def on_company_insert(doc, method=None) -> None:

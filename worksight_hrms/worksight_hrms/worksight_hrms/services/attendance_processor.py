@@ -22,7 +22,11 @@ def _get_settings():
 	return frappe.get_cached_doc("WorkSight Settings")
 
 
-def _get_employee_hourly_rate(employee: str, settings) -> float:
+def get_employee_hourly_rate(employee: str, settings=None) -> float:
+	"""Return hourly rate derived from the employee's latest submitted Salary Structure Assignment."""
+	if not employee:
+		return 0.0
+	settings = settings or _get_settings()
 	assignment = frappe.db.get_all(
 		"Salary Structure Assignment",
 		filters={"employee": employee, "docstatus": 1},
@@ -38,28 +42,41 @@ def _get_employee_hourly_rate(employee: str, settings) -> float:
 	)
 
 
+_get_employee_hourly_rate = get_employee_hourly_rate
+
+
+def resolve_employee_shift(employee: str, attendance_date=None, explicit_shift: str | None = None) -> str | None:
+	"""Resolve Shift Type from explicit value, active Shift Assignment, or Employee default_shift."""
+	if explicit_shift:
+		return explicit_shift
+	if not employee:
+		return None
+	if attendance_date:
+		att_date = getdate(attendance_date)
+		assigned = frappe.db.get_all(
+			"Shift Assignment",
+			filters={
+				"employee": employee,
+				"docstatus": 1,
+				"status": "Active",
+				"start_date": ["<=", att_date],
+			},
+			fields=["shift_type", "end_date"],
+			order_by="start_date desc",
+			limit=5,
+		)
+		for row in assigned:
+			if not row.get("end_date") or getdate(row["end_date"]) >= att_date:
+				return row["shift_type"]
+	return frappe.db.get_value("Employee", employee, "default_shift")
+
+
 def _resolve_shift_name(attendance_doc) -> str | None:
-	if getattr(attendance_doc, "shift", None):
-		return attendance_doc.shift
-
-	att_date = getdate(attendance_doc.attendance_date)
-	assigned = frappe.db.get_all(
-		"Shift Assignment",
-		filters={
-			"employee": attendance_doc.employee,
-			"docstatus": 1,
-			"status": "Active",
-			"start_date": ["<=", att_date],
-		},
-		fields=["shift_type", "end_date"],
-		order_by="start_date desc",
-		limit=5,
+	return resolve_employee_shift(
+		attendance_doc.employee,
+		attendance_doc.attendance_date,
+		explicit_shift=getattr(attendance_doc, "shift", None),
 	)
-	for row in assigned:
-		if not row.get("end_date") or getdate(row["end_date"]) >= att_date:
-			return row["shift_type"]
-
-	return frappe.db.get_value("Employee", attendance_doc.employee, "default_shift")
 
 
 def _resolve_in_out_times(attendance_doc) -> tuple[datetime | None, datetime | None]:
@@ -405,6 +422,40 @@ def on_attendance_cancel(doc, method=None) -> None:
 				rec.cancel()
 			else:
 				frappe.delete_doc(doctype, name, ignore_permissions=True)
+
+
+@frappe.whitelist()
+def get_employee_payroll_defaults(employee: str, attendance_date: str | None = None) -> dict[str, Any]:
+	"""Return WorkSight Settings rates, shift, and holiday status for form calculation previews."""
+	frappe.only_for(("System Manager", "HR Manager", "HR User"))
+	settings = _get_settings()
+	company = frappe.db.get_value("Employee", employee, "company") if employee else None
+	shift = resolve_employee_shift(employee, attendance_date) if employee else None
+	is_holiday = (
+		_is_holiday_for_employee(employee, company or "", attendance_date)
+		if (employee and attendance_date)
+		else False
+	)
+	base_rate = get_employee_hourly_rate(employee, settings) if employee else 0.0
+	ot_rate = (
+		flt(settings.fixed_overtime_hourly_rate)
+		if getattr(settings, "overtime_rate_mode", None) == "Fixed Hourly Rate"
+		else base_rate
+	)
+	return {
+		"shift": shift,
+		"is_holiday": 1 if is_holiday else 0,
+		"base_hourly_rate": base_rate,
+		"overtime_hourly_rate": ot_rate,
+		"overtime_rounding_minutes": cint(getattr(settings, "overtime_rounding_minutes", 15)),
+		"overtime_multiplier": flt(getattr(settings, "overtime_multiplier", 1.5)) or 1.5,
+		"holiday_overtime_multiplier": flt(getattr(settings, "holiday_overtime_multiplier", 2.0)) or 2.0,
+		"late_deduction_mode": getattr(settings, "late_deduction_mode", None) or "Hourly Rate",
+		"late_hourly_multiplier": flt(getattr(settings, "late_hourly_multiplier", 1.0)) or 1.0,
+		"late_rate_per_minute": flt(getattr(settings, "late_rate_per_minute", 0)),
+		"late_rate_per_hour": flt(getattr(settings, "late_rate_per_hour", 0)),
+		"late_fixed_amount": flt(getattr(settings, "late_fixed_amount", 0)),
+	}
 
 
 @frappe.whitelist()

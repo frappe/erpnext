@@ -8,6 +8,9 @@ import frappe
 from frappe import _
 from frappe.utils import cint, get_datetime
 
+from worksight_hrms.worksight_hrms.doctype.worksight_settings.worksight_settings import (
+	resolve_employee_match_field,
+)
 from worksight_hrms.worksight_hrms.services.security import (
 	normalize_checkin_payload,
 	verify_bearer_token,
@@ -84,7 +87,9 @@ def _extract_events_from_request() -> list[dict[str, Any]]:
 
 
 def _resolve_employee(identifier: str, match_field: str) -> str | None:
-	primary = match_field if match_field in _ALLOWED_MATCH_FIELDS else "attendance_device_id"
+	primary = resolve_employee_match_field(match_field)
+	if primary not in _ALLOWED_MATCH_FIELDS:
+		primary = "attendance_device_id"
 	search_order = [primary] + [
 		f for f in ("attendance_device_id", "employee_number", "name") if f != primary
 	]

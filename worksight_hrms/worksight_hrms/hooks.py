@@ -10,6 +10,9 @@ required_apps = ["erpnext", "hrms"]
 after_install = "worksight_hrms.worksight_hrms.install.after_install"
 after_migrate = "worksight_hrms.worksight_hrms.install.after_migrate"
 
+app_include_css = "/assets/worksight_hrms/css/worksight_desk.css"
+app_include_js = "/assets/worksight_hrms/js/worksight_desk.js"
+
 doctype_js = {
 	"Employee": "public/js/employee_worksight.js",
 }
