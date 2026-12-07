@@ -243,6 +243,10 @@ class WorkOrder(Document):
 			return flt(self.qty) + flt(self.process_loss_qty)
 		return flt(self.qty)
 
+	@property
+	def uses_wip_warehouse(self):
+		return bool(not self.skip_transfer or self.from_wip_warehouse)
+
 	def get_required_qty_for_target(self, required_qty):
 		extra_qty = self.target_qty - flt(self.qty)
 		return flt(required_qty) + flt(required_qty) * extra_qty / flt(self.qty)
@@ -665,7 +669,7 @@ class WorkOrder(Document):
 		) or get_item_group_defaults(self.production_item, self.company).get("default_warehouse")
 
 	def check_wip_warehouse_skip(self):
-		if self.skip_transfer and not self.from_wip_warehouse:
+		if not self.uses_wip_warehouse:
 			self.wip_warehouse = None
 
 	def validate_warehouse_belongs_to_company(self):
