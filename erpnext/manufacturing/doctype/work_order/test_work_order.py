@@ -6443,8 +6443,6 @@ class TestWorkOrder(ERPNextTestSuite):
 		"Stock Settings", {"enable_stock_reservation": 1, "allow_negative_stock": 0}
 	)
 	def test_work_order_update_keeps_the_reservation_sent_to_subcontractor(self):
-		from erpnext.controllers.subcontracting_controller import get_materials_from_supplier
-
 		warehouse = "Stores - _TC"
 		fabric, stitched, fg_bom = make_subcontracted_ironing_bom()
 		test_stock_entry.make_stock_entry(item_code=fabric, target=warehouse, qty=20, basic_rate=100)
@@ -6480,9 +6478,7 @@ class TestWorkOrder(ERPNextTestSuite):
 
 		# components the subcontractor returns are reserved again
 		sco = frappe.get_doc("Subcontracting Order", sent.subcontracting_order)
-		frappe.flags.args = {"rm_details": [row.name for row in sco.supplied_items]}
-		get_materials_from_supplier(sco.name).submit()
-		frappe.flags.args = None
+		transfer_supplied_items(sco, {row.name: 10 for row in sco.supplied_items}, is_return=True)
 		self.assertEqual(update_and_get_reservation(), [("Reserved", 0)])
 
 	@ERPNextTestSuite.change_settings(
