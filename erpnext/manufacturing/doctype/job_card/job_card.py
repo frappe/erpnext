@@ -1660,50 +1660,40 @@ class JobCard(Document):
 		return flt(result[0][0]) if result and result[0][0] else 0
 
 	def has_short_transferred_material(self):
-		if not (self.work_order and flt(self.for_quantity)):
-			return False
-
-		item_totals = {}
-		for row in self.items:
-			totals = item_totals.setdefault(
-				row.item_code, frappe._dict(required_qty=0.0, transferred_qty=0.0)
-			)
-			totals.required_qty += flt(row.required_qty)
-			totals.transferred_qty += flt(row.transferred_qty)
-
+		"""A material moved below both the card's share and its rows' editable Required Qty."""
 		precision = self.precision("transferred_qty", "items")
-		for item_code, expected in self.get_material_shares().items():
-			totals = item_totals.get(item_code, frappe._dict())
-			if totals:
-				# Required Qty is editable, so moving up to it is enough.
-				expected = min(expected, totals.required_qty)
-			if flt(totals.transferred_qty, precision) < flt(expected, precision):
-				return True
-		return False
+		short_rows = {}
+		for row in self.items:
+			is_short = flt(row.transferred_qty, precision) < flt(row.required_qty, precision)
+			short_rows[row.item_code] = short_rows.get(row.item_code) or is_short
 
-	def get_material_shares(self):
-		"""The card's share of each material of its operation, by item code."""
+		return any(short_rows.get(item_code, True) for item_code in self.get_items_short_of_share())
+
+	def get_items_short_of_share(self):
+		"""Materials of the card's operation moved below the card's share of the Work Order."""
+		if not (self.work_order and flt(self.for_quantity)):
+			return set()
+
 		wo_qty = self.get_work_order_qty_details().operation_qty
 		if not wo_qty:
-			return {}
+			return set()
 
 		wo_items = frappe.get_all(
 			"Work Order Item",
 			filters={"parent": self.work_order, "parenttype": "Work Order"},
 			fields=["item_code", "required_qty", "operation", "operation_row_id"],
 		)
-		required_qty = {}
-		for item in wo_items:
-			if self.is_own_material(item):
-				required_qty[item.item_code] = required_qty.get(item.item_code, 0.0) + flt(item.required_qty)
-
+		transferred = {row.item_code: row.transferred_qty for row in self.items}
 		other_job_cards_qty = self.get_other_job_cards_qty()
-		return {
-			item_code: self.get_required_qty(
-				frappe._dict(item_code=item_code, required_qty=qty), wo_qty, other_job_cards_qty
-			)
-			for item_code, qty in required_qty.items()
-		}
+		precision = self.precision("transferred_qty", "items")
+		short_items = set()
+		for row in wo_items:
+			if not self.is_own_material(row):
+				continue
+			expected = self.get_required_qty(row, wo_qty, other_job_cards_qty)
+			if flt(transferred.get(row.item_code), precision) < flt(expected, precision):
+				short_items.add(row.item_code)
+		return short_items
 
 	def is_own_material(self, row):
 		if row.operation_row_id and self.operation_row_id:
