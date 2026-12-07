@@ -2079,10 +2079,20 @@ class TestPurchaseOrder(FrappeTestCase):
 		)
 
 	def test_material_request_ordered_qty_adds_up_each_subcontracted_purchase_order_row(self):
+		from erpnext.controllers.tests.test_subcontracting_controller import (
+			make_bom_for_subcontracted_items,
+			make_raw_materials,
+			make_service_items,
+			make_subcontracted_items,
+		)
 		from erpnext.stock.doctype.material_request.test_material_request import make_material_request
 
+		make_subcontracted_items()
+		make_raw_materials()
+		make_service_items()
+		make_bom_for_subcontracted_items()
 		material_request = make_material_request(
-			item_code="Subcontracted Item SA1", qty=20, material_request_type="Subcontracting"
+			item_code="Subcontracted Item SA1", qty=20, material_request_type="Purchase"
 		)
 		regular_po = create_purchase_order(item_code="Subcontracted Item SA1", qty=5, do_not_save=True)
 		subcontracted_po = create_purchase_order(
