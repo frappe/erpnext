@@ -1080,7 +1080,6 @@ def get_dashboard_info(party_type, party, loyalty_program=None):
 
 
 def get_customer_loyalty_points(customer: str, doctype: str) -> dict[str, list]:
-	"""Return the customer's live points per company, with one row for each program."""
 	allowed_companies = get_allowed_docs_for_doctype(get_user_permissions().get("Company", []), doctype)
 	rows = frappe.get_all(
 		"Loyalty Point Entry",

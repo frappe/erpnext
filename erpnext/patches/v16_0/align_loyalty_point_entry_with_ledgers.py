@@ -3,7 +3,6 @@ from frappe.model.utils.rename_field import rename_field
 
 
 def execute():
-	"""Make Loyalty Point Entry work like GL Entry and Stock Ledger Entry."""
 	rename_field("Loyalty Point Entry", "invoice_type", "voucher_type")
 	rename_field("Loyalty Point Entry", "invoice", "voucher_no")
 	label_entries()
@@ -11,11 +10,7 @@ def execute():
 
 
 def label_entries():
-	"""Label each row with its type.
-
-	Redemption rows stored the invoice's grand total as `purchase_amount`, so they counted as
-	tier spend. Set it to 0. `loyalty_points` does not change, so no balance changes.
-	"""
+	"""Redemption rows stored the invoice's grand total as purchase_amount, so set it to 0 to stop it counting as tier spend."""
 	lpe = frappe.qb.DocType("Loyalty Point Entry")
 	unlabelled = (lpe.entry_type.isnull()) | (lpe.entry_type == "")
 
@@ -36,6 +31,5 @@ def label_entries():
 
 
 def submit_entries():
-	"""Rows were saved as drafts. Ledger rows are submitted, so they can not be edited."""
 	lpe = frappe.qb.DocType("Loyalty Point Entry")
 	(frappe.qb.update(lpe).set(lpe.docstatus, 1).where(lpe.docstatus == 0)).run()
