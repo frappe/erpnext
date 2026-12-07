@@ -6690,6 +6690,24 @@ class TestDeliveryNote(ERPNextTestSuite):
 		self.assertEqual(flt(frappe.db.get_value("Delivery Note", dn.name, "per_billed"), 2), 51.11)
 		self.assertEqual(make_sales_invoice(dn.name).items[0].qty, 5)
 
+	def test_rate_adjustment_debit_note_qty_is_not_credited(self):
+		"""A return credits only the invoiced qty, not the qty a debit note repeats."""
+		dn = create_delivery_note(qty=10, rate=45)
+		si = make_sales_invoice(dn.name)
+		si.items[0].qty = 2
+		si.submit()
+		make_rate_adjustment_debit_note(si, rate=1).submit()
+
+		dn_return = make_sales_return(dn.name)
+		dn_return.items[0].qty = -5
+		dn_return.issue_credit_note = 1
+		dn_return.submit()
+
+		credited_qty = frappe.db.get_value(
+			"Sales Invoice Item", {"dn_detail": dn_return.items[0].name, "docstatus": 1}, "qty"
+		)
+		self.assertEqual(credited_qty, -2)
+
 	def test_rate_adjustment_debit_note_keeps_order_return_settled(self):
 		"""A debit note on an order invoice does not bill the order above its delivered qty."""
 		from erpnext.selling.doctype.sales_order.mapper import make_delivery_note
