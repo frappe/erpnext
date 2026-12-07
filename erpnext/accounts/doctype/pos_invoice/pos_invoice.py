@@ -661,6 +661,8 @@ class POSInvoice(SalesInvoice):
 			LoyaltyService(self).set_return_points()
 		elif self.redeem_loyalty_points and self.loyalty_points:
 			validate_loyalty_points(self, self.loyalty_points)
+		elif self.redeem_loyalty_points and self.loyalty_amount:
+			frappe.throw(_("Loyalty Points to redeem must be greater than 0."))
 
 		if (
 			self.redeem_loyalty_points
