@@ -10,6 +10,7 @@ from frappe.utils import add_days, cint, flt, getdate
 from erpnext.accounts.doctype.loyalty_point_entry.loyalty_point_entry import (
 	get_live_entries,
 	get_open_lots,
+	get_redemption_details,
 	make_entry,
 	make_reverse_loyalty_point_entries,
 )
@@ -170,15 +171,41 @@ class LoyaltyService:
 
 		points = self._get_points_to_reverse(earned.loyalty_points, "Earn Reversal")
 		rate = flt(earned.amount) / earned.loyalty_points if earned.loyalty_points else 0
-		# written even for 0 points, because the money returned lowers the spend that decides the tier
-		self._make_return_entry(
-			earned,
-			entry_type="Earn Reversal",
-			redeem_against=earned.name,
-			loyalty_points=-points,
-			purchase_amount=flt(doc.grand_total) - flt(doc.loyalty_amount),
-			amount=flt(-points * rate),
-		)
+		spend = flt(doc.grand_total) - flt(doc.loyalty_amount)
+		for lot, expiry_date, share in self._split_over_lots(earned, points):
+			self._make_return_entry(
+				earned,
+				entry_type="Earn Reversal",
+				redeem_against=lot,
+				expiry_date=expiry_date,
+				loyalty_points=-share,
+				purchase_amount=spend,
+				amount=flt(-share * rate),
+			)
+			# the money returned lowers the tier spend once, whatever the number of rows
+			spend = 0
+
+	def _split_over_lots(self, earned: dict, points: int) -> list[tuple]:
+		"""Return (lot, expiry date, points) to take back. A lot of None is a debt that never expires."""
+		redeemed = get_redemption_details(earned.customer, earned.loyalty_program, earned.company)
+		# the lot of the returned invoice goes first, also when expired: those points are already gone
+		own_points = min(points, max(cint(earned.loyalty_points + flt(redeemed.get(earned.name))), 0))
+		parts = [(earned.name, earned.expiry_date, own_points)] if own_points else []
+		points -= own_points
+
+		for lot in get_open_lots(
+			earned.customer, earned.loyalty_program, earned.company, self.doc.posting_date
+		):
+			share = cint(min(points, lot.available_points))
+			if lot.name != earned.name and share > 0:
+				parts.append((lot.name, lot.expiry_date, share))
+				points -= share
+
+		if points > 0:
+			parts.append((None, NO_EXPIRY_DATE, points))
+
+		# a row is needed even for 0 points, to record the money returned
+		return parts or [(earned.name, earned.expiry_date, 0)]
 
 	def _make_redeem_reversals(self, original_rows: list) -> None:
 		doc = self.doc
