@@ -1,7 +1,6 @@
 <script setup>
 import { computed, inject, ref } from "vue";
 import { Button, Dropdown } from "frappe-ui";
-import SectionHead from "./SectionHead.vue";
 import StageCard from "./StageCard.vue";
 import { __ } from "../../lib/api";
 import { isPackingModel, machineOf } from "../../lib/machines";
@@ -53,7 +52,7 @@ const addOptions = computed(() =>
 
 <template>
 	<section class="space-y-3">
-		<SectionHead :title="__('Process Stages')" />
+		<h2 class="text-lg-semibold text-ink-gray-8">{{ __("Process Stages") }}</h2>
 		<StageCard
 			v-for="(stage, i) in doc.stages"
 			:key="stage.operation_id || i"
