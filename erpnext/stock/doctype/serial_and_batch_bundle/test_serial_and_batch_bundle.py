@@ -2255,9 +2255,8 @@ class TestSerialandBatchBundle(FrappeTestCase):
 		from erpnext.stock.stock_ledger import NegativeStockError
 
 		item_code = "Test Cancel Inward Neg Batch Item"
-		ballast_batch, batch_no = self._setup_negative_batch_item(
-			item_code, ["TCINB-BALLAST-001", "TCINB-BATCH-001"]
-		)
+		ballast_batch, batch_no = "TCINB-BALLAST-001", "TCINB-BATCH-001"
+		self._setup_negative_batch_item(item_code, [ballast_batch, batch_no])
 		warehouse = "_Test Warehouse - _TC"
 
 		def make_entry(batch, qty, days, is_inward=True):
@@ -2284,7 +2283,8 @@ class TestSerialandBatchBundle(FrappeTestCase):
 
 	def test_batch_quantity_check_follows_ledger_order(self):
 		item_code = "Test Batch Check Ledger Order Item"
-		(batch_no,) = self._setup_negative_batch_item(item_code, ["TBCLO-BATCH-001"])
+		batch_no = "TBCLO-BATCH-001"
+		self._setup_negative_batch_item(item_code, [batch_no])
 		posting = {"posting_date": add_days(today(), -2), "posting_time": "10:00:00"}
 
 		# the issue's bundle is saved before the receipt at the same time is posted

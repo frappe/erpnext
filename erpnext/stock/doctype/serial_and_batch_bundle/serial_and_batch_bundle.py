@@ -1995,6 +1995,10 @@ class SerialandBatchBundle(Document):
 		self.check_future_entries_exists(is_cancelled=True)
 		self.validate_batch_inventory()
 
+		# removing a backdated inward entry can leave later entries negative
+		if self.type_of_transaction == "Inward":
+			self.validate_future_batch_quantity()
+
 	def validate_batch_inventory(self):
 		if not self.has_batch_no:
 			return
