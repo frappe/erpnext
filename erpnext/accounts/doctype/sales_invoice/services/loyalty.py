@@ -112,6 +112,55 @@ class LoyaltyService:
 		if make_reverse_loyalty_point_entries(doc.doctype, doc.name):
 			self._set_loyalty_program_tier()
 
+	def is_return_of_invoice(self) -> bool:
+		return bool(self.doc.is_return and self.doc.return_against)
+
+	def set_return_points(self) -> None:
+		doc = self.doc
+		redeemed = self._get_original_points("Redeem")
+		if not redeemed and not doc.redeem_loyalty_points:
+			return
+
+		original = frappe.db.get_value(
+			doc.doctype,
+			doc.return_against,
+			[
+				"grand_total",
+				"loyalty_points",
+				"loyalty_amount",
+				"loyalty_redemption_account",
+				"loyalty_redemption_cost_center",
+			],
+			as_dict=True,
+		)
+		returned_share = min(abs(flt(doc.grand_total)) / flt(original.grand_total), 1) if redeemed else 0
+		points = cint(flt(-redeemed * returned_share, 0))
+
+		doc.redeem_loyalty_points = cint(bool(points))
+		doc.loyalty_points = -points
+		doc.loyalty_amount = (
+			flt(-points * original.loyalty_amount / original.loyalty_points, doc.precision("loyalty_amount"))
+			if points
+			else 0
+		)
+		doc.loyalty_redemption_account = original.loyalty_redemption_account
+		doc.loyalty_redemption_cost_center = original.loyalty_redemption_cost_center
+		# the money to refund is the total less the points given back
+		doc.calculate_taxes_and_totals()
+
+	def _get_original_points(self, entry_type: str) -> int:
+		rows = frappe.get_all(
+			"Loyalty Point Entry",
+			filters={
+				"voucher_type": self.doc.doctype,
+				"voucher_no": self.doc.return_against,
+				"entry_type": entry_type,
+				"is_cancelled": 0,
+			},
+			pluck="loyalty_points",
+		)
+		return sum(rows)
+
 	def apply_loyalty_points(self) -> None:
 		doc = self.doc
 		lots = get_open_lots(doc.customer, doc.loyalty_program, doc.company, doc.posting_date)
