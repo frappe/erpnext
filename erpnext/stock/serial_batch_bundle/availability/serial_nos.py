@@ -130,12 +130,14 @@ def get_reserved_serial_nos_in_stock(filters, fields, order_by, kwargs, reserved
 
 
 def set_batch_filter(filters, kwargs):
-	if not kwargs.get("batches"):
+	batches = kwargs.get("batches")
+	if not batches:
 		return True
 
-	batches = get_non_expired_batches(kwargs.get("batches"))
-	if not batches:
-		return False
+	if not kwargs.get("include_expired_batches"):
+		batches = get_non_expired_batches(batches)
+		if not batches:
+			return False
 
 	filters["batch_no"] = ("in", batches)
 	return True
