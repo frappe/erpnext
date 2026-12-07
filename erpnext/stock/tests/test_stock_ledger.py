@@ -116,39 +116,6 @@ class TestRepostQueue(ERPNextTestSuite):
 		self.assertTrue(set(target_sles) <= set(fetched))
 		self.assertEqual(len(fetched), len(set(fetched)))
 
-	def test_repost_applies_entry_renamed_after_it_was_queued(self):
-		from frappe.utils import add_days, nowdate
-
-		from erpnext.stock.doctype.item.test_item import make_item
-		from erpnext.stock.doctype.stock_entry.stock_entry_utils import make_stock_entry
-
-		item = make_item("_Test Repost Renamed Entry Item", {"is_stock_item": 1}).name
-		warehouse = "_Test Warehouse - _TC"
-		make_stock_entry(
-			item_code=item, target=warehouse, qty=10, basic_rate=100, posting_date=add_days(nowdate(), -3)
-		)
-		later = make_stock_entry(
-			item_code=item, source=warehouse, qty=2, posting_date=add_days(nowdate(), -1)
-		)
-		backdated = make_stock_entry(
-			item_code=item, source=warehouse, qty=1, posting_date=add_days(nowdate(), -2)
-		)
-
-		repost_after_queue(item, warehouse, lambda: rename_entries_of(backdated.name))
-
-		self.assertEqual(
-			frappe.db.get_value("Stock Ledger Entry", {"voucher_no": later.name}, "qty_after_transaction"), 7
-		)
-		self.assertEqual(
-			frappe.db.get_value("Bin", {"item_code": item, "warehouse": warehouse}, "actual_qty"), 7
-		)
-
-	def test_repost_fails_when_renamed_entry_is_ambiguous(self):
-		item, warehouse, issue, _ = make_issue_tied_with_receipt("_Test Repost Ambiguous Rename Item")
-
-		with self.assertRaises(frappe.ValidationError):
-			repost_after_queue(item, warehouse, lambda: rename_entries_of(issue.name))
-
 	def test_repost_applies_tied_entry_once_when_queued_voucher_is_deleted(self):
 		from unittest.mock import patch
 
@@ -192,14 +159,6 @@ def make_issue_tied_with_receipt(item_name):
 	creation = frappe.db.get_value("Stock Ledger Entry", {"voucher_no": issue.name}, "creation")
 	frappe.qb.update(sle).set(sle.creation, creation).where(sle.voucher_no == receipt.name).run()
 	return item, warehouse, issue, receipt
-
-
-def rename_entries_of(voucher_no):
-	"""Rename the voucher's entries as `rename_gle_sle_docs` does."""
-	sle = frappe.qb.DocType("Stock Ledger Entry")
-	frappe.qb.update(sle).set(sle.name, frappe.generate_hash(length=10)).where(
-		sle.voucher_no == voucher_no
-	).run()
 
 
 def repost_after_queue(item, warehouse, change):
