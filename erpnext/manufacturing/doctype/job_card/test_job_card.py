@@ -2553,12 +2553,16 @@ class TestJobCard(FrappeTestCase):
 		workstation = make_jc_review_workstation()
 		first_operation = make_jc_review_operation(workstation)
 		second_operation = make_jc_review_operation(workstation)
-		raw_material = make_jc_review_item()
-		make_stock_entry(item_code=raw_material, target="_Test Warehouse - _TC", qty=30, basic_rate=100)
+		short_moved, fully_moved = make_jc_review_item(), make_jc_review_item()
+		for item_code in (short_moved, fully_moved):
+			make_stock_entry(item_code=item_code, target="_Test Warehouse - _TC", qty=30, basic_rate=100)
 
 		wo = make_jc_review_work_order(
 			make_jc_review_item(),
-			[{"item_code": raw_material, "qty": 3, "operation": second_operation}],
+			[
+				{"item_code": short_moved, "qty": 3, "operation": second_operation},
+				{"item_code": fully_moved, "qty": 2, "operation": second_operation},
+			],
 			[
 				{
 					"operation": first_operation,
@@ -2582,7 +2586,8 @@ class TestJobCard(FrappeTestCase):
 
 		transfer = frappe.get_doc(make_stock_entry_from_jc(second.name))
 		transfer.fg_completed_qty = 8
-		transfer.items[0].qty = 24
+		for row in transfer.items:
+			row.qty = 24 if row.item_code == short_moved else 20
 		transfer.submit()
 
 		second.reload()
@@ -2590,7 +2595,10 @@ class TestJobCard(FrappeTestCase):
 		second.save()
 		second.submit()
 
-		self.assertEqual((second.for_quantity, second.items[0].required_qty), (8, 24))
+		required_qty = {row.item_code: row.required_qty for row in second.items}
+		self.assertEqual(
+			(second.for_quantity, required_qty[short_moved], required_qty[fully_moved]), (8, 24, 20)
+		)
 
 	@ERPNextTestSuite.change_settings("Manufacturing Settings", {"disable_capacity_planning": 1})
 >>>>>>> c9ca93b (test: submit a Job Card lowered by a previous operation's loss after moving its share)
