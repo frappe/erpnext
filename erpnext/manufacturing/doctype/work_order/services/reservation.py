@@ -439,6 +439,7 @@ class WorkOrderStockReservation:
 		return (
 			(item.item_code == self.doc.production_item)
 			& (wo.docstatus == 1)
+			& (wo.status != "Closed")
 			& (wo.production_plan == self.doc.production_plan)
 			& (IfNull(wo.production_plan_sub_assembly_item, "") != self.doc.production_plan_sub_assembly_item)
 		)
