@@ -37,6 +37,7 @@ from erpnext.controllers.accounts_controller import validate_account_head
 from erpnext.controllers.selling_controller import SellingController
 from erpnext.setup.doctype.company.company import update_company_current_month_sales
 from erpnext.stock.doctype.delivery_note.services.billing_status import (
+	is_rate_adjustment,
 	update_billed_amount_based_on_so,
 	update_billing_percentage_of_returns,
 )
@@ -288,8 +289,7 @@ class SalesInvoice(SellingController):
 				"keyword": "Billed",
 				"overflow_type": "billing",
 				"billing_flag": "update_billed_amount_in_sales_order",
-				"extra_cond": """ and exists(select name from `tabSales Invoice`
-				where name=`tabSales Invoice Item`.parent and (is_return=0 or update_billed_amount_in_sales_order=1))""",
+				"extra_cond": get_order_billing_condition(),
 			}
 		]
 		self.closed_source_links = [
@@ -1350,6 +1350,20 @@ class SalesInvoice(SellingController):
 		if self.has_subcontracted:
 			self.update_stock = 0
 		return self.has_subcontracted
+
+
+def get_order_billing_condition() -> str:
+	"""Status updater condition for invoices that count toward the Sales Order's billed amount."""
+	invoice = frappe.qb.DocType("Sales Invoice")
+	invoice_item = frappe.qb.DocType("Sales Invoice Item")
+	bills_order = (
+		frappe.qb.from_(invoice)
+		.select(invoice.name)
+		.where(invoice.name == invoice_item.parent)
+		.where((invoice.is_return == 0) | (invoice.update_billed_amount_in_sales_order == 1))
+		.where(~is_rate_adjustment(invoice))
+	)
+	return f" and exists({bills_order})"
 
 
 def get_list_context(context=None):
