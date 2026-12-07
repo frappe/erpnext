@@ -2452,10 +2452,7 @@ class JobCard(Document):
 			}
 		)
 
-		ste.make_stock_entry()
-		ste.stock_entry.flags.ignore_mandatory = True
-		if not self.is_cost_carried_forward:
-			self.add_costs_and_secondary_items(ste.stock_entry)
+		self.populate_manufacture_stock_entry(ste)
 
 		if auto_submit:
 			ste.stock_entry.submit()
@@ -2468,15 +2465,19 @@ class JobCard(Document):
 
 		return ste.stock_entry.as_dict()
 
-	def add_costs_and_secondary_items(self, stock_entry):
+	def populate_manufacture_stock_entry(self, ste):
+		ste.make_stock_entry()
+		ste.stock_entry.flags.ignore_mandatory = True
+		if self.is_cost_carried_forward:
+			return
+
 		wo_doc = frappe.get_doc("Work Order", self.work_order)
 		# the stored cost may predate the current costing
 		wo_doc.calculate_operating_cost()
-		add_additional_cost(stock_entry, wo_doc, self)
-
-		stock_entry.pro_doc = frappe.get_doc("Work Order", self.work_order)
-		stock_entry.set_secondary_items_from_job_card()
-		for row in stock_entry.items:
+		add_additional_cost(ste.stock_entry, wo_doc, self)
+		ste.stock_entry.pro_doc = frappe.get_doc("Work Order", self.work_order)
+		ste.stock_entry.set_secondary_items_from_job_card()
+		for row in ste.stock_entry.items:
 			if (row.secondary_item_type or row.valuation_type) and not row.t_warehouse:
 				row.t_warehouse = self.target_warehouse
 
