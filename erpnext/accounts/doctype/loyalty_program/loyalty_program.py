@@ -223,7 +223,7 @@ def validate_desk_access(customer: str | None) -> None:
 		frappe.has_permission("Customer", doc=customer, throw=True)
 
 
-def validate_loyalty_points(ref_doc, points_to_redeem):
+def validate_loyalty_points(ref_doc, points_to_redeem, ignore_permissions=False):
 	if points_to_redeem and not is_loyalty_program_enabled():
 		frappe.throw(
 			_(
@@ -249,15 +249,16 @@ def validate_loyalty_points(ref_doc, points_to_redeem):
 		if points_to_redeem < 0:
 			frappe.throw(_("Loyalty Points to redeem must be greater than 0."))
 
-		loyalty_program_details = get_loyalty_program_details_with_points(
-			ref_doc.customer, loyalty_program, posting_date, ref_doc.company
-		)
+		# a portal user has no read access on Customer; the caller has checked that the order is theirs
+		if not ignore_permissions:
+			frappe.has_permission("Customer", doc=ref_doc.customer, throw=True)
+
+		program = frappe.get_cached_doc("Loyalty Program", loyalty_program)
+		balance = get_loyalty_details(ref_doc.customer, loyalty_program, posting_date, ref_doc.company)
 
 		lots = get_open_lots(ref_doc.customer, loyalty_program, ref_doc.company, posting_date)
 		# the balance of a past date can hold points that a later invoice has already spent
-		available_points = min(
-			flt(loyalty_program_details.loyalty_points), sum(lot.available_points for lot in lots)
-		)
+		available_points = min(flt(balance.get("loyalty_points")), sum(lot.available_points for lot in lots))
 		if points_to_redeem > available_points:
 			frappe.throw(_("You don't have enough Loyalty Points to redeem"))
 
@@ -278,10 +279,10 @@ def validate_loyalty_points(ref_doc, points_to_redeem):
 		if ref_doc.doctype == "Sales Invoice":
 			ref_doc.loyalty_program = loyalty_program
 			if not ref_doc.loyalty_redemption_account:
-				ref_doc.loyalty_redemption_account = loyalty_program_details.expense_account
+				ref_doc.loyalty_redemption_account = program.expense_account
 
 			if not ref_doc.loyalty_redemption_cost_center:
-				ref_doc.loyalty_redemption_cost_center = loyalty_program_details.cost_center
+				ref_doc.loyalty_redemption_cost_center = program.cost_center
 
 		elif ref_doc.doctype == "Sales Order":
 			return loyalty_amount
