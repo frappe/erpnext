@@ -3,13 +3,11 @@
 import unittest
 
 import frappe
-from frappe.model.naming import parse_naming_series
 from frappe.utils import flt
 
 from erpnext.accounts.doctype.account_closing_balance.account_closing_balance import (
 	set_amount_in_reporting_currency,
 )
-from erpnext.accounts.doctype.gl_entry.gl_entry import rename_gle_sle_docs
 from erpnext.accounts.doctype.journal_entry.test_journal_entry import make_journal_entry
 from erpnext.accounts.general_ledger import make_round_off_gle
 from erpnext.tests.utils import ERPNextTestSuite
@@ -124,6 +122,7 @@ class TestGLEntry(ERPNextTestSuite):
 		self.assertEqual(round_off_gle.credit, 0)
 		self.assertEqual(flt(sum(d.debit - d.credit for d in gl_map), 2), 0)
 
+<<<<<<< HEAD
 	def test_rename_entries(self):
 		je = make_journal_entry(
 			"_Test Account Cost for Goods Sold - _TC", "_Test Bank - _TC", 100, submit=True
@@ -166,6 +165,8 @@ class TestGLEntry(ERPNextTestSuite):
 		)[0][0]
 		self.assertEqual(old_naming_series_current_value + 2, new_naming_series_current_value)
 
+=======
+>>>>>>> c05bcbf (fix(accounts): stop renaming GL entries after insert)
 	def test_validate_account_party_type(self):
 		jv = make_journal_entry(
 			"_Test Account Cost for Goods Sold - _TC",
