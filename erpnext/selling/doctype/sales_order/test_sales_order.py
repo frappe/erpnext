@@ -5007,6 +5007,19 @@ class TestSalesOrder(ERPNextTestSuite):
 		so.items = []
 		self.assertRaises(frappe.MandatoryError, so.insert)
 
+	def test_rate_adjustment_debit_note_does_not_bill_qty(self):
+		"""A debit note changes the rate of invoiced units, so the rest of the order stays to bill."""
+		from erpnext.stock.doctype.delivery_note.test_delivery_note import make_rate_adjustment_debit_note
+
+		so = make_sales_order(qty=10, rate=45)
+		si = make_sales_invoice(so.name)
+		si.items[0].qty = 5
+		si.submit()
+
+		make_rate_adjustment_debit_note(si, rate=1).submit()
+
+		self.assertEqual(make_sales_invoice(so.name).items[0].qty, 5)
+
 
 def compare_payment_schedules(doc, doc1, doc2):
 	for index, schedule in enumerate(doc1.get("payment_schedule")):
