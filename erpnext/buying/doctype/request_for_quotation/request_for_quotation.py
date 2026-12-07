@@ -246,14 +246,7 @@ class RequestforQuotation(BuyingController):
 				rfq_supplier.save()
 
 	def get_link(self):
-		# RFQ link for supplier portal
-		route = frappe.db.get_value(
-			"Portal Menu Item", {"reference_doctype": "Request for Quotation"}, ["route"]
-		)
-		if not route:
-			frappe.throw(_("Please add Request for Quotation to the sidebar in Portal Settings."))
-
-		return get_url(f"{route}/{self.name}")
+		return get_url(f"/rfq/{self.name}")
 
 	def update_supplier_part_no(self, supplier):
 		self.vendor = supplier
@@ -465,19 +458,9 @@ def can_link_portal_user(user, supplier):
 
 @frappe.whitelist(methods=["POST"])
 def send_supplier_emails(rfq_name: str):
-	check_portal_enabled("Request for Quotation")
 	rfq = frappe.get_doc("Request for Quotation", rfq_name, check_permission="write")
 	if rfq.docstatus == 1:
 		rfq.send_to_supplier()
-
-
-def check_portal_enabled(reference_doctype):
-	if not frappe.db.get_value("Portal Menu Item", {"reference_doctype": reference_doctype}, "enabled"):
-		frappe.throw(
-			_(
-				"Access to Request for Quotation from the portal is disabled. To allow access, enable it in Portal Settings."
-			)
-		)
 
 
 def get_list_context(context=None):
@@ -490,7 +473,6 @@ def get_list_context(context=None):
 			"show_search": True,
 			"no_breadcrumbs": True,
 			"title": _("Request for Quotation"),
-			"list_template": "templates/includes/list/list.html",
 		}
 	)
 	return list_context

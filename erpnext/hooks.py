@@ -170,7 +170,6 @@ website_context = {
 
 # nosemgrep
 website_route_rules = [
-	{"from_route": "/rfq", "to_route": "Request for Quotation"},
 	{
 		"from_route": "/rfq/<path:name>",
 		"to_route": "rfq",
@@ -190,15 +189,6 @@ standard_navbar_items = [
 		"is_standard": 1,
 		"condition": "eval: frappe.boot.sysdefaults.demo_company && frappe.boot.sysdefaults.demo_company.length > 0",
 		"icon": "trash",
-	},
-]
-
-standard_portal_menu_items = [
-	{
-		"title": "Request for Quotations",
-		"route": "/rfq",
-		"reference_doctype": "Request for Quotation",
-		"role": "Supplier",
 	},
 ]
 
