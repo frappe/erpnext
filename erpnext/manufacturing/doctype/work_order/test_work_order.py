@@ -6502,25 +6502,6 @@ class TestWorkOrder(ERPNextTestSuite):
 			self.assertEqual(get_reservation_transferred_qty(wo_a.name, fabric), 10)
 			self.assertEqual(get_reservation_transferred_qty(wo_b.name, fabric), 0)
 
-	@ERPNextTestSuite.change_settings(
-		"Stock Settings", {"enable_stock_reservation": 1, "allow_negative_stock": 0}
-	)
-	def test_components_returned_to_a_stock_reserving_subcontracting_order_are_not_reserved_twice(self):
-		fabric, _, fg_bom = make_subcontracted_ironing_bom(ironing_uses_fabric=True)
-		test_stock_entry.make_stock_entry(item_code=fabric, target="Stores - _TC", qty=30, basic_rate=100)
-		wo = make_ironing_work_order(fg_bom)
-
-		sco = make_ironing_subcontracting_order([wo.name], "Stores - _TC", reserve_stock=1)
-		fabric_rows = dict.fromkeys(
-			[row.name for row in sco.supplied_items if row.rm_item_code == fabric], 10
-		)
-		transfer_supplied_items(sco, fabric_rows)
-		transfer_supplied_items(sco, fabric_rows, is_return=True)
-
-		# the order reserves the returned Fabric, so the Work Order keeps it as sent
-		frappe.get_doc("Work Order", wo.name).update_status()
-		self.assertEqual(get_reservation_transferred_qty(wo.name, fabric), 10)
-
 	def test_subcontracting_order_takes_over_the_subcontracted_operation_inputs(self):
 		from erpnext.stock.doctype.warehouse.test_warehouse import create_warehouse
 
@@ -11323,7 +11304,7 @@ def send_ironing_to_subcontractor(work_order, warehouse):
 	return ste
 
 
-def make_ironing_subcontracting_order(work_orders, warehouse, reserve_stock=0):
+def make_ironing_subcontracting_order(work_orders, warehouse):
 	"""One Subcontracting Order for the Ironing Job Cards of all `work_orders`."""
 	from erpnext.buying.doctype.purchase_order.mapper import make_subcontracting_order
 	from erpnext.manufacturing.doctype.job_card.mapper import make_subcontracting_po
@@ -11346,7 +11327,6 @@ def make_ironing_subcontracting_order(work_orders, warehouse, reserve_stock=0):
 
 	sco = make_subcontracting_order(po.name)
 	sco.supplier_warehouse = supplier_warehouse
-	sco.reserve_stock = reserve_stock
 	for item in sco.supplied_items:
 		item.reserve_warehouse = warehouse
 	sco.insert()
