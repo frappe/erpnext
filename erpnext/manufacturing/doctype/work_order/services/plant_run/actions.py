@@ -326,12 +326,6 @@ def submit_quality_inspection(job_card, readings):
 	):
 		return
 
-	template = job_card.quality_inspection_template or frappe.get_cached_value(
-		"Operation", job_card.operation, "quality_inspection_template"
-	)
-	if not template:
-		frappe.throw(_("No Quality Inspection Template is configured for this operation."))
-
 	inspection = frappe.new_doc("Quality Inspection")
 	inspection.update(
 		{
@@ -340,7 +334,7 @@ def submit_quality_inspection(job_card, readings):
 			"reference_name": job_card.name,
 			"item_code": job_card.finished_good or job_card.production_item,
 			"bom_no": job_card.bom_no,
-			"quality_inspection_template": template,
+			"quality_inspection_template": job_card.quality_inspection_template,
 			"sample_size": 1,
 			"inspected_by": frappe.session.user,
 		}
