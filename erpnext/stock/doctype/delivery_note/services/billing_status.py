@@ -9,6 +9,7 @@ from frappe.desk.notifications import clear_doctype_notifications
 from frappe.query_builder import Case
 from frappe.query_builder.functions import Abs, IfNull, Sum
 from frappe.utils import flt
+from pypika.terms import ExistsCriterion
 
 from erpnext.controllers.item_close import validate_parent_reopen
 
@@ -489,8 +490,18 @@ def update_billed_amount_based_on_so(so_detail: str, update_modified: bool = Tru
 
 
 def is_rate_adjustment(invoice):
-	"""Match debit notes that change the rate of an earlier invoice and bill no qty."""
-	return (invoice.is_debit_note == 1) & invoice.return_against.isnotnull() & (invoice.return_against != "")
+	"""Match rate adjustment debit notes and their credit notes, which bill no qty."""
+	debit_note = frappe.qb.DocType("Sales Invoice").as_("debit_note")
+	credits_rate_adjustment = ExistsCriterion(
+		frappe.qb.from_(debit_note)
+		.select(debit_note.name)
+		.where((debit_note.name == invoice.return_against) & is_rate_adjustment_debit_note(debit_note))
+	)
+	return is_rate_adjustment_debit_note(invoice) | ((invoice.is_return == 1) & credits_rate_adjustment)
+
+
+def is_rate_adjustment_debit_note(invoice):
+	return (invoice.is_debit_note == 1) & (IfNull(invoice.return_against, "") != "")
 
 
 def get_invoiced_qty_against_dn(
