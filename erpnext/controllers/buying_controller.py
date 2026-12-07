@@ -3,11 +3,12 @@
 
 
 import json
+from collections import defaultdict
 
 import frappe
 from frappe import ValidationError, _, msgprint
 from frappe.contacts.doctype.address.address import render_address
-from frappe.query_builder.functions import Abs, Sum
+from frappe.query_builder.functions import Abs, Coalesce, Sum
 from frappe.utils import cint, flt, format_date, get_link_to_form, getdate
 from frappe.utils.data import nowtime
 
@@ -206,18 +207,23 @@ class BuyingController(SubcontractingController):
 			if not bundle_ids:
 				return
 
+			received_batch_qty = self.get_received_batch_qty()
 			for item in self.get("items"):
-				reference = item.get(field) or item.get("delivery_note_packed_item")
+				reference = self.get_delivered_row(item)
 				if reference and not item.serial_and_batch_bundle and bundle_ids.get(reference):
-					item.serial_and_batch_bundle = self.make_accepted_package(item, bundle_ids.get(reference))
+					item.serial_and_batch_bundle = self.make_accepted_package(
+						item, bundle_ids.get(reference), received_batch_qty.get(reference)
+					)
 
 				elif item.serial_and_batch_bundle:
 					self.resize_package(item, "serial_and_batch_bundle", "qty")
 
 				if reference and bundle_ids.get(reference):
-					self.set_rejected_package(item, bundle_ids.get(reference))
+					self.set_rejected_package(
+						item, bundle_ids.get(reference), received_batch_qty.get(reference)
+					)
 
-	def make_accepted_package(self, row, package) -> str:
+	def make_accepted_package(self, row, package, received_batch_qty=None) -> str:
 		"""Package of the material the row accepts.
 
 		A row that rejects nothing keeps the package of the in-transit warehouse it came out of. A
@@ -233,6 +239,7 @@ class BuyingController(SubcontractingController):
 				type_of_transaction="Outward",
 				do_not_submit=True,
 				qty=get_stock_qty(row, row.qty),
+				exclude_batch_qty=received_batch_qty,
 			)
 
 		if not flt(row.stock_qty):
@@ -245,7 +252,66 @@ class BuyingController(SubcontractingController):
 			do_not_submit=True,
 			qty=get_stock_qty(row, row.qty),
 			exclude_serial_nos=self.get_rejected_serial_nos(row),
+			exclude_batch_qty=received_batch_qty,
 		)
+
+	def get_delivered_row(self, row) -> str | None:
+		field = "delivery_note_item" if self.doctype == "Purchase Receipt" else "sales_invoice_item"
+		return row.get(field) or row.get("delivery_note_packed_item")
+
+	def get_received_batch_qty(self) -> dict:
+		"""Batch qty that the other receipts of each delivered row, net of their returns, took out of
+		transit, by delivered row. One query for the receipt, on the item and warehouse index."""
+		rows = [d for d in self.get("items") if d.get("from_warehouse") and self.get_delivered_row(d)]
+		if not rows:
+			return {}
+
+		if self.doctype == "Purchase Receipt":
+			reference_fields, return_field = (
+				("delivery_note_item", "delivery_note_packed_item"),
+				"purchase_receipt_item",
+			)
+		else:
+			reference_fields, return_field = ("sales_invoice_item",), "purchase_invoice_item"
+
+		received = frappe.qb.DocType(rows[0].doctype)
+		original = frappe.qb.DocType(rows[0].doctype).as_("original")
+		delivered_row = Coalesce(
+			*[original[f] for f in reference_fields], *[received[f] for f in reference_fields]
+		)
+
+		sle = frappe.qb.DocType("Stock Ledger Entry")
+		entry = frappe.qb.DocType("Serial and Batch Entry")
+		query = (
+			frappe.qb.from_(sle)
+			.inner_join(entry)
+			.on(entry.parent == sle.serial_and_batch_bundle)
+			.inner_join(received)
+			.on(received.name == sle.voucher_detail_no)
+			.left_join(original)
+			.on(original.name == received[return_field])
+			.select(delivered_row, entry.batch_no, Sum(entry.qty))
+			.where(
+				sle.item_code.isin({d.item_code for d in rows})
+				& sle.warehouse.isin({d.from_warehouse for d in rows})
+				& (sle.voucher_type == self.doctype)
+				& (sle.voucher_no != self.name)
+				& (sle.is_cancelled == 0)
+				& delivered_row.isin({self.get_delivered_row(d) for d in rows})
+				& entry.batch_no.isnotnull()
+				& entry.serial_no.isnull()
+			)
+			.groupby(delivered_row, entry.batch_no)
+		)
+		if frappe.db.db_type == "mariadb":
+			query = query.force_index("item_code_warehouse_posting_datetime_creation_index")
+
+		received_batch_qty = defaultdict(dict)
+		for reference, batch_no, qty in query.run():
+			if flt(qty) < 0:
+				received_batch_qty[reference][batch_no] = -flt(qty)
+
+		return received_batch_qty
 
 	def get_delivered_package(self, row) -> str | None:
 		"""Package of the material the delivery note put in the in-transit warehouse."""
@@ -294,7 +360,7 @@ class BuyingController(SubcontractingController):
 			)
 		)
 
-	def set_rejected_package(self, row, package) -> None:
+	def set_rejected_package(self, row, package, received_batch_qty=None) -> None:
 		"""Package of the material the row rejects.
 
 		A receipt from an internal supplier builds no package for it on its own, so rejected material
@@ -323,6 +389,8 @@ class BuyingController(SubcontractingController):
 				do_not_submit=True,
 				qty=get_stock_qty(row, row.rejected_qty),
 				exclude_serial_nos=self.get_accepted_serial_nos(row),
+				exclude_batch_qty=None if rejected_package else received_batch_qty,
+				from_last_entry=True,
 			)
 			frappe.db.set_value("Serial and Batch Bundle", new_package, "is_rejected", 1)
 
@@ -384,6 +452,7 @@ class BuyingController(SubcontractingController):
 		if not (self.get("is_internal_supplier") and self.is_stock_receipt()) or self.is_return:
 			return
 
+		received_batch_qty = None
 		for row in self.get("items"):
 			package = row.get("serial_and_batch_bundle")
 			if not package:
@@ -411,7 +480,12 @@ class BuyingController(SubcontractingController):
 			else:
 				source = package
 
-			row.serial_and_batch_bundle = self.make_accepted_package(row, source)
+			if received_batch_qty is None:
+				received_batch_qty = self.get_received_batch_qty()
+
+			row.serial_and_batch_bundle = self.make_accepted_package(
+				row, source, received_batch_qty.get(self.get_delivered_row(row))
+			)
 			frappe.delete_doc("Serial and Batch Bundle", package, force=True, ignore_permissions=True)
 
 	def get_internal_transfer_qty(self, row) -> float:
