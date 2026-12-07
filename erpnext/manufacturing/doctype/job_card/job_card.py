@@ -1660,9 +1660,23 @@ class JobCard(Document):
 		return flt(result[0][0]) if result and result[0][0] else 0
 
 	def has_short_transferred_material(self):
+		"""A row transferred below its Required Qty, or a material of the operation with no row."""
 		if not (self.work_order and flt(self.for_quantity)):
 			return False
 
+		items = frappe.get_all(
+			"Job Card Item",
+			filters={"parent": self.name, "parenttype": "Job Card"},
+			fields=["item_code", "required_qty", "transferred_qty"],
+		)
+		precision = self.precision("transferred_qty", "items")
+		if any(flt(item.transferred_qty, precision) < flt(item.required_qty, precision) for item in items):
+			return True
+
+		return self.has_missing_material({item.item_code for item in items})
+
+	def has_missing_material(self, item_codes):
+		"""Whether the card has no row for a material of its operation that it has a share of."""
 		wo_qty = self.get_work_order_qty_details().operation_qty
 		if not wo_qty:
 			return False
@@ -1672,23 +1686,15 @@ class JobCard(Document):
 			filters={"parent": self.work_order, "parenttype": "Work Order"},
 			fields=["item_code", "required_qty", "operation", "operation_row_id"],
 		)
-		transferred = dict(
-			frappe.get_all(
-				"Job Card Item",
-				filters={"parent": self.name, "parenttype": "Job Card"},
-				fields=["item_code", "transferred_qty"],
-				as_list=True,
-			)
-		)
+		missing = [row for row in wo_items if self.is_own_material(row) and row.item_code not in item_codes]
+		if not missing:
+			return False
+
 		other_job_cards_qty = self.get_other_job_cards_qty()
-		precision = self.precision("transferred_qty", "items")
-		for row in wo_items:
-			if not self.is_own_material(row):
-				continue
-			expected = self.get_required_qty(row, wo_qty, other_job_cards_qty)
-			if flt(transferred.get(row.item_code), precision) < flt(expected, precision):
-				return True
-		return False
+		precision = self.precision("required_qty", "items")
+		return any(
+			flt(self.get_required_qty(row, wo_qty, other_job_cards_qty), precision) > 0 for row in missing
+		)
 
 	def is_own_material(self, row):
 		if row.operation_row_id and self.operation_row_id:
