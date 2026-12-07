@@ -194,29 +194,13 @@ class CarriedCost:
 		return frappe.get_all(
 			"Work Order Operation",
 			filters={"parent": self.doc.work_order, "parenttype": "Work Order"},
-			fields=["name", "operation", "idx", "sequence_id", "finished_good"],
-		)
-
-	@cached_property
-	def losses(self):
-		job_card = frappe.qb.DocType("Job Card")
-		return dict(
-			(
-				frappe.qb.from_(job_card)
-				.select(job_card.operation_id, Sum(job_card.process_loss_qty))
-				.where(
-					(job_card.work_order == self.doc.work_order)
-					& (job_card.docstatus == 1)
-					& (job_card.is_corrective_job_card == 0)
-				)
-				.groupby(job_card.operation_id)
-			).run()
+			fields=["name", "operation", "idx", "sequence_id", "finished_good", "process_loss_qty"],
 		)
 
 	def get_later_loss(self, operation_id):
 		sequence = {row.name: cint(row.sequence_id) or row.idx for row in self.operations}
 		return sum(
-			flt(self.losses.get(row.name))
+			flt(row.process_loss_qty)
 			for row in self.operations
 			if not row.finished_good and sequence[row.name] > sequence.get(operation_id, 0)
 		)
