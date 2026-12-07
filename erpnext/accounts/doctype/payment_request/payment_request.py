@@ -1142,7 +1142,10 @@ def apply_loyalty_points(sales_order, loyalty_points: int) -> float:
 
 
 def validate_loyalty_points_used_in_other_orders(sales_order, loyalty_points: int):
-	from erpnext.accounts.doctype.loyalty_program.loyalty_program import get_loyalty_details
+	from erpnext.accounts.doctype.loyalty_program.loyalty_program import (
+		get_loyalty_details,
+		validate_points_not_held_by_orders,
+	)
 
 	loyalty_program = frappe.db.get_value("Customer", sales_order.customer, "loyalty_program")
 	available_points = cint(
@@ -1150,30 +1153,7 @@ def validate_loyalty_points_used_in_other_orders(sales_order, loyalty_points: in
 			"loyalty_points"
 		)
 	)
-
-	so = frappe.qb.DocType("Sales Order")
-	points_in_other_orders = (
-		frappe.qb.from_(so)
-		.select(Sum(so.loyalty_points))
-		.where(
-			(so.customer == sales_order.customer)
-			& (so.company == sales_order.company)
-			& (so.order_type == "Shopping Cart")
-			& (so.docstatus == 1)
-			& (so.per_billed == 0)
-			& (so.status != "Closed")
-			& (so.name != sales_order.name)
-		)
-		.run()[0][0]
-	)
-
-	free_points = max(available_points - cint(points_in_other_orders), 0)
-	if loyalty_points > free_points:
-		frappe.throw(
-			_(
-				"Only {0} Loyalty Points of Customer {1} are free. The other points are used in open Shopping Cart orders."
-			).format(free_points, sales_order.customer)
-		)
+	validate_points_not_held_by_orders(sales_order, loyalty_points, available_points, {sales_order.name})
 
 
 def apply_payment_references(pr, payment_reference):

@@ -142,7 +142,8 @@ def get_loyalty_point_entries(customer, loyalty_program, company, expiry_date=No
 	if not expiry_date:
 		expiry_date = today()
 
-	return frappe.get_all(
+	# a locking read: a second redemption waits for the first, then sees its rows
+	return frappe.qb.get_query(
 		"Loyalty Point Entry",
 		filters={
 			"customer": customer,
@@ -161,23 +162,28 @@ def get_loyalty_point_entries(customer, loyalty_program, company, expiry_date=No
 			"voucher_type",
 			"voucher_no",
 		],
-		order_by="expiry_date",
-	)
+		order_by="expiry_date asc",
+		for_update=True,
+	).run(as_dict=True)
 
 
 def get_redemption_details(customer, loyalty_program, company):
-	return frappe._dict(
-		frappe.get_all(
-			"Loyalty Point Entry",
-			filters={
-				"customer": customer,
-				"loyalty_program": loyalty_program,
-				"loyalty_points": ["<", 0],
-				"company": company,
-				"is_cancelled": 0,
-			},
-			fields=["redeem_against", {"SUM": "loyalty_points", "as": "loyalty_points"}],
-			group_by="redeem_against",
-			as_list=True,
-		)
-	)
+	rows = frappe.qb.get_query(
+		"Loyalty Point Entry",
+		filters={
+			"customer": customer,
+			"loyalty_program": loyalty_program,
+			"loyalty_points": ["<", 0],
+			"company": company,
+			"is_cancelled": 0,
+		},
+		fields=["redeem_against", "loyalty_points"],
+		for_update=True,
+	).run(as_dict=True)
+
+	# summed here, because PostgreSQL cannot lock the rows of a grouped query
+	redeemed = frappe._dict()
+	for row in rows:
+		redeemed[row.redeem_against] = redeemed.get(row.redeem_against, 0) + row.loyalty_points
+
+	return redeemed

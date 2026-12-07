@@ -249,6 +249,11 @@ def validate_loyalty_points(ref_doc, points_to_redeem):
 		if points_to_redeem > available_points:
 			frappe.throw(_("You don't have enough Loyalty Points to redeem"))
 
+		# a Payment Request checks the other orders of a Sales Order itself
+		if ref_doc.doctype != "Sales Order":
+			own_orders = {row.sales_order for row in ref_doc.get("items") if row.get("sales_order")}
+			validate_points_not_held_by_orders(ref_doc, points_to_redeem, available_points, own_orders)
+
 		loyalty_amount = flt(points_to_redeem * loyalty_program_details.conversion_factor)
 
 		total_amount = ref_doc.grand_total if ref_doc.is_rounded_total_disabled() else ref_doc.rounded_total
@@ -269,3 +274,31 @@ def validate_loyalty_points(ref_doc, points_to_redeem):
 
 		elif ref_doc.doctype == "Sales Order":
 			return loyalty_amount
+
+
+def validate_points_not_held_by_orders(ref_doc, points_to_redeem, available_points, own_orders):
+	so = frappe.qb.DocType("Sales Order")
+	query = (
+		frappe.qb.from_(so)
+		.select(so.loyalty_points)
+		.where(
+			(so.customer == ref_doc.customer)
+			& (so.company == ref_doc.company)
+			& (so.order_type == "Shopping Cart")
+			& (so.docstatus == 1)
+			& (so.per_billed == 0)
+			& (so.status != "Closed")
+			& (so.loyalty_points > 0)
+		)
+		.for_update()
+	)
+	if own_orders:
+		query = query.where(so.name.notin(list(own_orders)))
+
+	free_points = cint(max(available_points - sum(cint(row[0]) for row in query.run()), 0))
+	if points_to_redeem > free_points:
+		frappe.throw(
+			_(
+				"Only {0} Loyalty Points of Customer {1} are free. The other points are used in open Shopping Cart orders."
+			).format(free_points, ref_doc.customer)
+		)

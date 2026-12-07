@@ -5,11 +5,16 @@ import frappe
 from frappe.query_builder.functions import Sum
 from frappe.utils import add_days, today
 
+from erpnext.accounts.doctype.budget.test_budget import disable_snapshot_isolation
 from erpnext.accounts.doctype.loyalty_point_entry.loyalty_point_entry import make_entry
-from erpnext.accounts.doctype.loyalty_program.loyalty_program import get_loyalty_details
+from erpnext.accounts.doctype.loyalty_program.loyalty_program import (
+	get_loyalty_details,
+	validate_loyalty_points,
+)
 from erpnext.accounts.doctype.loyalty_program.test_loyalty_program import make_loyalty_program
 from erpnext.accounts.doctype.sales_invoice.test_sales_invoice import create_sales_invoice
 from erpnext.patches.v16_0.align_loyalty_point_entry_with_ledgers import label_entries, submit_entries
+from erpnext.selling.doctype.sales_order.test_sales_order import make_sales_order
 from erpnext.tests.utils import ERPNextTestSuite
 
 
@@ -221,6 +226,46 @@ class TestLoyaltyPointEntry(ERPNextTestSuite):
 		).run()[0][0]
 
 
+class TestConcurrentRedemption(ERPNextTestSuite):
+	def test_second_redemption_sees_the_first(self):
+		# committed, so a second connection can see the lot
+		lot = make_entry(get_earn_row("Test Loyalty Customer", "Test Single Loyalty", 50))
+		self.addCleanup(delete_points_rows, lot.name)
+		frappe.db.commit()  # nosemgrep
+		invoice = frappe.new_doc("Sales Invoice")
+		invoice.update(
+			{
+				"company": "_Test Company",
+				"customer": "Test Loyalty Customer",
+				"loyalty_program": "Test Single Loyalty",
+				"posting_date": today(),
+				"grand_total": 1000,
+				"rounded_total": 1000,
+			}
+		)
+
+		primary_connection = frappe.local.db
+		frappe.connect()
+		secondary_connection = frappe.local.db
+		try:
+			disable_snapshot_isolation()
+			frappe.get_all("Loyalty Point Entry", {"name": lot.name})  # starts the snapshot
+
+			frappe.local.db = primary_connection
+			redemption = get_earn_row("Test Loyalty Customer", "Test Single Loyalty", -50)
+			make_entry({**redemption, "entry_type": "Redeem", "redeem_against": lot.name})
+			frappe.db.commit()  # nosemgrep
+
+			frappe.local.db = secondary_connection
+			self.assertRaisesRegex(
+				frappe.ValidationError, "enough Loyalty Points", validate_loyalty_points, invoice, 50
+			)
+		finally:
+			secondary_connection.rollback()
+			secondary_connection.close()
+			frappe.local.db = primary_connection
+
+
 class TestLoyaltyRedemptionAndReturns(ERPNextTestSuite):
 	# the numbers of frappe/erpnext#68503: 1 point per 100 spent, 1 point is worth 1.00
 	program = "_Test Redemption Rewards"
@@ -306,19 +351,27 @@ class TestLoyaltyRedemptionAndReturns(ERPNextTestSuite):
 			do_not_submit=True,
 		)
 
+	def test_points_held_by_a_web_order_cannot_be_redeemed(self):
+		self.add_points(50)
+		so = make_sales_order(customer=self.customer, qty=1, rate=1000)
+		so.db_set({"order_type": "Shopping Cart", "loyalty_points": 30})
+
+		self.assertRaisesRegex(
+			frappe.ValidationError,
+			"Only 20 Loyalty Points",
+			self.make_invoice,
+			qty=1,
+			redeem=50,
+			do_not_submit=True,
+		)
+		self.make_invoice(qty=1, redeem=20)
+
 	def add_points(self, points, posting_date=None, expiry_date=None, voucher_type="Sales Invoice"):
-		return make_entry(
-			{
-				"company": "_Test Company",
-				"customer": self.customer,
-				"loyalty_program": self.program,
-				"entry_type": "Earn",
-				"voucher_type": voucher_type,
-				"loyalty_points": points,
-				"posting_date": posting_date or today(),
-				"expiry_date": expiry_date or add_days(today(), 365),
-			}
-		).name
+		row = get_earn_row(self.customer, self.program, points)
+		row["voucher_type"] = voucher_type
+		row["posting_date"] = posting_date or row["posting_date"]
+		row["expiry_date"] = expiry_date or row["expiry_date"]
+		return make_entry(row).name
 
 	def make_invoice(self, qty=10, rate=1000, redeem=0, do_not_submit=False, **fields):
 		si = create_sales_invoice(customer=self.customer, qty=qty, rate=rate, do_not_save=True, **fields)
@@ -338,3 +391,21 @@ class TestLoyaltyRedemptionAndReturns(ERPNextTestSuite):
 			"Loyalty Point Entry", {"redeem_against": lot, "is_cancelled": 0}, pluck="loyalty_points"
 		)
 		return -sum(rows)
+
+
+def get_earn_row(customer, loyalty_program, points):
+	return {
+		"company": "_Test Company",
+		"customer": customer,
+		"loyalty_program": loyalty_program,
+		"entry_type": "Earn",
+		"loyalty_points": points,
+		"posting_date": today(),
+		"expiry_date": add_days(today(), 365),
+	}
+
+
+def delete_points_rows(lot):
+	lpe = frappe.qb.DocType("Loyalty Point Entry")
+	frappe.qb.from_(lpe).delete().where((lpe.name == lot) | (lpe.redeem_against == lot)).run()
+	frappe.db.commit()  # nosemgrep
