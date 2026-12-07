@@ -796,7 +796,7 @@ class TestPOSInvoice(POSInvoiceTestMixin):
 
 		lpe = frappe.get_doc(
 			"Loyalty Point Entry",
-			{"invoice_type": "POS Invoice", "invoice": inv.name, "customer": inv.customer},
+			{"voucher_type": "POS Invoice", "voucher_no": inv.name, "customer": inv.customer},
 		)
 		after_lp_details = get_loyalty_program_details_with_points(
 			inv.customer, company=inv.company, loyalty_program=inv.loyalty_program
@@ -864,7 +864,7 @@ class TestPOSInvoice(POSInvoiceTestMixin):
 
 		pos_lpe = frappe.get_doc(
 			"Loyalty Point Entry",
-			{"invoice_type": "POS Invoice", "invoice": pos_inv.name, "customer": customer_name},
+			{"voucher_type": "POS Invoice", "voucher_no": pos_inv.name, "customer": customer_name},
 		)
 		self.assertEqual(pos_lpe.loyalty_points, 10)
 
@@ -876,7 +876,7 @@ class TestPOSInvoice(POSInvoiceTestMixin):
 
 		si_lpe = frappe.get_doc(
 			"Loyalty Point Entry",
-			{"invoice_type": "Sales Invoice", "invoice": si.name, "loyalty_points": ("<", 0)},
+			{"voucher_type": "Sales Invoice", "voucher_no": si.name, "loyalty_points": ("<", 0)},
 		)
 		self.assertEqual(si_lpe.loyalty_points, -5)
 		self.assertEqual(si_lpe.redeem_against, pos_lpe.name)
@@ -1490,6 +1490,21 @@ class TestPOSInvoice(POSInvoiceTestMixin):
 		pos.reload()
 		pos.loyalty_points = -5
 		self.assertRaisesRegex(frappe.ValidationError, "must be greater than 0", pos.save)
+
+	def test_redeem_without_program_is_refused(self):
+		customer = "Test Loyalty Customer"
+		frappe.db.set_value("Customer", customer, "loyalty_program", None)
+
+		pos = create_pos_invoice(customer=customer, rate=1000, do_not_save=1)
+		pos.redeem_loyalty_points = 1
+		pos.loyalty_points = 10
+		pos.loyalty_amount = 500
+		# with both accounts given, nothing reads the program, so only the points check can refuse it
+		pos.loyalty_redemption_account = "Loyalty - _TC"
+		pos.loyalty_redemption_cost_center = "Main - _TC"
+		pos.append("payments", {"mode_of_payment": "Cash", "amount": 500})
+
+		self.assertRaisesRegex(frappe.ValidationError, "not enrolled in a Loyalty Program", pos.insert)
 
 	def test_consolidation_does_not_count_coupon_again(self):
 		rule = frappe.get_doc(
