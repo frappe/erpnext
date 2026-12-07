@@ -7,12 +7,8 @@ from erpnext.accounts.doctype.accounts_settings.accounts_settings import (
 
 
 def execute():
-	"""Turn on the Loyalty Point Program setting where loyalty is in use or still shown.
-
-	Invoices now earn and redeem points only when the setting is on. It was added later with no
-	default. Sites set up after that hide the loyalty fields while it is off. Sites set up before
-	it still show them, so a program made there later would earn nothing with no message.
-	"""
+	"""Turn the setting on where a Loyalty Program exists or the loyalty fields are still shown,
+	because it was added with no default and invoices now earn points only when it is on."""
 	if frappe.db.get_single_value("Accounts Settings", "enable_loyalty_point_program", cache=False):
 		return
 
