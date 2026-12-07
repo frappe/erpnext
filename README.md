@@ -175,3 +175,7 @@ Please read our [Logo and Trademark Policy](TRADEMARK_POLICY.md).
 		</picture>
 	</a>
 </div>
+
+## Related MCP server
+
+- [ECB FX Rates Frankfurter MCP](https://mcpstamp.com/free-servers/ecb-fx-rates-frankfurter-mcp/) lets AI agents fetch live and historical European Central Bank exchange rates with zero API keys.
