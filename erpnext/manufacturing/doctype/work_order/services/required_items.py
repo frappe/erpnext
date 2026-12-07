@@ -483,9 +483,7 @@ class RequiredItemsService:
 		Update consumed qty from submitted stock entries
 		against a work order for each stock item
 		"""
-		wip_warehouse = self.doc.wip_warehouse
-		if self.doc.skip_transfer and not self.doc.from_wip_warehouse:
-			wip_warehouse = None
+		wip_warehouse = self.doc.wip_warehouse if self.doc.uses_wip_warehouse else None
 
 		consumed_by_item = self._consumed_qty_by_item()
 		consumed_by_row = distribute_over_rows(self.doc.required_items, consumed_by_item)
