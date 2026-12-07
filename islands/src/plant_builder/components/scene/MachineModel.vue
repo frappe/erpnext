@@ -3,9 +3,7 @@ import { computed } from "vue";
 import Box from "./Box.vue";
 import Tank from "./Tank.vue";
 import Agitator from "./Agitator.vue";
-import Steam from "./Steam.vue";
-import Bubbles from "./Bubbles.vue";
-import Fizz from "./Fizz.vue";
+import Particles from "./Particles.vue";
 import FlowStrip from "./FlowStrip.vue";
 import Beacon from "./Beacon.vue";
 import PulseRing from "./PulseRing.vue";
@@ -77,8 +75,9 @@ const DRAW = {
 	Band: (s, at) => [Tank, { ...round(s, at), level: props.working ? 100 : 0, liquid: tone(s), bare: true }],
 	Agitator: (s, at) => [Agitator, { ...at, size: num(s.radius) * 2, running: props.working }],
 	Steam: (s, at) => [
-		Steam,
+		Particles,
 		{
+			kind: "steam",
 			...at,
 			rot: props.rot,
 			tilt: props.tilt,
@@ -87,10 +86,10 @@ const DRAW = {
 			running: props.working,
 		},
 	],
-	Bubbles: (s, at) => [Bubbles, { ...at, z: at.z + filled(s), running: props.working }],
+	Bubbles: (s, at) => [Particles, { kind: "bubbles", ...at, z: at.z + filled(s), running: props.working }],
 	Fizz: (s, at) => [
-		Fizz,
-		{ x: at.x, y: at.y, r: num(s.radius), h: filled(s), running: props.working },
+		Particles,
+		{ kind: "fizz", x: at.x, y: at.y, r: num(s.radius), h: filled(s), running: props.working },
 		at.z,
 	],
 	"Flow Strip": (s, at) => [FlowStrip, { ...flat(s, at), color: tone(s), running: props.working }],
