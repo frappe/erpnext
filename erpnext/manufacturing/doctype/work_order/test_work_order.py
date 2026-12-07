@@ -6443,27 +6443,7 @@ class TestWorkOrder(ERPNextTestSuite):
 		"Stock Settings", {"enable_stock_reservation": 1, "allow_negative_stock": 0}
 	)
 	def test_work_order_update_keeps_the_reservation_sent_to_subcontractor(self):
-		warehouse = "Stores - _TC"
-		fabric, stitched, fg_bom = make_subcontracted_ironing_bom()
-		test_stock_entry.make_stock_entry(item_code=fabric, target=warehouse, qty=20, basic_rate=100)
-		wo = make_ironing_work_order(fg_bom)
-
-		stitching_jc = frappe.db.get_value(
-			"Job Card", {"work_order": wo.name, "operation": "Test S2S Stitching"}
-		)
-		frappe.get_doc(make_stock_entry_from_jc(stitching_jc)).submit()
-		stitching_jc = frappe.get_doc("Job Card", stitching_jc)
-		stitching_jc.append(
-			"time_logs",
-			{
-				"from_time": "2024-01-01 08:00:00",
-				"to_time": "2024-01-01 09:00:00",
-				"completed_qty": stitching_jc.for_quantity,
-			},
-		)
-		stitching_jc.submit()
-		frappe.get_doc(stitching_jc.make_stock_entry_for_semi_fg_item()).submit()
-		sent = send_ironing_to_subcontractor(wo.name, warehouse)
+		_, stitched, wo, sent = make_stitched_shirts_sent_for_ironing()
 
 		def update_and_get_reservation():
 			frappe.get_doc("Work Order", wo.name).update_status()
@@ -6480,6 +6460,38 @@ class TestWorkOrder(ERPNextTestSuite):
 		sco = frappe.get_doc("Subcontracting Order", sent.subcontracting_order)
 		transfer_supplied_items(sco, {row.name: 10 for row in sco.supplied_items}, is_return=True)
 		self.assertEqual(update_and_get_reservation(), [("Reserved", 0)])
+
+	@ERPNextTestSuite.change_settings(
+		"Stock Settings", {"enable_stock_reservation": 1, "allow_negative_stock": 0}
+	)
+	def test_subcontract_transfers_update_the_work_order_reservation(self):
+		fabric, stitched, wo, sent = make_stitched_shirts_sent_for_ironing()
+
+		def get_reservations(item_code):
+			sre = frappe.get_all(
+				"Stock Reservation Entry",
+				filters={
+					"voucher_no": wo.name,
+					"item_code": item_code,
+					"warehouse": "Stores - _TC",
+					"docstatus": 1,
+				},
+				fields=["status", "transferred_qty"],
+			)
+			return [(row.status, row.transferred_qty) for row in sre]
+
+		# the send keeps the fabric already transferred to WIP
+		self.assertEqual(get_reservations(fabric), [("Closed", 10)])
+		self.assertEqual(get_reservations(stitched), [("Closed", 10)])
+
+		# returned components are reserved again without a Work Order update
+		sco = frappe.get_doc("Subcontracting Order", sent.subcontracting_order)
+		returned = transfer_supplied_items(sco, {row.name: 10 for row in sco.supplied_items}, is_return=True)
+		self.assertEqual(get_reservations(stitched), [("Reserved", 0)])
+
+		returned.cancel()
+		self.assertEqual(get_reservations(stitched), [("Closed", 10)])
+		self.assertEqual(get_reservations(fabric), [("Closed", 10)])
 
 	@ERPNextTestSuite.change_settings("Buying Settings", {"allow_multiple_items": 1})
 	@ERPNextTestSuite.change_settings(
@@ -11295,6 +11307,29 @@ def make_ironing_work_order(fg_bom):
 	return wo
 
 
+def make_stitched_shirts_sent_for_ironing():
+	"""Work Order that stitched 10 shirts from reserved fabric and sent them out for ironing."""
+	warehouse = "Stores - _TC"
+	fabric, stitched, fg_bom = make_subcontracted_ironing_bom()
+	test_stock_entry.make_stock_entry(item_code=fabric, target=warehouse, qty=20, basic_rate=100)
+	wo = make_ironing_work_order(fg_bom)
+
+	stitching_jc = frappe.db.get_value("Job Card", {"work_order": wo.name, "operation": "Test S2S Stitching"})
+	frappe.get_doc(make_stock_entry_from_jc(stitching_jc)).submit()
+	stitching_jc = frappe.get_doc("Job Card", stitching_jc)
+	stitching_jc.append(
+		"time_logs",
+		{
+			"from_time": "2024-01-01 08:00:00",
+			"to_time": "2024-01-01 09:00:00",
+			"completed_qty": stitching_jc.for_quantity,
+		},
+	)
+	stitching_jc.submit()
+	frappe.get_doc(stitching_jc.make_stock_entry_for_semi_fg_item()).submit()
+	return fabric, stitched, wo, send_ironing_to_subcontractor(wo.name, warehouse)
+
+
 def send_ironing_to_subcontractor(work_order, warehouse):
 	from erpnext.controllers.subcontracting_controller import make_rm_stock_entry
 
@@ -11350,6 +11385,7 @@ def transfer_supplied_items(sco, qty_by_row, is_return=False):
 	for row in ste.items:
 		row.qty = qty_by_row[row.sco_rm_detail]
 	ste.submit()
+	return ste
 
 
 def get_reservation_transferred_qty(work_order, item_code):
