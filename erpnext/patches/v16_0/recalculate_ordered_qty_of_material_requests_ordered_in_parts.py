@@ -40,13 +40,8 @@ def get_ordered_rows(request_items=None):
 	if frappe.get_single_value("Stock Settings", "allow_to_edit_stock_uom_qty_for_purchase"):
 		stock_qty = order_item.qty * order_item.conversion_factor
 
-	# a subcontracted order adds up its finished good qty, as its status updater does;
-	# old subcontracting flow orders have no finished good
-	ordered_qty = (
-		Case()
-		.when((order.is_subcontracted == 1) & (IfNull(order_item.fg_item, "") != ""), order_item.fg_item_qty)
-		.else_(stock_qty)
-	)
+	# rows with a finished good add up its qty, as the status updater does
+	ordered_qty = Case().when(IfNull(order_item.fg_item, "") != "", order_item.fg_item_qty).else_(stock_qty)
 
 	query = (
 		frappe.qb.from_(request_item)
