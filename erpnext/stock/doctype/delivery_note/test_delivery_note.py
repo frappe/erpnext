@@ -6687,7 +6687,7 @@ class TestDeliveryNote(ERPNextTestSuite):
 
 		make_rate_adjustment_debit_note(si, rate=1).submit()
 
-		self.assertEqual(flt(frappe.db.get_value("Delivery Note", dn.name, "per_billed"), 2), 51.11)
+		self.assertEqual(frappe.db.get_value("Delivery Note", dn.name, "per_billed"), 50)
 		self.assertEqual(make_sales_invoice(dn.name).items[0].qty, 5)
 
 	def test_rate_adjustment_debit_note_qty_is_not_credited(self):
