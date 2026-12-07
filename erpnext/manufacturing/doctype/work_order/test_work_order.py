@@ -6480,6 +6480,17 @@ class TestWorkOrder(ERPNextTestSuite):
 		self.assertEqual(get_reservation_transferred_qty(wo.name, stitched), 10)
 		self.assertEqual(get_reservation_transferred_qty(wo.name, fabric), 10)
 
+	@ERPNextTestSuite.change_settings(
+		"Stock Settings", {"enable_stock_reservation": 1, "allow_negative_stock": 0}
+	)
+	def test_send_from_a_semi_finished_goods_warehouse_releases_its_reservation(self):
+		semi_fg_warehouse = create_warehouse("Test S2S Semi FG WH", company="_Test Company")
+		_, stitched, wo, sent = make_stitched_shirts_sent_for_ironing(semi_fg_warehouse)
+		self.assertEqual(get_reservation_transferred_qty(wo.name, stitched), 10)
+
+		sent.cancel()
+		self.assertEqual(get_reservation_transferred_qty(wo.name, stitched), 0)
+
 	@ERPNextTestSuite.change_settings("Buying Settings", {"allow_multiple_items": 1})
 	@ERPNextTestSuite.change_settings(
 		"Stock Settings", {"enable_stock_reservation": 1, "allow_negative_stock": 0}
@@ -11276,7 +11287,7 @@ def make_subcontracted_ironing_bom(ironing_uses_fabric=False):
 	return fabric, stitched, fg_bom
 
 
-def make_ironing_work_order(fg_bom):
+def make_ironing_work_order(fg_bom, semi_fg_warehouse=None):
 	wo = make_wo_order_test_record(
 		production_item=fg_bom.item,
 		qty=10,
@@ -11289,17 +11300,18 @@ def make_ironing_work_order(fg_bom):
 	)
 	for operation in wo.operations:
 		operation.time_in_mins = 60
+	if semi_fg_warehouse:
+		wo.operations[0].fg_warehouse = wo.operations[1].source_warehouse = semi_fg_warehouse
 	wo.save()
 	wo.submit()
 	return wo
 
 
-def make_stitched_shirts_sent_for_ironing():
+def make_stitched_shirts_sent_for_ironing(semi_fg_warehouse=None):
 	"""Work Order that stitched 10 shirts from reserved fabric and sent them out for ironing."""
-	warehouse = "Stores - _TC"
 	fabric, stitched, fg_bom = make_subcontracted_ironing_bom()
-	test_stock_entry.make_stock_entry(item_code=fabric, target=warehouse, qty=20, basic_rate=100)
-	wo = make_ironing_work_order(fg_bom)
+	test_stock_entry.make_stock_entry(item_code=fabric, target="Stores - _TC", qty=20, basic_rate=100)
+	wo = make_ironing_work_order(fg_bom, semi_fg_warehouse)
 
 	stitching_jc = frappe.db.get_value("Job Card", {"work_order": wo.name, "operation": "Test S2S Stitching"})
 	frappe.get_doc(make_stock_entry_from_jc(stitching_jc)).submit()
@@ -11314,7 +11326,7 @@ def make_stitched_shirts_sent_for_ironing():
 	)
 	stitching_jc.submit()
 	frappe.get_doc(stitching_jc.make_stock_entry_for_semi_fg_item()).submit()
-	return fabric, stitched, wo, send_ironing_to_subcontractor(wo.name, warehouse)
+	return fabric, stitched, wo, send_ironing_to_subcontractor(wo.name, semi_fg_warehouse or "Stores - _TC")
 
 
 def send_ironing_to_subcontractor(work_order, warehouse):
