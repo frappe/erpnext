@@ -769,7 +769,7 @@ class SellingController(StockController):
 
 				if (
 					not d.incoming_rate
-					or (self.is_new() and not is_standalone)
+					or ((self.is_new() or self.docstatus == 1) and not is_standalone)
 					or self.is_internal_transfer()
 					or (
 						get_valuation_method(d.item_code, self.company) == "Moving Average"
