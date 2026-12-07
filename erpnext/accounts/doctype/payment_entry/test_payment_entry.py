@@ -3438,6 +3438,42 @@ class TestPaymentEntry(ERPNextTestSuite):
 		self.assertEqual(get_party_gle_account("Customer", customer.name, company.name), advance_account)
 		self.assertEqual(get_party_gle_currency("Customer", customer.name, company.name), "INR")
 
+	def test_return_of_invoice_posted_to_separate_advance_account(self):
+		from erpnext.controllers.sales_and_purchase_return import make_return_doc
+
+		company = frappe.get_doc("Company", "_Test Company")
+		company.book_advance_payments_in_separate_party_account = 1
+		company.default_advance_paid_account = create_account(
+			account_name="_Test Supplier Advance Posted Invoice",
+			parent_account="Current Assets - _TC",
+			account_type="Payable",
+			company=company.name,
+		)
+		company.save()
+		supplier = create_supplier(default_currency="USD", party_account="_Test Payable USD - _TC")
+		payment = create_payment_entry(
+			party_type="Supplier",
+			party=supplier.name,
+			payment_type="Pay",
+			paid_from="_Test Cash - _TC",
+			paid_to=company.default_advance_paid_account,
+		)
+		payment.insert()
+		payment.submit()
+
+		# the account the party lookup chose before advance rows were ignored
+		invoice = make_purchase_invoice(
+			supplier=supplier.name, currency="USD", conversion_rate=80, do_not_save=True
+		)
+		invoice.credit_to = company.default_advance_paid_account
+		invoice.insert()
+		invoice.submit()
+		self.assertIsNone(get_party_gle_currency("Supplier", supplier.name, company.name))
+
+		debit_note = make_return_doc("Purchase Invoice", invoice.name)
+		debit_note.submit()
+		self.assertEqual(debit_note.credit_to, company.default_advance_paid_account)
+
 	def test_advance_as_liability_against_order(self):
 		from erpnext.buying.doctype.purchase_order.mapper import (
 			make_purchase_invoice as _make_purchase_invoice,
