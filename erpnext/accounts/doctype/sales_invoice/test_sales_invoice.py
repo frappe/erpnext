@@ -7208,6 +7208,39 @@ class TestSalesInvoice(ERPNextTestSuite):
 		with self.change_settings("Selling Settings", {"validate_selling_price": 1}):
 			si.save()
 
+	@ERPNextTestSuite.change_settings(
+		"Selling Settings", {"maintain_same_sales_rate": 1, "maintain_same_rate_action": "Stop"}
+	)
+	def test_debit_note_skips_same_rate_check(self):
+		"""A rate adjustment debit note bills a different rate than its Sales Order."""
+		from erpnext.selling.doctype.sales_order.mapper import make_sales_invoice as make_si_from_so
+		from erpnext.selling.doctype.sales_order.test_sales_order import make_sales_order
+
+		so = make_sales_order(qty=2, rate=450)
+		si = make_si_from_so(so.name)
+		si.items[0].qty = 1
+		si.submit()
+
+		debit_note = make_rate_adjustment_debit_note(si, rate=50)
+		debit_note.submit()
+
+		self.assertEqual(debit_note.grand_total, 50)
+
+		invoice = make_si_from_so(so.name)
+		invoice.items[0].rate = 50
+		self.assertRaises(frappe.ValidationError, invoice.save)
+
+
+def make_rate_adjustment_debit_note(si, rate):
+	debit_note = frappe.copy_doc(si)
+	debit_note.is_debit_note = 1
+	debit_note.return_against = si.name
+	for item in debit_note.items:
+		item.qty = 0
+		item.rate = item.price_list_rate = rate
+		item.discount_percentage = item.discount_amount = 0
+	return debit_note
+
 
 def make_item_for_si(item_code, properties=None):
 	from erpnext.stock.doctype.item.test_item import make_item
