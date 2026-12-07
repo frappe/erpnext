@@ -417,6 +417,22 @@ class TestLoyaltyRedemptionAndReturns(ERPNextTestSuite):
 		self.assertEqual(self.get_rows(second_return), [("Earn Reversal", -89), ("Redeem Reversal", 45)])
 		self.assertEqual(self.get_points(), 50)
 
+	def test_cancelled_return_restores_the_balance(self):
+		invoice = self.make_redeeming_invoice()
+		rows = self.get_rows(invoice)
+
+		self.make_return(invoice).cancel()
+
+		self.assertEqual(self.get_rows(invoice), rows)
+		self.assertEqual(self.get_points(), 99)
+
+	def test_return_cannot_be_cancelled_after_its_points_are_spent_again(self):
+		invoice = self.make_redeeming_invoice()
+		credit_note = self.make_return(invoice)
+		self.make_invoice(qty=1, rate=50, redeem=50)
+
+		self.assertRaisesRegex(frappe.ValidationError, "gave back", credit_note.cancel)
+
 	def get_rows(self, invoice):
 		return sorted(
 			(row.entry_type, row.loyalty_points)
