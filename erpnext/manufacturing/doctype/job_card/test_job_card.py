@@ -2577,6 +2577,7 @@ class TestJobCard(FrappeTestCase):
 		)
 		first, second = get_jc_review_job_cards(wo.name)
 		first.append("time_logs", jc_review_log("2031-03-07 08:00:00", 60, 8))
+		first.save()
 		first.submit()
 
 		transfer = frappe.get_doc(make_stock_entry_from_jc(second.name))
@@ -2586,6 +2587,7 @@ class TestJobCard(FrappeTestCase):
 
 		second.reload()
 		second.append("time_logs", jc_review_log("2031-03-07 10:00:00", 60, 8))
+		second.save()
 		second.submit()
 
 		self.assertEqual((second.for_quantity, second.items[0].required_qty), (8, 24))
