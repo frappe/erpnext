@@ -6690,6 +6690,25 @@ class TestDeliveryNote(ERPNextTestSuite):
 		self.assertEqual(flt(frappe.db.get_value("Delivery Note", dn.name, "per_billed"), 2), 51.11)
 		self.assertEqual(make_sales_invoice(dn.name).items[0].qty, 5)
 
+	def test_rate_adjustment_debit_note_keeps_order_return_settled(self):
+		"""A debit note on an order invoice does not bill the order above its delivered qty."""
+		from erpnext.selling.doctype.sales_order.mapper import make_delivery_note
+		from erpnext.selling.doctype.sales_order.mapper import make_sales_invoice as make_order_invoice
+
+		so = make_sales_order(qty=10, rate=45)
+		si = make_order_invoice(so.name)
+		si.items[0].qty = 5
+		si.submit()
+		make_rate_adjustment_debit_note(si, rate=1).submit()
+		dn = make_delivery_note(so.name)
+		dn.submit()
+
+		dn_return = make_sales_return(dn.name)
+		dn_return.items[0].qty = -5
+		dn_return.submit()
+
+		self.assertEqual(frappe.db.get_value("Delivery Note", dn_return.name, "per_billed"), 100)
+
 
 def make_rate_adjustment_debit_note(si, rate):
 	debit_note = frappe.copy_doc(si)
