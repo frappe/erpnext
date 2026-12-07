@@ -285,10 +285,13 @@ class SalesOrderSourcingService:
 		}
 
 	def _apply_combined_refs(self, refs):
+		"""Clear the Sales Order only on rows that combine several order lines."""
 		for po_item in self.doc.po_items:
-			po_item.planned_qty = refs[po_item.bom_no]["qty"]
-			po_item.pending_qty = refs[po_item.bom_no]["qty"]
-			po_item.sales_order = ""
+			ref = refs[po_item.bom_no]
+			po_item.planned_qty = ref["qty"]
+			po_item.pending_qty = ref["qty"]
+			if len(ref["so_details"]) > 1:
+				po_item.sales_order = ""
 		self.add_pp_ref(refs)
 
 	def add_pp_ref(self, refs):

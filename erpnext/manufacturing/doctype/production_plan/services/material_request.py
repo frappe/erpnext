@@ -350,7 +350,9 @@ def _collect_item_details(doc, po_items):
 		item_details = _item_details_for_row(
 			doc, data, company, sub_assembly_items, existing_sub_assembly_items
 		)
-		_accumulate_so_items(so_item_details, data.get("sales_order"), item_details, qty_precision)
+		# a consolidated plan requests the raw materials of all its orders together
+		sales_order = "" if doc.get("combine_items") else data.get("sales_order")
+		_accumulate_so_items(so_item_details, sales_order, item_details, qty_precision)
 	return so_item_details
 
 
