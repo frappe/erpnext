@@ -7249,6 +7249,20 @@ class TestSalesInvoice(ERPNextTestSuite):
 		self.assertEqual(frappe.db.get_value("Sales Order Item", so.items[0].name, "billed_amt"), 500)
 		self.assertEqual(frappe.db.get_value("Delivery Note Item", dn.items[0].name, "billed_amt"), 500)
 
+	@ERPNextTestSuite.change_settings(
+		"Accounts Settings", {"over_billing_allowance": 0, "role_allowed_to_over_bill": ""}
+	)
+	def test_debit_note_without_original_invoice_is_overbilling_checked(self):
+		"""A debit note with no original invoice cannot bill a fully billed Delivery Note again."""
+		from erpnext.stock.doctype.delivery_note.test_delivery_note import create_delivery_note
+
+		dn = create_delivery_note(qty=10, rate=45)
+		si = make_sales_invoice(dn.name)
+		make_sales_invoice(dn.name).submit()
+
+		si.is_debit_note = 1
+		self.assertRaises(frappe.ValidationError, si.save)
+
 
 def make_rate_adjustment_debit_note(si, rate):
 	debit_note = frappe.copy_doc(si)
