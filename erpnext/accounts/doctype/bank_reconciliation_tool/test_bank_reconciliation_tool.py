@@ -212,6 +212,20 @@ class TestBankReconciliationTool(ERPNextTestSuite, AccountsTestMixin):
 		self.assertLessEqual(inside, matches)
 		self.assertFalse(outside & matches)
 
+	def test_journal_entry_bts_needs_an_exchange_rate(self):
+		frappe.db.set_single_value("Currency Exchange Settings", "disabled", 1)
+		transaction = self.make_bank_transaction(date=today())
+		with patch(f"{create_journal_entry_bts.__module__}.get_exchange_rate", return_value=0):
+			self.assertRaisesRegex(
+				frappe.ValidationError,
+				"No exchange rate found for USD to INR",
+				create_journal_entry_bts,
+				transaction.name,
+				posting_date=today(),
+				entry_type="Bank Entry",
+				second_account="_Test Bank USD - _TC",
+			)
+
 	def test_get_linked_payments_drops_rows_without_a_doctype(self):
 		transaction = self.make_bank_transaction(date=today())
 		rows = [frappe._dict(name="ROW-WITHOUT-DOCTYPE", paid_amount=100)]
