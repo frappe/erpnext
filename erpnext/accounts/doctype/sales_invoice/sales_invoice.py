@@ -37,6 +37,7 @@ from erpnext.controllers.accounts_controller import validate_account_head
 from erpnext.controllers.selling_controller import SellingController
 from erpnext.setup.doctype.company.company import update_company_current_month_sales
 from erpnext.stock.doctype.delivery_note.services.billing_status import (
+	bills_no_qty,
 	get_billed_amount_against_row,
 	is_rate_adjustment,
 	update_billed_amount_based_on_so,
@@ -379,7 +380,7 @@ class SalesInvoice(SellingController):
 
 		self.validate_delivery_note_rows_billed_by_invoice()
 		self.validate_closed_delivery_notes()
-		if not (self.is_debit_note and self.return_against):
+		if not bills_no_qty(self):
 			BillingValidationService(self).validate_multiple_billing("Delivery Note", "dn_detail", "amount")
 
 		if self.is_return and self.return_against:
