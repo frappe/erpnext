@@ -6,6 +6,7 @@ import frappe
 from frappe import _
 from frappe.model.document import Document
 from frappe.model.meta import get_field_precision
+from frappe.model.naming import make_autoname
 from frappe.query_builder.functions import Sum
 from frappe.utils import flt, fmt_money
 
@@ -72,7 +73,7 @@ class GLEntry(Document):
 
 	def autoname(self):
 		"""Always hash: a naming series locks its counter row on every insert."""
-		self.name = frappe.generate_hash(length=10)
+		self.name = make_autoname("hash", self.doctype)
 
 	def validate(self):
 		self.flags.ignore_submit_comment = True
