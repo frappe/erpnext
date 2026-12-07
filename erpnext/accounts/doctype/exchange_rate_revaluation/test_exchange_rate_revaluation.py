@@ -5,8 +5,15 @@
 import frappe
 from frappe.query_builder import functions
 from frappe.query_builder.utils import DocType
-from frappe.utils import add_days, flt, today
+from frappe.utils import add_days, add_to_date, flt, now, today
 
+<<<<<<< HEAD
+=======
+from erpnext.accounts.default_accounts import EXCHANGE_GAIN_LOSS, UNREALIZED_EXCHANGE_GAIN_LOSS
+from erpnext.accounts.doctype.exchange_rate_revaluation.exchange_rate_revaluation import (
+	calculate_exchange_rate_using_last_gle,
+)
+>>>>>>> 7249db8 (test: revaluation picks the last created same-day voucher's rate)
 from erpnext.accounts.doctype.payment_entry.payment_entry import get_payment_entry
 from erpnext.accounts.doctype.sales_invoice.test_sales_invoice import create_sales_invoice
 from erpnext.tests.utils import ERPNextTestSuite
@@ -385,3 +392,99 @@ class TestExchangeRateRevaluation(ERPNextTestSuite):
 			"Journal Entry", filters={"reversal_of": err_journals.get("revaluation_jv")}, pluck="name"
 		)
 		self.assertIsNotNone(reverse_jv)
+<<<<<<< HEAD
+=======
+
+	@ERPNextTestSuite.change_settings(
+		"Accounts Settings",
+		{"allow_multi_currency_invoices_against_single_party_account": 1, "allow_stale": 0},
+	)
+	def test_06_last_gle_rate_follows_creation_on_same_day(self):
+		"""Same-day vouchers: the last created one's rate is used, whatever the GL Entry names."""
+		invoices = [
+			create_sales_invoice(
+				item=self.item,
+				company=self.company,
+				customer=self.customer,
+				debit_to=self.debtors_usd,
+				parent_cost_center=self.cost_center,
+				cost_center=self.cost_center,
+				currency="USD",
+				conversion_rate=conversion_rate,
+			)
+			for conversion_rate in (80, 85)
+		]
+
+		# the first invoice's GL Entries sort last by name, but were created first
+		for gle in frappe.get_all("GL Entry", {"voucher_no": invoices[0].name}, pluck="name"):
+			frappe.db.set_value(
+				"GL Entry", gle, {"name": f"zz{gle}", "creation": add_to_date(now(), hours=-1)}
+			)
+
+		rate = calculate_exchange_rate_using_last_gle(
+			self.company, self.debtors_usd, "Customer", self.customer
+		)
+		self.assertEqual(flt(rate), 85)
+
+
+class TestExchangeRateRevaluationValidation(ERPNextTestSuite):
+	"""Validation and gain/loss calculation paths, exercised on the document directly
+	so they don't need the multi-currency GL setup the integration tests above build."""
+
+	def setUp(self):
+		frappe.set_user("Administrator")
+		self.company = "_Test Company"
+
+	def _revaluation_with_rows(self, rows, rounding_loss_allowance=0.05):
+		doc = frappe.new_doc("Exchange Rate Revaluation")
+		doc.company = self.company
+		doc.posting_date = today()
+		doc.rounding_loss_allowance = rounding_loss_allowance
+		for row in rows:
+			doc.append("accounts", row)
+		return doc
+
+	def test_rounding_loss_allowance_must_be_between_0_and_1(self):
+		for bad in (-0.1, 1, 1.5):
+			doc = self._revaluation_with_rows([], rounding_loss_allowance=bad)
+			self.assertRaises(frappe.ValidationError, doc.validate)
+		# values inside [0, 1) are accepted, at the lower bound and mid-range
+		for good in (0.0, 0.5):
+			self._revaluation_with_rows([], rounding_loss_allowance=good).validate()
+
+	def test_gain_loss_computed_and_split_by_zero_balance(self):
+		doc = self._revaluation_with_rows(
+			[
+				# open (unbooked) row: base balance moved 1000 -> 1100, a 100 gain
+				{"zero_balance": 0, "balance_in_base_currency": 1000, "new_balance_in_base_currency": 1100},
+				# already-settled (zero_balance) row carries a booked loss of 40
+				{"zero_balance": 1, "gain_loss": -40},
+			]
+		)
+		doc.validate()
+
+		# gain_loss is derived only for open rows; the zero-balance row keeps its value
+		self.assertEqual(doc.accounts[0].gain_loss, 100)
+		self.assertEqual(doc.gain_loss_unbooked, 100)
+		self.assertEqual(doc.gain_loss_booked, -40)
+		self.assertEqual(doc.total_gain_loss, 60)
+
+	def test_before_submit_drops_rows_without_gain_loss(self):
+		doc = self._revaluation_with_rows(
+			[
+				{"zero_balance": 0, "balance_in_base_currency": 1000, "new_balance_in_base_currency": 1100},
+				{"zero_balance": 0, "balance_in_base_currency": 500, "new_balance_in_base_currency": 500},
+			]
+		)
+		doc.validate()  # second row nets to a 0 gain_loss
+		doc.remove_accounts_without_gain_loss()
+		self.assertEqual(len(doc.accounts), 1)
+		self.assertEqual(doc.accounts[0].gain_loss, 100)
+
+	def test_before_submit_requires_at_least_one_gain_loss_row(self):
+		doc = self._revaluation_with_rows(
+			[{"zero_balance": 0, "balance_in_base_currency": 500, "new_balance_in_base_currency": 500}]
+		)
+		doc.validate()
+		self.assertRaises(frappe.ValidationError, doc.remove_accounts_without_gain_loss)
+>>>>>>> 7249db8 (test: revaluation picks the last created same-day voucher's rate)
