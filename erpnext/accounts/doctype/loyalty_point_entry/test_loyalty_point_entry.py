@@ -458,6 +458,16 @@ class TestLoyaltyRedemptionAndReturns(ERPNextTestSuite):
 		)
 		return invoice
 
+	def test_return_creates_no_points_for_an_invoice_that_earns_none(self):
+		invoice = self.make_invoice(qty=10, do_not_submit=True)
+		invoice.dont_create_loyalty_points = 1
+		invoice.submit()
+
+		credit_note = self.make_return(invoice, qty=1)
+
+		self.assertEqual(self.get_rows(invoice) + self.get_rows(credit_note), [])
+		self.assertFalse(self.get_points())
+
 	def get_rows(self, invoice):
 		return sorted(
 			(row.entry_type, row.loyalty_points)
