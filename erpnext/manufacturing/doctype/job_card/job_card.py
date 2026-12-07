@@ -270,7 +270,12 @@ class JobCard(Document):
 		)
 
 	def get_rows_to_move(self):
-		return [row for row in self.items if flt(row.transferred_qty) < flt(row.required_qty)]
+		precision = self.precision("transferred_qty", "items")
+		return [
+			row
+			for row in self.items
+			if flt(row.transferred_qty, precision) < flt(row.required_qty, precision)
+		]
 
 	@frappe.whitelist()
 	def get_material_shortages(self):
@@ -1587,16 +1592,10 @@ class JobCard(Document):
 		if not (self.work_order and flt(self.for_quantity)):
 			return False
 
-		items = frappe.get_all(
-			"Job Card Item",
-			filters={"parent": self.name, "parenttype": "Job Card"},
-			fields=["item_code", "required_qty", "transferred_qty"],
-		)
-		precision = self.precision("transferred_qty", "items")
-		if any(flt(item.transferred_qty, precision) < flt(item.required_qty, precision) for item in items):
+		if self.get_rows_to_move():
 			return True
 
-		return self.has_missing_material({item.item_code for item in items})
+		return self.has_missing_material({row.item_code for row in self.items})
 
 	def has_missing_material(self, item_codes):
 		"""Whether the card has no row for a material of its operation that it has a share of."""
