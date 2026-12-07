@@ -307,6 +307,7 @@ class StockController(AccountsController):
 		exclude_serial_nos=None,
 		total_qty=0,
 		exclude_batch_qty=None,
+		from_last_entry=False,
 	):
 		from erpnext.stock.services.serial_batch_bundle_service import SerialBatchBundleService
 
@@ -320,6 +321,7 @@ class StockController(AccountsController):
 			exclude_serial_nos,
 			total_qty,
 			exclude_batch_qty,
+			from_last_entry,
 		)
 
 	def get_return_stock_qty(self, row, qty, warehouse) -> float:
@@ -1488,23 +1490,18 @@ def make_bundle_for_material_transfer(**kwargs):
 	if kwargs.exclude_batch_qty:
 		remove_batch_qty(bundle_doc, kwargs.exclude_batch_qty)
 
+	if kwargs.qty and not bundle_doc.has_serial_no:
+		keep_entries_up_to_qty(bundle_doc, kwargs.qty, kwargs.from_last_entry)
+
 	for idx, row in enumerate(bundle_doc.entries, start=1):
 		row.idx = idx
-
-	qty = 0
-	if (
-		len(bundle_doc.entries) == 1
-		and abs(flt(kwargs.qty)) < abs(flt(bundle_doc.total_qty))
-		and not bundle_doc.has_serial_no
-	):
-		qty = kwargs.qty
 
 	if kwargs.total_qty and not bundle_doc.has_serial_no:
 		set_entries_total_qty(bundle_doc.entries, kwargs.total_qty)
 
 	for row in bundle_doc.entries:
 		row.is_outward = 0
-		row.qty = abs(qty or row.qty)
+		row.qty = abs(flt(row.qty))
 		row.stock_value_difference = abs(row.stock_value_difference)
 		if kwargs.type_of_transaction == "Outward":
 			row.qty *= -1
@@ -1548,6 +1545,24 @@ def remove_batch_qty(bundle_doc, batch_qty):
 			keep.append(row)
 
 	bundle_doc.entries = keep
+
+
+def keep_entries_up_to_qty(bundle_doc, qty, from_last_entry=False):
+	"""Keep the first, or last, entries that add up to the qty, so the package moves only that part."""
+	precision = frappe.get_precision("Serial and Batch Entry", "qty")
+	qty_left = abs(flt(qty))
+	entries = reversed(bundle_doc.entries) if from_last_entry else bundle_doc.entries
+
+	keep = []
+	for row in entries:
+		if qty_left <= 0:
+			break
+
+		row.qty = min(abs(flt(row.qty)), qty_left)
+		qty_left = flt(qty_left - row.qty, precision)
+		keep.append(row)
+
+	bundle_doc.entries = keep[::-1] if from_last_entry else keep
 
 
 def get_ledger_entry_times(voucher_detail_no, docstatus):

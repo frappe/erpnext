@@ -226,6 +226,7 @@ class BuyingController(SubcontractingController):
 		own when the receipt is submitted. An inter-company receipt has no in-transit warehouse, so it
 		always gets a package of the accepted warehouse.
 		"""
+		received_batch_qty = self.get_batch_qty_received_from_transit(row)
 		if self.keeps_transit_package(row):
 			return self.make_package_for_transfer(
 				package,
@@ -233,6 +234,7 @@ class BuyingController(SubcontractingController):
 				type_of_transaction="Outward",
 				do_not_submit=True,
 				qty=get_stock_qty(row, row.qty),
+				exclude_batch_qty=received_batch_qty,
 			)
 
 		if not flt(row.stock_qty):
@@ -245,7 +247,51 @@ class BuyingController(SubcontractingController):
 			do_not_submit=True,
 			qty=get_stock_qty(row, row.qty),
 			exclude_serial_nos=self.get_rejected_serial_nos(row),
+			exclude_batch_qty=received_batch_qty,
 		)
+
+	def get_batch_qty_received_from_transit(self, row) -> dict:
+		"""Batch qty that the other receipts of the delivered row, net of their returns, took out of transit."""
+		if not row.get("from_warehouse"):
+			return {}
+
+		if row.get("delivery_note_packed_item"):
+			reference_field = "delivery_note_packed_item"
+		elif self.doctype == "Purchase Receipt":
+			reference_field = "delivery_note_item"
+		else:
+			reference_field = "sales_invoice_item"
+
+		return_field = (
+			"purchase_receipt_item" if self.doctype == "Purchase Receipt" else "purchase_invoice_item"
+		)
+
+		item = frappe.qb.DocType(row.doctype)
+		other_rows = (
+			frappe.qb.from_(item)
+			.select(item.name)
+			.where((item[reference_field] == row.get(reference_field)) & (item.parent != self.name))
+		)
+		return_rows = frappe.qb.from_(item).select(item.name).where(item[return_field].isin(other_rows))
+
+		sle = frappe.qb.DocType("Stock Ledger Entry")
+		entry = frappe.qb.DocType("Serial and Batch Entry")
+		data = (
+			frappe.qb.from_(sle)
+			.inner_join(entry)
+			.on(entry.parent == sle.serial_and_batch_bundle)
+			.select(entry.batch_no, Sum(entry.qty))
+			.where(
+				(sle.warehouse == row.from_warehouse)
+				& (sle.is_cancelled == 0)
+				& (sle.voucher_detail_no.isin(other_rows) | sle.voucher_detail_no.isin(return_rows))
+				& entry.batch_no.isnotnull()
+				& entry.serial_no.isnull()
+			)
+			.groupby(entry.batch_no)
+			.run()
+		)
+		return {batch_no: -flt(qty) for batch_no, qty in data if flt(qty) < 0}
 
 	def get_delivered_package(self, row) -> str | None:
 		"""Package of the material the delivery note put in the in-transit warehouse."""
@@ -323,6 +369,10 @@ class BuyingController(SubcontractingController):
 				do_not_submit=True,
 				qty=get_stock_qty(row, row.rejected_qty),
 				exclude_serial_nos=self.get_accepted_serial_nos(row),
+				exclude_batch_qty=self.get_batch_qty_received_from_transit(row)
+				if not rejected_package
+				else None,
+				from_last_entry=True,
 			)
 			frappe.db.set_value("Serial and Batch Bundle", new_package, "is_rejected", 1)
 
