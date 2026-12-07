@@ -4719,13 +4719,7 @@ class StockEntry(StockController, SubcontractingInwardController):
 			validate_job_card_submitted_for_manufacture(job_card)
 
 		precision = frappe.get_precision("Stock Entry Detail", "qty")
-		pending_qty = flt(
-			flt(job_card.for_quantity)
-			- flt(job_card.pending_qty)
-			- flt(job_card.manufactured_qty)
-			- flt(job_card.get_consumed_process_loss()),
-			precision,
-		)
+		pending_qty = flt(job_card.qty_left_to_manufacture, precision)
 		finished_qty = flt(sum(flt(d.transfer_qty) for d in self.items if d.is_finished_item), precision)
 		entry_qty = flt(finished_qty + flt(self.process_loss_qty), precision)
 
@@ -4751,7 +4745,7 @@ class StockEntry(StockController, SubcontractingInwardController):
 
 		if self.job_card:
 			job_card = frappe.get_doc("Job Card", self.job_card)
-			return max(flt(job_card.process_loss_qty) - flt(job_card.get_consumed_process_loss()), 0)
+			return job_card.unbooked_process_loss_qty
 
 		if self.work_order:
 			work_order = frappe.get_doc("Work Order", self.work_order)
