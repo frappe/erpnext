@@ -28,6 +28,12 @@ frappe.listview_settings["Material Request"] = {
 					];
 				}
 			}
+		} else if (
+			doc.docstatus == 1 &&
+			doc.material_request_type == "Purchase" &&
+			flt(doc.per_received, precision) == 100
+		) {
+			return [__("Received", null, "Material Request"), "green", "per_received,=,100"];
 		} else if (doc.docstatus == 1 && flt(doc.per_ordered, precision) == 0) {
 			return [__("Pending", null, "Material Request"), "orange", "per_ordered,=,0|docstatus,=,1"];
 		} else if (
@@ -46,8 +52,6 @@ frappe.listview_settings["Material Request"] = {
 				flt(doc.per_received, precision) > 0
 			) {
 				return [__("Partially Received", null, "Material Request"), "yellow", "per_received,<,100"];
-			} else if (doc.material_request_type == "Purchase" && flt(doc.per_received, precision) == 100) {
-				return [__("Received", null, "Material Request"), "green", "per_received,=,100"];
 			} else if (["Purchase", "Manufacture", "Subcontracting"].includes(doc.material_request_type)) {
 				return [__("Ordered", null, "Material Request"), "green", "per_ordered,=,100"];
 			} else if (doc.material_request_type == "Material Transfer") {
