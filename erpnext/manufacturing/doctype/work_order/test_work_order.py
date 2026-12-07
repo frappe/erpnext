@@ -24,6 +24,9 @@ from erpnext.accounts.default_accounts import OPERATING_COST, set_default_accoun
 from erpnext.manufacturing.doctype.bom.services.operations_cost import add_additional_cost
 from erpnext.manufacturing.doctype.job_card.job_card import JobCardCancelError
 from erpnext.manufacturing.doctype.job_card.mapper import make_stock_entry as make_stock_entry_from_jc
+from erpnext.manufacturing.doctype.production_plan.services.work_order_quantities import (
+	ProductionPlanWorkOrderQuantities,
+)
 from erpnext.manufacturing.doctype.production_plan.test_production_plan import (
 	create_production_plan,
 	make_bom,
@@ -60,7 +63,7 @@ from erpnext.stock.doctype.stock_entry.services.manufacturing import (
 	get_secondary_item_qty,
 	get_secondary_items,
 )
-from erpnext.stock.doctype.stock_entry.stock_entry import OperationsNotCompleteError
+from erpnext.stock.doctype.stock_entry.stock_entry import OperationsNotCompleteError, get_pending_fg_qty
 from erpnext.stock.doctype.warehouse.test_warehouse import create_warehouse
 from erpnext.stock.utils import get_bin
 from erpnext.tests.utils import ERPNextTestSuite
@@ -641,6 +644,45 @@ class TestWorkOrder(ERPNextTestSuite):
 		entry.submit()
 
 		self.assertEqual(frappe.db.get_value("Sales Order Item", so.items[0].name, "work_order_qty"), 70)
+
+	@ERPNextTestSuite.change_settings("Manufacturing Settings", {"remake_process_loss_qty": 1})
+	def test_sales_order_work_order_qty_ignores_remade_process_loss(self):
+		fg_item = make_item(properties={"is_stock_item": 1, "stock_uom": "Kg"}).name
+		rm_item = make_item(properties={"is_stock_item": 1, "stock_uom": "Kg"}).name
+		make_bom(item=fg_item, raw_materials=[rm_item])
+		so = make_sales_order(item_code=fg_item, qty=80)
+		work_order = make_wo_order_test_record(
+			production_item=fg_item,
+			sales_order=so.name,
+			qty=80,
+			stock_uom="Kg",
+			skip_transfer=1,
+			source_warehouse="_Test Warehouse - _TC",
+			do_not_save=True,
+		)
+		work_order.sales_order_item = so.items[0].name
+		work_order.submit()
+		test_stock_entry.make_stock_entry(
+			item_code=rm_item, target="_Test Warehouse - _TC", qty=80, basic_rate=10
+		)
+
+		entry = frappe.get_doc(make_stock_entry(work_order.name, "Manufacture", 80))
+		entry.process_loss_percentage = 12.5
+		entry.process_loss_qty = 10
+		for item in entry.items:
+			if item.is_finished_item:
+				item.qty = 70
+		entry.submit()
+
+		self.assertEqual(frappe.db.get_value("Sales Order Item", so.items[0].name, "work_order_qty"), 80)
+
+	def test_production_plan_counts_remade_process_loss_as_output(self):
+		quantities = ProductionPlanWorkOrderQuantities("_Test Production Plan")
+		work_order = frappe._dict(qty=10, produced_qty=8, process_loss_qty=2, remake_process_loss_qty=1)
+		self.assertEqual(quantities._get_committed_qty(work_order, 2, 0), 10)
+
+		work_order.remake_process_loss_qty = 0
+		self.assertEqual(quantities._get_committed_qty(work_order, 2, 0), 8)
 
 	def test_work_order_with_non_stock_item(self):
 		items = {
@@ -10347,6 +10389,64 @@ class TestWorkOrder(ERPNextTestSuite):
 		)
 		self.assertEqual(planned_qty, 5)
 
+	@ERPNextTestSuite.change_settings("Manufacturing Settings", {"remake_process_loss_qty": 1})
+	def test_work_order_remakes_process_loss_before_completion(self):
+		wo = make_work_order_with_process_loss()
+		self.assertEqual(wo.remake_process_loss_qty, 1)
+		self.assertEqual((wo.produced_qty, wo.process_loss_qty, wo.status), (8, 2, "In Process"))
+		self.assertEqual(get_pending_fg_qty(wo, "Material Transfer for Manufacture"), 2)
+
+		transfer = frappe.get_doc(make_stock_entry(wo.name, "Material Transfer for Manufacture", 2))
+		self.assertEqual(transfer.items[0].qty, 2)
+		transfer.submit()
+		wo.reload()
+		self.assertEqual(get_pending_fg_qty(wo, "Manufacture"), 2)
+
+		frappe.get_doc(make_stock_entry(wo.name, "Manufacture", 2)).submit()
+		wo.reload()
+		self.assertEqual((wo.produced_qty, wo.process_loss_qty, wo.status), (10, 2, "Completed"))
+
+	def test_process_loss_completes_work_order_by_default(self):
+		wo = make_work_order_with_process_loss()
+		self.assertEqual(wo.remake_process_loss_qty, 0)
+		self.assertEqual((wo.produced_qty, wo.process_loss_qty, wo.status), (8, 2, "Completed"))
+		self.assertEqual(get_pending_fg_qty(wo, "Material Transfer for Manufacture"), 0)
+		self.assertEqual(get_pending_fg_qty(wo, "Manufacture"), 0)
+
+	@ERPNextTestSuite.change_settings("Manufacturing Settings", {"remake_process_loss_qty": 1})
+	def test_work_order_with_operations_does_not_remake_process_loss(self):
+		rm_item = make_item(properties={"is_stock_item": 1, "valuation_rate": 100}).name
+		fg_item = make_item(properties={"is_stock_item": 1}).name
+		operation, workstation = make_review_operation()
+		bom = make_review_bom(
+			fg_item,
+			[{"item_code": rm_item, "qty": 1}],
+			operations=[{"operation": operation, "workstation": workstation, "time_in_mins": 10}],
+		)
+
+		wo = make_review_work_order(fg_item, bom.name, 10, submit=False)
+
+		self.assertEqual(wo.remake_process_loss_qty, 0)
+
+	@ERPNextTestSuite.change_settings("Manufacturing Settings", {"remake_process_loss_qty": 1})
+	def test_planned_qty_keeps_remade_process_loss(self):
+		rm_item = make_item(properties={"is_stock_item": 1, "valuation_rate": 100}).name
+		fg_item = make_item(properties={"is_stock_item": 1, "stock_uom": "Kg"}).name
+		bom = make_review_bom(fg_item, [{"item_code": rm_item, "qty": 1}], process_loss_percentage=20)
+		test_stock_entry.make_stock_entry(
+			item_code=rm_item, target="_Test Warehouse - _TC", qty=10, basic_rate=100
+		)
+		wo = make_review_work_order(fg_item, bom.name, 10, skip_transfer=1)
+		frappe.get_doc(make_stock_entry(wo.name, "Manufacture", 5)).submit()
+
+		wo.reload()
+		self.assertEqual((wo.produced_qty, wo.process_loss_qty, wo.status), (4, 1, "In Process"))
+		self.assertEqual(get_pending_fg_qty(wo, "Manufacture"), 6)
+		planned_qty = frappe.db.get_value(
+			"Bin", {"item_code": fg_item, "warehouse": "_Test Warehouse 2 - _TC"}, "planned_qty"
+		)
+		self.assertEqual(planned_qty, 6)
+
 	def test_lead_time_is_saved_from_stock_entries(self):
 		rm_item = make_item(properties={"is_stock_item": 1, "valuation_rate": 100}).name
 		fg_item = make_item(properties={"is_stock_item": 1}).name
@@ -11847,6 +11947,27 @@ def make_review_operation(hour_rate=600):
 		workstation=workstation.name,
 	)
 	return operation.name, workstation.name
+
+
+def make_work_order_with_process_loss():
+	rm_item = make_item(properties={"is_stock_item": 1, "valuation_rate": 100}).name
+	fg_item = make_item(properties={"is_stock_item": 1, "stock_uom": "Kg"}).name
+	bom = make_review_bom(fg_item, [{"item_code": rm_item, "qty": 1}])
+	test_stock_entry.make_stock_entry(
+		item_code=rm_item, target="_Test Warehouse - _TC", qty=20, basic_rate=100
+	)
+	wo = make_review_work_order(fg_item, bom.name, 10)
+	frappe.get_doc(make_stock_entry(wo.name, "Material Transfer for Manufacture", 10)).submit()
+
+	manufacture = frappe.get_doc(make_stock_entry(wo.name, "Manufacture", 10))
+	manufacture.process_loss_percentage = 20
+	manufacture.process_loss_qty = 2
+	for item in manufacture.items:
+		if item.is_finished_item:
+			item.qty = 8
+	manufacture.submit()
+	wo.reload()
+	return wo
 
 
 def make_review_work_order(fg_item, bom_no, qty, submit=True, **kwargs):

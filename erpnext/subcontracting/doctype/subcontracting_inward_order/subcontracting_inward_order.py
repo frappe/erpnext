@@ -351,12 +351,14 @@ class SubcontractingInwardOrder(SubcontractingController):
 
 	def get_pending_work_order_qty(self):
 		"""Qty still to be produced by open Work Orders, per inward order item."""
+		from erpnext.manufacturing.doctype.work_order.services.status import counted_process_loss_qty
+
 		wo = frappe.qb.DocType("Work Order")
 		query = (
 			frappe.qb.from_(wo)
 			.select(
 				wo.subcontracting_inward_order_item,
-				Sum(wo.qty - wo.produced_qty - wo.process_loss_qty),
+				Sum(wo.qty - wo.produced_qty - counted_process_loss_qty(wo)),
 			)
 			.where(
 				(wo.subcontracting_inward_order == self.name)

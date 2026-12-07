@@ -169,6 +169,7 @@ class WorkOrder(Document):
 		production_plan_sub_assembly_item: DF.Data | None
 		project: DF.Link | None
 		qty: DF.Float
+		remake_process_loss_qty: DF.Check
 		required_items: DF.Table[WorkOrderItem]
 		reserve_stock: DF.Check
 		sales_order: DF.Link | None
@@ -235,6 +236,17 @@ class WorkOrder(Document):
 				"Item Alternative", {"alternative_item_code": self.production_item, "two_way": 1}
 			)
 		)
+
+	@property
+	def target_qty(self):
+		if self.remake_process_loss_qty:
+			return flt(self.qty) + flt(self.process_loss_qty)
+		return flt(self.qty)
+
+	def get_required_qty_for_target(self, required_qty):
+		if not self.remake_process_loss_qty:
+			return flt(required_qty)
+		return flt(required_qty) * self.target_qty / flt(self.qty)
 
 	@property
 	def secondary_items(self):
@@ -342,6 +354,7 @@ class WorkOrder(Document):
 		self.validate_qty()
 		self.validate_transfer_against()
 		self.validate_operations()
+		self.set_remake_process_loss_qty()
 		self.status = self.get_status()
 		self.validate_workstation_type()
 		WorkOrderStockReservation(self).clear_reserve_stock_if_disabled()
@@ -670,7 +683,7 @@ class WorkOrder(Document):
 			"Manufacturing Settings", "transfer_extra_materials_percentage"
 		)
 
-		allowed_qty = flt(self.qty) + flt(flt(self.qty) * flt(transfer_extra_materials_percentage) / 100)
+		allowed_qty = self.target_qty + flt(flt(self.qty) * flt(transfer_extra_materials_percentage) / 100)
 
 		actual_qty = flt(self.material_transferred_for_manufacturing) + flt(self.additional_transferred_qty)
 
@@ -1085,6 +1098,12 @@ class WorkOrder(Document):
 
 			if d.time_in_mins <= 0:
 				frappe.throw(_("Operation Time must be greater than 0 for Operation {0}").format(d.operation))
+
+	def set_remake_process_loss_qty(self):
+		self.remake_process_loss_qty = cint(
+			not self.operations
+			and frappe.db.get_single_value("Manufacturing Settings", "remake_process_loss_qty")
+		)
 
 	@frappe.whitelist()
 	def make_bom(self):

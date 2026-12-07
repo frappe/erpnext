@@ -25,6 +25,7 @@
   "section_break_xhtl",
   "transfer_extra_materials_percentage",
   "column_break_kemp",
+  "remake_process_loss_qty",
   "job_card_section",
   "enable_operations_and_job_cards",
   "job_card_settings_section",
@@ -225,6 +226,13 @@
    "fieldtype": "Column Break"
   },
   {
+   "default": "0",
+   "description": "Process loss does not count as manufactured. The Work Order stays In Process until the Manufactured Qty reaches the Qty To Manufacture, so you can transfer raw materials again and manufacture the lost qty. Applies to new Work Orders without operations.",
+   "fieldname": "remake_process_loss_qty",
+   "fieldtype": "Check",
+   "label": "Remake Process Loss Qty"
+  },
+  {
    "description": "The user will be able to transfer additional materials from the store to the Work in Progress (WIP) warehouse.",
    "fieldname": "transfer_extra_materials_percentage",
    "fieldtype": "Percent",
@@ -271,7 +279,7 @@
  "index_web_pages_for_search": 1,
  "issingle": 1,
  "links": [],
- "modified": "2026-11-24 12:42:28.763870",
+ "modified": "2026-12-07 04:45:51.143253",
  "modified_by": "Administrator",
  "module": "Manufacturing",
  "name": "Manufacturing Settings",
