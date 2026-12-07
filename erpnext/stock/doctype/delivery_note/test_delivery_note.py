@@ -6678,6 +6678,28 @@ class TestDeliveryNote(ERPNextTestSuite):
 			frappe.db.set_value("Sales Person", sales_person, "enabled", 1)
 			frappe.db.set_value("Sales Person", other_sales_person, "enabled", 1)
 
+	def test_rate_adjustment_debit_note_does_not_bill_qty(self):
+		"""A debit note changes the rate of invoiced units, so the rest of the delivery stays to bill."""
+		dn = create_delivery_note(qty=10, rate=45)
+		si = make_sales_invoice(dn.name)
+		si.items[0].qty = 5
+		si.submit()
+
+		make_rate_adjustment_debit_note(si, rate=1).submit()
+
+		self.assertEqual(flt(frappe.db.get_value("Delivery Note", dn.name, "per_billed"), 2), 51.11)
+		self.assertEqual(make_sales_invoice(dn.name).items[0].qty, 5)
+
+
+def make_rate_adjustment_debit_note(si, rate):
+	debit_note = frappe.copy_doc(si)
+	debit_note.is_debit_note = 1
+	debit_note.return_against = si.name
+	for item in debit_note.items:
+		item.rate = item.price_list_rate = rate
+		item.discount_percentage = item.discount_amount = 0
+	return debit_note
+
 
 def make_bundle_of_a_batch_item(batch_number_series):
 	"""A batch item with two batches of 10 in _Test Warehouse - _TC and a Product Bundle of it."""
