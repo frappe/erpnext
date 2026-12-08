@@ -62,6 +62,47 @@ def get_return_summary(doc) -> dict:
 	}
 
 
+def get_loyalty_print_details(doc) -> dict | None:
+	"""Return the points of a submitted sale or return, for its print."""
+	if doc.docstatus != 1:
+		return
+
+	rows = frappe.get_all(
+		"Loyalty Point Entry",
+		filters={"voucher_type": doc.doctype, "voucher_no": doc.name, "is_cancelled": 0},
+		fields=["entry_type", "loyalty_program", "loyalty_points"],
+	)
+	if not rows:
+		return
+
+	points = {}
+	for row in rows:
+		points[row.entry_type] = points.get(row.entry_type, 0) + row.loyalty_points
+
+	program = rows[0].loyalty_program
+	balance = get_loyalty_details(doc.customer, program, company=doc.company)
+	lots = get_unused_lots(
+		from_date=today(), customer=doc.customer, loyalty_program=program, company=doc.company
+	)
+	expiring = get_next_expiry(lots, cint(balance.get("loyalty_points")))
+
+	if doc.is_return:
+		lines = [
+			(_("Points Taken Back"), -points.get("Earn Reversal", 0)),
+			(_("Points Restored"), points.get("Redeem Reversal", 0)),
+		]
+	else:
+		lines = [
+			(_("Points Earned"), points.get("Earn", 0)),
+			(_("Points Redeemed"), -points.get("Redeem", 0)),
+		]
+
+	return {
+		"lines": [*lines, (_("Points Balance"), cint(balance.get("loyalty_points")))],
+		"expiry_date": expiring.get("expiry_date"),
+	}
+
+
 def get_sale_summary(doc) -> dict:
 	program = doc.loyalty_program or get_only_program(doc.customer, doc.company)
 	if not (program and is_loyalty_program_enabled()):

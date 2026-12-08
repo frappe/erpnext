@@ -11,8 +11,14 @@ from erpnext.accounts.doctype.loyalty_point_adjustment.test_loyalty_point_adjust
 	make_adjustment_program,
 	make_lot,
 )
+from erpnext.accounts.doctype.pos_invoice.pos_invoice import make_sales_return as make_pos_return
+from erpnext.accounts.doctype.pos_invoice.test_pos_invoice import POSInvoiceTestMixin, create_pos_invoice
+from erpnext.accounts.doctype.pos_opening_entry.test_pos_opening_entry import create_opening_entry
 from erpnext.accounts.doctype.sales_invoice.mapper import make_sales_return
-from erpnext.accounts.doctype.sales_invoice.services.loyalty_summary import get_loyalty_summary
+from erpnext.accounts.doctype.sales_invoice.services.loyalty_summary import (
+	get_loyalty_print_details,
+	get_loyalty_summary,
+)
 from erpnext.accounts.doctype.sales_invoice.test_sales_invoice import create_sales_invoice
 from erpnext.tests.utils import ERPNextTestSuite
 
@@ -82,7 +88,70 @@ class TestLoyaltySummary(ERPNextTestSuite):
 		credit_note.cancel()
 		self.assertEqual(get_loyalty_summary(credit_note.as_dict()), {})
 
+	def test_print_shows_the_points_of_the_sale(self):
+		make_lot(50, add_days(today(), 100))
+		invoice = create_sales_invoice(customer=CUSTOMER, qty=1, rate=1000, do_not_save=True)
+		invoice.redeem_loyalty_points = 1
+		invoice.loyalty_points = 50
+		invoice.insert().submit()
+
+		details = get_loyalty_print_details(invoice)
+
+		self.assertEqual([value for label, value in details["lines"]], [9, 50, 9])
+		self.assertEqual(details["expiry_date"], getdate(add_days(today(), 365)))
+		for print_format in ("Sales Invoice Classic", "Sales Invoice Modern", "Sales Invoice Return"):
+			html = frappe.get_print(invoice.doctype, invoice.name, print_format=print_format)
+			self.assertIn("Points Redeemed", html, print_format)
+
+	def test_print_of_a_sale_without_points_has_no_loyalty_block(self):
+		frappe.db.set_value("Customer", CUSTOMER, "loyalty_program", None)
+		invoice = create_sales_invoice(customer="_Test Customer", qty=1, rate=1000)
+
+		self.assertIsNone(get_loyalty_print_details(invoice))
+		html = frappe.get_print(invoice.doctype, invoice.name, print_format="Sales Invoice Classic")
+		self.assertNotIn("Points Balance", html)
+
 	def test_submitted_sale_shows_nothing(self):
 		invoice = create_sales_invoice(customer=CUSTOMER, qty=1, rate=1000)
 
 		self.assertEqual(get_loyalty_summary(invoice.as_dict()), {})
+
+
+class TestPOSLoyaltySummary(POSInvoiceTestMixin):
+	def setUp(self):
+		super().setUp()
+		create_opening_entry(self.pos_profile, self.test_user.name)
+		make_adjustment_program()
+		frappe.db.set_value("Customer", CUSTOMER, "loyalty_program", PROGRAM)
+
+	def test_pos_return_shows_the_points_it_takes_back(self):
+		invoice = make_pos_sale(qty=10, rate=100)
+		pos_return = make_pos_return(invoice.name)
+		pos_return.items[0].qty = -1
+		pos_return.set_missing_values()
+		pos_return.calculate_taxes_and_totals()
+
+		self.assertEqual(
+			get_loyalty_summary(pos_return.as_dict()), {"taken_back": 1, "restored": 0, "refund": 100}
+		)
+
+	def test_pos_print_formats_print_the_points(self):
+		make_lot(50, add_days(today(), 100))
+		invoice = make_pos_sale(rate=1000)
+
+		for print_format in (
+			"POS Invoice",
+			"Return POS Invoice",
+			"POS Invoice Classic",
+			"POS Invoice Bordered",
+			"POS Invoice Modern",
+			"POS Invoice Modern with Images",
+		):
+			html = frappe.get_print(invoice.doctype, invoice.name, print_format=print_format)
+			self.assertIn("Points Earned", html, print_format)
+
+
+def make_pos_sale(qty=1, rate=1000):
+	invoice = create_pos_invoice(customer=CUSTOMER, qty=qty, rate=rate, do_not_save=True)
+	invoice.append("payments", {"mode_of_payment": "Cash", "amount": qty * rate})
+	return invoice.insert().submit()
