@@ -6,9 +6,9 @@ import frappe
 from frappe import _
 from frappe.model.document import Document
 from frappe.model.meta import get_field_precision
-from frappe.model.naming import set_name_from_naming_options
+from frappe.model.naming import make_autoname
 from frappe.query_builder.functions import Sum
-from frappe.utils import create_batch, flt, fmt_money, now
+from frappe.utils import flt, fmt_money
 
 import erpnext
 from erpnext.accounts.doctype.accounting_dimension.accounting_dimension import (
@@ -62,7 +62,6 @@ class GLEntry(Document):
 		project: DF.Link | None
 		remarks: DF.Text | None
 		reporting_currency_exchange_rate: DF.Float
-		to_rename: DF.Check
 		transaction_currency: DF.Link | None
 		transaction_date: DF.Date | None
 		transaction_exchange_rate: DF.Float
@@ -73,13 +72,9 @@ class GLEntry(Document):
 	# end: auto-generated types
 
 	def autoname(self):
-		"""
-		Temporarily name doc for fast insertion
-		name will be changed using autoname options (in a scheduled job)
-		"""
-		self.name = frappe.generate_hash(txt="", length=10)
-		if self.meta.autoname == "hash":
-			self.to_rename = 0
+		"""Hash even when a v11 Property Setter sets a series: a series locks its counter row on every insert."""
+		if self.meta.autoname != "hash":
+			self.name = make_autoname("hash", self.doctype)
 
 	def validate(self):
 		self.flags.ignore_submit_comment = True
@@ -498,37 +493,3 @@ def on_doctype_update():
 				"finance_book",
 			],
 		)
-
-
-def rename_gle_sle_docs():
-	for doctype in ["GL Entry", "Stock Ledger Entry"]:
-		rename_temporarily_named_docs(doctype)
-
-
-def rename_temporarily_named_docs(doctype):
-	"""Rename temporarily named docs using autoname options"""
-	docs_to_rename = frappe.get_all(doctype, {"to_rename": "1"}, order_by="creation", limit=50000)
-	autoname = frappe.get_meta(doctype).autoname
-
-	for batch in create_batch(docs_to_rename, 100):
-		for doc in batch:
-			oldname = doc.name
-			set_name_from_naming_options(autoname, doc)
-			newname = doc.name
-			dt = frappe.qb.DocType(doctype)
-			(
-				frappe.qb.update(dt)
-				.set(dt.name, newname)
-				.set(dt.to_rename, 0)
-				.set(dt.modified, now())
-				.where(dt.name == oldname)
-			).run()
-
-			for hook_type in ("on_gle_rename", "on_sle_rename"):
-				for hook in frappe.get_hooks(hook_type):
-					# nosemgrep: frappe-semgrep-rules.rules.security.frappe-codeinjection-eval -- hook paths come from hooks.py
-					frappe.call(hook, newname=newname, oldname=oldname)
-
-		if not frappe.in_test:
-			# nosemgrep: frappe-semgrep-rules.rules.frappe-manual-commit -- background job saves progress or failure status
-			frappe.db.commit()
