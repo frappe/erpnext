@@ -495,9 +495,6 @@ def get_values_used_in_totals(time_log: Document | None) -> tuple | None:
 
 
 @frappe.whitelist()
-<<<<<<< HEAD
-def get_projectwise_timesheet_data(project=None, parent=None, from_time=None, to_time=None):
-=======
 def get_projectwise_timesheet_data(
 	project: str | None = None,
 	parent: str | None = None,
@@ -505,7 +502,6 @@ def get_projectwise_timesheet_data(
 	to_time: str | None = None,
 	customer: str | None = None,
 ):
->>>>>>> 6842146 (fix(projects): don't fetch or bill other customers' timesheets)
 	tsd = frappe.qb.DocType("Timesheet Detail")
 	ts = frappe.qb.DocType("Timesheet")
 
