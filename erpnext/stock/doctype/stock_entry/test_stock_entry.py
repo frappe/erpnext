@@ -3351,6 +3351,23 @@ class TestStockEntry(ERPNextTestSuite):
 		self.assertEqual(se.get("items")[0].allow_zero_valuation_rate, 1)
 		self.assertEqual(se.get("items")[0].amount, 0)
 
+	def test_mapped_customer_provided_item_without_rate(self):
+		item_code = "_Test Customer Provided Item Without Rate"
+		create_item(item_code, is_customer_provided_item=1, customer="_Test Customer", is_purchase_item=0)
+		se = make_stock_entry(
+			item_code=item_code,
+			purpose="Material Transfer",
+			qty=1,
+			source="Stores - TCP1",
+			target="Finished Goods - TCP1",
+			do_not_save=True,
+		)
+
+		se.set_missing_values()
+
+		self.assertFalse(se.items[0].allow_zero_valuation_rate)
+		self.assertEqual(se.items[0].basic_rate, 0)
+
 	def test_zero_incoming_rate(self):
 		"""Make sure incoming rate of 0 is allowed while consuming.
 
