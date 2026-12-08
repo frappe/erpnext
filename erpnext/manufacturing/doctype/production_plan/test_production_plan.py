@@ -3655,6 +3655,22 @@ class TestProductionPlan(ERPNextTestSuite):
 
 		self.assertEqual([row.planned_qty for row in plan.po_items], [10, 2])
 
+	def test_consolidated_material_request_sums_rows_before_rounding(self):
+		from erpnext.selling.doctype.product_bundle.test_product_bundle import make_product_bundle
+
+		rm_item = make_item("_Test PP MR Rounding RM", {"is_stock_item": 1}).name
+		item = make_item("_Test PP MR Rounding A", {"is_stock_item": 1}).name
+		# each plan row needs a third of the smallest quantity, both together two thirds
+		precision = frappe.get_precision("Material Request Plan Item", "quantity")
+		make_bom(item=item, raw_materials=[rm_item], quantity=6 * 10**precision, currency="INR")
+		bundle_item = make_item("_Test PP MR Rounding Bundle", {"is_stock_item": 0}).name
+		make_product_bundle(parent=bundle_item, items=[item], qty=2)
+		orders = [make_sales_order(item_code=item, qty=2), make_sales_order(item_code=bundle_item, qty=1)]
+		plan = make_plan_from_sales_orders(orders, combine_items=1)
+
+		items = get_items_for_material_requests(plan.as_dict())
+		self.assertEqual([row["item_code"] for row in items], [rm_item])
+
 	def test_production_plan_pending_qty_independent_items(self):
 		"Test Prod Plan impact if items are added independently (no from SO or MR)."
 		from erpnext.manufacturing.doctype.work_order.test_work_order import make_wo_order_test_record
