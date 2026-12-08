@@ -1516,6 +1516,55 @@ class TestAccountsReceivable(ERPNextTestSuite, AccountsTestMixin):
 			expected_data, [row.invoiced, row.outstanding, row.remaining_balance, row.future_amount]
 		)
 
+	def test_advance_in_an_advance_received_account_is_listed(self):
+		from erpnext.accounts.doctype.account.test_account import create_account
+		from erpnext.accounts.doctype.payment_entry.test_payment_entry import create_payment_entry
+		from erpnext.accounts.report.accounts_receivable_summary.accounts_receivable_summary import (
+			execute as execute_summary,
+		)
+
+		advance_received = create_account(
+			parent_account="Current Liabilities - _TC",
+			account_name="AR Report Advance Received",
+			company=self.company,
+			account_type="Advance Received",
+		)
+		frappe.db.set_value(
+			"Company",
+			self.company,
+			{
+				"book_advance_received_in_separate_party_account": 1,
+				"default_advance_received_account": advance_received,
+			},
+		)
+		customer = frappe.get_doc(
+			{"doctype": "Customer", "customer_name": "AR Report Advance Customer"}
+		).insert()
+		advance = create_payment_entry(
+			company=self.company,
+			payment_type="Receive",
+			party_type="Customer",
+			party=customer.name,
+			paid_from=self.debit_to,
+			paid_to=self.cash,
+			paid_amount=70,
+		)
+		advance.save().submit()
+		self.assertEqual(advance.paid_from, advance_received)
+
+		filters = frappe._dict(
+			company=self.company,
+			party=[customer.name],
+			report_date=today(),
+			range="30, 60, 90, 120",
+			ageing_based_on="Posting Date",
+		)
+		rows = [row for row in execute(filters)[1] if row.get("voucher_no") == advance.name]
+		self.assertEqual([(row.party_account, row.outstanding) for row in rows], [(advance_received, -70)])
+
+		summary = [row for row in execute_summary(filters)[1] if row.get("party") == customer.name]
+		self.assertEqual([(row.advance, row.outstanding) for row in summary], [(70, -70)])
+
 	def test_payment_terms_with_advance_on_foreign_currency(self):
 		from erpnext.accounts.doctype.payment_entry.test_payment_entry import create_payment_entry
 

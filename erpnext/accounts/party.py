@@ -1169,7 +1169,11 @@ def get_partywise_advanced_payment_amount(
 		.inner_join(acc)
 		.on(ple.account == acc.name)
 		.select(ple.party)
-		.where((ple.party_type.isin(party_type)) & (acc.account_type == account_type) & (ple.delinked == 0))
+		.where(
+			(ple.party_type.isin(party_type))
+			& (acc.account_type.isin(erpnext.get_side_account_types(account_type)))
+			& (ple.delinked == 0)
+		)
 		.groupby(ple.party)
 	)
 

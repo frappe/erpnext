@@ -119,7 +119,7 @@ frappe.ui.form.on("Process Statement Of Accounts", {
 			company: frm.doc.company,
 		};
 		if (frm.doc.report == "Accounts Receivable") {
-			filters["account_type"] = "Receivable";
+			filters["account_type"] = ["in", ["Receivable", "Advance Received"]];
 		}
 		frm.set_query("account", function () {
 			return {

@@ -11,6 +11,7 @@ from frappe.query_builder import Criterion
 from frappe.query_builder.functions import Substring, Sum
 from frappe.utils import cint, cstr, flt, getdate, nowdate
 
+import erpnext
 from erpnext.accounts.doctype.accounting_dimension.accounting_dimension import (
 	BLANK_ACCOUNTING_DIMENSION,
 	get_accounting_dimensions,
@@ -1047,7 +1048,11 @@ class ReceivablePayableReport:
 			accounts = [
 				d.name
 				for d in frappe.get_all(
-					"Account", filters={"account_type": self.account_type, "company": self.filters.company}
+					"Account",
+					filters={
+						"account_type": ["in", erpnext.get_side_account_types(self.account_type)],
+						"company": self.filters.company,
+					},
 				)
 			]
 

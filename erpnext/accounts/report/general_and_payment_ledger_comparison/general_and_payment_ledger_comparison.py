@@ -7,6 +7,7 @@ from frappe.query_builder import Criterion
 from frappe.query_builder.functions import IfNull, NullIf, Sum
 from frappe.utils import flt
 
+import erpnext
 from erpnext.accounts.report.utils import validate_date_range
 
 KEY_LENGTH = 8
@@ -27,14 +28,22 @@ class General_Payment_Ledger_Comparison:
 			x[0]
 			for x in frappe.db.get_all(
 				"Account",
-				filters={"company": self.filters.company, "account_type": "Receivable"},
+				filters={
+					"company": self.filters.company,
+					"account_type": ["in", ["Receivable", "Advance Received"]],
+				},
 				as_list=True,
 			)
 		]
 		payable_accounts = [
 			x[0]
 			for x in frappe.db.get_all(
-				"Account", filters={"company": self.filters.company, "account_type": "Payable"}, as_list=True
+				"Account",
+				filters={
+					"company": self.filters.company,
+					"account_type": ["in", ["Payable", "Advance Paid"]],
+				},
+				as_list=True,
 			)
 		]
 
@@ -53,7 +62,7 @@ class General_Payment_Ledger_Comparison:
 			for acc in frappe.db.get_all(
 				"Account", filters={"name": ["in", self.filters.account]}, fields=["name", "account_type"]
 			):
-				if acc.account_type == "Receivable":
+				if erpnext.get_party_side(acc.account_type) == "Receivable":
 					self.account_types.receivable.accounts.append(acc.name)
 				else:
 					self.account_types.payable.accounts.append(acc.name)

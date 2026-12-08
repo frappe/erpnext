@@ -325,8 +325,9 @@ erpnext.financial_statements = {
 
 		let report = "General Ledger";
 
-		if (["Payable", "Receivable"].includes(data.account_type)) {
-			report = data.account_type == "Payable" ? "Accounts Payable" : "Accounts Receivable";
+		if (erpnext.accounts.is_party_account_type(data.account_type)) {
+			const side = erpnext.accounts.ADVANCE_ACCOUNT_TYPES[data.account_type] || data.account_type;
+			report = side == "Payable" ? "Accounts Payable" : "Accounts Receivable";
 			frappe.route_options["party_account"] = data.account;
 			frappe.route_options["report_date"] = data.year_end_date;
 		}
