@@ -378,6 +378,10 @@ class PaymentEntry(AccountsController):
 			self.is_opening = "No"
 			return
 
+		# The invoice rows of a reconciled advance are copied too: keep its advance account.
+		if self.amended_from and self.get_party_account_kind(self.get(self.party_account_field)) == "advance":
+			return
+
 		if self.references:
 			allowed_types = frozenset(["Sales Order", "Purchase Order"])
 			reference_types = set([x.reference_doctype for x in self.references])
@@ -419,8 +423,9 @@ class PaymentEntry(AccountsController):
 		return company_books_advance_in_separate_account(self.company, self.party_type)
 
 	def advance_booked_in_separate_account(self) -> bool:
-		"""The user's choice when they changed it on this payment, else the Company setting of its side."""
-		if self.override_advance_account_booking:
+		"""The user's choice when they changed it on this payment, the booking of the payment it
+		amends, else the Company setting of its side."""
+		if self.override_advance_account_booking or self.amended_from:
 			return bool(self.book_advance_payments_in_separate_party_account)
 		return self.company_books_advance_in_separate_account()
 
@@ -2474,14 +2479,19 @@ def _get_outstanding_reference_documents(args, validate=False):
 
 	party_account = args.get("party_account")
 
-	# get party account if advance account is set.
+	# Invoices sit in the regular party account, not in the advance account the payment is booked in.
+	# That account may no longer be the Company's advance account, so its type decides.
 	if args.get("book_advance_payments_in_separate_party_account"):
 		accounts = get_party_account(
 			args.get("party_type"), args.get("party"), args.get("company"), include_advance=True
 		)
 		advance_account = accounts[1] if len(accounts) > 1 else None
 
-		if party_account == advance_account:
+		if (
+			party_account == advance_account
+			or frappe.get_cached_value("Account", party_account, "account_type")
+			in erpnext.ADVANCE_ACCOUNT_TYPES
+		):
 			party_account = accounts[0]
 
 	if args.get("get_outstanding_invoices"):

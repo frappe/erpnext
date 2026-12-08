@@ -4195,6 +4195,124 @@ class TestPaymentEntry(ERPNextTestSuite):
 		self.assertFalse(payment.override_advance_account_booking)
 		self.assertFalse(payment.book_advance_payments_in_separate_party_account)
 
+	def test_amended_advance_keeps_its_advance_booking(self):
+		advance_received = self.set_advance_received_account("Amended Advance Received")
+		customer = create_customer(frappe.generate_hash(length=10), "INR")
+		receipt = create_payment_entry(
+			party_type="Customer",
+			party=customer,
+			payment_type="Receive",
+			paid_from="Debtors - _TC",
+			paid_to="_Test Cash - _TC",
+			paid_amount=300,
+		)
+		receipt.save().submit()
+		invoice = create_sales_invoice(customer=customer, qty=1, rate=300)
+
+		pr = frappe.get_doc("Payment Reconciliation")
+		pr.update(
+			{
+				"company": "_Test Company",
+				"party_type": "Customer",
+				"party": customer,
+				"receivable_payable_account": "Debtors - _TC",
+				"default_advance_account": advance_received,
+			}
+		)
+		pr.get_unreconciled_entries()
+		pr.allocate_entries(
+			frappe._dict(
+				{
+					"invoices": [x.as_dict() for x in pr.invoices],
+					"payments": [x.as_dict() for x in pr.payments],
+				}
+			)
+		)
+		pr.reconcile()
+		receipt.reload()
+		self.assertTrue(receipt.references)
+
+		# The side is off by now; an amendment still books what the cancelled payment booked.
+		frappe.db.set_value("Company", "_Test Company", "book_advance_received_in_separate_party_account", 0)
+		receipt.cancel()
+		amended = frappe.copy_doc(receipt)
+		amended.amended_from = receipt.name
+		amended.docstatus = 0
+		amended.insert().submit()
+
+		self.assertTrue(amended.book_advance_payments_in_separate_party_account)
+		self.assertEqual(amended.paid_from, advance_received)
+		self.assertEqual(frappe.db.get_value("Sales Invoice", invoice.name, "outstanding_amount"), 0)
+		gl = frappe.get_all(
+			"GL Entry",
+			filters={"voucher_no": amended.name, "is_cancelled": 0},
+			fields=["account", "debit", "credit"],
+		)
+		self.assertEqual(
+			sorted((r.account, r.debit, r.credit) for r in gl),
+			sorted(
+				[
+					("Debtors - _TC", 0.0, 300.0),
+					("_Test Cash - _TC", 300.0, 0.0),
+					(advance_received, 0.0, 300.0),
+					(advance_received, 300.0, 0.0),
+				]
+			),
+		)
+
+	def test_amended_advance_keeps_its_booking_after_the_advance_account_is_cleared(self):
+		advance_received = self.set_advance_received_account("Cleared Advance Received")
+		customer = create_customer(frappe.generate_hash(length=10), "INR")
+		receipt = create_payment_entry(
+			party_type="Customer",
+			party=customer,
+			payment_type="Receive",
+			paid_from="Debtors - _TC",
+			paid_to="_Test Cash - _TC",
+			paid_amount=250,
+		)
+		receipt.save().submit()
+		invoice = create_sales_invoice(customer=customer, qty=1, rate=250)
+
+		pr = frappe.get_doc("Payment Reconciliation")
+		pr.update(
+			{
+				"company": "_Test Company",
+				"party_type": "Customer",
+				"party": customer,
+				"receivable_payable_account": "Debtors - _TC",
+				"default_advance_account": advance_received,
+			}
+		)
+		pr.get_unreconciled_entries()
+		pr.allocate_entries(
+			frappe._dict(
+				{
+					"invoices": [x.as_dict() for x in pr.invoices],
+					"payments": [x.as_dict() for x in pr.payments],
+				}
+			)
+		)
+		pr.reconcile()
+
+		# The invoice row is checked against the regular account, not the Company's current advance account.
+		company = frappe.get_doc("Company", "_Test Company")
+		company.book_advance_received_in_separate_party_account = 0
+		company.default_advance_received_account = None
+		company.save()
+		receipt.reload()
+		receipt.cancel()
+		self.assertEqual(frappe.db.get_value("Sales Invoice", invoice.name, "outstanding_amount"), 250)
+
+		amended = frappe.copy_doc(receipt)
+		amended.amended_from = receipt.name
+		amended.docstatus = 0
+		amended.insert().submit()
+
+		self.assertTrue(amended.book_advance_payments_in_separate_party_account)
+		self.assertEqual(amended.paid_from, advance_received)
+		self.assertEqual(frappe.db.get_value("Sales Invoice", invoice.name, "outstanding_amount"), 0)
+
 	def set_advance_received_account(self, account_name: str) -> str:
 		account = create_account(
 			parent_account="Current Liabilities - _TC",
