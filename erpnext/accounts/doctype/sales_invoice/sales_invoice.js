@@ -532,20 +532,11 @@ erpnext.accounts.SalesInvoiceController = class SalesInvoiceController extends (
 	debit_to() {
 		var me = this;
 		if (this.frm.doc.debit_to) {
-			me.frm.call({
-				method: "frappe.client.get_value",
-				type: "QUERY",
-				args: {
-					doctype: "Account",
-					fieldname: "account_currency",
-					filters: { name: me.frm.doc.debit_to },
-				},
-				callback: function (r, rt) {
-					if (r.message) {
-						me.frm.set_value("party_account_currency", r.message.account_currency);
-						me.set_dynamic_labels();
-					}
-				},
+			frappe.db.get_value("Account", me.frm.doc.debit_to, "account_currency").then((r) => {
+				if (r.message.account_currency) {
+					me.frm.set_value("party_account_currency", r.message.account_currency);
+					me.set_dynamic_labels();
+				}
 			});
 		}
 	}
@@ -1255,16 +1246,12 @@ var select_loyalty_program = function (frm, loyalty_programs) {
 
 	dialog.set_primary_action(__("Set Loyalty Program"), function () {
 		dialog.hide();
-		return frappe.call({
-			method: "frappe.client.set_value",
-			args: {
-				doctype: "Customer",
-				name: frm.doc.customer,
-				fieldname: "loyalty_program",
-				value: dialog.get_value("loyalty_program"),
-			},
-			callback: function (r) {},
-		});
+		return frappe.db.set_value(
+			"Customer",
+			frm.doc.customer,
+			"loyalty_program",
+			dialog.get_value("loyalty_program")
+		);
 	});
 
 	dialog.show();
