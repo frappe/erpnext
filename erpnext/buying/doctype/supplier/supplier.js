@@ -213,6 +213,7 @@ frappe.ui.form.on("Supplier", {
 
 	get_supplier_group_details: function (frm) {
 		frappe.call({
+			type: "QUERY",
 			method: "get_supplier_group_details",
 			doc: frm.doc,
 			callback: function () {
@@ -224,6 +225,7 @@ frappe.ui.form.on("Supplier", {
 	supplier_primary_address: function (frm) {
 		if (frm.doc.supplier_primary_address) {
 			frappe.call({
+				type: "GET",
 				method: "frappe.contacts.doctype.address.address.get_address_display",
 				args: {
 					address_dict: frm.doc.supplier_primary_address,

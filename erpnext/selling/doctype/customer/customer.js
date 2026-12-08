@@ -116,6 +116,7 @@ frappe.ui.form.on("Customer", {
 	customer_primary_address: function (frm) {
 		if (frm.doc.customer_primary_address) {
 			frappe.call({
+				type: "GET",
 				method: "frappe.contacts.doctype.address.address.get_address_display",
 				args: {
 					address_dict: frm.doc.customer_primary_address,

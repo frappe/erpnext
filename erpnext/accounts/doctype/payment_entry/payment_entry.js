@@ -420,6 +420,247 @@ frappe.ui.form.on("Payment Entry", {
 		reference_grid.refresh();
 	},
 
+<<<<<<< HEAD
+=======
+	show_allocate_button: function (frm) {
+		if (
+			frm.doc.docstatus !== 1 ||
+			!(flt(frm.doc.unallocated_amount) > 0) ||
+			!["Customer", "Supplier"].includes(frm.doc.party_type) ||
+			!frappe.model.can_write("Payment Reconciliation")
+		) {
+			return;
+		}
+
+		frm.add_custom_button(
+			__("Allocate to Invoices"),
+			() => {
+				frappe.route_options = {
+					company: frm.doc.company,
+					party_type: frm.doc.party_type,
+					party: frm.doc.party,
+					payment_name: frm.doc.name,
+				};
+				frappe.set_route("Form", "Payment Reconciliation");
+			},
+			__("Actions")
+		);
+	},
+
+	setup_reference_buttons: function (frm) {
+		frm.fields_dict.references.grid
+			.add_custom_button(__("Get Outstanding"), () => frm.trigger("get_outstanding_invoices"), "top")
+			.toggle(frm.doc.docstatus === 0);
+	},
+
+	get_party_amount: function (frm) {
+		return frm.doc.payment_type == "Receive" ? frm.doc.paid_amount : frm.doc.received_amount;
+	},
+
+	is_amount_from_references: function (frm) {
+		return frm.amount_from_references === frm.doc.name;
+	},
+
+	get_invoice_outstanding: function (frm) {
+		const order_doctypes = frm.events.get_order_doctypes(frm);
+		return (frm.doc.references || [])
+			.filter((row) => !order_doctypes.includes(row.reference_doctype))
+			.reduce((total, row) => total + flt(row.outstanding_amount), 0);
+	},
+
+	is_outstanding_in_payment_direction: function (frm) {
+		const net_outstanding = frm.events.get_invoice_outstanding(frm);
+		const settles_invoices =
+			(frm.doc.payment_type == "Receive" && frm.doc.party_type == "Customer") ||
+			(frm.doc.payment_type == "Pay" && ["Supplier", "Employee"].includes(frm.doc.party_type));
+		return settles_invoices ? net_outstanding > 0 : net_outstanding < 0;
+	},
+
+	set_default_bank_cash_account: async function (frm) {
+		const bank_field = { Receive: "paid_to", Pay: "paid_from" }[frm.doc.payment_type];
+		const is_chosen = () => frm.doc[bank_field] || frm.doc.mode_of_payment || frm.doc.bank_account;
+		if (!bank_field || frm.doc[bank_field] || frm.doc.mode_of_payment) return;
+		if (frm.doc.bank_account) return frm.trigger("bank_account");
+
+		const { company, payment_type } = frm.doc;
+		for (const account_type of ["Bank", "Cash"]) {
+			const { message } = await frappe.call({
+				type: "GET",
+				method: "erpnext.accounts.doctype.journal_entry.journal_entry.get_default_bank_cash_account",
+				args: { company, account_type, fetch_balance: 0 },
+			});
+			if (is_chosen() || frm.doc.company != company || frm.doc.payment_type != payment_type) return;
+			if (message?.account) return frm.set_value(bank_field, message.account);
+		}
+	},
+
+	sync_references_with_accounts: function (frm) {
+		if (frm.doc.references?.length && frm.events.is_amount_from_references(frm)) {
+			frm.events.set_total_allocated_amount(frm);
+		}
+	},
+
+	set_exchange_rate_descriptions: function (frm) {
+		const company_currency = frm.doc.company
+			? frappe.get_doc(":Company", frm.doc.company)?.default_currency
+			: "";
+		const describe = (currency, rate) =>
+			"1 " + currency + " = " + (flt(rate) ? flt(rate, 9) : "[?]") + " " + company_currency;
+
+		frm.set_df_property(
+			"source_exchange_rate",
+			"description",
+			describe(frm.doc.paid_from_account_currency, frm.doc.source_exchange_rate)
+		);
+		frm.set_df_property(
+			"target_exchange_rate",
+			"description",
+			describe(frm.doc.paid_to_account_currency, frm.doc.target_exchange_rate)
+		);
+	},
+
+	set_display_labels: function (frm) {
+		frm.set_df_property("party", "label", frm.doc.party_type ? __(frm.doc.party_type) : __("Party"));
+		frm.set_df_property("reference_no", "label", __("Reference Number"));
+		frm.set_df_property("reference_date", "label", __("Reference Date"));
+		[
+			[
+				"book_advance_payments_in_separate_party_account",
+				__("Book advance payments in separate party account"),
+			],
+			["apply_tds", __("Consider for tax withholding")],
+			["ignore_tax_withholding_threshold", __("Ignore tax withholding threshold")],
+			["override_tax_withholding_entries", __("Edit tax withholding entries")],
+			["custom_remarks", __("Custom remarks")],
+		].forEach(([fieldname, label]) => frm.set_df_property(fieldname, "label", label));
+
+		const currency = frm.doc.paid_from_account_currency;
+		const single_currency = currency && currency === frm.doc.paid_to_account_currency;
+		const same_currency_transfer = single_currency && frm.doc.payment_type === "Internal Transfer";
+		if (frm.doc.payment_type === "Receive" && single_currency) {
+			frm.fields_dict.paid_amount.set_label(__("Received Amount") + " (" + currency + ")");
+		}
+		if (same_currency_transfer) {
+			frm.fields_dict.paid_amount.set_label(__("Paid Amount") + " (" + currency + ")");
+		}
+		frm.set_df_property(
+			"received_amount",
+			"description",
+			same_currency_transfer
+				? __(
+						"Reduce this if the bank deducted a fee. The difference is added under Deductions or Loss on save."
+				  )
+				: ""
+		);
+
+		frm.events.set_bank_total_description(frm);
+	},
+
+	set_bank_total_description: function (frm) {
+		const bank_side = {
+			Receive: ["received_amount_after_tax", "received_amount", frm.doc.paid_to_account_currency],
+			Pay: ["paid_amount_after_tax", "paid_amount", frm.doc.paid_from_account_currency],
+		}[frm.doc.payment_type];
+		if (!bank_side) return;
+
+		const [fieldname, amount_field, currency] = bank_side;
+		const taxes = frm.doc.taxes?.length
+			? flt(flt(frm.doc[fieldname]) - flt(frm.doc[amount_field]), precision(fieldname))
+			: 0;
+		let description = "";
+		if (taxes > 0) {
+			description = __("Includes {0} of taxes and charges.", [format_currency(taxes, currency)]);
+		} else if (taxes < 0) {
+			description = __("After deducting {0} of taxes and charges.", [
+				format_currency(-taxes, currency),
+			]);
+		}
+		frm.set_df_property(fieldname, "description", description);
+	},
+
+	set_account_descriptions: function (frm) {
+		const party_account = frm.doc.party_type
+			? __("The {0}'s account.", [__(frm.doc.party_type)])
+			: __("The party's account.");
+		const [paid_from, paid_to] = {
+			Receive: [party_account, __("Bank or cash account the money is received into.")],
+			Pay: [__("Bank or cash account the money is paid from."), party_account],
+			"Internal Transfer": [
+				__("Account the money is transferred from."),
+				__("Account the money is transferred to."),
+			],
+		}[frm.doc.payment_type] || ["", ""];
+
+		frm.set_df_property("paid_from", "description", paid_from);
+		frm.set_df_property("paid_to", "description", paid_to);
+	},
+
+	set_party_description: function (frm) {
+		if (frm.doc.docstatus === 0 && frm.doc.party && !frm.doc.company) {
+			frm.set_df_property(
+				"party",
+				"description",
+				__("Select a Company to fetch this party's details.")
+			);
+			return;
+		}
+
+		const show =
+			frm.doc.docstatus === 0 &&
+			frm.doc.party &&
+			frm.doc.company &&
+			["Customer", "Supplier"].includes(frm.doc.party_type);
+
+		if (!show) {
+			frm.set_df_property("party", "description", "");
+			return;
+		}
+
+		const key = frm.events.get_party_balance_key(frm);
+		const cached = frm.party_balance;
+		if (cached?.key === key) {
+			frm.set_df_property("party", "description", frm.events.get_party_balance_text(frm, cached));
+			return;
+		}
+
+		frappe.call({
+			type: "GET",
+			method: "erpnext.accounts.doctype.payment_entry.payment_entry.get_party_balance",
+			args: {
+				company: frm.doc.company,
+				party_type: frm.doc.party_type,
+				party: frm.doc.party,
+				date: frm.doc.posting_date,
+			},
+			callback: (r) => {
+				if (key !== frm.events.get_party_balance_key(frm)) return;
+				frm.party_balance = { key, ...r.message };
+				frm.events.set_party_description(frm);
+			},
+		});
+	},
+
+	get_party_balance_key: function (frm) {
+		return [frm.doc.name, frm.doc.company, frm.doc.posting_date, frm.doc.party_type, frm.doc.party].join(
+			"\n"
+		);
+	},
+
+	get_party_balance_text: function (frm, { balance, currency }) {
+		if (balance == null) return "";
+
+		const amount = format_currency(Math.abs(balance), currency);
+
+		if (Math.abs(flt(balance)) < 0.005) {
+			return __("Nothing outstanding");
+		}
+		if (frm.doc.party_type === "Customer") {
+			return balance > 0 ? __("Owes {0}", [amount]) : __("Has paid {0} in advance", [amount]);
+		}
+		return balance < 0 ? __("You owe {0}", [amount]) : __("You have paid {0} in advance", [amount]);
+	},
+
+>>>>>>> 2c855d5 (refactor: use GET / QUERY for endpoints that only read data)
 	show_general_ledger: function (frm) {
 		if (frm.doc.docstatus > 0) {
 			frm.add_custom_button(__("Ledger"), function () {

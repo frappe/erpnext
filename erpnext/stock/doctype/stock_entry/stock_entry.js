@@ -1293,6 +1293,7 @@ frappe.ui.form.on("Stock Entry Detail", {
 			};
 
 			return frappe.call({
+				type: "QUERY",
 				doc: frm.doc,
 				method: "get_item_details",
 				args: args,

@@ -326,6 +326,7 @@ erpnext.company.setup_queries = function (frm) {
 		}
 	);
 
+<<<<<<< HEAD
 	if (frm.doc.enable_perpetual_inventory) {
 		$.each(
 			[
@@ -342,6 +343,20 @@ erpnext.company.setup_queries = function (frm) {
 			function (i, v) {
 				erpnext.company.set_custom_query(frm, v);
 			}
+=======
+	erpnext.company.get_purpose_options().then((purposes) => {
+		purposes.forEach((purpose) => {
+			erpnext.company.set_custom_query(frm, [purpose.fieldname, purpose.filters]);
+		});
+	});
+};
+
+erpnext.company.get_purpose_options = function () {
+	if (!erpnext.company.purpose_options) {
+		erpnext.company.purpose_options = frappe.xcall(
+			"erpnext.accounts.default_accounts.get_purpose_options",
+			"GET"
+>>>>>>> 2c855d5 (refactor: use GET / QUERY for endpoints that only read data)
 		);
 	}
 };

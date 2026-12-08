@@ -1041,6 +1041,7 @@ frappe.ui.form.on("Sales Invoice", {
 	project: function (frm) {
 		if (frm.doc.project) {
 			frappe.call({
+				type: "QUERY",
 				method: "is_auto_fetch_timesheet_enabled",
 				doc: frm.doc,
 				callback: function (r) {

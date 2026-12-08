@@ -303,6 +303,7 @@ frappe.ui.form.on("Material Request", {
 		}
 
 		frappe.call({
+			type: "GET",
 			method: "erpnext.stock.get_item_details.get_item_details",
 			args: {
 				ctx: {
