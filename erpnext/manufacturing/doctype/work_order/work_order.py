@@ -754,12 +754,7 @@ class WorkOrder(Document):
 	def on_submit(self):
 		self.validate_warehouse()
 
-		if self.production_plan and frappe.db.exists(
-			"Production Plan Item Reference", {"parent": self.production_plan}
-		):
-			self.update_work_order_qty_in_combined_so()
-		else:
-			self.update_work_order_qty_in_so()
+		self.update_work_order_qty_in_sales_orders()
 
 		self.update_ordered_qty()
 		self.update_reserved_qty_for_production()
@@ -774,12 +769,7 @@ class WorkOrder(Document):
 		self.on_close_or_cancel()
 
 	def on_close_or_cancel(self):
-		if self.production_plan and frappe.db.exists(
-			"Production Plan Item Reference", {"parent": self.production_plan}
-		):
-			self.update_work_order_qty_in_combined_so()
-		else:
-			self.update_work_order_qty_in_so()
+		self.update_work_order_qty_in_sales_orders()
 
 		self.update_completed_qty_in_material_request()
 		self.update_planned_qty()
@@ -1168,6 +1158,20 @@ class WorkOrder(Document):
 			else:
 				doc.update_raw_material_bin_qty({d.item_code for d in self.required_items})
 
+	def update_work_order_qty_in_sales_orders(self):
+		# a plan row that kept its Sales Order has no references
+		has_own_order = self.production_plan_item and frappe.db.get_value(
+			"Production Plan Item", self.production_plan_item, "sales_order"
+		)
+		if (
+			not has_own_order
+			and self.production_plan
+			and frappe.db.exists("Production Plan Item Reference", {"parent": self.production_plan})
+		):
+			self.update_work_order_qty_in_combined_so()
+		else:
+			self.update_work_order_qty_in_so()
+
 	def update_work_order_qty_in_so(self):
 		if (not self.sales_order and not self.sales_order_item) or self.production_plan_sub_assembly_item:
 			return
@@ -1191,7 +1195,9 @@ class WorkOrder(Document):
 			"Sales Order Item",
 			self.sales_order_item,
 			"work_order_qty",
-			flt(work_order_qty / total_bundle_qty, 2),
+			flt(
+				work_order_qty / total_bundle_qty, frappe.get_precision("Sales Order Item", "work_order_qty")
+			),
 		)
 
 	def get_work_order_qty_against_sales_order(self):
