@@ -608,15 +608,16 @@ class TestProductionPlan(FrappeTestCase):
 		item_with_draft_bom = make_item("_Test PP Combine Item With Draft BOM", {"is_stock_item": 1}).name
 		make_bom(item=item_with_draft_bom, raw_materials=["Raw Material Item 1"], do_not_submit=True)
 		sales_order = make_sales_order(item_code=item, qty=5, do_not_submit=1)
-		sales_order.append(
-			"items",
-			{
-				"item_code": item_with_draft_bom,
-				"qty": 2,
-				"rate": 100,
-				"warehouse": sales_order.items[0].warehouse,
-			},
-		)
+		for item_code, qty in ((item, 3), (item_with_draft_bom, 2)):
+			sales_order.append(
+				"items",
+				{
+					"item_code": item_code,
+					"qty": qty,
+					"rate": 100,
+					"warehouse": sales_order.items[0].warehouse,
+				},
+			)
 		sales_order.submit()
 
 		pln = frappe.new_doc("Production Plan")
@@ -628,7 +629,7 @@ class TestProductionPlan(FrappeTestCase):
 
 		self.assertEqual(
 			[(row.sales_order_item, row.qty) for row in pln.prod_plan_references],
-			[(sales_order.items[0].name, 5)],
+			[(sales_order.items[0].name, 5), (sales_order.items[1].name, 3)],
 		)
 
 	def test_combining_fetched_items_keeps_sales_order_links(self):
