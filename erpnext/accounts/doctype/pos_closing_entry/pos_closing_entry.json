@@ -34,6 +34,8 @@
   "grand_total",
   "section_break_11",
   "payment_reconciliation",
+  "loyalty_amount",
+  "loyalty_points",
   "failure_description_section",
   "error_message",
   "section_break_14",
@@ -118,6 +120,21 @@
    "fieldtype": "Table",
    "label": "Payment Reconciliation",
    "options": "POS Closing Entry Detail"
+  },
+  {
+   "depends_on": "eval:doc.loyalty_amount || doc.loyalty_points",
+   "fieldname": "loyalty_amount",
+   "fieldtype": "Currency",
+   "label": "Paid with Loyalty Points",
+   "options": "Company:company:default_currency",
+   "read_only": 1
+  },
+  {
+   "depends_on": "eval:doc.loyalty_amount || doc.loyalty_points",
+   "fieldname": "loyalty_points",
+   "fieldtype": "Int",
+   "label": "Loyalty Points Redeemed",
+   "read_only": 1
   },
   {
    "collapsible_depends_on": "eval:doc.docstatus==0",
@@ -263,7 +280,7 @@
    "link_fieldname": "pos_closing_entry"
   }
  ],
- "modified": "2025-06-14 02:38:14.962291",
+ "modified": "2026-12-08 14:01:37.674234",
  "modified_by": "Administrator",
  "module": "Accounts",
  "name": "POS Closing Entry",
