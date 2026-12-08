@@ -11,11 +11,7 @@ from frappe.query_builder.functions import IfNull, Max
 from frappe.utils import flt
 from pypika.terms import ExistsCriterion
 
-<<<<<<< HEAD
-=======
 from erpnext.stock.doctype.packed_item.packed_item import get_component_conversion_factor
-from erpnext.stock.doctype.warehouse.warehouse import apply_warehouse_filter
->>>>>>> 40d325c (fix(stock): convert bundle component uom in bundle stock reports)
 from erpnext.stock.report.stock_ledger.stock_ledger import get_item_group_condition
 
 

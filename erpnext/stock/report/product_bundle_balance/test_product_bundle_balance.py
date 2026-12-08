@@ -62,13 +62,8 @@ class TestProductBundleBalanceQuantity(TestCase):
 				self.assertEqual(data[2]["bundle_qty"], 10)
 
 
-<<<<<<< HEAD
 class TestProductBundleBalance(FrappeTestCase):
-	def make_bundle(self, parent, child_qty):
-=======
-class TestProductBundleBalance(ERPNextTestSuite):
 	def make_bundle(self, parent, child_qty, child_uom=None):
->>>>>>> e8feb6e (test(stock): add bundle component uom cases to bundle stock reports)
 		bundle = frappe.get_doc({"doctype": "Product Bundle", "new_item_code": parent})
 		for item_code, qty in child_qty.items():
 			bundle.append(
