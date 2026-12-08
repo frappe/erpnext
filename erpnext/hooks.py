@@ -470,14 +470,7 @@ scheduler_events = {
 		"0/15 * * * *": [
 			"erpnext.manufacturing.doctype.bom_update_log.bom_update_log.resume_bom_cost_update_jobs",
 		],
-<<<<<<< HEAD
 		"0/30 * * * *": [],
-		# Hourly but offset by 30 minutes
-		"30 * * * *": [
-			"erpnext.accounts.doctype.gl_entry.gl_entry.rename_gle_sle_docs",
-		],
-=======
->>>>>>> c05bcbf (fix(accounts): stop renaming GL entries after insert)
 		# Daily but offset by 45 minutes
 		"45 0 * * *": [],
 	},
