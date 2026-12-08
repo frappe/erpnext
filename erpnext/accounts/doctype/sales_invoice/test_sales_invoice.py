@@ -6355,7 +6355,7 @@ class TestSalesInvoice(ERPNextTestSuite):
 		self.assertEqual(stock_value_difference, 0.0)
 
 	def test_return_keeps_allow_zero_valuation_rate(self):
-		from erpnext.accounts.doctype.sales_invoice.mapper import make_sales_return
+		from erpnext.accounts.doctype.sales_invoice.sales_invoice import make_sales_return
 
 		si = create_sales_invoice(allow_zero_valuation_rate=1)
 		self.assertEqual(make_sales_return(si.name).items[0].allow_zero_valuation_rate, 1)
