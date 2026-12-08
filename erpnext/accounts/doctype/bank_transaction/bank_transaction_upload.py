@@ -20,6 +20,7 @@ def upload_bank_statement():
 		# nosemgrep: frappe-semgrep-rules.rules.security.frappe-security-file-traversal -- path comes from a File document or upload
 		with open(frappe.uploaded_file, "rb") as upfile:
 			fcontent = upfile.read()
+		fname = frappe.uploaded_file
 	else:
 		fcontent = frappe.local.uploaded_file
 		fname = frappe.local.uploaded_filename
