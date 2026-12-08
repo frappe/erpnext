@@ -10209,6 +10209,38 @@ class TestPurchaseReceipt(ERPNextTestSuite):
 			self.get_provisional_balance(receipt.name, first_invoice.name, second_invoice.name), 0
 		)
 
+	def test_invoice_after_a_zero_value_debit_note_clears_the_provision(self):
+		from erpnext.accounts.doctype.purchase_invoice.test_purchase_invoice import (
+			setup_provisional_accounting,
+			toggle_provisional_accounting_setting,
+		)
+		from erpnext.controllers.sales_and_purchase_return import make_return_doc
+
+		setup_provisional_accounting()
+		self.addCleanup(toggle_provisional_accounting_setting)
+		receipt = make_purchase_receipt(item_code="_Test Non Stock Item", qty=10, rate=200)
+		first_invoice = make_purchase_invoice(receipt.name)
+		first_invoice.items[0].qty = 5
+		first_invoice.submit()
+
+		# A zero-value debit note posts no GL entries, so it must not lower the billed qty
+		debit_note = make_return_doc("Purchase Invoice", first_invoice.name)
+		debit_note.update_billed_amount_in_purchase_receipt = 0
+		debit_note.items[0].update({"qty": -5, "rate": 0, "price_list_rate": 0})
+		debit_note.submit()
+		self.assertEqual(debit_note.items[0].base_net_amount, 0)
+
+		second_invoice = make_purchase_invoice(receipt.name)
+		second_invoice.items[0].qty = 5
+		second_invoice.submit()
+
+		self.assertEqual(
+			self.get_provisional_balance(
+				receipt.name, first_invoice.name, debit_note.name, second_invoice.name
+			),
+			0,
+		)
+
 	def test_receipt_repost_keeps_invoice_provisional_reversal(self):
 		from erpnext.accounts.doctype.purchase_invoice.test_purchase_invoice import (
 			setup_provisional_accounting,
