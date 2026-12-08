@@ -3,10 +3,13 @@
 
 
 import frappe
+from frappe import _
 from frappe.model.document import Document
-from frappe.utils import flt, now, today
+from frappe.utils import flt, get_link_to_form, now, today
 
 exclude_from_linked_with = True
+
+NO_EXPIRY_DATE = "9999-12-31"
 
 # Only these rows count towards the spend that decides a customer's tier.
 SPEND_ENTRY_TYPES = ("Earn", "Earn Reversal")
@@ -97,6 +100,40 @@ def make_reverse_loyalty_point_entries(voucher_type: str, voucher_no: str) -> in
 		make_entry(get_reverse_entry(entry))
 
 	return len(entries)
+
+
+def validate_lots_not_used(voucher_type: str, voucher_no: str) -> None:
+	lots = frappe.get_all(
+		"Loyalty Point Entry",
+		filters={
+			"voucher_type": voucher_type,
+			"voucher_no": voucher_no,
+			"loyalty_points": (">", 0),
+			"redeem_against": ("is", "not set"),
+			"is_cancelled": 0,
+		},
+		pluck="name",
+	)
+	if not lots:
+		return
+
+	used = frappe.get_all(
+		"Loyalty Point Entry",
+		filters={"redeem_against": ("in", lots), "is_cancelled": 0},
+		fields=["voucher_type", "voucher_no", "loyalty_points"],
+	)
+	# the voucher's own rows are cancelled with it
+	used = [row for row in used if (row.voucher_type, row.voucher_no) != (voucher_type, voucher_no)]
+	# points that a return gave back are not in use
+	if sum(row.loyalty_points for row in used) >= 0:
+		return
+
+	used_by = sorted({(row.voucher_type, row.voucher_no) for row in used if row.loyalty_points < 0})
+	frappe.throw(
+		_(
+			"{0} cannot be cancelled since a part of its Loyalty Points has been redeemed. First cancel {1}."
+		).format(_(voucher_type), ", ".join(get_link_to_form(*voucher) for voucher in used_by))
+	)
 
 
 def set_as_cancel(voucher_type: str, voucher_no: str) -> None:
