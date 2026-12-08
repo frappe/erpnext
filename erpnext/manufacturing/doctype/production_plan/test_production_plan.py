@@ -3047,6 +3047,24 @@ class TestProductionPlan(ERPNextTestSuite):
 		second_plan = make_plan_from_sales_orders([sales_order])
 		self.assertEqual([row.planned_qty for row in second_plan.po_items], [10, 10])
 
+	def test_bundle_work_order_qty_follows_least_covered_component(self):
+		bundle_item, components = make_manufactured_bundle("_Test PP Bundle Least WO")
+		sales_order = make_sales_order(item_code=bundle_item, qty=10)
+		bundle_line = sales_order.items[0].name
+		first_plan = make_plan_from_sales_orders([sales_order])
+		first_plan.set("po_items", [row for row in first_plan.po_items if row.item_code == components[0]])
+		first_plan.submit()
+		submit_work_order_from_plan(first_plan, 20, "Stores - _TC")
+		self.assertEqual(frappe.db.get_value("Sales Order Item", bundle_line, "work_order_qty"), 0)
+
+		second_plan = make_plan_from_sales_orders([sales_order])
+		self.assertEqual(
+			[(row.item_code, row.planned_qty) for row in second_plan.po_items], [(components[1], 20)]
+		)
+		second_plan.submit()
+		submit_work_order_from_plan(second_plan, 10, "Stores - _TC")
+		self.assertEqual(frappe.db.get_value("Sales Order Item", bundle_line, "work_order_qty"), 5)
+
 	def test_combined_bundle_components_of_two_orders_submit(self):
 		bundle_item, components = make_manufactured_bundle("_Test PP Bundle Combine")
 		sales_orders = [make_sales_order(item_code=bundle_item, qty=10) for _ in range(2)]
