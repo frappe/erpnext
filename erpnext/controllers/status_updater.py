@@ -9,6 +9,7 @@ from frappe.query_builder.functions import IfNull, Sum
 from frappe.utils import comma_or, flt, get_link_to_form, getdate, now, nowdate, safe_div
 
 from erpnext.controllers.item_close import closed_rows_settle, has_closable_items
+from erpnext.stock.doctype.delivery_note.services.billing_status import is_rate_adjustment
 
 # percentages at or above this count as complete; anything short of it is rounding
 COMPLETE_PERCENTAGE = 99.999999
@@ -960,12 +961,19 @@ class StatusUpdater(Document):
 			)
 
 			doc_item = frappe.qb.DocType(f"{self.doctype} Item")
-			billed_qty = flt(
+			query = (
 				frappe.qb.from_(doc_item)
 				.select(Sum(doc_item.qty))
 				.where((doc_item[ref_fieldname] == ref_dn) & (doc_item.docstatus == 1))
-				.run()[0][0]
 			)
+			if self.doctype == "Sales Invoice":
+				invoice = frappe.qb.DocType("Sales Invoice")
+				query = (
+					query.inner_join(invoice)
+					.on(invoice.name == doc_item.parent)
+					.where(~is_rate_adjustment(invoice))
+				)
+			billed_qty = flt(query.run()[0][0])
 
 			per_billed = self._snap_full_percentage(safe_div(min(ref_doc_qty, billed_qty), ref_doc_qty) * 100)
 
