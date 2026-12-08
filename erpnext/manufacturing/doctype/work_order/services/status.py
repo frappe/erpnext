@@ -13,7 +13,6 @@ from frappe import _
 from frappe.query_builder import Case
 from frappe.query_builder.functions import IfNull, Sum
 from frappe.utils import cint, flt, get_link_to_form
-from pypika.terms import ExistsCriterion
 
 from erpnext.manufacturing.doctype.production_plan.services.work_order_quantities import (
 	ProductionPlanWorkOrderQuantities,
@@ -542,11 +541,10 @@ class StatusService:
 		) or self.doc.production_plan_sub_assembly_item:
 			return
 
-		qty_by_item = self._sales_order_work_order_qty()
 		if self.doc.product_bundle_item:
-			work_order_qty = self._bundle_work_order_qty(qty_by_item)
+			work_order_qty = self._bundle_work_order_qty()
 		else:
-			work_order_qty = qty_by_item.get(self.doc.production_item, 0)
+			work_order_qty = self._sales_order_work_order_qty()
 		frappe.db.set_value(
 			"Sales Order Item",
 			self.doc.sales_order_item,
@@ -555,57 +553,35 @@ class StatusService:
 		)
 
 	def _sales_order_work_order_qty(self):
-		"""Qty Work Orders count against the Sales Order line, by production item."""
 		wo = frappe.qb.DocType("Work Order")
 		plan_item = frappe.qb.DocType("Production Plan Item")
 		query = (
 			frappe.qb.from_(wo)
 			.left_join(plan_item)
 			.on(plan_item.name == wo.production_plan_item)
-			.select(wo.production_item, Sum(qty_against_sales_order(wo, plan_item)))
+			.select(Sum(qty_against_sales_order(wo, plan_item)))
 			.where(
 				(wo.sales_order == self.doc.sales_order)
 				& (wo.sales_order_item == self.doc.sales_order_item)
 				& (wo.docstatus == 1)
+				& (wo.production_item == self.doc.production_item)
 			)
-			.groupby(wo.production_item)
 		)
-		if self.doc.product_bundle_item:
-			query = query.where(wo.product_bundle_item == self.doc.product_bundle_item)
-		else:
-			query = query.where(wo.production_item == self.doc.production_item)
+		qty = query.run(as_list=1)
+		return qty[0][0] if qty and qty[0][0] else 0
 
-		return {item_code: flt(qty) for item_code, qty in query.run()}
-
-	def _bundle_work_order_qty(self, qty_by_item):
-		"""Bundles of the Sales Order line whose components with a BOM all have Work Orders."""
-		packed = frappe.qb.DocType("Packed Item")
-		bom = frappe.qb.DocType("BOM")
-		components = (
-			frappe.qb.from_(packed)
-			.select(packed.item_code, Sum(packed.qty))
-			.where(
-				(packed.parenttype == "Sales Order")
-				& (packed.parent == self.doc.sales_order)
-				& (packed.parent_detail_docname == self.doc.sales_order_item)
-				& ExistsCriterion(
-					frappe.qb.from_(bom)
-					.select(bom.name)
-					.where((bom.item == packed.item_code) & (bom.is_active == 1))
-				)
-			)
-			.groupby(packed.item_code)
-		).run()
-		# in the line's UOM, as the Production Plan reads it for packed items
-		bundle_qty = flt(frappe.db.get_value("Sales Order Item", self.doc.sales_order_item, "qty"))
-		return min(
-			(
-				qty_by_item.get(item_code, 0) * bundle_qty / packed_qty
-				for item_code, packed_qty in components
-				if packed_qty
-			),
-			default=0,
+	def _bundle_work_order_qty(self):
+		from erpnext.manufacturing.doctype.production_plan.services.sales_order_planning import (
+			get_bundle_component_work_order_qty,
+			get_covered_bundle_qty,
 		)
+
+		bundle_qty = get_covered_bundle_qty(
+			[self.doc.sales_order],
+			get_bundle_component_work_order_qty,
+			frappe.get_precision("Sales Order Item", "work_order_qty"),
+		)
+		return bundle_qty.get((self.doc.sales_order, self.doc.sales_order_item), 0)
 
 	def update_work_order_qty_in_combined_so(self):
 		total_bundle_qty = self._total_bundle_qty()

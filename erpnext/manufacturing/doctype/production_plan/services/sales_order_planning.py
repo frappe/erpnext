@@ -16,6 +16,7 @@ from erpnext.manufacturing.doctype.production_plan.services.planning_queries imp
 	get_reserved_work_order_output_qty,
 	get_sales_orders,
 )
+from erpnext.manufacturing.doctype.work_order.services.status import qty_against_sales_order
 from erpnext.manufacturing.doctype.work_order.work_order import get_item_details
 
 
@@ -358,36 +359,37 @@ def _set_packed_item_pending_qty(items):
 	so_items = [item.name for item in items]
 	planned_qty = get_planned_bundle_component_qty(so_items)
 	reserved_qty = get_reserved_bundle_component_qty(so_items)
+	work_order_qty = get_bundle_component_work_order_qty(so_items)
 	totals = {}
 	for item in items:
 		key = (item.name, item.item_code)
-		unplanned, pending = totals.get(key, (-planned_qty.get(key, 0) - reserved_qty.get(key, 0), 0))
-		totals[key] = (unplanned + flt(item.qty), pending + flt(item.pending_qty))
-	remaining = {key: min(unplanned, pending) for key, (unplanned, pending) in totals.items()}
+		qty, delivered_or_reserved = totals.get(key, (0, 0))
+		totals[key] = (qty + flt(item.qty), delivered_or_reserved + flt(item.delivered_or_reserved_qty))
+	remaining = {
+		key: min(
+			qty - planned_qty.get(key, 0) - reserved_qty.get(key, 0),
+			# Work Order output may be delivered or reserved already
+			qty - max(work_order_qty.get(key, 0), delivered_or_reserved),
+		)
+		for key, (qty, delivered_or_reserved) in totals.items()
+	}
 
 	precision = frappe.get_precision("Production Plan Item", "planned_qty")
 	for item in items:
 		key = (item.name, item.item_code)
-		item.pending_qty = flt(max(min(flt(item.pending_qty), remaining[key]), 0), precision)
+		pending_qty = flt(item.qty) - flt(item.delivered_or_reserved_qty)
+		item.pending_qty = flt(max(min(pending_qty, remaining[key]), 0), precision)
 		remaining[key] -= item.pending_qty
 
 
 def _so_packed_columns(so_item, pi):
-	per_bundle = pi.qty / so_item.qty
-	work_order_qty = so_item.work_order_qty * per_bundle
-	# reserved stock may be Work Order output, so like deliveries it overlaps work_order_qty
-	delivered_or_reserved_qty = so_item.delivered_qty * per_bundle + get_reserved_packed_item_qty(pi)
-	pending_qty = pi.qty - (
-		frappe.qb.terms.Case()
-		.when(work_order_qty > delivered_or_reserved_qty, work_order_qty)
-		.else_(delivered_or_reserved_qty)
-	)
+	delivered_qty = so_item.delivered_qty * pi.qty / so_item.qty
 	return [
 		pi.parent,
 		pi.name.as_("packed_item"),
 		pi.item_code,
 		pi.warehouse.as_("warehouse"),
-		pending_qty.as_("pending_qty"),
+		(delivered_qty + get_reserved_packed_item_qty(pi)).as_("delivered_or_reserved_qty"),
 		pi.qty,
 		pi.parent_item,
 		pi.description,
@@ -399,16 +401,13 @@ def _so_packed_filter(bom, so_item, pi, so_list):
 	bom_exists = ExistsCriterion(
 		frappe.qb.from_(bom).select(bom.name).where((bom.item == pi.item_code) & (bom.is_active == 1))
 	)
-	pending = ((so_item.work_order_qty > so_item.delivered_qty) & (so_item.qty > so_item.work_order_qty)) | (
-		(so_item.work_order_qty <= so_item.delivered_qty) & (so_item.qty > so_item.delivered_qty)
-	)
 	return (
 		(so_item.parent == pi.parent)
 		& (so_item.docstatus == 1)
 		& (pi.parent_detail_docname == so_item.name)
 		& (so_item.closed == 0)
 		& (so_item.parent.isin(so_list))
-		& pending
+		& (so_item.qty > so_item.delivered_qty)
 		& bom_exists
 	)
 
@@ -461,20 +460,52 @@ def get_reserved_bundle_component_qty(so_items):
 
 def get_planned_bundle_qty(sales_orders):
 	"""Bundles planned per Sales Order line: the least planned share among its manufactured components."""
+	bundle_qty = get_covered_bundle_qty(
+		sales_orders,
+		get_planned_bundle_component_qty,
+		frappe.get_precision("Sales Order Item", "production_plan_qty"),
+	)
+	return [
+		frappe._dict(sales_order=key[0], sales_order_item=key[1], qty=qty) for key, qty in bundle_qty.items()
+	]
+
+
+def get_covered_bundle_qty(sales_orders, get_component_qty, precision):
+	"""Bundles per Sales Order line that `get_component_qty` of each of its manufactured components covers."""
 	components = _get_manufactured_bundle_components(sales_orders)
-	planned_qty = get_planned_bundle_component_qty(list({row.sales_order_item for row in components}))
-	precision = frappe.get_precision("Sales Order Item", "production_plan_qty")
+	component_qty = get_component_qty(list({row.sales_order_item for row in components}))
 
 	bundle_qty = {}
 	for row in components:
 		key = (row.sales_order, row.sales_order_item)
-		planned = planned_qty.get((row.sales_order_item, row.item_code), 0)
-		qty = flt(planned * flt(row.stock_qty) / flt(row.qty), precision)
+		covered = component_qty.get((row.sales_order_item, row.item_code), 0)
+		qty = flt(covered * flt(row.stock_qty) / flt(row.qty), precision)
 		bundle_qty[key] = min(bundle_qty.get(key, qty), qty)
 
-	return [
-		frappe._dict(sales_order=key[0], sales_order_item=key[1], qty=qty) for key, qty in bundle_qty.items()
-	]
+	return bundle_qty
+
+
+def get_bundle_component_work_order_qty(so_items):
+	"""Qty submitted Work Orders count against each Sales Order line, by production item."""
+	if not so_items:
+		return {}
+
+	wo = frappe.qb.DocType("Work Order")
+	plan_item = frappe.qb.DocType("Production Plan Item")
+	rows = (
+		frappe.qb.from_(wo)
+		.left_join(plan_item)
+		.on(plan_item.name == wo.production_plan_item)
+		.select(wo.sales_order_item, wo.production_item, Sum(qty_against_sales_order(wo, plan_item)))
+		.where(
+			wo.sales_order_item.isin(so_items)
+			& (IfNull(wo.sales_order, "") != "")
+			& (IfNull(wo.production_plan_sub_assembly_item, "") == "")
+			& (wo.docstatus == 1)
+		)
+		.groupby(wo.sales_order_item, wo.production_item)
+	).run()
+	return {(so_item, item_code): flt(qty) for so_item, item_code, qty in rows}
 
 
 def _get_manufactured_bundle_components(sales_orders):
