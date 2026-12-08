@@ -522,8 +522,10 @@ class StatusService:
 		return flt(result[0][0]) if result else 0
 
 	def update_work_order_qty_in_sales_orders(self):
-		if self.doc.production_plan and frappe.db.exists(
-			"Production Plan Item Reference", {"parent": self.doc.production_plan}
+		if (
+			not self.doc.sales_order
+			and self.doc.production_plan
+			and frappe.db.exists("Production Plan Item Reference", {"parent": self.doc.production_plan})
 		):
 			self.update_work_order_qty_in_combined_so()
 		else:
