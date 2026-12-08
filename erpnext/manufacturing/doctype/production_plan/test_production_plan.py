@@ -3669,7 +3669,10 @@ class TestProductionPlan(ERPNextTestSuite):
 		plan = make_plan_from_sales_orders(orders, combine_items=1)
 
 		items = get_items_for_material_requests(plan.as_dict())
-		self.assertEqual([row["item_code"] for row in items], [rm_item])
+		self.assertEqual(
+			[(row["item_code"], row["required_bom_qty"]) for row in items],
+			[(rm_item, flt(10**-precision, precision))],
+		)
 
 	def test_production_plan_pending_qty_independent_items(self):
 		"Test Prod Plan impact if items are added independently (no from SO or MR)."
