@@ -4,8 +4,10 @@
 import frappe
 from frappe.utils import add_days, getdate, today
 
+from erpnext.accounts.doctype.loyalty_point_entry.loyalty_point_entry import make_expiry_entries
 from erpnext.accounts.doctype.loyalty_program.loyalty_program import get_loyalty_details
 from erpnext.accounts.doctype.loyalty_program.test_loyalty_program import make_loyalty_program
+from erpnext.accounts.doctype.sales_invoice.mapper import make_sales_return
 from erpnext.accounts.doctype.sales_invoice.test_sales_invoice import create_sales_invoice
 from erpnext.tests.utils import ERPNextTestSuite
 
@@ -99,6 +101,68 @@ class TestLoyaltyPointAdjustment(ERPNextTestSuite):
 			points=[{"loyalty_points": -5, "reason": "Migration"}],
 		)
 
+	def test_expiry_job_writes_one_row_for_the_unused_points(self):
+		lot = make_lot(99, add_days(today(), -1), posting_date=add_days(today(), -10))
+		redeem_points(20, posting_date=add_days(today(), -5), set_posting_time=1)
+		used_lot = make_lot(10, add_days(today(), -2), posting_date=add_days(today(), -10))
+		make_adjustment(
+			posting_date=add_days(today(), -5), points=[{"loyalty_points": -10, "reason": "Mistake"}]
+		)
+		balance = get_balance()
+
+		make_expiry_entries()
+		make_expiry_entries()
+
+		self.assertEqual(get_expiry_points(lot), [-79])
+		self.assertEqual(get_expiry_points(used_lot), [])
+		self.assertEqual(get_balance(), balance)
+
+	def test_expired_points_cannot_be_redeemed_before_the_job_runs(self):
+		make_lot(99, add_days(today(), -1), posting_date=add_days(today(), -10))
+
+		self.assertRaisesRegex(frappe.ValidationError, "enough Loyalty Points", redeem_points, 1)
+
+	def test_cancel_after_expiry_removes_the_expiry_row(self):
+		adjustment = make_adjustment(
+			posting_date=add_days(today(), -10),
+			points=[{"loyalty_points": 50, "expiry_date": add_days(today(), -1), "reason": "Goodwill"}],
+		)
+		lot = get_entries(adjustment)[0].name
+		make_expiry_entries()
+
+		adjustment.cancel()
+
+		self.assertEqual(get_expiry_points(lot), [])
+
+	def test_return_after_expiry_takes_back_the_expired_points(self):
+		later_lot = make_lot(30, add_days(today(), 100))
+		invoice = create_sales_invoice(
+			customer=CUSTOMER, qty=10, rate=100, posting_date=add_days(today(), -400), set_posting_time=1
+		)
+		lot = get_entries(invoice)[0].name
+		make_expiry_entries()
+		self.assertEqual(get_expiry_points(lot), [-10])
+
+		credit_note = make_sales_return(invoice.name)
+		credit_note.items[0].qty = -5
+		credit_note.insert().submit()
+
+		self.assertEqual(
+			[(d.redeem_against, d.loyalty_points) for d in get_entries(credit_note)], [(lot, -5)]
+		)
+		self.assertEqual(get_balance(), 30)
+		make_expiry_entries()
+		self.assertEqual(get_expiry_points(lot), [-5])
+
+		credit_note.cancel()
+		make_expiry_entries()
+		self.assertEqual(get_expiry_points(lot), [-10])
+		self.assertFalse(frappe.db.exists("Loyalty Point Entry", {"redeem_against": later_lot}))
+
+		invoice.reload()
+		invoice.cancel()
+		self.assertEqual(get_expiry_points(lot), [])
+
 	def test_accounts_manager_can_submit_and_cancel(self):
 		for permission in ("create", "submit", "cancel"):
 			roles = frappe.permissions.get_doctype_roles("Loyalty Point Adjustment", permission)
@@ -144,6 +208,14 @@ def get_entries(voucher):
 		filters={"voucher_type": voucher.doctype, "voucher_no": voucher.name},
 		fields=["*"],
 		order_by="creation asc",
+	)
+
+
+def get_expiry_points(lot):
+	return frappe.get_all(
+		"Loyalty Point Entry",
+		filters={"redeem_against": lot, "entry_type": "Expiry", "is_cancelled": 0},
+		pluck="loyalty_points",
 	)
 
 

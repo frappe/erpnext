@@ -9,6 +9,7 @@ from frappe.utils import add_days, cint, flt, getdate
 
 from erpnext.accounts.doctype.loyalty_point_entry.loyalty_point_entry import (
 	NO_EXPIRY_DATE,
+	cancel_expiry_entries,
 	get_live_entries,
 	get_open_lots,
 	get_redemption_details,
@@ -129,6 +130,10 @@ class LoyaltyService:
 		if not original_rows:
 			return
 
+		# the return takes back and restores points of these lots, also of an expired one
+		cancel_expiry_entries(
+			[row.redeem_against or row.name for row in original_rows if row.entry_type != "Expiry"]
+		)
 		self._make_earn_reversal(original_rows)
 		self._make_redeem_reversals(original_rows)
 		LoyaltyService(frappe.get_doc(self.doc.doctype, self.doc.return_against))._set_loyalty_program_tier()
@@ -307,7 +312,11 @@ class LoyaltyService:
 			)
 			used = frappe.get_all(
 				"Loyalty Point Entry",
-				filters={"redeem_against": row.redeem_against, "is_cancelled": 0},
+				filters={
+					"redeem_against": row.redeem_against,
+					"entry_type": ("!=", "Expiry"),
+					"is_cancelled": 0,
+				},
 				pluck="loyalty_points",
 			)
 			if cint(lot_points) + sum(used) < row.loyalty_points:
