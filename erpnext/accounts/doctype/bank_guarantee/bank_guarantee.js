@@ -19,7 +19,6 @@ frappe.ui.form.on("Bank Guarantee", {
 		frm.set_query("bank_account", function () {
 			return {
 				filters: {
-					company: frm.doc.company,
 					bank: frm.doc.bank,
 				},
 			};
