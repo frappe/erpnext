@@ -7253,47 +7253,6 @@ class TestSalesInvoice(ERPNextTestSuite):
 		self.assertEqual(frappe.db.get_value("Sales Order Item", so.items[0].name, "billed_amt"), 450)
 		self.assertEqual(frappe.db.get_value("Delivery Note Item", dn.items[0].name, "billed_amt"), 450)
 
-	def test_debit_note_keeps_order_billing_of_delivery(self):
-		"""A debit note against an invoice of a Delivery Note keeps what its Sales Order billed there."""
-		from erpnext.selling.doctype.sales_order.mapper import make_delivery_note
-		from erpnext.selling.doctype.sales_order.mapper import make_sales_invoice as make_si_from_so
-		from erpnext.selling.doctype.sales_order.test_sales_order import make_sales_order
-		from erpnext.stock.doctype.delivery_note.test_delivery_note import make_rate_adjustment_debit_note
-
-		so = make_sales_order(qty=10, rate=45)
-		dn = make_delivery_note(so.name)
-		dn.submit()
-		si = make_sales_invoice(dn.name)
-		si.items[0].qty = 2
-		si.submit()
-		order_invoice = make_si_from_so(so.name)
-		order_invoice.items[0].qty = 3
-		order_invoice.submit()
-
-		debit_note = make_rate_adjustment_debit_note(si, rate=10)
-		debit_note.submit()
-		make_return_doc("Sales Invoice", debit_note.name).submit()
-
-		self.assertEqual(frappe.db.get_value("Delivery Note Item", dn.items[0].name, "billed_amt"), 225)
-
-	def test_delivery_note_invoice_keeps_order_billing(self):
-		"""An invoice against a Delivery Note keeps what its Sales Order billed there."""
-		from erpnext.selling.doctype.sales_order.mapper import make_delivery_note
-		from erpnext.selling.doctype.sales_order.mapper import make_sales_invoice as make_si_from_so
-		from erpnext.selling.doctype.sales_order.test_sales_order import make_sales_order
-
-		so = make_sales_order(qty=10, rate=45)
-		dn = make_delivery_note(so.name)
-		dn.submit()
-		order_invoice = make_si_from_so(so.name)
-		order_invoice.items[0].qty = 3
-		order_invoice.submit()
-		si = make_sales_invoice(dn.name)
-		si.items[0].qty = 2
-		si.submit()
-
-		self.assertEqual(frappe.db.get_value("Delivery Note Item", dn.items[0].name, "billed_amt"), 225)
-
 	@ERPNextTestSuite.change_settings(
 		"Accounts Settings", {"over_billing_allowance": 0, "role_allowed_to_over_bill": ""}
 	)

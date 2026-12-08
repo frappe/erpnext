@@ -1215,8 +1215,7 @@ class SalesInvoice(SellingController):
 					update_modified=update_modified,
 				)
 				updated_delivery_notes.append(d.delivery_note)
-			if d.so_detail:
-				# Adds what the Sales Order billed directly to its Delivery Note rows.
+			elif d.so_detail:
 				updated_delivery_notes += update_billed_amount_based_on_so(d.so_detail, update_modified)
 
 		updated_delivery_notes = set(updated_delivery_notes)
