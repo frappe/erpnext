@@ -5,8 +5,8 @@ import { List } from "frappe-ui/list";
 
 import AssigneeStack from "../project_overview/components/AssigneeStack.vue";
 import EmptyState from "../project_overview/components/EmptyState.vue";
-import GroupCard from "./components/GroupCard.vue";
 import PhaseMeta from "./components/PhaseMeta.vue";
+import TaskGroup from "./components/TaskGroup.vue";
 import TaskListHeader from "./components/TaskListHeader.vue";
 import TaskRows from "./components/TaskRows.vue";
 import { grid, visible_columns } from "./lib/columns.js";
@@ -16,7 +16,7 @@ import { provideTasks, useTaskEdits } from "./lib/context.js";
 import {
 	FOLDED_STATUSES,
 	finished_phases,
-	is_card_parent,
+	is_group_parent,
 	parent_groups,
 	status_groups,
 } from "./lib/groups.js";
@@ -78,11 +78,11 @@ const all = computed(() => (data.value ? data.value.tasks.map(view) : []));
 const search_text = computed(() => props.search.trim().toLowerCase());
 const searching = computed(() => Boolean(search_text.value));
 
-// grouped by parent task, top-level parent tasks are card headers, not rows
+// grouped by parent task, top-level parent tasks are group labels, not rows
 const rows = computed(() => {
 	if (!data.value) return [];
 	return all.value
-		.filter((task) => props.group_by !== "parent" || !is_card_parent(task))
+		.filter((task) => props.group_by !== "parent" || !is_group_parent(task))
 		.sort(sorter(sort.value, data.value.options));
 });
 const work = computed(() => rows.value.filter((task) => matches_search(task, search_text.value)));
@@ -92,7 +92,7 @@ const groups = computed(() => {
 	if (props.group_by === "parent") return parent_groups(all.value, rows.value, search_text.value);
 	return [];
 });
-// grouped by parent task, a search can match a card but none of its rows
+// grouped by parent task, a search can match a group but none of its rows
 const no_match = computed(
 	() => searching.value && (props.group_by === "parent" ? !groups.value.length : !work.value.length)
 );
@@ -170,13 +170,14 @@ function toggle(group) {
 				:actions="[{ label: __('Clear search'), onClick: () => send('tasks-clear-search') }]"
 			/>
 
-			<!-- one column header above the cards, both as wide as the toolbar; its 1px + 4px padding
-			     matches the cards' border and padding, so the columns line up -->
-			<template v-else-if="groups.length">
-				<List :columns="list_columns" class="list-row-px-1 px-px">
-					<TaskListHeader :columns="columns" :sort="sort" @sort="sort_by" />
-				</List>
-				<GroupCard
+			<List
+				v-else-if="groups.length"
+				:columns="list_columns"
+				:row-height="40"
+				class="-mx-3 list-row-px-3"
+			>
+				<TaskListHeader :columns="columns" :sort="sort" @sort="sort_by" />
+				<TaskGroup
 					v-for="group in groups"
 					:key="group.key"
 					:label="group.label"
@@ -185,28 +186,26 @@ function toggle(group) {
 							? `${group.phase.subject} · ${group.phase.name}`
 							: group.phase?.name
 					"
+					:count="group.phase ? null : group.items.length"
 					:expanded="is_open(group)"
-					:has_rows="group.items.length > 0"
 					@toggle="toggle(group)"
 				>
 					<template v-if="group.phase" #meta>
 						<PhaseMeta :phase="group.phase" :done="group.done" :total="group.total" />
 					</template>
-					<!-- people on the card's open tasks, while folded -->
+					<!-- people on the parent task's open tasks, while folded -->
 					<template v-if="group.people?.length && !is_open(group)" #end>
 						<span class="max-sm:hidden"><AssigneeStack :users="group.people" /></span>
 					</template>
-					<List :columns="list_columns" :row-height="40" class="list-row-px-1">
-						<TaskRows
-							:tasks="group.items"
-							:columns="columns"
-							:indent="20"
-							:view_key="view_key"
-							:first="20"
-						/>
-					</List>
-				</GroupCard>
-			</template>
+					<TaskRows
+						:tasks="group.items"
+						:columns="columns"
+						:indent="20"
+						:view_key="view_key"
+						:first="20"
+					/>
+				</TaskGroup>
+			</List>
 
 			<template v-else>
 				<List :columns="list_columns" :row-height="40" class="-mx-3 list-row-px-3">
