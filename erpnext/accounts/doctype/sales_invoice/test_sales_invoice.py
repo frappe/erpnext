@@ -6514,6 +6514,9 @@ class TestSalesInvoice(FrappeTestCase):
 	)
 	def test_rate_adjustment_does_not_bill_order_or_delivery_note(self):
 		"""A rate adjustment on a partly billed delivery leaves the rest billable."""
+		from erpnext.accounts.doctype.sales_invoice.mapper import (
+			make_delivery_note as make_delivery_note_from_invoice,
+		)
 		from erpnext.selling.doctype.sales_order.mapper import make_delivery_note
 		from erpnext.selling.doctype.sales_order.test_sales_order import make_sales_order
 
@@ -6536,6 +6539,7 @@ class TestSalesInvoice(FrappeTestCase):
 		self.assertEqual(debit_note.po_no, "PO-RATE-ADJ")
 		self.assertEqual(frappe.db.get_value("Sales Order Item", so.items[0].name, "billed_amt"), 450)
 		self.assertEqual(frappe.db.get_value("Delivery Note Item", dn.items[0].name, "billed_amt"), 450)
+		self.assertRaises(frappe.ValidationError, make_delivery_note_from_invoice, debit_note.name)
 
 		rest = make_sales_invoice(dn.name)
 		self.assertEqual(rest.items[0].qty, 1)
