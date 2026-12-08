@@ -4,10 +4,17 @@
 
 import frappe
 from frappe.permissions import get_allowed_docs_for_doctype, get_user_permissions
-from frappe.query_builder.functions import Sum
 from frappe.utils import floor, flt
 
+<<<<<<< HEAD
 from erpnext.stock.doctype.company_restriction.company_restriction import get_allowed_masters_condition
+=======
+from erpnext.stock.doctype.company_restriction.company_restriction import (
+	get_allowed_masters_condition,
+	get_allowed_warehouses_condition,
+)
+from erpnext.stock.doctype.packed_item.packed_item import get_component_conversion_factor
+>>>>>>> 40d325c (fix(stock): convert bundle component uom in bundle stock reports)
 
 
 def execute(filters=None):
@@ -73,20 +80,37 @@ def get_item_details(item_codes):
 def get_item_warehouse_quantity_map():
 	pb = frappe.qb.DocType("Product Bundle")
 	pbi = frappe.qb.DocType("Product Bundle Item")
+	item = frappe.qb.DocType("Item")
 	query = (
 		frappe.qb.from_(pbi)
 		.inner_join(pb)
 		.on(pbi.parent == pb.name)
+<<<<<<< HEAD
 		.select(pb.new_item_code.as_("parent"), pbi.item_code, Sum(pbi.qty).as_("qty"))
 		.where(pb.disabled == 0)
 		.groupby(pb.new_item_code, pbi.item_code)
+=======
+		.inner_join(item)
+		.on(item.name == pbi.item_code)
+		.select(pb.new_item_code.as_("parent"), pbi.item_code, pbi.uom, pbi.qty, item.stock_uom)
+		.where((pb.is_active == 1) & (pb.docstatus == 1))
+>>>>>>> 40d325c (fix(stock): convert bundle component uom in bundle stock reports)
 	)
 
 	if condition := get_allowed_masters_condition(pb.new_item_code, "Item"):
 		query = query.where(condition)
 
-	bundle_components = query.run(as_dict=True)
+	bundle_components = {}
+	for row in query.run(as_dict=True):
+		# component qty is in the bundle row's UOM, bins are in the stock UOM
+		qty = flt(row.qty) * get_component_conversion_factor(row, row.stock_uom)
+		key = (row.parent, row.item_code)
+		if key in bundle_components:
+			bundle_components[key].qty += qty
+		else:
+			bundle_components[key] = frappe._dict(parent=row.parent, item_code=row.item_code, qty=qty)
 
+	bundle_components = list(bundle_components.values())
 	if not bundle_components:
 		return {}
 
