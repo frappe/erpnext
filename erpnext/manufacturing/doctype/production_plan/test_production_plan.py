@@ -3068,17 +3068,12 @@ class TestProductionPlan(ERPNextTestSuite):
 
 	def test_bundle_component_offers_its_last_unit(self):
 		from erpnext.manufacturing.doctype.work_order.test_work_order import make_wo_order_test_record
-		from erpnext.selling.doctype.product_bundle.test_product_bundle import make_product_bundle
 
-		rm_item = make_item("_Test PP Bundle Last Unit RM", {"is_stock_item": 1}).name
-		component = make_item("_Test PP Bundle Last Unit A", {"is_stock_item": 1}).name
-		bom = make_bom(item=component, raw_materials=[rm_item], currency="INR")
-		bundle_item = make_item("_Test PP Bundle Last Unit", {"is_stock_item": 0}).name
-		make_product_bundle(parent=bundle_item, items=[component], qty=2500)
+		bundle_item, component, bom_no = make_bundle_of_one_component("_Test PP Bundle Last Unit", 2500)
 		sales_order = make_sales_order(item_code=bundle_item, qty=10)
 		work_order = make_wo_order_test_record(
 			production_item=component,
-			bom_no=bom.name,
+			bom_no=bom_no,
 			qty=24999,
 			sales_order=sales_order.name,
 			source_warehouse="Stores - _TC",
@@ -3125,6 +3120,21 @@ class TestProductionPlan(ERPNextTestSuite):
 			trans_items,
 			sales_order.name,
 		)
+
+	def test_bundle_line_with_a_component_unit_left_to_plan_is_selected(self):
+		bundle_item, component, _ = make_bundle_of_one_component("_Test PP Bundle Plan Unit", 2500)
+		sales_order = make_sales_order(item_code=bundle_item, qty=10)
+		first_plan = make_plan_from_sales_orders([sales_order])
+		first_plan.po_items[0].planned_qty = 24999
+		first_plan.submit()
+		# 9.9996 bundles, rounded to the field precision
+		self.assertEqual(
+			frappe.db.get_value("Sales Order Item", sales_order.items[0].name, "production_plan_qty"), 10
+		)
+
+		second_plan = make_plan_from_sales_orders([sales_order])
+		self.assertEqual([(row.item_code, row.planned_qty) for row in second_plan.po_items], [(component, 1)])
+		second_plan.submit()
 
 	def test_bundle_line_with_work_order_is_not_deleted(self):
 		from erpnext.controllers.accounts_controller import update_child_qty_rate
@@ -7531,6 +7541,18 @@ def submit_sales_order_work_orders(sales_order, item_code=None):
 		for item in work_order.required_items:
 			item.source_warehouse = "Stores - _TC"
 		work_order.submit()
+
+
+def make_bundle_of_one_component(prefix, qty):
+	"""Product Bundle of `qty` of one component with a BOM."""
+	from erpnext.selling.doctype.product_bundle.test_product_bundle import make_product_bundle
+
+	rm_item = make_item(f"{prefix} RM", {"is_stock_item": 1}).name
+	component = make_item(f"{prefix} A", {"is_stock_item": 1}).name
+	bom = make_bom(item=component, raw_materials=[rm_item], currency="INR")
+	bundle_item = make_item(prefix, {"is_stock_item": 0}).name
+	make_product_bundle(parent=bundle_item, items=[component], qty=qty)
+	return bundle_item, component, bom.name
 
 
 def make_plan_from_sales_orders(sales_orders, combine_items=0):
