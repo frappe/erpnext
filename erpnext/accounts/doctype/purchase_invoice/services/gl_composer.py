@@ -494,7 +494,7 @@ class PurchaseInvoiceGLComposer(BaseGLComposer):
 		pr_items = frappe.get_all(
 			"Purchase Receipt Item",
 			filters={"parent": ("in", linked_purchase_receipts)},
-			fields=["name", "provisional_expense_account", "qty", "base_rate", "net_rate"],
+			fields=["name", "provisional_expense_account", "qty", "base_rate", "base_net_amount"],
 		)
 		default_provisional_account = get_default_account(doc.company, PROVISIONAL, required=True)
 		provisional_accounts = {
@@ -518,7 +518,7 @@ class PurchaseInvoiceGLComposer(BaseGLComposer):
 				"provisional_account": item.provisional_expense_account or default_provisional_account,
 				"qty": item.qty,
 				"base_rate": item.base_rate,
-				"net_rate": item.net_rate,
+				"base_net_amount": item.base_net_amount,
 				"has_provisional_entry": item.name in rows_with_provisional_entries,
 			}
 
@@ -531,18 +531,19 @@ class PurchaseInvoiceGLComposer(BaseGLComposer):
 		if item.purchase_receipt:
 			pr_item = self.provisional_accounts.get(item.pr_detail, {})
 			if pr_item.get("has_provisional_entry"):
-				conversion_rate = frappe.get_cached_value(
-					"Purchase Receipt", item.purchase_receipt, "conversion_rate"
-				)
-
+				# Reverse the billed share of the amount the receipt booked
 				service.add_provisional_gl_entry(
 					item,
 					gl_entries,
 					self.doc.posting_date,
 					pr_item.get("provisional_account"),
 					reverse=1,
-					item_amount=(min(item.qty, pr_item.get("qty")) * pr_item.get("net_rate"))
-					* conversion_rate,
+					item_amount=flt(
+						pr_item.get("base_net_amount")
+						* min(item.qty, pr_item.get("qty"))
+						/ pr_item.get("qty"),
+						item.precision("base_net_amount"),
+					),
 				)
 			return
 
