@@ -3066,6 +3066,33 @@ class TestProductionPlan(ERPNextTestSuite):
 		submit_work_order_from_plan(second_plan, 10, "Stores - _TC")
 		self.assertEqual(frappe.db.get_value("Sales Order Item", bundle_line, "work_order_qty"), 5)
 
+	def test_bundle_component_offers_its_last_unit(self):
+		from erpnext.manufacturing.doctype.work_order.test_work_order import make_wo_order_test_record
+		from erpnext.selling.doctype.product_bundle.test_product_bundle import make_product_bundle
+
+		rm_item = make_item("_Test PP Bundle Last Unit RM", {"is_stock_item": 1}).name
+		component = make_item("_Test PP Bundle Last Unit A", {"is_stock_item": 1}).name
+		bom = make_bom(item=component, raw_materials=[rm_item], currency="INR")
+		bundle_item = make_item("_Test PP Bundle Last Unit", {"is_stock_item": 0}).name
+		make_product_bundle(parent=bundle_item, items=[component], qty=2500)
+		sales_order = make_sales_order(item_code=bundle_item, qty=10)
+		work_order = make_wo_order_test_record(
+			production_item=component,
+			bom_no=bom.name,
+			qty=24999,
+			sales_order=sales_order.name,
+			source_warehouse="Stores - _TC",
+			do_not_save=1,
+		)
+		work_order.sales_order_item = sales_order.items[0].name
+		work_order.product_bundle_item = bundle_item
+		work_order.save()
+		work_order.submit()
+
+		plan = make_plan_from_sales_orders([sales_order])
+		self.assertEqual([(row.item_code, row.planned_qty) for row in plan.po_items], [(component, 1)])
+		plan.submit()
+
 	def test_bundle_line_with_work_order_is_not_deleted(self):
 		from erpnext.controllers.accounts_controller import update_child_qty_rate
 
