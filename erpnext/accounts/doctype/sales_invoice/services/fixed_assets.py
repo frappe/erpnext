@@ -56,7 +56,15 @@ class FixedAssetService:
 		if doc.update_stock:
 			frappe.throw(_("'Update Stock' cannot be checked for fixed asset sale"))
 
-		asset_status, asset_docstatus = frappe.db.get_value("Asset", item.asset, ["status", "docstatus"])
+		asset_status, asset_docstatus, asset_item, asset_company = frappe.db.get_value(
+			"Asset", item.asset, ["status", "docstatus", "item_code", "company"]
+		)
+		if asset_item != item.item_code or asset_company != doc.company:
+			frappe.throw(
+				_("Row #{0}: Asset {1} is not an asset of Item {2} in Company {3}").format(
+					item.idx, item.asset, item.item_code, doc.company
+				)
+			)
 		if asset_docstatus == 0:
 			frappe.throw(_("Row #{0}: Asset {1} must be submitted").format(item.idx, item.asset))
 		if asset_status in ("Scrapped", "Cancelled", "Capitalized"):

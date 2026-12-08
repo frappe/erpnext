@@ -82,10 +82,19 @@ class ProcessFormula:
 			sequences[cint(stage.sequence_id)].append(stage)
 		return [sequences[sequence_id] for sequence_id in sorted(sequences)]
 
+	@property
+	def stage_outputs(self):
+		if self.design.skip_semi_finished_goods:
+			return {}
+
+		return {
+			cint(stage.operation_id): stage.output_item for stage in self.process_stages if stage.output_item
+		}
+
 	@cached_property
 	def weight_factors(self):
 		items = [row.item_code for row in self.raw_materials]
-		items += [row.output_item for row in self.process_stages if row.output_item]
+		items += list(self.stage_outputs.values())
 		return get_weight_factors(items, self.item.weight_uom)
 
 	def get_weight(self, item_code, qty):
@@ -154,9 +163,9 @@ class ProcessFormula:
 
 		flows = self.get_flows(self.get_charged_weights(balance))[0]
 		for stage in self.process_stages:
-			if stage.output_item:
+			if output_item := self.stage_outputs.get(cint(stage.operation_id)):
 				weight = flows[cint(stage.operation_id)][1]
-				stage.output_quantity = flt(self.get_stock_qty(stage.output_item, weight), QTY_PRECISION)
+				stage.output_quantity = flt(self.get_stock_qty(output_item, weight), QTY_PRECISION)
 		self.packing_stage.output_quantity = 1
 
 	def set_sequence_ids(self):
@@ -279,7 +288,7 @@ class ProcessFormula:
 		if self.packing_stage and not self.packing_materials:
 			problems.append(_("Add at least one packing material"))
 
-		outputs = [stage.output_item for stage in self.process_stages if stage.output_item]
+		outputs = list(self.stage_outputs.values())
 		for item_code in sorted({item for item in outputs if outputs.count(item) > 1}):
 			problems.append(
 				_("{0} is made by more than one stage. Give each stage its own semi-finished good.").format(
@@ -304,7 +313,7 @@ class ProcessFormula:
 
 		if not 0 < flt(stage.yield_percentage) <= 100:
 			problems.append(_("Stage {0} needs a yield above 0% and up to 100%").format(number))
-		return problems + self.get_unit_problems([stage.output_item])
+		return problems + self.get_unit_problems([self.stage_outputs.get(cint(stage.operation_id))])
 
 	def get_sequence_problems(self):
 		problems, previous = [], 0

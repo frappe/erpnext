@@ -8,6 +8,12 @@ from unittest.mock import patch
 import frappe
 from frappe.utils import add_days, add_to_date, flt, now, nowtime, today
 
+from erpnext.accounts.default_accounts import (
+	CAPITAL_WORK_IN_PROGRESS,
+	INVENTORY,
+	STOCK_RECEIVED_BUT_NOT_BILLED,
+	set_default_account,
+)
 from erpnext.accounts.doctype.account.test_account import create_account, get_inventory_account
 from erpnext.accounts.doctype.purchase_invoice.test_purchase_invoice import make_purchase_invoice
 from erpnext.accounts.utils import update_gl_entries_after
@@ -190,6 +196,31 @@ class TestLandedCostVoucher(ERPNextTestSuite):
 			frappe.ValidationError, self.make_claiming_voucher(receipt, vendor_invoice, 5000).insert
 		)
 
+	def test_vendor_invoice_row_without_amount_claims_unclaimed_amount(self):
+		receipt = make_purchase_receipt(qty=10, rate=100)
+		vendor_invoice = make_purchase_invoice(item_code="_Test Non Stock Item", qty=1, rate=1000).name
+
+		lcv = self.make_claiming_voucher(receipt, vendor_invoice, 1000)
+		lcv.vendor_invoices[0].amount = 0
+		lcv.insert()
+		self.assertEqual(lcv.vendor_invoices[0].amount, 1000)
+
+	def test_vendor_invoice_change_refetches_amount_left_unchanged(self):
+		receipt = make_purchase_receipt(qty=10, rate=100)
+		first = make_purchase_invoice(item_code="_Test Non Stock Item", qty=1, rate=1000).name
+		second = make_purchase_invoice(item_code="_Test Non Stock Item", qty=1, rate=600).name
+
+		lcv = self.make_claiming_voucher(receipt, first, 1000)
+		lcv.insert()
+		lcv.vendor_invoices[0].vendor_invoice = second
+		lcv.save()
+		self.assertEqual(lcv.vendor_invoices[0].amount, 600)
+
+		lcv.vendor_invoices[0].vendor_invoice = first
+		lcv.vendor_invoices[0].amount = 400
+		lcv.save()
+		self.assertEqual(lcv.vendor_invoices[0].amount, 400)
+
 	def test_stock_account_cannot_be_charge_account(self):
 		receipt = make_purchase_receipt(qty=10, rate=100)
 		stock_account = frappe.db.get_value(
@@ -355,6 +386,8 @@ class TestLandedCostVoucher(ERPNextTestSuite):
 		details = lcv.get_receipt_document_details("Purchase Invoice", vendor_invoice)
 		self.assertEqual(details.grand_total, 1000)
 		self.assertRaises(frappe.PermissionError, lcv.get_vendor_invoice_amount, vendor_invoice)
+		lcv.append("vendor_invoices", {"vendor_invoice": vendor_invoice})
+		self.assertRaises(frappe.PermissionError, lcv.set_vendor_invoice_amounts)
 
 	def test_get_items_needs_receipt_access(self):
 		from frappe.core.doctype.user_permission.test_user_permission import create_user
@@ -586,10 +619,10 @@ class TestLandedCostVoucher(ERPNextTestSuite):
 
 		epi = is_perpetual_inventory_enabled(company_a)
 		company_doc = frappe.get_doc("Company", company_a)
-		old_inventory_account = company_doc.default_inventory_account
+		old_inventory_account = company_doc.get_default_account(INVENTORY)
 		company_doc.enable_perpetual_inventory = 1
-		company_doc.stock_received_but_not_billed = srbnb
-		company_doc.default_inventory_account = "Stock In Hand - _TC"
+		company_doc.set_default_account(STOCK_RECEIVED_BUT_NOT_BILLED, srbnb)
+		company_doc.set_default_account(INVENTORY, "Stock In Hand - _TC")
 		company_doc.save()
 
 		pr = make_purchase_receipt(
@@ -617,11 +650,8 @@ class TestLandedCostVoucher(ERPNextTestSuite):
 		distribute_landed_cost_on_items(lcv)
 		lcv.submit()
 
-		frappe.db.set_value(
-			"Company",
-			company_a,
-			{"enable_perpetual_inventory": epi, "default_inventory_account": old_inventory_account},
-		)
+		frappe.db.set_value("Company", company_a, "enable_perpetual_inventory", epi)
+		set_default_account(company_a, INVENTORY, old_inventory_account)
 		frappe.local.enable_perpetual_inventory = {}
 
 	def test_landed_cost_voucher_for_zero_purchase_rate(self):
@@ -1128,9 +1158,7 @@ class TestLandedCostVoucher(ERPNextTestSuite):
 
 	def test_asset_lcv(self):
 		"Check if LCV for an Asset updates the Assets Net Purchase Amount correctly."
-		frappe.db.set_value(
-			"Company", "_Test Company", "capital_work_in_progress_account", "CWIP Account - _TC"
-		)
+		set_default_account("_Test Company", CAPITAL_WORK_IN_PROGRESS, "CWIP Account - _TC")
 
 		if not frappe.db.exists("Item", "Macbook Pro"):
 			create_fixed_asset_item()

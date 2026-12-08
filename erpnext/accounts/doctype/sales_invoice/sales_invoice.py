@@ -12,6 +12,7 @@ from frappe.utils import cint, flt, formatdate, get_link_to_form
 from frappe.utils.data import comma_and
 
 import erpnext
+from erpnext.accounts.default_accounts import WRITE_OFF, get_default_account
 from erpnext.accounts.deferred_revenue import (
 	validate_deferred_revenue_return_cancellation,
 	validate_service_stop_date,
@@ -404,6 +405,7 @@ class SalesInvoice(SellingController):
 
 		POSService(self).allow_write_off_only_on_pos()
 		self.reset_default_field_value("set_warehouse", "items", "warehouse")
+		self.reset_default_field_value("set_target_warehouse", "items", "target_warehouse")
 		self.validate_subcontracted_sales_order()
 		self.validate_scio_self_rm_qty()
 		pre_submit_validation(self, check_prev_docstatus=True, check_credit_limit=True)
@@ -1068,7 +1070,7 @@ class SalesInvoice(SellingController):
 
 	def validate_write_off_account(self):
 		if flt(self.write_off_amount) and not self.write_off_account:
-			self.write_off_account = frappe.get_cached_value("Company", self.company, "write_off_account")
+			self.write_off_account = get_default_account(self.company, WRITE_OFF)
 
 		if flt(self.write_off_amount) and not self.write_off_account:
 			msgprint(_("Please enter Write Off Account"), raise_exception=1)
@@ -1381,7 +1383,7 @@ def get_loyalty_programs(customer: str) -> list:
 	from .services.loyalty import get_loyalty_programs as _get
 
 	frappe.has_permission("Customer", "read", customer, throw=True)
-	return _get(customer, set_single_program=frappe.has_permission("Customer", "write", customer))
+	return _get(customer)
 
 
 def check_if_return_invoice_linked_with_payment_entry(self):

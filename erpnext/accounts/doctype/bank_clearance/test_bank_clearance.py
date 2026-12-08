@@ -1,6 +1,8 @@
 # Copyright (c) 2020, Frappe Technologies Pvt. Ltd. and Contributors
 # See license.txt
 
+import json
+
 import frappe
 from frappe.utils import add_months, getdate
 
@@ -123,6 +125,11 @@ class TestBankClearance(ERPNextTestSuite):
 		)
 
 		self.assertEqual(si_clearance_date, date)
+
+		version = frappe.get_last_doc(
+			"Version", filters={"ref_doctype": sales_invoice.doctype, "docname": sales_invoice.name}
+		)
+		self.assertEqual(json.loads(version.data)["updater_reference"]["doctype"], "Bank Clearance")
 
 
 def make_bank_account():

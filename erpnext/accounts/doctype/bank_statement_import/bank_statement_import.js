@@ -522,7 +522,7 @@ frappe.ui.form.on("Bank Statement Import", {
 								.join("");
 							let id = frappe.dom.get_unique_id();
 							html = `${messages}
-						<button class="btn btn-default btn-xs" type="button" data-toggle="collapse" data-target="#${id}" aria-expanded="false" aria-controls="${id}" style="margin-top: 15px;">
+						<button class="btn btn-default btn-xs btn-toggle-traceback" type="button" aria-expanded="false" aria-controls="${id}" style="margin-top: 15px;">
 							${__("Show Traceback")}
 						</button>
 						<div class="collapse" id="${id}" style="margin-top: 15px;">
@@ -566,6 +566,14 @@ frappe.ui.form.on("Bank Statement Import", {
 				${rows}
 			</table>
 		`);
+				frm.get_field("import_log_preview")
+					.$wrapper.find(".btn-toggle-traceback")
+					.on("click", (e) => {
+						const $button = $(e.currentTarget);
+						const open = $button.attr("aria-expanded") !== "true";
+						$button.attr("aria-expanded", String(open));
+						$(`#${$button.attr("aria-controls")}`).toggleClass("show", open);
+					});
 			},
 		});
 	},
@@ -577,24 +585,13 @@ frappe.ui.form.on("Bank Statement Import", {
 			return;
 		}
 
-		frappe.call({
-			method: "frappe.client.get_count",
-			type: "QUERY",
-			args: {
-				doctype: "Data Import Log",
-				filters: {
-					data_import: frm.doc.name,
-				},
-			},
-			callback: function (r) {
-				let count = r.message;
-				if (count < 5000) {
-					frm.trigger("render_import_log");
-				} else {
-					frm.toggle_display("import_log_section", false);
-					frm.add_custom_button(__("Export Import Log"), () => frm.trigger("export_import_log"));
-				}
-			},
+		frappe.db.count("Data Import Log", { filters: { data_import: frm.doc.name } }).then((count) => {
+			if (count < 5000) {
+				frm.trigger("render_import_log");
+			} else {
+				frm.toggle_display("import_log_section", false);
+				frm.add_custom_button(__("Export Import Log"), () => frm.trigger("export_import_log"));
+			}
 		});
 	},
 });

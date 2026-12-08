@@ -25,7 +25,7 @@ frappe.ui.form.on("Bank Clearance", {
 
 	onload: function (frm) {
 		let default_bank_account = frappe.defaults.get_user_default("Company")
-			? locals[":Company"][frappe.defaults.get_user_default("Company")]["default_bank_account"]
+			? erpnext.utils.get_default_account(frappe.defaults.get_user_default("Company"), "BANK")
 			: "";
 		frm.set_value("account", default_bank_account);
 
@@ -35,6 +35,7 @@ frappe.ui.form.on("Bank Clearance", {
 
 	refresh: function (frm) {
 		frm.disable_save();
+		frm.set_df_property("payment_entries", "cannot_add_rows", true);
 		frm.add_custom_button(__("Get Payment Entries"), () => frm.trigger("get_payment_entries"));
 
 		frm.change_custom_button_type(__("Get Payment Entries"), null, "primary");

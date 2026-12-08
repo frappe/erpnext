@@ -150,7 +150,7 @@ frappe.ui.form.on("Employee", {
 		if (!$indicator_section.length) {
 			$indicator_section = $(`
 				<div class="sidebar-section anniversary-indicator-section border-bottom">
-					<div class="anniversary-content d-flex flex-column" style="gap: 0.5rem;"></div>
+					<div class="anniversary-content flex flex-column" style="gap: 0.5rem;"></div>
 				</div>
 			`).insertAfter($sidebar.find(".sidebar-meta-details"));
 		}

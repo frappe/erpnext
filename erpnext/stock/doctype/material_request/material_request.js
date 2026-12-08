@@ -168,7 +168,7 @@ frappe.ui.form.on("Material Request", {
 		if (frm.doc.docstatus == 1 && frm.doc.status != "Stopped") {
 			let precision = frappe.defaults.get_default("float_precision");
 
-			if (flt(frm.doc.per_received, precision) < 100) {
+			if (flt(frm.doc.per_received, precision) < 100 || flt(frm.doc.per_ordered, precision) < 100) {
 				frm.add_custom_button(__("Stop"), () => frm.events.update_status(frm, "Stopped"));
 			}
 

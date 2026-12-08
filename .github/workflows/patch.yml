@@ -2,6 +2,8 @@ name: Patch
 
 on:
   pull_request:
+    # 'labeled' so adding the 'run CI' label to an open PR triggers a run.
+    types: [opened, reopened, synchronize, labeled]
     paths-ignore:
       - '**/locale/main.pot'
   workflow_dispatch:
@@ -11,13 +13,15 @@ permissions:
   packages: read
 
 concurrency:
-  group: patch-develop-${{ github.event_name }}-${{ github.event.number || github.event_name == 'workflow_dispatch' && github.run_id || '' }}
+  group: patch-develop-${{ github.event_name }}-${{ github.event.number || github.event_name == 'workflow_dispatch' && github.run_id || '' }}${{ github.event.action == 'labeled' && github.event.label.name != 'run CI' && format('-{0}', github.run_id) || '' }}
   cancel-in-progress: true
 
 jobs:
   test:
     if: >-
-      (github.event_name != 'pull_request'
+      (github.event.action != 'labeled' || github.event.label.name == 'run CI')
+      && (github.event_name != 'pull_request'
+      || contains(github.event.pull_request.labels.*.name, 'run CI')
       || (github.event.pull_request.user.login == 'mergify[bot]' && startsWith(github.head_ref, 'mergify/merge-queue/'))
       || (startsWith(github.base_ref, 'version-') && !endsWith(github.base_ref, '-hotfix')))
     runs-on: erpnext-arc-patch

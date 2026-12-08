@@ -92,3 +92,43 @@ class TestUtils(ERPNextTestSuite):
 		doc.reset_default_field_value("to_warehouse", "items", "t_warehouse")
 		self.assertEqual(doc.from_warehouse, None)
 		self.assertEqual(doc.to_warehouse, "Warehouse 2")
+
+	@ERPNextTestSuite.change_settings("Selling Settings", {"allow_multiple_items": 1})
+	def test_changed_header_warehouse_is_copied_to_rows(self):
+		from frappe.utils import add_days, today
+
+		from erpnext.selling.doctype.sales_order.test_sales_order import make_sales_order
+
+		so = make_sales_order(qty=1, do_not_save=True)
+		so.set_warehouse = "_Test Warehouse - _TC"
+		so.append("items", {**so.items[0].as_dict(no_default_fields=True), "qty": 2})
+		so.delivery_date = add_days(today(), 5)
+		so.insert()
+
+		so.set_warehouse = "_Test Warehouse 1 - _TC"
+		so.save()
+		self.assertEqual({row.warehouse for row in so.items}, {"_Test Warehouse 1 - _TC"})
+
+		# a row warehouse sent with the change keeps the rows as sent, so the header no longer applies
+		so.set_warehouse = "_Test Warehouse 2 - _TC"
+		so.items[1].warehouse = "_Test Warehouse - _TC"
+		so.save()
+		self.assertEqual(
+			[row.warehouse for row in so.items], ["_Test Warehouse 1 - _TC", "_Test Warehouse - _TC"]
+		)
+		self.assertIsNone(so.set_warehouse)
+
+	def test_changed_header_warehouse_is_copied_to_packed_rows(self):
+		from erpnext.selling.doctype.product_bundle.test_product_bundle import make_product_bundle
+		from erpnext.stock.doctype.delivery_note.test_delivery_note import create_delivery_note
+		from erpnext.stock.doctype.item.test_item import make_item
+
+		bundle = make_item("_Test Header Warehouse Bundle", {"is_stock_item": 0}).name
+		make_product_bundle(bundle, ["_Test Item"])
+		dn = create_delivery_note(item_code=bundle, warehouse="_Test Warehouse - _TC", do_not_save=True)
+		dn.set_warehouse = "_Test Warehouse - _TC"
+		dn.insert()
+
+		dn.set_warehouse = "_Test Warehouse 1 - _TC"
+		dn.save()
+		self.assertEqual(dn.packed_items[0].warehouse, "_Test Warehouse 1 - _TC")

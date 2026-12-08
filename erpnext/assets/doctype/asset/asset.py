@@ -21,6 +21,12 @@ from frappe.utils import (
 )
 
 import erpnext
+from erpnext.accounts.default_accounts import (
+	ACCUMULATED_DEPRECIATION,
+	CAPITAL_WORK_IN_PROGRESS,
+	DEPRECIATION_EXPENSE,
+	get_default_account,
+)
 from erpnext.accounts.general_ledger import make_reverse_gl_entries
 from erpnext.assets.doctype.asset.depreciation import (
 	get_comma_separated_links,
@@ -134,6 +140,7 @@ class Asset(AccountsController):
 		self.set_missing_values()
 		self.validate_gross_and_purchase_amount()
 		self.validate_finance_books()
+		self.sync_salvage_values()
 
 		if self.calculate_depreciation:
 			# Is Fully Depreciated is only applicable to manually entered existing assets
@@ -469,6 +476,36 @@ class Asset(AccountsController):
 					title=_("Missing Finance Book"),
 				)
 
+	def sync_salvage_values(self):
+		"""Derive salvage percentage or expected value from the other when only one changed, as the form does."""
+		if self.split_from or not self.calculate_depreciation or not flt(self.net_purchase_amount):
+			return
+
+		before = self.get_doc_before_save()
+		purchase_amount_changed = self.has_value_changed("net_purchase_amount")
+		precision = self.precision("net_purchase_amount")
+		for row in self.finance_books:
+			previous = before and next((d for d in before.finance_books if d.name == row.name), None)
+			value_changed = _has_changed(row, previous, "expected_value_after_useful_life")
+			percentage_changed = _has_changed(row, previous, "salvage_value_percentage")
+			if value_changed and percentage_changed:
+				continue
+
+			# Same operation order as asset.js, so a form recalculation rounds alike
+			value_from_percentage = flt(
+				flt(self.net_purchase_amount) * (flt(row.salvage_value_percentage) / 100), precision
+			)
+			if (
+				value_changed
+				and flt(row.expected_value_after_useful_life, precision) != value_from_percentage
+			):
+				row.salvage_value_percentage = flt(
+					flt(row.expected_value_after_useful_life) * 100 / flt(self.net_purchase_amount),
+					row.precision("salvage_value_percentage"),
+				)
+			elif percentage_changed or (purchase_amount_changed and flt(row.salvage_value_percentage)):
+				row.expected_value_after_useful_life = value_from_percentage
+
 	def validate_category(self):
 		non_depreciable_category = frappe.db.get_value(
 			"Asset Category", self.asset_category, "non_depreciable_category"
@@ -530,6 +567,8 @@ class Asset(AccountsController):
 				frappe.throw(_("Enter depreciation details"))
 			if self.is_fully_depreciated:
 				frappe.throw(_("Depreciation cannot be calculated for fully depreciated assets"))
+			if not self.available_for_use_date:
+				frappe.throw(_("Available for use date is required"), frappe.MandatoryError)
 
 		if self.asset_type == "Existing Asset":
 			return
@@ -1317,6 +1356,14 @@ def get_item_details(
 	return books
 
 
+# Company default account to use when the asset category has no account
+COMPANY_DEFAULT_ACCOUNT_PURPOSES = {
+	"accumulated_depreciation_account": ACCUMULATED_DEPRECIATION,
+	"depreciation_expense_account": DEPRECIATION_EXPENSE,
+	"capital_work_in_progress_account": CAPITAL_WORK_IN_PROGRESS,
+}
+
+
 def get_asset_account(account_name, asset=None, asset_category=None, company=None):
 	account = None
 	if asset:
@@ -1327,8 +1374,8 @@ def get_asset_account(account_name, asset=None, asset_category=None, company=Non
 	if not asset and not account:
 		account = get_asset_category_account(account_name, asset_category=asset_category, company=company)
 
-	if not account:
-		account = frappe.get_cached_value("Company", company, account_name)
+	if not account and account_name in COMPANY_DEFAULT_ACCOUNT_PURPOSES:
+		account = get_default_account(company, COMPANY_DEFAULT_ACCOUNT_PURPOSES[account_name])
 
 	if not account:
 		if not asset_category:
@@ -1446,3 +1493,8 @@ def get_values_from_purchase_doc(
 		"purchase_receipt_item": item.name if doctype == "Purchase Receipt" else None,
 		"purchase_invoice_item": item.name if doctype == "Purchase Invoice" else None,
 	}
+
+
+def _has_changed(row, previous, fieldname):
+	"""A new row counts as changed from zero."""
+	return flt(previous.get(fieldname) if previous else 0) != flt(row.get(fieldname))

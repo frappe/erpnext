@@ -1358,6 +1358,32 @@ class TestStockAgeing(ERPNextTestSuite):
 		transfer_bucket = fifo_slots.transferred_item_details[("002", "Flask Item", "WH 1")]
 		self.assertFalse(transfer_bucket)
 
+	def test_transfer_data_kept_for_latest_posting_date_only(self):
+		sle = [
+			frappe._dict(
+				name="Flask Item",
+				actual_qty=qty,
+				qty_after_transaction=balance,
+				stock_value_difference=qty,
+				warehouse="WH 1",
+				posting_date=posting_date,
+				voucher_type="Stock Entry",
+				voucher_no=voucher_no,
+				has_serial_no=False,
+				serial_no=None,
+			)
+			for qty, balance, posting_date, voucher_no in (
+				(30, 30, "2021-12-01", "001"),
+				(-10, 20, "2021-12-02", "002"),
+				(-5, 15, "2021-12-03", "003"),
+			)
+		]
+		fifo_slots = FIFOSlots(self.filters, sle)
+		slots = fifo_slots.generate()
+
+		self.assertEqual(list(fifo_slots.transferred_item_details), [("003", "Flask Item", "WH 1")])
+		self.assertEqual(slots["Flask Item"]["fifo_queue"][0][0], 15.0)
+
 	def test_negative_stock_same_voucher(self):
 		"""
 		Test negative stock scenario in transfer bucket via repack entry (same wh).
@@ -2302,6 +2328,61 @@ class TestStockAgeing(ERPNextTestSuite):
 
 		self.assertEqual(fifo_slots.batchwise_valuation_by_batch.get(batch_no), 1)
 		self.assertEqual(slots[item_code]["total_qty"], 5.0)
+
+	def test_serial_bundle_with_streaming_cursor(self):
+		"""Streamed entries take their serial nos from the bundle entries joined into the same query."""
+		from unittest.mock import patch
+
+		from frappe.utils import add_days, getdate, nowdate
+
+		from erpnext.stock.doctype.item.test_item import make_item
+		from erpnext.stock.doctype.stock_entry.stock_entry_utils import make_stock_entry
+		from erpnext.stock.serial_batch_bundle import get_serial_nos_from_bundle
+
+		suffix = frappe.generate_hash(length=8).upper()
+		item_code = make_item(
+			f"Test Stock Ageing Serial Stream {suffix}",
+			{
+				"is_stock_item": 1,
+				"has_serial_no": 1,
+				"serial_no_series": f"SA-SN-{suffix}-.###",
+				"valuation_method": "FIFO",
+			},
+		).name
+		warehouse = "_Test Warehouse - _TC"
+		base_date = nowdate()
+
+		receipt = make_stock_entry(
+			item_code=item_code,
+			target=warehouse,
+			qty=3,
+			rate=100,
+			posting_date=add_days(base_date, -5),
+		)
+		serial_nos = get_serial_nos_from_bundle(receipt.items[0].serial_and_batch_bundle)
+		make_stock_entry(
+			item_code=item_code,
+			source=warehouse,
+			qty=1,
+			serial_no=[serial_nos[0]],
+			posting_date=add_days(base_date, -1),
+		)
+
+		filters = frappe._dict(
+			company="_Test Company",
+			to_date=base_date,
+			ranges=["30", "60", "90"],
+			item_code=item_code,
+		)
+		with patch("frappe.database.database.SQL_ITERATOR_BATCH_SIZE", 1):
+			slots = FIFOSlots(filters).generate()
+
+		received_on = getdate(add_days(base_date, -5))
+		self.assertEqual(slots[item_code]["total_qty"], 2.0)
+		self.assertEqual(
+			sorted(slots[item_code]["fifo_queue"]),
+			[[serial_no.upper(), received_on, 100.0] for serial_no in sorted(serial_nos[1:])],
+		)
 
 	def get_available_qty_for_restricted_user(self, applicable_for=None):
 		from frappe.permissions import add_user_permission

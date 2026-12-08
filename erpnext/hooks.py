@@ -120,7 +120,6 @@ never_skip_patches = [
 
 boot_session = "erpnext.startup.boot.boot_session"
 notification_config = "erpnext.startup.notifications.get_notification_config"
-get_help_messages = "erpnext.utilities.activation.get_help_messages"
 filters_config = "erpnext.startup.filters.get_filters_config"
 additional_print_settings = "erpnext.controllers.print_settings.get_print_settings"
 
@@ -511,6 +510,22 @@ doc_events = {
 	"Integration Request": {
 		"validate": "erpnext.accounts.doctype.payment_request.payment_request.validate_payment"
 	},
+	# after the controller's validate and the doctype's own validate hooks above, so the terms see the values they set
+	(
+		"Quotation",
+		"Sales Order",
+		"Delivery Note",
+		"Sales Invoice",
+		"POS Invoice",
+		"Supplier Quotation",
+		"Purchase Order",
+		"Purchase Receipt",
+		"Purchase Invoice",
+		"Material Request",
+		"Request for Quotation",
+	): {
+		"validate": "erpnext.setup.doctype.terms_and_conditions.terms_and_conditions.set_terms",
+	},
 }
 
 # function should expect the variable and doc as arguments
@@ -521,18 +536,13 @@ naming_series_variables = {
 }
 
 auto_cancel_exempted_doctypes = [
-	# On cancel event Payment Entry will be exempted and all linked submittable doctype will get cancelled.
-	# to maintain data integrity we exempted payment entry. it will un-link when sales invoice get cancelled.
-	# if payment entry not in auto cancel exempted doctypes it will cancel payment entry.
 	"Payment Entry",
-	# Reverse ledger entries are created instead to ensure ledger immutability.
 	"GL Entry",
 	"Stock Ledger Entry",
 	"Payment Ledger Entry",
 	"Advance Payment Ledger Entry",
-	# May be linked to Period Closing Voucher, but cancelled with custom logic in PCV.
-	# This is better to avoid stale docs when cancelling PCV from backend.
 	"Account Closing Balance",
+	"Asset Depreciation Schedule",
 ]
 
 scheduler_events = {
@@ -540,10 +550,6 @@ scheduler_events = {
 		"0/15 * * * *": [
 			"erpnext.manufacturing.doctype.bom_update_log.bom_update_log.resume_bom_cost_update_jobs",
 			"erpnext.stock.doctype.repost_item_valuation.repost_item_valuation.run_parallel_reposting",
-		],
-		# Hourly but offset by 30 minutes
-		"30 * * * *": [
-			"erpnext.accounts.doctype.gl_entry.gl_entry.rename_gle_sle_docs",
 		],
 		# Daily but offset by 45 minutes
 		"45 0 * * *": [],
@@ -619,10 +625,6 @@ default_mail_footer = """
 
 get_translated_dict = {("doctype", "Global Defaults"): "frappe.geo.country_info.get_translated_dict"}
 
-bot_parsers = [
-	"erpnext.utilities.bot.FindItemBot",
-]
-
 get_site_info = "erpnext.utilities.get_site_info"
 
 payment_gateway_enabled = "erpnext.accounts.utils.create_payment_gateway_account"
@@ -633,6 +635,9 @@ advance_payment_receivable_doctypes = ["Sales Order"]
 advance_payment_payable_doctypes = ["Purchase Order"]
 
 invoice_doctypes = ["Sales Invoice", "Purchase Invoice"]
+
+# Default accounts of a Company. Other apps add their own purposes the same way.
+company_default_accounts = ["erpnext.accounts.default_accounts.get_erpnext_purposes"]
 
 bank_reconciliation_doctypes = [
 	"Payment Entry",

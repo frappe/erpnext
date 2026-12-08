@@ -8,6 +8,7 @@ from frappe.model import mapper
 from frappe.utils import add_days, flt, nowdate, today
 
 from erpnext import get_default_cost_center
+from erpnext.accounts.default_accounts import INCOME, get_default_account
 from erpnext.accounts.doctype.payment_entry.test_payment_entry import get_payment_entry
 from erpnext.accounts.doctype.sales_invoice.mapper import (
 	create_dunning as create_dunning_from_sales_invoice,
@@ -141,8 +142,6 @@ class TestDunning(ERPNextTestSuite):
 		"Accounts Settings", {"allow_multi_currency_invoices_against_single_party_account": 1}
 	)
 	def test_document_api_defaults_converted_fee_and_preserves_overrides(self):
-		from frappe.client import insert
-
 		create_dunning_type("API Fee Notice", 100, 0, 0)
 		invoice = create_sales_invoice(
 			posting_date=add_days(today(), -15),
@@ -159,7 +158,7 @@ class TestDunning(ERPNextTestSuite):
 					payload.pop("dunning_fee")
 				else:
 					payload.dunning_fee = fee
-				dunning = frappe.get_doc("Dunning", insert(payload)["name"])
+				dunning = frappe.get_doc("Dunning", frappe.get_doc(payload).insert().name)
 				self.assertEqual(dunning.dunning_fee, expected)
 				dunning.conversion_rate = 100
 				dunning.save()
@@ -899,7 +898,7 @@ def create_dunning_type(title, fee, interest, is_default):
 
 def get_income_account(company):
 	return (
-		frappe.get_value("Company", company, "default_income_account")
+		get_default_account(company, INCOME)
 		or frappe.get_all(
 			"Account",
 			filters={"is_group": 0, "company": company},

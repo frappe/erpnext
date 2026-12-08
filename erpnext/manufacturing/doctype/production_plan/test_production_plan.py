@@ -73,6 +73,44 @@ class TestProductionPlan(ERPNextTestSuite):
 			if not frappe.db.get_value("BOM", {"item": item}):
 				make_bom(item=item, raw_materials=raw_materials)
 
+	def make_unsaved_plan_with_sub_assembly(self):
+		from erpnext.manufacturing.doctype.bom.test_bom import create_nested_bom
+
+		create_nested_bom(
+			{"_Test Linked Laptop": {"_Test Linked Board": {"_Test Linked Wire": {}}}}, prefix=""
+		)
+		plan = create_production_plan(item_code="_Test Linked Laptop", skip_getting_mr_items=1, do_not_save=1)
+		plan.get_sub_assembly_items()
+		return plan
+
+	def test_sub_assembly_items_fetched_before_save_stay_linked(self):
+		plan = self.make_unsaved_plan_with_sub_assembly()
+		plan.insert()
+
+		self.assertEqual(
+			[row.production_plan_item for row in plan.sub_assembly_items], [plan.po_items[0].name]
+		)
+
+	def test_raw_materials_skip_sub_assembly_requested_before_save(self):
+		plan = self.make_unsaved_plan_with_sub_assembly()
+		plan.sub_assembly_items[0].type_of_manufacturing = "Material Request"
+
+		items = get_items_for_material_requests(plan.as_dict())
+		self.assertEqual([d["item_code"] for d in items], ["_Test Linked Board"])
+
+	def test_sub_assemblies_stay_with_row_copied_before_save(self):
+		plan = self.make_unsaved_plan_with_sub_assembly()
+		plan.sub_assembly_items[0].type_of_manufacturing = "Material Request"
+		plan.append("po_items", plan.po_items[0].as_dict(no_default_fields=True))
+
+		items = get_items_for_material_requests(plan.as_dict())
+		self.assertEqual(sorted(d["item_code"] for d in items), ["_Test Linked Board", "_Test Linked Wire"])
+
+		plan.insert()
+		self.assertEqual(
+			[row.production_plan_item for row in plan.sub_assembly_items], [plan.po_items[0].name]
+		)
+
 	def test_visualizer_counts_process_loss_as_done(self):
 		from erpnext.manufacturing.page.production_plan_visualizer.production_plan_visualizer import (
 			get_finished_goods,
@@ -641,20 +679,22 @@ class TestProductionPlan(ERPNextTestSuite):
 		pln.reload()
 		pln.cancel()
 
+	@ERPNextTestSuite.change_settings("Selling Settings", {"allow_multiple_items": 1})
 	def test_combined_plan_skips_references_of_items_without_default_bom(self):
 		item = "Test Production Item 1"
 		item_with_draft_bom = make_item("_Test PP Combine Item With Draft BOM", {"is_stock_item": 1}).name
 		make_bom(item=item_with_draft_bom, raw_materials=["Raw Material Item 1"], do_not_submit=True)
 		sales_order = make_sales_order(item_code=item, qty=5, do_not_submit=1)
-		sales_order.append(
-			"items",
-			{
-				"item_code": item_with_draft_bom,
-				"qty": 2,
-				"rate": 100,
-				"warehouse": sales_order.items[0].warehouse,
-			},
-		)
+		for item_code, qty in ((item, 3), (item_with_draft_bom, 2)):
+			sales_order.append(
+				"items",
+				{
+					"item_code": item_code,
+					"qty": qty,
+					"rate": 100,
+					"warehouse": sales_order.items[0].warehouse,
+				},
+			)
 		sales_order.submit()
 
 		pln = frappe.new_doc("Production Plan")
@@ -666,7 +706,7 @@ class TestProductionPlan(ERPNextTestSuite):
 
 		self.assertEqual(
 			[(row.sales_order_item, row.qty) for row in pln.prod_plan_references],
-			[(sales_order.items[0].name, 5)],
+			[(sales_order.items[0].name, 5), (sales_order.items[1].name, 3)],
 		)
 
 	def test_combining_fetched_items_keeps_sales_order_links(self):
@@ -1034,6 +1074,44 @@ class TestProductionPlan(ERPNextTestSuite):
 			self.assertEqual(
 				frappe.db.get_value("Sales Order Item", order.items[0].name, "production_plan_qty"), qty
 			)
+
+	def test_consolidated_plan_keeps_sales_order_on_rows_it_does_not_combine(self):
+		item = "Test Production Item 1"
+		single_order_item = make_item("_Test PP Single Order Item", {"is_stock_item": 1}).name
+		make_bom(item=single_order_item, raw_materials=["Raw Material Item 1"])
+		first = make_sales_order(item_code=item, qty=5)
+		second = make_sales_order(item_code=item, qty=3, do_not_submit=1)
+		second.append(
+			"items",
+			{"item_code": single_order_item, "qty": 2, "rate": 100, "warehouse": second.items[0].warehouse},
+		)
+		second.submit()
+
+		plan = frappe.new_doc("Production Plan")
+		plan.company = first.company
+		plan.get_items_from = "Sales Order"
+		plan.combine_items = 1
+		for order in (first, second):
+			plan.append("sales_orders", {"sales_order": order.name})
+		plan.get_items()
+
+		self.assertEqual(
+			{row.item_code: row.sales_order for row in plan.po_items},
+			{item: "", single_order_item: second.name},
+		)
+		raw_materials = get_items_for_material_requests(plan.as_dict())
+		self.assertFalse([row["sales_order"] for row in raw_materials if row["sales_order"]])
+		self.assertEqual(len(raw_materials), len({row["item_code"] for row in raw_materials}))
+
+		plan.submit()
+		plan.make_work_order()
+		work_order = frappe.get_doc(
+			"Work Order", {"production_plan": plan.name, "production_item": single_order_item}
+		)
+		self.assertEqual(work_order.sales_order, second.name)
+		work_order.wip_warehouse = "Work In Progress - _TC"
+		work_order.submit()
+		self.assertEqual(frappe.db.get_value("Sales Order Item", second.items[1].name, "work_order_qty"), 2)
 
 	def test_draft_request_in_another_unit_counts_in_plan_units(self):
 		from erpnext.stock.doctype.item.test_item import make_item
@@ -2651,6 +2729,24 @@ class TestProductionPlan(ERPNextTestSuite):
 		plan.item_code = make_item("Test PP Item Without Sales Order", {"is_stock_item": 1}).name
 		plan.get_open_sales_orders()
 		self.assertFalse(plan.sales_orders)
+
+	@ERPNextTestSuite.change_settings("Stock Settings", {"over_delivery_receipt_allowance": 25})
+	def test_fully_delivered_sales_orders_are_not_planned(self):
+		item = "Test Production Item 1"
+		make_stock_entry(item_code=item, target="_Test Warehouse - _TC", qty=22, basic_rate=100)
+		sales_orders = [make_sales_order(item_code=item, qty=10) for _ in range(2)]
+		for so, delivered_qty in zip(sales_orders, (10, 12), strict=True):
+			dn = make_delivery_note(so.name)
+			dn.items[0].qty = delivered_qty
+			dn.submit()
+		names = [so.name for so in sales_orders]
+
+		plan = frappe.new_doc("Production Plan")
+		plan.update({"company": "_Test Company", "get_items_from": "Sales Order", "item_code": item})
+		plan.get_open_sales_orders()
+		self.assertFalse({row.sales_order for row in plan.sales_orders} & set(names))
+		self.assertFalse(sales_order_query(filters={"company": "_Test Company", "sales_orders": names}))
+		self.assertFalse(make_plan_from_sales_orders(sales_orders).po_items)
 
 	def test_get_sales_order_with_variant(self):
 		"Check if Template BOM is fetched in absence of Variant BOM."

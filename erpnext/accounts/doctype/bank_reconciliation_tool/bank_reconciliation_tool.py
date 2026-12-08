@@ -18,7 +18,10 @@ from erpnext import (
 	require_party_permission,
 )
 from erpnext.accounts.doctype.accounting_dimension.accounting_dimension import get_dimensions
-from erpnext.accounts.doctype.bank_clearance.bank_clearance import validate_clearance_date
+from erpnext.accounts.doctype.bank_clearance.bank_clearance import (
+	set_clearance_date,
+	validate_clearance_date,
+)
 from erpnext.accounts.doctype.bank_transaction.bank_transaction import (
 	get_doctypes_for_bank_reconciliation,
 	get_total_allocated_amount,
@@ -196,6 +199,9 @@ def create_journal_entry_bts(
 		as_dict=True,
 	)[0]
 	company_account = frappe.get_value("Bank Account", bank_transaction.bank_account, "account")
+	if not second_account:
+		frappe.throw(_("Please select an Account"))
+
 	account_type = frappe.db.get_value("Account", second_account, "account_type")
 	if account_type in ["Receivable", "Payable"]:
 		if not (party_type and party):
@@ -251,13 +257,36 @@ def create_journal_entry_bts(
 	# if second account is of foreign currency, convert and set debit and credit fields.
 	if second_account_currency != company_default_currency:
 		exc_rate = get_exchange_rate(second_account_currency, company_default_currency, posting_date)
+		if not exc_rate:
+			if frappe.get_single_value("Currency Exchange Settings", "disabled"):
+				frappe.throw(
+					_(
+						"No exchange rate found for {0} to {1} on {2}. Create a Currency Exchange record, or enable live rates in Currency Exchange Settings."
+					).format(
+						second_account_currency,
+						company_default_currency,
+						frappe.utils.formatdate(posting_date),
+					)
+				)
+			# get_exchange_rate has already shown that the live rate could not be fetched
+			raise frappe.ValidationError
+
+		precision = frappe.get_precision(
+			"Journal Entry Account", "credit_in_account_currency", second_account_currency
+		)
+		credit = flt(deposit_in_company_currency / exc_rate, precision)
+		debit = flt(withdrawal_in_company_currency / exc_rate, precision)
+		if credit or debit:
+			# Journal Entry recalculates the base amount, so use the rate that gives back the bank amount
+			exc_rate = (deposit_in_company_currency + withdrawal_in_company_currency) / (credit + debit)
+
 		second_account_dict.update(
 			{
 				"exchange_rate": exc_rate,
 				"credit": deposit_in_company_currency,
 				"debit": withdrawal_in_company_currency,
-				"credit_in_account_currency": flt(deposit_in_company_currency / exc_rate) or 0,
-				"debit_in_account_currency": flt(withdrawal_in_company_currency / exc_rate) or 0,
+				"credit_in_account_currency": credit,
+				"debit_in_account_currency": debit,
 			}
 		)
 	else:
@@ -471,17 +500,9 @@ def update_clearance_date(
 	frappe.get_doc("Account", account).check_permission("read")
 	voucher = frappe.get_doc(payment_document, payment_entry)
 	validate_clearance_date(voucher, clearance_date, account)
-
-	if payment_document == "Sales Invoice":
-		frappe.db.set_value(
-			"Sales Invoice Payment",
-			{"parent": payment_entry, "account": account, "amount": ["!=", 0]},
-			"clearance_date",
-			clearance_date,
-		)
-
-	else:
-		frappe.db.set_value(payment_document, payment_entry, "clearance_date", clearance_date)
+	set_clearance_date(
+		voucher, clearance_date, "Bank Reconciliation Tool", "Bank Reconciliation Tool", account=account
+	)
 
 
 @frappe.whitelist(methods=["POST"])
@@ -497,16 +518,7 @@ def clear_clearing_date(voucher_type: str, voucher_name: str):
 
 	payment_entry = frappe.get_doc(voucher_type, voucher_name)
 	validate_clearance_date(payment_entry, None, None)
-
-	if voucher_type == "Sales Invoice":
-		frappe.db.set_value(
-			"Sales Invoice Payment",
-			{"parent": voucher_name, "amount": ["!=", 0]},
-			"clearance_date",
-			None,
-		)
-	else:
-		payment_entry.db_set("clearance_date", None)
+	set_clearance_date(payment_entry, None, "Bank Reconciliation Tool", "Bank Reconciliation Tool")
 
 
 @frappe.whitelist(methods=["POST"])

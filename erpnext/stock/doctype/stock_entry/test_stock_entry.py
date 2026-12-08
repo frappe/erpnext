@@ -6,6 +6,12 @@ from unittest.mock import patch
 from frappe.permissions import add_user_permission, remove_user_permission
 from frappe.utils import add_days, cint, cstr, flt, get_time, getdate, nowtime, today
 
+from erpnext.accounts.default_accounts import (
+	COST_OF_GOODS_SOLD,
+	STOCK_ADJUSTMENT,
+	get_default_account,
+	set_default_account,
+)
 from erpnext.accounts.doctype.account.test_account import get_inventory_account
 from erpnext.controllers.accounts_controller import InvalidQtyError
 from erpnext.exceptions import QualityInspectionRequiredError
@@ -86,6 +92,20 @@ class TestStockEntry(ERPNextTestSuite):
 	def setUp(self):
 		self.load_test_records("Stock Entry")
 		frappe.local.flags.dont_execute_stock_reposts = False
+
+	def test_header_cost_center_is_copied_to_rows(self):
+		item = make_item(properties={"is_stock_item": 1, "valuation_rate": 10}).name
+		entry = make_stock_entry(
+			item_code=item, target="_Test Warehouse - _TC", qty=1, basic_rate=10, do_not_save=True
+		)
+		entry.cost_center = "_Test Cost Center 2 - _TC"
+		entry.items[0].cost_center = None
+		entry.insert()
+		self.assertEqual(entry.items[0].cost_center, "_Test Cost Center 2 - _TC")
+
+		entry.cost_center = "_Test Cost Center - _TC"
+		entry.save()
+		self.assertEqual(entry.items[0].cost_center, "_Test Cost Center 2 - _TC")
 
 	def test_subcontracting_inward_warehouse_direction(self):
 		source_warehouse = "_Test Warehouse - _TC"
@@ -1055,7 +1075,7 @@ class TestStockEntry(ERPNextTestSuite):
 		transfer.append(
 			"additional_costs",
 			{
-				"expense_account": frappe.get_value("Company", transfer.company, "default_expense_account"),
+				"expense_account": get_default_account(transfer.company, COST_OF_GOODS_SOLD),
 				"description": "Freight",
 				"amount": additional_cost,
 			},
@@ -1395,7 +1415,7 @@ class TestStockEntry(ERPNextTestSuite):
 		repack.posting_date = nowdate()
 		repack.posting_time = nowtime()
 
-		default_expense_account = frappe.get_value("Company", company, "default_expense_account")
+		default_expense_account = get_default_account(company, COST_OF_GOODS_SOLD)
 
 		items = get_multiple_items()
 		repack.items = []
@@ -2024,6 +2044,9 @@ class TestStockEntry(ERPNextTestSuite):
 				"skip_transfer": 1,
 			}
 		)
+		# no operations, so manufacture needs no job cards
+		work_order.get_items_and_operations_from_bom()
+		work_order.operations = []
 		work_order.insert()
 		work_order.submit()
 
@@ -3328,6 +3351,23 @@ class TestStockEntry(ERPNextTestSuite):
 		self.assertEqual(se.get("items")[0].allow_zero_valuation_rate, 1)
 		self.assertEqual(se.get("items")[0].amount, 0)
 
+	def test_mapped_customer_provided_item_without_rate(self):
+		item_code = "_Test Customer Provided Item Without Rate"
+		create_item(item_code, is_customer_provided_item=1, customer="_Test Customer", is_purchase_item=0)
+		se = make_stock_entry(
+			item_code=item_code,
+			purpose="Material Transfer",
+			qty=1,
+			source="Stores - TCP1",
+			target="Finished Goods - TCP1",
+			do_not_save=True,
+		)
+
+		se.set_missing_values()
+
+		self.assertFalse(se.items[0].allow_zero_valuation_rate)
+		self.assertEqual(se.items[0].basic_rate, 0)
+
 	def test_zero_incoming_rate(self):
 		"""Make sure incoming rate of 0 is allowed while consuming.
 
@@ -3741,7 +3781,7 @@ class TestStockEntry(ERPNextTestSuite):
 				frappe._dict(item_code="_Test FG Item", qty=4, t_warehouse="_Test Warehouse 1 - _TC"),
 			],
 		)
-		frappe.db.set_value("Company", "_Test Company", "stock_adjustment_account", "Stock Adjustment - _TC")
+		set_default_account("_Test Company", STOCK_ADJUSTMENT, "Stock Adjustment - _TC")
 		# SE must have atleast one FG
 		self.assertRaises(FinishedGoodError, se.save)
 

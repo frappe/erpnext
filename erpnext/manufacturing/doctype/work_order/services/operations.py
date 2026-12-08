@@ -83,9 +83,8 @@ class OperationsService:
 			self.doc.precision("total_operating_cost"),
 		)
 
-	@staticmethod
-	def _set_operation_cost(d, job_card_costs):
-		if not d.hour_rate and d.workstation:
+	def _set_operation_cost(self, d, job_card_costs):
+		if d.workstation and (not d.hour_rate or self._has_stale_hour_rate(d)):
 			d.hour_rate = get_hour_rate(d.workstation)
 
 		d.planned_operating_cost = flt(
@@ -95,6 +94,14 @@ class OperationsService:
 		if actual_cost is None:
 			actual_cost = flt(d.hour_rate) * (flt(d.actual_operation_time) / 60.0)
 		d.actual_operating_cost = flt(actual_cost, d.precision("actual_operating_cost"))
+
+	def _has_stale_hour_rate(self, row):
+		"""Workstation changed but the hour rate did not, e.g. through the API."""
+		before = self.doc.get_doc_before_save()
+		previous = before and before.get("operations", {"name": row.name})
+		return bool(previous) and (
+			previous[0].workstation != row.workstation and flt(previous[0].hour_rate) == flt(row.hour_rate)
+		)
 
 	def _job_card_operating_costs(self):
 		if self.doc.docstatus != 1 or not self.doc.get("operations"):
@@ -286,6 +293,9 @@ class OperationsService:
 
 	def sync_operations_with_bom(self, previous):
 		if previous is None:
+			# never filled from the BOM, as the API and reports can leave it; the form fills both tables
+			if not self.doc.operations and not self.doc.required_items:
+				self.set_work_order_operations()
 			return
 
 		if previous.bom_no != self.doc.bom_no or previous.use_multi_level_bom != self.doc.use_multi_level_bom:
@@ -356,8 +366,8 @@ class OperationsService:
 			bom_tree = frappe.get_doc("BOM", self.doc.bom_no).get_tree_representation()
 			for node in reversed(bom_tree.level_order_traversal()):
 				if node.is_bom:
-					qty = node.exploded_qty / node.bom_qty
-					groups.append((self._bom_operations(node.name), qty, node.exploded_qty, True))
+					qty = node.exploded_qty / node.good_qty
+					groups.append((self._bom_operations(node.name), qty, qty * node.bom_qty, True))
 
 		bom_qty = frappe.get_cached_value("BOM", self.doc.bom_no, "quantity")
 		groups.append((self._bom_operations(self.doc.bom_no), bom_qty, 1, False))
@@ -383,8 +393,19 @@ class OperationsService:
 
 		d.status = "Pending"
 		d.output_qty = self._operation_output_qty(d, qty, exploded)
+		d.batch_size = self._operation_batch_size(d, units)
 		if self.doc.track_semi_finished_goods and not d.sequence_id:
 			d.sequence_id = d.idx
+
+	def _operation_batch_size(self, d, units):
+		"""Batch size in the qty Job Cards split on, so they follow a sub-assembly operation's batches."""
+		if self.doc.track_semi_finished_goods and d.output_qty:
+			return d.batch_size
+
+		# a Job Card qty is in Work Order units: keep the BOM batch size if a batch is not a whole
+		# number of them (e.g. 8 sub-assemblies at 3 per finished good)
+		batch_size = flt(flt(d.batch_size) / flt(units), 9)
+		return batch_size if batch_size.is_integer() else d.batch_size
 
 	def _operation_output_qty(self, d, qty, exploded):
 		finished_good_qty = flt(d.pop("finished_good_qty", 0))

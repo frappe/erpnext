@@ -61,6 +61,27 @@ class InventoryDimension(Document):
 
 	def validate(self):
 		self.validate_reference_document()
+		self.validate_fetch_from_parent()
+
+	def validate_fetch_from_parent(self):
+		if not self.fetch_from_parent:
+			return
+
+		if self.apply_to_all_doctypes:
+			allowed = {self.reference_document}
+		elif self.document_type and self.istable:
+			allowed = {
+				field.value for field in get_parent_fields(self.document_type, self.reference_document)
+			}
+		else:
+			allowed = set()
+
+		if self.fetch_from_parent not in allowed:
+			frappe.throw(
+				_("Fetch Value From {0} is not a {1} field of the parent document").format(
+					bold(self.fetch_from_parent), bold(self.reference_document)
+				)
+			)
 
 	def before_save(self):
 		self.do_not_update_document()

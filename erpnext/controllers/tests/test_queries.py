@@ -75,6 +75,14 @@ class TestQueries(ERPNextTestSuite):
 		query(txt="", filters={"supplier": None})
 		query(txt="", filters={"supplier": ""})
 
+	def test_item_query_matches_barcode(self):
+		item = make_item(properties={"barcodes": [{"barcode": "8901234567890"}]}).name
+		query = add_default_params(queries.item_query, "Item")
+
+		self.assert_nested_in(item, query(txt="12345678"))
+		with patch.object(queries, "BARCODE_MATCH_LIMIT", 0):
+			self.assert_nested_in(item, query(txt="12345678"))
+
 	def test_item_manufacturer_query_requires_item_read_permission(self):
 		item = make_item("Steel Sheet With Manufacturer", {"is_stock_item": 1})
 		if not frappe.db.exists("Manufacturer", "Northwind Steel"):

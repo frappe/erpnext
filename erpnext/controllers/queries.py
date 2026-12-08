@@ -20,7 +20,7 @@ from frappe.query_builder.functions import (
 	Sum,
 )
 from frappe.utils import nowdate, unique
-from pypika import Order
+from pypika import CustomFunction, Order
 
 import erpnext
 from erpnext.selling.doctype.party_specific_item.party_specific_item import get_allowed_items_condition
@@ -31,6 +31,8 @@ from erpnext.stock.doctype.item.item_search import get_item_search_candidates
 from erpnext.stock.get_item_details import _get_item_tax_template
 from erpnext.stock.utils import get_combine_datetime
 from erpnext.utilities.query import get_filter_conditions_qb
+
+BARCODE_MATCH_LIMIT = 1000
 
 
 # searches for active employees
@@ -320,9 +322,11 @@ def item_query(
 		query_select.append(item[field])
 
 	if "description" in searchfields:
+		# MariaDB's LENGTH counts bytes, postgres' counts characters
+		byte_length = CustomFunction("OCTET_LENGTH", ["text"]) if frappe.db.db_type == "postgres" else Length
 		description_col = (
 			Case()
-			.when(Length(item.description) > 40, Concat(Substring(item.description, 1, 40), "..."))
+			.when(byte_length(item.description) > 40, Concat(Substring(item.description, 1, 40), "..."))
 			.else_(item.description)
 		).as_("description")
 
@@ -352,18 +356,16 @@ def item_query(
 			search_conditions.append(item[fieldname].like(search_str))
 			searched_fields.append(fieldname)
 
-	barcode_tbl = DocType("Item Barcode")
-	barcode_subquery = (
-		frappe.qb.from_(barcode_tbl).select(barcode_tbl.parent).where(barcode_tbl.barcode.like(search_str))
-	)
-	search_conditions.append(item.item_code.isin(barcode_subquery))
-
 	# Condition for the description
 	if frappe.db.estimate_count("Item") < 50000 and "description" not in fields_to_process:
 		search_conditions.append(item.description.like(search_str))
 		searched_fields.append("description")
 
 	candidates = get_item_search_candidates(txt, searched_fields)
+
+	barcode_condition = get_barcode_condition(item, search_str, candidates)
+	if barcode_condition is not None:
+		search_conditions.append(barcode_condition)
 
 	txt_no_percent = txt.replace("%", "")
 
@@ -411,6 +413,20 @@ def item_query(
 		query = query.where(allowed_items_condition)
 
 	return query.run(as_dict=as_dict)
+
+
+def get_barcode_condition(item, search_str, candidates):
+	"""Literal parents let Postgres use the trigram indexes; search candidates already narrow the scan."""
+	barcode = DocType("Item Barcode")
+	matches = frappe.qb.from_(barcode).select(barcode.parent).where(barcode.barcode.like(search_str))
+	if candidates is not None:
+		return item.name.isin(matches)
+
+	parents = matches.limit(BARCODE_MATCH_LIMIT + 1).run(pluck=True)
+	if len(parents) > BARCODE_MATCH_LIMIT:
+		return item.name.isin(matches)
+
+	return item.name.isin(unique(parents)) if parents else None
 
 
 @frappe.whitelist()

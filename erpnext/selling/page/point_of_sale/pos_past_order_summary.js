@@ -228,8 +228,8 @@ erpnext.PointOfSale.PastOrderSummary = class {
 			this.events.delete_order(this.doc.name);
 			this.show_summary_placeholder();
 			// this.toggle_component(false);
-			// this.$component.find('.no-summary-placeholder').removeClass('d-none');
-			// this.$summary_wrapper.addClass('d-none');
+			// this.$component.find('.no-summary-placeholder').removeClass('hidden');
+			// this.$summary_wrapper.addClass('hidden');
 		});
 
 		this.$summary_container.on("click", ".new-btn", () => {

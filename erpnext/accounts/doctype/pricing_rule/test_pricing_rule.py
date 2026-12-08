@@ -1928,6 +1928,30 @@ class TestPricingRule(ERPNextTestSuite):
 		)
 		self.assertRaises(frappe.ValidationError, get_pricing_rules, args)
 
+	def test_buying_lookup_runs_no_rule_query_when_only_selling_rules_exist(self):
+		from erpnext.accounts.doctype.pricing_rule.utils import get_pricing_rules
+
+		frappe.db.set_value("Pricing Rule", {"buying": 1}, "disable", 1)
+		make_pricing_rule(title="_Test Selling Only Rule", selling=1, discount_percentage=10)
+
+		with patch.object(frappe.db, "sql", wraps=frappe.db.sql) as sql:
+			self.assertFalse(get_pricing_rules(get_buying_pricing_args()))
+
+		rule_queries = [d for d in sql.call_args_list if "`tabPricing Rule Item Code`" in str(d.args[0])]
+		self.assertEqual(rule_queries, [])
+
+	def test_buying_rule_made_after_a_buying_lookup_applies(self):
+		from erpnext.accounts.doctype.pricing_rule.utils import get_pricing_rules
+
+		frappe.db.set_value("Pricing Rule", {"buying": 1}, "disable", 1)
+		make_pricing_rule(title="_Test Selling Only Rule", selling=1, discount_percentage=10)
+		self.assertFalse(get_pricing_rules(get_buying_pricing_args()))
+
+		make_pricing_rule(title="_Test Buying Rule", buying=1, discount_percentage=5)
+		rules = get_pricing_rules(get_buying_pricing_args())
+
+		self.assertEqual([rule.title for rule in rules], ["_Test Buying Rule"])
+
 	def test_saved_pricing_rule_is_rechecked_on_save(self):
 		item = make_item("PR Recheck Item", {"is_stock_item": 0}).name
 		rule = make_item_pricing_rule(item, min_qty=5, discount_percentage=10)
@@ -2552,6 +2576,17 @@ def make_pricing_rule(**args):
 		doc.db_set(applicable_for, args.get(applicable_for))
 
 	return doc
+
+
+def get_buying_pricing_args():
+	return frappe._dict(
+		item_code="_Test Item",
+		company="_Test Company",
+		price_list="_Test Price List",
+		qty=1,
+		transaction_date=today(),
+		transaction_type="buying",
+	)
 
 
 def setup_pricing_rule_data():

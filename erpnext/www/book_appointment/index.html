@@ -15,7 +15,7 @@
             <h3>{{ _("Book an appointment") }}</h3>
             <p class="lead text-muted" id="lead-text">{{ _("Select the date and your timezone") }}</p>
         </div>
-        <div class="row justify-content-center mt-3">
+        <div class="row justify-center mt-3">
             <div class="col-md-6 align-self-center ">
                 <div class="row">
                     <input type="date" oninput="on_date_or_timezone_select()" name="appointment-date"
@@ -29,7 +29,7 @@
         <div class="mt-3" id="timeslot-container">
 
         </div>
-        <div class="row justify-content-center mt-3">
+        <div class="row justify-center mt-3">
             <div class="col-md-4 mb-3">
                 <button class="btn btn-primary form-control" id="next-button">{{ _("Next") }}</button>
             </div>
@@ -43,8 +43,8 @@
         <p class="lead text-muted">{{ _("Selected date is") }} <span class="date-span"></span> {{ _("at") }} <span class="time-span">
             </span></p>
     </div>
-    <div class="row justify-content-center mt-3">
-        <div class="col-md-4 align-items-center">
+    <div class="row justify-center mt-3">
+        <div class="col-md-4 items-center">
             <form id="customer-form" action='#'>
             <input class="form-control mt-3" type="text" name="customer_name" id="customer_name" placeholder="{{ _('Your Name (required)') }}" required>
             <input class="form-control mt-3" type="tel" name="customer_number" id="customer_number" placeholder="+910000000000">
@@ -55,7 +55,7 @@
                 placeholder="{{ _('Notes') }}"></textarea>
             </form>
             <div class="row mt-3 " id="submit-button-area">
-                <div class="col-md mt-3" style="grid-area: back;"><button class="btn btn-dark form-control" onclick="initialise_select_date()">{{ _("Go back") }}</button></div>
+                <div class="col-md mt-3" style="grid-area: back;"><button class="btn btn-dark form-control" onclick="navigate_to_page(1)">{{ _("Go back") }}</button></div>
                 <div class="col-md mt-3" style="grid-area: submit;"><button class="btn btn-primary form-control " onclick="submit()" id="submit-button">{{ _("Submit") }}</button></div>
             </div>
         </div>

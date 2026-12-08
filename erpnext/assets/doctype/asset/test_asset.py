@@ -20,6 +20,13 @@ from frappe.utils import (
 from frappe.utils.data import add_to_date
 from frappe.utils.logging import get_log_db
 
+from erpnext.accounts.default_accounts import (
+	ACCUMULATED_DEPRECIATION,
+	ASSET_DISPOSAL,
+	DEPRECIATION_EXPENSE,
+	get_default_account,
+	set_default_account,
+)
 from erpnext.accounts.doctype.journal_entry.test_journal_entry import make_journal_entry
 from erpnext.accounts.doctype.purchase_invoice.test_purchase_invoice import make_purchase_invoice
 from erpnext.assets.doctype.asset.asset import (
@@ -61,6 +68,55 @@ class AssetSetup(ERPNextTestSuite):
 
 
 class TestAsset(AssetSetup):
+	def test_asset_sold_must_belong_to_the_invoiced_item(self):
+		from erpnext.accounts.doctype.sales_invoice.test_sales_invoice import create_sales_invoice
+
+		create_fixed_asset_item("_Test Other Sold Asset Item")
+		asset = create_asset(item_code="Macbook Pro", submit=1)
+		sale = create_sales_invoice(
+			item_code="_Test Other Sold Asset Item", asset=asset.name, qty=1, rate=100, do_not_save=1
+		)
+		self.assertRaises(frappe.ValidationError, sale.insert)
+
+	def test_salvage_percentage_and_value_stay_in_step(self):
+		asset = create_asset(
+			calculate_depreciation=1,
+			net_purchase_amount=100000,
+			expected_value_after_useful_life=10000,
+			available_for_use_date="2026-01-01",
+			purchase_date="2026-01-01",
+			depreciation_start_date="2026-12-31",
+		)
+		self.assertEqual(asset.finance_books[0].salvage_value_percentage, 10)
+
+		asset.finance_books[0].salvage_value_percentage = 20
+		asset.save()
+		self.assertEqual(asset.finance_books[0].expected_value_after_useful_life, 20000)
+
+		asset.finance_books[0].salvage_value_percentage = 0
+		asset.save()
+		self.assertEqual(asset.finance_books[0].expected_value_after_useful_life, 0)
+
+		asset.finance_books[0].salvage_value_percentage = 12.34
+		asset.finance_books[0].expected_value_after_useful_life = 12345
+		asset.save()
+		self.assertEqual(asset.finance_books[0].salvage_value_percentage, 12.34)
+
+		asset.net_purchase_amount = asset.purchase_amount = 10
+		asset.finance_books[0].expected_value_after_useful_life = 1.23
+		asset.save()
+		self.assertEqual(asset.finance_books[0].salvage_value_percentage, 12.34)
+
+		asset.net_purchase_amount = asset.purchase_amount = 20
+		asset.finance_books[0].expected_value_after_useful_life = 3
+		asset.save()
+		self.assertEqual(asset.finance_books[0].salvage_value_percentage, 15)
+
+		asset.net_purchase_amount = asset.purchase_amount = 30
+		asset.finance_books[0].expected_value_after_useful_life = 0
+		asset.save()
+		self.assertEqual(asset.finance_books[0].salvage_value_percentage, 0)
+
 	def test_asset_category_is_fetched(self):
 		"""Tests if the Item's Asset Category value is assigned to the Asset, if the field is empty."""
 
@@ -91,6 +147,20 @@ class TestAsset(AssetSetup):
 		asset.available_for_use_date = getdate("2021-10-1")
 
 		self.assertRaises(frappe.ValidationError, asset.save)
+
+	def test_available_for_use_date_is_mandatory_if_calculate_depreciation_is_enabled(self):
+		asset = create_asset(
+			item_code="Macbook Pro",
+			calculate_depreciation=1,
+			purchase_date=nowdate(),
+			total_number_of_depreciations=12,
+			frequency_of_depreciation=1,
+			depreciation_start_date=get_last_day(add_months(nowdate(), 1)),
+			do_not_save=1,
+		)
+		asset.available_for_use_date = None
+
+		self.assertRaises(frappe.MandatoryError, asset.save)
 
 	def test_item_exists(self):
 		asset = create_asset(item_code="MacBook", do_not_save=1)
@@ -859,7 +929,6 @@ class TestAsset(AssetSetup):
 
 		frappe.db.set_value("Asset Category", "Computers", "enable_cwip_accounting", 0)
 		frappe.db.set_value("Asset Category Account", name, "capital_work_in_progress_account", "")
-		frappe.db.get_value("Company", "_Test Company", "capital_work_in_progress_account", "")
 
 		# case 0 -- PI with cwip disable, Asset with cwip disabled, No cwip account set
 		pi = make_purchase_invoice(
@@ -924,7 +993,6 @@ class TestAsset(AssetSetup):
 
 		frappe.db.set_value("Asset Category", "Computers", "enable_cwip_accounting", cwip)
 		frappe.db.set_value("Asset Category Account", name, "capital_work_in_progress_account", cwip_acc)
-		frappe.db.get_value("Company", "_Test Company", "capital_work_in_progress_account", cwip_acc)
 
 	def test_partial_asset_sale(self):
 		date = nowdate()
@@ -1065,23 +1133,10 @@ class TestAsset(AssetSetup):
 		self.assertEqual(asset.status, "Fully Depreciated")
 
 	def test_depreciation_accounts_is_set_for_depreciable_assets(self):
-		company_depreciation_accounts = frappe.db.get_value(
-			"Company",
-			"_Test Company",
-			[
-				"accumulated_depreciation_account",
-				"depreciation_expense_account",
-			],
-			as_dict=True,
-		)
-		frappe.db.set_value(
-			"Company",
-			"_Test Company",
-			{
-				"accumulated_depreciation_account": "",
-				"depreciation_expense_account": "",
-			},
-		)
+		accumulated_depreciation_account = get_default_account("_Test Company", ACCUMULATED_DEPRECIATION)
+		depreciation_expense_account = get_default_account("_Test Company", DEPRECIATION_EXPENSE)
+		set_default_account("_Test Company", ACCUMULATED_DEPRECIATION, "")
+		set_default_account("_Test Company", DEPRECIATION_EXPENSE, "")
 		asset_category_name = "Computers"
 		asset_category_account = None
 		if frappe.db.exists("Asset Category", asset_category_name):
@@ -1133,7 +1188,8 @@ class TestAsset(AssetSetup):
 				str(err.exception),
 			)
 		finally:
-			frappe.db.set_value("Company", "_Test Company", company_depreciation_accounts)
+			set_default_account("_Test Company", ACCUMULATED_DEPRECIATION, accumulated_depreciation_account)
+			set_default_account("_Test Company", DEPRECIATION_EXPENSE, depreciation_expense_account)
 			if asset_category_account:
 				frappe.db.set_value(
 					"Asset Category Account",
@@ -2856,9 +2912,9 @@ def create_fixed_asset_item(item_code=None, auto_create_assets=1, is_grouped_ass
 
 def set_depreciation_settings_in_company(company):
 	company = frappe.get_doc("Company", company)
-	company.accumulated_depreciation_account = "_Test Accumulated Depreciations - " + company.abbr
-	company.depreciation_expense_account = "_Test Depreciations - " + company.abbr
-	company.disposal_account = "_Test Gain/Loss on Asset Disposal - " + company.abbr
+	company.set_default_account(ACCUMULATED_DEPRECIATION, "_Test Accumulated Depreciations - " + company.abbr)
+	company.set_default_account(DEPRECIATION_EXPENSE, "_Test Depreciations - " + company.abbr)
+	company.set_default_account(ASSET_DISPOSAL, "_Test Gain/Loss on Asset Disposal - " + company.abbr)
 	company.depreciation_cost_center = "Main - " + company.abbr
 	company.save()
 

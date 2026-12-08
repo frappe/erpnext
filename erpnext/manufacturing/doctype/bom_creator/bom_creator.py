@@ -79,6 +79,7 @@ class BOMCreator(Document):
 		rm_cost_as_per: DF.Literal["Valuation Rate", "Last Purchase Rate", "Price List"]
 		routing: DF.Link | None
 		set_rate_based_on_warehouse: DF.Check
+		skip_semi_finished_goods: DF.Check
 		status: DF.Literal[
 			"Draft", "Submitted", "In Progress", "Completed", "Failed", "Superseded", "Cancelled"
 		]
@@ -87,6 +88,7 @@ class BOMCreator(Document):
 	# end: auto-generated types
 
 	def validate(self):
+		self.reset_parts_with_changed_item()
 		if self.has_value_changed("design_file") and self.design_file:
 			self.import_design_file()
 
@@ -113,6 +115,7 @@ class BOMCreator(Document):
 		self.validate_cad_parts_unchanged()
 		self.validate_finished_good()
 		self.set_part_structure()
+		self.reset_parts_with_changed_item()
 		self.validate_part_models()
 		self.validate_existing_boms()
 		self.validate_operations_enabled_in_manufacturing_settings()
@@ -318,6 +321,18 @@ class BOMCreator(Document):
 
 			if row.placements and not isinstance(frappe.parse_json(row.placements), list):
 				frappe.throw(_("Row #{0}: the placements in the model are not valid.").format(row.idx))
+
+	def reset_parts_with_changed_item(self):
+		"""Parts whose item changed since the last save drop the conversion factor and BOM carried over from the old item."""
+		for row in self.items:
+			saved = row.get_doc_before_save()
+			if not saved or saved.item_code == row.item_code:
+				continue
+
+			if row.uom == saved.uom and flt(row.conversion_factor) == flt(saved.conversion_factor):
+				row.conversion_factor = 0
+			if row.bom_no == saved.bom_no:
+				row.bom_no = None
 
 	def validate_existing_boms(self):
 		rows = [

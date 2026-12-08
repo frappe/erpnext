@@ -9,6 +9,7 @@ import frappe
 from frappe import _
 from frappe.model.document import Document
 from frappe.model.mapper import get_mapped_doc
+from frappe.query_builder import Order
 from frappe.query_builder.functions import IfNull
 from frappe.utils import cint, flt, get_link_to_form
 from frappe.utils.number_format import NUMBER_FORMAT_MAP, NumberFormat
@@ -137,12 +138,12 @@ class QualityInspection(Document):
 				& (child_doc.docstatus < 2)
 				& (qi_doc.name.isnull())
 			)
-			.orderby(child_doc.idx)
 		)
 		if self.batch_no and frappe.get_meta(doctype).has_field("batch_no"):
-			query = query.where(child_doc.batch_no == self.batch_no)
+			has_batch, has_no_batch = self.get_row_batch_conditions(doctype)
+			query = query.where(has_batch | has_no_batch).orderby(has_batch, order=Order.desc)
 
-		if child_row_references := query.run(pluck=True):
+		if child_row_references := query.orderby(child_doc.idx).run(pluck=True):
 			self.child_row_reference = child_row_references[0]
 		elif frappe.get_meta(doctype).has_field("quality_inspection") and self.has_inspected_rows(doctype):
 			frappe.throw(
@@ -150,6 +151,28 @@ class QualityInspection(Document):
 					frappe.bold(self.item_code), _(self.reference_type), frappe.bold(self.reference_name)
 				)
 			)
+
+	def get_row_batch_conditions(self, doctype):
+		"""Rows holding this batch (on the row or in its bundle), and rows holding no batch."""
+		child_doc = frappe.qb.DocType(doctype)
+		bundle_entry = frappe.qb.DocType("Serial and Batch Entry")
+		batch_bundles = (
+			frappe.qb.from_(bundle_entry)
+			.select(bundle_entry.parent)
+			.where(bundle_entry.batch_no == self.batch_no)
+		)
+		row_batch = IfNull(child_doc.batch_no, "")
+		row_bundle = IfNull(child_doc.serial_and_batch_bundle, "")
+		has_batch = (row_batch == self.batch_no) | row_bundle.isin(batch_bundles)
+		has_no_batch = (row_batch == "") & (row_bundle == "")
+		if frappe.get_meta(doctype).has_field("rejected_serial_and_batch_bundle"):
+			# a fully rejected row holds its batch only in its rejected bundle
+			rejected_bundle = IfNull(child_doc.rejected_serial_and_batch_bundle, "")
+			fully_rejected = has_no_batch & (child_doc.qty == 0) & (rejected_bundle != "")
+			has_batch |= fully_rejected & rejected_bundle.isin(batch_bundles)
+			has_no_batch &= ~fully_rejected
+
+		return has_batch, has_no_batch
 
 	def has_inspected_rows(self, doctype):
 		return frappe.db.exists(
@@ -315,7 +338,11 @@ class QualityInspection(Document):
 				)
 
 				if self.batch_no and self.docstatus < 2:
-					query = query.where(child_doc.batch_no == self.batch_no)
+					if self.child_row_reference:
+						has_batch, has_no_batch = self.get_row_batch_conditions(doctype)
+						query = query.where(has_batch | has_no_batch)
+					else:
+						query = query.where(child_doc.batch_no == self.batch_no)
 
 				if self.docstatus == 2 or remove_reference:
 					query = query.where(child_doc.quality_inspection == self.name)

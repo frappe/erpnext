@@ -189,6 +189,12 @@ erpnext.selling.POSInvoiceController = class POSInvoiceController extends erpnex
 		this.write_off_outstanding_amount_automatically();
 	}
 
+	write_off_amount() {
+		this.set_in_company_currency(this.frm.doc, ["write_off_amount"]);
+		this.calculate_outstanding_amount(false);
+		this.frm.refresh_fields();
+	}
+
 	change_amount() {
 		if (this.frm.doc.paid_amount > this.frm.doc.grand_total) {
 			this.calculate_write_off_amount();

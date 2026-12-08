@@ -6,7 +6,11 @@ frappe.listview_settings["Payment Entry"] = {
 			flt(doc.unallocated_amount) > 0 &&
 			["Customer", "Supplier"].includes(doc.party_type)
 		) {
-			return [__("Unallocated"), "orange", "docstatus,=,1|unallocated_amount,>,0"];
+			return [
+				__("Unallocated", null, "Payment Entry"),
+				"orange",
+				"docstatus,=,1|unallocated_amount,>,0",
+			];
 		}
 	},
 	onload: function (listview) {

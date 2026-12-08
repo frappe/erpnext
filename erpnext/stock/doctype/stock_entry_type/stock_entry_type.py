@@ -9,6 +9,8 @@ from frappe import _
 from frappe.model.document import Document
 from frappe.utils import cint, flt
 
+from erpnext.accounts.default_accounts import STOCK_ADJUSTMENT, get_default_account
+from erpnext.manufacturing.doctype.bom.bom import get_backflush_based_on
 from erpnext.stock.serial_batch_bundle import SerialBatchCreation
 from erpnext.stock.utils import get_combine_datetime
 
@@ -106,7 +108,8 @@ class ManufactureEntry:
 
 		self.prepare_source_warehouse()
 		self.add_raw_materials()
-		self.add_finished_good()
+		if self.purpose == "Manufacture":
+			self.add_finished_good()
 
 	def prepare_source_warehouse(self):
 		self.source_wh = {}
@@ -131,13 +134,7 @@ class ManufactureEntry:
 			if not item_dict:
 				item_dict = self.get_items_from_job_card()
 
-			backflush_based_on = frappe.db.get_single_value(
-				"Manufacturing Settings", "backflush_raw_materials_based_on"
-			)
-
-			if self.bom_no:
-				if based_on := frappe.get_cached_value("BOM", self.bom_no, "backflush_based_on"):
-					backflush_based_on = based_on
+			backflush_based_on = self.get_backflush_based_on()
 
 			available_serial_batches = frappe._dict({})
 			if backflush_based_on != "BOM":
@@ -150,7 +147,10 @@ class ManufactureEntry:
 				_dict.item_code = item_code
 
 				if backflush_based_on != "BOM" and not self.skip_material_transfer:
-					calculated_qty = flt(_dict.transferred_qty) - flt(_dict.consumed_qty)
+					transferred_qty = flt(_dict.transferred_qty)
+					if getattr(self, "keeps_pending_materials", False):
+						transferred_qty *= production_share
+					calculated_qty = transferred_qty - flt(_dict.consumed_qty)
 					if calculated_qty < 0:
 						frappe.throw(
 							_("Consumed quantity of item {0} exceeds transferred quantity.").format(item_code)
@@ -168,6 +168,10 @@ class ManufactureEntry:
 						set_previous_operation_serial_batch(self.stock_entry, _dict)
 
 				self.stock_entry.append("items", _dict)
+
+	def get_backflush_based_on(self):
+		work_order_bom = self.work_order and frappe.db.get_value("Work Order", self.work_order, "bom_no")
+		return get_backflush_based_on(self.bom_no, work_order_bom)
 
 	def get_production_share(self):
 		"""Fraction of the job card's for_quantity this entry accounts for; raw materials are
@@ -328,17 +332,17 @@ class ManufactureEntry:
 			else:
 				item_dict[key] = item
 
+		default_expense_account = get_default_account(self.company, STOCK_ADJUSTMENT)
+		default_cost_center = frappe.get_cached_value("Company", self.company, "cost_center")
 		for item, item_details in item_dict.items():
 			for d in [
-				["Account", "expense_account", "stock_adjustment_account"],
-				["Cost Center", "cost_center", "cost_center"],
-				["Warehouse", "default_warehouse", ""],
+				["Account", "expense_account", default_expense_account],
+				["Cost Center", "cost_center", default_cost_center],
+				["Warehouse", "default_warehouse", None],
 			]:
 				company_in_record = frappe.db.get_value(d[0], item_details.get(d[1]), "company")
 				if not item_details.get(d[1]) or (company_in_record and self.company != company_in_record):
-					item_dict[item][d[1]] = (
-						frappe.get_cached_value("Company", self.company, d[2]) if d[2] else None
-					)
+					item_dict[item][d[1]] = d[2]
 
 		return item_dict
 

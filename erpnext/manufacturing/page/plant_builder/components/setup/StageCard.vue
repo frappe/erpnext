@@ -6,7 +6,14 @@ import StageMaterials from "./StageMaterials.vue";
 import { __ } from "../../lib/api";
 import { fmt, num } from "../../lib/format";
 import { isPackingModel, machineOf } from "../../lib/machines";
-import { READ_ONLY, groupOf, moveStage, removeStage, setRunsWith } from "../../lib/plant";
+import {
+	READ_ONLY,
+	SKIPS_SEMI_FINISHED_GOODS,
+	groupOf,
+	moveStage,
+	removeStage,
+	setRunsWith,
+} from "../../lib/plant";
 
 const props = defineProps({
 	doc: Object,
@@ -20,6 +27,7 @@ const props = defineProps({
 	focused: Boolean,
 });
 const readOnly = inject(READ_ONLY, ref(false));
+const skipsSemiFinishedGoods = inject(SKIPS_SEMI_FINISHED_GOODS, ref(false));
 const emit = defineEmits(["focus"]);
 
 const machine = computed(() => machineOf(props.machineModel));
@@ -145,6 +153,7 @@ const setRunsWithStage = (value) => setRunsWith(props.doc, props.index, value ? 
 				/>
 				<div class="grid grid-cols-2 gap-3">
 					<DeskControl
+						v-if="!skipsSemiFinishedGoods"
 						v-model="stage.semi_finished_good"
 						options="Item"
 						:label="__('Semi-finished Good')"

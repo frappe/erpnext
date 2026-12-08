@@ -594,6 +594,7 @@ class SerialBatchBundleService:
 		exclude_serial_nos=None,
 		total_qty=0,
 		exclude_batch_qty=None,
+		from_last_entry=False,
 	):
 		from erpnext.controllers.stock_controller import make_bundle_for_material_transfer
 
@@ -612,4 +613,5 @@ class SerialBatchBundleService:
 			exclude_serial_nos=exclude_serial_nos,
 			total_qty=total_qty,
 			exclude_batch_qty=exclude_batch_qty,
+			from_last_entry=from_last_entry,
 		)

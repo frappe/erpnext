@@ -4,13 +4,23 @@
 import unittest
 from contextlib import contextmanager
 from typing import Any, NewType
+from unittest.mock import patch
 
 import frappe
+import requests
 from frappe import _
 from frappe.core.doctype.report.report import get_report_module_dotted_path
 from frappe.custom.doctype.custom_field.custom_field import create_custom_fields
 from frappe.tests.utils import load_test_records_for
 from frappe.utils import now_datetime, today
+
+from erpnext.accounts.default_accounts import (
+	ACCUMULATED_DEPRECIATION,
+	ASSET_DISPOSAL,
+	DEPRECIATION_EXPENSE,
+	UNREALIZED_PROFIT_LOSS,
+	set_default_account,
+)
 
 ReportFilters = dict[str, Any]
 ReportName = NewType("ReportName", str)
@@ -317,9 +327,7 @@ class BootStrapTestData:
 			"company": company,
 		}
 		self.make_records(["account_name", "company"], [account])
-		frappe.db.set_value(
-			"Company", company, "unrealized_profit_loss_account", "Unrealized Profit and Loss - TCP1"
-		)
+		set_default_account(company, UNREALIZED_PROFIT_LOSS, "Unrealized Profit and Loss - TCP1")
 
 	def make_records(self, key, records):
 		doctype = records[0].get("doctype")
@@ -2178,16 +2186,11 @@ class BootStrapTestData:
 					)
 
 	def make_company_depreciation_settings(self):
-		frappe.db.set_value(
-			"Company",
-			"_Test Company",
-			{
-				"accumulated_depreciation_account": "_Test Accumulated Depreciations - _TC",
-				"depreciation_expense_account": "_Test Depreciations - _TC",
-				"disposal_account": "_Test Gain/Loss on Asset Disposal - _TC",
-				"depreciation_cost_center": "Main - _TC",
-			},
-		)
+		company = "_Test Company"
+		set_default_account(company, ACCUMULATED_DEPRECIATION, "_Test Accumulated Depreciations - _TC")
+		set_default_account(company, DEPRECIATION_EXPENSE, "_Test Depreciations - _TC")
+		set_default_account(company, ASSET_DISPOSAL, "_Test Gain/Loss on Asset Disposal - _TC")
+		frappe.db.set_value("Company", company, "depreciation_cost_center", "Main - _TC")
 
 	def make_customer(self):
 		records = [
@@ -3366,6 +3369,10 @@ class BootStrapTestData:
 BootStrapTestData()
 
 
+def refuse_network_call(request, **kwargs):
+	raise requests.ConnectionError(f"Tests must not make network calls: {request.url}")
+
+
 class ERPNextTestSuite(unittest.TestCase):
 	@classmethod
 	def registerAs(cls, _as):
@@ -3378,6 +3385,7 @@ class ERPNextTestSuite(unittest.TestCase):
 	@classmethod
 	def setUpClass(cls):
 		cls.globalTestRecords = {}
+		cls.enterClassContext(patch("requests.adapters.HTTPAdapter.send", side_effect=refuse_network_call))
 
 	def tearDown(self):
 		frappe.db.rollback()
@@ -3428,6 +3436,11 @@ def change_settings(doctype, settings_dict=None, /, **settings) -> None:
 	for key, value in previous_settings.items():
 		setattr(settings, key, value)
 	settings.save(ignore_permissions=True)
+
+
+def get_query_texts(sql_mock) -> list[str]:
+	"""Queries a patched `frappe.db.sql` ran, in MariaDB quotes and single spaces, to match them on any database."""
+	return [" ".join(str(call.args[0]).replace('"', "`").split()) for call in sql_mock.call_args_list]
 
 
 def make_email_template(subject: str, response: str) -> str:

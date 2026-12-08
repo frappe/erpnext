@@ -132,7 +132,9 @@ frappe.ui.form.on("BOM", {
 		if (!steps.some((row) => row.is_final_finished_good)) {
 			const makes_bom_item = steps.filter((row) => row.finished_good === frm.doc.item);
 			const last_step = steps[steps.length - 1];
-			if (makes_bom_item.length === 1) {
+			if (frm.doc.skip_semi_finished_goods) {
+				last_step.is_final_finished_good = 1;
+			} else if (makes_bom_item.length === 1) {
 				makes_bom_item[0].is_final_finished_good = 1;
 			} else if (!makes_bom_item.length && !last_step.finished_good) {
 				last_step.is_final_finished_good = 1;
@@ -155,6 +157,10 @@ frappe.ui.form.on("BOM", {
 	},
 
 	track_semi_finished_goods(frm) {
+		frm.trigger("toggle_fields_for_semi_finished_goods");
+	},
+
+	skip_semi_finished_goods(frm) {
 		frm.trigger("toggle_fields_for_semi_finished_goods");
 	},
 
@@ -232,6 +238,10 @@ frappe.ui.form.on("BOM", {
 		}
 
 		const makes = row.finished_good ? escape(row.finished_good) : __("Output Item not set");
+		const output =
+			frm.doc.skip_semi_finished_goods && !row.is_final_finished_good
+				? __("Cost goes to the Last Step")
+				: `${__("Makes")} ${makes}`;
 		const last = row.is_final_finished_good
 			? ` <span class="text-muted">(${__("Last Step")})</span>`
 			: "";
@@ -247,7 +257,7 @@ frappe.ui.form.on("BOM", {
 
 		return `<div style="display:flex;align-items:center;gap:12px;height:40px;padding:0 12px;${border}">
 			<span class="ellipsis" style="flex:2;">${row.idx}. ${escape(row.operation || "")}</span>
-			<span class="ellipsis" style="flex:3;">${__("Makes")} ${makes}${last}</span>
+			<span class="ellipsis" style="flex:3;">${output}${last}</span>
 			<span style="flex:2;"><span class="indicator-pill no-indicator-dot ${color}">${status}</span></span>
 			<span style="flex:0 0 140px;text-align:right;white-space:nowrap;">${add_button}</span>
 		</div>`;
@@ -838,11 +848,19 @@ erpnext.bom.BomController = class BomController extends erpnext.TransactionContr
 			child.bom_no = "";
 		}
 
+		// the previous item's UOM does not apply to the new item
+		child.uom = "";
+		child.conversion_factor = 0;
+		child.stock_qty = 0;
+
 		if (doc.item == child.item_code) {
 			child.do_not_explode = 1;
 		}
 
-		get_bom_material_detail(doc, cdt, cdn, secondary_items);
+		// percentage quantities are in the row's UOM, which the new item resets
+		Promise.resolve(get_bom_material_detail(doc, cdt, cdn, secondary_items)).then(() =>
+			erpnext.bom.set_qty_from_percentage(this.frm)
+		);
 	}
 
 	buying_price_list() {
@@ -1085,45 +1103,31 @@ frappe.ui.form.on("BOM Operation", "operation", function (frm, cdt, cdn) {
 
 	if (!d.operation) return;
 
-	frappe.call({
-		method: "frappe.client.get",
-		args: {
-			doctype: "Operation",
-			name: d.operation,
-		},
-		callback: function (data) {
-			if (data.message.description) {
-				frappe.model.set_value(d.doctype, d.name, "description", data.message.description);
-			}
-			if (data.message.workstation) {
-				frappe.model.set_value(d.doctype, d.name, "workstation", data.message.workstation);
-			}
-		},
+	return frappe.db.get_doc("Operation", d.operation).then((doc) => {
+		if (doc.description) {
+			frappe.model.set_value(d.doctype, d.name, "description", doc.description);
+		}
+		if (doc.workstation) {
+			frappe.model.set_value(d.doctype, d.name, "workstation", doc.workstation);
+		}
 	});
 });
 
 frappe.ui.form.on("BOM Operation", "workstation", function (frm, cdt, cdn) {
 	var d = locals[cdt][cdn];
 	if (!d.workstation) return;
-	frappe.call({
-		method: "frappe.client.get",
-		args: {
-			doctype: "Workstation",
-			name: d.workstation,
-		},
-		callback: function (data) {
-			frappe.model.set_value(d.doctype, d.name, "base_hour_rate", data.message.hour_rate);
-			frappe.model.set_value(
-				d.doctype,
-				d.name,
-				"hour_rate",
-				flt(flt(data.message.hour_rate) / flt(frm.doc.conversion_rate)),
-				2
-			);
+	return frappe.db.get_doc("Workstation", d.workstation).then((doc) => {
+		frappe.model.set_value(d.doctype, d.name, "base_hour_rate", doc.hour_rate);
+		frappe.model.set_value(
+			d.doctype,
+			d.name,
+			"hour_rate",
+			flt(flt(doc.hour_rate) / flt(frm.doc.conversion_rate)),
+			2
+		);
 
-			erpnext.bom.calculate_op_cost(frm.doc);
-			erpnext.bom.calculate_total(frm.doc);
-		},
+		erpnext.bom.calculate_op_cost(frm.doc);
+		erpnext.bom.calculate_total(frm.doc);
 	});
 });
 
@@ -1135,25 +1139,18 @@ frappe.ui.form.on("BOM Operation", "workstation_type", function (frm, cdt, cdn) 
 		frappe.model.set_value(cdt, cdn, "workstation", "");
 	}
 
-	frappe.call({
-		method: "frappe.client.get",
-		args: {
-			doctype: "Workstation Type",
-			name: d.workstation_type,
-		},
-		callback: function (data) {
-			frappe.model.set_value(d.doctype, d.name, "base_hour_rate", data.message.hour_rate);
-			frappe.model.set_value(
-				d.doctype,
-				d.name,
-				"hour_rate",
-				flt(flt(data.message.hour_rate) / flt(frm.doc.conversion_rate)),
-				2
-			);
+	return frappe.db.get_doc("Workstation Type", d.workstation_type).then((doc) => {
+		frappe.model.set_value(d.doctype, d.name, "base_hour_rate", doc.hour_rate);
+		frappe.model.set_value(
+			d.doctype,
+			d.name,
+			"hour_rate",
+			flt(flt(doc.hour_rate) / flt(frm.doc.conversion_rate)),
+			2
+		);
 
-			erpnext.bom.calculate_op_cost(frm.doc);
-			erpnext.bom.calculate_total(frm.doc);
-		},
+		erpnext.bom.calculate_op_cost(frm.doc);
+		erpnext.bom.calculate_total(frm.doc);
 	});
 });
 

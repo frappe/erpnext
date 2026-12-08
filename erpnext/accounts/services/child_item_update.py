@@ -5,6 +5,7 @@
 
 from collections import defaultdict
 from functools import cached_property
+from types import SimpleNamespace
 
 import frappe
 from frappe import _
@@ -67,6 +68,7 @@ class ChildItemUpdater:
 		self._validate_parent_status()
 		self._validate_rows_belong_to_parent(data)
 		self._validate_item_codes_unchanged(data)
+		self._validate_new_item_types(data)
 		self._validate_changed_uoms(data)
 
 		if self.parent_doctype == "Sales Order":
@@ -401,6 +403,18 @@ class ChildItemUpdater:
 					)
 				)
 
+	def _validate_new_item_types(self, data: list) -> None:
+		"""Added rows must be items this order can sell or buy, as a normal save checks."""
+		from erpnext.controllers.buying_controller import validate_item_type
+
+		new_rows = SimpleNamespace(
+			items=[frappe._dict(item_code=d.get("item_code")) for d in data if not d.get("docname")]
+		)
+		if self.parent_doctype in ("Sales Order", "Quotation"):
+			validate_item_type(new_rows, "is_sales_item", "sales")
+		else:
+			validate_item_type(new_rows, "is_purchase_item", "purchase")
+
 	def _validate_item_codes_unchanged(self, data: list) -> None:
 		current_rows = {row.name: row for row in self.parent.items}
 		for d in data:
@@ -608,6 +622,9 @@ def set_order_defaults(
 	child_item.warehouse = get_new_child_item_warehouse(p_doc, item, trans_item, child_doctype)
 	conversion_factor = flt(get_conversion_factor(item.item_code, child_item.uom).get("conversion_factor"))
 	child_item.conversion_factor = flt(trans_item.get("conversion_factor")) or conversion_factor
+	if "rate" not in trans_item:
+		set_rate_from_price_list(p_doc, child_item, trans_item)
+
 	child_item.price_list_rate = flt(trans_item.get("price_list_rate"))
 	child_item.update(_get_bin_details(child_item.item_code, child_item.warehouse, p_doc.get("company")))
 
@@ -618,6 +635,13 @@ def set_order_defaults(
 	set_child_tax_template_and_map(item, child_item, p_doc)
 	add_taxes_from_tax_template(child_item, p_doc)
 	return child_item
+
+
+def set_rate_from_price_list(p_doc, child_item, trans_item: dict) -> None:
+	"""Price a new row sent without a rate at its price list rate, as the Update Items dialog does."""
+	details = p_doc.fetch_item_details({**child_item.as_dict(), "qty": trans_item.get("qty")})
+	price_list_rate = flt(details.price_list_rate, child_item.precision("price_list_rate"))
+	trans_item["price_list_rate"] = trans_item["rate"] = price_list_rate
 
 
 def get_new_child_item_warehouse(p_doc, item, trans_item: dict, child_doctype: str) -> str | None:

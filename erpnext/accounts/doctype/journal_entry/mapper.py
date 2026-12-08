@@ -9,6 +9,7 @@ from frappe import _
 from frappe.model.document import Document
 from frappe.utils import flt, get_link_to_form, nowdate
 
+from erpnext.accounts.default_accounts import EXCHANGE_GAIN_LOSS, get_default_account
 from erpnext.accounts.doctype.invoice_discounting.invoice_discounting import (
 	get_party_account_based_on_invoice_discounting,
 )
@@ -239,7 +240,7 @@ def _set_exchange_gain_loss(je, args: dict, bank_row) -> None:
 	):
 		return
 
-	if account := frappe.get_cached_value("Company", je.company, "exchange_gain_loss_account"):
+	if account := get_default_account(je.company, EXCHANGE_GAIN_LOSS):
 		je.get_balance(account)
 		je.accounts[-1].update(
 			{
