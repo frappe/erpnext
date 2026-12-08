@@ -489,10 +489,11 @@ def _plain_item_details(doc, data, planned_qty):
 
 def _accumulate_so_items(so_item_details, sales_order, item_details):
 	for key, details in item_details.items():
+		details.qty = flt(details.qty)
 		so_item_details.setdefault(sales_order, frappe._dict())
 		if key in so_item_details[sales_order]:
 			existing = so_item_details[sales_order][key]
-			existing["qty"] = existing.get("qty", 0) + flt(details.qty)
+			existing["qty"] = existing.get("qty", 0) + details.qty
 		else:
 			so_item_details[sales_order][key] = details
 
