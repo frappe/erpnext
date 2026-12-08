@@ -90,10 +90,10 @@ def get_available_serial_nos(kwargs):
 		ignore_serial_nos.extend(kwargs.get("ignore_serial_nos"))
 
 	ignore_serial_nos = list(set(ignore_serial_nos))
-	if kwargs.get("posting_datetime") and cint(kwargs.qty) and not has_serial_no_filter(kwargs):
-		if not set_batch_filter(filters, kwargs):
-			return []
+	if not set_batch_filter(filters, kwargs):
+		return []
 
+	if kwargs.get("posting_datetime") and cint(kwargs.qty) and not has_serial_no_filter(kwargs):
 		return get_serial_nos_in_stock_on(filters, fields, order_by, kwargs, ignore_serial_nos)
 
 	if kwargs.get("posting_datetime"):
@@ -118,9 +118,6 @@ def get_available_serial_nos(kwargs):
 		filters["name"] = ("not in", ignore_serial_nos)
 	elif kwargs.get("serial_nos"):
 		filters["name"] = ("in", kwargs.get("serial_nos"))
-
-	if not set_batch_filter(filters, kwargs):
-		return []
 
 	return get_serial_nos_based_on_filters(filters, fields, order_by, kwargs)
 
