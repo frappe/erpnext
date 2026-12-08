@@ -1,6 +1,7 @@
 # Copyright (c) 2015, Frappe Technologies Pvt. Ltd. and Contributors
 # License: GNU General Public License v3. See license.txt
 
+from collections import defaultdict
 
 import frappe
 from frappe.permissions import get_allowed_docs_for_doctype, get_user_permissions
@@ -87,26 +88,23 @@ def get_item_warehouse_quantity_map(company=None):
 		.on(item.name == pbi.item_code)
 		.select(pb.new_item_code.as_("parent"), pbi.item_code, pbi.uom, pbi.qty, item.stock_uom)
 		.where((pb.is_active == 1) & (pb.docstatus == 1))
+		.orderby(pb.new_item_code)
 	)
 
 	if condition := get_allowed_masters_condition(pb.new_item_code, "Item"):
 		query = query.where(condition)
 
-	bundle_components = {}
+	# component qty is in the bundle row's UOM, bins are in the stock UOM
+	component_qty = defaultdict(float)
 	for row in query.run(as_dict=True):
-		# component qty is in the bundle row's UOM, bins are in the stock UOM
-		qty = flt(row.qty) * get_component_conversion_factor(row, row.stock_uom)
-		key = (row.parent, row.item_code)
-		if key in bundle_components:
-			bundle_components[key].qty += qty
-		else:
-			bundle_components[key] = frappe._dict(parent=row.parent, item_code=row.item_code, qty=qty)
+		component_qty[(row.parent, row.item_code)] += flt(row.qty) * get_component_conversion_factor(
+			row, row.stock_uom
+		)
 
-	bundle_components = list(bundle_components.values())
-	if not bundle_components:
+	if not component_qty:
 		return {}
 
-	component_items = list({c.item_code for c in bundle_components})
+	component_items = list({item_code for _, item_code in component_qty})
 
 	bin_projected = {
 		(b.item_code, b.warehouse): flt(b.projected_qty) for b in get_component_bins(component_items, company)
@@ -121,12 +119,12 @@ def get_item_warehouse_quantity_map(company=None):
 	# MIN over components of (component projected_qty in that warehouse / component qty per bundle).
 	# A component with no Bin in a warehouse contributes 0 (the original UNION ALL/NOT EXISTS branch).
 	packable_qty = {}
-	for component in bundle_components:
-		if not component.qty:
+	for (parent, item_code), qty_per_bundle in component_qty.items():
+		if not qty_per_bundle:
 			continue
 		for warehouse in bin_warehouses:
-			qty = bin_projected.get((component.item_code, warehouse), 0) / flt(component.qty)
-			key = (component.parent, warehouse)
+			qty = bin_projected.get((item_code, warehouse), 0) / qty_per_bundle
+			key = (parent, warehouse)
 			packable_qty[key] = min(packable_qty[key], qty) if key in packable_qty else qty
 
 	sbom_map = {}
