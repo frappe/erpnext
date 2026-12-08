@@ -21,10 +21,25 @@ from erpnext.stock.doctype.batch.batch import get_available_batches
 from erpnext.stock.doctype.inventory_dimension.inventory_dimension import get_inventory_dimensions
 from erpnext.stock.doctype.serial_no.serial_no import get_serial_nos
 from erpnext.stock.doctype.stock_reconciliation_item.stock_reconciliation_item import StockReconciliationItem
+from erpnext.stock.get_item_details import get_conversion_factor
+from erpnext.stock.serial_batch_bundle.availability.batches import get_batch_qty_for_stock
+from erpnext.stock.serial_batch_bundle.availability.serial_nos import (
+	get_available_serial_nos,
+	get_serial_nos_based_on_posting_date,
+)
+from erpnext.stock.serial_batch_identity import SerialBatchIdentity
 from erpnext.stock.services.quality_quarantine import (
 	block_stock_reconciliation_on_quality_warehouse,
 )
-from erpnext.stock.utils import get_incoming_rate, get_stock_balance, get_valuation_method
+from erpnext.stock.utils import (
+	_get_incoming_rate,
+	_get_stock_balance,
+	check_company,
+	check_warehouse_company,
+	get_combine_datetime,
+	get_valuation_method,
+)
+from erpnext.stock.valuation_adjustment import ADJUSTMENT_ENTRY, AdjustmentEntry
 
 
 class OpeningEntryAccountError(frappe.ValidationError):
@@ -100,6 +115,25 @@ class StockReconciliation(StockController):
 		validate_putaway_capacity(self)
 		self.validate_inventory_dimension()
 		self.validate_uom_is_integer("stock_uom", "qty")
+
+		if self._action == "submit":
+			self.validate_reserved_stock()
+
+		block_stock_reconciliation_on_quality_warehouse(self)
+
+	def validate_adjustment_entry(self):
+		"""An Adjustment Entry resets each item-warehouse to its rows (erpnext.stock.valuation_adjustment),
+		so none of the counting a reconciliation does applies to it."""
+		AdjustmentEntry(self).validate_made_from_report()
+
+		if not self.expense_account:
+			self.expense_account = get_default_account(self.company, STOCK_ADJUSTMENT)
+		if not self.cost_center:
+			self.cost_center = frappe.get_cached_value("Company", self.company, "cost_center")
+
+		self.validate_posting_time()
+		self.validate_expense_account()
+		AdjustmentEntry(self).validate()
 
 		if self._action == "submit":
 			self.validate_reserved_stock()

@@ -922,6 +922,10 @@ class PurchaseInvoice(BuyingController):
 	def before_cancel(self):
 		super().before_cancel()
 		self.validate_quality_control_cancel()
+		if self.update_stock:
+			cancel_stock_reservation_entries(
+				from_voucher_type=self.doctype, from_voucher_no=self.name, notify=False
+			)
 
 	def on_cancel(self):
 		check_if_return_invoice_linked_with_payment_entry(self)

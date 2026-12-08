@@ -120,10 +120,6 @@ frappe.ui.form.on("Stock Entry", {
 			};
 		});
 
-		frappe.db.get_value("Company", frm.doc.company, "sample_retention_warehouse", (r) => {
-			frm.__sample_retention_warehouse = r.sample_retention_warehouse;
-		});
-
 		set_warehouse_queries(frm);
 
 		frm.set_query("batch_no", "items", function (doc, cdt, cdn) {
@@ -1176,9 +1172,16 @@ frappe.ui.form.on("Stock Entry", {
 
 	add_to_transit: function (frm) {
 		// the target query itself branches on add_to_transit (set_warehouse_queries)
-		if (frm.doc.purpose == "Material Transfer" && frm.doc.add_to_transit) {
-			frm.set_value("to_warehouse", "");
-			frm.trigger("set_transit_warehouse");
+		if (frm.doc.purpose == "Material Transfer") {
+			if (frm.doc.add_to_transit) {
+				frm.set_value("to_warehouse", "");
+				(frm.doc.items || []).forEach((item) => {
+					if (item.t_warehouse) {
+						frappe.model.set_value(item.doctype, item.name, "t_warehouse", "");
+					}
+				});
+				frm.trigger("set_transit_warehouse");
+			}
 		}
 	},
 
@@ -1476,6 +1479,18 @@ erpnext.stock.StockEntry = class StockEntry extends erpnext.stock.StockControlle
 		// the blanket warehouse query covers every Warehouse link on the form,
 		// clobbering the state-aware pickers registered in setup
 		set_warehouse_queries(this.frm);
+		this.set_source_warehouse_query();
+	}
+
+	set_source_warehouse_query() {
+		const company = this.frm.doc.company;
+		this.frm.__sample_retention_warehouse = null;
+		if (!company) return;
+
+		frappe.db.get_value("Company", company, "sample_retention_warehouse", (r) => {
+			if (this.frm.doc.company !== company) return;
+			this.frm.__sample_retention_warehouse = r?.sample_retention_warehouse;
+		});
 	}
 
 	setup() {

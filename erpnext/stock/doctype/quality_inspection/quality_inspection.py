@@ -9,6 +9,8 @@ import frappe
 from frappe import _
 from frappe.model.document import Document
 from frappe.model.mapper import get_mapped_doc
+from frappe.query_builder import Order
+from frappe.query_builder.functions import IfNull
 from frappe.utils import cint, flt, formatdate, get_link_to_form, get_number_format_info, getdate
 from frappe.utils.number_format import NUMBER_FORMAT_MAP, NumberFormat
 
@@ -394,6 +396,28 @@ class QualityInspection(UnitReadingsMixin, Document):
 		)
 		if fallback:
 			self.child_row_reference = fallback[0]
+
+	def get_row_batch_conditions(self, doctype):
+		"""Rows holding this batch (on the row or in its bundle), and rows holding no batch."""
+		child_doc = frappe.qb.DocType(doctype)
+		bundle_entry = frappe.qb.DocType("Serial and Batch Entry")
+		batch_bundles = (
+			frappe.qb.from_(bundle_entry)
+			.select(bundle_entry.parent)
+			.where(bundle_entry.batch_no == self.batch_no)
+		)
+		row_batch = IfNull(child_doc.batch_no, "")
+		row_bundle = IfNull(child_doc.serial_and_batch_bundle, "")
+		has_batch = (row_batch == self.batch_no) | row_bundle.isin(batch_bundles)
+		has_no_batch = (row_batch == "") & (row_bundle == "")
+		if frappe.get_meta(doctype).has_field("rejected_serial_and_batch_bundle"):
+			# a fully rejected row holds its batch only in its rejected bundle
+			rejected_bundle = IfNull(child_doc.rejected_serial_and_batch_bundle, "")
+			fully_rejected = has_no_batch & (child_doc.qty == 0) & (rejected_bundle != "")
+			has_batch |= fully_rejected & rejected_bundle.isin(batch_bundles)
+			has_no_batch &= ~fully_rejected
+
+		return has_batch, has_no_batch
 
 	def set_inspection_basis_from_lot(self):
 		"""Prefill how the stock is inspected (Sample / Each Quantity).
@@ -786,10 +810,6 @@ class QualityInspection(UnitReadingsMixin, Document):
 
 		return None
 
-	def validate_sample_size(self):
-		if flt(self.sample_size) <= 0:
-			frappe.throw(_("Sample Size must be greater than zero"), title=_("Invalid Sample Size"))
-
 	@frappe.whitelist()
 	def get_item_specification_details(self):
 		if not self.quality_inspection_template:
@@ -1104,7 +1124,6 @@ def item_query(doctype: Any, txt: str | None, searchfield: Any, start: int, page
 			fields=["production_item", "item_name"],
 			as_list=True,
 		)
-		return ((production_item, item_name),)
 	elif reference_doctype == "Quality Control Lot":
 		# a lot quarantines exactly one item; it has no items child table
 		item_code = frappe.get_value("Quality Control Lot", filters.get("reference_name"), "item_code")

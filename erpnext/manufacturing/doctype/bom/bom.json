@@ -49,6 +49,7 @@
   "is_active",
   "is_default",
   "allow_alternative_item",
+  "is_phantom_bom",
   "default_warehouse_section",
   "default_source_warehouse",
   "default_target_warehouse",
@@ -201,6 +202,7 @@
   },
   {
    "default": "0",
+   "description": "Enable this to select an alternative material when the required item is unavailable.\n",
    "fieldname": "allow_alternative_item",
    "fieldtype": "Check",
    "label": "Allow alternative raw material"

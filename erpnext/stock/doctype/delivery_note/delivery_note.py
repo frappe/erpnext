@@ -588,6 +588,7 @@ class DeliveryNote(SellingController):
 		self.update_stock_ledger()
 		self.make_gl_entries()
 		self.repost_future_sle_and_gle()
+		self.update_project_consumed_material_cost()
 		self.process_quality_control()
 
 	def before_cancel(self):

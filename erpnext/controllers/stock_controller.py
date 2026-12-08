@@ -38,7 +38,6 @@ from erpnext.setup.doctype.item_group.item_group import get_item_group_defaults
 from erpnext.stock import get_warehouse_account, get_warehouse_account_map
 from erpnext.stock.doctype.item.item import get_item_defaults
 from erpnext.stock.doctype.purchase_receipt.services.billing_status import is_billed_by_qty
-from erpnext.stock.serial_batch_identity import SerialBatchIdentity
 from erpnext.stock.services.internal_transfer import StockInternalTransferService
 from erpnext.stock.stock_ledger import get_items_to_be_repost, get_next_stock_reco
 
@@ -651,10 +650,11 @@ class StockController(AccountsController):
 		update_lots_for_purchase_return(self, event)
 		update_goods_inward_note_on_receipt(self, event)
 
-	def update_blanket_order(self):
-		blanket_orders = list(set([d.blanket_order for d in self.items if d.blanket_order]))
-		for blanket_order in blanket_orders:
-			frappe.get_doc("Blanket Order", blanket_order).update_ordered_qty()
+	def update_blanket_order(self, extra_blanket_orders=()):
+		"""Refresh ordered qty of the blanket orders on the items and of `extra_blanket_orders`."""
+		blanket_orders = {d.blanket_order for d in self.items if d.blanket_order}
+		for blanket_order in sorted(blanket_orders.union(extra_blanket_orders)):
+			frappe.get_doc("Blanket Order", blanket_order, for_update=True).update_ordered_qty()
 
 	def validate_customer_provided_item(self):
 		for d in self.get("items"):
@@ -1327,18 +1327,6 @@ def make_quality_inspections(
 		inspections.append(quality_inspection.name)
 
 	return inspections
-
-
-def get_first_serial_id(item):
-	from erpnext.stock.doctype.serial_no.serial_no import get_serial_nos
-
-	serial_numbers = get_serial_nos(item.get("serial_no"))
-	if not serial_numbers:
-		return None
-	records = SerialBatchIdentity("Serial No").get_records(
-		item.get("item_code"), serial_numbers[:1], ["name"]
-	)
-	return records[0].name if records else None
 
 
 def is_reposting_pending():

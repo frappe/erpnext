@@ -73,7 +73,7 @@ from .services.material_transfer import (
 	MaterialTransferStockEntry,
 )
 from .services.quality_control_release import QualityControlReleaseStockEntry
-from .services.serial_batch import StockEntrySABB
+from .services.serial_batch import StockEntrySABB, set_fg_mapping_on_submit
 from .services.subcontracting import SendToSubcontractorStockEntry
 
 WORK_ORDER_ALTERNATIVE_ITEM_PURPOSES = (
@@ -272,6 +272,10 @@ class StockEntry(StockController, SubcontractingInwardController):
 			"Send to Subcontractor": SendToSubcontractorStockEntry,
 			"Material Issue": MaterialIssueStockEntry,
 			"Material Receipt": MaterialReceiptStockEntry,
+			"Receive from Customer": MaterialReceiptStockEntry,
+			"Return Raw Material to Customer": SourceOnlyStockEntry,
+			"Subcontracting Delivery": SourceOnlyStockEntry,
+			"Subcontracting Return": MaterialReceiptStockEntry,
 			"Quality Control Release": QualityControlReleaseStockEntry,
 		}
 
@@ -456,7 +460,7 @@ class StockEntry(StockController, SubcontractingInwardController):
 		self.validate_job_card_item()
 		self.set_purpose_for_stock_entry()
 		self.validate_transit_warehouse()
-		sbb.clean_serial_nos()
+		SerialBatchBundleService(self).clean_serial_nos()
 		self.remove_fg_completed_qty()
 		if self.docstatus == 1:
 			StockEntrySABB(self).make_serial_and_batch_bundle_for_outward()
@@ -609,10 +613,12 @@ class StockEntry(StockController, SubcontractingInwardController):
 		self.update_project_consumed_material_cost()
 		self.update_quality_inspection()
 		super().on_submit_subcontracting_inward()
+		self.update_material_request_qty()
 		self.process_quality_control()
 
 	def before_cancel(self):
 		super().before_cancel()
+		self.validate_reserved_stock_not_moved_on()
 		self.validate_quality_control_cancel()
 
 	def on_cancel(self):
@@ -653,6 +659,7 @@ class StockEntry(StockController, SubcontractingInwardController):
 		self.delete_auto_created_batches()
 		self.delete_linked_stock_entry()
 		super().on_cancel_subcontracting_inward()
+		self.update_material_request_qty()
 		self.cancel_quality_control()
 
 	def on_update(self):

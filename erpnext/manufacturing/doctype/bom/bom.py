@@ -849,6 +849,9 @@ class BOM(WebsiteGenerator):
 		if not self.with_operations and self.track_semi_finished_goods:
 			self.track_semi_finished_goods = 0
 
+		if not self.track_semi_finished_goods:
+			self.skip_semi_finished_goods = 0
+
 	def validate_main_item(self):
 		"""Validate main FG item"""
 		item = self.get_item_det(self.item)

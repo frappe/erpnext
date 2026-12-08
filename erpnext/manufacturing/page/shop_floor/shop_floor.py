@@ -12,6 +12,7 @@ from erpnext.manufacturing.doctype.workstation.workstation import (
 	get_status_color,
 	get_time_logs,
 )
+from erpnext.utilities.query import get_match_conditions_qb
 
 JOB_CARD_FIELDS = [
 	"name",

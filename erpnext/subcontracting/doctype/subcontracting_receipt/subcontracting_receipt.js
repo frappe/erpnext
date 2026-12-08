@@ -32,6 +32,9 @@ frappe.ui.form.on("Subcontracting Receipt", {
 
 		erpnext.toggle_serial_batch_fields(frm);
 		erpnext.utils.add_apply_inspection_outcome_button(frm);
+		erpnext.accounts.ledger_preview.show_accounting_ledger_preview(frm);
+		erpnext.accounts.ledger_preview.show_stock_ledger_preview(frm);
+
 		if (frm.doc.docstatus === 1) {
 			frm.add_custom_button(
 				__("Stock Ledger"),

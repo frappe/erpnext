@@ -6526,10 +6526,7 @@ class TestJobCard(ERPNextTestSuite):
 		from frappe.permissions import add_user_permission
 
 		from erpnext.manufacturing.doctype.job_card.job_card import get_job_details, get_operation_details
-		from erpnext.manufacturing.page.shop_floor.shop_floor import (
-			get_data,
-			get_quality_inspection_checklist,
-		)
+		from erpnext.manufacturing.page.shop_floor.shop_floor import get_data
 
 		workstation = make_jc_review_workstation()
 		operation = make_jc_review_operation(workstation)
@@ -6549,7 +6546,6 @@ class TestJobCard(ERPNextTestSuite):
 			self.assertEqual(get_job_details(None, None, {"work_order": restricted.name}), [])
 			self.assertRaises(frappe.PermissionError, get_operation_details, restricted.name, operation)
 			self.assertEqual(get_data(work_order=restricted.name)["job_cards"], [])
-			self.assertRaises(frappe.PermissionError, get_quality_inspection_checklist, restricted_card.name)
 			self.assertEqual(len(get_data(work_order=allowed.name)["job_cards"]), 1)
 
 	@ERPNextTestSuite.change_settings("Manufacturing Settings", {"disable_capacity_planning": 1})

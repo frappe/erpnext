@@ -2,6 +2,7 @@
 # See license.txt
 
 from contextlib import contextmanager
+from unittest.mock import patch
 
 import frappe
 from frappe.utils import nowdate
@@ -96,6 +97,27 @@ class TestQualityInspection(ERPNextTestSuite):
 		super().setUp()
 		create_item("_Test Item with QA")
 
+	def test_doc_update_published_for_reference_on_submit(self):
+		"""Submitting a QI publishes doc_update so open reference forms resync their timestamp."""
+		dn = create_delivery_note(item_code="_Test Item with QA", do_not_submit=True)
+		qa = create_quality_inspection(
+			reference_type="Delivery Note", reference_name=dn.name, do_not_submit=True
+		)
+
+		with patch.object(frappe, "publish_realtime") as publish_realtime:
+			qa.submit()
+
+		reference_updates = [
+			call
+			for call in publish_realtime.call_args_list
+			if call.args and call.args[0] == "doc_update" and call.kwargs.get("docname") == dn.name
+		]
+		self.assertEqual(len(reference_updates), 1)
+
+		message = reference_updates[0].args[1]
+		self.assertEqual(message["doctype"], "Delivery Note")
+		self.assertEqual(message["modified"], frappe.db.get_value("Delivery Note", dn.name, "modified"))
+
 	def test_value_based_qi_readings(self):
 		# Test QI based on acceptance values (Non formula)
 		dn = create_delivery_note(item_code="_Test Item with QA", do_not_submit=True)
@@ -175,6 +197,24 @@ class TestQualityInspection(ERPNextTestSuite):
 		self.assertEqual(qa.readings[3].status, "Accepted")
 
 		qa.delete()
+		dn.delete()
+
+	def test_make_quality_inspections_from_linked_document(self):
+		dn = create_delivery_note(item_code="_Test Item with QA", do_not_submit=True)
+		if dn.doctype in ["Purchase Receipt", "Purchase Invoice", "Subcontracting Receipt"]:
+			inspection_type = "Incoming"
+		else:
+			inspection_type = "Outgoing"
+		for item in dn.items:
+			item.sample_size = item.qty
+		quality_inspections = make_quality_inspections(
+			dn.company, dn.doctype, dn.name, dn.items, inspection_type
+		)
+		self.assertEqual(len(dn.items), len(quality_inspections))
+
+		# cleanup
+		for qi in quality_inspections:
+			frappe.delete_doc("Quality Inspection", qi)
 		dn.delete()
 
 	def test_qi_status(self):
@@ -528,6 +568,131 @@ class TestQualityInspection(ERPNextTestSuite):
 		self.assertFalse(qc)
 
 		se.delete()
+
+	def test_qi_of_another_document_or_item_is_refused(self):
+		from erpnext.stock.doctype.delivery_note.test_delivery_note import create_delivery_note
+		from erpnext.stock.doctype.purchase_receipt.test_purchase_receipt import make_purchase_receipt
+
+		other_receipt = make_purchase_receipt(item_code="_Test Item with QA", do_not_submit=True)
+		qa = create_quality_inspection(
+			reference_type="Purchase Receipt", reference_name=other_receipt.name, inspection_type="Incoming"
+		)
+
+		delivery_note = create_delivery_note(item_code="_Test Item with QA", do_not_save=True)
+		delivery_note.items[0].quality_inspection = qa.name
+		self.assertRaises(frappe.ValidationError, delivery_note.insert)
+
+	def test_batch_qi_links_to_its_batch_row_or_row_without_batch(self):
+		from erpnext.stock.doctype.item.test_item import make_item
+		from erpnext.stock.doctype.purchase_receipt.test_purchase_receipt import make_purchase_receipt
+		from erpnext.stock.doctype.serial_and_batch_bundle.test_serial_and_batch_bundle import (
+			make_serial_batch_bundle,
+		)
+
+		item = make_item(properties={"is_stock_item": 1, "has_batch_no": 1}).name
+		other_batch, batch = (
+			frappe.get_doc({"doctype": "Batch", "item": item, "batch_id": f"{item}-QI-{i}"}).insert().name
+			for i in range(2)
+		)
+
+		def make_rejected_row(qty, rejected_batch, batch_no=None):
+			row = make_purchase_receipt(
+				item_code=item, qty=qty, rejected_qty=1, batch_no=batch_no, do_not_save=True
+			).items[0]
+			row.rejected_serial_and_batch_bundle = make_serial_batch_bundle(
+				{
+					"item_code": item,
+					"warehouse": row.rejected_warehouse,
+					"qty": 1,
+					"batches": frappe._dict({rejected_batch: 1}),
+					"voucher_type": "Purchase Receipt",
+					"do_not_submit": 1,
+				}
+			).name
+			return row.as_dict() | {"name": None, "idx": None}
+
+		receipt = make_purchase_receipt(item_code=item, qty=1, batch_no=batch, do_not_save=True)
+		batch_row = receipt.items[0].as_dict() | {"name": None, "idx": None}
+		receipt.set(
+			"items",
+			[
+				make_rejected_row(1, batch, batch_no=other_batch),
+				make_rejected_row(0, other_batch),
+				batch_row | {"serial_and_batch_bundle": None, "use_serial_batch_fields": 1},
+				make_rejected_row(1, batch),
+				batch_row,
+				make_rejected_row(0, batch),
+			],
+		)
+		receipt.insert()
+
+		# this batch accepted, this batch fully rejected, no batch, no accepted batch with this batch rejected
+		for expected_row in (receipt.items[4], receipt.items[5], receipt.items[2], receipt.items[3]):
+			qa = create_quality_inspection(
+				item_code=item,
+				reference_type="Purchase Receipt",
+				reference_name=receipt.name,
+				inspection_type="Incoming",
+				do_not_submit=True,
+				do_not_save=True,
+			)
+			qa.batch_no = batch
+			qa.submit()
+			self.assertEqual(qa.child_row_reference, expected_row.name)
+			self.assertEqual(
+				frappe.db.get_value("Purchase Receipt Item", expected_row.name, "quality_inspection"), qa.name
+			)
+
+	def test_item_query_for_job_card_respects_permissions(self):
+		from frappe.core.doctype.user_permission.test_user_permission import create_user
+
+		from erpnext.stock.doctype.quality_inspection.quality_inspection import item_query
+
+		job_card = make_minimal_job_card(production_item="_Test Item")
+		args = ("Item", "", "name", 0, 20)
+
+		self.assertFalse(item_query(*args, {"reference_doctype": "Job Card"}))
+		self.assertEqual(
+			[
+				row[0]
+				for row in item_query(*args, {"reference_doctype": "Job Card", "reference_name": job_card})
+			],
+			["_Test Item"],
+		)
+
+		user = create_user("test_qi_item_query@example.com", "Website Manager")
+		frappe.set_user(user.name)
+		try:
+			self.assertRaises(
+				frappe.PermissionError,
+				item_query,
+				*args,
+				{"reference_doctype": "Job Card", "reference_name": job_card},
+			)
+		finally:
+			frappe.set_user("Administrator")
+
+	def test_item_query_for_stock_entry_respects_permissions(self):
+		from erpnext.stock.doctype.quality_inspection.quality_inspection import item_query
+		from erpnext.tests.permission_test_utils import as_user, make_fenced_user
+
+		stock_entry = make_stock_entry(
+			item_code="_Test Item", target="_Test Warehouse - _TC", qty=1, basic_rate=100, do_not_submit=True
+		)
+		args = ("Item", "", "name", 0, 20)
+		filters = {"reference_doctype": "Stock Entry", "reference_name": stock_entry.name}
+		stock_user = make_fenced_user("qi-stock-entry-reader@example.com", ["Stock User"])
+		other_user = make_fenced_user("qi-stock-entry-other@example.com", ["Website Manager"])
+
+		with as_user(stock_user):
+			self.assertEqual([row[0] for row in item_query(*args, filters)], ["_Test Item"])
+
+		with as_user(other_user):
+			for reference_name in (stock_entry.name, "_Test Missing Stock Entry"):
+				self.assertRaises(
+					frappe.PermissionError, item_query, *args, {**filters, "reference_name": reference_name}
+				)
+			self.assertEqual(item_query(*args, {**filters, "reference_name": {"name": stock_entry.name}}), [])
 
 
 class TestManualUnitEntry(ERPNextTestSuite):
