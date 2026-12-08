@@ -7,15 +7,8 @@ import frappe
 from frappe.permissions import get_allowed_docs_for_doctype, get_user_permissions
 from frappe.utils import floor, flt
 
-<<<<<<< HEAD
 from erpnext.stock.doctype.company_restriction.company_restriction import get_allowed_masters_condition
-=======
-from erpnext.stock.doctype.company_restriction.company_restriction import (
-	get_allowed_masters_condition,
-	get_allowed_warehouses_condition,
-)
 from erpnext.stock.doctype.packed_item.packed_item import get_component_conversion_factor
->>>>>>> 40d325c (fix(stock): convert bundle component uom in bundle stock reports)
 
 
 def execute(filters=None):
@@ -86,20 +79,11 @@ def get_item_warehouse_quantity_map():
 		frappe.qb.from_(pbi)
 		.inner_join(pb)
 		.on(pbi.parent == pb.name)
-<<<<<<< HEAD
-		.select(pb.new_item_code.as_("parent"), pbi.item_code, Sum(pbi.qty).as_("qty"))
-		.where(pb.disabled == 0)
-		.groupby(pb.new_item_code, pbi.item_code)
-=======
 		.inner_join(item)
 		.on(item.name == pbi.item_code)
 		.select(pb.new_item_code.as_("parent"), pbi.item_code, pbi.uom, pbi.qty, item.stock_uom)
-		.where((pb.is_active == 1) & (pb.docstatus == 1))
-<<<<<<< HEAD
->>>>>>> 40d325c (fix(stock): convert bundle component uom in bundle stock reports)
-=======
+		.where(pb.disabled == 0)
 		.orderby(pb.new_item_code)
->>>>>>> 399a805 (refactor(stock): simplify bundle component qty map in packing items report)
 	)
 
 	if condition := get_allowed_masters_condition(pb.new_item_code, "Item"):
