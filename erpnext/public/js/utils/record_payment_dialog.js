@@ -51,7 +51,7 @@ erpnext.accounts.RecordPaymentDialog = class RecordPaymentDialog {
 		const payment_entry = await frappe.xcall(
 			"erpnext.accounts.doctype.payment_entry.record_payment.get_payment_entry_for",
 			{ dt: doctype, names },
-			"GET"
+			"QUERY"
 		);
 		if (!RecordPaymentDialog.supports(payment_entry)) {
 			const [doc] = frappe.model.sync(payment_entry);
