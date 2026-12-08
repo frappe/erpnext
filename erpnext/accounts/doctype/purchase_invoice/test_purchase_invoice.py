@@ -2380,33 +2380,11 @@ class TestPurchaseInvoice(ERPNextTestSuite, StockTestMixin):
 		)
 
 	def test_provisional_accounting_entry_with_tax_included_in_rate(self):
-		setup_provisional_accounting()
-
-		pr = make_purchase_receipt(
-			item_code="_Test Non Stock Item", posting_date=add_days(nowdate(), -2), qty=10, do_not_save=1
-		)
-		pr.append(
-			"taxes",
-			{
-				"charge_type": "On Net Total",
-				"account_head": "_Test Account Service Tax - _TC",
-				"cost_center": "_Test Cost Center - _TC",
-				"description": "Service Tax",
-				"rate": 12,
-				"included_in_print_rate": 1,
-			},
-		)
-		pr.submit()
-
+		pr = make_provisional_receipt_with_tax_included_in_rate()
 		self.assertEqual(pr.grand_total, 500)
 		self.assertEqual(pr.items[0].base_net_amount, 446.43)
 
-		pi = create_purchase_invoice_from_receipt(pr.name)
-		pi.set_posting_time = 1
-		pi.posting_date = add_days(pr.posting_date, 1)
-		pi.items[0].expense_account = "Cost of Goods Sold - _TC"
-		pi.save()
-		pi.submit()
+		pi = make_provisional_invoice_from_receipt(pr)
 
 		# The receipt provisions the amount without tax, as the invoice books it
 		expected_gle_for_purchase_receipt = [
@@ -2416,6 +2394,7 @@ class TestPurchaseInvoice(ERPNextTestSuite, StockTestMixin):
 		check_gl_entries(
 			self, pr.name, expected_gle_for_purchase_receipt, pr.posting_date, voucher_type="Purchase Receipt"
 		)
+		self.assertEqual(get_gl_entry_count("Purchase Receipt", pr.name), 2)
 
 		# and the invoice reverses the same amount
 		expected_gle = [
@@ -2426,6 +2405,34 @@ class TestPurchaseInvoice(ERPNextTestSuite, StockTestMixin):
 			["Provision Account - _TC", 446.43, 0, pi.posting_date],
 		]
 		check_gl_entries(self, pi.name, expected_gle, pi.posting_date)
+		self.assertEqual(get_gl_entry_count("Purchase Invoice", pi.name), 5)
+
+	def test_provisional_accounting_entry_with_tax_included_in_rate_billed_in_parts(self):
+		pr = make_provisional_receipt_with_tax_included_in_rate()
+		first = make_provisional_invoice_from_receipt(pr, qty=5)
+		second = make_provisional_invoice_from_receipt(pr, qty=5)
+
+		# Each reverses about half, and the last one what is left, so rounding leaves nothing behind
+		self.assertAlmostEqual(get_provision_reversal(first.name), 223.215, delta=0.01)
+		self.assertAlmostEqual(get_provision_reversal(second.name), 223.215, delta=0.01)
+		self.assertEqual(get_provision_balance(pr.name, first.name, second.name), 0)
+
+	def test_provisional_accounting_entry_reverses_the_amount_the_receipt_booked(self):
+		pr = make_provisional_receipt_with_tax_included_in_rate()
+
+		# A receipt submitted before provisioning the net amount booked the gross amount
+		frappe.db.sql(
+			"""update `tabGL Entry`
+			set debit = if(debit > 0, 500, 0), credit = if(credit > 0, 500, 0),
+				debit_in_account_currency = if(debit_in_account_currency > 0, 500, 0),
+				credit_in_account_currency = if(credit_in_account_currency > 0, 500, 0)
+			where voucher_type = 'Purchase Receipt' and voucher_no = %s""",
+			pr.name,
+		)
+
+		pi = make_provisional_invoice_from_receipt(pr)
+		self.assertEqual(get_provision_reversal(pi.name), 500)
+		self.assertEqual(get_provision_balance(pr.name, pi.name), 0)
 
 	def test_provisional_accounting_entry_for_over_billing(self):
 		setup_provisional_accounting()
@@ -4894,6 +4901,64 @@ class TestPurchaseInvoice(ERPNextTestSuite, StockTestMixin):
 def set_advance_flag(company, flag, default_account):
 	frappe.db.set_value("Company", company, "book_advance_payments_in_separate_party_account", flag)
 	set_default_account(company, ADVANCE_PAID, default_account)
+
+
+def make_provisional_receipt_with_tax_included_in_rate():
+	"""Receipt of 10 non-stock items at 50 with 12% tax included in the rate"""
+	setup_provisional_accounting()
+	pr = make_purchase_receipt(
+		item_code="_Test Non Stock Item", posting_date=add_days(nowdate(), -2), qty=10, do_not_save=1
+	)
+	pr.append(
+		"taxes",
+		{
+			"charge_type": "On Net Total",
+			"account_head": "_Test Account Service Tax - _TC",
+			"cost_center": "_Test Cost Center - _TC",
+			"description": "Service Tax",
+			"rate": 12,
+			"included_in_print_rate": 1,
+		},
+	)
+	pr.submit()
+	return pr
+
+
+def make_provisional_invoice_from_receipt(pr, qty=None):
+	pi = create_purchase_invoice_from_receipt(pr.name)
+	pi.set_posting_time = 1
+	pi.posting_date = add_days(pr.posting_date, 1)
+	pi.items[0].expense_account = "Cost of Goods Sold - _TC"
+	if qty:
+		pi.items[0].qty = qty
+	pi.save()
+	pi.submit()
+	return pi
+
+
+def get_gl_entry_count(voucher_type, voucher_no):
+	return frappe.db.count(
+		"GL Entry", {"voucher_type": voucher_type, "voucher_no": voucher_no, "is_cancelled": 0}
+	)
+
+
+def get_provision_reversal(voucher_no):
+	return -get_provision_balance(voucher_no)
+
+
+def get_provision_balance(*voucher_nos):
+	"""Credit balance of the Provision Account from the given vouchers"""
+	gle = frappe.qb.DocType("GL Entry")
+	balance = (
+		frappe.qb.from_(gle)
+		.select(Sum(gle.credit - gle.debit))
+		.where(
+			(gle.account == "Provision Account - _TC")
+			& (gle.voucher_no.isin(voucher_nos))
+			& (gle.is_cancelled == 0)
+		)
+	).run()[0][0]
+	return flt(balance, 2)
 
 
 def check_gl_entries(

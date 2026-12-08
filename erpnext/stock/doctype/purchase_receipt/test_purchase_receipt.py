@@ -10239,6 +10239,36 @@ class TestPurchaseReceipt(ERPNextTestSuite):
 
 		self.assertEqual(self.get_provisional_balance(receipt.name, invoice.name), 0)
 
+	def test_order_invoice_with_a_receipt_row_and_tax_included_in_rate(self):
+		from erpnext.buying.doctype.purchase_order.mapper import (
+			make_purchase_receipt as make_receipt_from_order,
+		)
+
+		purchase_order = self.make_provisional_purchase_order()
+		receipt = make_receipt_from_order(purchase_order.name)
+		receipt.items[0].update({"received_qty": 10, "qty": 10, "rate": 200})
+		receipt.append(
+			"taxes",
+			{
+				"charge_type": "On Net Total",
+				"account_head": "_Test Account Service Tax - _TC",
+				"cost_center": "_Test Cost Center - _TC",
+				"description": "Service Tax",
+				"rate": 12,
+				"included_in_print_rate": 1,
+			},
+		)
+		receipt.submit()
+
+		invoice = make_purchase_invoice(receipt.name)
+		invoice.items[0].qty = 4
+		order_row = invoice.items[0].as_dict(no_default_fields=True)
+		order_row.update({"qty": 6, "purchase_receipt": None, "pr_detail": None})
+		invoice.append("items", order_row)
+		invoice.submit()
+
+		self.assertEqual(self.get_provisional_balance(receipt.name, invoice.name), 0)
+
 	def test_order_invoices_reverse_receipt_provisional_entries(self):
 		purchase_order = self.make_provisional_purchase_order()
 		receipts = make_receipts_against_order(purchase_order.name, ((6, "08:00"), (4, "10:00")))
