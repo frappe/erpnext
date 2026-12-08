@@ -187,11 +187,6 @@ class PlantRun:
 		if not job_card.items:
 			job_card.db_set("for_quantity", Lot(self.get_flow(), job_card, {}).for_quantity)
 
-		if readings and job_card.quality_inspection_template:
-			readings = [{**row, "reading_value": str(row.get("reading_value") or "")} for row in readings]
-			submit_quality_inspection(job_card.name, readings)
-			job_card.reload()
-
 		output_qty, pending_qty = flt(output_qty), flt(pending_qty)
 		for_quantity = flt(job_card.for_quantity)
 		if process_loss_qty is None:
