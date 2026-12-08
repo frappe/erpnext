@@ -792,20 +792,31 @@ def validate_no_linked_order(rows, parent, linked_doctype) -> None:
 			)
 
 
-def validate_no_work_order(rows) -> None:
+def validate_no_work_order(rows, parent) -> None:
 	"""Raise if a Sales Order row being deleted has a submitted Work Order.
 
-	A bundle row's work_order_qty stays 0 until Work Orders cover all its components."""
+	A bundle row's work_order_qty stays 0 until Work Orders cover all its components, and one made
+	from the Sales Order for a component links to its Packed Item."""
 	if not rows:
 		return
 
-	with_work_order = set(
-		frappe.get_all(
+	deleted_rows = {row.name for row in rows}
+	row_by_link = {name: name for name in deleted_rows}
+	row_by_link.update(
+		{
+			d.name: d.parent_detail_docname
+			for d in parent.packed_items
+			if d.parent_detail_docname in deleted_rows
+		}
+	)
+	with_work_order = {
+		row_by_link[link]
+		for link in frappe.get_all(
 			"Work Order",
-			filters={"sales_order_item": ["in", [row.name for row in rows]], "docstatus": 1},
+			filters={"sales_order_item": ["in", list(row_by_link)], "docstatus": 1},
 			pluck="sales_order_item",
 		)
-	)
+	}
 	for row in rows:
 		if flt(row.work_order_qty) or row.name in with_work_order:
 			frappe.throw(
@@ -881,7 +892,7 @@ def validate_and_delete_children(parent, data, ordered_item=None) -> bool:
 		validate_no_kept_reservation(deleted_children, parent)
 		validate_no_linked_order(deleted_children, parent, "Purchase Order")
 		validate_no_ordered_packed_item(deleted_children, parent)
-		validate_no_work_order(deleted_children)
+		validate_no_work_order(deleted_children, parent)
 	elif parent.doctype == "Purchase Order":
 		validate_no_linked_order(deleted_children, parent, "Sales Order")
 
