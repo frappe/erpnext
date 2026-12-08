@@ -16,7 +16,6 @@ from erpnext.accounts.doctype.dunning.dunning import (
 from erpnext.accounts.doctype.sales_invoice.services.inter_company import get_inter_company_counterpart
 from erpnext.accounts.party import CROSS_PARTY_FIELD_NO_MAP, _get_party_details
 from erpnext.setup.doctype.terms_and_conditions.terms_and_conditions import clear_inapplicable_terms
-from erpnext.stock.doctype.delivery_note.services.billing_status import get_rate_adjustment_debit_notes
 
 
 @frappe.whitelist()
@@ -38,14 +37,13 @@ def make_maintenance_schedule(source_name: str, target_doc: str | dict | Documen
 
 @frappe.whitelist()
 def make_delivery_note(source_name: str, target_doc: str | dict | Document | None = None):
-	if get_rate_adjustment_debit_notes({source_name}):
-		frappe.throw(
-			_("Cannot make a Delivery Note against rate adjustment debit note {0}").format(
-				get_link_to_form("Sales Invoice", source_name)
-			)
-		)
-
 	def set_missing_values(source, target):
+		if source.is_debit_note and source.return_against:
+			frappe.throw(
+				_("Cannot make a Delivery Note against rate adjustment debit note {0}").format(
+					get_link_to_form("Sales Invoice", source.name)
+				)
+			)
 		target.run_method("set_missing_values")
 		target.run_method("set_po_nos")
 		target.run_method("calculate_taxes_and_totals")
