@@ -1317,8 +1317,12 @@ class SalesInvoice(SellingController):
 			self.repost_accounting_entries()
 
 	def counts_coupon_use(self):
-		# Returns and POS consolidation do not redeem the coupon again.
-		if self.is_return or (self.doctype == "Sales Invoice" and self.is_consolidated):
+		# Returns, rate adjustments and POS consolidation do not redeem the coupon again.
+		if (
+			self.is_return
+			or self.get("is_debit_note")
+			or (self.doctype == "Sales Invoice" and self.is_consolidated)
+		):
 			return False
 
 		if not self.items or any(
