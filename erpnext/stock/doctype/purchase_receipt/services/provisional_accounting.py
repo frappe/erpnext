@@ -145,7 +145,8 @@ def get_ratio(posted_amount, replayed_amount) -> float:
 
 
 def get_unit_amount(row) -> float:
-	return flt(row.rate) * flt(row.conversion_rate)
+	"""Provision the receipt row booked per unit"""
+	return flt(row.booked) / flt(row.qty) if flt(row.qty) else 0.0
 
 
 def get_reversal_amount(allocations) -> float:
@@ -381,24 +382,16 @@ def group_rows_with_provisional_entries(rows) -> dict:
 	if not rows:
 		return {}
 
-	gle = frappe.qb.DocType("GL Entry")
-	rows_with_entries = set(
-		(
-			frappe.qb.from_(gle)
-			.select(gle.voucher_detail_no)
-			.distinct()
-			.where(
-				(gle.voucher_type == "Purchase Receipt")
-				& (gle.voucher_detail_no.isin([d.name for d in rows]))
-				& (gle.account.isin({d.provisional_expense_account for d in rows}))
-				& (gle.is_cancelled == 0)
-			)
-		).run(pluck=True)
+	# Each row is valued at what it booked, which differs from its rate when the
+	# receipt has taxes included in the rate
+	booked = get_row_provisional_balances(
+		"Purchase Receipt", [d.name for d in rows], {d.provisional_expense_account for d in rows}
 	)
 
 	grouped = {}
 	for row in rows:
-		if row.name in rows_with_entries:
+		if row.name in booked:
+			row.booked = flt(booked[row.name])
 			grouped.setdefault(row.purchase_order_item, []).append(row)
 
 	return grouped

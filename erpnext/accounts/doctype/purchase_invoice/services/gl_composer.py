@@ -491,6 +491,7 @@ class PurchaseInvoiceGLComposer(BaseGLComposer):
 	def make_provisional_gl_entry(self, gl_entries, item):
 		from erpnext.stock.doctype.purchase_receipt.services.provisional_accounting import (
 			ProvisionalAccountingService,
+			get_unit_amount,
 		)
 
 		service = ProvisionalAccountingService(self.doc)
@@ -515,7 +516,7 @@ class PurchaseInvoiceGLComposer(BaseGLComposer):
 				self.doc.posting_date,
 				row.provisional_expense_account,
 				reverse=1,
-				item_amount=qty * flt(row.rate) * flt(row.conversion_rate),
+				item_amount=qty * get_unit_amount(row),
 				pr_detail=row.name,
 			)
 

@@ -10334,6 +10334,38 @@ class TestPurchaseReceipt(ERPNextTestSuite):
 
 		self.assertEqual(self.get_provisional_balance(receipt.name, invoice.name), 0)
 
+	def test_order_invoice_with_receipts_with_and_without_tax_included_in_rate(self):
+		from erpnext.buying.doctype.purchase_order.mapper import (
+			make_purchase_receipt as make_receipt_from_order,
+		)
+
+		purchase_order = self.make_provisional_purchase_order()
+		(receipt_without_tax,) = make_receipts_against_order(purchase_order.name, ((5, "08:00"),))
+		receipt_with_tax = make_receipt_from_order(purchase_order.name)
+		receipt_with_tax.set_posting_time = 1
+		receipt_with_tax.posting_time = "10:00"
+		receipt_with_tax.items[0].update({"received_qty": 5, "qty": 5})
+		receipt_with_tax.append(
+			"taxes",
+			{
+				"charge_type": "On Net Total",
+				"account_head": "_Test Account Service Tax - _TC",
+				"cost_center": "_Test Cost Center - _TC",
+				"description": "Service Tax",
+				"rate": 25,
+				"included_in_print_rate": 1,
+			},
+		)
+		receipt_with_tax.submit()
+
+		# The receipts book 1000 and 800; each invoice reverses what its receipt booked
+		order_invoice = make_invoice_against_order(purchase_order.name, qty=5, rate=200)
+		receipt_invoice = make_purchase_invoice(receipt_with_tax.name)
+		receipt_invoice.submit()
+
+		self.assertEqual(self.get_provisional_balance(receipt_without_tax.name, order_invoice.name), 0)
+		self.assertEqual(self.get_provisional_balance(receipt_with_tax.name, receipt_invoice.name), 0)
+
 	def test_order_invoices_reverse_receipt_provisional_entries(self):
 		purchase_order = self.make_provisional_purchase_order()
 		receipts = make_receipts_against_order(purchase_order.name, ((6, "08:00"), (4, "10:00")))
