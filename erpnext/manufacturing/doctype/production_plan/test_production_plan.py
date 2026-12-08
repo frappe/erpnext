@@ -603,7 +603,7 @@ class TestProductionPlan(FrappeTestCase):
 		pln.reload()
 		pln.cancel()
 
-	@ERPNextTestSuite.change_settings("Selling Settings", {"allow_multiple_items": 1})
+	@change_settings("Selling Settings", {"allow_multiple_items": 1})
 	def test_combined_plan_skips_references_of_items_without_default_bom(self):
 		item = "Test Production Item 1"
 		item_with_draft_bom = make_item("_Test PP Combine Item With Draft BOM", {"is_stock_item": 1}).name
@@ -3375,8 +3375,6 @@ class TestProductionPlan(FrappeTestCase):
 				frappe.db.get_value("Sales Order Item", order.items[0].name, "production_plan_qty"), qty
 			)
 
-<<<<<<< HEAD
-=======
 	def test_consolidated_plan_keeps_sales_order_on_rows_it_does_not_combine(self):
 		item = "Test Production Item 1"
 		single_order_item = make_item("_Test PP Single Order Item", {"is_stock_item": 1}).name
@@ -3415,112 +3413,6 @@ class TestProductionPlan(FrappeTestCase):
 		work_order.submit()
 		self.assertEqual(frappe.db.get_value("Sales Order Item", second.items[1].name, "work_order_qty"), 2)
 
-	def test_draft_request_in_another_unit_counts_in_plan_units(self):
-		from erpnext.stock.doctype.item.test_item import make_item
-
-		raw_material = make_item(
-			properties={"is_stock_item": 1, "uoms": [{"uom": "Box", "conversion_factor": 10}]}
-		)
-		fg_item = make_item(properties={"is_stock_item": 1}).name
-		bom = make_bom(item=fg_item, raw_materials=[raw_material.name], rm_qty=100)
-		plan = frappe.get_doc(
-			{
-				"doctype": "Production Plan",
-				"company": "_Test Company",
-				"posting_date": nowdate(),
-				"po_items": [
-					{
-						"item_code": fg_item,
-						"bom_no": bom.name,
-						"planned_qty": 1,
-						"warehouse": "_Test Warehouse - _TC",
-					}
-				],
-				"mr_items": [
-					{
-						"item_code": raw_material.name,
-						"quantity": 10,
-						"uom": "Box",
-						"conversion_factor": 10,
-						"warehouse": "_Test Warehouse - _TC",
-						"material_request_type": "Purchase",
-					}
-				],
-			}
-		).submit()
-		plan.make_material_request()
-
-		draft = frappe.get_doc(
-			"Material Request",
-			frappe.db.get_value(
-				"Material Request Item", {"material_request_plan_item": plan.mr_items[0].name}, "parent"
-			),
-		)
-		draft.items[0].update({"uom": raw_material.stock_uom, "conversion_factor": 1, "qty": 10})
-		draft.save()
-
-		plan.make_material_request()
-		requested = frappe.get_all(
-			"Material Request Item",
-			filters={"material_request_plan_item": plan.mr_items[0].name, "parent": ("!=", draft.name)},
-			fields=["qty", "uom"],
-		)
-		self.assertEqual([(row.qty, row.uom) for row in requested], [(9, "Box")])
-
-	def test_remaining_request_in_a_whole_number_unit_is_rounded_up(self):
-		from erpnext.stock.doctype.item.test_item import make_item
-
-		frappe.db.set_value("UOM", "Box", "must_be_whole_number", 1)
-		raw_material = make_item(
-			properties={"is_stock_item": 1, "uoms": [{"uom": "Box", "conversion_factor": 10}]}
-		)
-		fg_item = make_item(properties={"is_stock_item": 1}).name
-		bom = make_bom(item=fg_item, raw_materials=[raw_material.name], rm_qty=100)
-		plan = frappe.get_doc(
-			{
-				"doctype": "Production Plan",
-				"company": "_Test Company",
-				"posting_date": nowdate(),
-				"po_items": [
-					{
-						"item_code": fg_item,
-						"bom_no": bom.name,
-						"planned_qty": 1,
-						"warehouse": "_Test Warehouse - _TC",
-					}
-				],
-				"mr_items": [
-					{
-						"item_code": raw_material.name,
-						"quantity": 10,
-						"uom": "Box",
-						"conversion_factor": 10,
-						"warehouse": "_Test Warehouse - _TC",
-						"material_request_type": "Purchase",
-					}
-				],
-			}
-		).submit()
-		plan.make_material_request()
-		draft = frappe.get_doc(
-			"Material Request",
-			frappe.db.get_value(
-				"Material Request Item", {"material_request_plan_item": plan.mr_items[0].name}, "parent"
-			),
-		)
-		draft.items[0].update({"uom": raw_material.stock_uom, "conversion_factor": 1, "qty": 5})
-		draft.save()
-
-		plan.make_material_request()
-
-		requested = frappe.get_all(
-			"Material Request Item",
-			filters={"material_request_plan_item": plan.mr_items[0].name, "parent": ("!=", draft.name)},
-			pluck="qty",
-		)
-		self.assertEqual(requested, [10])
-
->>>>>>> 60b92d8 (test(manufacturing): consolidated production plan keeps sales order on single order rows)
 	def test_material_request_is_not_planned_twice(self):
 		from erpnext.stock.doctype.material_request.test_material_request import make_material_request
 
