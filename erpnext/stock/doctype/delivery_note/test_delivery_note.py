@@ -6740,6 +6740,25 @@ class TestDeliveryNote(ERPNextTestSuite):
 
 		self.assertEqual(make_sales_invoice(dn.name).items[0].qty, 5)
 
+	def test_no_delivery_note_against_rate_adjustment_debit_note(self):
+		"""A rate adjustment debit note moves no goods, so nothing is delivered against it."""
+		from erpnext.accounts.doctype.sales_invoice.mapper import make_delivery_note as make_invoice_delivery
+		from erpnext.selling.doctype.sales_order.mapper import make_sales_invoice as make_order_invoice
+
+		so = make_sales_order(qty=2, rate=100)
+		si = make_order_invoice(so.name)
+		si.items[0].qty = 1
+		si.submit()
+		debit_note = make_rate_adjustment_debit_note(si, rate=20)
+		debit_note.submit()
+
+		self.assertRaises(frappe.ValidationError, make_invoice_delivery, debit_note.name)
+
+		dn = make_invoice_delivery(si.name)
+		dn.items[0].against_sales_invoice = debit_note.name
+		dn.items[0].si_detail = debit_note.items[0].name
+		self.assertRaises(frappe.ValidationError, dn.save)
+
 	def test_sdbnb_not_reversed_by_rate_adjustment_debit_note(self):
 		"""A debit note bills no qty, so the delivered cost moves only with the invoiced units."""
 		dn, si = self.make_half_invoiced_sdbnb_delivery()
