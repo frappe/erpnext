@@ -547,7 +547,9 @@ class StatusService:
 			"Sales Order Item",
 			self.doc.sales_order_item,
 			"work_order_qty",
-			flt(work_order_qty / total_bundle_qty, 2),
+			flt(
+				work_order_qty / total_bundle_qty, frappe.get_precision("Sales Order Item", "work_order_qty")
+			),
 		)
 
 	def _sales_order_work_order_qty(self):
