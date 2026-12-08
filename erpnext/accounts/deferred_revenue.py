@@ -667,17 +667,37 @@ def process_deferred_accounting(posting_date=None):
 
 	for company in companies:
 		for record_type in ("Income", "Expense"):
-			doc = frappe.get_doc(
-				doctype="Process Deferred Accounting",
-				company=company.name,
-				posting_date=posting_date,
-				start_date=start_date,
-				end_date=end_date,
-				type=record_type,
-			)
+			# Run each company and type on its own, so one failure does not stop the others
+			frappe.db.savepoint("process_deferred_accounting")
+			try:
+				doc = frappe.get_doc(
+					doctype="Process Deferred Accounting",
+					company=company.name,
+					posting_date=posting_date,
+					start_date=start_date,
+					end_date=end_date,
+					type=record_type,
+				)
 
-			doc.insert()
-			doc.submit()
+				doc.insert()
+				doc.submit()
+			except Exception:
+				# Booking commits per item outside tests, which releases the savepoint
+				if frappe.in_test:
+					frappe.db.rollback(save_point="process_deferred_accounting")
+				else:
+					frappe.db.rollback()
+
+				frappe.log_error(
+					title=_("Process Deferred Accounting ({0}) failed for {1}").format(
+						_(record_type), company.name
+					),
+					reference_doctype="Company",
+					reference_name=company.name,
+				)
+
+			if not frappe.in_test:
+				frappe.db.commit()
 
 
 def make_gl_entries(
