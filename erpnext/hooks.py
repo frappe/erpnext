@@ -108,6 +108,10 @@ after_install = "erpnext.setup.install.after_install"
 
 after_app_install = "erpnext.setup.install.after_app_install"
 after_app_uninstall = "erpnext.setup.install.after_app_uninstall"
+
+# tests still use emails as user IDs
+email_as_user_id_in_tests = True
+
 after_migrate = "erpnext.setup.doctype.territory.territory.restrict_customer_territory_permissions"
 
 before_migrate = "erpnext.setup.utils.validate_payments_compatibility"
