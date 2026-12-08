@@ -541,13 +541,13 @@ class StatusService:
 		) or self.doc.production_plan_sub_assembly_item:
 			return
 
-		if self.doc.product_bundle_item:
-			work_order_qty = self._bundle_work_order_qty()
+		if bundle_line := self._bundle_line():
+			so_item, work_order_qty = bundle_line, self._bundle_work_order_qty(bundle_line)
 		else:
-			work_order_qty = self._sales_order_work_order_qty()
+			so_item, work_order_qty = self.doc.sales_order_item, self._sales_order_work_order_qty()
 		frappe.db.set_value(
 			"Sales Order Item",
-			self.doc.sales_order_item,
+			so_item,
 			"work_order_qty",
 			flt(work_order_qty, frappe.get_precision("Sales Order Item", "work_order_qty")),
 		)
@@ -570,7 +570,18 @@ class StatusService:
 		qty = query.run(as_list=1)
 		return qty[0][0] if qty and qty[0][0] else 0
 
-	def _bundle_work_order_qty(self):
+	def _bundle_line(self):
+		"""Sales Order line of a bundle component; one made from the Sales Order links to its Packed Item."""
+		if self.doc.product_bundle_item:
+			return self.doc.sales_order_item
+		if self.doc.sales_order and self.doc.sales_order_item:
+			return frappe.db.get_value(
+				"Packed Item",
+				{"name": self.doc.sales_order_item, "parent": self.doc.sales_order},
+				"parent_detail_docname",
+			)
+
+	def _bundle_work_order_qty(self, bundle_line):
 		from erpnext.manufacturing.doctype.production_plan.services.sales_order_planning import (
 			get_bundle_component_work_order_qty,
 			get_covered_bundle_qty,
@@ -581,7 +592,7 @@ class StatusService:
 			get_bundle_component_work_order_qty,
 			frappe.get_precision("Sales Order Item", "work_order_qty"),
 		)
-		return bundle_qty.get((self.doc.sales_order, self.doc.sales_order_item), 0)
+		return bundle_qty.get((self.doc.sales_order, bundle_line), 0)
 
 	def update_work_order_qty_in_combined_so(self):
 		total_bundle_qty = self._total_bundle_qty()

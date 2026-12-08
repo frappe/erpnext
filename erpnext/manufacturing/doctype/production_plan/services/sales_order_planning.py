@@ -5,7 +5,7 @@
 
 import frappe
 from frappe import _
-from frappe.query_builder.functions import IfNull, Sum
+from frappe.query_builder.functions import Coalesce, IfNull, Sum
 from frappe.utils import flt, now_datetime
 from pypika.terms import ExistsCriterion
 
@@ -489,24 +489,30 @@ def get_covered_bundle_qty(sales_orders, get_component_qty, precision):
 
 
 def get_bundle_component_work_order_qty(so_items):
-	"""Qty submitted Work Orders count against each Sales Order line, by production item."""
+	"""Qty submitted Work Orders count against each Sales Order line, by production item.
+
+	A Work Order made from the Sales Order for a bundle component links to its Packed Item."""
 	if not so_items:
 		return {}
 
 	wo = frappe.qb.DocType("Work Order")
 	plan_item = frappe.qb.DocType("Production Plan Item")
+	pi = frappe.qb.DocType("Packed Item")
+	so_item = Coalesce(pi.parent_detail_docname, wo.sales_order_item)
 	rows = (
 		frappe.qb.from_(wo)
 		.left_join(plan_item)
 		.on(plan_item.name == wo.production_plan_item)
-		.select(wo.sales_order_item, wo.production_item, Sum(qty_against_sales_order(wo, plan_item)))
+		.left_join(pi)
+		.on((pi.name == wo.sales_order_item) & (pi.parent == wo.sales_order))
+		.select(so_item, wo.production_item, Sum(qty_against_sales_order(wo, plan_item)))
 		.where(
-			wo.sales_order_item.isin(so_items)
+			so_item.isin(so_items)
 			& (IfNull(wo.sales_order, "") != "")
 			& (IfNull(wo.production_plan_sub_assembly_item, "") == "")
 			& (wo.docstatus == 1)
 		)
-		.groupby(wo.sales_order_item, wo.production_item)
+		.groupby(so_item, wo.production_item)
 	).run()
 	return {(so_item, item_code): flt(qty) for so_item, item_code, qty in rows}
 
