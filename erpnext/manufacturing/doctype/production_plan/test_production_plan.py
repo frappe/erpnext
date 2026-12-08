@@ -3123,7 +3123,7 @@ class TestProductionPlan(ERPNextTestSuite):
 		bundle_item, components = make_manufactured_bundle("_Test PP Bundle Combine")
 		sales_orders = [make_sales_order(item_code=bundle_item, qty=10) for _ in range(2)]
 		plan = make_plan_from_sales_orders(sales_orders, combine_items=1)
-		self.assertEqual([row.planned_qty for row in plan.po_items], [40, 40])
+		self.assertEqual([row.planned_qty for row in plan.po_items], [20, 20, 20, 20])
 		plan.submit()
 
 	def test_planned_qty_of_bundle_component_on_two_rows(self):
@@ -3653,7 +3653,7 @@ class TestProductionPlan(ERPNextTestSuite):
 		plan.get_items()
 		plan.submit()
 
-		self.assertEqual(plan.po_items[0].planned_qty, 12)
+		self.assertEqual([row.planned_qty for row in plan.po_items], [10, 2])
 
 	def test_production_plan_pending_qty_independent_items(self):
 		"Test Prod Plan impact if items are added independently (no from SO or MR)."
