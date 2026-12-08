@@ -168,6 +168,7 @@ erpnext.buying = {
 				if (!frappe.meta.has_field(this.frm.doc.doctype, "billing_address")) return;
 
 				frappe.call({
+					type: "GET",
 					method: "erpnext.setup.doctype.company.company.get_billing_shipping_address",
 					args: {
 						name: this.frm.doc.company,
@@ -396,6 +397,7 @@ erpnext.buying = {
 
 				if (row.manufacturer) {
 					frappe.call({
+						type: "GET",
 						method: "erpnext.stock.doctype.item_manufacturer.item_manufacturer.get_item_manufacturer_part_no",
 						args: {
 							item_code: row.item_code,
@@ -528,6 +530,7 @@ erpnext.buying = {
 
 erpnext.buying.link_to_mrs = function (frm) {
 	frappe.call({
+		type: "QUERY",
 		method: "erpnext.buying.utils.get_linked_material_requests",
 		args: {
 			items: frm.doc.items.map((item) => item.item_code),

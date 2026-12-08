@@ -7,8 +7,12 @@ erpnext.PointOfSale.Controller = class {
 	}
 
 	fetch_opening_entry() {
-		return frappe.call("erpnext.selling.page.point_of_sale.point_of_sale.check_opening_entry", {
-			user: frappe.session.user,
+		return frappe.call({
+			method: "erpnext.selling.page.point_of_sale.point_of_sale.check_opening_entry",
+			type: "GET",
+			args: {
+				user: frappe.session.user,
+			},
 		});
 	}
 

@@ -502,6 +502,7 @@ frappe.ui.form.on("Payment Entry", {
 		const { company, payment_type } = frm.doc;
 		for (const account_type of ["Bank", "Cash"]) {
 			const { message } = await frappe.call({
+				type: "GET",
 				method: "erpnext.accounts.doctype.journal_entry.journal_entry.get_default_bank_cash_account",
 				args: { company, account_type, fetch_balance: 0 },
 			});
@@ -640,6 +641,7 @@ frappe.ui.form.on("Payment Entry", {
 		}
 
 		frappe.call({
+			type: "GET",
 			method: "erpnext.accounts.doctype.payment_entry.payment_entry.get_party_balance",
 			args: {
 				company: frm.doc.company,
