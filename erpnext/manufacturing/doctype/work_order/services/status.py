@@ -522,8 +522,14 @@ class StatusService:
 		return flt(result[0][0]) if result else 0
 
 	def update_work_order_qty_in_sales_orders(self):
-		if self.doc.production_plan and frappe.db.exists(
-			"Production Plan Item Reference", {"parent": self.doc.production_plan}
+		# a plan row that kept its Sales Order has no references
+		has_own_order = self.doc.production_plan_item and frappe.db.get_value(
+			"Production Plan Item", self.doc.production_plan_item, "sales_order"
+		)
+		if (
+			not has_own_order
+			and self.doc.production_plan
+			and frappe.db.exists("Production Plan Item Reference", {"parent": self.doc.production_plan})
 		):
 			self.update_work_order_qty_in_combined_so()
 		else:
@@ -541,7 +547,9 @@ class StatusService:
 			"Sales Order Item",
 			self.doc.sales_order_item,
 			"work_order_qty",
-			flt(work_order_qty / total_bundle_qty, 2),
+			flt(
+				work_order_qty / total_bundle_qty, frappe.get_precision("Sales Order Item", "work_order_qty")
+			),
 		)
 
 	def _sales_order_work_order_qty(self):
