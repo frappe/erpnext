@@ -279,7 +279,13 @@ class POSClosingEntry(StatusUpdater):
 			consolidate_pos_invoices(closing_entry=self)
 
 	def can_retry(self):
-		return self.status == "Failed" or self.is_stuck_in_queue()
+		if self.status == "Failed":
+			return True
+		# Locking read: the merge job may have finished after this entry was loaded.
+		return (
+			self.is_stuck_in_queue()
+			and frappe.db.get_value("POS Closing Entry", self.name, "status", for_update=True) == "Queued"
+		)
 
 	def is_stuck_in_queue(self):
 		# A killed worker skips the job's except block, so the status stays Queued with no job behind it.
