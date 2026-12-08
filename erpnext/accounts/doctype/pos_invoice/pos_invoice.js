@@ -362,6 +362,11 @@ erpnext.selling.POSInvoiceController = class POSInvoiceController extends erpnex
 		});
 		return data;
 	}
+
+	async calculate_taxes_and_totals(update_paid_amount) {
+		await super.calculate_taxes_and_totals(update_paid_amount);
+		erpnext.loyalty.show_on_form_later(this.frm);
+	}
 };
 
 frappe.ui.form.set_controller("POS Invoice", erpnext.selling.POSInvoiceController);
@@ -496,4 +501,11 @@ frappe.ui.form.on("Sales Invoice Payment", {
 			},
 		});
 	},
+});
+
+frappe.ui.form.on("POS Invoice", {
+	refresh: (frm) => erpnext.loyalty.show_on_form_later(frm),
+	customer: (frm) => erpnext.loyalty.show_on_form_later(frm),
+	posting_date: (frm) => erpnext.loyalty.show_on_form_later(frm),
+	loyalty_amount: (frm) => erpnext.loyalty.show_on_form_later(frm),
 });

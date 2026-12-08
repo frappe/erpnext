@@ -33,22 +33,11 @@ class LoyaltyService:
 		redeemed_amount = cint(doc.loyalty_amount) if doc.redeem_loyalty_points else 0
 		current_amount = flt(doc.grand_total) - redeemed_amount
 		eligible_amount = current_amount - returned_amount
-		lp_details = get_loyalty_program_details_with_points(
-			doc.customer,
-			company=doc.company,
-			current_transaction_amount=current_amount,
-			loyalty_program=doc.loyalty_program,
-			expiry_date=doc.posting_date,
-			include_expired_entry=True,
+		lp_details = get_earning_program(
+			doc.customer, doc.company, doc.loyalty_program, doc.posting_date, current_amount
 		)
-		if (
-			lp_details
-			# points of another company's program can never be redeemed
-			and lp_details.company == doc.company
-			and getdate(lp_details.from_date) <= getdate(doc.posting_date)
-			and (not lp_details.to_date or getdate(lp_details.to_date) >= getdate(doc.posting_date))
-		):
-			collection_factor = lp_details.collection_factor if lp_details.collection_factor else 1.0
+		if lp_details:
+			collection_factor = lp_details.collection_factor or 1.0
 			points_earned = cint(eligible_amount / collection_factor)
 
 			make_entry(
@@ -386,6 +375,26 @@ class LoyaltyService:
 		).run()
 
 		return abs(returned_amount[0][0]) if returned_amount[0][0] else 0
+
+
+def get_earning_program(customer, company, loyalty_program, posting_date, amount):
+	"""Return the program details, with the tier that this amount reaches, if a sale on this date earns points."""
+	lp_details = get_loyalty_program_details_with_points(
+		customer,
+		company=company,
+		current_transaction_amount=amount,
+		loyalty_program=loyalty_program,
+		expiry_date=posting_date,
+		include_expired_entry=True,
+	)
+	if (
+		lp_details
+		# points of another company's program can never be redeemed
+		and lp_details.company == company
+		and getdate(lp_details.from_date) <= getdate(posting_date)
+		and (not lp_details.to_date or getdate(lp_details.to_date) >= getdate(posting_date))
+	):
+		return lp_details
 
 
 def get_loyalty_programs(customer: str, company: str | None = None) -> list:

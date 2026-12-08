@@ -340,13 +340,24 @@ def get_redeemable_points(customer, loyalty_program, company, date) -> float:
 
 
 def validate_points_not_held_by_orders(ref_doc, points_to_redeem, available_points, own_orders):
+	held_points = get_points_held_by_orders(ref_doc.customer, ref_doc.company, own_orders)
+	free_points = cint(max(available_points - held_points, 0))
+	if points_to_redeem > free_points:
+		frappe.throw(
+			_(
+				"Only {0} Loyalty Points of Customer {1} can be redeemed. Open Shopping Cart orders hold {2} points."
+			).format(free_points, ref_doc.customer, held_points)
+		)
+
+
+def get_points_held_by_orders(customer, company, own_orders=None) -> int:
 	so = frappe.qb.DocType("Sales Order")
 	query = (
 		frappe.qb.from_(so)
 		.select(so.loyalty_points)
 		.where(
-			(so.customer == ref_doc.customer)
-			& (so.company == ref_doc.company)
+			(so.customer == customer)
+			& (so.company == company)
 			& (so.order_type == "Shopping Cart")
 			& (so.docstatus == 1)
 			& (so.per_billed == 0)
@@ -358,11 +369,4 @@ def validate_points_not_held_by_orders(ref_doc, points_to_redeem, available_poin
 	if own_orders:
 		query = query.where(so.name.notin(list(own_orders)))
 
-	held_points = sum(cint(row[0]) for row in query.run())
-	free_points = cint(max(available_points - held_points, 0))
-	if points_to_redeem > free_points:
-		frappe.throw(
-			_(
-				"Only {0} Loyalty Points of Customer {1} can be redeemed. Open Shopping Cart orders hold {2} points."
-			).format(free_points, ref_doc.customer, held_points)
-		)
+	return sum(cint(row[0]) for row in query.run())
