@@ -383,7 +383,7 @@ class SellingController(StockController):
 			if name:
 				sources.setdefault(doctype, set()).add(name)
 
-		if self.get("is_return"):
+		if self.get("is_return") or self.get("is_debit_note"):
 			add(self.doctype, self.get("return_against"))
 		add(self.doctype, self.get("amended_from"))
 
