@@ -585,24 +585,13 @@ frappe.ui.form.on("Bank Statement Import", {
 			return;
 		}
 
-		frappe.call({
-			method: "frappe.client.get_count",
-			type: "QUERY",
-			args: {
-				doctype: "Data Import Log",
-				filters: {
-					data_import: frm.doc.name,
-				},
-			},
-			callback: function (r) {
-				let count = r.message;
-				if (count < 5000) {
-					frm.trigger("render_import_log");
-				} else {
-					frm.toggle_display("import_log_section", false);
-					frm.add_custom_button(__("Export Import Log"), () => frm.trigger("export_import_log"));
-				}
-			},
+		frappe.db.count("Data Import Log", { filters: { data_import: frm.doc.name } }).then((count) => {
+			if (count < 5000) {
+				frm.trigger("render_import_log");
+			} else {
+				frm.toggle_display("import_log_section", false);
+				frm.add_custom_button(__("Export Import Log"), () => frm.trigger("export_import_log"));
+			}
 		});
 	},
 });

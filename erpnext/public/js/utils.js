@@ -699,16 +699,15 @@ $.extend(erpnext.utils, {
 		set_amount();
 		if (!category) return;
 
-		// a save waits for this call, and the callback runs before the save goes on
+		// a save waits for this call, and the callback runs before the save goes on;
+		// frappe.db.get_value would run it in a later promise, after the save resumes
 		frappe.call({
-			method: "frappe.client.get_value",
-			args: {
-				doctype: "Tax Withholding Category",
-				filters: { name: category },
-				fieldname: "round_off_tax_amount",
-			},
+			url: "/api/v2/document/Tax%20Withholding%20Category",
+			type: "GET",
+			api_version: "v2",
+			args: { fields: ["round_off_tax_amount"], filters: { name: category }, limit: 1 },
 			callback: (r) => {
-				const flag = cint(r.message?.round_off_tax_amount);
+				const flag = cint(r.data[0]?.round_off_tax_amount);
 				if (flag === round_off[category]) return;
 
 				round_off[category] = flag;
@@ -1482,15 +1481,10 @@ $(document).on("app_ready", function () {
 					frm.doc.service_level_agreement &&
 					["First Response Due", "Resolution Due"].includes(frm.doc.agreement_status)
 				) {
-					frappe.call({
-						method: "frappe.client.get",
-						type: "GET",
-						args: {
-							doctype: "Service Level Agreement",
-							name: frm.doc.service_level_agreement,
-						},
-						callback: function (data) {
-							let statuses = data.message.pause_sla_on;
+					frappe.db
+						.get_doc("Service Level Agreement", frm.doc.service_level_agreement)
+						.then((sla) => {
+							let statuses = sla.pause_sla_on;
 							const hold_statuses = [];
 							$.each(statuses, (_i, entry) => {
 								hold_statuses.push(entry.status);
@@ -1515,10 +1509,9 @@ $(document).on("app_ready", function () {
 										"</div>"
 								);
 							} else {
-								set_time_to_resolve_and_response(frm, data.message.apply_sla_for_resolution);
+								set_time_to_resolve_and_response(frm, sla.apply_sla_for_resolution);
 							}
-						},
-					});
+						});
 				} else if (frm.doc.service_level_agreement) {
 					frm.dashboard.clear_headline();
 
