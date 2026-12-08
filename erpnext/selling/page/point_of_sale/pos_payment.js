@@ -38,6 +38,7 @@ erpnext.PointOfSale.Payment = class {
 						</div>
 					</div>
 				</div>
+				<div class="loyalty-summary text-muted mb-2" style="display: none"></div>
 				<div class="totals-section">
 					<div class="totals"></div>
 				</div>
@@ -367,6 +368,7 @@ erpnext.PointOfSale.Payment = class {
 	bind_loyalty_amount_event(frm) {
 		const formatted_currency = format_currency(frm.doc.loyalty_amount, frm.doc.currency);
 		this.$payment_modes.find(`.loyalty-amount-amount`).html(formatted_currency);
+		if (this.$component.is(":visible")) this.render_loyalty_summary();
 	}
 
 	setup_listener_for_payments() {
@@ -474,6 +476,7 @@ erpnext.PointOfSale.Payment = class {
 		this.make_invoice_field_dialog();
 		this.update_totals_section();
 		this.focus_on_default_mop();
+		this.render_loyalty_summary();
 	}
 
 	after_render() {
@@ -675,6 +678,13 @@ erpnext.PointOfSale.Payment = class {
 
 		this.highlight_selected_mode();
 		// this.render_add_payment_method_dom();
+	}
+
+	render_loyalty_summary() {
+		const doc = this.events.get_frm().doc;
+		erpnext.loyalty.render(this.$component.find(".loyalty-summary"), doc, (summary) => {
+			this["loyalty-amount_control"]?.set_value(summary.max_amount);
+		});
 	}
 
 	// runs when the cashier leaves the tile: the number pad builds an amount one key at a time

@@ -1,0 +1,111 @@
+# Copyright (c) 2026, Frappe Technologies Pvt. Ltd. and Contributors
+# License: GNU General Public License v3. See license.txt
+
+import frappe
+from frappe import _
+from frappe.utils import cint, flt, getdate, today
+
+from erpnext.accounts.doctype.loyalty_point_entry.loyalty_point_entry import (
+	NO_EXPIRY_DATE,
+	get_unused_lots,
+)
+from erpnext.accounts.doctype.loyalty_program.loyalty_program import (
+	get_loyalty_details,
+	get_loyalty_program_details_with_points,
+	get_points_held_by_orders,
+	is_loyalty_program_enabled,
+)
+from erpnext.accounts.doctype.sales_invoice.services.loyalty import (
+	get_earning_program,
+	get_loyalty_programs,
+)
+
+
+@frappe.whitelist()
+def get_loyalty_summary(doc: str | dict) -> dict:
+	"""Return the points to show on a draft sale, or on a draft or submitted return."""
+	doc = frappe._dict(frappe.parse_json(doc))
+	if doc.doctype not in ("Sales Invoice", "POS Invoice"):
+		frappe.throw(_("Not permitted"), frappe.PermissionError)
+
+	frappe.has_permission(doc.doctype, "read", throw=True)
+	if not doc.customer:
+		return {}
+
+	frappe.has_permission("Customer", doc=doc.customer, throw=True)
+	if cint(doc.is_return) or cint(doc.docstatus):
+		return {}
+
+	return get_sale_summary(doc)
+
+
+def get_sale_summary(doc) -> dict:
+	program = doc.loyalty_program or get_only_program(doc.customer, doc.company)
+	if not (program and is_loyalty_program_enabled()):
+		return {}
+
+	program = frappe.get_cached_doc("Loyalty Program", program)
+	if program.company != doc.company:
+		return {}
+
+	posting_date = doc.posting_date or today()
+	lots = get_unused_lots(
+		from_date=posting_date, customer=doc.customer, loyalty_program=program.name, company=doc.company
+	)
+	balance = get_loyalty_details(doc.customer, program.name, posting_date, doc.company)
+	# the same limit that validate_loyalty_points applies
+	points = cint(max(min(flt(balance.get("loyalty_points")), sum(lot.points_left for lot in lots)), 0))
+	max_points = get_max_points(doc, points, flt(program.conversion_factor))
+	tier = get_loyalty_program_details_with_points(
+		doc.customer, program.name, company=doc.company, include_expired_entry=True
+	).tier_name
+
+	return {
+		"points": points,
+		"value": flt(points * flt(program.conversion_factor)),
+		"tier": tier,
+		"max_points": max_points,
+		"max_amount": flt(max_points * flt(program.conversion_factor)),
+		"conversion_factor": program.conversion_factor,
+		"points_to_earn": get_points_to_earn(doc, program.name, posting_date),
+		**get_next_expiry(lots, points),
+	}
+
+
+def get_only_program(customer: str, company: str) -> str | None:
+	programs = get_loyalty_programs(customer, company=company)
+	return programs[0] if len(programs) == 1 else None
+
+
+def get_next_expiry(lots: list, points: int) -> dict:
+	expiring = [lot for lot in lots if getdate(lot.expiry_date) != getdate(NO_EXPIRY_DATE)]
+	if not (expiring and points):
+		return {}
+
+	expiry_date = expiring[0].expiry_date
+	expiring_points = sum(lot.points_left for lot in expiring if lot.expiry_date == expiry_date)
+	return {"expiry_date": expiry_date, "expiring_points": min(cint(expiring_points), points)}
+
+
+def get_max_points(doc, points: int, conversion_factor: float) -> int:
+	if conversion_factor <= 0:
+		return 0
+
+	own_orders = {row.get("sales_order") for row in doc.get("items") or [] if row.get("sales_order")}
+	free_points = points - get_points_held_by_orders(doc.customer, doc.company, own_orders)
+	payable = flt(doc.rounded_total or doc.grand_total) - flt(doc.total_advance) - flt(doc.write_off_amount)
+	# flt first: 0.30 / 0.10 is just short of 3
+	return max(min(free_points, cint(flt(payable / conversion_factor, 6))), 0)
+
+
+def get_points_to_earn(doc, loyalty_program: str, posting_date) -> int:
+	if cint(doc.dont_create_loyalty_points):
+		return 0
+
+	redeemed_amount = cint(doc.loyalty_amount) if cint(doc.redeem_loyalty_points) else 0
+	amount = flt(doc.grand_total) - redeemed_amount
+	lp_details = get_earning_program(doc.customer, doc.company, loyalty_program, posting_date, amount)
+	if not lp_details:
+		return 0
+
+	return max(cint(amount / (lp_details.collection_factor or 1.0)), 0)

@@ -748,6 +748,11 @@ erpnext.accounts.SalesInvoiceController = class SalesInvoiceController extends (
 			frm: this.frm,
 		});
 	}
+
+	async calculate_taxes_and_totals(update_paid_amount) {
+		await super.calculate_taxes_and_totals(update_paid_amount);
+		erpnext.loyalty.show_on_form_later(this.frm);
+	}
 };
 
 frappe.ui.form.set_controller("Sales Invoice", erpnext.accounts.SalesInvoiceController);
@@ -1293,3 +1298,10 @@ var select_loyalty_program = function (frm, loyalty_programs) {
 
 	dialog.show();
 };
+
+frappe.ui.form.on("Sales Invoice", {
+	refresh: (frm) => erpnext.loyalty.show_on_form_later(frm),
+	customer: (frm) => erpnext.loyalty.show_on_form_later(frm),
+	posting_date: (frm) => erpnext.loyalty.show_on_form_later(frm),
+	loyalty_amount: (frm) => erpnext.loyalty.show_on_form_later(frm),
+});
