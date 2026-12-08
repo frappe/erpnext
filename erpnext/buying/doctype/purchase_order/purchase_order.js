@@ -679,7 +679,7 @@ erpnext.buying.PurchaseOrderController = class PurchaseOrderController extends (
 						reference_doctype: me.frm.doctype,
 						reference_name: me.frm.docname,
 						content: __(reason_for_hold),
-						comment_email: frappe.session.user,
+						comment_email: frappe.session.user_email,
 						comment_by: frappe.session.user_fullname,
 					},
 					callback: function (r) {
