@@ -4,7 +4,7 @@
 
 import frappe
 from frappe import _
-from frappe.utils import cint, flt
+from frappe.utils import cint, flt, get_link_to_form
 
 from erpnext.accounts.default_accounts import (
 	COST_OF_GOODS_SOLD,
@@ -13,7 +13,10 @@ from erpnext.accounts.default_accounts import (
 )
 from erpnext.accounts.utils import pre_submit_validation
 from erpnext.controllers.selling_controller import SellingController
-from erpnext.stock.doctype.delivery_note.services.billing_status import BillingStatusService
+from erpnext.stock.doctype.delivery_note.services.billing_status import (
+	BillingStatusService,
+	get_rate_adjustment_debit_notes,
+)
 from erpnext.stock.doctype.delivery_note.services.packing import PackingService
 from erpnext.stock.doctype.packed_item.packed_item import make_packing_list
 from erpnext.stock.utils import get_bin_qty_map
@@ -420,6 +423,7 @@ class DeliveryNote(SellingController):
 	def validate_references(self):
 		self.validate_sales_order_references()
 		self.validate_sales_invoice_references()
+		self.validate_rate_adjustment_references()
 
 	def validate_sales_order_references(self):
 		self._validate_dependent_item_fields(
@@ -433,6 +437,21 @@ class DeliveryNote(SellingController):
 		self._validate_dependent_item_fields(
 			"against_sales_invoice", "si_detail", _("References to Sales Invoices are Incomplete")
 		)
+
+	def validate_rate_adjustment_references(self):
+		"""A rate adjustment debit note moves no goods, so nothing is delivered against it."""
+		invoices = {d.against_sales_invoice for d in self.items if d.against_sales_invoice}
+		if self.is_return or not invoices:
+			return
+
+		rate_adjustments = get_rate_adjustment_debit_notes(invoices)
+		for d in self.items:
+			if d.against_sales_invoice in rate_adjustments:
+				frappe.throw(
+					_("Row #{0}: Cannot make a Delivery Note against rate adjustment debit note {1}").format(
+						d.idx, get_link_to_form("Sales Invoice", d.against_sales_invoice)
+					)
+				)
 
 	def _validate_dependent_item_fields(self, field_a: str, field_b: str, error_title: str):
 		errors = []

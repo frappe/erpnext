@@ -513,6 +513,16 @@ def is_rate_adjustment_debit_note(invoice):
 	return (invoice.is_debit_note == 1) & (IfNull(invoice.return_against, "") != "")
 
 
+def get_rate_adjustment_debit_notes(invoices: set[str]) -> list[str]:
+	"""Rate adjustment debit notes among the given Sales Invoices."""
+	si = frappe.qb.DocType("Sales Invoice")
+	return (
+		frappe.qb.from_(si)
+		.select(si.name)
+		.where(si.name.isin(list(invoices)) & is_rate_adjustment_debit_note(si))
+	).run(pluck=True)
+
+
 def bills_no_qty(invoice) -> bool:
 	"""Whether a Sales Invoice is a rate adjustment debit note or a credit note of one."""
 	if invoice.is_return and invoice.return_against and not invoice.is_debit_note:
