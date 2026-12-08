@@ -6481,6 +6481,7 @@ class TestWorkOrder(ERPNextTestSuite):
 		transfer_supplied_items(sco, {row.name: 10 for row in sco.supplied_items}, is_return=True)
 		self.assertEqual(update_and_get_reservation(), [("Reserved", 0)])
 
+	@ERPNextTestSuite.change_settings("Buying Settings", {"allow_multiple_items": 1})
 	@ERPNextTestSuite.change_settings(
 		"Stock Settings", {"enable_stock_reservation": 1, "allow_negative_stock": 0}
 	)
