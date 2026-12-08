@@ -546,6 +546,7 @@ erpnext.buying.PurchaseOrderController = class PurchaseOrderController extends (
 			__("Update Rate as per Last Purchase"),
 			function () {
 				frappe.call({
+					type: "QUERY",
 					method: "get_last_purchase_rate",
 					doc: me.frm.doc,
 					callback: function (r, rt) {

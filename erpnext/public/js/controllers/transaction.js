@@ -2882,11 +2882,15 @@ erpnext.TransactionController = class TransactionController extends erpnext.taxe
 
 		return Promise.all(
 			templates.map((tax_template) =>
-				frappe.xcall("erpnext.stock.get_item_details.get_item_tax_map", {
-					doc,
-					tax_template,
-					as_json: true,
-				})
+				frappe.xcall(
+					"erpnext.stock.get_item_details.get_item_tax_map",
+					{
+						doc,
+						tax_template,
+						as_json: true,
+					},
+					"GET"
+				)
 			)
 		)
 			.then((item_tax_rates) => {
