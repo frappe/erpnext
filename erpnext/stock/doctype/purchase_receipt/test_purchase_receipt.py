@@ -10176,6 +10176,39 @@ class TestPurchaseReceipt(ERPNextTestSuite):
 
 		self.assertEqual(self.get_provisional_balance(receipt.name, invoice.name), 0)
 
+	def test_invoice_after_a_legacy_receipt_owned_provisional_reversal(self):
+		from erpnext.accounts.doctype.purchase_invoice.test_purchase_invoice import (
+			setup_provisional_accounting,
+			toggle_provisional_accounting_setting,
+		)
+
+		setup_provisional_accounting()
+		self.addCleanup(toggle_provisional_accounting_setting)
+		receipt = make_purchase_receipt(item_code="_Test Non Stock Item", qty=10, rate=200)
+		first_invoice = make_purchase_invoice(receipt.name)
+		first_invoice.items[0].qty = 5
+		first_invoice.submit()
+
+		# Older versions posted the invoice's reversal under the receipt
+		gle = frappe.qb.DocType("GL Entry")
+		(
+			frappe.qb.update(gle)
+			.set(gle.voucher_type, "Purchase Receipt")
+			.set(gle.voucher_no, receipt.name)
+			.where(
+				(gle.voucher_no == first_invoice.name)
+				& ((gle.account == "Provision Account - _TC") | (gle.against == "Provision Account - _TC"))
+			)
+		).run()
+
+		second_invoice = make_purchase_invoice(receipt.name)
+		second_invoice.submit()
+
+		self.assertEqual(second_invoice.items[0].qty, 5)
+		self.assertEqual(
+			self.get_provisional_balance(receipt.name, first_invoice.name, second_invoice.name), 0
+		)
+
 	def test_receipt_repost_keeps_invoice_provisional_reversal(self):
 		from erpnext.accounts.doctype.purchase_invoice.test_purchase_invoice import (
 			setup_provisional_accounting,

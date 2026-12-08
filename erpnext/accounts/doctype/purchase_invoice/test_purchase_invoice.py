@@ -2417,18 +2417,35 @@ class TestPurchaseInvoice(ERPNextTestSuite, StockTestMixin):
 		self.assertAlmostEqual(get_provision_reversal(second.name), 223.215, delta=0.01)
 		self.assertEqual(get_provision_balance(pr.name, first.name, second.name), 0)
 
+	def test_provisional_accounting_entry_with_invoices_submitted_in_reverse_order(self):
+		pr = make_provisional_receipt_with_tax_included_in_rate()
+		older = make_provisional_invoice_from_receipt(pr, qty=5, submit=False)
+		newer = make_provisional_invoice_from_receipt(pr, qty=5, submit=False)
+		newer.submit()
+		older.submit()
+
+		self.assertEqual(get_provision_balance(pr.name, older.name, newer.name), 0)
+
 	def test_provisional_accounting_entry_reverses_the_amount_the_receipt_booked(self):
 		pr = make_provisional_receipt_with_tax_included_in_rate()
 
 		# A receipt submitted before provisioning the net amount booked the gross amount
-		frappe.db.sql(
-			"""update `tabGL Entry`
-			set debit = if(debit > 0, 500, 0), credit = if(credit > 0, 500, 0),
-				debit_in_account_currency = if(debit_in_account_currency > 0, 500, 0),
-				credit_in_account_currency = if(credit_in_account_currency > 0, 500, 0)
-			where voucher_type = 'Purchase Receipt' and voucher_no = %s""",
-			pr.name,
-		)
+		for gle in frappe.get_all(
+			"GL Entry",
+			filters={"voucher_type": "Purchase Receipt", "voucher_no": pr.name},
+			fields=["name", "debit", "credit"],
+		):
+			debit, credit = (500 if gle.debit else 0), (500 if gle.credit else 0)
+			frappe.db.set_value(
+				"GL Entry",
+				gle.name,
+				{
+					"debit": debit,
+					"credit": credit,
+					"debit_in_account_currency": debit,
+					"credit_in_account_currency": credit,
+				},
+			)
 
 		pi = make_provisional_invoice_from_receipt(pr)
 		self.assertEqual(get_provision_reversal(pi.name), 500)
@@ -4924,7 +4941,7 @@ def make_provisional_receipt_with_tax_included_in_rate():
 	return pr
 
 
-def make_provisional_invoice_from_receipt(pr, qty=None):
+def make_provisional_invoice_from_receipt(pr, qty=None, submit=True):
 	pi = create_purchase_invoice_from_receipt(pr.name)
 	pi.set_posting_time = 1
 	pi.posting_date = add_days(pr.posting_date, 1)
@@ -4932,7 +4949,8 @@ def make_provisional_invoice_from_receipt(pr, qty=None):
 	if qty:
 		pi.items[0].qty = qty
 	pi.save()
-	pi.submit()
+	if submit:
+		pi.submit()
 	return pi
 
 
