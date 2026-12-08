@@ -19,8 +19,8 @@ export function status_groups(work, statuses = []) {
 	return groups;
 }
 
-/** A top-level parent task, shown as a card header when grouped by parent task. */
-export const is_card_parent = (task) => Boolean(task.is_group && !task.parent_task);
+/** A top-level parent task, shown as a group label when grouped by parent task. */
+export const is_group_parent = (task) => Boolean(task.is_group && !task.parent_task);
 
 /** Each top-level parent's done/total and people on open tasks, in one pass. Skips cancelled tasks. */
 function phase_stats(tasks) {
@@ -44,34 +44,34 @@ const by_plan = (a, b) =>
 
 /**
  * One group per top-level parent task, in plan order, then "No parent task". While searching, a
- * card shows its matching tasks, or all of them when the parent task itself matches.
+ * group shows its matching tasks, or all of them when the parent task itself matches.
  */
 export function parent_groups(tasks, rows, text = "") {
 	const found = (task) => matches_search(task, text);
 	const stats = phase_stats(tasks);
-	// rows by card, in order
-	const in_cards = new Map();
+	// rows by group, in order
+	const in_groups = new Map();
 	const loose = [];
 	for (const task of rows) {
 		if (!task.top_parent) {
 			if (found(task)) loose.push(task);
-		} else if (in_cards.has(task.top_parent)) {
-			in_cards.get(task.top_parent).push(task);
+		} else if (in_groups.has(task.top_parent)) {
+			in_groups.get(task.top_parent).push(task);
 		} else {
-			in_cards.set(task.top_parent, [task]);
+			in_groups.set(task.top_parent, [task]);
 		}
 	}
 	const groups = tasks
-		.filter(is_card_parent)
+		.filter(is_group_parent)
 		.sort(by_plan)
 		.map((phase) => {
-			const in_card = in_cards.get(phase.name) || [];
+			const in_group = in_groups.get(phase.name) || [];
 			const { done, total, people } = stats.get(phase.name) || NO_TASKS;
 			return {
 				key: phase.name,
 				label: phase.subject || phase.name,
 				phase,
-				items: found(phase) ? in_card : in_card.filter(found),
+				items: found(phase) ? in_group : in_group.filter(found),
 				done,
 				total,
 				people: [...people],

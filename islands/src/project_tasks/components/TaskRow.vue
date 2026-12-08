@@ -13,7 +13,7 @@ import StatusChip from "./StatusChip.vue";
 const props = defineProps({
 	task: { type: Object, required: true },
 	columns: { type: Array, required: true },
-	// lines titles up with a group card's label
+	// lines titles up with a group's label
 	indent: { type: Number, default: 0 },
 });
 
