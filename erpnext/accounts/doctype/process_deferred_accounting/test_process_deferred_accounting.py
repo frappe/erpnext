@@ -14,6 +14,7 @@ from erpnext.accounts.doctype.sales_invoice.test_sales_invoice import (
 	check_gl_entries,
 	create_sales_invoice,
 )
+from erpnext.accounts.utils import FiscalYearError
 from erpnext.stock.doctype.item.test_item import create_item
 from erpnext.tests.utils import ERPNextTestSuite
 
@@ -195,6 +196,18 @@ class TestProcessDeferredAccounting(ERPNextTestSuite):
 				pda = make_process_deferred_accounting(process_type, "_Test Company", account=account)
 
 				self.assertRaises(frappe.ValidationError, pda.insert)
+
+	def test_date_outside_fiscal_year_is_rejected(self):
+		# No Fiscal Year covers 2010
+		pda = frappe.get_doc(
+			doctype="Process Deferred Accounting",
+			posting_date="2019-01-31",
+			start_date="2010-12-01",
+			end_date="2019-01-31",
+			type="Expense",
+			company="_Test Company",
+		)
+		self.assertRaises(FiscalYearError, pda.insert)
 
 	def test_revenue_account_filter_books_only_invoices_of_the_company(self):
 		account = create_deferred_account("Income", "_Test Company 1", "Current Liabilities - _TC1")
