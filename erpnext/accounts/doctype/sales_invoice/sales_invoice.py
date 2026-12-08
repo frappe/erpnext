@@ -333,6 +333,7 @@ class SalesInvoice(SellingController):
 		self.check_sales_order_on_hold_or_close("sales_order")
 		self.validate_debit_to_acc()
 		self.validate_debit_note_with_update_stock()
+		self.validate_rate_adjustment_links()
 		self.clear_unallocated_advances("Sales Invoice Advance", "advances")
 		FixedAssetService(self).validate_fixed_asset()
 		FixedAssetService(self).set_income_account_for_fixed_assets()
@@ -1090,6 +1091,28 @@ class SalesInvoice(SellingController):
 				),
 				title=_("Invalid Configuration"),
 			)
+
+	def validate_rate_adjustment_links(self):
+		"""Rate adjustment rows may only link the order and delivery items of the original invoice."""
+		if not (self.is_debit_note and self.return_against):
+			return
+
+		links = {"so_detail": "sales_order", "dn_detail": "delivery_note"}
+		original_rows = frappe.get_all(
+			"Sales Invoice Item", filters={"parent": self.return_against}, fields=list(links)
+		)
+		original_links = {(field, row[field]) for row in original_rows for field in links}
+		for d in self.items:
+			for field, parent_field in links.items():
+				if d.get(field) and (field, d.get(field)) not in original_links:
+					frappe.throw(
+						_("Row #{0}: the item of {1} {2} is not on the original invoice {3}").format(
+							d.idx,
+							_(d.meta.get_label(parent_field)),
+							frappe.bold(d.get(parent_field)),
+							get_link_to_form("Sales Invoice", self.return_against),
+						)
+					)
 
 	def validate_dropship_item(self):
 		"""If items are drop shipped, stock cannot be updated."""
