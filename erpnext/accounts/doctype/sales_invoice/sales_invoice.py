@@ -1201,7 +1201,7 @@ class SalesInvoice(SellingController):
 		return self._enable_discount_accounting
 
 	def update_billing_status_in_dn(self, update_modified=True):
-		if (self.is_return and not self.update_billed_amount_in_delivery_note) or bills_no_qty(self):
+		if self.is_return and not self.update_billed_amount_in_delivery_note:
 			return
 
 		updated_delivery_notes = []
@@ -1215,7 +1215,8 @@ class SalesInvoice(SellingController):
 					update_modified=update_modified,
 				)
 				updated_delivery_notes.append(d.delivery_note)
-			elif d.so_detail:
+			if d.so_detail:
+				# Adds what the Sales Order billed directly to its Delivery Note rows.
 				updated_delivery_notes += update_billed_amount_based_on_so(d.so_detail, update_modified)
 
 		updated_delivery_notes = set(updated_delivery_notes)
