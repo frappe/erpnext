@@ -51,18 +51,11 @@ frappe.ui.form.on("POS Closing Entry", {
 					)
 				);
 
-<<<<<<< HEAD
-			$("#jump_to_error").on("click", (e) => {
-				e.preventDefault();
-				frappe.utils.scroll_to(cur_frm.get_field("error_message").$wrapper, true, 30);
-			});
-=======
 				$("#jump_to_error").on("click", (e) => {
 					e.preventDefault();
 					frappe.utils.scroll_to(frm.get_field("error_message").$wrapper, true, 30);
 				});
 			}
->>>>>>> f94797a (fix(pos): allow retry and cancel of pos closing entry stuck in queued)
 
 			frm.add_custom_button(__("Retry"), function () {
 				frm.call("retry", {}, () => {
