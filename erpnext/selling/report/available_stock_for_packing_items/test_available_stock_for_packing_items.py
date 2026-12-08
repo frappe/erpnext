@@ -61,8 +61,8 @@ class TestAvailableStockForPackingItems(ERPNextTestSuite):
 	def make_active_bundle(self, parent, components):
 		"""components: list of (item_code, qty_per_bundle). Submitted => is_active, docstatus 1."""
 		bundle = frappe.get_doc({"doctype": "Product Bundle", "new_item_code": parent})
-		for item_code, qty in components:
-			bundle.append("items", {"item_code": item_code, "qty": qty})
+		for item_code, qty, *uom in components:
+			bundle.append("items", {"item_code": item_code, "qty": qty, "uom": uom[0] if uom else None})
 		bundle.insert()
 		bundle.submit()
 		return bundle
@@ -122,6 +122,22 @@ class TestAvailableStockForPackingItems(ERPNextTestSuite):
 
 		rows = self.report_rows_for(parent)
 
+		self.assertEqual(len(rows), 1)
+		self.assertEqual(flt(rows[0][5]), 2.0)
+
+	def test_component_qty_is_converted_to_stock_uom(self):
+		comp_a = make_item(
+			f"_Test Packing Component {random_string(10)}",
+			{"is_stock_item": 1, "stock_uom": "Nos"},
+			uoms=[{"uom": "Box", "conversion_factor": 12}],
+		).name
+		parent = self.make_bundle_parent()
+
+		# 1 Box + 2 Nos = 14 Nos per bundle, 28 / 14 = 2
+		self.set_bin_projected_qty(comp_a, WAREHOUSE, 28)
+		self.make_active_bundle(parent, [(comp_a, 1, "Box"), (comp_a, 2, "Nos")])
+
+		rows = self.report_rows_for(parent)
 		self.assertEqual(len(rows), 1)
 		self.assertEqual(flt(rows[0][5]), 2.0)
 
