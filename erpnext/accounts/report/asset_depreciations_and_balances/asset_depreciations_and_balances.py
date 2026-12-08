@@ -7,11 +7,7 @@ from frappe import _
 from frappe.query_builder.functions import IfNull, Sum
 from frappe.utils import add_days, flt, formatdate
 
-<<<<<<< HEAD
-=======
-from erpnext.accounts.default_accounts import DEPRECIATION_EXPENSE, get_default_account
 from erpnext.accounts.report.trial_balance.trial_balance import validate_company_permission
->>>>>>> 860c6f6 (fix: check company permission in reports filtered by company)
 from erpnext.accounts.report.utils import validate_date_range
 
 DISPOSAL_VALUE_FIELDS = {
