@@ -1300,15 +1300,7 @@ class update_entries_after:
 		self._sle_batch.update({row.name: row for row in get_sle_entries_by_names(missing)})
 		self._sle_batch = {name: self._sle_batch[name] for name in names if name in self._sle_batch}
 
-		if sle := self._sle_batch.pop(queued_sle.name, None):
-			return sle
-
-		sle = get_renamed_sle(queued_sle)
-		# a deleted entry can match another entry with the same key, which is reposted only once
-		if sle and sle.name in self.distinct_sles:
-			return None
-
-		return sle
+		return self._sle_batch.pop(queued_sle.name, None)
 
 	def sort_sles(self, sles):
 		return sorted(
@@ -1432,7 +1424,7 @@ class update_entries_after:
 		if not frappe.in_test:
 			# To maintain the state of the reposting, so if timeout happens, it can be resumed from the last posted voucher
 			frappe.db.commit()  # nosemgrep
-			# the commit released the prefetched rows' locks, so they may be renamed or cancelled now
+			# the commit released the prefetched rows' locks, so they may be cancelled now
 			self._sle_batch = {}
 
 		release_reposting_memory()
@@ -2984,37 +2976,6 @@ def get_sle_entries_by_names(names):
 		{"names": names},
 		as_dict=1,
 	)
-
-
-def get_renamed_sle(queued_sle):
-	"""Fetch and lock a queued entry that `rename_gle_sle_docs` renamed after it was queued."""
-	sle = frappe.qb.DocType("Stock Ledger Entry")
-	rows = (
-		frappe.qb.from_(sle)
-		.select(sle.star, sle.posting_datetime.as_("timestamp"))
-		.where(
-			(sle.item_code == queued_sle.item_code)
-			& (sle.warehouse == queued_sle.warehouse)
-			& (sle.posting_datetime == queued_sle.posting_datetime)
-			& (sle.creation == queued_sle.creation)
-		)
-		.for_update()
-		.run(as_dict=True)
-	)
-	active_rows = [row for row in rows if not row.is_cancelled]
-	if not active_rows or any(row.name == queued_sle.name for row in rows):
-		# the entry was cancelled after it was queued
-		return None
-
-	if len(rows) > 1:
-		# the rename keeps no link to the old name, so a tie cannot be broken safely
-		frappe.throw(
-			_(
-				"Cannot repost renamed Stock Ledger Entry {0}: {1} entries have the same item, warehouse, posting datetime and creation"
-			).format(queued_sle.name, len(rows))
-		)
-
-	return active_rows[0]
 
 
 def get_sle_by_voucher_detail_no(voucher_detail_no):
