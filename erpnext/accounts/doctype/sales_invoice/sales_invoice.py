@@ -1129,6 +1129,7 @@ class SalesInvoice(SellingController):
 		if not self.is_debit_note or self.is_return:
 			return
 
+		self.set_po_nos(for_validate=True)
 		for d in self.items:
 			d.sales_order = d.so_detail = d.delivery_note = d.dn_detail = None
 
