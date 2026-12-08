@@ -286,7 +286,11 @@ class SalesOrderSourcingService:
 
 	def _apply_combined_refs(self, refs):
 		"""Clear the Sales Order and add references only on rows that combine several order lines."""
-		combined = {bom_no: ref for bom_no, ref in refs.items() if len(ref["so_details"]) > 1}
+		combined = {
+			bom_no: ref
+			for bom_no, ref in refs.items()
+			if len({detail["sales_order_item"] for detail in ref["so_details"]}) > 1
+		}
 		for po_item in self.doc.po_items:
 			ref = refs[po_item.bom_no]
 			po_item.planned_qty = ref["qty"]
