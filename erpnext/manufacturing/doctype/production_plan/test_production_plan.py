@@ -1104,14 +1104,13 @@ class TestProductionPlan(ERPNextTestSuite):
 
 		plan.submit()
 		plan.make_work_order()
-		self.assertEqual(
-			frappe.db.get_value(
-				"Work Order",
-				{"production_plan": plan.name, "production_item": single_order_item},
-				"sales_order",
-			),
-			second.name,
+		work_order = frappe.get_doc(
+			"Work Order", {"production_plan": plan.name, "production_item": single_order_item}
 		)
+		self.assertEqual(work_order.sales_order, second.name)
+		work_order.wip_warehouse = "Work In Progress - _TC"
+		work_order.submit()
+		self.assertEqual(frappe.db.get_value("Sales Order Item", second.items[1].name, "work_order_qty"), 2)
 
 	def test_draft_request_in_another_unit_counts_in_plan_units(self):
 		from erpnext.stock.doctype.item.test_item import make_item
