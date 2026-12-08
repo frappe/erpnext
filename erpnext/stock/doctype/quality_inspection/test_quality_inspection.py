@@ -846,7 +846,6 @@ class TestQualityInspectionJobCardReference(ERPNextTestSuite):
 				}
 			).insert()
 		item = create_item("_Test Item QI Finish")
-		item.db_set("quality_inspection_template", "_Test QI Template Finish")
 
 		qa = create_quality_inspection(
 			item_code=item.name,
@@ -856,18 +855,18 @@ class TestQualityInspectionJobCardReference(ERPNextTestSuite):
 			readings=[
 				dict(parameter, reading_value="Scratched", manual_inspection=1, status="Rejected"),
 			],
-			do_not_submit=True,
+			do_not_save=True,
 		)
+		qa.quality_inspection_template = "_Test QI Template Finish"
+		qa.save()
 
 		self.assertEqual(qa.readings[0].status, "Rejected")
 		self.assertEqual(qa.status, "Rejected")
 
 	def test_job_card_qi_uses_criteria_of_its_own_template(self):
 		create_quality_inspection_parameter("Length")
-		item_template = make_qi_template("_Test QI Template Item Length", min_value=0, max_value=100)
 		operation_template = make_qi_template("_Test QI Template Operation Length", min_value=5, max_value=10)
 		item = create_item("_Test Item QI Template Length")
-		item.db_set("quality_inspection_template", item_template)
 
 		qa = frappe.get_doc(
 			{

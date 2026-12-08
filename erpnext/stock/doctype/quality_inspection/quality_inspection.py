@@ -176,7 +176,6 @@ class QualityInspection(UnitReadingsMixin, Document):
 				for d in parameters:
 					if reading.specification == d.specification:
 						reading.update(d)
-						reading.status = "Accepted"
 
 		if self.readings:
 			self.validate_reading_number_format()
