@@ -7219,7 +7219,7 @@ class TestSalesInvoice(ERPNextTestSuite):
 		from erpnext.selling.doctype.sales_order.mapper import make_delivery_note
 		from erpnext.selling.doctype.sales_order.test_sales_order import make_sales_order
 
-		so = make_sales_order(rate=450, qty=2)
+		so = make_sales_order(rate=450, qty=2, po_no="PO-RATE-ADJ")
 		dn = make_delivery_note(so.name)
 		dn.submit()
 		si = make_sales_invoice(dn.name)
@@ -7229,11 +7229,13 @@ class TestSalesInvoice(ERPNextTestSuite):
 		debit_note = frappe.copy_doc(si)
 		debit_note.is_debit_note = 1
 		debit_note.return_against = si.name
+		debit_note.po_no = None
 		debit_note.items[0].rate = debit_note.items[0].price_list_rate = 50
 		debit_note.items[0].discount_percentage = debit_note.items[0].discount_amount = 0
 		debit_note.submit()
 
 		self.assertFalse(debit_note.items[0].so_detail or debit_note.items[0].dn_detail)
+		self.assertEqual(debit_note.po_no, "PO-RATE-ADJ")
 		self.assertEqual(frappe.db.get_value("Sales Order Item", so.items[0].name, "billed_amt"), 450)
 		self.assertEqual(frappe.db.get_value("Delivery Note Item", dn.items[0].name, "billed_amt"), 450)
 
