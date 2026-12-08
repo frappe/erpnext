@@ -188,7 +188,8 @@
    "hidden": 1,
    "label": "Sales Order Item",
    "no_copy": 1,
-   "print_hide": 1
+   "print_hide": 1,
+   "search_index": 1
   },
   {
    "fieldname": "column_break_19",
@@ -241,7 +242,7 @@
  "idx": 1,
  "istable": 1,
  "links": [],
- "modified": "2026-10-27 12:00:00.000000",
+ "modified": "2026-12-08 12:00:00.000000",
  "modified_by": "Administrator",
  "module": "Manufacturing",
  "name": "Production Plan Item",
