@@ -79,6 +79,7 @@ class BankClearance(Document):
 		frappe.get_doc("Account", self.account).check_permission("read")
 		if self.bank_account:
 			erpnext.require_permission("Bank Account", self.bank_account)
+			self.validate_account_of_bank_account()
 
 		entries = []
 
@@ -97,6 +98,19 @@ class BankClearance(Document):
 			)
 
 		return entries
+
+	def validate_account_of_bank_account(self):
+		# A company Bank Account owns exactly one ledger account, so filtering by
+		# that account returns only the entries of the selected Bank Account.
+		bank_account_ledger = frappe.db.get_value("Bank Account", self.bank_account, "account")
+		if bank_account_ledger != self.account:
+			frappe.throw(
+				_("Account {0} does not match the account {1} of Bank Account {2}").format(
+					frappe.bold(self.account),
+					frappe.bold(bank_account_ledger),
+					frappe.bold(self.bank_account),
+				)
+			)
 
 	@frappe.whitelist()
 	def update_clearance_date(self):
