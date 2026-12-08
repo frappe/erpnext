@@ -536,7 +536,7 @@ erpnext.buying = {
 
 erpnext.buying.link_to_mrs = function (frm) {
 	frappe.call({
-		type: "GET",
+		type: "QUERY",
 		method: "erpnext.buying.utils.get_linked_material_requests",
 		args: {
 			items: frm.doc.items.map((item) => item.item_code),
