@@ -1285,7 +1285,8 @@ erpnext.work_order = {
 					if (se_name) {
 						const source_qty = await frappe.xcall(
 							"erpnext.manufacturing.doctype.work_order.work_order.get_disassembly_available_qty",
-							{ stock_entry_name: se_name }
+							{ stock_entry_name: se_name },
+							"GET"
 						);
 						qty = Math.min(max_qty, source_qty);
 					}
