@@ -1716,8 +1716,14 @@ class WorkOrder(Document):
 			doc.update_bin_qty({d.item_code for d in self.required_items})
 
 	def update_work_order_qty_in_sales_orders(self):
-		if self.production_plan and frappe.db.exists(
-			"Production Plan Item Reference", {"parent": self.production_plan}
+		# a plan row that kept its Sales Order has no references
+		has_own_order = self.production_plan_item and frappe.db.get_value(
+			"Production Plan Item", self.production_plan_item, "sales_order"
+		)
+		if (
+			not has_own_order
+			and self.production_plan
+			and frappe.db.exists("Production Plan Item Reference", {"parent": self.production_plan})
 		):
 			self.update_work_order_qty_in_combined_so()
 		else:
@@ -1746,7 +1752,9 @@ class WorkOrder(Document):
 			"Sales Order Item",
 			self.sales_order_item,
 			"work_order_qty",
-			flt(work_order_qty / total_bundle_qty, 2),
+			flt(
+				work_order_qty / total_bundle_qty, frappe.get_precision("Sales Order Item", "work_order_qty")
+			),
 		)
 
 	def get_work_order_qty_against_sales_order(self):
