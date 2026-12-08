@@ -355,6 +355,7 @@ erpnext.company.get_purpose_options = function () {
 	if (!erpnext.company.purpose_options) {
 		erpnext.company.purpose_options = frappe.xcall(
 			"erpnext.accounts.default_accounts.get_purpose_options",
+			null,
 			"GET"
 >>>>>>> 2c855d5 (refactor: use GET / QUERY for endpoints that only read data)
 		);
