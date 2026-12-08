@@ -6742,6 +6742,41 @@ class TestDeliveryNote(ERPNextTestSuite):
 
 	def test_sdbnb_not_reversed_by_rate_adjustment_debit_note(self):
 		"""A debit note bills no qty, so the delivered cost moves only with the invoiced units."""
+		dn, si = self.make_half_invoiced_sdbnb_delivery()
+		debit_note = make_rate_adjustment_debit_note(si, rate=1)
+		debit_note.submit()
+		credit_note = make_invoice_return(debit_note.name)
+		credit_note.submit()
+		for note in (debit_note, credit_note):
+			self.assertFalse(
+				frappe.db.exists("GL Entry", {"voucher_no": note.name, "account": self.perpetual_account})
+			)
+
+		rest = make_sales_invoice(dn.name)
+		rest.submit()
+		vouchers = [("Delivery Note", dn.name)] + [("Sales Invoice", d.name) for d in (si, rest)]
+		sdbnb_balance = sum(
+			gle.debit - gle.credit
+			for voucher in vouchers
+			for gle in get_gl_entries(*voucher)
+			if gle.account == self.perpetual_account
+		)
+		self.assertEqual(sdbnb_balance, 0)
+
+	def test_credit_note_flagged_as_debit_note_is_rate_adjustment(self):
+		"""A return an API caller also flags as debit note bills no qty and moves no delivered cost."""
+		dn, si = self.make_half_invoiced_sdbnb_delivery()
+		note = make_invoice_return(si.name)
+		note.is_debit_note = 1
+		note.submit()
+
+		self.assertEqual(make_sales_invoice(dn.name).items[0].qty, 5)
+		self.assertFalse(
+			frappe.db.exists("GL Entry", {"voucher_no": note.name, "account": self.perpetual_account})
+		)
+
+	def make_half_invoiced_sdbnb_delivery(self):
+		"""Deliver 10 at 150 (valuation 100) in the SDBNB company and invoice 5 of them."""
 		self.get_perpetual_defaults()
 		item_code = make_item("SDBNB Rate Adjustment Item", properties={"is_stock_item": 1}).name
 		make_stock_entry(
@@ -6763,25 +6798,7 @@ class TestDeliveryNote(ERPNextTestSuite):
 		si = make_sales_invoice(dn.name)
 		si.items[0].qty = 5
 		si.submit()
-		debit_note = make_rate_adjustment_debit_note(si, rate=1)
-		debit_note.submit()
-		credit_note = make_invoice_return(debit_note.name)
-		credit_note.submit()
-		for note in (debit_note, credit_note):
-			self.assertFalse(
-				frappe.db.exists("GL Entry", {"voucher_no": note.name, "account": self.perpetual_account})
-			)
-
-		rest = make_sales_invoice(dn.name)
-		rest.submit()
-		vouchers = [("Delivery Note", dn.name)] + [("Sales Invoice", d.name) for d in (si, rest)]
-		sdbnb_balance = sum(
-			gle.debit - gle.credit
-			for voucher in vouchers
-			for gle in get_gl_entries(*voucher)
-			if gle.account == self.perpetual_account
-		)
-		self.assertEqual(sdbnb_balance, 0)
+		return dn, si
 
 
 def make_rate_adjustment_debit_note(si, rate):
