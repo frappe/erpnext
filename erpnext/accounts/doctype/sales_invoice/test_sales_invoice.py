@@ -1843,6 +1843,14 @@ class TestSalesInvoice(FrappeTestCase):
 				cr_note.submit()
 				self.assertEqual([d.sales_person for d in cr_note.sales_team], [sales_person])
 
+			with self.subTest("rate adjustment against the invoice is allowed"):
+				debit_note = make_sales_return(si.name)
+				debit_note.is_return = 0
+				debit_note.is_debit_note = 1
+				debit_note.items[0].qty = 1
+				debit_note.save()
+				self.assertEqual([d.sales_person for d in debit_note.sales_team], [sales_person])
+
 			with self.subTest("sales person newly assigned on the return is rejected"):
 				cr_note = make_sales_return(si.name)
 				cr_note.sales_team = []
