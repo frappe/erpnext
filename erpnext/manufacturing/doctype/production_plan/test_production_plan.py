@@ -3132,9 +3132,12 @@ class TestProductionPlan(ERPNextTestSuite):
 			frappe.db.get_value("Sales Order Item", sales_order.items[0].name, "production_plan_qty"), 10
 		)
 
+		self.assertIn(sales_order.name, get_open_sales_order_names(sales_order))
+
 		second_plan = make_plan_from_sales_orders([sales_order])
 		self.assertEqual([(row.item_code, row.planned_qty) for row in second_plan.po_items], [(component, 1)])
 		second_plan.submit()
+		self.assertNotIn(sales_order.name, get_open_sales_order_names(sales_order))
 
 	def test_bundle_line_with_work_order_is_not_deleted(self):
 		from erpnext.controllers.accounts_controller import update_child_qty_rate
@@ -7553,6 +7556,14 @@ def make_bundle_of_one_component(prefix, qty):
 	bundle_item = make_item(prefix, {"is_stock_item": 0}).name
 	make_product_bundle(parent=bundle_item, items=[component], qty=qty)
 	return bundle_item, component, bom.name
+
+
+def get_open_sales_order_names(sales_order):
+	"""Sales Orders that Get Sales Orders lists for the customer of `sales_order`."""
+	plan = frappe.new_doc("Production Plan")
+	plan.company = sales_order.company
+	plan.customer = sales_order.customer
+	return [row.name for row in get_sales_orders(plan)]
 
 
 def make_plan_from_sales_orders(sales_orders, combine_items=0):
