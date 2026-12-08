@@ -9,7 +9,7 @@ from frappe import _
 from frappe.query_builder import DocType
 from frappe.query_builder import functions as fn
 from frappe.query_builder.custom import ConstantColumn
-from frappe.utils import flt, get_user_display_id
+from frappe.utils import cint, flt, get_user_display_id
 
 from erpnext.accounts.doctype.pos_invoice_merge_log.pos_invoice_merge_log import (
 	consolidate_pos_invoices,
@@ -43,6 +43,8 @@ class POSClosingEntry(StatusUpdater):
 		company: DF.Link
 		error_message: DF.SmallText | None
 		grand_total: DF.Currency
+		loyalty_amount: DF.Currency
+		loyalty_points: DF.Int
 		net_total: DF.Currency
 		payment_reconciliation: DF.Table[POSClosingEntryDetail]
 		period_end_date: DF.Datetime
@@ -65,6 +67,12 @@ class POSClosingEntry(StatusUpdater):
 		self.fetch_invoice_type()
 		self.validate_pos_opening_entry()
 		self.validate_invoice_mode()
+		self.set_loyalty_totals()
+
+	def set_loyalty_totals(self):
+		invoices = [frappe._dict(doctype="POS Invoice", name=d.pos_invoice) for d in self.pos_invoices]
+		invoices += [frappe._dict(doctype="Sales Invoice", name=d.sales_invoice) for d in self.sales_invoices]
+		self.update(get_loyalty_totals(invoices))
 
 	def set_posting_date_and_time(self):
 		if not self.posting_date:
@@ -350,7 +358,12 @@ def get_invoices(start: str | datetime, end: str | datetime, pos_profile: str, u
 
 	invoices = get_session_invoices(start, end, pos_profile, user)
 
-	return {"invoices": invoices, "payments": get_payments(invoices), "taxes": get_taxes(invoices)}
+	return {
+		"invoices": invoices,
+		"payments": get_payments(invoices),
+		"taxes": get_taxes(invoices),
+		"loyalty": get_loyalty_totals(invoices),
+	}
 
 
 def get_session_invoices(start, end, pos_profile, user):
@@ -360,6 +373,26 @@ def get_session_invoices(start, end, pos_profile, user):
 
 	query = query.orderby(query.timestamp)
 	return query.run(as_dict=1)
+
+
+def get_loyalty_totals(invoices):
+	"""Points are not a mode of payment, so they have no row in the payment reconciliation."""
+	totals = {"loyalty_amount": 0, "loyalty_points": 0}
+	for doctype in ("POS Invoice", "Sales Invoice"):
+		names = [d.name for d in invoices if d.doctype == doctype]
+		if not names:
+			continue
+
+		invoice = DocType(doctype)
+		amount, points = (
+			frappe.qb.from_(invoice)
+			.select(fn.Sum(invoice.loyalty_amount), fn.Sum(invoice.loyalty_points))
+			.where(invoice.name.isin(names) & (invoice.redeem_loyalty_points == 1))
+		).run()[0]
+		totals["loyalty_amount"] += flt(amount)
+		totals["loyalty_points"] += cint(points)
+
+	return totals
 
 
 def get_payments(invoices):
