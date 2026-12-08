@@ -494,7 +494,7 @@ class PurchaseInvoiceGLComposer(BaseGLComposer):
 		pr_items = frappe.get_all(
 			"Purchase Receipt Item",
 			filters={"parent": ("in", linked_purchase_receipts)},
-			fields=["name", "provisional_expense_account", "qty", "base_rate", "rate"],
+			fields=["name", "provisional_expense_account", "qty", "base_rate", "net_rate"],
 		)
 		default_provisional_account = get_default_account(doc.company, PROVISIONAL, required=True)
 		provisional_accounts = {
@@ -518,7 +518,7 @@ class PurchaseInvoiceGLComposer(BaseGLComposer):
 				"provisional_account": item.provisional_expense_account or default_provisional_account,
 				"qty": item.qty,
 				"base_rate": item.base_rate,
-				"rate": item.rate,
+				"net_rate": item.net_rate,
 				"has_provisional_entry": item.name in rows_with_provisional_entries,
 			}
 
@@ -541,7 +541,8 @@ class PurchaseInvoiceGLComposer(BaseGLComposer):
 					self.doc.posting_date,
 					pr_item.get("provisional_account"),
 					reverse=1,
-					item_amount=(min(item.qty, pr_item.get("qty")) * pr_item.get("rate")) * conversion_rate,
+					item_amount=(min(item.qty, pr_item.get("qty")) * pr_item.get("net_rate"))
+					* conversion_rate,
 				)
 			return
 

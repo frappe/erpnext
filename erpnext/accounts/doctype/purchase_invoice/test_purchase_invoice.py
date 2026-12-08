@@ -2379,6 +2379,54 @@ class TestPurchaseInvoice(ERPNextTestSuite, StockTestMixin):
 			voucher_type="Purchase Receipt",
 		)
 
+	def test_provisional_accounting_entry_with_tax_included_in_rate(self):
+		setup_provisional_accounting()
+
+		pr = make_purchase_receipt(
+			item_code="_Test Non Stock Item", posting_date=add_days(nowdate(), -2), qty=10, do_not_save=1
+		)
+		pr.append(
+			"taxes",
+			{
+				"charge_type": "On Net Total",
+				"account_head": "_Test Account Service Tax - _TC",
+				"cost_center": "_Test Cost Center - _TC",
+				"description": "Service Tax",
+				"rate": 12,
+				"included_in_print_rate": 1,
+			},
+		)
+		pr.submit()
+
+		self.assertEqual(pr.grand_total, 500)
+		self.assertEqual(pr.items[0].base_net_amount, 446.43)
+
+		pi = create_purchase_invoice_from_receipt(pr.name)
+		pi.set_posting_time = 1
+		pi.posting_date = add_days(pr.posting_date, 1)
+		pi.items[0].expense_account = "Cost of Goods Sold - _TC"
+		pi.save()
+		pi.submit()
+
+		# The receipt provisions the amount without tax, as the invoice books it
+		expected_gle_for_purchase_receipt = [
+			["_Test Account Cost for Goods Sold - _TC", 446.43, 0, pr.posting_date],
+			["Provision Account - _TC", 0, 446.43, pr.posting_date],
+		]
+		check_gl_entries(
+			self, pr.name, expected_gle_for_purchase_receipt, pr.posting_date, voucher_type="Purchase Receipt"
+		)
+
+		# and the invoice reverses the same amount
+		expected_gle = [
+			["_Test Account Service Tax - _TC", 53.57, 0, pi.posting_date],
+			["Cost of Goods Sold - _TC", 446.43, 0, pi.posting_date],
+			["Creditors - _TC", 0, 500, pi.posting_date],
+			["_Test Account Cost for Goods Sold - _TC", 0, 446.43, pi.posting_date],
+			["Provision Account - _TC", 446.43, 0, pi.posting_date],
+		]
+		check_gl_entries(self, pi.name, expected_gle, pi.posting_date)
+
 	def test_provisional_accounting_entry_for_over_billing(self):
 		setup_provisional_accounting()
 
