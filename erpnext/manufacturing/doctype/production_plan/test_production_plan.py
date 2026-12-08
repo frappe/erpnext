@@ -679,20 +679,22 @@ class TestProductionPlan(ERPNextTestSuite):
 		pln.reload()
 		pln.cancel()
 
+	@ERPNextTestSuite.change_settings("Selling Settings", {"allow_multiple_items": 1})
 	def test_combined_plan_skips_references_of_items_without_default_bom(self):
 		item = "Test Production Item 1"
 		item_with_draft_bom = make_item("_Test PP Combine Item With Draft BOM", {"is_stock_item": 1}).name
 		make_bom(item=item_with_draft_bom, raw_materials=["Raw Material Item 1"], do_not_submit=True)
 		sales_order = make_sales_order(item_code=item, qty=5, do_not_submit=1)
-		sales_order.append(
-			"items",
-			{
-				"item_code": item_with_draft_bom,
-				"qty": 2,
-				"rate": 100,
-				"warehouse": sales_order.items[0].warehouse,
-			},
-		)
+		for item_code, qty in ((item, 3), (item_with_draft_bom, 2)):
+			sales_order.append(
+				"items",
+				{
+					"item_code": item_code,
+					"qty": qty,
+					"rate": 100,
+					"warehouse": sales_order.items[0].warehouse,
+				},
+			)
 		sales_order.submit()
 
 		pln = frappe.new_doc("Production Plan")
@@ -704,7 +706,7 @@ class TestProductionPlan(ERPNextTestSuite):
 
 		self.assertEqual(
 			[(row.sales_order_item, row.qty) for row in pln.prod_plan_references],
-			[(sales_order.items[0].name, 5)],
+			[(sales_order.items[0].name, 5), (sales_order.items[1].name, 3)],
 		)
 
 	def test_combining_fetched_items_keeps_sales_order_links(self):
@@ -1072,6 +1074,44 @@ class TestProductionPlan(ERPNextTestSuite):
 			self.assertEqual(
 				frappe.db.get_value("Sales Order Item", order.items[0].name, "production_plan_qty"), qty
 			)
+
+	def test_consolidated_plan_keeps_sales_order_on_rows_it_does_not_combine(self):
+		item = "Test Production Item 1"
+		single_order_item = make_item("_Test PP Single Order Item", {"is_stock_item": 1}).name
+		make_bom(item=single_order_item, raw_materials=["Raw Material Item 1"])
+		first = make_sales_order(item_code=item, qty=5)
+		second = make_sales_order(item_code=item, qty=3, do_not_submit=1)
+		second.append(
+			"items",
+			{"item_code": single_order_item, "qty": 2, "rate": 100, "warehouse": second.items[0].warehouse},
+		)
+		second.submit()
+
+		plan = frappe.new_doc("Production Plan")
+		plan.company = first.company
+		plan.get_items_from = "Sales Order"
+		plan.combine_items = 1
+		for order in (first, second):
+			plan.append("sales_orders", {"sales_order": order.name})
+		plan.get_items()
+
+		self.assertEqual(
+			{row.item_code: row.sales_order for row in plan.po_items},
+			{item: "", single_order_item: second.name},
+		)
+		raw_materials = get_items_for_material_requests(plan.as_dict())
+		self.assertFalse([row["sales_order"] for row in raw_materials if row["sales_order"]])
+		self.assertEqual(len(raw_materials), len({row["item_code"] for row in raw_materials}))
+
+		plan.submit()
+		plan.make_work_order()
+		work_order = frappe.get_doc(
+			"Work Order", {"production_plan": plan.name, "production_item": single_order_item}
+		)
+		self.assertEqual(work_order.sales_order, second.name)
+		work_order.wip_warehouse = "Work In Progress - _TC"
+		work_order.submit()
+		self.assertEqual(frappe.db.get_value("Sales Order Item", second.items[1].name, "work_order_qty"), 2)
 
 	def test_draft_request_in_another_unit_counts_in_plan_units(self):
 		from erpnext.stock.doctype.item.test_item import make_item
