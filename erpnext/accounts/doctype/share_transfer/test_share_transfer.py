@@ -179,8 +179,6 @@ class TestShareTransfer(ERPNextTestSuite):
 				adjacent.cancel()
 
 	def test_shareholders_stay_protected_after_buyback(self):
-		from frappe.client import set_value
-
 		for shareholder, from_no, to_no in (
 			("SH-00001", 1, 100),
 			("SH-00002", 101, 200),
@@ -217,7 +215,7 @@ class TestShareTransfer(ERPNextTestSuite):
 			for name in (company_shareholder.name, "SH-00001", "SH-00002", "SH-00003"):
 				shareholder = frappe.get_doc("Shareholder", name)
 				self.assertFalse(shareholder.share_balance)
-				set_value("Shareholder", name, "title", "Share Register")
+				frappe.set_value("Shareholder", name, "title", "Share Register")
 				for changes in (
 					{"is_company": 1 - shareholder.is_company},
 					{"company": "_Test Company 1"},
@@ -225,7 +223,7 @@ class TestShareTransfer(ERPNextTestSuite):
 				):
 					with self.subTest(shareholder=name, changes=changes):
 						with self.assertRaisesRegex(frappe.ValidationError, "Cannot change the company"):
-							set_value("Shareholder", name, changes)
+							frappe.set_value("Shareholder", name, changes)
 
 				shareholder.reload()
 				self.assertEqual(shareholder.company, "_Test Company")
