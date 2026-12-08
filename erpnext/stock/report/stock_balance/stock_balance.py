@@ -868,14 +868,12 @@ def filter_items_with_no_transactions(
 				"project",
 				"stock_uom",
 				"company",
+<<<<<<< HEAD
 				"opening_fifo_queue",
+=======
+				"val_rate",
+>>>>>>> 8a2f71a (refactor(stock): skip valuation rate with the other unrounded keys)
 			]:
-				continue
-
-			if key == "val_rate":
-				# Keep the full rate: rounding it to Float Precision turns a tiny rate into 0,
-				# and the per UOM rate is calculated from it. The column rounds it for display.
-				qty_dict[key] = flt(val)
 				continue
 
 			val = flt(val, float_precision)
