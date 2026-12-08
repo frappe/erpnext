@@ -207,6 +207,16 @@
   {
    "hidden": 0,
    "is_query_report": 1,
+   "label": "Loyalty Points Balance",
+   "link_count": 0,
+   "link_to": "Loyalty Points Balance",
+   "link_type": "Report",
+   "onboard": 0,
+   "type": "Link"
+  },
+  {
+   "hidden": 0,
+   "is_query_report": 1,
    "label": "Payment Terms Status for Sales Order",
    "link_count": 0,
    "link_to": "Payment Terms Status for Sales Order",
@@ -457,7 +467,7 @@
    "type": "Link"
   }
  ],
- "modified": "2026-12-08 13:42:49.207776",
+ "modified": "2026-12-08 13:46:45.343920",
  "modified_by": "Administrator",
  "module": "Selling",
  "module_onboarding": "Selling Onboarding",
