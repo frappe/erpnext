@@ -176,6 +176,15 @@ class PurchaseInvoice(BuyingController):
 		plc_conversion_rate: DF.Float
 		posting_date: DF.Date
 		posting_time: DF.Time | None
+		quality_status: DF.Literal[
+			"",
+			"Under Inspection",
+			"Awaiting Release",
+			"Partially Released",
+			"Released",
+			"Rejected",
+			"Inspection Completed",
+		]
 		price_list_currency: DF.Link | None
 		pricing_rules: DF.Table[PricingRuleDetail]
 		project: DF.Link | None
@@ -788,6 +797,7 @@ class PurchaseInvoice(BuyingController):
 
 	def before_submit(self):
 		self.create_remarks()
+		self.validate_quality_receipt_flows()
 
 	def on_submit(self):
 		super().on_submit()
@@ -839,6 +849,9 @@ class PurchaseInvoice(BuyingController):
 			if self.return_against:
 				frappe.get_doc(self.doctype, self.return_against).set_status(update=True)
 			self.refresh_subscription_status()
+
+		self.process_quality_control()
+		self.update_quality_receipt_flows()
 
 	def on_update_after_submit(self):
 		fields_to_check = [
@@ -908,6 +921,7 @@ class PurchaseInvoice(BuyingController):
 
 	def before_cancel(self):
 		super().before_cancel()
+		self.validate_quality_control_cancel()
 		if self.update_stock:
 			cancel_stock_reservation_entries(
 				from_voucher_type=self.doctype, from_voucher_no=self.name, notify=False
@@ -974,6 +988,8 @@ class PurchaseInvoice(BuyingController):
 			frappe.get_doc(self.doctype, self.return_against).set_status(update=True)
 
 		self.refresh_subscription_status()
+		self.cancel_quality_control()
+		self.update_quality_receipt_flows("on_cancel")
 
 	def update_project(self):
 		projects = {row.project or self.project for row in self.items}

@@ -31,6 +31,7 @@ frappe.ui.form.on("Subcontracting Receipt", {
 		frappe.dynamic_link = { doc: frm.doc, fieldname: "supplier", doctype: "Supplier" };
 
 		erpnext.toggle_serial_batch_fields(frm);
+		erpnext.utils.add_apply_inspection_outcome_button(frm);
 		erpnext.accounts.ledger_preview.show_accounting_ledger_preview(frm);
 		erpnext.accounts.ledger_preview.show_stock_ledger_preview(frm);
 
@@ -200,14 +201,7 @@ frappe.ui.form.on("Subcontracting Receipt", {
 	},
 
 	set_queries: (frm) => {
-		frm.set_query("set_warehouse", () => {
-			return {
-				filters: {
-					company: frm.doc.company,
-					is_group: 0,
-				},
-			};
-		});
+		frm.set_query("set_warehouse", () => erpnext.queries.warehouse(frm.doc));
 
 		frm.set_query("contact_person", erpnext.queries.contact_query);
 		frm.set_query("supplier_address", erpnext.queries.address_query);
@@ -215,15 +209,6 @@ frappe.ui.form.on("Subcontracting Receipt", {
 		frm.set_query("billing_address", erpnext.queries.company_address_query);
 
 		frm.set_query("shipping_address", erpnext.queries.company_address_query);
-
-		frm.set_query("rejected_warehouse", () => {
-			return {
-				filters: {
-					company: frm.doc.company,
-					is_group: 0,
-				},
-			};
-		});
 
 		frm.set_query("cost_center", (doc) => {
 			return {
@@ -241,28 +226,9 @@ frappe.ui.form.on("Subcontracting Receipt", {
 			};
 		});
 
-		frm.set_query("supplier_warehouse", () => {
-			return {
-				filters: {
-					company: frm.doc.company,
-					is_group: 0,
-				},
-			};
-		});
+		frm.set_query("supplier_warehouse", () => erpnext.queries.warehouse(frm.doc));
 
-		frm.set_query("warehouse", "items", () => ({
-			filters: {
-				company: frm.doc.company,
-				is_group: 0,
-			},
-		}));
-
-		frm.set_query("rejected_warehouse", "items", () => ({
-			filters: {
-				company: frm.doc.company,
-				is_group: 0,
-			},
-		}));
+		frm.set_query("warehouse", "items", () => erpnext.queries.warehouse(frm.doc));
 
 		frm.set_query("expense_account", "items", () => {
 			return {
@@ -327,11 +293,9 @@ frappe.ui.form.on("Subcontracting Receipt", {
 	},
 
 	setup_quality_inspection: (frm) => {
-		if (
-			!frm.is_new() &&
-			(frm.doc.docstatus === 0 || frm.doc.__onload?.allow_to_make_qc_after_submission) &&
-			!frm.doc.is_return
-		) {
+		// the controller handles every docstatus itself: the item dialog on
+		// drafts, the Quality Control Lot buttons on submitted receipts
+		if (!frm.is_new()) {
 			let transaction_controller = new erpnext.TransactionController({ frm: frm });
 			transaction_controller.setup_quality_inspection();
 		}

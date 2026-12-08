@@ -28,6 +28,9 @@ from erpnext.stock.serial_batch_bundle.availability.serial_nos import (
 	get_serial_nos_based_on_posting_date,
 )
 from erpnext.stock.serial_batch_identity import SerialBatchIdentity
+from erpnext.stock.services.quality_quarantine import (
+	block_stock_reconciliation_on_quality_warehouse,
+)
 from erpnext.stock.utils import (
 	_get_incoming_rate,
 	_get_stock_balance,
@@ -116,6 +119,8 @@ class StockReconciliation(StockController):
 		if self._action == "submit":
 			self.validate_reserved_stock()
 
+		block_stock_reconciliation_on_quality_warehouse(self)
+
 	def validate_adjustment_entry(self):
 		"""An Adjustment Entry resets each item-warehouse to its rows (erpnext.stock.valuation_adjustment),
 		so none of the counting a reconciliation does applies to it."""
@@ -132,6 +137,8 @@ class StockReconciliation(StockController):
 
 		if self._action == "submit":
 			self.validate_reserved_stock()
+
+		block_stock_reconciliation_on_quality_warehouse(self)
 
 	def on_update(self):
 		super().on_update()

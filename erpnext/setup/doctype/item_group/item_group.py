@@ -20,6 +20,9 @@ from erpnext.accounts.default_accounts import (
 	PURCHASE_EXPENSE,
 	PURCHASE_EXPENSE_CONTRA,
 )
+from erpnext.stock.doctype.item_quality_trigger.item_quality_trigger import (
+	validate_item_quality_triggers,
+)
 
 
 class ItemGroup(NestedSet):
@@ -32,6 +35,7 @@ class ItemGroup(NestedSet):
 		from frappe.types import DF
 
 		from erpnext.stock.doctype.item_default.item_default import ItemDefault
+		from erpnext.stock.doctype.item_quality_trigger.item_quality_trigger import ItemQualityTrigger
 		from erpnext.stock.doctype.item_tax.item_tax import ItemTax
 
 		image: DF.AttachImage | None
@@ -41,6 +45,7 @@ class ItemGroup(NestedSet):
 		lft: DF.Int
 		old_parent: DF.Link | None
 		parent_item_group: DF.Link | None
+		quality_triggers: DF.Table[ItemQualityTrigger]
 		rgt: DF.Int
 		taxes: DF.Table[ItemTax]
 	# end: auto-generated types
@@ -52,6 +57,7 @@ class ItemGroup(NestedSet):
 				self.parent_item_group = root
 		self.validate_item_group_defaults()
 		self.check_item_tax()
+		validate_item_quality_triggers(self)
 
 	def check_item_tax(self):
 		"""Check whether Tax Rate is not entered twice for same Tax Type"""

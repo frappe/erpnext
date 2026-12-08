@@ -77,6 +77,32 @@ frappe.ui.form.on("Item", {
 		frm.set_query("allowed_companies", () => ({
 			query: "erpnext.stock.doctype.company_restriction.company_restriction.company_query",
 		}));
+
+		frm.set_query("stock_entry_type", "quality_triggers", function () {
+			// a Quality Control Release is the outcome of an inspection, not a
+			// movement that can trigger one
+			return { filters: { purpose: ["!=", "Quality Control Release"] } };
+		});
+
+		frm.set_query("applicable_warehouse", "quality_triggers", function () {
+			// triggers scope to real, ordinary warehouses — quarantine and reject
+			// destinations are reached by the machinery, not by configuration
+			return {
+				filters: {
+					is_group: 0,
+					warehouse_type: ["not in", ["Quality", "Rejected"]],
+				},
+			};
+		});
+
+		frm.set_query("supplier", "quality_triggers", function () {
+			return { filters: { disabled: 0 } };
+		});
+
+		frm.set_query("customer", "quality_triggers", function () {
+			return { filters: { disabled: 0 } };
+		});
+
 		frm.add_fetch("attribute", "numeric_values", "numeric_values");
 		frm.add_fetch("attribute", "from_range", "from_range");
 		frm.add_fetch("attribute", "to_range", "to_range");
@@ -165,8 +191,23 @@ frappe.ui.form.on("Item", {
 		}
 	},
 
+	has_batch_no: function (frm) {
+		frm.trigger("toggle_periodic_retest_option");
+	},
+
+	toggle_periodic_retest_option: function (frm) {
+		// the re-test schedule lives on the batch: unbatched items keep the
+		// Transaction default, read-only
+		frm.fields_dict.quality_triggers?.grid.update_docfield_property(
+			"trigger_type",
+			"read_only",
+			cint(frm.doc.has_batch_no) ? 0 : 1
+		);
+	},
+
 	refresh: function (frm) {
 		frm.trigger("toggle_has_serial_batch_fields");
+		frm.trigger("toggle_periodic_retest_option");
 
 		if (frappe.defaults.get_default("item_naming_by") != "Naming Series" || frm.doc.variant_of) {
 			frm.toggle_display("naming_series", false);
@@ -1694,3 +1735,68 @@ function open_form(frm, doctype, child_doctype, parentfield) {
 		]);
 	});
 }
+
+function enforce_trigger_warehouse_role(cdt, cdn) {
+	// snap the role to the only valid direction for the combination; the
+	// server-side matrix remains the validating authority
+	const row = locals[cdt][cdn];
+	const single_direction = {
+		"Purchase Receipt": "Inbound",
+		"Purchase Invoice": "Inbound",
+		"Subcontracting Receipt": "Inbound",
+		"Goods Inward Note": "Inbound",
+	};
+
+	const snap = (role) => {
+		if (role && row.warehouse_role !== role) {
+			frappe.model.set_value(cdt, cdn, "warehouse_role", role);
+			frappe.show_alert({
+				message: __("Warehouse Role set to {0} — the only valid direction here.", [__(role)]),
+				indicator: "blue",
+			});
+		}
+	};
+
+	if (single_direction[row.document_type]) {
+		snap(single_direction[row.document_type]);
+		return;
+	}
+
+	if (row.document_type === "Stock Entry" && row.stock_entry_type) {
+		frappe.db.get_value("Stock Entry Type", row.stock_entry_type, "purpose").then((r) => {
+			snap(
+				{
+					"Material Receipt": "Inbound",
+					"Material Issue": "Outbound",
+					"Material Consumption for Manufacture": "Outbound",
+					"Send to Subcontractor": "Outbound",
+					"Receive from Customer": "Inbound",
+					"Subcontracting Return": "Inbound",
+					"Subcontracting Delivery": "Outbound",
+					"Return Raw Material to Customer": "Outbound",
+				}[r.message?.purpose]
+			);
+		});
+	}
+}
+
+frappe.ui.form.on("Item Quality Trigger", {
+	document_type(frm, cdt, cdn) {
+		const row = locals[cdt][cdn];
+		let role = null;
+		if (["Purchase Receipt", "Purchase Invoice", "Subcontracting Receipt"].includes(row.document_type)) {
+			role = "Inbound"; // the only valid direction
+		} else if (["Delivery Note", "Sales Invoice"].includes(row.document_type)) {
+			role = "Outbound"; // the default; Inbound inspects the customer return
+		}
+		frappe.model.set_value(cdt, cdn, "warehouse_role", role);
+	},
+
+	stock_entry_type(frm, cdt, cdn) {
+		enforce_trigger_warehouse_role(cdt, cdn);
+	},
+
+	warehouse_role(frm, cdt, cdn) {
+		enforce_trigger_warehouse_role(cdt, cdn);
+	},
+});

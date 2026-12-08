@@ -107,6 +107,15 @@ class DeliveryNote(SellingController):
 		po_no: DF.SmallText | None
 		posting_date: DF.Date
 		posting_time: DF.Time
+		quality_status: DF.Literal[
+			"",
+			"Under Inspection",
+			"Awaiting Release",
+			"Partially Released",
+			"Released",
+			"Rejected",
+			"Inspection Completed",
+		]
 		price_list_currency: DF.Link
 		pricing_rules: DF.Table[PricingRuleDetail]
 		print_without_amount: DF.Check
@@ -580,6 +589,11 @@ class DeliveryNote(SellingController):
 		self.make_gl_entries()
 		self.repost_future_sle_and_gle()
 		self.update_project_consumed_material_cost()
+		self.process_quality_control()
+
+	def before_cancel(self):
+		super().before_cancel()
+		self.validate_quality_control_cancel()
 
 	def on_cancel(self):
 		super().on_cancel()
@@ -612,6 +626,7 @@ class DeliveryNote(SellingController):
 		)
 
 		self.delete_auto_created_batches()
+		self.cancel_quality_control()
 
 	def check_credit_limit(self):
 		from erpnext.selling.doctype.customer.customer import (

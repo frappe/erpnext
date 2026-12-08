@@ -224,12 +224,7 @@ frappe.ui.form.on("Sales Order", {
 
 		frm.set_query("warehouse", "items", function (doc, cdt, cdn) {
 			let row = locals[cdt][cdn];
-			let query = {
-				filters: [
-					["Warehouse", "company", "in", ["", cstr(frm.doc.company)]],
-					["Warehouse", "is_group", "=", 0],
-				],
-			};
+			let query = erpnext.queries.source_warehouse(frm.doc);
 			if (row.item_code) {
 				query.query = "erpnext.controllers.queries.warehouse_query";
 				query.filters.push(["Bin", "item_code", "=", row.item_code]);

@@ -1,0 +1,107 @@
+{
+ "actions": [],
+ "autoname": "hash",
+ "creation": "2026-06-10 00:00:00.000000",
+ "doctype": "DocType",
+ "editable_grid": 1,
+ "engine": "InnoDB",
+ "field_order": [
+  "unit_no",
+  "serial_no",
+  "specification",
+  "value",
+  "reading_value",
+  "numeric",
+  "min_value",
+  "max_value",
+  "status",
+  "manual_inspection"
+ ],
+ "fields": [
+  {
+   "fieldname": "unit_no",
+   "fieldtype": "Int",
+   "in_list_view": 1,
+   "label": "Unit No",
+   "reqd": 1
+  },
+  {
+   "fieldname": "serial_no",
+   "fieldtype": "Link",
+   "in_list_view": 1,
+   "label": "Serial No",
+   "options": "Serial No"
+  },
+  {
+   "fieldname": "specification",
+   "fieldtype": "Link",
+   "in_list_view": 1,
+   "label": "Parameter",
+   "options": "Quality Inspection Parameter",
+   "reqd": 1
+  },
+  {
+   "depends_on": "eval:(!doc.manual_inspection && !doc.numeric)",
+   "description": "Expected value for non-numeric parameters.",
+   "fieldname": "value",
+   "fieldtype": "Data",
+   "label": "Acceptance Criteria Value"
+  },
+  {
+   "fieldname": "reading_value",
+   "fieldtype": "Data",
+   "in_list_view": 1,
+   "label": "Reading",
+   "depends_on": "eval:!doc.manual_inspection"
+  },
+  {
+   "default": "0",
+   "fieldname": "numeric",
+   "fieldtype": "Check",
+   "label": "Numeric",
+   "depends_on": "eval:!doc.manual_inspection"
+  },
+  {
+   "depends_on": "eval:(!doc.manual_inspection && doc.numeric)",
+   "fieldname": "min_value",
+   "fieldtype": "Float",
+   "label": "Minimum Value"
+  },
+  {
+   "depends_on": "eval:(!doc.manual_inspection && doc.numeric)",
+   "fieldname": "max_value",
+   "fieldtype": "Float",
+   "label": "Maximum Value"
+  },
+  {
+   "default": "Accepted",
+   "fieldname": "status",
+   "fieldtype": "Select",
+   "in_list_view": 1,
+   "label": "Status",
+   "options": "Accepted\nRejected",
+   "reqd": 1,
+   "read_only_depends_on": "eval:!doc.manual_inspection"
+  },
+  {
+   "default": "0",
+   "description": "Set the status manually.",
+   "fieldname": "manual_inspection",
+   "fieldtype": "Check",
+   "label": "Manual Inspection",
+   "in_list_view": 1,
+   "columns": 1
+  }
+ ],
+ "istable": 1,
+ "links": [],
+ "modified": "2026-06-10 00:00:00.000000",
+ "modified_by": "Administrator",
+ "module": "Stock",
+ "name": "Quality Inspection Reading Entry",
+ "owner": "Administrator",
+ "permissions": [],
+ "sort_field": "creation",
+ "sort_order": "DESC",
+ "states": []
+}

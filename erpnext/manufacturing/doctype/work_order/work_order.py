@@ -109,7 +109,6 @@ _BOM_OPERATION_FIELDS_FROM_WORK_ORDER = (
 	"hour_rate",
 	"sequence_id",
 	"batch_size",
-	"quality_inspection_required",
 )
 
 

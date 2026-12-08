@@ -5,6 +5,58 @@ frappe.provide("erpnext.accounts.dimensions");
 
 erpnext.landed_cost_taxes_and_charges.setup_triggers("Stock Entry");
 
+function set_warehouse_queries(frm) {
+	frm.set_query("from_warehouse", () => source_warehouse_query(frm));
+	frm.set_query("to_warehouse", () => target_warehouse_query(frm));
+	frm.set_query("t_warehouse", "items", () => target_warehouse_query(frm));
+
+	frm.set_query("s_warehouse", "items", function () {
+		// a Quality Control Release drains quarantine; everything else avoids it
+		if (frm.doc.purpose === "Quality Control Release") {
+			return {
+				filters: {
+					warehouse_type: "Quality",
+					is_group: 0,
+					company: frm.doc.company,
+				},
+			};
+		}
+		return source_warehouse_query(frm);
+	});
+}
+
+function target_warehouse_query(frm) {
+	if (frm.doc.purpose === "Material Transfer" && frm.doc.add_to_transit) {
+		return {
+			filters: {
+				warehouse_type: "Transit",
+				is_group: 0,
+				company: frm.doc.company,
+			},
+		};
+	}
+	// a Quality Control Release may also send rejected stock to a Rejected
+	// warehouse; everything else avoids quarantine
+	if (frm.doc.purpose === "Quality Control Release") {
+		return {
+			filters: {
+				warehouse_type: ["!=", "Quality"],
+				is_group: 0,
+				company: frm.doc.company,
+			},
+		};
+	}
+	return erpnext.queries.warehouse(frm.doc);
+}
+
+function source_warehouse_query(frm) {
+	const query = erpnext.queries.source_warehouse(frm.doc);
+	if (frm.__sample_retention_warehouse) {
+		query.filters.push(["Warehouse", "name", "!=", frm.__sample_retention_warehouse]);
+	}
+	return query;
+}
+
 frappe.ui.form.on("Stock Entry", {
 	setup: function (frm) {
 		frm.ignore_doctypes_on_cancel_all = ["Serial and Batch Bundle"];
@@ -67,6 +119,8 @@ frappe.ui.form.on("Stock Entry", {
 				},
 			};
 		});
+
+		set_warehouse_queries(frm);
 
 		frm.set_query("batch_no", "items", function (doc, cdt, cdn) {
 			let item = locals[cdt][cdn];
@@ -167,15 +221,17 @@ frappe.ui.form.on("Stock Entry", {
 	},
 
 	setup_quality_inspection: function (frm) {
-		frm.get_docfield("items", "quality_inspection").depends_on = (row) =>
-			frm.doc.inspection_required &&
-			erpnext.stock.row_requires_quality_inspection(frm.doc.purpose, row);
-
-		if (!frm.doc.inspection_required) {
-			return;
+		if (frm.doc.docstatus === 1 && frappe.model.can_create("Quality Inspection")) {
+			erpnext.utils.add_quality_control_lot_buttons(frm);
 		}
 
-		if (!frm.is_new() && frm.doc.docstatus === 0) {
+		// inspection requirements come from the item quality triggers
+		if (
+			!frm.is_new() &&
+			frm.doc.docstatus === 0 &&
+			frm.doc.purpose !== "Quality Control Release" &&
+			frappe.model.can_create("Quality Inspection")
+		) {
 			frm.add_custom_button(
 				__("Quality Inspection(s)"),
 				() => {
@@ -191,15 +247,13 @@ frappe.ui.form.on("Stock Entry", {
 		quality_inspection_field.get_route_options_for_new_doc = function (row) {
 			if (frm.is_new()) return {};
 			return {
-				inspection_type: erpnext.stock.is_incoming_qi_purpose(frm.doc.purpose)
-					? "Incoming"
-					: "Outgoing",
+				inspection_type: "Incoming",
 				reference_type: frm.doc.doctype,
 				reference_name: frm.doc.name,
 				child_row_reference: row.doc.name,
 				item_code: row.doc.item_code,
 				description: row.doc.description,
-				item_serial_no: row.doc.serial_no ? row.doc.serial_no.split("\n")[0] : null,
+				serial_no: row.doc.serial_no,
 				batch_no: row.doc.batch_no,
 			};
 		};
@@ -281,7 +335,11 @@ frappe.ui.form.on("Stock Entry", {
 		]);
 		erpnext.toggle_serial_batch_fields(frm);
 
-		if (!frm.doc.docstatus && !frm.doc.subcontracting_inward_order) {
+		if (
+			!frm.doc.docstatus &&
+			!frm.doc.subcontracting_inward_order &&
+			frm.doc.purpose !== "Quality Control Release"
+		) {
 			frm.trigger("validate_purpose_consumption");
 			frm.add_custom_button(
 				__("Material Request"),
@@ -1088,7 +1146,32 @@ frappe.ui.form.on("Stock Entry", {
 		erpnext.utils.get_address_display(frm, "target_warehouse_address", "target_address_display", false);
 	},
 
+	quality_control_lot: function (frm) {
+		// picking the lot on a hand-made release prefills what its verdicts
+		// allow out: the accepted quantity, its batch and exactly its serials
+		if (
+			!frm.doc.quality_control_lot ||
+			frm.doc.purpose !== "Quality Control Release" ||
+			frm.doc.docstatus !== 0
+		) {
+			return;
+		}
+		frappe
+			.xcall("erpnext.stock.services.quality_release.get_release_prefill_for_lot", {
+				lot_name: frm.doc.quality_control_lot,
+			})
+			.then((prefill) => {
+				if (frm.doc.company !== prefill.company) {
+					frm.set_value("company", prefill.company);
+				}
+				frm.clear_table("items");
+				frm.add_child("items", prefill.row);
+				frm.refresh_field("items");
+			});
+	},
+
 	add_to_transit: function (frm) {
+		// the target query itself branches on add_to_transit (set_warehouse_queries)
 		if (frm.doc.purpose == "Material Transfer") {
 			if (frm.doc.add_to_transit) {
 				frm.set_value("to_warehouse", "");
@@ -1393,44 +1476,20 @@ frappe.ui.form.on("Landed Cost Taxes and Charges", {
 erpnext.stock.StockEntry = class StockEntry extends erpnext.stock.StockController {
 	setup_warehouse_query() {
 		super.setup_warehouse_query();
-
-		const transit_warehouse_query = () => {
-			const filters = {
-				is_group: 0,
-				company: this.frm.doc.company,
-			};
-
-			if (this.frm.doc.purpose === "Material Transfer" && this.frm.doc.add_to_transit) {
-				filters["warehouse_type"] = "Transit";
-			}
-
-			return {
-				filters: filters,
-			};
-		};
-
-		this.frm.set_query("to_warehouse", transit_warehouse_query);
-		this.frm.set_query("t_warehouse", "items", transit_warehouse_query);
+		// the blanket warehouse query covers every Warehouse link on the form,
+		// clobbering the state-aware pickers registered in setup
+		set_warehouse_queries(this.frm);
 		this.set_source_warehouse_query();
 	}
 
 	set_source_warehouse_query() {
 		const company = this.frm.doc.company;
+		this.frm.__sample_retention_warehouse = null;
 		if (!company) return;
 
 		frappe.db.get_value("Company", company, "sample_retention_warehouse", (r) => {
 			if (this.frm.doc.company !== company) return;
-
-			const source_warehouse_query = () => {
-				const query = erpnext.queries.warehouse(this.frm.doc);
-				if (r?.sample_retention_warehouse) {
-					query.filters.push(["Warehouse", "name", "!=", r.sample_retention_warehouse]);
-				}
-				return query;
-			};
-
-			this.frm.set_query("from_warehouse", source_warehouse_query);
-			this.frm.set_query("s_warehouse", "items", source_warehouse_query);
+			this.frm.__sample_retention_warehouse = r?.sample_retention_warehouse;
 		});
 	}
 

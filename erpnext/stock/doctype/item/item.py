@@ -38,6 +38,9 @@ from erpnext.setup.utils import get_exchange_rate
 from erpnext.stock.doctype.item.item_search import queue_item
 from erpnext.stock.doctype.item.item_series import validate_item_series
 from erpnext.stock.doctype.item_default.item_default import ItemDefault
+from erpnext.stock.doctype.item_quality_trigger.item_quality_trigger import (
+	validate_item_quality_triggers,
+)
 from erpnext.stock.serial_batch_bundle import SerialBatchCreation
 from erpnext.stock.serial_batch_identity import SerialBatchIdentity
 from erpnext.stock.utils import get_valuation_method
@@ -72,6 +75,7 @@ class Item(Document):
 		from erpnext.stock.doctype.item_barcode.item_barcode import ItemBarcode
 		from erpnext.stock.doctype.item_customer_detail.item_customer_detail import ItemCustomerDetail
 		from erpnext.stock.doctype.item_default.item_default import ItemDefault
+		from erpnext.stock.doctype.item_quality_trigger.item_quality_trigger import ItemQualityTrigger
 		from erpnext.stock.doctype.item_reorder.item_reorder import ItemReorder
 		from erpnext.stock.doctype.item_supplier.item_supplier import ItemSupplier
 		from erpnext.stock.doctype.item_tax.item_tax import ItemTax
@@ -112,8 +116,6 @@ class Item(Document):
 		has_variants: DF.Check
 		image: DF.AttachImage | None
 		include_item_in_manufacturing: DF.Check
-		inspection_required_before_delivery: DF.Check
-		inspection_required_before_purchase: DF.Check
 		is_customer_provided_item: DF.Check
 		is_fixed_asset: DF.Check
 		is_grouped_asset: DF.Check
@@ -137,7 +139,7 @@ class Item(Document):
 		over_delivery_receipt_allowance: DF.Float
 		purchase_tax_withholding_category: DF.Link | None
 		purchase_uom: DF.Link | None
-		quality_inspection_template: DF.Link | None
+		quality_triggers: DF.Table[ItemQualityTrigger]
 		reorder_levels: DF.Table[ItemReorder]
 		restrict_to_companies: DF.Check
 		retain_sample: DF.Check
@@ -277,6 +279,7 @@ class Item(Document):
 		self.set_valuation_method_for_serial_no_wise_valuation()
 		self.validate_standard_cost_change()
 		self.validate_item_tax_net_rate_range()
+		validate_item_quality_triggers(self)
 
 		if not self.is_new():
 			self.old_item_group = frappe.db.get_value(self.doctype, self.name, "item_group")

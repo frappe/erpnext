@@ -164,6 +164,20 @@ $.extend(erpnext.queries, {
 			filters: [
 				["Warehouse", "company", "in", ["", cstr(doc.company)]],
 				["Warehouse", "is_group", "=", 0],
+				// quarantine is entered by routing and left by release/return,
+				// never by an ordinary pick
+				["Warehouse", "warehouse_type", "!=", "Quality"],
+			],
+		};
+	},
+
+	source_warehouse: function (doc) {
+		return {
+			filters: [
+				["Warehouse", "company", "in", ["", cstr(doc.company)]],
+				["Warehouse", "is_group", "=", 0],
+				// quarantine only leaves through a release or return
+				["Warehouse", "warehouse_type", "!=", "Quality"],
 			],
 		};
 	},

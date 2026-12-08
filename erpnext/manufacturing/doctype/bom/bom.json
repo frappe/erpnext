@@ -50,9 +50,6 @@
   "is_default",
   "allow_alternative_item",
   "is_phantom_bom",
-  "quality_inspection_section_break",
-  "inspection_required",
-  "quality_inspection_template",
   "default_warehouse_section",
   "default_source_warehouse",
   "default_target_warehouse",
@@ -205,23 +202,10 @@
   },
   {
    "default": "0",
-   "fieldname": "inspection_required",
-   "fieldtype": "Check",
-   "label": "Quality Inspection required"
-  },
-  {
-   "default": "0",
    "description": "Enable this to select an alternative material when the required item is unavailable.\n",
    "fieldname": "allow_alternative_item",
    "fieldtype": "Check",
    "label": "Allow alternative raw material"
-  },
-  {
-   "depends_on": "inspection_required",
-   "fieldname": "quality_inspection_template",
-   "fieldtype": "Link",
-   "label": "Quality Inspection Template",
-   "options": "Quality Inspection Template"
   },
   {
    "collapsible": 1,
@@ -573,12 +557,6 @@
    "fieldname": "more_info_tab",
    "fieldtype": "Tab Break",
    "label": "More Info"
-  },
-  {
-   "depends_on": "eval:!doc.is_phantom_bom",
-   "fieldname": "quality_inspection_section_break",
-   "fieldtype": "Section Break",
-   "label": "Quality Inspection"
   },
   {
    "fieldname": "production_item_tab",

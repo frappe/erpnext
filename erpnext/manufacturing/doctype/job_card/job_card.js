@@ -36,9 +36,7 @@ frappe.ui.form.on("Job Card", {
 		frm.events.set_company_filters(frm, "source_warehouse");
 		frm.events.set_company_filters(frm, "wip_warehouse");
 
-		frm.set_query("source_warehouse", "items", () => ({
-			filters: { company: frm.doc.company },
-		}));
+		frm.set_query("source_warehouse", "items", () => erpnext.queries.source_warehouse(frm.doc));
 
 		frm.set_indicator_formatter("sub_operation", (doc) => {
 			if (doc.status === "Pending") return "red";
@@ -683,9 +681,8 @@ frappe.ui.form.on("Job Card", {
 				reference_name: frm.doc.name,
 				item_code: frm.doc.production_item,
 				item_name: frm.doc.item_name,
-				item_serial_no: frm.doc.serial_no ? frm.doc.serial_no.split("\n")[0] : null,
+				serial_no: frm.doc.serial_no,
 				batch_no: frm.doc.batch_no,
-				quality_inspection_template: frm.doc.quality_inspection_template,
 			};
 		};
 	},

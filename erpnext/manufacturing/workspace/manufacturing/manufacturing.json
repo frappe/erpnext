@@ -22,7 +22,7 @@
    "hidden": 0,
    "is_query_report": 0,
    "label": "Production Reports",
-   "link_count": 13,
+   "link_count": 12,
    "onboard": 0,
    "type": "Card Break"
   },
@@ -142,16 +142,6 @@
    "label": "Cost of Poor Quality Report",
    "link_count": 0,
    "link_to": "Cost of Poor Quality Report",
-   "link_type": "Report",
-   "onboard": 0,
-   "type": "Link"
-  },
-  {
-   "hidden": 0,
-   "is_query_report": 1,
-   "label": "Quality Inspection Summary",
-   "link_count": 0,
-   "link_to": "Quality Inspection Summary",
    "link_type": "Report",
    "onboard": 0,
    "type": "Link"
@@ -385,7 +375,7 @@
    "type": "Link"
   }
  ],
- "modified": "2026-10-30 12:33:46.909819",
+ "modified": "2026-12-08 15:37:54.410253",
  "modified_by": "Administrator",
  "module": "Manufacturing",
  "module_onboarding": "Manufacturing Onboarding",
@@ -702,19 +692,6 @@
    "keep_closed": 0,
    "label": "Work Order Summary",
    "link_to": "Work Order Summary",
-   "link_type": "Report",
-   "open_in_new_tab": 0,
-   "show_arrow": 0,
-   "type": "Link"
-  },
-  {
-   "child": 1,
-   "collapsible": 1,
-   "default_workspace": 0,
-   "indent": 0,
-   "keep_closed": 0,
-   "label": "Quality Inspection Summary",
-   "link_to": "Quality Inspection Summary",
    "link_type": "Report",
    "open_in_new_tab": 0,
    "show_arrow": 0,

@@ -1649,6 +1649,315 @@ $.extend(erpnext.stock.utils, {
 	},
 });
 
+erpnext.utils.add_quality_control_lot_buttons = function (frm) {
+	// On a submitted source document, surface the Quality Control Lots it
+	// quarantined so the inspection can be created right from here.
+	frappe.db
+		.get_list("Quality Control Lot", {
+			filters: {
+				source_document_type: frm.doc.doctype,
+				source_document: frm.doc.name,
+				status: ["in", ["Under Inspection", "Awaiting Release", "Partially Released"]],
+			},
+			fields: [
+				"name",
+				"item_code",
+				"batch_no",
+				"company",
+				"received_qty",
+				"decided_qty",
+				"accepted_qty",
+				"rejected_qty",
+				"pending_qty",
+				"inspection_template",
+				"inspection_basis",
+			],
+		})
+		.then((all_lots) => {
+			if (!all_lots || !all_lots.length) {
+				return;
+			}
+
+			const awaiting = all_lots.filter(
+				(lot) => flt(lot.decided_qty) - flt(lot.rejected_qty) - flt(lot.accepted_qty) > 0
+			);
+			if (awaiting.length) {
+				frm.add_custom_button(
+					__("Quality Control Release ({0})", [awaiting.length]),
+					() => erpnext.utils.release_lots(awaiting),
+					__("Create")
+				);
+			}
+
+			const lots = all_lots.filter((lot) => flt(lot.received_qty) - flt(lot.decided_qty) > 0);
+			if (!lots.length) {
+				return;
+			}
+
+			if (lots.length === 1) {
+				const lot = lots[0];
+				frm.add_custom_button(
+					__("Quality Inspection"),
+					() => {
+						frappe.new_doc("Quality Inspection", {
+							inspection_type: "Incoming",
+							reference_type: "Quality Control Lot",
+							reference_name: lot.name,
+							item_code: lot.item_code,
+							batch_no: lot.batch_no,
+							inspection_basis: lot.inspection_basis,
+							sample_size: lot.inspection_basis === "Each Quantity" ? 0 : lot.pending_qty,
+							quality_inspection_template: lot.inspection_template,
+						});
+					},
+					__("Create")
+				);
+				return;
+			}
+
+			frm.add_custom_button(
+				__("Quality Inspections ({0})", [lots.length]),
+				() => erpnext.utils.pick_lots_to_inspect(lots),
+				__("Create")
+			);
+		});
+};
+
+erpnext.utils.lot_selection_columns = function () {
+	return [
+		{
+			fieldname: "name",
+			fieldtype: "Data",
+			label: __("Quality Control Lot"),
+			in_list_view: 1,
+			read_only: 1,
+			columns: 3,
+		},
+		{
+			fieldname: "item_code",
+			fieldtype: "Link",
+			options: "Item",
+			label: __("Item"),
+			in_list_view: 1,
+			read_only: 1,
+			columns: 3,
+		},
+		{
+			fieldname: "batch_no",
+			fieldtype: "Link",
+			options: "Batch",
+			label: __("Batch"),
+			in_list_view: 1,
+			read_only: 1,
+			columns: 3,
+		},
+		{
+			fieldname: "qty",
+			fieldtype: "Float",
+			label: __("Quantity"),
+			in_list_view: 1,
+			read_only: 1,
+			columns: 2,
+		},
+	];
+};
+
+erpnext.utils.release_lots = function (lots) {
+	const company = lots[0].company;
+	const dialog = new frappe.ui.Dialog({
+		title: __("Release Quarantined Stock"),
+		size: "large",
+		fields: [
+			{
+				fieldtype: "Link",
+				fieldname: "release_warehouse",
+				label: __("Release Into"),
+				options: "Warehouse",
+				reqd: 1,
+				get_query: () => ({
+					filters: [
+						["Warehouse", "company", "in", ["", company]],
+						["Warehouse", "is_group", "=", 0],
+						["Warehouse", "warehouse_type", "!=", "Quality"],
+					],
+				}),
+			},
+			{
+				fieldtype: "Table",
+				fieldname: "lots",
+				label: __("Accepted, Awaiting Release"),
+				cannot_add_rows: true,
+				cannot_delete_rows: true,
+				in_place_edit: true,
+				data: lots.map((lot) => ({
+					name: lot.name,
+					item_code: lot.item_code,
+					batch_no: lot.batch_no,
+					qty: flt(lot.decided_qty) - flt(lot.rejected_qty) - flt(lot.accepted_qty),
+				})),
+				fields: erpnext.utils.lot_selection_columns(),
+			},
+		],
+		primary_action_label: __("Release"),
+		primary_action(values) {
+			const chosen = (values.lots || []).filter((row) => row.__checked).map((row) => row.name);
+			if (!chosen.length) {
+				frappe.msgprint(__("Select at least one Quality Control Lot."));
+				return;
+			}
+
+			frappe.call({
+				method: "erpnext.stock.services.quality_release.make_releases_for_lots",
+				args: {
+					lots: JSON.stringify(chosen),
+					release_warehouse: values.release_warehouse,
+				},
+				freeze: true,
+				freeze_message: __("Releasing quarantined stock..."),
+				callback: (r) => {
+					const released = r.message || [];
+					if (!released.length) return;
+
+					dialog.hide();
+					frappe.show_alert({
+						message: __("{0} Quality Control Release(s) submitted", [released.length]),
+						indicator: "green",
+					});
+					if (released.length === 1) {
+						frappe.set_route("Form", "Stock Entry", released[0]);
+					} else {
+						frappe.set_route("List", "Stock Entry", { name: ["in", released] });
+					}
+				},
+			});
+		},
+	});
+	dialog.show();
+};
+
+erpnext.utils.pick_lots_to_inspect = function (lots) {
+	const dialog = new frappe.ui.Dialog({
+		title: __("Create Quality Inspections"),
+		size: "large",
+		fields: [
+			{
+				fieldtype: "Table",
+				fieldname: "lots",
+				label: __("Awaiting Inspection"),
+				cannot_add_rows: true,
+				cannot_delete_rows: true,
+				in_place_edit: true,
+				data: lots.map((lot) => ({
+					name: lot.name,
+					item_code: lot.item_code,
+					batch_no: lot.batch_no,
+					qty: flt(lot.received_qty) - flt(lot.decided_qty),
+				})),
+				fields: erpnext.utils.lot_selection_columns(),
+			},
+		],
+		primary_action_label: __("Create"),
+		primary_action(values) {
+			const chosen = (values.lots || []).filter((row) => row.__checked).map((row) => row.name);
+			if (!chosen.length) {
+				frappe.msgprint(__("Select at least one Quality Control Lot."));
+				return;
+			}
+
+			frappe.call({
+				method: "erpnext.stock.doctype.quality_control_lot.quality_control_lot.make_inspections_for_lots",
+				args: { lots: JSON.stringify(chosen) },
+				freeze: true,
+				freeze_message: __("Creating Quality Inspections..."),
+				callback: (r) => {
+					const created = r.message || [];
+					if (!created.length) return;
+
+					dialog.hide();
+					frappe.show_alert({
+						message: __("{0} Quality Inspection(s) created", [created.length]),
+						indicator: "green",
+					});
+					if (created.length === 1) {
+						frappe.set_route("Form", "Quality Inspection", created[0]);
+					} else {
+						frappe.set_route("List", "Quality Inspection", { name: ["in", created] });
+					}
+				},
+			});
+		},
+	});
+	dialog.show();
+};
+
+erpnext.utils.add_apply_inspection_outcome_button = function (frm) {
+	// On a draft receiving document whose rows were inspected without
+	// quarantine (Block / Warn), apply the verdict to the rows: rejected
+	// count into Rejected Qty, rejected serials into the rejected serial
+	// field. The proposal stays editable.
+	if (frm.doc.docstatus !== 0) return;
+	if (!(frm.doc.items || []).some((row) => row.quality_inspection)) return;
+
+	frm.add_custom_button(
+		__("Inspection Outcome"),
+		() => {
+			frappe.call({
+				method: "erpnext.stock.services.quality_trigger_resolution.get_inspection_outcomes",
+				args: { doc: frm.doc },
+				freeze: true,
+				callback: (r) => {
+					const outcomes = r.message || [];
+					if (!outcomes.length) {
+						frappe.show_alert({
+							message: __("Every row already matches its inspection outcome."),
+							indicator: "blue",
+						});
+						return;
+					}
+					for (const outcome of outcomes) {
+						const row = (frm.doc.items || []).find((item) => item.idx === outcome.idx);
+						if (!row) continue;
+						for (const field of [
+							"rejected_qty",
+							"qty",
+							"serial_no",
+							"rejected_serial_no",
+							"rejected_warehouse",
+						]) {
+							if (outcome[field] !== undefined) {
+								frappe.model.set_value(row.doctype, row.name, field, outcome[field]);
+							}
+						}
+					}
+					frappe.show_alert({
+						message: __("Inspection outcome applied to {0} row(s).", [outcomes.length]),
+						indicator: "green",
+					});
+				},
+			});
+		},
+		__("Apply")
+	);
+};
+
+erpnext.utils.get_quality_indicator = function (doc) {
+	// quality overrides the list pill only while it is the thing that matters;
+	// once resolved (Released / Inspection Completed) the normal pill returns
+	if (doc.quality_status === "Under Inspection") {
+		return [__("Under Inspection"), "orange", "quality_status,=,Under Inspection"];
+	}
+	if (doc.quality_status === "Awaiting Release") {
+		return [__("Awaiting Release"), "yellow", "quality_status,=,Awaiting Release"];
+	}
+	if (doc.quality_status === "Partially Released") {
+		return [__("Partially Released"), "yellow", "quality_status,=,Partially Released"];
+	}
+	if (doc.quality_status === "Rejected") {
+		return [__("Quality Rejected"), "red", "quality_status,=,Rejected"];
+	}
+	return null;
+};
+
 erpnext.utils.task_priority_html = function (priority) {
 	if (!priority) return "";
 	const icons = {

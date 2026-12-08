@@ -62,13 +62,7 @@ frappe.ui.form.on("BOM", {
 			};
 		});
 
-		frm.set_query("source_warehouse", "items", function () {
-			return {
-				filters: {
-					company: frm.doc.company,
-				},
-			};
-		});
+		frm.set_query("source_warehouse", "items", () => erpnext.queries.source_warehouse(frm.doc));
 
 		frm.phantom_bom_filters = {
 			query: "erpnext.manufacturing.doctype.bom.bom.item_query",
@@ -415,16 +409,6 @@ frappe.ui.form.on("BOM", {
 				);
 			}
 
-			if (frm.doc.inspection_required) {
-				frm.add_custom_button(
-					__("Quality Inspection"),
-					function () {
-						frm.trigger("make_quality_inspection");
-					},
-					__("Create")
-				);
-			}
-
 			frm.page.set_inner_btn_group_as_primary(__("Create"));
 		}
 
@@ -707,13 +691,6 @@ frappe.ui.form.on("BOM", {
 		if (has_template_rm && has_template_rm.length) {
 			dialog.fields_dict.items.grid.refresh();
 		}
-	},
-
-	make_quality_inspection(frm) {
-		frappe.model.open_mapped_doc({
-			method: "erpnext.stock.doctype.quality_inspection.quality_inspection.make_quality_inspection",
-			frm: frm,
-		});
 	},
 
 	update_cost(frm, save_doc = false) {

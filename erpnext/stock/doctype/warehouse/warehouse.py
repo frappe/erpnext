@@ -10,7 +10,7 @@ from frappe import _, throw
 from frappe.contacts.address_and_contact import load_address_and_contact
 from frappe.query_builder import Field
 from frappe.query_builder.functions import IfNull
-from frappe.utils import cint
+from frappe.utils import cint, get_link_to_form
 from frappe.utils.caching import request_cache
 from frappe.utils.nestedset import NestedSet
 from pypika.terms import ExistsCriterion
@@ -37,13 +37,13 @@ class Warehouse(NestedSet):
 		disabled: DF.Check
 		email_id: DF.Data | None
 		is_group: DF.Check
-		is_rejected_warehouse: DF.Check
 		lft: DF.Int
 		mobile_no: DF.Data | None
 		old_parent: DF.Link | None
 		parent_warehouse: DF.Link | None
 		phone_no: DF.Data | None
 		pin: DF.Data | None
+		quality_warehouse: DF.Link | None
 		rgt: DF.Int
 		state: DF.Data | None
 		warehouse_name: DF.Data
@@ -80,6 +80,35 @@ class Warehouse(NestedSet):
 		self.validate_disable_with_stock()
 		self.validate_default_in_transit_warehouse()
 		self.warn_about_multiple_warehouse_account()
+		self.validate_quality_warehouse()
+
+	def validate_quality_warehouse(self):
+		"""The quarantine target must itself be marked as a Quality warehouse.
+
+		Without the Quality warehouse type, the quarantine machinery does not
+		recognise the destination: stock routed into it is not locked, and the
+		trigger resolves against it again on submission.
+		"""
+		if not self.quality_warehouse:
+			return
+
+		if self.warehouse_type in ("Quality", "Rejected", "Transit"):
+			# a special-type warehouse is never a quarantine source itself; a
+			# lingering target would invisibly route receipts into quarantine
+			self.quality_warehouse = None
+			return
+
+		if self.quality_warehouse == self.name:
+			frappe.throw(_("A warehouse cannot be its own Quality Control Warehouse."))
+
+		warehouse_type = frappe.db.get_value("Warehouse", self.quality_warehouse, "warehouse_type")
+		if warehouse_type != "Quality":
+			frappe.throw(
+				_(
+					"{0} cannot be used as a Quality Control Warehouse: set its Warehouse Type to {1} first."
+				).format(get_link_to_form("Warehouse", self.quality_warehouse), frappe.bold("Quality")),
+				title=_("Not a Quality Warehouse"),
+			)
 
 	def validate_default_in_transit_warehouse(self):
 		if not self.default_in_transit_warehouse:

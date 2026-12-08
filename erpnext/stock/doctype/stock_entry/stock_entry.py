@@ -40,6 +40,7 @@ from erpnext.stock.get_item_details import (
 	get_conversion_factor,
 	get_default_cost_center,
 )
+from erpnext.stock.services.quality_warehouse import TRANSIT_WAREHOUSE_TYPE
 from erpnext.stock.stock_ledger import get_previous_sle, get_valuation_rate
 from erpnext.stock.utils import (
 	_get_incoming_rate,
@@ -71,6 +72,7 @@ from .services.material_transfer import (
 	MaterialTransferForManufactureStockEntry,
 	MaterialTransferStockEntry,
 )
+from .services.quality_control_release import QualityControlReleaseStockEntry
 from .services.serial_batch import StockEntrySABB, set_fg_mapping_on_submit
 from .services.subcontracting import SendToSubcontractorStockEntry
 
@@ -152,7 +154,6 @@ class StockEntry(StockController, SubcontractingInwardController):
 		fg_completed_qty: DF.Float
 		from_bom: DF.Check
 		from_warehouse: DF.Link | None
-		inspection_required: DF.Check
 		is_additional_transfer_entry: DF.Check
 		is_fg_conversion: DF.Check
 		is_opening: DF.Literal["No", "Yes"]
@@ -166,8 +167,18 @@ class StockEntry(StockController, SubcontractingInwardController):
 		pick_list: DF.Link | None
 		posting_date: DF.Date | None
 		posting_time: DF.Time | None
+		quality_status: DF.Literal[
+			"",
+			"Under Inspection",
+			"Awaiting Release",
+			"Partially Released",
+			"Released",
+			"Rejected",
+			"Inspection Completed",
+		]
 		process_loss_percentage: DF.Percent
 		process_loss_qty: DF.Float
+		quality_control_lot: DF.Link | None
 		project: DF.Link | None
 		purchase_receipt_no: DF.Link | None
 		purpose: DF.Literal[
@@ -184,6 +195,7 @@ class StockEntry(StockController, SubcontractingInwardController):
 			"Return Raw Material to Customer",
 			"Subcontracting Delivery",
 			"Subcontracting Return",
+			"Quality Control Release",
 		]
 		remarks: DF.Text | None
 		sales_invoice_no: DF.Link | None
@@ -264,6 +276,7 @@ class StockEntry(StockController, SubcontractingInwardController):
 			"Return Raw Material to Customer": SourceOnlyStockEntry,
 			"Subcontracting Delivery": SourceOnlyStockEntry,
 			"Subcontracting Return": MaterialReceiptStockEntry,
+			"Quality Control Release": QualityControlReleaseStockEntry,
 		}
 
 		self.purpose_cls = purpose_map.get(self.purpose)
@@ -446,6 +459,7 @@ class StockEntry(StockController, SubcontractingInwardController):
 		self.validate_difference_account()
 		self.validate_job_card_item()
 		self.set_purpose_for_stock_entry()
+		self.validate_transit_warehouse()
 		SerialBatchBundleService(self).clean_serial_nos()
 		self.remove_fg_completed_qty()
 		if self.docstatus == 1:
@@ -456,6 +470,39 @@ class StockEntry(StockController, SubcontractingInwardController):
 		validate_putaway_capacity(self)
 		self.validate_closed_subcontracting_order()
 		super().validate_subcontracting_inward()
+
+	def validate_transit_warehouse(self):
+		"""An in-transit leg must park stock in a Transit warehouse of this company.
+
+		Quality movement resolution skips transit legs by warehouse type, so a leg
+		flagged as in-transit that lands anywhere else is read as a real arrival
+		and can pull inspection or quarantine onto stock still in motion.
+		"""
+		if not self.add_to_transit or self.purpose != "Material Transfer":
+			return
+
+		for row in self.get("items"):
+			if not row.t_warehouse:
+				continue
+
+			details = frappe.get_cached_value(
+				"Warehouse", row.t_warehouse, ["warehouse_type", "is_group", "company"], as_dict=True
+			)
+			if details.warehouse_type != TRANSIT_WAREHOUSE_TYPE or details.is_group:
+				frappe.throw(
+					_(
+						"Row #{0}: {1} is not a Transit warehouse. An in-transit transfer must target "
+						"one, so the leg is recognised as stock still in motion."
+					).format(row.idx, get_link_to_form("Warehouse", row.t_warehouse)),
+					title=_("Invalid Transit Warehouse"),
+				)
+			if details.company != self.company:
+				frappe.throw(
+					_("Row #{0}: Transit warehouse {1} does not belong to {2}.").format(
+						row.idx, get_link_to_form("Warehouse", row.t_warehouse), frappe.bold(self.company)
+					),
+					title=_("Invalid Transit Warehouse"),
+				)
 
 	def remove_fg_completed_qty(self):
 		if not self.from_bom and not self.work_order and self.fg_completed_qty:
@@ -567,10 +614,12 @@ class StockEntry(StockController, SubcontractingInwardController):
 		self.update_quality_inspection()
 		super().on_submit_subcontracting_inward()
 		self.update_material_request_qty()
+		self.process_quality_control()
 
 	def before_cancel(self):
 		super().before_cancel()
 		self.validate_reserved_stock_not_moved_on()
+		self.validate_quality_control_cancel()
 
 	def on_cancel(self):
 		if self.purpose_cls and hasattr(self.purpose_cls, "on_cancel"):
@@ -611,6 +660,7 @@ class StockEntry(StockController, SubcontractingInwardController):
 		self.delete_linked_stock_entry()
 		super().on_cancel_subcontracting_inward()
 		self.update_material_request_qty()
+		self.cancel_quality_control()
 
 	def on_update(self):
 		super().on_update()
@@ -1680,6 +1730,7 @@ class StockEntry(StockController, SubcontractingInwardController):
 					"Material Transfer",
 					"Send to Subcontractor",
 					"Material Transfer for Manufacture",
+					"Quality Control Release",
 				]
 
 				if self.purpose in allowed_types and d.serial_and_batch_bundle and self.docstatus == 1:
@@ -2414,19 +2465,18 @@ class StockEntry(StockController, SubcontractingInwardController):
 				item.validate_batch()
 
 	def update_quality_inspection(self):
-		if self.inspection_required:
-			reference_type = reference_name = ""
-			if self.docstatus == 1:
-				reference_name = self.name
-				reference_type = "Stock Entry"
+		reference_type = reference_name = ""
+		if self.docstatus == 1:
+			reference_name = self.name
+			reference_type = "Stock Entry"
 
-			for d in self.items:
-				if d.quality_inspection:
-					frappe.db.set_value(
-						"Quality Inspection",
-						d.quality_inspection,
-						{"reference_type": reference_type, "reference_name": reference_name},
-					)
+		for d in self.items:
+			if d.quality_inspection:
+				frappe.db.set_value(
+					"Quality Inspection",
+					d.quality_inspection,
+					{"reference_type": reference_type, "reference_name": reference_name},
+				)
 
 	def update_subcontracting_order_status(self):
 		if self.subcontracting_order and self.purpose in ["Send to Subcontractor", "Material Transfer"]:

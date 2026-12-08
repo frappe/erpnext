@@ -1,0 +1,468 @@
+# Copyright (c) 2026, Frappe Technologies Pvt. Ltd. and contributors
+# For license information, please see license.txt
+
+"""Custody before ownership: goods that have physically arrived but are not stock yet.
+
+A consignment waiting at a custody point — a factory gate, a customs area, a
+port warehouse — is recorded here against its order, without any stock or
+accounting impact: nothing is owned until a receipt is made from this note.
+One note follows the consignment from its first custody point to receipt; the
+current location is updated as it moves, and quality triggers may demand an
+inspection before the goods are allowed to become stock at all.
+"""
+
+import frappe
+from frappe import _
+from frappe.model.document import Document
+from frappe.utils import flt, get_link_to_form
+
+ORDER_ITEM_DOCTYPES = {
+	"Purchase Order": "Purchase Order Item",
+	"Subcontracting Order": "Subcontracting Order Item",
+}
+RECEIPT_DOCTYPES = {
+	"Purchase Order": "Purchase Receipt",
+	"Subcontracting Order": "Subcontracting Receipt",
+}
+# receiving rows point back at their order through (link field, row link field);
+# a stock-updating Purchase Invoice receives like a receipt
+ORDER_REFERENCE_FIELDS = {
+	"Purchase Receipt": ("purchase_order", "purchase_order_item"),
+	"Purchase Invoice": ("purchase_order", "po_detail"),
+	"Subcontracting Receipt": ("subcontracting_order", "subcontracting_order_item"),
+}
+# subcontracted goods are ordered in stock units; purchases in the purchase unit
+ORDER_UOM_FIELDS = {"Purchase Order": "uom", "Subcontracting Order": "stock_uom"}
+
+
+class GoodsInwardNote(Document):
+	# begin: auto-generated types
+	# This code is auto-generated. Do not modify anything in this block.
+
+	from typing import TYPE_CHECKING
+
+	if TYPE_CHECKING:
+		from frappe.types import DF
+
+		from erpnext.stock.doctype.goods_inward_note_item.goods_inward_note_item import (
+			GoodsInwardNoteItem,
+		)
+
+		amended_from: DF.Link | None
+		arrived_on: DF.Datetime
+		company: DF.Link
+		current_inward_location: DF.Link
+		customs_reference: DF.Data | None
+		gross_weight: DF.Float
+		items: DF.Table[GoodsInwardNoteItem]
+		naming_series: DF.Literal["GIN-.YYYY.-"]
+		net_weight: DF.Float
+		order: DF.DynamicLink
+		order_type: DF.Literal["Purchase Order", "Subcontracting Order"]
+		remarks: DF.Text | None
+		status: DF.Literal["In Custody", "Partially Received", "Received"]
+		supplier: DF.Link
+		supplier_document_date: DF.Date | None
+		supplier_document_number: DF.Data | None
+		tare_weight: DF.Float
+		transport_document_date: DF.Date | None
+		transport_document_number: DF.Data | None
+		transporter: DF.Link | None
+		vehicle_number: DF.Data | None
+	# end: auto-generated types
+
+	def validate(self):
+		self.set_details_from_order()
+		self.validate_inward_location()
+		self.validate_items_against_order()
+		self.validate_quantities()
+		self.validate_arrivals_against_order_qty()
+		self.set_net_weight()
+		self.set_status()
+
+	def on_submit(self):
+		self.notify_pending_inspections()
+
+	def notify_pending_inspections(self):
+		"""Custody never waits for quality: arrival is a fact, the note records it.
+
+		Items whose triggers demand a custody inspection are flagged here — their
+		quantities stay out of receipts until an inspection at the inward location
+		decides them.
+		"""
+		from erpnext.stock.services.quality_trigger_resolution import resolve_inspection_points
+
+		pending = sorted(
+			{
+				point.item_code
+				for point in resolve_inspection_points(self)
+				if point.quality_control_mode in ("Block", "Warn")
+				and flt(point.row.stock_qty)
+				> get_custody_verdicts(point.row.name, row_qty=point.row.stock_qty).decided
+			}
+		)
+		if pending:
+			frappe.msgprint(
+				_("Quality inspection pending at {0} for: {1}.").format(
+					get_link_to_form("Inward Location", self.current_inward_location),
+					", ".join(get_link_to_form("Item", item) for item in pending),
+				),
+				title=_("Inspect In Custody"),
+				indicator="orange",
+				alert=True,
+			)
+
+	def on_update_after_submit(self):
+		# the location may change while the consignment moves
+		self.validate_inward_location()
+		self.validate_quantities()
+		self.update_status()
+
+	def validate_inward_location(self):
+		# the picker filters disabled locations; the server is the authority
+		if frappe.db.get_value("Inward Location", self.current_inward_location, "disabled"):
+			frappe.throw(
+				_("Inward Location {0} is disabled.").format(
+					get_link_to_form("Inward Location", self.current_inward_location)
+				)
+			)
+
+	def update_status(self):
+		# runs after the database write: the recomputed status must persist itself
+		self.set_status()
+		self.db_set("status", self.status, update_modified=False)
+
+	def set_details_from_order(self):
+		fields = ["supplier", "company", "docstatus", "status"]
+		if self.order_type == "Purchase Order":
+			fields.append("is_subcontracted")
+		order = frappe.db.get_value(self.order_type, self.order, fields, as_dict=True)
+		if not order:
+			return
+		if order.get("is_subcontracted"):
+			frappe.throw(
+				_(
+					"{0} is subcontracted — the goods arrive against its Subcontracting Order. "
+					"Record the arrival there."
+				).format(get_link_to_form(self.order_type, self.order)),
+				title=_("Use the Subcontracting Order"),
+			)
+		if order.docstatus != 1:
+			frappe.throw(
+				_("{0} {1} is not submitted.").format(
+					_(self.order_type), get_link_to_form(self.order_type, self.order)
+				)
+			)
+		if order.status == "Closed":
+			frappe.throw(
+				_("{0} {1} is closed.").format(
+					_(self.order_type), get_link_to_form(self.order_type, self.order)
+				)
+			)
+		self.supplier = order.supplier
+		self.company = order.company
+
+	def validate_items_against_order(self):
+		"""Every arrival row fulfils a row of the order it references.
+
+		Quantities live in the order row's unit of measure — receipts made from
+		the note are in the same space — so the order's unit is authoritative.
+		"""
+		fields = ["name", "item_code", f"{ORDER_UOM_FIELDS[self.order_type]} as uom"]
+		if self.order_type == "Purchase Order":
+			fields.append("conversion_factor")
+		order_items = {
+			row.name: row
+			for row in frappe.get_all(
+				ORDER_ITEM_DOCTYPES[self.order_type], filters={"parent": self.order}, fields=fields
+			)
+		}
+		items_on_order = {row.item_code for row in order_items.values()}
+
+		for row in self.items:
+			if row.order_item and row.order_item not in order_items:
+				frappe.throw(
+					_("Row #{0}: Order Item {1} is not on {2}.").format(
+						row.idx, row.order_item, get_link_to_form(self.order_type, self.order)
+					)
+				)
+			if row.order_item and order_items[row.order_item].item_code != row.item_code:
+				frappe.throw(
+					_("Row #{0}: Order Item {1} is for {2}, not {3}.").format(
+						row.idx,
+						row.order_item,
+						get_link_to_form("Item", order_items[row.order_item].item_code),
+						get_link_to_form("Item", row.item_code),
+					)
+				)
+			if not row.order_item:
+				if row.item_code not in items_on_order:
+					frappe.throw(
+						_("Row #{0}: Item {1} is not on {2}.").format(
+							row.idx,
+							get_link_to_form("Item", row.item_code),
+							get_link_to_form(self.order_type, self.order),
+						)
+					)
+				row.order_item = next(
+					name for name, order_row in order_items.items() if order_row.item_code == row.item_code
+				)
+			row.uom = order_items[row.order_item].uom
+			# the stock equivalent of the packages, as a hint beside the count
+			row.conversion_factor = flt(order_items[row.order_item].get("conversion_factor")) or 1
+			row.stock_qty = flt(row.qty) * row.conversion_factor
+
+	def validate_quantities(self):
+		for row in self.items:
+			if flt(row.qty) <= 0:
+				frappe.throw(_("Row #{0}: Quantity must be greater than zero.").format(row.idx))
+			if flt(row.received_qty) < 0:
+				frappe.throw(_("Row #{0}: Quantities cannot be negative.").format(row.idx))
+			if flt(row.received_qty) > flt(row.qty):
+				frappe.throw(
+					_("Row #{0}: Received ({1}) cannot exceed the {2} unit(s) that arrived.").format(
+						row.idx, row.received_qty, row.qty
+					),
+					title=_("More Than Arrived"),
+				)
+
+	def _lock_order_rows(self):
+		"""Hold the order rows this note claims against, for the rest of the transaction.
+
+		The arrival ceiling is a read of every other note and receipt drawing on the
+		same order rows. Without the lock two notes — or a note and a direct receipt —
+		read the same remaining allowance and both commit. A custody note writes no
+		Stock Ledger Entry, so nothing downstream would notice the overshoot.
+		Ordered by name so concurrent claimants queue instead of deadlocking.
+		"""
+		order_items = sorted({row.order_item for row in self.items if row.order_item})
+		if not order_items:
+			return
+
+		order_item = frappe.qb.DocType(ORDER_ITEM_DOCTYPES[self.order_type])
+		(
+			frappe.qb.from_(order_item)
+			.select(order_item.name)
+			.where(order_item.name.isin(order_items))
+			.orderby(order_item.name)
+			.for_update()
+			.run()
+		)
+
+	def validate_arrivals_against_order_qty(self):
+		"""All arrivals together may not overshoot the order (plus allowance).
+
+		An order row is claimed by this note, by other submitted notes, and by
+		receipts made directly against the order outside any note. Receipts drawn
+		from a note are already inside that note's claim, and a purchase return
+		carries negative quantities — sending rejects back frees the claim, so
+		their replacement may arrive on a new note.
+		"""
+		from erpnext.controllers.status_updater import get_allowance_for
+
+		self._lock_order_rows()
+
+		claimed = {}
+		for row in self.items:
+			claimed[row.order_item] = claimed.get(row.order_item, 0) + flt(row.qty)
+
+		for other in frappe.get_all(
+			"Goods Inward Note Item",
+			filters={
+				"order_item": ("in", list(claimed)),
+				"docstatus": 1,
+				"parent": ("!=", self.name),
+			},
+			fields=["order_item", "qty"],
+		):
+			claimed[other.order_item] += flt(other.qty)
+
+		order_item_field = ORDER_REFERENCE_FIELDS[RECEIPT_DOCTYPES[self.order_type]][1]
+		for received in frappe.get_all(
+			RECEIPT_DOCTYPES[self.order_type] + " Item",
+			filters={
+				order_item_field: ("in", list(claimed)),
+				"docstatus": 1,
+				"goods_inward_note": ("is", "not set"),
+			},
+			fields=[f"{order_item_field} as order_item", "received_qty", "qty"],
+		):
+			claimed[received.order_item] += flt(received.received_qty) or flt(received.qty)
+		for received in self._stock_invoice_rows():
+			if received.order_item in claimed:
+				claimed[received.order_item] += flt(received.received_qty) or flt(received.qty)
+
+		item_allowance = {}
+		global_qty_allowance = global_amount_allowance = None
+		for order_row in frappe.get_all(
+			ORDER_ITEM_DOCTYPES[self.order_type],
+			filters={"name": ("in", list(claimed))},
+			fields=["name", "item_code", "qty"],
+		):
+			allowance, item_allowance, global_qty_allowance, global_amount_allowance = get_allowance_for(
+				order_row.item_code, item_allowance, global_qty_allowance, global_amount_allowance, "qty"
+			)
+			allowed = flt(order_row.qty) * (100 + flt(allowance)) / 100
+			if flt(claimed[order_row.name] - allowed, 6) > 0:
+				frappe.throw(
+					_(
+						"With this note, {0} unit(s) of {1} would have arrived against {2}, which "
+						"orders only {3} (allowance included). Other open notes and receipts "
+						"already claim the rest."
+					).format(
+						claimed[order_row.name],
+						get_link_to_form("Item", order_row.item_code),
+						get_link_to_form(self.order_type, self.order),
+						allowed,
+					),
+					title=_("More Than Ordered"),
+				)
+
+	def set_net_weight(self):
+		if self.gross_weight or self.tare_weight:
+			self.net_weight = flt(self.gross_weight) - flt(self.tare_weight)
+
+	def set_status(self):
+		total = sum(flt(row.qty) for row in self.items)
+		received = sum(flt(row.received_qty) for row in self.items)
+
+		if total > 0 and received >= total:
+			self.status = "Received"
+		elif received > 0:
+			self.status = "Partially Received"
+		else:
+			self.status = "In Custody"
+
+	def outstanding_qty(self, row):
+		"""What may still be received: arrived, minus already received."""
+		return flt(row.qty) - flt(row.received_qty)
+
+	@frappe.whitelist()
+	def get_items_from_order(self):
+		"""Prefill arrival rows from the order — the operator corrects quantities."""
+		# the form syncs this document back: supplier and company arrive with the
+		# rows, so the client-side mandatory check is already satisfied
+		self.set_details_from_order()
+		received_by_order_item = self._received_against_order()
+		fields = ["name", "item_code", "item_name", "qty", f"{ORDER_UOM_FIELDS[self.order_type]} as uom"]
+		if self.order_type == "Purchase Order":
+			fields.append("conversion_factor")
+		self.set("items", [])
+		for row in frappe.get_all(
+			ORDER_ITEM_DOCTYPES[self.order_type],
+			filters={"parent": self.order},
+			fields=fields,
+			order_by="idx",
+		):
+			pending = flt(row.qty) - received_by_order_item.get(row.name, 0)
+			if pending <= 0:
+				continue
+			conversion_factor = flt(row.get("conversion_factor")) or 1
+			self.append(
+				"items",
+				{
+					"item_code": row.item_code,
+					"item_name": row.item_name,
+					"qty": pending,
+					"uom": row.uom,
+					"conversion_factor": conversion_factor,
+					"stock_qty": pending * conversion_factor,
+					"order_item": row.name,
+				},
+			)
+
+	def _received_against_order(self):
+		"""Order quantities already covered by receipts or other open notes."""
+		covered = {}
+		order_field, order_item_field = ORDER_REFERENCE_FIELDS[RECEIPT_DOCTYPES[self.order_type]]
+		for row in frappe.get_all(
+			RECEIPT_DOCTYPES[self.order_type] + " Item",
+			filters={order_field: self.order, "docstatus": 1},
+			fields=[f"{order_item_field} as order_item", "qty"],
+		):
+			covered[row.order_item] = covered.get(row.order_item, 0) + flt(row.qty)
+
+		for row in self._stock_invoice_rows():
+			covered[row.order_item] = covered.get(row.order_item, 0) + flt(row.qty)
+
+		order_rows = frappe.get_all(
+			ORDER_ITEM_DOCTYPES[self.order_type], filters={"parent": self.order}, pluck="name"
+		)
+		for row in frappe.get_all(
+			"Goods Inward Note Item",
+			filters={"order_item": ("in", order_rows), "docstatus": 1},
+			fields=["order_item", "qty", "received_qty"],
+		):
+			# an open note already accounts for its unreceived quantity
+			covered[row.order_item] = covered.get(row.order_item, 0) + self.outstanding_qty(row)
+		return covered
+
+	def _stock_invoice_rows(self):
+		"""Submitted stock-updating Purchase Invoice rows against this order.
+
+		They receive like receipts; rows drawn from a note are excluded — the
+		note's own claim already covers them.
+		"""
+		if self.order_type != "Purchase Order":
+			return []
+
+		invoice = frappe.qb.DocType("Purchase Invoice")
+		row = frappe.qb.DocType("Purchase Invoice Item")
+		return (
+			frappe.qb.from_(row)
+			.join(invoice)
+			.on(row.parent == invoice.name)
+			.select(row.po_detail.as_("order_item"), row.received_qty, row.qty)
+			.where(
+				(row.docstatus == 1)
+				& (invoice.update_stock == 1)
+				& (row.purchase_order == self.order)
+				& ((row.goods_inward_note == "") | row.goods_inward_note.isnull())
+			)
+		).run(as_dict=True)
+
+
+def get_custody_verdicts(row_name, exclude_inspection=None, row_qty=None):
+	"""Submitted verdicts on a note row, summed across batch inspections.
+
+	A row may be inspected a tranche at a time: each Each Quantity inspection
+	decides its unit quantity, while a Sample or manual verdict decides the
+	whole row at once. Returns how many units the verdicts decided and how
+	many of those they rejected, both capped at what arrived.
+	"""
+	if row_qty is None:
+		row_qty = frappe.db.get_value("Goods Inward Note Item", row_name, "stock_qty")
+	row_qty = flt(row_qty)
+	filters = {
+		"reference_type": "Goods Inward Note",
+		"child_row_reference": row_name,
+		"docstatus": 1,
+	}
+	if exclude_inspection:
+		filters["name"] = ("!=", exclude_inspection)
+
+	decided = rejected = 0.0
+	for verdict in frappe.get_all(
+		"Quality Inspection",
+		filters=filters,
+		fields=[
+			"inspection_basis",
+			"manual_inspection",
+			"status",
+			"unit_quantity",
+			"rejected_unit_quantity",
+			"decided_quantity",
+		],
+		order_by="creation asc",
+	):
+		if verdict.inspection_basis == "Each Quantity" and not verdict.manual_inspection:
+			decided += flt(verdict.unit_quantity)
+			rejected += flt(verdict.rejected_unit_quantity)
+		else:
+			# a Sample or manual verdict decides its stated tranche, defaulting
+			# to whatever the earlier batches left
+			tranche = min(flt(verdict.decided_quantity) or row_qty, max(row_qty - decided, 0))
+			decided += tranche
+			if verdict.status == "Rejected":
+				rejected += tranche
+	return frappe._dict(decided=min(decided, row_qty), rejected=min(rejected, row_qty))

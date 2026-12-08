@@ -1202,6 +1202,13 @@ def make_return_doc(doctype: str, source_name: str, target_doc=None, return_agai
 		set_missing_values,
 	)
 
+	if (
+		doctype in ("Purchase Receipt", "Purchase Invoice", "Subcontracting Receipt")
+		and not return_against_rejected_qty
+	):
+		from erpnext.stock.services.quality_returns import trim_return_to_rejected_outstanding
+
+		trim_return_to_rejected_outstanding(doclist)
 	if return_against_rejected_qty:
 		# rows whose rejected qty is all returned already
 		for row in [row for row in doclist.items if not flt(row.qty, row.precision("qty"))]:
