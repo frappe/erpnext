@@ -1058,6 +1058,7 @@ class TestProductionPlan(ERPNextTestSuite):
 		pln.reload()
 		pln.cancel()
 
+	@ERPNextTestSuite.change_settings("Selling Settings", {"allow_multiple_items": 1})
 	def test_combined_plan_skips_references_of_items_without_default_bom(self):
 		item = "Test Production Item 1"
 		item_with_draft_bom = make_item("_Test PP Combine Item With Draft BOM", {"is_stock_item": 1}).name
