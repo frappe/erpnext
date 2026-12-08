@@ -196,9 +196,10 @@ def get_receipt_row_reversals(invoice) -> dict:
 	"""Provision reversed by each invoice row that bills a receipt row.
 
 	A row reverses the share of the amount the receipt row booked for the qty billed
-	up to and including it, less what earlier invoices reversed. Once the receipt row
-	is fully billed its reversals add up to exactly what it booked, whatever amount
-	it booked and however the qty was split across invoices.
+	by all submitted invoices including it, less what the other invoices reversed.
+	The reversals of a receipt row then always add up to the share of the qty billed,
+	and to exactly what it booked once fully billed, whatever amount it booked, however
+	the qty was split across invoices and in whichever order they were submitted.
 	"""
 	items = [d for d in invoice.items if d.pr_detail]
 	if not items:
@@ -208,7 +209,7 @@ def get_receipt_row_reversals(invoice) -> dict:
 	if not receipt_rows:
 		return {}
 
-	add_earlier_invoice_billing(receipt_rows, invoice)
+	add_other_invoice_billing(receipt_rows, invoice)
 	reversals = {}
 	for item in items:
 		row = receipt_rows.get(item.pr_detail)
@@ -250,27 +251,24 @@ def get_receipt_row_provisions(company, pr_details) -> dict:
 	}
 
 
-def add_earlier_invoice_billing(receipt_rows, invoice) -> None:
-	"""Add the qty billed and the provision reversed by invoices created before this one"""
+def add_other_invoice_billing(receipt_rows, invoice) -> None:
+	"""Add the qty billed and the provision reversed by the other submitted invoices"""
 	pi = frappe.qb.DocType("Purchase Invoice")
 	pi_item = frappe.qb.DocType("Purchase Invoice Item")
-	query = (
+	invoice_rows = (
 		frappe.qb.from_(pi_item)
 		.join(pi)
 		.on(pi.name == pi_item.parent)
 		.select(pi_item.name, pi_item.pr_detail, pi_item.qty)
 		.where((pi_item.pr_detail.isin(list(receipt_rows))) & (pi.docstatus == 1) & (pi.name != invoice.name))
-	)
-	if invoice.creation:
-		query = query.where(pi.creation < invoice.creation)
-
-	invoice_rows = query.run(as_dict=True)
+	).run(as_dict=True)
 	if not invoice_rows:
 		return
 
-	# A reversal debits the provisional account
+	# A reversal debits the provisional account. Older versions posted it under the
+	# receipt, also against the invoice row, so look it up by row in any voucher.
 	reversed_amounts = get_row_provisional_balances(
-		"Purchase Invoice",
+		None,
 		[d.name for d in invoice_rows],
 		{row.provisional_expense_account for row in receipt_rows.values()},
 	)
@@ -283,18 +281,16 @@ def add_earlier_invoice_billing(receipt_rows, invoice) -> None:
 def get_row_provisional_balances(voucher_type, names, accounts) -> dict:
 	"""Credit balance of the provisional accounts for each voucher row"""
 	gle = frappe.qb.DocType("GL Entry")
-	return frappe._dict(
+	query = (
 		frappe.qb.from_(gle)
 		.select(gle.voucher_detail_no, Sum(gle.credit - gle.debit))
-		.where(
-			(gle.voucher_type == voucher_type)
-			& (gle.voucher_detail_no.isin(names))
-			& (gle.account.isin(accounts))
-			& (gle.is_cancelled == 0)
-		)
+		.where((gle.voucher_detail_no.isin(names)) & (gle.account.isin(accounts)) & (gle.is_cancelled == 0))
 		.groupby(gle.voucher_detail_no)
-		.run()
 	)
+	if voucher_type:
+		query = query.where(gle.voucher_type == voucher_type)
+
+	return frappe._dict(query.run())
 
 
 def get_receipt_return_rows(booking_rows) -> dict:
