@@ -75,6 +75,40 @@ class TestBankTransaction(ERPNextTestSuite):
 		clearance_date = frappe.db.get_value("Payment Entry", payment.name, "clearance_date")
 		self.assertFalse(clearance_date)
 
+	def test_reconcile_payment_entry_with_deducted_tax(self):
+		with self.change_settings("Accounts Settings", {"merge_similar_account_heads": 0}):
+			invoice = create_sales_invoice(customer=make_customer("Fayva"), qty=1, rate=500)
+			payment = get_payment_entry("Sales Invoice", invoice.name, bank_account=self.gl_account)
+			payment.reference_no = "Receipt less withholding tax"
+			payment.reference_date = "2018-10-23"
+			payment.append(
+				"taxes",
+				{
+					"charge_type": "Actual",
+					"add_deduct_tax": "Deduct",
+					"account_head": "_Test Account Service Tax - _TC",
+					"description": "Withholding Tax",
+					"tax_amount": 10,
+				},
+			)
+			payment.insert()
+			payment.submit()
+
+		bank_transaction = add_transaction(
+			self.bank_account, "Receipt less withholding tax", "2018-10-24", deposit=490
+		)
+		vouchers = json.dumps(
+			[{"payment_doctype": "Payment Entry", "payment_name": payment.name, "amount": 490}]
+		)
+		reconcile_vouchers(bank_transaction.name, vouchers)
+
+		bank_transaction.reload()
+		self.assertEqual(bank_transaction.unallocated_amount, 0)
+		self.assertEqual(bank_transaction.payment_entries[0].allocated_amount, 490)
+		self.assertEqual(
+			frappe.db.get_value("Payment Entry", payment.name, "clearance_date"), utils.getdate("2018-10-24")
+		)
+
 	def test_cancel_voucher(self):
 		bank_transaction, payment = self.add_herr_g_payment()
 		vouchers = json.dumps(
