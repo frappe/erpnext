@@ -200,8 +200,10 @@ def get_receipt_row_reversals(invoice) -> dict:
 	The reversals of a receipt row then always add up to the share of the qty billed,
 	and to exactly what it booked once fully billed, whatever amount it booked, however
 	the qty was split across invoices and in whichever order they were submitted.
+
+	Rows without a net amount post no GL entries, so they neither reverse nor count.
 	"""
-	items = [d for d in invoice.items if d.pr_detail]
+	items = [d for d in invoice.items if d.pr_detail and flt(d.base_net_amount)]
 	if not items:
 		return {}
 
@@ -260,7 +262,12 @@ def add_other_invoice_billing(receipt_rows, invoice) -> None:
 		.join(pi)
 		.on(pi.name == pi_item.parent)
 		.select(pi_item.name, pi_item.pr_detail, pi_item.qty)
-		.where((pi_item.pr_detail.isin(list(receipt_rows))) & (pi.docstatus == 1) & (pi.name != invoice.name))
+		.where(
+			(pi_item.pr_detail.isin(list(receipt_rows)))
+			& (pi_item.base_net_amount != 0)
+			& (pi.docstatus == 1)
+			& (pi.name != invoice.name)
+		)
 	).run(as_dict=True)
 	if not invoice_rows:
 		return
