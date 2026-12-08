@@ -4,7 +4,7 @@ import { Progress } from "frappe-ui";
 
 import { short_date } from "../lib/dates.js";
 
-// a parent task card's progress and dates
+// a parent task group's progress and dates
 const props = defineProps({
 	phase: { type: Object, required: true },
 	done: { type: Number, required: true },
