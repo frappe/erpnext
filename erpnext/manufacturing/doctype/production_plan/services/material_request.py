@@ -352,7 +352,11 @@ def _collect_item_details(doc, po_items):
 		)
 		# a consolidated plan requests the raw materials of all its orders together
 		sales_order = "" if doc.get("combine_items") else data.get("sales_order")
-		_accumulate_so_items(so_item_details, sales_order, item_details, qty_precision)
+		_accumulate_so_items(so_item_details, sales_order, item_details)
+
+	for item_dict in so_item_details.values():
+		for details in item_dict.values():
+			details.qty = flt(details.qty, qty_precision)
 	return so_item_details
 
 
@@ -483,9 +487,8 @@ def _plain_item_details(doc, data, planned_qty):
 	}
 
 
-def _accumulate_so_items(so_item_details, sales_order, item_details, qty_precision):
+def _accumulate_so_items(so_item_details, sales_order, item_details):
 	for key, details in item_details.items():
-		details.qty = flt(details.qty, qty_precision)
 		so_item_details.setdefault(sales_order, frappe._dict())
 		if key in so_item_details[sales_order]:
 			existing = so_item_details[sales_order][key]
