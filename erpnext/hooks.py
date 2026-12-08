@@ -156,6 +156,7 @@ demo_master_doctypes = [
 jinja = {
 	"methods": [
 		"erpnext.stock.serial_batch_bundle.get_serial_or_batch_nos",
+		"erpnext.accounts.doctype.sales_invoice.services.loyalty_summary.get_loyalty_print_details",
 	],
 }
 
