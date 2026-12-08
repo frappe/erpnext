@@ -8,14 +8,9 @@ import frappe
 from frappe import _, bold
 from frappe.core.doctype.role.role import get_users
 from frappe.model.document import Document
-<<<<<<< HEAD
+from frappe.model.naming import make_autoname
 from frappe.query_builder.functions import Min, Sum
 from frappe.utils import add_days, cint, flt, formatdate, get_datetime, getdate
-=======
-from frappe.model.naming import make_autoname
-from frappe.query_builder.functions import Max, Min, Sum
-from frappe.utils import add_days, cint, flt, formatdate, get_datetime, get_user_display_id, getdate
->>>>>>> e4a2366 (perf: name ledger entries with the framework's time-ordered hash)
 
 from erpnext.accounts.utils import get_fiscal_year
 from erpnext.controllers.item_variant import ItemTemplateCannotHaveStock
