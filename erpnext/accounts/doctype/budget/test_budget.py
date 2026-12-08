@@ -374,6 +374,29 @@ class TestBudget(ERPNextTestSuite):
 		budget.load_from_db()
 		budget.cancel()
 
+	def test_budget_against_project_not_applied_to_cost_center(self):
+		set_total_expense_zero(nowdate(), "project")
+		set_total_expense_zero(nowdate(), "cost_center")
+
+		budget = make_budget(budget_against="Project", do_not_save=False, submit_budget=True)
+		frappe.db.set_value("Budget", budget.name, "action_if_accumulated_monthly_budget_exceeded", "Stop")
+		# a stale cost center value the form leaves behind when Budget Against was changed
+		frappe.db.set_value("Budget", budget.name, "cost_center", "_Test Cost Center - _TC")
+
+		accumulated_limit = get_accumulated_monthly_budget(budget.name, nowdate())
+		jv = make_journal_entry(
+			"_Test Account Cost for Goods Sold - _TC",
+			"_Test Bank - _TC",
+			accumulated_limit + 1,
+			"_Test Cost Center - _TC",
+			posting_date=nowdate(),
+		)
+		jv.submit()
+		self.assertEqual(frappe.db.get_value("Journal Entry", jv.name, "docstatus"), 1)
+
+		budget.load_from_db()
+		budget.cancel()
+
 	def test_yearly_budget_crossed_stop1(self):
 		set_total_expense_zero(nowdate(), "cost_center")
 
