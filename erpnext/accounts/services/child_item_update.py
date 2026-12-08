@@ -700,12 +700,6 @@ def validate_child_on_delete(row, parent, ordered_item=None) -> None:
 					row.idx, row.item_code
 				)
 			)
-		if flt(row.work_order_qty):
-			frappe.throw(
-				_("Row #{0}: Cannot delete item {1} which has work order assigned to it.").format(
-					row.idx, row.item_code
-				)
-			)
 		if flt(row.ordered_qty):
 			frappe.throw(
 				_(
@@ -798,6 +792,29 @@ def validate_no_linked_order(rows, parent, linked_doctype) -> None:
 			)
 
 
+def validate_no_work_order(rows) -> None:
+	"""Raise if a Sales Order row being deleted has a submitted Work Order.
+
+	A bundle row's work_order_qty stays 0 until Work Orders cover all its components."""
+	if not rows:
+		return
+
+	with_work_order = set(
+		frappe.get_all(
+			"Work Order",
+			filters={"sales_order_item": ["in", [row.name for row in rows]], "docstatus": 1},
+			pluck="sales_order_item",
+		)
+	)
+	for row in rows:
+		if flt(row.work_order_qty) or row.name in with_work_order:
+			frappe.throw(
+				_("Row #{0}: Cannot delete item {1} which has work order assigned to it.").format(
+					row.idx, row.item_code
+				)
+			)
+
+
 def validate_no_ordered_packed_item(rows, parent) -> None:
 	"""Raise if a Sales Order bundle row being deleted has a packed item on a draft or submitted Purchase Order."""
 	deleted_rows = {row.name for row in rows}
@@ -864,6 +881,7 @@ def validate_and_delete_children(parent, data, ordered_item=None) -> bool:
 		validate_no_kept_reservation(deleted_children, parent)
 		validate_no_linked_order(deleted_children, parent, "Purchase Order")
 		validate_no_ordered_packed_item(deleted_children, parent)
+		validate_no_work_order(deleted_children)
 	elif parent.doctype == "Purchase Order":
 		validate_no_linked_order(deleted_children, parent, "Sales Order")
 
