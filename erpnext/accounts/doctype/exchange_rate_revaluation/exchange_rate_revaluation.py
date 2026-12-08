@@ -672,6 +672,7 @@ def calculate_exchange_rate_using_last_gle(company, account, party_type, party):
 			.select(gl.voucher_type, gl.voucher_no)
 			.where(Criterion.all(conditions))
 			.orderby(gl.posting_date, order=Order.desc)
+			.orderby(gl.creation, order=Order.desc)
 			.orderby(gl.name, order=Order.desc)
 			.limit(1)
 			.run()[0]
@@ -687,6 +688,7 @@ def calculate_exchange_rate_using_last_gle(company, account, party_type, party):
 				(gl.voucher_type == voucher_type) & (gl.voucher_no == voucher_no) & (gl.account == account)
 			)
 			.orderby(gl.posting_date, order=Order.desc)
+			.orderby(gl.creation, order=Order.desc)
 			.orderby(gl.name, order=Order.desc)
 			.limit(1)
 			.run()[0][0]

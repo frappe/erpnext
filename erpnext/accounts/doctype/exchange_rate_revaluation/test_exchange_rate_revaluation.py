@@ -5,9 +5,12 @@
 import frappe
 from frappe.query_builder import functions
 from frappe.query_builder.utils import DocType
-from frappe.utils import add_days, flt, today
+from frappe.utils import add_days, add_to_date, flt, now, today
 
 from erpnext.accounts.default_accounts import EXCHANGE_GAIN_LOSS, UNREALIZED_EXCHANGE_GAIN_LOSS
+from erpnext.accounts.doctype.exchange_rate_revaluation.exchange_rate_revaluation import (
+	calculate_exchange_rate_using_last_gle,
+)
 from erpnext.accounts.doctype.payment_entry.payment_entry import get_payment_entry
 from erpnext.accounts.doctype.sales_invoice.test_sales_invoice import create_sales_invoice
 from erpnext.tests.utils import ERPNextTestSuite
@@ -388,6 +391,37 @@ class TestExchangeRateRevaluation(ERPNextTestSuite):
 			"Journal Entry", filters={"reversal_of": err_journals.get("revaluation_jv")}, pluck="name"
 		)
 		self.assertIsNotNone(reverse_jv)
+
+	@ERPNextTestSuite.change_settings(
+		"Accounts Settings",
+		{"allow_multi_currency_invoices_against_single_party_account": 1, "allow_stale": 0},
+	)
+	def test_06_last_gle_rate_follows_creation_on_same_day(self):
+		"""Same-day vouchers: the last created one's rate is used, whatever the GL Entry names."""
+		invoices = [
+			create_sales_invoice(
+				item=self.item,
+				company=self.company,
+				customer=self.customer,
+				debit_to=self.debtors_usd,
+				parent_cost_center=self.cost_center,
+				cost_center=self.cost_center,
+				currency="USD",
+				conversion_rate=conversion_rate,
+			)
+			for conversion_rate in (80, 85)
+		]
+
+		# the first invoice's GL Entries sort last by name, but were created first
+		for gle in frappe.get_all("GL Entry", {"voucher_no": invoices[0].name}, pluck="name"):
+			frappe.db.set_value(
+				"GL Entry", gle, {"name": f"zz{gle}", "creation": add_to_date(now(), hours=-1)}
+			)
+
+		rate = calculate_exchange_rate_using_last_gle(
+			self.company, self.debtors_usd, "Customer", self.customer
+		)
+		self.assertEqual(flt(rate), 85)
 
 
 class TestExchangeRateRevaluationValidation(ERPNextTestSuite):
