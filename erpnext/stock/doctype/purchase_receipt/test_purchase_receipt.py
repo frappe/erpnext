@@ -10335,6 +10335,12 @@ class TestPurchaseReceipt(ERPNextTestSuite):
 		self.assertEqual(self.get_provisional_balance(receipt.name, invoice.name), 0)
 
 	def test_order_invoice_with_receipts_with_and_without_tax_included_in_rate(self):
+		self.check_order_and_receipt_invoices_with_and_without_tax_included_in_rate(order_invoice_first=True)
+
+	def test_receipt_invoice_with_receipts_with_and_without_tax_included_in_rate(self):
+		self.check_order_and_receipt_invoices_with_and_without_tax_included_in_rate(order_invoice_first=False)
+
+	def check_order_and_receipt_invoices_with_and_without_tax_included_in_rate(self, order_invoice_first):
 		from erpnext.buying.doctype.purchase_order.mapper import (
 			make_purchase_receipt as make_receipt_from_order,
 		)
@@ -10358,10 +10364,16 @@ class TestPurchaseReceipt(ERPNextTestSuite):
 		)
 		receipt_with_tax.submit()
 
-		# The receipts book 1000 and 800; each invoice reverses what its receipt booked
-		order_invoice = make_invoice_against_order(purchase_order.name, qty=5, rate=200)
+		# The receipts book 1000 and 800; each invoice reverses what its receipt booked,
+		# in either order
+		if order_invoice_first:
+			order_invoice = make_invoice_against_order(purchase_order.name, qty=5, rate=200)
+
 		receipt_invoice = make_purchase_invoice(receipt_with_tax.name)
 		receipt_invoice.submit()
+
+		if not order_invoice_first:
+			order_invoice = make_invoice_against_order(purchase_order.name, qty=5, rate=200)
 
 		self.assertEqual(self.get_provisional_balance(receipt_without_tax.name, order_invoice.name), 0)
 		self.assertEqual(self.get_provisional_balance(receipt_with_tax.name, receipt_invoice.name), 0)
