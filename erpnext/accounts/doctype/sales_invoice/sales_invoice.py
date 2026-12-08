@@ -1097,18 +1097,23 @@ class SalesInvoice(SellingController):
 		if not (self.is_debit_note and self.return_against):
 			return
 
-		links = ("sales_order", "so_detail", "delivery_note", "dn_detail")
+		links = {"sales_order": "so_detail", "delivery_note": "dn_detail"}
 		original_rows = frappe.get_all(
-			"Sales Invoice Item", filters={"parent": self.return_against}, fields=list(links)
+			"Sales Invoice Item", filters={"parent": self.return_against}, fields=[*links, *links.values()]
 		)
-		original_links = {(field, row[field]) for row in original_rows for field in links}
+		original_links = {
+			(row[parent] or None, row[item] or None)
+			for row in original_rows
+			for parent, item in links.items()
+		}
 		for d in self.items:
-			for field in links:
-				if d.get(field) and (field, d.get(field)) not in original_links:
+			for parent, item in links.items():
+				link = (d.get(parent) or None, d.get(item) or None)
+				if any(link) and link not in original_links:
 					frappe.throw(
 						_("Row #{0}: {1} does not match the original invoice {2}").format(
 							d.idx,
-							frappe.bold(_(d.meta.get_label(field))),
+							frappe.bold(_(d.meta.get_label(parent))),
 							get_link_to_form("Sales Invoice", self.return_against),
 						)
 					)
