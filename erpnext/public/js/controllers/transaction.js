@@ -2889,7 +2889,7 @@ erpnext.TransactionController = class TransactionController extends erpnext.taxe
 						tax_template,
 						as_json: true,
 					},
-					"GET"
+					"QUERY"
 				)
 			)
 		)
