@@ -930,10 +930,16 @@ class SalesInvoice(SellingController):
 						)
 					)
 			if data.time_sheet:
-				status = frappe.db.get_value("Timesheet", data.time_sheet, "status")
+				status, customer = frappe.db.get_value("Timesheet", data.time_sheet, ["status", "customer"])
 				if status not in ["Submitted", "Payslip", "Partially Billed", "Billed"]:
 					frappe.throw(
 						_("Timesheet {0} cannot be invoiced in its current state").format(data.time_sheet)
+					)
+				if customer and customer != self.customer:
+					frappe.throw(
+						_("Row {0}: Timesheet {1} belongs to Customer {2}").format(
+							data.idx, frappe.bold(data.time_sheet), frappe.bold(customer)
+						)
 					)
 
 	def set_pos_fields(self, for_validate=False):
@@ -1366,7 +1372,7 @@ class SalesInvoice(SellingController):
 		self.set("timesheets", [])
 		if self.project:
 			exchange_rates = {}
-			for data in get_projectwise_timesheet_data(self.project):
+			for data in get_projectwise_timesheet_data(self.project, customer=self.customer):
 				self.append("timesheets", self.get_timesheet_row(data, exchange_rates))
 
 			self.calculate_billing_amount_for_timesheet()

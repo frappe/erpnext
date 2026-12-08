@@ -495,7 +495,13 @@ def get_values_used_in_totals(time_log: Document | None) -> tuple | None:
 
 
 @frappe.whitelist()
-def get_projectwise_timesheet_data(project=None, parent=None, from_time=None, to_time=None):
+def get_projectwise_timesheet_data(
+	project: str | None = None,
+	parent: str | None = None,
+	from_time: str | None = None,
+	to_time: str | None = None,
+	customer: str | None = None,
+):
 	tsd = frappe.qb.DocType("Timesheet Detail")
 	ts = frappe.qb.DocType("Timesheet")
 
@@ -539,6 +545,8 @@ def get_projectwise_timesheet_data(project=None, parent=None, from_time=None, to
 		query = query.where(tsd.project == project)
 	if parent:
 		query = query.where(tsd.parent == parent)
+	if customer:
+		query = query.where((ts.customer == customer) | (Coalesce(ts.customer, "") == ""))
 	if from_time and to_time:
 		query = query.where(Date(tsd.from_time).between(from_time, to_time))
 
