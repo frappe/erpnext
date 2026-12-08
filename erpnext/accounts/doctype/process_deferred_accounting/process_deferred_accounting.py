@@ -12,6 +12,7 @@ from erpnext.accounts.deferred_revenue import (
 	convert_deferred_revenue_to_income,
 )
 from erpnext.accounts.general_ledger import make_gl_entries
+from erpnext.accounts.utils import get_fiscal_year
 
 
 class ProcessDeferredAccounting(Document):
@@ -36,7 +37,14 @@ class ProcessDeferredAccounting(Document):
 		if self.end_date < self.start_date:
 			frappe.throw(_("End date cannot be before start date"))
 
+		self.validate_fiscal_year()
 		self.validate_account_company()
+
+	def validate_fiscal_year(self):
+		# Entries are booked between these dates. Check them before booking starts,
+		# so a missing Fiscal Year does not stop the run after some entries are posted.
+		for fieldname in ("start_date", "end_date"):
+			get_fiscal_year(self.get(fieldname), label=self.meta.get_label(fieldname), company=self.company)
 
 	def validate_account_company(self):
 		if not self.account:
