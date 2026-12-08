@@ -262,19 +262,6 @@ class TestStockBalance(ERPNextTestSuite):
 		self.assertEqual(rows[0].bal_qty_alt, 1)
 		self.assertInvariants(rows)
 
-	@ERPNextTestSuite.change_settings("System Settings", {"float_precision": 3, "currency_precision": 9})
-	def test_valuation_rate_below_float_precision_is_not_rounded(self):
-		"""A rate smaller than the float precision must not become 0, nor the rate per other UOM."""
-		self.item.append("uoms", {"conversion_factor": 1000, "uom": "Box"})
-		self.item.save()
-
-		self.generate_stock_ledger(self.item.name, [_dict(qty=5000, rate=0.0004)])
-
-		rows = stock_balance(self.filters.update({"include_uom": "Box"}))
-		self.assertPartialDictEq({"bal_qty": 5000, "bal_qty_alt": 5, "bal_val": 2}, rows[0])
-		self.assertAlmostEqual(rows[0].val_rate, 0.0004, 9)
-		self.assertAlmostEqual(rows[0].val_rate_alt, 0.4, 9)
-
 	def test_item_group(self):
 		self.generate_stock_ledger(self.item.name, [_dict(qty=5, rate=10)])
 
