@@ -9,7 +9,7 @@ from frappe.query_builder.functions import IfNull, Sum
 from frappe.utils import comma_or, flt, get_link_to_form, getdate, now, nowdate, safe_div
 
 from erpnext.controllers.item_close import closed_rows_settle, has_closable_items
-from erpnext.stock.doctype.delivery_note.services.billing_status import is_rate_adjustment
+from erpnext.stock.doctype.delivery_note.services.billing_status import bills_no_qty, is_rate_adjustment
 
 # percentages at or above this count as complete; anything short of it is rounding
 COMPLETE_PERCENTAGE = 99.999999
@@ -421,9 +421,9 @@ class StatusUpdater(Document):
 			skip_on_cancel = self.docstatus == 2 and args.get("overflow_type") == "installation"
 
 			if (
-				self.get("is_debit_note")
-				and self.get("return_against")
-				and args.get("overflow_type") == "billing"
+				args.get("overflow_type") == "billing"
+				and self.doctype == "Sales Invoice"
+				and bills_no_qty(self)
 			):
 				items_to_validate = []
 			elif self.get("is_return") and args.get("overflow_type") == "billing":
