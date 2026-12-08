@@ -5,6 +5,8 @@
 # For license information, please see license.txt
 
 
+from unittest.mock import patch
+
 import frappe
 from frappe import _dict
 from frappe.tests.utils import FrappeTestCase
@@ -423,9 +425,54 @@ class TestSerialNo(FrappeTestCase):
 
 		self.assertEqual(non_expired_serials, [])
 
+<<<<<<< HEAD
 	def test_pos_screen_reservation_lookup_requires_pos_invoice_and_warehouse_permission(self):
 		from frappe.core.doctype.user_permission.test_user_permission import create_user
 		from frappe.permissions import add_user_permission, remove_user_permission
+=======
+	def test_backdated_auto_fetch_skips_serial_nos_out_of_stock_then(self):
+		from erpnext.stock.serial_batch_bundle.availability import serial_nos
+
+		item_code = make_item(properties={"has_serial_no": 1, "serial_no_series": "TBAF.#####"}).name
+		warehouse, other_warehouse = "_Test Warehouse - _TC", "_Test Warehouse 1 - _TC"
+
+		first = make_stock_entry(
+			item_code=item_code, to_warehouse=warehouse, qty=2, posting_date=add_days(nowdate(), -10)
+		)
+		second = make_stock_entry(
+			item_code=item_code, to_warehouse=warehouse, qty=2, posting_date=add_days(nowdate(), -9)
+		)
+		moved = get_serial_nos_from_bundle(first.items[0].serial_and_batch_bundle)
+		for from_wh, to_wh, days in ((warehouse, other_warehouse, -8), (other_warehouse, warehouse, -6)):
+			make_stock_entry(
+				item_code=item_code,
+				from_warehouse=from_wh,
+				to_warehouse=to_wh,
+				qty=2,
+				serial_no=moved,
+				posting_date=add_days(nowdate(), days),
+			)
+
+		kwargs = _dict(
+			{
+				"qty": 2,
+				"item_code": item_code,
+				"warehouse": warehouse,
+				"posting_date": add_days(nowdate(), -7),
+				"posting_time": "23:59:59",
+			}
+		)
+		with patch.object(serial_nos, "MIN_PAGE_LENGTH", 1):
+			fetched = get_auto_serial_nos(kwargs)
+
+		self.assertEqual(fetched, sorted(get_serial_nos_from_bundle(second.items[0].serial_and_batch_bundle)))
+
+	def test_update_maintenance_status_expires_past_warranty(self):
+		"""update_maintenance_status() must pick up the past-warranty Serial No via or_filters and flip it Out of Warranty."""
+		item_code = "_Test Serialized Item"
+		past_date = add_days(nowdate(), -10)
+		future_date = add_days(nowdate(), 10)
+>>>>>>> 6fb5a85 (test: backdated auto-pick skips serial nos out of stock then)
 
 		from erpnext.accounts.doctype.pos_closing_entry.test_pos_closing_entry import init_user_and_profile
 		from erpnext.accounts.doctype.pos_invoice.test_pos_invoice import create_pos_invoice
