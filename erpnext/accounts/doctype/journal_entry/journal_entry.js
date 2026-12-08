@@ -262,7 +262,9 @@ Object.assign(erpnext.journal_entry, {
 			);
 		}
 
-		if ((frm.doc.accounts || []).some((row) => ["Receivable", "Payable"].includes(row.account_type))) {
+		if (
+			(frm.doc.accounts || []).some((row) => erpnext.accounts.is_party_account_type(row.account_type))
+		) {
 			erpnext.accounts.show_payment_ledger(frm);
 			erpnext.accounts.ledger_preview.show_payment_ledger_preview(frm);
 		}

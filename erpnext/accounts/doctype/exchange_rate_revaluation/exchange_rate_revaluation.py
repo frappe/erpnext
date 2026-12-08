@@ -715,7 +715,7 @@ def get_account_details(
 		"Account", account, ["account_currency", "account_type"]
 	)
 
-	if account_type in ["Receivable", "Payable"] and not (party_type and party):
+	if account_type in erpnext.PARTY_ACCOUNT_TYPES and not (party_type and party):
 		frappe.throw(_("Party Type and Party is mandatory for {0} account").format(account_type))
 
 	account_details = {}

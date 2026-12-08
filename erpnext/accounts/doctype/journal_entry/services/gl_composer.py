@@ -99,7 +99,7 @@ class JournalEntryGLComposer(BaseGLComposer):
 
 		# set flag to skip party validation
 		account_type = frappe.get_cached_value("Account", d.account, "account_type")
-		if account_type in ["Receivable", "Payable"] and doc.party_not_required:
+		if account_type in erpnext.PARTY_ACCOUNT_TYPES and doc.party_not_required:
 			frappe.flags.party_not_required = True
 
 		return row

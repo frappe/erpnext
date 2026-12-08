@@ -40,7 +40,7 @@ erpnext.accounts.PaymentReconciliationController = class PaymentReconciliationCo
 				filters: {
 					company: this.frm.doc.company,
 					is_group: 0,
-					account_type: this.frm.doc.party_type == "Customer" ? "Receivable" : "Payable",
+					account_type: erpnext.accounts.get_advance_account_type(this.frm.doc.party_type, true),
 					root_type: this.frm.doc.party_type == "Customer" ? "Liability" : "Asset",
 				},
 			};

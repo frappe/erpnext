@@ -65,7 +65,7 @@ frappe.ui.form.on("Customer", {
 			let d = locals[cdt][cdn];
 			return {
 				filters: {
-					account_type: "Receivable",
+					account_type: "Advance Received",
 					root_type: "Liability",
 					company: d.company,
 					is_group: 0,

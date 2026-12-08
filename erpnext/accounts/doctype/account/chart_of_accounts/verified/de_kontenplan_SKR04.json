@@ -1100,7 +1100,7 @@
                     "is_group": 1,
                     "Erhaltene, versteuerte Anz. 7 % USt (Verb.)": {
                         "account_number": "3260",
-                        "account_type": "Receivable"
+                        "account_type": "Advance Received"
                     },
                     "Erhaltene, versteuerte Anz. 16 % USt (Verb.)": {
                         "account_number": "3270"
@@ -1110,26 +1110,26 @@
                     },
                     "Erhaltene, versteuerte Anz. 19 % USt (Verb.)": {
                         "account_number": "3272",
-                        "account_type": "Receivable"
+                        "account_type": "Advance Received"
                     },
                     "Erhaltene Anz. (Gruppe)": {
                         "is_group": 1,
                         "Erhaltene Anz. (b. 1 J.)": {
                             "account_number": "3280",
-                            "account_type": "Receivable"
+                            "account_type": "Advance Received"
                         },
                         "Erhaltene Anz. (1-5 J.)": {
                             "account_number": "3284",
-                            "account_type": "Receivable"
+                            "account_type": "Advance Received"
                         },
                         "Erhaltene Anz. (gr\u00f6\u00dfer 5 J.)": {
                             "account_number": "3285",
-                            "account_type": "Receivable"
+                            "account_type": "Advance Received"
                         }
                     },
                     "Erhaltene Anz. auf Bestellungen (Verb.)": {
                         "account_number": "3250",
-                        "account_type": "Receivable"
+                        "account_type": "Advance Received"
                     }
                 },
                 "4 - Verb. aus Lieferungen und Leistungen": {

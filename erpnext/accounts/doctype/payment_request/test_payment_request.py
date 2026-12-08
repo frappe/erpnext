@@ -1146,7 +1146,7 @@ class TestPaymentRequest(ERPNextTestSuite):
 				parent_account="Current Liabilities - _TC",
 				account_name="Customer Advance Request",
 				company=company.name,
-				account_type="Receivable",
+				account_type="Advance Received",
 			),
 		)
 		company.set_default_account(
@@ -1155,7 +1155,7 @@ class TestPaymentRequest(ERPNextTestSuite):
 				parent_account="Current Assets - _TC",
 				account_name="Supplier Advance Request",
 				company=company.name,
-				account_type="Payable",
+				account_type="Advance Paid",
 			),
 		)
 		company.save()

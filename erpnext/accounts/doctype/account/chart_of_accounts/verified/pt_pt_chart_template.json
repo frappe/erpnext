@@ -150,7 +150,7 @@
             "Adiantamentos de clientes": {
                 "account_number": "218",
                 "account_name": "Adiantamentos de clientes",
-                "account_type": "Receivable"
+                "account_type": "Advance Received"
             },
             "Perdas por imparidade acumuladas": {
                 "account_number": "219",

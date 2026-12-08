@@ -6,6 +6,8 @@ import frappe
 from frappe import _
 from frappe.model.document import Document
 
+import erpnext
+
 
 class JournalEntryTemplate(Document):
 	# begin: auto-generated types
@@ -67,7 +69,7 @@ class JournalEntryTemplate(Document):
 		for account in self.accounts:
 			if account.party_type:
 				account_type = frappe.get_cached_value("Account", account.account, "account_type")
-				if account_type not in ["Receivable", "Payable"]:
+				if account_type not in erpnext.PARTY_ACCOUNT_TYPES:
 					frappe.throw(
 						_(
 							"Check row {0} for account {1}: Party Type is only allowed for Receivable or Payable accounts"

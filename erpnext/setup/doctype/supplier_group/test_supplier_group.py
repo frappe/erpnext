@@ -44,10 +44,12 @@ class TestSupplierGroup(ERPNextTestSuite):
 				self.assertRaisesRegex(frappe.ValidationError, "disabled", group.insert)
 
 	def test_accounts_must_be_payable(self):
-		for field in ("account", "advance_account"):
+		for field, account_type in (("account", "Payable"), ("advance_account", "Advance Paid")):
 			with self.subTest(field=field):
 				group = self.make_group([{"company": "_Test Company", field: "Debtors - _TC"}])
-				self.assertRaisesRegex(frappe.ValidationError, "must be a Payable account", group.insert)
+				self.assertRaisesRegex(
+					frappe.ValidationError, f"must be of type {account_type}", group.insert
+				)
 
 	def test_payable_and_advance_currency_must_match(self):
 		group = self.make_group(

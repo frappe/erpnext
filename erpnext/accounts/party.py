@@ -763,11 +763,13 @@ def validate_party_account_rows(doc, party_type):
 
 
 def validate_party_account_type(party_type, row):
-	account_type = erpnext.get_party_account_type(party_type)
-	for account in (row.account, row.advance_account):
+	for account, account_type in (
+		(row.account, erpnext.get_party_account_type(party_type)),
+		(row.advance_account, erpnext.get_advance_account_type(party_type)),
+	):
 		if account and frappe.get_cached_value("Account", account, "account_type") != account_type:
 			frappe.throw(
-				_("Row {0}: Account {1} must be a {2} account").format(
+				_("Row {0}: Account {1} must be of type {2}").format(
 					row.idx, frappe.bold(account), _(account_type)
 				),
 				title=_("Invalid Account"),
@@ -1008,7 +1010,7 @@ def validate_account_party_type(self):
 
 	if self.party_type and self.party:
 		account_type = frappe.get_cached_value("Account", self.account, "account_type")
-		if account_type and (account_type not in ["Receivable", "Payable", "Equity"]):
+		if account_type and (account_type not in [*erpnext.PARTY_ACCOUNT_TYPES, "Equity"]):
 			frappe.throw(
 				_("Party Type and Party can only be set for Receivable / Payable account<br><br>{0}").format(
 					self.account

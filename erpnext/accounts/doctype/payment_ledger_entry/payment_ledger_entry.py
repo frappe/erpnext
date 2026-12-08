@@ -6,6 +6,7 @@ import frappe
 from frappe import _
 from frappe.model.document import Document
 
+import erpnext
 from erpnext.accounts.doctype.accounting_dimension.accounting_dimension import (
 	get_checks_for_pl_and_bs_accounts,
 )
@@ -60,7 +61,7 @@ class PaymentLedgerEntry(Document):
 		if account.company != self.company:
 			frappe.throw(_("{0} account is not of company {1}").format(self.account, self.company))
 
-		if account.account_type != self.account_type:
+		if erpnext.get_party_side(account.account_type) != self.account_type:
 			frappe.throw(_("{0} account is not of type {1}").format(self.account, self.account_type))
 
 	def validate_account_details(self):

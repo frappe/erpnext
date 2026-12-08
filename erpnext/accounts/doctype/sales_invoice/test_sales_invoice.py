@@ -5875,7 +5875,7 @@ class TestSalesInvoice(ERPNextTestSuite):
 			parent_account="Current Liabilities - _TC",
 			account_name="Advances Received",
 			company="_Test Company",
-			account_type="Receivable",
+			account_type="Advance Received",
 		)
 
 		set_advance_flag(company="_Test Company", flag=1, default_account=advance_account)
@@ -5960,7 +5960,7 @@ class TestSalesInvoice(ERPNextTestSuite):
 			parent_account="Current Liabilities - _TC",
 			account_name="Advances Received",
 			company="_Test Company",
-			account_type="Receivable",
+			account_type="Advance Received",
 		)
 
 		set_advance_flag(company="_Test Company", flag=1, default_account=advance_account)

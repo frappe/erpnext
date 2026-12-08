@@ -50,10 +50,8 @@ from erpnext.accounts.general_ledger import (
 )
 from erpnext.accounts.party import (
 	complete_contact_details,
-	find_party_account,
 	get_default_contact,
 	get_party_account,
-	get_party_advance_account,
 	validate_party_company,
 )
 from erpnext.accounts.utils import (
@@ -357,7 +355,7 @@ class PaymentEntry(AccountsController):
 		if self.docstatus > 0 and not self.is_new():
 			return
 
-		if self.party_type not in ADVANCE_ACCOUNT_KINDS:
+		if self.party_type not in ADVANCE_PARTY_TYPES:
 			self.override_advance_account_booking = 0
 
 		book_in_separate_account = self.advance_booked_in_separate_account()
@@ -373,8 +371,9 @@ class PaymentEntry(AccountsController):
 			"Account", {"name": self.party_account, "company": self.company}, "account_type"
 		)
 
-		if (account_type == "Payable" and self.party_type == "Customer") or (
-			account_type == "Receivable" and self.party_type == "Supplier"
+		side = erpnext.get_party_side(account_type)
+		if (side == "Payable" and self.party_type == "Customer") or (
+			side == "Receivable" and self.party_type == "Supplier"
 		):
 			self.is_opening = "No"
 			return
@@ -469,19 +468,15 @@ class PaymentEntry(AccountsController):
 			)
 
 	def get_party_account_kind(self, account: str | None) -> str | None:
-		"""Whether `account` is the party's "regular" account or an "advance" account. A party's
-		advance account may have any root type, so its current one counts, besides the usual kind."""
-		if self.party_type not in ADVANCE_ACCOUNT_KINDS or not self.party or not account:
+		"""Whether `account` is a "regular" party account or an "advance" account."""
+		if self.party_type not in ADVANCE_PARTY_TYPES or not account:
 			return None
 
-		regular_account = find_party_account(self.party_type, self.party, self.company)
-		advance_account = get_party_advance_account(self.party_type, self.party, self.company)
-		if account == regular_account:
-			return None if account == advance_account else "regular"
-
-		kind = frappe.get_cached_value("Account", account, ["account_type", "root_type"])
-		if account == advance_account or tuple(kind or ()) == ADVANCE_ACCOUNT_KINDS[self.party_type]:
+		account_type = frappe.get_cached_value("Account", account, "account_type")
+		if account_type in erpnext.ADVANCE_ACCOUNT_TYPES:
 			return "advance"
+		if account_type in ("Receivable", "Payable"):
+			return "regular"
 		return None
 
 	def on_cancel(self):
@@ -881,7 +876,7 @@ class PaymentEntry(AccountsController):
 				account_type = frappe.get_cached_value("Account", self.party_account, "account_type")
 				party_account_type = frappe.get_cached_value("Party Type", self.party_type, "account_type")
 				if (
-					account_type != party_account_type
+					erpnext.get_party_side(account_type) != party_account_type
 					and not (self.party_type == "Shareholder" and account_type == "Equity")
 					and not self.book_advance_payments_in_separate_party_account
 				):
@@ -2877,11 +2872,8 @@ def get_party_details(company: str, party_type: str, party: str, date: str, cost
 	}
 
 
-ADVANCE_ACCOUNT_KINDS = {
-	# party type: (account type, root type) of an advance account
-	"Customer": ("Receivable", "Liability"),
-	"Supplier": ("Payable", "Asset"),
-}
+# Party types that the Company can book in a separate advance account.
+ADVANCE_PARTY_TYPES = ("Customer", "Supplier")
 
 
 def company_books_advance_in_separate_account(company: str, party_type: str) -> bool:

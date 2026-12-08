@@ -2765,7 +2765,7 @@ class TestPurchaseInvoice(ERPNextTestSuite, StockTestMixin):
 			parent_account="Current Assets - _TC",
 			account_name="Advances Paid",
 			company="_Test Company",
-			account_type="Receivable",
+			account_type="Advance Paid",
 		)
 
 		set_advance_flag(company="_Test Company", flag=1, default_account=account)

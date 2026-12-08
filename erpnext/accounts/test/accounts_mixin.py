@@ -121,7 +121,7 @@ class AccountsTestMixin:
 					"attribute_name": "advance_received",
 					"account_name": "Advance Received",
 					"parent_account": "Current Liabilities - " + abbr,
-					"account_type": "Receivable",
+					"account_type": "Advance Received",
 				}
 			),
 			frappe._dict(
@@ -129,7 +129,7 @@ class AccountsTestMixin:
 					"attribute_name": "advance_paid",
 					"account_name": "Advance Paid",
 					"parent_account": "Current Assets - " + abbr,
-					"account_type": "Payable",
+					"account_type": "Advance Paid",
 				}
 			),
 		]

@@ -82,6 +82,7 @@ def boot_session(bootinfo):
 		bootinfo.party_account_types = frappe._dict(
 			(name, account_type or "") for name, account_type in party_account_types
 		)
+		bootinfo.advance_account_types = erpnext.ADVANCE_ACCOUNT_TYPES
 		fiscal_year = erpnext.accounts.utils.get_fiscal_years(
 			frappe.utils.nowdate(), company=get_user_default("company"), raise_on_missing=False
 		)

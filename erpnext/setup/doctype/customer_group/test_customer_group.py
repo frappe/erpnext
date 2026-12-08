@@ -154,8 +154,8 @@ class TestCustomerGroup(ERPNextTestSuite):
 				"doctype": "Customer Group",
 				"customer_group_name": "_Test Advance Only Group",
 				"is_group": 0,
-				"accounts": [{"company": "_Test Company", "advance_account": "Debtors - _TC"}],
+				"accounts": [{"company": "_Test Company", "advance_account": "Advance Received - _TC"}],
 			}
 		).insert()
 		self.assertFalse(group.accounts[0].account)
-		self.assertEqual(group.accounts[0].advance_account, "Debtors - _TC")
+		self.assertEqual(group.accounts[0].advance_account, "Advance Received - _TC")

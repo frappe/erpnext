@@ -39,6 +39,8 @@ class Account(NestedSet):
 		account_type: DF.Literal[
 			"",
 			"Accumulated Depreciation",
+			"Advance Paid",
+			"Advance Received",
 			"Asset Received But Not Billed",
 			"Bank",
 			"Cash",
@@ -125,6 +127,7 @@ class Account(NestedSet):
 		self.validate_account_currency()
 		self.validate_root_company_and_sync_account_to_children()
 		self.validate_receivable_payable_account_type()
+		self.validate_advance_account_type()
 		self.validate_stock_account_type_change()
 
 	def validate_parent_child_account_type(self):
@@ -219,7 +222,7 @@ class Account(NestedSet):
 		if (
 			doc_before_save
 			and doc_before_save.account_type in receivable_payable_types
-			and doc_before_save.account_type != self.account_type
+			and doc_before_save.account_type != erpnext.get_party_side(self.account_type)
 		):
 			# check for ledger entries
 			if frappe.db.get_all("GL Entry", filters={"account": self.name, "is_cancelled": 0}, limit=1):
@@ -230,6 +233,45 @@ class Account(NestedSet):
 				)
 				frappe.msgprint(msg)
 				self.add_comment("Comment", msg)
+
+	def validate_advance_account_type(self):
+		doc_before_save = self.get_doc_before_save()
+		required_root_type = {"Advance Received": "Liability", "Advance Paid": "Asset"}.get(self.account_type)
+		if (
+			required_root_type
+			and self.root_type != required_root_type
+			and (
+				not doc_before_save
+				or doc_before_save.account_type != self.account_type
+				or doc_before_save.root_type != self.root_type
+			)
+		):
+			throw(
+				_("An {0} account must be under {1}. {2} is under {3}.").format(
+					_(self.account_type), _(required_root_type), frappe.bold(self.name), _(self.root_type)
+				),
+				title=_("Invalid Advance Account"),
+			)
+
+		if not doc_before_save or doc_before_save.account_type == self.account_type:
+			return
+		old_side = erpnext.get_party_side(doc_before_save.account_type)
+		new_side = erpnext.get_party_side(self.account_type)
+		if (
+			old_side != new_side
+			and {doc_before_save.account_type, self.account_type} & set(erpnext.ADVANCE_ACCOUNT_TYPES)
+			and frappe.db.get_all("GL Entry", filters={"account": self.name, "is_cancelled": 0}, limit=1)
+		):
+			# Its payment ledger entries stay on the side they were posted for.
+			throw(
+				_("Cannot change {0} of {1} from {2} to {3} because the account has ledger entries.").format(
+					frappe.bold(_("Account Type")),
+					frappe.bold(self.name),
+					_(doc_before_save.account_type or "None"),
+					_(self.account_type or "None"),
+				),
+				title=_("Account Type Locked"),
+			)
 
 	def validate_stock_account_type_change(self):
 		doc_before_save = self.get_doc_before_save()

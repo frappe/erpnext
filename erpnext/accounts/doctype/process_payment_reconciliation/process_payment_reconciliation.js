@@ -26,7 +26,7 @@ frappe.ui.form.on("Process Payment Reconciliation", {
 				filters: {
 					company: doc.company,
 					is_group: 0,
-					account_type: doc.party_type == "Customer" ? "Receivable" : "Payable",
+					account_type: erpnext.accounts.get_advance_account_type(doc.party_type, true),
 					root_type: doc.party_type == "Customer" ? "Liability" : "Asset",
 				},
 			};

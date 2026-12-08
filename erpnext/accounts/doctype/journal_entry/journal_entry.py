@@ -506,7 +506,7 @@ class JournalEntry(AccountsController):
 
 			account_type = frappe.get_cached_value("Account", d.account, "account_type")
 
-			if account_type in ["Receivable", "Payable"]:
+			if account_type in erpnext.PARTY_ACCOUNT_TYPES:
 				if (
 					not (d.party_type and d.party) and not self.party_not_required
 				):  # skipping validation if party_not_required is passed via payroll entry
@@ -517,7 +517,8 @@ class JournalEntry(AccountsController):
 					)
 				elif (
 					d.party_type
-					and frappe.db.get_value("Party Type", d.party_type, "account_type") != account_type
+					and frappe.db.get_value("Party Type", d.party_type, "account_type")
+					!= erpnext.get_party_side(account_type)
 					and d.party_type
 					!= "Employee"  # making an excpetion for employee since they can be both payable and receivable
 				):
@@ -1282,9 +1283,10 @@ def get_account_details_and_party_type(
 	if not account_details:
 		return
 
-	if account_details.account_type == "Receivable":
+	side = erpnext.get_party_side(account_details.account_type)
+	if side == "Receivable":
 		party_type = "Customer"
-	elif account_details.account_type == "Payable":
+	elif side == "Payable":
 		party_type = "Supplier"
 	else:
 		party_type = ""
@@ -1375,7 +1377,4 @@ def get_exchange_rate(
 
 
 def is_advance_account(account: str) -> bool:
-	"""Advances received sit in a Receivable account under Liability, advances paid in a
-	Payable account under Asset. Company and party settings only accept such accounts."""
-	kind = frappe.get_cached_value("Account", account, ["account_type", "root_type"])
-	return tuple(kind or ()) in (("Receivable", "Liability"), ("Payable", "Asset"))
+	return frappe.get_cached_value("Account", account, "account_type") in erpnext.ADVANCE_ACCOUNT_TYPES

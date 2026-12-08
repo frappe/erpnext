@@ -11,6 +11,7 @@ from frappe.query_builder.custom import ConstantColumn
 from frappe.query_builder.functions import Max, Sum
 from frappe.utils import cint, create_batch, cstr, flt, getdate
 
+import erpnext
 from erpnext import (
 	_is_permitted,
 	_refuse,
@@ -203,7 +204,7 @@ def create_journal_entry_bts(
 		frappe.throw(_("Please select an Account"))
 
 	account_type = frappe.db.get_value("Account", second_account, "account_type")
-	if account_type in ["Receivable", "Payable"]:
+	if account_type in erpnext.PARTY_ACCOUNT_TYPES:
 		if not (party_type and party):
 			frappe.throw(
 				_("Party Type and Party is required for Receivable / Payable account {0}").format(

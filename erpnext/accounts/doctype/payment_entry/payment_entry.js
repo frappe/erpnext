@@ -61,7 +61,7 @@ frappe.ui.form.on("Payment Entry", {
 
 			var account_types = ["Pay", "Internal Transfer"].includes(frm.doc.payment_type)
 				? ["Bank", "Cash"]
-				: [frappe.boot.party_account_types[frm.doc.party_type]];
+				: frm.events.get_party_account_types(frm);
 			let filters = {
 				account_type: ["in", account_types],
 				is_group: 0,
@@ -124,7 +124,7 @@ frappe.ui.form.on("Payment Entry", {
 
 			var account_types = ["Receive", "Internal Transfer"].includes(frm.doc.payment_type)
 				? ["Bank", "Cash"]
-				: [frappe.boot.party_account_types[frm.doc.party_type]];
+				: frm.events.get_party_account_types(frm);
 			let filters = {
 				account_type: ["in", account_types],
 				is_group: 0,
@@ -913,6 +913,14 @@ frappe.ui.form.on("Payment Entry", {
 			});
 		}
 		frm.clear_table("tax_withholding_entries");
+	},
+
+	get_party_account_types: function (frm) {
+		const account_type = frappe.boot.party_account_types[frm.doc.party_type];
+		const advance_account_type = erpnext.accounts.get_advance_account_type(frm.doc.party_type);
+		return ["Customer", "Supplier"].includes(frm.doc.party_type) && advance_account_type
+			? [account_type, advance_account_type]
+			: [account_type];
 	},
 
 	set_advance_flag_from_company: async function (frm, value) {

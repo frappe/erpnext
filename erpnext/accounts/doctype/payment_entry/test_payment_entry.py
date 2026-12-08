@@ -3179,10 +3179,10 @@ class TestPaymentEntry(ERPNextTestSuite):
 		company = "_Test Company"
 
 		advance_account = create_account(
-			parent_account="Current Assets - _TC",
+			parent_account="Current Liabilities - _TC",
 			account_name="Advances Received",
 			company=company,
-			account_type="Receivable",
+			account_type="Advance Received",
 		)
 
 		frappe.db.set_value(
@@ -3307,10 +3307,10 @@ class TestPaymentEntry(ERPNextTestSuite):
 		company = "_Test Company"
 
 		advance_account = create_account(
-			parent_account="Current Liabilities - _TC",
+			parent_account="Current Assets - _TC",
 			account_name="Advances Paid",
 			company=company,
-			account_type="Payable",
+			account_type="Advance Paid",
 		)
 
 		frappe.db.set_value(
@@ -3534,7 +3534,7 @@ class TestPaymentEntry(ERPNextTestSuite):
 			parent_account="Current Liabilities - _TC",
 			account_name="Advances Received",
 			company=company,
-			account_type="Receivable",
+			account_type="Advance Received",
 		)
 
 		frappe.db.set_value(
@@ -3655,10 +3655,10 @@ class TestPaymentEntry(ERPNextTestSuite):
 		company = "_Test Company"
 
 		advance_account = create_account(
-			parent_account="Current Assets - _TC",
+			parent_account="Current Liabilities - _TC",
 			account_name="Advances Received",
 			company=company,
-			account_type="Receivable",
+			account_type="Advance Received",
 		)
 
 		# Enable Advance in separate party account
@@ -3720,7 +3720,7 @@ class TestPaymentEntry(ERPNextTestSuite):
 			parent_account="Current Liabilities - _TC",
 			account_name="Customer Advances",
 			company="_Test Company",
-			account_type="Receivable",
+			account_type="Advance Received",
 		)
 		frappe.db.set_value(
 			"Company",
@@ -3769,7 +3769,7 @@ class TestPaymentEntry(ERPNextTestSuite):
 			parent_account="Current Assets - _TC",
 			account_name="Supplier Advances",
 			company="_Test Company",
-			account_type="Payable",
+			account_type="Advance Paid",
 		)
 		frappe.db.set_value(
 			"Company",
@@ -3814,7 +3814,7 @@ class TestPaymentEntry(ERPNextTestSuite):
 			parent_account="Current Assets - _TC",
 			account_name="Supplier Advances",
 			company="_Test Company",
-			account_type="Payable",
+			account_type="Advance Paid",
 		)
 		frappe.db.set_value(
 			"Company",
@@ -3871,7 +3871,7 @@ class TestPaymentEntry(ERPNextTestSuite):
 			parent_account="Current Assets - _TC",
 			account_name="Restricted Supplier Advances",
 			company="_Test Company",
-			account_type="Payable",
+			account_type="Advance Paid",
 		)
 		frappe.db.set_value(
 			"Company",
@@ -3921,7 +3921,7 @@ class TestPaymentEntry(ERPNextTestSuite):
 			parent_account="Current Liabilities - _TC",
 			account_name="Both Sides Advance Received",
 			company="_Test Company",
-			account_type="Receivable",
+			account_type="Advance Received",
 		)
 		company = frappe.get_doc("Company", "_Test Company")
 		company.update(
@@ -3953,7 +3953,7 @@ class TestPaymentEntry(ERPNextTestSuite):
 			parent_account="Current Assets - _TC",
 			account_name="Both Sides Advance Paid",
 			company="_Test Company",
-			account_type="Payable",
+			account_type="Advance Paid",
 		)
 		company.default_advance_paid_account = advance_paid
 		company.save()
@@ -4041,7 +4041,7 @@ class TestPaymentEntry(ERPNextTestSuite):
 			parent_account="Current Assets - _TC",
 			account_name="Choice Advance Paid",
 			company="_Test Company",
-			account_type="Payable",
+			account_type="Advance Paid",
 		)
 		frappe.db.set_value(
 			"Company",
@@ -4077,7 +4077,7 @@ class TestPaymentEntry(ERPNextTestSuite):
 			parent_account="Current Liabilities - _TC",
 			account_name="Customer Own Advances",
 			company="_Test Company",
-			account_type="Receivable",
+			account_type="Advance Received",
 		)
 		customer = frappe.get_doc(
 			{
@@ -4148,6 +4148,37 @@ class TestPaymentEntry(ERPNextTestSuite):
 		with self.assertRaisesRegex(frappe.ValidationError, "booked in the party account"):
 			payment.save()
 
+	def test_advance_account_posts_payment_ledger_on_its_side(self):
+		advance_received = self.set_advance_received_account("Ledger Side Advance Received")
+		receipt = self.create_customer_receipt(save=True, submit=True)
+		self.assertEqual(receipt.paid_from, advance_received)
+		self.assertEqual(
+			frappe.db.get_value(
+				"Payment Ledger Entry",
+				{"voucher_no": receipt.name, "delinked": 0},
+				["account", "account_type"],
+			),
+			(advance_received, "Receivable"),
+		)
+
+	def test_party_advance_account_must_have_the_advance_type(self):
+		customer = frappe.get_doc("Customer", "_Test Customer")
+		customer.append("accounts", {"company": "_Test Company", "advance_account": "Debtors - _TC"})
+		with self.assertRaisesRegex(frappe.ValidationError, "must be of type Advance Received"):
+			customer.save()
+
+	def test_company_advance_account_must_have_the_advance_type(self):
+		receivable_liability = create_account(
+			parent_account="Current Liabilities - _TC",
+			account_name="Untyped Advance Received",
+			company="_Test Company",
+			account_type="Receivable",
+		)
+		company = frappe.get_doc("Company", "_Test Company")
+		company.default_advance_received_account = receivable_liability
+		with self.assertRaises(frappe.ValidationError):
+			company.save()
+
 	def test_order_payment_opens_with_the_company_setting(self):
 		advance_account = self.set_advance_received_account("Order Advance Received")
 		so = make_sales_order()
@@ -4169,7 +4200,7 @@ class TestPaymentEntry(ERPNextTestSuite):
 			parent_account="Current Liabilities - _TC",
 			account_name=account_name,
 			company="_Test Company",
-			account_type="Receivable",
+			account_type="Advance Received",
 		)
 		frappe.db.set_value(
 			"Company",
