@@ -65,6 +65,40 @@ class TestLoyaltyPointAdjustment(ERPNextTestSuite):
 
 		self.assertRaisesRegex(frappe.ValidationError, invoice.name, adjustment.cancel)
 
+	def test_points_are_removed_from_the_earliest_expiry_first(self):
+		later = make_lot(50, add_days(today(), 200))
+		earlier = make_lot(15, add_days(today(), 100))
+
+		removal = make_adjustment(points=[{"loyalty_points": -20, "reason": "Duplicate import"}])
+
+		self.assertEqual(
+			[(d.redeem_against, d.loyalty_points, d.entry_type) for d in get_entries(removal)],
+			[(earlier, -15, "Adjustment"), (later, -5, "Adjustment")],
+		)
+		self.assertEqual(get_balance(), 45)
+
+		removal.cancel()
+		self.assertEqual(get_balance(), 65)
+
+	def test_removing_more_than_available_is_refused(self):
+		make_lot(30, add_days(today(), 100))
+
+		self.assertRaisesRegex(
+			frappe.ValidationError,
+			"Only 30 points are available",
+			make_adjustment,
+			points=[{"loyalty_points": -50, "reason": "Fraud"}],
+		)
+
+	def test_opening_points_cannot_be_negative(self):
+		self.assertRaisesRegex(
+			frappe.ValidationError,
+			"cannot be negative",
+			make_adjustment,
+			is_opening=1,
+			points=[{"loyalty_points": -5, "reason": "Migration"}],
+		)
+
 	def test_accounts_manager_can_submit_and_cancel(self):
 		for permission in ("create", "submit", "cancel"):
 			roles = frappe.permissions.get_doctype_roles("Loyalty Point Adjustment", permission)
@@ -95,6 +129,13 @@ def make_adjustment(do_not_submit=False, **values):
 	if not do_not_submit:
 		adjustment.submit()
 	return adjustment
+
+
+def make_lot(points, expiry_date, **values):
+	adjustment = make_adjustment(
+		points=[{"loyalty_points": points, "expiry_date": expiry_date, "reason": "Goodwill"}], **values
+	)
+	return get_entries(adjustment)[0].name
 
 
 def get_entries(voucher):
