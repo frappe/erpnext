@@ -668,6 +668,17 @@
    "collapsible": 1,
    "indent": 0,
    "keep_closed": 0,
+   "label": "Loyalty Points Statement",
+   "link_to": "Loyalty Points Statement",
+   "link_type": "Report",
+   "show_arrow": 0,
+   "type": "Link"
+  },
+  {
+   "child": 1,
+   "collapsible": 1,
+   "indent": 0,
+   "keep_closed": 0,
    "label": "Quotation Trends",
    "link_to": "Quotation Trends",
    "link_type": "Report",
@@ -720,7 +731,7 @@
    "type": "Link"
   }
  ],
- "modified": "2026-12-08 13:46:45.342461",
+ "modified": "2026-12-08 13:47:48.302665",
  "modified_by": "Administrator",
  "module": "Selling",
  "module_onboarding": "Selling Onboarding",

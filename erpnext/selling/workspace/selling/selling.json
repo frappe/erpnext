@@ -217,6 +217,16 @@
   {
    "hidden": 0,
    "is_query_report": 1,
+   "label": "Loyalty Points Statement",
+   "link_count": 0,
+   "link_to": "Loyalty Points Statement",
+   "link_type": "Report",
+   "onboard": 0,
+   "type": "Link"
+  },
+  {
+   "hidden": 0,
+   "is_query_report": 1,
    "label": "Payment Terms Status for Sales Order",
    "link_count": 0,
    "link_to": "Payment Terms Status for Sales Order",
@@ -467,7 +477,7 @@
    "type": "Link"
   }
  ],
- "modified": "2026-12-08 13:46:45.343920",
+ "modified": "2026-12-08 13:47:48.305456",
  "modified_by": "Administrator",
  "module": "Selling",
  "module_onboarding": "Selling Onboarding",
