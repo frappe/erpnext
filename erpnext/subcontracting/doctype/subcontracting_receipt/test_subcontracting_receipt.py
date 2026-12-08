@@ -3831,6 +3831,12 @@ class TestSubcontractingReceipt(ERPNextTestSuite):
 
 		frappe.db.set_single_value("Stock Settings", "use_serial_batch_fields", 1)
 
+	def test_secondary_item_without_its_finished_good_row_cannot_be_submitted(self):
+		scr = make_receipt_with_scrap(do_not_submit=True)
+		scr.items[1].reference_name = "not-a-row-of-this-receipt"
+
+		self.assertRaises(frappe.ValidationError, scr.submit)
+
 	def test_secondary_items_for_subcontracting_receipt(self):
 		set_backflush_based_on("BOM")
 

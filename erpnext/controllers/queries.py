@@ -1151,11 +1151,6 @@ def warehouse_query(doctype: str, txt: str, searchfield: str, start: int, page_l
 	# Bin is left-joined (its filters on the JOIN) so warehouses without a Bin row still match.
 	query = (
 		frappe.qb.get_query("Warehouse", fields=[warehouse_field], ignore_permissions=False)
-		.left_join(bin_dt)
-		.on(join_condition)
-		.select(
-			Concat("Actual Qty", " : ", IfNull(Round(bin_dt.actual_qty, 2), 0)).as_("actual_qty"),
-		)
 		.where(wh[searchfield].like(f"%{txt}%"))
 		.where(IfNull(wh.warehouse_type, "") != "Quality")
 	)

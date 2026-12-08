@@ -133,13 +133,13 @@
    "read_only": 1
   },
   {
+   "description": "Inspected serials, one per line; they set the Sample Size.",
    "fieldname": "serial_no",
    "fieldtype": "Small Text",
    "label": "Serial Nos",
    "oldfieldname": "item_serial_no",
    "oldfieldtype": "Link",
-   "options": "",
-   "description": "Inspected serials, one per line; they set the Sample Size."
+   "options": ""
   },
   {
    "fieldname": "batch_no",
@@ -150,14 +150,15 @@
    "options": "Batch"
   },
   {
+   "default": "1",
    "depends_on": "eval:doc.inspection_basis != 'Each Quantity'",
+   "description": "Derived from the recorded Serial Nos for serialized items.",
    "fieldname": "sample_size",
    "fieldtype": "Float",
    "label": "Sample Size",
    "mandatory_depends_on": "eval:doc.inspection_basis != 'Each Quantity' && !doc.manual_inspection",
    "oldfieldname": "sample_size",
-   "oldfieldtype": "Currency",
-   "description": "Derived from the recorded Serial Nos for serialized items."
+   "oldfieldtype": "Currency"
   },
   {
    "fieldname": "column_break1",
@@ -228,11 +229,11 @@
    "read_only": 1
   },
   {
+   "depends_on": "eval:!doc.manual_inspection",
    "fieldname": "specification_details",
    "fieldtype": "Section Break",
    "oldfieldtype": "Section Break",
-   "options": "Simple",
-   "depends_on": "eval:!doc.manual_inspection"
+   "options": "Simple"
   },
   {
    "depends_on": "eval:!doc.manual_inspection",
@@ -348,14 +349,14 @@
    "fieldtype": "Column Break"
   },
   {
+   "depends_on": "eval:!doc.manual_inspection",
    "fieldname": "readings_section",
-   "fieldtype": "Section Break",
-   "depends_on": "eval:!doc.manual_inspection"
+   "fieldtype": "Section Break"
   },
   {
+   "depends_on": "eval:doc.inspection_basis == 'Each Quantity' && !doc.manual_inspection",
    "fieldname": "unit_results_section",
-   "fieldtype": "Section Break",
-   "depends_on": "eval:doc.inspection_basis == 'Each Quantity' && !doc.manual_inspection"
+   "fieldtype": "Section Break"
   },
   {
    "fieldname": "column_break_unit_results",
@@ -367,7 +368,7 @@
  "index_web_pages_for_search": 1,
  "is_submittable": 1,
  "links": [],
- "modified": "2026-06-12 00:00:00.000000",
+ "modified": "2026-12-08 15:36:43.529873",
  "modified_by": "Administrator",
  "module": "Stock",
  "name": "Quality Inspection",

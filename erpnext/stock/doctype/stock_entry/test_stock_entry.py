@@ -327,6 +327,7 @@ class TestStockEntry(ERPNextTestSuite):
 
 		create_warehouse("Test From Warehouse")
 		create_warehouse("Test Transit Warehouse", properties={"warehouse_type": "Transit"})
+		frappe.db.set_value("Warehouse", "Test Transit Warehouse - _TC", "warehouse_type", "Transit")
 		create_warehouse("Test To Warehouse")
 
 		create_item(

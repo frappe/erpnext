@@ -22,19 +22,9 @@
    "hidden": 0,
    "is_query_report": 0,
    "label": "Quality Reports",
-   "link_count": 3,
+   "link_count": 2,
    "onboard": 0,
    "type": "Card Break"
-  },
-  {
-   "hidden": 0,
-   "is_query_report": 1,
-   "label": "Quality Inspection Summary",
-   "link_count": 0,
-   "link_to": "Quality Inspection Summary",
-   "link_type": "Report",
-   "onboard": 0,
-   "type": "Link"
   },
   {
    "hidden": 0,
@@ -85,7 +75,7 @@
    "type": "Link"
   }
  ],
- "modified": "2026-10-05 00:00:00.000000",
+ "modified": "2026-12-08 15:37:54.418425",
  "modified_by": "Administrator",
  "module": "Quality Management",
  "name": "Quality",

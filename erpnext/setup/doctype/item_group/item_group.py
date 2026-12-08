@@ -7,6 +7,19 @@ from frappe import _
 from frappe.permissions import has_user_permission
 from frappe.utils.nestedset import NestedSet, get_root_of
 
+from erpnext.accounts.default_accounts import (
+	COST_OF_GOODS_SOLD,
+	DEFERRED_EXPENSE,
+	DEFERRED_REVENUE,
+	EXPENSES_ADDED_TO_STOCK,
+	EXPENSES_ADDED_TO_STOCK_CONTRA,
+	INCOME,
+	INVENTORY,
+	PAYMENT_DISCOUNT,
+	PROVISIONAL,
+	PURCHASE_EXPENSE,
+	PURCHASE_EXPENSE_CONTRA,
+)
 from erpnext.stock.doctype.item_quality_trigger.item_quality_trigger import (
 	validate_item_quality_triggers,
 )
