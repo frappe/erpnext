@@ -2,6 +2,7 @@
 # See license.txt
 import csv
 import io
+import json
 
 import frappe
 from frappe.utils import add_to_date, flt, getdate, now_datetime, nowdate
@@ -3064,6 +3065,32 @@ class TestProductionPlan(ERPNextTestSuite):
 		second_plan.submit()
 		submit_work_order_from_plan(second_plan, 10, "Stores - _TC")
 		self.assertEqual(frappe.db.get_value("Sales Order Item", bundle_line, "work_order_qty"), 5)
+
+	def test_bundle_line_with_work_order_is_not_deleted(self):
+		from erpnext.controllers.accounts_controller import update_child_qty_rate
+
+		bundle_item, components = make_manufactured_bundle("_Test PP Bundle Delete")
+		sales_order = make_sales_order(item_code=bundle_item, qty=10, do_not_submit=1)
+		sales_order.append(
+			"items",
+			{"item_code": "_Test Item", "qty": 5, "rate": 100, "warehouse": sales_order.items[0].warehouse},
+		)
+		sales_order.submit()
+		plan = make_plan_from_sales_orders([sales_order])
+		plan.set("po_items", [row for row in plan.po_items if row.item_code == components[0]])
+		plan.submit()
+		submit_work_order_from_plan(plan, 20, "Stores - _TC")
+
+		kept = sales_order.items[1]
+		trans_items = json.dumps([{"docname": kept.name, "item_code": kept.item_code, "qty": 5, "rate": 100}])
+		self.assertRaisesRegex(
+			frappe.ValidationError,
+			"has work order assigned",
+			update_child_qty_rate,
+			"Sales Order",
+			trans_items,
+			sales_order.name,
+		)
 
 	def test_combined_bundle_components_of_two_orders_submit(self):
 		bundle_item, components = make_manufactured_bundle("_Test PP Bundle Combine")
