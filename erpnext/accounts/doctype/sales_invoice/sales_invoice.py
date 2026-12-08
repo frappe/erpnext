@@ -296,6 +296,7 @@ class SalesInvoice(SellingController):
 			self.is_consolidated = 0
 
 		self.validate_auto_set_posting_time()
+		self.unlink_rate_adjustment_from_orders()
 		super().validate()
 
 		if not (self.is_pos or self.is_debit_note):
@@ -1122,6 +1123,14 @@ class SalesInvoice(SellingController):
 			self.validate_rate_with_reference_doc(
 				[["Sales Order", "sales_order", "so_detail"], ["Delivery Note", "delivery_note", "dn_detail"]]
 			)
+
+	def unlink_rate_adjustment_from_orders(self):
+		"""A rate adjustment re-prices billed rows, so it must not bill the order or delivery note again."""
+		if not self.is_debit_note or self.is_return:
+			return
+
+		for d in self.items:
+			d.sales_order = d.so_detail = d.delivery_note = d.dn_detail = None
 
 	def validate_closed_delivery_notes(self):
 		delivery_notes = {d.delivery_note for d in self.items if d.delivery_note}
