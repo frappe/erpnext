@@ -8,7 +8,7 @@ import frappe
 
 import erpnext
 from erpnext.manufacturing.doctype.production_plan.services.planning_queries import (
-	get_reserved_qty_from_stock,
+	get_unplanned_qty_condition,
 )
 from erpnext.utilities.query import get_user_permission_conditions_qb
 
@@ -49,7 +49,7 @@ def sales_order_query(
 		.select(table.parent)
 		.distinct()
 		.where(
-			((table.stock_qty - get_reserved_qty_from_stock(table)) > table.production_plan_qty)
+			get_unplanned_qty_condition(table)
 			& (table.delivered_qty < table.qty)
 			& (table.docstatus == 1)
 			& (table.closed == 0)

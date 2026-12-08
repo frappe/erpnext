@@ -203,6 +203,44 @@ def get_reserved_qty_from_stock(so_item):
 	return so_item.stock_reserved_qty - get_reserved_work_order_output_qty(so_item)
 
 
+def get_unplanned_qty_condition(so_item):
+	"""A Sales Order line has qty left to plan. A bundle line has while any manufactured component has,
+	as its rounded production_plan_qty can hide a last unit."""
+	return ((so_item.stock_qty - get_reserved_qty_from_stock(so_item)) > so_item.production_plan_qty) | (
+		ExistsCriterion(_unplanned_bundle_component_query(so_item))
+	)
+
+
+def _unplanned_bundle_component_query(so_item):
+	bom = frappe.qb.DocType("BOM")
+	pi = frappe.qb.DocType("Packed Item")
+	plan_item = frappe.qb.DocType("Production Plan Item")
+	planned_qty = (
+		frappe.qb.from_(plan_item)
+		.select(Sum(plan_item.planned_qty))
+		.where(
+			(plan_item.sales_order_item == so_item.name)
+			& (plan_item.item_code == pi.item_code)
+			& (IfNull(plan_item.sales_order, "") != "")
+			& (IfNull(plan_item.product_bundle_item, "") != "")
+			& (plan_item.docstatus == 1)
+		)
+	)
+	return (
+		frappe.qb.from_(pi)
+		.select(pi.item_code)
+		.where(
+			(pi.parenttype == "Sales Order")
+			& (pi.parent_detail_docname == so_item.name)
+			& ExistsCriterion(
+				frappe.qb.from_(bom).select(bom.name).where((bom.item == pi.item_code) & (bom.is_active == 1))
+			)
+		)
+		.groupby(pi.item_code)
+		.having(Sum(pi.qty) > IfNull(planned_qty, 0))
+	)
+
+
 def get_reserved_work_order_output_qty(so_item):
 	"""Open reservations of the output of a Sales Order Item's own Work Orders, or of Work Orders
 	planned for it, which production_plan_qty already counts."""
@@ -257,7 +295,7 @@ def _open_so_base_query(plan, so, so_item):
 			& (so_item.closed == 0)
 			& (so.status.notin(["Stopped", "Closed"]))
 			& (so.company == plan.company)
-			& ((so_item.stock_qty - get_reserved_qty_from_stock(so_item)) > so_item.production_plan_qty)
+			& get_unplanned_qty_condition(so_item)
 			& (so_item.delivered_qty < so_item.qty)
 		)
 	)
