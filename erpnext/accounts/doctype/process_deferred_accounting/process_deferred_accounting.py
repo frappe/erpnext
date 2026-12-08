@@ -41,8 +41,9 @@ class ProcessDeferredAccounting(Document):
 		self.validate_account_company()
 
 	def validate_fiscal_year(self):
-		# Entries are booked between these dates. Check them before booking starts,
-		# so a missing Fiscal Year does not stop the run after some entries are posted.
+		# Check the run's period before booking starts, so a missing Fiscal Year does not
+		# stop the run after some entries are posted. Entries of invoices that were never
+		# processed can be dated before Start Date, and are not checked here.
 		for fieldname in ("start_date", "end_date"):
 			get_fiscal_year(self.get(fieldname), label=self.meta.get_label(fieldname), company=self.company)
 
