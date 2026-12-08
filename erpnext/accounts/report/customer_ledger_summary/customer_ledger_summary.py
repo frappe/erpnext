@@ -38,6 +38,7 @@ class PartyLedgerSummaryReport:
 			return [], []
 
 		self.get_gl_entries()
+		self.net_separate_account_advance_entries()
 		self.get_return_invoices()
 		self.get_party_adjustment_amounts()
 
@@ -337,8 +338,11 @@ class PartyLedgerSummaryReport:
 
 	def get_gl_entries(self):
 		gle = qb.DocType("GL Entry")
+		payment_entry = qb.DocType("Payment Entry")
 		query = (
 			qb.from_(gle)
+			.left_join(payment_entry)
+			.on((gle.voucher_type == "Payment Entry") & (payment_entry.name == gle.voucher_no))
 			.select(
 				gle.posting_date,
 				gle.party,
@@ -348,6 +352,7 @@ class PartyLedgerSummaryReport:
 				gle.debit,
 				gle.credit,
 				gle.is_opening,
+				payment_entry.book_advance_payments_in_separate_party_account.as_("separate_account_advance"),
 			)
 			.where(
 				(gle.docstatus < 2)
@@ -384,6 +389,31 @@ class PartyLedgerSummaryReport:
 		query = self.prepare_conditions(query)
 
 		self.gl_entries = query.run(as_dict=True)
+
+	def net_separate_account_advance_entries(self):
+		"""Net the rows of each advance booked in a separate account, per party and date.
+
+		When the advance is allocated, the Payment Entry moves the allocated amount from its advance
+		account to the party account: a debit and a credit of the same party in one voucher. That move
+		is neither invoiced nor paid, so only the net of the voucher's rows on a date is classified."""
+		entries, netted = [], {}
+		for gle in self.gl_entries:
+			if not gle.separate_account_advance:
+				entries.append(gle)
+				continue
+
+			key = (gle.party, gle.voucher_no, gle.posting_date, gle.is_opening)
+			if key not in netted:
+				netted[key] = frappe._dict(gle, debit=0.0, credit=0.0, against_voucher=None)
+				entries.append(netted[key])
+			netted[key].debit += gle.debit
+			netted[key].credit += gle.credit
+
+		for gle in netted.values():
+			net = gle.debit - gle.credit
+			gle.debit, gle.credit = max(net, 0.0), max(-net, 0.0)
+
+		self.gl_entries = entries
 
 	def prepare_conditions(self, query):
 		gle = qb.DocType("GL Entry")

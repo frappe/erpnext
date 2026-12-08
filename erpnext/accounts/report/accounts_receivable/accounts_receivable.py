@@ -147,6 +147,7 @@ class ReceivablePayableReport:
 		for ple in self.ple_entries:
 			self.init_voucher_balance(ple)  # invoiced, paid, credit_note, outstanding
 
+		self.set_applied_separate_account_advances()
 		# This is unavoidable. Initialization and allocation cannot happen in same loop
 		for ple in self.ple_entries:
 			self.update_voucher_balance(ple)
@@ -160,10 +161,39 @@ class ReceivablePayableReport:
 				self.init_voucher_balance(ple)  # invoiced, paid, credit_note, outstanding
 				self.ple_entries.append(ple)
 
+		self.set_applied_separate_account_advances()
 		# This is unavoidable. Initialization and allocation cannot happen in same loop
 		for ple in self.ple_entries:
 			self.update_voucher_balance(ple)
 		delattr(self, "ple_entries")
+
+	def set_applied_separate_account_advances(self):
+		"""Advances booked in a separate account whose rows move an applied part out of that account.
+
+		When such an advance is allocated, the Payment Entry posts the allocated amount back to its
+		advance account against itself. That row lowers what is left of the advance: it is not an
+		amount invoiced. A refund booked in the advance account also posts against itself, so only
+		advances in the direction of the report's side are listed."""
+		candidates = {
+			ple.voucher_no
+			for ple in self.ple_entries
+			if ple.voucher_type == "Payment Entry"
+			and ple.voucher_no == ple.against_voucher_no
+			and ple.amount > 0
+		}
+		self.applied_separate_account_advances = set()
+		if candidates:
+			self.applied_separate_account_advances = set(
+				frappe.get_all(
+					"Payment Entry",
+					filters={
+						"name": ["in", list(candidates)],
+						"book_advance_payments_in_separate_party_account": 1,
+						"payment_type": "Receive" if self.account_type == "Receivable" else "Pay",
+					},
+					pluck="name",
+				)
+			)
 
 	def build_voucher_dict(self, ple):
 		return frappe._dict(
@@ -312,7 +342,10 @@ class ReceivablePayableReport:
 		if ple.amount > 0:
 			if (
 				ple.voucher_type in ["Journal Entry", "Payment Entry"]
-				and ple.voucher_no != ple.against_voucher_no
+				and (
+					ple.voucher_no != ple.against_voucher_no
+					or ple.voucher_no in self.applied_separate_account_advances
+				)
 				and ple.against_voucher_type != "Payroll Entry"
 			):
 				row.paid -= amount
