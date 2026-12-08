@@ -1093,23 +1093,22 @@ class SalesInvoice(SellingController):
 			)
 
 	def validate_rate_adjustment_links(self):
-		"""Rate adjustment rows may only link the order and delivery items of the original invoice."""
+		"""Rate adjustment rows may only link the orders, deliveries and items of the original invoice."""
 		if not (self.is_debit_note and self.return_against):
 			return
 
-		links = {"so_detail": "sales_order", "dn_detail": "delivery_note"}
+		links = ("sales_order", "so_detail", "delivery_note", "dn_detail")
 		original_rows = frappe.get_all(
 			"Sales Invoice Item", filters={"parent": self.return_against}, fields=list(links)
 		)
 		original_links = {(field, row[field]) for row in original_rows for field in links}
 		for d in self.items:
-			for field, parent_field in links.items():
+			for field in links:
 				if d.get(field) and (field, d.get(field)) not in original_links:
 					frappe.throw(
-						_("Row #{0}: the item of {1} {2} is not on the original invoice {3}").format(
+						_("Row #{0}: {1} does not match the original invoice {2}").format(
 							d.idx,
-							_(d.meta.get_label(parent_field)),
-							frappe.bold(d.get(parent_field)),
+							frappe.bold(_(d.meta.get_label(field))),
 							get_link_to_form("Sales Invoice", self.return_against),
 						)
 					)
