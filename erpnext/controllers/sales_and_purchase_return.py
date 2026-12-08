@@ -1124,19 +1124,13 @@ def make_return_doc(doctype: str, source_name: str, target_doc=None, return_agai
 			},
 			doctype + " Item": {
 				"doctype": doctype + " Item",
-<<<<<<< HEAD
 				# is_scrap_item is no_copy, but a Subcontracting Receipt return needs it
-=======
->>>>>>> 2ab1a7e (fix: carry allow zero valuation rate over to returns)
 				"field_map": {
 					"serial_no": "serial_no",
 					"batch_no": "batch_no",
 					"bom": "bom",
-<<<<<<< HEAD
 					"is_scrap_item": "is_scrap_item",
-=======
 					"allow_zero_valuation_rate": "allow_zero_valuation_rate",
->>>>>>> 2ab1a7e (fix: carry allow zero valuation rate over to returns)
 				},
 				"postprocess": update_item,
 				"condition": item_condition,
