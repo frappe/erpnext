@@ -178,6 +178,17 @@
    "type": "Link"
   },
   {
+   "child": 1,
+   "collapsible": 1,
+   "indent": 0,
+   "keep_closed": 0,
+   "label": "Loyalty Point Adjustment",
+   "link_to": "Loyalty Point Adjustment",
+   "link_type": "DocType",
+   "show_arrow": 0,
+   "type": "Link"
+  },
+  {
    "child": 0,
    "collapsible": 1,
    "icon": "package",
@@ -698,7 +709,7 @@
    "type": "Link"
   }
  ],
- "modified": "2026-07-03 14:38:37.179705",
+ "modified": "2026-12-08 13:42:49.206336",
  "modified_by": "Administrator",
  "module": "Selling",
  "module_onboarding": "Selling Onboarding",

@@ -1,0 +1,49 @@
+{
+ "actions": [],
+ "creation": "2026-12-08 13:39:58.069292",
+ "doctype": "DocType",
+ "editable_grid": 1,
+ "engine": "InnoDB",
+ "field_order": [
+  "loyalty_points",
+  "expiry_date",
+  "reason"
+ ],
+ "fields": [
+  {
+   "columns": 2,
+   "fieldname": "loyalty_points",
+   "fieldtype": "Int",
+   "in_list_view": 1,
+   "label": "Loyalty Points",
+   "reqd": 1
+  },
+  {
+   "columns": 2,
+   "description": "Blank takes the Expiry Duration of the Loyalty Program",
+   "fieldname": "expiry_date",
+   "fieldtype": "Date",
+   "in_list_view": 1,
+   "label": "Expiry Date"
+  },
+  {
+   "columns": 6,
+   "fieldname": "reason",
+   "fieldtype": "Data",
+   "in_list_view": 1,
+   "label": "Reason",
+   "reqd": 1
+  }
+ ],
+ "istable": 1,
+ "links": [],
+ "modified": "2026-12-08 13:39:58.069292",
+ "modified_by": "Administrator",
+ "module": "Accounts",
+ "name": "Loyalty Point Adjustment Item",
+ "owner": "Administrator",
+ "permissions": [],
+ "sort_field": "creation",
+ "sort_order": "DESC",
+ "states": []
+}

@@ -8,18 +8,18 @@ from frappe import _
 from frappe.utils import add_days, cint, flt, getdate
 
 from erpnext.accounts.doctype.loyalty_point_entry.loyalty_point_entry import (
+	NO_EXPIRY_DATE,
 	get_live_entries,
 	get_open_lots,
 	get_redemption_details,
 	make_entry,
 	make_reverse_loyalty_point_entries,
+	validate_lots_not_used,
 )
 from erpnext.accounts.doctype.loyalty_program.loyalty_program import (
 	get_loyalty_program_details_with_points,
 	is_loyalty_program_enabled,
 )
-
-NO_EXPIRY_DATE = "9999-12-31"
 
 
 class LoyaltyService:
@@ -90,33 +90,7 @@ class LoyaltyService:
 		if doc.is_return:
 			self._validate_restored_points_not_spent()
 
-		earned_entries = frappe.get_all(
-			"Loyalty Point Entry",
-			filters={
-				"voucher_type": doc.doctype,
-				"voucher_no": doc.name,
-				"loyalty_points": (">", 0),
-				"redeem_against": ("is", "not set"),
-				"is_cancelled": 0,
-			},
-			pluck="name",
-		)
-
-		if earned_entries:
-			used = frappe.get_all(
-				"Loyalty Point Entry",
-				filters={"redeem_against": ("in", earned_entries), "is_cancelled": 0},
-				fields=["voucher_no", "loyalty_points"],
-			)
-			# points that a return gave back are not in use
-			if sum(row.loyalty_points for row in used) < 0:
-				redeemed_by = sorted({row.voucher_no for row in used if row.loyalty_points < 0})
-				frappe.throw(
-					_(
-						"{0} cannot be cancelled since the Loyalty Points earned has been redeemed. "
-						"First cancel the {1} No {2}"
-					).format(doc.doctype, doc.doctype, ", ".join(redeemed_by))
-				)
+		validate_lots_not_used(doc.doctype, doc.name)
 
 		if make_reverse_loyalty_point_entries(doc.doctype, doc.name):
 			self._set_loyalty_program_tier()
