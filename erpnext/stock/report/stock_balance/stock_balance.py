@@ -1011,9 +1011,15 @@ def filter_items_with_no_transactions(
 			]:
 				continue
 
+			if key == "val_rate":
+				# Keep the full rate: rounding it to Float Precision turns a tiny rate into 0,
+				# and the per UOM rate is calculated from it. The column rounds it for display.
+				qty_dict[key] = flt(val)
+				continue
+
 			val = flt(val, float_precision)
 			qty_dict[key] = val
-			if key != "val_rate" and val:
+			if val:
 				no_transactions = False
 
 		if no_transactions:
