@@ -111,6 +111,8 @@
   "supplier_numbers_section",
   "supplier_numbers_column",
   "supplier_numbers",
+  "loyalty_tab",
+  "loyalty_overview_html",
   "connections_tab"
  ],
  "fields": [
@@ -734,6 +736,17 @@
    "fieldtype": "Column Break"
   },
   {
+   "depends_on": "eval:!doc.__islocal",
+   "fieldname": "loyalty_tab",
+   "fieldtype": "Tab Break",
+   "label": "Loyalty"
+  },
+  {
+   "fieldname": "loyalty_overview_html",
+   "fieldtype": "HTML",
+   "label": "Loyalty Overview"
+  },
+  {
    "fieldname": "connections_tab",
    "fieldtype": "Tab Break",
    "label": "Connections",
@@ -812,7 +825,7 @@
    "link_fieldname": "party"
   }
  ],
- "modified": "2026-11-18 12:00:00.000000",
+ "modified": "2026-12-16 21:59:11.114958",
  "modified_by": "Administrator",
  "module": "Selling",
  "name": "Customer",

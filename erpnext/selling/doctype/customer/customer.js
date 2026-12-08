@@ -216,6 +216,7 @@ frappe.ui.form.on("Customer", {
 			}
 
 			frm.trigger("add_loyalty_points_indicators");
+			frm.trigger("show_loyalty_overview");
 
 			frm.trigger("render_items_tab");
 		} else {
@@ -246,6 +247,33 @@ frappe.ui.form.on("Customer", {
 	},
 	validate: function (frm) {
 		if (frm.doc.lead_name) frappe.model.clear_doc("Lead", frm.doc.lead_name);
+	},
+
+	async show_loyalty_overview(frm) {
+		const wrapper = frm.fields_dict.loyalty_overview_html.$wrapper;
+		wrapper.empty();
+
+		const { message } = await frappe.call({
+			method: "erpnext.accounts.doctype.loyalty_program.customer_overview.get_customer_loyalty",
+			args: { customer: frm.doc.name },
+		});
+		if (!message?.length) {
+			wrapper.html(`<p class="text-muted">${__("No loyalty program or points yet.")}</p>`);
+			return;
+		}
+
+		message.forEach((program) => {
+			$(get_loyalty_program_html(program))
+				.appendTo(wrapper)
+				.find("a.loyalty-statement")
+				.on("click", () => {
+					frappe.set_route("query-report", "Loyalty Points Statement", {
+						customer: frm.doc.name,
+						company: program.company,
+						loyalty_program: program.loyalty_program,
+					});
+				});
+		});
 	},
 
 	add_loyalty_points_indicators(frm) {
@@ -357,3 +385,39 @@ frappe.ui.form.on("Customer", {
 		});
 	},
 });
+
+function get_loyalty_program_html(program) {
+	const number = (value) => format_number(value, null, 0);
+	const escape = (value) => frappe.utils.escape_html(value);
+	const summary = [
+		__("{0} points ({1})", [number(program.points), format_currency(program.value, program.currency)]),
+	];
+	if (program.tier) summary.push(escape(program.tier));
+	if (program.next_tier) {
+		const amount = format_currency(program.amount_to_next_tier, program.currency);
+		summary.push(__("{0} to {1}", [amount, escape(program.next_tier)]));
+	}
+
+	const schedule = program.expiry_schedule
+		.map(
+			(row) => `<tr>
+				<td>${frappe.datetime.str_to_user(row.expiry_date)}</td>
+				<td class="text-right">${number(row.points)}</td>
+			</tr>`
+		)
+		.join("");
+
+	return `<div class="mb-4">
+		<h5>${escape(program.loyalty_program)} · ${escape(program.company)}</h5>
+		<p>${summary.join(" · ")}</p>
+		${
+			schedule
+				? `<table class="table table-bordered table-sm">
+					<thead><tr><th>${__("Expiry Date")}</th><th class="text-right">${__("Points")}</th></tr></thead>
+					<tbody>${schedule}</tbody>
+				</table>`
+				: ""
+		}
+		<a class="loyalty-statement">${__("Loyalty Points Statement")}</a>
+	</div>`;
+}
