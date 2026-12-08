@@ -16,6 +16,7 @@ from erpnext.accounts.doctype.loyalty_program.loyalty_program import (
 	is_loyalty_program_enabled,
 )
 from erpnext.accounts.doctype.sales_invoice.services.loyalty import (
+	LoyaltyService,
 	get_earning_program,
 	get_loyalty_programs,
 )
@@ -33,10 +34,32 @@ def get_loyalty_summary(doc: str | dict) -> dict:
 		return {}
 
 	frappe.has_permission("Customer", doc=doc.customer, throw=True)
-	if cint(doc.is_return) or cint(doc.docstatus):
+	if cint(doc.is_return):
+		return get_return_summary(doc)
+
+	return {} if cint(doc.docstatus) else get_sale_summary(doc)
+
+
+def get_return_summary(doc) -> dict:
+	if not doc.return_against or cint(doc.docstatus) == 2:
 		return {}
 
-	return get_sale_summary(doc)
+	frappe.has_permission(doc.doctype, "read", doc=doc.return_against, throw=True)
+	service = LoyaltyService(doc)
+	if cint(doc.docstatus):
+		points = service.get_reversed_points()
+	else:
+		points = service.get_points_a_return_reverses()
+
+	if not points:
+		return {}
+
+	taken_back, restored, restored_amount = points
+	return {
+		"taken_back": taken_back,
+		"restored": restored,
+		"refund": abs(flt(doc.rounded_total or doc.grand_total)) - restored_amount,
+	}
 
 
 def get_sale_summary(doc) -> dict:

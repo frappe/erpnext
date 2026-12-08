@@ -53,6 +53,15 @@ erpnext.loyalty = {
 
 	get_lines(summary, doc) {
 		const number = (value) => format_number(value, null, 0);
+		if (summary.taken_back !== undefined) {
+			return [
+				[
+					__("Takes back {0} points", [number(summary.taken_back)]),
+					__("restores {0} points", [number(summary.restored)]),
+					__("refund {0}", [format_currency(summary.refund, doc.currency)]),
+				].join(" · "),
+			];
+		}
 		if (summary.points === undefined) return [];
 
 		const company_currency = frappe.get_doc(":Company", doc.company)?.default_currency;
@@ -89,6 +98,7 @@ erpnext.loyalty = {
 
 		const redeem_max =
 			frm.doc.docstatus === 0 &&
+			!frm.doc.is_return &&
 			((summary) => {
 				frm.redemption_conversion_factor = summary.conversion_factor;
 				frm.set_value("redeem_loyalty_points", 1).then(() =>
