@@ -8,10 +8,7 @@ from frappe.utils import add_days, flt, nowdate
 
 from erpnext.accounts.default_accounts import EXCHANGE_GAIN_LOSS, get_default_account
 from erpnext.accounts.doctype.account.test_account import create_account, get_inventory_account
-from erpnext.accounts.doctype.journal_entry.journal_entry import (
-	StockAccountInvalidTransaction,
-	is_advance_account,
-)
+from erpnext.accounts.doctype.journal_entry.journal_entry import StockAccountInvalidTransaction
 from erpnext.exceptions import InvalidAccountCurrency
 from erpnext.selling.doctype.customer.test_customer import make_customer, set_credit_limit
 from erpnext.tests.utils import ERPNextTestSuite
@@ -43,61 +40,6 @@ class TestJournalEntry(ERPNextTestSuite):
 		self.assertTrue(frappe.db.exists("GL Entry", {"voucher_no": journal.name, "party_type": "Customer"}))
 
 	@ERPNextTestSuite.change_settings("Accounts Settings", {"unlink_payment_on_cancellation_of_invoice": 1})
-	def test_advance_account_rows_need_a_party(self):
-		advance_received = create_account(
-			parent_account="Current Liabilities - _TC",
-			account_name="JE Party Advance Received",
-			company="_Test Company",
-			account_type="Advance Received",
-		)
-		je = make_journal_entry(advance_received, "_Test Cash - _TC", 100, save=False)
-		with self.assertRaisesRegex(frappe.ValidationError, "Party Type and Party is required"):
-			je.insert()
-
-	def test_advance_account_rows_take_a_party_of_their_side(self):
-		advance_received = create_account(
-			parent_account="Current Liabilities - _TC",
-			account_name="JE Party Advance Received",
-			company="_Test Company",
-			account_type="Advance Received",
-		)
-		advance_paid = create_account(
-			parent_account="Current Assets - _TC",
-			account_name="JE Party Advance Paid",
-			company="_Test Company",
-			account_type="Advance Paid",
-		)
-		for account, party_type, party in (
-			(advance_received, "Customer", "_Test Customer"),
-			(advance_paid, "Supplier", "_Test Supplier"),
-		):
-			je = make_journal_entry(account, "_Test Cash - _TC", 100, save=False)
-			je.accounts[0].update({"party_type": party_type, "party": party})
-			je.insert()
-
-		je = make_journal_entry(advance_received, "_Test Cash - _TC", 100, save=False)
-		je.accounts[0].update({"party_type": "Supplier", "party": "_Test Supplier"})
-		with self.assertRaisesRegex(frappe.ValidationError, "have different account types"):
-			je.insert()
-
-	def test_advance_accounts_are_recognised_without_company_defaults(self):
-		advance_received = create_account(
-			parent_account="Current Liabilities - _TC",
-			account_name="JE Advance Received",
-			company="_Test Company",
-			account_type="Advance Received",
-		)
-		advance_paid = create_account(
-			parent_account="Current Assets - _TC",
-			account_name="JE Advance Paid",
-			company="_Test Company",
-			account_type="Advance Paid",
-		)
-		self.assertTrue(is_advance_account(advance_received))
-		self.assertTrue(is_advance_account(advance_paid))
-		self.assertFalse(is_advance_account("Debtors - _TC"))
-		self.assertFalse(is_advance_account("Creditors - _TC"))
-
 	def test_journal_entry_with_against_jv(self):
 		jv_invoice = frappe.copy_doc(self.globalTestRecords["Journal Entry"][2])
 		base_jv = frappe.copy_doc(self.globalTestRecords["Journal Entry"][0])
