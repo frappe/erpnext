@@ -722,7 +722,7 @@ def enqueue_job(job, **kwargs):
 
 	closing_entry = kwargs.get("closing_entry") or {}
 
-	job_id = "pos_invoice_merge::" + str(closing_entry.get("name"))
+	job_id = get_merge_job_id(closing_entry.get("name"))
 	if not is_job_enqueued(job_id):
 		enqueue(
 			job,
@@ -741,6 +741,14 @@ def enqueue_job(job, **kwargs):
 			msg = _("POS Invoices will be unconsolidated in a background process")
 
 		frappe.msgprint(msg, alert=1)
+
+
+def is_merge_job_running(closing_entry_name):
+	return is_job_enqueued(get_merge_job_id(closing_entry_name))
+
+
+def get_merge_job_id(closing_entry_name):
+	return "pos_invoice_merge::" + str(closing_entry_name)
 
 
 def check_scheduler_status():
