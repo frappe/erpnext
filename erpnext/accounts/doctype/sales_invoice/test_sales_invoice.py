@@ -7248,7 +7248,10 @@ class TestSalesInvoice(ERPNextTestSuite):
 		debit_note.items[0].so_detail = other_so.items[0].name
 		self.assertRaises(frappe.ValidationError, debit_note.save)
 
-		debit_note.items[0].sales_order = debit_note.items[0].so_detail = None
+		debit_note.items[0].so_detail = None
+		self.assertRaises(frappe.ValidationError, debit_note.save)
+
+		debit_note.items[0].sales_order = None
 		debit_note.save()
 
 	@ERPNextTestSuite.change_settings(
