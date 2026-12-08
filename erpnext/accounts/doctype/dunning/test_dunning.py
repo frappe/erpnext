@@ -142,8 +142,6 @@ class TestDunning(ERPNextTestSuite):
 		"Accounts Settings", {"allow_multi_currency_invoices_against_single_party_account": 1}
 	)
 	def test_document_api_defaults_converted_fee_and_preserves_overrides(self):
-		from frappe.client import insert
-
 		create_dunning_type("API Fee Notice", 100, 0, 0)
 		invoice = create_sales_invoice(
 			posting_date=add_days(today(), -15),
@@ -160,7 +158,7 @@ class TestDunning(ERPNextTestSuite):
 					payload.pop("dunning_fee")
 				else:
 					payload.dunning_fee = fee
-				dunning = frappe.get_doc("Dunning", insert(payload)["name"])
+				dunning = frappe.get_doc("Dunning", frappe.get_doc(payload).insert().name)
 				self.assertEqual(dunning.dunning_fee, expected)
 				dunning.conversion_rate = 100
 				dunning.save()

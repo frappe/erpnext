@@ -5577,8 +5577,6 @@ class TestSalesInvoice(ERPNextTestSuite):
 	)
 	@ERPNextTestSuite.change_settings("Selling Settings", {"allow_negative_rates_for_items": 1})
 	def test_return_rate_correction_through_set_value_is_not_blocked(self):
-		from frappe.client import set_value
-
 		from erpnext.accounts.doctype.sales_invoice.mapper import make_sales_return
 		from erpnext.selling.doctype.sales_order.mapper import make_sales_invoice as make_si_from_so
 		from erpnext.selling.doctype.sales_order.test_sales_order import make_sales_order
@@ -5600,7 +5598,7 @@ class TestSalesInvoice(ERPNextTestSuite):
 		frappe.db.set_single_value("Accounts Settings", "role_allowed_to_over_bill", None)
 
 		# correcting the rate through the api saves the row before its amount is recomputed
-		set_value("Sales Invoice Item", return_si.items[0].name, "rate", 150)
+		frappe.set_value("Sales Invoice Item", return_si.items[0].name, "rate", 150)
 		return_si.reload()
 		self.assertEqual(return_si.items[0].rate, 150)
 		self.assertEqual(return_si.items[0].amount, -150)
