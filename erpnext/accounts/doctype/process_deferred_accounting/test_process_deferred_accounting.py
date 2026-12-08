@@ -4,6 +4,7 @@
 from unittest.mock import patch
 
 import frappe
+from frappe.utils import getdate
 
 from erpnext.accounts.deferred_revenue import (
 	build_conditions,
@@ -211,6 +212,26 @@ class TestProcessDeferredAccounting(ERPNextTestSuite):
 			company="_Test Company",
 		)
 		self.assertRaises(FiscalYearError, pda.insert)
+
+	def test_missing_fiscal_year_inside_the_period_is_rejected(self):
+		def get_fiscal_year_without_2020(date, *args, **kwargs):
+			if getdate(date).year == 2020:
+				raise FiscalYearError("No Fiscal Year for 2020")
+			return get_fiscal_year(date, *args, **kwargs)
+
+		pda = frappe.get_doc(
+			doctype="Process Deferred Accounting",
+			posting_date="2021-01-31",
+			start_date="2019-12-01",
+			end_date="2021-01-31",
+			type="Expense",
+			company="_Test Company",
+		)
+		with patch(
+			"erpnext.accounts.doctype.process_deferred_accounting.process_deferred_accounting.get_fiscal_year",
+			side_effect=get_fiscal_year_without_2020,
+		):
+			self.assertRaises(FiscalYearError, pda.insert)
 
 	@ERPNextTestSuite.change_settings(
 		"Accounts Settings", {"automatically_process_deferred_accounting_entry": 1}
