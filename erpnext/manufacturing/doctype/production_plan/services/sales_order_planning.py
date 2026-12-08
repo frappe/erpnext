@@ -240,7 +240,8 @@ class SalesOrderSourcingService:
 			if not bom_no:
 				continue
 
-			if self.doc.combine_items and self._add_combine_ref(refs, data, bom_no):
+			# bundle components keep their own Sales Order line, which tracks them per component
+			if self.doc.combine_items and not data.parent_item and self._add_combine_ref(refs, data, bom_no):
 				continue
 			self._append_po_item(data, item_details, bom_no)
 
@@ -293,6 +294,8 @@ class SalesOrderSourcingService:
 			if len({detail["sales_order_item"] for detail in ref["so_details"]}) > 1
 		}
 		for po_item in self.doc.po_items:
+			if po_item.product_bundle_item:
+				continue
 			ref = refs[po_item.bom_no]
 			po_item.planned_qty = ref["qty"]
 			po_item.pending_qty = ref["qty"]
