@@ -130,6 +130,9 @@ def get_serial_nos_in_stock_on(filters, fields, order_by, kwargs, ignore_serial_
 	"""First `qty` serial nos in `order_by` order that were in stock at `posting_datetime`."""
 	qty = cint(kwargs.qty)
 	ledgers = get_stock_ledgers_for_serial_nos(kwargs)
+	if not ledgers:
+		return []
+
 	picked, start, page_length = [], 0, max(qty, MIN_PAGE_LENGTH)
 	while len(picked) < qty:
 		page = get_serial_nos_based_on_filters(
