@@ -1201,7 +1201,7 @@ class SalesInvoice(SellingController):
 		return self._enable_discount_accounting
 
 	def update_billing_status_in_dn(self, update_modified=True):
-		if self.is_return and not self.update_billed_amount_in_delivery_note:
+		if (self.is_return and not self.update_billed_amount_in_delivery_note) or bills_no_qty(self):
 			return
 
 		updated_delivery_notes = []
