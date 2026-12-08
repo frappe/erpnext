@@ -39,7 +39,9 @@ class ProvisionalAccountingService:
 		debit_currency = get_account_currency(item.expense_account)
 		remarks = doc.get("remarks") or _("Accounting Entry for Service")
 		multiplication_factor = 1
-		amount = item.base_amount
+		# Net of taxes: the Purchase Invoice books the expense without the taxes
+		# included in the rate, which go to their own tax accounts
+		amount = item.base_net_amount
 
 		if reverse:
 			multiplication_factor = -1
