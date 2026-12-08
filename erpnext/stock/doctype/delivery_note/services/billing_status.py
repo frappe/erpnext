@@ -513,14 +513,18 @@ def is_rate_adjustment_debit_note(invoice):
 	return (invoice.is_debit_note == 1) & (IfNull(invoice.return_against, "") != "")
 
 
-def get_rate_adjustment_debit_notes(invoices: set[str]) -> list[str]:
-	"""Rate adjustment debit notes among the given Sales Invoices."""
+def get_rate_adjustment_rows(invoice_rows: set[str]) -> dict[str, str]:
+	"""Map the given Sales Invoice Items of rate adjustment debit notes to their invoice."""
 	si = frappe.qb.DocType("Sales Invoice")
-	return (
-		frappe.qb.from_(si)
-		.select(si.name)
-		.where(si.name.isin(list(invoices)) & is_rate_adjustment_debit_note(si))
-	).run(pluck=True)
+	si_item = frappe.qb.DocType("Sales Invoice Item")
+	return frappe._dict(
+		frappe.qb.from_(si_item)
+		.join(si)
+		.on(si.name == si_item.parent)
+		.select(si_item.name, si.name)
+		.where(si_item.name.isin(list(invoice_rows)) & is_rate_adjustment_debit_note(si))
+		.run()
+	)
 
 
 def bills_no_qty(invoice) -> bool:

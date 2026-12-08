@@ -15,7 +15,7 @@ from erpnext.accounts.utils import pre_submit_validation
 from erpnext.controllers.selling_controller import SellingController
 from erpnext.stock.doctype.delivery_note.services.billing_status import (
 	BillingStatusService,
-	get_rate_adjustment_debit_notes,
+	get_rate_adjustment_rows,
 )
 from erpnext.stock.doctype.delivery_note.services.packing import PackingService
 from erpnext.stock.doctype.packed_item.packed_item import make_packing_list
@@ -440,16 +440,16 @@ class DeliveryNote(SellingController):
 
 	def validate_rate_adjustment_references(self):
 		"""A rate adjustment debit note moves no goods, so nothing is delivered against it."""
-		invoices = {d.against_sales_invoice for d in self.items if d.against_sales_invoice}
-		if self.is_return or not invoices:
+		si_details = {d.si_detail for d in self.items if d.si_detail}
+		if self.is_return or not si_details:
 			return
 
-		rate_adjustments = get_rate_adjustment_debit_notes(invoices)
+		rate_adjustments = get_rate_adjustment_rows(si_details)
 		for d in self.items:
-			if d.against_sales_invoice in rate_adjustments:
+			if invoice := rate_adjustments.get(d.si_detail):
 				frappe.throw(
 					_("Row #{0}: Cannot make a Delivery Note against rate adjustment debit note {1}").format(
-						d.idx, get_link_to_form("Sales Invoice", d.against_sales_invoice)
+						d.idx, get_link_to_form("Sales Invoice", invoice)
 					)
 				)
 
