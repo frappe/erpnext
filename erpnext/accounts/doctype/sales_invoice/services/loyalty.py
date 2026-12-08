@@ -114,6 +114,36 @@ class LoyaltyService:
 		# the money to refund is the total less the points given back
 		doc.calculate_taxes_and_totals()
 
+	def get_points_a_return_reverses(self) -> tuple | None:
+		"""Return (points taken back, points restored, amount of the restored points) for a draft return."""
+		earned = self._get_original_points("Earn")
+		redeemed = -self._get_original_points("Redeem")
+		if not (earned or redeemed):
+			return
+
+		taken_back = self._get_points_to_reverse(earned, "Earn Reversal")
+		restored = self._get_points_to_reverse(redeemed, "Redeem Reversal") if redeemed else 0
+		return taken_back, restored, self._get_amount_of_restored_points(restored)
+
+	def get_reversed_points(self) -> tuple | None:
+		"""Return the same figures as above from the rows of a submitted return."""
+		rows = self._get_rows_of_returns([self.doc])
+		if not rows:
+			return
+
+		taken_back = -sum(row.loyalty_points for row in rows if row.entry_type == "Earn Reversal")
+		restored = sum(row.loyalty_points for row in rows if row.entry_type == "Redeem Reversal")
+		return taken_back, restored, abs(flt(self.doc.loyalty_amount)) if restored else 0
+
+	def _get_amount_of_restored_points(self, points: int) -> float:
+		if not points:
+			return 0
+
+		original = frappe.db.get_value(
+			self.doc.doctype, self.doc.return_against, ["loyalty_points", "loyalty_amount"], as_dict=True
+		)
+		return flt(points * original.loyalty_amount / original.loyalty_points, 2)
+
 	def make_return_entries(self) -> None:
 		original_rows = get_live_entries(self.doc.doctype, self.doc.return_against)
 		if not original_rows:

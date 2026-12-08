@@ -11,6 +11,7 @@ from erpnext.accounts.doctype.loyalty_point_adjustment.test_loyalty_point_adjust
 	make_adjustment_program,
 	make_lot,
 )
+from erpnext.accounts.doctype.sales_invoice.mapper import make_sales_return
 from erpnext.accounts.doctype.sales_invoice.services.loyalty_summary import get_loyalty_summary
 from erpnext.accounts.doctype.sales_invoice.test_sales_invoice import create_sales_invoice
 from erpnext.tests.utils import ERPNextTestSuite
@@ -60,6 +61,26 @@ class TestLoyaltySummary(ERPNextTestSuite):
 		invoice.insert()
 
 		self.assertEqual(get_loyalty_summary(invoice.as_dict())["points_to_earn"], 5)
+
+	def test_return_shows_the_same_points_before_and_after_submit(self):
+		make_lot(50, add_days(today(), 100))
+		invoice = create_sales_invoice(customer=CUSTOMER, qty=10, rate=1000, do_not_save=True)
+		invoice.redeem_loyalty_points = 1
+		invoice.loyalty_points = 50
+		invoice.insert().submit()
+		expected = {"taken_back": 10, "restored": 5, "refund": 995}
+
+		credit_note = make_sales_return(invoice.name)
+		credit_note.items[0].qty = -1
+		credit_note.set_missing_values()
+		credit_note.calculate_taxes_and_totals()
+		self.assertEqual(get_loyalty_summary(credit_note.as_dict()), expected)
+
+		credit_note.insert().submit()
+		self.assertEqual(get_loyalty_summary(credit_note.as_dict()), expected)
+
+		credit_note.cancel()
+		self.assertEqual(get_loyalty_summary(credit_note.as_dict()), {})
 
 	def test_submitted_sale_shows_nothing(self):
 		invoice = create_sales_invoice(customer=CUSTOMER, qty=1, rate=1000)
