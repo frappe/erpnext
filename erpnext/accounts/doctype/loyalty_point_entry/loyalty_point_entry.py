@@ -5,7 +5,8 @@
 import frappe
 from frappe import _
 from frappe.model.document import Document
-from frappe.utils import flt, get_link_to_form, now, today
+from frappe.query_builder.functions import Coalesce, Sum
+from frappe.utils import add_days, flt, get_link_to_form, now, today
 
 exclude_from_linked_with = True
 
@@ -99,6 +100,7 @@ def make_reverse_loyalty_point_entries(voucher_type: str, voucher_no: str) -> in
 	for entry in entries:
 		make_entry(get_reverse_entry(entry))
 
+	cancel_expiry_entries([entry.redeem_against for entry in entries if entry.redeem_against])
 	return len(entries)
 
 
@@ -119,7 +121,7 @@ def validate_lots_not_used(voucher_type: str, voucher_no: str) -> None:
 
 	used = frappe.get_all(
 		"Loyalty Point Entry",
-		filters={"redeem_against": ("in", lots), "is_cancelled": 0},
+		filters={"redeem_against": ("in", lots), "entry_type": ("!=", "Expiry"), "is_cancelled": 0},
 		fields=["voucher_type", "voucher_no", "loyalty_points"],
 	)
 	# the voucher's own rows are cancelled with it
@@ -163,6 +165,102 @@ def get_reverse_entry(entry: dict) -> dict:
 	values["remarks"] = f"On cancellation of {entry.voucher_no}"
 	values["is_cancelled"] = 1
 	return values
+
+
+def make_expiry_entries() -> None:
+	for lot in get_unused_lots(to_date=add_days(today(), -1)):
+		make_expiry_entry(lot)
+
+
+def make_expiry_entry(lot: dict) -> None:
+	# a locking read: a redemption or a second run of the job cannot use these points meanwhile
+	rows = get_lot_rows(lot.name)
+	points_left = sum(row.loyalty_points for row in rows)
+	if points_left <= 0:
+		return
+
+	conversion_factor = frappe.db.get_value("Loyalty Program", lot.loyalty_program, "conversion_factor")
+	make_entry(
+		{
+			"company": lot.company,
+			"customer": lot.customer,
+			"loyalty_program": lot.loyalty_program,
+			"loyalty_program_tier": lot.loyalty_program_tier,
+			"entry_type": "Expiry",
+			"voucher_type": lot.voucher_type,
+			"voucher_no": lot.voucher_no,
+			"redeem_against": lot.name,
+			"loyalty_points": -points_left,
+			"amount": flt(-points_left * flt(conversion_factor)),
+			"expiry_date": lot.expiry_date,
+			# points given back after the expiry date expire on the day they come back
+			"posting_date": max(add_days(lot.expiry_date, 1), *(row.posting_date for row in rows)),
+		}
+	)
+
+
+def get_lot_rows(lot: str) -> list[dict]:
+	lpe = frappe.qb.DocType("Loyalty Point Entry")
+	return (
+		frappe.qb.from_(lpe)
+		.select(lpe.loyalty_points, lpe.posting_date)
+		.where(((lpe.name == lot) | (lpe.redeem_against == lot)) & (lpe.is_cancelled == 0))
+		.for_update()
+	).run(as_dict=True)
+
+
+def cancel_expiry_entries(lots: list[str]) -> None:
+	"""A change to a lot makes its Expiry row wrong, so cancel it and let the daily job write it again."""
+	if not lots:
+		return
+
+	entries = frappe.get_all(
+		"Loyalty Point Entry",
+		filters={"redeem_against": ("in", lots), "entry_type": "Expiry", "is_cancelled": 0},
+		fields=["*"],
+	)
+	for entry in entries:
+		frappe.db.set_value("Loyalty Point Entry", entry.name, "is_cancelled", 1)
+		make_entry(get_reverse_entry(entry))
+
+
+def get_unused_lots(from_date=None, to_date=None, **filters) -> list[dict]:
+	"""Return lots that expire in the date range and still have points, without locking them."""
+	lot = frappe.qb.DocType("Loyalty Point Entry").as_("lot")
+	used = frappe.qb.DocType("Loyalty Point Entry").as_("used")
+	points_left = lot.loyalty_points + Coalesce(Sum(used.loyalty_points), 0)
+
+	columns = (
+		lot.name,
+		lot.company,
+		lot.customer,
+		lot.loyalty_program,
+		lot.loyalty_program_tier,
+		lot.voucher_type,
+		lot.voucher_no,
+		lot.expiry_date,
+	)
+
+	query = (
+		frappe.qb.from_(lot)
+		.left_join(used)
+		.on((used.redeem_against == lot.name) & (used.is_cancelled == 0))
+		.select(*columns, points_left.as_("points_left"))
+		.where((lot.loyalty_points > 0) & (Coalesce(lot.redeem_against, "") == "") & (lot.is_cancelled == 0))
+		.groupby(*columns, lot.loyalty_points)
+		.having(points_left > 0)
+		.orderby(lot.expiry_date)
+		.orderby(lot.name)
+	)
+	if from_date:
+		query = query.where(lot.expiry_date >= from_date)
+	if to_date:
+		query = query.where(lot.expiry_date <= to_date)
+	for field, value in filters.items():
+		if value:
+			query = query.where(lot[field] == value)
+
+	return query.run(as_dict=True)
 
 
 def get_open_lots(customer, loyalty_program, company, date=None) -> list[dict]:
