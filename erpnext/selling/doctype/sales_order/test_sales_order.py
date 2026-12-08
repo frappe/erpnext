@@ -5020,6 +5020,21 @@ class TestSalesOrder(ERPNextTestSuite):
 
 		self.assertEqual(make_sales_invoice(so.name).items[0].qty, 5)
 
+	def test_rate_adjustment_debit_note_does_not_bill_zero_value_order(self):
+		"""A zero value order bills by qty, which a debit note does not add to."""
+		from erpnext.stock.doctype.delivery_note.test_delivery_note import make_rate_adjustment_debit_note
+
+		so = make_sales_order(qty=10, do_not_save=1)
+		so.items[0].rate = so.items[0].price_list_rate = 0
+		so.submit()
+		si = make_sales_invoice(so.name)
+		si.items[0].qty = 5
+		si.submit()
+
+		make_rate_adjustment_debit_note(si, rate=10).submit()
+
+		self.assertEqual(frappe.db.get_value("Sales Order", so.name, "per_billed"), 50)
+
 
 def compare_payment_schedules(doc, doc1, doc2):
 	for index, schedule in enumerate(doc1.get("payment_schedule")):
