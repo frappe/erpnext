@@ -7208,6 +7208,40 @@ class TestSalesInvoice(ERPNextTestSuite):
 		with self.change_settings("Selling Settings", {"validate_selling_price": 1}):
 			si.save()
 
+	@ERPNextTestSuite.change_settings(
+		"Selling Settings", {"maintain_same_sales_rate": 1, "maintain_same_rate_action": "Stop"}
+	)
+	@ERPNextTestSuite.change_settings(
+		"Accounts Settings", {"over_billing_allowance": 0, "role_allowed_to_over_bill": None}
+	)
+	def test_rate_adjustment_does_not_bill_order_or_delivery_note(self):
+		"""A rate adjustment on a partly billed delivery leaves the rest billable."""
+		from erpnext.selling.doctype.sales_order.mapper import make_delivery_note
+		from erpnext.selling.doctype.sales_order.test_sales_order import make_sales_order
+
+		so = make_sales_order(rate=450, qty=2)
+		dn = make_delivery_note(so.name)
+		dn.submit()
+		si = make_sales_invoice(dn.name)
+		si.items[0].qty = 1
+		si.submit()
+
+		debit_note = frappe.copy_doc(si)
+		debit_note.is_debit_note = 1
+		debit_note.return_against = si.name
+		debit_note.items[0].rate = debit_note.items[0].price_list_rate = 50
+		debit_note.items[0].discount_percentage = debit_note.items[0].discount_amount = 0
+		debit_note.submit()
+
+		self.assertFalse(debit_note.items[0].so_detail or debit_note.items[0].dn_detail)
+		self.assertEqual(frappe.db.get_value("Sales Order Item", so.items[0].name, "billed_amt"), 450)
+		self.assertEqual(frappe.db.get_value("Delivery Note Item", dn.items[0].name, "billed_amt"), 450)
+
+		rest = make_sales_invoice(dn.name)
+		self.assertEqual(rest.items[0].qty, 1)
+		rest.submit()
+		self.assertEqual(frappe.db.get_value("Sales Order", so.name, "per_billed"), 100)
+
 
 def make_item_for_si(item_code, properties=None):
 	from erpnext.stock.doctype.item.test_item import make_item
