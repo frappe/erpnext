@@ -7231,6 +7231,26 @@ class TestSalesInvoice(ERPNextTestSuite):
 		invoice.items[0].rate = 50
 		self.assertRaises(frappe.ValidationError, invoice.save)
 
+	def test_rate_adjustment_rows_link_only_original_invoice_items(self):
+		"""A rate adjustment row cannot charge for an order item its original invoice did not bill."""
+		from erpnext.selling.doctype.sales_order.mapper import make_sales_invoice as make_si_from_so
+		from erpnext.selling.doctype.sales_order.test_sales_order import make_sales_order
+		from erpnext.stock.doctype.delivery_note.test_delivery_note import make_rate_adjustment_debit_note
+
+		so = make_sales_order(qty=2, rate=100)
+		other_so = make_sales_order(qty=1, rate=100)
+		si = make_si_from_so(so.name)
+		si.items[0].qty = 1
+		si.submit()
+
+		debit_note = make_rate_adjustment_debit_note(si, rate=20)
+		debit_note.items[0].sales_order = other_so.name
+		debit_note.items[0].so_detail = other_so.items[0].name
+		self.assertRaises(frappe.ValidationError, debit_note.save)
+
+		debit_note.items[0].sales_order = debit_note.items[0].so_detail = None
+		debit_note.save()
+
 	@ERPNextTestSuite.change_settings(
 		"Accounts Settings", {"over_billing_allowance": 0, "role_allowed_to_over_bill": ""}
 	)
