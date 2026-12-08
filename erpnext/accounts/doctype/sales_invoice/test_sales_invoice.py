@@ -6890,6 +6890,39 @@ class TestSalesInvoice(ERPNextTestSuite):
 		self.assertEqual(stock_ledger_entry.qty, 2.0)
 		self.assertEqual(stock_ledger_entry.stock_value_difference, 0.0)
 
+	def test_stand_alone_credit_note_zero_valuation_with_stock(self):
+		item_code = make_item_for_si("_Test Item for Zero Valued Return", {"is_stock_item": 1}).name
+		make_stock_entry(
+			item_code=item_code,
+			target="_Test Warehouse - _TC",
+			qty=10,
+			basic_rate=100,
+			posting_date=add_days(nowdate(), -2),
+		)
+
+		si = create_sales_invoice(
+			item=item_code,
+			qty=-2,
+			rate=300,
+			is_return=1,
+			update_stock=1,
+			allow_zero_valuation_rate=1,
+		)
+
+		self.assertEqual(si.items[0].incoming_rate, 0.0)
+		stock_value_difference = frappe.db.get_value(
+			"Stock Ledger Entry",
+			{"voucher_no": si.name, "item_code": item_code},
+			"stock_value_difference",
+		)
+		self.assertEqual(stock_value_difference, 0.0)
+
+	def test_return_keeps_allow_zero_valuation_rate(self):
+		from erpnext.accounts.doctype.sales_invoice.mapper import make_sales_return
+
+		si = create_sales_invoice(allow_zero_valuation_rate=1)
+		self.assertEqual(make_sales_return(si.name).items[0].allow_zero_valuation_rate, 1)
+
 	def test_stand_alone_credit_note_for_sold_out_batch_uses_batch_rate(self):
 		item_code = "_Test Item for Credit Note Sold Out Batch"
 		make_item_for_si(
