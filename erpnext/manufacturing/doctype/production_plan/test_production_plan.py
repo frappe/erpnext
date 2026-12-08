@@ -3093,6 +3093,39 @@ class TestProductionPlan(ERPNextTestSuite):
 		self.assertEqual([(row.item_code, row.planned_qty) for row in plan.po_items], [(component, 1)])
 		plan.submit()
 
+	def test_bundle_work_orders_made_from_sales_order_count_on_its_line(self):
+		bundle_item, _ = make_manufactured_bundle("_Test PP Bundle SO WO")
+		sales_order = make_sales_order(item_code=bundle_item, qty=10)
+		submit_sales_order_work_orders(sales_order)
+
+		self.assertEqual(
+			frappe.db.get_value("Sales Order Item", sales_order.items[0].name, "work_order_qty"), 10
+		)
+		self.assertFalse(make_plan_from_sales_orders([sales_order]).po_items)
+
+	def test_bundle_line_with_sales_order_work_order_is_not_deleted(self):
+		from erpnext.controllers.accounts_controller import update_child_qty_rate
+
+		bundle_item, components = make_manufactured_bundle("_Test PP Bundle SO WO Delete")
+		sales_order = make_sales_order(item_code=bundle_item, qty=10, do_not_submit=1)
+		sales_order.append(
+			"items",
+			{"item_code": "_Test Item", "qty": 5, "rate": 100, "warehouse": sales_order.items[0].warehouse},
+		)
+		sales_order.submit()
+		submit_sales_order_work_orders(sales_order, components[0])
+
+		kept = sales_order.items[1]
+		trans_items = json.dumps([{"docname": kept.name, "item_code": kept.item_code, "qty": 5, "rate": 100}])
+		self.assertRaisesRegex(
+			frappe.ValidationError,
+			"has work order assigned",
+			update_child_qty_rate,
+			"Sales Order",
+			trans_items,
+			sales_order.name,
+		)
+
 	def test_bundle_line_with_work_order_is_not_deleted(self):
 		from erpnext.controllers.accounts_controller import update_child_qty_rate
 
@@ -7479,6 +7512,25 @@ def make_manufactured_bundle(prefix):
 	bundle_item = make_item(f"{prefix} Bundle", {"is_stock_item": 0}).name
 	make_product_bundle(parent=bundle_item, items=components, qty=2)
 	return bundle_item, components
+
+
+def submit_sales_order_work_orders(sales_order, item_code=None):
+	"""Submit the Work Orders the Sales Order's Work Order dialog offers, for `item_code` if given."""
+	from erpnext.selling.doctype.sales_order.mapper import make_work_orders
+	from erpnext.selling.doctype.sales_order.sales_order import get_work_order_items
+
+	items = [
+		row
+		for row in get_work_order_items(sales_order.name)
+		if not item_code or row["item_code"] == item_code
+	]
+	for name in make_work_orders({"items": items}, sales_order.name, sales_order.company):
+		work_order = frappe.get_doc("Work Order", name)
+		work_order.source_warehouse = "Stores - _TC"
+		work_order.wip_warehouse = "_Test Warehouse 2 - _TC"
+		for item in work_order.required_items:
+			item.source_warehouse = "Stores - _TC"
+		work_order.submit()
 
 
 def make_plan_from_sales_orders(sales_orders, combine_items=0):
