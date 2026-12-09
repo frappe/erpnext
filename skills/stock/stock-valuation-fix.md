@@ -71,6 +71,7 @@ Show the plan, one line for each item and warehouse, with the fix and the start 
 5. `Skipped` is not an error. It means that another repost did the work for this item and warehouse, so this one had nothing left to do. That repost lists it in `items_to_be_repost`.
 6. If a status is `Failed`, show its `error_log` and stop.
 7. Run the report again with the same filters. Confirm that the fixed items and warehouses have no rows.
+8. If a reposted item and warehouse still has a difference, the code makes it. Do not repost again. Load `stock-valuation-bug-report.md` of this skill and follow it.
 
 ## 4b. Adjustment Entry
 
