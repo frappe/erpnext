@@ -161,7 +161,7 @@ class TestSerialandBatchBundle(FrappeTestCase):
 		rate_updates = [
 			call
 			for call in queries.call_args_list
-			if " ".join(str(call.args[0]).split()).startswith(
+			if " ".join(str(call.args[0]).replace('"', "`").split()).startswith(
 				"UPDATE `tabSerial and Batch Entry` SET `incoming_rate`"
 			)
 		]
