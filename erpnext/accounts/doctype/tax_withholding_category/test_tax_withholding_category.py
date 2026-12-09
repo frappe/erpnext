@@ -4018,6 +4018,43 @@ class TestTaxWithholdingCategory(ERPNextTestSuite):
 		vouchers = [pi_a.name, pi_b.name, debit_note.name]
 		self.assertEqual(self.get_gl_balance(vouchers, "TDS - _TC"), 0)
 
+	def test_amount_reopened_by_cancelled_debit_note_is_taxed_later(self):
+		self.make_single_and_cumulative_category()
+		self.setup_party_with_category("Supplier", "Test TDS Supplier6", "Single And Cumulative TDS")
+
+		pi_a = create_purchase_invoice(supplier="Test TDS Supplier6", rate=20000)
+		pi_a.submit()
+
+		debit_note = create_purchase_invoice(
+			supplier="Test TDS Supplier6", rate=5000, qty=-1, is_return=1, do_not_save=True
+		)
+		debit_note.return_against = pi_a.name
+		debit_note.save()
+		debit_note.submit()
+
+		# crosses the single threshold and withholds on the net purchases of 55000
+		pi_b = create_purchase_invoice(supplier="Test TDS Supplier6", rate=40000)
+		pi_b.submit()
+		self.assertEqual(pi_b.taxes_and_charges_deducted, 5500)
+
+		# copy_doc keeps docstatus only in tests, cancel as on a site
+		debit_note.reload()
+		with patch.object(frappe, "in_test", False):
+			debit_note.cancel()
+
+		self.assertFalse(
+			frappe.db.exists("Tax Withholding Entry", {"parent": pi_b.name, "docstatus": 0}),
+			"the 5000 reopened under the submitted invoice must not be a draft",
+		)
+
+		# withholds on its own 10000 and on the 5000 the debit note no longer returns
+		pi_c = create_purchase_invoice(supplier="Test TDS Supplier6", rate=10000)
+		pi_c.submit()
+		self.assertEqual(pi_c.taxes_and_charges_deducted, 1500)
+
+		vouchers = [pi_a.name, pi_b.name, pi_c.name]
+		self.assertEqual(self.get_gl_balance(vouchers, "TDS - _TC"), -7000)
+
 	def make_supplier_journal(self, voucher_type, expense_account, amount, apply_tds=1):
 		jv = make_journal_entry_with_tax_withholding(
 			party_type="Supplier",
