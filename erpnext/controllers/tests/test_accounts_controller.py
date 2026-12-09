@@ -62,7 +62,14 @@ class TestAccountsController(ERPNextTestSuite):
 		frappe.flags.is_reverse_depr_entry = False
 
 	def setup_advance_accounts_in_party_master(self):
-		frappe.db.set_value("Company", self.company, "book_advance_payments_in_separate_party_account", 1)
+		frappe.db.set_value(
+			"Company",
+			self.company,
+			{
+				"book_advance_received_in_separate_party_account": 1,
+				"book_advance_paid_in_separate_party_account": 1,
+			},
+		)
 
 		customer = frappe.get_doc("Customer", self.customer)
 		customer.accounts = []
@@ -1957,7 +1964,8 @@ class TestAccountsController(ERPNextTestSuite):
 		self.setup_advance_accounts_in_party_master()
 
 		adv = self.create_payment_entry(amount=1, source_exc_rate=83)
-		adv.save()  # explicit 'save' is needed to trigger set_liability_account()
+		adv.set_default_party_account()
+		adv.save()
 		self.assertEqual(adv.paid_from, self.advance_received_usd)
 		adv.submit()
 
@@ -2022,6 +2030,7 @@ class TestAccountsController(ERPNextTestSuite):
 		adv.received_amount = usd_amount
 		adv.paid_amount = exc_rate * usd_amount
 		adv.posting_date = nowdate()
+		adv.book_advance_payments_in_separate_party_account = 1
 		adv.save()
 		# Make sure that advance account is still set
 		self.assertEqual(adv.paid_to, self.advance_paid_usd)
@@ -2071,6 +2080,7 @@ class TestAccountsController(ERPNextTestSuite):
 
 		# create payment entry for customer
 		adv = self.create_payment_entry(amount=1, source_exc_rate=83)
+		adv.set_default_party_account()
 		adv.save()
 		self.assertEqual(adv.paid_from, self.advance_received_usd)
 		adv.submit()
@@ -2124,6 +2134,7 @@ class TestAccountsController(ERPNextTestSuite):
 		adv.received_amount = usd_amount
 		adv.paid_amount = exc_rate * usd_amount
 		adv.posting_date = nowdate()
+		adv.book_advance_payments_in_separate_party_account = 1
 		adv.save()
 		self.assertEqual(adv.paid_to, self.advance_paid_usd)
 		adv.submit()

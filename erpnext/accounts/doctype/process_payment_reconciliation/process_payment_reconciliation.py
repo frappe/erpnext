@@ -10,6 +10,8 @@ from frappe.utils import get_link_to_form
 from frappe.utils.background_jobs import get_jobs
 from frappe.utils.scheduler import is_scheduler_inactive
 
+import erpnext
+
 
 class ProcessPaymentReconciliation(Document):
 	# begin: auto-generated types
@@ -529,7 +531,7 @@ def check_multi_currency(pr_doc):
 			.where(
 				(GL.voucher_type == voucher_type)
 				& (GL.voucher_no == voucher_no)
-				& (Account.account_type.isin(["Payable", "Receivable"]))
+				& (Account.account_type.isin(erpnext.PARTY_ACCOUNT_TYPES))
 			)
 			.limit(1)
 		).run(as_dict=True)

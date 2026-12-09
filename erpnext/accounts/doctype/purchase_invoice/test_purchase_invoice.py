@@ -2765,7 +2765,7 @@ class TestPurchaseInvoice(ERPNextTestSuite, StockTestMixin):
 			parent_account="Current Assets - _TC",
 			account_name="Advances Paid",
 			company="_Test Company",
-			account_type="Receivable",
+			account_type="Advance Paid",
 		)
 
 		set_advance_flag(company="_Test Company", flag=1, default_account=account)
@@ -2779,7 +2779,8 @@ class TestPurchaseInvoice(ERPNextTestSuite, StockTestMixin):
 			paid_to="Creditors - _TC",
 			paid_amount=500,
 		)
-		pe.save()  # save trigger is needed for set_liability_account() to be executed
+		pe.set_default_party_account()
+		pe.save()
 		pe.submit()
 
 		pi = make_purchase_invoice(
@@ -4844,7 +4845,14 @@ class TestPurchaseInvoice(ERPNextTestSuite, StockTestMixin):
 
 
 def set_advance_flag(company, flag, default_account):
-	frappe.db.set_value("Company", company, "book_advance_payments_in_separate_party_account", flag)
+	frappe.db.set_value(
+		"Company",
+		company,
+		{
+			"book_advance_received_in_separate_party_account": flag,
+			"book_advance_paid_in_separate_party_account": flag,
+		},
+	)
 	set_default_account(company, ADVANCE_PAID, default_account)
 
 

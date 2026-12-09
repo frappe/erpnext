@@ -7,6 +7,7 @@ from frappe import _, _dict
 from frappe.query_builder import Criterion
 from frappe.utils import cstr, getdate
 
+import erpnext
 from erpnext import get_company_currency, get_default_company
 from erpnext.accounts.doctype.accounting_dimension.accounting_dimension import (
 	get_accounting_dimensions,
@@ -559,11 +560,7 @@ def get_accountwise_gle(filters, accounting_dimensions, gl_entries, gle_map):
 
 		if (
 			filters.get("show_net_values_in_party_account")
-			and account_type_map.get(data[key].account)
-			in (
-				"Receivable",
-				"Payable",
-			)
+			and account_type_map.get(data[key].account) in erpnext.PARTY_ACCOUNT_TYPES
 		) or show_net_values:
 			net_value = data[key].debit - data[key].credit
 			net_value_in_account_currency = (

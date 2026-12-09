@@ -7,6 +7,7 @@ import frappe
 from frappe import _, qb
 from frappe.utils import flt, get_link_to_form
 
+import erpnext
 from erpnext.accounts.default_accounts import EXCHANGE_GAIN, EXCHANGE_LOSS, get_default_account
 from erpnext.accounts.doctype.accounting_dimension.accounting_dimension import get_dimensions
 from erpnext.accounts.utils import create_gain_loss_journal, get_currency_precision
@@ -199,7 +200,7 @@ def make_exchange_gain_loss_journal(
 def is_payable_account(reference_doctype: str, account: str) -> bool:
 	if reference_doctype == "Purchase Invoice" or (
 		reference_doctype in ("Journal Entry", "Payment Entry")
-		and frappe.get_cached_value("Account", account, "account_type") == "Payable"
+		and erpnext.get_party_side(frappe.get_cached_value("Account", account, "account_type")) == "Payable"
 	):
 		return True
 	return False

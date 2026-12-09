@@ -183,6 +183,8 @@ def get_cash_flow_accounts():
 			{"account_type": "Depreciation", "label": _("Depreciation")},
 			{"account_type": "Receivable", "label": _("Net Change in Accounts Receivable")},
 			{"account_type": "Payable", "label": _("Net Change in Accounts Payable")},
+			{"account_type": "Advance Received", "label": _("Net Change in Advances Received")},
+			{"account_type": "Advance Paid", "label": _("Net Change in Advances Paid")},
 			{"account_type": "Stock", "label": _("Net Change in Inventory")},
 			{
 				"account_type": OTHER_BALANCE_SHEET_ACCOUNTS,

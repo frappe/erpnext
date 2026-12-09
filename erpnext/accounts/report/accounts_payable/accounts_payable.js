@@ -55,7 +55,7 @@ frappe.query_reports["Accounts Payable"] = {
 				return {
 					filters: {
 						company: company,
-						account_type: "Payable",
+						account_type: ["in", ["Payable", "Advance Paid"]],
 						is_group: 0,
 					},
 				};

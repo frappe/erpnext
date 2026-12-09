@@ -35,6 +35,8 @@ frappe.query_reports["Account Balance"] = {
 			fieldtype: "Select",
 			options: [
 				{ value: "Accumulated Depreciation", label: __("Accumulated Depreciation") },
+				{ value: "Advance Paid", label: __("Advance Paid") },
+				{ value: "Advance Received", label: __("Advance Received") },
 				{ value: "Asset Received But Not Billed", label: __("Asset Received But Not Billed") },
 				{ value: "Bank", label: __("Bank") },
 				{ value: "Cash", label: __("Cash") },

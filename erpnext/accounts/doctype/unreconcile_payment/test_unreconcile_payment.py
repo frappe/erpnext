@@ -431,7 +431,14 @@ class TestUnreconcilePayment(ERPNextTestSuite, AccountsTestMixin):
 		self.disable_advance_as_liability()
 
 	def test_07_adv_from_so_to_invoice(self):
-		frappe.db.set_value("Company", self.company, "book_advance_payments_in_separate_party_account", 1)
+		frappe.db.set_value(
+			"Company",
+			self.company,
+			{
+				"book_advance_received_in_separate_party_account": 1,
+				"book_advance_paid_in_separate_party_account": 1,
+			},
+		)
 		set_default_account(self.company, ADVANCE_RECEIVED, "Advance Received - _TC")
 
 		so = self.create_sales_order()

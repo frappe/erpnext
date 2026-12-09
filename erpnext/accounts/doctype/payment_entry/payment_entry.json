@@ -736,14 +736,11 @@
   },
   {
    "default": "0",
-   "depends_on": "book_advance_payments_in_separate_party_account",
-   "description": "Enabled when the Company books advances in a separate account and this payment is an advance.",
-   "fetch_from": "company.book_advance_payments_in_separate_party_account",
+   "description": "Books this payment in an advance account: Advance Received for a customer, Advance Paid for a supplier. The Company setting of the party's side ticks it for a new payment. A payment against an invoice is booked in the party account.",
    "fieldname": "book_advance_payments_in_separate_party_account",
    "fieldtype": "Check",
    "label": "Book Advance Payments in Separate Party Account",
-   "no_copy": 1,
-   "read_only": 1
+   "no_copy": 1
   },
   {
    "fieldname": "base_in_words",
@@ -918,7 +915,7 @@
    "table_fieldname": "payment_entries"
   }
  ],
- "modified": "2026-11-26 02:05:51.335246",
+ "modified": "2026-12-09 13:00:00.000000",
  "modified_by": "Administrator",
  "module": "Accounts",
  "name": "Payment Entry",

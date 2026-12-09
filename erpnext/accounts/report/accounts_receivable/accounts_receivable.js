@@ -84,7 +84,7 @@ frappe.query_reports["Accounts Receivable"] = {
 				return {
 					filters: {
 						company: company,
-						account_type: "Receivable",
+						account_type: ["in", ["Receivable", "Advance Received"]],
 						is_group: 0,
 					},
 				};

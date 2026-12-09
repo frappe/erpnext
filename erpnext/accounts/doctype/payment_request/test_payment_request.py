@@ -1138,14 +1138,15 @@ class TestPaymentRequest(ERPNextTestSuite):
 	@change_settings("Accounts Settings", {"unlink_payment_on_cancellation_of_invoice": 1})
 	def test_unlink_advance_request_reverses_separate_account(self):
 		company = frappe.get_doc("Company", "_Test Company")
-		company.book_advance_payments_in_separate_party_account = 1
+		company.book_advance_received_in_separate_party_account = 1
+		company.book_advance_paid_in_separate_party_account = 1
 		company.set_default_account(
 			ADVANCE_RECEIVED,
 			create_account(
 				parent_account="Current Liabilities - _TC",
 				account_name="Customer Advance Request",
 				company=company.name,
-				account_type="Receivable",
+				account_type="Advance Received",
 			),
 		)
 		company.set_default_account(
@@ -1154,7 +1155,7 @@ class TestPaymentRequest(ERPNextTestSuite):
 				parent_account="Current Assets - _TC",
 				account_name="Supplier Advance Request",
 				company=company.name,
-				account_type="Payable",
+				account_type="Advance Paid",
 			),
 		)
 		company.save()

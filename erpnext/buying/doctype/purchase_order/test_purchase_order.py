@@ -1576,7 +1576,8 @@ class TestPurchaseOrder(ERPNextTestSuite):
 		# Setup default 'Advance Paid' account
 		account = self.create_account("Advance Paid", company, "INR", "Application of Funds (Assets) - _TC")
 		company_doc = frappe.get_doc("Company", company)
-		company_doc.book_advance_payments_in_separate_party_account = True
+		company_doc.book_advance_received_in_separate_party_account = True
+		company_doc.book_advance_paid_in_separate_party_account = True
 		company_doc.set_default_account(ADVANCE_PAID, account.name)
 		company_doc.save()
 
@@ -1590,7 +1591,8 @@ class TestPurchaseOrder(ERPNextTestSuite):
 		po_doc.reload()
 		self.assertEqual(po_doc.advance_paid, 5000)
 
-		company_doc.book_advance_payments_in_separate_party_account = False
+		company_doc.book_advance_received_in_separate_party_account = False
+		company_doc.book_advance_paid_in_separate_party_account = False
 		company_doc.save()
 
 	@ERPNextTestSuite.change_settings(

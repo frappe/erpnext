@@ -61,7 +61,7 @@ frappe.ui.form.on("Payment Entry", {
 
 			var account_types = ["Pay", "Internal Transfer"].includes(frm.doc.payment_type)
 				? ["Bank", "Cash"]
-				: [frappe.boot.party_account_types[frm.doc.party_type]];
+				: frm.events.get_party_account_types(frm);
 			let filters = {
 				account_type: ["in", account_types],
 				is_group: 0,
@@ -124,7 +124,7 @@ frappe.ui.form.on("Payment Entry", {
 
 			var account_types = ["Receive", "Internal Transfer"].includes(frm.doc.payment_type)
 				? ["Bank", "Cash"]
-				: [frappe.boot.party_account_types[frm.doc.party_type]];
+				: frm.events.get_party_account_types(frm);
 			let filters = {
 				account_type: ["in", account_types],
 				is_group: 0,
@@ -258,6 +258,7 @@ frappe.ui.form.on("Payment Entry", {
 		frm.events.set_difference_description(frm);
 		frm.events.setup_reference_buttons(frm);
 		frm.events.show_allocate_button(frm);
+		frm.events.toggle_advance_flag(frm);
 		erpnext.accounts.ledger_preview.show_accounting_ledger_preview(frm);
 		// internal transfers have no party, so nothing hits the payment ledger
 		if (frm.doc.party) {
@@ -699,6 +700,7 @@ frappe.ui.form.on("Payment Entry", {
 
 	payment_type: async function (frm) {
 		set_default_party_type(frm);
+		frm.events.toggle_advance_flag(frm);
 		frm.events.set_account_descriptions(frm);
 		frm.events.set_display_labels(frm);
 
@@ -768,6 +770,9 @@ frappe.ui.form.on("Payment Entry", {
 			}
 		});
 
+		frm.events.set_advance_flag(frm, 0);
+		frm.events.toggle_advance_flag(frm);
+
 		if (frm.doc.party) {
 			$.each(
 				[
@@ -826,6 +831,11 @@ frappe.ui.form.on("Payment Entry", {
 				callback: function (r, rt) {
 					if (r.message) {
 						frappe.run_serially([
+							() =>
+								frm.events.set_advance_flag(
+									frm,
+									r.message.book_advance_payments_in_separate_party_account
+								),
 							() => {
 								if (frm.doc.payment_type == "Receive") {
 									frm.set_value("paid_from", r.message.party_account);
@@ -903,6 +913,77 @@ frappe.ui.form.on("Payment Entry", {
 			});
 		}
 		frm.clear_table("tax_withholding_entries");
+	},
+
+	// The box decides which kind of party account the payment posts to.
+	get_party_account_types: function (frm) {
+		const account_type = frappe.boot.party_account_types[frm.doc.party_type];
+		const advance_account_type = erpnext.accounts.get_advance_account_type(frm.doc.party_type);
+		return frm.doc.book_advance_payments_in_separate_party_account && advance_account_type
+			? [advance_account_type]
+			: [account_type];
+	},
+
+	// Sets the box without swapping the party account.
+	set_advance_flag: async function (frm, value) {
+		frm.setting_advance_flag = true;
+		try {
+			await frm.set_value("book_advance_payments_in_separate_party_account", cint(value));
+		} finally {
+			frm.setting_advance_flag = false;
+		}
+	},
+
+	toggle_advance_flag: function (frm) {
+		const can_book_advance =
+			!frm.doc.docstatus &&
+			["Customer", "Supplier"].includes(frm.doc.party_type) &&
+			frm.doc.payment_type !== "Internal Transfer";
+		frm.toggle_display(
+			"book_advance_payments_in_separate_party_account",
+			frm.doc.book_advance_payments_in_separate_party_account || can_book_advance
+		);
+	},
+
+	book_advance_payments_in_separate_party_account: function (frm) {
+		frm.events.toggle_advance_flag(frm);
+		if (frm.setting_advance_flag) return;
+		frm.events.set_advance_party_account(frm);
+	},
+
+	set_advance_party_account: function (frm) {
+		const fieldname = { Receive: "paid_from", Pay: "paid_to" }[frm.doc.payment_type];
+		if (!fieldname || !["Customer", "Supplier"].includes(frm.doc.party_type) || !frm.doc.party) {
+			return;
+		}
+		return frappe.call({
+			method: "erpnext.accounts.party.get_party_account",
+			type: "GET",
+			args: {
+				company: frm.doc.company,
+				party_type: frm.doc.party_type,
+				party: frm.doc.party,
+				include_advance: 1,
+			},
+			callback: (r) => {
+				const [party_account, advance_account] = r.message || [];
+				const account = frm.doc.book_advance_payments_in_separate_party_account
+					? advance_account
+					: party_account;
+				if (account) {
+					frm.set_value(fieldname, account);
+				} else if (frm.doc.book_advance_payments_in_separate_party_account) {
+					frm.events.set_advance_flag(frm, 0);
+					frappe.show_alert({
+						message: __(
+							"{0} {1} has no advance account. Set one for it, for its group, or as the default in Company {2}.",
+							[__(frm.doc.party_type), frm.doc.party, frm.doc.company]
+						),
+						indicator: "orange",
+					});
+				}
+			},
+		});
 	},
 
 	paid_from: function (frm) {

@@ -10,7 +10,7 @@ from frappe.utils import flt, getdate
 from pypika.terms import Bracket, LiteralValue, Order
 
 from erpnext.accounts.doctype.accounting_dimension.accounting_dimension import get_dimension_filter_condition
-from erpnext.accounts.party import get_party_account
+from erpnext.accounts.party import get_party_accounts_with_advances
 from erpnext.accounts.report.utils import (
 	apply_common_conditions,
 	get_advance_taxes_and_charges,
@@ -562,7 +562,7 @@ def get_payments(filters):
 		account="debit_to",
 		party="customer",
 		party_name="customer_name",
-		party_account=get_party_account("Customer", filters.customer, filters.company, include_advance=True),
+		party_account=get_party_accounts_with_advances("Customer", filters.customer, filters.company),
 	)
 	payment_entries = get_payment_entries(filters, args)
 	journal_entries = get_journal_entries(filters, args)

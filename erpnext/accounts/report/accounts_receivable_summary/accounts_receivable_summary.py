@@ -7,6 +7,7 @@ from frappe import _
 from frappe.query_builder.functions import Sum
 from frappe.utils import flt
 
+import erpnext
 from erpnext.accounts.doctype.accounting_dimension.accounting_dimension import get_dimension_filter_condition
 from erpnext.accounts.report.accounts_receivable.accounts_receivable import ReceivablePayableReport
 from erpnext.accounts.utils import get_currency_precision, get_party_types_from_account_type
@@ -234,6 +235,9 @@ class AccountsReceivableSummary(ReceivablePayableReport):
 
 		return frappe.get_all(
 			"Account",
-			filters={"account_type": self.account_type, "company": self.filters.company},
+			filters={
+				"account_type": ["in", erpnext.get_side_account_types(self.account_type)],
+				"company": self.filters.company,
+			},
 			pluck="name",
 		)

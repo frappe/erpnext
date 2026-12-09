@@ -101,7 +101,7 @@ class TestCustomer(ERPNextTestSuite):
 		test_account_details = {
 			"company": "_Test Company",
 			"account": "Debtors - _TC",
-			"advance_account": "Debtors - _TC",
+			"advance_account": "Advance Received - _TC",
 		}
 		test_credit_limits = {
 			"company": "_Test Company",
@@ -125,7 +125,7 @@ class TestCustomer(ERPNextTestSuite):
 
 		self.assertEqual(c_doc.accounts[0].company, "_Test Company")
 		self.assertEqual(c_doc.accounts[0].account, "Debtors - _TC")
-		self.assertEqual(c_doc.accounts[0].advance_account, "Debtors - _TC")
+		self.assertEqual(c_doc.accounts[0].advance_account, "Advance Received - _TC")
 
 		self.assertEqual(c_doc.credit_limits[0].company, "_Test Company")
 		self.assertEqual(c_doc.credit_limits[0].credit_limit, 350000)

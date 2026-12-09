@@ -104,6 +104,28 @@ def get_default_finance_book(company=None):
 	return frappe.local.default_finance_book[company]
 
 
+# An advance account holds a party's advances apart from its receivable or payable account. Its
+# payment ledger rows keep the side of that party, so outstanding and reconciliation stay the same.
+ADVANCE_ACCOUNT_TYPES = {"Advance Received": "Receivable", "Advance Paid": "Payable"}
+PARTY_ACCOUNT_TYPES = ("Receivable", "Payable", *ADVANCE_ACCOUNT_TYPES)
+
+
+def get_side_account_types(side: str) -> list[str]:
+	"""Account types that hold party balances on `side` (Receivable or Payable)."""
+	return [side, *(advance for advance, of_side in ADVANCE_ACCOUNT_TYPES.items() if of_side == side)]
+
+
+def get_party_side(account_type: str | None) -> str | None:
+	"""Receivable or Payable for a party account type, else the type unchanged."""
+	return ADVANCE_ACCOUNT_TYPES.get(account_type, account_type)
+
+
+def get_advance_account_type(party_type: str) -> str | None:
+	"""The advance account type for the side of `party_type`."""
+	side = get_party_account_type(party_type)
+	return next((t for t, s in ADVANCE_ACCOUNT_TYPES.items() if s == side), None)
+
+
 def get_party_account_type(party_type):
 	if not hasattr(frappe.local, "party_account_types"):
 		frappe.local.party_account_types = {}

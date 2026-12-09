@@ -3180,13 +3180,20 @@ class TestPaymentEntry(ERPNextTestSuite):
 		company = "_Test Company"
 
 		advance_account = create_account(
-			parent_account="Current Assets - _TC",
+			parent_account="Current Liabilities - _TC",
 			account_name="Advances Received",
 			company=company,
-			account_type="Receivable",
+			account_type="Advance Received",
 		)
 
-		frappe.db.set_value("Company", company, "book_advance_payments_in_separate_party_account", 1)
+		frappe.db.set_value(
+			"Company",
+			company,
+			{
+				"book_advance_received_in_separate_party_account": 1,
+				"book_advance_paid_in_separate_party_account": 1,
+			},
+		)
 		set_default_account(company, ADVANCE_RECEIVED, advance_account)
 		# Advance Payment
 		pe = create_payment_entry(
@@ -3196,7 +3203,8 @@ class TestPaymentEntry(ERPNextTestSuite):
 			paid_from="Debtors - _TC",
 			paid_to="_Test Cash - _TC",
 		)
-		pe.save()  # use save() to trigger set_liability_account()
+		pe.set_default_party_account()
+		pe.save()
 		pe.submit()
 
 		# Normal Invoice
@@ -3301,13 +3309,20 @@ class TestPaymentEntry(ERPNextTestSuite):
 		company = "_Test Company"
 
 		advance_account = create_account(
-			parent_account="Current Liabilities - _TC",
+			parent_account="Current Assets - _TC",
 			account_name="Advances Paid",
 			company=company,
-			account_type="Payable",
+			account_type="Advance Paid",
 		)
 
-		frappe.db.set_value("Company", company, "book_advance_payments_in_separate_party_account", 1)
+		frappe.db.set_value(
+			"Company",
+			company,
+			{
+				"book_advance_received_in_separate_party_account": 1,
+				"book_advance_paid_in_separate_party_account": 1,
+			},
+		)
 		set_default_account(company, ADVANCE_PAID, advance_account)
 
 		po = create_purchase_order(supplier="_Test Supplier")
@@ -3521,10 +3536,17 @@ class TestPaymentEntry(ERPNextTestSuite):
 			parent_account="Current Liabilities - _TC",
 			account_name="Advances Received",
 			company=company,
-			account_type="Receivable",
+			account_type="Advance Received",
 		)
 
-		frappe.db.set_value("Company", company, "book_advance_payments_in_separate_party_account", 1)
+		frappe.db.set_value(
+			"Company",
+			company,
+			{
+				"book_advance_received_in_separate_party_account": 1,
+				"book_advance_paid_in_separate_party_account": 1,
+			},
+		)
 		set_default_account(company, ADVANCE_RECEIVED, advance_account)
 		# Reverse Payment(essentially an Invoice)
 		reverse_pe = create_payment_entry(
@@ -3534,7 +3556,8 @@ class TestPaymentEntry(ERPNextTestSuite):
 			paid_from="_Test Cash - _TC",
 			paid_to=advance_account,
 		)
-		reverse_pe.save()  # use save() to trigger set_liability_account()
+		reverse_pe.book_advance_payments_in_separate_party_account = 1
+		reverse_pe.save()
 		reverse_pe.submit()
 
 		# Advance Payment
@@ -3545,7 +3568,8 @@ class TestPaymentEntry(ERPNextTestSuite):
 			paid_from=advance_account,
 			paid_to="_Test Cash - _TC",
 		)
-		pe.save()  # use save() to trigger set_liability_account()
+		pe.book_advance_payments_in_separate_party_account = 1
+		pe.save()
 		pe.submit()
 
 		# Partially reconcile advance against invoice
@@ -3635,14 +3659,21 @@ class TestPaymentEntry(ERPNextTestSuite):
 		company = "_Test Company"
 
 		advance_account = create_account(
-			parent_account="Current Assets - _TC",
+			parent_account="Current Liabilities - _TC",
 			account_name="Advances Received",
 			company=company,
-			account_type="Receivable",
+			account_type="Advance Received",
 		)
 
 		# Enable Advance in separate party account
-		frappe.db.set_value("Company", company, "book_advance_payments_in_separate_party_account", 1)
+		frappe.db.set_value(
+			"Company",
+			company,
+			{
+				"book_advance_received_in_separate_party_account": 1,
+				"book_advance_paid_in_separate_party_account": 1,
+			},
+		)
 		set_default_account(company, ADVANCE_RECEIVED, advance_account)
 		# Advance Payment
 		adv = create_payment_entry(
@@ -3652,8 +3683,9 @@ class TestPaymentEntry(ERPNextTestSuite):
 			paid_from="Debtors - _TC",
 			paid_to="_Test Cash - _TC",
 		)
+		adv.set_default_party_account()
 		adv.is_opening = "Yes"
-		adv.save()  # use save() to trigger set_liability_account()
+		adv.save()
 		adv.submit()
 
 		gl_with_opening_set = frappe.db.get_all(
@@ -3663,7 +3695,14 @@ class TestPaymentEntry(ERPNextTestSuite):
 		self.assertNotEqual(gl_with_opening_set, [])
 
 		# Disable Advance in separate party account
-		frappe.db.set_value("Company", company, "book_advance_payments_in_separate_party_account", 0)
+		frappe.db.set_value(
+			"Company",
+			company,
+			{
+				"book_advance_received_in_separate_party_account": 0,
+				"book_advance_paid_in_separate_party_account": 0,
+			},
+		)
 		set_default_account(company, ADVANCE_RECEIVED, None)
 		payment = create_payment_entry(
 			party_type="Customer",

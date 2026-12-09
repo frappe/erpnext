@@ -33,7 +33,7 @@ function get_filters() {
 			get_data: function (txt) {
 				return erpnext.utils.get_link_options("Account", txt, {
 					company: frappe.query_report.get_filter_value("company"),
-					account_type: ["in", ["Receivable", "Payable"]],
+					account_type: ["in", ["Receivable", "Payable", "Advance Received", "Advance Paid"]],
 				});
 			},
 		},

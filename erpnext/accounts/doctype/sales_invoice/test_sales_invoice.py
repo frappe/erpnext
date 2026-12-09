@@ -5875,7 +5875,7 @@ class TestSalesInvoice(ERPNextTestSuite):
 			parent_account="Current Liabilities - _TC",
 			account_name="Advances Received",
 			company="_Test Company",
-			account_type="Receivable",
+			account_type="Advance Received",
 		)
 
 		set_advance_flag(company="_Test Company", flag=1, default_account=advance_account)
@@ -5889,6 +5889,7 @@ class TestSalesInvoice(ERPNextTestSuite):
 			paid_to="Cash - _TC",
 			paid_amount=1000,
 		)
+		pe.book_advance_payments_in_separate_party_account = 1
 		pe.submit()
 
 		si = create_sales_invoice(
@@ -5960,7 +5961,7 @@ class TestSalesInvoice(ERPNextTestSuite):
 			parent_account="Current Liabilities - _TC",
 			account_name="Advances Received",
 			company="_Test Company",
-			account_type="Receivable",
+			account_type="Advance Received",
 		)
 
 		set_advance_flag(company="_Test Company", flag=1, default_account=advance_account)
@@ -5974,6 +5975,7 @@ class TestSalesInvoice(ERPNextTestSuite):
 			paid_to="Cash - _TC",
 			paid_amount=1000,
 		)
+		pe.book_advance_payments_in_separate_party_account = 1
 		pe.submit()
 
 		si = create_sales_invoice(
@@ -7298,7 +7300,14 @@ def make_item_for_si(item_code, properties=None):
 
 
 def set_advance_flag(company, flag, default_account):
-	frappe.db.set_value("Company", company, "book_advance_payments_in_separate_party_account", flag)
+	frappe.db.set_value(
+		"Company",
+		company,
+		{
+			"book_advance_received_in_separate_party_account": flag,
+			"book_advance_paid_in_separate_party_account": flag,
+		},
+	)
 	set_default_account(company, ADVANCE_RECEIVED, default_account)
 
 

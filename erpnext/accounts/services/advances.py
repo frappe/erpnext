@@ -19,7 +19,7 @@ import erpnext
 from erpnext.accounts.doctype.accounting_dimension.accounting_dimension import (
 	get_dimensions,
 )
-from erpnext.accounts.party import get_party_account
+from erpnext.accounts.party import get_booked_advance_accounts, get_party_account
 from erpnext.accounts.utils import get_account_currency, get_advance_payment_doctypes
 from erpnext.setup.utils import get_exchange_rate
 
@@ -479,17 +479,18 @@ def get_common_query(
 	field = "paid_from" if payment_type == "Receive" else "paid_to"
 	q = q.select((payment_entry[f"{field}_account_currency"]).as_("currency"))
 	q = q.select(payment_entry[field])
-	account_condition = payment_entry[field].isin(party_account)
-	if default_advance_account:
-		q = q.where(
-			account_condition
-			| (
-				(payment_entry[field] == default_advance_account)
-				& (payment_entry.book_advance_payments_in_separate_party_account == 1)
-			)
-		)
-	else:
-		q = q.where(account_condition)
+	advance_accounts = [default_advance_account] if default_advance_account else []
+	# The advance account may have been changed or removed: keep finding the earlier advances.
+	account = next((a for a in party_account if a), None)
+	company = frappe.get_cached_value("Account", account, "company") if account else None
+	if company:
+		advance_accounts += get_booked_advance_accounts(party_type, party, company)
+
+	account_match = payment_entry[field].isin(party_account)
+	if advance_accounts:
+		separate_account = payment_entry.book_advance_payments_in_separate_party_account == 1
+		account_match |= separate_account & payment_entry[field].isin(advance_accounts)
+	q = q.where(account_match)
 
 	if payment_type == "Receive":
 		q = q.select((payment_entry.source_exchange_rate).as_("exchange_rate"))

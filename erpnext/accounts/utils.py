@@ -1377,7 +1377,7 @@ def get_outstanding_invoices(
 			"Account", account[0], ["root_type", "account_type"]
 		)
 		party_account_type = "Receivable" if root_type == "Asset" else "Payable"
-		party_account_type = account_type or party_account_type
+		party_account_type = erpnext.get_party_side(account_type) or party_account_type
 	else:
 		party_account_type = erpnext.get_party_account_type(party_type)
 
@@ -2170,7 +2170,7 @@ def get_payment_ledger_entries(gl_entries, cancel=0):
 		accounts_with_types = (
 			qb.from_(account)
 			.select(account.name, account.account_type)
-			.where(account.account_type.isin(["Receivable", "Payable"]) & (account.company.isin(companies)))
+			.where(account.account_type.isin(erpnext.PARTY_ACCOUNT_TYPES) & (account.company.isin(companies)))
 			.run(as_dict=True)
 		)
 		receivable_or_payable_accounts = [y.name for y in accounts_with_types]
@@ -2178,7 +2178,7 @@ def get_payment_ledger_entries(gl_entries, cancel=0):
 		def get_account_type(account):
 			for entry in accounts_with_types:
 				if entry.name == account:
-					return entry.account_type
+					return erpnext.get_party_side(entry.account_type)
 
 		dr_or_cr = 0
 		account_type = None

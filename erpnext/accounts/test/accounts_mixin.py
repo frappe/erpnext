@@ -121,7 +121,7 @@ class AccountsTestMixin:
 					"attribute_name": "advance_received",
 					"account_name": "Advance Received",
 					"parent_account": "Current Liabilities - " + abbr,
-					"account_type": "Receivable",
+					"account_type": "Advance Received",
 				}
 			),
 			frappe._dict(
@@ -129,7 +129,7 @@ class AccountsTestMixin:
 					"attribute_name": "advance_paid",
 					"account_name": "Advance Paid",
 					"parent_account": "Current Assets - " + abbr,
-					"account_type": "Payable",
+					"account_type": "Advance Paid",
 				}
 			),
 		]
@@ -154,14 +154,16 @@ class AccountsTestMixin:
 
 	def enable_advance_as_liability(self):
 		company = frappe.get_doc("Company", self.company)
-		company.book_advance_payments_in_separate_party_account = True
+		company.book_advance_received_in_separate_party_account = True
+		company.book_advance_paid_in_separate_party_account = True
 		company.set_default_account(ADVANCE_RECEIVED, self.advance_received)
 		company.set_default_account(ADVANCE_PAID, self.advance_paid)
 		company.save()
 
 	def disable_advance_as_liability(self):
 		company = frappe.get_doc("Company", self.company)
-		company.book_advance_payments_in_separate_party_account = False
+		company.book_advance_received_in_separate_party_account = False
+		company.book_advance_paid_in_separate_party_account = False
 		company.set_default_account(ADVANCE_PAID, None)
 		company.set_default_account(ADVANCE_RECEIVED, None)
 		company.save()

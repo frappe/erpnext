@@ -25,6 +25,7 @@ from frappe.utils import (
 	today,
 )
 
+import erpnext
 from erpnext.accounts.utils import get_balance_on, get_count_on, get_fiscal_year, get_fiscal_years
 
 user_specific_content = ["calendar_events", "todo_list"]
@@ -733,26 +734,16 @@ class EmailDigest(Document):
 		return {"label": label, "value": value, "count": count}
 
 	def get_type_balance(self, fieldname, account_type, root_type=None):
+		# Receivables and payables include the advance accounts of their side, as the AR/AP reports do.
+		account_types = (
+			erpnext.get_side_account_types(account_type)
+			if account_type in ("Receivable", "Payable")
+			else [account_type]
+		)
+		filters = {"account_type": ["in", account_types], "company": self.company, "is_group": 0}
 		if root_type:
-			accounts = [
-				d.name
-				for d in frappe.db.get_all(
-					"Account",
-					filters={
-						"account_type": account_type,
-						"company": self.company,
-						"is_group": 0,
-						"root_type": root_type,
-					},
-				)
-			]
-		else:
-			accounts = [
-				d.name
-				for d in frappe.db.get_all(
-					"Account", filters={"account_type": account_type, "company": self.company, "is_group": 0}
-				)
-			]
+			filters["root_type"] = root_type
+		accounts = frappe.get_all("Account", filters=filters, pluck="name")
 
 		balance = prev_balance = 0.0
 		count = 0

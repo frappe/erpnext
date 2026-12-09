@@ -194,13 +194,13 @@ DEFAULT_ACCOUNT_PURPOSES = [
 	DefaultAccountPurpose(
 		key=ADVANCE_RECEIVED,
 		label=N_("Default Advance Received Account"),
-		filters={"root_type": "Liability", "account_type": "Receivable"},
+		filters={"root_type": "Liability", "account_type": "Advance Received"},
 		fieldname="default_advance_received_account",
 	),
 	DefaultAccountPurpose(
 		key=ADVANCE_PAID,
 		label=N_("Default Advance Paid Account"),
-		filters={"root_type": "Asset", "account_type": "Payable"},
+		filters={"root_type": "Asset", "account_type": "Advance Paid"},
 		fieldname="default_advance_paid_account",
 	),
 	DefaultAccountPurpose(

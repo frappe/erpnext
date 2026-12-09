@@ -105,10 +105,10 @@ class GLEntry(Document):
 			):
 				return
 
-			if frappe.get_cached_value("Account", self.account, "account_type") not in [
-				"Receivable",
-				"Payable",
-			]:
+			if (
+				frappe.get_cached_value("Account", self.account, "account_type")
+				not in erpnext.PARTY_ACCOUNT_TYPES
+			):
 				# Update outstanding amt on against voucher
 				if (
 					self.against_voucher_type
@@ -132,7 +132,9 @@ class GLEntry(Document):
 				frappe.throw(_("{0} is required").format(self.meta.get_translated_label(k)))
 
 		if not self.is_cancelled and not (self.party_type and self.party):
-			account_type = frappe.get_cached_value("Account", self.account, "account_type")
+			account_type = erpnext.get_party_side(
+				frappe.get_cached_value("Account", self.account, "account_type")
+			)
 
 			if not frappe.flags.party_not_required:  # skipping validation if party is not required
 				if account_type == "Receivable":

@@ -12,7 +12,7 @@ from frappe.query_builder.functions import Sum
 from frappe.utils import comma_and, cstr, flt, fmt_money, formatdate, get_link_to_form, nowdate
 
 import erpnext
-from erpnext.accounts.default_accounts import ADVANCE_PAID, ADVANCE_RECEIVED, BANK, CASH, get_default_account
+from erpnext.accounts.default_accounts import BANK, CASH, get_default_account
 from erpnext.accounts.doctype.invoice_discounting.invoice_discounting import (
 	get_party_account_based_on_invoice_discounting,
 )
@@ -197,11 +197,12 @@ class JournalEntry(AccountsController):
 				validate_account_head(d.idx, d.account, self.company, _("Journal Entry"))
 
 	def validate_advance_accounts(self):
-		journal_accounts = set([x.account for x in self.accounts])
-		advance_accounts = set()
-		advance_accounts.add(get_default_account(self.company, ADVANCE_RECEIVED))
-		advance_accounts.add(get_default_account(self.company, ADVANCE_PAID))
-		if advance_accounts_used := journal_accounts & advance_accounts:
+		advance_accounts_used = [
+			account
+			for account in sorted({x.account for x in self.accounts if x.account})
+			if is_advance_account(account)
+		]
+		if advance_accounts_used:
 			frappe.msgprint(
 				_(
 					"Making Journal Entries against advance accounts: {0} is not recommended. These Journals won't be available for Reconciliation."
@@ -505,7 +506,7 @@ class JournalEntry(AccountsController):
 
 			account_type = frappe.get_cached_value("Account", d.account, "account_type")
 
-			if account_type in ["Receivable", "Payable"]:
+			if account_type in erpnext.PARTY_ACCOUNT_TYPES:
 				if (
 					not (d.party_type and d.party) and not self.party_not_required
 				):  # skipping validation if party_not_required is passed via payroll entry
@@ -516,7 +517,8 @@ class JournalEntry(AccountsController):
 					)
 				elif (
 					d.party_type
-					and frappe.db.get_value("Party Type", d.party_type, "account_type") != account_type
+					and frappe.db.get_value("Party Type", d.party_type, "account_type")
+					!= erpnext.get_party_side(account_type)
 					and d.party_type
 					!= "Employee"  # making an excpetion for employee since they can be both payable and receivable
 				):
@@ -1281,9 +1283,10 @@ def get_account_details_and_party_type(
 	if not account_details:
 		return
 
-	if account_details.account_type == "Receivable":
+	side = erpnext.get_party_side(account_details.account_type)
+	if side == "Receivable":
 		party_type = "Customer"
-	elif account_details.account_type == "Payable":
+	elif side == "Payable":
 		party_type = "Supplier"
 	else:
 		party_type = ""
@@ -1371,3 +1374,7 @@ def get_exchange_rate(
 
 	# don't return None or 0 as it is multipled with a value and that value could be lost
 	return exchange_rate or 1
+
+
+def is_advance_account(account: str) -> bool:
+	return frappe.get_cached_value("Account", account, "account_type") in erpnext.ADVANCE_ACCOUNT_TYPES
