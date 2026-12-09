@@ -2058,7 +2058,6 @@ class TestPricingRule(ERPNextTestSuite):
 				self.assertEqual(order.grand_total, 36)
 				order.cancel()
 
-	@ERPNextTestSuite.change_settings("Stock Settings", {"auto_insert_price_list_rate_if_missing": 0})
 	def test_rate_rule_keeps_manual_discount_on_save(self):
 		item = make_item("_Test Rate Rule Manual Discount", {"is_stock_item": 0}).name
 		make_item_pricing_rule(item, rate_or_discount="Rate", rate=40)
