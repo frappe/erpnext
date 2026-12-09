@@ -279,6 +279,24 @@ class TestBudget(ERPNextTestSuite):
 				make_purchase_commitment("Purchase Order", "_Test Budget Open Row Item", cost_center, 506)
 			make_purchase_commitment("Purchase Order", "_Test Budget Open Row Item", cost_center, 505)
 
+	def test_budget_counts_zero_amount_purchase_order_row_billed_below_zero(self):
+		for use_legacy_controller in (False, True):
+			frappe.db.set_single_value(
+				"Accounts Settings", "use_legacy_budget_controller", use_legacy_controller
+			)
+			cost_center = make_budget_for_new_cost_center(
+				f"_Test Budget Zero Amount Row {use_legacy_controller}"
+			)
+
+			# a return can leave a row without amount billed below zero, it still commits 10
+			order = make_purchase_commitment(
+				"Purchase Order", "_Test Budget Zero Amount Item", cost_center, 0
+			)
+			frappe.db.set_value("Purchase Order Item", order.items[0].name, "billed_amt", -10)
+			with assert_raises_with_savepoint(self, BudgetError):
+				make_purchase_commitment("Purchase Order", "_Test Budget Open Row Item", cost_center, 991)
+			make_purchase_commitment("Purchase Order", "_Test Budget Open Row Item", cost_center, 990)
+
 	def test_budget_counts_requested_amount_in_purchase_uom(self):
 		make_item(
 			"_Test Budget Boxed Item",
