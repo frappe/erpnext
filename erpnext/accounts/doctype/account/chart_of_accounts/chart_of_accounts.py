@@ -67,8 +67,7 @@ def create_charts(
 
 					_import_accounts(child, account.name, root_type)
 
-		# Rebuild NestedSet HSM tree for the new company's accounts only,
-		# after all accounts are already inserted.
+		# Rebuild the NestedSet HSM tree of this company's accounts after all are inserted
 		frappe.local.flags.ignore_update_nsm = True
 		try:
 			_import_accounts(chart, None, None, root_account=True)
