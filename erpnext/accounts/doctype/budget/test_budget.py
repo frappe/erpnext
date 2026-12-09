@@ -391,6 +391,34 @@ class TestBudget(ERPNextTestSuite):
 
 		budget.cancel()
 
+	def test_budget_applies_only_to_its_budget_against_dimension(self):
+		frappe.db.set_single_value("Accounts Settings", "use_legacy_budget_controller", True)
+
+		# Location is hidden on a budget against Project, but its value stays saved
+		budget = make_budget(budget_against="Project", budget_amount=100, do_not_save=True)
+		budget.location = "Test Location"
+		budget.insert()
+		budget.submit()
+
+		jv = make_journal_entry(
+			"_Test Account Cost for Goods Sold - _TC",
+			"_Test Bank - _TC",
+			500,
+			"_Test Cost Center - _TC",
+			posting_date=nowdate(),
+			save=False,
+		)
+		for row in jv.accounts:
+			row.location = "Test Location"
+		jv.insert()
+
+		jv.submit()
+		self.assertEqual(jv.docstatus, 1)
+
+		jv.cancel()
+		budget.load_from_db()
+		budget.cancel()
+
 	def test_yearly_budget_crossed_stop2(self):
 		set_total_expense_zero(nowdate(), "project")
 
