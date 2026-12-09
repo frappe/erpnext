@@ -584,9 +584,9 @@ erpnext.SerialBatchPackageSelector = class SerialNoBatchBundleUpdate {
 			{
 				fieldtype: "Data",
 				fieldname: "batch_row_range",
-				label: __("Row Range"),
+				label: __("Row Numbers"),
 				description: __(
-					'"1::50" for rows 1 to 50. Leave empty to apply to the selected rows, or to all rows if none are selected.'
+					'Row numbers in the table below, e.g. "1::50" for rows 1 to 50. Leave empty to apply to the selected rows, or to all rows if none are selected.'
 				),
 			},
 			{
@@ -632,10 +632,10 @@ erpnext.SerialBatchPackageSelector = class SerialNoBatchBundleUpdate {
 
 			if (from_row < 1 || from_row > to_row || to_row > data.length) {
 				frappe.throw(
-					__('Invalid Row Range {0}. Use "1::50" format, between 1 and {1}.', [
-						frappe.utils.escape_html(row_range).bold(),
-						data.length,
-					])
+					__(
+						'Invalid Row Numbers {0}. Enter row numbers from the table, between 1 and {1}, e.g. "1::50".',
+						[frappe.utils.escape_html(row_range).bold(), data.length]
+					)
 				);
 			}
 
