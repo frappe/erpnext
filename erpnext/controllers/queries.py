@@ -1518,3 +1518,46 @@ def get_warehouse_address(doctype: str, txt: str, searchfield: str, start: int, 
 		.limit(page_len)
 	)
 	return query.run(as_list=1)
+
+
+@frappe.whitelist()
+@frappe.validate_and_sanitize_search_inputs
+def get_party_advance_accounts(
+	doctype: str, txt: str, searchfield: str, start: int, page_len: int, filters: dict
+):
+	"""Advance accounts a Customer or Supplier default accounts row can be saved with: in the party's
+	billing currency or the company currency, and in the currency of the row's account once one is set."""
+	party_type = filters.get("party_type")
+	if party_type not in ("Customer", "Supplier"):
+		frappe.throw(_("Party Type must be Customer or Supplier"))
+
+	company = filters.get("company")
+	currencies = {
+		filters.get("party_currency"),
+		frappe.get_cached_value("Company", company, "default_currency"),
+	}
+	if account := filters.get("account"):
+		# both accounts of the row must share a currency, which must itself be an allowed one
+		currencies &= {frappe.get_cached_value("Account", account, "account_currency")}
+
+	currencies = sorted(currency for currency in currencies if currency)
+	if not currencies:
+		return []
+
+	return frappe.get_list(
+		"Account",
+		filters={
+			"company": company,
+			"account_type": "Receivable" if party_type == "Customer" else "Payable",
+			"root_type": "Liability" if party_type == "Customer" else "Asset",
+			"is_group": 0,
+			"disabled": 0,
+			"account_currency": ["in", currencies],
+			"name": ["like", f"%{txt}%"],
+		},
+		fields=["name"],
+		order_by="name",
+		limit_start=start,
+		limit_page_length=page_len,
+		as_list=True,
+	)
