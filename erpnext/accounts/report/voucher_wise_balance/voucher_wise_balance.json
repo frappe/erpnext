@@ -2,6 +2,7 @@
  "add_total_row": 0,
  "columns": [],
  "creation": "2023-06-27 16:40:15.109554",
+ "description": "Vouchers whose General Ledger debit and credit totals do not match. A data consistency check.",
  "disabled": 0,
  "docstatus": 0,
  "doctype": "Report",
@@ -9,8 +10,12 @@
  "idx": 0,
  "is_standard": "Yes",
  "json": "{}",
+<<<<<<< HEAD
  "letter_head": "LetterHead",
  "modified": "2023-06-27 16:40:32.493725",
+=======
+ "modified": "2026-12-09 12:00:00.000000",
+>>>>>>> 272abc1 (feat(accounts): add report descriptions)
  "modified_by": "Administrator",
  "module": "Accounts",
  "name": "Voucher-wise Balance",
