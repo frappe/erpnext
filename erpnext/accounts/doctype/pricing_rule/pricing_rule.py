@@ -696,7 +696,7 @@ def apply_price_discount_rule(pricing_rule, item_details, args):
 				}
 			)
 			item_details.has_pricing_rule_for_rate = True
-		item_details.update({"discount_percentage": 0.0})
+		item_details.discount_percentage = 0.0
 		# keep a discount the user typed; drop only the one carried from the last purchase
 		if args.get("has_last_purchase_discount"):
 			item_details.discount_amount = 0.0
