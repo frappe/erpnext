@@ -609,26 +609,13 @@ erpnext.SerialBatchPackageSelector = class SerialNoBatchBundleUpdate {
 		return row?.serial_number || "";
 	}
 
-	get_serial_nos_in_range(text) {
-		// Same format as the "Serial No Range" field: "SN-01::10" for "SN-01" to "SN-10".
-		// A single serial no is also accepted.
-		if (!text.includes("::")) return [text];
-
-		// Check the range first: get_serial_range fails on reversed ranges, and a typo
-		// like "::99999999" would generate a huge list while typing.
-		const [start = "", end = ""] = text.split("::");
-		const start_int = parseInt(start.substring(start.length - end.length));
-		const end_int = parseInt(end);
-		if (isNaN(start_int) || isNaN(end_int) || end_int < start_int || end_int - start_int >= 100000) {
-			return [];
-		}
-
-		return erpnext.stock.utils.get_serial_range(text, "::") || [];
-	}
-
-	get_rows_in_range(data, text) {
-		const serial_nos = new Set(this.get_serial_nos_in_range(text));
-		return data.filter((row) => serial_nos.has(this.get_serial(row)));
+	get_rows_in_range(data, range) {
+		// a single serial no is also accepted
+		const serial_nos = range.includes("::")
+			? erpnext.stock.utils.get_serial_range(range, "::") || []
+			: [range];
+		const in_range = new Set(serial_nos.map((serial_no) => serial_no.toLowerCase()));
+		return data.filter((row) => in_range.has(this.get_serial(row).toLowerCase()));
 	}
 
 	get_rows_for_batch() {
