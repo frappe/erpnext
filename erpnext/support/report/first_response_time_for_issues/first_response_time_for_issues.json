@@ -1,14 +1,22 @@
 {
  "add_total_row": 0,
  "creation": "2020-08-10 18:12:42.391224",
+<<<<<<< HEAD
  "disable_prepared_report": 0,
+=======
+ "description": "Average time to first response on issues, per day the issue was created.",
+>>>>>>> cea2957 (feat(support): add report descriptions)
  "disabled": 0,
  "docstatus": 0,
  "doctype": "Report",
  "idx": 0,
  "is_standard": "Yes",
+<<<<<<< HEAD
  "letter_head": "Test 2",
  "modified": "2020-08-10 18:12:42.391224",
+=======
+ "modified": "2026-12-09 12:00:00.000000",
+>>>>>>> cea2957 (feat(support): add report descriptions)
  "modified_by": "Administrator",
  "module": "Support",
  "name": "First Response Time for Issues",
