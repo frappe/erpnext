@@ -214,20 +214,22 @@ erpnext.SerialBatchPackageSelector = class SerialNoBatchBundleUpdate {
 			fields = [...fields, ...this.get_attach_field()];
 		}
 
+		const entries_depends_on = "eval:doc.enter_manually !== 1 || doc.entries?.length > 0";
+
 		if (this.can_bulk_assign_batch()) {
-			fields = [...fields, ...this.get_bulk_batch_fields()];
+			fields = [...fields, ...this.get_bulk_batch_fields(entries_depends_on)];
 		}
 
 		fields.push({
 			fieldtype: "Section Break",
-			depends_on: "eval:doc.enter_manually !== 1 || doc.entries?.length > 0",
+			depends_on: entries_depends_on,
 		});
 
 		fields.push({
 			fieldname: "entries",
 			fieldtype: "Table",
 			allow_bulk_edit: true,
-			depends_on: "eval:doc.enter_manually !== 1 || doc.entries?.length > 0",
+			depends_on: entries_depends_on,
 			data: [],
 			fields: this.get_dialog_table_fields(),
 		});
@@ -557,14 +559,14 @@ erpnext.SerialBatchPackageSelector = class SerialNoBatchBundleUpdate {
 		);
 	}
 
-	get_bulk_batch_fields() {
+	get_bulk_batch_fields(depends_on) {
 		// Lets the user pick a batch once and apply it to many serial no rows
 		// instead of selecting the same batch on every row.
 		return [
 			{
 				fieldtype: "Section Break",
 				label: __("Assign Batch to Serial Nos"),
-				depends_on: "eval:doc.entries?.length > 0",
+				depends_on,
 			},
 			{
 				fieldtype: "Link",
