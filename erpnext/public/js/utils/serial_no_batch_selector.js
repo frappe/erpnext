@@ -600,14 +600,34 @@ erpnext.SerialBatchPackageSelector = class SerialNoBatchBundleUpdate {
 	}
 
 	get_serial(row) {
-		return row?.serial_no || row?.serial_number || "";
+		// The serial no as the user sees it: the Serial No name can be a hash, so prefer its title
+		if (row?.serial_no) {
+			return frappe.utils.get_link_title("Serial No", row.serial_no) || row.serial_no;
+		}
+		return row?.serial_number || "";
 	}
 
 	get_serial_range_example(data) {
-		// e.g. "SN62837-101::200" from the first and last serial no in the table
-		const first = this.get_serial(data[0]);
-		const end = this.get_serial(data[data.length - 1]).match(/(\d+)$/)?.[1];
-		return /\d$/.test(first) && end ? `${first}::${end}` : "";
+		// e.g. "SN-101::200" for "SN-101" to "SN-200", from the lowest and highest serial no
+		// in the table. Built from the two ends only, so the range is never expanded here.
+		let prefix = null;
+		let low = null;
+		let high = null;
+
+		for (const row of data) {
+			const match = this.get_serial(row).match(/^(.*?)(\d+)$/);
+			if (!match || (prefix !== null && match[1] !== prefix)) return null;
+
+			prefix = match[1];
+			const end = { serial: match[0], digits: match[2], number: cint(match[2]) };
+			if (!low || end.number < low.number) low = end;
+			if (!high || end.number > high.number) high = end;
+		}
+
+		// The range format needs both ends to have the same number of digits
+		if (!low || low.digits.length !== high.digits.length) return null;
+
+		return { example: `${low.serial}::${high.digits}`, first: low.serial, last: high.serial };
 	}
 
 	get_serial_nos_in_range(text) {
@@ -638,20 +658,19 @@ erpnext.SerialBatchPackageSelector = class SerialNoBatchBundleUpdate {
 		if (!field) return;
 
 		const esc = frappe.utils.escape_html;
-		const example = this.get_serial_range_example(this.dialog.fields_dict.entries.df.data || []);
-		const serial_nos = example ? erpnext.stock.utils.get_serial_range(example, "::") || [] : [];
+		const range = this.get_serial_range_example(this.dialog.fields_dict.entries.df.data || []);
 
 		let description = __("Leave empty for the selected rows, or all rows.");
-		if (serial_nos.length) {
+		if (range) {
 			description = __('"{0}" for "{1}" to "{2}". {3}', [
-				esc(example),
-				esc(serial_nos[0]),
-				esc(serial_nos[serial_nos.length - 1]),
+				esc(range.example),
+				esc(range.first),
+				esc(range.last),
 				description,
 			]);
 		}
 
-		field.$input?.attr("placeholder", example);
+		field.$input?.attr("placeholder", range?.example || "");
 		field.set_description(description);
 	}
 
