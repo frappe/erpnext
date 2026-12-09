@@ -106,6 +106,7 @@ class BOMCreator(Document):
 
 	def before_submit(self):
 		self.validate_operations_have_routing()
+		OperationPlan(self).validate_semi_finished_goods_are_used()
 
 	def on_submit(self):
 		self.update_previous_revision_status()

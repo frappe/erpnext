@@ -349,6 +349,26 @@ class TestBOMCreator(ERPNextTestSuite):
 
 		self.assertRaises(frappe.ValidationError, design.save)
 
+	def test_submit_needs_each_semi_finished_good_used_by_a_stage(self):
+		design, steps = make_design_with_frame_steps()
+		use_step_output(design, steps[0], steps[2])
+
+		self.assertRaisesRegex(frappe.ValidationError, "no later operation uses", design.submit)
+
+	def test_last_stage_can_use_semi_finished_goods_of_parallel_stages(self):
+		design, steps = make_design_with_frame_steps()
+		use_step_output(design, steps[0], steps[2])
+		use_step_output(design, steps[1], steps[2])
+		design.submit()
+
+		self.assertEqual(design.docstatus, 1)
+
+	def test_skipped_semi_finished_goods_need_no_stage(self):
+		design, _steps = make_design_with_frame_steps(skip_semi_finished_goods=1)
+		design.submit()
+
+		self.assertEqual(design.docstatus, 1)
+
 	def test_output_of_a_missing_operation_gives_no_item(self):
 		from erpnext.manufacturing.doctype.bom_creator.operation_plan import OperationPlan
 
@@ -1149,6 +1169,41 @@ def make_mapped_design(produce_item_at_each_operation: bool = False):
 
 	design.save()
 	return design
+
+
+def make_design_with_frame_steps(skip_semi_finished_goods: int = 0):
+	design = make_design()
+	design.update({"track_semi_finished_goods": 1, "skip_semi_finished_goods": skip_semi_finished_goods})
+	for part in design.items:
+		part.item_code = make_item(part.part_number, {"is_stock_item": 1}).name
+
+	frame = get_part(design, "FRAME-ASM").node_id
+	steps = [
+		add_operation(
+			design,
+			operation,
+			bom_node_id=frame,
+			output_item=make_item(f"{operation} Output", {"is_stock_item": 1}).name,
+		)
+		for operation in ("_Test Creator Cutting", "_Test Creator Welding")
+	]
+	steps.append(add_operation(design, "_Test Creator Painting", bom_node_id=frame))
+	add_material(design, part="TUBE-25", qty=3, operation=steps[0], bom=frame)
+	add_material(design, part="BOLT-M6", qty=4, operation=steps[1], bom=frame)
+	design.save()
+	return design, steps
+
+
+def use_step_output(design, from_step: int, to_step: int):
+	design.append(
+		"materials",
+		{
+			"bom_node_id": get_part(design, "FRAME-ASM").node_id,
+			"from_operation_id": from_step,
+			"operation_id": to_step,
+			"qty": 1,
+		},
+	)
 
 
 def make_boxed_item(units_per_box: float) -> str:
