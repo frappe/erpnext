@@ -80,6 +80,36 @@ def sell_over_the_counter(lines, discount_percentage=0, customer="_Test Customer
 	return sale
 
 
+def make_pos_tax_template(rate=10):
+	title = "_Test POS Consolidated Tax"
+	template = frappe.db.get_value(
+		"Sales Taxes and Charges Template", {"title": title, "company": "_Test Company"}
+	)
+	if template:
+		return template
+
+	return (
+		frappe.get_doc(
+			{
+				"doctype": "Sales Taxes and Charges Template",
+				"company": "_Test Company",
+				"title": title,
+				"taxes": [
+					{
+						"charge_type": "On Net Total",
+						"account_head": "_Test Account VAT - _TC",
+						"cost_center": "_Test Cost Center - _TC",
+						"description": "POS Tax",
+						"rate": rate,
+					}
+				],
+			}
+		)
+		.insert()
+		.name
+	)
+
+
 def refund_over_the_counter(sale, qty=None):
 	"""Hand back every line of `sale`, `qty` of each when fewer units come back."""
 	note = make_sales_return(sale.name)
@@ -397,6 +427,28 @@ class TestPOSInvoiceMergeLog(ERPNextTestSuite):
 		]
 
 		self.assertEqual(actual, expected_item_wise_tax_details)
+
+	def test_consolidated_invoice_keeps_pos_invoice_without_taxes(self):
+		self.pos_profile.taxes_and_charges = make_pos_tax_template()
+		self.pos_profile.save()
+
+		pos_inv = create_pos_invoice(qty=1, rate=100, do_not_save=True)
+		pos_inv.set("taxes", [])
+		pos_inv.taxes_and_charges = None
+		pos_inv.run_method("calculate_taxes_and_totals")
+		pos_inv.append("payments", {"mode_of_payment": "Cash", "account": "Cash - _TC", "amount": 100})
+		pos_inv.paid_amount = pos_inv.base_paid_amount = 100
+		pos_inv.insert()
+		pos_inv.submit()
+
+		self.make_closing_entry()
+
+		pos_inv.load_from_db()
+		consolidated_invoice = frappe.get_doc("Sales Invoice", pos_inv.consolidated_invoice)
+
+		self.assertFalse(consolidated_invoice.get("taxes"))
+		self.assertEqual(consolidated_invoice.grand_total, 100)
+		self.assertEqual(consolidated_invoice.outstanding_amount, 0)
 
 	def test_consolidation_round_off_error_1(self):
 		"""
