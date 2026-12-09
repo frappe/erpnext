@@ -36,6 +36,7 @@ from erpnext.stock.doctype.bin.bin import update_qty as update_bin_qty
 from erpnext.stock.doctype.inventory_dimension.inventory_dimension import get_inventory_dimensions
 from erpnext.stock.doctype.serial_and_batch_bundle.serial_and_batch_bundle import (
 	get_auto_batch_nos,
+	save_entry_rates,
 )
 from erpnext.stock.doctype.stock_reservation_entry.stock_reservation_entry import (
 	get_sre_reserved_batch_nos_details,
@@ -1998,9 +1999,11 @@ class update_entries_after:
 
 	def update_bundle_rate(self, bundle, rate):
 		"""Write the rate onto the bundle, so later withdrawals of its serials and batches take the same value."""
-		for entry in bundle.entries:
-			if entry.incoming_rate != rate:
-				entry.db_set({"incoming_rate": rate, "stock_value_difference": flt(entry.qty) * rate})
+		changed = [entry for entry in bundle.entries if entry.incoming_rate != rate]
+		for entry in changed:
+			entry.incoming_rate, entry.stock_value_difference = rate, flt(entry.qty) * rate
+
+		save_entry_rates(changed)
 
 		bundle.calculate_qty_and_amount(save=True)
 
