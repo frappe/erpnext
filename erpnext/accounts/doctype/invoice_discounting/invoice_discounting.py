@@ -318,7 +318,10 @@ class InvoiceDiscounting(AccountsController):
 		return je
 
 	def get_amount_paid_on_discounted_account(self, sales_invoice):
-		"""Payments against the invoice that were credited to the discounted receivable account."""
+		"""Payments against the invoice that were credited to the discounted receivable account.
+
+		The discounting's own entries are left out, as the credit and discounted accounts can be the same.
+		"""
 		gle = frappe.qb.DocType("GL Entry")
 		paid = (
 			frappe.qb.from_(gle)
@@ -326,6 +329,7 @@ class InvoiceDiscounting(AccountsController):
 			.where(gle.account == self.accounts_receivable_discounted)
 			.where(gle.against_voucher_type == "Sales Invoice")
 			.where(gle.against_voucher == sales_invoice)
+			.where(gle.voucher_type != "Invoice Discounting")
 			.where(gle.is_cancelled == 0)
 		).run()
 
