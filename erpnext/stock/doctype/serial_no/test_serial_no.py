@@ -9,6 +9,7 @@ from unittest.mock import patch
 
 import frappe
 from frappe import _dict
+from frappe.utils import add_days, nowdate
 
 from erpnext.stock.doctype.delivery_note.test_delivery_note import create_delivery_note
 from erpnext.stock.doctype.item.test_item import make_item
@@ -440,14 +441,8 @@ class TestSerialNo(ERPNextTestSuite):
 
 		self.assertEqual(non_expired_serials, [])
 
-<<<<<<< HEAD
-	@ERPNextTestSuite.change_settings("POS Settings", {"invoice_type": "POS Invoice"})
-	def test_pos_screen_reservation_lookup_requires_pos_invoice_and_warehouse_permission(self):
-		from frappe.core.doctype.user_permission.test_user_permission import create_user
-		from frappe.permissions import add_user_permission, remove_user_permission
-=======
 	def test_backdated_auto_fetch_skips_serial_nos_out_of_stock_then(self):
-		from erpnext.stock.serial_batch_bundle.availability import serial_nos
+		from erpnext.stock.doctype.serial_and_batch_bundle import serial_and_batch_bundle
 
 		item_code = make_item(properties={"has_serial_no": 1, "serial_no_series": "TBAF.#####"}).name
 		warehouse, other_warehouse = "_Test Warehouse - _TC", "_Test Warehouse 1 - _TC"
@@ -478,17 +473,15 @@ class TestSerialNo(ERPNextTestSuite):
 				"posting_time": "23:59:59",
 			}
 		)
-		with patch.object(serial_nos, "MIN_PAGE_LENGTH", 1):
+		with patch.object(serial_and_batch_bundle, "MIN_PAGE_LENGTH", 1):
 			fetched = get_auto_serial_nos(kwargs)
 
 		self.assertEqual(fetched, sorted(get_serial_nos_from_bundle(second.items[0].serial_and_batch_bundle)))
 
-	def test_update_maintenance_status_expires_past_warranty(self):
-		"""update_maintenance_status() must pick up the past-warranty Serial No via or_filters and flip it Out of Warranty."""
-		item_code = "_Test Serialized Item"
-		past_date = add_days(nowdate(), -10)
-		future_date = add_days(nowdate(), 10)
->>>>>>> 6fb5a85 (test: backdated auto-pick skips serial nos out of stock then)
+	@ERPNextTestSuite.change_settings("POS Settings", {"invoice_type": "POS Invoice"})
+	def test_pos_screen_reservation_lookup_requires_pos_invoice_and_warehouse_permission(self):
+		from frappe.core.doctype.user_permission.test_user_permission import create_user
+		from frappe.permissions import add_user_permission, remove_user_permission
 
 		from erpnext.accounts.doctype.pos_closing_entry.pos_closing_entry import (
 			make_closing_entry_from_opening,
