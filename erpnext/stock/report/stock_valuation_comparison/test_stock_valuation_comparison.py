@@ -25,6 +25,7 @@ from erpnext.stock.report.stock_valuation_comparison.stock_valuation_comparison 
 	SHOW_ALL_ENTRIES,
 	SHOW_FIRST_DIFFERENCE,
 	execute,
+	get_repost_preview,
 )
 from erpnext.tests.utils import ERPNextTestSuite
 
@@ -416,6 +417,20 @@ class TestStockValuationComparison(ERPNextTestSuite):
 
 		all_entries = self.run_report(item, show=SHOW_ALL_ENTRIES)
 		self.assertEqual(len(all_entries), 2)
+
+	def test_repost_preview_is_a_read(self):
+		item = make_item(properties={"is_stock_item": 1, "valuation_method": "FIFO"}).name
+
+		make_stock_entry(item_code=item, target=WAREHOUSE, qty=10, rate=100)
+		issue = make_stock_entry(item_code=item, source=WAREHOUSE, qty=4)
+		sle = frappe.db.get_value("Stock Ledger Entry", {"voucher_no": issue.name, "is_cancelled": 0}, "name")
+
+		writes = frappe.db.transaction_writes
+		preview = get_repost_preview("_Test Company", [sle])
+
+		self.assertTrue(get_repost_preview.read_only)
+		self.assertEqual(frappe.db.transaction_writes, writes)
+		self.assertEqual([(row["item_code"], row["warehouse"]) for row in preview], [(item, WAREHOUSE)])
 
 
 def make_batch_without_batch_wise_valuation(item_code) -> str:

@@ -423,6 +423,7 @@ def get_differences_to_fix(company: str, stock_ledger_entries) -> dict[tuple[str
 
 
 @frappe.whitelist()
+@frappe.read_only()
 def get_repost_preview(company: str, stock_ledger_entries: str | list) -> list[dict]:
 	"""What reposting the differences would do: one repost per item-warehouse from its first
 	difference, unless one is already pending, and which of them reach into a past fiscal year."""
