@@ -221,7 +221,6 @@ class StockController(AccountsController):
 
 	def check_zero_rate(self):
 		if self.doctype in [
-			"POS Invoice",
 			"Purchase Invoice",
 			"Sales Invoice",
 			"Delivery Note",
@@ -229,18 +228,11 @@ class StockController(AccountsController):
 			"Stock Entry",
 			"Stock Reconciliation",
 		]:
-			# A POS Invoice gets an incoming rate only on a standalone return; the others are valued
-			# when they are consolidated into a Sales Invoice
-			is_standalone_return = self.get("is_return") and not self.get("return_against")
-			check_incoming_rate = self.get("update_stock", 1) and (
-				self.doctype != "POS Invoice" or is_standalone_return
-			)
-
 			for item in self.get("items"):
 				if (
 					(
 						item.get("valuation_rate") == 0
-						or (check_incoming_rate and item.get("incoming_rate") == 0)
+						or (item.get("incoming_rate") == 0 and self.get("update_stock", 1))
 					)
 					and item.get("allow_zero_valuation_rate") == 0
 					and frappe.get_cached_value("Item", item.item_code, "is_stock_item")
