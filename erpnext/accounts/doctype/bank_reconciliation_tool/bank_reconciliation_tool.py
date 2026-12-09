@@ -416,6 +416,7 @@ def create_payment_entry_bts(
 	pe.mode_of_payment = mode_of_payment
 	pe.project = project
 	pe.cost_center = cost_center
+	pe.set_default_party_account()
 	set_multi_currency_amounts(pe)
 
 	if company_bank_account:

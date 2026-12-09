@@ -21,7 +21,7 @@ from erpnext.accounts.doctype.payment_entry.payment_entry import get_party_detai
 from erpnext.accounts.doctype.payment_entry.test_payment_entry import create_payment_entry
 from erpnext.accounts.doctype.purchase_invoice.test_purchase_invoice import make_purchase_invoice
 from erpnext.accounts.doctype.sales_invoice.test_sales_invoice import create_sales_invoice
-from erpnext.accounts.party import get_party_accounts_with_advances
+from erpnext.accounts.party import get_party_account, get_party_accounts_with_advances
 from erpnext.accounts.report.accounts_payable.accounts_payable import execute as payable_report
 from erpnext.accounts.report.accounts_receivable.accounts_receivable import execute as receivable_report
 from erpnext.selling.doctype.sales_order.mapper import make_sales_invoice
@@ -88,7 +88,8 @@ class AdvanceFlowMixin:
 		company.save()
 
 	def receipt(self, amount, choose=None):
-		"""A customer advance as the form sends it: on the party's regular account, the box as the user left it."""
+		"""A customer advance as the form sends it: the box from the Company or as the user set it, and
+		the account that goes with it."""
 		return self.with_choice(
 			create_payment_entry(
 				party_type="Customer",
@@ -115,8 +116,15 @@ class AdvanceFlowMixin:
 		)
 
 	def with_choice(self, payment, choose):
-		if choose is not None:
-			payment.update({FLAG: choose, "override_advance_account_booking": 1})
+		"""Choosing a party fills in the box from the Company; clicking it swaps the party account."""
+		if choose is None:
+			payment.set_default_party_account()
+			return payment
+		payment.set(FLAG, choose)
+		if payment.party_type in ("Customer", "Supplier"):
+			accounts = get_party_account(payment.party_type, payment.party, COMPANY, include_advance=True)
+			account = accounts[1] if choose and len(accounts) > 1 else accounts[0]
+			payment.set(payment.party_account_field, account)
 		return payment
 
 	def reconcile(self, party_type, party, party_account, invoice, payment, advance=None):
@@ -258,7 +266,7 @@ class TestAdvanceBookingFlow(AdvanceFlowMixin, ERPNextTestSuite):
 
 		# The box says advance account, the user picks the regular one: refused, nothing posted.
 		receipt.paid_from = DEBTORS
-		with self.assertRaisesRegex(frappe.ValidationError, "is the regular account"):
+		with self.assertRaisesRegex(frappe.ValidationError, "must be an account of type Advance Received"):
 			receipt.submit()
 		self.assertNothingPosted(receipt)
 
@@ -272,15 +280,8 @@ class TestAdvanceBookingFlow(AdvanceFlowMixin, ERPNextTestSuite):
 
 		# A payment against the invoice cannot be ticked as an advance.
 		invoice = create_sales_invoice(customer=self.customer, qty=1, rate=60)
-		invoice_payment = get_payment_entry("Sales Invoice", invoice.name)
-		invoice_payment.update(
-			{
-				FLAG: 1,
-				"override_advance_account_booking": 1,
-				"reference_no": "flow",
-				"reference_date": today(),
-			}
-		)
+		invoice_payment = self.with_choice(get_payment_entry("Sales Invoice", invoice.name), 1)
+		invoice_payment.update({"reference_no": "flow", "reference_date": today()})
 		with self.assertRaisesRegex(frappe.ValidationError, "booked in the party account"):
 			invoice_payment.insert()
 		self.assertOutstanding(invoice, 60)
@@ -328,11 +329,11 @@ class TestAdvanceBookingFlow(AdvanceFlowMixin, ERPNextTestSuite):
 		normal.save().submit()
 		self.assertBooked(normal, flag=0, account=CREDITORS)
 
-		# Without the override an API client cannot tick the box: the Company setting decides.
+		# An API client ticks the box but sends the regular account: refused.
 		api = self.supplier_payment(10)
 		api.set(FLAG, 1)
-		api.save()
-		self.assertBooked(api, flag=0, account=CREDITORS)
+		with self.assertRaisesRegex(frappe.ValidationError, "must be an account of type Advance Paid"):
+			api.save()
 
 		ticked = self.supplier_payment(60, choose=1)
 		ticked.save().submit()
@@ -352,13 +353,13 @@ class TestAdvanceBookingFlow(AdvanceFlowMixin, ERPNextTestSuite):
 		own_ticked.save().submit()
 		self.assertBooked(own_ticked, flag=1, account=own)
 
-		# With no advance account anywhere, ticking the box is refused.
+		# With no advance account anywhere, the box stays on the regular account: refused.
 		supplier.reload()
 		supplier.accounts = []
 		supplier.save()
 		self.set_company(received=1, paid=0, paid_account=None)
 		refused = self.supplier_payment(20, choose=1)
-		with self.assertRaisesRegex(frappe.ValidationError, "Please set default"):
+		with self.assertRaisesRegex(frappe.ValidationError, "must be an account of type Advance Paid"):
 			refused.save()
 		self.assertNothingPosted(refused)
 
@@ -387,7 +388,6 @@ class TestAdvanceBookingFlow(AdvanceFlowMixin, ERPNextTestSuite):
 		)
 		self.with_choice(employee_payment, 1).save()
 		self.assertFalse(employee_payment.get(FLAG))
-		self.assertFalse(employee_payment.override_advance_account_booking)
 
 	def test_order_advance_is_applied_to_its_invoice(self):
 		order = make_sales_order(customer=self.customer, qty=1, rate=500)
@@ -412,13 +412,13 @@ class TestAdvanceBookingFlow(AdvanceFlowMixin, ERPNextTestSuite):
 		rechecked.save()
 		self.set_company(received=0, paid=0)
 
-		# Submitting a draft keeps its booking; saving it again checks the setting again.
+		# The Company setting only fills in a new payment: a draft keeps its booking when saved again.
 		kept.reload()
 		kept.submit()
 		self.assertBooked(kept, flag=1, account=self.received)
 		rechecked.reload()
 		rechecked.save().submit()
-		self.assertBooked(rechecked, flag=0, account=DEBTORS)
+		self.assertBooked(rechecked, flag=1, account=self.received)
 
 		# The Company moves to a newer advance account: the advance in the earlier one is still applied.
 		newer = create_account(

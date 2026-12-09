@@ -2779,7 +2779,8 @@ class TestPurchaseInvoice(ERPNextTestSuite, StockTestMixin):
 			paid_to="Creditors - _TC",
 			paid_amount=500,
 		)
-		pe.save()  # save trigger is needed for set_liability_account() to be executed
+		pe.set_default_party_account()
+		pe.save()
 		pe.submit()
 
 		pi = make_purchase_invoice(

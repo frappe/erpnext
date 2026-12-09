@@ -5889,6 +5889,7 @@ class TestSalesInvoice(ERPNextTestSuite):
 			paid_to="Cash - _TC",
 			paid_amount=1000,
 		)
+		pe.book_advance_payments_in_separate_party_account = 1
 		pe.submit()
 
 		si = create_sales_invoice(
@@ -5974,6 +5975,7 @@ class TestSalesInvoice(ERPNextTestSuite):
 			paid_to="Cash - _TC",
 			paid_amount=1000,
 		)
+		pe.book_advance_payments_in_separate_party_account = 1
 		pe.submit()
 
 		si = create_sales_invoice(

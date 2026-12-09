@@ -2351,6 +2351,7 @@ class TestPaymentReconciliation(ERPNextTestSuite):
 		pe.payment_type = "Pay"
 		pe.paid_from = self.cash
 		pe.paid_to = self.advance_payable_account
+		pe.book_advance_payments_in_separate_party_account = 1
 		pe.save().submit()
 
 		reverse_pe = self.create_payment_entry(amount=amount)
@@ -2359,6 +2360,7 @@ class TestPaymentReconciliation(ERPNextTestSuite):
 		reverse_pe.payment_type = "Receive"
 		reverse_pe.paid_from = self.advance_payable_account
 		reverse_pe.paid_to = self.cash
+		reverse_pe.book_advance_payments_in_separate_party_account = 1
 		reverse_pe.save().submit()
 
 		pr = self.create_payment_reconciliation(party_is_customer=False)
@@ -2480,6 +2482,7 @@ class TestPaymentReconciliation(ERPNextTestSuite):
 		pe.payment_type = "Pay"
 		pe.paid_from = self.cash
 		pe.paid_to = self.advance_payable_account
+		pe.book_advance_payments_in_separate_party_account = 1
 		pe.save().submit()
 
 		pi = self.create_purchase_invoice(qty=10, rate=100)
@@ -2591,7 +2594,9 @@ class TestPaymentReconciliation(ERPNextTestSuite):
 		je.accounts[1].cost_center = self.main_cc
 		je = je.save().submit()
 
-		pe = self.create_payment_entry(amount=amount).save().submit()
+		pe = self.create_payment_entry(amount=amount)
+		pe.set_default_party_account()
+		pe.save().submit()
 
 		pr = self.create_payment_reconciliation()
 		pr.default_advance_account = self.advance_receivable_account
@@ -2707,6 +2712,7 @@ class TestPaymentReconciliation(ERPNextTestSuite):
 		pe.paid_from = self.bank
 		pe.paid_to = self.creditors
 		pe.party = self.supplier
+		pe.set_default_party_account()
 		pe.save().submit()
 
 		pr = self.create_payment_reconciliation(party_is_customer=False)
@@ -2926,7 +2932,9 @@ class TestPaymentReconciliation(ERPNextTestSuite):
 		adv_date = convert_to_date(add_days(nowdate(), -2))
 
 		si = self.create_sales_invoice(posting_date=inv_date, qty=1, rate=200)
-		pe = self.create_payment_entry(posting_date=adv_date, amount=80).save().submit()
+		pe = self.create_payment_entry(posting_date=adv_date, amount=80)
+		pe.set_default_party_account()
+		pe.save().submit()
 
 		pr = self.create_payment_reconciliation()
 		pr.from_invoice_date = add_days(nowdate(), -1)
@@ -3053,6 +3061,7 @@ class TestPaymentReconciliation(ERPNextTestSuite):
 		pe.payment_type = "Pay"
 		pe.paid_from = self.cash
 		pe.paid_to = self.advance_payable_account
+		pe.book_advance_payments_in_separate_party_account = 1
 		pe.save().submit()
 
 		# Create purchase invoice of 600 (previous FY)

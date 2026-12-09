@@ -3203,7 +3203,8 @@ class TestPaymentEntry(ERPNextTestSuite):
 			paid_from="Debtors - _TC",
 			paid_to="_Test Cash - _TC",
 		)
-		pe.save()  # use save() to trigger set_liability_account()
+		pe.set_default_party_account()
+		pe.save()
 		pe.submit()
 
 		# Normal Invoice
@@ -3555,7 +3556,8 @@ class TestPaymentEntry(ERPNextTestSuite):
 			paid_from="_Test Cash - _TC",
 			paid_to=advance_account,
 		)
-		reverse_pe.save()  # use save() to trigger set_liability_account()
+		reverse_pe.book_advance_payments_in_separate_party_account = 1
+		reverse_pe.save()
 		reverse_pe.submit()
 
 		# Advance Payment
@@ -3566,7 +3568,8 @@ class TestPaymentEntry(ERPNextTestSuite):
 			paid_from=advance_account,
 			paid_to="_Test Cash - _TC",
 		)
-		pe.save()  # use save() to trigger set_liability_account()
+		pe.book_advance_payments_in_separate_party_account = 1
+		pe.save()
 		pe.submit()
 
 		# Partially reconcile advance against invoice
@@ -3680,8 +3683,9 @@ class TestPaymentEntry(ERPNextTestSuite):
 			paid_from="Debtors - _TC",
 			paid_to="_Test Cash - _TC",
 		)
+		adv.set_default_party_account()
 		adv.is_opening = "Yes"
-		adv.save()  # use save() to trigger set_liability_account()
+		adv.save()
 		adv.submit()
 
 		gl_with_opening_set = frappe.db.get_all(

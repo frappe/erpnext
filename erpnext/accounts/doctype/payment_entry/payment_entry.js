@@ -258,6 +258,7 @@ frappe.ui.form.on("Payment Entry", {
 		frm.events.set_difference_description(frm);
 		frm.events.setup_reference_buttons(frm);
 		frm.events.show_allocate_button(frm);
+		frm.events.toggle_advance_flag(frm);
 		erpnext.accounts.ledger_preview.show_accounting_ledger_preview(frm);
 		// internal transfers have no party, so nothing hits the payment ledger
 		if (frm.doc.party) {
@@ -699,6 +700,7 @@ frappe.ui.form.on("Payment Entry", {
 
 	payment_type: async function (frm) {
 		set_default_party_type(frm);
+		frm.events.toggle_advance_flag(frm);
 		frm.events.set_account_descriptions(frm);
 		frm.events.set_display_labels(frm);
 
@@ -768,7 +770,8 @@ frappe.ui.form.on("Payment Entry", {
 			}
 		});
 
-		frm.events.set_advance_flag_from_company(frm, 0);
+		frm.events.set_advance_flag(frm, 0);
+		frm.events.toggle_advance_flag(frm);
 
 		if (frm.doc.party) {
 			$.each(
@@ -829,7 +832,7 @@ frappe.ui.form.on("Payment Entry", {
 					if (r.message) {
 						frappe.run_serially([
 							() =>
-								frm.events.set_advance_flag_from_company(
+								frm.events.set_advance_flag(
 									frm,
 									r.message.book_advance_payments_in_separate_party_account
 								),
@@ -915,29 +918,39 @@ frappe.ui.form.on("Payment Entry", {
 		frm.clear_table("tax_withholding_entries");
 	},
 
+	// The box decides which kind of party account the payment posts to.
 	get_party_account_types: function (frm) {
 		const account_type = frappe.boot.party_account_types[frm.doc.party_type];
 		const advance_account_type = erpnext.accounts.get_advance_account_type(frm.doc.party_type);
-		return ["Customer", "Supplier"].includes(frm.doc.party_type) && advance_account_type
-			? [account_type, advance_account_type]
+		return frm.doc.book_advance_payments_in_separate_party_account && advance_account_type
+			? [advance_account_type]
 			: [account_type];
 	},
 
-	set_advance_flag_from_company: async function (frm, value) {
-		frm.advance_flag_from_company = true;
+	// Sets the box without swapping the party account.
+	set_advance_flag: async function (frm, value) {
+		frm.setting_advance_flag = true;
 		try {
-			await frm.set_value({
-				override_advance_account_booking: 0,
-				book_advance_payments_in_separate_party_account: cint(value),
-			});
+			await frm.set_value("book_advance_payments_in_separate_party_account", cint(value));
 		} finally {
-			frm.advance_flag_from_company = false;
+			frm.setting_advance_flag = false;
 		}
 	},
 
+	toggle_advance_flag: function (frm) {
+		const can_book_advance =
+			!frm.doc.docstatus &&
+			["Customer", "Supplier"].includes(frm.doc.party_type) &&
+			frm.doc.payment_type !== "Internal Transfer";
+		frm.toggle_display(
+			"book_advance_payments_in_separate_party_account",
+			frm.doc.book_advance_payments_in_separate_party_account || can_book_advance
+		);
+	},
+
 	book_advance_payments_in_separate_party_account: function (frm) {
-		if (frm.advance_flag_from_company) return;
-		frm.set_value("override_advance_account_booking", 1);
+		frm.events.toggle_advance_flag(frm);
+		if (frm.setting_advance_flag) return;
 		frm.events.set_advance_party_account(frm);
 	},
 
@@ -963,6 +976,7 @@ frappe.ui.form.on("Payment Entry", {
 				if (account) {
 					frm.set_value(fieldname, account);
 				} else if (frm.doc.book_advance_payments_in_separate_party_account) {
+					frm.events.set_advance_flag(frm, 0);
 					frappe.show_alert({
 						message: __(
 							"{0} {1} has no advance account. Set one for it, for its group, or as the default in Company {2}.",

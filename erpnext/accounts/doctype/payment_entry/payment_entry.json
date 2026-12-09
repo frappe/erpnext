@@ -60,7 +60,6 @@
   "paid_from_account_type",
   "paid_from_account_currency",
   "paid_from_bank_account",
-  "override_advance_account_booking",
   "book_advance_payments_in_separate_party_account",
   "reconcile_on_advance_payment_date",
   "column_break_18",
@@ -737,17 +736,7 @@
   },
   {
    "default": "0",
-   "description": "Set when the user changes Book Advance Payments in Separate Party Account. Saving then keeps their choice instead of the Company setting.",
-   "fieldname": "override_advance_account_booking",
-   "fieldtype": "Check",
-   "hidden": 1,
-   "label": "Advance Booking Changed by User",
-   "no_copy": 1
-  },
-  {
-   "default": "0",
-   "depends_on": "eval: doc.book_advance_payments_in_separate_party_account || (!doc.docstatus && [\"Customer\", \"Supplier\"].includes(doc.party_type) && doc.payment_type !== \"Internal Transfer\")",
-   "description": "Set from the Company: Book Advances Received for a customer, Book Advances Paid for a supplier. Change it to decide for this payment. A payment against an invoice is always booked in the party account.",
+   "description": "Books this payment in an advance account: Advance Received for a customer, Advance Paid for a supplier. The Company setting of the party's side ticks it for a new payment. A payment against an invoice is booked in the party account.",
    "fieldname": "book_advance_payments_in_separate_party_account",
    "fieldtype": "Check",
    "label": "Book Advance Payments in Separate Party Account",
@@ -926,7 +915,7 @@
    "table_fieldname": "payment_entries"
   }
  ],
- "modified": "2026-12-04 15:54:02.347960",
+ "modified": "2026-12-09 13:00:00.000000",
  "modified_by": "Administrator",
  "module": "Accounts",
  "name": "Payment Entry",
