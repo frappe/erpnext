@@ -441,8 +441,9 @@ def get_repost_blocked_reason(company: str, item_code: str, warehouse: str, entr
 	try:
 		get_repost(company, item_code, warehouse, entry.posting_date, entry.posting_time).validate()
 	except frappe.ValidationError as e:
-		frappe.clear_messages()
 		return str(e)
+	finally:
+		frappe.clear_messages()
 
 
 @frappe.whitelist()
