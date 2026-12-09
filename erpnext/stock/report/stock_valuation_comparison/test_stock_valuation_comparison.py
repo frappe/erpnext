@@ -25,6 +25,8 @@ from erpnext.stock.report.stock_valuation_comparison.stock_valuation_comparison 
 	SHOW_ALL_ENTRIES,
 	SHOW_FIRST_DIFFERENCE,
 	execute,
+	get_repost_preview,
+	make_repost_entries,
 )
 from erpnext.tests.utils import ERPNextTestSuite
 
@@ -416,6 +418,25 @@ class TestStockValuationComparison(ERPNextTestSuite):
 
 		all_entries = self.run_report(item, show=SHOW_ALL_ENTRIES)
 		self.assertEqual(len(all_entries), 2)
+
+	def test_repost_into_frozen_accounts_is_left_out(self):
+		item = make_item(properties={"is_stock_item": 1, "valuation_method": "FIFO"}).name
+
+		make_stock_entry(item_code=item, target=WAREHOUSE, qty=10, rate=100)
+		issue = make_stock_entry(item_code=item, source=WAREHOUSE, qty=4)
+		sle = frappe.db.get_value("Stock Ledger Entry", {"voucher_no": issue.name, "is_cancelled": 0}, "name")
+		frappe.db.set_value(
+			"Company",
+			"_Test Company",
+			{"accounts_frozen_till_date": issue.posting_date, "role_allowed_for_frozen_entries": None},
+		)
+
+		preview = get_repost_preview("_Test Company", [sle])
+		self.assertIn("You cannot repost item valuation before", preview[0]["blocked_reason"])
+
+		result = make_repost_entries("_Test Company", [sle])
+		self.assertFalse(result["created"])
+		self.assertEqual(result["not_created"][0]["reason"], preview[0]["blocked_reason"])
 
 
 def make_batch_without_batch_wise_valuation(item_code) -> str:
