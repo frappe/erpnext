@@ -2,14 +2,12 @@
 # For license information, please see license.txt
 
 
-import copy
-
 import frappe
 from frappe import _
 from frappe.model.document import Document
 from frappe.utils import add_days, add_months, format_date, get_mail_sender, getdate, today
-from frappe.utils.jinja import validate_template
 from frappe.utils.pdf import get_pdf
+from frappe.utils.safe_exec import SafeDoc
 from frappe.www.printview import get_print_style
 
 from erpnext import get_company_currency
@@ -19,6 +17,7 @@ from erpnext.accounts.report.accounts_receivable_summary.accounts_receivable_sum
 	execute as get_ageing,
 )
 from erpnext.accounts.report.general_ledger.general_ledger import execute as get_soa
+from erpnext.utilities.message_template import render_message_template, validate_message_template
 from erpnext.utilities.query import get_match_conditions_qb
 
 
@@ -100,9 +99,8 @@ class ProcessStatementOfAccounts(Document):
 		if not self.pdf_name:
 			self.pdf_name = "{{ customer.customer_name }}"
 
-		validate_template(self.subject, restrict_globals=True)
-		validate_template(self.body, restrict_globals=True)
-		validate_template(self.pdf_name, restrict_globals=True)
+		for template in (self.subject, self.body, self.pdf_name):
+			validate_message_template(template, _("Process Statement Of Accounts"))
 
 		if not self.customers:
 			frappe.throw(_("Customers not selected."))
@@ -436,13 +434,13 @@ def get_recipients_and_cc(customer, doc):
 
 
 def get_context(customer, doc):
-	template_doc = copy.deepcopy(doc)
-	del template_doc.customers
+	template_doc = doc.as_dict()
+	template_doc.pop("customers")
 	template_doc.from_date = format_date(template_doc.from_date)
 	template_doc.to_date = format_date(template_doc.to_date)
 	return {
-		"doc": template_doc,
-		"customer": frappe.get_doc("Customer", customer),
+		"doc": SafeDoc(template_doc),
+		"customer": SafeDoc(frappe.get_doc("Customer", customer).as_dict()),
 	}
 
 
@@ -551,17 +549,18 @@ def send_emails(document_name: str, from_scheduler: bool = False, posting_date: 
 	report = get_report_pdf(doc, consolidated=False)
 
 	if report:
+		source = _("Process Statement Of Accounts {0}").format(frappe.bold(doc.name))
 		for customer, report_pdf in report.items():
 			context = get_context(customer, doc)
-			filename = frappe.render_template(doc.pdf_name, context, restrict_globals=True)
+			filename = render_message_template(doc.pdf_name, context, source)
 			attachments = [{"fname": filename + ".pdf", "fcontent": report_pdf}]
 
 			recipients, cc = get_recipients_and_cc(customer, doc)
 			if not recipients:
 				continue
 
-			subject = frappe.render_template(doc.subject, context, restrict_globals=True)
-			message = frappe.render_template(doc.body, context, restrict_globals=True)
+			subject = render_message_template(doc.subject, context, source)
+			message = render_message_template(doc.body, context, source)
 
 			if doc.sender:
 				sender_email = frappe.db.get_value("Email Account", doc.sender, "email_id")

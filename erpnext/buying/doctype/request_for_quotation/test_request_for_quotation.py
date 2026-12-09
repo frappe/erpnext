@@ -503,6 +503,14 @@ class TestRequestforQuotation(ERPNextTestSuite):
 		self.assertIn("<b>Steel Sheet</b>", preview["message"])
 		self.assertNotIn("onclick", preview["message"])
 
+		rfq.mfs_html = "{{ frappe.db.get_value('User', 'Administrator', 'name') }}"
+		self.assertRaisesRegex(
+			frappe.ValidationError,
+			"could not be rendered",
+			rfq.get_supplier_email_preview,
+			supplier.supplier,
+		)
+
 	def test_send_supplier_emails_needs_write_permission(self):
 		from unittest.mock import patch
 
