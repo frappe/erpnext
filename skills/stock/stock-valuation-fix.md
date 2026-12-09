@@ -1,8 +1,3 @@
----
-name: stock-valuation-fix
-description: Find and fix wrong stock valuation in ERPNext with the Stock Valuation Comparison report, by a repost or a draft Adjustment Entry. Use when the user asks to audit, check or fix stock valuation, valuation rate, stock value, balance qty or stock ledger differences, or to repost or adjust stock values.
----
-
 # Fixing stock valuation
 
 The Stock Valuation Comparison report replays the stock ledger of each item and warehouse with the ERPNext valuation rules. It compares each Stock Ledger Entry with the replay. A row is an entry whose values are not what the replay expects.
