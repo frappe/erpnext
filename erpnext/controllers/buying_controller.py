@@ -1068,7 +1068,8 @@ class BuyingController(SubcontractingController):
 		if item.item_tax_rate:
 			tax_details = json.loads(item.item_tax_rate)
 			for tax_row, multiplier in tax_accounts:
-				rate = tax_details.get(tax_row.account_head, tax_row.rate)
+				default_rate = 0 if tax_row.get("set_by_item_tax_template") else tax_row.rate
+				rate = tax_details.get(tax_row.account_head, default_rate)
 				if rate == NOT_APPLICABLE_TAX:
 					continue
 
