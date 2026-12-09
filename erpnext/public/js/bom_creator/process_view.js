@@ -1,4 +1,4 @@
-const ISLAND = "erpnext.page.plant-builder";
+const ISLAND = "erpnext.plant_builder";
 
 export class ProcessView {
 	constructor(view) {
