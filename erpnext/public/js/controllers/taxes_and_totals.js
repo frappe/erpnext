@@ -787,6 +787,11 @@ erpnext.taxes_and_totals = class TaxesAndTotals extends erpnext.stock.StockContr
 	}
 
 	round_off_totals(tax) {
+		// Line-wise sums carry float noise that can tip a half unit the wrong way
+		["tax_amount", "tax_amount_after_discount_amount", "net_amount"].forEach((fieldname) => {
+			tax[fieldname] = +flt(tax[fieldname]).toFixed(9);
+		});
+
 		if (frappe.flags.round_off_applicable_accounts.includes(tax.account_head)) {
 			tax.tax_amount = flt(tax.tax_amount, 0);
 			tax.tax_amount_after_discount_amount = flt(tax.tax_amount_after_discount_amount, 0);
