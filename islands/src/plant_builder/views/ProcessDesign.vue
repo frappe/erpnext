@@ -1,8 +1,7 @@
 <script setup>
 import { computed, onMounted, provide, ref, watch } from "vue";
-import { Button, FormControl, ScrollArea, Tooltip } from "frappe-ui";
-import PlantScene from "../components/three/PlantScene.vue";
-import SetupStatus from "../components/setup/SetupStatus.vue";
+import { Alert, Button, ScrollArea, TextInput, Tooltip } from "frappe-ui";
+import PlantScene from "../components/scene/PlantScene.vue";
 import LoadFailed from "../components/LoadFailed.vue";
 import StagesSection from "../components/setup/StagesSection.vue";
 import { __, call } from "../lib/api";
@@ -135,7 +134,7 @@ function restoreBatchSize(event) {
 			<ScrollArea class="min-h-0 flex-1" viewport-class="px-5 pt-5 pb-16">
 				<fieldset :disabled="readOnly" class="m-0 min-w-0 space-y-8 border-0 p-0">
 					<div class="grid grid-cols-2 gap-3">
-						<FormControl
+						<TextInput
 							:key="batchKey"
 							:model-value="design.qty"
 							type="number"
@@ -148,8 +147,8 @@ function restoreBatchSize(event) {
 							<template v-if="data.item?.stock_uom" #suffix>
 								<span class="text-xs text-ink-gray-5">{{ data.item.stock_uom }}</span>
 							</template>
-						</FormControl>
-						<FormControl
+						</TextInput>
+						<TextInput
 							:model-value="design.formula_tolerance"
 							type="number"
 							variant="outline"
@@ -158,7 +157,21 @@ function restoreBatchSize(event) {
 							@update:model-value="emit('update', { formula_tolerance: num($event) })"
 						/>
 					</div>
-					<SetupStatus :errors="data.errors" />
+					<Alert
+						v-if="data.errors.length"
+						theme="red"
+						:title="
+							data.errors.length === 1
+								? __('1 thing to fix before creating BOMs')
+								: __('{0} things to fix before creating BOMs', [data.errors.length])
+						"
+					>
+						<template #description>
+							<template v-for="(error, i) in data.errors" :key="error">
+								<br v-if="i" />{{ error }}
+							</template>
+						</template>
+					</Alert>
 					<StagesSection
 						:doc="doc"
 						:machines="data.machines"

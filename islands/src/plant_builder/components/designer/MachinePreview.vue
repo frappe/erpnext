@@ -2,8 +2,8 @@
 import { computed, ref } from "vue";
 import { useElementSize } from "@vueuse/core";
 import { Button, TabButtons, Tooltip } from "frappe-ui";
-import MachineModel from "../three/MachineModel.vue";
-import PanButtons from "../three/PanButtons.vue";
+import MachineModel from "../scene/MachineModel.vue";
+import PanButtons from "../scene/PanButtons.vue";
 import { shapeExtent } from "../../lib/machines";
 import { useOrbitCamera } from "../../lib/scene";
 import { useClock } from "../../lib/clock";
