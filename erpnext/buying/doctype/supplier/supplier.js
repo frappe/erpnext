@@ -28,6 +28,10 @@ frappe.ui.form.on("Supplier", {
 					root_type: "Asset",
 					company: d.company,
 					is_group: 0,
+					account_currency: [
+						"in",
+						erpnext.utils.get_party_advance_account_currencies(doc, d.company),
+					],
 				},
 			};
 		});

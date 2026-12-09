@@ -41,6 +41,10 @@ frappe.ui.form.on("Customer", {
 					root_type: "Liability",
 					company: d.company,
 					is_group: 0,
+					account_currency: [
+						"in",
+						erpnext.utils.get_party_advance_account_currencies(doc, d.company),
+					],
 				},
 			};
 		});
