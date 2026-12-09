@@ -16,6 +16,7 @@ from erpnext.accounts.doctype.bank_account.bank_account import get_party_bank_ac
 from erpnext.accounts.doctype.mode_of_payment.mode_of_payment import validate_enabled_mode_of_payment
 from erpnext.accounts.doctype.payment_entry.payment_entry import (
 	get_payment_entry,
+	get_reference_as_per_payment_terms,
 )
 from erpnext.accounts.doctype.subscription_plan.subscription_plan import get_plan_rate
 from erpnext.accounts.party import find_party_account, get_party_account
@@ -670,6 +671,7 @@ class PaymentRequest(Document):
 			bank_amount=bank_amount,
 			created_from_payment_request=True,
 		)
+		self.allocate_to_requested_schedules(payment_entry, ref_doc, party_account_currency)
 		payment_entry.set_missing_ref_details(force=True)
 
 		payment_entry.update(
@@ -810,6 +812,39 @@ class PaymentRequest(Document):
 			ref_doc = frappe.get_doc(self.reference_doctype, self.reference_name)
 			ref_doc.set_advance_payment_status()
 
+	def allocate_to_requested_schedules(self, payment_entry, ref_doc, party_account_currency):
+		requested = {row.payment_schedule for row in self.payment_reference if row.payment_schedule}
+		schedule = ref_doc.get("payment_schedule") or []
+		terms = [row.payment_term for row in schedule]
+		# Payment Entry settles schedule rows by payment term, so each row needs a term of its own.
+		# Deductions hold early payment discounts taken for the terms get_payment_entry allocated.
+		if (
+			not requested
+			or not payment_entry.references
+			or payment_entry.deductions
+			or not all(terms)
+			or len(set(terms)) != len(terms)
+		):
+			return
+
+		# requested rows first; other rows take any part already settled by a later Journal Entry
+		schedule = sorted(schedule, key=lambda row: row.name not in requested)
+		references = get_reference_as_per_payment_terms(
+			schedule,
+			self.reference_doctype,
+			self.reference_name,
+			ref_doc,
+			payment_entry.references[0].total_amount,
+			self.outstanding_amount,
+			party_account_currency,
+		)
+		references = [row for row in references if row["allocated_amount"]]
+		precision = payment_entry.references[0].precision("allocated_amount")
+		if flt(sum(row["allocated_amount"] for row in references), precision) == flt(
+			sum(row.allocated_amount for row in payment_entry.references), precision
+		):
+			payment_entry.set("references", references)
+
 	def _allocate_payment_request_to_pe_references(self, references):
 		"""
 		Allocate the Payment Request to the Payment Entry references based on\n
@@ -946,7 +981,7 @@ def make_payment_request(**args):
 
 	# Determine grand_total
 	if selected_payment_schedules and not has_payment_entry:
-		grand_total = sum(row.get("payment_amount") for row in selected_payment_schedules)
+		grand_total = sum(flt(row.get("outstanding")) for row in selected_payment_schedules)
 	else:
 		grand_total = get_amount(ref_doc, gateway_account.get("payment_account"))
 
@@ -1200,6 +1235,12 @@ def get_selected_payment_schedules(ref_doc, selected: list) -> list[dict]:
 					frappe.bold(name), _(ref_doc.doctype), frappe.bold(ref_doc.name)
 				)
 			)
+		if flt(schedules[name].outstanding) <= 0:
+			frappe.throw(
+				_("Payment Schedule {0} of {1} {2} is already paid").format(
+					frappe.bold(schedules[name].idx), _(ref_doc.doctype), frappe.bold(ref_doc.name)
+				)
+			)
 		rows[name] = {**schedules[name].as_dict(), "currency": ref_doc.get("currency")}
 
 	return list(rows.values())
@@ -1216,7 +1257,8 @@ def set_payment_references(payment_schedules):
 				"payment_schedule": row.get("name"),
 				"description": row.get("description"),
 				"due_date": row.get("due_date"),
-				"amount": row.get("payment_amount"),
+				# a Journal Entry may have settled part of the row
+				"amount": row.get("outstanding"),
 				"currency": row.get("currency"),
 			}
 		)
@@ -1713,7 +1755,7 @@ def get_available_payment_schedules(reference_doctype: str, reference_name: str)
 	existing_refs = get_existing_payment_references(reference_name)
 	existing_ids = {r["payment_schedule"] for r in existing_refs if r.get("payment_schedule")}
 
-	return [r for r in ref_doc.payment_schedule if r.name not in existing_ids]
+	return [r for r in ref_doc.payment_schedule if r.name not in existing_ids and flt(r.outstanding) > 0]
 
 
 def get_existing_payment_references(reference_name):
