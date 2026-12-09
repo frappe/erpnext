@@ -129,7 +129,11 @@ erpnext.accounts.SalesInvoiceController = class SalesInvoiceController extends (
 				}
 			}
 
-			if (cint(doc.update_stock) != 1 && frappe.model.can_create("Delivery Note")) {
+			if (
+				cint(doc.update_stock) != 1 &&
+				!doc.is_debit_note &&
+				frappe.model.can_create("Delivery Note")
+			) {
 				if (!is_delivered_by_supplier) {
 					const should_create_delivery_note = doc.items.some(
 						(item) =>
