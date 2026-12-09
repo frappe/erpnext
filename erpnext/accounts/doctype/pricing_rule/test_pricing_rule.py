@@ -2016,6 +2016,22 @@ class TestPricingRule(FrappeTestCase):
 				self.assertEqual(order.grand_total, 36)
 				order.cancel()
 
+	def test_rate_rule_keeps_manual_discount_on_save(self):
+		item = make_item("_Test Rate Rule Manual Discount", {"is_stock_item": 0}).name
+		make_pricing_rule(selling=1, item_code=item, rate_or_discount="Rate", rate=40)
+		order = make_sales_order(item_code=item, qty=1, do_not_submit=True)
+		self.assertEqual(order.items[0].rate, 40)
+
+		# the form sends a typed discount as its amount, with the percentage worked out from it
+		order.items[0].discount_percentage = 25
+		order.items[0].discount_amount = 10
+		order.items[0].rate = 30
+		order.save().reload()
+
+		self.assertEqual(order.items[0].price_list_rate, 40)
+		self.assertEqual(order.items[0].discount_amount, 10)
+		self.assertEqual(order.items[0].rate, 30)
+
 
 test_dependencies = ["Campaign"]
 
