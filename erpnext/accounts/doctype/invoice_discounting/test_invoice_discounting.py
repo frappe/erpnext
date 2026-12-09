@@ -2,6 +2,7 @@
 # See license.txt
 
 import frappe
+from frappe.query_builder.functions import Sum
 from frappe.utils import add_days, flt, nowdate
 
 from erpnext.accounts.doctype.account.test_account import create_account
@@ -303,6 +304,88 @@ class TestInvoiceDiscounting(ERPNextTestSuite):
 
 		inv.reload()
 		self.assertEqual(inv.outstanding_amount, 0)
+
+	def test_close_loan_moves_only_the_unpaid_discounted_amount(self):
+		# only 600 of a 1000 invoice is discounted
+		for paid_after_disbursement, moved_to_unpaid in ((0, 600), (300, 300)):
+			with self.subTest(paid_after_disbursement=paid_after_disbursement):
+				inv = create_sales_invoice(rate=1000)
+				inv_disc = create_invoice_discounting(
+					[inv.name],
+					accounts_receivable_credit=self.ar_credit,
+					accounts_receivable_discounted=self.ar_discounted,
+					accounts_receivable_unpaid=self.ar_unpaid,
+					short_term_loan=self.short_term_loan,
+					bank_charges_account=self.bank_charges_account,
+					bank_account=self.bank_account,
+					start=nowdate(),
+					period=60,
+					do_not_submit=True,
+				)
+				inv_disc.invoices[0].outstanding_amount = 600
+				inv_disc.submit()
+
+				disbursement = inv_disc.create_disbursement_entry()
+				disbursement.posting_date = nowdate()
+				disbursement.submit()
+				vouchers = [disbursement.name]
+				if paid_after_disbursement:
+					vouchers.append(make_payment_against_invoice(inv, paid_after_disbursement).name)
+
+				settlement = inv_disc.close_loan()
+				settlement.posting_date = nowdate()
+				settlement.submit()
+				vouchers.append(settlement.name)
+
+				self.assertEqual(get_balance_from_vouchers(self.ar_discounted, vouchers), 0)
+				self.assertEqual(get_balance_from_vouchers(self.ar_unpaid, vouchers), moved_to_unpaid)
+
+	def test_close_loan_when_credit_and_discounted_accounts_are_the_same(self):
+		inv = create_sales_invoice(rate=1000)
+		inv_disc = create_invoice_discounting(
+			[inv.name],
+			accounts_receivable_credit=self.ar_discounted,
+			accounts_receivable_discounted=self.ar_discounted,
+			accounts_receivable_unpaid=self.ar_unpaid,
+			short_term_loan=self.short_term_loan,
+			bank_charges_account=self.bank_charges_account,
+			bank_account=self.bank_account,
+			start=nowdate(),
+			period=60,
+		)
+		disbursement = inv_disc.create_disbursement_entry()
+		disbursement.posting_date = nowdate()
+		disbursement.submit()
+
+		settlement = inv_disc.close_loan()
+
+		self.assertEqual(settlement.accounts[2].account, self.ar_discounted)
+		self.assertEqual(settlement.accounts[2].credit_in_account_currency, 1000)
+		self.assertEqual(settlement.accounts[3].account, self.ar_unpaid)
+		self.assertEqual(settlement.accounts[3].debit_in_account_currency, 1000)
+
+
+def make_payment_against_invoice(inv, amount):
+	je = frappe.get_doc(get_payment_entry_against_invoice("Sales Invoice", inv.name))
+	je.posting_date = nowdate()
+	je.cheque_no = "126981"
+	je.cheque_date = nowdate()
+	je.accounts[0].credit_in_account_currency = amount
+	je.accounts[1].debit_in_account_currency = amount
+	je.submit()
+	return je
+
+
+def get_balance_from_vouchers(account, vouchers):
+	gle = frappe.qb.DocType("GL Entry")
+	balance = (
+		frappe.qb.from_(gle)
+		.select(Sum(gle.debit - gle.credit))
+		.where(gle.account == account)
+		.where(gle.voucher_no.isin(vouchers))
+		.where(gle.is_cancelled == 0)
+	).run()
+	return flt(balance[0][0])
 
 
 def create_invoice_discounting(invoices, **args):
