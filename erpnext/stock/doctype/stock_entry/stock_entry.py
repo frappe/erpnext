@@ -2085,7 +2085,7 @@ class StockEntry(StockController, SubcontractingInwardController):
 		for r in wo.required_items:
 			pending_by_item[r.item_code] = (
 				pending_by_item.get(r.item_code, 0.0)
-				+ get_allowed_transfer_qty(r.required_qty)
+				+ get_allowed_transfer_qty(r.required_qty, wo)
 				- flt(r.transferred_qty)
 			)
 
@@ -5467,15 +5467,19 @@ class StockEntry(StockController, SubcontractingInwardController):
 		to_transfer_qty = flt(self.pro_doc.material_transferred_for_manufacturing) + flt(
 			self.fg_completed_qty
 		)
-		transfer_limit_qty = max_qty + ((max_qty * overproduction_percentage) / 100)
+		transfer_limit_qty = self.pro_doc.target_qty + ((max_qty * overproduction_percentage) / 100)
 		if transfer_extra_materials_percentage:
-			transfer_limit_qty = max_qty + ((max_qty * transfer_extra_materials_percentage) / 100)
+			transfer_limit_qty = self.pro_doc.target_qty + (
+				(max_qty * transfer_extra_materials_percentage) / 100
+			)
 
 		if transfer_limit_qty >= to_transfer_qty:
 			allow_overproduction = True
 
 		for item, item_details in item_dict.items():
-			pending_to_issue = flt(item_details.required_qty) - flt(item_details.transferred_qty)
+			pending_to_issue = self.pro_doc.get_required_qty_for_target(item_details.required_qty) - flt(
+				item_details.transferred_qty
+			)
 			desire_to_transfer = flt(self.fg_completed_qty) * flt(item_details.required_qty) / max_qty
 
 			if (
@@ -5536,7 +5540,7 @@ class StockEntry(StockController, SubcontractingInwardController):
 			if consider_job_card and not is_row_of_job_card_operation(d, job_card_operation):
 				continue
 
-			transfer_pending = get_allowed_transfer_qty(d.required_qty) > flt(d.transferred_qty)
+			transfer_pending = get_allowed_transfer_qty(d.required_qty, work_order) > flt(d.transferred_qty)
 
 			can_transfer = transfer_pending or (backflush_based_on == "Material Transferred for Manufacture")
 
@@ -6337,13 +6341,13 @@ def get_pending_fg_qty(work_order, purpose):
 	if purpose == "Disassemble":
 		qty = flt(work_order.produced_qty) - flt(work_order.disassembled_qty)
 	elif purpose == "Material Transfer for Manufacture":
-		qty = flt(work_order.qty) - flt(work_order.material_transferred_for_manufacturing)
+		qty = work_order.target_qty - flt(work_order.material_transferred_for_manufacturing)
 	elif purpose == "Manufacture":
 		transferred_qty = (
 			0 if work_order.skip_transfer else flt(work_order.material_transferred_for_manufacturing)
 		)
 		# extra material transferred is no allowance to produce more
-		planned_qty = min(transferred_qty or flt(work_order.qty), flt(work_order.qty))
+		planned_qty = min(transferred_qty or work_order.target_qty, work_order.target_qty)
 		qty = planned_qty - flt(work_order.produced_qty) - flt(work_order.process_loss_qty)
 	else:
 		qty = flt(work_order.qty) - flt(work_order.produced_qty)
