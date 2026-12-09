@@ -2016,15 +2016,9 @@ class TestPricingRule(FrappeTestCase):
 				self.assertEqual(order.grand_total, 36)
 				order.cancel()
 
-<<<<<<< HEAD
-<<<<<<< HEAD
-=======
-	@ERPNextTestSuite.change_settings("Stock Settings", {"auto_insert_price_list_rate_if_missing": 0})
-=======
->>>>>>> 94099fa (test: drop the unneeded settings change from the manual discount test)
 	def test_rate_rule_keeps_manual_discount_on_save(self):
 		item = make_item("_Test Rate Rule Manual Discount", {"is_stock_item": 0}).name
-		make_item_pricing_rule(item, rate_or_discount="Rate", rate=40)
+		make_pricing_rule(selling=1, item_code=item, rate_or_discount="Rate", rate=40)
 		order = make_sales_order(item_code=item, qty=1, do_not_submit=True)
 		self.assertEqual(order.items[0].rate, 40)
 
@@ -2038,13 +2032,6 @@ class TestPricingRule(FrappeTestCase):
 		self.assertEqual(order.items[0].discount_amount, 10)
 		self.assertEqual(order.items[0].rate, 30)
 
-	def test_pricing_rule_of_another_item_is_not_applied_on_save(self):
-		item = make_item("PR Recheck Item", {"is_stock_item": 0}).name
-		other_item = make_item("PR Recheck Other Item", {"is_stock_item": 0}).name
-		rule = make_item_pricing_rule(
-			other_item, discount_percentage=40, applicable_for="Customer", customer="_Test Customer 1"
-		)
->>>>>>> 977de3a (fix(accounts): keep a typed item discount on save with a Rate pricing rule)
 
 test_dependencies = ["Campaign"]
 
