@@ -747,14 +747,11 @@ class TaxWithholdingController:
 		if not category.tax_on_excess_amount:
 			return 0
 
+		# Exempt and taxed amounts both use up the threshold
 		entry = frappe.qb.DocType(DOCTYPE)
-		result = frappe._dict(
-			self._base_threshold_query(category)
-			.where(IfNull(entry.under_withheld_reason, "") == "Threshold Exemption")
-			.run()
-		)
+		result = frappe._dict(self._base_threshold_query(category).where(entry.status == "Settled").run())
 
-		return category.cumulative_threshold - result.get("Settled", 0)
+		return max(category.cumulative_threshold - flt(result.get("Settled")), 0)
 
 	def _base_threshold_query(self, category):
 		entry = frappe.qb.DocType(DOCTYPE)
