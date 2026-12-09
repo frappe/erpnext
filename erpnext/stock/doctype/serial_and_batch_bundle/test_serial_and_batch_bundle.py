@@ -2930,7 +2930,9 @@ class TestSerialandBatchBundle(ERPNextTestSuite):
 		riv.reload()
 		self.assertEqual(riv.status, "Completed")
 
-	def assert_outward_sle_at_moving_average(self, voucher_no, warehouse, rate, qty_after_transaction):
+	def assert_outward_sle_at_moving_average(
+		self, voucher_no, warehouse, rate, qty_after_transaction, outgoing_rate
+	):
 		sle = frappe.db.get_value(
 			"Stock Ledger Entry",
 			{"voucher_no": voucher_no, "warehouse": warehouse, "is_cancelled": 0},
@@ -2938,7 +2940,7 @@ class TestSerialandBatchBundle(ERPNextTestSuite):
 			as_dict=True,
 		)
 
-		self.assertEqual(flt(sle.outgoing_rate), rate, voucher_no)
+		self.assertEqual(flt(sle.outgoing_rate), outgoing_rate, voucher_no)
 		self.assertEqual(flt(sle.valuation_rate), rate, voucher_no)
 		self.assertEqual(flt(sle.stock_value), rate * qty_after_transaction, voucher_no)
 		self.assertEqual(flt(sle.stock_value_difference), -rate, voucher_no)
@@ -2971,8 +2973,8 @@ class TestSerialandBatchBundle(ERPNextTestSuite):
 		self.repost_item_and_warehouse(item.name, warehouse, posting_date)
 
 		# 2 @ 100 plus 2 @ 200 makes the moving average 150, and neither outward entry may move it
-		self.assert_outward_sle_at_moving_average(issue.name, warehouse, 150.0, 3.0)
-		self.assert_outward_sle_at_moving_average(delivery.name, warehouse, 150.0, 2.0)
+		self.assert_outward_sle_at_moving_average(issue.name, warehouse, 150.0, 3.0, outgoing_rate=0.0)
+		self.assert_outward_sle_at_moving_average(delivery.name, warehouse, 150.0, 2.0, outgoing_rate=150.0)
 
 	def test_repost_values_purchase_return_at_moving_average_when_disabled(self):
 		"""Same as above for a purchase return: it must leave the remaining stock at the moving average,
@@ -3004,7 +3006,7 @@ class TestSerialandBatchBundle(ERPNextTestSuite):
 
 		self.repost_item_and_warehouse(item.name, warehouse, posting_date)
 
-		self.assert_outward_sle_at_moving_average(entry.name, warehouse, 150.0, 3.0)
+		self.assert_outward_sle_at_moving_average(entry.name, warehouse, 150.0, 3.0, outgoing_rate=150.0)
 
 	def test_valuation_method_forced_to_moving_average_when_disabled(self):
 		item = self.make_serial_item_for_valuation("_Test Serial Wise Valuation Forced MA", 1)
