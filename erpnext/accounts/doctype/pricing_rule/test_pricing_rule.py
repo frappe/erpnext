@@ -2057,6 +2057,23 @@ class TestPricingRule(ERPNextTestSuite):
 				self.assertEqual(order.grand_total, 36)
 				order.cancel()
 
+	@ERPNextTestSuite.change_settings("Stock Settings", {"auto_insert_price_list_rate_if_missing": 0})
+	def test_rate_rule_keeps_manual_discount_on_save(self):
+		item = make_item("_Test Rate Rule Manual Discount", {"is_stock_item": 0}).name
+		make_item_pricing_rule(item, rate_or_discount="Rate", rate=40)
+		order = make_sales_order(item_code=item, qty=1, do_not_submit=True)
+		self.assertEqual(order.items[0].rate, 40)
+
+		# the form sends a typed discount as its amount, with the percentage worked out from it
+		order.items[0].discount_percentage = 25
+		order.items[0].discount_amount = 10
+		order.items[0].rate = 30
+		order.save().reload()
+
+		self.assertEqual(order.items[0].price_list_rate, 40)
+		self.assertEqual(order.items[0].discount_amount, 10)
+		self.assertEqual(order.items[0].rate, 30)
+
 	def test_pricing_rule_of_another_item_is_not_applied_on_save(self):
 		item = make_item("PR Recheck Item", {"is_stock_item": 0}).name
 		other_item = make_item("PR Recheck Other Item", {"is_stock_item": 0}).name

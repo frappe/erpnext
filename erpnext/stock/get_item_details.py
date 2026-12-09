@@ -1336,6 +1336,8 @@ def get_price_list_rate(ctx: ItemDetailsCtx, item_doc, out: ItemDetails = None):
 			out.update(
 				get_last_purchase_details(item_doc.name, ctx.name, ctx.conversion_rate, ctx.conversion_factor)
 			)
+			# a Rate pricing rule replaces this price list rate, so it drops the discount carried with it
+			ctx.has_last_purchase_discount = bool(out.get("discount_amount"))
 
 	return out
 
