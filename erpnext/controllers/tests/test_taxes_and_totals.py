@@ -425,14 +425,14 @@ class TestTaxesAndTotals(ERPNextTestSuite):
 	def test_tax_rows_sharing_an_account_use_their_own_rate(self):
 		account = "_Test Account VAT - _TC"
 
-		def make_invoice(taxes, shipping_rule=None):
+		def make_invoice(taxes, shipping_rule=None, account_head=account):
 			si = create_sales_invoice(rate=1000, do_not_save=True)
 			si.shipping_rule = shipping_rule
 			for tax in taxes:
 				si.append(
 					"taxes",
 					{
-						"account_head": account,
+						"account_head": account_head,
 						"cost_center": "_Test Cost Center - _TC",
 						"description": "Tax",
 						**tax,
@@ -440,7 +440,7 @@ class TestTaxesAndTotals(ERPNextTestSuite):
 				)
 			return si
 
-		for label, taxes, expected_amounts, expected_total in (
+		for label, taxes, expected_amounts, expected_total, expected_item_tax_rate in (
 			(
 				"two percentage rows",
 				[
@@ -449,6 +449,7 @@ class TestTaxesAndTotals(ERPNextTestSuite):
 				],
 				[20, 50],
 				1070,
+				{},
 			),
 			(
 				"percentage and actual rows",
@@ -458,6 +459,7 @@ class TestTaxesAndTotals(ERPNextTestSuite):
 				],
 				[20, 150],
 				1170,
+				{},
 			),
 		):
 			with self.subTest(label):
@@ -465,26 +467,17 @@ class TestTaxesAndTotals(ERPNextTestSuite):
 				calculate_taxes_and_totals(si)
 				self.assertEqual([flt(tax.tax_amount) for tax in si.taxes], expected_amounts)
 				self.assertEqual(si.grand_total, expected_total)
-				if label == "two percentage rows":
-					self.assertNotIn(account, json.loads(si.items[0].item_tax_rate))
+				self.assertEqual(json.loads(si.items[0].item_tax_rate), expected_item_tax_rate)
 
-		shipping_rule = frappe.get_doc(
-			{
-				"doctype": "Shipping Rule",
-				"label": "_Test Same Account Shipping Rule",
-				"shipping_rule_type": "Selling",
-				"company": "_Test Company",
-				"account": account,
-				"cost_center": "_Test Cost Center - _TC",
-				"calculate_based_on": "Fixed",
-				"shipping_amount": 150,
-			}
-		).insert(ignore_permissions=True)
-
-		si = make_invoice([{"charge_type": "On Net Total", "rate": 2}], shipping_rule.name)
+		shipping_rule = create_shipping_rule("Selling", "_Test Shipping Rule - Discount")
+		si = make_invoice(
+			[{"charge_type": "On Net Total", "rate": 2}],
+			shipping_rule.name,
+			shipping_rule.account,
+		)
 		calculate_taxes_and_totals(si)
-		self.assertEqual([flt(tax.tax_amount) for tax in si.taxes], [20, 150])
-		self.assertEqual(si.grand_total, 1170)
+		self.assertEqual([flt(tax.tax_amount) for tax in si.taxes], [20, 200])
+		self.assertEqual(si.grand_total, 1220)
 
 	def test_valuation_tax_rows_sharing_an_account_use_their_own_rate(self):
 		account = "_Test Account VAT - _TC"
