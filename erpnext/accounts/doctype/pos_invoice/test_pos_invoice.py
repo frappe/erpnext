@@ -56,6 +56,13 @@ class TestPOSInvoice(POSInvoiceTestMixin):
 
 		self.opening_entry = create_opening_entry(self.pos_profile, self.test_user.name)
 
+	def test_draft_save_does_not_warn_about_zero_incoming_rate(self):
+		pos_inv = create_pos_invoice(do_not_submit=1)
+		pos_inv.reload()
+		frappe.clear_messages()
+		pos_inv.save()
+		self.assertFalse([msg for msg in frappe.get_message_log() if "has zero rate" in str(msg)])
+
 	def test_partner_change_preserves_explicit_commission_rate(self):
 		partners = [
 			frappe.get_doc(
