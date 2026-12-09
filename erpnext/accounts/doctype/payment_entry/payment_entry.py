@@ -2798,7 +2798,14 @@ def get_party_details(company: str, party_type: str, party: str, date: str, cost
 	frappe.has_permission(party_type, ptype, party_to_check, throw=True)
 	validate_party_company(party_type, party, company)
 
-	party_account = get_party_account(party_type, party, company)
+	# The Company setting of the party's side ticks the box for a new payment, with the party's advance account.
+	book_advance = False
+	if company_books_advance_in_separate_account(company, party_type):
+		accounts = get_party_account(party_type, party, company, include_advance=True)
+		book_advance = len(accounts) > 1 and bool(accounts[1])
+		party_account = accounts[1] if book_advance else accounts[0]
+	else:
+		party_account = get_party_account(party_type, party, company)
 	account_currency = get_account_currency(party_account)
 	_party_name = frappe.get_meta(party_type).get_title_field()
 	party_name = frappe.db.get_value(party_type, party, _party_name)
@@ -2813,9 +2820,7 @@ def get_party_details(company: str, party_type: str, party: str, date: str, cost
 		"party_account_currency": account_currency,
 		"party_bank_account": party_bank_account,
 		"bank_account": bank_account,
-		"book_advance_payments_in_separate_party_account": company_books_advance_in_separate_account(
-			company, party_type
-		),
+		"book_advance_payments_in_separate_party_account": book_advance,
 	}
 
 

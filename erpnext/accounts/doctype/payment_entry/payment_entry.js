@@ -851,9 +851,6 @@ frappe.ui.form.on("Payment Entry", {
 									);
 								}
 							},
-							() =>
-								frm.doc.book_advance_payments_in_separate_party_account &&
-								frm.events.set_advance_party_account(frm),
 							() => frm.set_value("party_name", r.message.party_name),
 							() => frm.events.set_party_description(frm),
 							() => {
