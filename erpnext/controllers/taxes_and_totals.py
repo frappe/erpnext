@@ -776,7 +776,8 @@ class calculate_taxes_and_totals:
 				current_tax_amount = actual
 
 		elif tax.charge_type == "On Net Total":
-			if tax.account_head in item_tax_map:
+			# A row added by an item tax template applies only to items whose template covers its account
+			if not tax.get("set_by_item_tax_template") or tax.account_head in item_tax_map:
 				current_net_amount = item.net_amount
 			# Use unrounded net for inclusive taxes to avoid double rounding
 			if cint(tax.included_in_print_rate) and item._unrounded_net_amount is not None:

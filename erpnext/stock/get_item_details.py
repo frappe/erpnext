@@ -1170,9 +1170,13 @@ def get_item_tax_map(*, doc: str | dict | Document, tax_template: str | None = N
 
 def _get_item_tax_map(*, doc: str | dict | Document, tax_template: str | None = None, as_json: bool = True):
 	doc = parse_json(doc)
-	item_tax_map = {}
+	doc_tax_rates = {}
 	for t in (t for t in (doc.get("taxes") or []) if not t.get("set_by_item_tax_template")):
-		item_tax_map[t.get("account_head")] = t.get("rate")
+		account_head = t.get("account_head")
+		# Rows sharing an account cannot share one map entry: leave them to their own rate
+		doc_tax_rates[account_head] = None if account_head in doc_tax_rates else t.get("rate")
+
+	item_tax_map = {account: rate for account, rate in doc_tax_rates.items() if rate is not None}
 
 	if tax_template:
 		template = frappe.get_cached_doc("Item Tax Template", tax_template)

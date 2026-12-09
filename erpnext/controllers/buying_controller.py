@@ -1054,7 +1054,7 @@ class BuyingController(SubcontractingController):
 
 			if d.charge_type == "On Net Total":
 				total_valuation_amount += amount
-				tax_accounts.append((d.account_head, multiplier))
+				tax_accounts.append((d, multiplier))
 			elif d.charge_type == "Actual" and d.get("allocate_full_amount_to_stock_items"):
 				# Allocate the full amount to stock/asset items only (e.g. Freight)
 				total_actual_tax_on_stock_items += amount
@@ -1067,8 +1067,8 @@ class BuyingController(SubcontractingController):
 		item_tax_amount = 0.0
 		if item.item_tax_rate:
 			tax_details = json.loads(item.item_tax_rate)
-			for account, multiplier in tax_accounts:
-				rate = tax_details.get(account, 0)
+			for tax_row, multiplier in tax_accounts:
+				rate = tax_details.get(tax_row.account_head, tax_row.rate)
 				if rate == NOT_APPLICABLE_TAX:
 					continue
 
