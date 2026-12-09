@@ -8,7 +8,6 @@ import frappe
 from email_reply_parser import EmailReplyParser
 from frappe import _, qb
 from frappe.desk.reportview import get_match_cond
-from frappe.email.email_body import get_message_id
 from frappe.model.document import Document
 from frappe.query_builder import Case, Interval
 from frappe.query_builder.functions import Count, CurDate, Date, Sum, UnixTimestamp
@@ -303,10 +302,13 @@ class Project(Document):
 					project=%s and status in ('Cancelled', 'Completed')""",
 					self.name,
 				)[0][0]
-				self.percent_complete = flt(flt(completed) / total * 100, 2)
+				self.percent_complete = round_percent_complete(
+					flt(completed) / total * 100, unfinished=completed < total
+				)
 
 			if self.percent_complete_method in ("Task Progress", "Task Weight") and total > 0:
-				self.percent_complete = flt(self.get_task_progress(), 2)
+				progress, unfinished = self.get_task_progress()
+				self.percent_complete = round_percent_complete(progress, unfinished)
 
 		# don't update status if it is manually set to cancelled or on hold
 		if self.status in ("Cancelled", "On hold"):
@@ -329,8 +331,10 @@ class Project(Document):
 				title=_("Cannot set Project to Completed"),
 			)
 
-	def get_task_progress(self) -> float:
-		"""Average task progress, weighted for Task Weight. Completed and cancelled tasks count as done."""
+	def get_task_progress(self) -> tuple[float, bool]:
+		"""Average task progress, weighted for Task Weight, and whether a task that counts is unfinished.
+
+		Completed and cancelled tasks count as done."""
 		tasks = frappe.get_all(
 			"Task", filters={"project": self.name}, fields=["status", "progress", "task_weight"]
 		)
@@ -341,7 +345,14 @@ class Project(Document):
 		progress = [
 			100 if task.status in ("Completed", "Cancelled") else flt(task.progress) for task in tasks
 		]
-		return sum(p * w for p, w in zip(progress, weights, strict=True)) / sum(weights)
+		weighted_progress = 0
+		unfinished = False
+		for p, w in zip(progress, weights, strict=True):
+			weighted_progress += p * w
+			if w and p < 100:
+				unfinished = True
+
+		return weighted_progress / sum(weights), unfinished
 
 	def update_costing(self):
 		from frappe.query_builder.functions import Max, Min
@@ -459,6 +470,14 @@ class Project(Document):
 
 		revoke_access_for_project_users(removed_users)
 		grant_access_for_project_users(new_users)
+
+
+def round_percent_complete(percent: float, unfinished: bool) -> float:
+	"""Round % Complete to 2 decimals, keeping unfinished work below 100 so the project stays Open."""
+	if not unfinished:
+		return 100.0
+
+	return min(flt(percent, 2), 99.99)
 
 
 def get_timeline_data(doctype: str, name: str) -> dict[int, int]:
@@ -731,6 +750,8 @@ def send_project_update_copy(
 ):
 	# Not linked to the Project Update, so its name stays off the timeline
 	# (Frappe also matches In-Reply-To by Communication name).
+	from frappe.email.email_body import get_message_id
+
 	communication = frappe.get_doc(
 		{
 			"doctype": "Communication",

@@ -326,4 +326,4 @@ def get_serial_nos_for_outward(kwargs):
 
 
 def on_doctype_update():
-	frappe.db.add_index("Serial No", ["item_code", "warehouse"])
+	frappe.db.add_index("Serial No", ["item_code", "warehouse", "creation"])

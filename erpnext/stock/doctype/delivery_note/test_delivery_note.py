@@ -2045,6 +2045,41 @@ class TestDeliveryNote(ERPNextTestSuite):
 		"Stock Settings",
 		{"use_serial_batch_fields": 1, "auto_create_serial_and_batch_bundle_for_outward": 1},
 	)
+	def test_sales_return_of_serial_batch_item_delivered_with_only_batch_no(self):
+		item = make_item(
+			properties={
+				"is_stock_item": 1,
+				"has_serial_no": 1,
+				"serial_no_series": "TRSB-.#####",
+				"has_batch_no": 1,
+				"create_new_batch": 1,
+				"batch_number_series": "TRSBB-.#####",
+			}
+		).name
+		receipt = make_stock_entry(item_code=item, target="_Test Warehouse - _TC", qty=5, basic_rate=100)
+		batch = get_batch_from_bundle(receipt.items[0].serial_and_batch_bundle)
+
+		dn = create_delivery_note(item_code=item, qty=3, batch_no=batch, use_serial_batch_fields=1)
+		delivered = get_serial_nos_from_bundle(dn.items[0].serial_and_batch_bundle)
+		self.assertFalse(dn.items[0].serial_no)
+
+		first_return = make_sales_return(dn.name)
+		first_return.items[0].qty = -1
+		first_return.submit()
+		second_return = make_sales_return(dn.name)
+		second_return.submit()
+
+		first_serial_nos = get_serial_nos_from_bundle(first_return.items[0].serial_and_batch_bundle)
+		second_serial_nos = get_serial_nos_from_bundle(second_return.items[0].serial_and_batch_bundle)
+		self.assertEqual(second_return.items[0].qty, -2)
+		self.assertEqual(sorted(first_serial_nos + second_serial_nos), sorted(delivered))
+		self.assertEqual(get_batch_from_bundle(second_return.items[0].serial_and_batch_bundle), batch)
+		self.assertEqual(frappe.db.count("Serial No", {"item_code": item}), 5)
+
+	@ERPNextTestSuite.change_settings(
+		"Stock Settings",
+		{"use_serial_batch_fields": 1, "auto_create_serial_and_batch_bundle_for_outward": 1},
+	)
 	@ERPNextTestSuite.change_settings("Selling Settings", {"allow_multiple_items": 1})
 	def test_auto_set_batch_skips_rows_of_other_warehouses(self):
 		item = make_item(
@@ -2826,6 +2861,30 @@ class TestDeliveryNote(ERPNextTestSuite):
 
 		# the moving average, not the zero of a bundle without serial no rates
 		self.assertEqual(frappe.db.get_value("Packed Item", dn.packed_items[0].name, "incoming_rate"), 25)
+
+	def test_draft_saved_before_stock_arrives_takes_the_posted_cost_on_submit(self):
+		item = make_item(properties={"is_stock_item": 1, "valuation_rate": 300}).name
+		posting_date = add_days(nowdate(), -1)
+
+		dn = create_delivery_note(
+			item_code=item, qty=5, posting_date=posting_date, posting_time="10:00:00", do_not_submit=True
+		)
+		self.assertEqual(dn.items[0].incoming_rate, 300)
+
+		make_stock_entry(
+			item_code=item,
+			target="_Test Warehouse - _TC",
+			qty=5,
+			basic_rate=200,
+			posting_date=posting_date,
+			posting_time="11:00:00",
+		)
+
+		dn.reload()
+		dn.posting_time = "12:00:00"
+		dn.submit()
+
+		self.assertEqual(frappe.db.get_value("Delivery Note Item", dn.items[0].name, "incoming_rate"), 200)
 
 	def test_delivery_note_bundle_with_batched_item(self):
 		frappe.db.set_single_value("Stock Settings", "use_serial_batch_fields", 0)

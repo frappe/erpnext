@@ -310,6 +310,7 @@ $.extend(erpnext.utils, {
 		if (tc_name) {
 			return frappe.call({
 				method: "erpnext.setup.doctype.terms_and_conditions.terms_and_conditions.get_terms_and_conditions",
+				type: "QUERY",
 				args: {
 					template_name: tc_name,
 					doc: doc,
@@ -333,6 +334,7 @@ $.extend(erpnext.utils, {
 
 		frappe.call({
 			method: "erpnext.accounts.doctype.accounting_dimension.accounting_dimension.get_dimensions_for_user",
+			type: "GET",
 			callback: function (r) {
 				let accounting_dimensions = r.message[0];
 				accounting_dimensions.forEach((dimension) => {
@@ -358,6 +360,7 @@ $.extend(erpnext.utils, {
 
 		frappe.call({
 			method: "erpnext.stock.doctype.inventory_dimension.inventory_dimension.get_inventory_dimensions",
+			type: "GET",
 			callback: function (r) {
 				if (r.message && r.message.length) {
 					r.message.forEach((dimension) => {
@@ -672,6 +675,7 @@ erpnext.utils.select_alternate_items = function (opts) {
 							if (item_code && warehouse) {
 								frappe.call({
 									method: "erpnext.stock.utils.get_latest_stock_qty",
+									type: "GET",
 									args: {
 										item_code: item_code,
 										warehouse: warehouse,
@@ -706,6 +710,7 @@ erpnext.utils.select_alternate_items = function (opts) {
 							if (item_code && warehouse) {
 								frappe.call({
 									method: "erpnext.stock.utils.get_latest_stock_qty",
+									type: "GET",
 									args: {
 										item_code: item_code,
 										warehouse: warehouse,
@@ -864,11 +869,15 @@ erpnext.utils.update_child_items = function (opts) {
 						if (frm.doc.is_old_subcontracting_flow) {
 							filters = { is_sub_contracted_item: 1 };
 						} else {
-							filters = { is_stock_item: 0 };
+							filters = { is_purchase_item: 1, is_stock_item: 0 };
 						}
 					} else {
 						filters = { is_purchase_item: 1 };
 					}
+				} else if (frm.doc.doctype == "Quotation") {
+					filters = { is_sales_item: 1 };
+				} else if (frm.doc.doctype == "Supplier Quotation") {
+					filters = { is_purchase_item: 1 };
 				}
 				return {
 					query: "erpnext.controllers.queries.item_query",
@@ -932,6 +941,7 @@ erpnext.utils.update_child_items = function (opts) {
 			onchange: function () {
 				frappe.call({
 					method: "erpnext.stock.get_item_details.get_conversion_factor",
+					type: "GET",
 					args: { item_code: this.doc.item_code, uom: this.value },
 					callback: (r) => {
 						if (!r.exc) {
@@ -1284,7 +1294,9 @@ frappe.form.link_formatters["Project"] = function (value, doc, df) {
  * @returns {string} - The link value with the added title.
  */
 function add_link_title(value, doc, df, title_field) {
-	const title_belongs_to_value = df.options !== df.parent || value === doc.name;
+	const title_belongs_to_value =
+		(df.options !== df.parent || value === doc.name) &&
+		!is_title_fetched_from_another_link(value, doc, df, title_field);
 	if (value && title_belongs_to_value && doc[title_field]) {
 		if (doc[title_field] !== value && doc[df.fieldname] === value) {
 			return value + ": " + doc[title_field];
@@ -1296,6 +1308,12 @@ function add_link_title(value, doc, df, title_field) {
 	} else {
 		return value;
 	}
+}
+
+// e.g. employee_name fetched from employee does not describe reports_to
+function is_title_fetched_from_another_link(value, doc, df, title_field) {
+	const fetch_from = frappe.meta.get_docfield(df.parent || doc.doctype, title_field)?.fetch_from;
+	return Boolean(fetch_from) && doc[fetch_from.split(".")[0]] !== value;
 }
 
 // add description on posting time
@@ -1328,6 +1346,7 @@ $(document).on("app_ready", function () {
 
 				frappe.call({
 					method: "erpnext.support.doctype.service_level_agreement.service_level_agreement.get_service_level_agreement_filters",
+					type: "GET",
 					args: {
 						doctype: frm.doc.doctype,
 						name: frm.doc.service_level_agreement,
@@ -1362,6 +1381,7 @@ $(document).on("app_ready", function () {
 				) {
 					frappe.call({
 						method: "frappe.client.get",
+						type: "GET",
 						args: {
 							doctype: "Service Level Agreement",
 							name: frm.doc.service_level_agreement,

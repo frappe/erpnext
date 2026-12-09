@@ -7,6 +7,6 @@ frappe.listview_settings["Repost Payment Ledger"] = {
 			Failed: "red",
 		};
 		let status = doc.repost_status;
-		return [__(status), colors[status], "status,=," + status];
+		return [__(status, null, "Repost Payment Ledger"), colors[status], "status,=," + status];
 	},
 };

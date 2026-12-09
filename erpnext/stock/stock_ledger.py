@@ -1052,8 +1052,6 @@ class update_entries_after:
 				continue
 
 			i += 1
-			self.prepare_item_wh_for_entry(queued_sle)
-
 			sle = self.get_sle_to_repost(queued_sle)
 			if not sle:
 				# the entry was cancelled or deleted after it was queued, so it must not be
@@ -1063,6 +1061,8 @@ class update_entries_after:
 					"entry is no longer active"
 				)
 				continue
+
+			self.prepare_item_wh_for_entry(queued_sle)
 
 			saved_balance = frappe._dict({field: sle.get(field) for field in BALANCE_FIELDS})
 			self.repost_stock_ledger_entry(sle)
@@ -1352,6 +1352,8 @@ class update_entries_after:
 		if not frappe.in_test:
 			# To maintain the state of the reposting, so if timeout happens, it can be resumed from the last posted voucher
 			frappe.db.commit()  # nosemgrep
+			# the commit released the prefetched rows' locks, so they may be cancelled now
+			self._sle_batch = {}
 
 		release_reposting_memory()
 
@@ -2717,6 +2719,9 @@ def get_sle_against_current_voucher(kwargs):
 	if not kwargs.get("cancelled"):
 		query = query.where(doctype.creation == kwargs.creation)
 
+	if frappe.db.db_type == "mariadb":
+		query = query.force_index("item_code_warehouse_posting_datetime_creation_index")
+
 	return query.run(as_dict=True)
 
 
@@ -3350,9 +3355,8 @@ def get_next_stock_reco(kwargs):
 		.limit(1)
 	)
 
-	# The caller's UPDATE shifts the latest committed rows, so find the bounding reco among them too.
 	if frappe.db.db_type == "mariadb":
-		query = query.for_update()
+		query = query.force_index("item_code_warehouse_posting_datetime_creation_index").for_update()
 
 	next_reco = query.run(as_dict=True)
 	if next_reco and is_batch_reco(next_reco[0]):
@@ -3649,7 +3653,7 @@ def get_landed_cost_rate(child_doctype, voucher_detail_no, stock_qty) -> float:
 
 
 def is_internal_transfer(sle):
-	data = frappe.get_cached_value(
+	data = frappe.db.get_value(
 		sle.voucher_type,
 		sle.voucher_no,
 		["is_internal_supplier", "represents_company", "company"],

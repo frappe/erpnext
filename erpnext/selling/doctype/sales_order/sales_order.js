@@ -19,6 +19,7 @@ frappe.ui.form.on("Sales Order", {
 			"Payment Entry": "Payment",
 			"Work Order": "Work Order",
 			"Production Plan": "Production Plan",
+			"Maintenance Schedule": "Maintenance Schedule",
 		};
 		frm.add_fetch("customer", "tax_id", "tax_id");
 
@@ -65,6 +66,11 @@ frappe.ui.form.on("Sales Order", {
 			frm.doc.items.forEach((d) => {
 				frappe.model.set_value(d.doctype, d.name, "delivery_date", frm.doc.delivery_date);
 			});
+		}
+	},
+	order_type(frm) {
+		if (frm.doc.order_type !== "Maintenance" && frm.doc.skip_delivery_note) {
+			frm.set_value("skip_delivery_note", 0);
 		}
 	},
 	transaction_date(frm) {
@@ -145,6 +151,7 @@ frappe.ui.form.on("Sales Order", {
 			if (frm.doc.docstatus === 0 && !frm.doc.is_subcontracted) {
 				frappe.call({
 					method: "erpnext.selling.doctype.sales_order.sales_order.get_stock_reservation_status",
+					type: "GET",
 					callback: function (r) {
 						if (!r.message) {
 							frm.set_value("reserve_stock", 0);
@@ -567,6 +574,7 @@ frappe.ui.form.on("Sales Order", {
 		frappe
 			.call({
 				method: "erpnext.stock.doctype.stock_reservation_entry.stock_reservation_entry.get_stock_reservation_entries_for_voucher",
+				type: "GET",
 				args: {
 					voucher_type: frm.doctype,
 					voucher_no: frm.docname,
@@ -812,6 +820,7 @@ frappe.ui.form.on("Sales Order", {
 	get_subcontracting_boms_for_finished_goods: function (fg_item) {
 		return frappe.call({
 			method: "erpnext.subcontracting.doctype.subcontracting_bom.subcontracting_bom.get_subcontracting_boms_for_finished_goods",
+			type: "QUERY",
 			args: {
 				fg_items: fg_item,
 			},
@@ -821,6 +830,7 @@ frappe.ui.form.on("Sales Order", {
 	get_subcontracting_boms_for_service_item: function (service_item) {
 		return frappe.call({
 			method: "erpnext.subcontracting.doctype.subcontracting_bom.subcontracting_bom.get_subcontracting_boms_for_service_item",
+			type: "QUERY",
 			args: {
 				service_item: service_item,
 			},
@@ -1280,6 +1290,7 @@ erpnext.selling.SalesOrderController = class SalesOrderController extends erpnex
 		var me = this;
 		me.frm.call({
 			method: "erpnext.selling.doctype.sales_order.sales_order.get_work_order_items",
+			type: "GET",
 			args: {
 				sales_order: this.frm.docname,
 			},
@@ -1434,6 +1445,7 @@ erpnext.selling.SalesOrderController = class SalesOrderController extends erpnex
 		var me = this;
 		this.frm.call({
 			method: "erpnext.selling.doctype.sales_order.sales_order.get_work_order_items",
+			type: "GET",
 			args: {
 				sales_order: this.frm.docname,
 				for_raw_material_request: 1,

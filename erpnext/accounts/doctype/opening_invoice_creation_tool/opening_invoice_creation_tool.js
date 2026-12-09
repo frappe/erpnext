@@ -115,6 +115,7 @@ frappe.ui.form.on("Opening Invoice Creation Tool", {
 
 			frappe.call({
 				method: "erpnext.accounts.doctype.opening_invoice_creation_tool.opening_invoice_creation_tool.get_temporary_opening_account",
+				type: "GET",
 				args: {
 					company: frm.doc.company,
 				},

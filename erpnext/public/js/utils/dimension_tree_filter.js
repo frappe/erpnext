@@ -11,6 +11,7 @@ erpnext.accounts.dimensions = {
 		let me = this;
 		frappe.call({
 			method: "erpnext.accounts.doctype.accounting_dimension.accounting_dimension.get_dimensions_for_user",
+			type: "GET",
 			args: {
 				with_cost_center_and_project: true,
 			},

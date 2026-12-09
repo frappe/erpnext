@@ -43,6 +43,7 @@ erpnext.SMSManager = function SMSManager(doc) {
 	this.get_contact_number = function (contact, ref_doctype, ref_name) {
 		frappe.call({
 			method: "frappe.core.doctype.sms_settings.sms_settings.get_contact_number",
+			type: "GET",
 			args: {
 				contact_name: contact,
 				ref_doctype: ref_doctype,
@@ -80,7 +81,7 @@ erpnext.SMSManager = function SMSManager(doc) {
 	};
 	this.make_dialog = function () {
 		var d = new frappe.ui.Dialog({
-			title: "Send SMS",
+			title: __("Send SMS"),
 			width: 400,
 			fields: [
 				{ fieldname: "number", fieldtype: "Data", label: "Mobile Number", reqd: 1 },

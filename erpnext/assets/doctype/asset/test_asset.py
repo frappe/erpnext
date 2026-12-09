@@ -58,6 +58,55 @@ class AssetSetup(ERPNextTestSuite):
 
 
 class TestAsset(AssetSetup):
+	def test_asset_sold_must_belong_to_the_invoiced_item(self):
+		from erpnext.accounts.doctype.sales_invoice.test_sales_invoice import create_sales_invoice
+
+		create_fixed_asset_item("_Test Other Sold Asset Item")
+		asset = create_asset(item_code="Macbook Pro", submit=1)
+		sale = create_sales_invoice(
+			item_code="_Test Other Sold Asset Item", asset=asset.name, qty=1, rate=100, do_not_save=1
+		)
+		self.assertRaises(frappe.ValidationError, sale.insert)
+
+	def test_salvage_percentage_and_value_stay_in_step(self):
+		asset = create_asset(
+			calculate_depreciation=1,
+			net_purchase_amount=100000,
+			expected_value_after_useful_life=10000,
+			available_for_use_date="2026-01-01",
+			purchase_date="2026-01-01",
+			depreciation_start_date="2026-12-31",
+		)
+		self.assertEqual(asset.finance_books[0].salvage_value_percentage, 10)
+
+		asset.finance_books[0].salvage_value_percentage = 20
+		asset.save()
+		self.assertEqual(asset.finance_books[0].expected_value_after_useful_life, 20000)
+
+		asset.finance_books[0].salvage_value_percentage = 0
+		asset.save()
+		self.assertEqual(asset.finance_books[0].expected_value_after_useful_life, 0)
+
+		asset.finance_books[0].salvage_value_percentage = 12.34
+		asset.finance_books[0].expected_value_after_useful_life = 12345
+		asset.save()
+		self.assertEqual(asset.finance_books[0].salvage_value_percentage, 12.34)
+
+		asset.net_purchase_amount = asset.purchase_amount = 10
+		asset.finance_books[0].expected_value_after_useful_life = 1.23
+		asset.save()
+		self.assertEqual(asset.finance_books[0].salvage_value_percentage, 12.34)
+
+		asset.net_purchase_amount = asset.purchase_amount = 20
+		asset.finance_books[0].expected_value_after_useful_life = 3
+		asset.save()
+		self.assertEqual(asset.finance_books[0].salvage_value_percentage, 15)
+
+		asset.net_purchase_amount = asset.purchase_amount = 30
+		asset.finance_books[0].expected_value_after_useful_life = 0
+		asset.save()
+		self.assertEqual(asset.finance_books[0].salvage_value_percentage, 0)
+
 	def test_asset_category_is_fetched(self):
 		"""Tests if the Item's Asset Category value is assigned to the Asset, if the field is empty."""
 
@@ -88,6 +137,20 @@ class TestAsset(AssetSetup):
 		asset.available_for_use_date = getdate("2021-10-1")
 
 		self.assertRaises(frappe.ValidationError, asset.save)
+
+	def test_available_for_use_date_is_mandatory_if_calculate_depreciation_is_enabled(self):
+		asset = create_asset(
+			item_code="Macbook Pro",
+			calculate_depreciation=1,
+			purchase_date=nowdate(),
+			total_number_of_depreciations=12,
+			frequency_of_depreciation=1,
+			depreciation_start_date=get_last_day(add_months(nowdate(), 1)),
+			do_not_save=1,
+		)
+		asset.available_for_use_date = None
+
+		self.assertRaises(frappe.MandatoryError, asset.save)
 
 	def test_item_exists(self):
 		asset = create_asset(item_code="MacBook", do_not_save=1)

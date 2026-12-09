@@ -27,7 +27,7 @@ frappe.listview_settings["POS Invoice"] = {
 			"Partly Paid and Discounted": "yellow",
 			Overdue: "red",
 		};
-		return [__(doc.status), status_color[doc.status], "status,=," + doc.status];
+		return [__(doc.status, null, "POS Invoice"), status_color[doc.status], "status,=," + doc.status];
 	},
 	right_column: "grand_total",
 	onload: function (me) {
@@ -35,6 +35,7 @@ frappe.listview_settings["POS Invoice"] = {
 			const invoices = me.get_checked_items();
 			frappe.call({
 				method: "erpnext.accounts.doctype.pos_invoice.pos_invoice.make_merge_log",
+				type: "QUERY",
 				freeze: true,
 				args: {
 					invoices: invoices,

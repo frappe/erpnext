@@ -238,7 +238,7 @@ class BankTransaction(Document):
 
 	@frappe.whitelist()
 	def remove_payment_entries(self):
-		for payment_entry in self.payment_entries:
+		for payment_entry in list(self.payment_entries):
 			self.remove_payment_entry(payment_entry)
 
 		self.save()  # runs before_update_after_submit
@@ -368,7 +368,7 @@ def get_doctypes_for_bank_reconciliation():
 	return frappe.get_hooks("bank_reconciliation_doctypes")
 
 
-@frappe.whitelist()
+@frappe.whitelist(methods=["POST"])
 def unreconcile_transaction(transaction_name: str | int):
 	"""
 	Unreconcile an entire bank transaction - this does not handle individual entries but clears the entire transaction

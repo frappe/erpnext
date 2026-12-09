@@ -216,7 +216,7 @@ class ProductionPlan(Document):
 
 		data = sales_order_query(filters={"company": self.company, "sales_orders": sales_orders})
 
-		title = _("Production Plan Already Submitted")
+		title = _("Nothing to Produce")
 		if not data and sales_orders:
 			msg = _("No items are available in the sales order {0} for production").format(sales_orders[0])
 			if len(sales_orders) > 1:
@@ -290,6 +290,7 @@ class ProductionPlan(Document):
 
 		Attempt to fix linkages by using temporary names to map final row names.
 		"""
+		reset_shared_temporary_names(self.po_items)
 		new_name_map = {d.temporary_name: d.name for d in self.po_items if d.temporary_name}
 		actual_names = {d.name for d in self.po_items}
 
@@ -483,7 +484,9 @@ class ProductionPlan(Document):
 				item.reserved_work_order_output_qty
 			)
 			pending_qty = flt(item.qty) - max(item.work_order_qty, delivered_or_reserved_qty, 0)
-			item.pending_qty = flt(min(pending_qty, flt(item.qty) - flt(item.production_plan_qty)), precision)
+			item.pending_qty = flt(
+				max(min(pending_qty, flt(item.qty) - flt(item.production_plan_qty)), 0), precision
+			)
 
 		pi = frappe.qb.DocType("Packed Item")
 
@@ -653,11 +656,19 @@ class ProductionPlan(Document):
 				pi.description = data.description
 
 		if refs:
+			# clear the Sales Order and add references only on rows that combine several order lines
+			combined = {
+				bom_no: ref
+				for bom_no, ref in refs.items()
+				if len({detail["sales_order_item"] for detail in ref["so_details"]}) > 1
+			}
 			for po_item in self.po_items:
-				po_item.planned_qty = refs[po_item.bom_no]["qty"]
-				po_item.pending_qty = refs[po_item.bom_no]["qty"]
-				po_item.sales_order = ""
-			self.add_pp_ref(refs)
+				ref = refs[po_item.bom_no]
+				po_item.planned_qty = ref["qty"]
+				po_item.pending_qty = ref["qty"]
+				if po_item.bom_no in combined:
+					po_item.sales_order = ""
+			self.add_pp_ref(combined)
 
 	def add_pp_ref(self, refs):
 		for bom_no in refs:
@@ -1403,10 +1414,13 @@ class ProductionPlan(Document):
 	def set_sub_assembly_items_based_on_level(self, row, bom_data, manufacturing_type=None):
 		"Modify bom_data, set additional details."
 		is_group_warehouse = frappe.db.get_value("Warehouse", self.sub_assembly_warehouse, "is_group")
+		if not row.name:
+			# the row is not saved yet; validate links the sub-assemblies through this name
+			row.temporary_name = frappe.generate_hash(length=10)
 
 		for data in bom_data:
 			data.qty = data.stock_qty
-			data.production_plan_item = row.name
+			data.production_plan_item = row.name or row.temporary_name
 			data.schedule_date = row.planned_start_date
 			data.type_of_manufacturing = manufacturing_type or (
 				"Subcontract" if data.is_sub_contracted_item else "In House"
@@ -2141,6 +2155,16 @@ def _get_sub_assemblies_by_plan_row(doc):
 	return requested, planned
 
 
+def reset_shared_temporary_names(po_items):
+	"""A row that shares an earlier row's temporary name (a copy) gets a fresh one, so sub-assemblies stay with the first."""
+	seen = set()
+	for row in po_items:
+		temporary_name = row.get("temporary_name")
+		if temporary_name and temporary_name in seen:
+			row.update({"temporary_name": frappe.generate_hash(length=10)})
+		seen.add(temporary_name)
+
+
 def round_up_whole_uom(quantity, uom):
 	if uom and frappe.get_cached_value("UOM", uom, "must_be_whole_number"):
 		return ceil(flt(quantity, frappe.get_precision("Material Request Plan Item", "quantity")))
@@ -2294,6 +2318,7 @@ def get_sales_orders(self):
 			& (so.status.notin(["Stopped", "Closed"]))
 			& (so.company == self.company)
 			& ((so_item.stock_qty - _reserved_qty_from_stock(so_item)) > so_item.production_plan_qty)
+			& (so_item.delivered_qty < so_item.qty)
 		)
 	)
 
@@ -2541,16 +2566,16 @@ def get_items_for_material_requests(
 	all_requested = set().union(*requested_sub_assemblies.values())
 	all_planned = {key: value for rows in planned_sub_assemblies.values() for key, value in rows.items()}
 	combined = doc.get("combine_sub_items")
+	reset_shared_temporary_names(po_items)
 	for data in po_items:
 		if not data.get("include_exploded_items") and doc.get("sub_assembly_items"):
 			data["include_exploded_items"] = 1
 
+		row_name = data.get("name") or data.get("temporary_name")
 		data["requested_sub_assemblies"] = (
-			all_requested if combined else requested_sub_assemblies.get(data.get("name"), set())
+			all_requested if combined else requested_sub_assemblies.get(row_name, set())
 		)
-		data["planned_sub_assemblies"] = (
-			all_planned if combined else planned_sub_assemblies.get(data.get("name"), {})
-		)
+		data["planned_sub_assemblies"] = all_planned if combined else planned_sub_assemblies.get(row_name, {})
 
 		planned_qty = data.get("required_qty") or data.get("planned_qty")
 		if data.get("bom_no") and not data.get("required_qty"):
@@ -2638,7 +2663,8 @@ def get_items_for_material_requests(
 				}
 			)
 
-		sales_order = data.get("sales_order")
+		# a consolidated plan requests the raw materials of all its orders together
+		sales_order = "" if doc.get("combine_items") else data.get("sales_order")
 		qty_precision = frappe.get_precision("Material Request Plan Item", "quantity")
 
 		for key, details in item_details.items():
@@ -3189,6 +3215,7 @@ def sales_order_query(doctype=None, txt=None, searchfield=None, start=None, page
 		.distinct()
 		.where(
 			((table.stock_qty - _reserved_qty_from_stock(table)) > table.production_plan_qty)
+			& (table.delivered_qty < table.qty)
 			& (table.docstatus == 1)
 		)
 	)

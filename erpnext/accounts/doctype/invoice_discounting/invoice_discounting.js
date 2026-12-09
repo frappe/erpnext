@@ -149,6 +149,7 @@ frappe.ui.form.on("Invoice Discounting", {
 
 				frappe.call({
 					method: "erpnext.accounts.doctype.invoice_discounting.invoice_discounting.get_invoices",
+					type: "QUERY",
 					args: {
 						filters: data,
 					},

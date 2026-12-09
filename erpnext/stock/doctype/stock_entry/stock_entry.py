@@ -330,6 +330,11 @@ class StockEntry(StockController, SubcontractingInwardController):
 				if not item.project:
 					item.project = self.project
 
+		if self.cost_center:
+			for item in self.items:
+				if not item.cost_center:
+					item.cost_center = self.cost_center
+
 		self.set_allow_alternative_item()
 
 	def set_allow_alternative_item(self):
@@ -369,7 +374,9 @@ class StockEntry(StockController, SubcontractingInwardController):
 		self.validate_customer_provided_item()
 		self.set_transfer_qty()
 		self.validate_warehouse_of_sabb()
+		self.validate_material_consumption_enabled()
 		self.validate_work_order()
+		self.set_bom_from_work_order()
 		self.validate_qty_against_transferred_qty()
 		self.validate_work_order_status_for_return()
 		self.validate_job_card_for_semi_finished_goods()
@@ -1344,6 +1351,24 @@ class StockEntry(StockController, SubcontractingInwardController):
 		elif self.purpose != "Material Transfer":
 			self.work_order = None
 
+	def validate_material_consumption_enabled(self):
+		# with it off, Manufacture does not account for consumption entries
+		if self.purpose == "Material Consumption for Manufacture" and not frappe.db.get_single_value(
+			"Manufacturing Settings", "material_consumption"
+		):
+			frappe.throw(_("Material Consumption is not set in Manufacturing Settings."))
+
+	def set_bom_from_work_order(self):
+		"""The form locks the BOM to the Work Order's; a Job Card brings its own."""
+		if self.job_card or not self.work_order:
+			return
+
+		work_order = frappe.db.get_value(
+			"Work Order", self.work_order, ["bom_no", "track_semi_finished_goods"], as_dict=True
+		)
+		if work_order and not work_order.track_semi_finished_goods:
+			self.bom_no = work_order.bom_no
+
 	def validate_qty_against_transferred_qty(self):
 		"""Once material is transferred to the Work Order, refuse to manufacture more than it covers,
 		so BOM backflush does not take other orders' stock from the shared WIP warehouse."""
@@ -2060,7 +2085,7 @@ class StockEntry(StockController, SubcontractingInwardController):
 		for r in wo.required_items:
 			pending_by_item[r.item_code] = (
 				pending_by_item.get(r.item_code, 0.0)
-				+ get_allowed_transfer_qty(r.required_qty)
+				+ get_allowed_transfer_qty(r.required_qty, wo)
 				- flt(r.transferred_qty)
 			)
 
@@ -2394,7 +2419,9 @@ class StockEntry(StockController, SubcontractingInwardController):
 				"voucher_type": self.doctype,
 				"voucher_no": self.name,
 				"company": self.company,
-				"allow_zero_valuation": item.allow_zero_valuation_rate,
+				# a mapped row is rated before validate flags it as customer provided
+				"allow_zero_valuation": item.allow_zero_valuation_rate
+				or frappe.get_cached_value("Item", item.item_code, "is_customer_provided_item"),
 				"serial_and_batch_bundle": item.serial_and_batch_bundle,
 				"voucher_detail_no": item.name,
 				"batch_no": item.batch_no,
@@ -4961,7 +4988,7 @@ class StockEntry(StockController, SubcontractingInwardController):
 					"uom": row.stock_uom,
 					"stock_uom": row.stock_uom,
 					"from_warehouse": "",
-					"qty": row.stock_qty,
+					"qty": flt(row.stock_qty, precision),
 					"conversion_factor": 1,
 					"secondary_item_type": row.secondary_item_type,
 					"valuation_type": bom_row.get("valuation_type"),
@@ -5060,10 +5087,12 @@ class StockEntry(StockController, SubcontractingInwardController):
 			return []
 
 		used_secondary_items = self.get_used_secondary_items()
+		# the part made past the Job Card's completed qty has no recorded output
+		covered_qty = min(flt(self.fg_completed_qty), flt(pending_qty))
 		for row in other:
 			key = get_secondary_item_key(row)
 			row.stock_qty -= flt(used_secondary_items.get(key))
-			row.stock_qty = (row.stock_qty) * flt(self.fg_completed_qty) / flt(pending_qty)
+			row.stock_qty = (row.stock_qty) * covered_qty / flt(pending_qty)
 
 			if cint(frappe.get_cached_value("UOM", row.stock_uom, "must_be_whole_number")):
 				row.stock_qty = frappe.utils.ceil(row.stock_qty)
@@ -5438,15 +5467,19 @@ class StockEntry(StockController, SubcontractingInwardController):
 		to_transfer_qty = flt(self.pro_doc.material_transferred_for_manufacturing) + flt(
 			self.fg_completed_qty
 		)
-		transfer_limit_qty = max_qty + ((max_qty * overproduction_percentage) / 100)
+		transfer_limit_qty = self.pro_doc.target_qty + ((max_qty * overproduction_percentage) / 100)
 		if transfer_extra_materials_percentage:
-			transfer_limit_qty = max_qty + ((max_qty * transfer_extra_materials_percentage) / 100)
+			transfer_limit_qty = self.pro_doc.target_qty + (
+				(max_qty * transfer_extra_materials_percentage) / 100
+			)
 
 		if transfer_limit_qty >= to_transfer_qty:
 			allow_overproduction = True
 
 		for item, item_details in item_dict.items():
-			pending_to_issue = flt(item_details.required_qty) - flt(item_details.transferred_qty)
+			pending_to_issue = self.pro_doc.get_required_qty_for_target(item_details.required_qty) - flt(
+				item_details.transferred_qty
+			)
 			desire_to_transfer = flt(self.fg_completed_qty) * flt(item_details.required_qty) / max_qty
 
 			if (
@@ -5507,7 +5540,7 @@ class StockEntry(StockController, SubcontractingInwardController):
 			if consider_job_card and not is_row_of_job_card_operation(d, job_card_operation):
 				continue
 
-			transfer_pending = get_allowed_transfer_qty(d.required_qty) > flt(d.transferred_qty)
+			transfer_pending = get_allowed_transfer_qty(d.required_qty, work_order) > flt(d.transferred_qty)
 
 			can_transfer = transfer_pending or (backflush_based_on == "Material Transferred for Manufacture")
 
@@ -5590,7 +5623,9 @@ class StockEntry(StockController, SubcontractingInwardController):
 			if item_row.get("valuation_type") == "Manual":
 				se_child.set_basic_rate_manually = 1
 				se_child.basic_rate = flt(item_row.get("manual_rate"))
-			se_child.bom_secondary_item = item_row.get("name") or item_row.get("bom_secondary_item")
+			se_child.bom_secondary_item = item_row.get("bom_secondary_item") or (
+				item_row.get("name") if item_row.get("secondary_item_type") else None
+			)
 
 			for field in [
 				self.subcontract_data.rm_detail_field,
@@ -6306,13 +6341,13 @@ def get_pending_fg_qty(work_order, purpose):
 	if purpose == "Disassemble":
 		qty = flt(work_order.produced_qty) - flt(work_order.disassembled_qty)
 	elif purpose == "Material Transfer for Manufacture":
-		qty = flt(work_order.qty) - flt(work_order.material_transferred_for_manufacturing)
+		qty = work_order.target_qty - flt(work_order.material_transferred_for_manufacturing)
 	elif purpose == "Manufacture":
 		transferred_qty = (
 			0 if work_order.skip_transfer else flt(work_order.material_transferred_for_manufacturing)
 		)
 		# extra material transferred is no allowance to produce more
-		planned_qty = min(transferred_qty or flt(work_order.qty), flt(work_order.qty))
+		planned_qty = min(transferred_qty or work_order.target_qty, work_order.target_qty)
 		qty = planned_qty - flt(work_order.produced_qty) - flt(work_order.process_loss_qty)
 	else:
 		qty = flt(work_order.qty) - flt(work_order.produced_qty)

@@ -46,6 +46,7 @@ frappe.query_reports["Stock Ledger"] = {
 			get_data: async function (txt) {
 				let { message: data } = await frappe.call({
 					method: "erpnext.controllers.queries.item_query",
+					type: "QUERY",
 					args: {
 						doctype: "Item",
 						txt: txt,

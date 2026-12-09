@@ -30,6 +30,7 @@ from erpnext.buying.utils import check_on_hold_or_closed_status, get_qty_to_orde
 from erpnext.controllers.mapper import get_qty_already_mapped
 from erpnext.controllers.selling_controller import SellingController
 from erpnext.manufacturing.doctype.blanket_order.blanket_order import (
+	clear_unticked_blanket_orders,
 	validate_against_blanket_order,
 )
 from erpnext.manufacturing.doctype.production_plan.production_plan import (
@@ -57,6 +58,9 @@ from erpnext.stock.get_item_details import (
 	get_price_list_rate,
 )
 from erpnext.stock.stock_balance import get_reserved_qty, update_bin_qty
+from erpnext.subcontracting.doctype.subcontracting_bom.subcontracting_bom import (
+	sync_service_and_finished_good_qty,
+)
 
 form_grid_templates = {"items": "templates/form_grid/item_grid.html"}
 
@@ -232,6 +236,9 @@ class SalesOrder(SellingController):
 				"target_field": "ordered_qty",
 				"target_ref_field": "stock_qty",
 				"source_field": "stock_qty",
+				# a quotation is a price offer, so the customer may order more than quoted
+				"validate_overflow": False,
+				"warn_on_overflow": True,
 			}
 		]
 
@@ -280,11 +287,14 @@ class SalesOrder(SellingController):
 		return result
 
 	def before_validate(self):
+		sync_service_and_finished_good_qty(self)
 		self.set_has_unit_price_items()
 		self.flags.allow_zero_qty = self.has_unit_price_items
+		clear_unticked_blanket_orders(self)
 
 	def validate(self):
 		super().validate()
+		self.reset_skip_delivery_note()
 		self.validate_delivery_date()
 		self.validate_proj_cust()
 		self.validate_po()
@@ -296,6 +306,8 @@ class SalesOrder(SellingController):
 		self.validate_reserved_stock()
 		self.validate_serial_no_based_delivery()
 		validate_against_blanket_order(self)
+		if self.docstatus.is_draft():
+			self.warn_about_overflow()
 		validate_inter_company_party(
 			self.doctype, self.customer, self.company, self.inter_company_order_reference
 		)
@@ -355,6 +367,17 @@ class SalesOrder(SellingController):
 	def enable_auto_reserve_stock(self):
 		if self.is_new() and frappe.get_single_value("Stock Settings", "auto_reserve_stock"):
 			self.reserve_stock = 1
+
+	def reset_skip_delivery_note(self):
+		"""Clear the flag carried over when the order type changes from Maintenance."""
+		previous = self.get_doc_before_save()
+		if (
+			previous
+			and previous.skip_delivery_note
+			and previous.order_type == "Maintenance"
+			and self.order_type != "Maintenance"
+		):
+			self.skip_delivery_note = 0
 
 	def set_has_unit_price_items(self):
 		"""
@@ -1705,7 +1728,7 @@ def make_sales_invoice(
 		set_missing_values(source, target)
 		# Get the advance paid Journal Entries in Sales Invoice Advance
 		if target.get("allocate_advances_automatically"):
-			target.set_advances()
+			target._set_advances()
 
 		make_packing_list(target)
 		set_serial_batch_for_bundle_reservation(

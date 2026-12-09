@@ -75,6 +75,13 @@ class TestAssetRepair(ERPNextTestSuite):
 		asset_repair.update({"company": "_Test Company", "asset": asset.name, "asset_name": asset.asset_name})
 		self.assertRaises(frappe.ValidationError, asset_repair.save)
 
+	def test_draft_asset_cannot_be_repaired(self):
+		asset = create_asset()
+
+		asset_repair = frappe.new_doc("Asset Repair")
+		asset_repair.update({"company": asset.company, "asset": asset.name, "failure_date": nowdate()})
+		self.assertRaisesRegex(frappe.ValidationError, "must be submitted", asset_repair.save)
+
 	def test_capitalized_asset_cannot_be_repaired(self):
 		asset = create_asset(submit=1)
 		# Set as on consumption by an Asset Capitalization; a repair would reset it via set_status()
@@ -337,7 +344,12 @@ class TestAssetRepair(ERPNextTestSuite):
 
 		increase_in_asset_value = get_asset_value_after_depreciation(asset.name) - initial_asset_value
 		self.assertEqual(asset_repair.repair_cost, increase_in_asset_value)
+		self.assertEqual(asset.value_after_depreciation, asset.finance_books[0].value_after_depreciation)
 		self.assertNotEqual(asset.status, "Out of Order")
+
+		asset_repair.cancel()
+		asset.reload()
+		self.assertEqual(asset.value_after_depreciation, asset.finance_books[0].value_after_depreciation)
 
 	def test_purchase_invoice(self):
 		asset_repair = create_asset_repair(

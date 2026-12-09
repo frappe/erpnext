@@ -140,6 +140,7 @@ frappe.ui.form.on("Asset Repair", {
 
 		frappe.call({
 			method: "erpnext.assets.doctype.asset_repair.asset_repair.get_downtime",
+			type: "GET",
 			args: {
 				failure_date: frm.doc.failure_date,
 				completion_date: frm.doc.completion_date,
@@ -183,6 +184,7 @@ frappe.ui.form.on("Asset Repair", {
 
 		frappe.call({
 			method: "erpnext.stock.utils.get_incoming_rate",
+			type: "GET",
 			args: {
 				args: {
 					item_code: item.item_code,
@@ -220,6 +222,7 @@ frappe.ui.form.on("Asset Repair Purchase Invoice", {
 
 		frappe.call({
 			method: "erpnext.assets.doctype.asset_repair.asset_repair.get_unallocated_repair_cost",
+			type: "GET",
 			args: {
 				purchase_invoice: row.purchase_invoice,
 				expense_account: row.expense_account,

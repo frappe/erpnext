@@ -34,19 +34,28 @@ frappe.ui.form.on("POS Closing Entry", {
 	},
 
 	refresh: function (frm) {
-		if (frm.doc.docstatus > 0 && frm.doc.status == "Failed") {
-			const issue = '<a id="jump_to_error" style="text-decoration: underline;">issue</a>';
-			frm.dashboard.set_headline(
-				__(
-					"POS Closing failed while running in a background process. You can resolve the {0} and retry the process again.",
-					[issue]
-				)
-			);
+		const is_stuck_in_queue = frm.doc.__onload?.is_stuck_in_queue;
+		if (frm.doc.docstatus > 0 && (frm.doc.status == "Failed" || is_stuck_in_queue)) {
+			if (is_stuck_in_queue) {
+				frm.dashboard.set_headline(
+					__(
+						"The background process for this POS Closing Entry stopped before it finished. You can retry the process again."
+					)
+				);
+			} else {
+				const issue = '<a id="jump_to_error" style="text-decoration: underline;">issue</a>';
+				frm.dashboard.set_headline(
+					__(
+						"POS Closing failed while running in a background process. You can resolve the {0} and retry the process again.",
+						[issue]
+					)
+				);
 
-			$("#jump_to_error").on("click", (e) => {
-				e.preventDefault();
-				frappe.utils.scroll_to(cur_frm.get_field("error_message").$wrapper, true, 30);
-			});
+				$("#jump_to_error").on("click", (e) => {
+					e.preventDefault();
+					frappe.utils.scroll_to(frm.get_field("error_message").$wrapper, true, 30);
+				});
+			}
 
 			frm.add_custom_button(__("Retry"), function () {
 				frm.call("retry", {}, () => {
@@ -90,6 +99,7 @@ frappe.ui.form.on("POS Closing Entry", {
 	get_invoices(frm) {
 		return frappe.call({
 			method: "erpnext.accounts.doctype.pos_closing_entry.pos_closing_entry.get_invoices",
+			type: "GET",
 			args: {
 				start: frappe.datetime.get_datetime_as_string(frm.doc.period_start_date),
 				end: frappe.datetime.get_datetime_as_string(frm.doc.period_end_date),

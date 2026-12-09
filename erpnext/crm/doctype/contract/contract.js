@@ -6,6 +6,7 @@ frappe.ui.form.on("Contract", {
 		if (frm.doc.contract_template) {
 			frappe.call({
 				method: "erpnext.crm.doctype.contract_template.contract_template.get_contract_template",
+				type: "QUERY",
 				args: {
 					template_name: frm.doc.contract_template,
 					doc: frm.doc,

@@ -179,6 +179,7 @@ frappe.ui.form.on("Journal Entry", {
 					company: args.company,
 				},
 				method: "erpnext.accounts.doctype.journal_entry.journal_entry.make_inter_company_journal_entry",
+				type: "GET",
 				callback: function (r) {
 					if (r.message) {
 						var doc = frappe.model.sync(r.message)[0];
@@ -421,6 +422,7 @@ erpnext.accounts.JournalEntry = class JournalEntry extends frappe.ui.form.Contro
 
 		return frappe.call({
 			method: "erpnext.accounts.doctype.journal_entry.journal_entry.get_outstanding",
+			type: "GET",
 			args: { args: args },
 			callback: function (r) {
 				if (r.message) {
@@ -604,6 +606,7 @@ $.extend(erpnext.journal_entry, {
 		} else if (!row.exchange_rate || row.exchange_rate == 1 || row.account_type == "Bank") {
 			frappe.call({
 				method: "erpnext.accounts.doctype.journal_entry.journal_entry.get_exchange_rate",
+				type: "GET",
 				args: {
 					posting_date: frm.doc.posting_date,
 					account: row.account,
@@ -756,6 +759,7 @@ $.extend(erpnext.journal_entry, {
 			const { account_currency, exchange_rate } = d;
 			return frappe.call({
 				method: "erpnext.accounts.doctype.journal_entry.journal_entry.get_account_details_and_party_type",
+				type: "GET",
 				args: {
 					account: d.account,
 					date: frm.doc.posting_date,

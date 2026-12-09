@@ -47,6 +47,7 @@ frappe.ui.form.on("Bank Guarantee", {
 
 			frappe.call({
 				method: "erpnext.accounts.doctype.bank_guarantee.bank_guarantee.get_voucher_details",
+				type: "GET",
 				args: {
 					bank_guarantee_type: frm.doc.bg_type,
 					reference_name: frm.doc.reference_docname,

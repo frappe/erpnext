@@ -50,6 +50,7 @@ class WarrantyClaim(TransactionBase):
 	# end: auto-generated types
 
 	def validate(self):
+		self.set_customer_details()
 		self.warn_if_serial_no_not_delivered_to_customer()
 		if self.status == "Cancelled" and self.has_value_changed("status"):
 			self.validate_no_active_visits()

@@ -2,6 +2,7 @@
 # License: GNU General Public License v3. See license.txt
 
 import json
+from unittest.mock import patch
 
 import frappe
 from frappe.exceptions import ValidationError
@@ -9,7 +10,7 @@ from frappe.utils import cint, flt
 from frappe.utils.data import add_to_date, getdate
 
 from erpnext.accounts.doctype.purchase_invoice.test_purchase_invoice import make_purchase_invoice
-from erpnext.stock.doctype.batch.batch import get_batch_qty
+from erpnext.stock.doctype.batch.batch import get_batch_qty, make_batch
 from erpnext.stock.doctype.item.test_item import make_item
 from erpnext.stock.doctype.purchase_receipt.test_purchase_receipt import make_purchase_receipt
 from erpnext.stock.doctype.serial_and_batch_bundle.serial_and_batch_bundle import (
@@ -281,6 +282,33 @@ class TestBatch(ERPNextTestSuite):
 
 		batches = get_batch_qty(batch_no=batch_1, item_code=item_code, consider_negative_batches=1)
 		self.assertEqual([(d.batch_no, d.qty) for d in batches], [(batch_1, 5)])
+
+	def test_expired_batch_of_serial_item_can_be_transferred(self):
+		item_code = make_item(
+			"_Test Expired Serial Batch Item",
+			{
+				"has_batch_no": 1,
+				"create_new_batch": 1,
+				"batch_number_series": "TEST-EXP-SB-.#####",
+				"has_serial_no": 1,
+				"serial_no_series": "TEST-EXP-SN-.#####",
+			},
+		).name
+		receipt = make_stock_entry(item_code=item_code, target="_Test Warehouse - _TC", qty=2, basic_rate=100)
+		batch_no = get_batch_from_bundle(receipt.items[0].serial_and_batch_bundle)
+		frappe.db.set_value("Batch", batch_no, "expiry_date", add_to_date(getdate(), days=-1))
+
+		transfer = make_stock_entry(
+			item_code=item_code,
+			batch_no=batch_no,
+			qty=2,
+			from_warehouse="_Test Warehouse - _TC",
+			to_warehouse="_Test Warehouse 1 - _TC",
+		)
+		self.assertEqual(
+			get_serial_nos_from_bundle(transfer.items[0].serial_and_batch_bundle),
+			get_serial_nos_from_bundle(receipt.items[0].serial_and_batch_bundle),
+		)
 
 	def test_stock_entry_incoming(self):
 		"""Test batch creation via Stock Entry (Work Order)"""
@@ -1014,6 +1042,19 @@ class TestBatch(ERPNextTestSuite):
 		batch.reload()
 
 		self.assertEqual(getdate(batch.expiry_date), getdate(expiry_date))
+
+	def test_auto_created_batch_reads_item_values_from_cache(self):
+		item_code = make_item(
+			properties={"has_batch_no": 1, "create_new_batch": 1, "batch_number_series": "BCACHE-.###"}
+		).name
+		make_batch(frappe._dict(item=item_code))
+
+		with patch.object(frappe.db, "sql", wraps=frappe.db.sql) as queries:
+			batch_no = make_batch(frappe._dict(item=item_code))
+
+		item_queries = [call for call in queries.call_args_list if "`tabItem`" in str(call.args[0])]
+		self.assertEqual(item_queries, [])
+		self.assertEqual(frappe.db.get_value("Batch", batch_no, "item"), item_code)
 
 	def test_auto_created_batch_expiry_counts_from_receipt_date(self):
 		item_code = make_item(

@@ -8,6 +8,7 @@ from unittest.mock import patch
 
 import frappe
 from frappe import qb
+from frappe.core.doctype.user_permission.test_user_permission import create_user
 from frappe.model.dynamic_links import get_dynamic_link_map
 from frappe.utils import add_days, cint, flt, format_date, getdate, nowdate, today
 
@@ -2089,6 +2090,14 @@ class TestSalesInvoice(ERPNextTestSuite):
 				cr_note.submit()
 				self.assertEqual([d.sales_person for d in cr_note.sales_team], [sales_person])
 
+			with self.subTest("rate adjustment against the invoice is allowed"):
+				debit_note = make_sales_return(si.name)
+				debit_note.is_return = 0
+				debit_note.is_debit_note = 1
+				debit_note.items[0].qty = 1
+				debit_note.save()
+				self.assertEqual([d.sales_person for d in debit_note.sales_team], [sales_person])
+
 			with self.subTest("sales person newly assigned on the return is rejected"):
 				cr_note = make_sales_return(si.name)
 				cr_note.sales_team = []
@@ -3315,6 +3324,62 @@ class TestSalesInvoice(ERPNextTestSuite):
 		]
 
 		check_gl_entries(self, si.name, expected_gle, "2019-01-30")
+
+	@ERPNextTestSuite.change_settings(
+		"Accounts Settings",
+		{"book_deferred_entries_based_on": "Days", "book_deferred_entries_via_journal_entry": 0},
+	)
+	def test_deferred_revenue_with_service_stop_date_in_processed_period(self):
+		deferred_account = create_account(
+			account_name="Deferred Revenue",
+			parent_account="Current Liabilities - _TC",
+			company="_Test Company",
+		)
+
+		item = create_item("_Test Item for Deferred Accounting")
+		item.enable_deferred_revenue = 1
+		item.item_defaults[0].deferred_revenue_account = deferred_account
+		item.no_of_months = 12
+		item.save()
+
+		si = create_sales_invoice(item=item.name, posting_date="2019-01-01", rate=36500, do_not_submit=True)
+		si.items[0].enable_deferred_revenue = 1
+		si.items[0].service_start_date = "2019-01-01"
+		si.items[0].service_end_date = "2019-12-31"
+		si.items[0].deferred_revenue_account = deferred_account
+		si.save()
+		si.submit()
+
+		def process_deferred_accounting(start_date, end_date):
+			frappe.get_doc(
+				doctype="Process Deferred Accounting",
+				posting_date=end_date,
+				start_date=start_date,
+				end_date=end_date,
+				type="Income",
+				company="_Test Company",
+			).submit()
+
+		process_deferred_accounting("2019-01-01", "2019-03-31")
+
+		si.reload()
+		si.items[0].service_stop_date = "2019-03-31"
+		si.save()
+
+		process_deferred_accounting("2019-04-01", "2019-12-31")
+
+		expected_gle = [
+			[deferred_account, 3100.0, 0.0, "2019-01-31"],
+			["Sales - _TC", 0.0, 3100.0, "2019-01-31"],
+			[deferred_account, 2800.0, 0.0, "2019-02-28"],
+			["Sales - _TC", 0.0, 2800.0, "2019-02-28"],
+			[deferred_account, 3100.0, 0.0, "2019-03-31"],
+			["Sales - _TC", 0.0, 3100.0, "2019-03-31"],
+			[deferred_account, 27500.0, 0.0, "2019-04-01"],
+			["Sales - _TC", 0.0, 27500.0, "2019-04-01"],
+		]
+
+		check_gl_entries(self, si.name, expected_gle, "2019-01-31")
 
 	@ERPNextTestSuite.change_settings(
 		"Accounts Settings", {"automatically_process_deferred_accounting_entry": 0}
@@ -5595,6 +5660,82 @@ class TestSalesInvoice(ERPNextTestSuite):
 		self.assertEqual(1, len(advances))
 		self.assertEqual(advances[0].reference_name, pe.name)
 
+		credit_note = create_sales_invoice(qty=-1, is_return=1, debit_to=debtors2, do_not_save=True)
+		credit_note.allocate_advances_automatically = 1
+		credit_note.save()
+		credit_note.set_advances()
+		self.assertFalse(credit_note.advances)
+		credit_note.save()
+		self.assertEqual(credit_note.outstanding_amount, credit_note.grand_total)
+
+	def test_set_advances_needs_read_permission_on_advance_vouchers(self):
+		payment_entry = create_customer_advance()
+		journal_entry = frappe.copy_doc(self.globalTestRecords["Journal Entry"][0])
+		journal_entry.accounts[0].is_advance = "Yes"
+		journal_entry.insert()
+		journal_entry.submit()
+
+		with self.set_user(create_user("advance-sales-user@example.com", "Sales User").name):
+			self.assertRaises(frappe.PermissionError, make_unsaved_invoice("POS Invoice").set_advances)
+
+		with self.set_user(create_user("advance-accounts-user@example.com", "Accounts User").name):
+			invoice = make_unsaved_invoice("Sales Invoice")
+			invoice.set_advances()
+
+		advances = {row.reference_name for row in invoice.advances}
+		self.assertTrue({payment_entry.name, journal_entry.name}.issubset(advances))
+
+	def test_advances_come_only_from_the_invoice_company(self):
+		user = create_user("advance-company-user@example.com", "Accounts User").name
+		frappe.permissions.add_user_permission("Company", "_Test Company", user)
+
+		with self.set_user(user):
+			for debit_to in ("Debtors - TCP1", ["Debtors - _TC", "Debtors - TCP1"]):
+				invoice = make_unsaved_invoice("Sales Invoice", debit_to=debit_to)
+				self.assertRaisesRegex(
+					frappe.ValidationError, "does not belong to company", invoice.set_advances
+				)
+
+			invoice = create_sales_invoice(do_not_save=True)
+			invoice.debit_to = "Debtors - TCP1"
+			invoice.allocate_advances_automatically = 1
+			self.assertRaisesRegex(frappe.ValidationError, "does not belong to company", invoice.insert)
+
+	def test_invoice_clerk_gets_advances_on_save_without_voucher_read(self):
+		from erpnext.selling.doctype.sales_order.sales_order import (
+			make_sales_invoice as make_invoice_from_order,
+		)
+		from erpnext.selling.doctype.sales_order.test_sales_order import make_sales_order
+
+		payment_entry = create_customer_advance()
+		sales_order = make_sales_order()
+		role = "_Test Advance Invoice Clerk"
+		frappe.get_doc({"doctype": "Role", "role_name": role, "desk_access": 1}).insert(
+			ignore_if_duplicate=True
+		)
+		frappe.permissions.add_permission("Sales Invoice", role)
+		for ptype in ("write", "create"):
+			frappe.permissions.update_permission_property("Sales Invoice", role, 0, ptype, 1)
+		self.addCleanup(frappe.clear_cache, doctype="Sales Invoice")
+		user = create_user("advance-invoice-clerk@example.com", "Sales User", role).name
+
+		with self.set_user(user):
+			self.assertFalse(frappe.has_permission("Payment Entry", "read"))
+			self.assertRaises(frappe.PermissionError, make_unsaved_invoice("Sales Invoice").set_advances)
+
+			# rows with nothing allocated are dropped on save, so the total must cover the advance
+			invoice = create_sales_invoice(rate=10000, do_not_save=True)
+			invoice.allocate_advances_automatically = 1
+			invoice.insert()
+
+			mapped_invoice = make_invoice_from_order(
+				sales_order.name,
+				target_doc=frappe.get_doc({"doctype": "Sales Invoice", "allocate_advances_automatically": 1}),
+			)
+
+		for doc in (invoice, mapped_invoice):
+			self.assertIn(payment_entry.name, [row.reference_name for row in doc.advances])
+
 	def test_taxes_merging_from_delivery_note(self):
 		from erpnext.stock.doctype.delivery_note.test_delivery_note import create_delivery_note
 
@@ -6250,6 +6391,100 @@ class TestSalesInvoice(ERPNextTestSuite):
 		self.assertEqual(stock_ledger_entry.qty, 2.0)
 		self.assertEqual(stock_ledger_entry.stock_value_difference, 0.0)
 
+	def test_stand_alone_credit_note_zero_valuation_with_stock(self):
+		item_code = make_item_for_si("_Test Item for Zero Valued Return", {"is_stock_item": 1}).name
+		make_stock_entry(
+			item_code=item_code,
+			target="_Test Warehouse - _TC",
+			qty=10,
+			basic_rate=100,
+			posting_date=add_days(nowdate(), -2),
+		)
+
+		si = create_sales_invoice(
+			item=item_code,
+			qty=-2,
+			rate=300,
+			is_return=1,
+			update_stock=1,
+			allow_zero_valuation_rate=1,
+		)
+
+		self.assertEqual(si.items[0].incoming_rate, 0.0)
+		stock_value_difference = frappe.db.get_value(
+			"Stock Ledger Entry",
+			{"voucher_no": si.name, "item_code": item_code},
+			"stock_value_difference",
+		)
+		self.assertEqual(stock_value_difference, 0.0)
+
+	def test_return_keeps_allow_zero_valuation_rate(self):
+		from erpnext.accounts.doctype.sales_invoice.sales_invoice import make_sales_return
+
+		si = create_sales_invoice(allow_zero_valuation_rate=1)
+		self.assertEqual(make_sales_return(si.name).items[0].allow_zero_valuation_rate, 1)
+
+	def test_stand_alone_credit_note_for_sold_out_batch_uses_batch_rate(self):
+		item_code = "_Test Item for Credit Note Sold Out Batch"
+		make_item_for_si(
+			item_code,
+			{"has_batch_no": 1, "create_new_batch": 1, "batch_number_series": "BATCH-TCNSOB.####"},
+		)
+		se = make_stock_entry(item_code=item_code, target="_Test Warehouse - _TC", qty=10, basic_rate=31.09)
+		batch_no = get_batch_from_bundle(se.items[0].serial_and_batch_bundle)
+		make_stock_entry(item_code=item_code, target="_Test Warehouse - _TC", qty=10, basic_rate=50)
+
+		# sell the whole first batch, then return part of it without a reference to the invoice
+		create_sales_invoice(item=item_code, qty=10, rate=57, update_stock=1, batch_no=batch_no)
+		si = create_sales_invoice(
+			item=item_code, qty=-2, rate=57, is_return=1, update_stock=1, batch_no=batch_no
+		)
+
+		incoming_rate = frappe.db.get_value(
+			"Stock Ledger Entry", {"voucher_type": "Sales Invoice", "voucher_no": si.name}, "incoming_rate"
+		)
+		self.assertEqual(incoming_rate, 31.09)
+
+	def test_stand_alone_credit_note_for_sold_out_batch_follows_ledger_order(self):
+		item_code = "_Test Item for Credit Note Same Time Batch"
+		make_item_for_si(
+			item_code,
+			{"has_batch_no": 1, "create_new_batch": 1, "batch_number_series": "BATCH-TCNSTB.####"},
+		)
+		warehouse = "_Test Warehouse - _TC"
+		posting_date = add_days(today(), -1)
+		se = make_stock_entry(
+			item_code=item_code,
+			target=warehouse,
+			qty=2,
+			basic_rate=10,
+			posting_date=posting_date,
+			posting_time="09:00:00",
+		)
+		batch_no = get_batch_from_bundle(se.items[0].serial_and_batch_bundle)
+
+		# same posting time, submitted in the reverse of the order they were drafted
+		args = {
+			"item_code": item_code,
+			"batch_no": batch_no,
+			"posting_date": posting_date,
+			"posting_time": "10:00:00",
+			"do_not_submit": True,
+		}
+		drafts = [
+			make_stock_entry(source=warehouse, qty=2, **args),
+			make_stock_entry(target=warehouse, qty=1, basic_rate=30, **args),
+			make_stock_entry(source=warehouse, qty=1, **args),
+		]
+		for draft in reversed(drafts):
+			draft.submit()
+
+		# the batch's last outward, in ledger order, went out at (10 + 30) / 2
+		si = create_sales_invoice(
+			item=item_code, qty=-1, rate=57, is_return=1, update_stock=1, batch_no=batch_no
+		)
+		self.assertEqual(si.items[0].incoming_rate, 20)
+
 	def test_stand_alone_credit_note_uses_current_valuation_rate(self):
 		item_code = "_Test Item for Credit Note Current Valuation"
 		make_item_for_si(item_code, {"valuation_method": "FIFO"})
@@ -6611,6 +6846,46 @@ class TestSalesInvoice(ERPNextTestSuite):
 			frappe.ValidationError, "Row #2: Asset .* is already added in another row"
 		):
 			si.insert()
+
+	@ERPNextTestSuite.change_settings(
+		"Selling Settings", {"maintain_same_sales_rate": 1, "maintain_same_rate_action": "Stop"}
+	)
+	@ERPNextTestSuite.change_settings(
+		"Accounts Settings", {"over_billing_allowance": 0, "role_allowed_to_over_bill": None}
+	)
+	def test_rate_adjustment_does_not_bill_order_or_delivery_note(self):
+		"""A rate adjustment on a partly billed delivery leaves the rest billable."""
+		from erpnext.accounts.doctype.sales_invoice.sales_invoice import (
+			make_delivery_note as make_delivery_note_from_invoice,
+		)
+		from erpnext.selling.doctype.sales_order.sales_order import make_delivery_note
+		from erpnext.selling.doctype.sales_order.test_sales_order import make_sales_order
+
+		so = make_sales_order(rate=450, qty=2, po_no="PO-RATE-ADJ")
+		dn = make_delivery_note(so.name)
+		dn.submit()
+		si = make_sales_invoice(dn.name)
+		si.items[0].qty = 1
+		si.submit()
+
+		debit_note = frappe.copy_doc(si)
+		debit_note.is_debit_note = 1
+		debit_note.return_against = si.name
+		debit_note.po_no = None
+		debit_note.items[0].rate = debit_note.items[0].price_list_rate = 50
+		debit_note.items[0].discount_percentage = debit_note.items[0].discount_amount = 0
+		debit_note.submit()
+
+		self.assertFalse(debit_note.items[0].so_detail or debit_note.items[0].dn_detail)
+		self.assertEqual(debit_note.po_no, "PO-RATE-ADJ")
+		self.assertEqual(frappe.db.get_value("Sales Order Item", so.items[0].name, "billed_amt"), 450)
+		self.assertEqual(frappe.db.get_value("Delivery Note Item", dn.items[0].name, "billed_amt"), 450)
+		self.assertRaises(frappe.ValidationError, make_delivery_note_from_invoice, debit_note.name)
+
+		rest = make_sales_invoice(dn.name)
+		self.assertEqual(rest.items[0].qty, 1)
+		rest.submit()
+		self.assertEqual(frappe.db.get_value("Sales Order", so.name, "per_billed"), 100)
 
 
 def make_item_for_si(item_code, properties=None):
@@ -6975,3 +7250,32 @@ def make_recurring_invoice(reference, from_date, to_date):
 	auto_repeat = frappe._dict(frequency="Monthly")
 	new_invoice.run_method("on_recurring", reference_doc=reference, auto_repeat_doc=auto_repeat)
 	return new_invoice.insert()
+
+
+def create_customer_advance():
+	from erpnext.accounts.doctype.payment_entry.test_payment_entry import create_payment_entry
+
+	return create_payment_entry(
+		company="_Test Company",
+		payment_type="Receive",
+		party_type="Customer",
+		party="_Test Customer",
+		paid_from="Debtors - _TC",
+		paid_to="Cash - _TC",
+		paid_amount=500,
+		save=True,
+		submit=True,
+	)
+
+
+def make_unsaved_invoice(doctype, **fields):
+	"""Build an invoice the way a client sends it to `run_doc_method`. `set_advances` allocates against `grand_total`."""
+	return frappe.get_doc(
+		{
+			"doctype": doctype,
+			"company": "_Test Company",
+			"customer": "_Test Customer",
+			"grand_total": 0,
+			**fields,
+		}
+	)

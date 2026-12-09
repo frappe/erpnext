@@ -80,6 +80,20 @@ class TestStockEntry(ERPNextTestSuite):
 		self.load_test_records("Stock Entry")
 		frappe.local.flags.dont_execute_stock_reposts = False
 
+	def test_header_cost_center_is_copied_to_rows(self):
+		item = make_item(properties={"is_stock_item": 1, "valuation_rate": 10}).name
+		entry = make_stock_entry(
+			item_code=item, target="_Test Warehouse - _TC", qty=1, basic_rate=10, do_not_save=True
+		)
+		entry.cost_center = "_Test Cost Center 2 - _TC"
+		entry.items[0].cost_center = None
+		entry.insert()
+		self.assertEqual(entry.items[0].cost_center, "_Test Cost Center 2 - _TC")
+
+		entry.cost_center = "_Test Cost Center - _TC"
+		entry.save()
+		self.assertEqual(entry.items[0].cost_center, "_Test Cost Center 2 - _TC")
+
 	def test_stock_entry_qty(self):
 		item_code = "_Test Item 2"
 		warehouse = "_Test Warehouse - _TC"
@@ -91,6 +105,66 @@ class TestStockEntry(ERPNextTestSuite):
 		se.items[0].qty = 1
 		se.save()
 		self.assertEqual(se.items[0].qty, 1)
+
+	def test_only_secondary_rows_keep_a_bom_secondary_item(self):
+		from unittest.mock import patch
+
+		from erpnext.manufacturing.doctype.production_plan.test_production_plan import make_bom
+		from erpnext.manufacturing.doctype.work_order.test_work_order import make_wo_order_test_record
+		from erpnext.manufacturing.doctype.work_order.work_order import (
+			make_stock_entry as make_work_order_entry,
+		)
+
+		warehouse = "_Test Warehouse - _TC"
+		components = [make_item(properties={"is_stock_item": 1}).name for _ in range(3)]
+		scrap = make_item(properties={"is_stock_item": 1}).name
+		finished = make_item(properties={"is_stock_item": 1}).name
+		bom = make_bom(item=finished, raw_materials=components, scrap_items=[scrap], scrap_qty=10, rate=100)
+		for item in components:
+			make_stock_entry(item_code=item, target=warehouse, qty=10, basic_rate=100)
+
+		work_order = make_wo_order_test_record(
+			production_item=finished, bom_no=bom.name, qty=2, source_warehouse=warehouse
+		)
+		with patch.object(frappe.db, "sql", wraps=frappe.db.sql) as queries:
+			transfer = frappe.get_doc(
+				make_work_order_entry(work_order.name, "Material Transfer for Manufacture", 2)
+			)
+			transfer.insert()
+		transfer.submit()
+
+		self.assertEqual([row.bom_secondary_item for row in transfer.items], [None, None, None])
+		self.assertFalse(
+			[call for call in queries.call_args_list if "tabBOM Secondary Item" in str(call.args[0])]
+		)
+
+		manufacture = frappe.get_doc(make_work_order_entry(work_order.name, "Manufacture", 2))
+		manufacture.insert()
+		self.assertEqual(
+			{row.item_code: row.bom_secondary_item for row in manufacture.items if row.bom_secondary_item},
+			{scrap: bom.secondary_items[0].name},
+		)
+
+	def test_explicit_bom_secondary_item_is_kept_without_a_type(self):
+		entry = frappe.new_doc("Stock Entry")
+		entry.update({"company": "_Test Company", "purpose": "Manufacture"})
+		item_code = make_item(properties={"is_stock_item": 1}).name
+		entry.add_to_stock_entry_detail(
+			{
+				"explicit": {"item_code": item_code, "qty": 1, "bom_secondary_item": "BOM-SECONDARY-ROW"},
+				"row name": {"item_code": item_code, "qty": 1, "name": "WORK-ORDER-ITEM-ROW"},
+				"secondary": {
+					"item_code": item_code,
+					"qty": 1,
+					"name": "BOM-ROW",
+					"secondary_item_type": "Scrap",
+				},
+			}
+		)
+
+		self.assertEqual(
+			[row.bom_secondary_item for row in entry.items], ["BOM-SECONDARY-ROW", None, "BOM-ROW"]
+		)
 
 	def test_material_receipt_without_rate_takes_buying_price_per_stock_uom(self):
 		item_code = make_item(
@@ -1605,6 +1679,9 @@ class TestStockEntry(ERPNextTestSuite):
 				"additional_operating_cost": 1000,
 			}
 		)
+		# no operations, so manufacture needs no job cards
+		work_order.get_items_and_operations_from_bom()
+		work_order.operations = []
 		work_order.insert()
 		work_order.submit()
 
@@ -1768,6 +1845,9 @@ class TestStockEntry(ERPNextTestSuite):
 				"skip_transfer": 1,
 			}
 		)
+		# no operations, so manufacture needs no job cards
+		work_order.get_items_and_operations_from_bom()
+		work_order.operations = []
 		work_order.insert()
 		work_order.submit()
 
@@ -3126,6 +3206,23 @@ class TestStockEntry(ERPNextTestSuite):
 		)
 		self.assertEqual(se.get("items")[0].allow_zero_valuation_rate, 1)
 		self.assertEqual(se.get("items")[0].amount, 0)
+
+	def test_mapped_customer_provided_item_without_rate(self):
+		item_code = "_Test Customer Provided Item Without Rate"
+		create_item(item_code, is_customer_provided_item=1, customer="_Test Customer", is_purchase_item=0)
+		se = make_stock_entry(
+			item_code=item_code,
+			purpose="Material Transfer",
+			qty=1,
+			source="Stores - TCP1",
+			target="Finished Goods - TCP1",
+			do_not_save=True,
+		)
+
+		se.set_missing_values()
+
+		self.assertFalse(se.items[0].allow_zero_valuation_rate)
+		self.assertEqual(se.items[0].basic_rate, 0)
 
 	def test_zero_incoming_rate(self):
 		"""Make sure incoming rate of 0 is allowed while consuming.

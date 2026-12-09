@@ -158,6 +158,7 @@ var get_account_details = function (frm, cdt, cdn) {
 	}
 	frappe.call({
 		method: "erpnext.accounts.doctype.exchange_rate_revaluation.exchange_rate_revaluation.get_account_details",
+		type: "GET",
 		args: {
 			account: row.account,
 			company: frm.doc.company,

@@ -865,7 +865,8 @@ def get_filtered_dimensions(doctype, txt, searchfield, start, page_len, filters,
 
 	for field in searchfields:
 		or_filters.append([field, "LIKE", "%%%s%%" % txt])
-		fields.append(field)
+		if field not in fields:
+			fields.append(field)
 
 	if dimension_filters:
 		if dimension_filters["allow_or_restrict"] == "Allow":

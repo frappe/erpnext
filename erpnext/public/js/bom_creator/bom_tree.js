@@ -189,6 +189,7 @@ export class BomTree {
 		this.bom_rows[bom_no] = null;
 		const { message: rows } = await frappe.call({
 			method: "erpnext.manufacturing.doctype.bom_creator.bom_creator.get_bom_tree",
+			type: "QUERY",
 			args: { bom_no },
 		});
 		this.bom_rows[bom_no] = rows || [];
@@ -546,6 +547,7 @@ export class BomTree {
 			primary_action: async (values) => {
 				const { message: rows } = await frappe.call({
 					method: "erpnext.manufacturing.doctype.bom_creator.bom_creator.get_bom_tree",
+					type: "QUERY",
 					args: values,
 				});
 				dialog.hide();

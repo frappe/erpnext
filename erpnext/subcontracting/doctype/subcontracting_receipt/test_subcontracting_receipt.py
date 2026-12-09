@@ -109,6 +109,37 @@ class TestSubcontractingReceipt(ERPNextTestSuite):
 		scr.submit()
 		self.assertEqual(scr.docstatus, 1)
 
+	def test_receipt_inserted_as_submitted_gets_secondary_items(self):
+		set_backflush_based_on("BOM")
+		fg_item = "Subcontracted Item SA1"
+		make_bom_with_secondary_item(fg_item)
+		sco = get_subcontracting_order(
+			service_items=[
+				{
+					"warehouse": "_Test Warehouse - _TC",
+					"item_code": "Subcontracted Service Item 1",
+					"qty": 10,
+					"rate": 100,
+					"fg_item": fg_item,
+					"fg_item_qty": 10,
+				}
+			]
+		)
+		rm_items = get_rm_items(sco.supplied_items)
+		make_stock_transfer_entry(
+			sco_no=sco.name, rm_items=rm_items, itemwise_details=make_stock_in_entry(rm_items=rm_items)
+		)
+
+		scr = make_subcontracting_receipt(sco.name)
+		# outside tests, the insert adds the secondary rows
+		with patch.object(frappe, "in_test", False):
+			scr.submit()
+
+		secondary_row = next(row for row in scr.items if row.secondary_item_type)
+		self.assertEqual(flt(secondary_row.qty), 5)
+		self.assertTrue(secondary_row.expense_account)
+		self.assertEqual(flt(scr.items[0].rate), 195)
+
 	def test_project_is_carried_over_from_subcontracting_order(self):
 		project = make_project({"project_name": "_Test SCR Project"}).name
 		po = make_subcontracted_purchase_order(project)
@@ -456,6 +487,23 @@ class TestSubcontractingReceipt(ERPNextTestSuite):
 		self.assertEqual(scr.per_returned, 100)
 		self.assertEqual(scr.status, "Return Issued")
 
+	def test_return_of_a_receipt_made_before_v16_without_the_smaller_row_of_an_item(self):
+		fg_item = "Subcontracted Item SA1"
+		bom = make_bom_with_secondary_item(
+			fg_item, secondary_qty=1, secondary_item_types=("Scrap", "Co-Product")
+		)
+		smaller = bom.secondary_items[0]
+		frappe.db.set_value("BOM Secondary Item", smaller.name, {"qty": 0.01, "stock_qty": 0.01})
+		scr = make_receipt_with_secondary_items(fg_item, 2)
+		frappe.db.delete(
+			"Subcontracting Receipt Item", {"parent": scr.name, "bom_secondary_item": smaller.name}
+		)
+		make_secondary_rows_pre_v16(scr.name)
+
+		scr_return = make_partial_return(scr.name, 1)
+
+		self.assertEqual([row.qty for row in scr_return.items], [-1, -1])
+
 	def test_partial_returns_add_up_to_the_received_secondary_qty(self):
 		fg_item = "Subcontracted Item SA1"
 		make_bom_with_secondary_item(fg_item, quantity=3, secondary_qty=2)
@@ -612,6 +660,17 @@ class TestSubcontractingReceipt(ERPNextTestSuite):
 		scr_return.submit()
 
 		self.assertEqual(scr_return.items[0].rate, scr.items[0].rate)
+
+	def test_return_of_a_receipt_without_the_co_product_does_not_return_it(self):
+		scr = make_receipt_with_scrap(co_product_allocation=20, do_not_submit=True)
+		scr.items = [row for row in scr.items if row.secondary_item_type != "Co-Product"]
+		scr.submit()
+
+		scr_return = make_return_doc("Subcontracting Receipt", scr.name)
+		scr_return.save()
+		scr_return.get_secondary_items(recalculate_rate=True)
+
+		self.assertEqual([row.item_code for row in scr_return.items], [row.item_code for row in scr.items])
 
 	def test_return_values_percentage_secondary_items_at_the_receipt_rate(self):
 		scr = make_receipt_with_scrap(co_product_allocation=10)
@@ -6359,6 +6418,9 @@ def make_receipt_with_rejected_qty_and_scrap():
 	scr.items[0].qty = 1
 	scr.items[0].rejected_qty = 1
 	scr.items[0].rejected_warehouse = create_warehouse("_Test Rejected Warehouse Without Secondary Items")
+	scr.save()
+	# tests skip adding secondary items on save
+	scr.get_secondary_items()
 	scr.save()
 	scr.submit()
 

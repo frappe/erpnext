@@ -5,6 +5,7 @@ frappe.ui.form.on("Quality Review", {
 	goal: function (frm) {
 		frappe.call({
 			method: "frappe.client.get",
+			type: "GET",
 			args: {
 				doctype: "Quality Goal",
 				name: frm.doc.goal,

@@ -4,8 +4,10 @@
 import unittest
 from contextlib import contextmanager
 from typing import Any, NewType
+from unittest.mock import patch
 
 import frappe
+import requests
 from frappe import _
 from frappe.core.doctype.report.report import get_report_module_dotted_path
 from frappe.custom.doctype.custom_field.custom_field import create_custom_fields
@@ -183,6 +185,7 @@ class BootStrapTestData:
 		self.make_location()
 		self.make_price_list()
 		self.make_item_price()
+		self.make_currency_exchange()
 		self.make_loyalty_program()
 		self.make_shareholder()
 		self.make_sales_taxes_template()
@@ -2555,6 +2558,38 @@ class BootStrapTestData:
 		]
 		self.make_records(["item_code", "price_list", "price_list_rate"], records)
 
+	def make_currency_exchange(self):
+		"""Seed current-dated USD<->INR rates so foreign-currency documents
+		transacted on ``today()`` resolve an exchange rate deterministically.
+
+		Without this, ``get_exchange_rate`` finds no in-window Currency Exchange
+		record and falls back to an external API that is unreachable in CI,
+		returning ``0`` and breaking tests that create USD documents. The rates
+		mirror the latest values in the Currency Exchange ``test_records`` so
+		cost calculations stay unchanged regardless of which record is picked.
+		"""
+		records = [
+			{
+				"doctype": "Currency Exchange",
+				"date": today(),
+				"from_currency": "USD",
+				"to_currency": "INR",
+				"exchange_rate": 62.9,
+				"for_buying": 1,
+				"for_selling": 1,
+			},
+			{
+				"doctype": "Currency Exchange",
+				"date": today(),
+				"from_currency": "INR",
+				"to_currency": "USD",
+				"exchange_rate": 0.0167,
+				"for_buying": 1,
+				"for_selling": 1,
+			},
+		]
+		self.make_records(["from_currency", "to_currency", "date", "for_buying", "for_selling"], records)
+
 	def make_operation(self):
 		records = [
 			{"doctype": "Operation", "name": "_Test Operation 1", "workstation": "_Test Workstation 1"}
@@ -3015,6 +3050,10 @@ class BootStrapTestData:
 BootStrapTestData()
 
 
+def refuse_network_call(request, **kwargs):
+	raise requests.ConnectionError(f"Tests must not make network calls: {request.url}")
+
+
 class ERPNextTestSuite(unittest.TestCase):
 	@classmethod
 	def registerAs(cls, _as):
@@ -3027,6 +3066,7 @@ class ERPNextTestSuite(unittest.TestCase):
 	@classmethod
 	def setUpClass(cls):
 		cls.globalTestRecords = {}
+		cls.enterClassContext(patch("requests.adapters.HTTPAdapter.send", side_effect=refuse_network_call))
 
 	def tearDown(self):
 		frappe.db.rollback()
