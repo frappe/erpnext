@@ -501,6 +501,29 @@ class TestPlantRun(ERPNextTestSuite):
 		self.assertEqual(get_stock_balance("_Test Ketchup Pre-mix", "_Test Mixer Warehouse - _TC"), 1245)
 		self.assertTrue(PlantRun(work_order.name).get_flow().is_done(1))
 
+	def test_pending_lot_of_a_pending_lot_keeps_the_rest_of_the_materials_in_the_machine(self):
+		stock_ketchup_materials()
+		work_order = make_ketchup_work_order()
+		run_stage(work_order, 180, 150, output_qty=1000, pending_qty=250, stage=1)
+		pending = PlantRun(work_order.name).get_open_job_card(1)
+		with minutes_ago(140):
+			PlantRun(work_order.name).start(pending.name)
+		with minutes_ago(120):
+			PlantRun(work_order.name).produce(pending.name, 170, process_loss_qty=0, pending_qty=80)
+
+		last = PlantRun(work_order.name).get_open_job_card(1)
+		self.assertEqual(
+			(last.for_quantity, last.skip_material_transfer, last.backflush_from_wip_warehouse), (80, 1, 1)
+		)
+		self.assertEqual(
+			{row.item_code: row.required_qty for row in last.items},
+			{"_Test Tomato Paste": 32, "_Test Process Water": 24, "_Test Ketchup Sugar": 24},
+		)
+		self.produce_open_lot(work_order, 1, 100)
+
+		self.assertEqual(get_stock_balance("_Test Tomato Paste", "_Test Mixer Warehouse - _TC"), 0)
+		self.assertTrue(PlantRun(work_order.name).get_flow().is_done(1))
+
 	def test_produce_needs_done_loss_and_pending_to_add_up(self):
 		stock_ketchup_materials()
 		work_order = make_ketchup_work_order()
@@ -558,6 +581,54 @@ class TestPlantRun(ERPNextTestSuite):
 			"Stock Entry Detail", filters={"parent": ("in", consumption)}, pluck="s_warehouse"
 		)
 		self.assertEqual(set(consumed_from), {STORE})
+
+	def test_pending_lot_of_a_skipped_transfer_stage_consumes_the_rest_of_the_materials(self):
+		stock_ketchup_materials()
+		work_order = make_skipped_ketchup_work_order()
+		work_order.skip_transfer = 1
+		work_order.save()
+		with minutes_ago(120):
+			PlantRun(work_order.name).start()
+		job_card = PlantRun(work_order.name).get_open_job_card(1)
+		with minutes_ago(100):
+			PlantRun(work_order.name).produce(job_card.name, 1300, process_loss_qty=0, pending_qty=700)
+
+		pending = PlantRun(work_order.name).get_open_job_card(1)
+		self.assertEqual(
+			(pending.for_quantity, pending.skip_material_transfer, pending.backflush_from_wip_warehouse),
+			(700, 1, 0),
+		)
+		self.assertEqual(
+			{row.item_code: row.required_qty for row in pending.items},
+			{"_Test Tomato Paste": 175, "_Test Process Water": 131.25, "_Test Ketchup Sugar": 131.25},
+		)
+		self.produce_open_lot(work_order, 1, 80)
+
+		consumption = frappe.get_all(
+			"Stock Entry",
+			filters={
+				"work_order": work_order.name,
+				"docstatus": 1,
+				"purpose": "Material Consumption for Manufacture",
+			},
+			pluck="name",
+		)
+		consumed = {}
+		for row in frappe.get_all(
+			"Stock Entry Detail",
+			filters={"parent": ("in", consumption)},
+			fields=["item_code", "s_warehouse", "qty"],
+		):
+			key = (row.item_code, row.s_warehouse)
+			consumed[key] = consumed.get(key, 0) + row.qty
+		self.assertEqual(
+			consumed,
+			{
+				("_Test Tomato Paste", STORE): 500,
+				("_Test Process Water", STORE): 375,
+				("_Test Ketchup Sugar", STORE): 375,
+			},
+		)
 
 	def test_skipped_transfer_run_makes_one_lot_for_each_stage(self):
 		stock_ketchup_materials()
