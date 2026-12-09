@@ -1,15 +1,23 @@
 {
  "add_total_row": 0,
  "creation": "2020-04-17 17:07:56.830358",
+<<<<<<< HEAD
  "disable_prepared_report": 0,
+=======
+ "description": "Work orders with qty to produce, produced and pending qty, planned and actual start and end dates, age and lead time, plus charts by status, age or qty.",
+>>>>>>> 95d1f4b (feat: add descriptions to the most used reports)
  "disabled": 0,
  "docstatus": 0,
  "doctype": "Report",
  "documentation_url": "https://docs.frappe.io/erpnext/work-order-summary",
  "idx": 0,
  "is_standard": "Yes",
+<<<<<<< HEAD
  "letter_head": "Gadgets International",
  "modified": "2020-04-19 16:59:47.979278",
+=======
+ "modified": "2026-12-09 12:00:00.000000",
+>>>>>>> 95d1f4b (feat: add descriptions to the most used reports)
  "modified_by": "Administrator",
  "module": "Manufacturing",
  "name": "Work Order Summary",
