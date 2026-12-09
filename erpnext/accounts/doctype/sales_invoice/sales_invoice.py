@@ -2958,7 +2958,10 @@ def make_delivery_note(source_name, target_doc=None):
 		"Sales Invoice",
 		source_name,
 		{
-			"Sales Invoice": {"doctype": "Delivery Note", "validation": {"docstatus": ["=", 1]}},
+			"Sales Invoice": {
+				"doctype": "Delivery Note",
+				"validation": {"docstatus": ["=", 1], "is_debit_note": ["=", 0]},
+			},
 			"Sales Invoice Item": {
 				"doctype": "Delivery Note Item",
 				"field_map": {
