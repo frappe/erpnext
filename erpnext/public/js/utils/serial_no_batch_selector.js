@@ -394,7 +394,6 @@ erpnext.SerialBatchPackageSelector = class SerialNoBatchBundleUpdate {
 		];
 		table.grid.refresh();
 		this.dialog.refresh_dependency();
-		this.set_batch_range_hint();
 	}
 
 	get_filter_fields() {
@@ -586,6 +585,9 @@ erpnext.SerialBatchPackageSelector = class SerialNoBatchBundleUpdate {
 				fieldtype: "Data",
 				fieldname: "batch_serial_range",
 				label: __("Serial No Range"),
+				description: __(
+					'"SN-01::10" for "SN-01" to "SN-10". Leave empty for the selected rows, or all rows.'
+				),
 			},
 			{
 				fieldtype: "Column Break",
@@ -605,29 +607,6 @@ erpnext.SerialBatchPackageSelector = class SerialNoBatchBundleUpdate {
 			return frappe.utils.get_link_title("Serial No", row.serial_no) || row.serial_no;
 		}
 		return row?.serial_number || "";
-	}
-
-	get_serial_range_example(data) {
-		// e.g. "SN-101::200" for "SN-101" to "SN-200", from the lowest and highest serial no
-		// in the table. Built from the two ends only, so the range is never expanded here.
-		let prefix = null;
-		let low = null;
-		let high = null;
-
-		for (const row of data) {
-			const match = this.get_serial(row).match(/^(.*?)(\d+)$/);
-			if (!match || (prefix !== null && match[1] !== prefix)) return null;
-
-			prefix = match[1];
-			const end = { serial: match[0], digits: match[2], number: cint(match[2]) };
-			if (!low || end.number < low.number) low = end;
-			if (!high || end.number > high.number) high = end;
-		}
-
-		// The range format needs both ends to have the same number of digits
-		if (!low || low.digits.length !== high.digits.length) return null;
-
-		return { example: `${low.serial}::${high.digits}`, first: low.serial, last: high.serial };
 	}
 
 	get_serial_nos_in_range(text) {
@@ -650,28 +629,6 @@ erpnext.SerialBatchPackageSelector = class SerialNoBatchBundleUpdate {
 	get_rows_in_range(data, text) {
 		const serial_nos = new Set(this.get_serial_nos_in_range(text));
 		return data.filter((row) => serial_nos.has(this.get_serial(row)));
-	}
-
-	set_batch_range_hint() {
-		// Same style as the "Serial No Range" field, built from the serial nos in the table
-		const field = this.dialog.fields_dict.batch_serial_range;
-		if (!field) return;
-
-		const esc = frappe.utils.escape_html;
-		const range = this.get_serial_range_example(this.dialog.fields_dict.entries.df.data || []);
-
-		let description = __("Leave empty for the selected rows, or all rows.");
-		if (range) {
-			description = __('"{0}" for "{1}" to "{2}". {3}', [
-				esc(range.example),
-				esc(range.first),
-				esc(range.last),
-				description,
-			]);
-		}
-
-		field.$input?.attr("placeholder", range?.example || "");
-		field.set_description(description);
 	}
 
 	get_rows_for_batch() {
@@ -702,7 +659,6 @@ erpnext.SerialBatchPackageSelector = class SerialNoBatchBundleUpdate {
 		this.dialog.set_value("serial_no_range", "");
 		this.dialog.set_value("upload_serial_nos", "");
 		this.dialog.refresh_dependency();
-		this.set_batch_range_hint();
 
 		frappe.show_alert({
 			message: __("Serial Nos added. Assign a Batch No to the rows, then click {0}.", [
@@ -1045,6 +1001,5 @@ erpnext.SerialBatchPackageSelector = class SerialNoBatchBundleUpdate {
 		}
 
 		this.dialog.refresh_dependency();
-		this.set_batch_range_hint();
 	}
 };
