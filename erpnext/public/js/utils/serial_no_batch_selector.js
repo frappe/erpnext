@@ -607,6 +607,9 @@ erpnext.SerialBatchPackageSelector = class SerialNoBatchBundleUpdate {
 		table.df.data = serial_nos.map((serial_number) => ({ serial_number, qty: 1 }));
 		table.grid.refresh();
 		this.dialog.set_value("enter_manually", 0);
+		// The rows now hold these serial nos; clear the inputs so they are not staged again.
+		this.dialog.set_value("serial_no_range", "");
+		this.dialog.set_value("upload_serial_nos", "");
 		this.dialog.refresh_dependency();
 
 		frappe.show_alert({
@@ -630,7 +633,7 @@ erpnext.SerialBatchPackageSelector = class SerialNoBatchBundleUpdate {
 			if (from_row < 1 || from_row > to_row || to_row > data.length) {
 				frappe.throw(
 					__('Invalid Row Range {0}. Use "1::50" format, between 1 and {1}.', [
-						row_range.bold(),
+						frappe.utils.escape_html(row_range).bold(),
 						data.length,
 					])
 				);
@@ -661,8 +664,14 @@ erpnext.SerialBatchPackageSelector = class SerialNoBatchBundleUpdate {
 		});
 
 		this.dialog.fields_dict.entries.grid.refresh();
+
+		// Batch names can be hashes; show the user-facing batch number.
+		const batch_label = frappe.utils.get_link_title("Batch", batch_no) || batch_no;
 		frappe.show_alert({
-			message: __("Batch {0} applied to {1} row(s)", [batch_no.bold(), rows.length]),
+			message: __("Batch {0} applied to {1} row(s)", [
+				frappe.utils.escape_html(batch_label).bold(),
+				rows.length,
+			]),
 			indicator: "green",
 		});
 	}
