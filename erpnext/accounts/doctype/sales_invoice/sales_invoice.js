@@ -115,7 +115,11 @@ erpnext.accounts.SalesInvoiceController = class SalesInvoiceController extends (
 				cur_frm.page.set_inner_btn_group_as_primary(__("Create"));
 			}
 
-			if (cint(doc.update_stock) != 1 && frappe.model.can_create("Delivery Note")) {
+			if (
+				cint(doc.update_stock) != 1 &&
+				!doc.is_debit_note &&
+				frappe.model.can_create("Delivery Note")
+			) {
 				// show Make Delivery Note button only if Sales Invoice is not created from Delivery Note
 				var from_delivery_note = false;
 				from_delivery_note = cur_frm.doc.items.some(function (item) {
