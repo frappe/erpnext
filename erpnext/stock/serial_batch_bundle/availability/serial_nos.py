@@ -16,6 +16,8 @@ from erpnext.stock.serial_batch_bundle.availability.reservations import (
 )
 from erpnext.stock.serial_batch_bundle.bundle_entries import parse_serial_nos
 
+MIN_PAGE_LENGTH = 500
+
 
 def get_available_serial_nos(kwargs):
 	from erpnext.stock.utils import get_combine_datetime
@@ -88,6 +90,12 @@ def get_available_serial_nos(kwargs):
 		ignore_serial_nos.extend(kwargs.get("ignore_serial_nos"))
 
 	ignore_serial_nos = list(set(ignore_serial_nos))
+	if not set_batch_filter(filters, kwargs):
+		return []
+
+	if kwargs.get("posting_datetime") and cint(kwargs.qty) and not has_serial_no_filter(kwargs):
+		return get_serial_nos_in_stock_on(filters, fields, order_by, kwargs, ignore_serial_nos)
+
 	if kwargs.get("posting_datetime"):
 		time_based_serial_nos = get_serial_nos_based_on_posting_date(kwargs, ignore_serial_nos)
 
@@ -111,10 +119,35 @@ def get_available_serial_nos(kwargs):
 	elif kwargs.get("serial_nos"):
 		filters["name"] = ("in", kwargs.get("serial_nos"))
 
-	if not set_batch_filter(filters, kwargs):
+	return get_serial_nos_based_on_filters(filters, fields, order_by, kwargs)
+
+
+def has_serial_no_filter(kwargs) -> bool:
+	return bool(kwargs.get("serial_nos") or kwargs.get("serial_no"))
+
+
+def get_serial_nos_in_stock_on(filters, fields, order_by, kwargs, ignore_serial_nos) -> list:
+	"""First `qty` serial nos in `order_by` order that were in stock at `posting_datetime`."""
+	qty = cint(kwargs.qty)
+	ledgers = get_stock_ledgers_for_serial_nos(kwargs)
+	if not ledgers:
 		return []
 
-	return get_serial_nos_based_on_filters(filters, fields, order_by, kwargs)
+	picked, start, page_length = [], 0, max(qty, MIN_PAGE_LENGTH)
+	while len(picked) < qty:
+		page = get_serial_nos_based_on_filters(
+			filters, fields, order_by, frappe._dict(kwargs, qty=page_length), start=start
+		)
+		if not page:
+			break
+
+		page_kwargs = frappe._dict(kwargs, serial_nos=[d.serial_no for d in page], check_serial_nos=True)
+		in_stock = set(get_in_stock_serial_nos(ledgers, page_kwargs, ignore_serial_nos))
+		picked.extend(d for d in page if d.serial_no in in_stock)
+		start += page_length
+		page_length *= 2
+
+	return picked[:qty]
 
 
 def get_reserved_serial_nos_in_stock(filters, fields, order_by, kwargs, reserved_serial_nos) -> list:
@@ -148,19 +181,19 @@ def get_batch_expiry_date_column(serial_no):
 	return frappe.qb.from_(batch).select(batch.expiry_date).where(batch.name == serial_no.batch_no)
 
 
-def get_serial_nos_based_on_filters(filters, fields, order_by, kwargs):
+def get_serial_nos_based_on_filters(filters, fields, order_by, kwargs, start=0):
 	doctype = frappe.qb.DocType("Serial No")
 
 	order_by_column = getattr(doctype, order_by)
-	query = frappe.qb.from_(doctype).limit(cint(kwargs.qty) or 10000000).for_update()
+	query = frappe.qb.from_(doctype).limit(cint(kwargs.qty) or 10000000).offset(start).for_update()
 
 	if kwargs.based_on == "LIFO":
-		query = query.orderby(order_by_column, order=frappe.query_builder.Order.desc)
+		query = query.orderby(order_by_column, doctype.name, order=frappe.query_builder.Order.desc)
 	elif kwargs.based_on == "Expiry":
 		expiry_date = Coalesce(get_batch_expiry_date_column(doctype), doctype.amc_expiry_date, "9999-12-31")
-		query = query.orderby(expiry_date).orderby(doctype.creation)
+		query = query.orderby(expiry_date).orderby(doctype.creation).orderby(doctype.name)
 	else:
-		query = query.orderby(order_by_column)
+		query = query.orderby(order_by_column).orderby(doctype.name)
 
 	for key, value in filters.items():
 		column = getattr(doctype, key)
@@ -214,9 +247,11 @@ def get_non_expired_batches(batches):
 
 
 def get_serial_nos_based_on_posting_date(kwargs, ignore_serial_nos):
-	serial_nos = Counter()
-	data = get_stock_ledgers_for_serial_nos(kwargs)
+	return get_in_stock_serial_nos(get_stock_ledgers_for_serial_nos(kwargs), kwargs, ignore_serial_nos)
 
+
+def get_in_stock_serial_nos(data, kwargs, ignore_serial_nos):
+	serial_nos = Counter()
 	bundle_wise_serial_nos = get_bundle_wise_serial_nos(data, kwargs)
 	for d in data:
 		if d.serial_and_batch_bundle:
