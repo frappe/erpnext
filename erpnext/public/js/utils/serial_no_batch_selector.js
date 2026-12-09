@@ -622,11 +622,12 @@ erpnext.SerialBatchPackageSelector = class SerialNoBatchBundleUpdate {
 		const row_range = (this.dialog.get_value("batch_row_range") || "").trim();
 
 		if (row_range) {
-			const parts = row_range.split("::").map((d) => cint(d.trim()));
-			const from_row = parts[0];
-			const to_row = parts.length > 1 ? parts[1] : from_row;
+			// Accept only "N" or "N::M" with whole row numbers
+			const match = row_range.match(/^(\d+)\s*(?:::\s*(\d+))?$/);
+			const from_row = match ? cint(match[1]) : 0;
+			const to_row = match ? cint(match[2] || match[1]) : 0;
 
-			if (!from_row || !to_row || from_row > to_row || to_row > data.length) {
+			if (from_row < 1 || from_row > to_row || to_row > data.length) {
 				frappe.throw(
 					__('Invalid Row Range {0}. Use "1::50" format, between 1 and {1}.', [
 						row_range.bold(),
