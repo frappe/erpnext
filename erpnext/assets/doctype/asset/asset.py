@@ -447,7 +447,7 @@ class Asset(AccountsController):
 			self.asset_category = frappe.get_cached_value("Item", self.item_code, "asset_category")
 
 		if self.item_code and not self.get("finance_books"):
-			finance_books = get_item_details(self.item_code, self.asset_category, self.net_purchase_amount)
+			finance_books = get_finance_books_from_category(self.asset_category, self.net_purchase_amount)
 			self.set("finance_books", finance_books)
 
 		if self.asset_owner == "Company" and not self.asset_owner_company:
@@ -1333,7 +1333,17 @@ def get_item_details(
 	asset_category: str,
 	net_purchase_amount: float,
 ):
-	frappe.has_permission("Asset Category", "read", asset_category, throw=True)
+	# the rule link search uses: other companies' account rows don't hide the category
+	if not frappe.get_list("Asset Category", filters={"name": asset_category}, pluck="name", limit=1):
+		frappe.throw(
+			_("You do not have permission to access Asset Category {0}").format(frappe.bold(asset_category)),
+			frappe.PermissionError,
+		)
+
+	return get_finance_books_from_category(asset_category, net_purchase_amount)
+
+
+def get_finance_books_from_category(asset_category, net_purchase_amount):
 	asset_category_doc = frappe.get_cached_doc("Asset Category", asset_category)
 	books = []
 	for d in asset_category_doc.finance_books:
