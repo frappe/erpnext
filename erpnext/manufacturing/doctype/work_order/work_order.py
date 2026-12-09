@@ -121,6 +121,7 @@ class WorkOrder(Document):
 		batch_size: DF.Float
 		bom_no: DF.Link
 		company: DF.Link
+		complete_work_order_based_on: DF.Literal["Manufactured Qty + Process Loss Qty", "Manufactured Qty"]
 		corrective_operation_cost: DF.Currency
 		description: DF.SmallText | None
 		disassembled_qty: DF.Float
@@ -204,6 +205,16 @@ class WorkOrder(Document):
 		if self.bom_no:
 			if based_on := frappe.get_cached_value("BOM", self.bom_no, "backflush_based_on"):
 				self.set_onload("backflush_raw_materials_based_on", based_on)
+
+	@property
+	def target_qty(self):
+		if self.complete_work_order_based_on == "Manufactured Qty":
+			return flt(self.qty) + flt(self.process_loss_qty)
+		return flt(self.qty)
+
+	def get_required_qty_for_target(self, required_qty):
+		extra_qty = self.target_qty - flt(self.qty)
+		return flt(required_qty) + flt(required_qty) * extra_qty / flt(self.qty)
 
 	@property
 	def secondary_items(self):
@@ -314,6 +325,7 @@ class WorkOrder(Document):
 		self.validate_qty()
 		self.validate_transfer_against()
 		self.validate_operations()
+		self.set_complete_work_order_based_on()
 		self.status = self.get_status()
 		self.validate_workstation_type()
 		self.clear_reserve_stock_if_disabled()
@@ -908,7 +920,7 @@ class WorkOrder(Document):
 
 				precision = frappe.get_precision("Work Order", "produced_qty")
 				total_qty = flt(self.produced_qty, precision) + flt(self.process_loss_qty, precision)
-				if flt(total_qty, precision) >= flt(self.qty, precision):
+				if flt(total_qty, precision) >= flt(self.target_qty, precision):
 					status = "Completed"
 		else:
 			status = "Cancelled"
@@ -916,7 +928,7 @@ class WorkOrder(Document):
 		if self.skip_transfer and self.produced_qty:
 			precision = frappe.get_precision("Work Order", "produced_qty")
 			total_qty = flt(self.produced_qty, precision) + flt(self.process_loss_qty, precision)
-			if flt(self.qty, precision) > flt(total_qty, precision):
+			if flt(self.target_qty, precision) > flt(total_qty, precision):
 				status = "In Process"
 
 		if status != "Completed":
@@ -1047,7 +1059,7 @@ class WorkOrder(Document):
 			if purpose == "Material Transfer for Manufacture":
 				allowance_percentage = transfer_extra_percentage or overproduction_percentage
 
-			completed_qty = self.qty + (allowance_percentage / 100 * self.qty)
+			completed_qty = self.target_qty + (allowance_percentage / 100 * self.qty)
 			qty_to_validate = qty + flt(self.process_loss_qty) if purpose == "Manufacture" else qty
 			precision = self.precision(fieldname)
 			if flt(qty_to_validate, precision) > flt(completed_qty, precision):
@@ -1091,7 +1103,7 @@ class WorkOrder(Document):
 			"Manufacturing Settings", "transfer_extra_materials_percentage"
 		)
 
-		allowed_qty = flt(self.qty) + flt(flt(self.qty) * flt(transfer_extra_materials_percentage) / 100)
+		allowed_qty = self.target_qty + flt(flt(self.qty) * flt(transfer_extra_materials_percentage) / 100)
 
 		actual_qty = flt(self.material_transferred_for_manufacturing) + flt(self.additional_transferred_qty)
 
@@ -2097,6 +2109,12 @@ class WorkOrder(Document):
 			if d.time_in_mins <= 0:
 				frappe.throw(_("Operation Time must be greater than 0 for Operation {0}").format(d.operation))
 
+	def set_complete_work_order_based_on(self):
+		based_on = frappe.db.get_single_value("Manufacturing Settings", "complete_work_order_based_on")
+		if self.operations or based_on != "Manufactured Qty":
+			based_on = "Manufactured Qty + Process Loss Qty"
+		self.complete_work_order_based_on = based_on
+
 	def update_required_items(self):
 		"""
 		update bin reserved_qty_for_production
@@ -2400,8 +2418,7 @@ class WorkOrder(Document):
 			flt(transferred_items.get(item_code) or 0) / required_qty
 			for item_code, required_qty in required_by_item.items()
 		)
-		min_fraction = min(min_fraction, 1.0)
-		material_transferred = max(min_fraction * flt(self.qty), sum_fg_completed_qty)
+		material_transferred = max(min(min_fraction * flt(self.qty), self.target_qty), sum_fg_completed_qty)
 		self.db_set(
 			"material_transferred_for_manufacturing",
 			flt(material_transferred, self.precision("material_transferred_for_manufacturing")),
@@ -2507,7 +2524,7 @@ class WorkOrder(Document):
 				continue
 
 			pending = flt(
-				get_allowed_transfer_qty(required_by_item[item_code])
+				get_allowed_transfer_qty(required_by_item[item_code], self)
 				- flt(transferred.get(item_code))
 				- flt(requested.get(item_code))
 				- flt(picked.get(item_code)),
@@ -3808,12 +3825,13 @@ def distribute_over_rows(rows, qty_by_item):
 	return qty_by_row
 
 
-def get_allowed_transfer_qty(required_qty):
-	"""Required qty plus the Transfer Extra Materials Percentage allowance."""
+def get_allowed_transfer_qty(required_qty, work_order=None):
+	"""Required qty for the Work Order's target qty, plus the Transfer Extra Materials Percentage allowance."""
 	extra_pct = flt(
 		frappe.db.get_single_value("Manufacturing Settings", "transfer_extra_materials_percentage")
 	)
-	return flt(required_qty) + flt(required_qty) * extra_pct / 100
+	target_qty = work_order.get_required_qty_for_target(required_qty) if work_order else flt(required_qty)
+	return target_qty + flt(required_qty) * extra_pct / 100
 
 
 def split_item_qty(rows, qty, qty_by_row):
@@ -3877,11 +3895,14 @@ def qty_against_sales_order(wo, plan_item):
 	"""Good output a Work Order counts against its Sales Order, after recorded or planned process loss."""
 	loss_percentage = IfNull(plan_item.process_loss_percentage, 0)
 	planned_loss_qty = wo.qty * loss_percentage / 100
-	loss_qty = (
-		Case().when(wo.process_loss_qty > planned_loss_qty, wo.process_loss_qty).else_(planned_loss_qty)
-	)
+	recorded_loss_qty = counted_process_loss_qty(wo)
+	loss_qty = Case().when(recorded_loss_qty > planned_loss_qty, recorded_loss_qty).else_(planned_loss_qty)
 	output_qty = Case().when(wo.produced_qty > wo.qty - loss_qty, wo.produced_qty).else_(wo.qty - loss_qty)
 	return Case().when(wo.status == "Closed", wo.produced_qty).else_(output_qty)
+
+
+def counted_process_loss_qty(wo):
+	return Case().when(wo.complete_work_order_based_on == "Manufactured Qty", 0).else_(wo.process_loss_qty)
 
 
 def validate_status_change(work_order, status, allowed_statuses):
