@@ -1532,15 +1532,15 @@ def get_party_advance_accounts(
 		frappe.throw(_("Party Type must be Customer or Supplier"))
 
 	company = filters.get("company")
+	currencies = {
+		filters.get("party_currency"),
+		frappe.get_cached_value("Company", company, "default_currency"),
+	}
 	if account := filters.get("account"):
-		currencies = [frappe.get_cached_value("Account", account, "account_currency")]
-	else:
-		currencies = [
-			filters.get("party_currency"),
-			frappe.get_cached_value("Company", company, "default_currency"),
-		]
+		# both accounts of the row must share a currency, which must itself be an allowed one
+		currencies &= {frappe.get_cached_value("Account", account, "account_currency")}
 
-	currencies = [currency for currency in currencies if currency]
+	currencies = sorted(currency for currency in currencies if currency)
 	if not currencies:
 		return []
 
