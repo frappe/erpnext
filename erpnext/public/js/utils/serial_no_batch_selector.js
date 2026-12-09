@@ -61,10 +61,6 @@ erpnext.SerialBatchPackageSelector = class SerialNoBatchBundleUpdate {
 		await this.set_initial_entries(qty);
 
 		this.dialog.show();
-		this.dialog.fields_dict.batch_row_range?.$input?.on(
-			"input",
-			frappe.utils.debounce(() => this.update_batch_range_field(), 200)
-		);
 		this.$scan_btn = this.dialog.$wrapper.find(".link-btn");
 		this.$scan_btn.css("display", "inline");
 	}
@@ -398,7 +394,7 @@ erpnext.SerialBatchPackageSelector = class SerialNoBatchBundleUpdate {
 		];
 		table.grid.refresh();
 		this.dialog.refresh_dependency();
-		this.update_batch_range_field();
+		this.set_batch_range_hint();
 	}
 
 	get_filter_fields() {
@@ -588,10 +584,8 @@ erpnext.SerialBatchPackageSelector = class SerialNoBatchBundleUpdate {
 			},
 			{
 				fieldtype: "Data",
-				fieldname: "batch_row_range",
-				label: __("Row Numbers"),
-				description: this.get_row_numbers_hint(),
-				onchange: () => this.update_batch_range_field(),
+				fieldname: "batch_serial_range",
+				label: __("Serial No Range"),
 			},
 			{
 				fieldtype: "Column Break",
@@ -605,6 +599,80 @@ erpnext.SerialBatchPackageSelector = class SerialNoBatchBundleUpdate {
 		];
 	}
 
+	get_serial(row) {
+		return row?.serial_no || row?.serial_number || "";
+	}
+
+	get_serial_range_example(data) {
+		// e.g. "SN62837-101::200" from the first and last serial no in the table
+		const first = this.get_serial(data[0]);
+		const end = this.get_serial(data[data.length - 1]).match(/(\d+)$/)?.[1];
+		return /\d$/.test(first) && end ? `${first}::${end}` : "";
+	}
+
+	get_serial_nos_in_range(text) {
+		// Same format as the "Serial No Range" field: "SN-01::10" for "SN-01" to "SN-10".
+		// A single serial no is also accepted.
+		if (!text.includes("::")) return [text];
+
+		// Check the range first: get_serial_range fails on reversed ranges, and a typo
+		// like "::99999999" would generate a huge list while typing.
+		const [start = "", end = ""] = text.split("::");
+		const start_int = parseInt(start.substring(start.length - end.length));
+		const end_int = parseInt(end);
+		if (isNaN(start_int) || isNaN(end_int) || end_int < start_int || end_int - start_int >= 100000) {
+			return [];
+		}
+
+		return erpnext.stock.utils.get_serial_range(text, "::") || [];
+	}
+
+	get_rows_in_range(data, text) {
+		const serial_nos = new Set(this.get_serial_nos_in_range(text));
+		return data.filter((row) => serial_nos.has(this.get_serial(row)));
+	}
+
+	set_batch_range_hint() {
+		// Same style as the "Serial No Range" field, built from the serial nos in the table
+		const field = this.dialog.fields_dict.batch_serial_range;
+		if (!field) return;
+
+		const esc = frappe.utils.escape_html;
+		const example = this.get_serial_range_example(this.dialog.fields_dict.entries.df.data || []);
+		const serial_nos = example ? erpnext.stock.utils.get_serial_range(example, "::") || [] : [];
+
+		let description = __("Leave empty for the selected rows, or all rows.");
+		if (serial_nos.length) {
+			description = __('"{0}" for "{1}" to "{2}". {3}', [
+				esc(example),
+				esc(serial_nos[0]),
+				esc(serial_nos[serial_nos.length - 1]),
+				description,
+			]);
+		}
+
+		field.$input?.attr("placeholder", example);
+		field.set_description(description);
+	}
+
+	get_rows_for_batch() {
+		const data = this.dialog.fields_dict.entries.df.data || [];
+		const text = (this.dialog.get_value("batch_serial_range") || "").trim();
+
+		if (text) {
+			const rows = this.get_rows_in_range(data, text);
+			if (!rows.length) {
+				frappe.throw(
+					__("No Serial Nos in the table match {0}.", [frappe.utils.escape_html(text).bold()])
+				);
+			}
+			return rows;
+		}
+
+		const selected = this.dialog.fields_dict.entries.grid.get_selected_children();
+		return selected.length ? selected : data;
+	}
+
 	add_serial_rows_for_batch(serial_nos) {
 		// Show the entered serial nos as rows so batches can be assigned before saving.
 		const table = this.dialog.fields_dict.entries;
@@ -615,7 +683,7 @@ erpnext.SerialBatchPackageSelector = class SerialNoBatchBundleUpdate {
 		this.dialog.set_value("serial_no_range", "");
 		this.dialog.set_value("upload_serial_nos", "");
 		this.dialog.refresh_dependency();
-		this.update_batch_range_field();
+		this.set_batch_range_hint();
 
 		frappe.show_alert({
 			message: __("Serial Nos added. Assign a Batch No to the rows, then click {0}.", [
@@ -623,217 +691,6 @@ erpnext.SerialBatchPackageSelector = class SerialNoBatchBundleUpdate {
 			]),
 			indicator: "blue",
 		});
-	}
-
-	get_row_numbers_hint() {
-		return __(
-			'Row numbers from the table below, not Serial Nos. e.g. "1::50" = rows 1 to 50. Leave empty for the selected rows, or all rows.'
-		);
-	}
-
-	parse_row_numbers(row_range, total_rows) {
-		// Accept only "N" or "N::M" with whole row numbers within the table
-		const match = row_range.match(/^(\d+)\s*(?:::\s*(\d+))?$/);
-		const from_row = match ? cint(match[1]) : 0;
-		const to_row = match ? cint(match[2] || match[1]) : 0;
-
-		if (from_row < 1 || from_row > to_row || to_row > total_rows) {
-			return null;
-		}
-
-		return { from_row, to_row };
-	}
-
-	get_serial(row) {
-		return row?.serial_no || row?.serial_number || "";
-	}
-
-	get_serial_pattern(data) {
-		// e.g. SN62837-101 ... SN62837-200 -> { prefix: "SN62837-", from: 101, to: 200 }.
-		// Returns null when the serial nos do not share a prefix followed by a number.
-		if (!data.length) return null;
-
-		let prefix = null;
-		const numbers = [];
-		for (const row of data) {
-			const match = this.get_serial(row).match(/^(.*?)(\d+)$/);
-			if (!match || (prefix !== null && match[1] !== prefix)) return null;
-			prefix = match[1];
-			numbers.push(cint(match[2]));
-		}
-
-		const from = Math.min(...numbers);
-		const to = Math.max(...numbers);
-		return {
-			prefix,
-			from,
-			to,
-			first_serial: this.get_serial(data[numbers.indexOf(from)]),
-			last_serial: this.get_serial(data[numbers.indexOf(to)]),
-		};
-	}
-
-	get_serial_number(row, pattern) {
-		return cint(this.get_serial(row).slice(pattern.prefix.length));
-	}
-
-	parse_serial_range(text, pattern) {
-		// Accept "101::150", "101", or full serial nos like "SN62837-101::SN62837-150"
-		const parts = text.split("::").map((part) => {
-			part = part.trim();
-			if (part.toLowerCase().startsWith(pattern.prefix.toLowerCase())) {
-				part = part.slice(pattern.prefix.length);
-			}
-			return part;
-		});
-
-		if (parts.length > 2 || parts.some((part) => !/^\d+$/.test(part))) return null;
-
-		const from = cint(parts[0]);
-		const to = cint(parts[1] ?? parts[0]);
-		return from <= to ? { from, to } : null;
-	}
-
-	get_rows_in_serial_range(data, range, pattern) {
-		return data.filter((row) => {
-			const number = this.get_serial_number(row, pattern);
-			return number >= range.from && number <= range.to;
-		});
-	}
-
-	update_batch_range_field() {
-		// Use serial nos when they share a prefix (type only the numbers), else row numbers
-		const field = this.dialog.fields_dict.batch_row_range;
-		if (!field) return;
-
-		const data = this.dialog.fields_dict.entries.df.data || [];
-		const pattern = this.get_serial_pattern(data);
-		if (!pattern) {
-			field.set_label(__("Row Numbers"));
-			field.$input?.attr("placeholder", "1::50");
-			return this.update_row_numbers_preview();
-		}
-
-		const esc = frappe.utils.escape_html;
-		const prefix = esc(pattern.prefix);
-		const available =
-			data.length > 1
-				? __("Available: {0} to {1}.", [
-						esc(pattern.first_serial).bold(),
-						esc(pattern.last_serial).bold(),
-				  ])
-				: __("Available: {0}.", [esc(this.get_serial(data[0])).bold()]);
-
-		field.set_label(__("Serial Nos"));
-		field.$input?.attr("placeholder", `${pattern.from}::${pattern.to}`);
-
-		const text = (field.$input?.val() ?? this.dialog.get_value("batch_row_range") ?? "").trim();
-		let description = __(
-			"{0} Type the numbers after {1}, e.g. {2}. Leave empty for the selected rows, or all rows.",
-			[available, prefix.bold(), `${pattern.from}::${pattern.to}`]
-		);
-
-		if (text) {
-			const range = this.parse_serial_range(text, pattern);
-			const rows = range ? this.get_rows_in_serial_range(data, range, pattern) : [];
-
-			if (!range) {
-				description = __("Type the numbers after {0}, e.g. {1}. {2}", [
-					prefix.bold(),
-					`${pattern.from}::${pattern.to}`,
-					available,
-				]);
-			} else if (!rows.length) {
-				description = __("No Serial Nos in this range. {0}", [available]);
-			} else if (rows.length === 1) {
-				description = __("{0} (1 Serial No)", [esc(this.get_serial(rows[0])).bold()]);
-			} else {
-				const numbers = rows.map((row) => this.get_serial_number(row, pattern));
-				const first = rows[numbers.indexOf(Math.min(...numbers))];
-				const last = rows[numbers.indexOf(Math.max(...numbers))];
-				description = __("{0} → {1} ({2} Serial Nos)", [
-					esc(this.get_serial(first)).bold(),
-					esc(this.get_serial(last)).bold(),
-					rows.length,
-				]);
-			}
-		}
-
-		field.set_description(description);
-	}
-
-	update_row_numbers_preview() {
-		// Show which serial nos the entered row numbers cover
-		const field = this.dialog.fields_dict.batch_row_range;
-		if (!field) return;
-
-		const data = this.dialog.fields_dict.entries.df.data || [];
-		const row_range = (field.$input?.val() ?? this.dialog.get_value("batch_row_range") ?? "").trim();
-		let description = this.get_row_numbers_hint();
-
-		if (row_range) {
-			const range = this.parse_row_numbers(row_range, data.length);
-			const serial = (row) => frappe.utils.escape_html(row?.serial_no || row?.serial_number || "");
-
-			if (!range) {
-				const beyond_table = (row_range.match(/\d+/g) || []).some((n) => cint(n) > data.length);
-				description = beyond_table
-					? __('Only {0} rows in the table. Enter row numbers between 1 and {0}, e.g. "1::50".', [
-							data.length,
-					  ])
-					: __('Enter row numbers between 1 and {0}, e.g. "1::50".', [data.length]);
-			} else if (range.from_row === range.to_row) {
-				description = __("Row {0}: {1}", [range.from_row, serial(data[range.from_row - 1]).bold()]);
-			} else {
-				description = __("Rows {0} to {1}: {2} → {3} ({4} Serial Nos)", [
-					range.from_row,
-					range.to_row,
-					serial(data[range.from_row - 1]).bold(),
-					serial(data[range.to_row - 1]).bold(),
-					range.to_row - range.from_row + 1,
-				]);
-			}
-		}
-
-		field.set_description(description);
-	}
-
-	get_rows_for_batch() {
-		const data = this.dialog.fields_dict.entries.df.data || [];
-		const row_range = (this.dialog.get_value("batch_row_range") || "").trim();
-
-		if (row_range) {
-			const pattern = this.get_serial_pattern(data);
-			if (pattern) {
-				const serial_range = this.parse_serial_range(row_range, pattern);
-				const rows = serial_range ? this.get_rows_in_serial_range(data, serial_range, pattern) : [];
-				if (!rows.length) {
-					frappe.throw(
-						__("No Serial Nos match {0}. Available: {1} to {2}.", [
-							frappe.utils.escape_html(row_range).bold(),
-							frappe.utils.escape_html(pattern.first_serial),
-							frappe.utils.escape_html(pattern.last_serial),
-						])
-					);
-				}
-				return rows;
-			}
-
-			const range = this.parse_row_numbers(row_range, data.length);
-			if (!range) {
-				frappe.throw(
-					__(
-						'Invalid Row Numbers {0}. Enter row numbers from the table, between 1 and {1}, e.g. "1::50".',
-						[frappe.utils.escape_html(row_range).bold(), data.length]
-					)
-				);
-			}
-
-			return data.slice(range.from_row - 1, range.to_row);
-		}
-
-		const selected = this.dialog.fields_dict.entries.grid.get_selected_children();
-		return selected.length ? selected : data;
 	}
 
 	apply_batch_to_rows() {
@@ -1169,6 +1026,6 @@ erpnext.SerialBatchPackageSelector = class SerialNoBatchBundleUpdate {
 		}
 
 		this.dialog.refresh_dependency();
-		this.update_batch_range_field();
+		this.set_batch_range_hint();
 	}
 };
