@@ -7,7 +7,7 @@ from frappe.model.docstatus import DocStatus
 from frappe.model.document import Document
 from frappe.query_builder import Tuple
 from frappe.query_builder.functions import Abs, Max, Sum
-from frappe.utils import flt, getdate
+from frappe.utils import flt, fmt_money, getdate
 
 from erpnext.accounts.doctype.bank_clearance.bank_clearance import set_clearance_date
 
@@ -212,7 +212,12 @@ class BankTransaction(Document):
 			)
 
 			if allocable_amount < 0:
-				frappe.throw(_("Voucher {0} is over-allocated by {1}").format(allocable_amount))
+				frappe.throw(
+					_("Voucher {0} is over-allocated by {1}").format(
+						frappe.bold(payment_entry.payment_entry),
+						frappe.bold(fmt_money(abs(allocable_amount), currency=self.currency)),
+					)
+				)
 
 			if remaining_amount <= 0:
 				self.remove(payment_entry)
