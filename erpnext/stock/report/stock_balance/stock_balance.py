@@ -868,11 +868,8 @@ def filter_items_with_no_transactions(
 				"project",
 				"stock_uom",
 				"company",
-<<<<<<< HEAD
 				"opening_fifo_queue",
-=======
 				"val_rate",
->>>>>>> 8a2f71a (refactor(stock): skip valuation rate with the other unrounded keys)
 			]:
 				continue
 
