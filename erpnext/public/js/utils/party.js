@@ -11,9 +11,31 @@ erpnext.utils.get_party_account_currency = function (party, company) {
 	return party.default_currency || erpnext.get_currency(company);
 };
 
-erpnext.utils.get_party_advance_account_currencies = function (party, company) {
-	// the server allows advance accounts in the billing currency or in the company currency
-	return [...new Set([party.default_currency, erpnext.get_currency(company)].filter(Boolean))];
+erpnext.utils.get_party_advance_account_currencies = function (frm, row) {
+	// the server allows advance accounts in the billing currency or in the company currency,
+	// and in the currency of the row's account once one is set
+	const account_currency = row.account && frm.party_account_currencies?.[row.account];
+	if (account_currency) return [account_currency];
+
+	return [...new Set([frm.doc.default_currency, erpnext.get_currency(row.company)].filter(Boolean))];
+};
+
+erpnext.utils.load_party_account_currencies = function (frm) {
+	frm.party_account_currencies ??= {};
+	const accounts = [...new Set((frm.doc.accounts || []).map((row) => row.account).filter(Boolean))].filter(
+		(account) => !frm.party_account_currencies[account]
+	);
+	if (!accounts.length) return;
+
+	frappe.db
+		.get_list("Account", {
+			filters: { name: ["in", accounts] },
+			fields: ["name", "account_currency"],
+			limit: accounts.length,
+		})
+		.then((rows) => {
+			rows.forEach((row) => (frm.party_account_currencies[row.name] = row.account_currency));
+		});
 };
 
 erpnext.utils.get_party_details = function (frm, method, args, callback) {

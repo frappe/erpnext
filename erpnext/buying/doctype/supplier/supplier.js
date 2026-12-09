@@ -28,10 +28,7 @@ frappe.ui.form.on("Supplier", {
 					root_type: "Asset",
 					company: d.company,
 					is_group: 0,
-					account_currency: [
-						"in",
-						erpnext.utils.get_party_advance_account_currencies(doc, d.company),
-					],
+					account_currency: ["in", erpnext.utils.get_party_advance_account_currencies(frm, d)],
 				},
 			};
 		});
@@ -79,6 +76,8 @@ frappe.ui.form.on("Supplier", {
 	},
 
 	refresh: function (frm) {
+		erpnext.utils.load_party_account_currencies(frm);
+
 		if (frappe.defaults.get_default("supp_master_name") != "Naming Series") {
 			frm.toggle_display("naming_series", false);
 		} else {
@@ -227,5 +226,13 @@ frappe.ui.form.on("Supplier", {
 			primary_action_label: __("Create Link"),
 		});
 		dialog.show();
+	},
+});
+
+frappe.ui.form.on("Party Account", {
+	account(frm) {
+		if (frm.doctype === "Supplier") {
+			erpnext.utils.load_party_account_currencies(frm);
+		}
 	},
 });
