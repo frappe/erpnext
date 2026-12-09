@@ -826,6 +826,44 @@ class TestRepostItemValuation(ERPNextTestSuite, StockTestMixin):
 			(0, -400),
 		)
 
+	def test_repost_clears_stale_outgoing_rate_on_stock_entry(self):
+		for valuation_method, transfer_value in (("Moving Average", 800), ("FIFO", 1200)):
+			with self.subTest(valuation_method=valuation_method):
+				item = self.make_item(properties={"valuation_method": valuation_method}).name
+				make_stock_entry(
+					item_code=item,
+					target="_Test Warehouse - _TC",
+					qty=10,
+					rate=100,
+					posting_date=add_days(today(), -3),
+				)
+				transfer = make_stock_entry(
+					item_code=item,
+					source="_Test Warehouse - _TC",
+					target="_Test Warehouse 1 - _TC",
+					qty=4,
+					posting_date=add_days(today(), -1),
+				)
+				outward = {"voucher_no": transfer.name, "actual_qty": ("<", 0), "is_cancelled": 0}
+				frappe.db.set_value("Stock Ledger Entry", outward, "outgoing_rate", 100)
+
+				make_stock_entry(
+					item_code=item,
+					target="_Test Warehouse - _TC",
+					qty=10,
+					rate=300,
+					posting_date=add_days(today(), -4),
+				)
+
+				self.assertSLEs(
+					transfer,
+					[
+						{"warehouse": "_Test Warehouse - _TC", "stock_value_difference": -transfer_value},
+						{"warehouse": "_Test Warehouse 1 - _TC", "stock_value_difference": transfer_value},
+					],
+				)
+				self.assertEqual(frappe.db.get_value("Stock Ledger Entry", outward, "outgoing_rate"), 0)
+
 	def test_recalculate_stock_entry_additional_cost_updates_all_incoming_rows(self):
 		from erpnext.stock.stock_ledger import update_entries_after
 
