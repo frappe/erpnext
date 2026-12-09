@@ -1452,8 +1452,17 @@ class TestSerialandBatchBundle(FrappeTestCase):
 
 		make_batch_nos(item_code, batch_nos)
 		self.assertTrue(frappe.db.exists("Batch", batch_id))
-		use_batchwise_valuation = frappe.db.get_value("Batch", batch_id, "use_batchwise_valuation")
-		self.assertEqual(use_batchwise_valuation, 1)
+		batch = frappe.db.get_value(
+			"Batch",
+			batch_id,
+			["use_batchwise_valuation", "item_name", "stock_uom", "manufacturing_date"],
+			as_dict=True,
+		)
+		item_details = frappe.db.get_value("Item", item_code, ["item_name", "stock_uom"], as_dict=True)
+		self.assertEqual(batch.use_batchwise_valuation, 1)
+		self.assertEqual(batch.item_name, item_details.item_name)
+		self.assertEqual(batch.stock_uom, item_details.stock_uom)
+		self.assertIsNone(batch.manufacturing_date)
 
 		batch_id = "TEST-BATTCCH-VAL-00001"
 		batch_nos = [{"batch_no": batch_id, "qty": 1}]
