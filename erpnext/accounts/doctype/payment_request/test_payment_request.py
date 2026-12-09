@@ -178,6 +178,17 @@ class TestPaymentRequest(FrappeTestCase):
 		self.assertEqual(pr.reference_name, so_inr.name)
 		self.assertEqual(pr.currency, "INR")
 
+		pr_doc = frappe.get_doc("Payment Request", pr.name)
+		pr_doc.message = "{{ frappe.db.get_value('User', 'Administrator', 'name') }}"
+		self.assertRaisesRegex(frappe.ValidationError, "cannot be used in", pr_doc.save)
+		pr_doc.message = (
+			"{{ doc.items[0].get_formatted('rate', namespace(doctype='Sales Invoice', name='x', "
+			"parenttype='Sales Invoice', parent='x', get={'parenttype': 'Sales Invoice', 'parent': 'x'}.get)) }}"
+		)
+		with patch.object(frappe.db, "get_value", wraps=frappe.db.get_value) as get_value:
+			pr_doc.get_message()
+		self.assertNotIn(("Sales Invoice", "x", "currency"), [c.args[:3] for c in get_value.call_args_list])
+
 		conversion_rate = get_exchange_rate("USD", "INR")
 
 		si_usd = create_sales_invoice(currency="USD", conversion_rate=conversion_rate)
