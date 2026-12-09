@@ -553,15 +553,13 @@ erpnext.SerialBatchPackageSelector = class SerialNoBatchBundleUpdate {
 	}
 
 	can_bulk_assign_batch() {
-		// Only for inward: outgoing serial nos already belong to a batch.
+		// outgoing serial nos already belong to a batch
 		return (
 			this.item.has_serial_no && this.item.has_batch_no && this.item?.type_of_transaction !== "Outward"
 		);
 	}
 
 	get_bulk_batch_fields(depends_on) {
-		// Lets the user pick a batch once and apply it to many serial no rows
-		// instead of selecting the same batch on every row.
 		return [
 			{
 				fieldtype: "Section Break",
@@ -585,7 +583,7 @@ erpnext.SerialBatchPackageSelector = class SerialNoBatchBundleUpdate {
 			},
 			{
 				fieldtype: "Data",
-				fieldname: "batch_serial_range",
+				fieldname: "bulk_serial_no_range",
 				label: __("Serial No Range"),
 				description: __(
 					'"SN-01::10" for "SN-01" to "SN-10". Leave empty for the selected rows, or all rows.'
@@ -603,12 +601,12 @@ erpnext.SerialBatchPackageSelector = class SerialNoBatchBundleUpdate {
 		];
 	}
 
-	get_serial(row) {
-		// The serial no as the user sees it: the Serial No name can be a hash, so prefer its title
-		if (row?.serial_no) {
+	get_serial_number(row) {
+		// Serial No names can be hashes: return the number the user sees
+		if (row.serial_no) {
 			return frappe.utils.get_link_title("Serial No", row.serial_no) || row.serial_no;
 		}
-		return row?.serial_number || "";
+		return row.serial_number || "";
 	}
 
 	get_rows_in_range(data, range) {
@@ -617,18 +615,18 @@ erpnext.SerialBatchPackageSelector = class SerialNoBatchBundleUpdate {
 			? erpnext.stock.utils.get_serial_range(range, "::") || []
 			: [range];
 		const in_range = new Set(serial_nos.map((serial_no) => serial_no.toLowerCase()));
-		return data.filter((row) => in_range.has(this.get_serial(row).toLowerCase()));
+		return data.filter((row) => in_range.has(this.get_serial_number(row).toLowerCase()));
 	}
 
 	get_rows_for_batch() {
-		const data = this.dialog.fields_dict.entries.df.data || [];
-		const text = (this.dialog.get_value("batch_serial_range") || "").trim();
+		const data = this.dialog.fields_dict.entries.df.data;
+		const range = (this.dialog.get_value("bulk_serial_no_range") || "").trim();
 
-		if (text) {
-			const rows = this.get_rows_in_range(data, text);
+		if (range) {
+			const rows = this.get_rows_in_range(data, range);
 			if (!rows.length) {
 				frappe.throw(
-					__("No Serial Nos in the table match {0}.", [frappe.utils.escape_html(text).bold()])
+					__("No Serial Nos in the table match {0}.", [frappe.utils.escape_html(range).bold()])
 				);
 			}
 			return rows;
@@ -638,20 +636,19 @@ erpnext.SerialBatchPackageSelector = class SerialNoBatchBundleUpdate {
 		return selected.length ? selected : data;
 	}
 
-	add_serial_rows_for_batch(serial_nos) {
-		// Show the entered serial nos as rows so batches can be assigned before saving.
+	stage_serial_nos(serial_nos) {
+		// show the serial nos as rows, so that batches can be assigned before saving
 		const table = this.dialog.fields_dict.entries;
 		table.df.data = serial_nos.map((serial_number) => ({ serial_number, qty: 1 }));
 		table.grid.refresh();
 		this.dialog.set_value("enter_manually", 0);
-		// The rows now hold these serial nos; clear the inputs so they are not staged again.
+		// the rows hold the serial nos now
 		this.dialog.set_value("serial_no_range", "");
 		this.dialog.set_value("upload_serial_nos", "");
-		this.dialog.refresh_dependency();
 
 		frappe.show_alert({
-			message: __("Serial Nos added. Assign a Batch No to the rows, then click {0}.", [
-				this.dialog.get_primary_btn().text().trim(),
+			message: __("Serial Nos added. Assign a Batch No to the rows if needed, then click {0}.", [
+				this.dialog.primary_action_label,
 			]),
 			indicator: "blue",
 		});
@@ -664,23 +661,22 @@ erpnext.SerialBatchPackageSelector = class SerialNoBatchBundleUpdate {
 		}
 
 		const rows = this.get_rows_for_batch();
-		if (!rows?.length) {
+		if (!rows.length) {
 			frappe.throw(__("Please add at least one Serial No"));
 		}
 
 		rows.forEach((row) => {
 			row.batch_no = batch_no;
-			// Same as picking the batch on the row: the selected batch replaces any typed batch number.
+			// as on the row: a selected batch replaces a typed batch number
 			delete row.batch_number;
 		});
 
 		this.dialog.fields_dict.entries.grid.refresh();
 
-		// Batch names can be hashes; show the user-facing batch number.
-		const batch_label = frappe.utils.get_link_title("Batch", batch_no) || batch_no;
+		const batch_number = frappe.utils.get_link_title("Batch", batch_no) || batch_no;
 		frappe.show_alert({
 			message: __("Batch {0} applied to {1} row(s)", [
-				frappe.utils.escape_html(batch_label).bold(),
+				frappe.utils.escape_html(batch_number).bold(),
 				rows.length,
 			]),
 			indicator: "green",
@@ -846,7 +842,7 @@ erpnext.SerialBatchPackageSelector = class SerialNoBatchBundleUpdate {
 				.filter(Boolean);
 
 			if (serial_nos.length && this.can_bulk_assign_batch()) {
-				this.add_serial_rows_for_batch(serial_nos);
+				this.stage_serial_nos(serial_nos);
 				return;
 			}
 
@@ -988,7 +984,5 @@ erpnext.SerialBatchPackageSelector = class SerialNoBatchBundleUpdate {
 		if (this.dialog.fields_dict.entries.df.data?.length) {
 			this.dialog.set_value("enter_manually", 0);
 		}
-
-		this.dialog.refresh_dependency();
 	}
 };
