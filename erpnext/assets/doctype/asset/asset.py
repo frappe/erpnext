@@ -129,14 +129,15 @@ class Asset(AccountsController):
 		self.validate_precision()
 		self.validate_linked_purchase_docs()
 		self.set_purchase_doc_row_item()
+		self.set_missing_values()
 		self.validate_asset_values()
 		self.validate_opening_accumulated_depreciation()
 		self.validate_asset_and_reference()
 		self.validate_item()
 		self.validate_cost_center()
-		self.set_missing_values()
 		self.validate_gross_and_purchase_amount()
 		self.validate_finance_books()
+		self.sync_salvage_values()
 
 		if not self.split_from:
 			self.prepare_depreciation_data()
@@ -385,6 +386,36 @@ class Asset(AccountsController):
 					_("Row #{}: Finance Book should not be empty since you're using multiple.").format(d.idx),
 					title=_("Missing Finance Book"),
 				)
+
+	def sync_salvage_values(self):
+		"""Derive salvage percentage or expected value from the other when only one changed, as the form does."""
+		if self.split_from or not self.calculate_depreciation or not flt(self.gross_purchase_amount):
+			return
+
+		before = self.get_doc_before_save()
+		purchase_amount_changed = self.has_value_changed("gross_purchase_amount")
+		precision = self.precision("gross_purchase_amount")
+		for row in self.finance_books:
+			previous = before and next((d for d in before.finance_books if d.name == row.name), None)
+			value_changed = _has_changed(row, previous, "expected_value_after_useful_life")
+			percentage_changed = _has_changed(row, previous, "salvage_value_percentage")
+			if value_changed and percentage_changed:
+				continue
+
+			# Same operation order as asset.js, so a form recalculation rounds alike
+			value_from_percentage = flt(
+				flt(self.gross_purchase_amount) * (flt(row.salvage_value_percentage) / 100), precision
+			)
+			if (
+				value_changed
+				and flt(row.expected_value_after_useful_life, precision) != value_from_percentage
+			):
+				row.salvage_value_percentage = flt(
+					flt(row.expected_value_after_useful_life) * 100 / flt(self.gross_purchase_amount),
+					row.precision("salvage_value_percentage"),
+				)
+			elif percentage_changed or (purchase_amount_changed and flt(row.salvage_value_percentage)):
+				row.expected_value_after_useful_life = value_from_percentage
 
 	def validate_category(self):
 		non_depreciable_category = frappe.db.get_value(
@@ -1363,6 +1394,11 @@ def make_asset_movement(assets, purpose=None):
 
 	if asset_movement.get("assets"):
 		return asset_movement.as_dict()
+
+
+def _has_changed(row, previous, fieldname):
+	"""A new row counts as changed from zero."""
+	return flt(previous.get(fieldname) if previous else 0) != flt(row.get(fieldname))
 
 
 def is_cwip_accounting_enabled(asset_category):

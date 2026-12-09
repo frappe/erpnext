@@ -193,7 +193,7 @@ class WorkOrder(Document):
 		):
 			self.set_required_items(reset_only_qty=len(self.get("required_items")))
 		else:
-			self.set_rate_for_edited_items()
+			self.set_details_for_edited_items()
 
 		self.set_required_item_amounts()
 		self.validate_operations_sequence()
@@ -238,6 +238,9 @@ class WorkOrder(Document):
 
 	def sync_operations_with_bom(self, previous):
 		if previous is None:
+			# never filled from the BOM, as the API and reports can leave it; the form fills both tables
+			if not self.operations and not self.required_items:
+				self.set_work_order_operations()
 			return
 
 		if previous.bom_no != self.bom_no or previous.use_multi_level_bom != self.use_multi_level_bom:
@@ -380,6 +383,10 @@ class WorkOrder(Document):
 			self.wip_warehouse = frappe.db.get_single_value("Manufacturing Settings", "default_wip_warehouse")
 		if not self.fg_warehouse:
 			self.fg_warehouse = self.get_default_fg_warehouse()
+		if not self.scrap_warehouse:
+			self.scrap_warehouse = frappe.db.get_single_value(
+				"Manufacturing Settings", "default_scrap_warehouse"
+			)
 
 	def get_default_fg_warehouse(self):
 		return (
@@ -425,9 +432,8 @@ class WorkOrder(Document):
 			self.precision("total_operating_cost"),
 		)
 
-	@staticmethod
-	def set_operation_cost(d, job_card_costs):
-		if not d.hour_rate and d.workstation:
+	def set_operation_cost(self, d, job_card_costs):
+		if d.workstation and (not d.hour_rate or self.has_stale_hour_rate(d)):
 			d.hour_rate = get_hour_rate(d.workstation)
 
 		d.planned_operating_cost = flt(
@@ -437,6 +443,14 @@ class WorkOrder(Document):
 		if actual_cost is None:
 			actual_cost = flt(d.hour_rate) * (flt(d.actual_operation_time) / 60.0)
 		d.actual_operating_cost = flt(actual_cost, d.precision("actual_operating_cost"))
+
+	def has_stale_hour_rate(self, row):
+		"""Workstation changed but the hour rate did not, e.g. through the API."""
+		before = self.get_doc_before_save()
+		previous = before and before.get("operations", {"name": row.name})
+		return bool(previous) and (
+			previous[0].workstation != row.workstation and flt(previous[0].hour_rate) == flt(row.hour_rate)
+		)
 
 	def get_job_card_operating_costs(self):
 		if self.docstatus != 1 or not self.get("operations"):
@@ -740,12 +754,7 @@ class WorkOrder(Document):
 	def on_submit(self):
 		self.validate_warehouse()
 
-		if self.production_plan and frappe.db.exists(
-			"Production Plan Item Reference", {"parent": self.production_plan}
-		):
-			self.update_work_order_qty_in_combined_so()
-		else:
-			self.update_work_order_qty_in_so()
+		self.update_work_order_qty_in_sales_orders()
 
 		self.update_ordered_qty()
 		self.update_reserved_qty_for_production()
@@ -760,12 +769,7 @@ class WorkOrder(Document):
 		self.on_close_or_cancel()
 
 	def on_close_or_cancel(self):
-		if self.production_plan and frappe.db.exists(
-			"Production Plan Item Reference", {"parent": self.production_plan}
-		):
-			self.update_work_order_qty_in_combined_so()
-		else:
-			self.update_work_order_qty_in_so()
+		self.update_work_order_qty_in_sales_orders()
 
 		self.update_completed_qty_in_material_request()
 		self.update_planned_qty()
@@ -1154,6 +1158,20 @@ class WorkOrder(Document):
 			else:
 				doc.update_raw_material_bin_qty({d.item_code for d in self.required_items})
 
+	def update_work_order_qty_in_sales_orders(self):
+		# a plan row that kept its Sales Order has no references
+		has_own_order = self.production_plan_item and frappe.db.get_value(
+			"Production Plan Item", self.production_plan_item, "sales_order"
+		)
+		if (
+			not has_own_order
+			and self.production_plan
+			and frappe.db.exists("Production Plan Item Reference", {"parent": self.production_plan})
+		):
+			self.update_work_order_qty_in_combined_so()
+		else:
+			self.update_work_order_qty_in_so()
+
 	def update_work_order_qty_in_so(self):
 		if (not self.sales_order and not self.sales_order_item) or self.production_plan_sub_assembly_item:
 			return
@@ -1177,7 +1195,9 @@ class WorkOrder(Document):
 			"Sales Order Item",
 			self.sales_order_item,
 			"work_order_qty",
-			flt(work_order_qty / total_bundle_qty, 2),
+			flt(
+				work_order_qty / total_bundle_qty, frappe.get_precision("Sales Order Item", "work_order_qty")
+			),
 		)
 
 	def get_work_order_qty_against_sales_order(self):
@@ -1563,17 +1583,19 @@ class WorkOrder(Document):
 
 			self.set_available_qty()
 
-	def set_rate_for_edited_items(self):
-		"""Fetch rate afresh for rows whose item was added or changed by hand."""
+	def set_details_for_edited_items(self):
+		"""Fetch item details and rate afresh for rows whose item was added or changed by hand."""
 		previous = self.get_doc_before_save()
-		previous_items = {d.name: d.item_code for d in previous.required_items} if previous else {}
+		previous_rows = {d.name: d for d in previous.required_items} if previous else {}
 		bom_items = get_bom_items_as_dict(self.bom_no, self.company, fetch_exploded=self.use_multi_level_bom)
-		edited_rows = [d for d in self.get("required_items") if is_edited_item(d, previous_items, bom_items)]
+		edited_rows = [d for d in self.get("required_items") if is_edited_item(d, previous_rows, bom_items)]
 		if not edited_rows:
 			return
 
 		bom_doc = frappe.get_cached_doc("BOM", self.bom_no)
 		for d in edited_rows:
+			if d.item_code:
+				set_item_details(d, previous_rows.get(d.name))
 			d.rate = flt(get_raw_material_rate(d, self, bom_doc), d.precision("rate"))
 
 	def set_required_item_amounts(self):
@@ -2030,10 +2052,22 @@ def get_raw_material_rate(args, wo_doc, bom_doc):
 	return rate * flt(bom_doc.conversion_rate or 1)
 
 
-def is_edited_item(row, previous_items, bom_items):
-	if row.name in previous_items:
-		return previous_items[row.name] != row.item_code
-	return not row.rate or row.item_code not in bom_items
+def set_item_details(row, previous_row):
+	details = frappe.get_cached_value(
+		"Item",
+		row.item_code,
+		["item_name", "description", "allow_alternative_item", "include_item_in_manufacturing"],
+		as_dict=True,
+	)
+	# details the form fetched for the new item are kept, the user may have changed its checks
+	if row.item_name != details.item_name or (previous_row and previous_row.item_name == row.item_name):
+		row.update(details)
+
+
+def is_edited_item(row, previous_rows, bom_items):
+	if row.name in previous_rows:
+		return previous_rows[row.name].item_code != row.item_code
+	return not row.rate or not row.item_name or row.item_code not in bom_items
 
 
 def get_template_rm_item(wo_doc, item_code):

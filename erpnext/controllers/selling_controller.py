@@ -152,12 +152,14 @@ class SellingController(StockController):
 				party_address=self.customer_address,
 				shipping_address=self.shipping_address_name,
 				company_address=self.get("company_address"),
+				contact_person=self.get("contact_person"),
 			)
 			if not self.meta.get_field("sales_team"):
 				party_details.pop("sales_team")
 			if self.get("sales_partner"):
 				party_details.pop("commission_rate", None)
 			self.update_if_missing(party_details)
+			self.set_contact_details()
 
 		elif lead:
 			from erpnext.crm.doctype.lead.lead import get_lead_details
@@ -354,7 +356,7 @@ class SellingController(StockController):
 			if name:
 				sources.setdefault(doctype, set()).add(name)
 
-		if self.get("is_return"):
+		if self.get("is_return") or self.get("is_debit_note"):
 			add(self.doctype, self.get("return_against"))
 		add(self.doctype, self.get("amended_from"))
 
@@ -699,6 +701,10 @@ class SellingController(StockController):
 				# set incoming rate as zero for stand-lone credit note with expired batch
 				d.incoming_rate = 0
 
+			elif is_standalone and d.get("allow_zero_valuation_rate") and not d.incoming_rate:
+				# stand-alone credit note received at zero value on purpose
+				d.incoming_rate = 0
+
 			elif not self.get("return_against") or (
 				get_valuation_method(d.item_code) == "Moving Average"
 				and self.get("is_return")
@@ -716,7 +722,7 @@ class SellingController(StockController):
 
 				if (
 					not d.incoming_rate
-					or (self.is_new() and not is_standalone)
+					or ((self.is_new() or self.docstatus == 1) and not is_standalone)
 					or self.is_internal_transfer()
 					or (
 						get_valuation_method(d.item_code) == "Moving Average"
@@ -972,7 +978,7 @@ class SellingController(StockController):
 		check_list, chk_dupl_itm = [], []
 		if cint(frappe.db.get_single_value("Selling Settings", "allow_multiple_items")):
 			return
-		if self.doctype == "Sales Invoice" and self.is_consolidated:
+		if self.doctype == "Sales Invoice" and (self.is_consolidated or self.is_debit_note):
 			return
 		if self.doctype == "POS Invoice":
 			return
@@ -1046,7 +1052,7 @@ class SellingController(StockController):
 		if not self.get("is_internal_customer") and any(d.get("target_warehouse") for d in items):
 			msg = _("Target Warehouse is set for some items but the customer is not an internal customer.")
 			msg += " " + _("This {} will be treated as material transfer.").format(_(self.doctype))
-			frappe.msgprint(msg, title="Internal Transfer", alert=True)
+			frappe.msgprint(msg, alert=True)
 
 	def validate_items(self):
 		# validate items to see if they have is_sales_item enabled

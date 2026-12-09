@@ -2472,6 +2472,25 @@ class TestJobCard(FrappeTestCase):
 		)
 
 	@change_settings("Manufacturing Settings", {"disable_capacity_planning": 1})
+	def test_job_card_inserted_without_items_gets_them(self):
+		workstation = make_jc_review_workstation()
+		operation = make_jc_review_operation(workstation)
+		raw_material = make_jc_review_item()
+		wo = make_jc_review_work_order(
+			make_jc_review_item(),
+			[{"item_code": raw_material, "qty": 1, "operation": operation}],
+			[{"operation": operation, "workstation": workstation, "time_in_mins": 60}],
+			transfer_material_against="Job Card",
+		)
+		job_card = reinsert_jc_review_job_card_without_items(get_jc_review_job_cards(wo.name)[0])
+
+		job_card.reload()
+		self.assertEqual(
+			[(row.item_code, row.stock_uom, row.item_group) for row in job_card.items],
+			[(raw_material, "Nos", "Products")],
+		)
+
+	@change_settings("Manufacturing Settings", {"disable_capacity_planning": 1})
 	def test_job_card_with_materials_partly_transferred_cannot_be_submitted(self):
 		workstation = make_jc_review_workstation()
 		operation = make_jc_review_operation(workstation)
@@ -2497,6 +2516,31 @@ class TestJobCard(FrappeTestCase):
 		job_card.reload()
 		job_card.append("time_logs", jc_review_log("2031-03-07 08:00:00", 60, 10))
 		self.assertRaisesRegex(frappe.ValidationError, "Materials needs to be transferred", job_card.submit)
+
+	@change_settings("Manufacturing Settings", {"disable_capacity_planning": 1})
+	def test_job_card_with_lowered_required_qty_can_be_submitted_after_its_transfer(self):
+		workstation = make_jc_review_workstation()
+		operation = make_jc_review_operation(workstation)
+		raw_material = make_jc_review_item()
+		make_stock_entry(item_code=raw_material, target="_Test Warehouse - _TC", qty=10, basic_rate=100)
+
+		wo = make_jc_review_work_order(
+			make_jc_review_item(),
+			[{"item_code": raw_material, "qty": 3, "operation": operation}],
+			[{"operation": operation, "workstation": workstation, "time_in_mins": 60}],
+			qty=1,
+			transfer_material_against="Job Card",
+		)
+		job_card = get_jc_review_job_cards(wo.name)[0]
+		job_card.items[0].required_qty = 2
+		job_card.save()
+		frappe.get_doc(make_stock_entry_from_jc(job_card.name)).submit()
+
+		job_card.reload()
+		job_card.append("time_logs", jc_review_log("2031-03-07 08:00:00", 60, 1))
+		job_card.submit()
+
+		self.assertEqual(job_card.docstatus, 1)
 
 	@change_settings("Manufacturing Settings", {"disable_capacity_planning": 1})
 	def test_job_card_with_fractional_material_can_be_submitted_after_full_transfer(self):
@@ -2920,6 +2964,34 @@ class TestJobCard(FrappeTestCase):
 		self.assertEqual(stock_entry.process_loss_qty, 2)
 		self.assertEqual([row.qty for row in stock_entry.items if row.item_code == "JC Loss Scrap"], [3])
 
+	@change_settings(
+		"Manufacturing Settings",
+		{"backflush_raw_materials_based_on": "BOM", "overproduction_percentage_for_work_order": 100},
+	)
+	def test_overproduction_past_job_card_qty_gets_no_job_card_scrap_items(self):
+		stock_entry = self.make_job_card_scrap_entry(completed_qty=10)
+		stock_entry.submit()
+		overproduction = frappe.get_doc(
+			make_stock_entry_for_work_order(stock_entry.work_order, "Manufacture", 1)
+		)
+		self.assertFalse([row for row in overproduction.items if row.item_code == "JC Loss Scrap"])
+
+	@change_settings(
+		"Manufacturing Settings",
+		{"backflush_raw_materials_based_on": "BOM", "overproduction_percentage_for_work_order": 100},
+	)
+	def test_overproduction_gets_only_the_job_card_scrap_items_left(self):
+		stock_entry = self.make_job_card_scrap_entry(completed_qty=10)
+		stock_entry.fg_completed_qty = 5
+		stock_entry.get_items()
+		stock_entry.submit()
+		# 5 left on the Job Card, 5 past it
+		overproduction = frappe.get_doc(
+			make_stock_entry_for_work_order(stock_entry.work_order, "Manufacture", 10)
+		)
+		# the Job Card recorded 3 and the first entry booked 2
+		self.assertEqual([row.qty for row in overproduction.items if row.item_code == "JC Loss Scrap"], [1])
+
 	def make_job_card_scrap_entry(self, completed_qty, process_loss_percentage=0):
 		"""Manufacture entry for 10 after a Job Card records 3 scrap."""
 		from erpnext.manufacturing.doctype.operation.test_operation import make_operation
@@ -3177,6 +3249,23 @@ def get_jc_review_job_cards(work_order):
 			"Job Card", filters={"work_order": work_order}, order_by="sequence_id, creation", pluck="name"
 		)
 	]
+
+
+def reinsert_jc_review_job_card_without_items(job_card):
+	"""Delete a mapped card and insert it again with only the fields an API caller sends."""
+	frappe.delete_doc("Job Card", job_card.name)
+	fields = (
+		"work_order",
+		"operation",
+		"operation_id",
+		"workstation",
+		"for_quantity",
+		"company",
+		"wip_warehouse",
+	)
+	return frappe.get_doc(
+		{"doctype": "Job Card", **{field: job_card.get(field) for field in fields}}
+	).insert()
 
 
 def make_jc_review_job_cards(workstation, count):

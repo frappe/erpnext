@@ -5,6 +5,7 @@
 import json
 from collections import defaultdict
 from contextlib import contextmanager
+from types import SimpleNamespace
 
 import frappe
 from frappe import _, bold, qb, throw
@@ -35,6 +36,7 @@ from erpnext.accounts.doctype.accounting_dimension.accounting_dimension import (
 	get_accounting_dimensions,
 	get_dimensions,
 )
+from erpnext.accounts.doctype.pricing_rule.pricing_rule import validate_pricing_context
 from erpnext.accounts.doctype.pricing_rule.utils import (
 	apply_pricing_rule_for_free_items,
 	apply_pricing_rule_on_transaction,
@@ -354,7 +356,7 @@ class AccountsController(TransactionBase):
 
 			pos_check_field = "is_pos" if self.doctype == "Sales Invoice" else "is_paid"
 			if cint(self.allocate_advances_automatically) and not cint(self.get(pos_check_field)):
-				self.set_advances()
+				self._set_advances()
 
 			self.set_advance_gain_or_loss()
 
@@ -1203,7 +1205,7 @@ class AccountsController(TransactionBase):
 				if self.price_list_currency == self.company_currency:
 					self.plc_conversion_rate = 1.0
 
-				elif not self.plc_conversion_rate:
+				elif self.price_list_currency != self.currency and not self.plc_conversion_rate:
 					self.plc_conversion_rate = get_exchange_rate(
 						self.price_list_currency, self.company_currency, transaction_date, args
 					)
@@ -1218,6 +1220,9 @@ class AccountsController(TransactionBase):
 				self.conversion_rate = get_exchange_rate(
 					self.currency, self.company_currency, transaction_date, args
 				)
+
+			if self.price_list_currency == self.currency:
+				self.plc_conversion_rate = self.conversion_rate
 
 	def set_missing_item_details(self, for_validate=False):
 		"""set missing item values"""
@@ -1754,11 +1759,29 @@ class AccountsController(TransactionBase):
 	def set_advances(self):
 		"""Returns list of advances against Account, Party, Reference"""
 
+		# Advance rows show voucher amounts and remarks. Saving the invoice fills them without this check.
+		if not self.flags.ignore_permissions and not (
+			frappe.has_permission("Payment Entry", "read") and frappe.has_permission("Journal Entry", "read")
+		):
+			frappe.throw(
+				_("You need read permission on {0} and {1} to get advances.").format(
+					_("Payment Entry"), _("Journal Entry")
+				),
+				frappe.PermissionError,
+				title=_("Not Permitted"),
+			)
+
+		self._set_advances()
+
+	def _set_advances(self):
+		self.set("advances", [])
+		if self.get("is_return"):
+			return
+
 		res = self.get_advance_entries(
 			include_unallocated=not cint(self.get("only_include_allocated_payments"))
 		)
 
-		self.set("advances", [])
 		advance_allocated = 0
 		for d in res:
 			if self.get("party_account_currency") == self.company_currency:
@@ -1796,14 +1819,17 @@ class AccountsController(TransactionBase):
 			amount_field = "credit_in_account_currency"
 			order_field = "sales_order"
 			order_doctype = "Sales Order"
-			party_account.append(self.debit_to)
+			party_account_field = "debit_to"
 		else:
 			party_type = "Supplier"
 			party = self.supplier
 			amount_field = "debit_in_account_currency"
 			order_field = "purchase_order"
 			order_doctype = "Purchase Order"
-			party_account.append(self.credit_to)
+			party_account_field = "credit_to"
+
+		self.validate_party_account_company(party_account_field)
+		party_account.append(self.get(party_account_field))
 
 		party_accounts = get_party_account(
 			party_type, party=party, company=self.company, include_advance=True
@@ -1832,6 +1858,27 @@ class AccountsController(TransactionBase):
 		res = journal_entries + payment_entries
 
 		return res
+
+	def validate_party_account_company(self, fieldname: str) -> None:
+		"""Advances are looked up by this account, so it must belong to the document's company."""
+		account = self.get(fieldname)
+		if not account:
+			return
+
+		if (
+			isinstance(account, str)
+			and frappe.get_cached_value("Account", account, "company") == self.company
+		):
+			return
+
+		frappe.throw(
+			_("{0} account {1} does not belong to company {2}").format(
+				frappe.bold(_(self.meta.get_label(fieldname))),
+				frappe.bold(account),
+				frappe.bold(self.company),
+			),
+			title=_("Invalid Account"),
+		)
 
 	def is_inclusive_tax(self):
 		is_inclusive = cint(frappe.db.get_single_value("Accounts Settings", "show_inclusive_tax_in_print"))
@@ -4281,6 +4328,9 @@ def set_order_defaults(parent_doctype, parent_doctype_name, child_doctype, child
 	child_item.warehouse = get_new_child_item_warehouse(p_doc, item, trans_item, child_doctype)
 	conversion_factor = flt(get_conversion_factor(item.item_code, child_item.uom).get("conversion_factor"))
 	child_item.conversion_factor = flt(trans_item.get("conversion_factor")) or conversion_factor
+	if "rate" not in trans_item:
+		set_rate_from_price_list(p_doc, child_item, trans_item)
+
 	child_item.price_list_rate = flt(trans_item.get("price_list_rate"))
 	child_item.update(_get_bin_details(child_item.item_code, child_item.warehouse, p_doc.get("company")))
 
@@ -4292,6 +4342,42 @@ def set_order_defaults(parent_doctype, parent_doctype_name, child_doctype, child
 	set_child_tax_template_and_map(item, child_item, p_doc)
 	add_taxes_from_tax_template(child_item, p_doc)
 	return child_item
+
+
+def set_rate_from_price_list(p_doc, child_item, trans_item: dict) -> None:
+	"""Price a new row sent without a rate at its price list rate, as the Update Items dialog does."""
+	parent_fields = (
+		"set_warehouse",
+		"quotation_to",
+		"supplier",
+		"currency",
+		"is_internal_supplier",
+		"is_internal_customer",
+		"conversion_rate",
+		"price_list_currency",
+		"plc_conversion_rate",
+		"company",
+		"order_type",
+		"is_subcontracted",
+		"ignore_pricing_rule",
+		"tax_category",
+		"is_old_subcontracting_flow",
+	)
+	child_fields = ("item_code", "warehouse", "uom", "stock_uom", "conversion_factor")
+	args = frappe._dict({field: p_doc.get(field) for field in parent_fields})
+	args.update({field: child_item.get(field) for field in child_fields})
+	args.update(
+		customer=p_doc.get("customer") or p_doc.get("party_name"),
+		price_list=p_doc.get("selling_price_list") or p_doc.get("buying_price_list"),
+		doctype=p_doc.doctype,
+		name=p_doc.name,
+		child_doctype=child_item.doctype,
+		qty=trans_item.get("qty") or 1,
+	)
+	validate_pricing_context(args)
+	details = _get_item_details(args, p_doc)
+	price_list_rate = flt(details.price_list_rate, child_item.precision("price_list_rate"))
+	trans_item["price_list_rate"] = trans_item["rate"] = price_list_rate
 
 
 def get_new_child_item_warehouse(p_doc, item, trans_item: dict, child_doctype: str) -> str | None:
@@ -4605,6 +4691,18 @@ def update_child_qty_rate(
 					).format(row.idx, frappe.bold(row.item_code), frappe.bold(d.get("item_code")))
 				)
 
+	def validate_new_item_types(data):
+		"""Added rows must be items this order can sell or buy, as a normal save checks."""
+		from erpnext.controllers.buying_controller import validate_item_type
+
+		new_rows = SimpleNamespace(
+			items=[frappe._dict(item_code=d.get("item_code")) for d in data if not d.get("docname")]
+		)
+		if parent_doctype in ("Sales Order", "Quotation"):
+			validate_item_type(new_rows, "is_sales_item", "sales")
+		else:
+			validate_item_type(new_rows, "is_purchase_item", "purchase")
+
 	def validate_workflow_conditions(doc):
 		workflow = get_workflow_name(doc.doctype)
 		if not workflow:
@@ -4785,12 +4883,16 @@ def update_child_qty_rate(
 	validate_parent_status(parent)
 	validate_rows_belong_to_parent(parent, data)
 	validate_item_codes_unchanged(parent, data)
+	validate_new_item_types(data)
 	validate_blanket_order_changes(parent, data)
 	validate_changed_uoms(parent, data, child_docname)
 
 	packed_items_before_update = {}
+	projects_before_update = set()
 	if parent_doctype == "Sales Order":
 		packed_items_before_update = get_packed_items_of_order_rows({row.name for row in parent.items})
+		# a removed row's project drops its amount too
+		projects_before_update = parent.get_projects()
 
 	if parent_doctype == "Quotation":
 		ordered_items = get_ordered_items(parent.name)
@@ -5031,7 +5133,7 @@ def update_child_qty_rate(
 		parent.validate_for_duplicate_items()
 		parent.validate_warehouse()
 		parent.update_reserved_qty()
-		parent.update_project()
+		parent.update_project(projects_before_update)
 		parent.update_prevdoc_status("submit")
 		parent.update_delivery_status()
 

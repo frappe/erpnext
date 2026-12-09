@@ -128,6 +128,7 @@ class Opportunity(TransactionBase, CRMNote):
 		self.validate_cust_name()
 		self.validate_party()
 		self.validate_party_specific_items()
+		self.set_party_address_and_contact(self.opportunity_from, "party_name")
 		self.map_fields()
 		self.validate_qty()
 		self.validate_status()
@@ -440,16 +441,16 @@ class Opportunity(TransactionBase, CRMNote):
 			return
 
 		# set missing values
-		item_fields = ("item_name", "description", "item_group", "brand")
+		item_fields = ("item_name", "description", "item_group", "brand", "stock_uom as uom")
 
 		for d in self.items:
 			if not d.item_code:
 				continue
 
 			item = frappe.db.get_value("Item", d.item_code, item_fields, as_dict=True)
-			for key in item_fields:
+			for key, value in item.items():
 				if not d.get(key):
-					d.set(key, item.get(key))
+					d.set(key, value)
 
 
 @frappe.whitelist()

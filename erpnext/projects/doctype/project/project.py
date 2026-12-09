@@ -19,6 +19,7 @@ from frappe.utils import (
 	get_link_to_form,
 	get_time,
 	get_url,
+	getdate,
 	nowtime,
 	today,
 )
@@ -143,6 +144,7 @@ class Project(Document):
 				project_tasks.append(task)
 
 			self.dependency_mapping(tmp_task_details, project_tasks)
+			self.reschedule_tasks_moved_by_holidays(tmp_task_details, project_tasks)
 
 	def create_task_from_template(self, task_details):
 		return frappe.get_doc(
@@ -161,6 +163,8 @@ class Project(Document):
 				color=task_details.color,
 				template_task=task_details.name,
 				priority=task_details.priority,
+				expected_time=task_details.expected_time,
+				is_milestone=task_details.is_milestone,
 			)
 		).insert()
 
@@ -187,6 +191,18 @@ class Project(Document):
 
 			self.check_depends_on_value(template_task, project_task, project_tasks)
 			self.check_for_parent_tasks(template_task, project_task, project_tasks)
+
+	def reschedule_tasks_moved_by_holidays(self, template_tasks, project_tasks):
+		"""A holiday can push a task past the start of a task that depends on it."""
+		for template_task, project_task in zip(template_tasks, project_tasks, strict=True):
+			start_date = getdate(add_days(self.expected_start_date, template_task.start))
+			end_date = add_days(start_date, template_task.duration)
+			if (
+				getdate(project_task.exp_start_date) != start_date
+				or getdate(project_task.exp_end_date) != end_date
+			):
+				project_task.reload()
+				project_task.reschedule_dependent_tasks()
 
 	def set_consumed_material_cost(self):
 		self.total_consumed_material_cost = (
@@ -242,9 +258,23 @@ class Project(Document):
 		if template_task.get("parent_task") and not project_task.get("parent_task"):
 			for pt in project_tasks:
 				if pt.template_task == template_task.parent_task:
+					self.extend_group_to_cover(pt, project_task.exp_end_date, project_tasks)
 					project_task.parent_task = pt.name
 					project_task.save()
 					break
+
+	def extend_group_to_cover(self, group, end_date, project_tasks):
+		"""A holiday can push a child task past the end of its group, so the group ends later too."""
+		if not end_date or not group.exp_end_date or getdate(end_date) <= getdate(group.exp_end_date):
+			return
+
+		group.reload()
+		if group.parent_task:
+			parent_group = next(pt for pt in project_tasks if pt.name == group.parent_task)
+			self.extend_group_to_cover(parent_group, end_date, project_tasks)
+
+		group.exp_end_date = end_date
+		group.save()
 
 	def is_row_updated(self, row, existing_task_data, fields):
 		if self.get("__islocal") or not existing_task_data:
@@ -301,10 +331,13 @@ class Project(Document):
 					project=%s and status in ('Cancelled', 'Completed')""",
 					self.name,
 				)[0][0]
-				self.percent_complete = flt(flt(completed) / total * 100, 2)
+				self.percent_complete = round_percent_complete(
+					flt(completed) / total * 100, unfinished=completed < total
+				)
 
 			if self.percent_complete_method in ("Task Progress", "Task Weight") and total > 0:
-				self.percent_complete = flt(self.get_task_progress(), 2)
+				progress, unfinished = self.get_task_progress()
+				self.percent_complete = round_percent_complete(progress, unfinished)
 
 		# don't update status if it is manually set to cancelled or on hold
 		if self.status in ("Cancelled", "On hold"):
@@ -327,8 +360,10 @@ class Project(Document):
 				title=_("Cannot set Project to Completed"),
 			)
 
-	def get_task_progress(self) -> float:
-		"""Average task progress, weighted for Task Weight. Completed and cancelled tasks count as done."""
+	def get_task_progress(self) -> tuple[float, bool]:
+		"""Average task progress, weighted for Task Weight, and whether a task that counts is unfinished.
+
+		Completed and cancelled tasks count as done."""
 		tasks = frappe.get_all(
 			"Task", filters={"project": self.name}, fields=["status", "progress", "task_weight"]
 		)
@@ -339,7 +374,14 @@ class Project(Document):
 		progress = [
 			100 if task.status in ("Completed", "Cancelled") else flt(task.progress) for task in tasks
 		]
-		return sum(p * w for p, w in zip(progress, weights, strict=True)) / sum(weights)
+		weighted_progress = 0
+		unfinished = False
+		for p, w in zip(progress, weights, strict=True):
+			weighted_progress += p * w
+			if w and p < 100:
+				unfinished = True
+
+		return weighted_progress / sum(weights), unfinished
 
 	def update_costing(self):
 		from frappe.query_builder.functions import Max, Min, Sum
@@ -433,13 +475,23 @@ class Project(Document):
 		return amount
 
 	def update_sales_amount(self):
-		total_sales_amount = frappe.db.sql(
-			"""select sum(base_net_total)
-			from `tabSales Order` where project = %s and docstatus=1""",
+		"""Net amount of submitted Sales Order items for the project, split by item as billing is.
+		Items with an empty or cleared project take their order's project."""
+		from_order = frappe.db.sql(
+			"""select sum(so_item.base_net_amount)
+			from `tabSales Order` so join `tabSales Order Item` so_item on so_item.parent = so.name
+				where ifnull(so_item.project, '') = ''
+				and so.project = %s
+				and so.docstatus = 1""",
+			self.name,
+		)
+		from_item = frappe.db.sql(
+			"""select sum(base_net_amount)
+			from `tabSales Order Item` where project = %s and docstatus = 1""",
 			self.name,
 		)
 
-		self.total_sales_amount = total_sales_amount and total_sales_amount[0][0] or 0
+		self.total_sales_amount = flt(from_order[0][0]) + flt(from_item[0][0])
 
 	def update_billed_amount(self):
 		self.total_billed_amount = self.get_billed_amount_from_parent() + self.get_billed_amount_from_child()
@@ -448,7 +500,7 @@ class Project(Document):
 		total_billed_amount = frappe.db.sql(
 			"""select sum(base_net_amount)
 			from `tabSales Invoice` si join `tabSales Invoice Item` si_item on si_item.parent = si.name
-				where si_item.project is null
+				where ifnull(si_item.project, '') = ''
 				and si.project is not null
 				and si.project = %s
 				and si.docstatus = 1""",
@@ -521,6 +573,14 @@ class Project(Document):
 
 		revoke_access_for_project_users(removed_users)
 		grant_access_for_project_users(new_users)
+
+
+def round_percent_complete(percent: float, unfinished: bool) -> float:
+	"""Round % Complete to 2 decimals, keeping unfinished work below 100 so the project stays Open."""
+	if not unfinished:
+		return 100.0
+
+	return min(flt(percent, 2), 99.99)
 
 
 def get_timeline_data(doctype: str, name: str) -> dict[int, int]:

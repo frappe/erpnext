@@ -31,6 +31,7 @@ from erpnext.buying.utils import get_qty_to_order
 from erpnext.controllers.mapper import get_qty_already_mapped
 from erpnext.controllers.selling_controller import SellingController
 from erpnext.manufacturing.doctype.blanket_order.blanket_order import (
+	clear_unticked_blanket_orders,
 	validate_against_blanket_order,
 )
 from erpnext.manufacturing.doctype.production_plan.production_plan import (
@@ -216,6 +217,9 @@ class SalesOrder(SellingController):
 				"target_field": "ordered_qty",
 				"target_ref_field": "stock_qty",
 				"source_field": "stock_qty",
+				# a quotation is a price offer, so the customer may order more than quoted
+				"validate_overflow": False,
+				"warn_on_overflow": True,
 			}
 		]
 
@@ -238,9 +242,11 @@ class SalesOrder(SellingController):
 	def before_validate(self):
 		self.set_has_unit_price_items()
 		self.flags.allow_zero_qty = self.has_unit_price_items
+		clear_unticked_blanket_orders(self)
 
 	def validate(self):
 		super().validate()
+		self.reset_skip_delivery_note()
 		self.validate_delivery_date()
 		self.validate_proj_cust()
 		self.validate_po()
@@ -252,6 +258,8 @@ class SalesOrder(SellingController):
 		self.validate_reserved_stock()
 		self.validate_serial_no_based_delivery()
 		validate_against_blanket_order(self)
+		if self.docstatus.is_draft():
+			self.warn_about_overflow()
 		validate_inter_company_party(
 			self.doctype, self.customer, self.company, self.inter_company_order_reference
 		)
@@ -272,6 +280,17 @@ class SalesOrder(SellingController):
 			self.delivery_status = "Not Delivered"
 
 		self.reset_default_field_value("set_warehouse", "items", "warehouse")
+
+	def reset_skip_delivery_note(self):
+		"""Clear the flag carried over when the order type changes from Maintenance."""
+		previous = self.get_doc_before_save()
+		if (
+			previous
+			and previous.skip_delivery_note
+			and previous.order_type == "Maintenance"
+			and self.order_type != "Maintenance"
+		):
+			self.skip_delivery_note = 0
 
 	def set_has_unit_price_items(self):
 		"""
@@ -511,14 +530,20 @@ class SalesOrder(SellingController):
 
 			update_coupon_code_count(self.coupon_code, "cancelled")
 
-	def update_project(self):
+	def update_project(self, previous_projects: set[str] | None = None):
+		"""Refresh the sales amount of every project the order names, and of `previous_projects`: the
+		ones it named before an update after submit."""
 		if frappe.db.get_single_value("Selling Settings", "sales_update_frequency") != "Each Transaction":
 			return
 
-		if self.project:
-			project = frappe.get_doc("Project", self.project)
+		for name in self.get_projects() | (previous_projects or set()):
+			project = frappe.get_doc("Project", name)
 			project.update_sales_amount()
 			project.db_update()
+
+	def get_projects(self) -> set[str]:
+		"""The order's project and the projects its rows name."""
+		return {project for project in (self.project, *(row.project for row in self.items)) if project}
 
 	def check_credit_limit(self):
 		if not is_sales_order_credit_check_bypassed(self.customer, self.company):
@@ -607,6 +632,9 @@ class SalesOrder(SellingController):
 
 	def on_update_after_submit(self):
 		self.check_credit_limit()
+		# a row's project can change after submit
+		doc_before_save = self.get_doc_before_save()
+		self.update_project(doc_before_save.get_projects() if doc_before_save else None)
 
 	def before_update_after_submit(self):
 		super().before_update_after_submit()
@@ -1290,7 +1318,7 @@ def make_sales_invoice(
 		set_missing_values(source, target)
 		# Get the advance paid Journal Entries in Sales Invoice Advance
 		if target.get("allocate_advances_automatically"):
-			target.set_advances()
+			target._set_advances()
 
 	def set_missing_values(source, target):
 		target.flags.ignore_permissions = ignore_permissions

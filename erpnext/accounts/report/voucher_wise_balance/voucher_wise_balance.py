@@ -5,12 +5,14 @@ import frappe
 from frappe import _
 from frappe.query_builder.functions import Sum
 
+from erpnext.accounts.report.trial_balance.trial_balance import validate_company_permission
 from erpnext.accounts.report.utils import validate_date_range
 
 
 def execute(filters=None):
 	if not (filters or {}).get("company"):
 		frappe.throw(_("{0} is mandatory").format(_("Company")))
+	validate_company_permission(filters.company)
 
 	validate_date_range(filters)
 	columns = get_columns()

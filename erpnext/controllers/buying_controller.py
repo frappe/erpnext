@@ -2,10 +2,12 @@
 # License: GNU General Public License v3. See license.txt
 
 
+from collections import defaultdict
+
 import frappe
 from frappe import ValidationError, _, msgprint
 from frappe.contacts.doctype.address.address import render_address
-from frappe.query_builder.functions import Abs, Max, Sum
+from frappe.query_builder.functions import Abs, Coalesce, Max, Sum
 from frappe.utils import cint, flt, get_link_to_form, getdate
 from frappe.utils.data import nowtime
 
@@ -28,6 +30,7 @@ from erpnext.controllers.subcontracting_controller import SubcontractingControll
 from erpnext.setup.doctype.terms_and_conditions.terms_and_conditions import validate_terms_and_conditions
 from erpnext.setup.utils import get_exchange_rate
 from erpnext.stock.doctype.item.item import validate_item_uoms
+from erpnext.stock.doctype.item_manufacturer.item_manufacturer import _get_item_manufacturer_part_no
 from erpnext.stock.doctype.serial_no.serial_no import get_serial_nos
 from erpnext.stock.get_item_details import get_conversion_factor
 from erpnext.stock.utils import _get_incoming_rate
@@ -51,6 +54,7 @@ class BuyingController(SubcontractingController):
 			self.supplier_name = frappe.db.get_value("Supplier", self.supplier, "supplier_name")
 
 		self.validate_items()
+		self.set_manufacturer_part_no()
 		validate_item_uoms(self.get("items"))
 		self.set_received_qty()
 		self.set_qty_as_per_stock_uom()
@@ -84,6 +88,34 @@ class BuyingController(SubcontractingController):
 			self.update_valuation_rate()
 			self.sync_accepted_packages()
 			self.set_serial_and_batch_bundle()
+
+	def set_manufacturer_part_no(self):
+		"""As in the form, a part number left as it was follows a changed manufacturer that has one."""
+		before_save = self.get_doc_before_save()
+		if not before_save:
+			return
+
+		saved_rows = {row.name: row for row in before_save.get("items")}
+		for row in self.get("items"):
+			saved_row = saved_rows.get(row.name)
+			if (
+				saved_row
+				and row.manufacturer
+				and row.manufacturer != saved_row.manufacturer
+				and row.manufacturer_part_no == saved_row.manufacturer_part_no
+				and not frappe.db.exists(
+					"Item Manufacturer",
+					{
+						"item_code": row.item_code,
+						"manufacturer": row.manufacturer,
+						"manufacturer_part_no": row.manufacturer_part_no,
+					},
+				)
+			):
+				row.manufacturer_part_no = (
+					_get_item_manufacturer_part_no(row.item_code, row.manufacturer)
+					or row.manufacturer_part_no
+				)
 
 	def onload(self):
 		super().onload()
@@ -124,10 +156,13 @@ class BuyingController(SubcontractingController):
 			if not bundle_ids:
 				return
 
+			received_batch_qty = self.get_received_batch_qty()
 			for item in self.get("items"):
-				reference = item.get(field) or item.get("delivery_note_packed_item")
+				reference = self.get_delivered_row(item)
 				if reference and not item.serial_and_batch_bundle and bundle_ids.get(reference):
-					item.serial_and_batch_bundle = self.make_accepted_package(item, bundle_ids.get(reference))
+					item.serial_and_batch_bundle = self.make_accepted_package(
+						item, bundle_ids.get(reference), received_batch_qty.get(reference)
+					)
 
 				elif (
 					not self.is_new()
@@ -153,7 +188,9 @@ class BuyingController(SubcontractingController):
 					frappe.set_value("Serial and Batch Entry", sabe[0], "qty", get_stock_qty(item, item.qty))
 
 				if reference and bundle_ids.get(reference):
-					self.set_rejected_package(item, bundle_ids.get(reference))
+					self.set_rejected_package(
+						item, bundle_ids.get(reference), received_batch_qty.get(reference)
+					)
 
 	def get_component_incoming_rates(self) -> dict:
 		packed_items = [
@@ -187,7 +224,7 @@ class BuyingController(SubcontractingController):
 			)
 		)
 
-	def make_accepted_package(self, row, package) -> str:
+	def make_accepted_package(self, row, package, received_batch_qty=None) -> str:
 		"""Package of the material the row accepts.
 
 		A row that rejects nothing keeps the package of the in-transit warehouse it came out of. A
@@ -203,6 +240,7 @@ class BuyingController(SubcontractingController):
 				type_of_transaction="Outward",
 				do_not_submit=True,
 				qty=flt(row.stock_qty),
+				exclude_batch_qty=received_batch_qty,
 			)
 
 		if not flt(row.stock_qty):
@@ -215,7 +253,66 @@ class BuyingController(SubcontractingController):
 			do_not_submit=True,
 			qty=flt(row.stock_qty),
 			exclude_serial_nos=self.get_rejected_serial_nos(row),
+			exclude_batch_qty=received_batch_qty,
 		)
+
+	def get_delivered_row(self, row) -> str | None:
+		field = "delivery_note_item" if self.doctype == "Purchase Receipt" else "sales_invoice_item"
+		return row.get(field) or row.get("delivery_note_packed_item")
+
+	def get_received_batch_qty(self) -> dict:
+		"""Batch qty that the other receipts of each delivered row, net of their returns, took out of
+		transit, by delivered row. One query for the receipt, on the item and warehouse index."""
+		rows = [d for d in self.get("items") if d.get("from_warehouse") and self.get_delivered_row(d)]
+		if not rows:
+			return {}
+
+		if self.doctype == "Purchase Receipt":
+			reference_fields, return_field = (
+				("delivery_note_item", "delivery_note_packed_item"),
+				"purchase_receipt_item",
+			)
+		else:
+			reference_fields, return_field = ("sales_invoice_item",), "purchase_invoice_item"
+
+		received = frappe.qb.DocType(rows[0].doctype)
+		original = frappe.qb.DocType(rows[0].doctype).as_("original")
+		delivered_row = Coalesce(
+			*[original[f] for f in reference_fields], *[received[f] for f in reference_fields]
+		)
+
+		sle = frappe.qb.DocType("Stock Ledger Entry")
+		entry = frappe.qb.DocType("Serial and Batch Entry")
+		query = (
+			frappe.qb.from_(sle)
+			.inner_join(entry)
+			.on(entry.parent == sle.serial_and_batch_bundle)
+			.inner_join(received)
+			.on(received.name == sle.voucher_detail_no)
+			.left_join(original)
+			.on(original.name == received[return_field])
+			.select(delivered_row, entry.batch_no, Sum(entry.qty))
+			.where(
+				sle.item_code.isin({d.item_code for d in rows})
+				& sle.warehouse.isin({d.from_warehouse for d in rows})
+				& (sle.voucher_type == self.doctype)
+				& (sle.voucher_no != self.name)
+				& (sle.is_cancelled == 0)
+				& delivered_row.isin({self.get_delivered_row(d) for d in rows})
+				& entry.batch_no.isnotnull()
+				& entry.serial_no.isnull()
+			)
+			.groupby(delivered_row, entry.batch_no)
+		)
+		if frappe.db.db_type == "mariadb":
+			query = query.force_index("item_code_warehouse_posting_datetime_creation_index")
+
+		received_batch_qty = defaultdict(dict)
+		for reference, batch_no, qty in query.run():
+			if flt(qty) < 0:
+				received_batch_qty[reference][batch_no] = -flt(qty)
+
+		return received_batch_qty
 
 	def get_delivered_package(self, row) -> str | None:
 		"""Package of the material the delivery note put in the in-transit warehouse."""
@@ -231,7 +328,7 @@ class BuyingController(SubcontractingController):
 
 		return frappe.db.get_value(doctype, row.get(field), "serial_and_batch_bundle")
 
-	def set_rejected_package(self, row, package) -> None:
+	def set_rejected_package(self, row, package, received_batch_qty=None) -> None:
 		"""Package of the material the row rejects.
 
 		A receipt from an internal supplier builds no package for it on its own, so rejected material
@@ -259,6 +356,8 @@ class BuyingController(SubcontractingController):
 				do_not_submit=True,
 				qty=rejected_qty,
 				exclude_serial_nos=self.get_accepted_serial_nos(row),
+				exclude_batch_qty=None if rejected_package else received_batch_qty,
+				from_last_entry=True,
 			)
 			frappe.db.set_value("Serial and Batch Bundle", new_package, "is_rejected", 1)
 
@@ -290,6 +389,7 @@ class BuyingController(SubcontractingController):
 		if not (self.get("is_internal_supplier") and self.is_stock_receipt()) or self.is_return:
 			return
 
+		received_batch_qty = None
 		for row in self.get("items"):
 			package = row.get("serial_and_batch_bundle")
 			if not package:
@@ -317,7 +417,12 @@ class BuyingController(SubcontractingController):
 			else:
 				source = package
 
-			row.serial_and_batch_bundle = self.make_accepted_package(row, source)
+			if received_batch_qty is None:
+				received_batch_qty = self.get_received_batch_qty()
+
+			row.serial_and_batch_bundle = self.make_accepted_package(
+				row, source, received_batch_qty.get(self.get_delivered_row(row))
+			)
 			frappe.delete_doc("Serial and Batch Bundle", package, force=True, ignore_permissions=True)
 
 	def get_rejected_serial_nos(self, row) -> list:
@@ -421,8 +526,10 @@ class BuyingController(SubcontractingController):
 					company_address=self.get("billing_address"),
 					fetch_payment_terms_template=not self.get("ignore_default_payment_terms_template"),
 					ignore_permissions=self.flags.ignore_permissions,
+					contact_person=self.get("contact_person"),
 				)
 			)
+			self.set_contact_details()
 
 		self.set_missing_item_details(for_validate)
 
@@ -1545,7 +1652,7 @@ class BuyingController(SubcontractingController):
 					)
 
 		for message in messages:
-			frappe.msgprint(message, title="Success", indicator="green")
+			frappe.msgprint(message, title=_("Success"), indicator="green")
 
 	def make_asset(self, row, accounting_dimensions, is_grouped_asset=False):
 		if not row.asset_location:

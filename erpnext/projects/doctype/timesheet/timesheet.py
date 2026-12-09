@@ -80,6 +80,7 @@ class Timesheet(Document):
 	def validate(self):
 		self.set_status()
 		self.set_user()
+		self.set_missing_from_time()
 		self.validate_dates()
 		self.calculate_hours()
 		self.validate_time_logs()
@@ -97,10 +98,19 @@ class Timesheet(Document):
 		company_currency = self.get_company_currency()
 		if not self.currency or self.currency == company_currency:
 			self.exchange_rate = 1
+		elif self.is_currency_changed():
+			self.exchange_rate = get_exchange_rate(self.currency, company_currency, self.start_date)
 		elif flt(self.exchange_rate) in (0, 1):
 			rate = get_exchange_rate(self.currency, company_currency, self.start_date)
 			if not rate or not flt(self.exchange_rate):
 				self.exchange_rate = rate
+
+	def is_currency_changed(self):
+		"""Currency changed but the exchange rate did not, e.g. through the API."""
+		before = self.get_doc_before_save()
+		return bool(before) and (
+			before.currency != self.currency and flt(before.exchange_rate) == flt(self.exchange_rate)
+		)
 
 	def validate_exchange_rate(self):
 		if not flt(self.exchange_rate):
@@ -153,7 +163,7 @@ class Timesheet(Document):
 
 	def update_billing_hours(self, args):
 		if args.is_billable:
-			if flt(args.billing_hours) == 0.0:
+			if flt(args.billing_hours) == 0.0 or self.is_hours_changed(args):
 				args.billing_hours = args.hours
 			elif flt(args.billing_hours) > flt(args.hours):
 				frappe.msgprint(
@@ -163,6 +173,19 @@ class Timesheet(Document):
 				)
 		else:
 			args.billing_hours = 0
+
+	def is_hours_changed(self, time_log):
+		"""Hours changed but the billing hours did not, e.g. through the API."""
+		previous = self.get_saved_time_log(time_log)
+		if not previous or flt(previous.billing_hours) != flt(time_log.billing_hours):
+			return False
+
+		return get_hours(previous) != get_hours(time_log)
+
+	def get_saved_time_log(self, time_log):
+		previous = self.get_doc_before_save()
+		if previous:
+			return next((row for row in previous.time_logs if row.name == time_log.name), None)
 
 	def set_status(self):
 		self.status = {"0": "Draft", "1": "Submitted", "2": "Cancelled"}[str(self.docstatus or 0)]
@@ -205,12 +228,14 @@ class Timesheet(Document):
 		self.validate_exchange_rate()
 
 	def on_submit(self):
-		self.validate_mandatory_fields()
+		self.validate_mandatory_fields(require_from_time=True)
 		self.update_task_and_project()
 
-	def validate_mandatory_fields(self):
+	def validate_mandatory_fields(self, require_from_time=False):
 		for data in self.time_logs:
-			if not data.from_time and not data.to_time:
+			# From Time is set from To Time and Hours on save, so a row still without it has no
+			# Hours. Rows submitted before From Time was required may lack it, so later saves accept either.
+			if not data.from_time and (require_from_time or not data.to_time):
 				frappe.throw(_("Row {0}: From Time and To Time is mandatory.").format(data.idx))
 
 			if not data.activity_type and self.employee:
@@ -236,6 +261,15 @@ class Timesheet(Document):
 			project_doc = frappe.get_doc("Project", project)
 			project_doc.update_project()
 			project_doc.save(ignore_permissions=True)
+
+	def set_missing_from_time(self):
+		# a log with To Time and Hours but no From Time, as the API or Data Import can add, starts
+		# Hours before To Time, so its dates and the overlap check use the real start
+		for time_log in self.time_logs:
+			if not time_log.from_time and time_log.to_time and flt(time_log.hours) > 0:
+				time_log.from_time = add_to_date(
+					time_log.to_time, hours=-flt(time_log.hours), as_datetime=True
+				)
 
 	def validate_dates(self):
 		for data in self.time_logs:
@@ -382,7 +416,10 @@ class Timesheet(Document):
 		return False
 
 	def update_cost(self):
+		employee_changed = self.employee and not self.is_new() and self.has_value_changed("employee")
 		for data in self.time_logs:
+			if employee_changed and data.activity_type:
+				self.clear_unchanged_rates(data)
 			self.update_billing_hours(data)
 			needs_rate = not flt(data.costing_rate) or (data.is_billable and not flt(data.billing_rate))
 			# a draft without an exchange rate cannot convert the activity cost either
@@ -411,9 +448,26 @@ class Timesheet(Document):
 				data.costing_amount * exchange_rate, data.precision("base_costing_amount")
 			)
 
+	def clear_unchanged_rates(self, time_log):
+		"""Rates kept from the previous employee are fetched again for the new one."""
+		previous = self.get_saved_time_log(time_log)
+		if not previous:
+			return
+
+		for field in ("billing_rate", "costing_rate"):
+			if flt(previous.get(field)) == flt(time_log.get(field)):
+				time_log.set(field, 0)
+
 	def update_time_rates(self, ts_detail):
 		if not ts_detail.is_billable:
 			ts_detail.billing_rate = 0.0
+
+
+def get_hours(time_log: Document) -> float:
+	"""Hours from the times if set, as entered hours can carry more decimals."""
+	if time_log.from_time and time_log.to_time:
+		return time_diff_in_hours(time_log.to_time, time_log.from_time)
+	return flt(time_log.hours)
 
 
 def get_values_used_in_totals(time_log: Document | None) -> tuple | None:
@@ -441,7 +495,13 @@ def get_values_used_in_totals(time_log: Document | None) -> tuple | None:
 
 
 @frappe.whitelist()
-def get_projectwise_timesheet_data(project=None, parent=None, from_time=None, to_time=None):
+def get_projectwise_timesheet_data(
+	project: str | None = None,
+	parent: str | None = None,
+	from_time: str | None = None,
+	to_time: str | None = None,
+	customer: str | None = None,
+):
 	tsd = frappe.qb.DocType("Timesheet Detail")
 	ts = frappe.qb.DocType("Timesheet")
 
@@ -485,6 +545,8 @@ def get_projectwise_timesheet_data(project=None, parent=None, from_time=None, to
 		query = query.where(tsd.project == project)
 	if parent:
 		query = query.where(tsd.parent == parent)
+	if customer:
+		query = query.where((ts.customer == customer) | (Coalesce(ts.customer, "") == ""))
 	if from_time and to_time:
 		query = query.where(Date(tsd.from_time).between(from_time, to_time))
 

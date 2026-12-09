@@ -4,6 +4,7 @@
 
 import frappe
 from frappe import _
+from frappe.contacts.doctype.address.address import get_default_address
 from frappe.model.document import Document
 from frappe.utils import getdate
 
@@ -37,3 +38,15 @@ class Driver(Document):
 	def validate(self):
 		if self.issuing_date and self.expiry_date and getdate(self.expiry_date) < getdate(self.issuing_date):
 			frappe.throw(_("The licence expiry date cannot precede its issuing date."))
+
+		self.set_transporter_address()
+
+	def set_transporter_address(self):
+		"""A new transporter brings its default address, unless one was set with it."""
+		if not self.transporter or not self.has_value_changed("transporter"):
+			return
+
+		previous = self.get_doc_before_save()
+		is_address_sent = self.address != previous.address if previous else bool(self.address)
+		if not is_address_sent:
+			self.address = get_default_address("Supplier", self.transporter)

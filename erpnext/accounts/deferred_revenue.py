@@ -61,10 +61,10 @@ def build_conditions(process_type, account, company):
 		"item.deferred_revenue_account" if process_type == "Income" else "item.deferred_expense_account"
 	)
 
+	if company:
+		conditions += f" AND p.company = {frappe.db.escape(company)}"
 	if account:
-		conditions += f"AND {deferred_account}={frappe.db.escape(account)}"
-	elif company:
-		conditions += f"AND p.company = {frappe.db.escape(company)}"
+		conditions += f" AND {deferred_account}={frappe.db.escape(account)}"
 
 	return conditions
 
@@ -179,7 +179,7 @@ def get_booking_dates(doc, item, posting_date=None, prev_posting_date=None):
 		end_date = item.service_end_date
 		last_gl_entry = True
 	elif item.service_stop_date and end_date >= item.service_stop_date:
-		end_date = item.service_stop_date
+		end_date = max(getdate(item.service_stop_date), start_date)
 		last_gl_entry = True
 
 	if end_date > getdate(posting_date):

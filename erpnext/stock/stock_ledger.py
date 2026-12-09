@@ -916,8 +916,6 @@ class update_entries_after:
 				continue
 
 			i += 1
-			self.prepare_item_wh_for_entry(queued_sle)
-
 			sle = self.get_sle_to_repost(queued_sle)
 			if not sle:
 				# the entry was cancelled or deleted after it was queued, so it must not be
@@ -927,6 +925,8 @@ class update_entries_after:
 					"entry is no longer active"
 				)
 				continue
+
+			self.prepare_item_wh_for_entry(queued_sle)
 
 			saved_balance = frappe._dict({field: sle.get(field) for field in BALANCE_FIELDS})
 			self.repost_stock_ledger_entry(sle)
@@ -1210,6 +1210,8 @@ class update_entries_after:
 		if not frappe.flags.in_test:
 			# To maintain the state of the reposting, so if timeout happens, it can be resumed from the last posted voucher
 			frappe.db.commit()  # nosemgrep
+			# the commit released the prefetched rows' locks, so they may be cancelled now
+			self._sle_batch = {}
 
 		release_reposting_memory()
 
@@ -1718,6 +1720,11 @@ class update_entries_after:
 			return True
 
 	def get_dynamic_incoming_outgoing_rate(self, sle):
+		if sle.voucher_type == "Stock Entry" and flt(sle.actual_qty) < 0:
+			# the ledger values it; a stored rate is left over from an old Recalculate Valuation Rate repost
+			sle.outgoing_rate = 0.0
+			return
+
 		# Get updated incoming/outgoing rate from transaction
 		if (
 			sle.recalculate_rate

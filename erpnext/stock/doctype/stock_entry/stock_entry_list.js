@@ -17,7 +17,7 @@ frappe.listview_settings["Stock Entry"] = {
 				"is_return,=,1|purpose,=,Material Transfer for Manufacture|docstatus,<,2",
 			];
 		} else if (doc.docstatus === 0) {
-			return [__("Draft"), "red", "docstatus,=,0"];
+			return [__("Draft", null, "Stock Entry"), "red", "docstatus,=,0"];
 		} else if (
 			doc.docstatus === 1 &&
 			doc.add_to_transit === 1 &&
@@ -25,19 +25,19 @@ frappe.listview_settings["Stock Entry"] = {
 			doc.per_transferred < 100
 		) {
 			return [
-				__("In Transit"),
+				__("In Transit", null, "Stock Entry"),
 				"yellow",
 				"docstatus,=,1|add_to_transit,=,1|purpose,=,Material Transfer|per_transferred,<,100",
 			];
 		} else if (doc.purpose === "Send to Warehouse" && doc.per_transferred < 100) {
 			// not delivered & overdue
-			return [__("Goods In Transit"), "grey", "per_transferred,<,100"];
+			return [__("Goods In Transit", null, "Stock Entry"), "grey", "per_transferred,<,100"];
 		} else if (doc.purpose === "Send to Warehouse" && doc.per_transferred === 100) {
 			return [__("Goods Transferred"), "green", "per_transferred,=,100"];
 		} else if (doc.docstatus === 2) {
-			return [__("Canceled"), "red", "docstatus,=,2"];
+			return [__("Canceled", null, "Stock Entry"), "red", "docstatus,=,2"];
 		} else {
-			return [__("Submitted"), "blue", "docstatus,=,1"];
+			return [__("Submitted", null, "Stock Entry"), "blue", "docstatus,=,1"];
 		}
 	},
 	column_render: {

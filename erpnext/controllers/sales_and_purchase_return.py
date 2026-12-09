@@ -1130,6 +1130,7 @@ def make_return_doc(doctype: str, source_name: str, target_doc=None, return_agai
 					"batch_no": "batch_no",
 					"bom": "bom",
 					"is_scrap_item": "is_scrap_item",
+					"allow_zero_valuation_rate": "allow_zero_valuation_rate",
 				},
 				"postprocess": update_item,
 				"condition": item_condition,

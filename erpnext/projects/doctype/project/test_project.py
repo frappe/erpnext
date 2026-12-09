@@ -4,7 +4,7 @@
 from unittest.mock import patch
 
 import frappe
-from frappe.tests.utils import FrappeTestCase
+from frappe.tests.utils import FrappeTestCase, change_settings
 from frappe.utils import add_days, getdate, nowdate
 
 from erpnext.projects.doctype.project.project import create_kanban_board_if_not_exists, get_cost_center_name
@@ -12,6 +12,7 @@ from erpnext.projects.doctype.project_template.test_project_template import make
 from erpnext.projects.doctype.task.test_task import create_task
 from erpnext.selling.doctype.sales_order.sales_order import make_project as make_project_from_so
 from erpnext.selling.doctype.sales_order.test_sales_order import make_sales_order
+from erpnext.setup.doctype.holiday_list.test_holiday_list import make_holiday_list
 from erpnext.stock.doctype.item.test_item import make_item
 from erpnext.stock.doctype.stock_entry.stock_entry_utils import make_stock_entry
 
@@ -160,6 +161,112 @@ class TestProject(FrappeTestCase):
 		).insert()
 
 		self.assertEqual(frappe.db.count("Task", {"project": project.name}), len(template.tasks))
+
+	def test_template_task_copies_expected_time_and_milestone(self):
+		template_task = create_task(
+			subject="_Test Template Milestone Task", is_template=1, begin=0, duration=2, save=False
+		)
+		template_task.expected_time = 8
+		template_task.is_milestone = 1
+		template_task.save()
+		template = make_project_template("_Test Template With Milestone", [template_task])
+
+		project = get_project("_Test Project With Milestone", template)
+
+		task = frappe.get_value(
+			"Task", {"project": project.name}, ["expected_time", "is_milestone"], as_dict=True
+		)
+		self.assertEqual(task.expected_time, 8)
+		self.assertEqual(task.is_milestone, 1)
+
+	def test_holiday_under_child_task_extends_its_groups(self):
+		start_date = getdate(nowdate())
+		holiday_list = make_holiday_list(
+			"_Test Holiday Under Child Task",
+			from_date=start_date,
+			to_date=add_days(start_date, 30),
+			holiday_dates=[{"holiday_date": add_days(start_date, 2), "description": "Child start"}],
+		)
+		outer_group = create_task(
+			subject="_Test Template Outer Group", is_template=1, is_group=1, begin=0, duration=4
+		)
+		inner_group = create_task(
+			subject="_Test Template Inner Group",
+			is_template=1,
+			is_group=1,
+			begin=1,
+			duration=3,
+			parent_task=outer_group.name,
+		)
+		child = create_task(
+			subject="_Test Template Child Under Holiday",
+			is_template=1,
+			begin=2,
+			duration=2,
+			parent_task=inner_group.name,
+		)
+		template = make_project_template(
+			"_Test Template With Holiday Under Child", [child, inner_group, outer_group]
+		)
+
+		project = frappe.get_doc(
+			doctype="Project",
+			project_name=f"_Test Holiday Under Child {frappe.generate_hash(length=6)}",
+			project_template=template.name,
+			expected_start_date=start_date,
+			holiday_list=holiday_list.name,
+			company="_Test Company",
+		).insert()
+
+		end_dates = {
+			task.template_task: getdate(task.exp_end_date)
+			for task in frappe.get_all(
+				"Task", filters={"project": project.name}, fields=["template_task", "exp_end_date"]
+			)
+		}
+		self.assertEqual(end_dates[child.name], add_days(start_date, 5))
+		self.assertEqual(end_dates[inner_group.name], add_days(start_date, 5))
+		self.assertEqual(end_dates[outer_group.name], add_days(start_date, 5))
+
+	def test_holiday_on_template_task_moves_its_dependent(self):
+		start_date = getdate(nowdate())
+		holiday_list = make_holiday_list(
+			"_Test Holiday On Project Start",
+			from_date=start_date,
+			to_date=add_days(start_date, 30),
+			holiday_dates=[{"holiday_date": start_date, "description": "Project start"}],
+		)
+		task_a = create_task(
+			subject="_Test Template Task Moved By Holiday", is_template=1, begin=0, duration=2
+		)
+		task_b = create_task(
+			subject="_Test Template Task After Holiday Task",
+			depends_on=task_a.name,
+			is_template=1,
+			begin=3,
+			duration=1,
+		)
+		template = make_project_template("_Test Template With Holiday Dependency", [task_a, task_b])
+
+		project = frappe.get_doc(
+			doctype="Project",
+			project_name=f"_Test Template With Holiday Dependency {frappe.generate_hash(length=6)}",
+			project_template=template.name,
+			expected_start_date=start_date,
+			holiday_list=holiday_list.name,
+			company="_Test Company",
+		).insert()
+
+		dates = {
+			task.template_task: (getdate(task.exp_start_date), getdate(task.exp_end_date))
+			for task in frappe.get_all(
+				"Task",
+				filters={"project": project.name},
+				fields=["template_task", "exp_start_date", "exp_end_date"],
+			)
+		}
+		self.assertEqual(dates[task_a.name], (add_days(start_date, 1), add_days(start_date, 3)))
+		self.assertEqual(dates[task_b.name], (add_days(start_date, 4), add_days(start_date, 5)))
 
 	def test_deleted_template_tasks_are_not_recreated_on_save(self):
 		template = make_project_template("_Test Template Tasks Not Recreated")
@@ -475,6 +582,33 @@ class TestProject(FrappeTestCase):
 			project.update_percent_complete()
 			self.assertEqual(project.percent_complete, 100)
 			self.assertEqual(project.status, "Completed")
+
+	def test_unfinished_task_does_not_round_project_to_completed(self):
+		project, tasks = self._project_with_tasks("Task Progress", 3)
+		frappe.db.set_value("Task", tasks[0], "status", "Completed")
+		frappe.db.set_value("Task", tasks[1], "status", "Completed")
+		frappe.db.set_value("Task", tasks[2], {"status": "Working", "progress": 99.99})
+		project.update_percent_complete()
+		self.assertEqual(project.percent_complete, 99.99)  # 99.9967 is not rounded up to 100
+		self.assertEqual(project.status, "Open")
+
+		project, tasks = self._project_with_tasks("Task Weight", 2)
+		frappe.db.set_value("Task", tasks[0], {"status": "Completed", "task_weight": 1000})
+		frappe.db.set_value("Task", tasks[1], {"status": "Working", "progress": 50, "task_weight": 0.01})
+		project.update_percent_complete()
+		self.assertEqual(project.percent_complete, 99.99)  # 99.9995
+		self.assertEqual(project.status, "Open")
+
+		# 99.9999999 even at six decimals, but the small task is still Working
+		frappe.db.set_value("Task", tasks[1], "progress", 99.99)
+		project.update_percent_complete()
+		self.assertEqual(project.percent_complete, 99.99)
+		self.assertEqual(project.status, "Open")
+
+		frappe.db.set_value("Task", tasks[1], "status", "Completed")
+		project.update_percent_complete()
+		self.assertEqual(project.percent_complete, 100)
+		self.assertEqual(project.status, "Completed")
 
 	def test_completed_status_is_refused_until_tasks_are_done(self):
 		project, tasks = self._project_with_tasks("Task Progress", 1)
@@ -835,6 +969,80 @@ class TestProject(FrappeTestCase):
 			self.assertEqual(get_cost_center_name(project.name), "_Test Cost Center - _TC")
 		with self.set_user(website_user):
 			self.assertRaises(frappe.PermissionError, get_cost_center_name, project.name)
+
+	@change_settings(
+		"Selling Settings", {"sales_update_frequency": "Each Transaction", "allow_multiple_items": 1}
+	)
+	def test_sales_amount_follows_sales_order_row_project(self):
+		"""Each Sales Order row counts for its own project. A row with an empty or cleared project
+		counts for the order's project."""
+		header, row, row_only = (
+			make_project({"project_name": f"_Test SO Row Project {frappe.generate_hash(length=6)}"})
+			for _ in range(3)
+		)
+
+		def order_row(rate, project):
+			return {
+				"item_code": "_Test Item",
+				"warehouse": "_Test Warehouse - _TC",
+				"qty": 1,
+				"rate": rate,
+				"project": project,
+			}
+
+		order = make_sales_order(
+			item_list=[order_row(3000, header.name), order_row(2000, row.name), order_row(1000, "")],
+			do_not_save=True,
+		)
+		order.project = header.name
+		order.insert()
+		order.submit()
+		make_sales_order(item_list=[order_row(4000, row_only.name)])
+
+		def sales_amount(project):
+			return frappe.db.get_value("Project", project.name, "total_sales_amount")
+
+		self.assertEqual(sales_amount(header), 4000)
+		self.assertEqual(sales_amount(row), 2000)
+		self.assertEqual(sales_amount(row_only), 4000)
+
+		order.cancel()
+		self.assertEqual(sales_amount(header), 0)
+		self.assertEqual(sales_amount(row), 0)
+
+	@change_settings(
+		"Selling Settings", {"sales_update_frequency": "Each Transaction", "allow_multiple_items": 1}
+	)
+	def test_sales_amount_moves_with_row_project_changed_after_submit(self):
+		"""A row's project can change on a submitted order, and Update Items can remove a row. The
+		projects the order no longer names drop the amount."""
+		from erpnext.controllers.accounts_controller import update_child_qty_rate
+
+		header, before, after = (
+			make_project({"project_name": f"_Test SO Row Move {frappe.generate_hash(length=6)}"})
+			for _ in range(3)
+		)
+		order = make_sales_order(qty=1, rate=3000, do_not_save=True)
+		order.project = header.name
+		order.append(
+			"items", {**order.items[0].as_dict(no_default_fields=True), "rate": 2000, "project": before.name}
+		)
+		order.insert()
+		order.submit()
+
+		def sales_amount(project):
+			return frappe.db.get_value("Project", project.name, "total_sales_amount")
+
+		order.items[1].project = after.name
+		order.save()
+		self.assertEqual((sales_amount(before), sales_amount(after)), (0, 2000))
+
+		first = order.items[0]
+		trans_items = [
+			{"item_code": first.item_code, "rate": first.rate, "qty": first.qty, "docname": first.name}
+		]
+		update_child_qty_rate("Sales Order", frappe.as_json(trans_items), order.name)
+		self.assertEqual((sales_amount(header), sales_amount(after)), (3000, 0))
 
 
 def get_project(name, template):

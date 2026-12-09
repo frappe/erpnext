@@ -66,3 +66,47 @@ class TestRepostQueue(FrappeTestCase):
 		)
 		self.assertTrue(set(target_sles) <= set(fetched))
 		self.assertEqual(len(fetched), len(set(fetched)))
+
+	def test_repost_skips_entry_deleted_after_it_was_queued(self):
+		from unittest.mock import patch
+
+		from frappe.utils import add_days, nowdate
+
+		import erpnext.stock.stock_ledger as stock_ledger
+		from erpnext.stock.doctype.item.test_item import make_item
+		from erpnext.stock.doctype.stock_entry.stock_entry_utils import make_stock_entry
+
+		item = make_item("_Test Repost Deleted Entry Item", {"is_stock_item": 1}).name
+		warehouse = "_Test Warehouse - _TC"
+		make_stock_entry(
+			item_code=item, target=warehouse, qty=10, basic_rate=100, posting_date=add_days(nowdate(), -3)
+		)
+		issue = make_stock_entry(
+			item_code=item, source=warehouse, qty=1, posting_date=add_days(nowdate(), -2)
+		)
+		make_stock_entry(
+			item_code=item, target=warehouse, qty=5, basic_rate=100, posting_date=add_days(nowdate(), -1)
+		)
+
+		get_future_entries_to_repost = stock_ledger.update_entries_after._get_future_entries_to_repost
+
+		def queue_then_delete_issue(walk, item_wh_sles):
+			queue = get_future_entries_to_repost(walk, item_wh_sles)
+			frappe.db.delete("Stock Ledger Entry", {"voucher_no": issue.name})
+			return queue
+
+		with patch.object(
+			stock_ledger.update_entries_after, "_get_future_entries_to_repost", queue_then_delete_issue
+		):
+			stock_ledger.update_entries_after(
+				{
+					"item_code": item,
+					"warehouse": warehouse,
+					"posting_date": add_days(nowdate(), -3),
+					"posting_time": "00:00:00",
+				}
+			)
+
+		self.assertEqual(
+			frappe.db.get_value("Bin", {"item_code": item, "warehouse": warehouse}, "actual_qty"), 15
+		)

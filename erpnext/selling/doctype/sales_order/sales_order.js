@@ -18,6 +18,7 @@ frappe.ui.form.on("Sales Order", {
 			Project: "Project",
 			"Payment Entry": "Payment",
 			"Work Order": "Work Order",
+			"Maintenance Schedule": "Maintenance Schedule",
 		};
 		frm.add_fetch("customer", "tax_id", "tax_id");
 
@@ -64,6 +65,11 @@ frappe.ui.form.on("Sales Order", {
 			frm.doc.items.forEach((d) => {
 				frappe.model.set_value(d.doctype, d.name, "delivery_date", frm.doc.delivery_date);
 			});
+		}
+	},
+	order_type(frm) {
+		if (frm.doc.order_type !== "Maintenance" && frm.doc.skip_delivery_note) {
+			frm.set_value("skip_delivery_note", 0);
 		}
 	},
 	transaction_date(frm) {

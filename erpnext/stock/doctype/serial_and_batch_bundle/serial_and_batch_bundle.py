@@ -44,6 +44,8 @@ from erpnext.stock.serial_batch_bundle import (
 from erpnext.stock.serial_batch_bundle import get_serial_nos as get_serial_nos_from_bundle
 from erpnext.stock.valuation import FIFOValuation, LIFOValuation
 
+MIN_PAGE_LENGTH = 500
+
 
 class SerialNoExistsInFutureTransactionError(frappe.ValidationError):
 	pass
@@ -1995,6 +1997,10 @@ class SerialandBatchBundle(Document):
 		self.check_future_entries_exists(is_cancelled=True)
 		self.validate_batch_inventory()
 
+		# removing a backdated inward entry can leave later entries negative
+		if self.type_of_transaction == "Inward":
+			self.validate_future_batch_quantity()
+
 	def validate_batch_inventory(self):
 		if not self.has_batch_no:
 			return
@@ -2500,7 +2506,9 @@ def make_serial_nos(item_code, serial_nos):
 
 
 def make_batch_nos(item_code, batch_nos):
-	item = frappe.get_cached_value("Item", item_code, ["description", "item_code"], as_dict=1)
+	item = frappe.get_cached_value(
+		"Item", item_code, ["description", "item_code", "item_name", "stock_uom"], as_dict=1
+	)
 	batch_nos = [d.get("batch_no") for d in batch_nos if d.get("batch_no")]
 
 	existing_batches = frappe.get_all("Batch", filters={"name": ("in", batch_nos)})
@@ -2530,6 +2538,7 @@ def make_batch_nos(item_code, batch_nos):
 				item.item_code,
 				item.item_name,
 				item.description,
+				item.stock_uom,
 				1,
 			)
 		)
@@ -2544,6 +2553,7 @@ def make_batch_nos(item_code, batch_nos):
 		"item",
 		"item_name",
 		"description",
+		"stock_uom",
 		"use_batchwise_valuation",
 	]
 
@@ -3032,18 +3042,54 @@ def get_available_serial_nos(kwargs):
 
 		kwargs = frappe._dict(kwargs, qty=cint(kwargs.qty) - len(reserved))
 
+	if kwargs.get("posting_datetime") and cint(kwargs.qty) and not has_serial_no_filter(kwargs):
+		return reserved + get_serial_nos_in_stock_on(
+			filters, fields, order_by, kwargs, get_serial_nos_to_ignore(kwargs)
+		)
+
 	if not set_unreserved_serial_no_filter(filters, kwargs):
 		return reserved
 
 	return reserved + get_serial_nos_based_on_filters(filters, fields, order_by, kwargs)
 
 
+def has_serial_no_filter(kwargs) -> bool:
+	return bool(kwargs.get("serial_nos") or kwargs.get("serial_no"))
+
+
+def get_serial_nos_in_stock_on(filters, fields, order_by, kwargs, ignore_serial_nos) -> list:
+	"""First `qty` serial nos in `order_by` order that were in stock at `posting_datetime`."""
+	qty = cint(kwargs.qty)
+	ledgers = get_stock_ledgers_for_serial_nos(kwargs)
+	if not ledgers:
+		return []
+
+	picked, start, page_length = [], 0, max(qty, MIN_PAGE_LENGTH)
+	while len(picked) < qty:
+		page = get_serial_nos_based_on_filters(
+			filters, fields, order_by, frappe._dict(kwargs, qty=page_length), start=start
+		)
+		if not page:
+			break
+
+		page_kwargs = frappe._dict(kwargs, serial_nos=[d.serial_no for d in page], check_serial_nos=True)
+		in_stock = set(get_in_stock_serial_nos(ledgers, page_kwargs, ignore_serial_nos))
+		picked.extend(d for d in page if d.serial_no in in_stock)
+		start += page_length
+		page_length *= 2
+
+	return picked[:qty]
+
+
 def set_batch_filter(filters, kwargs) -> bool:
-	"""Limit the filters to the non-expired batches asked for; returns False when none are."""
-	if not kwargs.get("batches"):
+	"""Limit the filters to the batches asked for, non-expired unless `include_expired_batches`; False when none are."""
+	batches = kwargs.get("batches")
+	if not batches:
 		return True
 
-	batches = get_non_expired_batches(kwargs.get("batches"))
+	if not kwargs.get("include_expired_batches"):
+		batches = get_non_expired_batches(batches)
+
 	filters["batch_no"] = ("in", batches)
 	return bool(batches)
 
@@ -3064,14 +3110,7 @@ def get_serial_nos_reserved_for_row(filters, fields, order_by, kwargs) -> list:
 
 def set_unreserved_serial_no_filter(filters, kwargs) -> bool:
 	"""Limit the filters to serial nos in stock and not reserved; returns False when none are."""
-	# Since SLEs are not present against Reserved Stock [POS invoices, SRE], need to ignore reserved serial nos.
-	ignore_serial_nos = get_reserved_serial_nos(kwargs)
-
-	# To ignore serial nos in the same record for the draft state
-	if kwargs.get("ignore_serial_nos"):
-		ignore_serial_nos.extend(kwargs.get("ignore_serial_nos"))
-
-	ignore_serial_nos = list(set(ignore_serial_nos))
+	ignore_serial_nos = get_serial_nos_to_ignore(kwargs)
 	if kwargs.get("posting_datetime"):
 		time_based_serial_nos = get_serial_nos_based_on_posting_date(kwargs, ignore_serial_nos)
 
@@ -3087,24 +3126,36 @@ def set_unreserved_serial_no_filter(filters, kwargs) -> bool:
 	return True
 
 
+def get_serial_nos_to_ignore(kwargs) -> list:
+	"""Serial nos reserved elsewhere or already picked in the same draft record."""
+	# Since SLEs are not present against Reserved Stock [POS invoices, SRE], need to ignore reserved serial nos.
+	ignore_serial_nos = get_reserved_serial_nos(kwargs)
+
+	# To ignore serial nos in the same record for the draft state
+	if kwargs.get("ignore_serial_nos"):
+		ignore_serial_nos.extend(kwargs.get("ignore_serial_nos"))
+
+	return list(set(ignore_serial_nos))
+
+
 def get_batch_expiry_date_column(serial_no):
 	batch = frappe.qb.DocType("Batch")
 	return frappe.qb.from_(batch).select(batch.expiry_date).where(batch.name == serial_no.batch_no)
 
 
-def get_serial_nos_based_on_filters(filters, fields, order_by, kwargs):
+def get_serial_nos_based_on_filters(filters, fields, order_by, kwargs, start=0):
 	doctype = frappe.qb.DocType("Serial No")
 
 	order_by_column = getattr(doctype, order_by)
-	query = frappe.qb.from_(doctype).limit(cint(kwargs.qty) or 10000000).for_update()
+	query = frappe.qb.from_(doctype).limit(cint(kwargs.qty) or 10000000).offset(start).for_update()
 
 	if kwargs.based_on == "LIFO":
-		query = query.orderby(order_by_column, order=frappe.query_builder.Order.desc)
+		query = query.orderby(order_by_column, doctype.name, order=frappe.query_builder.Order.desc)
 	elif kwargs.based_on == "Expiry":
 		expiry_date = Coalesce(get_batch_expiry_date_column(doctype), doctype.amc_expiry_date, "9999-12-31")
-		query = query.orderby(expiry_date).orderby(doctype.creation)
+		query = query.orderby(expiry_date).orderby(doctype.creation).orderby(doctype.name)
 	else:
-		query = query.orderby(order_by_column)
+		query = query.orderby(order_by_column).orderby(doctype.name)
 
 	for key, value in filters.items():
 		column = getattr(doctype, key)
@@ -3158,9 +3209,11 @@ def get_non_expired_batches(batches):
 
 
 def get_serial_nos_based_on_posting_date(kwargs, ignore_serial_nos):
-	serial_nos = Counter()
-	data = get_stock_ledgers_for_serial_nos(kwargs)
+	return get_in_stock_serial_nos(get_stock_ledgers_for_serial_nos(kwargs), kwargs, ignore_serial_nos)
 
+
+def get_in_stock_serial_nos(data, kwargs, ignore_serial_nos):
+	serial_nos = Counter()
 	bundle_wise_serial_nos = get_bundle_wise_serial_nos(data, kwargs)
 	for d in data:
 		if d.serial_and_batch_bundle:
@@ -3365,12 +3418,11 @@ def get_reserved_batches_for_pos(kwargs) -> dict:
 		.on(POS_Invoice.name == POS_Invoice_Item.parent)
 		.select(
 			POS_Invoice_Item.batch_no,
-			POS_Invoice_Item.qty,
+			POS_Invoice_Item.stock_qty,
 			POS_Invoice.is_return,
 			POS_Invoice_Item.warehouse,
 			POS_Invoice_Item.name.as_("child_docname"),
 			POS_Invoice.name.as_("parent_docname"),
-			POS_Invoice_Item.use_serial_batch_fields,
 			POS_Invoice_Item.serial_and_batch_bundle,
 		)
 		.where(
@@ -3399,7 +3451,7 @@ def get_reserved_batches_for_pos(kwargs) -> dict:
 	ids = [
 		pos_invoice.serial_and_batch_bundle
 		for pos_invoice in pos_invoices
-		if pos_invoice.serial_and_batch_bundle and not pos_invoice.use_serial_batch_fields
+		if pos_invoice.serial_and_batch_bundle
 	]
 
 	if ids:
@@ -3420,7 +3472,7 @@ def get_reserved_batches_for_pos(kwargs) -> dict:
 
 	# POS invoices having batch without bundle (to handle old POS invoices)
 	for row in pos_invoices:
-		if not row.batch_no or row.serial_and_batch_bundle in ids:
+		if not row.batch_no or row.serial_and_batch_bundle:
 			continue
 
 		if batch_nos and row.batch_no not in batch_nos:
@@ -3428,11 +3480,11 @@ def get_reserved_batches_for_pos(kwargs) -> dict:
 
 		key = (row.batch_no, row.warehouse)
 		if key in pos_batches:
-			pos_batches[key]["qty"] += row.qty * -1
+			pos_batches[key]["qty"] += row.stock_qty * -1
 		else:
 			pos_batches[key] = frappe._dict(
 				{
-					"qty": row.qty * -1,
+					"qty": row.stock_qty * -1,
 					"warehouse": row.warehouse,
 				}
 			)
