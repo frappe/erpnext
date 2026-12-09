@@ -2017,8 +2017,11 @@ class TestPricingRule(FrappeTestCase):
 				order.cancel()
 
 <<<<<<< HEAD
+<<<<<<< HEAD
 =======
 	@ERPNextTestSuite.change_settings("Stock Settings", {"auto_insert_price_list_rate_if_missing": 0})
+=======
+>>>>>>> 94099fa (test: drop the unneeded settings change from the manual discount test)
 	def test_rate_rule_keeps_manual_discount_on_save(self):
 		item = make_item("_Test Rate Rule Manual Discount", {"is_stock_item": 0}).name
 		make_item_pricing_rule(item, rate_or_discount="Rate", rate=40)
