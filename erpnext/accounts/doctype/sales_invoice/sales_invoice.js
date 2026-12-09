@@ -115,21 +115,17 @@ erpnext.accounts.SalesInvoiceController = class SalesInvoiceController extends (
 				cur_frm.page.set_inner_btn_group_as_primary(__("Create"));
 			}
 
-<<<<<<< HEAD
-			if (cint(doc.update_stock) != 1 && frappe.model.can_create("Delivery Note")) {
+			if (
+				cint(doc.update_stock) != 1 &&
+				!doc.is_debit_note &&
+				frappe.model.can_create("Delivery Note")
+			) {
 				// show Make Delivery Note button only if Sales Invoice is not created from Delivery Note
 				var from_delivery_note = false;
 				from_delivery_note = cur_frm.doc.items.some(function (item) {
 					return item.delivery_note ? true : false;
 				});
 
-=======
-			if (
-				cint(doc.update_stock) != 1 &&
-				!doc.is_debit_note &&
-				frappe.model.can_create("Delivery Note")
-			) {
->>>>>>> 5d5514b (fix(selling): don't make delivery notes from rate adjustment entries)
 				if (!is_delivered_by_supplier) {
 					const should_create_delivery_note = doc.items.some(
 						(item) =>

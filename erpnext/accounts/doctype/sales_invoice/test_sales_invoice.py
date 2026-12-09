@@ -6506,18 +6506,14 @@ class TestSalesInvoice(FrappeTestCase):
 		):
 			si.insert()
 
-	@ERPNextTestSuite.change_settings(
-		"Selling Settings", {"maintain_same_sales_rate": 1, "maintain_same_rate_action": "Stop"}
-	)
-	@ERPNextTestSuite.change_settings(
-		"Accounts Settings", {"over_billing_allowance": 0, "role_allowed_to_over_bill": None}
-	)
+	@change_settings("Selling Settings", {"maintain_same_sales_rate": 1, "maintain_same_rate_action": "Stop"})
+	@change_settings("Accounts Settings", {"over_billing_allowance": 0, "role_allowed_to_over_bill": None})
 	def test_rate_adjustment_does_not_bill_order_or_delivery_note(self):
 		"""A rate adjustment on a partly billed delivery leaves the rest billable."""
-		from erpnext.accounts.doctype.sales_invoice.mapper import (
+		from erpnext.accounts.doctype.sales_invoice.sales_invoice import (
 			make_delivery_note as make_delivery_note_from_invoice,
 		)
-		from erpnext.selling.doctype.sales_order.mapper import make_delivery_note
+		from erpnext.selling.doctype.sales_order.sales_order import make_delivery_note
 		from erpnext.selling.doctype.sales_order.test_sales_order import make_sales_order
 
 		so = make_sales_order(rate=450, qty=2, po_no="PO-RATE-ADJ")

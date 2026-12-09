@@ -1130,9 +1130,8 @@ class SalesInvoice(SellingController):
 			return
 
 		self.set_po_nos(for_validate=True)
-		self.has_subcontracted = 0
 		for d in self.items:
-			d.sales_order = d.so_detail = d.delivery_note = d.dn_detail = d.scio_detail = None
+			d.sales_order = d.so_detail = d.delivery_note = d.dn_detail = None
 
 	def validate_closed_delivery_notes(self):
 		delivery_notes = {d.delivery_note for d in self.items if d.delivery_note}
@@ -2194,7 +2193,6 @@ class SalesInvoice(SellingController):
 			if entry.amount > 0:
 				frappe.throw(_("Row #{0} (Payment Table): Amount must be negative").format(entry.idx))
 
-<<<<<<< HEAD
 	# collection of the loyalty points, create the ledger entry for that.
 	def make_loyalty_point_entry(self):
 		returned_amount = self.get_returned_amount()
@@ -2207,65 +2205,6 @@ class SalesInvoice(SellingController):
 			loyalty_program=self.loyalty_program,
 			expiry_date=self.posting_date,
 			include_expired_entry=True,
-=======
-	def get_scio_self_rm_stock_qty(self):
-		stock_qty = defaultdict(float)
-		for item in self.items:
-			if item.scio_detail:
-				stock_qty[item.scio_detail] += flt(item.stock_qty)
-		return stock_qty
-
-	def on_update_after_submit(self):
-		fields_to_check = [
-			"additional_discount_account",
-			"cash_bank_account",
-			"account_for_change_amount",
-			"write_off_account",
-			"loyalty_redemption_account",
-			"unrealized_profit_loss_account",
-			"is_opening",
-		]
-		child_tables = {
-			"items": ("income_account", "expense_account", "discount_account"),
-			"taxes": ("account_head",),
-			"payments": ("account",),
-		}
-		needs_repost = self.check_if_fields_updated(fields_to_check, child_tables)
-		if needs_repost:
-			self.validate_for_repost()
-			self.repost_accounting_entries()
-
-	def counts_coupon_use(self):
-		# Returns, rate adjustments and POS consolidation do not redeem the coupon again.
-		if (
-			self.is_return
-			or self.get("is_debit_note")
-			or (self.doctype == "Sales Invoice" and self.is_consolidated)
-		):
-			return False
-
-		if not self.items or any(
-			not item.get("sales_order") or not item.get("so_detail") for item in self.items
-		):
-			return True
-
-		# Match each detail to the order that already consumed this coupon.
-		order = frappe.qb.DocType("Sales Order")
-		order_item = frappe.qb.DocType("Sales Order Item")
-		coupon_order_items = dict(
-			frappe.qb.from_(order_item)
-			.join(order)
-			.on(order.name == order_item.parent)
-			.select(order_item.name, order_item.parent)
-			.where(
-				(order_item.name.isin([item.so_detail for item in self.items]))
-				& (order.coupon_code == self.coupon_code)
-				& (order.customer == self.customer)
-				& (order.company == self.company)
-				& (order.docstatus == 1)
-			)
-			.run()
->>>>>>> 0b7443b (fix(selling): don't redeem coupons on rate adjustment entries)
 		)
 		if (
 			lp_details
@@ -2636,7 +2575,10 @@ def make_delivery_note(source_name, target_doc=None):
 		"Sales Invoice",
 		source_name,
 		{
-			"Sales Invoice": {"doctype": "Delivery Note", "validation": {"docstatus": ["=", 1]}},
+			"Sales Invoice": {
+				"doctype": "Delivery Note",
+				"validation": {"docstatus": ["=", 1], "is_debit_note": ["=", 0]},
+			},
 			"Sales Invoice Item": {
 				"doctype": "Delivery Note Item",
 				"field_map": {
