@@ -214,6 +214,10 @@ erpnext.SerialBatchPackageSelector = class SerialNoBatchBundleUpdate {
 			fields = [...fields, ...this.get_attach_field()];
 		}
 
+		if (this.can_bulk_assign_batch()) {
+			fields = [...fields, ...this.get_bulk_batch_fields()];
+		}
+
 		fields.push({
 			fieldtype: "Section Break",
 			depends_on: "eval:doc.enter_manually !== 1 || doc.entries?.length > 0",
@@ -491,31 +495,7 @@ erpnext.SerialBatchPackageSelector = class SerialNoBatchBundleUpdate {
 							});
 						}
 					},
-					get_query: () => {
-						let is_inward = false;
-						if (
-							(["Purchase Receipt", "Purchase Invoice"].includes(this.frm.doc.doctype) &&
-								!this.frm.doc.is_return) ||
-							(this.frm.doc.doctype === "Stock Entry" && !this.item.s_warehouse)
-						) {
-							is_inward = true;
-						}
-
-						let include_expired_batches = me.include_expired_batches();
-
-						return {
-							query: "erpnext.controllers.queries.get_batch_no",
-							filters: {
-								item_code: this.item.item_code,
-								warehouse:
-									this.item.s_warehouse || this.item.t_warehouse || this.item.warehouse,
-								is_inward: is_inward,
-								posting_date: this.frm.doc.posting_date,
-								posting_time: this.frm.doc.posting_time,
-								include_expired_batches: include_expired_batches,
-							},
-						};
-					},
+					get_query: () => this.get_batch_query(),
 				},
 			];
 
@@ -545,6 +525,145 @@ erpnext.SerialBatchPackageSelector = class SerialNoBatchBundleUpdate {
 		return value
 			? frappe.form.formatters.Link(value, df, options, doc)
 			: frappe.utils.escape_html(doc?.[number_field] || "");
+	}
+
+	get_batch_query() {
+		let is_inward = false;
+		if (
+			(["Purchase Receipt", "Purchase Invoice"].includes(this.frm.doc.doctype) &&
+				!this.frm.doc.is_return) ||
+			(this.frm.doc.doctype === "Stock Entry" && !this.item.s_warehouse)
+		) {
+			is_inward = true;
+		}
+
+		return {
+			query: "erpnext.controllers.queries.get_batch_no",
+			filters: {
+				item_code: this.item.item_code,
+				warehouse: this.item.s_warehouse || this.item.t_warehouse || this.item.warehouse,
+				is_inward: is_inward,
+				posting_date: this.frm.doc.posting_date,
+				posting_time: this.frm.doc.posting_time,
+				include_expired_batches: this.include_expired_batches(),
+			},
+		};
+	}
+
+	can_bulk_assign_batch() {
+		// Only for inward: outgoing serial nos already belong to a batch.
+		return (
+			this.item.has_serial_no && this.item.has_batch_no && this.item?.type_of_transaction !== "Outward"
+		);
+	}
+
+	get_bulk_batch_fields() {
+		// Lets the user pick a batch once and apply it to many serial no rows
+		// instead of selecting the same batch on every row.
+		return [
+			{
+				fieldtype: "Section Break",
+				label: __("Assign Batch to Serial Nos"),
+				depends_on: "eval:doc.entries?.length > 0",
+			},
+			{
+				fieldtype: "Link",
+				options: "Batch",
+				fieldname: "bulk_batch_no",
+				label: __("Batch No"),
+				get_route_options_for_new_doc: () => {
+					return {
+						item: this.item.item_code,
+					};
+				},
+				get_query: () => this.get_batch_query(),
+			},
+			{
+				fieldtype: "Column Break",
+			},
+			{
+				fieldtype: "Data",
+				fieldname: "batch_row_range",
+				label: __("Row Range"),
+				description: __(
+					'"1::50" for rows 1 to 50. Leave empty to apply to the selected rows, or to all rows if none are selected.'
+				),
+			},
+			{
+				fieldtype: "Column Break",
+			},
+			{
+				fieldtype: "Button",
+				fieldname: "apply_batch_to_rows",
+				label: __("Apply Batch to Rows"),
+				click: () => this.apply_batch_to_rows(),
+			},
+		];
+	}
+
+	add_serial_rows_for_batch(serial_nos) {
+		// Show the entered serial nos as rows so batches can be assigned before saving.
+		const table = this.dialog.fields_dict.entries;
+		table.df.data = serial_nos.map((serial_number) => ({ serial_number, qty: 1 }));
+		table.grid.refresh();
+		this.dialog.set_value("enter_manually", 0);
+		this.dialog.refresh_dependency();
+
+		frappe.show_alert({
+			message: __("Serial Nos added. Assign a Batch No to the rows, then click {0}.", [
+				this.dialog.get_primary_btn().text().trim(),
+			]),
+			indicator: "blue",
+		});
+	}
+
+	get_rows_for_batch() {
+		const data = this.dialog.fields_dict.entries.df.data || [];
+		const row_range = (this.dialog.get_value("batch_row_range") || "").trim();
+
+		if (row_range) {
+			const parts = row_range.split("::").map((d) => cint(d.trim()));
+			const from_row = parts[0];
+			const to_row = parts.length > 1 ? parts[1] : from_row;
+
+			if (!from_row || !to_row || from_row > to_row || to_row > data.length) {
+				frappe.throw(
+					__('Invalid Row Range {0}. Use "1::50" format, between 1 and {1}.', [
+						row_range.bold(),
+						data.length,
+					])
+				);
+			}
+
+			return data.slice(from_row - 1, to_row);
+		}
+
+		const selected = this.dialog.fields_dict.entries.grid.get_selected_children();
+		return selected.length ? selected : data;
+	}
+
+	apply_batch_to_rows() {
+		const batch_no = this.dialog.get_value("bulk_batch_no");
+		if (!batch_no) {
+			frappe.throw(__("Please select a Batch No"));
+		}
+
+		const rows = this.get_rows_for_batch();
+		if (!rows?.length) {
+			frappe.throw(__("Please add at least one Serial No"));
+		}
+
+		rows.forEach((row) => {
+			row.batch_no = batch_no;
+			// Same as picking the batch on the row: the selected batch replaces any typed batch number.
+			delete row.batch_number;
+		});
+
+		this.dialog.fields_dict.entries.grid.refresh();
+		frappe.show_alert({
+			message: __("Batch {0} applied to {1} row(s)", [batch_no.bold(), rows.length]),
+			indicator: "green",
+		});
 	}
 
 	include_expired_batches() {
@@ -700,11 +819,17 @@ erpnext.SerialBatchPackageSelector = class SerialNoBatchBundleUpdate {
 		let upload_serial_nos = this.dialog.get_value("upload_serial_nos");
 
 		if (!entries.length && !csv_entries.length && upload_serial_nos) {
-			csv_entries = upload_serial_nos
+			const serial_nos = upload_serial_nos
 				.split(/[\n,]+/)
 				.map((number) => number.trim())
-				.filter(Boolean)
-				.map((serial_no) => ({ serial_no, qty: 1 }));
+				.filter(Boolean);
+
+			if (serial_nos.length && this.can_bulk_assign_batch()) {
+				this.add_serial_rows_for_batch(serial_nos);
+				return;
+			}
+
+			csv_entries = serial_nos.map((serial_no) => ({ serial_no, qty: 1 }));
 		}
 
 		if (!entries.length && !csv_entries.length) {
@@ -842,5 +967,7 @@ erpnext.SerialBatchPackageSelector = class SerialNoBatchBundleUpdate {
 		if (this.dialog.fields_dict.entries.df.data?.length) {
 			this.dialog.set_value("enter_manually", 0);
 		}
+
+		this.dialog.refresh_dependency();
 	}
 };
