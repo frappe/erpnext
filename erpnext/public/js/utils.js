@@ -1635,8 +1635,13 @@ $.extend(erpnext.stock.utils, {
 		const length_difference = start_str.length - end_str.length;
 		const start_int = parseInt(start_str.substring(length_difference));
 
-		if (isNaN(start_int) || isNaN(end_int)) {
+		if (isNaN(start_int) || isNaN(end_int) || end_int < start_int) {
 			return;
+		}
+
+		const max_serial_nos = 100000;
+		if (end_int - start_int >= max_serial_nos) {
+			frappe.throw(__("A Serial No Range cannot have more than {0} Serial Nos", [max_serial_nos]));
 		}
 
 		const serial_numbers = Array(end_int - start_int + 1)

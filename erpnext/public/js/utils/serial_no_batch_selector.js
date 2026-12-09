@@ -214,16 +214,22 @@ erpnext.SerialBatchPackageSelector = class SerialNoBatchBundleUpdate {
 			fields = [...fields, ...this.get_attach_field()];
 		}
 
+		const entries_depends_on = "eval:doc.enter_manually !== 1 || doc.entries?.length > 0";
+
+		if (this.can_bulk_assign_batch()) {
+			fields = [...fields, ...this.get_bulk_batch_fields(entries_depends_on)];
+		}
+
 		fields.push({
 			fieldtype: "Section Break",
-			depends_on: "eval:doc.enter_manually !== 1 || doc.entries?.length > 0",
+			depends_on: entries_depends_on,
 		});
 
 		fields.push({
 			fieldname: "entries",
 			fieldtype: "Table",
 			allow_bulk_edit: true,
-			depends_on: "eval:doc.enter_manually !== 1 || doc.entries?.length > 0",
+			depends_on: entries_depends_on,
 			data: [],
 			fields: this.get_dialog_table_fields(),
 		});
@@ -491,31 +497,7 @@ erpnext.SerialBatchPackageSelector = class SerialNoBatchBundleUpdate {
 							});
 						}
 					},
-					get_query: () => {
-						let is_inward = false;
-						if (
-							(["Purchase Receipt", "Purchase Invoice"].includes(this.frm.doc.doctype) &&
-								!this.frm.doc.is_return) ||
-							(this.frm.doc.doctype === "Stock Entry" && !this.item.s_warehouse)
-						) {
-							is_inward = true;
-						}
-
-						let include_expired_batches = me.include_expired_batches();
-
-						return {
-							query: "erpnext.controllers.queries.get_batch_no",
-							filters: {
-								item_code: this.item.item_code,
-								warehouse:
-									this.item.s_warehouse || this.item.t_warehouse || this.item.warehouse,
-								is_inward: is_inward,
-								posting_date: this.frm.doc.posting_date,
-								posting_time: this.frm.doc.posting_time,
-								include_expired_batches: include_expired_batches,
-							},
-						};
-					},
+					get_query: () => this.get_batch_query(),
 				},
 			];
 
@@ -545,6 +527,160 @@ erpnext.SerialBatchPackageSelector = class SerialNoBatchBundleUpdate {
 		return value
 			? frappe.form.formatters.Link(value, df, options, doc)
 			: frappe.utils.escape_html(doc?.[number_field] || "");
+	}
+
+	get_batch_query() {
+		let is_inward = false;
+		if (
+			(["Purchase Receipt", "Purchase Invoice"].includes(this.frm.doc.doctype) &&
+				!this.frm.doc.is_return) ||
+			(this.frm.doc.doctype === "Stock Entry" && !this.item.s_warehouse)
+		) {
+			is_inward = true;
+		}
+
+		return {
+			query: "erpnext.controllers.queries.get_batch_no",
+			filters: {
+				item_code: this.item.item_code,
+				warehouse: this.item.s_warehouse || this.item.t_warehouse || this.item.warehouse,
+				is_inward: is_inward,
+				posting_date: this.frm.doc.posting_date,
+				posting_time: this.frm.doc.posting_time,
+				include_expired_batches: this.include_expired_batches(),
+			},
+		};
+	}
+
+	can_bulk_assign_batch() {
+		// outgoing serial nos already belong to a batch
+		return (
+			this.item.has_serial_no && this.item.has_batch_no && this.item?.type_of_transaction !== "Outward"
+		);
+	}
+
+	get_bulk_batch_fields(depends_on) {
+		return [
+			{
+				fieldtype: "Section Break",
+				label: __("Assign Batch to Serial Nos"),
+				depends_on,
+			},
+			{
+				fieldtype: "Link",
+				options: "Batch",
+				fieldname: "bulk_batch_no",
+				label: __("Batch No"),
+				get_route_options_for_new_doc: () => {
+					return {
+						item: this.item.item_code,
+					};
+				},
+				get_query: () => this.get_batch_query(),
+			},
+			{
+				fieldtype: "Column Break",
+			},
+			{
+				fieldtype: "Data",
+				fieldname: "bulk_serial_no_range",
+				label: __("Serial No Range"),
+				description: __(
+					'"SN-01::10" for "SN-01" to "SN-10". Leave empty for the selected rows, or all rows.'
+				),
+			},
+			{
+				fieldtype: "Column Break",
+			},
+			{
+				fieldtype: "Button",
+				fieldname: "apply_batch_to_rows",
+				label: __("Apply Batch to Rows"),
+				click: () => this.apply_batch_to_rows(),
+			},
+		];
+	}
+
+	get_serial_number(row) {
+		// Serial No names can be hashes: return the number the user sees
+		if (row.serial_no) {
+			return frappe.utils.get_link_title("Serial No", row.serial_no) || row.serial_no;
+		}
+		return row.serial_number || "";
+	}
+
+	get_rows_in_range(data, range) {
+		// a single serial no is also accepted
+		const serial_nos = range.includes("::")
+			? erpnext.stock.utils.get_serial_range(range, "::") || []
+			: [range];
+		const in_range = new Set(serial_nos.map((serial_no) => serial_no.toLowerCase()));
+		return data.filter((row) => in_range.has(this.get_serial_number(row).toLowerCase()));
+	}
+
+	get_rows_for_batch() {
+		const data = this.dialog.fields_dict.entries.df.data;
+		const range = (this.dialog.get_value("bulk_serial_no_range") || "").trim();
+
+		if (range) {
+			const rows = this.get_rows_in_range(data, range);
+			if (!rows.length) {
+				frappe.throw(
+					__("No Serial Nos in the table match {0}.", [frappe.utils.escape_html(range).bold()])
+				);
+			}
+			return rows;
+		}
+
+		const selected = this.dialog.fields_dict.entries.grid.get_selected_children();
+		return selected.length ? selected : data;
+	}
+
+	stage_serial_nos(serial_nos) {
+		// show the serial nos as rows, so that batches can be assigned before saving
+		const table = this.dialog.fields_dict.entries;
+		table.df.data = serial_nos.map((serial_number) => ({ serial_number, qty: 1 }));
+		table.grid.refresh();
+		this.dialog.set_value("enter_manually", 0);
+		// the rows hold the serial nos now
+		this.dialog.set_value("serial_no_range", "");
+		this.dialog.set_value("upload_serial_nos", "");
+
+		frappe.show_alert({
+			message: __("Serial Nos added. Assign a Batch No to the rows if needed, then click {0}.", [
+				this.dialog.primary_action_label,
+			]),
+			indicator: "blue",
+		});
+	}
+
+	apply_batch_to_rows() {
+		const batch_no = this.dialog.get_value("bulk_batch_no");
+		if (!batch_no) {
+			frappe.throw(__("Please select a Batch No"));
+		}
+
+		const rows = this.get_rows_for_batch();
+		if (!rows.length) {
+			frappe.throw(__("Please add at least one Serial No"));
+		}
+
+		rows.forEach((row) => {
+			row.batch_no = batch_no;
+			// as on the row: a selected batch replaces a typed batch number
+			delete row.batch_number;
+		});
+
+		this.dialog.fields_dict.entries.grid.refresh();
+
+		const batch_number = frappe.utils.get_link_title("Batch", batch_no) || batch_no;
+		frappe.show_alert({
+			message: __("Batch {0} applied to {1} row(s)", [
+				frappe.utils.escape_html(batch_number).bold(),
+				rows.length,
+			]),
+			indicator: "green",
+		});
 	}
 
 	include_expired_batches() {
@@ -700,11 +836,17 @@ erpnext.SerialBatchPackageSelector = class SerialNoBatchBundleUpdate {
 		let upload_serial_nos = this.dialog.get_value("upload_serial_nos");
 
 		if (!entries.length && !csv_entries.length && upload_serial_nos) {
-			csv_entries = upload_serial_nos
+			const serial_nos = upload_serial_nos
 				.split(/[\n,]+/)
 				.map((number) => number.trim())
-				.filter(Boolean)
-				.map((serial_no) => ({ serial_no, qty: 1 }));
+				.filter(Boolean);
+
+			if (serial_nos.length && this.can_bulk_assign_batch()) {
+				this.stage_serial_nos(serial_nos);
+				return;
+			}
+
+			csv_entries = serial_nos.map((serial_no) => ({ serial_no, qty: 1 }));
 		}
 
 		if (!entries.length && !csv_entries.length) {
