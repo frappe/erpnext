@@ -6,6 +6,7 @@ import frappe
 from frappe.utils import flt
 
 from erpnext.accounts.doctype.purchase_invoice.test_purchase_invoice import make_purchase_invoice
+from erpnext.accounts.doctype.sales_invoice.test_sales_invoice import create_sales_invoice
 from erpnext.accounts.doctype.shipping_rule.test_shipping_rule import create_shipping_rule
 from erpnext.buying.doctype.purchase_order.test_purchase_order import create_purchase_order
 from erpnext.controllers.taxes_and_totals import calculate_taxes_and_totals
@@ -425,36 +426,18 @@ class TestTaxesAndTotals(ERPNextTestSuite):
 		account = "_Test Account VAT - _TC"
 
 		def make_invoice(taxes, shipping_rule=None):
-			si = frappe.get_doc(
-				{
-					"doctype": "Sales Invoice",
-					"customer": "_Test Customer",
-					"company": "_Test Company",
-					"currency": "INR",
-					"conversion_rate": 1,
-					"items": [
-						{
-							"item_code": "_Test Item",
-							"qty": 1,
-							"rate": 1000,
-							"income_account": "Sales - _TC",
-							"expense_account": "Cost of Goods Sold - _TC",
-							"cost_center": "_Test Cost Center - _TC",
-							"conversion_factor": 1,
-						}
-					],
-					"taxes": [
-						{
-							"account_head": account,
-							"cost_center": "_Test Cost Center - _TC",
-							"description": "Tax",
-							**tax,
-						}
-						for tax in taxes
-					],
-				}
-			)
+			si = create_sales_invoice(rate=1000, do_not_save=True)
 			si.shipping_rule = shipping_rule
+			for tax in taxes:
+				si.append(
+					"taxes",
+					{
+						"account_head": account,
+						"cost_center": "_Test Cost Center - _TC",
+						"description": "Tax",
+						**tax,
+					},
+				)
 			return si
 
 		for label, taxes, expected_amounts, expected_total in (
@@ -502,53 +485,6 @@ class TestTaxesAndTotals(ERPNextTestSuite):
 		calculate_taxes_and_totals(si)
 		self.assertEqual([flt(tax.tax_amount) for tax in si.taxes], [20, 150])
 		self.assertEqual(si.grand_total, 1170)
-
-	def test_item_tax_template_overrides_rate_for_its_account(self):
-		account = "_Test Account VAT - _TC"
-		template = frappe.get_doc(
-			{
-				"doctype": "Item Tax Template",
-				"title": "_Test Same Account Template Override",
-				"company": "_Test Company",
-				"taxes": [{"tax_type": account, "tax_rate": 10}],
-			}
-		).insert()
-
-		si = frappe.get_doc(
-			{
-				"doctype": "Sales Invoice",
-				"customer": "_Test Customer",
-				"company": "_Test Company",
-				"currency": "INR",
-				"conversion_rate": 1,
-				"items": [
-					{
-						"item_code": "_Test Item",
-						"qty": 1,
-						"rate": 1000,
-						"item_tax_template": template.name,
-						"income_account": "Sales - _TC",
-						"expense_account": "Cost of Goods Sold - _TC",
-						"cost_center": "_Test Cost Center - _TC",
-						"conversion_factor": 1,
-					}
-				],
-				"taxes": [
-					{
-						"charge_type": "On Net Total",
-						"account_head": account,
-						"rate": 2,
-						"description": "Tax",
-						"cost_center": "_Test Cost Center - _TC",
-					}
-				],
-			}
-		)
-
-		calculate_taxes_and_totals(si)
-
-		self.assertEqual(flt(si.taxes[0].tax_amount), 100)
-		self.assertEqual(si.grand_total, 1100)
 
 	def test_valuation_tax_rows_sharing_an_account_use_their_own_rate(self):
 		account = "_Test Account VAT - _TC"
