@@ -4,7 +4,7 @@ import inspect
 import frappe
 from frappe.utils import cstr
 
-__version__ = "15.128.0"
+__version__ = "15.129.0"
 
 
 def get_default_company(user=None):
