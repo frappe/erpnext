@@ -1346,6 +1346,7 @@ def get_party_advance_accounts(
 			"account_type": "Receivable" if party_type == "Customer" else "Payable",
 			"root_type": "Liability" if party_type == "Customer" else "Asset",
 			"is_group": 0,
+			"disabled": 0,
 			"account_currency": ["in", currencies],
 			"name": ["like", f"%{txt}%"],
 		},
