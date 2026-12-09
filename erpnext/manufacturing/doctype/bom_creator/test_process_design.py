@@ -50,6 +50,18 @@ class TestProcessDesign(ERPNextTestSuite):
 		self.assertEqual(items[(3, "_Test Cooked Ketchup Base")].qty, 1000)
 		self.assertEqual(items[(3, "_Test Ketchup PET Bottle")].qty, 2000)
 
+	def test_submit_needs_each_semi_finished_good_used_by_a_stage(self):
+		design = make_ketchup_design()
+		design.operations[2].sequence_id = 2
+
+		self.assertRaisesRegex(frappe.ValidationError, "_Test Cooked Ketchup Base", design.submit)
+
+	def test_stage_can_use_semi_finished_goods_of_parallel_stages(self):
+		design = make_parallel_ketchup_design()
+		design.submit()
+
+		self.assertEqual(design.docstatus, 1)
+
 	def test_skipped_stages_make_no_semi_finished_goods(self):
 		design = make_ketchup_design()
 		design.skip_semi_finished_goods = 1
