@@ -1,12 +1,16 @@
 # Copyright (c) 2019, Frappe Technologies Pvt. Ltd. and Contributors
 # See license.txt
 
+from unittest.mock import patch
+
 import frappe
+from frappe.utils import getdate
 
 from erpnext.accounts.deferred_revenue import (
 	build_conditions,
 	convert_deferred_expense_to_expense,
 	convert_deferred_revenue_to_income,
+	process_deferred_accounting,
 )
 from erpnext.accounts.doctype.account.test_account import create_account
 from erpnext.accounts.doctype.purchase_invoice.test_purchase_invoice import make_purchase_invoice
@@ -14,6 +18,7 @@ from erpnext.accounts.doctype.sales_invoice.test_sales_invoice import (
 	check_gl_entries,
 	create_sales_invoice,
 )
+from erpnext.accounts.utils import FiscalYearError, get_fiscal_year
 from erpnext.stock.doctype.item.test_item import create_item
 from erpnext.tests.utils import ERPNextTestSuite
 
@@ -195,6 +200,74 @@ class TestProcessDeferredAccounting(ERPNextTestSuite):
 				pda = make_process_deferred_accounting(process_type, "_Test Company", account=account)
 
 				self.assertRaises(frappe.ValidationError, pda.insert)
+
+	def test_date_outside_fiscal_year_is_rejected(self):
+		# No Fiscal Year covers 2010
+		pda = frappe.get_doc(
+			doctype="Process Deferred Accounting",
+			posting_date="2019-01-31",
+			start_date="2010-12-01",
+			end_date="2019-01-31",
+			type="Expense",
+			company="_Test Company",
+		)
+		self.assertRaises(FiscalYearError, pda.insert)
+
+	def test_missing_fiscal_year_inside_the_period_is_rejected(self):
+		def get_fiscal_year_without_2020(date, *args, **kwargs):
+			if getdate(date).year == 2020:
+				raise FiscalYearError("No Fiscal Year for 2020")
+			return get_fiscal_year(date, *args, **kwargs)
+
+		pda = frappe.get_doc(
+			doctype="Process Deferred Accounting",
+			posting_date="2021-01-31",
+			start_date="2019-12-01",
+			end_date="2021-01-31",
+			type="Expense",
+			company="_Test Company",
+		)
+		with patch(
+			"erpnext.accounts.doctype.process_deferred_accounting.process_deferred_accounting.get_fiscal_year",
+			side_effect=get_fiscal_year_without_2020,
+		):
+			self.assertRaises(FiscalYearError, pda.insert)
+
+	@ERPNextTestSuite.change_settings(
+		"Accounts Settings", {"automatically_process_deferred_accounting_entry": 1}
+	)
+	def test_scheduled_run_continues_after_a_company_fails(self):
+		def get_fiscal_year_failing_for_test_company_1(*args, **kwargs):
+			if kwargs.get("company") == "_Test Company 1":
+				raise FiscalYearError("No Fiscal Year for _Test Company 1")
+			return get_fiscal_year(*args, **kwargs)
+
+		existing = set(frappe.get_all("Process Deferred Accounting", pluck="name"))
+		error_logs = frappe.db.count(
+			"Error Log", {"reference_doctype": "Company", "reference_name": "_Test Company 1"}
+		)
+
+		with patch(
+			"erpnext.accounts.doctype.process_deferred_accounting.process_deferred_accounting.get_fiscal_year",
+			side_effect=get_fiscal_year_failing_for_test_company_1,
+		):
+			process_deferred_accounting()
+
+		runs = frappe.get_all(
+			"Process Deferred Accounting",
+			filters={"name": ["not in", existing or [""]], "docstatus": 1},
+			fields=["company", "type"],
+		)
+		self.assertEqual(
+			sorted(run.type for run in runs if run.company == "_Test Company"), ["Expense", "Income"]
+		)
+		self.assertFalse([run for run in runs if run.company == "_Test Company 1"])
+		self.assertGreater(
+			frappe.db.count(
+				"Error Log", {"reference_doctype": "Company", "reference_name": "_Test Company 1"}
+			),
+			error_logs,
+		)
 
 	def test_revenue_account_filter_books_only_invoices_of_the_company(self):
 		account = create_deferred_account("Income", "_Test Company 1", "Current Liabilities - _TC1")
