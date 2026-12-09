@@ -67,6 +67,74 @@ class TestCompany(ERPNextTestSuite):
 
 		frappe.delete_doc("Company", "COA from Existing Company")
 
+	def test_new_company_does_not_renumber_other_companies_accounts(self):
+		existing_company = "_Test Company"
+		existing_accounts_before = {
+			account.name: (account.lft, account.rgt)
+			for account in frappe.get_all(
+				"Account",
+				filters={"company": existing_company},
+				fields=["name", "lft", "rgt"],
+			)
+		}
+		self.assertTrue(existing_accounts_before)
+
+		company_name = "_Test COA Rebuild Company"
+		if frappe.db.exists("Company", company_name):
+			frappe.delete_doc("Company", company_name)
+
+		# a leading "A" makes the new accounts sort before "_Test Company" (abbr `_TC`)
+		# so an unscoped rebuild_tree renumbers the existing company's accounts
+		abbr = "A" + random_string(4)
+		while frappe.db.exists("Company", {"abbr": abbr}):
+			abbr = "A" + random_string(4)
+
+		company = frappe.new_doc("Company")
+		company.company_name = company_name
+		company.abbr = abbr
+		company.default_currency = "INR"
+		company.country = "India"
+		company.create_chart_of_accounts_based_on = "Standard Template"
+		company.chart_of_accounts = "Standard"
+
+		try:
+			company.save()
+			company.reload()
+
+			existing_accounts_after = {
+				account.name: (account.lft, account.rgt)
+				for account in frappe.get_all(
+					"Account",
+					filters={"company": existing_company},
+					fields=["name", "lft", "rgt"],
+				)
+			}
+			self.assertEqual(existing_accounts_after, existing_accounts_before)
+
+			accounts = frappe.get_all(
+				"Account",
+				filters={"company": company.name},
+				fields=["name", "parent_account", "lft", "rgt"],
+			)
+			self.assertTrue(accounts)
+
+			accounts_by_name = {account.name: account for account in accounts}
+			for account in accounts:
+				self.assertLess(account.lft, account.rgt)
+				if account.parent_account:
+					parent = accounts_by_name[account.parent_account]
+					self.assertLess(parent.lft, account.lft)
+					self.assertLess(account.rgt, parent.rgt)
+
+			other_max_rgt = frappe.get_all(
+				"Account",
+				filters={"company": ("!=", company.name)},
+				fields=[{"MAX": "rgt", "as": "max_rgt"}],
+			)[0].max_rgt
+			self.assertGreater(min(account.lft for account in accounts), other_max_rgt)
+		finally:
+			frappe.delete_doc("Company", company.name)
+
 	def test_coa_based_on_country_template(self):
 		countries = ["Canada", "Germany", "France"]
 
