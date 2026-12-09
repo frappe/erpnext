@@ -3624,11 +3624,12 @@ def get_reserved_batches_for_pos(kwargs) -> dict:
 		.on(POS_Invoice.name == POS_Invoice_Item.parent)
 		.select(
 			POS_Invoice_Item.batch_no,
-			POS_Invoice_Item.stock_qty,
+			POS_Invoice_Item.qty,
 			POS_Invoice.is_return,
 			POS_Invoice_Item.warehouse,
 			POS_Invoice_Item.name.as_("child_docname"),
 			POS_Invoice.name.as_("parent_docname"),
+			POS_Invoice_Item.use_serial_batch_fields,
 			POS_Invoice_Item.serial_and_batch_bundle,
 		)
 		.where(
@@ -3657,7 +3658,7 @@ def get_reserved_batches_for_pos(kwargs) -> dict:
 	ids = [
 		pos_invoice.serial_and_batch_bundle
 		for pos_invoice in pos_invoices
-		if pos_invoice.serial_and_batch_bundle
+		if pos_invoice.serial_and_batch_bundle and not pos_invoice.use_serial_batch_fields
 	]
 
 	if ids:
@@ -3678,7 +3679,7 @@ def get_reserved_batches_for_pos(kwargs) -> dict:
 
 	# POS invoices having batch without bundle (to handle old POS invoices)
 	for row in pos_invoices:
-		if not row.batch_no or row.serial_and_batch_bundle:
+		if not row.batch_no or row.serial_and_batch_bundle in ids:
 			continue
 
 		if batch_nos and row.batch_no not in batch_nos:
@@ -3686,11 +3687,11 @@ def get_reserved_batches_for_pos(kwargs) -> dict:
 
 		key = (row.batch_no, row.warehouse)
 		if key in pos_batches:
-			pos_batches[key]["qty"] += row.stock_qty * -1
+			pos_batches[key]["qty"] += row.qty * -1
 		else:
 			pos_batches[key] = frappe._dict(
 				{
-					"qty": row.stock_qty * -1,
+					"qty": row.qty * -1,
 					"warehouse": row.warehouse,
 				}
 			)
