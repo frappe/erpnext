@@ -7,7 +7,11 @@ from frappe.utils import flt, now_datetime
 from erpnext.manufacturing.doctype.job_card.job_card import OverlapError
 from erpnext.manufacturing.doctype.job_card.mapper import make_stock_entry as make_transfer_entry
 from erpnext.manufacturing.doctype.work_order.mapper import create_job_card
-from erpnext.manufacturing.doctype.work_order.services.plant_run.flow import EPSILON, PlantFlow
+from erpnext.manufacturing.doctype.work_order.services.plant_run.flow import (
+	EPSILON,
+	PlantFlow,
+	takes_from_source,
+)
 from erpnext.manufacturing.doctype.work_order.services.plant_run.lot import Lot
 from erpnext.manufacturing.doctype.work_order.services.plant_run.picks import (
 	PickedSerialBatch,
@@ -231,18 +235,19 @@ class PlantRun:
 	def make_pending_lot(self, job_card, pending_qty):
 		job_card.reload()
 		leftover = {
-			row.item_code: flt(row.transferred_qty) - flt(row.consumed_qty)
+			row.item_code: qty
 			for row in job_card.items
-			if flt(row.transferred_qty) - flt(row.consumed_qty) > EPSILON
+			if (qty := get_unconsumed_qty(job_card, row)) > EPSILON
 		}
+		from_source = takes_from_source(job_card)
 		operation = self.work_order.operations[job_card.operation_row_id - 1]
 		lot = create_job_card(
 			self.work_order,
 			frappe._dict(
 				operation.as_dict(),
 				job_card_qty=pending_qty,
-				skip_material_transfer=bool(leftover),
-				backflush_from_wip_warehouse=bool(leftover),
+				skip_material_transfer=from_source or bool(leftover),
+				backflush_from_wip_warehouse=bool(leftover) and not from_source,
 			),
 			auto_create=True,
 		)
@@ -302,6 +307,11 @@ class PlantRun:
 			pluck="name",
 		)
 		return busy if len(busy) >= job_card.get_production_capacity() else []
+
+
+def get_unconsumed_qty(job_card, row):
+	held_qty = row.required_qty if job_card.skip_material_transfer else row.transferred_qty
+	return flt(held_qty) - flt(row.consumed_qty)
 
 
 def needs_consumption(job_card):
