@@ -383,7 +383,7 @@ class SellingController(StockController):
 			if name:
 				sources.setdefault(doctype, set()).add(name)
 
-		if self.get("is_return"):
+		if self.get("is_return") or self.get("is_debit_note"):
 			add(self.doctype, self.get("return_against"))
 		add(self.doctype, self.get("amended_from"))
 
@@ -1043,7 +1043,7 @@ class SellingController(StockController):
 		check_list, chk_dupl_itm = [], []
 		if cint(frappe.get_single_value("Selling Settings", "allow_multiple_items")):
 			return
-		if self.doctype == "Sales Invoice" and self.is_consolidated:
+		if self.doctype == "Sales Invoice" and (self.is_consolidated or self.is_debit_note):
 			return
 		if self.doctype == "POS Invoice":
 			return
