@@ -2867,7 +2867,7 @@ erpnext.TransactionController = class TransactionController extends erpnext.taxe
 	}
 
 	refresh_item_tax_rates() {
-		// item_tax_rate also holds each tax row's rate, so rebuild it as the server does on save
+		// item_tax_rate holds a tax row's rate only when its account appears on one row, so rebuild it
 		const items = this.frm.doc.items || [];
 		const templates = [...new Set(items.map((item) => item.item_tax_template || ""))];
 		const doc = {

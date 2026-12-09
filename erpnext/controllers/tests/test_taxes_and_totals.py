@@ -1,9 +1,11 @@
+import json
 from unittest import mock
 from unittest.mock import patch
 
 import frappe
 from frappe.utils import flt
 
+from erpnext.accounts.doctype.purchase_invoice.test_purchase_invoice import make_purchase_invoice
 from erpnext.accounts.doctype.shipping_rule.test_shipping_rule import create_shipping_rule
 from erpnext.buying.doctype.purchase_order.test_purchase_order import create_purchase_order
 from erpnext.controllers.taxes_and_totals import calculate_taxes_and_totals
@@ -480,6 +482,8 @@ class TestTaxesAndTotals(ERPNextTestSuite):
 				calculate_taxes_and_totals(si)
 				self.assertEqual([flt(tax.tax_amount) for tax in si.taxes], expected_amounts)
 				self.assertEqual(si.grand_total, expected_total)
+				if label == "two percentage rows":
+					self.assertNotIn(account, json.loads(si.items[0].item_tax_rate))
 
 		shipping_rule = frappe.get_doc(
 			{
@@ -545,6 +549,36 @@ class TestTaxesAndTotals(ERPNextTestSuite):
 
 		self.assertEqual(flt(si.taxes[0].tax_amount), 100)
 		self.assertEqual(si.grand_total, 1100)
+
+	def test_valuation_tax_rows_sharing_an_account_use_their_own_rate(self):
+		account = "_Test Account VAT - _TC"
+
+		def make_invoice(taxes):
+			pi = make_purchase_invoice(rate=1000, qty=1, do_not_save=True)
+			pi.set("taxes", [])
+			for tax in taxes:
+				pi.append(
+					"taxes",
+					{
+						"category": "Valuation and Total",
+						"charge_type": "On Net Total",
+						"account_head": account,
+						"description": "Tax",
+						"cost_center": "_Test Cost Center - _TC",
+						**tax,
+					},
+				)
+			return pi
+
+		pi = make_invoice([{"rate": 2}, {"rate": 5}])
+		calculate_taxes_and_totals(pi)
+		pi.update_valuation_rate()
+		self.assertEqual(pi.items[0].item_tax_amount, 70)
+
+		pi = make_invoice([{"set_by_item_tax_template": 1}])
+		calculate_taxes_and_totals(pi)
+		pi.update_valuation_rate()
+		self.assertEqual(pi.items[0].item_tax_amount, 0)
 
 	def make_sales_order_with_shipping_rule(self, rate):
 		so = make_sales_order(qty=1, rate=rate, do_not_save=True)
