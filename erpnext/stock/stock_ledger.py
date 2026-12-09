@@ -1932,6 +1932,11 @@ class update_entries_after:
 			return True
 
 	def get_dynamic_incoming_outgoing_rate(self, sle):
+		if sle.voucher_type == "Stock Entry" and flt(sle.actual_qty) < 0:
+			# the ledger values it; a stored rate is left over from an old Recalculate Valuation Rate repost
+			sle.outgoing_rate = 0.0
+			return
+
 		# Get updated incoming/outgoing rate from transaction
 		if (
 			sle.recalculate_rate
