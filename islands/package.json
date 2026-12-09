@@ -11,6 +11,7 @@
 	"dependencies": {
 		"@framework/ui": "link:../../frappe/ui",
 		"@vitejs/plugin-vue": "^6.0.0",
+		"@vueuse/core": "^11.3.0",
 		"autoprefixer": "^10.4.2",
 		"frappe-ui": "1.1.0",
 		"patch-package": "^8.0.0",
