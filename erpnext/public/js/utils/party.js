@@ -11,6 +11,11 @@ erpnext.utils.get_party_account_currency = function (party, company) {
 	return party.default_currency || erpnext.get_currency(company);
 };
 
+erpnext.utils.get_party_advance_account_currencies = function (party, company) {
+	// the server allows advance accounts in the billing currency or in the company currency
+	return [...new Set([party.default_currency, erpnext.get_currency(company)].filter(Boolean))];
+};
+
 erpnext.utils.get_party_details = function (frm, method, args, callback) {
 	if (!method) {
 		method = "erpnext.accounts.party.get_party_details";
