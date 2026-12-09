@@ -122,6 +122,8 @@ class TestAsset(AssetSetup):
 	def test_written_down_value_rate_follows_a_changed_net_purchase_amount(self):
 		asset = create_written_down_value_asset(rate=53.58)
 		asset.net_purchase_amount = asset.purchase_amount = 200000
+		# keep the salvage value at 10000, else it scales with the net amount and the rate stays the same
+		asset.finance_books[0].salvage_value_percentage = 5
 		asset.save()
 
 		self.assertEqual(asset.finance_books[0].rate_of_depreciation, 63.16)
