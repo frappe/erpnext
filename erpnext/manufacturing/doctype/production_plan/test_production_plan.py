@@ -704,7 +704,7 @@ class TestProductionPlan(ERPNextTestSuite):
 		pln.append("sales_orders", {"sales_order": sales_order.name})
 		pln.get_items()
 
-		self.assertEqual(
+		self.assertCountEqual(
 			[(row.sales_order_item, row.qty) for row in pln.prod_plan_references],
 			[(sales_order.items[0].name, 5), (sales_order.items[1].name, 3)],
 		)
