@@ -1311,6 +1311,21 @@ class TestAssetDepreciationSchedule(ERPNextTestSuite):
 		self.assertEqual(get_depreciation_entry_count(asset.name), 6)
 		self.assertEqual(frappe.db.get_value("Asset", asset.name, "value_after_depreciation"), 600)
 
+	def test_schedule_row_is_booked_only_by_journal_entry_submitters(self):
+		from erpnext.assets.doctype.asset.depreciation import make_depreciation_entry
+		from erpnext.tests.permission_test_utils import as_user, make_fenced_user
+
+		asset = create_monthly_asset()
+		schedule_name = get_asset_depr_schedule_doc(asset.name, "Active").name
+
+		with as_user(make_fenced_user("depr-quality-auditor@example.com", ["Quality Manager", "Auditor"])):
+			self.assertRaises(frappe.PermissionError, make_depreciation_entry, schedule_name, "2023-01-31")
+		self.assertEqual(get_depreciation_entry_count(asset.name), 0)
+
+		with as_user(make_fenced_user("depr-accounts-user@example.com", ["Accounts User"])):
+			make_depreciation_entry(schedule_name, "2023-01-31")
+		self.assertEqual(get_depreciation_entry_count(asset.name), 1)
+
 	def test_reschedule_keeps_rows_booked_after_a_cancelled_entry(self):
 		asset = create_monthly_asset()
 		_make_depreciation_entry(get_asset_depr_schedule_doc(asset.name, "Active").name, "2023-05-31")
