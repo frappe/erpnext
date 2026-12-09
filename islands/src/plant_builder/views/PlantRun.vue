@@ -1,7 +1,7 @@
 <script setup>
 import { computed, onBeforeUnmount, onMounted, provide } from "vue";
 import { Badge, Button, Tooltip } from "frappe-ui";
-import PlantScene from "../components/three/PlantScene.vue";
+import PlantScene from "../components/scene/PlantScene.vue";
 import RunPanel from "../components/run/RunPanel.vue";
 import LoadFailed from "../components/LoadFailed.vue";
 import { __, openForm } from "../lib/api";

@@ -1,6 +1,6 @@
 <script setup>
 import { computed, inject, ref } from "vue";
-import { Button, FormControl } from "frappe-ui";
+import { Button, TextInput } from "frappe-ui";
 import { __ } from "../../lib/api";
 import { fmt, num, plural, round } from "../../lib/format";
 
@@ -181,10 +181,10 @@ const facts = computed(() => {
 <template>
 	<div class="space-y-4">
 		<div class="space-y-4">
-			<FormControl v-model="doneModel" type="number" :label="outputLabel" />
+			<TextInput v-model="doneModel" type="number" :label="outputLabel" />
 			<div class="grid grid-cols-2 gap-3">
-				<FormControl v-model="lossModel" type="number" :label="__('Process Loss')" />
-				<FormControl
+				<TextInput v-model="lossModel" type="number" :label="__('Process Loss')" />
+				<TextInput
 					v-model="pendingModel"
 					type="number"
 					:label="__('Pending')"
@@ -192,7 +192,7 @@ const facts = computed(() => {
 				/>
 			</div>
 			<template v-if="stage.quality">
-				<FormControl
+				<TextInput
 					v-for="parameter in stage.quality.parameters.filter((p) => p.numeric)"
 					:key="parameter.specification"
 					v-model="local.readings[stage.idx][parameter.specification]"

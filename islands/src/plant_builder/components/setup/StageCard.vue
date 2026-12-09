@@ -1,6 +1,6 @@
 <script setup>
 import { computed, inject, ref } from "vue";
-import { Button, FormControl, Select, Tooltip } from "frappe-ui";
+import { Button, Select, TextInput, Tooltip } from "frappe-ui";
 import DeskControl from "../DeskControl.vue";
 import StageMaterials from "./StageMaterials.vue";
 import { __ } from "../../lib/api";
@@ -137,7 +137,7 @@ const setRunsWithStage = (value) => setRunsWith(props.doc, props.index, value ? 
 						:disabled="readOnly || !stageOptions.length"
 						@update:model-value="setRunsWithStage"
 					/>
-					<FormControl
+					<TextInput
 						v-model="stage.time_in_mins"
 						type="number"
 						variant="outline"
@@ -162,7 +162,7 @@ const setRunsWithStage = (value) => setRunsWith(props.doc, props.index, value ? 
 							output ? __('Makes {0} {1} for each batch', [fmt(output), outputUom || '']) : ''
 						"
 					/>
-					<FormControl
+					<TextInput
 						v-model="stage.yield_percentage"
 						type="number"
 						variant="outline"
@@ -172,7 +172,7 @@ const setRunsWithStage = (value) => setRunsWith(props.doc, props.index, value ? 
 				</div>
 			</template>
 			<div v-else class="space-y-2">
-				<FormControl
+				<TextInput
 					v-model="stage.time_in_mins"
 					type="number"
 					variant="outline"

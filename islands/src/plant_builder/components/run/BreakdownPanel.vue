@@ -1,6 +1,6 @@
 <script setup>
 import { computed, inject, reactive } from "vue";
-import { Button, FormControl } from "frappe-ui";
+import { Button, Textarea } from "frappe-ui";
 import DeskControl from "../DeskControl.vue";
 import { __ } from "../../lib/api";
 import { fmtTimer } from "../../lib/format";
@@ -54,9 +54,8 @@ const canRestart = computed(() => form.stop_reason && form.operator && !run.paus
 				:filters="{ status: 'Active' }"
 			/>
 		</div>
-		<FormControl
+		<Textarea
 			v-model="form.remarks"
-			type="textarea"
 			:label="__('Remarks')"
 			:placeholder="__('What broke and how it was fixed')"
 		/>
