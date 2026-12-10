@@ -42,6 +42,10 @@ frappe.query_reports["Consolidated Accounts Receivable"] = {
 			fieldname: "report_date",
 			default: frappe.datetime.get_today(),
 		},
+		{
+			fieldname: "ageing_based_on",
+			default: "Due Date",
+		},
 	],
 	collapsible_filters: true,
 	separate_check_filters: true,

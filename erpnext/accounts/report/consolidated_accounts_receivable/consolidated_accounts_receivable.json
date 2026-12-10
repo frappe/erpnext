@@ -42,7 +42,6 @@
    "wildcard_filter": 0
   },
   {
-   "default": "Due Date",
    "fieldname": "ageing_based_on",
    "fieldtype": "Select",
    "label": "Ageing Based On",
@@ -173,7 +172,7 @@
  "generate_csv": 0,
  "idx": 0,
  "is_standard": "Yes",
- "modified": "2026-12-10 18:17:36.275522",
+ "modified": "2026-12-10 19:52:10.127857",
  "modified_by": "Administrator",
  "module": "Accounts",
  "name": "Consolidated Accounts Receivable",
