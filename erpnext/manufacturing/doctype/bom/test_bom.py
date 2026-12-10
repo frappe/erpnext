@@ -1386,6 +1386,52 @@ class TestBOM(ERPNextTestSuite):
 		self.assertEqual(flt(rows_for(rm_item, 2)[0].qty), 5.0)
 
 	@timeout
+	def test_semi_finished_good_made_in_the_bom_adds_no_raw_material_cost(self):
+		from erpnext.manufacturing.doctype.operation.test_operation import make_operation
+		from erpnext.manufacturing.doctype.workstation.test_workstation import make_workstation
+
+		fg_item = make_item(properties={"is_stock_item": 1}).name
+		sfg_item = make_item(properties={"is_stock_item": 1, "valuation_rate": 987.65}).name
+		rm_item = make_item(properties={"is_stock_item": 1, "valuation_rate": 123.45}).name
+		packing_item = make_item(properties={"is_stock_item": 1, "valuation_rate": 7.33}).name
+		make_workstation({"workstation": "_Test SFG Workstation"})
+		for operation in ("_Test SFG Operation", "_Test SFG Final Operation"):
+			make_operation({"operation": operation, "workstation": "_Test SFG Workstation"})
+
+		bom = frappe.new_doc("BOM")
+		bom.update({"company": "_Test Company", "item": fg_item, "quantity": 1, "with_operations": 1})
+		bom.track_semi_finished_goods = 1
+		bom.rm_cost_as_per = "Valuation Rate"
+		bom.append(
+			"operations",
+			{
+				"operation": "_Test SFG Operation",
+				"workstation": "_Test SFG Workstation",
+				"time_in_mins": 30,
+				"finished_good": sfg_item,
+			},
+		)
+		bom.append(
+			"operations",
+			{
+				"operation": "_Test SFG Final Operation",
+				"workstation": "_Test SFG Workstation",
+				"time_in_mins": 30,
+				"is_final_finished_good": 1,
+			},
+		)
+		bom.append("items", {"item_code": rm_item, "qty": 3, "operation_row_id": 1})
+		bom.append("items", {"item_code": sfg_item, "qty": 1, "operation_row_id": 2, "do_not_explode": 1})
+		bom.append("items", {"item_code": packing_item, "qty": 3, "operation_row_id": 2})
+		bom.insert()
+
+		self.assertAlmostEqual(bom.raw_material_cost, 392.34)
+
+		bom.track_semi_finished_goods = 0
+		bom.save()
+		self.assertAlmostEqual(bom.raw_material_cost, 1379.99)
+
+	@timeout
 	def test_operation_bom_materials_expand_on_single_pass_submit(self):
 		from erpnext.manufacturing.doctype.operation.test_operation import make_operation
 		from erpnext.manufacturing.doctype.workstation.test_workstation import make_workstation
