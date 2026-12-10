@@ -152,7 +152,8 @@ class PurchaseInvoiceGLComposer(BaseGLComposer):
 		if doc.update_stock and doc.auto_accounting_for_stock:
 			inventory_account_map = doc.get_inventory_account_map()
 
-		landed_cost_entries = doc.get_item_account_wise_lcv_entries() or get_returned_lcv_entries(doc)
+		returned_lcv_entries = get_returned_lcv_entries(doc)
+		landed_cost_entries = doc.get_item_account_wise_lcv_entries() or returned_lcv_entries
 
 		voucher_wise_stock_value = {}
 		if doc.update_stock:
@@ -201,9 +202,7 @@ class PurchaseInvoiceGLComposer(BaseGLComposer):
 					and (item.item_code in stock_items or item.is_fixed_asset)
 				):
 					account_currency = get_account_currency(item.expense_account)
-					returned_landed_cost = (
-						get_row_landed_cost(landed_cost_entries, item) if doc.is_return else 0.0
-					)
+					returned_landed_cost = get_row_landed_cost(returned_lcv_entries, item)
 					warehouse_debit_amount = self.make_stock_adjustment_entry(
 						gl_entries, item, voucher_wise_stock_value, account_currency, returned_landed_cost
 					)
@@ -671,7 +670,7 @@ class PurchaseInvoiceGLComposer(BaseGLComposer):
 		return None if stock_value is None else -flt(stock_value)
 
 	def make_stock_adjustment_entry(
-		self, gl_entries, item, voucher_wise_stock_value, account_currency, returned_landed_cost=0.0
+		self, gl_entries, item, voucher_wise_stock_value, account_currency, returned_landed_cost
 	):
 		"""`returned_landed_cost` is the landed cost a return row sends back with its stock."""
 		doc = self.doc
@@ -690,7 +689,8 @@ class PurchaseInvoiceGLComposer(BaseGLComposer):
 			warehouse_debit_amount = flt(
 				flt(transit_stock_value, net_amt_precision)
 				- flt(rejected_stock_value, net_amt_precision)
-				+ flt(item.landed_cost_voucher_amount),
+				+ flt(item.landed_cost_voucher_amount)
+				+ returned_landed_cost,
 				net_amt_precision,
 			)
 

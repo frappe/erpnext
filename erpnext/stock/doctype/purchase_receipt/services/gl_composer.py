@@ -65,7 +65,8 @@ class PurchaseReceiptGLComposer(BaseStockGLComposer):
 		stock_items = doc.get_stock_items()
 		perpetual_inventory = erpnext.is_perpetual_inventory_enabled(doc.company)
 		warehouse_with_no_account = []
-		landed_cost_entries = doc.get_item_account_wise_lcv_entries() or get_returned_lcv_entries(doc)
+		returned_lcv_entries = get_returned_lcv_entries(doc)
+		landed_cost_entries = doc.get_item_account_wise_lcv_entries() or returned_lcv_entries
 
 		def validate_account(account_type):
 			frappe.throw(_("{0} account not found while submitting purchase receipt").format(account_type))
@@ -197,6 +198,9 @@ class PurchaseReceiptGLComposer(BaseStockGLComposer):
 
 			return outgoing_amount
 
+		def get_landed_cost(item):
+			return flt(item.landed_cost_voucher_amount) + get_row_landed_cost(returned_lcv_entries, item)
+
 		def make_landed_cost_gl_entries(item):
 			if not landed_cost_entries:
 				return
@@ -235,7 +239,7 @@ class PurchaseReceiptGLComposer(BaseStockGLComposer):
 			if not self.book_stock_expense_enabled():
 				return
 
-			amount = flt(item.landed_cost_voucher_amount, item.precision("base_net_amount"))
+			amount = flt(get_landed_cost(item), item.precision("base_net_amount"))
 			if amount and not item.is_fixed_asset:
 				self.append_expenses_added_to_stock_pair(gl_entries, item.item_code, amount, item)
 
@@ -269,12 +273,6 @@ class PurchaseReceiptGLComposer(BaseStockGLComposer):
 					project=item.project,
 					item=item,
 				)
-
-		def get_landed_cost(item):
-			if doc.is_return:
-				return get_row_landed_cost(landed_cost_entries, item)
-
-			return flt(item.landed_cost_voucher_amount)
 
 		def make_divisional_loss_gl_entry(item, outgoing_amount):
 			if item.is_fixed_asset:
@@ -348,9 +346,7 @@ class PurchaseReceiptGLComposer(BaseStockGLComposer):
 				)
 				if d.is_fixed_asset:
 					stock_asset_account_name = d.expense_account
-					stock_value_diff = (
-						flt(d.base_net_amount) + flt(d.item_tax_amount) + flt(d.landed_cost_voucher_amount)
-					)
+					stock_value_diff = flt(d.base_net_amount) + flt(d.item_tax_amount) + get_landed_cost(d)
 				elif inventory_account := doc.get_inventory_account_dict(d, inventory_account_map):
 					stock_asset_account_name = inventory_account["account"]
 
