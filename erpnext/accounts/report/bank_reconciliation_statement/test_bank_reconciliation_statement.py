@@ -22,6 +22,42 @@ class TestBankReconciliationStatement(ERPNextTestSuite):
 			company="_Test Company",
 		)
 
+	def test_gl_balance_with_cleared_entries_outside_fiscal_year(self):
+		from erpnext.accounts.doctype.bank_reconciliation_tool.bank_reconciliation_tool import (
+			get_account_balance,
+		)
+
+		opening = make_journal_entry(self.bank, "Cash - _TC", 1000, posting_date="2025-09-01", submit=True)
+		self.clear(opening, "2025-09-01")
+		withdrawal = make_journal_entry(self.bank, "Cash - _TC", -300, posting_date="2025-09-05", submit=True)
+		self.clear(withdrawal, "2025-09-05")
+
+		bank = frappe.get_doc(doctype="Bank", bank_name="_Test BRS Finance Books").insert()
+		bank_account = frappe.get_doc(
+			doctype="Bank Account",
+			account_name="_Test BRS Finance Books",
+			bank=bank.name,
+			is_company_account=1,
+			company="_Test Company",
+			account=self.bank,
+		).insert()
+
+		fiscal_years = frappe.get_all(
+			"Fiscal Year",
+			filters={"year_start_date": ["<=", "2025-09-08"], "year_end_date": [">=", "2025-09-08"]},
+			pluck="name",
+		)
+		for fiscal_year in fiscal_years:
+			frappe.db.set_value("Fiscal Year", fiscal_year, "disabled", 1)
+		frappe.cache.delete_value(["fiscal_years"])
+		self.addCleanup(frappe.cache.delete_value, ["fiscal_years"])
+
+		rows = self.get_summary_rows("2025-09-08")
+
+		self.assertEqual(rows["Bank Statement balance as per General Ledger"].debit, 700)
+		self.assertEqual(rows["Calculated Bank Statement balance"].debit, 700)
+		self.assertEqual(get_account_balance(bank_account.name, "2025-09-08", "_Test Company"), 700)
+
 	def test_finance_books_match_the_ledger_balance(self):
 		from erpnext.accounts.doctype.bank_reconciliation_tool.bank_reconciliation_tool import (
 			get_account_balance,

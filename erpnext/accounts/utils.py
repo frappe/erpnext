@@ -235,23 +235,22 @@ def get_balance_on(
 
 	if account:
 		acc = frappe.get_doc("Account", account)
-
-	try:
-		get_fiscal_year(date, company=company, verbose=0)[1]
-	except FiscalYearError:
-		if getdate(date) > getdate(nowdate()):
-			# if fiscal year not found and the date is greater than today
-			# get fiscal year for today's date and its corresponding year start date
-			get_fiscal_year(nowdate(), verbose=1)[1]
-		else:
-			# this indicates that it is a date older than any existing fiscal year.
-			# hence, assuming balance as 0.0
-			return 0.0
-
-	if account:
 		report_type = acc.report_type
 	else:
 		report_type = ""
+
+	if report_type != "Balance Sheet":
+		try:
+			get_fiscal_year(date, company=company, verbose=0)[1]
+		except FiscalYearError:
+			if getdate(date) > getdate(nowdate()):
+				# if fiscal year not found and the date is greater than today
+				# get fiscal year for today's date and its corresponding year start date
+				get_fiscal_year(nowdate(), verbose=1)[1]
+			else:
+				# this indicates that it is a date older than any existing fiscal year.
+				# hence, assuming balance as 0.0
+				return 0.0
 
 	if cost_center and report_type == "Profit and Loss":
 		cc = frappe.get_lazy_doc("Cost Center", cost_center)
