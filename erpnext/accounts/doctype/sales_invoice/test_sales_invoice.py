@@ -6854,7 +6854,8 @@ class TestSalesInvoice(ERPNextTestSuite):
 		)
 
 		# no stock history, so the entered rate stays for the new qty
-		si.items[0].qty = -1
+		# the form sets stock_qty with qty
+		si.items[0].qty = si.items[0].stock_qty = -1
 		si.save()
 		self.assertEqual(si.items[0].incoming_rate, 100)
 
@@ -6874,7 +6875,7 @@ class TestSalesInvoice(ERPNextTestSuite):
 		si = create_sales_invoice(**get_stand_alone_return_args(item_code), do_not_submit=1)
 		self.assertEqual(si.items[0].incoming_rate, 15)
 
-		si.items[0].qty = -1
+		si.items[0].qty = si.items[0].stock_qty = -1
 		si.save()
 		self.assertEqual(si.items[0].incoming_rate, 10)
 
