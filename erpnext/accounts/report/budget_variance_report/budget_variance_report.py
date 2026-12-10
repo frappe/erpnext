@@ -77,9 +77,13 @@ def build_budget_map(budget_records, filters):
 	"""
 	budget_map = {}
 	distributions_by_budget = get_budget_distributions(budget_records)
+	actuals_by_dimension = {}
 
 	for budget in budget_records:
-		actual_amt = get_actual_transactions(budget.dimension, filters)
+		if budget.dimension not in actuals_by_dimension:
+			actuals_by_dimension[budget.dimension] = get_actual_transactions(budget.dimension, filters)
+
+		actual_amt = actuals_by_dimension[budget.dimension]
 		budget_map.setdefault(budget.dimension, {})
 		budget_map[budget.dimension].setdefault(budget.account, {})
 
