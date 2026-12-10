@@ -588,6 +588,13 @@ class POSInvoice(SalesInvoice):
 		self.paid_amount = flt(self.paid_amount, self.precision("paid_amount"))
 		self.base_paid_amount = flt(self.base_paid_amount, self.precision("base_paid_amount"))
 
+	def get_change_before_adjustment(self) -> float:
+		# a POS Invoice gives change out of the write-off as well
+		return flt(
+			super().get_change_before_adjustment() + flt(self.write_off_amount),
+			self.precision("change_amount"),
+		)
+
 	def validate_change_amount(self):
 		grand_total = flt(self.rounded_total) or flt(self.grand_total)
 		self.change_amount = self.base_change_amount = 0

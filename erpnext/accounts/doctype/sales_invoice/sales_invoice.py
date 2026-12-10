@@ -1104,15 +1104,13 @@ class SalesInvoice(SellingController):
 			self.change_adjustment = self.base_change_adjustment = 0
 			return
 
-		if not cint(self.is_pos) or cint(self.is_return) or not any(d.type == "Cash" for d in self.payments):
+		paid_in_cash = any(d.type == "Cash" and flt(d.amount) for d in self.payments)
+		if not cint(self.is_pos) or cint(self.is_return) or not paid_in_cash:
 			frappe.throw(_("Change Adjustment can only be set on a POS invoice paid in cash."))
 
 		# a consolidated invoice carries the adjustments its POS Invoices were validated with
 		if not self.flags.keep_change_amount:
-			excess_paid = flt(
-				flt(self.paid_amount) - (flt(self.rounded_total) or flt(self.grand_total)),
-				self.precision("change_amount"),
-			)
+			excess_paid = self.get_change_before_adjustment()
 			if excess_paid <= 0:
 				frappe.throw(
 					_("Change Adjustment can only be set when the Paid Amount is more than the Grand Total.")
@@ -1136,6 +1134,23 @@ class SalesInvoice(SellingController):
 					get_link_to_form("POS Profile", self.pos_profile)
 				)
 			frappe.throw(msg, title=_("Missing Account"))
+
+		company, is_group, report_type = frappe.get_cached_value(
+			"Account", self.change_adjustment_account, ["company", "is_group", "report_type"]
+		)
+		if company != self.company or is_group or report_type != "Profit and Loss":
+			frappe.throw(
+				_(
+					"Change Adjustment Account {0} must be a Profit and Loss ledger account of Company {1}."
+				).format(frappe.bold(self.change_adjustment_account), frappe.bold(self.company))
+			)
+
+	def get_change_before_adjustment(self) -> float:
+		"""The amount paid over the Grand Total, out of which the change is given."""
+		return flt(
+			flt(self.paid_amount) - (flt(self.rounded_total) or flt(self.grand_total)),
+			self.precision("change_amount"),
+		)
 
 	def validate_debit_note_with_update_stock(self):
 		"""Prevent stock update when Sales Invoice is marked as Debit Note."""

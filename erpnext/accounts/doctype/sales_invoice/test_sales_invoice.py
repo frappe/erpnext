@@ -1725,6 +1725,10 @@ class TestSalesInvoice(ERPNextTestSuite):
 			submit=False,
 		)
 
+		# the change adjustment must go to a profit and loss account
+		frappe.db.set_value("POS Profile", "_Test POS Profile", "change_adjustment_account", "Debtors - _TC")
+		self.assertRaises(frappe.ValidationError, self.make_pos_with_change_adjustment, 195, 5, submit=False)
+
 		frappe.db.set_value("POS Profile", "_Test POS Profile", "change_adjustment_account", None)
 		self.assertRaises(frappe.ValidationError, self.make_pos_with_change_adjustment, 195, 5, submit=False)
 
