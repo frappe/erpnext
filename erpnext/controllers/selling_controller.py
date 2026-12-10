@@ -806,7 +806,7 @@ class SellingController(StockController):
 							"voucher_type": self.doctype,
 							"voucher_no": self.name,
 							"voucher_detail_no": d.name,
-							"allow_zero_valuation": d.get("allow_zero_valuation_rate"),
+							"allow_zero_valuation": self.is_zero_valuation_allowed(d),
 							"batch_no": d.batch_no,
 							"serial_no": d.serial_no,
 						},
