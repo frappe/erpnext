@@ -2,11 +2,8 @@
  "add_total_row": 0,
  "columns": [],
  "creation": "2021-11-22 17:36:11.886939",
-<<<<<<< HEAD
- "disable_prepared_report": 0,
-=======
  "description": "Raw materials per work order: required, transferred and consumed qty, and qty consumed beyond the requirement. Can show only work orders with excess consumption.",
->>>>>>> 44268b9 (feat(manufacturing): add report descriptions)
+ "disable_prepared_report": 0,
  "disabled": 0,
  "docstatus": 0,
  "doctype": "Report",
@@ -14,12 +11,8 @@
  "filters": [],
  "idx": 0,
  "is_standard": "Yes",
-<<<<<<< HEAD
  "letter_head": "Gadgets International",
- "modified": "2021-11-22 17:36:14.999091",
-=======
  "modified": "2026-12-09 12:00:00.000000",
->>>>>>> 44268b9 (feat(manufacturing): add report descriptions)
  "modified_by": "Administrator",
  "module": "Manufacturing",
  "name": "Work Order Consumed Materials",

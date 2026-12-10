@@ -8,11 +8,7 @@
  "doctype": "Report", 
  "idx": 3, 
  "is_standard": "Yes", 
-<<<<<<< HEAD
- "modified": "2026-10-30 12:00:00.000000", 
-=======
  "modified": "2026-12-09 12:00:00.000000", 
->>>>>>> 3a63a44 (feat(stock): add report descriptions)
  "modified_by": "Administrator", 
  "module": "Stock", 
  "name": "Items To Be Requested", 

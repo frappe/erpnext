@@ -9,13 +9,9 @@
  "filters": [],
  "idx": 0,
  "is_standard": "Yes",
-<<<<<<< HEAD
  "letter_head": "ALYF GmbH",
  "letterhead": null,
- "modified": "2026-08-20 00:55:31.635014",
-=======
  "modified": "2026-12-09 12:00:00.000000",
->>>>>>> 95d1f4b (feat: add descriptions to the most used reports)
  "modified_by": "Administrator",
  "module": "Projects",
  "name": "Timesheet Billing Summary",

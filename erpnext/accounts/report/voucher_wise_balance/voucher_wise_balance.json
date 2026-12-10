@@ -10,12 +10,8 @@
  "idx": 0,
  "is_standard": "Yes",
  "json": "{}",
-<<<<<<< HEAD
  "letter_head": "LetterHead",
- "modified": "2023-06-27 16:40:32.493725",
-=======
  "modified": "2026-12-09 12:00:00.000000",
->>>>>>> 272abc1 (feat(accounts): add report descriptions)
  "modified_by": "Administrator",
  "module": "Accounts",
  "name": "Voucher-wise Balance",

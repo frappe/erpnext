@@ -10,13 +10,9 @@
  "idx": 0,
  "is_standard": "Yes",
  "json": "{}",
-<<<<<<< HEAD
  "letter_head": null,
  "letterhead": null,
- "modified": "2025-02-03 15:39:47.613040",
-=======
  "modified": "2026-12-09 12:00:00.000000",
->>>>>>> 3a63a44 (feat(stock): add report descriptions)
  "modified_by": "Administrator",
  "module": "Stock",
  "name": "Incorrect Serial and Batch Bundle",
