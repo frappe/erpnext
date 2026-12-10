@@ -227,6 +227,33 @@ class TestBankTransaction(FrappeTestCase):
 			vouchers=vouchers,
 		)
 
+	def test_over_allocated_voucher_error(self):
+		pi = make_purchase_invoice(supplier="Mr G", qty=1, rate=1200)
+		payment = get_payment_entry("Purchase Invoice", pi.name, bank_account=self.gl_account)
+		payment.reference_no = "Over Allocation"
+		payment.reference_date = "2018-11-01"
+		payment.insert()
+		payment.submit()
+		first_transaction, second_transaction = (
+			add_transaction(self.bank_account, f"Over allocation {idx}", "2018-11-01", withdrawal=1200)
+			for idx in (1, 2)
+		)
+		vouchers = json.dumps(
+			[{"payment_doctype": "Payment Entry", "payment_name": payment.name, "amount": 1200}]
+		)
+		reconcile_vouchers(first_transaction.name, vouchers)
+
+		# more allocated to the payment than its amount
+		frappe.db.set_value(
+			"Bank Transaction Payments", {"parent": first_transaction.name}, "allocated_amount", 1500
+		)
+
+		second_transaction.append(
+			"payment_entries",
+			{"payment_document": "Payment Entry", "payment_entry": payment.name, "allocated_amount": 0},
+		)
+		self.assertRaisesRegex(frappe.ValidationError, "is over-allocated by", second_transaction.save)
+
 	# Raise an error if debitor transaction vs debitor payment
 	def test_clear_sales_invoice(self):
 		bank_transaction = frappe.get_doc(
