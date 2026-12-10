@@ -1223,6 +1223,7 @@ class SalesInvoice(SellingController):
 		SalesInvoiceItem = frappe.qb.DocType("Sales Invoice Item")
 		from frappe.query_builder.functions import Coalesce, Sum
 
+		so_details_without_dn = []
 		for d in self.get("items"):
 			if d.dn_detail:
 				query = (
@@ -1244,7 +1245,9 @@ class SalesInvoice(SellingController):
 				)
 				updated_delivery_notes.append(d.delivery_note)
 			elif d.so_detail:
-				updated_delivery_notes += update_billed_amount_based_on_so(d.so_detail, update_modified)
+				so_details_without_dn.append(d.so_detail)
+
+		updated_delivery_notes += update_billed_amount_based_on_so(so_details_without_dn, update_modified)
 
 		updated_delivery_notes = set(updated_delivery_notes)
 		for dn in updated_delivery_notes:
