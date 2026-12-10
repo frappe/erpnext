@@ -339,7 +339,7 @@ def validate_account_is_not_party_account(idx: int, account: str, context: str |
 			_(
 				"Row {0}: {1} is a {2} account and cannot be used as {3} Account. Please select a different account."
 			).format(idx, frappe.bold(account), _(account_type), context or ""),
-			title=_("Invalid Account"),
+			title=_("{0} Account Not Allowed").format(_(account_type)),
 		)
 
 
