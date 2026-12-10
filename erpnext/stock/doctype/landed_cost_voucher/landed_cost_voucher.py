@@ -974,7 +974,8 @@ def get_returned_lcv_entries(doc) -> dict:
 			continue
 
 		# an asset row posts no stock
-		returned_share = flt(returned_qty.get(item.name, doc.get_valued_stock_qty(item))) / valued_qty
+		qty = doc.get_valued_stock_qty(item) if item.is_fixed_asset else returned_qty.get(item.name)
+		returned_share = flt(qty) / valued_qty
 		precision = item.precision("base_net_amount")
 		returned_entries[(item.item_code, item.name)] = [
 			frappe._dict(
@@ -989,15 +990,29 @@ def get_returned_lcv_entries(doc) -> dict:
 
 
 def get_returned_valued_qty(doc) -> dict:
-	"""Stock qty each return row moved out of the warehouses that carry its landed cost."""
+	"""Stock qty each return row moved out of its warehouses that carry its landed cost."""
 	from erpnext.buying.doctype.buying_settings.buying_settings import bills_rejected_quantity
-	from erpnext.controllers.buying_controller import get_posted_stock_qty_by_row
 
-	warehouses = {item.warehouse for item in doc.items}
-	if bills_rejected_quantity(doc):
-		warehouses.update(item.rejected_warehouse for item in doc.items if item.rejected_warehouse)
+	bills_rejected = bills_rejected_quantity(doc)
+	valued_warehouses = {
+		(item.name, warehouse)
+		for item in doc.items
+		for warehouse in (item.warehouse, bills_rejected and item.rejected_warehouse)
+		if warehouse
+	}
 
-	return get_posted_stock_qty_by_row([item.name for item in doc.items], list(warehouses))
+	returned_qty = {}
+	for entry in frappe.get_all(
+		"Stock Ledger Entry",
+		filters={"voucher_type": doc.doctype, "voucher_no": doc.name, "is_cancelled": 0},
+		fields=["voucher_detail_no", "warehouse", "actual_qty"],
+	):
+		if (entry.voucher_detail_no, entry.warehouse) in valued_warehouses:
+			returned_qty[entry.voucher_detail_no] = (
+				returned_qty.get(entry.voucher_detail_no, 0) + entry.actual_qty
+			)
+
+	return returned_qty
 
 
 def get_row_landed_cost(lcv_entries: dict, item) -> float:
