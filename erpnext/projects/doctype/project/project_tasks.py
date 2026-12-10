@@ -4,7 +4,9 @@
 from bisect import bisect_left
 
 import frappe
+from frappe import _
 from frappe.model import default_fields, get_permitted_fields, optional_fields
+from frappe.model.document import Document
 from frappe.permissions import get_role_permissions
 
 from erpnext.projects.doctype.project.project_overview import check_access
@@ -169,32 +171,201 @@ def write_access_differs_per_task(user: str) -> bool:
 
 # nested set fields, kept by the system
 SYSTEM_FIELDS = {"lft", "rgt", "old_parent"}
+# each subtask saves its parent's whole Depends On, so saving grows with the square of their number
+MAX_SUBTASKS = 50
 
 
 @frappe.whitelist(methods=["POST"])
-def create_task(task: dict | str, assign_to: list | str | None = None) -> dict:
+def create_task(
+	task: dict | str,
+	assign_to: list | str | None = None,
+	subtasks: list | str | None = None,
+	new_parent: str | None = None,
+) -> dict:
 	"""Create a task from the task dialog and assign it in one request.
 
 	Takes any Task field except system ones, inserts with the user's permissions, and returns the
-	fields the user can read. A refused assignee leaves no task behind.
+	fields the user can read. `new_parent` is the subject of a parent task to create and put the task
+	under; a `parent_task` that isn't a group becomes one, as Task needs its parent to be a group.
+	Each of `subtasks` becomes a task under this one, which makes it a group (see `get_subtasks`). A
+	refused step, such as an assignee, leaves nothing behind.
 	"""
 	values = frappe.parse_json(task) or {}
 	assign_to = frappe.parse_json(assign_to) or []
+	subtasks = get_subtasks(subtasks)
 
+	values["parent_task"] = get_parent_task(values, (new_parent or "").strip())
+	if subtasks:
+		values["is_group"] = 1
+	doc = insert_task(values)
+	add_subtasks(doc, subtasks)
+
+	if assign_to:
+		assign(doc, assign_to)
+	return doc.copy_with_fieldlevel_read_permissions().as_dict()
+
+
+@frappe.whitelist(methods=["POST"])
+def update_task(task: dict | str, subtasks: list | str | None = None) -> dict:
+	"""Save an edit from the task dialog and add `subtasks` under the task, in one request.
+
+	Saves as `frappe.client.save` does. Each of `subtasks` becomes a task under this one, which makes
+	it a group (see `get_subtasks`); a finished task takes none. A refused step leaves nothing behind.
+	Returns the fields the user can read.
+	"""
+	subtasks = get_subtasks(subtasks)
+	doc = frappe.get_doc(frappe.parse_json(task))
+	if subtasks and doc.status in FINISHED_STATUSES:
+		frappe.throw(
+			_("Subtasks can't be added to a task that is {0}.").format(_(doc.status)),
+			title=_("Subtasks not added"),
+		)
+	if subtasks:
+		doc.is_group = 1
+	doc.save()
+	add_subtasks(doc, subtasks)
+	return doc.copy_with_fieldlevel_read_permissions().as_dict()
+
+
+def get_subtasks(subtasks: list | str | None) -> list[dict]:
+	"""`subtasks` as Task field values, leaving out those without a subject.
+
+	A subtask is a subject, or a dict of Task fields with an optional `assign_to` list. Refuses more
+	than MAX_SUBTASKS.
+	"""
+	rows = [as_subtask(row) for row in frappe.parse_json(subtasks) or []]
+	rows = [row for row in rows if row["subject"]]
+	if len(rows) > MAX_SUBTASKS:
+		frappe.throw(
+			_("A task can get up to {0} subtasks at a time.").format(MAX_SUBTASKS),
+			title=_("Too many subtasks"),
+		)
+	return rows
+
+
+def as_subtask(row: dict | str | None) -> dict:
+	"""A subtask's field values, from its subject or a dict of fields."""
+	values = dict(row) if isinstance(row, dict) else {"subject": row}
+	values["subject"] = (values.get("subject") or "").strip()
+	return values
+
+
+def add_subtasks(doc: Document, subtasks: list[dict]) -> None:
+	"""Insert and assign a task under `doc` for each of `subtasks`, in its project.
+
+	A mandatory field a subtask leaves empty takes `doc`'s value, as the dialog asks only for the
+	parent's.
+	"""
+	inherited = get_mandatory_values(doc)
+	for values in subtasks:
+		assign_to = frappe.parse_json(values.get("assign_to")) or []
+		given = {field: value for field, value in values.items() if value not in (None, "")}
+		subtask = insert_task({**inherited, **given, "project": doc.project, "parent_task": doc.name})
+		if assign_to:
+			assign(subtask, assign_to)
+	if subtasks:
+		# each subtask saved its parent's Depends On
+		doc.reload()
+
+
+# set for a subtask by its parent, or from the subtask's own values
+OWN_FIELDS = {"subject", "project", "parent_task", "is_group"}
+
+
+def get_mandatory_values(doc: Document) -> dict:
+	"""`doc`'s values for Task's mandatory fields that have no default, such as a custom Department."""
+	return {
+		df.fieldname: doc.get(df.fieldname)
+		for df in frappe.get_meta("Task").fields
+		if df.reqd
+		and not df.default
+		and df.fieldname not in OWN_FIELDS
+		and df.fieldtype not in frappe.model.table_fields
+		and doc.get(df.fieldname) not in (None, "")
+	}
+
+
+def get_parent_task(values: dict, new_parent: str) -> str | None:
+	"""The task to put a new task under: a new group task, or the chosen one made a group."""
+	if new_parent:
+		return insert_task({"subject": new_parent, "project": values.get("project"), "is_group": 1}).name
+
+	parent_task = values.get("parent_task")
+	if parent_task and not frappe.db.get_value("Task", parent_task, "is_group"):
+		parent = frappe.get_doc("Task", parent_task)
+		parent.is_group = 1
+		parent.save()
+	return parent_task
+
+
+def insert_task(values: dict) -> Document:
+	"""Insert a Task with the user's permissions, from any of its fields except system ones."""
 	fields = set(frappe.get_meta("Task").get_valid_columns()) - set(default_fields) - SYSTEM_FIELDS
-	doc = frappe.get_doc(
+	return frappe.get_doc(
 		{
 			"doctype": "Task",
 			**{
 				field: value for field, value in values.items() if field in fields and value not in (None, "")
 			},
 		}
-	)
-	doc.insert()
+	).insert()
 
-	if assign_to:
-		assign(doc, assign_to)
-	return doc.copy_with_fieldlevel_read_permissions().as_dict()
+
+# not offered as parents: a finished task can't hold open ones, and a template isn't work
+FINISHED_STATUSES = ("Completed", "Cancelled", "Template")
+PARENT_PAGE_SIZE = 20
+# rows read at a time while looking for tasks the user can edit
+PARENT_SCAN_SIZE = 100
+
+
+@frappe.whitelist(methods=["GET"])
+def get_parent_task_options(project: str, search: str | None = None, start: int = 0) -> dict:
+	"""Tasks of `project` a new task can go under, for the task dialog's Parent task picker.
+
+	Parent tasks first, then the others, each in plan order. Leaves out finished tasks and those the
+	user can't edit, as a new subtask is saved into its parent's Depends On. `start` counts options,
+	so a page skips the options of the pages before it. Returns `{rows, has_more}`; a row's
+	`has_logged_time` says whether time is logged on it.
+	"""
+	check_access(project)
+	start = int(start or 0)
+	options = get_writable_tasks(project, (search or "").strip(), wanted=start + PARENT_PAGE_SIZE + 1)
+	return {
+		"rows": [
+			{
+				"name": row.name,
+				"subject": row.subject,
+				"is_group": row.is_group,
+				"has_logged_time": bool(row.get("actual_time")),
+			}
+			for row in options[start : start + PARENT_PAGE_SIZE]
+		],
+		"has_more": len(options) > start + PARENT_PAGE_SIZE,
+	}
+
+
+def get_writable_tasks(project: str, search: str, wanted: int) -> list[dict]:
+	"""Up to `wanted` unfinished tasks of `project` the user can edit, matching `search`."""
+	filters = {"project": project, "status": ["not in", FINISHED_STATUSES]}
+	if search:
+		filters["subject"] = ["like", f"%{search}%"]
+
+	writable, scanned = [], 0
+	while len(writable) < wanted:
+		rows = frappe.get_list(
+			"Task",
+			fields=["name", "subject", "is_group", "owner", "actual_time"],
+			filters=filters,
+			order_by="is_group desc, lft asc",
+			offset=scanned,
+			limit=PARENT_SCAN_SIZE,
+		)
+		set_write_access(rows)
+		writable += [row for row in rows if row.can_write]
+		scanned += len(rows)
+		if len(rows) < PARENT_SCAN_SIZE:
+			break
+	return writable[:wanted]
 
 
 @frappe.whitelist(methods=["POST"])
