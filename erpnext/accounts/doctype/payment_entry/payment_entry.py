@@ -1003,30 +1003,16 @@ class PaymentEntry(AccountsController):
 
 		invoice_payment_amount_map = {}
 		invoice_paid_amount_map = {}
+		term_references = [ref for ref in self.get("references") if ref.payment_term and ref.reference_name]
+		payment_schedules = get_payment_schedules({ref.reference_name for ref in term_references})
 
-		for ref in self.get("references"):
-			if not ref.payment_term or not ref.reference_name:
-				continue
-
+		for ref in term_references:
 			key = (ref.payment_term, ref.reference_name, ref.reference_doctype)
 			invoice_payment_amount_map.setdefault(key, 0.0)
 			invoice_payment_amount_map[key] += ref.allocated_amount
 
 			if not invoice_paid_amount_map.get(key):
-				payment_schedule = frappe.get_all(
-					"Payment Schedule",
-					filters={"parent": ref.reference_name},
-					fields=[
-						"paid_amount",
-						"payment_amount",
-						"payment_term",
-						"discount",
-						"outstanding",
-						"discount_type",
-						"discounted_amount",
-					],
-				)
-				for term in payment_schedule:
+				for term in payment_schedules.get(ref.reference_name, []):
 					invoice_key = (term.payment_term, ref.reference_name, ref.reference_doctype)
 					invoice_paid_amount_map.setdefault(invoice_key, {})
 					invoice_paid_amount_map[invoice_key]["outstanding"] = term.outstanding
@@ -2511,6 +2497,30 @@ def has_reference_filters(args) -> bool:
 
 	to_date = args.get("to_posting_date")
 	return bool(to_date and getdate(to_date) < getdate(args.get("posting_date") or nowdate()))
+
+
+def get_payment_schedules(parents) -> dict:
+	"""Payment Schedule rows of `parents`, grouped by parent."""
+	if not parents:
+		return {}
+
+	payment_schedules = {}
+	for term in frappe.get_all(
+		"Payment Schedule",
+		filters={"parent": ["in", list(parents)]},
+		fields=[
+			"parent",
+			"paid_amount",
+			"payment_amount",
+			"payment_term",
+			"discount",
+			"outstanding",
+			"discount_type",
+			"discounted_amount",
+		],
+	):
+		payment_schedules.setdefault(term.parent, []).append(term)
+	return payment_schedules
 
 
 def get_term_based_allocation_vouchers(vouchers) -> set:
