@@ -38,6 +38,10 @@ frappe.query_reports["Consolidated Accounts Receivable"] = {
 				return erpnext.utils.get_link_options("Territory", txt);
 			},
 		},
+		{
+			fieldname: "report_date",
+			default: frappe.datetime.get_today(),
+		},
 	],
 	collapsible_filters: true,
 	separate_check_filters: true,
