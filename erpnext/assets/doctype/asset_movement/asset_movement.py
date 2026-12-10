@@ -169,10 +169,11 @@ class AssetMovement(Document):
 		self.set_latest_location_and_custodian_in_asset()
 
 	def set_latest_location_and_custodian_in_asset(self):
+		assets = self.get_asset_details(["location", "custodian"])
 		for d in self.assets:
 			current_location, current_employee = self.get_latest_location_and_custodian(d.asset)
 			changed_location, previous_custodian = self.update_asset_location_and_custodian(
-				d.asset, current_location, current_employee
+				assets[d.asset], current_location, current_employee
 			)
 			changed_employee = current_employee if previous_custodian is not None else ""
 			self.log_asset_activity(d.asset, changed_location, changed_employee, previous_custodian)
@@ -208,9 +209,9 @@ class AssetMovement(Document):
 		)
 		return latest_movement_entry[0][0] if latest_movement_entry else ""
 
-	def update_asset_location_and_custodian(self, asset_id, location, employee):
+	def update_asset_location_and_custodian(self, asset, location, employee):
 		"""Return the changed location and the previous custodian (None if the custodian is unchanged)."""
-		asset = frappe.get_doc("Asset", asset_id)
+		asset_id = asset.name
 		changed_location, previous_custodian = "", None
 
 		if cstr(employee) != cstr(asset.custodian):
