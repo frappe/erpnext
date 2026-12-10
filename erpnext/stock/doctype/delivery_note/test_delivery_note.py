@@ -6725,23 +6725,6 @@ class TestDeliveryNote(ERPNextTestSuite):
 		)
 		self.assertEqual(incoming_rate, 55)
 
-	def test_stand_alone_return_of_bundle_follows_its_zero_valuation_flag(self):
-		component = make_item(properties={"is_stock_item": 1}).name
-		bundle = make_item(properties={"is_stock_item": 0}).name
-		make_product_bundle(bundle, [component])
-
-		return_dn = create_delivery_note(
-			company="_Test Company with perpetual inventory",
-			warehouse="Stores - TCP1",
-			cost_center="Main - TCP1",
-			expense_account="Cost of Goods Sold - TCP1",
-			item_code=bundle,
-			qty=-2,
-			is_return=1,
-			allow_zero_valuation_rate=1,
-		)
-		self.assertEqual(return_dn.packed_items[0].incoming_rate, 0)
-
 
 def make_bundle_of_a_batch_item(batch_number_series):
 	"""A batch item with two batches of 10 in _Test Warehouse - _TC and a Product Bundle of it."""

@@ -690,12 +690,6 @@ class SellingController(StockController):
 
 				sales_order.update_reserved_qty(so_item_rows)
 
-	def is_zero_valuation_allowed(self, row):
-		"""A packed row follows its bundle row, as its ledger entry does."""
-		if row.doctype == "Packed Item":
-			row = next((item for item in self.items if item.name == row.parent_detail_docname), row)
-		return row.get("allow_zero_valuation_rate")
-
 	def set_incoming_rate(self):
 		def reset_incoming_rate():
 			old_item = next(
@@ -806,7 +800,7 @@ class SellingController(StockController):
 							"voucher_type": self.doctype,
 							"voucher_no": self.name,
 							"voucher_detail_no": d.name,
-							"allow_zero_valuation": self.is_zero_valuation_allowed(d),
+							"allow_zero_valuation": d.get("allow_zero_valuation_rate"),
 							"batch_no": d.batch_no,
 							"serial_no": d.serial_no,
 						},
@@ -828,7 +822,7 @@ class SellingController(StockController):
 					is_standalone
 					and not d.incoming_rate
 					and not self.is_internal_transfer()
-					and not self.is_zero_valuation_allowed(d)
+					and not d.get("allow_zero_valuation_rate")
 					and erpnext.is_perpetual_inventory_enabled(self.company)
 				):
 					# a batch or serial no with no stock history in the warehouse has no cost to return at
