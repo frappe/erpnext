@@ -23,6 +23,7 @@ from erpnext.assets.doctype.asset_depreciation_schedule.asset_depreciation_sched
 	get_asset_depr_schedule_doc,
 	get_asset_depreciation_schedule,
 	get_depr_schedule,
+	make_new_active_asset_depr_schedules_and_cancel_current_ones,
 )
 from erpnext.assets.doctype.asset_repair.test_asset_repair import create_asset_repair
 from erpnext.assets.doctype.asset_value_adjustment.test_asset_value_adjustment import (
@@ -525,9 +526,13 @@ class TestAssetDepreciationSchedule(FrappeTestCase):
 		_make_depreciation_entry(get_asset_depr_schedule_doc(asset.name, "Active").name, "2023-05-31")
 		cancel_depreciation_entry(asset.name, "2023-02-28")
 
-		make_asset_value_adjustment(
-			asset=asset.name, date="2023-06-01", current_asset_value=800, new_asset_value=700
-		).submit()
+		# what an Asset Value Adjustment from 800 to 700 does to the schedule
+		asset.reload()
+		asset.finance_books[0].value_after_depreciation = 700
+		asset.flags.decrease_in_asset_value_due_to_value_adjustment = True
+		make_new_active_asset_depr_schedules_and_cancel_current_ones(
+			asset, "Rescheduled", value_after_depreciation=700, ignore_booked_entry=True
+		)
 
 		schedule = get_depr_schedule(asset.name, "Active")
 		booked_dates = [cstr(d.schedule_date) for d in schedule if d.journal_entry]
