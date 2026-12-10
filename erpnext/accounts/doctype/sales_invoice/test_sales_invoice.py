@@ -6860,6 +6860,33 @@ class TestSalesInvoice(ERPNextTestSuite):
 		self.assertEqual(stock_ledger_entry.qty, 2.0)
 		self.assertEqual(stock_ledger_entry.stock_value_difference, 2400.0)
 
+	def test_stand_alone_credit_note_keeps_entered_incoming_rate(self):
+		item_code = make_item_for_si("_Test Item for Credit Note Entered Rate").name
+		si = create_sales_invoice(
+			company="_Test Company with perpetual inventory",
+			debit_to="Debtors - TCP1",
+			warehouse="Stores - TCP1",
+			income_account="Sales - TCP1",
+			expense_account="Cost of Goods Sold - TCP1",
+			cost_center="Main - TCP1",
+			item=item_code,
+			qty=-2,
+			rate=1200,
+			is_return=1,
+			update_stock=1,
+			incoming_rate=100,
+			do_not_submit=1,
+		)
+
+		si.items[0].qty = -1
+		si.save()
+		self.assertEqual(si.items[0].incoming_rate, 100)
+
+		si.items[0].warehouse = "Finished Goods - TCP1"
+		si.items[0].incoming_rate = 150
+		si.save()
+		self.assertEqual(si.items[0].incoming_rate, 150)
+
 	def test_stand_alone_credit_note_zero_valuation(self):
 		item_code = "_Test Item for Credit Note Zero Valuation"
 		make_item_for_si(
