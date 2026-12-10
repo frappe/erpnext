@@ -300,12 +300,20 @@ erpnext.PointOfSale.Payment = class {
 			this.bind_paid_amount_event(frm);
 		});
 
+		frappe.ui.form.on("POS Invoice", "change_adjustment", (frm) => {
+			this.update_totals_section(frm.doc);
+		});
+
 		frappe.ui.form.on("POS Invoice", "loyalty_amount", (frm) => {
 			this.bind_loyalty_amount_event(frm);
 		});
 
 		frappe.ui.form.on("Sales Invoice", "paid_amount", (frm) => {
 			this.bind_paid_amount_event(frm);
+		});
+
+		frappe.ui.form.on("Sales Invoice", "change_adjustment", (frm) => {
+			this.update_totals_section(frm.doc);
 		});
 
 		frappe.ui.form.on("Sales Invoice", "loyalty_amount", (frm) => {

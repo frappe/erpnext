@@ -49,6 +49,17 @@ class POSInvoiceMergeLog(Document):
 		self.validate_customer()
 		self.validate_pos_invoice_status()
 		self.validate_duplicate_pos_invoices()
+		self.validate_change_adjustment_account()
+
+	def validate_change_adjustment_account(self):
+		"""The consolidated invoice posts all change adjustments to a single account."""
+		if accounts := get_change_adjustment_accounts([d.pos_invoice for d in self.pos_invoices]):
+			if len(accounts) > 1:
+				frappe.throw(
+					_(
+						"POS Invoices with Change Adjustments posted to different accounts ({0}) cannot be merged together."
+					).format(", ".join(frappe.bold(account) for account in accounts))
+				)
 
 	def validate_duplicate_pos_invoices(self):
 		pos_occurences = {}
@@ -356,6 +367,9 @@ class POSInvoiceMergeLog(Document):
 			],
 		)
 		invoice.flags.keep_change_amount = True
+		# map_doc leaves the account of the last invoice, which may have had no adjustment
+		if accounts := get_change_adjustment_accounts([doc.name for doc in data]):
+			invoice.change_adjustment_account = accounts[0]
 		# the write-offs of the POS invoices are summed above, the flag of the last one mapped
 		# would write off the unpaid balance of all of them
 		invoice.write_off_outstanding_amount_automatically = 0
@@ -491,6 +505,19 @@ class POSInvoiceMergeLog(Document):
 			si = frappe.get_doc("Sales Invoice", si_name)
 			si.flags.ignore_validate = True
 			si.cancel()
+
+
+def get_change_adjustment_accounts(pos_invoices: list[str]) -> list[str]:
+	if not pos_invoices:
+		return []
+
+	return frappe.get_all(
+		"POS Invoice",
+		filters={"name": ["in", pos_invoices], "change_adjustment": ["!=", 0]},
+		pluck="change_adjustment_account",
+		distinct=True,
+		order_by="change_adjustment_account",
+	)
 
 
 def set_summed_amounts(invoice, data, fieldnames):
