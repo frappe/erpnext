@@ -692,6 +692,7 @@ class SellingController(StockController):
 
 	def set_incoming_rate(self):
 		def reset_incoming_rate():
+			"""Clear the rate if the row changed; return the rate to keep if no new one is found."""
 			old_item = next(
 				(
 					item
@@ -700,20 +701,31 @@ class SellingController(StockController):
 				),
 				None,
 			)
-			if old_item:
-				old_qty = flt(old_item.get("stock_qty") or old_item.get("actual_qty") or old_item.get("qty"))
-				if (
-					old_item.item_code != d.item_code
-					or old_item.warehouse != d.warehouse
-					or old_qty != qty
-					or old_item.serial_no != d.serial_no
-					or get_serial_nos(old_item.serial_and_batch_bundle)
-					!= get_serial_nos(d.serial_and_batch_bundle)
-					or old_item.batch_no != d.batch_no
-					or get_batch_nos(old_item.serial_and_batch_bundle)
-					!= get_batch_nos(d.serial_and_batch_bundle)
-				):
-					d.incoming_rate = 0
+			if not old_item:
+				return 0
+
+			# a stand-alone return keeps a rate the user entered
+			precision = d.precision("incoming_rate")
+			if is_standalone and flt(d.incoming_rate, precision) != flt(old_item.incoming_rate, precision):
+				return 0
+
+			old_qty = flt(old_item.get("stock_qty") or old_item.get("actual_qty") or old_item.get("qty"))
+			if (
+				old_item.item_code != d.item_code
+				or old_item.warehouse != d.warehouse
+				or old_item.serial_no != d.serial_no
+				or get_serial_nos(old_item.serial_and_batch_bundle)
+				!= get_serial_nos(d.serial_and_batch_bundle)
+				or old_item.batch_no != d.batch_no
+				or get_batch_nos(old_item.serial_and_batch_bundle) != get_batch_nos(d.serial_and_batch_bundle)
+			):
+				d.incoming_rate = 0
+			elif old_qty != qty:
+				# a FIFO or LIFO rate depends on the qty
+				entered_rate, d.incoming_rate = d.incoming_rate, 0
+				return entered_rate if is_standalone else 0
+
+			return 0
 
 		is_standalone = self.get("is_return") and not self.get("return_against")
 
@@ -775,8 +787,7 @@ class SellingController(StockController):
 				else:
 					qty = flt(d.get("stock_qty") or d.get("actual_qty") or d.get("qty"))
 
-				if old_doc:
-					reset_incoming_rate()
+				rate_if_none = reset_incoming_rate() if old_doc else 0
 
 				if (
 					not d.incoming_rate
@@ -807,6 +818,9 @@ class SellingController(StockController):
 						raise_error_if_no_rate=False,
 						fallbacks=not is_standalone,
 					)
+
+				if not d.incoming_rate:
+					d.incoming_rate = rate_if_none
 
 				if (
 					not d.incoming_rate
