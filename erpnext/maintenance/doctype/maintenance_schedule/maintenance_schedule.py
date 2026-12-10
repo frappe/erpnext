@@ -351,11 +351,13 @@ class MaintenanceSchedule(TransactionBase):
 
 	def validate_serial_no(self, item_code, serial_nos, amc_start_date):
 		delivery_dates = self.get_delivery_dates(item_code, serial_nos)
-		for serial_no in serial_nos:
-			sr_details = frappe.db.get_value(
+		serial_no_details = {
+			sr.name: sr
+			for sr in frappe.get_all(
 				"Serial No",
-				serial_no,
-				[
+				filters={"name": ("in", serial_nos)},
+				fields=[
+					"name",
 					"serial_no",
 					"warranty_expiry_date",
 					"amc_expiry_date",
@@ -363,9 +365,10 @@ class MaintenanceSchedule(TransactionBase):
 					"item_code",
 					"customer",
 				],
-				as_dict=1,
 			)
-
+		}
+		for serial_no in serial_nos:
+			sr_details = serial_no_details.get(serial_no)
 			if not sr_details:
 				frappe.throw(_("A selected Serial No no longer exists. Please select it again."))
 			number = escape_html(sr_details.serial_no)
