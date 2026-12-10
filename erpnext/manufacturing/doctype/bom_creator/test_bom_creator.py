@@ -829,6 +829,33 @@ class TestBOMCreator(ERPNextTestSuite):
 			[(row.finished_good_bom, row.service_item) for row in active], [(boms[1], services[1])]
 		)
 
+	def test_new_revision_keeps_the_service_quantity_of_the_same_service(self):
+		service = make_item("_Test Creator Starching", {"is_stock_item": 0}).name
+		shirt = make_item(
+			"_Test Creator Starched Shirt", {"is_stock_item": 1, "is_sub_contracted_item": 1}
+		).name
+		operation = {"operation": "_Test Operation 1", "is_subcontracted": 1, "service_item": service}
+		design = make_operation_design([dict(operation)], item_code=shirt)
+		boms = [frappe.get_doc("BOM", make_boms(design)[shirt]).operations[0].bom_no]
+		frappe.db.set_value(
+			"Subcontracting BOM",
+			{"finished_good": shirt, "is_active": 1},
+			{"finished_good_qty": 4, "service_item_qty": 3},
+		)
+		design = make_operation_design([dict(operation)], item_code=shirt)
+		boms.append(frappe.get_doc("BOM", make_boms(design)[shirt]).operations[0].bom_no)
+
+		active = frappe.get_all(
+			"Subcontracting BOM",
+			filters={"finished_good": shirt, "is_active": 1},
+			fields=["finished_good_bom", "finished_good_qty", "service_item_qty"],
+		)
+		self.assertNotEqual(boms[0], boms[1])
+		self.assertEqual(
+			[(row.finished_good_bom, row.finished_good_qty, row.service_item_qty) for row in active],
+			[(boms[1], 4, 3)],
+		)
+
 	def test_operation_with_only_a_workstation_makes_its_bom(self):
 		if not frappe.db.exists("Workstation", "_Test Creator Station"):
 			frappe.get_doc({"doctype": "Workstation", "workstation_name": "_Test Creator Station"}).insert()
