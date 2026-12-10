@@ -65,7 +65,7 @@ const runsWith = computed(() => {
 });
 const runsWithOptions = computed(() => [
 	...stageOptions.value.map((option) => ({ label: option.label, value: String(option.stageNo) })),
-	...(runsWith.value ? [{ label: __("No other stage"), value: "" }] : []),
+	...(runsWith.value ? [{ label: __("No other operation"), value: "" }] : []),
 ]);
 const finishedGood = computed(() => props.data.item || {});
 const setRunsWithStage = (value) => setRunsWith(props.doc, props.index, value ? Number(value) - 1 : null);
@@ -106,7 +106,7 @@ const setRunsWithStage = (value) => setRunsWith(props.doc, props.index, value ? 
 					@click="move(1)"
 				/>
 			</Tooltip>
-			<Tooltip v-if="!readOnly" :text="__('Remove Stage')">
+			<Tooltip v-if="!readOnly" :text="__('Remove Operation')">
 				<Button
 					variant="ghost"
 					size="sm"
@@ -133,7 +133,7 @@ const setRunsWithStage = (value) => setRunsWith(props.doc, props.index, value ? 
 						:options="runsWithOptions"
 						variant="outline"
 						:label="__('Runs With')"
-						:placeholder="__('No other stage')"
+						:placeholder="__('No other operation')"
 						:disabled="readOnly || !stageOptions.length"
 						@update:model-value="setRunsWithStage"
 					/>

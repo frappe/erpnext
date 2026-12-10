@@ -22,7 +22,7 @@ class OperationPlan(BOMPlan):
 		for row in design.materials:
 			self.materials[cint(row.bom_node_id)].append(row)
 
-		self.formula = ProcessFormula(design) if design.track_semi_finished_goods else None
+		self.formula = ProcessFormula(design) if design.is_process_manufacturing else None
 
 	@property
 	def bom_node_ids(self) -> list[int]:

@@ -33,7 +33,7 @@ class BOMCreatorItem(Document):
 		item_name: DF.Data | None
 		model_file: DF.Attach | None
 		node_id: DF.Int
-		operation: DF.Link | None
+		operation_id: DF.Int
 		parent: DF.Data
 		parent_node_id: DF.Int
 		parentfield: DF.Data

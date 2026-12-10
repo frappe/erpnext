@@ -8,7 +8,10 @@ const props = defineProps({
 	fieldtype: { type: String, default: "Link" },
 	options: { type: [String, Array], required: true },
 	label: { type: String, default: "" },
+	placeholder: { type: String, default: "" },
 	filters: { type: Object, default: () => ({}) },
+	query: { type: String, default: "" },
+	newDocValues: { type: Function, default: null },
 	description: { type: String, default: "" },
 	disabled: Boolean,
 });
@@ -44,8 +47,10 @@ onMounted(() => {
 		df: {
 			fieldtype: props.fieldtype,
 			options: props.options,
+			placeholder: props.placeholder,
 			read_only: props.disabled || readOnly.value ? 1 : 0,
-			get_query: () => ({ filters: props.filters }),
+			get_query: () => ({ filters: props.filters, ...(props.query ? { query: props.query } : {}) }),
+			get_route_options_for_new_doc: props.newDocValues || undefined,
 			change: onChange,
 		},
 		render_input: true,
