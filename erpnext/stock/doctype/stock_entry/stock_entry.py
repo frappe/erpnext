@@ -2438,13 +2438,12 @@ class StockEntry(StockController, SubcontractingInwardController):
 				reference_name = self.name
 				reference_type = "Stock Entry"
 
-			for d in self.items:
-				if d.quality_inspection:
-					frappe.db.set_value(
-						"Quality Inspection",
-						d.quality_inspection,
-						{"reference_type": reference_type, "reference_name": reference_name},
-					)
+			if inspections := [d.quality_inspection for d in self.items if d.quality_inspection]:
+				frappe.db.set_value(
+					"Quality Inspection",
+					{"name": ("in", inspections)},
+					{"reference_type": reference_type, "reference_name": reference_name},
+				)
 
 	def update_subcontracting_order_status(self):
 		if self.subcontracting_order and self.purpose in ["Send to Subcontractor", "Material Transfer"]:
