@@ -342,3 +342,13 @@ class TestWorkOrderStockReport(ERPNextTestSuite):
 			stock = {("RM", "A"): 10.0, ("RM", "B"): -5.0}
 			available = [allocate_stock(stock, "RM", warehouses, 5) for _order in range(2)]
 			self.assertEqual(available, [5, 0])
+
+	def test_stock_summed_across_warehouses_is_rounded(self):
+		from erpnext.manufacturing.report.work_order_stock_report.work_order_stock_report import get_row
+
+		wo = frappe._dict(name="WO", qty=1, produced_qty=0, company="_Test Company")
+		item = frappe._dict(item_code="RM", source_warehouse="Group", required_qty=0.9)
+		# 0.7 + 0.2 is 0.8999999999999999 in floats
+		stock = {("RM", "A"): 0.7, ("RM", "B"): 0.2}
+		row = get_row(wo, item, {}, stock, {}, {"Group": ["A", "B"]})
+		self.assertEqual(row.ready_to_build, "Y")
