@@ -529,22 +529,41 @@ def update_pi_items(
 	parent_child_map,
 	warehouse_map,
 ):
+	po_item_warehouses = get_po_item_warehouses(doc) if doc.update_stock else {}
 	for item in doc.get("items"):
 		item.set(detail_field, purchase_item_map.get(sales_item_map.get(item.sales_invoice_item)))
 		item.set(parent_field, parent_child_map.get(sales_item_map.get(item.sales_invoice_item)))
 		if doc.update_stock:
 			item.warehouse = warehouse_map.get(sales_item_map.get(item.sales_invoice_item))
 			if not item.warehouse and item.get("purchase_order") and item.get("purchase_order_item"):
-				item.warehouse = frappe.db.get_value(
-					"Purchase Order Item", item.purchase_order_item, "warehouse"
-				)
+				item.warehouse = po_item_warehouses.get(item.purchase_order_item)
 
 
 def update_pr_items(doc, sales_item_map, purchase_item_map, parent_child_map, warehouse_map):
+	po_item_warehouses = get_po_item_warehouses(doc)
 	for item in doc.get("items"):
 		item.warehouse = warehouse_map.get(sales_item_map.get(item.delivery_note_item))
 		if not item.warehouse and item.get("purchase_order") and item.get("purchase_order_item"):
-			item.warehouse = frappe.db.get_value("Purchase Order Item", item.purchase_order_item, "warehouse")
+			item.warehouse = po_item_warehouses.get(item.purchase_order_item)
+
+
+def get_po_item_warehouses(doc):
+	po_items = [
+		d.purchase_order_item
+		for d in doc.get("items")
+		if d.get("purchase_order") and d.get("purchase_order_item")
+	]
+	if not po_items:
+		return {}
+
+	return dict(
+		frappe.get_all(
+			"Purchase Order Item",
+			filters={"name": ["in", po_items]},
+			fields=["name", "warehouse"],
+			as_list=True,
+		)
+	)
 
 
 def get_delivery_note_details(internal_reference):
