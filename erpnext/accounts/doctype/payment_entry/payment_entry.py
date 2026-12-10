@@ -2417,11 +2417,20 @@ def _get_outstanding_reference_documents(args, validate=False):
 
 		outstanding_invoices = split_refdocs_based_on_payment_terms(outstanding_invoices, args.get("company"))
 
+		invoice_doctypes = frappe.get_hooks("invoice_doctypes")
+		invoices = {(d.voucher_type, d.voucher_no) for d in outstanding_invoices}
+		conversion_rates = (
+			get_voucher_values([v for v in invoices if v[0] in invoice_doctypes], ["conversion_rate"])
+			if party_account_currency != company_currency
+			else {}
+		)
+		bill_nos = get_voucher_values([v for v in invoices if v[0] == "Purchase Invoice"], ["bill_no"])
+
 		for d in outstanding_invoices:
 			d["exchange_rate"] = 1
 			if party_account_currency != company_currency:
-				if d.voucher_type in frappe.get_hooks("invoice_doctypes"):
-					d["exchange_rate"] = frappe.db.get_value(d.voucher_type, d.voucher_no, "conversion_rate")
+				if d.voucher_type in invoice_doctypes:
+					d["exchange_rate"] = conversion_rates[(d.voucher_type, d.voucher_no)].conversion_rate
 				elif d.voucher_type == "Journal Entry":
 					d["exchange_rate"] = get_journal_entry_exchange_rate(
 						d.voucher_no,
@@ -2430,8 +2439,8 @@ def _get_outstanding_reference_documents(args, validate=False):
 						party_account_currency,
 						party_account,
 					)
-			if d.voucher_type in ("Purchase Invoice"):
-				d["bill_no"] = frappe.db.get_value(d.voucher_type, d.voucher_no, "bill_no")
+			if d.voucher_type == "Purchase Invoice":
+				d["bill_no"] = bill_nos[(d.voucher_type, d.voucher_no)].bill_no
 
 		# Get negative outstanding sales /purchase invoices
 		if args.get("party_type") != "Employee":
