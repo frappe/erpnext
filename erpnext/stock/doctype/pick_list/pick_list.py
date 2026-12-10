@@ -387,7 +387,9 @@ class PickList(TransactionBase):
 
 		work_order = frappe.get_doc("Work Order", self.work_order, for_update=True)
 		live_requests = {}
-		request_pending = {}
+		request_pending = get_material_request_pending_qty(
+			{row.material_request_item for row in self.locations if row.material_request_item}
+		)
 		incoming = {}
 
 		for row in self.locations:
@@ -397,12 +399,6 @@ class PickList(TransactionBase):
 			if not (row.material_request_item and live_requests[row.material_request]):
 				incoming[row.item_code] = incoming.get(row.item_code, 0.0) + flt(row.picked_qty)
 				continue
-
-			if row.material_request_item not in request_pending:
-				stock_qty, ordered_qty = frappe.db.get_value(
-					"Material Request Item", row.material_request_item, ["stock_qty", "ordered_qty"]
-				)
-				request_pending[row.material_request_item] = flt(stock_qty) - flt(ordered_qty)
 
 			if flt(row.picked_qty - request_pending[row.material_request_item], 6) > 0:
 				frappe.throw(
@@ -1262,6 +1258,21 @@ def update_pick_list_status(pick_list):
 		doc.update_bundle_delivered_qty()
 		doc.run_method("update_status")
 		doc.update_picked_qty_in_work_order()
+
+
+def get_material_request_pending_qty(material_request_items):
+	"""Stock qty not yet ordered of each Material Request Item."""
+	if not material_request_items:
+		return {}
+
+	return {
+		row.name: flt(row.stock_qty) - flt(row.ordered_qty)
+		for row in frappe.get_all(
+			"Material Request Item",
+			filters={"name": ("in", list(material_request_items))},
+			fields=["name", "stock_qty", "ordered_qty"],
+		)
+	}
 
 
 def is_live_material_request(material_request):
