@@ -205,3 +205,85 @@ class TestWorkOrderStockReport(ERPNextTestSuite):
 
 		self.assertEqual(self.get_rows(first.name, warehouse=STORES)[material].ready_to_build, "Y")
 		self.assertEqual(self.get_rows(second.name, warehouse=STORES)[material].ready_to_build, "N")
+<<<<<<< HEAD
+=======
+
+	def test_selected_warehouse_of_another_company_is_not_counted(self):
+		from erpnext.manufacturing.doctype.production_plan.test_production_plan import make_bom
+		from erpnext.manufacturing.doctype.work_order.test_work_order import make_wo_order_test_record
+		from erpnext.manufacturing.report.work_order_stock_report.work_order_stock_report import execute
+		from erpnext.stock.doctype.item.test_item import make_item
+		from erpnext.stock.doctype.stock_reconciliation.test_stock_reconciliation import (
+			create_stock_reconciliation,
+		)
+		from erpnext.stock.doctype.warehouse.test_warehouse import create_warehouse
+
+		rm_item = make_item(properties={"is_stock_item": 1, "valuation_rate": 10}).name
+		fg_item = make_item(properties={"is_stock_item": 1, "valuation_rate": 10}).name
+		make_bom(item=fg_item, raw_materials=[rm_item], rm_qty=1)
+		other = create_warehouse("_Test WO Stock Report Other", company="_Test Company 1")
+		create_stock_reconciliation(
+			item_code=rm_item, warehouse=other, qty=500, rate=10, company="_Test Company 1"
+		)
+
+		wo = make_wo_order_test_record(
+			production_item=fg_item, qty=1, source_warehouse="_Test Warehouse - _TC"
+		)
+		# rows of an order submitted before source warehouses were required
+		frappe.db.set_value("Work Order Item", {"parent": wo.name}, "source_warehouse", None)
+
+		filters = frappe._dict(company="_Test Company", warehouse=["_Test Warehouse - _TC", other])
+		row = next(row for row in execute(filters)[1] if row["work_order"] == wo.name)
+		self.assertEqual(row["ready_to_build"], "N")
+
+	def test_selected_group_warehouse_counts_child_warehouse_stock(self):
+		from erpnext.stock.doctype.warehouse.test_warehouse import create_warehouse
+
+		rm_item = make_item(properties={"is_stock_item": 1, "valuation_rate": 10}).name
+		fg_item = make_item(properties={"is_stock_item": 1}).name
+		make_bom(item=fg_item, raw_materials=[rm_item], rm_qty=1)
+		group = create_warehouse("_Test WO Stock Report Group", properties={"is_group": 1})
+		child = create_warehouse("_Test WO Stock Report Child", properties={"parent_warehouse": group})
+		test_stock_entry.make_stock_entry(item_code=rm_item, target=child, qty=5, basic_rate=10)
+
+		wo = make_wo_order_test_record(
+			production_item=fg_item, qty=1, source_warehouse="_Test Warehouse - _TC"
+		)
+		# rows of an order submitted before source warehouses were required
+		frappe.db.set_value("Work Order Item", {"parent": wo.name}, "source_warehouse", None)
+
+		# a group holds no stock itself, so the selection must expand to its child warehouses
+		row = self.get_rows(wo.name, company="_Test Company", warehouse=[group])[rm_item]
+		self.assertEqual(row.ready_to_build, "Y")
+
+	def test_group_source_warehouse_counts_child_warehouse_stock(self):
+		from erpnext.stock.doctype.warehouse.test_warehouse import create_warehouse
+
+		rm_item = make_item(properties={"is_stock_item": 1, "valuation_rate": 10}).name
+		fg_item = make_item(properties={"is_stock_item": 1}).name
+		make_bom(item=fg_item, raw_materials=[rm_item], rm_qty=1)
+		group = create_warehouse("_Test WO Stock Report Source Group", properties={"is_group": 1})
+		child = create_warehouse("_Test WO Stock Report Source Child", properties={"parent_warehouse": group})
+		other = create_warehouse("_Test WO Stock Report Source Other", properties={"parent_warehouse": group})
+		for warehouse in (child, other):
+			test_stock_entry.make_stock_entry(item_code=rm_item, target=warehouse, qty=3, basic_rate=10)
+
+		wo = make_wo_order_test_record(production_item=fg_item, qty=5, source_warehouse=group)
+		self.assertEqual(wo.required_items[0].source_warehouse, group)
+
+		row = self.get_rows(wo.name)[rm_item]
+		self.assertEqual((row.buildable_qty, row.ready_to_build), (5, "Y"))
+		for warehouse in (child, other):
+			row = self.get_rows(wo.name, warehouse=[warehouse])[rm_item]
+			self.assertEqual((row.buildable_qty, row.ready_to_build), (3, "N"))
+
+	def test_negative_stock_in_one_warehouse_offsets_the_others(self):
+		from erpnext.manufacturing.report.work_order_stock_report.work_order_stock_report import (
+			allocate_stock,
+		)
+
+		for warehouses in (["A", "B"], ["B", "A"]):
+			stock = {("RM", "A"): 10.0, ("RM", "B"): -5.0}
+			available = [allocate_stock(stock, "RM", warehouses, 5) for _order in range(2)]
+			self.assertEqual(available, [5, 0])
+>>>>>>> 98ac623 (test(manufacturing): cover a group source warehouse in work order stock report)
