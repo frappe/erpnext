@@ -947,8 +947,8 @@ def get_item_account_wise_lcv_entries(doc):
 def get_returned_lcv_entries(doc) -> dict:
 	"""Landed cost charges a purchase return sends back, shaped like `get_item_account_wise_lcv_entries`.
 
-	Each return row gets the charges its original row carried, scaled by the valued qty it returns, so
-	they are negative. The returned stock leaves at a rate that includes them. Empty when the
+	Each return row gets the charges its original row carried, scaled by the valued stock qty it
+	moved, so they are negative. The returned stock leaves at a rate that includes them. Empty when the
 	return has landed cost of its own.
 	"""
 	from erpnext.controllers.sales_and_purchase_return import get_return_against_item_fields
@@ -963,6 +963,7 @@ def get_returned_lcv_entries(doc) -> dict:
 
 	original_rows = {row.name: row for row in original.items}
 	row_field = get_return_against_item_fields(doc.doctype)
+	returned_qty = get_returned_valued_qty(doc)
 	returned_entries = {}
 	for item in doc.items:
 		row = original_rows.get(item.get(row_field))
@@ -972,7 +973,8 @@ def get_returned_lcv_entries(doc) -> dict:
 		if not (entries and valued_qty) or item.get("return_qty_from_rejected_warehouse"):
 			continue
 
-		returned_share = doc.get_valued_stock_qty(item) / valued_qty
+		# an asset row posts no stock
+		returned_share = flt(returned_qty.get(item.name, doc.get_valued_stock_qty(item))) / valued_qty
 		precision = item.precision("base_net_amount")
 		returned_entries[(item.item_code, item.name)] = [
 			frappe._dict(
@@ -984,6 +986,18 @@ def get_returned_lcv_entries(doc) -> dict:
 		]
 
 	return returned_entries
+
+
+def get_returned_valued_qty(doc) -> dict:
+	"""Stock qty each return row moved out of the warehouses that carry its landed cost."""
+	from erpnext.buying.doctype.buying_settings.buying_settings import bills_rejected_quantity
+	from erpnext.controllers.buying_controller import get_posted_stock_qty_by_row
+
+	warehouses = {item.warehouse for item in doc.items}
+	if bills_rejected_quantity(doc):
+		warehouses.update(item.rejected_warehouse for item in doc.items if item.rejected_warehouse)
+
+	return get_posted_stock_qty_by_row([item.name for item in doc.items], list(warehouses))
 
 
 def get_row_landed_cost(lcv_entries: dict, item) -> float:
