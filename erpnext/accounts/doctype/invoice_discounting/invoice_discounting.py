@@ -301,10 +301,9 @@ class InvoiceDiscounting(AccountsController):
 		)
 
 		if getdate(self.loan_end_date) > getdate(nowdate()):
+			invoices = self.get_sales_invoices(["outstanding_amount"])
 			for d in self.invoices:
-				outstanding_amount = frappe.db.get_value(
-					"Sales Invoice", d.sales_invoice, "outstanding_amount"
-				)
+				outstanding_amount = invoices[d.sales_invoice].outstanding_amount
 				if flt(outstanding_amount) > 0:
 					je.append(
 						"accounts",
