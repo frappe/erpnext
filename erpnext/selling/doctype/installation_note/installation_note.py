@@ -93,13 +93,23 @@ class InstallationNote(TransactionBase):
 		)
 
 	def validate_prevdoc_references(self):
+		dn_item_names = [d.prevdoc_detail_docname for d in self.get("items") if d.prevdoc_detail_docname]
+		if not dn_item_names:
+			return
+
+		dn_items = {
+			row.name: row
+			for row in frappe.get_all(
+				"Delivery Note Item",
+				filters={"name": ("in", dn_item_names)},
+				fields=["name", "parent", "docstatus"],
+			)
+		}
 		for d in self.get("items"):
 			if not d.prevdoc_detail_docname:
 				continue
 
-			dn_item = frappe.db.get_value(
-				"Delivery Note Item", d.prevdoc_detail_docname, ["parent", "docstatus"], as_dict=True
-			)
+			dn_item = dn_items.get(d.prevdoc_detail_docname)
 			if not dn_item or dn_item.docstatus != 1:
 				frappe.throw(
 					_("Row #{0}: Installation can only be recorded against a submitted Delivery Note").format(
