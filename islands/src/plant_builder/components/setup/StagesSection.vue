@@ -52,7 +52,7 @@ const addOptions = computed(() =>
 
 <template>
 	<section class="space-y-3">
-		<h2 class="text-lg-semibold text-ink-gray-8">{{ __("Process Stages") }}</h2>
+		<h2 class="text-lg-semibold text-ink-gray-8">{{ __("Operations") }}</h2>
 		<StageCard
 			v-for="(stage, i) in doc.stages"
 			:key="stage.operation_id || i"
@@ -68,10 +68,10 @@ const addOptions = computed(() =>
 			@focus="emit('focus', $event)"
 		/>
 		<Dropdown v-if="addOptions.length && !readOnly" :options="addOptions">
-			<Button icon-left="lucide-plus" :label="__('Add Stage')" />
+			<Button icon-left="lucide-plus" :label="__('Add Operation')" />
 		</Dropdown>
 		<p v-else-if="!readOnly" class="text-p-sm text-ink-gray-5">
-			{{ __("Set a Machine Model on a Workstation Type to add stages for it.") }}
+			{{ __("Set a Machine Model on a Workstation Type to add operations for it.") }}
 		</p>
 	</section>
 </template>

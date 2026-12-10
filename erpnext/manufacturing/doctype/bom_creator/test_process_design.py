@@ -94,14 +94,14 @@ class TestProcessDesign(ERPNextTestSuite):
 
 		design.operations[2].workstation = "_Test Mixer"
 		problems = ProcessFormula(design).get_problems()
-		self.assertIn("End with exactly one packing stage, a Filling Line or a Bagging Line", problems)
+		self.assertIn("End with exactly one packing operation, a Filling Line or a Bagging Line", problems)
 
 	def test_each_stage_makes_its_own_semi_finished_good(self):
 		design = make_ketchup_design()
 		design.operations[1].output_item = "_Test Ketchup Pre-mix"
 
 		self.assertIn(
-			"_Test Ketchup Pre-mix is made by more than one stage. Give each stage its own semi-finished good.",
+			"_Test Ketchup Pre-mix is made by more than one operation. Give each operation its own semi-finished good.",
 			ProcessFormula(design).get_problems(),
 		)
 
@@ -142,9 +142,9 @@ class TestProcessDesign(ERPNextTestSuite):
 				row.operation_id = 2
 		problems = ProcessFormula(design).get_problems()
 
-		self.assertIn("Stage 3 needs Sequence ID 1 or 2", problems)
-		self.assertIn("The packing stage runs on its own, after all other stages", problems)
-		self.assertIn("Stage 1 starts the process, so give it at least one raw material", problems)
+		self.assertIn("Operation 3 needs Sequence ID 1 or 2", problems)
+		self.assertIn("The packing operation runs on its own, after all other operations", problems)
+		self.assertIn("Operation 1 starts the process, so give it at least one raw material", problems)
 
 	def test_weight_per_unit_converts_an_item_to_the_formula_weight(self):
 		design = make_ketchup_design()
@@ -184,7 +184,7 @@ class TestProcessDesign(ERPNextTestSuite):
 		design.operations[0].update(yield_percentage=0, output_quantity=None)
 		result = check_design(design)
 
-		self.assertIn("Stage 1 needs a yield above 0% and up to 100%", result["errors"])
+		self.assertIn("Operation 1 needs a yield above 0% and up to 100%", result["errors"])
 		self.assertEqual(result["outputs"][1], 0)
 
 	def test_plant_builder_design_check_lists_what_blocks_the_boms(self):
@@ -301,7 +301,7 @@ def make_ketchup_design(batch_size=2000):
 			"design_name": "_Test Ketchup Design",
 			"item_code": production_item,
 			"company": "_Test Company",
-			"track_semi_finished_goods": 1,
+			"manufacturing_type": "Process",
 			"qty": batch_size,
 			"raw_material_warehouse": STORE,
 			"formula_tolerance": 2,

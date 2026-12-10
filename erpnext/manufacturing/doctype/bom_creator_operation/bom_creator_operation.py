@@ -14,6 +14,7 @@ class BOMCreatorOperation(Document):
 		from frappe.types import DF
 
 		bom_node_id: DF.Int
+		is_subcontracted: DF.Check
 		operation: DF.Link
 		operation_id: DF.Int
 		output_item: DF.Link | None
@@ -23,6 +24,7 @@ class BOMCreatorOperation(Document):
 		parentfield: DF.Data
 		parenttype: DF.Data
 		sequence_id: DF.Int
+		service_item: DF.Link | None
 		time_in_mins: DF.Float
 		workstation: DF.Link | None
 		workstation_type: DF.Link | None
