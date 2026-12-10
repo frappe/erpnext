@@ -1589,6 +1589,8 @@ def process_item_wise_tax_details(doc):
 		docs.append(tax_details)
 
 	bulk_insert("Item Wise Tax Detail", docs)
+	for d in docs:
+		d.set("__islocal", False)
 	doc.update_item_wise_tax_details = False
 
 

@@ -1,5 +1,5 @@
 import frappe
-from frappe.utils import flt
+from frappe.utils import add_days, flt, nowdate
 
 from erpnext.controllers.sales_and_purchase_return import make_return_doc
 from erpnext.controllers.taxes_and_totals import get_itemised_tax_breakup_data
@@ -124,6 +124,46 @@ class TestTaxesAndTotals(ERPNextTestSuite):
 		]
 
 		self.assertEqual(actual_values, expected_values)
+
+	def test_update_after_submit_with_item_wise_tax_details(self):
+		from frappe.desk.form.save import savedocs
+
+		po = frappe.get_doc(
+			{
+				"doctype": "Purchase Order",
+				"supplier": "_Test Supplier",
+				"company": "_Test Company",
+				"schedule_date": add_days(nowdate(), 1),
+				"items": [
+					{
+						"item_code": "_Test Item",
+						"warehouse": "_Test Warehouse - _TC",
+						"qty": 1,
+						"rate": 500,
+						"schedule_date": add_days(nowdate(), 1),
+					}
+				],
+				"taxes": [
+					{
+						"charge_type": "On Net Total",
+						"account_head": "_Test Account Excise Duty - _TC",
+						"cost_center": "_Test Cost Center - _TC",
+						"description": "Excise Duty",
+						"rate": 10,
+					}
+				],
+			}
+		)
+		po.set_missing_values()
+		po.submit()
+
+		# what the form sends back to the server on Update
+		data = po.as_dict()
+		data["group_same_items"] = 1
+		savedocs(data, "Update")
+
+		po.reload()
+		self.assertEqual(po.group_same_items, 1)
 
 	@change_settings("Selling Settings", {"allow_multiple_items": 1})
 	def test_item_wise_tax_detail_high_conversion_rate(self):
