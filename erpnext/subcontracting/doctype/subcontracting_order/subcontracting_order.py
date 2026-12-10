@@ -374,12 +374,30 @@ class SubcontractingOrder(SubcontractingController):
 		):
 			update_subcontracted_qty(work_order)
 
+	def get_service_purchase_order_items(self):
+		po_items = frappe.get_all(
+			"Purchase Order Item",
+			filters={"name": ["in", [si.purchase_order_item for si in self.service_items if si.fg_item]]},
+			fields=[
+				"name",
+				"qty",
+				"subcontracted_qty",
+				"fg_item_qty",
+				"production_plan_sub_assembly_item",
+				"project",
+				"bom",
+			],
+			as_list=True,
+		)
+		return {name: values for name, *values in po_items}
+
 	def populate_items_table(self):
 		items = []
+		po_items = self.get_service_purchase_order_items()
 
 		for si in self.service_items:
 			if si.fg_item:
-				item = frappe.get_doc("Item", si.fg_item)
+				item = frappe.get_cached_doc("Item", si.fg_item)
 
 				(
 					qty,
@@ -388,18 +406,7 @@ class SubcontractingOrder(SubcontractingController):
 					production_plan_sub_assembly_item,
 					project,
 					bom,
-				) = frappe.db.get_value(
-					"Purchase Order Item",
-					si.purchase_order_item,
-					[
-						"qty",
-						"subcontracted_qty",
-						"fg_item_qty",
-						"production_plan_sub_assembly_item",
-						"project",
-						"bom",
-					],
-				)
+				) = po_items[si.purchase_order_item]
 				available_qty = flt(qty) - flt(subcontracted_qty)
 
 				if available_qty == 0:
