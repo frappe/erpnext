@@ -213,24 +213,32 @@ class General_Payment_Ledger_Comparison:
 		voucher, under the voucher's unallocated GL row."""
 		gl_balances = {row[:KEY_LENGTH]: row[KEY_LENGTH:] for row in self.gle_balances}
 		balances = {row[:KEY_LENGTH]: list(row[KEY_LENGTH:]) for row in self.ple_balances}
+		unallocated_room = {}
 
 		for key in list(balances):
 			unallocated = (*key[:6], key[2], key[3])
 			if key == unallocated or unallocated not in gl_balances:
 				continue
 
-			if key in gl_balances:
-				excess = self.get_foldable_excess(balances[key], gl_balances[key])
-				if excess is None:
-					continue
-			else:
-				excess = balances[key]
+			excess = (
+				self.get_foldable_excess(balances[key], gl_balances[key])
+				if key in gl_balances
+				else balances[key]
+			)
+			if excess is None:
+				continue
+
+			room = unallocated_room.setdefault(unallocated, list(gl_balances[unallocated]))
+			folded = self.cap_to_unallocated(excess, room)
+			if not any(folded):
+				continue
 
 			balances[key] = [
-				flt(amount - fold, 9) for amount, fold in zip(balances[key], excess, strict=True)
+				flt(amount - fold, 9) for amount, fold in zip(balances[key], folded, strict=True)
 			]
-			unallocated_balance = balances.setdefault(unallocated, [0.0] * len(balances[key]))
-			for idx, fold in enumerate(excess):
+			unallocated_balance = balances.setdefault(unallocated, [0.0] * len(folded))
+			for idx, fold in enumerate(folded):
+				room[idx] = flt(room[idx] - fold, 9)
 				unallocated_balance[idx] = flt(unallocated_balance[idx] + fold, 9)
 
 		return {
@@ -239,11 +247,21 @@ class General_Payment_Ledger_Comparison:
 			if any(flt(amount, 9) for amount in amounts) or key in gl_balances
 		}
 
-	def get_foldable_excess(self, pl_amounts, gl_amounts) -> list[float] | None:
+	@staticmethod
+	def get_foldable_excess(pl_amounts, gl_amounts) -> list[float] | None:
 		excess = [flt(pl - gl, 9) for pl, gl in zip(pl_amounts, gl_amounts, strict=True)]
 		if any(fold * pl <= 0 for fold, pl in zip(excess, pl_amounts, strict=True)):
 			return None
 		return excess
+
+	@staticmethod
+	def cap_to_unallocated(excess, room) -> list[float]:
+		return [
+			flt(min(abs(amount), abs(available)) * (1 if amount > 0 else -1), 9)
+			if amount * available > 0
+			else 0.0
+			for amount, available in zip(excess, room, strict=True)
+		]
 
 	def remove_restricted_parties(self):
 		permitted = self.get_permitted_parties()

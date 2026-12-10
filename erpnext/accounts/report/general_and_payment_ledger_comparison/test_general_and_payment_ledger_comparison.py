@@ -170,13 +170,14 @@ class TestGeneralAndPaymentLedger(ERPNextTestSuite, AccountsTestMixin):
 
 		data = execute(filters=frappe._dict({"company": self.company}))[1]
 
-		# the row re-pointed to another invoice is counted under the unallocated amount
+		# only the unallocated GL amount is folded, the rest of the re-pointed row stays reported
 		against = {(row.voucher_no, row.against_voucher_no): (row.gl_balance, row.pl_balance) for row in data}
 		self.assertEqual(
 			against,
 			{
 				(payment.name, invoices[0].name): (-40, None),
-				(payment.name, payment.name): (-20, -60),
+				(payment.name, invoices[1].name): (0.0, -20),
+				(payment.name, payment.name): (-20, -40),
 			},
 		)
 
