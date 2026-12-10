@@ -600,7 +600,12 @@ class Company(NestedSet):
 
 		expense_root = frappe.db.get_value(
 			"Account",
-			{"company": self.name, "root_type": "Expense", "is_group": 1, "parent_account": ["is", "not set"]},
+			{
+				"company": self.name,
+				"root_type": "Expense",
+				"is_group": 1,
+				"parent_account": ["is", "not set"],
+			},
 			order_by="lft",
 		)
 		if not expense_root:
