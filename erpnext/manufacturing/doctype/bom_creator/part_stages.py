@@ -51,6 +51,7 @@ class PartStages:
 		row = self.rows[index]
 		operation = {
 			"operation": row.operation,
+			"workstation": row.workstation,
 			"workstation_type": row.workstation_type,
 			"time_in_mins": row.time_in_mins,
 			"is_subcontracted": row.is_subcontracted,
@@ -104,7 +105,7 @@ class PartStages:
 	def get_operation_problems(self, step: str, index: int, has_materials: bool) -> list[str]:
 		row = self.rows[index]
 		problems = []
-		if not row.workstation_type:
+		if not row.workstation_type and not row.workstation:
 			problems.append(_("{0}: set the Workstation Type.").format(step))
 
 		if flt(row.time_in_mins) <= 0:

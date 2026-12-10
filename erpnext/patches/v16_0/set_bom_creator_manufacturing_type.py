@@ -71,6 +71,7 @@ def add_operations(design):
 				"operation_id": operation_id,
 				"bom_node_id": 0,
 				"operation": row.operation,
+				"workstation": row.workstation,
 				"workstation_type": row.workstation_type,
 				"time_in_mins": row.time_in_mins,
 				"output_quantity": 1,
