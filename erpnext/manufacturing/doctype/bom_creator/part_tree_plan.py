@@ -232,8 +232,18 @@ class PartTreePlan(BOMPlan):
 
 
 def make_subcontracting_bom(item_code: str, bom_no: str, service_item: str):
-	if frappe.db.exists("Subcontracting BOM", {"finished_good": item_code, "is_active": 1}):
+	"""Each item has one active Subcontracting BOM, so a new revision replaces the old one."""
+	active = frappe.db.get_value(
+		"Subcontracting BOM",
+		{"finished_good": item_code, "is_active": 1},
+		["name", "finished_good_bom", "service_item"],
+		as_dict=True,
+	)
+	if active and (active.finished_good_bom, active.service_item) == (bom_no, service_item):
 		return
+
+	if active:
+		frappe.db.set_value("Subcontracting BOM", active.name, "is_active", 0)
 
 	frappe.get_doc(
 		{
