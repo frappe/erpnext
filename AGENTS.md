@@ -5,6 +5,7 @@ ERPNext is an open source ERP built as a Frappe Framework app. It covers account
 ## Repository map
 
 - `erpnext/<module>/`: one folder per module in `erpnext/modules.txt` (accounts, stock, buying, selling, manufacturing, subcontracting, assets, projects, ...).
+- `erpnext/crm/` and `erpnext/support/`: will be removed in the next major version. Do not build new features on them.
 - `erpnext/<module>/doctype/<doctype>/`: DocType JSON, Python controller, JS form script and tests.
 - `erpnext/<module>/doctype/<doctype>/services/` and `erpnext/<module>/services/`: logic split out of large controllers. Search the whole tree for a function before you conclude it does not exist.
 - `erpnext/controllers/`: shared transaction logic.
