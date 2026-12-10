@@ -10482,6 +10482,30 @@ class TestPurchaseReceipt(ERPNextTestSuite):
 		)
 		self.assertEqual(srbnb_debit, 400)
 
+	def test_return_sends_landed_cost_back_to_its_account(self):
+		from erpnext.stock.doctype.landed_cost_voucher.test_landed_cost_voucher import (
+			create_landed_cost_voucher,
+		)
+		from erpnext.stock.doctype.purchase_receipt.mapper import make_purchase_return
+
+		company = "_Test Company with perpetual inventory"
+		receipt = make_purchase_receipt(company=company, warehouse="Stores - TCP1", qty=10, rate=100)
+		create_landed_cost_voucher("Purchase Receipt", receipt.name, company, charges=100)
+
+		receipt_return = make_purchase_return(receipt.name)
+		receipt_return.items[0].update({"qty": -4, "received_qty": -4})
+		receipt_return.submit()
+
+		def get_debit(account):
+			return frappe.db.get_value(
+				"GL Entry",
+				{"voucher_no": receipt_return.name, "account": account, "is_cancelled": 0},
+				"debit",
+			)
+
+		self.assertEqual(get_debit("Expenses Included In Valuation - TCP1"), 40)
+		self.assertIsNone(get_debit("Stock Adjustment - TCP1"))
+
 	def test_assets_bought_in_a_purchase_uom_carry_the_full_value(self):
 		from erpnext.stock.doctype.landed_cost_voucher.test_landed_cost_voucher import (
 			create_landed_cost_voucher,

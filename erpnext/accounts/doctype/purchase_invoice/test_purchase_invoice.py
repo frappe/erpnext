@@ -1281,11 +1281,14 @@ class TestPurchaseInvoice(ERPNextTestSuite, StockTestMixin):
 			gle_filters={"account": "Stock In Hand - TCP1"},
 		)
 
-		# assert loss booked in the stock adjustment account
+		# assert the landed cost goes back to the landed cost account
 		self.assertGLEs(
 			return_pi,
 			[{"credit": 0, "debit": 100}],
-			gle_filters={"account": "Stock Adjustment - TCP1"},
+			gle_filters={"account": "Expenses Included In Valuation - TCP1"},
+		)
+		self.assertFalse(
+			frappe.db.exists("GL Entry", {"voucher_no": return_pi.name, "account": "Stock Adjustment - TCP1"})
 		)
 
 	def test_debit_note_reverses_only_the_valuation_charge_it_carried(self):
