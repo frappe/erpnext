@@ -827,22 +827,11 @@ def get_basic_details(ctx: frappe._dict, item, overwrite_warehouse=True) -> frap
 			ctx.name, ctx.conversion_rate, item.name, out.conversion_factor
 		)
 
-	expense_account_purpose = COST_OF_GOODS_SOLD
-	if (
-		item.is_stock_item
-		and erpnext.is_perpetual_inventory_enabled(ctx.company)
-		and (
-			ctx.doctype == "Purchase Receipt"
-			or (ctx.doctype == "Purchase Invoice" and ctx.get("update_stock"))
-		)
-	):
-		expense_account_purpose = STOCK_RECEIVED_BUT_NOT_BILLED
-
 	# if default specified in item is for another company, fetch from company
 	if not out.income_account:
 		out.income_account = get_default_account(ctx.company, INCOME)
 	if not out.expense_account:
-		out.expense_account = get_default_account(ctx.company, expense_account_purpose)
+		out.expense_account = get_company_expense_account(ctx, item)
 	if not out.cost_center:
 		out.cost_center = frappe.get_cached_value("Company", ctx.company, "cost_center")
 	if not out.warehouse:
@@ -1237,6 +1226,26 @@ def get_default_inventory_account(ctx: frappe._dict, item, item_group, brand):
 		or item_group.get("default_inventory_account")
 		or brand.get("default_inventory_account")
 	)
+
+
+def get_company_expense_account(ctx: ItemDetailsCtx, item) -> str | None:
+	"""Company account for a row whose item, item group and brand set none.
+
+	A purchase of a non-stock item gets none, so the user chooses where the expense goes."""
+	if ctx.doctype in purchase_doctypes and not item.is_stock_item:
+		return None
+
+	if (
+		item.is_stock_item
+		and erpnext.is_perpetual_inventory_enabled(ctx.company)
+		and (
+			ctx.doctype == "Purchase Receipt"
+			or (ctx.doctype == "Purchase Invoice" and ctx.get("update_stock"))
+		)
+	):
+		return get_default_account(ctx.company, STOCK_RECEIVED_BUT_NOT_BILLED)
+
+	return get_default_account(ctx.company, COST_OF_GOODS_SOLD)
 
 
 def get_default_expense_account(ctx: frappe._dict, item, item_group, brand):
