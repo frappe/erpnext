@@ -1004,12 +1004,19 @@ class PaymentEntry(AccountsController):
 		invoice_payment_amount_map = {}
 		invoice_paid_amount_map = {}
 		term_references = [ref for ref in self.get("references") if ref.payment_term and ref.reference_name]
-		payment_schedules = get_payment_schedules({ref.reference_name for ref in term_references})
-		reference_details = get_voucher_values(
-			{(ref.reference_doctype, ref.reference_name) for ref in term_references},
-			["currency", "conversion_rate"],
+		payment_schedules = get_payment_schedules(
+			{ref.reference_name for ref in term_references},
+			fields=[
+				"parent",
+				"paid_amount",
+				"payment_amount",
+				"payment_term",
+				"discount",
+				"outstanding",
+				"discount_type",
+				"discounted_amount",
+			],
 		)
-
 		for ref in term_references:
 			key = (ref.payment_term, ref.reference_name, ref.reference_doctype)
 			invoice_payment_amount_map.setdefault(key, 0.0)
@@ -1037,6 +1044,12 @@ class PaymentEntry(AccountsController):
 				invoice_paid_amount_map[key]["discounted_amt"] = invoice_paid_amount_map[key].get(
 					"discounted_amt", 0
 				) + flt(ref.payment_term_discount)
+
+		# only vouchers with a payment schedule have currency fields; the rest throw below
+		reference_details = get_voucher_values(
+			{(key[2], key[1]) for key in invoice_payment_amount_map if invoice_paid_amount_map.get(key)},
+			["currency", "conversion_rate"],
+		)
 
 		for idx, (key, allocated_amount) in enumerate(invoice_payment_amount_map.items(), 1):
 			if not invoice_paid_amount_map.get(key):
@@ -2510,26 +2523,13 @@ def has_reference_filters(args) -> bool:
 	return bool(to_date and getdate(to_date) < getdate(args.get("posting_date") or nowdate()))
 
 
-def get_payment_schedules(parents) -> dict:
-	"""Payment Schedule rows of `parents`, grouped by parent."""
+def get_payment_schedules(parents, **kwargs) -> dict:
+	"""Payment Schedule rows of `parents`, grouped by parent. `kwargs` are passed to `frappe.get_all`."""
 	if not parents:
 		return {}
 
 	payment_schedules = {}
-	for term in frappe.get_all(
-		"Payment Schedule",
-		filters={"parent": ["in", list(parents)]},
-		fields=[
-			"parent",
-			"paid_amount",
-			"payment_amount",
-			"payment_term",
-			"discount",
-			"outstanding",
-			"discount_type",
-			"discounted_amount",
-		],
-	):
+	for term in frappe.get_all("Payment Schedule", filters={"parent": ["in", list(parents)]}, **kwargs):
 		payment_schedules.setdefault(term.parent, []).append(term)
 	return payment_schedules
 
@@ -2581,17 +2581,9 @@ def split_refdocs_based_on_payment_terms(refdocs, company) -> list:
 def get_term_based_payment_schedules(refdocs) -> dict:
 	"""Payment schedules of refdocs that allocate payment by payment term, keyed by (voucher_type, voucher_no)."""
 	vouchers = get_term_based_allocation_vouchers((d.voucher_type, d.voucher_no) for d in refdocs)
-	if not vouchers:
-		return {}
-
-	schedules_by_parent = {}
-	for term in frappe.get_all(
-		"Payment Schedule",
-		filters={"parent": ["in", list({voucher[1] for voucher in vouchers})]},
-		fields=["*"],
-		order_by="due_date",
-	):
-		schedules_by_parent.setdefault(term.parent, []).append(term)
+	schedules_by_parent = get_payment_schedules(
+		{voucher[1] for voucher in vouchers}, fields=["*"], order_by="due_date"
+	)
 	return {voucher: schedules_by_parent.get(voucher[1], []) for voucher in vouchers}
 
 
