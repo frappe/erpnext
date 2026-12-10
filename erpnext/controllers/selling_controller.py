@@ -709,11 +709,18 @@ class SellingController(StockController):
 				return
 
 			old_qty = flt(old_item.get("stock_qty") or old_item.get("actual_qty") or old_item.get("qty"))
+			# a stand-alone return comes in at the valuation rate, whatever its qty,
+			# but a bundle edited in place shows its new batches or serial nos only in the qty
+			ignore_qty_change = (
+				is_standalone
+				and old_doc.get("is_return")
+				and not old_doc.get("return_against")
+				and not d.serial_and_batch_bundle
+			)
 			if (
 				old_item.item_code != d.item_code
 				or old_item.warehouse != d.warehouse
-				# a stand-alone return comes in at the valuation rate, whatever its qty
-				or (old_qty != qty and not is_standalone)
+				or (old_qty != qty and not ignore_qty_change)
 				or old_item.serial_no != d.serial_no
 				or get_serial_nos(old_item.serial_and_batch_bundle)
 				!= get_serial_nos(d.serial_and_batch_bundle)
