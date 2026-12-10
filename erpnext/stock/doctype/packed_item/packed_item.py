@@ -776,6 +776,8 @@ def update_packed_item_price_data(pi_row, item_data, doc):
 			"price_list": doc.get("selling_price_list"),
 			"currency": doc.get("currency"),
 			"conversion_rate": doc.get("conversion_rate"),
+			"price_list_currency": doc.get("price_list_currency"),
+			"plc_conversion_rate": doc.get("plc_conversion_rate"),
 		}
 	)
 	if not ctx.transaction_date:
