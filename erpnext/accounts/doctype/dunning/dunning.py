@@ -286,14 +286,20 @@ class Dunning(AccountsController):
 
 		for row in self.overdue_payments:
 			row.overdue_days = (getdate(self.posting_date) - getdate(row.due_date)).days or 0
-			row.interest = row.outstanding * daily_interest * row.overdue_days
+			row.interest = flt(row.outstanding * daily_interest * row.overdue_days, row.precision("interest"))
 
 	def validate_totals(self):
-		self.total_outstanding = sum(row.outstanding for row in self.overdue_payments)
-		self.total_interest = sum(row.interest for row in self.overdue_payments)
-		self.dunning_amount = self.total_interest + self.dunning_fee
-		self.base_dunning_amount = self.dunning_amount * self.conversion_rate
-		self.grand_total = self.total_outstanding + self.dunning_amount
+		self.total_outstanding = flt(
+			sum(row.outstanding for row in self.overdue_payments), self.precision("total_outstanding")
+		)
+		self.total_interest = flt(
+			sum(row.interest for row in self.overdue_payments), self.precision("total_interest")
+		)
+		self.dunning_amount = flt(self.total_interest + self.dunning_fee, self.precision("dunning_amount"))
+		self.base_dunning_amount = flt(
+			self.dunning_amount * self.conversion_rate, self.precision("base_dunning_amount")
+		)
+		self.grand_total = flt(self.total_outstanding + self.dunning_amount, self.precision("grand_total"))
 
 	def set_party_details(self):
 		from erpnext.accounts.party import _get_party_details
