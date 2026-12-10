@@ -519,18 +519,24 @@ class Opportunity(TransactionBase, CRMNote):
 				self.customer_name = self.party_name
 
 	def validate_item_details(self):
-		if not self.get("items"):
+		item_codes = list({d.item_code for d in self.items if d.item_code})
+		if not item_codes:
 			return
 
 		# set missing values
 		item_fields = ("item_name", "description", "item_group", "brand", "stock_uom as uom")
+		items = {
+			item.pop("name"): item
+			for item in frappe.get_all(
+				"Item", filters={"name": ("in", item_codes)}, fields=["name", *item_fields]
+			)
+		}
 
 		for d in self.items:
 			if not d.item_code:
 				continue
 
-			item = frappe.db.get_value("Item", d.item_code, item_fields, as_dict=True)
-			for key, value in item.items():
+			for key, value in items.get(d.item_code, {}).items():
 				if not d.get(key):
 					d.set(key, value)
 
