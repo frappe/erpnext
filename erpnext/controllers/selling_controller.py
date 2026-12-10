@@ -699,8 +699,8 @@ class SellingController(StockController):
 			return False
 
 		# without Edit Posting Date and Time, the time moves to now on each save
-		return not self.get("set_posting_time") or to_timedelta(old_doc.posting_time) == to_timedelta(
-			self.posting_time
+		return not self.get("set_posting_time") or to_timedelta(old_doc.posting_time or None) == to_timedelta(
+			self.posting_time or None
 		)
 
 	def set_incoming_rate(self):
