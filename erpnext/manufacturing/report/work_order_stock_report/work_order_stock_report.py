@@ -57,13 +57,12 @@ def get_row(wo_details, item, descriptions, stock, filters):
 =======
 def get_source_warehouses(items_by_order, filter_warehouses):
 	# a group source warehouse holds no stock itself, so read stock from its child warehouses
+	sources = {row.source_warehouse for items in items_by_order.values() for row in items} - {None, ""}
+	groups = frappe.get_all("Warehouse", filters={"name": ["in", list(sources)], "is_group": 1}, pluck="name")
 	source_warehouses = {}
-	for row in (row for items in items_by_order.values() for row in items):
-		if row.source_warehouse and row.source_warehouse not in source_warehouses:
-			children = get_child_warehouses(row.source_warehouse)
-			source_warehouses[row.source_warehouse] = [
-				w for w in children if not filter_warehouses or w in filter_warehouses
-			]
+	for source in sources:
+		children = get_child_warehouses(source) if source in groups else [source]
+		source_warehouses[source] = [w for w in children if not filter_warehouses or w in filter_warehouses]
 
 	return source_warehouses
 
