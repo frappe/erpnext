@@ -1233,8 +1233,8 @@ def get_company_expense_account(ctx: ItemDetailsCtx, item) -> str | None:
 
 	A purchase of a non-stock item gets none, so the user chooses where the expense goes. A
 	subcontracted service keeps Cost of Goods Sold, which the Subcontracting Receipt credits. Under
-	perpetual inventory, a stock item on a request, quotation or order gets none either: buying
-	stock is not an expense, so it stays out of budget checks."""
+	perpetual inventory, a stock item on a request, quotation or order gets none either, unless it
+	is drop shipped: buying stock is not an expense, so it stays out of budget checks."""
 	if ctx.doctype not in purchase_doctypes:
 		return get_default_account(ctx.company, COST_OF_GOODS_SOLD)
 
@@ -1247,7 +1247,7 @@ def get_company_expense_account(ctx: ItemDetailsCtx, item) -> str | None:
 	if ctx.doctype == "Purchase Receipt" or (ctx.doctype == "Purchase Invoice" and ctx.get("update_stock")):
 		return get_default_account(ctx.company, STOCK_RECEIVED_BUT_NOT_BILLED)
 
-	if ctx.doctype == "Purchase Invoice":
+	if ctx.doctype == "Purchase Invoice" or ctx.delivered_by_supplier:
 		return get_default_account(ctx.company, COST_OF_GOODS_SOLD)
 
 	return None
