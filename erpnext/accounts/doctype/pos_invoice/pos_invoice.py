@@ -1175,12 +1175,19 @@ def make_merge_log(invoices: str | list):
 		if not inv["name"] or not frappe.has_permission("POS Invoice", "read", doc=inv["name"]):
 			_refuse()
 
+	invoice_data = {
+		d.name: d
+		for d in frappe.get_all(
+			"POS Invoice",
+			filters={"name": ["in", [inv["name"] for inv in invoices]]},
+			fields=["name", "customer", "posting_date", "grand_total"],
+		)
+	}
+
 	merge_log = frappe.new_doc("POS Invoice Merge Log")
 	merge_log.posting_date = getdate(nowdate())
 	for inv in invoices:
-		inv_data = frappe.db.get_values(
-			"POS Invoice", inv.get("name"), ["customer", "posting_date", "grand_total"], as_dict=1
-		)[0]
+		inv_data = invoice_data[inv.get("name")]
 		merge_log.customer = inv_data.customer
 		merge_log.append(
 			"pos_invoices",
