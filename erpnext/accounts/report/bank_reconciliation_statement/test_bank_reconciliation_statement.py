@@ -22,7 +22,7 @@ class TestBankReconciliationStatement(ERPNextTestSuite):
 			company="_Test Company",
 		)
 
-	def test_gl_balance_with_cleared_entries_outside_fiscal_year(self):
+	def test_gl_balance_outside_fiscal_year(self):
 		from erpnext.accounts.doctype.bank_reconciliation_tool.bank_reconciliation_tool import (
 			get_account_balance,
 		)
