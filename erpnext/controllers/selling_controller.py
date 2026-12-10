@@ -819,7 +819,8 @@ class SellingController(StockController):
 						fallbacks=not is_standalone,
 					)
 
-				if not d.incoming_rate:
+				# a zero rate is a valid answer when the row allows it
+				if not d.incoming_rate and not d.get("allow_zero_valuation_rate"):
 					d.incoming_rate = rate_if_none
 
 				if (
