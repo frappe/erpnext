@@ -103,9 +103,21 @@ class POSInvoiceMergeLog(Document):
 				)
 
 	def validate_pos_invoice_status(self):
+		pos_invoice_names = [d.pos_invoice for d in self.pos_invoices]
+		invoices = get_pos_invoice_values(
+			pos_invoice_names, ["status", "docstatus", "is_return", "return_against"]
+		)
+		return_against_invoices = get_pos_invoice_values(
+			[d.return_against for d in invoices.values() if d.is_return and d.return_against], ["status"]
+		)
+
 		for d in self.pos_invoices:
-			status, docstatus, is_return, return_against = frappe.db.get_value(
-				"POS Invoice", d.pos_invoice, ["status", "docstatus", "is_return", "return_against"]
+			invoice = invoices[d.pos_invoice]
+			status, docstatus, is_return, return_against = (
+				invoice.status,
+				invoice.docstatus,
+				invoice.is_return,
+				invoice.return_against,
 			)
 
 			bold_pos_invoice = frappe.bold(d.pos_invoice)
@@ -118,14 +130,9 @@ class POSInvoiceMergeLog(Document):
 				frappe.throw(
 					_("Row #{0}: POS Invoice {1} has been {2}").format(d.idx, bold_pos_invoice, bold_status)
 				)
-			if (
-				is_return
-				and return_against
-				and return_against not in [d.pos_invoice for d in self.pos_invoices]
-			):
+			if is_return and return_against and return_against not in pos_invoice_names:
 				bold_return_against = frappe.bold(return_against)
-				return_against_status = frappe.db.get_value("POS Invoice", return_against, "status")
-				if return_against_status != "Consolidated":
+				if return_against_invoices.get(return_against, {}).get("status") != "Consolidated":
 					# if return entry is not getting merged in the current pos closing and if it is not consolidated
 					msg = _(
 						"Row #{0}: The original Invoice {1} of return invoice {2} is not consolidated."
@@ -528,6 +535,16 @@ def get_all_unconsolidated_invoices():
 	)
 
 	return pos_invoices
+
+
+def get_pos_invoice_values(names, fields):
+	if not names:
+		return {}
+
+	return {
+		d.name: d
+		for d in frappe.get_all("POS Invoice", filters={"name": ["in", names]}, fields=["name", *fields])
+	}
 
 
 def get_invoice_customer_map(pos_invoices):
