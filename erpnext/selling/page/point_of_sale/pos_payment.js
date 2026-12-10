@@ -304,6 +304,11 @@ erpnext.PointOfSale.Payment = class {
 			this.update_totals_section(frm.doc);
 		});
 
+		// a POS Invoice gives change out of the write-off as well
+		frappe.ui.form.on("POS Invoice", "write_off_amount", (frm) => {
+			this.update_totals_section(frm.doc);
+		});
+
 		frappe.ui.form.on("POS Invoice", "loyalty_amount", (frm) => {
 			this.bind_loyalty_amount_event(frm);
 		});
