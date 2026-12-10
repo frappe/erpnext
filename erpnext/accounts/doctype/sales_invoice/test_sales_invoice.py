@@ -7247,6 +7247,24 @@ class TestSalesInvoice(ERPNextTestSuite):
 		with self.change_settings("Selling Settings", {"validate_selling_price": 1}):
 			si.save()
 
+	def test_party_account_not_allowed_as_income_or_tax_account(self):
+		si = create_sales_invoice(do_not_save=True)
+		si.items[0].income_account = "Creditors - _TC"
+		self.assertRaisesRegex(frappe.ValidationError, "is a Payable account", si.save)
+
+		si = create_sales_invoice(do_not_save=True)
+		si.append(
+			"taxes",
+			{
+				"charge_type": "On Net Total",
+				"account_head": "Debtors - _TC",
+				"description": "Test Tax",
+				"rate": 10,
+				"cost_center": "Main - _TC",
+			},
+		)
+		self.assertRaisesRegex(frappe.ValidationError, "is a Receivable account", si.save)
+
 	@ERPNextTestSuite.change_settings(
 		"Selling Settings", {"maintain_same_sales_rate": 1, "maintain_same_rate_action": "Stop"}
 	)

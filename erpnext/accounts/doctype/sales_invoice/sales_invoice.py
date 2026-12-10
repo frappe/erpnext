@@ -28,6 +28,7 @@ from erpnext.accounts.doctype.repost_accounting_ledger.repost_accounting_ledger 
 )
 from erpnext.accounts.doctype.tax_withholding_entry.tax_withholding_entry import SalesTaxWithholding
 from erpnext.accounts.party import get_due_date, get_party_account
+from erpnext.accounts.services.taxes import validate_account_is_not_party_account
 from erpnext.accounts.utils import (
 	pre_submit_validation,
 	refresh_subscription_status,
@@ -442,6 +443,7 @@ class SalesInvoice(SellingController):
 	def validate_income_account(self):
 		for item in self.get("items"):
 			validate_account_head(item.idx, item.income_account, self.company, _("Income"))
+			validate_account_is_not_party_account(item.idx, item.income_account, _("Income"))
 
 	def before_save(self):
 		POSService(self).update_paid_amount()

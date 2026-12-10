@@ -236,6 +236,21 @@ class TestLandedCostVoucher(ERPNextTestSuite):
 		)
 		self.assertRaises(frappe.ValidationError, lcv.insert)
 
+	def test_party_account_cannot_be_charge_account(self):
+		receipt = make_purchase_receipt(qty=10, rate=100)
+
+		for account in ("Creditors - _TC", "Debtors - _TC"):
+			lcv = make_landed_cost_voucher(
+				receipt_document_type=receipt.doctype,
+				receipt_document=receipt.name,
+				charges=100,
+				expense_account=account,
+				do_not_save=True,
+			)
+			self.assertRaisesRegex(
+				frappe.ValidationError, "cannot be used for landed cost charges", lcv.insert
+			)
+
 	def test_purchase_and_return_with_qty_based_charges_can_be_submitted(self):
 		purchase = make_purchase_receipt(qty=2, rate=100)
 		original = make_purchase_receipt(qty=1, rate=100)

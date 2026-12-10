@@ -13,6 +13,7 @@ from erpnext.accounts.default_accounts import (
 	STOCK_RECEIVED_BUT_NOT_BILLED,
 	get_default_account,
 )
+from erpnext.accounts.services.taxes import validate_account_is_not_party_account
 from erpnext.assets.doctype.asset.asset import is_cwip_accounting_enabled
 from erpnext.assets.doctype.asset_category.asset_category import get_asset_category_account
 from erpnext.controllers.accounts_controller import validate_account_head
@@ -167,6 +168,7 @@ class ExpenseAccountService:
 	def validate_expense_account(self) -> None:
 		for item in self.doc.get("items"):
 			validate_account_head(item.idx, item.expense_account, self.doc.company, _("Expense"))
+			validate_account_is_not_party_account(item.idx, item.expense_account, _("Expense"))
 
 	def set_against_expense_account(self) -> None:
 		doc = self.doc
