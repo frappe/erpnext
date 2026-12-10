@@ -323,6 +323,47 @@ class TestPeriodClosingVoucher(ERPNextTestSuite):
 		repost_doc.posting_date = today()
 		repost_doc.save()
 
+	def test_mandatory_dimension_filter_does_not_block_closing_entries(self):
+		cost_center = create_cost_center("Test Cost Center 1")
+
+		jv = make_journal_entry(
+			posting_date="2021-03-15",
+			amount=400,
+			account1="Cost of Goods Sold - TPC",
+			account2="Cash - TPC",
+			cost_center=cost_center,
+			company="Test PCV Company",
+			save=False,
+		)
+		jv.company = "Test PCV Company"
+		jv.save()
+		jv.submit()
+
+		dimension_filter = frappe.get_doc(
+			{
+				"doctype": "Accounting Dimension Filter",
+				"accounting_dimension": "Department",
+				"allow_or_restrict": "Restrict",
+				"apply_restriction_on_values": 0,
+				"company": "Test PCV Company",
+				"accounts": [{"applicable_on_account": "Cost of Goods Sold - TPC", "is_mandatory": 1}],
+			}
+		).insert()
+
+		try:
+			pcv = self.make_period_closing_voucher(posting_date="2021-03-31")
+		finally:
+			dimension_filter.delete()
+
+		closing_gle = frappe.db.get_value(
+			"GL Entry",
+			{"voucher_no": pcv.name, "account": "Cost of Goods Sold - TPC"},
+			["credit", "department"],
+			as_dict=1,
+		)
+		self.assertEqual(closing_gle.credit, 400)
+		self.assertIsNone(closing_gle.department)
+
 	def test_dimension_grouped_opening_balance_matches_gl_scan(self):
 		"""
 		A dimension-grouped Balance Sheet must produce identical per-dimension

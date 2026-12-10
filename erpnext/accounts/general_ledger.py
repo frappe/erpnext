@@ -405,8 +405,10 @@ def save_entries(gl_map, adv_adj, update_outstanding, from_repost=False):
 		if gl_map[0]["voucher_type"] != "Period Closing Voucher":
 			validate_against_pcv(is_opening, gl_map[0]["posting_date"], gl_map[0]["company"])
 
+	skip_dimension_validation = gl_map and gl_map[0]["voucher_type"] == "Period Closing Voucher"
 	for entry in gl_map:
-		validate_allowed_dimensions(entry, dimension_filter_map)
+		if not skip_dimension_validation:
+			validate_allowed_dimensions(entry, dimension_filter_map)
 		make_entry(entry, adv_adj, update_outstanding, from_repost)
 
 
