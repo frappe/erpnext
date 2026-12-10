@@ -525,6 +525,14 @@ class POSInvoice(SalesInvoice):
 		if not self.get("is_return"):
 			return
 
+		original_items = {}
+		for row in frappe.get_all(
+			"POS Invoice Item",
+			filters={"parent": self.return_against},
+			fields=["item_code", "serial_no", "batch_no", "serial_and_batch_bundle"],
+		):
+			original_items.setdefault(row.item_code, []).append(row)
+
 		for d in self.get("items"):
 			if d.get("qty") > 0:
 				frappe.throw(
@@ -533,18 +541,14 @@ class POSInvoice(SalesInvoice):
 					).format(d.idx, frappe.bold(d.item_code)),
 					title=_("Invalid Item"),
 				)
-			self.validate_return_serial_nos(d)
+			self.validate_return_serial_nos(d, original_items.get(d.item_code, []))
 
-	def validate_return_serial_nos(self, item):
+	def validate_return_serial_nos(self, item, original_items):
 		serial_ids = get_serial_batch_list_from_item(item)[0]
 		if not serial_ids:
 			return
 		original_serials = set()
-		for row in frappe.get_all(
-			"POS Invoice Item",
-			filters={"parent": self.return_against, "item_code": item.item_code},
-			fields=["item_code", "serial_no", "batch_no", "serial_and_batch_bundle"],
-		):
+		for row in original_items:
 			original_serials.update(get_serial_batch_list_from_item(row)[0])
 
 		invalid_serials = [name for name in serial_ids if name not in original_serials]
