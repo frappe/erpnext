@@ -6,6 +6,7 @@ import json
 
 import frappe
 from frappe import _
+from frappe.query_builder.functions import Sum
 from frappe.utils import add_days, flt, getdate, nowdate
 
 import erpnext
@@ -283,10 +284,11 @@ class InvoiceDiscounting(AccountsController):
 
 		if getdate(self.loan_end_date) > getdate(nowdate()):
 			for d in self.invoices:
-				outstanding_amount = frappe.db.get_value(
-					"Sales Invoice", d.sales_invoice, "outstanding_amount"
+				outstanding_amount = flt(
+					flt(d.outstanding_amount) - self.get_amount_paid_on_discounted_account(d.sales_invoice),
+					d.precision("outstanding_amount"),
 				)
-				if flt(outstanding_amount) > 0:
+				if outstanding_amount > 0:
 					je.append(
 						"accounts",
 						{
@@ -314,6 +316,24 @@ class InvoiceDiscounting(AccountsController):
 					)
 
 		return je
+
+	def get_amount_paid_on_discounted_account(self, sales_invoice):
+		"""Payments against the invoice that were credited to the discounted receivable account.
+
+		The discounting's own entries are left out, as the credit and discounted accounts can be the same.
+		"""
+		gle = frappe.qb.DocType("GL Entry")
+		paid = (
+			frappe.qb.from_(gle)
+			.select(Sum(gle.credit_in_account_currency - gle.debit_in_account_currency))
+			.where(gle.account == self.accounts_receivable_discounted)
+			.where(gle.against_voucher_type == "Sales Invoice")
+			.where(gle.against_voucher == sales_invoice)
+			.where(gle.voucher_type != "Invoice Discounting")
+			.where(gle.is_cancelled == 0)
+		).run()
+
+		return flt(paid[0][0]) if paid else 0
 
 
 @frappe.whitelist()
