@@ -522,11 +522,15 @@ class SubcontractingReceipt(SubcontractingController):
 		original_rows = self.get_returned_receipt_rows()
 		# rejected goods yield no secondary items
 		rejected_return_rows = self.get_rejected_return_rows()
+		boms = {}
 		for item in list(self.items):
 			if item.bom and item.name not in rejected_return_rows:
+				if item.bom not in boms:
+					boms[item.bom] = frappe.get_doc("BOM", item.bom)
+
 				# finished goods returned so far, as a negative qty
 				returned_qty = original_rows.get(item.subcontracting_receipt_item, {}).get("returned_qty")
-				self.add_secondary_items_of_fg_row(item, -flt(returned_qty))
+				self.add_secondary_items_of_fg_row(item, boms[item.bom], -flt(returned_qty))
 
 		self.link_returned_secondary_items(original_rows)
 		self.set_remaining_secondary_qty(original_rows)
@@ -734,9 +738,8 @@ class SubcontractingReceipt(SubcontractingController):
 			creation=self.first_sle_creation,
 		)
 
-	def add_secondary_items_of_fg_row(self, item, fg_qty_before=0.0):
+	def add_secondary_items_of_fg_row(self, item, bom, fg_qty_before=0.0):
 		"""Own-cost rows first: the percentage rows allocate from the cost net of them."""
-		bom = frappe.get_doc("BOM", item.bom)
 		warehouse = self.set_warehouse or item.warehouse
 
 		own_cost = 0.0
