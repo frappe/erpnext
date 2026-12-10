@@ -176,9 +176,21 @@ class InstallationNote(TransactionBase):
 					)
 
 	def validate_installation_date(self):
+		delivery_notes = {d.prevdoc_docname for d in self.get("items") if d.prevdoc_docname}
+		if not delivery_notes:
+			return
+
+		posting_dates = dict(
+			frappe.get_all(
+				"Delivery Note",
+				filters={"name": ("in", list(delivery_notes))},
+				fields=["name", "posting_date"],
+				as_list=True,
+			)
+		)
 		for d in self.get("items"):
 			if d.prevdoc_docname:
-				d_date = frappe.db.get_value("Delivery Note", d.prevdoc_docname, "posting_date")
+				d_date = posting_dates.get(d.prevdoc_docname)
 				if d_date > getdate(self.inst_date):
 					frappe.throw(
 						_("Installation date cannot be before delivery date for Item {0}").format(d.item_code)
