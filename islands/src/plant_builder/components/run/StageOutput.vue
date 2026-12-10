@@ -172,7 +172,10 @@ const facts = computed(() => {
 					],
 			  ]
 			: []),
-		[__("Lost in this stage"), `${fmt(round(weightIn - outputWeight.value))} ${plan.value.weight_uom}`],
+		[
+			__("Lost in this operation"),
+			`${fmt(round(weightIn - outputWeight.value))} ${plan.value.weight_uom}`,
+		],
 		[__("Yield"), `${fmt(yieldPercentage)}%`],
 	];
 });
