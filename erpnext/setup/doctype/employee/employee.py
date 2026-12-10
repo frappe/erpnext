@@ -838,9 +838,19 @@ def get_children(
 
 	employees = frappe.get_list(doctype, fields=fields, filters=filters, order_by="name")
 
+	if not employees:
+		return employees
+
+	managers = set(
+		frappe.get_all(
+			doctype,
+			filters=[["reports_to", "in", [employee.value for employee in employees]]],
+			pluck="reports_to",
+			distinct=True,
+		)
+	)
 	for employee in employees:
-		is_expandable = frappe.get_all(doctype, filters=[["reports_to", "=", employee.get("value")]])
-		employee.expandable = 1 if is_expandable else 0
+		employee.expandable = 1 if employee.value in managers else 0
 
 	return employees
 
