@@ -6879,6 +6879,29 @@ class TestSalesInvoice(ERPNextTestSuite):
 		si.save()
 		self.assertEqual(si.items[0].incoming_rate, 10)
 
+	def test_stand_alone_credit_note_backdated_before_stock_needs_a_rate(self):
+		company = "_Test Company with perpetual inventory"
+		item_code = make_item_for_si(
+			"_Test Item for Credit Note Backdated Rate", {"valuation_method": "FIFO"}
+		).name
+		make_stock_entry(
+			item_code=item_code,
+			target="Stores - TCP1",
+			company=company,
+			qty=2,
+			basic_rate=40,
+			posting_date=add_days(nowdate(), -1),
+		)
+
+		si = create_sales_invoice(**get_stand_alone_return_args(item_code), do_not_submit=1)
+		self.assertEqual(si.items[0].incoming_rate, 40)
+
+		# the rate of 40 comes from stock received after the new posting date
+		si.set_posting_time = 1
+		si.posting_date = add_days(nowdate(), -2)
+		si.items[0].qty = si.items[0].stock_qty = -1
+		self.assertRaisesRegex(frappe.ValidationError, "Valuation Rate", si.save)
+
 	def test_stand_alone_credit_note_zero_valuation(self):
 		item_code = "_Test Item for Credit Note Zero Valuation"
 		make_item_for_si(
