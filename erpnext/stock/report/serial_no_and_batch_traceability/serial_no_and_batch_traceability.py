@@ -486,13 +486,29 @@ class ReportData:
 
 		self.forward_trace_path.add(value)
 		try:
-			for row in self.get_sabb_entries(value):
+			rows = self.get_sabb_entries(value)
+			stock_entries = self.get_stock_entries(rows)
+			for row in rows:
 				if row.reference_doctype == "Stock Entry":
-					self.process_manufacture_or_repack_entry(row, sabb_data)
+					self.process_manufacture_or_repack_entry(
+						row, sabb_data, stock_entries.get(row.reference_name)
+					)
 				else:
 					self.add_direct_outward_entry(row, sabb_data)
 		finally:
 			self.forward_trace_path.discard(value)
+
+	def get_stock_entries(self, rows):
+		names = {row.reference_name for row in rows if row.reference_doctype == "Stock Entry"}
+		if not names:
+			return {}
+
+		return {
+			d.name: d
+			for d in frappe.get_all(
+				"Stock Entry", filters={"name": ("in", list(names))}, fields=["name", "purpose", "work_order"]
+			)
+		}
 
 	def add_direct_outward_entry(self, row, batch_details):
 		key = (row.item_code, row.reference_name, row.serial_no, row.batch_no)
@@ -539,9 +555,7 @@ class ReportData:
 
 		return query.run(as_dict=True)
 
-	def process_manufacture_or_repack_entry(self, row, batch_details):
-		ste = frappe.db.get_value("Stock Entry", row.reference_name, ["purpose", "work_order"], as_dict=True)
-
+	def process_manufacture_or_repack_entry(self, row, batch_details, ste):
 		if ste and ste.purpose in ["Manufacture", "Repack"]:
 			fg_item = self.get_finished_item_from_stock_entry(row.reference_name)
 			if not fg_item:
