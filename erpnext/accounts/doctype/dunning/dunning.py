@@ -13,7 +13,7 @@
 """
 
 import json
-from collections import Counter
+from collections import Counter, defaultdict
 
 import frappe
 from frappe import _
@@ -397,10 +397,22 @@ class Dunning(AccountsController):
 
 	def get_unpaid_overdue_payments(self, in_account_currency=False):
 		"""Overdue payments with their outstanding as of now, not as of dunning creation."""
+		if not self.overdue_payments:
+			return []
+
+		invoices, payment_schedules = get_invoices_with_payment_schedules(self.overdue_payments)
 		return [
 			(row, outstanding)
 			for row in self.overdue_payments
-			if (outstanding := get_current_outstanding(row, in_account_currency=in_account_currency)) > 0
+			if (
+				outstanding := get_current_outstanding(
+					row,
+					invoices.get(row.sales_invoice),
+					payment_schedules[row.sales_invoice],
+					in_account_currency=in_account_currency,
+				)
+			)
+			> 0
 		]
 
 	def before_cancel(self):
@@ -646,25 +658,37 @@ def get_paid_dunning_amount(dunning: str) -> float:
 	return -flt(paid[0][0]) if paid else 0.0
 
 
-def get_current_outstanding(overdue_payment, in_account_currency=False) -> float:
+def get_invoices_with_payment_schedules(overdue_payments) -> tuple[dict, defaultdict]:
+	"""Live invoice balances and payment schedules of the overdue payments' invoices."""
+	invoices = {
+		invoice.name: invoice
+		for invoice in frappe.get_all(
+			"Sales Invoice",
+			filters={"name": ("in", {row.sales_invoice for row in overdue_payments})},
+			fields=["name", "outstanding_amount", "currency", "party_account_currency", "conversion_rate"],
+		)
+	}
+
+	payment_schedules = defaultdict(list)
+	if invoices_with_schedule := {row.sales_invoice for row in overdue_payments if row.payment_schedule}:
+		for row in frappe.get_all(
+			"Payment Schedule",
+			filters={"parent": ("in", invoices_with_schedule), "parenttype": "Sales Invoice"},
+			fields=["parent", "name", "idx", "due_date", "outstanding"],
+		):
+			payment_schedules[row.parent].append(row)
+
+	return invoices, payment_schedules
+
+
+def get_current_outstanding(overdue_payment, invoice, payment_schedule, in_account_currency=False) -> float:
 	"""Return the live outstanding in transaction currency, or in receivable-account currency."""
-	invoice = frappe.db.get_value(
-		"Sales Invoice",
-		overdue_payment.sales_invoice,
-		["outstanding_amount", "currency", "party_account_currency", "conversion_rate"],
-		as_dict=True,
-	)
 	outstanding = flt(overdue_payment.outstanding)
 	if in_account_currency and invoice.currency != invoice.party_account_currency:
 		outstanding = flt(
 			outstanding * flt(invoice.conversion_rate), overdue_payment.precision("outstanding")
 		)
 	if overdue_payment.payment_schedule:
-		payment_schedule = frappe.get_all(
-			"Payment Schedule",
-			filters={"parent": overdue_payment.sales_invoice, "parenttype": "Sales Invoice"},
-			fields=["name", "idx", "due_date", "outstanding"],
-		)
 		schedule_outstanding = get_payment_schedule_outstanding(
 			invoice, payment_schedule, in_account_currency=in_account_currency
 		)
