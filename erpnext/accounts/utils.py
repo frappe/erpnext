@@ -2845,6 +2845,19 @@ def get_party_types_from_account_type(account_type):
 	return frappe.db.get_all("Party Type", {"account_type": account_type}, pluck="name")
 
 
+def get_voucher_values(vouchers, fields: list) -> dict:
+	"""`fields` of each (doctype, name) in `vouchers`, keyed by (doctype, name). One query per doctype."""
+	names_by_doctype = {}
+	for doctype, name in vouchers:
+		names_by_doctype.setdefault(doctype, set()).add(name)
+
+	values = {}
+	for doctype, names in names_by_doctype.items():
+		for row in frappe.get_all(doctype, filters={"name": ["in", list(names)]}, fields=["name", *fields]):
+			values[(doctype, row.name)] = row
+	return values
+
+
 def get_advance_payment_doctypes(payment_type=None):
 	"""
 	Get list of advance payment doctypes based on type.

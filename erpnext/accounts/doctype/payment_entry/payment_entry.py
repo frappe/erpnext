@@ -61,6 +61,7 @@ from erpnext.accounts.utils import (
 	get_balance_on,
 	get_outstanding_invoices,
 	get_reconciliation_effect_date,
+	get_voucher_values,
 	sync_payment_schedule_outstanding,
 )
 from erpnext.controllers.accounts_controller import (
@@ -69,6 +70,8 @@ from erpnext.controllers.accounts_controller import (
 )
 from erpnext.controllers.queries import has_ignored_field
 from erpnext.setup.utils import get_exchange_rate
+
+PAYMENT_TERM_DOCTYPES = ("Sales Invoice", "Purchase Invoice", "Sales Order", "Purchase Order")
 
 
 class InvalidPaymentEntry(ValidationError):
@@ -542,26 +545,13 @@ class PaymentEntry(AccountsController):
 					title=_("Invalid Allocated Amount"),
 				)
 
-	def term_based_allocation_enabled_for_reference(
-		self, reference_doctype: str, reference_name: str
-	) -> bool:
-		if (
-			reference_doctype
-			and reference_doctype in ["Sales Invoice", "Sales Order", "Purchase Order", "Purchase Invoice"]
-			and reference_name
-		):
-			if template := frappe.db.get_value(reference_doctype, reference_name, "payment_terms_template"):
-				return frappe.db.get_value(
-					"Payment Terms Template", template, "allocate_payment_based_on_payment_terms"
-				)
-		return False
-
 	def validate_allocated_amount_with_latest_data(self):
 		if not self.references:
 			return
 
 		uniq_vouchers = {(x.reference_doctype, x.reference_name) for x in self.references}
 		vouchers = [frappe._dict({"voucher_type": x[0], "voucher_no": x[1]}) for x in uniq_vouchers]
+		term_based_vouchers = get_term_based_allocation_vouchers(uniq_vouchers)
 		latest_references = _get_outstanding_reference_documents(
 			{
 				"posting_date": self.posting_date,
@@ -587,12 +577,11 @@ class PaymentEntry(AccountsController):
 		allocated_amounts = {}
 		allocated_term_amounts = {}
 		for idx, d in enumerate(self.get("references"), start=1):
-			latest = latest_lookup.get((d.reference_doctype, d.reference_name)) or frappe._dict()
+			key = (d.reference_doctype, d.reference_name)
+			latest = latest_lookup.get(key) or frappe._dict()
 
 			# If term based allocation is enabled, throw
-			if (
-				d.payment_term is None or d.payment_term == ""
-			) and self.term_based_allocation_enabled_for_reference(d.reference_doctype, d.reference_name):
+			if (d.payment_term is None or d.payment_term == "") and key in term_based_vouchers:
 				frappe.throw(
 					_(
 						"{0} has Payment Term based allocation enabled. Select a Payment Term for Row #{1} in Payment References section"
@@ -623,7 +612,6 @@ class PaymentEntry(AccountsController):
 
 			precision = d.precision("allocated_amount")
 			allocated_amount = flt(d.allocated_amount, precision)
-			key = (d.reference_doctype, d.reference_name)
 			allocated_amounts[key] = allocated_amounts.get(key, 0) + allocated_amount
 			total_allocated_amount = flt(allocated_amounts[key], precision)
 			outstanding_amount = flt(
@@ -640,7 +628,7 @@ class PaymentEntry(AccountsController):
 					and latest.payment_term_outstanding
 					and (allocated_term_amount > flt(latest.payment_term_outstanding, precision))
 				)
-				and self.term_based_allocation_enabled_for_reference(d.reference_doctype, d.reference_name)
+				and key in term_based_vouchers
 			):
 				frappe.throw(
 					_(
@@ -2511,6 +2499,21 @@ def has_reference_filters(args) -> bool:
 
 	to_date = args.get("to_posting_date")
 	return bool(to_date and getdate(to_date) < getdate(args.get("posting_date") or nowdate()))
+
+
+def get_term_based_allocation_vouchers(vouchers) -> set:
+	"""(doctype, name) of vouchers whose Payment Terms Template allocates payment by payment term."""
+	vouchers = [(doctype, name) for doctype, name in vouchers if doctype in PAYMENT_TERM_DOCTYPES and name]
+	return {
+		key
+		for key, voucher in get_voucher_values(vouchers, ["payment_terms_template"]).items()
+		if voucher.payment_terms_template
+		and frappe.get_cached_value(
+			"Payment Terms Template",
+			voucher.payment_terms_template,
+			"allocate_payment_based_on_payment_terms",
+		)
+	}
 
 
 def split_refdocs_based_on_payment_terms(refdocs, company) -> list:
