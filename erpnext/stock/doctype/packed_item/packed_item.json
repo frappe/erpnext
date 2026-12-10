@@ -259,6 +259,7 @@
    "label": "Incoming Rate",
    "no_copy": 1,
    "non_negative": 1,
+   "options": "Company:company:default_currency",
    "print_hide": 1,
    "read_only_depends_on": "eval:!parent.is_return || parent.return_against || parent.doctype == \"POS Invoice\""
   },
