@@ -352,3 +352,11 @@ class TestWorkOrderStockReport(ERPNextTestSuite):
 		stock = {("RM", "A"): 0.7, ("RM", "B"): 0.2}
 		row = get_row(wo, item, {}, stock, {}, {"Group": ["A", "B"]})
 		self.assertEqual(row.ready_to_build, "Y")
+
+	def test_negative_stock_does_not_offset_material_in_wip(self):
+		from erpnext.manufacturing.report.work_order_stock_report.work_order_stock_report import get_row
+
+		wo = frappe._dict(name="WO", qty=5, produced_qty=0, company="_Test Company")
+		item = frappe._dict(item_code="RM", source_warehouse="A", required_qty=5, transferred_qty=5)
+		row = get_row(wo, item, {}, {("RM", "A"): -5.0}, {}, {"A": ["A"]})
+		self.assertEqual(row.ready_to_build, "Y")
