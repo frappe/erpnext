@@ -21,6 +21,10 @@ frappe.query_reports["Bank Reconciliation Statement"] = {
 				};
 			},
 		},
+		{
+			fieldname: "report_date",
+			default: frappe.datetime.get_today(),
+		},
 	],
 	formatter: function (value, row, column, data, default_formatter, filter) {
 		if (column.fieldname == "payment_entry" && value == __("Cheques and Deposits incorrectly cleared")) {
