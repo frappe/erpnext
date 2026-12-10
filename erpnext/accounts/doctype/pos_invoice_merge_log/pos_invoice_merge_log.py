@@ -225,9 +225,12 @@ class POSInvoiceMergeLog(Document):
 
 		return_invoices[sales_invoice_doc.name if sales_invoice_doc else None] = []
 
+		return_against_invoices = get_pos_invoice_values(
+			[doc.return_against for doc in data if doc.return_against], ["consolidated_invoice"]
+		)
 		for doc in data:
-			sales_invoices_of_return_against = frappe.db.get_value(
-				"POS Invoice", doc.return_against, "consolidated_invoice"
+			sales_invoices_of_return_against = return_against_invoices.get(doc.return_against, {}).get(
+				"consolidated_invoice"
 			)
 			if sales_invoices_of_return_against:
 				if sales_invoices_of_return_against in return_invoices:
