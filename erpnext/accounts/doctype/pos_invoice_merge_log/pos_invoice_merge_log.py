@@ -399,6 +399,7 @@ class POSInvoiceMergeLog(Document):
 
 	def get_new_sales_invoice(self):
 		sales_invoice = frappe.new_doc("Sales Invoice")
+		sales_invoice.flags.ignore_permissions = self.flags.ignore_permissions
 		sales_invoice.customer = self.customer
 		sales_invoice.is_pos = 1
 		sales_invoice.posting_date = None
@@ -474,8 +475,23 @@ class POSInvoiceMergeLog(Document):
 			if not si_name:
 				continue
 			si = frappe.get_doc("Sales Invoice", si_name)
+			if self.is_made_by_this_log(si):
+				si.flags.ignore_permissions = self.flags.ignore_permissions
 			si.flags.ignore_validate = True
 			si.cancel()
+
+	def is_made_by_this_log(self, sales_invoice):
+		if not sales_invoice.is_consolidated:
+			return False
+		return bool(
+			frappe.db.exists(
+				"Sales Invoice Item",
+				{
+					"parent": sales_invoice.name,
+					"pos_invoice": ["in", [d.pos_invoice for d in self.pos_invoices]],
+				},
+			)
+		)
 
 
 def set_summed_amounts(invoice, data, fieldnames):
