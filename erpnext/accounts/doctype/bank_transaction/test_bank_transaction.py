@@ -228,7 +228,12 @@ class TestBankTransaction(FrappeTestCase):
 		)
 
 	def test_over_allocated_voucher_error(self):
-		payment = pay_purchase_invoice(self.gl_account, "Mr G", 1200, "Over Allocation", "2018-11-01")
+		pi = make_purchase_invoice(supplier="Mr G", qty=1, rate=1200)
+		payment = get_payment_entry("Purchase Invoice", pi.name, bank_account=self.gl_account)
+		payment.reference_no = "Over Allocation"
+		payment.reference_date = "2018-11-01"
+		payment.insert()
+		payment.submit()
 		first_transaction, second_transaction = (
 			add_transaction(self.bank_account, f"Over allocation {idx}", "2018-11-01", withdrawal=1200)
 			for idx in (1, 2)
