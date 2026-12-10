@@ -2103,14 +2103,14 @@ class TestPaymentEntry(ERPNextTestSuite):
 						self.assertEqual(frappe.db.get_value("Journal Entry", row.parent, "docstatus"), 2)
 
 	def test_journal_reference_outstanding_by_account(self):
-		customer = "_Test Customer"
-		debtors = "Debtors - _TC"
-		debtors_2 = create_account(
-			account_name="Debtors 2",
+		employee = make_employee("test_je_outstanding_by_account@example.com", company="_Test Company")
+		advance_account = create_account(
+			account_name="Advance to Employee",
 			account_type="Receivable",
 			parent_account="Accounts Receivable - _TC",
 			company="_Test Company",
 		)
+		payable_account = "Creditors - _TC"
 		journal = frappe.get_doc(
 			{
 				"doctype": "Journal Entry",
@@ -2118,29 +2118,42 @@ class TestPaymentEntry(ERPNextTestSuite):
 				"posting_date": nowdate(),
 				"accounts": [
 					{
-						"account": debtors,
-						"party_type": "Customer",
-						"party": customer,
+						"account": advance_account,
+						"party_type": "Employee",
+						"party": employee,
 						"debit_in_account_currency": 20000,
+						"cost_center": "_Test Cost Center - _TC",
 					},
 					{
-						"account": debtors_2,
-						"party_type": "Customer",
-						"party": customer,
-						"debit_in_account_currency": 45000,
+						"account": "Cost of Goods Sold - _TC",
+						"debit_in_account_currency": 10000,
+						"cost_center": "_Test Cost Center - _TC",
 					},
 					{
-						"account": "Sales - _TC",
-						"credit_in_account_currency": 65000,
+						"account": "Cost of Goods Sold - _TC",
+						"debit_in_account_currency": 15000,
+						"cost_center": "_Test Cost Center - _TC",
+					},
+					{
+						"account": payable_account,
+						"party_type": "Employee",
+						"party": employee,
+						"credit_in_account_currency": 45000,
 						"cost_center": "_Test Cost Center - _TC",
 					},
 				],
 			}
 		).submit()
 
-		details = get_reference_details("Journal Entry", journal.name, "INR", "Customer", customer, debtors_2)
+		details = get_reference_details(
+			"Journal Entry", journal.name, "INR", "Employee", employee, payable_account
+		)
 		self.assertEqual(details.outstanding_amount, 45000)
 		self.assertEqual(details.total_amount, 45000)
+
+		unfiltered = get_reference_details("Journal Entry", journal.name, "INR", "Employee", employee)
+		self.assertEqual(unfiltered.outstanding_amount, 65000)
+		self.assertEqual(unfiltered.total_amount, 65000)
 
 	def test_journal_reference_rate_requires_read_permission(self):
 		journal = make_journal_entry("_Test Receivable USD - _TC", "Sales - _TC", 8000, save=False)
