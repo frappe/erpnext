@@ -698,7 +698,7 @@ erpnext.PointOfSale.Payment = class {
 		// change kept by the store (or extra change given) is not handed back
 		const change = remaining <= 0 ? write_off - remaining - flt(doc.change_adjustment) : undefined;
 		const currency = doc.currency;
-		const label = doc.paid_amount > grand_total ? __("Change Amount") : __("Remaining Amount");
+		const label = remaining < 0 || change > 0 ? __("Change Amount") : __("Remaining Amount");
 
 		if (!this.$totals.is(":visible")) {
 			return;
