@@ -124,6 +124,17 @@ describe("plant builder parts", () => {
     assert.equal(doc.items[0].exclude_from_bom, 1);
   });
 
+  it("removes the operations of a removed assembly", () => {
+    const doc = makeDoc();
+    parts.addStage(doc, 0);
+    parts.addStage(doc, 1);
+    parts.removePart(doc, doc.items[0]);
+    assert.deepEqual(
+      doc.operations.map((row) => row.bom_node_id),
+      [0]
+    );
+  });
+
   it("finds the path to a part", () => {
     const doc = makeDoc();
     assert.deepEqual(
