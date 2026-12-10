@@ -234,13 +234,18 @@ class Opportunity(TransactionBase, CRMNote):
 			self.db_set("lost_on", self.get_lost_on(), update_modified=update_modified)
 
 	def map_fields(self):
-		for field in self.meta.get_valid_columns():
-			if not self.get(field) and frappe.db.field_exists(self.opportunity_from, field):
-				try:
-					value = frappe.db.get_value(self.opportunity_from, self.party_name, field)
-					self.set(field, value)
-				except Exception:
-					continue
+		"""Fill empty columns from the party's standard fields of the same name."""
+		party_meta = frappe.get_meta(self.opportunity_from)
+		party_columns = set(party_meta.get_valid_columns()).intersection(
+			df.fieldname for df in party_meta.fields if not df.get("is_custom_field")
+		)
+		fields = [f for f in self.meta.get_valid_columns() if not self.get(f) and f in party_columns]
+		if not fields:
+			return
+
+		values = frappe.db.get_value(self.opportunity_from, self.party_name, fields, as_dict=True) or {}
+		for field in fields:
+			self.set(field, values.get(field))
 
 	def set_opportunity_type(self):
 		if self.is_new() and not self.opportunity_type:
