@@ -209,7 +209,8 @@ class General_Payment_Ledger_Comparison:
 
 	def fold_reconciled_allocations(self) -> set[tuple]:
 		"""Reconciliation re-points Payment Ledger rows to invoices but leaves the GL entry unallocated,
-		so count the excess over the GL balance of the same against voucher under the voucher's unallocated GL row."""
+		so count a row without a GL counterpart, or the excess over the GL balance of the same against
+		voucher, under the voucher's unallocated GL row."""
 		gl_balances = {row[:KEY_LENGTH]: row[KEY_LENGTH:] for row in self.gle_balances}
 		balances = {row[:KEY_LENGTH]: list(row[KEY_LENGTH:]) for row in self.ple_balances}
 
@@ -218,20 +219,31 @@ class General_Payment_Ledger_Comparison:
 			if key == unallocated or unallocated not in gl_balances:
 				continue
 
-			gl_amounts = gl_balances.get(key, (0.0, 0.0))
-			for idx, (pl_amount, gl_amount) in enumerate(zip(balances[key], gl_amounts, strict=True)):
-				excess = flt(pl_amount - gl_amount, 9)
-				if not excess:
+			if key in gl_balances:
+				excess = self.get_foldable_excess(balances[key], gl_balances[key])
+				if excess is None:
 					continue
-				balances[key][idx] = flt(pl_amount - excess, 9)
-				unallocated_balance = balances.setdefault(unallocated, [0.0] * len(balances[key]))
-				unallocated_balance[idx] = flt(unallocated_balance[idx] + excess, 9)
+			else:
+				excess = balances[key]
+
+			balances[key] = [
+				flt(amount - fold, 9) for amount, fold in zip(balances[key], excess, strict=True)
+			]
+			unallocated_balance = balances.setdefault(unallocated, [0.0] * len(balances[key]))
+			for idx, fold in enumerate(excess):
+				unallocated_balance[idx] = flt(unallocated_balance[idx] + fold, 9)
 
 		return {
 			(*key, *amounts)
 			for key, amounts in balances.items()
 			if any(flt(amount, 9) for amount in amounts) or key in gl_balances
 		}
+
+	def get_foldable_excess(self, pl_amounts, gl_amounts) -> list[float] | None:
+		excess = [flt(pl - gl, 9) for pl, gl in zip(pl_amounts, gl_amounts, strict=True)]
+		if any(fold * pl <= 0 for fold, pl in zip(excess, pl_amounts, strict=True)):
+			return None
+		return excess
 
 	def remove_restricted_parties(self):
 		permitted = self.get_permitted_parties()

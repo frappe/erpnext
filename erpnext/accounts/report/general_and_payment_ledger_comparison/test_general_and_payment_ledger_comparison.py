@@ -181,6 +181,30 @@ class TestGeneralAndPaymentLedger(ERPNextTestSuite, AccountsTestMixin):
 		)
 
 	def test_payment_reconciled_to_invoice_is_not_reported(self):
+		for allocated_amount in (0, 40):
+			with self.subTest(allocated_amount=allocated_amount):
+				invoice = create_sales_invoice(
+					company=self.company,
+					debit_to=self.debit_to,
+					expense_account=self.expense_account,
+					cost_center=self.cost_center,
+					income_account=self.income_account,
+					warehouse=self.warehouse,
+				)
+				payment = get_payment_entry("Sales Invoice", invoice.name)
+				payment.paid_amount = payment.received_amount = 60
+				if allocated_amount:
+					payment.references[0].allocated_amount = allocated_amount
+				else:
+					payment.references = []
+				payment.submit()
+
+				self.reconcile_payment(payment, invoice)
+
+				self.assertEqual(frappe.db.get_value("Sales Invoice", invoice.name, "outstanding_amount"), 40)
+				self.assertEqual(execute(filters=frappe._dict({"company": self.company}))[1], [])
+
+	def test_reconciled_payment_ledger_shorter_than_gl_is_reported(self):
 		invoice = create_sales_invoice(
 			company=self.company,
 			debit_to=self.debit_to,
@@ -190,34 +214,26 @@ class TestGeneralAndPaymentLedger(ERPNextTestSuite, AccountsTestMixin):
 			warehouse=self.warehouse,
 		)
 		payment = get_payment_entry("Sales Invoice", invoice.name)
-		payment.paid_amount = payment.received_amount = 60
-		payment.references = []
+		payment.paid_amount = payment.received_amount = 80
+		payment.references[0].allocated_amount = 60
 		payment.submit()
-
 		self.reconcile_payment(payment, invoice)
 
-		self.assertEqual(frappe.db.get_value("Sales Invoice", invoice.name, "outstanding_amount"), 40)
-		self.assertEqual(execute(filters=frappe._dict({"company": self.company}))[1], [])
-
-	def test_payment_partly_allocated_and_reconciled_to_same_invoice_is_not_reported(self):
-		invoice = create_sales_invoice(
-			company=self.company,
-			debit_to=self.debit_to,
-			expense_account=self.expense_account,
-			cost_center=self.cost_center,
-			income_account=self.income_account,
-			warehouse=self.warehouse,
+		# Payment Ledger pays 20 less against the invoice than the GL, the 20 unallocated row stays as it is
+		frappe.db.set_value(
+			"Payment Ledger Entry", {"voucher_no": payment.name, "amount": -60}, "amount", -40
 		)
-		payment = get_payment_entry("Sales Invoice", invoice.name)
-		# 40 allocated on submit, the remaining 20 is reconciled to the same invoice later
-		payment.paid_amount = payment.received_amount = 60
-		payment.references[0].allocated_amount = 40
-		payment.submit()
+		frappe.db.set_value(
+			"Payment Ledger Entry",
+			{"voucher_no": payment.name, "amount": -20},
+			{"against_voucher_type": "Payment Entry", "against_voucher_no": payment.name},
+		)
 
-		self.reconcile_payment(payment, invoice)
-
-		self.assertEqual(frappe.db.get_value("Sales Invoice", invoice.name, "outstanding_amount"), 40)
-		self.assertEqual(execute(filters=frappe._dict({"company": self.company}))[1], [])
+		data = execute(filters=frappe._dict({"company": self.company}))[1]
+		self.assertEqual(
+			[(row.against_voucher_no, row.gl_balance, row.pl_balance) for row in data],
+			[(invoice.name, -60.0, -40.0)],
+		)
 
 	def reconcile_payment(self, payment, invoice):
 		reconciliation = frappe.new_doc("Payment Reconciliation")
