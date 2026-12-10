@@ -958,14 +958,11 @@ def update_produced_qty_in_so_item(sales_order, sales_order_item):
 def get_work_order_items(sales_order: str, for_raw_material_request: int = 0):
 	"""Returns items with BOM that already do not have a linked work order"""
 	from erpnext.controllers.item_close import is_bundle_of_closed_row
-	from erpnext.manufacturing.doctype.work_order.services.status import qty_against_sales_order
 
 	if sales_order:
 		so = frappe.get_doc("Sales Order", sales_order)
 		so.check_permission("read")
 
-		wo = qb.DocType("Work Order")
-		plan_item = qb.DocType("Production Plan Item")
 		precision = frappe.get_precision("Work Order", "qty")
 
 		items = []
@@ -979,6 +976,7 @@ def get_work_order_items(sales_order: str, for_raw_material_request: int = 0):
 			)
 		]
 
+		work_order_qty = {} if for_raw_material_request else get_work_order_qty_by_row(so.name)
 		overproduction_percentage_for_sales_order = (
 			frappe.get_single_value("Manufacturing Settings", "overproduction_percentage_for_sales_order")
 			/ 100
@@ -993,19 +991,7 @@ def get_work_order_items(sales_order: str, for_raw_material_request: int = 0):
 				stock_qty = i.qty if i.doctype == "Packed Item" else i.stock_qty
 
 				if not for_raw_material_request:
-					total_work_order_qty = flt(
-						qb.from_(wo)
-						.left_join(plan_item)
-						.on(plan_item.name == wo.production_plan_item)
-						.select(Sum(qty_against_sales_order(wo, plan_item)))
-						.where(
-							(wo.production_item == i.item_code)
-							& (wo.sales_order == so.name)
-							& (wo.sales_order_item == i.name)
-							& (wo.docstatus == 1)
-						)
-						.run()[0][0]
-					)
+					total_work_order_qty = flt(work_order_qty.get((i.name, i.item_code)))
 					pending_qty = flt(stock_qty - total_work_order_qty, precision)
 				else:
 					pending_qty = stock_qty
@@ -1029,6 +1015,28 @@ def get_work_order_items(sales_order: str, for_raw_material_request: int = 0):
 					)
 
 		return items
+
+
+def get_work_order_qty_by_row(sales_order: str) -> dict:
+	"""Submitted Work Order qty against each Sales Order row, keyed by (row name, item code)."""
+	from erpnext.manufacturing.doctype.work_order.services.status import qty_against_sales_order
+
+	wo = qb.DocType("Work Order")
+	plan_item = qb.DocType("Production Plan Item")
+	rows = (
+		qb.from_(wo)
+		.left_join(plan_item)
+		.on(plan_item.name == wo.production_plan_item)
+		.select(
+			wo.sales_order_item,
+			wo.production_item,
+			Sum(qty_against_sales_order(wo, plan_item)).as_("qty"),
+		)
+		.where((wo.sales_order == sales_order) & (wo.docstatus == 1))
+		.groupby(wo.sales_order_item, wo.production_item)
+		.run(as_dict=True)
+	)
+	return {(row.sales_order_item, row.production_item): row.qty for row in rows}
 
 
 @frappe.whitelist()
