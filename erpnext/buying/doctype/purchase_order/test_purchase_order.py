@@ -3124,6 +3124,17 @@ class TestPurchaseOrder(ERPNextTestSuite):
 
 		self.assertIsNone(po.items[0].expense_account)
 
+	def test_drop_shipped_stock_item_on_purchase_order_keeps_cost_of_goods_sold(self):
+		po = create_purchase_order(
+			company="_Test Company with perpetual inventory",
+			warehouse="Stores - TCP1",
+			do_not_save=True,
+		)
+		po.items[0].delivered_by_supplier = 1
+		po.set_missing_values()
+
+		self.assertEqual(po.items[0].expense_account, "Cost of Goods Sold - TCP1")
+
 
 def create_po_for_sc_testing():
 	service_items = [
