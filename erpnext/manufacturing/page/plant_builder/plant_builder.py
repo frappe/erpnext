@@ -1,5 +1,5 @@
 import frappe
-from frappe.utils import cint, flt, strip_html
+from frappe.utils import cint, flt
 
 from erpnext.manufacturing.doctype.bom_creator.operation_plan import OperationPlan
 from erpnext.manufacturing.doctype.work_order.services.plant_run.actions import PlantRun
@@ -14,14 +14,12 @@ def check_design(doc: str | dict) -> dict:
 	design = frappe.get_doc(
 		{**frappe.parse_json(doc), "doctype": "BOM Creator", "manufacturing_type": "Process"}
 	)
-	plan = OperationPlan(design)
-	formula = plan.formula
+	formula = OperationPlan(design).formula
 	for workstation in {row.workstation for row in formula.stages if row.workstation}:
 		frappe.has_permission("Workstation", doc=workstation, throw=True)
 	formula.apply()
 	batch = flt(design.qty) or 1
 	return {
-		"errors": [strip_html(problem) for problem in plan.get_problems()],
 		"item": formula.item,
 		"machines": add_machine_shapes(formula.machines),
 		"weight_factors": formula.weight_factors,
