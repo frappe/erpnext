@@ -96,7 +96,8 @@ def get_row(wo_details, item, descriptions, stock, warehouses_by_company, source
 	pending_qty = flt(wo_details.qty) - flt(wo_details.produced_qty)
 	qty_per_unit = flt(item.required_qty) / flt(wo_details.qty) if flt(wo_details.qty) else 0.0
 	in_wip_qty = get_in_wip_qty(item)
-	needed_qty = max(qty_per_unit * pending_qty - in_wip_qty, 0.0)
+	precision = frappe.get_precision("Work Order Item", "required_qty")
+	needed_qty = flt(max(qty_per_unit * pending_qty - in_wip_qty, 0.0), precision)
 	available_qty = allocate_stock(stock, item.item_code, warehouses, needed_qty) + in_wip_qty
 <<<<<<< HEAD
 	build_qty = (
@@ -108,7 +109,6 @@ def get_row(wo_details, item, descriptions, stock, warehouses_by_company, source
 >>>>>>> 04aae4d (fix(manufacturing): count child warehouse stock for a group source warehouse in work order stock report)
 =======
 	build_qty = available_qty / qty_per_unit if qty_per_unit else flt(wo_details.qty)
-	precision = frappe.get_precision("Work Order Item", "required_qty")
 	in_stock = 1 if flt(available_qty, precision) >= flt(qty_per_unit * pending_qty, precision) else 0
 >>>>>>> d699fe7 (fix(manufacturing): compare work order stock report quantities at material precision)
 
