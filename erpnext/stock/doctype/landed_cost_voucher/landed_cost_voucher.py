@@ -244,7 +244,7 @@ class LandedCostVoucher(Document):
 			account_type, is_group = frappe.get_cached_value(
 				"Account", row.expense_account, ["account_type", "is_group"]
 			)
-			if account_type == "Stock" or is_group:
+			if account_type in ("Stock", "Receivable", "Payable") or is_group:
 				frappe.throw(
 					_("Row {0}: Account {1} cannot be used for landed cost charges").format(
 						row.idx, frappe.bold(row.expense_account)
