@@ -804,7 +804,7 @@ class SellingController(StockController):
 							"batch_no": d.batch_no,
 							"serial_no": d.serial_no,
 						},
-						raise_error_if_no_rate=is_standalone,
+						raise_error_if_no_rate=False,
 						fallbacks=not is_standalone,
 					)
 
@@ -821,11 +821,10 @@ class SellingController(StockController):
 				if (
 					is_standalone
 					and not d.incoming_rate
-					and not self.is_internal_transfer()
 					and not d.get("allow_zero_valuation_rate")
 					and erpnext.is_perpetual_inventory_enabled(self.company)
 				):
-					# a batch or serial no with no stock history in the warehouse has no cost to return at
+					# no stock history in the warehouse to cost the return at
 					throw_valuation_rate_missing(d.item_code, self.doctype, self.name, fallbacks=False)
 
 				# For internal transfers use incoming rate as the valuation rate
