@@ -1393,7 +1393,14 @@ class JobCard(Document):
 		job_cards = self.get_submitted_operation_job_cards()
 		completed_qty = get_semi_fg_completed_qty(job_cards)
 
-		frappe.db.set_value("Work Order Operation", self.operation_id, "completed_qty", completed_qty)
+		operation = next(row for row in work_order.operations if row.name == self.operation_id)
+		operation.completed_qty = completed_qty
+		work_order.update_operation_status()
+		frappe.db.set_value(
+			"Work Order Operation",
+			self.operation_id,
+			{"completed_qty": completed_qty, "status": operation.status},
+		)
 		if self.finished_good and work_order.production_item == self.finished_good:
 			work_order.db_set("produced_qty", sum(flt(row.manufactured_qty) for row in job_cards))
 			if work_order.production_plan:

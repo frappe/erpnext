@@ -3861,6 +3861,14 @@ class TestJobCard(ERPNextTestSuite):
 		sco.submit()
 		frappe.get_doc(make_rm_stock_entry(sco.name)).submit()
 		get_mapped_subcontracting_receipt(sco.name, items=[{"name": sco.items[0].name, "qty": 6}]).submit()
+		self.assertEqual(
+			frappe.db.get_value(
+				"Work Order Operation",
+				{"parent": work_order.name, "operation": sterilization["operation"]},
+				["completed_qty", "status"],
+			),
+			(6, "Work in Progress"),
+		)
 
 		packaging_job_card = self.get_semi_fg_job_card(work_order, packaging["operation"])
 		packaging_job_card.for_quantity = 6

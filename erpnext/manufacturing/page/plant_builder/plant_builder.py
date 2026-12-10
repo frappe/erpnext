@@ -12,7 +12,7 @@ from erpnext.manufacturing.doctype.workstation_type.workstation_type import get_
 def check_design(doc: str | dict) -> dict:
 	frappe.has_permission("BOM Creator", "read", throw=True)
 	design = frappe.get_doc(
-		{**frappe.parse_json(doc), "doctype": "BOM Creator", "track_semi_finished_goods": 1}
+		{**frappe.parse_json(doc), "doctype": "BOM Creator", "manufacturing_type": "Process"}
 	)
 	plan = OperationPlan(design)
 	formula = plan.formula

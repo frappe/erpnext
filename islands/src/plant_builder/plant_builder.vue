@@ -2,6 +2,7 @@
 import { computed, watchEffect } from "vue";
 import PlantRun from "./views/PlantRun.vue";
 import MachineDesigner from "./views/MachineDesigner.vue";
+import PartDesign from "./views/PartDesign.vue";
 import ProcessDesign from "./views/ProcessDesign.vue";
 import { openList } from "./lib/api";
 
@@ -9,6 +10,7 @@ const props = defineProps({
 	route: { type: Array, default: () => [] },
 	query: { type: Object, default: () => ({}) },
 	design: { type: Object, default: null },
+	host: { type: Object, default: null },
 	readOnly: Boolean,
 });
 const emit = defineEmits(["title", "actions", "change", "update"]);
@@ -37,8 +39,15 @@ function selectNumber(event) {
 		class="flex h-full flex-col bg-surface-base text-ink-gray-9 [&_input[type=number]::-webkit-inner-spin-button]:appearance-none [&_input[type=number]::-webkit-outer-spin-button]:appearance-none [&_input[type=number]]:[appearance:textfield]"
 		@focusin="selectNumber"
 	>
+		<PartDesign
+			v-if="design?.manufacturing_type === 'Discrete'"
+			:design="design"
+			:host="host"
+			:read-only="readOnly"
+			@change="emit('change', $event)"
+		/>
 		<ProcessDesign
-			v-if="design"
+			v-else-if="design"
 			:design="design"
 			:read-only="readOnly"
 			@change="emit('change', $event)"
