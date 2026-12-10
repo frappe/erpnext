@@ -9,7 +9,7 @@ from erpnext.accounts.doctype.account_closing_balance.account_closing_balance im
 	set_amount_in_reporting_currency,
 )
 from erpnext.accounts.doctype.journal_entry.test_journal_entry import make_journal_entry
-from erpnext.accounts.general_ledger import make_round_off_gle
+from erpnext.accounts.general_ledger import get_round_off_account_and_cost_center, make_round_off_gle
 from erpnext.tests.utils import ERPNextTestSuite
 
 
@@ -61,6 +61,17 @@ class TestGLEntry(ERPNextTestSuite):
 		self.assertEqual(len(entries), 2)
 		self.assertEqual(sum(row.debit - row.credit for row in entries), 0)
 		self.assertTrue(all(row.party_type == "User" and row.party == "Administrator" for row in entries))
+
+	def test_round_off_account_is_required(self):
+		set_default_account("_Test Company", ROUND_OFF, None)
+
+		self.assertRaises(
+			frappe.ValidationError,
+			get_round_off_account_and_cost_center,
+			"_Test Company",
+			"Journal Entry",
+			None,
+		)
 
 	def test_round_off_entry(self):
 		set_default_account("_Test Company", ROUND_OFF, "_Test Write Off - _TC")
