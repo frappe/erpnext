@@ -777,13 +777,9 @@ class SalesOrder(SellingController):
 			),
 		)
 
+		reference_delivery_dates = {(d.item_code, d.idx): d.delivery_date for d in reference_doc.items}
 		for d in self.get("items"):
-			reference_delivery_date = frappe.db.get_value(
-				"Sales Order Item",
-				{"parent": reference_doc.name, "item_code": d.item_code, "idx": d.idx},
-				"delivery_date",
-			)
-
+			reference_delivery_date = reference_delivery_dates.get((d.item_code, d.idx))
 			d.set(
 				"delivery_date",
 				_get_delivery_date(
