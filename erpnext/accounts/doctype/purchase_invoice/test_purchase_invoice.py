@@ -4705,6 +4705,7 @@ class TestPurchaseInvoice(ERPNextTestSuite, StockTestMixin):
 		po.submit()
 
 		pi = make_pi_from_po(po.name)
+		pi.items[0].expense_account = "Cost of Goods Sold - _TC"
 		pi.items[0].qty = 10  # overbill by 100 %
 		pi.save()
 

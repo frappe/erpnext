@@ -6202,7 +6202,14 @@ class TestPurchaseReceipt(ERPNextTestSuite):
 		company.save()
 
 		# Step - 3: Create Non-Stock Item
-		item = make_item(properties={"is_stock_item": 0})
+		item = make_item(
+			properties={
+				"is_stock_item": 0,
+				"item_defaults": [
+					{"company": "_Test Company", "expense_account": "Cost of Goods Sold - _TC"}
+				],
+			}
+		)
 
 		# Step - 4: Create Purchase Receipt
 		pr = make_purchase_receipt(
