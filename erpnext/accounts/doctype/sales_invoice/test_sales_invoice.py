@@ -6823,7 +6823,7 @@ class TestSalesInvoice(ERPNextTestSuite):
 			pos.append("payments", {"mode_of_payment": "Cash", "amount": 1000})
 			self.assertRaises(frappe.ValidationError, pos.insert)
 
-	def test_stand_alone_credit_note_valuation(self):
+	def test_stand_alone_credit_note_for_batch_without_history(self):
 		item_code = "_Test Item for Credit Note Valuation"
 		make_item_for_si(
 			item_code,
@@ -6834,31 +6834,31 @@ class TestSalesInvoice(ERPNextTestSuite):
 				"batch_number_series": "BATCH-TCNV.####",
 			},
 		)
+		batch_no = frappe.get_doc({"doctype": "Batch", "item": item_code}).insert().name
 
-		si = create_sales_invoice(
+		return_args = dict(
+			company="_Test Company with perpetual inventory",
+			debit_to="Debtors - TCP1",
+			warehouse="Stores - TCP1",
+			income_account="Sales - TCP1",
+			expense_account="Cost of Goods Sold - TCP1",
+			cost_center="Main - TCP1",
 			item=item_code,
 			qty=-2,
 			rate=1200,
 			is_return=1,
 			update_stock=1,
+			batch_no=batch_no,
 		)
+		# the selling rate is no cost, so the user gives one
+		self.assertRaisesRegex(frappe.ValidationError, "Valuation Rate", create_sales_invoice, **return_args)
 
-		stock_ledger_entry = frappe.db.get_value(
-			"Stock Ledger Entry",
-			{
-				"voucher_type": "Sales Invoice",
-				"voucher_no": si.name,
-				"item_code": item_code,
-				"warehouse": "_Test Warehouse - _TC",
-			},
-			["incoming_rate", "valuation_rate", "actual_qty as qty", "stock_value_difference"],
-			as_dict=True,
+		si = create_sales_invoice(**return_args, incoming_rate=100)
+
+		incoming_rate = frappe.db.get_value(
+			"Stock Ledger Entry", {"voucher_type": "Sales Invoice", "voucher_no": si.name}, "incoming_rate"
 		)
-
-		self.assertEqual(stock_ledger_entry.incoming_rate, 1200.0)
-		self.assertEqual(stock_ledger_entry.valuation_rate, 1200.0)
-		self.assertEqual(stock_ledger_entry.qty, 2.0)
-		self.assertEqual(stock_ledger_entry.stock_value_difference, 2400.0)
+		self.assertEqual(incoming_rate, 100.0)
 
 	def test_stand_alone_credit_note_zero_valuation(self):
 		item_code = "_Test Item for Credit Note Zero Valuation"
