@@ -236,23 +236,36 @@ def make_subcontracting_bom(item_code: str, bom_no: str, service_item: str):
 	active = frappe.db.get_value(
 		"Subcontracting BOM",
 		{"finished_good": item_code, "is_active": 1},
-		["name", "finished_good_bom", "service_item"],
+		[
+			"name",
+			"finished_good_bom",
+			"service_item",
+			"finished_good_qty",
+			"service_item_qty",
+			"service_item_uom",
+		],
 		as_dict=True,
 	)
 	if active and (active.finished_good_bom, active.service_item) == (bom_no, service_item):
 		return
 
+	quantities = {"finished_good_qty": 1, "service_item_qty": 1}
 	if active:
 		frappe.db.set_value("Subcontracting BOM", active.name, "is_active", 0)
+		if active.service_item == service_item:
+			quantities = {
+				"finished_good_qty": active.finished_good_qty,
+				"service_item_qty": active.service_item_qty,
+				"service_item_uom": active.service_item_uom,
+			}
 
 	frappe.get_doc(
 		{
 			"doctype": "Subcontracting BOM",
 			"finished_good": item_code,
-			"finished_good_qty": 1,
 			"finished_good_bom": bom_no,
 			"service_item": service_item,
-			"service_item_qty": 1,
 			"is_active": 1,
+			**quantities,
 		}
 	).insert()
