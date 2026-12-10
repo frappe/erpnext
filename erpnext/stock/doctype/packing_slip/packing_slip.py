@@ -209,21 +209,47 @@ class PackingSlip(StatusUpdater):
 		if not self.from_case_no:
 			self.from_case_no = self.get_recommended_case_no()
 
+		item_weights = self.get_item_weights()
+		conversion_factors = self.get_conversion_factors()
+
 		for item in self.items:
-			weight_per_unit, weight_uom = frappe.db.get_value(
-				"Item", item.item_code, ["weight_per_unit", "weight_uom"]
-			)
+			weight_per_unit, weight_uom = item_weights.get(item.item_code, (None, None))
 
 			if weight_per_unit and not item.net_weight:
-				item.net_weight = flt(weight_per_unit) * self.get_conversion_factor(item)
+				item.net_weight = flt(weight_per_unit) * (flt(conversion_factors.get(item.dn_detail)) or 1.0)
 			if weight_uom and not item.weight_uom:
 				item.weight_uom = weight_uom
 
-	def get_conversion_factor(self, item):
-		if not item.dn_detail:
-			return 1.0
+	def get_item_weights(self):
+		"""(weight_per_unit, weight_uom) of each item."""
+		item_codes = list({item.item_code for item in self.items if item.item_code})
+		if not item_codes:
+			return {}
 
-		return flt(frappe.db.get_value("Delivery Note Item", item.dn_detail, "conversion_factor")) or 1.0
+		return {
+			name: (weight_per_unit, weight_uom)
+			for name, weight_per_unit, weight_uom in frappe.get_all(
+				"Item",
+				filters={"name": ("in", item_codes)},
+				fields=["name", "weight_per_unit", "weight_uom"],
+				as_list=True,
+			)
+		}
+
+	def get_conversion_factors(self):
+		"""Conversion factor of each Delivery Note Item the items refer to."""
+		dn_details = [item.dn_detail for item in self.items if item.dn_detail]
+		if not dn_details:
+			return {}
+
+		return dict(
+			frappe.get_all(
+				"Delivery Note Item",
+				filters={"name": ("in", dn_details)},
+				fields=["name", "conversion_factor"],
+				as_list=True,
+			)
+		)
 
 	def get_recommended_case_no(self):
 		"""Returns the next case no. for a new packing slip for a delivery note"""
