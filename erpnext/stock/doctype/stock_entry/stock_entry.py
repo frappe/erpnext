@@ -2324,10 +2324,14 @@ class StockEntry(StockController, SubcontractingInwardController):
 			subcontract_order_field=self.subcontract_data.order_field, work_order=self.work_order
 		)
 
-		skip_transfer, from_wip_warehouse = (
-			frappe.get_value("Work Order", self.work_order, ["skip_transfer", "from_wip_warehouse"])
+		skip_transfer, from_wip_warehouse, wo_allow_alternative_item = (
+			frappe.get_value(
+				"Work Order",
+				self.work_order,
+				["skip_transfer", "from_wip_warehouse", "allow_alternative_item"],
+			)
 			if self.work_order
-			else [None, None]
+			else [None, None, None]
 		)
 		wo_item_source_warehouses = {}
 		if skip_transfer and not from_wip_warehouse:
@@ -2343,9 +2347,7 @@ class StockEntry(StockController, SubcontractingInwardController):
 		for item in item_dict.values():
 			# if source warehouse presents in BOM set from_warehouse as bom source_warehouse
 			if item["allow_alternative_item"]:
-				item["allow_alternative_item"] = frappe.db.get_value(
-					"Work Order", self.work_order, "allow_alternative_item"
-				)
+				item["allow_alternative_item"] = wo_allow_alternative_item
 
 			item.from_warehouse = (
 				wo_item_source_warehouses.get(item.item_code)
