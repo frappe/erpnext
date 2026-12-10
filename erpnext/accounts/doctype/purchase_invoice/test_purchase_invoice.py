@@ -3366,6 +3366,19 @@ class TestPurchaseInvoice(ERPNextTestSuite, StockTestMixin):
 
 		self.assert_warehouse_accounts_match_stock(pi)
 
+	def test_return_of_an_internal_transfer_invoice_with_landed_cost(self):
+		from erpnext.controllers.sales_and_purchase_return import make_return_doc
+		from erpnext.stock.doctype.landed_cost_voucher.test_landed_cost_voucher import (
+			create_landed_cost_voucher,
+		)
+
+		pi = make_internal_transfer_invoice()
+		create_landed_cost_voucher("Purchase Invoice", pi.name, pi.company, charges=50)
+		return_pi = make_return_doc("Purchase Invoice", pi.name)
+		return_pi.submit()
+
+		self.assert_warehouse_accounts_match_stock(return_pi)
+
 	def assert_warehouse_accounts_match_stock(self, invoice):
 		from erpnext.stock.doctype.purchase_receipt.test_purchase_receipt import get_gl_entries
 

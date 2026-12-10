@@ -10506,6 +10506,64 @@ class TestPurchaseReceipt(ERPNextTestSuite):
 		self.assertEqual(get_debit("Expenses Included In Valuation - TCP1"), 40)
 		self.assertIsNone(get_debit("Stock Adjustment - TCP1"))
 
+	def test_return_from_rejected_warehouse_sends_back_no_landed_cost(self):
+		from erpnext.stock.doctype.landed_cost_voucher.test_landed_cost_voucher import (
+			create_landed_cost_voucher,
+		)
+		from erpnext.stock.doctype.purchase_receipt.mapper import (
+			make_purchase_return_against_rejected_warehouse,
+		)
+
+		company = "_Test Company with perpetual inventory"
+		receipt = make_purchase_receipt(
+			company=company,
+			warehouse="Stores - TCP1",
+			rejected_warehouse="Finished Goods - TCP1",
+			qty=10,
+			rejected_qty=5,
+			rate=100,
+		)
+		create_landed_cost_voucher("Purchase Receipt", receipt.name, company, charges=100)
+
+		receipt_return = make_purchase_return_against_rejected_warehouse(receipt.name)
+		receipt_return.submit()
+
+		self.assertFalse(
+			frappe.db.exists(
+				"GL Entry",
+				{"voucher_no": receipt_return.name, "account": "Expenses Included In Valuation - TCP1"},
+			)
+		)
+
+	def test_asset_return_sends_landed_cost_back_to_its_account(self):
+		from erpnext.stock.doctype.landed_cost_voucher.test_landed_cost_voucher import (
+			make_landed_cost_voucher,
+		)
+		from erpnext.stock.doctype.purchase_receipt.mapper import make_purchase_return
+
+		receipt = make_purchase_receipt(item_code="Test Asset Item", qty=1, rate=50000)
+		make_landed_cost_voucher(
+			company=receipt.company,
+			receipt_document_type="Purchase Receipt",
+			receipt_document=receipt.name,
+			charges=80,
+			expense_account="Expenses Included In Valuation - _TC",
+		)
+		for asset in frappe.get_all("Asset", filters={"purchase_receipt": receipt.name}, pluck="name"):
+			frappe.delete_doc("Asset", asset)
+
+		receipt_return = make_purchase_return(receipt.name)
+		receipt_return.submit()
+
+		gl_entries = frappe.get_all(
+			"GL Entry",
+			filters={"voucher_no": receipt_return.name, "is_cancelled": 0},
+			fields=["account", "debit", "credit"],
+		)
+		self.assertIn(
+			{"account": "Expenses Included In Valuation - _TC", "debit": 80, "credit": 0}, gl_entries
+		)
+
 	def test_assets_bought_in_a_purchase_uom_carry_the_full_value(self):
 		from erpnext.stock.doctype.landed_cost_voucher.test_landed_cost_voucher import (
 			create_landed_cost_voucher,
