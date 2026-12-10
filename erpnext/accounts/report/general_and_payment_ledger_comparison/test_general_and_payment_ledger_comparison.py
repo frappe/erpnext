@@ -194,6 +194,32 @@ class TestGeneralAndPaymentLedger(ERPNextTestSuite, AccountsTestMixin):
 		payment.references = []
 		payment.submit()
 
+		self.reconcile_payment(payment, invoice)
+
+		self.assertEqual(frappe.db.get_value("Sales Invoice", invoice.name, "outstanding_amount"), 40)
+		self.assertEqual(execute(filters=frappe._dict({"company": self.company}))[1], [])
+
+	def test_payment_partly_allocated_and_reconciled_to_same_invoice_is_not_reported(self):
+		invoice = create_sales_invoice(
+			company=self.company,
+			debit_to=self.debit_to,
+			expense_account=self.expense_account,
+			cost_center=self.cost_center,
+			income_account=self.income_account,
+			warehouse=self.warehouse,
+		)
+		payment = get_payment_entry("Sales Invoice", invoice.name)
+		# 40 allocated on submit, the remaining 20 is reconciled to the same invoice later
+		payment.paid_amount = payment.received_amount = 60
+		payment.references[0].allocated_amount = 40
+		payment.submit()
+
+		self.reconcile_payment(payment, invoice)
+
+		self.assertEqual(frappe.db.get_value("Sales Invoice", invoice.name, "outstanding_amount"), 40)
+		self.assertEqual(execute(filters=frappe._dict({"company": self.company}))[1], [])
+
+	def reconcile_payment(self, payment, invoice):
 		reconciliation = frappe.new_doc("Payment Reconciliation")
 		reconciliation.update(
 			{
@@ -215,9 +241,6 @@ class TestGeneralAndPaymentLedger(ERPNextTestSuite, AccountsTestMixin):
 			)
 		)
 		reconciliation.reconcile()
-
-		self.assertEqual(frappe.db.get_value("Sales Invoice", invoice.name, "outstanding_amount"), 40)
-		self.assertEqual(execute(filters=frappe._dict({"company": self.company}))[1], [])
 
 	def test_account_currencies_fetched_in_one_query(self):
 		report = General_Payment_Ledger_Comparison(frappe._dict({"company": self.company}))

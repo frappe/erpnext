@@ -209,22 +209,29 @@ class General_Payment_Ledger_Comparison:
 
 	def fold_reconciled_allocations(self) -> set[tuple]:
 		"""Reconciliation re-points Payment Ledger rows to invoices but leaves the GL entry unallocated,
-		so count such rows under the voucher's unallocated GL row."""
-		gl_keys = {row[:KEY_LENGTH] for row in self.gle_balances}
-		balances = {}
-		for row in self.ple_balances:
-			key, unallocated = row[:KEY_LENGTH], (*row[:6], row[2], row[3])
-			if key not in gl_keys and unallocated in gl_keys:
-				key = unallocated
-			balances[key] = (
-				tuple(
-					flt(total + amount, 9)
-					for total, amount in zip(balances[key], row[KEY_LENGTH:], strict=True)
-				)
-				if key in balances
-				else row[KEY_LENGTH:]
-			)
-		return {(*key, *amounts) for key, amounts in balances.items()}
+		so count the excess over the GL balance of the same against voucher under the voucher's unallocated GL row."""
+		gl_balances = {row[:KEY_LENGTH]: row[KEY_LENGTH:] for row in self.gle_balances}
+		balances = {row[:KEY_LENGTH]: list(row[KEY_LENGTH:]) for row in self.ple_balances}
+
+		for key in list(balances):
+			unallocated = (*key[:6], key[2], key[3])
+			if key == unallocated or unallocated not in gl_balances:
+				continue
+
+			gl_amounts = gl_balances.get(key, (0.0, 0.0))
+			for idx, (pl_amount, gl_amount) in enumerate(zip(balances[key], gl_amounts, strict=True)):
+				excess = flt(pl_amount - gl_amount, 9)
+				if not excess:
+					continue
+				balances[key][idx] = flt(pl_amount - excess, 9)
+				unallocated_balance = balances.setdefault(unallocated, [0.0] * len(balances[key]))
+				unallocated_balance[idx] = flt(unallocated_balance[idx] + excess, 9)
+
+		return {
+			(*key, *amounts)
+			for key, amounts in balances.items()
+			if any(flt(amount, 9) for amount in amounts) or key in gl_balances
+		}
 
 	def remove_restricted_parties(self):
 		permitted = self.get_permitted_parties()
