@@ -184,7 +184,7 @@ def make_depreciation_entry(
 	depr_schedule_doc = frappe.get_doc("Asset Depreciation Schedule", depr_schedule_name)
 	frappe.has_permission("Asset Depreciation Schedule", "write", depr_schedule_doc, throw=True)
 	frappe.has_permission("Asset", "write", depr_schedule_doc.asset, throw=True)
-	frappe.has_permission("Journal Entry", throw=True)
+	frappe.has_permission("Journal Entry", "submit", throw=True)
 
 	return _make_depreciation_entry(depr_schedule_name, date, accounting_dimensions=accounting_dimensions)
 
