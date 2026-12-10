@@ -750,10 +750,11 @@ class MaterialRequestStockEntry(BaseMaterialTransferStockEntry):
 			if self.doc.outgoing_stock_entry
 			else None
 		)
+		outgoing_rows = self.get_outgoing_rows() if parent_se else {}
 		for item in self.doc.items:
 			mr = item.get("material_request")
-			if mr not in material_requests and self.doc.outgoing_stock_entry and parent_se:
-				mr = frappe.get_value("Stock Entry Detail", item.ste_detail, "material_request")
+			if mr not in material_requests and parent_se:
+				mr = (outgoing_rows.get(item.ste_detail) or {}).get("material_request")
 			if mr and mr not in material_requests:
 				self._update_mr_transfer_status(mr, status, material_requests)
 
