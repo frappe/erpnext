@@ -497,7 +497,7 @@ class PeriodClosingVoucher(AccountsController):
 				"company": self.company,
 				"posting_date": self.period_end_date,
 				"account": self.closing_account_head,
-				"account_currency": frappe.db.get_value(
+				"account_currency": frappe.get_cached_value(
 					"Account", self.closing_account_head, "account_currency"
 				),
 				"debit_in_account_currency": debit,
