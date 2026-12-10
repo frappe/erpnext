@@ -94,14 +94,14 @@ class TestProcessDesign(ERPNextTestSuite):
 
 		design.operations[2].workstation = "_Test Mixer"
 		problems = ProcessFormula(design).get_problems()
-		self.assertIn("End with exactly one packing stage, a Filling Line or a Bagging Line", problems)
+		self.assertIn("End with exactly one packing operation, a Filling Line or a Bagging Line", problems)
 
 	def test_each_stage_makes_its_own_semi_finished_good(self):
 		design = make_ketchup_design()
 		design.operations[1].output_item = "_Test Ketchup Pre-mix"
 
 		self.assertIn(
-			"_Test Ketchup Pre-mix is made by more than one stage. Give each stage its own semi-finished good.",
+			"_Test Ketchup Pre-mix is made by more than one operation. Give each operation its own semi-finished good.",
 			ProcessFormula(design).get_problems(),
 		)
 
@@ -142,9 +142,9 @@ class TestProcessDesign(ERPNextTestSuite):
 				row.operation_id = 2
 		problems = ProcessFormula(design).get_problems()
 
-		self.assertIn("Stage 3 needs Sequence ID 1 or 2", problems)
-		self.assertIn("The packing stage runs on its own, after all other stages", problems)
-		self.assertIn("Stage 1 starts the process, so give it at least one raw material", problems)
+		self.assertIn("Operation 3 needs Sequence ID 1 or 2", problems)
+		self.assertIn("The packing operation runs on its own, after all other operations", problems)
+		self.assertIn("Operation 1 starts the process, so give it at least one raw material", problems)
 
 	def test_weight_per_unit_converts_an_item_to_the_formula_weight(self):
 		design = make_ketchup_design()
@@ -171,7 +171,7 @@ class TestProcessDesign(ERPNextTestSuite):
 		design.update(name=None, raw_material_warehouse=None)
 		result = check_design(design)
 
-		self.assertIn("Set the Raw Material Warehouse", result["errors"])
+		self.assertNotIn("errors", result)
 		self.assertEqual(result["balance_qty"], 375)
 		self.assertIn("_Test Mixer", result["machines"])
 		self.assertEqual(result["items"]["_Test Process Water"].stock_uom, "Litre")
@@ -184,30 +184,37 @@ class TestProcessDesign(ERPNextTestSuite):
 		design.operations[0].update(yield_percentage=0, output_quantity=None)
 		result = check_design(design)
 
-		self.assertIn("Stage 1 needs a yield above 0% and up to 100%", result["errors"])
 		self.assertEqual(result["outputs"][1], 0)
 
-	def test_plant_builder_design_check_lists_what_blocks_the_boms(self):
-		from erpnext.manufacturing.page.plant_builder.plant_builder import check_design
+	def test_process_design_lists_what_blocks_the_boms(self):
+		design = make_ketchup_design()
+		design.operations[0].update({"output_item": None, "time_in_mins": 0})
+		problems = "\n".join(design.get_bom_plan().get_problems())
 
-		design = make_ketchup_design().as_dict()
-		design.operations[0].update(output_item=None, time_in_mins=0)
-		errors = "\n".join(check_design(design)["errors"])
+		self.assertIn("choose the item this step makes", problems)
+		self.assertIn("set the operation time", problems)
+		self.assertIn("step 1 (_Test Mixer Operation)", problems)
 
-		self.assertIn("choose the item this step makes", errors)
-		self.assertIn("set the operation time", errors)
-		self.assertNotIn("<strong>", errors)
-		self.assertIn("_Test Ketchup Design step 1", errors)
-
-	def test_plant_builder_design_check_skips_stage_outputs(self):
-		from erpnext.manufacturing.page.plant_builder.plant_builder import check_design
-
-		design = make_ketchup_design().as_dict()
+	def test_process_design_skips_stage_outputs(self):
+		design = make_ketchup_design()
 		design.skip_semi_finished_goods = 1
 		for stage in design.operations:
 			stage.output_item = None
 
-		self.assertEqual(check_design(design)["errors"], [])
+		self.assertEqual(design.get_bom_plan().get_problems(), [])
+
+	def test_saving_a_process_design_shows_what_blocks_the_boms(self):
+		design = make_ketchup_design()
+		frappe.clear_messages()
+		design.save()
+		self.assertEqual(frappe.message_log, [])
+
+		design.operations[0].time_in_mins = 0
+		design.save()
+		message = frappe.parse_json(frappe.message_log[-1])
+		self.assertTrue(message.alert)
+		self.assertIn("Fix these before creating BOMs", message.message)
+		self.assertIn("set the operation time", message.message)
 
 	def test_plant_builder_design_check_needs_workstation_read(self):
 		from erpnext.manufacturing.page.plant_builder.plant_builder import check_design
@@ -301,7 +308,7 @@ def make_ketchup_design(batch_size=2000):
 			"design_name": "_Test Ketchup Design",
 			"item_code": production_item,
 			"company": "_Test Company",
-			"track_semi_finished_goods": 1,
+			"manufacturing_type": "Process",
 			"qty": batch_size,
 			"raw_material_warehouse": STORE,
 			"formula_tolerance": 2,

@@ -19,7 +19,7 @@ class MaterialCost:
 		self.set_exchange_rates()
 		self.set_conversion_factors()
 		self.set_part_rates()
-		if self.design.track_semi_finished_goods:
+		if self.design.is_process_manufacturing:
 			self.design.raw_material_cost = self.get_operation_plan_cost()
 
 	def set_exchange_rates(self):

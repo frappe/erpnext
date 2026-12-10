@@ -113,6 +113,38 @@ class TestPlantRun(ERPNextTestSuite):
 		self.assertEqual((work_order.status, work_order.produced_qty), ("Completed", 1975))
 		self.assertEqual(work_order.process_loss_qty, 25.34)
 
+	def test_semi_finished_good_with_a_long_decimal_quantity_still_makes_the_whole_order(self):
+		stock_ketchup_materials()
+		design = make_ketchup_design()
+		design.operations[1].yield_percentage = 70
+		design.save()
+		work_order = make_process_work_order(make_ketchup_bom(design), 2000)
+
+		outputs = []
+		for idx, start in ((1, 180), (2, 150), (3, 105)):
+			with minutes_ago(start):
+				run = PlantRun(work_order.name)
+				if run.work_order.docstatus == 0:
+					run.start()
+				job_card = run.get_open_job_card(idx)
+				run.start(job_card.name)
+				run.consume(job_card.name, get_quantities(run, job_card, {}))
+
+			output = PlantRunState(PlantRun(work_order.name)).as_dict().stages[idx - 1].output
+			outputs.append(output.expected_qty)
+			with minutes_ago(start - 30):
+				PlantRun(work_order.name).produce(job_card.name, output.expected_qty, 0)
+
+		self.assertEqual(outputs[1:], [1000, 2000])
+		work_order.reload()
+		self.assertEqual((work_order.status, work_order.produced_qty), ("Completed", 2000))
+
+	def test_process_work_order_runs_in_plant_builder(self):
+		work_order = make_ketchup_work_order()
+		work_order.run_method("onload")
+
+		self.assertTrue(work_order.get_onload().is_process_manufacturing)
+
 	def test_lot_preview_plans_materials_and_lists_errors(self):
 		stock_ketchup_materials()
 		work_order = make_ketchup_work_order()
@@ -524,6 +556,17 @@ class TestPlantRun(ERPNextTestSuite):
 		self.assertEqual(get_stock_balance("_Test Tomato Paste", "_Test Mixer Warehouse - _TC"), 0)
 		self.assertTrue(PlantRun(work_order.name).get_flow().is_done(1))
 
+	def test_skipped_semi_finished_goods_do_not_claim_a_loss_for_each_operation(self):
+		plan = PlantRun(make_skipped_ketchup_work_order().name).get_flow().plan
+		carried = [stage for stage in plan.stages if stage.carries_cost]
+
+		self.assertEqual(len(carried), 2)
+		self.assertGreater(carried[0].input_weight, 0)
+		self.assertEqual(carried[0].output_weight, carried[0].input_weight)
+		self.assertEqual(carried[1].output_weight, carried[0].input_weight + carried[1].input_weight)
+		self.assertEqual([stage.yield_percentage for stage in plan.get_plant_doc().stages[:2]], [100, 100])
+		self.assertLess(plan.output_weight, plan.input_weight)
+
 	def test_produce_needs_done_loss_and_pending_to_add_up(self):
 		stock_ketchup_materials()
 		work_order = make_ketchup_work_order()
@@ -564,7 +607,7 @@ class TestPlantRun(ERPNextTestSuite):
 		self.assertEqual([flow.can_start(stage.idx) for stage in flow.stages], [True, False, False])
 		self.assertRaisesRegex(
 			frappe.ValidationError,
-			"waits for the stages before it",
+			"waits for the operations before it",
 			PlantRun(work_order.name).start,
 			flow.get_open_card(3).name,
 		)

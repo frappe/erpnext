@@ -53,19 +53,23 @@ const error = computed(() => {
 	return "";
 });
 
-const losses = computed(() =>
-	plan.value.stages
+const lossRow = (label, input, output) => ({
+	label,
+	value: `${fmt(round(input - output))} ${plan.value.weight_uom} · ${fmt(
+		round(((input - output) / input) * 100, 1)
+	)}%`,
+});
+const losses = computed(() => {
+	const { stages, input_weight, output_weight } = plan.value;
+	if (stages.some((stage) => stage.carries_cost)) {
+		return input_weight > output_weight
+			? [lossRow(__("All Operations"), input_weight, output_weight)]
+			: [];
+	}
+	return stages
 		.filter((stage) => !stage.is_packing && stage.input_weight > stage.output_weight)
-		.map((stage) => {
-			const loss = stage.input_weight - stage.output_weight;
-			return {
-				label: stage.stage_name,
-				value: `${fmt(round(loss))} ${plan.value.weight_uom} · ${fmt(
-					round((loss / stage.input_weight) * 100, 1)
-				)}%`,
-			};
-		})
-);
+		.map((stage) => lossRow(stage.stage_name, stage.input_weight, stage.output_weight));
+});
 const badge = computed(() =>
 	started.value ? { label: __("Started"), theme: "green" } : { label: __("Not Started"), theme: "gray" }
 );

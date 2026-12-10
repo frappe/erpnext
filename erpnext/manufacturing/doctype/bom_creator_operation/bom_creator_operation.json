@@ -16,7 +16,9 @@
   "output_node_id",
   "output_item",
   "output_quantity",
-  "yield_percentage"
+  "yield_percentage",
+  "is_subcontracted",
+  "service_item"
  ],
  "fields": [
   {
@@ -115,11 +117,30 @@
    "label": "Yield",
    "non_negative": 1,
    "show_description_on_click": 1
+  },
+  {
+   "allow_on_submit": 1,
+   "default": "0",
+   "description": "A subcontractor does this operation. Its output item is bought with a Subcontracting Purchase Order made from the Job Card.",
+   "fieldname": "is_subcontracted",
+   "fieldtype": "Check",
+   "label": "Subcontracted",
+   "show_description_on_click": 1
+  },
+  {
+   "allow_on_submit": 1,
+   "depends_on": "is_subcontracted",
+   "description": "The non-stock item the subcontractor bills for this operation.",
+   "fieldname": "service_item",
+   "fieldtype": "Link",
+   "label": "Service Item",
+   "options": "Item",
+   "show_description_on_click": 1
   }
  ],
  "istable": 1,
  "links": [],
- "modified": "2026-11-04 12:00:00.000000",
+ "modified": "2026-12-09 12:00:00.000000",
  "modified_by": "Administrator",
  "module": "Manufacturing",
  "name": "BOM Creator Operation",

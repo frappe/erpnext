@@ -202,6 +202,12 @@ class WorkOrder(Document):
 		wip_warehouse: DF.Link | None
 	# end: auto-generated types
 
+	@property
+	def is_process_manufacturing(self) -> bool:
+		return bool(self.track_semi_finished_goods) and self.bom_no in get_process_manufacturing_boms(
+			[self.bom_no]
+		)
+
 	def onload(self):
 		from erpnext.stock.doctype.stock_entry.services.manufacturing import get_converted_fg_qty
 
@@ -220,6 +226,7 @@ class WorkOrder(Document):
 			"operation_target_qty", {d.name: get_operation_target_qty(self, d) for d in self.operations}
 		)
 		self.set_onload("upstream_process_loss", get_upstream_process_loss(self))
+		self.set_onload("is_process_manufacturing", self.is_process_manufacturing)
 		self.set_onload(
 			"enable_stock_reservation",
 			frappe.db.get_single_value("Stock Settings", "enable_stock_reservation"),
@@ -1511,3 +1518,20 @@ def close_work_order(work_order: str, status: str):
 	frappe.msgprint(_("Work Order has been {0}").format(status))
 	work_order.notify_update()
 	return work_order.status
+
+
+def get_process_manufacturing_boms(boms: list[str]) -> set[str]:
+	boms = [bom for bom in boms if bom]
+	if not boms:
+		return set()
+
+	bom = frappe.qb.DocType("BOM")
+	creator = frappe.qb.DocType("BOM Creator")
+	return set(
+		frappe.qb.from_(bom)
+		.inner_join(creator)
+		.on(creator.name == bom.bom_creator)
+		.select(bom.name)
+		.where(bom.name.isin(boms) & (creator.manufacturing_type == "Process"))
+		.run(pluck=True)
+	)
