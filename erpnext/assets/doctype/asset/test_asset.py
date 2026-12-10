@@ -1470,6 +1470,31 @@ class TestAsset(AssetSetup):
 		self.assertEqual(asset.opening_accumulated_depreciation, 0)
 		self.assertEqual(asset.value_after_depreciation, 100000)
 
+	def test_asset_category_with_other_company_accounts_is_usable(self):
+		from erpnext.assets.doctype.asset.asset import get_item_details
+
+		category = create_shared_asset_category()
+		item = create_fixed_asset_item("_Test Shared Category Asset", asset_category=category)
+
+		accounts_user = make_company_fenced_user("asset-au@example.com", ["Accounts User"], "_Test Company")
+		with as_user(accounts_user):
+			self.assertEqual(len(get_item_details(item.name, category, 1000)), 1)
+
+		category_fenced_user = make_fenced_user(
+			"asset-category-au@example.com", ["Accounts User"], [("Asset Category", "Computers")]
+		)
+		stock_user = make_fenced_user("asset-stock-user@example.com", ["Stock User"])
+		for user in (category_fenced_user, stock_user):
+			with as_user(user):
+				self.assertRaises(frappe.PermissionError, get_item_details, item.name, category, 1000)
+
+		# a Purchase Receipt auto-creating the asset fills its finance books this way
+		asset = frappe.new_doc("Asset")
+		asset.update({"item_code": item.name, "asset_category": category, "net_purchase_amount": 1000})
+		with as_user(stock_user):
+			asset.set_missing_values()
+		self.assertEqual(len(asset.finance_books), 1)
+
 	def test_asset_mappers_need_asset_read_permission(self):
 		from erpnext.assets.doctype.asset.depreciation import get_value_after_depreciation_on_disposal_date
 		from erpnext.assets.doctype.asset.mapper import make_journal_entry
@@ -2878,6 +2903,30 @@ def create_asset_category(enable_cwip=1):
 	)
 
 	asset_category.insert()
+
+
+def create_shared_asset_category():
+	category = "_Test Shared Asset Category"
+	if frappe.db.exists("Asset Category", category):
+		return category
+
+	asset_category = frappe.new_doc("Asset Category")
+	asset_category.asset_category_name = category
+	for company, account in (
+		("_Test Company", "_Test Fixed Asset - _TC"),
+		("_Test Company with perpetual inventory", "_Test Fixed Asset - TCP1"),
+	):
+		asset_category.append("accounts", {"company_name": company, "fixed_asset_account": account})
+	asset_category.append(
+		"finance_books",
+		{
+			"depreciation_method": "Straight Line",
+			"total_number_of_depreciations": 3,
+			"frequency_of_depreciation": 12,
+		},
+	)
+	asset_category.insert()
+	return category
 
 
 def create_fixed_asset_item(item_code=None, auto_create_assets=1, is_grouped_asset=0, asset_category=None):
