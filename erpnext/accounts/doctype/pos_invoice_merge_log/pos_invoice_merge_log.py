@@ -349,6 +349,8 @@ class POSInvoiceMergeLog(Document):
 				"base_rounded_total",
 				"change_amount",
 				"base_change_amount",
+				"change_adjustment",
+				"base_change_adjustment",
 				"write_off_amount",
 				"base_write_off_amount",
 			],

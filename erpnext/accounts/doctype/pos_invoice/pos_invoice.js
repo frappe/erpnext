@@ -196,13 +196,26 @@ erpnext.selling.POSInvoiceController = class POSInvoiceController extends erpnex
 	}
 
 	change_amount() {
-		if (this.frm.doc.paid_amount > this.frm.doc.grand_total) {
+		let grand_total = this.frm.doc.rounded_total || this.frm.doc.grand_total;
+		if (this.frm.doc.paid_amount > grand_total) {
+			// change that is not handed back is kept by the store
+			this.frm.doc.change_adjustment = flt(
+				this.frm.doc.paid_amount - grand_total - flt(this.frm.doc.change_amount),
+				precision("change_adjustment")
+			);
+			this.change_adjustment();
 			this.calculate_write_off_amount();
 		} else {
 			this.frm.set_value("change_amount", 0.0);
 			this.frm.set_value("base_change_amount", 0.0);
 		}
 
+		this.frm.refresh_fields();
+	}
+
+	change_adjustment() {
+		this.set_in_company_currency(this.frm.doc, ["change_adjustment"]);
+		this.calculate_outstanding_amount(false);
 		this.frm.refresh_fields();
 	}
 

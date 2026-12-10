@@ -39,6 +39,7 @@ class POSProfile(Document):
 		applicable_for_users: DF.Table[POSProfileUser]
 		apply_discount_on: DF.Literal["Grand Total", "Net Total"]
 		auto_add_item_to_cart: DF.Check
+		change_adjustment_account: DF.Link | None
 		company: DF.Link
 		company_address: DF.Link | None
 		cost_center: DF.Link | None
@@ -174,6 +175,7 @@ class POSProfile(Document):
 		for fieldname, doctype in (
 			("write_off_account", "Account"),
 			("write_off_cost_center", "Cost Center"),
+			("change_adjustment_account", "Account"),
 		):
 			if not (value := self.get(fieldname)):
 				continue
