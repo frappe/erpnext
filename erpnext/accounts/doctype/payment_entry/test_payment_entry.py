@@ -2102,6 +2102,46 @@ class TestPaymentEntry(ERPNextTestSuite):
 					for row in journals:
 						self.assertEqual(frappe.db.get_value("Journal Entry", row.parent, "docstatus"), 2)
 
+	def test_journal_reference_outstanding_by_account(self):
+		customer = "_Test Customer"
+		debtors = "Debtors - _TC"
+		debtors_2 = create_account(
+			account_name="Debtors 2",
+			account_type="Receivable",
+			parent_account="Accounts Receivable - _TC",
+			company="_Test Company",
+		)
+		journal = frappe.get_doc(
+			{
+				"doctype": "Journal Entry",
+				"company": "_Test Company",
+				"posting_date": nowdate(),
+				"accounts": [
+					{
+						"account": debtors,
+						"party_type": "Customer",
+						"party": customer,
+						"debit_in_account_currency": 20000,
+					},
+					{
+						"account": debtors_2,
+						"party_type": "Customer",
+						"party": customer,
+						"debit_in_account_currency": 45000,
+					},
+					{
+						"account": "Sales - _TC",
+						"credit_in_account_currency": 65000,
+						"cost_center": "_Test Cost Center - _TC",
+					},
+				],
+			}
+		).submit()
+
+		details = get_reference_details("Journal Entry", journal.name, "INR", "Customer", customer, debtors_2)
+		self.assertEqual(details.outstanding_amount, 45000)
+		self.assertEqual(details.total_amount, 45000)
+
 	def test_journal_reference_rate_requires_read_permission(self):
 		journal = make_journal_entry("_Test Receivable USD - _TC", "Sales - _TC", 8000, save=False)
 		journal.accounts[0].update(

@@ -2866,10 +2866,10 @@ def get_journal_entry_exchange_rate(voucher_no, party_type, party, account_curre
 	return sum(row.debit - row.credit for row in rows) / amount if amount else 1
 
 
-def get_outstanding_on_journal_entry(voucher_no, party_type, party):
+def get_outstanding_on_journal_entry(voucher_no, party_type, party, party_account=None):
 	ple = frappe.qb.DocType("Payment Ledger Entry")
 
-	outstanding = (
+	outstanding_query = (
 		frappe.qb.from_(ple)
 		.select(Sum(ple.amount_in_account_currency))
 		.where(
@@ -2878,11 +2878,9 @@ def get_outstanding_on_journal_entry(voucher_no, party_type, party):
 			& (ple.party == party)
 			& (ple.delinked == 0)
 		)
-	).run()
+	)
 
-	outstanding_amount = outstanding[0][0] if outstanding else 0
-
-	total = (
+	total_query = (
 		frappe.qb.from_(ple)
 		.select(Sum(ple.amount_in_account_currency))
 		.where(
@@ -2891,8 +2889,16 @@ def get_outstanding_on_journal_entry(voucher_no, party_type, party):
 			& (ple.party == party)
 			& (ple.delinked == 0)
 		)
-	).run()
+	)
 
+	if party_account:
+		outstanding_query = outstanding_query.where(ple.account == party_account)
+		total_query = total_query.where(ple.account == party_account)
+
+	outstanding = outstanding_query.run()
+	outstanding_amount = outstanding[0][0] if outstanding else 0
+
+	total = total_query.run()
 	total_amount = total[0][0] if total else 0
 
 	return outstanding_amount, total_amount
@@ -2928,7 +2934,9 @@ def get_reference_details(
 			)
 		else:
 			exchange_rate = 1
-		outstanding_amount, total_amount = get_outstanding_on_journal_entry(reference_name, party_type, party)
+		outstanding_amount, total_amount = get_outstanding_on_journal_entry(
+			reference_name, party_type, party, party_account
+		)
 
 	elif reference_doctype == "Payment Entry":
 		if reverse_payment_details := frappe.db.get_all(
