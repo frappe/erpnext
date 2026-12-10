@@ -32,6 +32,10 @@ frappe.query_reports["Consolidated Accounts Payable"] = {
 				return erpnext.utils.get_link_options(party_type, txt);
 			},
 		},
+		{
+			fieldname: "report_date",
+			default: frappe.datetime.get_today(),
+		},
 	],
 	collapsible_filters: true,
 	separate_check_filters: true,
