@@ -153,9 +153,10 @@ class InvoiceDiscounting(AccountsController):
 		accounting_dimensions = get_accounting_dimensions()
 
 		invoice_fields.extend(accounting_dimensions)
+		invoices = self.get_sales_invoices(invoice_fields)
 
 		for d in self.invoices:
-			inv = frappe.db.get_value("Sales Invoice", d.sales_invoice, invoice_fields, as_dict=1)
+			inv = invoices.get(d.sales_invoice)
 
 			if d.outstanding_amount:
 				outstanding_in_company_currency = flt(
