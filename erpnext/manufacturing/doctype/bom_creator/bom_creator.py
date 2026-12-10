@@ -106,6 +106,18 @@ class BOMCreator(Document):
 		MaterialCost(self).set_costs()
 		self.set_status()
 
+	def on_update(self):
+		self.show_bom_problems()
+
+	def show_bom_problems(self):
+		problems = self.get_bom_plan().get_problems()
+		if problems:
+			frappe.msgprint(
+				"<br>".join([bold(_("Fix these before creating BOMs")), *problems]),
+				indicator="orange",
+				alert=True,
+			)
+
 	def before_submit(self):
 		OperationPlan(self).validate_semi_finished_goods_are_used()
 
@@ -129,6 +141,7 @@ class BOMCreator(Document):
 
 	def on_update_after_submit(self):
 		self.set_status(save=True)
+		self.show_bom_problems()
 
 	def before_cancel(self):
 		self.set_status()
