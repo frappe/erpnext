@@ -562,6 +562,17 @@ class TestPlantRun(ERPNextTestSuite):
 		self.assertEqual(get_stock_balance("_Test Ketchup Pre-mix", "_Test Mixer Warehouse - _TC"), 1245)
 		self.assertTrue(PlantRun(work_order.name).get_flow().is_done(1))
 
+	def test_skipped_semi_finished_goods_do_not_claim_a_loss_for_each_operation(self):
+		plan = PlantRun(make_skipped_ketchup_work_order().name).get_flow().plan
+		carried = [stage for stage in plan.stages if stage.carries_cost]
+
+		self.assertEqual(len(carried), 2)
+		self.assertGreater(carried[0].input_weight, 0)
+		self.assertEqual(carried[0].output_weight, carried[0].input_weight)
+		self.assertEqual(carried[1].output_weight, carried[0].input_weight + carried[1].input_weight)
+		self.assertEqual([stage.yield_percentage for stage in plan.get_plant_doc().stages[:2]], [100, 100])
+		self.assertLess(plan.output_weight, plan.input_weight)
+
 	def test_produce_needs_done_loss_and_pending_to_add_up(self):
 		stock_ketchup_materials()
 		work_order = make_ketchup_work_order()
