@@ -50,13 +50,22 @@ class Prospect(CRMNote):
 
 	def validate_leads(self):
 		leads = [row.lead for row in self.leads]
+		if not leads:
+			return
+
+		other_prospects = dict(
+			frappe.get_all(
+				"Prospect Lead",
+				filters={"lead": ("in", leads), "parent": ("!=", self.name)},
+				fields=["lead", "parent"],
+				as_list=True,
+			)
+		)
 		for lead in set(leads):
 			if leads.count(lead) > 1:
 				frappe.throw(_("Lead {0} is added more than once").format(frappe.bold(lead)))
 
-			if other := frappe.db.get_value(
-				"Prospect Lead", {"lead": lead, "parent": ["!=", self.name]}, "parent"
-			):
+			if other := other_prospects.get(lead):
 				self.throw_lead_in_other_prospect(lead, other)
 
 	def throw_lead_in_other_prospect(self, lead: str, other: str):
