@@ -1824,28 +1824,36 @@ def get_available_item_locations_for_serial_and_batched_item(
 	)
 
 	if locations:
-		sn = frappe.qb.DocType("Serial No")
-		conditions = (sn.item_code == item_code) & (sn.company == company)
-
+		serial_nos = get_serial_nos_by_batch_and_warehouse(item_code, company, locations)
 		for location in locations:
-			location.qty = (
-				required_qty if location.qty > required_qty else location.qty
-			)  # if extra qty in batch
-
-			serial_nos = (
-				frappe.qb.from_(sn)
-				.select(sn.name)
-				.where(
-					(conditions) & (sn.batch_no == location.batch_no) & (sn.warehouse == location.warehouse)
-				)
-				.orderby(sn.creation)
-			).run(as_dict=True)
-
-			serial_nos = [sn.name for sn in serial_nos]
-			location.serial_nos = serial_nos
-			location.qty = len(serial_nos)
+			location.serial_nos = list(serial_nos.get((location.batch_no, location.warehouse), []))
+			location.qty = len(location.serial_nos)
 
 	return locations
+
+
+def get_serial_nos_by_batch_and_warehouse(item_code, company, locations):
+	"""Serial Nos of the item, oldest first, per (batch, warehouse) of `locations`."""
+	sn = frappe.qb.DocType("Serial No")
+	serial_nos = (
+		frappe.qb.from_(sn)
+		.select(sn.name, sn.batch_no, sn.warehouse)
+		.where(
+			(sn.item_code == item_code)
+			& (sn.company == company)
+			& sn.batch_no.isin(list({location.batch_no for location in locations}))
+			& sn.warehouse.isin(list({location.warehouse for location in locations}))
+		)
+		.orderby(sn.creation)
+	).run(as_dict=True)
+
+	serial_nos_by_location = {}
+	for serial_no in serial_nos:
+		serial_nos_by_location.setdefault((serial_no.batch_no, serial_no.warehouse), []).append(
+			serial_no.name
+		)
+
+	return serial_nos_by_location
 
 
 def get_available_item_locations_for_serialized_item(
