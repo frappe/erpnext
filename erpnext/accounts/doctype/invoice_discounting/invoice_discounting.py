@@ -68,6 +68,7 @@ class InvoiceDiscounting(AccountsController):
 			)
 		]
 
+		invoices = self.get_sales_invoices(["outstanding_amount"])
 		for record in self.invoices:
 			if record.sales_invoice in discounted_invoices:
 				frappe.throw(
@@ -76,15 +77,24 @@ class InvoiceDiscounting(AccountsController):
 					)
 				)
 
-			actual_outstanding = frappe.db.get_value(
-				"Sales Invoice", record.sales_invoice, "outstanding_amount"
-			)
+			actual_outstanding = invoices[record.sales_invoice].outstanding_amount
 			if record.outstanding_amount > actual_outstanding:
 				frappe.throw(
 					_(
 						"Row({0}): Outstanding Amount cannot be greater than actual Outstanding Amount {1} in {2}"
 					).format(record.idx, frappe.bold(actual_outstanding), frappe.bold(record.sales_invoice))
 				)
+
+	def get_sales_invoices(self, fields):
+		"""Sales Invoice fields of the discounted invoices, keyed by name."""
+		return {
+			invoice.name: invoice
+			for invoice in frappe.get_all(
+				"Sales Invoice",
+				filters={"name": ("in", list({d.sales_invoice for d in self.invoices}))},
+				fields=["name", *fields],
+			)
+		}
 
 	def calculate_total_amount(self):
 		self.total_amount = sum(flt(d.outstanding_amount) for d in self.invoices)
