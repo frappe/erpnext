@@ -803,6 +803,23 @@ class TestBOMCreator(ERPNextTestSuite):
 		)
 		self.assertEqual(frappe.db.get_value("Item", shirt, "default_bom"), bom.name)
 
+	def test_operation_with_only_a_workstation_makes_its_bom(self):
+		if not frappe.db.exists("Workstation", "_Test Creator Station"):
+			frappe.get_doc({"doctype": "Workstation", "workstation_name": "_Test Creator Station"}).insert()
+
+		design = make_operation_design(
+			[
+				{
+					"operation": "_Test Operation 1",
+					"workstation_type": "",
+					"workstation": "_Test Creator Station",
+				}
+			]
+		)
+		operation = frappe.get_doc("BOM", make_boms(design)[design.item_code]).operations[0]
+
+		self.assertEqual(operation.workstation, "_Test Creator Station")
+
 	def test_subcontracted_operation_lists_what_it_needs(self):
 		stock_service = make_item("_Test Creator Stock Service", {"is_stock_item": 1}).name
 		design = make_operation_design(
