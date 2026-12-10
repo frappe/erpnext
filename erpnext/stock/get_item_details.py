@@ -1231,8 +1231,9 @@ def get_default_inventory_account(ctx: frappe._dict, item, item_group, brand):
 def get_company_expense_account(ctx: ItemDetailsCtx, item) -> str | None:
 	"""Company account for a row whose item, item group and brand set none.
 
-	A purchase of a non-stock item gets none, so the user chooses where the expense goes."""
-	if ctx.doctype in purchase_doctypes and not item.is_stock_item:
+	A purchase of a non-stock item gets none, so the user chooses where the expense goes.
+	A subcontracted service keeps Cost of Goods Sold, which the Subcontracting Receipt credits."""
+	if ctx.doctype in purchase_doctypes and not item.is_stock_item and not ctx.is_subcontracted:
 		return None
 
 	if (
