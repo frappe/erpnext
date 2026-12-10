@@ -100,8 +100,8 @@ class Lot:
 	def error(self):
 		if self.share <= 0 or self.output_qty <= 0:
 			if self.flow.waits_for_earlier_stages(self.idx):
-				return _("Finish some of the quantity in the stages before this one first")
-			return _("Pass some of the semi-finished goods to this stage first")
+				return _("Finish some of the quantity in the operations before this one first")
+			return _("Pass some of the semi-finished goods to this operation first")
 
 	@cached_property
 	def row_errors(self):
