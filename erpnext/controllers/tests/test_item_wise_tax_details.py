@@ -1,6 +1,8 @@
 import frappe
-from frappe.utils import add_days, flt, nowdate
+from frappe.desk.form.save import savedocs
+from frappe.utils import flt
 
+from erpnext.buying.doctype.purchase_order.test_purchase_order import create_purchase_order
 from erpnext.controllers.sales_and_purchase_return import make_return_doc
 from erpnext.controllers.taxes_and_totals import get_itemised_tax_breakup_data
 from erpnext.tests.utils import ERPNextTestSuite, change_settings
@@ -126,44 +128,37 @@ class TestTaxesAndTotals(ERPNextTestSuite):
 		self.assertEqual(actual_values, expected_values)
 
 	def test_update_after_submit_with_item_wise_tax_details(self):
-		from frappe.desk.form.save import savedocs
-
-		po = frappe.get_doc(
+		po = create_purchase_order(do_not_save=True)
+		po.append(
+			"taxes",
 			{
-				"doctype": "Purchase Order",
-				"supplier": "_Test Supplier",
-				"company": "_Test Company",
-				"schedule_date": add_days(nowdate(), 1),
-				"items": [
-					{
-						"item_code": "_Test Item",
-						"warehouse": "_Test Warehouse - _TC",
-						"qty": 1,
-						"rate": 500,
-						"schedule_date": add_days(nowdate(), 1),
-					}
-				],
-				"taxes": [
-					{
-						"charge_type": "On Net Total",
-						"account_head": "_Test Account Excise Duty - _TC",
-						"cost_center": "_Test Cost Center - _TC",
-						"description": "Excise Duty",
-						"rate": 10,
-					}
-				],
-			}
+				"charge_type": "On Net Total",
+				"account_head": "_Test Account Excise Duty - _TC",
+				"cost_center": "_Test Cost Center - _TC",
+				"description": "Excise Duty",
+				"rate": 10,
+			},
 		)
 		po.set_missing_values()
+		po.insert()
 		po.submit()
 
-		# what the form sends back to the server on Update
+		details = [(d.item_row, d.tax_row, d.amount) for d in po.item_wise_tax_details]
+		self.assertTrue(details)
+
+		# like the form, send the submitted document back for Update instead of calling save()
 		data = po.as_dict()
 		data["group_same_items"] = 1
+
+		response = frappe.local.response
+		self.addCleanup(setattr, frappe.local, "response", response)
+		self.addCleanup(frappe.clear_messages)
+
 		savedocs(data, "Update")
 
 		po.reload()
 		self.assertEqual(po.group_same_items, 1)
+		self.assertEqual([(d.item_row, d.tax_row, d.amount) for d in po.item_wise_tax_details], details)
 
 	@change_settings("Selling Settings", {"allow_multiple_items": 1})
 	def test_item_wise_tax_detail_high_conversion_rate(self):
