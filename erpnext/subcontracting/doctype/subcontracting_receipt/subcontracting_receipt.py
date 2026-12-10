@@ -1510,9 +1510,17 @@ class SubcontractingReceipt(SubcontractingController):
 	def get_rm_wise_required_qty(self):
 		"""BOM required qty per raw material over all rows; rows whose BOM allows alternative items are skipped."""
 		rm_dict = {}
+		allow_alternative_item = dict(
+			frappe.get_all(
+				"BOM",
+				filters={"name": ["in", list({row.bom for row in self.items if row.bom})]},
+				fields=["name", "allow_alternative_item"],
+				as_list=True,
+			)
+		)
 
 		for row in self.items:
-			if frappe.db.get_value("BOM", row.bom, "allow_alternative_item"):
+			if allow_alternative_item.get(row.bom):
 				continue
 
 			for bom_item in self._get_materials_from_bom(
