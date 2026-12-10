@@ -200,7 +200,7 @@ class PurchaseInvoiceGLComposer(BaseGLComposer):
 				):
 					account_currency = get_account_currency(item.expense_account)
 					warehouse_debit_amount = self.make_stock_adjustment_entry(
-						gl_entries, item, voucher_wise_stock_value
+						gl_entries, item, voucher_wise_stock_value, account_currency
 					)
 
 					if item.from_warehouse:
@@ -665,7 +665,7 @@ class PurchaseInvoiceGLComposer(BaseGLComposer):
 		stock_value = voucher_wise_stock_value.get((item.name, item.from_warehouse))
 		return None if stock_value is None else -flt(stock_value)
 
-	def make_stock_adjustment_entry(self, gl_entries, item, voucher_wise_stock_value):
+	def make_stock_adjustment_entry(self, gl_entries, item, voucher_wise_stock_value, account_currency):
 		doc = self.doc
 		net_amt_precision = item.precision("base_net_amount")
 
@@ -724,7 +724,7 @@ class PurchaseInvoiceGLComposer(BaseGLComposer):
 							"cost_center": item.cost_center,
 							"project": item.project or doc.project,
 						},
-						get_account_currency(cost_of_goods_sold_account),
+						account_currency,
 						item=item,
 					)
 				)
@@ -750,7 +750,7 @@ class PurchaseInvoiceGLComposer(BaseGLComposer):
 						"cost_center": item.cost_center,
 						"project": item.project or doc.project,
 					},
-					get_account_currency(cost_of_goods_sold_account),
+					account_currency,
 					item=item,
 				)
 			)
