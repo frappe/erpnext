@@ -81,5 +81,6 @@ export function removePart(doc, part) {
 	}
 
 	childrenOf(doc.items, part.node_id).forEach((child) => removePart(doc, child));
+	stagesOf(doc.operations, part.node_id).forEach((stage) => removeStage(doc, stage));
 	doc.items.splice(doc.items.indexOf(part), 1);
 }
