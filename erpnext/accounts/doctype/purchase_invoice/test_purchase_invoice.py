@@ -14,6 +14,7 @@ from erpnext.accounts.default_accounts import (
 	PROVISIONAL,
 	ROUND_OFF,
 	ROUND_OFF_FOR_OPENING,
+	SERVICE_EXPENSE,
 	get_default_account,
 	set_default_account,
 )
@@ -2329,6 +2330,17 @@ class TestPurchaseInvoice(ERPNextTestSuite, StockTestMixin):
 			else:
 				# GL Entry with Purchase Invoice Amount
 				self.assertEqual(gle.credit, 3000)
+
+	def test_service_without_an_expense_account_is_not_booked_to_cost_of_goods_sold(self):
+		set_default_account("_Test Company", SERVICE_EXPENSE, None)
+		service_item = make_item(properties={"is_stock_item": 0}).name
+
+		pi = make_purchase_invoice(item_code=service_item, do_not_save=True)
+		pi.items[0].expense_account = None
+		pi.set_missing_values()
+
+		self.assertIsNone(pi.items[0].expense_account)
+		self.assertRaises(frappe.ValidationError, pi.save)
 
 	def test_provisional_accounting_entry(self):
 		setup_provisional_accounting()
