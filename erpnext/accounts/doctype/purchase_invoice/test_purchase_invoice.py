@@ -1714,6 +1714,27 @@ class TestPurchaseInvoice(ERPNextTestSuite, StockTestMixin):
 		self.assertEqual(invoice.status, "Paid")
 		self.assertEqual(invoice.outstanding_amount, 0)
 
+	def test_partial_debit_note_does_not_override_paid_status(self):
+		invoice = make_purchase_invoice(qty=6, rate=18)
+		payment = get_payment_entry(invoice.doctype, invoice.name, bank_account="_Test Bank - _TC")
+		payment.reference_no = "Partial return status test"
+		payment.reference_date = nowdate()
+		payment.insert()
+		payment.submit()
+		invoice.reload()
+		self.assertEqual(invoice.status, "Paid")
+		self.assertEqual(invoice.outstanding_amount, 0)
+
+		return_invoice = make_return_doc(invoice.doctype, invoice.name)
+		return_invoice.items[0].qty = -1
+		return_invoice.update_outstanding_for_self = 1
+		return_invoice.insert()
+		return_invoice.submit()
+
+		invoice.reload()
+		self.assertEqual(invoice.outstanding_amount, 0)
+		self.assertEqual(invoice.status, "Paid")
+
 	def test_payment_term_outstanding_without_invoice_portion(self):
 		pi = make_purchase_invoice(qty=1, rate=1000, do_not_save=1)
 		pi.append("payment_schedule", dict(due_date=nowdate(), invoice_portion=0, payment_amount=1000))

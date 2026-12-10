@@ -57,9 +57,7 @@ class StatusService:
 			return "Partly Paid"
 		if outstanding_amount > 0 and getdate(doc.due_date) >= getdate():
 			return "Unpaid"
-		if doc.is_return == 0 and frappe.db.get_value(
-			"Sales Invoice", {"is_return": 1, "return_against": doc.name, "docstatus": 1}
-		):
+		if doc.is_return == 0 and is_fully_returned(doc):
 			return "Credit Note Issued"
 		if doc.is_return == 1:
 			return "Return"
@@ -84,6 +82,25 @@ class StatusService:
 		else:
 			doc.indicator_color = "green"
 			doc.indicator_title = _("Paid")
+
+
+def is_fully_returned(doc) -> bool:
+	total_fieldname = "grand_total" if doc.disable_rounded_total else "rounded_total"
+	if doc.party_account_currency != doc.currency:
+		total_fieldname = "base_" + total_fieldname
+
+	returned_amount = flt(
+		sum(
+			flt(value)
+			for value in frappe.get_all(
+				doc.doctype,
+				filters={"is_return": 1, "return_against": doc.name, "docstatus": 1},
+				pluck=total_fieldname,
+			)
+		),
+		doc.precision(total_fieldname),
+	)
+	return bool(returned_amount) and abs(returned_amount) >= get_total_in_party_account_currency(doc)
 
 
 def get_total_in_party_account_currency(doc) -> float:
