@@ -1291,13 +1291,17 @@ class calculate_taxes_and_totals:
 
 			self.doc.round_floats_in(self.doc, ["paid_amount"])
 			change_amount = 0
+			change_adjustment = 0
 
 			if self.doc.doctype == "Sales Invoice" and not self.doc.get("is_return"):
 				self.calculate_change_amount()
-				change_amount = (
-					self.doc.change_amount
-					if self.doc.party_account_currency == self.doc.currency
-					else self.doc.base_change_amount
+				in_party_currency = self.doc.party_account_currency == self.doc.currency
+				change_amount = self.doc.change_amount if in_party_currency else self.doc.base_change_amount
+				# the part of the payment the store kept instead of handing it back as change
+				change_adjustment = (
+					self.doc.get("change_adjustment")
+					if in_party_currency
+					else self.doc.get("base_change_adjustment")
 				)
 
 			paid_amount = (
@@ -1307,7 +1311,7 @@ class calculate_taxes_and_totals:
 			)
 
 			self.doc.outstanding_amount = flt(
-				total_amount_to_pay - flt(paid_amount) + flt(change_amount),
+				total_amount_to_pay - flt(paid_amount) + flt(change_amount) + flt(change_adjustment),
 				self.doc.precision("outstanding_amount"),
 			)
 
@@ -1359,6 +1363,7 @@ class calculate_taxes_and_totals:
 		self.doc.base_change_amount = 0.0
 		grand_total = self.doc.rounded_total or self.doc.grand_total
 		base_grand_total = self.doc.base_rounded_total or self.doc.base_grand_total
+		change_adjustment, base_change_adjustment = self.get_change_adjustment()
 
 		if (
 			self.doc.doctype == "Sales Invoice"
@@ -1367,12 +1372,25 @@ class calculate_taxes_and_totals:
 			and any(d.type == "Cash" for d in self.doc.payments)
 		):
 			self.doc.change_amount = flt(
-				self.doc.paid_amount - grand_total, self.doc.precision("change_amount")
+				self.doc.paid_amount - grand_total - change_adjustment, self.doc.precision("change_amount")
 			)
 
 			self.doc.base_change_amount = flt(
-				self.doc.base_paid_amount - base_grand_total, self.doc.precision("base_change_amount")
+				self.doc.base_paid_amount - base_grand_total - base_change_adjustment,
+				self.doc.precision("base_change_amount"),
 			)
+
+	def get_change_adjustment(self) -> tuple[float, float]:
+		"""Change kept by the store (positive) or extra change given (negative), in both currencies."""
+		if not self.doc.meta.has_field("change_adjustment"):
+			return 0.0, 0.0
+
+		self.doc.change_adjustment = flt(self.doc.change_adjustment, self.doc.precision("change_adjustment"))
+		self.doc.base_change_adjustment = flt(
+			self.doc.change_adjustment * self.doc.conversion_rate,
+			self.doc.precision("base_change_adjustment"),
+		)
+		return self.doc.change_adjustment, self.doc.base_change_adjustment
 
 	def calculate_write_off_amount(self):
 		if self.doc.get("write_off_outstanding_amount_automatically"):

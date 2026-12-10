@@ -1248,8 +1248,11 @@ erpnext.taxes_and_totals = class TaxesAndTotals extends erpnext.stock.StockContr
 			let change_amount = in_party_currency
 				? this.frm.doc.change_amount
 				: this.frm.doc.base_change_amount;
+			let change_adjustment = in_party_currency
+				? this.frm.doc.change_adjustment
+				: this.frm.doc.base_change_adjustment;
 			this.frm.doc.outstanding_amount = flt(
-				total_amount_to_pay - flt(paid_amount) + flt(change_amount),
+				total_amount_to_pay - flt(paid_amount) + flt(change_amount) + flt(change_adjustment),
 				precision("outstanding_amount")
 			);
 		}
@@ -1404,13 +1407,20 @@ erpnext.taxes_and_totals = class TaxesAndTotals extends erpnext.stock.StockContr
 				return d.type;
 			});
 			if (payment_types.includes("Cash")) {
+				// change kept by the store (positive) or extra change given (negative)
+				let change_adjustment = flt(this.frm.doc.change_adjustment);
+				this.frm.doc.base_change_adjustment = flt(
+					change_adjustment * this.frm.doc.conversion_rate,
+					precision("base_change_adjustment")
+				);
+
 				this.frm.doc.change_amount = flt(
-					this.frm.doc.paid_amount - grand_total,
+					this.frm.doc.paid_amount - grand_total - change_adjustment,
 					precision("change_amount")
 				);
 
 				this.frm.doc.base_change_amount = flt(
-					this.frm.doc.base_paid_amount - base_grand_total,
+					this.frm.doc.base_paid_amount - base_grand_total - this.frm.doc.base_change_adjustment,
 					precision("base_change_amount")
 				);
 			}

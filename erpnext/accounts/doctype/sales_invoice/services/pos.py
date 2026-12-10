@@ -96,6 +96,7 @@ class POSService:
 			"company",
 			"select_print_heading",
 			"write_off_account",
+			"change_adjustment_account",
 			"taxes_and_charges",
 			"write_off_cost_center",
 			"apply_discount_on",
