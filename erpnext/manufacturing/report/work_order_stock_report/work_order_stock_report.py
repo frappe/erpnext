@@ -29,23 +29,39 @@ def get_item_list(wo_list, filters):
 	# a selected group holds no stock itself, so expand the selection to its child warehouses
 	selected_warehouses = get_filter_values(filters.get("warehouse"))
 	warehouses = {child for w in selected_warehouses for child in get_child_warehouses(w)}
-	stock = get_stock(items_by_order, warehouses)
+	source_warehouses = get_source_warehouses(items_by_order, warehouses)
+	stock = get_stock(items_by_order, warehouses, source_warehouses)
 	set_aside_transferred_stock(wo_list, stock)
 	warehouses_by_company = get_warehouses_by_company(warehouses)
 
 	out = []
 	for wo_details in wo_list:
 		for item in items_by_order.get(wo_details.name, []):
-			if warehouses and item.source_warehouse and item.source_warehouse not in warehouses:
+			if item.source_warehouse and not source_warehouses[item.source_warehouse]:
 				continue
-			out.append(get_row(wo_details, item, descriptions, stock, warehouses_by_company))
+			out.append(
+				get_row(wo_details, item, descriptions, stock, warehouses_by_company, source_warehouses)
+			)
 
 	return sorted(out, key=lambda row: row.work_order)
 
 
-def get_row(wo_details, item, descriptions, stock, warehouses_by_company):
+def get_source_warehouses(items_by_order, filter_warehouses):
+	# a group source warehouse holds no stock itself, so read stock from its child warehouses
+	source_warehouses = {}
+	for row in (row for items in items_by_order.values() for row in items):
+		if row.source_warehouse and row.source_warehouse not in source_warehouses:
+			children = get_child_warehouses(row.source_warehouse)
+			source_warehouses[row.source_warehouse] = [
+				w for w in children if not filter_warehouses or w in filter_warehouses
+			]
+
+	return source_warehouses
+
+
+def get_row(wo_details, item, descriptions, stock, warehouses_by_company, source_warehouses):
 	warehouses = (
-		[item.source_warehouse]
+		source_warehouses[item.source_warehouse]
 		if item.source_warehouse
 		else warehouses_by_company.get(wo_details.company, [])
 	)
@@ -131,14 +147,15 @@ def get_work_order_stock_moves(wo_list, purpose, is_return, warehouse_field):
 
 
 def allocate_stock(stock, item_code, warehouses, needed_qty):
-	available_qty = 0.0
-	for warehouse in warehouses:
-		key = (item_code, warehouse)
+	keys = [(item_code, warehouse) for warehouse in warehouses]
+	available_qty = sum(flt(stock.get(key)) for key in keys)
+	# a warehouse in negative stock offsets the others, so never take more than the net qty
+	needed_qty = min(needed_qty, max(available_qty, 0.0))
+	for key in keys:
 		qty = flt(stock.get(key))
-		used_qty = min(qty, needed_qty)
+		used_qty = min(max(qty, 0.0), needed_qty)
 		stock[key] = qty - used_qty
 		needed_qty -= used_qty
-		available_qty += qty
 
 	return available_qty
 
@@ -163,9 +180,9 @@ def get_work_order_items(wo_list):
 	return items_by_order
 
 
-def get_stock(items_by_order, filter_warehouses):
+def get_stock(items_by_order, filter_warehouses, source_warehouses):
 	rows = [row for items in items_by_order.values() for row in items]
-	warehouses = ({row.source_warehouse for row in rows} | set(filter_warehouses)) - {None, ""}
+	warehouses = {w for children in source_warehouses.values() for w in children} | set(filter_warehouses)
 	if not rows or not warehouses:
 		return {}
 
