@@ -128,6 +128,7 @@ class PackingSlip(StatusUpdater):
 
 	def validate_items(self):
 		references = {}
+		reference_rows = self.get_reference_rows()
 		for item in self.items:
 			if item.qty <= 0:
 				frappe.throw(_("Row {0}: Qty must be greater than 0.").format(item.idx))
@@ -139,7 +140,7 @@ class PackingSlip(StatusUpdater):
 					)
 				)
 
-			reference = self.get_reference_row(item)
+			reference = reference_rows.get((get_reference_doctype(item), item.dn_detail or item.pi_detail))
 			self.validate_reference_row(item, reference)
 			self.validate_remaining_qty(item, flt(reference.qty) - flt(reference.packed_qty))
 			references[item.dn_detail or item.pi_detail] = reference
@@ -161,13 +162,26 @@ class PackingSlip(StatusUpdater):
 					)
 				)
 
-	def get_reference_row(self, item):
-		return frappe.db.get_value(
-			"Delivery Note Item" if item.dn_detail else "Packed Item",
-			{"name": item.dn_detail or item.pi_detail, "docstatus": 0},
-			["parent", "item_code", "qty", "packed_qty"],
-			as_dict=True,
-		)
+	def get_reference_rows(self):
+		"""Draft rows the items refer to, by (doctype, name)."""
+		reference_rows = {}
+		for doctype in ("Delivery Note Item", "Packed Item"):
+			names = [
+				item.dn_detail or item.pi_detail
+				for item in self.items
+				if (item.dn_detail or item.pi_detail) and get_reference_doctype(item) == doctype
+			]
+			if not names:
+				continue
+
+			for row in frappe.get_all(
+				doctype,
+				filters={"name": ("in", names), "docstatus": 0},
+				fields=["name", "parent", "item_code", "qty", "packed_qty"],
+			):
+				reference_rows[(doctype, row.name)] = row
+
+		return reference_rows
 
 	def validate_reference_row(self, item, reference):
 		if not reference or reference.parent != self.delivery_note or reference.item_code != item.item_code:
@@ -244,6 +258,10 @@ class PackingSlip(StatusUpdater):
 
 		if not flt(self.gross_weight_pkg):
 			self.gross_weight_pkg = self.net_weight_pkg
+
+
+def get_reference_doctype(item):
+	return "Delivery Note Item" if item.dn_detail else "Packed Item"
 
 
 @frappe.whitelist()
