@@ -18,5 +18,9 @@ frappe.query_reports["Asset Depreciation Ledger"] = {
 			fieldname: "to_date",
 			default: frappe.datetime.get_today(),
 		},
+		{
+			fieldname: "include_default_book_assets",
+			default: 1,
+		},
 	],
 };
