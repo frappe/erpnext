@@ -1376,6 +1376,7 @@ class BOM(WebsiteGenerator):
 
 		total_rm_cost = 0
 		base_total_rm_cost = 0
+		made_in_operations = self.get_semi_finished_goods()
 
 		for d in self.get("items"):
 			old_rate, old_base_amount = d.rate, d.base_amount
@@ -1405,13 +1406,21 @@ class BOM(WebsiteGenerator):
 				self.quantity, self.precision("quantity")
 			)
 
-			total_rm_cost += d.amount
-			base_total_rm_cost += d.base_amount
+			if d.item_code not in made_in_operations:
+				total_rm_cost += d.amount
+				base_total_rm_cost += d.base_amount
 			if save and (old_rate != d.rate or old_base_amount != d.base_amount):
 				d.db_update()
 
 		self.raw_material_cost = total_rm_cost
 		self.base_raw_material_cost = flt(base_total_rm_cost, self.precision("base_raw_material_cost"))
+
+	def get_semi_finished_goods(self) -> set[str]:
+		"""Items that operations of this BOM make, so their own materials already carry the cost."""
+		if not self.track_semi_finished_goods:
+			return set()
+
+		return {row.finished_good for row in self.operations if row.finished_good}
 
 	def calculate_secondary_items_costs(self, save=False):
 		"""Valuation Rate and Manual rows carry their own cost, deducted from the raw
