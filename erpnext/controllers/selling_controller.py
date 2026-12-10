@@ -806,8 +806,8 @@ class SellingController(StockController):
 						},
 						raise_error_if_no_rate=is_standalone,
 						fallbacks=not is_standalone,
-						# a stand-alone return has no sale to take its cost from
-						use_valuation_rate=is_standalone,
+						# an external stand-alone return has no sale to take its cost from
+						use_valuation_rate=is_standalone and not self.is_internal_transfer(),
 					)
 
 				if (
