@@ -5,6 +5,7 @@
 
 import frappe
 from frappe import _
+from frappe.query_builder.functions import Sum
 from frappe.utils import cint, flt, getdate, nowdate
 
 
@@ -90,18 +91,47 @@ def is_fully_returned(doc) -> bool:
 		total_fieldname = "base_grand_total"
 
 	precision = doc.precision(total_fieldname)
-	returned_amount = flt(
-		sum(
-			flt(value)
-			for value in frappe.get_all(
-				doc.doctype,
-				filters={"is_return": 1, "return_against": doc.name, "docstatus": 1},
-				pluck=total_fieldname,
-			)
-		),
-		precision,
+	returned_amount = flt(get_returned_total(doc, total_fieldname), precision)
+	if returned_amount and abs(returned_amount) >= flt(doc.get(total_fieldname), precision):
+		return True
+
+	return all_item_qty_returned(doc)
+
+
+def get_returned_total(doc, fieldname) -> float:
+	returned_invoice = frappe.qb.DocType(doc.doctype)
+	return (
+		frappe.qb.from_(returned_invoice)
+		.select(Sum(returned_invoice[fieldname]))
+		.where(
+			(returned_invoice.is_return == 1)
+			& (returned_invoice.return_against == doc.name)
+			& (returned_invoice.docstatus == 1)
+		)
+		.run()[0][0]
+		or 0
 	)
-	return bool(returned_amount) and abs(returned_amount) >= flt(doc.get(total_fieldname), precision)
+
+
+def all_item_qty_returned(doc) -> bool:
+	from erpnext.controllers.sales_and_purchase_return import get_already_returned_items
+
+	returned_items = get_already_returned_items(frappe._dict(doctype=doc.doctype, return_against=doc.name))
+	if not returned_items:
+		return False
+
+	for row in doc.get("items"):
+		stock_qty = flt(row.qty) * flt(row.conversion_factor or 1)
+		if stock_qty <= 0:
+			continue
+
+		returned = returned_items.get((row.item_code, row.name))
+		if not returned or flt(returned.stock_qty, row.precision("stock_qty")) < flt(
+			stock_qty, row.precision("stock_qty")
+		):
+			return False
+
+	return True
 
 
 def get_total_in_party_account_currency(doc) -> float:

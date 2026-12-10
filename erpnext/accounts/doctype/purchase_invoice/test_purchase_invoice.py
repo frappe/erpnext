@@ -1717,9 +1717,14 @@ class TestPurchaseInvoice(ERPNextTestSuite, StockTestMixin):
 	def test_return_status_uses_unrounded_totals(self):
 		from erpnext.accounts.doctype.sales_invoice.test_sales_invoice import create_sales_invoice
 
-		def make_paid_invoice(doctype):
+		def make_paid_invoice(doctype, taxes=None, **kwargs):
 			make_invoice = make_purchase_invoice if doctype == "Purchase Invoice" else create_sales_invoice
-			invoice = make_invoice(qty=6, rate=18)
+			invoice = make_invoice(do_not_save=1, do_not_submit=1, **kwargs)
+			for tax in taxes or []:
+				invoice.append("taxes", tax)
+			invoice.insert()
+			invoice.submit()
+
 			payment = get_payment_entry(invoice.doctype, invoice.name, bank_account="_Test Bank - _TC")
 			payment.reference_no = f"Return status test {doctype}"
 			payment.reference_date = nowdate()
@@ -1731,8 +1736,10 @@ class TestPurchaseInvoice(ERPNextTestSuite, StockTestMixin):
 			return invoice
 
 		for doctype in ("Purchase Invoice", "Sales Invoice"):
+			note_status = "Debit Note Issued" if doctype == "Purchase Invoice" else "Credit Note Issued"
+
 			with self.subTest(doctype=doctype, case="partial return"):
-				invoice = make_paid_invoice(doctype)
+				invoice = make_paid_invoice(doctype, qty=6, rate=18)
 				return_invoice = make_return_doc(invoice.doctype, invoice.name)
 				return_invoice.items[0].qty = -1
 				return_invoice.update_outstanding_for_self = 1
@@ -1744,7 +1751,7 @@ class TestPurchaseInvoice(ERPNextTestSuite, StockTestMixin):
 				self.assertEqual(invoice.status, "Paid")
 
 			with self.subTest(doctype=doctype, case="full return with rounded total disabled"):
-				invoice = make_paid_invoice(doctype)
+				invoice = make_paid_invoice(doctype, qty=6, rate=18)
 				return_invoice = make_return_doc(invoice.doctype, invoice.name)
 				return_invoice.disable_rounded_total = 1
 				return_invoice.update_outstanding_for_self = 1
@@ -1753,10 +1760,28 @@ class TestPurchaseInvoice(ERPNextTestSuite, StockTestMixin):
 
 				invoice.reload()
 				self.assertEqual(invoice.outstanding_amount, 0)
-				expected_status = (
-					"Debit Note Issued" if doctype == "Purchase Invoice" else "Credit Note Issued"
-				)
-				self.assertEqual(invoice.status, expected_status)
+				self.assertEqual(invoice.status, note_status)
+
+			with self.subTest(doctype=doctype, case="all item qty returned with tax rounding"):
+				tax = {
+					"charge_type": "On Net Total",
+					"account_head": "_Test Account VAT - _TC",
+					"description": "VAT",
+					"rate": 10,
+				}
+				invoice = make_paid_invoice(doctype, taxes=[tax], qty=3, rate=33.33)
+				self.assertEqual(invoice.grand_total, 109.99)
+
+				for _ in range(3):
+					return_invoice = make_return_doc(invoice.doctype, invoice.name)
+					return_invoice.items[0].qty = -1
+					return_invoice.update_outstanding_for_self = 1
+					return_invoice.insert()
+					return_invoice.submit()
+
+				invoice.reload()
+				self.assertEqual(invoice.outstanding_amount, 0)
+				self.assertEqual(invoice.status, note_status)
 
 	def test_payment_term_outstanding_without_invoice_portion(self):
 		pi = make_purchase_invoice(qty=1, rate=1000, do_not_save=1)
