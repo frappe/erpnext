@@ -206,25 +206,24 @@ def trigger_reconciliation_for_queued_docs():
 		return
 
 	if not is_scheduler_inactive():
+		fields = ["company", "party_type", "party", "receivable_payable_account", "default_advance_account"]
+
 		# Get all queued documents
 		all_queued = frappe.db.get_all(
 			"Process Payment Reconciliation",
 			filters={"docstatus": 1, "status": "Queued"},
+			fields=["name", *fields],
 			order_by="creation desc",
-			as_list=1,
 		)
 
 		docs_to_trigger = []
 		unique_filters = set()
 		queue_size = frappe.get_single_value("Accounts Settings", "reconciliation_queue_size") or 5
 
-		fields = ["company", "party_type", "party", "receivable_payable_account", "default_advance_account"]
-
 		def get_filters_as_tuple(fields, doc):
 			return tuple(doc.get(x) or "" for x in fields)
 
-		for x in all_queued:
-			doc = frappe.get_doc("Process Payment Reconciliation", x)
+		for doc in all_queued:
 			filters = get_filters_as_tuple(fields, doc)
 			if filters not in unique_filters:
 				unique_filters.add(filters)
