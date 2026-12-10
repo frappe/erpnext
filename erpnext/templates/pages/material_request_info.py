@@ -1,6 +1,7 @@
 # Copyright (c) 2015, Frappe Technologies Pvt. Ltd. and Contributors
 # License: GNU General Public License v3. See license.txt
 
+from collections import defaultdict
 
 import frappe
 from frappe import _
@@ -45,32 +46,62 @@ def get_permitted_doc(name):
 
 
 def get_more_items_info(items, material_request):
+	item_codes = list({item.item_code for item in items})
+	if not item_codes:
+		return items
+
+	customer_provided = dict(
+		frappe.get_all(
+			"Item",
+			filters={"name": ("in", item_codes)},
+			fields=["name", "is_customer_provided_item"],
+			as_list=True,
+		)
+	)
+	work_orders = get_open_work_orders(item_codes)
+	transferred_qty = get_transferred_qty(material_request, item_codes)
 	for item in items:
-		item.customer_provided = frappe.get_value("Item", item.item_code, "is_customer_provided_item")
-		wo = frappe.qb.DocType("Work Order")
-		wo_item = frappe.qb.DocType("Work Order Item")
-		item.work_orders = (
-			frappe.qb.from_(wo_item)
-			.inner_join(wo)
-			.on(wo_item.parent == wo.name)
-			.select(wo.name, wo.status, wo_item.consumed_qty)
-			.where(
-				(wo_item.item_code == item.item_code)
-				& (wo_item.consumed_qty == 0)
-				& (wo.status.notin(["Completed", "Cancelled", "Stopped"]))
-			)
-			.orderby(wo.name)
-			.run(as_dict=1)
-		)
-		item.delivered_qty = flt(
-			frappe.get_all(
-				"Stock Entry Detail",
-				filters={
-					"material_request": material_request,
-					"item_code": item.item_code,
-					"docstatus": 1,
-				},
-				fields=[{"SUM": "transfer_qty", "as": "transfer_qty"}],
-			)[0].transfer_qty
-		)
+		item.customer_provided = customer_provided.get(item.item_code)
+		item.work_orders = work_orders[item.item_code]
+		item.delivered_qty = flt(transferred_qty.get(item.item_code))
 	return items
+
+
+def get_open_work_orders(item_codes):
+	"""Open Work Orders that have not consumed each item yet, keyed by item code."""
+	wo = frappe.qb.DocType("Work Order")
+	wo_item = frappe.qb.DocType("Work Order Item")
+	rows = (
+		frappe.qb.from_(wo_item)
+		.inner_join(wo)
+		.on(wo_item.parent == wo.name)
+		.select(wo_item.item_code, wo.name, wo.status, wo_item.consumed_qty)
+		.where(
+			(wo_item.item_code.isin(item_codes))
+			& (wo_item.consumed_qty == 0)
+			& (wo.status.notin(["Completed", "Cancelled", "Stopped"]))
+		)
+		.orderby(wo.name)
+		.run(as_dict=1)
+	)
+
+	work_orders = defaultdict(list)
+	for row in rows:
+		work_orders[row.pop("item_code")].append(row)
+	return work_orders
+
+
+def get_transferred_qty(material_request, item_codes):
+	return dict(
+		frappe.get_all(
+			"Stock Entry Detail",
+			filters={
+				"material_request": material_request,
+				"item_code": ("in", item_codes),
+				"docstatus": 1,
+			},
+			fields=["item_code", {"SUM": "transfer_qty", "as": "transfer_qty"}],
+			group_by="item_code",
+			as_list=True,
+		)
+	)
