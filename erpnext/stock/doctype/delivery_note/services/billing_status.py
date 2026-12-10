@@ -545,48 +545,16 @@ def get_invoiced_qty_of_rows(delivery_note: str, so_details: set) -> dict[str, f
 	"""Invoiced qty per Delivery Note row, directly or through its Sales Order row."""
 	qty_map = get_invoiced_qty_against_dn(delivery_note=delivery_note)
 	# Use the same FIFO distribution as update_billed_amount_based_on_so.
-	for so_detail in so_details:
-		qty_map.update(get_invoiced_qty_based_on_so(so_detail))
+	if so_details:
+		qty_map.update(get_invoiced_qty_based_on_so(so_details))
 
 	return qty_map
 
 
-def get_invoiced_qty_based_on_so(so_detail: str) -> dict[str, float]:
+def get_invoiced_qty_based_on_so(so_details: set) -> dict[str, float]:
 	"""Invoiced qty per Delivery Note Item, distributed FIFO like the amount side."""
-	si = frappe.qb.DocType("Sales Invoice").as_("si")
-	si_item = frappe.qb.DocType("Sales Invoice Item").as_("si_item")
-
-	billed_qty_against_so = (
-		frappe.qb.from_(si_item)
-		.join(si)
-		.on(si.name == si_item.parent)
-		.select(Sum(si_item.qty))
-		.where(
-			(si_item.so_detail == so_detail)
-			& ((si_item.dn_detail.isnull()) | (si_item.dn_detail == ""))
-			& (si_item.docstatus == 1)
-			& (si.update_stock == 0)
-		)
-		.run()
-	)
-	billed_qty_against_so = billed_qty_against_so and billed_qty_against_so[0][0] or 0
-
-	dn = frappe.qb.DocType("Delivery Note").as_("dn")
-	dn_item = frappe.qb.DocType("Delivery Note Item").as_("dn_item")
-
-	dn_details = (
-		frappe.qb.from_(dn)
-		.from_(dn_item)
-		.select(dn_item.name, dn_item.qty, dn_item.returned_qty, dn_item.conversion_factor, dn_item.si_detail)
-		.where(
-			(dn.name == dn_item.parent)
-			& (dn_item.so_detail == so_detail)
-			& (dn.docstatus == 1)
-			& (dn.is_return == 0)
-		)
-		.orderby(dn.posting_date, dn.posting_time, dn.name)
-		.run(as_dict=True)
-	)
+	billed_qty_against_so = get_billed_against_so(so_details, "qty")
+	dn_details = get_delivery_rows_against_so(so_details)
 
 	billed_qty_against_dns = {}
 	if dn_details_without_si := [dnd.name for dnd in dn_details if not dnd.si_detail]:
@@ -594,27 +562,29 @@ def get_invoiced_qty_based_on_so(so_detail: str) -> dict[str, float]:
 
 	qty_map = {}
 	for dnd in dn_details:
+		pending_against_so = billed_qty_against_so.get(dnd.so_detail) or 0
 		# Cap FIFO capacity at net delivered qty so returns free qty for later DNs
 		net_qty = flt(dnd.qty) - get_returned_qty_in_row_uom(dnd)
 
 		# If delivered against Sales Invoice
 		if dnd.si_detail:
 			billed_qty_against_dn = net_qty
-			billed_qty_against_so -= billed_qty_against_dn
+			pending_against_so -= billed_qty_against_dn
 		else:
 			# Get billed qty directly against Delivery Note
 			billed_qty_against_dn = billed_qty_against_dns.get(dnd.name, 0)
 
 		# Distribute qty billed directly against SO between DNs based on FIFO
-		if billed_qty_against_so > 0 and billed_qty_against_dn < net_qty:
+		if pending_against_so > 0 and billed_qty_against_dn < net_qty:
 			pending_to_bill = net_qty - billed_qty_against_dn
-			if pending_to_bill <= billed_qty_against_so:
+			if pending_to_bill <= pending_against_so:
 				billed_qty_against_dn += pending_to_bill
-				billed_qty_against_so -= pending_to_bill
+				pending_against_so -= pending_to_bill
 			else:
-				billed_qty_against_dn += billed_qty_against_so
-				billed_qty_against_so = 0
+				billed_qty_against_dn += pending_against_so
+				pending_against_so = 0
 
+		billed_qty_against_so[dnd.so_detail] = pending_against_so
 		qty_map[dnd.name] = flt(billed_qty_against_dn)
 
 	return qty_map
