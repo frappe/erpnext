@@ -8,7 +8,7 @@ import frappe
 from frappe import _, bold, throw
 from frappe.query_builder import Order
 from frappe.query_builder.functions import Min, Sum
-from frappe.utils import cint, escape_html, flt, get_link_to_form, nowtime
+from frappe.utils import cint, escape_html, flt, get_link_to_form, getdate, nowtime
 
 import erpnext
 from erpnext.accounts.default_accounts import INCOME, get_default_account
@@ -706,16 +706,18 @@ class SellingController(StockController):
 			# a stand-alone return keeps a rate the user entered
 			precision = d.precision("incoming_rate")
 			if is_standalone and flt(d.incoming_rate, precision) != flt(old_item.incoming_rate, precision):
+				d.incoming_rate = flt(d.incoming_rate, precision)
 				return
 
 			old_qty = flt(old_item.get("stock_qty") or old_item.get("actual_qty") or old_item.get("qty"))
-			# a stand-alone return comes in at the valuation rate, whatever its qty,
-			# but a bundle edited in place shows its new batches or serial nos only in the qty
+			# a stand-alone return comes in at the valuation rate, whatever its qty, on the same date;
+			# a bundle edited in place shows its new batches or serial nos only in the qty
 			ignore_qty_change = (
 				is_standalone
 				and old_doc.get("is_return")
 				and not old_doc.get("return_against")
 				and not d.serial_and_batch_bundle
+				and getdate(old_doc.posting_date) == getdate(self.posting_date)
 			)
 			if (
 				old_item.item_code != d.item_code
