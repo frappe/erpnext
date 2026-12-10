@@ -40,6 +40,13 @@ def check_has_serial_no_in_data(data):
 	return has_serial_no, has_batch_no
 
 
+PARTY_FIELDS = {
+	"Purchase Receipt": "supplier",
+	"Stock Entry": "work_order",
+	"Delivery Note": "customer",
+}
+
+
 class ReportData:
 	def __init__(self, filters):
 		self.filters = filters
@@ -84,7 +91,10 @@ class ReportData:
 
 		return result_data
 
-	def parse_batch_details(self, sabb_data_details, data, direction, indent=0):
+	def parse_batch_details(self, sabb_data_details, data, direction, indent=0, parties=None):
+		if parties is None:
+			parties = self.get_parties(sabb_data_details)
+
 		for key in sabb_data_details:
 			sabb = sabb_data_details[key]
 			row = {
@@ -107,32 +117,39 @@ class ReportData:
 			if data and indent == 0:
 				data.append({})
 
-			if sabb.reference_doctype == "Purchase Receipt":
-				row["supplier"] = frappe.db.get_value(
-					"Purchase Receipt",
-					sabb.reference_name,
-					"supplier",
-				)
-			elif sabb.reference_doctype == "Stock Entry":
-				row["work_order"] = frappe.db.get_value(
-					"Stock Entry",
-					sabb.reference_name,
-					"work_order",
-				)
-			elif sabb.reference_doctype == "Delivery Note":
-				row["customer"] = frappe.db.get_value(
-					"Delivery Note",
-					sabb.reference_name,
-					"customer",
-				)
+			if party_field := PARTY_FIELDS.get(sabb.reference_doctype):
+				row[party_field] = parties.get((sabb.reference_doctype, sabb.reference_name))
 
 			data.append(row)
 
 			raw_materials = sabb.get("raw_materials")
 			if raw_materials:
-				self.parse_batch_details(raw_materials, data, direction, indent + 1)
+				self.parse_batch_details(raw_materials, data, direction, indent + 1, parties)
 
 		return data
+
+	def get_parties(self, sabb_data_details):
+		"""Party field value of each traced voucher, keyed by (doctype, name)."""
+		names = defaultdict(set)
+		self.collect_references(sabb_data_details, names)
+
+		parties = {}
+		for doctype, party_field in PARTY_FIELDS.items():
+			if not names[doctype]:
+				continue
+
+			for d in frappe.get_all(
+				doctype, filters={"name": ("in", list(names[doctype]))}, fields=["name", party_field]
+			):
+				parties[(doctype, d.name)] = d[party_field]
+
+		return parties
+
+	def collect_references(self, sabb_data_details, names):
+		for sabb in sabb_data_details.values():
+			names[sabb.reference_doctype].add(sabb.reference_name)
+			if raw_materials := sabb.get("raw_materials"):
+				self.collect_references(raw_materials, names)
 
 	def split_by_production_entries(self, rows):
 		production_entries = self.get_production_entries([row.serial_no or row.batch_no for row in rows])
