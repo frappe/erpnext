@@ -942,3 +942,47 @@ def get_item_account_wise_lcv_entries(doc):
 						item_row.base_amount += item.applicable_charges
 
 	return {key: list(charges.values()) for key, charges in item_account_wise_cost.items()}
+
+
+def get_returned_lcv_entries(doc) -> dict:
+	"""Landed cost charges a purchase return sends back, shaped like `get_item_account_wise_lcv_entries`.
+
+	Each return row gets the charges its original row carried, scaled by the returned qty, so
+	they are negative. The returned stock leaves at a rate that includes them.
+	"""
+	from erpnext.controllers.sales_and_purchase_return import get_return_against_item_fields
+
+	if not (doc.is_return and doc.return_against):
+		return {}
+
+	original = frappe.get_doc(doc.doctype, doc.return_against)
+	original_entries = get_item_account_wise_lcv_entries(original)
+	if not original_entries:
+		return {}
+
+	original_rows = {row.name: row for row in original.items}
+	row_field = get_return_against_item_fields(doc.doctype)
+	returned_entries = {}
+	for item in doc.items:
+		row = original_rows.get(item.get(row_field))
+		entries = row and original_entries.get((row.item_code, row.name))
+		if not (entries and flt(row.stock_qty)):
+			continue
+
+		returned_share = flt(item.stock_qty) / flt(row.stock_qty)
+		precision = item.precision("base_net_amount")
+		returned_entries[(item.item_code, item.name)] = [
+			frappe._dict(
+				entry,
+				amount=flt(entry.amount * returned_share, precision),
+				base_amount=flt(entry.base_amount * returned_share, precision),
+			)
+			for entry in entries
+		]
+
+	return returned_entries
+
+
+def get_row_landed_cost(lcv_entries: dict, item) -> float:
+	"""Total landed cost the entries put on this row, in company currency."""
+	return sum(flt(entry.base_amount) for entry in lcv_entries.get((item.item_code, item.name), []))

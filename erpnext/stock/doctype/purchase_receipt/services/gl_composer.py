@@ -49,6 +49,8 @@ class PurchaseReceiptGLComposer(BaseStockGLComposer):
 		)
 		from erpnext.stock.doctype.landed_cost_voucher.landed_cost_voucher import (
 			get_custom_dimension_overrides,
+			get_returned_lcv_entries,
+			get_row_landed_cost,
 		)
 		from erpnext.stock.doctype.purchase_receipt.purchase_receipt import get_stock_value_differences
 
@@ -63,7 +65,7 @@ class PurchaseReceiptGLComposer(BaseStockGLComposer):
 		stock_items = doc.get_stock_items()
 		perpetual_inventory = erpnext.is_perpetual_inventory_enabled(doc.company)
 		warehouse_with_no_account = []
-		landed_cost_entries = doc.get_item_account_wise_lcv_entries()
+		landed_cost_entries = doc.get_item_account_wise_lcv_entries() or get_returned_lcv_entries(doc)
 
 		def validate_account(account_type):
 			frappe.throw(_("{0} account not found while submitting purchase receipt").format(account_type))
@@ -196,7 +198,7 @@ class PurchaseReceiptGLComposer(BaseStockGLComposer):
 			return outgoing_amount
 
 		def make_landed_cost_gl_entries(item):
-			if not (item.landed_cost_voucher_amount and landed_cost_entries):
+			if not landed_cost_entries:
 				return
 
 			for entry in landed_cost_entries.get((item.item_code, item.name), []):
@@ -268,13 +270,19 @@ class PurchaseReceiptGLComposer(BaseStockGLComposer):
 					item=item,
 				)
 
+		def get_landed_cost(item):
+			if doc.is_return:
+				return get_row_landed_cost(landed_cost_entries, item)
+
+			return flt(item.landed_cost_voucher_amount)
+
 		def make_divisional_loss_gl_entry(item, outgoing_amount):
 			if item.is_fixed_asset:
 				return
 
 			valuation_amount_as_per_doc = (
 				flt(outgoing_amount, d.precision("base_net_amount"))
-				+ flt(item.landed_cost_voucher_amount)
+				+ get_landed_cost(item)
 				+ flt(item.rm_supp_cost)
 				+ flt(item.item_tax_amount)
 				+ flt(item.amount_difference_with_purchase_invoice)
