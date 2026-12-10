@@ -25,6 +25,14 @@ from frappe.utils import (
 )
 from frappe.utils.nestedset import NestedSet, get_root_of, rebuild_tree
 
+from erpnext.accounts.default_accounts import (
+	CASH,
+	INVENTORY,
+	PROVISIONAL,
+	STOCK_DELIVERED_BUT_NOT_BILLED,
+	get_purpose,
+	get_purposes,
+)
 from erpnext.accounts.doctype.account.account import get_account_currency
 from erpnext.accounts.doctype.financial_report_template.financial_report_template import (
 	sync_financial_report_templates,
@@ -242,17 +250,19 @@ class Company(NestedSet):
 		if self.get("__islocal"):
 			return
 
-		if self.enable_stock_delivered_but_not_billed and not self.stock_delivered_but_not_billed:
+		sdbnb_account = self.get_default_account(STOCK_DELIVERED_BUT_NOT_BILLED)
+		if self.enable_stock_delivered_but_not_billed and not sdbnb_account:
 			frappe.throw(_("Please select Stock Delivered But Not Billed Account"))
 
 		doc_before_save = self.get_doc_before_save()
-
-		if not (doc_before_save and doc_before_save.stock_delivered_but_not_billed):
+		if not doc_before_save:
 			return
 
-		account_changed = (
-			self.stock_delivered_but_not_billed != doc_before_save.stock_delivered_but_not_billed
-		)
+		old_sdbnb_account = doc_before_save.get_default_account(STOCK_DELIVERED_BUT_NOT_BILLED)
+		if not old_sdbnb_account:
+			return
+
+		account_changed = sdbnb_account != old_sdbnb_account
 
 		feature_disabled = (
 			doc_before_save.enable_stock_delivered_but_not_billed
@@ -260,7 +270,7 @@ class Company(NestedSet):
 		)
 
 		if account_changed or feature_disabled:
-			self.validate_outstanding_sdbnb_transactions(doc_before_save.stock_delivered_but_not_billed)
+			self.validate_outstanding_sdbnb_transactions(old_sdbnb_account)
 
 	def cant_change_valuation_method(self):
 		doc_before_save = self.get_doc_before_save()
@@ -378,65 +388,15 @@ class Company(NestedSet):
 		setup_taxes_and_charges(self.name, self.country)
 
 	def validate_default_accounts(self):
-		account_filters = {
-			"default_bank_account": {"account_type": "Bank"},
-			"default_cash_account": {"account_type": "Cash"},
-			"default_receivable_account": {"root_type": "Asset", "account_type": "Receivable"},
-			"default_payable_account": {"root_type": "Liability", "account_type": "Payable"},
-			"default_expense_account": {"root_type": "Expense"},
-			"default_income_account": {"root_type": "Income"},
-			"round_off_account": {"root_type": ("Expense", "Income")},
-			"round_off_for_opening": {"root_type": "Liability", "account_type": "Round Off for Opening"},
-			"write_off_account": {"root_type": "Expense"},
-			"bank_charges_account": {"root_type": "Expense"},
-			"exchange_gain_loss_account": {"root_type": ("Expense", "Income")},
-			"exchange_gain_account": {"root_type": ("Expense", "Income")},
-			"exchange_loss_account": {"root_type": ("Expense", "Income")},
-			"unrealized_exchange_gain_loss_account": {
-				"root_type": ("Expense", "Income", "Equity", "Liability")
-			},
-			"accumulated_depreciation_account": {
-				"root_type": "Asset",
-				"account_type": "Accumulated Depreciation",
-			},
-			"depreciation_expense_account": {"root_type": "Expense", "account_type": "Depreciation"},
-			"disposal_account": {"report_type": "Profit and Loss"},
-			"default_inventory_account": {"account_type": "Stock"},
-			"stock_adjustment_account": {"root_type": "Expense", "account_type": "Stock Adjustment"},
-			"stock_received_but_not_billed": {
-				"root_type": "Liability",
-				"account_type": "Stock Received But Not Billed",
-			},
-			"stock_delivered_but_not_billed": {
-				"root_type": "Asset",
-				"account_type": "Stock Delivered But Not Billed",
-			},
-			"capital_work_in_progress_account": {"account_type": "Capital Work in Progress"},
-			"asset_received_but_not_billed": {"account_type": "Asset Received But Not Billed"},
-			"unrealized_profit_loss_account": {"root_type": ("Liability", "Asset")},
-			"default_provisional_account": {"root_type": ("Liability", "Asset")},
-			"default_advance_received_account": {"root_type": "Liability", "account_type": "Receivable"},
-			"default_advance_paid_account": {"root_type": "Asset", "account_type": "Payable"},
-			"purchase_expense_account": {"root_type": "Expense"},
-			"purchase_expense_contra_account": {"root_type": "Expense"},
-			"service_expense_account": {"root_type": "Expense"},
-			"expenses_added_to_stock_account": {"root_type": "Expense"},
-			"expenses_added_to_stock_contra_account": {"root_type": "Expense"},
-			"default_operating_cost_account": {"root_type": "Expense"},
-			"default_purchase_price_variance_account": {},
-			"default_manufacturing_variance_account": {},
-			"default_discount_account": {},
-			"default_deferred_revenue_account": {},
-			"default_deferred_expense_account": {},
-		}
-		for fieldname, filters in account_filters.items():
+		for purpose in get_purposes().values():
+			fieldname = purpose.fieldname
 			account = self.get(fieldname)
 			if not account:
 				continue
 
-			label = self.meta.get_translated_label(fieldname)
+			label = _(purpose.label)
 			if self.is_value_new_or_changed(fieldname):
-				self.validate_default_account(account, label, filters)
+				self.validate_default_account(account, label, purpose.filters)
 
 			if self.is_value_new_or_changed(fieldname) or self.currency_changed:
 				if get_account_currency(account) not in {
@@ -462,6 +422,22 @@ class Company(NestedSet):
 					)
 				)
 
+	def get_default_account(self, purpose: str, required: bool = False) -> str | None:
+		"""Return the account of this purpose, else the account of its fallback purpose."""
+		default_purpose = get_purpose(purpose)
+		account = self.get(default_purpose.fieldname)
+		if not account and default_purpose.fallback:
+			account = self.get_default_account(default_purpose.fallback)
+
+		if not account and required:
+			frappe.throw(_("Please set {0} in Company {1}").format(_(default_purpose.label), self.name))
+
+		return account
+
+	def set_default_account(self, purpose: str, account: str | None) -> None:
+		"""Set the account of this purpose. The caller saves the Company."""
+		self.set(get_purpose(purpose).fieldname, account)
+
 	def is_value_new_or_changed(self, fieldname):
 		"""Validate a default only when it is set, so existing defaults do not block unrelated saves."""
 		return self.is_new() or self.has_value_changed(fieldname)
@@ -484,7 +460,9 @@ class Company(NestedSet):
 			frappe.throw(_("Account {0} does not belong to company: {1}").format(account, self.name))
 
 		for key, expected in filters.items():
-			if details.get(key) not in (expected if isinstance(expected, tuple) else (expected,)):
+			# a filter value is a str or ["in", [...]]
+			allowed_values = expected[1] if isinstance(expected, list) else [expected]
+			if details.get(key) not in allowed_values:
 				frappe.throw(_("{0}: {1} has an invalid {2}").format(label, account, key))
 
 	def validate_currency(self):
@@ -536,7 +514,7 @@ class Company(NestedSet):
 
 		if not frappe.local.flags.ignore_chart_of_accounts:
 			self.set_default_accounts()
-			if self.default_cash_account:
+			if self.get_default_account(CASH):
 				self.set_mode_of_payment_account()
 
 		if self.default_currency:
@@ -727,7 +705,7 @@ class Company(NestedSet):
 
 	def validate_perpetual_inventory(self):
 		if not self.get("__islocal"):
-			if cint(self.enable_perpetual_inventory) == 1 and not self.default_inventory_account:
+			if cint(self.enable_perpetual_inventory) == 1 and not self.get_default_account(INVENTORY):
 				frappe.msgprint(
 					_("Set default inventory account for perpetual inventory"), alert=True, indicator="orange"
 				)
@@ -746,10 +724,8 @@ class Company(NestedSet):
 
 	def validate_provisional_account_for_non_stock_items(self):
 		if not self.get("__islocal"):
-			if (
-				cint(self.enable_provisional_accounting_for_non_stock_items) == 1
-				and not self.default_provisional_account
-			):
+			provisional_enabled = cint(self.enable_provisional_accounting_for_non_stock_items) == 1
+			if provisional_enabled and not self.get_default_account(PROVISIONAL):
 				frappe.throw(
 					_("Set default {0} account for non stock items").format(
 						frappe.bold(_("Provisional Account"))
@@ -808,33 +784,18 @@ class Company(NestedSet):
 				check_pending_reposting(self.accounts_frozen_till_date, self.name)
 
 	def set_default_accounts(self):
-		default_accounts = {
-			"default_cash_account": "Cash",
-			"default_bank_account": "Bank",
-			"round_off_account": "Round Off",
-			"accumulated_depreciation_account": "Accumulated Depreciation",
-			"depreciation_expense_account": "Depreciation",
-			"capital_work_in_progress_account": "Capital Work in Progress",
-			"asset_received_but_not_billed": "Asset Received But Not Billed",
-			"default_expense_account": "Cost of Goods Sold",
-		}
-
-		if self.enable_perpetual_inventory:
-			default_accounts.update(
-				{
-					"stock_received_but_not_billed": "Stock Received But Not Billed",
-					"stock_delivered_but_not_billed": "Stock Delivered But Not Billed",
-					"default_inventory_account": "Stock",
-					"stock_adjustment_account": "Stock Adjustment",
-				}
-			)
-
-		if self.update_default_account:
-			for default_account in default_accounts:
-				self._set_default_account(default_account, default_accounts.get(default_account))
-
 		if not self.update_default_account:
 			return
+
+		for purpose in get_purposes().values():
+			# a purpose of another app can have no Company field
+			if not purpose.account_type or not purpose.fieldname:
+				continue
+
+			if purpose.depends_on and not self.get(purpose.depends_on):
+				continue
+
+			self._set_default_account(purpose.fieldname, purpose.account_type)
 
 		if not self.default_income_account:
 			income_account = frappe.db.get_all(
@@ -913,15 +874,14 @@ class Company(NestedSet):
 
 	def set_mode_of_payment_account(self):
 		cash = frappe.db.get_value("Mode of Payment", {"type": "Cash"}, "name")
+		cash_account = self.get_default_account(CASH)
 		if (
 			cash
-			and self.default_cash_account
+			and cash_account
 			and not frappe.db.get_value("Mode of Payment Account", {"company": self.name, "parent": cash})
 		):
 			mode_of_payment = frappe.get_doc("Mode of Payment", cash, for_update=True)
-			mode_of_payment.append(
-				"accounts", {"company": self.name, "default_account": self.default_cash_account}
-			)
+			mode_of_payment.append("accounts", {"company": self.name, "default_account": cash_account})
 			mode_of_payment.save(ignore_permissions=True)
 
 	def create_default_cost_center(self):

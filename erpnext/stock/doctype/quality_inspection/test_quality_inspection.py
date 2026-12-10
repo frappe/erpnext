@@ -568,37 +568,68 @@ class TestQualityInspection(ERPNextTestSuite):
 			first.name,
 		)
 
-	def test_batch_qi_links_to_its_batch_row(self):
+	def test_batch_qi_links_to_its_batch_row_or_row_without_batch(self):
 		from erpnext.stock.doctype.item.test_item import make_item
 		from erpnext.stock.doctype.purchase_receipt.test_purchase_receipt import make_purchase_receipt
+		from erpnext.stock.doctype.serial_and_batch_bundle.test_serial_and_batch_bundle import (
+			make_serial_batch_bundle,
+		)
 
 		item = make_item(
 			properties={"is_stock_item": 1, "has_batch_no": 1, "inspection_required_before_purchase": 1}
 		).name
-		batches = [
+		other_batch, batch = (
 			frappe.get_doc({"doctype": "Batch", "item": item, "batch_id": f"{item}-QI-{i}"}).insert().name
 			for i in range(2)
-		]
+		)
 
-		receipt = make_purchase_receipt(item_code=item, qty=1, do_not_save=True, use_serial_batch_fields=1)
-		receipt.items[0].batch_no = batches[0]
-		second_row = receipt.items[0].as_dict().copy()
-		second_row.update({"name": None, "batch_no": batches[1]})
-		receipt.append("items", second_row)
+		def make_rejected_row(qty, rejected_batch, batch_no=None):
+			row = make_purchase_receipt(
+				item_code=item, qty=qty, rejected_qty=1, batch_no=batch_no, do_not_save=True
+			).items[0]
+			row.rejected_serial_and_batch_bundle = make_serial_batch_bundle(
+				{
+					"item_code": item,
+					"warehouse": row.rejected_warehouse,
+					"qty": 1,
+					"batches": frappe._dict({rejected_batch: 1}),
+					"voucher_type": "Purchase Receipt",
+					"do_not_submit": 1,
+				}
+			).name
+			return row.as_dict() | {"name": None, "idx": None}
+
+		receipt = make_purchase_receipt(item_code=item, qty=1, batch_no=batch, do_not_save=True)
+		batch_row = receipt.items[0].as_dict() | {"name": None, "idx": None}
+		receipt.set(
+			"items",
+			[
+				make_rejected_row(1, batch, batch_no=other_batch),
+				make_rejected_row(0, other_batch),
+				batch_row | {"serial_and_batch_bundle": None, "use_serial_batch_fields": 1},
+				make_rejected_row(1, batch),
+				batch_row,
+				make_rejected_row(0, batch),
+			],
+		)
 		receipt.insert()
 
-		qa = create_quality_inspection(
-			item_code=item,
-			reference_type="Purchase Receipt",
-			reference_name=receipt.name,
-			inspection_type="Incoming",
-			do_not_submit=True,
-			do_not_save=True,
-		)
-		qa.batch_no = batches[1]
-		qa.save()
-
-		self.assertEqual(qa.child_row_reference, receipt.items[1].name)
+		# this batch accepted, this batch fully rejected, no batch, no accepted batch with this batch rejected
+		for expected_row in (receipt.items[4], receipt.items[5], receipt.items[2], receipt.items[3]):
+			qa = create_quality_inspection(
+				item_code=item,
+				reference_type="Purchase Receipt",
+				reference_name=receipt.name,
+				inspection_type="Incoming",
+				do_not_submit=True,
+				do_not_save=True,
+			)
+			qa.batch_no = batch
+			qa.submit()
+			self.assertEqual(qa.child_row_reference, expected_row.name)
+			self.assertEqual(
+				frappe.db.get_value("Purchase Receipt Item", expected_row.name, "quality_inspection"), qa.name
+			)
 
 	def test_status_follows_cancellation(self):
 		from erpnext.stock.doctype.purchase_receipt.test_purchase_receipt import make_purchase_receipt

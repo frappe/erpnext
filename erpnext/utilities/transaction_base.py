@@ -5,6 +5,7 @@
 import frappe
 import frappe.share
 from frappe import _
+from frappe.contacts.doctype.address.address import get_default_address
 from frappe.utils import cint, flt, get_time, now_datetime
 
 from erpnext.accounts.doctype.accounting_dimension.accounting_dimension import get_dimensions
@@ -12,6 +13,7 @@ from erpnext.accounts.doctype.pricing_rule.pricing_rule import (
 	reset_pricing_rule_details,
 	validate_pricing_context,
 )
+from erpnext.accounts.party import complete_contact_details, get_default_contact, render_address
 from erpnext.controllers.status_updater import StatusUpdater
 from erpnext.manufacturing.doctype.blanket_order.blanket_order_pricing import get_effective_base_rate
 from erpnext.setup.doctype.uom.uom import validate_uoms_are_enabled
@@ -265,6 +267,7 @@ class TransactionBase(StatusUpdater):
 
 		        doc.reset_default_field_value("set_from_warehouse", "items", "from_warehouse")
 		"""
+		self.copy_changed_default_field(default_field, child_table, child_table_field)
 		child_table_values = set()
 
 		for row in self.get(child_table):
@@ -275,6 +278,91 @@ class TransactionBase(StatusUpdater):
 
 		if len(child_table_values) > 1:
 			self.set(default_field, None)
+
+	def set_values_not_sent(self, values: dict) -> None:
+		for fieldname, value in values.items():
+			if self.meta.has_field(fieldname) and not self.is_value_sent(fieldname):
+				self.set(fieldname, value)
+
+	def is_value_sent(self, fieldname: str) -> bool:
+		"""On insert a value other than the default, on save a changed one."""
+		before_save = self.get_doc_before_save()
+		if before_save:
+			return self.get(fieldname) != before_save.get(fieldname)
+
+		value = self.get(fieldname)
+		return bool(value) and value != frappe.new_doc(self.doctype, as_dict=True).get(fieldname)
+
+	def set_customer_details(self) -> None:
+		"""Fetch the customer's name, groups, address and contact, as the form does."""
+		if self.customer and self.has_value_changed("customer"):
+			self.set_values_not_sent(
+				frappe.get_cached_value(
+					"Customer", self.customer, ["customer_name", "territory", "customer_group"], as_dict=True
+				)
+			)
+
+		self.set_party_address_and_contact("Customer", "customer")
+
+	def set_party_address_and_contact(self, party_type: str, party_field: str) -> None:
+		"""Default the party's address and contact, then fill their details, as the form does."""
+		party = self.get(party_field)
+		party_changed = party and self.has_value_changed(party_field)
+		if party_changed:
+			self.set_values_not_sent(
+				{
+					"customer_address": self.get_readable_default_address(party_type, party),
+					"contact_person": get_default_contact(party_type, party),
+				}
+			)
+
+		address_changed = party_changed or self.has_value_changed("customer_address")
+		if address_changed and not self.is_value_sent("address_display"):
+			address = self.get("customer_address")
+			self.address_display = address and render_address(
+				address, check_permissions=not self.flags.ignore_permissions
+			)
+
+		self.set_contact_details()
+
+	def get_readable_default_address(self, party_type: str, party: str) -> str | None:
+		"""The party's default address, skipped when the user may not read it."""
+		address = get_default_address(party_type, party)
+		if self.flags.ignore_permissions or frappe.has_permission("Address", "read", address):
+			return address
+
+	def set_contact_details(self) -> None:
+		"""Contact fields follow the contact person, as the form does."""
+		if not self.has_value_changed("contact_person"):
+			return
+
+		details = frappe._dict(contact_person=self.get("contact_person"))
+		complete_contact_details(details)
+		self.set_values_not_sent(details)
+
+	def copy_changed_default_field(self, default_field: str, child_table: str, child_table_field: str):
+		"""Copy a "Set default X" field changed since the last save to the saved rows, as the form does.
+		If the same update changed any row, the rows are kept as sent."""
+		before = self.get_doc_before_save()
+		value = self.get(default_field)
+		if not before or not value or before.get(default_field) == value:
+			return
+
+		# packed rows only take the source: a target there is kept even on a non-internal transfer
+		tables = (child_table, "packed_items") if default_field == "set_warehouse" else (child_table,)
+		saved_values = {
+			row.name: row.get(child_table_field) for table in tables for row in before.get(table) or []
+		}
+		saved_rows = [row for table in tables for row in self.get(table) or [] if row.name in saved_values]
+		if any(row.get(child_table_field) != saved_values[row.name] for row in saved_rows):
+			return
+
+		for row in saved_rows:
+			if default_field != "set_warehouse" or not row.get("delivered_by_supplier"):
+				row.set(child_table_field, value)
+
+		# the save checked User Permissions on the rows before this copy
+		self.check_permission("write")
 
 	def validate_currency_for_receivable_payable_and_advance_account(self):
 		if self.doctype in ["Customer", "Supplier"]:
@@ -579,10 +667,6 @@ class TransactionBase(StatusUpdater):
 			if frappe.flags.dont_fetch_price_list_rate:
 				return
 
-			if not frappe.flags.dont_fetch_price_list_rate and frappe.get_meta(self.doctype).has_field(
-				"price_list_currency"
-			):
-				self._apply_price_list(item_obj, True)
 			self.calculate_stock_uom_rate(item_obj)
 
 	def calculate_stock_uom_rate(self, item_obj: object) -> None:
@@ -619,56 +703,6 @@ class TransactionBase(StatusUpdater):
 	def calculate_net_weight(self):
 		self.total_net_weight = sum([x.get("total_weight") or 0 for x in self.items])
 		self.apply_shipping_rule()
-
-	def _apply_price_list(self, item_obj: object, reset_plc_conversion: bool) -> None:
-		if self.doctype == "Material Request":
-			return
-
-		if not reset_plc_conversion:
-			self.plc_conversion_rate = ""
-
-		if not self.items or not (item_obj.get("selling_price_list") or item_obj.get("buying_price_list")):
-			return
-
-		if self.get("in_apply_price_list"):
-			return
-
-		self.in_apply_price_list = True
-
-		from erpnext.stock.get_item_details import _apply_price_list
-
-		args = {
-			# pass child_docname so the maintain-same-rate lock in apply_price_list can
-			# match each row, consistent with the desk (JS) callers
-			"items": [{**x.as_dict(), "child_docname": x.name} for x in self.items],
-			"customer": self.customer or self.party_name,
-			"quotation_to": self.quotation_to,
-			"customer_group": self.customer_group,
-			"territory": self.territory,
-			"supplier": self.supplier,
-			"supplier_group": self.supplier_group,
-			"currency": self.currency,
-			"conversion_rate": self.conversion_rate,
-			"price_list": self.selling_price_list or self.buying_price_list,
-			"price_list_currency": self.price_list_currency,
-			"plc_conversion_rate": self.plc_conversion_rate,
-			"company": self.company,
-			"transaction_date": self.transaction_date or self.posting_date,
-			"campaign": self.get("utm_campaign"),
-			"sales_partner": self.sales_partner,
-			"ignore_pricing_rule": self.ignore_pricing_rule,
-			"doctype": self.doctype,
-			"name": self.name,
-			"is_return": self.is_return,
-			"update_stock": self.update_stock if self.doctype in ["Sales Invoice", "Purchase Invoice"] else 0,
-			"conversion_factor": self.conversion_factor,
-			"pos_profile": self.pos_profile if self.doctype == "Sales Invoice" else "",
-			"coupon_code": self.coupon_code,
-			"is_internal_supplier": self.is_internal_supplier,
-			"is_internal_customer": self.is_internal_customer,
-		}
-		# TODO: test method call impact on document
-		_apply_price_list(ctx=args, as_doc=True, doc=self)
 
 
 def delete_events(ref_type, ref_name):

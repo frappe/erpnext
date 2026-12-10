@@ -2,6 +2,7 @@
 # For license information, please see license.txt
 
 from collections import defaultdict
+from itertools import combinations
 
 import frappe
 from frappe import _
@@ -10,6 +11,7 @@ from frappe.query_builder.functions import Sum
 from frappe.utils import cint, flt, get_link_to_form, getdate, nowdate
 
 import erpnext
+from erpnext.accounts.default_accounts import COST_OF_GOODS_SOLD, get_default_account
 from erpnext.controllers.sales_and_purchase_return import (
 	get_already_returned_items,
 	get_rate_for_return,
@@ -170,12 +172,13 @@ class SubcontractingReceipt(SubcontractingController):
 		self.validate_items_qty()
 		self.set_items_bom()
 		self.set_items_received_qty()
+		self.set_items_accounting_defaults()
+
+	def set_items_accounting_defaults(self):
 		self.set_items_cost_center()
 
 		if self.company:
-			default_expense_account = self.get_company_default(
-				"default_expense_account", ignore_validation=True
-			)
+			default_expense_account = get_default_account(self.company, COST_OF_GOODS_SOLD)
 			self.set_service_expense_account(default_expense_account)
 			self.set_expense_account_for_subcontracted_items(default_expense_account)
 
@@ -205,8 +208,11 @@ class SubcontractingReceipt(SubcontractingController):
 		# after set_missing_values, so the secondary rates are computed from the same
 		# calculated per-qty costs the Get Secondary Items button uses, and before
 		# validate_return, so a return validates the rows it saves
-		if self.is_new() and self.get("_action") == "save" and not frappe.in_test:
+		if self.is_new() and self.get("_action") in ("save", "submit") and not frappe.in_test:
 			self.get_secondary_items(recalculate_rate=True)
+			# the secondary rows come after the row defaults and item checks above
+			self.set_items_accounting_defaults()
+			self.validate_items()
 
 		self.validate_with_previous_doc()
 		validate_return(self)
@@ -476,13 +482,7 @@ class SubcontractingReceipt(SubcontractingController):
 		for item in self.supplied_items:
 			if not item.expense_account:
 				item.expense_account = get_default_expense_account(
-					frappe._dict(
-						{
-							"expense_account": self.get_company_default(
-								"default_expense_account", ignore_validation=True
-							)
-						}
-					),
+					frappe._dict({"expense_account": get_default_account(self.company, COST_OF_GOODS_SOLD)}),
 					get_item_defaults(item.rm_item_code, self.company),
 					get_item_group_defaults(item.rm_item_code, self.company),
 					get_brand_defaults(item.rm_item_code, self.company),
@@ -561,7 +561,7 @@ class SubcontractingReceipt(SubcontractingController):
 		}
 
 	def link_returned_secondary_items(self, original_rows):
-		"""Link each rebuilt secondary row of a return to its row on the returned receipt."""
+		"""Link each rebuilt secondary row of a return to its receipt row; drop the rows the receipt lacks."""
 		if not original_rows:
 			return
 
@@ -576,29 +576,45 @@ class SubcontractingReceipt(SubcontractingController):
 		for fg_row in self.items:
 			if fg_row.bom and fg_row.subcontracting_receipt_item in legacy_rows:
 				secondary_rows.update(
-					self.pair_legacy_secondary_rows(fg_row, legacy_rows[fg_row.subcontracting_receipt_item])
+					self.pair_legacy_secondary_rows(
+						fg_row,
+						original_rows[fg_row.subcontracting_receipt_item].qty,
+						legacy_rows[fg_row.subcontracting_receipt_item],
+					)
 				)
 
 		returned_fg_rows = {row.name: row.subcontracting_receipt_item for row in self.items if row.bom}
-		for row in self.items:
+		for row in list(self.items):
 			if row.bom_secondary_item:
 				row.subcontracting_receipt_item = secondary_rows.get(
 					(returned_fg_rows.get(row.reference_name), row.bom_secondary_item)
 				)
+				if not row.subcontracting_receipt_item:
+					self.remove(row)
 
 	@staticmethod
-	def pair_legacy_secondary_rows(fg_row, receipt_rows):
-		"""Pair receipt rows made before v16 with the BOM rows of their item by qty rank, as migration may reorder the BOM."""
-		bom_rows = frappe.get_cached_doc("BOM", fg_row.bom).secondary_items
+	def pair_legacy_secondary_rows(fg_row, fg_qty, receipt_rows):
+		"""Pair receipt rows made before v16 with the BOM rows of their item by qty rank, as migration may
+		reorder the BOM. A receipt without some of them skips the BOM rows that fit its qty least."""
+		bom = frappe.get_cached_doc("BOM", fg_row.bom)
 		pairs = {}
 		for item_code in {row.item_code for row in receipt_rows}:
 			by_qty = sorted(
 				(row for row in receipt_rows if row.item_code == item_code), key=lambda row: row.qty
 			)
 			bom_by_qty = sorted(
-				(row for row in bom_rows if row.item_code == item_code), key=lambda row: row.stock_qty
+				(row for row in bom.secondary_items if row.item_code == item_code),
+				key=lambda row: row.stock_qty,
 			)
-			for receipt_row, bom_row in zip(by_qty, bom_by_qty, strict=False):
+			received_bom_rows = min(
+				combinations(bom_by_qty, len(by_qty)),
+				key=lambda bom_rows: sum(
+					abs(fg_qty * bom_row.stock_qty / bom.quantity - receipt_row.qty)
+					for receipt_row, bom_row in zip(by_qty, bom_rows, strict=True)
+				),
+				default=bom_by_qty,
+			)
+			for receipt_row, bom_row in zip(by_qty, received_bom_rows, strict=False):
 				pairs[(fg_row.subcontracting_receipt_item, bom_row.name)] = receipt_row.name
 
 		return pairs

@@ -1090,12 +1090,13 @@ def make_return_doc(doctype: str, source_name: str, target_doc=None, return_agai
 			target_doc.set("use_serial_batch_fields", 1)
 
 		if (
-			not source_doc.serial_no
-			and not source_doc.batch_no
-			and source_doc.serial_and_batch_bundle
+			source_doc.serial_and_batch_bundle
 			and source_doc.use_serial_batch_fields
+			and not has_complete_serial_batch_fields(source_doc)
 		):
 			target_doc.set("use_serial_batch_fields", 0)
+			target_doc.serial_no = None
+			target_doc.batch_no = None
 
 		if source_doc.item_code and target_doc.get("use_serial_batch_fields"):
 			item_details = frappe.get_cached_value(
@@ -1106,6 +1107,15 @@ def make_return_doc(doctype: str, source_name: str, target_doc=None, return_agai
 				return
 
 			update_non_bundled_serial_nos(source_doc, target_doc, source_parent)
+
+	def has_complete_serial_batch_fields(source_doc):
+		if source_doc.serial_no:
+			return True
+
+		if not source_doc.batch_no:
+			return False
+
+		return not frappe.get_cached_value("Item", source_doc.item_code, "has_serial_no")
 
 	def update_non_bundled_serial_nos(source_doc, target_doc, source_parent):
 		from erpnext.stock.doctype.serial_no.serial_no import get_serial_nos
@@ -1170,7 +1180,12 @@ def make_return_doc(doctype: str, source_name: str, target_doc=None, return_agai
 			},
 			doctype + " Item": {
 				"doctype": doctype + " Item",
-				"field_map": {"serial_no": "serial_no", "batch_no": "batch_no", "bom": "bom"},
+				"field_map": {
+					"serial_no": "serial_no",
+					"batch_no": "batch_no",
+					"bom": "bom",
+					"allow_zero_valuation_rate": "allow_zero_valuation_rate",
+				},
 				"postprocess": update_item,
 				"condition": item_condition,
 			},

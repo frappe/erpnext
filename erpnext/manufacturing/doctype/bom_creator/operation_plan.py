@@ -33,7 +33,7 @@ class OperationPlan(BOMPlan):
 
 	@property
 	def produces_item_at_each_operation(self) -> bool:
-		return bool(self.formula)
+		return bool(self.formula) and not self.design.skip_semi_finished_goods
 
 	def validate(self):
 		self.set_operation_ids()
@@ -163,6 +163,26 @@ class OperationPlan(BOMPlan):
 
 		return problems
 
+	def validate_semi_finished_goods_are_used(self):
+		if not self.produces_item_at_each_operation:
+			return
+
+		used = {self.get_material_item(row) for row in self.design.materials if row.operation_id}
+		used.update(row.source.output_item for row in self.formula.get_stage_inputs())
+		problems = []
+		for operations in self.operations.values():
+			for row in operations[:-1]:
+				item_code = self.get_output_item(row, False)
+				if item_code and item_code not in used:
+					problems.append(
+						_(
+							"The operation {0} makes {1}, but no later operation uses it. Add {1} as a material to at least one operation after {0}, or clear its Semi-finished Good."
+						).format(bold(row.operation), bold(item_code))
+					)
+
+		if problems:
+			frappe.throw(problems, as_list=True)
+
 	def get_operation_problems(self, name: str, index: int, row, is_last: bool) -> list[str]:
 		step = _("{0} step {1} ({2})").format(name, index, row.operation)
 		problems = []
@@ -217,7 +237,10 @@ class OperationPlan(BOMPlan):
 		bom.update(
 			{
 				"with_operations": 1 if operations else 0,
-				"track_semi_finished_goods": 1 if operations and self.produces_item_at_each_operation else 0,
+				"track_semi_finished_goods": 1 if operations and self.formula else 0,
+				"skip_semi_finished_goods": 1
+				if operations and self.formula and self.design.skip_semi_finished_goods
+				else 0,
 			}
 		)
 
@@ -242,6 +265,9 @@ class OperationPlan(BOMPlan):
 				"backflush_based_on": "Material Transferred for Manufacture",
 			}
 		)
+		if not self.produces_item_at_each_operation:
+			return
+
 		positions = {cint(row.operation_id): index for index, row in enumerate(operations, start=1)}
 		for row in self.formula.get_stage_inputs():
 			bom.append(
@@ -272,7 +298,7 @@ class OperationPlan(BOMPlan):
 					"fg_warehouse": None if is_last else warehouse,
 				}
 			)
-		if self.produces_item_at_each_operation:
+		if self.produces_item_at_each_operation or (self.formula and is_last):
 			output_item = self.get_output_item(row, is_last)
 			operation.update(
 				{
@@ -302,7 +328,7 @@ class OperationPlan(BOMPlan):
 				}
 			)
 		operation_ids = [cint(operation.operation_id) for operation in operations]
-		if row.operation_id and self.produces_item_at_each_operation:
+		if row.operation_id and self.formula:
 			bom_item["operation_row_id"] = operation_ids.index(cint(row.operation_id)) + 1
 		elif row.operation_id:
 			bom_item["operation"] = operations[operation_ids.index(cint(row.operation_id))].operation

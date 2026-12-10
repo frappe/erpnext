@@ -23,7 +23,8 @@ erpnext.accounts.PurchaseInvoice = class PurchaseInvoice extends erpnext.buying.
 			});
 		}
 
-		this.frm.set_query("unrealized_profit_loss_account", function () {
+		// setup runs once per form, the query reads the company of the invoice open now
+		this.frm.set_query("unrealized_profit_loss_account", function (doc) {
 			return {
 				filters: {
 					company: doc.company,
@@ -33,7 +34,7 @@ erpnext.accounts.PurchaseInvoice = class PurchaseInvoice extends erpnext.buying.
 			};
 		});
 
-		this.frm.set_query("expense_account", "items", function () {
+		this.frm.set_query("expense_account", "items", function (doc) {
 			return {
 				query: "erpnext.controllers.queries.get_expense_account",
 				filters: {
@@ -412,19 +413,11 @@ erpnext.accounts.PurchaseInvoice = class PurchaseInvoice extends erpnext.buying.
 	credit_to() {
 		var me = this;
 		if (this.frm.doc.credit_to) {
-			me.frm.call({
-				method: "frappe.client.get_value",
-				args: {
-					doctype: "Account",
-					fieldname: "account_currency",
-					filters: { name: me.frm.doc.credit_to },
-				},
-				callback: function (r, rt) {
-					if (r.message) {
-						me.frm.set_value("party_account_currency", r.message.account_currency);
-						me.set_dynamic_labels();
-					}
-				},
+			frappe.db.get_value("Account", me.frm.doc.credit_to, "account_currency").then((r) => {
+				if (r.message.account_currency) {
+					me.frm.set_value("party_account_currency", r.message.account_currency);
+					me.set_dynamic_labels();
+				}
 			});
 		}
 	}

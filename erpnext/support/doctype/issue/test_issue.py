@@ -861,6 +861,45 @@ class TestIssue(TestSetUp):
 		self.assertEqual(issue.first_responded_on, frappe.flags.current_time)
 		self.assertEqual(issue.agreement_status, "Resolution Due")
 
+	def test_raised_by_defaults_to_session_user_email(self):
+		from frappe.core.doctype.user.test_user import test_user
+
+		with test_user(roles=["Support Team"], generated_id=True) as user, self.set_user(user.name):
+			issue = frappe.get_doc({"doctype": "Issue", "subject": "Raised by me"}).insert(
+				ignore_permissions=True
+			)
+
+		self.assertEqual(issue.raised_by, user.email)
+
+	def test_portal_user_with_generated_id_sees_and_changes_own_issues(self):
+		from frappe.core.doctype.user.test_user import test_user
+
+		from erpnext.support.doctype.issue.issue import get_issue_list
+
+		with test_user(roles=["Customer"], generated_id=True) as user:
+			issue = make_issue()
+			issue.db_set("raised_by", user.email)
+			issue = frappe.get_doc("Issue", issue.name)
+
+			with self.set_user(user.name):
+				self.assertIn(issue.name, [d.name for d in get_issue_list("Issue", None, None, 0, 500)])
+				self.assertTrue(frappe.has_website_permission(issue, "write"))
+
+	def test_raised_by_of_administrator_is_their_email(self):
+		issue = frappe.get_doc({"doctype": "Issue", "subject": "Raised by Administrator"}).insert()
+
+		self.assertEqual(issue.raised_by, frappe.utils.get_email_address("Administrator"))
+
+	def test_guest_keeps_the_raised_by_they_typed(self):
+		self.addCleanup(setattr, frappe.flags, "in_web_form", False)
+		frappe.flags.in_web_form = True
+		with self.set_user("Guest"):
+			issue = frappe.get_doc(
+				{"doctype": "Issue", "subject": "Raised by a guest", "raised_by": "visitor@example.com"}
+			).insert(ignore_permissions=True)
+
+		self.assertEqual(issue.raised_by, "visitor@example.com")
+
 
 class TestFirstResponseTime(TestSetUp):
 	# working hours used in all cases: Mon-Fri, 10am to 6pm

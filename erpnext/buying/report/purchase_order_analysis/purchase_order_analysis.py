@@ -92,6 +92,7 @@ def get_data(filters):
 			po.set_warehouse.as_("warehouse"),
 			po.company,
 			po_item.name,
+			po_item.closed,
 		)
 		.where((po_item.parent == po.name) & (po.status.notin(("Stopped", "On Hold"))) & (po.docstatus == 1))
 		.where(po.company == filters.get("company"))
@@ -179,7 +180,7 @@ def prepare_data(data, filters):
 
 	for row in data:
 		row["qty_to_bill"] = flt(row["qty"]) - flt(row["billed_qty"])
-		if row["status"] == "Closed":
+		if row["status"] == "Closed" or row["closed"]:
 			row.update(pending_qty=0, qty_to_bill=0, pending_amount=0)
 
 		completed += row["billed_amount"]

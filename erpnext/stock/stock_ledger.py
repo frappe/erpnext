@@ -31,6 +31,8 @@ from frappe.utils import (
 import erpnext
 from erpnext.stock.doctype.bin.bin import update_bin_columns, update_qty_from_sle
 from erpnext.stock.doctype.inventory_dimension.inventory_dimension import get_inventory_dimensions
+from erpnext.stock.doctype.serial_and_batch_bundle.services.valuation import save_entry_rates
+from erpnext.stock.doctype.stock_entry.services.carried_cost import CarriedCost, get_carrying_entries
 from erpnext.stock.utils import (
 	_get_stock_balance,
 	get_combine_datetime,
@@ -1079,8 +1081,6 @@ class update_entries_after:
 				continue
 
 			i += 1
-			self.prepare_item_wh_for_entry(queued_sle)
-
 			sle = self.get_sle_to_repost(queued_sle)
 			if not sle:
 				# the entry was cancelled or deleted after it was queued, so it must not be
@@ -1091,6 +1091,8 @@ class update_entries_after:
 				)
 				continue
 
+			self.prepare_item_wh_for_entry(queued_sle)
+
 			saved_balance = frappe._dict({field: sle.get(field) for field in BALANCE_FIELDS})
 			self.repost_stock_ledger_entry(sle)
 
@@ -1099,6 +1101,9 @@ class update_entries_after:
 
 			if sle.dependant_sle_voucher_detail_no:
 				self.include_dependant_sle_in_reposting(sle)
+				self.update_item_wh_wise_last_posted_sle(sle)
+			elif self.is_carried_consumption(sle):
+				self.include_carrying_entries_in_reposting(sle)
 				self.update_item_wh_wise_last_posted_sle(sle)
 
 			if self.is_settled(sle, saved_balance):
@@ -1327,6 +1332,39 @@ class update_entries_after:
 		if sle.voucher_type == "Subcontracting Receipt":
 			dependant_sles += self.get_secondary_item_sles_of_receipt(sle)
 
+		self.queue_dependant_sles(dependant_sles, produced_by_manufacture)
+
+	@staticmethod
+	def is_carried_consumption(sle):
+		return (
+			sle.voucher_type == "Stock Entry"
+			and flt(sle.actual_qty) < 0
+			and frappe.db.get_value("Stock Entry", sle.voucher_no, "purpose", cache=True)
+			== "Material Consumption for Manufacture"
+		)
+
+	def include_carrying_entries_in_reposting(self, sle):
+		if carrying_entries := get_carrying_entries(sle.voucher_no):
+			dependant_sles = frappe.get_all(
+				"Stock Ledger Entry",
+				filters={
+					"voucher_type": "Stock Entry",
+					"voucher_no": ("in", carrying_entries),
+					"actual_qty": (">", 0),
+					"is_cancelled": 0,
+				},
+				fields=[
+					"item_code",
+					"warehouse",
+					"posting_date",
+					"posting_time",
+					"posting_datetime",
+					"creation",
+				],
+			)
+			self.queue_dependant_sles(dependant_sles)
+
+	def queue_dependant_sles(self, dependant_sles, produced_by_manufacture=False):
 		for depend_sle in dependant_sles:
 			item_wh_key = self.mark_walk_start(depend_sle)
 			if item_wh_key in self.distinct_dependant_item_wh:
@@ -1387,6 +1425,8 @@ class update_entries_after:
 		if not frappe.in_test:
 			# To maintain the state of the reposting, so if timeout happens, it can be resumed from the last posted voucher
 			frappe.db.commit()  # nosemgrep
+			# the commit released the prefetched rows' locks, so they may be cancelled now
+			self._sle_batch = {}
 
 		release_reposting_memory()
 
@@ -1965,6 +2005,11 @@ class update_entries_after:
 			return True
 
 	def get_dynamic_incoming_outgoing_rate(self, sle):
+		if sle.voucher_type == "Stock Entry" and flt(sle.actual_qty) < 0:
+			# the ledger values it; a stored rate is left over from an old Recalculate Valuation Rate repost
+			sle.outgoing_rate = 0.0
+			return
+
 		# Get updated incoming/outgoing rate from transaction
 		if (
 			sle.recalculate_rate
@@ -2026,9 +2071,11 @@ class update_entries_after:
 
 	def update_bundle_rate(self, bundle, rate):
 		"""Write the rate onto the bundle, so later withdrawals of its serials and batches take the same value."""
-		for entry in bundle.entries:
-			if entry.incoming_rate != rate:
-				entry.db_set({"incoming_rate": rate, "stock_value_difference": flt(entry.qty) * rate})
+		changed = [entry for entry in bundle.entries if entry.incoming_rate != rate]
+		for entry in changed:
+			entry.incoming_rate, entry.stock_value_difference = rate, flt(entry.qty) * rate
+
+		save_entry_rates(changed)
 
 		bundle.calculate_qty_and_amount(save=True)
 
@@ -2319,6 +2366,8 @@ class update_entries_after:
 		stock_entry.flags.via_repost = True
 		stock_entry.calculate_rate_and_amount(reset_outgoing_rate=False, raise_error_if_no_rate=False)
 		stock_entry.db_update()
+		if CarriedCost(stock_entry).has_carried_cost:
+			stock_entry.update_child_table("additional_costs")
 		update_additional_cost_rows = bool(stock_entry.get("additional_costs"))
 		for d in stock_entry.items:
 			# Additional costs are redistributed across all incoming rows.
@@ -2744,6 +2793,9 @@ def get_sle_against_current_voucher(kwargs):
 
 	if not kwargs.get("cancelled"):
 		query = query.where(doctype.creation == kwargs.creation)
+
+	if frappe.db.db_type == "mariadb":
+		query = query.force_index("item_code_warehouse_posting_datetime_creation_index")
 
 	return query.run(as_dict=True)
 
@@ -3369,9 +3421,8 @@ def get_next_stock_reco(kwargs):
 		.limit(1)
 	)
 
-	# The caller's UPDATE shifts the latest committed rows, so find the bounding reco among them too.
 	if frappe.db.db_type == "mariadb":
-		query = query.for_update()
+		query = query.force_index("item_code_warehouse_posting_datetime_creation_index").for_update()
 
 	next_reco = query.run(as_dict=True)
 	if next_reco and is_batch_reco(next_reco[0]):
@@ -3626,7 +3677,7 @@ def get_landed_cost_rate(child_doctype, voucher_detail_no, stock_qty) -> float:
 
 
 def is_internal_transfer(sle):
-	data = frappe.get_cached_value(
+	data = frappe.db.get_value(
 		sle.voucher_type,
 		sle.voucher_no,
 		["is_internal_supplier", "represents_company", "company"],

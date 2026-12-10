@@ -8,12 +8,13 @@ import frappe
 from frappe import _, scrub
 from frappe.model.document import Document, bulk_insert
 from frappe.query_builder import functions
-from frappe.utils import cint, flt, get_link_to_form, round_based_on_smallest_currency_fraction
+from frappe.utils import cint, flt, get_link_to_form, round_based_on_smallest_currency_fraction, rounded
 
 import erpnext
 from erpnext.accounts.doctype.journal_entry.journal_entry import get_exchange_rate
 from erpnext.accounts.doctype.pricing_rule.pricing_rule import apply_pricing_rule_margin
 from erpnext.accounts.doctype.pricing_rule.utils import get_applied_pricing_rules
+from erpnext.accounts.doctype.shipping_rule.shipping_rule import remove_shipping_charges
 from erpnext.buying.doctype.buying_settings.buying_settings import (
 	get_billed_qty,
 	get_billed_stock_qty,
@@ -544,15 +545,21 @@ class calculate_taxes_and_totals:
 		self.doc.round_floats_in(self.doc, ["total", "base_total", "net_total", "base_net_total"])
 
 	def calculate_shipping_charges(self):
+		if not hasattr(self.doc, "shipping_rule"):
+			return
+
+		if not self.doc.shipping_rule:
+			if remove_shipping_charges(self.doc):
+				self.calculate_discounted_totals()
+			return
+
 		# Do not apply shipping rule for POS
 		if self.doc.get("is_pos"):
 			return
 
-		if hasattr(self.doc, "shipping_rule") and self.doc.shipping_rule:
-			shipping_rule = frappe.get_doc("Shipping Rule", self.doc.shipping_rule)
-			shipping_rule.apply(self.doc)
-
-			self.calculate_discounted_totals()
+		shipping_rule = frappe.get_doc("Shipping Rule", self.doc.shipping_rule)
+		shipping_rule.apply(self.doc)
+		self.calculate_discounted_totals()
 
 	def calculate_taxes(self):
 		# reset value from earlier calculations
@@ -867,8 +874,8 @@ class calculate_taxes_and_totals:
 
 	def round_off_totals(self, tax):
 		if tax.account_head in frappe.flags.round_off_applicable_accounts:
-			tax.tax_amount = round(tax.tax_amount, 0)
-			tax.tax_amount_after_discount_amount = round(tax.tax_amount_after_discount_amount, 0)
+			tax.tax_amount = rounded(tax.tax_amount)
+			tax.tax_amount_after_discount_amount = rounded(tax.tax_amount_after_discount_amount)
 
 		tax.tax_amount = flt(tax.tax_amount, tax.precision("tax_amount"))
 		tax.net_amount = flt(tax.net_amount, tax.precision("net_amount"))
@@ -879,8 +886,8 @@ class calculate_taxes_and_totals:
 	def round_off_base_values(self, tax):
 		# Round off to nearest integer based on regional settings
 		if tax.account_head in frappe.flags.round_off_applicable_accounts:
-			tax.base_tax_amount = round(tax.base_tax_amount, 0)
-			tax.base_tax_amount_after_discount_amount = round(tax.base_tax_amount_after_discount_amount, 0)
+			tax.base_tax_amount = rounded(tax.base_tax_amount)
+			tax.base_tax_amount_after_discount_amount = rounded(tax.base_tax_amount_after_discount_amount)
 
 	@deprecated(
 		f"{__name__}.calculate_taxes_and_totals.manipulate_grand_total_for_inclusive_tax",
@@ -893,6 +900,10 @@ class calculate_taxes_and_totals:
 		return self.adjust_grand_total_for_inclusive_tax()
 
 	def adjust_grand_total_for_inclusive_tax(self):
+		# a net total discount also lowers the tax, so the inclusive total has nothing to match
+		if self.discount_amount_applied and self.doc.apply_discount_on == "Net Total":
+			return
+
 		# if any inclusive taxes and diff
 		if self.doc.get("taxes") and any(cint(t.included_in_print_rate) for t in self.doc.get("taxes")):
 			last_tax = self.doc.get("taxes")[-1]
@@ -1172,11 +1183,14 @@ class calculate_taxes_and_totals:
 				update_actual_tax_dict(tax, tax.tax_amount)
 				continue
 
-			if not tax.row_id:
-				continue
+			# record every row: a Previous Row Total row can refer to any row whose
+			# running total holds an actual charge
+			base_row = None
+			if tax.charge_type in ["On Previous Row Amount", "On Previous Row Total"]:
+				base_row = actual_taxes_dict.get(cint(tax.row_id))
 
-			base_row = actual_taxes_dict.get(int(tax.row_id))
 			if not base_row:
+				update_actual_tax_dict(tax, 0)
 				continue
 
 			base_tax_amount = (

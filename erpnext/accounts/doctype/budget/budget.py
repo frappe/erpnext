@@ -11,6 +11,7 @@ from frappe.utils import add_months, flt, fmt_money, get_last_day, getdate
 from frappe.utils.data import get_first_day
 from pypika.terms import ExistsCriterion
 
+from erpnext.accounts.default_accounts import COST_OF_GOODS_SOLD, get_default_account
 from erpnext.accounts.doctype.accounting_dimension.accounting_dimension import (
 	get_accounting_dimensions,
 )
@@ -23,6 +24,32 @@ class BudgetError(frappe.ValidationError):
 
 class DuplicateBudgetError(frappe.ValidationError):
 	pass
+
+
+class BudgetCheckConflictError(frappe.QueryDeadlockError, frappe.RetryBackgroundJobError):
+	# Frappe v15 and v16 do not set this on QueryDeadlockError
+	http_status_code = 508
+
+
+# A category that does not apply still has hidden actions, which are often Stop by default.
+CATEGORY_ACTION_FIELDS = {
+	"applicable_on_material_request": (
+		"action_if_annual_budget_exceeded_on_mr",
+		"action_if_accumulated_monthly_budget_exceeded_on_mr",
+	),
+	"applicable_on_purchase_order": (
+		"action_if_annual_budget_exceeded_on_po",
+		"action_if_accumulated_monthly_budget_exceeded_on_po",
+	),
+	"applicable_on_booking_actual_expenses": (
+		"action_if_annual_budget_exceeded",
+		"action_if_accumulated_monthly_budget_exceeded",
+	),
+	"applicable_on_cumulative_expense": (
+		"action_if_annual_exceeded_on_cumulative_expense",
+		"action_if_accumulated_monthly_exceeded_on_cumulative_expense",
+	),
+}
 
 
 class Budget(Document):
@@ -56,6 +83,7 @@ class Budget(Document):
 		budget_distribution_total: DF.Currency
 		budget_end_date: DF.Date | None
 		budget_start_date: DF.Date | None
+		commitment_version: DF.Int
 		company: DF.Link
 		cost_center: DF.Link | None
 		distribute_equally: DF.Check
@@ -235,6 +263,15 @@ class Budget(Document):
 	def before_save(self):
 		self.allocate_budget()
 		self.budget_distribution_total = sum(flt(row.amount) for row in self.budget_distribution)
+
+	def before_update_after_submit(self):
+		self.keep_commitment_version()
+
+	def before_cancel(self):
+		self.keep_commitment_version()
+
+	def keep_commitment_version(self):
+		self.commitment_version = self.get_doc_before_save().commitment_version
 
 	def on_update(self):
 		self.validate_distribution_totals()
@@ -498,6 +535,7 @@ def validate_expense_against_budget(params, expense_amount=0):
 
 
 def validate_budget_records(params, budget_records, expense_amount):
+	claim_budgets([budget for budget in budget_records if "Stop" in get_actions(params, budget)])
 	for budget in budget_records:
 		if flt(budget.budget_amount):
 			yearly_action, monthly_action = get_actions(params, budget)
@@ -535,6 +573,37 @@ def validate_budget_records(params, budget_records, expense_amount):
 					budget.budget_against,
 					expense_amount,
 				)
+
+
+def claim_budgets(budget_rows: list) -> None:
+	if not budget_rows:
+		return
+
+	# A row lock does not refresh the snapshot that the spend queries read, so compare versions.
+	filters = {"name": ("in", {row.name for row in budget_rows})}
+	fields = ["name", "commitment_version"]
+	snapshot = dict(frappe.db.get_values("Budget", filters, fields, order_by="name"))
+	locked = dict(frappe.db.get_values("Budget", filters, fields, order_by="name", for_update=True))
+	changed = [name for name, version in snapshot.items() if locked.get(name) != version]
+	if changed:
+		raise BudgetCheckConflictError(
+			_("Another transaction changed the committed amount of Budget {0}. Please try again.").format(
+				", ".join(changed)
+			)
+		)
+
+	frappe.db.bulk_update(
+		"Budget",
+		{name: {"commitment_version": version + 1} for name, version in locked.items()},
+		update_modified=False,
+	)
+
+
+def has_stop_action(budget) -> bool:
+	return any(
+		budget.get(applicable) and "Stop" in (budget.get(field) for field in action_fields)
+		for applicable, action_fields in CATEGORY_ACTION_FIELDS.items()
+	)
 
 
 def compare_expense_with_budget(params, budget_amount, action_for, action, budget_against, amount=0):
@@ -862,9 +931,9 @@ def get_expense_cost_center(doctype, params):
 			["buying_cost_center", "expense_account"],
 		)
 	else:
-		return frappe.db.get_value(
-			doctype, params.get(frappe.scrub(doctype)), ["cost_center", "default_expense_account"]
-		)
+		company = params.get("company")
+		cost_center = frappe.db.get_value("Company", company, "cost_center")
+		return cost_center, get_default_account(company, COST_OF_GOODS_SOLD)
 
 
 def get_fiscal_year_date_range(from_fiscal_year, to_fiscal_year):

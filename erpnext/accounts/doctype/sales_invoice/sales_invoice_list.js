@@ -29,7 +29,7 @@ frappe.listview_settings["Sales Invoice"] = {
 			"Internal Transfer": "darkgrey",
 		};
 
-		return [__(doc.status), status_colors[doc.status], "status,=," + doc.status];
+		return [__(doc.status, null, "Sales Invoice"), status_colors[doc.status], "status,=," + doc.status];
 	},
 	right_column: "grand_total",
 

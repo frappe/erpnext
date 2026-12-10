@@ -227,7 +227,9 @@ class SerialBatchCreation:
 			and len(self.get("batches")) == 1
 		):
 			# If only one batch is available and no serial no is available
-			kwargs["batches"] = next(iter(self.get("batches").keys()))
+			kwargs["batches"] = list(self.get("batches"))
+			# a Stock Entry checks the expiry of its batches by purpose
+			kwargs["include_expired_batches"] = self.get("voucher_type") == "Stock Entry"
 			self.serial_nos = get_serial_nos_for_outward(kwargs)
 		elif self.has_serial_no and not self.get("serial_nos"):
 			self.serial_nos = get_serial_nos_for_outward(kwargs)

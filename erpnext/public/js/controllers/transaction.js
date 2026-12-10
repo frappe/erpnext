@@ -1011,26 +1011,7 @@ erpnext.TransactionController = class TransactionController extends erpnext.taxe
 		var item = frappe.get_doc(cdt, cdn);
 		frappe.model.round_floats_in(item, ["price_list_rate", "discount_percentage"]);
 
-		// check if child doctype is Sales Order Item/Quotation Item and calculate the rate
-		if (
-			(in_list([
-				"Quotation Item",
-				"Sales Order Item",
-				"Delivery Note Item",
-				"Sales Invoice Item",
-				"POS Invoice Item",
-				"Purchase Invoice Item",
-				"Purchase Order Item",
-				"Purchase Receipt Item",
-			]),
-			cdt)
-		)
-			this.apply_pricing_rule_on_item(item);
-		else
-			item.rate = flt(
-				item.price_list_rate * (1 - item.discount_percentage / 100.0),
-				precision("rate", item)
-			);
+		this.apply_pricing_rule_on_item(item);
 
 		// the rate trigger does not run when the rate is unchanged
 		this.set_gross_profit(item);
@@ -1321,19 +1302,10 @@ erpnext.TransactionController = class TransactionController extends erpnext.taxe
 				party_name = me.frm.doc[party_type.toLowerCase()];
 			}
 			if (party_name) {
-				frappe.call({
-					method: "frappe.client.get_value",
-					type: "GET",
-					args: {
-						doctype: party_type,
-						filters: { name: party_name },
-						fieldname: "default_currency",
-					},
-					callback: function (r) {
-						if (r.message) {
-							set_currency(r.message.default_currency);
-						}
-					},
+				frappe.db.get_value(party_type, party_name, "default_currency").then((r) => {
+					// a select-only user gets no default_currency; keep the currency then
+					const can_read = "default_currency" in r.message;
+					set_currency(can_read ? r.message.default_currency : me.frm.doc.currency);
 				});
 			} else {
 				set_currency();
@@ -1688,7 +1660,8 @@ erpnext.TransactionController = class TransactionController extends erpnext.taxe
 
 	shipping_rule() {
 		var me = this;
-		if (this.frm.doc.shipping_rule) {
+		// with no rule, the server removes the row the previous rule added
+		if (this.frm.doc.shipping_rule || this.frm.doc.taxes?.some((tax) => tax.set_by_shipping_rule)) {
 			return this.frm
 				.call({
 					doc: this.frm.doc,
@@ -2491,23 +2464,6 @@ erpnext.TransactionController = class TransactionController extends erpnext.taxe
 					discount_percentage: d.discount_percentage,
 					discount_amount: d.discount_amount,
 				});
-
-				// if doctype is Quotation Item / Sales Order Iten then add Margin Type and rate in item_list
-				if (
-					(in_list([
-						"Quotation Item",
-						"Sales Order Item",
-						"Delivery Note Item",
-						"Sales Invoice Item",
-						"Purchase Invoice Item",
-						"Purchase Order Item",
-						"Purchase Receipt Item",
-					]),
-					d.doctype)
-				) {
-					item_list[0]["margin_type"] = d.margin_type;
-					item_list[0]["margin_rate_or_amount"] = d.margin_rate_or_amount;
-				}
 			}
 		};
 
@@ -2844,16 +2800,9 @@ erpnext.TransactionController = class TransactionController extends erpnext.taxe
 								tax.cost_center = me.frm.doc.cost_center;
 							}
 						});
-						if (me.frm.doc.shipping_rule && me.frm.doc.taxes) {
-							for (let tax of taxes) {
-								me.frm.add_child("taxes", tax);
-							}
-
-							refresh_field("taxes");
-						} else {
-							me.frm.set_value("taxes", taxes);
-							me.refresh_item_tax_rates();
-						}
+						// the server re-adds the shipping row after the template rows
+						me.frm.set_value("taxes", taxes);
+						me.refresh_item_tax_rates();
 					}
 				},
 			});
@@ -2890,7 +2839,7 @@ erpnext.TransactionController = class TransactionController extends erpnext.taxe
 		if (item_codes.length) {
 			return this.frm.call({
 				method: "erpnext.stock.get_item_details.get_item_tax_info",
-				type: "GET",
+				type: "QUERY",
 				args: {
 					doc: me.frm.doc,
 					tax_category: cstr(me.frm.doc.tax_category),
@@ -2933,11 +2882,15 @@ erpnext.TransactionController = class TransactionController extends erpnext.taxe
 
 		return Promise.all(
 			templates.map((tax_template) =>
-				frappe.xcall("erpnext.stock.get_item_details.get_item_tax_map", {
-					doc,
-					tax_template,
-					as_json: true,
-				})
+				frappe.xcall(
+					"erpnext.stock.get_item_details.get_item_tax_map",
+					{
+						doc,
+						tax_template,
+						as_json: true,
+					},
+					"QUERY"
+				)
 			)
 		)
 			.then((item_tax_rates) => {
@@ -2961,7 +2914,7 @@ erpnext.TransactionController = class TransactionController extends erpnext.taxe
 		if (item.item_tax_template) {
 			return this.frm.call({
 				method: "erpnext.stock.get_item_details.get_item_tax_map",
-				type: "GET",
+				type: "QUERY",
 				args: {
 					doc: me.frm.doc,
 					tax_template: item.item_tax_template,
@@ -3249,7 +3202,7 @@ erpnext.TransactionController = class TransactionController extends erpnext.taxe
 
 		frappe.call({
 			method: "erpnext.controllers.stock_controller.check_item_quality_inspection",
-			type: "GET",
+			type: "QUERY",
 			args: {
 				doctype: this.frm.doc.doctype,
 				docstatus: this.frm.doc.docstatus,
@@ -3665,7 +3618,7 @@ erpnext.apply_putaway_rule = (frm, purpose = null) => {
 
 	frappe.call({
 		method: "erpnext.stock.doctype.putaway_rule.putaway_rule.apply_putaway_rule",
-		type: "GET",
+		type: "QUERY",
 		args: {
 			doctype: frm.doctype,
 			items: frm.doc.items,

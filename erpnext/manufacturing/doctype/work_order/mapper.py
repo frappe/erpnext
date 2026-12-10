@@ -321,7 +321,9 @@ def get_pending_consumption_qty_based_on_bom(work_order):
 		(material.left_qty * flt(work_order.qty) / material.required_qty for material in materials.values()),
 		default=0,
 	)
-	pending_to_produce = flt(work_order.qty) - flt(work_order.produced_qty) - flt(work_order.process_loss_qty)
+	pending_to_produce = (
+		work_order.target_qty - flt(work_order.produced_qty) - flt(work_order.process_loss_qty)
+	)
 	# round down, so the proposal never needs more than is left
 	step = 10 ** work_order.precision("qty")
 	return max(math.floor(flt(min(left_for_qty, pending_to_produce) * step, 9)) / step, 0)
@@ -381,8 +383,9 @@ def _set_stock_entry_warehouses(stock_entry, work_order, purpose, target_warehou
 	if purpose == "Material Transfer for Manufacture":
 		stock_entry.to_warehouse = wip_warehouse
 	else:
-		skip = work_order.skip_transfer and not work_order.from_wip_warehouse
-		stock_entry.from_warehouse = work_order.source_warehouse if skip else wip_warehouse
+		stock_entry.from_warehouse = (
+			wip_warehouse if work_order.uses_wip_warehouse else work_order.source_warehouse
+		)
 		stock_entry.to_warehouse = work_order.fg_warehouse
 		if work_order.bom_no:
 			stock_entry.inspection_required = frappe.db.get_value(
@@ -546,7 +549,7 @@ def get_operation_target_qty(work_order, operation):
 
 
 def split_qty_based_on_batch_size(wo_doc, row, qty):
-	if not cint(frappe.db.get_value("Operation", row.operation, "create_job_card_based_on_batch_size")):
+	if not cint(frappe.get_cached_value("Operation", row.operation, "create_job_card_based_on_batch_size")):
 		row.batch_size = row.get("qty") or get_operation_qty(wo_doc, row)
 
 	row.job_card_qty = row.batch_size
@@ -661,10 +664,9 @@ def _job_card_core_values(work_order, row, qty):
 
 
 def _job_card_warehouse_values(work_order, row, qty):
-	moves_material = not work_order.skip_transfer or work_order.from_wip_warehouse
-	if work_order.track_semi_finished_goods and moves_material and row.get("wip_warehouse"):
+	if work_order.track_semi_finished_goods and work_order.uses_wip_warehouse and row.get("wip_warehouse"):
 		wip_warehouse = row.get("wip_warehouse")
-	elif not work_order.skip_transfer or work_order.from_wip_warehouse:
+	elif work_order.uses_wip_warehouse:
 		wip_warehouse = work_order.wip_warehouse or row.get("wip_warehouse")
 	else:
 		wip_warehouse = work_order.source_warehouse or row.get("source_warehouse")

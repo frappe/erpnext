@@ -367,7 +367,8 @@ class Dunning(AccountsController):
 				["Dunning", "posting_date", ">", self.posting_date],
 				["Dunning", "creation", ">", self.creation],
 			],
-			fields=["name"],
+			# creation is selected so postgres keeps the default oldest-first order under DISTINCT
+			fields=["name", "creation"],
 			distinct=True,
 		):
 			successor = frappe.get_doc("Dunning", row.name)

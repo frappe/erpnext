@@ -12,6 +12,7 @@ from frappe.utils import cint, flt, formatdate, get_link_to_form
 from frappe.utils.data import comma_and
 
 import erpnext
+from erpnext.accounts.default_accounts import WRITE_OFF, get_default_account
 from erpnext.accounts.deferred_revenue import (
 	validate_deferred_revenue_return_cancellation,
 	validate_service_stop_date,
@@ -314,6 +315,7 @@ class SalesInvoice(SellingController):
 			self.is_consolidated = 0
 
 		self.validate_auto_set_posting_time()
+		self.unlink_rate_adjustment_from_orders()
 		super().validate()
 
 		self.is_subcontracted()
@@ -405,6 +407,7 @@ class SalesInvoice(SellingController):
 
 		POSService(self).allow_write_off_only_on_pos()
 		self.reset_default_field_value("set_warehouse", "items", "warehouse")
+		self.reset_default_field_value("set_target_warehouse", "items", "target_warehouse")
 		self.validate_subcontracted_sales_order()
 		self.validate_scio_self_rm_qty()
 		pre_submit_validation(self, check_prev_docstatus=True, check_credit_limit=True)
@@ -884,6 +887,16 @@ class SalesInvoice(SellingController):
 				[["Sales Order", "sales_order", "so_detail"], ["Delivery Note", "delivery_note", "dn_detail"]]
 			)
 
+	def unlink_rate_adjustment_from_orders(self):
+		"""A rate adjustment re-prices billed rows, so it must not bill their orders or delivery notes again."""
+		if not self.is_debit_note or self.is_return:
+			return
+
+		self.set_po_nos(for_validate=True)
+		self.has_subcontracted = 0
+		for d in self.items:
+			d.sales_order = d.so_detail = d.delivery_note = d.dn_detail = d.scio_detail = None
+
 	def validate_closed_delivery_notes(self):
 		delivery_notes = {d.delivery_note for d in self.items if d.delivery_note}
 		if self.is_return or not delivery_notes:
@@ -1070,7 +1083,7 @@ class SalesInvoice(SellingController):
 
 	def validate_write_off_account(self):
 		if flt(self.write_off_amount) and not self.write_off_account:
-			self.write_off_account = frappe.get_cached_value("Company", self.company, "write_off_account")
+			self.write_off_account = get_default_account(self.company, WRITE_OFF)
 
 		if flt(self.write_off_amount) and not self.write_off_account:
 			msgprint(_("Please enter Write Off Account"), raise_exception=1)
@@ -1307,8 +1320,12 @@ class SalesInvoice(SellingController):
 			self.repost_accounting_entries()
 
 	def counts_coupon_use(self):
-		# Returns and POS consolidation do not redeem the coupon again.
-		if self.is_return or (self.doctype == "Sales Invoice" and self.is_consolidated):
+		# Returns, rate adjustments and POS consolidation do not redeem the coupon again.
+		if (
+			self.is_return
+			or self.get("is_debit_note")
+			or (self.doctype == "Sales Invoice" and self.is_consolidated)
+		):
 			return False
 
 		if not self.items or any(
@@ -1383,7 +1400,7 @@ def get_loyalty_programs(customer: str) -> list:
 	from .services.loyalty import get_loyalty_programs as _get
 
 	frappe.has_permission("Customer", "read", customer, throw=True)
-	return _get(customer, set_single_program=frappe.has_permission("Customer", "write", customer))
+	return _get(customer)
 
 
 def check_if_return_invoice_linked_with_payment_entry(self):

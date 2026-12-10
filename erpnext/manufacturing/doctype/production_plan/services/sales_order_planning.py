@@ -285,11 +285,19 @@ class SalesOrderSourcingService:
 		}
 
 	def _apply_combined_refs(self, refs):
+		"""Clear the Sales Order and add references only on rows that combine several order lines."""
+		combined = {
+			bom_no: ref
+			for bom_no, ref in refs.items()
+			if len({detail["sales_order_item"] for detail in ref["so_details"]}) > 1
+		}
 		for po_item in self.doc.po_items:
-			po_item.planned_qty = refs[po_item.bom_no]["qty"]
-			po_item.pending_qty = refs[po_item.bom_no]["qty"]
-			po_item.sales_order = ""
-		self.add_pp_ref(refs)
+			ref = refs[po_item.bom_no]
+			po_item.planned_qty = ref["qty"]
+			po_item.pending_qty = ref["qty"]
+			if po_item.bom_no in combined:
+				po_item.sales_order = ""
+		self.add_pp_ref(combined)
 
 	def add_pp_ref(self, refs):
 		for bom_no in refs:
@@ -340,7 +348,9 @@ def _set_so_item_pending_qty(items):
 			item.reserved_work_order_output_qty
 		)
 		pending_qty = flt(item.qty) - max(item.work_order_qty, delivered_or_reserved_qty, 0)
-		item.pending_qty = flt(min(pending_qty, flt(item.qty) - flt(item.production_plan_qty)), precision)
+		item.pending_qty = flt(
+			max(min(pending_qty, flt(item.qty) - flt(item.production_plan_qty)), 0), precision
+		)
 
 
 def _set_packed_item_pending_qty(items):

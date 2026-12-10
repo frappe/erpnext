@@ -10,6 +10,7 @@ from frappe.query_builder import Order
 from frappe.query_builder.functions import Min, Sum
 from frappe.utils import cint, escape_html, flt, get_link_to_form, nowtime
 
+from erpnext.accounts.default_accounts import INCOME, get_default_account
 from erpnext.accounts.party import render_address
 from erpnext.accounts.services.taxes import _get_taxes_and_charges
 from erpnext.controllers.sales_and_purchase_return import get_rate_for_return, is_batch_expired
@@ -194,12 +195,14 @@ class SellingController(StockController):
 				party_address=self.customer_address,
 				shipping_address=self.shipping_address_name,
 				company_address=self.get("company_address"),
+				contact_person=self.get("contact_person"),
 			)
 			if not self.meta.get_field("sales_team"):
 				party_details.pop("sales_team")
 			if self.get("sales_partner"):
 				party_details.pop("commission_rate", None)
 			self.update_if_missing(party_details)
+			self.set_contact_details()
 
 		elif lead:
 			from erpnext.crm.doctype.lead.lead import get_lead_details
@@ -228,22 +231,6 @@ class SellingController(StockController):
 			self.company_contact_person = frappe.get_cached_value(
 				"Company", self.company, "default_sales_contact"
 			)
-
-	def remove_shipping_charge(self):
-		if self.shipping_rule:
-			shipping_rule = frappe.get_last_doc("Shipping Rule", self.shipping_rule)
-			existing_shipping_charge = self.get(
-				"taxes",
-				{
-					"doctype": "Sales Taxes and Charges",
-					"charge_type": "Actual",
-					"account_head": shipping_rule.account,
-					"cost_center": shipping_rule.cost_center,
-				},
-			)
-			if existing_shipping_charge:
-				self.get("taxes").remove(existing_shipping_charge[-1])
-				self.calculate_taxes_and_totals()
 
 	def set_total_in_words(self):
 		from frappe.utils import money_in_words
@@ -396,7 +383,7 @@ class SellingController(StockController):
 			if name:
 				sources.setdefault(doctype, set()).add(name)
 
-		if self.get("is_return"):
+		if self.get("is_return") or self.get("is_debit_note"):
 			add(self.doctype, self.get("return_against"))
 		add(self.doctype, self.get("amended_from"))
 
@@ -770,6 +757,10 @@ class SellingController(StockController):
 				# set incoming rate as zero for stand-lone credit note with expired batch
 				d.incoming_rate = 0
 
+			elif is_standalone and d.get("allow_zero_valuation_rate") and not d.incoming_rate:
+				# stand-alone credit note received at zero value on purpose
+				d.incoming_rate = 0
+
 			elif not self.get("return_against") or (
 				get_valuation_method(d.item_code, self.company) == "Moving Average"
 				and self.get("is_return")
@@ -787,7 +778,7 @@ class SellingController(StockController):
 
 				if (
 					not d.incoming_rate
-					or (self.is_new() and not is_standalone)
+					or ((self.is_new() or self.docstatus == 1) and not is_standalone)
 					or self.is_internal_transfer()
 					or (
 						get_valuation_method(d.item_code, self.company) == "Moving Average"
@@ -1052,7 +1043,7 @@ class SellingController(StockController):
 		check_list, chk_dupl_itm = [], []
 		if cint(frappe.get_single_value("Selling Settings", "allow_multiple_items")):
 			return
-		if self.doctype == "Sales Invoice" and self.is_consolidated:
+		if self.doctype == "Sales Invoice" and (self.is_consolidated or self.is_debit_note):
 			return
 		if self.doctype == "POS Invoice":
 			return
@@ -1126,7 +1117,7 @@ class SellingController(StockController):
 		if not self.get("is_internal_customer") and any(d.get("target_warehouse") for d in items):
 			msg = _("Target Warehouse is set for some items but the customer is not an internal customer.")
 			msg += " " + _("This {0} will be treated as material transfer.").format(_(self.doctype))
-			frappe.msgprint(msg, title="Internal Transfer", alert=True)
+			frappe.msgprint(msg, alert=True)
 
 	def validate_items(self):
 		# validate items to see if they have is_sales_item enabled
@@ -1408,7 +1399,7 @@ def set_default_income_account_for_item(obj):
 	Args:
 	    obj: Transaction document containing items table with income_account field
 	"""
-	company_default = frappe.get_cached_value("Company", obj.company, "default_income_account")
+	company_default = get_default_account(obj.company, INCOME)
 	for d in sorted(obj.get("items", default=[]), key=lambda row: row.item_code or ""):
 		income_account = getattr(d, "income_account", None)
 		if d.item_code and income_account and income_account != company_default:

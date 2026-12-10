@@ -26,6 +26,7 @@ from erpnext.stock.serial_batch_bundle.availability.batches import get_auto_batc
 from erpnext.stock.serial_batch_identity import SerialBatchIdentity, SerialBatchNotFoundError
 from erpnext.stock.utils import get_combine_datetime
 
+from .carried_cost import is_skipped_step_consumption, validate_consumption_cancel
 from .serial_batch import create_serial_and_batch_bundle
 from .stock_entry_base import BaseStockEntry
 
@@ -759,7 +760,7 @@ class ManufactureStockEntry(BaseManufactureStockEntry):
 		return ceil_qty_if_uom_has_whole_number(qty_per_unit * flt(self.doc.fg_completed_qty), row.stock_uom)
 
 	def _resolve_rm_warehouse(self, row):
-		if self.wo_doc and self.wo_doc.skip_transfer and not self.wo_doc.from_wip_warehouse:
+		if self.wo_doc and not self.wo_doc.uses_wip_warehouse:
 			return row.get("source_warehouse")
 		if self.doc.from_warehouse:
 			return self.doc.from_warehouse
@@ -1286,12 +1287,13 @@ class ManufactureStockEntry(BaseManufactureStockEntry):
 
 		secondary_items = self.get_secondary_items_from_job_card()
 		bom_rows = self.get_bom_secondary_item_details(secondary_items)
+		precision = frappe.get_precision("Stock Entry Detail", "qty")
 		for row in secondary_items:
-			if row.stock_qty <= 0:
+			row.qty = flt(ceil_qty_if_uom_has_whole_number(row.stock_qty, row.stock_uom), precision)
+			if row.qty <= 0:
 				continue
 
 			row.uom = row.uom or row.stock_uom
-			row.qty = ceil_qty_if_uom_has_whole_number(row.stock_qty, row.stock_uom)
 			row.transfer_qty = row.qty
 			row.s_warehouse = None
 			row.t_warehouse = self.get_secondary_item_warehouse(row.secondary_item_type)
@@ -1345,6 +1347,10 @@ class ManufactureStockEntry(BaseManufactureStockEntry):
 		if not secondary_items:
 			return []
 		pending_qty = self._get_pending_secondary_qty()
+		# overproduction past the Job Card's completed qty has no recorded output left
+		if flt(pending_qty, self.doc.precision("fg_completed_qty")) <= 0:
+			return []
+
 		used_secondary_items = self.get_used_secondary_items()
 		self._adjust_secondary_item_qtys(secondary_items, used_secondary_items, pending_qty)
 		return secondary_items
@@ -1360,9 +1366,11 @@ class ManufactureStockEntry(BaseManufactureStockEntry):
 		)
 
 	def _adjust_secondary_item_qtys(self, secondary_items, used_secondary_items, pending_qty):
+		# the part made past the Job Card's completed qty has no recorded output
+		covered_qty = min(flt(self.doc.fg_completed_qty), flt(pending_qty))
 		for row in secondary_items:
 			row.stock_qty -= flt(used_secondary_items.get(get_secondary_item_key(row)))
-			row.stock_qty = row.stock_qty * flt(self.doc.fg_completed_qty) / flt(pending_qty)
+			row.stock_qty = row.stock_qty * covered_qty / flt(pending_qty)
 
 	def get_used_secondary_items(self):
 		data = self._query_used_secondary_items()
@@ -1579,11 +1587,24 @@ class MaterialConsumptionForManufactureStockEntry(ManufactureStockEntry):
 	def before_validate(self):
 		self.set_default_warehouse()
 
+	def on_cancel(self):
+		validate_consumption_cancel(self.doc)
+		super().on_cancel()
+
 	def validate(self):
+		self.validate_material_consumption_enabled()
 		self.validate_work_order()
 		self.validate_manufactured_qty()
 		self.check_if_operations_completed()
 		self.validate_alternative_items()
+
+	def validate_material_consumption_enabled(self):
+		# with it off, Manufacture does not account for consumption entries
+		if is_skipped_step_consumption(self.doc):
+			return
+
+		if not frappe.db.get_single_value("Manufacturing Settings", "material_consumption"):
+			frappe.throw(_("Material Consumption is not set in Manufacturing Settings."))
 
 	def add_items(self):
 		if self.backflush_based_on == "BOM" or not self.wo_doc or self.wo_doc.skip_transfer:

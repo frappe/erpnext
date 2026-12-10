@@ -4,6 +4,7 @@
 import frappe
 from frappe.utils import add_days, add_months, get_last_day, getdate, nowdate
 
+from erpnext.accounts.default_accounts import ACCUMULATED_DEPRECIATION, ASSET_DISPOSAL, DEPRECIATION_EXPENSE
 from erpnext.assets.doctype.asset_maintenance.asset_maintenance import (
 	calculate_next_due_date,
 	get_team_members,
@@ -111,6 +112,20 @@ class TestAssetMaintenance(ERPNextTestSuite):
 		self.assertEqual(
 			getdate(asset_maintenance.asset_maintenance_tasks[0].next_due_date), add_months(getdate(), 1)
 		)
+
+	def test_next_due_date_follows_a_changed_periodicity(self):
+		asset_maintenance = self.make_asset_maintenance(get_maintenance_tasks()[:1])
+		task = asset_maintenance.asset_maintenance_tasks[0]
+		task.periodicity = "Yearly"
+		asset_maintenance.save()
+
+		self.assertEqual(getdate(task.next_due_date), add_months(getdate(task.start_date), 12))
+
+		asset_maintenance.reload()
+		task = asset_maintenance.asset_maintenance_tasks[0]
+		task.last_completion_date = add_days(nowdate(), 1)
+		asset_maintenance.save()
+		self.assertEqual(getdate(task.next_due_date), add_months(getdate(task.last_completion_date), 12))
 
 	def test_asset_is_in_maintenance_while_a_due_log_is_open(self):
 		from erpnext.assets.doctype.asset.asset import update_maintenance_status
@@ -335,6 +350,24 @@ class TestAssetMaintenance(ERPNextTestSuite):
 			}
 		).insert()
 
+	def test_maintenance_log_gets_the_assignees_email(self):
+		from frappe.core.doctype.user.test_user import test_user
+
+		with test_user(roles=["Quality Manager"], generated_id=True) as user:
+			team = frappe.get_doc("Asset Maintenance Team", "Team Awesome")
+			team.append(
+				"maintenance_team_members", {"team_member": user.name, "maintenance_role": "Technician"}
+			)
+			team.save()
+			tasks = get_maintenance_tasks()[:1]
+			tasks[0]["assign_to"] = user.name
+			task = self.make_asset_maintenance(tasks).asset_maintenance_tasks[0]
+
+			self.assertEqual(
+				frappe.db.get_value("Asset Maintenance Log", {"task": task.name}, "task_assignee_email"),
+				user.email,
+			)
+
 
 def get_maintenance_tasks():
 	return [
@@ -359,9 +392,9 @@ def get_maintenance_tasks():
 
 def set_depreciation_settings_in_company():
 	company = frappe.get_doc("Company", "_Test Company")
-	company.accumulated_depreciation_account = "_Test Accumulated Depreciations - _TC"
-	company.depreciation_expense_account = "_Test Depreciations - _TC"
-	company.disposal_account = "_Test Gain/Loss on Asset Disposal - _TC"
+	company.set_default_account(ACCUMULATED_DEPRECIATION, "_Test Accumulated Depreciations - _TC")
+	company.set_default_account(DEPRECIATION_EXPENSE, "_Test Depreciations - _TC")
+	company.set_default_account(ASSET_DISPOSAL, "_Test Gain/Loss on Asset Disposal - _TC")
 	company.depreciation_cost_center = "_Test Cost Center - _TC"
 	company.save()
 

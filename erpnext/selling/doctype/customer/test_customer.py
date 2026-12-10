@@ -56,6 +56,14 @@ class TestCustomer(ERPNextTestSuite):
 		finally:
 			frappe.defaults.set_user_default("company", original_company)
 
+	def test_primary_address_text_follows_primary_address(self):
+		address = frappe.db.get_value("Address", {"address_title": "_Test Billing Address Title"})
+		customer = frappe.get_doc("Customer", "_Test Customer 2")
+		customer.customer_primary_address = address
+		customer.save()
+
+		self.assertIn("Address line 1", customer.primary_address)
+
 	def test_get_customer_name_dedupe_handles_mixed_suffix(self):
 		# The suffix extractor must read the LEADING digits of the last whitespace-token, like MariaDB's
 		# CAST(SUBSTRING_INDEX(name, ' ', -1) AS UNSIGNED): "<base> - 3a" -> 3, so the next name is

@@ -2,7 +2,7 @@
  "actions": [],
  "allow_bulk_edit": 1,
  "allow_copy": 1,
- "autoname": "MAT-SLE-.YYYY.-.#####",
+ "autoname": "hash",
  "creation": "2013-01-29 19:25:42",
  "doctype": "DocType",
  "document_type": "Other",
@@ -41,7 +41,6 @@
   "has_batch_no",
   "has_serial_no",
   "is_cancelled",
-  "to_rename",
   "serial_no",
   "batch_no"
  ],
@@ -276,14 +275,6 @@
    "report_hide": 1
   },
   {
-   "default": "1",
-   "fieldname": "to_rename",
-   "fieldtype": "Check",
-   "hidden": 1,
-   "label": "To Rename",
-   "search_index": 1
-  },
-  {
    "fieldname": "dependant_sle_voucher_detail_no",
    "fieldtype": "Data",
    "label": "Dependant SLE Voucher Detail No"
@@ -364,7 +355,7 @@
  "index_web_pages_for_search": 1,
  "is_submittable": 1,
  "links": [],
- "modified": "2026-11-06 20:00:00.000000",
+ "modified": "2026-12-07 12:00:00.000000",
  "modified_by": "Administrator",
  "module": "Stock",
  "name": "Stock Ledger Entry",

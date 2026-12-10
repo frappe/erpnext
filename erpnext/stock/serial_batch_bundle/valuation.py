@@ -1,7 +1,7 @@
 from collections import defaultdict
 
 import frappe
-from frappe.query_builder.functions import Sum
+from frappe.query_builder.functions import Coalesce, Sum
 from frappe.utils import add_days, create_batch, flt, getdate
 from pypika import Order
 from pypika.terms import ExistsCriterion
@@ -220,29 +220,7 @@ class BatchNoValuation(DeprecatedBatchNoValuation):
 			return []
 
 		child = frappe.qb.DocType("Serial and Batch Entry")
-
-		timestamp_condition = ""
-		if self.sle.posting_datetime:
-			timestamp_condition = get_posted_before_sle_condition(self.sle, child)
-
-		conditions = (
-			(child.item_code == self.sle.item_code)
-			& (child.warehouse == self.sle.warehouse)
-			& (child.batch_no.isin(self.batchwise_valuation_batches))
-			& (child.docstatus == 1)
-			& (child.is_cancelled == 0)
-			& (child.type_of_transaction.isin(["Inward", "Outward"]))
-		)
-
-		# Important to exclude the current voucher detail no / voucher no to calculate the correct stock value difference
-		if self.sle.voucher_detail_no:
-			conditions &= child.voucher_detail_no != self.sle.voucher_detail_no
-		elif self.sle.voucher_no:
-			conditions &= child.voucher_no != self.sle.voucher_no
-
-		conditions &= child.voucher_type != "Pick List"
-		if timestamp_condition:
-			conditions &= timestamp_condition
+		conditions = self.get_batch_entry_conditions(child, self.batchwise_valuation_batches)
 
 		if self.stock_closing_from_datetime:
 			conditions &= child.posting_datetime >= self.stock_closing_from_datetime
@@ -261,6 +239,52 @@ class BatchNoValuation(DeprecatedBatchNoValuation):
 			query = query.for_update()
 
 		return query.run(as_dict=True)
+
+	def get_batch_entry_conditions(self, child, batches: list):
+		"""Entries of the batches in this warehouse posted before this ledger entry."""
+		conditions = (
+			(child.item_code == self.sle.item_code)
+			& (child.warehouse == self.sle.warehouse)
+			& (child.batch_no.isin(batches))
+			& (child.docstatus == 1)
+			& (child.is_cancelled == 0)
+			& (child.type_of_transaction.isin(["Inward", "Outward"]))
+			& (child.voucher_type != "Pick List")
+		)
+
+		# Important to exclude the current voucher detail no / voucher no to calculate the correct stock value difference
+		if self.sle.voucher_detail_no:
+			conditions &= child.voucher_detail_no != self.sle.voucher_detail_no
+		elif self.sle.voucher_no:
+			conditions &= child.voucher_no != self.sle.voucher_no
+
+		if self.sle.posting_datetime:
+			conditions &= get_posted_before_sle_condition(self.sle, child)
+
+		return conditions
+
+	def get_last_batch_rates(self, batches: list) -> dict:
+		"""Rate of each batch's latest entry in ledger order, to value a batch that has no stock left.
+		Entries with no SLE yet (unconsolidated POS Invoices) fall back to their own creation."""
+		child = frappe.qb.DocType("Serial and Batch Entry")
+		sle = frappe.qb.DocType("Stock Ledger Entry")
+		query = (
+			frappe.qb.from_(child)
+			.left_join(sle)
+			.on((sle.serial_and_batch_bundle == child.parent) & (sle.is_cancelled == 0))
+			.select(child.batch_no, (child.stock_value_difference / child.qty).as_("rate"))
+			.where(self.get_batch_entry_conditions(child, batches) & (child.qty != 0))
+			.orderby(child.posting_datetime, order=Order.desc)
+			.orderby(Coalesce(sle.creation, child.creation), order=Order.desc)
+		)
+		if frappe.db.db_type != "postgres":
+			query = query.for_update()
+
+		last_rates = {}
+		for entry in query.run(as_dict=True):
+			last_rates.setdefault(entry.batch_no, abs(flt(entry.rate)))
+
+		return last_rates
 
 	def prepare_batches(self):
 		from erpnext.stock.utils import get_valuation_method
@@ -299,16 +323,21 @@ class BatchNoValuation(DeprecatedBatchNoValuation):
 		return get_batch_nos(self.sle.serial_and_batch_bundle)
 
 	def set_stock_value_difference(self):
+		empty_batches = [
+			batch_no for batch_no in self.batchwise_valuation_batches if not self.available_qty[batch_no]
+		]
+		last_rates = self.get_last_batch_rates(empty_batches) if empty_batches else {}
+
 		for batch_no, ledger in self.batch_nos.items():
 			if batch_no in self.non_batchwise_valuation_batches:
 				continue
 
-			if not self.available_qty[batch_no]:
-				continue
-
-			self.batch_avg_rate[batch_no] = (
-				self.stock_value_differece[batch_no] / self.available_qty[batch_no]
-			)
+			if self.available_qty[batch_no]:
+				self.batch_avg_rate[batch_no] = (
+					self.stock_value_differece[batch_no] / self.available_qty[batch_no]
+				)
+			else:
+				self.batch_avg_rate[batch_no] = last_rates.get(batch_no, 0.0)
 
 			# New Stock Value Difference
 			stock_value_change = self.batch_avg_rate[batch_no] * ledger.qty

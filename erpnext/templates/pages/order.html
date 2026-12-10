@@ -96,7 +96,7 @@
 
 		<div class="order-container mt-4">
 			<!-- items -->
-			<div class="w-100">
+			<div class="w-full">
 				<div class="order-items order-item-header mb-1 row text-muted">
 					<span class="col-5">
 						{{ _("Item") }}
@@ -112,7 +112,7 @@
 					</span>
 				</div>
 				{% for d in doc.items %}
-				<div class="order-items row align-items-center">
+				<div class="order-items row items-center">
 					<span class="order-item-name col-5 pr-0">
 						{{ item_name_and_description(d) }}
 					</span>
@@ -180,7 +180,7 @@
 		<div class="col-xs-8 col-sm-10">
 			{{ d.item_code }}
 			<div class="text-muted small item-description">
-				{{ html2text(d.description or  "") | truncate(140) }}
+				{{ html2text(d.description or "") | truncate(140) | e }}
 			</div>
 			<span class="text-muted mt-2 d-l-n order-qty">
 				{{ _("Qty ") }}({% if d.qty is number %}{{ d.get_formatted("qty") }}{% endif %})

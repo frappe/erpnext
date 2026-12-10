@@ -7,7 +7,9 @@ from frappe.model.docstatus import DocStatus
 from frappe.model.document import Document
 from frappe.query_builder import Tuple
 from frappe.query_builder.functions import Abs, Max, Sum
-from frappe.utils import flt, getdate
+from frappe.utils import flt, fmt_money, getdate
+
+from erpnext.accounts.doctype.bank_clearance.bank_clearance import set_clearance_date
 
 
 # nosemgrep: frappe-semgrep-rules.rules.frappe-modifying-but-not-comitting-other-method -- set_status uses db_set once submitted or cancelled
@@ -210,7 +212,12 @@ class BankTransaction(Document):
 			)
 
 			if allocable_amount < 0:
-				frappe.throw(_("Voucher {0} is over-allocated by {1}").format(allocable_amount))
+				frappe.throw(
+					_("Voucher {0} is over-allocated by {1}").format(
+						frappe.bold(payment_entry.payment_entry),
+						frappe.bold(fmt_money(abs(allocable_amount), currency=self.currency)),
+					)
+				)
 
 			if remaining_amount <= 0:
 				self.remove(payment_entry)
@@ -240,7 +247,7 @@ class BankTransaction(Document):
 
 	@frappe.whitelist()
 	def remove_payment_entries(self):
-		for payment_entry in self.payment_entries:
+		for payment_entry in list(self.payment_entries):
 			self.remove_payment_entry(payment_entry)
 
 		self.save()  # runs before_update_after_submit
@@ -264,16 +271,7 @@ class BankTransaction(Document):
 		if doctype not in get_doctypes_for_bank_reconciliation():
 			return
 
-		if doctype == "Sales Invoice":
-			frappe.db.set_value(
-				"Sales Invoice Payment",
-				dict(parenttype=doctype, parent=docname),
-				"clearance_date",
-				clearance_date,
-			)
-			return
-
-		frappe.db.set_value(doctype, docname, "clearance_date", clearance_date)
+		set_clearance_date(frappe.get_doc(doctype, docname), clearance_date, self.doctype, self.name)
 
 	def update_linked_bank_transaction(self, bank_transaction_name, allocated_amount=None):
 		"""For when a second bank transaction has fixed another, e.g. refund"""

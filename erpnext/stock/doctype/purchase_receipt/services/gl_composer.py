@@ -6,6 +6,13 @@ from frappe import _
 from frappe.utils import cint, flt
 
 import erpnext
+from erpnext.accounts.default_accounts import (
+	ASSET_RECEIVED_BUT_NOT_BILLED,
+	COST_OF_GOODS_SOLD,
+	EXCHANGE_GAIN_LOSS,
+	STOCK_RECEIVED_BUT_NOT_BILLED,
+	get_default_account,
+)
 from erpnext.accounts.general_ledger import process_gl_map
 from erpnext.accounts.utils import get_account_currency
 from erpnext.stock import get_warehouse_account
@@ -44,7 +51,7 @@ class PurchaseReceiptGLComposer(BaseStockGLComposer):
 		from erpnext.stock.doctype.landed_cost_voucher.landed_cost_voucher import (
 			get_custom_dimension_overrides,
 		)
-		from erpnext.stock.doctype.purchase_receipt.purchase_receipt import get_stock_value_difference
+		from erpnext.stock.doctype.purchase_receipt.purchase_receipt import get_stock_value_differences
 
 		doc = self.doc
 		provisional_accounting_for_non_stock_items = cint(
@@ -52,6 +59,7 @@ class PurchaseReceiptGLComposer(BaseStockGLComposer):
 		)
 
 		exchange_rate_map, net_rate_map = get_purchase_document_details(doc)
+		stock_value_differences = get_stock_value_differences(doc.name)
 		rows_at_invoice_rate = get_rows_at_invoice_rate(doc, net_rate_map)
 		stock_items = doc.get_stock_items()
 		perpetual_inventory = erpnext.is_perpetual_inventory_enabled(doc.company)
@@ -104,9 +112,7 @@ class PurchaseReceiptGLComposer(BaseStockGLComposer):
 
 			outgoing_amount = item.base_net_amount
 			if doc.is_internal_transfer() and item.valuation_rate:
-				outgoing_amount = -1 * flt(
-					get_stock_value_difference(doc.name, item.name, item.from_warehouse)
-				)
+				outgoing_amount = -1 * flt(stock_value_differences.get((item.name, item.from_warehouse)))
 				credit_amount = outgoing_amount
 			elif (
 				doc.get("is_return")
@@ -125,7 +131,7 @@ class PurchaseReceiptGLComposer(BaseStockGLComposer):
 				and not doc.is_internal_transfer()
 				and frappe.db.get_single_value("Buying Settings", "set_valuation_rate_for_rejected_materials")
 			):
-				outgoing_amount += get_stock_value_difference(doc.name, item.name, item.rejected_warehouse)
+				outgoing_amount += flt(stock_value_differences.get((item.name, item.rejected_warehouse)))
 				if not flt(item.qty):
 					# Valuation charges are in the rejected stock value; the tax accounts are credited for them.
 					outgoing_amount -= flt(item.item_tax_amount)
@@ -177,7 +183,7 @@ class PurchaseReceiptGLComposer(BaseStockGLComposer):
 
 						self.add_gl_entry(
 							gl_entries=gl_entries,
-							account=doc.get_company_default("exchange_gain_loss_account"),
+							account=get_default_account(doc.company, EXCHANGE_GAIN_LOSS, required=True),
 							cost_center=d.cost_center,
 							debit=discrepancy_caused_by_exchange_rate_difference,
 							credit=0.0,
@@ -280,7 +286,7 @@ class PurchaseReceiptGLComposer(BaseStockGLComposer):
 			)
 
 			if self.has_booked_rejected_material(item):
-				rejected_item_cost = get_stock_value_difference(doc.name, item.name, item.rejected_warehouse)
+				rejected_item_cost = flt(stock_value_differences.get((item.name, item.rejected_warehouse)))
 				divisional_loss -= rejected_item_cost
 
 			if divisional_loss:
@@ -309,7 +315,7 @@ class PurchaseReceiptGLComposer(BaseStockGLComposer):
 			)
 			stock_value_diff = 0
 			if perpetual_inventory and d.item_code in stock_items and flt(d.qty):
-				stock_value_diff = get_stock_value_difference(doc.name, d.name, d.warehouse)
+				stock_value_diff = flt(stock_value_differences.get((d.name, d.warehouse)))
 
 			if (
 				provisional_accounting_for_non_stock_items
@@ -329,9 +335,9 @@ class PurchaseReceiptGLComposer(BaseStockGLComposer):
 					continue
 
 				stock_asset_rbnb = (
-					doc.get_company_default("asset_received_but_not_billed")
+					get_default_account(doc.company, ASSET_RECEIVED_BUT_NOT_BILLED, required=True)
 					if d.is_fixed_asset
-					else doc.get_company_default("stock_received_but_not_billed")
+					else get_default_account(doc.company, STOCK_RECEIVED_BUT_NOT_BILLED, required=True)
 				)
 				if d.is_fixed_asset:
 					stock_asset_account_name = d.expense_account
@@ -380,12 +386,12 @@ class PurchaseReceiptGLComposer(BaseStockGLComposer):
 			# a non-stock item puts no rejected qty in stock
 			if d.item_code in stock_items and self.has_booked_rejected_material(d):
 				stock_asset_rbnb = (
-					doc.get_company_default("asset_received_but_not_billed")
+					get_default_account(doc.company, ASSET_RECEIVED_BUT_NOT_BILLED, required=True)
 					if d.is_fixed_asset
-					else doc.get_company_default("stock_received_but_not_billed")
+					else get_default_account(doc.company, STOCK_RECEIVED_BUT_NOT_BILLED, required=True)
 				)
 
-				stock_value_diff = get_stock_value_difference(doc.name, d.name, d.rejected_warehouse)
+				stock_value_diff = flt(stock_value_differences.get((d.name, d.rejected_warehouse)))
 				_inv_dict = doc.get_inventory_account_dict(d, inventory_account_map, "rejected_warehouse")
 				stock_asset_account_name = _inv_dict["account"]
 
@@ -434,9 +440,7 @@ class PurchaseReceiptGLComposer(BaseStockGLComposer):
 
 			return get_purchase_price_variance_account(item.item_code, doc.company)
 
-		loss_account = (
-			doc.get_company_default("default_expense_account", ignore_validation=True) or stock_asset_rbnb
-		)
+		loss_account = get_default_account(doc.company, COST_OF_GOODS_SOLD) or stock_asset_rbnb
 		if doc.is_return and item.expense_account and item.expense_account != stock_asset_rbnb:
 			loss_account = item.expense_account
 

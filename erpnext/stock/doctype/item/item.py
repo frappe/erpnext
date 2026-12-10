@@ -552,6 +552,11 @@ class Item(Document):
 		if self.has_serial_no == 1 and self.is_stock_item == 0 and not self.is_fixed_asset:
 			frappe.throw(_("'Has Serial No' cannot be 'Yes' for non-stock item"))
 
+		if not cint(self.is_stock_item):
+			for field in ("has_batch_no", "create_new_batch"):
+				if self.has_value_changed(field) or self.has_value_changed("is_stock_item"):
+					self.set(field, 0)
+
 		if self.has_serial_no == 0 and self.serial_no_series:
 			self.serial_no_series = None
 
@@ -1248,6 +1253,7 @@ class Item(Document):
 		restricted_fields = (
 			"has_serial_no",
 			"is_stock_item",
+			"is_customer_provided_item",
 			"valuation_method",
 			"has_batch_no",
 		)
@@ -2131,10 +2137,5 @@ def get_default_warehouse_for_opening_stock(item, company: str, warehouse: str |
 
 
 def on_doctype_update():
-	if frappe.db.db_type == "postgres":
-		# The Item link-search (erpnext.controllers.queries.item_query) filters
-		# `item_code/item_name LIKE '%txt%'` -- a leading-wildcard LIKE no btree can serve. pg_trgm
-		# GIN indexes accelerate it. Item is read-heavy/write-light master data, so GIN maintenance
-		# cost is negligible. Postgres-only (`using` is a no-op on MariaDB, which has its own FULLTEXT).
-		frappe.db.add_index("Item", ["item_code"], using="gin_trgm")
-		frappe.db.add_index("Item", ["item_name"], using="gin_trgm")
+	for field in ("name", "item_code", "item_name", "item_group", "description", "customer_code"):
+		frappe.db.add_index("Item", [field], using="gin_trgm")

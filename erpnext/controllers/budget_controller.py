@@ -6,7 +6,12 @@ from frappe.query_builder import Criterion
 from frappe.query_builder.functions import IfNull, Sum
 from frappe.utils import flt, fmt_money
 
-from erpnext.accounts.doctype.budget.budget import BudgetError, get_accumulated_monthly_budget
+from erpnext.accounts.doctype.budget.budget import (
+	BudgetError,
+	claim_budgets,
+	get_accumulated_monthly_budget,
+	has_stop_action,
+)
 from erpnext.accounts.utils import get_fiscal_year
 
 
@@ -37,6 +42,7 @@ class BudgetValidation:
 
 	def validate(self):
 		self.build_validation_map()
+		claim_budgets([v.budget_doc for v in self.to_validate.values() if has_stop_action(v.budget_doc)])
 		self.validate_for_overbooking()
 
 	def build_validation_map(self):

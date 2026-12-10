@@ -31,6 +31,22 @@ BICYCLE_LINKS = [
 
 
 class TestBOMCreator(ERPNextTestSuite):
+	def test_changed_part_item_resets_uom_and_bom(self):
+		design = make_mapped_design()
+		part = [row for row in design.items if row.item_code][-1]
+		boxed_item = make_boxed_item(12)
+		bom_no = make_test_bom(boxed_item, 1, {part.item_code: 1})
+		part.update({"item_code": boxed_item, "uom": "Box", "bom_no": bom_no, "do_not_explode": 0})
+		design.save()
+
+		part.item_code = make_boxed_item(6)
+		design.save()
+		self.assertEqual((part.uom, part.conversion_factor, part.bom_no), ("Box", 6, None))
+
+		part.item_code = make_item(properties={"is_stock_item": 1, "stock_uom": "Kg"}).name
+		design.save()
+		self.assertEqual((part.uom, part.conversion_factor, part.stock_qty), ("Kg", 1, part.qty))
+
 	def test_step_file_gives_assembly_tree_with_quantities(self):
 		design = read_step_file(make_step_content(BICYCLE_PRODUCTS, BICYCLE_LINKS))
 
@@ -332,6 +348,26 @@ class TestBOMCreator(ERPNextTestSuite):
 		design.append("materials", {"from_operation_id": welding, "operation_id": assembly, "qty": 1})
 
 		self.assertRaises(frappe.ValidationError, design.save)
+
+	def test_submit_needs_each_semi_finished_good_used_by_a_stage(self):
+		design, steps = make_design_with_frame_steps()
+		use_step_output(design, steps[0], steps[2])
+
+		self.assertRaisesRegex(frappe.ValidationError, "no later operation uses", design.submit)
+
+	def test_last_stage_can_use_semi_finished_goods_of_parallel_stages(self):
+		design, steps = make_design_with_frame_steps()
+		use_step_output(design, steps[0], steps[2])
+		use_step_output(design, steps[1], steps[2])
+		design.submit()
+
+		self.assertEqual(design.docstatus, 1)
+
+	def test_skipped_semi_finished_goods_need_no_stage(self):
+		design, _steps = make_design_with_frame_steps(skip_semi_finished_goods=1)
+		design.submit()
+
+		self.assertEqual(design.docstatus, 1)
 
 	def test_output_of_a_missing_operation_gives_no_item(self):
 		from erpnext.manufacturing.doctype.bom_creator.operation_plan import OperationPlan
@@ -1133,6 +1169,54 @@ def make_mapped_design(produce_item_at_each_operation: bool = False):
 
 	design.save()
 	return design
+
+
+def make_design_with_frame_steps(skip_semi_finished_goods: int = 0):
+	design = make_design()
+	design.update({"track_semi_finished_goods": 1, "skip_semi_finished_goods": skip_semi_finished_goods})
+	for part in design.items:
+		part.item_code = make_item(part.part_number, {"is_stock_item": 1}).name
+
+	frame = get_part(design, "FRAME-ASM").node_id
+	steps = [
+		add_operation(
+			design,
+			operation,
+			bom_node_id=frame,
+			output_item=make_item(f"{operation} Output", {"is_stock_item": 1}).name,
+		)
+		for operation in ("_Test Creator Cutting", "_Test Creator Welding")
+	]
+	steps.append(add_operation(design, "_Test Creator Painting", bom_node_id=frame))
+	add_material(design, part="TUBE-25", qty=3, operation=steps[0], bom=frame)
+	add_material(design, part="BOLT-M6", qty=4, operation=steps[1], bom=frame)
+	design.save()
+	return design, steps
+
+
+def use_step_output(design, from_step: int, to_step: int):
+	design.append(
+		"materials",
+		{
+			"bom_node_id": get_part(design, "FRAME-ASM").node_id,
+			"from_operation_id": from_step,
+			"operation_id": to_step,
+			"qty": 1,
+		},
+	)
+
+
+def make_boxed_item(units_per_box: float) -> str:
+	return make_item(
+		properties={
+			"is_stock_item": 1,
+			"stock_uom": "Nos",
+			"uoms": [
+				{"uom": "Nos", "conversion_factor": 1},
+				{"uom": "Box", "conversion_factor": units_per_box},
+			],
+		}
+	).name
 
 
 def make_test_bom(item_code: str, quantity: float, materials: dict, boms: dict | None = None) -> str:

@@ -121,6 +121,7 @@ class PickList(TransactionBase):
 				item.update(details)
 
 	def validate(self):
+		self.lock_items()
 		self.set_stock_qty()
 		self.validate_uom_is_integer("uom", "qty", "Pick List Item")
 		self.validate_uom_is_integer("stock_uom", ["stock_qty", "picked_qty"], "Pick List Item")
@@ -183,6 +184,13 @@ class PickList(TransactionBase):
 		if self.get("locations"):
 			self.validate_sales_order_percentage()
 			self.validate_warehouses()
+
+	def lock_items(self):
+		if frappe.db.db_type != "postgres":
+			return
+
+		for item_code in sorted({row.item_code for row in self.locations if row.item_code}):
+			frappe.db.transaction_advisory_lock(("pick-allocate", item_code))
 
 	def validate_stock_qty(self):
 		picked_qty = self.get_picked_qty_by_location()

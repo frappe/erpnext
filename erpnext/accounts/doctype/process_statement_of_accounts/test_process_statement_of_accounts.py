@@ -316,8 +316,8 @@ class TestProcessStatementOfAccounts(ERPNextTestSuite, AccountsTestMixin):
 		):
 			send_emails(process_soa.name)
 
-			# scheduled runs are Administrator; no sender means the default outgoing account
-			self.assertIsNone(enqueue.call_args.kwargs["sender"])
+			# scheduled runs are Administrator; sendmail sends a standard user's mail from the default outgoing account
+			self.assertEqual(enqueue.call_args.kwargs["sender"], "Administrator")
 
 
 def create_process_soa(**args):

@@ -185,11 +185,7 @@ def get_data(filters, conditions):
 		else:
 			inc = 1
 
-		data1 = (
-			base.select(*conditions["based_on_select"], *conditions["period_wise_select"])
-			.groupby(*conditions["group_by"])
-			.run(as_list=1)
-		)
+		data1 = get_grouped_rows(base, conditions)
 
 		for d in range(len(data1)):
 			# to add blanck column
@@ -198,7 +194,13 @@ def get_data(filters, conditions):
 			data.append(dt)
 
 			# to get distinct value of col specified by group_by in filter
-			row = base.select(sel_col).distinct().where(based_on_key == data1[d][0]).run(as_list=1)
+			row = (
+				base.select(sel_col)
+				.distinct()
+				.where(based_on_key == data1[d][0])
+				.orderby(sel_col)
+				.run(as_list=1)
+			)
 
 			for i in range(len(row)):
 				des = ["" for q in range(len(conditions["columns"]))]
@@ -231,11 +233,7 @@ def get_data(filters, conditions):
 		total_row = calculate_total_row(data1, conditions["columns"], conditions.get("company_currency"))
 		data.append(total_row)
 	else:
-		data = (
-			base.select(*conditions["based_on_select"], *conditions["period_wise_select"])
-			.groupby(*conditions["group_by"])
-			.run(as_list=1)
-		)
+		data = get_grouped_rows(base, conditions)
 
 		if empty_group_label:
 			for row in data:
@@ -253,6 +251,17 @@ def get_permission_condition(doctype):
 		table = frappe.qb.DocType(doctype)
 		permitted_documents = frappe.qb.from_(table).select(table.name).where(RawCriterion(match_conditions))
 		return table.name.isin(permitted_documents)
+
+
+def get_grouped_rows(base, conditions):
+	"""Rows per based-on group, with blank groups first as on MariaDB."""
+	query = base.select(*conditions["based_on_select"], *conditions["period_wise_select"]).groupby(
+		*conditions["group_by"]
+	)
+	for column in conditions["group_by"]:
+		query = query.orderby(column.isnotnull(), column)
+
+	return query.run(as_list=1)
 
 
 def calculate_total_row(data, columns, company_currency=None):

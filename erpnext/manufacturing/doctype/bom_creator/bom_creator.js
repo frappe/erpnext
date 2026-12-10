@@ -77,7 +77,12 @@ frappe.ui.form.on("BOM Creator", {
 	},
 
 	track_semi_finished_goods(frm) {
+		frm.set_value("skip_semi_finished_goods", frm.doc.track_semi_finished_goods);
 		frm.design_view?.refresh();
+	},
+
+	skip_semi_finished_goods(frm) {
+		frm.design_view?.render();
 	},
 
 	raw_material_warehouse(frm) {

@@ -97,10 +97,24 @@ class LandedCostVoucher(Document):
 			self.get_items_from_purchase_receipts()
 
 		self.set_applicable_charges_on_item()
+		self.set_vendor_invoice_amounts()
 		self.set_total_vendor_invoices_cost()
 		self.validate_vendor_invoice_claims()
 		# Runs last: needs the items table populated by get_items_from_purchase_receipts
 		self.validate_mandatory_dimensions()
+
+	def set_vendor_invoice_amounts(self):
+		"""Claim what is left on the invoice when the amount is blank or kept from a changed invoice."""
+		before = self.get_doc_before_save()
+		saved_rows = {row.name: row for row in before.vendor_invoices} if before else {}
+		for row in self.vendor_invoices:
+			saved = saved_rows.get(row.name)
+			is_stale = (
+				saved and saved.vendor_invoice != row.vendor_invoice and flt(saved.amount) == flt(row.amount)
+			)
+			if row.vendor_invoice and (not flt(row.amount) or is_stale):
+				frappe.has_permission("Purchase Invoice", "read", row.vendor_invoice, throw=True)
+				row.amount = get_unclaimed_amount(row.vendor_invoice, self.company)
 
 	def set_total_vendor_invoices_cost(self):
 		self.total_vendor_invoices_cost = 0.0
@@ -622,21 +636,7 @@ class LandedCostVoucher(Document):
 	@frappe.whitelist()
 	def get_vendor_invoice_amount(self, vendor_invoice: str):
 		frappe.has_permission("Purchase Invoice", "read", vendor_invoice, throw=True)
-		filters = frappe._dict(
-			{
-				"name": vendor_invoice,
-				"company": self.company,
-			}
-		)
-
-		query = get_vendor_invoice_query(filters)
-
-		result = query.run(as_dict=True)
-		amount = result[0].unclaimed_amount if result else 0.0
-
-		return {
-			"amount": amount,
-		}
+		return {"amount": get_unclaimed_amount(vendor_invoice, self.company)}
 
 
 def check_receipt_document_access(receipt_document_type, receipt_document):
@@ -751,6 +751,11 @@ def get_claimed_landed_cost(vendor_invoice, exclude_voucher=None, for_update=Fal
 		query = query.for_update()
 
 	return sum(flt(amount) for amount in query.run(pluck=True))
+
+
+def get_unclaimed_amount(vendor_invoice, company):
+	result = get_vendor_invoice_query({"name": vendor_invoice, "company": company}).run(as_dict=True)
+	return result[0].unclaimed_amount if result else 0.0
 
 
 def get_vendor_invoice_query(filters):
