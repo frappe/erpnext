@@ -1,6 +1,6 @@
 <script setup>
 import { computed, onMounted, provide, ref, watch } from "vue";
-import { Alert, Button, ScrollArea, TextInput, Tooltip } from "frappe-ui";
+import { Button, ScrollArea, TextInput, Tooltip } from "frappe-ui";
 import PlantScene from "../components/scene/PlantScene.vue";
 import LoadFailed from "../components/LoadFailed.vue";
 import StagesSection from "../components/setup/StagesSection.vue";
@@ -24,7 +24,7 @@ const HEADER_FIELDS = [
 
 const catalog = ref(null);
 const doc = ref(null);
-const data = ref({ machines: {}, errors: [], item: null, weight_factors: {}, outputs: {}, items: {} });
+const data = ref({ machines: {}, item: null, weight_factors: {}, outputs: {}, items: {} });
 const animate = ref(true);
 const focus = ref(null);
 const readOnly = computed(() => props.readOnly);
@@ -157,21 +157,6 @@ function restoreBatchSize(event) {
 							@update:model-value="emit('update', { formula_tolerance: num($event) })"
 						/>
 					</div>
-					<Alert
-						v-if="data.errors.length"
-						theme="red"
-						:title="
-							data.errors.length === 1
-								? __('1 thing to fix before creating BOMs')
-								: __('{0} things to fix before creating BOMs', [data.errors.length])
-						"
-					>
-						<template #description>
-							<template v-for="(error, i) in data.errors" :key="error">
-								<br v-if="i" />{{ error }}
-							</template>
-						</template>
-					</Alert>
 					<StagesSection
 						:doc="doc"
 						:machines="data.machines"
