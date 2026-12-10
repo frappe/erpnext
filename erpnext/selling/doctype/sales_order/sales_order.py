@@ -721,11 +721,22 @@ class SalesOrder(SellingController):
 
 	def validate_supplier_after_submit(self):
 		"""Check that supplier is the same after submit if PO is already made"""
+		if not any(item.supplier for item in self.items):
+			return
+
 		exc_list = []
+		suppliers = dict(
+			frappe.get_all(
+				"Sales Order Item",
+				filters={"parent": self.name, "parenttype": self.doctype},
+				fields=["name", "supplier"],
+				as_list=True,
+			)
+		)
 
 		for item in self.items:
 			if item.supplier:
-				supplier = frappe.db.get_value("Sales Order Item", item.name, "supplier")
+				supplier = suppliers.get(item.name)
 				if item.ordered_qty > 0.0 and item.supplier != supplier:
 					exc_list.append(
 						_("Row #{0}: Not allowed to change Supplier as Purchase Order already exists").format(
