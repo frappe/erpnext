@@ -133,35 +133,15 @@ class BankClearance(Document):
 				cheque_date=entry.get("cheque_date"),
 			)
 
-			entries_to_update.append(row)
+			entries_to_update.append((row, voucher))
 
 		if not entries_to_update:
 			msgprint(_("Clearance Date not mentioned"))
 			return
 
-		for d in entries_to_update:
-			if d.payment_document == "Sales Invoice":
-				old_clearance_date = frappe.db.get_value(
-					"Sales Invoice Payment",
-					{
-						"parent": d.payment_entry,
-						"account": self.account,
-						"amount": ["!=", 0],
-					},
-					"clearance_date",
-				)
-				if d.clearance_date or old_clearance_date:
-					sales_invoice = frappe.get_doc("Sales Invoice", d.payment_entry)
-					set_clearance_date(
-						sales_invoice, d.clearance_date, self.doctype, self.name, account=self.account
-					)
-
-			else:
-				payment_entry = frappe.get_doc(d.payment_document, d.payment_entry)
-				old_clearance_date = payment_entry.clearance_date
-
-				if d.clearance_date or old_clearance_date:
-					set_clearance_date(payment_entry, d.clearance_date, self.doctype, self.name)
+		# rows reaching here have a changed clearance date, so each voucher needs an update
+		for row, voucher in entries_to_update:
+			set_clearance_date(voucher, row.clearance_date, self.doctype, self.name, account=self.account)
 
 		self.get_payment_entries()
 		msgprint(_("Clearance Date updated"))
