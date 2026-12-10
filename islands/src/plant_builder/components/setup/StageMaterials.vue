@@ -109,7 +109,7 @@ const rowMenu = (row) => [
 	...(props.stageOptions.length
 		? [
 				{
-					group: __("Move to Stage"),
+					group: __("Move to Operation"),
 					options: props.stageOptions.map((option) => ({
 						label: option.label,
 						onClick: () => moveTo(row, option.stageNo),
@@ -215,11 +215,11 @@ function add() {
 				</Dropdown>
 			</div>
 		</div>
-		<p v-if="balanceRow" class="text-xs text-ink-gray-5">
+		<p v-if="balanceRow?.item_code" class="text-xs text-ink-gray-5">
 			{{
 				__(
-					"{0} is the balance item. Its quantity is worked out so the batch makes the finished good weight after each stage's yield.",
-					[data.items?.[balanceRow.item_code]?.item_name || __("The balance item")]
+					"{0} is the balance item. Its quantity is worked out so the batch makes the finished good weight after each operation's yield.",
+					[data.items?.[balanceRow.item_code]?.item_name || balanceRow.item_code]
 				)
 			}}
 		</p>

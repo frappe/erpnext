@@ -35,7 +35,7 @@ frappe.ui.form.on("BOM Creator", {
 			frm.meta.fields.filter((df) => df.allow_on_submit && !df.read_only).map((df) => df.fieldname),
 			frm.doc.docstatus !== 1 || ["Submitted", "Failed"].includes(frm.doc.status)
 		);
-		frm.events.toggle_track_semi_finished_goods(frm);
+		frm.events.toggle_operations(frm);
 		frm.previous_item_name = frm.doc.item_name;
 		if (frm.doc.status === "Failed") {
 			frm.dashboard.set_headline(
@@ -45,18 +45,18 @@ frappe.ui.form.on("BOM Creator", {
 		}
 	},
 
-	toggle_track_semi_finished_goods(frm) {
+	toggle_operations(frm) {
 		if (cint(frappe.boot.sysdefaults.enable_operations_and_job_cards)) {
 			return;
 		}
 
-		if (!frm.doc.track_semi_finished_goods) {
-			frm.toggle_enable("track_semi_finished_goods", false);
+		if (!frm.doc.with_operations) {
+			frm.toggle_enable(["manufacturing_type", "with_operations"], false);
 		}
 
-		frm.set_df_property("track_semi_finished_goods", "show_description_on_click", 0);
+		frm.set_df_property("with_operations", "show_description_on_click", 0);
 		frm.set_df_property(
-			"track_semi_finished_goods",
+			"with_operations",
 			"description",
 			__("To use operations, enable {0} in {1}.", [
 				`<b>${__("Enable Operations & Job Cards")}</b>`,
@@ -76,8 +76,17 @@ frappe.ui.form.on("BOM Creator", {
 		}
 	},
 
-	track_semi_finished_goods(frm) {
-		frm.set_value("skip_semi_finished_goods", frm.doc.track_semi_finished_goods);
+	async manufacturing_type(frm) {
+		const is_process = frm.doc.manufacturing_type === "Process";
+		await frm.set_value({
+			with_operations: is_process ? 1 : frm.doc.with_operations,
+			skip_semi_finished_goods: is_process ? 1 : 0,
+		});
+		frm.design_view?.refresh();
+	},
+
+	async with_operations(frm) {
+		if (!frm.doc.with_operations) await frm.set_value("skip_semi_finished_goods", 0);
 		frm.design_view?.refresh();
 	},
 

@@ -80,4 +80,5 @@ export function removeStage(doc, index) {
 }
 
 export const READ_ONLY = Symbol("readOnly");
+export const EXPANDED_PARTS = Symbol("expandedParts");
 export const SKIPS_SEMI_FINISHED_GOODS = Symbol("skipsSemiFinishedGoods");
