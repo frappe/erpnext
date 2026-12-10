@@ -215,11 +215,11 @@ function add() {
 				</Dropdown>
 			</div>
 		</div>
-		<p v-if="balanceRow" class="text-xs text-ink-gray-5">
+		<p v-if="balanceRow?.item_code" class="text-xs text-ink-gray-5">
 			{{
 				__(
 					"{0} is the balance item. Its quantity is worked out so the batch makes the finished good weight after each operation's yield.",
-					[data.items?.[balanceRow.item_code]?.item_name || __("The balance item")]
+					[data.items?.[balanceRow.item_code]?.item_name || balanceRow.item_code]
 				)
 			}}
 		</p>
