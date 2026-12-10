@@ -213,7 +213,6 @@ class General_Payment_Ledger_Comparison:
 		voucher, under the voucher's unallocated GL row."""
 		gl_balances = {row[:KEY_LENGTH]: row[KEY_LENGTH:] for row in self.gle_balances}
 		balances = {row[:KEY_LENGTH]: list(row[KEY_LENGTH:]) for row in self.ple_balances}
-		unallocated_room = {}
 
 		for key in list(balances):
 			unallocated = (*key[:6], key[2], key[3])
@@ -228,17 +227,11 @@ class General_Payment_Ledger_Comparison:
 			if excess is None:
 				continue
 
-			room = unallocated_room.setdefault(unallocated, list(gl_balances[unallocated]))
-			folded = self.cap_to_unallocated(excess, room)
-			if not any(folded):
-				continue
-
 			balances[key] = [
-				flt(amount - fold, 9) for amount, fold in zip(balances[key], folded, strict=True)
+				flt(amount - fold, 9) for amount, fold in zip(balances[key], excess, strict=True)
 			]
-			unallocated_balance = balances.setdefault(unallocated, [0.0] * len(folded))
-			for idx, fold in enumerate(folded):
-				room[idx] = flt(room[idx] - fold, 9)
+			unallocated_balance = balances.setdefault(unallocated, [0.0] * len(balances[key]))
+			for idx, fold in enumerate(excess):
 				unallocated_balance[idx] = flt(unallocated_balance[idx] + fold, 9)
 
 		return {
@@ -253,15 +246,6 @@ class General_Payment_Ledger_Comparison:
 		if any(fold * pl <= 0 for fold, pl in zip(excess, pl_amounts, strict=True)):
 			return None
 		return excess
-
-	@staticmethod
-	def cap_to_unallocated(excess, room) -> list[float]:
-		return [
-			flt(min(abs(amount), abs(available)) * (1 if amount > 0 else -1), 9)
-			if amount * available > 0
-			else 0.0
-			for amount, available in zip(excess, room, strict=True)
-		]
 
 	def remove_restricted_parties(self):
 		permitted = self.get_permitted_parties()
