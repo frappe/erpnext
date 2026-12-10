@@ -297,7 +297,7 @@ class Dunning(AccountsController):
 		self.total_interest = flt(total_interest, self.precision("total_interest"))
 		self.dunning_amount = flt(dunning_amount, self.precision("dunning_amount"))
 		self.base_dunning_amount = flt(
-			dunning_amount * self.conversion_rate, self.precision("base_dunning_amount")
+			self.dunning_amount * self.conversion_rate, self.precision("base_dunning_amount")
 		)
 		self.grand_total = flt(total_outstanding + dunning_amount, self.precision("grand_total"))
 
@@ -358,6 +358,8 @@ class Dunning(AccountsController):
 		if self.docstatus != 1 or not payment_schedules or not all(payment_schedules):
 			return
 
+		precision = self.precision("dunning_amount")
+
 		for row in frappe.get_all(
 			"Dunning",
 			filters=[
@@ -366,12 +368,6 @@ class Dunning(AccountsController):
 				["Dunning", "company", "=", self.company],
 				["Dunning", "currency", "=", self.currency],
 				["Dunning", "posting_date", ">=", self.posting_date],
-				[
-					"Dunning",
-					"dunning_amount",
-					">=",
-					flt(self.dunning_amount, self.precision("dunning_amount")),
-				],
 				["Overdue Payment", "payment_schedule", "in", list(payment_schedules)],
 			],
 			or_filters=[
@@ -383,6 +379,8 @@ class Dunning(AccountsController):
 			distinct=True,
 		):
 			successor = frappe.get_doc("Dunning", row.name)
+			if flt(successor.dunning_amount, precision) < flt(self.dunning_amount, precision):
+				continue
 			if not payment_schedules.issubset(
 				{payment.payment_schedule for payment in successor.overdue_payments}
 			):
