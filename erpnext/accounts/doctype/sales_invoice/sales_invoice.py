@@ -973,25 +973,26 @@ class SalesInvoice(SellingController):
 				if frappe.get_value("Customer", self.customer, value[0]):
 					continue
 
-				# service rows flagged skip_delivery never reach a Delivery Note, so don't demand one
-				skip_delivery_rows = self.get_skip_delivery_rows() if key == "Delivery Note" else set()
+				no_dn_rows = self.get_rows_without_delivery_note() if key == "Delivery Note" else set()
 
 				for d in self.get("items"):
-					if d.so_detail in skip_delivery_rows:
+					if d.so_detail in no_dn_rows:
 						continue
 					if d.item_code and not d.get(key.lower().replace(" ", "_")) and not self.get(value[1]):
 						msgprint(
 							_("{0} is mandatory for Item {1}").format(key, d.item_code), raise_exception=1
 						)
 
-	def get_skip_delivery_rows(self):
+	def get_rows_without_delivery_note(self):
+		"""Sales Order rows that never reach a Delivery Note: skip_delivery and drop-ship rows."""
 		so_details = [d.so_detail for d in self.get("items") if d.so_detail]
 		if not so_details:
 			return set()
 		return set(
 			frappe.get_all(
 				"Sales Order Item",
-				filters={"name": ("in", so_details), "skip_delivery": 1},
+				filters={"name": ("in", so_details)},
+				or_filters={"skip_delivery": 1, "delivered_by_supplier": 1},
 				pluck="name",
 			)
 		)
