@@ -723,9 +723,23 @@ class SellingController(StockController):
 			elif old_qty != qty:
 				# a FIFO or LIFO rate depends on the qty
 				entered_rate, d.incoming_rate = d.incoming_rate, 0
-				return entered_rate if is_standalone else 0
+				if is_standalone and not is_rate_from_later_stock(old_qty):
+					return entered_rate
 
 			return 0
+
+		def is_rate_from_later_stock(old_qty):
+			"""Was the old rate looked up from stock the backdated return no longer sees?"""
+			if get_combine_datetime(self.posting_date, self.posting_time) >= get_combine_datetime(
+				old_doc.posting_date, old_doc.posting_time
+			):
+				return False
+
+			return bool(
+				self.get_row_incoming_rate(
+					d, old_qty, old_doc.posting_date, old_doc.posting_time, fallbacks=False
+				)
+			)
 
 		is_standalone = self.get("is_return") and not self.get("return_against")
 
@@ -799,23 +813,11 @@ class SellingController(StockController):
 						and not is_standalone
 					)
 				):
-					d.incoming_rate = _get_incoming_rate(
-						{
-							"item_code": d.item_code,
-							"warehouse": d.warehouse,
-							"posting_date": self.get("posting_date") or self.get("transaction_date"),
-							"posting_time": self.get("posting_time") or nowtime(),
-							"qty": qty if cint(self.get("is_return")) else (-1 * qty),
-							"serial_and_batch_bundle": d.serial_and_batch_bundle,
-							"company": self.company,
-							"voucher_type": self.doctype,
-							"voucher_no": self.name,
-							"voucher_detail_no": d.name,
-							"allow_zero_valuation": d.get("allow_zero_valuation_rate"),
-							"batch_no": d.batch_no,
-							"serial_no": d.serial_no,
-						},
-						raise_error_if_no_rate=False,
+					d.incoming_rate = self.get_row_incoming_rate(
+						d,
+						qty,
+						self.get("posting_date") or self.get("transaction_date"),
+						self.get("posting_time") or nowtime(),
 						fallbacks=not is_standalone,
 					)
 
@@ -872,6 +874,28 @@ class SellingController(StockController):
 				d.incoming_rate = get_rate_for_return(
 					self.doctype, self.name, d.item_code, self.return_against, item_row=d
 				)
+
+	def get_row_incoming_rate(self, row, qty, posting_date, posting_time, fallbacks):
+		"""Incoming rate of a row from stock history at the given posting date and time."""
+		return _get_incoming_rate(
+			{
+				"item_code": row.item_code,
+				"warehouse": row.warehouse,
+				"posting_date": posting_date,
+				"posting_time": posting_time,
+				"qty": qty if cint(self.get("is_return")) else (-1 * qty),
+				"serial_and_batch_bundle": row.serial_and_batch_bundle,
+				"company": self.company,
+				"voucher_type": self.doctype,
+				"voucher_no": self.name,
+				"voucher_detail_no": row.name,
+				"allow_zero_valuation": row.get("allow_zero_valuation_rate"),
+				"batch_no": row.batch_no,
+				"serial_no": row.serial_no,
+			},
+			raise_error_if_no_rate=False,
+			fallbacks=fallbacks,
+		)
 
 	def update_stock_ledger(self, allow_negative_stock=False):
 		self.update_reserved_qty()
