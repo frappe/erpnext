@@ -2094,12 +2094,15 @@ def _process_sample_batch(sabb, item, warehouse, batch_no, company):
 
 def _apply_sample_quantity(sabb, sabe, warehouse, batch_no, sample_quantity):
 	if sabb.has_serial_no:
-		entries = [
-			e
-			for e in sabb.entries
-			if e.batch_no == batch_no
-			and frappe.db.exists("Serial No", {"name": e.serial_no, "warehouse": warehouse})
-		][: int(sample_quantity)]
+		batch_entries = [e for e in sabb.entries if e.batch_no == batch_no]
+		serial_nos_in_warehouse = set(
+			frappe.get_all(
+				"Serial No",
+				filters={"name": ("in", [e.serial_no for e in batch_entries]), "warehouse": warehouse},
+				pluck="name",
+			)
+		)
+		entries = [e for e in batch_entries if e.serial_no in serial_nos_in_warehouse][: int(sample_quantity)]
 		return len(entries), entries
 	sabe.qty = sample_quantity
 	return sample_quantity, []
