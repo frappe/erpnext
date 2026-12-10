@@ -2552,31 +2552,47 @@ def get_term_based_allocation_vouchers(vouchers) -> set:
 def split_refdocs_based_on_payment_terms(refdocs, company) -> list:
 	"""Split a list of invoices based on their payment terms."""
 	exc_rates = get_currency_data(refdocs, company)
+	payment_schedules = get_term_based_payment_schedules(refdocs)
 
 	outstanding_refdoc_after_split = []
 	for entry in refdocs:
-		if entry.voucher_type in ["Sales Invoice", "Purchase Invoice", "Sales Order", "Purchase Order"]:
-			if payment_term_template := frappe.db.get_value(
-				entry.voucher_type, entry.voucher_no, "payment_terms_template"
-			):
-				split_rows = get_split_invoice_rows(entry, payment_term_template, exc_rates)
-				if not split_rows:
-					continue
-
-				if len(split_rows) > 1:
-					frappe.msgprint(
-						_("Splitting {0} {1} into {2} rows as per Payment Terms").format(
-							_(entry.voucher_type), frappe.bold(entry.voucher_no), len(split_rows)
-						),
-						alert=True,
-					)
-				outstanding_refdoc_after_split += split_rows
+		payment_schedule = payment_schedules.get((entry.voucher_type, entry.voucher_no))
+		if payment_schedule is not None:
+			split_rows = get_split_invoice_rows(entry, payment_schedule, exc_rates)
+			if not split_rows:
 				continue
 
-		# If not an invoice or no payment terms template, add as it is
+			if len(split_rows) > 1:
+				frappe.msgprint(
+					_("Splitting {0} {1} into {2} rows as per Payment Terms").format(
+						_(entry.voucher_type), frappe.bold(entry.voucher_no), len(split_rows)
+					),
+					alert=True,
+				)
+			outstanding_refdoc_after_split += split_rows
+			continue
+
+		# If payment is not allocated based on payment terms, add as it is
 		outstanding_refdoc_after_split.append(entry)
 
 	return outstanding_refdoc_after_split
+
+
+def get_term_based_payment_schedules(refdocs) -> dict:
+	"""Payment schedules of refdocs that allocate payment by payment term, keyed by (voucher_type, voucher_no)."""
+	vouchers = get_term_based_allocation_vouchers((d.voucher_type, d.voucher_no) for d in refdocs)
+	if not vouchers:
+		return {}
+
+	schedules_by_parent = {}
+	for term in frappe.get_all(
+		"Payment Schedule",
+		filters={"parent": ["in", list({voucher[1] for voucher in vouchers})]},
+		fields=["*"],
+		order_by="due_date",
+	):
+		schedules_by_parent.setdefault(term.parent, []).append(term)
+	return {voucher: schedules_by_parent.get(voucher[1], []) for voucher in vouchers}
 
 
 def get_currency_data(outstanding_refdocs: list, company: str | None = None) -> dict:
@@ -2604,19 +2620,9 @@ def get_currency_data(outstanding_refdocs: list, company: str | None = None) -> 
 	return exc_rates
 
 
-def get_split_invoice_rows(invoice: dict, payment_term_template: str, exc_rates: dict) -> list:
+def get_split_invoice_rows(invoice: dict, payment_schedule: list, exc_rates: dict) -> list:
 	"""Split invoice based on its payment schedule table."""
 	split_rows = []
-	allocate_payment_based_on_payment_terms = frappe.db.get_value(
-		"Payment Terms Template", payment_term_template, "allocate_payment_based_on_payment_terms"
-	)
-
-	if not allocate_payment_based_on_payment_terms:
-		return [invoice]
-
-	payment_schedule = frappe.get_all(
-		"Payment Schedule", filters={"parent": invoice.voucher_no}, fields=["*"], order_by="due_date"
-	)
 	precision = get_field_precision(
 		frappe.get_meta("Payment Schedule").get_field("outstanding"), currency=invoice.currency
 	)
