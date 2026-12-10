@@ -685,7 +685,8 @@ erpnext.PointOfSale.Payment = class {
 			? doc.grand_total
 			: doc.rounded_total;
 		const remaining = grand_total - doc.paid_amount;
-		const change = doc.change_amount || remaining <= 0 ? -1 * remaining : undefined;
+		// change kept by the store (or extra change given) is not handed back
+		const change = remaining <= 0 ? -1 * remaining - flt(doc.change_adjustment) : undefined;
 		const currency = doc.currency;
 		const label = doc.paid_amount > grand_total ? __("Change Amount") : __("Remaining Amount");
 
@@ -707,7 +708,7 @@ erpnext.PointOfSale.Payment = class {
 			<div class="col">
 				<div class="total-label">${label}</div>
 				<div class="value ${doc.paid_amount < grand_total ? "text-danger" : "text-success"}">${format_currency(
-				change || remaining,
+				change !== undefined ? change : remaining,
 				currency
 			)}</div>
 			</div>`

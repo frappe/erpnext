@@ -573,7 +573,8 @@ def split_invoices_by_accounting_dimension(pos_invoices):
 	# }
 	pos_invoice_accounting_dimensions_map = {}
 	dimension_fields = [d.fieldname for d in get_checks_for_pl_and_bs_accounts()]
-	dimension_fields += ["cost_center", "project"]
+	# invoices posting change adjustments to different accounts are consolidated separately
+	dimension_fields += ["cost_center", "project", "change_adjustment_account"]
 	invoice_dimensions = get_pos_invoice_values([d.pos_invoice for d in pos_invoices], dimension_fields)
 	for invoice in pos_invoices:
 		dimensions = invoice_dimensions[invoice.pos_invoice]

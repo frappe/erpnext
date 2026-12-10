@@ -189,7 +189,9 @@ class POSProfile(Document):
 				doctype == "Account"
 				and frappe.get_cached_value("Account", value, "report_type") != "Profit and Loss"
 			):
-				frappe.throw(_("Write Off Account must be a Profit and Loss account"))
+				frappe.throw(
+					_("{0} must be a Profit and Loss account").format(_(self.meta.get_label(fieldname)))
+				)
 
 	def validate_duplicate_groups(self):
 		item_groups = [d.item_group for d in self.item_groups]

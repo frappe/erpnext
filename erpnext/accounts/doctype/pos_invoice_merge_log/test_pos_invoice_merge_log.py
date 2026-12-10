@@ -631,6 +631,33 @@ class TestPOSInvoiceMergeLog(ERPNextTestSuite):
 			5,
 		)
 
+	def test_consolidation_splits_change_adjustment_accounts(self):
+		accounts = [
+			create_account(account_name=name, parent_account="Indirect Income - _TC", company="_Test Company")
+			for name in ("_Test Change Adjustment", "_Test Change Adjustment 2")
+		]
+		make_stock_entry(to_warehouse="_Test Warehouse - _TC", item_code="_Test Item", rate=100, qty=10)
+
+		invoices = []
+		for account, change_adjustment in zip(accounts, (5, 2), strict=True):
+			inv = create_pos_invoice(qty=1, rate=195, do_not_save=True)
+			inv.append("payments", {"mode_of_payment": "Cash", "account": "Cash - _TC", "amount": 200})
+			inv.change_adjustment = change_adjustment
+			inv.change_adjustment_account = account
+			inv.insert()
+			inv.submit()
+			invoices.append(inv)
+
+		self.make_closing_entry()
+
+		# each account keeps its own adjustment instead of the last account taking both
+		for inv, account, change_adjustment in zip(invoices, accounts, (5, 2), strict=True):
+			inv.load_from_db()
+			consolidated_invoice = frappe.get_doc("Sales Invoice", inv.consolidated_invoice)
+			self.assertEqual(consolidated_invoice.change_adjustment_account, account)
+			self.assertEqual(consolidated_invoice.change_adjustment, change_adjustment)
+		self.assertNotEqual(invoices[0].consolidated_invoice, invoices[1].consolidated_invoice)
+
 	def test_serial_no_case_1(self):
 		"""
 		Create a POS Invoice with serial no

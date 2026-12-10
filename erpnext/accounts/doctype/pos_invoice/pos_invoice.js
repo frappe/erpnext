@@ -197,10 +197,13 @@ erpnext.selling.POSInvoiceController = class POSInvoiceController extends erpnex
 
 	change_amount() {
 		let grand_total = this.frm.doc.rounded_total || this.frm.doc.grand_total;
-		if (this.frm.doc.paid_amount > grand_total) {
+		// a POS Invoice gives change out of the write-off as well
+		let change_before_adjustment =
+			this.frm.doc.paid_amount - grand_total + flt(this.frm.doc.write_off_amount);
+		if (change_before_adjustment > 0) {
 			// change that is not handed back is kept by the store
 			this.frm.doc.change_adjustment = flt(
-				this.frm.doc.paid_amount - grand_total - flt(this.frm.doc.change_amount),
+				change_before_adjustment - flt(this.frm.doc.change_amount),
 				precision("change_adjustment")
 			);
 			this.change_adjustment();
