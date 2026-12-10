@@ -947,9 +947,9 @@ def get_item_account_wise_lcv_entries(doc):
 def get_returned_lcv_entries(doc) -> dict:
 	"""Landed cost charges a purchase return sends back, shaped like `get_item_account_wise_lcv_entries`.
 
-	Each return row gets the charges its original row carried, scaled by the valued stock qty it
-	moved, so they are negative. The returned stock leaves at a rate that includes them. Empty when the
-	return has landed cost of its own.
+	Each return row gets the charges its original row carried, scaled by the stock qty it moved
+	out of its accepted warehouse, so they are negative. The returned stock leaves at a rate that
+	includes them. Empty when the return has landed cost of its own.
 	"""
 	from erpnext.controllers.sales_and_purchase_return import get_return_against_item_fields
 
@@ -963,7 +963,7 @@ def get_returned_lcv_entries(doc) -> dict:
 
 	original_rows = {row.name: row for row in original.items}
 	row_field = get_return_against_item_fields(doc.doctype)
-	returned_qty = get_returned_valued_qty(doc)
+	returned_qty = get_returned_stock_qty(doc)
 	returned_entries = {}
 	for item in doc.items:
 		row = original_rows.get(item.get(row_field))
@@ -989,17 +989,9 @@ def get_returned_lcv_entries(doc) -> dict:
 	return returned_entries
 
 
-def get_returned_valued_qty(doc) -> dict:
-	"""Stock qty each return row moved out of its warehouses that carry its landed cost."""
-	from erpnext.buying.doctype.buying_settings.buying_settings import bills_rejected_quantity
-
-	bills_rejected = bills_rejected_quantity(doc)
-	valued_warehouses = {
-		(item.name, warehouse)
-		for item in doc.items
-		for warehouse in (item.warehouse, bills_rejected and item.rejected_warehouse)
-		if warehouse
-	}
+def get_returned_stock_qty(doc) -> dict:
+	"""Stock qty each return row moved out of its accepted warehouse, whose entry takes the landed cost."""
+	accepted_warehouses = {(item.name, item.warehouse) for item in doc.items}
 
 	returned_qty = {}
 	for entry in frappe.get_all(
@@ -1007,7 +999,7 @@ def get_returned_valued_qty(doc) -> dict:
 		filters={"voucher_type": doc.doctype, "voucher_no": doc.name, "is_cancelled": 0},
 		fields=["voucher_detail_no", "warehouse", "actual_qty"],
 	):
-		if (entry.voucher_detail_no, entry.warehouse) in valued_warehouses:
+		if (entry.voucher_detail_no, entry.warehouse) in accepted_warehouses:
 			returned_qty[entry.voucher_detail_no] = (
 				returned_qty.get(entry.voucher_detail_no, 0) + entry.actual_qty
 			)
