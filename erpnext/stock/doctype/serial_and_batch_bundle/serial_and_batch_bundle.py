@@ -14,6 +14,7 @@ from frappe.permissions import get_user_permissions, has_user_permission
 from frappe.query_builder.functions import Abs, Coalesce, CombineDatetime, Sum
 from frappe.utils import (
 	cint,
+	create_batch,
 	cstr,
 	flt,
 	format_datetime,
@@ -802,6 +803,7 @@ class SerialandBatchBundle(Document):
 
 		val_method = get_valuation_method(self.item_code)
 
+		changed_entries = []
 		for d in self.entries:
 			available_qty = 0
 
@@ -843,13 +845,9 @@ class SerialandBatchBundle(Document):
 			d.stock_value_difference = flt(d.qty) * flt(d.incoming_rate)
 
 			if save:
-				d.db_set(
-					{
-						"incoming_rate": d.incoming_rate,
-						"stock_value_difference": d.stock_value_difference,
-						"stock_queue": d.get("stock_queue"),
-					}
-				)
+				changed_entries.append(d)
+
+		save_entry_rates(changed_entries)
 
 	def validate_negative_batch(self, batch_no, available_qty):
 		if available_qty < 0 and not self.is_stock_reco_for_valuation_adjustment(available_qty):
@@ -997,6 +995,7 @@ class SerialandBatchBundle(Document):
 
 		entry_rates = self.get_transfer_rates() or self.get_subcontracting_return_rates()
 		precision = frappe.get_precision("Serial and Batch Entry", "incoming_rate")
+		changed_entries = []
 		for d in self.entries:
 			is_queue_valued = valuation_method in ("FIFO", "LIFO") and d.batch_no in batches
 
@@ -1025,13 +1024,9 @@ class SerialandBatchBundle(Document):
 				d.stock_queue = json.dumps(stock_queue)
 
 			if save:
-				d.db_set(
-					{
-						"incoming_rate": d.incoming_rate,
-						"stock_value_difference": d.stock_value_difference,
-						"stock_queue": d.get("stock_queue"),
-					}
-				)
+				changed_entries.append(d)
+
+		save_entry_rates(changed_entries)
 
 	def set_serial_and_batch_values(self, parent, row, qty_field=None):
 		self.validate_not_linked_to_another_draft(parent, row)
@@ -4116,6 +4111,35 @@ def get_stock_reco_details(voucher_detail_no):
 		],
 		as_dict=True,
 	)
+
+
+def save_entry_rates(entries):
+	entry = frappe.qb.DocType("Serial and Batch Entry")
+	modified, modified_by = now(), frappe.session.user
+
+	for (incoming_rate, stock_value_difference, stock_queue), names in group_by_rate(entries).items():
+		for batch in create_batch(names, 1000):
+			(
+				frappe.qb.update(entry)
+				.set(entry.incoming_rate, incoming_rate)
+				.set(entry.stock_value_difference, stock_value_difference)
+				.set(entry.stock_queue, stock_queue)
+				.set(entry.modified, modified)
+				.set(entry.modified_by, modified_by)
+				.where(entry.name.isin(batch))
+			).run()
+
+	for d in entries:
+		d.modified, d.modified_by = modified, modified_by
+
+
+def group_by_rate(entries):
+	groups = defaultdict(list)
+	for d in entries:
+		if d.name:
+			groups[(d.incoming_rate, d.stock_value_difference, d.get("stock_queue"))].append(d.name)
+
+	return groups
 
 
 def on_doctype_update():
