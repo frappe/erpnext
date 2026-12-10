@@ -85,10 +85,11 @@ class StatusService:
 
 
 def is_fully_returned(doc) -> bool:
-	total_fieldname = "grand_total" if doc.disable_rounded_total else "rounded_total"
+	total_fieldname = "grand_total"
 	if doc.party_account_currency != doc.currency:
-		total_fieldname = "base_" + total_fieldname
+		total_fieldname = "base_grand_total"
 
+	precision = doc.precision(total_fieldname)
 	returned_amount = flt(
 		sum(
 			flt(value)
@@ -98,9 +99,9 @@ def is_fully_returned(doc) -> bool:
 				pluck=total_fieldname,
 			)
 		),
-		doc.precision(total_fieldname),
+		precision,
 	)
-	return bool(returned_amount) and abs(returned_amount) >= get_total_in_party_account_currency(doc)
+	return bool(returned_amount) and abs(returned_amount) >= flt(doc.get(total_fieldname), precision)
 
 
 def get_total_in_party_account_currency(doc) -> float:
