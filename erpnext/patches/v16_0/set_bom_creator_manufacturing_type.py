@@ -14,15 +14,13 @@ def execute():
 
 
 def set_process_designs():
-	"""Process designs have stages and a formula, and no parts."""
+	"""Process Manufacturing becomes Process, also for designs whose operations belong to parts."""
 	creator = DocType("BOM Creator")
-	part = DocType("BOM Creator Item")
-	designs_with_parts = frappe.qb.from_(part).select(part.parent).where(part.parenttype == "BOM Creator")
 	(
 		frappe.qb.update(creator)
 		.set(creator.manufacturing_type, "Process")
 		.set(creator.with_operations, 1)
-		.where((creator.track_semi_finished_goods == 1) & creator.name.notin(designs_with_parts))
+		.where(creator.track_semi_finished_goods == 1)
 		.run()
 	)
 
