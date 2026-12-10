@@ -848,6 +848,7 @@ class PaymentEntry(AccountsController):
 		if not valid_reference_doctypes:
 			return
 
+		journal_entry_accounts = self.get_journal_entry_accounts()
 		for d in self.get("references"):
 			if not d.allocated_amount:
 				continue
@@ -872,7 +873,7 @@ class PaymentEntry(AccountsController):
 							)
 						)
 				else:
-					self.validate_journal_entry()
+					self.validate_journal_entry(d, journal_entry_accounts.get(d.reference_name))
 
 				if d.reference_doctype in frappe.get_hooks("invoice_doctypes"):
 					if self.party_type == "Customer":
@@ -948,42 +949,53 @@ class PaymentEntry(AccountsController):
 				indicator="orange",
 			)
 
-	def validate_journal_entry(self):
-		for d in self.get("references"):
-			if d.allocated_amount and d.reference_doctype == "Journal Entry":
-				je_accounts = frappe.get_all(
-					"Journal Entry Account",
-					filters={
-						"account": self.party_account,
-						"party": self.party,
-						"docstatus": 1,
-						"parent": d.reference_name,
-					},
-					or_filters=[
-						["reference_type", "is", "not set"],
-						["reference_type", "in", ["Sales Order", "Purchase Order"]],
-					],
-					fields=["debit", "credit"],
-				)
+	def get_journal_entry_accounts(self) -> dict:
+		"""Unmatched party rows of the referenced Journal Entries, grouped by Journal Entry."""
+		journal_entries = {
+			d.reference_name
+			for d in self.get("references")
+			if d.allocated_amount and d.reference_doctype == "Journal Entry" and d.reference_name
+		}
+		if not journal_entries:
+			return {}
 
-				if not je_accounts:
-					frappe.throw(
-						_(
-							"Row #{0}: Journal Entry {1} does not have account {2} or already matched against another voucher"
-						).format(d.idx, d.reference_name, self.party_account)
+		je_accounts = {}
+		for row in frappe.get_all(
+			"Journal Entry Account",
+			filters={
+				"account": self.party_account,
+				"party": self.party,
+				"docstatus": 1,
+				"parent": ["in", list(journal_entries)],
+			},
+			or_filters=[
+				["reference_type", "is", "not set"],
+				["reference_type", "in", ["Sales Order", "Purchase Order"]],
+			],
+			fields=["parent", "debit", "credit"],
+		):
+			je_accounts.setdefault(row.parent, []).append(row)
+		return je_accounts
+
+	def validate_journal_entry(self, d, je_accounts):
+		if not je_accounts:
+			frappe.throw(
+				_(
+					"Row #{0}: Journal Entry {1} does not have account {2} or already matched against another voucher"
+				).format(d.idx, d.reference_name, self.party_account)
+			)
+		else:
+			dr_or_cr = "debit" if self.payment_type == "Receive" else "credit"
+			valid = False
+			for jvd in je_accounts:
+				if flt(jvd[dr_or_cr]) > 0:
+					valid = True
+			if not valid:
+				frappe.throw(
+					_("Against Journal Entry {0} does not have any unmatched {1} entry").format(
+						d.reference_name, _(dr_or_cr)
 					)
-				else:
-					dr_or_cr = "debit" if self.payment_type == "Receive" else "credit"
-					valid = False
-					for jvd in je_accounts:
-						if flt(jvd[dr_or_cr]) > 0:
-							valid = True
-					if not valid:
-						frappe.throw(
-							_("Against Journal Entry {0} does not have any unmatched {1} entry").format(
-								d.reference_name, _(dr_or_cr)
-							)
-						)
+				)
 
 	def update_payment_schedule(self, cancel=0):
 		if not cancel:
