@@ -280,20 +280,20 @@ class ProcessFormula:
 	def get_stage_problems(self):
 		problems = []
 		if not self.process_stages:
-			problems.append(_("Add at least one process stage before packing"))
+			problems.append(_("Add at least one process operation before packing"))
 		if self.stages and not self.packing_stage:
-			problems.append(_("End with exactly one packing stage, a Filling Line or a Bagging Line"))
+			problems.append(_("End with exactly one packing operation, a Filling Line or a Bagging Line"))
 		if any(self.is_packing_machine(stage) for stage in self.process_stages):
-			problems.append(_("Only the last stage can pack the finished good"))
+			problems.append(_("Only the last operation can pack the finished good"))
 		if self.packing_stage and not self.packing_materials:
 			problems.append(_("Add at least one packing material"))
 
 		outputs = list(self.stage_outputs.values())
 		for item_code in sorted({item for item in outputs if outputs.count(item) > 1}):
 			problems.append(
-				_("{0} is made by more than one stage. Give each stage its own semi-finished good.").format(
-					item_code
-				)
+				_(
+					"{0} is made by more than one operation. Give each operation its own semi-finished good."
+				).format(item_code)
 			)
 
 		for number, stage in enumerate(self.stages, start=1):
@@ -303,16 +303,16 @@ class ProcessFormula:
 	def get_problems_for_stage(self, number, stage):
 		problems = []
 		if not stage.operation:
-			problems.append(_("Stage {0} needs an Operation").format(number))
+			problems.append(_("Select an Operation for operation {0}").format(number))
 		if not stage.workstation:
-			problems.append(_("Stage {0} needs a Workstation").format(number))
+			problems.append(_("Operation {0} needs a Workstation").format(number))
 		elif not self.get_machine_warehouse(stage):
 			problems.append(_("Set a warehouse on workstation {0}").format(stage.workstation))
 		if stage is self.packing_stage:
 			return problems
 
 		if not 0 < flt(stage.yield_percentage) <= 100:
-			problems.append(_("Stage {0} needs a yield above 0% and up to 100%").format(number))
+			problems.append(_("Operation {0} needs a yield above 0% and up to 100%").format(number))
 		return problems + self.get_unit_problems([self.stage_outputs.get(cint(stage.operation_id))])
 
 	def get_sequence_problems(self):
@@ -320,22 +320,22 @@ class ProcessFormula:
 		for number, stage in enumerate(self.stages, start=1):
 			sequence_id = cint(stage.sequence_id)
 			if number == 1 and sequence_id != 1:
-				problems.append(_("Stage 1 needs Sequence ID 1"))
+				problems.append(_("Operation 1 needs Sequence ID 1"))
 			elif number > 1 and sequence_id not in (previous, previous + 1):
 				problems.append(
-					_("Stage {0} needs Sequence ID {1} or {2}").format(number, previous, previous + 1)
+					_("Operation {0} needs Sequence ID {1} or {2}").format(number, previous, previous + 1)
 				)
 			previous = sequence_id
 
 		if len(self.stages) > 1 and cint(self.stages[-1].sequence_id) == cint(self.stages[-2].sequence_id):
-			problems.append(_("The packing stage runs on its own, after all other stages"))
+			problems.append(_("The packing operation runs on its own, after all other operations"))
 		return problems
 
 	def get_first_sequence_problems(self):
 		charged = {cint(row.operation_id) for row in self.raw_materials}
 		first = self.sequences[0] if self.process_stages else []
 		return [
-			_("Stage {0} starts the process, so give it at least one raw material").format(
+			_("Operation {0} starts the process, so give it at least one raw material").format(
 				self.stages.index(stage) + 1
 			)
 			for stage in first
