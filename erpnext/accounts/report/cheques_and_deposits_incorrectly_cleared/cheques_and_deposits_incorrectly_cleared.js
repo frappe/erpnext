@@ -21,5 +21,9 @@ frappe.query_reports["Cheques and Deposits Incorrectly cleared"] = {
 				};
 			},
 		},
+		{
+			fieldname: "report_date",
+			default: frappe.datetime.get_today(),
+		},
 	],
 };
