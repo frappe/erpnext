@@ -3,6 +3,7 @@
 
 
 import copy
+import math
 
 import frappe
 from frappe import _
@@ -465,14 +466,12 @@ def process_debit_credit_difference(gl_map):
 
 
 def get_debit_credit_difference(gl_map, precision):
-	debit_credit_diff = 0.0
 	trx_cur_debit_credit_diff = 0
 	transaction_precision = 0
 
 	for entry in gl_map:
 		entry.debit = flt(entry.debit, precision)
 		entry.credit = flt(entry.credit, precision)
-		debit_credit_diff += entry.debit - entry.credit
 
 		entry_precision = get_transaction_currency_precision(entry, precision)
 		transaction_precision = max(transaction_precision, entry_precision)
@@ -482,7 +481,7 @@ def get_debit_credit_difference(gl_map, precision):
 			entry.debit_in_transaction_currency - entry.credit_in_transaction_currency
 		)
 
-	debit_credit_diff = flt(debit_credit_diff, precision)
+	debit_credit_diff = flt(math.fsum(entry.debit - entry.credit for entry in gl_map), precision)
 	trx_cur_debit_credit_diff = flt(trx_cur_debit_credit_diff, transaction_precision)
 
 	return debit_credit_diff, trx_cur_debit_credit_diff

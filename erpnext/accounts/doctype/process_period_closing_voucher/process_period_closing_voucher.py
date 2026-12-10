@@ -3,6 +3,7 @@
 
 import copy
 from datetime import timedelta
+from decimal import Decimal
 
 import frappe
 from frappe import _, qb
@@ -14,7 +15,10 @@ from frappe.utils.scheduler import is_scheduler_inactive
 from erpnext.accounts.doctype.account_closing_balance.account_closing_balance import (
 	make_closing_entries,
 )
-from erpnext.accounts.doctype.period_closing_voucher.period_closing_voucher import has_balance
+from erpnext.accounts.doctype.period_closing_voucher.period_closing_voucher import (
+	get_closing_balance,
+	has_balance,
+)
 
 
 class ProcessPeriodClosingVoucher(Document):
@@ -422,12 +426,18 @@ def get_gl_entries(docname):
 	closing_account_gle = []
 
 	for dimensions, account_balances in pl_dimension_wise_acc_balance.items():
-		for acc, balances in account_balances.items():
-			balance_in_company_currency = flt(balances.debit) - flt(balances.credit)
-			if balance_in_company_currency:
-				pl_accounts_reverse_gle.append(get_gle_for_pl_account(pcv, acc, balances, dimensions))
+		pl_entries = [
+			get_gle_for_pl_account(pcv, acc, balances, dimensions)
+			for acc, balances in account_balances.items()
+			if flt(balances.debit) - flt(balances.credit)
+		]
+		if not pl_entries:
+			continue
 
-		closing_account_gle.append(get_gle_for_closing_account(pcv, account_balances["balances"], dimensions))
+		pl_accounts_reverse_gle.extend(pl_entries)
+		closing_account_gle.append(
+			get_gle_for_closing_account(pcv, get_closing_balance(pl_entries, pcv.company), dimensions)
+		)
 
 	return pl_accounts_reverse_gle, closing_account_gle
 
@@ -548,50 +558,42 @@ def get_dimension_key(res):
 
 
 def build_dimension_wise_balance_dict(gl_entries):
-	dimension_balances = frappe._dict()
+	grouped_entries = {}
 	for x in gl_entries:
-		dimension_key = get_dimension_key(x)
-		dimension_balances.setdefault(dimension_key, frappe._dict()).setdefault(
-			x.account,
-			frappe._dict(
-				{
-					"debit_in_account_currency": 0,
-					"credit_in_account_currency": 0,
-					"debit": 0,
-					"credit": 0,
-					"account_currency": x.account_currency,
-				}
-			),
-		)
-		dimension_balances[dimension_key][x.account].debit_in_account_currency += flt(
-			x.debit_in_account_currency
-		)
-		dimension_balances[dimension_key][x.account].credit_in_account_currency += flt(
-			x.credit_in_account_currency
-		)
-		dimension_balances[dimension_key][x.account].debit += flt(x.debit)
-		dimension_balances[dimension_key][x.account].credit += flt(x.credit)
+		account_entries = grouped_entries.setdefault(get_dimension_key(x), {})
+		account_entries.setdefault(x.account, []).append(x)
 
-		# dimension-wise total balances
-		dimension_balances[dimension_key].setdefault(
-			"balances",
-			frappe._dict(
-				{
-					"balance_in_account_currency": 0,
-					"balance_in_company_currency": 0,
-				}
-			),
-		)
-		balance_in_account_currency = flt(x.debit_in_account_currency) - flt(x.credit_in_account_currency)
-		balance_in_company_currency = flt(x.debit) - flt(x.credit)
-		dimension_balances[dimension_key][
-			"balances"
-		].balance_in_account_currency += balance_in_account_currency
-		dimension_balances[dimension_key][
-			"balances"
-		].balance_in_company_currency += balance_in_company_currency
+	return frappe._dict(
+		{key: get_account_balances(account_entries) for key, account_entries in grouped_entries.items()}
+	)
 
-	return dimension_balances
+
+def get_account_balances(account_entries):
+	account_balances = frappe._dict()
+	for account, entries in account_entries.items():
+		account_balances[account] = frappe._dict(
+			{
+				"debit_in_account_currency": sum_entries(entries, "debit_in_account_currency"),
+				"credit_in_account_currency": sum_entries(entries, "credit_in_account_currency"),
+				"debit": sum_entries(entries, "debit"),
+				"credit": sum_entries(entries, "credit"),
+				"account_currency": entries[0].account_currency,
+			}
+		)
+
+	balances = list(account_balances.values())
+	account_balances["balances"] = frappe._dict(
+		{
+			"balance_in_account_currency": sum_entries(balances, "debit_in_account_currency")
+			- sum_entries(balances, "credit_in_account_currency"),
+			"balance_in_company_currency": sum_entries(balances, "debit") - sum_entries(balances, "credit"),
+		}
+	)
+	return account_balances
+
+
+def sum_entries(entries, fieldname):
+	return flt(sum(Decimal(str(flt(entry.get(fieldname)))) for entry in entries))
 
 
 def process_individual_date(docname: str, row_name, date, report_type, parentfield):
