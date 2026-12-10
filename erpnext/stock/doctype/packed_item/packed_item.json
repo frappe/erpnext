@@ -258,8 +258,9 @@
    "fieldtype": "Currency",
    "label": "Incoming Rate",
    "no_copy": 1,
+   "non_negative": 1,
    "print_hide": 1,
-   "read_only": 1
+   "read_only_depends_on": "eval:!parent.is_return || parent.return_against"
   },
   {
    "fieldname": "conversion_factor",
@@ -382,7 +383,7 @@
  "index_web_pages_for_search": 1,
  "istable": 1,
  "links": [],
- "modified": "2026-11-14 12:00:00.000000",
+ "modified": "2026-12-10 12:00:00.000000",
  "modified_by": "Administrator",
  "module": "Stock",
  "name": "Packed Item",
