@@ -1556,11 +1556,24 @@ class StockEntry(StockController, SubcontractingInwardController):
 
 		return finished_item_row
 
-	def validate_serial_batch_bundle_type(self, serial_and_batch_bundle):
-		if (
-			frappe.db.get_value("Serial and Batch Bundle", serial_and_batch_bundle, "type_of_transaction")
-			!= "Outward"
-		):
+	def get_source_bundle_types(self):
+		bundles = [
+			d.serial_and_batch_bundle for d in self.items if d.s_warehouse and d.serial_and_batch_bundle
+		]
+		if not bundles:
+			return {}
+
+		return dict(
+			frappe.get_all(
+				"Serial and Batch Bundle",
+				filters={"name": ("in", bundles)},
+				fields=["name", "type_of_transaction"],
+				as_list=True,
+			)
+		)
+
+	def validate_serial_batch_bundle_type(self, serial_and_batch_bundle, type_of_transaction):
+		if type_of_transaction != "Outward":
 			frappe.throw(
 				_(
 					"The Serial and Batch Bundle {0} is not valid for this transaction. The 'Type of Transaction' should be 'Outward' instead of 'Inward' in Serial and Batch Bundle {0}"
@@ -1569,10 +1582,13 @@ class StockEntry(StockController, SubcontractingInwardController):
 			)
 
 	def get_sle_for_source_warehouse(self, sl_entries, finished_item_row):
+		bundle_types = self.get_source_bundle_types() if self.docstatus == 1 else {}
 		for d in self.get("items"):
 			if cstr(d.s_warehouse):
 				if d.serial_and_batch_bundle and self.docstatus == 1:
-					self.validate_serial_batch_bundle_type(d.serial_and_batch_bundle)
+					self.validate_serial_batch_bundle_type(
+						d.serial_and_batch_bundle, bundle_types.get(d.serial_and_batch_bundle)
+					)
 
 				sle = self.get_sl_entries(
 					d,
