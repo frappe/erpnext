@@ -395,8 +395,15 @@ def get_incoming_rate(args: dict | str, raise_error_if_no_rate: bool = True, fal
 	return _get_incoming_rate(args, raise_error_if_no_rate, fallbacks)
 
 
-def _get_incoming_rate(args: dict | str, raise_error_if_no_rate: bool = True, fallbacks: bool = True):
-	"""Get Incoming Rate based on valuation method"""
+def _get_incoming_rate(
+	args: dict | str,
+	raise_error_if_no_rate: bool = True,
+	fallbacks: bool = True,
+	use_valuation_rate: bool = False,
+):
+	"""Get Incoming Rate based on valuation method.
+
+	use_valuation_rate: value a FIFO or LIFO item at the warehouse's valuation rate, not by its queue."""
 	from erpnext.stock.stock_ledger import get_previous_sle, get_valuation_rate
 
 	args = frappe.parse_json(args)
@@ -495,7 +502,7 @@ def _get_incoming_rate(args: dict | str, raise_error_if_no_rate: bool = True, fa
 		return batch_obj.get_incoming_rate()
 	else:
 		previous_sle = get_previous_sle({**args, "serial_no": None})
-		if valuation_method in ("FIFO", "LIFO"):
+		if valuation_method in ("FIFO", "LIFO") and not use_valuation_rate:
 			if previous_sle:
 				previous_stock_queue = json.loads(previous_sle.get("stock_queue", "[]") or "[]")
 				in_rate = (
@@ -503,7 +510,7 @@ def _get_incoming_rate(args: dict | str, raise_error_if_no_rate: bool = True, fa
 					if previous_stock_queue
 					else None
 				)
-		elif valuation_method == "Moving Average":
+		elif valuation_method == "Moving Average" or use_valuation_rate:
 			in_rate = previous_sle.get("valuation_rate")
 
 	if in_rate is None:
