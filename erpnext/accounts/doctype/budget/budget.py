@@ -11,7 +11,6 @@ from frappe.utils import add_months, flt, fmt_money, get_last_day, getdate
 from frappe.utils.data import get_first_day
 from pypika.terms import ExistsCriterion
 
-from erpnext.accounts.default_accounts import COST_OF_GOODS_SOLD, get_default_account
 from erpnext.accounts.doctype.accounting_dimension.accounting_dimension import (
 	get_accounting_dimensions,
 )
@@ -931,9 +930,8 @@ def get_expense_cost_center(doctype, params):
 			["buying_cost_center", "expense_account"],
 		)
 	else:
-		company = params.get("company")
-		cost_center = frappe.db.get_value("Company", company, "cost_center")
-		return cost_center, get_default_account(company, COST_OF_GOODS_SOLD)
+		# a row without an expense account is not an expense, so it is not checked
+		return frappe.db.get_value("Company", params.get("company"), "cost_center"), None
 
 
 def get_fiscal_year_date_range(from_fiscal_year, to_fiscal_year):
