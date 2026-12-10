@@ -176,7 +176,9 @@ def _apply_putaway_rule(
 	sync = bool(sync and frappe.parse_json(sync))
 
 	items_not_accomodated, updated_table = [], []
-	item_wise_rules = {}
+	item_wise_rules = get_putaway_rules(
+		{item.get("item_code") for item in items if item.get("item_code") and flt(item.get("qty"))}, company
+	)
 
 	for item in items:
 		if isinstance(item, dict):
@@ -203,9 +205,7 @@ def _apply_putaway_rule(
 			)
 			continue
 
-		if item_code not in item_wise_rules:
-			item_wise_rules[item_code] = get_item_putaway_rules(item_code, company)
-		at_capacity, rules = select_vacant_rules(item_wise_rules[item_code], source_warehouse)
+		at_capacity, rules = select_vacant_rules(item_wise_rules.get(item_code, []), source_warehouse)
 
 		if not rules:
 			warehouse = (
@@ -318,17 +318,27 @@ def get_ordered_putaway_rules(item_code, company, source_warehouse=None):
 
 
 def get_item_putaway_rules(item_code, company):
+	return get_putaway_rules([item_code], company).get(item_code, [])
+
+
+def get_putaway_rules(item_codes, company):
+	"""Enabled Putaway Rules of each item, by priority, with their free space."""
+	if not item_codes:
+		return {}
+
 	rules = frappe.get_all(
 		"Putaway Rule",
 		fields=["name", "item_code", "stock_capacity", "priority", "warehouse"],
-		filters={"item_code": item_code, "company": company, "disable": 0},
+		filters={"item_code": ("in", list(item_codes)), "company": company, "disable": 0},
 		order_by="priority asc, capacity desc",
 	)
+	rules_by_item = {}
 	for rule in rules:
 		balance_qty = _get_stock_balance(rule.item_code, rule.warehouse, nowdate())
 		rule["free_space"] = max(flt(rule.stock_capacity) - flt(balance_qty), 0)
+		rules_by_item.setdefault(rule.item_code, []).append(rule)
 
-	return rules
+	return rules_by_item
 
 
 def select_vacant_rules(rules, source_warehouse=None):
