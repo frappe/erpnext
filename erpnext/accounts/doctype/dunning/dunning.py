@@ -13,6 +13,7 @@
 """
 
 import json
+from collections import Counter
 
 import frappe
 from frappe import _
@@ -321,17 +322,23 @@ class Dunning(AccountsController):
 		self.set("company_address_display", get_address_display(self.company_address))
 
 	def set_dunning_level(self):
-		for row in self.overdue_payments:
-			past_dunnings = frappe.get_all(
+		if not self.overdue_payments:
+			return
+
+		past_dunnings = Counter(
+			(row.sales_invoice, row.payment_schedule or None)
+			for row in frappe.get_all(
 				"Overdue Payment",
 				filters={
-					"sales_invoice": row.sales_invoice,
-					"payment_schedule": row.payment_schedule or ("is", "not set"),
-					"parent": ("!=", row.parent),
+					"sales_invoice": ("in", {row.sales_invoice for row in self.overdue_payments}),
+					"parent": ("!=", self.name),
 					"docstatus": 1,
 				},
+				fields=["sales_invoice", "payment_schedule"],
 			)
-			row.dunning_level = len(past_dunnings) + 1
+		)
+		for row in self.overdue_payments:
+			row.dunning_level = past_dunnings[(row.sales_invoice, row.payment_schedule or None)] + 1
 
 	def get_unpaid_base_dunning_amount(self, ignore_successors=False):
 		"""Interest and dunning fee that is still to be collected, in company currency."""
