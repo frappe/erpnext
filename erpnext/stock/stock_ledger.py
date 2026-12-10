@@ -1913,6 +1913,7 @@ class update_entries_after:
 		tot_amt = 0.0
 		total_qty = 0.0
 		avg_rate = 0.0
+		entry_updates = {}
 
 		for d in sabb_data:
 			incoming_rate = get_incoming_rate_for_serial_and_batch(sle.item_code, d, sn_obj, self.company)
@@ -1933,12 +1934,9 @@ class update_entries_after:
 			if d.stock_queue:
 				values_to_update["stock_queue"] = d.stock_queue
 
-			frappe.db.set_value(
-				"Serial and Batch Entry",
-				d.name,
-				values_to_update,
-				update_modified=False,
-			)
+			entry_updates[d.name] = values_to_update
+
+		frappe.db.bulk_update("Serial and Batch Entry", entry_updates, update_modified=False)
 
 		if total_qty:
 			avg_rate = tot_amt / total_qty
