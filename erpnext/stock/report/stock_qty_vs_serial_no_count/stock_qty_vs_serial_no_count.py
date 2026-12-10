@@ -5,7 +5,7 @@
 import frappe
 from frappe import _
 from frappe.query_builder import Order
-from frappe.query_builder.functions import Coalesce, Sum
+from frappe.query_builder.functions import Coalesce, Count, Sum
 from frappe.utils import cstr, flt
 from pypika import analytics as an
 
@@ -73,28 +73,13 @@ def get_data(warehouse, show_disabled_items):
 		fields=["item_code", "item_name"],
 	)
 
-	status_list = ["Active", "Expired"]
+	serial_no_counts = get_serial_no_counts(warehouses)
+	bin_qty = get_bin_qty(warehouses)
 	data = []
 	for item in serial_item_list:
-		total_serial_no = frappe.db.count(
-			"Serial No",
-			filters={
-				"item_code": item.item_code,
-				"status": ("in", status_list),
-				"warehouse": ("in", warehouses),
-			},
-		)
-
-		bin_table = frappe.qb.DocType("Bin")
-		bin_qty = (
-			frappe.qb.from_(bin_table)
-			.select(Sum(bin_table.actual_qty))
-			.where(bin_table.item_code == item.item_code)
-			.where(bin_table.warehouse.isin(warehouses))
-		).run()
-
-		# Sum is null when no Bin record exists for the item in these warehouses.
-		actual_qty = flt(bin_qty[0][0]) if bin_qty else 0
+		total_serial_no = serial_no_counts.get(item.item_code, 0)
+		# 0 when no Bin record exists for the item in these warehouses
+		actual_qty = flt(bin_qty.get(item.item_code))
 
 		difference = total_serial_no - actual_qty
 
@@ -109,6 +94,28 @@ def get_data(warehouse, show_disabled_items):
 		data.append(row)
 
 	return data
+
+
+def get_serial_no_counts(warehouses):
+	serial_no = frappe.qb.DocType("Serial No")
+	return dict(
+		frappe.qb.from_(serial_no)
+		.select(serial_no.item_code, Count("*"))
+		.where(serial_no.status.isin(["Active", "Expired"]) & serial_no.warehouse.isin(warehouses))
+		.groupby(serial_no.item_code)
+		.run()
+	)
+
+
+def get_bin_qty(warehouses):
+	bin_table = frappe.qb.DocType("Bin")
+	return dict(
+		frappe.qb.from_(bin_table)
+		.select(bin_table.item_code, Sum(bin_table.actual_qty))
+		.where(bin_table.warehouse.isin(warehouses))
+		.groupby(bin_table.item_code)
+		.run()
+	)
 
 
 SYNC_CHUNK_SIZE = 1000
