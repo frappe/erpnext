@@ -146,12 +146,11 @@ class TestTaxesAndTotals(ERPNextTestSuite):
 		details = [(d.item_row, d.tax_row, d.amount) for d in po.item_wise_tax_details]
 		self.assertTrue(details)
 
-		# like the form, send the submitted document back for Update instead of calling save()
+		# the form's Update path, save() would keep the row names
 		data = po.as_dict()
 		data["group_same_items"] = 1
 
-		response = frappe.local.response
-		self.addCleanup(setattr, frappe.local, "response", response)
+		self.addCleanup(setattr, frappe.local, "response", frappe._dict())
 		self.addCleanup(frappe.clear_messages)
 
 		savedocs(data, "Update")
