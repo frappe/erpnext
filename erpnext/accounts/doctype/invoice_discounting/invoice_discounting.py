@@ -127,15 +127,23 @@ class InvoiceDiscounting(AccountsController):
 			self.db_set("status", self.status, update_modified=True)
 
 	def update_sales_invoice(self):
-		for d in self.invoices:
-			if self.docstatus == 1:
-				is_discounted = 1
-			else:
-				discounted_invoice = frappe.db.exists(
-					{"doctype": "Discounted Invoice", "sales_invoice": d.sales_invoice, "docstatus": 1}
+		invoices = {d.sales_invoice for d in self.invoices}
+		discounted_invoices = invoices
+		if self.docstatus != 1:
+			# on cancel, an invoice stays discounted only if another submitted discounting has it
+			discounted_invoices = set(
+				frappe.get_all(
+					"Discounted Invoice",
+					filters={"sales_invoice": ("in", list(invoices)), "docstatus": 1},
+					pluck="sales_invoice",
 				)
-				is_discounted = 1 if discounted_invoice else 0
-			frappe.db.set_value("Sales Invoice", d.sales_invoice, "is_discounted", is_discounted)
+			)
+
+		for is_discounted, names in ((1, discounted_invoices), (0, invoices - discounted_invoices)):
+			if names:
+				frappe.db.set_value(
+					"Sales Invoice", {"name": ("in", list(names))}, "is_discounted", is_discounted
+				)
 
 	def make_gl_entries(self):
 		company_currency = frappe.get_cached_value("Company", self.company, "default_currency")
