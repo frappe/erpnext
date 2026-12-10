@@ -23,5 +23,9 @@ frappe.query_reports["Bank Clearance Summary"] = {
 				};
 			},
 		},
+		{
+			fieldname: "to_date",
+			default: frappe.datetime.get_today(),
+		},
 	],
 };
