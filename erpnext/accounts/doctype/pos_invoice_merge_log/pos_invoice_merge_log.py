@@ -570,11 +570,12 @@ def split_invoices_by_accounting_dimension(pos_invoices):
 	# 	{'dim_field1': 'dim_field1_value2', 'dim_field2': 'dim_field2_value1'}: []
 	# }
 	pos_invoice_accounting_dimensions_map = {}
+	dimension_fields = [d.fieldname for d in get_checks_for_pl_and_bs_accounts()]
+	dimension_fields += ["cost_center", "project"]
+	invoice_dimensions = get_pos_invoice_values([d.pos_invoice for d in pos_invoices], dimension_fields)
 	for invoice in pos_invoices:
-		dimension_fields = [d.fieldname for d in get_checks_for_pl_and_bs_accounts()]
-		accounting_dimensions = frappe.db.get_value(
-			"POS Invoice", invoice.pos_invoice, [*dimension_fields, "cost_center", "project"], as_dict=1
-		)
+		dimensions = invoice_dimensions[invoice.pos_invoice]
+		accounting_dimensions = {field: dimensions[field] for field in dimension_fields}
 
 		accounting_dimensions_dic_hash = hashlib.sha256(
 			json.dumps(accounting_dimensions).encode()
