@@ -2549,30 +2549,32 @@ class TestFinancialQueryBuilder(FinancialReportTemplateTestCase):
 				}
 			).insert()
 
-			filters = frappe._dict(
-				{
-					"company": company,
-					"report_template": template.name,
-					"from_fiscal_year": "2023",
-					"to_fiscal_year": "2024",
-					"period_start_date": "2023-01-01",
-					"period_end_date": "2024-12-31",
-					"filter_based_on": "Date Range",
-					"periodicity": "Yearly",
-					"accumulated_values": 1,
-				}
-			)
-			_columns, data, _msg, _chart = FinancialReportEngine().execute(filters)
-			rows = {row.get("account_name"): row for row in data}
-			period_keys = rows["Cash"]["_segment_info"]["period_keys"]
-			self.assertEqual(len(period_keys), 2)
-
 			# the closed year's profit is in the closing account head, and the PCV
-			# reversal nets the P&L account to zero for the closed year and the next one
-			for key in period_keys:
-				self.assertEqual(flt(rows["Cash"][key]), 1000.0)
-				self.assertEqual(abs(flt(rows["Reserves"][key])), 1000.0)
-				self.assertEqual(flt(rows["Provisional Profit"][key]), 0.0)
+			# reversal nets the P&L account to zero for the closed year and the next one.
+			# Starting in 2024 reads the opening from the PCV's Account Closing Balance rows.
+			for from_year, period_count in (("2023", 2), ("2024", 1)):
+				filters = frappe._dict(
+					{
+						"company": company,
+						"report_template": template.name,
+						"from_fiscal_year": from_year,
+						"to_fiscal_year": "2024",
+						"period_start_date": f"{from_year}-01-01",
+						"period_end_date": "2024-12-31",
+						"filter_based_on": "Date Range",
+						"periodicity": "Yearly",
+						"accumulated_values": 1,
+					}
+				)
+				_columns, data, _msg, _chart = FinancialReportEngine().execute(filters)
+				rows = {row.get("account_name"): row for row in data}
+				period_keys = rows["Cash"]["_segment_info"]["period_keys"]
+				self.assertEqual(len(period_keys), period_count)
+
+				for key in period_keys:
+					self.assertEqual(flt(rows["Cash"][key]), 1000.0)
+					self.assertEqual(abs(flt(rows["Reserves"][key])), 1000.0)
+					self.assertEqual(flt(rows["Provisional Profit"][key]), 0.0)
 		finally:
 			if template:
 				frappe.delete_doc("Financial Report Template", template.name, force=1)
