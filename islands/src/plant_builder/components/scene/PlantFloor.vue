@@ -35,7 +35,7 @@ const zones = computed(() => {
 		list.push({
 			key: st.stage.id,
 			tag: `s${st.i}`,
-			label: `${st.i + 1}  ${st.stage.name || __("Stage")}`,
+			label: `${st.i + 1}  ${st.stage.name || __("Operation")}`,
 			...st.zone,
 			active: v.active[st.i],
 			down: v.mode[st.i] === "down",

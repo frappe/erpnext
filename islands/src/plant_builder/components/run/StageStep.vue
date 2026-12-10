@@ -119,7 +119,7 @@ const canConsume = computed(
 			<template v-if="canStart">
 				<p class="text-p-sm text-ink-amber-5">
 					{{
-						__("{0} is busy with another batch. Start this stage when it is free.", [
+						__("{0} is busy with another batch. Start this operation when it is free.", [
 							stage.workstation,
 						])
 					}}
@@ -127,7 +127,7 @@ const canConsume = computed(
 				<Button
 					variant="solid"
 					icon-left="lucide-play"
-					:label="__('Start Stage')"
+					:label="__('Start Operation')"
 					class="w-full"
 					:loading="run.busy.value"
 					@click="run.start(stage)"
@@ -173,7 +173,7 @@ const canConsume = computed(
 				<Progress :value="run.progressOf(stage)" size="sm" />
 				<div class="flex items-center gap-1.5 pt-1 text-xs text-ink-gray-5">
 					<span class="lucide-timer size-3.5" aria-hidden="true" />
-					<span>{{ __("Stage timer") }}</span>
+					<span>{{ __("Operation timer") }}</span>
 					<span class="tabular-nums text-ink-gray-7">{{ fmtTimer(run.stageSeconds(stage)) }}</span>
 				</div>
 				<Button
