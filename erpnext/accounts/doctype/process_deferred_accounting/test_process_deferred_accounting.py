@@ -243,13 +243,14 @@ class TestProcessDeferredAccounting(ERPNextTestSuite):
 			return get_fiscal_year(*args, **kwargs)
 
 		existing = set(frappe.get_all("Process Deferred Accounting", pluck="name"))
-		error_logs = frappe.db.count(
-			"Error Log", {"reference_doctype": "Company", "reference_name": "_Test Company 1"}
-		)
 
-		with patch(
-			"erpnext.accounts.doctype.process_deferred_accounting.process_deferred_accounting.get_fiscal_year",
-			side_effect=get_fiscal_year_failing_for_test_company_1,
+		# Error Log is stored outside the site database, so check the call instead of the table
+		with (
+			patch(
+				"erpnext.accounts.doctype.process_deferred_accounting.process_deferred_accounting.get_fiscal_year",
+				side_effect=get_fiscal_year_failing_for_test_company_1,
+			),
+			patch("frappe.log_error") as log_error,
 		):
 			process_deferred_accounting()
 
@@ -262,12 +263,15 @@ class TestProcessDeferredAccounting(ERPNextTestSuite):
 			sorted(run.type for run in runs if run.company == "_Test Company"), ["Expense", "Income"]
 		)
 		self.assertFalse([run for run in runs if run.company == "_Test Company 1"])
-		self.assertGreater(
-			frappe.db.count(
-				"Error Log", {"reference_doctype": "Company", "reference_name": "_Test Company 1"}
-			),
-			error_logs,
-		)
+
+		# Both types failed for _Test Company 1 and were logged against it, _Test Company was not
+		failed_companies = [
+			call.kwargs.get("reference_name")
+			for call in log_error.call_args_list
+			if call.kwargs.get("reference_doctype") == "Company"
+		]
+		self.assertEqual(failed_companies.count("_Test Company 1"), 2)
+		self.assertNotIn("_Test Company", failed_companies)
 
 	def test_revenue_account_filter_books_only_invoices_of_the_company(self):
 		account = create_deferred_account("Income", "_Test Company 1", "Current Liabilities - _TC1")
