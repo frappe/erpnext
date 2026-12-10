@@ -103,8 +103,8 @@ class Location(NestedSet):
 		descendants = get_descendants_of(self.doctype, self.name, ignore_permissions=True)
 		subtree = {self.name, *descendants}
 		features = self.get_own_features(subtree)
-		for descendant in descendants:
-			features.extend(frappe.get_doc("Location", descendant).get_own_features(subtree))
+		for descendant in get_location_docs(descendants):
+			features.extend(descendant.get_own_features(subtree))
 
 		return subtree, features
 
@@ -121,6 +121,20 @@ class Location(NestedSet):
 			features.append(feature)
 
 		return features
+
+
+def get_location_docs(names: list[str]) -> list[Location]:
+	"""Return in-memory Location docs with map fields, in the order of `names`."""
+	if not names:
+		return []
+
+	locations = {
+		d.name: frappe.get_doc({"doctype": "Location", **d})
+		for d in frappe.get_all(
+			"Location", filters={"name": ["in", names]}, fields=["name", "location_name", "location"]
+		)
+	}
+	return [locations[name] for name in names]
 
 
 def set_features_in_ancestor(ancestor: str, subtree: set[str], features: list[dict]):
