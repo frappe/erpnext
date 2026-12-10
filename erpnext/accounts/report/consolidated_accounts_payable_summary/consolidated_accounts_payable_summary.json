@@ -27,7 +27,6 @@
    "wildcard_filter": 0
   },
   {
-   "default": "Due Date",
    "fieldname": "ageing_based_on",
    "fieldtype": "Select",
    "label": "Ageing Based On",
@@ -107,7 +106,7 @@
  "generate_csv": 0,
  "idx": 0,
  "is_standard": "Yes",
- "modified": "2026-12-10 18:17:34.241230",
+ "modified": "2026-12-10 19:52:08.093645",
  "modified_by": "Administrator",
  "module": "Accounts",
  "name": "Consolidated Accounts Payable Summary",
