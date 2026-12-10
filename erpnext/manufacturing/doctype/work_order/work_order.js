@@ -209,7 +209,7 @@ frappe.ui.form.on("Work Order", {
 		}
 
 		if (
-			frm.doc.track_semi_finished_goods &&
+			frm.doc.__onload?.is_process_manufacturing &&
 			!frm.is_new() &&
 			!["Completed", "Cancelled", "Closed"].includes(frm.doc.status) &&
 			frappe.boot.page_info?.["plant-builder"]

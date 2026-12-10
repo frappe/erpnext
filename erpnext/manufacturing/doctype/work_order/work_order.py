@@ -186,6 +186,12 @@ class WorkOrder(Document):
 		wip_warehouse: DF.Link | None
 	# end: auto-generated types
 
+	@property
+	def is_process_manufacturing(self) -> bool:
+		return bool(self.track_semi_finished_goods) and self.bom_no in get_process_manufacturing_boms(
+			[self.bom_no]
+		)
+
 	def onload(self):
 		ms = frappe.get_doc("Manufacturing Settings")
 		self.set_onload("allow_editing_items", ms.allow_editing_of_items_and_quantities_in_work_order)
@@ -198,6 +204,7 @@ class WorkOrder(Document):
 			"operation_target_qty", {d.name: get_operation_target_qty(self, d) for d in self.operations}
 		)
 		self.set_onload("upstream_process_loss", get_upstream_process_loss(self))
+		self.set_onload("is_process_manufacturing", self.is_process_manufacturing)
 		self.set_onload(
 			"enable_stock_reservation",
 			frappe.db.get_single_value("Stock Settings", "enable_stock_reservation"),
@@ -4650,3 +4657,20 @@ def release_inward_reservation(sre: dict, qty: float, lower_voucher_qty: bool = 
 @frappe.request_cache
 def get_hour_rate(workstation):
 	return frappe.get_cached_value("Workstation", workstation, "hour_rate") or 0.0
+
+
+def get_process_manufacturing_boms(boms: list[str]) -> set[str]:
+	boms = [bom for bom in boms if bom]
+	if not boms:
+		return set()
+
+	bom = frappe.qb.DocType("BOM")
+	creator = frappe.qb.DocType("BOM Creator")
+	return set(
+		frappe.qb.from_(bom)
+		.inner_join(creator)
+		.on(creator.name == bom.bom_creator)
+		.select(bom.name)
+		.where(bom.name.isin(boms) & (creator.manufacturing_type == "Process"))
+		.run(pluck=True)
+	)
