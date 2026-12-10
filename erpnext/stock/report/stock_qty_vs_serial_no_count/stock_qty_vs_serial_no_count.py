@@ -1,6 +1,7 @@
 # Copyright (c) 2013, Frappe Technologies Pvt. Ltd. and contributors
 # For license information, please see license.txt
 
+from collections import defaultdict
 
 import frappe
 from frappe import _
@@ -216,20 +217,32 @@ def sync_serial_no_status_for_item(item_code, warehouses):
 		return
 
 	last_moves = get_last_ledger_moves(item_code, [d.name for d in serial_nos])
+	state_wise_serial_nos = defaultdict(list)
 	for serial_no in serial_nos:
 		row = last_moves.get(serial_no.name)
 		if row and flt(row.qty) > 0 and row.warehouse == serial_no.warehouse:
 			continue
 
-		set_serial_no_state_from_ledger(serial_no.name, row)
+		state_wise_serial_nos[get_serial_no_state_from_ledger(row)].append(serial_no.name)
+
+	for (warehouse, status), names in state_wise_serial_nos.items():
+		set_serial_no_state(names, warehouse, status)
 
 
-def set_serial_no_state_from_ledger(serial_no, row):
-	if not row:
+def set_serial_no_state(serial_nos, warehouse, status):
+	for start in range(0, len(serial_nos), SYNC_CHUNK_SIZE):
 		frappe.db.set_value(
-			"Serial No", serial_no, {"warehouse": None, "status": "Inactive"}, update_modified=False
+			"Serial No",
+			{"name": ("in", serial_nos[start : start + SYNC_CHUNK_SIZE])},
+			{"warehouse": warehouse, "status": status},
+			update_modified=False,
 		)
-		return
+
+
+def get_serial_no_state_from_ledger(row):
+	"""(warehouse, status) of a serial no as per its last ledger move."""
+	if not row:
+		return None, "Inactive"
 
 	status = get_serial_no_status(
 		frappe._dict(
@@ -241,9 +254,7 @@ def set_serial_no_state_from_ledger(serial_no, row):
 		)
 	)
 	warehouse = row.warehouse if status == "Active" else None
-	frappe.db.set_value(
-		"Serial No", serial_no, {"warehouse": warehouse, "status": status}, update_modified=False
-	)
+	return warehouse, status
 
 
 def get_last_ledger_moves(item_code, serial_nos):
