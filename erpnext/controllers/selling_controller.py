@@ -699,9 +699,7 @@ class SellingController(StockController):
 			return False
 
 		# without Edit Posting Date and Time, the time moves to now on each save
-		return not self.get("set_posting_time") or to_timedelta(old_doc.posting_time or None) == to_timedelta(
-			self.posting_time or None
-		)
+		return not self.get("set_posting_time") or get_posting_time(old_doc) == get_posting_time(self)
 
 	def set_incoming_rate(self):
 		def reset_incoming_rate():
@@ -1418,6 +1416,11 @@ def remove_delivered_entries(package, pick_list_item):
 		row.qty = flt(abs(row.qty) - taken, row.precision("qty"))
 		if not row.qty:
 			package.remove(row)
+
+
+def get_posting_time(doc):
+	"""Posting time as a timedelta, None when blank; midnight is a falsy timedelta(0)."""
+	return None if doc.posting_time in (None, "") else to_timedelta(doc.posting_time)
 
 
 def set_default_income_account_for_item(obj):
