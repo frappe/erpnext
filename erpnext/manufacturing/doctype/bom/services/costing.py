@@ -254,6 +254,7 @@ class BOMCostingService:
 		"""Fetch RM rate as per today's valuation rate and calculate totals"""
 		total_rm_cost = 0
 		base_total_rm_cost = 0
+		made_in_operations = self.get_semi_finished_goods()
 
 		for d in self.doc.get("items"):
 			old_rate, old_base_amount = d.rate, d.base_amount
@@ -261,8 +262,9 @@ class BOMCostingService:
 				d.rate = self.get_rm_rate(self._rm_rate_args(d), notify=False)
 
 			self._set_item_amounts(d)
-			total_rm_cost += d.amount
-			base_total_rm_cost += d.base_amount
+			if d.item_code not in made_in_operations:
+				total_rm_cost += d.amount
+				base_total_rm_cost += d.base_amount
 			if save and (old_rate != d.rate or old_base_amount != d.base_amount):
 				d.db_update()
 
@@ -270,6 +272,13 @@ class BOMCostingService:
 		self.doc.base_raw_material_cost = flt(
 			base_total_rm_cost, self.doc.precision("base_raw_material_cost")
 		)
+
+	def get_semi_finished_goods(self) -> set[str]:
+		"""Items that operations of this BOM make, so their own materials already carry the cost."""
+		if not self.doc.track_semi_finished_goods:
+			return set()
+
+		return {row.finished_good for row in self.doc.operations if row.finished_good}
 
 	def _rm_rate_args(self, d):
 		return {
