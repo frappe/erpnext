@@ -289,11 +289,10 @@ class TestSalesOrder(AccountsTestMixin, FrappeTestCase):
 
 	@ERPNextTestSuite.change_settings("Selling Settings", {"dn_required": "Yes"})
 	def test_dn_required_allows_invoicing_drop_ship_rows(self):
-		item = make_item("_Test Drop Ship Item For DN Required", {"delivered_by_supplier": 1}).name
 		so = make_sales_order(
 			item_list=[
 				{
-					"item_code": item,
+					"item_code": "_Test Item",
 					"qty": 1,
 					"rate": 100,
 					"delivered_by_supplier": 1,
