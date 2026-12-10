@@ -452,19 +452,26 @@ class BuyingController(SubcontractingController):
 		if not (self.get("is_internal_supplier") and self.is_stock_receipt()) or self.is_return:
 			return
 
+		packages = [
+			row.serial_and_batch_bundle for row in self.get("items") if row.get("serial_and_batch_bundle")
+		]
+		if not packages:
+			return
+
+		draft_packages = {
+			d.name: d
+			for d in frappe.get_all(
+				"Serial and Batch Bundle",
+				filters={"name": ("in", packages), "docstatus": 0},
+				fields=["name", "warehouse", "type_of_transaction"],
+			)
+		}
+
 		received_batch_qty = None
 		for row in self.get("items"):
 			package = row.get("serial_and_batch_bundle")
-			if not package:
-				continue
-
-			details = frappe.db.get_value(
-				"Serial and Batch Bundle",
-				package,
-				["warehouse", "type_of_transaction", "docstatus"],
-				as_dict=True,
-			)
-			if not details or details.docstatus != 0:
+			details = draft_packages.get(package)
+			if not details:
 				continue
 
 			if self.keeps_transit_package(row):
