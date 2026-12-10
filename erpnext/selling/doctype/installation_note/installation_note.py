@@ -127,7 +127,7 @@ class InstallationNote(TransactionBase):
 				)
 
 	def is_serial_no_added(self, item_code, serial_no):
-		has_serial_no = frappe.db.get_value("Item", item_code, "has_serial_no")
+		has_serial_no = frappe.get_cached_value("Item", item_code, "has_serial_no")
 		if has_serial_no == 1 and not serial_no:
 			frappe.throw(_("Serial No is mandatory for Item {0}").format(item_code))
 		elif has_serial_no != 1 and cstr(serial_no).strip():
