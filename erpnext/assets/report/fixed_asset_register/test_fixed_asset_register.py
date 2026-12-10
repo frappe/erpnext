@@ -170,7 +170,7 @@ class TestFixedAssetRegister(AssetSetup):
 
 		# revalue the depreciated asset down from 70000 to 60000
 		make_asset_value_adjustment(
-			asset=asset.name, current_asset_value=70000, new_asset_value=60000
+			asset=asset.name, current_asset_value=70000, new_asset_value=60000, date="2021-01-01"
 		).submit()
 
 		row = self.report_row(asset.name)
