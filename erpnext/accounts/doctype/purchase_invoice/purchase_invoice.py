@@ -38,7 +38,11 @@ from erpnext.accounts.utils import get_account_currency, get_fiscal_year, update
 from erpnext.assets.doctype.asset.asset import is_cwip_accounting_enabled
 from erpnext.assets.doctype.asset_category.asset_category import get_asset_category_account
 from erpnext.buying.utils import check_on_hold_or_closed_status
-from erpnext.controllers.accounts_controller import merge_taxes, validate_account_head
+from erpnext.controllers.accounts_controller import (
+	merge_taxes,
+	validate_account_head,
+	validate_account_is_not_party_account,
+)
 from erpnext.controllers.buying_controller import (
 	BuyingController,
 	get_received_stock_qty_status_args,
@@ -732,6 +736,7 @@ class PurchaseInvoice(BuyingController):
 	def validate_expense_account(self):
 		for item in self.get("items"):
 			validate_account_head(item.idx, item.expense_account, self.company, "Expense")
+			validate_account_is_not_party_account(item.idx, item.expense_account, _("Expense"))
 
 	def set_against_expense_account(self, force=False):
 		against_accounts = []
