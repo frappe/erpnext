@@ -556,6 +556,52 @@ class TestJournalEntry(ERPNextTestSuite):
 			jv.pay_to_recd_from, frappe.db.get_value("Journal Entry", jv.name, "pay_to_recd_from")
 		)
 
+	@ERPNextTestSuite.change_settings(
+		"System Settings",
+		{"currency_precision": "", "number_format": "#,###.##", "use_number_format_from_currency": 1},
+	)
+	def test_company_currency_amounts_use_company_currency_precision(self):
+		"""Row amounts in company currency must round like the form does, not like the system format.
+
+		The form rounds a row's debit/credit with the company currency precision. The server used
+		the system number format because the child row has no company, so every load and save
+		recomputed a different value and the form stayed dirty ("Not Saved").
+		"""
+		currency = frappe.get_doc("Currency", "INR")
+		original_number_format = currency.number_format
+		currency.number_format = "#,###"
+		currency.save()
+		try:
+			jv = frappe.new_doc("Journal Entry")
+			jv.company = "_Test Company"
+			jv.posting_date = nowdate()
+			jv.multi_currency = 1
+			jv.append(
+				"accounts",
+				{
+					"account": "_Test Bank - _TC",
+					"cost_center": "_Test Cost Center - _TC",
+					"debit_in_account_currency": 6291,
+					"exchange_rate": 1,
+				},
+			)
+			jv.append(
+				"accounts",
+				{
+					"account": "_Test Bank USD - _TC",
+					"cost_center": "_Test Cost Center - _TC",
+					"credit_in_account_currency": 100.01,
+					"exchange_rate": 62.9,
+				},
+			)
+			jv.insert()
+
+			self.assertEqual(jv.accounts[1].credit, flt(100.01 * 62.9, jv.precision("credit", "accounts")))
+			self.assertEqual(jv.difference, 0)
+		finally:
+			currency.number_format = original_number_format
+			currency.save()
+
 	def test_cancel_large_entry_queued_in_background(self):
 		jv = make_journal_entry("_Test Cash - _TC", "_Test Bank - _TC", 100, save=False)
 		for row in jv.accounts * 50:
