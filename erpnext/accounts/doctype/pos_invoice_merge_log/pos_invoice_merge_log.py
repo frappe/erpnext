@@ -511,13 +511,13 @@ def get_change_adjustment_accounts(pos_invoices: list[str]) -> list[str]:
 	if not pos_invoices:
 		return []
 
-	return frappe.get_all(
+	accounts = frappe.get_all(
 		"POS Invoice",
 		filters={"name": ["in", pos_invoices], "change_adjustment": ["!=", 0]},
 		pluck="change_adjustment_account",
 		distinct=True,
-		order_by="change_adjustment_account",
 	)
+	return sorted(accounts, key=str.casefold)
 
 
 def set_summed_amounts(invoice, data, fieldnames):
