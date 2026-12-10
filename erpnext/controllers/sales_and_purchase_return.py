@@ -1273,7 +1273,7 @@ def get_rate_for_return(
 	if rate is None:
 		rate = flt(frappe.db.get_value("Stock Ledger Entry", filters, select_field))
 	if not (rate and return_against) and voucher_type in ["Sales Invoice", "Delivery Note"]:
-		rate = frappe.db.get_value(f"{voucher_type} Item", voucher_detail_no, "incoming_rate")
+		rate = get_incoming_rate_of_return_row(voucher_type, voucher_detail_no, sle)
 
 		if rate is None and sle:
 			rate = _get_incoming_rate(
@@ -1292,6 +1292,20 @@ def get_rate_for_return(
 			)
 
 	return rate
+
+
+def get_incoming_rate_of_return_row(voucher_type, voucher_detail_no, sle=None):
+	"""Incoming rate entered on a return's row, or on its packed row for a bundle component's entry."""
+	from erpnext.stock.doctype.packed_item.packed_item import get_location_filters
+
+	row = frappe.db.get_value(
+		f"{voucher_type} Item", voucher_detail_no, ["item_code", "incoming_rate"], as_dict=True
+	)
+	if row and sle and row.item_code != sle.item_code:
+		filters = {"parent_detail_docname": voucher_detail_no, "item_code": sle.item_code}
+		return frappe.db.get_value("Packed Item", filters | get_location_filters(sle), "incoming_rate")
+
+	return row.incoming_rate if row else None
 
 
 def get_rate_for_returned_packed_item(voucher_type, return_against, item_row=None, sle=None):
