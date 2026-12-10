@@ -1216,12 +1216,37 @@ class SalesInvoice(SellingController):
 				if frappe.get_value("Customer", self.customer, value[0]):
 					continue
 
+<<<<<<< HEAD
 				for d in self.get("items"):
+=======
+				no_dn_rows = self.get_rows_without_delivery_note() if key == "Delivery Note" else set()
+
+				for d in self.get("items"):
+					if d.so_detail in no_dn_rows:
+						continue
+>>>>>>> edbf2c9 (fix(selling): don't require a delivery note for drop-ship rows on sales invoice)
 					if d.item_code and not d.get(key.lower().replace(" ", "_")) and not self.get(value[1]):
 						msgprint(
 							_("{0} is mandatory for Item {1}").format(key, d.item_code), raise_exception=1
 						)
 
+<<<<<<< HEAD
+=======
+	def get_rows_without_delivery_note(self):
+		"""Sales Order rows that never reach a Delivery Note: skip_delivery and drop-ship rows."""
+		so_details = [d.so_detail for d in self.get("items") if d.so_detail]
+		if not so_details:
+			return set()
+		return set(
+			frappe.get_all(
+				"Sales Order Item",
+				filters={"name": ("in", so_details)},
+				or_filters={"skip_delivery": 1, "delivered_by_supplier": 1},
+				pluck="name",
+			)
+		)
+
+>>>>>>> edbf2c9 (fix(selling): don't require a delivery note for drop-ship rows on sales invoice)
 	def validate_proj_cust(self):
 		"""check for does customer belong to same project as entered.."""
 		if self.project and self.customer:
