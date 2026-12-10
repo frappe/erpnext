@@ -139,6 +139,12 @@ class TestPlantRun(ERPNextTestSuite):
 		work_order.reload()
 		self.assertEqual((work_order.status, work_order.produced_qty), ("Completed", 2000))
 
+	def test_process_work_order_runs_in_plant_builder(self):
+		work_order = make_ketchup_work_order()
+		work_order.run_method("onload")
+
+		self.assertTrue(work_order.get_onload().is_process_manufacturing)
+
 	def test_lot_preview_plans_materials_and_lists_errors(self):
 		stock_ketchup_materials()
 		work_order = make_ketchup_work_order()

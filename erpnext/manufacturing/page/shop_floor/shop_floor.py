@@ -8,6 +8,7 @@ from frappe.utils import cint, flt, get_datetime, getdate, now_datetime
 from pypika.terms import ExistsCriterion
 
 from erpnext.manufacturing.doctype.job_card.job_card import get_workstation_minutes
+from erpnext.manufacturing.doctype.work_order.work_order import get_process_manufacturing_boms
 from erpnext.manufacturing.doctype.workstation.workstation import (
 	get_status_color,
 	get_time_logs,
@@ -406,7 +407,9 @@ def _enrich_work_orders(work_orders: list[dict]) -> None:
 	wo_names = [row.name for row in work_orders]
 	jc_counts = _get_job_card_status_counts(wo_names)
 	workstation_map = _get_current_workstation_map(wo_names)
+	process_boms = get_process_manufacturing_boms([row.bom_no for row in work_orders])
 	for row in work_orders:
+		row.runs_in_plant_builder = bool(row.track_semi_finished_goods) and row.bom_no in process_boms
 		row.item_image = (
 			frappe.get_cached_value("Item", row.production_item, "image") if row.production_item else None
 		)

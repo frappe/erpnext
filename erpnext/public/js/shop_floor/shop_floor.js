@@ -426,7 +426,7 @@ class ShopFloor {
 			.addClass("sf-selected");
 		const runs_in_plant_builder = this.buckets[this.active_bucket]?.rows.find(
 			(row) => row.name === name
-		)?.track_semi_finished_goods;
+		)?.runs_in_plant_builder;
 		const plant_builder =
 			runs_in_plant_builder && frappe.boot.page_info?.["plant-builder"]
 				? `<a class="btn btn-default btn-sm" href="/app/plant-builder/run/${encodeURIComponent(
