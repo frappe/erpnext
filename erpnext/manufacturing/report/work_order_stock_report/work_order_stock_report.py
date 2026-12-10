@@ -23,22 +23,58 @@ def get_item_list(wo_list, filters):
 
 	descriptions = get_bom_descriptions(wo_list)
 	items_by_order = get_work_order_items(wo_list)
+<<<<<<< HEAD
 	stock = get_stock(items_by_order, filters)
+=======
+	# a selected group holds no stock itself, so expand the selection to its child warehouses
+	selected_warehouses = get_filter_values(filters.get("warehouse"))
+	warehouses = {child for w in selected_warehouses for child in get_child_warehouses(w)}
+	source_warehouses = get_source_warehouses(items_by_order, warehouses)
+	stock = get_stock(items_by_order, warehouses, source_warehouses)
+>>>>>>> 04aae4d (fix(manufacturing): count child warehouse stock for a group source warehouse in work order stock report)
 	set_aside_transferred_stock(wo_list, stock)
 	warehouses = set(get_child_warehouses(filters.warehouse)) if filters.get("warehouse") else None
 
 	out = []
 	for wo_details in wo_list:
 		for item in items_by_order.get(wo_details.name, []):
-			if warehouses and item.source_warehouse and item.source_warehouse not in warehouses:
+			if item.source_warehouse and not source_warehouses[item.source_warehouse]:
 				continue
+<<<<<<< HEAD
 			out.append(get_row(wo_details, item, descriptions, stock, filters))
+=======
+			out.append(
+				get_row(wo_details, item, descriptions, stock, warehouses_by_company, source_warehouses)
+			)
+>>>>>>> 04aae4d (fix(manufacturing): count child warehouse stock for a group source warehouse in work order stock report)
 
 	return sorted(out, key=lambda row: row.work_order)
 
 
+<<<<<<< HEAD
 def get_row(wo_details, item, descriptions, stock, filters):
 	warehouse = item.source_warehouse or filters.get("warehouse")
+=======
+def get_source_warehouses(items_by_order, filter_warehouses):
+	# a group source warehouse holds no stock itself, so read stock from its child warehouses
+	source_warehouses = {}
+	for row in (row for items in items_by_order.values() for row in items):
+		if row.source_warehouse and row.source_warehouse not in source_warehouses:
+			children = get_child_warehouses(row.source_warehouse)
+			source_warehouses[row.source_warehouse] = [
+				w for w in children if not filter_warehouses or w in filter_warehouses
+			]
+
+	return source_warehouses
+
+
+def get_row(wo_details, item, descriptions, stock, warehouses_by_company, source_warehouses):
+	warehouses = (
+		source_warehouses[item.source_warehouse]
+		if item.source_warehouse
+		else warehouses_by_company.get(wo_details.company, [])
+	)
+>>>>>>> 04aae4d (fix(manufacturing): count child warehouse stock for a group source warehouse in work order stock report)
 	pending_qty = flt(wo_details.qty) - flt(wo_details.produced_qty)
 	qty_per_unit = flt(item.required_qty) / flt(wo_details.qty) if flt(wo_details.qty) else 0.0
 	in_wip_qty = get_in_wip_qty(item)
@@ -120,9 +156,23 @@ def get_work_order_stock_moves(wo_list, purpose, is_return, warehouse_field):
 	return query.run(as_dict=True)
 
 
+<<<<<<< HEAD
 def allocate_stock(stock, key, needed_qty):
 	available_qty = flt(stock.get(key))
 	stock[key] = available_qty - min(available_qty, needed_qty)
+=======
+def allocate_stock(stock, item_code, warehouses, needed_qty):
+	keys = [(item_code, warehouse) for warehouse in warehouses]
+	available_qty = sum(flt(stock.get(key)) for key in keys)
+	# a warehouse in negative stock offsets the others, so never take more than the net qty
+	needed_qty = min(needed_qty, max(available_qty, 0.0))
+	for key in keys:
+		qty = flt(stock.get(key))
+		used_qty = min(max(qty, 0.0), needed_qty)
+		stock[key] = qty - used_qty
+		needed_qty -= used_qty
+
+>>>>>>> 04aae4d (fix(manufacturing): count child warehouse stock for a group source warehouse in work order stock report)
 	return available_qty
 
 
@@ -146,9 +196,15 @@ def get_work_order_items(wo_list):
 	return items_by_order
 
 
+<<<<<<< HEAD
 def get_stock(items_by_order, filters):
 	rows = [row for items in items_by_order.values() for row in items]
 	warehouses = {row.source_warehouse or filters.get("warehouse") for row in rows} - {None, ""}
+=======
+def get_stock(items_by_order, filter_warehouses, source_warehouses):
+	rows = [row for items in items_by_order.values() for row in items]
+	warehouses = {w for children in source_warehouses.values() for w in children} | set(filter_warehouses)
+>>>>>>> 04aae4d (fix(manufacturing): count child warehouse stock for a group source warehouse in work order stock report)
 	if not rows or not warehouses:
 		return {}
 
