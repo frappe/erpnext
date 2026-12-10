@@ -164,15 +164,14 @@ def restore_serial_nos_in_stock(item_code, warehouses):
 		return
 
 	last_moves = get_last_ledger_moves(item_code, serial_nos)
+	warehouse_wise_serial_nos = defaultdict(list)
 	for serial_no in serial_nos:
 		row = last_moves.get(serial_no)
 		if row and flt(row.qty) > 0 and row.warehouse in warehouses:
-			frappe.db.set_value(
-				"Serial No",
-				serial_no,
-				{"warehouse": row.warehouse, "status": "Active"},
-				update_modified=False,
-			)
+			warehouse_wise_serial_nos[row.warehouse].append(serial_no)
+
+	for warehouse, names in warehouse_wise_serial_nos.items():
+		set_serial_no_state(names, warehouse, "Active")
 
 
 def get_serial_nos_received_in(item_code, warehouses):
