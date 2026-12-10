@@ -695,10 +695,13 @@ erpnext.PointOfSale.Payment = class {
 		const remaining = grand_total - doc.paid_amount;
 		// a POS Invoice gives change out of the write-off as well, as it does on the server
 		const write_off = doc.doctype == "POS Invoice" ? flt(doc.write_off_amount) : 0;
+		const has_change = flt(paid_amount + write_off, precision("grand_total", doc)) > grand_total;
 		// change kept by the store (or extra change given) is not handed back
-		const change = remaining <= 0 ? write_off - remaining - flt(doc.change_adjustment) : undefined;
+		const change = has_change
+			? flt(write_off - remaining - flt(doc.change_adjustment), precision("change_amount", doc))
+			: undefined;
 		const currency = doc.currency;
-		const label = remaining < 0 || change > 0 ? __("Change Amount") : __("Remaining Amount");
+		const label = has_change ? __("Change Amount") : __("Remaining Amount");
 
 		if (!this.$totals.is(":visible")) {
 			return;
