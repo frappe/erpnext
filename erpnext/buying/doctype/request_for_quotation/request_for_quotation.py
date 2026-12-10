@@ -257,10 +257,9 @@ class RequestforQuotation(BuyingController):
 
 	def update_supplier_part_no(self, supplier):
 		self.vendor = supplier
+		part_nos = get_supplier_part_nos([item.item_code for item in self.items], supplier)
 		for item in self.items:
-			item.supplier_part_no = frappe.db.get_value(
-				"Item Supplier", {"parent": item.item_code, "supplier": supplier}, "supplier_part_no"
-			)
+			item.supplier_part_no = part_nos.get(item.item_code)
 
 	def update_supplier_contact(self, rfq_supplier, link):
 		"""Create a new user for the supplier if not set in contact"""
@@ -495,6 +494,20 @@ def get_list_context(context=None):
 		}
 	)
 	return list_context
+
+
+def get_supplier_part_nos(item_codes, supplier):
+	"""Map each item code to the supplier's part number."""
+	part_nos = {}
+	for row in frappe.get_all(
+		"Item Supplier",
+		filters={"parent": ["in", item_codes], "supplier": supplier},
+		fields=["parent", "supplier_part_no"],
+		order_by="creation",
+	):
+		part_nos.setdefault(row.parent, row.supplier_part_no)
+
+	return part_nos
 
 
 @frappe.whitelist()
