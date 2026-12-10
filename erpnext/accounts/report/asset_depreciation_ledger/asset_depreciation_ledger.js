@@ -14,5 +14,9 @@ frappe.query_reports["Asset Depreciation Ledger"] = {
 				return erpnext.utils.get_link_options("Cost Center", txt, company ? { company } : {});
 			},
 		},
+		{
+			fieldname: "to_date",
+			default: frappe.datetime.get_today(),
+		},
 	],
 };
