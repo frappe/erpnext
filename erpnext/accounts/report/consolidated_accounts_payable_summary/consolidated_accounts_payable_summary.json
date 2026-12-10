@@ -35,7 +35,6 @@
    "wildcard_filter": 0
   },
   {
-   "default": "Report Date",
    "fieldname": "age_as_on",
    "fieldtype": "Select",
    "label": "Age as on",
@@ -106,7 +105,7 @@
  "generate_csv": 0,
  "idx": 0,
  "is_standard": "Yes",
- "modified": "2026-12-10 19:52:08.093645",
+ "modified": "2026-12-10 21:28:40.205519",
  "modified_by": "Administrator",
  "module": "Accounts",
  "name": "Consolidated Accounts Payable Summary",
