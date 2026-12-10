@@ -8,7 +8,7 @@ import frappe
 from frappe import _, bold, throw
 from frappe.query_builder import Order
 from frappe.query_builder.functions import Min, Sum
-from frappe.utils import cint, escape_html, flt, get_link_to_form, getdate, nowtime
+from frappe.utils import cint, escape_html, flt, get_link_to_form, getdate, nowtime, to_timedelta
 
 import erpnext
 from erpnext.accounts.default_accounts import INCOME, get_default_account
@@ -690,6 +690,19 @@ class SellingController(StockController):
 
 				sales_order.update_reserved_qty(so_item_rows)
 
+	def is_same_stand_alone_return(self, old_doc):
+		"""The saved draft was a stand-alone return at the same posting date and time."""
+		if not old_doc.get("is_return") or old_doc.get("return_against"):
+			return False
+
+		if getdate(old_doc.posting_date) != getdate(self.posting_date):
+			return False
+
+		# without Edit Posting Date and Time, the time moves to now on each save
+		return not self.get("set_posting_time") or to_timedelta(old_doc.posting_time) == to_timedelta(
+			self.posting_time
+		)
+
 	def set_incoming_rate(self):
 		def reset_incoming_rate():
 			old_item = next(
@@ -710,14 +723,10 @@ class SellingController(StockController):
 				return
 
 			old_qty = flt(old_item.get("stock_qty") or old_item.get("actual_qty") or old_item.get("qty"))
-			# a stand-alone return comes in at the valuation rate, whatever its qty, on the same date;
+			# a stand-alone return comes in at the valuation rate, whatever its qty;
 			# a bundle edited in place shows its new batches or serial nos only in the qty
 			ignore_qty_change = (
-				is_standalone
-				and old_doc.get("is_return")
-				and not old_doc.get("return_against")
-				and not d.serial_and_batch_bundle
-				and getdate(old_doc.posting_date) == getdate(self.posting_date)
+				is_standalone and self.is_same_stand_alone_return(old_doc) and not d.serial_and_batch_bundle
 			)
 			if (
 				old_item.item_code != d.item_code
