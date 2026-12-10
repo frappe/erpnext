@@ -564,7 +564,7 @@ class TestPlantRun(ERPNextTestSuite):
 		self.assertEqual([flow.can_start(stage.idx) for stage in flow.stages], [True, False, False])
 		self.assertRaisesRegex(
 			frappe.ValidationError,
-			"waits for the stages before it",
+			"waits for the operations before it",
 			PlantRun(work_order.name).start,
 			flow.get_open_card(3).name,
 		)
