@@ -6702,6 +6702,29 @@ class TestDeliveryNote(ERPNextTestSuite):
 			frappe.db.set_value("Sales Person", sales_person, "enabled", 1)
 			frappe.db.set_value("Sales Person", other_sales_person, "enabled", 1)
 
+	def test_stand_alone_return_of_bundle_keeps_component_rate_on_repost(self):
+		component = make_item(properties={"is_stock_item": 1}).name
+		bundle = make_item(properties={"is_stock_item": 0}).name
+		make_product_bundle(bundle, [component])
+		make_stock_entry(item_code=component, target="_Test Warehouse - _TC", qty=5, basic_rate=55)
+
+		return_dn = create_delivery_note(item_code=bundle, qty=-2, rate=999, is_return=1)
+		frappe.get_doc(
+			doctype="Repost Item Valuation",
+			based_on="Transaction",
+			voucher_type="Delivery Note",
+			voucher_no=return_dn.name,
+			posting_date=return_dn.posting_date,
+			posting_time=return_dn.posting_time,
+		).submit()
+
+		incoming_rate = frappe.db.get_value(
+			"Stock Ledger Entry",
+			{"voucher_no": return_dn.name, "item_code": component, "is_cancelled": 0},
+			"incoming_rate",
+		)
+		self.assertEqual(incoming_rate, 55)
+
 
 def make_bundle_of_a_batch_item(batch_number_series):
 	"""A batch item with two batches of 10 in _Test Warehouse - _TC and a Product Bundle of it."""
