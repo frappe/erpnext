@@ -225,6 +225,22 @@ class TestSalesOrder(AccountsTestMixin, FrappeTestCase):
 		so.save()
 		self.assertEqual(so.skip_delivery_note, 0)
 
+	@change_settings("Selling Settings", {"dn_required": "Yes"})
+	def test_dn_required_allows_invoicing_drop_ship_rows(self):
+		so = make_sales_order(
+			item_list=[
+				{
+					"item_code": "_Test Item",
+					"qty": 1,
+					"rate": 100,
+					"delivered_by_supplier": 1,
+					"supplier": "_Test Supplier",
+				}
+			]
+		)
+
+		make_sales_invoice(so.name).insert()
+
 	@change_settings("Selling Settings", {"allow_negative_rates_for_items": 1})
 	def test_sales_order_with_negative_rate(self):
 		"""
