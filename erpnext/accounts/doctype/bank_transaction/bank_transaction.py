@@ -5,13 +5,7 @@ import frappe
 from frappe import _
 from frappe.model.docstatus import DocStatus
 from frappe.model.document import Document
-<<<<<<< HEAD
-from frappe.utils import flt, getdate
-=======
-from frappe.query_builder import Tuple
-from frappe.query_builder.functions import Abs, Max, Sum
 from frappe.utils import flt, fmt_money, getdate
->>>>>>> 69da1a2 (fix: show the voucher and amount in the over-allocation error)
 
 
 # nosemgrep: frappe-semgrep-rules.rules.frappe-modifying-but-not-comitting-other-method -- set_status uses db_set once submitted or cancelled
