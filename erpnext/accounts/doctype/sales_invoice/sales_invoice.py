@@ -1219,35 +1219,24 @@ class SalesInvoice(SellingController):
 			return
 
 		updated_delivery_notes = []
+		billed_amounts = self.get_billed_amount_by_dn_detail()
+		dn_item_updates = {}
 
-		SalesInvoiceItem = frappe.qb.DocType("Sales Invoice Item")
-		from frappe.query_builder.functions import Coalesce, Sum
-
-		so_details_without_dn = []
+		so_details = []
+		# both can write the same Delivery Note row, so flush each batch before the other starts
 		for d in self.get("items"):
 			if d.dn_detail:
-				query = (
-					frappe.qb.from_(SalesInvoiceItem)
-					.select(Coalesce(Sum(SalesInvoiceItem.amount), 0))
-					.where(SalesInvoiceItem.dn_detail == d.dn_detail)
-					.where(SalesInvoiceItem.docstatus == 1)
-				)
-
-				res = query.run()
-				billed_amt = res[0][0] if res else 0
-
-				frappe.db.set_value(
-					"Delivery Note Item",
-					d.dn_detail,
-					"billed_amt",
-					billed_amt,
-					update_modified=update_modified,
-				)
+				updated_delivery_notes += update_billed_amount_based_on_so(so_details, update_modified)
+				so_details = []
+				dn_item_updates[d.dn_detail] = {"billed_amt": billed_amounts.get(d.dn_detail, 0)}
 				updated_delivery_notes.append(d.delivery_note)
 			elif d.so_detail:
-				so_details_without_dn.append(d.so_detail)
+				frappe.db.bulk_update("Delivery Note Item", dn_item_updates, update_modified=update_modified)
+				dn_item_updates = {}
+				so_details.append(d.so_detail)
 
-		updated_delivery_notes += update_billed_amount_based_on_so(so_details_without_dn, update_modified)
+		frappe.db.bulk_update("Delivery Note Item", dn_item_updates, update_modified=update_modified)
+		updated_delivery_notes += update_billed_amount_based_on_so(so_details, update_modified)
 
 		updated_delivery_notes = set(updated_delivery_notes)
 		for dn in updated_delivery_notes:
@@ -1263,6 +1252,23 @@ class SalesInvoice(SellingController):
 		)
 		for dn in updated_delivery_notes.union(sibling_delivery_notes):
 			update_billing_percentage_of_returns(dn, already_updated=updated_delivery_notes)
+
+	def get_billed_amount_by_dn_detail(self):
+		dn_details = [d.dn_detail for d in self.get("items") if d.dn_detail]
+		if not dn_details:
+			return {}
+
+		from frappe.query_builder.functions import Coalesce, Sum
+
+		SalesInvoiceItem = frappe.qb.DocType("Sales Invoice Item")
+		return frappe._dict(
+			frappe.qb.from_(SalesInvoiceItem)
+			.select(SalesInvoiceItem.dn_detail, Coalesce(Sum(SalesInvoiceItem.amount), 0))
+			.where(SalesInvoiceItem.dn_detail.isin(dn_details))
+			.where(SalesInvoiceItem.docstatus == 1)
+			.groupby(SalesInvoiceItem.dn_detail)
+			.run()
+		)
 
 	def on_recurring(self, reference_doc, auto_repeat_doc):
 		super().on_recurring(reference_doc, auto_repeat_doc)
