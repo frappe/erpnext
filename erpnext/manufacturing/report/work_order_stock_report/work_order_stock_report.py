@@ -69,7 +69,7 @@ def get_row(wo_details, item, descriptions, stock, warehouses_by_company, source
 	in_wip_qty = get_in_wip_qty(item)
 	precision = frappe.get_precision("Work Order Item", "required_qty")
 	required_qty = flt(qty_per_unit * pending_qty, precision)
-	needed_qty = flt(max(required_qty - in_wip_qty, 0.0), precision)
+	needed_qty = max(required_qty - in_wip_qty, 0.0)
 	# a net negative balance cannot take away stock already in WIP
 	available_qty = max(allocate_stock(stock, item.item_code, warehouses, needed_qty), 0.0) + in_wip_qty
 	build_qty = available_qty / qty_per_unit if qty_per_unit else flt(wo_details.qty)
