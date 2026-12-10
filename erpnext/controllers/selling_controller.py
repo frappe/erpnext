@@ -700,20 +700,27 @@ class SellingController(StockController):
 				),
 				None,
 			)
-			if old_item:
-				old_qty = flt(old_item.get("stock_qty") or old_item.get("actual_qty") or old_item.get("qty"))
-				if (
-					old_item.item_code != d.item_code
-					or old_item.warehouse != d.warehouse
-					or old_qty != qty
-					or old_item.serial_no != d.serial_no
-					or get_serial_nos(old_item.serial_and_batch_bundle)
-					!= get_serial_nos(d.serial_and_batch_bundle)
-					or old_item.batch_no != d.batch_no
-					or get_batch_nos(old_item.serial_and_batch_bundle)
-					!= get_batch_nos(d.serial_and_batch_bundle)
-				):
-					d.incoming_rate = 0
+			if not old_item:
+				return
+
+			# a stand-alone return keeps a rate the user entered
+			precision = d.precision("incoming_rate")
+			if is_standalone and flt(d.incoming_rate, precision) != flt(old_item.incoming_rate, precision):
+				return
+
+			old_qty = flt(old_item.get("stock_qty") or old_item.get("actual_qty") or old_item.get("qty"))
+			if (
+				old_item.item_code != d.item_code
+				or old_item.warehouse != d.warehouse
+				# a stand-alone return comes in at the valuation rate, whatever its qty
+				or (old_qty != qty and not is_standalone)
+				or old_item.serial_no != d.serial_no
+				or get_serial_nos(old_item.serial_and_batch_bundle)
+				!= get_serial_nos(d.serial_and_batch_bundle)
+				or old_item.batch_no != d.batch_no
+				or get_batch_nos(old_item.serial_and_batch_bundle) != get_batch_nos(d.serial_and_batch_bundle)
+			):
+				d.incoming_rate = 0
 
 		is_standalone = self.get("is_return") and not self.get("return_against")
 
