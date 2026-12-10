@@ -108,14 +108,14 @@ class POSClosingEntry(StatusUpdater):
 
 	def validate_pos_invoices(self):
 		invalid_rows = []
+		pos_invoices = get_invoice_details(
+			"POS Invoice",
+			[d.pos_invoice for d in self.pos_invoices],
+			["consolidated_invoice", "pos_profile", "docstatus", "owner"],
+		)
 		for d in self.pos_invoices:
 			invalid_row = {"idx": d.idx}
-			pos_invoice = frappe.db.get_values(
-				"POS Invoice",
-				d.pos_invoice,
-				["consolidated_invoice", "pos_profile", "docstatus", "owner"],
-				as_dict=1,
-			)[0]
+			pos_invoice = pos_invoices[d.pos_invoice]
 			if pos_invoice.consolidated_invoice:
 				invalid_row.setdefault("msg", []).append(_("POS Invoice is already consolidated"))
 				invalid_rows.append(invalid_row)
@@ -163,22 +163,22 @@ class POSClosingEntry(StatusUpdater):
 
 	def validate_sales_invoices(self):
 		invalid_rows = []
+		sales_invoices = get_invoice_details(
+			"Sales Invoice",
+			[d.sales_invoice for d in self.sales_invoices],
+			[
+				"pos_profile",
+				"docstatus",
+				"is_pos",
+				"owner",
+				"is_created_using_pos",
+				"is_consolidated",
+				"pos_closing_entry",
+			],
+		)
 		for d in self.sales_invoices:
 			invalid_row = {"idx": d.idx}
-			sales_invoice = frappe.db.get_values(
-				"Sales Invoice",
-				d.sales_invoice,
-				[
-					"pos_profile",
-					"docstatus",
-					"is_pos",
-					"owner",
-					"is_created_using_pos",
-					"is_consolidated",
-					"pos_closing_entry",
-				],
-				as_dict=1,
-			)[0]
+			sales_invoice = sales_invoices[d.sales_invoice]
 			if sales_invoice.pos_closing_entry:
 				invalid_row.setdefault("msg", []).append(_("Sales Invoice is already consolidated"))
 				invalid_rows.append(invalid_row)
@@ -311,6 +311,15 @@ class POSClosingEntry(StatusUpdater):
 					"POS Profile - {0} is currently open. Please close the POS or cancel the existing POS Opening Entry before cancelling this POS Closing Entry."
 				).format(frappe.bold(self.pos_profile)),
 			)
+
+
+def get_invoice_details(doctype, names, fields):
+	if not names:
+		return {}
+
+	return {
+		d.name: d for d in frappe.get_all(doctype, filters={"name": ["in", names]}, fields=["name", *fields])
+	}
 
 
 @frappe.whitelist()
