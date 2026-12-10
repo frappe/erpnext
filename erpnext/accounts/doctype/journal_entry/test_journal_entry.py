@@ -562,7 +562,18 @@ class TestJournalEntry(ERPNextTestSuite):
 	def test_company_currency_amounts_use_company_currency_precision(self):
 		original_number_format = frappe.db.get_value("Currency", "INR", "number_format")
 		frappe.db.set_value("Currency", "INR", "number_format", "#,###.###")
+		self.addCleanup(frappe.clear_document_cache, "Currency", "INR")
 		self.addCleanup(frappe.db.set_value, "Currency", "INR", "number_format", original_number_format)
+
+		balanced = self.make_single_currency_jv(100.003, 100.003)
+		balanced.insert()
+		balanced.submit()
+		self.assertEqual(balanced.total_debit, 100.003)
+		self.assertEqual(balanced.total_credit, 100.003)
+
+		unbalanced = self.make_single_currency_jv(100.004, 100.001)
+		unbalanced.insert()
+		self.assertRaisesRegex(frappe.ValidationError, "difference is 0.003", unbalanced.submit)
 
 		jv = frappe.new_doc("Journal Entry")
 		jv.company = "_Test Company"
@@ -600,6 +611,14 @@ class TestJournalEntry(ERPNextTestSuite):
 			"credit",
 		)
 		self.assertEqual(gl_credit, jv.accounts[1].credit)
+
+	def make_single_currency_jv(self, debit, credit):
+		jv = frappe.new_doc("Journal Entry")
+		jv.company = "_Test Company"
+		jv.posting_date = nowdate()
+		jv.append("accounts", {"account": "_Test Bank - _TC", "debit_in_account_currency": debit})
+		jv.append("accounts", {"account": "_Test Cash - _TC", "credit_in_account_currency": credit})
+		return jv
 
 	def test_cancel_large_entry_queued_in_background(self):
 		jv = make_journal_entry("_Test Cash - _TC", "_Test Bank - _TC", 100, save=False)
