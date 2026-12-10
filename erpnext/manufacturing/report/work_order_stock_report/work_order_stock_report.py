@@ -70,7 +70,11 @@ def get_row(wo_details, item, descriptions, stock, warehouses_by_company, source
 	in_wip_qty = get_in_wip_qty(item)
 	needed_qty = max(qty_per_unit * pending_qty - in_wip_qty, 0.0)
 	available_qty = allocate_stock(stock, item.item_code, warehouses, needed_qty) + in_wip_qty
-	build_qty = available_qty / qty_per_unit if qty_per_unit else flt(wo_details.qty)
+	build_qty = (
+		flt(available_qty / qty_per_unit, frappe.get_precision("Work Order", "qty"))
+		if qty_per_unit
+		else flt(wo_details.qty)
+	)
 	in_stock = 1 if build_qty >= pending_qty else 0
 
 	return frappe._dict(
