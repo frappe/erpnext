@@ -8,14 +8,26 @@ import frappe
 from frappe.core.doctype.user_permission.test_user_permission import create_user
 from frappe.custom.doctype.property_setter.property_setter import make_property_setter
 from frappe.permissions import add_permission, add_user_permission, setup_custom_perms
+from frappe.utils import get_user_by_email, getdate
 
 from erpnext.projects.doctype.project import project_tasks
-from erpnext.projects.doctype.project.project_tasks import assign_task, create_task, get_project_task_list
+from erpnext.projects.doctype.project.project_tasks import (
+	assign_task,
+	create_task,
+	get_parent_task_options,
+	get_project_task_list,
+	update_task,
+)
 from erpnext.projects.doctype.project.test_project import make_project
 from erpnext.tests.utils import ERPNextTestSuite
 
 SHARED_USER = "tasks-board-shared@example.com"
 PROJECTS_USER = "tasks-board-projects-user@example.com"
+
+
+def user_id(email: str) -> str:
+	"""The ID of the test user with `email`; Users are named at random, not by email."""
+	return get_user_by_email(email)
 
 
 class TestProjectTasks(ERPNextTestSuite):
@@ -79,11 +91,11 @@ class TestProjectTasks(ERPNextTestSuite):
 
 	def test_shows_only_shared_tasks_and_no_hidden_parent(self):
 		create_user(SHARED_USER, "Desk User")
-		frappe.share.add_docshare("Project", self.project, user=SHARED_USER, read=1)
-		frappe.share.add_docshare("Task", self.deep, user=SHARED_USER, read=1)
-		frappe.share.add_docshare("Task", self.loose, user=SHARED_USER, read=1, write=1)
-		frappe.share.add_docshare("Task", self.other_phase, user=SHARED_USER, read=1)
-		frappe.share.add_docshare("Task", self.other_child, user=SHARED_USER, read=1)
+		frappe.share.add_docshare("Project", self.project, user=user_id(SHARED_USER), read=1)
+		frappe.share.add_docshare("Task", self.deep, user=user_id(SHARED_USER), read=1)
+		frappe.share.add_docshare("Task", self.loose, user=user_id(SHARED_USER), read=1, write=1)
+		frappe.share.add_docshare("Task", self.other_phase, user=user_id(SHARED_USER), read=1)
+		frappe.share.add_docshare("Task", self.other_child, user=user_id(SHARED_USER), read=1)
 
 		data, rows, per_task = self.per_task_checks(SHARED_USER)
 
@@ -145,7 +157,7 @@ class TestProjectTasks(ERPNextTestSuite):
 
 	def test_writes_own_tasks_when_a_user_permission_applies_too(self):
 		own = self.make_own_tasks_only_writable()
-		add_user_permission("Project", self.project, PROJECTS_USER)
+		add_user_permission("Project", self.project, user_id(PROJECTS_USER))
 
 		_, rows, per_task = self.per_task_checks(PROJECTS_USER)
 
@@ -217,6 +229,262 @@ class TestProjectTasks(ERPNextTestSuite):
 			frappe.parse_json(frappe.db.get_value("Task", task.name, "_assign")), ["test@example.com"]
 		)
 
+	def test_creates_subtasks_under_the_new_task(self):
+		task = create_task(
+			{"subject": "With subtasks", "project": self.project, "parent_task": self.phase},
+			["test@example.com"],
+			# blank lines are skipped
+			subtasks=[" Count stock ", "", "  ", "Check UOMs"],
+		)
+
+		subtasks = frappe.get_all(
+			"Task", filters={"parent_task": task.name}, fields=["subject", "project"], order_by="lft"
+		)
+		self.assertEqual(
+			[(row.subject, row.project) for row in subtasks],
+			[("Count stock", self.project), ("Check UOMs", self.project)],
+		)
+		self.assertTrue(task.is_group)
+		self.assertEqual(task.parent_task, self.phase)
+		# returned after the subtasks were added to its Depends On
+		self.assertEqual(len(task.depends_on), 2)
+		self.assertEqual(
+			frappe.parse_json(frappe.db.get_value("Task", task.name, "_assign")), ["test@example.com"]
+		)
+
+	def test_creates_subtasks_with_their_own_fields_and_assignees(self):
+		task = create_task(
+			{"subject": "With detailed subtasks", "project": self.project},
+			subtasks=[
+				{
+					"subject": " Count stock ",
+					"description": "<p>Both stores</p>",
+					"priority": "High",
+					"exp_start_date": "2026-01-05",
+					"exp_end_date": "2026-01-09",
+					"assign_to": ["test@example.com"],
+					# set by the parent, whatever the dialog sends
+					"project": None,
+					"parent_task": self.loose,
+				},
+				{"subject": "  "},
+				"Check UOMs",
+			],
+		)
+
+		rows = frappe.get_all(
+			"Task",
+			filters={"parent_task": task.name},
+			fields=[
+				"name",
+				"subject",
+				"description",
+				"priority",
+				"exp_start_date",
+				"exp_end_date",
+				"project",
+			],
+			order_by="lft",
+		)
+		self.assertEqual([row.subject for row in rows], ["Count stock", "Check UOMs"])
+		count = rows[0]
+		self.assertEqual(
+			(count.description, count.priority, getdate(count.exp_start_date), getdate(count.exp_end_date)),
+			("<p>Both stores</p>", "High", getdate("2026-01-05"), getdate("2026-01-09")),
+		)
+		self.assertEqual(count.project, self.project)
+		self.assertEqual(
+			frappe.parse_json(frappe.db.get_value("Task", count.name, "_assign")), ["test@example.com"]
+		)
+		self.assertFalse(frappe.db.get_value("Task", rows[1].name, "_assign"))
+
+	def test_subtasks_take_the_parents_value_for_a_mandatory_field(self):
+		department = frappe.get_all("Department", pluck="name", limit=2)
+		make_property_setter("Task", "department", "reqd", 1, "Check")
+		frappe.clear_cache(doctype="Task")
+
+		task = create_task(
+			{"subject": "With a mandatory field", "project": self.project, "department": department[0]},
+			subtasks=["Inherits", {"subject": "Own value", "department": department[-1]}],
+		)
+
+		rows = frappe.get_all(
+			"Task", filters={"parent_task": task.name}, fields=["subject", "department"], order_by="lft"
+		)
+		self.assertEqual(
+			[(row.subject, row.department) for row in rows],
+			[("Inherits", department[0]), ("Own value", department[-1])],
+		)
+
+	def test_refuses_more_subtasks_than_a_save_takes(self):
+		with patch.object(project_tasks, "MAX_SUBTASKS", 2):
+			self.assertRaises(
+				frappe.ValidationError,
+				create_task,
+				{"subject": "Too many", "project": self.project},
+				subtasks=["One", "Two", "Three"],
+			)
+			# blank lines don't count
+			create_task({"subject": "Enough", "project": self.project}, subtasks=["One", " ", "Two"])
+		self.assertFalse(frappe.db.exists("Task", {"subject": "Too many"}))
+
+	def test_a_refused_subtask_leaves_nothing_behind(self):
+		# the request rolls back on an error, which fails here if a step commits on its way
+		frappe.db.savepoint("before_create_task")
+		self.assertRaises(
+			frappe.CharacterLengthExceededError,
+			create_task,
+			{"subject": "Half made", "project": self.project, "parent_task": self.loose},
+			subtasks=["First subtask", "x" * 200],
+		)
+		frappe.db.rollback(save_point="before_create_task")
+
+		for subject in ("Half made", "First subtask"):
+			self.assertFalse(frappe.db.exists("Task", {"subject": subject}))
+		self.assertFalse(frappe.db.get_value("Task", self.loose, "is_group"))
+
+	def edited(self, task, **changes):
+		# as the dialog sends it: the task as loaded, with its changes
+		return frappe.as_json({**frappe.get_doc("Task", task).as_dict(), **changes})
+
+	def test_adds_subtasks_when_editing_a_task(self):
+		task = update_task(self.edited(self.loose, priority="High"), [" Count stock ", "", "Check UOMs"])
+
+		self.assertEqual((task.priority, task.is_group), ("High", 1))
+		self.assertEqual(
+			frappe.get_all("Task", filters={"parent_task": self.loose}, pluck="subject", order_by="lft"),
+			["Count stock", "Check UOMs"],
+		)
+		# returned after the subtasks were added to its Depends On
+		self.assertEqual(len(task.depends_on), 2)
+
+	def test_adds_no_subtasks_to_a_finished_task(self):
+		done = self.make_task("Done", status="Completed")
+		self.assertRaises(frappe.ValidationError, update_task, self.edited(done), ["Late subtask"])
+		# an edit alone still saves
+		self.assertEqual(update_task(self.edited(done, priority="High")).priority, "High")
+
+	def test_a_refused_subtask_leaves_the_edit_unsaved(self):
+		before = frappe.db.get_value("Task", self.loose, ["priority", "is_group"], as_dict=True)
+		frappe.db.savepoint("before_update_task")
+		self.assertRaises(
+			frappe.CharacterLengthExceededError,
+			update_task,
+			self.edited(self.loose, priority="High"),
+			["First subtask", "x" * 200],
+		)
+		frappe.db.rollback(save_point="before_update_task")
+
+		self.assertNotEqual(before.priority, "High")
+		self.assertEqual(
+			frappe.db.get_value("Task", self.loose, ["priority", "is_group"], as_dict=True), before
+		)
+		self.assertFalse(frappe.db.exists("Task", {"subject": "First subtask"}))
+
+	def test_puts_the_task_under_a_new_parent_task(self):
+		task = create_task({"subject": "Under a new parent", "project": self.project}, new_parent=" Cleanup ")
+
+		parent = frappe.db.get_value(
+			"Task", task.parent_task, ["subject", "project", "is_group", "parent_task"], as_dict=True
+		)
+		self.assertEqual((parent.subject, parent.project, parent.is_group), ("Cleanup", self.project, 1))
+		self.assertFalse(parent.parent_task)
+
+	def test_makes_an_ordinary_parent_task_a_group(self):
+		task = create_task(
+			{"subject": "Under a loose task", "project": self.project, "parent_task": self.loose}
+		)
+
+		self.assertEqual(task.parent_task, self.loose)
+		self.assertTrue(frappe.db.get_value("Task", self.loose, "is_group"))
+
+		# Task refuses an open task under a completed one
+		done = self.make_task("Done", status="Completed")
+		self.assertRaises(
+			frappe.ValidationError,
+			create_task,
+			{"subject": "Under a done task", "project": self.project, "parent_task": done},
+		)
+
+	def test_names_the_parent_task_whose_end_date_is_passed(self):
+		frappe.db.set_value("Task", self.phase, "exp_end_date", "2026-05-10")
+
+		with self.assertRaisesRegex(frappe.exceptions.InvalidDates, "<strong>Phase</strong>"):
+			create_task(
+				{
+					"subject": "Ends too late",
+					"project": self.project,
+					"parent_task": self.phase,
+					"exp_start_date": "2026-05-01",
+					"exp_end_date": "2026-05-20",
+				}
+			)
+
+	def test_makes_a_group_only_of_a_task_the_user_can_edit(self):
+		own = self.make_own_tasks_only_writable()
+
+		with self.set_user(PROJECTS_USER):
+			create_task({"subject": "Under my task", "project": self.project, "parent_task": own})
+			self.assertRaises(
+				frappe.PermissionError,
+				create_task,
+				{"subject": "Under another's task", "project": self.project, "parent_task": self.loose},
+			)
+
+		self.assertTrue(frappe.db.get_value("Task", own, "is_group"))
+		self.assertFalse(frappe.db.get_value("Task", self.loose, "is_group"))
+
+	def parent_options(self, **kwargs):
+		return [row["name"] for row in get_parent_task_options(self.project, **kwargs)["rows"]]
+
+	def test_offers_unfinished_tasks_as_parents_groups_first(self):
+		self.make_task("Done", status="Completed")
+		self.make_task("Dropped", status="Cancelled")
+
+		self.assertEqual(
+			self.parent_options(),
+			[
+				self.phase,
+				self.stage,
+				self.other_phase,
+				self.deep,
+				self.child,
+				self.loose,
+				self.other_child,
+			],
+		)
+		self.assertEqual(self.parent_options(search=" phase "), [self.phase, self.other_phase])
+
+		frappe.db.set_value("Task", self.loose, "actual_time", 2)
+		rows = {row["name"]: row for row in get_parent_task_options(self.project)["rows"]}
+		self.assertEqual(
+			(rows[self.loose]["has_logged_time"], rows[self.child]["has_logged_time"]), (True, False)
+		)
+
+	def test_pages_through_the_parent_options(self):
+		# scans fewer rows than a page, to cross scan boundaries
+		with (
+			patch.object(project_tasks, "PARENT_PAGE_SIZE", 3),
+			patch.object(project_tasks, "PARENT_SCAN_SIZE", 2),
+		):
+			first = get_parent_task_options(self.project)
+			last = get_parent_task_options(self.project, start=6)
+
+		self.assertEqual([row["name"] for row in first["rows"]], [self.phase, self.stage, self.other_phase])
+		self.assertTrue(first["has_more"])
+		self.assertEqual([row["name"] for row in last["rows"]], [self.other_child])
+		self.assertFalse(last["has_more"])
+
+	def test_offers_only_tasks_the_user_can_edit_as_parents(self):
+		own = self.make_own_tasks_only_writable()
+
+		with self.set_user(PROJECTS_USER):
+			self.assertEqual(self.parent_options(), [own])
+
+		create_user(SHARED_USER, "Desk User")
+		with self.set_user(SHARED_USER):
+			self.assertRaises(frappe.PermissionError, get_parent_task_options, self.project)
+
 	def test_closes_the_assignments_of_a_finished_task(self):
 		for status, todo_status in (("Completed", "Closed"), ("Cancelled", "Cancelled")):
 			task = create_task(
@@ -278,7 +546,7 @@ class TestProjectTasks(ERPNextTestSuite):
 
 	def test_refuses_a_user_who_cannot_create_tasks(self):
 		create_user(SHARED_USER, "Desk User")
-		frappe.share.add_docshare("Project", self.project, user=SHARED_USER, read=1)
+		frappe.share.add_docshare("Project", self.project, user=user_id(SHARED_USER), read=1)
 
 		with self.set_user(SHARED_USER):
 			self.assertRaises(

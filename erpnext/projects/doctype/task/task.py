@@ -122,15 +122,17 @@ class Task(NestedSet):
 		if not self.parent_task or not self.exp_end_date:
 			return
 
-		parent_exp_end_date = frappe.db.get_value("Task", self.parent_task, "exp_end_date")
+		parent_subject, parent_exp_end_date = frappe.db.get_value(
+			"Task", self.parent_task, ["subject", "exp_end_date"]
+		)
 		if not parent_exp_end_date:
 			return
 
 		if getdate(self.exp_end_date) > getdate(parent_exp_end_date):
 			self.report_date_conflict(
-				_(
-					"Expected End Date should be less than or equal to parent task's Expected End Date {0}."
-				).format(format_date(parent_exp_end_date)),
+				_("Expected End Date cannot be after {0}, the Expected End Date of parent task {1}.").format(
+					format_date(parent_exp_end_date), frappe.bold(frappe.utils.escape_html(parent_subject))
+				),
 				"exp_end_date",
 				"parent_task",
 			)
@@ -173,7 +175,10 @@ class Task(NestedSet):
 			if project_end_date and date_diff(getdate(project_end_date), task_date) < 0:
 				self.report_date_conflict(
 					_("{0}'s {1} cannot be after {2}'s Expected End Date.").format(
-						get_link_to_form("Task", self.name),
+						# a new task's name isn't saved yet
+						frappe.bold(frappe.utils.escape_html(self.subject))
+						if self.is_new()
+						else get_link_to_form("Task", self.name),
 						self.meta.get_translated_label(fieldname),
 						get_link_to_form("Project", self.project),
 					),
