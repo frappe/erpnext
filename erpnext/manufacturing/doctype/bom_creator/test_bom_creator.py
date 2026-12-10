@@ -10,6 +10,7 @@ from erpnext.manufacturing.doctype.bom.test_bom import operations_and_job_cards_
 from erpnext.manufacturing.doctype.bom_creator.bom_csv_file import read_bom_csv_file
 from erpnext.manufacturing.doctype.bom_creator.item_matcher import ItemMatcher
 from erpnext.manufacturing.doctype.bom_creator.step_file import read_step_file
+from erpnext.manufacturing.doctype.work_order.work_order import get_process_manufacturing_boms
 from erpnext.stock.doctype.item.test_item import make_item
 from erpnext.tests.utils import ERPNextTestSuite
 
@@ -753,6 +754,17 @@ class TestBOMCreator(ERPNextTestSuite):
 		)
 		self.assertEqual(bom.transfer_material_against, "Job Card")
 		self.assertFalse(bom.backflush_based_on)
+
+	def test_discrete_work_order_with_semi_finished_goods_does_not_run_in_plant_builder(self):
+		cut_sheet = make_item("_Test Creator Cut Sheet", {"is_stock_item": 1}).name
+		design = make_operation_design(
+			[{"operation": "_Test Operation 1", "output_item": cut_sheet}, {"operation": "_Test Operation 2"}]
+		)
+		bom = make_boms(design)[design.item_code]
+		work_order = frappe.new_doc("Work Order", bom_no=bom, track_semi_finished_goods=1)
+
+		self.assertFalse(work_order.is_process_manufacturing)
+		self.assertEqual(get_process_manufacturing_boms([bom]), set())
 
 	def test_discrete_operations_can_skip_semi_finished_goods(self):
 		design = make_operation_design(
