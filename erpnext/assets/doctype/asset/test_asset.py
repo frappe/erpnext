@@ -1488,6 +1488,16 @@ class TestAsset(AssetSetup):
 			with as_user(user):
 				self.assertRaises(frappe.PermissionError, get_item_details, item.name, category, 1000)
 
+		# saving an asset checks the category the item fills in, as the API does
+		for user, allowed in ((accounts_user, True), (category_fenced_user, False)):
+			asset = create_asset(item_code=item.name, do_not_save=1)
+			asset.asset_category = None
+			with as_user(user):
+				if allowed:
+					asset.insert()
+				else:
+					self.assertRaises(frappe.PermissionError, asset.insert)
+
 		# a Purchase Receipt auto-creating the asset fills its finance books this way
 		asset = frappe.new_doc("Asset")
 		asset.update({"item_code": item.name, "asset_category": category, "net_purchase_amount": 1000})
