@@ -803,6 +803,32 @@ class TestBOMCreator(ERPNextTestSuite):
 		)
 		self.assertEqual(frappe.db.get_value("Item", shirt, "default_bom"), bom.name)
 
+	def test_new_revision_replaces_the_subcontracting_bom_of_its_operation(self):
+		services = [
+			make_item(name, {"is_stock_item": 0}).name
+			for name in ("_Test Creator Ironing", "_Test Creator Pressing")
+		]
+		shirt = make_item(
+			"_Test Creator Pressed Shirt", {"is_stock_item": 1, "is_sub_contracted_item": 1}
+		).name
+		boms = []
+		for service in services:
+			design = make_operation_design(
+				[{"operation": "_Test Operation 1", "is_subcontracted": 1, "service_item": service}],
+				item_code=shirt,
+			)
+			boms.append(frappe.get_doc("BOM", make_boms(design)[shirt]).operations[0].bom_no)
+
+		active = frappe.get_all(
+			"Subcontracting BOM",
+			filters={"finished_good": shirt, "is_active": 1},
+			fields=["finished_good_bom", "service_item"],
+		)
+		self.assertNotEqual(boms[0], boms[1])
+		self.assertEqual(
+			[(row.finished_good_bom, row.service_item) for row in active], [(boms[1], services[1])]
+		)
+
 	def test_operation_with_only_a_workstation_makes_its_bom(self):
 		if not frappe.db.exists("Workstation", "_Test Creator Station"):
 			frappe.get_doc({"doctype": "Workstation", "workstation_name": "_Test Creator Station"}).insert()
