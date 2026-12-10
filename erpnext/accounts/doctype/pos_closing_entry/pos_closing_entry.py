@@ -298,10 +298,15 @@ class POSClosingEntry(StatusUpdater):
 		opening_entry.save()
 
 	def update_sales_invoices_closing_entry(self, cancel=False):
-		for d in self.sales_invoices:
-			frappe.db.set_value(
-				"Sales Invoice", d.sales_invoice, "pos_closing_entry", self.name if not cancel else None
-			)
+		if not self.sales_invoices:
+			return
+
+		frappe.db.set_value(
+			"Sales Invoice",
+			{"name": ["in", [d.sales_invoice for d in self.sales_invoices]]},
+			"pos_closing_entry",
+			self.name if not cancel else None,
+		)
 
 	def check_pce_is_cancellable(self):
 		if frappe.db.exists("POS Opening Entry", {"pos_profile": self.pos_profile, "status": "Open"}):
