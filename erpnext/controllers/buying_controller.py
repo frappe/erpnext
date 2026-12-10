@@ -2078,6 +2078,45 @@ class BuyingController(SubcontractingController):
 
 		validate_item_type(self, "is_purchase_item", "purchase")
 
+	def should_validate_exchange_rate_with_linked_documents(self):
+		return (
+			not self.is_internal_transfer()
+			and erpnext.is_perpetual_inventory_enabled(self.company)
+			and not frappe.db.get_single_value(
+				"Buying Settings", "set_landed_cost_based_on_purchase_invoice_rate"
+			)
+		)
+
+	def validate_exchange_rate_with_linked_documents(self, reference_doctype, reference_names):
+		if not reference_names:
+			return
+
+		mismatched = [
+			f"{frappe.bold(row.name)} ({row.conversion_rate})"
+			for row in frappe.get_all(
+				reference_doctype,
+				filters={"name": ("in", list(reference_names))},
+				fields=["name", "currency", "conversion_rate"],
+			)
+			if row.currency == self.currency
+			and flt(row.conversion_rate)
+			and flt(row.conversion_rate) != flt(self.conversion_rate)
+		]
+		if not mismatched:
+			return
+
+		frappe.throw(
+			_(
+				"Exchange rate {0} does not match the exchange rate of {1} {2}. Use the same exchange rate as the {1} or enable {3} in {4} to adjust the landed cost based on this invoice."
+			).format(
+				frappe.bold(self.conversion_rate),
+				reference_doctype,
+				", ".join(mismatched),
+				frappe.bold(_("Set Landed Cost Based on Purchase Invoice Rate")),
+				get_link_to_form("Buying Settings", "Buying Settings", _("Buying Settings")),
+			)
+		)
+
 
 def get_asset_item_details(asset_items):
 	asset_items_data = {}

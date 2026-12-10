@@ -3395,6 +3395,9 @@ class TestPurchaseReceipt(ERPNextTestSuite):
 		self.assertEqual(pr.status, "Partly Billed")
 		self.assertAlmostEqual(pr.per_billed, 50.0, places=2)
 
+	@ERPNextTestSuite.change_settings(
+		"Buying Settings", {"set_landed_cost_based_on_purchase_invoice_rate": 1}
+	)
 	def test_purchase_receipt_with_exchange_rate_difference(self):
 		from erpnext.accounts.doctype.purchase_invoice.mapper import (
 			make_purchase_receipt as create_purchase_receipt,
@@ -9606,6 +9609,69 @@ class TestPurchaseReceipt(ERPNextTestSuite):
 			self.assertEqual(row.warehouse, "_Test Warehouse 1 - _TC")
 			self.assertEqual(row.incoming_rate, 100)
 
+	@ERPNextTestSuite.change_settings(
+		"Buying Settings", {"set_landed_cost_based_on_purchase_invoice_rate": 0}
+	)
+	def test_exchange_rate_must_match_purchase_invoice(self):
+		from erpnext.accounts.doctype.purchase_invoice.mapper import make_purchase_receipt
+		from erpnext.accounts.doctype.purchase_invoice.test_purchase_invoice import make_purchase_invoice
+
+		invoice = make_purchase_invoice(
+			company="_Test Company with perpetual inventory",
+			supplier="_Test Supplier USD",
+			warehouse="Stores - TCP1",
+			currency="USD",
+			conversion_rate=70,
+			cost_center="Main - TCP1",
+			expense_account="_Test Account Cost for Goods Sold - TCP1",
+			do_not_save=True,
+		)
+		invoice.credit_to = "_Test Payable USD - TCP1"
+		invoice.submit()
+
+		receipt = make_purchase_receipt(invoice.name)
+		receipt.conversion_rate = 80
+
+		self.assertRaises(frappe.ValidationError, receipt.insert)
+
+		receipt.conversion_rate = 70
+		receipt.insert()
+		receipt.submit()
+
+	@ERPNextTestSuite.change_settings(
+		"Buying Settings", {"maintain_same_rate": 0, "set_landed_cost_based_on_purchase_invoice_rate": 0}
+	)
+	def test_exchange_rate_must_match_purchase_invoice_of_order(self):
+		from erpnext.buying.doctype.purchase_order.mapper import make_purchase_invoice as make_pi_from_po
+		from erpnext.buying.doctype.purchase_order.mapper import (
+			make_purchase_receipt as create_purchase_receipt_from_order,
+		)
+		from erpnext.buying.doctype.purchase_order.test_purchase_order import create_purchase_order
+
+		order = create_purchase_order(
+			company="_Test Company with perpetual inventory",
+			supplier="_Test Supplier USD",
+			warehouse="Stores - TCP1",
+			currency="USD",
+			qty=1,
+			rate=100,
+			do_not_save=True,
+		)
+		order.conversion_rate = 70
+		order.insert().submit()
+
+		invoice = make_pi_from_po(order.name)
+		invoice.credit_to = "_Test Payable USD - TCP1"
+		invoice.conversion_rate = 80
+		invoice.insert().submit()
+
+		receipt = create_purchase_receipt_from_order(order.name)
+		receipt.conversion_rate = 90
+		self.assertRaises(frappe.ValidationError, receipt.insert)
+
+		receipt.conversion_rate = 80
+		receipt.insert().submit()
+
 	def test_different_exchange_rate_in_pr_and_pi(self):
 		from erpnext.accounts.doctype.account.test_account import create_account
 
@@ -10844,6 +10910,9 @@ class TestPurchaseReceipt(ERPNextTestSuite):
 		pr.submit()
 		return pr
 
+	@ERPNextTestSuite.change_settings(
+		"Buying Settings", {"set_landed_cost_based_on_purchase_invoice_rate": 1}
+	)
 	def test_receipt_from_invoice_at_another_rate_books_matching_account_currency_amounts(self):
 		"""The exchange difference rows of a receipt made from a foreign currency invoice book the same
 		amounts in an account in the company currency."""
@@ -10945,9 +11014,15 @@ class TestPurchaseReceipt(ERPNextTestSuite):
 			)
 		)
 
+	@ERPNextTestSuite.change_settings(
+		"Buying Settings", {"set_landed_cost_based_on_purchase_invoice_rate": 1}
+	)
 	def test_return_of_receipt_from_invoice_at_another_rate_reverses_exchange_difference(self):
 		self.assert_return_reverses_exchange_difference()
 
+	@ERPNextTestSuite.change_settings(
+		"Buying Settings", {"set_landed_cost_based_on_purchase_invoice_rate": 1}
+	)
 	def test_return_in_another_uom_reverses_exchange_difference(self):
 		self.assert_return_reverses_exchange_difference(
 			{"uom": "Box", "conversion_factor": 3, "qty": -1, "received_qty": -1, "rate": 30.99}
