@@ -1005,6 +1005,10 @@ class PaymentEntry(AccountsController):
 		invoice_paid_amount_map = {}
 		term_references = [ref for ref in self.get("references") if ref.payment_term and ref.reference_name]
 		payment_schedules = get_payment_schedules({ref.reference_name for ref in term_references})
+		reference_details = get_voucher_values(
+			{(ref.reference_doctype, ref.reference_name) for ref in term_references},
+			["currency", "conversion_rate"],
+		)
 
 		for ref in term_references:
 			key = (ref.payment_term, ref.reference_name, ref.reference_doctype)
@@ -1038,8 +1042,9 @@ class PaymentEntry(AccountsController):
 			if not invoice_paid_amount_map.get(key):
 				frappe.throw(_("Payment term {0} not used in {1}").format(key[0], key[1]))
 
+			reference = reference_details[(key[2], key[1])]
 			allocated_amount = self.get_allocated_amount_in_transaction_currency(
-				allocated_amount, key[2], key[1]
+				allocated_amount, reference.currency, reference.conversion_rate
 			)
 
 			outstanding = flt(invoice_paid_amount_map.get(key, {}).get("outstanding"))
@@ -1053,7 +1058,7 @@ class PaymentEntry(AccountsController):
 				paid = min(allocated_amount - discounted_amt, flt(term.get("paid_amount")))
 				allocated_amount = max(paid, 0) + discounted_amt
 
-			conversion_rate = frappe.db.get_value(key[2], {"name": key[1]}, "conversion_rate")
+			conversion_rate = reference.conversion_rate
 			base_paid_amount_precision = get_field_precision(
 				frappe.get_meta("Payment Schedule").get_field("base_paid_amount")
 			)
@@ -1138,7 +1143,9 @@ class PaymentEntry(AccountsController):
 
 			discount = min(
 				remaining_discounts[term_key],
-				self.get_allocated_amount_in_transaction_currency(ref.allocated_amount, *key),
+				self.get_allocated_amount_in_transaction_currency(
+					ref.allocated_amount, doc.currency, doc.conversion_rate
+				),
 			)
 
 			discount_accounts = {
@@ -1162,9 +1169,7 @@ class PaymentEntry(AccountsController):
 
 		self.db_set("payment_term_discounts_calculated", 1)
 
-	def get_allocated_amount_in_transaction_currency(
-		self, allocated_amount, reference_doctype, reference_docname
-	):
+	def get_allocated_amount_in_transaction_currency(self, allocated_amount, ref_currency, ref_exchange_rate):
 		"""
 		Payment Entry could be in base currency while reference's payment schedule
 		is always in transaction currency.
@@ -1173,9 +1178,6 @@ class PaymentEntry(AccountsController):
 		* SI with payment schedule in USD
 		* PE in INR (accounting done in base currency)
 		"""
-		ref_currency, ref_exchange_rate = frappe.db.get_value(
-			reference_doctype, reference_docname, ["currency", "conversion_rate"]
-		)
 		if self.party_account_currency == ref_currency:
 			return allocated_amount
 
