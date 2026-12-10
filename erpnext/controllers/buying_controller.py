@@ -1269,18 +1269,29 @@ class BuyingController(SubcontractingController):
 		}
 
 		ref_doctype = ref_doctype_map.get(self.doctype)
+		ref_field = frappe.scrub(ref_doctype)
 		returned_field = frappe.scrub(self.doctype) + "_item"
 		component_rates = self.get_component_incoming_rates()
+		returned_rates = (
+			get_field_by_name(
+				self.doctype + " Item", self.get_row_values(returned_field), "sales_incoming_rate"
+			)
+			if self.get("is_return")
+			else {}
+		)
+		ref_rates = get_field_by_name(
+			ref_doctype,
+			self.get_row_values(ref_field),
+			"incoming_rate" if self.get("is_internal_supplier") else "rate",
+		)
 		for d in self.get("items"):
 			if self.get("is_return") and d.get(returned_field):
-				d.sales_incoming_rate = flt(
-					frappe.db.get_value(self.doctype + " Item", d.get(returned_field), "sales_incoming_rate")
-				)
+				d.sales_incoming_rate = flt(returned_rates.get(d.get(returned_field)))
 			elif d.get("delivery_note_packed_item") in component_rates:
 				d.sales_incoming_rate = flt(
 					component_rates[d.delivery_note_packed_item] * (d.conversion_factor or 1)
 				)
-			elif not d.get(frappe.scrub(ref_doctype)):
+			elif not d.get(ref_field):
 				posting_time = self.get("posting_time")
 				if not posting_time:
 					posting_time = nowtime()
@@ -1304,11 +1315,10 @@ class BuyingController(SubcontractingController):
 
 				d.sales_incoming_rate = flt(outgoing_rate * (d.conversion_factor or 1))
 			else:
-				field = "incoming_rate" if self.get("is_internal_supplier") else "rate"
-				d.sales_incoming_rate = flt(
-					frappe.db.get_value(ref_doctype, d.get(frappe.scrub(ref_doctype)), field)
-					* (d.conversion_factor or 1)
-				)
+				d.sales_incoming_rate = flt(ref_rates.get(d.get(ref_field)) * (d.conversion_factor or 1))
+
+	def get_row_values(self, fieldname) -> list:
+		return [d.get(fieldname) for d in self.get("items") if d.get(fieldname)]
 
 	def set_qty_as_per_stock_uom(self):
 		allow_to_edit_stock_qty = frappe.get_single_value(
@@ -2255,3 +2265,13 @@ def rounds_received_stock_qty(row) -> bool:
 		"Item", row.item_code, ["is_stock_item", "is_fixed_asset"]
 	)
 	return bool(is_stock_item or is_fixed_asset or rounds_stock_qty(row))
+
+
+def get_field_by_name(doctype, names, fieldname) -> dict:
+	"""Map each name to its value of `fieldname`."""
+	if not names:
+		return {}
+
+	return dict(
+		frappe.get_all(doctype, filters={"name": ("in", names)}, fields=["name", fieldname], as_list=True)
+	)
