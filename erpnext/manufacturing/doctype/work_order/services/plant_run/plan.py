@@ -96,12 +96,14 @@ class RunPlan:
 
 	@staticmethod
 	def get_input(row, source):
+		output_qty = flt(source.output_qty)
+		qty = min(flt(row.required_qty), output_qty) if output_qty else flt(row.required_qty)
 		return frappe._dict(
 			stage_idx=source.idx,
 			item_code=row.item_code,
 			warehouse=row.source_warehouse,
-			share=flt(row.required_qty) / flt(source.output_qty) if flt(source.output_qty) else 0,
-			qty=flt(row.required_qty),
+			share=qty / output_qty if output_qty else 0,
+			qty=qty,
 		)
 
 	@cached_property
