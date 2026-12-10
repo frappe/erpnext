@@ -98,6 +98,7 @@ def get_row(wo_details, item, descriptions, stock, warehouses_by_company, source
 	in_wip_qty = get_in_wip_qty(item)
 	precision = frappe.get_precision("Work Order Item", "required_qty")
 	needed_qty = flt(max(qty_per_unit * pending_qty - in_wip_qty, 0.0), precision)
+<<<<<<< HEAD
 	available_qty = allocate_stock(stock, item.item_code, warehouses, needed_qty) + in_wip_qty
 <<<<<<< HEAD
 	build_qty = (
@@ -108,6 +109,10 @@ def get_row(wo_details, item, descriptions, stock, warehouses_by_company, source
 	in_stock = 1 if build_qty >= pending_qty else 0
 >>>>>>> 04aae4d (fix(manufacturing): count child warehouse stock for a group source warehouse in work order stock report)
 =======
+=======
+	# a net negative balance cannot take away stock already in WIP
+	available_qty = max(allocate_stock(stock, item.item_code, warehouses, needed_qty), 0.0) + in_wip_qty
+>>>>>>> e93c653 (fix(manufacturing): do not let negative stock offset WIP in work order stock report)
 	build_qty = available_qty / qty_per_unit if qty_per_unit else flt(wo_details.qty)
 	in_stock = 1 if flt(available_qty, precision) >= flt(qty_per_unit * pending_qty, precision) else 0
 >>>>>>> d699fe7 (fix(manufacturing): compare work order stock report quantities at material precision)
