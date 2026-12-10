@@ -177,13 +177,14 @@ class MaintenanceSchedule(TransactionBase):
 		start_date_copy = start_date
 		date_diff = (getdate(end_date) - getdate(start_date)).days
 		add_by = date_diff / no_of_visit
+		holidays = self.get_holidays(sales_person)
 
 		for _visit in range(cint(no_of_visit)):
 			if getdate(start_date_copy) < getdate(end_date):
 				start_date_copy = add_days(start_date_copy, add_by)
 				if len(schedule_list) < no_of_visit:
 					schedule_date = self.validate_schedule_date_for_holiday_list(
-						getdate(start_date_copy), sales_person, start_date
+						getdate(start_date_copy), holidays, start_date
 					)
 					if schedule_date > getdate(end_date):
 						if schedule_date != getdate(start_date_copy):
@@ -197,15 +198,16 @@ class MaintenanceSchedule(TransactionBase):
 
 		return schedule_list
 
-	def validate_schedule_date_for_holiday_list(self, schedule_date, sales_person, start_date):
+	def get_holidays(self, sales_person):
 		employee = frappe.db.get_value("Sales Person", sales_person, "employee")
 		if employee:
 			holiday_list = get_holiday_list_for_employee(employee, raise_exception=False)
 		else:
 			holiday_list = frappe.get_cached_value("Company", self.company, "default_holiday_list")
 
-		holidays = frappe.get_all("Holiday", filters={"parent": holiday_list}, pluck="holiday_date")
+		return frappe.get_all("Holiday", filters={"parent": holiday_list}, pluck="holiday_date")
 
+	def validate_schedule_date_for_holiday_list(self, schedule_date, holidays, start_date):
 		working_date = schedule_date
 		while working_date in holidays:
 			working_date = add_days(working_date, -1)
