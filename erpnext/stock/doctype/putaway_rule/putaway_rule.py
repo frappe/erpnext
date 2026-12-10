@@ -482,6 +482,23 @@ def get_serial_nos_to_allocate(serial_nos, to_allocate):
 		return ""
 
 
+def get_putaway_rules_by_item_and_warehouse(items, warehouse_field):
+	"""Putaway Rule of each (item, warehouse) of `items`."""
+	item_codes = list({item.get("item_code") for item in items if item.get("item_code")})
+	warehouses = list({item.get(warehouse_field) for item in items if item.get(warehouse_field)})
+	if not (item_codes and warehouses):
+		return {}
+
+	return {
+		(rule.item_code, rule.warehouse): rule
+		for rule in frappe.get_all(
+			"Putaway Rule",
+			filters={"item_code": ("in", item_codes), "warehouse": ("in", warehouses)},
+			fields=["item_code", "warehouse", "stock_capacity", "name", "disable"],
+		)
+	}
+
+
 def validate_putaway_capacity(doc):
 	# if over receipt is attempted while 'apply putaway rule' is disabled
 	# and if rule was applied on the transaction, validate it.
@@ -500,14 +517,10 @@ def validate_putaway_capacity(doc):
 
 	if valid_doctype:
 		rule_map = defaultdict(dict)
+		warehouse_field = "t_warehouse" if doc.doctype == "Stock Entry" else "warehouse"
+		rules = get_putaway_rules_by_item_and_warehouse(doc.get("items"), warehouse_field)
 		for item in doc.get("items"):
-			warehouse_field = "t_warehouse" if doc.doctype == "Stock Entry" else "warehouse"
-			rule = frappe.db.get_value(
-				"Putaway Rule",
-				{"item_code": item.get("item_code"), "warehouse": item.get(warehouse_field)},
-				["stock_capacity", "name", "disable"],
-				as_dict=True,
-			)
+			rule = rules.get((item.get("item_code"), item.get(warehouse_field)))
 			if rule:
 				if rule.get("disable"):
 					continue  # dont validate for disabled rule
