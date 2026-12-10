@@ -10917,7 +10917,7 @@ class TestPurchaseReceipt(ERPNextTestSuite):
 			{
 				"Stock In Hand - TCP1": (0, 1000),
 				"Stock Received But Not Billed - TCP1": (1200, 0),
-				"Cost of Goods Sold - TCP1": (0, 200),
+				"Stock Adjustment - TCP1": (0, 200),
 			},
 		)
 
