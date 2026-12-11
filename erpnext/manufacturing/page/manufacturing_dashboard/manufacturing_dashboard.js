@@ -12,7 +12,7 @@ erpnext.ManufacturingDashboard = class ManufacturingDashboard {
 		return erpnext.DashboardPage.week_range();
 	}
 	static card_rows = [
-		[__("Produced Value"), __("Produced Qty"), __("Completed On Time")],
+		[__("Produced Qty"), __("Produced Value"), __("Completed On Time")],
 		[__("Open Work Orders"), __("Workstation Use"), __("Downtime")],
 	];
 	static STATUS_THEME = {
@@ -60,13 +60,13 @@ erpnext.ManufacturingDashboard = class ManufacturingDashboard {
 
 		this.d.cards([
 			{
-				label: __("Produced Value"),
-				value: this.d.money(sum(weeks, "produced")),
+				label: __("Produced Qty"),
+				value: this.d.total_quantity(sum(weeks, "produced_qty")),
 				caption: __("Last {0} weeks", [this.d.range]),
 			},
 			{
-				label: __("Produced Qty"),
-				value: this.d.total_quantity(sum(weeks, "produced_qty")),
+				label: __("Produced Value"),
+				value: this.d.money(sum(weeks, "produced")),
 				caption: __("Last {0} weeks", [this.d.range]),
 			},
 			{

@@ -11,8 +11,8 @@ erpnext.StockDashboard = class StockDashboard {
 		return erpnext.DashboardPage.week_range();
 	}
 	static card_rows = [
-		[__("Stock Value"), __("Received Value"), __("Issued Value"), __("Not Moved in 90 Days")],
 		[__("Stock Qty"), __("Received Qty"), __("Issued Qty"), __("Not Moved Qty")],
+		[__("Stock Value"), __("Received Value"), __("Issued Value"), __("Not Moved in 90 Days")],
 	];
 
 	constructor(dashboard) {
@@ -51,25 +51,6 @@ erpnext.StockDashboard = class StockDashboard {
 
 		this.d.cards([
 			{
-				label: __("Stock Value"),
-				value: this.d.money(stock_value),
-				delta: first
-					? {
-							value: ((stock_value - first) / first) * 100,
-							suffix: __("over {0} weeks", [this.d.range]),
-					  }
-					: null,
-			},
-			{ label: __("Received Value"), value: trend && this.d.money(total("received")), caption: period },
-			{ label: __("Issued Value"), value: trend && this.d.money(total("issued")), caption: period },
-			{
-				label: __("Not Moved in 90 Days"),
-				value: idle && this.d.money(idle.value),
-				caption: idle && __("{0}% of stock value", [share(idle.value, stock_value)]),
-			},
-		]);
-		this.d.cards([
-			{
 				label: __("Stock Qty"),
 				value: this.d.total_quantity(stock_qty.qty),
 				caption: __("{0} items in stock", [stock_qty.items]),
@@ -88,6 +69,25 @@ erpnext.StockDashboard = class StockDashboard {
 				label: __("Not Moved Qty"),
 				value: idle && this.d.total_quantity(idle.qty),
 				caption: idle && __("{0}% of stock qty", [share(idle.qty, stock_qty.qty)]),
+			},
+		]);
+		this.d.cards([
+			{
+				label: __("Stock Value"),
+				value: this.d.money(stock_value),
+				delta: first
+					? {
+							value: ((stock_value - first) / first) * 100,
+							suffix: __("over {0} weeks", [this.d.range]),
+					  }
+					: null,
+			},
+			{ label: __("Received Value"), value: trend && this.d.money(total("received")), caption: period },
+			{ label: __("Issued Value"), value: trend && this.d.money(total("issued")), caption: period },
+			{
+				label: __("Not Moved in 90 Days"),
+				value: idle && this.d.money(idle.value),
+				caption: idle && __("{0}% of stock value", [share(idle.value, stock_value)]),
 			},
 		]);
 	}
