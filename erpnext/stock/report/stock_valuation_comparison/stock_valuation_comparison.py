@@ -22,7 +22,7 @@ from erpnext.stock.report.stock_ledger_entries_of_cancelled_vouchers.stock_ledge
 	get_allowed_values,
 	validate_company_permission,
 )
-from erpnext.stock.utils import get_combine_datetime
+from erpnext.stock.utils import get_combine_datetime, get_stock_value_precision
 from erpnext.stock.valuation_adjustment import get_adjusted_until
 from erpnext.stock.valuation_adjustment import make_adjustment_entry as make_draft_adjustment_entry
 
@@ -213,8 +213,7 @@ def get_item_warehouses(filters) -> list[dict]:
 
 
 def get_default_tolerance() -> float:
-	currency_precision = cint(frappe.db.get_single_value("System Settings", "currency_precision")) or 2
-	return 1.0 / 10**currency_precision
+	return 1.0 / 10 ** get_stock_value_precision()
 
 
 def get_columns() -> list[dict]:

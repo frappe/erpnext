@@ -8,6 +8,7 @@ from typing import Any
 
 import frappe
 from frappe import _
+from frappe.model.meta import get_field_precision
 from frappe.query_builder import Case, Tuple
 from frappe.query_builder.functions import Abs, IfNull, Sum
 from frappe.utils import cint, cstr, flt, get_link_to_form, get_time, getdate, nowdate, nowtime
@@ -919,3 +920,7 @@ def get_default_stock_uom() -> str | None:
 	)
 
 	return next((uom for uom in acceptable_default_uoms if uom in available_default_uoms), None)
+
+
+def get_stock_value_precision() -> int:
+	return get_field_precision(frappe.get_meta("Stock Ledger Entry").get_field("stock_value"))
