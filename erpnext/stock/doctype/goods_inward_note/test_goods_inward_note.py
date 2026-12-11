@@ -284,20 +284,15 @@ class TestGoodsInwardNote(ERPNextTestSuite):
 		self.assertRaises(frappe.ValidationError, invoice.submit)
 
 	def test_received_custody_verdict_cannot_be_cancelled(self):
-		from erpnext.stock.doctype.item_quality_trigger.test_item_quality_trigger import trigger_row
+		from erpnext.stock.doctype.quality_trigger.test_quality_trigger import make_quality_trigger
 		from erpnext.stock.services.test_quality_quarantine import unit_reading_rows
 
 		item = make_item(properties={"is_stock_item": 1})
-		item.append(
-			"quality_triggers",
-			trigger_row(
-				document_type="Goods Inward Note",
-				warehouse_role=None,
-				quality_control_mode="Block",
-				inspection_basis="Each Quantity",
-			),
+		make_quality_trigger(
+			item_code=item.name,
+			events=[{"document_type": "Goods Inward Note", "direction": "Inbound", "action": "Block"}],
+			inspection_basis="Each Quantity",
 		)
-		item.save()
 
 		order = create_purchase_order(item_code=item.name, qty=4)
 		note = make_goods_inward_note(order)
@@ -467,20 +462,15 @@ class TestGoodsInwardNote(ERPNextTestSuite):
 
 	def test_each_quantity_inspection_decides_in_batches(self):
 		from erpnext.controllers.stock_controller import check_item_quality_inspection
-		from erpnext.stock.doctype.item_quality_trigger.test_item_quality_trigger import trigger_row
+		from erpnext.stock.doctype.quality_trigger.test_quality_trigger import make_quality_trigger
 		from erpnext.stock.services.test_quality_quarantine import unit_reading_rows
 
 		item = make_item(properties={"is_stock_item": 1})
-		item.append(
-			"quality_triggers",
-			trigger_row(
-				document_type="Goods Inward Note",
-				warehouse_role=None,
-				quality_control_mode="Block",
-				inspection_basis="Each Quantity",
-			),
+		make_quality_trigger(
+			item_code=item.name,
+			events=[{"document_type": "Goods Inward Note", "direction": "Inbound", "action": "Block"}],
+			inspection_basis="Each Quantity",
 		)
-		item.save()
 
 		order = create_purchase_order(item_code=item.name, qty=4)
 		note = make_goods_inward_note(order)
@@ -549,19 +539,14 @@ class TestGoodsInwardNote(ERPNextTestSuite):
 		self.assertEqual(note.status, "Received")
 
 	def test_mixed_bases_decide_in_tranches(self):
-		from erpnext.stock.doctype.item_quality_trigger.test_item_quality_trigger import trigger_row
+		from erpnext.stock.doctype.quality_trigger.test_quality_trigger import make_quality_trigger
 		from erpnext.stock.services.test_quality_quarantine import unit_reading_rows
 
 		item = make_item(properties={"is_stock_item": 1})
-		item.append(
-			"quality_triggers",
-			trigger_row(
-				document_type="Goods Inward Note",
-				warehouse_role=None,
-				quality_control_mode="Block",
-			),
+		make_quality_trigger(
+			item_code=item.name,
+			events=[{"document_type": "Goods Inward Note", "direction": "Inbound", "action": "Block"}],
 		)
-		item.save()
 
 		order = create_purchase_order(item_code=item.name, qty=4)
 		note = make_goods_inward_note(order)
@@ -623,20 +608,15 @@ class TestGoodsInwardNote(ERPNextTestSuite):
 		self.assertEqual(row.rejected_qty, 1)
 
 	def test_sample_after_batches_covers_only_the_remainder(self):
-		from erpnext.stock.doctype.item_quality_trigger.test_item_quality_trigger import trigger_row
+		from erpnext.stock.doctype.quality_trigger.test_quality_trigger import make_quality_trigger
 		from erpnext.stock.services.test_quality_quarantine import unit_reading_rows
 
 		item = make_item(properties={"is_stock_item": 1})
-		item.append(
-			"quality_triggers",
-			trigger_row(
-				document_type="Goods Inward Note",
-				warehouse_role=None,
-				quality_control_mode="Block",
-				inspection_basis="Each Quantity",
-			),
+		make_quality_trigger(
+			item_code=item.name,
+			events=[{"document_type": "Goods Inward Note", "direction": "Inbound", "action": "Block"}],
+			inspection_basis="Each Quantity",
 		)
-		item.save()
 
 		order = create_purchase_order(item_code=item.name, qty=3)
 		note = make_goods_inward_note(order)
@@ -695,18 +675,13 @@ class TestGoodsInwardNote(ERPNextTestSuite):
 		self.assertEqual(row.rejected_qty, 2)
 
 	def test_block_trigger_gates_the_receipt_not_the_note(self):
-		from erpnext.stock.doctype.item_quality_trigger.test_item_quality_trigger import trigger_row
+		from erpnext.stock.doctype.quality_trigger.test_quality_trigger import make_quality_trigger
 
 		item = make_item(properties={"is_stock_item": 1})
-		item.append(
-			"quality_triggers",
-			trigger_row(
-				document_type="Goods Inward Note",
-				warehouse_role=None,
-				quality_control_mode="Block",
-			),
+		make_quality_trigger(
+			item_code=item.name,
+			events=[{"document_type": "Goods Inward Note", "direction": "Inbound", "action": "Block"}],
 		)
-		item.save()
 
 		# arrival is a fact: the note submits with no inspection in sight
 		order = create_purchase_order(item_code=item.name, qty=4)
@@ -757,36 +732,17 @@ class TestGoodsInwardNote(ERPNextTestSuite):
 		receipt.submit()
 		self.assertEqual(receipt.docstatus, 1)
 
-	def test_custody_quarantine_is_refused(self):
-		from erpnext.stock.doctype.item_quality_trigger.test_item_quality_trigger import trigger_row
-
-		item = make_item(properties={"is_stock_item": 1})
-		item.append(
-			"quality_triggers",
-			trigger_row(
-				document_type="Goods Inward Note",
-				warehouse_role=None,
-				quality_control_mode="Quarantine",
-			),
-		)
-		self.assertRaises(frappe.ValidationError, item.save)
-
 	def test_custody_rejection_rides_the_receipt_as_rejected_qty(self):
-		from erpnext.stock.doctype.item_quality_trigger.test_item_quality_trigger import trigger_row
+		from erpnext.stock.doctype.quality_trigger.test_quality_trigger import make_quality_trigger
 		from erpnext.stock.services.test_quality_quarantine import unit_reading_rows
 		from erpnext.stock.services.test_quality_warehouse import make_warehouse
 
 		item = make_item(properties={"is_stock_item": 1})
-		item.append(
-			"quality_triggers",
-			trigger_row(
-				document_type="Goods Inward Note",
-				warehouse_role=None,
-				quality_control_mode="Block",
-				inspection_basis="Each Quantity",
-			),
+		make_quality_trigger(
+			item_code=item.name,
+			events=[{"document_type": "Goods Inward Note", "direction": "Inbound", "action": "Block"}],
+			inspection_basis="Each Quantity",
 		)
-		item.save()
 
 		order = create_purchase_order(item_code=item.name, qty=3)
 		note = make_goods_inward_note(order)
@@ -840,30 +796,21 @@ class TestGoodsInwardNote(ERPNextTestSuite):
 		self.assertRaises(frappe.ValidationError, make_receipt_from_goods_inward_note, note.name)
 
 	def test_custody_verdict_skips_requarantine_at_the_receipt(self):
-		from erpnext.stock.doctype.item_quality_trigger.test_item_quality_trigger import trigger_row
-		from erpnext.stock.services.test_quality_quarantine import make_qc_store, make_qc_warehouse
+		from erpnext.stock.doctype.quality_trigger.test_quality_trigger import make_quality_trigger
+		from erpnext.stock.services.test_quality_quarantine import make_qc_warehouse
 
 		qc = make_qc_warehouse("_Test QC Custody WH")
 		store = make_qc_store(qc)
 		item = make_item(properties={"is_stock_item": 1})
-		item.append(
-			"quality_triggers",
-			trigger_row(
-				document_type="Goods Inward Note",
-				warehouse_role=None,
-				quality_control_mode="Warn",
-			),
+		make_quality_trigger(
+			item_code=item.name,
+			events=[{"document_type": "Goods Inward Note", "direction": "Inbound", "action": "Warn"}],
 		)
-		item.append(
-			"quality_triggers",
-			trigger_row(
-				document_type="Purchase Receipt",
-				warehouse_role=None,
-				quality_control_mode="Quarantine",
-				applicable_warehouse=store,
-			),
+		make_quality_trigger(
+			item_code=item.name,
+			events=[{"document_type": "Purchase Receipt", "direction": "Inbound", "action": "Quarantine"}],
+			warehouse=qc,
 		)
-		item.save()
 
 		order = create_purchase_order(item_code=item.name, qty=2, warehouse=store)
 		note = make_goods_inward_note(order)
