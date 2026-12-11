@@ -53,6 +53,7 @@ class SalesInvoiceGLComposer(BaseGLComposer):
 
 		self.make_loyalty_point_redemption_gle(gl_entries)
 		self.make_pos_gl_entries(gl_entries)
+		self.make_change_adjustment_gl_entries(gl_entries)
 
 		self.make_write_off_gl_entry(gl_entries)
 		self.make_gle_for_rounding_adjustment(gl_entries)
@@ -621,6 +622,55 @@ class SalesInvoiceGLComposer(BaseGLComposer):
 				item=doc,
 			),
 		]
+
+	def make_change_adjustment_gl_entries(self, gl_entries):
+		"""Change kept by the store is a gain, extra change given is a loss."""
+		doc = self.doc
+		amount = flt(doc.get("change_adjustment"), doc.precision("change_adjustment"))
+		if not (cint(doc.is_pos) and amount):
+			return
+
+		base_amount = flt(doc.base_change_adjustment, doc.precision("base_change_adjustment"))
+		account_currency = get_account_currency(doc.change_adjustment_account)
+
+		gl_entries.append(
+			self.get_gl_dict(
+				{
+					"account": doc.debit_to,
+					"party_type": "Customer",
+					"party": doc.customer,
+					"against": doc.change_adjustment_account,
+					"debit": base_amount,
+					"debit_in_account_currency": self._get_amount_in_account_currency(
+						doc.party_account_currency, base_amount, amount
+					),
+					"debit_in_transaction_currency": amount,
+					"against_voucher": doc.name,
+					"against_voucher_type": doc.doctype,
+					"cost_center": doc.cost_center,
+					"project": doc.project,
+				},
+				doc.party_account_currency,
+				item=doc,
+			)
+		)
+		gl_entries.append(
+			self.get_gl_dict(
+				{
+					"account": doc.change_adjustment_account,
+					"against": doc.customer,
+					"credit": base_amount,
+					"credit_in_account_currency": self._get_amount_in_account_currency(
+						account_currency, base_amount, amount
+					),
+					"credit_in_transaction_currency": amount,
+					"cost_center": doc.cost_center
+					or frappe.get_cached_value("Company", doc.company, "cost_center"),
+				},
+				account_currency,
+				item=doc,
+			)
+		)
 
 	def make_write_off_gl_entry(self, gl_entries):
 		doc = self.doc

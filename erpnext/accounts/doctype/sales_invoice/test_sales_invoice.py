@@ -1644,6 +1644,106 @@ class TestSalesInvoice(ERPNextTestSuite):
 
 		self.assertEqual(si.selling_price_list, "_Test Price List")
 
+	def make_pos_with_change_adjustment(self, rate, change_adjustment, paid_amount=200, submit=True):
+		pos = create_sales_invoice(rate=rate, do_not_save=True)
+		pos.is_pos = 1
+		pos.pos_profile = "_Test POS Profile"
+		# the cases below are about the last cent of the change, which rounding would hide
+		pos.disable_rounded_total = 1
+		pos.append("payments", {"mode_of_payment": "Cash", "account": "Cash - _TC", "amount": paid_amount})
+		pos.change_adjustment = change_adjustment
+		pos.insert()
+		if submit:
+			pos.submit()
+		return pos
+
+	def set_up_change_adjustment_account(self):
+		make_pos_profile()
+		account = create_account(
+			account_name="_Test Change Adjustment",
+			parent_account="Indirect Income - _TC",
+			company="_Test Company",
+		)
+		frappe.db.set_value("POS Profile", "_Test POS Profile", "change_adjustment_account", account)
+		return account
+
+	def test_pos_change_adjustment(self):
+		account = self.set_up_change_adjustment_account()
+
+		def get_gl_balances(voucher_no):
+			balances = {}
+			for gle in frappe.get_all(
+				"GL Entry",
+				filters={"voucher_no": voucher_no, "is_cancelled": 0},
+				fields=["account", "debit", "credit"],
+			):
+				balances[gle.account] = flt(balances.get(gle.account, 0) + gle.debit - gle.credit, 2)
+			return balances
+
+		# 195 paid with 200, and the customer leaves the change
+		pos = self.make_pos_with_change_adjustment(195, 5)
+		self.assertEqual(pos.change_amount, 0)
+		self.assertEqual(pos.outstanding_amount, 0)
+		self.assertEqual(pos.change_adjustment_account, account)
+		gl = get_gl_balances(pos.name)
+		self.assertEqual(gl["Cash - _TC"], 200)
+		self.assertEqual(gl[account], -5)
+		self.assertEqual(gl["Debtors - _TC"], 0)
+
+		# 194.99 paid with 200, and there is no coin for the last cent of the change
+		pos = self.make_pos_with_change_adjustment(194.99, 0.01)
+		self.assertEqual(pos.change_amount, 5)
+		self.assertEqual(pos.outstanding_amount, 0)
+		gl = get_gl_balances(pos.name)
+		self.assertEqual(gl["Cash - _TC"], 195)
+		self.assertEqual(gl[account], -0.01)
+
+		# 195.01 paid with 200, and the cashier gives 5 back
+		pos = self.make_pos_with_change_adjustment(195.01, -0.01)
+		self.assertEqual(pos.change_amount, 5)
+		self.assertEqual(pos.outstanding_amount, 0)
+		self.assertEqual(get_gl_balances(pos.name)[account], 0.01)
+
+		# a return refunds the goods, not the change the store kept
+		pos = self.make_pos_with_change_adjustment(195, 5)
+		pos_return = make_return_doc("Sales Invoice", pos.name)
+		pos_return.insert()
+		self.assertEqual(pos_return.paid_amount, -195)
+		self.assertEqual(sum(row.amount for row in pos_return.payments), -195)
+
+	def test_pos_change_adjustment_validations(self):
+		self.set_up_change_adjustment_account()
+
+		# more than the amount paid over the grand total
+		self.assertRaises(frappe.ValidationError, self.make_pos_with_change_adjustment, 195, 6, submit=False)
+
+		# nothing was paid over the grand total
+		self.assertRaises(
+			frappe.ValidationError,
+			self.make_pos_with_change_adjustment,
+			195,
+			1,
+			paid_amount=195,
+			submit=False,
+		)
+
+		# the change adjustment must go to a profit and loss account
+		frappe.db.set_value("POS Profile", "_Test POS Profile", "change_adjustment_account", "Debtors - _TC")
+		self.assertRaises(frappe.ValidationError, self.make_pos_with_change_adjustment, 195, 5, submit=False)
+
+		# the consolidated invoice can only post to an account in the company or invoice currency
+		usd_account = create_account(
+			account_name="_Test Change Adjustment USD",
+			parent_account="Indirect Income - _TC",
+			company="_Test Company",
+			account_currency="USD",
+		)
+		frappe.db.set_value("POS Profile", "_Test POS Profile", "change_adjustment_account", usd_account)
+		self.assertRaises(frappe.ValidationError, self.make_pos_with_change_adjustment, 195, 5, submit=False)
+
+		frappe.db.set_value("POS Profile", "_Test POS Profile", "change_adjustment_account", None)
+		self.assertRaises(frappe.ValidationError, self.make_pos_with_change_adjustment, 195, 5, submit=False)
+
 	def test_pos_service_mode_of_payment_queries(self):
 		make_pos_profile()  # ensures a Cash mode-of-payment account for _Test Company
 		si = create_sales_invoice(do_not_save=True)

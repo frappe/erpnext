@@ -1248,8 +1248,11 @@ erpnext.taxes_and_totals = class TaxesAndTotals extends erpnext.stock.StockContr
 			let change_amount = in_party_currency
 				? this.frm.doc.change_amount
 				: this.frm.doc.base_change_amount;
+			let change_adjustment = in_party_currency
+				? this.frm.doc.change_adjustment
+				: this.frm.doc.base_change_adjustment;
 			this.frm.doc.outstanding_amount = flt(
-				total_amount_to_pay - flt(paid_amount) + flt(change_amount),
+				total_amount_to_pay - flt(paid_amount) + flt(change_amount) + flt(change_adjustment),
 				precision("outstanding_amount")
 			);
 		}
@@ -1395,22 +1398,40 @@ erpnext.taxes_and_totals = class TaxesAndTotals extends erpnext.stock.StockContr
 		var grand_total = this.frm.doc.rounded_total || this.frm.doc.grand_total;
 		var base_grand_total = this.frm.doc.base_rounded_total || this.frm.doc.base_grand_total;
 
+		// a POS Invoice gives change out of the write-off as well, as it does on the server
+		let write_off = 0.0;
+		let base_write_off = 0.0;
+		if (this.frm.doc.doctype == "POS Invoice") {
+			write_off = flt(this.frm.doc.write_off_amount);
+			base_write_off = flt(this.frm.doc.base_write_off_amount);
+		}
+
 		if (
 			["Sales Invoice", "POS Invoice"].includes(this.frm.doc.doctype) &&
-			this.frm.doc.paid_amount > grand_total &&
+			this.frm.doc.paid_amount + write_off > grand_total &&
 			!this.frm.doc.is_return
 		) {
 			var payment_types = $.map(this.frm.doc.payments, function (d) {
 				return d.type;
 			});
 			if (payment_types.includes("Cash")) {
+				// change kept by the store (positive) or extra change given (negative)
+				let change_adjustment = flt(this.frm.doc.change_adjustment);
+				this.frm.doc.base_change_adjustment = flt(
+					change_adjustment * this.frm.doc.conversion_rate,
+					precision("base_change_adjustment")
+				);
+
 				this.frm.doc.change_amount = flt(
-					this.frm.doc.paid_amount - grand_total,
+					this.frm.doc.paid_amount - grand_total + write_off - change_adjustment,
 					precision("change_amount")
 				);
 
 				this.frm.doc.base_change_amount = flt(
-					this.frm.doc.base_paid_amount - base_grand_total,
+					this.frm.doc.base_paid_amount -
+						base_grand_total +
+						base_write_off -
+						this.frm.doc.base_change_adjustment,
 					precision("base_change_amount")
 				);
 			}

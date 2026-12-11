@@ -918,7 +918,8 @@ def make_return_doc(doctype: str, source_name: str, target_doc=None, return_agai
 					)
 				if doc.is_pos:
 					doc.paid_amount = flt(
-						flt(source.change_amount) - source.paid_amount, doc.precision("paid_amount")
+						flt(source.change_amount) + flt(source.get("change_adjustment")) - source.paid_amount,
+						doc.precision("paid_amount"),
 					)
 			elif doc.doctype == "Purchase Invoice":
 				doc.paid_amount = -1 * source.paid_amount
@@ -2048,7 +2049,8 @@ def get_change_by_payment_row(invoice):
 	# take the change off its own row first, a smaller row spills over to the rest
 	rows = sorted(invoice.payments, key=lambda row: row is not change_row)
 
-	change_left = flt(invoice.change_amount)
+	# the change handed back and the change the store kept are not refunded
+	change_left = flt(invoice.change_amount) + flt(invoice.get("change_adjustment"))
 	change_by_row = {}
 	for row in rows:
 		change_by_row[row.idx] = min(change_left, flt(row.amount))

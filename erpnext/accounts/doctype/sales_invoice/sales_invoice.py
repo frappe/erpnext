@@ -110,6 +110,7 @@ class SalesInvoice(SellingController):
 		apply_discount_on: DF.Literal["", "Grand Total", "Net Total"]
 		apply_tds: DF.Check
 		auto_repeat: DF.Link | None
+		base_change_adjustment: DF.Currency
 		base_change_amount: DF.Currency
 		base_discount_amount: DF.Currency
 		base_grand_total: DF.Currency
@@ -122,6 +123,8 @@ class SalesInvoice(SellingController):
 		base_total_taxes_and_charges: DF.Currency
 		base_write_off_amount: DF.Currency
 		cash_bank_account: DF.Link | None
+		change_adjustment: DF.Currency
+		change_adjustment_account: DF.Link | None
 		change_amount: DF.Currency
 		commission_rate: DF.Float
 		company: DF.Link
@@ -340,6 +343,7 @@ class SalesInvoice(SellingController):
 		self.validate_item_cost_centers()
 		self.check_conversion_rate()
 		self.validate_accounts()
+		self.validate_change_adjustment()
 
 		validate_inter_company_party(
 			self.doctype, self.customer, self.company, self.inter_company_invoice_reference
@@ -1093,6 +1097,65 @@ class SalesInvoice(SellingController):
 	def validate_account_for_change_amount(self):
 		if flt(self.change_amount) and not self.account_for_change_amount:
 			msgprint(_("Please enter Account for Change Amount"), raise_exception=1)
+
+	def validate_change_adjustment(self):
+		"""Change kept by the store, or extra change given, on a cash POS invoice."""
+		if not flt(self.change_adjustment, self.precision("change_adjustment")):
+			self.change_adjustment = self.base_change_adjustment = 0
+			return
+
+		paid_in_cash = any(d.type == "Cash" and flt(d.amount) for d in self.payments)
+		if not cint(self.is_pos) or cint(self.is_return) or not paid_in_cash:
+			frappe.throw(_("Change Adjustment can only be set on a POS invoice paid in cash."))
+
+		# a consolidated invoice carries the adjustments its POS Invoices were validated with
+		if not self.flags.keep_change_amount:
+			excess_paid = self.get_change_before_adjustment()
+			if excess_paid <= 0:
+				frappe.throw(
+					_("Change Adjustment can only be set when the Paid Amount is more than the Grand Total.")
+				)
+			if flt(self.change_adjustment) > excess_paid:
+				frappe.throw(
+					_(
+						"Change Adjustment cannot be more than {0}, the amount paid over the Grand Total."
+					).format(frappe.bold(excess_paid))
+				)
+
+		if not self.change_adjustment_account and self.pos_profile:
+			self.change_adjustment_account = frappe.get_cached_value(
+				"POS Profile", self.pos_profile, "change_adjustment_account"
+			)
+
+		if not self.change_adjustment_account:
+			msg = _("Please set the Change Adjustment Account.")
+			if self.pos_profile:
+				msg = _("Please set the Change Adjustment Account in POS Profile {0}.").format(
+					get_link_to_form("POS Profile", self.pos_profile)
+				)
+			frappe.throw(msg, title=_("Missing Account"))
+
+		company, is_group, report_type, account_currency = frappe.get_cached_value(
+			"Account",
+			self.change_adjustment_account,
+			["company", "is_group", "report_type", "account_currency"],
+		)
+		if company != self.company or is_group or report_type != "Profit and Loss":
+			frappe.throw(
+				_(
+					"Change Adjustment Account {0} must be a Profit and Loss ledger account of Company {1}."
+				).format(frappe.bold(self.change_adjustment_account), frappe.bold(self.company))
+			)
+
+		# checked here as well as on posting: a POS Invoice posts nothing until it is consolidated
+		self.validate_account_currency(self.change_adjustment_account, account_currency)
+
+	def get_change_before_adjustment(self) -> float:
+		"""The amount paid over the Grand Total, out of which the change is given."""
+		return flt(
+			flt(self.paid_amount) - (flt(self.rounded_total) or flt(self.grand_total)),
+			self.precision("change_amount"),
+		)
 
 	def validate_debit_note_with_update_stock(self):
 		"""Prevent stock update when Sales Invoice is marked as Debit Note."""

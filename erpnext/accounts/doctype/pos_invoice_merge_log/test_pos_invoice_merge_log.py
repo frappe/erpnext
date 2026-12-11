@@ -8,6 +8,7 @@ from frappe.utils import flt
 
 import erpnext
 from erpnext.accounts.default_accounts import INVENTORY, STOCK_ADJUSTMENT, set_default_account
+from erpnext.accounts.doctype.account.test_account import create_account
 from erpnext.accounts.doctype.coupon_code.test_coupon_code import test_create_test_data
 from erpnext.accounts.doctype.mode_of_payment.test_mode_of_payment import (
 	set_default_account_for_mode_of_payment,
@@ -596,6 +597,95 @@ class TestPOSInvoiceMergeLog(ERPNextTestSuite):
 		inv.load_from_db()
 		consolidated_invoice = frappe.get_doc("Sales Invoice", inv.consolidated_invoice)
 		self.assertEqual(consolidated_invoice.rounding_adjustment, 1)
+
+	def test_consolidation_keeps_change_adjustment(self):
+		account = create_account(
+			account_name="_Test Change Adjustment",
+			parent_account="Indirect Income - _TC",
+			company="_Test Company",
+		)
+		frappe.db.set_value("POS Profile", self.pos_profile.name, "change_adjustment_account", account)
+		make_stock_entry(to_warehouse="_Test Warehouse - _TC", item_code="_Test Item", rate=100, qty=10)
+
+		# 195 paid with 200, and the customer leaves the change
+		inv = create_pos_invoice(qty=1, rate=195, do_not_save=True)
+		inv.append("payments", {"mode_of_payment": "Cash", "account": "Cash - _TC", "amount": 200})
+		inv.change_adjustment = 5
+		inv.insert()
+		self.assertEqual(inv.change_amount, 0)
+		inv.submit()
+
+		self.make_closing_entry()
+
+		inv.load_from_db()
+		consolidated_invoice = frappe.get_doc("Sales Invoice", inv.consolidated_invoice)
+		self.assertEqual(consolidated_invoice.change_amount, 0)
+		self.assertEqual(consolidated_invoice.change_adjustment, 5)
+		self.assertEqual(consolidated_invoice.outstanding_amount, 0)
+		self.assertEqual(
+			frappe.db.get_value(
+				"GL Entry",
+				{"voucher_no": consolidated_invoice.name, "account": account, "is_cancelled": 0},
+				"credit",
+			),
+			5,
+		)
+
+	def test_consolidation_splits_change_adjustment_accounts(self):
+		accounts = [
+			create_account(account_name=name, parent_account="Indirect Income - _TC", company="_Test Company")
+			for name in ("_Test Change Adjustment", "_Test Change Adjustment 2")
+		]
+		make_stock_entry(to_warehouse="_Test Warehouse - _TC", item_code="_Test Item", rate=100, qty=10)
+
+		invoices = []
+		for account, change_adjustment in zip(accounts, (5, 2), strict=True):
+			inv = create_pos_invoice(qty=1, rate=195, do_not_save=True)
+			inv.append("payments", {"mode_of_payment": "Cash", "account": "Cash - _TC", "amount": 200})
+			inv.change_adjustment = change_adjustment
+			inv.change_adjustment_account = account
+			inv.insert()
+			inv.submit()
+			invoices.append(inv)
+
+		self.make_closing_entry()
+
+		# each account keeps its own adjustment instead of the last account taking both
+		for inv, account, change_adjustment in zip(invoices, accounts, (5, 2), strict=True):
+			inv.load_from_db()
+			consolidated_invoice = frappe.get_doc("Sales Invoice", inv.consolidated_invoice)
+			self.assertEqual(consolidated_invoice.change_adjustment_account, account)
+			self.assertEqual(consolidated_invoice.change_adjustment, change_adjustment)
+		self.assertNotEqual(invoices[0].consolidated_invoice, invoices[1].consolidated_invoice)
+
+	def test_merge_log_refuses_mixed_change_adjustment_accounts(self):
+		accounts = [
+			create_account(account_name=name, parent_account="Indirect Income - _TC", company="_Test Company")
+			for name in ("_Test Change Adjustment", "_Test Change Adjustment 2")
+		]
+		make_stock_entry(to_warehouse="_Test Warehouse - _TC", item_code="_Test Item", rate=100, qty=10)
+
+		invoices = []
+		for account, change_adjustment in zip(accounts, (5, 2), strict=True):
+			inv = create_pos_invoice(qty=1, rate=195, do_not_save=True)
+			inv.append("payments", {"mode_of_payment": "Cash", "account": "Cash - _TC", "amount": 200})
+			inv.change_adjustment = change_adjustment
+			inv.change_adjustment_account = account
+			inv.insert()
+			inv.submit()
+			invoices.append(inv)
+
+		merge_log = frappe.get_doc(
+			{
+				"doctype": "POS Invoice Merge Log",
+				"company": "_Test Company",
+				"posting_date": frappe.utils.nowdate(),
+				"posting_time": frappe.utils.nowtime(),
+				"customer": invoices[0].customer,
+				"pos_invoices": [{"pos_invoice": inv.name} for inv in invoices],
+			}
+		)
+		self.assertRaisesRegex(frappe.ValidationError, "different accounts", merge_log.insert)
 
 	def test_serial_no_case_1(self):
 		"""
