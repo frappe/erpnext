@@ -1,8 +1,7 @@
 erpnext.PointOfSale.PastOrderSummary = class {
-	constructor({ wrapper, settings, events }) {
+	constructor({ wrapper, events }) {
 		this.wrapper = wrapper;
 		this.events = events;
-		this.print_receipt_on_order_complete = settings.print_receipt_on_order_complete;
 
 		this.init_component();
 	}
@@ -415,10 +414,6 @@ erpnext.PointOfSale.PastOrderSummary = class {
 		const condition_btns_map = this.get_condition_btn_map(after_submission);
 
 		this.add_summary_btns(condition_btns_map);
-
-		if (after_submission && this.print_receipt_on_order_complete) {
-			this.print_receipt();
-		}
 	}
 
 	attach_document_info(doc) {
