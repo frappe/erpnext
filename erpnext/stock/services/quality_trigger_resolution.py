@@ -17,84 +17,8 @@ from frappe import _
 from frappe.utils import flt, get_link_to_form
 from frappe.utils.nestedset import get_ancestors_of
 
-from erpnext.stock.services.quality_warehouse import get_quality_warehouse, is_transit_warehouse
-
-INBOUND = "Inbound"
-OUTBOUND = "Outbound"
-
-
-def _reverse(role):
-	return INBOUND if role == OUTBOUND else OUTBOUND
-
-
-def movements_of(doc):
-	"""Yield (row, role, warehouse) for each directional stock movement on a doc.
-
-	Sales/Purchase Invoices only move stock when update_stock is set. A return
-	reverses the stock direction: a sales (Delivery Note / Sales Invoice) return
-	brings stock back in, a purchase return sends it back out.
-	"""
-	doctype = doc.doctype
-	inbound_natural = doctype in ("Purchase Receipt", "Subcontracting Receipt", "Purchase Invoice")
-	role = INBOUND if inbound_natural else OUTBOUND
-	if doc.get("is_return"):
-		role = _reverse(role)
-
-	if doctype == "Goods Inward Note":
-		# custody, not stock: the goods are inbound but sit in no warehouse yet
-		for row in doc.get("items") or []:
-			yield row, INBOUND, None
-		return
-
-	if doctype in ("Purchase Receipt", "Subcontracting Receipt"):
-		for row in doc.get("items") or []:
-			if row.get("warehouse"):
-				yield row, role, row.warehouse
-
-	elif doctype == "Purchase Invoice":
-		if doc.get("update_stock"):
-			for row in doc.get("items") or []:
-				if row.get("warehouse"):
-					yield row, role, row.warehouse
-
-	elif doctype == "Delivery Note":
-		yield from _selling_movements(doc, role)
-
-	elif doctype == "Sales Invoice":
-		if doc.get("update_stock"):
-			yield from _selling_movements(doc, role)
-
-	elif doctype == "Stock Entry":
-		# In-transit transfers move stock through a dummy Transit warehouse, which
-		# is not a real inspection point: skip the first entry's move into transit
-		# and the end entry's move out of transit. The real source-out and
-		# target-in legs still apply.
-		for row in doc.get("items") or []:
-			t_warehouse = row.get("t_warehouse")
-			if t_warehouse and not is_transit_warehouse(t_warehouse):
-				yield row, INBOUND, t_warehouse
-			s_warehouse = row.get("s_warehouse")
-			if s_warehouse and not is_transit_warehouse(s_warehouse):
-				yield row, OUTBOUND, s_warehouse
-
-
-def _selling_movements(doc, role):
-	"""Rows of a Delivery Note / Sales Invoice that actually move stock.
-
-	A Product Bundle line is not itself stock — the ledger posts its components
-	from packed_items, so that is where a component's quality trigger has to be
-	resolved. The bundle's own row is skipped, identified by the components that
-	name it, so a bundle is never inspected as though it were a physical item.
-	"""
-	bundled = {row.get("parent_item") for row in doc.get("packed_items") or []}
-
-	for row in doc.get("items") or []:
-		if row.get("warehouse") and row.get("item_code") not in bundled:
-			yield row, role, row.warehouse
-
-	for row in doc.get("packed_items") or []:
-		if row.get("warehouse"):
-			yield row, role, row.warehouse
+from erpnext.stock.services.quality_events import INBOUND, OUTBOUND, movements_of
+from erpnext.stock.services.quality_scope import get_sample_size
 
 
 def _ordered_triggers(item_code):
@@ -150,26 +74,6 @@ def get_inspection_basis(item_code, document_type):
 	trigger for a document type. Items without a trigger inspect on a sample."""
 	trigger = get_trigger_for_doctype(item_code, document_type)
 	return (trigger.inspection_basis if trigger else None) or "Sample"
-
-
-def get_sample_size(trigger, qty):
-	"""The sample to inspect for a quantity, per the trigger's configuration.
-
-	A percentage is taken of the quantity and rounded up — a sample is at least
-	one unit — and a fixed size is capped at the quantity on hand.
-	"""
-	import math
-
-	from frappe.utils import flt
-
-	if not trigger or not flt(trigger.sample_size):
-		return None
-
-	qty = flt(qty)
-	if trigger.sample_size_is_percentage:
-		return min(qty, math.ceil(qty * flt(trigger.sample_size) / 100)) if qty else None
-
-	return min(qty, flt(trigger.sample_size)) if qty else flt(trigger.sample_size)
 
 
 def _is_internal_transfer(doc):
