@@ -130,4 +130,4 @@ class SalesInvoiceItem(Document):
 
 
 def on_doctype_update():
-	frappe.db.add_index("Sales Invoice Item", ["enable_deferred_revenue", "service_end_date"])
+	frappe.db.add_index("Sales Invoice Item", ["enable_deferred_revenue", "service_start_date"])
