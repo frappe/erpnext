@@ -1648,6 +1648,8 @@ class TestSalesInvoice(ERPNextTestSuite):
 		pos = create_sales_invoice(rate=rate, do_not_save=True)
 		pos.is_pos = 1
 		pos.pos_profile = "_Test POS Profile"
+		# the cases below are about the last cent of the change, which rounding would hide
+		pos.disable_rounded_total = 1
 		pos.append("payments", {"mode_of_payment": "Cash", "account": "Cash - _TC", "amount": paid_amount})
 		pos.change_adjustment = change_adjustment
 		pos.insert()
@@ -1727,6 +1729,16 @@ class TestSalesInvoice(ERPNextTestSuite):
 
 		# the change adjustment must go to a profit and loss account
 		frappe.db.set_value("POS Profile", "_Test POS Profile", "change_adjustment_account", "Debtors - _TC")
+		self.assertRaises(frappe.ValidationError, self.make_pos_with_change_adjustment, 195, 5, submit=False)
+
+		# the consolidated invoice can only post to an account in the company or invoice currency
+		usd_account = create_account(
+			account_name="_Test Change Adjustment USD",
+			parent_account="Indirect Income - _TC",
+			company="_Test Company",
+			account_currency="USD",
+		)
+		frappe.db.set_value("POS Profile", "_Test POS Profile", "change_adjustment_account", usd_account)
 		self.assertRaises(frappe.ValidationError, self.make_pos_with_change_adjustment, 195, 5, submit=False)
 
 		frappe.db.set_value("POS Profile", "_Test POS Profile", "change_adjustment_account", None)
