@@ -3,14 +3,16 @@
 
 import frappe
 from frappe.core.doctype.user.test_user import delete_contact, test_user
+from frappe.website.doctype.website_settings.website_settings import add_signup_role, remove_signup_role
 
 from erpnext.portal.utils import create_customer_or_supplier
-from erpnext.tests.utils import ERPNextTestSuite, change_settings
+from erpnext.tests.utils import ERPNextTestSuite
 
 
 class TestPortalUtils(ERPNextTestSuite):
-	@change_settings("Portal Settings", default_role="Customer")
 	def test_customer_contact_is_created_with_user_email(self):
+		add_signup_role("Customer")
+		self.addCleanup(remove_signup_role, "Customer")
 		with test_user(roles=["Customer"], generated_id=True) as user:
 			# the Contact frappe makes for a new user has no party links
 			delete_contact(user.email)

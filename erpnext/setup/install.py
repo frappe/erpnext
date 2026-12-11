@@ -373,7 +373,12 @@ def add_app_name():
 def update_roles():
 	website_user_roles = ("Customer", "Supplier")
 	for role in website_user_roles:
-		frappe.db.set_value("Role", role, "desk_access", 0)
+		if frappe.db.exists("Role", role):
+			frappe.db.set_value("Role", role, "desk_access", 0)
+		else:
+			frappe.get_doc({"doctype": "Role", "role_name": role, "desk_access": 0}).insert(
+				ignore_permissions=True
+			)
 
 
 def create_default_role_profiles():
