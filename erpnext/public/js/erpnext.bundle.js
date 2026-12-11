@@ -7,7 +7,7 @@ import "./utils/draft_link_guard";
 import "./utils/record_payment_dialog";
 import "./controllers/stock_controller";
 import "./utils/serial_no_batch_selector";
-import "./utils/serial_batch_inline_editor";
+import "./utils/serial_batch_inline_editor_setup";
 import "./templates/visual_plant_floor_template.html";
 import "./plant_floor_visual/visual_plant";
 import "./controllers/taxes_and_totals";
