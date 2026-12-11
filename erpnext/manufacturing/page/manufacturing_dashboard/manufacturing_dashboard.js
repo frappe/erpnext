@@ -11,12 +11,9 @@ erpnext.ManufacturingDashboard = class ManufacturingDashboard {
 	static get range() {
 		return erpnext.DashboardPage.week_range();
 	}
-	static card_labels = [
-		__("Produced Value & Qty"),
-		__("Completed On Time"),
-		__("Open Work Orders"),
-		__("Workstation Use"),
-		__("Downtime"),
+	static card_rows = [
+		[__("Produced Value"), __("Produced Qty"), __("Completed On Time")],
+		[__("Open Work Orders"), __("Workstation Use"), __("Downtime")],
 	];
 	static STATUS_THEME = {
 		"Not Started": "orange",
@@ -63,18 +60,22 @@ erpnext.ManufacturingDashboard = class ManufacturingDashboard {
 
 		this.d.cards([
 			{
-				label: __("Produced Value & Qty"),
+				label: __("Produced Value"),
 				value: this.d.money(sum(weeks, "produced")),
-				caption: __("Qty {0} · {1} weeks", [
-					this.d.total_quantity(sum(weeks, "produced_qty")),
-					this.d.range,
-				]),
+				caption: __("Last {0} weeks", [this.d.range]),
+			},
+			{
+				label: __("Produced Qty"),
+				value: this.d.total_quantity(sum(weeks, "produced_qty")),
+				caption: __("Last {0} weeks", [this.d.range]),
 			},
 			{
 				label: __("Completed On Time"),
 				value: completed ? `${flt((sum(weeks, "on_time") / completed) * 100, 1)}%` : null,
 				caption: __("{0} work orders completed", [completed]),
 			},
+		]);
+		this.d.cards([
 			{
 				label: __("Open Work Orders"),
 				value: format_number(sum(open_work_orders, "count"), null, 0),

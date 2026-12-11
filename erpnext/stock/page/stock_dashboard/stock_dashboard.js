@@ -10,11 +10,9 @@ erpnext.StockDashboard = class StockDashboard {
 	static get range() {
 		return erpnext.DashboardPage.week_range();
 	}
-	static card_labels = [
-		__("Stock Value & Qty"),
-		__("Received"),
-		__("Issued"),
-		__("Not Moved in 90 Days"),
+	static card_rows = [
+		[__("Stock Value"), __("Received Value"), __("Issued Value"), __("Not Moved in 90 Days")],
+		[__("Stock Qty"), __("Received Qty"), __("Issued Qty"), __("Not Moved Qty")],
 	];
 
 	constructor(dashboard) {
@@ -44,31 +42,52 @@ erpnext.StockDashboard = class StockDashboard {
 	}
 
 	render_cards() {
-		const { trend, stock_value, stock_qty, ageing } = this.data;
+		const { trend, stock_value, stock_qty, movement_qty, ageing } = this.data;
 		const total = (key) => (trend ? trend.reduce((sum, row) => sum + row[key], 0) : null);
-		const idle = ageing?.at(-1).value;
-		const weeks = this.d.range;
+		const first = trend?.[0]?.value;
+		const idle = ageing?.at(-1);
+		const share = (part, whole) => (whole > 0 ? flt((part / whole) * 100, 1) : 0);
+		const period = __("Last {0} weeks", [this.d.range]);
 
 		this.d.cards([
 			{
-				label: __("Stock Value & Qty"),
+				label: __("Stock Value"),
 				value: this.d.money(stock_value),
-				caption: __("Qty {0} · {1} items", [this.d.total_quantity(stock_qty.qty), stock_qty.items]),
+				delta: first
+					? {
+							value: ((stock_value - first) / first) * 100,
+							suffix: __("over {0} weeks", [this.d.range]),
+					  }
+					: null,
 			},
-			{
-				label: __("Received"),
-				value: trend && this.d.money(total("received")),
-				caption: __("Last {0} weeks", [weeks]),
-			},
-			{
-				label: __("Issued"),
-				value: trend && this.d.money(total("issued")),
-				caption: __("Last {0} weeks", [weeks]),
-			},
+			{ label: __("Received Value"), value: trend && this.d.money(total("received")), caption: period },
+			{ label: __("Issued Value"), value: trend && this.d.money(total("issued")), caption: period },
 			{
 				label: __("Not Moved in 90 Days"),
-				value: ageing && this.d.money(idle),
-				caption: stock_value ? __("{0}% of stock value", [flt((idle / stock_value) * 100, 1)]) : null,
+				value: idle && this.d.money(idle.value),
+				caption: idle && __("{0}% of stock value", [share(idle.value, stock_value)]),
+			},
+		]);
+		this.d.cards([
+			{
+				label: __("Stock Qty"),
+				value: this.d.total_quantity(stock_qty.qty),
+				caption: __("{0} items in stock", [stock_qty.items]),
+			},
+			{
+				label: __("Received Qty"),
+				value: movement_qty && this.d.total_quantity(movement_qty.received),
+				caption: period,
+			},
+			{
+				label: __("Issued Qty"),
+				value: movement_qty && this.d.total_quantity(movement_qty.issued),
+				caption: period,
+			},
+			{
+				label: __("Not Moved Qty"),
+				value: idle && this.d.total_quantity(idle.qty),
+				caption: idle && __("{0}% of stock qty", [share(idle.qty, stock_qty.qty)]),
 			},
 		]);
 	}
@@ -158,7 +177,7 @@ erpnext.StockDashboard = class StockDashboard {
 
 		this.d.chart($panel, {
 			type: "bar",
-			data: this.data.ageing.map((row) => ({ ...row, bucket: __("{0} days", [row.bucket]) })),
+			data: this.data.ageing.map((row) => ({ bucket: __("{0} days", [row.bucket]), value: row.value })),
 			x: "bucket",
 			y: "value",
 			seriesConfig: { value: { label: __("Stock Value"), showDataLabels: true } },

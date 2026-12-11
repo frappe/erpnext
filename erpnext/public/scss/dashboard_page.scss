@@ -3,6 +3,10 @@
 
 	.ed-cards {
 		margin-bottom: var(--margin-lg);
+
+		&:has(+ .ed-cards) {
+			margin-bottom: calc(var(--spacing) * 4);
+		}
 	}
 
 	.ed-grid {

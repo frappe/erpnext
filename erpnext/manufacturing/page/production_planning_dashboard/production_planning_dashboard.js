@@ -18,11 +18,13 @@ erpnext.ProductionPlanningDashboard = class ProductionPlanningDashboard {
 			{ label: __("Next 28 Days"), value: "28" },
 		],
 	};
-	static card_labels = [
-		__("Open Sales Demand"),
-		__("Capacity Load"),
-		__("Material Shortage"),
-		__("Pending Material Requests"),
+	static card_rows = [
+		[
+			__("Open Sales Demand"),
+			__("Capacity Load"),
+			__("Material Shortage"),
+			__("Pending Material Requests"),
+		],
 	];
 	static PLAN_THEME = {
 		Draft: "red",

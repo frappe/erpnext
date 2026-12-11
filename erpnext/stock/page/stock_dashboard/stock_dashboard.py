@@ -1,7 +1,7 @@
 import frappe
 from frappe import _
 from frappe.query_builder import Case, DocType, Order
-from frappe.query_builder.functions import Coalesce, Count, IfNull, Sum
+from frappe.query_builder.functions import Abs, Coalesce, Count, IfNull, Sum
 from frappe.utils import add_days, flt, getdate
 
 import erpnext
@@ -34,6 +34,7 @@ def get_dashboard(company: str, weeks: int | str = 13) -> dict:
 		"currency": frappe.get_cached_value("Company", company, "default_currency"),
 		"stock_value": stock_value,
 		"stock_qty": get_stock_qty(company),
+		"movement_qty": get_movement_qty(company, ranges[0][0]) if ledger else None,
 		"perpetual_inventory": erpnext.is_perpetual_inventory_enabled(company),
 		"trend": get_stock_trend(company, stock_value, ranges) if ledger else None,
 		"by_warehouse": get_top_rows(get_value_by_warehouse(company), "warehouse", "value", 5),
@@ -101,6 +102,25 @@ def get_stock_qty(company: str) -> dict:
 		.run()
 	)
 	return {"qty": flt(result[0][0]), "items": result[0][1]}
+
+
+def get_movement_qty(company: str, from_date) -> dict:
+	sle = DocType("Stock Ledger Entry")
+	result = (
+		frappe.qb.from_(sle)
+		.select(
+			Sum(Case().when(sle.actual_qty > 0, sle.actual_qty).else_(0)),
+			Sum(Case().when(sle.actual_qty < 0, Abs(sle.actual_qty)).else_(0)),
+		)
+		.where(
+			(sle.creation >= from_date)
+			& (sle.posting_date >= from_date)
+			& (sle.company == company)
+			& (sle.is_cancelled == 0)
+		)
+		.run()
+	)
+	return {"received": flt(result[0][0]), "issued": flt(result[0][1])}
 
 
 def get_value_by_warehouse(company: str) -> list[dict]:
@@ -208,15 +228,22 @@ def get_ageing(company: str) -> list[dict]:
 	cutoffs = [add_days(today, -days) for days in AGE_BUCKETS]
 	last = IfNull(bins.last_movement, "1900-01-01")
 
-	buckets = [
-		Case().when(last >= cutoffs[0], bins.stock_value).else_(0),
-		Case().when((last < cutoffs[0]) & (last >= cutoffs[1]), bins.stock_value).else_(0),
-		Case().when((last < cutoffs[1]) & (last >= cutoffs[2]), bins.stock_value).else_(0),
-		Case().when(last < cutoffs[2], bins.stock_value).else_(0),
+	conditions = [
+		last >= cutoffs[0],
+		(last < cutoffs[0]) & (last >= cutoffs[1]),
+		(last < cutoffs[1]) & (last >= cutoffs[2]),
+		last < cutoffs[2],
 	]
-	values = frappe.qb.from_(bins).select(*[Sum(bucket) for bucket in buckets]).run()[0]
+	sums = []
+	for condition in conditions:
+		sums.append(Sum(Case().when(condition, bins.stock_value).else_(0)))
+		sums.append(Sum(Case().when(condition, bins.actual_qty).else_(0)))
+	totals = frappe.qb.from_(bins).select(*sums).run()[0]
 	labels = ["0-30", "31-60", "61-90", "90+"]
-	return [{"bucket": label, "value": flt(value)} for label, value in zip(labels, values, strict=True)]
+	return [
+		{"bucket": label, "value": flt(totals[2 * index]), "qty": flt(totals[2 * index + 1])}
+		for index, label in enumerate(labels)
+	]
 
 
 def get_idle_items(company: str) -> list[dict]:

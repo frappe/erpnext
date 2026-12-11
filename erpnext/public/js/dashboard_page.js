@@ -90,7 +90,9 @@ erpnext.DashboardPage = class DashboardPage {
 			return;
 		}
 		this.clear();
-		this.cards(this.View.card_labels.map((label) => ({ label, loading: true })));
+		for (const labels of this.View.card_rows) {
+			this.cards(labels.map((label) => ({ label, loading: true })));
+		}
 		const $grid = this.grid();
 		for (let index = 0; index < 4; index++) {
 			this.panel($grid, { wide: index % 3 === 0 }).append(
