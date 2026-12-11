@@ -1708,11 +1708,7 @@ class update_entries_after:
 		)
 		diff = flt(diff, self.flt_precision)  # respect system precision
 
-		diff_threshold = 0.0001
-		if self.flt_precision > 4:
-			diff_threshold = 10 ** (-1 * self.flt_precision)
-
-		if diff < 0 and abs(diff) > diff_threshold:
+		if diff < 0:
 			# negative stock!
 			exc = sle.copy().update({"diff": diff})
 			self.exceptions.setdefault(sle.warehouse, []).append(exc)
@@ -3232,7 +3228,7 @@ def is_negative_with_precision(neg_sle, is_batch=False):
 	precision = cint(frappe.db.get_default("float_precision")) or 2
 	qty_deficit = flt(neg_sle[0][field], precision)
 
-	return qty_deficit < 0 and abs(qty_deficit) > 0.0001
+	return qty_deficit < 0
 
 
 def get_future_sle_with_negative_qty(sle_args):
@@ -3319,7 +3315,7 @@ def validate_reserved_stock(kwargs):
 	balance_qty = _get_stock_balance(kwargs.item_code, kwargs.warehouse)
 
 	diff = flt(balance_qty - kwargs.get("reserved_stock", 0), precision)
-	if diff < 0 and abs(diff) > 0.0001:
+	if diff < 0:
 		msg = _("{0} units of {1} needed in {2} on {3} {4} to complete this transaction.").format(
 			abs(diff),
 			frappe.get_desk_link("Item", kwargs.item_code, show_title_with_name=True),
