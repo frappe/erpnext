@@ -4,6 +4,7 @@
 import frappe
 from frappe.utils import add_days, nowdate
 
+from erpnext.accounts.doctype.account.test_account import create_account
 from erpnext.accounts.doctype.payment_entry.test_payment_entry import create_payment_entry
 from erpnext.accounts.doctype.purchase_invoice.mapper import make_debit_note
 from erpnext.accounts.doctype.purchase_invoice.test_purchase_invoice import make_purchase_invoice
@@ -70,6 +71,24 @@ class TestChequesAndDepositsIncorrectlyCleared(ERPNextTestSuite):
 		row = self.get_rows(add_days(nowdate(), -2)).get(purchase_return.name)
 
 		self.assertEqual((row.debit, row.credit), (400, 0))
+
+	def test_report_rejects_an_account_the_picker_does_not_offer(self):
+		disabled_bank = create_account(
+			account_name="_Test Disabled Bank",
+			parent_account="Bank Accounts - _TC",
+			account_type="Bank",
+			company="_Test Company",
+		)
+		frappe.db.set_value("Account", disabled_bank, "disabled", 1)
+
+		for account in ("Debtors - _TC", "Bank Accounts - _TC", disabled_bank, "_Test Bank - _TC1"):
+			with self.subTest(account=account):
+				filters = frappe._dict(company="_Test Company", account=account, report_date=nowdate())
+				self.assertRaises(frappe.ValidationError, execute, filters)
+
+	def test_report_accepts_a_cash_account(self):
+		filters = frappe._dict(company="_Test Company", account="Cash - _TC", report_date=nowdate())
+		self.assertIsInstance(execute(filters)[1], list)
 
 	def make_cleared_payment(self, payment_type: str, paid_from: str, paid_to: str, amount: float) -> str:
 		if payment_type == "Internal Transfer":
