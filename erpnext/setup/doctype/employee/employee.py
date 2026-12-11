@@ -788,16 +788,13 @@ def create_user(employee: str, email: str | None = None, create_user_permission:
 def get_all_employee_emails(company):
 	"""Returns list of employee emails either based on user_id or company_email"""
 	employee_list = frappe.get_all(
-		"Employee", fields=["name", "employee_name"], filters={"status": "Active", "company": company}
+		"Employee",
+		fields=["user_id", "company_email", "personal_email"],
+		filters={"status": "Active", "company": company},
 	)
 	employee_emails = []
 	for employee in employee_list:
-		if not employee:
-			continue
-		user, company_email, personal_email = frappe.db.get_value(
-			"Employee", employee, ["user_id", "company_email", "personal_email"]
-		)
-		email = get_linked_user_email(user) or company_email or personal_email
+		email = get_linked_user_email(employee.user_id) or employee.company_email or employee.personal_email
 		if email:
 			employee_emails.append(email)
 	return employee_emails
@@ -841,9 +838,19 @@ def get_children(
 
 	employees = frappe.get_list(doctype, fields=fields, filters=filters, order_by="name")
 
+	if not employees:
+		return employees
+
+	managers = set(
+		frappe.get_all(
+			doctype,
+			filters=[["reports_to", "in", [employee.value for employee in employees]]],
+			pluck="reports_to",
+			distinct=True,
+		)
+	)
 	for employee in employees:
-		is_expandable = frappe.get_all(doctype, filters=[["reports_to", "=", employee.get("value")]])
-		employee.expandable = 1 if is_expandable else 0
+		employee.expandable = 1 if employee.value in managers else 0
 
 	return employees
 

@@ -181,9 +181,10 @@ def get_list_for_transactions(
 		if meta.get_field("items"):
 			if meta.get_field("items").options:
 				child_doctype = meta.get_field("items").options
-				for item in frappe.get_all(child_doctype, {"item_name": ["like", "%" + txt + "%"]}):
-					child = frappe.get_doc(child_doctype, item.name)
-					or_filters.append([doctype, "name", "=", child.parent])
+				for parent in frappe.get_all(
+					child_doctype, {"item_name": ["like", "%" + txt + "%"]}, pluck="parent", distinct=True
+				):
+					or_filters.append([doctype, "name", "=", parent])
 
 	if or_filters:
 		for r in frappe.get_list(

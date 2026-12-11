@@ -1154,6 +1154,7 @@ class ManufactureStockEntry(BaseManufactureStockEntry):
 		return query
 
 	def add_materials_from_transfer(self):
+		sabb_details = self.get_sabb_details(self._transfer_entries)
 		for row in self._transfer_entries:
 			row.warehouse = row.t_warehouse
 			key = (row.item_code, row.warehouse, row.original_item or None)
@@ -1172,7 +1173,7 @@ class ManufactureStockEntry(BaseManufactureStockEntry):
 
 			if row.serial_and_batch_bundle:
 				material = self.available_materials[key]
-				details = self.get_sabb_details(row.serial_and_batch_bundle)
+				details = sabb_details[row.serial_and_batch_bundle]
 				material.serial_nos.extend(details.serial_nos)
 				for batch_no, qty in details.batches.items():
 					material.batches[batch_no] += qty
@@ -1208,6 +1209,7 @@ class ManufactureStockEntry(BaseManufactureStockEntry):
 		return self.filter_job_card_return(query, stock_entry).run(as_dict=1)
 
 	def remove_consumed_materials_from_available(self):
+		sabb_details = self.get_sabb_details(self._consumption_entries)
 		for row in self._consumption_entries:
 			row.warehouse = row.s_warehouse
 			buckets = self._get_available_buckets(row)
@@ -1216,7 +1218,7 @@ class ManufactureStockEntry(BaseManufactureStockEntry):
 
 			available_qty = [bucket.qty for bucket in buckets]
 			if row.serial_and_batch_bundle:
-				self._deduct_consumed_serial_batch(buckets, row.serial_and_batch_bundle)
+				self._deduct_consumed_serial_batch(buckets, sabb_details[row.serial_and_batch_bundle])
 			else:
 				self._deduct_consumed_qty(buckets, flt(row.transfer_qty))
 
@@ -1246,12 +1248,11 @@ class ManufactureStockEntry(BaseManufactureStockEntry):
 			consumed_qty -= deducted
 		buckets[-1].qty -= consumed_qty
 
-	def _deduct_consumed_serial_batch(self, buckets, sabb_name):
-		_details = self.get_sabb_details(sabb_name)
-		if _details.serial_nos:
-			self._deduct_consumed_serial_nos(buckets, _details.serial_nos)
-		elif _details.batches:
-			for batch_no, qty in _details.batches.items():
+	def _deduct_consumed_serial_batch(self, buckets, details):
+		if details.serial_nos:
+			self._deduct_consumed_serial_nos(buckets, details.serial_nos)
+		elif details.batches:
+			for batch_no, qty in details.batches.items():
 				self._deduct_consumed_batch_qty(buckets, batch_no, qty)
 
 	def _deduct_consumed_serial_nos(self, buckets, serial_nos):
@@ -1408,24 +1409,27 @@ class ManufactureStockEntry(BaseManufactureStockEntry):
 	def get_completed_job_card_qty(self):
 		return flt(min([d.completed_qty for d in self.wo_doc.operations]))
 
-	def get_sabb_details(self, sabb):
+	def get_sabb_details(self, rows):
+		"""Return serial nos and batch qty per bundle of the given rows."""
+		details = defaultdict(lambda: frappe._dict(serial_nos=[], batches=defaultdict(float)))
+		bundles = {row.serial_and_batch_bundle for row in rows if row.serial_and_batch_bundle}
+		if not bundles:
+			return details
+
 		sabb_entries = frappe.get_all(
 			"Serial and Batch Entry",
-			filters={"parent": sabb, "docstatus": 1, "is_cancelled": 0},
-			fields=["serial_no", "batch_no", "qty"],
+			filters={"parent": ("in", list(bundles)), "docstatus": 1, "is_cancelled": 0},
+			fields=["parent", "serial_no", "batch_no", "qty"],
 			order_by="idx",
 		)
 
-		serial_nos = []
-		batches = defaultdict(float)
-
 		for row in sabb_entries:
 			if row.serial_no:
-				serial_nos.append(row.serial_no)
+				details[row.parent].serial_nos.append(row.serial_no)
 			else:
-				batches[row.batch_no] += abs(row.qty)
+				details[row.parent].batches[row.batch_no] += abs(row.qty)
 
-		return frappe._dict({"serial_nos": serial_nos, "batches": batches})
+		return details
 
 	def on_submit(self):
 		self.update_job_card_and_work_order()
@@ -2090,12 +2094,15 @@ def _process_sample_batch(sabb, item, warehouse, batch_no, company):
 
 def _apply_sample_quantity(sabb, sabe, warehouse, batch_no, sample_quantity):
 	if sabb.has_serial_no:
-		entries = [
-			e
-			for e in sabb.entries
-			if e.batch_no == batch_no
-			and frappe.db.exists("Serial No", {"name": e.serial_no, "warehouse": warehouse})
-		][: int(sample_quantity)]
+		batch_entries = [e for e in sabb.entries if e.batch_no == batch_no]
+		serial_nos_in_warehouse = set(
+			frappe.get_all(
+				"Serial No",
+				filters={"name": ("in", [e.serial_no for e in batch_entries]), "warehouse": warehouse},
+				pluck="name",
+			)
+		)
+		entries = [e for e in batch_entries if e.serial_no in serial_nos_in_warehouse][: int(sample_quantity)]
 		return len(entries), entries
 	sabe.qty = sample_quantity
 	return sample_quantity, []

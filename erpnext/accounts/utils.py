@@ -407,45 +407,55 @@ def get_count_on(account, fieldname, date):
 			as_dict=True,
 		)
 
+		if fieldname not in ("invoiced_amount", "payables"):
+			return len(entries)
+
+		dr_or_cr = "debit" if fieldname == "invoiced_amount" else "credit"
+		cr_or_dr = "credit" if fieldname == "invoiced_amount" else "debit"
+		invoice_entries = [
+			gle
+			for gle in entries
+			if (not gle.against_voucher)
+			or (gle.against_voucher_type in ["Sales Order", "Purchase Order"])
+			or (gle.against_voucher == gle.voucher_no and gle.get(dr_or_cr) > 0)
+		]
+		payments = get_gl_entries_against_vouchers({gle.voucher_no for gle in invoice_entries}, date)
+		currency_precision = get_currency_precision() or 2
+
 		count = 0
-		for gle in entries:
-			if fieldname not in ("invoiced_amount", "payables"):
+		for gle in invoice_entries:
+			payment_amount = sum(
+				flt(payment.get(cr_or_dr)) - flt(payment.get(dr_or_cr))
+				for payment in payments[(gle.voucher_no, gle.party)]
+				if payment.name != gle.name
+			)
+			outstanding_amount = flt(gle.get(dr_or_cr)) - flt(gle.get(cr_or_dr)) - payment_amount
+			if abs(flt(outstanding_amount)) > 0.1 / 10**currency_precision:
 				count += 1
-			else:
-				dr_or_cr = "debit" if fieldname == "invoiced_amount" else "credit"
-				cr_or_dr = "credit" if fieldname == "invoiced_amount" else "debit"
-				gl = frappe.qb.DocType("GL Entry")
-				amount_expr = (
-					Sum(gl.credit - gl.debit) if fieldname == "invoiced_amount" else Sum(gl.debit - gl.credit)
-				)
-
-				if (
-					(not gle.against_voucher)
-					or (gle.against_voucher_type in ["Sales Order", "Purchase Order"])
-					or (gle.against_voucher == gle.voucher_no and gle.get(dr_or_cr) > 0)
-				):
-					payment_amount = (
-						(
-							frappe.qb.from_(gl)
-							.select(amount_expr)
-							.where(
-								(gl.docstatus < 2)
-								& (gl.posting_date <= date)
-								& (gl.against_voucher == gle.voucher_no)
-								& (gl.party == gle.party)
-								& (gl.name != gle.name)
-							)
-							.run()[0][0]
-						)
-						or 0
-					)
-
-					outstanding_amount = flt(gle.get(dr_or_cr)) - flt(gle.get(cr_or_dr)) - payment_amount
-					currency_precision = get_currency_precision() or 2
-					if abs(flt(outstanding_amount)) > 0.1 / 10**currency_precision:
-						count += 1
 
 		return count
+
+
+def get_gl_entries_against_vouchers(voucher_nos: set[str], date) -> defaultdict:
+	"""GL entries up to date against the vouchers, keyed by (against voucher, party)."""
+	gl_entries = defaultdict(list)
+	if not voucher_nos:
+		return gl_entries
+
+	gl = frappe.qb.DocType("GL Entry")
+	for row in (
+		frappe.qb.from_(gl)
+		.select(gl.name, gl.against_voucher, gl.party, gl.debit, gl.credit)
+		.where(
+			(gl.docstatus < 2)
+			& (gl.posting_date <= date)
+			& (gl.against_voucher.isin(list(voucher_nos)))
+			& (gl.party.isnotnull())
+		)
+	).run(as_dict=True):
+		gl_entries[(row.against_voucher, row.party)].append(row)
+
+	return gl_entries
 
 
 @frappe.whitelist()
@@ -2833,6 +2843,19 @@ def create_gain_loss_journal(
 
 def get_party_types_from_account_type(account_type):
 	return frappe.db.get_all("Party Type", {"account_type": account_type}, pluck="name")
+
+
+def get_voucher_values(vouchers, fields: list) -> dict:
+	"""`fields` of each (doctype, name) in `vouchers`, keyed by (doctype, name). One query per doctype."""
+	names_by_doctype = {}
+	for doctype, name in vouchers:
+		names_by_doctype.setdefault(doctype, set()).add(name)
+
+	values = {}
+	for doctype, names in names_by_doctype.items():
+		for row in frappe.get_all(doctype, filters={"name": ["in", list(names)]}, fields=["name", *fields]):
+			values[(doctype, row.name)] = row
+	return values
 
 
 def get_advance_payment_doctypes(payment_type=None):

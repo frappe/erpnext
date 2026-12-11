@@ -84,9 +84,10 @@ def get_stock_value_on(
 			warehouses = [warehouses]
 
 		warehouses = set(warehouses)
-		for wh in list(warehouses):
-			if frappe.db.get_value("Warehouse", wh, "is_group"):
-				warehouses.update(get_child_warehouses(wh))
+		for wh in frappe.get_all(
+			"Warehouse", filters={"name": ("in", list(warehouses)), "is_group": 1}, pluck="name"
+		):
+			warehouses.update(get_child_warehouses(wh))
 
 		query = query.where(sle.warehouse.isin(warehouses))
 

@@ -1556,11 +1556,24 @@ class StockEntry(StockController, SubcontractingInwardController):
 
 		return finished_item_row
 
-	def validate_serial_batch_bundle_type(self, serial_and_batch_bundle):
-		if (
-			frappe.db.get_value("Serial and Batch Bundle", serial_and_batch_bundle, "type_of_transaction")
-			!= "Outward"
-		):
+	def get_source_bundle_types(self):
+		bundles = [
+			d.serial_and_batch_bundle for d in self.items if d.s_warehouse and d.serial_and_batch_bundle
+		]
+		if not bundles:
+			return {}
+
+		return dict(
+			frappe.get_all(
+				"Serial and Batch Bundle",
+				filters={"name": ("in", bundles)},
+				fields=["name", "type_of_transaction"],
+				as_list=True,
+			)
+		)
+
+	def validate_serial_batch_bundle_type(self, serial_and_batch_bundle, type_of_transaction):
+		if type_of_transaction != "Outward":
 			frappe.throw(
 				_(
 					"The Serial and Batch Bundle {0} is not valid for this transaction. The 'Type of Transaction' should be 'Outward' instead of 'Inward' in Serial and Batch Bundle {0}"
@@ -1569,10 +1582,13 @@ class StockEntry(StockController, SubcontractingInwardController):
 			)
 
 	def get_sle_for_source_warehouse(self, sl_entries, finished_item_row):
+		bundle_types = self.get_source_bundle_types() if self.docstatus == 1 else {}
 		for d in self.get("items"):
 			if cstr(d.s_warehouse):
 				if d.serial_and_batch_bundle and self.docstatus == 1:
-					self.validate_serial_batch_bundle_type(d.serial_and_batch_bundle)
+					self.validate_serial_batch_bundle_type(
+						d.serial_and_batch_bundle, bundle_types.get(d.serial_and_batch_bundle)
+					)
 
 				sle = self.get_sl_entries(
 					d,
@@ -2308,10 +2324,14 @@ class StockEntry(StockController, SubcontractingInwardController):
 			subcontract_order_field=self.subcontract_data.order_field, work_order=self.work_order
 		)
 
-		skip_transfer, from_wip_warehouse = (
-			frappe.get_value("Work Order", self.work_order, ["skip_transfer", "from_wip_warehouse"])
+		skip_transfer, from_wip_warehouse, wo_allow_alternative_item = (
+			frappe.get_value(
+				"Work Order",
+				self.work_order,
+				["skip_transfer", "from_wip_warehouse", "allow_alternative_item"],
+			)
 			if self.work_order
-			else [None, None]
+			else [None, None, None]
 		)
 		wo_item_source_warehouses = {}
 		if skip_transfer and not from_wip_warehouse:
@@ -2327,9 +2347,7 @@ class StockEntry(StockController, SubcontractingInwardController):
 		for item in item_dict.values():
 			# if source warehouse presents in BOM set from_warehouse as bom source_warehouse
 			if item["allow_alternative_item"]:
-				item["allow_alternative_item"] = frappe.db.get_value(
-					"Work Order", self.work_order, "allow_alternative_item"
-				)
+				item["allow_alternative_item"] = wo_allow_alternative_item
 
 			item.from_warehouse = (
 				wo_item_source_warehouses.get(item.item_code)
@@ -2420,13 +2438,12 @@ class StockEntry(StockController, SubcontractingInwardController):
 				reference_name = self.name
 				reference_type = "Stock Entry"
 
-			for d in self.items:
-				if d.quality_inspection:
-					frappe.db.set_value(
-						"Quality Inspection",
-						d.quality_inspection,
-						{"reference_type": reference_type, "reference_name": reference_name},
-					)
+			if inspections := [d.quality_inspection for d in self.items if d.quality_inspection]:
+				frappe.db.set_value(
+					"Quality Inspection",
+					{"name": ("in", inspections)},
+					{"reference_type": reference_type, "reference_name": reference_name},
+				)
 
 	def update_subcontracting_order_status(self):
 		if self.subcontracting_order and self.purpose in ["Send to Subcontractor", "Material Transfer"]:

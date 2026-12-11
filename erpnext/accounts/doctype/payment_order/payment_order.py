@@ -198,9 +198,13 @@ class PaymentOrder(Document):
 				set_payment_requests_as_ordered(self.get_reference_names())
 			return
 
-		status = "Initiated" if cancel else "Payment Ordered"
-		for d in self.references:
-			frappe.db.set_value(self.payment_order_type, d.reference_name, "payment_order_status", status)
+		if reference_names := self.get_reference_names():
+			frappe.db.set_value(
+				self.payment_order_type,
+				{"name": ["in", reference_names]},
+				"payment_order_status",
+				"Initiated" if cancel else "Payment Ordered",
+			)
 
 	def reset_payment_request_status(self):
 		precision = frappe.get_precision("Payment Request", "outstanding_amount")

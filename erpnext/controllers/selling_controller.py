@@ -1168,29 +1168,15 @@ class SellingController(StockController):
 			packed_item.so_detail = so_packed_item.name
 			items.append(packed_item)
 
+		so_details = {item.so_detail for item in items if item.get(so_field) and item.so_detail}
 		if self._action == "submit":
+			open_reservations = get_open_reservations(so_details)
 			for item in items:
 				# Skip if `Sales Order` or `Sales Order Item` reference is not set.
 				if not item.get(so_field) or not item.so_detail:
 					continue
 
-				table = frappe.qb.DocType("Stock Reservation Entry")
-				query = (
-					frappe.qb.from_(table)
-					.select(table.name)
-					.where(
-						(table.docstatus == 1)
-						& (table.voucher_type == "Sales Order")
-						& (table.voucher_no == item.get(so_field))
-						& (table.voucher_detail_no == item.so_detail)
-						& (table.warehouse == item.warehouse)
-						& (table.delivered_qty < table.reserved_qty)
-					)
-					# serial and batch reservations first, so a qty one only takes what they did not match
-					.orderby(table.reservation_based_on, order=Order.desc)
-					.orderby(table.creation)
-				)
-				sre_list = query.run(pluck="name")
+				sre_list = open_reservations.get((item.get(so_field), item.so_detail, item.warehouse))
 
 				# Skip if no Stock Reservation Entries.
 				if not sre_list:
@@ -1204,6 +1190,9 @@ class SellingController(StockController):
 						break
 
 					sre_doc = frappe.get_doc("Stock Reservation Entry", sre)
+					# an earlier row of the same order row may have delivered it in full
+					if sre_doc.delivered_qty >= sre_doc.reserved_qty:
+						continue
 
 					qty_can_be_deliver = 0
 					if sre_doc.reservation_based_on == "Serial and Batch":
@@ -1253,9 +1242,12 @@ class SellingController(StockController):
 					order_rows[(item.get(so_field), item.so_detail, item.warehouse)].append(item)
 
 			other_deliveries = self.get_other_deliveries_of_order_rows(items)
+			delivered_reservations = get_delivered_reservations(so_details)
 			for (sales_order, so_detail, warehouse), rows in order_rows.items():
 				give_back_stock_reservations(
-					sales_order, so_detail, warehouse, rows, other_deliveries[(so_detail, warehouse)]
+					delivered_reservations[(sales_order, so_detail, warehouse)],
+					rows,
+					other_deliveries[(so_detail, warehouse)],
 				)
 
 	def get_other_deliveries_of_order_rows(self, items) -> defaultdict:
@@ -1457,24 +1449,58 @@ def get_serial_and_batch_bundle(
 	return doc.name
 
 
-def give_back_stock_reservations(sales_order, so_detail, warehouse, rows, other_deliveries) -> None:
-	"""Give the cancelled rows' qty back to the reservations of their order row in a warehouse."""
-	sre_docs = [
-		frappe.get_doc("Stock Reservation Entry", name)
-		for name in frappe.db.get_all(
-			"Stock Reservation Entry",
-			{
-				"docstatus": 1,
-				"voucher_type": "Sales Order",
-				"voucher_no": sales_order,
-				"voucher_detail_no": so_detail,
-				"warehouse": warehouse,
-				"status": ["in", ["Partially Delivered", "Delivered", "Partially Used", "Closed"]],
-			},
-			pluck="name",
-			order_by="creation",
+def get_open_reservations(so_details) -> defaultdict:
+	"""Reservations of the order rows not yet delivered in full, by order, order row and warehouse."""
+	if not so_details:
+		return defaultdict(list)
+
+	table = frappe.qb.DocType("Stock Reservation Entry")
+	query = (
+		frappe.qb.from_(table)
+		.select(table.name, table.voucher_no, table.voucher_detail_no, table.warehouse)
+		.where(
+			(table.docstatus == 1)
+			& (table.voucher_type == "Sales Order")
+			& (table.voucher_detail_no.isin(so_details))
+			& (table.delivered_qty < table.reserved_qty)
 		)
-	]
+		# serial and batch reservations first, so a qty one only takes what they did not match
+		.orderby(table.reservation_based_on, order=Order.desc)
+		.orderby(table.creation)
+	)
+	return group_by_order_row(query.run(as_dict=True))
+
+
+def get_delivered_reservations(so_details) -> defaultdict:
+	"""Reservations of the order rows with a delivered qty, by order, order row and warehouse."""
+	if not so_details:
+		return defaultdict(list)
+
+	reservations = frappe.db.get_all(
+		"Stock Reservation Entry",
+		{
+			"docstatus": 1,
+			"voucher_type": "Sales Order",
+			"voucher_detail_no": ["in", so_details],
+			"status": ["in", ["Partially Delivered", "Delivered", "Partially Used", "Closed"]],
+		},
+		["name", "voucher_no", "voucher_detail_no", "warehouse"],
+		order_by="creation",
+	)
+	return group_by_order_row(reservations)
+
+
+def group_by_order_row(reservations) -> defaultdict:
+	grouped = defaultdict(list)
+	for sre in reservations:
+		grouped[(sre.voucher_no, sre.voucher_detail_no, sre.warehouse)].append(sre.name)
+
+	return grouped
+
+
+def give_back_stock_reservations(sre_names, rows, other_deliveries) -> None:
+	"""Give the cancelled rows' qty back to the reservations of their order row in a warehouse."""
+	sre_docs = [frappe.get_doc("Stock Reservation Entry", name) for name in sre_names]
 	if not sre_docs:
 		return
 

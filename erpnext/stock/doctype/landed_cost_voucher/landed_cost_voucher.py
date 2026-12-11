@@ -122,15 +122,10 @@ class LandedCostVoucher(Document):
 			self.total_vendor_invoices_cost += flt(row.amount)
 
 	def validate_line_items(self):
-		for d in self.get("items"):
-			if (
-				d.docstatus == 0
-				and d.purchase_receipt_item
-				and not frappe.db.exists(
-					d.receipt_document_type + " Item",
-					{"name": d.purchase_receipt_item, "parent": d.receipt_document},
-				)
-			):
+		rows = [d for d in self.get("items") if d.docstatus == 0 and d.purchase_receipt_item]
+		existing_rows = get_existing_receipt_rows(rows)
+		for d in rows:
+			if (d.receipt_document_type, d.purchase_receipt_item, d.receipt_document) not in existing_rows:
 				frappe.throw(
 					_("Row {0}: {2} Item {1} does not exist in {2} {3}").format(
 						d.idx,
@@ -537,11 +532,12 @@ class LandedCostVoucher(Document):
 				)
 
 	def update_landed_cost(self):
+		# check if there are {qty} assets created and linked to the receipt documents
+		if self.docstatus != 2 and self.get("purchase_receipts"):
+			self.validate_asset_qty_and_status()
+
 		for d in self.get("purchase_receipts"):
 			doc = frappe.get_doc(d.receipt_document_type, d.receipt_document)
-			# check if there are {qty} assets created and linked to this receipt document
-			if self.docstatus != 2:
-				self.validate_asset_qty_and_status(d.receipt_document_type, doc)
 
 			# set landed cost voucher amount in pr item
 			set_landed_cost_voucher_amount(doc)
@@ -581,7 +577,7 @@ class LandedCostVoucher(Document):
 				doc.make_gl_entries()
 			doc.repost_future_sle_and_gle(via_landed_cost_voucher=True)
 
-	def validate_asset_qty_and_status(self, receipt_document_type, receipt_document):
+	def validate_asset_qty_and_status(self):
 		for item in self.get("items"):
 			if item.is_fixed_asset:
 				receipt_document_type = (
@@ -637,6 +633,19 @@ class LandedCostVoucher(Document):
 	def get_vendor_invoice_amount(self, vendor_invoice: str):
 		frappe.has_permission("Purchase Invoice", "read", vendor_invoice, throw=True)
 		return {"amount": get_unclaimed_amount(vendor_invoice, self.company)}
+
+
+def get_existing_receipt_rows(rows) -> set:
+	"""(receipt doctype, item row, receipt) of the receipt rows in `rows` that exist."""
+	existing_rows = set()
+	for doctype in {d.receipt_document_type for d in rows}:
+		names = [d.purchase_receipt_item for d in rows if d.receipt_document_type == doctype]
+		found = frappe.get_all(
+			doctype + " Item", filters={"name": ("in", names)}, fields=["name", "parent"], as_list=True
+		)
+		existing_rows.update((doctype, name, parent) for name, parent in found)
+
+	return existing_rows
 
 
 def check_receipt_document_access(receipt_document_type, receipt_document):

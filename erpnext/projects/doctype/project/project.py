@@ -192,9 +192,7 @@ class Project(Document):
 		return date
 
 	def dependency_mapping(self, template_tasks, project_tasks):
-		for project_task in project_tasks:
-			template_task = frappe.get_doc("Task", project_task.template_task)
-
+		for template_task, project_task in zip(template_tasks, project_tasks, strict=True):
 			self.check_depends_on_value(template_task, project_task, project_tasks)
 			self.check_for_parent_tasks(template_task, project_task, project_tasks)
 

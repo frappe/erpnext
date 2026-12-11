@@ -687,15 +687,22 @@ class PurchaseInvoice(BuyingController):
 			throw(_("Please enter a valid Write Off Cost Center"))
 
 	def check_prev_docstatus(self):
+		submitted_orders = self.get_submitted_names("Purchase Order", "purchase_order")
+		submitted_receipts = self.get_submitted_names("Purchase Receipt", "purchase_receipt")
 		for d in self.get("items"):
-			if d.purchase_order:
-				submitted = frappe.db.exists("Purchase Order", {"docstatus": 1, "name": d.purchase_order})
-				if not submitted:
-					frappe.throw(_("Purchase Order {0} is not submitted").format(d.purchase_order))
-			if d.purchase_receipt:
-				submitted = frappe.db.exists("Purchase Receipt", {"docstatus": 1, "name": d.purchase_receipt})
-				if not submitted:
-					frappe.throw(_("Purchase Receipt {0} is not submitted").format(d.purchase_receipt))
+			if d.purchase_order and d.purchase_order not in submitted_orders:
+				frappe.throw(_("Purchase Order {0} is not submitted").format(d.purchase_order))
+			if d.purchase_receipt and d.purchase_receipt not in submitted_receipts:
+				frappe.throw(_("Purchase Receipt {0} is not submitted").format(d.purchase_receipt))
+
+	def get_submitted_names(self, doctype, fieldname):
+		names = {d.get(fieldname) for d in self.get("items") if d.get(fieldname)}
+		if not names:
+			return set()
+
+		return set(
+			frappe.get_all(doctype, filters={"docstatus": 1, "name": ["in", list(names)]}, pluck="name")
+		)
 
 	def update_status_updater_args(self):
 		if is_billed_by_qty():

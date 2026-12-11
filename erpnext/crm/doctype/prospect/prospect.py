@@ -50,13 +50,22 @@ class Prospect(CRMNote):
 
 	def validate_leads(self):
 		leads = [row.lead for row in self.leads]
+		if not leads:
+			return
+
+		other_prospects = dict(
+			frappe.get_all(
+				"Prospect Lead",
+				filters={"lead": ("in", leads), "parent": ("!=", self.name)},
+				fields=["lead", "parent"],
+				as_list=True,
+			)
+		)
 		for lead in set(leads):
 			if leads.count(lead) > 1:
 				frappe.throw(_("Lead {0} is added more than once").format(frappe.bold(lead)))
 
-			if other := frappe.db.get_value(
-				"Prospect Lead", {"lead": lead, "parent": ["!=", self.name]}, "parent"
-			):
+			if other := other_prospects.get(lead):
 				self.throw_lead_in_other_prospect(lead, other)
 
 	def throw_lead_in_other_prospect(self, lead: str, other: str):
@@ -91,23 +100,32 @@ class Prospect(CRMNote):
 			link_open_events("Opportunity", row.opportunity, self, ignore_permissions)
 
 	def link_with_lead_contact_and_address(self):
-		for row in self.leads:
-			links = frappe.get_all(
+		leads = [row.lead for row in self.leads]
+		if not leads:
+			return
+
+		lead_links = frappe.get_all(
+			"Dynamic Link",
+			filters={"link_doctype": "Lead", "link_name": ("in", leads)},
+			fields=["parenttype", "parent"],
+			as_list=True,
+		)
+		linked = {
+			(d.parenttype, d.parent)
+			for d in frappe.get_all(
 				"Dynamic Link",
-				filters={"link_doctype": "Lead", "link_name": row.lead},
-				fields=["parent", "parenttype"],
+				filters={"link_doctype": self.doctype, "link_name": self.name, "parentfield": "links"},
+				fields=["parenttype", "parent"],
 			)
-			for link in links:
-				linked_doc = frappe.get_doc(link["parenttype"], link["parent"])
-				exists = False
+		}
+		for parenttype, parent in lead_links:
+			if (parenttype, parent) in linked:
+				continue
 
-				for d in linked_doc.get("links"):
-					if d.link_doctype == self.doctype and d.link_name == self.name:
-						exists = True
-
-				if not exists:
-					linked_doc.append("links", {"link_doctype": self.doctype, "link_name": self.name})
-					linked_doc.save(ignore_permissions=True)
+			linked_doc = frappe.get_doc(parenttype, parent)
+			linked_doc.append("links", {"link_doctype": self.doctype, "link_name": self.name})
+			linked_doc.save(ignore_permissions=True)
+			linked.add((parenttype, parent))
 
 	def get_notification_email(self):
 		"""Hook to return the target email address for notifications."""

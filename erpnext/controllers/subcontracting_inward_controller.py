@@ -1146,18 +1146,23 @@ class SubcontractingInwardController:
 			self.adjust_inward_reservations(release=True)
 
 	def remove_reference_for_additional_items(self):
-		if self.subcontracting_inward_order:
-			items = [
-				item
-				for item in self.items
-				if item.scio_detail
-				and (
-					not frappe.db.exists("Subcontracting Inward Order Received Item", item.scio_detail)
-					and not frappe.db.exists("Subcontracting Inward Order Item", item.scio_detail)
-					and not frappe.db.exists("Subcontracting Inward Order Secondary Item", item.scio_detail)
-				)
-			]
-			for item in items:
+		if not self.subcontracting_inward_order:
+			return
+
+		scio_details = [item.scio_detail for item in self.items if item.scio_detail]
+		if not scio_details:
+			return
+
+		existing = set()
+		for doctype in (
+			"Subcontracting Inward Order Received Item",
+			"Subcontracting Inward Order Item",
+			"Subcontracting Inward Order Secondary Item",
+		):
+			existing.update(frappe.get_all(doctype, filters={"name": ["in", scio_details]}, pluck="name"))
+
+		for item in self.items:
+			if item.scio_detail and item.scio_detail not in existing:
 				item.db_set("scio_detail", None)
 
 	def create_stock_reservation_entries_for_inward(self):

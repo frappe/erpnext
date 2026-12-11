@@ -103,9 +103,21 @@ class POSInvoiceMergeLog(Document):
 				)
 
 	def validate_pos_invoice_status(self):
+		pos_invoice_names = [d.pos_invoice for d in self.pos_invoices]
+		invoices = get_pos_invoice_values(
+			pos_invoice_names, ["status", "docstatus", "is_return", "return_against"]
+		)
+		return_against_invoices = get_pos_invoice_values(
+			[d.return_against for d in invoices.values() if d.is_return and d.return_against], ["status"]
+		)
+
 		for d in self.pos_invoices:
-			status, docstatus, is_return, return_against = frappe.db.get_value(
-				"POS Invoice", d.pos_invoice, ["status", "docstatus", "is_return", "return_against"]
+			invoice = invoices[d.pos_invoice]
+			status, docstatus, is_return, return_against = (
+				invoice.status,
+				invoice.docstatus,
+				invoice.is_return,
+				invoice.return_against,
 			)
 
 			bold_pos_invoice = frappe.bold(d.pos_invoice)
@@ -118,14 +130,9 @@ class POSInvoiceMergeLog(Document):
 				frappe.throw(
 					_("Row #{0}: POS Invoice {1} has been {2}").format(d.idx, bold_pos_invoice, bold_status)
 				)
-			if (
-				is_return
-				and return_against
-				and return_against not in [d.pos_invoice for d in self.pos_invoices]
-			):
+			if is_return and return_against and return_against not in pos_invoice_names:
 				bold_return_against = frappe.bold(return_against)
-				return_against_status = frappe.db.get_value("POS Invoice", return_against, "status")
-				if return_against_status != "Consolidated":
+				if return_against_invoices.get(return_against, {}).get("status") != "Consolidated":
 					# if return entry is not getting merged in the current pos closing and if it is not consolidated
 					msg = _(
 						"Row #{0}: The original Invoice {1} of return invoice {2} is not consolidated."
@@ -218,9 +225,12 @@ class POSInvoiceMergeLog(Document):
 
 		return_invoices[sales_invoice_doc.name if sales_invoice_doc else None] = []
 
+		return_against_invoices = get_pos_invoice_values(
+			[doc.return_against for doc in data if doc.return_against], ["consolidated_invoice"]
+		)
 		for doc in data:
-			sales_invoices_of_return_against = frappe.db.get_value(
-				"POS Invoice", doc.return_against, "consolidated_invoice"
+			sales_invoices_of_return_against = return_against_invoices.get(doc.return_against, {}).get(
+				"consolidated_invoice"
 			)
 			if sales_invoices_of_return_against:
 				if sales_invoices_of_return_against in return_invoices:
@@ -530,6 +540,16 @@ def get_all_unconsolidated_invoices():
 	return pos_invoices
 
 
+def get_pos_invoice_values(names, fields):
+	if not names:
+		return {}
+
+	return {
+		d.name: d
+		for d in frappe.get_all("POS Invoice", filters={"name": ["in", names]}, fields=["name", *fields])
+	}
+
+
 def get_invoice_customer_map(pos_invoices):
 	# pos_invoice_customer_map = { 'Customer 1': [{}, {}, {}], 'Customer 2' : [{}] }
 	pos_invoice_customer_map = {}
@@ -550,11 +570,12 @@ def split_invoices_by_accounting_dimension(pos_invoices):
 	# 	{'dim_field1': 'dim_field1_value2', 'dim_field2': 'dim_field2_value1'}: []
 	# }
 	pos_invoice_accounting_dimensions_map = {}
+	dimension_fields = [d.fieldname for d in get_checks_for_pl_and_bs_accounts()]
+	dimension_fields += ["cost_center", "project"]
+	invoice_dimensions = get_pos_invoice_values([d.pos_invoice for d in pos_invoices], dimension_fields)
 	for invoice in pos_invoices:
-		dimension_fields = [d.fieldname for d in get_checks_for_pl_and_bs_accounts()]
-		accounting_dimensions = frappe.db.get_value(
-			"POS Invoice", invoice.pos_invoice, [*dimension_fields, "cost_center", "project"], as_dict=1
-		)
+		dimensions = invoice_dimensions[invoice.pos_invoice]
+		accounting_dimensions = {field: dimensions[field] for field in dimension_fields}
 
 		accounting_dimensions_dic_hash = hashlib.sha256(
 			json.dumps(accounting_dimensions).encode()

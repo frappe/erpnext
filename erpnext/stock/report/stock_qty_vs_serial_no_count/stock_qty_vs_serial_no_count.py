@@ -1,11 +1,12 @@
 # Copyright (c) 2013, Frappe Technologies Pvt. Ltd. and contributors
 # For license information, please see license.txt
 
+from collections import defaultdict
 
 import frappe
 from frappe import _
 from frappe.query_builder import Order
-from frappe.query_builder.functions import Coalesce, Sum
+from frappe.query_builder.functions import Coalesce, Count, Sum
 from frappe.utils import cstr, flt
 from pypika import analytics as an
 
@@ -73,28 +74,13 @@ def get_data(warehouse, show_disabled_items):
 		fields=["item_code", "item_name"],
 	)
 
-	status_list = ["Active", "Expired"]
+	serial_no_counts = get_serial_no_counts(warehouses)
+	bin_qty = get_bin_qty(warehouses)
 	data = []
 	for item in serial_item_list:
-		total_serial_no = frappe.db.count(
-			"Serial No",
-			filters={
-				"item_code": item.item_code,
-				"status": ("in", status_list),
-				"warehouse": ("in", warehouses),
-			},
-		)
-
-		bin_table = frappe.qb.DocType("Bin")
-		bin_qty = (
-			frappe.qb.from_(bin_table)
-			.select(Sum(bin_table.actual_qty))
-			.where(bin_table.item_code == item.item_code)
-			.where(bin_table.warehouse.isin(warehouses))
-		).run()
-
-		# Sum is null when no Bin record exists for the item in these warehouses.
-		actual_qty = flt(bin_qty[0][0]) if bin_qty else 0
+		total_serial_no = serial_no_counts.get(item.item_code, 0)
+		# 0 when no Bin record exists for the item in these warehouses
+		actual_qty = flt(bin_qty.get(item.item_code))
 
 		difference = total_serial_no - actual_qty
 
@@ -109,6 +95,28 @@ def get_data(warehouse, show_disabled_items):
 		data.append(row)
 
 	return data
+
+
+def get_serial_no_counts(warehouses):
+	serial_no = frappe.qb.DocType("Serial No")
+	return dict(
+		frappe.qb.from_(serial_no)
+		.select(serial_no.item_code, Count("*"))
+		.where(serial_no.status.isin(["Active", "Expired"]) & serial_no.warehouse.isin(warehouses))
+		.groupby(serial_no.item_code)
+		.run()
+	)
+
+
+def get_bin_qty(warehouses):
+	bin_table = frappe.qb.DocType("Bin")
+	return dict(
+		frappe.qb.from_(bin_table)
+		.select(bin_table.item_code, Sum(bin_table.actual_qty))
+		.where(bin_table.warehouse.isin(warehouses))
+		.groupby(bin_table.item_code)
+		.run()
+	)
 
 
 SYNC_CHUNK_SIZE = 1000
@@ -156,15 +164,14 @@ def restore_serial_nos_in_stock(item_code, warehouses):
 		return
 
 	last_moves = get_last_ledger_moves(item_code, serial_nos)
+	warehouse_wise_serial_nos = defaultdict(list)
 	for serial_no in serial_nos:
 		row = last_moves.get(serial_no)
 		if row and flt(row.qty) > 0 and row.warehouse in warehouses:
-			frappe.db.set_value(
-				"Serial No",
-				serial_no,
-				{"warehouse": row.warehouse, "status": "Active"},
-				update_modified=False,
-			)
+			warehouse_wise_serial_nos[row.warehouse].append(serial_no)
+
+	for warehouse, names in warehouse_wise_serial_nos.items():
+		set_serial_no_state(names, warehouse, "Active")
 
 
 def get_serial_nos_received_in(item_code, warehouses):
@@ -209,20 +216,32 @@ def sync_serial_no_status_for_item(item_code, warehouses):
 		return
 
 	last_moves = get_last_ledger_moves(item_code, [d.name for d in serial_nos])
+	state_wise_serial_nos = defaultdict(list)
 	for serial_no in serial_nos:
 		row = last_moves.get(serial_no.name)
 		if row and flt(row.qty) > 0 and row.warehouse == serial_no.warehouse:
 			continue
 
-		set_serial_no_state_from_ledger(serial_no.name, row)
+		state_wise_serial_nos[get_serial_no_state_from_ledger(row)].append(serial_no.name)
+
+	for (warehouse, status), names in state_wise_serial_nos.items():
+		set_serial_no_state(names, warehouse, status)
 
 
-def set_serial_no_state_from_ledger(serial_no, row):
-	if not row:
+def set_serial_no_state(serial_nos, warehouse, status):
+	for start in range(0, len(serial_nos), SYNC_CHUNK_SIZE):
 		frappe.db.set_value(
-			"Serial No", serial_no, {"warehouse": None, "status": "Inactive"}, update_modified=False
+			"Serial No",
+			{"name": ("in", serial_nos[start : start + SYNC_CHUNK_SIZE])},
+			{"warehouse": warehouse, "status": status},
+			update_modified=False,
 		)
-		return
+
+
+def get_serial_no_state_from_ledger(row):
+	"""(warehouse, status) of a serial no as per its last ledger move."""
+	if not row:
+		return None, "Inactive"
 
 	status = get_serial_no_status(
 		frappe._dict(
@@ -234,9 +253,7 @@ def set_serial_no_state_from_ledger(serial_no, row):
 		)
 	)
 	warehouse = row.warehouse if status == "Active" else None
-	frappe.db.set_value(
-		"Serial No", serial_no, {"warehouse": warehouse, "status": status}, update_modified=False
-	)
+	return warehouse, status
 
 
 def get_last_ledger_moves(item_code, serial_nos):

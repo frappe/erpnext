@@ -567,13 +567,54 @@ class BOMCreator(Document):
 @frappe.whitelist()
 def get_bom_tree(bom_no: str, include_sub_assemblies: bool = False) -> list[dict]:
 	frappe.has_permission("BOM", "read", doc=bom_no, throw=True)
-	return get_bom_rows(bom_no, sbool(include_sub_assemblies), {bom_no})
+	# stored name of the root, and the usual error if it does not exist; sub-BOM links are stored names
+	bom_no = frappe.get_doc("BOM", bom_no).name
+	include_sub_assemblies = sbool(include_sub_assemblies)
+	boms = get_bom_items_tree(bom_no, include_sub_assemblies)
+	return get_bom_rows(bom_no, include_sub_assemblies, {bom_no}, boms)
 
 
-def get_bom_rows(bom_no: str, include_sub_assemblies: bool, visited: set) -> list[dict]:
-	bom = frappe.get_doc("BOM", bom_no)
+def get_bom_items_tree(bom_no: str, include_sub_assemblies: bool) -> dict[str, frappe._dict]:
+	"""Return quantity and items of the BOM and its sub-assembly BOMs, one level per query."""
+	boms = {}
+	level = {bom_no}
+	while level:
+		quantities = frappe.get_all(
+			"BOM", filters={"name": ["in", list(level)]}, fields=["name", "quantity"], as_list=True
+		)
+		boms.update({name: frappe._dict(quantity=quantity, bom_items=[]) for name, quantity in quantities})
+		items = frappe.get_all(
+			"BOM Item",
+			filters={"parent": ["in", list(level)], "parenttype": "BOM", "parentfield": "items"},
+			fields=[
+				"parent",
+				"item_code",
+				"item_name",
+				"description",
+				"qty",
+				"uom",
+				"conversion_factor",
+				"do_not_explode",
+				"bom_no",
+				"is_phantom_item",
+				"sourced_by_supplier",
+			],
+			order_by="idx",
+		)
+		for item in items:
+			boms[item.parent].bom_items.append(item)
+
+		level = (
+			{item.bom_no for item in items if item.bom_no} - boms.keys() if include_sub_assemblies else set()
+		)
+
+	return boms
+
+
+def get_bom_rows(bom_no: str, include_sub_assemblies: bool, visited: set, boms: dict) -> list[dict]:
+	bom = boms[bom_no]
 	rows = []
-	for item in bom.items:
+	for item in bom.bom_items:
 		expand = include_sub_assemblies and item.bom_no and item.bom_no not in visited
 		if expand:
 			frappe.has_permission("BOM", "read", doc=item.bom_no, throw=True)
@@ -590,7 +631,7 @@ def get_bom_rows(bom_no: str, include_sub_assemblies: bool, visited: set) -> lis
 				"bom_no": "" if expand else item.bom_no,
 				"is_phantom_item": item.is_phantom_item,
 				"sourced_by_supplier": item.sourced_by_supplier,
-				"children": get_bom_rows(item.bom_no, True, visited | {item.bom_no}) if expand else [],
+				"children": get_bom_rows(item.bom_no, True, visited | {item.bom_no}, boms) if expand else [],
 			}
 		)
 

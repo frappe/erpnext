@@ -270,6 +270,7 @@ class ManufactureEntry:
 		available_serial_batches = frappe._dict({})
 
 		stock_entry_data = self.get_stock_entry_data()
+		entries_by_bundle = get_entries_by_bundle([row.serial_and_batch_bundle for row in stock_entry_data])
 
 		for row in stock_entry_data:
 			warehouse = (
@@ -286,12 +287,7 @@ class ManufactureEntry:
 
 			_avl_dict = available_serial_batches[key]
 
-			sabb_data = frappe.get_all(
-				"Serial and Batch Entry",
-				filters={"parent": row.serial_and_batch_bundle},
-				fields=["serial_no", "batch_no", "qty"],
-			)
-			for entry in sabb_data:
+			for entry in entries_by_bundle.get(row.serial_and_batch_bundle, []):
 				if entry.serial_no:
 					if entry.qty > 0:
 						_avl_dict.serial_nos.append(entry.serial_no)
@@ -365,3 +361,18 @@ class ManufactureEntry:
 		}
 
 		self.stock_entry.append("items", args)
+
+
+def get_entries_by_bundle(bundles):
+	entries_by_bundle = {}
+	if not bundles:
+		return entries_by_bundle
+
+	for entry in frappe.get_all(
+		"Serial and Batch Entry",
+		filters={"parent": ("in", bundles)},
+		fields=["parent", "serial_no", "batch_no", "qty"],
+	):
+		entries_by_bundle.setdefault(entry.parent, []).append(entry)
+
+	return entries_by_bundle

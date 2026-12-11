@@ -23,7 +23,7 @@ from erpnext.stock.doctype.packed_item.packed_item import (
 	pop_order_packed_item,
 )
 from erpnext.stock.doctype.serial_no.serial_no import get_serial_nos
-from erpnext.stock.get_item_details import get_company_total_stock, get_conversion_factor
+from erpnext.stock.get_item_details import get_company_total_stock_of_items, get_conversion_factor
 from erpnext.stock.serial_batch_bundle import (
 	SerialBatchCreation,
 	get_batches_from_bundle,
@@ -111,13 +111,14 @@ class PickList(TransactionBase):
 		if self.has_reserved_stock():
 			self.set_onload("has_reserved_stock", True)
 
-		if self.docstatus.is_draft() and not hasattr(self, "_action"):
-			company = self.company
+		if self.docstatus.is_draft() and not hasattr(self, "_action") and self.get("locations"):
+			frappe.has_permission("Pick List", throw=True)
+			check_pick_list_company(self.company)
 
-			for item in self.get("locations"):
-				details = get_item_details(item.item_code, item.uom, item.warehouse, company)
-				# validate sets it, from the ordered row when there is one
-				details.pop("conversion_factor", None)
+			# no conversion factor: validate sets it, from the ordered row when there is one
+			for item, details in zip(
+				self.locations, get_stock_details(self.locations, self.company), strict=True
+			):
 				item.update(details)
 
 	def validate(self):
@@ -386,7 +387,9 @@ class PickList(TransactionBase):
 
 		work_order = frappe.get_doc("Work Order", self.work_order, for_update=True)
 		live_requests = {}
-		request_pending = {}
+		request_pending = get_material_request_pending_qty(
+			{row.material_request_item for row in self.locations if row.material_request_item}
+		)
 		incoming = {}
 
 		for row in self.locations:
@@ -396,12 +399,6 @@ class PickList(TransactionBase):
 			if not (row.material_request_item and live_requests[row.material_request]):
 				incoming[row.item_code] = incoming.get(row.item_code, 0.0) + flt(row.picked_qty)
 				continue
-
-			if row.material_request_item not in request_pending:
-				stock_qty, ordered_qty = frappe.db.get_value(
-					"Material Request Item", row.material_request_item, ["stock_qty", "ordered_qty"]
-				)
-				request_pending[row.material_request_item] = flt(stock_qty) - flt(ordered_qty)
 
 			if flt(row.picked_qty - request_pending[row.material_request_item], 6) > 0:
 				frappe.throw(
@@ -1263,6 +1260,21 @@ def update_pick_list_status(pick_list):
 		doc.update_picked_qty_in_work_order()
 
 
+def get_material_request_pending_qty(material_request_items):
+	"""Stock qty not yet ordered of each Material Request Item."""
+	if not material_request_items:
+		return {}
+
+	return {
+		row.name: flt(row.stock_qty) - flt(row.ordered_qty)
+		for row in frappe.get_all(
+			"Material Request Item",
+			filters={"name": ("in", list(material_request_items))},
+			fields=["name", "stock_qty", "ordered_qty"],
+		)
+	}
+
+
 def is_live_material_request(material_request):
 	if not material_request:
 		return False
@@ -1812,28 +1824,36 @@ def get_available_item_locations_for_serial_and_batched_item(
 	)
 
 	if locations:
-		sn = frappe.qb.DocType("Serial No")
-		conditions = (sn.item_code == item_code) & (sn.company == company)
-
+		serial_nos = get_serial_nos_by_batch_and_warehouse(item_code, company, locations)
 		for location in locations:
-			location.qty = (
-				required_qty if location.qty > required_qty else location.qty
-			)  # if extra qty in batch
-
-			serial_nos = (
-				frappe.qb.from_(sn)
-				.select(sn.name)
-				.where(
-					(conditions) & (sn.batch_no == location.batch_no) & (sn.warehouse == location.warehouse)
-				)
-				.orderby(sn.creation)
-			).run(as_dict=True)
-
-			serial_nos = [sn.name for sn in serial_nos]
-			location.serial_nos = serial_nos
-			location.qty = len(serial_nos)
+			location.serial_nos = list(serial_nos.get((location.batch_no, location.warehouse), []))
+			location.qty = len(location.serial_nos)
 
 	return locations
+
+
+def get_serial_nos_by_batch_and_warehouse(item_code, company, locations):
+	"""Serial Nos of the item, oldest first, per (batch, warehouse) of `locations`."""
+	sn = frappe.qb.DocType("Serial No")
+	serial_nos = (
+		frappe.qb.from_(sn)
+		.select(sn.name, sn.batch_no, sn.warehouse)
+		.where(
+			(sn.item_code == item_code)
+			& (sn.company == company)
+			& sn.batch_no.isin(list({location.batch_no for location in locations}))
+			& sn.warehouse.isin(list({location.warehouse for location in locations}))
+		)
+		.orderby(sn.creation)
+	).run(as_dict=True)
+
+	serial_nos_by_location = {}
+	for serial_no in serial_nos:
+		serial_nos_by_location.setdefault((serial_no.batch_no, serial_no.warehouse), []).append(
+			serial_no.name
+		)
+
+	return serial_nos_by_location
 
 
 def get_available_item_locations_for_serialized_item(
@@ -2051,26 +2071,45 @@ def get_item_details(
 	frappe.has_permission("Pick List", throw=True)
 	check_pick_list_company(company)
 
-	details = frappe.db.get_value("Item", item_code, "stock_uom", as_dict=1)
-	details.uom = uom or details.stock_uom
+	details = get_stock_details([frappe._dict(item_code=item_code, uom=uom, warehouse=warehouse)], company)[0]
 	if uom:
 		details.update(get_conversion_factor(item_code, uom))
-
-	if warehouse:
-		details.actual_qty = flt(get_actual_qty(item_code, warehouse))
-
-	if company:
-		details.company_total_stock = get_company_total_stock(item_code, company)
 
 	return details
 
 
-def get_actual_qty(item_code, warehouse):
-	return frappe.db.get_value(
-		"Bin",
-		{"item_code": item_code, "warehouse": warehouse},
-		"actual_qty",
+def get_stock_details(rows, company=None):
+	"""Stock UOM, UOM, warehouse qty and company stock qty of each row's item."""
+	item_codes = list({row.item_code for row in rows})
+	stock_uoms = dict(
+		frappe.get_all(
+			"Item", filters={"name": ("in", item_codes)}, fields=["name", "stock_uom"], as_list=True
+		)
 	)
+
+	actual_qty = {}
+	if warehouses := list({row.warehouse for row in rows if row.warehouse}):
+		for item_code, warehouse, qty in frappe.get_all(
+			"Bin",
+			filters={"item_code": ("in", item_codes), "warehouse": ("in", warehouses)},
+			fields=["item_code", "warehouse", "actual_qty"],
+			as_list=True,
+		):
+			actual_qty[(item_code, warehouse)] = qty
+
+	company_stock = get_company_total_stock_of_items(item_codes, company) if company else {}
+
+	details = []
+	for row in rows:
+		stock_uom = stock_uoms.get(row.item_code)
+		row_details = frappe._dict(stock_uom=stock_uom, uom=row.uom or stock_uom)
+		if row.warehouse:
+			row_details.actual_qty = flt(actual_qty.get((row.item_code, row.warehouse)))
+		if company:
+			row_details.company_total_stock = company_stock.get(row.item_code)
+		details.append(row_details)
+
+	return details
 
 
 def get_rejected_warehouses():

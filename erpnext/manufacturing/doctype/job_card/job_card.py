@@ -1560,6 +1560,7 @@ class JobCard(Document):
 	def set_transferred_qty_in_job_card_item(self, ste_doc):
 		job_card_items_transferred_qty = self.get_job_card_items_transferred_qty(ste_doc) or {}
 		allow_excess = frappe.db.get_single_value("Manufacturing Settings", "job_card_excess_transfer")
+		required_qty_map = {d.name: d.required_qty for d in self.items}
 
 		for row in ste_doc.items:
 			if not row.job_card_item:
@@ -1570,7 +1571,9 @@ class JobCard(Document):
 				self.throw_components_already_returned()
 
 			if not allow_excess:
-				self.validate_over_transfer(ste_doc, row, transferred_qty)
+				self.validate_over_transfer(
+					ste_doc, row, transferred_qty, required_qty_map.get(row.job_card_item)
+				)
 
 			frappe.db.set_value("Job Card Item", row.job_card_item, "transferred_qty", flt(transferred_qty))
 
@@ -1604,9 +1607,8 @@ class JobCard(Document):
 
 		return frappe._dict(query.run(as_list=True))
 
-	def validate_over_transfer(self, ste_doc, row, transferred_qty):
+	def validate_over_transfer(self, ste_doc, row, transferred_qty, required_qty):
 		"Block over transfer of items if not allowed in settings."
-		required_qty = frappe.db.get_value("Job Card Item", row.job_card_item, "required_qty")
 		if flt(transferred_qty) > flt(required_qty):
 			frappe.throw(
 				_(

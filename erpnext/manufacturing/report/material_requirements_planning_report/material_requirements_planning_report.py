@@ -967,6 +967,10 @@ class MaterialRequirementsPlanningReport:
 	def get_raw_materials_data(self, items):
 		company = self.filters.get("company")
 		self.item_details = get_item_details(items, company)
+		self.load_bom_items(
+			{self.item_details[item_code].bom_no for item_code in items}
+			| {row.bom_no for row in self.mps_data if row.get("bom_no")}
+		)
 		item_wise_rm_details = frappe._dict()
 		for item_code in items:
 			if item_code in item_wise_rm_details:
@@ -992,21 +996,33 @@ class MaterialRequirementsPlanningReport:
 		self.item_details.update(get_item_details(new_items, company))
 		return item_wise_rm_details
 
+	def load_bom_items(self, bom_nos):
+		"""Load the items of the submitted BOMs and of all their sub-BOMs, one query per BOM level."""
+		self.bom_items = {}
+		bom_nos = {bom_no for bom_no in bom_nos if bom_no}
+		while bom_nos:
+			self.bom_items.update({bom_no: [] for bom_no in bom_nos})
+			bom_items = frappe.get_all(
+				"BOM",
+				filters=[["BOM Item", "parent", "in", list(bom_nos)], ["BOM", "docstatus", "=", 1]],
+				fields=[
+					"`tabBOM Item`.`name` as bom_item",
+					"`tabBOM Item`.`item_code`",
+					"`tabBOM Item`.`stock_qty`",
+					"`tabBOM`.quantity as parent_qty",
+					"`tabBOM Item`.`bom_no`",
+					"`tabBOM`.`name` as parent_bom",
+					"`tabBOM Item`.`item_name`",
+					"`tabBOM Item`.`stock_uom` as uom",
+				],
+			)
+			for bom_item in bom_items:
+				self.bom_items[bom_item.parent_bom].append(bom_item)
+
+			bom_nos = {d.bom_no for d in bom_items if d.bom_no and d.bom_no not in self.bom_items}
+
 	def get_raw_materials(self, bom_no, indent=0):
-		raw_materials = frappe.get_all(
-			"BOM",
-			filters=[["BOM Item", "parent", "=", bom_no], ["BOM", "docstatus", "=", 1]],
-			fields=[
-				"`tabBOM Item`.`name` as bom_item",
-				"`tabBOM Item`.`item_code`",
-				"`tabBOM Item`.`stock_qty`",
-				"`tabBOM`.quantity as parent_qty",
-				"`tabBOM Item`.`bom_no`",
-				"`tabBOM`.`name` as parent_bom",
-				"`tabBOM Item`.`item_name`",
-				"`tabBOM Item`.`stock_uom` as uom",
-			],
-		)
+		raw_materials = [frappe._dict(bom_item) for bom_item in self.bom_items[bom_no]]
 
 		for material in raw_materials:
 			material.indent = indent

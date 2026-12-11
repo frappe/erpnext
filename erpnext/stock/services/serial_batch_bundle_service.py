@@ -68,6 +68,7 @@ class SerialBatchBundleService:
 			picked_serial_nos = self.get_serial_nos_used_in_rows()
 			picked_batches = self.get_batches_used_in_rows()
 
+		bundle_entries = {} if via_landed_cost_voucher else self.get_bundle_entries(self.doc.get(table_name))
 		for row in self.doc.get(table_name):
 			item_code = row.get("rm_item_code") or row.get("item_code")
 			if not item_code or not self.is_serial_batch_item(item_code):
@@ -78,7 +79,9 @@ class SerialBatchBundleService:
 				and row.serial_and_batch_bundle
 				and (row.serial_no or row.batch_no)
 			):
-				self.validate_serial_nos_and_batches_with_bundle(row)
+				self.validate_serial_nos_and_batches_with_bundle(
+					row, bundle_entries.get(row.serial_and_batch_bundle, [])
+				)
 
 			if not row.serial_no and not row.batch_no and not row.get("rejected_serial_no"):
 				if not (auto_pick_outward and row.get("use_serial_batch_fields") and flt(row.get("qty")) > 0):
@@ -485,16 +488,35 @@ class SerialBatchBundleService:
 
 		return sn_doc
 
-	def validate_serial_nos_and_batches_with_bundle(self, row):
+	def get_bundle_entries(self, rows):
+		"""Return entries of bundles on rows that also set serial or batch fields, keyed by bundle."""
+		bundles = [
+			row.serial_and_batch_bundle
+			for row in rows
+			if row.get("serial_and_batch_bundle") and (row.get("serial_no") or row.get("batch_no"))
+		]
+		entries = defaultdict(list)
+		if not bundles:
+			return entries
+
+		for entry in frappe.get_all(
+			"Serial and Batch Entry",
+			filters={"parent": ("in", bundles)},
+			fields=["parent", "serial_no", "batch_no"],
+		):
+			entries[entry.parent].append(entry)
+
+		return entries
+
+	def validate_serial_nos_and_batches_with_bundle(self, row, entries=None):
 		from erpnext.stock.doctype.serial_no.serial_no import get_serial_nos
+
+		if entries is None:
+			entries = self.get_bundle_entries([row]).get(row.serial_and_batch_bundle, [])
 
 		throw_error = False
 		if row.serial_no:
-			serial_nos = frappe.get_all(
-				"Serial and Batch Entry",
-				pluck="serial_no",
-				filters={"parent": row.serial_and_batch_bundle},
-			)
+			serial_nos = [entry.serial_no for entry in entries]
 			parsed_serial_nos = SerialBatchIdentity("Serial No").resolve(
 				row.get("rm_item_code") or row.item_code,
 				get_serial_nos(row.serial_no),
@@ -503,14 +525,7 @@ class SerialBatchBundleService:
 			throw_error = sorted(name or "" for name in serial_nos) != sorted(parsed_serial_nos)
 
 		elif row.batch_no:
-			batches = sorted(
-				frappe.get_all(
-					"Serial and Batch Entry",
-					filters={"parent": row.serial_and_batch_bundle},
-					pluck="batch_no",
-					distinct=True,
-				)
-			)
+			batches = sorted({entry.batch_no for entry in entries})
 
 			if batches != [row.batch_no]:
 				throw_error = True
@@ -528,6 +543,7 @@ class SerialBatchBundleService:
 				row.use_serial_batch_fields = 1
 
 	def delete_auto_created_batches(self):
+		bundles = []
 		for table_name in ["items", "packed_items", "supplied_items"]:
 			if not self.doc.get(table_name):
 				continue
@@ -539,32 +555,19 @@ class SerialBatchBundleService:
 
 				if row.get("serial_and_batch_bundle"):
 					update_values["serial_and_batch_bundle"] = None
-					frappe.db.set_value(
-						"Serial and Batch Bundle", row.serial_and_batch_bundle, {"is_cancelled": 1}
-					)
-
-					frappe.db.set_value(
-						"Serial and Batch Entry", {"parent": row.serial_and_batch_bundle}, {"is_cancelled": 1}
-					)
+					bundles.append(row.serial_and_batch_bundle)
 
 				if update_values:
 					row.db_set(update_values)
 
 				if table_name == "items" and row.get("rejected_serial_and_batch_bundle"):
-					frappe.db.set_value(
-						"Serial and Batch Bundle", row.rejected_serial_and_batch_bundle, {"is_cancelled": 1}
-					)
-
-					frappe.db.set_value(
-						"Serial and Batch Entry",
-						{"parent": row.rejected_serial_and_batch_bundle},
-						{"is_cancelled": 1},
-					)
-
+					bundles.append(row.rejected_serial_and_batch_bundle)
 					row.db_set("rejected_serial_and_batch_bundle", None)
 
 				if row.get("current_serial_and_batch_bundle"):
 					row.db_set("current_serial_and_batch_bundle", None)
+
+		cancel_bundles(bundles)
 
 	def set_serial_and_batch_bundle(self, table_name=None, ignore_validate=False):
 		if not table_name:
@@ -615,3 +618,11 @@ class SerialBatchBundleService:
 			exclude_batch_qty=exclude_batch_qty,
 			from_last_entry=from_last_entry,
 		)
+
+
+def cancel_bundles(bundles):
+	if not bundles:
+		return
+
+	frappe.db.set_value("Serial and Batch Bundle", {"name": ("in", bundles)}, {"is_cancelled": 1})
+	frappe.db.set_value("Serial and Batch Entry", {"parent": ("in", bundles)}, {"is_cancelled": 1})
