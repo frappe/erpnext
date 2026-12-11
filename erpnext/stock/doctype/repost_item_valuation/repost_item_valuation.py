@@ -1067,7 +1067,7 @@ def _update_post_delivery_billed_vouchers(transactions: list) -> None:
 		invoice_items.inner_join(dni).on(dni.name == sii.dn_detail).where(dni.parent.isin(dn_vouchers))
 	)
 
-	result = (billed_against_note + billed_against_note_item).run(as_dict=True)
+	result = billed_against_note.union(billed_against_note_item).run(as_dict=True)
 
 	si_vouchers = {(d.parenttype, d.parent) for d in result}
 	existing = set(transactions)
