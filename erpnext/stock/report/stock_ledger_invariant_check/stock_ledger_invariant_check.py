@@ -8,7 +8,7 @@ from frappe import _
 from frappe.utils import cint, flt, get_link_to_form, parse_json
 
 from erpnext.stock.report.utils import prepare_serial_batch_report
-from erpnext.stock.utils import get_valuation_method
+from erpnext.stock.utils import get_stock_value_precision, get_valuation_method
 
 SLE_FIELDS = (
 	"name",
@@ -88,9 +88,7 @@ def add_invariant_check_fields(sles, filters, opening_sle=None):
 
 	incorrect_idx = None
 	float_precision = cint(frappe.db.get_single_value("System Settings", "float_precision")) or 3
-	currency_precision = (
-		cint(frappe.db.get_single_value("System Settings", "currency_precision")) or float_precision
-	)
+	currency_precision = get_stock_value_precision()
 	reco_qty = get_stock_reco_item_qty(sles)
 	for idx, sle in enumerate(sles):
 		if sle.batch_no:

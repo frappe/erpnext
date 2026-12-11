@@ -65,6 +65,7 @@ from frappe.utils import cint, create_batch, flt, get_datetime, getdate
 
 from erpnext.controllers.sales_and_purchase_return import get_return_against_item_fields
 from erpnext.stock.doctype.serial_no.serial_no import get_serial_nos
+from erpnext.stock.utils import get_stock_value_precision
 
 # Why an entry got the value it did; shown next to the expected values.
 BASIS_INCOMING_RATE = "Incoming rate"
@@ -653,9 +654,7 @@ class ValuationSettings:
 
 	def __init__(self):
 		float_precision = cint(frappe.db.get_single_value("System Settings", "float_precision")) or 3
-		self.currency_precision = (
-			cint(frappe.db.get_single_value("System Settings", "currency_precision")) or float_precision
-		)
+		self.currency_precision = get_stock_value_precision()
 		self.qty_tolerance = 1.0 / 10**float_precision
 		self.value_tolerance = 1.0 / 10**self.currency_precision
 		self.dimension_fields = get_inventory_dimension_fields()
