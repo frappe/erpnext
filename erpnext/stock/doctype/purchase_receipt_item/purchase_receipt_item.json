@@ -766,7 +766,8 @@
    "fieldtype": "Link",
    "label": "Material Request",
    "options": "Material Request",
-   "read_only": 1
+   "read_only": 1,
+   "search_index": 1
   },
   {
    "fieldname": "material_request_item",
@@ -1179,7 +1180,7 @@
  "idx": 1,
  "istable": 1,
  "links": [],
- "modified": "2026-12-11 09:47:08.734603",
+ "modified": "2026-12-11 13:30:40.014118",
  "modified_by": "Administrator",
  "module": "Stock",
  "name": "Purchase Receipt Item",
