@@ -1135,8 +1135,10 @@ class SalesInvoice(SellingController):
 				)
 			frappe.throw(msg, title=_("Missing Account"))
 
-		company, is_group, report_type = frappe.get_cached_value(
-			"Account", self.change_adjustment_account, ["company", "is_group", "report_type"]
+		company, is_group, report_type, account_currency = frappe.get_cached_value(
+			"Account",
+			self.change_adjustment_account,
+			["company", "is_group", "report_type", "account_currency"],
 		)
 		if company != self.company or is_group or report_type != "Profit and Loss":
 			frappe.throw(
@@ -1144,6 +1146,9 @@ class SalesInvoice(SellingController):
 					"Change Adjustment Account {0} must be a Profit and Loss ledger account of Company {1}."
 				).format(frappe.bold(self.change_adjustment_account), frappe.bold(self.company))
 			)
+
+		# checked here as well as on posting: a POS Invoice posts nothing until it is consolidated
+		self.validate_account_currency(self.change_adjustment_account, account_currency)
 
 	def get_change_before_adjustment(self) -> float:
 		"""The amount paid over the Grand Total, out of which the change is given."""
