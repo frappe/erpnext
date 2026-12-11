@@ -289,6 +289,7 @@ frappe.ui.form.on("Shipment", {
 	},
 	set_company_contact: function (frm, delivery_type) {
 		frappe.call({
+			type: "GET",
 			method: "erpnext.stock.doctype.shipment.shipment.get_company_contact",
 			args: { user: frappe.session.user },
 			callback: ({ message: r }) => {
