@@ -454,7 +454,7 @@ erpnext.PointOfSale.Controller = class {
 				submit_invoice: () => {
 					this.frm.savesubmit().then((r) => {
 						this.toggle_components(false);
-						this.toggle_submitted_invoice_summary(true);
+						this.toggle_submitted_invoice_summary();
 						if (this.settings.print_receipt_on_order_complete) {
 							this.order_summary.print_receipt();
 						}
@@ -544,7 +544,7 @@ erpnext.PointOfSale.Controller = class {
 
 		// the recent order list shares the order summary with the submitted invoice
 		if (this.frm.doc.docstatus === 1) {
-			show ? this.order_summary.toggle_component(true) : this.toggle_submitted_invoice_summary(true);
+			show ? this.order_summary.toggle_component(true) : this.toggle_submitted_invoice_summary();
 		} else {
 			this.toggle_components(!show);
 			this.order_summary.toggle_component(show);
@@ -564,8 +564,8 @@ erpnext.PointOfSale.Controller = class {
 		!show ? this.item_details.toggle_component(false) || this.payment.toggle_component(false) : "";
 	}
 
-	toggle_submitted_invoice_summary(show) {
-		this.order_summary.toggle_component(show);
+	toggle_submitted_invoice_summary() {
+		this.order_summary.toggle_component(true);
 		this.order_summary.load_summary_of(this.frm.doc, true);
 	}
 
