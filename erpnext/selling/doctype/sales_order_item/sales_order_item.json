@@ -919,7 +919,8 @@
    "fieldname": "material_request",
    "fieldtype": "Link",
    "label": "Material Request",
-   "options": "Material Request"
+   "options": "Material Request",
+   "search_index": 1
   },
   {
    "fieldname": "material_request_item",
@@ -1083,7 +1084,7 @@
  "idx": 1,
  "istable": 1,
  "links": [],
- "modified": "2026-12-11 13:30:39.849813",
+ "modified": "2026-12-11 13:30:39.974926",
  "modified_by": "Administrator",
  "module": "Selling",
  "name": "Sales Order Item",
