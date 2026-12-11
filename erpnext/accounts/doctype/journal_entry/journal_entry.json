@@ -331,7 +331,8 @@
    "fieldtype": "Link",
    "label": "Inter Company Journal Entry Reference",
    "options": "Journal Entry",
-   "read_only": 1
+   "read_only": 1,
+   "search_index": 1
   },
   {
    "fieldname": "column_break98",
@@ -482,7 +483,8 @@
    "fieldtype": "Link",
    "label": "Stock Entry",
    "options": "Stock Entry",
-   "read_only": 1
+   "read_only": 1,
+   "search_index": 1
   },
   {
    "allow_on_submit": 1,
@@ -536,7 +538,8 @@
    "fieldtype": "Link",
    "label": "Reversal Of",
    "options": "Journal Entry",
-   "read_only": 1
+   "read_only": 1,
+   "search_index": 1
   },
   {
    "fieldname": "process_deferred_accounting",
@@ -681,7 +684,7 @@
    "table_fieldname": "payment_entries"
   }
  ],
- "modified": "2026-11-15 00:15:49.322062",
+ "modified": "2026-12-11 09:47:07.889148",
  "modified_by": "Administrator",
  "module": "Accounts",
  "name": "Journal Entry",

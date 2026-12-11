@@ -3846,3 +3846,7 @@ def get_linked_bank_transactions(payment_entry: str) -> list:
 		},
 		pluck="parent",
 	)
+
+
+def on_doctype_update():
+	frappe.db.add_index("Payment Entry", ["party_type", "party"])
