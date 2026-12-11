@@ -106,7 +106,8 @@
    "fieldtype": "Link",
    "in_standard_filter": 1,
    "label": "Employee",
-   "options": "Employee"
+   "options": "Employee",
+   "search_index": 1
   },
   {
    "depends_on": "employee",
@@ -318,7 +319,7 @@
  "is_submittable": 1,
  "link_display_mode": "Search",
  "links": [],
- "modified": "2026-11-24 19:00:00.000000",
+ "modified": "2026-12-11 09:47:09.211975",
  "modified_by": "Administrator",
  "module": "Projects",
  "name": "Timesheet",
