@@ -127,3 +127,7 @@ class SalesInvoiceItem(Document):
 		self.income_account = disposal_account
 		if not self.cost_center:
 			self.cost_center = depreciation_cost_center
+
+
+def on_doctype_update():
+	frappe.db.add_index("Sales Invoice Item", ["enable_deferred_revenue", "service_start_date"])

@@ -2,6 +2,7 @@
 # License: GNU General Public License v3. See license.txt
 
 
+import frappe
 from frappe.model.document import Document
 
 
@@ -103,3 +104,7 @@ class PurchaseInvoiceItem(Document):
 	# end: auto-generated types
 
 	pass
+
+
+def on_doctype_update():
+	frappe.db.add_index("Purchase Invoice Item", ["enable_deferred_expense", "service_start_date"])
