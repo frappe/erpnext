@@ -62,8 +62,7 @@
    "in_list_view": 1,
    "label": "Posting Date",
    "oldfieldname": "posting_date",
-   "oldfieldtype": "Date",
-   "search_index": 1
+   "oldfieldtype": "Date"
   },
   {
    "fieldname": "transaction_date",
@@ -89,8 +88,7 @@
    "fieldname": "party_type",
    "fieldtype": "Link",
    "label": "Party Type",
-   "options": "DocType",
-   "search_index": 1
+   "options": "DocType"
   },
   {
    "fieldname": "party",
@@ -372,7 +370,7 @@
  "idx": 1,
  "in_create": 1,
  "links": [],
- "modified": "2026-12-07 12:00:00.000000",
+ "modified": "2026-12-11 09:47:09.742203",
  "modified_by": "Administrator",
  "module": "Accounts",
  "name": "GL Entry",
