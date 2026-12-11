@@ -1141,11 +1141,7 @@
  "image_field": "image",
  "links": [],
  "make_attachments_public": 1,
-<<<<<<< HEAD
- "modified": "2026-11-27 10:00:00.000000",
-=======
  "modified": "2026-12-11 19:50:00.000000",
->>>>>>> a2ed755 (fix(stock): add label to Item's UOMs table)
  "modified_by": "Administrator",
  "module": "Stock",
  "name": "Item",
