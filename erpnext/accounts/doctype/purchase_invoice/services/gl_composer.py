@@ -62,6 +62,12 @@ class PurchaseInvoiceGLComposer(BaseGLComposer):
 
 	def make_precision_loss_gl_entry(self, gl_entries):
 		doc = self.doc
+		precision_loss = doc.get("base_net_total") - flt(
+			doc.get("net_total") * doc.conversion_rate, doc.precision("net_total")
+		)
+		if not precision_loss:
+			return
+
 		(
 			round_off_account,
 			round_off_cost_center,
@@ -69,25 +75,19 @@ class PurchaseInvoiceGLComposer(BaseGLComposer):
 		) = get_round_off_account_and_cost_center(
 			doc.company, "Purchase Invoice", doc.name, doc.use_company_roundoff_cost_center
 		)
-
-		precision_loss = doc.get("base_net_total") - flt(
-			doc.get("net_total") * doc.conversion_rate, doc.precision("net_total")
-		)
-
-		if precision_loss:
-			gl_entries.append(
-				doc.get_gl_dict(
-					{
-						"account": round_off_account,
-						"against": doc.supplier,
-						"credit": precision_loss,
-						"cost_center": round_off_cost_center
-						if doc.use_company_roundoff_cost_center
-						else doc.cost_center or round_off_cost_center,
-						"remarks": _("Net total calculation precision loss"),
-					}
-				)
+		gl_entries.append(
+			doc.get_gl_dict(
+				{
+					"account": round_off_account,
+					"against": doc.supplier,
+					"credit": precision_loss,
+					"cost_center": round_off_cost_center
+					if doc.use_company_roundoff_cost_center
+					else doc.cost_center or round_off_cost_center,
+					"remarks": _("Net total calculation precision loss"),
+				}
 			)
+		)
 
 	def make_supplier_gl_entry(self, gl_entries):
 		doc = self.doc
