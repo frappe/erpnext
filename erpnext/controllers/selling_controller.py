@@ -10,6 +10,7 @@ from frappe.query_builder import Order
 from frappe.query_builder.functions import Min, Sum
 from frappe.utils import cint, escape_html, flt, get_link_to_form, nowtime
 
+import erpnext
 from erpnext.accounts.default_accounts import INCOME, get_default_account
 from erpnext.accounts.party import render_address
 from erpnext.accounts.services.taxes import _get_taxes_and_charges
@@ -20,6 +21,7 @@ from erpnext.setup.doctype.terms_and_conditions.terms_and_conditions import vali
 from erpnext.stock.doctype.item.item import set_item_default, validate_item_uoms
 from erpnext.stock.doctype.packed_item.packed_item import get_bundle_version_for_row
 from erpnext.stock.get_item_details import _get_bin_details, get_conversion_factor
+from erpnext.stock.stock_ledger import throw_valuation_rate_missing
 from erpnext.stock.utils import _get_incoming_rate, get_combine_datetime, get_valuation_method
 
 
@@ -817,13 +819,14 @@ class SellingController(StockController):
 					)
 
 				if (
-					self.get("is_return")
+					is_standalone
 					and not d.incoming_rate
-					and not self.get("return_against")
 					and not self.is_internal_transfer()
 					and not d.get("allow_zero_valuation_rate")
+					and erpnext.is_perpetual_inventory_enabled(self.company)
 				):
-					d.incoming_rate = d.rate
+					# a batch or serial no with no stock history in the warehouse has no cost to return at
+					throw_valuation_rate_missing(d.item_code, self.doctype, self.name, fallbacks=False)
 
 				# For internal transfers use incoming rate as the valuation rate
 				if self.is_internal_transfer():
