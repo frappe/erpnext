@@ -38,10 +38,6 @@ def get_periodic_check(item_code):
 	)
 
 
-def get_retest_trigger(item_code):
-	return get_periodic_check(item_code)
-
-
 def items_with_periodic_checks():
 	checks = frappe.get_all(
 		"Periodic Quality Check",

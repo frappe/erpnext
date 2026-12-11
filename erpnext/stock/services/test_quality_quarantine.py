@@ -5,6 +5,7 @@ import frappe
 from frappe.utils import nowdate
 
 from erpnext.stock.doctype.item.test_item import make_item
+from erpnext.stock.doctype.quality_trigger.test_quality_trigger import make_quality_trigger
 from erpnext.stock.doctype.stock_entry.stock_entry_utils import make_stock_entry
 from erpnext.stock.services.quality_trigger_resolution import get_row_serial_nos
 from erpnext.stock.services.test_quality_warehouse import ensure_quality_warehouse_type, make_warehouse
@@ -18,27 +19,14 @@ def make_qc_warehouse(name="_Test QC Mint WH"):
 	return make_warehouse(name, warehouse_type="Quality")
 
 
-def make_qc_store(qc_warehouse):
-	"""The store whose receipts are routed into ``qc_warehouse``."""
-	return make_warehouse(f"{qc_warehouse.removesuffix(' - _TC')} Store", quality_warehouse=qc_warehouse)
-
-
-def make_quarantine_item(store, document_type="Stock Entry"):
-	"""An item whose Quarantine trigger routes the store's receipts into its
-	Quality Control warehouse."""
-	from erpnext.stock.doctype.item_quality_trigger.test_item_quality_trigger import trigger_row
-
+def make_quarantine_item(qc_warehouse, document_type="Stock Entry"):
+	"""An item whose Quarantine trigger marks this Quality Control warehouse as
+	its quarantine destination, so receiving it there is a legitimate flow."""
 	item = make_item(properties={"is_stock_item": 1})
-	item.append(
-		"quality_triggers",
-		trigger_row(
-			document_type=document_type,
-			warehouse_role="Inbound" if document_type == "Stock Entry" else None,
-			quality_control_mode="Quarantine",
-			applicable_warehouse=store,
-		),
-	)
-	item.save()
+	event = {"document_type": document_type, "action": "Quarantine"}
+	if document_type == "Stock Entry":
+		event.update({"stock_entry_type": "Material Receipt", "direction": "Inbound"})
+	make_quality_trigger(item_code=item.name, events=[event], warehouse=qc_warehouse)
 	return item.name
 
 
@@ -181,7 +169,6 @@ class TestQualityQuarantine(ERPNextTestSuite):
 		self.assertEqual(result[0][0], item)
 
 	def test_routing_carries_a_manually_built_bundle(self):
-		from erpnext.stock.doctype.item_quality_trigger.test_item_quality_trigger import trigger_row
 		from erpnext.stock.serial_batch_bundle import SerialBatchCreation
 
 		qc = make_qc_warehouse("_Test QC Carry WH")
@@ -190,15 +177,17 @@ class TestQualityQuarantine(ERPNextTestSuite):
 		item = make_item(
 			properties={"is_stock_item": 1, "has_batch_no": 1, "batch_number_series": "QCCB.#####"}
 		)
-		item.append(
-			"quality_triggers",
-			trigger_row(
-				document_type="Stock Entry",
-				warehouse_role="Inbound",
-				quality_control_mode="Quarantine",
-			),
+		make_quality_trigger(
+			item_code=item.name,
+			events=[
+				{
+					"document_type": "Stock Entry",
+					"stock_entry_type": "Material Receipt",
+					"direction": "Inbound",
+					"action": "Quarantine",
+				}
+			],
 		)
-		item.save()
 
 		batch = frappe.get_doc(
 			{"doctype": "Batch", "item": item.name, "batch_id": "_Test QC Carry Batch"}
@@ -244,8 +233,6 @@ class TestQualityQuarantine(ERPNextTestSuite):
 		self.assertEqual(frappe.db.get_value("Quality Control Lot", lots[0].name, "batch_no"), batch.name)
 
 	def test_auto_created_tracking_reaches_the_lot(self):
-		from erpnext.stock.doctype.item_quality_trigger.test_item_quality_trigger import trigger_row
-
 		# nothing typed, no manual bundle: serial numbers, the batch and the
 		# bundle are all auto-created from the item's series during submission,
 		# stamped on the database row only — the in-memory row stays bare
@@ -261,16 +248,18 @@ class TestQualityQuarantine(ERPNextTestSuite):
 				"batch_number_series": "QCATB.#####",
 			}
 		)
-		item.append(
-			"quality_triggers",
-			trigger_row(
-				document_type="Stock Entry",
-				warehouse_role="Inbound",
-				quality_control_mode="Quarantine",
-				applicable_warehouse=store,
-			),
+		make_quality_trigger(
+			item_code=item.name,
+			events=[
+				{
+					"document_type": "Stock Entry",
+					"stock_entry_type": "Material Receipt",
+					"direction": "Inbound",
+					"action": "Quarantine",
+				}
+			],
+			warehouse=qc,
 		)
-		item.save()
 
 		se = make_stock_entry(
 			item_code=item.name, qty=2, to_warehouse=store, purpose="Material Receipt", rate=100
@@ -294,20 +283,23 @@ class TestQualityQuarantine(ERPNextTestSuite):
 
 	@ERPNextTestSuite.change_settings("Stock Settings", {"disable_automatic_quality_control_release": 1})
 	def test_setting_turns_off_the_automatic_release(self):
-		from erpnext.stock.doctype.item_quality_trigger.test_item_quality_trigger import trigger_row
 		from erpnext.stock.services.quality_release import make_release_for_lot
 
 		qc = make_qc_warehouse("_Test QC NoAuto WH")
 		store = make_warehouse("_Test QC NoAuto Store", quality_warehouse=qc)
 
 		item = make_item(properties={"is_stock_item": 1})
-		item.append(
-			"quality_triggers",
-			trigger_row(
-				document_type="Stock Entry", warehouse_role="Inbound", quality_control_mode="Quarantine"
-			),
+		make_quality_trigger(
+			item_code=item.name,
+			events=[
+				{
+					"document_type": "Stock Entry",
+					"stock_entry_type": "Material Receipt",
+					"direction": "Inbound",
+					"action": "Quarantine",
+				}
+			],
 		)
-		item.save()
 
 		receipt = make_stock_entry(
 			item_code=item.name, qty=3, to_warehouse=store, purpose="Material Receipt", rate=100
@@ -381,7 +373,6 @@ class TestQualityQuarantine(ERPNextTestSuite):
 		self.assertEqual(frappe.db.get_value("Quality Control Lot", lot, "status"), "Released")
 
 	def test_multi_batch_row_mints_one_lot_per_batch(self):
-		from erpnext.stock.doctype.item_quality_trigger.test_item_quality_trigger import trigger_row
 		from erpnext.stock.serial_batch_bundle import SerialBatchCreation
 
 		qc = make_qc_warehouse("_Test QC Multi Batch WH")
@@ -389,16 +380,18 @@ class TestQualityQuarantine(ERPNextTestSuite):
 		item = make_item(
 			properties={"is_stock_item": 1, "has_batch_no": 1, "batch_number_series": "QCMB2.#####"}
 		)
-		item.append(
-			"quality_triggers",
-			trigger_row(
-				document_type="Stock Entry",
-				warehouse_role="Inbound",
-				quality_control_mode="Quarantine",
-				applicable_warehouse=store,
-			),
+		make_quality_trigger(
+			item_code=item.name,
+			events=[
+				{
+					"document_type": "Stock Entry",
+					"stock_entry_type": "Material Receipt",
+					"direction": "Inbound",
+					"action": "Quarantine",
+				}
+			],
+			warehouse=qc,
 		)
-		item.save()
 
 		batches = {}
 		for batch_id, qty in (("_Test QC Multi One", 2), ("_Test QC Multi Two", 3)):
@@ -453,7 +446,6 @@ class TestQualityQuarantine(ERPNextTestSuite):
 	def test_one_action_drafts_an_inspection_for_every_open_lot(self):
 		import json
 
-		from erpnext.stock.doctype.item_quality_trigger.test_item_quality_trigger import trigger_row
 		from erpnext.stock.doctype.quality_control_lot.quality_control_lot import (
 			make_inspections_for_lots,
 		)
@@ -468,16 +460,18 @@ class TestQualityQuarantine(ERPNextTestSuite):
 				"batch_number_series": "QCBLK.#####",
 			}
 		)
-		item.append(
-			"quality_triggers",
-			trigger_row(
-				document_type="Stock Entry",
-				warehouse_role="Inbound",
-				quality_control_mode="Quarantine",
-				applicable_warehouse=store,
-			),
+		make_quality_trigger(
+			item_code=item.name,
+			events=[
+				{
+					"document_type": "Stock Entry",
+					"stock_entry_type": "Material Receipt",
+					"direction": "Inbound",
+					"action": "Quarantine",
+				}
+			],
+			warehouse=qc,
 		)
-		item.save()
 
 		receipt = frappe.new_doc("Stock Entry")
 		receipt.purpose = "Material Receipt"
@@ -512,7 +506,6 @@ class TestQualityQuarantine(ERPNextTestSuite):
 	def test_one_action_releases_every_lot_awaiting_one(self):
 		import json
 
-		from erpnext.stock.doctype.item_quality_trigger.test_item_quality_trigger import trigger_row
 		from erpnext.stock.services.quality_release import make_releases_for_lots
 
 		qc = make_qc_warehouse("_Test QC BulkRel WH")
@@ -525,16 +518,18 @@ class TestQualityQuarantine(ERPNextTestSuite):
 				"batch_number_series": "QCBR.#####",
 			}
 		)
-		item.append(
-			"quality_triggers",
-			trigger_row(
-				document_type="Stock Entry",
-				warehouse_role="Inbound",
-				quality_control_mode="Quarantine",
-				applicable_warehouse=store,
-			),
+		make_quality_trigger(
+			item_code=item.name,
+			events=[
+				{
+					"document_type": "Stock Entry",
+					"stock_entry_type": "Material Receipt",
+					"direction": "Inbound",
+					"action": "Quarantine",
+				}
+			],
+			warehouse=qc,
 		)
-		item.save()
 
 		receipt = frappe.new_doc("Stock Entry")
 		receipt.purpose = "Material Receipt"
@@ -562,7 +557,6 @@ class TestQualityQuarantine(ERPNextTestSuite):
 		self.assertRaises(frappe.ValidationError, make_releases_for_lots, json.dumps(lots), REAL_WH)
 
 	def test_readings_copy_from_another_inspection(self):
-		from erpnext.stock.doctype.item_quality_trigger.test_item_quality_trigger import trigger_row
 		from erpnext.stock.doctype.quality_inspection.quality_inspection import (
 			get_readings_to_copy,
 			readings_source_query,
@@ -592,17 +586,19 @@ class TestQualityQuarantine(ERPNextTestSuite):
 				],
 			}
 		).insert(ignore_permissions=True, ignore_if_duplicate=True)
-		item.append(
-			"quality_triggers",
-			trigger_row(
-				document_type="Stock Entry",
-				warehouse_role="Inbound",
-				quality_control_mode="Quarantine",
-				applicable_warehouse=store,
-				inspection_template=template.name,
-			),
+		make_quality_trigger(
+			item_code=item.name,
+			events=[
+				{
+					"document_type": "Stock Entry",
+					"stock_entry_type": "Material Receipt",
+					"direction": "Inbound",
+					"action": "Quarantine",
+				}
+			],
+			warehouse=qc,
+			inspection_template=template.name,
 		)
-		item.save()
 
 		receipt = frappe.new_doc("Stock Entry")
 		receipt.purpose = "Material Receipt"
@@ -718,6 +714,68 @@ class TestQualityQuarantine(ERPNextTestSuite):
 			rate=100,
 		)
 
+	def test_retest_item_needs_the_periodic_check_to_enter_quarantine(self):
+		from erpnext.stock.services.test_quality_retest import (
+			make_periodic_quality_check,
+			make_retest_item,
+		)
+
+		qc = make_qc_warehouse("_Test QC Retest Guard WH")
+		store = make_warehouse("_Test QC Retest Guard Store", quality_warehouse=qc)
+		item = make_retest_item("TQRG-.####")
+		check = make_periodic_quality_check(item_code=item)
+
+		make_stock_entry(item_code=item, qty=2, to_warehouse=store, purpose="Material Receipt", rate=100)
+		batch = frappe.get_all("Batch", filters={"item": item}, pluck="name")[0]
+
+		# a re-test row alone no longer opens the Quality Control warehouse:
+		# a hand-made transfer without its check is refused
+		self.assertRaises(
+			frappe.ValidationError,
+			make_stock_entry,
+			item_code=item,
+			qty=2,
+			from_warehouse=store,
+			to_warehouse=qc,
+			purpose="Material Transfer",
+			batch_no=batch,
+			use_serial_batch_fields=1,
+		)
+
+		def retest_transfer(check_name):
+			return frappe.get_doc(
+				{
+					"doctype": "Stock Entry",
+					"purpose": "Material Transfer",
+					"stock_entry_type": "Material Transfer",
+					"company": "_Test Company",
+					"periodic_quality_check": check_name,
+					"items": [
+						{
+							"item_code": item,
+							"qty": 2,
+							"s_warehouse": store,
+							"t_warehouse": qc,
+							"batch_no": batch,
+							"use_serial_batch_fields": 1,
+						}
+					],
+				}
+			)
+
+		# the check of another item does not open the warehouse for this one
+		other_check = make_periodic_quality_check(item_code=make_retest_item("TQRO-.####"))
+		self.assertRaises(frappe.ValidationError, retest_transfer(other_check.name).insert)
+
+		# the scheduler's transfer carries the check, so it passes and the lot
+		# records which check asked for the re-test
+		transfer = retest_transfer(check.name).insert()
+		transfer.submit()
+
+		lot = frappe.get_doc("Quality Control Lot", {"source_document": transfer.name})
+		self.assertEqual(lot.periodic_quality_check, check.name)
+		self.assertEqual(lot.inspection_basis, "Sample")
+
 	def test_no_quality_control_lot_for_normal_warehouse(self):
 		item = make_item(properties={"is_stock_item": 1}).name
 		se = make_stock_entry(
@@ -726,18 +784,18 @@ class TestQualityQuarantine(ERPNextTestSuite):
 		self.assertEqual(quality_control_lots_for(se.name), [])
 
 	def _quarantine_item(self):
-		from erpnext.stock.doctype.item_quality_trigger.test_item_quality_trigger import trigger_row
-
 		item = make_item(properties={"is_stock_item": 1})
-		item.append(
-			"quality_triggers",
-			trigger_row(
-				document_type="Stock Entry",
-				warehouse_role="Inbound",
-				quality_control_mode="Quarantine",
-			),
+		make_quality_trigger(
+			item_code=item.name,
+			events=[
+				{
+					"document_type": "Stock Entry",
+					"stock_entry_type": "Material Receipt",
+					"direction": "Inbound",
+					"action": "Quarantine",
+				}
+			],
 		)
-		item.save()
 		return item.name
 
 	def test_quarantine_routes_to_quality_warehouse_and_mints_lot(self):
@@ -824,24 +882,24 @@ class TestQualityQuarantine(ERPNextTestSuite):
 
 	@ERPNextTestSuite.change_settings("Stock Settings", {"disable_automatic_quality_control_release": 1})
 	def test_release_moves_only_the_lots_batch(self):
-		from erpnext.stock.doctype.item_quality_trigger.test_item_quality_trigger import trigger_row
-
-		# automatic release is off, so nothing leaves quarantine on its own
+		# dedicated Quality Control warehouse with no store, so nothing auto-releases
 		qc = make_qc_warehouse("_Test QC Batch WH")
 		store = make_qc_store(qc)
 		item = make_item(
 			properties={"is_stock_item": 1, "has_batch_no": 1, "batch_number_series": "QCBT.#####"}
 		)
-		item.append(
-			"quality_triggers",
-			trigger_row(
-				document_type="Stock Entry",
-				warehouse_role="Inbound",
-				quality_control_mode="Quarantine",
-				applicable_warehouse=store,
-			),
+		make_quality_trigger(
+			item_code=item.name,
+			events=[
+				{
+					"document_type": "Stock Entry",
+					"stock_entry_type": "Material Receipt",
+					"direction": "Inbound",
+					"action": "Quarantine",
+				}
+			],
+			warehouse=qc,
 		)
-		item.save()
 
 		def receive_batch(batch_id):
 			batch = frappe.get_doc({"doctype": "Batch", "item": item.name, "batch_id": batch_id}).insert(
@@ -901,8 +959,6 @@ class TestQualityQuarantine(ERPNextTestSuite):
 		)
 
 	def test_release_moves_exactly_the_accepted_serials(self):
-		from erpnext.stock.doctype.item_quality_trigger.test_item_quality_trigger import trigger_row
-
 		frappe.db.set_single_value("Stock Settings", "use_serial_batch_fields", 1)
 		qc = make_qc_warehouse("_Test QC Serial WH")
 		store = make_warehouse("_Test QC Serial Store", quality_warehouse=qc)
@@ -910,17 +966,19 @@ class TestQualityQuarantine(ERPNextTestSuite):
 		item = make_item(
 			properties={"is_stock_item": 1, "has_serial_no": 1, "serial_no_series": "QCSN.#####"}
 		)
-		item.append(
-			"quality_triggers",
-			trigger_row(
-				document_type="Stock Entry",
-				warehouse_role="Inbound",
-				quality_control_mode="Quarantine",
-				inspection_basis="Each Quantity",
-				applicable_warehouse=store,
-			),
+		make_quality_trigger(
+			item_code=item.name,
+			events=[
+				{
+					"document_type": "Stock Entry",
+					"stock_entry_type": "Material Receipt",
+					"direction": "Inbound",
+					"action": "Quarantine",
+				}
+			],
+			warehouse=qc,
+			inspection_basis="Each Quantity",
 		)
-		item.save()
 
 		se = make_stock_entry(
 			item_code=item.name, qty=3, to_warehouse=store, purpose="Material Receipt", rate=100
@@ -944,7 +1002,6 @@ class TestQualityQuarantine(ERPNextTestSuite):
 		self.assertEqual(frappe.db.get_value("Serial No", serials[1], "warehouse"), qc)
 
 	def test_rejected_stock_moves_to_a_rejected_warehouse(self):
-		from erpnext.stock.doctype.item_quality_trigger.test_item_quality_trigger import trigger_row
 		from erpnext.stock.services.quality_release import make_rejected_stock_transfer_for_lot
 
 		frappe.db.set_single_value("Stock Settings", "use_serial_batch_fields", 1)
@@ -958,17 +1015,19 @@ class TestQualityQuarantine(ERPNextTestSuite):
 		item = make_item(
 			properties={"is_stock_item": 1, "has_serial_no": 1, "serial_no_series": "QCDS.#####"}
 		)
-		item.append(
-			"quality_triggers",
-			trigger_row(
-				document_type="Stock Entry",
-				warehouse_role="Inbound",
-				quality_control_mode="Quarantine",
-				inspection_basis="Each Quantity",
-				applicable_warehouse=store,
-			),
+		make_quality_trigger(
+			item_code=item.name,
+			events=[
+				{
+					"document_type": "Stock Entry",
+					"stock_entry_type": "Material Receipt",
+					"direction": "Inbound",
+					"action": "Quarantine",
+				}
+			],
+			warehouse=qc,
+			inspection_basis="Each Quantity",
 		)
-		item.save()
 
 		se = make_stock_entry(
 			item_code=item.name, qty=3, to_warehouse=store, purpose="Material Receipt", rate=100
@@ -1021,23 +1080,23 @@ class TestQualityQuarantine(ERPNextTestSuite):
 		)
 
 	def test_recorded_serials_set_the_sample_size(self):
-		from erpnext.stock.doctype.item_quality_trigger.test_item_quality_trigger import trigger_row
-
 		qc = make_qc_warehouse("_Test QC Sample Serials WH")
 		store = make_qc_store(qc)
 		item = make_item(
 			properties={"is_stock_item": 1, "has_serial_no": 1, "serial_no_series": "QCSS.#####"}
 		)
-		item.append(
-			"quality_triggers",
-			trigger_row(
-				document_type="Stock Entry",
-				warehouse_role="Inbound",
-				quality_control_mode="Quarantine",
-				applicable_warehouse=store,
-			),
+		make_quality_trigger(
+			item_code=item.name,
+			events=[
+				{
+					"document_type": "Stock Entry",
+					"stock_entry_type": "Material Receipt",
+					"direction": "Inbound",
+					"action": "Quarantine",
+				}
+			],
+			warehouse=qc,
 		)
-		item.save()
 		se = make_stock_entry(
 			item_code=item.name, qty=3, to_warehouse=store, purpose="Material Receipt", rate=100
 		)
@@ -1098,9 +1157,7 @@ class TestQualityQuarantine(ERPNextTestSuite):
 
 	@ERPNextTestSuite.change_settings("Stock Settings", {"disable_automatic_quality_control_release": 1})
 	def test_manual_release_refuses_rejected_serials(self):
-		from erpnext.stock.doctype.item_quality_trigger.test_item_quality_trigger import trigger_row
-
-		# automatic release is off, so nothing leaves quarantine on its own
+		# no store points at this Quality Control warehouse, so nothing auto-releases
 		frappe.db.set_single_value("Stock Settings", "use_serial_batch_fields", 1)
 		qc = make_qc_warehouse("_Test QC Manual Serial WH")
 		store = make_qc_store(qc)
@@ -1108,17 +1165,19 @@ class TestQualityQuarantine(ERPNextTestSuite):
 		item = make_item(
 			properties={"is_stock_item": 1, "has_serial_no": 1, "serial_no_series": "QCMS.#####"}
 		)
-		item.append(
-			"quality_triggers",
-			trigger_row(
-				document_type="Stock Entry",
-				warehouse_role="Inbound",
-				quality_control_mode="Quarantine",
-				inspection_basis="Each Quantity",
-				applicable_warehouse=store,
-			),
+		make_quality_trigger(
+			item_code=item.name,
+			events=[
+				{
+					"document_type": "Stock Entry",
+					"stock_entry_type": "Material Receipt",
+					"direction": "Inbound",
+					"action": "Quarantine",
+				}
+			],
+			warehouse=qc,
+			inspection_basis="Each Quantity",
 		)
-		item.save()
 
 		se = make_stock_entry(
 			item_code=item.name, qty=3, to_warehouse=store, purpose="Material Receipt", rate=100
@@ -1142,8 +1201,6 @@ class TestQualityQuarantine(ERPNextTestSuite):
 		self.assertEqual(frappe.db.get_value("Serial No", serials[1], "warehouse"), qc)
 
 	def test_generated_release_honors_bundle_mode(self):
-		from erpnext.stock.doctype.item_quality_trigger.test_item_quality_trigger import trigger_row
-
 		# legacy serial/batch fields disabled: generated entries must carry a
 		# Serial and Batch Bundle instead
 		frappe.db.set_single_value("Stock Settings", "use_serial_batch_fields", 0)
@@ -1154,16 +1211,18 @@ class TestQualityQuarantine(ERPNextTestSuite):
 			item = make_item(
 				properties={"is_stock_item": 1, "has_batch_no": 1, "batch_number_series": "QCBM.#####"}
 			)
-			item.append(
-				"quality_triggers",
-				trigger_row(
-					document_type="Stock Entry",
-					warehouse_role="Inbound",
-					quality_control_mode="Quarantine",
-					applicable_warehouse=store,
-				),
+			make_quality_trigger(
+				item_code=item.name,
+				events=[
+					{
+						"document_type": "Stock Entry",
+						"stock_entry_type": "Material Receipt",
+						"direction": "Inbound",
+						"action": "Quarantine",
+					}
+				],
+				warehouse=qc,
 			)
-			item.save()
 
 			batch = frappe.get_doc(
 				{"doctype": "Batch", "item": item.name, "batch_id": "_Test QC Bundle Mode Batch"}
@@ -1250,19 +1309,21 @@ class TestQualityQuarantine(ERPNextTestSuite):
 		self.assertFalse(frappe.db.get_value("Stock Entry", se.name, "quality_status"))
 
 	def test_cancel_blocked_once_the_lot_released(self):
-		from erpnext.stock.doctype.item_quality_trigger.test_item_quality_trigger import trigger_row
-
 		qc = make_qc_warehouse("_Test QC Cancel WH")
 		store = make_warehouse("_Test QC Cancel Store", quality_warehouse=qc)
 
 		item = make_item(properties={"is_stock_item": 1})
-		item.append(
-			"quality_triggers",
-			trigger_row(
-				document_type="Stock Entry", warehouse_role="Inbound", quality_control_mode="Quarantine"
-			),
+		make_quality_trigger(
+			item_code=item.name,
+			events=[
+				{
+					"document_type": "Stock Entry",
+					"stock_entry_type": "Material Receipt",
+					"direction": "Inbound",
+					"action": "Quarantine",
+				}
+			],
 		)
-		item.save()
 
 		receipt = make_stock_entry(
 			item_code=item.name, qty=2, to_warehouse=store, purpose="Material Receipt", rate=100
@@ -1282,19 +1343,21 @@ class TestQualityQuarantine(ERPNextTestSuite):
 		self.assertEqual(get_qty(item.name, store), 2)
 
 	def test_cancel_succeeds_after_full_unwind(self):
-		from erpnext.stock.doctype.item_quality_trigger.test_item_quality_trigger import trigger_row
-
 		qc = make_qc_warehouse("_Test QC Unwind WH")
 		store = make_warehouse("_Test QC Unwind Store", quality_warehouse=qc)
 
 		item = make_item(properties={"is_stock_item": 1})
-		item.append(
-			"quality_triggers",
-			trigger_row(
-				document_type="Stock Entry", warehouse_role="Inbound", quality_control_mode="Quarantine"
-			),
+		make_quality_trigger(
+			item_code=item.name,
+			events=[
+				{
+					"document_type": "Stock Entry",
+					"stock_entry_type": "Material Receipt",
+					"direction": "Inbound",
+					"action": "Quarantine",
+				}
+			],
 		)
-		item.save()
 
 		receipt = make_stock_entry(
 			item_code=item.name, qty=2, to_warehouse=store, purpose="Material Receipt", rate=100
@@ -1317,19 +1380,21 @@ class TestQualityQuarantine(ERPNextTestSuite):
 		self.assertFalse(frappe.db.get_value("Quality Inspection", inspection.name, "reference_name"))
 
 	def test_inspection_acceptance_releases_quarantined_stock(self):
-		from erpnext.stock.doctype.item_quality_trigger.test_item_quality_trigger import trigger_row
-
 		qc = make_qc_warehouse("_Test QC Auto WH")
 		store = make_warehouse("_Test QC Auto Store", quality_warehouse=qc)
 
 		item = make_item(properties={"is_stock_item": 1})
-		item.append(
-			"quality_triggers",
-			trigger_row(
-				document_type="Stock Entry", warehouse_role="Inbound", quality_control_mode="Quarantine"
-			),
+		make_quality_trigger(
+			item_code=item.name,
+			events=[
+				{
+					"document_type": "Stock Entry",
+					"stock_entry_type": "Material Receipt",
+					"direction": "Inbound",
+					"action": "Quarantine",
+				}
+			],
 		)
-		item.save()
 
 		receipt = make_stock_entry(
 			item_code=item.name, qty=6, to_warehouse=store, purpose="Material Receipt", rate=100
@@ -1377,22 +1442,22 @@ class TestQualityQuarantine(ERPNextTestSuite):
 		self.assertEqual(lot_doc.pending_qty, 0)
 
 	def test_each_quantity_basis_is_stamped_and_requires_unit_readings(self):
-		from erpnext.stock.doctype.item_quality_trigger.test_item_quality_trigger import trigger_row
-
 		qc = make_qc_warehouse("_Test QC Basis WH")
 		store = make_warehouse("_Test QC Basis Store", quality_warehouse=qc)
 
 		item = make_item(properties={"is_stock_item": 1})
-		item.append(
-			"quality_triggers",
-			trigger_row(
-				document_type="Stock Entry",
-				warehouse_role="Inbound",
-				quality_control_mode="Quarantine",
-				inspection_basis="Each Quantity",
-			),
+		make_quality_trigger(
+			item_code=item.name,
+			events=[
+				{
+					"document_type": "Stock Entry",
+					"stock_entry_type": "Material Receipt",
+					"direction": "Inbound",
+					"action": "Quarantine",
+				}
+			],
+			inspection_basis="Each Quantity",
 		)
-		item.save()
 
 		receipt = make_stock_entry(
 			item_code=item.name, qty=2, to_warehouse=store, purpose="Material Receipt", rate=100
@@ -1631,25 +1696,25 @@ class TestQualityQuarantine(ERPNextTestSuite):
 		self.assertRaises(frappe.ValidationError, first.cancel)
 
 	def test_serialized_lot_decided_in_parts(self):
-		from erpnext.stock.doctype.item_quality_trigger.test_item_quality_trigger import trigger_row
-
 		frappe.db.set_single_value("Stock Settings", "use_serial_batch_fields", 1)
 		qc = make_qc_warehouse("_Test QC Serial Tranche WH")
 		store = make_warehouse("_Test QC Serial Tranche Store", quality_warehouse=qc)
 		item = make_item(
 			properties={"is_stock_item": 1, "has_serial_no": 1, "serial_no_series": "QCST.#####"}
 		)
-		item.append(
-			"quality_triggers",
-			trigger_row(
-				document_type="Stock Entry",
-				warehouse_role="Inbound",
-				quality_control_mode="Quarantine",
-				inspection_basis="Each Quantity",
-				applicable_warehouse=store,
-			),
+		make_quality_trigger(
+			item_code=item.name,
+			events=[
+				{
+					"document_type": "Stock Entry",
+					"stock_entry_type": "Material Receipt",
+					"direction": "Inbound",
+					"action": "Quarantine",
+				}
+			],
+			warehouse=qc,
+			inspection_basis="Each Quantity",
 		)
-		item.save()
 
 		se = make_stock_entry(
 			item_code=item.name, qty=3, to_warehouse=store, purpose="Material Receipt", rate=100
@@ -1761,23 +1826,23 @@ class TestQualityQuarantine(ERPNextTestSuite):
 		self.assertRaises(frappe.ValidationError, formula.submit)
 
 	def test_inspector_can_override_the_basis(self):
-		from erpnext.stock.doctype.item_quality_trigger.test_item_quality_trigger import trigger_row
-
 		qc = make_qc_warehouse("_Test QC Override Basis WH")
 		store = make_warehouse("_Test QC Override Basis Store", quality_warehouse=qc)
 
 		item = make_item(properties={"is_stock_item": 1})
-		item.append(
-			"quality_triggers",
-			trigger_row(
-				document_type="Stock Entry",
-				warehouse_role="Inbound",
-				quality_control_mode="Quarantine",
-				inspection_basis="Each Quantity",
-				applicable_warehouse=store,
-			),
+		make_quality_trigger(
+			item_code=item.name,
+			events=[
+				{
+					"document_type": "Stock Entry",
+					"stock_entry_type": "Material Receipt",
+					"direction": "Inbound",
+					"action": "Quarantine",
+				}
+			],
+			warehouse=qc,
+			inspection_basis="Each Quantity",
 		)
-		item.save()
 
 		receipt = make_stock_entry(
 			item_code=item.name, qty=2, to_warehouse=store, purpose="Material Receipt", rate=100
@@ -1791,22 +1856,22 @@ class TestQualityQuarantine(ERPNextTestSuite):
 		self.assertEqual(get_qty(item.name, store), 2)
 
 	def test_manual_inspection_overrides_each_quantity(self):
-		from erpnext.stock.doctype.item_quality_trigger.test_item_quality_trigger import trigger_row
-
 		qc = make_qc_warehouse("_Test QC Manual WH")
 		store = make_warehouse("_Test QC Manual Store", quality_warehouse=qc)
 
 		item = make_item(properties={"is_stock_item": 1})
-		item.append(
-			"quality_triggers",
-			trigger_row(
-				document_type="Stock Entry",
-				warehouse_role="Inbound",
-				quality_control_mode="Quarantine",
-				inspection_basis="Each Quantity",
-			),
+		make_quality_trigger(
+			item_code=item.name,
+			events=[
+				{
+					"document_type": "Stock Entry",
+					"stock_entry_type": "Material Receipt",
+					"direction": "Inbound",
+					"action": "Quarantine",
+				}
+			],
+			inspection_basis="Each Quantity",
 		)
-		item.save()
 
 		receipt = make_stock_entry(
 			item_code=item.name, qty=3, to_warehouse=store, purpose="Material Receipt", rate=100
@@ -1819,23 +1884,22 @@ class TestQualityQuarantine(ERPNextTestSuite):
 		self.assertEqual(get_qty(item.name, store), 3)
 
 	def test_purchase_receipt_stamps_basis_on_the_lot(self):
-		from erpnext.stock.doctype.item_quality_trigger.test_item_quality_trigger import trigger_row
 		from erpnext.stock.doctype.purchase_receipt.test_purchase_receipt import make_purchase_receipt
 
 		qc = make_qc_warehouse("_Test QC PR Basis WH")
 		store = make_warehouse("_Test QC PR Basis Store", quality_warehouse=qc)
 
 		item = make_item(properties={"is_stock_item": 1})
-		item.append(
-			"quality_triggers",
-			trigger_row(
-				document_type="Purchase Receipt",
-				warehouse_role=None,  # auto-set Inbound
-				quality_control_mode="Quarantine",
-				inspection_basis="Each Quantity",
-			),
+		make_quality_trigger(
+			item_code=item.name,
+			events=[
+				{
+					"document_type": "Purchase Receipt",
+					"action": "Quarantine",
+				}
+			],
+			inspection_basis="Each Quantity",
 		)
-		item.save()
 
 		receipt = make_purchase_receipt(item_code=item.name, qty=3, warehouse=store, rate=100)
 		lot = quality_control_lots_for(receipt.name, "Purchase Receipt")[0]
@@ -1859,19 +1923,21 @@ class TestQualityQuarantine(ERPNextTestSuite):
 	def test_return_inspection_serials_must_match_the_return(self):
 		from erpnext.controllers.sales_and_purchase_return import make_return_doc
 		from erpnext.stock.doctype.delivery_note.test_delivery_note import create_delivery_note
-		from erpnext.stock.doctype.item_quality_trigger.test_item_quality_trigger import trigger_row
 
 		frappe.db.set_single_value("Stock Settings", "use_serial_batch_fields", 1)
 		item = make_item(
 			properties={"is_stock_item": 1, "has_serial_no": 1, "serial_no_series": "QCRS.#####"}
 		)
-		item.append(
-			"quality_triggers",
-			trigger_row(
-				document_type="Delivery Note", warehouse_role="Inbound", quality_control_mode="Block"
-			),
+		make_quality_trigger(
+			item_code=item.name,
+			events=[
+				{
+					"document_type": "Delivery Note",
+					"direction": "Inbound",
+					"action": "Block",
+				}
+			],
 		)
-		item.save()
 
 		make_stock_entry(
 			item_code=item.name, qty=3, to_warehouse=REAL_WH, purpose="Material Receipt", rate=100
@@ -1936,23 +2002,22 @@ class TestQualityQuarantine(ERPNextTestSuite):
 		sales_return.submit()
 
 	def test_bundle_serials_guard_the_document_after_inspection(self):
-		from erpnext.stock.doctype.item_quality_trigger.test_item_quality_trigger import trigger_row
-
 		frappe.db.set_single_value("Stock Settings", "use_serial_batch_fields", 1)
 		item = make_item(
 			properties={"is_stock_item": 1, "has_serial_no": 1, "serial_no_series": "QCTB.#####"}
 		)
-		item.append(
-			"quality_triggers",
-			trigger_row(
-				document_type="Stock Entry",
-				stock_entry_type="Material Issue",
-				warehouse_role="Outbound",
-				quality_control_mode="Block",
-				inspection_basis="Each Quantity",
-			),
+		make_quality_trigger(
+			item_code=item.name,
+			events=[
+				{
+					"document_type": "Stock Entry",
+					"stock_entry_type": "Material Issue",
+					"direction": "Outbound",
+					"action": "Block",
+				}
+			],
+			inspection_basis="Each Quantity",
 		)
-		item.save()
 
 		make_stock_entry(
 			item_code=item.name, qty=3, to_warehouse=REAL_WH, purpose="Material Receipt", rate=100
@@ -2002,23 +2067,22 @@ class TestQualityQuarantine(ERPNextTestSuite):
 		issue.submit()
 
 	def test_transaction_units_name_their_serials(self):
-		from erpnext.stock.doctype.item_quality_trigger.test_item_quality_trigger import trigger_row
-
 		frappe.db.set_single_value("Stock Settings", "use_serial_batch_fields", 1)
 		item = make_item(
 			properties={"is_stock_item": 1, "has_serial_no": 1, "serial_no_series": "QCTU.#####"}
 		)
-		item.append(
-			"quality_triggers",
-			trigger_row(
-				document_type="Stock Entry",
-				stock_entry_type="Material Issue",
-				warehouse_role="Outbound",
-				quality_control_mode="Block",
-				inspection_basis="Each Quantity",
-			),
+		make_quality_trigger(
+			item_code=item.name,
+			events=[
+				{
+					"document_type": "Stock Entry",
+					"stock_entry_type": "Material Issue",
+					"direction": "Outbound",
+					"action": "Block",
+				}
+			],
+			inspection_basis="Each Quantity",
 		)
-		item.save()
 
 		make_stock_entry(
 			item_code=item.name, qty=2, to_warehouse=REAL_WH, purpose="Material Receipt", rate=100
@@ -2061,22 +2125,21 @@ class TestQualityQuarantine(ERPNextTestSuite):
 		self.assertEqual(inspection.docstatus, 1)
 
 	def test_inspected_batch_guards_the_document(self):
-		from erpnext.stock.doctype.item_quality_trigger.test_item_quality_trigger import trigger_row
-
 		frappe.db.set_single_value("Stock Settings", "use_serial_batch_fields", 1)
 		item = make_item(
 			properties={"is_stock_item": 1, "has_batch_no": 1, "batch_number_series": "QCBG.#####"}
 		)
-		item.append(
-			"quality_triggers",
-			trigger_row(
-				document_type="Stock Entry",
-				stock_entry_type="Material Issue",
-				warehouse_role="Outbound",
-				quality_control_mode="Block",
-			),
+		make_quality_trigger(
+			item_code=item.name,
+			events=[
+				{
+					"document_type": "Stock Entry",
+					"stock_entry_type": "Material Issue",
+					"direction": "Outbound",
+					"action": "Block",
+				}
+			],
 		)
-		item.save()
 
 		def receive_batch(batch_id):
 			batch = frappe.get_doc({"doctype": "Batch", "item": item.name, "batch_id": batch_id}).insert(
@@ -2194,7 +2257,6 @@ class TestQualityQuarantine(ERPNextTestSuite):
 		self.assertRaises(frappe.ValidationError, disagreeing.insert)
 
 	def test_inward_block_inspection_waives_unborn_batch(self):
-		from erpnext.stock.doctype.item_quality_trigger.test_item_quality_trigger import trigger_row
 		from erpnext.stock.doctype.purchase_receipt.test_purchase_receipt import make_purchase_receipt
 
 		item = make_item(
@@ -2205,15 +2267,15 @@ class TestQualityQuarantine(ERPNextTestSuite):
 				"batch_number_series": "QCAB.#####",
 			}
 		)
-		item.append(
-			"quality_triggers",
-			trigger_row(
-				document_type="Purchase Receipt",
-				warehouse_role=None,
-				quality_control_mode="Block",
-			),
+		make_quality_trigger(
+			item_code=item.name,
+			events=[
+				{
+					"document_type": "Purchase Receipt",
+					"action": "Block",
+				}
+			],
 		)
-		item.save()
 
 		# the batch is auto-created at submission, which Block holds until the
 		# inspection exists — the inspection cannot name an unborn batch
@@ -2242,20 +2304,19 @@ class TestQualityQuarantine(ERPNextTestSuite):
 		self.assertTrue(frappe.db.exists("Batch", {"item": item.name, "batch_id": ("like", "QCAB%")}))
 
 	def test_inward_block_inspection_accepts_typed_serials(self):
-		from erpnext.stock.doctype.item_quality_trigger.test_item_quality_trigger import trigger_row
 		from erpnext.stock.doctype.purchase_receipt.test_purchase_receipt import make_purchase_receipt
 
 		frappe.db.set_single_value("Stock Settings", "use_serial_batch_fields", 1)
 		item = make_item(properties={"is_stock_item": 1, "has_serial_no": 1})
-		item.append(
-			"quality_triggers",
-			trigger_row(
-				document_type="Purchase Receipt",
-				warehouse_role=None,
-				quality_control_mode="Block",
-			),
+		make_quality_trigger(
+			item_code=item.name,
+			events=[
+				{
+					"document_type": "Purchase Receipt",
+					"action": "Block",
+				}
+			],
 		)
-		item.save()
 
 		# serials typed on the draft row do not exist yet — they are created at
 		# the receipt's submission, which Block holds until the inspection exists
@@ -2288,20 +2349,19 @@ class TestQualityQuarantine(ERPNextTestSuite):
 		self.assertEqual(frappe.db.get_value("Serial No", "QC-TYPED-001", "warehouse"), REAL_WH)
 
 	def test_block_receipt_reconciles_typed_batches(self):
-		from erpnext.stock.doctype.item_quality_trigger.test_item_quality_trigger import trigger_row
 		from erpnext.stock.doctype.purchase_receipt.test_purchase_receipt import make_purchase_receipt
 
 		frappe.db.set_single_value("Stock Settings", "use_serial_batch_fields", 1)
 		item = make_item(properties={"is_stock_item": 1, "has_batch_no": 1})
-		item.append(
-			"quality_triggers",
-			trigger_row(
-				document_type="Purchase Receipt",
-				warehouse_role=None,
-				quality_control_mode="Block",
-			),
+		make_quality_trigger(
+			item_code=item.name,
+			events=[
+				{
+					"document_type": "Purchase Receipt",
+					"action": "Block",
+				}
+			],
 		)
-		item.save()
 		batch_one = (
 			frappe.get_doc({"doctype": "Batch", "item": item.name, "batch_id": item.name + "-B1"})
 			.insert()
@@ -2364,20 +2424,19 @@ class TestQualityQuarantine(ERPNextTestSuite):
 		self.assertEqual(receipt.docstatus, 1)
 
 	def test_serialized_verdict_must_name_its_sample(self):
-		from erpnext.stock.doctype.item_quality_trigger.test_item_quality_trigger import trigger_row
 		from erpnext.stock.doctype.purchase_receipt.test_purchase_receipt import make_purchase_receipt
 
 		frappe.db.set_single_value("Stock Settings", "use_serial_batch_fields", 1)
 		item = make_item(properties={"is_stock_item": 1, "has_serial_no": 1})
-		item.append(
-			"quality_triggers",
-			trigger_row(
-				document_type="Purchase Receipt",
-				warehouse_role=None,
-				quality_control_mode="Block",
-			),
+		make_quality_trigger(
+			item_code=item.name,
+			events=[
+				{
+					"document_type": "Purchase Receipt",
+					"action": "Block",
+				}
+			],
 		)
-		item.save()
 
 		receipt = make_purchase_receipt(
 			item_code=item.name, qty=2, warehouse=REAL_WH, rate=100, do_not_submit=True
@@ -2419,20 +2478,19 @@ class TestQualityQuarantine(ERPNextTestSuite):
 		self.assertEqual(receipt.docstatus, 1)
 
 	def test_batch_sample_cannot_exceed_the_rows_batch_qty(self):
-		from erpnext.stock.doctype.item_quality_trigger.test_item_quality_trigger import trigger_row
-
 		frappe.db.set_single_value("Stock Settings", "use_serial_batch_fields", 0)
 		item = make_item(properties={"is_stock_item": 1, "has_batch_no": 1})
-		item.append(
-			"quality_triggers",
-			trigger_row(
-				document_type="Stock Entry",
-				stock_entry_type="Material Issue",
-				warehouse_role="Outbound",
-				quality_control_mode="Block",
-			),
+		make_quality_trigger(
+			item_code=item.name,
+			events=[
+				{
+					"document_type": "Stock Entry",
+					"stock_entry_type": "Material Issue",
+					"direction": "Outbound",
+					"action": "Block",
+				}
+			],
 		)
-		item.save()
 
 		def receive(batch_id):
 			batch = frappe.get_doc({"doctype": "Batch", "item": item.name, "batch_id": batch_id}).insert(
@@ -2509,19 +2567,18 @@ class TestQualityQuarantine(ERPNextTestSuite):
 		self.assertEqual(issue.docstatus, 1)
 
 	def test_unborn_identity_is_cleared_off_the_inspection(self):
-		from erpnext.stock.doctype.item_quality_trigger.test_item_quality_trigger import trigger_row
 		from erpnext.stock.doctype.purchase_receipt.test_purchase_receipt import make_purchase_receipt
 
 		item = make_item(properties={"is_stock_item": 1, "has_batch_no": 1})
-		item.append(
-			"quality_triggers",
-			trigger_row(
-				document_type="Purchase Receipt",
-				warehouse_role=None,
-				quality_control_mode="Block",
-			),
+		make_quality_trigger(
+			item_code=item.name,
+			events=[
+				{
+					"document_type": "Purchase Receipt",
+					"action": "Block",
+				}
+			],
 		)
-		item.save()
 		stray = (
 			frappe.get_doc({"doctype": "Batch", "item": item.name, "batch_id": item.name + "-STRAY"})
 			.insert()
@@ -2598,22 +2655,22 @@ class TestQualityQuarantine(ERPNextTestSuite):
 	def test_customer_return_is_quarantined_and_released(self):
 		from erpnext.controllers.sales_and_purchase_return import make_return_doc
 		from erpnext.stock.doctype.delivery_note.test_delivery_note import create_delivery_note
-		from erpnext.stock.doctype.item_quality_trigger.test_item_quality_trigger import trigger_row
 
 		qc = make_qc_warehouse("_Test QC Sales Return WH")
 		store = make_warehouse("_Test QC Sales Return Store", quality_warehouse=qc)
 
 		# returned goods must be re-inspected before they re-enter the store
 		item = make_item(properties={"is_stock_item": 1})
-		item.append(
-			"quality_triggers",
-			trigger_row(
-				document_type="Delivery Note",
-				warehouse_role="Inbound",
-				quality_control_mode="Quarantine",
-			),
+		make_quality_trigger(
+			item_code=item.name,
+			events=[
+				{
+					"document_type": "Delivery Note",
+					"direction": "Inbound",
+					"action": "Quarantine",
+				}
+			],
 		)
-		item.save()
 
 		make_stock_entry(item_code=item.name, qty=5, to_warehouse=store, purpose="Material Receipt", rate=100)
 		delivery = create_delivery_note(item_code=item.name, warehouse=store, qty=5)
@@ -2660,22 +2717,22 @@ class TestQualityQuarantine(ERPNextTestSuite):
 		self.assertEqual(frappe.db.get_value("Quality Control Lot", lot, "returned_qty"), 0)
 
 	def test_each_quantity_inspection_sheds_lurking_readings(self):
-		from erpnext.stock.doctype.item_quality_trigger.test_item_quality_trigger import trigger_row
-
 		qc = make_qc_warehouse("_Test QC Lurking WH")
 		store = make_qc_store(qc)
 		item = make_item(properties={"is_stock_item": 1})
-		item.append(
-			"quality_triggers",
-			trigger_row(
-				document_type="Stock Entry",
-				warehouse_role="Inbound",
-				quality_control_mode="Quarantine",
-				inspection_basis="Each Quantity",
-				applicable_warehouse=store,
-			),
+		make_quality_trigger(
+			item_code=item.name,
+			events=[
+				{
+					"document_type": "Stock Entry",
+					"stock_entry_type": "Material Receipt",
+					"direction": "Inbound",
+					"action": "Quarantine",
+				}
+			],
+			warehouse=qc,
+			inspection_basis="Each Quantity",
 		)
-		item.save()
 		se = make_stock_entry(
 			item_code=item.name, qty=1, to_warehouse=store, purpose="Material Receipt", rate=100
 		)
@@ -2702,24 +2759,24 @@ class TestQualityQuarantine(ERPNextTestSuite):
 		self.assertEqual(inspection.readings, [])
 
 	def test_a_lot_sees_only_its_own_rows_serials(self):
-		from erpnext.stock.doctype.item_quality_trigger.test_item_quality_trigger import trigger_row
-
 		qc = make_qc_warehouse("_Test QC Row Scope WH")
 		store = make_qc_store(qc)
 		item = make_item(
 			properties={"is_stock_item": 1, "has_serial_no": 1, "serial_no_series": "QCRS.#####"}
 		)
-		item.append(
-			"quality_triggers",
-			trigger_row(
-				document_type="Stock Entry",
-				warehouse_role="Inbound",
-				quality_control_mode="Quarantine",
-				inspection_basis="Each Quantity",
-				applicable_warehouse=store,
-			),
+		make_quality_trigger(
+			item_code=item.name,
+			events=[
+				{
+					"document_type": "Stock Entry",
+					"stock_entry_type": "Material Receipt",
+					"direction": "Inbound",
+					"action": "Quarantine",
+				}
+			],
+			warehouse=qc,
+			inspection_basis="Each Quantity",
 		)
-		item.save()
 
 		template = frappe.get_doc(
 			{
@@ -2819,24 +2876,24 @@ class TestQualityQuarantine(ERPNextTestSuite):
 
 	@ERPNextTestSuite.change_settings("Stock Settings", {"disable_automatic_quality_control_release": 1})
 	def test_populated_units_carry_the_lot_serials(self):
-		from erpnext.stock.doctype.item_quality_trigger.test_item_quality_trigger import trigger_row
-
 		qc = make_qc_warehouse("_Test QC Unit Serials WH")
 		store = make_qc_store(qc)
 		item = make_item(
 			properties={"is_stock_item": 1, "has_serial_no": 1, "serial_no_series": "QCUS.#####"}
 		)
-		item.append(
-			"quality_triggers",
-			trigger_row(
-				document_type="Stock Entry",
-				warehouse_role="Inbound",
-				quality_control_mode="Quarantine",
-				inspection_basis="Each Quantity",
-				applicable_warehouse=store,
-			),
+		make_quality_trigger(
+			item_code=item.name,
+			events=[
+				{
+					"document_type": "Stock Entry",
+					"stock_entry_type": "Material Receipt",
+					"direction": "Inbound",
+					"action": "Quarantine",
+				}
+			],
+			warehouse=qc,
+			inspection_basis="Each Quantity",
 		)
-		item.save()
 
 		template = frappe.get_doc(
 			{
@@ -2899,7 +2956,6 @@ class TestQualityQuarantine(ERPNextTestSuite):
 	@ERPNextTestSuite.change_settings("Stock Settings", {"disable_automatic_quality_control_release": 1})
 	def test_receipt_return_prefilled_with_rejected_details(self):
 		from erpnext.controllers.sales_and_purchase_return import make_return_doc
-		from erpnext.stock.doctype.item_quality_trigger.test_item_quality_trigger import trigger_row
 		from erpnext.stock.doctype.purchase_receipt.test_purchase_receipt import make_purchase_receipt
 
 		frappe.db.set_single_value("Stock Settings", "use_serial_batch_fields", 1)
@@ -2908,17 +2964,17 @@ class TestQualityQuarantine(ERPNextTestSuite):
 		item = make_item(
 			properties={"is_stock_item": 1, "has_serial_no": 1, "serial_no_series": "QCPF.#####"}
 		)
-		item.append(
-			"quality_triggers",
-			trigger_row(
-				document_type="Purchase Receipt",
-				warehouse_role=None,
-				quality_control_mode="Quarantine",
-				inspection_basis="Each Quantity",
-				applicable_warehouse=store,
-			),
+		make_quality_trigger(
+			item_code=item.name,
+			events=[
+				{
+					"document_type": "Purchase Receipt",
+					"action": "Quarantine",
+				}
+			],
+			warehouse=qc,
+			inspection_basis="Each Quantity",
 		)
-		item.save()
 
 		receipt = make_purchase_receipt(item_code=item.name, qty=3, warehouse=store, rate=100)
 		lot = quality_control_lots_for(receipt.name, "Purchase Receipt")[0].name
@@ -2946,21 +3002,20 @@ class TestQualityQuarantine(ERPNextTestSuite):
 
 	def test_block_flow_return_prefilled_with_rejected_count(self):
 		from erpnext.controllers.sales_and_purchase_return import make_return_doc
-		from erpnext.stock.doctype.item_quality_trigger.test_item_quality_trigger import trigger_row
 		from erpnext.stock.doctype.purchase_receipt.test_purchase_receipt import make_purchase_receipt
 
 		# Block holds the document, not the stock: the receipt lands in the store
 		item = make_item(properties={"is_stock_item": 1})
-		item.append(
-			"quality_triggers",
-			trigger_row(
-				document_type="Purchase Receipt",
-				warehouse_role=None,
-				quality_control_mode="Block",
-				inspection_basis="Each Quantity",
-			),
+		make_quality_trigger(
+			item_code=item.name,
+			events=[
+				{
+					"document_type": "Purchase Receipt",
+					"action": "Block",
+				}
+			],
+			inspection_basis="Each Quantity",
 		)
-		item.save()
 
 		receipt = make_purchase_receipt(
 			item_code=item.name, qty=3, warehouse=REAL_WH, rate=100, do_not_submit=True
@@ -2991,19 +3046,18 @@ class TestQualityQuarantine(ERPNextTestSuite):
 		self.assertEqual(return_doc.items[0].qty, -1)
 
 	def test_wholly_rejected_verdict_is_received_as_rejected_only(self):
-		from erpnext.stock.doctype.item_quality_trigger.test_item_quality_trigger import trigger_row
 		from erpnext.stock.doctype.purchase_receipt.test_purchase_receipt import make_purchase_receipt
 
 		item = make_item(properties={"is_stock_item": 1})
-		item.append(
-			"quality_triggers",
-			trigger_row(
-				document_type="Purchase Receipt",
-				warehouse_role=None,
-				quality_control_mode="Block",
-			),
+		make_quality_trigger(
+			item_code=item.name,
+			events=[
+				{
+					"document_type": "Purchase Receipt",
+					"action": "Block",
+				}
+			],
 		)
-		item.save()
 
 		receipt = make_purchase_receipt(
 			item_code=item.name, qty=2, warehouse=REAL_WH, rate=100, do_not_submit=True
@@ -3041,21 +3095,20 @@ class TestQualityQuarantine(ERPNextTestSuite):
 		self.assertEqual(receipt.docstatus, 1)
 
 	def test_inspection_outcome_proposes_the_document_split(self):
-		from erpnext.stock.doctype.item_quality_trigger.test_item_quality_trigger import trigger_row
 		from erpnext.stock.doctype.purchase_receipt.test_purchase_receipt import make_purchase_receipt
 		from erpnext.stock.services.quality_trigger_resolution import get_inspection_outcomes
 
 		item = make_item(properties={"is_stock_item": 1, "has_serial_no": 1})
-		item.append(
-			"quality_triggers",
-			trigger_row(
-				document_type="Purchase Receipt",
-				warehouse_role=None,
-				quality_control_mode="Block",
-				inspection_basis="Each Quantity",
-			),
+		make_quality_trigger(
+			item_code=item.name,
+			events=[
+				{
+					"document_type": "Purchase Receipt",
+					"action": "Block",
+				}
+			],
+			inspection_basis="Each Quantity",
 		)
-		item.save()
 
 		template = frappe.get_doc(
 			{
@@ -3160,22 +3213,21 @@ class TestQualityQuarantine(ERPNextTestSuite):
 
 	def test_return_books_against_its_own_receipts_lot(self):
 		from erpnext.controllers.sales_and_purchase_return import make_return_doc
-		from erpnext.stock.doctype.item_quality_trigger.test_item_quality_trigger import trigger_row
 		from erpnext.stock.doctype.purchase_receipt.test_purchase_receipt import make_purchase_receipt
 
 		qc = make_qc_warehouse("_Test QC Own Lot WH")
 		store = make_qc_store(qc)
 		item = make_item(properties={"is_stock_item": 1})
-		item.append(
-			"quality_triggers",
-			trigger_row(
-				document_type="Purchase Receipt",
-				warehouse_role=None,
-				quality_control_mode="Quarantine",
-				applicable_warehouse=store,
-			),
+		make_quality_trigger(
+			item_code=item.name,
+			events=[
+				{
+					"document_type": "Purchase Receipt",
+					"action": "Quarantine",
+				}
+			],
+			warehouse=qc,
 		)
-		item.save()
 
 		def receive_and_reject():
 			receipt = make_purchase_receipt(item_code=item.name, qty=2, warehouse=store, rate=100)
@@ -3225,21 +3277,21 @@ class TestQualityQuarantine(ERPNextTestSuite):
 
 	@ERPNextTestSuite.change_settings("Stock Settings", {"disable_automatic_quality_control_release": 1})
 	def test_each_quantity_refuses_fractional_quantities(self):
-		from erpnext.stock.doctype.item_quality_trigger.test_item_quality_trigger import trigger_row
-
 		qc = make_qc_warehouse("_Test QC Fractional WH")
 		store = make_qc_store(qc)
 		item_doc = make_item(properties={"is_stock_item": 1, "stock_uom": "Kg"})
-		item_doc.append(
-			"quality_triggers",
-			trigger_row(
-				document_type="Stock Entry",
-				warehouse_role="Inbound",
-				quality_control_mode="Quarantine",
-				applicable_warehouse=store,
-			),
+		make_quality_trigger(
+			item_code=item_doc.name,
+			events=[
+				{
+					"document_type": "Stock Entry",
+					"stock_entry_type": "Material Receipt",
+					"direction": "Inbound",
+					"action": "Quarantine",
+				}
+			],
+			warehouse=qc,
 		)
-		item_doc.save()
 		item = item_doc.name
 		se = make_stock_entry(
 			item_code=item, qty=2.5, to_warehouse=store, purpose="Material Receipt", rate=100
