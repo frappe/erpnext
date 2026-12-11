@@ -81,8 +81,9 @@ function holding(i) {
 	if (weight < 1 && busy)
 		return `${__(machine.verb)} · ${fmt(stage.output.planned_qty)} ${stage.output.uom}`;
 	if (weight < 1) return __("Empty");
+	const amount = `${fmt(Math.round(weight))} ${state.plan.weight_uom}`;
 	const item = busy ? __(machine.verb) : stage.output.item_name;
-	return `${item} · ${fmt(Math.round(weight))} ${state.plan.weight_uom}`;
+	return item ? `${item} · ${amount}` : amount;
 }
 
 const live = computed(() => {
