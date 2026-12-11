@@ -107,4 +107,4 @@ class PurchaseInvoiceItem(Document):
 
 
 def on_doctype_update():
-	frappe.db.add_index("Purchase Invoice Item", ["enable_deferred_expense", "service_start_date"])
+	frappe.db.add_index("Purchase Invoice Item", ["enable_deferred_expense", "service_end_date"])
