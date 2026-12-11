@@ -2932,6 +2932,7 @@ class BootStrapTestData:
 				"item_quality_inspection_parameter": [
 					{
 						"specification": "_Test Param",
+						"numeric": 1,
 						"doctype": "Item Quality Inspection Parameter",
 						"parentfield": "item_quality_inspection_parameter",
 					}
