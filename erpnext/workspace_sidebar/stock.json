@@ -331,6 +331,28 @@
    "collapsible": 1,
    "indent": 0,
    "keep_closed": 0,
+   "label": "Quality Trigger",
+   "link_to": "Quality Trigger",
+   "link_type": "DocType",
+   "show_arrow": 0,
+   "type": "Link"
+  },
+  {
+   "child": 1,
+   "collapsible": 1,
+   "indent": 0,
+   "keep_closed": 0,
+   "label": "Periodic Quality Check",
+   "link_to": "Periodic Quality Check",
+   "link_type": "DocType",
+   "show_arrow": 0,
+   "type": "Link"
+  },
+  {
+   "child": 1,
+   "collapsible": 1,
+   "indent": 0,
+   "keep_closed": 0,
    "label": "Delivery Trip",
    "link_to": "Delivery Trip",
    "link_type": "DocType",
@@ -625,7 +647,7 @@
    "type": "Link"
   }
  ],
- "modified": "2026-07-03 16:45:15.295668",
+ "modified": "2026-12-11 16:06:17.786810",
  "modified_by": "Administrator",
  "module": "Stock",
  "module_onboarding": "Stock Onboarding",

@@ -2,6 +2,18 @@
 // For license information, please see license.txt
 
 frappe.ui.form.on("Quality Trigger", {
+	setup(frm) {
+		// a Quality Control Release is the outcome of an inspection, not a movement that triggers one
+		frm.set_query("stock_entry_type", "events", () => ({
+			filters: { purpose: ["!=", "Quality Control Release"] },
+		}));
+		// quarantine and reject warehouses are reached by the release flow, not named by a rule
+		frm.set_query("warehouse", () => ({
+			filters: { is_group: 0, warehouse_type: ["not in", ["Quality", "Rejected"]] },
+		}));
+		frm.set_query("supplier", () => ({ filters: { disabled: 0 } }));
+		frm.set_query("customer", () => ({ filters: { disabled: 0 } }));
+	},
 	onload(frm) {
 		load_registry(frm);
 	},
