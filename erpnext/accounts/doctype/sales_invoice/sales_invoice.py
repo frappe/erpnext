@@ -1952,19 +1952,18 @@ class SalesInvoice(SellingController):
 
 	def make_pos_gl_entries(self, gl_entries):
 		if cint(self.is_pos):
-			skip_change_gl_entries = not cint(
-				frappe.db.get_single_value("Accounts Settings", "post_change_gl_entries")
-			)
+			change_payment = self.get_payment_to_net_change_from()
 
 			for payment_mode in self.payments:
-				if skip_change_gl_entries and payment_mode.account == self.account_for_change_amount:
-					payment_mode.base_amount -= flt(self.base_change_amount)
+				base_amount = payment_mode.base_amount
+				if payment_mode is change_payment:
+					base_amount -= flt(self.base_change_amount)
 
 				against_voucher = self.name
 				if self.is_return and self.return_against and not self.update_outstanding_for_self:
 					against_voucher = self.return_against
 
-				if payment_mode.base_amount:
+				if base_amount:
 					# POS, make payment entries
 					gl_entries.append(
 						self.get_gl_dict(
@@ -1973,8 +1972,8 @@ class SalesInvoice(SellingController):
 								"party_type": "Customer",
 								"party": self.customer,
 								"against": payment_mode.account,
-								"credit": payment_mode.base_amount,
-								"credit_in_account_currency": payment_mode.base_amount
+								"credit": base_amount,
+								"credit_in_account_currency": base_amount
 								if self.party_account_currency == self.company_currency
 								else payment_mode.amount,
 								"credit_in_transaction_currency": payment_mode.amount,
@@ -1993,8 +1992,8 @@ class SalesInvoice(SellingController):
 							{
 								"account": payment_mode.account,
 								"against": self.customer,
-								"debit": payment_mode.base_amount,
-								"debit_in_account_currency": payment_mode.base_amount
+								"debit": base_amount,
+								"debit_in_account_currency": base_amount
 								if payment_mode_account_currency == self.company_currency
 								else payment_mode.amount,
 								"debit_in_transaction_currency": payment_mode.amount,
@@ -2005,8 +2004,17 @@ class SalesInvoice(SellingController):
 						)
 					)
 
-			if not skip_change_gl_entries:
+			if not change_payment:
 				self.make_gle_for_change_amount(gl_entries)
+
+	def get_payment_to_net_change_from(self):
+		if cint(frappe.db.get_single_value("Accounts Settings", "post_change_gl_entries")):
+			return None
+
+		return next(
+			(payment for payment in self.payments if payment.account == self.account_for_change_amount),
+			None,
+		)
 
 	def make_gle_for_change_amount(self, gl_entries):
 		if self.change_amount:
