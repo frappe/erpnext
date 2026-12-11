@@ -553,12 +553,17 @@ def update_asset_status_after_repair(asset: str) -> None:
 
 
 def check_asset_repair_access(company=None):
-	"""Both pickers below sit on the Asset Repair form, so that form is the boundary, not Purchase Invoice.
-
-	`company` is accepted so the call sites read the same as on develop, where it also narrows the
-	caller to their permitted companies. There is no Company Restriction on this branch.
-	"""
+	"""Both pickers below sit on the Asset Repair form, so that form is the boundary, not Purchase Invoice."""
 	frappe.has_permission("Asset Repair", throw=True)
+
+	if not isinstance(company, str) or not company:
+		return
+
+	from erpnext.stock.doctype.company_restriction.company_restriction import get_allowed_companies
+
+	allowed_companies = get_allowed_companies(frappe.session.user, "Asset Repair")
+	if allowed_companies and company not in allowed_companies:
+		frappe.throw(_("Not permitted for {0}").format(company), frappe.PermissionError)
 
 
 @frappe.whitelist()
