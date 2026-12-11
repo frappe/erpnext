@@ -13,6 +13,7 @@ from frappe import _
 from frappe.query_builder.functions import IfNull
 from frappe.utils import flt, get_link_to_form
 
+from erpnext.stock.services.quality_scope import inspection_template_for
 from erpnext.stock.services.quality_trigger_resolution import (
 	INBOUND,
 	movements_of,
@@ -118,16 +119,14 @@ def _redirect_draft_bundle(row, quality_warehouse):
 def get_inbound_warehouse_field(doc):
 	return "t_warehouse" if doc.doctype == "Stock Entry" else "warehouse"
 
-
-def validate_quality_warehouse_usage(doc):
-	"""Refuse an inbound Quality Control warehouse that routing did not pick.
-
-	Routing fills it in on submit, so a draft names one only on a due re-test
-	transfer. An amended document gets its store warehouse back and is routed
-	again.
+	Allowed inbound movements: those whose trigger resolves to Quarantine (the
+	routed flow, or a direct receipt of a quarantine-triggered item) and the
+	scheduler's re-test transfer, which carries its Periodic Quality Check.
+	Anything else — parking ordinary stock in quarantine — is refused: it would
+	sit locked behind the exit guard with no inspection path to release it.
 	"""
 	points = {(id(point.row), point.direction): point for point in resolve_inspection_points(doc)}
-	retest_items = {}
+	periodic_check = doc.get("periodic_quality_check") if doc.doctype == "Stock Entry" else None
 
 	for row, role, warehouse in movements_of(doc):
 		if role != INBOUND or not is_quality_warehouse(warehouse):
@@ -137,17 +136,16 @@ def validate_quality_warehouse_usage(doc):
 		if point and point.action == "Quarantine":
 			continue
 
-		store = doc.get("amended_from") and get_store_warehouse(warehouse)
-		if store:
-			row.set(get_inbound_warehouse_field(doc), store)
-			_redirect_draft_bundle(row, store)
+		item_code = row.get("item_code")
+		if periodic_check and _is_periodic_check_of(item_code, periodic_check):
 			continue
 
 		frappe.throw(
 			_(
-				"Row #{0}: {1} is a Quality Control warehouse. Select the store warehouse instead: "
-				"stock that needs quarantine is moved to its Quality Control warehouse on submit."
-			).format(row.idx, get_link_to_form("Warehouse", warehouse)),
+				"Row #{0}: {1} is a Quality Control warehouse — it only receives stock that "
+				"requires quarantine. Item {2} has no Quarantine trigger or Periodic Quality "
+				"Check for this movement; receive it into a normal warehouse instead."
+			).format(row.idx, get_link_to_form("Warehouse", warehouse), get_link_to_form("Item", item_code)),
 			title=_("Quality Control Warehouse"),
 		)
 
@@ -316,11 +314,17 @@ def block_stock_reconciliation_on_quality_warehouse(doc, method=None):
 			)
 
 
+def _is_periodic_check_of(item_code, check_name):
+	from erpnext.stock.services.quality_retest import get_periodic_check
+
+	check = get_periodic_check(item_code)
+	return bool(check and check.name == check_name)
+
+
 def create_quality_control_lots(doc, method=None):
 	"""Mint a Quality Control Lot for each item moving into a Quality warehouse on this document."""
-	from erpnext.stock.services.quality_retest import get_retest_trigger
-
 	points_by_row = {id(point.row): point for point in resolve_inspection_points(doc)}
+	periodic_check = doc.get("periodic_quality_check") if doc.doctype == "Stock Entry" else None
 
 	for row, role, warehouse in movements_of(doc):
 		if role != INBOUND or not is_quality_warehouse(warehouse):
@@ -362,17 +366,20 @@ def create_quality_control_lots(doc, method=None):
 		if not batch_qty_map:
 			batch_qty_map = {None: received_qty}
 
-		# carry the inspection template/basis from the trigger that caused the
-		# quarantine; periodic re-test transfers fall back to the re-test trigger
+		# a re-test transfer exists only for its check, so the check decides the
+		# inspection even when a Quarantine trigger also matches the movement
 		point = points_by_row.get(id(row))
-		template = point.inspection_template if point else None
-		basis = point.inspection_basis if point else None
-		quality_trigger = point.quality_trigger if point else None
-		if not template:
-			retest_trigger = get_retest_trigger(row.get("item_code"))
-			if retest_trigger:
-				template = retest_trigger.inspection_template
-				basis = retest_trigger.inspection_basis
+		check = periodic_check
+		if check:
+			template = inspection_template_for(
+				frappe.get_cached_doc("Periodic Quality Check", check), row.get("item_code")
+			)
+			basis = "Sample"
+			quality_trigger = None
+		else:
+			template = point.inspection_template if point else None
+			basis = point.inspection_basis if point else None
+			quality_trigger = point.quality_trigger if point else None
 
 		for batch_no, batch_qty in batch_qty_map.items():
 			lot = frappe.get_doc(
@@ -389,6 +396,7 @@ def create_quality_control_lots(doc, method=None):
 					"source_posting_datetime": get_combine_datetime(doc.posting_date, doc.posting_time),
 					"inspection_template": template,
 					"quality_trigger": quality_trigger,
+					"periodic_quality_check": check,
 				}
 			)
 			if basis:
