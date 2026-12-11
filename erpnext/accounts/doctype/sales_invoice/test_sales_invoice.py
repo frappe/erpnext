@@ -1424,6 +1424,12 @@ class TestSalesInvoice(FrappeTestCase):
 
 	@change_settings("Accounts Settings", {"post_change_gl_entries": 0})
 	def test_pos_change_account_edited_after_submit(self):
+		from erpnext.accounts.doctype.repost_accounting_ledger.test_repost_accounting_ledger import (
+			update_repost_settings,
+		)
+
+		update_repost_settings()
+
 		petty_cash = create_account(
 			account_name="_Test Petty Cash",
 			parent_account="Cash In Hand - _TC",
