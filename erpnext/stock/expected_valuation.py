@@ -194,7 +194,8 @@ class QueuePool:
 
 	@property
 	def value(self) -> float:
-		return sum(qty * rate for qty, rate in self.layers)
+		# added up in order like the ledger's queue: sum() compensates and can round a half cent the other way
+		return reduce(operator.add, (qty * rate for qty, rate in self.layers), 0.0)
 
 	def receive(self, qty: float, rate: float) -> None:
 		self.last_rate = rate or self.last_rate
@@ -495,7 +496,7 @@ def value_ledger_entry(stock: ItemWarehouseStock, entry, details: "ValuationDeta
 		basis = BASIS_INCOMING_RATE
 
 	if abs(stock.qty) < details.qty_tolerance:
-		if abs(stock.carried_value + stock.value - value_before) >= details.value_tolerance:
+		if abs(stock.carried_value + (stock.value - value_before)) >= details.value_tolerance:
 			basis = f"{basis}, {BASIS_WRITE_OFF}" if basis != BASIS_WRITE_OFF else basis
 		stock.write_off_leftover_value()
 		stock.carried_value = 0.0
@@ -504,7 +505,7 @@ def value_ledger_entry(stock: ItemWarehouseStock, entry, details: "ValuationDeta
 		carry_moving_average_rate_from_rounded_value(stock)
 	else:
 		stock.carried_value = flt(
-			stock.carried_value + stock.value - value_before, details.currency_precision
+			stock.carried_value + (stock.value - value_before), details.currency_precision
 		)
 
 	return make_expected_values(stock, carried_value_before, basis, details.is_rated_by_queue(entry))
@@ -537,7 +538,7 @@ def value_adjustment_entry(stock: ItemWarehouseStock, entry, details: "Valuation
 			stock.carried_value = flt(stock.value, details.currency_precision)
 		else:
 			stock.carried_value = flt(
-				stock.carried_value + stock.value - value_before, details.currency_precision
+				stock.carried_value + (stock.value - value_before), details.currency_precision
 			)
 
 	carry_moving_average_rate_from_rounded_value(stock)

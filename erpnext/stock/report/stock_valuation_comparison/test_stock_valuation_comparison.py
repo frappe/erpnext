@@ -313,6 +313,17 @@ class TestStockValuationComparison(ERPNextTestSuite):
 		rows = self.run_report(item, tolerance=0)
 		self.assertEqual(rows, [], msg=frappe.as_json(rows))
 
+	def test_fifo_issue_at_a_half_cent_rounds_like_the_ledger(self):
+		item = make_item(properties={"is_stock_item": 1, "valuation_method": "FIFO", "stock_uom": "Kg"}).name
+
+		for qty, rate in ((4097.45, 154.1), (149.5, 107.39), (152.45, 202.85)):
+			make_stock_entry(item_code=item, target=WAREHOUSE, qty=qty, rate=rate)
+		for qty in (0.9, 0.25, 0.75, 0.25):
+			make_stock_entry(item_code=item, source=WAREHOUSE, qty=qty)
+
+		rows = self.run_report(item, tolerance=0)
+		self.assertEqual(rows, [], msg=frappe.as_json(rows))
+
 	def test_zero_tolerance_shows_every_difference(self):
 		item = make_item(properties={"is_stock_item": 1, "valuation_method": "FIFO"}).name
 
