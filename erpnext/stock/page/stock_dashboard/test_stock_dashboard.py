@@ -4,7 +4,11 @@ from frappe.permissions import add_user_permission
 from erpnext.manufacturing.doctype.bom.test_bom import make_user_with_roles
 from erpnext.stock.doctype.item.test_item import make_item
 from erpnext.stock.doctype.stock_entry.stock_entry_utils import make_stock_entry
-from erpnext.stock.page.stock_dashboard.stock_dashboard import get_below_reorder, get_dashboard
+from erpnext.stock.page.stock_dashboard.stock_dashboard import (
+	get_below_reorder,
+	get_dashboard,
+	get_valuation_differences,
+)
 from erpnext.tests.utils import ERPNextTestSuite
 
 
@@ -38,3 +42,24 @@ class TestStockDashboard(ERPNextTestSuite):
 
 		with self.set_user(user):
 			self.assertRaises(frappe.PermissionError, get_dashboard, "_Test Company")
+
+	def test_valuation_check_counts_item_warehouse_with_difference(self):
+		item = make_item(properties={"is_stock_item": 1}).name
+		entry = make_stock_entry(item_code=item, target="_Test Warehouse - _TC", qty=10, basic_rate=100)
+		user = make_user_with_roles("stock-dashboard-valuation@example.com", "Stock User", "Stock Manager")
+
+		with self.set_user(user):
+			before = get_valuation_differences("_Test Company")["item_warehouses"]
+			frappe.db.set_value(
+				"Stock Ledger Entry", {"voucher_no": entry.name, "item_code": item}, "stock_value", 900
+			)
+			after = get_valuation_differences("_Test Company")["item_warehouses"]
+
+		self.assertEqual(after, before + 1)
+
+	def test_valuation_check_needs_report_access(self):
+		user = make_user_with_roles("stock-dashboard-no-valuation@example.com", "Stock User")
+
+		with self.set_user(user):
+			self.assertFalse(get_dashboard("_Test Company")["health"]["valuation_comparison"])
+			self.assertRaises(frappe.PermissionError, get_valuation_differences, "_Test Company")

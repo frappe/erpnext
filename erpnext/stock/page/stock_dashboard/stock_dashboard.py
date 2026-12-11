@@ -1,10 +1,14 @@
 import frappe
+from frappe import _
 from frappe.query_builder import Case, DocType, Order
 from frappe.query_builder.functions import Coalesce, Count, IfNull, Sum
 from frappe.utils import add_days, flt, getdate
 
 import erpnext
 from erpnext.accounts.utils import get_stock_accounts, get_stock_and_account_balance
+from erpnext.stock.report.stock_valuation_comparison.stock_valuation_comparison import (
+	get_data as get_valuation_comparison,
+)
 from erpnext.utilities.dashboard_page import (
 	WEEK_CHOICES,
 	can_read,
@@ -15,6 +19,7 @@ from erpnext.utilities.dashboard_page import (
 )
 
 AGE_BUCKETS = (30, 60, 90)
+VALUATION_COMPARISON = "Stock Valuation Comparison"
 
 
 @frappe.whitelist(methods=["GET"])
@@ -56,6 +61,20 @@ def get_stock_account_difference(company: str) -> dict:
 
 	return {"perpetual_inventory": True, "difference": difference}
 
+
+
+@frappe.whitelist(methods=["GET"])
+def get_valuation_differences(company: str) -> dict:
+	check_company_access(company)
+	if not can_run_valuation_comparison():
+		frappe.throw(_("Not permitted"), frappe.PermissionError)
+
+	rows = get_valuation_comparison(frappe._dict(company=company))
+	return {"item_warehouses": len({(row.item_code, row.warehouse) for row in rows if row.has_difference})}
+
+
+def can_run_valuation_comparison() -> bool:
+	return can_read("Stock Ledger Entry") and frappe.get_cached_doc("Report", VALUATION_COMPARISON).is_permitted()
 
 def get_company_bins():
 	bin = DocType("Bin")
@@ -273,6 +292,7 @@ def get_ledger_health(company: str) -> dict:
 	return {
 		"negative_stock": negative[0][0],
 		"reposting": get_reposting_status(company) if can_read("Repost Item Valuation") else None,
+		"valuation_comparison": can_run_valuation_comparison(),
 	}
 
 

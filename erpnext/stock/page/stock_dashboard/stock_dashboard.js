@@ -239,7 +239,7 @@ erpnext.StockDashboard = class StockDashboard {
 			title: __("Ledger Health"),
 			subtitle: __("Checks that keep stock values right"),
 		});
-		const { reposting, negative_stock } = this.data.health;
+		const { reposting, negative_stock, valuation_comparison } = this.data.health;
 		if (reposting) this.render_reposting($panel, reposting);
 		this.health_row($panel, {
 			icon: "circle-minus",
@@ -250,6 +250,7 @@ erpnext.StockDashboard = class StockDashboard {
 				: { label: __("Clear"), theme: "green" },
 		});
 		this.render_account_check($panel);
+		if (valuation_comparison) this.render_valuation_check($panel);
 	}
 
 	render_reposting($panel, reposting) {
@@ -274,42 +275,66 @@ erpnext.StockDashboard = class StockDashboard {
 	}
 
 	render_account_check($panel) {
-		const $row = this.health_row($panel, {
+		this.render_check($panel, {
 			icon: "scale",
 			label: __("Stock and Account Value"),
 			detail: __("Compares stock value with the stock accounts"),
-			action: frappe.ui.button({
-				label: __("Check"),
-				size: "sm",
-				onclick: () => this.check_accounts($row),
+			method: "get_stock_account_difference",
+			report: "Stock and Account Value Comparison",
+			summarize: (result) => ({
+				matched: Math.abs(result.difference) < 1,
+				detail: result.perpetual_inventory
+					? __("Difference {0}", [this.d.money(result.difference)])
+					: __("Perpetual inventory is off"),
 			}),
 		});
 	}
 
-	async check_accounts($row) {
-		$row.find(".ed-health-action")
-			.empty()
-			.append(frappe.ui.skeleton({ width: "64px", height: "20px" }));
-		const result = await frappe.xcall(
-			"erpnext.stock.page.stock_dashboard.stock_dashboard.get_stock_account_difference",
-			{ company: this.d.company },
-			"GET"
-		);
-		const matched = Math.abs(result.difference) < 1;
-		$row.find(".ed-health-detail").text(
-			result.perpetual_inventory
-				? __("Difference {0}", [this.d.money(result.difference)])
-				: __("Perpetual inventory is off")
-		);
-		$row.find(".ed-health-action")
-			.empty()
-			.append(
+	render_valuation_check($panel) {
+		this.render_check($panel, {
+			icon: "calculator",
+			label: __("Stock Valuation"),
+			detail: __("Replays the stock ledger to find valuation differences"),
+			method: "get_valuation_differences",
+			report: "Stock Valuation Comparison",
+			summarize: (result) => ({
+				matched: !result.item_warehouses,
+				detail: __("{0} item and warehouse pairs", [result.item_warehouses]),
+			}),
+		});
+	}
+
+	render_check($panel, check) {
+		const button = frappe.ui.button({
+			label: __("Check"),
+			size: "sm",
+			onclick: () => this.run_check($row, button, check),
+		});
+		const $row = this.health_row($panel, { ...check, action: button });
+	}
+
+	async run_check($row, button, { method, report, summarize }) {
+		const $action = $row.find(".ed-health-action");
+		button.detach();
+		$action.append(frappe.ui.skeleton({ width: "64px", height: "20px" }));
+		try {
+			const result = await frappe.xcall(
+				`erpnext.stock.page.stock_dashboard.stock_dashboard.${method}`,
+				{ company: this.d.company },
+				"GET"
+			);
+			const { matched, detail } = summarize(result);
+			$row.find(".ed-health-detail").text(detail);
+			$action.empty().append(
 				frappe.ui.badge({
 					label: matched ? __("Matched") : __("Mismatch"),
 					theme: matched ? "green" : "red",
 				}),
-				this.d.report_button(__("Report"), "Stock and Account Value Comparison")
+				this.d.report_button(__("Report"), report)
 			);
+		} catch {
+			$action.empty().append(button);
+		}
 	}
 
 	health_row($panel, { icon, label, detail, badge, action, onclick }) {
