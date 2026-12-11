@@ -138,6 +138,8 @@
   "column_break_vipt",
   "customer_code",
   "quality_tab",
+  "quality_inspection_template",
+  "quality_checks_html",
   "quality_triggers",
   "pricing_tab",
   "item_prices_column",
@@ -800,6 +802,18 @@
    "options": "Item Tax"
   },
   {
+   "fieldname": "quality_inspection_template",
+   "fieldtype": "Link",
+   "label": "Quality Inspection Template",
+   "options": "Quality Inspection Template",
+   "print_hide": 1
+  },
+  {
+   "fieldname": "quality_checks_html",
+   "fieldtype": "HTML",
+   "label": "Quality Checks"
+  },
+  {
    "fieldname": "quality_triggers",
    "fieldtype": "Table",
    "label": "Quality Triggers",
@@ -1114,7 +1128,7 @@
  "image_field": "image",
  "links": [],
  "make_attachments_public": 1,
- "modified": "2026-12-11 19:50:00.000000",
+ "modified": "2026-12-15 15:45:16.517807",
  "modified_by": "Administrator",
  "module": "Stock",
  "name": "Item",

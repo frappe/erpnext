@@ -22,6 +22,7 @@
   "sec_break_taxes",
   "taxes",
   "sec_break_quality",
+  "quality_checks_html",
   "quality_triggers",
   "lft",
   "old_parent",
@@ -105,6 +106,11 @@
    "label": "Quality"
   },
   {
+   "fieldname": "quality_checks_html",
+   "fieldtype": "HTML",
+   "label": "Quality Checks"
+  },
+  {
    "fieldname": "quality_triggers",
    "fieldtype": "Table",
    "label": "Quality Triggers",
@@ -152,7 +158,7 @@
  "is_tree": 1,
  "links": [],
  "max_attachments": 3,
- "modified": "2025-12-02 13:58:30.018021",
+ "modified": "2026-12-11 15:22:49.263154",
  "modified_by": "Administrator",
  "module": "Setup",
  "name": "Item Group",

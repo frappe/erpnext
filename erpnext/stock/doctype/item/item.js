@@ -224,6 +224,8 @@ frappe.ui.form.on("Item", {
 
 		frm.toggle_display("disabled", true);
 
+		erpnext.utils.render_quality_checks(frm);
+
 		if (frm.doc.is_stock_item) {
 			frm.add_custom_button(
 				__("Stock Balance"),
