@@ -12,7 +12,6 @@ from frappe.utils.caching import request_cache
 
 import erpnext
 from erpnext.accounts.default_accounts import (
-	COST_OF_GOODS_SOLD,
 	ROUND_OFF,
 	ROUND_OFF_FOR_OPENING,
 	get_default_account,
@@ -619,10 +618,6 @@ def get_round_off_account_and_cost_center(company, voucher_type, voucher_no, use
 	round_off_cost_center = frappe.get_cached_value("Company", company, "round_off_cost_center")
 	round_off_for_opening = get_default_account(company, ROUND_OFF_FOR_OPENING)
 	round_off_account = get_default_account(company, ROUND_OFF)
-
-	# Use expense account as fallback
-	if not round_off_account:
-		round_off_account = get_default_account(company, COST_OF_GOODS_SOLD)
 
 	meta = frappe.get_meta(voucher_type)
 

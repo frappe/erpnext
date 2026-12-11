@@ -579,6 +579,7 @@ class Company(NestedSet):
 
 		frappe.local.flags.ignore_root_company_validation = True
 		create_charts(self.name, self.chart_of_accounts, self.existing_company)
+		self.create_round_off_account()
 
 		self.db_set(
 			"default_receivable_account",
@@ -591,6 +592,37 @@ class Company(NestedSet):
 			"default_payable_account",
 			frappe.db.get_value("Account", {"company": self.name, "account_type": "Payable", "is_group": 0}),
 		)
+
+	def create_round_off_account(self):
+		"""Add a Round Off account under the expense root when the chart has none."""
+		if frappe.db.exists("Account", {"company": self.name, "account_type": "Round Off"}):
+			return
+
+		expense_root = frappe.db.get_value(
+			"Account",
+			{
+				"company": self.name,
+				"root_type": "Expense",
+				"is_group": 1,
+				"parent_account": ["is", "not set"],
+			},
+			order_by="lft",
+		)
+		if not expense_root:
+			return
+
+		account = frappe.get_doc(
+			{
+				"doctype": "Account",
+				"account_name": _("Round Off"),
+				"company": self.name,
+				"parent_account": expense_root,
+				"account_type": "Round Off",
+				"account_currency": self.default_currency,
+			}
+		)
+		account.flags.ignore_permissions = True
+		account.insert()
 
 	def create_default_departments(self):
 		root = get_root_of("Department") or "All Departments"
