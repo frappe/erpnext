@@ -1311,7 +1311,8 @@
    "fieldtype": "Link",
    "label": "Inter Company Invoice Reference",
    "options": "Purchase Invoice",
-   "read_only": 1
+   "read_only": 1,
+   "search_index": 1
   },
   {
    "fieldname": "customer_group",
@@ -1636,7 +1637,11 @@
  "icon": "receipt-text",
  "is_submittable": 1,
  "links": [],
+<<<<<<< HEAD
  "modified": "2026-09-29 14:00:00.000000",
+=======
+ "modified": "2026-12-11 13:00:00.000000",
+>>>>>>> 4a76f79 (fix: index inter-company reference fields)
  "modified_by": "Administrator",
  "module": "Accounts",
  "name": "POS Invoice",
