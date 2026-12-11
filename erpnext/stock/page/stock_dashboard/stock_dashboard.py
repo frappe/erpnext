@@ -33,6 +33,7 @@ def get_dashboard(company: str, weeks: int | str = 13) -> dict:
 	return {
 		"currency": frappe.get_cached_value("Company", company, "default_currency"),
 		"stock_value": stock_value,
+		"stock_qty": get_stock_qty(company),
 		"perpetual_inventory": erpnext.is_perpetual_inventory_enabled(company),
 		"trend": get_stock_trend(company, stock_value, ranges) if ledger else None,
 		"by_warehouse": get_top_rows(get_value_by_warehouse(company), "warehouse", "value", 5),
@@ -62,7 +63,6 @@ def get_stock_account_difference(company: str) -> dict:
 	return {"perpetual_inventory": True, "difference": difference}
 
 
-
 @frappe.whitelist(methods=["GET"])
 def get_valuation_differences(company: str) -> dict:
 	check_company_access(company)
@@ -74,7 +74,11 @@ def get_valuation_differences(company: str) -> dict:
 
 
 def can_run_valuation_comparison() -> bool:
-	return can_read("Stock Ledger Entry") and frappe.get_cached_doc("Report", VALUATION_COMPARISON).is_permitted()
+	return (
+		can_read("Stock Ledger Entry")
+		and frappe.get_cached_doc("Report", VALUATION_COMPARISON).is_permitted()
+	)
+
 
 def get_company_bins():
 	bin = DocType("Bin")
@@ -86,6 +90,17 @@ def get_stock_value(company: str) -> float:
 	bin, warehouse, query = get_company_bins()
 	result = query.select(Sum(bin.stock_value)).where(warehouse.company == company).run()
 	return flt(result[0][0])
+
+
+def get_stock_qty(company: str) -> dict:
+	bin, warehouse, query = get_company_bins()
+	in_stock = Case().when(bin.actual_qty > 0, bin.item_code)
+	result = (
+		query.select(Sum(bin.actual_qty), Count(in_stock).distinct())
+		.where(warehouse.company == company)
+		.run()
+	)
+	return {"qty": flt(result[0][0]), "items": result[0][1]}
 
 
 def get_value_by_warehouse(company: str) -> list[dict]:

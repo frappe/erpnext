@@ -10,7 +10,12 @@ erpnext.StockDashboard = class StockDashboard {
 	static get range() {
 		return erpnext.DashboardPage.week_range();
 	}
-	static card_labels = [__("Stock Value"), __("Received"), __("Issued"), __("Not Moved in 90 Days")];
+	static card_labels = [
+		__("Stock Value & Qty"),
+		__("Received"),
+		__("Issued"),
+		__("Not Moved in 90 Days"),
+	];
 
 	constructor(dashboard) {
 		this.d = dashboard;
@@ -39,19 +44,16 @@ erpnext.StockDashboard = class StockDashboard {
 	}
 
 	render_cards() {
-		const { trend, stock_value, ageing } = this.data;
+		const { trend, stock_value, stock_qty, ageing } = this.data;
 		const total = (key) => (trend ? trend.reduce((sum, row) => sum + row[key], 0) : null);
-		const first = trend?.[0]?.value;
 		const idle = ageing?.at(-1).value;
 		const weeks = this.d.range;
 
 		this.d.cards([
 			{
-				label: __("Stock Value"),
+				label: __("Stock Value & Qty"),
 				value: this.d.money(stock_value),
-				delta: first
-					? { value: ((stock_value - first) / first) * 100, suffix: __("over {0} weeks", [weeks]) }
-					: null,
+				caption: __("Qty {0} · {1} items", [this.d.total_quantity(stock_qty.qty), stock_qty.items]),
 			},
 			{
 				label: __("Received"),

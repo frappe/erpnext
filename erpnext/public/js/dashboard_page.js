@@ -224,6 +224,10 @@ erpnext.DashboardPage = class DashboardPage {
 		return format_number(value, null, Number.isInteger(flt(value)) ? 0 : undefined);
 	}
 
+	total_quantity(value) {
+		return Math.abs(flt(value)) >= 100 ? format_number(value, null, 0) : this.quantity(value);
+	}
+
 	money(value) {
 		return format_currency(flt(value), this.currency, 0);
 	}

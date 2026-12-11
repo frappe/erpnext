@@ -7,6 +7,7 @@ from erpnext.stock.doctype.stock_entry.stock_entry_utils import make_stock_entry
 from erpnext.stock.page.stock_dashboard.stock_dashboard import (
 	get_below_reorder,
 	get_dashboard,
+	get_stock_qty,
 	get_valuation_differences,
 )
 from erpnext.tests.utils import ERPNextTestSuite
@@ -63,3 +64,14 @@ class TestStockDashboard(ERPNextTestSuite):
 		with self.set_user(user):
 			self.assertFalse(get_dashboard("_Test Company")["health"]["valuation_comparison"])
 			self.assertRaises(frappe.PermissionError, get_valuation_differences, "_Test Company")
+
+	def test_stock_qty_adds_bin_qty_and_counts_items_in_stock(self):
+		before = get_stock_qty("_Test Company")
+		item = make_item(properties={"is_stock_item": 1}).name
+		make_stock_entry(item_code=item, target="_Test Warehouse - _TC", qty=7, basic_rate=100)
+		make_stock_entry(item_code=item, target="_Test Warehouse 1 - _TC", qty=5, basic_rate=100)
+
+		after = get_stock_qty("_Test Company")
+
+		self.assertEqual(after["qty"] - before["qty"], 12)
+		self.assertEqual(after["items"] - before["items"], 1)

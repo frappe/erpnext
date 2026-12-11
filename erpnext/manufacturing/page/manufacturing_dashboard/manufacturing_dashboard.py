@@ -58,10 +58,13 @@ def get_workstation_capacity() -> dict[str, float]:
 
 
 def get_weekly_output(company: str, ranges: list[tuple]) -> list[dict]:
-	weeks = [{"week": start, "produced": 0, "completed": 0, "on_time": 0} for start, _end in ranges]
+	weeks = [
+		{"week": start, "produced": 0, "produced_qty": 0, "completed": 0, "on_time": 0}
+		for start, _end in ranges
+	]
 	if can_read("Stock Entry"):
-		for row in get_produced_value(company, ranges[0][0]):
-			add_to_week(weeks, ranges, row.posting_date, produced=row.value)
+		for row in get_production(company, ranges[0][0]):
+			add_to_week(weeks, ranges, row.posting_date, produced=row.value, produced_qty=row.qty)
 
 	for row in get_completed_work_orders(company, ranges[0][0]):
 		add_to_week(weeks, ranges, row.day, completed=row.completed, on_time=row.on_time)
@@ -76,14 +79,14 @@ def add_to_week(weeks: list[dict], ranges: list[tuple], date, **values) -> None:
 		weeks[index][key] += flt(value)
 
 
-def get_produced_value(company: str, from_date) -> list[dict]:
+def get_production(company: str, from_date) -> list[dict]:
 	entry = DocType("Stock Entry")
 	detail = DocType("Stock Entry Detail")
 	return (
 		frappe.qb.from_(entry)
 		.join(detail)
 		.on(detail.parent == entry.name)
-		.select(entry.posting_date, Sum(detail.amount).as_("value"))
+		.select(entry.posting_date, Sum(detail.amount).as_("value"), Sum(detail.transfer_qty).as_("qty"))
 		.where(
 			(entry.posting_date >= from_date)
 			& (entry.purpose == "Manufacture")
