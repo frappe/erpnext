@@ -311,3 +311,52 @@ class TestWorkOrderStockReport(ERPNextTestSuite):
 		# a group holds no stock itself, so the selection must expand to its child warehouses
 		row = self.get_rows(wo.name, company="_Test Company", warehouse=[group])[rm_item]
 		self.assertEqual(row.ready_to_build, "Y")
+
+	def test_group_source_warehouse_counts_child_warehouse_stock(self):
+		from erpnext.stock.doctype.warehouse.test_warehouse import create_warehouse
+
+		rm_item = make_item(properties={"is_stock_item": 1, "valuation_rate": 10}).name
+		fg_item = make_item(properties={"is_stock_item": 1}).name
+		make_bom(item=fg_item, raw_materials=[rm_item], rm_qty=1)
+		group = create_warehouse("_Test WO Stock Report Source Group", properties={"is_group": 1})
+		child = create_warehouse("_Test WO Stock Report Source Child", properties={"parent_warehouse": group})
+		other = create_warehouse("_Test WO Stock Report Source Other", properties={"parent_warehouse": group})
+		for warehouse in (child, other):
+			test_stock_entry.make_stock_entry(item_code=rm_item, target=warehouse, qty=3, basic_rate=10)
+
+		wo = make_wo_order_test_record(production_item=fg_item, qty=5, source_warehouse=group)
+		self.assertEqual(wo.required_items[0].source_warehouse, group)
+
+		row = self.get_rows(wo.name)[rm_item]
+		self.assertEqual((row.buildable_qty, row.ready_to_build), (5, "Y"))
+		for warehouse in (child, other):
+			row = self.get_rows(wo.name, warehouse=[warehouse])[rm_item]
+			self.assertEqual((row.buildable_qty, row.ready_to_build), (3, "N"))
+
+	def test_negative_stock_in_one_warehouse_offsets_the_others(self):
+		from erpnext.manufacturing.report.work_order_stock_report.work_order_stock_report import (
+			allocate_stock,
+		)
+
+		for warehouses in (["A", "B"], ["B", "A"]):
+			stock = {("RM", "A"): 10.0, ("RM", "B"): -5.0}
+			available = [allocate_stock(stock, "RM", warehouses, 5) for _order in range(2)]
+			self.assertEqual(available, [5, 0])
+
+	def test_stock_summed_across_warehouses_is_rounded(self):
+		from erpnext.manufacturing.report.work_order_stock_report.work_order_stock_report import get_row
+
+		wo = frappe._dict(name="WO", qty=1, produced_qty=0, company="_Test Company")
+		item = frappe._dict(item_code="RM", source_warehouse="Group", required_qty=0.9)
+		# 0.7 + 0.2 is 0.8999999999999999 in floats
+		stock = {("RM", "A"): 0.7, ("RM", "B"): 0.2}
+		row = get_row(wo, item, {}, stock, {}, {"Group": ["A", "B"]})
+		self.assertEqual(row.ready_to_build, "Y")
+
+	def test_negative_stock_does_not_offset_material_in_wip(self):
+		from erpnext.manufacturing.report.work_order_stock_report.work_order_stock_report import get_row
+
+		wo = frappe._dict(name="WO", qty=5, produced_qty=0, company="_Test Company")
+		item = frappe._dict(item_code="RM", source_warehouse="A", required_qty=5, transferred_qty=5)
+		row = get_row(wo, item, {}, {("RM", "A"): -5.0}, {}, {"A": ["A"]})
+		self.assertEqual(row.ready_to_build, "Y")
