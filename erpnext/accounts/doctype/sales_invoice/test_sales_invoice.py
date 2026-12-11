@@ -6823,7 +6823,7 @@ class TestSalesInvoice(ERPNextTestSuite):
 			pos.append("payments", {"mode_of_payment": "Cash", "amount": 1000})
 			self.assertRaises(frappe.ValidationError, pos.insert)
 
-	def test_stand_alone_credit_note_valuation(self):
+	def test_stand_alone_credit_note_for_batch_without_history(self):
 		item_code = "_Test Item for Credit Note Valuation"
 		make_item_for_si(
 			item_code,
@@ -6834,31 +6834,63 @@ class TestSalesInvoice(ERPNextTestSuite):
 				"batch_number_series": "BATCH-TCNV.####",
 			},
 		)
+		batch_no = frappe.get_doc({"doctype": "Batch", "item": item_code}).insert().name
+
+		return_args = get_stand_alone_return_args(item_code, batch_no=batch_no)
+		# the selling rate is no cost, so the user gives one
+		self.assertRaisesRegex(frappe.ValidationError, "Valuation Rate", create_sales_invoice, **return_args)
+
+		si = create_sales_invoice(**return_args, incoming_rate=100)
+
+		incoming_rate = frappe.db.get_value(
+			"Stock Ledger Entry", {"voucher_type": "Sales Invoice", "voucher_no": si.name}, "incoming_rate"
+		)
+		self.assertEqual(incoming_rate, 100.0)
+
+	def test_stand_alone_credit_note_fifo_at_valuation_rate(self):
+		company = "_Test Company with perpetual inventory"
+		item_code = make_item_for_si(
+			"_Test Item for Credit Note FIFO Rate", {"valuation_method": "FIFO"}
+		).name
+		make_stock_entry(item_code=item_code, target="Stores - TCP1", company=company, qty=1, basic_rate=10)
+		make_stock_entry(item_code=item_code, target="Stores - TCP1", company=company, qty=1, basic_rate=20)
+
+		for qty in (-1, -2):
+			si = create_sales_invoice(**get_stand_alone_return_args(item_code, qty=qty), do_not_submit=1)
+			self.assertEqual(si.items[0].incoming_rate, 15)
+
+	def test_stand_alone_credit_note_keeps_entered_incoming_rate(self):
+		item_code = make_item_for_si("_Test Item for Credit Note Entered Rate").name
+		si = create_sales_invoice(
+			**get_stand_alone_return_args(item_code), incoming_rate=100, do_not_submit=1
+		)
+
+		si.items[0].qty = si.items[0].stock_qty = -1
+		si.save()
+		self.assertEqual(si.items[0].incoming_rate, 100)
+
+		si.items[0].warehouse = "Finished Goods - TCP1"
+		si.items[0].incoming_rate = 150
+		si.save()
+		self.assertEqual(si.items[0].incoming_rate, 150)
+
+	def test_sale_draft_turned_into_stand_alone_credit_note_takes_valuation_rate(self):
+		company = "_Test Company with perpetual inventory"
+		item_code = make_item_for_si(
+			"_Test Item for Credit Note From Sale", {"valuation_method": "FIFO"}
+		).name
+		make_stock_entry(item_code=item_code, target="Stores - TCP1", company=company, qty=1, basic_rate=10)
+		make_stock_entry(item_code=item_code, target="Stores - TCP1", company=company, qty=1, basic_rate=20)
 
 		si = create_sales_invoice(
-			item=item_code,
-			qty=-2,
-			rate=1200,
-			is_return=1,
-			update_stock=1,
+			**get_stand_alone_return_args(item_code, qty=1, is_return=0), do_not_submit=1
 		)
+		self.assertEqual(si.items[0].incoming_rate, 10)
 
-		stock_ledger_entry = frappe.db.get_value(
-			"Stock Ledger Entry",
-			{
-				"voucher_type": "Sales Invoice",
-				"voucher_no": si.name,
-				"item_code": item_code,
-				"warehouse": "_Test Warehouse - _TC",
-			},
-			["incoming_rate", "valuation_rate", "actual_qty as qty", "stock_value_difference"],
-			as_dict=True,
-		)
-
-		self.assertEqual(stock_ledger_entry.incoming_rate, 1200.0)
-		self.assertEqual(stock_ledger_entry.valuation_rate, 1200.0)
-		self.assertEqual(stock_ledger_entry.qty, 2.0)
-		self.assertEqual(stock_ledger_entry.stock_value_difference, 2400.0)
+		si.is_return = 1
+		si.items[0].qty = si.items[0].stock_qty = -1
+		si.save()
+		self.assertEqual(si.items[0].incoming_rate, 15)
 
 	def test_stand_alone_credit_note_zero_valuation(self):
 		item_code = "_Test Item for Credit Note Zero Valuation"
@@ -7304,6 +7336,23 @@ class TestSalesInvoice(ERPNextTestSuite):
 		self.assertEqual(rest.items[0].qty, 1)
 		rest.submit()
 		self.assertEqual(frappe.db.get_value("Sales Order", so.name, "per_billed"), 100)
+
+
+def get_stand_alone_return_args(item_code, **args):
+	return {
+		"company": "_Test Company with perpetual inventory",
+		"debit_to": "Debtors - TCP1",
+		"warehouse": "Stores - TCP1",
+		"income_account": "Sales - TCP1",
+		"expense_account": "Cost of Goods Sold - TCP1",
+		"cost_center": "Main - TCP1",
+		"item": item_code,
+		"qty": -2,
+		"rate": 1200,
+		"is_return": 1,
+		"update_stock": 1,
+		**args,
+	}
 
 
 def make_item_for_si(item_code, properties=None):

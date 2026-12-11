@@ -6702,6 +6702,51 @@ class TestDeliveryNote(ERPNextTestSuite):
 			frappe.db.set_value("Sales Person", sales_person, "enabled", 1)
 			frappe.db.set_value("Sales Person", other_sales_person, "enabled", 1)
 
+	def test_stand_alone_return_of_bundle_keeps_component_rate_on_repost(self):
+		component = make_item(properties={"is_stock_item": 1}).name
+		bundle = make_item(properties={"is_stock_item": 0}).name
+		make_product_bundle(bundle, [component])
+		make_stock_entry(item_code=component, target="_Test Warehouse - _TC", qty=5, basic_rate=55)
+
+		return_dn = create_delivery_note(item_code=bundle, qty=-2, rate=999, is_return=1)
+		repost_transaction(return_dn)
+
+		incoming_rate = frappe.db.get_value(
+			"Stock Ledger Entry",
+			{"voucher_no": return_dn.name, "item_code": component, "is_cancelled": 0},
+			"incoming_rate",
+		)
+		self.assertEqual(incoming_rate, 55)
+
+	def test_stand_alone_return_of_bundle_keeps_repeated_component_value_on_repost(self):
+		component = make_item(properties={"is_stock_item": 1}).name
+		bundle = make_item(properties={"is_stock_item": 0}).name
+		make_product_bundle(bundle, [component, component])
+
+		return_dn = create_delivery_note(item_code=bundle, qty=-1, rate=70, is_return=1, do_not_submit=True)
+		for packed_item, incoming_rate in zip(return_dn.packed_items, (40, 100), strict=True):
+			packed_item.db_set("incoming_rate", incoming_rate)
+		return_dn.reload().submit()
+		repost_transaction(return_dn)
+
+		stock_value = frappe.get_all(
+			"Stock Ledger Entry",
+			{"voucher_no": return_dn.name, "is_cancelled": 0},
+			pluck="stock_value_difference",
+		)
+		self.assertEqual(sum(stock_value), 140)
+
+
+def repost_transaction(voucher):
+	frappe.get_doc(
+		doctype="Repost Item Valuation",
+		based_on="Transaction",
+		voucher_type=voucher.doctype,
+		voucher_no=voucher.name,
+		posting_date=voucher.posting_date,
+		posting_time=voucher.posting_time,
+	).submit()
+
 
 def make_bundle_of_a_batch_item(batch_number_series):
 	"""A batch item with two batches of 10 in _Test Warehouse - _TC and a Product Bundle of it."""

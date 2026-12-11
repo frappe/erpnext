@@ -1273,7 +1273,7 @@ def get_rate_for_return(
 	if rate is None:
 		rate = flt(frappe.db.get_value("Stock Ledger Entry", filters, select_field))
 	if not (rate and return_against) and voucher_type in ["Sales Invoice", "Delivery Note"]:
-		rate = frappe.db.get_value(f"{voucher_type} Item", voucher_detail_no, "incoming_rate")
+		rate = get_incoming_rate_of_return_row(voucher_type, voucher_detail_no, sle, return_against)
 
 		if rate is None and sle:
 			rate = _get_incoming_rate(
@@ -1291,15 +1291,29 @@ def get_rate_for_return(
 				raise_error_if_no_rate=False,
 			)
 
-	if not rate and voucher_type in ["Sales Invoice", "Delivery Note"]:
-		details = frappe.db.get_value(
-			voucher_type + " Item", voucher_detail_no, ["rate", "allow_zero_valuation_rate"], as_dict=1
-		)
-
-		if details and not details.allow_zero_valuation_rate:
-			rate = flt(details.rate)
-
 	return rate
+
+
+def get_incoming_rate_of_return_row(voucher_type, voucher_detail_no, sle=None, return_against=None):
+	"""Incoming rate entered on a return's row; for a stand-alone return's bundle component, on its packed rows."""
+	from erpnext.stock.doctype.packed_item.packed_item import get_location_filters
+
+	row = frappe.db.get_value(
+		f"{voucher_type} Item", voucher_detail_no, ["item_code", "incoming_rate"], as_dict=True
+	)
+	if row and sle and not return_against and row.item_code != sle.item_code:
+		filters = {"parent_detail_docname": voucher_detail_no, "item_code": sle.item_code}
+		packed_rows = frappe.get_all(
+			"Packed Item", filters=filters | get_location_filters(sle), fields=["qty", "incoming_rate"]
+		)
+		if not packed_rows:
+			return None
+
+		# by qty, as a component listed twice in the bundle has a ledger entry per packed row
+		qty = sum(flt(d.qty) for d in packed_rows)
+		return sum(flt(d.qty) * flt(d.incoming_rate) for d in packed_rows) / qty
+
+	return row.incoming_rate if row else None
 
 
 def get_rate_for_returned_packed_item(voucher_type, return_against, item_row=None, sle=None):

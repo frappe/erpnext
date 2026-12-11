@@ -8,8 +8,9 @@ import frappe
 from frappe import _, bold, throw
 from frappe.query_builder import Order
 from frappe.query_builder.functions import Min, Sum
-from frappe.utils import cint, escape_html, flt, get_link_to_form, nowtime
+from frappe.utils import cint, escape_html, flt, get_link_to_form, getdate, nowtime, to_timedelta
 
+import erpnext
 from erpnext.accounts.default_accounts import INCOME, get_default_account
 from erpnext.accounts.party import render_address
 from erpnext.accounts.services.taxes import _get_taxes_and_charges
@@ -20,6 +21,7 @@ from erpnext.setup.doctype.terms_and_conditions.terms_and_conditions import vali
 from erpnext.stock.doctype.item.item import set_item_default, validate_item_uoms
 from erpnext.stock.doctype.packed_item.packed_item import get_bundle_version_for_row
 from erpnext.stock.get_item_details import _get_bin_details, get_conversion_factor
+from erpnext.stock.stock_ledger import throw_valuation_rate_missing
 from erpnext.stock.utils import _get_incoming_rate, get_combine_datetime, get_valuation_method
 
 
@@ -688,6 +690,17 @@ class SellingController(StockController):
 
 				sales_order.update_reserved_qty(so_item_rows)
 
+	def is_same_stand_alone_return(self, old_doc):
+		"""The saved draft was a stand-alone return at the same posting date and time."""
+		if not old_doc.get("is_return") or old_doc.get("return_against"):
+			return False
+
+		if getdate(old_doc.posting_date) != getdate(self.posting_date):
+			return False
+
+		# without Edit Posting Date and Time, the time moves to now on each save
+		return not self.get("set_posting_time") or get_posting_time(old_doc) == get_posting_time(self)
+
 	def set_incoming_rate(self):
 		def reset_incoming_rate():
 			old_item = next(
@@ -698,20 +711,32 @@ class SellingController(StockController):
 				),
 				None,
 			)
-			if old_item:
-				old_qty = flt(old_item.get("stock_qty") or old_item.get("actual_qty") or old_item.get("qty"))
-				if (
-					old_item.item_code != d.item_code
-					or old_item.warehouse != d.warehouse
-					or old_qty != qty
-					or old_item.serial_no != d.serial_no
-					or get_serial_nos(old_item.serial_and_batch_bundle)
-					!= get_serial_nos(d.serial_and_batch_bundle)
-					or old_item.batch_no != d.batch_no
-					or get_batch_nos(old_item.serial_and_batch_bundle)
-					!= get_batch_nos(d.serial_and_batch_bundle)
-				):
-					d.incoming_rate = 0
+			if not old_item:
+				return
+
+			# a stand-alone return keeps a rate the user entered
+			precision = d.precision("incoming_rate")
+			if is_standalone and flt(d.incoming_rate, precision) != flt(old_item.incoming_rate, precision):
+				d.incoming_rate = flt(d.incoming_rate, precision)
+				return
+
+			old_qty = flt(old_item.get("stock_qty") or old_item.get("actual_qty") or old_item.get("qty"))
+			# a stand-alone return comes in at the valuation rate, whatever its qty;
+			# a bundle edited in place shows its new batches or serial nos only in the qty
+			ignore_qty_change = (
+				is_standalone and self.is_same_stand_alone_return(old_doc) and not d.serial_and_batch_bundle
+			)
+			if (
+				old_item.item_code != d.item_code
+				or old_item.warehouse != d.warehouse
+				or (old_qty != qty and not ignore_qty_change)
+				or old_item.serial_no != d.serial_no
+				or get_serial_nos(old_item.serial_and_batch_bundle)
+				!= get_serial_nos(d.serial_and_batch_bundle)
+				or old_item.batch_no != d.batch_no
+				or get_batch_nos(old_item.serial_and_batch_bundle) != get_batch_nos(d.serial_and_batch_bundle)
+			):
+				d.incoming_rate = 0
 
 		is_standalone = self.get("is_return") and not self.get("return_against")
 
@@ -804,6 +829,8 @@ class SellingController(StockController):
 						},
 						raise_error_if_no_rate=is_standalone,
 						fallbacks=not is_standalone,
+						# an external stand-alone return has no sale to take its cost from
+						use_valuation_rate=is_standalone and not self.is_internal_transfer(),
 					)
 
 				if (
@@ -817,13 +844,14 @@ class SellingController(StockController):
 					)
 
 				if (
-					self.get("is_return")
+					is_standalone
 					and not d.incoming_rate
-					and not self.get("return_against")
 					and not self.is_internal_transfer()
 					and not d.get("allow_zero_valuation_rate")
+					and erpnext.is_perpetual_inventory_enabled(self.company)
 				):
-					d.incoming_rate = d.rate
+					# a batch or serial no with no stock history in the warehouse has no cost to return at
+					throw_valuation_rate_missing(d.item_code, self.doctype, self.name, fallbacks=False)
 
 				# For internal transfers use incoming rate as the valuation rate
 				if self.is_internal_transfer():
@@ -1380,6 +1408,11 @@ def remove_delivered_entries(package, pick_list_item):
 		row.qty = flt(abs(row.qty) - taken, row.precision("qty"))
 		if not row.qty:
 			package.remove(row)
+
+
+def get_posting_time(doc):
+	"""Posting time as a timedelta, None when blank; midnight is a falsy timedelta(0)."""
+	return None if doc.posting_time in (None, "") else to_timedelta(doc.posting_time)
 
 
 def set_default_income_account_for_item(obj):
