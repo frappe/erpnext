@@ -35,6 +35,7 @@
   "inspection_template",
   "inspection_basis",
   "quality_trigger",
+  "periodic_quality_check",
   "serial_numbers_section",
   "serial_numbers_html"
  ],
@@ -228,6 +229,15 @@
    "print_hide": 1
   },
   {
+   "fieldname": "periodic_quality_check",
+   "fieldtype": "Link",
+   "label": "Periodic Quality Check",
+   "options": "Periodic Quality Check",
+   "read_only": 1,
+   "no_copy": 1,
+   "print_hide": 1
+  },
+  {
    "collapsible": 1,
    "fieldname": "serial_numbers_section",
    "fieldtype": "Section Break",
@@ -244,7 +254,7 @@
   }
  ],
  "links": [],
- "modified": "2026-12-11 15:37:40.491357",
+ "modified": "2026-12-11 15:42:37.679667",
  "modified_by": "Administrator",
  "module": "Stock",
  "name": "Quality Control Lot",

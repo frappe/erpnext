@@ -33,6 +33,7 @@
   "quality_inspection_template",
   "inspection_basis",
   "quality_trigger",
+  "periodic_quality_check",
   "column_break_specification",
   "unit_quantity",
   "readings_section",
@@ -285,6 +286,15 @@
    "print_hide": 1
   },
   {
+   "fieldname": "periodic_quality_check",
+   "fieldtype": "Link",
+   "label": "Periodic Quality Check",
+   "options": "Periodic Quality Check",
+   "read_only": 1,
+   "no_copy": 1,
+   "print_hide": 1
+  },
+  {
    "fieldname": "child_row_reference",
    "fieldtype": "Data",
    "hidden": 1,
@@ -378,7 +388,7 @@
  "index_web_pages_for_search": 1,
  "is_submittable": 1,
  "links": [],
- "modified": "2026-12-11 15:37:40.491357",
+ "modified": "2026-12-11 15:42:37.679667",
  "modified_by": "Administrator",
  "module": "Stock",
  "name": "Quality Inspection",
