@@ -12,6 +12,7 @@ from frappe.tests import change_settings
 from frappe.utils import add_days, flt, getdate, nowdate, today
 
 from erpnext.accounts.doctype.payment_request.payment_request import make_payment_request
+from erpnext.accounts.doctype.pos_profile.test_pos_profile import make_pos_profile
 from erpnext.accounts.party import get_party_details
 from erpnext.controllers.accounts_controller import InvalidQtyError, get_due_date, update_child_qty_rate
 from erpnext.maintenance.doctype.maintenance_schedule.test_maintenance_schedule import (
@@ -1028,6 +1029,22 @@ class TestSalesOrder(ERPNextTestSuite):
 
 		so.load_from_db()
 		self.assertEqual(so.get("items")[0].delivered_qty, 9)
+
+	def test_include_payment_does_not_update_stock_for_delivered_qty(self):
+		pos_profile = make_pos_profile()
+		so = make_sales_order(qty=10)
+		create_dn_against_so(so.name, 4)
+
+		si = make_sales_invoice(so.name)
+		si.is_pos = 1
+		si.pos_profile = pos_profile.name
+		si.set_missing_values()
+		self.assertEqual(si.update_stock, 0)
+
+		# only the undelivered qty, so the POS Profile's Update Stock applies
+		si.items[0].qty = 6
+		si.set_missing_values()
+		self.assertEqual(si.update_stock, 1)
 
 	def test_return_against_sales_order(self):
 		so = make_sales_order()
