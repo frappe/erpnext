@@ -1818,6 +1818,45 @@ class TestSalesInvoice(ERPNextTestSuite):
 
 		frappe.db.set_single_value("POS Settings", "post_change_gl_entries", 1)
 
+	@ERPNextTestSuite.change_settings("POS Settings", {"post_change_gl_entries": 0})
+	def test_pos_change_account_edited_after_submit(self):
+		petty_cash = create_account(
+			account_name="_Test Petty Cash",
+			parent_account="Cash In Hand - _TC",
+			company="_Test Company",
+			account_type="Cash",
+		)
+
+		si = create_sales_invoice(do_not_save=True)
+		si.is_pos = 1
+		si.account_for_change_amount = "Cash - _TC"
+		si.append("payments", {"mode_of_payment": "Cash", "account": "Cash - _TC", "amount": 150})
+		si.submit()
+		self.assertEqual(si.change_amount, 50)
+
+		def ledger_balances():
+			balances = {}
+			for gle in frappe.get_all(
+				"GL Entry",
+				filters={"voucher_no": si.name, "is_cancelled": 0},
+				fields=["account", "debit", "credit"],
+			):
+				balances[gle.account] = balances.get(gle.account, 0) + gle.debit - gle.credit
+			return balances
+
+		si.reload()
+		si.account_for_change_amount = petty_cash
+		si.save()
+		self.assertEqual(
+			ledger_balances(),
+			{"Cash - _TC": 150, petty_cash: -50, "Debtors - _TC": 0, "Sales - _TC": -100},
+		)
+
+		si.reload()
+		si.account_for_change_amount = "Cash - _TC"
+		si.save()
+		self.assertEqual(ledger_balances(), {"Cash - _TC": 100, "Debtors - _TC": 0, "Sales - _TC": -100})
+
 	def test_stock_delivered_but_not_billed_gl_on_invoice(self):
 		company = "_Test SDBNB Company"
 		from erpnext.stock.doctype.delivery_note.test_delivery_note import create_delivery_note
