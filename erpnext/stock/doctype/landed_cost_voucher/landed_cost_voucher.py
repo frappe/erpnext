@@ -928,6 +928,7 @@ def get_item_account_wise_lcv_entries(doc):
 def get_charge_split(lcv):
 	charges_upto = list(accumulate((flt(item.applicable_charges) for item in lcv.items), initial=0))
 	precision = lcv.precision("total_taxes_and_charges")
+	company_currency = erpnext.get_company_currency(lcv.company)
 
 	charge_split = {}
 	for idx, item in enumerate(lcv.items):
@@ -939,7 +940,7 @@ def get_charge_split(lcv):
 			remaining = flt(remaining - base_amount, precision)
 
 			amount = base_amount
-			if flt(tax.exchange_rate or 1) != 1:
+			if (tax.account_currency or company_currency) != company_currency:
 				amount = get_cumulative_share(tax.amount, charges_upto, idx, tax.precision("amount"))
 
 			charge_split[(item.name, tax.name)] = (amount, base_amount)
