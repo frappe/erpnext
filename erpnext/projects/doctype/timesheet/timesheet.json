@@ -137,7 +137,8 @@
    "in_global_search": 1,
    "label": "User",
    "options": "User",
-   "read_only": 1
+   "read_only": 1,
+   "search_index": 1
   },
   {
    "fieldname": "start_date",
@@ -319,7 +320,7 @@
  "is_submittable": 1,
  "link_display_mode": "Search",
  "links": [],
- "modified": "2026-12-11 09:47:09.211975",
+ "modified": "2026-12-11 12:30:00.000000",
  "modified_by": "Administrator",
  "module": "Projects",
  "name": "Timesheet",
