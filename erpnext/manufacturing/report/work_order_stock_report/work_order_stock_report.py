@@ -7,14 +7,11 @@ from frappe import _
 from frappe.query_builder.functions import IfNull, Sum
 from frappe.utils import flt
 
-from erpnext.accounts.report.utils import get_filter_values
-from erpnext.stock.doctype.company_restriction.company_restriction import get_allowed_companies_condition
 from erpnext.stock.doctype.warehouse.warehouse import get_child_warehouses
 
 
 def execute(filters=None):
-	filters = frappe._dict(filters or {})
-	wo_list = get_work_orders(filters)
+	wo_list = get_work_orders()
 	data = get_item_list(wo_list, filters)
 	columns = get_columns()
 	return columns, data
@@ -26,22 +23,17 @@ def get_item_list(wo_list, filters):
 
 	descriptions = get_bom_descriptions(wo_list)
 	items_by_order = get_work_order_items(wo_list)
-	# a selected group holds no stock itself, so expand the selection to its child warehouses
-	selected_warehouses = get_filter_values(filters.get("warehouse"))
-	warehouses = {child for w in selected_warehouses for child in get_child_warehouses(w)}
+	warehouses = set(get_child_warehouses(filters.warehouse)) if filters.get("warehouse") else None
 	source_warehouses = get_source_warehouses(items_by_order, warehouses)
-	stock = get_stock(items_by_order, warehouses, source_warehouses)
+	stock = get_stock(items_by_order, filters, source_warehouses)
 	set_aside_transferred_stock(wo_list, stock)
-	warehouses_by_company = get_warehouses_by_company(warehouses)
 
 	out = []
 	for wo_details in wo_list:
 		for item in items_by_order.get(wo_details.name, []):
 			if item.source_warehouse and not source_warehouses[item.source_warehouse]:
 				continue
-			out.append(
-				get_row(wo_details, item, descriptions, stock, warehouses_by_company, source_warehouses)
-			)
+			out.append(get_row(wo_details, item, descriptions, stock, filters, source_warehouses))
 
 	return sorted(out, key=lambda row: row.work_order)
 
@@ -58,11 +50,9 @@ def get_source_warehouses(items_by_order, filter_warehouses):
 	return source_warehouses
 
 
-def get_row(wo_details, item, descriptions, stock, warehouses_by_company, source_warehouses):
+def get_row(wo_details, item, descriptions, stock, filters, source_warehouses):
 	warehouses = (
-		source_warehouses[item.source_warehouse]
-		if item.source_warehouse
-		else warehouses_by_company.get(wo_details.company, [])
+		source_warehouses[item.source_warehouse] if item.source_warehouse else [filters.get("warehouse")]
 	)
 	pending_qty = flt(wo_details.qty) - flt(wo_details.produced_qty)
 	qty_per_unit = flt(item.required_qty) / flt(wo_details.qty) if flt(wo_details.qty) else 0.0
@@ -182,9 +172,10 @@ def get_work_order_items(wo_list):
 	return items_by_order
 
 
-def get_stock(items_by_order, filter_warehouses, source_warehouses):
+def get_stock(items_by_order, filters, source_warehouses):
 	rows = [row for items in items_by_order.values() for row in items]
-	warehouses = {w for children in source_warehouses.values() for w in children} | set(filter_warehouses)
+	warehouses = {w for children in source_warehouses.values() for w in children}
+	warehouses = (warehouses | {filters.get("warehouse")}) - {None, ""}
 	if not rows or not warehouses:
 		return {}
 
@@ -202,42 +193,18 @@ def get_stock(items_by_order, filter_warehouses, source_warehouses):
 	return stock
 
 
-def get_work_orders(filters):
-	work_order_filters = [
-		{
-			"docstatus": 1,
-			"status": ("in", ["Not Started", "In Process", "Stock Reserved", "Stock Partially Reserved"]),
-		}
-	]
-	if filters.get("company"):
-		work_order_filters.append({"company": filters.company})
-	if condition := get_allowed_companies_condition(frappe.qb.DocType("Work Order").company, "Work Order"):
-		work_order_filters.append(condition)
-
+def get_work_orders():
 	out = frappe.get_all(
 		"Work Order",
-		filters=work_order_filters,
-		fields=["name", "status", "bom_no", "qty", "produced_qty", "planned_start_date", "company"],
+		filters={
+			"docstatus": 1,
+			"status": ("in", ["Not Started", "In Process", "Stock Reserved", "Stock Partially Reserved"]),
+		},
+		fields=["name", "status", "bom_no", "qty", "produced_qty", "planned_start_date"],
 		order_by="planned_start_date asc, name asc",
 	)
 
 	return out
-
-
-def get_warehouses_by_company(warehouses):
-	warehouses_by_company = {}
-	if not warehouses:
-		return warehouses_by_company
-
-	for name, company in frappe.get_all(
-		"Warehouse",
-		filters={"name": ["in", list(warehouses)], "is_group": 0},
-		fields=["name", "company"],
-		as_list=True,
-	):
-		warehouses_by_company.setdefault(company, []).append(name)
-
-	return warehouses_by_company
 
 
 def get_columns():
