@@ -275,6 +275,7 @@
    "description": "Stop reposting an item and warehouse at a later Stock Reconciliation, or when its balance is the same as the saved ledger. Reposts made by stock transactions set this.",
    "fieldname": "skip_unchanged_entries",
    "fieldtype": "Check",
+   "hidden": 1,
    "label": "Skip Unchanged Entries"
   },
   {
@@ -293,7 +294,7 @@
  "index_web_pages_for_search": 1,
  "is_submittable": 1,
  "links": [],
- "modified": "2026-11-21 02:46:19.969147",
+ "modified": "2026-12-11 10:26:39.934985",
  "modified_by": "Administrator",
  "module": "Stock",
  "name": "Repost Item Valuation",
