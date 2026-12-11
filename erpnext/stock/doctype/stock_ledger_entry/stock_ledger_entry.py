@@ -118,12 +118,13 @@ class StockLedgerEntry(Document):
 		flt_precision = cint(frappe.db.get_default("float_precision")) or 2
 		available_qty = self.get_available_qty_after_prev_transaction(dimensions)
 
-		diff = flt(available_qty + flt(self.actual_qty), flt_precision)  # qty after current transaction
+		balance = available_qty + flt(self.actual_qty)  # qty after current transaction
+		diff = flt(balance, flt_precision)
 		if diff < 0:
 			self.throw_validation_error(diff, dimensions)
 
 		if not self.flags.defer_future_dimension_check:
-			self.validate_future_inventory_dimension_balance(diff, dimensions, flt_precision)
+			self.validate_future_inventory_dimension_balance(balance, dimensions, flt_precision)
 
 	def validate_future_dimension_balance_after_voucher(self):
 		if self.is_cancelled or self.actual_qty >= 0:
@@ -134,16 +135,21 @@ class StockLedgerEntry(Document):
 			return
 
 		flt_precision = cint(frappe.db.get_default("float_precision")) or 2
+<<<<<<< HEAD
 		balance = flt(
 			self.get_available_qty_after_prev_transaction(dimensions, include_same_time=True), flt_precision
 		)
+=======
+		balance = self.get_available_qty_after_prev_transaction(dimensions)
+>>>>>>> a34a83b (fix(stock): round only the compared dimension balance, not the running one)
 		self.validate_future_inventory_dimension_balance(balance, dimensions, flt_precision)
 
 	def validate_future_inventory_dimension_balance(self, balance, dimensions, precision):
 		for actual_qty in self.get_future_dimension_qty(dimensions):
-			balance = flt(balance + flt(actual_qty), precision)
-			if balance < 0:
-				self.throw_validation_error(balance, dimensions)
+			balance += flt(actual_qty)
+			diff = flt(balance, precision)
+			if diff < 0:
+				self.throw_validation_error(diff, dimensions)
 
 	def get_available_qty_after_prev_transaction(self, dimensions, include_same_time=False):
 		sle = frappe.qb.DocType("Stock Ledger Entry")
