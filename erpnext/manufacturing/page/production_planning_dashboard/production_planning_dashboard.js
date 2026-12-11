@@ -74,7 +74,9 @@ erpnext.ProductionPlanningDashboard = class ProductionPlanningDashboard {
 				value: working.length
 					? `${flt(working.reduce((total, row) => total + row.load, 0) / working.length, 1)}%`
 					: null,
-				caption: __("{0} workstations over capacity on some days", [overloaded.size]),
+				caption: overloaded.size
+					? __("{0} workstations overloaded", [overloaded.size])
+					: __("No workstation overloaded"),
 			},
 			{
 				label: __("Material Shortage"),
