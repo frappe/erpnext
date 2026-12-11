@@ -417,7 +417,10 @@ erpnext.PointOfSale.PastOrderSummary = class {
 	}
 
 	attach_document_info(doc) {
-		frappe.db.get_value("Customer", this.doc.customer, "email_id").then(({ message }) => {
+		this.customer_email = "";
+		frappe.db.get_value("Customer", doc.customer, "email_id").then(({ message }) => {
+			// a later summary replaced this one while the lookup ran
+			if (this.doc !== doc) return;
 			this.customer_email = message.email_id || "";
 			const upper_section_dom = this.get_upper_section_html(doc);
 			this.$upper_section.html(upper_section_dom);
