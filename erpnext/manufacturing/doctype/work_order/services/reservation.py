@@ -484,13 +484,20 @@ class WorkOrderStockReservation:
 		# any entry whose `voucher_type`/`voucher_no` is not the Work Order, leaving the finished good
 		# reserved and making the manufacture impossible to cancel (NegativeStockError).
 		cancelled = False
+		sres_by_row = {}
+		for sre in frappe.get_all(
+			"Stock Reservation Entry",
+			filters={
+				"from_voucher_no": ste_doc.name,
+				"from_voucher_detail_no": ["in", [row.name for row in ste_doc.items]],
+				"docstatus": 1,
+			},
+			fields=["name", "from_voucher_detail_no"],
+		):
+			sres_by_row.setdefault(sre.from_voucher_detail_no, []).append(sre.name)
+
 		for row in ste_doc.items:
-			sre_list = frappe.get_all(
-				"Stock Reservation Entry",
-				filters={"from_voucher_no": ste_doc.name, "from_voucher_detail_no": row.name, "docstatus": 1},
-				pluck="name",
-			)
-			for name in sre_list:
+			for name in sres_by_row.get(row.name, []):
 				frappe.get_doc("Stock Reservation Entry", name).cancel()
 				cancelled = True
 

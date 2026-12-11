@@ -643,6 +643,8 @@ def get_invoice_so_dn_map(invoice_list):
 		fields=["parent", "sales_order", "delivery_note", "so_detail"],
 	)
 
+	delivery_notes_by_so_item = get_delivery_notes_by_so_item(si_items)
+
 	invoice_so_dn_map = {}
 	for d in si_items:
 		if d.sales_order:
@@ -654,12 +656,7 @@ def get_invoice_so_dn_map(invoice_list):
 		if d.delivery_note:
 			delivery_note_list = [d.delivery_note]
 		elif d.sales_order:
-			delivery_note_list = frappe.get_all(
-				"Delivery Note Item",
-				filters={"docstatus": 1, "so_detail": d.so_detail},
-				pluck="parent",
-				distinct=True,
-			)
+			delivery_note_list = delivery_notes_by_so_item.get(d.so_detail)
 
 		if delivery_note_list:
 			invoice_so_dn_map.setdefault(d.parent, frappe._dict()).setdefault(
@@ -667,6 +664,23 @@ def get_invoice_so_dn_map(invoice_list):
 			)
 
 	return invoice_so_dn_map
+
+
+def get_delivery_notes_by_so_item(si_items):
+	so_items = [d.so_detail for d in si_items if d.so_detail and d.sales_order and not d.delivery_note]
+	if not so_items:
+		return {}
+
+	delivery_notes_by_so_item = {}
+	for d in frappe.get_all(
+		"Delivery Note Item",
+		filters={"docstatus": 1, "so_detail": ["in", so_items]},
+		fields=["so_detail", "parent"],
+		distinct=True,
+	):
+		delivery_notes_by_so_item.setdefault(d.so_detail, []).append(d.parent)
+
+	return delivery_notes_by_so_item
 
 
 def get_invoice_cc_wh_map(invoice_list):

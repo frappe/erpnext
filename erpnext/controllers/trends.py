@@ -186,6 +186,7 @@ def get_data(filters, conditions):
 			inc = 1
 
 		data1 = get_grouped_rows(base, conditions)
+		detail_rows = get_group_by_detail_rows(base, conditions, based_on_key, sel_col)
 
 		for d in range(len(data1)):
 			# to add blanck column
@@ -193,36 +194,14 @@ def get_data(filters, conditions):
 			dt.insert(ind, "")
 			data.append(dt)
 
-			# to get distinct value of col specified by group_by in filter
-			row = (
-				base.select(sel_col)
-				.distinct()
-				.where(based_on_key == data1[d][0])
-				.orderby(sel_col)
-				.run(as_list=1)
-			)
-
-			for i in range(len(row)):
+			for row1 in detail_rows.get(data1[d][0], []):
 				des = ["" for q in range(len(conditions["columns"]))]
 
-				# get data for group_by filter
-				company = frappe.qb.DocType("Company")
-				row1 = (
-					base.select(company.default_currency, sel_col, *conditions["period_wise_select"])
-					.where(sel_col == row[i][0])
-					.where(based_on_key == data1[d][0])
-					.groupby(company.default_currency, sel_col)
-					.run(as_list=1)
-				)
-
-				if not row1:
-					continue
-
-				des[ind] = row[i][0]
-				des[ind - 1] = row1[0][0]
+				des[ind] = row1[1]
+				des[ind - 1] = row1[0]
 
 				for j in range(1, len(conditions["columns"]) - inc):
-					des[j + inc] = row1[0][j]
+					des[j + inc] = row1[j]
 
 				data.append(des)
 
@@ -262,6 +241,25 @@ def get_grouped_rows(base, conditions):
 		query = query.orderby(column.isnotnull(), column)
 
 	return query.run(as_list=1)
+
+
+def get_group_by_detail_rows(base, conditions, based_on_key, sel_col):
+	"""Period-wise rows per group-by value, keyed by the based-on key."""
+	company = frappe.qb.DocType("Company")
+	rows = (
+		base.select(based_on_key, company.default_currency, sel_col, *conditions["period_wise_select"])
+		.groupby(based_on_key, company.default_currency, sel_col)
+		.orderby(sel_col)
+		.run(as_list=1)
+	)
+
+	detail_rows = {}
+	for row in rows:
+		# NULL keys and values never matched in SQL equality, so they get no detail row
+		if row[0] is not None and row[2] is not None:
+			detail_rows.setdefault(row[0], []).append(row[1:])
+
+	return detail_rows
 
 
 def calculate_total_row(data, columns, company_currency=None):

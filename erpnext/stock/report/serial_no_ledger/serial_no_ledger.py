@@ -112,6 +112,7 @@ def get_data(filters):
 	serial_bundle_ids = [d.serial_and_batch_bundle for d in stock_ledgers if d.serial_and_batch_bundle]
 
 	bundle_wise_serial_nos = get_serial_nos(filters, serial_bundle_ids)
+	parties = get_parties(stock_ledgers)
 
 	for row in stock_ledgers:
 		args = frappe._dict(
@@ -136,15 +137,9 @@ def get_data(filters):
 			args.status = "Active"
 
 		# get party details depending on the voucher type
-		party_field = (
-			"supplier"
-			if row.voucher_type in BUYING_VOUCHER_TYPES
-			else ("customer" if row.voucher_type in SELLING_VOUCHER_TYPES else None)
-		)
+		party_field = get_party_field(row.voucher_type)
 		args.party_type = party_field.title() if party_field else None
-		args.party = (
-			frappe.db.get_value(row.voucher_type, row.voucher_no, party_field) if party_field else None
-		)
+		args.party = parties.get((row.voucher_type, row.voucher_no))
 
 		serial_nos = []
 		if row.serial_no:
@@ -170,6 +165,31 @@ def get_data(filters):
 			data.append(new_args)
 
 	return data
+
+
+def get_party_field(voucher_type):
+	if voucher_type in BUYING_VOUCHER_TYPES:
+		return "supplier"
+	if voucher_type in SELLING_VOUCHER_TYPES:
+		return "customer"
+
+
+def get_parties(stock_ledgers):
+	"""Supplier or customer of each buying or selling voucher, keyed by (voucher_type, voucher_no)."""
+	vouchers = {}
+	for row in stock_ledgers:
+		if get_party_field(row.voucher_type):
+			vouchers.setdefault(row.voucher_type, set()).add(row.voucher_no)
+
+	parties = {}
+	for voucher_type, voucher_nos in vouchers.items():
+		party_field = get_party_field(voucher_type)
+		for d in frappe.get_all(
+			voucher_type, filters={"name": ("in", list(voucher_nos))}, fields=["name", party_field]
+		):
+			parties[(voucher_type, d.name)] = d[party_field]
+
+	return parties
 
 
 def get_serial_nos(filters, serial_bundle_ids):

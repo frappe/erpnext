@@ -651,5 +651,22 @@ def set_expired_status():
 	expired_quotations = frappe.qb.from_(quotation).select(quotation.name).where(expiring).run(pluck=True)
 	frappe.qb.update(quotation).set(quotation.status, "Expired").where(expiring).run()
 
-	for name in expired_quotations:
-		frappe.get_doc("Quotation", name).update_opportunity(None)
+	if not expired_quotations:
+		return
+
+	opportunities = set(
+		frappe.get_all(
+			"Quotation Item",
+			filters={"parent": ("in", expired_quotations), "prevdoc_docname": ("is", "set")},
+			pluck="prevdoc_docname",
+		)
+	)
+	opportunities.update(
+		frappe.get_all(
+			"Quotation",
+			filters={"name": ("in", expired_quotations), "opportunity": ("is", "set")},
+			pluck="opportunity",
+		)
+	)
+	for opportunity in opportunities:
+		frappe.get_doc("Opportunity", opportunity).set_status(update=True)

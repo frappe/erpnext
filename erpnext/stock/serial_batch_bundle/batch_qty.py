@@ -11,14 +11,32 @@ def update_batch_qty(voucher_type, voucher_no, docstatus, via_landed_cost_vouche
 		return
 
 	precision = frappe.get_precision("Batch", "batch_qty")
+	current_qtys = get_batch_current_qtys(list(batches))
+	updates = {}
 	for batch, qty in sorted(batches.items()):
-		current_qty = get_batch_current_qty(batch)
+		current_qty = current_qtys.get(batch, 0.0)
 		current_qty += flt(qty, precision) * (-1 if docstatus == 2 else 1)
 
 		if not via_landed_cost_voucher and current_qty < 0:
 			throw_negative_batch_validation(batch, current_qty)
 
-		frappe.db.set_value("Batch", batch, "batch_qty", current_qty)
+		updates[batch] = {"batch_qty": current_qty}
+
+	frappe.db.bulk_update("Batch", updates)
+
+
+def get_batch_current_qtys(batches):
+	"""Lock the batches and return their current qty, keyed by batch."""
+	doctype = frappe.qb.DocType("Batch")
+	query = (
+		frappe.qb.from_(doctype)
+		.select(doctype.name, doctype.batch_qty)
+		.where(doctype.name.isin(batches))
+		.orderby(doctype.name)
+		.for_update()
+	)
+
+	return {name: flt(batch_qty) for name, batch_qty in query.run()}
 
 
 def get_batch_current_qty(batch):

@@ -318,13 +318,11 @@ class SendToSubcontractorStockEntry(BaseStockEntry):
 		)
 
 	def _update_supplied_items_in_order(self, order_supplied_items, supplied_items):
-		for row in order_supplied_items:
-			item = supplied_items.get(row.name) or {
-				"supplied_qty": 0,
-				"returned_qty": 0,
-				"total_supplied_qty": 0,
-			}
-			frappe.db.set_value(self.doc.subcontract_data.order_supplied_items_field, row.name, item)
+		empty = {"supplied_qty": 0, "returned_qty": 0, "total_supplied_qty": 0}
+		frappe.db.bulk_update(
+			self.doc.subcontract_data.order_supplied_items_field,
+			{row.name: supplied_items.get(row.name) or empty for row in order_supplied_items},
+		)
 
 	def _update_reserved_qty_for_subcontracting(self, order_supplied_items):
 		item_wh = {x.get("rm_item_code"): x.get("reserve_warehouse") for x in order_supplied_items}

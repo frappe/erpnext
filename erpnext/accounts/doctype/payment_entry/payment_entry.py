@@ -61,6 +61,7 @@ from erpnext.accounts.utils import (
 	get_balance_on,
 	get_outstanding_invoices,
 	get_reconciliation_effect_date,
+	get_voucher_values,
 	sync_payment_schedule_outstanding,
 )
 from erpnext.controllers.accounts_controller import (
@@ -69,6 +70,8 @@ from erpnext.controllers.accounts_controller import (
 )
 from erpnext.controllers.queries import has_ignored_field
 from erpnext.setup.utils import get_exchange_rate
+
+PAYMENT_TERM_DOCTYPES = ("Sales Invoice", "Purchase Invoice", "Sales Order", "Purchase Order")
 
 
 class InvalidPaymentEntry(ValidationError):
@@ -542,26 +545,13 @@ class PaymentEntry(AccountsController):
 					title=_("Invalid Allocated Amount"),
 				)
 
-	def term_based_allocation_enabled_for_reference(
-		self, reference_doctype: str, reference_name: str
-	) -> bool:
-		if (
-			reference_doctype
-			and reference_doctype in ["Sales Invoice", "Sales Order", "Purchase Order", "Purchase Invoice"]
-			and reference_name
-		):
-			if template := frappe.db.get_value(reference_doctype, reference_name, "payment_terms_template"):
-				return frappe.db.get_value(
-					"Payment Terms Template", template, "allocate_payment_based_on_payment_terms"
-				)
-		return False
-
 	def validate_allocated_amount_with_latest_data(self):
 		if not self.references:
 			return
 
 		uniq_vouchers = {(x.reference_doctype, x.reference_name) for x in self.references}
 		vouchers = [frappe._dict({"voucher_type": x[0], "voucher_no": x[1]}) for x in uniq_vouchers]
+		term_based_vouchers = get_term_based_allocation_vouchers(uniq_vouchers)
 		latest_references = _get_outstanding_reference_documents(
 			{
 				"posting_date": self.posting_date,
@@ -587,12 +577,11 @@ class PaymentEntry(AccountsController):
 		allocated_amounts = {}
 		allocated_term_amounts = {}
 		for idx, d in enumerate(self.get("references"), start=1):
-			latest = latest_lookup.get((d.reference_doctype, d.reference_name)) or frappe._dict()
+			key = (d.reference_doctype, d.reference_name)
+			latest = latest_lookup.get(key) or frappe._dict()
 
 			# If term based allocation is enabled, throw
-			if (
-				d.payment_term is None or d.payment_term == ""
-			) and self.term_based_allocation_enabled_for_reference(d.reference_doctype, d.reference_name):
+			if (d.payment_term is None or d.payment_term == "") and key in term_based_vouchers:
 				frappe.throw(
 					_(
 						"{0} has Payment Term based allocation enabled. Select a Payment Term for Row #{1} in Payment References section"
@@ -623,7 +612,6 @@ class PaymentEntry(AccountsController):
 
 			precision = d.precision("allocated_amount")
 			allocated_amount = flt(d.allocated_amount, precision)
-			key = (d.reference_doctype, d.reference_name)
 			allocated_amounts[key] = allocated_amounts.get(key, 0) + allocated_amount
 			total_allocated_amount = flt(allocated_amounts[key], precision)
 			outstanding_amount = flt(
@@ -640,7 +628,7 @@ class PaymentEntry(AccountsController):
 					and latest.payment_term_outstanding
 					and (allocated_term_amount > flt(latest.payment_term_outstanding, precision))
 				)
-				and self.term_based_allocation_enabled_for_reference(d.reference_doctype, d.reference_name)
+				and key in term_based_vouchers
 			):
 				frappe.throw(
 					_(
@@ -860,6 +848,7 @@ class PaymentEntry(AccountsController):
 		if not valid_reference_doctypes:
 			return
 
+		journal_entry_accounts = self.get_journal_entry_accounts()
 		for d in self.get("references"):
 			if not d.allocated_amount:
 				continue
@@ -884,7 +873,7 @@ class PaymentEntry(AccountsController):
 							)
 						)
 				else:
-					self.validate_journal_entry()
+					self.validate_journal_entry(d, journal_entry_accounts.get(d.reference_name))
 
 				if d.reference_doctype in frappe.get_hooks("invoice_doctypes"):
 					if self.party_type == "Customer":
@@ -960,42 +949,53 @@ class PaymentEntry(AccountsController):
 				indicator="orange",
 			)
 
-	def validate_journal_entry(self):
-		for d in self.get("references"):
-			if d.allocated_amount and d.reference_doctype == "Journal Entry":
-				je_accounts = frappe.get_all(
-					"Journal Entry Account",
-					filters={
-						"account": self.party_account,
-						"party": self.party,
-						"docstatus": 1,
-						"parent": d.reference_name,
-					},
-					or_filters=[
-						["reference_type", "is", "not set"],
-						["reference_type", "in", ["Sales Order", "Purchase Order"]],
-					],
-					fields=["debit", "credit"],
-				)
+	def get_journal_entry_accounts(self) -> dict:
+		"""Unmatched party rows of the referenced Journal Entries, grouped by Journal Entry."""
+		journal_entries = {
+			d.reference_name
+			for d in self.get("references")
+			if d.allocated_amount and d.reference_doctype == "Journal Entry" and d.reference_name
+		}
+		if not journal_entries:
+			return {}
 
-				if not je_accounts:
-					frappe.throw(
-						_(
-							"Row #{0}: Journal Entry {1} does not have account {2} or already matched against another voucher"
-						).format(d.idx, d.reference_name, self.party_account)
+		je_accounts = {}
+		for row in frappe.get_all(
+			"Journal Entry Account",
+			filters={
+				"account": self.party_account,
+				"party": self.party,
+				"docstatus": 1,
+				"parent": ["in", list(journal_entries)],
+			},
+			or_filters=[
+				["reference_type", "is", "not set"],
+				["reference_type", "in", ["Sales Order", "Purchase Order"]],
+			],
+			fields=["parent", "debit", "credit"],
+		):
+			je_accounts.setdefault(row.parent, []).append(row)
+		return je_accounts
+
+	def validate_journal_entry(self, d, je_accounts):
+		if not je_accounts:
+			frappe.throw(
+				_(
+					"Row #{0}: Journal Entry {1} does not have account {2} or already matched against another voucher"
+				).format(d.idx, d.reference_name, self.party_account)
+			)
+		else:
+			dr_or_cr = "debit" if self.payment_type == "Receive" else "credit"
+			valid = False
+			for jvd in je_accounts:
+				if flt(jvd[dr_or_cr]) > 0:
+					valid = True
+			if not valid:
+				frappe.throw(
+					_("Against Journal Entry {0} does not have any unmatched {1} entry").format(
+						d.reference_name, _(dr_or_cr)
 					)
-				else:
-					dr_or_cr = "debit" if self.payment_type == "Receive" else "credit"
-					valid = False
-					for jvd in je_accounts:
-						if flt(jvd[dr_or_cr]) > 0:
-							valid = True
-					if not valid:
-						frappe.throw(
-							_("Against Journal Entry {0} does not have any unmatched {1} entry").format(
-								d.reference_name, _(dr_or_cr)
-							)
-						)
+				)
 
 	def update_payment_schedule(self, cancel=0):
 		if not cancel:
@@ -1003,30 +1003,27 @@ class PaymentEntry(AccountsController):
 
 		invoice_payment_amount_map = {}
 		invoice_paid_amount_map = {}
-
-		for ref in self.get("references"):
-			if not ref.payment_term or not ref.reference_name:
-				continue
-
+		term_references = [ref for ref in self.get("references") if ref.payment_term and ref.reference_name]
+		payment_schedules = get_payment_schedules(
+			{ref.reference_name for ref in term_references},
+			fields=[
+				"parent",
+				"paid_amount",
+				"payment_amount",
+				"payment_term",
+				"discount",
+				"outstanding",
+				"discount_type",
+				"discounted_amount",
+			],
+		)
+		for ref in term_references:
 			key = (ref.payment_term, ref.reference_name, ref.reference_doctype)
 			invoice_payment_amount_map.setdefault(key, 0.0)
 			invoice_payment_amount_map[key] += ref.allocated_amount
 
 			if not invoice_paid_amount_map.get(key):
-				payment_schedule = frappe.get_all(
-					"Payment Schedule",
-					filters={"parent": ref.reference_name},
-					fields=[
-						"paid_amount",
-						"payment_amount",
-						"payment_term",
-						"discount",
-						"outstanding",
-						"discount_type",
-						"discounted_amount",
-					],
-				)
-				for term in payment_schedule:
+				for term in payment_schedules.get(ref.reference_name, []):
 					invoice_key = (term.payment_term, ref.reference_name, ref.reference_doctype)
 					invoice_paid_amount_map.setdefault(invoice_key, {})
 					invoice_paid_amount_map[invoice_key]["outstanding"] = term.outstanding
@@ -1048,12 +1045,19 @@ class PaymentEntry(AccountsController):
 					"discounted_amt", 0
 				) + flt(ref.payment_term_discount)
 
+		# only vouchers with a payment schedule have currency fields; the rest throw below
+		reference_details = get_voucher_values(
+			{(key[2], key[1]) for key in invoice_payment_amount_map if invoice_paid_amount_map.get(key)},
+			["currency", "conversion_rate"],
+		)
+
 		for idx, (key, allocated_amount) in enumerate(invoice_payment_amount_map.items(), 1):
 			if not invoice_paid_amount_map.get(key):
 				frappe.throw(_("Payment term {0} not used in {1}").format(key[0], key[1]))
 
+			reference = reference_details[(key[2], key[1])]
 			allocated_amount = self.get_allocated_amount_in_transaction_currency(
-				allocated_amount, key[2], key[1]
+				allocated_amount, reference.currency, reference.conversion_rate
 			)
 
 			outstanding = flt(invoice_paid_amount_map.get(key, {}).get("outstanding"))
@@ -1067,7 +1071,7 @@ class PaymentEntry(AccountsController):
 				paid = min(allocated_amount - discounted_amt, flt(term.get("paid_amount")))
 				allocated_amount = max(paid, 0) + discounted_amt
 
-			conversion_rate = frappe.db.get_value(key[2], {"name": key[1]}, "conversion_rate")
+			conversion_rate = reference.conversion_rate
 			base_paid_amount_precision = get_field_precision(
 				frappe.get_meta("Payment Schedule").get_field("base_paid_amount")
 			)
@@ -1152,7 +1156,9 @@ class PaymentEntry(AccountsController):
 
 			discount = min(
 				remaining_discounts[term_key],
-				self.get_allocated_amount_in_transaction_currency(ref.allocated_amount, *key),
+				self.get_allocated_amount_in_transaction_currency(
+					ref.allocated_amount, doc.currency, doc.conversion_rate
+				),
 			)
 
 			discount_accounts = {
@@ -1176,9 +1182,7 @@ class PaymentEntry(AccountsController):
 
 		self.db_set("payment_term_discounts_calculated", 1)
 
-	def get_allocated_amount_in_transaction_currency(
-		self, allocated_amount, reference_doctype, reference_docname
-	):
+	def get_allocated_amount_in_transaction_currency(self, allocated_amount, ref_currency, ref_exchange_rate):
 		"""
 		Payment Entry could be in base currency while reference's payment schedule
 		is always in transaction currency.
@@ -1187,9 +1191,6 @@ class PaymentEntry(AccountsController):
 		* SI with payment schedule in USD
 		* PE in INR (accounting done in base currency)
 		"""
-		ref_currency, ref_exchange_rate = frappe.db.get_value(
-			reference_doctype, reference_docname, ["currency", "conversion_rate"]
-		)
 		if self.party_account_currency == ref_currency:
 			return allocated_amount
 
@@ -2429,11 +2430,20 @@ def _get_outstanding_reference_documents(args, validate=False):
 
 		outstanding_invoices = split_refdocs_based_on_payment_terms(outstanding_invoices, args.get("company"))
 
+		invoice_doctypes = frappe.get_hooks("invoice_doctypes")
+		invoices = {(d.voucher_type, d.voucher_no) for d in outstanding_invoices}
+		conversion_rates = (
+			get_voucher_values([v for v in invoices if v[0] in invoice_doctypes], ["conversion_rate"])
+			if party_account_currency != company_currency
+			else {}
+		)
+		bill_nos = get_voucher_values([v for v in invoices if v[0] == "Purchase Invoice"], ["bill_no"])
+
 		for d in outstanding_invoices:
 			d["exchange_rate"] = 1
 			if party_account_currency != company_currency:
-				if d.voucher_type in frappe.get_hooks("invoice_doctypes"):
-					d["exchange_rate"] = frappe.db.get_value(d.voucher_type, d.voucher_no, "conversion_rate")
+				if d.voucher_type in invoice_doctypes:
+					d["exchange_rate"] = conversion_rates[(d.voucher_type, d.voucher_no)].conversion_rate
 				elif d.voucher_type == "Journal Entry":
 					d["exchange_rate"] = get_journal_entry_exchange_rate(
 						d.voucher_no,
@@ -2442,8 +2452,8 @@ def _get_outstanding_reference_documents(args, validate=False):
 						party_account_currency,
 						party_account,
 					)
-			if d.voucher_type in ("Purchase Invoice"):
-				d["bill_no"] = frappe.db.get_value(d.voucher_type, d.voucher_no, "bill_no")
+			if d.voucher_type == "Purchase Invoice":
+				d["bill_no"] = bill_nos[(d.voucher_type, d.voucher_no)].bill_no
 
 		# Get negative outstanding sales /purchase invoices
 		if args.get("party_type") != "Employee":
@@ -2513,34 +2523,68 @@ def has_reference_filters(args) -> bool:
 	return bool(to_date and getdate(to_date) < getdate(args.get("posting_date") or nowdate()))
 
 
+def get_payment_schedules(parents, **kwargs) -> dict:
+	"""Payment Schedule rows of `parents`, grouped by parent. `kwargs` are passed to `frappe.get_all`."""
+	if not parents:
+		return {}
+
+	payment_schedules = {}
+	for term in frappe.get_all("Payment Schedule", filters={"parent": ["in", list(parents)]}, **kwargs):
+		payment_schedules.setdefault(term.parent, []).append(term)
+	return payment_schedules
+
+
+def get_term_based_allocation_vouchers(vouchers) -> set:
+	"""(doctype, name) of vouchers whose Payment Terms Template allocates payment by payment term."""
+	vouchers = [(doctype, name) for doctype, name in vouchers if doctype in PAYMENT_TERM_DOCTYPES and name]
+	return {
+		key
+		for key, voucher in get_voucher_values(vouchers, ["payment_terms_template"]).items()
+		if voucher.payment_terms_template
+		and frappe.get_cached_value(
+			"Payment Terms Template",
+			voucher.payment_terms_template,
+			"allocate_payment_based_on_payment_terms",
+		)
+	}
+
+
 def split_refdocs_based_on_payment_terms(refdocs, company) -> list:
 	"""Split a list of invoices based on their payment terms."""
 	exc_rates = get_currency_data(refdocs, company)
+	payment_schedules = get_term_based_payment_schedules(refdocs)
 
 	outstanding_refdoc_after_split = []
 	for entry in refdocs:
-		if entry.voucher_type in ["Sales Invoice", "Purchase Invoice", "Sales Order", "Purchase Order"]:
-			if payment_term_template := frappe.db.get_value(
-				entry.voucher_type, entry.voucher_no, "payment_terms_template"
-			):
-				split_rows = get_split_invoice_rows(entry, payment_term_template, exc_rates)
-				if not split_rows:
-					continue
-
-				if len(split_rows) > 1:
-					frappe.msgprint(
-						_("Splitting {0} {1} into {2} rows as per Payment Terms").format(
-							_(entry.voucher_type), frappe.bold(entry.voucher_no), len(split_rows)
-						),
-						alert=True,
-					)
-				outstanding_refdoc_after_split += split_rows
+		payment_schedule = payment_schedules.get((entry.voucher_type, entry.voucher_no))
+		if payment_schedule is not None:
+			split_rows = get_split_invoice_rows(entry, payment_schedule, exc_rates)
+			if not split_rows:
 				continue
 
-		# If not an invoice or no payment terms template, add as it is
+			if len(split_rows) > 1:
+				frappe.msgprint(
+					_("Splitting {0} {1} into {2} rows as per Payment Terms").format(
+						_(entry.voucher_type), frappe.bold(entry.voucher_no), len(split_rows)
+					),
+					alert=True,
+				)
+			outstanding_refdoc_after_split += split_rows
+			continue
+
+		# If payment is not allocated based on payment terms, add as it is
 		outstanding_refdoc_after_split.append(entry)
 
 	return outstanding_refdoc_after_split
+
+
+def get_term_based_payment_schedules(refdocs) -> dict:
+	"""Payment schedules of refdocs that allocate payment by payment term, keyed by (voucher_type, voucher_no)."""
+	vouchers = get_term_based_allocation_vouchers((d.voucher_type, d.voucher_no) for d in refdocs)
+	schedules_by_parent = get_payment_schedules(
+		{voucher[1] for voucher in vouchers}, fields=["*"], order_by="due_date"
+	)
+	return {voucher: schedules_by_parent.get(voucher[1], []) for voucher in vouchers}
 
 
 def get_currency_data(outstanding_refdocs: list, company: str | None = None) -> dict:
@@ -2568,19 +2612,9 @@ def get_currency_data(outstanding_refdocs: list, company: str | None = None) -> 
 	return exc_rates
 
 
-def get_split_invoice_rows(invoice: dict, payment_term_template: str, exc_rates: dict) -> list:
+def get_split_invoice_rows(invoice: dict, payment_schedule: list, exc_rates: dict) -> list:
 	"""Split invoice based on its payment schedule table."""
 	split_rows = []
-	allocate_payment_based_on_payment_terms = frappe.db.get_value(
-		"Payment Terms Template", payment_term_template, "allocate_payment_based_on_payment_terms"
-	)
-
-	if not allocate_payment_based_on_payment_terms:
-		return [invoice]
-
-	payment_schedule = frappe.get_all(
-		"Payment Schedule", filters={"parent": invoice.voucher_no}, fields=["*"], order_by="due_date"
-	)
 	precision = get_field_precision(
 		frappe.get_meta("Payment Schedule").get_field("outstanding"), currency=invoice.currency
 	)

@@ -673,36 +673,54 @@ class MaterialRequestStockEntry(BaseMaterialTransferStockEntry):
 		self.validate_warehouse()
 		self.validate_same_source_target_warehouse()
 
-	def get_material_request(self, item_row):
+	def get_outgoing_rows(self):
+		"""Return outgoing Stock Entry Detail rows linked by `ste_detail`, keyed by name."""
+		ste_details = [row.ste_detail for row in self.doc.items if row.ste_detail]
+		if not self.doc.outgoing_stock_entry or not ste_details:
+			return {}
+
+		rows = frappe.get_all(
+			"Stock Entry Detail",
+			filters={"name": ("in", ste_details)},
+			fields=["name", "material_request", "material_request_item"],
+		)
+		return {row.name: row for row in rows}
+
+	def get_material_request(self, item_row, outgoing_rows):
 		material_request = item_row.material_request or None
 		material_request_item = item_row.material_request_item or None
 
-		if self.doc.outgoing_stock_entry:
-			parent_se = frappe.get_value(
-				"Stock Entry Detail",
-				item_row.ste_detail,
-				["material_request", "material_request_item"],
-				as_dict=True,
-			)
-			if parent_se:
-				material_request = parent_se.material_request
-				material_request_item = parent_se.material_request_item
+		if parent_se := outgoing_rows.get(item_row.ste_detail):
+			material_request = parent_se.material_request
+			material_request_item = parent_se.material_request_item
 
 		return material_request, material_request_item
 
+	def get_material_request_items(self, links):
+		links = [(mr, item) for mr, item in links if mr and item]
+		if not links:
+			return {}
+
+		rows = frappe.get_all(
+			"Material Request Item",
+			filters={
+				"name": ("in", [item for _, item in links]),
+				"parent": ("in", [mr for mr, _ in links]),
+			},
+			fields=["name", "parent", "item_code"],
+		)
+		return {(row.parent, row.name): row for row in rows}
+
 	def validate_material_request(self):
-		for row in self.doc.items:
-			material_request, material_request_item = self.get_material_request(row)
+		outgoing_rows = self.get_outgoing_rows()
+		links = [self.get_material_request(row, outgoing_rows) for row in self.doc.items]
+		mreq_items = self.get_material_request_items(links)
+
+		for row, (material_request, material_request_item) in zip(self.doc.items, links, strict=True):
 			if not material_request:
 				continue
 
-			mreq_item = frappe.db.get_value(
-				"Material Request Item",
-				{"name": material_request_item, "parent": material_request},
-				["item_code", "warehouse", "idx"],
-				as_dict=True,
-			)
-
+			mreq_item = mreq_items.get((material_request, material_request_item))
 			if mreq_item.item_code != row.item_code:
 				frappe.throw(
 					_("Item for row {0} does not match Material Request").format(row.idx),
@@ -732,10 +750,11 @@ class MaterialRequestStockEntry(BaseMaterialTransferStockEntry):
 			if self.doc.outgoing_stock_entry
 			else None
 		)
+		outgoing_rows = self.get_outgoing_rows() if parent_se else {}
 		for item in self.doc.items:
 			mr = item.get("material_request")
-			if mr not in material_requests and self.doc.outgoing_stock_entry and parent_se:
-				mr = frappe.get_value("Stock Entry Detail", item.ste_detail, "material_request")
+			if mr not in material_requests and parent_se:
+				mr = (outgoing_rows.get(item.ste_detail) or {}).get("material_request")
 			if mr and mr not in material_requests:
 				self._update_mr_transfer_status(mr, status, material_requests)
 

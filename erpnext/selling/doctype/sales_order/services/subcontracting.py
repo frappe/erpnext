@@ -16,6 +16,7 @@ class SubcontractingService:
 	def validate_fg_item_for_subcontracting(self) -> None:
 		doc = self.doc
 		if doc.is_subcontracted:
+			fg_items_with_scbom = self.get_fg_items_with_subcontracting_bom()
 			for item in doc.items:
 				if not item.fg_item:
 					frappe.throw(
@@ -24,17 +25,13 @@ class SubcontractingService:
 						)
 					)
 				else:
-					if not frappe.get_value("Item", item.fg_item, "is_sub_contracted_item"):
+					if not frappe.get_cached_value("Item", item.fg_item, "is_sub_contracted_item"):
 						frappe.throw(
 							_("Row #{0}: Finished Good Item {1} must be a sub-contracted item").format(
 								item.idx, item.fg_item
 							)
 						)
-					if not frappe.db.get_value(
-						"Subcontracting BOM",
-						{"finished_good": item.fg_item, "is_active": 1},
-						"finished_good_bom",
-					) and not get_default_bom(item.fg_item):
+					if item.fg_item not in fg_items_with_scbom and not get_default_bom(item.fg_item):
 						frappe.throw(
 							_("Row #{0}: BOM not found for FG Item {1}").format(item.idx, item.fg_item)
 						)
@@ -44,6 +41,19 @@ class SubcontractingService:
 			for item in doc.items:
 				item.set("fg_item", None)
 				item.set("fg_item_qty", 0)
+
+	def get_fg_items_with_subcontracting_bom(self) -> set:
+		fg_items = [item.fg_item for item in self.doc.items if item.fg_item]
+		if not fg_items:
+			return set()
+
+		return set(
+			frappe.get_all(
+				"Subcontracting BOM",
+				filters={"finished_good": ("in", fg_items), "is_active": 1},
+				pluck="finished_good",
+			)
+		)
 
 	def can_update_items(self) -> bool:
 		result = True

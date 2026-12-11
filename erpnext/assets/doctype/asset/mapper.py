@@ -170,21 +170,31 @@ def make_asset_movement(
 	if len(assets) == 0:
 		frappe.throw(_("At least one asset has to be selected."))
 
-	asset_movement = frappe.new_doc("Asset Movement")
-	asset_movement.purpose = purpose
-	for asset in assets:
-		asset["name"] = cstr(asset.get("name"))
-		if not asset["name"] or not frappe.has_permission("Asset", "select", doc=asset["name"]):
+	asset_names = [cstr(asset.get("name")) for asset in assets]
+	for name in asset_names:
+		if not name or not frappe.has_permission("Asset", "select", doc=name):
 			_refuse()
 
-		asset = frappe.get_doc("Asset", asset.get("name"))
-		asset_movement.company = asset.get("company")
+	asset_details = {
+		asset.name: asset
+		for asset in frappe.get_all(
+			"Asset",
+			filters={"name": ["in", asset_names]},
+			fields=["name", "company", "location", "custodian"],
+		)
+	}
+
+	asset_movement = frappe.new_doc("Asset Movement")
+	asset_movement.purpose = purpose
+	for name in asset_names:
+		asset = asset_details.get(name) or frappe.get_doc("Asset", name)
+		asset_movement.company = asset.company
 		asset_movement.append(
 			"assets",
 			{
-				"asset": asset.get("name"),
-				"source_location": asset.get("location"),
-				"from_employee": asset.get("custodian"),
+				"asset": asset.name,
+				"source_location": asset.location,
+				"from_employee": asset.custodian,
 			},
 		)
 

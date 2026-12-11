@@ -93,13 +93,23 @@ class InstallationNote(TransactionBase):
 		)
 
 	def validate_prevdoc_references(self):
+		dn_item_names = [d.prevdoc_detail_docname for d in self.get("items") if d.prevdoc_detail_docname]
+		if not dn_item_names:
+			return
+
+		dn_items = {
+			row.name: row
+			for row in frappe.get_all(
+				"Delivery Note Item",
+				filters={"name": ("in", dn_item_names)},
+				fields=["name", "parent", "docstatus"],
+			)
+		}
 		for d in self.get("items"):
 			if not d.prevdoc_detail_docname:
 				continue
 
-			dn_item = frappe.db.get_value(
-				"Delivery Note Item", d.prevdoc_detail_docname, ["parent", "docstatus"], as_dict=True
-			)
+			dn_item = dn_items.get(d.prevdoc_detail_docname)
 			if not dn_item or dn_item.docstatus != 1:
 				frappe.throw(
 					_("Row #{0}: Installation can only be recorded against a submitted Delivery Note").format(
@@ -117,7 +127,7 @@ class InstallationNote(TransactionBase):
 				)
 
 	def is_serial_no_added(self, item_code, serial_no):
-		has_serial_no = frappe.db.get_value("Item", item_code, "has_serial_no")
+		has_serial_no = frappe.get_cached_value("Item", item_code, "has_serial_no")
 		if has_serial_no == 1 and not serial_no:
 			frappe.throw(_("Serial No is mandatory for Item {0}").format(item_code))
 		elif has_serial_no != 1 and cstr(serial_no).strip():
@@ -166,9 +176,21 @@ class InstallationNote(TransactionBase):
 					)
 
 	def validate_installation_date(self):
+		delivery_notes = {d.prevdoc_docname for d in self.get("items") if d.prevdoc_docname}
+		if not delivery_notes:
+			return
+
+		posting_dates = dict(
+			frappe.get_all(
+				"Delivery Note",
+				filters={"name": ("in", list(delivery_notes))},
+				fields=["name", "posting_date"],
+				as_list=True,
+			)
+		)
 		for d in self.get("items"):
 			if d.prevdoc_docname:
-				d_date = frappe.db.get_value("Delivery Note", d.prevdoc_docname, "posting_date")
+				d_date = posting_dates.get(d.prevdoc_docname)
 				if d_date > getdate(self.inst_date):
 					frappe.throw(
 						_("Installation date cannot be before delivery date for Item {0}").format(d.item_code)

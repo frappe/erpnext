@@ -11,6 +11,7 @@ from frappe.utils import flt
 
 from erpnext.accounts.doctype.accounting_dimension.accounting_dimension import get_accounting_dimensions
 from erpnext.accounts.party import _get_party_details, get_party_account_currency
+from erpnext.buying.doctype.request_for_quotation.request_for_quotation import get_supplier_part_nos
 from erpnext.stock.doctype.material_request.mapper import set_missing_values
 
 
@@ -131,6 +132,7 @@ def validate_existing_supplier_quotation(supplier, request_for_quotation):
 def add_items(sq_doc, supplier, rfq, items):
 	rfq_rows = {row.name: row for row in rfq.items}
 	dimension_fields = get_accounting_dimensions()
+	part_nos = get_supplier_part_nos([row.item_code for row in rfq.items], supplier)
 	for data in items:
 		if isinstance(data, dict):
 			data = frappe._dict(data)
@@ -138,10 +140,11 @@ def add_items(sq_doc, supplier, rfq, items):
 		if data.name not in rfq_rows:
 			frappe.throw(_("Row {0} is not part of Request for Quotation {1}.").format(data.idx, rfq.name))
 
-		create_rfq_items(sq_doc, supplier, rfq_rows[data.name], data, dimension_fields)
+		rfq_row = rfq_rows[data.name]
+		create_rfq_items(sq_doc, rfq_row, data, dimension_fields, part_nos.get(rfq_row.item_code))
 
 
-def create_rfq_items(sq_doc, supplier, rfq_row, data, dimension_fields):
+def create_rfq_items(sq_doc, rfq_row, data, dimension_fields, supplier_part_no):
 	"""Take the item and its UOM from the RFQ row; only the qty and rate come from the supplier."""
 	args = {
 		field: rfq_row.get(field)
@@ -165,9 +168,7 @@ def create_rfq_items(sq_doc, supplier, rfq_row, data, dimension_fields):
 			"rate": rate,
 			"request_for_quotation_item": rfq_row.name,
 			"request_for_quotation": rfq_row.parent,
-			"supplier_part_no": frappe.db.get_value(
-				"Item Supplier", {"parent": rfq_row.item_code, "supplier": supplier}, "supplier_part_no"
-			),
+			"supplier_part_no": supplier_part_no,
 		}
 	)
 

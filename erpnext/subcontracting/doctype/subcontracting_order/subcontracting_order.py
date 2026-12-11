@@ -328,10 +328,9 @@ class SubcontractingOrder(SubcontractingController):
 			item.service_cost_per_qty = service_amount / item.qty if item.qty else 0
 
 	def calculate_supplied_items_qty_and_amount(self):
+		rm_cost_per_qty = get_rm_cost_per_bom_qty({item.bom for item in self.get("items")})
 		for item in self.get("items"):
-			bom = frappe.get_doc("BOM", item.bom)
-			rm_cost = sum(flt(rm_item.base_rate) * flt(rm_item.qty) for rm_item in bom.items)
-			item.rm_cost_per_qty = flt(rm_cost / flt(bom.quantity), item.precision("rm_cost_per_qty"))
+			item.rm_cost_per_qty = flt(rm_cost_per_qty[item.bom], item.precision("rm_cost_per_qty"))
 
 	def calculate_items_qty_and_amount(self):
 		total_qty = total = 0
@@ -375,12 +374,30 @@ class SubcontractingOrder(SubcontractingController):
 		):
 			update_subcontracted_qty(work_order)
 
+	def get_service_purchase_order_items(self):
+		po_items = frappe.get_all(
+			"Purchase Order Item",
+			filters={"name": ["in", [si.purchase_order_item for si in self.service_items if si.fg_item]]},
+			fields=[
+				"name",
+				"qty",
+				"subcontracted_qty",
+				"fg_item_qty",
+				"production_plan_sub_assembly_item",
+				"project",
+				"bom",
+			],
+			as_list=True,
+		)
+		return {name: values for name, *values in po_items}
+
 	def populate_items_table(self):
 		items = []
+		po_items = self.get_service_purchase_order_items()
 
 		for si in self.service_items:
 			if si.fg_item:
-				item = frappe.get_doc("Item", si.fg_item)
+				item = frappe.get_cached_doc("Item", si.fg_item)
 
 				(
 					qty,
@@ -389,18 +406,7 @@ class SubcontractingOrder(SubcontractingController):
 					production_plan_sub_assembly_item,
 					project,
 					bom,
-				) = frappe.db.get_value(
-					"Purchase Order Item",
-					si.purchase_order_item,
-					[
-						"qty",
-						"subcontracted_qty",
-						"fg_item_qty",
-						"production_plan_sub_assembly_item",
-						"project",
-						"bom",
-					],
-				)
+				) = po_items[si.purchase_order_item]
 				available_qty = flt(qty) - flt(subcontracted_qty)
 
 				if available_qty == 0:
@@ -725,6 +731,21 @@ def update_subcontracted_qty(work_order: str):
 			row.db_set("subcontracted_qty", qty)
 	doc.update_reserved_qty_for_production()
 	doc.refresh_status()
+
+
+def get_rm_cost_per_bom_qty(boms: set[str]) -> dict[str, float]:
+	"""Raw material cost of one unit of each BOM's quantity."""
+	rm_cost = dict.fromkeys(boms, 0.0)
+	for rm_item in frappe.get_all(
+		"BOM Item",
+		filters={"parent": ["in", list(boms)], "parenttype": "BOM", "parentfield": "items"},
+		fields=["parent", "base_rate", "qty"],
+		order_by="idx",
+	):
+		rm_cost[rm_item.parent] += flt(rm_item.base_rate) * flt(rm_item.qty)
+
+	bom_qty = frappe.get_all("BOM", filters={"name": ["in", list(boms)]}, fields=["name", "quantity"])
+	return {d.name: rm_cost[d.name] / flt(d.quantity) for d in bom_qty}
 
 
 def get_finished_good_bom_for_row(item: Document, purchase_order_bom: str | None) -> str | None:

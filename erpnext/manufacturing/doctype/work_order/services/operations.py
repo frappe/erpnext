@@ -361,16 +361,23 @@ class OperationsService:
 				op.wip_warehouse = self.doc.wip_warehouse
 
 	def _collect_bom_operations(self):
-		groups = []
+		bom_groups = []
 		if self.doc.use_multi_level_bom:
 			bom_tree = frappe.get_doc("BOM", self.doc.bom_no).get_tree_representation()
 			for node in reversed(bom_tree.level_order_traversal()):
 				if node.is_bom:
 					qty = node.exploded_qty / node.good_qty
-					groups.append((self._bom_operations(node.name), qty, qty * node.bom_qty, True))
+					bom_groups.append((node.name, qty, qty * node.bom_qty, True))
 
 		bom_qty = frappe.get_cached_value("BOM", self.doc.bom_no, "quantity")
-		groups.append((self._bom_operations(self.doc.bom_no), bom_qty, 1, False))
+		bom_groups.append((self.doc.bom_no, bom_qty, 1, False))
+
+		# copy rows per group as a BOM can repeat in the tree and rows get adjusted in place
+		operations_by_bom = self._get_operations_by_bom({bom_no for bom_no, *_rest in bom_groups})
+		groups = [
+			([frappe._dict(d) for d in operations_by_bom.get(bom_no, [])], qty, units, exploded)
+			for bom_no, qty, units, exploded in bom_groups
+		]
 
 		all_rows = [d for rows, _qty, _units, _exploded in groups for d in rows]
 		batch_size_flags = get_batch_size_flags(d.operation for d in all_rows)
@@ -382,10 +389,16 @@ class OperationsService:
 				operations.append(d)
 		return operations
 
-	def _bom_operations(self, bom_no):
-		return frappe.get_all(
-			"BOM Operation", filters={"parent": bom_no}, fields=_BOM_OPERATION_FIELDS, order_by="idx"
-		)
+	def _get_operations_by_bom(self, bom_nos):
+		operations_by_bom = {}
+		for d in frappe.get_all(
+			"BOM Operation",
+			filters={"parent": ["in", list(bom_nos)]},
+			fields=_BOM_OPERATION_FIELDS,
+			order_by="idx",
+		):
+			operations_by_bom.setdefault(d.bom, []).append(d)
+		return operations_by_bom
 
 	def _adjust_operation_row(self, d, qty, units, exploded, batch_size_flags):
 		if not d.fixed_time:

@@ -1984,16 +1984,22 @@ def _get_bin_details(
 
 
 def get_company_total_stock(item_code, company):
+	return get_company_total_stock_of_items([item_code], company).get(item_code)
+
+
+def get_company_total_stock_of_items(item_codes, company):
 	bin = frappe.qb.DocType("Bin")
 	wh = frappe.qb.DocType("Warehouse")
 
-	return (
+	return dict(
 		frappe.qb.from_(bin)
 		.inner_join(wh)
 		.on(bin.warehouse == wh.name)
-		.select(Sum(bin.actual_qty))
-		.where((wh.company == company) & (bin.item_code == item_code))
-	).run()[0][0]
+		.select(bin.item_code, Sum(bin.actual_qty))
+		.where((wh.company == company) & (bin.item_code.isin(item_codes)))
+		.groupby(bin.item_code)
+		.run()
+	)
 
 
 @frappe.whitelist()

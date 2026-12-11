@@ -1958,14 +1958,36 @@ def is_invoice_returnable(doctype: str, invoice: str):
 		return False
 
 	invoice_item_qty = frappe.db.get_all(f"{doctype} Item", {"parent": invoice}, ["name", "qty"])
+	returned_qty = get_returned_qty_by_row(doctype, invoice, customer)
 
 	already_full_returned = 0
 	for d in invoice_item_qty:
-		returned_qty = get_returned_qty_map_for_row(invoice, customer, d.name, doctype)
-		if returned_qty.qty == d.qty:
+		if returned_qty.get(d.name) == d.qty:
 			already_full_returned += 1
 
 	return len(invoice_item_qty) != already_full_returned
+
+
+def get_returned_qty_by_row(doctype, invoice, customer) -> dict:
+	"""Map each invoice row to the qty returned against it."""
+	parent = DocType(doctype)
+	child = DocType(f"{doctype} Item")
+	reference_field = child[frappe.scrub(f"{doctype} Item")]
+
+	return dict(
+		frappe.qb.from_(parent)
+		.join(child)
+		.on(child.parent == parent.name)
+		.select(reference_field, Sum(Abs(child.qty)))
+		.where(
+			(parent.return_against == invoice)
+			& (parent.customer == customer)
+			& (parent.docstatus == 1)
+			& (parent.is_return == 1)
+		)
+		.groupby(reference_field)
+		.run()
+	)
 
 
 def get_sales_invoice_item_from_consolidated_invoice(return_against_pos_invoice, pos_invoice_item):

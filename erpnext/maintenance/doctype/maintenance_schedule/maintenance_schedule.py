@@ -177,13 +177,14 @@ class MaintenanceSchedule(TransactionBase):
 		start_date_copy = start_date
 		date_diff = (getdate(end_date) - getdate(start_date)).days
 		add_by = date_diff / no_of_visit
+		holidays = self.get_holidays(sales_person)
 
 		for _visit in range(cint(no_of_visit)):
 			if getdate(start_date_copy) < getdate(end_date):
 				start_date_copy = add_days(start_date_copy, add_by)
 				if len(schedule_list) < no_of_visit:
 					schedule_date = self.validate_schedule_date_for_holiday_list(
-						getdate(start_date_copy), sales_person, start_date
+						getdate(start_date_copy), holidays, start_date
 					)
 					if schedule_date > getdate(end_date):
 						if schedule_date != getdate(start_date_copy):
@@ -197,15 +198,16 @@ class MaintenanceSchedule(TransactionBase):
 
 		return schedule_list
 
-	def validate_schedule_date_for_holiday_list(self, schedule_date, sales_person, start_date):
+	def get_holidays(self, sales_person):
 		employee = frappe.db.get_value("Sales Person", sales_person, "employee")
 		if employee:
 			holiday_list = get_holiday_list_for_employee(employee, raise_exception=False)
 		else:
 			holiday_list = frappe.get_cached_value("Company", self.company, "default_holiday_list")
 
-		holidays = frappe.get_all("Holiday", filters={"parent": holiday_list}, pluck="holiday_date")
+		return frappe.get_all("Holiday", filters={"parent": holiday_list}, pluck="holiday_date")
 
+	def validate_schedule_date_for_holiday_list(self, schedule_date, holidays, start_date):
 		working_date = schedule_date
 		while working_date in holidays:
 			working_date = add_days(working_date, -1)
@@ -349,11 +351,13 @@ class MaintenanceSchedule(TransactionBase):
 
 	def validate_serial_no(self, item_code, serial_nos, amc_start_date):
 		delivery_dates = self.get_delivery_dates(item_code, serial_nos)
-		for serial_no in serial_nos:
-			sr_details = frappe.db.get_value(
+		serial_no_details = {
+			sr.name: sr
+			for sr in frappe.get_all(
 				"Serial No",
-				serial_no,
-				[
+				filters={"name": ("in", serial_nos)},
+				fields=[
+					"name",
 					"serial_no",
 					"warranty_expiry_date",
 					"amc_expiry_date",
@@ -361,9 +365,10 @@ class MaintenanceSchedule(TransactionBase):
 					"item_code",
 					"customer",
 				],
-				as_dict=1,
 			)
-
+		}
+		for serial_no in serial_nos:
+			sr_details = serial_no_details.get(serial_no)
 			if not sr_details:
 				frappe.throw(_("A selected Serial No no longer exists. Please select it again."))
 			number = escape_html(sr_details.serial_no)

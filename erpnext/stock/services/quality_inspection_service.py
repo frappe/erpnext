@@ -93,8 +93,10 @@ class QualityInspectionService:
 		):
 			return
 
+		inspections = self.get_row_inspections()
 		for row in self.doc.get("items"):
-			validate_qi_reference(self.doc, row)
+			qi = inspections.get(row.quality_inspection) or frappe._dict()
+			check_qi_reference(self.doc, row, qi)
 			qi_required = False
 			if inspection_required_fieldname and frappe.get_cached_value(
 				"Item", row.item_code, inspection_required_fieldname
@@ -120,8 +122,21 @@ class QualityInspectionService:
 
 				self.validate_qi_presence(row)
 				if self.doc.docstatus == 1:
-					self.validate_qi_submission(row)
-					self.validate_qi_rejection(row)
+					self.validate_qi_submission(row, qi)
+					self.validate_qi_rejection(row, qi)
+
+	def get_row_inspections(self):
+		"""Return Quality Inspections of the rows, keyed by name."""
+		names = [row.quality_inspection for row in self.doc.get("items") if row.get("quality_inspection")]
+		if not names:
+			return {}
+
+		inspections = frappe.get_all(
+			"Quality Inspection",
+			filters={"name": ("in", names)},
+			fields=["name", "reference_type", "reference_name", "item_code", "docstatus", "status"],
+		)
+		return {qi.name: qi for qi in inspections}
 
 	def validate_qi_presence(self, row):
 		"""Check if QI is present on row level. Warn on save and stop on submit if missing."""
@@ -134,12 +149,11 @@ class QualityInspectionService:
 			else:
 				frappe.msgprint(msg, title=_("Inspection Required"), indicator="blue")
 
-	def validate_qi_submission(self, row):
+	def validate_qi_submission(self, row, qi):
 		"""Check if QI is submitted on row level, during submission"""
 		action = frappe.get_single_value("Stock Settings", "action_if_quality_inspection_is_not_submitted")
-		qa_docstatus = frappe.db.get_value("Quality Inspection", row.quality_inspection, "docstatus")
 
-		if qa_docstatus != 1:
+		if qi.docstatus != 1:
 			link = frappe.utils.get_link_to_form("Quality Inspection", row.quality_inspection)
 			msg = _("Row #{0}: Quality Inspection {1} is not submitted for the item: {2}").format(
 				row.idx, link, row.item_code
@@ -149,12 +163,11 @@ class QualityInspectionService:
 			else:
 				frappe.msgprint(msg, alert=True, indicator="orange")
 
-	def validate_qi_rejection(self, row):
+	def validate_qi_rejection(self, row, qi):
 		"""Check if QI is rejected on row level, during submission"""
 		action = frappe.get_single_value("Stock Settings", "action_if_quality_inspection_is_rejected")
-		qa_status = frappe.db.get_value("Quality Inspection", row.quality_inspection, "status")
 
-		if qa_status != "Accepted":
+		if qi.status != "Accepted":
 			link = frappe.utils.get_link_to_form("Quality Inspection", row.quality_inspection)
 			msg = _("Row #{0}: Quality Inspection {1} was rejected for item {2}").format(
 				row.idx, link, row.item_code
@@ -175,6 +188,10 @@ def validate_qi_reference(doc, row, item_code=None):
 		["reference_type", "reference_name", "item_code"],
 		as_dict=True,
 	)
+	check_qi_reference(doc, row, qi, item_code)
+
+
+def check_qi_reference(doc, row, qi, item_code=None):
 	if not qi:
 		return
 

@@ -730,53 +730,21 @@ class StatusUpdater(Document):
 
 	def _update_children(self, args, update_modified):
 		"""Update quantities or amount in child table"""
-		for d in self.get_all_children():
-			if d.doctype != args["source_dt"]:
-				continue
+		rows = [d for d in self.get_all_children() if d.doctype == args["source_dt"]]
+		detail_ids = {d.get(args["join_field"]) for d in rows if d.get(args["join_field"])}
+		source_values = self._get_source_values(args, detail_ids)
+		second_source_values = self._get_second_source_values(args, detail_ids)
 
+		for d in rows:
 			self._update_modified(args, update_modified)
 
 			# updates qty in the child table
 			args["detail_id"] = d.get(args["join_field"])
 
-			args["second_source_condition"] = ""
-			if (
-				args.get("second_source_dt")
-				and args.get("second_source_field")
-				and args.get("second_join_field")
-			):
-				if not args.get("second_source_extra_cond"):
-					args["second_source_extra_cond"] = ""
-
-				# nosemgrep: frappe-semgrep-rules.rules.security.frappe-sql-format-injection -- fields come from the controller's status_updater config
-				args["second_source_condition"] = frappe.db.sql(
-					""" select coalesce((select sum({second_source_field})
-					from `tab{second_source_dt}`
-					where `{second_join_field}`=%(detail_id)s
-					and (`tab{second_source_dt}`.docstatus=1)
-					{second_source_extra_cond}), 0) """.format(**args),
-					{"detail_id": args["detail_id"]},
-				)[0][0]
-
 			if args["detail_id"]:
-				if not args.get("extra_cond"):
-					args["extra_cond"] = ""
-
-				args["source_dt_value"] = (
-					# nosemgrep: frappe-semgrep-rules.rules.security.frappe-sql-format-injection -- fields come from the controller's status_updater config
-					frappe.db.sql(
-						"""
-						select coalesce(sum({source_field}), 0)
-							from `tab{source_dt}` where `{join_field}`=%(detail_id)s
-							and (docstatus=1 {cond}) {extra_cond}
-				""".format(**args),
-						{"detail_id": args["detail_id"]},
-					)[0][0]
-					or 0.0
-				)
-
-				if args["second_source_condition"]:
-					args["source_dt_value"] += flt(args["second_source_condition"])
+				args["source_dt_value"] = source_values.get(args["detail_id"]) or 0.0
+				if second_source_value := second_source_values.get(args["detail_id"]):
+					args["source_dt_value"] += flt(second_source_value)
 
 				round_total = args.get("round_to_target_precision")
 				if callable(round_total):
@@ -798,6 +766,51 @@ class StatusUpdater(Document):
 					where name=%(detail_id)s""".format(target_value=target_value, **args),
 					{"detail_id": args["detail_id"]},
 				)
+
+	@staticmethod
+	def _get_source_values(args, detail_ids) -> dict:
+		"""Sum of the source field of submitted rows, by join field."""
+		if not detail_ids:
+			return {}
+
+		# nosemgrep: frappe-semgrep-rules.rules.security.frappe-sql-format-injection -- fields come from the controller's status_updater config
+		return dict(
+			frappe.db.sql(
+				"""
+				select `{join_field}`, sum({source_field})
+					from `tab{source_dt}` where `{join_field}` in %(detail_ids)s
+					and (docstatus=1 {cond}) {extra_cond}
+					group by `{join_field}`
+				""".format(**{**args, "extra_cond": args.get("extra_cond") or ""}),
+				{"detail_ids": tuple(detail_ids)},
+			)
+		)
+
+	@staticmethod
+	def _get_second_source_values(args, detail_ids) -> dict:
+		"""Sum of the second source field of submitted rows, by second join field."""
+		if not (
+			detail_ids
+			and args.get("second_source_dt")
+			and args.get("second_source_field")
+			and args.get("second_join_field")
+		):
+			return {}
+
+		# nosemgrep: frappe-semgrep-rules.rules.security.frappe-sql-format-injection -- fields come from the controller's status_updater config
+		return dict(
+			frappe.db.sql(
+				"""
+				select `{second_join_field}`, sum({second_source_field})
+					from `tab{second_source_dt}` where `{second_join_field}` in %(detail_ids)s
+					and (`tab{second_source_dt}`.docstatus=1) {second_source_extra_cond}
+					group by `{second_join_field}`
+				""".format(
+					**{**args, "second_source_extra_cond": args.get("second_source_extra_cond") or ""}
+				),
+				{"detail_ids": tuple(detail_ids)},
+			)
+		)
 
 	@staticmethod
 	def _calculate_target_parent_percentage(
