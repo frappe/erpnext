@@ -862,7 +862,8 @@
    "fieldname": "material_request",
    "fieldtype": "Link",
    "label": "Material Request",
-   "options": "Material Request"
+   "options": "Material Request",
+   "search_index": 1
   },
   {
    "fieldname": "material_request_item",
@@ -1007,7 +1008,7 @@
  "index_web_pages_for_search": 1,
  "istable": 1,
  "links": [],
- "modified": "2026-12-10 12:00:00.000000",
+ "modified": "2026-12-11 09:47:09.634318",
  "modified_by": "Administrator",
  "module": "Stock",
  "name": "Delivery Note Item",
