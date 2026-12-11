@@ -318,7 +318,8 @@
    "fieldtype": "Link",
    "label": "Inter Company Journal Entry Reference",
    "options": "Journal Entry",
-   "read_only": 1
+   "read_only": 1,
+   "search_index": 1
   },
   {
    "fieldname": "column_break98",
@@ -566,7 +567,11 @@
    "table_fieldname": "payment_entries"
   }
  ],
+<<<<<<< HEAD
  "modified": "2025-09-29 13:05:46.982277",
+=======
+ "modified": "2026-12-11 13:00:00.000000",
+>>>>>>> 4a76f79 (fix: index inter-company reference fields)
  "modified_by": "Administrator",
  "module": "Accounts",
  "name": "Journal Entry",
