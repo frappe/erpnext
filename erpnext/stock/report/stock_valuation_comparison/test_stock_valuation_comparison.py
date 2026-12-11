@@ -301,6 +301,29 @@ class TestStockValuationComparison(ERPNextTestSuite):
 
 				self.assertNoDifferences(item)
 
+	@ERPNextTestSuite.change_settings("System Settings", {"float_precision": 3, "currency_precision": ""})
+	def test_fifo_issues_without_currency_precision_round_like_the_ledger(self):
+		item = make_item(properties={"is_stock_item": 1, "valuation_method": "FIFO", "stock_uom": "Kg"}).name
+
+		make_stock_entry(item_code=item, target=WAREHOUSE, qty=100, rate=650.3)
+		make_stock_entry(item_code=item, target=WAREHOUSE, qty=37, rate=651.117)
+		for qty in (2.214, 4.428, 2.214, 1.111, 3.337):
+			make_stock_entry(item_code=item, source=WAREHOUSE, qty=qty)
+
+		rows = self.run_report(item, tolerance=0)
+		self.assertEqual(rows, [], msg=frappe.as_json(rows))
+
+	def test_fifo_issue_at_a_half_cent_rounds_like_the_ledger(self):
+		item = make_item(properties={"is_stock_item": 1, "valuation_method": "FIFO", "stock_uom": "Kg"}).name
+
+		for qty, rate in ((4097.45, 154.1), (149.5, 107.39), (152.45, 202.85)):
+			make_stock_entry(item_code=item, target=WAREHOUSE, qty=qty, rate=rate)
+		for qty in (0.9, 0.25, 0.75, 0.25):
+			make_stock_entry(item_code=item, source=WAREHOUSE, qty=qty)
+
+		rows = self.run_report(item, tolerance=0)
+		self.assertEqual(rows, [], msg=frappe.as_json(rows))
+
 	def test_zero_tolerance_shows_every_difference(self):
 		item = make_item(properties={"is_stock_item": 1, "valuation_method": "FIFO"}).name
 
