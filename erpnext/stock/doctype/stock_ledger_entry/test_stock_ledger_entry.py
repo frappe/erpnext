@@ -24,7 +24,7 @@ from erpnext.stock.doctype.stock_ledger_entry.stock_ledger_entry import BackDate
 from erpnext.stock.doctype.stock_reconciliation.test_stock_reconciliation import (
 	create_stock_reconciliation,
 )
-from erpnext.stock.stock_ledger import get_previous_sle
+from erpnext.stock.stock_ledger import NegativeStockError, get_previous_sle
 from erpnext.stock.tests.test_utils import StockTestMixin
 from erpnext.stock.utils import get_stock_balance, get_stock_value_on
 from erpnext.tests.utils import ERPNextTestSuite, get_query_texts
@@ -1687,6 +1687,16 @@ class TestStockLedgerEntry(ERPNextTestSuite, StockTestMixin):
 		make_stock_entry(
 			item_code=item_code, source=warehouse, qty=470.84, rate=100, posting_date=add_days(today(), -1)
 		)
+
+	@ERPNextTestSuite.change_settings("System Settings", {"float_precision": 4})
+	@ERPNextTestSuite.change_settings("Stock Settings", {"allow_negative_stock": 0})
+	def test_one_unit_shortfall_at_precision_is_negative_stock(self):
+		item = make_item(properties={"stock_uom": "Kg"}).name
+		warehouse = "_Test Warehouse - _TC"
+		make_stock_entry(item_code=item, target=warehouse, qty=10.6323, rate=100)
+
+		issue = make_stock_entry(item_code=item, source=warehouse, qty=10.6324, do_not_submit=True)
+		self.assertRaises(NegativeStockError, issue.submit)
 
 	def test_zero_qty_row_is_skipped(self):
 		"""A zero-qty non-reconciliation row must be skipped entirely: no SLE,
