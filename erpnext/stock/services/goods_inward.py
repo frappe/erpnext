@@ -176,12 +176,12 @@ def _custody_inspection_state(note, verdicts=None):
 		# becomes stock
 		if flt(verdict.decided - flt(row.stock_qty), 6) >= 0:
 			continue
-		if point.quality_control_mode == "Block":
+		if point.action == "Block":
 			# decided stock may go, less what earlier receipts took — the cap
 			# speaks the receipt's row unit
 			conversion = flt(row.conversion_factor) or 1
 			caps[row.name] = max(verdict.decided / conversion - flt(row.received_qty), 0)
-		elif point.quality_control_mode == "Warn":
+		elif point.action == "Warn":
 			warned.add(row.get("item_code"))
 	return caps, warned
 
