@@ -1290,13 +1290,14 @@ def make_quality_inspections(
 ):
 	items = frappe.parse_json(items)
 
-	from erpnext.stock.services.quality_trigger_resolution import get_inspection_basis
+	from erpnext.stock.services.quality_trigger_resolution import get_trigger_for_doctype
 
 	inspections = []
 	for item in items:
+		trigger = get_trigger_for_doctype(item.get("item_code"), doctype)
 		# Each Quantity inspections record per-unit readings in a bundle; a sample
 		# size does not apply to them (resolved server-side, not trusted from the dialog)
-		each_quantity = get_inspection_basis(item.get("item_code"), doctype) == "Each Quantity"
+		each_quantity = bool(trigger and trigger.inspection_basis == "Each Quantity")
 
 		if not each_quantity and flt(item.get("sample_size")) > abs(flt(item.get("qty"))):
 			frappe.throw(
@@ -1331,6 +1332,7 @@ def make_quality_inspections(
 				"serial_no": item.get("serial_no"),
 				"batch_no": item.get("batch_no"),
 				"child_row_reference": item.get("child_row_reference"),
+				"quality_trigger": trigger.name if trigger else None,
 				**tranche,
 			}
 		)

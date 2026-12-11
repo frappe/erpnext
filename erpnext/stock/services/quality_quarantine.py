@@ -66,7 +66,7 @@ def apply_quarantine_routing(doc):
 	target_fieldname = get_inbound_warehouse_field(doc)
 
 	for point in resolve_inspection_points(doc):
-		if point.quality_control_mode != "Quarantine" or point.role != INBOUND:
+		if point.action != "Quarantine" or point.direction != INBOUND:
 			continue
 		if is_quality_warehouse(point.warehouse):
 			continue
@@ -126,12 +126,15 @@ def validate_quality_warehouse_usage(doc):
 	transfer. An amended document gets its store warehouse back and is routed
 	again.
 	"""
-	from erpnext.stock.services.quality_retest import is_due_retest_transfer
+	points = {(id(point.row), point.direction): point for point in resolve_inspection_points(doc)}
+	retest_items = {}
 
 	for row, role, warehouse in movements_of(doc):
 		if role != INBOUND or not is_quality_warehouse(warehouse):
 			continue
-		if is_due_retest_transfer(doc, row):
+
+		point = points.get((id(row), INBOUND))
+		if point and point.action == "Quarantine":
 			continue
 
 		store = doc.get("amended_from") and get_store_warehouse(warehouse)
@@ -364,6 +367,7 @@ def create_quality_control_lots(doc, method=None):
 		point = points_by_row.get(id(row))
 		template = point.inspection_template if point else None
 		basis = point.inspection_basis if point else None
+		quality_trigger = point.quality_trigger if point else None
 		if not template:
 			retest_trigger = get_retest_trigger(row.get("item_code"))
 			if retest_trigger:
@@ -384,6 +388,7 @@ def create_quality_control_lots(doc, method=None):
 					"source_document_row": row.get("name"),
 					"source_posting_datetime": get_combine_datetime(doc.posting_date, doc.posting_time),
 					"inspection_template": template,
+					"quality_trigger": quality_trigger,
 				}
 			)
 			if basis:

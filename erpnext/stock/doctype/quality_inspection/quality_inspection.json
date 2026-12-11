@@ -32,6 +32,7 @@
   "specification_details",
   "quality_inspection_template",
   "inspection_basis",
+  "quality_trigger",
   "column_break_specification",
   "unit_quantity",
   "readings_section",
@@ -275,6 +276,15 @@
    "options": "\nSample\nEach Quantity"
   },
   {
+   "fieldname": "quality_trigger",
+   "fieldtype": "Link",
+   "label": "Quality Trigger",
+   "options": "Quality Trigger",
+   "read_only": 1,
+   "no_copy": 1,
+   "print_hide": 1
+  },
+  {
    "fieldname": "child_row_reference",
    "fieldtype": "Data",
    "hidden": 1,
@@ -368,7 +378,7 @@
  "index_web_pages_for_search": 1,
  "is_submittable": 1,
  "links": [],
- "modified": "2026-12-08 15:36:43.529873",
+ "modified": "2026-12-11 15:37:40.491357",
  "modified_by": "Administrator",
  "module": "Stock",
  "name": "Quality Inspection",

@@ -6,9 +6,9 @@ from frappe.utils import nowdate
 
 from erpnext.controllers.stock_controller import check_item_quality_inspection
 from erpnext.stock.doctype.item.test_item import make_item
-from erpnext.stock.doctype.item_quality_trigger.test_item_quality_trigger import (
-	create_test_item_group,
-	trigger_row,
+from erpnext.stock.doctype.quality_trigger.test_quality_trigger import (
+	make_item_group,
+	make_quality_trigger,
 )
 from erpnext.stock.services.quality_trigger_resolution import (
 	INBOUND,
@@ -21,16 +21,77 @@ from erpnext.stock.services.test_quality_warehouse import make_warehouse
 from erpnext.tests.utils import ERPNextTestSuite
 
 REAL_WH = "_Test Warehouse - _TC"
+OTHER_WH = "_Test Warehouse 1 - _TC"
 
 
-def pr_doc(item_code, warehouse=REAL_WH, qty=5, supplier=None):
+def make_test_item(item_group=None):
+	return make_item(
+		item_code=f"_Test QC Resolution Item {frappe.generate_hash(length=8)}",
+		properties={"is_stock_item": 1, "item_group": item_group} if item_group else {"is_stock_item": 1},
+	)
+
+
+def pr_doc(item_code, warehouse=REAL_WH, qty=5, supplier=None, is_internal_supplier=0):
 	# lightweight stand-in for a Purchase Receipt; resolution reads item rows and
 	# warehouses, not a persisted document
 	return frappe._dict(
 		doctype="Purchase Receipt",
 		supplier=supplier,
+		is_internal_supplier=is_internal_supplier,
 		items=[frappe._dict(item_code=item_code, warehouse=warehouse, qty=qty, stock_qty=qty)],
 	)
+
+
+def dn_doc(item_code, quality_inspection=None, docstatus=1, customer=None, is_return=0):
+	# lightweight stand-in for a submitting Delivery Note
+	return frappe._dict(
+		doctype="Delivery Note",
+		docstatus=docstatus,
+		customer=customer,
+		is_return=is_return,
+		items=[
+			frappe._dict(
+				item_code=item_code,
+				warehouse=REAL_WH,
+				qty=-1 if is_return else 1,
+				idx=1,
+				quality_inspection=quality_inspection,
+			)
+		],
+	)
+
+
+def se_doc(item_code, s_warehouse, t_warehouse):
+	return frappe._dict(
+		doctype="Stock Entry",
+		stock_entry_type="Material Transfer",
+		items=[
+			frappe._dict(
+				item_code=item_code,
+				s_warehouse=s_warehouse,
+				t_warehouse=t_warehouse,
+				qty=5,
+				stock_qty=5,
+				idx=1,
+			)
+		],
+	)
+
+
+def make_qi_template():
+	name = f"_Test QC Trigger Template {frappe.generate_hash(length=8)}"
+	parameter = f"_Test QC Trigger Parameter {frappe.generate_hash(length=8)}"
+	frappe.get_doc(
+		{"doctype": "Quality Inspection Parameter", "parameter": parameter, "description": parameter}
+	).insert(ignore_permissions=True)
+	frappe.get_doc(
+		{
+			"doctype": "Quality Inspection Template",
+			"quality_inspection_template_name": name,
+			"item_quality_inspection_parameter": [{"specification": parameter, "value": "OK"}],
+		}
+	).insert(ignore_permissions=True)
+	return name
 
 
 class TestQualityTriggerResolution(ERPNextTestSuite):
@@ -40,7 +101,7 @@ class TestQualityTriggerResolution(ERPNextTestSuite):
 			doctype="Stock Entry",
 			items=[frappe._dict(item_code="X", s_warehouse="A", t_warehouse="B", qty=1)],
 		)
-		self.assertEqual({role for _r, role, _w in movements_of(se)}, {INBOUND, OUTBOUND})
+		self.assertEqual({direction for _r, direction, _w in movements_of(se)}, {INBOUND, OUTBOUND})
 
 		# a Sales Invoice only moves stock when update_stock is set
 		si = frappe._dict(
@@ -70,22 +131,14 @@ class TestQualityTriggerResolution(ERPNextTestSuite):
 		self.assertEqual(next(movements_of(pr_return))[1], OUTBOUND)
 
 	def test_inbound_trigger_matches_delivery_note_return(self):
-		item = make_item(properties={"is_stock_item": 1})
-		item.append(
-			"quality_triggers",
-			trigger_row(
-				document_type="Delivery Note", warehouse_role="Inbound", quality_control_mode="Block"
-			),
+		item = make_test_item()
+		make_quality_trigger(
+			item_code=item.name,
+			events=[{"document_type": "Delivery Note", "direction": "Inbound", "action": "Block"}],
 		)
-		item.save()
 
 		# the return (inbound) matches…
-		dn_return = frappe._dict(
-			doctype="Delivery Note",
-			is_return=1,
-			items=[frappe._dict(item_code=item.name, warehouse=REAL_WH, qty=-1, idx=1)],
-		)
-		self.assertEqual(len(resolve_inspection_points(dn_return)), 1)
+		self.assertEqual(len(resolve_inspection_points(dn_doc(item.name, is_return=1))), 1)
 
 		# …while the normal delivery (outbound) does not
 		self.assertEqual(resolve_inspection_points(dn_doc(item.name, docstatus=0)), [])
@@ -98,136 +151,186 @@ class TestQualityTriggerResolution(ERPNextTestSuite):
 			doctype="Stock Entry",
 			items=[frappe._dict(item_code="X", s_warehouse=REAL_WH, t_warehouse=transit)],
 		)
-		self.assertEqual([(role, wh) for _r, role, wh in movements_of(first)], [(OUTBOUND, REAL_WH)])
+		self.assertEqual(
+			[(direction, wh) for _r, direction, wh in movements_of(first)], [(OUTBOUND, REAL_WH)]
+		)
 
 		# end transit entry (transit -> real target): only the target-in leg counts
 		end = frappe._dict(
 			doctype="Stock Entry",
 			items=[frappe._dict(item_code="X", s_warehouse=transit, t_warehouse=REAL_WH)],
 		)
-		self.assertEqual([(role, wh) for _r, role, wh in movements_of(end)], [(INBOUND, REAL_WH)])
+		self.assertEqual([(direction, wh) for _r, direction, wh in movements_of(end)], [(INBOUND, REAL_WH)])
 
 	def test_resolves_item_level_trigger(self):
-		item = make_item(properties={"is_stock_item": 1})
-		item.append("quality_triggers", trigger_row())  # Purchase Receipt / Inbound
-		item.save()
+		item = make_test_item()
+		trigger = make_quality_trigger(item_code=item.name)  # Purchase Receipt / Inbound
 
 		points = resolve_inspection_points(pr_doc(item.name))
 		self.assertEqual(len(points), 1)
-		self.assertEqual(points[0].quality_control_mode, "Quarantine")
-		self.assertEqual(points[0].role, INBOUND)
+		point = points[0]
+		self.assertEqual(point.quality_trigger, trigger.name)
+		self.assertEqual(point.action, "Quarantine")
+		self.assertEqual(point.direction, INBOUND)
+		self.assertEqual(point.event.document_type, "Purchase Receipt")
+		self.assertEqual(point.trigger.name, trigger.name)
+		self.assertEqual(point.inspection_basis, "Sample")
 
 	def test_no_trigger_yields_no_points(self):
-		item = make_item(properties={"is_stock_item": 1})
+		item = make_test_item()
 		self.assertEqual(resolve_inspection_points(pr_doc(item.name)), [])
 
 	def test_item_group_inheritance(self):
-		group = create_test_item_group("_Test QC Resolution Group")
-		doc = frappe.get_doc("Item Group", group)
-		doc.set("quality_triggers", [])
-		doc.append("quality_triggers", trigger_row())
-		doc.save()
+		group = make_item_group()
+		make_quality_trigger(item_group=group)
+		item = make_test_item(item_group=group)
 
-		item = make_item(properties={"is_stock_item": 1, "item_group": group})
 		self.assertEqual(len(resolve_inspection_points(pr_doc(item.name))), 1)
 
 	def test_item_level_overrides_item_group(self):
-		group = create_test_item_group("_Test QC Override Group")
-		doc = frappe.get_doc("Item Group", group)
-		doc.set("quality_triggers", [])
-		doc.append("quality_triggers", trigger_row(quality_control_mode="Warn"))
-		doc.save()
-
-		item = make_item(properties={"is_stock_item": 1, "item_group": group})
-		item.append("quality_triggers", trigger_row(quality_control_mode="Quarantine"))
-		item.save()
+		group = make_item_group()
+		make_quality_trigger(item_group=group)
+		item = make_test_item(item_group=group)
+		make_quality_trigger(
+			item_code=item.name,
+			events=[{"document_type": "Purchase Receipt", "action": "Warn"}],
+		)
 
 		points = resolve_inspection_points(pr_doc(item.name))
 		self.assertEqual(len(points), 1)
-		self.assertEqual(points[0].quality_control_mode, "Quarantine")  # most-specific (item) wins
+		self.assertEqual(points[0].action, "Warn")  # most-specific (item) wins
+
+	def test_nearest_group_beats_ancestor(self):
+		root = make_item_group(is_group=1)
+		leaf = make_item_group(parent=root)
+		item = make_test_item(item_group=leaf)
+
+		make_quality_trigger(
+			item_group=root,
+			events=[{"document_type": "Purchase Receipt", "action": "Warn"}],
+		)
+		make_quality_trigger(
+			item_group=leaf,
+			events=[{"document_type": "Purchase Receipt", "action": "Block"}],
+		)
+
+		points = resolve_inspection_points(pr_doc(item.name))
+		self.assertEqual(len(points), 1)
+		self.assertEqual(points[0].action, "Block")
+
+	def test_condition_trigger_is_checked_before_a_plain_one(self):
+		group = make_item_group()
+		item = make_test_item(item_group=group)
+
+		make_quality_trigger(
+			item_group=group,
+			events=[{"document_type": "Purchase Receipt", "action": "Warn"}],
+			condition="row.qty > 100",
+		)
+		make_quality_trigger(item_group=group)
+
+		self.assertEqual(resolve_inspection_points(pr_doc(item.name, qty=5))[0].action, "Quarantine")
+		self.assertEqual(resolve_inspection_points(pr_doc(item.name, qty=200))[0].action, "Warn")
+
+	def test_disabled_trigger_is_skipped(self):
+		item = make_test_item()
+		make_quality_trigger(item_code=item.name, enabled=0)
+
+		self.assertEqual(resolve_inspection_points(pr_doc(item.name)), [])
+
+	def test_template_falls_back_to_the_item(self):
+		template = make_qi_template()
+		item = make_item(
+			item_code=f"_Test QC Resolution Item {frappe.generate_hash(length=8)}",
+			properties={"is_stock_item": 1, "quality_inspection_template": template},
+		)
+		make_quality_trigger(item_code=item.name)
+
+		points = resolve_inspection_points(pr_doc(item.name))
+		self.assertEqual(points[0].inspection_template, template)
 
 	def test_supplier_scoped_trigger_matches_only_that_supplier(self):
-		item = make_item(properties={"is_stock_item": 1})
-		item.append("quality_triggers", trigger_row(supplier="_Test Supplier"))
-		item.save()
+		item = make_test_item()
+		make_quality_trigger(item_code=item.name, supplier="_Test Supplier")
 
 		# a receipt from another supplier is not this trigger's business
 		self.assertEqual(resolve_inspection_points(pr_doc(item.name, supplier="_Test Supplier 1")), [])
 		self.assertEqual(len(resolve_inspection_points(pr_doc(item.name, supplier="_Test Supplier"))), 1)
 
-	def test_customer_scoped_trigger_matches_only_that_customer(self):
-		item = make_item(properties={"is_stock_item": 1})
-		item.append(
-			"quality_triggers",
-			trigger_row(
-				document_type="Delivery Note",
-				warehouse_role="Outbound",
-				quality_control_mode="Block",
-				customer="_Test Customer",
-			),
+	def test_supplier_filter_is_ignored_on_a_selling_event(self):
+		item = make_test_item()
+		make_quality_trigger(
+			item_code=item.name,
+			supplier="_Test Supplier",
+			events=[
+				{"document_type": "Purchase Receipt"},
+				{"document_type": "Delivery Note", "direction": "Outbound", "action": "Block"},
+			],
 		)
-		item.save()
 
-		def dn(customer):
-			return frappe._dict(
-				doctype="Delivery Note",
-				customer=customer,
-				items=[frappe._dict(item_code=item.name, warehouse=REAL_WH, qty=1, idx=1)],
-			)
+		# the delivery carries no supplier; the buying filter must not decide it
+		points = resolve_inspection_points(dn_doc(item.name, customer="_Test Customer"))
+		self.assertEqual([point.action for point in points], ["Block"])
+
+	def test_customer_scoped_trigger_matches_only_that_customer(self):
+		item = make_test_item()
+		make_quality_trigger(
+			item_code=item.name,
+			customer="_Test Customer",
+			events=[{"document_type": "Delivery Note", "direction": "Outbound", "action": "Block"}],
+		)
 
 		# a delivery to another customer is not this trigger's business
-		self.assertEqual(resolve_inspection_points(dn("_Test Customer 1")), [])
-		self.assertEqual(len(resolve_inspection_points(dn("_Test Customer"))), 1)
+		self.assertEqual(resolve_inspection_points(dn_doc(item.name, customer="_Test Customer 1")), [])
+		self.assertEqual(len(resolve_inspection_points(dn_doc(item.name, customer="_Test Customer"))), 1)
+
+	def test_warehouse_filter_checks_each_leg_of_a_transfer(self):
+		item = make_test_item()
+		# target on the inbound leg, source on the outbound leg
+		make_quality_trigger(
+			item_code=item.name,
+			warehouse=OTHER_WH,
+			events=[
+				{
+					"document_type": "Stock Entry",
+					"stock_entry_type": "Material Transfer",
+					"direction": "Inbound",
+				}
+			],
+		)
+		make_quality_trigger(
+			item_code=item.name,
+			warehouse=REAL_WH,
+			events=[
+				{
+					"document_type": "Stock Entry",
+					"stock_entry_type": "Material Transfer",
+					"direction": "Outbound",
+				}
+			],
+		)
+
+		points = resolve_inspection_points(se_doc(item.name, REAL_WH, OTHER_WH))
+		self.assertEqual(
+			{(point.direction, point.warehouse) for point in points},
+			{(INBOUND, OTHER_WH), (OUTBOUND, REAL_WH)},
+		)
 
 	def test_applicable_warehouse_filters_movements(self):
-		item = make_item(properties={"is_stock_item": 1})
-		item.append("quality_triggers", trigger_row(applicable_warehouse=REAL_WH))
-		item.save()
+		item = make_test_item()
+		make_quality_trigger(item_code=item.name, warehouse=REAL_WH)
 
 		# movement into a different warehouse does not match
 		self.assertEqual(resolve_inspection_points(pr_doc(item.name, warehouse="_Other - _TC")), [])
 		# movement into the applicable warehouse matches
 		self.assertEqual(len(resolve_inspection_points(pr_doc(item.name, warehouse=REAL_WH))), 1)
 
-	def test_store_trigger_follows_stock_into_its_quality_warehouse(self):
-		from erpnext.stock.services.test_quality_quarantine import make_qc_store, make_qc_warehouse
+	def test_internal_transfer_filter_matches_only_internal_documents(self):
+		item = make_test_item()
+		make_quality_trigger(item_code=item.name, transfer_type="Internal Transfer")
 
-		qc = make_qc_warehouse("_Test QC Trigger Follow WH")
-		store = make_qc_store(qc)
-		item = make_item(properties={"is_stock_item": 1})
-		item.append("quality_triggers", trigger_row(applicable_warehouse=store))
-		# REAL_WH has no Quality warehouse
-		item.append(
-			"quality_triggers",
-			trigger_row(
-				document_type="Goods Inward Note", quality_control_mode="Block", applicable_warehouse=REAL_WH
-			),
-		)
-		item.save()
-
-		# routed stock keeps its trigger, so the lot gets its template and basis
-		self.assertEqual(len(resolve_inspection_points(pr_doc(item.name, warehouse=qc))), 1)
-
-		# a custody row has no warehouse, so a warehouse-scoped trigger never matches it
-		custody = frappe._dict(doctype="Goods Inward Note", items=[frappe._dict(item_code=item.name, qty=1)])
-		self.assertEqual(resolve_inspection_points(custody), [])
-
-
-def dn_doc(item_code, quality_inspection=None, docstatus=1):
-	# lightweight stand-in for a submitting Delivery Note
-	return frappe._dict(
-		doctype="Delivery Note",
-		docstatus=docstatus,
-		items=[
-			frappe._dict(
-				item_code=item_code,
-				warehouse=REAL_WH,
-				qty=1,
-				idx=1,
-				quality_inspection=quality_inspection,
-			)
-		],
-	)
+		self.assertEqual(resolve_inspection_points(pr_doc(item.name)), [])
+		self.assertEqual(len(resolve_inspection_points(pr_doc(item.name, is_internal_supplier=1))), 1)
 
 
 def make_submitted_inspection(item_code):
@@ -251,17 +354,12 @@ def make_submitted_inspection(item_code):
 
 
 class TestInspectionEnforcement(ERPNextTestSuite):
-	def _item_with_outbound_trigger(self, quality_control_mode):
-		item = make_item(properties={"is_stock_item": 1})
-		item.append(
-			"quality_triggers",
-			trigger_row(
-				document_type="Delivery Note",
-				quality_control_mode=quality_control_mode,
-				warehouse_role="Outbound",
-			),
+	def _item_with_outbound_trigger(self, action):
+		item = make_test_item()
+		make_quality_trigger(
+			item_code=item.name,
+			events=[{"document_type": "Delivery Note", "direction": "Outbound", "action": action}],
 		)
-		item.save()
 		return item.name
 
 	def test_block_stops_submission_without_inspection(self):
@@ -280,10 +378,9 @@ class TestInspectionEnforcement(ERPNextTestSuite):
 
 class TestMakeInspectionButton(ERPNextTestSuite):
 	def test_all_items_offered_with_required_marking(self):
-		triggered = make_item(properties={"is_stock_item": 1})
-		triggered.append("quality_triggers", trigger_row())  # Purchase Receipt
-		triggered.save()
-		plain = make_item(properties={"is_stock_item": 1})
+		triggered = make_test_item()
+		make_quality_trigger(item_code=triggered.name)  # Purchase Receipt
+		plain = make_test_item()
 
 		# every item is offered (ad-hoc inspection is allowed); the trigger marks
 		# which ones inspection is required for
@@ -294,9 +391,8 @@ class TestMakeInspectionButton(ERPNextTestSuite):
 		self.assertEqual(required, {triggered.name: True, plain.name: False})
 
 	def test_trigger_for_other_doctype_is_not_required(self):
-		item = make_item(properties={"is_stock_item": 1})
-		item.append("quality_triggers", trigger_row())  # Purchase Receipt only
-		item.save()
+		item = make_test_item()
+		make_quality_trigger(item_code=item.name)  # Purchase Receipt only
 
 		# offered on a Delivery Note for ad-hoc use, but not required there
 		result = check_item_quality_inspection("Delivery Note", 0, [{"item_code": item.name}])
@@ -305,12 +401,11 @@ class TestMakeInspectionButton(ERPNextTestSuite):
 	def test_stale_client_inspection_link_is_refreshed_from_the_database(self):
 		from erpnext.stock.doctype.stock_entry.stock_entry_utils import make_stock_entry
 
-		item = make_item(properties={"is_stock_item": 1})
-		item.append(
-			"quality_triggers",
-			trigger_row(document_type="Stock Entry", warehouse_role="Inbound", quality_control_mode="Block"),
+		item = make_test_item()
+		make_quality_trigger(
+			item_code=item.name,
+			events=[{"document_type": "Stock Entry", "direction": "Inbound", "action": "Block"}],
 		)
-		item.save()
 
 		entry = make_stock_entry(
 			item_code=item.name, qty=1, to_warehouse=REAL_WH, purpose="Material Receipt", do_not_submit=True
@@ -329,36 +424,29 @@ class TestMakeInspectionButton(ERPNextTestSuite):
 
 	def test_sample_size_computed_from_the_trigger(self):
 		# 10% of the quantity, rounded up
-		percent_item = make_item(properties={"is_stock_item": 1})
-		percent_item.append("quality_triggers", trigger_row(sample_size=10, sample_size_is_percentage=1))
-		percent_item.save()
+		percent_item = make_test_item()
+		make_quality_trigger(item_code=percent_item.name, sample_size=10, sample_size_is_percentage=1)
 		offered = check_item_quality_inspection(
 			"Purchase Receipt", 0, [{"item_code": percent_item.name, "qty": 55}]
 		)
 		self.assertEqual(offered[0]["sample_quantity"], 6)  # ceil(5.5)
 
 		# a fixed sample is capped at the quantity on hand
-		fixed_item = make_item(properties={"is_stock_item": 1})
-		fixed_item.append("quality_triggers", trigger_row(sample_size=100))
-		fixed_item.save()
+		fixed_item = make_test_item()
+		make_quality_trigger(item_code=fixed_item.name, sample_size=100)
 		offered = check_item_quality_inspection(
 			"Purchase Receipt", 0, [{"item_code": fixed_item.name, "qty": 5}]
 		)
 		self.assertEqual(offered[0]["sample_quantity"], 5)
 
 	def test_offered_return_rows_use_physical_quantities(self):
-		item = make_item(properties={"is_stock_item": 1})
-		item.append(
-			"quality_triggers",
-			trigger_row(
-				document_type="Delivery Note",
-				warehouse_role="Inbound",
-				quality_control_mode="Block",
-				sample_size=20,
-				sample_size_is_percentage=1,
-			),
+		item = make_test_item()
+		make_quality_trigger(
+			item_code=item.name,
+			sample_size=20,
+			sample_size_is_percentage=1,
+			events=[{"document_type": "Delivery Note", "direction": "Inbound", "action": "Block"}],
 		)
-		item.save()
 
 		# a customer return row carries -5; inspection thinks in physical units
 		offered = check_item_quality_inspection("Delivery Note", 0, [{"item_code": item.name, "qty": -5}])
@@ -368,9 +456,8 @@ class TestMakeInspectionButton(ERPNextTestSuite):
 	def test_offered_items_carry_their_inspection_basis(self):
 		from erpnext.stock.services.quality_trigger_resolution import get_inspection_basis
 
-		item = make_item(properties={"is_stock_item": 1})
-		item.append("quality_triggers", trigger_row(inspection_basis="Each Quantity"))
-		item.save()
+		item = make_test_item()
+		make_quality_trigger(item_code=item.name, inspection_basis="Each Quantity")
 
 		self.assertEqual(get_inspection_basis(item.name, "Purchase Receipt"), "Each Quantity")
 		offered = check_item_quality_inspection("Purchase Receipt", 0, [{"item_code": item.name}])

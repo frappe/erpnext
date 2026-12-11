@@ -96,7 +96,7 @@ class GoodsInwardNote(Document):
 			{
 				point.item_code
 				for point in resolve_inspection_points(self)
-				if point.quality_control_mode in ("Block", "Warn")
+				if point.action in ("Block", "Warn")
 				and flt(point.row.stock_qty)
 				> get_custody_verdicts(point.row.name, row_qty=point.row.stock_qty).decided
 			}

@@ -5,8 +5,8 @@
 
 Each item row of a stock voucher is decomposed into directional movements
 (inbound into a target warehouse, outbound out of a source warehouse). Each
-movement is matched against the Item / Item Group quality triggers, most-specific
-first, to produce the set of required inspection points.
+movement is matched against the Quality Triggers of the item and its Item
+Groups, most-specific first, to produce the set of required inspection points.
 
 This module only *resolves* points; enforcing them (block / warn / quarantine)
 is wired separately.
@@ -17,16 +17,21 @@ from frappe import _
 from frappe.utils import flt, get_link_to_form
 from frappe.utils.nestedset import get_ancestors_of
 
-from erpnext.stock.services.quality_events import INBOUND, OUTBOUND, movements_of
-from erpnext.stock.services.quality_scope import get_sample_size
+from erpnext.stock.services.quality_events import INBOUND, OUTBOUND, filters_for, movements_of
+from erpnext.stock.services.quality_scope import (
+	get_sample_size,
+	inspection_template_for,
+	records_for_item,
+)
 
 
 def _ordered_triggers(item_code):
-	"""Triggers that apply to an item, most-specific first.
+	"""Item Quality Trigger rows that apply to an item, most-specific first.
 
 	Item-level rows win over Item Group rows; nearer Item Group ancestors win over
 	farther ones (root last).
 	"""
+	# legacy: used by the re-test until Periodic Quality Check replaces it
 	rows = frappe.get_all(
 		"Item Quality Trigger",
 		filters={"parenttype": "Item", "parent": item_code},
@@ -51,20 +56,20 @@ def item_has_trigger_for_doctype(item_code, document_type):
 	"""Whether an item (or its Item Group ancestors) has any trigger for a doctype.
 
 	Used to offer the "Make Quality Inspection" button. Looser than full
-	resolution (it ignores warehouse / role / party specifics) on purpose — the
-	precise gate is applied at submission.
+	resolution (it ignores warehouse / direction / party specifics) on purpose —
+	the precise gate is applied at submission.
 	"""
-	return any(trigger.document_type == document_type for trigger in _ordered_triggers(item_code))
+	return bool(get_trigger_for_doctype(item_code, document_type))
 
 
 def get_trigger_for_doctype(item_code, document_type):
-	"""The item's most specific trigger for a document type, or None.
+	"""The item's most specific Quality Trigger for a document type, or None.
 
 	Looser than full resolution (warehouse / party specifics ignored), used for
 	form defaults; the precise gate is applied at submission.
 	"""
-	for trigger in _ordered_triggers(item_code):
-		if trigger.document_type == document_type:
+	for trigger in records_for_item("Quality Trigger", item_code):
+		if any(event.document_type == document_type for event in trigger.events):
 			return trigger
 	return None
 
@@ -80,39 +85,37 @@ def _is_internal_transfer(doc):
 	return bool(doc.get("is_internal_supplier") or doc.get("is_internal_customer"))
 
 
-def get_routed_warehouse(trigger):
-	"""The Quality warehouse a store-scoped Quarantine trigger routes into; it matches there too."""
-	if trigger.get("quality_control_mode") != "Quarantine" or not trigger.get("applicable_warehouse"):
-		return None
-	return get_quality_warehouse(trigger.applicable_warehouse)
+def _matching_event(trigger, doc, direction):
+	for event in trigger.events:
+		if event.document_type != doc.doctype or event.direction != direction:
+			continue
+		# Stock Entry Type filter (blank = any type)
+		if doc.doctype == "Stock Entry" and event.stock_entry_type:
+			if event.stock_entry_type != doc.get("stock_entry_type"):
+				continue
+		return event
+	return None
 
 
-def _trigger_matches(trigger, doc, row, role, warehouse):
-	if trigger.document_type != doc.doctype:
+def _header_filters_pass(trigger, doc, row, warehouse):
+	filters = filters_for(doc.doctype)
+
+	# the movement's warehouse: the target inbound, the source outbound
+	if trigger.warehouse and trigger.warehouse != warehouse:
 		return False
-	if trigger.warehouse_role and trigger.warehouse_role != role:
-		return False
-	if trigger.applicable_warehouse and warehouse != trigger.applicable_warehouse:
-		if not warehouse or warehouse != get_routed_warehouse(trigger):
-			return False
 
-	# Stock Entry Type filter (blank = any type)
-	if doc.doctype == "Stock Entry" and trigger.stock_entry_type:
-		if trigger.stock_entry_type != doc.get("stock_entry_type"):
-			return False
-
-	# party filters (blank = any supplier / customer)
-	if trigger.supplier and doc.get("supplier") != trigger.supplier:
+	# party filters apply only to the documents that carry that party
+	if filters["supplier"] and trigger.supplier and doc.get("supplier") != trigger.supplier:
 		return False
-	if trigger.customer and doc.get("customer") != trigger.customer:
+	if filters["customer"] and trigger.customer and doc.get("customer") != trigger.customer:
 		return False
 
 	# External / Internal Transfer filter (blank = both)
-	if trigger.party_transaction_type:
+	if filters["transfer_type"] and trigger.transfer_type:
 		internal = _is_internal_transfer(doc)
-		if trigger.party_transaction_type == "Internal Transfer" and not internal:
+		if trigger.transfer_type == "Internal Transfer" and not internal:
 			return False
-		if trigger.party_transaction_type == "External" and internal:
+		if trigger.transfer_type == "External" and internal:
 			return False
 
 	# optional Python condition against the row / doc
@@ -124,9 +127,8 @@ def _trigger_matches(trigger, doc, row, role, warehouse):
 			item_code = row.get("item_code")
 			frappe.log_error(
 				title="Quality trigger condition failed",
-				message=_("Trigger on {0} {1}, evaluating {2} against {3} {4} (item {5})").format(
-					trigger.get("parenttype"),
-					trigger.get("parent"),
+				message=_("Quality Trigger {0}, evaluating {1} against {2} {3} (item {4})").format(
+					trigger.name,
 					trigger.condition,
 					doc.doctype,
 					doc.name,
@@ -141,7 +143,7 @@ def _trigger_matches(trigger, doc, row, role, warehouse):
 					"Fix the condition before submitting — stock is not cleared while the rule that "
 					"decides its inspection is broken."
 				).format(
-					get_link_to_form(trigger.get("parenttype"), trigger.get("parent")),
+					get_link_to_form("Quality Trigger", trigger.name),
 					get_link_to_form("Item", item_code),
 					frappe.bold(trigger.condition),
 				),
@@ -149,6 +151,14 @@ def _trigger_matches(trigger, doc, row, role, warehouse):
 			)
 
 	return True
+
+
+def _matching_trigger(triggers, doc, row, direction, warehouse):
+	for trigger in triggers:
+		event = _matching_event(trigger, doc, direction)
+		if event and _header_filters_pass(trigger, doc, row, warehouse):
+			return trigger, event
+	return None, None
 
 
 def _decided_in_custody(doc, row):
@@ -191,34 +201,39 @@ def resolve_inspection_points(doc):
 	points = []
 	triggers_by_item = {}
 
-	for row, role, warehouse in movements_of(doc):
+	for row, direction, warehouse in movements_of(doc):
 		item_code = row.get("item_code")
 		if not item_code:
 			continue
 
 		# goods decided by a custody inspection are not re-inspected on receipt
-		if role == INBOUND and _decided_in_custody(doc, row):
+		if direction == INBOUND and _decided_in_custody(doc, row):
 			continue
 
 		if item_code not in triggers_by_item:
-			triggers_by_item[item_code] = _ordered_triggers(item_code)
+			triggers_by_item[item_code] = records_for_item("Quality Trigger", item_code)
 
-		for trigger in triggers_by_item[item_code]:
-			if _trigger_matches(trigger, doc, row, role, warehouse):
-				points.append(
-					frappe._dict(
-						item_code=item_code,
-						qty=row.get("stock_qty") or row.get("qty"),
-						role=role,
-						warehouse=warehouse,
-						row=row,
-						trigger=trigger,
-						inspection_template=trigger.inspection_template,
-						quality_control_mode=trigger.quality_control_mode,
-						inspection_basis=trigger.inspection_basis,
-					)
-				)
-				break  # most-specific wins
+		trigger, event = _matching_trigger(triggers_by_item[item_code], doc, row, direction, warehouse)
+		if not trigger:
+			continue
+
+		qty = row.get("stock_qty") or row.get("qty")
+		points.append(
+			frappe._dict(
+				item_code=item_code,
+				qty=qty,
+				direction=direction,
+				warehouse=warehouse,
+				row=row,
+				quality_trigger=trigger.name,
+				event=event,
+				action=event.action,
+				inspection_template=inspection_template_for(trigger, item_code),
+				inspection_basis=trigger.inspection_basis or "Sample",
+				sample_size=get_sample_size(trigger, qty),
+				trigger=trigger,
+			)
+		)
 
 	return points
 
@@ -461,10 +476,10 @@ def enforce_inspection_points(doc):
 	submitting = doc.docstatus == 1
 
 	for point in resolve_inspection_points(doc):
-		if point.quality_control_mode not in ("Block", "Warn"):
+		if point.action not in ("Block", "Warn"):
 			continue
 
-		block = point.quality_control_mode == "Block"
+		block = point.action == "Block"
 		row = point.row
 		qi = row.get("quality_inspection")
 
