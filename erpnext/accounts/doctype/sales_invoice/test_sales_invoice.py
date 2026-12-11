@@ -6859,6 +6859,39 @@ class TestSalesInvoice(ERPNextTestSuite):
 			si = create_sales_invoice(**get_stand_alone_return_args(item_code, qty=qty), do_not_submit=1)
 			self.assertEqual(si.items[0].incoming_rate, 15)
 
+	def test_stand_alone_credit_note_keeps_entered_incoming_rate(self):
+		item_code = make_item_for_si("_Test Item for Credit Note Entered Rate").name
+		si = create_sales_invoice(
+			**get_stand_alone_return_args(item_code), incoming_rate=100, do_not_submit=1
+		)
+
+		si.items[0].qty = si.items[0].stock_qty = -1
+		si.save()
+		self.assertEqual(si.items[0].incoming_rate, 100)
+
+		si.items[0].warehouse = "Finished Goods - TCP1"
+		si.items[0].incoming_rate = 150
+		si.save()
+		self.assertEqual(si.items[0].incoming_rate, 150)
+
+	def test_sale_draft_turned_into_stand_alone_credit_note_takes_valuation_rate(self):
+		company = "_Test Company with perpetual inventory"
+		item_code = make_item_for_si(
+			"_Test Item for Credit Note From Sale", {"valuation_method": "FIFO"}
+		).name
+		make_stock_entry(item_code=item_code, target="Stores - TCP1", company=company, qty=1, basic_rate=10)
+		make_stock_entry(item_code=item_code, target="Stores - TCP1", company=company, qty=1, basic_rate=20)
+
+		si = create_sales_invoice(
+			**get_stand_alone_return_args(item_code, qty=1, is_return=0), do_not_submit=1
+		)
+		self.assertEqual(si.items[0].incoming_rate, 10)
+
+		si.is_return = 1
+		si.items[0].qty = si.items[0].stock_qty = -1
+		si.save()
+		self.assertEqual(si.items[0].incoming_rate, 15)
+
 	def test_stand_alone_credit_note_zero_valuation(self):
 		item_code = "_Test Item for Credit Note Zero Valuation"
 		make_item_for_si(
