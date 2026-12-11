@@ -1,6 +1,7 @@
 # Copyright (c) 2018, Frappe Technologies Pvt. Ltd. and contributors
 # For license information, please see license.txt
 
+from collections import defaultdict
 
 import frappe
 from frappe import _
@@ -295,13 +296,17 @@ def update_status_for_contracts():
 	contracts = frappe.get_all(
 		"Contract",
 		filters={"is_signed": True, "docstatus": 1},
-		fields=["name", "start_date", "end_date"],
+		fields=["name", "status", "start_date", "end_date"],
 	)
 
+	contracts_by_status = defaultdict(list)
 	for contract in contracts:
-		status = get_status(contract.get("start_date"), contract.get("end_date"))
+		status = get_status(contract.start_date, contract.end_date)
+		if status != contract.status:
+			contracts_by_status[status].append(contract.name)
 
-		frappe.db.set_value("Contract", contract.get("name"), "status", status)
+	for status, names in contracts_by_status.items():
+		frappe.db.set_value("Contract", {"name": ("in", names)}, "status", status)
 
 	set_lapsed_fulfilment_status()
 

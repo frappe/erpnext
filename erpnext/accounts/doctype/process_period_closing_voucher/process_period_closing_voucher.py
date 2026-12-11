@@ -286,7 +286,9 @@ def get_gle_for_closing_account(pcv, dimension_balance, dimensions):
 			"company": pcv.company,
 			"posting_date": pcv.period_end_date,
 			"account": pcv.closing_account_head,
-			"account_currency": frappe.db.get_value("Account", pcv.closing_account_head, "account_currency"),
+			"account_currency": frappe.get_cached_value(
+				"Account", pcv.closing_account_head, "account_currency"
+			),
 			"debit_in_account_currency": debit,
 			"debit": debit,
 			"credit_in_account_currency": credit,

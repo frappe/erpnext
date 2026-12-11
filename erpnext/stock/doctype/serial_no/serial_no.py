@@ -108,20 +108,7 @@ class SerialNo(StockController):
 				)
 
 	def set_maintenance_status(self):
-		if not self.warranty_expiry_date and not self.amc_expiry_date:
-			self.maintenance_status = None
-
-		if self.warranty_expiry_date and getdate(self.warranty_expiry_date) < getdate(nowdate()):
-			self.maintenance_status = "Out of Warranty"
-
-		if self.amc_expiry_date and getdate(self.amc_expiry_date) < getdate(nowdate()):
-			self.maintenance_status = "Out of AMC"
-
-		if self.amc_expiry_date and getdate(self.amc_expiry_date) >= getdate(nowdate()):
-			self.maintenance_status = "Under AMC"
-
-		if self.warranty_expiry_date and getdate(self.warranty_expiry_date) >= getdate(nowdate()):
-			self.maintenance_status = "Under Warranty"
+		self.maintenance_status = get_maintenance_status(self.warranty_expiry_date, self.amc_expiry_date)
 
 	def on_trash(self):
 		for serial_nos in frappe.get_all(
@@ -193,12 +180,35 @@ def update_maintenance_status():
 		"Serial No",
 		filters={"maintenance_status": ["not in", ["Out of Warranty", "Out of AMC"]]},
 		or_filters=[["amc_expiry_date", "<", nowdate()], ["warranty_expiry_date", "<", nowdate()]],
-		pluck="name",
+		fields=["name", "warranty_expiry_date", "amc_expiry_date"],
 	)
+
+	names_by_status = {}
 	for serial_no in serial_nos:
-		doc = frappe.get_doc("Serial No", serial_no)
-		doc.set_maintenance_status()
-		frappe.db.set_value("Serial No", doc.name, "maintenance_status", doc.maintenance_status)
+		status = get_maintenance_status(serial_no.warranty_expiry_date, serial_no.amc_expiry_date)
+		names_by_status.setdefault(status, []).append(serial_no.name)
+
+	for status, names in names_by_status.items():
+		frappe.db.set_value("Serial No", {"name": ("in", names)}, "maintenance_status", status)
+
+
+def get_maintenance_status(warranty_expiry_date, amc_expiry_date):
+	today = getdate(nowdate())
+	status = None
+
+	if warranty_expiry_date and getdate(warranty_expiry_date) < today:
+		status = "Out of Warranty"
+
+	if amc_expiry_date and getdate(amc_expiry_date) < today:
+		status = "Out of AMC"
+
+	if amc_expiry_date and getdate(amc_expiry_date) >= today:
+		status = "Under AMC"
+
+	if warranty_expiry_date and getdate(warranty_expiry_date) >= today:
+		status = "Under Warranty"
+
+	return status
 
 
 @frappe.whitelist()

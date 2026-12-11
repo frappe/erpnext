@@ -75,9 +75,9 @@ def get_data(filters):
 		return lead_details
 
 	references = get_references([lead.name for lead in leads])
-	limit = cint(filters.get("no_of_interaction"))
+	communications = get_received_communications(references, cint(filters.get("no_of_interaction")))
 	for lead in leads:
-		for communication in get_received_communications(references[lead.name], limit):
+		for communication in communications.get(lead.name, []):
 			lead_details.append([lead.name, lead.lead_name, lead.company_name, *communication])
 
 	return lead_details
@@ -93,26 +93,59 @@ def get_references(lead_names: list) -> dict:
 	return references
 
 
-def get_received_communications(references: dict, limit: int) -> list:
+def get_received_communications(references: dict, limit: int) -> dict:
+	"""Map each lead to its latest received communications, up to limit."""
+	lead_by_reference = {}
+	names_by_doctype = {}
+	for lead, documents in references.items():
+		for doctype, names in documents.items():
+			names_by_doctype.setdefault(doctype, set()).update(names)
+			lead_by_reference.update({(doctype, name): lead for name in names})
+
+	latest = {}
+	for name, reference_doctype, reference_name in get_received_communication_names(names_by_doctype):
+		lead_communications = latest.setdefault(lead_by_reference[(reference_doctype, reference_name)], [])
+		if len(lead_communications) < limit:
+			lead_communications.append(name)
+
+	details = get_communication_details([name for names in latest.values() for name in names])
+	return {lead: [details[name] for name in names] for lead, names in latest.items()}
+
+
+def get_received_communication_names(names_by_doctype: dict) -> list:
 	communication = frappe.qb.DocType("Communication")
 	# names are unique only within a DocType, so each DocType is matched with its own names
 	matches = [
 		(communication.reference_doctype == doctype) & communication.reference_name.isin(list(names))
-		for doctype, names in references.items()
+		for doctype, names in names_by_doctype.items()
 	]
 	return (
 		frappe.qb.from_(communication)
+		.select(communication.name, communication.reference_doctype, communication.reference_name)
+		.where(Criterion.any(matches) & (communication.sent_or_received == "Received"))
+		.orderby(communication.creation, order=Order.desc)
+		.run()
+	)
+
+
+def get_communication_details(names: list) -> dict:
+	if not names:
+		return {}
+
+	communication = frappe.qb.DocType("Communication")
+	rows = (
+		frappe.qb.from_(communication)
 		.select(
+			communication.name,
 			communication.reference_doctype,
 			communication.reference_name,
 			communication.content,
 			communication.communication_date,
 		)
-		.where(Criterion.any(matches) & (communication.sent_or_received == "Received"))
-		.orderby(communication.creation, order=Order.desc)
-		.limit(limit)
+		.where(communication.name.isin(names))
 		.run()
 	)
+	return {row[0]: row[1:] for row in rows}
 
 
 def get_readable(doctype: str, filters: dict, fields: list) -> list:

@@ -49,7 +49,7 @@ class SerialBatchValidationService:
 	def validate_warehouse_of_sabb(self):
 		is_internal_transfer = self.doc.is_internal_transfer()
 		doc_before_save = self.doc.get_doc_before_save()
-		bundle_details = {}
+		bundle_details = self.get_bundle_details()
 
 		for row in self.doc.items:
 			for fieldname in ("serial_and_batch_bundle", "rejected_serial_and_batch_bundle"):
@@ -57,15 +57,7 @@ class SerialBatchValidationService:
 				if not bundle:
 					continue
 
-				if bundle not in bundle_details:
-					bundle_details[bundle] = frappe.db.get_value(
-						"Serial and Batch Bundle",
-						bundle,
-						["company", "type_of_transaction", "warehouse", "has_serial_no"],
-						as_dict=True,
-					)
-
-				sabb_details = bundle_details[bundle]
+				sabb_details = bundle_details.get(bundle)
 				if sabb_details and sabb_details.company != self.doc.company:
 					frappe.throw(
 						_(
@@ -96,6 +88,24 @@ class SerialBatchValidationService:
 				if prev_row and prev_row[0].serial_and_batch_bundle != row.serial_and_batch_bundle:
 					sabb_doc = frappe.get_doc("Serial and Batch Bundle", row.serial_and_batch_bundle)
 					sabb_doc.validate_serial_no_status()
+
+	def get_bundle_details(self):
+		"""Return bundles of the rows, keyed by name."""
+		bundles = [
+			row.get(fieldname)
+			for row in self.doc.items
+			for fieldname in ("serial_and_batch_bundle", "rejected_serial_and_batch_bundle")
+			if row.get(fieldname)
+		]
+		if not bundles:
+			return {}
+
+		details = frappe.get_all(
+			"Serial and Batch Bundle",
+			filters={"name": ("in", bundles)},
+			fields=["name", "company", "type_of_transaction", "warehouse", "has_serial_no"],
+		)
+		return {d.name: d for d in details}
 
 	def validate_serialized_batch(self):
 		from erpnext.stock.doctype.serial_no.serial_no import get_serial_nos

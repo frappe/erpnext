@@ -29,21 +29,18 @@ class BillingStatusService:
 
 		updated_pr = []
 		po_details = []
+		pr_item_updates = {}
 
 		pr_details_billed_amt = self.get_pr_details_billed_amt()
 
 		for d in doc.get("items"):
 			if d.pr_detail:
-				frappe.db.set_value(
-					"Purchase Receipt Item",
-					d.pr_detail,
-					"billed_amt",
-					flt(pr_details_billed_amt.get(d.pr_detail)),
-					update_modified=update_modified,
-				)
+				pr_item_updates[d.pr_detail] = {"billed_amt": flt(pr_details_billed_amt.get(d.pr_detail))}
 				updated_pr.append(d.purchase_receipt)
 			elif d.po_detail:
 				po_details.append(d.po_detail)
+
+		frappe.db.bulk_update("Purchase Receipt Item", pr_item_updates, update_modified=update_modified)
 
 		if po_details:
 			updated_pr += update_billed_amount_based_on_po(po_details, update_modified)

@@ -14,6 +14,7 @@ from erpnext.accounts.default_accounts import (
 	STOCK_RECEIVED_BUT_NOT_BILLED,
 	get_default_account,
 )
+from erpnext.accounts.doctype.purchase_invoice.services.expense_account import get_receipts_with_gl_entries
 from erpnext.accounts.general_ledger import get_round_off_account_and_cost_center
 from erpnext.accounts.services.base_gl_composer import BaseGLComposer
 from erpnext.accounts.services.taxes import TaxService
@@ -171,6 +172,10 @@ class PurchaseInvoiceGLComposer(BaseGLComposer):
 			if d.category in ("Valuation", "Valuation and Total")
 			and flt(d.base_tax_amount_after_discount_amount)
 		]
+
+		receipts_with_valuation_tax_gl = get_receipts_with_gl_entries(
+			doc.get("items"), valuation_tax_accounts
+		)
 
 		exchange_rate_map, net_rate_map = get_purchase_document_details(doc)
 
@@ -438,15 +443,7 @@ class PurchaseInvoiceGLComposer(BaseGLComposer):
 			):
 				# Post reverse entry for Stock-Received-But-Not-Billed if booked in Purchase Receipt
 				if item.purchase_receipt and valuation_tax_accounts:
-					negative_expense_booked_in_pr = frappe.get_all(
-						"GL Entry",
-						filters={
-							"voucher_type": "Purchase Receipt",
-							"voucher_no": item.purchase_receipt,
-							"account": ["in", valuation_tax_accounts],
-						},
-						pluck="name",
-					)
+					negative_expense_booked_in_pr = item.purchase_receipt in receipts_with_valuation_tax_gl
 
 					(
 						get_default_account(doc.company, ASSET_RECEIVED_BUT_NOT_BILLED, required=True)

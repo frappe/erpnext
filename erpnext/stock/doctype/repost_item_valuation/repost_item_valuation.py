@@ -688,6 +688,7 @@ def get_queued_item_reposts(source_name, item_codes, started_at=None):
 
 def mark_covered_item_reposts(source_name, coverage, source_datetime, started_at=None, reposted_till=None):
 	item_codes = {item_code for item_code, _ in coverage}
+	skipped = []
 
 	for row in get_queued_item_reposts(source_name, list(item_codes), started_at):
 		from_datetime = coverage.get((row.item_code, row.warehouse))
@@ -701,7 +702,14 @@ def mark_covered_item_reposts(source_name, coverage, source_datetime, started_at
 		if get_datetime(from_datetime) <= get_datetime(row_datetime) and is_covered_till(
 			row, row_datetime, (reposted_till or {}).get((row.item_code, row.warehouse))
 		):
-			frappe.db.set_value("Repost Item Valuation", row.name, "status", "Skipped")
+			skipped.append(row.name)
+
+	mark_reposts_skipped(skipped)
+
+
+def mark_reposts_skipped(names):
+	if names:
+		frappe.db.set_value("Repost Item Valuation", {"name": ("in", names)}, "status", "Skipped")
 
 
 def get_queued_transaction_reposts(source_name, voucher_nos, started_at=None):
@@ -783,6 +791,7 @@ def mark_covered_transaction_reposts(source, coverage, affected, started_at=None
 
 	rows = get_queued_transaction_reposts(source.name, voucher_nos, started_at)
 	items_by_voucher = get_repost_items_by_voucher(rows)
+	skipped = []
 
 	for row in rows:
 		if (row.voucher_type, row.voucher_no) not in affected:
@@ -800,8 +809,10 @@ def mark_covered_transaction_reposts(source, coverage, affected, started_at=None
 		acc = accumulate_repost_coverage(row.name, covered, row_datetime)
 		items = items_by_voucher.get((row.voucher_type, row.voucher_no))
 		if is_transaction_repost_covered(items, acc, row_datetime):
-			frappe.db.set_value("Repost Item Valuation", row.name, "status", "Skipped")
-			frappe.cache().delete_value(repost_coverage_cache_key(row.name))
+			skipped.append(row.name)
+
+	mark_reposts_skipped(skipped)
+	frappe.cache().delete_value([repost_coverage_cache_key(name) for name in skipped])
 
 
 def on_doctype_update():

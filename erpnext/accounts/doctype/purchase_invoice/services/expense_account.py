@@ -32,6 +32,8 @@ class ExpenseAccountService:
 				doc.company, STOCK_RECEIVED_BUT_NOT_BILLED, required=True
 			)
 			stock_items = doc.get_stock_items()
+			drop_ship_po_details = self.get_drop_ship_po_details()
+			receipts_with_srbnb = get_receipts_with_gl_entries(doc.get("items"), [stock_not_billed_account])
 
 		doc.asset_received_but_not_billed = None
 
@@ -51,10 +53,7 @@ class ExpenseAccountService:
 				and item.item_code in stock_items
 				and doc.is_opening == "No"
 				and not item.is_fixed_asset
-				and (
-					not item.po_detail
-					or not frappe.db.get_value("Purchase Order Item", item.po_detail, "delivered_by_supplier")
-				)
+				and item.po_detail not in drop_ship_po_details
 			):
 				if doc.update_stock and item.warehouse and (not item.from_warehouse):
 					_inv_dict = doc.get_inventory_account_dict(item, inventory_account_map)
@@ -63,16 +62,7 @@ class ExpenseAccountService:
 				else:
 					# check if 'Stock Received But Not Billed' account is credited in Purchase receipt or not
 					if item.purchase_receipt:
-						negative_expense_booked_in_pr = frappe.db.exists(
-							"GL Entry",
-							{
-								"voucher_type": "Purchase Receipt",
-								"voucher_no": item.purchase_receipt,
-								"account": stock_not_billed_account,
-							},
-						)
-
-						if negative_expense_booked_in_pr:
+						if item.purchase_receipt in receipts_with_srbnb:
 							if (
 								for_validate
 								and item.expense_account
@@ -165,6 +155,19 @@ class ExpenseAccountService:
 			elif not item.expense_account and for_validate:
 				throw(_("Expense account is mandatory for item {0}").format(item.item_code or item.item_name))
 
+	def get_drop_ship_po_details(self) -> set:
+		po_details = [d.po_detail for d in self.doc.get("items") if d.po_detail]
+		if not po_details:
+			return set()
+
+		return set(
+			frappe.get_all(
+				"Purchase Order Item",
+				filters={"name": ["in", po_details], "delivered_by_supplier": 1},
+				pluck="name",
+			)
+		)
+
 	def validate_expense_account(self) -> None:
 		for item in self.doc.get("items"):
 			validate_account_head(item.idx, item.expense_account, self.doc.company, _("Expense"))
@@ -183,3 +186,23 @@ class ExpenseAccountService:
 		doc = self.doc
 		self.set_against_expense_account()
 		frappe.db.set_value(doc.doctype, doc.name, "against_expense_account", doc.against_expense_account)
+
+
+def get_receipts_with_gl_entries(items, accounts: list) -> set:
+	"""Purchase Receipts linked in `items` that have GL entries on any of `accounts`."""
+	receipts = list({d.purchase_receipt for d in items if d.purchase_receipt})
+	if not receipts or not accounts:
+		return set()
+
+	return set(
+		frappe.get_all(
+			"GL Entry",
+			filters={
+				"voucher_type": "Purchase Receipt",
+				"voucher_no": ["in", receipts],
+				"account": ["in", accounts],
+			},
+			pluck="voucher_no",
+			distinct=True,
+		)
+	)

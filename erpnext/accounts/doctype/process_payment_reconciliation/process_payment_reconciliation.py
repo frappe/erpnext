@@ -206,25 +206,24 @@ def trigger_reconciliation_for_queued_docs():
 		return
 
 	if not is_scheduler_inactive():
+		fields = ["company", "party_type", "party", "receivable_payable_account", "default_advance_account"]
+
 		# Get all queued documents
 		all_queued = frappe.db.get_all(
 			"Process Payment Reconciliation",
 			filters={"docstatus": 1, "status": "Queued"},
+			fields=["name", *fields],
 			order_by="creation desc",
-			as_list=1,
 		)
 
 		docs_to_trigger = []
 		unique_filters = set()
 		queue_size = frappe.get_single_value("Accounts Settings", "reconciliation_queue_size") or 5
 
-		fields = ["company", "party_type", "party", "receivable_payable_account", "default_advance_account"]
-
 		def get_filters_as_tuple(fields, doc):
 			return tuple(doc.get(x) or "" for x in fields)
 
-		for x in all_queued:
-			doc = frappe.get_doc("Process Payment Reconciliation", x)
+		for doc in all_queued:
 			filters = get_filters_as_tuple(fields, doc)
 			if filters not in unique_filters:
 				unique_filters.add(filters)
@@ -517,34 +516,41 @@ def reconcile(doc: None | str = None) -> None:
 
 
 def check_multi_currency(pr_doc):
+	references = [(row.reference_type, row.reference_name) for row in pr_doc.allocation]
+	invoices = [(row.invoice_type, row.invoice_number) for row in pr_doc.allocation]
+	currencies = get_party_account_currencies(set(references + invoices))
+
+	return any(
+		currencies.get(reference) != currencies.get(invoice)
+		for reference, invoice in zip(references, invoices, strict=True)
+	)
+
+
+def get_party_account_currencies(vouchers: set[tuple[str, str]]) -> dict:
+	"""Currency of a Payable or Receivable account each voucher posted to."""
+	if not vouchers:
+		return {}
+
 	GL = frappe.qb.DocType("GL Entry")
 	Account = frappe.qb.DocType("Account")
+	rows = (
+		frappe.qb.from_(GL)
+		.join(Account)
+		.on(GL.account == Account.name)
+		.select(GL.voucher_type, GL.voucher_no, Account.account_currency)
+		.distinct()
+		.where(
+			(GL.voucher_no.isin([voucher_no for _voucher_type, voucher_no in vouchers]))
+			& (Account.account_type.isin(["Payable", "Receivable"]))
+		)
+	).run(as_dict=True)
 
-	def get_account_currency(voucher_type, voucher_no):
-		currency = (
-			frappe.qb.from_(GL)
-			.join(Account)
-			.on(GL.account == Account.name)
-			.select(Account.account_currency)
-			.where(
-				(GL.voucher_type == voucher_type)
-				& (GL.voucher_no == voucher_no)
-				& (Account.account_type.isin(["Payable", "Receivable"]))
-			)
-			.limit(1)
-		).run(as_dict=True)
+	currencies = {}
+	for row in rows:
+		if (row.voucher_type, row.voucher_no) in vouchers:
+			currencies.setdefault((row.voucher_type, row.voucher_no), row.account_currency)
 
-		return currency[0].account_currency if currency else None
-
-	for allocation in pr_doc.allocation:
-		reference_currency = get_account_currency(allocation.reference_type, allocation.reference_name)
-
-		invoice_currency = get_account_currency(allocation.invoice_type, allocation.invoice_number)
-
-		if reference_currency != invoice_currency:
-			return True
-
-	return False
+	return currencies
 
 
 @frappe.whitelist()

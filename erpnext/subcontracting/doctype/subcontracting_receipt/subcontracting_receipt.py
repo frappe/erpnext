@@ -522,11 +522,15 @@ class SubcontractingReceipt(SubcontractingController):
 		original_rows = self.get_returned_receipt_rows()
 		# rejected goods yield no secondary items
 		rejected_return_rows = self.get_rejected_return_rows()
+		boms = {}
 		for item in list(self.items):
 			if item.bom and item.name not in rejected_return_rows:
+				if item.bom not in boms:
+					boms[item.bom] = frappe.get_doc("BOM", item.bom)
+
 				# finished goods returned so far, as a negative qty
 				returned_qty = original_rows.get(item.subcontracting_receipt_item, {}).get("returned_qty")
-				self.add_secondary_items_of_fg_row(item, -flt(returned_qty))
+				self.add_secondary_items_of_fg_row(item, boms[item.bom], -flt(returned_qty))
 
 		self.link_returned_secondary_items(original_rows)
 		self.set_remaining_secondary_qty(original_rows)
@@ -734,9 +738,8 @@ class SubcontractingReceipt(SubcontractingController):
 			creation=self.first_sle_creation,
 		)
 
-	def add_secondary_items_of_fg_row(self, item, fg_qty_before=0.0):
+	def add_secondary_items_of_fg_row(self, item, bom, fg_qty_before=0.0):
 		"""Own-cost rows first: the percentage rows allocate from the cost net of them."""
-		bom = frappe.get_doc("BOM", item.bom)
 		warehouse = self.set_warehouse or item.warehouse
 
 		own_cost = 0.0
@@ -1173,23 +1176,13 @@ class SubcontractingReceipt(SubcontractingController):
 	def set_available_qty_for_consumption(self):
 		supplied_items_details = {}
 
-		sco_supplied_item = frappe.qb.DocType("Subcontracting Order Supplied Item")
+		supplied_items_by_order_item = self.get_order_supplied_items()
 		for item in self.get("items"):
-			supplied_items = (
-				frappe.qb.from_(sco_supplied_item)
-				.select(
-					sco_supplied_item.rm_item_code,
-					sco_supplied_item.reference_name,
-					(sco_supplied_item.total_supplied_qty - sco_supplied_item.consumed_qty).as_(
-						"available_qty"
-					),
-				)
-				.where(
-					(sco_supplied_item.parent == item.subcontracting_order)
-					& (sco_supplied_item.main_item_code == item.item_code)
-					& (sco_supplied_item.reference_name == item.subcontracting_order_item)
-				)
-			).run(as_dict=True)
+			supplied_items = [
+				d
+				for d in supplied_items_by_order_item.get(item.subcontracting_order_item, [])
+				if d.parent == item.subcontracting_order and d.main_item_code == item.item_code
+			]
 
 			if supplied_items:
 				supplied_items_details[item.name] = {}
@@ -1205,6 +1198,30 @@ class SubcontractingReceipt(SubcontractingController):
 			item.available_qty_for_consumption = supplied_items_details.get(item.reference_name, {}).get(
 				item.rm_item_code, 0
 			)
+
+	def get_order_supplied_items(self):
+		"""Supplied items of the receipt's order rows, with their available qty, by order row."""
+		order_items = [d.subcontracting_order_item for d in self.items if d.subcontracting_order_item]
+		if not order_items:
+			return {}
+
+		sco_supplied_item = frappe.qb.DocType("Subcontracting Order Supplied Item")
+		supplied_items = (
+			frappe.qb.from_(sco_supplied_item)
+			.select(
+				sco_supplied_item.parent,
+				sco_supplied_item.main_item_code,
+				sco_supplied_item.rm_item_code,
+				sco_supplied_item.reference_name,
+				(sco_supplied_item.total_supplied_qty - sco_supplied_item.consumed_qty).as_("available_qty"),
+			)
+			.where(sco_supplied_item.reference_name.isin(order_items))
+		).run(as_dict=True)
+
+		supplied_items_by_order_item = {}
+		for d in supplied_items:
+			supplied_items_by_order_item.setdefault(d.reference_name, []).append(d)
+		return supplied_items_by_order_item
 
 	def calculate_items_qty_and_amount(self):
 		rm_cost_map = {}
@@ -1493,9 +1510,17 @@ class SubcontractingReceipt(SubcontractingController):
 	def get_rm_wise_required_qty(self):
 		"""BOM required qty per raw material over all rows; rows whose BOM allows alternative items are skipped."""
 		rm_dict = {}
+		allow_alternative_item = dict(
+			frappe.get_all(
+				"BOM",
+				filters={"name": ["in", list({row.bom for row in self.items if row.bom})]},
+				fields=["name", "allow_alternative_item"],
+				as_list=True,
+			)
+		)
 
 		for row in self.items:
-			if frappe.db.get_value("BOM", row.bom, "allow_alternative_item"):
+			if allow_alternative_item.get(row.bom):
 				continue
 
 			for bom_item in self._get_materials_from_bom(

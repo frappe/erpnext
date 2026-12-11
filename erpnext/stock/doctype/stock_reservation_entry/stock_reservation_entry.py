@@ -1789,14 +1789,26 @@ class StockReservation:
 		sre.has_batch_no = against_row.has_batch_no
 
 		if row.serial_nos:
-			for serial_no in row.serial_nos:
-				batch_no = None
-				if row.batches:
-					batch_no = frappe.db.get_value("Serial No", serial_no, "batch_no")
+			serial_batches = {}
+			if row.batches:
+				serial_batches = dict(
+					frappe.get_all(
+						"Serial No",
+						filters={"name": ("in", row.serial_nos)},
+						fields=["name", "batch_no"],
+						as_list=True,
+					)
+				)
 
+			for serial_no in row.serial_nos:
 				sre.append(
 					"sb_entries",
-					{"serial_no": serial_no, "warehouse": row.warehouse, "batch_no": batch_no, "qty": 1},
+					{
+						"serial_no": serial_no,
+						"warehouse": row.warehouse,
+						"batch_no": serial_batches.get(serial_no),
+						"qty": 1,
+					},
 				)
 
 		elif row.batches:

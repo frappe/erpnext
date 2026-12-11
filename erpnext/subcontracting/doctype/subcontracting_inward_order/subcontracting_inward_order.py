@@ -226,12 +226,13 @@ class SubcontractingInwardOrder(SubcontractingController):
 
 	def populate_items_table(self):
 		items = []
+		so_items = self.get_sales_order_items()
 
 		for si in self.service_items:
 			if si.fg_item:
-				item = frappe.get_doc("Item", si.fg_item)
+				item = frappe.get_cached_doc("Item", si.fg_item)
 
-				so_item = frappe.get_doc("Sales Order Item", si.sales_order_item)
+				so_item = so_items[si.sales_order_item]
 				available_qty = so_item.stock_qty - so_item.subcontracted_qty
 
 				if available_qty == 0:
@@ -250,9 +251,7 @@ class SubcontractingInwardOrder(SubcontractingController):
 					{
 						"item_code": item.name,
 						"item_name": item.item_name,
-						"expected_delivery_date": frappe.get_cached_value(
-							"Sales Order Item", si.sales_order_item, "delivery_date"
-						),
+						"expected_delivery_date": so_item.delivery_date,
 						"description": item.description,
 						"qty": si.fg_item_qty,
 						"subcontracting_conversion_factor": conversion_factor,
@@ -271,6 +270,16 @@ class SubcontractingInwardOrder(SubcontractingController):
 		if items:
 			for item in items:
 				self.append("items", item)
+
+	def get_sales_order_items(self):
+		return {
+			d.name: d
+			for d in frappe.get_all(
+				"Sales Order Item",
+				filters={"name": ["in", [si.sales_order_item for si in self.service_items if si.fg_item]]},
+				fields=["name", "stock_qty", "subcontracted_qty", "fg_item_qty", "qty", "delivery_date"],
+			)
+		}
 
 	def validate_customer_provided_items(self):
 		"""Check if atleast one raw material is customer provided"""
