@@ -316,7 +316,7 @@ class TestQualityTriggerResolution(ERPNextTestSuite):
 			{(INBOUND, OTHER_WH), (OUTBOUND, REAL_WH)},
 		)
 
-	def test_applicable_warehouse_filters_movements(self):
+	def test_header_warehouse_filters_movements(self):
 		item = make_test_item()
 		make_quality_trigger(item_code=item.name, warehouse=REAL_WH)
 
