@@ -1,5 +1,5 @@
 erpnext.PointOfSale.PastOrderSummary = class {
-	constructor({ wrapper, settings, events }) {
+	constructor({ wrapper, events }) {
 		this.wrapper = wrapper;
 		this.events = events;
 
