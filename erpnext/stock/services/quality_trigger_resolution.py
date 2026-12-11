@@ -15,7 +15,6 @@ is wired separately.
 import frappe
 from frappe import _
 from frappe.utils import flt, get_link_to_form
-from frappe.utils.nestedset import get_ancestors_of
 
 from erpnext.stock.services.quality_events import INBOUND, OUTBOUND, filters_for, movements_of
 from erpnext.stock.services.quality_scope import (
@@ -23,33 +22,6 @@ from erpnext.stock.services.quality_scope import (
 	inspection_template_for,
 	records_for_item,
 )
-
-
-def _ordered_triggers(item_code):
-	"""Item Quality Trigger rows that apply to an item, most-specific first.
-
-	Item-level rows win over Item Group rows; nearer Item Group ancestors win over
-	farther ones (root last).
-	"""
-	# legacy: used by the re-test until Periodic Quality Check replaces it
-	rows = frappe.get_all(
-		"Item Quality Trigger",
-		filters={"parenttype": "Item", "parent": item_code},
-		fields=["*"],
-		order_by="idx",
-	)
-
-	item_group = frappe.get_cached_value("Item", item_code, "item_group")
-	if item_group:
-		# nearest ancestor first (lft desc), root last
-		for group in [item_group, *get_ancestors_of("Item Group", item_group)]:
-			rows += frappe.get_all(
-				"Item Quality Trigger",
-				filters={"parenttype": "Item Group", "parent": group},
-				fields=["*"],
-				order_by="idx",
-			)
-	return rows
 
 
 def item_has_trigger_for_doctype(item_code, document_type):
