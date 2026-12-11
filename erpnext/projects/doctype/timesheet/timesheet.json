@@ -106,7 +106,8 @@
    "fieldtype": "Link",
    "in_standard_filter": 1,
    "label": "Employee",
-   "options": "Employee"
+   "options": "Employee",
+   "search_index": 1
   },
   {
    "depends_on": "employee",
@@ -136,7 +137,8 @@
    "in_global_search": 1,
    "label": "User",
    "options": "User",
-   "read_only": 1
+   "read_only": 1,
+   "search_index": 1
   },
   {
    "fieldname": "start_date",
@@ -318,7 +320,7 @@
  "is_submittable": 1,
  "link_display_mode": "Search",
  "links": [],
- "modified": "2026-11-24 19:00:00.000000",
+ "modified": "2026-12-11 12:30:00.000000",
  "modified_by": "Administrator",
  "module": "Projects",
  "name": "Timesheet",
