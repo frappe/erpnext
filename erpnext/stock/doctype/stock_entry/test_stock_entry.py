@@ -2977,24 +2977,25 @@ class TestStockEntry(ERPNextTestSuite):
 				self.assertTrue(row.quality_inspection)
 
 	def test_quality_check(self):
+		from erpnext.stock.doctype.quality_trigger.test_quality_trigger import make_quality_trigger
+
 		item_code = "_Test Item For QC"
 		if not frappe.db.exists("Item", item_code):
 			create_item(item_code)
 
 		# a Block trigger demands a decided inspection before the inbound row submits
-		item = frappe.get_doc("Item", item_code)
-		item.set("quality_triggers", [])
-		item.append(
-			"quality_triggers",
-			{
-				"document_type": "Stock Entry",
-				"stock_entry_type": "Repack",
-				"warehouse_role": "Inbound",
-				"quality_control_mode": "Block",
-				"inspection_basis": "Sample",
-			},
+		make_quality_trigger(
+			item_code=item_code,
+			events=[
+				{
+					"document_type": "Stock Entry",
+					"stock_entry_type": "Repack",
+					"direction": "Inbound",
+					"action": "Block",
+				}
+			],
+			inspection_basis="Sample",
 		)
-		item.save()
 
 		repack = frappe.copy_doc(self.globalTestRecords["Stock Entry"][3])
 		for d in repack.items:
