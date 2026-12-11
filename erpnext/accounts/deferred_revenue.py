@@ -483,7 +483,7 @@ def book_deferred_income_or_expense(doc, deferred_process, posting_date=None):
 				prev_posting_date = end_date
 
 			if via_journal_entry:
-				book_revenue_via_journal_entry(
+				posted = book_revenue_via_journal_entry(
 					doc,
 					credit_account,
 					debit_account,
@@ -498,7 +498,7 @@ def book_deferred_income_or_expense(doc, deferred_process, posting_date=None):
 					submit_journal_entry,
 				)
 			else:
-				make_gl_entries(
+				posted = make_gl_entries(
 					doc,
 					credit_account,
 					debit_account,
@@ -513,9 +513,9 @@ def book_deferred_income_or_expense(doc, deferred_process, posting_date=None):
 					deferred_process,
 				)
 
-		# Returned in case of any errors because it tries to submit the same record again and again in case of errors
-		if frappe.flags.deferred_accounting_error:
-			return
+			# Stop only this row, so it is not posted again and again
+			if not posted:
+				return
 
 		if getdate(end_date) < getdate(posting_date) and not last_gl_entry:
 			_book_deferred_revenue_or_expense(
@@ -646,7 +646,13 @@ def make_gl_entries(
 	if gl_entries:
 		try:
 			make_gl_entries(gl_entries, cancel=(doc.docstatus == 2), merge_entries=True)
+<<<<<<< HEAD
 			frappe.db.commit()
+=======
+			if not frappe.in_test:
+				frappe.db.commit()
+			return True
+>>>>>>> cc5cb40 (fix(accounts): stop deferred booking only for the row that failed)
 		except Exception as e:
 			if frappe.flags.in_test:
 				doc.log_error(f"Error while processing deferred accounting for Invoice {doc.name}")
@@ -655,6 +661,7 @@ def make_gl_entries(
 				frappe.db.rollback()
 				doc.log_error(f"Error while processing deferred accounting for Invoice {doc.name}")
 				frappe.flags.deferred_accounting_error = True
+				return False
 
 
 def send_mail(deferred_process):
@@ -728,11 +735,18 @@ def book_revenue_via_journal_entry(
 		if submit:
 			journal_entry.submit()
 
+<<<<<<< HEAD
 		frappe.db.commit()
+=======
+		if not frappe.in_test:
+			frappe.db.commit()
+		return True
+>>>>>>> cc5cb40 (fix(accounts): stop deferred booking only for the row that failed)
 	except Exception:
 		frappe.db.rollback()
 		doc.log_error(f"Error while processing deferred accounting for Invoice {doc.name}")
 		frappe.flags.deferred_accounting_error = True
+		return False
 
 
 def get_deferred_booking_accounts(doctype, voucher_detail_no, dr_or_cr):
