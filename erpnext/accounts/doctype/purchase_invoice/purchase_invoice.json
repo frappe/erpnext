@@ -1667,11 +1667,7 @@
  "idx": 204,
  "is_submittable": 1,
  "links": [],
-<<<<<<< HEAD
- "modified": "2026-10-13 12:12:32.911258",
-=======
  "modified": "2026-12-11 13:00:00.000000",
->>>>>>> 4a76f79 (fix: index inter-company reference fields)
  "modified_by": "Administrator",
  "module": "Accounts",
  "name": "Purchase Invoice",
