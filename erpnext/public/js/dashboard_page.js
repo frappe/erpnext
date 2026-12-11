@@ -231,7 +231,7 @@ erpnext.DashboardPage = class DashboardPage {
 	}
 
 	weekly_average(formatted) {
-		return __("Avg {0} per week", [formatted]);
+		return __("~{0} / week", [formatted]);
 	}
 
 	per_week(total) {
