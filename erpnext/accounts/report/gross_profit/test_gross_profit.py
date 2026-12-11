@@ -1309,7 +1309,7 @@ class TestGrossProfit(ERPNextTestSuite):
 
 	def test_bundle_so_to_si_and_so_to_dn(self):
 		"""Gross Profit should resolve bundle component costs when SI and DN both come from a SO."""
-		from erpnext.selling.doctype.sales_order.mapper import make_delivery_note, make_sales_invoice
+		from erpnext.selling.doctype.sales_order.sales_order import make_delivery_note, make_sales_invoice
 		from erpnext.selling.doctype.sales_order.test_sales_order import make_sales_order
 
 		bundle = self.make_stocked_bundle()
@@ -1341,7 +1341,7 @@ class TestGrossProfit(ERPNextTestSuite):
 
 	def test_bundle_so_partial_billing(self):
 		"""Two partial invoices of 2 bundles each from a 4-bundle delivery should report 260 each, not 520."""
-		from erpnext.selling.doctype.sales_order.mapper import make_delivery_note, make_sales_invoice
+		from erpnext.selling.doctype.sales_order.sales_order import make_delivery_note, make_sales_invoice
 		from erpnext.selling.doctype.sales_order.test_sales_order import make_sales_order
 
 		bundle = self.make_stocked_bundle()
@@ -1373,7 +1373,7 @@ class TestGrossProfit(ERPNextTestSuite):
 
 	def test_bundle_so_standalone_credit_note(self):
 		"""A 1-bundle standalone credit note against an SO should report negative cost (-130)."""
-		from erpnext.selling.doctype.sales_order.mapper import make_delivery_note
+		from erpnext.selling.doctype.sales_order.sales_order import make_delivery_note
 		from erpnext.selling.doctype.sales_order.test_sales_order import make_sales_order
 
 		bundle = self.make_stocked_bundle()
@@ -1410,9 +1410,9 @@ class TestGrossProfit(ERPNextTestSuite):
 	def test_bundle_so_with_fully_returned_delivery_credit_note(self):
 		"""When a delivery is fully returned and a credit note is created against the SO,
 		buying amount should report negative component cost (-520), not 0."""
-		from erpnext.selling.doctype.sales_order.mapper import make_delivery_note
+		from erpnext.selling.doctype.sales_order.sales_order import make_delivery_note
 		from erpnext.selling.doctype.sales_order.test_sales_order import make_sales_order
-		from erpnext.stock.doctype.delivery_note.mapper import make_sales_return as make_dn_return
+		from erpnext.stock.doctype.delivery_note.delivery_note import make_sales_return as make_dn_return
 
 		bundle = self.make_stocked_bundle()
 		so = make_sales_order(
@@ -1447,7 +1447,7 @@ class TestGrossProfit(ERPNextTestSuite):
 
 	def test_so_non_bundle_skips_bundle_delivery_query(self):
 		"""Non-bundle Sales Order invoices should not query bundle deliveries even when bundles exist."""
-		from erpnext.selling.doctype.sales_order.mapper import make_delivery_note, make_sales_invoice
+		from erpnext.selling.doctype.sales_order.sales_order import make_delivery_note, make_sales_invoice
 		from erpnext.selling.doctype.sales_order.test_sales_order import make_sales_order
 
 		bundle = self.make_stocked_bundle()
