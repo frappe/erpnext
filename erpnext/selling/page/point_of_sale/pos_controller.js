@@ -263,7 +263,6 @@ erpnext.PointOfSale.Controller = class {
 
 	toggle_recent_order() {
 		const show = this.recent_order_list.$component.is(":hidden");
-		this.page.btn_secondary.get(0).innerText = show ? __("Hide Recent Orders") : __("Recent Orders");
 		this.toggle_recent_order_list(show);
 	}
 
@@ -292,7 +291,7 @@ erpnext.PointOfSale.Controller = class {
 			return;
 		}
 
-		if (this.payment.$component.is(":visible")) {
+		if (this.frm.doc.docstatus === 1 || this.payment.$component.is(":visible")) {
 			this.load_new_invoice_on_pos();
 		}
 	}
@@ -455,7 +454,10 @@ erpnext.PointOfSale.Controller = class {
 				submit_invoice: () => {
 					this.frm.savesubmit().then((r) => {
 						this.toggle_components(false);
-						this.toggle_submitted_invoice_summary(true);
+						this.toggle_submitted_invoice_summary();
+						if (this.settings.print_receipt_on_order_complete) {
+							this.order_summary.print_receipt();
+						}
 						frappe.show_alert({
 							indicator: "green",
 							message: __("POS invoice {0} created successfully", [r.doc.name]),
@@ -484,7 +486,6 @@ erpnext.PointOfSale.Controller = class {
 	init_order_summary() {
 		this.order_summary = new erpnext.PointOfSale.PastOrderSummary({
 			wrapper: this.$components_wrapper,
-			settings: this.settings,
 			events: {
 				get_frm: () => this.frm,
 
@@ -539,12 +540,17 @@ erpnext.PointOfSale.Controller = class {
 	}
 
 	toggle_recent_order_list(show) {
-		this.frm.doc.docstatus === 1
-			? this.toggle_submitted_invoice_summary(!show)
-			: this.toggle_components(!show);
+		this.page.btn_secondary.get(0).innerText = show ? __("Hide Recent Orders") : __("Recent Orders");
+
+		// the recent order list shares the order summary with the submitted invoice
+		if (this.frm.doc.docstatus === 1) {
+			show ? this.order_summary.toggle_component(true) : this.toggle_submitted_invoice_summary();
+		} else {
+			this.toggle_components(!show);
+			this.order_summary.toggle_component(show);
+		}
 
 		this.recent_order_list.toggle_component(show);
-		if (this.frm.doc.docstatus === 0) this.order_summary.toggle_component(show);
 	}
 
 	toggle_components(show) {
@@ -558,8 +564,8 @@ erpnext.PointOfSale.Controller = class {
 		!show ? this.item_details.toggle_component(false) || this.payment.toggle_component(false) : "";
 	}
 
-	toggle_submitted_invoice_summary(show) {
-		this.order_summary.toggle_component(show);
+	toggle_submitted_invoice_summary() {
+		this.order_summary.toggle_component(true);
 		this.order_summary.load_summary_of(this.frm.doc, true);
 	}
 
