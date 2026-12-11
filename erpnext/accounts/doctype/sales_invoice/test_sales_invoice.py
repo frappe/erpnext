@@ -6836,20 +6836,7 @@ class TestSalesInvoice(ERPNextTestSuite):
 		)
 		batch_no = frappe.get_doc({"doctype": "Batch", "item": item_code}).insert().name
 
-		return_args = dict(
-			company="_Test Company with perpetual inventory",
-			debit_to="Debtors - TCP1",
-			warehouse="Stores - TCP1",
-			income_account="Sales - TCP1",
-			expense_account="Cost of Goods Sold - TCP1",
-			cost_center="Main - TCP1",
-			item=item_code,
-			qty=-2,
-			rate=1200,
-			is_return=1,
-			update_stock=1,
-			batch_no=batch_no,
-		)
+		return_args = get_stand_alone_return_args(item_code, batch_no=batch_no)
 		# the selling rate is no cost, so the user gives one
 		self.assertRaisesRegex(frappe.ValidationError, "Valuation Rate", create_sales_invoice, **return_args)
 
@@ -6859,6 +6846,18 @@ class TestSalesInvoice(ERPNextTestSuite):
 			"Stock Ledger Entry", {"voucher_type": "Sales Invoice", "voucher_no": si.name}, "incoming_rate"
 		)
 		self.assertEqual(incoming_rate, 100.0)
+
+	def test_stand_alone_credit_note_fifo_at_valuation_rate(self):
+		company = "_Test Company with perpetual inventory"
+		item_code = make_item_for_si(
+			"_Test Item for Credit Note FIFO Rate", {"valuation_method": "FIFO"}
+		).name
+		make_stock_entry(item_code=item_code, target="Stores - TCP1", company=company, qty=1, basic_rate=10)
+		make_stock_entry(item_code=item_code, target="Stores - TCP1", company=company, qty=1, basic_rate=20)
+
+		for qty in (-1, -2):
+			si = create_sales_invoice(**get_stand_alone_return_args(item_code, qty=qty), do_not_submit=1)
+			self.assertEqual(si.items[0].incoming_rate, 15)
 
 	def test_stand_alone_credit_note_zero_valuation(self):
 		item_code = "_Test Item for Credit Note Zero Valuation"
@@ -7304,6 +7303,23 @@ class TestSalesInvoice(ERPNextTestSuite):
 		self.assertEqual(rest.items[0].qty, 1)
 		rest.submit()
 		self.assertEqual(frappe.db.get_value("Sales Order", so.name, "per_billed"), 100)
+
+
+def get_stand_alone_return_args(item_code, **args):
+	return {
+		"company": "_Test Company with perpetual inventory",
+		"debit_to": "Debtors - TCP1",
+		"warehouse": "Stores - TCP1",
+		"income_account": "Sales - TCP1",
+		"expense_account": "Cost of Goods Sold - TCP1",
+		"cost_center": "Main - TCP1",
+		"item": item_code,
+		"qty": -2,
+		"rate": 1200,
+		"is_return": 1,
+		"update_stock": 1,
+		**args,
+	}
 
 
 def make_item_for_si(item_code, properties=None):
