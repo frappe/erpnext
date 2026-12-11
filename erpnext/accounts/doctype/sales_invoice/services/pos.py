@@ -73,6 +73,12 @@ class POSService:
 
 		if not for_validate:
 			self._set_update_stock_from_profile(pos)
+		elif doc.update_stock and not doc.is_return and self._is_sales_order_qty_delivered():
+			doc.update_stock = 0
+			frappe.msgprint(
+				_("Update Stock was turned off, as the Sales Order items were already delivered."),
+				alert=True,
+			)
 
 		self._apply_pos_item_defaults(pos, for_validate)
 		self._set_terms_and_taxes(pos)
@@ -128,6 +134,31 @@ class POSService:
 		doc = self.doc
 		dn_flag = any(d.get("dn_detail") for d in doc.get("items"))
 		doc.update_stock = 0 if dn_flag else cint(pos.get("update_stock"))
+
+	def _is_sales_order_qty_delivered(self) -> bool:
+		"""Every row asks for more of a Sales Order item than is left to deliver. A mixed invoice
+		keeps Update Stock, so its delivered rows fail the over-delivery check and it gets split."""
+		rows = self.doc.get("items")
+		if not rows or not all(d.get("so_detail") for d in rows):
+			return False
+
+		undelivered_stock_qty = {
+			d.name: (flt(d.qty) - flt(d.delivered_qty)) * flt(d.conversion_factor)
+			for d in frappe.get_all(
+				"Sales Order Item",
+				filters={"name": ["in", list({d.so_detail for d in rows})]},
+				fields=["name", "qty", "delivered_qty", "conversion_factor"],
+			)
+		}
+		stock_qty = {}
+		for d in rows:
+			stock_qty[d.so_detail] = stock_qty.get(d.so_detail, 0) + flt(d.qty) * flt(d.conversion_factor)
+
+		precision = rows[0].precision("stock_qty")
+		return all(
+			flt(qty - undelivered_stock_qty.get(so_detail, 0), precision) > 0
+			for so_detail, qty in stock_qty.items()
+		)
 
 	def _apply_pos_item_defaults(self, pos, for_validate: bool) -> None:
 		from erpnext.stock.get_item_details import get_pos_profile_item_details_
