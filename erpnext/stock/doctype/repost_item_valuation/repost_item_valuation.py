@@ -1053,18 +1053,21 @@ def _update_post_delivery_billed_vouchers(transactions: list) -> None:
 	si = DocType("Sales Invoice")
 	dni = DocType("Delivery Note Item")
 
-	query = (
+	invoice_items = (
 		frappe.qb.from_(sii)
 		.inner_join(si)
 		.on(si.name == sii.parent)
-		.left_join(dni)
-		.on(dni.name == sii.dn_detail)
 		.select(sii.parenttype, sii.parent)
-		.where((sii.delivery_note.isin(dn_vouchers) | dni.parent.isin(dn_vouchers)) & (si.docstatus == 1))
-		.groupby(sii.parenttype, sii.parent)
+		.where(si.docstatus == 1)
 	)
 
-	result = query.run(as_dict=True)
+	# UNION, not OR, so each side can use its own index
+	billed_against_note = invoice_items.where(sii.delivery_note.isin(dn_vouchers))
+	billed_against_note_item = (
+		invoice_items.inner_join(dni).on(dni.name == sii.dn_detail).where(dni.parent.isin(dn_vouchers))
+	)
+
+	result = billed_against_note.union(billed_against_note_item).run(as_dict=True)
 
 	si_vouchers = {(d.parenttype, d.parent) for d in result}
 	existing = set(transactions)
