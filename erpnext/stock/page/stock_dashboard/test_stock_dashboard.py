@@ -1,0 +1,40 @@
+import frappe
+from frappe.permissions import add_user_permission
+
+from erpnext.manufacturing.doctype.bom.test_bom import make_user_with_roles
+from erpnext.stock.doctype.item.test_item import make_item
+from erpnext.stock.doctype.stock_entry.stock_entry_utils import make_stock_entry
+from erpnext.stock.page.stock_dashboard.stock_dashboard import get_below_reorder, get_dashboard
+from erpnext.tests.utils import ERPNextTestSuite
+
+
+class TestStockDashboard(ERPNextTestSuite):
+	def test_item_below_reorder_level_shows_shortfall(self):
+		item = make_item(
+			properties={
+				"is_stock_item": 1,
+				"reorder_levels": [
+					{
+						"warehouse": "_Test Warehouse - _TC",
+						"warehouse_reorder_level": 900000,
+						"warehouse_reorder_qty": 10,
+						"material_request_type": "Purchase",
+					}
+				],
+			}
+		).name
+		make_stock_entry(item_code=item, target="_Test Warehouse - _TC", qty=5, basic_rate=100)
+
+		row = next(row for row in get_below_reorder("_Test Company")["rows"] if row.item_code == item)
+
+		self.assertEqual((row.actual_qty, row.reorder_level, row.shortfall), (5, 900000, 899995))
+
+	def test_rejects_unknown_period(self):
+		self.assertRaises(frappe.ValidationError, get_dashboard, "_Test Company", 5)
+
+	def test_needs_access_to_the_company(self):
+		user = make_user_with_roles("stock-dashboard-other-company@example.com", "Stock User")
+		add_user_permission("Company", "_Test Company 1", user)
+
+		with self.set_user(user):
+			self.assertRaises(frappe.PermissionError, get_dashboard, "_Test Company")

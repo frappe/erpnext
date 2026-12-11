@@ -1,0 +1,26 @@
+{
+ "content": null,
+ "creation": "2026-12-11 07:44:17",
+ "docstatus": 0,
+ "doctype": "Page",
+ "idx": 0,
+ "modified": "2026-12-11 07:44:17.391691",
+ "modified_by": "Administrator",
+ "module": "Stock",
+ "name": "stock-dashboard",
+ "owner": "Administrator",
+ "page_name": "stock-dashboard",
+ "roles": [
+  {
+   "role": "Stock User"
+  },
+  {
+   "role": "Stock Manager"
+  }
+ ],
+ "script": null,
+ "standard": "Yes",
+ "style": null,
+ "system_page": 0,
+ "title": "Stock Dashboard"
+}
