@@ -109,6 +109,7 @@ class TestCompany(ERPNextTestSuite):
 						"Bank",
 						"Cash",
 						"Stock",
+						"Round Off",
 					]
 
 					for account_type in account_types:
