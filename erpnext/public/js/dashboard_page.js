@@ -230,6 +230,14 @@ erpnext.DashboardPage = class DashboardPage {
 		return Math.abs(flt(value)) >= 100 ? format_number(value, null, 0) : this.quantity(value);
 	}
 
+	weekly_average(formatted) {
+		return __("Avg {0} per week", [formatted]);
+	}
+
+	per_week(total) {
+		return flt(total) / cint(this.range);
+	}
+
 	money(value) {
 		return format_currency(flt(value), this.currency, 0);
 	}

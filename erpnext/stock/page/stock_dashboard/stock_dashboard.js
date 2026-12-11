@@ -47,7 +47,6 @@ erpnext.StockDashboard = class StockDashboard {
 		const first = trend?.[0]?.value;
 		const idle = ageing?.at(-1);
 		const share = (part, whole) => (whole > 0 ? flt((part / whole) * 100, 1) : 0);
-		const period = __("Last {0} weeks", [this.d.range]);
 
 		this.d.cards([
 			{
@@ -58,12 +57,16 @@ erpnext.StockDashboard = class StockDashboard {
 			{
 				label: __("Received Qty"),
 				value: movement_qty && this.d.total_quantity(movement_qty.received),
-				caption: period,
+				caption:
+					movement_qty &&
+					this.d.weekly_average(this.d.total_quantity(this.d.per_week(movement_qty.received))),
 			},
 			{
 				label: __("Issued Qty"),
 				value: movement_qty && this.d.total_quantity(movement_qty.issued),
-				caption: period,
+				caption:
+					movement_qty &&
+					this.d.weekly_average(this.d.total_quantity(this.d.per_week(movement_qty.issued))),
 			},
 			{
 				label: __("Not Moved Qty"),
@@ -82,8 +85,16 @@ erpnext.StockDashboard = class StockDashboard {
 					  }
 					: null,
 			},
-			{ label: __("Received Value"), value: trend && this.d.money(total("received")), caption: period },
-			{ label: __("Issued Value"), value: trend && this.d.money(total("issued")), caption: period },
+			{
+				label: __("Received Value"),
+				value: trend && this.d.money(total("received")),
+				caption: trend && this.d.weekly_average(this.d.money(this.d.per_week(total("received")))),
+			},
+			{
+				label: __("Issued Value"),
+				value: trend && this.d.money(total("issued")),
+				caption: trend && this.d.weekly_average(this.d.money(this.d.per_week(total("issued")))),
+			},
 			{
 				label: __("Not Moved in 90 Days"),
 				value: idle && this.d.money(idle.value),

@@ -62,12 +62,14 @@ erpnext.ManufacturingDashboard = class ManufacturingDashboard {
 			{
 				label: __("Produced Qty"),
 				value: this.d.total_quantity(sum(weeks, "produced_qty")),
-				caption: __("Last {0} weeks", [this.d.range]),
+				caption: this.d.weekly_average(
+					this.d.total_quantity(this.d.per_week(sum(weeks, "produced_qty")))
+				),
 			},
 			{
 				label: __("Produced Value"),
 				value: this.d.money(sum(weeks, "produced")),
-				caption: __("Last {0} weeks", [this.d.range]),
+				caption: this.d.weekly_average(this.d.money(this.d.per_week(sum(weeks, "produced")))),
 			},
 			{
 				label: __("Completed On Time"),
@@ -89,7 +91,9 @@ erpnext.ManufacturingDashboard = class ManufacturingDashboard {
 			{
 				label: __("Downtime"),
 				value: downtime && __("{0} hours", [flt(sum(downtime, "hours"), 1)]),
-				caption: __("Last {0} weeks", [this.d.range]),
+				caption:
+					downtime &&
+					this.d.weekly_average(__("{0} hours", [flt(this.d.per_week(sum(downtime, "hours")), 1)])),
 			},
 		]);
 	}
