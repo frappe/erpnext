@@ -1769,10 +1769,10 @@ class SubcontractingController(StockController):
 
 		for item in self.get("items"):
 			if item.item_code in stock_items and item.warehouse:
-				scr_qty = flt(item.qty) * flt(item.conversion_factor)
+				scr_qty = flt(flt(item.qty) * flt(item.conversion_factor), item.precision("qty"))
 
 				if scr_qty:
-					sle = self.get_sl_entries(item, {"actual_qty": flt(scr_qty), "recalculate_rate": 1})
+					sle = self.get_sl_entries(item, {"actual_qty": scr_qty, "recalculate_rate": 1})
 					if not self.is_return:
 						rate_db_precision = 6 if cint(self.precision("rate", item)) <= 6 else 9
 						sle.incoming_rate = flt(item.rate, rate_db_precision)
@@ -1789,7 +1789,10 @@ class SubcontractingController(StockController):
 							{
 								"warehouse": item.rejected_warehouse,
 								"serial_and_batch_bundle": item.get("rejected_serial_and_batch_bundle"),
-								"actual_qty": flt(item.rejected_qty) * flt(item.conversion_factor),
+								"actual_qty": flt(
+									flt(item.rejected_qty) * flt(item.conversion_factor),
+									item.precision("rejected_qty"),
+								),
 								"incoming_rate": 0.0,
 							},
 						)
