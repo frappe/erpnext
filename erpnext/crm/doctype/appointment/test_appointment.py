@@ -720,6 +720,32 @@ class TestAppointment(FrappeTestCase):
 
 		self.assertFalse(frappe.db.exists("Event", event))
 
+	def test_calendar_event_cannot_be_set_manually(self):
+		other_event = frappe.get_doc(
+			{
+				"doctype": "Event",
+				"subject": "Unrelated event",
+				"starts_on": add_to_date(now_datetime(), days=30),
+				"event_type": "Private",
+			}
+		).insert()
+
+		with self.assertRaises(frappe.ValidationError):
+			create_test_appointment(
+				customer_email="other_event@example.com", status="Closed", calendar_event=other_event.name
+			)
+
+		for value in (other_event.name, None):
+			appointment = frappe.get_doc("Appointment", self.test_appointment.name)
+			appointment.calendar_event = value
+			appointment.status = "Closed"
+			with self.subTest(value=value), self.assertRaises(frappe.ValidationError):
+				appointment.save()
+
+		other_event.reload()
+		self.assertEqual(other_event.status, "Open")
+		self.assertTrue(frappe.db.exists("Event", self.test_appointment.calendar_event))
+
 	def test_backdated_appointment_is_rejected(self):
 		with self.assertRaises(frappe.ValidationError):
 			create_test_appointment(
