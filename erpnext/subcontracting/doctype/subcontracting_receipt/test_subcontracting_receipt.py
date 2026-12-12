@@ -155,6 +155,13 @@ class TestSubcontractingReceipt(ERPNextTestSuite):
 		scr.items[0].project = other_project
 		self.assertRaises(frappe.ValidationError, scr.save)
 
+	def test_conversion_factor_other_than_one_is_rejected(self):
+		sco = get_subcontracting_order()
+		scr = make_subcontracting_receipt(sco.name)
+		scr.items[0].conversion_factor = 2
+
+		self.assertRaisesRegex(frappe.ValidationError, "Conversion Factor", scr.submit)
+
 	def test_supplied_items_ledger_takes_project_of_finished_good_row(self):
 		from erpnext.buying.doctype.purchase_order.test_purchase_order import create_purchase_order
 
