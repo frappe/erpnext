@@ -2,6 +2,7 @@ import copy
 
 import frappe
 from frappe import _
+from frappe.desk.form.linked_with import capture_pending_side_effects, discard_side_effects_since
 from frappe.email import sendmail_to_system_managers
 from frappe.query_builder import Criterion
 from frappe.query_builder.functions import IfNull, Sum
@@ -815,11 +816,13 @@ def book_revenue_via_journal_entry(
 
 def post_deferred_entry(doc, post):
 	"""Run one deferred posting. On failure, undo only this posting and log the error."""
+	side_effects = capture_pending_side_effects()
 	frappe.db.savepoint("deferred_posting")
 	try:
 		post()
 	except Exception:
 		frappe.db.rollback(save_point="deferred_posting")
+		discard_side_effects_since(side_effects)
 		doc.log_error(f"Error while processing deferred accounting for Invoice {doc.name}")
 		frappe.flags.deferred_accounting_error = True
 		return False
