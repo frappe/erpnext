@@ -274,6 +274,28 @@ class TestQueries(ERPNextTestSuite):
 		with self.set_user(website_manager.name), self.assertRaises(frappe.PermissionError):
 			query(filters={"warehouse": "Stores - _TC"})
 
+	def test_get_filtered_dimensions_paginates_in_name_order(self):
+		from erpnext.accounts.doctype.cost_center.test_cost_center import create_cost_center
+
+		txt = "_Test Dimension Paging CC"
+		expected = []
+		for i in range(25):
+			name = f"{txt} {i:02d}"
+			create_cost_center(cost_center_name=name)
+			expected.append(f"{name} - _TC")
+
+		query = add_default_params(queries.get_filtered_dimensions, "Cost Center")
+		filters = {"company": "_Test Company"}
+
+		pages = [query(txt=txt, start=start, page_len=10, filters=filters) for start in (0, 10, 20, 30)]
+		self.assertEqual([len(page) for page in pages], [10, 10, 5, 0])
+
+		names = [row[0] for page in pages for row in page]
+		self.assertEqual(names, sorted(expected))
+
+		all_rows = query(txt=txt, page_len=100, filters=filters)
+		self.assertEqual([row[0] for row in all_rows], sorted(expected))
+
 	def test_get_delivery_notes_to_be_billed_skips_fully_returned(self):
 		from erpnext.stock.doctype.delivery_note.mapper import make_sales_return
 		from erpnext.stock.doctype.delivery_note.test_delivery_note import create_delivery_note
