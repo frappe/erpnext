@@ -562,7 +562,7 @@ class TestPurchaseReceipt(ERPNextTestSuite):
 		self.assertEqual(frappe.db.get_value("Bin", stock_bin, "actual_qty"), 1.0)
 
 	def test_returned_qty_is_counted_in_the_receipt_row_uom(self):
-		"""A return of 10 Nos of a row bought as 10 Box of 10 Nos returns 1 Box."""
+		"""A return of 10 Nos of a row bought as 10 Box of 10 Nos returns 1 Box, leaving 9 Box to invoice."""
 		from erpnext.controllers.sales_and_purchase_return import make_return_doc
 		from erpnext.stock.doctype.purchase_receipt.services.billing_status import get_item_wise_returned_qty
 
@@ -577,6 +577,7 @@ class TestPurchaseReceipt(ERPNextTestSuite):
 		pr_return.submit()
 
 		self.assertEqual(get_item_wise_returned_qty([pr.items[0].name]), {pr.items[0].name: 1})
+		self.assertEqual(make_purchase_invoice(pr.name).items[0].qty, 9)
 
 	@ERPNextTestSuite.change_settings("Buying Settings", {"allow_multiple_items": 1})
 	@ERPNextTestSuite.change_settings("System Settings", {"float_precision": 2})
