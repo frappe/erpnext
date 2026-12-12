@@ -4,6 +4,7 @@
 from unittest.mock import patch
 
 import frappe
+from frappe.utils import add_days
 
 from erpnext.accounts import deferred_revenue
 from erpnext.accounts.deferred_revenue import (
@@ -122,6 +123,49 @@ class TestProcessDeferredAccounting(ERPNextTestSuite):
 			order_by="posting_date",
 		)
 		self.assertEqual([str(d) for d in booked], ["2026-08-31", "2026-09-30", "2026-10-31"])
+
+	@ERPNextTestSuite.change_settings(
+		"Accounts Settings",
+		{"book_deferred_entries_based_on": "Days", "book_deferred_entries_via_journal_entry": 0},
+	)
+	def test_failed_first_posting_keeps_the_run(self):
+		"""A posting outside every fiscal year is undone alone, without the run that made it"""
+		last_fiscal_day = frappe.db.get_value(
+			"Fiscal Year", {}, "year_end_date", order_by="year_end_date desc"
+		)
+		deferred_account = create_account(
+			account_name="Deferred Revenue for Failed Posting",
+			parent_account="Current Liabilities - _TC",
+			company="_Test Company",
+		)
+
+		item = create_item("_Test Item for Deferred Accounting")
+		item.enable_deferred_revenue = 1
+		item.no_of_months = 1
+		item.save()
+
+		si = create_sales_invoice(item=item.name, rate=3100, posting_date=last_fiscal_day, do_not_submit=True)
+		si.items[0].enable_deferred_revenue = 1
+		si.items[0].service_start_date = add_days(last_fiscal_day, 1)
+		si.items[0].service_end_date = add_days(last_fiscal_day, 31)
+		si.items[0].deferred_revenue_account = deferred_account
+		si.save()
+		si.submit()
+
+		end_date = add_days(last_fiscal_day, 31)
+		pda = frappe.get_doc(
+			doctype="Process Deferred Accounting",
+			company="_Test Company",
+			type="Income",
+			posting_date=end_date,
+			start_date=si.items[0].service_start_date,
+			end_date=end_date,
+		).insert()
+		with patch.dict(frappe.flags, {"deferred_accounting_error": False}):
+			book_deferred_income_or_expense(si, pda.name, end_date)
+			self.assertTrue(frappe.flags.deferred_accounting_error)
+
+		self.assertTrue(frappe.db.exists(pda.doctype, pda.name))
 
 	def test_creation_of_ledger_entry_on_submit(self):
 		"""test creation of gl entries on submission of document"""
