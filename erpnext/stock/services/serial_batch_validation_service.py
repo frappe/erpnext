@@ -2,7 +2,7 @@ from collections import defaultdict
 
 import frappe
 from frappe import _
-from frappe.query_builder.functions import Sum
+from frappe.query_builder.functions import Min, Sum
 from frappe.utils import escape_html, flt, get_link_to_form, getdate, now_datetime
 
 from erpnext.stock.serial_batch_bundle.availability.batches import get_batch_qty_for_stock
@@ -210,7 +210,7 @@ class SerialBatchValidationService:
 		if self.doc.doctype not in ["Delivery Note", "Sales Invoice", "Stock Entry", "Stock Reconciliation"]:
 			return
 
-		outward_keys = set(self.get_outward_batches())
+		outward_keys = self.get_outward_batch_keys()
 		if not outward_keys:
 			return
 
@@ -267,12 +267,13 @@ class SerialBatchValidationService:
 				title=_("Reserved Batch Conflict"),
 			)
 
-	def get_outward_batches(self):
+	def get_outward_batch_keys(self):
+		"""(batch, warehouse) pairs the voucher reduces, net of its inward entries."""
 		# Through the bundle: Serial and Batch Entry has no index on voucher_no.
 		bundle = frappe.qb.DocType("Serial and Batch Bundle")
 		entry = frappe.qb.DocType("Serial and Batch Entry")
 
-		return (
+		return set(
 			frappe.qb.from_(bundle)
 			.join(entry)
 			.on((entry.parent == bundle.name) & (entry.parenttype == "Serial and Batch Bundle"))
@@ -282,9 +283,11 @@ class SerialBatchValidationService:
 				& (bundle.voucher_no == self.doc.name)
 				& (bundle.docstatus == 1)
 				& (entry.batch_no != "")
-				& (entry.qty < 0)
 			)
-		).run()
+			.groupby(entry.batch_no, entry.warehouse)
+			.having(Sum(entry.qty) < 0)
+			.run()
+		)
 
 	def get_reserved_batches(self, batches):
 		doctype = frappe.qb.DocType("Stock Reservation Entry")
@@ -330,8 +333,9 @@ def get_lowest_batch_qty_from_now(batch_no, warehouse):
 			& (sle.warehouse == warehouse)
 			& (entry.batch_no == batch_no)
 		)
-		.groupby(sle.posting_datetime)
+		.groupby(sle.posting_datetime, sle.voucher_type, sle.voucher_no)
 		.orderby(sle.posting_datetime)
+		.orderby(Min(sle.creation))
 	).run(pluck=True)
 
 	for future_qty in future_qtys:
