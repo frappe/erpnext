@@ -646,9 +646,8 @@ def get_returned_qty_left_for_invoice_debit_notes(pr_names: list) -> dict:
 		.on(receipt_item.name == return_item.purchase_receipt_item)
 		.select(
 			return_item.purchase_receipt_item,
-			fn.Sum(
-				fn.Abs(invoice_item.qty) * invoice_item.conversion_factor / receipt_item.conversion_factor
-			),
+			fn.Sum(fn.Abs(invoice_item.qty) * invoice_item.conversion_factor)
+			/ receipt_item.conversion_factor,
 		)
 		.where(
 			(return_item.purchase_receipt_item.isin(pr_names))
@@ -657,13 +656,12 @@ def get_returned_qty_left_for_invoice_debit_notes(pr_names: list) -> dict:
 			& (return_item.return_qty_from_rejected_warehouse == 0)
 			& (invoice_item.docstatus == 1)
 		)
-		.groupby(return_item.purchase_receipt_item)
+		.groupby(return_item.purchase_receipt_item, receipt_item.conversion_factor)
 		.run()
 	)
 
-	precision = frappe.get_precision("Purchase Receipt Item", "qty")
 	return {
-		pr_detail: max(flt(qty - flt(billed_on_returns.get(pr_detail)), precision), 0)
+		pr_detail: max(flt(qty) - flt(billed_on_returns.get(pr_detail)), 0)
 		for pr_detail, qty in get_item_wise_returned_qty(pr_names).items()
 	}
 
@@ -702,7 +700,7 @@ def get_item_wise_returned_qty(items: list) -> dict:
 	return_item = frappe.qb.DocType("Purchase Receipt Item")
 	receipt_item = frappe.qb.DocType("Purchase Receipt Item").as_("receipt_item")
 
-	returned_qty = (
+	return frappe._dict(
 		frappe.qb.from_(return_item)
 		.inner_join(receipt)
 		.on(receipt.name == return_item.parent)
@@ -710,7 +708,7 @@ def get_item_wise_returned_qty(items: list) -> dict:
 		.on(receipt_item.name == return_item.purchase_receipt_item)
 		.select(
 			return_item.purchase_receipt_item,
-			fn.Sum(fn.Abs(return_item.qty) * return_item.conversion_factor / receipt_item.conversion_factor),
+			fn.Sum(fn.Abs(return_item.qty) * return_item.conversion_factor) / receipt_item.conversion_factor,
 		)
 		.where(
 			(receipt.docstatus == 1)
@@ -718,8 +716,6 @@ def get_item_wise_returned_qty(items: list) -> dict:
 			& (return_item.purchase_receipt_item.isin(items))
 			& (return_item.return_qty_from_rejected_warehouse == 0)
 		)
-		.groupby(return_item.purchase_receipt_item)
-	).run()
-
-	precision = frappe.get_precision("Purchase Receipt Item", "qty")
-	return frappe._dict({name: flt(qty, precision) for name, qty in returned_qty})
+		.groupby(return_item.purchase_receipt_item, receipt_item.conversion_factor)
+		.run()
+	)
