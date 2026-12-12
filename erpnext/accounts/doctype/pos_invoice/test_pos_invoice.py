@@ -383,6 +383,41 @@ class TestPOSInvoice(POSInvoiceTestMixin):
 			get_serial_nos_from_bundle(pos_return.get("items")[0].serial_and_batch_bundle)[0], serial_nos[0]
 		)
 
+	def test_duplicate_serial_no_in_open_pos_invoice(self):
+		from erpnext.stock.doctype.serial_and_batch_bundle.serial_and_batch_bundle import (
+			SerialNoDuplicateError,
+		)
+
+		item_code = make_item(properties={"is_stock_item": 1, "has_serial_no": 1}).name
+		serial_nos = [f"{item_code}-SN1", f"{item_code}-SN2"]
+		make_stock_entry(
+			item_code=item_code,
+			to_warehouse="_Test Warehouse - _TC",
+			qty=2,
+			rate=100,
+			serial_no="\n".join(serial_nos),
+			use_serial_batch_fields=1,
+		)
+
+		pos = create_pos_invoice(
+			item=item_code, serial_no=serial_nos[0], use_serial_batch_fields=1, rate=100, do_not_save=1
+		)
+		pos.append("payments", {"mode_of_payment": "Cash", "amount": 100, "default": 1})
+		pos.insert()
+		pos.submit()
+
+		for serial_no in serial_nos:
+			receipt = make_stock_entry(
+				item_code=item_code,
+				to_warehouse="Stores - _TC",
+				qty=1,
+				rate=100,
+				serial_no=serial_no,
+				use_serial_batch_fields=1,
+				do_not_submit=True,
+			)
+			self.assertRaises(SerialNoDuplicateError, receipt.submit)
+
 	def test_partial_pos_returns(self):
 		from erpnext.stock.doctype.stock_entry.test_stock_entry import make_serialized_item
 
