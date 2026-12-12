@@ -143,6 +143,25 @@ class TestQualityInspection(ERPNextTestSuite):
 		qa.delete()
 		dn.delete()
 
+	def test_non_numeric_acceptance_value_ignores_case_and_spaces(self):
+		dn = create_delivery_note(item_code="_Test Item with QA", do_not_submit=True)
+		readings = [
+			{
+				"specification": "Particle Inspection Needed",
+				"numeric": 0,
+				"value": "Yes",
+				"reading_value": reading_value,
+			}
+			for reading_value in (" yes ", "YES", "No")
+		]
+
+		qa = create_quality_inspection(
+			reference_type="Delivery Note", reference_name=dn.name, readings=readings, do_not_save=True
+		)
+		qa.save()
+
+		self.assertEqual([reading.status for reading in qa.readings], ["Accepted", "Accepted", "Rejected"])
+
 	def test_formula_based_qi_readings(self):
 		dn = create_delivery_note(item_code="_Test Item with QA", do_not_submit=True)
 		readings = [
