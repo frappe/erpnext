@@ -398,6 +398,28 @@ class TestPOSInvoiceMergeLog(ERPNextTestSuite):
 
 		self.assertEqual(actual, expected_item_wise_tax_details)
 
+	def test_consolidated_invoice_keeps_pos_invoice_without_taxes(self):
+		self.pos_profile.taxes_and_charges = "_Test Sales Taxes and Charges Template - _TC"
+		self.pos_profile.save()
+
+		pos_inv = create_pos_invoice(qty=1, rate=100, do_not_save=True)
+		pos_inv.set("taxes", [])
+		pos_inv.taxes_and_charges = None
+		pos_inv.run_method("calculate_taxes_and_totals")
+		pos_inv.append("payments", {"mode_of_payment": "Cash", "account": "Cash - _TC", "amount": 100})
+		pos_inv.paid_amount = pos_inv.base_paid_amount = 100
+		pos_inv.insert()
+		pos_inv.submit()
+
+		self.make_closing_entry()
+
+		pos_inv.load_from_db()
+		consolidated_invoice = frappe.get_doc("Sales Invoice", pos_inv.consolidated_invoice)
+
+		self.assertFalse(consolidated_invoice.get("taxes"))
+		self.assertEqual(consolidated_invoice.grand_total, 100)
+		self.assertEqual(consolidated_invoice.outstanding_amount, 0)
+
 	def test_consolidation_round_off_error_1(self):
 		"""
 		Test round off error in consolidated invoice creation if POS Invoice has inclusive tax

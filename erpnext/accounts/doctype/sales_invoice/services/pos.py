@@ -101,6 +101,8 @@ class POSService:
 			"apply_discount_on",
 			"cost_center",
 		):
+			if fieldname == "taxes_and_charges" and doc.flags.is_consolidated:
+				continue
 			if (not for_validate) or (for_validate and not doc.get(fieldname)):
 				doc.set(fieldname, pos.get(fieldname))
 		if doc.currency != previous_currency:
@@ -147,7 +149,7 @@ class POSService:
 		if doc.tc_name and not doc.terms:
 			doc.terms = frappe.db.get_value("Terms and Conditions", doc.tc_name, "terms")
 
-		if doc.taxes_and_charges and not len(doc.get("taxes")):
+		if not doc.flags.is_consolidated and doc.taxes_and_charges and not len(doc.get("taxes")):
 			from erpnext.accounts.services.taxes import TaxService
 
 			TaxService(doc).set_taxes()
