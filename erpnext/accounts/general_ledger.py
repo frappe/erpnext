@@ -397,13 +397,13 @@ def save_entries(gl_map, adv_adj, update_outstanding, from_repost=False):
 
 	process_debit_credit_difference(gl_map)
 
-	dimension_filter_map = get_dimension_filter_map()
-	if gl_map:
-		check_freezing_date(gl_map[0]["posting_date"], gl_map[0]["company"], adv_adj)
-		is_opening = any(d.get("is_opening") == "Yes" for d in gl_map)
-		if gl_map[0]["voucher_type"] != "Period Closing Voucher":
-			validate_against_pcv(is_opening, gl_map[0]["posting_date"], gl_map[0]["company"])
+	is_period_closing_voucher = gl_map[0]["voucher_type"] == "Period Closing Voucher"
+	check_freezing_date(gl_map[0]["posting_date"], gl_map[0]["company"], adv_adj)
+	is_opening = any(d.get("is_opening") == "Yes" for d in gl_map)
+	if not is_period_closing_voucher:
+		validate_against_pcv(is_opening, gl_map[0]["posting_date"], gl_map[0]["company"])
 
+	dimension_filter_map = {} if is_period_closing_voucher else get_dimension_filter_map()
 	for entry in gl_map:
 		validate_allowed_dimensions(entry, dimension_filter_map)
 		make_entry(entry, adv_adj, update_outstanding, from_repost)
