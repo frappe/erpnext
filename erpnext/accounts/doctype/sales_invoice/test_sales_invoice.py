@@ -1630,6 +1630,23 @@ class TestSalesInvoice(ERPNextTestSuite):
 		self.assertEqual(si.customer, existing_customer)
 		self.assertFalse(si.tax_category)
 
+	def test_pos_invoice_takes_disable_rounded_total_from_pos_profile(self):
+		profile = make_pos_profile()
+		profile.disable_rounded_total = 1
+		profile.save()
+
+		si = create_sales_invoice(rate=10.9, do_not_save=True)
+		si.is_pos = 1
+		si.pos_profile = profile.name
+
+		POSService(si).set_pos_fields(for_validate=False)
+		si.calculate_taxes_and_totals()
+
+		# the POS collects the exact Grand Total, not the Rounded Total
+		self.assertEqual(si.disable_rounded_total, 1)
+		self.assertEqual(si.grand_total, 10.9)
+		self.assertEqual(si.rounded_total, 0)
+
 	def test_set_pos_fields_uses_profile_price_list_without_customer(self):
 		profile = make_pos_profile(selling_price_list="_Test Price List")
 		profile.customer = None
