@@ -695,7 +695,8 @@ def get_item_wise_returned_qty(items: list) -> dict:
 
 		returned_qty[row.purchase_receipt_item] = returned_qty.get(row.purchase_receipt_item, 0) + qty
 
-	return returned_qty
+	precision = frappe.get_precision("Purchase Receipt Item", "qty")
+	return frappe._dict({name: flt(qty, precision) for name, qty in returned_qty.items()})
 
 
 def get_return_rows(items: list) -> list[dict]:
