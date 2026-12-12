@@ -210,8 +210,8 @@ class SerialBatchValidationService:
 		if self.doc.doctype not in ["Delivery Note", "Sales Invoice", "Stock Entry", "Stock Reconciliation"]:
 			return
 
-		batches = self.get_outward_batches()
-		if not batches:
+		outward_keys = set(self.get_outward_batches())
+		if not outward_keys:
 			return
 
 		reference_fields = {
@@ -228,11 +228,11 @@ class SerialBatchValidationService:
 
 		outstanding_qty = defaultdict(float)
 		reservations = defaultdict(list)
-		for row in self.get_reserved_batches(batches):
-			if row.voucher_no in own_vouchers:
+		for row in self.get_reserved_batches([batch_no for batch_no, warehouse in outward_keys]):
+			key = (row.batch_no, row.warehouse)
+			if row.voucher_no in own_vouchers or key not in outward_keys:
 				continue
 
-			key = (row.batch_no, row.warehouse)
 			outstanding = flt(row.qty) - flt(row.delivered_qty)
 			outstanding_qty[key] += outstanding
 			if outstanding > 0:
@@ -276,7 +276,7 @@ class SerialBatchValidationService:
 			frappe.qb.from_(bundle)
 			.join(entry)
 			.on((entry.parent == bundle.name) & (entry.parenttype == "Serial and Batch Bundle"))
-			.select(entry.batch_no)
+			.select(entry.batch_no, entry.warehouse)
 			.where(
 				(bundle.voucher_type == self.doc.doctype)
 				& (bundle.voucher_no == self.doc.name)
@@ -284,7 +284,7 @@ class SerialBatchValidationService:
 				& (entry.batch_no != "")
 				& (entry.qty < 0)
 			)
-		).run(pluck=True)
+		).run()
 
 	def get_reserved_batches(self, batches):
 		doctype = frappe.qb.DocType("Stock Reservation Entry")
