@@ -286,7 +286,6 @@ class SerialBatchValidationService:
 				(bundle.voucher_type == self.doc.doctype)
 				& (bundle.voucher_no == self.doc.name)
 				& (bundle.docstatus == 1)
-				& (entry.batch_no.isnotnull())
 				& (entry.batch_no != "")
 				& (entry.qty < 0)
 			)
