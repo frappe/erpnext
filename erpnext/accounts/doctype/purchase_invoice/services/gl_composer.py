@@ -8,7 +8,6 @@ from frappe.utils import cint, flt, get_link_to_form
 import erpnext
 from erpnext.accounts.default_accounts import (
 	ASSET_RECEIVED_BUT_NOT_BILLED,
-	COST_OF_GOODS_SOLD,
 	EXCHANGE_GAIN_LOSS,
 	PROVISIONAL,
 	STOCK_RECEIVED_BUT_NOT_BILLED,
@@ -580,22 +579,19 @@ class PurchaseInvoiceGLComposer(BaseGLComposer):
 	def get_stock_variance_account(self, item):
 		"""Return the account for stock valuation difference.
 		Standard Cost items use the Purchase Price Variance account. Other items use
-		the default expense account, falling back to the item expense account for
+		the stock difference account, falling back to the item expense account for
 		returns and the stock/asset received but not billed account for non-returns."""
 		from erpnext.stock.doctype.item_standard_cost.item_standard_cost import (
 			get_purchase_price_variance_account,
 		)
-		from erpnext.stock.utils import get_valuation_method
+		from erpnext.stock.utils import get_stock_difference_account, get_valuation_method
 
 		if item.item_code and get_valuation_method(item.item_code, self.doc.company) == "Standard Cost":
 			return get_purchase_price_variance_account(item.item_code, self.doc.company)
 
-		# 1. Primary choice: Company Default Expense / COGS Account
-		default_expense = get_default_account(self.doc.company, COST_OF_GOODS_SOLD)
-		if default_expense:
-			return default_expense
+		if stock_difference_account := get_stock_difference_account(self.doc.company):
+			return stock_difference_account
 
-		# 2. If default_expense_account is NOT set (Unconfigured):
 		# For returns, fall back to item.expense_account
 		if self.doc.is_return and item.expense_account:
 			return item.expense_account

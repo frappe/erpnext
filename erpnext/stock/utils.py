@@ -16,6 +16,7 @@ from frappe.utils.data import DateTimeLikeObject
 
 import erpnext
 from erpnext import require_user_permission
+from erpnext.accounts.default_accounts import COST_OF_GOODS_SOLD, STOCK_ADJUSTMENT, get_default_account
 from erpnext.stock.doctype.inventory_dimension.inventory_dimension import get_inventory_dimensions
 from erpnext.stock.doctype.warehouse.warehouse import get_child_warehouses
 from erpnext.stock.serial_batch_bundle import BatchNoValuation, SerialNoValuation
@@ -577,6 +578,11 @@ def get_valuation_method(item_code, company=None):
 			else frappe.get_single_value("Stock Settings", "valuation_method") or "FIFO"
 		)
 	return val_method
+
+
+def get_stock_difference_account(company: str) -> str | None:
+	"""Account for the gap between a voucher's value and the stock value it booked."""
+	return get_default_account(company, STOCK_ADJUSTMENT) or get_default_account(company, COST_OF_GOODS_SOLD)
 
 
 def clear_valuation_method_cache():
