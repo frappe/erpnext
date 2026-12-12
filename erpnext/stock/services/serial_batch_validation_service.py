@@ -8,6 +8,7 @@ from frappe.utils import escape_html, flt, get_link_to_form, getdate, now_dateti
 from erpnext.stock.serial_batch_bundle.availability.batches import get_batch_qty_for_stock
 from erpnext.stock.serial_batch_identity import SerialBatchIdentity
 from erpnext.stock.services.serial_batch_bundle_service import SerialBatchBundleService
+from erpnext.stock.utils import get_combine_datetime
 
 
 class SerialBatchValidationService:
@@ -239,11 +240,15 @@ class SerialBatchValidationService:
 				reservations[key].append(row)
 
 		precision = frappe.get_precision("Serial and Batch Entry", "qty")
+		# Reservations are current, so check from now, or from the voucher's time if it is later.
+		from_datetime = max(
+			get_combine_datetime(self.doc.posting_date, self.doc.posting_time), now_datetime()
+		)
 		for (batch_no, warehouse), reserved_qty in outstanding_qty.items():
 			if flt(reserved_qty, precision) <= 0:
 				continue
 
-			batch_qty = get_lowest_batch_qty_from_now(batch_no, warehouse)
+			batch_qty = get_lowest_batch_qty_after(batch_no, warehouse, from_datetime)
 
 			if flt(batch_qty, precision) >= flt(reserved_qty, precision):
 				continue
@@ -307,13 +312,12 @@ class SerialBatchValidationService:
 		).run(as_dict=True)
 
 
-def get_lowest_batch_qty_from_now(batch_no, warehouse):
-	"""Lowest qty of the batch from now on, since reservations are current."""
-	now = now_datetime()
+def get_lowest_batch_qty_after(batch_no, warehouse, from_datetime):
+	"""Lowest qty of the batch at `from_datetime` and after each later voucher."""
 	qty = lowest_qty = get_batch_qty_for_stock(
 		batch_no,
 		warehouse,
-		posting_datetime=now,
+		posting_datetime=from_datetime,
 		consider_negative_batches=True,
 		do_not_check_future_batches=True,
 	)
@@ -327,7 +331,7 @@ def get_lowest_batch_qty_from_now(batch_no, warehouse):
 		.select(Sum(entry.qty))
 		.where(
 			(sle.is_cancelled == 0)
-			& (sle.posting_datetime > now)
+			& (sle.posting_datetime > from_datetime)
 			& (sle.warehouse == warehouse)
 			& (entry.batch_no == batch_no)
 		)
