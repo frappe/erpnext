@@ -32,6 +32,21 @@ class TestBulkTransactionLogDetail(FrappeTestCase):
 		)
 		self.assertEqual(failed_log.transaction_status, "Failed")
 
+	def test_job_result_is_sent_to_the_user(self):
+		"""The job runs in a worker, so a plain msgprint would never reach the browser."""
+		order = make_sales_order(do_not_submit=True)
+
+		with patch("frappe.publish_realtime") as publish_realtime:
+			make_invoices([order])
+
+		messages = [
+			call.kwargs["message"]["message"]
+			for call in publish_realtime.call_args_list
+			if call.kwargs.get("event") == "msgprint"
+		]
+		self.assertEqual(len(messages), 1)
+		self.assertIn("failed", messages[0])
+
 
 def make_invoices(orders: list, **kwargs) -> None:
 	data = [{"name": order.name, **kwargs} for order in orders]
