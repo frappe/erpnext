@@ -2,6 +2,7 @@
 # See license.txt
 
 import json
+import os
 
 import frappe
 from frappe import utils
@@ -260,6 +261,21 @@ class TestBankTransaction(ERPNextTestSuite):
 		self.assertIsNot(
 			frappe.db.get_value("Sales Invoice Payment", dict(parent=payment.name), "clearance_date"), None
 		)
+
+	def test_upload_bank_statement_from_file_path(self):
+		from erpnext.accounts.doctype.bank_transaction.bank_transaction_upload import upload_bank_statement
+
+		path = frappe.get_site_path("private", "files", f"statement-{frappe.generate_hash(length=8)}.csv")
+		with open(path, "w") as f:
+			f.write("Date,Description,Deposit\n2026-01-05,Opening deposit,500\n")
+		self.addCleanup(os.remove, path)
+
+		frappe.uploaded_file = path
+		self.addCleanup(delattr, frappe, "uploaded_file")
+
+		result = upload_bank_statement()
+		self.assertEqual(result["columns"], ["Date", "Description", "Deposit"])
+		self.assertEqual(result["data"], [["2026-01-05", "Opening deposit", "500"]])
 
 	def add_herr_g_payment(self):
 		bank_transaction = add_transaction(
