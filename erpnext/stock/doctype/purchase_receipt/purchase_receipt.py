@@ -1501,7 +1501,7 @@ def get_billable_qty_by_row(pr_doc, items: list, bill_for_rejected: bool) -> dic
 	if any(qty > 0 for qty in billable_qty.values()):
 		return billable_qty
 
-	return {item.name: flt(item.qty) for item in items}
+	return {item.name: get_billable_qty(item, 0, bill_for_rejected) for item in items}
 
 
 def get_billable_qty(item, returned_qty: float | None, bill_for_rejected: bool) -> float:
