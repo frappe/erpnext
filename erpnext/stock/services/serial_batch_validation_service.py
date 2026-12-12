@@ -249,18 +249,11 @@ class SerialBatchValidationService:
 				reservations[key].append(row)
 
 		precision = frappe.get_precision("Serial and Batch Entry", "qty")
-		# Reservations are current, so the batch must cover them now and after its future entries.
-		now = now_datetime()
 		for (batch_no, warehouse), reserved_qty in outstanding_qty.items():
 			if flt(reserved_qty, precision) <= 0:
 				continue
 
-			batch_qty = min(
-				get_batch_qty_for_stock(
-					batch_no, warehouse, posting_datetime=now, consider_negative_batches=True
-				),
-				get_batch_qty_for_stock(batch_no, warehouse, consider_negative_batches=True),
-			)
+			batch_qty = get_lowest_batch_qty_from_now(batch_no, warehouse)
 
 			if flt(batch_qty, precision) >= flt(reserved_qty, precision):
 				continue
@@ -302,6 +295,38 @@ class SerialBatchValidationService:
 			)
 			.where((doctype.docstatus == 1) & (child_doc.batch_no.isin(batches)))
 		).run(as_dict=True)
+
+
+def get_lowest_batch_qty_from_now(batch_no, warehouse):
+	"""Lowest qty of the batch from now on, since reservations are current."""
+	now = now_datetime()
+	qty = lowest_qty = get_batch_qty_for_stock(
+		batch_no,
+		warehouse,
+		posting_datetime=now,
+		consider_negative_batches=True,
+		do_not_check_future_batches=True,
+	)
+
+	future_qtys = frappe.get_all(
+		"Serial and Batch Entry",
+		filters={
+			"batch_no": batch_no,
+			"warehouse": warehouse,
+			"posting_datetime": (">", now),
+			"type_of_transaction": ("in", ["Inward", "Outward"]),
+			"voucher_type": ("!=", "Pick List"),
+			"is_cancelled": 0,
+			"docstatus": 1,
+		},
+		order_by="posting_datetime, creation",
+		pluck="qty",
+	)
+	for future_qty in future_qtys:
+		qty += future_qty
+		lowest_qty = min(lowest_qty, qty)
+
+	return lowest_qty
 
 
 def get_unusable_outward_bundle_batches(bundles, posting_date):
