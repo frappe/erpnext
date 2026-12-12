@@ -2196,11 +2196,16 @@ def get_payment_ledger_entries(gl_entries, cancel=0):
 		for gle in gl_entries:
 			if gle.account in receivable_or_payable_accounts:
 				account_type = get_account_type(gle.account)
+				precision = get_field_precision(
+					frappe.get_meta("GL Entry").get_field("debit"),
+					currency=frappe.get_cached_value("Company", gle.company, "default_currency"),
+				)
+				debit, credit = flt(gle.debit, precision), flt(gle.credit, precision)
 				if account_type == "Receivable":
-					dr_or_cr = gle.debit - gle.credit
+					dr_or_cr = debit - credit
 					dr_or_cr_account_currency = gle.debit_in_account_currency - gle.credit_in_account_currency
 				elif account_type == "Payable":
-					dr_or_cr = gle.credit - gle.debit
+					dr_or_cr = credit - debit
 					dr_or_cr_account_currency = gle.credit_in_account_currency - gle.debit_in_account_currency
 
 				if cancel:

@@ -551,6 +551,27 @@ class TestPaymentEntry(ERPNextTestSuite):
 						self.assertEqual(payment.reload().unallocated_amount, expected_unallocated)
 						payment.cancel()
 
+	def test_payment_ledger_amount_rounding(self):
+		invoice = create_sales_invoice(
+			customer="_Test Customer USD",
+			debit_to="_Test Receivable USD - _TC",
+			currency="USD",
+			conversion_rate=3.3,
+			qty=1,
+			rate=33.33,
+		)
+		payment = get_payment_entry("Sales Invoice", invoice.name, bank_account="_Test Cash - _TC")
+		payment.source_exchange_rate = 3.7
+		payment.paid_amount, payment.received_amount = 100, 370
+		payment.references[0].allocated_amount = 33.33
+		payment.submit()
+
+		filters = {"voucher_no": payment.name, "account": "_Test Receivable USD - _TC"}
+		self.assertEqual(
+			sorted(frappe.get_all("Payment Ledger Entry", filters=filters, pluck="amount")),
+			sorted(-credit for credit in frappe.get_all("GL Entry", filters=filters, pluck="credit")),
+		)
+
 	@ERPNextTestSuite.change_settings(
 		"System Settings",
 		{"currency_precision": "", "number_format": "#,###.##", "use_number_format_from_currency": 1},
