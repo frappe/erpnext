@@ -80,13 +80,16 @@ class Appointment(Document):
 	def validate_calendar_event(self):
 		previous = self.get_doc_before_save()
 		linked_event = previous.calendar_event if previous else None
-		if (self.calendar_event or None) == (linked_event or None):
+		if not self.calendar_event or self.calendar_event == linked_event:
 			return
 
-		if self.calendar_event and self.calendar_event == self.flags.created_calendar_event:
+		if self.calendar_event == self.flags.created_calendar_event:
 			return
 
-		frappe.throw(_("Calendar Event is created by the appointment and cannot be changed."))
+		frappe.throw(
+			_("Calendar Event is set by the appointment and cannot be set by hand."),
+			title=_("Not Allowed"),
+		)
 
 	def validate_status_update(self):
 		if not self.has_value_changed("status"):
