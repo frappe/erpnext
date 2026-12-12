@@ -1640,11 +1640,7 @@ def get_billed_qty_amount_against_purchase_receipt(pr_names: list) -> dict:
 			fn.Sum(Case().when(is_debit_note, 0).else_(table.qty)).as_("qty"),
 			fn.Sum(Case().when(is_debit_note, -table.qty).else_(0)).as_("debit_note_qty"),
 		)
-		.where(
-			(table.pr_detail.isin(pr_names))
-			& (table.docstatus == 1)
-			& ((parent_table.is_return == 0) | (parent_table.update_billed_amount_in_purchase_receipt == 1))
-		)
+		.where((table.pr_detail.isin(pr_names)) & (table.docstatus == 1))
 		.groupby(table.pr_detail)
 	)
 	invoice_data = query.run(as_dict=1)
