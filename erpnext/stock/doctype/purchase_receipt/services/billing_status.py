@@ -685,20 +685,45 @@ def adjust_incoming_rate_for_scr(scr) -> None:
 
 
 def get_item_wise_returned_qty(items: list) -> dict:
-	return frappe._dict(
-		frappe.get_all(
-			"Purchase Receipt",
-			fields=[
-				"`tabPurchase Receipt Item`.purchase_receipt_item",
-				{"SUM": [{"ABS": "`tabPurchase Receipt Item`.qty"}], "as": "qty"},
-			],
-			filters=[
-				["Purchase Receipt", "docstatus", "=", 1],
-				["Purchase Receipt", "is_return", "=", 1],
-				["Purchase Receipt Item", "purchase_receipt_item", "in", items],
-				["Purchase Receipt Item", "return_qty_from_rejected_warehouse", "=", 0],
-			],
-			group_by="`tabPurchase Receipt Item`.purchase_receipt_item",
-			as_list=1,
+	"""Qty returned per Purchase Receipt Item, in the receipt row's UOM."""
+	returned_qty = frappe._dict()
+	for row in get_return_rows(items):
+		qty = abs(flt(row.qty))
+		# a return row may be in another UOM than the row it returns
+		if row.uom != row.receipt_uom:
+			qty = qty * flt(row.conversion_factor) / (flt(row.receipt_conversion_factor) or 1)
+
+		returned_qty[row.purchase_receipt_item] = returned_qty.get(row.purchase_receipt_item, 0) + qty
+
+	return returned_qty
+
+
+def get_return_rows(items: list) -> list[dict]:
+	if not items:
+		return []
+
+	receipt = frappe.qb.DocType("Purchase Receipt")
+	return_item = frappe.qb.DocType("Purchase Receipt Item")
+	receipt_item = frappe.qb.DocType("Purchase Receipt Item").as_("receipt_item")
+
+	return (
+		frappe.qb.from_(return_item)
+		.inner_join(receipt)
+		.on(receipt.name == return_item.parent)
+		.inner_join(receipt_item)
+		.on(receipt_item.name == return_item.purchase_receipt_item)
+		.select(
+			return_item.purchase_receipt_item,
+			return_item.qty,
+			return_item.uom,
+			return_item.conversion_factor,
+			receipt_item.uom.as_("receipt_uom"),
+			receipt_item.conversion_factor.as_("receipt_conversion_factor"),
 		)
-	)
+		.where(
+			(receipt.docstatus == 1)
+			& (receipt.is_return == 1)
+			& (return_item.purchase_receipt_item.isin(items))
+			& (return_item.return_qty_from_rejected_warehouse == 0)
+		)
+	).run(as_dict=True)
