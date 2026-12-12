@@ -185,6 +185,7 @@ class SubcontractingReceipt(SubcontractingController):
 	def validate(self):
 		self.reset_supplied_items()
 		self.validate_posting_time()
+		self.validate_conversion_factor()
 
 		if not self.get("is_return"):
 			self.validate_inspection()
@@ -231,6 +232,16 @@ class SubcontractingReceipt(SubcontractingController):
 		self.set_supplied_items_expense_account()
 		self.set_supplied_items_cost_center()
 		self.set_supplied_items_inventory_dimensions()
+
+	def validate_conversion_factor(self):
+		for item in self.items:
+			if flt(item.conversion_factor) != 1:
+				frappe.throw(
+					_("Row #{0}: Conversion Factor of Item {1} must be 1").format(
+						item.idx, frappe.bold(item.item_code)
+					),
+					title=_("Invalid Conversion Factor"),
+				)
 
 	def validate_purchase_orders_share_terms(self):
 		if not can_combine_purchase_orders(purchase_orders := get_purchase_orders(self)):
