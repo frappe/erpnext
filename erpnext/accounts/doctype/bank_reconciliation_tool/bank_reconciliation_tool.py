@@ -838,7 +838,6 @@ def create_bank_entry_and_reconcile(
 			"accounts",
 			{
 				"account": entry["account"],
-				# TODO: Multi currency support
 				"debit_in_account_currency": entry.get("debit"),
 				"credit_in_account_currency": entry.get("credit"),
 				"debit": entry.get("debit"),
@@ -850,6 +849,8 @@ def create_bank_entry_and_reconcile(
 				"cost_center": cost_center,
 			},
 		)
+
+	set_multi_currency_bank_entry(bank_entry, get_account_currency(bank_account))
 
 	bank_entry.insert()
 	bank_entry.submit()
@@ -877,6 +878,65 @@ def create_bank_entry_and_reconcile(
 		"transaction": transaction,
 		"journal_entry": bank_entry,
 	}
+
+
+def set_multi_currency_bank_entry(bank_entry, bank_currency):
+	# the rows come with their amounts in the bank account's currency
+	company_currency = frappe.get_cached_value("Company", bank_entry.company, "default_currency")
+	for row in bank_entry.accounts:
+		row.account_currency = get_account_currency(row.account) or company_currency
+
+	rates = {bank_currency: 1, **{row.account_currency: 1 for row in bank_entry.accounts}}
+	if set(rates) == {company_currency}:
+		return
+
+	bank_entry.multi_currency = 1
+	for currency in rates:
+		rates[currency] = get_bank_entry_exchange_rate(currency, company_currency, bank_entry.posting_date)
+
+	bank_amounts = [(flt(row.debit), flt(row.credit)) for row in bank_entry.accounts]
+	set_bank_entry_base_amounts(bank_entry, bank_amounts, rates[bank_currency])
+
+	for row, (debit, credit) in zip(bank_entry.accounts, bank_amounts, strict=True):
+		if row.account_currency != bank_currency:
+			rate = rates[row.account_currency]
+			debit = flt(row.debit / rate, row.precision("debit_in_account_currency"))
+			credit = flt(row.credit / rate, row.precision("credit_in_account_currency"))
+
+		row.debit_in_account_currency = debit
+		row.credit_in_account_currency = credit
+		if debit or credit:
+			# Journal Entry recalculates the base amount, so use the rate that gives it back
+			row.exchange_rate = (row.debit + row.credit) / (debit + credit)
+
+
+def set_bank_entry_base_amounts(bank_entry, bank_amounts, bank_rate):
+	for row, (debit, credit) in zip(bank_entry.accounts, bank_amounts, strict=True):
+		row.debit = flt(debit * bank_rate, row.precision("debit"))
+		row.credit = flt(credit * bank_rate, row.precision("credit"))
+
+	if flt(sum(debit - credit for debit, credit in bank_amounts), 9):
+		return
+
+	# rounding each row can leave a balanced entry off by a few cents
+	precision = bank_entry.precision("total_debit")
+	last_row = bank_entry.accounts[-1]
+	difference = flt(sum(row.debit - row.credit for row in bank_entry.accounts), precision)
+	if last_row.debit:
+		last_row.debit = flt(last_row.debit - difference, precision)
+	else:
+		last_row.credit = flt(last_row.credit + difference, precision)
+
+
+def get_bank_entry_exchange_rate(from_currency, to_currency, posting_date):
+	rate = get_exchange_rate(from_currency, to_currency, posting_date)
+	if not rate:
+		frappe.throw(
+			_(
+				"Unable to find exchange rate for {0} to {1} for key date {2}. Please create a Currency Exchange record manually"
+			).format(from_currency, to_currency, posting_date)
+		)
+	return rate
 
 
 @frappe.whitelist(methods=["POST"])
