@@ -1281,11 +1281,14 @@ class TestPurchaseInvoice(ERPNextTestSuite, StockTestMixin):
 			gle_filters={"account": "Stock In Hand - TCP1"},
 		)
 
-		# assert loss booked in the stock adjustment account
+		# assert the landed cost goes back to the landed cost account
 		self.assertGLEs(
 			return_pi,
 			[{"credit": 0, "debit": 100}],
-			gle_filters={"account": "Stock Adjustment - TCP1"},
+			gle_filters={"account": "Expenses Included In Valuation - TCP1"},
+		)
+		self.assertFalse(
+			frappe.db.exists("GL Entry", {"voucher_no": return_pi.name, "account": "Stock Adjustment - TCP1"})
 		)
 
 	def test_debit_note_reverses_only_the_valuation_charge_it_carried(self):
@@ -3362,6 +3365,19 @@ class TestPurchaseInvoice(ERPNextTestSuite, StockTestMixin):
 		create_landed_cost_voucher("Purchase Invoice", pi.name, pi.company, charges=50)
 
 		self.assert_warehouse_accounts_match_stock(pi)
+
+	def test_return_of_an_internal_transfer_invoice_with_landed_cost(self):
+		from erpnext.controllers.sales_and_purchase_return import make_return_doc
+		from erpnext.stock.doctype.landed_cost_voucher.test_landed_cost_voucher import (
+			create_landed_cost_voucher,
+		)
+
+		pi = make_internal_transfer_invoice()
+		create_landed_cost_voucher("Purchase Invoice", pi.name, pi.company, charges=50)
+		return_pi = make_return_doc("Purchase Invoice", pi.name)
+		return_pi.submit()
+
+		self.assert_warehouse_accounts_match_stock(return_pi)
 
 	def assert_warehouse_accounts_match_stock(self, invoice):
 		from erpnext.stock.doctype.purchase_receipt.test_purchase_receipt import get_gl_entries
