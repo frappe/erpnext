@@ -67,6 +67,41 @@ class TestCompany(ERPNextTestSuite):
 
 		frappe.delete_doc("Company", "COA from Existing Company")
 
+	def test_new_company_does_not_renumber_other_companies_accounts(self):
+		def lft_rgt(company):
+			return frappe.get_all(
+				"Account", filters={"company": company}, fields=["name", "lft", "rgt"], order_by="lft"
+			)
+
+		before = lft_rgt("_Test Company")
+		self.assertTrue(before)
+
+		company_name = "_Test COA Rebuild Company"
+		if frappe.db.exists("Company", company_name):
+			frappe.delete_doc("Company", company_name)
+		# "A" sorts the new accounts before "_Test Company" (abbr `_TC`) in a global rebuild
+		abbr = "A" + random_string(4)
+		while frappe.db.exists("Company", {"abbr": abbr}):
+			abbr = "A" + random_string(4)
+
+		company = frappe.get_doc(
+			doctype="Company",
+			company_name=company_name,
+			abbr=abbr,
+			country="India",
+			default_currency="INR",
+			create_chart_of_accounts_based_on="Standard Template",
+			chart_of_accounts="Standard",
+		).insert()
+
+		try:
+			self.assertEqual(lft_rgt("_Test Company"), before)
+			accounts = lft_rgt(company.name)
+			self.assertTrue(accounts)
+			self.assertGreater(accounts[0].lft, max(row.rgt for row in before))
+		finally:
+			frappe.delete_doc("Company", company.name)
+
 	def test_coa_based_on_country_template(self):
 		countries = ["Canada", "Germany", "France"]
 
