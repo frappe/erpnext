@@ -16,7 +16,16 @@ erpnext.PointOfSale.Controller = class {
 		});
 	}
 
-	check_opening_entry() {
+	async check_opening_entry() {
+		this.invoice_doctype = await frappe.db.get_single_value("POS Settings", "invoice_type");
+		if (!frappe.model.can_create(this.invoice_doctype)) {
+			return frappe.msgprint({
+				title: __("Not Permitted"),
+				message: __("You do not have permission to create {0}.", [__(this.invoice_doctype)]),
+				indicator: "red",
+			});
+		}
+
 		this.fetch_opening_entry().then((r) => {
 			if (r.message.length) {
 				// assuming only one opening voucher is available for the current user
@@ -122,7 +131,7 @@ erpnext.PointOfSale.Controller = class {
 		};
 	}
 
-	async prepare_app_defaults(data) {
+	prepare_app_defaults(data) {
 		this.pos_opening = data.name;
 		this.company = data.company;
 		this.pos_profile = data.pos_profile;
@@ -134,15 +143,6 @@ erpnext.PointOfSale.Controller = class {
 			this.allow_negative_stock = flt(message.allow_negative_stock) || false;
 		});
 
-		const invoice_doctype = await frappe.db.get_single_value("POS Settings", "invoice_type");
-		if (!frappe.model.can_create(invoice_doctype)) {
-			return frappe.msgprint({
-				title: __("Not Permitted"),
-				message: __("You do not have permission to create {0}.", [__(invoice_doctype)]),
-				indicator: "red",
-			});
-		}
-
 		frappe.call({
 			method: "erpnext.selling.page.point_of_sale.point_of_sale.get_pos_profile_data",
 			type: "GET",
@@ -151,7 +151,7 @@ erpnext.PointOfSale.Controller = class {
 				const profile = res.message;
 				Object.assign(this.settings, profile);
 				this.settings.customer_groups = profile.customer_groups.map((group) => group.name);
-				this.settings.frm_doctype = invoice_doctype;
+				this.settings.frm_doctype = this.invoice_doctype;
 				this.make_app();
 			},
 		});
