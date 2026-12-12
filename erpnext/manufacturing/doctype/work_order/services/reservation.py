@@ -20,7 +20,9 @@ from frappe.utils import cint, flt, parse_json
 from pypika import functions as fn
 from pypika.terms import ExistsCriterion
 
+from erpnext.controllers.item_close import is_bundle_of_closed_row
 from erpnext.manufacturing.doctype.production_plan.services.reservation import hand_off_reserved_stock
+from erpnext.stock.doctype.packed_item.packed_item import get_delivered_qty_of_packed_items
 from erpnext.stock.doctype.stock_reservation_entry.stock_reservation_entry import (
 	StockReservation,
 	clear_reserve_stock_if_disabled,
@@ -49,6 +51,16 @@ _SO_FIELDS = [
 	"delivered_qty",
 	"conversion_factor",
 ]
+_PACKED_ITEM_FIELDS = [
+	"item_code",
+	"name",
+	"qty",
+	"warehouse",
+	"parent_detail_docname",
+	"parenttype",
+	"parent as voucher_no",
+	"parenttype as voucher_type",
+]
 _SERIAL_BATCH_FIELDS = [
 	"`tabSerial and Batch Entry`.`serial_no`",
 	"`tabSerial and Batch Entry`.`batch_no`",
@@ -73,12 +85,9 @@ class WorkOrderStockReservation:
 		):
 			return
 
-		warehouses = frappe.get_all(
-			"Sales Order Item",
-			filters={"parent": self.doc.sales_order, "item_code": self.doc.production_item},
-			pluck="warehouse",
-		)
-		if self.doc.fg_warehouse not in warehouses:
+		so_items, packed_items = self.get_sales_order_rows(["warehouse"], ["warehouse"])
+		warehouses = [d.warehouse for d in so_items + packed_items if d.warehouse]
+		if warehouses and self.doc.fg_warehouse not in warehouses:
 			self._throw_warehouse_not_allowed(warehouses)
 
 	def _throw_warehouse_not_allowed(self, warehouses):
@@ -452,11 +461,43 @@ class WorkOrderStockReservation:
 		)
 
 	def get_so_details(self):
-		filters = {"parent": self.doc.sales_order, "item_code": self.doc.production_item, "docstatus": 1}
-		if self.doc.sales_order_item:
-			filters["name"] = self.doc.sales_order_item
+		if frappe.db.get_value("Sales Order", self.doc.sales_order, "status") == "Closed":
+			return []
 
-		return frappe.get_all("Sales Order Item", filters=filters, fields=_SO_FIELDS, order_by="idx")
+		so_items, packed_items = self.get_sales_order_rows([*_SO_FIELDS, "closed"], _PACKED_ITEM_FIELDS)
+		so_items = [d for d in so_items if not d.closed]
+		packed_items = [d for d in packed_items if not is_bundle_of_closed_row(d)]
+		return so_items + self.set_packed_item_qty(packed_items)
+
+	def get_sales_order_rows(self, so_item_fields, packed_item_fields):
+		filters = {"parent": self.doc.sales_order, "item_code": self.doc.production_item, "docstatus": 1}
+		row = self.doc.sales_order_item
+		so_items = frappe.get_all(
+			"Sales Order Item",
+			filters={**filters, "name": row} if row else filters,
+			fields=so_item_fields,
+			order_by="idx",
+		)
+		packed_items = frappe.get_all(
+			"Packed Item",
+			filters={**filters, "parenttype": "Sales Order"},
+			or_filters={"name": row, "parent_detail_docname": row} if row else None,
+			fields=packed_item_fields,
+			order_by="idx",
+		)
+		return so_items, packed_items
+
+	def set_packed_item_qty(self, packed_items):
+		if not packed_items:
+			return packed_items
+
+		reserved = get_sre_reserved_qty_details_for_voucher("Sales Order", self.doc.sales_order)
+		delivered_qty = get_delivered_qty_of_packed_items([d.name for d in packed_items])
+		for packed_item in packed_items:
+			packed_item.stock_qty = packed_item.qty
+			packed_item.stock_reserved_qty = flt(reserved.get(packed_item.name))
+			packed_item.delivered_qty = delivered_qty[packed_item.name]
+		return packed_items
 
 	def get_voucher_details(self, stock_entry):
 		if stock_entry.purpose == "Manufacture" and self.doc.sales_order:
