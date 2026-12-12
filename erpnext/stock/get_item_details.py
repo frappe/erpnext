@@ -1231,22 +1231,26 @@ def get_default_inventory_account(ctx: frappe._dict, item, item_group, brand):
 def get_company_expense_account(ctx: ItemDetailsCtx, item) -> str | None:
 	"""Company account for a row whose item, item group and brand set none.
 
-	A purchase of a non-stock item gets none, so the user chooses where the expense goes.
-	A subcontracted service keeps Cost of Goods Sold, which the Subcontracting Receipt credits."""
-	if ctx.doctype in purchase_doctypes and not item.is_stock_item and not ctx.is_subcontracted:
-		return None
+	A purchase of a non-stock item gets none, so the user chooses where the expense goes. A
+	subcontracted service keeps Cost of Goods Sold, which the Subcontracting Receipt credits. Under
+	perpetual inventory, a stock item on a request, quotation or order gets none either, unless it
+	is drop shipped: buying stock is not an expense, so it stays out of budget checks."""
+	if ctx.doctype not in purchase_doctypes:
+		return get_default_account(ctx.company, COST_OF_GOODS_SOLD)
 
-	if (
-		item.is_stock_item
-		and erpnext.is_perpetual_inventory_enabled(ctx.company)
-		and (
-			ctx.doctype == "Purchase Receipt"
-			or (ctx.doctype == "Purchase Invoice" and ctx.get("update_stock"))
-		)
-	):
+	if not item.is_stock_item:
+		return get_default_account(ctx.company, COST_OF_GOODS_SOLD) if ctx.is_subcontracted else None
+
+	if not erpnext.is_perpetual_inventory_enabled(ctx.company):
+		return get_default_account(ctx.company, COST_OF_GOODS_SOLD)
+
+	if ctx.doctype == "Purchase Receipt" or (ctx.doctype == "Purchase Invoice" and ctx.get("update_stock")):
 		return get_default_account(ctx.company, STOCK_RECEIVED_BUT_NOT_BILLED)
 
-	return get_default_account(ctx.company, COST_OF_GOODS_SOLD)
+	if ctx.doctype == "Purchase Invoice" or ctx.delivered_by_supplier:
+		return get_default_account(ctx.company, COST_OF_GOODS_SOLD)
+
+	return None
 
 
 def get_default_expense_account(ctx: frappe._dict, item, item_group, brand):
