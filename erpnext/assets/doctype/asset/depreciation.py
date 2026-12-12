@@ -94,8 +94,9 @@ def get_depreciable_assets_data(date):
 		.where(a.calculate_depreciation == 1)
 		.where(a.docstatus == 1)
 		.where(ads.docstatus == 1)
-		# an asset under maintenance keeps depreciating
-		.where(a.status.isin(["Submitted", "Partially Depreciated", "In Maintenance"]))
+		# an asset under maintenance keeps depreciating, and the status follows only the default
+		# finance book, so a fully depreciated asset can still have other books left to post
+		.where(a.status.isin(["Submitted", "Partially Depreciated", "Fully Depreciated", "In Maintenance"]))
 		.where(ds.journal_entry.isnull())
 		.where(ds.schedule_date <= date)
 		.groupby(ads.name)
