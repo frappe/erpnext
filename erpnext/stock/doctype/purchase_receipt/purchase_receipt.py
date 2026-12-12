@@ -1513,7 +1513,9 @@ def get_billable_qty(item, returned_qty: float | None, bill_for_rejected: bool) 
 
 def get_receipt_invoiced_qty(pr_doc, bill_for_rejected: bool) -> dict:
 	"""Invoiced qty per Purchase Receipt Item, with Purchase Order invoices spread across receipts."""
-	billed = get_billed_qty_amount_against_purchase_receipt([item.name for item in pr_doc.items])
+	billed = get_billed_qty_amount_against_purchase_receipt(
+		[item.name for item in pr_doc.items], billing_only=True
+	)
 	invoiced_qty = {pr_detail: row["qty"] for pr_detail, row in billed.items()}
 
 	po_details = [item.purchase_order_item for item in pr_doc.items if item.purchase_order_item]
@@ -1533,7 +1535,7 @@ def get_invoiced_qty_based_on_po(po_details: list, bill_for_rejected: bool) -> d
 
 	pr_items = get_purchase_receipts_against_po_details(po_details)
 	pr_item_names = [pr_item.name for pr_item in pr_items]
-	billed_against_pr = get_billed_qty_amount_against_purchase_receipt(pr_item_names)
+	billed_against_pr = get_billed_qty_amount_against_purchase_receipt(pr_item_names, billing_only=True)
 	returned_qty = get_returned_qty_of_rows(pr_item_names)
 
 	invoiced_qty = {}
@@ -1623,7 +1625,8 @@ def set_amount_difference_with_purchase_invoice(pr_doc, items: list) -> None:
 		item.db_set("amount_difference_with_purchase_invoice", adjusted_amt, update_modified=False)
 
 
-def get_billed_qty_amount_against_purchase_receipt(pr_names: list) -> dict:
+def get_billed_qty_amount_against_purchase_receipt(pr_names: list, billing_only: bool = False) -> dict:
+	"""`billing_only` leaves out debit notes that do not update the receipt's billing."""
 	if not pr_names:
 		return frappe._dict()
 
@@ -1643,6 +1646,10 @@ def get_billed_qty_amount_against_purchase_receipt(pr_names: list) -> dict:
 		.where((table.pr_detail.isin(pr_names)) & (table.docstatus == 1))
 		.groupby(table.pr_detail)
 	)
+	if billing_only:
+		query = query.where(
+			(parent_table.is_return == 0) | (parent_table.update_billed_amount_in_purchase_receipt == 1)
+		)
 	invoice_data = query.run(as_dict=1)
 
 	billed_qty_amt = frappe._dict(
