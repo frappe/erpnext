@@ -210,19 +210,22 @@ class SerialBatchValidationService:
 		if self.doc.doctype not in ["Delivery Note", "Sales Invoice", "Stock Entry", "Stock Reconciliation"]:
 			return
 
-		batches = frappe.get_all(
-			"Serial and Batch Entry",
-			filters={
-				"voucher_type": self.doc.doctype,
-				"voucher_no": self.doc.name,
-				"docstatus": 1,
-				"batch_no": ("is", "set"),
-				"qty": ("<", 0),
-			},
-			pluck="batch_no",
-		)
+		outward_keys = {
+			(row.batch_no, row.warehouse)
+			for row in frappe.get_all(
+				"Serial and Batch Entry",
+				filters={
+					"voucher_type": self.doc.doctype,
+					"voucher_no": self.doc.name,
+					"docstatus": 1,
+					"batch_no": ("is", "set"),
+					"qty": ("<", 0),
+				},
+				fields=["batch_no", "warehouse"],
+			)
+		}
 
-		if not batches:
+		if not outward_keys:
 			return
 
 		reference_fields = {
@@ -239,11 +242,11 @@ class SerialBatchValidationService:
 
 		outstanding_qty = defaultdict(float)
 		reservations = defaultdict(list)
-		for row in self.get_reserved_batches(batches):
-			if row.voucher_no in own_vouchers:
+		for row in self.get_reserved_batches([batch_no for batch_no, warehouse in outward_keys]):
+			key = (row.batch_no, row.warehouse)
+			if row.voucher_no in own_vouchers or key not in outward_keys:
 				continue
 
-			key = (row.batch_no, row.warehouse)
 			outstanding = flt(row.qty) - flt(row.delivered_qty)
 			outstanding_qty[key] += outstanding
 			if outstanding > 0:
