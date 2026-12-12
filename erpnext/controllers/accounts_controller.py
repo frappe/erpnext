@@ -2531,23 +2531,12 @@ class AccountsController(TransactionBase):
 				)
 			)
 
-	def validate_multiple_billing(
-		self,
-		ref_dt,
-		item_ref_dn,
-		based_on,
-		reference_field: str | None = None,
-		billing_flag: str | None = None,
-	):
-		"""`reference_field` is the reference row's field to bill against, `based_on` by default.
-		With `billing_flag`, debit notes that have that invoice field off do not count as billing."""
+	def validate_multiple_billing(self, ref_dt, item_ref_dn, based_on, reference_field: str | None = None):
+		"""`reference_field` is the reference row's field to bill against, `based_on` by default."""
 		from erpnext.controllers.status_updater import get_allowance_for
 
-		if billing_flag and self.get("is_return") and not self.get(billing_flag):
-			return
-
 		ref_wise_billed_amount = self.get_reference_wise_billed_amt(
-			ref_dt, item_ref_dn, based_on, reference_field or based_on, billing_flag
+			ref_dt, item_ref_dn, based_on, reference_field or based_on
 		)
 
 		if not ref_wise_billed_amount:
@@ -2613,9 +2602,7 @@ class AccountsController(TransactionBase):
 			)
 		)
 
-	def get_reference_wise_billed_amt(
-		self, ref_dt, item_ref_dn, based_on, reference_field: str, billing_flag: str | None
-	):
+	def get_reference_wise_billed_amt(self, ref_dt, item_ref_dn, based_on, reference_field: str):
 		"""
 		Returns Sum of Amount of
 		Sales/Purchase Invoice Items
@@ -2632,7 +2619,7 @@ class AccountsController(TransactionBase):
 		reference_details = self.get_billing_reference_details(
 			reference_names, ref_dt + " Item", reference_field
 		)
-		already_billed = self.get_already_billed_amount(reference_names, item_ref_dn, based_on, billing_flag)
+		already_billed = self.get_already_billed_amount(reference_names, item_ref_dn, based_on)
 
 		for item in self.items:
 			key = item.get(item_ref_dn)
@@ -2668,30 +2655,20 @@ class AccountsController(TransactionBase):
 
 		return ref_wise_billed_amount
 
-	def get_already_billed_amount(
-		self, reference_names, item_ref_dn, based_on, billing_flag: str | None = None
-	):
+	def get_already_billed_amount(self, reference_names, item_ref_dn, based_on):
 		item_doctype = frappe.qb.DocType(self.items[0].doctype)
-		based_on_field = item_doctype[based_on]
-		join_field = item_doctype[item_ref_dn]
+		based_on_field = frappe.qb.Field(based_on)
+		join_field = frappe.qb.Field(item_ref_dn)
 
-		query = (
-			frappe.qb.from_(item_doctype)
-			.select(join_field, Sum(based_on_field))
-			.where(join_field.isin(reference_names))
-			.where((item_doctype.docstatus == 1) & (item_doctype.parent != self.name))
-			.groupby(join_field)
+		return frappe._dict(
+			(
+				frappe.qb.from_(item_doctype)
+				.select(join_field, Sum(based_on_field))
+				.where(join_field.isin(reference_names))
+				.where((item_doctype.docstatus == 1) & (item_doctype.parent != self.name))
+				.groupby(join_field)
+			).run()
 		)
-
-		if billing_flag:
-			invoice = frappe.qb.DocType(self.doctype)
-			query = (
-				query.inner_join(invoice)
-				.on(invoice.name == item_doctype.parent)
-				.where((invoice.is_return == 0) | (invoice[billing_flag] == 1))
-			)
-
-		return frappe._dict(query.run())
 
 	def throw_overbill_exception(self, overbilled_items, precision, based_on: str):
 		message = (
