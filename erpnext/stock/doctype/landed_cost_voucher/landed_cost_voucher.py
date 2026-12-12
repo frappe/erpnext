@@ -2,6 +2,7 @@
 # For license information, please see license.txt
 
 
+from itertools import accumulate
 from typing import Any
 
 import frappe
@@ -904,24 +905,13 @@ def get_item_account_wise_lcv_entries(doc):
 
 	for lcv in landed_cost_vouchers:
 		landed_cost_voucher_doc = frappe.get_doc("Landed Cost Voucher", lcv.parent)
-
-		based_on_field = "applicable_charges"
-		# Use amount field for total item cost for manually cost distributed LCVs
-		if landed_cost_voucher_doc.distribute_charges_based_on != "Distribute Manually":
-			based_on_field = frappe.scrub(landed_cost_voucher_doc.distribute_charges_based_on)
-
-		total_item_cost = 0
-
-		if based_on_field:
-			for item in landed_cost_voucher_doc.items:
-				total_item_cost += item.get(based_on_field)
+		charge_split = get_charge_split(landed_cost_voucher_doc)
 
 		for item in landed_cost_voucher_doc.items:
 			if item.receipt_document == doc.name:
 				charges = item_account_wise_cost.setdefault((item.item_code, item.get(row_fieldname)), {})
 
 				for account in landed_cost_voucher_doc.taxes:
-					exchange_rate = account.exchange_rate or 1
 					dimensions = get_row_dimensions(account, item, dimension_fields)
 					group_key = (
 						account.expense_account,
@@ -937,17 +927,41 @@ def get_item_account_wise_lcv_entries(doc):
 							dimensions=dimensions,
 						)
 
-					if total_item_cost > 0:
-						item_row.amount += account.amount * item.get(based_on_field) / total_item_cost
-
-						item_row.base_amount += (
-							account.base_amount * item.get(based_on_field) / total_item_cost
-						)
-					else:
-						# Pre-existing behaviour: this adds the item's full applicable charges once
-						# per tax row. Unreachable for submitted vouchers, since
-						# validate_applicable_charges_for_item rejects a zero total.
-						item_row.amount += item.applicable_charges / exchange_rate
-						item_row.base_amount += item.applicable_charges
+					amount, base_amount = charge_split[(item.name, account.name)]
+					item_row.amount += amount
+					item_row.base_amount += base_amount
 
 	return {key: list(charges.values()) for key, charges in item_account_wise_cost.items()}
+
+
+def get_charge_split(lcv):
+	charges_upto = list(accumulate((flt(item.applicable_charges) for item in lcv.items), initial=0))
+	precision = lcv.precision("total_taxes_and_charges")
+	company_currency = erpnext.get_company_currency(lcv.company)
+
+	charge_split = {}
+	for idx, item in enumerate(lcv.items):
+		remaining = flt(item.applicable_charges)
+		for tax in lcv.taxes:
+			base_amount = remaining
+			if tax is not lcv.taxes[-1]:
+				base_amount = get_cumulative_share(tax.base_amount, charges_upto, idx, precision)
+			remaining = flt(remaining - base_amount, precision)
+
+			amount = base_amount
+			if (tax.account_currency or company_currency) != company_currency:
+				amount = get_cumulative_share(tax.amount, charges_upto, idx, tax.precision("amount"))
+
+			charge_split[(item.name, tax.name)] = (amount, base_amount)
+
+	return charge_split
+
+
+def get_cumulative_share(amount, charges_upto, idx, precision):
+	if not charges_upto[-1]:
+		return 0.0
+
+	def share_upto(position):
+		return flt(flt(amount) * charges_upto[position] / charges_upto[-1], precision)
+
+	return flt(share_upto(idx + 1) - share_upto(idx), precision)
