@@ -25,8 +25,8 @@
    "indent": 0,
    "keep_closed": 0,
    "label": "Dashboard",
-   "link_to": "Stock",
-   "link_type": "Dashboard",
+   "link_to": "stock-dashboard",
+   "link_type": "Page",
    "show_arrow": 0,
    "type": "Link"
   },
@@ -625,7 +625,7 @@
    "type": "Link"
   }
  ],
- "modified": "2026-07-03 16:45:15.295668",
+ "modified": "2026-12-11 07:44:40.554646",
  "modified_by": "Administrator",
  "module": "Stock",
  "module_onboarding": "Stock Onboarding",
