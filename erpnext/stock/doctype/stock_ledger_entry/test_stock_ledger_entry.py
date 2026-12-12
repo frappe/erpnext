@@ -1804,10 +1804,8 @@ class TestStockLedgerEntry(FrappeTestCase, StockTestMixin):
 			item_code=item_code, source=warehouse, qty=470.84, rate=100, posting_date=add_days(today(), -1)
 		)
 
-<<<<<<< HEAD
-=======
-	@ERPNextTestSuite.change_settings("System Settings", {"float_precision": 4})
-	@ERPNextTestSuite.change_settings("Stock Settings", {"allow_negative_stock": 0})
+	@change_settings("System Settings", {"float_precision": 4})
+	@change_settings("Stock Settings", {"allow_negative_stock": 0})
 	def test_one_unit_shortfall_at_precision_is_negative_stock(self):
 		item = make_item(properties={"stock_uom": "Kg"}).name
 		warehouse = "_Test Warehouse - _TC"
@@ -1816,33 +1814,6 @@ class TestStockLedgerEntry(FrappeTestCase, StockTestMixin):
 		issue = make_stock_entry(item_code=item, source=warehouse, qty=10.6324, do_not_submit=True)
 		self.assertRaises(NegativeStockError, issue.submit)
 
-	def test_zero_qty_row_is_skipped(self):
-		"""A zero-qty non-reconciliation row must be skipped entirely: no SLE,
-		no crash, no reprocessing of the previous row's entry."""
-		from erpnext.stock.stock_ledger import make_sl_entries
-
-		item = make_item(properties={"is_stock_item": 1})
-		voucher_no = f"zero-qty-{uuid4()}"
-
-		make_sl_entries(
-			[
-				frappe._dict(
-					item_code=item.name,
-					warehouse="_Test Warehouse - _TC",
-					company="_Test Company",
-					posting_date=today(),
-					posting_time="12:00:00",
-					voucher_type="Stock Entry",
-					voucher_no=voucher_no,
-					actual_qty=0,
-					stock_uom=item.stock_uom,
-				)
-			]
-		)
-
-		self.assertFalse(frappe.db.exists("Stock Ledger Entry", {"voucher_no": voucher_no}))
-
->>>>>>> 3b9ba25 (test: block a one-unit shortfall at float precision)
 	def test_repost_with_diverged_posting_datetime(self):
 		"""Reposting must use the stored posting_datetime, not one rebuilt from posting_date and posting_time."""
 		from erpnext.stock.stock_ledger import get_sle_against_current_voucher
