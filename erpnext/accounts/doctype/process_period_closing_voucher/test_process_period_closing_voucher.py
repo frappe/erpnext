@@ -11,6 +11,7 @@ from erpnext.accounts.doctype.process_period_closing_voucher import process_peri
 from erpnext.accounts.doctype.process_period_closing_voucher.process_period_closing_voucher import (
 	ProcessPeriodClosingVoucher,
 	cancel_pcv_processing,
+	get_gl_entries,
 	pause_pcv_processing,
 	process_individual_date,
 	resume_pcv_processing,
@@ -460,3 +461,64 @@ class TestProcessPeriodClosingVoucher(ERPNextTestSuite):
 		self.assertFalse(
 			frappe.db.exists("Account Closing Balance", {"period_closing_voucher": self.pcv.name})
 		)
+
+	def test_closing_entries_follow_company_or_account_currency_balance(self):
+		ppcv = self.make_process_pcv()
+		row_name = self.get_row_name(ppcv.name, "Profit and Loss", "normal_balances")
+		pl_balances = [
+			# nets to zero in both currencies: nothing to close for this cost center
+			{
+				"account": "Sales - _TC",
+				"cost_center": "Main - _TC",
+				"account_currency": "INR",
+				"debit": 100.0,
+				"credit": 100.0,
+				"debit_in_account_currency": 100.0,
+				"credit_in_account_currency": 100.0,
+			},
+			# zero in company currency but not in account currency: still has to be closed
+			{
+				"account": "Sales - _TC",
+				"cost_center": "_Test Cost Center - _TC",
+				"account_currency": "USD",
+				"debit": 0.0,
+				"credit": 0.0,
+				"debit_in_account_currency": 0.0,
+				"credit_in_account_currency": 5.0,
+			},
+		]
+		frappe.db.set_value(
+			"Process Period Closing Voucher Detail",
+			row_name,
+			"closing_balance",
+			frappe.json.dumps(pl_balances),
+		)
+
+		pl_entries, closing_entries = get_gl_entries(ppcv.name)
+
+		self.assertEqual(len(pl_entries), 1)
+		self.assertEqual(pl_entries[0].cost_center, "_Test Cost Center - _TC")
+		self.assertEqual(pl_entries[0].debit_in_account_currency, 5.0)
+		self.assertEqual(pl_entries[0].debit, 0.0)
+		self.assertEqual([gle.cost_center for gle in closing_entries], ["_Test Cost Center - _TC"])
+
+	def test_processing_completes_when_profit_and_loss_nets_to_zero(self):
+		make_journal_entry(
+			posting_date=today(), amount=100, account1="Cash - _TC", account2="Sales - _TC"
+		).submit()
+		make_journal_entry(
+			posting_date=today(), amount=100, account1="Sales - _TC", account2="Cash - _TC"
+		).submit()
+		ppcv = self.make_process_pcv()
+
+		with patch.object(process_period_closing_voucher, "schedule_next_date"):
+			for row in ppcv.normal_balances + ppcv.z_opening_balances:
+				self.set_processing_date_status(row.name, "Running")
+				process_individual_date(
+					ppcv.name, row.name, row.processing_date, row.report_type, row.parentfield
+				)
+		summarize_and_post_ledger_entries(ppcv.name)
+
+		self.assertEqual(ppcv.reload().status, "Completed")
+		self.assertEqual(self.pcv.reload().gle_processing_status, "Completed")
+		self.assertFalse(frappe.db.exists("GL Entry", {"voucher_no": self.pcv.name, "is_cancelled": 0}))
