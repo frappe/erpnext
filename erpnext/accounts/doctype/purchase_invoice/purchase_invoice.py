@@ -2223,7 +2223,7 @@ class PurchaseInvoice(BuyingController):
 		if based_on != "qty":
 			return super().get_already_billed_amount(reference_names, item_ref_dn, based_on)
 
-		billed = get_billed_qty_amount_against_purchase_receipt(reference_names)
+		billed = get_billed_qty_amount_against_purchase_receipt(reference_names, billing_only=True)
 		return frappe._dict((pr_detail, row["qty"]) for pr_detail, row in billed.items())
 
 	def get_pr_details_billed_amt(self):
