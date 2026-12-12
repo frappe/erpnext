@@ -536,3 +536,18 @@ def after_app_uninstall(app_name=None):
 		disable_frappe_crm_data_synchronization_on_crm_uninstall()
 
 		frappe.db.commit()  # nosemgrep
+
+	if app_name == "mint":
+		delete_mint_rule_link_fields()
+		frappe.db.commit()  # nosemgrep
+
+
+def delete_mint_rule_link_fields():
+	# Mint leaves its rule link field on Bank Transaction after uninstall, breaking saves and list views
+	if frappe.db.exists("DocType", "Mint Bank Transaction Rule"):
+		return
+
+	for name in frappe.get_all(
+		"Custom Field", filters={"options": "Mint Bank Transaction Rule"}, pluck="name"
+	):
+		frappe.delete_doc("Custom Field", name, ignore_permissions=True)
