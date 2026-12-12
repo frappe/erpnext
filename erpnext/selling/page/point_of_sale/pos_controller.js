@@ -135,6 +135,13 @@ erpnext.PointOfSale.Controller = class {
 		});
 
 		const invoice_doctype = await frappe.db.get_single_value("POS Settings", "invoice_type");
+		if (!frappe.model.can_create(invoice_doctype)) {
+			return frappe.msgprint({
+				title: __("Not Permitted"),
+				message: __("You do not have permission to create {0}.", [__(invoice_doctype)]),
+				indicator: "red",
+			});
+		}
 
 		frappe.call({
 			method: "erpnext.selling.page.point_of_sale.point_of_sale.get_pos_profile_data",
