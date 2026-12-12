@@ -1343,6 +1343,7 @@ def get_purchase_receipts_against_po_details(po_details):
 			purchase_receipt_item.rate,
 			purchase_receipt_item.billed_amt,
 			purchase_receipt_item.purchase_order_item,
+			purchase_receipt_item.purchase_invoice_item,
 		)
 		.where(
 			(purchase_receipt_item.purchase_order_item.isin(po_details))
@@ -1538,8 +1539,17 @@ def get_invoiced_qty_based_on_po(po_details: list, bill_for_rejected: bool) -> d
 	billed_against_pr = get_billed_qty_amount_against_purchase_receipt(pr_item_names, billing_only=True)
 	returned_qty = get_returned_qty_of_rows(pr_item_names)
 
+	# Receipts made from an order invoice are billed by that invoice, so its qty is theirs first
+	for pr_item in pr_items:
+		if pr_item.purchase_invoice_item:
+			po_item = pr_item.purchase_order_item
+			pending_po_qty[po_item] = flt(pending_po_qty.get(po_item)) - flt(pr_item.qty)
+
 	invoiced_qty = {}
 	for pr_item in pr_items:
+		if pr_item.purchase_invoice_item:
+			continue
+
 		direct_qty = flt(billed_against_pr.get(pr_item.name, {}).get("qty"))
 		billable_qty = get_billable_qty(pr_item, returned_qty.get(pr_item.name), bill_for_rejected)
 		available_qty = flt(pending_po_qty.get(pr_item.purchase_order_item))
