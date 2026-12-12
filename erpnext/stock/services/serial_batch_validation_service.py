@@ -2,7 +2,7 @@ from collections import defaultdict
 
 import frappe
 from frappe import _
-from frappe.query_builder.functions import Sum
+from frappe.query_builder.functions import Min, Sum
 from frappe.utils import escape_html, flt, get_link_to_form, getdate, now_datetime
 
 from erpnext.stock.serial_batch_bundle.availability.batches import get_batch_qty_for_stock
@@ -210,21 +210,7 @@ class SerialBatchValidationService:
 		if self.doc.doctype not in ["Delivery Note", "Sales Invoice", "Stock Entry", "Stock Reconciliation"]:
 			return
 
-		outward_keys = {
-			(row.batch_no, row.warehouse)
-			for row in frappe.get_all(
-				"Serial and Batch Entry",
-				filters={
-					"voucher_type": self.doc.doctype,
-					"voucher_no": self.doc.name,
-					"docstatus": 1,
-					"batch_no": ("is", "set"),
-					"qty": ("<", 0),
-				},
-				fields=["batch_no", "warehouse"],
-			)
-		}
-
+		outward_keys = self.get_outward_batch_keys()
 		if not outward_keys:
 			return
 
@@ -281,6 +267,26 @@ class SerialBatchValidationService:
 				title=_("Reserved Batch Conflict"),
 			)
 
+	def get_outward_batch_keys(self):
+		"""(batch, warehouse) pairs the voucher reduces, net of its inward entries."""
+		entry = frappe.qb.DocType("Serial and Batch Entry")
+
+		return set(
+			frappe.qb.from_(entry)
+			.select(entry.batch_no, entry.warehouse)
+			.where(
+				(entry.parenttype == "Serial and Batch Bundle")
+				& (entry.voucher_type == self.doc.doctype)
+				& (entry.voucher_no == self.doc.name)
+				& (entry.docstatus == 1)
+				& entry.batch_no.isnotnull()
+				& (entry.batch_no != "")
+			)
+			.groupby(entry.batch_no, entry.warehouse)
+			.having(Sum(entry.qty) < 0)
+			.run()
+		)
+
 	def get_reserved_batches(self, batches):
 		doctype = frappe.qb.DocType("Stock Reservation Entry")
 		child_doc = frappe.qb.DocType("Serial and Batch Entry")
@@ -325,8 +331,9 @@ def get_lowest_batch_qty_from_now(batch_no, warehouse):
 			& (sle.warehouse == warehouse)
 			& (entry.batch_no == batch_no)
 		)
-		.groupby(sle.posting_datetime)
+		.groupby(sle.posting_datetime, sle.voucher_type, sle.voucher_no)
 		.orderby(sle.posting_datetime)
+		.orderby(Min(sle.creation))
 	).run(pluck=True)
 
 	for future_qty in future_qtys:
