@@ -280,7 +280,7 @@ class SerialBatchValidationService:
 		return (
 			frappe.qb.from_(bundle)
 			.join(entry)
-			.on(entry.parent == bundle.name)
+			.on((entry.parent == bundle.name) & (entry.parenttype == "Serial and Batch Bundle"))
 			.select(entry.batch_no)
 			.where(
 				(bundle.voucher_type == self.doc.doctype)
