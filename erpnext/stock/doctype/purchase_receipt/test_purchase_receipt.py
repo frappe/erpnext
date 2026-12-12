@@ -595,6 +595,37 @@ class TestPurchaseReceipt(ERPNextTestSuite):
 
 		self.assertRaises(frappe.ValidationError, make_purchase_invoice, pr.name)
 
+	def test_debit_notes_on_a_return_in_another_uom_count_in_the_receipt_row_uom(self):
+		"""1 Box returned as 10 Nos: 5 Nos invoiced on the return leaves 0.5 Box for a debit note on the invoice."""
+		from erpnext.controllers.sales_and_purchase_return import make_return_doc
+		from erpnext.stock.doctype.purchase_receipt.services.billing_status import (
+			get_billed_qty_amount_against_purchase_receipt,
+		)
+
+		item = make_item(
+			"_Test Item Debit Noted In Stock UOM",
+			{"stock_uom": "Nos", "uoms": [{"uom": "Box", "conversion_factor": 10}]},
+		).name
+		pr = make_purchase_receipt(item_code=item, qty=10, uom="Box", conversion_factor=10, rate=100)
+		pi = make_purchase_invoice(pr.name)
+		pi.submit()
+
+		pr_return = make_return_doc("Purchase Receipt", pr.name)
+		pr_return.items[0].update({"qty": -10, "received_qty": -10, "uom": "Nos", "conversion_factor": 1})
+		pr_return.submit()
+
+		return_invoice = make_purchase_invoice(pr_return.name)
+		return_invoice.items[0].qty = -5
+		return_invoice.submit()
+
+		debit_note = make_return_doc("Purchase Invoice", pi.name)
+		debit_note.update_stock = 0
+		debit_note.items[0].qty = -0.5
+		debit_note.submit()
+
+		billed = get_billed_qty_amount_against_purchase_receipt([pr.items[0].name])
+		self.assertEqual(billed[pr.items[0].name]["qty"], 9.5)
+
 	@ERPNextTestSuite.change_settings("Buying Settings", {"allow_multiple_items": 1})
 	@ERPNextTestSuite.change_settings("System Settings", {"float_precision": 2})
 	def test_rows_of_one_return_of_parts_of_a_receipt_take_back_only_its_stock_qty(self):
