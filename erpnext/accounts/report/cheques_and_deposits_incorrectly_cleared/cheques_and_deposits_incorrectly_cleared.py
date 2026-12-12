@@ -14,9 +14,32 @@ from erpnext.accounts.report.bank_reconciliation_statement.bank_reconciliation_s
 
 
 def execute(filters=None):
+	validate_account(filters)
 	columns = get_columns()
 	data = build_data(filters)
 	return columns, data
+
+
+def validate_account(filters):
+	"""Allow only the accounts the Desk picker offers: enabled Bank or Cash ledgers of the Company."""
+	if not filters.get("account"):
+		return
+
+	account = frappe.get_cached_value(
+		"Account", filters.account, ["account_type", "is_group", "disabled", "company"], as_dict=True
+	)
+	if (
+		account.account_type not in ("Bank", "Cash")
+		or account.is_group
+		or account.disabled
+		or (filters.get("company") and account.company != filters.company)
+	):
+		frappe.throw(
+			_("{0} must be an enabled Bank or Cash account of Company {1} that is not a group").format(
+				frappe.bold(filters.account), frappe.bold(filters.get("company") or account.company)
+			),
+			title=_("Invalid Filters"),
+		)
 
 
 def build_data(filters):
