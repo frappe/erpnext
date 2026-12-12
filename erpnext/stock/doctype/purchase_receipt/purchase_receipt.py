@@ -1494,7 +1494,7 @@ def get_percent_billed_by_qty(pr_doc, items: list, bill_for_rejected: bool) -> f
 
 def get_billable_qty_by_row(pr_doc, items: list, bill_for_rejected: bool) -> dict:
 	"""Qty left to bill per row; a receipt returned in full is measured against what it received."""
-	returned_qty = get_returned_qty_of_rows([item.name for item in pr_doc.items])
+	returned_qty = get_item_wise_returned_qty(pr_doc)
 	billable_qty = {
 		item.name: get_billable_qty(item, returned_qty.get(item.name), bill_for_rejected) for item in items
 	}
