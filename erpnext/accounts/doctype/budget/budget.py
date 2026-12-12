@@ -510,6 +510,7 @@ def validate_expense_against_budget(params, expense_amount=0):
 				)
 				.where(b.company == params.company)
 				.where(b.docstatus == 1)
+				.where(b.budget_against == doctype)
 				.where(b.budget_start_date <= params.posting_date)
 				.where(b.budget_end_date >= params.posting_date)
 				.where(b.account == params.account)
