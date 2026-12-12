@@ -273,6 +273,17 @@ class TestJobCard(ERPNextTestSuite):
 		job_card.submit()
 		self.assertEqual(job_card.status, "Completed")
 
+	def test_closing_bom_work_order_keeps_workstation_problem(self):
+		job_card = self.get_first_job_card(self.work_order.name)
+		job_card.append("time_logs", {"from_time": "2024-03-01 08:00:00"})
+		job_card.save()
+		job_card.pause_job(end_time="2024-03-01 09:00:00")
+		frappe.db.set_value("Workstation", job_card.workstation, "status", "Problem")
+
+		close_work_order(self.work_order.name, "Closed")
+
+		self.assertEqual(frappe.db.get_value("Workstation", job_card.workstation, "status"), "Problem")
+
 	def test_removing_all_time_logs_clears_actual_dates(self):
 		job_card = self.get_first_job_card(self.work_order.name)
 		job_card.append("time_logs", {"from_time": "2024-03-01 08:00:00", "to_time": "2024-03-01 09:00:00"})
@@ -3594,6 +3605,14 @@ class TestJobCard(ERPNextTestSuite):
 		sco.submit()
 		frappe.get_doc(make_rm_stock_entry(sco.name)).submit()
 		get_mapped_subcontracting_receipt(sco.name, items=[{"name": sco.items[0].name, "qty": 6}]).submit()
+		self.assertEqual(
+			frappe.db.get_value(
+				"Work Order Operation",
+				{"parent": work_order.name, "operation": sterilization["operation"]},
+				["completed_qty", "status"],
+			),
+			(6, "Work in Progress"),
+		)
 
 		packaging_job_card = self.get_semi_fg_job_card(work_order, packaging["operation"])
 		packaging_job_card.for_quantity = 6

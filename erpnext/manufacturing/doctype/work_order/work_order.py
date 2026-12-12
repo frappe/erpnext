@@ -159,6 +159,7 @@ class WorkOrder(Document):
 		sales_order_item: DF.Data | None
 		scrap_warehouse: DF.Link | None
 		secondary_items: DF.Table[WorkOrderAdditionalItem]
+		skip_semi_finished_goods: DF.Check
 		skip_transfer: DF.Check
 		source_warehouse: DF.Link | None
 		status: DF.Literal[
@@ -185,6 +186,12 @@ class WorkOrder(Document):
 		wip_warehouse: DF.Link | None
 	# end: auto-generated types
 
+	@property
+	def is_process_manufacturing(self) -> bool:
+		return bool(self.track_semi_finished_goods) and self.bom_no in get_process_manufacturing_boms(
+			[self.bom_no]
+		)
+
 	def onload(self):
 		ms = frappe.get_doc("Manufacturing Settings")
 		self.set_onload("allow_editing_items", ms.allow_editing_of_items_and_quantities_in_work_order)
@@ -197,6 +204,7 @@ class WorkOrder(Document):
 			"operation_target_qty", {d.name: get_operation_target_qty(self, d) for d in self.operations}
 		)
 		self.set_onload("upstream_process_loss", get_upstream_process_loss(self))
+		self.set_onload("is_process_manufacturing", self.is_process_manufacturing)
 		self.set_onload(
 			"enable_stock_reservation",
 			frappe.db.get_single_value("Stock Settings", "enable_stock_reservation"),
@@ -260,6 +268,10 @@ class WorkOrder(Document):
 				item["qty"] = (item.qty / item.bom_qty) * self.qty
 				item["amount"] = flt(flt(item.amount) * self.qty / item.bom_qty, precision)
 			return secondary_items
+
+	@property
+	def uses_wip_warehouse(self):
+		return bool(not self.skip_transfer or self.from_wip_warehouse)
 
 	@property
 	def non_stock_items(self):
@@ -730,7 +742,7 @@ class WorkOrder(Document):
 		) or get_item_group_defaults(self.production_item, self.company).get("default_warehouse")
 
 	def check_wip_warehouse_skip(self):
-		if self.skip_transfer and not self.from_wip_warehouse:
+		if not self.uses_wip_warehouse:
 			self.wip_warehouse = None
 
 	def validate_warehouse_belongs_to_company(self):
@@ -2604,9 +2616,7 @@ class WorkOrder(Document):
 		Update consumed qty from submitted stock entries
 		against a work order for each stock item
 		"""
-		wip_warehouse = self.wip_warehouse
-		if self.skip_transfer and not self.from_wip_warehouse:
-			wip_warehouse = None
+		wip_warehouse = self.wip_warehouse if self.uses_wip_warehouse else None
 
 		consumed_by_item = self.get_consumed_qty_by_item()
 		consumed_by_row = distribute_over_rows(self.required_items, consumed_by_item)
@@ -3687,9 +3697,7 @@ def make_stock_entry(
 		stock_entry.project = work_order.project
 	else:
 		stock_entry.from_warehouse = (
-			work_order.source_warehouse
-			if work_order.skip_transfer and not work_order.from_wip_warehouse
-			else wip_warehouse
+			wip_warehouse if work_order.uses_wip_warehouse else work_order.source_warehouse
 		)
 		stock_entry.to_warehouse = work_order.fg_warehouse
 		stock_entry.project = work_order.project
@@ -4133,6 +4141,13 @@ def validate_operation_data(row):
 def create_job_card(work_order, row, enable_capacity_planning=False, auto_create=False):
 	doc = frappe.new_doc("Job Card")
 	qty = row.job_card_qty or work_order.get("qty", 0)
+	if work_order.track_semi_finished_goods and work_order.uses_wip_warehouse and row.get("wip_warehouse"):
+		wip_warehouse = row.get("wip_warehouse")
+	elif work_order.uses_wip_warehouse:
+		wip_warehouse = work_order.wip_warehouse or row.get("wip_warehouse")
+	else:
+		wip_warehouse = work_order.source_warehouse or row.get("source_warehouse")
+
 	doc.update(
 		{
 			"work_order": work_order.name,
@@ -4152,9 +4167,7 @@ def create_job_card(work_order, row, enable_capacity_planning=False, auto_create
 			"time_required": (row.get("time_in_mins", 0) / get_operation_qty(work_order, row)) * qty,
 			"source_warehouse": row.get("source_warehouse") or work_order.get("source_warehouse"),
 			"target_warehouse": row.get("fg_warehouse") or work_order.get("fg_warehouse"),
-			"wip_warehouse": work_order.wip_warehouse or row.get("wip_warehouse")
-			if not work_order.skip_transfer or work_order.from_wip_warehouse
-			else work_order.source_warehouse or row.get("source_warehouse"),
+			"wip_warehouse": wip_warehouse,
 			"skip_material_transfer": row.get("skip_material_transfer"),
 			"backflush_from_wip_warehouse": row.get("backflush_from_wip_warehouse"),
 			"finished_good": row.get("finished_good"),
@@ -4644,3 +4657,20 @@ def release_inward_reservation(sre: dict, qty: float, lower_voucher_qty: bool = 
 @frappe.request_cache
 def get_hour_rate(workstation):
 	return frappe.get_cached_value("Workstation", workstation, "hour_rate") or 0.0
+
+
+def get_process_manufacturing_boms(boms: list[str]) -> set[str]:
+	boms = [bom for bom in boms if bom]
+	if not boms:
+		return set()
+
+	bom = frappe.qb.DocType("BOM")
+	creator = frappe.qb.DocType("BOM Creator")
+	return set(
+		frappe.qb.from_(bom)
+		.inner_join(creator)
+		.on(creator.name == bom.bom_creator)
+		.select(bom.name)
+		.where(bom.name.isin(boms) & (creator.manufacturing_type == "Process"))
+		.run(pluck=True)
+	)

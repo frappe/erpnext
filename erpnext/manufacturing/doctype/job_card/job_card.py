@@ -124,6 +124,7 @@ class JobCard(Document):
 		serial_and_batch_bundle: DF.Link | None
 		serial_no: DF.SmallText | None
 		skip_material_transfer: DF.Check
+		skip_semi_finished_goods: DF.Check
 		source_warehouse: DF.Link | None
 		status: DF.Literal[
 			"Open",
@@ -163,6 +164,11 @@ class JobCard(Document):
 
 	def on_discard(self):
 		self.db_set("status", "Cancelled")
+		self.clear_breakdown()
+
+	def on_trash(self):
+		if self.docstatus == 0:
+			self.clear_breakdown()
 
 	def has_stock_entry(self):
 		return frappe.db.exists("Stock Entry", {"job_card": self.name, "docstatus": ["!=", 2]})
@@ -316,10 +322,21 @@ class JobCard(Document):
 		return flt(made_qty, precision) < flt(self.for_quantity, precision)
 
 	def set_manufactured_qty(self):
-		table_name = "Stock Entry"
-		child_name = "Stock Entry Detail"
-		if self.is_subcontracted:
-			table_name = "Subcontracting Receipt Item"
+		self.manufactured_qty = flt(self.get_manufactured_qty())
+		self.db_set("manufactured_qty", self.manufactured_qty)
+
+		self.update_semi_finished_good_details()
+		self.set_status(update_status=True)
+
+	@property
+	def is_cost_carried_forward(self):
+		return bool(self.skip_semi_finished_goods and not self.finished_good)
+
+	def get_manufactured_qty(self):
+		if self.is_cost_carried_forward:
+			return self.get_consumed_for_qty() if self.items else flt(self.total_completed_qty)
+
+		table_name = "Subcontracting Receipt Item" if self.is_subcontracted else "Stock Entry"
 
 		table = frappe.qb.DocType(table_name)
 		query = frappe.qb.from_(table).where((table.job_card == self.name) & (table.docstatus == 1))
@@ -327,7 +344,7 @@ class JobCard(Document):
 		if self.is_subcontracted:
 			query = query.select(Sum(table.qty))
 		else:
-			child = frappe.qb.DocType(child_name)
+			child = frappe.qb.DocType("Stock Entry Detail")
 			query = (
 				query.join(child)
 				.on(table.name == child.parent)
@@ -335,12 +352,20 @@ class JobCard(Document):
 				.where((table.purpose == "Manufacture") & (child.is_finished_item == 1))
 			)
 
-		qty = query.run()[0][0] or 0.0
-		self.manufactured_qty = flt(qty)
-		self.db_set("manufactured_qty", self.manufactured_qty)
+		return query.run()[0][0] or 0.0
 
-		self.update_semi_finished_good_details()
-		self.set_status(update_status=True)
+	def get_consumed_for_qty(self):
+		table = frappe.qb.DocType("Stock Entry")
+		query = (
+			frappe.qb.from_(table)
+			.select(Sum(table.fg_completed_qty - table.process_loss_qty))
+			.where(
+				(table.job_card == self.name)
+				& (table.docstatus == 1)
+				& (table.purpose == "Material Consumption for Manufacture")
+			)
+		)
+		return query.run()[0][0] or 0.0
 
 	def validate_job_card_qty(self):
 		if self.is_corrective_job_card or not (self.operation_id and self.work_order):
@@ -1087,12 +1112,16 @@ class JobCard(Document):
 		self.validate_later_operations()
 		self.update_work_order()
 		self.set_transferred_qty()
+		if self.is_cost_carried_forward and not self.items:
+			self.set_manufactured_qty()
 
 	def on_cancel(self):
 		self.ignore_linked_doctypes = ("Quality Inspection",)
 		self.validate_later_operations()
 		self.update_work_order()
 		self.set_transferred_qty()
+		if self.is_cost_carried_forward and not self.items:
+			self.update_semi_finished_good_details()
 
 	def validate_inspection(self):
 		action_submit, action_reject = frappe.get_single_value(
@@ -1164,6 +1193,7 @@ class JobCard(Document):
 
 		if (
 			not self.finished_good
+			and not self.is_cost_carried_forward
 			and not self.is_corrective_job_card
 			and self.items
 			and (self.transferred_qty < self.for_quantity or self.has_short_transferred_material())
@@ -1323,7 +1353,14 @@ class JobCard(Document):
 		job_cards = self.get_submitted_operation_job_cards()
 		completed_qty = get_semi_fg_completed_qty(job_cards)
 
-		frappe.db.set_value("Work Order Operation", self.operation_id, "completed_qty", completed_qty)
+		operation = next(row for row in work_order.operations if row.name == self.operation_id)
+		operation.completed_qty = completed_qty
+		work_order.update_operation_status()
+		frappe.db.set_value(
+			"Work Order Operation",
+			self.operation_id,
+			{"completed_qty": completed_qty, "status": operation.status},
+		)
 		if self.finished_good and work_order.production_item == self.finished_good:
 			work_order.db_set("produced_qty", sum(flt(row.manufactured_qty) for row in job_cards))
 			if work_order.production_plan:
@@ -1453,7 +1490,9 @@ class JobCard(Document):
 			.on(sed.parent == se.name)
 			.select(sed.job_card_item, Sum(sed.transfer_qty))
 			.where(
-				(sed.job_card_item.isin(jc_item_names)) & (se.docstatus == 1) & (se.purpose == "Manufacture")
+				(sed.job_card_item.isin(jc_item_names))
+				& (se.docstatus == 1)
+				& (se.purpose.isin(["Manufacture", "Material Consumption for Manufacture"]))
 			)
 			.groupby(sed.job_card_item)
 		)
@@ -1705,7 +1744,7 @@ class JobCard(Document):
 	def set_status(self, update_status=False):
 		self.status = {0: "Open", 1: "Submitted", 2: "Cancelled"}[self.docstatus or 0]
 		precision = self.precision("total_completed_qty")
-		if self.finished_good and self.docstatus == 1:
+		if (self.finished_good or self.is_cost_carried_forward) and self.docstatus == 1:
 			if (
 				flt(flt(self.manufactured_qty) + flt(self.process_loss_qty), precision)
 				>= self.get_qty_to_produce()
@@ -2179,6 +2218,12 @@ class JobCard(Document):
 		self.time_logs[-1].db_update()
 
 	def update_workstation_status(self):
+		status = self.get_workstation_status()
+		workstation = frappe.get_doc("Workstation", self.workstation)
+		if workstation.status not in (status, "Problem"):
+			workstation.db_set("status", status, notify=True)
+
+	def get_workstation_status(self, include_self=True):
 		job_cards = frappe.get_all(
 			"Job Card",
 			fields=["name", "status"],
@@ -2186,7 +2231,7 @@ class JobCard(Document):
 		)
 		# Validation runs before the current card's status is written to the database.
 		statuses = {row.status for row in job_cards if row.name != self.name}
-		if self.docstatus == 0:
+		if include_self and self.docstatus == 0:
 			statuses.add(self.status)
 
 		status = "Off"
@@ -2194,10 +2239,15 @@ class JobCard(Document):
 			status = "Production"
 		elif "On Hold" in statuses:
 			status = "Idle"
+		return status
+
+	def clear_breakdown(self):
+		if not self.is_paused or not self.track_semi_finished_goods:
+			return
 
 		workstation = frappe.get_doc("Workstation", self.workstation)
-		if workstation.status != status:
-			workstation.db_set("status", status, notify=True)
+		if workstation.status == "Problem":
+			workstation.db_set("status", self.get_workstation_status(include_self=False), notify=True)
 
 	@frappe.whitelist()
 	def start_timer(self, **kwargs):
@@ -2333,7 +2383,7 @@ class JobCard(Document):
 		if kwargs.auto_submit:
 			self.submit()
 
-			if not self.finished_good:
+			if not self.finished_good and not (self.is_cost_carried_forward and self.items):
 				return
 
 			self.make_stock_entry_for_semi_fg_item(kwargs.auto_submit)
@@ -2371,9 +2421,25 @@ class JobCard(Document):
 		query = (
 			frappe.qb.from_(table)
 			.select(Sum(table.process_loss_qty))
-			.where((table.purpose == "Manufacture") & (table.job_card == self.name) & (table.docstatus == 1))
+			.where(
+				(table.purpose.isin(["Manufacture", "Material Consumption for Manufacture"]))
+				& (table.job_card == self.name)
+				& (table.docstatus == 1)
+			)
 		)
 		return query.run()[0][0] or 0
+
+	@property
+	def qty_left_to_manufacture(self):
+		return (
+			flt(self.get_qty_to_produce())
+			- flt(self.manufactured_qty)
+			- flt(self.get_consumed_process_loss())
+		)
+
+	@property
+	def unbooked_process_loss_qty(self):
+		return max(flt(self.process_loss_qty) - flt(self.get_consumed_process_loss()), 0)
 
 	@frappe.whitelist()
 	def make_stock_entry_for_semi_fg_item(self, auto_submit: bool = False):
@@ -2383,16 +2449,18 @@ class JobCard(Document):
 
 		from erpnext.stock.doctype.stock_entry_type.stock_entry_type import ManufactureEntry
 
-		consumed_process_loss = self.get_consumed_process_loss()
 		ste = ManufactureEntry(
 			{
-				"for_quantity": self.get_qty_to_produce() - self.manufactured_qty - consumed_process_loss,
-				"process_loss_qty": max(self.process_loss_qty - consumed_process_loss, 0),
+				"for_quantity": self.qty_left_to_manufacture,
+				"process_loss_qty": self.unbooked_process_loss_qty,
 				"job_card": self.name,
 				"skip_material_transfer": self.skip_material_transfer,
 				"backflush_from_wip_warehouse": self.backflush_from_wip_warehouse,
+				"keeps_pending_materials": self.flags.keeps_pending_materials,
 				"work_order": self.work_order,
-				"purpose": "Manufacture",
+				"purpose": "Material Consumption for Manufacture"
+				if self.is_cost_carried_forward
+				else "Manufacture",
 				"production_item": self.finished_good,
 				"company": self.company,
 				"wip_warehouse": self.wip_warehouse,
@@ -2402,18 +2470,7 @@ class JobCard(Document):
 			}
 		)
 
-		ste.make_stock_entry()
-		ste.stock_entry.flags.ignore_mandatory = True
-		wo_doc = frappe.get_doc("Work Order", self.work_order)
-		# the stored cost may predate the current costing
-		wo_doc.calculate_operating_cost()
-		add_additional_cost(ste.stock_entry, wo_doc, self)
-
-		ste.stock_entry.pro_doc = frappe.get_doc("Work Order", self.work_order)
-		ste.stock_entry.set_secondary_items_from_job_card()
-		for row in ste.stock_entry.items:
-			if (row.secondary_item_type or row.valuation_type) and not row.t_warehouse:
-				row.t_warehouse = self.target_warehouse
+		self.populate_manufacture_stock_entry(ste)
 
 		if auto_submit:
 			ste.stock_entry.submit()
@@ -2425,6 +2482,22 @@ class JobCard(Document):
 		)
 
 		return ste.stock_entry.as_dict()
+
+	def populate_manufacture_stock_entry(self, ste):
+		ste.make_stock_entry()
+		ste.stock_entry.flags.ignore_mandatory = True
+		if self.is_cost_carried_forward:
+			return
+
+		wo_doc = frappe.get_doc("Work Order", self.work_order)
+		# the stored cost may predate the current costing
+		wo_doc.calculate_operating_cost()
+		add_additional_cost(ste.stock_entry, wo_doc, self)
+		ste.stock_entry.pro_doc = frappe.get_doc("Work Order", self.work_order)
+		ste.stock_entry.set_secondary_items_from_job_card()
+		for row in ste.stock_entry.items:
+			if (row.secondary_item_type or row.valuation_type) and not row.t_warehouse:
+				row.t_warehouse = self.target_warehouse
 
 
 def get_actual_qty_map(rows):
@@ -2716,6 +2789,7 @@ def make_stock_entry(source_name: str, target_doc: Document | str | None = None)
 			"Job Card": {
 				"doctype": "Stock Entry",
 				"field_map": {"name": "job_card", "for_quantity": "fg_completed_qty"},
+				"field_no_map": ["naming_series", "posting_date"],
 			},
 			"Job Card Item": {
 				"doctype": "Stock Entry Detail",

@@ -1386,6 +1386,29 @@ class TestBOM(ERPNextTestSuite):
 		self.assertEqual(flt(rows_for(rm_item, 2)[0].qty), 5.0)
 
 	@timeout
+	def test_semi_finished_good_made_in_the_bom_adds_no_raw_material_cost(self):
+		items = make_semi_finished_goods_items()
+		bom = make_semi_finished_goods_bom(
+			items, [(items.rm, 3, 1), (items.sfg, 1, 2), (items.packing, 3, 2)]
+		)
+
+		self.assertAlmostEqual(bom.raw_material_cost, 392.34)
+
+		bom.track_semi_finished_goods = 0
+		bom.save()
+		self.assertAlmostEqual(bom.raw_material_cost, 1379.99)
+
+	@timeout
+	def test_reworked_stock_keeps_its_raw_material_cost(self):
+		items = make_semi_finished_goods_items()
+		bom = make_semi_finished_goods_bom(
+			items, [(items.rm, 3, 1), (items.sfg, 1, 1), (items.sfg, 1, 2), (items.fg, 1, 2)]
+		)
+
+		# stock of the item an operation makes itself, and of the finished good, still costs
+		self.assertAlmostEqual(bom.raw_material_cost, 370.35 + 987.65 + 55.55)
+
+	@timeout
 	def test_operation_bom_materials_expand_on_single_pass_submit(self):
 		from erpnext.manufacturing.doctype.operation.test_operation import make_operation
 		from erpnext.manufacturing.doctype.workstation.test_workstation import make_workstation
@@ -1434,6 +1457,52 @@ class TestBOM(ERPNextTestSuite):
 		self.assertTrue(
 			any(row.item_code == rm_item and cint(row.operation_row_id) == 1 for row in bom.items)
 		)
+
+	@timeout
+	def test_percentage_based_component_quantities(self):
+		fg_item = make_item(properties={"is_stock_item": 1}).name
+		rm1 = make_item(properties={"is_stock_item": 1, "valuation_rate": 100.0}).name
+		rm2 = make_item(properties={"is_stock_item": 1, "valuation_rate": 100.0}).name
+		rm3 = make_item(properties={"is_stock_item": 1, "valuation_rate": 100.0}).name
+
+		bom = frappe.new_doc("BOM")
+		bom.company = "_Test Company"
+		bom.item = fg_item
+		bom.quantity = 200
+		bom.set_qty_based_on_percentage = 1
+		bom.append("items", {"item_code": rm1, "percentage": 40, "qty": 1})
+		bom.append("items", {"item_code": rm2, "percentage": 35, "qty": 1})
+		bom.append("items", {"item_code": rm3, "is_balance_item": 1, "qty": 1})
+		bom.insert()
+
+		self.assertEqual(flt(bom.items[0].qty), 80)
+		self.assertEqual(flt(bom.items[1].qty), 70)
+		self.assertEqual(flt(bom.items[2].percentage), 25)
+		self.assertEqual(flt(bom.items[2].qty), 50)
+
+	@timeout
+	def test_percentage_total_must_be_100(self):
+		fg_item = make_item(properties={"is_stock_item": 1}).name
+		rm1 = make_item(properties={"is_stock_item": 1, "valuation_rate": 100.0}).name
+		rm2 = make_item(properties={"is_stock_item": 1, "valuation_rate": 100.0}).name
+
+		bom = frappe.new_doc("BOM")
+		bom.company = "_Test Company"
+		bom.item = fg_item
+		bom.quantity = 100
+		bom.set_qty_based_on_percentage = 1
+		bom.append("items", {"item_code": rm1, "percentage": 40, "qty": 1})
+		bom.append("items", {"item_code": rm2, "percentage": 30, "qty": 1})
+
+		self.assertRaises(frappe.ValidationError, bom.insert)
+
+		bom.items[1].percentage = 0
+		self.assertRaises(frappe.ValidationError, bom.insert)
+
+		bom.items[1].percentage = 60
+		bom.with_operations = 1
+		bom.track_semi_finished_goods = 1
+		self.assertRaisesRegex(frappe.ValidationError, "Track Semi Finished Goods", bom.insert)
 
 	@timeout
 	def test_final_operation_must_produce_the_bom_item(self):
@@ -2895,3 +2964,44 @@ def make_box_item(item_code):
 			"uoms": [{"uom": "Nos", "conversion_factor": 1}, {"uom": "Box", "conversion_factor": 12}],
 		},
 	).name
+
+
+def make_semi_finished_goods_items():
+	return frappe._dict(
+		fg=make_item(properties={"is_stock_item": 1, "valuation_rate": 55.55}).name,
+		sfg=make_item(properties={"is_stock_item": 1, "valuation_rate": 987.65}).name,
+		rm=make_item(properties={"is_stock_item": 1, "valuation_rate": 123.45}).name,
+		packing=make_item(properties={"is_stock_item": 1, "valuation_rate": 7.33}).name,
+	)
+
+
+def make_semi_finished_goods_bom(items, rows):
+	"""A BOM whose first operation makes items.sfg and whose final operation makes items.fg.
+	Each row is (item_code, qty, operation number)."""
+	from erpnext.manufacturing.doctype.operation.test_operation import make_operation
+	from erpnext.manufacturing.doctype.workstation.test_workstation import make_workstation
+
+	make_workstation({"workstation": "_Test SFG Workstation"})
+	for operation in ("_Test SFG Operation", "_Test SFG Final Operation"):
+		make_operation({"operation": operation, "workstation": "_Test SFG Workstation"})
+
+	bom = frappe.new_doc("BOM")
+	bom.update({"company": "_Test Company", "item": items.fg, "quantity": 1, "with_operations": 1})
+	bom.update({"track_semi_finished_goods": 1, "rm_cost_as_per": "Valuation Rate"})
+	for operation, finished_good in (("_Test SFG Operation", items.sfg), ("_Test SFG Final Operation", None)):
+		bom.append(
+			"operations",
+			{
+				"operation": operation,
+				"workstation": "_Test SFG Workstation",
+				"time_in_mins": 30,
+				"finished_good": finished_good,
+				"is_final_finished_good": 0 if finished_good else 1,
+			},
+		)
+	for item_code, qty, operation in rows:
+		bom.append(
+			"items", {"item_code": item_code, "qty": qty, "operation_row_id": operation, "do_not_explode": 1}
+		)
+
+	return bom.insert()
