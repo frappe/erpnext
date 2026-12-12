@@ -686,28 +686,14 @@ def adjust_incoming_rate_for_scr(scr) -> None:
 
 def get_item_wise_returned_qty(items: list) -> dict:
 	"""Qty returned per Purchase Receipt Item, in the receipt row's UOM."""
-	returned_qty = frappe._dict()
-	for row in get_return_rows(items):
-		qty = abs(flt(row.qty))
-		# a return row may be in another UOM than the row it returns
-		if row.uom != row.receipt_uom:
-			qty = qty * flt(row.conversion_factor) / (flt(row.receipt_conversion_factor) or 1)
-
-		returned_qty[row.purchase_receipt_item] = returned_qty.get(row.purchase_receipt_item, 0) + qty
-
-	precision = frappe.get_precision("Purchase Receipt Item", "qty")
-	return frappe._dict({name: flt(qty, precision) for name, qty in returned_qty.items()})
-
-
-def get_return_rows(items: list) -> list[dict]:
 	if not items:
-		return []
+		return frappe._dict()
 
 	receipt = frappe.qb.DocType("Purchase Receipt")
 	return_item = frappe.qb.DocType("Purchase Receipt Item")
 	receipt_item = frappe.qb.DocType("Purchase Receipt Item").as_("receipt_item")
 
-	return (
+	returned_qty = (
 		frappe.qb.from_(return_item)
 		.inner_join(receipt)
 		.on(receipt.name == return_item.parent)
@@ -715,11 +701,7 @@ def get_return_rows(items: list) -> list[dict]:
 		.on(receipt_item.name == return_item.purchase_receipt_item)
 		.select(
 			return_item.purchase_receipt_item,
-			return_item.qty,
-			return_item.uom,
-			return_item.conversion_factor,
-			receipt_item.uom.as_("receipt_uom"),
-			receipt_item.conversion_factor.as_("receipt_conversion_factor"),
+			fn.Sum(fn.Abs(return_item.qty) * return_item.conversion_factor / receipt_item.conversion_factor),
 		)
 		.where(
 			(receipt.docstatus == 1)
@@ -727,4 +709,8 @@ def get_return_rows(items: list) -> list[dict]:
 			& (return_item.purchase_receipt_item.isin(items))
 			& (return_item.return_qty_from_rejected_warehouse == 0)
 		)
-	).run(as_dict=True)
+		.groupby(return_item.purchase_receipt_item)
+	).run()
+
+	precision = frappe.get_precision("Purchase Receipt Item", "qty")
+	return frappe._dict({name: flt(qty, precision) for name, qty in returned_qty})
