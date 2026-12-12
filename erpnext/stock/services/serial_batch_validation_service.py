@@ -2,11 +2,12 @@ from collections import defaultdict
 
 import frappe
 from frappe import _
-from frappe.utils import escape_html, flt, get_link_to_form, getdate
+from frappe.utils import escape_html, flt, get_link_to_form, getdate, now_datetime
 
 from erpnext.stock.serial_batch_bundle.availability.batches import get_batch_qty_for_stock
 from erpnext.stock.serial_batch_identity import SerialBatchIdentity
 from erpnext.stock.services.serial_batch_bundle_service import SerialBatchBundleService
+from erpnext.stock.utils import get_combine_datetime
 
 
 class SerialBatchValidationService:
@@ -249,12 +250,17 @@ class SerialBatchValidationService:
 				reservations[key].append(row)
 
 		precision = frappe.get_precision("Serial and Batch Entry", "qty")
+		# Reservations are current, so check the batch qty now, or at the voucher's time if it is later.
+		posting_datetime = max(
+			get_combine_datetime(self.doc.posting_date, self.doc.posting_time), now_datetime()
+		)
 		for (batch_no, warehouse), reserved_qty in outstanding_qty.items():
 			if flt(reserved_qty, precision) <= 0:
 				continue
 
-			# Reservations are current, so compare them with the current batch qty.
-			batch_qty = get_batch_qty_for_stock(batch_no, warehouse, consider_negative_batches=True)
+			batch_qty = get_batch_qty_for_stock(
+				batch_no, warehouse, posting_datetime=posting_datetime, consider_negative_batches=True
+			)
 
 			if flt(batch_qty, precision) >= flt(reserved_qty, precision):
 				continue
