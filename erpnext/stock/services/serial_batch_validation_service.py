@@ -209,18 +209,7 @@ class SerialBatchValidationService:
 		if self.doc.doctype not in ["Delivery Note", "Sales Invoice", "Stock Entry", "Stock Reconciliation"]:
 			return
 
-		batches = frappe.get_all(
-			"Serial and Batch Entry",
-			filters={
-				"voucher_type": self.doc.doctype,
-				"voucher_no": self.doc.name,
-				"docstatus": 1,
-				"batch_no": ("is", "set"),
-				"qty": ("<", 0),
-			},
-			pluck="batch_no",
-		)
-
+		batches = self.get_outward_batches()
 		if not batches:
 			return
 
@@ -282,6 +271,26 @@ class SerialBatchValidationService:
 				),
 				title=_("Reserved Batch Conflict"),
 			)
+
+	def get_outward_batches(self):
+		# Through the bundle: Serial and Batch Entry has no index on voucher_no.
+		bundle = frappe.qb.DocType("Serial and Batch Bundle")
+		entry = frappe.qb.DocType("Serial and Batch Entry")
+
+		return (
+			frappe.qb.from_(bundle)
+			.join(entry)
+			.on(entry.parent == bundle.name)
+			.select(entry.batch_no)
+			.where(
+				(bundle.voucher_type == self.doc.doctype)
+				& (bundle.voucher_no == self.doc.name)
+				& (bundle.docstatus == 1)
+				& (entry.batch_no.isnotnull())
+				& (entry.batch_no != "")
+				& (entry.qty < 0)
+			)
+		).run(pluck=True)
 
 	def get_reserved_batches(self, batches):
 		doctype = frappe.qb.DocType("Stock Reservation Entry")
