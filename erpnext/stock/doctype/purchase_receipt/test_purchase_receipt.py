@@ -1929,6 +1929,33 @@ class TestPurchaseReceipt(ERPNextTestSuite):
 		self.assertEqual(sum(entry.debit for entry in gl_entries), 200)
 		self.assertEqual(sum(entry.credit for entry in gl_entries), 200)
 
+	@ERPNextTestSuite.change_settings(
+		"Buying Settings", {"maintain_same_rate": 0, "set_landed_cost_based_on_purchase_invoice_rate": 1}
+	)
+	def test_asset_receipt_revalued_at_purchase_invoice_rate(self):
+		from erpnext.assets.doctype.asset.test_asset import create_fixed_asset_item
+
+		asset_item = create_fixed_asset_item().name
+		pr = make_purchase_receipt(item_code=asset_item, qty=1, rate=100000)
+
+		pi = make_purchase_invoice(pr.name)
+		pi.items[0].rate = 90000
+		pi.submit()
+
+		pr.reload()
+		self.assertEqual(pr.items[0].amount_difference_with_purchase_invoice, -10000)
+
+		arbnb_account = pr.get_company_default("asset_received_but_not_billed")
+		balances = {}
+		for entry in get_gl_entries("Purchase Receipt", pr.name):
+			balances[entry.account] = balances.get(entry.account, 0) + entry.debit - entry.credit
+		self.assertEqual(balances[pr.items[0].expense_account], 90000)
+		self.assertEqual(balances[arbnb_account], -90000)
+
+		asset = frappe.get_all("Asset", {"purchase_receipt": pr.name}, ["docstatus", "net_purchase_amount"])
+		self.assertEqual(asset[0].docstatus, 0)
+		self.assertEqual(asset[0].net_purchase_amount, 90000)
+
 	def test_purchase_return_with_submitted_asset(self):
 		from erpnext.stock.doctype.purchase_receipt.mapper import make_purchase_return
 
