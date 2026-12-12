@@ -481,6 +481,47 @@ class TestTaxWithholdingCategory(ERPNextTestSuite):
 
 		self.cleanup_invoices(invoices)
 
+	def test_tax_on_excess_counts_taxed_amounts_against_threshold(self):
+		category = "New TDS Category"
+		supplier = "Test TDS Supplier3"
+		self.setup_party_with_category("Supplier", supplier, category)
+		frappe.db.set_value("Tax Withholding Category", category, "tax_on_excess_amount", 0)
+		self.addCleanup(frappe.db.set_value, "Tax Withholding Category", category, "tax_on_excess_amount", 1)
+
+		# Crosses the cumulative threshold of 30000, so all of it is taxed
+		pi = create_purchase_invoice(supplier=supplier, rate=40000)
+		pi.submit()
+		self.validate_tax_deduction(pi, 4000)
+
+		frappe.db.set_value("Tax Withholding Category", category, "tax_on_excess_amount", 1)
+
+		# Threshold is already used up by the taxed amount, so no exemption is left
+		pi1 = create_purchase_invoice(supplier=supplier, rate=10000)
+		pi1.submit()
+		self.validate_tax_deduction(pi1, 1000)
+		self.validate_tax_withholding_entries(
+			"Purchase Invoice",
+			pi1.name,
+			[
+				self.get_tax_withholding_entry(
+					tax_withholding_category=category,
+					party_type="Supplier",
+					party=supplier,
+					tax_rate=10.0,
+					taxable_amount=10000.0,
+					withholding_amount=1000.0,
+					status="Settled",
+					taxable_doctype="Purchase Invoice",
+					taxable_name=pi1.name,
+					withholding_doctype="Purchase Invoice",
+					withholding_name=pi1.name,
+					under_withheld_reason=None,
+				)
+			],
+		)
+
+		self.cleanup_invoices([pi, pi1])
+
 	def test_cumulative_threshold_tcs_on_gross_amount(self):
 		self.setup_party_with_category("Customer", "Test TCS Customer", "Cumulative Threshold TCS")
 		invoices = []
