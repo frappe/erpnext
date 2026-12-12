@@ -928,6 +928,270 @@ class TestStockReservationEntry(ERPNextTestSuite):
 			"allow_negative_stock": 0,
 			"enable_stock_reservation": 1,
 			"auto_reserve_serial_and_batch": 1,
+			"use_serial_batch_fields": 1,
+		},
+	)
+	def test_backdated_issue_from_a_reserved_batch_checks_current_batch_qty(self) -> None:
+		item_code = make_batch_item().name
+		receipt = make_stock_entry(
+			item_code=item_code,
+			target=self.warehouse,
+			qty=5,
+			rate=100,
+			posting_date=add_days(today(), -10),
+		)
+		batch_no = frappe.db.get_value(
+			"Serial and Batch Entry", {"parent": receipt.items[0].serial_and_batch_bundle}, "batch_no"
+		)
+		make_stock_entry(item_code=item_code, target=self.warehouse, qty=10, rate=100, batch_no=batch_no)
+
+		so = make_sales_order(item_code=item_code, warehouse=self.warehouse, qty=10, rate=100)
+		so.create_stock_reservation_entries()
+
+		issue = make_stock_entry(
+			item_code=item_code,
+			source=self.warehouse,
+			qty=1,
+			batch_no=batch_no,
+			posting_date=add_days(today(), -5),
+		)
+		self.assertEqual(issue.docstatus, 1)
+
+	@ERPNextTestSuite.change_settings(
+		"Stock Settings",
+		{
+			"allow_negative_stock": 0,
+			"enable_stock_reservation": 1,
+			"auto_reserve_serial_and_batch": 1,
+			"use_serial_batch_fields": 1,
+		},
+	)
+	def test_future_receipt_does_not_cover_a_reserved_batch_today(self) -> None:
+		item_code = make_batch_item().name
+		receipt = make_stock_entry(
+			item_code=item_code,
+			target=self.warehouse,
+			qty=10,
+			rate=100,
+			posting_date=add_days(today(), -10),
+		)
+		batch_no = frappe.db.get_value(
+			"Serial and Batch Entry", {"parent": receipt.items[0].serial_and_batch_bundle}, "batch_no"
+		)
+
+		so = make_sales_order(item_code=item_code, warehouse=self.warehouse, qty=10, rate=100)
+		so.create_stock_reservation_entries()
+
+		make_stock_entry(item_code=item_code, target=self.warehouse, qty=5, rate=100)
+		make_stock_entry(
+			item_code=item_code,
+			target=self.warehouse,
+			qty=5,
+			rate=100,
+			batch_no=batch_no,
+			posting_date=add_days(today(), 1),
+		)
+
+		issue = make_stock_entry(
+			item_code=item_code, source=self.warehouse, qty=1, batch_no=batch_no, do_not_submit=True
+		)
+		self.assertRaisesRegex(frappe.ValidationError, "is reserved for", issue.submit)
+
+	@ERPNextTestSuite.change_settings(
+		"Stock Settings",
+		{
+			"allow_negative_stock": 0,
+			"enable_stock_reservation": 1,
+			"auto_reserve_serial_and_batch": 1,
+			"use_serial_batch_fields": 1,
+		},
+	)
+	def test_backdated_issue_cannot_underfund_a_reserved_batch_after_a_future_issue(self) -> None:
+		item_code = make_batch_item().name
+		receipt = make_stock_entry(
+			item_code=item_code,
+			target=self.warehouse,
+			qty=15,
+			rate=100,
+			posting_date=add_days(today(), -10),
+		)
+		batch_no = frappe.db.get_value(
+			"Serial and Batch Entry", {"parent": receipt.items[0].serial_and_batch_bundle}, "batch_no"
+		)
+
+		so = make_sales_order(item_code=item_code, warehouse=self.warehouse, qty=10, rate=100)
+		so.create_stock_reservation_entries()
+
+		make_stock_entry(item_code=item_code, target=self.warehouse, qty=5, rate=100)
+		make_stock_entry(
+			item_code=item_code,
+			source=self.warehouse,
+			qty=5,
+			batch_no=batch_no,
+			posting_date=add_days(today(), 1),
+		)
+
+		issue = make_stock_entry(
+			item_code=item_code,
+			source=self.warehouse,
+			qty=1,
+			batch_no=batch_no,
+			posting_date=add_days(today(), -5),
+			do_not_submit=True,
+		)
+		self.assertRaisesRegex(frappe.ValidationError, "is reserved for", issue.submit)
+
+	@ERPNextTestSuite.change_settings(
+		"Stock Settings",
+		{
+			"allow_negative_stock": 0,
+			"enable_stock_reservation": 1,
+			"auto_reserve_serial_and_batch": 1,
+			"use_serial_batch_fields": 1,
+		},
+	)
+	def test_later_receipt_does_not_cover_a_future_issue_from_a_reserved_batch(self) -> None:
+		item_code = make_batch_item().name
+		receipt = make_stock_entry(
+			item_code=item_code,
+			target=self.warehouse,
+			qty=15,
+			rate=100,
+			posting_date=add_days(today(), -10),
+		)
+		batch_no = frappe.db.get_value(
+			"Serial and Batch Entry", {"parent": receipt.items[0].serial_and_batch_bundle}, "batch_no"
+		)
+
+		so = make_sales_order(item_code=item_code, warehouse=self.warehouse, qty=10, rate=100)
+		so.create_stock_reservation_entries()
+
+		make_stock_entry(item_code=item_code, target=self.warehouse, qty=5, rate=100)
+		make_stock_entry(
+			item_code=item_code,
+			target=self.warehouse,
+			qty=6,
+			rate=100,
+			batch_no=batch_no,
+			posting_date=add_days(today(), 2),
+		)
+
+		issue = make_stock_entry(
+			item_code=item_code,
+			source=self.warehouse,
+			qty=6,
+			batch_no=batch_no,
+			posting_date=add_days(today(), 1),
+			do_not_submit=True,
+		)
+		self.assertRaisesRegex(frappe.ValidationError, "is reserved for", issue.submit)
+
+	@ERPNextTestSuite.change_settings(
+		"Stock Settings",
+		{
+			"allow_negative_stock": 0,
+			"enable_stock_reservation": 1,
+			"auto_reserve_serial_and_batch": 1,
+			"use_serial_batch_fields": 1,
+		},
+	)
+	def test_future_issue_ignores_a_reserved_batch_shortfall_before_it(self) -> None:
+		item_code = make_batch_item().name
+		receipt = make_stock_entry(
+			item_code=item_code,
+			target=self.warehouse,
+			qty=15,
+			rate=100,
+			posting_date=add_days(today(), -10),
+		)
+		batch_no = frappe.db.get_value(
+			"Serial and Batch Entry", {"parent": receipt.items[0].serial_and_batch_bundle}, "batch_no"
+		)
+
+		# the batch dips to 9 tomorrow and recovers at the same time
+		make_stock_entry(
+			item_code=item_code,
+			source=self.warehouse,
+			qty=6,
+			batch_no=batch_no,
+			posting_date=add_days(today(), 1),
+			posting_time="10:00:00",
+		)
+		make_stock_entry(
+			item_code=item_code,
+			target=self.warehouse,
+			qty=6,
+			rate=100,
+			batch_no=batch_no,
+			posting_date=add_days(today(), 1),
+			posting_time="10:00:00",
+		)
+
+		so = make_sales_order(item_code=item_code, warehouse=self.warehouse, qty=10, rate=100)
+		so.create_stock_reservation_entries()
+
+		issue = make_stock_entry(
+			item_code=item_code,
+			source=self.warehouse,
+			qty=1,
+			batch_no=batch_no,
+			posting_date=add_days(today(), 2),
+		)
+		self.assertEqual(issue.docstatus, 1)
+
+	@ERPNextTestSuite.change_settings(
+		"Stock Settings",
+		{
+			"allow_negative_stock": 0,
+			"enable_stock_reservation": 1,
+			"auto_reserve_serial_and_batch": 1,
+			"use_serial_batch_fields": 1,
+		},
+	)
+	def test_issue_from_another_warehouse_ignores_a_reserved_batch_shortfall(self) -> None:
+		other_warehouse = "_Test Warehouse 1 - _TC"
+		item_code = make_batch_item().name
+		receipt = make_stock_entry(
+			item_code=item_code,
+			target=self.warehouse,
+			qty=15,
+			rate=100,
+			posting_date=add_days(today(), -10),
+		)
+		batch_no = frappe.db.get_value(
+			"Serial and Batch Entry", {"parent": receipt.items[0].serial_and_batch_bundle}, "batch_no"
+		)
+		make_stock_entry(item_code=item_code, target=other_warehouse, qty=5, rate=100, batch_no=batch_no)
+
+		# a future dip to 9 in the reserved warehouse
+		make_stock_entry(
+			item_code=item_code,
+			source=self.warehouse,
+			qty=6,
+			batch_no=batch_no,
+			posting_date=add_days(today(), 1),
+		)
+		make_stock_entry(
+			item_code=item_code,
+			target=self.warehouse,
+			qty=6,
+			rate=100,
+			batch_no=batch_no,
+			posting_date=add_days(today(), 2),
+		)
+
+		so = make_sales_order(item_code=item_code, warehouse=self.warehouse, qty=10, rate=100)
+		so.create_stock_reservation_entries()
+
+		issue = make_stock_entry(item_code=item_code, source=other_warehouse, qty=1, batch_no=batch_no)
+		self.assertEqual(issue.docstatus, 1)
+
+	@ERPNextTestSuite.change_settings(
+		"Stock Settings",
+		{
+			"allow_negative_stock": 0,
+			"enable_stock_reservation": 1,
+			"auto_reserve_serial_and_batch": 1,
 			"pick_serial_and_batch_based_on": "FIFO",
 			"use_serial_batch_fields": 0,
 		},
