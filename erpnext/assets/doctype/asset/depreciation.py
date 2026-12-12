@@ -197,10 +197,17 @@ def make_depreciation_entry(
 	depreciation_cost_center_and_depreciation_series=None,
 	accounting_dimensions=None,
 ):
+<<<<<<< HEAD
 	asset_depr_schedule_doc = frappe.get_doc("Asset Depreciation Schedule", asset_depr_schedule_name)
 	frappe.has_permission("Asset Depreciation Schedule", "write", asset_depr_schedule_doc, throw=True)
 	frappe.has_permission("Asset", "write", asset_depr_schedule_doc.asset, throw=True)
 	frappe.has_permission("Journal Entry", throw=True)
+=======
+	depr_schedule_doc = frappe.get_doc("Asset Depreciation Schedule", depr_schedule_name)
+	frappe.has_permission("Asset Depreciation Schedule", "write", depr_schedule_doc, throw=True)
+	frappe.has_permission("Asset", "write", depr_schedule_doc.asset, throw=True)
+	frappe.has_permission("Journal Entry", "submit", throw=True)
+>>>>>>> f54094c (fix(assets): book a schedule row's depreciation only for Journal Entry submitters)
 
 	return _make_depreciation_entry(
 		asset_depr_schedule_name,
