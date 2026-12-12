@@ -873,6 +873,10 @@ class calculate_taxes_and_totals:
 		)
 
 	def round_off_totals(self, tax):
+		# Line-wise sums carry float noise that can tip a half unit the wrong way
+		for fieldname in ("tax_amount", "tax_amount_after_discount_amount", "net_amount"):
+			tax.set(fieldname, round(flt(tax.get(fieldname)), 9))
+
 		if tax.account_head in frappe.flags.round_off_applicable_accounts:
 			tax.tax_amount = rounded(tax.tax_amount)
 			tax.tax_amount_after_discount_amount = rounded(tax.tax_amount_after_discount_amount)

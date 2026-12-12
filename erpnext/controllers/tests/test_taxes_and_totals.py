@@ -216,6 +216,47 @@ class TestTaxesAndTotals(ERPNextTestSuite):
 					self.assertEqual(tax.base_tax_amount, tax_amount)
 					self.assertEqual(tax.base_tax_amount_after_discount_amount, tax_amount)
 
+	def test_tax_total_rounds_half_cent_by_rounding_method(self):
+		# Each tax at 8.875% ends exactly on half a cent: 23.075, 43.665 and 32.305
+		cases = {
+			"Commercial Rounding": {(108, 152): 23.08, (104, 388): 43.67, (100, 112, 152): 32.31},
+			"Banker's Rounding": {(108, 152): 23.08, (104, 388): 43.66, (100, 112, 152): 32.3},
+		}
+
+		for method, expected in cases.items():
+			for rates, tax_amount in expected.items():
+				with (
+					self.subTest(method=method, rates=rates),
+					self.change_settings("System Settings", rounding_method=method, float_precision=3),
+				):
+					so = make_sales_order(do_not_save=True)
+					so.items = []
+					for rate in rates:
+						so.append(
+							"items",
+							{
+								"item_code": "_Test Item",
+								"qty": 1,
+								"rate": rate,
+								"warehouse": "_Test Warehouse - _TC",
+							},
+						)
+					so.set("taxes", [])
+					so.append(
+						"taxes",
+						{
+							"charge_type": "On Net Total",
+							"account_head": "_Test Account VAT - _TC",
+							"description": "VAT",
+							"rate": 8.875,
+						},
+					)
+					calculate_taxes_and_totals(so)
+
+					self.assertEqual(so.taxes[0].tax_amount, tax_amount)
+					self.assertEqual(so.total_taxes_and_charges, tax_amount)
+					self.assertEqual(so.grand_total, flt(sum(rates) + tax_amount, 2))
+
 	def test_exclusive_custom_charge_on_resolved_base(self):
 		"""Added (exclusive) custom charge_type whose base is resolved by the
 		`erpnext_taxable_base_resolvers` hook. IPI 10% on the gross product value 1000
