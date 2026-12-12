@@ -697,15 +697,17 @@ class JournalEntry(AccountsController):
 
 	def set_total_debit_credit(self):
 		self.total_debit, self.total_credit, self.difference = 0, 0, 0
+		debit_precision = self.precision("debit", "accounts")
+		credit_precision = self.precision("credit", "accounts")
 		for d in self.get("accounts"):
 			if d.debit and d.credit:
 				frappe.throw(_("You cannot credit and debit same account at the same time"))
 
 			self.total_debit = flt(
-				self.total_debit + flt(d.debit, d.precision("debit")), self.precision("total_debit")
+				self.total_debit + flt(d.debit, debit_precision), self.precision("total_debit")
 			)
 			self.total_credit = flt(
-				self.total_credit + flt(d.credit, d.precision("credit")), self.precision("total_credit")
+				self.total_credit + flt(d.credit, credit_precision), self.precision("total_credit")
 			)
 
 		self.difference = flt(self.total_debit - self.total_credit, self.precision("difference"))
@@ -734,6 +736,8 @@ class JournalEntry(AccountsController):
 
 	def set_amounts_in_company_currency(self):
 		if not (self.voucher_type == "Exchange Gain Or Loss" and self.multi_currency):
+			debit_precision = self.precision("debit", "accounts")
+			credit_precision = self.precision("credit", "accounts")
 			for d in self.get("accounts"):
 				d.debit_in_account_currency = flt(
 					d.debit_in_account_currency, d.precision("debit_in_account_currency")
@@ -742,8 +746,8 @@ class JournalEntry(AccountsController):
 					d.credit_in_account_currency, d.precision("credit_in_account_currency")
 				)
 
-				d.debit = flt(d.debit_in_account_currency * flt(d.exchange_rate), d.precision("debit"))
-				d.credit = flt(d.credit_in_account_currency * flt(d.exchange_rate), d.precision("credit"))
+				d.debit = flt(d.debit_in_account_currency * flt(d.exchange_rate), debit_precision)
+				d.credit = flt(d.credit_in_account_currency * flt(d.exchange_rate), credit_precision)
 
 	def set_exchange_rate(self) -> None:
 		"""Resolve a mandatory exchange rate for every account row."""

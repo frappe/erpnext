@@ -556,6 +556,70 @@ class TestJournalEntry(ERPNextTestSuite):
 			jv.pay_to_recd_from, frappe.db.get_value("Journal Entry", jv.name, "pay_to_recd_from")
 		)
 
+	@ERPNextTestSuite.change_settings(
+		"System Settings", {"currency_precision": "", "use_number_format_from_currency": 1}
+	)
+	def test_company_currency_amounts_use_company_currency_precision(self):
+		original_number_format = frappe.db.get_value("Currency", "INR", "number_format")
+		frappe.db.set_value("Currency", "INR", "number_format", "#,###.###")
+		self.addCleanup(frappe.clear_document_cache, "Currency", "INR")
+		self.addCleanup(frappe.db.set_value, "Currency", "INR", "number_format", original_number_format)
+
+		balanced = self.make_single_currency_jv(100.003, 100.003)
+		balanced.insert()
+		balanced.submit()
+		self.assertEqual(balanced.total_debit, 100.003)
+		self.assertEqual(balanced.total_credit, 100.003)
+
+		unbalanced = self.make_single_currency_jv(100.004, 100.001)
+		unbalanced.insert()
+		self.assertRaisesRegex(frappe.ValidationError, "difference is 0.003", unbalanced.submit)
+
+		jv = frappe.new_doc("Journal Entry")
+		jv.company = "_Test Company"
+		jv.posting_date = nowdate()
+		jv.multi_currency = 1
+		jv.append(
+			"accounts",
+			{
+				"account": "_Test Bank - _TC",
+				"cost_center": "_Test Cost Center - _TC",
+				"debit_in_account_currency": flt(100.01 * 62.9, 3),
+				"exchange_rate": 1,
+			},
+		)
+		jv.append(
+			"accounts",
+			{
+				"account": "_Test Bank USD - _TC",
+				"cost_center": "_Test Cost Center - _TC",
+				"credit_in_account_currency": 100.01,
+				"exchange_rate": 62.9,
+			},
+		)
+		jv.insert()
+		jv.submit()
+
+		self.assertEqual(jv.accounts[1].credit, flt(100.01 * 62.9, jv.precision("credit", "accounts")))
+		gl_credit = frappe.db.get_value(
+			"GL Entry",
+			{
+				"voucher_type": "Journal Entry",
+				"voucher_no": jv.name,
+				"account": "_Test Bank USD - _TC",
+			},
+			"credit",
+		)
+		self.assertEqual(gl_credit, jv.accounts[1].credit)
+
+	def make_single_currency_jv(self, debit, credit):
+		jv = frappe.new_doc("Journal Entry")
+		jv.company = "_Test Company"
+		jv.posting_date = nowdate()
+		jv.append("accounts", {"account": "_Test Bank - _TC", "debit_in_account_currency": debit})
+		jv.append("accounts", {"account": "_Test Cash - _TC", "credit_in_account_currency": credit})
+		return jv
+
 	def test_cancel_large_entry_queued_in_background(self):
 		jv = make_journal_entry("_Test Cash - _TC", "_Test Bank - _TC", 100, save=False)
 		for row in jv.accounts * 50:
