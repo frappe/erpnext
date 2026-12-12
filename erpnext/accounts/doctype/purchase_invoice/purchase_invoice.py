@@ -28,6 +28,7 @@ from erpnext.accounts.doctype.repost_accounting_ledger.repost_accounting_ledger 
 from erpnext.accounts.doctype.sales_invoice.sales_invoice import (
 	check_if_return_invoice_linked_with_payment_entry,
 	get_total_in_party_account_currency,
+	is_fully_returned,
 	is_overdue,
 	unlink_inter_company_doc,
 	update_linked_doc,
@@ -1073,10 +1074,7 @@ class PurchaseInvoice(BuyingController):
 					self.status = "Partly Paid"
 				elif outstanding_amount > 0 and getdate(self.due_date) >= getdate():
 					self.status = "Unpaid"
-				# Check if outstanding amount is 0 due to debit note issued against invoice
-				elif self.is_return == 0 and frappe.db.get_value(
-					"Purchase Invoice", {"is_return": 1, "return_against": self.name, "docstatus": 1}
-				):
+				elif self.is_return == 0 and is_fully_returned(self):
 					self.status = "Debit Note Issued"
 				elif self.is_return == 1:
 					self.status = "Return"
