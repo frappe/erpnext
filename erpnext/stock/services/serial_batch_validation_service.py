@@ -2,6 +2,7 @@ from collections import defaultdict
 
 import frappe
 from frappe import _
+from frappe.query_builder.functions import Sum
 from frappe.utils import escape_html, flt, get_link_to_form, getdate, now_datetime
 
 from erpnext.stock.serial_batch_bundle.availability.batches import get_batch_qty_for_stock
@@ -308,20 +309,23 @@ def get_lowest_batch_qty_from_now(batch_no, warehouse):
 		do_not_check_future_batches=True,
 	)
 
-	future_qtys = frappe.get_all(
-		"Serial and Batch Entry",
-		filters={
-			"batch_no": batch_no,
-			"warehouse": warehouse,
-			"posting_datetime": (">", now),
-			"type_of_transaction": ("in", ["Inward", "Outward"]),
-			"voucher_type": ("!=", "Pick List"),
-			"is_cancelled": 0,
-			"docstatus": 1,
-		},
-		order_by="posting_datetime, creation",
-		pluck="qty",
-	)
+	sle = frappe.qb.DocType("Stock Ledger Entry")
+	entry = frappe.qb.DocType("Serial and Batch Entry")
+	future_qtys = (
+		frappe.qb.from_(sle)
+		.join(entry)
+		.on(sle.serial_and_batch_bundle == entry.parent)
+		.select(Sum(entry.qty))
+		.where(
+			(sle.is_cancelled == 0)
+			& (sle.posting_datetime > now)
+			& (sle.warehouse == warehouse)
+			& (entry.batch_no == batch_no)
+		)
+		.groupby(sle.posting_datetime)
+		.orderby(sle.posting_datetime)
+	).run(pluck=True)
+
 	for future_qty in future_qtys:
 		qty += future_qty
 		lowest_qty = min(lowest_qty, qty)
