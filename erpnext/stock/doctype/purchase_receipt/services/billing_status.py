@@ -660,9 +660,9 @@ def get_returned_qty_left_for_invoice_debit_notes(pr_names: list) -> dict:
 		.run()
 	)
 
-	precision = frappe.get_precision("Purchase Receipt Item", "qty")
+	# the stored Float scale: a return in another UOM can be finer than qty precision
 	return {
-		pr_detail: max(flt(qty - flt(billed_on_returns.get(pr_detail)), precision), 0)
+		pr_detail: max(flt(qty - flt(billed_on_returns.get(pr_detail)), 9), 0)
 		for pr_detail, qty in get_item_wise_returned_qty(pr_names).items()
 	}
 
