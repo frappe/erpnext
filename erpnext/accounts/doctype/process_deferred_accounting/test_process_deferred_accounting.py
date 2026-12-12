@@ -126,7 +126,7 @@ class TestProcessDeferredAccounting(ERPNextTestSuite):
 
 	@ERPNextTestSuite.change_settings(
 		"Accounts Settings",
-		{"book_deferred_entries_based_on": "Days", "book_deferred_entries_via_journal_entry": 0},
+		{"book_deferred_entries_based_on": "Days", "submit_journal_entries": 1},
 	)
 	def test_failed_first_posting_keeps_the_run(self):
 		"""A posting outside every fiscal year is undone alone, without the run that made it"""
@@ -161,11 +161,20 @@ class TestProcessDeferredAccounting(ERPNextTestSuite):
 			start_date=si.items[0].service_start_date,
 			end_date=end_date,
 		).insert()
-		with patch.dict(frappe.flags, {"deferred_accounting_error": False}):
-			book_deferred_income_or_expense(si, pda.name, end_date)
-			self.assertTrue(frappe.flags.deferred_accounting_error)
+		for via_journal_entry in (0, 1):
+			with (
+				self.subTest(via_journal_entry=via_journal_entry),
+				self.change_settings(
+					"Accounts Settings", {"book_deferred_entries_via_journal_entry": via_journal_entry}
+				),
+				patch.dict(frappe.flags, {"deferred_accounting_error": False}),
+			):
+				book_deferred_income_or_expense(si, pda.name, end_date)
 
-		self.assertTrue(frappe.db.exists(pda.doctype, pda.name))
+				self.assertTrue(frappe.flags.deferred_accounting_error)
+				self.assertTrue(frappe.db.exists(pda.doctype, pda.name))
+				# The journal entry saves, then fails to submit: the save is undone too
+				self.assertFalse(frappe.db.exists("Journal Entry", {"process_deferred_accounting": pda.name}))
 
 	def test_creation_of_ledger_entry_on_submit(self):
 		"""test creation of gl entries on submission of document"""
