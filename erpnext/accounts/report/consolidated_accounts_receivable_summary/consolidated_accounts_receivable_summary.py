@@ -15,6 +15,7 @@ from erpnext.accounts.report.consolidated_accounts_receivable.consolidated_accou
 	get_consolidated_companies,
 	row_currencies,
 	rows_per_company,
+	validate_party_type,
 )
 
 # What a party owes (or is owed) across companies that need not be related to each other.
@@ -30,6 +31,7 @@ def execute(filters=None):
 
 class ConsolidatedReceivablePayableSummary(AccountsReceivableSummary):
 	def run(self, args):
+		validate_party_type(self.filters.get("party_type"), args["account_type"])
 		self.companies = get_consolidated_companies(self.filters)
 		return super().run(args)
 
