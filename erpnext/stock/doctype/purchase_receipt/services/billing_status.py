@@ -634,6 +634,7 @@ def get_returned_receipts_with_invoice_debit_notes(return_receipts: list | set) 
 def get_returned_qty_left_for_invoice_debit_notes(pr_names: list) -> dict:
 	receipt = frappe.qb.DocType("Purchase Receipt")
 	return_item = frappe.qb.DocType("Purchase Receipt Item")
+	receipt_item = frappe.qb.DocType("Purchase Receipt Item").as_("receipt_item")
 	invoice_item = frappe.qb.DocType("Purchase Invoice Item")
 	billed_on_returns = frappe._dict(
 		frappe.qb.from_(invoice_item)
@@ -641,7 +642,14 @@ def get_returned_qty_left_for_invoice_debit_notes(pr_names: list) -> dict:
 		.on(return_item.name == invoice_item.pr_detail)
 		.inner_join(receipt)
 		.on(receipt.name == return_item.parent)
-		.select(return_item.purchase_receipt_item, fn.Sum(fn.Abs(invoice_item.qty)))
+		.inner_join(receipt_item)
+		.on(receipt_item.name == return_item.purchase_receipt_item)
+		.select(
+			return_item.purchase_receipt_item,
+			fn.Sum(
+				fn.Abs(invoice_item.qty) * invoice_item.conversion_factor / receipt_item.conversion_factor
+			),
+		)
 		.where(
 			(return_item.purchase_receipt_item.isin(pr_names))
 			& (receipt.is_return == 1)
@@ -653,8 +661,9 @@ def get_returned_qty_left_for_invoice_debit_notes(pr_names: list) -> dict:
 		.run()
 	)
 
+	precision = frappe.get_precision("Purchase Receipt Item", "qty")
 	return {
-		pr_detail: max(flt(qty) - flt(billed_on_returns.get(pr_detail)), 0)
+		pr_detail: max(flt(qty - flt(billed_on_returns.get(pr_detail)), precision), 0)
 		for pr_detail, qty in get_item_wise_returned_qty(pr_names).items()
 	}
 
