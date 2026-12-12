@@ -1095,6 +1095,59 @@ class TestStockReservationEntry(ERPNextTestSuite):
 			"use_serial_batch_fields": 1,
 		},
 	)
+	def test_future_issue_ignores_a_reserved_batch_shortfall_before_it(self) -> None:
+		item_code = make_batch_item().name
+		receipt = make_stock_entry(
+			item_code=item_code,
+			target=self.warehouse,
+			qty=15,
+			rate=100,
+			posting_date=add_days(today(), -10),
+		)
+		batch_no = frappe.db.get_value(
+			"Serial and Batch Entry", {"parent": receipt.items[0].serial_and_batch_bundle}, "batch_no"
+		)
+
+		# the batch dips to 9 tomorrow and recovers at the same time
+		make_stock_entry(
+			item_code=item_code,
+			source=self.warehouse,
+			qty=6,
+			batch_no=batch_no,
+			posting_date=add_days(today(), 1),
+			posting_time="10:00:00",
+		)
+		make_stock_entry(
+			item_code=item_code,
+			target=self.warehouse,
+			qty=6,
+			rate=100,
+			batch_no=batch_no,
+			posting_date=add_days(today(), 1),
+			posting_time="10:00:00",
+		)
+
+		so = make_sales_order(item_code=item_code, warehouse=self.warehouse, qty=10, rate=100)
+		so.create_stock_reservation_entries()
+
+		issue = make_stock_entry(
+			item_code=item_code,
+			source=self.warehouse,
+			qty=1,
+			batch_no=batch_no,
+			posting_date=add_days(today(), 2),
+		)
+		self.assertEqual(issue.docstatus, 1)
+
+	@ERPNextTestSuite.change_settings(
+		"Stock Settings",
+		{
+			"allow_negative_stock": 0,
+			"enable_stock_reservation": 1,
+			"auto_reserve_serial_and_batch": 1,
+			"use_serial_batch_fields": 1,
+		},
+	)
 	def test_issue_from_another_warehouse_ignores_a_reserved_batch_shortfall(self) -> None:
 		other_warehouse = "_Test Warehouse 1 - _TC"
 		item_code = make_batch_item().name
