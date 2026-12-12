@@ -253,13 +253,8 @@ class SerialBatchValidationService:
 			if flt(reserved_qty, precision) <= 0:
 				continue
 
-			batch_qty = get_batch_qty_for_stock(
-				batch_no,
-				warehouse,
-				posting_date=self.doc.posting_date,
-				posting_time=self.doc.posting_time,
-				consider_negative_batches=True,
-			)
+			# Reservations are current, so compare them with the current batch qty.
+			batch_qty = get_batch_qty_for_stock(batch_no, warehouse, consider_negative_batches=True)
 
 			if flt(batch_qty, precision) >= flt(reserved_qty, precision):
 				continue
