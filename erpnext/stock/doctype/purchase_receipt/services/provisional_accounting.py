@@ -26,9 +26,17 @@ class ProvisionalAccountingService:
 			return
 
 		default_provisional_account = get_default_account(doc.company, PROVISIONAL, required=True)
+		stock_items = doc.get_stock_items()
 		for item in doc.get("items"):
 			if not item.get("provisional_expense_account"):
 				item.provisional_expense_account = default_provisional_account
+
+			if item.item_code not in stock_items and not item.is_fixed_asset and not item.expense_account:
+				frappe.throw(
+					_("Row {0}: Expense Account is mandatory for {1} to book its provisional expense").format(
+						item.idx, frappe.bold(item.item_code)
+					)
+				)
 
 	def add_provisional_gl_entry(
 		self, item, gl_entries, posting_date, provisional_account, reverse=0, item_amount=None, pr_detail=None
