@@ -162,6 +162,22 @@ erpnext.PointOfSale.Controller = class {
 		});
 	}
 
+<<<<<<< HEAD
+=======
+	check_outdated_pos_opening_entry() {
+		const today = frappe.datetime.system_datetime().slice(0, 10);
+		if (frappe.datetime.get_day_diff(today, this.pos_opening_time.slice(0, 10))) {
+			frappe.msgprint({
+				title: __("Outdated POS Opening Entry"),
+				message: __(
+					"The current POS opening entry is outdated. Please close it and create a new one."
+				),
+				indicator: "yellow",
+			});
+		}
+	}
+
+>>>>>>> 26b4281 (fix(pos): compare the opening entry date in the user's time zone before flagging it outdated)
 	set_opening_entry_status() {
 		this.page.set_title_sub(
 			`<span class="indicator orange">
@@ -292,7 +308,7 @@ erpnext.PointOfSale.Controller = class {
 		voucher.user = frappe.session.user;
 		voucher.company = this.frm.doc.company;
 		voucher.pos_opening_entry = this.pos_opening;
-		voucher.period_end_date = frappe.datetime.now_datetime();
+		voucher.period_end_date = frappe.datetime.system_datetime();
 		voucher.posting_date = frappe.datetime.now_date();
 		voucher.posting_time = frappe.datetime.now_time();
 		frappe.set_route("Form", "POS Closing Entry", voucher.name);
