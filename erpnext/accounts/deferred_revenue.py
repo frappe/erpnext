@@ -571,7 +571,8 @@ def book_deferred_income_or_expense(doc, deferred_process, posting_date=None):
 				doc, item, last_gl_entry, total_days, total_booking_days, account_currency
 			)
 
-		if not amount:
+		# A period whose base amount rounds to zero posts no GL entry, so move on to the next one
+		if not amount or not flt(base_amount, item.precision("base_net_amount")):
 			prev_posting_date = end_date
 		else:
 			gl_posting_date = end_date
