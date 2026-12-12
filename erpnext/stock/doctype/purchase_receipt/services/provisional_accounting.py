@@ -39,7 +39,9 @@ class ProvisionalAccountingService:
 		debit_currency = get_account_currency(item.expense_account)
 		remarks = doc.get("remarks") or _("Accounting Entry for Service")
 		multiplication_factor = 1
-		amount = item.base_amount
+		# Net of taxes: the Purchase Invoice books the expense without the taxes
+		# included in the rate, which go to their own tax accounts
+		amount = item.base_net_amount
 
 		if reverse:
 			multiplication_factor = -1
@@ -143,7 +145,8 @@ def get_ratio(posted_amount, replayed_amount) -> float:
 
 
 def get_unit_amount(row) -> float:
-	return flt(row.rate) * flt(row.conversion_rate)
+	"""Provision the receipt row booked per unit"""
+	return flt(row.booked) / flt(row.qty) if flt(row.qty) else 0.0
 
 
 def get_reversal_amount(allocations) -> float:
@@ -177,17 +180,125 @@ def get_own_receipt_row_reversals(invoice, receipt_rows) -> dict:
 	if cint(invoice.docstatus) != 1:
 		return {}
 
-	rows = {row.name: (po_detail, row) for po_detail, po_rows in receipt_rows.items() for row in po_rows}
+	po_details = {row.name: po_detail for po_detail, po_rows in receipt_rows.items() for row in po_rows}
+	# Same amounts the invoice reverses for its receipt rows in its GL entries
+	own_reversals = get_receipt_row_reversals(invoice)
 	reversals = {}
 	for item in invoice.items:
-		if item.pr_detail not in rows:
-			continue
-
-		po_detail, row = rows[item.pr_detail]
-		amount = min(flt(item.qty), flt(row.qty)) * get_unit_amount(row)
-		reversals[po_detail] = flt(reversals.get(po_detail)) + amount
+		reversal = own_reversals.get(item.name)
+		if reversal and item.pr_detail in po_details:
+			po_detail = po_details[item.pr_detail]
+			reversals[po_detail] = flt(reversals.get(po_detail)) + reversal.amount
 
 	return reversals
+
+
+def get_receipt_row_reversals(invoice) -> dict:
+	"""Provision reversed by each invoice row that bills a receipt row.
+
+	A row reverses the share of the amount the receipt row booked for the qty billed
+	by all submitted invoices including it, less what the other invoices reversed.
+	The reversals of a receipt row then always add up to the share of the qty billed,
+	and to exactly what it booked once fully billed, whatever amount it booked, however
+	the qty was split across invoices and in whichever order they were submitted.
+
+	Rows without a net amount post no GL entries, so they neither reverse nor count.
+	"""
+	items = [d for d in invoice.items if d.pr_detail and flt(d.base_net_amount)]
+	if not items:
+		return {}
+
+	receipt_rows = get_receipt_row_provisions(invoice.company, {d.pr_detail for d in items})
+	if not receipt_rows:
+		return {}
+
+	add_other_invoice_billing(receipt_rows, invoice)
+	reversals = {}
+	for item in items:
+		row = receipt_rows.get(item.pr_detail)
+		if not row:
+			continue
+
+		precision = item.precision("base_net_amount")
+		row.billed_qty += flt(item.qty)
+		billed_share = min(max(row.billed_qty / flt(row.qty), 0), 1)
+		amount = flt(flt(row.booked * billed_share, precision) - row.reversed, precision)
+		row.reversed += amount
+		if amount:
+			reversals[item.name] = frappe._dict(account=row.provisional_expense_account, amount=amount)
+
+	return reversals
+
+
+def get_receipt_row_provisions(company, pr_details) -> dict:
+	"""Receipt rows with the provisional amount each one booked"""
+	rows = frappe.get_all(
+		"Purchase Receipt Item",
+		filters={"name": ("in", list(pr_details)), "docstatus": 1},
+		fields=["name", "qty", "provisional_expense_account"],
+	)
+	if not rows:
+		return {}
+
+	default_account = get_default_account(company, PROVISIONAL, required=True)
+	for row in rows:
+		row.provisional_expense_account = row.provisional_expense_account or default_account
+
+	booked = get_row_provisional_balances(
+		"Purchase Receipt", [row.name for row in rows], {row.provisional_expense_account for row in rows}
+	)
+	return {
+		row.name: row.update(booked=flt(booked[row.name]), billed_qty=0.0, reversed=0.0)
+		for row in rows
+		if row.name in booked and flt(row.qty)
+	}
+
+
+def add_other_invoice_billing(receipt_rows, invoice) -> None:
+	"""Add the qty billed and the provision reversed by the other submitted invoices"""
+	pi = frappe.qb.DocType("Purchase Invoice")
+	pi_item = frappe.qb.DocType("Purchase Invoice Item")
+	invoice_rows = (
+		frappe.qb.from_(pi_item)
+		.join(pi)
+		.on(pi.name == pi_item.parent)
+		.select(pi_item.name, pi_item.pr_detail, pi_item.qty)
+		.where(
+			(pi_item.pr_detail.isin(list(receipt_rows)))
+			& (pi_item.base_net_amount != 0)
+			& (pi.docstatus == 1)
+			& (pi.name != invoice.name)
+		)
+	).run(as_dict=True)
+	if not invoice_rows:
+		return
+
+	# A reversal debits the provisional account. Older versions posted it under the
+	# receipt, also against the invoice row, so look it up by row in any voucher.
+	reversed_amounts = get_row_provisional_balances(
+		None,
+		[d.name for d in invoice_rows],
+		{row.provisional_expense_account for row in receipt_rows.values()},
+	)
+	for d in invoice_rows:
+		row = receipt_rows[d.pr_detail]
+		row.billed_qty += flt(d.qty)
+		row.reversed -= flt(reversed_amounts.get(d.name))
+
+
+def get_row_provisional_balances(voucher_type, names, accounts) -> dict:
+	"""Credit balance of the provisional accounts for each voucher row"""
+	gle = frappe.qb.DocType("GL Entry")
+	query = (
+		frappe.qb.from_(gle)
+		.select(gle.voucher_detail_no, Sum(gle.credit - gle.debit))
+		.where((gle.voucher_detail_no.isin(names)) & (gle.account.isin(accounts)) & (gle.is_cancelled == 0))
+		.groupby(gle.voucher_detail_no)
+	)
+	if voucher_type:
+		query = query.where(gle.voucher_type == voucher_type)
+
+	return frappe._dict(query.run())
 
 
 def get_receipt_return_rows(booking_rows) -> dict:
@@ -271,24 +382,16 @@ def group_rows_with_provisional_entries(rows) -> dict:
 	if not rows:
 		return {}
 
-	gle = frappe.qb.DocType("GL Entry")
-	rows_with_entries = set(
-		(
-			frappe.qb.from_(gle)
-			.select(gle.voucher_detail_no)
-			.distinct()
-			.where(
-				(gle.voucher_type == "Purchase Receipt")
-				& (gle.voucher_detail_no.isin([d.name for d in rows]))
-				& (gle.account.isin({d.provisional_expense_account for d in rows}))
-				& (gle.is_cancelled == 0)
-			)
-		).run(pluck=True)
+	# Each row is valued at what it booked, which differs from its rate when the
+	# receipt has taxes included in the rate
+	booked = get_row_provisional_balances(
+		"Purchase Receipt", [d.name for d in rows], {d.provisional_expense_account for d in rows}
 	)
 
 	grouped = {}
 	for row in rows:
-		if row.name in rows_with_entries:
+		if row.name in booked:
+			row.booked = flt(booked[row.name])
 			grouped.setdefault(row.purchase_order_item, []).append(row)
 
 	return grouped

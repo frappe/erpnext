@@ -10176,6 +10176,71 @@ class TestPurchaseReceipt(ERPNextTestSuite):
 
 		self.assertEqual(self.get_provisional_balance(receipt.name, invoice.name), 0)
 
+	def test_invoice_after_a_legacy_receipt_owned_provisional_reversal(self):
+		from erpnext.accounts.doctype.purchase_invoice.test_purchase_invoice import (
+			setup_provisional_accounting,
+			toggle_provisional_accounting_setting,
+		)
+
+		setup_provisional_accounting()
+		self.addCleanup(toggle_provisional_accounting_setting)
+		receipt = make_purchase_receipt(item_code="_Test Non Stock Item", qty=10, rate=200)
+		first_invoice = make_purchase_invoice(receipt.name)
+		first_invoice.items[0].qty = 5
+		first_invoice.submit()
+
+		# Older versions posted the invoice's reversal under the receipt
+		gle = frappe.qb.DocType("GL Entry")
+		(
+			frappe.qb.update(gle)
+			.set(gle.voucher_type, "Purchase Receipt")
+			.set(gle.voucher_no, receipt.name)
+			.where(
+				(gle.voucher_no == first_invoice.name)
+				& ((gle.account == "Provision Account - _TC") | (gle.against == "Provision Account - _TC"))
+			)
+		).run()
+
+		second_invoice = make_purchase_invoice(receipt.name)
+		second_invoice.submit()
+
+		self.assertEqual(second_invoice.items[0].qty, 5)
+		self.assertEqual(
+			self.get_provisional_balance(receipt.name, first_invoice.name, second_invoice.name), 0
+		)
+
+	def test_invoice_after_a_zero_value_debit_note_clears_the_provision(self):
+		from erpnext.accounts.doctype.purchase_invoice.test_purchase_invoice import (
+			setup_provisional_accounting,
+			toggle_provisional_accounting_setting,
+		)
+		from erpnext.controllers.sales_and_purchase_return import make_return_doc
+
+		setup_provisional_accounting()
+		self.addCleanup(toggle_provisional_accounting_setting)
+		receipt = make_purchase_receipt(item_code="_Test Non Stock Item", qty=10, rate=200)
+		first_invoice = make_purchase_invoice(receipt.name)
+		first_invoice.items[0].qty = 5
+		first_invoice.submit()
+
+		# A zero-value debit note posts no GL entries, so it must not lower the billed qty
+		debit_note = make_return_doc("Purchase Invoice", first_invoice.name)
+		debit_note.update_billed_amount_in_purchase_receipt = 0
+		debit_note.items[0].update({"qty": -5, "rate": 0, "price_list_rate": 0})
+		debit_note.submit()
+		self.assertEqual(debit_note.items[0].base_net_amount, 0)
+
+		second_invoice = make_purchase_invoice(receipt.name)
+		second_invoice.items[0].qty = 5
+		second_invoice.submit()
+
+		self.assertEqual(
+			self.get_provisional_balance(
+				receipt.name, first_invoice.name, debit_note.name, second_invoice.name
+			),
+			0,
+		)
+
 	def test_receipt_repost_keeps_invoice_provisional_reversal(self):
 		from erpnext.accounts.doctype.purchase_invoice.test_purchase_invoice import (
 			setup_provisional_accounting,
@@ -10238,6 +10303,80 @@ class TestPurchaseReceipt(ERPNextTestSuite):
 		invoice.submit()
 
 		self.assertEqual(self.get_provisional_balance(receipt.name, invoice.name), 0)
+
+	def test_order_invoice_with_a_receipt_row_and_tax_included_in_rate(self):
+		from erpnext.buying.doctype.purchase_order.mapper import (
+			make_purchase_receipt as make_receipt_from_order,
+		)
+
+		purchase_order = self.make_provisional_purchase_order()
+		receipt = make_receipt_from_order(purchase_order.name)
+		receipt.items[0].update({"received_qty": 10, "qty": 10, "rate": 200})
+		receipt.append(
+			"taxes",
+			{
+				"charge_type": "On Net Total",
+				"account_head": "_Test Account Service Tax - _TC",
+				"cost_center": "_Test Cost Center - _TC",
+				"description": "Service Tax",
+				"rate": 12,
+				"included_in_print_rate": 1,
+			},
+		)
+		receipt.submit()
+
+		invoice = make_purchase_invoice(receipt.name)
+		invoice.items[0].qty = 4
+		order_row = invoice.items[0].as_dict(no_default_fields=True)
+		order_row.update({"qty": 6, "purchase_receipt": None, "pr_detail": None})
+		invoice.append("items", order_row)
+		invoice.submit()
+
+		self.assertEqual(self.get_provisional_balance(receipt.name, invoice.name), 0)
+
+	def test_order_invoice_with_receipts_with_and_without_tax_included_in_rate(self):
+		self.check_order_and_receipt_invoices_with_and_without_tax_included_in_rate(order_invoice_first=True)
+
+	def test_receipt_invoice_with_receipts_with_and_without_tax_included_in_rate(self):
+		self.check_order_and_receipt_invoices_with_and_without_tax_included_in_rate(order_invoice_first=False)
+
+	def check_order_and_receipt_invoices_with_and_without_tax_included_in_rate(self, order_invoice_first):
+		from erpnext.buying.doctype.purchase_order.mapper import (
+			make_purchase_receipt as make_receipt_from_order,
+		)
+
+		purchase_order = self.make_provisional_purchase_order()
+		(receipt_without_tax,) = make_receipts_against_order(purchase_order.name, ((5, "08:00"),))
+		receipt_with_tax = make_receipt_from_order(purchase_order.name)
+		receipt_with_tax.set_posting_time = 1
+		receipt_with_tax.posting_time = "10:00"
+		receipt_with_tax.items[0].update({"received_qty": 5, "qty": 5})
+		receipt_with_tax.append(
+			"taxes",
+			{
+				"charge_type": "On Net Total",
+				"account_head": "_Test Account Service Tax - _TC",
+				"cost_center": "_Test Cost Center - _TC",
+				"description": "Service Tax",
+				"rate": 25,
+				"included_in_print_rate": 1,
+			},
+		)
+		receipt_with_tax.submit()
+
+		# The receipts book 1000 and 800; each invoice reverses what its receipt booked,
+		# in either order
+		if order_invoice_first:
+			order_invoice = make_invoice_against_order(purchase_order.name, qty=5, rate=200)
+
+		receipt_invoice = make_purchase_invoice(receipt_with_tax.name)
+		receipt_invoice.submit()
+
+		if not order_invoice_first:
+			order_invoice = make_invoice_against_order(purchase_order.name, qty=5, rate=200)
+
+		self.assertEqual(self.get_provisional_balance(receipt_without_tax.name, order_invoice.name), 0)
+		self.assertEqual(self.get_provisional_balance(receipt_with_tax.name, receipt_invoice.name), 0)
 
 	def test_order_invoices_reverse_receipt_provisional_entries(self):
 		purchase_order = self.make_provisional_purchase_order()

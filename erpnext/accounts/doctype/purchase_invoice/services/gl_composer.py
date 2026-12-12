@@ -479,66 +479,30 @@ class PurchaseInvoiceGLComposer(BaseGLComposer):
 	def get_provisional_accounts(self):
 		from erpnext.stock.doctype.purchase_receipt.services.provisional_accounting import (
 			get_order_billing_provisional_reversals,
+			get_receipt_row_reversals,
 		)
 
-		doc = self.doc
-		self.provisional_accounts = frappe._dict()
-		self.order_provisional_reversals = get_order_billing_provisional_reversals(doc)
-		linked_purchase_receipts = {d.purchase_receipt for d in doc.items if d.purchase_receipt}
-		if not linked_purchase_receipts:
-			return
-
-		pr_items = frappe.get_all(
-			"Purchase Receipt Item",
-			filters={"parent": ("in", linked_purchase_receipts)},
-			fields=["name", "provisional_expense_account", "qty", "base_rate", "rate"],
-		)
-		default_provisional_account = get_default_account(doc.company, PROVISIONAL, required=True)
-		provisional_accounts = {
-			d.provisional_expense_account if d.provisional_expense_account else default_provisional_account
-			for d in pr_items
-		}
-
-		provisional_gl_entries = frappe.get_all(
-			"GL Entry",
-			filters={
-				"voucher_type": "Purchase Receipt",
-				"voucher_no": ("in", linked_purchase_receipts),
-				"account": ("in", provisional_accounts),
-				"is_cancelled": 0,
-			},
-			fields=["voucher_detail_no"],
-		)
-		rows_with_provisional_entries = [d.voucher_detail_no for d in provisional_gl_entries]
-		for item in pr_items:
-			self.provisional_accounts[item.name] = {
-				"provisional_account": item.provisional_expense_account or default_provisional_account,
-				"qty": item.qty,
-				"base_rate": item.base_rate,
-				"rate": item.rate,
-				"has_provisional_entry": item.name in rows_with_provisional_entries,
-			}
+		self.order_provisional_reversals = get_order_billing_provisional_reversals(self.doc)
+		self.receipt_row_provisional_reversals = get_receipt_row_reversals(self.doc)
 
 	def make_provisional_gl_entry(self, gl_entries, item):
 		from erpnext.stock.doctype.purchase_receipt.services.provisional_accounting import (
 			ProvisionalAccountingService,
+			get_unit_amount,
 		)
 
 		service = ProvisionalAccountingService(self.doc)
 		if item.purchase_receipt:
-			pr_item = self.provisional_accounts.get(item.pr_detail, {})
-			if pr_item.get("has_provisional_entry"):
-				conversion_rate = frappe.get_cached_value(
-					"Purchase Receipt", item.purchase_receipt, "conversion_rate"
-				)
-
+			# Reverse the billed share of the amount the receipt booked
+			reversal = self.receipt_row_provisional_reversals.get(item.name)
+			if reversal:
 				service.add_provisional_gl_entry(
 					item,
 					gl_entries,
 					self.doc.posting_date,
-					pr_item.get("provisional_account"),
+					reversal.account,
 					reverse=1,
-					item_amount=(min(item.qty, pr_item.get("qty")) * pr_item.get("rate")) * conversion_rate,
+					item_amount=reversal.amount,
 				)
 			return
 
@@ -549,7 +513,7 @@ class PurchaseInvoiceGLComposer(BaseGLComposer):
 				self.doc.posting_date,
 				row.provisional_expense_account,
 				reverse=1,
-				item_amount=qty * flt(row.rate) * flt(row.conversion_rate),
+				item_amount=qty * get_unit_amount(row),
 				pr_detail=row.name,
 			)
 
