@@ -746,7 +746,7 @@ def send_mail(deferred_process):
 	link = get_link_to_form("Process Deferred Accounting", deferred_process)
 	content = _("Deferred accounting failed for some invoices:") + "\n"
 	content += _(
-		"Please check Process Deferred Accounting {0} and submit manually after resolving errors."
+		"Please resolve the errors in the Error Log, then book the failed invoices with a new Process Deferred Accounting. Failed run: {0}"
 	).format(link)
 	sendmail_to_system_managers(title, content)
 
