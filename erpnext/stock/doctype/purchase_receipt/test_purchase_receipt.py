@@ -1556,6 +1556,82 @@ class TestPurchaseReceipt(ERPNextTestSuite):
 		self.assertEqual(pr.items[0].amount_difference_with_purchase_invoice, -20)
 
 	@ERPNextTestSuite.change_settings(
+		"Buying Settings",
+		{
+			"maintain_same_rate": 0,
+			"set_landed_cost_based_on_purchase_invoice_rate": 1,
+			"bill_for_rejected_quantity_in_purchase_invoice": 0,
+		},
+	)
+	def test_non_updating_debit_note_on_return_kept_out_of_qty_billing(self):
+		from erpnext.stock.doctype.purchase_receipt.purchase_receipt import make_purchase_return
+
+		pr = make_purchase_receipt(qty=10, rate=50, do_not_save=True)
+		pr.append("items", pr.items[0].as_dict(no_default_fields=True))
+		pr.submit()
+		pr_return = make_purchase_return(pr.name)
+		pr_return.submit()
+
+		for row, update_billed_amount in zip(pr_return.items, (0, 1), strict=True):
+			debit_note = make_purchase_invoice(pr_return.name)
+			debit_note.set("items", [item for item in debit_note.items if item.pr_detail == row.name])
+			debit_note.update_billed_amount_in_purchase_receipt = update_billed_amount
+			debit_note.submit()
+
+		pr_return.reload()
+		self.assertEqual(pr_return.per_billed, 50)
+
+	@ERPNextTestSuite.change_settings(
+		"Buying Settings",
+		{
+			"maintain_same_rate": 0,
+			"set_landed_cost_based_on_purchase_invoice_rate": 1,
+			"bill_for_rejected_quantity_in_purchase_invoice": 1,
+		},
+	)
+	def test_fully_rejected_return_billed_by_qty(self):
+		from erpnext.stock.doctype.purchase_receipt.purchase_receipt import make_purchase_return
+
+		pr = make_purchase_receipt(received_qty=10, qty=0, rejected_qty=10, rate=50)
+		pr_return = make_purchase_return(pr.name)
+		pr_return.submit()
+		make_purchase_invoice(pr_return.name).submit()
+
+		pr_return.reload()
+		self.assertEqual(pr_return.per_billed, 100)
+
+	@ERPNextTestSuite.change_settings(
+		"Buying Settings",
+		{
+			"maintain_same_rate": 0,
+			"set_landed_cost_based_on_purchase_invoice_rate": 1,
+			"bill_for_rejected_quantity_in_purchase_invoice": 0,
+		},
+	)
+	def test_order_invoice_qty_kept_for_receipt_made_from_it(self):
+		from erpnext.accounts.doctype.purchase_invoice.purchase_invoice import (
+			make_purchase_receipt as make_purchase_receipt_from_pi,
+		)
+		from erpnext.buying.doctype.purchase_order.purchase_order import (
+			make_purchase_invoice as make_purchase_invoice_from_po,
+		)
+		from erpnext.buying.doctype.purchase_order.test_purchase_order import create_purchase_order
+
+		po = create_purchase_order(qty=20, rate=100, transaction_date=add_days(today(), -1))
+		pi = make_purchase_invoice_from_po(po.name)
+		pi.items[0].qty = 10
+		pi.submit()
+
+		receipt_from_invoice = make_purchase_receipt_from_pi(pi.name)
+		receipt_from_invoice.submit()
+		(receipt_from_order,) = make_receipts_against_order(po.name, ((10, "08:00"),))
+
+		receipt_from_invoice.reload()
+		receipt_from_order.reload()
+		self.assertEqual(receipt_from_invoice.per_billed, 100)
+		self.assertEqual(receipt_from_order.per_billed, 0)
+
+	@ERPNextTestSuite.change_settings(
 		"Buying Settings", {"maintain_same_rate": 0, "set_landed_cost_based_on_purchase_invoice_rate": 1}
 	)
 	def test_non_updating_order_debit_note_kept_out_of_invoice_split(self):
