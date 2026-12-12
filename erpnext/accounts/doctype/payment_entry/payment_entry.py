@@ -1484,8 +1484,10 @@ class PaymentEntry(AccountsController):
 		allocated_rows = self.get("references", {"allocated_amount": ["not in", [0, None, ""]]})
 		self.flags.removed_unallocated_references = len(self.get("references")) - len(allocated_rows)
 		self.set("references", allocated_rows)
-		for idx, row in enumerate(self.references, start=1):
-			row.idx = idx
+		# Exchange gain/loss journals link to a submitted entry's rows by idx
+		if self.docstatus == 0:
+			for idx, row in enumerate(self.references, start=1):
+				row.idx = idx
 		# A new document has no rows yet; the delete would only take gap locks that deadlock concurrent inserts.
 		if not self.is_new():
 			frappe.db.delete("Payment Entry Reference", {"parent": self.name, "allocated_amount": 0})

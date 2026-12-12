@@ -771,6 +771,7 @@ def update_reference_in_payment_entry(
 	}
 
 	advance_payment_doctypes = get_advance_payment_doctypes()
+	next_idx = max((row.idx for row in payment_entry.references), default=0) + 1
 
 	# Update Reconciliation effect date in reference
 	if payment_entry.book_advance_payments_in_separate_party_account:
@@ -785,7 +786,7 @@ def update_reference_in_payment_entry(
 		if d.allocated_amount <= existing_row.allocated_amount:
 			existing_row.allocated_amount -= d.allocated_amount
 
-			new_row = payment_entry.append("references")
+			new_row = payment_entry.append("references", {"idx": next_idx})
 			new_row.docstatus = 1
 			for field in list(reference_details):
 				new_row.set(field, reference_details[field])
@@ -798,7 +799,7 @@ def update_reference_in_payment_entry(
 			row = new_row
 
 	else:
-		new_row = payment_entry.append("references")
+		new_row = payment_entry.append("references", {"idx": next_idx})
 		new_row.docstatus = 1
 		new_row.update(reference_details)
 		row = new_row
