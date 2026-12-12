@@ -1479,6 +1479,36 @@ class TestPurchaseReceipt(ERPNextTestSuite):
 		self.assertEqual(pr.per_billed, 100)
 
 	@ERPNextTestSuite.change_settings(
+		"Buying Settings",
+		{
+			"maintain_same_rate": 0,
+			"set_landed_cost_based_on_purchase_invoice_rate": 1,
+			"bill_for_rejected_quantity_in_purchase_invoice": 0,
+		},
+	)
+	def test_zero_rate_row_billed_by_qty_when_paid_row_returned(self):
+		from erpnext.stock.doctype.purchase_receipt.purchase_receipt import make_purchase_return
+
+		pr = make_purchase_receipt(item_code="_Test Non Stock Item", qty=10, rate=0, do_not_save=True)
+		pr.append("items", pr.items[0].as_dict(no_default_fields=True))
+		pr.items[1].item_code = "_Test Item"
+		pr.items[1].rate = 50
+		pr.submit()
+		zero_rate_row, paid_row = pr.items
+
+		pr_return = make_purchase_return(pr.name)
+		pr_return.set("items", [row for row in pr_return.items if row.purchase_receipt_item == paid_row.name])
+		pr_return.submit()
+
+		pi = make_purchase_invoice(pr.name)
+		pi.set("items", [row for row in pi.items if row.pr_detail == zero_rate_row.name])
+		pi.items[0].rate = 5
+		pi.submit()
+
+		pr.reload()
+		self.assertEqual(pr.per_billed, 100)
+
+	@ERPNextTestSuite.change_settings(
 		"Buying Settings", {"maintain_same_rate": 0, "set_landed_cost_based_on_purchase_invoice_rate": 1}
 	)
 	def test_non_updating_debit_note_kept_out_of_qty_billing(self):
