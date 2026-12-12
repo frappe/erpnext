@@ -1477,7 +1477,7 @@ def get_percent_billed_by_qty(pr_doc, items: list, bill_for_rejected: bool) -> f
 	"""Share of each row's qty that is invoiced, weighted by the row's value, or by qty when no row has one."""
 	billable_qty = get_billable_qty_by_row(pr_doc, items, bill_for_rejected)
 	invoiced_qty = get_receipt_invoiced_qty(pr_doc, bill_for_rejected)
-	weigh_by_value = any(flt(item.rate) for item in items)
+	weigh_by_value = any(flt(item.rate) for item in items if billable_qty[item.name])
 
 	total_weight, billed_weight = 0.0, 0.0
 	for item in items:
