@@ -1564,6 +1564,36 @@ class TestSalesInvoice(ERPNextTestSuite):
 		self.assertEqual(pos.grand_total, 100.0)
 		self.assertEqual(pos.write_off_amount, 0)
 
+	@ERPNextTestSuite.change_settings(
+		"Accounts Settings", {"allow_multi_currency_invoices_against_single_party_account": 1}
+	)
+	def test_auto_write_off_of_foreign_currency_pos_invoice(self):
+		# (conversion rate, cash paid, base write off); 83.3333 leaves 0.01 if converted back
+		for conversion_rate, paid, base_write_off in ((83, 99.5, 41.5), (83.3333, 99.33, 55.83)):
+			pos = create_sales_invoice(
+				currency="USD", conversion_rate=conversion_rate, qty=1, rate=100, do_not_save=True
+			)
+			pos.debit_to = "Debtors - _TC"
+			pos.is_pos = 1
+			pos.disable_rounded_total = 1
+			pos.write_off_account = "_Test Write Off - _TC"
+			pos.write_off_cost_center = "_Test Cost Center - _TC"
+			pos.append("payments", {"mode_of_payment": "Cash", "account": "Cash - _TC", "amount": paid})
+			pos.write_off_outstanding_amount_automatically = 1
+			pos.insert()
+			pos.submit()
+			pos.reload()
+
+			self.assertEqual(pos.write_off_amount, flt(100 - paid, 2))
+			self.assertAlmostEqual(pos.base_write_off_amount, base_write_off, delta=0.011)
+			self.assertEqual(pos.outstanding_amount, 0)
+			self.assertEqual(
+				frappe.db.get_value(
+					"GL Entry", {"voucher_no": pos.name, "account": "_Test Write Off - _TC"}, "debit"
+				),
+				pos.base_write_off_amount,
+			)
+
 	def test_set_pos_fields_populates_invoice_from_profile(self):
 		terms = frappe.db.exists("Terms and Conditions", "_Test POS Terms")
 		if not terms:

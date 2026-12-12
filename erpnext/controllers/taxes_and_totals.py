@@ -1375,7 +1375,10 @@ class calculate_taxes_and_totals:
 			)
 
 	def calculate_write_off_amount(self):
-		if self.doc.get("write_off_outstanding_amount_automatically"):
+		if not self.doc.get("write_off_outstanding_amount_automatically"):
+			return
+
+		if self.doc.party_account_currency == self.doc.currency:
 			self.doc.write_off_amount = flt(
 				self.doc.outstanding_amount, self.doc.precision("write_off_amount")
 			)
@@ -1385,6 +1388,21 @@ class calculate_taxes_and_totals:
 			)
 
 			self.calculate_outstanding_amount()
+		else:
+			self.write_off_company_currency_outstanding()
+
+	def write_off_company_currency_outstanding(self):
+		outstanding_amount = self.doc.outstanding_amount
+		self.doc.write_off_amount = flt(
+			outstanding_amount / flt(self.doc.conversion_rate), self.doc.precision("write_off_amount")
+		)
+		if not self.doc.write_off_amount:
+			return
+
+		# the outstanding is the exact company currency amount; converting the rounded write off
+		# amount back can leave a small balance
+		self.doc.base_write_off_amount = flt(outstanding_amount, self.doc.precision("base_write_off_amount"))
+		self.doc.outstanding_amount = 0
 
 	def set_item_wise_tax_breakup(self):
 		self.doc.other_charges_calculation = get_itemised_tax_breakup_html(self.doc)
