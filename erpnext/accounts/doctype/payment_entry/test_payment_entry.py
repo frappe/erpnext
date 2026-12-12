@@ -41,9 +41,13 @@ from erpnext.accounts.doctype.sales_invoice.test_sales_invoice import (
 	create_sales_invoice,
 	create_sales_invoice_against_cost_center,
 )
+from erpnext.accounts.party import get_party_account, get_party_gle_account, get_party_gle_currency
 from erpnext.accounts.report.bank_reconciliation_statement.bank_reconciliation_statement import (
 	execute as bank_reconciliation_statement,
 )
+from erpnext.buying.doctype.supplier.test_supplier import create_supplier
+from erpnext.exceptions import InvalidAccountCurrency
+from erpnext.selling.doctype.customer.test_customer import make_customer
 from erpnext.selling.doctype.sales_order.test_sales_order import make_sales_order
 from erpnext.setup.doctype.employee.test_employee import make_employee
 from erpnext.tests.permission_test_utils import as_user, make_bank_account, make_fenced_user
@@ -3291,6 +3295,184 @@ class TestPaymentEntry(ERPNextTestSuite):
 		self.expected_ple = pre_reconciliation_ple
 		self.check_gl_entries()
 		self.check_pl_entries()
+
+	def test_party_account_ignores_separate_advances(self):
+		def make_advance(party_type, party, advance_account):
+			payment = create_payment_entry(
+				party_type=party_type,
+				party=party,
+				payment_type="Pay" if party_type == "Supplier" else "Receive",
+				paid_from="_Test Cash - _TC" if party_type == "Supplier" else advance_account,
+				paid_to=advance_account if party_type == "Supplier" else "_Test Cash - _TC",
+			)
+			payment.insert()
+			payment.submit()
+			return payment
+
+		company = frappe.get_doc("Company", "_Test Company")
+		company.book_advance_payments_in_separate_party_account = 1
+		for party_type, account_type, parent_account, party_account in (
+			("Supplier", "Payable", "Current Assets - _TC", "_Test Payable USD - _TC"),
+			("Customer", "Receivable", "Current Liabilities - _TC", "_Test Receivable USD - _TC"),
+		):
+			with self.subTest(party_type=party_type):
+				advance_account = create_account(
+					account_name=f"_Test {party_type} Advance Currency",
+					parent_account=parent_account,
+					account_type=account_type,
+					company=company.name,
+				)
+				company.set(
+					"default_advance_paid_account"
+					if party_type == "Supplier"
+					else "default_advance_received_account",
+					advance_account,
+				)
+				company.save()
+				if party_type == "Supplier":
+					party = create_supplier(default_currency="USD", party_account=party_account)
+				else:
+					party = frappe.get_doc("Customer", make_customer(frappe.generate_hash(length=10)))
+					party.default_currency = "USD"
+					party.append("accounts", {"company": company.name, "account": party_account})
+					party.save()
+
+				payment = make_advance(party_type, party.name, advance_account)
+				self.assertEqual(
+					frappe.get_all(
+						"GL Entry",
+						filters={"party": party.name, "party_type": party_type, "is_cancelled": 0},
+						pluck="account",
+					),
+					[advance_account],
+				)
+				self.assertIsNone(get_party_gle_currency(party_type, party.name, company.name))
+				self.assertIsNone(get_party_gle_account(party_type, party.name, company.name))
+				self.assertEqual(
+					get_party_account(party_type, party.name, company.name, include_advance=True),
+					[party_account, advance_account],
+				)
+				party.save()
+				if party_type == "Supplier":
+					invoice = make_purchase_invoice(
+						supplier=party.name,
+						currency="USD",
+						conversion_rate=80,
+					)
+				else:
+					invoice = create_sales_invoice(
+						customer=party.name,
+						currency="USD",
+						conversion_rate=80,
+						debit_to=get_party_account(party_type, party.name, company.name),
+					)
+				self.assertEqual(
+					invoice.get("credit_to" if party_type == "Supplier" else "debit_to"), party_account
+				)
+				self.assertEqual(get_party_gle_currency(party_type, party.name, company.name), "USD")
+				self.assertEqual(get_party_gle_account(party_type, party.name, company.name), party_account)
+				# the advance account's currency differs from the USD rows the invoice posted
+				later_payment = make_advance(party_type, party.name, advance_account)
+				self.assertEqual(get_party_gle_currency(party_type, party.name, company.name), "USD")
+				party.accounts[0].account = "Creditors - _TC" if party_type == "Supplier" else "Debtors - _TC"
+				with self.assertRaises(InvalidAccountCurrency):
+					party.save()
+				invoice.cancel()
+				later_payment.cancel()
+				payment.cancel()
+
+	def test_party_account_ignores_same_root_advance_account(self):
+		company = frappe.get_doc("Company", "_Test Company")
+		company.book_advance_payments_in_separate_party_account = 1
+		company.save()
+		advance_account = create_account(
+			account_name="_Test Same Root Advance",
+			parent_account="Current Assets - _TC",
+			account_type="Receivable",
+			company=company.name,
+		)
+		group = frappe.get_doc(
+			{
+				"doctype": "Customer Group",
+				"customer_group_name": "_Test Same Root Advance Group",
+				"parent_customer_group": "All Customer Groups",
+				"accounts": [{"company": company.name, "advance_account": advance_account}],
+			}
+		).insert()
+
+		def make_group_customer(party_account=None):
+			customer = frappe.get_doc("Customer", make_customer(frappe.generate_hash(length=10)))
+			customer.customer_group = group.name
+			if party_account:
+				customer.default_currency = "USD"
+				customer.append("accounts", {"company": company.name, "account": party_account})
+			customer.save()
+			return customer
+
+		def receive_advance(customer, paid_from):
+			payment = create_payment_entry(
+				party_type="Customer",
+				party=customer.name,
+				payment_type="Receive",
+				paid_from=paid_from,
+				paid_to="_Test Cash - _TC",
+			)
+			payment.insert()
+			payment.submit()
+
+		party_account = "_Test Receivable USD - _TC"
+		customer = make_group_customer(party_account)
+		receive_advance(customer, advance_account)
+		self.assertIsNone(get_party_gle_currency("Customer", customer.name, company.name))
+		self.assertEqual(
+			get_party_account("Customer", customer.name, company.name, include_advance=True),
+			[party_account, advance_account],
+		)
+		customer.save()
+
+		# postings still count when the advance account is the party account itself
+		group.accounts[0].account = advance_account
+		group.save()
+		customer = make_group_customer()
+		receive_advance(customer, advance_account)
+		self.assertEqual(get_party_gle_account("Customer", customer.name, company.name), advance_account)
+		self.assertEqual(get_party_gle_currency("Customer", customer.name, company.name), "INR")
+
+	def test_return_of_invoice_posted_to_separate_advance_account(self):
+		from erpnext.controllers.sales_and_purchase_return import make_return_doc
+
+		company = frappe.get_doc("Company", "_Test Company")
+		company.book_advance_payments_in_separate_party_account = 1
+		company.default_advance_paid_account = create_account(
+			account_name="_Test Supplier Advance Posted Invoice",
+			parent_account="Current Assets - _TC",
+			account_type="Payable",
+			company=company.name,
+		)
+		company.save()
+		supplier = create_supplier(default_currency="USD", party_account="_Test Payable USD - _TC")
+		payment = create_payment_entry(
+			party_type="Supplier",
+			party=supplier.name,
+			payment_type="Pay",
+			paid_from="_Test Cash - _TC",
+			paid_to=company.default_advance_paid_account,
+		)
+		payment.insert()
+		payment.submit()
+
+		# the account the party lookup chose before advance rows were ignored
+		invoice = make_purchase_invoice(
+			supplier=supplier.name, currency="USD", conversion_rate=80, do_not_save=True
+		)
+		invoice.credit_to = company.default_advance_paid_account
+		invoice.insert()
+		invoice.submit()
+		self.assertIsNone(get_party_gle_currency("Supplier", supplier.name, company.name))
+
+		debit_note = make_return_doc("Purchase Invoice", invoice.name)
+		debit_note.submit()
+		self.assertEqual(debit_note.credit_to, company.default_advance_paid_account)
 
 	def test_advance_as_liability_against_order(self):
 		from erpnext.buying.doctype.purchase_order.mapper import (
