@@ -22,7 +22,8 @@ erpnext.PointOfSale.Controller = class {
 				// assuming only one opening voucher is available for the current user
 				this.prepare_app_defaults(r.message[0]);
 			} else if (await this.get_invoice_doctype()) {
-				this.create_opening_voucher();
+				// the user may have left the POS while the checks above were running
+				if (frappe.get_route_str() === "point-of-sale") this.create_opening_voucher();
 			}
 		});
 	}
