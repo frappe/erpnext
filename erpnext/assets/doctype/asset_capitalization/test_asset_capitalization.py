@@ -436,6 +436,57 @@ class TestAssetCapitalization(ERPNextTestSuite):
 		rates = [d.valuation_rate for d in asset_capitalization.stock_items]
 		self.assertEqual(rates, [100, 200])
 
+	def test_grouped_serial_no_rows_split_fifo_rate_without_serial_no_wise_valuation(self):
+		from erpnext.stock.doctype.warehouse.test_warehouse import create_warehouse
+		from erpnext.stock.serial_batch_bundle.bundle_entries import get_serial_nos
+
+		company = "_Test Company"
+		warehouse = create_warehouse("_Test Warehouse for Grouped Serial FIFO Rows", company=company)
+		item = create_item(
+			"_Test Grouped Serial FIFO Rows Item", is_stock_item=1, is_fixed_asset=0, is_purchase_item=1
+		)
+		item.update(
+			{
+				"valuation_method": "FIFO",
+				"has_serial_no": 1,
+				"serial_no_series": "GSFR-.####",
+				"use_serial_no_wise_valuation": 0,
+			}
+		)
+		item.save()
+		target_asset = create_asset(asset_type="Composite Asset", warehouse="Stores - _TC")
+
+		serial_nos = []
+		for rate in (100, 500):
+			receipt = make_purchase_receipt(
+				item_code=item.item_code, qty=2, rate=rate, company=company, warehouse=warehouse
+			)
+			names = get_serial_nos(receipt.items[0].serial_and_batch_bundle)
+			serial_nos.append(
+				"\n".join(frappe.db.get_value("Serial No", name, "serial_no") for name in names)
+			)
+
+		with self.change_settings("Stock Settings", {"use_serial_batch_fields": 1}):
+			asset_capitalization = frappe.new_doc("Asset Capitalization")
+			asset_capitalization.company = company
+			asset_capitalization.target_asset = target_asset.name
+			asset_capitalization.target_item_code = target_asset.item_code
+			for serial_no in serial_nos:
+				asset_capitalization.append(
+					"stock_items",
+					{
+						"item_code": item.item_code,
+						"warehouse": warehouse,
+						"stock_qty": 2,
+						"serial_no": serial_no,
+						"use_serial_batch_fields": 1,
+					},
+				)
+			asset_capitalization.insert()
+
+		self.assertEqual([d.valuation_rate for d in asset_capitalization.stock_items], [100, 500])
+		self.assertEqual(asset_capitalization.stock_items_total, 1200)
+
 	def test_rebuilding_gl_entries_does_not_dispose_the_consumed_asset_again(self):
 		consumed_asset = create_depreciation_asset(submit=1, total_number_of_depreciations=10)
 		target_asset = create_asset(asset_type="Composite Asset", warehouse="Stores - _TC")
