@@ -725,7 +725,19 @@ class SalesOrder(SellingController):
 		self.db_set("per_picked", flt(per_picked), update_modified=False)
 
 	def update_billing_percentage(self, update_modified=True):
-		StatusService(self).update_billing_percentage(update_modified)
+		self._update_percent_field(
+			{
+				"target_dt": "Sales Order Item",
+				"target_parent_dt": "Sales Order",
+				"target_parent_field": "per_billed",
+				"target_ref_field": "amount",
+				"target_field": "billed_amt",
+				"status_field": "billing_status",
+				"keyword": "Billed",
+				"name": self.name,
+			},
+			update_modified,
+		)
 
 	def set_indicator(self):
 		"""Set indicator for portal"""
