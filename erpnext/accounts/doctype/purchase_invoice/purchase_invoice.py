@@ -56,6 +56,7 @@ from erpnext.projects.doctype.project.project import update_purchase_cost
 from erpnext.stock.doctype.purchase_receipt.purchase_receipt import (
 	get_billed_amount_against_po,
 	get_billed_amount_against_pr,
+	get_billed_qty_amount_against_purchase_receipt,
 	get_purchase_receipts_against_po_details,
 	set_qty_and_amount_net_of_returns,
 	update_billed_amount_based_on_po,
@@ -318,7 +319,18 @@ class PurchaseInvoice(BuyingController):
 		self.set_against_expense_account()
 		self.validate_write_off_account()
 		self.validate_write_off_cost_center()
-		self.validate_multiple_billing("Purchase Receipt", "pr_detail", "amount")
+		buying_settings = frappe.get_cached_doc("Buying Settings")
+		if not buying_settings.set_landed_cost_based_on_purchase_invoice_rate:
+			self.validate_multiple_billing("Purchase Receipt", "pr_detail", "amount")
+		elif not self.is_return or self.update_billed_amount_in_purchase_receipt:
+			self.validate_multiple_billing(
+				"Purchase Receipt",
+				"pr_detail",
+				"qty",
+				reference_field="received_qty"
+				if buying_settings.bill_for_rejected_quantity_in_purchase_invoice
+				else "qty",
+			)
 		self.set_status()
 		self.validate_purchase_receipt_if_update_stock()
 		self.validate_exchange_rate_with_purchase_receipt()
@@ -2205,6 +2217,14 @@ class PurchaseInvoice(BuyingController):
 		for pr in receipts - updated_pr:
 			pr_doc = frappe.get_lazy_doc("Purchase Receipt", pr)
 			update_billing_percentage(pr_doc, update_modified=update_modified)
+
+	def get_already_billed_amount(self, reference_names, item_ref_dn, based_on):
+		"""Qty billing counts each receipt row's invoiced qty the way the receipt's billing status does."""
+		if based_on != "qty":
+			return super().get_already_billed_amount(reference_names, item_ref_dn, based_on)
+
+		billed = get_billed_qty_amount_against_purchase_receipt(reference_names, billing_only=True)
+		return frappe._dict((pr_detail, row["qty"]) for pr_detail, row in billed.items())
 
 	def get_pr_details_billed_amt(self):
 		# Get billed amount based on purchase receipt item reference (pr_detail) in purchase invoice
