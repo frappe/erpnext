@@ -587,8 +587,13 @@ def get_billed_qty_amount_against_purchase_receipt(pr_names: list) -> dict:
 	debit_note_qty = {row.pr_detail: flt(row.debit_note_qty) for row in invoice_data if row.debit_note_qty}
 	if debit_note_qty:
 		returned_qty = get_returned_qty_left_for_invoice_debit_notes(list(debit_note_qty))
+		qty_precision = frappe.get_precision("Purchase Receipt Item", "qty")
 		for pr_detail, qty in debit_note_qty.items():
-			billed_qty_amt[pr_detail]["qty"] -= min(qty, flt(returned_qty.get(pr_detail)))
+			billed = billed_qty_amt[pr_detail]
+			billed["qty"] -= min(qty, flt(returned_qty.get(pr_detail)))
+			# drop float residue, keep every other qty exact
+			if not flt(billed["qty"], qty_precision):
+				billed["qty"] = 0
 
 	return billed_qty_amt
 
