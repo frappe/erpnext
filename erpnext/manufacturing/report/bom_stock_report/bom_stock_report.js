@@ -30,11 +30,10 @@ frappe.query_reports["BOM Stock Report"] = {
 		value = default_formatter(value, row, column, data);
 
 		if (column.id == "item") {
-			if (data["in_stock_qty"] >= data["required_qty"]) {
-				value = `<a style='color:green' href="/app/item/${data["item"]}" data-doctype="Item">${data["item"]}</a>`;
-			} else {
-				value = `<a style='color:red' href="/app/item/${data["item"]}" data-doctype="Item">${data["item"]}</a>`;
-			}
+			const color = data["in_stock_qty"] >= data["required_qty"] ? "green" : "red";
+			const route = frappe.utils.get_form_link("Item", data["item"]);
+			const item_code = frappe.utils.escape_html(data["item"]);
+			value = `<a style="color: ${color}" href="${route}" data-doctype="Item">${item_code}</a>`;
 		}
 		return value;
 	},
