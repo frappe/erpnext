@@ -2,7 +2,6 @@
 # License: GNU General Public License v3. See license.txt
 
 import json
-from math import trunc
 
 import frappe
 from frappe import _
@@ -34,6 +33,16 @@ def get_invoiced_qty_map(purchase_receipt: str) -> dict:
 	).run(as_list=1)
 
 	return frappe._dict(query) if query else frappe._dict()
+
+
+def get_whole_units(qty: float, conversion_factor: float) -> int:
+	"""Whole units in qty, checked in stock UOM so float noise never rounds a real fraction up."""
+	precision = frappe.get_precision("Purchase Receipt Item", "stock_qty")
+	whole_units = round(qty)
+	if flt(whole_units * conversion_factor, precision) > flt(qty * conversion_factor, precision):
+		whole_units -= 1
+
+	return whole_units
 
 
 @frappe.whitelist()
@@ -101,8 +110,8 @@ def make_purchase_invoice(
 				returned_qty = 0
 
 		# a return in a smaller UOM can leave a fraction a whole-number UOM can't bill
-		if frappe.get_cached_value("UOM", item_row.uom, "must_be_whole_number"):
-			pending_qty = trunc(flt(pending_qty, 9))
+		if pending_qty > 0 and frappe.get_cached_value("UOM", item_row.uom, "must_be_whole_number"):
+			pending_qty = get_whole_units(pending_qty, item_row.conversion_factor)
 
 		return pending_qty, returned_qty
 
