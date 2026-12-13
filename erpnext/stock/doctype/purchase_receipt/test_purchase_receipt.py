@@ -541,7 +541,7 @@ class TestPurchaseReceipt(ERPNextTestSuite):
 	def test_returned_qty_is_counted_in_the_receipt_row_uom(self):
 		"""A return of 10 Nos of a row bought as 10 Box of 10 Nos returns 1 Box, leaving 9 Box to invoice."""
 		from erpnext.controllers.sales_and_purchase_return import make_return_doc
-		from erpnext.stock.doctype.purchase_receipt.services.billing_status import get_item_wise_returned_qty
+		from erpnext.stock.doctype.purchase_receipt.purchase_receipt import get_returned_qty_of_rows
 
 		item = make_item(
 			"_Test Item Returned In Stock UOM",
@@ -553,7 +553,7 @@ class TestPurchaseReceipt(ERPNextTestSuite):
 		pr_return.items[0].update({"qty": -10, "received_qty": -10, "uom": "Nos", "conversion_factor": 1})
 		pr_return.submit()
 
-		self.assertEqual(get_item_wise_returned_qty([pr.items[0].name]), {pr.items[0].name: 1})
+		self.assertEqual(get_returned_qty_of_rows([pr.items[0].name]), {pr.items[0].name: 1})
 		self.assertEqual(make_purchase_invoice(pr.name).items[0].qty, 9)
 
 	@ERPNextTestSuite.change_settings(
@@ -578,7 +578,7 @@ class TestPurchaseReceipt(ERPNextTestSuite):
 	def test_debit_notes_on_a_return_in_another_uom_count_in_the_receipt_row_uom(self):
 		"""1 Box returned as 10 Nos: 5 Nos invoiced on the return leaves 0.5 Box for a debit note on the invoice."""
 		from erpnext.controllers.sales_and_purchase_return import make_return_doc
-		from erpnext.stock.doctype.purchase_receipt.services.billing_status import (
+		from erpnext.stock.doctype.purchase_receipt.purchase_receipt import (
 			get_billed_qty_amount_against_purchase_receipt,
 		)
 
@@ -610,7 +610,7 @@ class TestPurchaseReceipt(ERPNextTestSuite):
 	def test_debit_notes_leave_no_float_residue_in_billed_qty(self):
 		"""0.2 Box invoiced and fully debited, with 0.3 Box returned and 0.1 invoiced on it, bills exactly 0."""
 		from erpnext.controllers.sales_and_purchase_return import make_return_doc
-		from erpnext.stock.doctype.purchase_receipt.services.billing_status import (
+		from erpnext.stock.doctype.purchase_receipt.purchase_receipt import (
 			get_billed_qty_amount_against_purchase_receipt,
 		)
 
@@ -644,7 +644,7 @@ class TestPurchaseReceipt(ERPNextTestSuite):
 	def test_debit_notes_keep_a_billed_qty_below_qty_precision(self):
 		"""999 Nos returned of 1 Box of 1000 Nos, with the invoice fully debited, still bills 0.001 Box."""
 		from erpnext.controllers.sales_and_purchase_return import make_return_doc
-		from erpnext.stock.doctype.purchase_receipt.services.billing_status import (
+		from erpnext.stock.doctype.purchase_receipt.purchase_receipt import (
 			get_billed_qty_amount_against_purchase_receipt,
 		)
 
