@@ -124,6 +124,38 @@ class TestJobCard(FrappeTestCase):
 		job_card.save()
 		self.assertEqual((job_card.actual_start_date, job_card.actual_end_date), (None, None))
 
+	def test_calendar_job_details_follow_job_card_permissions(self):
+		from frappe.core.doctype.user_permission.test_user_permission import create_user
+
+		from erpnext.manufacturing.doctype.job_card.job_card import get_job_details
+
+		work_orders, job_cards = [], []
+		for day in ("2031-03-10", "2031-03-12"):
+			work_order = make_wo_order_test_record(item="_Test FG Item 2", qty=2)
+			job_card = frappe.get_last_doc("Job Card", {"work_order": work_order.name})
+			job_card.append("time_logs", {"from_time": f"{day} 08:00:00", "to_time": f"{day} 09:00:00"})
+			job_card.save()
+			work_orders.append(work_order.name)
+			job_cards.append(job_card.name)
+
+		website_user = create_user("job-card-calendar-website-user@example.com", "Customer").name
+		shared_user = create_user("job-card-calendar-accounts-user@example.com", "Accounts User").name
+		reader = create_user("job-card-calendar-reader@example.com", "Manufacturing User").name
+		frappe.share.add("Job Card", job_cards[0], shared_user)
+		self.addCleanup(frappe.set_user, "Administrator")
+
+		def calendar_job_cards(user, filters=None):
+			frappe.set_user(user)
+			events = get_job_details("2031-03-01", "2031-03-31", filters)
+			return [event["name"] for event in events if event["name"] in job_cards]
+
+		frappe.set_user(website_user)
+		self.assertRaises(frappe.PermissionError, get_job_details, "2031-03-01", "2031-03-31")
+		self.assertEqual(calendar_job_cards(shared_user), job_cards[:1])
+		self.assertCountEqual(calendar_job_cards(reader), job_cards)
+		filters = frappe.as_json([["Job Card", "work_order", "=", work_orders[1], False]])
+		self.assertEqual(calendar_job_cards(reader, filters), job_cards[1:])
+
 	def test_job_card_overlap(self):
 		wo2 = make_wo_order_test_record(item="_Test FG Item 2", qty=2)
 
