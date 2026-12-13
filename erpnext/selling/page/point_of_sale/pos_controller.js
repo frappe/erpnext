@@ -108,6 +108,13 @@ erpnext.PointOfSale.Controller = class {
 				dialog.hide();
 			},
 			primary_action_label: __("Submit"),
+			// the dialog stays static so it is not closed by accident, but the user can leave the POS
+			secondary_action_label: __("Go Back"),
+			secondary_action: () => {
+				dialog.hide();
+				const previous_route = frappe.get_prev_route();
+				frappe.set_route(...(previous_route.length ? previous_route : ["selling"]));
+			},
 		});
 		dialog.show();
 		const pos_profile_query = () => {
