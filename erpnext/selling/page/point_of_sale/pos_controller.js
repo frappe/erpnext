@@ -118,8 +118,8 @@ erpnext.PointOfSale.Controller = class {
 			secondary_action_label: __("Go Back"),
 			secondary_action: () => {
 				dialog.hide();
-				const previous_route = frappe.get_prev_route();
-				frappe.set_route(...(previous_route.length ? previous_route : ["selling"]));
+				if (frappe.get_prev_route().length) window.history.back();
+				else frappe.set_route("selling");
 			},
 		});
 		dialog.show();
