@@ -1447,7 +1447,11 @@ def get_billed_qty_amount_against_purchase_receipt(pr_names: list, billing_only:
 	if debit_note_qty:
 		returned_qty = get_returned_qty_left_for_invoice_debit_notes(list(debit_note_qty))
 		for pr_detail, qty in debit_note_qty.items():
-			billed_qty_amt[pr_detail]["qty"] -= min(qty, flt(returned_qty.get(pr_detail)))
+			billed = billed_qty_amt[pr_detail]
+			billed["qty"] -= min(qty, flt(returned_qty.get(pr_detail)))
+			# drop float residue, keep every other qty exact
+			if not flt(billed["qty"], 9):
+				billed["qty"] = 0
 
 	return billed_qty_amt
 
@@ -1464,6 +1468,7 @@ def is_invoice_debit_note(invoice, invoice_item):
 def get_returned_qty_left_for_invoice_debit_notes(pr_names):
 	receipt = frappe.qb.DocType("Purchase Receipt")
 	return_item = frappe.qb.DocType("Purchase Receipt Item")
+	receipt_item = frappe.qb.DocType("Purchase Receipt Item").as_("receipt_item")
 	invoice_item = frappe.qb.DocType("Purchase Invoice Item")
 	billed_on_returns = frappe._dict(
 		frappe.qb.from_(invoice_item)
@@ -1471,7 +1476,13 @@ def get_returned_qty_left_for_invoice_debit_notes(pr_names):
 		.on(return_item.name == invoice_item.pr_detail)
 		.inner_join(receipt)
 		.on(receipt.name == return_item.parent)
-		.select(return_item.purchase_receipt_item, fn.Sum(fn.Abs(invoice_item.qty)))
+		.inner_join(receipt_item)
+		.on(receipt_item.name == return_item.purchase_receipt_item)
+		.select(
+			return_item.purchase_receipt_item,
+			fn.Sum(fn.Abs(invoice_item.qty) * invoice_item.conversion_factor)
+			/ receipt_item.conversion_factor,
+		)
 		.where(
 			(return_item.purchase_receipt_item.isin(pr_names))
 			& (receipt.is_return == 1)
@@ -1479,7 +1490,7 @@ def get_returned_qty_left_for_invoice_debit_notes(pr_names):
 			& (return_item.return_qty_from_rejected_warehouse == 0)
 			& (invoice_item.docstatus == 1)
 		)
-		.groupby(return_item.purchase_receipt_item)
+		.groupby(return_item.purchase_receipt_item, receipt_item.conversion_factor)
 		.run()
 	)
 
@@ -1590,25 +1601,32 @@ def get_item_wise_returned_qty(pr_doc):
 
 
 def get_returned_qty_of_rows(items):
+	"""Qty returned per Purchase Receipt Item, in the receipt row's UOM."""
 	if not items:
 		return frappe._dict()
 
+	receipt = frappe.qb.DocType("Purchase Receipt")
+	return_item = frappe.qb.DocType("Purchase Receipt Item")
+	receipt_item = frappe.qb.DocType("Purchase Receipt Item").as_("receipt_item")
+
 	return frappe._dict(
-		frappe.get_all(
-			"Purchase Receipt",
-			fields=[
-				"`tabPurchase Receipt Item`.purchase_receipt_item",
-				"sum(abs(`tabPurchase Receipt Item`.qty)) as qty",
-			],
-			filters=[
-				["Purchase Receipt", "docstatus", "=", 1],
-				["Purchase Receipt", "is_return", "=", 1],
-				["Purchase Receipt Item", "purchase_receipt_item", "in", items],
-				["Purchase Receipt Item", "return_qty_from_rejected_warehouse", "=", 0],
-			],
-			group_by="`tabPurchase Receipt Item`.purchase_receipt_item",
-			as_list=1,
+		frappe.qb.from_(return_item)
+		.inner_join(receipt)
+		.on(receipt.name == return_item.parent)
+		.inner_join(receipt_item)
+		.on(receipt_item.name == return_item.purchase_receipt_item)
+		.select(
+			return_item.purchase_receipt_item,
+			fn.Sum(fn.Abs(return_item.qty) * return_item.conversion_factor) / receipt_item.conversion_factor,
 		)
+		.where(
+			(receipt.docstatus == 1)
+			& (receipt.is_return == 1)
+			& (return_item.purchase_receipt_item.isin(items))
+			& (return_item.return_qty_from_rejected_warehouse == 0)
+		)
+		.groupby(return_item.purchase_receipt_item, receipt_item.conversion_factor)
+		.run()
 	)
 
 
@@ -1625,7 +1643,7 @@ def make_purchase_invoice(source_name, target_doc=None, args=None):
 	if doc.status == "Closed":
 		frappe.throw(_("Purchase Receipt {0} is closed and cannot be invoiced").format(frappe.bold(doc.name)))
 
-	returned_qty_map = get_returned_qty_map(source_name)
+	returned_qty_map = get_item_wise_returned_qty(doc)
 	invoiced_qty_map = get_invoiced_qty_map(source_name)
 	for ref, qty in get_qty_already_mapped(target_doc, "pr_detail").items():
 		invoiced_qty_map[ref] = invoiced_qty_map.get(ref, 0) + qty
@@ -1740,30 +1758,6 @@ def get_invoiced_qty_map(purchase_receipt):
 		invoiced_qty_map[pr_detail] += qty
 
 	return invoiced_qty_map
-
-
-def get_returned_qty_map(purchase_receipt):
-	"""returns a map: {pr_detail: returned_qty}"""
-
-	pr = frappe.qb.DocType("Purchase Receipt")
-	pr_item = frappe.qb.DocType("Purchase Receipt Item")
-
-	query = (
-		frappe.qb.from_(pr)
-		.inner_join(pr_item)
-		.on(pr.name == pr_item.parent)
-		.select(pr_item.purchase_receipt_item, Sum(Abs(pr_item.qty)).as_("qty"))
-		.where(
-			(pr.docstatus == 1)
-			& (pr.is_return == 1)
-			& (pr.return_against == purchase_receipt)
-			& (pr_item.purchase_receipt_item.isnotnull())
-			& (pr_item.return_qty_from_rejected_warehouse == 0)
-		)
-		.groupby(pr_item.purchase_receipt_item)
-	).run(as_list=1)
-
-	return frappe._dict(query) if query else frappe._dict()
 
 
 @frappe.whitelist()
