@@ -754,6 +754,9 @@ class SalesOrder(SellingController):
 	def update_picking_status(self):
 		StatusService(self).update_picking_status()
 
+	def update_billing_percentage(self, update_modified=True):
+		StatusService(self).update_billing_percentage(update_modified)
+
 	def set_indicator(self):
 		"""Set indicator for portal"""
 		StatusService(self).set_indicator()
