@@ -2,6 +2,7 @@
 # License: GNU General Public License v3. See license.txt
 
 import json
+from math import trunc
 
 import frappe
 from frappe import _
@@ -98,6 +99,10 @@ def make_purchase_invoice(
 			else:
 				pending_qty -= returned_qty
 				returned_qty = 0
+
+		# a return in a smaller UOM can leave a fraction a whole-number UOM can't bill
+		if frappe.get_cached_value("UOM", item_row.uom, "must_be_whole_number"):
+			pending_qty = trunc(flt(pending_qty, 9))
 
 		return pending_qty, returned_qty
 
