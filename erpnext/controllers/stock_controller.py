@@ -11,7 +11,16 @@ from frappe.model.utils.mask import mask_dict_results
 from frappe.query_builder import Case, Criterion, Order, Tuple
 from frappe.query_builder.functions import Count, Max, Min, Sum
 from frappe.query_builder.terms import ParameterizedValueWrapper
-from frappe.utils import cint, cstr, flt, format_datetime, get_datetime, get_link_to_form, getdate
+from frappe.utils import (
+	cint,
+	cstr,
+	flt,
+	format_datetime,
+	get_datetime,
+	get_link_to_form,
+	getdate,
+	now_datetime,
+)
 
 import erpnext
 from erpnext.accounts.general_ledger import (
@@ -1822,25 +1831,16 @@ class StockController(AccountsController):
 		self.validate_reserved_batches()
 
 	def validate_reserved_batches(self):
+		from erpnext.stock.utils import get_combine_datetime
+
 		if not frappe.db.get_single_value("Stock Settings", "enable_stock_reservation"):
 			return
 
 		if self.doctype not in ["Delivery Note", "Sales Invoice", "Stock Entry", "Stock Reconciliation"]:
 			return
 
-		batches = frappe.get_all(
-			"Serial and Batch Entry",
-			filters={
-				"voucher_type": self.doctype,
-				"voucher_no": self.name,
-				"docstatus": 1,
-				"batch_no": ("is", "set"),
-				"qty": ("<", 0),
-			},
-			pluck="batch_no",
-		)
-
-		if not batches:
+		outward_keys = self.get_outward_batch_keys()
+		if not outward_keys:
 			return
 
 		reference_fields = {
@@ -1857,28 +1857,24 @@ class StockController(AccountsController):
 
 		outstanding_qty = defaultdict(float)
 		reservations = defaultdict(list)
-		for row in self.get_reserved_batches(batches):
-			if row.voucher_no in own_vouchers:
+		for row in self.get_reserved_batches([batch_no for batch_no, warehouse in outward_keys]):
+			key = (row.batch_no, row.warehouse)
+			if row.voucher_no in own_vouchers or key not in outward_keys:
 				continue
 
-			key = (row.batch_no, row.warehouse)
 			outstanding = flt(row.qty) - flt(row.delivered_qty)
 			outstanding_qty[key] += outstanding
 			if outstanding > 0:
 				reservations[key].append(row)
 
 		precision = frappe.get_precision("Serial and Batch Entry", "qty")
+		# Reservations are current, so check from now, or from the voucher's time if it is later.
+		from_datetime = max(get_combine_datetime(self.posting_date, self.posting_time), now_datetime())
 		for (batch_no, warehouse), reserved_qty in outstanding_qty.items():
 			if flt(reserved_qty, precision) <= 0:
 				continue
 
-			batch_qty = get_batch_qty_for_stock(
-				batch_no,
-				warehouse,
-				posting_date=self.posting_date,
-				posting_time=self.posting_time,
-				consider_negative_batches=True,
-			)
+			batch_qty = get_lowest_batch_qty_after(batch_no, warehouse, from_datetime)
 
 			if flt(batch_qty, precision) >= flt(reserved_qty, precision):
 				continue
@@ -1901,6 +1897,28 @@ class StockController(AccountsController):
 				),
 				title=_("Reserved Batch Conflict"),
 			)
+
+	def get_outward_batch_keys(self):
+		"""(batch, warehouse) pairs the voucher reduces, net of its inward entries."""
+		# Through the bundle: Serial and Batch Entry has no index on voucher_no.
+		bundle = frappe.qb.DocType("Serial and Batch Bundle")
+		entry = frappe.qb.DocType("Serial and Batch Entry")
+
+		return set(
+			frappe.qb.from_(bundle)
+			.join(entry)
+			.on((entry.parent == bundle.name) & (entry.parenttype == "Serial and Batch Bundle"))
+			.select(entry.batch_no, entry.warehouse)
+			.where(
+				(bundle.voucher_type == self.doctype)
+				& (bundle.voucher_no == self.name)
+				& (bundle.docstatus == 1)
+				& (entry.batch_no != "")
+			)
+			.groupby(entry.batch_no, entry.warehouse)
+			.having(Sum(entry.qty) < 0)
+			.run()
+		)
 
 	def get_reserved_batches(self, batches):
 		doctype = frappe.qb.DocType("Stock Reservation Entry")
@@ -3701,6 +3719,41 @@ def get_expenses_added_to_stock_accounts(item_code, company):
 			details[field] = frappe.get_cached_value("Company", company, field)
 
 	return details
+
+
+def get_lowest_batch_qty_after(batch_no, warehouse, from_datetime):
+	"""Lowest qty of the batch at `from_datetime` and after each later voucher."""
+	qty = lowest_qty = get_batch_qty_for_stock(
+		batch_no,
+		warehouse,
+		posting_datetime=from_datetime,
+		consider_negative_batches=True,
+		do_not_check_future_batches=True,
+	)
+
+	sle = frappe.qb.DocType("Stock Ledger Entry")
+	entry = frappe.qb.DocType("Serial and Batch Entry")
+	future_qtys = (
+		frappe.qb.from_(sle)
+		.join(entry)
+		.on(sle.serial_and_batch_bundle == entry.parent)
+		.select(Sum(entry.qty))
+		.where(
+			(sle.is_cancelled == 0)
+			& (sle.posting_datetime > from_datetime)
+			& (sle.warehouse == warehouse)
+			& (entry.batch_no == batch_no)
+		)
+		.groupby(sle.posting_datetime, sle.voucher_type, sle.voucher_no)
+		.orderby(sle.posting_datetime)
+		.orderby(Min(sle.creation))
+	).run(pluck=True)
+
+	for future_qty in future_qtys:
+		qty += future_qty
+		lowest_qty = min(lowest_qty, qty)
+
+	return lowest_qty
 
 
 def get_unusable_outward_bundle_batches(bundles, posting_date):
