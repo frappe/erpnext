@@ -1175,7 +1175,7 @@ class TestPurchaseReceipt(FrappeTestCase):
 		self.assertIn(f"Rate must be same as Purchase Order: {po.name}", str(error.exception))
 		self.assertNotIn(" / ", str(error.exception))
 
-	@ERPNextTestSuite.change_settings(
+	@change_settings(
 		"Buying Settings", {"maintain_same_rate": 0, "set_landed_cost_based_on_purchase_invoice_rate": 1}
 	)
 	def test_per_billed_by_qty_when_landed_cost_follows_invoice_rate(self):
@@ -1189,7 +1189,7 @@ class TestPurchaseReceipt(FrappeTestCase):
 		self.assertEqual(pr.per_billed, 25)
 		self.assertEqual(pr.status, "Partly Billed")
 
-	@ERPNextTestSuite.change_settings(
+	@change_settings(
 		"Buying Settings", {"maintain_same_rate": 0, "set_landed_cost_based_on_purchase_invoice_rate": 1}
 	)
 	def test_po_invoice_qty_spread_fifo_when_landed_cost_follows_invoice_rate(self):
@@ -1205,7 +1205,7 @@ class TestPurchaseReceipt(FrappeTestCase):
 		self.assertEqual(receipts[0].per_billed, 100)
 		self.assertEqual(receipts[1].per_billed, 25)
 
-	@ERPNextTestSuite.change_settings(
+	@change_settings(
 		"Buying Settings",
 		{
 			"maintain_same_rate": 0,
@@ -1228,7 +1228,7 @@ class TestPurchaseReceipt(FrappeTestCase):
 		self.assertEqual(receipts[0].per_billed, 0)
 		self.assertEqual(receipts[1].per_billed, 100)
 
-	@ERPNextTestSuite.change_settings(
+	@change_settings(
 		"Buying Settings",
 		{
 			"maintain_same_rate": 0,
@@ -1257,7 +1257,7 @@ class TestPurchaseReceipt(FrappeTestCase):
 		pr.reload()
 		self.assertEqual(pr.per_billed, 100)
 
-	@ERPNextTestSuite.change_settings(
+	@change_settings(
 		"Buying Settings", {"maintain_same_rate": 0, "set_landed_cost_based_on_purchase_invoice_rate": 1}
 	)
 	def test_zero_rate_receipt_billed_by_qty(self):
@@ -1269,7 +1269,7 @@ class TestPurchaseReceipt(FrappeTestCase):
 		pr.reload()
 		self.assertEqual(pr.per_billed, 100)
 
-	@ERPNextTestSuite.change_settings(
+	@change_settings(
 		"Buying Settings",
 		{
 			"maintain_same_rate": 0,
@@ -1299,7 +1299,7 @@ class TestPurchaseReceipt(FrappeTestCase):
 		pr.reload()
 		self.assertEqual(pr.per_billed, 100)
 
-	@ERPNextTestSuite.change_settings(
+	@change_settings(
 		"Buying Settings", {"maintain_same_rate": 0, "set_landed_cost_based_on_purchase_invoice_rate": 1}
 	)
 	def test_non_updating_debit_note_kept_out_of_qty_billing(self):
@@ -1322,7 +1322,7 @@ class TestPurchaseReceipt(FrappeTestCase):
 		pr.reload()
 		self.assertEqual(pr.per_billed, 100)
 
-	@ERPNextTestSuite.change_settings(
+	@change_settings(
 		"Buying Settings", {"maintain_same_rate": 0, "set_landed_cost_based_on_purchase_invoice_rate": 1}
 	)
 	def test_non_updating_debit_note_kept_in_landed_cost(self):
@@ -1346,7 +1346,7 @@ class TestPurchaseReceipt(FrappeTestCase):
 		pr.reload()
 		self.assertEqual(pr.items[0].amount_difference_with_purchase_invoice, -20)
 
-	@ERPNextTestSuite.change_settings(
+	@change_settings(
 		"Buying Settings",
 		{
 			"maintain_same_rate": 0,
@@ -1372,7 +1372,7 @@ class TestPurchaseReceipt(FrappeTestCase):
 		pr_return.reload()
 		self.assertEqual(pr_return.per_billed, 50)
 
-	@ERPNextTestSuite.change_settings(
+	@change_settings(
 		"Buying Settings",
 		{
 			"maintain_same_rate": 0,
@@ -1391,7 +1391,7 @@ class TestPurchaseReceipt(FrappeTestCase):
 		pr_return.reload()
 		self.assertEqual(pr_return.per_billed, 100)
 
-	@ERPNextTestSuite.change_settings(
+	@change_settings(
 		"Buying Settings", {"maintain_same_rate": 0, "set_landed_cost_based_on_purchase_invoice_rate": 1}
 	)
 	def test_non_updating_order_debit_note_kept_out_of_invoice_split(self):

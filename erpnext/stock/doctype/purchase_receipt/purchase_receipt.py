@@ -1129,11 +1129,8 @@ def get_purchase_receipts_against_po_details(po_details):
 		.on(purchase_receipt.name == purchase_receipt_item.parent)
 		.select(
 			purchase_receipt_item.name,
-<<<<<<< HEAD
-=======
 			purchase_receipt_item.qty,
 			purchase_receipt_item.rejected_qty,
->>>>>>> ef01e5f (fix(stock): bill purchase receipts by qty when landed cost follows invoice rate)
 			purchase_receipt_item.parent,
 			purchase_receipt_item.amount,
 			purchase_receipt_item.rate,
@@ -1198,10 +1195,6 @@ def get_billed_amount_against_po(po_items):
 
 def update_billing_percentage(pr_doc, update_modified=True, adjust_incoming_rate=False):
 	buying_settings = frappe.get_single("Buying Settings")
-<<<<<<< HEAD
-	over_billing_allowance = frappe.db.get_single_value("Accounts Settings", "over_billing_allowance")
-	role_allowed_to_over_bill = frappe.db.get_single_value("Accounts Settings", "role_allowed_to_over_bill")
-=======
 	bill_for_rejected = buying_settings.bill_for_rejected_quantity_in_purchase_invoice
 	items = pr_doc.items
 
@@ -1222,10 +1215,8 @@ def update_billing_percentage(pr_doc, update_modified=True, adjust_incoming_rate
 
 
 def get_percent_billed_by_amount(pr_doc, items: list, bill_for_rejected: bool) -> float:
-	over_billing_allowance, role_allowed_to_over_bill = frappe.get_single_value(
-		"Accounts Settings", ["over_billing_allowance", "role_allowed_to_over_bill"]
-	)
->>>>>>> ef01e5f (fix(stock): bill purchase receipts by qty when landed cost follows invoice rate)
+	over_billing_allowance = frappe.db.get_single_value("Accounts Settings", "over_billing_allowance")
+	role_allowed_to_over_bill = frappe.db.get_single_value("Accounts Settings", "role_allowed_to_over_bill")
 
 	total_amount, total_billed_amount = 0, 0
 	item_wise_returned_qty = get_item_wise_returned_qty(pr_doc)
