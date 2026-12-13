@@ -263,14 +263,17 @@ const PaymentEntryForm = ({ selectedTransaction, selectedBankAccount }: { select
 
     const isWithdrawal = (selectedTransaction.withdrawal && selectedTransaction.withdrawal > 0) ? true : false
 
+    // A party from the rule wins; otherwise use the party already set on the bank transaction
+    const transactionParty = !rule?.party && selectedTransaction.party_type && selectedTransaction.party ? selectedTransaction : undefined
+
     const form = useForm<PaymentEntry>({
         defaultValues: {
             payment_type: isWithdrawal ? 'Pay' : 'Receive',
             bank_account: selectedTransaction.bank_account,
             company: selectedTransaction?.company,
             // If the money is paid, it's usually to a supplier. If it's received, it's usually from a customer
-            party_type: rule?.party_type ?? (isWithdrawal ? 'Supplier' : 'Customer'),
-            party: rule?.party ?? '',
+            party_type: transactionParty?.party_type ?? rule?.party_type ?? (isWithdrawal ? 'Supplier' : 'Customer'),
+            party: transactionParty?.party ?? rule?.party ?? '',
             // If the transaction is a withdrawal, set the paid from to the selected bank account
             paid_from: isWithdrawal ? selectedBankAccount.account : (rule?.account ?? ''),
             // If the transaction is a deposit, set the paid to to the selected bank account
@@ -305,7 +308,26 @@ const PaymentEntryForm = ({ selectedTransaction, selectedBankAccount }: { select
 
     const addToActionLog = useUpdateActionLog()
 
-    const { file: frappeFile } = useContext(FrappeContext) as FrappeConfig
+    const { file: frappeFile, call } = useContext(FrappeContext) as FrappeConfig
+
+    // Same lookup as picking the party by hand, which a prefilled default never triggers
+    useEffect(() => {
+        if (!transactionParty) return
+        const accountField = isWithdrawal ? 'paid_to' : 'paid_from'
+        call.get('erpnext.accounts.doctype.payment_entry.payment_entry.get_party_details', {
+            company: selectedTransaction.company,
+            party_type: transactionParty.party_type,
+            party: transactionParty.party,
+            date: today()
+        }).then((res) => {
+            form.setValue('party_name', res.message.party_name)
+            if (!form.getValues(accountField)) {
+                form.setValue(accountField, res.message.party_account)
+            }
+            setUnpaidInvoiceOpen(true)
+        })
+        // eslint-disable-next-line react-hooks/exhaustive-deps
+    }, [transactionParty?.party_type, transactionParty?.party])
 
     const [isUploading, setIsUploading] = useState(false)
     const { uploadProgress, startTracking, updateFileProgress, resetProgress } = useMultiFileUploadProgress()
