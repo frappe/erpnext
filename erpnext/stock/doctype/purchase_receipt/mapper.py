@@ -7,12 +7,13 @@ import frappe
 from frappe import _
 from frappe.model.document import Document
 from frappe.model.mapper import get_mapped_doc
-from frappe.query_builder.functions import Abs, Sum
+from frappe.query_builder.functions import Sum
 from frappe.utils import flt
 
 from erpnext.controllers.accounts_controller import merge_taxes
 from erpnext.controllers.mapper import get_qty_already_mapped
 from erpnext.stock.doctype.delivery_note.mapper import make_inter_company_transaction
+from erpnext.stock.doctype.purchase_receipt.services.billing_status import get_item_wise_returned_qty
 from erpnext.stock.serial_batch_bundle import (
 	SerialBatchCreation,
 	get_batches_from_bundle,
@@ -34,29 +35,6 @@ def get_invoiced_qty_map(purchase_receipt: str) -> dict:
 	return frappe._dict(query) if query else frappe._dict()
 
 
-def get_returned_qty_map(purchase_receipt: str) -> dict:
-	"""returns a map: {pr_detail: returned_qty}"""
-	pr = frappe.qb.DocType("Purchase Receipt")
-	pr_item = frappe.qb.DocType("Purchase Receipt Item")
-
-	query = (
-		frappe.qb.from_(pr)
-		.inner_join(pr_item)
-		.on(pr.name == pr_item.parent)
-		.select(pr_item.purchase_receipt_item, Sum(Abs(pr_item.qty)).as_("qty"))
-		.where(
-			(pr.docstatus == 1)
-			& (pr.is_return == 1)
-			& (pr.return_against == purchase_receipt)
-			& (pr_item.purchase_receipt_item.isnotnull())
-			& (pr_item.return_qty_from_rejected_warehouse == 0)
-		)
-		.groupby(pr_item.purchase_receipt_item)
-	).run(as_list=1)
-
-	return frappe._dict(query) if query else frappe._dict()
-
-
 @frappe.whitelist()
 def make_purchase_invoice(
 	source_name: str | None, target_doc: str | dict | Document | None = None, args: dict | str | None = None
@@ -71,7 +49,7 @@ def make_purchase_invoice(
 	if doc.status == "Closed":
 		frappe.throw(_("Purchase Receipt {0} is closed and cannot be invoiced").format(frappe.bold(doc.name)))
 
-	returned_qty_map = get_returned_qty_map(source_name)
+	returned_qty_map = get_item_wise_returned_qty([d.name for d in doc.items])
 	invoiced_qty_map = get_invoiced_qty_map(source_name)
 	for ref, qty in get_qty_already_mapped(target_doc, "pr_detail").items():
 		invoiced_qty_map[ref] = invoiced_qty_map.get(ref, 0) + qty
