@@ -569,6 +569,26 @@ class TestSalesOrder(ERPNextTestSuite):
 		so.reload()
 		self.assertEqual(so.status, "Completed")
 
+	def test_update_items_sets_billing_status(self):
+		so = make_sales_order(qty=10)
+		si = make_sales_invoice(so.name)
+		si.items[0].qty = 8
+		si.submit()
+
+		trans_item = [
+			{
+				"docname": so.items[0].name,
+				"item_code": so.items[0].item_code,
+				"qty": 8,
+				"rate": so.items[0].rate,
+			}
+		]
+		update_child_qty_rate("Sales Order", json.dumps(trans_item), so.name)
+
+		so.reload()
+		self.assertEqual(so.per_billed, 100)
+		self.assertEqual(so.billing_status, "Fully Billed")
+
 	def test_make_sales_invoice_for_pending_qty_with_item_billing_allowance(self):
 		item = make_item(
 			"_Test Over Billed Pending Qty Item",
