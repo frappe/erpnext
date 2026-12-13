@@ -131,3 +131,57 @@ class TestItemPrices(FrappeTestCase):
 				"6000.0 - Standard Selling / Box",
 			],
 		)
+
+	def test_rates_come_only_from_the_users_permitted_companies(self):
+		from frappe.core.doctype.user_permission.test_user_permission import create_user
+		from frappe.permissions import add_user_permission
+
+		raw_material = make_item(properties={"is_stock_item": 1, "valuation_rate": 650}).name
+		item = make_item(properties={"is_stock_item": 1}).name
+		make_purchase_receipt(item_code=item, qty=1, rate=210, posting_date="2026-06-01")
+		make_purchase_receipt(
+			item_code=item,
+			qty=1,
+			rate=437,
+			posting_date="2026-06-03",
+			company="_Test Company 1",
+			warehouse="Stores - _TC1",
+			currency="USD",
+		)
+		frappe.get_doc(
+			{
+				"doctype": "BOM",
+				"item": item,
+				"company": "_Test Company 1",
+				"currency": "USD",
+				"rm_cost_as_per": "Valuation Rate",
+				"items": [{"item_code": raw_material, "qty": 1}],
+			}
+		).insert().submit()
+
+		users = {}
+		for company in ("_Test Company", "_Test Company 1"):
+			users[company] = create_user(
+				f"item-prices-{frappe.scrub(company)}@example.com", "Stock User"
+			).name
+			if not frappe.db.exists("User Permission", {"user": users[company], "allow": "Company"}):
+				add_user_permission("Company", company, users[company])
+		expected_rates = {
+			"Administrator": [437, 323.5, 650],
+			users["_Test Company"]: [210, 210, 0],
+			users["_Test Company 1"]: [437, 437, 650],
+		}
+		self.addCleanup(frappe.set_user, "Administrator")
+
+		for user, rates in expected_rates.items():
+			frappe.set_user(user)
+			columns, data = self.run_report()
+			row = self.row_for(columns, data, item)
+			self.assertEqual(
+				[
+					self.cell(columns, row, label)
+					for label in ("Last Purchase Rate", "Valuation Rate", "BOM Rate")
+				],
+				rates,
+				user,
+			)
