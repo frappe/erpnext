@@ -483,9 +483,18 @@ class TestAssetCapitalization(ERPNextTestSuite):
 					},
 				)
 			asset_capitalization.insert()
+			asset_capitalization.submit()
 
 		self.assertEqual([d.valuation_rate for d in asset_capitalization.stock_items], [100, 500])
 		self.assertEqual(asset_capitalization.stock_items_total, 1200)
+		# the rows agree with what the stock ledger posted, and the target asset gets the same cost
+		posted = frappe.get_all(
+			"Stock Ledger Entry",
+			{"voucher_no": asset_capitalization.name, "is_cancelled": 0},
+			pluck="stock_value_difference",
+		)
+		self.assertEqual(sorted(posted), [-1000, -200])
+		self.assertEqual(frappe.db.get_value("Asset", target_asset.name, "net_purchase_amount"), 1200)
 
 	def test_rebuilding_gl_entries_does_not_dispose_the_consumed_asset_again(self):
 		consumed_asset = create_depreciation_asset(submit=1, total_number_of_depreciations=10)
