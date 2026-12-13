@@ -724,6 +724,9 @@ class SalesOrder(SellingController):
 
 		self.db_set("per_picked", flt(per_picked), update_modified=False)
 
+	def update_billing_percentage(self, update_modified=True):
+		StatusService(self).update_billing_percentage(update_modified)
+
 	def set_indicator(self):
 		"""Set indicator for portal"""
 		self.indicator_color = {
