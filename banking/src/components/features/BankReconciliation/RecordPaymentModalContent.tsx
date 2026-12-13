@@ -330,6 +330,8 @@ const PaymentEntryForm = ({ selectedTransaction, selectedBankAccount }: { select
         if (!transactionParty) return
         let ignore = false
         const { party_type, party } = transactionParty
+        const accountField = isWithdrawal ? 'paid_to' : 'paid_from'
+        const initialAccount = form.getValues(accountField)
         call.get('erpnext.accounts.doctype.payment_entry.payment_entry.get_party_details', {
             company: selectedTransaction.company,
             party_type,
@@ -339,7 +341,10 @@ const PaymentEntryForm = ({ selectedTransaction, selectedBankAccount }: { select
             // Skip a late reply after the form closed or the user picked another party
             if (ignore || form.getValues('party_type') !== party_type || form.getValues('party') !== party) return
             form.setValue('party_name', res.message.party_name)
-            form.setValue(isWithdrawal ? 'paid_to' : 'paid_from', res.message.party_account)
+            // Replace the rule default, but keep an account the user picked while the lookup ran
+            if (form.getValues(accountField) === initialAccount) {
+                form.setValue(accountField, res.message.party_account)
+            }
             setUnpaidInvoiceOpen(true)
         })
         return () => {
