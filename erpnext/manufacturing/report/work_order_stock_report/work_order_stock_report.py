@@ -4,8 +4,10 @@
 
 import frappe
 from frappe import _
-from frappe.query_builder.functions import IfNull
-from frappe.utils import cint
+from frappe.query_builder.functions import IfNull, Sum
+from frappe.utils import cint, flt
+
+from erpnext.stock.doctype.warehouse.warehouse import get_child_warehouses
 
 
 def execute(filters=None):
@@ -19,7 +21,6 @@ def get_item_list(wo_list, filters):
 	out = []
 
 	if wo_list:
-		bin = frappe.qb.DocType("Bin")
 		bom = frappe.qb.DocType("BOM")
 		bom_item = frappe.qb.DocType("BOM Item")
 
@@ -30,17 +31,15 @@ def get_item_list(wo_list, filters):
 			for wo_item_details in frappe.db.get_values(
 				"Work Order Item", {"parent": wo_details.name}, ["item_code", "source_warehouse"], as_dict=1
 			):
+				actual_qty = get_actual_qty(
+					wo_item_details.item_code, wo_item_details.source_warehouse or filters.warehouse
+				)
 				item_list = (
 					frappe.qb.from_(bom)
 					.from_(bom_item)
-					.left_join(bin)
-					.on(
-						(bom_item.item_code == bin.item_code)
-						& (bin.warehouse == IfNull(wo_item_details.source_warehouse, filters.warehouse))
-					)
 					.select(
 						bom_item.item_code.as_("item_code"),
-						IfNull(bin.actual_qty * bom.quantity / bom_item.stock_qty, 0).as_("build_qty"),
+						IfNull(actual_qty * bom.quantity / bom_item.stock_qty, 0).as_("build_qty"),
 					)
 					.where(
 						(bom.name == bom_item.parent)
@@ -84,6 +83,21 @@ def get_item_list(wo_list, filters):
 				out.append(row)
 
 	return out
+
+
+def get_actual_qty(item_code, warehouse):
+	if not warehouse:
+		return 0
+
+	# a group warehouse holds no stock itself, so sum the stock of its child warehouses
+	bin = frappe.qb.DocType("Bin")
+	result = (
+		frappe.qb.from_(bin)
+		.select(Sum(bin.actual_qty))
+		.where((bin.item_code == item_code) & bin.warehouse.isin(get_child_warehouses(warehouse)))
+	).run()
+
+	return flt(result[0][0])
 
 
 def get_work_orders():
