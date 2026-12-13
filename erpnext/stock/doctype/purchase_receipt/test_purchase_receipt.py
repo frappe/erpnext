@@ -535,6 +535,9 @@ class TestPurchaseReceipt(ERPNextTestSuite):
 		stock_bin = {"item_code": item, "warehouse": pr.items[0].warehouse}
 		self.assertEqual(frappe.db.get_value("Bin", stock_bin, "actual_qty"), 1.0)
 
+	@ERPNextTestSuite.change_settings(
+		"Buying Settings", {"bill_for_rejected_quantity_in_purchase_invoice": 0}
+	)
 	def test_returned_qty_is_counted_in_the_receipt_row_uom(self):
 		"""A return of 10 Nos of a row bought as 10 Box of 10 Nos returns 1 Box, leaving 9 Box to invoice."""
 		from erpnext.controllers.sales_and_purchase_return import make_return_doc
@@ -553,6 +556,9 @@ class TestPurchaseReceipt(ERPNextTestSuite):
 		self.assertEqual(get_item_wise_returned_qty([pr.items[0].name]), {pr.items[0].name: 1})
 		self.assertEqual(make_purchase_invoice(pr.name).items[0].qty, 9)
 
+	@ERPNextTestSuite.change_settings(
+		"Buying Settings", {"bill_for_rejected_quantity_in_purchase_invoice": 0}
+	)
 	def test_full_return_in_another_uom_leaves_nothing_to_invoice(self):
 		"""0.3 Kg returned of 3 Box of 0.1 Kg is all 3 Box, not 2.9999999999999996."""
 		from erpnext.controllers.sales_and_purchase_return import make_return_doc
