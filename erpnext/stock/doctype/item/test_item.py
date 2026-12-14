@@ -388,13 +388,15 @@ class TestItem(ERPNextTestSuite):
 			parent_account="Indirect Expenses - _TC",
 			account_currency="USD",
 		)
-		item = make_item("_Test Item Expense Pair Currency")
-		item_default = next((row for row in item.item_defaults if row.company == "_Test Company"), None)
-		if not item_default:
-			item_default = item.append("item_defaults", {"company": "_Test Company"})
-		item_default.expenses_added_to_stock_account = account
+		item_defaults = [{"company": "_Test Company", "expenses_added_to_stock_account": account}]
 
-		self.assertRaisesRegex(frappe.ValidationError, "must be in the company currency", item.save)
+		self.assertRaisesRegex(
+			frappe.ValidationError,
+			"must be in the company currency",
+			make_item,
+			"_Test Item Expense Pair Currency",
+			{"item_defaults": item_defaults},
+		)
 
 	def test_item_defaults(self):
 		frappe.delete_doc_if_exists("Item", "Test Item With Defaults", force=1)
