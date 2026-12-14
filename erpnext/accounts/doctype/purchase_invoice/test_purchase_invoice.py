@@ -2972,7 +2972,7 @@ class TestPurchaseInvoice(FrappeTestCase, StockTestMixin):
 			0,
 		)
 
-	def setup_branch_offsetting(self):
+	def make_branch_offset_invoice(self, **args):
 		from erpnext.accounts.doctype.account.test_account import create_account
 		from erpnext.accounts.report.trial_balance.test_trial_balance import (
 			clear_dimension_defaults,
@@ -3008,10 +3008,7 @@ class TestPurchaseInvoice(FrappeTestCase, StockTestMixin):
 		branch2 = frappe.new_doc("Branch")
 		branch2.branch = "Location 2"
 		branch2.insert(ignore_if_duplicate=True)
-		return branch1, branch2
 
-	def make_branch_offset_invoice(self, **args):
-		branch1, branch2 = self.setup_branch_offsetting()
 		pi = make_purchase_invoice(
 			company="_Test Company",
 			do_not_save=True,
