@@ -1043,6 +1043,28 @@ class TestPOSInvoice(POSInvoiceTestMixin):
 		)
 		self.assertEqual(si.items[0].incoming_rate, 20)
 
+	def test_credit_note_for_sold_out_batch_skips_unconsolidated_pos_return(self):
+		item_code = make_item(
+			"_Test Item Sold Out Batch POS Return",
+			{"has_batch_no": 1, "create_new_batch": 1, "batch_number_series": "BATCH-TSOPR.####"},
+		).name
+		warehouse = "_Test Warehouse - _TC"
+		se = make_stock_entry(item_code=item_code, target=warehouse, qty=1, basic_rate=10)
+		batch_no = get_batch_from_bundle(se.items[0].serial_and_batch_bundle)
+		make_stock_entry(item_code=item_code, source=warehouse, qty=1, batch_no=batch_no)
+
+		pos_return = create_pos_invoice(
+			item=item_code, rate=57, qty=-1, is_return=1, batch_no=batch_no, do_not_submit=1
+		)
+		pos_return.append("payments", {"mode_of_payment": "Cash", "amount": pos_return.grand_total})
+		pos_return.submit()
+
+		# the open POS return has not moved stock, so the batch's last posted rate applies
+		si = create_sales_invoice(
+			item=item_code, qty=-1, rate=57, is_return=1, update_stock=1, batch_no=batch_no
+		)
+		self.assertEqual(si.items[0].incoming_rate, 10)
+
 	def test_pos_batch_item_qty_validation(self):
 		from erpnext.stock.doctype.serial_and_batch_bundle.serial_and_batch_bundle import (
 			BatchNegativeStockError,
