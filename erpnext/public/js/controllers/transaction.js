@@ -1806,17 +1806,20 @@ erpnext.TransactionController = class TransactionController extends erpnext.taxe
 		var me = this;
 		var item = frappe.get_doc(cdt, cdn);
 		if (item.item_code && item.uom) {
+			const { item_code, uom } = item;
+			const is_current = () => item.item_code === item_code && item.uom === uom;
 			return this.frm.call({
 				method: "erpnext.stock.get_item_details.get_conversion_factor",
 				type: "GET",
 				args: {
-					item_code: item.item_code,
-					uom: item.uom,
+					item_code: item_code,
+					uom: uom,
 					throw_if_missing: 1,
 				},
-				error: () => frappe.model.set_value(cdt, cdn, "conversion_factor", 0),
+				// ignore a response for an item or uom the row no longer has
+				error: () => is_current() && frappe.model.set_value(cdt, cdn, "conversion_factor", 0),
 				callback: function (r) {
-					if (!r.exc) {
+					if (!r.exc && is_current()) {
 						frappe.model.set_value(cdt, cdn, "conversion_factor", r.message.conversion_factor);
 						frappe.run_serially([
 							() => me.apply_price_list(item, true),
