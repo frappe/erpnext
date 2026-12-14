@@ -2350,13 +2350,24 @@ class JobCard(Document):
 			if self.docstatus == 1:
 				self.update_work_order()
 		else:
-			self.add_time_logs(completed_qty=kwargs.qty, employees=self.employee)
+			self.add_time_logs(completed_qty=self.get_completion_qty(kwargs), employees=self.employee)
 			self.save()
 
+<<<<<<< HEAD
 <<<<<<< HEAD
 		if kwargs.auto_submit:
 			self.submit()
 =======
+=======
+	def get_completion_qty(self, kwargs):
+		"""With an end time the cycle has no open time log of its own, so its qty adds to the latest one."""
+		if not (kwargs.end_time and self.time_logs):
+			return kwargs.qty
+
+		latest_log = self.time_logs[-1]
+		return flt(flt(latest_log.completed_qty) + flt(kwargs.qty), latest_log.precision("completed_qty"))
+
+>>>>>>> ef1be17 (fix(manufacturing): add an end time cycle's qty to the latest time log)
 	@property
 	def has_open_time_log(self):
 		return any(row.from_time and not row.to_time for row in self.time_logs)
