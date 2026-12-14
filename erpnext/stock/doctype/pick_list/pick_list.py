@@ -1459,39 +1459,66 @@ def get_pick_list_holders(item_codes, warehouses=None, exclude_pick_list=None):
 
 
 def cap_holds_to_pending_order_qty(rows, qty_field):
-	"""Pick rows of one Sales Order row hold no more than their location still has, and together no
-	more than the row still needs plus the over-picking allowance on its ordered qty, oldest pick first."""
+	"""Pick rows of a Sales Order row that hold more than it still needs are cut to that, plus the
+	over-picking allowance on its ordered qty, oldest pick first. They hold only stock left at their
+	location after every other open pick row there took its own hold."""
 	rows_by_order_item = defaultdict(list)
 	for row in rows:
 		if row.sales_order_item and not row.product_bundle_item:
 			rows_by_order_item[row.sales_order_item].append(row)
 
-	if not rows_by_order_item:
+	to_hold = get_qty_to_hold(rows_by_order_item, qty_field)
+	if not to_hold:
 		return rows
 
-	order_rows = [row for group in rows_by_order_item.values() for row in group]
-	location_qty = get_location_stock_qty(order_rows)
+	reduced_rows = [row for order_item in to_hold for row in rows_by_order_item[order_item]]
+	other_rows = [row for row in rows if row.sales_order_item not in to_hold or row.product_bundle_item]
+	stock_left = get_stock_left(reduced_rows, other_rows, qty_field)
+	precision = frappe.get_precision("Pick List Item", "stock_qty")
+	for order_item, qty_to_hold in to_hold.items():
+		for row in rows_by_order_item[order_item]:
+			location = (row.item_code, row.warehouse, row.batch_no)
+			held_qty = flt(max(min(flt(row[qty_field]), stock_left[location], qty_to_hold), 0), precision)
+			row.hold_capped = held_qty < flt(row[qty_field])
+			row[qty_field] = held_qty
+			stock_left[location] -= held_qty
+			qty_to_hold -= held_qty
+
+	return rows
+
+
+def get_qty_to_hold(rows_by_order_item, qty_field):
+	"""Qty each Sales Order row still needs, for the rows whose pick rows hold more than that."""
+	if not rows_by_order_item:
+		return {}
+
 	order_qty = get_order_stock_qty(list(rows_by_order_item))
 	allowance = flt(frappe.db.get_single_value("Stock Settings", "over_picking_allowance")) / 100
 	precision = frappe.get_precision("Pick List Item", "stock_qty")
+	to_hold = {}
 	for order_item, group in rows_by_order_item.items():
 		if order_item not in order_qty:
 			continue
 
 		# same allowance validate_picked_qty grants: a share of the ordered qty on top of what is pending
 		ordered_qty, pending_qty = order_qty[order_item]
-		to_hold = max(pending_qty + ordered_qty * allowance, 0)
-		claimed_qty = defaultdict(float)
-		for row in group:
-			location = (row.warehouse, row.batch_no)
-			stock_left = location_qty(row) - claimed_qty[location]
-			held_qty = flt(max(min(flt(row[qty_field]), stock_left, to_hold), 0), precision)
-			row.hold_capped = held_qty < flt(row[qty_field])
-			row[qty_field] = held_qty
-			claimed_qty[location] += held_qty
-			to_hold -= held_qty
+		qty = flt(max(pending_qty + ordered_qty * allowance, 0), precision)
+		if flt(sum(flt(row[qty_field]) for row in group), precision) > qty:
+			to_hold[order_item] = qty
 
-	return rows
+	return to_hold
+
+
+def get_stock_left(reduced_rows, other_rows, qty_field):
+	"""Stock at each location of the reduced rows, less what the other open pick rows hold there."""
+	location_qty = get_location_stock_qty(reduced_rows)
+	stock_left = {(row.item_code, row.warehouse, row.batch_no): location_qty(row) for row in reduced_rows}
+	for row in other_rows:
+		location = (row.item_code, row.warehouse, row.batch_no)
+		if location in stock_left:
+			stock_left[location] -= flt(row[qty_field])
+
+	return stock_left
 
 
 def get_order_stock_qty(order_items):
