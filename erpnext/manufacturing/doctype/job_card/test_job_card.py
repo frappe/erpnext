@@ -1855,6 +1855,25 @@ class TestJobCard(ERPNextTestSuite):
 		self.assertEqual(flt(job_card.time_logs[-1].completed_qty), flt(job_card.for_quantity))
 >>>>>>> b0c4c70 (test: Job Card completion with an end time and no open time log)
 
+	@ERPNextTestSuite.change_settings("Manufacturing Settings", {"enforce_time_logs": 0})
+	def test_completion_with_end_time_and_time_log_without_times(self):
+		work_order = make_wo_order_test_record(item="_Test FG Item 2", qty=5)
+
+		job_card = self.get_first_job_card(work_order.name)
+		job_card.append("time_logs", {})
+		job_card.save()
+
+		job_card.complete_job_card(
+			qty=job_card.for_quantity,
+			for_quantity=job_card.for_quantity,
+			pending_qty=0,
+			process_loss_qty=0,
+			end_time="2024-03-01 10:00:00",
+		)
+
+		job_card.reload()
+		self.assertEqual(flt(job_card.total_completed_qty), flt(job_card.for_quantity))
+
 	def test_completion_qty_reduces_for_quantity_without_process_loss(self):
 		work_order = make_wo_order_test_record(item="_Test FG Item 2", qty=5)
 
