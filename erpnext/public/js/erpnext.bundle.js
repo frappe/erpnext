@@ -27,7 +27,7 @@ import "./utils/ledger_preview.js";
 import "./utils/payment_ledger.js";
 import "./utils/unreconcile.js";
 import "./utils/item_close";
-import "./utils/quality_checks_panel";
+import "./utils/quality_checks";
 import "./utils/barcode_scanner";
 import "./telephony";
 import "./templates/call_link.html";

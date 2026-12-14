@@ -33,7 +33,15 @@ class ItemGroup(NestedSet):
 
 		from erpnext.stock.doctype.item_default.item_default import ItemDefault
 		from erpnext.stock.doctype.item_tax.item_tax import ItemTax
+		from erpnext.stock.doctype.periodic_quality_check_summary.periodic_quality_check_summary import (
+			PeriodicQualityCheckSummary,
+		)
+		from erpnext.stock.doctype.quality_trigger_summary.quality_trigger_summary import (
+			QualityTriggerSummary,
+		)
 
+		applicable_periodic_checks: DF.Table[PeriodicQualityCheckSummary]
+		applicable_quality_triggers: DF.Table[QualityTriggerSummary]
 		image: DF.AttachImage | None
 		is_group: DF.Check
 		item_group_defaults: DF.Table[ItemDefault]
@@ -44,6 +52,18 @@ class ItemGroup(NestedSet):
 		rgt: DF.Int
 		taxes: DF.Table[ItemTax]
 	# end: auto-generated types
+
+	@property
+	def applicable_quality_triggers(self):
+		from erpnext.stock.services.quality_item_panel import applicable_quality_triggers
+
+		return applicable_quality_triggers("Item Group", None if self.is_new() else self.name)
+
+	@property
+	def applicable_periodic_checks(self):
+		from erpnext.stock.services.quality_item_panel import applicable_periodic_checks
+
+		return applicable_periodic_checks("Item Group", None if self.is_new() else self.name)
 
 	def validate(self):
 		if not self.parent_item_group and not frappe.in_test:
