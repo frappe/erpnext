@@ -76,7 +76,12 @@ queue_rules:
   - name: default
     batch_size: 5
     batch_max_wait_time: 10 min
-    merge_method: merge
+    merge_method: squash
+    commit_message_format:
+      title: pr-title
+      body: empty
+      trailers:
+        - co-authored-by
     queue_conditions: *pr_checks
     merge_conditions: *suite_checks
 
