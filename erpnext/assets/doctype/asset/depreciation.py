@@ -92,7 +92,8 @@ def post_depreciation_entries(date=None):
 				accounting_dimensions,
 			)
 
-			frappe.db.commit()
+			if not frappe.flags.in_test:
+				frappe.db.commit()
 		except Exception as e:
 			frappe.db.rollback()
 			failed_asset_names.append(asset_name)
@@ -103,8 +104,9 @@ def post_depreciation_entries(date=None):
 		set_depr_entry_posting_status_for_failed_assets(failed_asset_names)
 		notify_depr_entry_posting_error(failed_asset_names, error_log_names)
 
-	# nosemgrep: frappe-semgrep-rules.rules.frappe-manual-commit -- background job saves progress or failure status
-	frappe.db.commit()
+	if not frappe.flags.in_test:
+		# nosemgrep: frappe-semgrep-rules.rules.frappe-manual-commit -- background job saves progress or failure status
+		frappe.db.commit()
 
 
 def get_depreciable_asset_depr_schedules_data(date):
