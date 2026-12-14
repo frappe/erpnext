@@ -1,7 +1,7 @@
 from collections import defaultdict
 
 import frappe
-from frappe.query_builder.functions import Coalesce, Sum
+from frappe.query_builder.functions import Sum
 from frappe.utils import add_days, create_batch, flt, getdate
 from pypika import Order
 from pypika.terms import ExistsCriterion
@@ -269,18 +269,17 @@ class BatchNoValuation(DeprecatedBatchNoValuation):
 		return conditions
 
 	def get_last_batch_rates(self, batches: list) -> dict:
-		"""Rate of each batch's latest entry in ledger order, to value a batch that has no stock left.
-		Entries with no SLE yet (unconsolidated POS Invoices) fall back to their own creation."""
+		"""Rate of each batch's latest entry in ledger order, to value a batch that has no stock left."""
 		child = frappe.qb.DocType("Serial and Batch Entry")
 		sle = frappe.qb.DocType("Stock Ledger Entry")
 		query = (
 			frappe.qb.from_(child)
-			.left_join(sle)
+			.inner_join(sle)
 			.on((sle.serial_and_batch_bundle == child.parent) & (sle.is_cancelled == 0))
 			.select(child.batch_no, (child.stock_value_difference / child.qty).as_("rate"))
 			.where(self.get_batch_entry_conditions(child, batches) & (child.qty != 0))
 			.orderby(child.posting_datetime, order=Order.desc)
-			.orderby(Coalesce(sle.creation, child.creation), order=Order.desc)
+			.orderby(sle.creation, order=Order.desc)
 		)
 		if frappe.db.db_type != "postgres":
 			query = query.for_update()
