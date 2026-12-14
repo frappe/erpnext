@@ -39,7 +39,9 @@ class OrderBillingAsOn:
 			credits_then = get_invoice_credits(rows, "amount", self.as_on_date)
 			for row in rows:
 				if row.si_detail:
-					row.amount_then = flt(row.amount) - credits_then.get(row.name, 0)
+					row.amount_then = (
+						flt(row.amount) - credits_then.get(row.name, 0) if row.invoice_as_on_date else 0
+					)
 					row.amount = flt(row.amount) - credits.get(row.name, 0)
 		billed_against_rows = self.get_billed_against_rows([row.name for row in rows])
 
@@ -147,7 +149,17 @@ class OrderBillingAsOn:
 			.orderby(parent.posting_date, parent.posting_time, parent.name, child.idx)
 		)
 		if self.links.invoiced_row_link:
-			query = query.select(child[self.links.invoiced_row_link].as_("si_detail"))
+			query = (
+				query.left_join(self.invoice)
+				.on(
+					(self.invoice.name == child.against_sales_invoice)
+					& (self.invoice.posting_date <= self.as_on_date)
+				)
+				.select(
+					child[self.links.invoiced_row_link].as_("si_detail"),
+					self.invoice.name.as_("invoice_as_on_date"),
+				)
+			)
 		return query.run(as_dict=True)
 
 
