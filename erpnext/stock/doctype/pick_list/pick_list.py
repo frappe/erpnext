@@ -1245,7 +1245,7 @@ def get_settled_sales_order_item_query(pi_item):
 
 
 def get_settled_material_request_item_query(pi_item):
-	"""Material Request rows fully transferred or issued, or of a stopped request, whose pick list rows no longer hold stock."""
+	"""Material Request rows fully transferred or of a stopped request, whose pick list rows no longer hold stock."""
 	mr = frappe.qb.DocType("Material Request")
 	mr_item = frappe.qb.DocType("Material Request Item")
 	precision = frappe.get_precision("Material Request Item", "ordered_qty")
