@@ -5241,6 +5241,36 @@ class TestJobCard(ERPNextTestSuite):
 			)
 
 	@ERPNextTestSuite.change_settings("Manufacturing Settings", {"disable_capacity_planning": 1})
+	def test_sub_operation_completion_with_end_time_needs_open_time_log(self):
+		workstation = make_jc_review_workstation()
+		cutting = make_jc_review_operation(workstation)
+		welding = make_jc_review_operation(workstation)
+		operation = make_jc_review_operation(
+			workstation, sub_operations=[{"operation": cutting}, {"operation": welding}]
+		)
+		wo = make_jc_review_work_order(
+			make_jc_review_item(),
+			[{"item_code": make_jc_review_item(), "qty": 1}],
+			[{"operation": operation, "workstation": workstation, "time_in_mins": 60}],
+		)
+
+		job_card = frappe.get_doc("Job Card", get_jc_review_job_cards(wo.name)[0].name)
+		job_card.start_timer(start_time="2031-03-03 08:00:00")
+		job_card.complete_job_card(
+			end_time="2031-03-03 08:30:00", sub_operation=cutting, for_quantity=10, qty=10
+		)
+		job_card.reload()
+
+		self.assertRaises(
+			frappe.ValidationError,
+			job_card.complete_job_card,
+			end_time="2031-03-03 09:30:00",
+			sub_operation=welding,
+			for_quantity=10,
+			qty=10,
+		)
+
+	@ERPNextTestSuite.change_settings("Manufacturing Settings", {"disable_capacity_planning": 1})
 	def test_loss_of_lagging_sub_operation_does_not_grow_job_card_qty(self):
 		workstation = make_jc_review_workstation()
 		cutting = make_jc_review_operation(workstation)
