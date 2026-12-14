@@ -13,7 +13,16 @@ from frappe.utils.html_utils import clean_html
 
 from erpnext.stock.utils import check_pending_reposting
 
+<<<<<<< HEAD
 BOOT_FIELDS = ("disable_serial_no_and_batch_selector", "pick_serial_and_batch_based_on")
+=======
+BOOT_FIELDS = (
+	"disable_serial_no_and_batch_selector",
+	"use_inline_serial_batch_editor",
+	"pick_serial_and_batch_based_on",
+	"allow_negative_stock",
+)
+>>>>>>> 52fab8c (fix(selling): read allow negative stock for point of sale from boot)
 
 
 class StockSettings(Document):
