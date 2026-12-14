@@ -2315,7 +2315,30 @@ class JobCard(Document):
 		self.process_loss_qty = flt(self.process_loss_qty) + flt(kwargs.process_loss_qty)
 		self.pending_qty = self.get_pending_qty_after_cycle(kwargs)
 
+<<<<<<< HEAD
 		if kwargs.end_time:
+=======
+		precision = self.precision("total_completed_qty")
+		accounted_qty = flt(kwargs.qty) + flt(kwargs.pending_qty) + flt(kwargs.process_loss_qty)
+
+		if flt(accounted_qty, precision) == flt(kwargs.for_quantity, precision):
+			return
+
+		frappe.throw(
+			_(
+				"Completed Quantity ({0}), Pending Quantity ({1}) and Process Loss Quantity ({2}) must add up to the Qty to Manufacture ({3})."
+			).format(
+				bold(self.get_qty_with_uom(kwargs.qty)),
+				bold(self.get_qty_with_uom(kwargs.pending_qty)),
+				bold(self.get_qty_with_uom(kwargs.process_loss_qty)),
+				bold(self.get_qty_with_uom(kwargs.for_quantity)),
+			)
+		)
+
+	def add_completion_time_logs(self, kwargs):
+		# an end time closes an open time log; with none open, the qty goes on the latest one
+		if kwargs.end_time and self.has_open_time_log:
+>>>>>>> a2cf30b (fix(manufacturing): record completed qty when the Job Card has no open time log)
 			self.add_time_logs(
 				to_time=kwargs.end_time,
 				completed_qty=kwargs.qty,
@@ -2330,8 +2353,17 @@ class JobCard(Document):
 			self.add_time_logs(completed_qty=kwargs.qty, employees=self.employee)
 			self.save()
 
+<<<<<<< HEAD
 		if kwargs.auto_submit:
 			self.submit()
+=======
+	@property
+	def has_open_time_log(self):
+		return any(not row.to_time for row in self.time_logs)
+
+	def auto_submit_job_card(self, auto_submit):
+		self.submit()
+>>>>>>> a2cf30b (fix(manufacturing): record completed qty when the Job Card has no open time log)
 
 			if not self.finished_good:
 				return
