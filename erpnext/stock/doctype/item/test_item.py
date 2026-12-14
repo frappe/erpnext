@@ -379,6 +379,23 @@ class TestItem(ERPNextTestSuite):
 		ctx = frappe._dict(item_code=item.name, tax_category="", company="_Test Company")
 		self.assertEqual(get_item_tax_template(ctx), "_Test Account Excise Duty @ 12 - _TC")
 
+	def test_item_default_expense_pair_account_in_company_currency(self):
+		from erpnext.accounts.doctype.account.test_account import create_account
+
+		account = create_account(
+			account_name="_Test Expenses Added To Stock USD",
+			company="_Test Company",
+			parent_account="Indirect Expenses - _TC",
+			account_currency="USD",
+		)
+		item = make_item("_Test Item Expense Pair Currency")
+		item_default = next((row for row in item.item_defaults if row.company == "_Test Company"), None)
+		if not item_default:
+			item_default = item.append("item_defaults", {"company": "_Test Company"})
+		item_default.expenses_added_to_stock_account = account
+
+		self.assertRaisesRegex(frappe.ValidationError, "must be in the company currency", item.save)
+
 	def test_item_defaults(self):
 		frappe.delete_doc_if_exists("Item", "Test Item With Defaults", force=1)
 		make_item(
