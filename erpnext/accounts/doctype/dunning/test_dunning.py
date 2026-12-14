@@ -281,6 +281,25 @@ class TestDunning(ERPNextTestSuite):
 		self.assertEqual(round(dunning.dunning_amount, 2), 10.41)
 		self.assertEqual(round(dunning.grand_total, 2), 110.41)
 
+	def test_dunning_stores_amounts_at_field_precision(self):
+		dunning = create_dunning(overdue_days=15, dunning_type_name="Second Notice - _TC")
+
+		self.assertEqual(frappe.db.get_value("Overdue Payment", {"parent": dunning.name}, "interest"), 0.41)
+		self.assertEqual(
+			frappe.db.get_value(
+				"Dunning",
+				dunning.name,
+				["total_interest", "dunning_amount", "base_dunning_amount", "grand_total"],
+				as_dict=True,
+			),
+			{
+				"total_interest": 0.41,
+				"dunning_amount": 10.41,
+				"base_dunning_amount": 10.41,
+				"grand_total": 110.41,
+			},
+		)
+
 	def test_dunning_with_payment_entry(self):
 		dunning = create_dunning(overdue_days=15, dunning_type_name="Second Notice - _TC")
 		dunning.submit()
@@ -414,16 +433,16 @@ class TestDunning(ERPNextTestSuite):
 		self.assertEqual(dunning.currency, "USD")
 		self.assertEqual(dunning.conversion_rate, 50)
 		self.assertEqual(round(dunning.dunning_amount, 2), 10.41)
-		self.assertEqual(round(dunning.base_dunning_amount, 2), 520.55)
+		self.assertEqual(round(dunning.base_dunning_amount, 2), 520.50)
 
 		# nothing collected yet, in either currency
-		self.assertEqual(round(dunning.get_unpaid_base_dunning_amount(), 2), 520.55)
+		self.assertEqual(round(dunning.get_unpaid_base_dunning_amount(), 2), 520.50)
 		self.assertEqual(round(dunning.get_unpaid_dunning_amount(), 2), 10.41)
 
 		# the deduction booking the interest is in company currency
 		dunning.submit()
 		pe = get_payment_entry("Dunning", dunning.name)
-		self.assertEqual(round(pe.deductions[0].amount, 2), -520.55)
+		self.assertEqual(round(pe.deductions[0].amount, 2), -520.50)
 
 	def test_fetch_overdue_payments(self):
 		"""
