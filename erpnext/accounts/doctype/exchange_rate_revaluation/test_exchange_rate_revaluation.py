@@ -23,6 +23,14 @@ class TestExchangeRateRevaluation(ERPNextTestSuite):
 		self.cost_center = "Main - _TC"
 		self.debtors_usd = "_Test Receivable USD - _TC"
 		self.set_system_and_company_settings()
+		self.make_usd_exchange_rate()
+
+	def make_usd_exchange_rate(self):
+		# Suite fixtures are dated when the run starts, so a run that crosses midnight
+		# leaves them older than the stale days these tests allow.
+		filters = {"date": today(), "from_currency": "USD", "to_currency": "INR"}
+		if not frappe.db.exists("Currency Exchange", filters):
+			frappe.get_doc({"doctype": "Currency Exchange", "exchange_rate": 62.9, **filters}).insert()
 
 	def set_system_and_company_settings(self):
 		# Using Exchange Gain/Loss account for unrealized as well.
