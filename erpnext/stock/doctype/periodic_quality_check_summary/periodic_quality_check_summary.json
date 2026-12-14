@@ -16,10 +16,9 @@
   {
    "columns": 2,
    "fieldname": "periodic_quality_check",
-   "fieldtype": "Link",
+   "fieldtype": "Data",
    "in_list_view": 1,
    "label": "Check",
-   "options": "Periodic Quality Check",
    "read_only": 1
   },
   {
@@ -41,10 +40,9 @@
   {
    "columns": 2,
    "fieldname": "inspection_template",
-   "fieldtype": "Link",
+   "fieldtype": "Data",
    "in_list_view": 1,
    "label": "Template",
-   "options": "Quality Inspection Template",
    "read_only": 1
   },
   {
@@ -62,7 +60,7 @@
  "istable": 1,
  "link_display_mode": "Search",
  "links": [],
- "modified": "2026-12-14 11:40:42.761993",
+ "modified": "2026-12-14 13:48:01.789214",
  "modified_by": "Administrator",
  "module": "Stock",
  "name": "Periodic Quality Check Summary",
