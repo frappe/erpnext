@@ -1931,7 +1931,7 @@ class JobCard(Document):
 		if not self.is_paused:
 			frappe.throw(_("Job Card {0} is not paused.").format(bold(self.name)), title=_("Not Paused"))
 
-		if any(log.from_time and not log.to_time for log in self.time_logs):
+		if self.has_open_time_log:
 			frappe.throw(
 				_("Job Card {0} still has a running time log. Set its To Time, then resume.").format(
 					bold(self.name)
@@ -2484,7 +2484,7 @@ class JobCard(Document):
 
 	@property
 	def has_open_time_log(self):
-		return any(not row.to_time for row in self.time_logs)
+		return any(row.from_time and not row.to_time for row in self.time_logs)
 
 	def auto_submit_job_card(self, auto_submit):
 		self.submit()
