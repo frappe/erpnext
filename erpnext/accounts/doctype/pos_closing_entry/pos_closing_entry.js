@@ -82,6 +82,10 @@ frappe.ui.form.on("POS Closing Entry", {
 		}
 	},
 
+	period_end_date(frm) {
+		frm.trigger("pos_opening_entry");
+	},
+
 	set_opening_amounts(frm) {
 		return frappe.db
 			.get_doc("POS Opening Entry", frm.doc.pos_opening_entry)
