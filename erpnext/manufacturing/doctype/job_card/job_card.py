@@ -2248,6 +2248,11 @@ class JobCard(Document):
 		if isinstance(kwargs, dict):
 			kwargs = frappe._dict(kwargs)
 
+<<<<<<< HEAD
+=======
+		self.validate_complete_job_card_qty(kwargs)
+		self.validate_sub_operation_has_open_time_log(kwargs)
+>>>>>>> 4815c71 (fix(manufacturing): refuse a sub operation completion with an end time when no time log is open)
 		self.set_for_quantity(kwargs)
 		self.validate_complete_job_card_qty(kwargs)
 
@@ -2333,6 +2338,18 @@ class JobCard(Document):
 				bold(self.get_qty_with_uom(kwargs.process_loss_qty)),
 				bold(self.get_qty_with_uom(kwargs.for_quantity)),
 			)
+		)
+
+	def validate_sub_operation_has_open_time_log(self, kwargs):
+		"""With no open time log, the qty would go on the latest log, which may belong to another sub operation."""
+		if not (kwargs.end_time and kwargs.sub_operation) or self.has_open_time_log:
+			return
+
+		frappe.throw(
+			_(
+				"Job Card {0} has no running time log for sub operation {1}. Start it, then complete it."
+			).format(bold(self.name), bold(kwargs.sub_operation)),
+			title=_("No Running Time Log"),
 		)
 
 	def add_completion_time_logs(self, kwargs):
