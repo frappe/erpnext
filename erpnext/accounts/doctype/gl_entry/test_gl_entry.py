@@ -9,7 +9,18 @@ from frappe.tests.utils import change_settings
 from frappe.utils import flt
 
 from erpnext.accounts.doctype.journal_entry.test_journal_entry import make_journal_entry
+<<<<<<< HEAD
 from erpnext.accounts.general_ledger import make_round_off_gle
+=======
+from erpnext.accounts.doctype.purchase_invoice.test_purchase_invoice import make_purchase_invoice
+from erpnext.accounts.doctype.sales_invoice.test_sales_invoice import create_sales_invoice
+from erpnext.accounts.general_ledger import (
+	get_round_off_account_and_cost_center,
+	make_round_off_gle,
+	split_amount,
+)
+from erpnext.tests.utils import ERPNextTestSuite
+>>>>>>> 069929e (test: transaction currency split remainder on accounting dimension offsets)
 
 
 class TestGLEntry(unittest.TestCase):
@@ -120,6 +131,9 @@ class TestGLEntry(unittest.TestCase):
 		self.assertEqual(round_off_gle.debit, 0.01)
 		self.assertEqual(round_off_gle.credit, 0)
 		self.assertEqual(flt(sum(d.debit - d.credit for d in gl_map), 2), 0)
+
+	def test_split_amount_keeps_rounding_remainder(self):
+		self.assertEqual(split_amount(20.02, 4, 2), [5.0, 5.0, 5.0, 5.02])
 
 	def test_validate_account_party_type(self):
 		jv = make_journal_entry(
