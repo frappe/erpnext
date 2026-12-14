@@ -7,7 +7,7 @@ import json
 import frappe
 from frappe import _, msgprint, scrub
 from frappe.core.doctype.submission_queue.submission_queue import queue_submission
-from frappe.utils import comma_and, cstr, flt, fmt_money, formatdate, get_link_to_form, nowdate
+from frappe.utils import comma_and, cstr, flt, fmt_money, formatdate, get_link_to_form, getdate, nowdate
 
 import erpnext
 from erpnext.accounts.deferred_revenue import get_deferred_booking_accounts
@@ -456,11 +456,12 @@ class JournalEntry(AccountsController):
 		precision = je_row.precision("debit")
 		for d in depr_schedule or []:
 			if (
-				d.schedule_date == self.posting_date
+				getdate(d.schedule_date) == getdate(self.posting_date)
 				and not d.journal_entry
 				and flt(d.depreciation_amount, precision) == flt(je_row.debit, precision)
 			):
 				frappe.db.set_value("Depreciation Schedule", d.name, "journal_entry", self.name)
+				break
 
 	def update_asset_on_disposal(self):
 		if self.voucher_type == "Asset Disposal":
