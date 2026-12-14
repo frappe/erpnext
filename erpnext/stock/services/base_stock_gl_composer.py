@@ -3,7 +3,7 @@
 
 import frappe
 from frappe import _
-from frappe.utils import cint, flt
+from frappe.utils import flt
 
 from erpnext.accounts.default_accounts import (
 	COST_OF_GOODS_SOLD,
