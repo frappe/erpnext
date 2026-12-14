@@ -14,12 +14,16 @@ from erpnext.accounts.general_ledger import make_round_off_gle
 =======
 from erpnext.accounts.doctype.purchase_invoice.test_purchase_invoice import make_purchase_invoice
 from erpnext.accounts.doctype.sales_invoice.test_sales_invoice import create_sales_invoice
+<<<<<<< HEAD
 from erpnext.accounts.general_ledger import (
 	get_round_off_account_and_cost_center,
 	make_round_off_gle,
 	split_amount,
 )
 >>>>>>> 069929e (test: transaction currency split remainder on accounting dimension offsets)
+=======
+from erpnext.accounts.general_ledger import get_round_off_account_and_cost_center, make_round_off_gle
+>>>>>>> 604d05d (revert: round transaction currency offset shares before merging)
 from erpnext.tests.utils import ERPNextTestSuite
 
 
@@ -131,10 +135,6 @@ class TestGLEntry(ERPNextTestSuite):
 		self.assertEqual(round_off_gle.debit, 0.01)
 		self.assertEqual(round_off_gle.credit, 0)
 		self.assertEqual(flt(sum(d.debit - d.credit for d in gl_map), 2), 0)
-
-	def test_split_amount_adds_up_and_keeps_sign(self):
-		self.assertEqual(split_amount(20.02, 4, 2), [5.0, 5.01, 5.01, 5.0])
-		self.assertEqual(split_amount(0.02, 4, 2), [0.0, 0.01, 0.01, 0.0])
 
 	def test_validate_account_party_type(self):
 		jv = make_journal_entry(
