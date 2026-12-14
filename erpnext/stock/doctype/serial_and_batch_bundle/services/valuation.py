@@ -179,9 +179,11 @@ class BundleValuation:
 					d.incoming_rate = abs(flt(sn_obj.batch_avg_rate.get(d.batch_no)))
 
 				precision = d.precision("qty")
-				# open POS Invoices have not moved stock but still hold their batch qty
+				# open POS sales have not moved stock but still hold their batch qty,
+				# open POS returns have not brought any back yet
 				available_qty = flt(
-					flt(sn_obj.available_qty.get(d.batch_no)) + flt(sn_obj.open_pos_qty.get(d.batch_no)),
+					flt(sn_obj.available_qty.get(d.batch_no))
+					+ min(flt(sn_obj.open_pos_qty.get(d.batch_no)), 0),
 					precision,
 				)
 				if self.doc.docstatus == 1:
