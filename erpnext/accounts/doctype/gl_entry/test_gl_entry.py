@@ -132,8 +132,9 @@ class TestGLEntry(ERPNextTestSuite):
 		self.assertEqual(round_off_gle.credit, 0)
 		self.assertEqual(flt(sum(d.debit - d.credit for d in gl_map), 2), 0)
 
-	def test_split_amount_keeps_rounding_remainder(self):
-		self.assertEqual(split_amount(20.02, 4, 2), [5.0, 5.0, 5.0, 5.02])
+	def test_split_amount_adds_up_and_keeps_sign(self):
+		self.assertEqual(split_amount(20.02, 4, 2), [5.0, 5.01, 5.01, 5.0])
+		self.assertEqual(split_amount(0.02, 4, 2), [0.0, 0.01, 0.01, 0.0])
 
 	def test_validate_account_party_type(self):
 		jv = make_journal_entry(
