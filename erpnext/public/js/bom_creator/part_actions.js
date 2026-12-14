@@ -126,6 +126,37 @@ export class PartActions {
 		dialog.show();
 	}
 
+	get_routing_operations() {
+		return new Promise((resolve) => {
+			const dialog = new frappe.ui.Dialog({
+				title: __("Add Routing"),
+				fields: [
+					{
+						fieldname: "routing",
+						fieldtype: "Link",
+						options: "Routing",
+						label: __("Routing"),
+						reqd: 1,
+						get_query: () => ({ filters: { disabled: 0 } }),
+						description: __("Its operations are added after the operations of this level."),
+					},
+				],
+				primary_action_label: __("Add Operations"),
+				primary_action: async ({ routing }) => {
+					const { operations } = await frappe.db.get_doc("Routing", routing);
+					if (!operations?.length) {
+						frappe.throw(
+							__("Routing {0} has no operations.", [frappe.utils.escape_html(routing)])
+						);
+					}
+					dialog.hide();
+					resolve(operations);
+				},
+			});
+			dialog.show();
+		});
+	}
+
 	add_bom_rows(parent_node_id, rows) {
 		let count = 0;
 		for (const { children, ...values } of rows) {

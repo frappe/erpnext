@@ -6,7 +6,7 @@ import PartStageCard from "../components/parts/PartStageCard.vue";
 import { __ } from "../lib/api";
 import { num } from "../lib/format";
 import { EXPANDED_PARTS, READ_ONLY } from "../lib/plant";
-import { addStage, childrenOf, pathTo, setPartStages, stagesOf } from "../lib/parts";
+import { addRoutingStages, addStage, childrenOf, pathTo, setPartStages, stagesOf } from "../lib/parts";
 
 const props = defineProps({ design: Object, readOnly: Boolean, host: Object });
 const emit = defineEmits(["change"]);
@@ -81,6 +81,12 @@ function openOperations(id) {
 	nodeId.value = id;
 }
 
+async function addRouting() {
+	const id = nodeId.value;
+	const operations = await props.host.getRoutingOperations();
+	addRoutingStages(doc.value, id, operations);
+}
+
 watch(
 	() => nodeId.value && !stages.value.length,
 	(isEmptyAssembly) => isEmptyAssembly && (nodeId.value = 0)
@@ -125,12 +131,14 @@ const partsOf = (stage) => parts.value.filter((part) => num(part.operation_id) =
 						:currency="design.currency"
 						@open="openOperations"
 					/>
-					<Button
-						v-if="!readOnly"
-						icon-left="lucide-plus"
-						:label="__('Add Operation')"
-						@click="addStage(doc, nodeId)"
-					/>
+					<div v-if="!readOnly" class="flex gap-2">
+						<Button
+							icon-left="lucide-plus"
+							:label="__('Add Operation')"
+							@click="addStage(doc, nodeId)"
+						/>
+						<Button icon-left="lucide-route" :label="__('Add Routing')" @click="addRouting" />
+					</div>
 				</section>
 				<section v-if="!stages.length" class="space-y-3">
 					<h2 class="text-lg-semibold text-ink-gray-8">{{ __("Raw Materials") }}</h2>

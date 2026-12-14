@@ -75,12 +75,18 @@ const setSubcontracted = (value) =>
 			</template>
 		</div>
 		<div class="space-y-3 p-3">
-			<div class="grid grid-cols-3 gap-3">
+			<div class="grid grid-cols-4 gap-3">
 				<DeskControl v-model="stage.operation" options="Operation" :label="__('Operation')" />
 				<DeskControl
 					v-model="stage.workstation_type"
 					options="Workstation Type"
 					:label="__('Workstation Type')"
+				/>
+				<DeskControl
+					v-model="stage.workstation"
+					options="Workstation"
+					:label="__('Workstation')"
+					:filters="stage.workstation_type ? { workstation_type: stage.workstation_type } : {}"
 				/>
 				<TextInput
 					:model-value="stage.time_in_mins"
