@@ -69,7 +69,7 @@ class PurchaseInvoiceGLComposer(BaseGLComposer):
 		for entry in gl_entries[start:]:
 			for field in ("debit", "credit"):
 				entry[f"{field}_in_transaction_currency"] = flt(
-					flt(entry.get(field)) / (doc.conversion_rate or 1), doc.precision("net_total")
+					entry[field] / doc.conversion_rate, doc.precision("net_total")
 				)
 
 	def make_precision_loss_gl_entry(self, gl_entries):
