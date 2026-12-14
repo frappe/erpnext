@@ -1480,6 +1480,7 @@ def cap_holds_to_pending_order_qty(rows, qty_field):
 	location_qty = get_location_stock_qty(order_rows)
 	order_qty = get_order_stock_qty(list(rows_by_order_item))
 	allowance = flt(frappe.db.get_single_value("Stock Settings", "over_picking_allowance")) / 100
+	precision = frappe.get_precision("Pick List Item", "stock_qty")
 	for order_item, group in rows_by_order_item.items():
 		if order_item not in order_qty:
 			continue
@@ -1487,10 +1488,14 @@ def cap_holds_to_pending_order_qty(rows, qty_field):
 		# same allowance validate_picked_qty grants: a share of the ordered qty on top of what is pending
 		ordered_qty, pending_qty = order_qty[order_item]
 		to_hold = max(pending_qty + ordered_qty * allowance, 0)
+		claimed_qty = defaultdict(float)
 		for row in group:
-			held_qty = max(min(flt(row[qty_field]), location_qty(row), to_hold), 0)
+			location = (row.warehouse, row.batch_no)
+			stock_left = location_qty(row) - claimed_qty[location]
+			held_qty = flt(max(min(flt(row[qty_field]), stock_left, to_hold), 0), precision)
 			row.hold_capped = held_qty < flt(row[qty_field])
 			row[qty_field] = held_qty
+			claimed_qty[location] += held_qty
 			to_hold -= held_qty
 
 	return rows
