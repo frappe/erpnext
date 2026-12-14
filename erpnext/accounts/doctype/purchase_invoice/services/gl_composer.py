@@ -331,6 +331,18 @@ class PurchaseInvoiceGLComposer(BaseGLComposer):
 							gl_dict.update(get_custom_dimension_overrides(entry))
 							gl_entries.append(gl_dict)
 
+					if self.book_stock_expense_enabled() and not item.is_fixed_asset:
+						amount = flt(item.landed_cost_voucher_amount, item.precision("base_net_amount"))
+						self.append_expenses_added_to_stock_pair(
+							gl_entries,
+							item.item_code,
+							amount,
+							item,
+							transaction_amount=flt(
+								amount / doc.conversion_rate, item.precision("net_amount")
+							),
+						)
+
 					# sub-contracting warehouse
 					if flt(item.rm_supp_cost):
 						supplier_wh_dict = doc.get_inventory_account_dict(
