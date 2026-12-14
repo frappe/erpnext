@@ -149,9 +149,7 @@ erpnext.PointOfSale.Controller = class {
 		this.item_stock_map = {};
 		this.settings = {};
 
-		frappe.db.get_value("Stock Settings", undefined, "allow_negative_stock").then(({ message }) => {
-			this.allow_negative_stock = flt(message.allow_negative_stock) || false;
-		});
+		this.allow_negative_stock = cint(frappe.boot.sysdefaults.allow_negative_stock) || false;
 
 		const invoice_doctype = await this.get_invoice_doctype();
 		if (!invoice_doctype) return;
