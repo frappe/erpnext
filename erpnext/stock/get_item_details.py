@@ -2107,7 +2107,7 @@ def get_price_list_currency_and_exchange_rate(ctx: ItemDetailsCtx):
 		{
 			"price_list_currency": price_list_currency,
 			"price_list_uom_dependant": price_list_uom_dependant,
-			# left at 0 when no rate is found, so that validate_conversion_rate asks for it
+			# left at 0 when no rate is found, so that validate_price_list_conversion_rate asks for it
 			"plc_conversion_rate": flt(plc_conversion_rate),
 		}
 	)
