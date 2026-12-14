@@ -1,17 +1,20 @@
 frappe.provide("erpnext.utils");
 
+// The quality tables are virtual and read-only, so desk hides them while they are empty:
+// the create actions live in the form's Create menu, which is always there.
 erpnext.utils.add_quality_check_buttons = function (frm) {
 	if (frm.is_new()) return;
 
 	const link_field = frm.doctype === "Item" ? "item_code" : "item_group";
-	const add_button = (fieldname, doctype, label) => {
-		const grid = frm.fields_dict[fieldname]?.grid;
-		if (!grid) return;
-		grid.add_custom_button(label, () =>
-			frappe.new_doc(doctype, { apply_on: frm.doctype, [link_field]: frm.doc.name })
+	const create = (doctype, label) =>
+		frm.add_custom_button(
+			label,
+			() => frappe.new_doc(doctype, { apply_on: frm.doctype, [link_field]: frm.doc.name }),
+			__("Create")
 		);
-	};
 
-	add_button("applicable_quality_triggers", "Quality Trigger", __("New Quality Trigger"));
-	add_button("applicable_periodic_checks", "Periodic Quality Check", __("New Periodic Check"));
+	create("Quality Trigger", __("Quality Trigger"));
+	if (frm.doctype === "Item Group" || frm.doc.has_batch_no) {
+		create("Periodic Quality Check", __("Periodic Quality Check"));
+	}
 };
