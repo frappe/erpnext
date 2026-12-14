@@ -22,7 +22,8 @@ erpnext.PointOfSale.Controller = class {
 				// assuming only one opening voucher is available for the current user
 				this.prepare_app_defaults(r.message[0]);
 			} else if (await this.get_invoice_doctype()) {
-				this.create_opening_voucher();
+				// the user may have left the POS while the checks above were running
+				if (frappe.get_route_str() === "point-of-sale") this.create_opening_voucher();
 			}
 		});
 	}
@@ -123,6 +124,13 @@ erpnext.PointOfSale.Controller = class {
 				dialog.hide();
 			},
 			primary_action_label: __("Submit"),
+			// the dialog stays static so it is not closed by accident, but the user can leave the POS
+			secondary_action_label: __("Go Back"),
+			secondary_action: () => {
+				dialog.hide();
+				if (frappe.get_prev_route().length) window.history.back();
+				else frappe.set_route("selling");
+			},
 		});
 		dialog.show();
 		const pos_profile_query = () => {
