@@ -1520,7 +1520,7 @@ def make_shipment(source_name, target_doc=None):
 			"Delivery Note": {
 				"doctype": "Shipment",
 				"field_map": {
-					"grand_total": "value_of_goods",
+					"base_grand_total": "value_of_goods",
 					"company": "pickup_company",
 					"company_address": "pickup_address_name",
 					"company_address_display": "pickup_address",
