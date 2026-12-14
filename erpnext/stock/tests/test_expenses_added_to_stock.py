@@ -132,6 +132,46 @@ class TestExpensesAddedToStock(ERPNextTestSuite):
 		self.assertEqual(debits[self.eats_account], 200)
 		self.assertEqual(credits[self.eats_contra_account], 200)
 
+	def test_landed_cost_voucher_books_pair_on_purchase_invoice_with_update_stock(self):
+		from erpnext.accounts.doctype.purchase_invoice.test_purchase_invoice import make_purchase_invoice
+		from erpnext.stock.doctype.landed_cost_voucher.test_landed_cost_voucher import (
+			create_landed_cost_voucher,
+		)
+
+		pi = make_purchase_invoice(
+			company=COMPANY,
+			warehouse=WAREHOUSE,
+			item_code=self.item,
+			qty=10,
+			rate=100,
+			update_stock=1,
+			expense_account="Cost of Goods Sold - TCP1",
+			cost_center="Main - TCP1",
+		)
+
+		create_landed_cost_voucher("Purchase Invoice", pi.name, COMPANY, charges=200)
+
+		_balances, debits, credits = self.get_gl_balances("Purchase Invoice", pi.name)
+		self.assertEqual(debits[self.eats_account], 200)
+		self.assertEqual(credits[self.eats_contra_account], 200)
+
+		transaction_amounts = frappe.get_all(
+			"GL Entry",
+			filters={
+				"voucher_no": pi.name,
+				"is_cancelled": 0,
+				"account": ("in", [self.eats_account, self.eats_contra_account]),
+			},
+			fields=["account", "debit_in_transaction_currency", "credit_in_transaction_currency"],
+		)
+		self.assertEqual(
+			{
+				(row.account, row.debit_in_transaction_currency, row.credit_in_transaction_currency)
+				for row in transaction_amounts
+			},
+			{(self.eats_account, 200, 0), (self.eats_contra_account, 0, 200)},
+		)
+
 	def test_no_entries_when_feature_disabled(self):
 		frappe.db.set_single_value("Accounts Settings", "book_stock_expense_gl_entries", 0)
 
