@@ -6355,6 +6355,24 @@ class TestDeliveryNote(ERPNextTestSuite):
 		credit.items[0].update({"qty": -1, "uom": "Nos", "conversion_factor": 1, "rate": 100})
 		credit.submit()
 
+	def test_credit_full_return_of_fractional_qty_billed_on_sales_order(self):
+		"""The billed amount is rounded: 1.4 Kg at 0.33 is 0.46, but all 1.4 Kg were billed."""
+		from erpnext.selling.doctype.sales_order.mapper import make_sales_invoice as make_si_from_so
+		from erpnext.stock.doctype.delivery_note.mapper import make_sales_return
+
+		item = make_item(properties={"is_stock_item": 1, "stock_uom": "Kg"}).name
+		so = make_sales_order(item_code=item, qty=1.4, rate=0.33)
+		delivery = create_dn_against_so(so.name, delivered_qty=1.4)
+		make_si_from_so(so.name).submit()
+		self.assertEqual(delivery.items[0].amount, 0.46)
+
+		sales_return = make_sales_return(delivery.name)
+		sales_return.submit()
+
+		credit = make_sales_invoice(sales_return.name)
+		self.assertEqual(credit.items[0].qty, -1.4)
+		credit.submit()
+
 	def test_credit_validation_batches_returns(self):
 		from frappe.tests import IntegrationTestCase
 

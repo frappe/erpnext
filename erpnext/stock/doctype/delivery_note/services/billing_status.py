@@ -276,7 +276,7 @@ def get_billed_stock_qty(original_rows: set) -> dict:
 	for row in frappe.get_all(
 		"Delivery Note Item",
 		filters={"name": ("in", list(original_rows))},
-		fields=["name", "billed_amt", "rate", "qty", "conversion_factor"],
+		fields=["name", "billed_amt", "rate", "amount", "qty", "conversion_factor"],
 	):
 		factor = flt(row.conversion_factor) or 1
 		billed_qty[row.name] = get_row_billed_qty(row, invoiced.get(row.name)) * factor
@@ -291,6 +291,11 @@ def get_row_billed_qty(row, invoiced) -> float:
 
 	direct_amount = flt(invoiced.amount) if invoiced else 0.0
 	order_billed_amount = max(flt(row.billed_amt) - direct_amount, 0.0)
+	amount_left_for_order = flt(row.amount) - direct_amount
+	if 0 < amount_left_for_order <= order_billed_amount:
+		# The amount is rounded, so amount / rate can be less than the qty of a fully billed row.
+		return max(flt(row.qty), direct_qty)
+
 	return direct_qty + flt(order_billed_amount / flt(row.rate), 6)
 
 
