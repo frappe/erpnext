@@ -1448,7 +1448,118 @@ class TestPickList(FrappeTestCase):
 
 		sales_order = make_sales_order(item_code=bundle, warehouse=warehouse, qty=3)
 		pick_list = create_pick_list(sales_order.name)
+<<<<<<< HEAD
 		pick_list.locations[0].picked_qty = 1
+=======
+		self.assertEqual(pick_list.locations, [])
+
+	def test_closed_sales_order_releases_the_stock_its_pick_list_holds(self):
+		from erpnext.controllers.item_close import update_closed_status
+		from erpnext.stock.doctype.pick_list.pick_list import get_pick_list_holders
+
+		warehouse = "_Test Warehouse - _TC"
+		item = make_item(properties={"is_stock_item": 1}).name
+		other_item = make_item(properties={"is_stock_item": 1}).name
+		make_stock_entry(item=item, to_warehouse=warehouse, qty=20, basic_rate=100)
+		make_stock_entry(item=other_item, to_warehouse=warehouse, qty=5, basic_rate=100)
+		row_closed = make_sales_order(
+			item_list=[
+				{"item_code": item, "warehouse": warehouse, "qty": 10, "rate": 100},
+				{"item_code": other_item, "warehouse": warehouse, "qty": 5, "rate": 100},
+			]
+		)
+		order_closed = make_sales_order(item_code=item, warehouse=warehouse, qty=10, rate=100)
+		for sales_order in (row_closed, order_closed):
+			create_pick_list(sales_order.name).submit()
+
+		update_closed_status("Sales Order", row_closed.name, [row_closed.items[0].name], 1)
+		self.assertNotEqual(frappe.db.get_value("Sales Order", row_closed.name, "status"), "Closed")
+		self.assertEqual(sum(row.holding_qty for row in get_pick_list_holders([other_item])), 5)
+		order_closed.reload()
+		order_closed.update_status("Closed")
+
+		self.assertEqual(get_pick_list_holders([item]), [])
+		new_order = make_sales_order(item_code=item, warehouse=warehouse, qty=20, rate=100)
+		self.assertEqual([row.qty for row in create_pick_list(new_order.name).locations], [20])
+
+		# reopening holds the stock again
+		update_closed_status("Sales Order", row_closed.name, [row_closed.items[0].name], 0)
+		order_closed.reload()
+		order_closed.update_status("Draft")
+		self.assertEqual(sum(row.holding_qty for row in get_pick_list_holders([item])), 20)
+
+	def test_settled_material_request_releases_the_stock_its_pick_list_holds(self):
+		from erpnext.stock.doctype.material_request.mapper import (
+			create_pick_list as create_pick_list_from_request,
+		)
+		from erpnext.stock.doctype.material_request.mapper import (
+			make_stock_entry as make_stock_entry_from_request,
+		)
+		from erpnext.stock.doctype.material_request.test_material_request import make_material_request
+		from erpnext.stock.doctype.pick_list.pick_list import get_pick_list_holders
+
+		warehouse = "_Test Warehouse - _TC"
+		item = make_item(properties={"is_stock_item": 1}).name
+		make_stock_entry(item=item, to_warehouse=warehouse, qty=40, basic_rate=100)
+		stopped_request, transferred_request = (
+			make_material_request(
+				material_request_type="Material Transfer",
+				item_code=item,
+				qty=20,
+				uom="Nos",
+				from_warehouse=warehouse,
+				warehouse="_Test Warehouse 1 - _TC",
+			)
+			for _ in range(2)
+		)
+		for request in (stopped_request, transferred_request):
+			create_pick_list_from_request(request.name).insert().submit()
+		self.assertEqual(sum(row.holding_qty for row in get_pick_list_holders([item])), 40)
+
+		stopped_request.reload()
+		stopped_request.update_status("Stopped")
+		self.assertEqual(sum(row.holding_qty for row in get_pick_list_holders([item])), 20)
+
+		# a transfer made without the pick list settles the request too
+		make_stock_entry_from_request(transferred_request.name).insert().submit()
+		self.assertEqual(get_pick_list_holders([item]), [])
+		new_order = make_sales_order(item_code=item, warehouse=warehouse, qty=20, rate=100)
+		self.assertEqual([row.qty for row in create_pick_list(new_order.name).locations], [20])
+
+		# unstopping holds the stock again
+		stopped_request.reload()
+		stopped_request.update_status("Submitted")
+		self.assertEqual(sum(row.holding_qty for row in get_pick_list_holders([item])), 20)
+
+	@ERPNextTestSuite.change_settings("Stock Settings", {"enable_stock_reservation": 1})
+	def test_bundle_row_with_reserved_components_cannot_close(self):
+		from erpnext.controllers.item_close import update_closed_status
+
+		warehouse = "_Test Warehouse - _TC"
+		bundle, _components = create_product_bundle([2], warehouse=warehouse)
+		sales_order = make_sales_order(item_code=bundle, warehouse=warehouse, qty=2)
+		pick_list = create_pick_list(sales_order.name)
+		pick_list.submit()
+		pick_list.create_stock_reservation_entries(notify=False)
+
+		with self.assertRaisesRegex(frappe.ValidationError, "Unreserve it before closing the row"):
+			update_closed_status("Sales Order", sales_order.name, [sales_order.items[0].name], 1)
+
+	def test_delivery_note_leaves_out_unselected_bundles_and_rows_without_order(self):
+		warehouse = "_Test Warehouse - _TC"
+		item = make_item(properties={"is_stock_item": 1}).name
+		other_item = make_item(properties={"is_stock_item": 1}).name
+		for item_code in (item, other_item):
+			make_stock_entry(item=item_code, to_warehouse=warehouse, qty=5, basic_rate=100)
+		bundle, _components = create_product_bundle([1, 1], warehouse=warehouse)
+
+		sales_order = make_sales_order(item_code=item, warehouse=warehouse, qty=2, do_not_submit=1)
+		sales_order.append("items", copy_of_row(sales_order.items[0], item_code=bundle))
+		sales_order.submit()
+		pick_list = create_pick_list(sales_order.name)
+		pick_list.append("locations", {"item_code": other_item, "warehouse": warehouse, "qty": 1})
+		pick_list.save()
+>>>>>>> d327dfb (test(stock): settled material request releases pick list hold)
 		pick_list.submit()
 
 		delivery_notes = frappe.db.count("Delivery Note")
