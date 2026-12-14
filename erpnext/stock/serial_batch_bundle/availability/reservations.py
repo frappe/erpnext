@@ -16,6 +16,7 @@ def get_reserved_voucher_details(kwargs):
 	field_mapper = {
 		"Delivery Note": [["Delivery Note Item", "so_detail"]],
 		"Sales Invoice": [["Sales Invoice Item", "so_detail"]],
+		"POS Invoice": [["POS Invoice Item", "so_detail"]],
 		"Stock Entry": [["Stock Entry", "work_order"], ["Stock Entry", "subcontracting_inward_order"]],
 		"Work Order": [["Work Order", "production_plan"], ["Work Order", "subcontracting_inward_order"]],
 		"Pick List": [["Pick List", "work_order"]],
@@ -32,6 +33,7 @@ def get_reserved_voucher_details(kwargs):
 	voucher_based_filters = {
 		"Delivery Note": voucher_item_filters,
 		"Sales Invoice": voucher_item_filters,
+		"POS Invoice": voucher_item_filters,
 		"Stock Entry": {
 			"name": kwargs.get("sabb_voucher_no"),
 			"docstatus": ("<", 2),
@@ -56,7 +58,7 @@ def get_reserved_voucher_details(kwargs):
 			)
 		)
 
-	if kwargs.get("sabb_voucher_type") in ("Delivery Note", "Sales Invoice") and any(
+	if kwargs.get("sabb_voucher_type") in ("Delivery Note", "Sales Invoice", "POS Invoice") and any(
 		reserved_voucher_details
 	):
 		# bundle components are reserved against the Sales Order's packed item rows
