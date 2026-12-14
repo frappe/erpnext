@@ -1697,3 +1697,5 @@ function open_form(frm, doctype, child_doctype, parentfield) {
 		]);
 	});
 }
+
+frappe.ui.form.on("Item", erpnext.utils.quality_table_events());
