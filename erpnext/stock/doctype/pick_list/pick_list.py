@@ -1306,11 +1306,11 @@ def get_uom_conversion_factors(item_codes) -> dict:
 	}
 
 
-def get_open_pick_list_items_query(item_codes, exclude_pick_list=None):
+def get_open_pick_list_items_query(item_codes):
 	pi = frappe.qb.DocType("Pick List")
 	pi_item = frappe.qb.DocType("Pick List Item")
 
-	query = (
+	return (
 		frappe.qb.from_(pi)
 		.inner_join(pi_item)
 		.on(pi.name == pi_item.parent)
@@ -1324,11 +1324,6 @@ def get_open_pick_list_items_query(item_codes, exclude_pick_list=None):
 			& ExistsCriterion(get_settled_material_request_item_query(pi_item)).negate()
 		)
 	)
-
-	if exclude_pick_list:
-		query = query.where(pi_item.parent != exclude_pick_list)
-
-	return query
 
 
 def get_settled_sales_order_item_query(pi_item):
