@@ -71,12 +71,22 @@ def make_acc_dimensions_offsetting_entry(gl_map):
 	offsetting_entries = []
 
 	for gle in gl_map:
-		for dimension in accounting_dimensions_to_offset:
+		transaction_precision = get_transaction_currency_precision(gle, None)
+		debits_in_transaction_currency = split_amount(
+			gle.get("credit_in_transaction_currency"), no_of_dimensions, transaction_precision
+		)
+		credits_in_transaction_currency = split_amount(
+			gle.get("debit_in_transaction_currency"), no_of_dimensions, transaction_precision
+		)
+		for dimension, debit_in_transaction_currency, credit_in_transaction_currency in zip(
+			accounting_dimensions_to_offset,
+			debits_in_transaction_currency,
+			credits_in_transaction_currency,
+			strict=True,
+		):
 			offsetting_entry = gle.copy()
 			debit = flt(gle.credit) / no_of_dimensions if gle.credit != 0 else 0
 			credit = flt(gle.debit) / no_of_dimensions if gle.debit != 0 else 0
-			debit_in_transaction_currency = flt(gle.get("credit_in_transaction_currency")) / no_of_dimensions
-			credit_in_transaction_currency = flt(gle.get("debit_in_transaction_currency")) / no_of_dimensions
 			offsetting_entry.update(
 				{
 					"account": dimension.offsetting_account,
@@ -98,6 +108,12 @@ def make_acc_dimensions_offsetting_entry(gl_map):
 			offsetting_entries.append(offsetting_entry)
 
 	gl_map += offsetting_entries
+
+
+def split_amount(amount, parts, precision):
+	"""Split into rounded shares; the last share takes the rounding remainder."""
+	share = flt(flt(amount) / parts, precision)
+	return [share] * (parts - 1) + [flt(flt(amount) - share * (parts - 1), precision)]
 
 
 def get_accounting_dimensions_for_offsetting_entry(gl_map, company):
