@@ -1,6 +1,7 @@
 from collections import defaultdict
 
 import frappe
+from frappe.query_builder import Case
 from frappe.query_builder.functions import Sum
 from frappe.utils import add_days, create_batch, flt, getdate
 from pypika import Order
@@ -156,6 +157,7 @@ class BatchNoValuation(DeprecatedBatchNoValuation):
 			self.stock_value_change = 0.0
 			self.batch_avg_rate = defaultdict(float)
 			self.available_qty = defaultdict(float)
+			self.open_pos_qty = defaultdict(float)
 			self.stock_value_differece = defaultdict(float)
 
 			self.seed_from_stock_closing_balance()
@@ -163,6 +165,7 @@ class BatchNoValuation(DeprecatedBatchNoValuation):
 			for ledger in self.get_batch_stock_before_date():
 				self.stock_value_differece[ledger.batch_no] += flt(ledger.incoming_rate)
 				self.available_qty[ledger.batch_no] += flt(ledger.qty)
+				self.open_pos_qty[ledger.batch_no] += flt(ledger.open_pos_qty)
 
 			self.calculate_avg_rate_from_deprecarated_ledgers()
 			self.calculate_avg_rate_for_non_batchwise_valuation()
@@ -222,20 +225,21 @@ class BatchNoValuation(DeprecatedBatchNoValuation):
 		child = frappe.qb.DocType("Serial and Batch Entry")
 		bundle = frappe.qb.DocType("Serial and Batch Bundle")
 		conditions = self.get_batch_entry_conditions(child, self.batchwise_valuation_batches)
-		# an unconsolidated POS Invoice has not moved stock yet
-		conditions &= bundle.voucher_type != "POS Invoice"
 
 		if self.stock_closing_from_datetime:
 			conditions &= child.posting_datetime >= self.stock_closing_from_datetime
 
+		# an unconsolidated POS Invoice has not moved stock yet, but its batch qty is taken
+		is_open_pos = bundle.voucher_type == "POS Invoice"
 		query = (
 			frappe.qb.from_(child)
 			.inner_join(bundle)
 			.on(child.parent == bundle.name)
 			.select(
 				child.batch_no,
-				Sum(child.stock_value_difference).as_("incoming_rate"),
-				Sum(child.qty).as_("qty"),
+				Sum(Case().when(is_open_pos, 0).else_(child.stock_value_difference)).as_("incoming_rate"),
+				Sum(Case().when(is_open_pos, 0).else_(child.qty)).as_("qty"),
+				Sum(Case().when(is_open_pos, child.qty).else_(0)).as_("open_pos_qty"),
 			)
 			.where(conditions)
 			.groupby(child.batch_no)
