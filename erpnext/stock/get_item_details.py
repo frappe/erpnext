@@ -2094,6 +2094,9 @@ def get_price_list_currency_and_exchange_rate(ctx: ItemDetailsCtx):
 			or plc_conversion_rate
 		)
 
+	if not plc_conversion_rate and price_list_currency == ctx.currency:
+		plc_conversion_rate = ctx.conversion_rate
+
 	return frappe._dict(
 		{
 			"price_list_currency": price_list_currency,
