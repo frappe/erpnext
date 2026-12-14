@@ -6,7 +6,7 @@ import frappe
 from frappe import _, bold
 from frappe.contacts.doctype.contact.contact import get_default_contact
 from frappe.model.document import Document
-from frappe.utils import cint, flt, get_link_to_form, get_time, getdate
+from frappe.utils import cint, flt, get_time, getdate
 
 from erpnext.accounts.party import get_party_shipping_address
 
@@ -169,34 +169,17 @@ class Shipment(Document):
 			self.validate_delivery_note_row(row)
 
 	def validate_delivery_note_row(self, row):
-		lock = self.docstatus == 1
-		delivery_note = frappe.db.get_value(
-			"Delivery Note",
-			row.delivery_note,
-			["docstatus", "customer", "base_grand_total"],
-			as_dict=True,
-			for_update=lock,
+		# The delivery party can differ from the Delivery Note's customer (drop shipping), and one
+		# Delivery Note can be in more than one Shipment (split or repeated shipments).
+		docstatus, base_grand_total = frappe.db.get_value(
+			"Delivery Note", row.delivery_note, ["docstatus", "base_grand_total"]
 		)
-		if delivery_note.docstatus != 1:
+		if docstatus != 1:
 			frappe.throw(
 				_("Row #{0}: Delivery Note {1} must be submitted").format(row.idx, bold(row.delivery_note))
 			)
 
-		if self.delivery_to_type == "Customer" and delivery_note.customer != self.delivery_customer:
-			frappe.throw(
-				_("Row #{0}: Delivery Note {1} belongs to Customer {2}").format(
-					row.idx, bold(row.delivery_note), bold(delivery_note.customer)
-				)
-			)
-
-		if shipment := get_other_shipment(row.delivery_note, self.name, for_update=lock):
-			frappe.throw(
-				_("Row #{0}: Delivery Note {1} is already in Shipment {2}").format(
-					row.idx, bold(row.delivery_note), get_link_to_form("Shipment", shipment)
-				)
-			)
-
-		row.grand_total = delivery_note.base_grand_total
+		row.grand_total = base_grand_total
 
 	def set_value_of_goods(self):
 		value_of_goods = 0
@@ -212,28 +195,6 @@ def is_linked_to_party(doctype, name, party_type, party):
 			{"parenttype": doctype, "parent": name, "link_doctype": party_type, "link_name": party},
 		)
 	)
-
-
-def get_other_shipment(delivery_note, shipment_name, for_update=False):
-	shipment = frappe.qb.DocType("Shipment")
-	row = frappe.qb.DocType("Shipment Delivery Note")
-	query = (
-		frappe.qb.from_(row)
-		.join(shipment)
-		.on(shipment.name == row.parent)
-		.select(shipment.name)
-		.where(
-			(row.delivery_note == delivery_note)
-			& (shipment.docstatus == 1)
-			& (shipment.name != shipment_name)
-		)
-		.limit(1)
-	)
-	if for_update:
-		query = query.for_update()
-
-	result = query.run()
-	return result[0][0] if result else None
 
 
 @frappe.whitelist()

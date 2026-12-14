@@ -50,11 +50,32 @@ class TestShipment(ERPNextTestSuite):
 		duplicate_row = create_test_shipment([delivery_note, delivery_note], do_not_insert=True)
 		self.assertRaises(frappe.ValidationError, duplicate_row.insert)
 
-		second_shipment = create_test_shipment([delivery_note], do_not_insert=True)
-		self.assertRaises(frappe.ValidationError, second_shipment.insert)
-
 		draft_note = create_test_delivery_note()
 		self.assertRaises(frappe.ValidationError, create_test_shipment, [draft_note])
+
+	def test_delivery_note_in_more_than_one_shipment(self):
+		"""One delivery can be split into parcels or be shipped again, for example after a loss."""
+		delivery_note = create_test_delivery_note()
+		delivery_note.submit()
+
+		create_test_shipment([delivery_note]).submit()
+		second_shipment = create_test_shipment([delivery_note])
+		second_shipment.submit()
+
+		self.assertEqual(second_shipment.docstatus, 1)
+
+	def test_shipment_to_other_customer_than_delivery_note(self):
+		"""A customer can order goods and let us ship them to their own customer."""
+		delivery_note = create_test_delivery_note(do_not_insert=True)
+		delivery_note.customer = "_Test Customer"
+		delivery_note.insert()
+		delivery_note.submit()
+
+		shipment = create_test_shipment([delivery_note])
+		shipment.submit()
+
+		self.assertNotEqual(shipment.delivery_customer, delivery_note.customer)
+		self.assertEqual(shipment.docstatus, 1)
 
 	def test_company_contact_needs_shipment_access(self):
 		from frappe.core.doctype.user_permission.test_user_permission import create_user
