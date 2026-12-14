@@ -107,3 +107,11 @@ Date | Qty   | Voucher |             FIFO Queue           	   | Transfer Qty Buc
 -	 |		 |		   |									   |[50, 1-12-2021]]
 2nd  | +100  |  Repack | [[400, 1-12-2021], [50, 1-12-2021],   | []
 -	 |		 |		   | [50, 1-12-2021]]					   |
+
+### Starting from a Stock Closing Entry
+- A Stock Closing Entry saves the queue state of each item and warehouse in the `fifo_queue` field of its Stock Closing Balance row: the queue, the balance quantity, the valuation rate and the first date of each batch
+- The report loads the state of the last completed Stock Closing Entry on or before the report date, and reads only the Stock Ledger Entries after it
+- The state is saved before values are spread over Moving Average and batch slots, so a later run continues exactly where the closing stopped
+- Items with serial numbers are not saved. They are always read from their first Stock Ledger Entry
+- A closing made before the state was saved is not used: the report reads the full ledger
+- The "Ignore Closing Balance" filter reads the full ledger
