@@ -217,6 +217,19 @@ class TestDeliveredItemsToBeBilled(ERPNextTestSuite):
 		self.assertEqual((row.billed_amount, row.pending_amount), (0, 500))
 		self.assertEqual(self.run_report(delivery_note=dn.name), [])
 
+		credit = make_sales_return(si.name)
+		credit.posting_date = "2026-06-25"
+		credit.set_posting_time = 1
+		credit.items[0].qty = -2
+		credit.update_billed_amount_in_sales_order = 1
+		credit.update_billed_amount_in_delivery_note = 1
+		credit.submit()
+
+		self.assertEqual(self.run_report(delivery_note=dn.name), [])
+		self.assertEqual(self.run_report(delivery_note=dn_from_si.name, posting_date="2026-06-21"), [])
+		row = self.run_report(delivery_note=dn_from_si.name)[0]
+		self.assertEqual((row.billed_amount, row.pending_amount), (300, 200))
+
 
 def make_delivery_from_order(sales_order, qty, posting_date):
 	dn = make_delivery_note(sales_order)

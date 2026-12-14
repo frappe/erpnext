@@ -6525,6 +6525,39 @@ class TestDeliveryNote(ERPNextTestSuite):
 		self.assertFalse(frappe.db.exists("Sales Invoice Item", {"dn_detail": sales_return.items[0].name}))
 		self.assert_return_is_settled(sales_return)
 
+	def test_invoice_credit_stays_with_its_delivery(self):
+		from erpnext.accounts.doctype.sales_invoice.mapper import make_delivery_note as make_dn_from_invoice
+		from erpnext.controllers.sales_and_purchase_return import make_return_doc
+		from erpnext.selling.doctype.sales_order.mapper import make_sales_invoice as make_si_from_so
+		from erpnext.stock.doctype.delivery_note.mapper import make_sales_return
+		from erpnext.stock.doctype.delivery_note.services.billing_status import get_invoiced_qty_based_on_so
+
+		so = make_sales_order(qty=10)
+		invoice = make_si_from_so(so.name)
+		invoice.items[0].qty = 5
+		invoice.submit()
+		first = create_dn_against_so(so.name, delivered_qty=5)
+		second = make_dn_from_invoice(invoice.name)
+		second.submit()
+		make_si_from_so(so.name).submit()
+
+		credit = make_return_doc("Sales Invoice", invoice.name)
+		credit.items[0].qty = -2
+		credit.update_billed_amount_in_sales_order = 1
+		credit.update_billed_amount_in_delivery_note = 1
+		credit.submit()
+		first.reload()
+		second.reload()
+		self.assertEqual(first.per_billed, 100)
+		self.assertEqual(second.per_billed, 60)
+		qty = get_invoiced_qty_based_on_so({so.items[0].name})
+		self.assertEqual(qty, {first.items[0].name: 5, second.items[0].name: 3})
+
+		sales_return = make_sales_return(second.name)
+		sales_return.items[0].qty = -2
+		sales_return.submit()
+		self.assert_return_is_settled(sales_return)
+
 	def test_sales_order_invoice_of_another_delivery_does_not_settle_return(self):
 		"""A Sales Order invoice that made a later delivery does not bill or settle an earlier delivery."""
 		from erpnext.accounts.doctype.sales_invoice.mapper import make_delivery_note as make_dn_from_invoice
@@ -6602,7 +6635,7 @@ class TestDeliveryNote(ERPNextTestSuite):
 		# The first invoice billed the 2 units returned from the first delivery: credit them.
 		self.assertEqual(make_sales_invoice(first_return.name).items[0].qty, -2)
 		# The second delivery keeps 3 and is billed for 2.
-		billed_qty = get_invoiced_qty_based_on_so(so.items[0].name)
+		billed_qty = get_invoiced_qty_based_on_so([so.items[0].name])
 		self.assertEqual(billed_qty[second_delivery.items[0].name], 2)
 
 	def test_settled_return_of_free_items_leaves_billing_selector(self):

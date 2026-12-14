@@ -350,9 +350,10 @@ def get_settled_return_qty(delivery_note: str | list) -> dict[str, float]:
 		)
 	}
 	so_details = {row.so_detail for row in original_rows.values() if row.so_detail}
+	invoice_credits = {}
 	invoiced_qty = get_invoiced_qty_against_dn(dn_details=list(original_rows))
 	if so_details:
-		invoiced_qty.update(get_invoiced_qty_based_on_so(so_details))
+		invoiced_qty.update(get_invoiced_qty_based_on_so(so_details, invoice_credits))
 	overbilled_qty = get_overbilled_qty_of_delivery_rows(so_details)
 	credited_stock_qty = get_credited_stock_qty([row.name for row in return_rows])
 	# A return row can use another UOM than its original row: compare qty in the original's UOM.
@@ -375,9 +376,12 @@ def get_settled_return_qty(delivery_note: str | list) -> dict[str, float]:
 		net_invoiced = flt(invoiced_qty.get(original))
 		uninvoiced = flt(flt(original_rows[original].qty) - net_invoiced, qty_precision)
 		# Until the net qty is fully invoiced, the next invoice still deducts the returns.
-		# A row delivered from a Sales Invoice is billed there, so its returns need a credit note.
-		delivered_from_invoice = bool(original_rows[original].si_detail)
-		fully_invoiced = returned >= uninvoiced and not delivered_from_invoice
+		if original_rows[original].si_detail:
+			# Only a credit against the linked invoice can settle this return.
+			factor = flt(original_rows[original].conversion_factor) or 1
+			settleable_qty[original] = flt(invoice_credits.get(original, 0) / factor, qty_precision)
+			continue
+		fully_invoiced = returned >= uninvoiced
 		settleable = max(min(returned, uninvoiced), 0) if fully_invoiced else 0
 		# Billing of the Sales Order row above its net delivered qty covers returned qty.
 		overbilled = flt(overbilled_qty.get(original))
@@ -537,7 +541,7 @@ def update_billed_amount_based_on_so(so_details: list[str], update_modified: boo
 		return []
 
 	dn_details = get_delivery_rows_against_so(so_details)
-	billed_against_so = get_billed_against_so_for_fifo(so_details, dn_details, "amount")
+	billed_against_so, credits = get_billed_against_so_for_fifo(so_details, dn_details, "amount")
 	billed_against_dns = get_billed_amount_against_dn([dnd.name for dnd in dn_details if not dnd.si_detail])
 
 	precision = frappe.get_precision("Delivery Note Item", "billed_amt")
@@ -547,13 +551,13 @@ def update_billed_amount_based_on_so(so_details: list[str], update_modified: boo
 
 		# If delivered against Sales Invoice
 		if dnd.si_detail:
-			billed_amt_against_dn = flt(dnd.amount)
+			billed_amt_against_dn = flt(dnd.amount) - credits.get(dnd.name, 0)
 		else:
 			# Get billed amount directly against Delivery Note
 			billed_amt_against_dn = billed_against_dns.get(dnd.name) or 0
 
 		# Distribute billed amount directly against SO between DNs based on FIFO
-		if pending_against_so > 0 and billed_amt_against_dn < dnd.amount:
+		if not dnd.si_detail and pending_against_so > 0 and billed_amt_against_dn < dnd.amount:
 			pending_to_bill = flt(dnd.amount) - billed_amt_against_dn
 			if pending_to_bill <= pending_against_so:
 				billed_amt_against_dn += pending_to_bill
@@ -576,18 +580,53 @@ def update_billed_amount_based_on_so(so_details: list[str], update_modified: boo
 	return updated_dn
 
 
-def get_billed_against_so_for_fifo(so_details, dn_details: list, field: str) -> dict:
-	"""Sum of `field` per Sales Order row that the FIFO can give to the deliveries.
+def get_invoice_credits(rows: list, field: str, as_on_date=None) -> dict:
+	"""Allocate each invoice item's credits once, even if it made several deliveries."""
+	invoice_items = {row.si_detail for row in rows if row.si_detail}
+	if not invoice_items:
+		return {}
 
-	An invoice that made a delivery bills that delivery first, before the FIFO gives the rest to
-	the other deliveries. The rest is never negative: a credit note bills no later delivery.
-	"""
-	billed_against_so = get_billed_against_so(so_details, field)
-	for dnd in dn_details:
-		if dnd.si_detail:
-			billed_against_so[dnd.so_detail] = flt(billed_against_so.get(dnd.so_detail)) - flt(dnd[field])
+	si = frappe.qb.DocType("Sales Invoice")
+	item = frappe.qb.DocType("Sales Invoice Item")
+	query = (
+		frappe.qb.from_(item)
+		.join(si)
+		.on(si.name == item.parent)
+		.select(item.sales_invoice_item, Sum(item[field]))
+		.where(
+			item.sales_invoice_item.isin(list(invoice_items))
+			& (si.docstatus == 1)
+			& (si.is_return == 1)
+			& (si.update_stock == 0)
+			& (si.update_billed_amount_in_delivery_note == 1)
+			& (si.update_billed_amount_in_sales_order == 1)
+			& (IfNull(item.dn_detail, "") == "")
+		)
+		.groupby(item.sales_invoice_item)
+	)
+	if as_on_date:
+		query = query.where(si.posting_date <= as_on_date)
 
-	return {so_detail: max(flt(billed), 0) for so_detail, billed in billed_against_so.items()}
+	remaining = {name: -flt(value) for name, value in query.run()}
+	credits = {}
+	for row in rows:
+		if remaining.get(row.si_detail, 0) > 0:
+			credit = min(flt(row[field]), remaining[row.si_detail])
+			credits[row.name] = credit
+			remaining[row.si_detail] -= credit
+	return credits
+
+
+def get_billed_against_so_for_fifo(so_details, dn_details: list, field: str) -> tuple[dict, dict]:
+	"""Reserve only the net billing of invoice-linked deliveries before FIFO."""
+	billed = get_billed_against_so(so_details, field)
+	credits = get_invoice_credits(dn_details, field)
+	for row in dn_details:
+		if row.si_detail:
+			net = flt(row[field]) - credits.get(row.name, 0)
+			billed[row.so_detail] = flt(billed.get(row.so_detail)) - net
+
+	return {detail: max(flt(value), 0) for detail, value in billed.items()}, credits
 
 
 def get_billed_against_so(so_details, field: str) -> dict:
@@ -636,7 +675,7 @@ def get_delivery_rows_against_so(so_details) -> list:
 			& (dn.docstatus == 1)
 			& (dn.is_return == 0)
 		)
-		.orderby(dn.posting_date, dn.posting_time, dn.name)
+		.orderby(dn.posting_date, dn.posting_time, dn.name, dn_item.idx)
 		.run(as_dict=True)
 	)
 
@@ -696,12 +735,14 @@ def get_invoiced_qty_of_rows(delivery_note: str, so_details: set) -> dict[str, f
 	return qty_map
 
 
-def get_invoiced_qty_based_on_so(so_details: set) -> dict[str, float]:
+def get_invoiced_qty_based_on_so(so_details: set, invoice_credits: dict | None = None) -> dict[str, float]:
 	"""Invoiced qty per Delivery Note Item, distributed FIFO like the amount side."""
 	dn_details = get_delivery_rows_against_so(so_details)
 	# The returns of a delivery made from an invoice stay with that invoice: credit or deduct
 	# them there.
-	billed_stock_qty_against_so = get_billed_against_so_for_fifo(so_details, dn_details, "stock_qty")
+	billed_stock_qty_against_so, credits = get_billed_against_so_for_fifo(so_details, dn_details, "stock_qty")
+	if invoice_credits is not None:
+		invoice_credits.update(credits)
 
 	billed_qty_against_dns = {}
 	if dn_details_without_si := [dnd.name for dnd in dn_details if not dnd.si_detail]:
@@ -716,13 +757,13 @@ def get_invoiced_qty_based_on_so(so_details: set) -> dict[str, float]:
 		net_stock_qty = flt(dnd.stock_qty) - flt(dnd.returned_qty)
 
 		if dnd.si_detail:
-			billed_stock_qty = net_stock_qty
+			billed_stock_qty = min(net_stock_qty, flt(dnd.stock_qty) - credits.get(dnd.name, 0))
 		else:
 			billed_stock_qty = flt(billed_qty_against_dns.get(dnd.name)) * factor
 
 		# Distribute qty billed directly against SO between DNs based on FIFO
 		pending_to_bill = net_stock_qty - billed_stock_qty
-		if pending_against_so > 0 and pending_to_bill > 0:
+		if not dnd.si_detail and pending_against_so > 0 and pending_to_bill > 0:
 			share = min(pending_to_bill, pending_against_so)
 			billed_stock_qty += share
 			billed_stock_qty_against_so[dnd.so_detail] = pending_against_so - share
