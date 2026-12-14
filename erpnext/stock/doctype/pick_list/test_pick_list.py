@@ -2393,6 +2393,33 @@ class TestPickList(ERPNextTestSuite):
 		holds = {row.warehouse: row.holding_qty for row in get_pick_list_holders([item])}
 		self.assertEqual((holds[warehouse], holds[other_warehouse]), (5, 10))
 
+	def test_picks_of_one_order_row_share_the_stock_left_at_a_warehouse(self):
+		from erpnext.selling.doctype.sales_order.mapper import make_delivery_note
+		from erpnext.stock.doctype.pick_list.pick_list import get_pick_list_holders
+
+		warehouse, other_warehouse = "_Test Warehouse - _TC", "_Test Warehouse 1 - _TC"
+		item = make_item(properties={"is_stock_item": 1}).name
+		make_stock_entry(item=item, to_warehouse=warehouse, qty=20, basic_rate=100)
+		make_stock_entry(item=item, to_warehouse=other_warehouse, qty=20, basic_rate=100)
+		sales_order = make_sales_order(item_code=item, warehouse=warehouse, qty=30, rate=100)
+		first_pick = create_pick_list(sales_order.name)
+		first_pick.locations = first_pick.locations[:1]
+		first_pick.locations[0].update({"qty": 10, "stock_qty": 10})
+		first_pick.submit()
+		second_pick = create_pick_list(sales_order.name)
+		second_pick.submit()
+		self.assertEqual([row.warehouse for row in second_pick.locations], [warehouse, other_warehouse])
+
+		delivery_note = make_delivery_note(sales_order.name)
+		delivery_note.items[0].qty = 15
+		delivery_note.submit()
+
+		# both picks hold stock in the first warehouse, which has only 5 left
+		holds = {}
+		for row in get_pick_list_holders([item]):
+			holds[row.warehouse] = holds.get(row.warehouse, 0) + row.holding_qty
+		self.assertEqual((holds[warehouse], holds[other_warehouse]), (5, 10))
+
 	@ERPNextTestSuite.change_settings("Stock Settings", {"over_picking_allowance": 50})
 	def test_over_picked_qty_stays_held(self):
 		from erpnext.selling.doctype.sales_order.mapper import make_delivery_note
