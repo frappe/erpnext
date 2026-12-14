@@ -2466,7 +2466,8 @@ class JobCard(Document):
 		)
 
 	def add_completion_time_logs(self, kwargs):
-		if kwargs.end_time:
+		# an end time closes an open time log; with none open, the qty goes on the latest one
+		if kwargs.end_time and self.has_open_time_log:
 			self.add_time_logs(
 				to_time=kwargs.end_time,
 				completed_qty=kwargs.qty,
@@ -2480,6 +2481,10 @@ class JobCard(Document):
 		else:
 			self.add_time_logs(completed_qty=kwargs.qty, employees=self.employee)
 			self.save()
+
+	@property
+	def has_open_time_log(self):
+		return any(not row.to_time for row in self.time_logs)
 
 	def auto_submit_job_card(self, auto_submit):
 		self.submit()
