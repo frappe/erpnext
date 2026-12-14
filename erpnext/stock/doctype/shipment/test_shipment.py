@@ -17,7 +17,7 @@ class TestShipment(ERPNextTestSuite):
 		shipment = create_test_shipment([delivery_note])
 		shipment.submit()
 		second_shipment = make_shipment(delivery_note.name)
-		self.assertEqual(second_shipment.value_of_goods, delivery_note.grand_total)
+		self.assertEqual(second_shipment.value_of_goods, delivery_note.base_grand_total)
 		self.assertEqual(len(second_shipment.shipment_delivery_note), 1)
 		self.assertEqual(second_shipment.shipment_delivery_note[0].delivery_note, delivery_note.name)
 
@@ -43,7 +43,9 @@ class TestShipment(ERPNextTestSuite):
 
 		shipment = create_test_shipment([delivery_note], do_not_insert=True)
 		shipment.shipment_delivery_note[0].grand_total = 250000
+		shipment.value_of_goods = 0
 		shipment.insert()
+		self.assertEqual(shipment.shipment_delivery_note[0].grand_total, delivery_note.base_grand_total)
 		self.assertEqual(shipment.value_of_goods, delivery_note.base_grand_total)
 		shipment.submit()
 
@@ -58,11 +60,16 @@ class TestShipment(ERPNextTestSuite):
 		delivery_note = create_test_delivery_note()
 		delivery_note.submit()
 
-		create_test_shipment([delivery_note]).submit()
-		second_shipment = create_test_shipment([delivery_note])
-		second_shipment.submit()
+		half_value = delivery_note.base_grand_total / 2
+		for _i in range(2):
+			shipment = create_test_shipment([delivery_note], do_not_insert=True)
+			shipment.value_of_goods = half_value
+			shipment.insert()
+			shipment.submit()
 
-		self.assertEqual(second_shipment.docstatus, 1)
+			# Each Shipment declares only the value of its own part of the delivery.
+			self.assertEqual(shipment.value_of_goods, half_value)
+			self.assertEqual(shipment.shipment_delivery_note[0].grand_total, delivery_note.base_grand_total)
 
 	def test_shipment_to_other_customer_than_delivery_note(self):
 		"""A customer can order goods and let us ship them to their own customer."""

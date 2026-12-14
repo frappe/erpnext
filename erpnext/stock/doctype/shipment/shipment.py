@@ -182,10 +182,10 @@ class Shipment(Document):
 		row.grand_total = base_grand_total
 
 	def set_value_of_goods(self):
-		value_of_goods = 0
-		for entry in self.get("shipment_delivery_note"):
-			value_of_goods += flt(entry.get("grand_total"))
-		self.value_of_goods = value_of_goods if value_of_goods else self.value_of_goods
+		# The value of goods is declared to the carrier. A split shipment declares only its own part,
+		# so keep a value the user entered and use the Delivery Notes' value only as the default.
+		if not flt(self.value_of_goods):
+			self.value_of_goods = sum(flt(row.grand_total) for row in self.shipment_delivery_note)
 
 
 def is_linked_to_party(doctype, name, party_type, party):
