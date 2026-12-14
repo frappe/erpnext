@@ -1142,6 +1142,39 @@ class TestStockLedgerEntry(ERPNextTestSuite, StockTestMixin):
 					],
 				)
 
+	def test_receipt_on_zero_rated_moving_average_shortfall_keeps_its_rate(self):
+		warehouse = "_Test Warehouse - _TC"
+		item = make_item(properties={"allow_negative_stock": 1, "valuation_method": "Moving Average"}).name
+		issue = make_stock_entry(item_code=item, source=warehouse, qty=10, do_not_submit=True)
+		issue.items[0].allow_zero_valuation_rate = 1
+		issue.submit()
+
+		receipt_while_short = make_stock_entry(item_code=item, target=warehouse, qty=3, rate=100)
+		self.assertSLEs(
+			receipt_while_short,
+			[
+				{
+					"qty_after_transaction": -7,
+					"valuation_rate": 0,
+					"stock_value": 0,
+					"stock_value_difference": 0,
+				}
+			],
+		)
+
+		receipt = make_stock_entry(item_code=item, target=warehouse, qty=10, rate=100)
+		self.assertSLEs(
+			receipt,
+			[
+				{
+					"qty_after_transaction": 3,
+					"valuation_rate": 100,
+					"stock_value": 300,
+					"stock_value_difference": 300,
+				}
+			],
+		)
+
 	def test_dependent_gl_entry_reposting(self):
 		def _get_stock_credit(doc):
 			return frappe.db.get_value(

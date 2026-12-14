@@ -157,9 +157,6 @@ class MovingAveragePool:
 			self.rate = rate
 		elif new_qty > 0:
 			self.rate = (self.value + qty * rate) / new_qty
-		elif not self.rate:
-			# still short after the receipt: keep the rate unless there is none yet
-			self.rate = rate
 
 		self.qty = new_qty
 
