@@ -27,6 +27,8 @@ class OrderBillingAsOn:
 		"""Part of each row's billed_amt (in company currency) that order-level billing spread on
 		it only after the date; negative when the row held more of it on the date."""
 		order_lines = self.get_order_lines_billed_after()
+		if self.links.invoiced_row_link:
+			order_lines = list({*order_lines, *self.get_order_lines_delivered_from_invoice_after()})
 		if not order_lines:
 			return {}
 
@@ -90,6 +92,24 @@ class OrderBillingAsOn:
 			.where(order_link.isnotnull() & (order_link != ""))
 		).run(pluck=True)
 
+	def get_order_lines_delivered_from_invoice_after(self) -> list[str]:
+		"""A delivery made from an invoice after the date takes its billing away from the other
+		deliveries of the order line, also when no invoice follows."""
+		parent = frappe.qb.DocType(self.doctype)
+		child = frappe.qb.DocType(self.doctype + " Item")
+		order_link = child[self.links.order_link]
+		return (
+			frappe.qb.from_(child)
+			.inner_join(parent)
+			.on(parent.name == child.parent)
+			.select(order_link)
+			.distinct()
+			.where((parent.docstatus == 1) & (parent.is_return == 0))
+			.where(parent.posting_date > self.as_on_date)
+			.where(IfNull(child[self.links.invoiced_row_link], "") != "")
+			.where(IfNull(order_link, "") != "")
+		).run(pluck=True)
+
 	def get_billed_against_order_lines(self, order_lines: list[str]) -> dict[str, frappe._dict]:
 		invoice_item = self.invoice_item
 		order_link = invoice_item[self.links.invoice_order_link]
@@ -149,11 +169,13 @@ class OrderBillingAsOn:
 			.orderby(parent.posting_date, parent.posting_time, parent.name, child.idx)
 		)
 		if self.links.invoiced_row_link:
+			# On the date, an invoice bills its delivery only if both were posted by then.
 			query = (
 				query.left_join(self.invoice)
 				.on(
 					(self.invoice.name == child.against_sales_invoice)
 					& (self.invoice.posting_date <= self.as_on_date)
+					& (parent.posting_date <= self.as_on_date)
 				)
 				.select(
 					child[self.links.invoiced_row_link].as_("si_detail"),

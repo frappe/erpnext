@@ -210,6 +210,28 @@ class TestDeliveredItemsToBeBilled(ERPNextTestSuite):
 
 		self.assertEqual(self.run_report(delivery_note=dn.name, posting_date="2026-06-10"), [])
 
+	def test_later_delivery_from_an_invoice_does_not_reserve_earlier_order_billing(self):
+		"""Before an invoice makes its delivery, it bills the earlier deliveries of the order."""
+		self.stock_up_item()
+		so = make_sales_order(qty=10, rate=100, warehouse="Stores - _TC", transaction_date="2026-05-25")
+		dn = make_delivery_from_order(so.name, qty=5, posting_date="2026-06-01")
+		si = make_invoice_from_order(so.name, qty=5, posting_date="2026-06-03")
+		later_delivery = make_dn_from_si(si.name)
+		later_delivery.posting_date = "2026-06-15"
+		later_delivery.set_posting_time = 1
+		later_delivery.submit()
+
+		self.assertEqual(self.run_report(delivery_note=dn.name, posting_date="2026-06-10"), [])
+		row = self.run_report(delivery_note=dn.name)[0]
+		self.assertEqual((row.billed_amount, row.pending_amount), (0, 500))
+
+		make_invoice_from_order(so.name, qty=5, posting_date="2026-06-20")
+
+		self.assertEqual(self.run_report(delivery_note=dn.name, posting_date="2026-06-10"), [])
+		row = self.run_report(delivery_note=dn.name, posting_date="2026-06-17")[0]
+		self.assertEqual((row.billed_amount, row.pending_amount), (0, 500))
+		self.assertEqual(self.run_report(delivery_note=dn.name), [])
+
 	def test_order_billing_as_on_date_bills_a_delivery_from_an_invoice_first(self):
 		"""An invoice that made a delivery bills that delivery, not an earlier delivery of the order."""
 		self.stock_up_item()
