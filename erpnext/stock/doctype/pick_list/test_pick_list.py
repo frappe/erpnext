@@ -2420,6 +2420,34 @@ class TestPickList(ERPNextTestSuite):
 			holds[row.warehouse] = holds.get(row.warehouse, 0) + row.holding_qty
 		self.assertEqual((holds[warehouse], holds[other_warehouse]), (5, 10))
 
+	def test_reduced_hold_leaves_the_stock_another_order_holds(self):
+		from erpnext.selling.doctype.sales_order.mapper import make_delivery_note
+		from erpnext.stock.doctype.pick_list.pick_list import get_pick_list_holders
+
+		warehouse, other_warehouse = "_Test Warehouse - _TC", "_Test Warehouse 1 - _TC"
+		item = make_item(properties={"is_stock_item": 1}).name
+		make_stock_entry(item=item, to_warehouse=warehouse, qty=10, basic_rate=100)
+		make_stock_entry(item=item, to_warehouse=other_warehouse, qty=10, basic_rate=100)
+		first_order = make_sales_order(item_code=item, warehouse=warehouse, qty=20, rate=100)
+		first_pick = create_pick_list(first_order.name)
+		first_pick.submit()
+		make_stock_entry(item=item, to_warehouse=warehouse, qty=10, basic_rate=100)
+		second_order = make_sales_order(item_code=item, warehouse=warehouse, qty=10, rate=100)
+		second_pick = create_pick_list(second_order.name)
+		second_pick.submit()
+
+		delivery_note = make_delivery_note(first_order.name)
+		delivery_note.items[0].qty = 10
+		delivery_note.submit()
+
+		# the second order still holds the 10 left in the first warehouse, so the first keeps the other one
+		holds = {
+			row.pick_list: (row.warehouse, row.holding_qty)
+			for row in get_pick_list_holders([item])
+			if row.holding_qty
+		}
+		self.assertEqual(holds, {first_pick.name: (other_warehouse, 10), second_pick.name: (warehouse, 10)})
+
 	@ERPNextTestSuite.change_settings("Stock Settings", {"over_picking_allowance": 50})
 	def test_over_picked_qty_stays_held(self):
 		from erpnext.selling.doctype.sales_order.mapper import make_delivery_note
