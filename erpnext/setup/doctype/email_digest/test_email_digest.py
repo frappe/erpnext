@@ -554,6 +554,8 @@ class TestEmailDigest(ERPNextTestSuite):
 		)
 		po2.schedule_date = backdate
 		po2.items[0].schedule_date = backdate
+		# INR price list on a USD company
+		po2.plc_conversion_rate = 0.012
 		po2.insert()
 		po2.submit()
 
