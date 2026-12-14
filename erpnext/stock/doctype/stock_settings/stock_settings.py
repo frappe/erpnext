@@ -16,7 +16,6 @@ BOOT_FIELDS = (
 	"disable_serial_no_and_batch_selector",
 	"use_inline_serial_batch_editor",
 	"pick_serial_and_batch_based_on",
-	"allow_negative_stock",
 )
 
 
