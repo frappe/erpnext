@@ -563,7 +563,8 @@ class POSInvoice(SalesInvoice):
 
 		bundle_items = get_active_bundle_items({d.item_code for d in rows})
 		required_qty = get_required_stock_qty(rows, bundle_items)
-		available_qty, reserved_stock_keys = get_available_stock_qty(required_qty)
+		linked_rows = [d for d in rows if d.so_detail and d.item_code not in bundle_items]
+		available_qty, reserved_stock_keys = get_available_stock_qty(required_qty, linked_rows)
 		items = get_stock_item_details({item_code for item_code, warehouse in required_qty})
 		keys_to_check = {
 			key
@@ -1151,9 +1152,13 @@ def get_stock_availability(item_code: str | None, warehouse: str):
 		bin_data = get_bin_data(item_code, warehouse)
 		bin_qty = flt(bin_data.actual_qty) - flt(bin_data.reserved_stock)
 		pos_sales_qty = get_pos_reserved_qty(item_code, warehouse)
+		order_credit = get_sales_order_reservation_credit({item_code}, {warehouse}, [])
 
 		return (
-			bin_qty - pos_sales_qty,
+			flt(
+				bin_qty - pos_sales_qty + order_credit[(item_code, warehouse)],
+				frappe.get_precision("POS Invoice Item", "stock_qty"),
+			),
 			is_stock_item,
 			is_negative_stock_allowed_in_pos(item_code, bin_data.reserved_stock),
 		)
@@ -1269,22 +1274,106 @@ def get_required_stock_qty(rows, bundle_items):
 		for component in bundle_items.get(row.item_code) or [frappe._dict(item_code=row.item_code, qty=1)]:
 			required_qty[(component.item_code, row.warehouse)] += flt(component.qty) * flt(row.stock_qty)
 
+	precision = frappe.get_precision("POS Invoice Item", "stock_qty")
+	for key, qty in required_qty.items():
+		required_qty[key] = flt(qty, precision)
+
 	return required_qty
 
 
-def get_available_stock_qty(required_qty):
+def get_available_stock_qty(required_qty, linked_rows=None):
 	keys = [frappe._dict(item_code=item_code, warehouse=warehouse) for item_code, warehouse in required_qty]
+	item_codes, warehouses = {d.item_code for d in keys}, {d.warehouse for d in keys}
 	bin_qty = get_bin_qty_map(keys)
-	reserved_qty = get_pos_reserved_qty_map({d.item_code for d in keys}, {d.warehouse for d in keys})
+	reserved_qty = get_pos_reserved_qty_map(item_codes, warehouses)
+	order_credit = get_sales_order_reservation_credit(item_codes, warehouses, linked_rows or [])
 
+	precision = frappe.get_precision("POS Invoice Item", "stock_qty")
 	available_qty, reserved_stock_keys = {}, set()
 	for key in required_qty:
 		bin_data = bin_qty.get(key) or frappe._dict()
-		available_qty[key] = flt(bin_data.actual_qty) - flt(bin_data.reserved_stock) - reserved_qty[key]
+		available_qty[key] = flt(
+			flt(bin_data.actual_qty) - flt(bin_data.reserved_stock) - reserved_qty[key] + order_credit[key],
+			precision,
+		)
 		if flt(bin_data.reserved_stock) > 0:
 			reserved_stock_keys.add(key)
 
 	return available_qty, reserved_stock_keys
+
+
+def get_sales_order_reservation_credit(item_codes, warehouses, linked_rows):
+	"""Reserved stock that Bin and unconsolidated POS Invoices both subtract, plus what this invoice's
+	Sales Order rows may still deliver from their reservation."""
+	pending_qty = get_pending_pos_qty_by_sales_order_row(item_codes, warehouses)
+	demand = defaultdict(float)
+	for row in linked_rows:
+		demand[(row.so_detail, row.item_code, row.warehouse)] += flt(row.stock_qty)
+
+	credit = defaultdict(float)
+	if not pending_qty and not demand:
+		return credit
+
+	open_qty = get_open_reserved_qty_by_sales_order_row({key[0] for key in (*pending_qty, *demand)})
+	for (so_detail, item_code, warehouse), qty in pending_qty.items():
+		credit[(item_code, warehouse)] += min(qty, open_qty.get((so_detail, item_code, warehouse), 0))
+
+	for key, qty in demand.items():
+		free_qty = open_qty.get(key, 0) - pending_qty.get(key, 0)
+		credit[(key[1], key[2])] += min(qty, max(free_qty, 0))
+
+	return credit
+
+
+def get_pending_pos_qty_by_sales_order_row(item_codes, warehouses):
+	p_inv = frappe.qb.DocType("POS Invoice")
+	p_item = frappe.qb.DocType("POS Invoice Item")
+	so_item = frappe.qb.DocType("Sales Order Item")
+	data = (
+		frappe.qb.from_(p_inv)
+		.inner_join(p_item)
+		.on(p_inv.name == p_item.parent)
+		.inner_join(so_item)
+		.on((so_item.name == p_item.so_detail) & (so_item.parent == p_item.sales_order))
+		.select(p_item.so_detail, p_item.item_code, p_item.warehouse, Sum(p_item.stock_qty))
+		.where(
+			(IfNull(p_inv.consolidated_invoice, "") == "")
+			& (p_item.docstatus == 1)
+			& (IfNull(p_item.so_detail, "") != "")
+			& (p_item.item_code.isin(list(item_codes)))
+			& (p_item.warehouse.isin(list(warehouses)))
+		)
+		.groupby(p_item.so_detail, p_item.item_code, p_item.warehouse)
+	).run()
+
+	# a pending return nets off its sale; one whose sale is consolidated must not give negative credit
+	return {
+		(so_detail, item_code, warehouse): flt(qty)
+		for so_detail, item_code, warehouse, qty in data
+		if flt(qty) > 0
+	}
+
+
+def get_open_reserved_qty_by_sales_order_row(so_details):
+	sre = frappe.qb.DocType("Stock Reservation Entry")
+	data = (
+		frappe.qb.from_(sre)
+		.select(
+			sre.voucher_detail_no,
+			sre.item_code,
+			sre.warehouse,
+			Sum(sre.reserved_qty - sre.delivered_qty - sre.transferred_qty - sre.consumed_qty),
+		)
+		.where(
+			(sre.docstatus == 1)
+			& (sre.voucher_type == "Sales Order")
+			& sre.voucher_detail_no.isin(list(so_details))
+			& (sre.delivered_qty < sre.reserved_qty)
+		)
+		.groupby(sre.voucher_detail_no, sre.item_code, sre.warehouse)
+	).run()
+
+	return {(so_detail, item_code, warehouse): flt(qty) for so_detail, item_code, warehouse, qty in data}
 
 
 def get_stock_item_details(item_codes):
