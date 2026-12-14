@@ -456,6 +456,7 @@ class DeprecatedBatchNoValuation:
 
 		bundle_child = frappe.qb.DocType("Serial and Batch Entry")
 		batch = frappe.qb.DocType("Batch")
+		bundle = frappe.qb.DocType("Serial and Batch Bundle")
 
 		posting_datetime = self.sle.posting_datetime
 		if not posting_datetime and self.sle.posting_date:
@@ -507,9 +508,13 @@ class DeprecatedBatchNoValuation:
 		if self.sle.serial_and_batch_bundle:
 			conditions &= bundle_child.parent != self.sle.serial_and_batch_bundle
 		conditions &= bundle_child.voucher_type != "Pick List"
+		# an unconsolidated POS Invoice has not moved stock yet
+		conditions &= bundle.voucher_type != "POS Invoice"
 
 		query = (
 			frappe.qb.from_(bundle_child)
+			.inner_join(bundle)
+			.on(bundle_child.parent == bundle.name)
 			.inner_join(batch)
 			.on(bundle_child.batch_no == batch.name)
 			.select(

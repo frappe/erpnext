@@ -225,14 +225,18 @@ class BatchNoValuation(DeprecatedBatchNoValuation):
 		if self.stock_closing_from_datetime:
 			conditions &= child.posting_datetime >= self.stock_closing_from_datetime
 
+		bundle = frappe.qb.DocType("Serial and Batch Bundle")
 		query = (
 			frappe.qb.from_(child)
+			.inner_join(bundle)
+			.on(child.parent == bundle.name)
 			.select(
 				child.batch_no,
 				Sum(child.stock_value_difference).as_("incoming_rate"),
 				Sum(child.qty).as_("qty"),
 			)
-			.where(conditions)
+			# an unconsolidated POS Invoice has not moved stock yet
+			.where(conditions & (bundle.voucher_type != "POS Invoice"))
 			.groupby(child.batch_no)
 		)
 		if frappe.db.db_type != "postgres":
