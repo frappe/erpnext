@@ -71,6 +71,27 @@ class TestShipment(ERPNextTestSuite):
 			self.assertEqual(shipment.value_of_goods, half_value)
 			self.assertEqual(shipment.shipment_delivery_note[0].grand_total, delivery_note.base_grand_total)
 
+	def test_calculated_value_of_goods_follows_delivery_notes(self):
+		first_note = create_test_delivery_note()
+		first_note.submit()
+		second_note = create_test_delivery_note()
+		second_note.submit()
+
+		shipment = create_test_shipment([first_note], do_not_insert=True)
+		shipment.value_of_goods = 0
+		shipment.insert()
+		self.assertEqual(shipment.value_of_goods, first_note.base_grand_total)
+
+		shipment.append("shipment_delivery_note", {"delivery_note": second_note.name})
+		shipment.save()
+		self.assertEqual(shipment.value_of_goods, first_note.base_grand_total + second_note.base_grand_total)
+
+		shipment.value_of_goods = 100
+		shipment.save()
+		shipment.remove(shipment.shipment_delivery_note[1])
+		shipment.save()
+		self.assertEqual(shipment.value_of_goods, 100)
+
 	def test_shipment_to_other_customer_than_delivery_note(self):
 		"""A customer can order goods and let us ship them to their own customer."""
 		delivery_note = create_test_delivery_note(do_not_insert=True)

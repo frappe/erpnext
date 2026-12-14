@@ -171,8 +171,12 @@ class Shipment(Document):
 	def validate_delivery_note_row(self, row):
 		# The delivery party can differ from the Delivery Note's customer (drop shipping), and one
 		# Delivery Note can be in more than one Shipment (split or repeated shipments).
+		# On submit, lock the Delivery Note so that it cannot be cancelled at the same time.
 		docstatus, base_grand_total = frappe.db.get_value(
-			"Delivery Note", row.delivery_note, ["docstatus", "base_grand_total"]
+			"Delivery Note",
+			row.delivery_note,
+			["docstatus", "base_grand_total"],
+			for_update=self.docstatus == 1,
 		)
 		if docstatus != 1:
 			frappe.throw(
@@ -183,9 +187,22 @@ class Shipment(Document):
 
 	def set_value_of_goods(self):
 		# The value of goods is declared to the carrier. A split shipment declares only its own part,
-		# so keep a value the user entered and use the Delivery Notes' value only as the default.
-		if not flt(self.value_of_goods):
-			self.value_of_goods = sum(flt(row.grand_total) for row in self.shipment_delivery_note)
+		# so keep a value the user entered. Calculate it from the Delivery Notes when it is empty, or
+		# when it is still the calculated value and the user did not change it.
+		if not flt(self.value_of_goods) or self.is_value_of_goods_calculated():
+			self.value_of_goods = get_delivery_notes_value(self)
+
+	def is_value_of_goods_calculated(self):
+		previous = self.get_doc_before_save()
+		if not previous or self.has_value_changed("value_of_goods"):
+			return False
+
+		precision = self.precision("value_of_goods")
+		return flt(previous.value_of_goods, precision) == flt(get_delivery_notes_value(previous), precision)
+
+
+def get_delivery_notes_value(shipment):
+	return sum(flt(row.grand_total) for row in shipment.shipment_delivery_note)
 
 
 def is_linked_to_party(doctype, name, party_type, party):
