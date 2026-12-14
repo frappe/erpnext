@@ -1277,16 +1277,6 @@ class TestAsset(AssetSetup):
 			):
 				self.assertRaises(frappe.PermissionError, method, *args)
 
-<<<<<<< HEAD
-=======
-	def test_scrap_asset_needs_journal_entry_permission(self):
-		asset = create_asset(submit=1)
-		quality_manager = make_fenced_user("asset-qm@example.com", ["Quality Manager"])
-		with as_user(quality_manager):
-			self.assertRaises(frappe.PermissionError, scrap_asset, asset.name)
-
-		self.assertFalse(frappe.db.get_value("Asset", asset.name, "journal_entry_for_scrap"))
-
 	def test_accounts_user_can_submit_and_cancel_asset_with_receipt_movement(self):
 		from erpnext.assets.doctype.asset_movement.test_asset_movement import create_asset_movement
 
@@ -1303,6 +1293,9 @@ class TestAsset(AssetSetup):
 
 		# movements made by a user still need Asset Movement rights: a Receipt shared with
 		# another asset, and a Transfer of this asset alone
+		if not frappe.db.exists("Location", "Test Location 2"):
+			frappe.get_doc({"doctype": "Location", "location_name": "Test Location 2"}).insert()
+
 		for purpose, shared in (("Receipt", True), ("Transfer", False)):
 			asset, other_asset = create_asset(submit=1), create_asset(submit=1)
 			moved_assets = [asset.name, other_asset.name] if shared else [asset.name]
@@ -1319,68 +1312,6 @@ class TestAsset(AssetSetup):
 			for name in moved_assets:
 				self.assertEqual(frappe.db.get_value("Asset", name, "location"), "Test Location 2", purpose)
 
-	def test_cwip_asset_is_capitalised_after_a_missed_daily_run(self):
-		from erpnext.assets.doctype.asset.asset import make_post_gl_entry
-
-		pr = make_purchase_receipt(item_code="Macbook Pro", qty=1, rate=5000, location="Test Location")
-		asset = frappe.get_doc("Asset", {"purchase_receipt": pr.name})
-		asset.available_for_use_date = add_days(nowdate(), 5)
-		asset.submit()
-		self.assertFalse(asset.booked_fixed_asset)
-
-		# the available-for-use date has passed without a daily run on that date
-		asset.db_set("available_for_use_date", add_days(nowdate(), -1))
-		make_post_gl_entry()
-
-		self.assertTrue(frappe.db.get_value("Asset", asset.name, "booked_fixed_asset"))
-
-	def test_cwip_daily_run_continues_after_a_failing_asset(self):
-		from unittest.mock import patch
-
-		from erpnext.assets.doctype.asset.asset import Asset, make_post_gl_entry
-
-		assets = []
-		for _i in range(2):
-			pr = make_purchase_receipt(item_code="Macbook Pro", qty=1, rate=5000, location="Test Location")
-			asset = frappe.get_doc("Asset", {"purchase_receipt": pr.name})
-			asset.available_for_use_date = add_days(nowdate(), 5)
-			asset.submit()
-			asset.db_set("available_for_use_date", add_days(nowdate(), -1))
-			assets.append(asset.name)
-
-		original_make_gl_entries = Asset.make_gl_entries
-
-		def fail_for_first_asset(doc):
-			if doc.name == assets[0]:
-				raise frappe.ValidationError("Posting date is in a closed accounting period")
-			return original_make_gl_entries(doc)
-
-		# Error Logs are not rolled back between tests, so only count the ones logged here
-		started = now()
-		with patch.object(Asset, "make_gl_entries", fail_for_first_asset):
-			make_post_gl_entry()
-
-		self.assertFalse(frappe.db.get_value("Asset", assets[0], "booked_fixed_asset"))
-		self.assertTrue(frappe.db.get_value("Asset", assets[1], "booked_fixed_asset"))
-		self.assertTrue(
-			get_log_db().exists("Error Log", {"reference_name": assets[0], "creation": [">=", started]})
-		)
-
-	def test_value_after_depreciation_is_stored_for_draft(self):
-		for calculate_depreciation in (0, 1):
-			draft_asset = create_asset(
-				calculate_depreciation=calculate_depreciation,
-				opening_accumulated_depreciation=10000,
-				opening_number_of_booked_depreciations=1,
-				depreciation_start_date="2025-04-30",
-			)
-			frappe.get_doc("Asset", draft_asset.name).submit()
-
-			self.assertEqual(
-				frappe.db.get_value("Asset", draft_asset.name, "value_after_depreciation"), 90000
-			)
-
->>>>>>> 8c2a57e (test(assets): accounts user can submit and cancel asset with receipt movement)
 	def test_asset_sale_validations(self):
 		from erpnext.accounts.doctype.sales_invoice.test_sales_invoice import create_sales_invoice
 
