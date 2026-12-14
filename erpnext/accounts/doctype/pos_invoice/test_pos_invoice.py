@@ -1065,6 +1065,39 @@ class TestPOSInvoice(POSInvoiceTestMixin):
 		)
 		self.assertEqual(si.items[0].incoming_rate, 10)
 
+	def test_open_pos_return_does_not_cover_a_batch_shortage(self):
+		from erpnext.stock.doctype.serial_and_batch_bundle.serial_and_batch_bundle import (
+			BatchNegativeStockError,
+		)
+
+		item_code = make_item(
+			"_Test Item POS Return Batch Shortage",
+			{"has_batch_no": 1, "create_new_batch": 1, "batch_number_series": "BATCH-TPRBS.####"},
+		).name
+		warehouse = "_Test Warehouse - _TC"
+		se = make_stock_entry(item_code=item_code, target=warehouse, qty=1, basic_rate=10)
+		batch_no = get_batch_from_bundle(se.items[0].serial_and_batch_bundle)
+		make_stock_entry(
+			item_code=item_code, target="_Test Warehouse 1 - _TC", qty=1, basic_rate=10, batch_no=batch_no
+		)
+		make_stock_entry(item_code=item_code, target=warehouse, qty=10, basic_rate=10)
+
+		pos_return = create_pos_invoice(
+			item=item_code, rate=57, qty=-1, is_return=1, batch_no=batch_no, do_not_submit=1
+		)
+		pos_return.append("payments", {"mode_of_payment": "Cash", "amount": pos_return.grand_total})
+		pos_return.submit()
+
+		# the open POS return has not brought its unit back yet
+		self.assertRaises(
+			BatchNegativeStockError,
+			make_stock_entry,
+			item_code=item_code,
+			source=warehouse,
+			qty=2,
+			batch_no=batch_no,
+		)
+
 	def test_pos_batch_item_qty_validation(self):
 		from erpnext.stock.doctype.serial_and_batch_bundle.serial_and_batch_bundle import (
 			BatchNegativeStockError,
