@@ -5269,6 +5269,13 @@ class TestJobCard(ERPNextTestSuite):
 			for_quantity=10,
 			qty=10,
 		)
+		self.assertRaises(
+			frappe.ValidationError,
+			job_card.complete_job_card,
+			end_time="2031-03-03 09:30:00",
+			for_quantity=10,
+			qty=10,
+		)
 
 	@ERPNextTestSuite.change_settings("Manufacturing Settings", {"disable_capacity_planning": 1})
 	def test_loss_of_lagging_sub_operation_does_not_grow_job_card_qty(self):
