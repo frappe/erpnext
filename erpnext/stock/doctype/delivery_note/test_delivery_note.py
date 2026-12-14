@@ -6355,6 +6355,26 @@ class TestDeliveryNote(ERPNextTestSuite):
 		credit.items[0].update({"qty": -1, "uom": "Nos", "conversion_factor": 1, "rate": 100})
 		credit.submit()
 
+	def test_credit_validation_batches_returns(self):
+		from frappe.tests import IntegrationTestCase
+
+		from erpnext.stock.doctype.delivery_note.mapper import make_sales_return
+		from erpnext.stock.doctype.delivery_note.services.billing_status import validate_credit_of_returns
+
+		make_stock_entry(item_code="_Test Item", target="_Test Warehouse - _TC", qty=10, basic_rate=100)
+		delivery = create_delivery_note(qty=10, rate=500)
+		make_sales_invoice(delivery.name).submit()
+		credit = None
+		for _ in range(4):
+			sales_return = make_sales_return(delivery.name)
+			sales_return.items[0].qty = -1
+			sales_return.submit()
+			credit = make_sales_invoice(sales_return.name, credit)
+
+		self.assertEqual(len(credit.items), 4)
+		with IntegrationTestCase.assertQueryCount(self, 12):
+			validate_credit_of_returns(credit)
+
 	def test_draft_credit_note_is_rejected_after_invoice_deducts_the_return(self):
 		"""A draft credit note of a return cannot be submitted after a later invoice deducted the return."""
 		from erpnext.stock.doctype.delivery_note.mapper import make_sales_return

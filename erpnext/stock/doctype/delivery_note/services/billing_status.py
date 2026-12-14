@@ -87,22 +87,39 @@ def get_creditable_qty(return_doc) -> dict:
 
 
 def get_creditable_stock_qty(return_doc) -> dict:
-	original_rows = get_original_rows(return_doc)
+	return get_creditable_quantities({return_doc.name: return_doc.return_against}, return_doc.items)
+
+
+def get_creditable_quantities(originals: dict, rows: list) -> dict:
+	"""Load billing and settlement once for all returns on a Credit Note."""
+	deliveries = list(set(originals.values()))
+	original_rows = frappe.get_all(
+		"Delivery Note Item",
+		filters={"parent": ("in", deliveries)},
+		fields=["name", "parent", "item_code", "idx"],
+		order_by="idx",
+	)
 	if not original_rows:
 		return {}
 
-	available = get_billed_stock_qty({row.name for row in original_rows})
-	apply_earlier_credits(available, original_rows, return_doc)
-	settled_qty = get_settled_return_qty(return_doc.return_against)
-	credited_stock_qty = get_credited_stock_qty([d.name for d in return_doc.items])
-
+	billed = get_billed_stock_qty({row.name for row in original_rows})
+	apply_earlier_credits(billed, original_rows, deliveries)
+	settled_qty = get_settled_return_qty(deliveries)
+	credited_stock_qty = get_credited_stock_qty([row.name for row in rows])
 	creditable_qty = {}
-	rows = [d for d in return_doc.items if d.dn_detail] + [d for d in return_doc.items if not d.dn_detail]
-	for row in rows:
+	available_by_return = {}
+	for row in sorted(rows, key=lambda row: not row.dn_detail):
+		if row.parent not in available_by_return:
+			available_by_return[row.parent] = billed.copy()
+		available = available_by_return[row.parent]
 		sources = (
 			[row.dn_detail]
 			if row.dn_detail
-			else [d.name for d in original_rows if d.item_code == row.item_code]
+			else [
+				d.name
+				for d in original_rows
+				if d.parent == originals[row.parent] and d.item_code == row.item_code
+			]
 		)
 		factor = flt(row.conversion_factor) or 1
 		returned = abs(flt(row.stock_qty) or flt(row.qty) * factor)
@@ -123,58 +140,55 @@ def validate_credit_of_returns(credit_note) -> None:
 	if not credit_rows:
 		return
 
-	return_notes = frappe.get_all(
-		"Delivery Note",
-		filters={
-			"name": ("in", list({row.delivery_note for row in credit_rows})),
-			"is_return": 1,
-			"return_against": ("is", "set"),
-		},
-		pluck="name",
+	originals = dict(
+		frappe.get_all(
+			"Delivery Note",
+			filters={
+				"name": ("in", list({row.delivery_note for row in credit_rows})),
+				"is_return": 1,
+				"return_against": ("is", "set"),
+			},
+			fields=["name", "return_against"],
+			as_list=True,
+		)
 	)
+	if not originals:
+		return
+
+	return_rows = frappe.get_all(
+		"Delivery Note Item",
+		filters={"parent": ("in", list(originals))},
+		fields=[
+			"name",
+			"parent",
+			"dn_detail",
+			"item_code",
+			"qty",
+			"stock_qty",
+			"stock_uom",
+			"conversion_factor",
+		],
+		order_by="idx",
+	)
+	creditable_qty = get_creditable_quantities(originals, return_rows)
 	precision = frappe.get_precision("Sales Invoice Item", "stock_qty")
-	for return_note in return_notes:
-		return_doc = frappe.get_doc("Delivery Note", return_note)
-		creditable_qty = get_creditable_stock_qty(return_doc)
-		for return_row in return_doc.items:
-			rows = [row for row in credit_rows if row.dn_detail == return_row.name]
-			credited = sum(abs(flt(row.stock_qty)) for row in rows)
-			creditable = flt(creditable_qty.get(return_row.name))
-			if rows and flt(credited - creditable, precision) > 0:
-				frappe.throw(
-					_(
-						"Row #{0}: Only {1} {2} of {3} returned in {4} can still be credited. Invoices or credit notes of {5} already cover the rest."
-					).format(
-						rows[0].idx,
-						flt(creditable, precision),
-						return_row.stock_uom,
-						frappe.bold(return_row.item_code),
-						get_link_to_form("Delivery Note", return_doc.name),
-						get_link_to_form("Delivery Note", return_doc.return_against),
-					)
+	for return_row in return_rows:
+		rows = [row for row in credit_rows if row.dn_detail == return_row.name]
+		credited = sum(abs(flt(row.stock_qty)) for row in rows)
+		creditable = flt(creditable_qty.get(return_row.name))
+		if rows and flt(credited - creditable, precision) > 0:
+			frappe.throw(
+				_(
+					"Row #{0}: Only {1} {2} of {3} returned in {4} can still be credited. Invoices or credit notes of {5} already cover the rest."
+				).format(
+					rows[0].idx,
+					flt(creditable, precision),
+					return_row.stock_uom,
+					frappe.bold(return_row.item_code),
+					get_link_to_form("Delivery Note", return_row.parent),
+					get_link_to_form("Delivery Note", originals[return_row.parent]),
 				)
-
-
-def get_original_rows(return_doc) -> list:
-	linked = {d.dn_detail for d in return_doc.items if d.dn_detail}
-	item_codes = {d.item_code for d in return_doc.items}
-	rows = {}
-	fields = ["name", "item_code", "idx"]
-	if linked:
-		for row in frappe.get_all(
-			"Delivery Note Item", filters={"name": ("in", list(linked))}, fields=fields
-		):
-			rows[row.name] = row
-
-	if return_doc.return_against:
-		for row in frappe.get_all(
-			"Delivery Note Item",
-			filters={"parent": return_doc.return_against, "item_code": ("in", list(item_codes))},
-			fields=fields,
-		):
-			rows[row.name] = row
-
-	return sorted(rows.values(), key=lambda row: row.idx)
+			)
 
 
 def take_credit(available: dict, sources: list, needed: float) -> float:
@@ -187,15 +201,19 @@ def take_credit(available: dict, sources: list, needed: float) -> float:
 	return taken
 
 
-def apply_earlier_credits(available: dict, original_rows: list, return_doc) -> None:
-	earlier_credits = get_earlier_credits(original_rows, return_doc)
+def apply_earlier_credits(available: dict, original_rows: list, deliveries: list) -> None:
+	earlier_credits = get_earlier_credits(original_rows, deliveries)
 	for earlier in earlier_credits:
 		if earlier.dn_detail in available:
 			take_credit(available, [earlier.dn_detail], earlier.stock_qty)
 
 	for earlier in earlier_credits:
 		if not earlier.dn_detail:
-			sources = [d.name for d in original_rows if d.item_code == earlier.item_code]
+			sources = [
+				d.name
+				for d in original_rows
+				if d.parent == earlier.return_against and d.item_code == earlier.item_code
+			]
 			take_credit(available, sources, earlier.stock_qty)
 
 
@@ -240,14 +258,13 @@ def get_row_billed_qty(row, invoiced) -> float:
 	return direct_qty + flt(order_billed_amount / flt(row.rate), 6)
 
 
-def get_earlier_credits(original_rows: list, return_doc) -> list:
-	"""Credits made from the returns of `original_rows`, including `return_doc` itself."""
+def get_earlier_credits(original_rows: list, deliveries: list) -> list:
+	"""Credits made from the returns of `original_rows`."""
 	dn = frappe.qb.DocType("Delivery Note")
 	dni = frappe.qb.DocType("Delivery Note Item")
 	sii = frappe.qb.DocType("Sales Invoice Item")
 	condition = dni.dn_detail.isin([row.name for row in original_rows])
-	if return_doc.return_against:
-		condition |= dn.return_against == return_doc.return_against
+	condition |= dn.return_against.isin(deliveries)
 
 	return (
 		frappe.qb.from_(sii)
@@ -255,19 +272,20 @@ def get_earlier_credits(original_rows: list, return_doc) -> list:
 		.on(dni.name == sii.dn_detail)
 		.join(dn)
 		.on(dn.name == dni.parent)
-		.select(dni.dn_detail, dni.item_code, Abs(Sum(sii.stock_qty)).as_("stock_qty"))
+		.select(dn.return_against, dni.dn_detail, dni.item_code, Abs(Sum(sii.stock_qty)).as_("stock_qty"))
 		.where(condition & (dn.docstatus == 1) & (dn.is_return == 1) & (sii.docstatus == 1) & (sii.qty < 0))
-		.groupby(dni.name, dni.dn_detail, dni.item_code)
+		.groupby(dn.return_against, dni.name, dni.dn_detail, dni.item_code)
 	).run(as_dict=True)
 
 
-def get_settled_return_qty(delivery_note: str) -> dict[str, float]:
+def get_settled_return_qty(delivery_note: str | list) -> dict[str, float]:
 	"""Qty of each return row against `delivery_note` that its invoices already deducted.
 
 	An invoice made from a Delivery Note or its Sales Order leaves out the returned qty. Once the
 	original row is invoiced up to its net qty, these returns are settled and need no credit note.
 	Earlier returns are settled first.
 	"""
+	deliveries = [delivery_note] if isinstance(delivery_note, str) else delivery_note
 	dn = frappe.qb.DocType("Delivery Note")
 	dn_item = frappe.qb.DocType("Delivery Note Item")
 	return_rows = (
@@ -276,7 +294,7 @@ def get_settled_return_qty(delivery_note: str) -> dict[str, float]:
 		.on(dn.name == dn_item.parent)
 		.select(dn_item.name, dn_item.dn_detail, dn_item.qty, dn_item.conversion_factor)
 		.where(
-			(dn.return_against == delivery_note)
+			dn.return_against.isin(deliveries)
 			& (dn.is_return == 1)
 			& (dn.docstatus == 1)
 			& (IfNull(dn_item.dn_detail, "") != "")
@@ -291,12 +309,14 @@ def get_settled_return_qty(delivery_note: str) -> dict[str, float]:
 		row.name: row
 		for row in frappe.get_all(
 			"Delivery Note Item",
-			filters={"parent": delivery_note, "parenttype": "Delivery Note"},
+			filters={"parent": ("in", deliveries), "parenttype": "Delivery Note"},
 			fields=["name", "qty", "conversion_factor", "so_detail", "si_detail"],
 		)
 	}
 	so_details = {row.so_detail for row in original_rows.values() if row.so_detail}
-	invoiced_qty = get_invoiced_qty_of_rows(delivery_note, so_details)
+	invoiced_qty = get_invoiced_qty_against_dn(dn_details=list(original_rows))
+	if so_details:
+		invoiced_qty.update(get_invoiced_qty_based_on_so(so_details))
 	overbilled_qty = get_overbilled_qty_of_delivery_rows(so_details)
 	credited_stock_qty = get_credited_stock_qty([row.name for row in return_rows])
 	# A return row can use another UOM than its original row: compare qty in the original's UOM.
