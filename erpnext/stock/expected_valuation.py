@@ -213,7 +213,7 @@ class QueuePool:
 		"""Take qty out layer by layer and return the value taken out.
 
 		A layer carrying `preferred_rate` is taken first. If the queue runs dry, the rest
-		goes negative at the last rate consumed.
+		goes negative at the last rate consumed, and a queue already short keeps its rate.
 		"""
 		value_before = self.value
 
@@ -233,7 +233,7 @@ class QueuePool:
 			self.layers.pop(index)
 			qty = qty - layer_qty
 			if not self.layers and qty > 0:
-				self.layers.append([-qty, preferred_rate or layer_rate])
+				self.layers.append([-qty, layer_rate if layer_qty < 0 else preferred_rate or layer_rate])
 				qty = 0
 
 		return value_before - self.value

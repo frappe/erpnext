@@ -60,6 +60,11 @@ class TestFIFOValuation(ERPNextTestSuite):
 		self.assertTotalQty(0)
 		self.assertTotalValue(0)
 
+	def test_short_stock_keeps_its_rate_when_removed_at_outgoing_rate(self):
+		self.queue = FIFOValuation([[-4, 100]])
+		self.queue.remove_stock(2, outgoing_rate=300, is_return_purchase_entry=True)
+		self.assertEqual(self.queue, [[-6, 100]])
+
 	def test_removing_specified_rate(self):
 		self.queue.add_stock(1, 10)
 		self.queue.add_stock(1, 20)
@@ -240,6 +245,11 @@ class TestLIFOValuation(ERPNextTestSuite):
 		self.stack = LIFOValuation([[-5.0, 100]])
 		self.stack.add_stock(6, 10)
 		self.assertEqual(self.stack, [[1, 10]])
+
+	def test_short_stock_keeps_its_rate_when_removed_at_outgoing_rate(self):
+		self.stack = LIFOValuation([[-4, 100]])
+		self.stack.remove_stock(2, outgoing_rate=300, is_return_purchase_entry=True)
+		self.assertEqual(self.stack, [[-6, 100]])
 
 	def test_rounding_off(self):
 		self.stack.add_stock(1.0, 1.0)
