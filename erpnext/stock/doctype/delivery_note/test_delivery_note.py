@@ -6330,6 +6330,31 @@ class TestDeliveryNote(ERPNextTestSuite):
 			}
 		).name
 
+	@ERPNextTestSuite.change_settings("Stock Settings", {"allow_negative_stock": 1})
+	def test_credit_one_piece_of_returned_box(self):
+		from erpnext.stock.doctype.delivery_note.mapper import make_sales_return
+		from erpnext.stock.doctype.delivery_note.services.billing_status import get_creditable_stock_qty
+
+		item = make_item(
+			properties={
+				"is_stock_item": 1,
+				"stock_uom": "Nos",
+				"uoms": [{"uom": "Box", "conversion_factor": 3}],
+			}
+		).name
+		delivery = create_delivery_note(item_code=item, qty=9, rate=100)
+		invoice = make_sales_invoice(delivery.name)
+		invoice.items[0].qty = 1
+		invoice.submit()
+
+		sales_return = make_sales_return(delivery.name)
+		sales_return.items[0].update({"qty": -1, "uom": "Box", "conversion_factor": 3, "rate": 300})
+		sales_return.submit()
+		self.assertEqual(get_creditable_stock_qty(sales_return)[sales_return.items[0].name], 1)
+		credit = make_sales_invoice(sales_return.name)
+		credit.items[0].update({"qty": -1, "uom": "Nos", "conversion_factor": 1, "rate": 100})
+		credit.submit()
+
 	def test_draft_credit_note_is_rejected_after_invoice_deducts_the_return(self):
 		"""A draft credit note of a return cannot be submitted after a later invoice deducted the return."""
 		from erpnext.stock.doctype.delivery_note.mapper import make_sales_return

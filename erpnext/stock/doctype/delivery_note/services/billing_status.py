@@ -79,6 +79,14 @@ class BillingStatusService:
 
 
 def get_creditable_qty(return_doc) -> dict:
+	stock_qty = get_creditable_stock_qty(return_doc)
+	return {
+		row.name: flt(stock_qty.get(row.name, 0) / (flt(row.conversion_factor) or 1), row.precision("qty"))
+		for row in return_doc.items
+	}
+
+
+def get_creditable_stock_qty(return_doc) -> dict:
 	original_rows = get_original_rows(return_doc)
 	if not original_rows:
 		return {}
@@ -100,7 +108,7 @@ def get_creditable_qty(return_doc) -> dict:
 		returned = abs(flt(row.stock_qty) or flt(row.qty) * factor)
 		settled = flt(settled_qty.get(row.name)) * factor
 		needed = max(returned - settled - flt(credited_stock_qty.get(row.name)), 0)
-		creditable_qty[row.name] = flt(take_credit(available, sources, needed) / factor, 6)
+		creditable_qty[row.name] = take_credit(available, sources, needed)
 
 	return creditable_qty
 
@@ -127,11 +135,11 @@ def validate_credit_of_returns(credit_note) -> None:
 	precision = frappe.get_precision("Sales Invoice Item", "stock_qty")
 	for return_note in return_notes:
 		return_doc = frappe.get_doc("Delivery Note", return_note)
-		creditable_qty = get_creditable_qty(return_doc)
+		creditable_qty = get_creditable_stock_qty(return_doc)
 		for return_row in return_doc.items:
 			rows = [row for row in credit_rows if row.dn_detail == return_row.name]
 			credited = sum(abs(flt(row.stock_qty)) for row in rows)
-			creditable = flt(creditable_qty.get(return_row.name)) * (flt(return_row.conversion_factor) or 1)
+			creditable = flt(creditable_qty.get(return_row.name))
 			if rows and flt(credited - creditable, precision) > 0:
 				frappe.throw(
 					_(
