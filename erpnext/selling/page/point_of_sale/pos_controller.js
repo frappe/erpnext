@@ -199,7 +199,8 @@ erpnext.PointOfSale.Controller = class {
 	}
 
 	check_outdated_pos_opening_entry() {
-		if (frappe.datetime.get_day_diff(frappe.datetime.get_today(), this.pos_opening_time.slice(0, 10))) {
+		const today = frappe.datetime.system_datetime().slice(0, 10);
+		if (frappe.datetime.get_day_diff(today, this.pos_opening_time.slice(0, 10))) {
 			frappe.msgprint({
 				title: __("Outdated POS Opening Entry"),
 				message: __(
@@ -315,7 +316,7 @@ erpnext.PointOfSale.Controller = class {
 		voucher.user = frappe.session.user;
 		voucher.company = this.frm.doc.company;
 		voucher.pos_opening_entry = this.pos_opening;
-		voucher.period_end_date = frappe.datetime.now_datetime();
+		voucher.period_end_date = frappe.datetime.system_datetime();
 		voucher.posting_date = frappe.datetime.now_date();
 		voucher.posting_time = frappe.datetime.now_time();
 		frappe.set_route("Form", "POS Closing Entry", voucher.name);
