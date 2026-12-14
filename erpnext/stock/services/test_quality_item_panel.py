@@ -101,3 +101,37 @@ class TestQualityItemPanel(ERPNextTestSuite):
 		item.description = "re-saved with its quality tables loaded"
 		item.save()
 		self.assertFalse(frappe.db.table_exists("Quality Trigger Summary"))
+
+	def test_dialog_save_keeps_edits_adds_and_drops_rows(self):
+		from frappe.client import save
+
+		trigger = make_trigger("Item", self.item_code)
+		trigger.append(
+			"events", {"document_type": "Purchase Invoice", "direction": "Inbound", "action": "Block"}
+		)
+		trigger.save()
+		kept, dropped = trigger.events
+
+		# the shape the Item dialog sends: existing rows keep their name, a new row has none
+		record = trigger.as_dict()
+		record["sample_size"] = 3
+		record["events"] = [
+			{
+				"doctype": "Quality Trigger Event",
+				"name": kept.name,
+				"document_type": "Purchase Receipt",
+				"direction": "Inbound",
+				"action": "Warn",
+			},
+			{"doctype": "Quality Trigger Event", "document_type": "Delivery Note", "direction": "Outbound"},
+		]
+		save(record)
+
+		trigger.reload()
+		self.assertEqual(trigger.sample_size, 3)
+		self.assertEqual(
+			[(row.document_type, row.action) for row in trigger.events],
+			[("Purchase Receipt", "Warn"), ("Delivery Note", "Block")],
+		)
+		self.assertEqual(trigger.events[0].name, kept.name)
+		self.assertFalse(frappe.db.exists("Quality Trigger Event", dropped.name))

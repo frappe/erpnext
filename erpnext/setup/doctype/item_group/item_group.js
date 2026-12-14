@@ -298,3 +298,5 @@ function update_item_group_vf_labels(frm, cdn, defaults) {
 		$label.text(source ? `${base} (${__(source)})` : base);
 	});
 }
+
+frappe.ui.form.on("Item Group", erpnext.utils.quality_table_events());
