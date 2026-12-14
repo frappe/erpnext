@@ -120,8 +120,8 @@ class Timesheet(Document):
 		if not previous or not previous.currency or previous.currency == self.currency:
 			return
 
-		conversion = (flt(previous.exchange_rate) or 1.0) / (flt(self.exchange_rate) or 1.0)
 		previous_logs = {row.name: row for row in previous.time_logs}
+		to_convert = []
 		for time_log in self.time_logs:
 			previous_log = previous_logs.get(time_log.name)
 			if not previous_log:
@@ -132,8 +132,16 @@ class Timesheet(Document):
 					flt(time_log.get(field)) == flt(previous_log.get(field))
 					for field in (fieldname, f"base_{fieldname}")
 				)
-				if untouched:
-					time_log.set(fieldname, flt(previous_log.get(fieldname)) * conversion)
+				if untouched and flt(previous_log.get(fieldname)):
+					to_convert.append((time_log, fieldname, flt(previous_log.get(fieldname))))
+
+		if not to_convert:
+			return
+
+		self.validate_exchange_rate()
+		conversion = (flt(previous.exchange_rate) or 1.0) / flt(self.exchange_rate)
+		for time_log, fieldname, rate in to_convert:
+			time_log.set(fieldname, rate * conversion)
 
 	def get_company_currency(self):
 		if self.company:

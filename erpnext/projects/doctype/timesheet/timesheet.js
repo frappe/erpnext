@@ -274,7 +274,7 @@ frappe.ui.form.on("Timesheet", {
 
 	after_save: function (frm) {
 		// rates still waiting for an exchange rate are saved as they are
-		frm.kept_rates = null;
+		release_kept_rates(frm);
 	},
 });
 
@@ -516,6 +516,8 @@ var keep_rates_in_company_currency = function (frm) {
 			costing_rate: flt(row.costing_rate) * exchange_rate,
 		};
 	});
+	// a rate typed now would be converted again, and typing the same value fires no change
+	toggle_rates(frm, false);
 };
 
 // once the new exchange rate is known, the rates keep their worth in company currency
@@ -528,8 +530,19 @@ var convert_kept_rates = function (frm) {
 			row[fieldname] = base_rate / exchange_rate;
 		});
 	});
-	frm.kept_rates = null;
+	release_kept_rates(frm);
 	frm.refresh_fields("time_logs");
+};
+
+var release_kept_rates = function (frm) {
+	frm.kept_rates = null;
+	toggle_rates(frm, true);
+};
+
+var toggle_rates = function (frm, enable) {
+	let grid = frm.fields_dict.time_logs.grid;
+	grid.toggle_enable("billing_rate", enable);
+	grid.toggle_enable("costing_rate", enable);
 };
 
 var set_exchange_rate = function (frm) {
