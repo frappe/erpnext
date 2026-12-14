@@ -1481,28 +1481,21 @@ def get_location_stock_qty(rows):
 
 	batch_qty = {}
 	if batch_nos := list({row.batch_no for row in rows if row.batch_no}):
-		sle = frappe.qb.DocType("Stock Ledger Entry")
-		entry = frappe.qb.DocType("Serial and Batch Entry")
-		batch_qty = {
-			(row.batch_no, row.warehouse): flt(row.qty)
-			for row in (
-				frappe.qb.from_(sle)
-				.inner_join(entry)
-				.on(entry.parent == sle.serial_and_batch_bundle)
-				.select(entry.batch_no, entry.warehouse, Sum(entry.qty).as_("qty"))
-				.where(
-					(sle.is_cancelled == 0)
-					& entry.batch_no.isin(batch_nos)
-					& entry.warehouse.isin(warehouses)
-				)
-				.groupby(entry.batch_no, entry.warehouse)
-			).run(as_dict=True)
-		}
+		batches = get_auto_batch_nos(
+			frappe._dict(
+				batch_no=batch_nos,
+				warehouse=warehouses,
+				for_stock_levels=True,
+				ignore_reserved_stock=True,
+				consider_negative_batches=True,
+			)
+		)
+		batch_qty = {(row.batch_no, row.warehouse): flt(row.qty) for row in batches}
 
 	def location_qty(row):
 		qty = bin_qty.get((row.item_code, row.warehouse), 0.0)
-		if row.batch_no and (row.batch_no, row.warehouse) in batch_qty:
-			qty = min(qty, batch_qty[(row.batch_no, row.warehouse)])
+		if row.batch_no:
+			qty = min(qty, batch_qty.get((row.batch_no, row.warehouse), 0.0))
 		return max(qty, 0)
 
 	return location_qty
