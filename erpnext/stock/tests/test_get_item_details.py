@@ -1226,6 +1226,7 @@ class TestGetItemDetail(ERPNextTestSuite):
 		price_list = frappe.get_doc(
 			{"doctype": "Price List", "price_list_name": "_Test EUR Selling", "currency": "EUR", "selling": 1}
 		).insert()
+		self.make_item_price("_Test Item", price_list.name, 100)
 		ctx = frappe._dict(
 			item_code="_Test Item",
 			doctype="Sales Order",
