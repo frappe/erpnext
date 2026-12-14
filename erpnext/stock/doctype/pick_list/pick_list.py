@@ -1021,10 +1021,13 @@ class PickList(TransactionBase):
 			.select(
 =======
 		query = (
-			get_open_pick_list_items_query([x.item_code for x in items])
+			get_open_pick_list_items_query([x.item_code for x in items], exclude_pick_list=self.name)
 			.select(
+<<<<<<< HEAD
 				pi.name.as_("pick_list"),
 >>>>>>> 2c50452 (fix(stock): pick list holds only what a partly delivered order row still needs)
+=======
+>>>>>>> 6ca14ae (fix(stock): pick list hold cap leaves out the pick list being saved)
 				pi_item.item_code,
 				pi_item.warehouse,
 				pi_item.batch_no,
@@ -1070,8 +1073,12 @@ class PickList(TransactionBase):
 >>>>>>> 2c50452 (fix(stock): pick list holds only what a partly delivered order row still needs)
 =======
 		# a row holding nothing keeps its serial nos only when its hold was capped
+<<<<<<< HEAD
 		return [row for row in rows if row.pick_list != self.name and (row.picked_qty or row.hold_capped)]
 >>>>>>> ad15ecf (fix(stock): pick list row capped to no hold keeps its serial nos from other picks)
+=======
+		return [row for row in rows if row.picked_qty or row.hold_capped]
+>>>>>>> 6ca14ae (fix(stock): pick list hold cap leaves out the pick list being saved)
 
 	def _get_product_bundles(self) -> list[str]:
 		"""Sales Order rows of the bundles picked in this list, in location order."""
@@ -1303,11 +1310,11 @@ def get_uom_conversion_factors(item_codes) -> dict:
 	}
 
 
-def get_open_pick_list_items_query(item_codes):
+def get_open_pick_list_items_query(item_codes, exclude_pick_list=None):
 	pi = frappe.qb.DocType("Pick List")
 	pi_item = frappe.qb.DocType("Pick List Item")
 
-	return (
+	query = (
 		frappe.qb.from_(pi)
 		.inner_join(pi_item)
 		.on(pi.name == pi_item.parent)
@@ -1321,6 +1328,11 @@ def get_open_pick_list_items_query(item_codes):
 			& ExistsCriterion(get_settled_material_request_item_query(pi_item)).negate()
 		)
 	)
+
+	if exclude_pick_list:
+		query = query.where(pi_item.parent != exclude_pick_list)
+
+	return query
 
 
 def get_settled_sales_order_item_query(pi_item):
@@ -1371,7 +1383,7 @@ def get_pick_list_holders(item_codes, warehouses=None, exclude_pick_list=None):
 	batch = frappe.qb.DocType("Batch")
 
 	rows = (
-		get_open_pick_list_items_query(item_codes)
+		get_open_pick_list_items_query(item_codes, exclude_pick_list=exclude_pick_list)
 		.left_join(batch)
 		.on(batch.name == pi_item.batch_no)
 		.select(
@@ -1389,10 +1401,10 @@ def get_pick_list_holders(item_codes, warehouses=None, exclude_pick_list=None):
 		.orderby(pi_item.idx)
 	).run(as_dict=True)
 
-	# cap before filtering, so every pick row of an order row counts against what it still needs
+	# cap before filtering by warehouse, so every pick row of an order row counts against what it still needs
 	holders = {}
 	for row in cap_holds_to_pending_order_qty(rows, "holding_qty"):
-		if row.pick_list == exclude_pick_list or (warehouses and row.warehouse not in warehouses):
+		if warehouses and row.warehouse not in warehouses:
 			continue
 
 		key = (row.pick_list, row.item_code, row.warehouse, row.batch_no)
