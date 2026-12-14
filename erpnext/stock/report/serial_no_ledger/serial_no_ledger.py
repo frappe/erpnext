@@ -130,7 +130,7 @@ def get_data(filters):
 			row.voucher_type == "Stock Entry"
 			and row.actual_qty < 0
 			and frappe.get_cached_value("Stock Entry", row.voucher_no, "purpose")
-			in ("Material Transfer", "Material Transfer for Manufacture")
+			in ("Material Transfer", "Material Transfer for Manufacture", "Send to Subcontractor")
 		):
 			args.status = "Active"
 
