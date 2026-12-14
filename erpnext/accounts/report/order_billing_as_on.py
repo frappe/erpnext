@@ -57,7 +57,11 @@ class OrderBillingAsOn:
 	) -> dict[str, float]:
 		"""Order-level share of each row when `amount` / `qty` were billed against the order line."""
 		pool = OrderBillingPool(amount, qty)
-		take = pool.take_for_receipt if self.doctype == "Purchase Receipt" else pool.take_for_delivery
+		if self.doctype == "Purchase Receipt":
+			take = pool.take_for_receipt
+		else:
+			pool.bill_deliveries_from_invoice(rows)
+			take = pool.take_for_delivery
 		return {
 			row.name: take(row, flt(billed_against_rows.get(row.name, {}).get(billed_field))) for row in rows
 		}
@@ -145,10 +149,15 @@ class OrderBillingPool:
 		self.amount = flt(amount)
 		self.qty = flt(qty)
 
+	def bill_deliveries_from_invoice(self, rows: list[frappe._dict]) -> None:
+		"""An invoice that made a delivery bills that delivery first, like
+		update_billed_amount_based_on_so: only the rest is handed out first in, first out."""
+		billed_by_deliveries_from_invoice = sum(flt(row.amount) for row in rows if row.invoiced_row)
+		self.amount = max(self.amount - billed_by_deliveries_from_invoice, 0)
+
 	def take_for_delivery(self, row: frappe._dict, billed: float) -> float:
 		"""Same first in, first out fill as update_billed_amount_based_on_so."""
 		if row.invoiced_row:
-			self.amount -= flt(row.amount)
 			return flt(row.amount)
 		if self.amount <= 0 or billed >= flt(row.amount):
 			return 0

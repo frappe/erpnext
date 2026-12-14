@@ -197,6 +197,26 @@ class TestDeliveredItemsToBeBilled(ERPNextTestSuite):
 		row = self.run_report(delivery_note=dn.name, posting_date="2026-06-10")[0]
 		self.assertEqual((row.billed_amount, row.pending_amount), (0, 500))
 
+	def test_order_billing_as_on_date_bills_a_delivery_from_an_invoice_first(self):
+		"""An invoice that made a delivery bills that delivery, not an earlier delivery of the order."""
+		self.stock_up_item()
+		so = make_sales_order(qty=10, rate=100, warehouse="Stores - _TC", transaction_date="2026-05-25")
+		dn = make_delivery_from_order(so.name, qty=5, posting_date="2026-06-01")
+		si = make_invoice_from_order(so.name, qty=5, posting_date="2026-06-05")
+		dn_from_si = make_dn_from_si(si.name)
+		dn_from_si.posting_date = "2026-06-05"
+		dn_from_si.set_posting_time = 1
+		dn_from_si.submit()
+
+		row = self.run_report(delivery_note=dn.name, posting_date="2026-06-10")[0]
+		self.assertEqual((row.billed_amount, row.pending_amount), (0, 500))
+
+		make_invoice_from_order(so.name, qty=5, posting_date="2026-06-20")
+
+		row = self.run_report(delivery_note=dn.name, posting_date="2026-06-10")[0]
+		self.assertEqual((row.billed_amount, row.pending_amount), (0, 500))
+		self.assertEqual(self.run_report(delivery_note=dn.name), [])
+
 
 def make_delivery_from_order(sales_order, qty, posting_date):
 	dn = make_delivery_note(sales_order)
