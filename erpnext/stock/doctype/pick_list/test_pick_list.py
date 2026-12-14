@@ -2205,6 +2205,49 @@ class TestPickList(ERPNextTestSuite):
 		order_closed.update_status("Draft")
 		self.assertEqual(sum(row.holding_qty for row in get_pick_list_holders([item])), 20)
 
+	def test_settled_material_request_releases_the_stock_its_pick_list_holds(self):
+		from erpnext.stock.doctype.material_request.mapper import (
+			create_pick_list as create_pick_list_from_request,
+		)
+		from erpnext.stock.doctype.material_request.mapper import (
+			make_stock_entry as make_stock_entry_from_request,
+		)
+		from erpnext.stock.doctype.material_request.test_material_request import make_material_request
+		from erpnext.stock.doctype.pick_list.pick_list import get_pick_list_holders
+
+		warehouse = "_Test Warehouse - _TC"
+		item = make_item(properties={"is_stock_item": 1}).name
+		make_stock_entry(item=item, to_warehouse=warehouse, qty=40, basic_rate=100)
+		stopped_request, transferred_request = (
+			make_material_request(
+				material_request_type="Material Transfer",
+				item_code=item,
+				qty=20,
+				uom="Nos",
+				from_warehouse=warehouse,
+				warehouse="_Test Warehouse 1 - _TC",
+			)
+			for _ in range(2)
+		)
+		for request in (stopped_request, transferred_request):
+			create_pick_list_from_request(request.name).insert().submit()
+		self.assertEqual(sum(row.holding_qty for row in get_pick_list_holders([item])), 40)
+
+		stopped_request.reload()
+		stopped_request.update_status("Stopped")
+		self.assertEqual(sum(row.holding_qty for row in get_pick_list_holders([item])), 20)
+
+		# a transfer made without the pick list settles the request too
+		make_stock_entry_from_request(transferred_request.name).insert().submit()
+		self.assertEqual(get_pick_list_holders([item]), [])
+		new_order = make_sales_order(item_code=item, warehouse=warehouse, qty=20, rate=100)
+		self.assertEqual([row.qty for row in create_pick_list(new_order.name).locations], [20])
+
+		# unstopping holds the stock again
+		stopped_request.reload()
+		stopped_request.update_status("Submitted")
+		self.assertEqual(sum(row.holding_qty for row in get_pick_list_holders([item])), 20)
+
 	@ERPNextTestSuite.change_settings("Stock Settings", {"enable_stock_reservation": 1})
 	def test_bundle_row_with_reserved_components_cannot_close(self):
 		from erpnext.controllers.item_close import update_closed_status

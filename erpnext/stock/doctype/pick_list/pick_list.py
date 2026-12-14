@@ -9,7 +9,7 @@ import frappe
 from frappe import _, bold
 from frappe.model.document import Document
 from frappe.query_builder import Case
-from frappe.query_builder.functions import Coalesce, GroupConcat, Locate, Lower, Max, Replace, Sum
+from frappe.query_builder.functions import Coalesce, GroupConcat, Locate, Lower, Max, Replace, Round, Sum
 from frappe.utils import cint, escape_html, floor, flt, get_link_to_form
 from frappe.utils.nestedset import get_descendants_of
 from pypika.terms import ExistsCriterion
@@ -1357,6 +1357,7 @@ def get_open_pick_list_items_query(item_codes, exclude_pick_list=None):
 			& (pi.status != "Cancelled")
 			& (pi_item.docstatus != 2)
 			& ExistsCriterion(get_settled_sales_order_item_query(pi_item)).negate()
+			& ExistsCriterion(get_settled_material_request_item_query(pi_item)).negate()
 		)
 	)
 
@@ -1378,6 +1379,26 @@ def get_settled_sales_order_item_query(pi_item):
 		.where(
 			(so_item.name == pi_item.sales_order_item)
 			& ((so_item.delivered_qty >= so_item.qty) | (so_item.closed == 1) | (so.status == "Closed"))
+		)
+	)
+
+
+def get_settled_material_request_item_query(pi_item):
+	"""Material Request rows fully transferred or of a stopped request, whose pick list rows no longer hold stock."""
+	mr = frappe.qb.DocType("Material Request")
+	mr_item = frappe.qb.DocType("Material Request Item")
+	precision = frappe.get_precision("Material Request Item", "ordered_qty")
+	return (
+		frappe.qb.from_(mr_item)
+		.inner_join(mr)
+		.on(mr.name == mr_item.parent)
+		.select(mr_item.name)
+		.where(
+			(mr_item.name == pi_item.material_request_item)
+			& (
+				(Round(mr_item.ordered_qty, precision) >= Round(mr_item.stock_qty, precision))
+				| (mr.status == "Stopped")
+			)
 		)
 	)
 
