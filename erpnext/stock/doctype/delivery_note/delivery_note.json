@@ -1253,6 +1253,7 @@
    "fieldname": "inter_company_reference",
    "fieldtype": "Link",
    "label": "Inter Company Reference",
+   "no_copy": 1,
    "options": "Purchase Receipt",
    "search_index": 1
   },
@@ -1519,7 +1520,7 @@
  "idx": 146,
  "is_submittable": 1,
  "links": [],
- "modified": "2026-12-11 13:00:00.000000",
+ "modified": "2026-12-14 10:33:05.717170",
  "modified_by": "Administrator",
  "module": "Stock",
  "name": "Delivery Note",
