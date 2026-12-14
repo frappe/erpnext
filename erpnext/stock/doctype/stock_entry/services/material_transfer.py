@@ -406,6 +406,47 @@ class MaterialTransferForManufactureStockEntry(BaseMaterialTransferStockEntry):
 				title=_("Excess Return"),
 			)
 
+		self.validate_returned_fg_qty_within_components(transferred_qty)
+
+	def validate_returned_fg_qty_within_components(self, transferred_qty):
+		"""A Job Card return's Finished Good Quantity cannot be more than its returned components cover."""
+		returned_qty_by_job_card_item = self.get_returned_qty_by_job_card_item()
+		if not returned_qty_by_job_card_item:
+			return
+
+		precision = self.doc.precision("fg_completed_qty")
+		covered_qty = flt(
+			max(
+				flt(transferred_qty) * returned_qty / item_transferred_qty
+				for returned_qty, item_transferred_qty in returned_qty_by_job_card_item.values()
+			),
+			precision,
+		)
+		if flt(self.doc.fg_completed_qty, precision) > covered_qty:
+			frappe.throw(
+				_(
+					"Finished Good Quantity {0} is more than the {1} that the returned components cover. Set it to {1} or less."
+				).format(flt(self.doc.fg_completed_qty), covered_qty),
+				title=_("Excess Return"),
+			)
+
+	def get_returned_qty_by_job_card_item(self) -> dict:
+		"""Returned stock qty and transferred qty per Job Card Item of the return."""
+		item_transferred_qty = dict(
+			frappe.get_all(
+				"Job Card Item",
+				filters={"parent": self.doc.job_card, "parenttype": "Job Card"},
+				fields=["name", "transferred_qty"],
+				as_list=True,
+			)
+		)
+		returned_qty = defaultdict(float)
+		for row in self.doc.items:
+			if flt(item_transferred_qty.get(row.job_card_item)):
+				returned_qty[row.job_card_item] += flt(row.qty) * flt(row.conversion_factor or 1)
+
+		return {name: (qty, flt(item_transferred_qty[name])) for name, qty in returned_qty.items()}
+
 	def get_returnable_qty(self, scope_to_job_card=True) -> dict:
 		from .manufacturing import ManufactureStockEntry
 
