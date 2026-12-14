@@ -1066,11 +1066,13 @@ class TestPOSInvoice(POSInvoiceTestMixin):
 		self.assertEqual(si.items[0].incoming_rate, 10)
 
 	def test_pos_batch_item_qty_validation(self):
+		from erpnext.stock.doctype.serial_and_batch_bundle.serial_and_batch_bundle import (
+			BatchNegativeStockError,
+		)
 		from erpnext.stock.doctype.stock_reconciliation.test_stock_reconciliation import (
 			create_batch_item_with_batch,
 		)
 		from erpnext.stock.serial_batch_bundle import SerialBatchCreation
-		from erpnext.stock.stock_ledger import NegativeStockError
 
 		batch_no = create_batch_item_with_batch("_BATCH ITEM", "TestBatch 01")
 		item = frappe.get_doc("Item", "_BATCH ITEM")
@@ -1107,8 +1109,7 @@ class TestPOSInvoice(POSInvoiceTestMixin):
 			}
 		)
 
-		# the batch availability check counts the open POS Invoice, the valuation does not
-		self.assertRaises(NegativeStockError, sn_doc.make_serial_and_batch_bundle)
+		self.assertRaises(BatchNegativeStockError, sn_doc.make_serial_and_batch_bundle)
 
 	def test_ignore_pricing_rule(self):
 		from erpnext.accounts.doctype.pricing_rule.test_pricing_rule import make_pricing_rule
