@@ -6375,6 +6375,32 @@ class TestDeliveryNote(ERPNextTestSuite):
 		with IntegrationTestCase.assertQueryCount(self, 12):
 			validate_credit_of_returns(credit)
 
+	def test_returns_share_invoiced_qty_on_one_credit_note(self):
+		from erpnext.stock.doctype.delivery_note.mapper import make_sales_return
+
+		make_stock_entry(item_code="_Test Item", target="_Test Warehouse - _TC", qty=10, basic_rate=100)
+		delivery = create_delivery_note(qty=10, rate=500)
+		invoice = make_sales_invoice(delivery.name)
+		invoice.items[0].qty = 2
+		invoice.submit()
+		first = make_sales_return(delivery.name)
+		first.items[0].qty = -2
+		first.submit()
+		second = make_sales_return(delivery.name)
+		second.items[0].qty = -2
+		second.submit()
+
+		credit = make_sales_invoice(first.name)
+		credit = make_sales_invoice(second.name, credit)
+		self.assertEqual([row.qty for row in credit.items], [-2])
+		credit.items[0].qty = -1
+		credit = make_sales_invoice(second.name, credit)
+		self.assertEqual([row.qty for row in credit.items], [-1, -1])
+		for row in credit.items:
+			row.qty = -2
+		with self.assertRaisesRegex(frappe.ValidationError, "can still be credited"):
+			credit.submit()
+
 	def test_draft_credit_note_is_rejected_after_invoice_deducts_the_return(self):
 		"""A draft credit note of a return cannot be submitted after a later invoice deducted the return."""
 		from erpnext.stock.doctype.delivery_note.mapper import make_sales_return

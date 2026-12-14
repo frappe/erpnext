@@ -94,10 +94,11 @@ def make_sales_invoice(
 	invoiced_qty_map = get_invoiced_qty_map(source_name)
 	if doc.is_return and doc.return_against:
 		# Credit only what the original's invoices billed and did not already deduct or credit.
-		creditable_qty = get_creditable_qty(doc)
+		creditable_qty = get_creditable_qty(doc, target_doc)
 		invoiced_qty_map = {row.name: row.qty + flt(creditable_qty.get(row.name)) for row in doc.items}
-	for ref, qty in get_qty_already_mapped(target_doc, "dn_detail").items():
-		invoiced_qty_map[ref] = invoiced_qty_map.get(ref, 0) + qty
+	else:
+		for ref, qty in get_qty_already_mapped(target_doc, "dn_detail").items():
+			invoiced_qty_map[ref] = invoiced_qty_map.get(ref, 0) + qty
 
 	def set_missing_values(source, target):
 		target.update_stock = 0
@@ -171,9 +172,9 @@ def make_sales_invoice(
 					"cost_center": "cost_center",
 				},
 				"postprocess": update_item,
-				"filter": lambda d: get_pending_qty(d) <= 0
-				if not doc.get("is_return")
-				else get_pending_qty(d) >= 0,
+				"filter": lambda d: (
+					get_pending_qty(d) <= 0 if not doc.get("is_return") else get_pending_qty(d) >= 0
+				),
 				"condition": select_item,
 			},
 			"Sales Taxes and Charges": {
@@ -294,9 +295,10 @@ def make_installation_note(
 					"parenttype": "prevdoc_doctype",
 				},
 				"postprocess": update_item,
-				"condition": lambda doc: doc.installed_qty
-				< flt(doc.qty) - flt(returned_qty_map.get(doc.name, 0))
-				and not doc.closed,
+				"condition": lambda doc: (
+					doc.installed_qty < flt(doc.qty) - flt(returned_qty_map.get(doc.name, 0))
+					and not doc.closed
+				),
 			},
 		},
 		target_doc,
@@ -657,10 +659,12 @@ def make_inter_company_transaction(doctype: str, source_name: str, target_doc=No
 				"Material_request_item": "material_request_item",
 			},
 			"field_no_map": ["warehouse"],
-			"condition": lambda item: has_pending_inter_company_qty(
-				item, doctype, accepted_returns, mapped_qty_by_item.get(item.name, 0.0)
-			)
-			and item.name not in bundle_rows,
+			"condition": lambda item: (
+				has_pending_inter_company_qty(
+					item, doctype, accepted_returns, mapped_qty_by_item.get(item.name, 0.0)
+				)
+				and item.name not in bundle_rows
+			),
 			"postprocess": update_item,
 		},
 	}
@@ -753,12 +757,14 @@ def get_component_receipt_map(bundle_rows: dict, mapped_qty_map: dict | None = N
 		"doctype": "Purchase Receipt Item",
 		"field_map": {"target_warehouse": "from_warehouse", "name": "delivery_note_packed_item"},
 		"field_no_map": ["warehouse"],
-		"condition": lambda packed: packed.parent_detail_docname in bundle_rows
-		and not bundle_rows[packed.parent_detail_docname].closed
-		and get_pending_component_qty(
-			packed, bundle_rows[packed.parent_detail_docname], mapped_qty_map.get(packed.name, 0.0)
-		)
-		> 0,
+		"condition": lambda packed: (
+			packed.parent_detail_docname in bundle_rows
+			and not bundle_rows[packed.parent_detail_docname].closed
+			and get_pending_component_qty(
+				packed, bundle_rows[packed.parent_detail_docname], mapped_qty_map.get(packed.name, 0.0)
+			)
+			> 0
+		),
 		"postprocess": update_component,
 	}
 

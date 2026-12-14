@@ -78,19 +78,29 @@ class BillingStatusService:
 			)
 
 
-def get_creditable_qty(return_doc) -> dict:
-	stock_qty = get_creditable_stock_qty(return_doc)
+def get_creditable_qty(return_doc, target_doc=None) -> dict:
+	stock_qty = get_creditable_stock_qty(return_doc, target_doc)
 	return {
 		row.name: flt(stock_qty.get(row.name, 0) / (flt(row.conversion_factor) or 1), row.precision("qty"))
 		for row in return_doc.items
 	}
 
 
-def get_creditable_stock_qty(return_doc) -> dict:
-	return get_creditable_quantities({return_doc.name: return_doc.return_against}, return_doc.items)
+def get_creditable_stock_qty(return_doc, target_doc=None) -> dict:
+	if isinstance(target_doc, str):
+		target_doc = frappe.parse_json(target_doc)
+	mapped = {}
+	for row in (target_doc and target_doc.get("items")) or []:
+		if (ref := row.get("dn_detail")) and flt(row.get("qty")) < 0:
+			mapped[ref] = mapped.get(ref, 0) + abs(flt(row.get("qty"))) * (
+				flt(row.get("conversion_factor")) or 1
+			)
+	return get_creditable_quantities(
+		{return_doc.name: return_doc.return_against}, return_doc.items, mapped=mapped
+	)
 
 
-def get_creditable_quantities(originals: dict, rows: list) -> dict:
+def get_creditable_quantities(originals: dict, rows: list, *, mapped=None, requested=None) -> dict:
 	"""Load billing and settlement once for all returns on a Credit Note."""
 	deliveries = list(set(originals.values()))
 	original_rows = frappe.get_all(
@@ -107,11 +117,31 @@ def get_creditable_quantities(originals: dict, rows: list) -> dict:
 	settled_qty = get_settled_return_qty(deliveries)
 	credited_stock_qty = get_credited_stock_qty([row.name for row in rows])
 	creditable_qty = {}
-	available_by_return = {}
+	if mapped:
+		# Reserve the stock already on the draft, including rows from other returns.
+		dn = frappe.qb.DocType("Delivery Note")
+		item = frappe.qb.DocType("Delivery Note Item")
+		mapped_rows = (
+			frappe.qb.from_(item)
+			.join(dn)
+			.on(dn.name == item.parent)
+			.select(item.name, item.dn_detail, item.item_code)
+			.where(item.name.isin(list(mapped)) & dn.return_against.isin(deliveries) & (dn.is_return == 1))
+			.orderby(item.idx)
+			.run(as_dict=True)
+		)
+		for previous in mapped_rows:
+			sources = (
+				[previous.dn_detail]
+				if previous.dn_detail
+				else [d.name for d in original_rows if d.item_code == previous.item_code]
+			)
+			take_credit(billed, sources, mapped[previous.name])
+			credited_stock_qty[previous.name] = (
+				credited_stock_qty.get(previous.name, 0) + mapped[previous.name]
+			)
+
 	for row in sorted(rows, key=lambda row: not row.dn_detail):
-		if row.parent not in available_by_return:
-			available_by_return[row.parent] = billed.copy()
-		available = available_by_return[row.parent]
 		sources = (
 			[row.dn_detail]
 			if row.dn_detail
@@ -125,7 +155,9 @@ def get_creditable_quantities(originals: dict, rows: list) -> dict:
 		returned = abs(flt(row.stock_qty) or flt(row.qty) * factor)
 		settled = flt(settled_qty.get(row.name)) * factor
 		needed = max(returned - settled - flt(credited_stock_qty.get(row.name)), 0)
-		creditable_qty[row.name] = take_credit(available, sources, needed)
+		if requested is not None:
+			needed = min(needed, requested.get(row.name, 0))
+		creditable_qty[row.name] = take_credit(billed, sources, needed)
 
 	return creditable_qty
 
@@ -170,18 +202,22 @@ def validate_credit_of_returns(credit_note) -> None:
 		],
 		order_by="idx",
 	)
-	creditable_qty = get_creditable_quantities(originals, return_rows)
+	requested = {}
+	first_row = {}
+	for row in credit_rows:
+		requested[row.dn_detail] = requested.get(row.dn_detail, 0) + abs(flt(row.stock_qty))
+		first_row.setdefault(row.dn_detail, row.idx)
+	creditable_qty = get_creditable_quantities(originals, return_rows, requested=requested)
 	precision = frappe.get_precision("Sales Invoice Item", "stock_qty")
 	for return_row in return_rows:
-		rows = [row for row in credit_rows if row.dn_detail == return_row.name]
-		credited = sum(abs(flt(row.stock_qty)) for row in rows)
+		credited = requested.get(return_row.name, 0)
 		creditable = flt(creditable_qty.get(return_row.name))
-		if rows and flt(credited - creditable, precision) > 0:
+		if flt(credited - creditable, precision) > 0:
 			frappe.throw(
 				_(
 					"Row #{0}: Only {1} {2} of {3} returned in {4} can still be credited. Invoices or credit notes of {5} already cover the rest."
 				).format(
-					rows[0].idx,
+					first_row[return_row.name],
 					flt(creditable, precision),
 					return_row.stock_uom,
 					frappe.bold(return_row.item_code),
