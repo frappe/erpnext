@@ -1,12 +1,10 @@
 # Copyright (c) 2026, Frappe Technologies Pvt. Ltd. and contributors
 # License: GNU General Public License v3. See license.txt
 
-from unittest.mock import patch
-
 import frappe
 
 from erpnext.stock.doctype.item.test_item import make_item
-from erpnext.stock.services.quality_item_panel import get_quality_checks
+from erpnext.stock.services.test_quality_retest import make_periodic_quality_check
 from erpnext.tests.utils import ERPNextTestSuite
 
 PARENT_GROUP = "_Test QC Panel Parent Group"
@@ -40,13 +38,7 @@ def make_trigger(apply_on, record, enabled=1, document_type="Purchase Receipt", 
 			"apply_on": apply_on,
 			"item_code": record if apply_on == "Item" else None,
 			"item_group": record if apply_on == "Item Group" else None,
-			"events": [
-				{
-					"document_type": document_type,
-					"direction": "Inbound",
-					"action": action,
-				}
-			],
+			"events": [{"document_type": document_type, "direction": "Inbound", "action": action}],
 		}
 	).insert()
 
@@ -59,59 +51,53 @@ class TestQualityItemPanel(ERPNextTestSuite):
 			"_Test QC Panel Item", properties={"item_group": GROUP, "has_batch_no": 1}
 		).name
 
+	def trigger_rows(self, doctype="Item", name=None):
+		return frappe.get_doc(doctype, name or self.item_code).applicable_quality_triggers
+
 	def test_more_specific_triggers_come_first(self):
 		ancestor = make_trigger("Item Group", PARENT_GROUP)
 		group = make_trigger("Item Group", GROUP)
 		item = make_trigger("Item", self.item_code)
 
-		triggers = get_quality_checks("Item", self.item_code)["triggers"]
-		rows = {row["name"]: row for row in triggers}
+		rows = self.trigger_rows()
+		order = [row.quality_trigger for row in rows]
+		sources = {row.quality_trigger: row.source for row in rows}
 
-		self.assertLess(triggers.index(rows[item.name]), triggers.index(rows[group.name]))
-		self.assertLess(triggers.index(rows[group.name]), triggers.index(rows[ancestor.name]))
-		self.assertEqual(rows[item.name]["source"], "This item")
-		self.assertEqual(rows[group.name]["source"], "This group")
-		self.assertEqual(rows[ancestor.name]["source"], f"Group: {PARENT_GROUP}")
+		self.assertLess(order.index(item.name), order.index(group.name))
+		self.assertLess(order.index(group.name), order.index(ancestor.name))
+		self.assertEqual(sources[item.name], "This item")
+		self.assertEqual(sources[group.name], f"Group: {GROUP}")
+		self.assertEqual(sources[ancestor.name], f"Group: {PARENT_GROUP}")
 
-	def test_disabled_trigger_is_listed(self):
-		trigger = make_trigger("Item Group", GROUP, enabled=0)
+		group_rows = self.trigger_rows("Item Group", GROUP)
+		self.assertNotIn(item.name, [row.quality_trigger for row in group_rows])
+		self.assertEqual(group_rows[0].source, "This group")
 
-		rows = get_quality_checks("Item", self.item_code)["triggers"]
-		row = next(row for row in rows if row["name"] == trigger.name)
-		self.assertEqual(row["enabled"], 0)
-		self.assertFalse(row["applies"])
+	def test_row_shows_events_template_and_state(self):
+		disabled = make_trigger("Item Group", GROUP, enabled=0)
 
-	def test_events_and_template_label(self):
-		trigger = make_trigger("Item Group", GROUP)
+		row = next(row for row in self.trigger_rows() if row.quality_trigger == disabled.name)
+		self.assertEqual(row.enabled, 0)
+		self.assertEqual(row.inspect_on, "PR ⇣ Quarantine")
+		self.assertFalse(row.inspection_template)
 
-		row = next(
-			row
-			for row in get_quality_checks("Item", self.item_code)["triggers"]
-			if row["name"] == trigger.name
-		)
-		self.assertEqual(row["template_label"], "from item")
-		self.assertIsNone(row["inspection_template"])
+	def test_periodic_checks_item_before_group(self):
+		group_check = make_periodic_quality_check(item_group=GROUP)
+		item_check = make_periodic_quality_check(item_code=self.item_code)
+
+		rows = frappe.get_doc("Item", self.item_code).applicable_periodic_checks
 		self.assertEqual(
-			row["events"],
-			[
-				{
-					"document_type": "Purchase Receipt",
-					"stock_entry_type": None,
-					"direction": "Inbound",
-					"action": "Quarantine",
-				}
-			],
+			[row.periodic_quality_check for row in rows][:2], [item_check.name, group_check.name]
 		)
 
-	def test_periodic_checks_empty_without_doctype(self):
-		exists = frappe.db.exists
+	def test_form_load_carries_rows_and_save_skips_them(self):
+		trigger = make_trigger("Item", self.item_code)
 
-		def fake_exists(doctype, name=None, *args, **kwargs):
-			if name == "Periodic Quality Check":
-				return None
-			return exists(doctype, name, *args, **kwargs)
+		item = frappe.get_doc("Item", self.item_code)
+		loaded = item.as_dict()["applicable_quality_triggers"]
+		self.assertEqual(loaded[0]["quality_trigger"], trigger.name)
 
-		with patch("erpnext.stock.services.quality_item_panel.frappe.db.exists", side_effect=fake_exists):
-			checks = get_quality_checks("Item", self.item_code)
-
-		self.assertEqual(checks["periodic_checks"], [])
+		# the rows are computed, never stored: saving the item must not try to write them
+		item.description = "re-saved with its quality tables loaded"
+		item.save()
+		self.assertFalse(frappe.db.table_exists("Quality Trigger Summary"))

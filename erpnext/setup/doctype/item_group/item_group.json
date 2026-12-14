@@ -22,7 +22,8 @@
   "sec_break_taxes",
   "taxes",
   "sec_break_quality",
-  "quality_checks_html",
+  "applicable_quality_triggers",
+  "applicable_periodic_checks",
   "lft",
   "old_parent",
   "rgt"
@@ -105,9 +106,28 @@
    "label": "Quality"
   },
   {
-   "fieldname": "quality_checks_html",
-   "fieldtype": "HTML",
-   "label": "Quality Checks"
+   "fieldname": "applicable_quality_triggers",
+   "fieldtype": "Table",
+   "label": "Quality Triggers",
+   "options": "Quality Trigger Summary",
+   "is_virtual": 1,
+   "cannot_add_rows": 1,
+   "cannot_delete_rows": 1,
+   "read_only": 1,
+   "print_hide": 1,
+   "description": "Most specific first. The first trigger that matches a movement decides it. A blank Template uses the item's Quality Inspection Template."
+  },
+  {
+   "fieldname": "applicable_periodic_checks",
+   "fieldtype": "Table",
+   "label": "Periodic Quality Checks",
+   "options": "Periodic Quality Check Summary",
+   "is_virtual": 1,
+   "cannot_add_rows": 1,
+   "cannot_delete_rows": 1,
+   "read_only": 1,
+   "print_hide": 1,
+   "description": "Only one enabled check applies: the most specific one."
   },
   {
    "fieldname": "lft",
@@ -151,7 +171,7 @@
  "is_tree": 1,
  "links": [],
  "max_attachments": 3,
- "modified": "2026-12-11 16:06:17.786810",
+ "modified": "2026-12-14 11:41:11.362513",
  "modified_by": "Administrator",
  "module": "Setup",
  "name": "Item Group",
