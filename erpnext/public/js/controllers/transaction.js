@@ -2602,7 +2602,8 @@ erpnext.TransactionController = class TransactionController extends erpnext.taxe
 									);
 							},
 							() => {
-								if (r.message.parent.plc_conversion_rate)
+								// a rate of 0 means none was found, keep it so the user is asked for one
+								if (r.message.parent.price_list_currency)
 									me.frm.set_value(
 										"plc_conversion_rate",
 										r.message.parent.plc_conversion_rate
