@@ -121,9 +121,9 @@ def make_acc_dimensions_offsetting_entry(gl_map):
 
 
 def split_amount(amount, parts, precision):
-	"""Split into rounded shares; the last share takes the rounding remainder."""
-	share = flt(flt(amount) / parts, precision)
-	return [share] * (parts - 1) + [flt(flt(amount) - share * (parts - 1), precision)]
+	"""Split into rounded shares that add up to the amount and keep its sign."""
+	allocated = [flt(flt(amount) * part / parts, precision) for part in range(parts + 1)]
+	return [flt(allocated[part] - allocated[part - 1], precision) for part in range(1, parts + 1)]
 
 
 def get_accounting_dimensions_for_offsetting_entry(gl_map, company):
