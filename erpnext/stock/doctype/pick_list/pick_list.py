@@ -1022,8 +1022,12 @@ class PickList(TransactionBase):
 			if item_data.serial_and_batch_bundle:
 				if not item_data.batch_no and not serial_no:
 					bundle_batches = get_batches_from_bundle(item_data.serial_and_batch_bundle)
+					hold_qty = flt(item_data.picked_qty) if item_data.hold_capped else None
 					for batch_no, batch_qty in bundle_batches.items():
 						batch_qty = abs(batch_qty)
+						if hold_qty is not None:
+							batch_qty = min(batch_qty, hold_qty)
+							hold_qty -= batch_qty
 
 						key = (item_data.warehouse, batch_no)
 						if key not in picked_items[item_data.item_code]:
@@ -1072,21 +1076,27 @@ class PickList(TransactionBase):
 					picked_items[row.item_code][key]["serial_no"].extend(serial_no)
 
 	def _get_pick_list_items(self, items):
+		pi = frappe.qb.DocType("Pick List")
 		pi_item = frappe.qb.DocType("Pick List Item")
-		query = get_open_pick_list_items_query(
-			[x.item_code for x in items], exclude_pick_list=self.name
-		).select(
-			pi_item.item_code,
-			pi_item.warehouse,
-			pi_item.batch_no,
-			pi_item.serial_and_batch_bundle,
-			pi_item.serial_no,
-			get_holding_qty_case(pi_item).as_("picked_qty"),
+		query = (
+			get_open_pick_list_items_query([x.item_code for x in items])
+			.select(
+				pi.name.as_("pick_list"),
+				pi_item.item_code,
+				pi_item.warehouse,
+				pi_item.batch_no,
+				pi_item.serial_and_batch_bundle,
+				pi_item.serial_no,
+				pi_item.sales_order_item,
+				pi_item.product_bundle_item,
+				get_holding_qty_case(pi_item).as_("picked_qty"),
+			)
+			.orderby(pi.creation)
+			.orderby(pi_item.idx)
 		)
 
-		query = query.for_update()
-
-		return query.run(as_dict=True)
+		rows = cap_holds_to_pending_order_qty(query.for_update().run(as_dict=True), "picked_qty")
+		return [row for row in rows if row.pick_list != self.name]
 
 	def _get_product_bundles(self) -> list[str]:
 		"""Sales Order rows of the bundles picked in this list, in location order."""
@@ -1414,8 +1424,8 @@ def get_pick_list_holders(item_codes, warehouses=None, exclude_pick_list=None):
 	pi_item = frappe.qb.DocType("Pick List Item")
 	batch = frappe.qb.DocType("Batch")
 
-	query = (
-		get_open_pick_list_items_query(item_codes, exclude_pick_list=exclude_pick_list)
+	rows = (
+		get_open_pick_list_items_query(item_codes)
 		.left_join(batch)
 		.on(batch.name == pi_item.batch_no)
 		.select(
@@ -1425,15 +1435,123 @@ def get_pick_list_holders(item_codes, warehouses=None, exclude_pick_list=None):
 			pi_item.warehouse,
 			pi_item.batch_no,
 			batch.batch_id,
-			Sum(get_holding_qty_case(pi_item)).as_("holding_qty"),
+			pi_item.sales_order_item,
+			pi_item.product_bundle_item,
+			get_holding_qty_case(pi_item).as_("holding_qty"),
 		)
-		.groupby(pi.name, pi.status, pi_item.item_code, pi_item.warehouse, pi_item.batch_no, batch.batch_id)
-	)
+		.orderby(pi.creation)
+		.orderby(pi_item.idx)
+	).run(as_dict=True)
 
-	if warehouses:
-		query = query.where(pi_item.warehouse.isin(warehouses))
+	# cap before filtering, so every pick row of an order row counts against what it still needs
+	holders = {}
+	for row in cap_holds_to_pending_order_qty(rows, "holding_qty"):
+		if row.pick_list == exclude_pick_list or (warehouses and row.warehouse not in warehouses):
+			continue
 
-	return query.run(as_dict=True)
+		key = (row.pick_list, row.item_code, row.warehouse, row.batch_no)
+		if key not in holders:
+			holders[key] = frappe._dict(
+				pick_list=row.pick_list,
+				status=row.status,
+				item_code=row.item_code,
+				warehouse=row.warehouse,
+				batch_no=row.batch_no,
+				batch_id=row.batch_id,
+				holding_qty=0.0,
+			)
+		holders[key].holding_qty += flt(row.holding_qty)
+
+	return list(holders.values())
+
+
+def cap_holds_to_pending_order_qty(rows, qty_field):
+	"""Pick rows of one Sales Order row hold no more than their location still has, and together no
+	more than the row still needs plus the over-picking allowance on its ordered qty, oldest pick first."""
+	rows_by_order_item = defaultdict(list)
+	for row in rows:
+		if row.sales_order_item and not row.product_bundle_item:
+			rows_by_order_item[row.sales_order_item].append(row)
+
+	if not rows_by_order_item:
+		return rows
+
+	order_rows = [row for group in rows_by_order_item.values() for row in group]
+	location_qty = get_location_stock_qty(order_rows)
+	order_qty = get_order_stock_qty(list(rows_by_order_item))
+	allowance = flt(frappe.db.get_single_value("Stock Settings", "over_picking_allowance")) / 100
+	for order_item, group in rows_by_order_item.items():
+		if order_item not in order_qty:
+			continue
+
+		# same allowance validate_picked_qty grants: a share of the ordered qty on top of what is pending
+		ordered_qty, pending_qty = order_qty[order_item]
+		to_hold = max(pending_qty + ordered_qty * allowance, 0)
+		for row in group:
+			held_qty = max(min(flt(row[qty_field]), location_qty(row), to_hold), 0)
+			row.hold_capped = held_qty < flt(row[qty_field])
+			row[qty_field] = held_qty
+			to_hold -= held_qty
+
+	return rows
+
+
+def get_order_stock_qty(order_items):
+	"""Ordered and still pending stock qty of Sales Order rows."""
+	precision = frappe.get_precision("Sales Order Item", "stock_qty")
+	return {
+		row.name: (
+			flt(row.stock_qty),
+			flt(flt(row.stock_qty) - flt(row.delivered_qty) * flt(row.conversion_factor), precision),
+		)
+		for row in frappe.get_all(
+			"Sales Order Item",
+			filters={"name": ("in", order_items)},
+			fields=["name", "stock_qty", "delivered_qty", "conversion_factor"],
+		)
+	}
+
+
+def get_location_stock_qty(rows):
+	"""Returns a lookup of the stock still at a pick row's warehouse, or at its batch in that warehouse."""
+	item_codes = list({row.item_code for row in rows})
+	warehouses = list({row.warehouse for row in rows})
+	bin_qty = {
+		(row.item_code, row.warehouse): flt(row.actual_qty)
+		for row in frappe.get_all(
+			"Bin",
+			filters={"item_code": ("in", item_codes), "warehouse": ("in", warehouses)},
+			fields=["item_code", "warehouse", "actual_qty"],
+		)
+	}
+
+	batch_qty = {}
+	if batch_nos := list({row.batch_no for row in rows if row.batch_no}):
+		sle = frappe.qb.DocType("Stock Ledger Entry")
+		entry = frappe.qb.DocType("Serial and Batch Entry")
+		batch_qty = {
+			(row.batch_no, row.warehouse): flt(row.qty)
+			for row in (
+				frappe.qb.from_(sle)
+				.inner_join(entry)
+				.on(entry.parent == sle.serial_and_batch_bundle)
+				.select(entry.batch_no, entry.warehouse, Sum(entry.qty).as_("qty"))
+				.where(
+					(sle.is_cancelled == 0)
+					& entry.batch_no.isin(batch_nos)
+					& entry.warehouse.isin(warehouses)
+				)
+				.groupby(entry.batch_no, entry.warehouse)
+			).run(as_dict=True)
+		}
+
+	def location_qty(row):
+		qty = bin_qty.get((row.item_code, row.warehouse), 0.0)
+		if row.batch_no and (row.batch_no, row.warehouse) in batch_qty:
+			qty = min(qty, batch_qty[(row.batch_no, row.warehouse)])
+		return max(qty, 0)
+
+	return location_qty
 
 
 def get_remaining_pick_list_reservations(pick_lists):
