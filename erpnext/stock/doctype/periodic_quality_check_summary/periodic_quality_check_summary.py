@@ -15,11 +15,11 @@ class PeriodicQualityCheckSummary(Document):
 		from frappe.types import DF
 
 		enabled: DF.Check
-		inspection_template: DF.Link | None
+		inspection_template: DF.Data | None
 		parent: DF.Data
 		parentfield: DF.Data
 		parenttype: DF.Data
-		periodic_quality_check: DF.Link | None
+		periodic_quality_check: DF.Data | None
 		retest_interval_days: DF.Int
 		source: DF.Data | None
 	# end: auto-generated types

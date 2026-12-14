@@ -16,11 +16,11 @@ class QualityTriggerSummary(Document):
 
 		enabled: DF.Check
 		inspect_on: DF.SmallText | None
-		inspection_template: DF.Link | None
+		inspection_template: DF.Data | None
 		parent: DF.Data
 		parentfield: DF.Data
 		parenttype: DF.Data
-		quality_trigger: DF.Link | None
+		quality_trigger: DF.Data | None
 		source: DF.Data | None
 	# end: auto-generated types
 
