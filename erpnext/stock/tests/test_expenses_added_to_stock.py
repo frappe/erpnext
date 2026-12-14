@@ -189,6 +189,56 @@ class TestExpensesAddedToStock(ERPNextTestSuite):
 		)
 		self.assertFalse(booked)
 
+	def test_purchase_expense_pair_on_purchase_invoice_has_transaction_currency_amounts(self):
+		from erpnext.accounts.doctype.purchase_invoice.test_purchase_invoice import make_purchase_invoice
+
+		pi = make_purchase_invoice(
+			company=COMPANY,
+			supplier="_Test Supplier USD",
+			currency="USD",
+			conversion_rate=80,
+			warehouse=WAREHOUSE,
+			item_code=self.item,
+			qty=10,
+			rate=100,
+			update_stock=1,
+			expense_account="Cost of Goods Sold - TCP1",
+			cost_center="Main - TCP1",
+			do_not_save=True,
+		)
+		pi.credit_to = "_Test Payable USD - TCP1"
+		pi.insert().submit()
+
+		rows = frappe.get_all(
+			"GL Entry",
+			filters={
+				"voucher_no": pi.name,
+				"is_cancelled": 0,
+				"account": ("in", [self.purchase_expense_account, self.purchase_expense_contra_account]),
+			},
+			fields=[
+				"account",
+				"transaction_currency",
+				"debit_in_transaction_currency",
+				"credit_in_transaction_currency",
+			],
+		)
+		self.assertEqual(
+			{
+				(
+					row.account,
+					row.transaction_currency,
+					row.debit_in_transaction_currency,
+					row.credit_in_transaction_currency,
+				)
+				for row in rows
+			},
+			{
+				(self.purchase_expense_account, "USD", 1000, 0),
+				(self.purchase_expense_contra_account, "USD", 0, 1000),
+			},
+		)
+
 	def test_opening_stock_entry_books_nothing(self):
 		se = make_stock_entry(
 			item_code=self.item,
