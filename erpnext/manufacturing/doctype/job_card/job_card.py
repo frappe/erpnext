@@ -2468,13 +2468,11 @@ class JobCard(Document):
 
 	def validate_sub_operation_has_open_time_log(self, kwargs):
 		"""With no open time log, the qty would go on the latest log, which may belong to another sub operation."""
-		if not (kwargs.end_time and kwargs.sub_operation) or self.has_open_time_log:
+		if not (kwargs.end_time and self.sub_operations) or self.has_open_time_log:
 			return
 
 		frappe.throw(
-			_(
-				"Job Card {0} has no running time log for sub operation {1}. Start it, then complete it."
-			).format(bold(self.name), bold(kwargs.sub_operation)),
+			_("Job Card {0} has no running time log. Start it, then complete it.").format(bold(self.name)),
 			title=_("No Running Time Log"),
 		)
 
