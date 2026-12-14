@@ -4,6 +4,7 @@
 
 import frappe
 from frappe import qb
+from frappe.query_builder.functions import Sum
 from frappe.utils import add_days, add_years, cint, flt, getdate, nowdate, today
 from frappe.utils.data import getdate as convert_to_date
 
@@ -1295,11 +1296,16 @@ class TestPaymentReconciliation(ERPNextTestSuite):
 			pr.allocate_entries(frappe._dict({"payments": payments, "invoices": invoices}))
 			pr.reconcile()
 
-		balance = frappe.db.sql(
-			"""select sum(debit - credit), sum(debit_in_account_currency - credit_in_account_currency)
-			from `tabGL Entry` where is_cancelled = 0 and account = %s and against_voucher = %s""",
-			(self.debtors_usd, si.name),
-		)[0]
+		ple = frappe.qb.DocType("Payment Ledger Entry")
+		balance = (
+			frappe.qb.from_(ple)
+			.select(Sum(ple.amount), Sum(ple.amount_in_account_currency))
+			.where(
+				(ple.delinked == 0)
+				& (ple.against_voucher_type == "Sales Invoice")
+				& (ple.against_voucher_no == si.name)
+			)
+		).run()[0]
 		self.assertEqual(frappe.db.get_value("Sales Invoice", si.name, "outstanding_amount"), 0)
 		self.assertEqual([flt(x) for x in balance], [0, 0])
 
