@@ -56,6 +56,7 @@ export class DesignIsland {
 			newItemValues: (node_id) => view.get_new_item_values(node_id),
 			select: (node_ids) => view.highlight_nodes(node_ids),
 			run: (action, node_id) => view.actions.run(action, node_id),
+			getRoutingOperations: () => view.actions.get_routing_operations(),
 		};
 	}
 

@@ -5,7 +5,15 @@ import DeskControl from "../DeskControl.vue";
 import { __ } from "../../lib/api";
 import { num } from "../../lib/format";
 import { EXPANDED_PARTS, READ_ONLY } from "../../lib/plant";
-import { addPart, childrenOf, hasChildren, removePart, stagesOf, usesExistingBom } from "../../lib/parts";
+import {
+	addPart,
+	addRoutingStages,
+	childrenOf,
+	hasChildren,
+	removePart,
+	stagesOf,
+	usesExistingBom,
+} from "../../lib/parts";
 
 const props = defineProps({
 	doc: Object,
@@ -57,6 +65,11 @@ async function add(itemCode) {
 }
 
 const run = (action, part) => props.host.run(action, part.node_id);
+
+async function addRouting(part) {
+	addRoutingStages(props.doc, part.node_id, await props.host.getRoutingOperations());
+	emit("open", part.node_id);
+}
 
 function rowMenu(part) {
 	if (part.exclude_from_bom) {
@@ -111,7 +124,10 @@ function materialOptions(part) {
 			? [{ label: __("Open Operations"), onClick: () => emit("open", part.node_id) }]
 			: [{ label: __("Add Materials"), onClick: () => expanded.add(part.node_id) }]),
 		...(props.withOperations && !operationCount(part)
-			? [{ label: __("Add Operations"), onClick: () => emit("open", part.node_id) }]
+			? [
+					{ label: __("Add Operations"), onClick: () => emit("open", part.node_id) },
+					{ label: __("Add Routing"), onClick: () => addRouting(part) },
+			  ]
 			: []),
 		...(part.item_code
 			? [
