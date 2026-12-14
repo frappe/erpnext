@@ -1068,8 +1068,13 @@ class PickList(TransactionBase):
 		)
 
 		rows = cap_holds_to_pending_order_qty(query.for_update().run(as_dict=True), "picked_qty")
+<<<<<<< HEAD
 		return [row for row in rows if row.pick_list != self.name]
 >>>>>>> 2c50452 (fix(stock): pick list holds only what a partly delivered order row still needs)
+=======
+		# a row holding nothing keeps its serial nos only when its hold was capped
+		return [row for row in rows if row.pick_list != self.name and (row.picked_qty or row.hold_capped)]
+>>>>>>> ad15ecf (fix(stock): pick list row capped to no hold keeps its serial nos from other picks)
 
 	def _get_product_bundles(self) -> list[str]:
 		"""Sales Order rows of the bundles picked in this list, in location order."""
@@ -1895,10 +1900,12 @@ def filter_locations_by_picked_materials(locations, picked_item_details) -> list
 		if row.batch_no:
 			key = (row.warehouse, row.batch_no)
 
-		picked_qty = picked_item_details.get(key, {}).get("picked_qty", 0)
-		if not picked_qty:
+		if key not in picked_item_details:
 			filterd_locations.append(row)
 			continue
+
+		# a reduced hold of 0 still keeps its picked serial nos away from other picks
+		picked_qty = picked_item_details[key]["picked_qty"]
 		if picked_qty > row.qty:
 			picked_item_details[key]["picked_qty"] -= row.qty
 			row.qty = 0
