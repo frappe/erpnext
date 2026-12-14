@@ -1243,6 +1243,10 @@ def get_price_list_rate(args, item_doc, out=None):
 		if price_list_rate is None:
 			return out
 
+		# the price list exchange rate is needed only once a price comes from the list
+		if meta.get_field("currency"):
+			validate_price_list_conversion_rate(args, meta)
+
 		out.price_list_rate = flt(price_list_rate) * flt(args.plc_conversion_rate) / flt(args.conversion_rate)
 
 		if frappe.db.get_single_value("Buying Settings", "disable_last_purchase_rate"):
@@ -1620,25 +1624,25 @@ def validate_conversion_rate(args, meta):
 		get_field_precision(meta.get_field("conversion_rate"), frappe._dict({"fields": args})),
 	)
 
-	if args.price_list:
-		# validate price list currency conversion rate
-		if not args.get("price_list_currency"):
-			throw(_("Price List Currency not selected"))
-		else:
-			validate_conversion_rate(
-				args.price_list_currency,
-				args.plc_conversion_rate,
-				meta.get_label("plc_conversion_rate"),
-				args.company,
-			)
 
-			if meta.get_field("plc_conversion_rate"):
-				args.plc_conversion_rate = flt(
-					args.plc_conversion_rate,
-					get_field_precision(
-						meta.get_field("plc_conversion_rate"), frappe._dict({"fields": args})
-					),
-				)
+def validate_price_list_conversion_rate(args, meta):
+	from erpnext.controllers.accounts_controller import validate_conversion_rate
+
+	if not args.get("price_list_currency"):
+		throw(_("Price List Currency not selected"))
+
+	validate_conversion_rate(
+		args.price_list_currency,
+		args.plc_conversion_rate,
+		meta.get_label("plc_conversion_rate"),
+		args.company,
+	)
+
+	if meta.get_field("plc_conversion_rate"):
+		args.plc_conversion_rate = flt(
+			args.plc_conversion_rate,
+			get_field_precision(meta.get_field("plc_conversion_rate"), frappe._dict({"fields": args})),
+		)
 
 
 def get_party_item_code(args, item_doc, out):
