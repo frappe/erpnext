@@ -321,6 +321,19 @@ class TestTimesheet(ERPNextTestSuite):
 		self.assertEqual(timesheet.time_logs[0].costing_rate, 10)
 		self.assertEqual(timesheet.base_total_billable_amount, 200)
 
+	def test_currency_change_without_an_exchange_rate_does_not_convert_the_rates(self):
+		emp = make_employee("test_employee_6@salary.com", company="_Test Company")
+		timesheet = make_timesheet(emp, simulate=True, is_billable=1, do_not_submit=True)
+
+		# an API save changes only the currency, and no rate is found for it
+		timesheet.currency = "USD"
+		with patch("erpnext.projects.doctype.timesheet.timesheet.get_exchange_rate", return_value=0):
+			self.assertRaises(frappe.ValidationError, timesheet.save)
+
+		timesheet.reload()
+		self.assertEqual(timesheet.currency, "INR")
+		self.assertEqual(timesheet.time_logs[0].billing_rate, 50)
+
 	def test_foreign_currency_timesheet_gets_the_exchange_rate_on_its_start_date(self):
 		emp = make_employee("test_employee_6@salary.com", company="_Test Company")
 		timesheet = frappe.get_doc(
