@@ -30,7 +30,7 @@ class PackingService:
 
 	def get_rows_to_pack(self) -> list:
 		# a bundle row is packed through its packed items, whatever the state of its version
-		return [item for item in self.doc.items if not item.get("is_product_bundle")] + self.doc.packed_items
+		return [item for item in self.doc.items if not item.is_product_bundle] + self.doc.packed_items
 
 	def cancel_packing_slips(self) -> None:
 		"""Cancel submitted packing slips related to this delivery note"""
