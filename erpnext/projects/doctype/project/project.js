@@ -39,7 +39,10 @@ frappe.ui.form.on("Project", {
 		$(frm.wrapper).on("tasks-open-task", (event) =>
 			frm.events.open_task(frm, event.originalEvent.detail.name)
 		);
-		$(frm.wrapper).on("tasks-new-task", () => frm.events.new_task(frm));
+		// with starting values, such as a row's "Add subtask" parent task
+		$(frm.wrapper).on("tasks-new-task", (event) =>
+			frm.events.new_task(frm, event.originalEvent?.detail || {})
+		);
 		// only a status edit changes the project's progress
 		$(frm.wrapper).on("tasks-changed", (event) => {
 			if (!event.originalEvent?.detail?.values) frm.events.refresh_project_progress(frm);
@@ -136,7 +139,8 @@ frappe.ui.form.on("Project", {
 			if (!frm.is_dirty()) {
 				Object.assign(frm.doc, message);
 				frm.refresh_fields(fields);
-				frm.refresh_header();
+				// the percent beside the title; refreshing the whole header would clear the buttons
+				frm.toolbar.set_indicator();
 			}
 		});
 	},
@@ -232,6 +236,9 @@ frappe.ui.form.on("Project", {
 				task,
 				assigned,
 				people: frm.events.task_people(frm),
+				subtasks: true,
+				wide: true,
+				on_open_task: (task_name) => frm.events.open_task(frm, task_name),
 				on_saved: () => frm.events.after_task_change(frm),
 			});
 		});
@@ -240,7 +247,7 @@ frappe.ui.form.on("Project", {
 	// A new task in this project, in the task dialog (task_quick_entry.js).
 	new_task: function (frm, defaults = {}) {
 		frappe.model.with_doctype("Task", () => {
-			// sites that customised Task's quick entry keep it
+			// where desk opens the full form, see can_use_dialog
 			if (!erpnext.tasks.can_use_dialog()) {
 				frm.events.create_task(frm, defaults);
 				return;
@@ -248,6 +255,9 @@ frappe.ui.form.on("Project", {
 			erpnext.tasks.open_dialog({
 				doc: { ...defaults, project: frm.doc.name },
 				fixed_project: true,
+				subtasks: true,
+				wide: true,
+				on_open_task: (task_name) => frm.events.open_task(frm, task_name),
 				people: frm.events.task_people(frm),
 				on_created: () => frm.events.after_task_change(frm),
 				on_full_form: (values, assign_to) =>

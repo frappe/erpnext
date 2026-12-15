@@ -11,11 +11,12 @@ const STATUS_THEMES = {
 
 export const status_theme = (status) => STATUS_THEMES[status] || "gray";
 
+// icons in Frappe's sprite, as the board shows them
 export const PRIORITY_ICONS = {
-	Urgent: "lucide-circle-alert",
-	High: "lucide-signal-high",
-	Medium: "lucide-signal-medium",
-	Low: "lucide-signal-low",
+	Urgent: "priority-urgent",
+	High: "priority-high",
+	Medium: "priority-medium",
+	Low: "priority-low",
 };
 
 /** Whether the subject or ID contains `text` (trimmed, lower case). */
@@ -24,8 +25,12 @@ export const matches_search = (task, text) =>
 
 export const is_done = (task) => task.status === "Completed" || task.status === "Cancelled";
 
+// a task in one of these takes no subtasks, as the task dialog and create_task refuse them
+const FINISHED_STATUSES = ["Completed", "Cancelled", "Template"];
+export const takes_subtasks = (task) => !FINISHED_STATUSES.includes(task.status);
+
 // sortable columns; `first` is the direction on the first click
-export const SORTS = {
+const SORTS = {
 	subject: { first: "asc", get: (task) => (task.subject || "").toLowerCase() || null },
 	status: { first: "asc", select: true },
 	priority: { first: "desc", select: true },

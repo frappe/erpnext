@@ -8,13 +8,13 @@ import frappe
 from frappe.core.doctype.user_permission.test_user_permission import create_user
 from frappe.custom.doctype.property_setter.property_setter import make_property_setter
 from frappe.permissions import add_permission, add_user_permission, setup_custom_perms
+from frappe.tests.classes.context_managers import patch_hooks
 from frappe.utils import get_user_by_email, getdate
 
 from erpnext.projects.doctype.project import project_tasks
 from erpnext.projects.doctype.project.project_tasks import (
 	assign_task,
 	create_task,
-	get_parent_task_options,
 	get_project_task_list,
 	update_task,
 )
@@ -28,6 +28,11 @@ PROJECTS_USER = "tasks-board-projects-user@example.com"
 def user_id(email: str) -> str:
 	"""The ID of the test user with `email`; Users are named at random, not by email."""
 	return get_user_by_email(email)
+
+
+def refuse_loose_task(doc, ptype=None, user=None):
+	"""A `has_permission` hook that refuses the task named "Loose"."""
+	return doc.subject != "Loose"
 
 
 class TestProjectTasks(ERPNextTestSuite):
@@ -47,6 +52,11 @@ class TestProjectTasks(ERPNextTestSuite):
 			.insert()
 			.name
 		)
+
+	def as_projects_user(self):
+		"""Run as a desk user with the Projects User role, as people using the task dialog are."""
+		create_user(PROJECTS_USER, "Projects User")
+		return self.set_user(PROJECTS_USER)
 
 	def board(self, user="Administrator"):
 		with self.set_user(user):
@@ -97,7 +107,7 @@ class TestProjectTasks(ERPNextTestSuite):
 		frappe.share.add_docshare("Task", self.other_phase, user=user_id(SHARED_USER), read=1)
 		frappe.share.add_docshare("Task", self.other_child, user=user_id(SHARED_USER), read=1)
 
-		data, rows, per_task = self.per_task_checks(SHARED_USER)
+		data, rows, task_loads = self.task_loads(SHARED_USER)
 
 		self.assertEqual(set(rows), {self.deep, self.loose, self.other_phase, self.other_child})
 		# Deep's top-level parent isn't shared
@@ -107,18 +117,20 @@ class TestProjectTasks(ERPNextTestSuite):
 		self.assertTrue(rows[self.loose].can_write)
 		self.assertFalse(rows[self.deep].can_write)
 		# decided once, not per task
-		self.assertEqual(per_task, 0)
+		self.assertEqual(task_loads, 0)
 		self.assertEqual(data["editable"], ["status", "priority"])
 		self.assertFalse(data["can_create"])
 
-	def per_task_checks(self, user):
-		"""The tab's data for `user`, and the number of per-task write checks."""
+	def task_loads(self, user):
+		"""The tab's data for `user`, and the number of write checks that load their task, one query each."""
 		with patch("frappe.has_permission", wraps=frappe.has_permission) as check:
 			data, rows = self.board(user)
-		per_task = [
-			call for call in check.call_args_list if call.args[:1] == ("Task",) and call.kwargs.get("doc")
+		loads = [
+			call
+			for call in check.call_args_list
+			if call.args[:1] == ("Task",) and isinstance(call.kwargs.get("doc"), str)
 		]
-		return data, rows, len(per_task)
+		return data, rows, len(loads)
 
 	def make_own_tasks_only_writable(self):
 		"""Projects Users write only their own tasks; returns one they made."""
@@ -149,9 +161,9 @@ class TestProjectTasks(ERPNextTestSuite):
 	def test_writes_only_own_tasks_where_the_role_says_so(self):
 		own = self.make_own_tasks_only_writable()
 
-		_, rows, per_task = self.per_task_checks(PROJECTS_USER)
+		_, rows, task_loads = self.task_loads(PROJECTS_USER)
 
-		self.assertEqual(per_task, 0)
+		self.assertEqual(task_loads, 0)
 		self.assertTrue(rows[own].can_write)
 		self.assertFalse(rows[self.loose].can_write)
 
@@ -159,11 +171,54 @@ class TestProjectTasks(ERPNextTestSuite):
 		own = self.make_own_tasks_only_writable()
 		add_user_permission("Project", self.project, user_id(PROJECTS_USER))
 
-		_, rows, per_task = self.per_task_checks(PROJECTS_USER)
+		_, rows, task_loads = self.task_loads(PROJECTS_USER)
 
-		self.assertEqual(per_task, len(rows))
+		self.assertEqual(task_loads, 0)
 		self.assertTrue(rows[own].can_write)
 		self.assertFalse(rows[self.loose].can_write)
+
+	def test_user_permissions_decide_write_access_as_on_each_task(self):
+		for task_type in ("Design", "Build"):
+			if not frappe.db.exists("Task Type", task_type):
+				frappe.get_doc(doctype="Task Type", __newname=task_type).insert()
+		create_user(PROJECTS_USER, "Projects User")
+		user = user_id(PROJECTS_USER)
+		add_user_permission("Task Type", "Design", user)
+		frappe.db.set_value("Task", self.deep, "type", "Design")
+		for task in (self.loose, self.child, self.other_child):
+			frappe.db.set_value("Task", task, "type", "Build")
+		# refused by the User Permission, visible through a share; one share writes
+		frappe.share.add_docshare("Task", self.loose, user=user, read=1)
+		frappe.share.add_docshare("Task", self.child, user=user, read=1, write=1)
+
+		for strict in (0, 1):
+			with self.subTest(strict=strict), self.change_settings(
+				"System Settings", apply_strict_user_permissions=strict
+			):
+				_, rows, task_loads = self.task_loads(PROJECTS_USER)
+
+				self.assertEqual(task_loads, 0)
+				self.assertTrue(rows[self.deep].can_write)
+				self.assertFalse(rows[self.loose].can_write)
+				self.assertTrue(rows[self.child].can_write)
+				self.assertNotIn(self.other_child, rows)
+				with self.set_user(PROJECTS_USER):
+					for name, row in rows.items():
+						self.assertEqual(
+							row.can_write, frappe.has_permission("Task", "write", doc=name), name
+						)
+
+	def test_loads_tasks_in_bulk_for_a_permission_hook(self):
+		create_user(PROJECTS_USER, "Projects User")
+		hook = "erpnext.projects.doctype.project.test_project_tasks.refuse_loose_task"
+
+		with patch_hooks({"has_permission": {"Task": [hook]}}):
+			_, rows, task_loads = self.task_loads(PROJECTS_USER)
+
+		# the hook reads the subject, which a User Permission check wouldn't load
+		self.assertEqual(task_loads, 0)
+		self.assertFalse(rows[self.loose].can_write)
+		self.assertTrue(rows[self.child].can_write)
 
 	def test_refuses_a_project_the_user_cannot_read(self):
 		create_user(SHARED_USER, "Desk User")
@@ -206,36 +261,38 @@ class TestProjectTasks(ERPNextTestSuite):
 		self.assertEqual(set(rows), {self.other_phase, self.other_child})
 
 	def test_creates_a_task_and_assigns_it(self):
-		task = create_task(
-			# owner is ignored
-			{
-				"subject": "Made in the dialog",
-				"project": self.project,
-				"status": "Working",
-				"priority": "High",
-				"parent_task": self.phase,
-				"owner": "someone@example.com",
-			},
-			["test@example.com"],
-		)
+		with self.as_projects_user():
+			task = create_task(
+				# owner is ignored
+				{
+					"subject": "Made in the dialog",
+					"project": self.project,
+					"status": "Working",
+					"priority": "High",
+					"parent_task": self.phase,
+					"owner": "someone@example.com",
+				},
+				["test@example.com"],
+			)
 
 		self.assertEqual(
 			(task.project, task.status, task.priority, task.parent_task),
 			(self.project, "Working", "High", self.phase),
 		)
-		self.assertEqual(task.owner, "Administrator")
+		self.assertEqual(task.owner, user_id(PROJECTS_USER))
 		# as_dict() leaves out `_assign`
 		self.assertEqual(
 			frappe.parse_json(frappe.db.get_value("Task", task.name, "_assign")), ["test@example.com"]
 		)
 
 	def test_creates_subtasks_under_the_new_task(self):
-		task = create_task(
-			{"subject": "With subtasks", "project": self.project, "parent_task": self.phase},
-			["test@example.com"],
-			# blank lines are skipped
-			subtasks=[" Count stock ", "", "  ", "Check UOMs"],
-		)
+		with self.as_projects_user():
+			task = create_task(
+				{"subject": "With subtasks", "project": self.project, "parent_task": self.phase},
+				["test@example.com"],
+				# blank lines are skipped
+				subtasks=[" Count stock ", "", "  ", "Check UOMs"],
+			)
 
 		subtasks = frappe.get_all(
 			"Task", filters={"parent_task": task.name}, fields=["subject", "project"], order_by="lft"
@@ -253,24 +310,25 @@ class TestProjectTasks(ERPNextTestSuite):
 		)
 
 	def test_creates_subtasks_with_their_own_fields_and_assignees(self):
-		task = create_task(
-			{"subject": "With detailed subtasks", "project": self.project},
-			subtasks=[
-				{
-					"subject": " Count stock ",
-					"description": "<p>Both stores</p>",
-					"priority": "High",
-					"exp_start_date": "2026-01-05",
-					"exp_end_date": "2026-01-09",
-					"assign_to": ["test@example.com"],
-					# set by the parent, whatever the dialog sends
-					"project": None,
-					"parent_task": self.loose,
-				},
-				{"subject": "  "},
-				"Check UOMs",
-			],
-		)
+		with self.as_projects_user():
+			task = create_task(
+				{"subject": "With detailed subtasks", "project": self.project},
+				subtasks=[
+					{
+						"subject": " Count stock ",
+						"description": "<p>Both stores</p>",
+						"priority": "High",
+						"exp_start_date": "2026-01-05",
+						"exp_end_date": "2026-01-09",
+						"assign_to": ["test@example.com"],
+						# set by the parent, whatever the dialog sends
+						"project": None,
+						"parent_task": self.loose,
+					},
+					{"subject": "  "},
+					"Check UOMs",
+				],
+			)
 
 		rows = frappe.get_all(
 			"Task",
@@ -348,7 +406,8 @@ class TestProjectTasks(ERPNextTestSuite):
 		return frappe.as_json({**frappe.get_doc("Task", task).as_dict(), **changes})
 
 	def test_adds_subtasks_when_editing_a_task(self):
-		task = update_task(self.edited(self.loose, priority="High"), [" Count stock ", "", "Check UOMs"])
+		with self.as_projects_user():
+			task = update_task(self.edited(self.loose, priority="High"), [" Count stock ", "", "Check UOMs"])
 
 		self.assertEqual((task.priority, task.is_group), ("High", 1))
 		self.assertEqual(
@@ -363,6 +422,76 @@ class TestProjectTasks(ERPNextTestSuite):
 		self.assertRaises(frappe.ValidationError, update_task, self.edited(done), ["Late subtask"])
 		# an edit alone still saves
 		self.assertEqual(update_task(self.edited(done, priority="High")).priority, "High")
+
+	def test_creates_no_finished_task_with_subtasks(self):
+		# a template task is saved as Template, whatever status it is sent with
+		for subject, values in (
+			("New Completed parent", {"status": "Completed"}),
+			("New Cancelled parent", {"status": "Cancelled"}),
+			("New template parent", {"is_template": 1}),
+		):
+			# the request rolls back on an error, which undoes the task's insert
+			frappe.db.savepoint("before_create_task")
+			self.assertRaisesRegex(
+				frappe.ValidationError,
+				"Subtasks can't be added",
+				create_task,
+				{"subject": subject, "project": self.project, **values},
+				subtasks=["Open subtask"],
+			)
+			frappe.db.rollback(save_point="before_create_task")
+			self.assertFalse(frappe.db.exists("Task", {"subject": subject}))
+		self.assertFalse(frappe.db.exists("Task", {"subject": "Open subtask"}))
+		# without subtasks it is created as before
+		created = create_task({"subject": "Cancelled alone", "project": self.project, "status": "Cancelled"})
+		self.assertEqual(created.status, "Cancelled")
+
+	def test_checks_the_saved_status_of_a_task_the_user_cannot_set(self):
+		cancelled = self.make_task("Cancelled, status hidden", status="Cancelled")
+		self.addCleanup(frappe.clear_cache, doctype="Task")
+		make_property_setter("Task", "status", "permlevel", 1, "Int")
+		frappe.clear_cache(doctype="Task")
+		# as the dialog sends it: without the status the user can't read
+		task = frappe.parse_json(self.edited(cancelled))
+		task.pop("status")
+
+		frappe.db.savepoint("before_update_task")
+		with self.as_projects_user():
+			self.assertRaisesRegex(
+				frappe.ValidationError, "Subtasks can't be added", update_task, task, ["Hidden status sub"]
+			)
+		frappe.db.rollback(save_point="before_update_task")
+
+		self.assertFalse(frappe.db.exists("Task", {"subject": "Hidden status sub"}))
+		self.assertEqual(frappe.db.get_value("Task", cancelled, ["status", "is_group"]), ("Cancelled", 0))
+
+	def test_edits_only_a_saved_task_and_keeps_its_place_in_the_tree(self):
+		saved = frappe.db.get_value("Task", self.loose, ["lft", "rgt"], as_dict=True)
+		self.assertRaises(
+			frappe.DoesNotExistError, update_task, {"doctype": "ToDo", "name": self.loose}, ["Stray"]
+		)
+		self.assertRaises(frappe.DoesNotExistError, update_task, {"doctype": "Task", "subject": "New"})
+		# the sent name is shown escaped
+		with self.assertRaises(frappe.DoesNotExistError) as refused:
+			update_task({"doctype": "Task", "name": "<img src=x>"})
+		self.assertNotIn("<img", str(refused.exception))
+
+		update_task(self.edited(self.loose, priority="High", lft=1, rgt=2))
+		self.assertEqual(frappe.db.get_value("Task", self.loose, ["lft", "rgt"], as_dict=True), saved)
+
+	def test_refuses_a_filter_in_place_of_a_task_name(self):
+		self.assertRaises(
+			frappe.DoesNotExistError,
+			update_task,
+			{"doctype": "Task", "name": {"subject": "Loose"}, "priority": "High"},
+		)
+		self.assertRaises(
+			frappe.ValidationError,
+			create_task,
+			{"subject": "Under a filter", "project": self.project, "parent_task": {"subject": "Loose"}},
+		)
+		self.assertFalse(frappe.db.get_value("Task", self.loose, "is_group"))
+		self.assertFalse(frappe.db.exists("Task", {"subject": "Under a filter"}))
 
 	def test_a_refused_subtask_leaves_the_edit_unsaved(self):
 		before = frappe.db.get_value("Task", self.loose, ["priority", "is_group"], as_dict=True)
@@ -380,15 +509,6 @@ class TestProjectTasks(ERPNextTestSuite):
 			frappe.db.get_value("Task", self.loose, ["priority", "is_group"], as_dict=True), before
 		)
 		self.assertFalse(frappe.db.exists("Task", {"subject": "First subtask"}))
-
-	def test_puts_the_task_under_a_new_parent_task(self):
-		task = create_task({"subject": "Under a new parent", "project": self.project}, new_parent=" Cleanup ")
-
-		parent = frappe.db.get_value(
-			"Task", task.parent_task, ["subject", "project", "is_group", "parent_task"], as_dict=True
-		)
-		self.assertEqual((parent.subject, parent.project, parent.is_group), ("Cleanup", self.project, 1))
-		self.assertFalse(parent.parent_task)
 
 	def test_makes_an_ordinary_parent_task_a_group(self):
 		task = create_task(
@@ -433,57 +553,6 @@ class TestProjectTasks(ERPNextTestSuite):
 
 		self.assertTrue(frappe.db.get_value("Task", own, "is_group"))
 		self.assertFalse(frappe.db.get_value("Task", self.loose, "is_group"))
-
-	def parent_options(self, **kwargs):
-		return [row["name"] for row in get_parent_task_options(self.project, **kwargs)["rows"]]
-
-	def test_offers_unfinished_tasks_as_parents_groups_first(self):
-		self.make_task("Done", status="Completed")
-		self.make_task("Dropped", status="Cancelled")
-
-		self.assertEqual(
-			self.parent_options(),
-			[
-				self.phase,
-				self.stage,
-				self.other_phase,
-				self.deep,
-				self.child,
-				self.loose,
-				self.other_child,
-			],
-		)
-		self.assertEqual(self.parent_options(search=" phase "), [self.phase, self.other_phase])
-
-		frappe.db.set_value("Task", self.loose, "actual_time", 2)
-		rows = {row["name"]: row for row in get_parent_task_options(self.project)["rows"]}
-		self.assertEqual(
-			(rows[self.loose]["has_logged_time"], rows[self.child]["has_logged_time"]), (True, False)
-		)
-
-	def test_pages_through_the_parent_options(self):
-		# scans fewer rows than a page, to cross scan boundaries
-		with (
-			patch.object(project_tasks, "PARENT_PAGE_SIZE", 3),
-			patch.object(project_tasks, "PARENT_SCAN_SIZE", 2),
-		):
-			first = get_parent_task_options(self.project)
-			last = get_parent_task_options(self.project, start=6)
-
-		self.assertEqual([row["name"] for row in first["rows"]], [self.phase, self.stage, self.other_phase])
-		self.assertTrue(first["has_more"])
-		self.assertEqual([row["name"] for row in last["rows"]], [self.other_child])
-		self.assertFalse(last["has_more"])
-
-	def test_offers_only_tasks_the_user_can_edit_as_parents(self):
-		own = self.make_own_tasks_only_writable()
-
-		with self.set_user(PROJECTS_USER):
-			self.assertEqual(self.parent_options(), [own])
-
-		create_user(SHARED_USER, "Desk User")
-		with self.set_user(SHARED_USER):
-			self.assertRaises(frappe.PermissionError, get_parent_task_options, self.project)
 
 	def test_closes_the_assignments_of_a_finished_task(self):
 		for status, todo_status in (("Completed", "Closed"), ("Cancelled", "Cancelled")):

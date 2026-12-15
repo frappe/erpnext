@@ -7,6 +7,7 @@ export const set_task_value = (name, fieldname, value) =>
 // one at a time: parallel calls deadlock on the task's `_assign`
 let assigning = Promise.resolve();
 
+/** Adds and removes assignees after any change still saving; resolves to the task's assignees. */
 export function change_assignees(task, add, remove) {
 	const run = async () => {
 		if (add.length) {
@@ -24,6 +25,9 @@ export function change_assignees(task, add, remove) {
 				assign_to: user,
 			});
 		}
+		// who is assigned now: an earlier change in the queue may have been refused
+		const { message } = await desk().db.get_value("Task", task.name, "_assign");
+		return JSON.parse(message?._assign || "[]");
 	};
 	const result = assigning.catch(() => {}).then(run);
 	assigning = result;

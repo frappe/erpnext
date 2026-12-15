@@ -2,7 +2,6 @@
 
 const TASK_LIST = "erpnext.projects.doctype.project.project_tasks.get_project_task_list";
 const PROJECT_BOARD = "erpnext.projects.doctype.project.project.create_kanban_board_if_not_exists";
-const SEARCH_DELAY = 150;
 // list grouping; none by default
 const GROUPS = {
 	none: { label: () => __("None"), menu: () => __("No grouping"), icon: "list" },
@@ -167,7 +166,11 @@ erpnext.ProjectTasksTab = class ProjectTasksTab {
 		try {
 			[board_name] = await Promise.all([
 				frappe.xcall(PROJECT_BOARD, { project }),
-				frappe.require("kanban.bundle.js"),
+				// with its stylesheet, as desk's Kanban view loads it
+				frappe.require([
+					"kanban.bundle.js",
+					frappe.utils.is_rtl() ? "rtl_kanban.bundle.css" : "kanban.bundle.css",
+				]),
 			]);
 		} catch (error) {
 			// desk has shown the server's message
@@ -185,10 +188,7 @@ erpnext.ProjectTasksTab = class ProjectTasksTab {
 		if (seq !== this.board_seq || project !== this.project || this.view !== "board") return;
 
 		$wrapper.empty();
-		// columns scroll inside, as on the Kanban page
-		const $container = $(`<div class="project-tasks-board"></div>`)
-			.css({ height: "calc(100vh - 14rem)", minHeight: "26rem" })
-			.appendTo($wrapper);
+		const $container = $(`<div class="project-tasks-board"></div>`).appendTo($wrapper);
 		this.board = new frappe.views.KanbanV2Embed({
 			container: $container[0],
 			board_name,
@@ -232,8 +232,10 @@ erpnext.ProjectTasksTab = class ProjectTasksTab {
 	// --- toolbar ---
 
 	set_search(text) {
+		// the search box also reports on Enter and on blur, with the text it already reported
+		if (text === this.search) return;
 		this.search = text;
-		if (this.$search && this.$search.val() !== text) this.$search.val(text);
+		if (this.search_box && this.search_box.get_input_value() !== text) this.search_box.set_input(text);
 		this.push();
 		this.board_filters();
 	}
@@ -288,18 +290,23 @@ erpnext.ProjectTasksTab = class ProjectTasksTab {
 			this.$toolbar = $(`<div class="flex flex-wrap items-center gap-2 pb-3"></div>`).appendTo(
 				$wrapper.empty()
 			);
-			this.$search = $(`<input type="text" class="form-control form-control-sm">`)
-				.attr({ placeholder: __("Search tasks"), "aria-label": __("Search tasks") })
-				.css("max-width", "12rem")
-				.appendTo(this.$toolbar);
-			this.$search.on(
-				"input",
-				frappe.utils.debounce(() => this.set_search(this.$search.val()), SEARCH_DELAY)
-			);
+			this.search_box = frappe.ui.form.make_control({
+				df: {
+					fieldtype: "Data",
+					fieldname: "task_search",
+					placeholder: __("Search tasks"),
+					change: () => this.set_search(this.search_box.get_input_value()),
+				},
+				parent: $(`<div class="project-tasks-search"></div>`).appendTo(this.$toolbar),
+				only_input: true,
+				render_input: true,
+			});
+			this.search_box.$wrapper.addClass("mb-0");
+			this.search_box.$input.attr("aria-label", __("Search tasks"));
 			this.$group = $(`<div></div>`).appendTo(this.$toolbar);
 			this.$actions = $(`<div class="flex items-center gap-2 ms-auto"></div>`).appendTo(this.$toolbar);
 		}
-		this.$search.val(this.search);
+		this.search_box.set_input(this.search);
 		this.render_group_menu();
 
 		this.$actions.empty();

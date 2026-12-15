@@ -6,7 +6,7 @@ import { avatarTheme } from "../../project_overview/colors.js";
 import { person } from "../../project_overview/host.js";
 import { change_assignees, search_users } from "../lib/api.js";
 import { useTasks } from "../lib/context.js";
-import RowAvatars from "./RowAvatars.vue";
+import AssigneeStack from "../../project_overview/components/AssigneeStack.vue";
 
 const props = defineProps({
 	task: { type: Object, required: true },
@@ -85,7 +85,9 @@ function update(values) {
 	const remove = assigned.value.filter((user) => !values.includes(user) && can_remove(user));
 	if (!add.length && !remove.length) return;
 	const next = [...assigned.value.filter((user) => !remove.includes(user)), ...add];
-	tasks.edit(task, { assigned_to: next }, () => change_assignees(task, add, remove));
+	tasks.edit(task, { assigned_to: next }, () =>
+		change_assignees(task, add, remove).then((assigned_to) => ({ assigned_to }))
+	);
 }
 
 const label = computed(() =>
@@ -115,7 +117,7 @@ const label = computed(() =>
 				:aria-label="label"
 				:title="label"
 			>
-				<RowAvatars v-if="assigned.length" :users="assigned" />
+				<AssigneeStack v-if="assigned.length" :users="assigned" :max="2" plain />
 				<span
 					class="flex size-5 items-center justify-center rounded-full bg-surface-gray-2 text-ink-gray-7 transition-colors group-hover/assign:bg-surface-gray-3"
 					aria-hidden="true"
@@ -139,7 +141,7 @@ const label = computed(() =>
 		aria-haspopup="listbox"
 		@click="activate"
 	>
-		<RowAvatars v-if="assigned.length" :users="assigned" />
+		<AssigneeStack v-if="assigned.length" :users="assigned" :max="2" plain />
 		<span
 			class="flex size-5 items-center justify-center rounded-full bg-surface-gray-2 text-ink-gray-7 transition-colors group-hover/assign:bg-surface-gray-3"
 			aria-hidden="true"

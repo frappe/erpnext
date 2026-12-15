@@ -37,6 +37,39 @@ function phase_stats(tasks) {
 }
 const NO_TASKS = { done: 0, total: 0, people: new Set() };
 
+/**
+ * Each parent task's done/total over the tasks below it that aren't parents, counted as a group
+ * label counts them. Skips cancelled tasks and tasks the user can't read.
+ */
+export function subtask_counts(tasks) {
+	const children = new Map();
+	for (const task of tasks) {
+		if (!task.parent_task) continue;
+		if (!children.has(task.parent_task)) children.set(task.parent_task, []);
+		children.get(task.parent_task).push(task);
+	}
+	const counts = new Map();
+	const count = (task) => {
+		if (counts.has(task.name)) return counts.get(task.name);
+		const result = { done: 0, total: 0 };
+		// set first, so a loop in bad data stops here
+		counts.set(task.name, result);
+		for (const child of children.get(task.name) || []) {
+			if (child.is_group) {
+				const below = count(child);
+				result.done += below.done;
+				result.total += below.total;
+			} else if (child.status !== "Cancelled") {
+				result.total++;
+				if (child.status === "Completed") result.done++;
+			}
+		}
+		return result;
+	};
+	tasks.filter((task) => task.is_group).forEach(count);
+	return counts;
+}
+
 const by_plan = (a, b) =>
 	(a.exp_start_date || "9999").localeCompare(b.exp_start_date || "9999") ||
 	(a.exp_end_date || "9999").localeCompare(b.exp_end_date || "9999") ||
@@ -67,11 +100,13 @@ export function parent_groups(tasks, rows, text = "") {
 		.map((phase) => {
 			const in_group = in_groups.get(phase.name) || [];
 			const { done, total, people } = stats.get(phase.name) || NO_TASKS;
+			const { items, depths } = as_tree(found(phase) ? in_group : in_group.filter(found), phase.name);
 			return {
 				key: phase.name,
 				label: phase.subject || phase.name,
 				phase,
-				items: found(phase) ? in_group : in_group.filter(found),
+				items,
+				depths,
 				done,
 				total,
 				people: [...people],
@@ -87,6 +122,34 @@ export function parent_groups(tasks, rows, text = "") {
 		});
 	}
 	return groups;
+}
+
+/**
+ * `tasks` with each one's subtasks right after it, siblings in their given order, and each task's
+ * depth below `root`. A task whose parent isn't among them, such as a search hit, starts at depth 0.
+ */
+function as_tree(tasks, root) {
+	const names = new Set(tasks.map((task) => task.name));
+	const children = new Map();
+	const tops = [];
+	for (const task of tasks) {
+		const parent = task.parent_task;
+		if (parent && parent !== root && names.has(parent)) {
+			if (!children.has(parent)) children.set(parent, []);
+			children.get(parent).push(task);
+		} else {
+			tops.push(task);
+		}
+	}
+	const items = [];
+	const depths = new Map();
+	const add = (task, depth) => {
+		items.push(task);
+		depths.set(task.name, depth);
+		for (const child of children.get(task.name) || []) add(child, depth + 1);
+	};
+	tops.forEach((task) => add(task, 0));
+	return { items, depths };
 }
 
 /** Parent tasks whose tasks are all finished start folded. */
