@@ -45,7 +45,7 @@ class PackingService:
 		return frappe.db.get_all(
 			"Product Bundle",
 			filters={"new_item_code": ["in", items_list], "is_active": 1, "docstatus": 1},
-			pluck="name",
+			pluck="new_item_code",
 		)
 
 	def cancel_packing_slips(self) -> None:
