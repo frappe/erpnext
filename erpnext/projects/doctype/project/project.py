@@ -186,11 +186,17 @@ class Project(Document):
 		return date
 
 	def dependency_mapping(self, template_tasks, project_tasks):
+<<<<<<< HEAD
 		for project_task in project_tasks:
 			template_task = frappe.get_doc("Task", project_task.template_task)
 
 			self.check_depends_on_value(template_task, project_task, project_tasks)
+=======
+		for template_task, project_task in zip(template_tasks, project_tasks, strict=True):
+			# Set the parent first, so saving the dependencies does not move the task's own group.
+>>>>>>> d1e5e92 (fix(projects): keep group task in place when a child has dependencies)
 			self.check_for_parent_tasks(template_task, project_task, project_tasks)
+			self.check_depends_on_value(template_task, project_task, project_tasks)
 
 	def reschedule_tasks_moved_by_holidays(self, template_tasks, project_tasks):
 		"""A holiday can push a task past the start of a task that depends on it."""
@@ -259,6 +265,7 @@ class Project(Document):
 			for pt in project_tasks:
 				if pt.template_task == template_task.parent_task:
 					self.extend_group_to_cover(pt, project_task.exp_end_date, project_tasks)
+					project_task.reload()  # an earlier child may have updated this group's depends on
 					project_task.parent_task = pt.name
 					project_task.save()
 					break
