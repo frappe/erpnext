@@ -777,6 +777,22 @@ class TestQualityInspection(ERPNextTestSuite):
 				)
 			self.assertEqual(item_query(*args, {**filters, "reference_name": {"name": stock_entry.name}}), [])
 
+	def test_qi_requires_read_permission_on_reference(self):
+		from erpnext.tests.permission_test_utils import as_user, make_fenced_user
+
+		dn = create_delivery_note(item_code="_Test Item with QA", do_not_submit=True)
+		create_quality_inspection_parameter("Size")
+		user = make_fenced_user("qi-reference-reader@example.com", ["Quality Manager"])
+
+		with as_user(user):
+			self.assertRaises(
+				frappe.PermissionError,
+				create_quality_inspection,
+				reference_type="Delivery Note",
+				reference_name=dn.name,
+				do_not_submit=True,
+			)
+
 	def test_qi_updates_job_card_reference(self):
 		"""Submitting a QI with reference_type 'Job Card' writes its name onto the
 		Job Card's quality_inspection field (the Job Card branch of
