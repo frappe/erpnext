@@ -20,6 +20,7 @@ from frappe.utils import cint, flt, parse_json
 from pypika import functions as fn
 from pypika.terms import ExistsCriterion
 
+from erpnext.controllers.item_close import is_bundle_of_closed_row
 from erpnext.manufacturing.doctype.production_plan.services.reservation import hand_off_reserved_stock
 from erpnext.stock.doctype.packed_item.packed_item import get_delivered_qty_of_packed_items
 from erpnext.stock.doctype.stock_reservation_entry.stock_reservation_entry import (
@@ -55,6 +56,8 @@ _PACKED_ITEM_FIELDS = [
 	"name",
 	"qty",
 	"warehouse",
+	"parent_detail_docname",
+	"parenttype",
 	"parent as voucher_no",
 	"parenttype as voucher_type",
 ]
@@ -82,7 +85,11 @@ class WorkOrderStockReservation:
 		):
 			return
 
-		so_items, packed_items = self.get_sales_order_rows(["warehouse"], ["warehouse"])
+		so_items, packed_items = self.get_sales_order_rows(
+			["warehouse", "closed"],
+			["warehouse", "parenttype", "parent_detail_docname"],
+			keep_closed_selected_row=True,
+		)
 		warehouses = [d.warehouse for d in so_items + packed_items if d.warehouse]
 		if warehouses and self.doc.fg_warehouse not in warehouses:
 			self._throw_warehouse_not_allowed(warehouses)
@@ -458,10 +465,13 @@ class WorkOrderStockReservation:
 		)
 
 	def get_so_details(self):
-		so_items, packed_items = self.get_sales_order_rows(_SO_FIELDS, _PACKED_ITEM_FIELDS)
+		if frappe.db.get_value("Sales Order", self.doc.sales_order, "status") == "Closed":
+			return []
+
+		so_items, packed_items = self.get_sales_order_rows([*_SO_FIELDS, "closed"], _PACKED_ITEM_FIELDS)
 		return so_items + self.set_packed_item_qty(packed_items)
 
-	def get_sales_order_rows(self, so_item_fields, packed_item_fields):
+	def get_sales_order_rows(self, so_item_fields, packed_item_fields, keep_closed_selected_row=False):
 		filters = {"parent": self.doc.sales_order, "item_code": self.doc.production_item, "docstatus": 1}
 		row = self.get_sales_order_row()
 		so_items = frappe.get_all(
@@ -477,6 +487,9 @@ class WorkOrderStockReservation:
 			fields=packed_item_fields,
 			order_by="idx",
 		)
+		if not (keep_closed_selected_row and row):
+			so_items = [d for d in so_items if not d.closed]
+			packed_items = [d for d in packed_items if not is_bundle_of_closed_row(d)]
 		return so_items, packed_items
 
 	def get_sales_order_row(self):
