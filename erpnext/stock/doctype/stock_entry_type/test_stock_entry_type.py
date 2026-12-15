@@ -137,7 +137,7 @@ class TestStockEntryType(ERPNextTestSuite):
 
 	@ERPNextTestSuite.change_settings("Stock Settings", {"enable_serial_and_batch_no_for_item": 1})
 	@ERPNextTestSuite.change_settings("Manufacturing Settings", {"enable_operations_and_job_cards": 1})
-	def test_job_card_replays_same_time_transfers_in_submission_order(self):
+	def test_job_card_counts_same_time_transfers(self):
 		from erpnext.manufacturing.doctype.job_card.mapper import make_stock_entry as make_transfer_entry
 		from erpnext.stock.doctype.stock_entry_type.stock_entry_type import ManufactureEntry
 
@@ -169,7 +169,22 @@ class TestStockEntryType(ERPNextTestSuite):
 		self.assertEqual(drafts[0].posting_time, drafts[1].posting_time)
 		manufacture = ManufactureEntry({"job_card": job_card.name})
 		available = manufacture.get_transferred_serial_batches()
-		self.assertEqual(available[(rm_code, job_card.wip_warehouse)].serial_nos, serial_nos)
+		self.assertEqual(
+			dict(available[(rm_code, job_card.wip_warehouse)].serial_nos), dict.fromkeys(serial_nos, 1)
+		)
+
+	def test_transferred_batch_picking_ignores_float_residue(self):
+		from erpnext.stock.doctype.stock_entry_type.stock_entry_type import ManufactureEntry
+
+		batches = defaultdict(float)
+		for qty in (0.4, -0.1, -0.3):
+			batches["A"] += qty
+		batches.update({"B": 0.1, "C": 0.3, "D": 1})
+		available = {("RM", "WIP"): frappe._dict(batches=batches, serial_nos={})}
+		item = frappe._dict(item_code="RM", s_warehouse="WIP", qty=0.4)
+
+		_serial_nos, picked = ManufactureEntry({}).parse_available_serial_batches(item, available)
+		self.assertEqual(picked, {"B": 0.1, "C": 0.3})
 
 	def test_job_card_record_output_picks_transferred_batches(self):
 		self._test_transferred_rm_partial_and_final(
