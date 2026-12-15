@@ -2,6 +2,7 @@ import math
 
 import frappe
 from frappe import _
+from frappe.query_builder.functions import Count
 from frappe.utils import flt, now_datetime
 
 from erpnext.manufacturing.doctype.job_card.job_card import OverlapError
@@ -288,6 +289,32 @@ class PlantRun:
 				MachineBusyError,
 			)
 
+	def change_workstation(self, job_card, workstation):
+		job_card = self.get_job_card(job_card)
+		if job_card.time_logs:
+			frappe.throw(
+				_("The machine of {0} can be changed only before it starts").format(job_card.operation)
+			)
+		if workstation not in job_card.get_alternative_workstations():
+			frappe.throw(
+				_("{0} cannot do {1}. Select a machine of the same Workstation Type.").format(
+					frappe.bold(workstation), frappe.bold(job_card.operation)
+				)
+			)
+
+		job_card.workstation = workstation
+		job_card.save()
+
+	def get_machine_options(self, job_card) -> list[dict]:
+		"""The machines that can do the card's operation, and whether each can start it now."""
+		workstations = job_card.get_alternative_workstations()
+		free = job_card.get_workstations_free_at(now_datetime(), workstations)
+		held = get_held_workstations(workstations, job_card.name)
+		return [
+			frappe._dict(workstation=workstation, is_free=workstation in free and workstation not in held)
+			for workstation in workstations
+		]
+
 	@staticmethod
 	def get_busy_job_cards(job_card):
 		busy = frappe.get_all(
@@ -301,6 +328,32 @@ class PlantRun:
 			pluck="name",
 		)
 		return busy if len(busy) >= job_card.get_production_capacity() else []
+
+
+def get_held_workstations(workstations, job_card) -> set[str]:
+	"""Workstations stopped for a breakdown, or filled up by cards that are running or on hold."""
+	broken = frappe.get_all(
+		"Workstation", filters={"name": ("in", workstations), "status": "Problem"}, pluck="name"
+	)
+	card = frappe.qb.DocType("Job Card")
+	running = (
+		frappe.qb.from_(card)
+		.select(card.workstation, Count(card.name).as_("cards"))
+		.where(
+			card.workstation.isin(workstations)
+			& (card.docstatus == 0)
+			& card.status.isin(["Work In Progress", "On Hold"])
+			& (card.name != job_card)
+		)
+		.groupby(card.workstation)
+		.run(as_dict=True)
+	)
+	full = {
+		row.workstation
+		for row in running
+		if row.cards >= (frappe.get_cached_value("Workstation", row.workstation, "production_capacity") or 1)
+	}
+	return {*broken, *full}
 
 
 def needs_consumption(job_card):
