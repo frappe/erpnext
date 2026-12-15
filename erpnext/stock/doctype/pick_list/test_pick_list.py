@@ -1593,10 +1593,21 @@ class TestPickList(FrappeTestCase):
 		stock_entry = make_stock_entry(item=item, to_warehouse=warehouse, qty=50, basic_rate=100)
 		serial_nos = get_serial_numbers_from_bundle(stock_entry.items[0].serial_and_batch_bundle)
 		sales_order = make_sales_order(item_code=item, warehouse=warehouse, qty=30, rate=100)
-		pick_list = create_pick_list(sales_order.name)
-		pick_list.submit()
+		first_pick = create_pick_list(sales_order.name)
+		first_pick.locations[0].update(
+			{
+				"qty": 15,
+				"stock_qty": 15,
+				"serial_no": "\n".join(get_serial_nos(first_pick.locations[0].serial_no)[:15]),
+			}
+		)
+		first_pick.submit()
+		second_pick = create_pick_list(sales_order.name)
+		second_pick.submit()
 
-		picked = set(get_serial_nos(pick_list.locations[0].serial_no))
+		picked = {
+			sn for pick in (first_pick, second_pick) for sn in get_serial_nos(pick.locations[0].serial_no)
+		}
 		delivery_note = make_delivery_note(sales_order.name)
 		delivery_note.items[0].update(
 			{
@@ -1607,7 +1618,7 @@ class TestPickList(FrappeTestCase):
 		)
 		delivery_note.submit()
 
-		# the first pick list still delivers its picked serials, so no other pick may take them
+		# the second pick list now holds no qty, but may still deliver its picked serials
 		next_order = make_sales_order(item_code=item, warehouse=warehouse, qty=20, rate=100)
 		next_pick = create_pick_list(next_order.name)
 		self.assertFalse(picked & {sn for row in next_pick.locations for sn in get_serial_nos(row.serial_no)})
