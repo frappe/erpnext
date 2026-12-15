@@ -196,18 +196,14 @@ class ManufactureEntry:
 				del _avl_dict.serial_nos[sn]
 
 		elif _avl_dict.batches:
-			batches = frappe._dict()
+			precision = frappe.get_precision("Serial and Batch Entry", "qty")
 			for batch_no, batch_qty in _avl_dict.batches.items():
 				if qty <= 0:
 					break
-				if batch_qty <= 0:
-					continue
-				if batch_qty <= qty:
+				batch_qty = flt(min(batch_qty, qty), precision)
+				if batch_qty > 0:
 					batches[batch_no] = batch_qty
-					qty -= batch_qty
-				else:
-					batches[batch_no] = qty
-					qty = 0
+					qty = flt(qty - batch_qty, precision)
 
 			for _used_batch_no in batches:
 				_avl_dict.batches[_used_batch_no] -= batches[_used_batch_no]
