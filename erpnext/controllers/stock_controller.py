@@ -585,8 +585,10 @@ class StockController(AccountsController):
 		if self.is_return and self.return_against:
 			if settled_return_qty is None:
 				settled_return_qty = get_settled_return_qty(self.return_against)
-			for row, qty in settled_return_qty.items():
-				qty_map[row] = qty_map.get(row, 0) - qty
+			# The map can hold the return rows of sibling deliveries: look up only our own rows.
+			for item in self.items:
+				if item.name in settled_return_qty:
+					qty_map[item.name] = qty_map.get(item.name, 0) - settled_return_qty[item.name]
 
 		return qty_map
 

@@ -6731,8 +6731,17 @@ class TestDeliveryNote(ERPNextTestSuite):
 		# Each extra return reads only its own invoiced qty. Settlement data is read once for all.
 		self.assertLessEqual(reads_with_four_returns - reads_with_two_returns, 2)
 
-		per_billed = [frappe.db.get_value("Delivery Note", r.name, "per_billed") for r in returns]
-		self.assertEqual(per_billed, [100, 0, 0, 0])
+		def billing_of_returns():
+			return [frappe.db.get_value("Delivery Note", r.name, ["per_billed", "status"]) for r in returns]
+
+		self.assertEqual(
+			billing_of_returns(), [(100, "Completed"), (0, "Return"), (0, "Return"), (0, "Return")]
+		)
+
+		# Without the invoice, the first return is no longer settled.
+		invoice.reload()
+		invoice.cancel()
+		self.assertEqual(billing_of_returns(), [(0, "Return")] * 4)
 
 	def test_inter_company_receipt_converts_returned_stock_qty(self):
 		from erpnext.stock.doctype.delivery_note.mapper import (
