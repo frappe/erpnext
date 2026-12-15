@@ -4,9 +4,7 @@ from erpnext.stock.doctype.inventory_dimension.inventory_dimension import get_in
 
 
 def execute():
-	"""Mandatory inventory dimensions are now enforced on the server side
-	(StockController.validate_inventory_dimension_mandatory) instead of via field-level
-	`reqd`/`mandatory_depends_on`. Clear those properties from the related custom fields."""
+	"""Clear `reqd` and `mandatory_depends_on` from dimension fields, now checked on the server."""
 	dimensions = frappe.get_all(
 		"Inventory Dimension",
 		fields=[
@@ -21,8 +19,7 @@ def execute():
 		if not dimension.source_fieldname or not dimension.reference_document:
 			continue
 
-		# Scope to the exact doctypes where this dimension generated fields so unrelated
-		# mandatory custom fields (same name/target on a different doctype) are never touched.
+		# only the doctypes this dimension added fields to
 		if dimension.apply_to_all_doctypes:
 			doctypes = [d[0] for d in get_inventory_documents()]
 		elif dimension.document_type:

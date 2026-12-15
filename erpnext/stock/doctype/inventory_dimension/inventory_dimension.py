@@ -213,10 +213,6 @@ class InventoryDimension(Document):
 		if label_start_with:
 			label = f"{label_start_with} {self.dimension_name}"
 
-		# Note: `reqd` is intentionally NOT set on the custom fields. Mandatory enforcement
-		# happens on the server side via StockController.validate_inventory_dimension_mandatory()
-		# so that it can be gated (e.g. skip service rows) and never blocks documents that are
-		# being cancelled.
 		dimension_fields = [
 			dict(
 				fieldname="inventory_dimension",
@@ -438,17 +434,11 @@ def get_document_wise_inventory_dimensions(doctype) -> dict:
 
 @request_cache
 def get_mandatory_inventory_dimensions(doctype) -> list:
-	"""Return the inventory dimensions applicable to `doctype` (a child doctype such as
-	`Stock Entry Detail`) that need server-side mandatory enforcement.
-
-	A dimension qualifies only if it is configured as mandatory (`reqd`) or has a server-side
-	mandatory condition (`mandatory_depends_on_backend`). Non-mandatory dimensions are never
-	enforced, including the rejected dimension field on purchase rows."""
+	"""Return the mandatory or conditionally mandatory dimensions of the child `doctype`."""
 	dimensions = frappe.get_all(
 		"Inventory Dimension",
 		fields=[
 			"name",
-			"dimension_name",
 			"source_fieldname",
 			"reqd",
 			"mandatory_depends_on_backend",
@@ -460,15 +450,9 @@ def get_mandatory_inventory_dimensions(doctype) -> list:
 
 
 def get_mandatory_dimension_fields(doctype, dimension) -> list:
-	"""For a mandatory `dimension` return the list of (fieldname, condition) tuples that must be
-	filled on a row of `doctype`. `condition` is a python expression evaluated with `doc` (the row)
-	and `parent`; a `None` condition means the field is unconditionally mandatory.
-
-	Mirrors the mandatory logic that used to live on the custom fields in `get_dimension_fields`."""
+	"""Return (fieldname, condition) pairs a row of `doctype` must fill. A `None` condition means always."""
 	fields = []
 	source_fieldname = dimension.source_fieldname
-	# `mandatory_depends_on_backend` is a raw python expression evaluated server-side
-	# (with `doc` and `parent`), so it can be used as a condition directly.
 	backend_condition = (dimension.mandatory_depends_on_backend or "").strip() or None
 
 	# Primary source dimension field
