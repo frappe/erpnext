@@ -215,28 +215,7 @@ class SerialBatchValidationService:
 		if not outward_rows:
 			return
 
-		reference_fields = {
-			"Sales Invoice": ["sales_order"],
-			"Delivery Note": ["against_sales_order"],
-			"Stock Entry": ["work_order", "subcontracting_inward_order"],
-		}.get(self.doc.doctype, [])
-
-		if self.doc.doctype == "Stock Entry":
-			doc_vouchers = {self.doc.get(field) for field in reference_fields if self.doc.get(field)}
-			own_vouchers = dict.fromkeys(outward_rows, doc_vouchers)
-		else:
-			row_vouchers = {
-				item.name: {item.get(field) for field in reference_fields if item.get(field)}
-				for item in self.doc.items
-			}
-			for packed_item in self.doc.get("packed_items") or []:
-				row_vouchers[packed_item.name] = row_vouchers.get(packed_item.parent_detail_docname, set())
-
-			# a reservation is the voucher's own only where every row taking the batch is of that order
-			own_vouchers = {
-				key: set.intersection(*(row_vouchers.get(row_name, set()) for row_name in row_names))
-				for key, row_names in outward_rows.items()
-			}
+		own_vouchers = self.get_own_vouchers(outward_rows)
 
 		outstanding_qty = defaultdict(float)
 		reservations = defaultdict(list)
@@ -282,6 +261,30 @@ class SerialBatchValidationService:
 				),
 				title=_("Reserved Batch Conflict"),
 			)
+
+	def get_own_vouchers(self, outward_rows):
+		"""Per (batch, warehouse) pair, the orders every row taking it belongs to: their reservations are the voucher's own."""
+		reference_fields = {
+			"Sales Invoice": ["sales_order"],
+			"Delivery Note": ["against_sales_order"],
+			"Stock Entry": ["work_order", "subcontracting_inward_order"],
+		}.get(self.doc.doctype, [])
+
+		if self.doc.doctype == "Stock Entry":
+			doc_vouchers = {self.doc.get(field) for field in reference_fields if self.doc.get(field)}
+			return dict.fromkeys(outward_rows, doc_vouchers)
+
+		row_vouchers = {
+			item.name: {item.get(field) for field in reference_fields if item.get(field)}
+			for item in self.doc.items
+		}
+		for packed_item in self.doc.get("packed_items") or []:
+			row_vouchers[packed_item.name] = row_vouchers.get(packed_item.parent_detail_docname, set())
+
+		return {
+			key: set.intersection(*(row_vouchers.get(row_name, set()) for row_name in row_names))
+			for key, row_names in outward_rows.items()
+		}
 
 	def get_outward_batch_rows(self):
 		"""Rows taking each (batch, warehouse) pair the voucher reduces, net of its inward entries."""
