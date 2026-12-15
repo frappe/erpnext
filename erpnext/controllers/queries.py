@@ -92,6 +92,32 @@ def employee_query(
 	return query.run()
 
 
+@frappe.whitelist()
+@frappe.validate_and_sanitize_search_inputs
+def sales_person_query(
+	doctype: str,
+	txt: str,
+	searchfield: str,
+	start: int,
+	page_len: int,
+	filters: dict | str | None = None,
+):
+	"""Enabled sales people who can be on a Sales Team: leaves, and groups with an Employee."""
+	SalesPerson = DocType("Sales Person")
+	query = frappe.qb.get_query(
+		"Sales Person", fields=get_fields("Sales Person", ["name"]), filters=filters, ignore_permissions=False
+	)
+	return (
+		query.where(SalesPerson.enabled == 1)
+		.where((SalesPerson.is_group == 0) | (IfNull(SalesPerson.employee, "") != ""))
+		.where(SalesPerson[searchfield].like(f"%{txt}%"))
+		.orderby(SalesPerson.name)
+		.limit(page_len)
+		.offset(start)
+		.run()
+	)
+
+
 def has_ignored_field(reference_doctype, doctype):
 	meta = frappe.get_meta(reference_doctype)
 	for field in meta.fields:
