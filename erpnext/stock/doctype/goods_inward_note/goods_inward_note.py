@@ -90,7 +90,7 @@ class GoodsInwardNote(Document):
 		quantities stay out of receipts until an inspection at the inward location
 		decides them.
 		"""
-		from erpnext.stock.services.quality_trigger_resolution import resolve_inspection_points
+		from erpnext.stock.services.inspection_plan import resolve_inspection_points
 
 		pending = sorted(
 			{

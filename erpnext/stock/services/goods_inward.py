@@ -163,7 +163,7 @@ def _custody_inspection_state(note, verdicts=None):
 	missing inspection. Fully decided rows carry no cap — what the verdicts
 	rejected is handled separately.
 	"""
-	from erpnext.stock.services.quality_trigger_resolution import resolve_inspection_points
+	from erpnext.stock.services.inspection_plan import resolve_inspection_points
 
 	if verdicts is None:
 		verdicts = _verdicts_by_row(note)
