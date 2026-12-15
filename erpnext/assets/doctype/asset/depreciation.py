@@ -5,7 +5,7 @@
 import frappe
 from frappe import _
 from frappe.query_builder import Order
-from frappe.query_builder.functions import Max, Min
+from frappe.query_builder.functions import Coalesce, Max, Min
 from frappe.utils import (
 	add_months,
 	cint,
@@ -123,7 +123,7 @@ def get_depreciable_asset_depr_schedules_data(date):
 		.select(ads.name, a.name, a.asset_category, a.company, Min(ds.idx) - 1, Max(ds.idx))
 =======
 		.left_join(afb)
-		.on((afb.parent == a.name) & (afb.idx == ads.finance_book_id))
+		.on((afb.parent == a.name) & (Coalesce(afb.finance_book, "") == Coalesce(ads.finance_book, "")))
 		.select(ads.name, a.name, Min(ds.idx) - 1, Max(ds.idx))
 >>>>>>> 676bdda (fix(assets): skip finance books written off by a manual depreciation entry)
 		.where(a.calculate_depreciation == 1)
