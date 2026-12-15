@@ -6,10 +6,13 @@
 
 import json
 <<<<<<< HEAD
+<<<<<<< HEAD
 from collections import Counter
 =======
 from collections import defaultdict
 >>>>>>> b03a267 (fix(manufacturing): work order reservation fails for product bundle items)
+=======
+>>>>>>> 6168529 (fix(stock): take a packed row's delivered qty as its share of the bundle row)
 
 import frappe
 import frappe.defaults
@@ -832,79 +835,26 @@ def get_items_from_product_bundle(row):
 
 
 def get_delivered_qty_of_packed_items(packed_items: list[str]) -> dict[str, float]:
-	"""Delivered qty per Sales Order Packed Item, net of returns.
-	Rows made before ``sales_order_packed_item`` existed are matched by bundle row and component."""
-	bundle_rows = frappe.get_all(
-		"Packed Item", filters={"name": ("in", packed_items)}, pluck="parent_detail_docname", distinct=True
-	)
-	if not bundle_rows:
-		return dict.fromkeys(packed_items, 0.0)
-
-	bundle_packed_items = frappe.get_all(
-		"Packed Item",
-		filters={"parenttype": "Sales Order", "parent_detail_docname": ("in", bundle_rows)},
-		fields=["name", "item_code", "parent_detail_docname"],
-		order_by="idx",
-	)
-	delivered_qty = _get_delivered_qty(bundle_rows, bundle_packed_items)
-	precision = frappe.get_precision("Packed Item", "qty")
-	return {name: flt(delivered_qty.get(name), precision) for name in packed_items}
-
-
-def _get_delivered_qty(bundle_rows: list[str], so_packed_items: list) -> dict[str, float]:
-	so_packed_items_of_component = {}
-	for d in so_packed_items:
-		so_packed_items_of_component.setdefault((d.parent_detail_docname, d.item_code), []).append(d.name)
-
-	delivered_qty = defaultdict(float)
-	for doctype in ("Delivery Note", "Sales Invoice"):
-		delivered_against = {}
-		component_position = defaultdict(int)
-		for row in sorted(_delivered_packed_rows(doctype, bundle_rows), key=lambda d: d.is_return):
-			if row.is_return and row.return_against_packed_item:
-				so_packed_item = delivered_against.get(row.return_against_packed_item)
-			elif row.sales_order_packed_item:
-				so_packed_item = row.sales_order_packed_item
-			else:
-				names = so_packed_items_of_component.get((row.so_detail, row.item_code))
-				position = component_position[(row.parent_detail_docname, row.item_code)]
-				component_position[(row.parent_detail_docname, row.item_code)] += 1
-				so_packed_item = names[min(position, len(names) - 1)] if names else None
-
-			if not so_packed_item:
-				continue
-
-			delivered_against[row.name] = so_packed_item
-			delivered_qty[so_packed_item] += -abs(flt(row.qty)) if row.is_return else flt(row.qty)
-
-	return delivered_qty
-
-
-def _delivered_packed_rows(doctype, bundle_rows):
+	"""Delivered qty per Sales Order Packed Item: its share of the bundle row's delivered qty."""
 	packed_item = frappe.qb.DocType("Packed Item")
-	item = frappe.qb.DocType(f"{doctype} Item")
-	parent = frappe.qb.DocType(doctype)
-	query = (
-		frappe.qb.from_(item)
-		.join(packed_item)
-		.on(packed_item.parent_detail_docname == item.name)
-		.join(parent)
-		.on(parent.name == item.parent)
+	so_item = frappe.qb.DocType("Sales Order Item")
+	rows = (
+		frappe.qb.from_(packed_item)
+		.join(so_item)
+		.on(so_item.name == packed_item.parent_detail_docname)
 		.select(
 			packed_item.name,
-			packed_item.item_code,
 			packed_item.qty,
-			packed_item.parent_detail_docname,
-			packed_item.sales_order_packed_item,
-			packed_item.return_against_packed_item,
-			item.so_detail,
-			parent.is_return,
+			so_item.stock_qty,
+			so_item.delivered_qty,
+			so_item.conversion_factor,
 		)
-		.where(
-			item.so_detail.isin(bundle_rows) & (packed_item.parenttype == doctype) & (parent.docstatus == 1)
-		)
-		.orderby(packed_item.idx)
-	)
-	if doctype == "Sales Invoice":
-		query = query.where(parent.update_stock == 1)
-	return query.run(as_dict=True)
+		.where(packed_item.name.isin(packed_items))
+	).run(as_dict=True)
+	return {
+		row.name: flt(row.delivered_qty)
+		* flt(row.conversion_factor)
+		* flt(row.qty)
+		/ (flt(row.stock_qty) or 1)
+		for row in rows
+	}
