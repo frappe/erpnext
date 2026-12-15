@@ -2095,6 +2095,7 @@ class TestDepreciationBasics(AssetSetup):
 		self.assertEqual(len(depr_schedule), 6)
 		self.assertTrue(all(d.journal_entry for d in depr_schedule))
 
+	@ERPNextTestSuite.change_settings("Accounts Settings", {"book_asset_depreciation_entry_automatically": 1})
 	def test_no_depreciation_posted_after_manual_depreciation_entry_writes_off_asset(self):
 		asset = create_asset(
 			item_code="Macbook Pro",
