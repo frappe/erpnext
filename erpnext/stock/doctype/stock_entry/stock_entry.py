@@ -2287,7 +2287,9 @@ class StockEntry(StockController, SubcontractingInwardController):
 		# Set rate for outgoing items
 		outgoing_items_cost = self.set_rate_for_outgoing_items(reset_outgoing_rate, raise_error_if_no_rate)
 		has_consumption_basis = self.has_consumption_basis()
-		bom_cost_allocation_per = self.get_finished_good_cost_allocation_per() if self.bom_no else None
+		bom_cost_allocation_per = (
+			self.get_finished_good_cost_allocation_per() if self.bom_no or self.job_card else None
+		)
 
 		secondary_items_cost_basis = self.get_secondary_items_cost_basis(outgoing_items_cost)
 
@@ -2341,7 +2343,7 @@ class StockEntry(StockController, SubcontractingInwardController):
 					# Repack rate comes from consumed source-warehouse rows, not consumption entries
 					has_derived_rate = any(item.s_warehouse for item in self.get("items"))
 
-				if self.bom_no:
+				if bom_cost_allocation_per is not None:
 					d.basic_rate *= bom_cost_allocation_per / 100
 			elif is_costed_out_of_finished_item(d):
 				# Recomputed every time: a rate fetched before the target warehouse was set
@@ -2520,11 +2522,12 @@ class StockEntry(StockController, SubcontractingInwardController):
 		if not secondary_rows:
 			return 100.0
 
-		allocated_per = frappe.get_all(
-			"BOM Secondary Item",
-			filters={"name": ("in", list(secondary_rows)), "parent": self.bom_no},
-			pluck="cost_allocation_per",
-		)
+		# a stage without a BOM of its own makes the secondary items of the work order's BOM
+		filters = {"name": ("in", list(secondary_rows))}
+		if self.bom_no:
+			filters["parent"] = self.bom_no
+
+		allocated_per = frappe.get_all("BOM Secondary Item", filters=filters, pluck="cost_allocation_per")
 		return flt(100 - sum(flt(per) for per in allocated_per))
 
 	def get_basic_rate_for_repacked_items(self, finished_item_qty, outgoing_items_cost):

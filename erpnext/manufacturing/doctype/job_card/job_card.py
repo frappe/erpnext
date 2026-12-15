@@ -420,7 +420,10 @@ class JobCard(Document):
 	def get_work_order_qty_details(self):
 		work_order = (
 			frappe.db.get_value(
-				"Work Order", self.work_order, ["qty", "track_semi_finished_goods"], as_dict=True
+				"Work Order",
+				self.work_order,
+				["qty", "track_semi_finished_goods", "production_item"],
+				as_dict=True,
 			)
 			or frappe._dict()
 		)
@@ -448,6 +451,9 @@ class JobCard(Document):
 		qty = flt(self.for_quantity)
 		if not self.semi_fg_bom and self.work_order:
 			work_order = self.get_work_order_qty_details()
+			if work_order.track_semi_finished_goods and self.finished_good != work_order.production_item:
+				return
+
 			if work_order.operation_qty:
 				qty = qty * flt(work_order.qty) / work_order.operation_qty
 
