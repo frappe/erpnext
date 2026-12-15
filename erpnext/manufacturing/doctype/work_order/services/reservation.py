@@ -463,14 +463,13 @@ class WorkOrderStockReservation:
 
 	def get_sales_order_rows(self, so_item_fields, packed_item_fields):
 		filters = {"parent": self.doc.sales_order, "item_code": self.doc.production_item, "docstatus": 1}
-		row = self.doc.sales_order_item
+		row = self.get_sales_order_row()
 		so_items = frappe.get_all(
 			"Sales Order Item",
 			filters={**filters, "name": row} if row else filters,
 			fields=so_item_fields,
 			order_by="idx",
 		)
-		# a Production Plan Work Order holds the bundle row, not the packed row
 		packed_items = frappe.get_all(
 			"Packed Item",
 			filters={**filters, "parenttype": "Sales Order"},
@@ -479,6 +478,15 @@ class WorkOrderStockReservation:
 			order_by="idx",
 		)
 		return so_items, packed_items
+
+	def get_sales_order_row(self):
+		if self.doc.production_plan_item:
+			packed_item = frappe.db.get_value(
+				"Production Plan Item", self.doc.production_plan_item, "sales_order_packed_item"
+			)
+			if packed_item:
+				return packed_item
+		return self.doc.sales_order_item
 
 	def set_packed_item_qty(self, packed_items):
 		if not packed_items:
