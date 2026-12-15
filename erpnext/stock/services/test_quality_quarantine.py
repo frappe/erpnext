@@ -3231,6 +3231,7 @@ class TestQualityQuarantine(ERPNextTestSuite):
 				"inspection_type": "Incoming",
 				"reference_type": "Purchase Receipt",
 				"reference_name": receipt.name,
+				"child_row_reference": row.name,
 				"item_code": item.name,
 				"quality_inspection_template": template.name,
 				"report_date": nowdate(),

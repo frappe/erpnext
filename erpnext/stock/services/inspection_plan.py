@@ -25,6 +25,7 @@ from erpnext.stock.services.quality_scope import (
 	inspection_template_for,
 	records_for_item,
 )
+from erpnext.stock.services.quality_warehouse import is_quality_warehouse
 
 
 @dataclass
@@ -84,33 +85,43 @@ def get_inspection_plan(doc):
 	return doc.flags.get("inspection_plan") or make_inspection_plan(doc)
 
 
-def item_has_trigger_for_doctype(item_code, document_type):
-	"""Whether an item (or its Item Group ancestors) has any trigger for a doctype.
+def get_reference_point(doc, row_name):
+	"""The point a Quality Inspection on this row of a saved document answers.
 
-	Used to offer the "Make Quality Inspection" button. Looser than full
-	resolution (it ignores warehouse / direction / party specifics) on purpose —
-	the precise gate is applied at submission.
-	"""
-	return bool(get_trigger_for_doctype(item_code, document_type))
-
-
-def get_trigger_for_doctype(item_code, document_type):
-	"""The item's most specific Quality Trigger for a document type, or None.
-
-	Looser than full resolution (warehouse / party specifics ignored), used for
-	form defaults; the precise gate is applied at submission.
-	"""
-	for trigger in records_for_item("Quality Trigger", item_code):
-		if any(event.document_type == document_type for event in trigger.events):
-			return trigger
-	return None
+	None for a row in a Quality Control Warehouse: that stock is inspected on
+	its lot. Every other row still holds its entered warehouse, even after
+	submit, so the plan is exact for it."""
+	if _in_quality_warehouse(doc, row_name):
+		return None
+	return get_inspection_plan(doc).point_for(row_name)
 
 
-def get_inspection_basis(item_code, document_type):
-	"""The inspection basis (Sample / Each Quantity) of the item's most specific
-	trigger for a document type. Items without a trigger inspect on a sample."""
-	trigger = get_trigger_for_doctype(item_code, document_type)
-	return (trigger.inspection_basis if trigger else None) or "Sample"
+def get_row_inspection_basis(doc, row_name):
+	"""Sample when no point applies. A row in a Quality Control Warehouse takes
+	the basis of its lot."""
+	if _in_quality_warehouse(doc, row_name):
+		return (
+			frappe.db.get_value(
+				"Quality Control Lot",
+				{
+					"source_document_type": doc.doctype,
+					"source_document": doc.name,
+					"source_document_row": row_name,
+				},
+				"inspection_basis",
+			)
+			or "Sample"
+		)
+	point = get_reference_point(doc, row_name)
+	return point.inspection_basis if point else "Sample"
+
+
+def _in_quality_warehouse(doc, row_name):
+	return any(
+		is_quality_warehouse(warehouse)
+		for row, direction, warehouse in movements_of(doc)
+		if direction == INBOUND and row_name and row.get("name") == row_name
+	)
 
 
 def _inbound_first(points):

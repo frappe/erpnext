@@ -1302,18 +1302,21 @@ def repost_required_for_queue(doc: StockController) -> bool:
 
 
 @frappe.whitelist()
-def check_item_quality_inspection(doctype: str, docstatus: str | int, items: str | list[dict]):
+def check_item_quality_inspection(
+	doctype: str, docstatus: str | int, items: str | list[dict], docname: str | None = None
+):
 	"""Annotate a document's items for the inspection dialog.
 
 	Every item is offered — inspection can be created ad hoc for items without a
-	trigger — with inspection_required marking the ones the triggers demand.
+	trigger. inspection_required marks the rows a Block or Warn point demands on
+	the saved document. A Quarantine row is inspected on its lot after submit.
 	"""
-	from erpnext.stock.services.inspection_plan import get_trigger_for_doctype
-	from erpnext.stock.services.quality_scope import get_sample_size
+	from erpnext.stock.services.inspection_plan import get_reference_point
 
 	items = frappe.parse_json(items)
-
-	triggers = {}
+	reference = _saved_reference(
+		doctype, docname or next((i.get("parent") for i in items if i.get("parent")), None)
+	)
 	child_doctype = "Stock Entry Detail" if doctype == "Stock Entry" else doctype + " Item"
 	for item in items:
 		# returns carry negative quantities; inspection thinks in physical units
@@ -1332,16 +1335,13 @@ def check_item_quality_inspection(doctype: str, docstatus: str | int, items: str
 			if item.get("name"):
 				undecided = max(stock_qty - get_custody_verdicts(item.get("name")).decided, 0)
 			item["qty"] = min(in_custody, undecided)
-		item_code = item.get("item_code")
-		if item_code not in triggers:
-			triggers[item_code] = get_trigger_for_doctype(item_code, doctype)
-		trigger = triggers[item_code]
-
-		item["inspection_required"] = bool(trigger)
-		item["inspection_basis"] = (trigger.inspection_basis if trigger else None) or "Sample"
+		point = get_reference_point(reference, item.get("name")) if reference else None
+		item["inspection_required"] = bool(point and point.action in ("Block", "Warn"))
+		item["inspected_on_lot"] = bool(point and point.action == "Quarantine")
+		item["inspection_basis"] = point.inspection_basis if point else "Sample"
 		# the trigger's sample size (fixed or percentage of the quantity) pre-fills
 		# the dialog; without one the core sample_quantity default stands
-		computed_sample = get_sample_size(trigger, item.get("qty"))
+		computed_sample = point.sample_size(item.get("qty")) if point else None
 		if computed_sample is not None:
 			item["sample_quantity"] = computed_sample
 		# the browser may hold a stale row (e.g. its inspection was cancelled since
@@ -1363,16 +1363,18 @@ def check_item_quality_inspection(doctype: str, docstatus: str | int, items: str
 def make_quality_inspections(
 	company: str, doctype: str, docname: str, items: str | list, inspection_type: str
 ):
-	items = frappe.parse_json(items)
+	from erpnext.stock.services.inspection_plan import get_reference_point
 
-	from erpnext.stock.services.inspection_plan import get_trigger_for_doctype
+	items = frappe.parse_json(items)
+	reference = _saved_reference(doctype, docname)
 
 	inspections = []
 	for item in items:
-		trigger = get_trigger_for_doctype(item.get("item_code"), doctype)
+		row_name = item.get("child_row_reference") or item.get("name")
+		point = get_reference_point(reference, row_name) if reference else None
 		# Each Quantity inspections record per-unit readings in a bundle; a sample
 		# size does not apply to them (resolved server-side, not trusted from the dialog)
-		each_quantity = bool(trigger and trigger.inspection_basis == "Each Quantity")
+		each_quantity = bool(point and point.inspection_basis == "Each Quantity")
 
 		if not each_quantity and flt(item.get("sample_size")) > abs(flt(item.get("qty"))):
 			frappe.throw(
@@ -1407,7 +1409,7 @@ def make_quality_inspections(
 				"serial_no": item.get("serial_no"),
 				"batch_no": item.get("batch_no"),
 				"child_row_reference": item.get("child_row_reference"),
-				"quality_trigger": trigger.name if trigger else None,
+				"quality_trigger": point.quality_trigger if point else None,
 				**tranche,
 			}
 		)
@@ -1415,6 +1417,14 @@ def make_quality_inspections(
 		inspections.append(quality_inspection.name)
 
 	return inspections
+
+
+def _saved_reference(doctype, docname):
+	if not docname or not frappe.db.exists(doctype, docname):
+		return None
+	reference = frappe.get_doc(doctype, docname)
+	reference.check_permission("read")
+	return reference
 
 
 def is_reposting_pending():

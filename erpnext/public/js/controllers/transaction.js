@@ -3075,6 +3075,12 @@ erpnext.TransactionController = class TransactionController extends erpnext.taxe
 	}
 
 	make_quality_inspection() {
+		// the inspection points are read from the saved document
+		if (this.frm.is_dirty()) {
+			this.frm.save().then(() => this.make_quality_inspection());
+			return;
+		}
+
 		let data = [];
 		const fields = [
 			{
@@ -3099,7 +3105,7 @@ erpnext.TransactionController = class TransactionController extends erpnext.taxe
 						label: __("Item Code"),
 						in_list_view: true,
 						read_only: true,
-						columns: 5,
+						columns: 3,
 					},
 					{
 						fieldtype: "Data",
@@ -3107,7 +3113,16 @@ erpnext.TransactionController = class TransactionController extends erpnext.taxe
 						label: __("Item Name"),
 						in_list_view: true,
 						read_only: true,
-						columns: 5,
+						columns: 4,
+					},
+					{
+						fieldtype: "Data",
+						fieldname: "note",
+						label: __("Note"),
+						in_list_view: this.frm.doc.doctype !== "Goods Inward Note",
+						hidden: this.frm.doc.doctype === "Goods Inward Note",
+						read_only: true,
+						columns: 3,
 					},
 					{
 						fieldtype: "Float",
@@ -3246,6 +3261,7 @@ erpnext.TransactionController = class TransactionController extends erpnext.taxe
 				doctype: this.frm.doc.doctype,
 				docstatus: this.frm.doc.docstatus,
 				items: this.frm.doc.items,
+				docname: this.frm.doc.name,
 			},
 			freeze: true,
 			callback: function (r) {
@@ -3258,6 +3274,7 @@ erpnext.TransactionController = class TransactionController extends erpnext.taxe
 							__checked: item.inspection_required ? 1 : 0,
 							item_code: item.item_code,
 							item_name: item.item_name,
+							note: item.inspected_on_lot ? __("Inspected on its lot after submit") : "",
 							qty: item.qty,
 							remaining_qty: item.qty,
 							description: item.description,

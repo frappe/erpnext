@@ -431,11 +431,12 @@ class QualityInspection(UnitReadingsMixin, Document):
 	def set_inspection_basis_from_lot(self):
 		"""Prefill how the stock is inspected (Sample / Each Quantity).
 
-		The Quality Control Lot (or the item's quality trigger) proposes the
-		basis; a basis already on the document is the inspector's choice and is
-		left alone.
+		The Quality Control Lot, or the inspection point of the referenced row,
+		proposes the basis. A basis already on the document is the inspector's
+		choice and is left alone. A row-less reference gets Sample on purpose:
+		without a row there is no point to answer.
 		"""
-		from erpnext.stock.services.inspection_plan import get_inspection_basis
+		from erpnext.stock.services.inspection_plan import get_row_inspection_basis
 
 		if self.inspection_basis:
 			return
@@ -445,8 +446,9 @@ class QualityInspection(UnitReadingsMixin, Document):
 				frappe.db.get_value("Quality Control Lot", self.reference_name, "inspection_basis")
 				or "Sample"
 			)
-		elif self.reference_type and self.item_code:
-			self.inspection_basis = get_inspection_basis(self.item_code, self.reference_type)
+		elif self.reference_type and self.reference_name and self.child_row_reference:
+			reference = frappe.get_doc(self.reference_type, self.reference_name)
+			self.inspection_basis = get_row_inspection_basis(reference, self.child_row_reference)
 		else:
 			self.inspection_basis = "Sample"
 
