@@ -1645,6 +1645,34 @@ class TestPaymentReconciliation(FrappeTestCase):
 		self.assertEqual(pr.allocation[0].allocated_amount, 100)
 		self.assertEqual(pr.allocation[0].difference_amount, -500)
 
+		# the Difference Account chosen in the allocation dialog must be the one booked
+		from erpnext.accounts.doctype.account.test_account import create_account
+
+		override_account = create_account(
+			account_name="_Test PR Override Exchange Account",
+			parent_account="Indirect Expenses - _PR",
+			company=self.company,
+		)
+		pr.allocation[0].difference_account = override_account
+		pr.reconcile()
+
+		gain_loss_je = frappe.db.get_value(
+			"Journal Entry Account",
+			{"account": self.debtors_eur, "docstatus": 1, "reference_name": si.name, "credit": 500},
+			"parent",
+		)
+		self.assertEqual(
+			frappe.db.get_value("Journal Entry", gain_loss_je, "voucher_type"), "Exchange Gain Or Loss"
+		)
+		self.assertEqual(
+			frappe.db.get_value(
+				"Journal Entry Account",
+				{"parent": gain_loss_je, "account": ["!=", self.debtors_eur]},
+				"account",
+			),
+			override_account,
+		)
+
 	def test_differing_cost_center_on_invoice_and_payment(self):
 		"""
 		Cost Center filter should not affect outstanding amount calculation
