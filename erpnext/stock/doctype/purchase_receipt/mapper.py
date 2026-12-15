@@ -165,9 +165,13 @@ def set_internal_sales_invoice_references(purchase_receipt, purchase_invoice):
 		if sales_invoice_item := sales_invoice_items.get(dn_detail_by_pr_detail.get(row.pr_detail)):
 			row.sales_invoice_item = sales_invoice_item.name
 
+	# with items from several receipts, all must belong to one Sales Invoice
 	sales_invoices = {item.parent for item in sales_invoice_items.values()}
-	if len(sales_invoices) == 1:
-		purchase_invoice.inter_company_invoice_reference = sales_invoices.pop()
+	if purchase_invoice.inter_company_invoice_reference:
+		sales_invoices.add(purchase_invoice.inter_company_invoice_reference)
+	purchase_invoice.inter_company_invoice_reference = (
+		sales_invoices.pop() if len(sales_invoices) == 1 else None
+	)
 
 
 def get_sales_invoice_items(delivery_note_items: list) -> dict:
