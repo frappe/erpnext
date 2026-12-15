@@ -1,3 +1,5 @@
+from collections import defaultdict
+
 import frappe
 from frappe.utils import flt, get_datetime, now_datetime
 
@@ -14,14 +16,12 @@ class PlantRunState:
 		self.work_order = run.work_order
 		self.flow = run.get_flow()
 		self.plan = self.flow.plan
-		self.machines = {
-			self.get_workstation(idx): stage.warehouse for idx, stage in enumerate(self.flow.stages, 1)
-		}
-		self.stock = get_stock([*self.plan.warehouses, *self.machines.values()])
+		self.machines = [self.get_workstation(idx) for idx in self.stage_indexes]
+		self.stock = get_stock(self.plan.warehouses)
 		self.broken_machines = set(
 			frappe.get_all(
 				"Workstation",
-				filters={"name": ("in", list(self.machines)), "status": "Problem"},
+				filters={"name": ("in", self.machines), "status": "Problem"},
 				pluck="name",
 			)
 		)
@@ -36,6 +36,10 @@ class PlantRunState:
 			levels=self.get_levels(),
 			downtime=get_downtime_defaults(),
 		)
+
+	@property
+	def stage_indexes(self):
+		return range(1, len(self.flow.stages) + 1)
 
 	@property
 	def machine_details(self):
@@ -246,34 +250,39 @@ class PlantRunState:
 
 	def get_levels(self):
 		rows = [*self.plan.raw_rows, *self.plan.packing_rows]
-		machines = {
-			workstation: self.get_machine_weight(warehouse)
-			for workstation, warehouse in self.machines.items()
-		}
-		for idx in range(1, len(self.flow.stages) + 1):
-			machines[self.get_workstation(idx)] += self.get_held_weight(self.get_card(idx))
 		return frappe._dict(
 			store={row.item_code: self.stock.get((row.item_code, row.source_warehouse), 0) for row in rows},
-			machines=machines,
+			machines=self.get_machine_weights(),
 		)
 
-	def get_held_weight(self, card):
-		if not card or card.docstatus != 0 or not card.started_at or not card.skip_material_transfer:
-			return 0
-		factors = self.plan.weight_factors
-		return sum(
-			flt(row.required_qty) / flt(factors[row.item_code])
-			for row in card.materials
-			if flt(factors.get(row.item_code))
-		)
+	def get_machine_weights(self):
+		"""This work order's material in each machine: what its open card holds and output not yet taken."""
+		weights = dict.fromkeys(self.machines, 0)
+		for idx in self.stage_indexes:
+			card = self.get_card(idx)
+			held = defaultdict(float)
+			for row in card.materials if card and card.docstatus == 0 else []:
+				held[(row.item_code, row.source_warehouse)] += self.get_held_qty(card, row)
+			weights[self.get_workstation(idx)] += sum(
+				self.get_weight(item, qty) for (item, _), qty in held.items()
+			)
+			for source in self.flow.get_inputs(idx):
+				taken = (
+					held[(source.item_code, source.warehouse)] if card and card.skip_material_transfer else 0
+				)
+				left = max(source.waiting_qty - taken, 0)
+				weights[self.get_workstation(source.stage_idx)] += self.get_weight(source.item_code, left)
+		return weights
 
-	def get_machine_weight(self, warehouse):
-		factors = self.plan.weight_factors
-		return sum(
-			qty / flt(factors[item])
-			for (item, stock_warehouse), qty in self.stock.items()
-			if stock_warehouse == warehouse and flt(factors.get(item))
-		)
+	@staticmethod
+	def get_held_qty(card, row):
+		if card.skip_material_transfer:
+			return flt(row.required_qty) if card.started_at else 0
+		return flt(row.get("transferred_qty"))
+
+	def get_weight(self, item_code, qty):
+		factor = flt(self.plan.weight_factors.get(item_code))
+		return qty / factor if factor else 0
 
 
 def get_quality(card):
