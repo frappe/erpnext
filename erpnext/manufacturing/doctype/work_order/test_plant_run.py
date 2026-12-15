@@ -5,7 +5,7 @@ from unittest.mock import patch
 
 import frappe
 from frappe.core.doctype.user_permission.test_user_permission import create_user
-from frappe.utils import add_days, add_to_date, now_datetime, today
+from frappe.utils import add_days, add_to_date, flt, now_datetime, today
 
 from erpnext.manufacturing.doctype.bom_creator.test_process_design import (
 	FINISHED_GOODS,
@@ -695,6 +695,24 @@ class TestPlantRun(ERPNextTestSuite):
 		held_weight = sum(row.required_qty / row.weight_factor for row in items if row.weight_factor)
 		self.assertTrue(held_weight)
 		self.assertAlmostEqual(state.as_dict().levels.machines[state.get_workstation(1)], held_weight, 3)
+
+	def test_machine_empties_when_the_next_operation_takes_its_output(self):
+		stock_ketchup_materials()
+		work_order = make_ketchup_work_order()
+		work_order.skip_transfer = 1
+		work_order.save()
+		with minutes_ago(120):
+			PlantRun(work_order.name).start()
+		self.assertEqual(self.get_machine_levels(work_order), [1250, 0, 0])
+
+		self.produce_open_lot(work_order, 1, 100)
+		self.assertTrue(PlantRun(work_order.name).get_open_job_card(2).time_logs)
+		self.assertEqual(self.get_machine_levels(work_order), [0, 1250, 0])
+
+	def get_machine_levels(self, work_order):
+		state = PlantRunState(PlantRun(work_order.name))
+		levels = state.as_dict().levels.machines
+		return [flt(levels[state.get_workstation(idx)], 3) for idx in state.stage_indexes]
 
 	def test_pending_lot_of_a_skipped_transfer_stage_consumes_the_rest_of_the_materials(self):
 		stock_ketchup_materials()
