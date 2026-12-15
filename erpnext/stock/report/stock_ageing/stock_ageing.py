@@ -15,7 +15,7 @@ from frappe.query_builder.functions import Abs, Count
 from frappe.utils import cint, date_diff, flt, get_datetime, getdate
 
 from erpnext.stock.doctype.serial_no.serial_no import get_serial_nos
-from erpnext.stock.doctype.stock_closing_entry.stock_closing_entry import _get_completed_closing_entry
+from erpnext.stock.doctype.stock_closing_entry.stock_closing_entry import get_completed_closing_entry
 from erpnext.stock.doctype.warehouse.warehouse import apply_warehouse_filter
 from erpnext.stock.valuation import round_off_if_near_zero
 from erpnext.stock.valuation_adjustment import AdjustmentNetting
@@ -375,7 +375,7 @@ class FIFOSlots:
 		if self.filters.get("ignore_closing_balance"):
 			return
 
-		closing_entry = _get_completed_closing_entry(self.filters.get("company"), self.filters.get("to_date"))
+		closing_entry = get_completed_closing_entry(self.filters.get("company"), self.filters.get("to_date"))
 		if not closing_entry:
 			return
 
