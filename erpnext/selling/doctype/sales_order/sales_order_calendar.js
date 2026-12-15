@@ -11,6 +11,16 @@ frappe.views.calendar["Sales Order"] = {
 		convertToUserTz: "convertToUserTz",
 	},
 	gantt: true,
+	// validate_delivery_date sets it from the items on each save
+	gantt_locked: __(
+		"The delivery date comes from the items. To change it, open the order and update its items."
+	),
+	gantt_statuses: {
+		// the Gantt shows the delivery date
+		done: ["To Bill", "Completed"],
+		stopped: ["Closed"],
+		never_late: ["Draft", "On Hold", "To Pay"],
+	},
 	filters: [
 		{
 			fieldtype: "Link",

@@ -435,12 +435,14 @@
   {
    "fieldname": "expected_start_date",
    "fieldtype": "Datetime",
-   "label": "Expected Start Date"
+   "label": "Expected Start Date",
+   "read_only_depends_on": "eval:doc.scheduled_time_logs && doc.scheduled_time_logs.length"
   },
   {
    "fieldname": "expected_end_date",
    "fieldtype": "Datetime",
-   "label": "Expected End Date"
+   "label": "Expected End Date",
+   "read_only_depends_on": "eval:doc.scheduled_time_logs && doc.scheduled_time_logs.length"
   },
   {
    "fieldname": "serial_and_batch_bundle",
@@ -717,7 +719,7 @@
  "icon": "clipboard-list",
  "is_submittable": 1,
  "links": [],
- "modified": "2026-12-05 05:30:00.000000",
+ "modified": "2026-12-15 10:01:08.059656",
  "modified_by": "Administrator",
  "module": "Manufacturing",
  "name": "Job Card",
