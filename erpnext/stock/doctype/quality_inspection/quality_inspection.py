@@ -62,6 +62,8 @@ class QualityInspection(Document):
 	# end: auto-generated types
 
 	def validate(self):
+		self.validate_reference_permission()
+
 		if not self.readings and self.item_code:
 			self.get_item_specification_details()
 
@@ -79,6 +81,14 @@ class QualityInspection(Document):
 		self.validate_inspection_required()
 		self.set_child_row_reference()
 		self.set_company()
+
+	def validate_reference_permission(self):
+		"""Only users who can read the reference document may inspect it."""
+		if self.flags.ignore_permissions or not (self.reference_type and self.reference_name):
+			return
+
+		if self.has_value_changed("reference_type") or self.has_value_changed("reference_name"):
+			frappe.has_permission(self.reference_type, "read", self.reference_name, throw=True)
 
 	def set_company(self):
 		if self.reference_type and self.reference_name:
