@@ -25,6 +25,10 @@ class InventoryDimensionMandatoryService:
 		if self.doc.docstatus >= 2:
 			return
 
+		# a draft saved with ignore_mandatory (e.g. mapped from a Pick List) gets its dimensions before submit
+		if self.doc.docstatus == 0 and self.doc.flags.ignore_mandatory:
+			return
+
 		for table_field in STOCK_ITEM_TABLES:
 			if rows := self.doc.get(table_field):
 				self.validate_table(rows)
