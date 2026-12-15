@@ -390,7 +390,14 @@ class BOMCreator(Document):
 				)
 
 	def validate_design_can_change(self):
-		status = self.get_doc_before_save().get_status()
+		before_save = self.get_doc_before_save()
+		if self.is_process_manufacturing or before_save.is_process_manufacturing:
+			frappe.throw(
+				_("A submitted process design cannot be changed. Make a new revision to change it."),
+				title=_("Not Allowed"),
+			)
+
+		status = before_save.get_status()
 		if status not in ("Submitted", "Failed"):
 			frappe.throw(
 				_("A design with the status {0} cannot be changed. Make a new revision to change it.").format(

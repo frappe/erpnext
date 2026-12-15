@@ -142,6 +142,7 @@ const setRunsWithStage = (value) => setRunsWith(props.doc, props.index, value ? 
 						type="number"
 						variant="outline"
 						:label="__('Minutes')"
+						:disabled="readOnly"
 					/>
 				</div>
 				<StageMaterials
@@ -167,6 +168,7 @@ const setRunsWithStage = (value) => setRunsWith(props.doc, props.index, value ? 
 						type="number"
 						variant="outline"
 						:label="__('Yield (%)')"
+						:disabled="readOnly"
 						:description="__('Share of the weight that comes out')"
 					/>
 				</div>
@@ -177,6 +179,7 @@ const setRunsWithStage = (value) => setRunsWith(props.doc, props.index, value ? 
 					type="number"
 					variant="outline"
 					:label="__('Minutes')"
+					:disabled="readOnly"
 				/>
 				<StageMaterials
 					:doc="doc"

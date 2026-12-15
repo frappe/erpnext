@@ -33,7 +33,7 @@ frappe.ui.form.on("BOM Creator", {
 		frm.events.add_actions(frm);
 		frm.toggle_enable(
 			frm.meta.fields.filter((df) => df.allow_on_submit && !df.read_only).map((df) => df.fieldname),
-			frm.doc.docstatus !== 1 || ["Submitted", "Failed"].includes(frm.doc.status)
+			frm.events.is_design_editable(frm)
 		);
 		frm.events.toggle_operations(frm);
 		frm.previous_item_name = frm.doc.item_name;
@@ -124,6 +124,12 @@ frappe.ui.form.on("BOM Creator", {
 		frm.design_view?.render();
 	},
 
+	is_design_editable(frm) {
+		if (frm.doc.docstatus === 0) return true;
+
+		return frm.doc.manufacturing_type !== "Process" && ["Submitted", "Failed"].includes(frm.doc.status);
+	},
+
 	design_file(frm) {
 		frm.events.read_design_file(frm);
 	},
@@ -154,7 +160,7 @@ frappe.ui.form.on("BOM Creator", {
 
 		if (frm.doc.docstatus !== 1 || frm.doc.status === "Superseded") return;
 
-		if (["Submitted", "Failed"].includes(frm.doc.status)) {
+		if (frm.events.is_design_editable(frm)) {
 			frm.add_custom_button(__("Suggest Items"), () => frm.events.suggest_items(frm), __("Map Items"));
 			frm.add_custom_button(
 				__("Create Missing Items"),
