@@ -115,6 +115,19 @@ class TestAssetDepreciationSchedule(FrappeTestCase):
 		self.assertEqual({row.journal_entry for row in schedule if row.journal_entry}, booked_entries)
 		self.assertEqual(asset.reload().get_value_after_depreciation(), 95833.38)
 
+	def test_restore_fully_depreciated_asset_keeps_zero_value(self):
+		asset = create_monthly_asset(total_number_of_depreciations=6)
+		_make_depreciation_entry(get_asset_depr_schedule_doc(asset.name, "Active").name, "2023-06-30")
+		self.assertEqual(asset.reload().status, "Fully Depreciated")
+
+		scrap_asset(asset.name, scrap_date="2023-07-01")
+		restore_asset(asset.name)
+
+		asset.reload()
+		self.assertEqual(asset.status, "Fully Depreciated")
+		self.assertEqual(asset.get_value_after_depreciation(), 0)
+		self.assertTrue(all(row.journal_entry for row in get_depr_schedule(asset.name, "Active")))
+
 	def test_throw_error_if_another_asset_depr_schedule_exist(self):
 		asset = create_asset(item_code="Macbook Pro", calculate_depreciation=1, submit=1)
 
