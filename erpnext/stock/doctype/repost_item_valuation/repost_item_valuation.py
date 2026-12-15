@@ -1311,6 +1311,7 @@ def execute_repost_item_valuation():
 
 def make_reposting_for_accounting_ledgers(transactions, company, repost_doc):
 	reposting_map = get_existing_reposting_only_gl_entries(repost_doc.name)
+	failed_vouchers = []
 
 	for voucher_type, voucher_no in transactions:
 		if reposting_map.get((voucher_type, voucher_no)):
@@ -1326,8 +1327,12 @@ def make_reposting_for_accounting_ledgers(transactions, company, repost_doc):
 			new_repost_doc.reposting_reference = repost_doc.name
 			new_repost_doc.flags.ignore_permissions = True
 			new_repost_doc.submit()
-		except Exception:
+		except Exception as e:
 			frappe.db.rollback(save_point="repost_accounting_ledger")
+			failed_vouchers.append(f"{voucher_type} {voucher_no}: {e}")
+
+	if failed_vouchers:
+		repost_doc.log_error("Unable to queue accounting ledger reposts", "\n".join(failed_vouchers))
 
 
 def get_existing_reposting_only_gl_entries(reposting_reference):

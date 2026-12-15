@@ -136,6 +136,27 @@ class TestRepostItemValuation(ERPNextTestSuite, StockTestMixin):
 					frappe.db.get_value("Repost Item Valuation", later.name, "status"), later_repost_status
 				)
 
+	def test_accounting_ledger_repost_that_cannot_be_queued_is_logged(self):
+		from erpnext.stock.doctype.repost_item_valuation import repost_item_valuation as riv_module
+
+		item_code = make_item(properties={"is_stock_item": 1}).name
+		repost = self.make_queued_item_repost(item_code, add_days(today(), -5))
+
+		with patch.object(
+			riv_module.RepostItemValuation, "submit", side_effect=frappe.ValidationError("Books are closed")
+		):
+			riv_module.make_reposting_for_accounting_ledgers(
+				[("Stock Entry", "Steel Sheet Receipt")], repost.company, repost
+			)
+
+		errors = frappe.get_all(
+			"Error Log",
+			filters={"reference_doctype": repost.doctype, "reference_name": repost.name},
+			pluck="error",
+		)
+		self.assertEqual(len(errors), 1)
+		self.assertIn("Stock Entry Steel Sheet Receipt: Books are closed", errors[0])
+
 	def test_repost_queued_after_start_is_not_skipped(self):
 		item_code = make_item(properties={"is_stock_item": 1}).name
 		running = self.make_queued_item_repost(item_code, add_days(today(), -18))
