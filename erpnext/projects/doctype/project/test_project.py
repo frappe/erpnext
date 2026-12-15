@@ -308,6 +308,40 @@ class TestProject(ERPNextTestSuite):
 		self.assertEqual(dates[task_a.name], (add_days(start_date, 1), add_days(start_date, 3)))
 		self.assertEqual(dates[task_b.name], (add_days(start_date, 4), add_days(start_date, 5)))
 
+	def test_child_task_dependency_does_not_move_its_group(self):
+		start_date = getdate("2027-01-04")
+		group = create_task(subject="_Test Template Section", is_template=1, is_group=1, begin=0, duration=10)
+		step_1 = create_task(
+			subject="_Test Template Section Step 1",
+			is_template=1,
+			begin=0,
+			duration=3,
+			parent_task=group.name,
+		)
+		step_2 = create_task(
+			subject="_Test Template Section Step 2",
+			is_template=1,
+			begin=4,
+			duration=3,
+			parent_task=group.name,
+			depends_on=step_1.name,
+		)
+		template = make_project_template("_Test Template Section With Steps", [group, step_1, step_2])
+
+		project = frappe.get_doc(
+			doctype="Project",
+			project_name=f"_Test Template Section With Steps {frappe.generate_hash(length=6)}",
+			project_template=template.name,
+			expected_start_date=start_date,
+			company="Wind Power LLC",
+		).insert()
+
+		group_dates = frappe.get_value(
+			"Task", {"project": project.name, "template_task": group.name}, ["exp_start_date", "exp_end_date"]
+		)
+		self.assertEqual(getdate(group_dates[0]), start_date)
+		self.assertEqual(getdate(group_dates[1]), add_days(start_date, 10))
+
 	def test_deleted_template_tasks_are_not_recreated_on_save(self):
 		template = make_project_template("_Test Template Tasks Not Recreated")
 		project = get_project(
