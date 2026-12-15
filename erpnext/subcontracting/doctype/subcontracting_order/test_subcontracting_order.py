@@ -2103,6 +2103,32 @@ class TestSubcontractingOrder(ERPNextTestSuite):
 		self.assertFalse(has_reserved_stock(sco.doctype, sco.name))
 
 	@ERPNextTestSuite.change_settings("Stock Settings", {"enable_stock_reservation": 1})
+	def test_cancel_stock_reservation_entries_needs_subcontracting_order_write(self):
+		from frappe.core.doctype.user_permission.test_user_permission import create_user
+
+		from erpnext.stock.doctype.stock_reservation_entry.stock_reservation_entry import has_reserved_stock
+		from erpnext.subcontracting.doctype.subcontracting_order.subcontracting_order import (
+			set_subcontracting_order_status,
+		)
+
+		sco = get_subcontracting_order(do_not_submit=1)
+		sco.reserve_stock = 1
+		make_stock_in_entry(rm_items=get_rm_items(sco.supplied_items))
+		sco.submit()
+		self.assertTrue(has_reserved_stock(sco.doctype, sco.name))
+
+		# Stock User can read a Subcontracting Order but not write it
+		user = create_user("test_sco_cancel_sre_perm@example.com", "Stock User").name
+		with self.set_user(user):
+			self.assertRaises(frappe.PermissionError, sco.cancel_stock_reservation_entries)
+		self.assertTrue(has_reserved_stock(sco.doctype, sco.name))
+
+		# Closing from another document (e.g. a Purchase Order) still releases the reservations
+		with self.set_user(user):
+			set_subcontracting_order_status(sco.name, "Closed")
+		self.assertFalse(has_reserved_stock(sco.doctype, sco.name))
+
+	@ERPNextTestSuite.change_settings("Stock Settings", {"enable_stock_reservation": 1})
 	def test_closing_keeps_reservations_of_transferred_material(self):
 		sco = get_subcontracting_order(do_not_submit=1)
 		sco.reserve_stock = 1

@@ -633,7 +633,14 @@ class SubcontractingOrder(SubcontractingController):
 				sre_list.append(sre.name)
 
 		if sre_list:
-			self.cancel_stock_reservation_entries(sre_list, notify=False)
+			from erpnext.stock.doctype.stock_reservation_entry.stock_reservation_entry import (
+				cancel_stock_reservation_entries,
+			)
+
+			# Not the whitelisted method: closing from a Purchase Order must not need write on this order
+			cancel_stock_reservation_entries(
+				voucher_type=self.doctype, voucher_no=self.name, sre_list=sre_list, notify=False
+			)
 
 	def release_unused_reserved_qty(self, sre_name: str) -> None:
 		"""Keep only the used qty reserved and give the rest back to the reservation it was taken from."""
@@ -653,8 +660,13 @@ class SubcontractingOrder(SubcontractingController):
 		sre.update_reserved_stock_in_bin()
 
 	@frappe.whitelist()
+<<<<<<< HEAD
 	def cancel_stock_reservation_entries(self, sre_list=None, notify=True) -> None:
 		# same guard as the sibling method on Pick List; run_doc_method only gates on `read`
+=======
+	def cancel_stock_reservation_entries(self, sre_list: list | None = None, notify: bool = True):
+		"""Cancel Stock Reservation Entries for Subcontracting Order raw materials."""
+>>>>>>> 4b2dea8 (fix(selling): check Sales Order write before cancelling stock reservations)
 		self.check_permission("write")
 
 		from erpnext.stock.doctype.stock_reservation_entry.stock_reservation_entry import (
