@@ -231,13 +231,15 @@ class Project(Document):
 
 		project_template_map = {pt.template_task: pt.name for pt in project_tasks}
 		project_task.reload()  # its children have already added themselves to its depends on
+		row_count = len(project_task.depends_on)
 		existing_tasks = {row.task for row in project_task.depends_on}
 		for row in template_task.depends_on:
 			task = project_template_map.get(row.task)
 			if task and task not in existing_tasks:
 				project_task.append("depends_on", {"task": task})
+				existing_tasks.add(task)
 
-		if len(project_task.depends_on) > len(existing_tasks):
+		if len(project_task.depends_on) > row_count:
 			project_task.save()
 
 	def check_for_parent_tasks(self, template_task, project_task, project_tasks):
