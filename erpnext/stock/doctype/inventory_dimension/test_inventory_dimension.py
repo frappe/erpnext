@@ -359,24 +359,27 @@ class TestInventoryDimension(FrappeTestCase):
 		)
 		dimension.reqd = 1
 		dimension.save()
-		self.assertEqual(
-			frappe.db.get_value(
-				"Custom Field", {"fieldname": "inventory_dimension", "dt": "Sales Invoice Item"}, "depends_on"
-			),
-			"eval:parent.update_stock",
-		)
-
-		invoice = create_sales_invoice(do_not_save=True)
-		invoice.save()
-
-		invoice.update_stock = 1
-		self.assertRaisesRegex(
-			frappe.ValidationError, "is mandatory for the Inventory Dimension", invoice.save
-		)
-
 		# Custom field DDL commits, so keep later invoice tests free of this mandatory dimension
-		dimension.reqd = 0
-		dimension.save()
+		try:
+			self.assertEqual(
+				frappe.db.get_value(
+					"Custom Field",
+					{"fieldname": "inventory_dimension", "dt": "Sales Invoice Item"},
+					"depends_on",
+				),
+				"eval:parent.update_stock",
+			)
+
+			invoice = create_sales_invoice(do_not_save=True)
+			invoice.save()
+
+			invoice.update_stock = 1
+			self.assertRaisesRegex(
+				frappe.ValidationError, "is mandatory for the Inventory Dimension", invoice.save
+			)
+		finally:
+			dimension.reqd = 0
+			dimension.save()
 
 	def test_dimension_condition_limits_rows(self):
 		dimension = frappe._dict(name="Pallet", condition="doc.qty > 100", type_of_transaction="Both")
