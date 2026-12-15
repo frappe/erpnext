@@ -117,13 +117,13 @@ class TestPackingSlip(ERPNextTestSuite):
 		dn.load_from_db()
 		self.assertTrue(dn.has_unpacked_items())
 
-		make_packing_slip(dn.name).submit()
-		dn.load_from_db()
-		self.assertFalse(dn.has_unpacked_items())
-
-		# the row keeps the version it was packed from after that version is deactivated
+		# a deactivated version still packs the row through its packed items
 		bundle.is_active = 0
 		bundle.save()
+		ps = make_packing_slip(dn.name)
+		self.assertFalse([item for item in ps.items if item.dn_detail])
+
+		ps.submit()
 		dn.load_from_db()
 		self.assertFalse(dn.has_unpacked_items())
 
