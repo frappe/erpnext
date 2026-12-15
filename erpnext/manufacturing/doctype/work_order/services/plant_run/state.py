@@ -79,18 +79,20 @@ class PlantRunState:
 		cards = self.flow.get_cards(idx)
 		card = self.flow.get_open_card(idx) or (cards[-1] if cards else None)
 		phase = self.get_phase(idx, card)
+		can_start = bool(phase == "waiting" and card and card.docstatus == 0 and self.flow.can_start(idx))
 		return frappe._dict(
 			idx=idx,
 			stage_name=operation.operation,
 			operation=operation.operation,
-			workstation=operation.workstation,
+			workstation=card.workstation if card else operation.workstation,
+			machines=self.run.get_machine_options(frappe.get_doc("Job Card", card.name)) if can_start else [],
 			machine_model=self.plan.machines.get(operation.workstation, {}).get("machine_model"),
 			sequence_id=stage.sequence_id,
 			is_packing=stage.is_packing,
 			planned_minutes=flt(operation.time_in_mins),
 			phase=phase,
 			breakdown=self.get_breakdown(card),
-			can_start=bool(phase == "waiting" and card and card.docstatus == 0 and self.flow.can_start(idx)),
+			can_start=can_start,
 			lot=len(cards),
 			job_card=card,
 			job_cards=[row.name for row in cards],

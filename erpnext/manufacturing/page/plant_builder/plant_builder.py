@@ -137,6 +137,11 @@ def start_run(work_order: str, job_card: str | None = None) -> dict:
 
 
 @frappe.whitelist(methods=["POST"])
+def change_run_workstation(work_order: str, job_card: str, workstation: str) -> dict:
+	return run_action(work_order, lambda run: run.change_workstation(job_card, workstation))
+
+
+@frappe.whitelist(methods=["POST"])
 def pause_run(work_order: str) -> dict:
 	return run_action(work_order, lambda run: run.pause())
 
