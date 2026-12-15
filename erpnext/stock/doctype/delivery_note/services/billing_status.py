@@ -47,8 +47,9 @@ class BillingStatusService:
 			dn_doc = doc if (dn == doc.name) else frappe.get_lazy_doc("Delivery Note", dn)
 			update_dn_modified = update_modified and dn != doc.return_against
 			dn_doc.update_billing_percentage(update_modified=update_dn_modified)
-			# Deliveries and returns of the same Sales Order row can shift which returns are settled.
-			update_billing_percentage_of_returns(dn, already_updated=updated_delivery_notes)
+
+		# Deliveries and returns of the same Sales Order row can shift which returns are settled.
+		update_billing_percentage_of_returns(updated_delivery_notes, already_updated=updated_delivery_notes)
 
 		doc.load_from_db()
 
@@ -517,17 +518,31 @@ def get_credited_stock_qty(return_rows: list[str]) -> dict[str, float]:
 	return {return_row: abs(flt(stock_qty)) for return_row, stock_qty in credits}
 
 
-def update_billing_percentage_of_returns(delivery_note: str, already_updated: set) -> None:
-	"""Update the returns against `delivery_note`, except the ones in `already_updated`."""
+def update_billing_percentage_of_returns(delivery_notes: set, already_updated: set) -> None:
+	"""Update the returns against `delivery_notes`, except the ones in `already_updated`."""
+	if not delivery_notes:
+		return
+
+	returns = [
+		sales_return
+		for sales_return in frappe.get_all(
+			"Delivery Note",
+			filters={"return_against": ("in", list(delivery_notes)), "is_return": 1, "docstatus": 1},
+			fields=["name", "return_against"],
+		)
+		if sales_return.name not in already_updated
+	]
+	if not returns:
+		return
+
+	# Settlement is per original row, so one read for all originals gives the same qty per return row.
+	originals = list({sales_return.return_against for sales_return in returns})
+	settled_return_qty = get_settled_return_qty(originals)
 	# Side effect on other documents, like for `return_against`: keep their modified timestamp.
-	for name in frappe.get_all(
-		"Delivery Note",
-		filters={"return_against": delivery_note, "is_return": 1, "docstatus": 1},
-		pluck="name",
-	):
-		if name in already_updated:
-			continue
-		frappe.get_lazy_doc("Delivery Note", name).update_billing_percentage(update_modified=False)
+	for sales_return in returns:
+		frappe.get_lazy_doc("Delivery Note", sales_return.name).update_billing_percentage(
+			update_modified=False, settled_return_qty=settled_return_qty
+		)
 
 
 def limit_to_creditable_qty(return_invoice, creditable_qty: dict) -> None:
