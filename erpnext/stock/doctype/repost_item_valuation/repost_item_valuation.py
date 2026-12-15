@@ -1232,7 +1232,8 @@ def _execute_reposting_entry(name):
 
 	if doc.status in ("Queued", "In Progress"):
 		repost(doc)
-		doc.deduplicate_similar_repost()
+		if doc.status == "Completed":
+			doc.deduplicate_similar_repost()
 
 
 def get_repost_item_valuation_entries(limit=None):
