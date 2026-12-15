@@ -5839,7 +5839,6 @@ class TestDeliveryNote(ERPNextTestSuite):
 			validate_credit_of_returns(credit)
 
 	def test_returns_share_invoiced_qty_on_one_credit_note(self):
-
 		make_stock_entry(item_code="_Test Item", target="_Test Warehouse - _TC", qty=10, basic_rate=100)
 		delivery = create_delivery_note(qty=10, rate=500)
 		invoice = make_sales_invoice(delivery.name)
