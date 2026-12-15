@@ -2095,6 +2095,42 @@ class TestDepreciationBasics(AssetSetup):
 		self.assertEqual(len(depr_schedule), 6)
 		self.assertTrue(all(d.journal_entry for d in depr_schedule))
 
+	def test_no_depreciation_posted_after_manual_depreciation_entry_writes_off_asset(self):
+		asset = create_asset(
+			item_code="Macbook Pro",
+			calculate_depreciation=1,
+			available_for_use_date="2019-12-31",
+			depreciation_start_date="2020-01-31",
+			frequency_of_depreciation=1,
+			total_number_of_depreciations=12,
+			submit=1,
+		)
+		post_depreciation_entries(date="2020-06-30")
+		asset.load_from_db()
+
+		jv = make_journal_entry(
+			"_Test Depreciations - _TC",
+			"_Test Accumulated Depreciations - _TC",
+			asset.value_after_depreciation,
+			posting_date="2020-07-15",
+			save=False,
+		)
+		for d in jv.accounts:
+			d.reference_type = "Asset"
+			d.reference_name = asset.name
+		jv.voucher_type = "Depreciation Entry"
+		jv.submit()
+
+		asset.load_from_db()
+		self.assertEqual(asset.status, "Fully Depreciated")
+
+		post_depreciation_entries(date="2020-12-31")
+
+		asset.load_from_db()
+		self.assertEqual(asset.value_after_depreciation, 0)
+		depr_schedule = get_depr_schedule(asset.name, "Active")
+		self.assertFalse(any(d.journal_entry for d in depr_schedule[6:]))
+
 	def test_depreciation_schedules_are_set_up_for_multiple_finance_books(self):
 		asset = create_asset(item_code="Macbook Pro", available_for_use_date="2019-12-31", do_not_save=1)
 
