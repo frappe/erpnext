@@ -2544,8 +2544,9 @@ class SalesInvoice(SellingController):
 			pluck="parent",
 			distinct=True,
 		)
-		for dn in updated_delivery_notes.union(sibling_delivery_notes):
-			update_billing_percentage_of_returns(dn, already_updated=updated_delivery_notes)
+		update_billing_percentage_of_returns(
+			updated_delivery_notes.union(sibling_delivery_notes), already_updated=updated_delivery_notes
+		)
 
 	def on_recurring(self, reference_doc, auto_repeat_doc):
 		super().on_recurring(reference_doc, auto_repeat_doc)

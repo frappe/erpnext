@@ -1980,7 +1980,7 @@ class StockController(AccountsController):
 			validate_warehouse_company(w, self.company)
 			is_group_warehouse(w)
 
-	def update_billing_percentage(self, update_modified=True):
+	def update_billing_percentage(self, update_modified=True, settled_return_qty=None):
 		target_ref_field = "amount"
 		billing_percentage = None
 		if self.doctype == "Delivery Note":
@@ -2003,7 +2003,7 @@ class StockController(AccountsController):
 			if self.is_return and self.return_against:
 				from erpnext.stock.doctype.delivery_note.delivery_note import get_return_billing_percentage
 
-				billing_percentage = get_return_billing_percentage(self)
+				billing_percentage = get_return_billing_percentage(self, settled_return_qty)
 
 		self._update_percent_field(
 			{

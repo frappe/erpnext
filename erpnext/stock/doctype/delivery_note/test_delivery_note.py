@@ -4,6 +4,7 @@
 
 import json
 from collections import defaultdict
+from unittest.mock import patch
 
 import frappe
 from frappe.utils import add_days, cstr, flt, getdate, nowdate, nowtime, today
@@ -6121,6 +6122,63 @@ class TestDeliveryNote(ERPNextTestSuite):
 			"Delivery Note", sales_return.name, "name", 0, 20, {"is_return": 1}
 		)
 		self.assertFalse(to_bill)
+
+	def test_sibling_returns_share_settlement_reads(self):
+		"""Invoicing one delivery refreshes the returns of its siblings without reading the
+		settlement data again for each return."""
+
+		so = make_sales_order(qty=50)
+		returns = []
+
+		def deliver_with_return():
+			delivery_note = create_dn_against_so(so.name, delivered_qty=5)
+			sales_return = make_sales_return(delivery_note.name)
+			sales_return.items[0].qty = -1
+			sales_return.submit()
+			returns.append(sales_return)
+			return delivery_note
+
+		first_delivery = deliver_with_return()
+		deliver_with_return()
+		invoice = make_sales_invoice(first_delivery.name)
+		self.assertEqual(invoice.items[0].qty, 4)
+		invoice.submit()
+
+		def count_invoice_reads():
+			invoice_reads = []
+			sql = frappe.db.__class__.sql
+
+			def record(db, *args, **kwargs):
+				result = sql(db, *args, **kwargs)
+				# No quotes: MariaDB quotes with backticks, PostgreSQL with double quotes.
+				if "tabSales Invoice Item" in str(db.last_query):
+					invoice_reads.append(db.last_query)
+				return result
+
+			with patch.object(frappe.db.__class__, "sql", autospec=True, side_effect=record):
+				invoice.update_billing_status_in_dn()
+			return len(invoice_reads)
+
+		reads_with_two_returns = count_invoice_reads()
+		deliver_with_return()
+		deliver_with_return()
+		reads_with_four_returns = count_invoice_reads()
+		self.assertGreater(reads_with_two_returns, 0)
+
+		# For non-zero amounts, all returns share the same invoice reads.
+		self.assertEqual(reads_with_four_returns, reads_with_two_returns)
+
+		def billing_of_returns():
+			return [frappe.db.get_value("Delivery Note", r.name, ["per_billed", "status"]) for r in returns]
+
+		self.assertEqual(
+			billing_of_returns(), [(100, "Completed"), (0, "Return"), (0, "Return"), (0, "Return")]
+		)
+
+		# Without the invoice, the first return is no longer settled.
+		invoice.reload()
+		invoice.cancel()
+		self.assertEqual(billing_of_returns(), [(0, "Return")] * 4)
 
 	def test_inter_company_receipt_converts_returned_stock_qty(self):
 		from erpnext.stock.doctype.delivery_note.delivery_note import (
