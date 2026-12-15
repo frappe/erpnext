@@ -169,6 +169,8 @@ def make_exchange_gain_loss_journal(
 				reverse_dr_or_cr = "debit" if dr_or_cr == "credit" else "credit"
 
 				gain_loss_account = get_exchange_gain_loss_account(doc.company, reverse_dr_or_cr == "credit")
+				if args and args.get("difference_account") and args.get("reference_idx") == d.idx:
+					gain_loss_account = args.difference_account
 				je = create_gain_loss_journal(
 					doc.company,
 					args.get("difference_posting_date") if args else doc.posting_date,
