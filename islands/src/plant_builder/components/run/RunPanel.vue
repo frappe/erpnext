@@ -8,26 +8,19 @@ import EntryLog from "./EntryLog.vue";
 import { __ } from "../../lib/api";
 
 const run = inject("run");
-const steps = ref([]);
-const running = computed(() =>
-	run.stages.value
-		.filter(run.isActive)
-		.map((stage) => stage.idx)
-		.join()
-);
+const list = ref(null);
+const stages = computed(() => run.stages.value.map((stage, index) => ({ stage, index })));
+const activeStages = computed(() => stages.value.filter((row) => run.isActive(row.stage)));
+const otherStages = computed(() => stages.value.filter((row) => !run.isActive(row.stage)));
+const running = computed(() => activeStages.value.map((row) => row.stage.idx).join());
 
 watch(
 	running,
 	(value) => {
 		if (!value) return;
-		const index = run.stages.value.findIndex(run.isActive);
-		const step = steps.value[index]?.$el;
-		const viewport = step?.closest("[data-reka-scroll-area-viewport]");
-		if (!viewport) return;
-		const top = step.getBoundingClientRect().top - viewport.getBoundingClientRect().top;
-		viewport.scrollTo({ top: viewport.scrollTop + top - 16, behavior: "smooth" });
+		list.value?.closest("[data-reka-scroll-area-viewport]")?.scrollTo({ top: 0, behavior: "smooth" });
 	},
-	{ flush: "post", immediate: true }
+	{ flush: "post" }
 );
 </script>
 
@@ -44,14 +37,19 @@ watch(
 				"
 			/>
 			<DoneSummary v-if="run.status.value === 'Completed'" class="mb-4" />
-			<div class="divide-y divide-outline-gray-1 rounded-5 border border-outline-gray-2">
+			<div ref="list" class="divide-y divide-outline-gray-1 rounded-5 border border-outline-gray-2">
+				<StageStep
+					v-for="row in activeStages"
+					:key="row.stage.idx"
+					:stage="row.stage"
+					:index="row.index"
+				/>
 				<PlanStep />
 				<StageStep
-					v-for="(stage, i) in run.stages.value"
-					:key="stage.idx"
-					:stage="stage"
-					:ref="(step) => (steps[i] = step)"
-					:index="i"
+					v-for="row in otherStages"
+					:key="row.stage.idx"
+					:stage="row.stage"
+					:index="row.index"
 				/>
 			</div>
 			<EntryLog class="mt-6" />
