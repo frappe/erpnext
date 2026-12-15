@@ -697,14 +697,20 @@ def update_reference_in_journal_entry(d, journal_entry, do_not_save=False):
 		d["unadjusted_amount"] = d["unadjusted_amount"] * -1
 
 	insert_position = -1
+	company_currency_field = "debit" if d["dr_or_cr"] == "debit_in_account_currency" else "credit"
+	precision = jv_detail.precision(company_currency_field)
+	original_amount_in_company_currency = flt(jv_detail.get(company_currency_field))
+	allocated_amount_in_company_currency = original_amount_in_company_currency
 	if flt(d["unadjusted_amount"]) - flt(d["allocated_amount"]) != 0:
-		# adjust the unreconciled balance
+		# adjust the unreconciled balance; it absorbs rounding so the split keeps the original base total
+		allocated_amount_in_company_currency = flt(
+			d["allocated_amount"] * flt(jv_detail.exchange_rate), precision
+		)
 		amount_in_account_currency = flt(d["unadjusted_amount"]) - flt(d["allocated_amount"])
-		amount_in_company_currency = amount_in_account_currency * flt(jv_detail.exchange_rate)
 		jv_detail.set(d["dr_or_cr"], amount_in_account_currency)
 		jv_detail.set(
-			"debit" if d["dr_or_cr"] == "debit_in_account_currency" else "credit",
-			amount_in_company_currency,
+			company_currency_field,
+			flt(original_amount_in_company_currency - allocated_amount_in_company_currency, precision),
 		)
 	else:
 		journal_entry.remove(jv_detail)
@@ -720,10 +726,7 @@ def update_reference_in_journal_entry(d, journal_entry, do_not_save=False):
 	]
 
 	new_row.set(d["dr_or_cr"], d["allocated_amount"])
-	new_row.set(
-		"debit" if d["dr_or_cr"] == "debit_in_account_currency" else "credit",
-		d["allocated_amount"] * flt(jv_detail.exchange_rate),
-	)
+	new_row.set(company_currency_field, allocated_amount_in_company_currency)
 
 	new_row.set(
 		"credit_in_account_currency"
