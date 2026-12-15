@@ -47,6 +47,12 @@ class TestTaxes(ERPNextTestSuite):
 				"item_code": uuid4(),
 				"item_group": self.item_group.name,
 				"is_stock_item": 0,
+				"item_defaults": [
+					{
+						"company": self.company.name,
+						"expense_account": f"Cost of Goods Sold - {self.company.abbr}",
+					}
+				],
 				"taxes": [
 					{
 						"item_tax_template": self.item_tax_template.name,
