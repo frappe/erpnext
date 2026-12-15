@@ -360,6 +360,46 @@ class TestPlantRun(ERPNextTestSuite):
 			self.assertFalse(mixer.time_logs)
 			self.assertRaisesRegex(MachineBusyError, "reserved", PlantRun(second.name).start, mixer.name)
 
+	def test_stage_can_start_on_a_free_machine_of_the_same_type(self):
+		stock_ketchup_materials()
+		bom = make_ketchup_bom(make_ketchup_design())
+		with self.change_settings("Manufacturing Settings", {"disable_capacity_planning": 0}):
+			make_process_work_order(bom, 1000).submit()
+			work_order = make_process_work_order(bom, 1000)
+			PlantRun(work_order.name).start()
+			mixer = PlantRun(work_order.name).get_open_job_card(1)
+			spare = make_spare_machine(mixer.workstation, hour_rate=90)
+
+			stage = PlantRunState(PlantRun(work_order.name)).as_dict().stages[0]
+			self.assertEqual(
+				[(row.workstation, row.is_free) for row in stage.machines],
+				[(mixer.workstation, False), (spare, True)],
+			)
+
+			PlantRun(work_order.name).change_workstation(mixer.name, spare)
+			PlantRun(work_order.name).start(mixer.name)
+
+		mixer.reload()
+		self.assertEqual((mixer.workstation, mixer.hour_rate), (spare, 90))
+		self.assertTrue(mixer.time_logs)
+		self.assertEqual(PlantRunState(PlantRun(work_order.name)).as_dict().stages[0].workstation, spare)
+
+	def test_machine_change_needs_the_same_type_and_an_unstarted_stage(self):
+		stock_ketchup_materials()
+		work_order = make_process_work_order(make_ketchup_bom(make_ketchup_design()), 1000)
+		with minutes_ago(30):
+			PlantRun(work_order.name).start()
+		run = PlantRun(work_order.name)
+		mixer, kettle = run.get_open_job_card(1), run.get_open_job_card(2)
+		spare = make_spare_machine(mixer.workstation)
+
+		self.assertRaisesRegex(
+			frappe.ValidationError, "same Workstation Type", run.change_workstation, kettle.name, spare
+		)
+		self.assertRaisesRegex(
+			frappe.ValidationError, "only before it starts", run.change_workstation, mixer.name, spare
+		)
+
 	def test_parallel_stages_feed_the_stage_after_them(self):
 		work_order = make_process_work_order(make_ketchup_bom(make_parallel_ketchup_design()), 2000)
 		stock_ketchup_materials()
@@ -734,6 +774,16 @@ def consume_first_stage_with_inspection():
 		job_card = run.get_open_job_card(1)
 		run.consume(job_card.name, get_quantities(run, job_card, {}))
 	return work_order, job_card
+
+
+def make_spare_machine(workstation, hour_rate=0):
+	spare = frappe.copy_doc(frappe.get_doc("Workstation", workstation))
+	spare.update(
+		{"workstation_name": f"{workstation} Spare", "hour_rate": hour_rate, "workstation_costs": []}
+	)
+	if hour_rate:
+		spare.append("workstation_costs", {"operating_component": "Wages", "operating_cost": hour_rate})
+	return spare.insert().name
 
 
 def make_ketchup_work_order(qty=2000):

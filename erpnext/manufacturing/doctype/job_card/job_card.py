@@ -801,6 +801,35 @@ class JobCard(Document):
 			if not time_logs or not self.has_overlap(self.get_production_capacity(workstation), time_logs):
 				return workstation
 
+	def get_alternative_workstations(self) -> list[str]:
+		workstation_type = self.workstation_type or frappe.get_cached_value(
+			"Workstation", self.workstation, "workstation_type"
+		)
+		workstations = get_workstations(workstation_type) if workstation_type else []
+		return workstations if self.workstation in workstations else [self.workstation, *workstations]
+
+	def get_workstations_free_at(self, from_time, workstations) -> set[str]:
+		"""Workstations whose time logs and reserved slots leave room to start this card at from_time."""
+		args = frappe._dict(from_time=from_time, parent=self.name)
+		time_logs = []
+		for doctype in ("Job Card Time Log", "Job Card Scheduled Time"):
+			jc, log = frappe.qb.DocType("Job Card"), frappe.qb.DocType(doctype)
+			query = self.get_base_overlap_query(jc, log, args, include_running=True)
+			query = self.apply_docstatus_filters(query.where(jc.workstation.isin(workstations)), jc, doctype)
+			time_logs.extend(query.run(as_dict=True))
+
+		for time_log in time_logs:
+			time_log.to_time = time_log.to_time or RUNNING_TIME_LOG_END
+
+		return {
+			workstation
+			for workstation in workstations
+			if not self.has_overlap(
+				self.get_production_capacity(workstation),
+				[row for row in time_logs if row.workstation == workstation],
+			)
+		}
+
 	def schedule_time_logs(self, row):
 		row.remaining_time_in_mins = flt(self.time_required)
 		while row.remaining_time_in_mins > 0:

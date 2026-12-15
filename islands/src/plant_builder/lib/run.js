@@ -330,6 +330,8 @@ export function useRun(workOrder) {
 		produce,
 		setQty: (qty) => act("set_run_qty", { qty }),
 		start: (stage) => act("start_run", { job_card: stage?.job_card?.name }),
+		changeWorkstation: (stage, workstation) =>
+			act("change_run_workstation", { job_card: stage.job_card.name, workstation }),
 		reportBreakdown: (stage) => act("report_breakdown", { job_card: stage.job_card.name }),
 		restartMachine: (stage, values) =>
 			act("restart_machine", { job_card: stage.job_card.name, ...values }),
