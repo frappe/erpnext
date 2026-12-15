@@ -1690,7 +1690,10 @@ class StockController(AccountsController):
 	def validate_inventory_dimension_mandatory(self):
 		# Mandatory inventory dimensions are enforced here (instead of via field-level `reqd`)
 		# so we can skip service rows and never block a document that is being cancelled.
-		if self.docstatus >= 2:
+		# An invoice without Update Stock moves no stock, so dimensions do not apply to it.
+		if self.docstatus >= 2 or (
+			self.doctype in ("Sales Invoice", "Purchase Invoice") and not self.update_stock
+		):
 			return
 
 		for table_field in ["items", "packed_items", "supplied_items"]:
