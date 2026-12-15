@@ -13,7 +13,6 @@ from frappe import _
 from frappe.query_builder.functions import IfNull
 from frappe.utils import flt, get_link_to_form
 
-from erpnext.stock.services.inspection_plan import resolve_inspection_points
 from erpnext.stock.services.quality_events import INBOUND, movements_of
 from erpnext.stock.services.quality_scope import inspection_template_for
 from erpnext.stock.services.quality_warehouse import get_quality_warehouse, is_quality_warehouse
@@ -50,37 +49,36 @@ def get_lot_serial_members(lot) -> set[str]:
 	return members
 
 
-def apply_quarantine_routing(doc):
-	"""Redirect Quarantine-triggered inbound rows into the Quality Control warehouse.
+def apply_quarantine_routing(doc, plan):
+	"""Move Quarantine rows into their Quality Control Warehouse on submit.
 
-	Runs before submit, so a draft keeps its store warehouse and validate refuses
-	any Quality Control warehouse the routing did not pick. Rows already in one
-	passed that check and are left alone.
+	A draft keeps the warehouse the user entered and only says where each row
+	will go. Several stores often share one Quality Control Warehouse, so once
+	a row holds it, the entered warehouse is lost and a Warehouse filter on a
+	trigger would match a different trigger, or none.
 	"""
-	target_fieldname = get_inbound_warehouse_field(doc)
+	target_fieldname = "t_warehouse" if doc.doctype == "Stock Entry" else "warehouse"
+	submitting = getattr(doc, "_action", None) == "submit"
 
-	for point in resolve_inspection_points(doc):
-		if point.action != "Quarantine" or point.direction != INBOUND:
-			continue
-		if is_quality_warehouse(point.warehouse):
+	for point in plan.for_action("Quarantine"):
+		if point.direction != INBOUND or is_quality_warehouse(point.warehouse):
 			continue
 
-		quality_warehouse = get_quality_warehouse(point.warehouse)
-		if not quality_warehouse:
-			frappe.throw(
-				_(
-					"Row #{0}: Item {1} requires quarantine for quality inspection, but warehouse {2} "
-					"has no Quality Control Warehouse configured."
-				).format(
+		quality_warehouse = _quality_warehouse_for(point)
+		if not submitting:
+			frappe.msgprint(
+				_("Row #{0}: Item {1} will be quarantined into {2} on submit.").format(
 					point.row.idx,
 					get_link_to_form("Item", point.item_code),
-					get_link_to_form("Warehouse", point.warehouse),
+					get_link_to_form("Warehouse", quality_warehouse),
 				),
-				title=_("Quality Control Warehouse Missing"),
+				alert=True,
 			)
+			continue
 
 		point.row.set(target_fieldname, quality_warehouse)
 		_redirect_draft_bundle(point.row, quality_warehouse)
+		doc.flags.quality_routed = True
 		frappe.msgprint(
 			_("Row #{0}: Item {1} is routed to {2} for quality inspection.").format(
 				point.row.idx,
@@ -89,6 +87,23 @@ def apply_quarantine_routing(doc):
 			),
 			alert=True,
 		)
+
+
+def _quality_warehouse_for(point):
+	quality_warehouse = get_quality_warehouse(point.warehouse)
+	if not quality_warehouse:
+		frappe.throw(
+			_(
+				"Row #{0}: Item {1} requires quarantine for quality inspection, but warehouse {2} "
+				"has no Quality Control Warehouse configured."
+			).format(
+				point.row.idx,
+				get_link_to_form("Item", point.item_code),
+				get_link_to_form("Warehouse", point.warehouse),
+			),
+			title=_("Quality Control Warehouse Missing"),
+		)
+	return quality_warehouse
 
 
 def _redirect_draft_bundle(row, quality_warehouse):
@@ -109,8 +124,8 @@ def _redirect_draft_bundle(row, quality_warehouse):
 	frappe.qb.update(entry).set(entry.warehouse, quality_warehouse).where(entry.parent == bundle).run()
 
 
-def get_inbound_warehouse_field(doc):
-	return "t_warehouse" if doc.doctype == "Stock Entry" else "warehouse"
+def validate_quality_warehouse_usage(doc, plan):
+	"""A Quality Control warehouse only receives stock that requires quarantine.
 
 	Allowed inbound movements: those whose trigger resolves to Quarantine (the
 	routed flow, or a direct receipt of a quarantine-triggered item) and the
@@ -118,14 +133,13 @@ def get_inbound_warehouse_field(doc):
 	Anything else — parking ordinary stock in quarantine — is refused: it would
 	sit locked behind the exit guard with no inspection path to release it.
 	"""
-	points = {(id(point.row), point.direction): point for point in resolve_inspection_points(doc)}
 	periodic_check = doc.get("periodic_quality_check") if doc.doctype == "Stock Entry" else None
 
 	for row, role, warehouse in movements_of(doc):
 		if role != INBOUND or not is_quality_warehouse(warehouse):
 			continue
 
-		point = points.get((id(row), INBOUND))
+		point = plan.inbound_point(row.get("name"))
 		if point and point.action == "Quarantine":
 			continue
 
@@ -314,9 +328,8 @@ def _is_periodic_check_of(item_code, check_name):
 	return bool(check and check.name == check_name)
 
 
-def create_quality_control_lots(doc, method=None):
+def create_quality_control_lots(doc, plan):
 	"""Mint a Quality Control Lot for each item moving into a Quality warehouse on this document."""
-	points_by_row = {id(point.row): point for point in resolve_inspection_points(doc)}
 	periodic_check = doc.get("periodic_quality_check") if doc.doctype == "Stock Entry" else None
 
 	for row, role, warehouse in movements_of(doc):
@@ -361,7 +374,7 @@ def create_quality_control_lots(doc, method=None):
 
 		# a re-test transfer exists only for its check, so the check decides the
 		# inspection even when a Quarantine trigger also matches the movement
-		point = points_by_row.get(id(row))
+		point = plan.inbound_point(row.get("name"))
 		check = periodic_check
 		if check:
 			template = inspection_template_for(

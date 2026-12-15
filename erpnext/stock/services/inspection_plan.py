@@ -1,16 +1,19 @@
 # Copyright (c) 2026, Frappe Technologies Pvt. Ltd. and contributors
 # License: GNU General Public License v3. See license.txt
 
-"""Resolve which quality inspections a stock transaction requires.
+"""The Inspection Plan of a stock document: one Inspection Point per movement
+that a Quality Trigger says must be inspected.
 
-Each item row of a stock voucher is decomposed into directional movements
-(inbound into a target warehouse, outbound out of a source warehouse). Each
-movement is matched against the Quality Triggers of the item and its Item
-Groups, most-specific first, to produce the set of required inspection points.
+Each row is split into directional movements (inbound into a target warehouse,
+outbound out of a source warehouse). Each movement takes the first matching
+Quality Trigger of the item and its Item Groups, most specific first.
 
-This module only *resolves* points; enforcing them (block / warn / quarantine)
-is wired separately.
+A plan is worked out from the warehouses the user entered. Validate builds it
+once, before quarantine routing changes them, and keeps it on the document;
+lot creation on submit reads that same plan.
 """
+
+from dataclasses import dataclass, field
 
 import frappe
 from frappe import _
@@ -22,6 +25,63 @@ from erpnext.stock.services.quality_scope import (
 	inspection_template_for,
 	records_for_item,
 )
+
+
+@dataclass
+class InspectionPoint:
+	item_code: str
+	row: object
+	direction: str
+	warehouse: str | None
+	quality_trigger: str
+	action: str
+	inspection_template: str | None
+	inspection_basis: str
+	_trigger: object = field(repr=False, compare=False)
+
+	def sample_size(self, qty):
+		return get_sample_size(self._trigger, qty)
+
+
+class InspectionPlan:
+	def __init__(self, points):
+		self.points = points
+
+	def __iter__(self):
+		return iter(self.points)
+
+	def for_action(self, *actions):
+		return [point for point in self.points if point.action in actions]
+
+	def point_for(self, row_name):
+		"""The point a Quality Inspection on this row answers.
+
+		Quarantined stock is inspected on its lot, so a Block or Warn point wins.
+		Between two of those, the inbound one gates stock into the target."""
+		points = self._row_points(row_name)
+		gating = [point for point in points if point.action in ("Block", "Warn")]
+		return _inbound_first(gating or points)
+
+	def inbound_point(self, row_name):
+		return next((point for point in self._row_points(row_name) if point.direction == INBOUND), None)
+
+	def _row_points(self, row_name):
+		return [point for point in self.points if row_name and point.row.get("name") == row_name]
+
+
+def make_inspection_plan(doc):
+	"""Work out the document's plan and keep it on the document for this request."""
+	doc.flags.inspection_plan = InspectionPlan(list(_resolve_points(doc)))
+	return doc.flags.inspection_plan
+
+
+def get_inspection_plan(doc):
+	"""The plan kept on the document, else a new one.
+
+	Routing always builds the plan before it moves a row. So a missing plan means
+	nothing was routed in this request, and the rows still hold the entered
+	warehouses."""
+	return doc.flags.get("inspection_plan") or make_inspection_plan(doc)
 
 
 def item_has_trigger_for_doctype(item_code, document_type):
@@ -53,8 +113,48 @@ def get_inspection_basis(item_code, document_type):
 	return (trigger.inspection_basis if trigger else None) or "Sample"
 
 
-def _is_internal_transfer(doc):
-	return bool(doc.get("is_internal_supplier") or doc.get("is_internal_customer"))
+def _inbound_first(points):
+	return next((point for point in points if point.direction == INBOUND), points[0] if points else None)
+
+
+def _resolve_points(doc):
+	triggers_by_item = {}
+
+	for row, direction, warehouse in movements_of(doc):
+		item_code = row.get("item_code")
+		if not item_code:
+			continue
+
+		# goods decided by a custody inspection are not re-inspected on receipt
+		if direction == INBOUND and _decided_in_custody(doc, row):
+			continue
+
+		if item_code not in triggers_by_item:
+			triggers_by_item[item_code] = records_for_item("Quality Trigger", item_code)
+
+		trigger, event = _matching_trigger(triggers_by_item[item_code], doc, row, direction, warehouse)
+		if not trigger:
+			continue
+
+		yield InspectionPoint(
+			item_code=item_code,
+			row=row,
+			direction=direction,
+			warehouse=warehouse,
+			quality_trigger=trigger.name,
+			action=event.action,
+			inspection_template=inspection_template_for(trigger, item_code),
+			inspection_basis=trigger.inspection_basis or "Sample",
+			_trigger=trigger,
+		)
+
+
+def _matching_trigger(triggers, doc, row, direction, warehouse):
+	for trigger in triggers:
+		event = _matching_event(trigger, doc, direction)
+		if event and _header_filters_pass(trigger, doc, row, warehouse):
+			return trigger, event
+	return None, None
 
 
 def _matching_event(trigger, doc, direction):
@@ -125,12 +225,8 @@ def _header_filters_pass(trigger, doc, row, warehouse):
 	return True
 
 
-def _matching_trigger(triggers, doc, row, direction, warehouse):
-	for trigger in triggers:
-		event = _matching_event(trigger, doc, direction)
-		if event and _header_filters_pass(trigger, doc, row, warehouse):
-			return trigger, event
-	return None, None
+def _is_internal_transfer(doc):
+	return bool(doc.get("is_internal_supplier") or doc.get("is_internal_customer"))
 
 
 def _decided_in_custody(doc, row):
@@ -162,49 +258,3 @@ def _decided_in_custody(doc, row):
 			},
 		)
 	)
-
-
-def resolve_inspection_points(doc):
-	"""Return the inspection points a transaction requires.
-
-	One point per matching movement, using the most-specific trigger. Movements
-	with no matching trigger produce nothing.
-	"""
-	points = []
-	triggers_by_item = {}
-
-	for row, direction, warehouse in movements_of(doc):
-		item_code = row.get("item_code")
-		if not item_code:
-			continue
-
-		# goods decided by a custody inspection are not re-inspected on receipt
-		if direction == INBOUND and _decided_in_custody(doc, row):
-			continue
-
-		if item_code not in triggers_by_item:
-			triggers_by_item[item_code] = records_for_item("Quality Trigger", item_code)
-
-		trigger, event = _matching_trigger(triggers_by_item[item_code], doc, row, direction, warehouse)
-		if not trigger:
-			continue
-
-		qty = row.get("stock_qty") or row.get("qty")
-		points.append(
-			frappe._dict(
-				item_code=item_code,
-				qty=qty,
-				direction=direction,
-				warehouse=warehouse,
-				row=row,
-				quality_trigger=trigger.name,
-				event=event,
-				action=event.action,
-				inspection_template=inspection_template_for(trigger, item_code),
-				inspection_basis=trigger.inspection_basis or "Sample",
-				sample_size=get_sample_size(trigger, qty),
-				trigger=trigger,
-			)
-		)
-
-	return points

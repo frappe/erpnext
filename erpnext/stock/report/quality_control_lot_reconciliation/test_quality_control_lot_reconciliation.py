@@ -13,6 +13,7 @@ from erpnext.stock.services.test_quality_quarantine import (
 	make_qc_warehouse,
 	make_quarantine_item,
 	quality_control_lots_for,
+	quarantine_store,
 )
 from erpnext.tests.utils import ERPNextTestSuite
 
@@ -20,9 +21,10 @@ from erpnext.tests.utils import ERPNextTestSuite
 class TestQualityControlLotReconciliation(ERPNextTestSuite):
 	def test_balanced_quarantine_reconciles_and_tampering_is_flagged(self):
 		qc = make_qc_warehouse("_Test QC Recon WH")
-		store = make_qc_store(qc)
-		item = make_quarantine_item(store)
-		se = make_stock_entry(item_code=item, qty=8, to_warehouse=store, purpose="Material Receipt", rate=100)
+		item = make_quarantine_item(qc)
+		se = make_stock_entry(
+			item_code=item, qty=8, to_warehouse=quarantine_store(qc), purpose="Material Receipt", rate=100
+		)
 		lot = quality_control_lots_for(se.name)[0].name
 
 		def row():
