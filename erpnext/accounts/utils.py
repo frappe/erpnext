@@ -20,6 +20,7 @@ from frappe.utils import (
 	create_batch,
 	cstr,
 	flt,
+	fmt_money,
 	formatdate,
 	get_datetime,
 	get_number_format_info,
@@ -704,21 +705,21 @@ def update_reference_in_payment_entry(
 
 	if d.voucher_detail_no:
 		existing_row = payment_entry.get("references", {"name": d["voucher_detail_no"]})[0]
+		existing_row.allocated_amount = get_remaining_reference_amount(
+			existing_row, d.allocated_amount, payment_entry.party_account_currency
+		)
 
-		if d.allocated_amount <= existing_row.allocated_amount:
-			existing_row.allocated_amount -= d.allocated_amount
+		new_row = payment_entry.append("references")
+		new_row.docstatus = 1
+		for field in list(reference_details):
+			new_row.set(field, reference_details[field])
 
-			new_row = payment_entry.append("references")
-			new_row.docstatus = 1
-			for field in list(reference_details):
-				new_row.set(field, reference_details[field])
+		if existing_row.reference_doctype in advance_payment_doctypes:
+			new_row.advance_voucher_type = existing_row.reference_doctype
+			new_row.advance_voucher_no = existing_row.reference_name
+			new_row.payment_request = existing_row.payment_request
 
-			if existing_row.reference_doctype in advance_payment_doctypes:
-				new_row.advance_voucher_type = existing_row.reference_doctype
-				new_row.advance_voucher_no = existing_row.reference_name
-				new_row.payment_request = existing_row.payment_request
-
-			row = new_row
+		row = new_row
 
 	else:
 		new_row = payment_entry.append("references")
@@ -755,6 +756,23 @@ def update_reference_in_payment_entry(
 		payment_entry.save(ignore_permissions=True)
 
 	return row
+
+
+def get_remaining_reference_amount(reference_row, allocated_amount, currency):
+	remaining_amount = flt(
+		reference_row.allocated_amount - flt(allocated_amount), reference_row.precision("allocated_amount")
+	)
+	if remaining_amount < 0:
+		frappe.throw(
+			_("Row #{0}: Cannot allocate {1} against {2} {3}, only {4} is remaining").format(
+				reference_row.idx,
+				fmt_money(allocated_amount, currency=currency),
+				_(reference_row.reference_doctype),
+				reference_row.reference_name,
+				fmt_money(reference_row.allocated_amount, currency=currency),
+			)
+		)
+	return remaining_amount
 
 
 def get_reconciliation_effect_date(against_voucher_type, against_voucher, company, posting_date):

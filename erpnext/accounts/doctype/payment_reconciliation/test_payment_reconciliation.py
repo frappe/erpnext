@@ -1943,6 +1943,42 @@ class TestPaymentReconciliation(FrappeTestCase):
 		self.assertEqual(pay.unallocated_amount, 1000)
 		self.assertEqual(pay.difference_amount, 0)
 
+	def test_split_order_advance_with_fractional_amounts(self):
+		from erpnext.accounts.utils import update_reference_in_payment_entry
+
+		self.supplier = "_Test Supplier"
+		pi1 = self.create_purchase_invoice(rate=127.54, do_not_save=True)
+		pi2 = self.create_purchase_invoice(rate=247.72, do_not_save=True)
+		po = self.create_purchase_order(rate=375.26, do_not_save=True)
+		for doc in (pi1, pi2, po):
+			doc.disable_rounded_total = 1
+			doc.save().submit()
+
+		pay = get_payment_entry(po.doctype, po.name).save().submit()
+
+		over_allocation = frappe._dict(
+			voucher_detail_no=pay.references[0].name,
+			against_voucher_type=pi1.doctype,
+			against_voucher=pi1.name,
+			allocated_amount=375.27,
+		)
+		with self.assertRaisesRegex(frappe.ValidationError, "only .* is remaining"):
+			update_reference_in_payment_entry(over_allocation, frappe.get_doc(pay.doctype, pay.name))
+
+		pr = self.create_payment_reconciliation(party_is_customer=False)
+		pr.get_unreconciled_entries()
+		invoices = [x.as_dict() for x in pr.invoices]
+		payments = [x.as_dict() for x in pr.payments]
+		pr.allocate_entries(frappe._dict({"invoices": invoices, "payments": payments}))
+		self.assertEqual([x.allocated_amount for x in pr.allocation], [127.54, 247.72])
+		pr.reconcile()
+
+		pay.reload()
+		self.assertEqual(
+			[(x.reference_name, x.allocated_amount) for x in pay.references],
+			[(pi1.name, 127.54), (pi2.name, 247.72)],
+		)
+
 	def test_rounding_of_unallocated_amount(self):
 		self.supplier = "_Test Supplier USD"
 		pi = self.create_purchase_invoice(qty=1, rate=10, do_not_submit=True)
