@@ -160,6 +160,14 @@ class TestDeliveryNote(ERPNextTestSuite):
 				billed_amount + dn.base_grand_total * remaining_qty / 2,
 			)
 
+	def test_return_currency_must_match_original(self):
+		make_stock_entry(item_code="_Test Item", target="_Test Warehouse - _TC", qty=1, basic_rate=100)
+		dn = create_delivery_note(qty=1, rate=100)
+
+		dn_return = make_sales_return(dn.name)
+		dn_return.currency = "USD"
+		self.assertRaisesRegex(frappe.ValidationError, "Currency must be same as", dn_return.insert)
+
 	def test_customer_outstanding_excludes_returned_delivery_qty(self):
 		make_stock_entry(item_code="_Test Item", target="_Test Warehouse - _TC", qty=4, basic_rate=100)
 		outstanding = get_customer_outstanding("_Test Customer", "_Test Company", True)
