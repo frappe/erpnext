@@ -341,6 +341,13 @@ class TestPlantRun(ERPNextTestSuite):
 				[(mixer.workstation, False), (spare, True)],
 			)
 
+			self.assertRaisesRegex(
+				MachineBusyError,
+				f"Free machines of the same type: <strong>{spare}</strong>",
+				PlantRun(work_order.name).start,
+				mixer.name,
+			)
+
 			PlantRun(work_order.name).change_workstation(mixer.name, spare)
 			PlantRun(work_order.name).start(mixer.name)
 
