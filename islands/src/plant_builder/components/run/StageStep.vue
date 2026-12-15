@@ -206,6 +206,7 @@ const canConsume = computed(
 				</div>
 				<Button
 					v-if="stage.phase === 'processing'"
+					variant="solid"
 					icon-left="lucide-clipboard-check"
 					:label="__('Record Output')"
 					class="w-full"
