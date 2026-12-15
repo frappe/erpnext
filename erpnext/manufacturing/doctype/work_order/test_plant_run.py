@@ -665,6 +665,20 @@ class TestPlantRun(ERPNextTestSuite):
 		)
 		self.assertEqual(set(consumed_from), {STORE})
 
+	def test_skipped_transfer_stage_holds_its_required_materials(self):
+		stock_ketchup_materials()
+		work_order = make_ketchup_work_order()
+		work_order.skip_transfer = 1
+		work_order.save()
+		with minutes_ago(120):
+			PlantRun(work_order.name).start()
+
+		items = PlantRunState(PlantRun(work_order.name)).as_dict().stages[0]["items"]
+		self.assertTrue(items)
+		self.assertEqual(
+			[(row.held_qty, row.transferred_qty) for row in items], [(row.required_qty, 0) for row in items]
+		)
+
 	def test_pending_lot_of_a_skipped_transfer_stage_consumes_the_rest_of_the_materials(self):
 		stock_ketchup_materials()
 		work_order = make_skipped_ketchup_work_order()
