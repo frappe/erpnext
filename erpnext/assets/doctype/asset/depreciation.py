@@ -5,7 +5,7 @@
 import frappe
 from frappe import _
 from frappe.query_builder import Order
-from frappe.query_builder.functions import Max, Min
+from frappe.query_builder.functions import Coalesce, Max, Min
 from frappe.utils import (
 	DateTimeLikeObject,
 	add_months,
@@ -92,7 +92,7 @@ def get_depreciable_assets_data(date):
 		.join(ds)
 		.on(ads.name == ds.parent)
 		.left_join(afb)
-		.on((afb.parent == a.name) & (afb.idx == ads.finance_book_id))
+		.on((afb.parent == a.name) & (Coalesce(afb.finance_book, "") == Coalesce(ads.finance_book, "")))
 		.select(ads.name, a.name, Min(ds.idx) - 1, Max(ds.idx))
 		.where(a.calculate_depreciation == 1)
 		.where(a.docstatus == 1)
