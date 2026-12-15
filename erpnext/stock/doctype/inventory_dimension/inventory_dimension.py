@@ -456,22 +456,18 @@ def get_mandatory_dimension_fields(doctype, dimension) -> list:
 	source_fieldname = dimension.source_fieldname
 	backend_condition = (dimension.mandatory_depends_on_backend or "").strip() or None
 
-	# Primary source dimension field
-	if dimension.reqd and doctype == "Stock Entry Detail":
-		fields.append((source_fieldname, "doc.s_warehouse"))
-	elif dimension.reqd and doctype == "Subcontracting Receipt Supplied Item":
-		fields.append((source_fieldname, "doc.reference_name"))
-	elif dimension.reqd and doctype == "Packed Item":
-		fields.append(
-			(
-				source_fieldname,
-				"doc.parent_detail_docname and parent.doctype in ['Delivery Note', 'Sales Invoice', 'POS Invoice']",
-			)
-		)
-	elif dimension.reqd:
-		fields.append((source_fieldname, None))
+	# rows of these doctypes need the source field only when this holds
+	source_gate = {
+		"Stock Entry Detail": "doc.s_warehouse",
+		"Subcontracting Receipt Supplied Item": "doc.reference_name",
+		"Packed Item": "doc.parent_detail_docname and parent.doctype in ['Delivery Note', 'Sales Invoice', 'POS Invoice']",
+	}.get(doctype)
+
+	if dimension.reqd:
+		fields.append((source_fieldname, source_gate))
 	elif backend_condition:
-		fields.append((source_fieldname, backend_condition))
+		source_condition = f"({source_gate}) and ({backend_condition})" if source_gate else backend_condition
+		fields.append((source_fieldname, source_condition))
 
 	# Rejected dimension field (only present on purchase rows). Enforced only when the dimension
 	# is mandatory for the row AND there is a rejected quantity.
