@@ -16,6 +16,7 @@ from erpnext.stock.doctype.inventory_dimension.inventory_dimension import (
 	DoNotChangeError,
 	delete_dimension,
 	get_evaluated_inventory_dimension,
+	get_mandatory_dimension_fields,
 	get_parent_fields,
 )
 from erpnext.stock.doctype.item.test_item import create_item, make_item
@@ -439,6 +440,13 @@ class TestInventoryDimension(ERPNextTestSuite):
 		# subsequent Delivery Note tests sharing the same test database.
 		doc.mandatory_depends_on_backend = ""
 		doc.save()
+
+	def test_backend_condition_keeps_the_source_field_gate(self):
+		dimension = frappe._dict(
+			source_fieldname="pallet", reqd=0, mandatory_depends_on_backend="doc.qty > 0"
+		)
+		fields = dict(get_mandatory_dimension_fields("Stock Entry Detail", dimension))
+		self.assertEqual(fields["pallet"], "(doc.s_warehouse) and (doc.qty > 0)")
 
 	def test_for_purchase_sales_and_stock_transaction(self):
 		from erpnext.controllers.sales_and_purchase_return import make_return_doc
