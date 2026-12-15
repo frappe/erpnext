@@ -2248,11 +2248,7 @@ class JobCard(Document):
 		if isinstance(kwargs, dict):
 			kwargs = frappe._dict(kwargs)
 
-<<<<<<< HEAD
-=======
-		self.validate_complete_job_card_qty(kwargs)
 		self.validate_sub_operation_has_open_time_log(kwargs)
->>>>>>> 4815c71 (fix(manufacturing): refuse a sub operation completion with an end time when no time log is open)
 		self.set_for_quantity(kwargs)
 		self.validate_complete_job_card_qty(kwargs)
 
@@ -2320,42 +2316,8 @@ class JobCard(Document):
 		self.process_loss_qty = flt(self.process_loss_qty) + flt(kwargs.process_loss_qty)
 		self.pending_qty = self.get_pending_qty_after_cycle(kwargs)
 
-<<<<<<< HEAD
-		if kwargs.end_time:
-=======
-		precision = self.precision("total_completed_qty")
-		accounted_qty = flt(kwargs.qty) + flt(kwargs.pending_qty) + flt(kwargs.process_loss_qty)
-
-		if flt(accounted_qty, precision) == flt(kwargs.for_quantity, precision):
-			return
-
-		frappe.throw(
-			_(
-				"Completed Quantity ({0}), Pending Quantity ({1}) and Process Loss Quantity ({2}) must add up to the Qty to Manufacture ({3})."
-			).format(
-				bold(self.get_qty_with_uom(kwargs.qty)),
-				bold(self.get_qty_with_uom(kwargs.pending_qty)),
-				bold(self.get_qty_with_uom(kwargs.process_loss_qty)),
-				bold(self.get_qty_with_uom(kwargs.for_quantity)),
-			)
-		)
-
-	def validate_sub_operation_has_open_time_log(self, kwargs):
-		"""With no open time log, the qty would go on the latest log, which may belong to another sub operation."""
-		if not (kwargs.end_time and self.sub_operations) or self.has_open_time_log:
-			return
-
-		frappe.throw(
-			_(
-				"Job Card {0} has no running time log. Start the job, or add a time log with a From Time, then complete it."
-			).format(bold(self.name)),
-			title=_("No Running Time Log"),
-		)
-
-	def add_completion_time_logs(self, kwargs):
 		# an end time closes an open time log; with none open, the qty goes on the latest one
 		if kwargs.end_time and self.has_open_time_log:
->>>>>>> a2cf30b (fix(manufacturing): record completed qty when the Job Card has no open time log)
 			self.add_time_logs(
 				to_time=kwargs.end_time,
 				completed_qty=kwargs.qty,
@@ -2370,28 +2332,8 @@ class JobCard(Document):
 			self.add_time_logs(completed_qty=self.get_completion_qty(kwargs), employees=self.employee)
 			self.save()
 
-<<<<<<< HEAD
-<<<<<<< HEAD
 		if kwargs.auto_submit:
 			self.submit()
-=======
-=======
-	def get_completion_qty(self, kwargs):
-		"""With an end time the cycle has no open time log of its own, so its qty adds to the latest one."""
-		if not (kwargs.end_time and self.time_logs):
-			return kwargs.qty
-
-		latest_log = self.time_logs[-1]
-		return flt(flt(latest_log.completed_qty) + flt(kwargs.qty), latest_log.precision("completed_qty"))
-
->>>>>>> ef1be17 (fix(manufacturing): add an end time cycle's qty to the latest time log)
-	@property
-	def has_open_time_log(self):
-		return any(row.from_time and not row.to_time for row in self.time_logs)
-
-	def auto_submit_job_card(self, auto_submit):
-		self.submit()
->>>>>>> a2cf30b (fix(manufacturing): record completed qty when the Job Card has no open time log)
 
 			if not self.finished_good:
 				return
@@ -2425,6 +2367,30 @@ class JobCard(Document):
 				bold(self.get_qty_with_uom(kwargs.for_quantity)),
 			)
 		)
+
+	def validate_sub_operation_has_open_time_log(self, kwargs):
+		"""With no open time log, the qty would go on the latest log, which may belong to another sub operation."""
+		if not (kwargs.end_time and self.sub_operations) or self.has_open_time_log:
+			return
+
+		frappe.throw(
+			_(
+				"Job Card {0} has no running time log. Start the job, or add a time log with a From Time, then complete it."
+			).format(bold(self.name)),
+			title=_("No Running Time Log"),
+		)
+
+	def get_completion_qty(self, kwargs):
+		"""With an end time the cycle has no open time log of its own, so its qty adds to the latest one."""
+		if not (kwargs.end_time and self.time_logs):
+			return kwargs.qty
+
+		latest_log = self.time_logs[-1]
+		return flt(flt(latest_log.completed_qty) + flt(kwargs.qty), latest_log.precision("completed_qty"))
+
+	@property
+	def has_open_time_log(self):
+		return any(row.from_time and not row.to_time for row in self.time_logs)
 
 	def get_consumed_process_loss(self):
 		table = frappe.qb.DocType("Stock Entry")

@@ -1793,7 +1793,6 @@ class TestJobCard(ERPNextTestSuite):
 
 		self.assertEqual(job_card.stock_uom, frappe.db.get_value("Item", item_code, "stock_uom"))
 
-<<<<<<< HEAD
 	def test_stock_uom_patch_backfills_legacy_job_cards(self):
 		suffix = random_string(8)
 		finished_good = create_item(f"Stock UOM Patch FG {suffix}", stock_uom="Kg")
@@ -1834,7 +1833,7 @@ class TestJobCard(ERPNextTestSuite):
 		set_stock_uom_in_job_card()
 
 		self.assertEqual(frappe.db.get_value("Job Card", finished_good_job_card.name, "stock_uom"), "Nos")
-=======
+
 	def test_completion_with_end_time_and_no_open_time_log(self):
 		work_order = make_wo_order_test_record(item="_Test FG Item 2", qty=5)
 
@@ -1853,7 +1852,6 @@ class TestJobCard(ERPNextTestSuite):
 		job_card.reload()
 		self.assertEqual(flt(job_card.total_completed_qty), flt(job_card.for_quantity))
 		self.assertEqual(flt(job_card.time_logs[-1].completed_qty), flt(job_card.for_quantity))
->>>>>>> b0c4c70 (test: Job Card completion with an end time and no open time log)
 
 	@ERPNextTestSuite.change_settings("Manufacturing Settings", {"enforce_time_logs": 0})
 	def test_completion_with_end_time_and_time_log_without_times(self):
