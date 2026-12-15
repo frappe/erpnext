@@ -784,13 +784,25 @@ class StockReservationEntry(Document):
 
 	def get_sales_order_row_pending_qty(self) -> float:
 		"""Stock qty of the Sales Order row not delivered yet and not held by other entries."""
-		stock_qty, delivered_qty, conversion_factor = frappe.db.get_value(
-			"Sales Order Item", self.voucher_detail_no, ["stock_qty", "delivered_qty", "conversion_factor"]
-		)
+		if frappe.db.exists("Sales Order Item", self.voucher_detail_no):
+			stock_qty, delivered_qty, conversion_factor = frappe.db.get_value(
+				"Sales Order Item",
+				self.voucher_detail_no,
+				["stock_qty", "delivered_qty", "conversion_factor"],
+			)
+			pending_qty = flt(stock_qty) - flt(delivered_qty) * flt(conversion_factor)
+		else:
+			from erpnext.stock.doctype.packed_item.packed_item import get_delivered_qty_of_packed_items
+
+			delivered_qty = get_delivered_qty_of_packed_items([self.voucher_detail_no])
+			pending_qty = flt(frappe.db.get_value("Packed Item", self.voucher_detail_no, "qty")) - flt(
+				delivered_qty.get(self.voucher_detail_no)
+			)
+
 		reserved_qty = get_sre_reserved_qty_for_voucher_detail_no(
 			self.item_code, self.voucher_type, self.voucher_no, self.voucher_detail_no, ignore_sre=self.name
 		)
-		return flt(stock_qty) - flt(delivered_qty) * flt(conversion_factor) - reserved_qty
+		return pending_qty - reserved_qty
 
 	def get_work_order_row_used_qty(self) -> float:
 		"""Qty of the Work Order row a Subcontracting Order took over or moved to WIP without a reservation."""
