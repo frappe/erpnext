@@ -5,7 +5,9 @@ import frappe
 
 from erpnext.accounts.doctype.pos_invoice.test_pos_invoice import create_pos_invoice
 from erpnext.accounts.doctype.sales_invoice.test_sales_invoice import create_sales_invoice
+from erpnext.controllers.queries import sales_person_query
 from erpnext.selling.doctype.sales_order.test_sales_order import make_sales_order
+from erpnext.setup.doctype.employee.test_employee import make_employee
 from erpnext.stock.doctype.delivery_note.test_delivery_note import create_delivery_note
 from erpnext.tests.utils import ERPNextTestSuite
 
@@ -261,6 +263,22 @@ class TestSalesTeam(ERPNextTestSuite):
 		doc.sales_team[0].sales_person = self.make_person(is_group=1).name
 		with self.assertRaises(frappe.ValidationError):
 			doc.save()
+
+	def test_group_sales_person_with_employee_is_allowed(self):
+		head = self.make_person(is_group=1)
+		head.employee = make_employee("sales-head@example.com", company="_Test Company")
+		head.save()
+
+		doc = self.make_transaction()
+		doc.sales_team[0].sales_person = head.name
+		doc.save()
+		self.assertEqual(doc.sales_team[0].sales_person, head.name)
+
+		def search(name):
+			return [row[0] for row in sales_person_query("Sales Person", name, "name", 0, 20)]
+
+		self.assertEqual(search(head.name), [head.name])
+		self.assertEqual(search(self.make_person(is_group=1).name), [])
 
 	def test_duplicate_sales_person_is_rejected(self):
 		doc = self.make_transaction()
