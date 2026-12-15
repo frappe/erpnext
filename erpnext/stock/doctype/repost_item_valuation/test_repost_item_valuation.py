@@ -1417,6 +1417,7 @@ class TestRepostItemValuation(ERPNextTestSuite, StockTestMixin):
 				"content": "test",
 				"attached_to_doctype": riv.doctype,
 				"attached_to_name": riv.name,
+				"attached_to_field": "reposting_data_file",
 			}
 		).insert(ignore_permissions=True)
 		riv.db_set("reposting_data_file", attached.file_url)
@@ -1425,6 +1426,60 @@ class TestRepostItemValuation(ERPNextTestSuite, StockTestMixin):
 
 		self.assertFalse(frappe.db.exists("File", attached.name))
 		self.assertIsNone(frappe.db.get_value("Repost Item Valuation", riv.name, "reposting_data_file"))
+
+	def test_rolled_back_checkpoint_keeps_the_saved_reposting_data(self):
+		from erpnext.stock.doctype.repost_item_valuation.repost_item_valuation import remove_attached_file
+		from erpnext.stock.stock_ledger import get_reposting_data
+
+		item_code = make_item(properties={"is_stock_item": 1}).name
+		repost = self.make_queued_item_repost(item_code, add_days(today(), -5))
+		item_wh = (item_code, "_Test Warehouse - _TC")
+
+		def save_checkpoint(vouchers, resume_from):
+			stock_ledger.update_args_in_repost_item_valuation(
+				repost, 0, [], set(vouchers), {item_wh: {"posting_datetime": resume_from}}
+			)
+
+		def get_saved_resume_point():
+			repost.reload()
+			data = get_reposting_data(repost.reposting_data_file)
+			return data.item_wh_wise_last_posted_sle[str(item_wh)]["posting_datetime"]
+
+		save_checkpoint([("Stock Entry", "Steel Sheet Receipt")], "2026-01-01 00:00:00")
+		frappe.db.savepoint("checkpoint")
+		save_checkpoint([("Stock Entry", "Steel Sheet Issue")], "2026-02-01 00:00:00")
+		frappe.db.rollback(save_point="checkpoint")
+
+		self.assertEqual(get_saved_resume_point(), "2026-01-01 00:00:00")
+		self.assertEqual(
+			get_reposting_data(repost.reposting_data_file).repost_affected_transaction,
+			[["Stock Entry", "Steel Sheet Receipt"]],
+		)
+
+		save_checkpoint([("Stock Entry", "Steel Sheet Issue")], "2026-03-01 00:00:00")
+
+		self.assertEqual(get_saved_resume_point(), "2026-03-01 00:00:00")
+		data_files = {
+			"attached_to_doctype": repost.doctype,
+			"attached_to_name": repost.name,
+			"attached_to_field": "reposting_data_file",
+		}
+		self.assertEqual(frappe.db.count("File", data_files), 2)
+
+		user_file = frappe.get_doc(
+			{
+				"doctype": "File",
+				"file_name": "repost-notes.txt",
+				"attached_to_doctype": repost.doctype,
+				"attached_to_name": repost.name,
+				"content": "Steel Sheet count checked",
+				"is_private": 1,
+			}
+		).insert()
+
+		remove_attached_file(repost.name)
+		self.assertEqual(frappe.db.count("File", data_files), 0)
+		self.assertTrue(frappe.db.exists("File", user_file.name))
 
 	@ERPNextTestSuite.change_settings(
 		"Stock Reposting Settings",
