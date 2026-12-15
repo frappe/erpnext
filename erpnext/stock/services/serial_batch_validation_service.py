@@ -211,8 +211,8 @@ class SerialBatchValidationService:
 		if self.doc.doctype not in ["Delivery Note", "Sales Invoice", "Stock Entry", "Stock Reconciliation"]:
 			return
 
-		outward_keys = self.get_outward_batch_keys()
-		if not outward_keys:
+		outward_rows = self.get_outward_batch_rows()
+		if not outward_rows:
 			return
 
 		reference_fields = {
@@ -221,17 +221,28 @@ class SerialBatchValidationService:
 			"Stock Entry": ["work_order", "subcontracting_inward_order"],
 		}.get(self.doc.doctype, [])
 
-		items = self.doc.items
 		if self.doc.doctype == "Stock Entry":
-			items = [self.doc]
+			doc_vouchers = {self.doc.get(field) for field in reference_fields if self.doc.get(field)}
+			own_vouchers = dict.fromkeys(outward_rows, doc_vouchers)
+		else:
+			row_vouchers = {
+				item.name: {item.get(field) for field in reference_fields if item.get(field)}
+				for item in self.doc.items
+			}
+			for packed_item in self.doc.get("packed_items") or []:
+				row_vouchers[packed_item.name] = row_vouchers.get(packed_item.parent_detail_docname, set())
 
-		own_vouchers = {item.get(field) for item in items for field in reference_fields if item.get(field)}
+			# a reservation is the voucher's own only where every row taking the batch is of that order
+			own_vouchers = {
+				key: set.intersection(*(row_vouchers.get(row_name, set()) for row_name in row_names))
+				for key, row_names in outward_rows.items()
+			}
 
 		outstanding_qty = defaultdict(float)
 		reservations = defaultdict(list)
-		for row in self.get_reserved_batches([batch_no for batch_no, warehouse in outward_keys]):
+		for row in self.get_reserved_batches([batch_no for batch_no, warehouse in outward_rows]):
 			key = (row.batch_no, row.warehouse)
-			if row.voucher_no in own_vouchers or key not in outward_keys:
+			if key not in outward_rows or row.voucher_no in own_vouchers[key]:
 				continue
 
 			outstanding = flt(row.qty) - flt(row.delivered_qty)
@@ -272,27 +283,36 @@ class SerialBatchValidationService:
 				title=_("Reserved Batch Conflict"),
 			)
 
-	def get_outward_batch_keys(self):
-		"""(batch, warehouse) pairs the voucher reduces, net of its inward entries."""
+	def get_outward_batch_rows(self):
+		"""Rows taking each (batch, warehouse) pair the voucher reduces, net of its inward entries."""
 		# Through the bundle: Serial and Batch Entry has no index on voucher_no.
 		bundle = frappe.qb.DocType("Serial and Batch Bundle")
 		entry = frappe.qb.DocType("Serial and Batch Entry")
 
-		return set(
+		entries = (
 			frappe.qb.from_(bundle)
 			.join(entry)
 			.on((entry.parent == bundle.name) & (entry.parenttype == "Serial and Batch Bundle"))
-			.select(entry.batch_no, entry.warehouse)
+			.select(entry.batch_no, entry.warehouse, bundle.voucher_detail_no, Sum(entry.qty).as_("qty"))
 			.where(
 				(bundle.voucher_type == self.doc.doctype)
 				& (bundle.voucher_no == self.doc.name)
 				& (bundle.docstatus == 1)
 				& (entry.batch_no != "")
 			)
-			.groupby(entry.batch_no, entry.warehouse)
-			.having(Sum(entry.qty) < 0)
-			.run()
-		)
+			.groupby(entry.batch_no, entry.warehouse, bundle.voucher_detail_no)
+		).run(as_dict=True)
+
+		net_qty = defaultdict(float)
+		outward_rows = defaultdict(set)
+		for row in entries:
+			key = (row.batch_no, row.warehouse)
+			net_qty[key] += flt(row.qty)
+			if flt(row.qty) < 0:
+				outward_rows[key].add(row.voucher_detail_no)
+
+		precision = frappe.get_precision("Serial and Batch Entry", "qty")
+		return {key: outward_rows[key] for key, qty in net_qty.items() if flt(qty, precision) < 0}
 
 	def get_reserved_batches(self, batches):
 		doctype = frappe.qb.DocType("Stock Reservation Entry")
