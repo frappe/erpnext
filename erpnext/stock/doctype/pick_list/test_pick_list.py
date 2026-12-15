@@ -2331,6 +2331,8 @@ class TestPickList(ERPNextTestSuite):
 		self.assertEqual(sum(row.holding_qty for row in get_pick_list_holders([item])), 10)
 
 	def test_partly_delivered_split_pick_keeps_its_holds(self):
+		from erpnext.stock.doctype.pick_list.pick_list import get_pick_list_holders
+
 		warehouse, other_warehouse, third_warehouse = (
 			"_Test Warehouse - _TC",
 			"_Test Warehouse 1 - _TC",
@@ -2354,6 +2356,12 @@ class TestPickList(ERPNextTestSuite):
 		deliver_from_warehouse(split_order, 10, warehouse)
 		deliver_from_warehouse(other_order, 5, third_warehouse)
 
+		split_holds = {
+			row.warehouse: row.holding_qty
+			for row in get_pick_list_holders([item])
+			if row.pick_list == split_pick.name
+		}
+		self.assertEqual(split_holds, {warehouse: 10, other_warehouse: 10})
 		# both orders still need 25 of the 30 left in the first two warehouses
 		next_order = make_sales_order(item_code=item, warehouse=warehouse, qty=10, rate=100)
 		self.assertLessEqual(sum(row.stock_qty for row in create_pick_list(next_order.name).locations), 5)
@@ -2404,6 +2412,7 @@ class TestPickList(ERPNextTestSuite):
 	@ERPNextTestSuite.change_settings("Stock Settings", {"use_serial_batch_fields": 1})
 	def test_reduced_hold_keeps_its_picked_serials_away_from_other_picks(self):
 		from erpnext.selling.doctype.sales_order.mapper import make_delivery_note
+		from erpnext.stock.doctype.pick_list.pick_list import get_pick_list_holders
 		from erpnext.stock.doctype.serial_and_batch_bundle.test_serial_and_batch_bundle import (
 			get_serial_numbers_from_bundle,
 		)
@@ -2441,6 +2450,10 @@ class TestPickList(ERPNextTestSuite):
 		delivery_note.submit()
 
 		# the second pick list now holds no qty, but may still deliver its picked serials
+		self.assertEqual(
+			{row.pick_list: row.holding_qty for row in get_pick_list_holders([item])},
+			{first_pick.name: 10, second_pick.name: 0},
+		)
 		next_order = make_sales_order(item_code=item, warehouse=warehouse, qty=20, rate=100)
 		next_pick = create_pick_list(next_order.name)
 		self.assertFalse(picked & {sn for row in next_pick.locations for sn in get_serial_nos(row.serial_no)})
