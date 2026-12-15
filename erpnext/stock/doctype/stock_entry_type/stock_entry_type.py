@@ -179,7 +179,7 @@ class ManufactureEntry:
 		return min(flt(self.for_quantity) / for_quantity, 1)
 
 	def parse_available_serial_batches(self, item_dict, available_serial_batches):
-		key = (item_dict.item_code, item_dict.from_warehouse)
+		key = (item_dict.item_code, item_dict.s_warehouse)
 		if key not in available_serial_batches:
 			return [], {}
 
@@ -200,6 +200,8 @@ class ManufactureEntry:
 			for batch_no, batch_qty in _avl_dict.batches.items():
 				if qty <= 0:
 					break
+				if batch_qty <= 0:
+					continue
 				if batch_qty <= qty:
 					batches[batch_no] = batch_qty
 					qty -= batch_qty
@@ -220,7 +222,7 @@ class ManufactureEntry:
 			sabb = SerialBatchCreation(
 				{
 					"item_code": item_dict.item_code,
-					"warehouse": item_dict.from_warehouse,
+					"warehouse": item_dict.s_warehouse,
 					"posting_datetime": get_combine_datetime(
 						self.stock_entry.posting_date, self.stock_entry.posting_time
 					),
@@ -239,11 +241,22 @@ class ManufactureEntry:
 	def get_stock_entry_data(self):
 		stock_entry = frappe.qb.DocType("Stock Entry")
 		stock_entry_detail = frappe.qb.DocType("Stock Entry Detail")
+		ledger = frappe.qb.DocType("Stock Ledger Entry")
 
+		# Use the outward ledger row created on submission to order each detail once.
 		return (
 			frappe.qb.from_(stock_entry)
 			.inner_join(stock_entry_detail)
 			.on(stock_entry.name == stock_entry_detail.parent)
+			.inner_join(ledger)
+			.on(
+				(ledger.voucher_type == "Stock Entry")
+				& (ledger.voucher_no == stock_entry.name)
+				& (ledger.voucher_detail_no == stock_entry_detail.name)
+				& (ledger.warehouse == stock_entry_detail.s_warehouse)
+				& (ledger.actual_qty < 0)
+				& (ledger.is_cancelled == 0)
+			)
 			.select(
 				stock_entry_detail.item_code,
 				stock_entry_detail.qty,
@@ -251,14 +264,23 @@ class ManufactureEntry:
 				stock_entry_detail.s_warehouse,
 				stock_entry_detail.t_warehouse,
 				stock_entry.purpose,
+				stock_entry.is_return,
 			)
 			.where(
 				(stock_entry.job_card == self.job_card)
 				& (stock_entry_detail.serial_and_batch_bundle.isnotnull())
 				& (stock_entry.docstatus == 1)
-				& (stock_entry.purpose.isin(["Material Transfer for Manufacture", "Manufacture"]))
+				& (
+					stock_entry.purpose.isin(
+						[
+							"Material Transfer for Manufacture",
+							"Manufacture",
+							"Material Consumption for Manufacture",
+						]
+					)
+				)
 			)
-			.orderby(stock_entry.posting_date, stock_entry.posting_time)
+			.orderby(stock_entry.posting_date, stock_entry.posting_time, ledger.creation, ledger.name)
 		).run(as_dict=True)
 
 	def get_transferred_serial_batches(self):
@@ -267,9 +289,11 @@ class ManufactureEntry:
 		stock_entry_data = self.get_stock_entry_data()
 
 		for row in stock_entry_data:
-			warehouse = (
-				row.t_warehouse if row.purpose == "Material Transfer for Manufacture" else row.s_warehouse
-			)
+			transfer_to_wip = row.purpose == "Material Transfer for Manufacture" and not row.is_return
+			warehouse = row.t_warehouse if transfer_to_wip else row.s_warehouse
+			if not warehouse:
+				continue
+
 			key = (row.item_code, warehouse)
 			if key not in available_serial_batches:
 				available_serial_batches[key] = frappe._dict(
@@ -281,21 +305,25 @@ class ManufactureEntry:
 
 			_avl_dict = available_serial_batches[key]
 
+<<<<<<< HEAD
 			sabb_data = frappe.get_all(
 				"Serial and Batch Entry",
 				filters={"parent": row.serial_and_batch_bundle},
 				fields=["serial_no", "batch_no", "qty"],
 			)
 			for entry in sabb_data:
+=======
+			for entry in entries_by_bundle.get(row.serial_and_batch_bundle, []):
+				# Bundles record outward quantities from the source, including transfers into WIP.
+				qty = -flt(entry.qty) if transfer_to_wip else flt(entry.qty)
+>>>>>>> abf6607 (fix(stock): read transferred serial and batch bundles from s_warehouse)
 				if entry.serial_no:
-					if entry.qty > 0:
+					if qty > 0:
 						_avl_dict.serial_nos.append(entry.serial_no)
-					else:
+					elif entry.serial_no in _avl_dict.serial_nos:
 						_avl_dict.serial_nos.remove(entry.serial_no)
 				if entry.batch_no:
-					_avl_dict.batches[entry.batch_no] += flt(entry.qty) * (
-						-1 if row.purpose == "Material Transfer for Manufacture" else 1
-					)
+					_avl_dict.batches[entry.batch_no] += qty
 
 		return available_serial_batches
 
@@ -358,4 +386,24 @@ class ManufactureEntry:
 			"is_finished_item": 1,
 		}
 
+<<<<<<< HEAD
 		self.stock_entry.add_to_stock_entry_detail({self.production_item: args}, bom_no=self.bom_no)
+=======
+		self.stock_entry.append("items", args)
+
+
+def get_entries_by_bundle(bundles):
+	entries_by_bundle = {}
+	if not bundles:
+		return entries_by_bundle
+
+	for entry in frappe.get_all(
+		"Serial and Batch Entry",
+		filters={"parent": ("in", bundles)},
+		fields=["parent", "serial_no", "batch_no", "qty"],
+		order_by="idx",
+	):
+		entries_by_bundle.setdefault(entry.parent, []).append(entry)
+
+	return entries_by_bundle
+>>>>>>> abf6607 (fix(stock): read transferred serial and batch bundles from s_warehouse)
