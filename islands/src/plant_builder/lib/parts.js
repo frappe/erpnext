@@ -98,5 +98,9 @@ export function removePart(doc, part) {
 
 	childrenOf(doc.items, part.node_id).forEach((child) => removePart(doc, child));
 	stagesOf(doc.operations, part.node_id).forEach((stage) => removeStage(doc, stage));
+	const secondaryItems = doc.secondary_items || [];
+	for (const row of secondaryItems.filter((row) => num(row.bom_node_id) === part.node_id)) {
+		secondaryItems.splice(secondaryItems.indexOf(row), 1);
+	}
 	doc.items.splice(doc.items.indexOf(part), 1);
 }

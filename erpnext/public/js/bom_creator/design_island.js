@@ -36,6 +36,7 @@ export class DesignIsland {
 			items: this.is_process ? [] : this.get_rows("items"),
 			operations: this.get_rows("operations"),
 			materials: this.is_process ? this.get_rows("materials") : [],
+			secondary_items: this.get_rows("secondary_items"),
 		};
 		return {
 			design: JSON.parse(JSON.stringify(design)),
@@ -61,7 +62,9 @@ export class DesignIsland {
 	}
 
 	get_tables() {
-		return this.is_process ? ["operations", "materials"] : ["items", "operations"];
+		return this.is_process
+			? ["operations", "materials", "secondary_items"]
+			: ["items", "operations", "secondary_items"];
 	}
 
 	get_rows(table) {
