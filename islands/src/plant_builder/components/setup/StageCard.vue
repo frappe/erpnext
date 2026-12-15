@@ -68,6 +68,11 @@ const runsWithOptions = computed(() => [
 	...(runsWith.value ? [{ label: __("No other operation"), value: "" }] : []),
 ]);
 const finishedGood = computed(() => props.data.item || {});
+const weightLoss = computed(() => {
+	const loss = props.data.weight_losses?.[props.stage.operation_id];
+	if (!loss) return __("Share of the weight that comes out");
+	return __("Loses {0} {1} per batch", [fmt(loss), finishedGood.value.weight_uom || ""]);
+});
 const setRunsWithStage = (value) => setRunsWith(props.doc, props.index, value ? Number(value) - 1 : null);
 </script>
 
@@ -169,7 +174,7 @@ const setRunsWithStage = (value) => setRunsWith(props.doc, props.index, value ? 
 						variant="outline"
 						:label="__('Yield (%)')"
 						:disabled="readOnly"
-						:description="__('Share of the weight that comes out')"
+						:description="weightLoss"
 					/>
 				</div>
 			</template>

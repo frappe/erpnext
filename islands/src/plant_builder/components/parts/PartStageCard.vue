@@ -19,7 +19,7 @@ const props = defineProps({
 	host: Object,
 	currency: String,
 });
-const emit = defineEmits(["open"]);
+const emit = defineEmits(["open", "level"]);
 const readOnly = inject(READ_ONLY, ref(false));
 
 const isLast = computed(() => props.index === props.count - 1);
@@ -133,6 +133,7 @@ const setSubcontracted = (value) =>
 				:host="host"
 				:currency="currency"
 				@open="emit('open', $event)"
+				@level="emit('level', $event)"
 			/>
 		</div>
 	</div>

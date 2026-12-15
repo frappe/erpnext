@@ -1,5 +1,6 @@
 import { num } from "./format";
 import { isPackingModel } from "./machines";
+import { SECONDARY_FIELDS, scaleSecondaryItems } from "./secondary";
 
 const OPERATION_FIELDS = [
 	"name",
@@ -45,6 +46,7 @@ export function fromDesign(design, typeModels = {}) {
 		packing_materials: rows
 			.filter((row) => row.operation_id === packingId)
 			.map((row) => ({ name: row.name, item_code: row.item_code, qty_per_unit: num(row.qty) })),
+		secondary_items: scaleSecondaryItems(design.secondary_items || [], batch),
 	};
 }
 
@@ -73,17 +75,35 @@ export function toDesign(doc) {
 			storage: "Tank",
 		})),
 	];
-	return { operations, materials: materials.map((row) => pick(row, MATERIAL_FIELDS)) };
+	return {
+		operations,
+		materials: materials.map((row) => pick(row, MATERIAL_FIELDS)),
+		secondary_items: scaleSecondaryItems(doc.secondary_items, 1 / batch).map((row) =>
+			pick(row, SECONDARY_FIELDS)
+		),
+	};
 }
 
 export function designRows(design) {
 	return {
 		operations: (design.operations || []).map((row) => pick(row, OPERATION_FIELDS)),
 		materials: (design.materials || []).map((row) => pick(row, MATERIAL_FIELDS)),
+		secondary_items: (design.secondary_items || []).map((row) => pick(row, SECONDARY_FIELDS)),
 	};
 }
 
-const NUMBERS = ["operation_id", "time_in_mins", "yield_percentage", "sequence_id", "qty", "is_balance_item"];
+const NUMBERS = [
+	"operation_id",
+	"time_in_mins",
+	"yield_percentage",
+	"sequence_id",
+	"qty",
+	"is_balance_item",
+	"bom_node_id",
+	"cost",
+	"cost_allocation_per",
+	"process_loss_per",
+];
 
 export const rowsKey = (rows) =>
 	JSON.stringify(rows, (key, value) =>
