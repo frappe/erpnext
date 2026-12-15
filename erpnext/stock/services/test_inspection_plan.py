@@ -410,14 +410,13 @@ class TestInspectionEnforcement(ERPNextTestSuite):
 class TestMakeInspectionButton(ERPNextTestSuite):
 	def test_all_items_offered_with_required_marking(self):
 		triggered = make_test_item()
-		make_quality_trigger(item_code=triggered.name)  # Purchase Receipt
+		make_quality_trigger(item_code=triggered.name, events=[receipt_event("Block")])
 		plain = make_test_item()
+		entry = draft_receipt(triggered.name, plain.name)
 
-		# every item is offered (ad-hoc inspection is allowed); the trigger marks
+		# every item is offered (ad-hoc inspection is allowed); the plan marks
 		# which ones inspection is required for
-		result = check_item_quality_inspection(
-			"Purchase Receipt", 0, [{"item_code": triggered.name}, {"item_code": plain.name}]
-		)
+		result = offer(entry)
 		required = {item["item_code"]: item["inspection_required"] for item in result}
 		self.assertEqual(required, {triggered.name: True, plain.name: False})
 
@@ -425,22 +424,24 @@ class TestMakeInspectionButton(ERPNextTestSuite):
 		item = make_test_item()
 		make_quality_trigger(item_code=item.name)  # Purchase Receipt only
 
-		# offered on a Delivery Note for ad-hoc use, but not required there
-		result = check_item_quality_inspection("Delivery Note", 0, [{"item_code": item.name}])
-		self.assertFalse(result[0]["inspection_required"])
+		# offered on a Stock Entry for ad-hoc use, but not required there
+		self.assertFalse(offer(draft_receipt(item.name))[0]["inspection_required"])
+
+	def test_quarantine_row_is_inspected_on_its_lot(self):
+		item = make_test_item()
+		from erpnext.stock.services.test_quality_quarantine import make_qc_warehouse, quarantine_store
+
+		make_quality_trigger(item_code=item.name, events=[receipt_event("Quarantine")])
+		store = quarantine_store(make_qc_warehouse("_Test QC Dialog WH"))
+
+		offered = offer(draft_receipt(item.name, warehouse=store))[0]
+		self.assertFalse(offered["inspection_required"])
+		self.assertTrue(offered["inspected_on_lot"])
 
 	def test_stale_client_inspection_link_is_refreshed_from_the_database(self):
-		from erpnext.stock.doctype.stock_entry.stock_entry_utils import make_stock_entry
-
 		item = make_test_item()
-		make_quality_trigger(
-			item_code=item.name,
-			events=[{"document_type": "Stock Entry", "direction": "Inbound", "action": "Block"}],
-		)
-
-		entry = make_stock_entry(
-			item_code=item.name, qty=1, to_warehouse=REAL_WH, purpose="Material Receipt", do_not_submit=True
-		)
+		make_quality_trigger(item_code=item.name, events=[receipt_event("Block")])
+		entry = draft_receipt(item.name)
 
 		# the browser still carries a link to an inspection cancelled meanwhile;
 		# the database row has none, so the item must be offered again
@@ -449,49 +450,97 @@ class TestMakeInspectionButton(ERPNextTestSuite):
 			"name": entry.items[0].name,
 			"quality_inspection": "MAT-QA-STALE",
 		}
-		offered = check_item_quality_inspection("Stock Entry", 0, [stale_row])
+		offered = check_item_quality_inspection("Stock Entry", 0, [stale_row], entry.name)
 		self.assertEqual(len(offered), 1)
 		self.assertFalse(offered[0]["quality_inspection"])
 
 	def test_sample_size_computed_from_the_trigger(self):
 		# 10% of the quantity, rounded up
 		percent_item = make_test_item()
-		make_quality_trigger(item_code=percent_item.name, sample_size=10, sample_size_is_percentage=1)
-		offered = check_item_quality_inspection(
-			"Purchase Receipt", 0, [{"item_code": percent_item.name, "qty": 55}]
+		make_quality_trigger(
+			item_code=percent_item.name,
+			sample_size=10,
+			sample_size_is_percentage=1,
+			events=[receipt_event("Block")],
 		)
-		self.assertEqual(offered[0]["sample_quantity"], 6)  # ceil(5.5)
+		self.assertEqual(offer(draft_receipt(percent_item.name, qty=55))[0]["sample_quantity"], 6)
 
 		# a fixed sample is capped at the quantity on hand
 		fixed_item = make_test_item()
-		make_quality_trigger(item_code=fixed_item.name, sample_size=100)
-		offered = check_item_quality_inspection(
-			"Purchase Receipt", 0, [{"item_code": fixed_item.name, "qty": 5}]
-		)
-		self.assertEqual(offered[0]["sample_quantity"], 5)
+		make_quality_trigger(item_code=fixed_item.name, sample_size=100, events=[receipt_event("Block")])
+		self.assertEqual(offer(draft_receipt(fixed_item.name, qty=5))[0]["sample_quantity"], 5)
 
-	def test_offered_return_rows_use_physical_quantities(self):
+	def test_offered_negative_rows_use_physical_quantities(self):
 		item = make_test_item()
 		make_quality_trigger(
-			item_code=item.name,
-			sample_size=20,
-			sample_size_is_percentage=1,
-			events=[{"document_type": "Delivery Note", "direction": "Inbound", "action": "Block"}],
+			item_code=item.name, sample_size=20, sample_size_is_percentage=1, events=[receipt_event("Block")]
 		)
+		entry = draft_receipt(item.name)
 
-		# a customer return row carries -5; inspection thinks in physical units
-		offered = check_item_quality_inspection("Delivery Note", 0, [{"item_code": item.name, "qty": -5}])
+		# a return row carries -5; inspection thinks in physical units
+		row = {"item_code": item.name, "name": entry.items[0].name, "qty": -5}
+		offered = check_item_quality_inspection("Stock Entry", 0, [row], entry.name)
 		self.assertEqual(offered[0]["qty"], 5)
 		self.assertEqual(offered[0]["sample_quantity"], 1)  # ceil(20% of 5)
 
 	def test_offered_items_carry_their_inspection_basis(self):
-		from erpnext.stock.services.inspection_plan import get_inspection_basis
+		item = make_test_item()
+		make_quality_trigger(
+			item_code=item.name, inspection_basis="Each Quantity", events=[receipt_event("Block")]
+		)
+		plain = make_test_item()
+
+		offered = {row["item_code"]: row for row in offer(draft_receipt(item.name, plain.name))}
+		self.assertEqual(offered[item.name]["inspection_basis"], "Each Quantity")
+		# no point on the row falls back to a sample inspection
+		self.assertEqual(offered[plain.name]["inspection_basis"], "Sample")
+
+	def test_inspection_basis_comes_from_the_rows_point(self):
+		from erpnext.stock.doctype.quality_inspection.quality_inspection import QualityInspection
 
 		item = make_test_item()
-		make_quality_trigger(item_code=item.name, inspection_basis="Each Quantity")
+		make_quality_trigger(
+			item_code=item.name, inspection_basis="Each Quantity", events=[receipt_event("Block")]
+		)
+		entry = draft_receipt(item.name)
 
-		self.assertEqual(get_inspection_basis(item.name, "Purchase Receipt"), "Each Quantity")
-		offered = check_item_quality_inspection("Purchase Receipt", 0, [{"item_code": item.name}])
-		self.assertEqual(offered[0]["inspection_basis"], "Each Quantity")
-		# no trigger for the doctype falls back to a sample inspection
-		self.assertEqual(get_inspection_basis(item.name, "Delivery Note"), "Sample")
+		def basis(**fields):
+			inspection = frappe.new_doc("Quality Inspection")
+			inspection.update(
+				{
+					"reference_type": "Stock Entry",
+					"reference_name": entry.name,
+					"item_code": item.name,
+					**fields,
+				}
+			)
+			QualityInspection.set_inspection_basis_from_lot(inspection)
+			return inspection.inspection_basis
+
+		self.assertEqual(basis(child_row_reference=entry.items[0].name), "Each Quantity")
+		# without a row there is no point to answer, so a sample is the deliberate default
+		self.assertEqual(basis(), "Sample")
+
+
+def receipt_event(action):
+	return {
+		"document_type": "Stock Entry",
+		"stock_entry_type": "Material Receipt",
+		"direction": "Inbound",
+		"action": action,
+	}
+
+
+def draft_receipt(*item_codes, qty=5, warehouse=REAL_WH):
+	entry = frappe.new_doc("Stock Entry")
+	entry.purpose = entry.stock_entry_type = "Material Receipt"
+	entry.company = "_Test Company"
+	for item_code in item_codes:
+		entry.append(
+			"items", {"item_code": item_code, "qty": qty, "t_warehouse": warehouse, "basic_rate": 100}
+		)
+	return entry.insert()
+
+
+def offer(entry):
+	return check_item_quality_inspection("Stock Entry", 0, [row.as_dict() for row in entry.items], entry.name)
