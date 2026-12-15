@@ -294,7 +294,7 @@ export function useRun(workOrder) {
 
 	const previewOf = (stage) => local.preview[stage.idx];
 	const plannedOf = (stage, row) => previewOf(stage)?.items[row.name]?.planned_qty ?? row.required_qty;
-	const usedOf = (stage, row) => previewOf(stage)?.items[row.name]?.qty ?? row.transferred_qty;
+	const usedOf = (stage, row) => previewOf(stage)?.items[row.name]?.qty ?? row.held_qty;
 	const isOff = (stage, row) => !!previewOf(stage)?.items[row.name]?.is_off;
 	const isPreviewing = (stage) => !!local.pending[stage.idx];
 

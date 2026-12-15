@@ -129,7 +129,11 @@ class PlantRunState:
 	def get_stage_items(self, idx, card):
 		inputs = {(row.item_code, row.warehouse): row for row in self.flow.get_inputs(idx)}
 		rows = card.materials if card else self.get_planned_rows(idx)
-		return [self.get_item(row, inputs.get((row.item_code, row.source_warehouse))) for row in rows]
+		skips_transfer = bool(card and card.skip_material_transfer)
+		return [
+			self.get_item(row, inputs.get((row.item_code, row.source_warehouse)), skips_transfer)
+			for row in rows
+		]
 
 	def get_planned_rows(self, idx):
 		return [
@@ -138,7 +142,7 @@ class PlantRunState:
 			if row.operation_row_id == idx
 		]
 
-	def get_item(self, row, source):
+	def get_item(self, row, source, skips_transfer=False):
 		return frappe._dict(
 			name=row.name,
 			item_code=row.item_code,
@@ -147,6 +151,8 @@ class PlantRunState:
 			source_warehouse=row.source_warehouse,
 			required_qty=flt(row.required_qty),
 			transferred_qty=flt(row.get("transferred_qty")),
+			# a card that skips the transfer takes its materials from their source when it makes the output
+			held_qty=flt(row.required_qty) if skips_transfer else flt(row.get("transferred_qty")),
 			is_input=bool(source),
 			waiting_qty=source.waiting_qty if source else 0,
 			source_stage=source.stage_name if source else None,
