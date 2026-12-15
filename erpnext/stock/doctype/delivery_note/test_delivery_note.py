@@ -6685,6 +6685,55 @@ class TestDeliveryNote(ERPNextTestSuite):
 		)
 		self.assertFalse(to_bill)
 
+	def test_sibling_returns_share_settlement_reads(self):
+		"""Invoicing one delivery refreshes the returns of its siblings without reading the
+		settlement data again for each return."""
+		from erpnext.stock.doctype.delivery_note.mapper import make_sales_return
+
+		so = make_sales_order(qty=50)
+		returns = []
+
+		def deliver_with_return():
+			delivery_note = create_dn_against_so(so.name, delivered_qty=5)
+			sales_return = make_sales_return(delivery_note.name)
+			sales_return.items[0].qty = -1
+			sales_return.submit()
+			returns.append(sales_return)
+			return delivery_note
+
+		first_delivery = deliver_with_return()
+		deliver_with_return()
+		invoice = make_sales_invoice(first_delivery.name)
+		self.assertEqual(invoice.items[0].qty, 4)
+		invoice.submit()
+
+		def count_invoice_reads():
+			invoice_reads = []
+			sql = frappe.db.__class__.sql
+
+			def record(db, *args, **kwargs):
+				result = sql(db, *args, **kwargs)
+				# No quotes: MariaDB quotes with backticks, PostgreSQL with double quotes.
+				if "tabSales Invoice Item" in str(db.last_query):
+					invoice_reads.append(db.last_query)
+				return result
+
+			with patch.object(frappe.db.__class__, "sql", autospec=True, side_effect=record):
+				invoice.update_billing_status_in_dn()
+			return len(invoice_reads)
+
+		reads_with_two_returns = count_invoice_reads()
+		deliver_with_return()
+		deliver_with_return()
+		reads_with_four_returns = count_invoice_reads()
+		self.assertGreater(reads_with_two_returns, 0)
+
+		# Each extra return reads only its own invoiced qty. Settlement data is read once for all.
+		self.assertLessEqual(reads_with_four_returns - reads_with_two_returns, 2)
+
+		per_billed = [frappe.db.get_value("Delivery Note", r.name, "per_billed") for r in returns]
+		self.assertEqual(per_billed, [100, 0, 0, 0])
+
 	def test_inter_company_receipt_converts_returned_stock_qty(self):
 		from erpnext.stock.doctype.delivery_note.mapper import (
 			make_inter_company_purchase_receipt,

@@ -486,7 +486,7 @@ class StockController(AccountsController):
 			validate_warehouse_company(w, self.company)
 			is_group_warehouse(w)
 
-	def update_billing_percentage(self, update_modified=True):
+	def update_billing_percentage(self, update_modified=True, settled_return_qty=None):
 		args = {
 			"target_dt": self.doctype + " Item",
 			"target_parent_dt": self.doctype,
@@ -498,7 +498,7 @@ class StockController(AccountsController):
 
 		if self.doctype == "Delivery Note":
 			# Bill by amount, falling back to qty when the invoiced amount is short (e.g. rate drop).
-			args["billing_percentage"] = self.get_delivery_note_billing_percentage()
+			args["billing_percentage"] = self.get_delivery_note_billing_percentage(settled_return_qty)
 		elif self.doctype == "Purchase Order" and is_billed_by_qty():
 			from erpnext.buying.doctype.purchase_order.services.status import StatusService
 
@@ -506,10 +506,10 @@ class StockController(AccountsController):
 
 		self._update_percent_field(args, update_modified)
 
-	def get_delivery_note_billing_percentage(self):
+	def get_delivery_note_billing_percentage(self, settled_return_qty=None):
 		from erpnext.stock.doctype.delivery_note.services.billing_status import get_returned_qty_in_row_uom
 
-		invoiced_qty_map = self.get_invoiced_qty_map()
+		invoiced_qty_map = self.get_invoiced_qty_map(settled_return_qty)
 
 		# Read fresh values; billed_amt is set on the rows just before this runs.
 		items = frappe.get_all(
@@ -565,13 +565,15 @@ class StockController(AccountsController):
 
 		return round(total_billed / total_ref * 100, 6) if total_ref else 0
 
-	def get_invoiced_qty_map(self):
+	def get_invoiced_qty_map(self, settled_return_qty=None):
+		"""Pass `settled_return_qty` from `get_settled_return_qty` to reuse it between returns."""
 		from erpnext.stock.doctype.delivery_note.services.billing_status import (
 			get_invoiced_qty_of_rows,
 			get_settled_return_qty,
 		)
 
-		so_details = {item.so_detail for item in self.items if item.so_detail}
+		# Billing against the Sales Order goes to delivery rows, never to return rows.
+		so_details = set() if self.is_return else {item.so_detail for item in self.items if item.so_detail}
 		qty_map = get_invoiced_qty_of_rows(self.name, so_details)
 
 		# A row delivered against a Sales Invoice is invoiced in full.
@@ -581,7 +583,9 @@ class StockController(AccountsController):
 
 		# A return deducted on the original's invoice counts as credited.
 		if self.is_return and self.return_against:
-			for row, qty in get_settled_return_qty(self.return_against).items():
+			if settled_return_qty is None:
+				settled_return_qty = get_settled_return_qty(self.return_against)
+			for row, qty in settled_return_qty.items():
 				qty_map[row] = qty_map.get(row, 0) - qty
 
 		return qty_map
