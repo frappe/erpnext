@@ -192,9 +192,10 @@ class Project(Document):
 		return date
 
 	def dependency_mapping(self, template_tasks, project_tasks):
+		# Set every parent first, so saving a dependency never moves the task's own group.
 		for template_task, project_task in zip(template_tasks, project_tasks, strict=True):
-			# Set the parent first, so saving the dependencies does not move the task's own group.
 			self.check_for_parent_tasks(template_task, project_task, project_tasks)
+		for template_task, project_task in zip(template_tasks, project_tasks, strict=True):
 			self.check_depends_on_value(template_task, project_task, project_tasks)
 
 	def reschedule_tasks_moved_by_holidays(self, template_tasks, project_tasks):
@@ -213,16 +214,19 @@ class Project(Document):
 		self.total_consumed_material_cost = ProjectCostQueries(self.name).material_cost()
 
 	def check_depends_on_value(self, template_task, project_task, project_tasks):
-		if template_task.get("depends_on") and not project_task.get("depends_on"):
-			project_template_map = {pt.template_task: pt for pt in project_tasks}
+		if not template_task.get("depends_on"):
+			return
 
-			for child_task in template_task.get("depends_on"):
-				if project_template_map and project_template_map.get(child_task.task):
-					project_task.reload()  # reload, as it might have been updated in the previous iteration
-					project_task.append(
-						"depends_on", {"task": project_template_map.get(child_task.task).name}
-					)
-					project_task.save()
+		project_template_map = {pt.template_task: pt.name for pt in project_tasks}
+		project_task.reload()  # its children have already added themselves to its depends on
+		existing_tasks = {row.task for row in project_task.depends_on}
+		for row in template_task.depends_on:
+			task = project_template_map.get(row.task)
+			if task and task not in existing_tasks:
+				project_task.append("depends_on", {"task": task})
+
+		if len(project_task.depends_on) > len(existing_tasks):
+			project_task.save()
 
 	def check_for_parent_tasks(self, template_task, project_task, project_tasks):
 		if template_task.get("parent_task") and not project_task.get("parent_task"):
