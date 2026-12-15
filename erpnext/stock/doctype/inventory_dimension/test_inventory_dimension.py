@@ -356,8 +356,9 @@ class TestInventoryDimension(FrappeTestCase):
 			dimension_name="Pallet Invoice",
 			apply_to_all_doctypes=0,
 			document_type="Sales Invoice Item",
-			reqd=1,
 		)
+		dimension.reqd = 1
+		dimension.save()
 		self.assertEqual(
 			frappe.db.get_value(
 				"Custom Field", {"fieldname": "inventory_dimension", "dt": "Sales Invoice Item"}, "depends_on"
