@@ -784,7 +784,7 @@ class TaxWithholdingController:
 		category_withholding_map = self._get_category_withholding_map()
 		existing_taxes = {row.account_head: row for row in self.doc.taxes if row.is_tax_withholding_account}
 		precision = self.doc.precision("tax_amount", "taxes")
-		conversion_rate = self.get_conversion_rate()
+		conversion_rate = self.get_tax_row_conversion_rate()
 		add_deduct_tax = "Deduct"
 
 		if self.party_type == "Customer":
@@ -1186,6 +1186,9 @@ class TaxWithholdingController:
 	def get_conversion_rate(self):
 		return self.doc.get("conversion_rate") or 1
 
+	def get_tax_row_conversion_rate(self):
+		return self.get_conversion_rate()
+
 	def on_validate(self):
 		if self._is_tax_withholding_applicable():
 			self.calculate()
@@ -1243,6 +1246,10 @@ class PaymentTaxWithholding(TaxWithholdingController):
 			return self.doc.source_exchange_rate or 1
 		else:
 			return self.doc.target_exchange_rate or 1
+
+	def get_tax_row_conversion_rate(self):
+		# Advance Taxes and Charges rows are in company currency
+		return 1
 
 	def calculate_taxes_and_totals(self):
 		self.doc.apply_taxes()
