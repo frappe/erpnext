@@ -11,11 +11,12 @@ const STATUS_THEMES = {
 
 export const status_theme = (status) => STATUS_THEMES[status] || "gray";
 
+// icons in Frappe's sprite, as the board shows them
 export const PRIORITY_ICONS = {
-	Urgent: "lucide-circle-alert",
-	High: "lucide-signal-high",
-	Medium: "lucide-signal-medium",
-	Low: "lucide-signal-low",
+	Urgent: "priority-urgent",
+	High: "priority-high",
+	Medium: "priority-medium",
+	Low: "priority-low",
 };
 
 /** Whether the subject or ID contains `text` (trimmed, lower case). */

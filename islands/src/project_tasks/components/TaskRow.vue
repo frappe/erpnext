@@ -1,5 +1,6 @@
 <script setup>
-import { computed } from "vue";
+import { computed, nextTick, ref, watch } from "vue";
+import { Button } from "frappe-ui";
 import { ListCell, ListRow } from "frappe-ui/list";
 
 import { long_date, short_date } from "../lib/dates.js";
@@ -21,12 +22,37 @@ const __ = window.__;
 const tasks = useTasks();
 const open = computed(() => !is_done(props.task));
 const progress = computed(() => Math.round(props.task.progress || 0));
+const subtasks = computed(() => props.task.is_group && tasks.subtask_counts.value.get(props.task.name));
+const fresh = computed(() => tasks.fresh.value.has(props.task.name));
+
+// clear of the page's sticky header and the alert along the bottom
+const REVEAL_MARGIN = 120;
+const row = ref(null);
+watch(
+	() => tasks.reveal.value === props.task.name,
+	(reveal) =>
+		reveal &&
+		nextTick(() => {
+			const element = row.value?.$el;
+			const { top, bottom } = element?.getBoundingClientRect() || {};
+			if (!element || (top >= REVEAL_MARGIN && bottom <= window.innerHeight - REVEAL_MARGIN)) return;
+			element.scrollIntoView({ block: "center", behavior: "smooth" });
+		}),
+	{ immediate: true }
+);
+// a subtask is saved into its parent's Depends On, so the parent must be editable
+const can_add_subtask = computed(() => tasks.can_create.value && props.task.can_write && open.value);
 </script>
 
 <template>
 	<!-- A button stretched over the row opens the task; controls sit above it with `relative`.
 	     It also takes the hover over the name, so it carries the title. -->
-	<ListRow :value="task.name" class="rounded-4 hover:bg-surface-gray-1">
+	<ListRow
+		ref="row"
+		:value="task.name"
+		class="group/row rounded-4 transition-colors duration-700"
+		:class="fresh ? 'bg-surface-gray-2' : 'hover:bg-surface-gray-1'"
+	>
 		<button
 			type="button"
 			class="absolute inset-0 rounded-4 focus-visible:focus-ring"
@@ -43,6 +69,24 @@ const progress = computed(() => Math.round(props.task.progress || 0));
 				>
 					{{ task.subject }}
 				</span>
+				<span
+					v-if="subtasks?.total"
+					class="ms-2 shrink-0 text-sm tabular-nums text-ink-gray-5"
+					:title="__('{0} of {1} subtasks done', [subtasks.done, subtasks.total])"
+				>
+					{{ subtasks.done }}/{{ subtasks.total }}
+				</span>
+				<!-- shows on hover where there is one -->
+				<Button
+					v-if="can_add_subtask"
+					variant="ghost"
+					size="sm"
+					icon="lucide-plus"
+					class="relative ms-auto shrink-0 [@media(hover:hover)]:opacity-0 [@media(hover:hover)]:focus-visible:opacity-100 [@media(hover:hover)]:group-hover/row:opacity-100"
+					:aria-label="__('Add subtask to {0}', [task.subject || task.name])"
+					:title="__('Add subtask')"
+					@click="tasks.send('tasks-new-task', { parent_task: task.name })"
+				/>
 			</ListCell>
 
 			<ListCell v-else-if="column.field === 'status'">

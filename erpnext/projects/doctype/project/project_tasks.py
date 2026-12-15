@@ -111,8 +111,11 @@ def set_write_access(rows: list[dict]) -> None:
 	"""Set `can_write` on each row.
 
 	Decided once for all rows, unless a permission hook or a User Permission can make it differ
-	per task; then each task is checked, one query each.
+	per task. Then Frappe checks each task: loaded one query each for a hook, which may read any
+	field, and from a few queries in all for a User Permission.
 	"""
+	if not rows:
+		return
 	user = frappe.session.user
 	if user == "Administrator":
 		for row in rows:
@@ -122,14 +125,15 @@ def set_write_access(rows: list[dict]) -> None:
 	every_task = frappe.has_permission("Task", "write", ignore_share_permissions=True)
 	own_tasks = "write" in get_role_permissions(frappe.get_meta("Task"), user=user).get("if_owner", {})
 
-	if write_access_differs_per_task(user):
+	if differs := write_access_differs_per_task(user):
 		# without a task, has_permission ignores "only if owner", so it can't rule out own tasks
 		if not (every_task or own_tasks or frappe.share.get_shared("Task", user, ["write"], limit=1)):
 			for row in rows:
 				row.can_write = False
 			return
+		tasks = tasks_for_user_permissions(rows) if differs == "user_permission" else {}
 		for row in rows:
-			row.can_write = bool(frappe.has_permission("Task", "write", doc=row.name))
+			row.can_write = bool(frappe.has_permission("Task", "write", doc=tasks.get(row.name, row.name)))
 		return
 
 	shared = set() if every_task else set(frappe.share.get_shared("Task", user, ["write"]))
@@ -147,8 +151,9 @@ INHERITED_PERMISSION = (
 )
 
 
-def write_access_differs_per_task(user: str) -> bool:
-	"""Whether a task's write access can depend on more than its owner and its shares."""
+def write_access_differs_per_task(user: str) -> str | None:
+	"""Why a task's write access can depend on more than its owner and its shares: "hook",
+	"user_permission", or None when it can't."""
 	from frappe.core.doctype.user_permission.user_permission import get_user_permissions
 
 	from erpnext.stock.doctype.company_restriction.company_restriction import get_inherited_master_links
@@ -156,17 +161,42 @@ def write_access_differs_per_task(user: str) -> bool:
 	hooks = frappe.get_hooks("has_permission")
 	for method in [*hooks.get("Task", []), *hooks.get("*", [])]:
 		if method != INHERITED_PERMISSION or get_inherited_master_links("Task"):
-			return True
+			return "hook"
 
 	restricted = set(get_user_permissions(user))
 	if not restricted:
-		return False
+		return None
 	# User Permissions apply through the links of Task and its child tables
 	linked = {"Task"}
 	meta = frappe.get_meta("Task")
 	for each in [meta, *(frappe.get_meta(df.options) for df in meta.get_table_fields())]:
 		linked.update(df.options for df in each.get_link_fields() if not df.ignore_user_permissions)
-	return bool(restricted & linked)
+	return "user_permission" if restricted & linked else None
+
+
+def tasks_for_user_permissions(rows: list[dict]) -> dict[str, Document]:
+	"""The rows' tasks with their owner and links, all a User Permission check reads, built in memory
+	from one query for the tasks and one per child table."""
+	meta = frappe.get_meta("Task")
+	names = [row.name for row in rows]
+	tasks = {
+		task.name: task
+		for task in frappe.get_all(
+			"Task",
+			filters={"name": ["in", names]},
+			fields=["name", "owner", *(df.fieldname for df in meta.get_link_fields())],
+		)
+	}
+	for table in meta.get_table_fields():
+		for task in tasks.values():
+			task[table.fieldname] = []
+		for child in frappe.get_all(
+			table.options,
+			filters={"parenttype": "Task", "parentfield": table.fieldname, "parent": ["in", names]},
+			fields=["parent", *(df.fieldname for df in frappe.get_meta(table.options).get_link_fields())],
+		):
+			tasks[child.pop("parent")][table.fieldname].append(child)
+	return {name: frappe.get_doc({"doctype": "Task", **task}) for name, task in tasks.items()}
 
 
 # nested set fields, kept by the system
@@ -180,13 +210,12 @@ def create_task(
 	task: dict | str,
 	assign_to: list | str | None = None,
 	subtasks: list | str | None = None,
-	new_parent: str | None = None,
 ) -> dict:
 	"""Create a task from the task dialog and assign it in one request.
 
 	Takes any Task field except system ones, inserts with the user's permissions, and returns the
-	fields the user can read. `new_parent` is the subject of a parent task to create and put the task
-	under; a `parent_task` that isn't a group becomes one, as Task needs its parent to be a group.
+	fields the user can read. A `parent_task` that isn't a group becomes one, as Task needs its parent
+	to be a group.
 	Each of `subtasks` becomes a task under this one, which makes it a group (see `get_subtasks`). A
 	refused step, such as an assignee, leaves nothing behind.
 	"""
@@ -194,7 +223,7 @@ def create_task(
 	assign_to = frappe.parse_json(assign_to) or []
 	subtasks = get_subtasks(subtasks)
 
-	values["parent_task"] = get_parent_task(values, (new_parent or "").strip())
+	make_group(values.get("parent_task"))
 	if subtasks:
 		values["is_group"] = 1
 	doc = insert_task(values)
@@ -214,7 +243,7 @@ def update_task(task: dict | str, subtasks: list | str | None = None) -> dict:
 	Returns the fields the user can read.
 	"""
 	subtasks = get_subtasks(subtasks)
-	doc = frappe.get_doc(frappe.parse_json(task))
+	doc = frappe.get_doc(saved_task_values(task))
 	if subtasks and doc.status in FINISHED_STATUSES:
 		frappe.throw(
 			_("Subtasks can't be added to a task that is {0}.").format(_(doc.status)),
@@ -225,6 +254,17 @@ def update_task(task: dict | str, subtasks: list | str | None = None) -> dict:
 	doc.save()
 	add_subtasks(doc, subtasks)
 	return doc.copy_with_fieldlevel_read_permissions().as_dict()
+
+
+def saved_task_values(task: dict | str) -> dict:
+	"""An edited task's values, refusing anything but a saved Task. Its place in the tree stays as
+	saved: Task sets it from the parent task."""
+	values = frappe.parse_json(task) or {}
+	name = values.get("name")
+	# a filter in place of the name would match some other task
+	if values.get("doctype") != "Task" or not isinstance(name, str) or not frappe.db.exists("Task", name):
+		frappe.throw(_("Task {0} not found").format(name), frappe.DoesNotExistError)
+	return {**values, **frappe.db.get_value("Task", values["name"], list(SYSTEM_FIELDS), as_dict=True)}
 
 
 def get_subtasks(subtasks: list | str | None) -> list[dict]:
@@ -285,17 +325,17 @@ def get_mandatory_values(doc: Document) -> dict:
 	}
 
 
-def get_parent_task(values: dict, new_parent: str) -> str | None:
-	"""The task to put a new task under: a new group task, or the chosen one made a group."""
-	if new_parent:
-		return insert_task({"subject": new_parent, "project": values.get("project"), "is_group": 1}).name
-
-	parent_task = values.get("parent_task")
-	if parent_task and not frappe.db.get_value("Task", parent_task, "is_group"):
+def make_group(parent_task: str | None) -> None:
+	"""Make the task a new task goes under a group, if it isn't one yet."""
+	if not parent_task:
+		return
+	# a filter in place of the name would match some other task
+	if not isinstance(parent_task, str):
+		frappe.throw(_("Parent Task must be the name of a task."), title=_("Invalid Parent Task"))
+	if not frappe.db.get_value("Task", parent_task, "is_group"):
 		parent = frappe.get_doc("Task", parent_task)
 		parent.is_group = 1
 		parent.save()
-	return parent_task
 
 
 def insert_task(values: dict) -> Document:
@@ -311,61 +351,8 @@ def insert_task(values: dict) -> Document:
 	).insert()
 
 
-# not offered as parents: a finished task can't hold open ones, and a template isn't work
+# a finished task takes no new subtasks, and a template isn't work
 FINISHED_STATUSES = ("Completed", "Cancelled", "Template")
-PARENT_PAGE_SIZE = 20
-# rows read at a time while looking for tasks the user can edit
-PARENT_SCAN_SIZE = 100
-
-
-@frappe.whitelist(methods=["GET"])
-def get_parent_task_options(project: str, search: str | None = None, start: int = 0) -> dict:
-	"""Tasks of `project` a new task can go under, for the task dialog's Parent task picker.
-
-	Parent tasks first, then the others, each in plan order. Leaves out finished tasks and those the
-	user can't edit, as a new subtask is saved into its parent's Depends On. `start` counts options,
-	so a page skips the options of the pages before it. Returns `{rows, has_more}`; a row's
-	`has_logged_time` says whether time is logged on it.
-	"""
-	check_access(project)
-	start = int(start or 0)
-	options = get_writable_tasks(project, (search or "").strip(), wanted=start + PARENT_PAGE_SIZE + 1)
-	return {
-		"rows": [
-			{
-				"name": row.name,
-				"subject": row.subject,
-				"is_group": row.is_group,
-				"has_logged_time": bool(row.get("actual_time")),
-			}
-			for row in options[start : start + PARENT_PAGE_SIZE]
-		],
-		"has_more": len(options) > start + PARENT_PAGE_SIZE,
-	}
-
-
-def get_writable_tasks(project: str, search: str, wanted: int) -> list[dict]:
-	"""Up to `wanted` unfinished tasks of `project` the user can edit, matching `search`."""
-	filters = {"project": project, "status": ["not in", FINISHED_STATUSES]}
-	if search:
-		filters["subject"] = ["like", f"%{search}%"]
-
-	writable, scanned = [], 0
-	while len(writable) < wanted:
-		rows = frappe.get_list(
-			"Task",
-			fields=["name", "subject", "is_group", "owner", "actual_time"],
-			filters=filters,
-			order_by="is_group desc, lft asc",
-			offset=scanned,
-			limit=PARENT_SCAN_SIZE,
-		)
-		set_write_access(rows)
-		writable += [row for row in rows if row.can_write]
-		scanned += len(rows)
-		if len(rows) < PARENT_SCAN_SIZE:
-			break
-	return writable[:wanted]
 
 
 @frappe.whitelist(methods=["POST"])

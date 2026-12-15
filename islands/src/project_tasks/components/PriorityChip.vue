@@ -1,10 +1,10 @@
 <script setup>
-import { computed, ref } from "vue";
+import { computed, h, ref } from "vue";
 import { Dropdown } from "frappe-ui";
 
 import { set_task_value } from "../lib/api.js";
 import { useTasks } from "../lib/context.js";
-import { PRIORITY_ICONS } from "../lib/tasks.js";
+import PriorityIcon from "./PriorityIcon.vue";
 
 const props = defineProps({
 	task: { type: Object, required: true },
@@ -22,8 +22,6 @@ function activate() {
 	open.value = true;
 }
 
-const icon = (priority) => PRIORITY_ICONS[priority] || "lucide-signal";
-
 // most urgent first
 const options = computed(() =>
 	(tasks.options.value.priority || [])
@@ -31,7 +29,7 @@ const options = computed(() =>
 		.reverse()
 		.map((value) => ({
 			label: __(value),
-			icon: icon(value),
+			icon: (_, { attrs }) => h(PriorityIcon, { ...attrs, priority: value }),
 			selected: value === props.task.priority,
 			onClick: () => pick(value),
 		}))
@@ -62,13 +60,10 @@ function pick(value) {
 		>
 			<!-- no priority: blank, still clickable -->
 			<template v-if="task.priority">
-				<span
-					:class="[
-						icon(task.priority),
-						task.priority === 'Urgent' ? 'text-ink-red-5' : 'text-ink-gray-6',
-					]"
+				<PriorityIcon
+					:priority="task.priority"
+					:class="task.priority === 'Urgent' ? 'text-ink-red-5' : 'text-ink-gray-6'"
 					class="size-4 shrink-0"
-					aria-hidden="true"
 				/>
 				{{ __(task.priority) }}
 			</template>

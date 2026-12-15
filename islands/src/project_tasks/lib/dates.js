@@ -4,9 +4,6 @@ const day = (value) => moment()(value).startOf("day");
 
 export const days_until = (value) => day(value).diff(moment()().startOf("day"), "days");
 
-export function short_date(value) {
-	const date = moment()(value);
-	return date.format(date.year() === moment()().year() ? "D MMM" : "D MMM YYYY");
-}
+export { short_date } from "../../project_overview/format.js";
 
 export const long_date = (value) => moment()(value).format("D MMMM YYYY");

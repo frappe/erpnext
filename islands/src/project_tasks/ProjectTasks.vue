@@ -19,6 +19,7 @@ import {
 	is_group_parent,
 	parent_groups,
 	status_groups,
+	subtask_counts,
 } from "./lib/groups.js";
 
 const props = defineProps({
@@ -45,13 +46,36 @@ const loading = computed(() => !props.failed && !data.value);
 
 const { view, edit } = useTaskEdits(() => props.tasks, send);
 
+// every task, with unsaved edits applied
+const all = computed(() => (data.value ? data.value.tasks.map(view) : []));
+
+// tasks new since the last load, such as ones just created, stand out for a moment
+const FRESH_FOR = 3000;
+const fresh = ref(new Set());
+let fresh_timer;
+watch(data, (next, previous) => {
+	if (!next || !previous || next.project !== previous.project) return;
+	const known = new Set(previous.tasks.map((task) => task.name));
+	const added = next.tasks.filter((task) => !known.has(task.name)).map((task) => task.name);
+	if (!added.length) return;
+	fresh.value = new Set(added);
+	clearTimeout(fresh_timer);
+	fresh_timer = setTimeout(() => (fresh.value = new Set()), FRESH_FOR);
+});
+onBeforeUnmount(() => clearTimeout(fresh_timer));
+
 // for the rows' chips: editable fields, their options, and people offered first in the picker
 provideTasks({
 	send,
 	edit,
 	editable: computed(() => data.value?.editable || []),
+	can_create: computed(() => Boolean(data.value?.can_create)),
 	options: computed(() => data.value?.options || {}),
 	people: computed(() => [...new Set((data.value?.tasks || []).flatMap((task) => task.assigned_to || []))]),
+	// done/total on parent task rows, where the list is grouped
+	subtask_counts: computed(() => (props.group_by === "none" ? new Map() : subtask_counts(all.value))),
+	fresh,
+	reveal: computed(() => reveal.value),
 });
 
 // the list's width decides which columns show
@@ -73,8 +97,6 @@ const view_key = computed(
 	() => `${props.group_by}|${props.search}|${sort.value.field}|${sort.value.dir}|${props.name}`
 );
 
-// every task, with unsaved edits applied
-const all = computed(() => (data.value ? data.value.tasks.map(view) : []));
 const search_text = computed(() => props.search.trim().toLowerCase());
 const searching = computed(() => Boolean(search_text.value));
 
@@ -97,6 +119,13 @@ const no_match = computed(
 	() => searching.value && (props.group_by === "parent" ? !groups.value.length : !work.value.length)
 );
 
+// the first new task on screen, scrolled into view
+const reveal = computed(() => {
+	if (!fresh.value.size) return null;
+	const shown = groups.value.length ? groups.value.flatMap((group) => group.items) : work.value;
+	return shown.find((task) => fresh.value.has(task.name))?.name || null;
+});
+
 // finished groups start folded, each time the grouping or the project changes
 const folded = ref(new Set());
 watch(
@@ -112,6 +141,14 @@ watch(
 	},
 	{ immediate: true }
 );
+// a group with a new task opens
+watch(fresh, (names) => {
+	const opened = groups.value.filter((group) => group.items.some((task) => names.has(task.name)));
+	if (!opened.length) return;
+	const next = new Set(folded.value);
+	opened.forEach((group) => next.delete(group.key));
+	folded.value = next;
+});
 // a search opens every group; folds made while searching last only for that search
 const search_folded = ref(new Set());
 watch(search_text, () => (search_folded.value = new Set()));
@@ -199,6 +236,7 @@ function toggle(group) {
 					</template>
 					<TaskRows
 						:tasks="group.items"
+						:depths="group.depths"
 						:columns="columns"
 						:indent="20"
 						:view_key="view_key"
