@@ -2346,7 +2346,9 @@ class JobCard(Document):
 			return
 
 		frappe.throw(
-			_("Job Card {0} has no running time log. Start it, then complete it.").format(bold(self.name)),
+			_(
+				"Job Card {0} has no running time log. Start the job, or add a time log with a From Time, then complete it."
+			).format(bold(self.name)),
 			title=_("No Running Time Log"),
 		)
 
