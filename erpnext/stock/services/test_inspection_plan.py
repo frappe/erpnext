@@ -10,9 +10,9 @@ from erpnext.stock.doctype.quality_trigger.test_quality_trigger import (
 	make_item_group,
 	make_quality_trigger,
 )
+from erpnext.stock.services.inspection_plan import resolve_inspection_points
 from erpnext.stock.services.quality_enforcement import enforce_inspection_points
 from erpnext.stock.services.quality_events import INBOUND, OUTBOUND, movements_of
-from erpnext.stock.services.quality_trigger_resolution import resolve_inspection_points
 from erpnext.stock.services.test_quality_warehouse import make_warehouse
 from erpnext.tests.utils import ERPNextTestSuite
 
@@ -450,7 +450,7 @@ class TestMakeInspectionButton(ERPNextTestSuite):
 		self.assertEqual(offered[0]["sample_quantity"], 1)  # ceil(20% of 5)
 
 	def test_offered_items_carry_their_inspection_basis(self):
-		from erpnext.stock.services.quality_trigger_resolution import get_inspection_basis
+		from erpnext.stock.services.inspection_plan import get_inspection_basis
 
 		item = make_test_item()
 		make_quality_trigger(item_code=item.name, inspection_basis="Each Quantity")

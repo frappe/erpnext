@@ -7,8 +7,8 @@ import frappe
 from frappe import _
 from frappe.utils import flt
 
+from erpnext.stock.services.inspection_plan import resolve_inspection_points
 from erpnext.stock.services.quality_tracking import get_row_batch_nos, row_inspections
-from erpnext.stock.services.quality_trigger_resolution import resolve_inspection_points
 
 
 def enforce_inspection_points(doc):

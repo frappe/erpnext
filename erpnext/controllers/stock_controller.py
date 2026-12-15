@@ -1230,8 +1230,8 @@ def check_item_quality_inspection(doctype: str, docstatus: str | int, items: str
 	Every item is offered — inspection can be created ad hoc for items without a
 	trigger — with inspection_required marking the ones the triggers demand.
 	"""
+	from erpnext.stock.services.inspection_plan import get_trigger_for_doctype
 	from erpnext.stock.services.quality_scope import get_sample_size
-	from erpnext.stock.services.quality_trigger_resolution import get_trigger_for_doctype
 
 	items = frappe.parse_json(items)
 
@@ -1287,7 +1287,7 @@ def make_quality_inspections(
 ):
 	items = frappe.parse_json(items)
 
-	from erpnext.stock.services.quality_trigger_resolution import get_trigger_for_doctype
+	from erpnext.stock.services.inspection_plan import get_trigger_for_doctype
 
 	inspections = []
 	for item in items:

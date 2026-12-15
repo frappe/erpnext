@@ -13,9 +13,9 @@ from frappe import _
 from frappe.query_builder.functions import IfNull
 from frappe.utils import flt, get_link_to_form
 
+from erpnext.stock.services.inspection_plan import resolve_inspection_points
 from erpnext.stock.services.quality_events import INBOUND, movements_of
 from erpnext.stock.services.quality_scope import inspection_template_for
-from erpnext.stock.services.quality_trigger_resolution import resolve_inspection_points
 from erpnext.stock.services.quality_warehouse import get_quality_warehouse, is_quality_warehouse
 from erpnext.stock.utils import get_combine_datetime
 

@@ -435,7 +435,7 @@ class QualityInspection(UnitReadingsMixin, Document):
 		basis; a basis already on the document is the inspector's choice and is
 		left alone.
 		"""
-		from erpnext.stock.services.quality_trigger_resolution import get_inspection_basis
+		from erpnext.stock.services.inspection_plan import get_inspection_basis
 
 		if self.inspection_basis:
 			return
