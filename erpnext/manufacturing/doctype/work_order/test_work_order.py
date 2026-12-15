@@ -6315,6 +6315,31 @@ class TestWorkOrder(ERPNextTestSuite):
 		)
 
 	@ERPNextTestSuite.change_settings("Stock Settings", {"enable_stock_reservation": 1})
+	def test_production_plan_work_order_reserves_against_its_own_occurrence_of_a_component(self):
+		fg_item = make_bundle_fg_items(1, rm_qty=4)[0]
+		bundle_item = make_item(properties={"is_stock_item": 0}).name
+		bundle = frappe.get_doc(
+			{
+				"doctype": "Product Bundle",
+				"new_item_code": bundle_item,
+				"items": [{"item_code": fg_item, "qty": 3}, {"item_code": fg_item, "qty": 1}],
+			}
+		)
+		bundle.insert()
+		bundle.submit()
+		so = make_sales_order(item_code=bundle_item, qty=1, rate=500, warehouse="_Test Warehouse - _TC")
+		plan = create_production_plan(
+			get_items_from="Sales Order", sales_order=so, skip_getting_mr_items=True
+		)
+		plan.make_work_order()
+		work_order = frappe.get_value("Work Order", {"production_plan": plan.name, "qty": 1})
+		manufacture_work_orders([work_order])
+
+		self.assertEqual(
+			get_sales_order_reservations(so.name), [(so.packed_items[1].name, "_Test Warehouse - _TC", 1)]
+		)
+
+	@ERPNextTestSuite.change_settings("Stock Settings", {"enable_stock_reservation": 1})
 	def test_bundle_items_use_their_own_packed_item_warehouse(self):
 		from erpnext.selling.doctype.sales_order.mapper import make_work_orders
 		from erpnext.selling.doctype.sales_order.sales_order import get_work_order_items
