@@ -96,7 +96,8 @@ class PlantRun:
 				frappe.throw(
 					_(
 						"{0} is reserved for another Job Card by capacity planning. Start this stage when its slot is free, or turn off capacity planning in Manufacturing Settings."
-					).format(frappe.bold(job_card.workstation)),
+					).format(frappe.bold(job_card.workstation))
+					+ get_free_machines_hint(job_card),
 					MachineBusyError,
 				)
 
@@ -283,7 +284,8 @@ class PlantRun:
 			frappe.throw(
 				_("{0} is stopped for a breakdown. Restart it first.").format(
 					frappe.bold(job_card.workstation)
-				),
+				)
+				+ get_free_machines_hint(job_card),
 				MachineBusyError,
 			)
 
@@ -291,7 +293,8 @@ class PlantRun:
 			frappe.throw(
 				_("{0} is busy with {1}. Start this operation when it is free.").format(
 					frappe.bold(job_card.workstation), ", ".join(busy)
-				),
+				)
+				+ get_free_machines_hint(job_card),
 				MachineBusyError,
 			)
 
@@ -311,7 +314,8 @@ class PlantRun:
 		job_card.workstation = workstation
 		job_card.save()
 
-	def get_machine_options(self, job_card) -> list[dict]:
+	@staticmethod
+	def get_machine_options(job_card) -> list[dict]:
 		"""The machines that can do the card's operation, and whether each can start it now."""
 		workstations = job_card.get_alternative_workstations()
 		free = job_card.get_workstations_free_at(now_datetime(), workstations)
@@ -334,6 +338,20 @@ class PlantRun:
 			pluck="name",
 		)
 		return busy if len(busy) >= job_card.get_production_capacity() else []
+
+
+def get_free_machines_hint(job_card) -> str:
+	free = [
+		row.workstation
+		for row in PlantRun.get_machine_options(job_card)
+		if row.is_free and row.workstation != job_card.workstation
+	]
+	if not free:
+		return ""
+
+	return "<br><br>" + _(
+		"Free machines of the same type: {0}. Select one in Machine and start again."
+	).format(", ".join(map(frappe.bold, free)))
 
 
 def get_held_workstations(workstations, job_card) -> set[str]:
