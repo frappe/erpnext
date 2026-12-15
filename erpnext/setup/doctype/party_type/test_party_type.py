@@ -3,7 +3,9 @@
 
 import frappe
 
+from erpnext.accounts.doctype.account.test_account import create_account
 from erpnext.accounts.doctype.journal_entry.test_journal_entry import make_journal_entry
+from erpnext.setup.doctype.party_type.party_type import get_party_type
 from erpnext.tests.utils import ERPNextTestSuite
 
 
@@ -55,3 +57,13 @@ class TestPartyType(ERPNextTestSuite):
 		self.assertRaises(frappe.ValidationError, party_type.save)
 		journal.cancel()
 		self.assertRaises(frappe.ValidationError, party_type.save)
+
+	def test_party_types_listed_for_account_without_type(self):
+		account = create_account(
+			account_name="_Test Salary Payable Untyped",
+			parent_account="Current Liabilities - _TC",
+			company="_Test Company",
+		)
+		party_types = get_party_type("Party Type", "", "name", 0, 20, {"account": account})
+		self.assertIn("Employee", [row[0] for row in party_types])
+		self.assertIn("Supplier", [row[0] for row in party_types])
