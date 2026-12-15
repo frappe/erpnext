@@ -140,6 +140,7 @@ function restoreBatchSize(event) {
 							type="number"
 							variant="outline"
 							:label="__('Finished Good Quantity')"
+							:disabled="readOnly"
 							:debounce="500"
 							@update:model-value="setBatchSize"
 							@blur="restoreBatchSize"
@@ -153,6 +154,7 @@ function restoreBatchSize(event) {
 							type="number"
 							variant="outline"
 							:label="__('Formula Tolerance (%)')"
+							:disabled="readOnly"
 							:debounce="500"
 							@update:model-value="emit('update', { formula_tolerance: num($event) })"
 						/>
