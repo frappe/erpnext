@@ -2,6 +2,7 @@ import frappe
 from frappe.utils import flt, get_datetime, now_datetime
 
 from erpnext.manufacturing.doctype.work_order.services.plant_run.actions import get_operator
+from erpnext.manufacturing.doctype.workstation_type.workstation_type import get_workstation_details
 from erpnext.stock.doctype.quality_inspection_template.quality_inspection_template import (
 	get_template_details,
 )
@@ -13,7 +14,9 @@ class PlantRunState:
 		self.work_order = run.work_order
 		self.flow = run.get_flow()
 		self.plan = self.flow.plan
-		self.machines = {stage.workstation: stage.warehouse for stage in self.flow.stages}
+		self.machines = {
+			self.get_workstation(idx): stage.warehouse for idx, stage in enumerate(self.flow.stages, 1)
+		}
 		self.stock = get_stock([*self.plan.warehouses, *self.machines.values()])
 		self.broken_machines = set(
 			frappe.get_all(
@@ -33,6 +36,19 @@ class PlantRunState:
 			levels=self.get_levels(),
 			downtime=get_downtime_defaults(),
 		)
+
+	@property
+	def machine_details(self):
+		missing = tuple(sorted(set(self.machines) - set(self.plan.machines)))
+		return {**self.plan.machines, **get_workstation_details(missing)}
+
+	def get_card(self, idx):
+		cards = self.flow.get_cards(idx)
+		return self.flow.get_open_card(idx) or (cards[-1] if cards else None)
+
+	def get_workstation(self, idx):
+		card = self.get_card(idx)
+		return card.workstation if card else self.flow.get_stage(idx).workstation
 
 	@property
 	def all_cards(self):
@@ -77,14 +93,14 @@ class PlantRunState:
 	def get_stage(self, operation):
 		idx, stage = operation.idx, self.flow.get_stage(operation.idx)
 		cards = self.flow.get_cards(idx)
-		card = self.flow.get_open_card(idx) or (cards[-1] if cards else None)
+		card = self.get_card(idx)
 		phase = self.get_phase(idx, card)
 		can_start = bool(phase == "waiting" and card and card.docstatus == 0 and self.flow.can_start(idx))
 		return frappe._dict(
 			idx=idx,
 			stage_name=operation.operation,
 			operation=operation.operation,
-			workstation=card.workstation if card else operation.workstation,
+			workstation=self.get_workstation(idx),
 			machines=self.run.get_machine_options(frappe.get_doc("Job Card", card.name)) if can_start else [],
 			machine_model=self.plan.machines.get(operation.workstation, {}).get("machine_model"),
 			sequence_id=stage.sequence_id,
@@ -230,12 +246,25 @@ class PlantRunState:
 
 	def get_levels(self):
 		rows = [*self.plan.raw_rows, *self.plan.packing_rows]
+		machines = {
+			workstation: self.get_machine_weight(warehouse)
+			for workstation, warehouse in self.machines.items()
+		}
+		for idx in range(1, len(self.flow.stages) + 1):
+			machines[self.get_workstation(idx)] += self.get_held_weight(self.get_card(idx))
 		return frappe._dict(
 			store={row.item_code: self.stock.get((row.item_code, row.source_warehouse), 0) for row in rows},
-			machines={
-				workstation: self.get_machine_weight(warehouse)
-				for workstation, warehouse in self.machines.items()
-			},
+			machines=machines,
+		)
+
+	def get_held_weight(self, card):
+		if not card or card.docstatus != 0 or not card.started_at or not card.skip_material_transfer:
+			return 0
+		factors = self.plan.weight_factors
+		return sum(
+			flt(row.required_qty) / flt(factors[row.item_code])
+			for row in card.materials
+			if flt(factors.get(row.item_code))
 		)
 
 	def get_machine_weight(self, warehouse):

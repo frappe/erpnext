@@ -356,6 +356,12 @@ class TestPlantRun(ERPNextTestSuite):
 		self.assertTrue(mixer.time_logs)
 		self.assertEqual(PlantRunState(PlantRun(work_order.name)).as_dict().stages[0].workstation, spare)
 
+		frappe.db.set_value("Workstation", spare, "status", "Problem")
+		state = PlantRunState(PlantRun(work_order.name))
+		self.assertIn(spare, state.as_dict().levels.machines)
+		self.assertIn(spare, state.machine_details)
+		self.assertIn(spare, state.broken_machines)
+
 	def test_machine_change_needs_the_same_type_and_an_unstarted_stage(self):
 		stock_ketchup_materials()
 		work_order = make_process_work_order(make_ketchup_bom(make_ketchup_design()), 1000)
@@ -685,6 +691,10 @@ class TestPlantRun(ERPNextTestSuite):
 		self.assertEqual(
 			[(row.held_qty, row.transferred_qty) for row in items], [(row.required_qty, 0) for row in items]
 		)
+		state = PlantRunState(PlantRun(work_order.name))
+		held_weight = sum(row.required_qty / row.weight_factor for row in items if row.weight_factor)
+		self.assertTrue(held_weight)
+		self.assertAlmostEqual(state.as_dict().levels.machines[state.get_workstation(1)], held_weight, 3)
 
 	def test_pending_lot_of_a_skipped_transfer_stage_consumes_the_rest_of_the_materials(self):
 		stock_ketchup_materials()

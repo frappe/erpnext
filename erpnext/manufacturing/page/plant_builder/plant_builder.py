@@ -115,7 +115,7 @@ def get_run(work_order: str) -> dict:
 		**state.as_dict(),
 		"plant": {
 			"doc": plan.get_plant_doc(),
-			"machines": add_machine_shapes(plan.machines),
+			"machines": add_machine_shapes(state.machine_details),
 			"item": plan.item,
 		},
 	}
