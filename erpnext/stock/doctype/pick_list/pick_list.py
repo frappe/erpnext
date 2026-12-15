@@ -1022,14 +1022,13 @@ class PickList(TransactionBase):
 			if item_data.serial_and_batch_bundle:
 				if not item_data.batch_no and not serial_no:
 					bundle_batches = get_batches_from_bundle(item_data.serial_and_batch_bundle)
-					if item_data.hold_capped:
-						bundle_batches = cap_bundle_batches(bundle_batches, item_data)
-
 					for batch_no, batch_qty in bundle_batches.items():
+						batch_qty = abs(batch_qty)
+
 						key = (item_data.warehouse, batch_no)
 						if key not in picked_items[item_data.item_code]:
 							picked_items[item_data.item_code][key] = {"picked_qty": 0}
-						picked_items[item_data.item_code][key]["picked_qty"] += abs(batch_qty)
+						picked_items[item_data.item_code][key]["picked_qty"] += batch_qty
 
 					continue
 
@@ -1432,6 +1431,7 @@ def get_pick_list_holders(item_codes, warehouses=None, exclude_pick_list=None):
 			pi_item.warehouse,
 			pi_item.batch_no,
 			batch.batch_id,
+			pi_item.serial_and_batch_bundle,
 			pi_item.sales_order_item,
 			pi_item.product_bundle_item,
 			get_holding_qty_case(pi_item).as_("holding_qty"),
@@ -1463,32 +1463,42 @@ def get_pick_list_holders(item_codes, warehouses=None, exclude_pick_list=None):
 
 
 def cap_holds_to_pending_order_qty(rows, qty_field):
-	"""Pick rows of a Sales Order row that hold more than it still needs are cut to that, plus the
-	over-picking allowance on its ordered qty, oldest pick first. They hold only stock left at their
-	location after every other open pick row there took its own hold."""
+	"""Pick rows of a Sales Order row that hold more than it still needs, plus the over-picking
+	allowance, are cut to that, oldest pick first. Only order rows picked at one location are cut:
+	with more, which location lost the stock is not known."""
+	rows_by_order_item = get_rows_picked_at_one_location(rows)
+	precision = frappe.get_precision("Pick List Item", "stock_qty")
+	for order_item, qty_to_hold in get_qty_to_hold(rows_by_order_item, qty_field).items():
+		for row in rows_by_order_item[order_item]:
+			held_qty = flt(min(flt(row[qty_field]), qty_to_hold), precision)
+			row.hold_capped = held_qty < flt(row[qty_field])
+			row[qty_field] = held_qty
+			qty_to_hold -= held_qty
+
+	return rows
+
+
+def get_rows_picked_at_one_location(rows):
+	"""Pick rows by Sales Order row, for order rows picked at one warehouse, or one batch in it."""
 	rows_by_order_item = defaultdict(list)
 	for row in rows:
 		if row.sales_order_item and not row.product_bundle_item:
 			rows_by_order_item[row.sales_order_item].append(row)
 
-	to_hold = get_qty_to_hold(rows_by_order_item, qty_field)
-	if not to_hold:
-		return rows
+	# a bundle row of a batch item without a batch no can hold several batches
+	bundle_items = {row.item_code for row in rows if row.serial_and_batch_bundle and not row.batch_no}
+	batch_items = bundle_items and set(
+		frappe.get_all("Item", filters={"name": ("in", bundle_items), "has_batch_no": 1}, pluck="name")
+	)
 
-	reduced_rows = [row for order_item in to_hold for row in rows_by_order_item[order_item]]
-	other_rows = [row for row in rows if row.sales_order_item not in to_hold or row.product_bundle_item]
-	stock_left = get_stock_left(reduced_rows, other_rows, qty_field)
-	precision = frappe.get_precision("Pick List Item", "stock_qty")
-	for order_item, qty_to_hold in to_hold.items():
-		for row in rows_by_order_item[order_item]:
-			location = (row.item_code, row.warehouse, row.batch_no)
-			held_qty = flt(max(min(flt(row[qty_field]), stock_left[location], qty_to_hold), 0), precision)
-			row.hold_capped = held_qty < flt(row[qty_field])
-			row[qty_field] = held_qty
-			stock_left[location] -= held_qty
-			qty_to_hold -= held_qty
-
-	return rows
+	return {
+		order_item: group
+		for order_item, group in rows_by_order_item.items()
+		if len({(row.warehouse, row.batch_no) for row in group}) == 1
+		and not any(
+			row.serial_and_batch_bundle and not row.batch_no and row.item_code in batch_items for row in group
+		)
+	}
 
 
 def get_qty_to_hold(rows_by_order_item, qty_field):
@@ -1513,18 +1523,6 @@ def get_qty_to_hold(rows_by_order_item, qty_field):
 	return to_hold
 
 
-def get_stock_left(reduced_rows, other_rows, qty_field):
-	"""Stock at each location of the reduced rows, less what the other open pick rows hold there."""
-	location_qty = get_location_stock_qty(reduced_rows)
-	stock_left = {(row.item_code, row.warehouse, row.batch_no): location_qty(row) for row in reduced_rows}
-	for row in other_rows:
-		location = (row.item_code, row.warehouse, row.batch_no)
-		if location in stock_left:
-			stock_left[location] -= flt(row[qty_field])
-
-	return stock_left
-
-
 def get_order_stock_qty(order_items):
 	"""Ordered and still pending stock qty of Sales Order rows."""
 	precision = frappe.get_precision("Sales Order Item", "stock_qty")
@@ -1539,60 +1537,6 @@ def get_order_stock_qty(order_items):
 			fields=["name", "stock_qty", "delivered_qty", "conversion_factor"],
 		)
 	}
-
-
-def get_location_stock_qty(rows):
-	"""Returns a lookup of the stock still at a pick row's warehouse, or at its batch in that warehouse."""
-	item_codes = list({row.item_code for row in rows})
-	warehouses = list({row.warehouse for row in rows})
-	bin_qty = {
-		(row.item_code, row.warehouse): flt(row.actual_qty)
-		for row in frappe.get_all(
-			"Bin",
-			filters={"item_code": ("in", item_codes), "warehouse": ("in", warehouses)},
-			fields=["item_code", "warehouse", "actual_qty"],
-		)
-	}
-
-	batch_qty = {}
-	if batch_nos := list({row.batch_no for row in rows if row.batch_no}):
-		batch_qty = get_batch_stock_qty(batch_nos, warehouses)
-
-	def location_qty(row):
-		qty = bin_qty.get((row.item_code, row.warehouse), 0.0)
-		if row.batch_no:
-			qty = min(qty, batch_qty.get((row.batch_no, row.warehouse), 0.0))
-		return max(qty, 0)
-
-	return location_qty
-
-
-def get_batch_stock_qty(batch_nos, warehouses):
-	"""Stock qty of batches by (batch, warehouse), with batches received before bundles."""
-	batches = get_auto_batch_nos(
-		frappe._dict(
-			batch_no=batch_nos,
-			warehouse=warehouses,
-			for_stock_levels=True,
-			ignore_reserved_stock=True,
-			consider_negative_batches=True,
-		)
-	)
-	return {(row.batch_no, row.warehouse): flt(row.qty) for row in batches}
-
-
-def cap_bundle_batches(bundle_batches, row):
-	"""Spreads the reduced hold of a multi-batch bundle row over its batches still in stock."""
-	batch_stock = get_batch_stock_qty(list(bundle_batches), [row.warehouse])
-	precision = frappe.get_precision("Pick List Item", "stock_qty")
-	hold_left = flt(row.picked_qty)
-	held = {}
-	for batch_no, qty in bundle_batches.items():
-		stock_qty = batch_stock.get((batch_no, row.warehouse), 0.0)
-		held[batch_no] = flt(max(min(abs(qty), stock_qty, hold_left), 0), precision)
-		hold_left -= held[batch_no]
-
-	return held
 
 
 def get_remaining_pick_list_reservations(pick_lists):
