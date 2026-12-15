@@ -1891,7 +1891,7 @@ erpnext.utils.add_apply_inspection_outcome_button = function (frm) {
 		__("Inspection Outcome"),
 		() => {
 			frappe.call({
-				method: "erpnext.stock.services.quality_trigger_resolution.get_inspection_outcomes",
+				method: "erpnext.stock.services.quality_tracking.get_inspection_outcomes",
 				args: { doc: frm.doc },
 				freeze: true,
 				callback: (r) => {

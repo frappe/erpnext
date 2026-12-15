@@ -10,13 +10,9 @@ from erpnext.stock.doctype.quality_trigger.test_quality_trigger import (
 	make_item_group,
 	make_quality_trigger,
 )
-from erpnext.stock.services.quality_trigger_resolution import (
-	INBOUND,
-	OUTBOUND,
-	enforce_inspection_points,
-	movements_of,
-	resolve_inspection_points,
-)
+from erpnext.stock.services.quality_enforcement import enforce_inspection_points
+from erpnext.stock.services.quality_events import INBOUND, OUTBOUND, movements_of
+from erpnext.stock.services.quality_trigger_resolution import resolve_inspection_points
 from erpnext.stock.services.test_quality_warehouse import make_warehouse
 from erpnext.tests.utils import ERPNextTestSuite
 

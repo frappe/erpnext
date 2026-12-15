@@ -13,10 +13,9 @@ import frappe
 from frappe import _
 from frappe.utils import flt, get_link_to_form
 
-from erpnext.stock.services.quality_events import movements_of
+from erpnext.stock.services.quality_events import OUTBOUND, movements_of
 from erpnext.stock.services.quality_quarantine import stamp_tracking_on_outward_row
 from erpnext.stock.services.quality_release import _rejected_serials_awaiting_return
-from erpnext.stock.services.quality_trigger_resolution import OUTBOUND
 from erpnext.stock.services.quality_warehouse import is_quality_warehouse
 
 
