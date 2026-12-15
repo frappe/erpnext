@@ -190,10 +190,10 @@ class ManufactureEntry:
 		batches = frappe._dict()
 
 		if _avl_dict.serial_nos:
-			serial_nos = _avl_dict.serial_nos[: cint(qty)]
+			serial_nos = [sn for sn, sn_qty in _avl_dict.serial_nos.items() if sn_qty > 0][: cint(qty)]
 			qty -= len(serial_nos)
 			for sn in serial_nos:
-				_avl_dict.serial_nos.remove(sn)
+				del _avl_dict.serial_nos[sn]
 
 		elif _avl_dict.batches:
 			batches = frappe._dict()
@@ -241,22 +241,11 @@ class ManufactureEntry:
 	def get_stock_entry_data(self):
 		stock_entry = frappe.qb.DocType("Stock Entry")
 		stock_entry_detail = frappe.qb.DocType("Stock Entry Detail")
-		ledger = frappe.qb.DocType("Stock Ledger Entry")
 
-		# Use the outward ledger row created on submission to order each detail once.
 		return (
 			frappe.qb.from_(stock_entry)
 			.inner_join(stock_entry_detail)
 			.on(stock_entry.name == stock_entry_detail.parent)
-			.inner_join(ledger)
-			.on(
-				(ledger.voucher_type == "Stock Entry")
-				& (ledger.voucher_no == stock_entry.name)
-				& (ledger.voucher_detail_no == stock_entry_detail.name)
-				& (ledger.warehouse == stock_entry_detail.s_warehouse)
-				& (ledger.actual_qty < 0)
-				& (ledger.is_cancelled == 0)
-			)
 			.select(
 				stock_entry_detail.item_code,
 				stock_entry_detail.qty,
@@ -280,7 +269,7 @@ class ManufactureEntry:
 					)
 				)
 			)
-			.orderby(stock_entry.posting_date, stock_entry.posting_time, ledger.creation, ledger.name)
+			.orderby(stock_entry.posting_date, stock_entry.posting_time)
 		).run(as_dict=True)
 
 	def get_transferred_serial_batches(self):
@@ -291,15 +280,12 @@ class ManufactureEntry:
 		for row in stock_entry_data:
 			transfer_to_wip = row.purpose == "Material Transfer for Manufacture" and not row.is_return
 			warehouse = row.t_warehouse if transfer_to_wip else row.s_warehouse
-			if not warehouse:
-				continue
-
 			key = (row.item_code, warehouse)
 			if key not in available_serial_batches:
 				available_serial_batches[key] = frappe._dict(
 					{
 						"batches": defaultdict(float),
-						"serial_nos": [],
+						"serial_nos": defaultdict(float),
 					}
 				)
 
@@ -318,10 +304,7 @@ class ManufactureEntry:
 				qty = -flt(entry.qty) if transfer_to_wip else flt(entry.qty)
 >>>>>>> abf6607 (fix(stock): read transferred serial and batch bundles from s_warehouse)
 				if entry.serial_no:
-					if qty > 0:
-						_avl_dict.serial_nos.append(entry.serial_no)
-					elif entry.serial_no in _avl_dict.serial_nos:
-						_avl_dict.serial_nos.remove(entry.serial_no)
+					_avl_dict.serial_nos[entry.serial_no] += qty
 				if entry.batch_no:
 					_avl_dict.batches[entry.batch_no] += qty
 
