@@ -27,7 +27,7 @@ const sign = computed(
 
 <template>
 	<div
-		class="absolute border border-outline-gray-4 bg-surface-gray-2"
+		class="absolute border border-outline-gray-4 bg-surface-gray-2 dark:border-outline-gray-3 dark:bg-surface-gray-5"
 		:style="{
 			left: `${rect.x}px`,
 			top: `${rect.y}px`,

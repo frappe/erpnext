@@ -114,13 +114,13 @@ export function toneFor(value) {
 }
 
 export const SWATCH = {
-	red: "bg-surface-red-5",
-	amber: "bg-surface-amber-4",
-	cream: "bg-surface-amber-2",
-	blue: "bg-surface-blue-3",
-	green: "bg-surface-green-4",
-	violet: "bg-surface-violet-4",
-	gray: "bg-surface-gray-4",
+	red: "bg-surface-red-5 dark:bg-surface-red-7",
+	amber: "bg-surface-amber-4 dark:bg-surface-amber-7",
+	cream: "bg-surface-amber-2 dark:bg-surface-amber-9",
+	blue: "bg-surface-blue-3 dark:bg-surface-blue-6",
+	green: "bg-surface-green-4 dark:bg-surface-green-7",
+	violet: "bg-surface-violet-4 dark:bg-surface-violet-7",
+	gray: "bg-surface-gray-4 dark:bg-surface-gray-6",
 };
 
 export const INK = {

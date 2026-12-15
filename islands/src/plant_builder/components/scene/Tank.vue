@@ -53,11 +53,15 @@ const surfaceZ = computed(() => Math.max(1, (props.level / 100) * props.h));
 			transformStyle: 'preserve-3d',
 		}"
 	>
-		<div v-if="!bare" class="absolute rounded-full bg-surface-gray-3" :style="disk" />
+		<div
+			v-if="!bare"
+			class="absolute rounded-full bg-surface-gray-3 dark:bg-surface-gray-5"
+			:style="disk"
+		/>
 		<div
 			v-for="s in strips"
 			:key="s.i"
-			class="absolute overflow-hidden bg-surface-gray-3"
+			class="absolute overflow-hidden bg-surface-gray-3 dark:bg-surface-gray-5"
 			:style="{
 				left: px(-s.w / 2),
 				top: px(-h),
@@ -85,8 +89,8 @@ const surfaceZ = computed(() => Math.max(1, (props.level / 100) * props.h));
 			v-if="!bare"
 			class="absolute rounded-full"
 			:class="[
-				open ? 'border-[6px] bg-transparent' : 'border bg-surface-gray-2',
-				active ? 'border-outline-gray-7' : 'border-outline-gray-4',
+				open ? 'border-[6px] bg-transparent' : 'border bg-surface-gray-2 dark:bg-surface-gray-6',
+				active ? 'border-outline-gray-7' : 'border-outline-gray-4 dark:border-outline-gray-3',
 			]"
 			:style="{ ...disk, transform: `translateZ(${h}px)` }"
 		/>

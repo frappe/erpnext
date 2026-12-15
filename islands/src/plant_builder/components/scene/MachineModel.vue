@@ -25,7 +25,7 @@ const props = defineProps({
 	tilt: Number,
 });
 
-const STEAM_TONES = { Blue: "bg-surface-blue-1" };
+const STEAM_TONES = { Blue: "bg-surface-blue-1 dark:bg-surface-blue-8" };
 
 const design = computed(() => stageShapes({ machine_model: props.machineModel, shapes: props.shapes }));
 const bounds = computed(() => machineBounds(design.value));
