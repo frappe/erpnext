@@ -112,6 +112,38 @@ class TestRepostItemValuation(FrappeTestCase, StockTestMixin):
 		self.addCleanup(frappe.db.delete, "Repost Item Valuation", repost.name)
 		return repost
 
+	def test_later_repost_is_skipped_only_after_a_completed_repost(self):
+		from erpnext.stock.doctype.repost_item_valuation import repost_item_valuation as riv_module
+
+		for repost_status, later_repost_status in (
+			("Failed", "Queued"),
+			("In Progress", "Queued"),
+			("Completed", "Skipped"),
+		):
+			with self.subTest(repost_status=repost_status):
+				item_code = make_item(properties={"is_stock_item": 1}).name
+				running = self.make_queued_item_repost(item_code, add_days(today(), -10))
+				later = self.make_queued_item_repost(item_code, add_days(today(), -5))
+
+				with (
+					patch.object(riv_module, "in_configured_timeslot", return_value=True),
+					patch.object(
+						riv_module,
+						"get_repost_item_valuation_entries",
+						return_value=[frappe._dict(name=running.name)],
+					),
+					patch.object(
+						riv_module,
+						"repost",
+						side_effect=lambda doc, status=repost_status: doc.set_status(status),
+					),
+				):
+					riv_module.repost_entries()
+
+				self.assertEqual(
+					frappe.db.get_value("Repost Item Valuation", later.name, "status"), later_repost_status
+				)
+
 	def test_missing_or_corrupt_reposting_data_file_fails_loudly(self):
 		import gzip
 
