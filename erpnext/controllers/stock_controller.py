@@ -95,8 +95,11 @@ class StockController(AccountsController):
 		self.validate_inventory_dimension_mandatory()
 
 	def validate_inventory_dimension_mandatory(self):
-		# Done here instead of field-level `reqd`, to skip service rows and never block a cancel
-		if self.docstatus >= 2:
+		# Done here instead of field-level `reqd`, to skip service rows and never block a cancel.
+		# An invoice without Update Stock moves no stock, so dimensions do not apply to it.
+		if self.docstatus >= 2 or (
+			self.doctype in ("Sales Invoice", "Purchase Invoice") and not self.update_stock
+		):
 			return
 
 		# a draft saved with ignore_mandatory (e.g. mapped from a Pick List) gets its dimensions before submit

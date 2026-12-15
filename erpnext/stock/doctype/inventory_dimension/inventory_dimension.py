@@ -10,6 +10,9 @@ from frappe.model.base_document import BaseDocument
 from frappe.model.document import Document
 from frappe.utils.caching import request_cache
 
+# Invoices move stock only when Update Stock is checked
+STOCK_UPDATE_OPTIONAL_DOCTYPES = ("Sales Invoice Item", "Purchase Invoice Item")
+
 
 class DoNotChangeError(frappe.ValidationError):
 	pass
@@ -221,6 +224,7 @@ class InventoryDimension(Document):
 				insert_after=self.get_insert_after_fieldname(doctype),
 				label=_("Inventory Dimension"),
 				collapsible=1,
+				depends_on="eval:parent.update_stock" if doctype in STOCK_UPDATE_OPTIONAL_DOCTYPES else "",
 			),
 			dict(
 				fieldname=self.source_fieldname,
