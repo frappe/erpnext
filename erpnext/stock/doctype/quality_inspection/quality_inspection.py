@@ -82,8 +82,6 @@ class QualityInspection(Document):
 		self.set_child_row_reference()
 		self.set_company()
 
-<<<<<<< HEAD
-=======
 	def validate_reference_permission(self):
 		"""Only users who can read the reference document may inspect it."""
 		if self.flags.ignore_permissions or not (self.reference_type and self.reference_name):
@@ -92,20 +90,6 @@ class QualityInspection(Document):
 		if self.has_value_changed("reference_type") or self.has_value_changed("reference_name"):
 			frappe.has_permission(self.reference_type, "read", self.reference_name, throw=True)
 
-	def set_acceptance_criteria_from_template(self):
-		template = self.quality_inspection_template or frappe.db.get_value(
-			"Item", self.item_code, "quality_inspection_template"
-		)
-		parameters = {d.specification: d for d in get_template_details(template)}
-		for reading in self.readings:
-			if criteria := parameters.get(reading.specification):
-				reading.update(criteria)
-
-	def validate_status(self):
-		if self.status == "Cancelled" and self.docstatus < 2:
-			frappe.throw(_("Status Cancelled can only be set by cancelling the Quality Inspection"))
-
->>>>>>> a0630a8 (fix(stock): require read permission on quality inspection reference)
 	def set_company(self):
 		if self.reference_type and self.reference_name:
 			company = frappe.get_cached_value(self.reference_type, self.reference_name, "company")

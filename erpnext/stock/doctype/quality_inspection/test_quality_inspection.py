@@ -405,59 +405,6 @@ class TestQualityInspection(FrappeTestCase):
 		qa.cancel()
 		self.assertEqual(qa.docstatus, 2)
 
-<<<<<<< HEAD
-=======
-	def test_item_query_for_job_card_respects_permissions(self):
-		from frappe.core.doctype.user_permission.test_user_permission import create_user
-
-		from erpnext.stock.doctype.quality_inspection.quality_inspection import item_query
-
-		job_card = make_minimal_job_card(production_item="_Test Item")
-		args = ("Item", "", "name", 0, 20)
-
-		self.assertFalse(item_query(*args, {"reference_doctype": "Job Card"}))
-		self.assertEqual(
-			[
-				row[0]
-				for row in item_query(*args, {"reference_doctype": "Job Card", "reference_name": job_card})
-			],
-			["_Test Item"],
-		)
-
-		user = create_user("test_qi_item_query@example.com", "Website Manager")
-		frappe.set_user(user.name)
-		try:
-			self.assertRaises(
-				frappe.PermissionError,
-				item_query,
-				*args,
-				{"reference_doctype": "Job Card", "reference_name": job_card},
-			)
-		finally:
-			frappe.set_user("Administrator")
-
-	def test_item_query_for_stock_entry_respects_permissions(self):
-		from erpnext.stock.doctype.quality_inspection.quality_inspection import item_query
-		from erpnext.tests.permission_test_utils import as_user, make_fenced_user
-
-		stock_entry = make_stock_entry(
-			item_code="_Test Item", target="_Test Warehouse - _TC", qty=1, basic_rate=100, do_not_submit=True
-		)
-		args = ("Item", "", "name", 0, 20)
-		filters = {"reference_doctype": "Stock Entry", "reference_name": stock_entry.name}
-		stock_user = make_fenced_user("qi-stock-entry-reader@example.com", ["Stock User"])
-		other_user = make_fenced_user("qi-stock-entry-other@example.com", ["Website Manager"])
-
-		with as_user(stock_user):
-			self.assertEqual([row[0] for row in item_query(*args, filters)], ["_Test Item"])
-
-		with as_user(other_user):
-			for reference_name in (stock_entry.name, "_Test Missing Stock Entry"):
-				self.assertRaises(
-					frappe.PermissionError, item_query, *args, {**filters, "reference_name": reference_name}
-				)
-			self.assertEqual(item_query(*args, {**filters, "reference_name": {"name": stock_entry.name}}), [])
-
 	def test_qi_requires_read_permission_on_reference(self):
 		from erpnext.tests.permission_test_utils import as_user, make_fenced_user
 
@@ -474,32 +421,6 @@ class TestQualityInspection(FrappeTestCase):
 				do_not_submit=True,
 			)
 
-	def test_qi_updates_job_card_reference(self):
-		"""Submitting a QI with reference_type 'Job Card' writes its name onto the
-		Job Card's quality_inspection field (the Job Card branch of
-		QualityInspection.update_qc_reference)."""
-		# Job Card whose production_item matches the QI item_code -> must be updated.
-		matching_jc = make_minimal_job_card(production_item="_Test Item")
-		# Job Card with a different production_item -> the production_item filter must
-		# keep it untouched.
-		other_item = create_item("_Test Item for QC " + frappe.utils.random_string(6)).name
-		non_matching_jc = make_minimal_job_card(production_item=other_item)
-
-		qa = create_quality_inspection(
-			item_code="_Test Item",
-			reference_type="Job Card",
-			reference_name=matching_jc,
-		)
-
-		# The converted UPDATE wrote the QI name onto the matching Job Card.
-		self.assertEqual(
-			frappe.db.get_value("Job Card", matching_jc, "quality_inspection"),
-			qa.name,
-		)
-		# The production_item filter excluded the Job Card with a different item.
-		self.assertFalse(frappe.db.get_value("Job Card", non_matching_jc, "quality_inspection"))
-
->>>>>>> ac5f887 (test: quality inspection reference read permission)
 	def test_job_card_cancel_ignores_its_quality_inspection(self):
 		from unittest.mock import patch
 
