@@ -149,9 +149,9 @@ def validate_quality_warehouse_usage(doc, plan):
 
 		frappe.throw(
 			_(
-				"Row #{0}: {1} is a Quality Control warehouse — it only receives stock that "
-				"requires quarantine. Item {2} has no Quarantine trigger or Periodic Quality "
-				"Check for this movement; receive it into a normal warehouse instead."
+				"Row #{0}: {1} is a Quality Control Warehouse, and no Quarantine trigger or "
+				"Periodic Quality Check covers this movement of Item {2}. Enter the warehouse the "
+				"stock arrives in. On submit, a Quarantine trigger moves it into quarantine."
 			).format(row.idx, get_link_to_form("Warehouse", warehouse), get_link_to_form("Item", item_code)),
 			title=_("Quality Control Warehouse"),
 		)

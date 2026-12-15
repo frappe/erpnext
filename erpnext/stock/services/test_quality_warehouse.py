@@ -42,3 +42,16 @@ class TestQualityWarehouseConfiguration(ERPNextTestSuite):
 		store.reload()
 		store.quality_warehouse = make_warehouse("_Test QW Typed Target", warehouse_type="Quality")
 		store.save()
+
+	def test_quality_warehouse_must_belong_to_the_same_company(self):
+		from erpnext.stock.doctype.warehouse.test_warehouse import create_warehouse
+
+		ensure_quality_warehouse_type()
+		other_company_qc = create_warehouse(
+			"_Test QW Other Company QC", {"warehouse_type": "Quality"}, company="_Test Company 1"
+		)
+		store = frappe.get_doc("Warehouse", make_warehouse("_Test QW Company Store"))
+
+		# routing on submit moves stock into it after the company checks have run
+		store.quality_warehouse = other_company_qc
+		self.assertRaisesRegex(frappe.ValidationError, "belongs to", store.save)
