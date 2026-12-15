@@ -45,6 +45,7 @@ function selectNumber(event) {
 			:host="host"
 			:read-only="readOnly"
 			@change="emit('change', $event)"
+			@update="emit('update', $event)"
 		/>
 		<ProcessDesign
 			v-else-if="design"
