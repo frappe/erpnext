@@ -3143,8 +3143,9 @@ class TestPaymentReconciliation(FrappeTestCase):
 
 	def test_foreign_currency_reverse_payment_entry_at_same_rate_has_no_gain_loss(self):
 		amount, rate = 100, 90
+		self.supplier = "_Test Supplier USD"
 		for is_customer, party, party_account in (
-			(False, "_Test Supplier USD", self.creditors_usd),
+			(False, self.supplier, self.creditors_usd),
 			(True, self.customer_usd, self.debtors_usd),
 		):
 			payment_type = "Receive" if is_customer else "Pay"
