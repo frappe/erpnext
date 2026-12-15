@@ -28,6 +28,9 @@ def check_design(doc: str | dict) -> dict:
 			cint(row.operation_id): flt(flt(row.output_quantity) * batch, 3) for row in formula.process_stages
 		},
 		"formula_weight": flt(formula.charged_weight * batch, 3) if formula.can_compute else 0,
+		"weight_losses": {
+			operation_id: flt(loss * batch, 3) for operation_id, loss in formula.get_weight_losses().items()
+		},
 		"items": get_items(
 			[row.item_code for row in formula.materials] + [row.output_item for row in formula.stages]
 		),

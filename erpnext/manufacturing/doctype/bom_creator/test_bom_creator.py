@@ -216,6 +216,89 @@ class TestBOMCreator(ERPNextTestSuite):
 		self.assertEqual(finished_good_bom.with_operations, 0)
 		self.assertEqual(design.status, "Completed")
 
+	def test_boms_get_the_secondary_items_and_process_loss_of_their_level(self):
+		make_item("STEEL-OFFCUT", {"is_stock_item": 1, "stock_uom": "Kg"})
+		make_item("PACKING-WASTE", {"is_stock_item": 1, "stock_uom": "Kg"})
+		design = make_mapped_design()
+		frame = get_part(design, "FRAME-ASM")
+		frappe.db.set_value("UOM", frame.uom, "must_be_whole_number", 0)
+		frame.process_loss_percentage = 5
+		design.update({"qty": 10, "process_loss_percentage": 10})
+		add_secondary_item(
+			design,
+			"STEEL-OFFCUT",
+			0.5,
+			bom=frame.node_id,
+			valuation_type="% of Component Cost",
+			cost_allocation_per=10,
+		)
+		add_secondary_item(design, "PACKING-WASTE", 0.25, valuation_type="Manual", cost=4)
+		design.save()
+		frappe.db.set_value("Item", "WHEEL-26", "valuation_rate", 50)
+
+		boms = make_boms(design)
+
+		frame_bom = frappe.get_doc("BOM", boms["FRAME-ASM"])
+		self.assertEqual(frame_bom.process_loss_percentage, 5)
+		self.assertEqual(
+			[
+				(row.item_code, row.qty, row.valuation_type, row.cost_allocation_per)
+				for row in frame_bom.secondary_items
+			],
+			[("STEEL-OFFCUT", 0.5, "% of Component Cost", 10)],
+		)
+		self.assertEqual(frame_bom.cost_allocation_per, 90)
+		bike_bom = frappe.get_doc("BOM", boms["BIKE-100"])
+		self.assertEqual((bike_bom.process_loss_percentage, bike_bom.process_loss_qty), (10, 1))
+		self.assertEqual(
+			[(row.item_code, row.qty, row.uom, row.cost) for row in bike_bom.secondary_items],
+			[("PACKING-WASTE", 2.5, "Kg", 40)],
+		)
+
+	def test_secondary_items_are_checked_on_save(self):
+		make_item("STEEL-OFFCUT", {"is_stock_item": 1})
+		design = make_mapped_design()
+		frame = get_part(design, "FRAME-ASM").node_id
+		wheel = get_part(design, "WHEEL-26").node_id
+		cases = [
+			({"bom_node_id": wheel}, "not made by a BOM"),
+			({"qty": 0}, "set the quantity"),
+			({"process_loss_per": 100}, "Process Loss % must be less than 100"),
+			(
+				{"valuation_type": "% of Component Cost", "cost_allocation_per": 101},
+				"cannot be more than 100%",
+			),
+			({"item_code": "FRAME-ASM", "valuation_type": "Manual"}, "cannot be its own secondary item"),
+		]
+		for values, message in cases:
+			with self.subTest(message=message):
+				design.reload()
+				design.append(
+					"secondary_items",
+					{"bom_node_id": frame, "item_code": "STEEL-OFFCUT", "qty": 1, **values},
+				)
+				self.assertRaisesRegex(frappe.ValidationError, message, design.save)
+
+		design.reload()
+		add_secondary_item(design, "STEEL-OFFCUT", 1, bom=frame)
+		add_secondary_item(design, "STEEL-OFFCUT", 2, bom=frame)
+		self.assertRaisesRegex(frappe.ValidationError, "already a By-Product", design.save)
+
+		design.reload()
+		get_part(design, "FRAME-ASM").process_loss_percentage = 100
+		self.assertRaisesRegex(frappe.ValidationError, "must be less than 100", design.save)
+
+	def test_fractional_process_loss_of_a_whole_number_unit_is_a_problem(self):
+		design = make_mapped_design()
+		frame = get_part(design, "FRAME-ASM")
+		frappe.db.set_value("UOM", frame.uom or "Nos", "must_be_whole_number", 1)
+		frappe.db.set_value("Item", "FRAME-ASM", "stock_uom", frame.uom or "Nos")
+		frame.process_loss_percentage = 5
+
+		problems = design.get_bom_plan().get_problems()
+
+		self.assertTrue([problem for problem in problems if "only whole numbers" in problem])
+
 	def test_design_with_created_boms_cannot_be_changed(self):
 		design = make_mapped_design()
 		make_boms(design)
@@ -1458,6 +1541,19 @@ def add_material(design, part: str, qty: float, operation: int = 0, bom: int = 0
 			"operation_id": operation,
 			"part_node_id": get_part(design, part).node_id,
 			"qty": qty,
+		},
+	)
+
+
+def add_secondary_item(design, item_code: str, qty: float, bom: int = 0, **values):
+	return design.append(
+		"secondary_items",
+		{
+			"bom_node_id": bom,
+			"item_code": item_code,
+			"qty": qty,
+			"secondary_item_type": "By-Product",
+			**values,
 		},
 	)
 

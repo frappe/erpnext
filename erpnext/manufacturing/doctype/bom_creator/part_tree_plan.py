@@ -10,6 +10,7 @@ from frappe.utils import flt
 
 from erpnext.manufacturing.doctype.bom_creator.bom_plan import BOMPlan
 from erpnext.manufacturing.doctype.bom_creator.part_stages import PartStages, get_item_flags
+from erpnext.manufacturing.doctype.bom_creator.secondary_items import SecondaryItems
 
 
 class PartTreePlan(BOMPlan):
@@ -61,6 +62,7 @@ class PartTreePlan(BOMPlan):
 		problems.extend(self.get_assembly_problems(used))
 		problems.extend(self.get_cycle_problems(used))
 		problems.extend(self.get_operation_problems())
+		problems.extend(SecondaryItems(self.design).get_problems(self))
 		return problems
 
 	@cached_property
@@ -185,6 +187,7 @@ class PartTreePlan(BOMPlan):
 			bom_item.update(stages.get_material_fields(part.operation_id))
 			bom.append("items", bom_item)
 
+		self.add_secondary_items(bom, node_id, quantity)
 		return self.submit_bom(bom)
 
 	def make_stage_boms(self, node_id: int, boms: dict[str, str], quantity: float) -> dict[int, str]:

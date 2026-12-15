@@ -4,11 +4,12 @@ import { Button, ScrollArea, TextInput, Tooltip } from "frappe-ui";
 import PlantScene from "../components/scene/PlantScene.vue";
 import LoadFailed from "../components/LoadFailed.vue";
 import StagesSection from "../components/setup/StagesSection.vue";
+import SecondaryItems from "../components/SecondaryItems.vue";
 import { __, call } from "../lib/api";
 import { READ_ONLY, SKIPS_SEMI_FINISHED_GOODS, toScenePlant } from "../lib/plant";
 import { designRows, fromDesign, rowsKey, toDesign } from "../lib/design";
 import { previewView } from "../lib/scene";
-import { num } from "../lib/format";
+import { fmt, num } from "../lib/format";
 import { useLoad } from "../lib/load";
 
 const props = defineProps({ design: Object, readOnly: Boolean });
@@ -117,6 +118,9 @@ const scenePlant = computed(() => {
 	);
 });
 const view = computed(() => previewView(scenePlant.value, animate.value, focus.value));
+const weightLost = computed(() =>
+	Object.values(data.value.weight_losses || {}).reduce((total, loss) => total + num(loss), 0)
+);
 
 const batchKey = ref(0);
 function setBatchSize(value) {
@@ -167,6 +171,21 @@ function restoreBatchSize(event) {
 						:data="data"
 						:focus="focus"
 						@focus="focus = $event"
+					/>
+					<p v-if="weightLost && data.formula_weight" class="text-p-sm text-ink-gray-5">
+						{{
+							__("The operations lose {0} {1} of the {2} {1} charged per batch ({3}%).", [
+								fmt(weightLost),
+								data.item?.weight_uom || "",
+								fmt(data.formula_weight),
+								fmt((weightLost / data.formula_weight) * 100),
+							])
+						}}
+					</p>
+					<SecondaryItems
+						:rows="doc.secondary_items"
+						:quantity-label="__('Quantity per Batch')"
+						:currency="design.currency"
 					/>
 				</fieldset>
 			</ScrollArea>

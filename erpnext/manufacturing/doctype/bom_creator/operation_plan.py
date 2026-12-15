@@ -9,6 +9,7 @@ from frappe.utils import cint, flt
 
 from erpnext.manufacturing.doctype.bom_creator.bom_plan import BOMPlan
 from erpnext.manufacturing.doctype.bom_creator.process_formula import ProcessFormula
+from erpnext.manufacturing.doctype.bom_creator.secondary_items import SecondaryItems
 
 
 class OperationPlan(BOMPlan):
@@ -125,6 +126,7 @@ class OperationPlan(BOMPlan):
 			problems.extend(self.get_bom_problems(node_id))
 
 		problems.extend(self.get_duplicate_problems())
+		problems.extend(SecondaryItems(self.design).get_problems(self))
 		if self.formula:
 			problems.extend(self.formula.get_problems())
 		return problems
@@ -254,6 +256,7 @@ class OperationPlan(BOMPlan):
 		if self.formula and not node_id:
 			self.add_process_values(bom, operations, quantity)
 
+		self.add_secondary_items(bom, node_id, quantity)
 		return self.submit_bom(bom)
 
 	def add_process_values(self, bom, operations, quantity: float):

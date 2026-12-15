@@ -183,6 +183,19 @@ describe("plant builder parts", () => {
     );
   });
 
+  it("removes the secondary items of a removed assembly", () => {
+    const doc = makeDoc();
+    doc.secondary_items = [
+      { bom_node_id: 1, item_code: "Steel Offcut" },
+      { bom_node_id: 0, item_code: "Packing Waste" },
+    ];
+    parts.removePart(doc, doc.items[0]);
+    assert.deepEqual(
+      doc.secondary_items.map((row) => row.item_code),
+      ["Packing Waste"]
+    );
+  });
+
   it("finds the path to a part", () => {
     const doc = makeDoc();
     assert.deepEqual(

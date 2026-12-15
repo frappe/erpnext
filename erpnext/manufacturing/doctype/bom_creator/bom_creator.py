@@ -15,6 +15,7 @@ from erpnext.manufacturing.doctype.bom_creator.item_matcher import ItemMatcher
 from erpnext.manufacturing.doctype.bom_creator.material_cost import MaterialCost
 from erpnext.manufacturing.doctype.bom_creator.operation_plan import OperationPlan
 from erpnext.manufacturing.doctype.bom_creator.part_tree_plan import PartTreePlan
+from erpnext.manufacturing.doctype.bom_creator.secondary_items import SecondaryItems
 from erpnext.manufacturing.doctype.bom_creator.step_file import read_step_file
 
 DESIGN_FILE_READERS = {"step": read_step_file, "stp": read_step_file, "csv": read_bom_csv_file}
@@ -47,6 +48,9 @@ class BOMCreator(Document):
 		from erpnext.manufacturing.doctype.bom_creator_operation.bom_creator_operation import (
 			BOMCreatorOperation,
 		)
+		from erpnext.manufacturing.doctype.bom_creator_secondary_item.bom_creator_secondary_item import (
+			BOMCreatorSecondaryItem,
+		)
 
 		amended_from: DF.Link | None
 		buying_price_list: DF.Link | None
@@ -71,6 +75,7 @@ class BOMCreator(Document):
 		plc_conversion_rate: DF.Float
 		previous_revision: DF.Link | None
 		price_list_currency: DF.Link | None
+		process_loss_percentage: DF.Percent
 		project: DF.Link | None
 		qty: DF.Float
 		raw_material_cost: DF.Currency
@@ -78,6 +83,7 @@ class BOMCreator(Document):
 		remarks: DF.TextEditor | None
 		revision: DF.Int
 		rm_cost_as_per: DF.Literal["Valuation Rate", "Last Purchase Rate", "Price List"]
+		secondary_items: DF.Table[BOMCreatorSecondaryItem]
 		set_rate_based_on_warehouse: DF.Check
 		skip_semi_finished_goods: DF.Check
 		status: DF.Literal[
@@ -102,6 +108,7 @@ class BOMCreator(Document):
 		self.validate_operations_enabled_in_manufacturing_settings()
 		OperationPlan(self).validate()
 		self.validate_part_operations()
+		SecondaryItems(self).validate()
 		self.set_revision_changes()
 		MaterialCost(self).set_costs()
 		self.set_status()
@@ -136,6 +143,7 @@ class BOMCreator(Document):
 		self.validate_operations_enabled_in_manufacturing_settings()
 		OperationPlan(self).validate()
 		self.validate_part_operations()
+		SecondaryItems(self).validate()
 		self.set_revision_changes()
 		MaterialCost(self).set_costs()
 

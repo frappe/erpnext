@@ -177,6 +177,44 @@ class TestProcessDesign(ERPNextTestSuite):
 		self.assertEqual(result["items"]["_Test Process Water"].stock_uom, "Litre")
 		self.assertEqual(result["formula_weight"], 1250)
 
+	def test_plant_builder_shows_the_weight_each_operation_loses(self):
+		from erpnext.manufacturing.page.plant_builder.plant_builder import check_design
+
+		design = make_ketchup_design()
+		formula = ProcessFormula(design)
+		result = check_design(design.as_dict())
+
+		lost = (formula.charged_weight - formula.made_weight) * design.qty
+		self.assertAlmostEqual(sum(result["weight_losses"].values()), lost, places=3)
+		self.assertGreater(lost, 0)
+
+	def test_process_bom_gets_the_secondary_items_of_the_design(self):
+		make_item("_Test Tomato Skins", {"is_stock_item": 1, "stock_uom": "Kg"})
+		design = make_ketchup_design()
+		design.append(
+			"secondary_items",
+			{
+				"item_code": "_Test Tomato Skins",
+				"qty": 0.01,
+				"secondary_item_type": "By-Product",
+				"valuation_type": "% of Component Cost",
+				"cost_allocation_per": 5,
+			},
+		)
+		design.save()
+
+		bom = frappe.get_doc("BOM", make_ketchup_bom(design))
+
+		self.assertEqual(bom.process_loss_percentage, 0)
+		self.assertEqual(
+			[(row.item_code, row.qty, row.cost_allocation_per) for row in bom.secondary_items],
+			[("_Test Tomato Skins", 20, 5)],
+		)
+
+		design.reload()
+		design.secondary_items[0].bom_node_id = 1
+		self.assertRaisesRegex(frappe.ValidationError, "not made by a BOM", design.save)
+
 	def test_plant_builder_checks_a_design_it_cannot_compute_yet(self):
 		from erpnext.manufacturing.page.plant_builder.plant_builder import check_design
 

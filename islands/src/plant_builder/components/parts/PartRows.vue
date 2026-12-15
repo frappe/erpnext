@@ -27,7 +27,7 @@ const props = defineProps({
 	host: Object,
 	currency: String,
 });
-const emit = defineEmits(["open"]);
+const emit = defineEmits(["open", "level"]);
 const readOnly = inject(READ_ONLY, ref(false));
 const expanded = inject(EXPANDED_PARTS);
 const adding = ref("");
@@ -128,6 +128,9 @@ function materialOptions(part) {
 					{ label: __("Add Operations"), onClick: () => emit("open", part.node_id) },
 					{ label: __("Add Routing"), onClick: () => addRouting(part) },
 			  ]
+			: []),
+		...(hasChildren(props.doc.items, part)
+			? [{ label: __("Secondary Items"), onClick: () => emit("level", part.node_id) }]
 			: []),
 		...(part.item_code
 			? [
@@ -298,6 +301,7 @@ function itemOptions(part) {
 					:host="host"
 					:currency="currency"
 					@open="emit('open', $event)"
+					@level="emit('level', $event)"
 				/>
 			</template>
 			<div v-if="!readOnly" class="grid h-11 items-center gap-2 px-2" :class="columns">
