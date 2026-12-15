@@ -171,17 +171,6 @@ $.extend(erpnext.queries, {
 		};
 	},
 
-	source_warehouse: function (doc) {
-		return {
-			filters: [
-				["Warehouse", "company", "in", ["", cstr(doc.company)]],
-				["Warehouse", "is_group", "=", 0],
-				// quarantine only leaves through a release or return
-				["Warehouse", "warehouse_type", "!=", "Quality"],
-			],
-		};
-	},
-
 	get_filtered_dimensions: function (doc, child_fields, dimension, company) {
 		let account = "";
 

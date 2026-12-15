@@ -50,7 +50,7 @@ function target_warehouse_query(frm) {
 }
 
 function source_warehouse_query(frm) {
-	const query = erpnext.queries.source_warehouse(frm.doc);
+	const query = erpnext.queries.warehouse(frm.doc);
 	if (frm.__sample_retention_warehouse) {
 		query.filters.push(["Warehouse", "name", "!=", frm.__sample_retention_warehouse]);
 	}
