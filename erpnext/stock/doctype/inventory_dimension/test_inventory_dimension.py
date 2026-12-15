@@ -348,6 +348,35 @@ class TestInventoryDimension(FrappeTestCase):
 		self.assertEqual((document_field["fieldname"], document_field["reqd"]), ("pallet_mandatory_new", 1))
 		self.assertEqual(ledger_field["reqd"], 0)
 
+	def test_mandatory_dimension_skipped_on_invoice_without_update_stock(self):
+		from erpnext.accounts.doctype.sales_invoice.test_sales_invoice import create_sales_invoice
+
+		dimension = create_inventory_dimension(
+			reference_document="Pallet",
+			dimension_name="Pallet Invoice",
+			apply_to_all_doctypes=0,
+			document_type="Sales Invoice Item",
+			reqd=1,
+		)
+		self.assertEqual(
+			frappe.db.get_value(
+				"Custom Field", {"fieldname": "inventory_dimension", "dt": "Sales Invoice Item"}, "depends_on"
+			),
+			"eval:parent.update_stock",
+		)
+
+		invoice = create_sales_invoice(do_not_save=True)
+		invoice.save()
+
+		invoice.update_stock = 1
+		self.assertRaisesRegex(
+			frappe.ValidationError, "is mandatory for the Inventory Dimension", invoice.save
+		)
+
+		# Custom field DDL commits, so keep later invoice tests free of this mandatory dimension
+		dimension.reqd = 0
+		dimension.save()
+
 	def test_dimension_condition_limits_rows(self):
 		dimension = frappe._dict(name="Pallet", condition="doc.qty > 100", type_of_transaction="Both")
 		module = "erpnext.stock.doctype.inventory_dimension.inventory_dimension"
