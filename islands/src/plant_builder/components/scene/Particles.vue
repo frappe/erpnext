@@ -13,10 +13,11 @@ const props = defineProps({
 	tilt: Number,
 	running: Boolean,
 	small: Boolean,
-	tone: { type: String, default: "bg-surface-gray-3" },
+	tone: { type: String, default: "bg-surface-gray-3 dark:bg-surface-gray-8" },
 });
 
-const DOT = "border border-outline-gray-3 bg-surface-gray-1";
+const DOT =
+	"border border-outline-gray-3 bg-surface-gray-1 dark:border-outline-gray-5 dark:bg-surface-gray-7";
 const BUBBLE_SPOTS = [
 	[-24, -12],
 	[16, -28],
