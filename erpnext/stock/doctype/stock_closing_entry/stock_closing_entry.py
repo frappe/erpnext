@@ -80,6 +80,10 @@ def lock_company_for_closing(company):
 
 @request_cache
 def _get_completed_closing_entry(company, closed_upto):
+	return get_completed_closing_entry(company, closed_upto)
+
+
+def get_completed_closing_entry(company, closed_upto):
 	filters = apply_unscoped_filters(
 		{
 			"company": company,
