@@ -748,3 +748,31 @@ class TestTaxesAndTotals(ERPNextTestSuite):
 		# the return uses the new split, it does not copy the original amounts
 		self.assertEqual(return_doc.taxes[1].tax_amount, -10)
 		self.assertEqual(return_doc.grand_total, -220)
+
+	def test_actual_tax_with_manual_amount_skips_item_wise_validation(self):
+		"""An Actual charge carries a manually entered amount, so its item-wise
+		breakup may differ from it: the row must not be validated against the
+		breakup (here 5.71 from the 10% rate vs 6.40 entered by hand)."""
+		self.doc.items[0].rate = 57.10
+		self.doc.append(
+			"taxes",
+			{
+				"charge_type": "On Net Total",
+				"account_head": "_Test Account VAT - _TC",
+				"cost_center": "_Test Cost Center - _TC",
+				"description": "VAT",
+				"rate": 10,
+			},
+		)
+		self.doc.save()
+		self.assertEqual(self.doc.taxes[0].tax_amount, 5.71)
+
+		# the row is switched to Actual: the amount is entered by hand and the
+		# item-wise breakup already computed for it is kept as is
+		self.doc.taxes[0].charge_type = "Actual"
+		self.doc.taxes[0].tax_amount = 6.40
+		self.doc.taxes[0].dont_recompute_tax = 1
+		self.doc.save()
+
+		self.assertEqual(self.doc.taxes[0].tax_amount, 6.40)
+		self.assertEqual(self.doc.grand_total, flt(self.doc.net_total + 6.40, 2))
