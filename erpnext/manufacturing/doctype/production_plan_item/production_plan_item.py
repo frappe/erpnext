@@ -33,7 +33,6 @@ class ProductionPlanItem(Document):
 		product_bundle_item: DF.Link | None
 		sales_order: DF.Link | None
 		sales_order_item: DF.Data | None
-		sales_order_packed_item: DF.Data | None
 		stock_uom: DF.Link
 		temporary_name: DF.Data | None
 		warehouse: DF.Link | None
