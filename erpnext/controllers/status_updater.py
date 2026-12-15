@@ -331,6 +331,8 @@ class StatusUpdater(Document):
 
 		sl = status_map[self.doctype][:]
 		sl.reverse()
+		# status conditions read parent fields only, so don't load child tables of a lazy doc
+		doc = self.get_valid_dict()
 
 		for s in sl:
 			if not s[1]:
@@ -340,7 +342,7 @@ class StatusUpdater(Document):
 					s[1][5:],
 					None,
 					{
-						"self": self.as_dict(),
+						"self": doc,
 						"getdate": getdate,
 						"nowdate": nowdate,
 						"get_value": frappe.db.get_value,
