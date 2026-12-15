@@ -233,6 +233,28 @@ The raw materials sent to a subcontractor for a **Subcontracting Order**.
 **Subcontracting Inward Order**:
 An order where we are the subcontractor: a **Customer** sends raw materials and we make items for them.
 
+## Quality
+
+**Quality Trigger**:
+A rule that says which movements of an **Item**, or of every Item in an Item Group, need a quality inspection, and what happens to the stock until it is decided: block, warn or quarantine.
+_Avoid_: Inspection rule, Item Quality Trigger
+
+**Quality Control Warehouse**:
+A **Warehouse** that holds quarantined stock until an inspection releases it or returns it. Its stock cannot be used.
+_Avoid_: QC warehouse (in user-facing text), Quarantine warehouse
+
+**Quality Control Lot**:
+The quantity of one **Item**, and of one **Batch** if it has one, that one **Voucher** moved into a **Quality Control Warehouse**. It waits for one inspection decision.
+_Avoid_: Lot (alone; it clashes with **Batch**), QC Lot
+
+**Inspection Point**:
+One movement of one **Voucher** row, inbound or outbound, that a **Quality Trigger** says must be inspected, with the action that applies to it.
+_Avoid_: Required trigger, resolved trigger
+
+**Inspection Plan**:
+All the **Inspection Points** of one **Voucher**, worked out from the warehouses the user entered, before any quarantine routing. Not related to **Production Plan**.
+_Avoid_: Quality plan
+
 ## Projects
 
 **Project**:
