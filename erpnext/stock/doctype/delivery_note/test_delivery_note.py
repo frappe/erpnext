@@ -6743,6 +6743,77 @@ class TestDeliveryNote(ERPNextTestSuite):
 		invoice.cancel()
 		self.assertEqual(billing_of_returns(), [(0, "Return")] * 4)
 
+	def test_unchanged_sibling_returns_are_not_reloaded_or_written(self):
+		"""Invoicing one delivery leaves the returns of its siblings as they are: each one is
+		loaded once, and is neither locked nor written."""
+		import re
+
+		from erpnext.stock.doctype.delivery_note.mapper import make_sales_return
+
+		so = make_sales_order(qty=50)
+		returns = []
+
+		def deliver_with_return():
+			delivery_note = create_dn_against_so(so.name, delivered_qty=5)
+			sales_return = make_sales_return(delivery_note.name)
+			sales_return.items[0].qty = -1
+			sales_return.submit()
+			returns.append(sales_return.name)
+			return delivery_note
+
+		first_delivery = deliver_with_return()
+		deliver_with_return()
+		invoice = make_sales_invoice(first_delivery.name)
+		invoice.submit()
+
+		# The quote is a backtick on MariaDB and a double quote on PostgreSQL.
+		parent_load = re.compile(r"SELECT \* FROM .tabDelivery Note. WHERE", re.IGNORECASE)
+		parent_write = re.compile(r"UPDATE .tabDelivery Note. SET", re.IGNORECASE)
+
+		def count_queries():
+			counts = {"parent_loads": 0, "locks": 0, "parent_writes": 0}
+			sql = frappe.db.__class__.sql
+
+			def record(db, *args, **kwargs):
+				result = sql(db, *args, **kwargs)
+				query = str(db.last_query)
+				counts["parent_loads"] += bool(parent_load.search(query))
+				counts["locks"] += "FOR UPDATE" in query.upper()
+				counts["parent_writes"] += bool(parent_write.search(query))
+				return result
+
+			with patch.object(frappe.db.__class__, "sql", autospec=True, side_effect=record):
+				invoice.update_billing_status_in_dn()
+			return counts
+
+		with_two_returns = count_queries()
+		deliver_with_return()
+		deliver_with_return()
+		modified_before = frappe.get_all(
+			"Delivery Note", filters={"name": ("in", returns)}, fields=["name", "modified"], order_by="name"
+		)
+		with_four_returns = count_queries()
+
+		self.assertGreater(with_two_returns["parent_loads"], 0)
+		self.assertGreater(with_two_returns["parent_writes"], 0)
+		self.assertEqual(with_four_returns["parent_loads"] - with_two_returns["parent_loads"], 2)
+		self.assertEqual(with_four_returns["locks"], with_two_returns["locks"])
+		self.assertEqual(with_four_returns["parent_writes"], with_two_returns["parent_writes"])
+
+		returns_after = frappe.get_all(
+			"Delivery Note",
+			filters={"name": ("in", returns)},
+			fields=["name", "modified", "per_billed", "status"],
+			order_by="name",
+		)
+		self.assertEqual(
+			[(r.name, r.modified) for r in returns_after], [tuple(r.values()) for r in modified_before]
+		)
+		settled_return = returns[0]
+		for sales_return in returns_after:
+			expected = (100, "Completed") if sales_return.name == settled_return else (0, "Return")
+			self.assertEqual((sales_return.per_billed, sales_return.status), expected)
+
 	def test_inter_company_receipt_converts_returned_stock_qty(self):
 		from erpnext.stock.doctype.delivery_note.mapper import (
 			make_inter_company_purchase_receipt,

@@ -504,7 +504,9 @@ class StockController(AccountsController):
 
 			args["billing_percentage"] = StatusService(self).get_percent_billed_by_qty()
 
-		self._update_percent_field(args, update_modified)
+		# Purchase Order must load again: its status depends on values written just before this runs.
+		target = self if self.doctype == "Delivery Note" else None
+		self._update_percent_field(args, update_modified, target=target)
 
 	def get_delivery_note_billing_percentage(self, settled_return_qty=None):
 		from erpnext.stock.doctype.delivery_note.services.billing_status import get_returned_qty_in_row_uom
