@@ -6546,6 +6546,105 @@ class TestWorkOrder(ERPNextTestSuite):
 				get_sales_order_reservations(sales_order.name), [(row, "_Test Warehouse - _TC", 6)]
 			)
 
+	@ERPNextTestSuite.change_settings("Stock Settings", {"enable_stock_reservation": 1})
+	@ERPNextTestSuite.change_settings("Selling Settings", {"allow_multiple_items": 1})
+	def test_work_order_does_not_reserve_against_a_closed_bundle_row(self):
+		from erpnext.controllers.item_close import update_closed_status
+		from erpnext.selling.doctype.product_bundle.test_product_bundle import make_product_bundle
+
+		fg_item = make_bundle_fg_items(1, rm_qty=5)[0]
+		bundle_item = make_item(properties={"is_stock_item": 0}).name
+		make_product_bundle(bundle_item, [fg_item])
+		so = make_sales_order(
+			item_list=[
+				{"item_code": bundle_item, "qty": 5, "rate": 100, "warehouse": "_Test Warehouse - _TC"},
+				{"item_code": bundle_item, "qty": 5, "rate": 100, "warehouse": "_Test Warehouse - _TC"},
+			]
+		)
+		update_closed_status("Sales Order", so.name, [so.items[0].name], 1)
+		open_row = next(row.name for row in so.packed_items if row.parent_detail_docname == so.items[1].name)
+
+		wo = make_wo_order_test_record(
+			production_item=fg_item,
+			qty=5,
+			sales_order=so.name,
+			reserve_stock=1,
+			source_warehouse="_Test Warehouse - _TC",
+			wip_warehouse="_Test Warehouse 1 - _TC",
+			fg_warehouse="_Test Warehouse - _TC",
+		)
+		frappe.get_doc(make_stock_entry(wo.name, "Material Transfer for Manufacture", 5)).submit()
+		frappe.get_doc(make_stock_entry(wo.name, "Manufacture", 5)).submit()
+
+		self.assertEqual(get_sales_order_reservations(so.name), [(open_row, "_Test Warehouse - _TC", 5)])
+
+	@ERPNextTestSuite.change_settings("Stock Settings", {"enable_stock_reservation": 1})
+	def test_work_order_for_a_closed_row_still_checks_the_target_warehouse(self):
+		from erpnext.controllers.item_close import update_closed_status
+
+		fg_item = make_bundle_fg_items(1)[0]
+		so = make_sales_order(
+			item_list=[
+				{"item_code": fg_item, "qty": 10, "rate": 100, "warehouse": "_Test Warehouse - _TC"},
+				{"item_code": fg_item, "qty": 10, "rate": 100, "warehouse": "_Test Warehouse 1 - _TC"},
+			]
+		)
+		work_order = make_wo_order_test_record(
+			production_item=fg_item,
+			qty=10,
+			sales_order=so.name,
+			reserve_stock=1,
+			fg_warehouse="_Test Warehouse 2 - _TC",
+			do_not_save=True,
+		)
+		work_order.sales_order_item = so.items[0].name
+		update_closed_status("Sales Order", so.name, [so.items[0].name], 1)
+
+		self.assertRaisesRegex(frappe.ValidationError, "is not allowed for Sales Order", work_order.save)
+
+	@ERPNextTestSuite.change_settings("Stock Settings", {"enable_stock_reservation": 1})
+	def test_work_order_without_a_sales_order_row_checks_only_open_row_warehouses(self):
+		from erpnext.controllers.item_close import update_closed_status
+
+		fg_item = make_bundle_fg_items(1)[0]
+		so = make_sales_order(
+			item_list=[
+				{"item_code": fg_item, "qty": 10, "rate": 100, "warehouse": "_Test Warehouse - _TC"},
+				{"item_code": fg_item, "qty": 10, "rate": 100, "warehouse": "_Test Warehouse 1 - _TC"},
+			]
+		)
+		update_closed_status("Sales Order", so.name, [so.items[0].name], 1)
+		work_order = make_wo_order_test_record(
+			production_item=fg_item,
+			qty=10,
+			sales_order=so.name,
+			reserve_stock=1,
+			fg_warehouse="_Test Warehouse - _TC",
+			do_not_save=True,
+		)
+
+		self.assertRaisesRegex(frappe.ValidationError, "is not allowed for Sales Order", work_order.save)
+
+	@ERPNextTestSuite.change_settings("Stock Settings", {"enable_stock_reservation": 1})
+	def test_work_order_does_not_reserve_for_a_closed_sales_order(self):
+		fg_item = make_bundle_fg_items(1, rm_qty=5)[0]
+		so = make_bundle_sales_order([fg_item], qty=5)
+		wo = make_wo_order_test_record(
+			production_item=fg_item,
+			qty=5,
+			sales_order=so.name,
+			reserve_stock=1,
+			source_warehouse="_Test Warehouse - _TC",
+			wip_warehouse="_Test Warehouse 1 - _TC",
+			fg_warehouse="_Test Warehouse - _TC",
+		)
+		frappe.get_doc(make_stock_entry(wo.name, "Material Transfer for Manufacture", 5)).submit()
+		so.reload()
+		so.update_status("Closed")
+		frappe.get_doc(make_stock_entry(wo.name, "Manufacture", 5)).submit()
+
+		self.assertEqual(get_sales_order_reservations(so.name), [])
+
 	@ERPNextTestSuite.change_settings(
 		"Stock Settings", {"enable_stock_reservation": 1, "allow_negative_stock": 0}
 >>>>>>> 9875dcb (test(manufacturing): work order reservation for product bundle items)
