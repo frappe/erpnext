@@ -647,15 +647,13 @@ class TestSerialandBatchBundle(ERPNextTestSuite):
 			{"has_serial_no": 1, "serial_no_series": "TEST-SER-BLK-.#####", "is_stock_item": 1},
 		).name
 
-		with patch.object(frappe.db, "sql", wraps=frappe.db.sql) as queries:
+		with patch.object(frappe.db, "bulk_insert", wraps=frappe.db.bulk_insert) as bulk_insert:
 			receipt = make_stock_entry(item_code=item_code, qty=5, rate=100, target="_Test Warehouse - _TC")
 
 		entry_inserts = [
-			call
-			for call in queries.call_args_list
-			if " ".join(str(call.args[0]).split()).startswith("INSERT INTO `tabSerial and Batch Entry`")
+			call for call in bulk_insert.call_args_list if call.args[0] == "Serial and Batch Entry"
 		]
-		self.assertEqual(len(entry_inserts), 1)
+		self.assertEqual([len(call.args[2]) for call in entry_inserts], [5])
 
 		bundle = receipt.items[0].serial_and_batch_bundle
 		entries = frappe.get_all(
