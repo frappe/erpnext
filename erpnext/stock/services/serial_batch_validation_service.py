@@ -208,13 +208,14 @@ class SerialBatchValidationService:
 		if not frappe.db.get_single_value("Stock Settings", "enable_stock_reservation"):
 			return
 
-		is_purchase_return = self.doc.doctype in ["Purchase Receipt", "Purchase Invoice"] and self.doc.get(
-			"is_return"
-		)
-		if (
-			self.doc.doctype not in ["Delivery Note", "Sales Invoice", "Stock Entry", "Stock Reconciliation"]
-			and not is_purchase_return
-		):
+		if self.doc.doctype not in [
+			"Delivery Note",
+			"Sales Invoice",
+			"Stock Entry",
+			"Stock Reconciliation",
+			"Purchase Receipt",
+			"Purchase Invoice",
+		]:
 			return
 
 		outward_keys = self.get_outward_batch_keys()
