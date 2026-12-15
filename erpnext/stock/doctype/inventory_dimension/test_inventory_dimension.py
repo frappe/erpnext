@@ -324,6 +324,13 @@ class TestInventoryDimension(ERPNextTestSuite):
 		# Dimension value missing -> server-side validation should block the document.
 		self.assertRaises(frappe.ValidationError, dn_doc.save)
 
+		draft = create_delivery_note(item_code=item_code, qty=5, warehouse=warehouse, do_not_save=True)
+		draft.flags.ignore_mandatory = True
+		draft.save()
+		self.assertRaisesRegex(
+			frappe.ValidationError, "is mandatory for the Inventory Dimension", draft.submit
+		)
+
 		if not frappe.db.exists("Pallet", "Pallet 75 Value"):
 			frappe.get_doc({"doctype": "Pallet", "pallet_name": "Pallet 75 Value"}).insert(
 				ignore_permissions=True
