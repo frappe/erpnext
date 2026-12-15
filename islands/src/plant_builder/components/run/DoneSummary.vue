@@ -96,6 +96,7 @@ async function runAnother() {
 			</div>
 		</div>
 		<Button
+			variant="solid"
 			icon-left="lucide-rotate-ccw"
 			:label="__('Run Another Batch')"
 			class="w-full"
