@@ -70,7 +70,7 @@ const doneShare = computed(() =>
 const consumedWeight = computed(() =>
 	props.stage.items
 		.filter((row) => row.weight_factor)
-		.reduce((sum, row) => sum + num(row.transferred_qty) / row.weight_factor, 0)
+		.reduce((sum, row) => sum + num(row.held_qty) / row.weight_factor, 0)
 );
 const packingSets = computed(() => {
 	const perUnit = Object.fromEntries(
@@ -81,7 +81,7 @@ const packingSets = computed(() => {
 	);
 	const sets = props.stage.items
 		.filter((row) => perUnit[row.item_code])
-		.map((row) => num(row.transferred_qty) / perUnit[row.item_code]);
+		.map((row) => num(row.held_qty) / perUnit[row.item_code]);
 	return sets.length ? Math.min(...sets) : Infinity;
 });
 const outputWeight = computed(() => {
@@ -103,7 +103,9 @@ const errors = computed(() => {
 	const units = output + num(lossQty.value) + pendingQty.value;
 	if (props.meta.pack && units > packingSets.value + 0.001) {
 		return [
-			__("Only {0} sets of packing material were issued to the line", [fmt(round(packingSets.value))]),
+			__("Only {0} sets of packing material are available to the line", [
+				fmt(round(packingSets.value)),
+			]),
 		];
 	}
 	if (Math.abs(units - plannedQty.value) > 0.001) {
