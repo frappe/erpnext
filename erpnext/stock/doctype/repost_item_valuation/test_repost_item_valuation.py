@@ -8,6 +8,7 @@ import frappe
 from frappe.tests.utils import FrappeTestCase, change_settings
 from frappe.utils import add_days, add_to_date, flt, get_datetime, now, nowdate, today
 
+from erpnext.accounts import utils as accounts_utils
 from erpnext.accounts.doctype.accounting_period.accounting_period import ClosedAccountingPeriod
 from erpnext.accounts.doctype.accounting_period.test_accounting_period import create_accounting_period
 from erpnext.accounts.doctype.sales_invoice.test_sales_invoice import create_sales_invoice
@@ -92,14 +93,16 @@ class TestRepostItemValuation(FrappeTestCase, StockTestMixin):
 				msg=f"Exepcted false from : {case}",
 			)
 
-	def make_queued_item_repost(self, item_code, posting_date, warehouse="_Test Warehouse - _TC"):
+	def make_queued_item_repost(
+		self, item_code, posting_date, warehouse="_Test Warehouse - _TC", company="_Test Company"
+	):
 		repost = frappe.new_doc("Repost Item Valuation")
 		repost.update(
 			{
 				"based_on": "Item and Warehouse",
 				"item_code": item_code,
 				"warehouse": warehouse,
-				"company": "_Test Company",
+				"company": company,
 				"posting_date": posting_date,
 				"posting_time": "00:00:00",
 			}
@@ -461,9 +464,6 @@ class TestRepostItemValuation(FrappeTestCase, StockTestMixin):
 		utils.GL_REPOSTING_CHUNK = 1
 		self.addCleanup(setattr, utils, "GL_REPOSTING_CHUNK", orig_chunk_size)
 
-		doc = frappe.new_doc("Repost Item Valuation")
-		doc.db_set = MagicMock()
-
 		vouchers = []
 		company = "_Test Company with perpetual inventory"
 		posting_date = today()
@@ -471,6 +471,9 @@ class TestRepostItemValuation(FrappeTestCase, StockTestMixin):
 		for _ in range(3):
 			se = make_stock_entry(company=company, qty=1, rate=2, target="Stores - TCP1")
 			vouchers.append((se.doctype, se.name))
+
+		doc = self.make_queued_item_repost(se.items[0].item_code, posting_date, "Stores - TCP1", company)
+		doc.db_set = MagicMock(wraps=doc.db_set)
 
 		repost_gle_for_stock_vouchers(stock_vouchers=vouchers, posting_date=posting_date, repost_doc=doc)
 		self.assertIn(call("gl_reposting_index", 1), doc.db_set.mock_calls)
@@ -480,6 +483,50 @@ class TestRepostItemValuation(FrappeTestCase, StockTestMixin):
 		repost_gle_for_stock_vouchers(stock_vouchers=vouchers, posting_date=posting_date, repost_doc=doc)
 
 		self.assertNotIn(call("gl_reposting_index", 1), doc.db_set.mock_calls)
+
+	@patch.object(accounts_utils, "GL_REPOSTING_CHUNK", 1)
+	def test_resumed_gl_repost_keeps_its_voucher_list(self):
+		company = "_Test Company with perpetual inventory"
+		item_code = self.make_item().name
+		receipts = [
+			make_stock_entry(item_code=item_code, company=company, qty=1, rate=10, target="Stores - TCP1")
+			for _ in range(3)
+		]
+		vouchers = [(receipt.doctype, receipt.name) for receipt in receipts]
+		repost = self.make_queued_item_repost(item_code, today(), "Stores - TCP1", company)
+
+		get_voucherwise_gl_entries = accounts_utils.get_voucherwise_gl_entries
+		chunks = []
+
+		def stop_after_first_chunk(*args, **kwargs):
+			chunks.append(args)
+			if len(chunks) > 1:
+				raise frappe.QueryTimeoutError
+			return get_voucherwise_gl_entries(*args, **kwargs)
+
+		with patch.object(accounts_utils, "get_voucherwise_gl_entries", side_effect=stop_after_first_chunk):
+			self.assertRaises(
+				frappe.QueryTimeoutError,
+				repost_gle_for_stock_vouchers,
+				vouchers,
+				today(),
+				company,
+				repost_doc=repost,
+			)
+
+		with patch.dict(frappe.flags, {"dont_execute_stock_reposts": True}):
+			receipts[0].cancel()
+		self.addCleanup(frappe.db.delete, "Repost Item Valuation", {"voucher_no": receipts[0].name})
+
+		frappe.db.delete("GL Entry", {"voucher_type": "Stock Entry", "voucher_no": receipts[1].name})
+
+		repost.reload()
+		self.assertEqual(repost.gl_reposting_index, 1)
+		repost_gle_for_stock_vouchers(vouchers, today(), company, repost_doc=repost)
+
+		self.assertTrue(
+			frappe.db.exists("GL Entry", {"voucher_type": "Stock Entry", "voucher_no": receipts[1].name})
+		)
 
 	def test_gl_repost_leaves_a_cancelled_voucher_alone(self):
 		company = "_Test Company with perpetual inventory"
