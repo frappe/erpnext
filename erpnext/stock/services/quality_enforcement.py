@@ -7,11 +7,10 @@ import frappe
 from frappe import _
 from frappe.utils import flt
 
-from erpnext.stock.services.inspection_plan import resolve_inspection_points
 from erpnext.stock.services.quality_tracking import get_row_batch_nos, row_inspections
 
 
-def enforce_inspection_points(doc):
+def enforce_inspection_points(doc, plan):
 	"""Enforce Block / Warn inspection points on a stock transaction.
 
 	Quarantine is handled by warehouse routing and does not gate the document
@@ -22,10 +21,7 @@ def enforce_inspection_points(doc):
 
 	submitting = doc.docstatus == 1
 
-	for point in resolve_inspection_points(doc):
-		if point.action not in ("Block", "Warn"):
-			continue
-
+	for point in plan.for_action("Block", "Warn"):
 		block = point.action == "Block"
 		row = point.row
 		qi = row.get("quality_inspection")

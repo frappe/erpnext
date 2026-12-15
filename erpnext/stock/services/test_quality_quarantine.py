@@ -19,14 +19,26 @@ def make_qc_warehouse(name="_Test QC Mint WH"):
 	return make_warehouse(name, warehouse_type="Quality")
 
 
-def make_quarantine_item(qc_warehouse, document_type="Stock Entry"):
-	"""An item whose Quarantine trigger marks this Quality Control warehouse as
-	its quarantine destination, so receiving it there is a legitimate flow."""
+def quarantine_store(qc_warehouse):
+	"""The store whose receipts are quarantined into this Quality Control warehouse.
+
+	A second store shares it, as in a usual setup, so accepted stock waits for a
+	manual release instead of going back to a single store on its own."""
+	name = qc_warehouse.removesuffix(" - _TC")
+	make_warehouse(f"{name} Other Store", quality_warehouse=qc_warehouse)
+	return make_warehouse(f"{name} Store", quality_warehouse=qc_warehouse)
+
+
+def make_quarantine_item(qc_warehouse, document_type="Stock Entry", store=None):
+	"""An item whose Quarantine trigger, filtered on the store, routes its
+	receipts into this Quality Control warehouse on submit."""
 	item = make_item(properties={"is_stock_item": 1})
 	event = {"document_type": document_type, "action": "Quarantine"}
 	if document_type == "Stock Entry":
 		event.update({"stock_entry_type": "Material Receipt", "direction": "Inbound"})
-	make_quality_trigger(item_code=item.name, events=[event], warehouse=qc_warehouse)
+	make_quality_trigger(
+		item_code=item.name, events=[event], warehouse=store or quarantine_store(qc_warehouse)
+	)
 	return item.name
 
 
@@ -146,9 +158,10 @@ class TestQualityQuarantine(ERPNextTestSuite):
 		from erpnext.stock.doctype.quality_inspection.quality_inspection import item_query
 
 		qc = make_qc_warehouse()
-		store = make_qc_store(qc)
-		item = make_quarantine_item(store)
-		se = make_stock_entry(item_code=item, qty=7, to_warehouse=store, purpose="Material Receipt", rate=100)
+		item = make_quarantine_item(qc)
+		se = make_stock_entry(
+			item_code=item, qty=7, to_warehouse=quarantine_store(qc), purpose="Material Receipt", rate=100
+		)
 
 		lots = quality_control_lots_for(se.name)
 		self.assertEqual(len(lots), 1)
@@ -231,6 +244,75 @@ class TestQualityQuarantine(ERPNextTestSuite):
 		lots = quality_control_lots_for(receipt.name)
 		self.assertEqual(lots[0].quality_warehouse, qc)
 		self.assertEqual(frappe.db.get_value("Quality Control Lot", lots[0].name, "batch_no"), batch.name)
+
+	def test_warehouse_filtered_quarantine_routes_on_submit(self):
+		from erpnext.stock.serial_batch_bundle import SerialBatchCreation
+		from erpnext.stock.services.test_inspection_plan import make_qi_template
+
+		qc = make_qc_warehouse("_Test QC Filter WH")
+		store = quarantine_store(qc)
+		template = make_qi_template()
+		item = make_item(
+			properties={"is_stock_item": 1, "has_batch_no": 1, "batch_number_series": "QCWF.#####"}
+		)
+		trigger = make_quality_trigger(
+			item_code=item.name,
+			warehouse=store,
+			inspection_template=template,
+			events=[
+				{
+					"document_type": "Stock Entry",
+					"stock_entry_type": "Material Receipt",
+					"direction": "Inbound",
+					"action": "Quarantine",
+				}
+			],
+		)
+		batch = frappe.get_doc({"doctype": "Batch", "item": item.name, "batch_id": "_Test QC Filter Batch"})
+		batch.insert(ignore_permissions=True)
+		bundle = SerialBatchCreation(
+			{
+				"item_code": item.name,
+				"warehouse": store,
+				"voucher_type": "Stock Entry",
+				"qty": 2,
+				"actual_qty": 2,
+				"batches": frappe._dict({batch.name: 2}),
+				"type_of_transaction": "Inward",
+				"company": "_Test Company",
+				"do_not_submit": True,
+			}
+		).make_serial_and_batch_bundle()
+
+		receipt = frappe.new_doc("Stock Entry")
+		receipt.purpose = receipt.stock_entry_type = "Material Receipt"
+		receipt.company = "_Test Company"
+		receipt.append(
+			"items",
+			{
+				"item_code": item.name,
+				"qty": 2,
+				"t_warehouse": store,
+				"basic_rate": 100,
+				"serial_and_batch_bundle": bundle.name,
+			},
+		)
+		receipt.insert()
+
+		# the saved draft keeps the entered store, so the trigger still matches it
+		self.assertEqual(
+			frappe.db.get_value("Stock Entry Detail", receipt.items[0].name, "t_warehouse"), store
+		)
+
+		# a fresh copy carries no flags from the save into the submit
+		receipt = frappe.get_doc("Stock Entry", receipt.name)
+		receipt.submit()
+
+		self.assertEqual(receipt.items[0].t_warehouse, qc)
+		lot = frappe.get_doc("Quality Control Lot", quality_control_lots_for(receipt.name)[0].name)
+		self.assertEqual(lot.quality_warehouse, qc)
+		self.assertEqual(lot.quality_trigger, trigger.name)
+		self.assertEqual(lot.inspection_template, template)
 
 	def test_auto_created_tracking_reaches_the_lot(self):
 		# nothing typed, no manual bundle: serial numbers, the batch and the
@@ -333,9 +415,9 @@ class TestQualityQuarantine(ERPNextTestSuite):
 		store_one = make_warehouse("_Test QC Ambiguous Store One", quality_warehouse=qc)
 		make_warehouse("_Test QC Ambiguous Store Two", quality_warehouse=qc)
 
-		item = make_quarantine_item(store_one)
+		item = make_quarantine_item(qc)
 		se = make_stock_entry(
-			item_code=item, qty=4, to_warehouse=store_one, purpose="Material Receipt", rate=100
+			item_code=item, qty=4, to_warehouse=quarantine_store(qc), purpose="Material Receipt", rate=100
 		)
 		lot = quality_control_lots_for(se.name)[0].name
 
@@ -673,9 +755,10 @@ class TestQualityQuarantine(ERPNextTestSuite):
 
 	def test_a_manual_verdict_is_accepted_or_rejected(self):
 		qc = make_qc_warehouse("_Test QC Manual Verdict WH")
-		store = make_qc_store(qc)
-		item = make_quarantine_item(store)
-		se = make_stock_entry(item_code=item, qty=3, to_warehouse=store, purpose="Material Receipt", rate=100)
+		item = make_quarantine_item(qc)
+		se = make_stock_entry(
+			item_code=item, qty=3, to_warehouse=quarantine_store(qc), purpose="Material Receipt", rate=100
+		)
 		lot = quality_control_lots_for(se.name)[0].name
 
 		def manual_inspection(status):
@@ -847,9 +930,10 @@ class TestQualityQuarantine(ERPNextTestSuite):
 	def test_quality_warehouse_exit_is_locked(self):
 		# automatic release is off, so nothing leaves quarantine on its own
 		qc = make_qc_warehouse("_Test QC Lock WH")
-		store = make_qc_store(qc)
-		item = make_quarantine_item(store)
-		se = make_stock_entry(item_code=item, qty=5, to_warehouse=store, purpose="Material Receipt", rate=100)
+		item = make_quarantine_item(qc)
+		se = make_stock_entry(
+			item_code=item, qty=5, to_warehouse=quarantine_store(qc), purpose="Material Receipt", rate=100
+		)
 		lot = quality_control_lots_for(se.name)[0].name
 
 		# an ordinary transfer out of the Quality Control warehouse is blocked…
@@ -1297,9 +1381,10 @@ class TestQualityQuarantine(ERPNextTestSuite):
 
 	def test_cancellation_reversal_is_exempt_from_the_lock(self):
 		qc = make_qc_warehouse()
-		store = make_qc_store(qc)
-		item = make_quarantine_item(store)
-		se = make_stock_entry(item_code=item, qty=3, to_warehouse=store, purpose="Material Receipt", rate=100)
+		item = make_quarantine_item(qc)
+		se = make_stock_entry(
+			item_code=item, qty=3, to_warehouse=quarantine_store(qc), purpose="Material Receipt", rate=100
+		)
 		lot = quality_control_lots_for(se.name)[0].name
 
 		se.cancel()  # reversal takes stock back out of the Quality Control warehouse — allowed
@@ -1414,7 +1499,7 @@ class TestQualityQuarantine(ERPNextTestSuite):
 	def test_per_unit_inspection_splits_the_lot(self):
 		qc = make_qc_warehouse("_Test QC Split WH")
 		store = make_warehouse("_Test QC Split Store", quality_warehouse=qc)
-		item = make_quarantine_item(store)
+		item = make_quarantine_item(qc, store=store)
 		se = make_stock_entry(item_code=item, qty=5, to_warehouse=store, purpose="Material Receipt", rate=100)
 		lot = quality_control_lots_for(se.name)[0].name
 
@@ -1483,7 +1568,7 @@ class TestQualityQuarantine(ERPNextTestSuite):
 	def test_cancelling_inspection_unwinds_the_decision(self):
 		qc = make_qc_warehouse("_Test QC Unwind WH")
 		store = make_warehouse("_Test QC Unwind Store", quality_warehouse=qc)
-		item = make_quarantine_item(store)
+		item = make_quarantine_item(qc, store=store)
 		se = make_stock_entry(item_code=item, qty=5, to_warehouse=store, purpose="Material Receipt", rate=100)
 		lot = quality_control_lots_for(se.name)[0].name
 
@@ -1524,9 +1609,10 @@ class TestQualityQuarantine(ERPNextTestSuite):
 	@ERPNextTestSuite.change_settings("Stock Settings", {"disable_automatic_quality_control_release": 1})
 	def test_cancelling_an_inspection_voids_its_unit_readings(self):
 		qc = make_qc_warehouse("_Test QC Cancel Bundle WH")
-		store = make_qc_store(qc)
-		item = make_quarantine_item(store)
-		se = make_stock_entry(item_code=item, qty=2, to_warehouse=store, purpose="Material Receipt", rate=100)
+		item = make_quarantine_item(qc)
+		se = make_stock_entry(
+			item_code=item, qty=2, to_warehouse=quarantine_store(qc), purpose="Material Receipt", rate=100
+		)
 		lot = quality_control_lots_for(se.name)[0].name
 
 		inspection = submit_inspection_for_lot(lot, unit_results={1: ["Accepted"], 2: ["Accepted"]})
@@ -1539,9 +1625,10 @@ class TestQualityQuarantine(ERPNextTestSuite):
 
 	def test_unit_readings_roll_up_and_derive(self):
 		qc = make_qc_warehouse("_Test QC Unit Roll Up WH")
-		store = make_qc_store(qc)
-		item = make_quarantine_item(store)
-		se = make_stock_entry(item_code=item, qty=3, to_warehouse=store, purpose="Material Receipt", rate=100)
+		item = make_quarantine_item(qc)
+		se = make_stock_entry(
+			item_code=item, qty=3, to_warehouse=quarantine_store(qc), purpose="Material Receipt", rate=100
+		)
 		lot = quality_control_lots_for(se.name)[0].name
 
 		inspection = frappe.get_doc(
@@ -1581,9 +1668,10 @@ class TestQualityQuarantine(ERPNextTestSuite):
 
 	def test_unit_readings_submission_gates(self):
 		qc = make_qc_warehouse("_Test QC Unit Gates WH")
-		store = make_qc_store(qc)
-		item = make_quarantine_item(store)
-		se = make_stock_entry(item_code=item, qty=3, to_warehouse=store, purpose="Material Receipt", rate=100)
+		item = make_quarantine_item(qc)
+		se = make_stock_entry(
+			item_code=item, qty=3, to_warehouse=quarantine_store(qc), purpose="Material Receipt", rate=100
+		)
 		lot = quality_control_lots_for(se.name)[0].name
 
 		def build(unit_results):
@@ -1619,9 +1707,10 @@ class TestQualityQuarantine(ERPNextTestSuite):
 
 	def test_sample_cannot_exceed_decided_quantity(self):
 		qc = make_qc_warehouse("_Test QC Sample Bound WH")
-		store = make_qc_store(qc)
-		item = make_quarantine_item(store)
-		se = make_stock_entry(item_code=item, qty=5, to_warehouse=store, purpose="Material Receipt", rate=100)
+		item = make_quarantine_item(qc)
+		se = make_stock_entry(
+			item_code=item, qty=5, to_warehouse=quarantine_store(qc), purpose="Material Receipt", rate=100
+		)
 		lot = quality_control_lots_for(se.name)[0].name
 
 		inspection = frappe.get_doc(
@@ -1666,7 +1755,7 @@ class TestQualityQuarantine(ERPNextTestSuite):
 	def test_lot_decided_in_parts(self):
 		qc = make_qc_warehouse("_Test QC Tranche WH")
 		store = make_warehouse("_Test QC Tranche Store", quality_warehouse=qc)
-		item = make_quarantine_item(store)
+		item = make_quarantine_item(qc, store=store)
 		se = make_stock_entry(item_code=item, qty=5, to_warehouse=store, purpose="Material Receipt", rate=100)
 		lot = quality_control_lots_for(se.name)[0].name
 
@@ -1773,9 +1862,10 @@ class TestQualityQuarantine(ERPNextTestSuite):
 	@ERPNextTestSuite.change_settings("Stock Settings", {"disable_automatic_quality_control_release": 1})
 	def test_sample_inspection_demands_recorded_readings(self):
 		qc = make_qc_warehouse("_Test QC Rubber Stamp WH")
-		store = make_qc_store(qc)
-		item = make_quarantine_item(store)
-		se = make_stock_entry(item_code=item, qty=1, to_warehouse=store, purpose="Material Receipt", rate=100)
+		item = make_quarantine_item(qc)
+		se = make_stock_entry(
+			item_code=item, qty=1, to_warehouse=quarantine_store(qc), purpose="Material Receipt", rate=100
+		)
 		lot = quality_control_lots_for(se.name)[0].name
 
 		def build_inspection():
@@ -1910,9 +2000,10 @@ class TestQualityQuarantine(ERPNextTestSuite):
 
 	def test_inspection_rejection_keeps_stock_quarantined(self):
 		qc = make_qc_warehouse("_Test QC Reject WH")
-		store = make_qc_store(qc)
-		item = make_quarantine_item(store)
-		se = make_stock_entry(item_code=item, qty=4, to_warehouse=store, purpose="Material Receipt", rate=100)
+		item = make_quarantine_item(qc)
+		se = make_stock_entry(
+			item_code=item, qty=4, to_warehouse=quarantine_store(qc), purpose="Material Receipt", rate=100
+		)
 		lot = quality_control_lots_for(se.name)[0].name
 
 		submit_inspection_for_lot(lot, status="Rejected")
@@ -2694,9 +2785,8 @@ class TestQualityQuarantine(ERPNextTestSuite):
 		from erpnext.stock.doctype.purchase_receipt.test_purchase_receipt import make_purchase_receipt
 
 		qc = make_qc_warehouse("_Test QC Return WH")
-		store = make_qc_store(qc)
-		item = make_quarantine_item(store, "Purchase Receipt")
-		receipt = make_purchase_receipt(item_code=item, qty=4, warehouse=store, rate=100)
+		item = make_quarantine_item(qc, "Purchase Receipt")
+		receipt = make_purchase_receipt(item_code=item, qty=4, warehouse=quarantine_store(qc), rate=100)
 		lot = quality_control_lots_for(receipt.name, "Purchase Receipt")[0].name
 
 		# a return before any rejection has nothing to draw from quarantine —
@@ -2833,9 +2923,10 @@ class TestQualityQuarantine(ERPNextTestSuite):
 
 	def test_populate_units_builds_the_unit_readings(self):
 		qc = make_qc_warehouse("_Test QC Born Bundle WH")
-		store = make_qc_store(qc)
-		item = make_quarantine_item(store)
-		se = make_stock_entry(item_code=item, qty=3, to_warehouse=store, purpose="Material Receipt", rate=100)
+		item = make_quarantine_item(qc)
+		se = make_stock_entry(
+			item_code=item, qty=3, to_warehouse=quarantine_store(qc), purpose="Material Receipt", rate=100
+		)
 		lot = quality_control_lots_for(se.name)[0].name
 
 		template = frappe.get_doc(
@@ -3186,7 +3277,9 @@ class TestQualityQuarantine(ERPNextTestSuite):
 		other_item = make_item(properties={"is_stock_item": 1}).name
 
 		# a receipt with a second, untriggered item — the return must not drag it along
-		receipt = make_purchase_receipt(item_code=item, qty=4, warehouse=store, rate=100, do_not_submit=True)
+		receipt = make_purchase_receipt(
+			item_code=item, qty=4, warehouse=quarantine_store(qc), rate=100, do_not_submit=True
+		)
 		receipt.append(
 			"items", {"item_code": other_item, "qty": 2, "warehouse": REAL_WH, "rate": 50, "received_qty": 2}
 		)
@@ -3255,7 +3348,9 @@ class TestQualityQuarantine(ERPNextTestSuite):
 		item = make_quarantine_item(store)
 		stranger = make_item(properties={"is_stock_item": 1}).name
 
-		se = make_stock_entry(item_code=item, qty=1, to_warehouse=store, purpose="Material Receipt", rate=100)
+		se = make_stock_entry(
+			item_code=item, qty=1, to_warehouse=quarantine_store(qc), purpose="Material Receipt", rate=100
+		)
 		lot = quality_control_lots_for(se.name)[0].name
 
 		def build(reference_type, reference_name):
@@ -3323,9 +3418,10 @@ class TestQualityQuarantine(ERPNextTestSuite):
 		from erpnext.stock.services.quality_quarantine import remind_pending_quality_inspections
 
 		qc = make_qc_warehouse("_Test QC Reminder WH")
-		store = make_qc_store(qc)
-		item = make_quarantine_item(store)
-		se = make_stock_entry(item_code=item, qty=3, to_warehouse=store, purpose="Material Receipt", rate=100)
+		item = make_quarantine_item(qc)
+		se = make_stock_entry(
+			item_code=item, qty=3, to_warehouse=quarantine_store(qc), purpose="Material Receipt", rate=100
+		)
 		lot = quality_control_lots_for(se.name)[0].name
 
 		manager = "_test_quality_manager@example.com"
@@ -3384,9 +3480,10 @@ class TestQualityQuarantine(ERPNextTestSuite):
 		)
 
 		qc = make_qc_warehouse("_Test QC Reports WH")
-		store = make_qc_store(qc)
-		item = make_quarantine_item(store)
-		se = make_stock_entry(item_code=item, qty=4, to_warehouse=store, purpose="Material Receipt", rate=100)
+		item = make_quarantine_item(qc)
+		se = make_stock_entry(
+			item_code=item, qty=4, to_warehouse=quarantine_store(qc), purpose="Material Receipt", rate=100
+		)
 		lot = quality_control_lots_for(se.name)[0].name
 		submit_inspection_for_lot(lot, unit_results={1: ["Accepted"], 2: ["Rejected"]})
 

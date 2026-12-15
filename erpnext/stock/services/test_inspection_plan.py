@@ -10,7 +10,7 @@ from erpnext.stock.doctype.quality_trigger.test_quality_trigger import (
 	make_item_group,
 	make_quality_trigger,
 )
-from erpnext.stock.services.inspection_plan import resolve_inspection_points
+from erpnext.stock.services.inspection_plan import make_inspection_plan
 from erpnext.stock.services.quality_enforcement import enforce_inspection_points
 from erpnext.stock.services.quality_events import INBOUND, OUTBOUND, movements_of
 from erpnext.stock.services.test_quality_warehouse import make_warehouse
@@ -32,6 +32,7 @@ def pr_doc(item_code, warehouse=REAL_WH, qty=5, supplier=None, is_internal_suppl
 	# warehouses, not a persisted document
 	return frappe._dict(
 		doctype="Purchase Receipt",
+		flags=frappe._dict(),
 		supplier=supplier,
 		is_internal_supplier=is_internal_supplier,
 		items=[frappe._dict(item_code=item_code, warehouse=warehouse, qty=qty, stock_qty=qty)],
@@ -42,6 +43,7 @@ def dn_doc(item_code, quality_inspection=None, docstatus=1, customer=None, is_re
 	# lightweight stand-in for a submitting Delivery Note
 	return frappe._dict(
 		doctype="Delivery Note",
+		flags=frappe._dict(),
 		docstatus=docstatus,
 		customer=customer,
 		is_return=is_return,
@@ -60,6 +62,7 @@ def dn_doc(item_code, quality_inspection=None, docstatus=1, customer=None, is_re
 def se_doc(item_code, s_warehouse, t_warehouse):
 	return frappe._dict(
 		doctype="Stock Entry",
+		flags=frappe._dict(),
 		stock_entry_type="Material Transfer",
 		items=[
 			frappe._dict(
@@ -72,6 +75,14 @@ def se_doc(item_code, s_warehouse, t_warehouse):
 			)
 		],
 	)
+
+
+def plan_points(doc):
+	return make_inspection_plan(doc).points
+
+
+def enforce(doc):
+	enforce_inspection_points(doc, make_inspection_plan(doc))
 
 
 def make_qi_template():
@@ -90,7 +101,7 @@ def make_qi_template():
 	return name
 
 
-class TestQualityTriggerResolution(ERPNextTestSuite):
+class TestInspectionPlan(ERPNextTestSuite):
 	def test_movements_decomposition_and_update_stock_gating(self):
 		# a Stock Entry transfer exposes both directions
 		se = frappe._dict(
@@ -134,10 +145,10 @@ class TestQualityTriggerResolution(ERPNextTestSuite):
 		)
 
 		# the return (inbound) matches…
-		self.assertEqual(len(resolve_inspection_points(dn_doc(item.name, is_return=1))), 1)
+		self.assertEqual(len(plan_points(dn_doc(item.name, is_return=1))), 1)
 
 		# …while the normal delivery (outbound) does not
-		self.assertEqual(resolve_inspection_points(dn_doc(item.name, docstatus=0)), [])
+		self.assertEqual(plan_points(dn_doc(item.name, docstatus=0)), [])
 
 	def test_transit_warehouse_legs_are_skipped(self):
 		transit = make_warehouse("_Test Transit WH", warehouse_type="Transit")
@@ -162,26 +173,24 @@ class TestQualityTriggerResolution(ERPNextTestSuite):
 		item = make_test_item()
 		trigger = make_quality_trigger(item_code=item.name)  # Purchase Receipt / Inbound
 
-		points = resolve_inspection_points(pr_doc(item.name))
+		points = plan_points(pr_doc(item.name))
 		self.assertEqual(len(points), 1)
 		point = points[0]
 		self.assertEqual(point.quality_trigger, trigger.name)
 		self.assertEqual(point.action, "Quarantine")
 		self.assertEqual(point.direction, INBOUND)
-		self.assertEqual(point.event.document_type, "Purchase Receipt")
-		self.assertEqual(point.trigger.name, trigger.name)
 		self.assertEqual(point.inspection_basis, "Sample")
 
 	def test_no_trigger_yields_no_points(self):
 		item = make_test_item()
-		self.assertEqual(resolve_inspection_points(pr_doc(item.name)), [])
+		self.assertEqual(plan_points(pr_doc(item.name)), [])
 
 	def test_item_group_inheritance(self):
 		group = make_item_group()
 		make_quality_trigger(item_group=group)
 		item = make_test_item(item_group=group)
 
-		self.assertEqual(len(resolve_inspection_points(pr_doc(item.name))), 1)
+		self.assertEqual(len(plan_points(pr_doc(item.name))), 1)
 
 	def test_item_level_overrides_item_group(self):
 		group = make_item_group()
@@ -192,7 +201,7 @@ class TestQualityTriggerResolution(ERPNextTestSuite):
 			events=[{"document_type": "Purchase Receipt", "action": "Warn"}],
 		)
 
-		points = resolve_inspection_points(pr_doc(item.name))
+		points = plan_points(pr_doc(item.name))
 		self.assertEqual(len(points), 1)
 		self.assertEqual(points[0].action, "Warn")  # most-specific (item) wins
 
@@ -210,7 +219,7 @@ class TestQualityTriggerResolution(ERPNextTestSuite):
 			events=[{"document_type": "Purchase Receipt", "action": "Block"}],
 		)
 
-		points = resolve_inspection_points(pr_doc(item.name))
+		points = plan_points(pr_doc(item.name))
 		self.assertEqual(len(points), 1)
 		self.assertEqual(points[0].action, "Block")
 
@@ -225,14 +234,14 @@ class TestQualityTriggerResolution(ERPNextTestSuite):
 		)
 		make_quality_trigger(item_group=group)
 
-		self.assertEqual(resolve_inspection_points(pr_doc(item.name, qty=5))[0].action, "Quarantine")
-		self.assertEqual(resolve_inspection_points(pr_doc(item.name, qty=200))[0].action, "Warn")
+		self.assertEqual(plan_points(pr_doc(item.name, qty=5))[0].action, "Quarantine")
+		self.assertEqual(plan_points(pr_doc(item.name, qty=200))[0].action, "Warn")
 
 	def test_disabled_trigger_is_skipped(self):
 		item = make_test_item()
 		make_quality_trigger(item_code=item.name, enabled=0)
 
-		self.assertEqual(resolve_inspection_points(pr_doc(item.name)), [])
+		self.assertEqual(plan_points(pr_doc(item.name)), [])
 
 	def test_template_falls_back_to_the_item(self):
 		template = make_qi_template()
@@ -242,7 +251,7 @@ class TestQualityTriggerResolution(ERPNextTestSuite):
 		)
 		make_quality_trigger(item_code=item.name)
 
-		points = resolve_inspection_points(pr_doc(item.name))
+		points = plan_points(pr_doc(item.name))
 		self.assertEqual(points[0].inspection_template, template)
 
 	def test_supplier_scoped_trigger_matches_only_that_supplier(self):
@@ -250,8 +259,8 @@ class TestQualityTriggerResolution(ERPNextTestSuite):
 		make_quality_trigger(item_code=item.name, supplier="_Test Supplier")
 
 		# a receipt from another supplier is not this trigger's business
-		self.assertEqual(resolve_inspection_points(pr_doc(item.name, supplier="_Test Supplier 1")), [])
-		self.assertEqual(len(resolve_inspection_points(pr_doc(item.name, supplier="_Test Supplier"))), 1)
+		self.assertEqual(plan_points(pr_doc(item.name, supplier="_Test Supplier 1")), [])
+		self.assertEqual(len(plan_points(pr_doc(item.name, supplier="_Test Supplier"))), 1)
 
 	def test_supplier_filter_is_ignored_on_a_selling_event(self):
 		item = make_test_item()
@@ -265,7 +274,7 @@ class TestQualityTriggerResolution(ERPNextTestSuite):
 		)
 
 		# the delivery carries no supplier; the buying filter must not decide it
-		points = resolve_inspection_points(dn_doc(item.name, customer="_Test Customer"))
+		points = plan_points(dn_doc(item.name, customer="_Test Customer"))
 		self.assertEqual([point.action for point in points], ["Block"])
 
 	def test_customer_scoped_trigger_matches_only_that_customer(self):
@@ -277,8 +286,8 @@ class TestQualityTriggerResolution(ERPNextTestSuite):
 		)
 
 		# a delivery to another customer is not this trigger's business
-		self.assertEqual(resolve_inspection_points(dn_doc(item.name, customer="_Test Customer 1")), [])
-		self.assertEqual(len(resolve_inspection_points(dn_doc(item.name, customer="_Test Customer"))), 1)
+		self.assertEqual(plan_points(dn_doc(item.name, customer="_Test Customer 1")), [])
+		self.assertEqual(len(plan_points(dn_doc(item.name, customer="_Test Customer"))), 1)
 
 	def test_warehouse_filter_checks_each_leg_of_a_transfer(self):
 		item = make_test_item()
@@ -306,27 +315,53 @@ class TestQualityTriggerResolution(ERPNextTestSuite):
 			],
 		)
 
-		points = resolve_inspection_points(se_doc(item.name, REAL_WH, OTHER_WH))
+		points = plan_points(se_doc(item.name, REAL_WH, OTHER_WH))
 		self.assertEqual(
 			{(point.direction, point.warehouse) for point in points},
 			{(INBOUND, OTHER_WH), (OUTBOUND, REAL_WH)},
 		)
+
+	def test_row_inspection_answers_the_block_point_not_the_quarantine(self):
+		item = make_test_item()
+		events = [
+			{
+				"document_type": "Stock Entry",
+				"stock_entry_type": "Material Transfer",
+				"direction": "Inbound",
+				"action": "Quarantine",
+			},
+			{
+				"document_type": "Stock Entry",
+				"stock_entry_type": "Material Transfer",
+				"direction": "Outbound",
+				"action": "Block",
+			},
+		]
+		make_quality_trigger(item_code=item.name, events=events)
+
+		doc = se_doc(item.name, REAL_WH, OTHER_WH)
+		doc.get("items")[0].name = "row-1"
+		plan = make_inspection_plan(doc)
+
+		# quarantined stock is inspected on its lot, so the row's inspection is the Block one
+		self.assertEqual(plan.point_for("row-1").action, "Block")
+		self.assertEqual(plan.inbound_point("row-1").action, "Quarantine")
 
 	def test_header_warehouse_filters_movements(self):
 		item = make_test_item()
 		make_quality_trigger(item_code=item.name, warehouse=REAL_WH)
 
 		# movement into a different warehouse does not match
-		self.assertEqual(resolve_inspection_points(pr_doc(item.name, warehouse="_Other - _TC")), [])
+		self.assertEqual(plan_points(pr_doc(item.name, warehouse="_Other - _TC")), [])
 		# movement into the applicable warehouse matches
-		self.assertEqual(len(resolve_inspection_points(pr_doc(item.name, warehouse=REAL_WH))), 1)
+		self.assertEqual(len(plan_points(pr_doc(item.name, warehouse=REAL_WH))), 1)
 
 	def test_internal_transfer_filter_matches_only_internal_documents(self):
 		item = make_test_item()
 		make_quality_trigger(item_code=item.name, transfer_type="Internal Transfer")
 
-		self.assertEqual(resolve_inspection_points(pr_doc(item.name)), [])
-		self.assertEqual(len(resolve_inspection_points(pr_doc(item.name, is_internal_supplier=1))), 1)
+		self.assertEqual(plan_points(pr_doc(item.name)), [])
+		self.assertEqual(len(plan_points(pr_doc(item.name, is_internal_supplier=1))), 1)
 
 
 def make_submitted_inspection(item_code):
@@ -360,16 +395,16 @@ class TestInspectionEnforcement(ERPNextTestSuite):
 
 	def test_block_stops_submission_without_inspection(self):
 		item = self._item_with_outbound_trigger("Block")
-		self.assertRaises(frappe.ValidationError, enforce_inspection_points, dn_doc(item))
+		self.assertRaises(frappe.ValidationError, enforce, dn_doc(item))
 
 	def test_block_allows_submission_with_submitted_inspection(self):
 		item = self._item_with_outbound_trigger("Block")
 		qi = make_submitted_inspection(item)
-		enforce_inspection_points(dn_doc(item, quality_inspection=qi))  # no exception
+		enforce(dn_doc(item, quality_inspection=qi))  # no exception
 
 	def test_warn_does_not_block_submission(self):
 		item = self._item_with_outbound_trigger("Warn")
-		enforce_inspection_points(dn_doc(item))  # warns, but does not raise
+		enforce(dn_doc(item))  # warns, but does not raise
 
 
 class TestMakeInspectionButton(ERPNextTestSuite):

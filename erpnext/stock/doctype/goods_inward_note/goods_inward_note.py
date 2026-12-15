@@ -90,12 +90,12 @@ class GoodsInwardNote(Document):
 		quantities stay out of receipts until an inspection at the inward location
 		decides them.
 		"""
-		from erpnext.stock.services.inspection_plan import resolve_inspection_points
+		from erpnext.stock.services.inspection_plan import make_inspection_plan
 
 		pending = sorted(
 			{
 				point.item_code
-				for point in resolve_inspection_points(self)
+				for point in make_inspection_plan(self)
 				if point.action in ("Block", "Warn")
 				and flt(point.row.stock_qty)
 				> get_custody_verdicts(point.row.name, row_qty=point.row.stock_qty).decided
