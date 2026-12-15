@@ -1125,6 +1125,8 @@ frappe.ui.form.on("Sales Invoice", {
 	set_timesheet_data: async function (frm, timesheets) {
 		frm.clear_table("timesheets");
 
+		const request = (frm._timesheet_data_request = (frm._timesheet_data_request || 0) + 1);
+
 		const exchange_rates = await Promise.all(
 			timesheets.map((timesheet) =>
 				frm.doc.currency != timesheet.currency
@@ -1132,6 +1134,8 @@ frappe.ui.form.on("Sales Invoice", {
 					: Promise.resolve(1.0)
 			)
 		);
+
+		if (request !== frm._timesheet_data_request) return;
 
 		timesheets.forEach((timesheet, idx) => {
 			frm.events.append_time_log(frm, timesheet, exchange_rates[idx]);
