@@ -394,7 +394,7 @@ class UnitReadingsMixin:
 		row's serials. Only an unambiguous one-serial-per-unit match prefills.
 		"""
 		from erpnext.stock.services.quality_quarantine import get_lot_serial_members
-		from erpnext.stock.services.quality_trigger_resolution import get_row_serial_nos
+		from erpnext.stock.services.quality_tracking import get_row_serial_nos
 
 		if not self.item_code or not frappe.get_cached_value("Item", self.item_code, "has_serial_no"):
 			return {}
@@ -431,7 +431,7 @@ class UnitReadingsMixin:
 				if self.reference_type == "Stock Entry"
 				else self.reference_type + " Item"
 			)
-			from erpnext.stock.services.quality_trigger_resolution import get_reference_row_tracking
+			from erpnext.stock.services.quality_tracking import get_reference_row_tracking
 
 			row = get_reference_row_tracking(child_doctype, self.child_row_reference)
 			if row:
@@ -468,12 +468,12 @@ class UnitReadingsMixin:
 		if self.reference_type == "Quality Control Lot" or not self.child_row_reference:
 			return False
 
-		from erpnext.stock.services.quality_trigger_resolution import get_row_serial_nos
+		from erpnext.stock.services.quality_tracking import get_row_serial_nos
 
 		child_doctype = (
 			"Stock Entry Detail" if self.reference_type == "Stock Entry" else self.reference_type + " Item"
 		)
-		from erpnext.stock.services.quality_trigger_resolution import get_reference_row_tracking
+		from erpnext.stock.services.quality_tracking import get_reference_row_tracking
 
 		row = get_reference_row_tracking(child_doctype, self.child_row_reference)
 		return bool(row) and not (unborn - set(get_row_serial_nos(row)))

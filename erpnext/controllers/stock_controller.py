@@ -604,11 +604,12 @@ class StockController(AccountsController):
 		return self.doctype == "Stock Entry" and self.get("purpose") == "Quality Control Release"
 
 	def validate_inspection(self):
-		from erpnext.stock.services.quality_quarantine import validate_quality_warehouse_usage
-		from erpnext.stock.services.quality_trigger_resolution import (
-			enforce_inspection_points,
-			validate_inspected_serial_consistency,
+		from erpnext.stock.services.quality_enforcement import enforce_inspection_points
+		from erpnext.stock.services.quality_quarantine import (
+			apply_quarantine_routing,
+			validate_quality_warehouse_usage,
 		)
+		from erpnext.stock.services.quality_tracking import validate_inspected_serial_consistency
 
 		# a Quality Control Release is the outcome of an inspection: gating it
 		# would contradict the recorded decision
@@ -623,9 +624,7 @@ class StockController(AccountsController):
 		"""On submit: inspected serials must agree with the rows, then inbound
 		movements into Quality warehouses mint their Quality Control Lots."""
 		from erpnext.stock.services.quality_quarantine import create_quality_control_lots
-		from erpnext.stock.services.quality_trigger_resolution import (
-			validate_inspected_serial_consistency,
-		)
+		from erpnext.stock.services.quality_tracking import validate_inspected_serial_consistency
 
 		validate_inspected_serial_consistency(self)
 		create_quality_control_lots(self)
@@ -1231,10 +1230,8 @@ def check_item_quality_inspection(doctype: str, docstatus: str | int, items: str
 	Every item is offered — inspection can be created ad hoc for items without a
 	trigger — with inspection_required marking the ones the triggers demand.
 	"""
-	from erpnext.stock.services.quality_trigger_resolution import (
-		get_sample_size,
-		get_trigger_for_doctype,
-	)
+	from erpnext.stock.services.quality_scope import get_sample_size
+	from erpnext.stock.services.quality_trigger_resolution import get_trigger_for_doctype
 
 	items = frappe.parse_json(items)
 

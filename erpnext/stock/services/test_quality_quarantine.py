@@ -7,7 +7,7 @@ from frappe.utils import nowdate
 from erpnext.stock.doctype.item.test_item import make_item
 from erpnext.stock.doctype.quality_trigger.test_quality_trigger import make_quality_trigger
 from erpnext.stock.doctype.stock_entry.stock_entry_utils import make_stock_entry
-from erpnext.stock.services.quality_trigger_resolution import get_row_serial_nos
+from erpnext.stock.services.quality_tracking import get_row_serial_nos
 from erpnext.stock.services.test_quality_warehouse import ensure_quality_warehouse_type, make_warehouse
 from erpnext.tests.utils import ERPNextTestSuite
 
@@ -3096,7 +3096,7 @@ class TestQualityQuarantine(ERPNextTestSuite):
 
 	def test_inspection_outcome_proposes_the_document_split(self):
 		from erpnext.stock.doctype.purchase_receipt.test_purchase_receipt import make_purchase_receipt
-		from erpnext.stock.services.quality_trigger_resolution import get_inspection_outcomes
+		from erpnext.stock.services.quality_tracking import get_inspection_outcomes
 
 		item = make_item(properties={"is_stock_item": 1, "has_serial_no": 1})
 		make_quality_trigger(

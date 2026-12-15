@@ -13,17 +13,10 @@ from frappe import _
 from frappe.query_builder.functions import IfNull
 from frappe.utils import flt, get_link_to_form
 
+from erpnext.stock.services.quality_events import INBOUND, movements_of
 from erpnext.stock.services.quality_scope import inspection_template_for
-from erpnext.stock.services.quality_trigger_resolution import (
-	INBOUND,
-	movements_of,
-	resolve_inspection_points,
-)
-from erpnext.stock.services.quality_warehouse import (
-	get_quality_warehouse,
-	get_store_warehouse,
-	is_quality_warehouse,
-)
+from erpnext.stock.services.quality_trigger_resolution import resolve_inspection_points
+from erpnext.stock.services.quality_warehouse import get_quality_warehouse, is_quality_warehouse
 from erpnext.stock.utils import get_combine_datetime
 
 
@@ -34,7 +27,7 @@ def get_lot_serial_members(lot) -> set[str]:
 	mint separate lots, and neither may inspect or release the other's serials.
 	Lots minted before the row was recorded fall back to the whole document.
 	"""
-	from erpnext.stock.services.quality_trigger_resolution import get_row_serial_nos
+	from erpnext.stock.services.quality_tracking import get_row_serial_nos
 
 	if not (lot.get("source_document_type") and lot.get("source_document")):
 		return set()

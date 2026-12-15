@@ -102,7 +102,7 @@ class QualityInspection(UnitReadingsMixin, Document):
 		if not self.child_row_reference:
 			return
 
-		from erpnext.stock.services.quality_trigger_resolution import (
+		from erpnext.stock.services.quality_tracking import (
 			get_reference_row_tracking,
 			get_row_batch_nos,
 			get_row_serial_nos,
@@ -126,7 +126,7 @@ class QualityInspection(UnitReadingsMixin, Document):
 		if not self.child_row_reference:
 			return None
 
-		from erpnext.stock.services.quality_trigger_resolution import (
+		from erpnext.stock.services.quality_tracking import (
 			get_reference_row_tracking,
 			get_row_batch_nos,
 			get_row_serial_nos,
@@ -472,7 +472,7 @@ class QualityInspection(UnitReadingsMixin, Document):
 			return
 
 		if self.reference_type != "Quality Control Lot":
-			from erpnext.stock.services.quality_trigger_resolution import (
+			from erpnext.stock.services.quality_tracking import (
 				get_reference_row_tracking,
 				get_row_serial_nos,
 			)
@@ -560,7 +560,7 @@ class QualityInspection(UnitReadingsMixin, Document):
 		child_doctype = (
 			"Stock Entry Detail" if self.reference_type == "Stock Entry" else self.reference_type + " Item"
 		)
-		from erpnext.stock.services.quality_trigger_resolution import get_reference_row_tracking
+		from erpnext.stock.services.quality_tracking import get_reference_row_tracking
 
 		typed = get_reference_row_tracking(child_doctype, self.child_row_reference).get("serial_no")
 		return set(get_serial_nos(typed or ""))
@@ -602,7 +602,7 @@ class QualityInspection(UnitReadingsMixin, Document):
 
 	def validate_inspected_batch_against_reference(self):
 		"""The inspected batch must be the batch of the stock under inspection."""
-		from erpnext.stock.services.quality_trigger_resolution import get_row_batch_nos
+		from erpnext.stock.services.quality_tracking import get_row_batch_nos
 
 		if not self.batch_no:
 			return
@@ -656,7 +656,7 @@ class QualityInspection(UnitReadingsMixin, Document):
 		Serial Nos and the per-unit serials alike.
 		"""
 		from erpnext.stock.doctype.serial_no.serial_no import get_serial_nos
-		from erpnext.stock.services.quality_trigger_resolution import get_row_serial_nos
+		from erpnext.stock.services.quality_tracking import get_row_serial_nos
 
 		inspected = set(get_serial_nos(self.serial_no)) if (self.serial_no or "").strip() else set()
 		inspected.update(entry.serial_no for entry in self.get("unit_readings") if entry.serial_no)
@@ -721,7 +721,7 @@ class QualityInspection(UnitReadingsMixin, Document):
 		child_doctype = (
 			"Stock Entry Detail" if self.reference_type == "Stock Entry" else self.reference_type + " Item"
 		)
-		from erpnext.stock.services.quality_trigger_resolution import get_reference_row_tracking
+		from erpnext.stock.services.quality_tracking import get_reference_row_tracking
 
 		row = get_reference_row_tracking(child_doctype, self.child_row_reference)
 		if not row:
