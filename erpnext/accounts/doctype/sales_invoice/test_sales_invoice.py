@@ -4703,7 +4703,7 @@ class TestSalesInvoice(ERPNextTestSuite):
 
 		amended_si = frappe.copy_doc(si)
 		amended_si.amended_from = si.name
-		amended_si.insert()
+		amended_si.submit()
 
 		self.assertFalse(amended_si.inter_company_invoice_reference)
 
