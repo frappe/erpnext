@@ -94,14 +94,25 @@ def save_machine_design(workstation_type: str, shapes: str | list) -> dict:
 	return get_machine_design(doc.name)
 
 
+REPEATED_FIELDS = ("skip_transfer", "from_wip_warehouse", "wip_warehouse", "fg_warehouse", "scrap_warehouse")
+
+
 @frappe.whitelist(methods=["POST"])
-def repeat_work_order(work_order: str) -> str:
+def repeat_work_order(
+	work_order: str, wip_warehouse: str | None = None, fg_warehouse: str | None = None
+) -> str:
 	source = frappe.get_doc("Work Order", work_order)
 	source.check_permission("read")
 	repeat = make_work_order(
 		source.bom_no, source.production_item, source.qty, source.company, source.project
 	)
-	repeat.update({"wip_warehouse": source.wip_warehouse, "fg_warehouse": source.fg_warehouse})
+	repeat.update({field: source.get(field) for field in REPEATED_FIELDS})
+	repeat.update(
+		{
+			"wip_warehouse": wip_warehouse or repeat.wip_warehouse,
+			"fg_warehouse": fg_warehouse or repeat.fg_warehouse,
+		}
+	)
 	repeat.insert()
 	return repeat.name
 

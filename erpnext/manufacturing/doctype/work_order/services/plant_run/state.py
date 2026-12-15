@@ -59,7 +59,21 @@ class PlantRunState:
 		return [card for cards in self.flow.cards.values() for card in cards]
 
 	def get_work_order(self):
-		fields = ["name", "status", "docstatus", "qty", "produced_qty", "process_loss_qty", "production_item"]
+		fields = [
+			"name",
+			"status",
+			"docstatus",
+			"qty",
+			"produced_qty",
+			"process_loss_qty",
+			"production_item",
+			"company",
+			"skip_transfer",
+			"from_wip_warehouse",
+			"track_semi_finished_goods",
+			"wip_warehouse",
+			"fg_warehouse",
+		]
 		values = {field: self.work_order.get(field) for field in fields}
 		worked_seconds, running_since = get_union_timing(
 			[log for card in self.all_cards for log in card.time_logs]

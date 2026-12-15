@@ -217,6 +217,17 @@ class TestPlantRun(ERPNextTestSuite):
 		self.assertTrue(materials["_Test Process Water"].is_balance_item)
 		self.assertEqual(plant.packing_materials[0].qty_per_unit, 1)
 
+	def test_another_batch_keeps_the_transfer_settings_and_takes_the_given_warehouses(self):
+		from erpnext.manufacturing.page.plant_builder.plant_builder import repeat_work_order
+
+		work_order = make_ketchup_work_order()
+		work_order.update({"skip_transfer": 1, "wip_warehouse": None})
+		work_order.save()
+
+		repeat = frappe.get_doc("Work Order", repeat_work_order(work_order.name, fg_warehouse=STORE))
+		self.assertEqual((repeat.skip_transfer, repeat.wip_warehouse, repeat.fg_warehouse), (1, None, STORE))
+		repeat.submit()
+
 	def test_plant_builder_run_follows_work_order_permissions(self):
 		from erpnext.manufacturing.page.plant_builder.plant_builder import get_run, set_run_qty
 
