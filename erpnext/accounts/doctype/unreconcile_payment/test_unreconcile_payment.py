@@ -614,7 +614,10 @@ class TestUnreconcilePayment(ERPNextTestSuite, AccountsTestMixin):
 		self.assertEqual(po.advance_paid, 0)
 
 	def test_reference_count_needs_voucher_read(self):
-		from erpnext.accounts.doctype.unreconcile_payment.unreconcile_payment import doc_has_references
+		from erpnext.accounts.doctype.unreconcile_payment.unreconcile_payment import (
+			doc_has_references,
+			get_linked_payments_for_doc,
+		)
 
 		si = self.create_sales_invoice()
 		pe = self.create_payment_entry()
@@ -623,6 +626,12 @@ class TestUnreconcilePayment(ERPNextTestSuite, AccountsTestMixin):
 			{"reference_doctype": si.doctype, "reference_name": si.name, "allocated_amount": 100},
 		)
 		pe.save().submit()
+
+		credit_note = create_sales_invoice(qty=-1, rate=300, is_return=1)
+		self.assertEqual(doc_has_references(credit_note.doctype, credit_note.name), 0)
+		self.assertEqual(
+			get_linked_payments_for_doc(credit_note.company, credit_note.doctype, credit_note.name), []
+		)
 
 		inside = make_company_fenced_user("unrec-count@example.com", ["Accounts User"], self.company)
 		with as_user(inside):
