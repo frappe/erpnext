@@ -651,6 +651,20 @@ class TestQualityInspection(ERPNextTestSuite):
 		qa.cancel()
 		self.assertEqual(frappe.db.get_value("Quality Inspection", qa.name, "status"), "Cancelled")
 
+	def test_delete_cancelled_qi_after_its_receipt_is_deleted(self):
+		from erpnext.stock.doctype.purchase_receipt.test_purchase_receipt import make_purchase_receipt
+
+		frappe.db.set_value("Item", "_Test Item with QA", "inspection_required_before_purchase", 1)
+		receipt = make_purchase_receipt(item_code="_Test Item with QA", do_not_submit=True)
+		qa = create_quality_inspection(
+			reference_type="Purchase Receipt", reference_name=receipt.name, inspection_type="Incoming"
+		)
+		qa.cancel()
+		receipt.delete()
+
+		qa.delete()
+		self.assertFalse(frappe.db.exists("Quality Inspection", qa.name))
+
 	def test_secondary_keys_do_not_skip_purchase_receipt_qi(self):
 		from erpnext.stock.doctype.purchase_receipt.test_purchase_receipt import make_purchase_receipt
 
