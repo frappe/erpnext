@@ -40,6 +40,7 @@ from erpnext.stock.doctype.item.item import get_item_defaults
 from erpnext.stock.doctype.purchase_receipt.services.billing_status import is_billed_by_qty
 from erpnext.stock.serial_batch_identity import SerialBatchIdentity
 from erpnext.stock.services.internal_transfer import StockInternalTransferService
+from erpnext.stock.services.inventory_dimension_mandatory import InventoryDimensionMandatoryService
 from erpnext.stock.stock_ledger import get_items_to_be_repost, get_next_stock_reco
 
 STOCK_ITEM_TABLES = ("items", "packed_items", "supplied_items", "stock_items")
@@ -88,6 +89,10 @@ class StockController(AccountsController):
 		self.set_rate_of_stock_uom()
 		StockInternalTransferService(self).validate_internal_transfer()
 		validate_putaway_capacity(self)
+		self.validate_inventory_dimension_mandatory()
+
+	def validate_inventory_dimension_mandatory(self):
+		InventoryDimensionMandatoryService(self).validate()
 
 	def on_update(self):
 		super().on_update()

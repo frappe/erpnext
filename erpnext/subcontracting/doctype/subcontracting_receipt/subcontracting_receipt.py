@@ -231,6 +231,9 @@ class SubcontractingReceipt(SubcontractingController):
 		self.set_supplied_items_expense_account()
 		self.set_supplied_items_cost_center()
 		self.set_supplied_items_inventory_dimensions()
+		# SubcontractingController.validate() does not call super() here; runs last so the
+		# supplied-item dimensions set above are in place
+		self.validate_inventory_dimension_mandatory()
 
 	def validate_purchase_orders_share_terms(self):
 		if not can_combine_purchase_orders(purchase_orders := get_purchase_orders(self)):
