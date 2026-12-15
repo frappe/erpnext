@@ -454,6 +454,229 @@ class SubcontractingOrder(SubcontractingController):
 
 		return qty_at_supplier
 
+<<<<<<< HEAD
+=======
+	@frappe.whitelist()
+	def reserve_raw_materials(self, items: list | None = None, stock_entry: str | None = None):
+		self.check_permission("write")
+		self.make_raw_material_reservations(items, stock_entry)
+
+	def make_raw_material_reservations(self, items: list | None = None, stock_entry: str | None = None):
+		if self.reserve_stock:
+			item_dict = {}
+
+			if items:
+				item_dict = {d["name"]: d for d in items}
+				items = [item for item in self.supplied_items if item.name in item_dict]
+
+			reservation_items, plan_items = [], []
+			for item in items or self.supplied_items:
+				data = frappe._dict(
+					{
+						"voucher_no": self.name,
+						"voucher_type": self.doctype,
+						"voucher_detail_no": item.name,
+						"item_code": item.rm_item_code,
+						"warehouse": item_dict.get(item.name, {}).get("warehouse", item.reserve_warehouse),
+						"stock_qty": item_dict.get(item.name, {}).get("qty_to_reserve", item.required_qty),
+					}
+				)
+
+				if stock_entry:
+					data.update(
+						{
+							"from_voucher_no": stock_entry,
+							"from_voucher_type": "Stock Entry",
+							"from_voucher_detail_no": item_dict[item.name]["reference_voucher_detail_no"],
+							"serial_and_batch_bundles": item_dict[item.name]["serial_and_batch_bundles"],
+						}
+					)
+				elif self.production_plan:
+					fg_item = next(i for i in self.items if i.name == item.reference_name)
+					if production_plan_sub_assembly_item := fg_item.production_plan_sub_assembly_item:
+						plan_item = frappe.get_value(
+							"Material Request Plan Item",
+							{
+								"parent": self.production_plan,
+								"item_code": item.rm_item_code,
+								"warehouse": item.reserve_warehouse,
+								"sub_assembly_item_reference": production_plan_sub_assembly_item,
+								"docstatus": 1,
+							},
+							["name", "stock_reserved_qty"],
+							as_dict=True,
+						)
+						if plan_item and flt(item.stock_reserved_qty) < flt(plan_item.stock_reserved_qty):
+							data.update(
+								{
+									"from_voucher_no": self.production_plan,
+									"from_voucher_type": "Production Plan",
+									"from_voucher_detail_no": plan_item.name,
+								}
+							)
+							plan_items.append(data)
+							continue
+
+				reservation_items.append(data)
+
+			if plan_items:
+				hand_off_reserved_stock(self.production_plan, self.doctype, plan_items)
+			if (
+				reservation_items
+				and StockReservation(self, items=reservation_items).make_stock_reservation_entries()
+			):
+				frappe.msgprint(_("Stock Reservation Entries created"), alert=True, indicator="blue")
+
+	def get_unreserved_qty(self) -> dict[str, float]:
+		"""Qty of each supplied item row that is neither supplied nor reserved, for rows that have some."""
+		held_qty = defaultdict(float)
+		for sre in _get_stock_reservation_entries_for_voucher(
+			self.doctype,
+			self.name,
+			fields=[
+				"voucher_detail_no",
+				"from_voucher_type",
+				"reserved_qty",
+				"delivered_qty",
+				"transferred_qty",
+				"consumed_qty",
+			],
+		):
+			# a transfer's reservation holds stock that total_supplied_qty already counts
+			if sre.from_voucher_type != "Stock Entry":
+				held_qty[sre.voucher_detail_no] += (
+					sre.reserved_qty - sre.delivered_qty - sre.transferred_qty - sre.consumed_qty
+				)
+
+		unreserved_qty = {}
+		for item in self.supplied_items:
+			qty = flt(
+				item.required_qty - flt(item.total_supplied_qty) - held_qty[item.name],
+				item.precision("required_qty"),
+			)
+			if qty > 0:
+				unreserved_qty[item.name] = qty
+
+		return unreserved_qty
+
+	def release_stock_reservations(self):
+		sre_list = []
+		for sre in get_stock_reservation_entries_for_voucher(
+			self.doctype, self.name, fields=["name", "transferred_qty", "consumed_qty"], ignore_status=True
+		):
+			if flt(sre.transferred_qty) or flt(sre.consumed_qty):
+				self.release_unused_reserved_qty(sre.name)
+			else:
+				sre_list.append(sre.name)
+
+		if sre_list:
+			from erpnext.stock.doctype.stock_reservation_entry.stock_reservation_entry import (
+				cancel_stock_reservation_entries,
+			)
+
+			# Not the whitelisted method: closing from a Purchase Order must not need write on this order
+			cancel_stock_reservation_entries(
+				voucher_type=self.doctype, voucher_no=self.name, sre_list=sre_list, notify=False
+			)
+
+	def release_unused_reserved_qty(self, sre_name: str) -> None:
+		"""Keep only the used qty reserved and give the rest back to the reservation it was taken from."""
+		sre = frappe.get_doc("Stock Reservation Entry", sre_name)
+		released = sre.get_serial_batch_entries()
+		sre.db_set("reserved_qty", flt(sre.delivered_qty) + flt(sre.transferred_qty) + flt(sre.consumed_qty))
+
+		sb_entry = frappe.qb.DocType("Serial and Batch Entry")
+		frappe.qb.update(sb_entry).set(sb_entry.qty, sb_entry.delivered_qty).where(
+			(sb_entry.parenttype == "Stock Reservation Entry")
+			& (sb_entry.parent == sre_name)
+			& (sb_entry.qty > sb_entry.delivered_qty)
+		).run()
+
+		sre.update_status()
+		sre.update_reserved_qty_in_voucher()
+		sre.update_reserved_stock_in_bin()
+		sre.give_back_to_from_voucher(released)
+
+	@frappe.whitelist()
+	def cancel_stock_reservation_entries(self, sre_list: list | None = None, notify: bool = True):
+		"""Cancel Stock Reservation Entries for Subcontracting Order raw materials."""
+		self.check_permission("write")
+
+		from erpnext.stock.doctype.stock_reservation_entry.stock_reservation_entry import (
+			cancel_stock_reservation_entries,
+		)
+
+		cancel_stock_reservation_entries(
+			voucher_type=self.doctype, voucher_no=self.name, sre_list=sre_list, notify=notify
+		)
+
+
+def update_subcontracted_qty(work_order: str):
+	"""Set on each required item of the Work Order the qty its Subcontracting Orders took over:
+	all they require, or what a closed one supplied."""
+	job_card = frappe.qb.DocType("Job Card")
+	order = frappe.qb.DocType("Subcontracting Order")
+	order_item = frappe.qb.DocType("Subcontracting Order Item")
+	supplied_item = frappe.qb.DocType("Subcontracting Order Supplied Item")
+	qty = (
+		Case()
+		.when(order.status == "Closed", supplied_item.total_supplied_qty)
+		.else_(supplied_item.required_qty)
+	)
+
+	subcontracted = (
+		frappe.qb.from_(supplied_item)
+		.inner_join(order)
+		.on(order.name == supplied_item.parent)
+		.inner_join(order_item)
+		.on((order_item.parent == supplied_item.parent) & (order_item.name == supplied_item.reference_name))
+		.inner_join(job_card)
+		.on(job_card.name == order_item.job_card)
+		.select(job_card.operation_row_id, supplied_item.rm_item_code, Sum(qty))
+		.where((job_card.work_order == work_order) & (order.docstatus == 1))
+		.groupby(job_card.operation_row_id, supplied_item.rm_item_code)
+	).run()
+	subcontracted = {(row[0], row[1]): flt(row[2]) for row in subcontracted}
+
+	doc = frappe.get_doc("Work Order", work_order)
+	required = defaultdict(float)
+	for row in doc.required_items:
+		required[(row.operation_row_id, row.item_code)] += flt(row.required_qty)
+
+	for row in doc.required_items:
+		# rows of the same operation and item share what was subcontracted, by their required qty
+		key = (row.operation_row_id, row.item_code)
+		qty = subcontracted.get(key, 0.0) * flt(row.required_qty) / required[key] if required[key] else 0.0
+		if flt(row.subcontracted_qty) != qty:
+			row.db_set("subcontracted_qty", qty)
+	doc.update_reserved_qty_for_production()
+	doc.refresh_status()
+
+
+def get_rm_cost_per_bom_qty(boms: set[str]) -> dict[str, float]:
+	"""Raw material cost of one unit of each BOM's quantity."""
+	rm_cost = dict.fromkeys(boms, 0.0)
+	for rm_item in frappe.get_all(
+		"BOM Item",
+		filters={"parent": ["in", list(boms)], "parenttype": "BOM", "parentfield": "items"},
+		fields=["parent", "base_rate", "qty"],
+		order_by="idx",
+	):
+		rm_cost[rm_item.parent] += flt(rm_item.base_rate) * flt(rm_item.qty)
+
+	bom_qty = frappe.get_all("BOM", filters={"name": ["in", list(boms)]}, fields=["name", "quantity"])
+	return {d.name: rm_cost[d.name] / flt(d.quantity) for d in bom_qty}
+
+
+def get_finished_good_bom_for_row(item: Document, purchase_order_bom: str | None) -> str | None:
+	"""The Purchase Order row's BOM when it belongs to the finished good, else the finished good's BOM."""
+	bom_item = purchase_order_bom and frappe.db.get_value("BOM", purchase_order_bom, "item")
+	if bom_item in get_applicable_bom_items(item.name):
+		return purchase_order_bom
+
+	return get_finished_good_bom(item)
+
+>>>>>>> 4b2dea8 (fix(selling): check Sales Order write before cancelling stock reservations)
 
 @frappe.whitelist()
 def make_subcontracting_receipt(source_name, target_doc=None):
