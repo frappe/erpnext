@@ -159,7 +159,7 @@ export class DesignView {
 	}
 
 	is_editable() {
-		return this.frm.doc.docstatus === 0 || ["Submitted", "Failed"].includes(this.frm.doc.status);
+		return this.frm.events.is_design_editable(this.frm);
 	}
 
 	get_part(node_id) {

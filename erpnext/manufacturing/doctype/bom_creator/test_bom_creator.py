@@ -321,12 +321,12 @@ class TestBOMCreator(ERPNextTestSuite):
 		self.assertEqual(design.raw_material_cost, ((3 * 10 + 4 * 1) + 2 * 50) * 2)
 
 	def test_create_boms_lists_every_problem(self):
-		design = make_submitted_design()
+		design = make_design()
 		design.manufacturing_type = "Process"
 		operation = add_operation(design, "_Test Creator Welding", workstation_type="")
 		add_material(design, part="TUBE-25", qty=3, operation=operation)
 		add_material(design, part="BOLT-M6", qty=4, bom=get_part(design, "FRAME-ASM").node_id)
-		design.save()
+		design.submit()
 
 		with self.assertRaises(frappe.ValidationError) as error:
 			design.enqueue_create_boms()
@@ -423,7 +423,7 @@ class TestBOMCreator(ERPNextTestSuite):
 				self.assertRaises(frappe.ValidationError, design.save)
 
 	def test_create_items_makes_items_only_for_parts_used_in_boms(self):
-		design = make_submitted_design()
+		design = make_design()
 		design.manufacturing_type = "Process"
 		add_material(design, part="TUBE-25", qty=3)
 		design.save()
@@ -442,7 +442,7 @@ class TestBOMCreator(ERPNextTestSuite):
 		design = make_mapped_design(produce_item_at_each_operation=True)
 		add_material(design, part="TUBE-25", qty=3, bom=get_part(design, "FRAME-ASM").node_id)
 		add_material(design, part="WHEEL-26", qty=2)
-		design.save()
+		design.submit()
 
 		revision = frappe.get_doc("BOM Creator", design.make_new_revision())
 		revision.design_file = make_step_file(
@@ -717,6 +717,17 @@ class TestBOMCreator(ERPNextTestSuite):
 		boms = make_boms(design)
 
 		self.assertEqual(frappe.db.get_value("BOM", boms[item_code], "is_phantom_bom"), 1)
+
+	def test_submitted_process_design_cannot_be_changed(self):
+		design = make_mapped_design(produce_item_at_each_operation=True)
+		add_material(design, part="WHEEL-26", qty=2)
+		design.submit()
+		design.qty = 2
+		self.assertRaisesRegex(frappe.ValidationError, "process design cannot be changed", design.save)
+
+		design = make_submitted_design()
+		design.manufacturing_type = "Process"
+		self.assertRaisesRegex(frappe.ValidationError, "process design cannot be changed", design.save)
 
 	def test_finished_good_changed_after_submit_must_match_phantom_setting(self):
 		design = make_submitted_design()
@@ -1338,7 +1349,7 @@ def make_submitted_design():
 
 
 def make_mapped_design(produce_item_at_each_operation: bool = False):
-	design = make_submitted_design()
+	design = make_design() if produce_item_at_each_operation else make_submitted_design()
 	design.manufacturing_type = "Process" if produce_item_at_each_operation else "Discrete"
 	for part in design.items:
 		part.item_code = make_item(part.part_number, {"is_stock_item": 1}).name

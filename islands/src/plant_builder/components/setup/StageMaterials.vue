@@ -187,10 +187,10 @@ function add() {
 					size="sm"
 					class="[&_input]:text-right"
 					:class="{
-						'[&_input]:bg-surface-base': !row.is_balance_item,
+						'[&_input]:bg-surface-base': !row.is_balance_item && !readOnly,
 						'[&_input]:pr-12': uomOf(row),
 					}"
-					:disabled="!!row.is_balance_item"
+					:disabled="readOnly || !!row.is_balance_item"
 					:title="row.is_balance_item ? __('Balance item') : uomOf(row)"
 					@update:model-value="edit(row, 'qty', $event, setQty)"
 					@blur="stopEditing"
@@ -205,8 +205,8 @@ function add() {
 					type="number"
 					size="sm"
 					class="[&_input]:text-right"
-					:class="{ '[&_input]:bg-surface-base': !row.is_balance_item }"
-					:disabled="!!row.is_balance_item || !factorOf(row)"
+					:class="{ '[&_input]:bg-surface-base': !row.is_balance_item && !readOnly }"
+					:disabled="readOnly || !!row.is_balance_item || !factorOf(row)"
 					@update:model-value="edit(row, 'percentage', $event, setPercentage)"
 					@blur="stopEditing"
 				/>
