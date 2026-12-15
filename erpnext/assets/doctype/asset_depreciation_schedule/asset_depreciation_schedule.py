@@ -695,6 +695,7 @@ class AssetDepreciationSchedule(Document):
 				and not date_of_disposal
 				and not date_of_return
 				and not row.shift_based
+				and not d.journal_entry
 			):
 				d.depreciation_amount += flt(
 					value_after_depreciation - flt(row.expected_value_after_useful_life),
