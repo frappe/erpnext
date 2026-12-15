@@ -101,8 +101,20 @@ class Warehouse(NestedSet):
 		if self.quality_warehouse == self.name:
 			frappe.throw(_("A warehouse cannot be its own Quality Control Warehouse."))
 
-		warehouse_type = frappe.db.get_value("Warehouse", self.quality_warehouse, "warehouse_type")
-		if warehouse_type != "Quality":
+		target = frappe.db.get_value(
+			"Warehouse", self.quality_warehouse, ["warehouse_type", "company"], as_dict=True
+		)
+		if target.company != self.company:
+			frappe.throw(
+				_("Quality Control Warehouse {0} belongs to {1}, not to {2}.").format(
+					get_link_to_form("Warehouse", self.quality_warehouse),
+					frappe.bold(target.company),
+					frappe.bold(self.company),
+				),
+				title=_("Company Mismatch"),
+			)
+
+		if target.warehouse_type != "Quality":
 			frappe.throw(
 				_(
 					"{0} cannot be used as a Quality Control Warehouse: set its Warehouse Type to {1} first."
