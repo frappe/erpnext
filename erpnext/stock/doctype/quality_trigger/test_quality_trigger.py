@@ -154,6 +154,22 @@ class TestQualityTrigger(ERPNextTestSuite):
 		)
 		self.assertEqual(trigger.events[0].direction, "Inbound")
 
+	def test_quality_warehouse_cannot_scope_a_trigger(self):
+		from erpnext.stock.services.test_quality_quarantine import make_qc_store, make_qc_warehouse
+
+		qc = make_qc_warehouse("_Test QC Scope WH")
+		item = make_test_item()
+
+		# only routing puts stock into a Quality Control Warehouse, so a trigger names the store
+		self.assertRaisesRegex(
+			frappe.ValidationError,
+			"Quality or Rejected",
+			make_quality_trigger,
+			item_code=item.name,
+			warehouse=qc,
+		)
+		make_quality_trigger(item_code=item.name, warehouse=make_qc_store(qc))
+
 	def test_supplier_needs_a_buying_event(self):
 		item = make_test_item()
 		self.assertRaises(

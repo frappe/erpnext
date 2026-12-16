@@ -15,7 +15,11 @@ from frappe.utils import flt, get_link_to_form
 
 from erpnext.stock.services.quality_events import INBOUND, movements_of
 from erpnext.stock.services.quality_scope import inspection_template_for
-from erpnext.stock.services.quality_warehouse import get_quality_warehouse, is_quality_warehouse
+from erpnext.stock.services.quality_warehouse import (
+	get_quality_warehouse,
+	get_store_warehouse,
+	is_quality_warehouse,
+)
 from erpnext.stock.utils import get_combine_datetime
 
 
@@ -49,36 +53,36 @@ def get_lot_serial_members(lot) -> set[str]:
 	return members
 
 
+def announce_quarantine(doc, plan):
+	"""Say on a draft where each Quarantine row goes on submit."""
+	if getattr(doc, "_action", None) == "submit":
+		return
+
+	for point in _points_to_route(plan):
+		frappe.msgprint(
+			_("Row #{0}: Item {1} will be quarantined into {2} on submit.").format(
+				point.row.idx,
+				get_link_to_form("Item", point.item_code),
+				get_link_to_form("Warehouse", _quality_warehouse_for(point)),
+			),
+			alert=True,
+		)
+
+
 def apply_quarantine_routing(doc, plan):
-	"""Move Quarantine rows into their Quality Control Warehouse on submit.
+	"""Move Quarantine rows into their Quality Control Warehouse before submit.
 
-	A draft keeps the warehouse the user entered and only says where each row
-	will go. Several stores often share one Quality Control Warehouse, so once
-	a row holds it, the entered warehouse is lost and a Warehouse filter on a
-	trigger would match a different trigger, or none.
+	A draft keeps the warehouse the user entered. Several stores often share one
+	Quality Control Warehouse, so once a row holds it, the entered warehouse is
+	lost and a Warehouse filter on a trigger would match a different trigger, or
+	none. The plan was built in validate, before this moves any row.
 	"""
-	target_fieldname = "t_warehouse" if doc.doctype == "Stock Entry" else "warehouse"
-	submitting = getattr(doc, "_action", None) == "submit"
+	target_fieldname = get_inbound_warehouse_field(doc)
 
-	for point in plan.for_action("Quarantine"):
-		if point.direction != INBOUND or is_quality_warehouse(point.warehouse):
-			continue
-
+	for point in _points_to_route(plan):
 		quality_warehouse = _quality_warehouse_for(point)
-		if not submitting:
-			frappe.msgprint(
-				_("Row #{0}: Item {1} will be quarantined into {2} on submit.").format(
-					point.row.idx,
-					get_link_to_form("Item", point.item_code),
-					get_link_to_form("Warehouse", quality_warehouse),
-				),
-				alert=True,
-			)
-			continue
-
 		point.row.set(target_fieldname, quality_warehouse)
 		_redirect_draft_bundle(point.row, quality_warehouse)
-		doc.flags.quality_routed = True
 		frappe.msgprint(
 			_("Row #{0}: Item {1} is routed to {2} for quality inspection.").format(
 				point.row.idx,
@@ -87,6 +91,14 @@ def apply_quarantine_routing(doc, plan):
 			),
 			alert=True,
 		)
+
+
+def _points_to_route(plan):
+	return [
+		point
+		for point in plan.for_action("Quarantine")
+		if point.direction == INBOUND and not is_quality_warehouse(point.warehouse)
+	]
 
 
 def _quality_warehouse_for(point):
@@ -124,35 +136,36 @@ def _redirect_draft_bundle(row, quality_warehouse):
 	frappe.qb.update(entry).set(entry.warehouse, quality_warehouse).where(entry.parent == bundle).run()
 
 
-def validate_quality_warehouse_usage(doc, plan):
-	"""A Quality Control warehouse only receives stock that requires quarantine.
+def get_inbound_warehouse_field(doc):
+	return "t_warehouse" if doc.doctype == "Stock Entry" else "warehouse"
 
-	Allowed inbound movements: those whose trigger resolves to Quarantine (the
-	routed flow, or a direct receipt of a quarantine-triggered item) and the
-	scheduler's re-test transfer, which carries its Periodic Quality Check.
-	Anything else — parking ordinary stock in quarantine — is refused: it would
-	sit locked behind the exit guard with no inspection path to release it.
+
+def validate_quality_warehouse_usage(doc):
+	"""Refuse an inbound Quality Control Warehouse that routing did not pick.
+
+	Routing fills it in on submit, so a draft names one only on a due re-test
+	transfer. An amended document gets its store back when one store alone uses
+	that Quality Control Warehouse, and is routed again.
 	"""
-	periodic_check = doc.get("periodic_quality_check") if doc.doctype == "Stock Entry" else None
+	from erpnext.stock.services.quality_retest import is_due_retest_transfer
 
 	for row, role, warehouse in movements_of(doc):
 		if role != INBOUND or not is_quality_warehouse(warehouse):
 			continue
-
-		point = plan.inbound_point(row.get("name"))
-		if point and point.action == "Quarantine":
+		if is_due_retest_transfer(doc, row):
 			continue
 
-		item_code = row.get("item_code")
-		if periodic_check and _is_periodic_check_of(item_code, periodic_check):
+		store = doc.get("amended_from") and get_store_warehouse(warehouse)
+		if store:
+			row.set(get_inbound_warehouse_field(doc), store)
+			_redirect_draft_bundle(row, store)
 			continue
 
 		frappe.throw(
 			_(
-				"Row #{0}: {1} is a Quality Control Warehouse, and no Quarantine trigger or "
-				"Periodic Quality Check covers this movement of Item {2}. Enter the warehouse the "
-				"stock arrives in. On submit, a Quarantine trigger moves it into quarantine."
-			).format(row.idx, get_link_to_form("Warehouse", warehouse), get_link_to_form("Item", item_code)),
+				"Row #{0}: {1} is a Quality Control Warehouse. Enter the warehouse the stock "
+				"arrives in. On submit, a Quarantine trigger moves it into quarantine."
+			).format(row.idx, get_link_to_form("Warehouse", warehouse)),
 			title=_("Quality Control Warehouse"),
 		)
 
@@ -319,13 +332,6 @@ def block_stock_reconciliation_on_quality_warehouse(doc, method=None):
 				).format(row.idx, get_link_to_form("Warehouse", row.warehouse)),
 				title=_("Quality Control Warehouse"),
 			)
-
-
-def _is_periodic_check_of(item_code, check_name):
-	from erpnext.stock.services.quality_retest import get_periodic_check
-
-	check = get_periodic_check(item_code)
-	return bool(check and check.name == check_name)
 
 
 def create_quality_control_lots(doc, plan):

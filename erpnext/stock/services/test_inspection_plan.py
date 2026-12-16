@@ -429,10 +429,10 @@ class TestMakeInspectionButton(ERPNextTestSuite):
 
 	def test_quarantine_row_is_inspected_on_its_lot(self):
 		item = make_test_item()
-		from erpnext.stock.services.test_quality_quarantine import make_qc_warehouse, quarantine_store
+		from erpnext.stock.services.test_quality_quarantine import make_qc_store, make_qc_warehouse
 
 		make_quality_trigger(item_code=item.name, events=[receipt_event("Quarantine")])
-		store = quarantine_store(make_qc_warehouse("_Test QC Dialog WH"))
+		store = make_qc_store(make_qc_warehouse("_Test QC Dialog WH"))
 
 		offered = offer(draft_receipt(item.name, warehouse=store))[0]
 		self.assertFalse(offered["inspection_required"])

@@ -100,6 +100,7 @@ class TestQualityRetest(ERPNextTestSuite):
 		qc = make_qc_warehouse("_Test QC Retest Manual WH")
 		store = make_warehouse("_Test QC Retest Manual Store", quality_warehouse=qc)
 		item = make_retest_item("TQRM-.####")
+		check = make_periodic_quality_check(item_code=item)
 
 		make_stock_entry(item_code=item, qty=2, to_warehouse=store, purpose="Material Receipt", rate=100)
 		batch = frappe.get_all("Batch", filters={"item": item}, pluck="name")[0]
@@ -115,6 +116,7 @@ class TestQualityRetest(ERPNextTestSuite):
 				do_not_save=True,
 			)
 			transfer.is_system_generated = is_system_generated
+			transfer.periodic_quality_check = check.name
 			return transfer
 
 		self.assertRaises(frappe.ValidationError, make_transfer(0).insert)

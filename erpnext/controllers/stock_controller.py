@@ -594,11 +594,12 @@ class StockController(AccountsController):
 		return qty_map
 
 	def before_submit(self):
+		from erpnext.stock.services.inspection_plan import get_inspection_plan
 		from erpnext.stock.services.quality_quarantine import apply_quarantine_routing
 
 		# routing a release would quarantine the released stock again
 		if not self.is_quality_control_release():
-			apply_quarantine_routing(self)
+			apply_quarantine_routing(self, get_inspection_plan(self))
 
 	def is_quality_control_release(self):
 		return self.doctype == "Stock Entry" and self.get("purpose") == "Quality Control Release"
@@ -607,7 +608,7 @@ class StockController(AccountsController):
 		from erpnext.stock.services.inspection_plan import make_inspection_plan
 		from erpnext.stock.services.quality_enforcement import enforce_inspection_points
 		from erpnext.stock.services.quality_quarantine import (
-			apply_quarantine_routing,
+			announce_quarantine,
 			validate_quality_warehouse_usage,
 		)
 		from erpnext.stock.services.quality_tracking import validate_inspected_serial_consistency
@@ -617,14 +618,12 @@ class StockController(AccountsController):
 		if self.is_quality_control_release():
 			return
 
-		# once rows are routed, only the plan built before routing is right
-		if self.flags.quality_routed:
-			plan = self.flags.inspection_plan
-		else:
-			plan = make_inspection_plan(self)
-			apply_quarantine_routing(self, plan)
-
-		validate_quality_warehouse_usage(self, plan)
+		# an amended draft gets its store back first, so the plan sees it
+		validate_quality_warehouse_usage(self)
+		# validate runs before routing, so the plan sees the entered warehouses;
+		# routing and lot creation in this request read the same plan
+		plan = make_inspection_plan(self)
+		announce_quarantine(self, plan)
 		enforce_inspection_points(self, plan)
 		validate_inspected_serial_consistency(self)
 
