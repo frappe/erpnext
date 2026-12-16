@@ -13,8 +13,14 @@ import frappe
 from frappe import _
 from frappe.utils import flt, get_link_to_form
 
-from erpnext.controllers.sales_and_purchase_return import get_return_against_item_fields
-from erpnext.stock.doctype.quality_control_lot.quality_control_lot import get_rejected_outstanding_qty
+from erpnext.controllers.sales_and_purchase_return import (
+	get_return_against_item_fields,
+	set_qty_left_to_return,
+)
+from erpnext.stock.doctype.quality_control_lot.quality_control_lot import (
+	get_expected_hold_qty,
+	get_rejected_outstanding_qty,
+)
 from erpnext.stock.doctype.quality_inspection.unit_readings import get_verdict_split
 from erpnext.stock.services.quality_events import OUTBOUND, movements_of
 from erpnext.stock.services.quality_quarantine import get_lot_serial_members, stamp_tracking_on_outward_row
@@ -66,9 +72,11 @@ def _rejected_outstanding_lots(item_code, warehouse, source=None, source_row=Non
 			"name",
 			"item_code",
 			"batch_no",
+			"pending_qty",
 			"rejected_qty",
 			"returned_qty",
 			"disposed_qty",
+			"quarantined_from_warehouse",
 			"source_document_type",
 			"source_document",
 			"source_document_row",
@@ -127,7 +135,11 @@ def _get_return_portions(row, lots):
 			for batch_no in sorted(batch_nos)
 		]
 
-	return [frappe._dict(lots=lots, qty=abs(flt(row.get("stock_qty")) or flt(row.get("qty"))))]
+	return [frappe._dict(lots=lots, qty=_get_row_stock_qty(row))]
+
+
+def _get_row_stock_qty(row):
+	return abs(flt(row.get("stock_qty")) or flt(row.get("qty")))
 
 
 def _get_serial_portions(row, serial_nos, lots):
@@ -314,11 +326,10 @@ def make_purchase_return_for_lot(lot_name: str):
 def trim_return_to_rejected_outstanding(return_doc):
 	"""Shape a purchase return around the quality verdicts.
 
-	Rows drawing from a Quality Control warehouse are trimmed to the rejected
-	quantity still awaiting return — with the lot's batch and the rejected
-	serials stamped — and dropped entirely when nothing awaits return there
-	(pending and accepted stock leaves quarantine through inspection, not
-	returns). Rows from normal warehouses are untouched.
+	A row drawing from a Quality Control warehouse offers its released units
+	from the warehouse they were quarantined from, as ordinary stock, and its
+	rejected units still awaiting return from quarantine. Pending stock is never
+	offered. Rows from normal warehouses are untouched.
 	"""
 	source_inspections = _get_source_row_inspections(return_doc)
 	kept = []
@@ -334,50 +345,94 @@ def trim_return_to_rejected_outstanding(return_doc):
 			continue
 
 		touched = True
-		# each row offers what its own receipt row's lots hold, so rows of one
-		# item never offer the same rejected stock twice
-		source, source_row = _get_return_source(return_doc, row)
-		lots = _rejected_outstanding_lots(row.item_code, warehouse, source=source, source_row=source_row)
-		outstanding = sum(max(get_rejected_outstanding_qty(lot), 0) for lot in lots)
-		if outstanding <= 0:
-			continue  # nothing awaits return from quarantine for this row
-
-		row.qty = -outstanding
-		if row.meta.has_field("received_qty"):
-			row.received_qty = -outstanding
-
-		row.serial_and_batch_bundle = None
-		row.batch_no = None
-		row.serial_no = None
-		if len(lots) == 1:
-			lot = frappe.get_doc("Quality Control Lot", lots[0].name)
-			tracking = stamp_tracking_on_outward_row(
-				{},
-				item_code=lot.item_code,
-				warehouse=warehouse,
-				qty=outstanding,
-				company=lot.company,
-				batch_no=lot.batch_no,
-				serial_nos=_rejected_serials_awaiting_return(lot, outstanding),
-				voucher_type=return_doc.doctype,
-			)
-			row.update(tracking)
-		kept.append(row)
+		kept.extend(_get_quarantined_return_rows(return_doc, row, warehouse))
 
 	if touched and not kept:
 		frappe.throw(
 			_(
-				"Nothing awaits return from quarantine: only rejected stock leaves with a purchase "
-				"return. Pending stock needs its inspection decision, and accepted stock leaves "
-				"with a Quality Control Release."
+				"Nothing can be returned yet. Pending stock needs its inspection decision, and "
+				"accepted stock needs its Quality Control Release first."
 			),
-			title=_("No Rejected Stock"),
+			title=_("Nothing To Return"),
 		)
 
-	if len(kept) != len(return_doc.items):
+	if touched:
 		return_doc.set("items", kept)
 		for idx, row in enumerate(return_doc.items, start=1):
 			row.idx = idx
+
+
+def _get_quarantined_return_rows(return_doc, row, warehouse):
+	"""The rows returning a receipt row routed into quarantine: its released units,
+	then its rejected units still awaiting return."""
+	# each row offers what its own receipt row's lots hold, so rows of one
+	# item never offer the same rejected stock twice
+	source, source_row = _get_return_source(return_doc, row)
+	lots = _rejected_outstanding_lots(row.item_code, warehouse, source=source, source_row=source_row)
+
+	rows = []
+	if released_row := _get_released_return_row(row, lots):
+		rows.append(released_row)
+		# the receipt row's Rejected Qty goes back once, on the released row
+		row.rejected_qty = 0
+	if _trim_to_rejected_outstanding(return_doc, row, warehouse, lots):
+		rows.append(row)
+	return rows
+
+
+def _get_released_return_row(row, lots):
+	"""A copy of the row returning its released units from the warehouse they were
+	quarantined from: what is left to return, less what quarantine holds or disposed of."""
+	store = next((lot.quarantined_from_warehouse for lot in lots if lot.quarantined_from_warehouse), None)
+	if not store:
+		return None
+
+	held_qty = sum(get_expected_hold_qty(lot) + flt(lot.disposed_qty) for lot in lots)
+	released_qty = flt(
+		_get_row_stock_qty(row) - held_qty, frappe.get_precision("Quality Control Lot", "accepted_qty")
+	)
+	if released_qty <= 0:
+		return None
+
+	released_row = frappe.copy_doc(row)
+	released_row.warehouse = store
+	set_qty_left_to_return(released_row, {"qty": released_qty})
+	if released_row.meta.has_field("received_qty"):
+		released_row.received_qty = flt(
+			flt(released_row.qty) + flt(released_row.get("rejected_qty")),
+			released_row.precision("received_qty"),
+		)
+	return released_row
+
+
+def _trim_to_rejected_outstanding(return_doc, row, warehouse, lots):
+	"""Trim the row to its lots' rejected stock awaiting return, with the lot's
+	batch and the rejected serials stamped. False when nothing awaits return."""
+	outstanding = sum(max(get_rejected_outstanding_qty(lot), 0) for lot in lots)
+	if outstanding <= 0:
+		return False
+
+	row.qty = -outstanding
+	if row.meta.has_field("received_qty"):
+		row.received_qty = -outstanding
+
+	row.serial_and_batch_bundle = None
+	row.batch_no = None
+	row.serial_no = None
+	if len(lots) == 1:
+		lot = frappe.get_doc("Quality Control Lot", lots[0].name)
+		tracking = stamp_tracking_on_outward_row(
+			{},
+			item_code=lot.item_code,
+			warehouse=warehouse,
+			qty=outstanding,
+			company=lot.company,
+			batch_no=lot.batch_no,
+			serial_nos=_rejected_serials_awaiting_return(lot, outstanding),
+			voucher_type=return_doc.doctype,
+		)
+		row.update(tracking)
+	return True
 
 
 def _get_source_row_inspections(return_doc):
