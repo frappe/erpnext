@@ -404,6 +404,32 @@ class TestAssetRepair(unittest.TestCase):
 		self.assertEqual(num_of_depreciations(asset), 6)
 		self.assertEqual(get_depr_schedule(asset.name, "Active")[-1].schedule_date, last_schedule_date)
 
+	def test_restore_keeps_leap_day_last_schedule_date(self):
+		asset = create_asset(
+			calculate_depreciation=1,
+			available_for_use_date="2019-01-31",
+			purchase_date="2019-01-31",
+			depreciation_start_date="2019-01-31",
+			frequency_of_depreciation=12,
+			total_number_of_depreciations=5,
+			gross_purchase_amount=6000,
+			purchase_amount=6000,
+			submit=1,
+		)
+		create_asset_repair(
+			asset=asset,
+			capitalize_repair_cost=1,
+			increase_in_asset_life=1,
+			failure_date="2019-06-10",
+			submit=1,
+		)
+		self.assertEqual(get_depr_schedule(asset.name, "Active")[-1].schedule_date, getdate("2024-02-29"))
+
+		scrap_asset(asset.name, "2019-07-15")
+		restore_asset(asset.name)
+
+		self.assertEqual(get_depr_schedule(asset.name, "Active")[-1].schedule_date, getdate("2024-02-29"))
+
 	def assert_total_depreciation(self, asset, expected):
 		depr_schedule = get_depr_schedule(asset.name, "Active")
 		self.assertEqual(flt(sum(d.depreciation_amount for d in depr_schedule), 2), expected)
