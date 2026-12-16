@@ -137,7 +137,7 @@ def _scopes_overlap(first, second):
 	def wildcard_equal(a, b):
 		return not a or not b or a == b
 
-	return _warehouse_scopes_overlap(first.applicable_warehouse, second.applicable_warehouse) and all(
+	return _warehouse_scopes_overlap(first, second) and all(
 		wildcard_equal(first.get(fieldname), second.get(fieldname))
 		for fieldname in (
 			"stock_entry_type",
@@ -149,15 +149,17 @@ def _scopes_overlap(first, second):
 
 
 def _warehouse_scopes_overlap(first, second):
-	"""Blank matches any warehouse. Stores sharing a Quality warehouse both match
-	stock routed into it."""
-	from erpnext.stock.services.quality_warehouse import get_quality_warehouse
+	"""Blank matches any warehouse. Quarantine rows on stores sharing a Quality
+	warehouse both match stock routed into it."""
+	from erpnext.stock.services.quality_trigger_resolution import get_routed_warehouse
 
-	if not first or not second or first == second:
+	if not first.applicable_warehouse or not second.applicable_warehouse:
+		return True
+	if first.applicable_warehouse == second.applicable_warehouse:
 		return True
 
-	quality_warehouse = get_quality_warehouse(first)
-	return bool(quality_warehouse) and quality_warehouse == get_quality_warehouse(second)
+	routed_warehouse = get_routed_warehouse(first)
+	return bool(routed_warehouse) and routed_warehouse == get_routed_warehouse(second)
 
 
 def _validate_no_overlapping_rows(rows):
