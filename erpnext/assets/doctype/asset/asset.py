@@ -137,7 +137,7 @@ class Asset(AccountsController):
 		self.validate_asset_and_reference()
 		self.validate_item()
 		self.validate_cost_center()
-		self.set_missing_values()
+		self.set_missing_values(check_category_access=True)
 		self.validate_gross_and_purchase_amount()
 		self.validate_finance_books()
 		self.sync_salvage_values()
@@ -442,12 +442,16 @@ class Asset(AccountsController):
 					title=_("Incorrect Date"),
 				)
 
-	def set_missing_values(self):
+	def set_missing_values(self, check_category_access=False):
 		if not self.asset_category:
 			self.asset_category = frappe.get_cached_value("Item", self.item_code, "asset_category")
 
 		if self.item_code and not self.get("finance_books"):
-			finance_books = get_item_details(self.item_code, self.asset_category, self.net_purchase_amount)
+			# the category may come from the Item after the create permission check, so the
+			# user's save checks it here; the Purchase Receipt's auto-created asset skips it
+			if check_category_access and not self.flags.ignore_permissions:
+				check_asset_category_access(self.asset_category)
+			finance_books = get_finance_books_from_category(self.asset_category, self.net_purchase_amount)
 			self.set("finance_books", finance_books)
 
 		if self.asset_owner == "Company" and not self.asset_owner_company:
@@ -1335,7 +1339,20 @@ def get_item_details(
 	asset_category: str,
 	net_purchase_amount: float,
 ):
-	frappe.has_permission("Asset Category", "read", asset_category, throw=True)
+	check_asset_category_access(asset_category)
+	return get_finance_books_from_category(asset_category, net_purchase_amount)
+
+
+def check_asset_category_access(asset_category):
+	# the rule link search uses: other companies' account rows don't hide the category
+	if not frappe.get_list("Asset Category", filters={"name": asset_category}, pluck="name", limit=1):
+		frappe.throw(
+			_("You do not have permission to access Asset Category {0}").format(frappe.bold(asset_category)),
+			frappe.PermissionError,
+		)
+
+
+def get_finance_books_from_category(asset_category, net_purchase_amount):
 	asset_category_doc = frappe.get_cached_doc("Asset Category", asset_category)
 	books = []
 	for d in asset_category_doc.finance_books:
