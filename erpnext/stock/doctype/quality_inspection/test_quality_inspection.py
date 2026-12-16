@@ -643,35 +643,6 @@ class TestQualityInspection(ERPNextTestSuite):
 				frappe.db.get_value("Purchase Receipt Item", expected_row.name, "quality_inspection"), qa.name
 			)
 
-	def test_item_query_for_job_card_respects_permissions(self):
-		from frappe.core.doctype.user_permission.test_user_permission import create_user
-
-		from erpnext.stock.doctype.quality_inspection.quality_inspection import item_query
-
-		job_card = make_minimal_job_card(production_item="_Test Item")
-		args = ("Item", "", "name", 0, 20)
-
-		self.assertFalse(item_query(*args, {"reference_doctype": "Job Card"}))
-		self.assertEqual(
-			[
-				row[0]
-				for row in item_query(*args, {"reference_doctype": "Job Card", "reference_name": job_card})
-			],
-			["_Test Item"],
-		)
-
-		user = create_user("test_qi_item_query@example.com", "Website Manager")
-		frappe.set_user(user.name)
-		try:
-			self.assertRaises(
-				frappe.PermissionError,
-				item_query,
-				*args,
-				{"reference_doctype": "Job Card", "reference_name": job_card},
-			)
-		finally:
-			frappe.set_user("Administrator")
-
 	def test_item_query_for_stock_entry_respects_permissions(self):
 		from erpnext.stock.doctype.quality_inspection.quality_inspection import item_query
 		from erpnext.tests.permission_test_utils import as_user, make_fenced_user
@@ -794,32 +765,7 @@ class TestSampleWithinDecided(ERPNextTestSuite):
 		inspection.validate_sample_within_decided()
 
 
-class TestQualityInspectionJobCardReference(ERPNextTestSuite):
-	def test_qi_updates_job_card_reference(self):
-		"""Submitting a QI with reference_type 'Job Card' writes its name onto the
-		Job Card's quality_inspection field (the Job Card branch of
-		QualityInspection.update_qc_reference)."""
-		# Job Card whose production_item matches the QI item_code -> must be updated.
-		matching_jc = make_minimal_job_card(production_item="_Test Item")
-		# Job Card with a different production_item -> the production_item filter must
-		# keep it untouched.
-		other_item = create_item("_Test Item for QC " + frappe.utils.random_string(6)).name
-		non_matching_jc = make_minimal_job_card(production_item=other_item)
-
-		qa = create_quality_inspection(
-			item_code="_Test Item",
-			reference_type="Job Card",
-			reference_name=matching_jc,
-		)
-
-		# The converted UPDATE wrote the QI name onto the matching Job Card.
-		self.assertEqual(
-			frappe.db.get_value("Job Card", matching_jc, "quality_inspection"),
-			qa.name,
-		)
-		# The production_item filter excluded the Job Card with a different item.
-		self.assertFalse(frappe.db.get_value("Job Card", non_matching_jc, "quality_inspection"))
-
+class TestOldJobCardInspection(ERPNextTestSuite):
 	def test_job_card_cancel_ignores_its_quality_inspection(self):
 		from unittest.mock import patch
 
@@ -832,103 +778,32 @@ class TestQualityInspectionJobCardReference(ERPNextTestSuite):
 
 		self.assertIn("Quality Inspection", job_card.ignore_linked_doctypes)
 
-	def test_qi_job_card_reference_respects_production_item(self):
-		"""A QI referencing a Job Card whose production_item does not match the
-		QI's item_code is refused outright, so the Job Card stays untouched."""
-		create_item("_Test Item")
-		mismatch_item = create_item("_Test Item Mismatch QC " + frappe.utils.random_string(6)).name
-
-		# Job Card produces a different item than the QI's item_code.
-		jc = make_minimal_job_card(production_item=mismatch_item)
-
-		self.assertRaises(
-			frappe.ValidationError,
-			create_quality_inspection,
-			item_code="_Test Item",
-			reference_type="Job Card",
-			reference_name=jc,
-		)
-		self.assertFalse(frappe.db.get_value("Job Card", jc, "quality_inspection"))
-
-	def test_job_card_qi_keeps_manually_rejected_reading(self):
-		create_quality_inspection_parameter("Finish")
-		parameter = {"specification": "Finish", "numeric": 0, "value": "OK"}
-		if not frappe.db.exists("Quality Inspection Template", "_Test QI Template Finish"):
-			frappe.get_doc(
-				{
-					"doctype": "Quality Inspection Template",
-					"quality_inspection_template_name": "_Test QI Template Finish",
-					"item_quality_inspection_parameter": [parameter],
-				}
-			).insert()
-		item = create_item("_Test Item QI Finish")
-
-		qa = create_quality_inspection(
-			item_code=item.name,
-			inspection_type="In Process",
-			reference_type="Job Card",
-			reference_name=make_minimal_job_card(production_item=item.name),
-			readings=[
-				dict(parameter, reading_value="Scratched", manual_inspection=1, status="Rejected"),
-			],
-			do_not_save=True,
-		)
-		qa.quality_inspection_template = "_Test QI Template Finish"
-		qa.save()
-
-		self.assertEqual(qa.readings[0].status, "Rejected")
-		self.assertEqual(qa.status, "Rejected")
-
-	def test_job_card_qi_uses_criteria_of_its_own_template(self):
-		create_quality_inspection_parameter("Length")
-		operation_template = make_qi_template("_Test QI Template Operation Length", min_value=5, max_value=10)
-		item = create_item("_Test Item QI Template Length")
-
-		qa = frappe.get_doc(
+	def test_old_job_card_inspection_can_be_cancelled(self):
+		"""Job Card is no longer a reference type, but its old inspections still cancel."""
+		inspection = frappe.new_doc("Quality Inspection")
+		inspection.update(
 			{
-				"doctype": "Quality Inspection",
 				"inspection_type": "In Process",
 				"reference_type": "Job Card",
-				"reference_name": make_minimal_job_card(production_item=item.name),
-				"item_code": item.name,
-				"quality_inspection_template": operation_template,
-				"sample_size": 1,
+				"reference_name": make_minimal_job_card(production_item="_Test Item"),
+				"item_code": "_Test Item",
 				"inspected_by": "Administrator",
-				"readings": [
-					{
-						"specification": "Length",
-						"numeric": 1,
-						"min_value": 5,
-						"max_value": 10,
-						"reading_1": "50",
-					}
-				],
+				"report_date": nowdate(),
+				"sample_size": 1,
+				"status": "Accepted",
+				"docstatus": 1,
 			}
-		).insert()
+		)
+		inspection.db_insert()
 
-		self.assertEqual((qa.readings[0].min_value, qa.readings[0].max_value), (5, 10))
-		self.assertEqual(qa.readings[0].status, "Rejected")
-		self.assertEqual(qa.status, "Rejected")
+		inspection = frappe.get_doc("Quality Inspection", inspection.name)
+		inspection.cancel()
 
-
-def make_qi_template(name, min_value, max_value):
-	if not frappe.db.exists("Quality Inspection Template", name):
-		frappe.get_doc(
-			{
-				"doctype": "Quality Inspection Template",
-				"quality_inspection_template_name": name,
-				"item_quality_inspection_parameter": [
-					{"specification": "Length", "numeric": 1, "min_value": min_value, "max_value": max_value}
-				],
-			}
-		).insert()
-
-	return name
+		self.assertEqual(inspection.docstatus, 2)
 
 
 def make_minimal_job_card(production_item):
-	"""db_insert a minimal submitted Job Card row carrying only the columns the
-	converted UPDATE reads (name, production_item, quality_inspection, modified)."""
+	"""db_insert a minimal submitted Job Card row."""
 	jc = frappe.new_doc("Job Card")
 	jc.name = "_T-Job Card-" + frappe.utils.random_string(10)
 	jc.flags.name_set = True
