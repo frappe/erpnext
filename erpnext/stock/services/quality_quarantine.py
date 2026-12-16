@@ -15,7 +15,7 @@ from frappe.utils import flt, get_link_to_form
 
 from erpnext.stock.services.quality_events import INBOUND, movements_of
 from erpnext.stock.services.quality_scope import inspection_template_for
-from erpnext.stock.services.quality_tracking import get_items_doctype, get_row_stock_qty
+from erpnext.stock.services.quality_tracking import get_row_doctypes, get_row_stock_qty
 from erpnext.stock.services.quality_warehouse import get_quality_warehouse, is_quality_warehouse
 from erpnext.stock.utils import get_combine_datetime
 
@@ -32,17 +32,12 @@ def get_lot_serial_members(lot) -> set[str]:
 	if not (lot.get("source_document_type") and lot.get("source_document")):
 		return set()
 
-	source_doctype = lot.get("source_document_type")
-	child_doctypes = [get_items_doctype(source_doctype)]
-	if source_doctype in ("Delivery Note", "Sales Invoice"):
-		child_doctypes.append("Packed Item")
-
 	filters = {"parent": lot.get("source_document"), "item_code": lot.get("item_code")}
 	if lot.get("source_document_row"):
 		filters["name"] = lot.get("source_document_row")
 
 	members = set()
-	for child_doctype in child_doctypes:
+	for child_doctype in get_row_doctypes(lot.get("source_document_type")):
 		for row in frappe.get_all(
 			child_doctype, filters=filters, fields=["item_code", "serial_no", "serial_and_batch_bundle"]
 		):
