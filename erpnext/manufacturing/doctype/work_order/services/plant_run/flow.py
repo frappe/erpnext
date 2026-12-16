@@ -17,7 +17,6 @@ JOB_CARD_FIELDS = [
 	"total_completed_qty",
 	"manufactured_qty",
 	"process_loss_qty",
-	"quality_inspection",
 	"pending_qty",
 	"skip_material_transfer",
 	"backflush_from_wip_warehouse",

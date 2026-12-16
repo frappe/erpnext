@@ -116,7 +116,6 @@ class JobCard(Document):
 		process_loss_qty: DF.Float
 		production_item: DF.Link | None
 		project: DF.Link | None
-		quality_inspection: DF.Link | None
 		remarks: DF.SmallText | None
 		requested_qty: DF.Float
 		scheduled_time_logs: DF.Table[JobCardScheduledTime]
