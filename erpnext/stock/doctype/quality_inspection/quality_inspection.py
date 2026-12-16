@@ -143,6 +143,7 @@ class QualityInspection(UnitReadingsMixin, Document):
 		}
 
 	def validate(self):
+		self.validate_reference_permission()
 		self.set_batch_from_lot()
 		# the reference must be resolved before the unit machinery runs: the
 		# quantity under inspection comes off the referenced row or lot
