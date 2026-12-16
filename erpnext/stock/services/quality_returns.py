@@ -299,9 +299,9 @@ def make_purchase_return_for_lot(lot_name: str):
 		)
 
 	return_doc.set("items", [row])
-	row.qty = -outstanding
-	if row.meta.has_field("received_qty"):
-		row.received_qty = -outstanding
+	# only the lot's rejected stock goes back, not the receipt row's Rejected Qty
+	row.rejected_qty = 0
+	set_return_stock_qty(row, outstanding)
 
 	# the return carries the lot's batch and exactly the rejected serials still
 	# held in quarantine
@@ -396,13 +396,21 @@ def _get_released_return_row(row, lots):
 
 	released_row = frappe.copy_doc(row)
 	released_row.warehouse = store
-	set_qty_left_to_return(released_row, {"qty": released_qty})
-	if released_row.meta.has_field("received_qty"):
-		released_row.received_qty = flt(
-			flt(released_row.qty) + flt(released_row.get("rejected_qty")),
-			released_row.precision("received_qty"),
-		)
+	set_return_stock_qty(released_row, released_qty)
 	return released_row
+
+
+def set_return_stock_qty(row, stock_qty):
+	"""Return this stock qty on the row, in its UOM, with Received Qty = Accepted + Rejected Qty."""
+	quantities = {"qty": stock_qty}
+	if flt(row.get("rejected_qty")):
+		quantities["rejected_qty"] = abs(flt(row.rejected_qty)) * (flt(row.conversion_factor) or 1)
+	set_qty_left_to_return(row, quantities)
+
+	if row.meta.has_field("stock_qty"):
+		row.stock_qty = -flt(stock_qty, row.precision("stock_qty"))
+	if row.meta.has_field("received_qty"):
+		row.received_qty = flt(flt(row.qty) + flt(row.get("rejected_qty")), row.precision("received_qty"))
 
 
 def _trim_to_rejected_outstanding(return_doc, row, warehouse, lots):
@@ -412,9 +420,7 @@ def _trim_to_rejected_outstanding(return_doc, row, warehouse, lots):
 	if outstanding <= 0:
 		return False
 
-	row.qty = -outstanding
-	if row.meta.has_field("received_qty"):
-		row.received_qty = -outstanding
+	set_return_stock_qty(row, outstanding)
 
 	row.serial_and_batch_bundle = None
 	row.batch_no = None
