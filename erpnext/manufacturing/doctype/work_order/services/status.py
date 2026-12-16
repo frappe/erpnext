@@ -60,7 +60,10 @@ class StatusService:
 		)
 
 	def validate_consolidated_work_order_against_so(self):
-		"""A consolidated plan Work Order carries no Sales Order, so check the share each order row gets."""
+		"""A consolidated plan Work Order carries no Sales Order, so check it against every order it covers."""
+		from erpnext.manufacturing.doctype.production_plan.services.planning_queries import (
+			get_qty_before_process_loss,
+		)
 		from erpnext.manufacturing.doctype.work_order.work_order import OverProductionError
 
 		plan_row = frappe.db.get_value(
@@ -75,15 +78,12 @@ class StatusService:
 		references = frappe.get_all(
 			"Production Plan Item Reference",
 			filters={"parent": plan_row.parent, "item_reference": plan_row.sales_order_item},
-			fields=["parent", "item_reference", "sales_order", "sales_order_item", "qty"],
+			fields=["sales_order", "sales_order_item", "qty"],
 			order_by="idx",
 		)
 		if not references:
 			return
 
-		allowance_percentage = flt(
-			frappe.db.get_single_value("Manufacturing Settings", "overproduction_percentage_for_sales_order")
-		)
 		ordered_qty = frappe._dict(
 			frappe.get_all(
 				"Sales Order Item",
@@ -92,36 +92,57 @@ class StatusService:
 				as_list=True,
 			)
 		)
-		qty_by_row = live_work_order_qty_by_row({ref.sales_order for ref in references})
+		max_qty = get_qty_before_process_loss(
+			self._max_consolidated_output(plan_row, references, ordered_qty),
+			self._planned_process_loss_percentage(),
+			self.doc.stock_uom,
+		)
 		precision = self.doc.precision("qty")
-		for ref, share in zip(references, self._consolidated_share(plan_row, references), strict=True):
-			row_qty = flt(ordered_qty.get(ref.sales_order_item))
-			total_qty = flt(qty_by_row.get((ref.sales_order_item, self.doc.production_item))) + share
-			max_qty = row_qty + allowance_percentage / 100 * row_qty
-			if flt(share, precision) and flt(total_qty, precision) > flt(max_qty, precision):
-				frappe.throw(
-					_("Cannot produce more Item {0} than Sales Order quantity {1} {2}").format(
-						get_link_to_form("Item", self.doc.production_item),
-						frappe.bold(row_qty),
-						frappe.bold(self.doc.stock_uom),
-					),
-					OverProductionError,
-				)
+		if flt(self.doc.qty, precision) <= flt(max_qty, precision):
+			return
 
-	def _consolidated_share(self, plan_row, references):
-		"""Qty this Work Order adds to each reference. A plan row fills its references in order."""
-		from erpnext.manufacturing.doctype.production_plan.production_plan import allocate_reference_qty
+		frappe.throw(
+			_("Cannot produce more Item {0} than Sales Order quantity {1} {2}").format(
+				get_link_to_form("Item", self.doc.production_item),
+				frappe.bold(sum(flt(qty) for qty in ordered_qty.values())),
+				frappe.bold(self.doc.stock_uom),
+			),
+			OverProductionError,
+		)
 
-		key = (plan_row.parent, plan_row.sales_order_item)
+	def _max_consolidated_output(self, plan_row, references, ordered_qty):
+		"""Most output this Work Order can add before a Sales Order row goes over its limit.
+		A plan row fills its references in order, and qty above them goes to the first one."""
+		headroom = self._sales_order_row_headroom(references, ordered_qty)
 		submitted_qty = sum(
 			flt(row.qty)
 			for row in get_consolidated_output([plan_row.parent])
 			if row.sales_order_item == plan_row.sales_order_item
 		)
-		output_qty = flt(self.doc.qty) * (1 - flt(self._planned_process_loss_percentage()) / 100)
-		before = allocate_reference_qty(references, {key: submitted_qty})
-		after = allocate_reference_qty(references, {key: submitted_qty + output_qty})
-		return [new.qty - old.qty for old, new in zip(before, after, strict=True)]
+		max_output = 0
+		for ref in references:
+			filled_qty = min(flt(ref.qty), submitted_qty)
+			submitted_qty -= filled_qty
+			room = flt(flt(ref.qty) - filled_qty, self.doc.precision("qty"))
+			if headroom[ref.sales_order_item] < room:
+				return max_output + max(headroom[ref.sales_order_item], 0)
+			max_output += room
+			headroom[ref.sales_order_item] -= room
+		return max_output + max(headroom[references[0].sales_order_item], 0)
+
+	def _sales_order_row_headroom(self, references, ordered_qty):
+		allowance_percentage = flt(
+			frappe.db.get_single_value("Manufacturing Settings", "overproduction_percentage_for_sales_order")
+		)
+		qty_by_row = live_work_order_qty_by_row({ref.sales_order for ref in references})
+		headroom = {}
+		for ref in references:
+			row_qty = flt(ordered_qty.get(ref.sales_order_item))
+			work_order_qty = flt(qty_by_row.get((ref.sales_order_item, self.doc.production_item)))
+			headroom[ref.sales_order_item] = flt(
+				row_qty + allowance_percentage / 100 * row_qty - work_order_qty, self.doc.precision("qty")
+			)
+		return headroom
 
 	def _planned_process_loss_percentage(self):
 		if not self.doc.production_plan_item:
