@@ -77,18 +77,11 @@ class InspectionPlan:
 
 
 def make_inspection_plan(doc):
-	"""Work out the document's plan and keep it on the document for this request."""
-	doc.flags.inspection_plan = InspectionPlan(list(_resolve_points(doc)))
-	return doc.flags.inspection_plan
+	"""Work out the document's plan from the warehouses its rows were entered with.
 
-
-def get_inspection_plan(doc):
-	"""The plan kept on the document, else a new one.
-
-	Routing always builds the plan before it moves a row. So a missing plan means
-	nothing was routed in this request, and the rows still hold the entered
-	warehouses."""
-	return doc.flags.get("inspection_plan") or make_inspection_plan(doc)
+	A routed row keeps its entered warehouse in quarantined_from_warehouse, so
+	the plan is the same before and after routing."""
+	return InspectionPlan(list(_resolve_points(doc)))
 
 
 def get_reference_point(doc, row_name):
@@ -99,7 +92,7 @@ def get_reference_point(doc, row_name):
 	submit, so the plan is exact for it."""
 	if _in_quality_warehouse(doc, row_name):
 		return None
-	return get_inspection_plan(doc).point_for(row_name)
+	return make_inspection_plan(doc).point_for(row_name)
 
 
 def get_row_inspection_source(doc, row_name):
@@ -148,6 +141,9 @@ def _resolve_points(doc):
 	}
 
 	for row, direction, warehouse in movements_of(doc):
+		if direction == INBOUND:
+			# a routed row is matched on the warehouse it was entered with
+			warehouse = row.get("quarantined_from_warehouse") or warehouse
 		item_code = row.get("item_code")
 		if not item_code:
 			continue
