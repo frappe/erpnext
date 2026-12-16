@@ -11,6 +11,11 @@ from erpnext.stock.doctype.quality_inspection.unit_readings import get_verdict_s
 from erpnext.stock.serial_batch_identity import SerialBatchIdentity
 
 
+def get_items_doctype(doctype):
+	"""The child doctype of a document's items table."""
+	return frappe.get_meta(doctype).get_field("items").options
+
+
 def get_reference_row_tracking(child_doctype, row_name):
 	"""The tracking values of a referenced child row, tolerant of doctypes
 	without tracking columns (a Goods Inward Note row has none)."""
@@ -120,7 +125,7 @@ def validate_inspected_serial_consistency(doc, method=None):
 	if doc.docstatus != 1:
 		return
 
-	child_doctype = "Stock Entry Detail" if doc.doctype == "Stock Entry" else doc.doctype + " Item"
+	child_doctype = get_items_doctype(doc.doctype)
 
 	for row in doc.get("items") or []:
 		inspections = row_inspections(doc, row)

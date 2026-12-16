@@ -456,16 +456,7 @@ class UnitReadingsMixin:
 					if not (lot.batch_no and serial.batch_no and serial.batch_no != lot.batch_no)
 				)
 		elif self.child_row_reference:
-			child_doctype = (
-				"Stock Entry Detail"
-				if self.reference_type == "Stock Entry"
-				else self.reference_type + " Item"
-			)
-			from erpnext.stock.services.quality_tracking import get_reference_row_tracking
-
-			row = get_reference_row_tracking(child_doctype, self.child_row_reference)
-			if row:
-				serials = sorted(get_row_serial_numbers(row))
+			serials = sorted(get_row_serial_numbers(self.get_reference_row()))
 
 		if len(serials) != cint(self.unit_quantity):
 			return {}
@@ -500,12 +491,6 @@ class UnitReadingsMixin:
 		if self.reference_type == "Quality Control Lot" or not self.child_row_reference:
 			return set()
 
-		from erpnext.stock.services.quality_tracking import (
-			get_reference_row_tracking,
-			get_row_serial_numbers,
-		)
+		from erpnext.stock.services.quality_tracking import get_row_serial_numbers
 
-		child_doctype = (
-			"Stock Entry Detail" if self.reference_type == "Stock Entry" else self.reference_type + " Item"
-		)
-		return get_row_serial_numbers(get_reference_row_tracking(child_doctype, self.child_row_reference))
+		return get_row_serial_numbers(self.get_reference_row())
