@@ -292,8 +292,14 @@ def make_purchase_return_for_lot(lot_name: str):
 
 	return_doc = make_return_doc(lot.source_document_type, lot.source_document)
 	source_row_field = get_return_against_item_fields(lot.source_document_type)
+	# the source row may also come back as a released row from the store
 	row = next(
-		(row for row in return_doc.items if row.get(source_row_field) == lot.source_document_row), None
+		(
+			row
+			for row in return_doc.items
+			if row.get(source_row_field) == lot.source_document_row and row.warehouse == lot.quality_warehouse
+		),
+		None,
 	)
 	if not row:
 		frappe.throw(
