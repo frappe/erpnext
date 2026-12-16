@@ -70,7 +70,7 @@ class StatusService:
 		# Sub-assembly Work Orders make input for the parent assembly, not the qty sold
 		wo = frappe.qb.DocType("Work Order")
 		plan_item = frappe.qb.DocType("Production Plan Item")
-		return (
+		direct_qty = (
 			frappe.qb.from_(wo)
 			.left_join(plan_item)
 			.on(plan_item.name == wo.production_plan_item)
@@ -83,6 +83,12 @@ class StatusService:
 				& (IfNull(wo.production_plan_sub_assembly_item, "") == "")
 			)
 		).run()[0][0]
+		consolidated_qty = consolidated_qty_by_so_row(self.doc.sales_order, self.doc.name)
+		return flt(direct_qty) + sum(
+			qty
+			for (_row, item_code), qty in consolidated_qty.items()
+			if item_code == self.doc.production_item
+		)
 
 	def _so_item_qty(self):
 		so_item = frappe.qb.DocType("Sales Order Item")
@@ -636,6 +642,59 @@ def qty_against_sales_order(wo, plan_item):
 	loss_qty = Case().when(recorded_loss_qty > planned_loss_qty, recorded_loss_qty).else_(planned_loss_qty)
 	output_qty = Case().when(wo.produced_qty > wo.qty - loss_qty, wo.produced_qty).else_(wo.qty - loss_qty)
 	return Case().when(wo.status == "Closed", wo.produced_qty).else_(output_qty)
+
+
+def consolidated_qty_by_so_row(sales_order, exclude_work_order=None):
+	"""Consolidated plan Work Order qty allotted to each Sales Order row, keyed by (row name, item code)."""
+	from erpnext.manufacturing.doctype.production_plan.production_plan import (
+		allocate_reference_qty,
+		get_plans_with_references,
+		get_references,
+	)
+
+	plans = get_plans_with_references([sales_order])
+	if not plans:
+		return {}
+
+	wo = frappe.qb.DocType("Work Order")
+	plan_item = frappe.qb.DocType("Production Plan Item")
+	query = (
+		frappe.qb.from_(wo)
+		.join(plan_item)
+		.on(plan_item.name == wo.production_plan_item)
+		.select(
+			plan_item.parent,
+			plan_item.sales_order_item,
+			wo.production_item,
+			Sum(qty_against_sales_order(wo, plan_item)).as_("qty"),
+		)
+		.where(
+			plan_item.parent.isin(plans)
+			& (IfNull(plan_item.sales_order, "") == "")
+			& (IfNull(plan_item.product_bundle_item, "") == "")
+			& (IfNull(wo.sales_order, "") == "")
+			& (wo.docstatus == 1)
+			& (IfNull(wo.production_plan_sub_assembly_item, "") == "")
+		)
+		.groupby(plan_item.parent, plan_item.sales_order_item, wo.production_item)
+	)
+	if exclude_work_order:
+		query = query.where(wo.name != exclude_work_order)
+
+	rows = query.run(as_dict=True)
+	if not rows:
+		return {}
+
+	item_code = {(row.parent, row.sales_order_item): row.production_item for row in rows}
+	ordered_qty = {(row.parent, row.sales_order_item): flt(row.qty) for row in rows}
+	references = get_references(plans)
+	qty_by_row = {}
+	for reference, line in zip(references, allocate_reference_qty(references, ordered_qty), strict=True):
+		item = item_code.get((reference.parent, reference.item_reference))
+		if item and line.sales_order == sales_order and line.qty:
+			key = (line.sales_order_item, item)
+			qty_by_row[key] = qty_by_row.get(key, 0) + line.qty
+	return qty_by_row
 
 
 def counted_process_loss_qty(wo):

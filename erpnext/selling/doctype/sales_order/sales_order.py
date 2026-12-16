@@ -1021,7 +1021,10 @@ def get_work_order_items(sales_order: str, for_raw_material_request: int = 0):
 
 def get_work_order_qty_by_row(sales_order: str) -> dict:
 	"""Submitted Work Order qty against each Sales Order row, keyed by (row name, item code)."""
-	from erpnext.manufacturing.doctype.work_order.services.status import qty_against_sales_order
+	from erpnext.manufacturing.doctype.work_order.services.status import (
+		consolidated_qty_by_so_row,
+		qty_against_sales_order,
+	)
 
 	wo = qb.DocType("Work Order")
 	plan_item = qb.DocType("Production Plan Item")
@@ -1038,7 +1041,10 @@ def get_work_order_qty_by_row(sales_order: str) -> dict:
 		.groupby(wo.sales_order_item, wo.production_item)
 		.run(as_dict=True)
 	)
-	return {(row.sales_order_item, row.production_item): row.qty for row in rows}
+	qty_by_row = {(row.sales_order_item, row.production_item): flt(row.qty) for row in rows}
+	for key, qty in consolidated_qty_by_so_row(sales_order).items():
+		qty_by_row[key] = qty_by_row.get(key, 0) + qty
+	return qty_by_row
 
 
 @frappe.whitelist()
