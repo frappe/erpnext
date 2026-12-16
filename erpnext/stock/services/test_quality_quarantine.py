@@ -3034,6 +3034,50 @@ class TestQualityQuarantine(ERPNextTestSuite):
 		return_doc.cancel()
 		self.assertEqual(frappe.db.get_value("Quality Control Lot", lot, "returned_qty"), 0)
 
+	def test_released_stock_returns_from_its_store(self):
+		from erpnext.controllers.sales_and_purchase_return import make_return_doc
+		from erpnext.stock.doctype.purchase_receipt.test_purchase_receipt import make_purchase_receipt
+
+		qc = make_qc_warehouse("_Test QC Released Return WH")
+		store = make_qc_store(qc)
+		item = make_quarantine_item(store, "Purchase Receipt")
+		receipt = make_purchase_receipt(item_code=item, qty=10, warehouse=store, rate=100)
+		lot = quality_control_lots_for(receipt.name, "Purchase Receipt")[0].name
+		submit_inspection_for_lot(lot)
+		self.assertEqual(get_qty(item, store), 10)
+
+		return_doc = make_return_doc("Purchase Receipt", receipt.name)
+		self.assertEqual([(row.warehouse, row.qty) for row in return_doc.items], [(store, -10)])
+		return_doc.save()
+		return_doc.submit()
+		self.assertEqual(get_qty(item, store), 0)
+
+	def test_return_splits_released_and_rejected_units(self):
+		from erpnext.controllers.sales_and_purchase_return import make_return_doc
+		from erpnext.stock.doctype.purchase_receipt.test_purchase_receipt import make_purchase_receipt
+
+		qc = make_qc_warehouse("_Test QC Split Return WH")
+		store = make_qc_store(qc)
+		item = make_quarantine_item(store, "Purchase Receipt")
+		receipt = make_purchase_receipt(item_code=item, qty=10, warehouse=store, rate=100)
+		lot = quality_control_lots_for(receipt.name, "Purchase Receipt")[0].name
+		submit_inspection_for_lot(
+			lot, unit_results={unit: ["Accepted" if unit <= 6 else "Rejected"] for unit in range(1, 11)}
+		)
+		self.assertEqual(get_qty(item, store), 6)
+
+		# released units go back from the store, rejected units from quarantine
+		return_doc = make_return_doc("Purchase Receipt", receipt.name)
+		self.assertEqual([(row.warehouse, row.qty) for row in return_doc.items], [(store, -6), (qc, -4)])
+		return_doc.save()
+		return_doc.submit()
+		self.assertEqual(frappe.db.get_value("Quality Control Lot", lot, "returned_qty"), 4)
+		self.assertEqual(get_qty(item, store), 0)
+		self.assertEqual(get_qty(item, qc), 0)
+
+		# both returns count: nothing is left to return
+		self.assertRaises(frappe.ValidationError, make_return_doc, "Purchase Receipt", receipt.name)
+
 	def test_each_quantity_inspection_sheds_lurking_readings(self):
 		qc = make_qc_warehouse("_Test QC Lurking WH")
 		store = make_qc_store(qc)
