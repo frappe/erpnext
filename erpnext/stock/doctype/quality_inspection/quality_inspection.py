@@ -341,7 +341,7 @@ class QualityInspection(UnitReadingsMixin, Document):
 			# a custody row may be inspected in batches: bind to the first row of
 			# this item that still has undecided units in custody, past
 			# inspections notwithstanding
-			from erpnext.stock.doctype.goods_inward_note.goods_inward_note import get_custody_verdicts
+			from erpnext.stock.doctype.goods_inward_note.goods_inward_note import get_custody_split
 
 			rows = frappe.get_all(
 				doctype,
@@ -350,22 +350,18 @@ class QualityInspection(UnitReadingsMixin, Document):
 					"item_code": self.item_code,
 					"docstatus": ("<", 2),
 				},
-				fields=["name", "stock_qty", "received_qty", "conversion_factor"],
 				order_by="idx",
+				pluck="name",
 			)
+			custody = get_custody_split(rows, exclude_inspection=self.name)
 			for row in rows:
-				conversion = flt(row.conversion_factor) or 1
-				in_custody = flt(row.stock_qty) - flt(row.received_qty) * conversion
-				undecided = (
-					flt(row.stock_qty) - get_custody_verdicts(row.name, exclude_inspection=self.name).decided
-				)
-				if min(in_custody, undecided) > 0:
-					self.child_row_reference = row.name
+				if custody[row].undecided_in_custody > 0:
+					self.child_row_reference = row
 					return
 			if rows:
 				# nothing left to inspect: bind anyway so the quantity resolves
 				# to zero and submission is refused, instead of slipping the cap
-				self.child_row_reference = rows[0].name
+				self.child_row_reference = rows[0]
 			return
 
 		child_doc = frappe.qb.DocType(doctype)
@@ -808,22 +804,11 @@ class QualityInspection(UnitReadingsMixin, Document):
 				# only what still sits in custody, undecided, can be inspected —
 				# received units became stock, and earlier batch inspections
 				# keep their verdicts
-				from erpnext.stock.doctype.goods_inward_note.goods_inward_note import (
-					get_custody_verdicts,
-				)
+				from erpnext.stock.doctype.goods_inward_note.goods_inward_note import get_custody_split
 
-				row = frappe.db.get_value(
-					child_doctype,
-					self.child_row_reference,
-					["stock_qty", "received_qty", "conversion_factor"],
-					as_dict=True,
-				)
-				if not row:
-					return None
-				conversion = flt(row.conversion_factor) or 1
-				in_custody = max(flt(row.stock_qty) - flt(row.received_qty) * conversion, 0)
-				decided = get_custody_verdicts(self.child_row_reference, exclude_inspection=self.name).decided
-				return min(in_custody, max(flt(row.stock_qty) - decided, 0))
+				custody = get_custody_split([self.child_row_reference], exclude_inspection=self.name)
+				row = custody.get(self.child_row_reference)
+				return row.undecided_in_custody if row else None
 			# returns carry negative quantities; inspection thinks in physical units
 			return abs(flt(frappe.db.get_value(child_doctype, self.child_row_reference, "qty")))
 
@@ -866,27 +851,16 @@ class QualityInspection(UnitReadingsMixin, Document):
 		if self.reference_type != "Goods Inward Note" or not self.child_row_reference:
 			return
 
-		from erpnext.stock.doctype.goods_inward_note.goods_inward_note import get_custody_verdicts
+		from erpnext.stock.doctype.goods_inward_note.goods_inward_note import get_custody_split
 
-		row = frappe.db.get_value(
-			"Goods Inward Note Item",
-			self.child_row_reference,
-			["stock_qty", "received_qty", "conversion_factor"],
-			as_dict=True,
-		)
-		if not row or not flt(row.received_qty):
-			return
-
-		received_stock = flt(row.received_qty) * (flt(row.conversion_factor) or 1)
-		decided_without = get_custody_verdicts(
-			self.child_row_reference, exclude_inspection=self.name, row_qty=row.stock_qty
-		).decided
-		if flt(received_stock - decided_without, 6) > 0:
+		custody = get_custody_split([self.child_row_reference], exclude_inspection=self.name)
+		row = custody.get(self.child_row_reference)
+		if row and row.received > row.decided:
 			frappe.throw(
 				_(
 					"{0} unit(s) of this custody row were already received on this verdict's "
 					"strength. Cancel the receipt before cancelling the inspection."
-				).format(received_stock),
+				).format(row.received),
 				title=_("Verdict Already Acted On"),
 			)
 

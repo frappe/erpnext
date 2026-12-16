@@ -20,7 +20,7 @@ from frappe.utils import flt, get_link_to_form
 from erpnext.stock.doctype.goods_inward_note.goods_inward_note import (
 	ORDER_REFERENCE_FIELDS,
 	RECEIPT_DOCTYPES,
-	get_custody_verdicts,
+	get_custody_split,
 )
 
 
@@ -68,7 +68,7 @@ def _make_receiver(note, receipt_doctype):
 			title=_("Order Not Open"),
 		)
 
-	verdicts = _verdicts_by_row(note)
+	verdicts = get_custody_split([row.name for row in note.items])
 	caps, warned = _custody_inspection_state(note, verdicts)
 	receivable = _receivable_by_order_item(note, caps)
 	if not receivable:
@@ -149,11 +149,6 @@ def _map_order_to_receiver(note, receipt_doctype):
 	return make_subcontracting_receipt(note.order)
 
 
-def _verdicts_by_row(note):
-	"""The custody verdicts of every note row, fetched once for the caller."""
-	return {row.name: get_custody_verdicts(row.name, row_qty=row.stock_qty) for row in note.items}
-
-
 def _custody_inspection_state(note, verdicts=None):
 	"""What the note's quality triggers hold back or grumble about.
 
@@ -166,21 +161,22 @@ def _custody_inspection_state(note, verdicts=None):
 	from erpnext.stock.services.inspection_plan import make_inspection_plan
 
 	if verdicts is None:
-		verdicts = _verdicts_by_row(note)
+		verdicts = get_custody_split([row.name for row in note.items])
 
 	caps, warned = {}, set()
 	for point in make_inspection_plan(note):
 		row = point.row
 		verdict = verdicts[row.name]
-		# verdicts count stock units; every arrived unit wants one before it
-		# becomes stock
-		if flt(verdict.decided - flt(row.stock_qty), 6) >= 0:
+		# every arrived unit wants a verdict before it becomes stock
+		if verdict.undecided <= 0:
 			continue
 		if point.action == "Block":
 			# decided stock may go, less what earlier receipts took — the cap
 			# speaks the receipt's row unit
 			conversion = flt(row.conversion_factor) or 1
-			caps[row.name] = max(verdict.decided / conversion - flt(row.received_qty), 0)
+			caps[row.name] = flt(
+				max(verdict.decided / conversion - flt(row.received_qty), 0), row.precision("qty")
+			)
 		elif point.action == "Warn":
 			warned.add(row.get("item_code"))
 	return caps, warned
