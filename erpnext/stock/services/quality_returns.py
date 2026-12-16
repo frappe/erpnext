@@ -535,13 +535,12 @@ def _prefill_rejections_from_row_inspection(return_doc, row, inspection_name):
 			)
 		)
 
-	outstanding = min(split.rejected_qty - already_returned, abs(flt(row.qty)))
+	outstanding = flt(min(split.rejected_qty - already_returned, abs(flt(row.qty))), row.precision("qty"))
 	if outstanding <= 0:
 		return
 
-	row.qty = -outstanding
-	if row.meta.has_field("received_qty"):
-		row.received_qty = -outstanding
+	# a transaction row's units are counted in its UOM
+	set_return_stock_qty(row, outstanding * (flt(row.conversion_factor) or 1))
 
 	rejected_serials = list(get_serial_names(row.item_code, split.rejected_serials).values())
 	if rejected_serials:
