@@ -615,6 +615,28 @@ class TestAssetDepreciationSchedule(FrappeTestCase):
 		schedule = get_depr_schedule(new_asset.name, "Active")
 		self.assertEqual(flt(schedule[0].depreciation_amount, 2), 33.33)
 
+	def test_scrap_manual_asset_keeps_rows_booked_after_a_cancelled_entry(self):
+		asset = create_monthly_asset(depreciation_method="Manual")
+		_make_depreciation_entry(get_asset_depr_schedule_doc(asset.name, "Active").name, "2023-06-30")
+		cancel_depreciation_entry(asset.name, "2023-03-31")
+		booked = {
+			cstr(d.schedule_date): d.journal_entry
+			for d in get_depr_schedule(asset.name, "Active")
+			if d.journal_entry and cstr(d.schedule_date) > "2023-03-31"
+		}
+
+		scrap_asset(asset.name, scrap_date="2023-07-10")
+
+		schedule = get_depr_schedule(asset.name, "Active")
+		dates = [cstr(d.schedule_date) for d in schedule]
+		self.assertEqual(len(dates), len(set(dates)))
+		self.assertEqual(
+			{cstr(d.schedule_date): d.journal_entry for d in schedule if cstr(d.schedule_date) in booked},
+			booked,
+		)
+		self.assertEqual(dates[-1], "2023-07-10")
+		self.assertEqual(frappe.db.get_value("Asset", asset.name, "status"), "Scrapped")
+
 
 def create_monthly_asset(**args):
 	defaults = {

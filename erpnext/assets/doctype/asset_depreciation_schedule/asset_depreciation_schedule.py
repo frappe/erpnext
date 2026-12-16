@@ -313,6 +313,7 @@ class AssetDepreciationSchedule(Document):
 		start = len(self.depreciation_schedule)
 		for idx, schedule in enumerate(self.schedules_before_clearing[start:], start):
 			if schedule.journal_entry:
+				self.booked_rows_after_gap.remove(schedule)
 				self.append("depreciation_schedule", schedule)
 				continue
 
