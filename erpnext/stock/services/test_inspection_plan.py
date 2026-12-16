@@ -243,13 +243,10 @@ class TestInspectionPlan(ERPNextTestSuite):
 
 		self.assertEqual(plan_points(pr_doc(item.name)), [])
 
-	def test_template_falls_back_to_the_item(self):
+	def test_template_comes_from_the_trigger(self):
 		template = make_qi_template()
-		item = make_item(
-			item_code=f"_Test QC Resolution Item {frappe.generate_hash(length=8)}",
-			properties={"is_stock_item": 1, "quality_inspection_template": template},
-		)
-		make_quality_trigger(item_code=item.name)
+		item = make_test_item()
+		make_quality_trigger(item_code=item.name, inspection_template=template)
 
 		points = plan_points(pr_doc(item.name))
 		self.assertEqual(points[0].inspection_template, template)
