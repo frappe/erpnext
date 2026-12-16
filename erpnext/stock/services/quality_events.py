@@ -39,6 +39,9 @@ STOCK_ENTRY_PURPOSE_DIRECTIONS = {
 	"Disassemble": {INBOUND, OUTBOUND},
 }
 
+# these Stock Entries carry both legs on one row and so share one Quality Inspection
+SINGLE_ROW_TRANSFER_PURPOSES = {"Material Transfer", "Material Transfer for Manufacture"}
+
 BUYING = {"Purchase Receipt", "Purchase Invoice", "Subcontracting Receipt", "Goods Inward Note"}
 SELLING = {"Delivery Note", "Sales Invoice"}
 TRANSFER_TYPE_DOCUMENTS = {"Purchase Receipt", "Purchase Invoice", "Delivery Note", "Sales Invoice"}

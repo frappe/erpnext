@@ -10,6 +10,7 @@ from erpnext.stock.services.quality_events import (
 	BUYING,
 	QUALITY_CONTROL_RELEASE,
 	SELLING,
+	SINGLE_ROW_TRANSFER_PURPOSES,
 	allowed_directions,
 	default_action,
 )
@@ -56,6 +57,7 @@ class QualityTrigger(Document):
 
 		self.validate_no_duplicates()
 		self.warn_missing_quality_warehouse()
+		self.warn_same_row_events()
 
 		if not self.title and self.events:
 			self.title = f"{self.item_code or self.item_group} – {self.events[0].document_type}"
@@ -219,6 +221,29 @@ class QualityTrigger(Document):
 						title=_("Duplicate Quality Trigger"),
 					)
 
+	def warn_same_row_events(self):
+		inbound = [
+			row
+			for row in self.events
+			if row.document_type == "Stock Entry" and row.direction == "Inbound" and row.action == "Block"
+		]
+		outbound = [
+			row
+			for row in self.events
+			if row.document_type == "Stock Entry" and row.direction == "Outbound" and row.action == "Block"
+		]
+		if not any(_same_row_transfer(in_row, out_row) for in_row in inbound for out_row in outbound):
+			return
+		frappe.msgprint(
+			_(
+				"Both Block events fall on the same Stock Entry row, which holds one Quality "
+				"Inspection, so one inspection answers both directions. To inspect each leg "
+				"separately, use a Stock Entry Type with Add to Transit."
+			),
+			title=_("Same Row Inspected Twice"),
+			indicator="orange",
+		)
+
 	def warn_missing_quality_warehouse(self):
 		if not self.warehouse:
 			return
@@ -238,6 +263,20 @@ class QualityTrigger(Document):
 
 def _row_error(row, message):
 	return _("Row #{0}: {1}").format(row.idx, message)
+
+
+def _same_row_transfer(in_event, out_event):
+	in_type = in_event.stock_entry_type or ""
+	out_type = out_event.stock_entry_type or ""
+	if in_type and out_type and in_type != out_type:
+		return False
+	stock_entry_type = in_type or out_type
+	if not stock_entry_type:
+		return True
+	info = frappe.db.get_value(
+		"Stock Entry Type", stock_entry_type, ["purpose", "add_to_transit"], as_dict=True
+	)
+	return bool(info and info.purpose in SINGLE_ROW_TRANSFER_PURPOSES and not info.add_to_transit)
 
 
 def _same_event(first, second):
