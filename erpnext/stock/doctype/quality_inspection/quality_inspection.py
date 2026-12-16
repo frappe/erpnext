@@ -18,7 +18,11 @@ from erpnext.stock.doctype.quality_inspection.unit_readings import UnitReadingsM
 from erpnext.stock.doctype.quality_inspection_template.quality_inspection_template import (
 	get_template_details,
 )
-from erpnext.stock.services.quality_tracking import get_items_doctype, get_reference_row_tracking
+from erpnext.stock.services.quality_tracking import (
+	get_reference_row_tracking,
+	get_row_doctype,
+	get_row_doctypes,
+)
 
 
 class QualityInspection(UnitReadingsMixin, Document):
@@ -294,10 +298,8 @@ class QualityInspection(UnitReadingsMixin, Document):
 				)
 			return
 
-		if not frappe.db.exists(
-			self.get_child_row_doctype(),
-			{"parent": self.reference_name, "item_code": self.item_code, "docstatus": ("<", 2)},
-		):
+		filters = {"parent": self.reference_name, "item_code": self.item_code, "docstatus": ("<", 2)}
+		if not any(frappe.db.exists(doctype, filters) for doctype in get_row_doctypes(self.reference_type)):
 			frappe.throw(
 				_("Item {0} is not on {1} {2}.").format(
 					get_link_to_form("Item", self.item_code),
@@ -308,8 +310,8 @@ class QualityInspection(UnitReadingsMixin, Document):
 			)
 
 	def get_child_row_doctype(self):
-		"""The child doctype of the referenced row."""
-		return get_items_doctype(self.reference_type)
+		"""The child doctype holding the referenced row: an item row, or a bundle component."""
+		return get_row_doctype(self.reference_type, self.reference_name, self.child_row_reference)
 
 	def get_reference_row(self):
 		"""Serial and batch tracking of the referenced row."""
@@ -326,34 +328,41 @@ class QualityInspection(UnitReadingsMixin, Document):
 		if self.reference_type == "Quality Control Lot":
 			return
 
-		doctype = self.get_child_row_doctype()
 		if self.reference_type == "Goods Inward Note":
-			# a custody row may be inspected in batches: bind to the first row of
-			# this item that still has undecided units in custody, past
-			# inspections notwithstanding
-			from erpnext.stock.doctype.goods_inward_note.goods_inward_note import get_custody_split
-
-			rows = frappe.get_all(
-				doctype,
-				filters={
-					"parent": self.reference_name,
-					"item_code": self.item_code,
-					"docstatus": ("<", 2),
-				},
-				order_by="idx",
-				pluck="name",
-			)
-			custody = get_custody_split(rows, exclude_inspection=self.name)
-			for row in rows:
-				if custody[row].undecided_in_custody > 0:
-					self.child_row_reference = row
-					return
-			if rows:
-				# nothing left to inspect: bind anyway so the quantity resolves
-				# to zero and submission is refused, instead of slipping the cap
-				self.child_row_reference = rows[0]
+			self.child_row_reference = self.get_custody_row_reference()
 			return
 
+		# an item row first, then a bundle component of the same item
+		for doctype in get_row_doctypes(self.reference_type):
+			if row := self.get_uninspected_row_reference(doctype) or self.get_first_row_reference(doctype):
+				self.child_row_reference = row
+				return
+
+	def get_custody_row_reference(self):
+		"""A custody row may be inspected in batches: the first row of this item
+		that still has undecided units in custody, past inspections notwithstanding."""
+		from erpnext.stock.doctype.goods_inward_note.goods_inward_note import get_custody_split
+
+		rows = frappe.get_all(
+			"Goods Inward Note Item",
+			filters={
+				"parent": self.reference_name,
+				"item_code": self.item_code,
+				"docstatus": ("<", 2),
+			},
+			order_by="idx",
+			pluck="name",
+		)
+		custody = get_custody_split(rows, exclude_inspection=self.name)
+		for row in rows:
+			if custody[row].undecided_in_custody > 0:
+				return row
+		# nothing left to inspect: bind anyway so the quantity resolves
+		# to zero and submission is refused, instead of slipping the cap
+		return rows[0] if rows else None
+
+	def get_uninspected_row_reference(self, doctype):
+		"""The first row of this item that no other inspection is bound to."""
 		child_doc = frappe.qb.DocType(doctype)
 		qi_doc = frappe.qb.DocType("Quality Inspection")
 
@@ -377,21 +386,20 @@ class QualityInspection(UnitReadingsMixin, Document):
 			has_batch, has_no_batch = self.get_row_batch_conditions(doctype)
 			query = query.where(has_batch | has_no_batch).orderby(has_batch, order=Order.desc)
 
-		if child_row_references := query.orderby(child_doc.idx).run(pluck=True):
-			self.child_row_reference = child_row_references[0]
-			return
+		rows = query.orderby(child_doc.idx).run(pluck=True)
+		return rows[0] if rows else None
 
-		# every row of this item already carries a verdict — a further one (say,
-		# for another batch on the same row) binds the first row all the same
-		fallback = frappe.get_all(
+	def get_first_row_reference(self, doctype):
+		"""Every row of this item already carries a verdict — a further one (say,
+		for another batch on the same row) binds the first row all the same."""
+		rows = frappe.get_all(
 			doctype,
 			filters={"parent": self.reference_name, "item_code": self.item_code, "docstatus": ("<", 2)},
 			order_by="idx",
 			limit=1,
 			pluck="name",
 		)
-		if fallback:
-			self.child_row_reference = fallback[0]
+		return rows[0] if rows else None
 
 	def get_row_batch_conditions(self, doctype):
 		"""Rows holding this batch (on the row or in its bundle), and rows holding no batch."""

@@ -3259,7 +3259,8 @@ erpnext.TransactionController = class TransactionController extends erpnext.taxe
 			args: {
 				doctype: this.frm.doc.doctype,
 				docstatus: this.frm.doc.docstatus,
-				items: this.frm.doc.items,
+				// a Product Bundle's components are inspected on their packed rows
+				items: [...this.frm.doc.items, ...(this.frm.doc.packed_items || [])],
 				docname: this.frm.doc.name,
 			},
 			freeze: true,
@@ -3273,7 +3274,11 @@ erpnext.TransactionController = class TransactionController extends erpnext.taxe
 							__checked: item.inspection_required ? 1 : 0,
 							item_code: item.item_code,
 							item_name: item.item_name,
-							note: item.inspected_on_lot ? __("Inspected on its lot after submit") : "",
+							note: item.inspected_on_lot
+								? __("Inspected on its lot after submit")
+								: item.parent_item
+								? __("Component of {0}", [frappe.utils.escape_html(item.parent_item)])
+								: "",
 							qty: item.qty,
 							remaining_qty: item.qty,
 							description: item.description,

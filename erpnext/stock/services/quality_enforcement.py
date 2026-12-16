@@ -7,12 +7,12 @@ import frappe
 from frappe import _
 from frappe.utils import flt
 
-from erpnext.stock.services.quality_tracking import get_row_batch_nos, row_inspections
+from erpnext.stock.services.quality_tracking import get_row_batch_nos, get_stock_rows, row_inspections
 
 
 def validate_inspection_references(doc):
 	"""A row may link only an inspection made for this document and the row's item."""
-	rows = [row for row in doc.get("items") if row.get("quality_inspection")]
+	rows = [row for row in get_stock_rows(doc) if row.get("quality_inspection")]
 	if not rows:
 		return
 

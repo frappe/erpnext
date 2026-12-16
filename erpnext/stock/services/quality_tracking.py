@@ -16,6 +16,30 @@ def get_items_doctype(doctype):
 	return frappe.get_meta(doctype).get_field("items").options
 
 
+def get_row_doctypes(doctype):
+	"""Child doctypes of a document's stock rows: its items, then its bundle components."""
+	row_doctypes = [get_items_doctype(doctype)]
+	if frappe.get_meta(doctype).has_field("packed_items"):
+		row_doctypes.append("Packed Item")
+	return row_doctypes
+
+
+def get_row_doctype(doctype, name, row_name):
+	"""The child doctype that holds this row of the document."""
+	if (
+		row_name
+		and frappe.get_meta(doctype).has_field("packed_items")
+		and frappe.db.exists("Packed Item", {"name": row_name, "parent": name})
+	):
+		return "Packed Item"
+	return get_items_doctype(doctype)
+
+
+def get_stock_rows(doc):
+	"""A document's item rows and its bundle components."""
+	return [*(doc.get("items") or []), *(doc.get("packed_items") or [])]
+
+
 def get_row_stock_qty(row):
 	"""A row's quantity in stock units, positive for returns too."""
 	return abs(flt(row.get("transfer_qty") or row.get("stock_qty") or row.get("qty")))
@@ -130,9 +154,7 @@ def validate_inspected_serial_consistency(doc, method=None):
 	if doc.docstatus != 1:
 		return
 
-	child_doctype = get_items_doctype(doc.doctype)
-
-	for row in doc.get("items") or []:
+	for row in get_stock_rows(doc):
 		inspections = row_inspections(doc, row)
 		if not inspections:
 			continue
@@ -140,7 +162,7 @@ def validate_inspected_serial_consistency(doc, method=None):
 		# inward documents materialise serials/bundles during submission via
 		# direct writes — the in-memory row may be stale, the database is not
 		db_row = frappe.db.get_value(
-			child_doctype,
+			row.doctype,
 			row.name,
 			["item_code", "serial_no", "serial_and_batch_bundle", "batch_no"],
 			as_dict=True,
