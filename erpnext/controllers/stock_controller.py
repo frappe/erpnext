@@ -1316,13 +1316,13 @@ def check_item_quality_inspection(
 	the saved document. A Quarantine row is inspected on its lot after submit.
 	"""
 	from erpnext.stock.services.inspection_plan import get_reference_point
-	from erpnext.stock.services.quality_tracking import get_items_doctype
+	from erpnext.stock.services.quality_tracking import get_row_doctypes
 
 	items = frappe.parse_json(items)
 	reference = _saved_reference(
 		doctype, docname or next((i.get("parent") for i in items if i.get("parent")), None)
 	)
-	child_doctype = get_items_doctype(doctype)
+	row_doctypes = get_row_doctypes(doctype)
 	custody = {}
 	if doctype == "Goods Inward Note" and reference:
 		from erpnext.stock.doctype.goods_inward_note.goods_inward_note import get_custody_split
@@ -1353,8 +1353,10 @@ def check_item_quality_inspection(
 		# the browser may hold a stale row (e.g. its inspection was cancelled since
 		# the form was loaded) — the database decides whether a link still exists
 		if item.get("name") and doctype != "Goods Inward Note":
+			# an item row or a bundle component, never another table
+			row_doctype = item.get("doctype") if item.get("doctype") in row_doctypes else row_doctypes[0]
 			item["quality_inspection"] = frappe.db.get_value(
-				child_doctype, item.get("name"), "quality_inspection"
+				row_doctype, item.get("name"), "quality_inspection"
 			)
 		if doctype == "Goods Inward Note":
 			# a custody row carries no inspection link — it may be inspected in
