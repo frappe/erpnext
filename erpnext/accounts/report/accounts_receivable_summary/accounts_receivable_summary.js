@@ -135,6 +135,12 @@ frappe.query_reports["Accounts Receivable Summary"] = {
 			fieldtype: "Check",
 		},
 		{
+			fieldname: "show_draft_future_payments",
+			label: __("Show Draft Future Payments"),
+			fieldtype: "Check",
+			depends_on: "eval:doc.show_future_payments",
+		},
+		{
 			fieldname: "show_gl_balance",
 			label: __("Show GL Balance"),
 			fieldtype: "Check",

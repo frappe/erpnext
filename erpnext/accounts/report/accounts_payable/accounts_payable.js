@@ -150,6 +150,12 @@ frappe.query_reports["Accounts Payable"] = {
 			fieldtype: "Check",
 		},
 		{
+			fieldname: "show_draft_future_payments",
+			label: __("Show Draft Future Payments"),
+			fieldtype: "Check",
+			depends_on: "eval:doc.show_future_payments",
+		},
+		{
 			fieldname: "in_party_currency",
 			label: __("In Party Currency"),
 			fieldtype: "Check",
