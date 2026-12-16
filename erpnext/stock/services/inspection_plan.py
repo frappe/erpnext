@@ -204,13 +204,16 @@ def _header_filters_pass(trigger, doc, row, warehouse):
 	filters = filters_for(doc.doctype)
 
 	# the movement's warehouse: the target inbound, the source outbound
-	if trigger.warehouse and trigger.warehouse != warehouse:
+	warehouses = [row.warehouse for row in trigger.warehouses]
+	if warehouses and warehouse not in warehouses:
 		return False
 
 	# party filters apply only to the documents that carry that party
-	if filters["supplier"] and trigger.supplier and doc.get("supplier") != trigger.supplier:
+	suppliers = [row.supplier for row in trigger.suppliers]
+	if filters["supplier"] and suppliers and doc.get("supplier") not in suppliers:
 		return False
-	if filters["customer"] and trigger.customer and doc.get("customer") != trigger.customer:
+	customers = [row.customer for row in trigger.customers]
+	if filters["customer"] and customers and doc.get("customer") not in customers:
 		return False
 
 	# External / Internal Transfer filter (blank = both)

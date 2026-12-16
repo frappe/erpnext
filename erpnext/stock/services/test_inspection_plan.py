@@ -289,6 +289,37 @@ class TestInspectionPlan(ERPNextTestSuite):
 		self.assertEqual(plan_points(dn_doc(item.name, customer="_Test Customer 1")), [])
 		self.assertEqual(len(plan_points(dn_doc(item.name, customer="_Test Customer"))), 1)
 
+	def test_warehouse_list_matches_each_listed_warehouse_only(self):
+		item = make_test_item()
+		make_quality_trigger(item_code=item.name, warehouse=[REAL_WH, OTHER_WH])
+
+		for warehouse in (REAL_WH, OTHER_WH):
+			with self.subTest(warehouse=warehouse):
+				self.assertEqual(len(plan_points(pr_doc(item.name, warehouse=warehouse))), 1)
+		self.assertEqual(plan_points(pr_doc(item.name, warehouse="_Test Warehouse 2 - _TC")), [])
+
+	def test_supplier_list_matches_each_listed_supplier_only(self):
+		item = make_test_item()
+		make_quality_trigger(item_code=item.name, supplier=["_Test Supplier", "_Test Supplier 1"])
+
+		for supplier in ("_Test Supplier", "_Test Supplier 1"):
+			with self.subTest(supplier=supplier):
+				self.assertEqual(len(plan_points(pr_doc(item.name, supplier=supplier))), 1)
+		self.assertEqual(plan_points(pr_doc(item.name, supplier="_Test Supplier 2")), [])
+
+	def test_customer_list_matches_each_listed_customer_only(self):
+		item = make_test_item()
+		make_quality_trigger(
+			item_code=item.name,
+			customer=["_Test Customer", "_Test Customer 1"],
+			events=[{"document_type": "Delivery Note", "direction": "Outbound", "action": "Block"}],
+		)
+
+		for customer in ("_Test Customer", "_Test Customer 1"):
+			with self.subTest(customer=customer):
+				self.assertEqual(len(plan_points(dn_doc(item.name, customer=customer))), 1)
+		self.assertEqual(plan_points(dn_doc(item.name, customer="_Test Customer 2")), [])
+
 	def test_warehouse_filter_checks_each_leg_of_a_transfer(self):
 		item = make_test_item()
 		# target on the inbound leg, source on the outbound leg
