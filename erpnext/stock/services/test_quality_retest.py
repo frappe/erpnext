@@ -96,7 +96,7 @@ class TestQualityRetest(ERPNextTestSuite):
 		self.assertEqual(get_qty(item, store), 0)
 		self.assertEqual(get_qty(item, qc), 2)
 
-	def test_only_a_flagged_transfer_of_a_due_batch_enters_quarantine(self):
+	def test_manual_retest_transfer_is_refused_into_quarantine(self):
 		qc = make_qc_warehouse("_Test QC Retest Manual WH")
 		store = make_warehouse("_Test QC Retest Manual Store", quality_warehouse=qc)
 		item = make_retest_item("TQRM-.####")
@@ -104,28 +104,62 @@ class TestQualityRetest(ERPNextTestSuite):
 
 		make_stock_entry(item_code=item, qty=2, to_warehouse=store, purpose="Material Receipt", rate=100)
 		batch = frappe.get_all("Batch", filters={"item": item}, pluck="name")[0]
-
-		def make_transfer(is_system_generated):
-			transfer = make_stock_entry(
-				item_code=item,
-				qty=2,
-				from_warehouse=store,
-				to_warehouse=qc,
-				batch_no=batch,
-				purpose="Material Transfer",
-				do_not_save=True,
-			)
-			transfer.is_system_generated = is_system_generated
-			transfer.periodic_quality_check = check.name
-			return transfer
-
-		self.assertRaises(frappe.ValidationError, make_transfer(0).insert)
-		# the flag alone is not enough: the batch must be due
-		self.assertRaises(frappe.ValidationError, make_transfer(1).insert)
-
 		frappe.db.set_value("Batch", batch, "next_quality_inspection_date", add_days(today(), -1))
-		self.assertRaises(frappe.ValidationError, make_transfer(0).insert)
-		make_transfer(1).insert()
+
+		transfer = frappe.get_doc(
+			{
+				"doctype": "Stock Entry",
+				"purpose": "Material Transfer",
+				"stock_entry_type": "Material Transfer",
+				"company": "_Test Company",
+				"is_periodic_retest_transfer": 1,
+				"periodic_quality_check": check.name,
+				"items": [
+					{
+						"item_code": item,
+						"qty": 2,
+						"s_warehouse": store,
+						"t_warehouse": qc,
+						"batch_no": batch,
+						"use_serial_batch_fields": 1,
+					}
+				],
+			}
+		)
+		self.assertRaises(frappe.ValidationError, transfer.insert)
+
+	def test_manual_retest_fields_are_reset_into_an_ordinary_warehouse(self):
+		item = make_retest_item("TQRX-.####")
+		check = make_periodic_quality_check(item_code=item)
+		store = make_warehouse("_Test QC Retest Ordinary Store")
+		target = make_warehouse("_Test QC Retest Ordinary Target")
+
+		make_stock_entry(item_code=item, qty=1, to_warehouse=store, purpose="Material Receipt", rate=100)
+		batch = frappe.get_all("Batch", filters={"item": item}, pluck="name")[0]
+
+		transfer = frappe.get_doc(
+			{
+				"doctype": "Stock Entry",
+				"purpose": "Material Transfer",
+				"stock_entry_type": "Material Transfer",
+				"company": "_Test Company",
+				"is_periodic_retest_transfer": 1,
+				"periodic_quality_check": check.name,
+				"items": [
+					{
+						"item_code": item,
+						"qty": 1,
+						"s_warehouse": store,
+						"t_warehouse": target,
+						"batch_no": batch,
+						"use_serial_batch_fields": 1,
+					}
+				],
+			}
+		)
+		transfer.insert()
+		self.assertEqual(transfer.is_periodic_retest_transfer, 0)
+		self.assertFalse(transfer.periodic_quality_check)
 
 	def test_due_batch_is_quarantined_and_decision_schedules_next_retest(self):
 		qc = make_qc_warehouse("_Test QC Retest WH")
@@ -228,11 +262,13 @@ class TestQualityRetest(ERPNextTestSuite):
 
 		transfers = frappe.get_all(
 			"Stock Entry",
-			filters={"periodic_quality_check": check.name, "docstatus": 1},
+			filters={"periodic_quality_check": check.name, "is_periodic_retest_transfer": 1, "docstatus": 1},
 			pluck="name",
 		)
 		self.assertEqual(len(transfers), 1)
 		self.assertEqual(get_qty(item, qc), 4)
+		lot = frappe.get_doc("Quality Control Lot", {"source_document": transfers[0]})
+		self.assertEqual(lot.periodic_quality_check, check.name)
 
 	def test_outbound_block_trigger_does_not_stop_a_retest_transfer(self):
 		from erpnext.stock.doctype.quality_trigger.test_quality_trigger import make_quality_trigger

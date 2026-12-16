@@ -39,11 +39,17 @@ def get_periodic_check(item_code):
 	)
 
 
+def clear_manual_retest_fields(doc):
+	if not doc.flags.get("periodic_retest_transfer"):
+		doc.is_periodic_retest_transfer = 0
+		doc.periodic_quality_check = None
+
+
 def is_due_retest_transfer(doc, row):
 	"""Whether a row is the scheduler's transfer of due batches into their store's Quality Control Warehouse.
 
-	Setting the flags through the API gains nothing: every batch must be due."""
-	if doc.doctype != "Stock Entry" or not doc.get("is_system_generated"):
+	Only the scheduler sets the re-test fields: validate clears them on any other save."""
+	if doc.doctype != "Stock Entry" or not doc.get("is_periodic_retest_transfer"):
 		return False
 	if doc.purpose != "Material Transfer" or row.get("t_warehouse") != get_quality_warehouse(
 		row.get("s_warehouse")
@@ -151,7 +157,8 @@ def quarantine_batch_for_retest(item_code, batch_no):
 		transfer.stock_entry_type = "Material Transfer"
 		transfer.company = company
 		transfer.periodic_quality_check = check.name if check else None
-		transfer.is_system_generated = 1
+		transfer.is_periodic_retest_transfer = 1
+		transfer.flags.periodic_retest_transfer = True
 		transfer_row = {
 			"item_code": item_code,
 			"qty": qty,
