@@ -52,8 +52,6 @@
   "raw_material_tab",
   "section_break_8",
   "items",
-  "quality_inspection_section",
-  "quality_inspection",
   "scheduled_time_tab",
   "scheduled_time_section",
   "expected_start_date",
@@ -334,15 +332,6 @@
    "read_only": 1
   },
   {
-   "depends_on": "eval:!doc.__islocal;",
-   "fieldname": "quality_inspection",
-   "fieldtype": "Link",
-   "label": "Quality Inspection",
-   "no_copy": 1,
-   "options": "Quality Inspection",
-   "read_only": 1
-  },
-  {
    "allow_bulk_edit": 1,
    "fieldname": "sub_operations",
    "fieldtype": "Table",
@@ -489,11 +478,6 @@
    "fieldtype": "Datetime",
    "label": "Actual End Date",
    "read_only": 1
-  },
-  {
-   "fieldname": "quality_inspection_section",
-   "fieldtype": "Section Break",
-   "label": "Quality Inspection"
   },
   {
    "fieldname": "finished_good",
@@ -705,7 +689,7 @@
  "icon": "clipboard-list",
  "is_submittable": 1,
  "links": [],
- "modified": "2026-12-05 05:30:00.000000",
+ "modified": "2026-12-16 12:00:00.000000",
  "modified_by": "Administrator",
  "module": "Manufacturing",
  "name": "Job Card",

@@ -232,14 +232,6 @@ frappe.ui.form.on("Job Card", {
 			frm.trigger("setup_corrective_job_card");
 		}
 
-		frm.set_query("quality_inspection", () => ({
-			query: "erpnext.stock.doctype.quality_inspection.quality_inspection.quality_inspection_query",
-			filters: {
-				item_code: doc.production_item,
-				reference_name: doc.name,
-			},
-		}));
-
 		const is_timer_running = frm.events.setup_job_action_buttons(frm, has_items);
 
 		if (!is_timer_running) {
@@ -248,8 +240,6 @@ frappe.ui.form.on("Job Card", {
 
 		frm.events.hold_submit_until_job_is_done(frm, has_items);
 		frm.events.keep_one_primary_button(frm);
-
-		frm.trigger("setup_quality_inspection");
 
 		if (doc.work_order) {
 			frappe.db.get_value("Work Order", doc.work_order, "transfer_material_against").then((r) => {
@@ -670,21 +660,6 @@ frappe.ui.form.on("Job Card", {
 				frm.reload_doc();
 			},
 		});
-	},
-
-	setup_quality_inspection(frm) {
-		const quality_inspection_field = frm.get_docfield("quality_inspection");
-		quality_inspection_field.get_route_options_for_new_doc = function (frm) {
-			return {
-				inspection_type: "In Process",
-				reference_type: "Job Card",
-				reference_name: frm.doc.name,
-				item_code: frm.doc.production_item,
-				item_name: frm.doc.item_name,
-				serial_no: frm.doc.serial_no,
-				batch_no: frm.doc.batch_no,
-			};
-		};
 	},
 
 	setup_corrective_job_card(frm) {
