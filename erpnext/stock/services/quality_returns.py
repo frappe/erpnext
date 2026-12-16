@@ -34,6 +34,7 @@ from erpnext.stock.services.quality_tracking import (
 	get_row_batch_nos,
 	get_row_batch_qty,
 	get_row_serial_nos,
+	get_row_stock_qty,
 	get_serial_names,
 	get_serial_numbers,
 )
@@ -143,11 +144,7 @@ def _get_return_portions(row, lots):
 			for batch_no in sorted(batch_nos)
 		]
 
-	return [frappe._dict(lots=lots, qty=_get_row_stock_qty(row))]
-
-
-def _get_row_stock_qty(row):
-	return abs(flt(row.get("stock_qty")) or flt(row.get("qty")))
+	return [frappe._dict(lots=lots, qty=get_row_stock_qty(row))]
 
 
 def _get_serial_portions(row, serial_nos, lots):
@@ -415,9 +412,7 @@ def _get_released_return_row(return_doc, row, lots):
 def _get_released_qty(row, lots):
 	"""What is left to return of the row, less what quarantine holds or disposed of."""
 	held_qty = sum(get_expected_hold_qty(lot) + flt(lot.disposed_qty) for lot in lots)
-	return flt(
-		_get_row_stock_qty(row) - held_qty, frappe.get_precision("Quality Control Lot", "accepted_qty")
-	)
+	return flt(get_row_stock_qty(row) - held_qty, frappe.get_precision("Quality Control Lot", "accepted_qty"))
 
 
 def _get_released_serial_nos(lots, store):

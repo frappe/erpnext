@@ -15,7 +15,7 @@ from frappe.utils import flt, get_link_to_form
 
 from erpnext.stock.services.quality_events import INBOUND, movements_of
 from erpnext.stock.services.quality_scope import inspection_template_for
-from erpnext.stock.services.quality_tracking import get_items_doctype
+from erpnext.stock.services.quality_tracking import get_items_doctype, get_row_stock_qty
 from erpnext.stock.services.quality_warehouse import get_quality_warehouse, is_quality_warehouse
 from erpnext.stock.utils import get_combine_datetime
 
@@ -364,7 +364,7 @@ def create_quality_control_lots(doc, plan):
 
 		# a customer return carries negative quantities; the lot records the
 		# absolute quantity that physically entered the Quality Control warehouse
-		received_qty = abs(flt(row.get("transfer_qty") or row.get("stock_qty") or row.get("qty")))
+		received_qty = get_row_stock_qty(row)
 		if not received_qty:
 			continue
 

@@ -16,6 +16,11 @@ def get_items_doctype(doctype):
 	return frappe.get_meta(doctype).get_field("items").options
 
 
+def get_row_stock_qty(row):
+	"""A row's quantity in stock units, positive for returns too."""
+	return abs(flt(row.get("transfer_qty") or row.get("stock_qty") or row.get("qty")))
+
+
 def get_reference_row_tracking(child_doctype, row_name):
 	"""The tracking values of a referenced child row, tolerant of doctypes
 	without tracking columns (a Goods Inward Note row has none)."""
@@ -108,7 +113,7 @@ def get_row_batch_qty(row, batch_no):
 		if entries:
 			return sum(abs(flt(qty)) for qty in entries)
 	if row.get("batch_no") == batch_no:
-		return abs(flt(row.get("stock_qty") or row.get("transfer_qty") or row.get("qty")))
+		return get_row_stock_qty(row)
 	return 0
 
 
