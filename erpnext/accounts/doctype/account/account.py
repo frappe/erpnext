@@ -4,13 +4,13 @@
 
 import frappe
 from frappe import _, throw
-from frappe.query_builder import Case
-from frappe.query_builder.functions import Min
-from frappe.utils import add_to_date, cint, cstr, get_link_to_form, getdate, pretty_date
+from frappe.utils import add_to_date, cint, cstr, get_link_to_form, pretty_date
 from frappe.utils.nestedset import NestedSet, get_ancestors_of, get_descendants_of
 
 import erpnext
 from erpnext.deprecation_dumpster import deprecation_warning
+
+INCOMPLETE_CLOSING_STATUSES = ("In Progress", "Failed")
 
 
 class RootNotEditable(frappe.ValidationError):
@@ -208,20 +208,32 @@ class Account(NestedSet):
 		if not doc_before_save or doc_before_save.report_type == self.report_type:
 			return
 
-		closing_voucher = get_period_closing_voucher_with_entries(
+		closing_voucher = get_blocking_period_closing_voucher(
 			self.company, doc_before_save.lft, doc_before_save.rgt
 		)
-		if closing_voucher:
+		if not closing_voucher:
+			return
+
+		closing_voucher_link = get_link_to_form("Period Closing Voucher", closing_voucher.name)
+		if closing_voucher.gle_processing_status in INCOMPLETE_CLOSING_STATUSES:
 			throw(
 				_(
-					"Cannot change Report Type of {0} from {1} to {2} because Period Closing Voucher {3} has closed a period with ledger entries of the account or its child accounts. Cancel {3} and the Period Closing Vouchers after it, starting with the latest, and try again."
+					"Cannot change Report Type of {0} while the GL Entry Processing Status of Period Closing Voucher {1} is {2}. Try again after it is Completed."
 				).format(
-					frappe.bold(self.name),
-					_(doc_before_save.report_type),
-					_(self.report_type),
-					get_link_to_form("Period Closing Voucher", closing_voucher),
+					frappe.bold(self.name), closing_voucher_link, _(closing_voucher.gle_processing_status)
 				)
 			)
+
+		throw(
+			_(
+				"Cannot change Report Type of {0} from {1} to {2} because Period Closing Voucher {3} has closed a period with ledger entries of the account or its child accounts. Cancel {3} and the Period Closing Vouchers after it, starting with the latest, and try again."
+			).format(
+				frappe.bold(self.name),
+				_(doc_before_save.report_type),
+				_(self.report_type),
+				closing_voucher_link,
+			)
+		)
 
 	def validate_receivable_payable_account_type(self):
 		doc_before_save = self.get_doc_before_save()
@@ -548,43 +560,35 @@ def get_parent_account(doctype: str, txt: str, searchfield: str, start: int, pag
 	)
 
 
-def get_period_closing_voucher_with_entries(company: str, lft: int, rgt: int) -> str | None:
+def get_blocking_period_closing_voucher(company: str, lft: int, rgt: int) -> frappe._dict | None:
 	closing_vouchers = frappe.get_all(
 		"Period Closing Voucher",
 		filters={"company": company, "docstatus": 1},
-		fields=["name", "period_end_date"],
+		fields=["name", "gle_processing_status"],
 		order_by="period_end_date asc",
 	)
-	if not closing_vouchers:
-		return None
-
-	first_closed_date = get_first_closed_entry_date(
-		lft, rgt, closing_vouchers[0].period_end_date, closing_vouchers[-1].period_end_date
-	)
-	if not first_closed_date:
-		return None
-
-	return next(
-		voucher.name for voucher in closing_vouchers if voucher.period_end_date >= getdate(first_closed_date)
-	)
+	for closing_voucher in closing_vouchers:
+		if closing_voucher.gle_processing_status in INCOMPLETE_CLOSING_STATUSES or has_closing_balance(
+			closing_voucher.name, lft, rgt
+		):
+			return closing_voucher
 
 
-def get_first_closed_entry_date(lft: int, rgt: int, first_closing_date, last_closing_date):
+def has_closing_balance(closing_voucher: str, lft: int, rgt: int) -> bool:
 	account = frappe.qb.DocType("Account")
-	gl_entry = frappe.qb.DocType("GL Entry")
-	is_opening = gl_entry.is_opening == "Yes"
-	return (
-		frappe.qb.from_(gl_entry)
+	closing_balance = frappe.qb.DocType("Account Closing Balance")
+	return bool(
+		frappe.qb.from_(closing_balance)
 		.inner_join(account)
-		.on(gl_entry.account == account.name)
-		.select(Min(Case().when(is_opening, first_closing_date).else_(gl_entry.posting_date)))
+		.on(closing_balance.account == account.name)
+		.select(closing_balance.name)
 		.where(
-			(account.lft >= lft)
+			(closing_balance.period_closing_voucher == closing_voucher)
+			& (account.lft >= lft)
 			& (account.rgt <= rgt)
-			& (gl_entry.is_cancelled == 0)
-			& ((gl_entry.posting_date <= last_closing_date) | is_opening)
 		)
-		.run()[0][0]
+		.limit(1)
+		.run()
 	)
 
 
