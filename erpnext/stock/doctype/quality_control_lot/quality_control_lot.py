@@ -86,7 +86,31 @@ class QualityControlLot(Document):
 		sync_source_document_quality_status(self.source_document_type, self.source_document)
 
 	def validate(self):
+		self.validate_quantities()
 		self.set_pending_qty_and_status()
+
+	def validate_quantities(self):
+		"""Each booking stays within the quantity that backs it."""
+		precision = self.precision("received_qty")
+		limits = (
+			(self.decided_qty, self.received_qty, _("Decided Qty cannot exceed Received Qty.")),
+			(
+				self.accepted_qty,
+				flt(self.decided_qty) - flt(self.rejected_qty),
+				_("Accepted Qty cannot exceed Decided Qty less Rejected Qty."),
+			),
+			(
+				flt(self.returned_qty) + flt(self.disposed_qty),
+				self.rejected_qty,
+				_("Returned Qty and Disposed Qty together cannot exceed Rejected Qty."),
+			),
+		)
+		for qty, limit, message in limits:
+			if flt(qty, precision) > flt(limit, precision):
+				frappe.throw(
+					_("Quality Control Lot {0}: {1}").format(frappe.bold(self.name), message),
+					title=_("Invalid Lot Quantities"),
+				)
 
 	def set_pending_qty_and_status(self):
 		self.pending_qty = flt(self.received_qty) - flt(self.accepted_qty) - flt(self.rejected_qty)
