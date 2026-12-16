@@ -48,6 +48,7 @@ class QualityControlLot(Document):
 		# the release dialog defaults to the unique store pointing at this
 		# lot's Quality Control warehouse; ambiguity leaves the choice open
 		self.set_onload("default_release_warehouse", get_store_warehouse(self.quality_warehouse))
+		self.set_onload("rejected_outstanding_qty", get_rejected_outstanding_qty(self))
 
 	def on_update(self):
 		self._sync_source_quality_status()
@@ -120,6 +121,22 @@ class QualityControlLot(Document):
 		return flt(self.decided_qty) - flt(self.rejected_qty) - flt(self.accepted_qty)
 
 
+def get_rejected_outstanding_qty(lot) -> float:
+	"""Rejected stock of a lot (document or row) neither returned nor disposed yet."""
+	return flt(
+		flt(lot.rejected_qty) - flt(lot.returned_qty) - flt(lot.disposed_qty),
+		frappe.get_precision("Quality Control Lot", "rejected_qty"),
+	)
+
+
+def get_expected_hold_qty(lot) -> float:
+	"""What a lot (document or row) should still hold in its Quality warehouse."""
+	return flt(
+		flt(lot.pending_qty) + get_rejected_outstanding_qty(lot),
+		frappe.get_precision("Quality Control Lot", "pending_qty"),
+	)
+
+
 @frappe.whitelist()
 def make_inspections_for_lots(lots: str) -> list[str]:
 	"""Draft a Quality Inspection for each of several lots awaiting one.
@@ -178,13 +195,10 @@ def get_batch_summary(lot_name: str):
 	if not lot.batch_no:
 		return None
 
-	expected_qty = (
-		flt(lot.pending_qty) + flt(lot.rejected_qty) - flt(lot.returned_qty) - flt(lot.disposed_qty)
-	)
 	return {
 		"batch_no": lot.batch_no,
 		"held_qty": flt(get_batch_qty(lot.batch_no, lot.quality_warehouse)),
-		"expected_qty": expected_qty,
+		"expected_qty": get_expected_hold_qty(lot),
 	}
 
 

@@ -13,6 +13,7 @@ import frappe
 from frappe import _
 from frappe.utils import cint, flt, get_link_to_form
 
+from erpnext.stock.doctype.quality_control_lot.quality_control_lot import get_rejected_outstanding_qty
 from erpnext.stock.services.quality_quarantine import stamp_tracking_on_outward_row
 from erpnext.stock.services.quality_warehouse import get_store_warehouse
 
@@ -344,7 +345,7 @@ def make_rejected_stock_transfer_for_lot(lot_name: str):
 	lot = frappe.get_doc("Quality Control Lot", lot_name)
 	lot.check_permission("read")
 
-	outstanding = flt(lot.rejected_qty) - flt(lot.returned_qty) - flt(lot.disposed_qty)
+	outstanding = get_rejected_outstanding_qty(lot)
 	if outstanding <= 0:
 		frappe.throw(
 			_("Quality Control Lot {0} has no rejected quantity in quarantine.").format(
