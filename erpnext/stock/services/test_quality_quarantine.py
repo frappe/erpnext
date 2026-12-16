@@ -855,6 +855,23 @@ class TestQualityQuarantine(ERPNextTestSuite):
 			rate=100,
 		)
 
+	def test_quality_warehouse_refused_as_rejected_warehouse(self):
+		from erpnext.stock.doctype.purchase_receipt.test_purchase_receipt import make_purchase_receipt
+
+		qc = make_qc_warehouse("_Test QC Rejected Field WH")
+		item = make_item(properties={"is_stock_item": 1}).name
+
+		# rejected units would sit in quarantine with no lot to decide them
+		self.assertRaisesRegex(
+			frappe.ValidationError,
+			"Quality Control Warehouse",
+			make_purchase_receipt,
+			item_code=item,
+			qty=2,
+			rejected_qty=1,
+			rejected_warehouse=qc,
+		)
+
 	def test_retest_item_needs_the_periodic_check_to_enter_quarantine(self):
 		from erpnext.stock.services.test_quality_retest import (
 			make_periodic_quality_check,
