@@ -81,17 +81,13 @@ class StatusService:
 			fields=["sales_order", "sales_order_item", "qty"],
 			order_by="idx",
 		)
-		so_items = [ref.sales_order_item for ref in references]
-		# bundle lines are left out, as bundle plan rows are
-		if not references or frappe.db.exists(
-			"Packed Item", {"parenttype": "Sales Order", "parent_detail_docname": ("in", so_items)}
-		):
+		if not references:
 			return
 
 		ordered_qty = frappe._dict(
 			frappe.get_all(
 				"Sales Order Item",
-				filters={"name": ("in", so_items)},
+				filters={"name": ("in", [ref.sales_order_item for ref in references])},
 				fields=["name", "stock_qty"],
 				as_list=True,
 			)
@@ -128,6 +124,9 @@ class StatusService:
 			filled_qty = min(flt(ref.qty), submitted_qty)
 			submitted_qty -= filled_qty
 			room = flt(flt(ref.qty) - filled_qty, self.doc.precision("qty"))
+			if ref.sales_order_item not in headroom:
+				max_output += room
+				continue
 			if headroom[ref.sales_order_item] < room:
 				return max_output + max(headroom[ref.sales_order_item], 0)
 			max_output += room
@@ -135,12 +134,21 @@ class StatusService:
 		return max_output + max(headroom[references[0].sales_order_item], 0)
 
 	def _sales_order_row_headroom(self, references, ordered_qty):
+		"""Qty each standalone Sales Order row can still take.
+		A bundle line counts components, so it is not checked."""
+		bundle_rows = frappe.get_all(
+			"Packed Item",
+			filters={"parenttype": "Sales Order", "parent_detail_docname": ("in", list(ordered_qty))},
+			pluck="parent_detail_docname",
+		)
 		allowance_percentage = flt(
 			frappe.db.get_single_value("Manufacturing Settings", "overproduction_percentage_for_sales_order")
 		)
 		qty_by_row = live_work_order_qty_by_row({ref.sales_order for ref in references})
 		headroom = {}
 		for ref in references:
+			if ref.sales_order_item in bundle_rows:
+				continue
 			row_qty = flt(ordered_qty.get(ref.sales_order_item))
 			work_order_qty = flt(qty_by_row.get((ref.sales_order_item, self.doc.production_item)))
 			headroom[ref.sales_order_item] = flt(
