@@ -52,6 +52,7 @@ class PackedItem(Document):
 		prevdoc_doctype: DF.Data | None
 		projected_qty: DF.Float
 		qty: DF.Float
+		quarantined_from_warehouse: DF.Link | None
 		rate: DF.Currency
 		received_qty: DF.Float
 		requested_qty: DF.Float

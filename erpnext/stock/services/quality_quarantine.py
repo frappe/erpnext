@@ -15,11 +15,7 @@ from frappe.utils import flt, get_link_to_form
 
 from erpnext.stock.services.quality_events import INBOUND, movements_of
 from erpnext.stock.services.quality_scope import inspection_template_for
-from erpnext.stock.services.quality_warehouse import (
-	get_quality_warehouse,
-	get_store_warehouse,
-	is_quality_warehouse,
-)
+from erpnext.stock.services.quality_warehouse import get_quality_warehouse, is_quality_warehouse
 from erpnext.stock.utils import get_combine_datetime
 
 
@@ -73,14 +69,15 @@ def apply_quarantine_routing(doc, plan):
 	"""Move Quarantine rows into their Quality Control Warehouse before submit.
 
 	A draft keeps the warehouse the user entered. Several stores often share one
-	Quality Control Warehouse, so once a row holds it, the entered warehouse is
-	lost and a Warehouse filter on a trigger would match a different trigger, or
-	none. The plan was built in validate, before this moves any row.
+	Quality Control Warehouse, so the row keeps the entered warehouse in
+	Quarantined From Warehouse. The plan was built in validate, before this
+	moves any row.
 	"""
 	target_fieldname = get_inbound_warehouse_field(doc)
 
 	for point in _points_to_route(plan):
 		quality_warehouse = _quality_warehouse_for(point)
+		point.row.quarantined_from_warehouse = point.warehouse
 		point.row.set(target_fieldname, quality_warehouse)
 		_redirect_draft_bundle(point.row, quality_warehouse)
 		frappe.msgprint(
@@ -144,8 +141,8 @@ def validate_quality_warehouse_usage(doc):
 	"""Refuse an inbound Quality Control Warehouse that routing did not pick.
 
 	Routing fills it in on submit, so a draft names one only on a due re-test
-	transfer. An amended document gets its store back when one store alone uses
-	that Quality Control Warehouse, and is routed again.
+	transfer. An amended row gets back the warehouse it was quarantined from,
+	and is routed again.
 	"""
 	from erpnext.stock.services.quality_retest import is_due_retest_transfer
 
@@ -155,9 +152,10 @@ def validate_quality_warehouse_usage(doc):
 		if is_due_retest_transfer(doc, row):
 			continue
 
-		store = doc.get("amended_from") and get_store_warehouse(warehouse)
+		store = doc.get("amended_from") and row.get("quarantined_from_warehouse")
 		if store:
 			row.set(get_inbound_warehouse_field(doc), store)
+			row.quarantined_from_warehouse = None
 			_redirect_draft_bundle(row, store)
 			continue
 

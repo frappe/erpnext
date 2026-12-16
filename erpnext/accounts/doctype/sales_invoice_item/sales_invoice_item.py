@@ -84,6 +84,7 @@ class SalesInvoiceItem(Document):
 		purchase_order_item: DF.Data | None
 		qty: DF.Float
 		quality_inspection: DF.Link | None
+		quarantined_from_warehouse: DF.Link | None
 		rate: DF.Currency
 		rate_with_margin: DF.Currency
 		sales_invoice_item: DF.Data | None
