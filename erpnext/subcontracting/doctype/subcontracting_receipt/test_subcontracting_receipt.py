@@ -415,6 +415,24 @@ class TestSubcontractingReceipt(ERPNextTestSuite):
 		self.assertEqual(scr1.status, "Return Issued")
 		self.assertEqual(scr1.items[0].returned_qty, 10)
 
+	def test_return_refuses_a_quality_control_rejected_warehouse(self):
+		from erpnext.stock.services.test_quality_quarantine import make_qc_warehouse
+
+		sco = get_subcontracting_order()
+		rm_items = get_rm_items(sco.supplied_items)
+		itemwise_details = make_stock_in_entry(rm_items=rm_items)
+		make_stock_transfer_entry(
+			sco_no=sco.name,
+			rm_items=rm_items,
+			itemwise_details=copy.deepcopy(itemwise_details),
+		)
+		scr = make_subcontracting_receipt(sco.name)
+		scr.submit()
+
+		scr_return = make_return_doc("Subcontracting Receipt", scr.name)
+		scr_return.items[0].rejected_warehouse = make_qc_warehouse()
+		self.assertRaisesRegex(frappe.ValidationError, "Quality Control Warehouse", scr_return.save)
+
 	def test_full_return_with_secondary_items_marks_the_receipt_returned(self):
 		fg_item = "Subcontracted Item SA1"
 		make_bom_with_secondary_item(fg_item)
