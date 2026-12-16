@@ -169,6 +169,26 @@ def validate_quality_warehouse_usage(doc):
 			title=_("Quality Control Warehouse"),
 		)
 
+	validate_rejected_and_target_warehouses(doc)
+
+
+def validate_rejected_and_target_warehouses(doc):
+	"""Refuse a Quality Control Warehouse as a row's Rejected or internal transfer Target Warehouse.
+
+	Only routing puts stock into quarantine, with a lot; these warehouses are never routed."""
+	for row, _role, _warehouse in movements_of(doc):
+		for fieldname in ("rejected_warehouse", "target_warehouse"):
+			warehouse = row.get(fieldname)
+			if not is_quality_warehouse(warehouse):
+				continue
+			frappe.throw(
+				_(
+					"Row #{0}: {1} is a Quality Control Warehouse. Enter another {2}. Only a "
+					"Quarantine trigger moves stock into quarantine, on submit."
+				).format(row.idx, get_link_to_form("Warehouse", warehouse), _(row.meta.get_label(fieldname))),
+				title=_("Quality Control Warehouse"),
+			)
+
 
 def stamp_tracking_on_outward_row(
 	row, *, item_code, warehouse, qty, company, batch_no=None, serial_nos=None, voucher_type="Stock Entry"
