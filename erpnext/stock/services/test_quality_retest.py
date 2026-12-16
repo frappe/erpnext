@@ -77,6 +77,35 @@ class TestQualityRetest(ERPNextTestSuite):
 		self.assertEqual(get_qty(item, store), 0)
 		self.assertEqual(get_qty(item, qc), 2)
 
+	def test_only_a_flagged_transfer_of_a_due_batch_enters_quarantine(self):
+		qc = make_qc_warehouse("_Test QC Retest Manual WH")
+		store = make_warehouse("_Test QC Retest Manual Store", quality_warehouse=qc)
+		item = make_retest_item("TQRM-.####")
+
+		make_stock_entry(item_code=item, qty=2, to_warehouse=store, purpose="Material Receipt", rate=100)
+		batch = frappe.get_all("Batch", filters={"item": item}, pluck="name")[0]
+
+		def make_transfer(is_system_generated):
+			transfer = make_stock_entry(
+				item_code=item,
+				qty=2,
+				from_warehouse=store,
+				to_warehouse=qc,
+				batch_no=batch,
+				purpose="Material Transfer",
+				do_not_save=True,
+			)
+			transfer.is_system_generated = is_system_generated
+			return transfer
+
+		self.assertRaises(frappe.ValidationError, make_transfer(0).insert)
+		# the flag alone is not enough: the batch must be due
+		self.assertRaises(frappe.ValidationError, make_transfer(1).insert)
+
+		frappe.db.set_value("Batch", batch, "next_quality_inspection_date", add_days(today(), -1))
+		self.assertRaises(frappe.ValidationError, make_transfer(0).insert)
+		make_transfer(1).insert()
+
 	def test_due_batch_is_quarantined_and_decision_schedules_next_retest(self):
 		qc = make_qc_warehouse("_Test QC Retest WH")
 		store = make_warehouse("_Test QC Retest Store", quality_warehouse=qc)
