@@ -136,9 +136,6 @@ class PlantRunState:
 			waits_for=self.get_earlier_stage_names(idx),
 			items=self.get_stage_items(idx, card),
 			output=self.get_output(stage, cards, card),
-			# Job Card inspection runs on the item's quality triggers now; the
-			# plant run captures no readings of its own
-			quality=None,
 		)
 
 	def get_earlier_stage_names(self, idx):

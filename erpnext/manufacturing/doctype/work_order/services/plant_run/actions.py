@@ -176,9 +176,7 @@ class PlantRun:
 			frappe.throw(_("This operation does not consume that material"))
 		return get_pick_options(row.item_code, row.source_warehouse)
 
-	def produce(
-		self, job_card, output_qty, rejected_qty=0, readings=None, pending_qty=0, process_loss_qty=None
-	):
+	def produce(self, job_card, output_qty, rejected_qty=0, pending_qty=0, process_loss_qty=None):
 		job_card = self.get_job_card(job_card)
 		if job_card.is_paused:
 			frappe.throw(_("Resume the Work Order before you record the output"))

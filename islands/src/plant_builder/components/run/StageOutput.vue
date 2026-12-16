@@ -116,27 +116,8 @@ const errors = computed(() => {
 			]),
 		];
 	}
-	return qualityErrors();
+	return [];
 });
-
-function qualityErrors() {
-	const quality = props.stage.quality;
-	if (!quality) return [];
-	return quality.parameters
-		.filter((p) => p.numeric)
-		.map((p) => {
-			const value = local.readings[props.stage.idx]?.[p.specification];
-			if (value === "" || value == null) return __("Enter the {0} reading", [p.specification]);
-			if (num(value) < num(p.min_value) || num(value) > num(p.max_value)) {
-				return __("{0} is outside {1} to {2}. Adjust the batch and test again.", [
-					p.specification,
-					fmt(p.min_value),
-					fmt(p.max_value),
-				]);
-			}
-		})
-		.filter(Boolean);
-}
 
 const carriesEarlierWork = computed(() => {
 	const stages = run.state.value.stages;
@@ -196,18 +177,6 @@ const facts = computed(() => {
 					:description="__('Finished in a new lot')"
 				/>
 			</div>
-			<template v-if="stage.quality">
-				<TextInput
-					v-for="parameter in stage.quality.parameters.filter((p) => p.numeric)"
-					:key="parameter.specification"
-					v-model="local.readings[stage.idx][parameter.specification]"
-					type="number"
-					:label="__('{0} Reading', [parameter.specification])"
-					:description="
-						__('Target is {0} to {1}', [fmt(parameter.min_value), fmt(parameter.max_value)])
-					"
-				/>
-			</template>
 		</div>
 		<div class="space-y-1.5 rounded-4 bg-surface-gray-1 p-3">
 			<div
