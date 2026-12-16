@@ -1228,6 +1228,7 @@ erpnext.work_order = {
 	},
 
 	get_max_requestable_qty: (frm) => {
+		const target_ratio = erpnext.work_order.get_target_qty(frm) / flt(frm.doc.qty);
 		const required = {};
 		const covered = {};
 		(frm.doc.required_items || []).forEach((row) => {
@@ -1241,7 +1242,7 @@ erpnext.work_order = {
 		let max_fraction = 0;
 		Object.keys(required).forEach((item_code) => {
 			if (required[item_code] <= 0) return;
-			const pending = required[item_code] - covered[item_code];
+			const pending = required[item_code] * target_ratio - covered[item_code];
 			max_fraction = Math.max(max_fraction, pending / required[item_code]);
 		});
 		// round up, so a pending qty below the qty precision is still requestable;
