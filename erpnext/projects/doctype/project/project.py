@@ -186,20 +186,8 @@ class Project(Document):
 		return date
 
 	def dependency_mapping(self, template_tasks, project_tasks):
-<<<<<<< HEAD
-<<<<<<< HEAD
-		for project_task in project_tasks:
-			template_task = frappe.get_doc("Task", project_task.template_task)
-
-			self.check_depends_on_value(template_task, project_task, project_tasks)
-=======
-		for template_task, project_task in zip(template_tasks, project_tasks, strict=True):
-			# Set the parent first, so saving the dependencies does not move the task's own group.
->>>>>>> d1e5e92 (fix(projects): keep group task in place when a child has dependencies)
-=======
 		# Set every parent first, so saving a dependency never moves the task's own group.
 		for template_task, project_task in zip(template_tasks, project_tasks, strict=True):
->>>>>>> ac28c07 (fix(projects): set every parent before copying template dependencies)
 			self.check_for_parent_tasks(template_task, project_task, project_tasks)
 		for template_task, project_task in zip(template_tasks, project_tasks, strict=True):
 			self.check_depends_on_value(template_task, project_task, project_tasks)
