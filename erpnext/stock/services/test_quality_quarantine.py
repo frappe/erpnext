@@ -956,6 +956,7 @@ class TestQualityQuarantine(ERPNextTestSuite):
 		from erpnext.stock.services.test_quality_retest import (
 			make_periodic_quality_check,
 			make_retest_item,
+			quarantine_batch_for_retest,
 		)
 
 		qc = make_qc_warehouse("_Test QC Retest Guard WH")
@@ -987,7 +988,7 @@ class TestQualityQuarantine(ERPNextTestSuite):
 					"purpose": "Material Transfer",
 					"stock_entry_type": "Material Transfer",
 					"company": "_Test Company",
-					"is_system_generated": 1,
+					"is_periodic_retest_transfer": 1,
 					"periodic_quality_check": check_name,
 					"items": [
 						{
@@ -1005,14 +1006,14 @@ class TestQualityQuarantine(ERPNextTestSuite):
 		# only a due batch may enter, as the scheduler's transfer does
 		frappe.db.set_value("Batch", batch, "next_quality_inspection_date", add_days(today(), -1))
 
-		# the check of another item does not open the warehouse for this one
+		# a hand-made transfer is refused even with its own check; only the
+		# scheduler's transfer carries the server-side flag
 		other_check = make_periodic_quality_check(item_code=make_retest_item("TQRO-.####"))
 		self.assertRaises(frappe.ValidationError, retest_transfer(other_check.name).insert)
+		self.assertRaises(frappe.ValidationError, retest_transfer(check.name).insert)
 
-		# the scheduler's transfer carries the check, so it passes and the lot
-		# records which check asked for the re-test
-		transfer = retest_transfer(check.name).insert()
-		transfer.submit()
+		self.assertTrue(quarantine_batch_for_retest(item, batch))
+		transfer = frappe.get_doc("Stock Entry", {"periodic_quality_check": check.name, "docstatus": 1})
 
 		lot = frappe.get_doc("Quality Control Lot", {"source_document": transfer.name})
 		self.assertEqual(lot.periodic_quality_check, check.name)

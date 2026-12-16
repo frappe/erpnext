@@ -157,8 +157,8 @@ class StockEntry(StockController, SubcontractingInwardController):
 		is_additional_transfer_entry: DF.Check
 		is_fg_conversion: DF.Check
 		is_opening: DF.Literal["No", "Yes"]
+		is_periodic_retest_transfer: DF.Check
 		is_return: DF.Check
-		is_system_generated: DF.Check
 		items: DF.Table[StockEntryDetail]
 		job_card: DF.Link | None
 		letter_head: DF.Link | None
@@ -396,9 +396,11 @@ class StockEntry(StockController, SubcontractingInwardController):
 
 	def validate(self):
 		from erpnext.stock.doctype.putaway_rule.putaway_rule import validate_putaway_capacity
+		from erpnext.stock.services.quality_retest import clear_manual_retest_fields
 		from erpnext.stock.services.serial_batch_bundle_service import SerialBatchBundleService
 		from erpnext.stock.services.serial_batch_validation_service import SerialBatchValidationService
 
+		clear_manual_retest_fields(self)
 		validation = SerialBatchValidationService(self)
 
 		self.validate_reference_companies()
