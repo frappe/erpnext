@@ -49,12 +49,10 @@
    "options": "GIN-.YYYY.-"
   },
   {
-   "default": "Purchase Order",
    "fieldname": "order_type",
    "fieldtype": "Select",
    "label": "Order Type",
-   "options": "Purchase Order\nSubcontracting Order",
-   "reqd": 1,
+   "options": "\nPurchase Order\nSubcontracting Order",
    "set_only_once": 1
   },
   {
@@ -64,7 +62,6 @@
    "in_standard_filter": 1,
    "label": "Order",
    "options": "order_type",
-   "reqd": 1,
    "set_only_once": 1
   },
   {
@@ -74,8 +71,7 @@
    "in_standard_filter": 1,
    "label": "Supplier",
    "options": "Supplier",
-   "read_only": 1,
-   "reqd": 1
+   "read_only_depends_on": "eval:doc.order"
   },
   {
    "fieldname": "column_break_order",
@@ -229,7 +225,7 @@
  ],
  "is_submittable": 1,
  "links": [],
- "modified": "2026-12-16 13:13:21.429203",
+ "modified": "2026-12-16 13:16:38.501322",
  "modified_by": "Administrator",
  "module": "Stock",
  "name": "Goods Inward Note",

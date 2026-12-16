@@ -33,7 +33,7 @@ def make_receipt_from_goods_inward_note(goods_inward_note: str):
 	verdicts have released, with the accepted/rejected split prefilled.
 	"""
 	note = frappe.get_doc("Goods Inward Note", goods_inward_note)
-	return _make_receiver(note, RECEIPT_DOCTYPES[note.order_type])
+	return _make_receiver(note, RECEIPT_DOCTYPES.get(note.order_type, "Purchase Receipt"))
 
 
 @frappe.whitelist()
@@ -41,7 +41,7 @@ def make_invoice_from_goods_inward_note(goods_inward_note: str):
 	"""A stock-updating Purchase Invoice: the goods become stock and are
 	billed in one document, under the same custody rules as a receipt."""
 	note = frappe.get_doc("Goods Inward Note", goods_inward_note)
-	if note.order_type != "Purchase Order":
+	if note.order_type == "Subcontracting Order":
 		frappe.throw(_("Only a purchase consignment can be received on an invoice."))
 	return _make_receiver(note, "Purchase Invoice")
 
@@ -57,20 +57,21 @@ def _make_receiver(note, receipt_doctype):
 			)
 		)
 
-	order_status = frappe.db.get_value(note.order_type, note.order, "status")
-	if order_status in ("Closed", "On Hold"):
-		frappe.throw(
-			_("{0} is {1} — reopen it to receive the goods waiting in custody on {2}.").format(
-				get_link_to_form(note.order_type, note.order),
-				_(order_status),
-				get_link_to_form("Goods Inward Note", note.name),
-			),
-			title=_("Order Not Open"),
-		)
+	if note.order:
+		order_status = frappe.db.get_value(note.order_type, note.order, "status")
+		if order_status in ("Closed", "On Hold"):
+			frappe.throw(
+				_("{0} is {1} — reopen it to receive the goods waiting in custody on {2}.").format(
+					get_link_to_form(note.order_type, note.order),
+					_(order_status),
+					get_link_to_form("Goods Inward Note", note.name),
+				),
+				title=_("Order Not Open"),
+			)
 
 	verdicts = get_custody_split([row.name for row in note.items])
 	caps, warned = _custody_inspection_state(note, verdicts)
-	receivable = _receivable_by_order_item(note, caps)
+	receivable = _receivable_by_key(note, caps)
 	if not receivable:
 		if caps:
 			frappe.throw(
@@ -93,21 +94,25 @@ def _make_receiver(note, receipt_doctype):
 			alert=True,
 		)
 
-	receipt = _map_order_to_receiver(note, receipt_doctype)
+	receipt = (
+		_map_order_to_receiver(note, receipt_doctype)
+		if note.order
+		else _make_receipt_from_note(note, receipt_doctype)
+	)
 	order_item_field = ORDER_REFERENCE_FIELDS[receipt_doctype][1]
-	rejected_pool = _custody_rejected_by_order_item(note, verdicts)
+	rejected_pool = _custody_rejected_by_key(note, verdicts, receipt_doctype)
 	rejected_warehouse = _default_rejected_warehouse(note.company) if rejected_pool else None
 
 	kept = []
 	for row in receipt.items:
-		order_item = row.get(order_item_field)
-		outstanding = receivable.get(order_item)
+		key = row.get(order_item_field) or row.item_code
+		outstanding = receivable.get(key)
 		if not outstanding:
 			continue
 		total = min(flt(row.qty) or outstanding, outstanding)
-		rejected = min(rejected_pool.get(order_item, 0), total)
+		rejected = min(rejected_pool.get(key, 0), total)
 		if rejected:
-			rejected_pool[order_item] -= rejected
+			rejected_pool[key] -= rejected
 		row.qty = total - rejected
 		row.rejected_qty = rejected
 		if row.meta.has_field("received_qty"):
@@ -126,6 +131,35 @@ def _make_receiver(note, receipt_doctype):
 	receipt.set("items", kept)
 	for idx, row in enumerate(receipt.items, start=1):
 		row.idx = idx
+	return receipt
+
+
+def _make_receipt_from_note(note, receipt_doctype):
+	if not note.supplier:
+		frappe.throw(
+			_("Set a Supplier on {0} before receiving its goods.").format(
+				get_link_to_form("Goods Inward Note", note.name)
+			),
+			title=_("Supplier Required"),
+		)
+
+	receipt = frappe.new_doc(receipt_doctype)
+	receipt.company = note.company
+	receipt.supplier = note.supplier
+	if receipt_doctype == "Purchase Invoice":
+		receipt.update_stock = 1
+	for row in note.items:
+		receipt.append(
+			"items",
+			{
+				"item_code": row.item_code,
+				"qty": row.qty,
+				"uom": row.uom,
+				"conversion_factor": flt(row.conversion_factor) or 1,
+				"warehouse": note.warehouse,
+				"goods_inward_note": note.name,
+			},
+		)
 	return receipt
 
 
@@ -182,8 +216,8 @@ def _custody_inspection_state(note, verdicts=None):
 	return caps, warned
 
 
-def _receivable_by_order_item(note, caps=None):
-	"""Outstanding per order row, within what a Block trigger has released."""
+def _receivable_by_key(note, caps=None):
+	"""Outstanding per claim key, within what a Block trigger has released."""
 	receivable = {}
 	for row in note.items:
 		outstanding = note.outstanding_qty(row)
@@ -191,11 +225,12 @@ def _receivable_by_order_item(note, caps=None):
 		if cap is not None:
 			outstanding = min(outstanding, cap)
 		if outstanding > 0:
-			receivable[row.order_item] = receivable.get(row.order_item, 0) + outstanding
+			key = row.order_item or row.item_code
+			receivable[key] = receivable.get(key, 0) + outstanding
 	return receivable
 
 
-def _custody_rejected_by_order_item(note, verdicts):
+def _custody_rejected_by_key(note, verdicts, receipt_doctype):
 	"""Units the custody verdicts rejected that still await a receipt.
 
 	They prefill the receipt's rejected quantity — rejected goods enter stock
@@ -208,20 +243,21 @@ def _custody_rejected_by_order_item(note, verdicts):
 		# verdicts count stock units; the receipt's rejected quantity is row units
 		amount = verdicts[row.name].rejected / (flt(row.conversion_factor) or 1)
 		if amount > 0:
-			rejected[row.order_item] = rejected.get(row.order_item, 0) + amount
+			key = row.order_item or row.item_code
+			rejected[key] = rejected.get(key, 0) + amount
 
 	if rejected:
-		receipt_doctype = RECEIPT_DOCTYPES[note.order_type]
 		order_item_field = ORDER_REFERENCE_FIELDS[receipt_doctype][1]
 		for prior in frappe.get_all(
 			receipt_doctype + " Item",
 			filters={"goods_inward_note": note.name, "docstatus": 1},
-			fields=[f"{order_item_field} as order_item", "rejected_qty"],
+			fields=[f"{order_item_field} as order_item", "item_code", "rejected_qty"],
 		):
-			if prior.order_item in rejected:
-				rejected[prior.order_item] = max(rejected[prior.order_item] - flt(prior.rejected_qty), 0)
+			key = prior.order_item or prior.item_code
+			if key in rejected:
+				rejected[key] = max(rejected[key] - flt(prior.rejected_qty), 0)
 
-	return {order_item: amount for order_item, amount in rejected.items() if amount > 0}
+	return {key: amount for key, amount in rejected.items() if amount > 0}
 
 
 def _default_rejected_warehouse(company):
@@ -443,7 +479,7 @@ def update_goods_inward_note_on_receipt(doc, method=None):
 		if not row.get("goods_inward_note"):
 			continue
 		order_item_field = ORDER_REFERENCE_FIELDS[doc.doctype][1]
-		key = (row.goods_inward_note, row.get(order_item_field))
+		key = (row.goods_inward_note, row.get(order_item_field) or row.item_code)
 		# rejected units leave custody too — into the Rejected warehouse
 		taken = flt(row.get("received_qty")) or (flt(row.get("qty")) + flt(row.get("rejected_qty")))
 		drawn[key] = drawn.get(key, 0) + taken
@@ -457,40 +493,43 @@ def update_goods_inward_note_on_receipt(doc, method=None):
 		return caps_by_note[note_name]
 
 	if method == "before_submit":
-		for (note_name, order_item), qty in drawn.items():
-			_validate_note_capacity(note_name, order_item, qty, caps_on(note_name))
+		for (note_name, key), qty in drawn.items():
+			_validate_note_capacity(note_name, key, qty, caps_on(note_name))
 		_validate_custody_rejections(doc)
 	else:
 		direction = -1 if method == "on_cancel" else +1
 		notes = set()
-		for (note_name, order_item), qty in drawn.items():
+		for (note_name, key), qty in drawn.items():
 			# allocation honours what the verdicts released; cancellation unwinds anywhere
 			caps = caps_on(note_name) if direction > 0 else None
-			_allocate_to_note(note_name, order_item, qty, direction, caps)
+			_allocate_to_note(note_name, key, qty, direction, caps)
 			notes.add(note_name)
 		for note_name in notes:
 			_refresh_note_status(note_name)
 
 
-def _note_rows(note_name, order_item):
-	"""The note's rows for an order row, locked until the booking commits.
+def _note_rows(note_name, key):
+	"""The note's rows for a claim key, locked until the booking commits.
 
 	Capacity is validated and allocated in separate steps; the row lock keeps
 	a concurrent receipt from drawing the same custody units in between.
 	"""
 	table = frappe.qb.DocType("Goods Inward Note Item")
-	return (
-		frappe.qb.from_(table)
-		.select(table.name, table.qty, table.received_qty)
-		.where((table.parent == note_name) & (table.order_item == order_item))
-		.orderby(table.idx)
-		.for_update()
-	).run(as_dict=True)
+	query = frappe.qb.from_(table).select(table.name, table.qty, table.received_qty)
+	if frappe.db.get_value("Goods Inward Note", note_name, "order"):
+		query = query.where((table.parent == note_name) & (table.order_item == key))
+	else:
+		query = query.where(
+			(table.parent == note_name)
+			& ((table.order_item == "") | table.order_item.isnull())
+			& (table.item_code == key)
+		)
+	return query.orderby(table.idx).for_update().run(as_dict=True)
 
 
-def _validate_note_capacity(note_name, order_item, qty, caps=None):
+def _validate_note_capacity(note_name, key, qty, caps=None):
 	capacity = 0.0
-	for row in _note_rows(note_name, order_item):
+	for row in _note_rows(note_name, key):
 		room = max(flt(row.qty) - flt(row.received_qty), 0)
 		cap = (caps or {}).get(row.name)
 		if cap is not None:
@@ -535,9 +574,9 @@ def _blocked_order_items(note_name):
 	return {point.row.order_item for point in make_inspection_plan(note).for_action("Block")}
 
 
-def _allocate_to_note(note_name, order_item, qty, direction, caps=None):
+def _allocate_to_note(note_name, key, qty, direction, caps=None):
 	remaining = qty
-	for row in _note_rows(note_name, order_item):
+	for row in _note_rows(note_name, key):
 		if remaining <= 0:
 			break
 		if direction > 0:

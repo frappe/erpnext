@@ -75,11 +75,16 @@ class GoodsInwardNote(Document):
 	# end: auto-generated types
 
 	def validate(self):
+		self.validate_order()
 		self.set_details_from_order()
 		self.validate_warehouse()
-		self.validate_items_against_order()
+		if self.order:
+			self.validate_items_against_order()
+		else:
+			self.set_manual_items()
 		self.validate_quantities()
-		self.validate_arrivals_against_order_qty()
+		if self.order:
+			self.validate_arrivals_against_order_qty()
 		self.set_net_weight()
 		self.set_status()
 
@@ -115,7 +120,7 @@ class GoodsInwardNote(Document):
 			)
 
 	def on_update_after_submit(self):
-		# the location may change while the consignment moves
+		# the warehouse may change while the consignment moves
 		self.validate_warehouse()
 		self.validate_quantities()
 		self.update_status()
@@ -129,7 +134,15 @@ class GoodsInwardNote(Document):
 		self.set_status()
 		self.db_set("status", self.status, update_modified=False)
 
+	def validate_order(self):
+		if self.order and not self.order_type:
+			frappe.throw(_("Select an Order Type for Order {0}.").format(frappe.bold(self.order)))
+		if self.order_type == "Subcontracting Order" and not self.order:
+			frappe.throw(_("Select a Subcontracting Order."))
+
 	def set_details_from_order(self):
+		if not self.order:
+			return
 		fields = ["supplier", "company", "docstatus", "status"]
 		if self.order_type == "Purchase Order":
 			fields.append("is_subcontracted")
@@ -158,6 +171,14 @@ class GoodsInwardNote(Document):
 			)
 		self.supplier = order.supplier
 		self.company = order.company
+
+	def set_manual_items(self):
+		for row in self.items:
+			row.order_item = None
+			if not row.uom:
+				row.uom = frappe.db.get_value("Item", row.item_code, "stock_uom")
+			row.conversion_factor = flt(row.conversion_factor) or 1
+			row.stock_qty = flt(row.qty) * row.conversion_factor
 
 	def validate_items_against_order(self):
 		"""Every arrival row fulfils a row of the order it references.
@@ -337,6 +358,8 @@ class GoodsInwardNote(Document):
 	@frappe.whitelist()
 	def get_items_from_order(self):
 		"""Prefill arrival rows from the order — the operator corrects quantities."""
+		if not self.order or not self.order_type:
+			frappe.throw(_("Select an Order before fetching its items."))
 		# the form syncs this document back: supplier and company arrive with the
 		# rows, so the client-side mandatory check is already satisfied
 		self.set_details_from_order()
