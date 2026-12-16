@@ -1092,3 +1092,65 @@ class TestGoodsInwardNote(ERPNextTestSuite):
 		rows = check_item_quality_inspection("Goods Inward Note", note.docstatus, [note.items[0].as_dict()])
 		self.assertEqual(rows[0]["qty"], 0)
 		self.assertEqual(rows[0]["quality_inspection"], "fully decided")
+
+	def test_partial_custody_verdict_leaves_the_receipt_trigger_in_force(self):
+		from erpnext.stock.doctype.quality_trigger.test_quality_trigger import make_quality_trigger
+		from erpnext.stock.services.test_quality_quarantine import (
+			make_qc_store,
+			make_qc_warehouse,
+			quality_control_lots_for,
+		)
+
+		qc = make_qc_warehouse("_Test QC Partial Custody WH")
+		store = make_qc_store(qc)
+		item = make_item(properties={"is_stock_item": 1}).name
+		make_quality_trigger(
+			item_code=item,
+			events=[{"document_type": "Purchase Receipt", "direction": "Inbound", "action": "Quarantine"}],
+			warehouse=store,
+		)
+
+		order = create_purchase_order(item_code=item, qty=10, warehouse=store)
+		note = make_goods_inward_note(order)
+		submit_custody_inspection(note, item, decided_quantity=1)
+
+		# one unit decided in custody: the other nine still need the receipt's trigger
+		receipt = receive_from_note(note)
+		self.assertEqual(receipt.items[0].warehouse, qc)
+		lots = quality_control_lots_for(receipt.name, "Purchase Receipt")
+		self.assertEqual(sum(lot.received_qty for lot in lots), 10)
+
+	def test_block_custody_rejection_cannot_be_received_as_accepted(self):
+		from erpnext.stock.doctype.quality_trigger.test_quality_trigger import make_quality_trigger
+		from erpnext.stock.services.test_quality_warehouse import make_warehouse
+
+		item = make_item(properties={"is_stock_item": 1}).name
+		make_quality_trigger(
+			item_code=item,
+			events=[{"document_type": "Goods Inward Note", "direction": "Inbound", "action": "Block"}],
+		)
+
+		order = create_purchase_order(item_code=item, qty=10)
+		note = make_goods_inward_note(order)
+		submit_custody_inspection(note, item, status="Rejected")
+
+		receipt = make_receipt_from_goods_inward_note(note.name)
+		row = receipt.items[0]
+		self.assertEqual(row.qty, 0)
+		self.assertEqual(row.rejected_qty, 10)
+
+		# booking the rejected units as accepted defies the custody verdict
+		row.qty, row.rejected_qty, row.received_qty = 10, 0, 10
+		receipt.insert(ignore_permissions=True)
+		self.assertRaises(frappe.ValidationError, receipt.submit)
+
+		# honouring it, the units go to a Rejected warehouse
+		receipt.reload()
+		row = receipt.items[0]
+		row.qty, row.rejected_qty = 0, 10
+		row.rejected_warehouse = row.rejected_warehouse or make_warehouse(
+			"_Test Custody Rejects", warehouse_type="Rejected"
+		)
+		receipt.save(ignore_permissions=True)
+		receipt.submit()
+		self.assertEqual(receipt.docstatus, 1)
