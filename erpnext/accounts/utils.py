@@ -1811,7 +1811,7 @@ def repost_gle_for_stock_vouchers(
 	if not warehouse_account:
 		warehouse_account = get_warehouse_account_map(company)
 
-	stock_vouchers = sort_stock_vouchers_by_posting_date(stock_vouchers, company=company)
+	stock_vouchers = get_stock_vouchers_to_repost_gl(stock_vouchers, company, repost_doc)
 	if repost_doc and repost_doc.gl_reposting_index:
 		# Restore progress
 		stock_vouchers = stock_vouchers[cint(repost_doc.gl_reposting_index) :]
@@ -1840,15 +1840,28 @@ def repost_gle_for_stock_vouchers(
 			else:
 				_delete_accounting_ledger_entries(voucher_type, voucher_no)
 
-		if not frappe.in_test:
-			# nosemgrep: frappe-semgrep-rules.rules.frappe-manual-commit -- background job saves progress or failure status
-			frappe.db.commit()
-
 		if repost_doc:
 			repost_doc.db_set(
 				"gl_reposting_index",
 				cint(repost_doc.gl_reposting_index) + len(stock_vouchers_chunk),
 			)
+
+		if not frappe.in_test:
+			# nosemgrep: frappe-semgrep-rules.rules.frappe-manual-commit -- background job saves progress or failure status
+			frappe.db.commit()
+
+
+def get_stock_vouchers_to_repost_gl(stock_vouchers, company=None, repost_doc=None):
+	from erpnext.stock.stock_ledger import get_saved_gl_reposting_vouchers, save_gl_reposting_vouchers
+
+	if saved_vouchers := get_saved_gl_reposting_vouchers(repost_doc):
+		return saved_vouchers
+
+	stock_vouchers = sort_stock_vouchers_by_posting_date(stock_vouchers, company=company)
+	if repost_doc and len(stock_vouchers) > GL_REPOSTING_CHUNK:
+		save_gl_reposting_vouchers(repost_doc, stock_vouchers)
+
+	return stock_vouchers
 
 
 def _delete_pl_entries(voucher_type, voucher_no):
