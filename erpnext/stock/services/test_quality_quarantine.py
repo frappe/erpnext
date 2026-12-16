@@ -2560,6 +2560,46 @@ class TestQualityQuarantine(ERPNextTestSuite):
 		receipt.submit()
 		self.assertEqual(frappe.db.get_value("Serial No", "QC-TYPED-001", "warehouse"), REAL_WH)
 
+	@ERPNextTestSuite.change_settings("Stock Settings", {"use_serial_batch_fields": 1})
+	def test_units_may_name_serials_the_inspected_row_creates(self):
+		from erpnext.stock.doctype.purchase_receipt.test_purchase_receipt import make_purchase_receipt
+
+		item = make_item(properties={"is_stock_item": 1, "has_serial_no": 1}).name
+		receipt = make_purchase_receipt(
+			item_code=item, qty=2, warehouse=REAL_WH, rate=100, do_not_submit=True
+		)
+		receipt.items[0].serial_no = "QC-UNIT-TYPED-001\nQC-UNIT-TYPED-002"
+		receipt.items[0].use_serial_batch_fields = 1
+		receipt.save()
+
+		def make_inspection(unit_serials):
+			return frappe.get_doc(
+				{
+					"doctype": "Quality Inspection",
+					"inspection_type": "Incoming",
+					"reference_type": "Purchase Receipt",
+					"reference_name": receipt.name,
+					"item_code": item,
+					"report_date": nowdate(),
+					"inspected_by": frappe.session.user,
+					"inspection_basis": "Each Quantity",
+					"unit_readings": unit_reading_rows({1: ["Accepted"], 2: ["Accepted"]}, unit_serials),
+				}
+			)
+
+		# a serial neither on record nor typed on the row is refused
+		self.assertRaisesRegex(
+			frappe.ValidationError,
+			"does not exist",
+			make_inspection({1: "QC-UNIT-TYPED-001", 2: "QC-UNIT-TYPED-003"}).insert,
+			ignore_permissions=True,
+		)
+
+		# the row's typed serials exist only once the receipt submits
+		inspection = make_inspection({1: "QC-UNIT-TYPED-001", 2: "QC-UNIT-TYPED-002"})
+		inspection.insert(ignore_permissions=True)
+		self.assertTrue(frappe.db.exists("Quality Inspection", inspection.name))
+
 	def test_block_receipt_reconciles_typed_batches(self):
 		from erpnext.stock.doctype.purchase_receipt.test_purchase_receipt import make_purchase_receipt
 
