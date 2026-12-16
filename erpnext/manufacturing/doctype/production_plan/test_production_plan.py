@@ -2207,6 +2207,36 @@ class TestProductionPlan(ERPNextTestSuite):
 		consolidated.submit()
 		self.assertEqual(consolidated.qty, 12)
 
+	@ERPNextTestSuite.change_settings(
+		"Manufacturing Settings", {"overproduction_percentage_for_sales_order": 0}
+	)
+	def test_consolidated_work_order_checks_standalone_line_next_to_bundle_line(self):
+		from erpnext.selling.doctype.product_bundle.test_product_bundle import make_product_bundle
+
+		item = "Test Production Item 1"
+		bundle = create_item("Test Production Plan Bundle", is_stock_item=0).name
+		make_product_bundle(parent=bundle, items=[item], qty=2)
+		standalone = make_sales_order(item_code=item, qty=10)
+		plan = make_plan_from_sales_orders([standalone, make_sales_order(item_code=bundle, qty=1)], 1)
+		plan.submit()
+		plan.make_work_order()
+
+		consolidated = frappe.get_doc("Work Order", {"production_plan": plan.name, "docstatus": 0})
+		consolidated.wip_warehouse = "Work In Progress - _TC"
+		direct = frappe.copy_doc(consolidated)
+		direct.update(
+			{
+				"production_plan": None,
+				"production_plan_item": None,
+				"sales_order": standalone.name,
+				"sales_order_item": standalone.items[0].name,
+				"qty": 10,
+			}
+		)
+		direct.submit()
+
+		self.assertRaises(OverProductionError, consolidated.submit)
+
 	def test_repeated_create_does_not_duplicate_drafts(self):
 		plan = create_production_plan(
 			item_code="Test Production Item 1", for_warehouse="_Test Warehouse - _TC"
