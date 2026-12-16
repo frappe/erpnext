@@ -99,7 +99,10 @@ REPEATED_FIELDS = ("skip_transfer", "from_wip_warehouse", "wip_warehouse", "fg_w
 
 @frappe.whitelist(methods=["POST"])
 def repeat_work_order(
-	work_order: str, wip_warehouse: str | None = None, fg_warehouse: str | None = None
+	work_order: str,
+	wip_warehouse: str | None = None,
+	fg_warehouse: str | None = None,
+	skip_transfer: bool | None = None,
 ) -> str:
 	source = frappe.get_doc("Work Order", work_order)
 	source.check_permission("read")
@@ -107,6 +110,10 @@ def repeat_work_order(
 		source.bom_no, source.production_item, source.qty, source.company, source.project
 	)
 	repeat.update({field: source.get(field) for field in REPEATED_FIELDS})
+	if skip_transfer is not None:
+		repeat.skip_transfer = cint(skip_transfer)
+		if not repeat.skip_transfer:
+			repeat.from_wip_warehouse = 0
 	repeat.update(
 		{
 			"wip_warehouse": wip_warehouse or repeat.wip_warehouse,

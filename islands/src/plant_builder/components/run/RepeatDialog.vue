@@ -1,6 +1,6 @@
 <script setup>
 import { computed, inject, ref, watch } from "vue";
-import { Button, Dialog } from "frappe-ui";
+import { Button, Checkbox, Dialog } from "frappe-ui";
 import Link from "@framework/ui/components/Link/Link.vue";
 import { __, call, openForm, setRoute } from "../../lib/api";
 import { fmt } from "../../lib/format";
@@ -9,17 +9,19 @@ const open = defineModel("open", { type: Boolean, default: false });
 const run = inject("run");
 const order = computed(() => run.state.value.work_order);
 
+const skipTransfer = ref(false);
 const wipWarehouse = ref(null);
 const fgWarehouse = ref(null);
 const busy = ref(false);
 
 watch(open, (value) => {
 	if (!value) return;
+	skipTransfer.value = !!order.value.skip_transfer;
 	wipWarehouse.value = order.value.wip_warehouse || null;
 	fgWarehouse.value = order.value.fg_warehouse || null;
 });
 
-const needsWipWarehouse = computed(() => !order.value.skip_transfer || !!order.value.from_wip_warehouse);
+const needsWipWarehouse = computed(() => !skipTransfer.value || !!order.value.from_wip_warehouse);
 const needsFgWarehouse = computed(() => !order.value.track_semi_finished_goods);
 const isReady = computed(
 	() => (!needsWipWarehouse.value || wipWarehouse.value) && (!needsFgWarehouse.value || fgWarehouse.value)
@@ -31,7 +33,8 @@ async function repeat(openFullForm) {
 	try {
 		const name = await call("repeat_work_order", {
 			work_order: order.value.name,
-			wip_warehouse: needsWipWarehouse.value ? wipWarehouse.value : null,
+			skip_transfer: skipTransfer.value ? 1 : 0,
+			wip_warehouse: wipWarehouse.value,
 			fg_warehouse: fgWarehouse.value,
 		});
 		open.value = false;
@@ -55,13 +58,13 @@ async function repeat(openFullForm) {
 					])
 				}}
 			</p>
+			<Checkbox v-model="skipTransfer" :label="__('Skip Material Transfer to WIP Warehouse')" />
 			<Link
-				v-if="needsWipWarehouse"
 				v-model="wipWarehouse"
 				doctype="Warehouse"
 				:label="__('Work-in-Progress Warehouse')"
 				:filters="filters"
-				required
+				:required="needsWipWarehouse"
 			/>
 			<Link
 				v-model="fgWarehouse"
