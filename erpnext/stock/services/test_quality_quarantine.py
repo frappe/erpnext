@@ -7,7 +7,7 @@ from frappe.utils import add_days, nowdate, today
 from erpnext.stock.doctype.item.test_item import make_item
 from erpnext.stock.doctype.quality_trigger.test_quality_trigger import make_quality_trigger
 from erpnext.stock.doctype.stock_entry.stock_entry_utils import make_stock_entry
-from erpnext.stock.services.quality_tracking import get_row_serial_nos
+from erpnext.stock.services.quality_tracking import get_row_serial_numbers
 from erpnext.stock.services.test_quality_warehouse import ensure_quality_warehouse_type, make_warehouse
 from erpnext.tests.utils import ERPNextTestSuite
 
@@ -140,6 +140,20 @@ def make_release(lot_name, qty, to_warehouse, batch_no=None, serial_no=None):
 	release.insert()
 	release.submit()
 	return release
+
+
+def get_serial_numbers_in(item_code, warehouse):
+	"""Physical serial numbers of the item in the warehouse, in order."""
+	return frappe.get_all(
+		"Serial No",
+		filters={"item_code": item_code, "warehouse": warehouse},
+		pluck="serial_no",
+		order_by="serial_no",
+	)
+
+
+def get_serial_warehouse(serial_no):
+	return frappe.db.get_value("Serial No", {"serial_no": serial_no}, "warehouse")
 
 
 def get_qty(item_code, warehouse):
@@ -1201,9 +1215,7 @@ class TestQualityQuarantine(ERPNextTestSuite):
 			item_code=item.name, qty=3, to_warehouse=store, purpose="Material Receipt", rate=100
 		)
 		lot = quality_control_lots_for(se.name)[0].name
-		serials = frappe.get_all(
-			"Serial No", filters={"item_code": item.name, "warehouse": qc}, pluck="name", order_by="name"
-		)
+		serials = get_serial_numbers_in(item.name, qc)
 		self.assertEqual(len(serials), 3)
 
 		# units 1 and 3 pass, unit 2 fails — each unit identified by its serial
@@ -1214,9 +1226,9 @@ class TestQualityQuarantine(ERPNextTestSuite):
 		)
 
 		# exactly the accepted serials were released; the rejected one stays held
-		self.assertEqual(frappe.db.get_value("Serial No", serials[0], "warehouse"), store)
-		self.assertEqual(frappe.db.get_value("Serial No", serials[2], "warehouse"), store)
-		self.assertEqual(frappe.db.get_value("Serial No", serials[1], "warehouse"), qc)
+		self.assertEqual(get_serial_warehouse(serials[0]), store)
+		self.assertEqual(get_serial_warehouse(serials[2]), store)
+		self.assertEqual(get_serial_warehouse(serials[1]), qc)
 
 	def test_rejected_stock_moves_to_a_rejected_warehouse(self):
 		from erpnext.stock.services.quality_release import make_rejected_stock_transfer_for_lot
@@ -1250,9 +1262,7 @@ class TestQualityQuarantine(ERPNextTestSuite):
 			item_code=item.name, qty=3, to_warehouse=store, purpose="Material Receipt", rate=100
 		)
 		lot = quality_control_lots_for(se.name)[0].name
-		serials = frappe.get_all(
-			"Serial No", filters={"item_code": item.name, "warehouse": qc}, pluck="name", order_by="name"
-		)
+		serials = get_serial_numbers_in(item.name, qc)
 
 		submit_inspection_for_lot(
 			lot,
@@ -1277,7 +1287,7 @@ class TestQualityQuarantine(ERPNextTestSuite):
 
 		# quarantine is drained: the rejected unit sits in the Rejected warehouse,
 		# booked on the lot as disposed
-		self.assertEqual(frappe.db.get_value("Serial No", serials[1], "warehouse"), rejected_warehouse)
+		self.assertEqual(get_serial_warehouse(serials[1]), rejected_warehouse)
 		self.assertEqual(frappe.db.get_value("Quality Control Lot", lot, "disposed_qty"), 1)
 		self.assertEqual(get_qty(item.name, qc), 0)
 
@@ -1288,7 +1298,7 @@ class TestQualityQuarantine(ERPNextTestSuite):
 		from erpnext.stock.doctype.quality_control_lot.quality_control_lot import get_serial_numbers
 
 		self.assertEqual(
-			[(row["serial_no"], row["verdict"], row["state"]) for row in get_serial_numbers(lot)],
+			[(row["serial_number"], row["verdict"], row["state"]) for row in get_serial_numbers(lot)],
 			[
 				(serials[0], "Accepted", "Released"),
 				(serials[1], "Rejected", "Rejected Stock"),
@@ -1318,9 +1328,7 @@ class TestQualityQuarantine(ERPNextTestSuite):
 			item_code=item.name, qty=3, to_warehouse=store, purpose="Material Receipt", rate=100
 		)
 		lot = quality_control_lots_for(se.name)[0].name
-		serials = frappe.get_all(
-			"Serial No", filters={"item_code": item.name, "warehouse": qc}, pluck="name", order_by="name"
-		)
+		serials = get_serial_numbers_in(item.name, qc)
 
 		def build_inspection(serial_no=None):
 			return frappe.get_doc(
@@ -1355,9 +1363,7 @@ class TestQualityQuarantine(ERPNextTestSuite):
 		make_stock_entry(
 			item_code=item.name, qty=1, to_warehouse=REAL_WH, purpose="Material Receipt", rate=100
 		)
-		stray = frappe.get_all(
-			"Serial No", filters={"item_code": item.name, "warehouse": REAL_WH}, pluck="name"
-		)[0]
+		stray = get_serial_numbers_in(item.name, REAL_WH)[0]
 		stray_inspection = build_inspection(stray)
 		self.assertRaises(frappe.ValidationError, stray_inspection.insert, ignore_permissions=True)
 
@@ -1368,7 +1374,7 @@ class TestQualityQuarantine(ERPNextTestSuite):
 		make_stock_entry(
 			item_code=other.name, qty=1, to_warehouse=REAL_WH, purpose="Material Receipt", rate=100
 		)
-		foreign_serial = frappe.get_all("Serial No", filters={"item_code": other.name}, pluck="name")[0]
+		foreign_serial = frappe.get_all("Serial No", filters={"item_code": other.name}, pluck="serial_no")[0]
 		inspection.serial_no = foreign_serial
 		self.assertRaises(frappe.ValidationError, inspection.save)
 
@@ -1400,9 +1406,7 @@ class TestQualityQuarantine(ERPNextTestSuite):
 			item_code=item.name, qty=3, to_warehouse=store, purpose="Material Receipt", rate=100
 		)
 		lot = quality_control_lots_for(se.name)[0].name
-		serials = frappe.get_all(
-			"Serial No", filters={"item_code": item.name, "warehouse": qc}, pluck="name", order_by="name"
-		)
+		serials = get_serial_numbers_in(item.name, qc)
 
 		submit_inspection_for_lot(
 			lot,
@@ -1415,7 +1419,7 @@ class TestQualityQuarantine(ERPNextTestSuite):
 		self.assertRaises(frappe.ValidationError, make_release, lot, 2, REAL_WH)
 
 		make_release(lot, 2, REAL_WH, serial_no=f"{serials[0]}\n{serials[2]}")
-		self.assertEqual(frappe.db.get_value("Serial No", serials[1], "warehouse"), qc)
+		self.assertEqual(get_serial_warehouse(serials[1]), qc)
 
 	def test_generated_release_honors_bundle_mode(self):
 		# legacy serial/batch fields disabled: generated entries must carry a
@@ -1500,17 +1504,17 @@ class TestQualityQuarantine(ERPNextTestSuite):
 				.name
 			)
 
-		frappe.get_doc({"doctype": "Batch", "item": item, "batch_id": "_Test QC Alloc A"}).insert(
-			ignore_permissions=True
+		batch_a, batch_b = (
+			frappe.get_doc({"doctype": "Batch", "item": item, "batch_id": batch_id})
+			.insert(ignore_permissions=True)
+			.name
+			for batch_id in ("_Test QC Alloc A", "_Test QC Alloc B")
 		)
-		frappe.get_doc({"doctype": "Batch", "item": item, "batch_id": "_Test QC Alloc B"}).insert(
-			ignore_permissions=True
-		)
-		lot_a = make_lot("_Test QC Alloc A", 4)
-		make_lot("_Test QC Alloc B", 2)
+		lot_a = make_lot(batch_a, 4)
+		make_lot(batch_b, 2)
 
 		# a return carrying batch A books only against batch A's lots
-		row = frappe._dict(batch_no="_Test QC Alloc A", qty=-4, stock_qty=-4)
+		row = frappe._dict(item_code=item, batch_no=batch_a, qty=-4, stock_qty=-4)
 		[portion] = _get_return_portions(row, _rejected_outstanding_lots(item, qc))
 		self.assertEqual([lot.name for lot in portion.lots], [lot_a])
 
@@ -1956,9 +1960,7 @@ class TestQualityQuarantine(ERPNextTestSuite):
 			item_code=item.name, qty=3, to_warehouse=store, purpose="Material Receipt", rate=100
 		)
 		lot = quality_control_lots_for(se.name)[0].name
-		serials = frappe.get_all(
-			"Serial No", filters={"item_code": item.name, "warehouse": qc}, pluck="name", order_by="name"
-		)
+		serials = get_serial_numbers_in(item.name, qc)
 
 		# a partial verdict on a serialized item must name its units
 		partial = frappe.get_doc(
@@ -2001,9 +2003,9 @@ class TestQualityQuarantine(ERPNextTestSuite):
 			unit_results={1: ["Accepted"], 2: ["Accepted"]},
 			unit_serials={1: serials[1], 2: serials[2]},
 		)
-		self.assertEqual(frappe.db.get_value("Serial No", serials[0], "warehouse"), qc)
-		self.assertEqual(frappe.db.get_value("Serial No", serials[1], "warehouse"), store)
-		self.assertEqual(frappe.db.get_value("Serial No", serials[2], "warehouse"), store)
+		self.assertEqual(get_serial_warehouse(serials[0]), qc)
+		self.assertEqual(get_serial_warehouse(serials[1]), store)
+		self.assertEqual(get_serial_warehouse(serials[2]), store)
 		self.assertEqual(frappe.db.get_value("Quality Control Lot", lot, "status"), "Released")
 
 	@ERPNextTestSuite.change_settings("Stock Settings", {"disable_automatic_quality_control_release": 1})
@@ -2144,9 +2146,7 @@ class TestQualityQuarantine(ERPNextTestSuite):
 			item_code=item, qty=3, to_warehouse=store, purpose="Material Receipt", rate=100
 		)
 		lot = quality_control_lots_for(receipt.name)[0].name
-		serials = frappe.get_all(
-			"Serial No", filters={"item_code": item, "warehouse": qc}, pluck="name", order_by="name"
-		)
+		serials = get_serial_numbers_in(item, qc)
 
 		# the readings reject unit 2, but the inspector accepts the lot by hand
 		submit_inspection_for_lot(
@@ -2159,7 +2159,7 @@ class TestQualityQuarantine(ERPNextTestSuite):
 
 		self.assertEqual(frappe.db.get_value("Quality Control Lot", lot, "status"), "Released")
 		for serial in serials:
-			self.assertEqual(frappe.db.get_value("Serial No", serial, "warehouse"), store)
+			self.assertEqual(get_serial_warehouse(serial), store)
 
 	def test_purchase_receipt_stamps_basis_on_the_lot(self):
 		from erpnext.stock.doctype.purchase_receipt.test_purchase_receipt import make_purchase_receipt
@@ -2221,9 +2221,7 @@ class TestQualityQuarantine(ERPNextTestSuite):
 		make_stock_entry(
 			item_code=item.name, qty=3, to_warehouse=REAL_WH, purpose="Material Receipt", rate=100
 		)
-		serials = frappe.get_all(
-			"Serial No", filters={"item_code": item.name, "warehouse": REAL_WH}, pluck="name", order_by="name"
-		)
+		serials = get_serial_numbers_in(item.name, REAL_WH)
 		delivery = create_delivery_note(
 			item_code=item.name,
 			warehouse=REAL_WH,
@@ -2301,9 +2299,7 @@ class TestQualityQuarantine(ERPNextTestSuite):
 		make_stock_entry(
 			item_code=item.name, qty=3, to_warehouse=REAL_WH, purpose="Material Receipt", rate=100
 		)
-		serials = frappe.get_all(
-			"Serial No", filters={"item_code": item.name, "warehouse": REAL_WH}, pluck="name", order_by="name"
-		)
+		serials = get_serial_numbers_in(item.name, REAL_WH)
 
 		issue = make_stock_entry(
 			item_code=item.name,
@@ -2366,9 +2362,7 @@ class TestQualityQuarantine(ERPNextTestSuite):
 		make_stock_entry(
 			item_code=item.name, qty=2, to_warehouse=REAL_WH, purpose="Material Receipt", rate=100
 		)
-		serials = frappe.get_all(
-			"Serial No", filters={"item_code": item.name, "warehouse": REAL_WH}, pluck="name", order_by="name"
-		)
+		serials = get_serial_numbers_in(item.name, REAL_WH)
 		issue = make_stock_entry(
 			item_code=item.name,
 			qty=2,
@@ -2510,7 +2504,7 @@ class TestQualityQuarantine(ERPNextTestSuite):
 			serial = frappe.get_all(
 				"Serial No",
 				filters={"item_code": item.name, "batch_no": batch.name},
-				pluck="name",
+				pluck="serial_no",
 			)[0]
 			return batch.name, serial, receipt
 
@@ -2625,7 +2619,7 @@ class TestQualityQuarantine(ERPNextTestSuite):
 
 		receipt.reload()
 		receipt.submit()
-		self.assertEqual(frappe.db.get_value("Serial No", "QC-TYPED-001", "warehouse"), REAL_WH)
+		self.assertEqual(get_serial_warehouse("QC-TYPED-001"), REAL_WH)
 
 	@ERPNextTestSuite.change_settings("Stock Settings", {"use_serial_batch_fields": 1})
 	def test_units_may_name_serials_the_inspected_row_creates(self):
@@ -2940,7 +2934,7 @@ class TestQualityQuarantine(ERPNextTestSuite):
 		make_stock_entry(
 			item_code=item.name, qty=1, to_warehouse=REAL_WH, purpose="Material Receipt", rate=100
 		)
-		foreign_serial = frappe.get_all("Serial No", filters={"item_code": item.name}, pluck="name")[0]
+		foreign_serial = frappe.get_all("Serial No", filters={"item_code": item.name}, pluck="serial_no")[0]
 
 		# the receipt's serials are auto-created at submission — nothing exists
 		# for the inspection to name, so the foreign serial is cleared on save
@@ -3129,9 +3123,7 @@ class TestQualityQuarantine(ERPNextTestSuite):
 		)
 		receipt = make_purchase_receipt(item_code=item, qty=3, warehouse=store, rate=100)
 		lot = quality_control_lots_for(receipt.name, "Purchase Receipt")[0].name
-		serials = frappe.get_all(
-			"Serial No", filters={"item_code": item, "warehouse": qc}, pluck="name", order_by="name"
-		)
+		serials = get_serial_numbers_in(item, qc)
 		submit_inspection_for_lot(
 			lot,
 			unit_results={1: ["Accepted"], 2: ["Rejected"], 3: ["Accepted"]},
@@ -3143,7 +3135,7 @@ class TestQualityQuarantine(ERPNextTestSuite):
 		# the store row carries only the released serials, the quarantine row the rejected one
 		return_doc = make_return_doc("Purchase Receipt", receipt.name)
 		self.assertEqual(
-			[(row.warehouse, row.qty, get_row_serial_nos(row)) for row in return_doc.items],
+			[(row.warehouse, row.qty, get_row_serial_numbers(row)) for row in return_doc.items],
 			[(store, -2, released), (qc, -1, rejected)],
 		)
 		return_doc.save()
@@ -3300,7 +3292,7 @@ class TestQualityQuarantine(ERPNextTestSuite):
 			for lot in lots
 		}
 		for row in receipt.items:
-			expected = set(get_row_serial_nos(row))
+			expected = set(get_row_serial_numbers(row))
 			inspection = frappe.get_doc(
 				{
 					"doctype": "Quality Inspection",
@@ -3402,9 +3394,7 @@ class TestQualityQuarantine(ERPNextTestSuite):
 			item_code=item.name, qty=2, to_warehouse=store, purpose="Material Receipt", rate=100
 		)
 		lot = quality_control_lots_for(se.name)[0].name
-		serials = frappe.get_all(
-			"Serial No", filters={"item_code": item.name, "warehouse": qc}, pluck="name", order_by="name"
-		)
+		serials = get_serial_numbers_in(item.name, qc)
 
 		inspection = frappe.get_doc(
 			{
@@ -3467,9 +3457,7 @@ class TestQualityQuarantine(ERPNextTestSuite):
 
 		receipt = make_purchase_receipt(item_code=item.name, qty=3, warehouse=store, rate=100)
 		lot = quality_control_lots_for(receipt.name, "Purchase Receipt")[0].name
-		serials = frappe.get_all(
-			"Serial No", filters={"item_code": item.name, "warehouse": qc}, pluck="name", order_by="name"
-		)
+		serials = get_serial_numbers_in(item.name, qc)
 
 		submit_inspection_for_lot(
 			lot,
@@ -3487,7 +3475,7 @@ class TestQualityQuarantine(ERPNextTestSuite):
 		return_doc.save()
 		return_doc.submit()
 		self.assertEqual(frappe.db.get_value("Quality Control Lot", lot, "returned_qty"), 1)
-		self.assertNotEqual(frappe.db.get_value("Serial No", serials[2], "warehouse"), qc)
+		self.assertNotEqual(get_serial_warehouse(serials[2]), qc)
 
 	def test_block_flow_return_prefilled_with_rejected_count(self):
 		from erpnext.controllers.sales_and_purchase_return import make_return_doc
@@ -3756,9 +3744,7 @@ class TestQualityQuarantine(ERPNextTestSuite):
 
 		receipt = make_purchase_receipt(item_code=item.name, qty=2, warehouse=store, rate=100)
 		lot = quality_control_lots_for(receipt.name, "Purchase Receipt")[0].name
-		rejected, accepted = frappe.get_all(
-			"Serial No", filters={"item_code": item.name, "warehouse": qc}, pluck="name", order_by="name"
-		)
+		rejected, accepted = get_serial_numbers_in(item.name, qc)
 		submit_inspection_for_lot(
 			lot, unit_results={1: ["Rejected"], 2: ["Accepted"]}, unit_serials={1: rejected, 2: accepted}
 		)
