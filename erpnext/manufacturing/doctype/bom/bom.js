@@ -7,7 +7,6 @@ frappe.ui.form.on("BOM", {
 	setup(frm) {
 		frm.custom_make_buttons = {
 			"Work Order": "Work Order",
-			"Quality Inspection": "Quality Inspection",
 		};
 
 		frm.set_query("bom_no", "items", function () {
