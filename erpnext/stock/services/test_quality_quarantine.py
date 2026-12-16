@@ -1350,7 +1350,7 @@ class TestQualityQuarantine(ERPNextTestSuite):
 			frappe.db.set_single_value("Stock Settings", "use_serial_batch_fields", 1)
 
 	def test_return_allocation_respects_batches(self):
-		from erpnext.stock.services.quality_returns import _rejected_outstanding_lots
+		from erpnext.stock.services.quality_returns import _get_return_portions, _rejected_outstanding_lots
 
 		qc = make_qc_warehouse("_Test QC Alloc WH")
 		item = make_item(
@@ -1385,8 +1385,9 @@ class TestQualityQuarantine(ERPNextTestSuite):
 		make_lot("_Test QC Alloc B", 2)
 
 		# a return carrying batch A books only against batch A's lots
-		offered = _rejected_outstanding_lots(item, qc, batch_no="_Test QC Alloc A")
-		self.assertEqual([lot.name for lot in offered], [lot_a])
+		row = frappe._dict(batch_no="_Test QC Alloc A", qty=-4, stock_qty=-4)
+		[portion] = _get_return_portions(row, _rejected_outstanding_lots(item, qc))
+		self.assertEqual([lot.name for lot in portion.lots], [lot_a])
 
 	def test_cancellation_reversal_is_exempt_from_the_lock(self):
 		qc = make_qc_warehouse()
@@ -3355,6 +3356,105 @@ class TestQualityQuarantine(ERPNextTestSuite):
 		undecided_row = return_doc.items[0].as_dict(no_default_fields=True)
 		undecided_row["purchase_receipt_item"] = receipt.items[1].name
 		return_doc.append("items", undecided_row)
+		return_doc.insert()
+		self.assertRaises(frappe.ValidationError, return_doc.submit)
+
+	@ERPNextTestSuite.change_settings(
+		"Stock Settings", {"disable_automatic_quality_control_release": 1, "use_serial_batch_fields": 1}
+	)
+	def test_return_refuses_a_serial_awaiting_release(self):
+		from erpnext.controllers.sales_and_purchase_return import make_return_doc
+		from erpnext.stock.doctype.purchase_receipt.test_purchase_receipt import make_purchase_receipt
+
+		qc = make_qc_warehouse("_Test QC Serial Return WH")
+		store = make_qc_store(qc)
+		item = make_item(
+			properties={"is_stock_item": 1, "has_serial_no": 1, "serial_no_series": "QCSR.#####"}
+		)
+		make_quality_trigger(
+			item_code=item.name,
+			events=[{"document_type": "Purchase Receipt"}],
+			warehouse=store,
+			inspection_basis="Each Quantity",
+		)
+
+		receipt = make_purchase_receipt(item_code=item.name, qty=2, warehouse=store, rate=100)
+		lot = quality_control_lots_for(receipt.name, "Purchase Receipt")[0].name
+		rejected, accepted = frappe.get_all(
+			"Serial No", filters={"item_code": item.name, "warehouse": qc}, pluck="name", order_by="name"
+		)
+		submit_inspection_for_lot(
+			lot, unit_results={1: ["Rejected"], 2: ["Accepted"]}, unit_serials={1: rejected, 2: accepted}
+		)
+
+		return_doc = make_return_doc("Purchase Receipt", receipt.name)
+		self.assertEqual(return_doc.items[0].serial_no, rejected)
+
+		# the accepted serial still in quarantine is not the rejected one
+		return_doc.items[0].serial_no = accepted
+		return_doc.insert()
+		self.assertRaisesRegex(frappe.ValidationError, "not rejected stock", return_doc.submit)
+
+	@ERPNextTestSuite.change_settings("Stock Settings", {"use_serial_batch_fields": 0})
+	def test_return_books_a_batch_only_against_its_own_lot(self):
+		from erpnext.controllers.sales_and_purchase_return import make_return_doc
+		from erpnext.stock.doctype.purchase_receipt.test_purchase_receipt import make_purchase_receipt
+		from erpnext.stock.serial_batch_bundle import SerialBatchCreation
+		from erpnext.stock.services.quality_quarantine import stamp_tracking_on_outward_row
+
+		qc = make_qc_warehouse("_Test QC Batch Return WH")
+		store = make_qc_store(qc)
+		item = make_item(properties={"is_stock_item": 1, "has_batch_no": 1})
+		make_quality_trigger(
+			item_code=item.name, events=[{"document_type": "Purchase Receipt"}], warehouse=store
+		)
+
+		batch_a, batch_b = (
+			frappe.get_doc({"doctype": "Batch", "item": item.name, "batch_id": batch_id})
+			.insert(ignore_permissions=True)
+			.name
+			for batch_id in ("_Test QC Return Batch A", "_Test QC Return Batch B")
+		)
+		bundle = SerialBatchCreation(
+			{
+				"item_code": item.name,
+				"warehouse": store,
+				"voucher_type": "Purchase Receipt",
+				"qty": 4,
+				"actual_qty": 4,
+				"batches": frappe._dict({batch_a: 2, batch_b: 2}),
+				"type_of_transaction": "Inward",
+				"company": "_Test Company",
+				"do_not_submit": True,
+			}
+		).make_serial_and_batch_bundle()
+		receipt = make_purchase_receipt(
+			item_code=item.name, qty=4, warehouse=store, rate=100, do_not_submit=True
+		)
+		receipt.items[0].serial_and_batch_bundle = bundle.name
+		receipt.save()
+		receipt.submit()
+
+		lot_a = frappe.db.get_value(
+			"Quality Control Lot", {"source_document": receipt.name, "batch_no": batch_a}
+		)
+		submit_inspection_for_lot(lot_a, status="Rejected")
+
+		# batch B is undecided: it cannot leave on batch A's rejection
+		return_doc = make_return_doc("Purchase Receipt", receipt.name)
+		row = return_doc.items[0]
+		row.qty = row.received_qty = -2
+		row.update(
+			stamp_tracking_on_outward_row(
+				{},
+				item_code=item.name,
+				warehouse=qc,
+				qty=2,
+				company="_Test Company",
+				batch_no=batch_b,
+				voucher_type="Purchase Receipt",
+			)
+		)
 		return_doc.insert()
 		self.assertRaises(frappe.ValidationError, return_doc.submit)
 
