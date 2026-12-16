@@ -12,8 +12,8 @@ from erpnext.accounts.doctype.loyalty_point_adjustment.test_loyalty_point_adjust
 	make_adjustment_program,
 	make_lot,
 	redeem_points,
+	run_expiry_job,
 )
-from erpnext.accounts.doctype.loyalty_point_entry.loyalty_point_entry import make_expiry_entries
 from erpnext.accounts.report.loyalty_points_balance.loyalty_points_balance import execute
 from erpnext.tests.utils import ERPNextTestSuite
 
@@ -34,7 +34,7 @@ class TestLoyaltyPointsBalance(ERPNextTestSuite):
 		for date in (add_days(today(), -30), today()):
 			self.assertEqual(self.get_row(date).available, get_balance(date))
 
-		make_expiry_entries()
+		run_expiry_job()
 		row = self.get_row(today())
 		self.assertEqual(
 			(row.earned, row.redeemed, row.adjusted, row.expired, row.available), (9, -10, 135, -35, 99)

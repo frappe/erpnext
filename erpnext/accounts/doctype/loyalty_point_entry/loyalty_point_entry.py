@@ -168,8 +168,19 @@ def get_reverse_entry(entry: dict) -> dict:
 
 
 def make_expiry_entries() -> None:
+	"""Scheduled job. Each lot is its own transaction: its locks end there, and a bad lot stops no other."""
 	for lot in get_unused_lots(to_date=add_days(today(), -1)):
-		make_expiry_entry(lot)
+		try:
+			make_expiry_entry(lot)
+		except Exception:
+			frappe.db.rollback()
+			frappe.log_error(
+				title="Loyalty points could not be expired",
+				reference_doctype="Loyalty Point Entry",
+				reference_name=lot.name,
+			)
+
+		frappe.db.commit()  # nosemgrep: a background job, not a request
 
 
 def make_expiry_entry(lot: dict) -> None:
