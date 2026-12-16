@@ -18,11 +18,14 @@ from erpnext.stock.doctype.quality_inspection.unit_readings import UnitReadingsM
 from erpnext.stock.doctype.quality_inspection_template.quality_inspection_template import (
 	get_template_details,
 )
+from erpnext.stock.services.quality_events import INBOUND, OUTBOUND
 from erpnext.stock.services.quality_tracking import (
 	get_reference_row_tracking,
 	get_row_doctype,
 	get_row_doctypes,
 )
+
+INSPECTION_TYPES = {INBOUND: "Incoming", OUTBOUND: "Outgoing"}
 
 
 class QualityInspection(UnitReadingsMixin, Document):
@@ -399,25 +402,33 @@ class QualityInspection(UnitReadingsMixin, Document):
 		return has_batch, has_no_batch
 
 	def set_inspection_source(self):
-		"""Record which rule asked for the inspection, and propose its basis.
+		"""Record which rule asked for the inspection, propose its basis and set its type.
 
 		The Quality Trigger or Periodic Quality Check is the lasting record of why
 		an inspection was required: the triggers may change later. The lot knows
 		both. A document row asks its inspection point. A basis already on the
 		document is the inspector's choice and is left alone. Without a row there
 		is no point to answer, so the basis is Sample and no rule is recorded.
+
+		The type follows the inspected stock: Incoming for a lot, else the way the
+		row moves. Without a direction a given type stays, a blank one is Outgoing.
 		"""
 		from erpnext.stock.services.inspection_plan import get_row_inspection_source
 
 		if self.reference_type == "Quality Control Lot" and self.reference_name:
-			source = frappe.db.get_value(
+			lot = frappe.db.get_value(
 				"Quality Control Lot",
 				self.reference_name,
 				["inspection_basis", "quality_trigger", "periodic_quality_check"],
 				as_dict=True,
 			)
+			source = frappe._dict(lot or {}, direction=INBOUND)
 		elif self.reference_type and self.reference_name and self.child_row_reference:
-			if not (self.is_new() or self.has_value_changed("child_row_reference")):
+			if not (
+				self.is_new()
+				or self.has_value_changed("child_row_reference")
+				or self.has_value_changed("inspection_type")
+			):
 				return
 			reference = frappe.get_doc(self.reference_type, self.reference_name)
 			source = get_row_inspection_source(reference, self.child_row_reference)
@@ -428,6 +439,7 @@ class QualityInspection(UnitReadingsMixin, Document):
 		self.quality_trigger = source.quality_trigger
 		self.periodic_quality_check = source.periodic_quality_check
 		self.inspection_basis = self.inspection_basis or source.inspection_basis or "Sample"
+		self.inspection_type = INSPECTION_TYPES.get(source.direction) or self.inspection_type or "Outgoing"
 
 	def set_batch_from_lot(self):
 		"""The lot holds the batch; a lot-referenced inspection mirrors it."""

@@ -50,7 +50,6 @@ frappe.ui.form.on("Quality Inspection", {
 					filters: {
 						reference_doctype: doc.reference_type,
 						reference_name: doc.reference_name,
-						inspection_type: doc.inspection_type,
 					},
 				};
 			}
@@ -70,7 +69,6 @@ frappe.ui.form.on("Quality Inspection", {
 	toggle_reference_locks(frm) {
 		const locked = reference_is_locked(frm);
 		for (const fieldname of [
-			"inspection_type",
 			"reference_type",
 			"reference_name",
 			"item_code",

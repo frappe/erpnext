@@ -87,7 +87,7 @@
    "oldfieldname": "inspection_type",
    "oldfieldtype": "Select",
    "options": "\nIncoming\nOutgoing",
-   "reqd": 1
+   "read_only": 1
   },
   {
    "fieldname": "reference_type",
@@ -388,7 +388,7 @@
  "index_web_pages_for_search": 1,
  "is_submittable": 1,
  "links": [],
- "modified": "2026-12-16 18:00:00.000000",
+ "modified": "2026-12-16 19:00:00.000000",
  "modified_by": "Administrator",
  "module": "Stock",
  "name": "Quality Inspection",
