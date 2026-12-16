@@ -1081,26 +1081,6 @@ def item_query(doctype: Any, txt: str | None, searchfield: Any, start: int, page
 		return query.run()
 
 
-@frappe.whitelist()
-@frappe.validate_and_sanitize_search_inputs
-def quality_inspection_query(
-	doctype: Any, txt: str | None, searchfield: Any, start: int, page_len: int, filters: dict
-):
-	return frappe.get_list(
-		"Quality Inspection",
-		limit_start=start,
-		limit_page_length=page_len,
-		filters={
-			"docstatus": ("<", 2),
-			"name": ("like", "%%%s%%" % txt),
-			"item_code": filters.get("item_code"),
-			"reference_name": ("in", [filters.get("reference_name", ""), ""]),
-			"child_row_reference": ("in", [filters.get("child_row_reference", ""), ""]),
-		},
-		as_list=1,
-	)
-
-
 def get_reading_number_format() -> NumberFormat:
 	"""Number format the user enters readings in.
 
