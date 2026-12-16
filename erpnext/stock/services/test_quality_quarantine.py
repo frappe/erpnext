@@ -1402,6 +1402,18 @@ class TestQualityQuarantine(ERPNextTestSuite):
 		self.assertFalse(frappe.db.exists("Quality Control Lot", lot))
 		self.assertFalse(frappe.db.get_value("Stock Entry", se.name, "quality_status"))
 
+	def test_lot_is_deleted_only_with_its_source(self):
+		qc = make_qc_warehouse("_Test QC Lot Delete WH")
+		store = make_qc_store(qc)
+		item = make_quarantine_item(store)
+		se = make_stock_entry(item_code=item, qty=1, to_warehouse=store, purpose="Material Receipt", rate=100)
+		lot = quality_control_lots_for(se.name)[0].name
+
+		self.assertRaises(frappe.ValidationError, frappe.delete_doc, "Quality Control Lot", lot)
+
+		se.cancel()
+		self.assertFalse(frappe.db.exists("Quality Control Lot", lot))
+
 	def test_cancel_blocked_once_the_lot_released(self):
 		qc = make_qc_warehouse("_Test QC Cancel WH")
 		store = make_warehouse("_Test QC Cancel Store", quality_warehouse=qc)
