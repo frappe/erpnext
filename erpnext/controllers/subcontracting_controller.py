@@ -1216,6 +1216,21 @@ class SubcontractingController(StockController):
 		bom_item.conversion_factor = item_row.conversion_factor
 		if self.subcontract_data.order_doctype == "Subcontracting Inward Order":
 			bom_item.pop("rate")
+
+		if self.doctype == "Subcontracting Inward Order" and (
+			rm_row := next(
+				(
+					d
+					for d in self.get(self.raw_material_table)
+					if d.reference_name == item_row.name and d.rm_item_code == bom_item.rm_item_code
+				),
+				None,
+			)
+		):
+			# inward orders track each material once per finished good row
+			rm_row.required_qty = flt(rm_row.required_qty + qty, rm_row.precision("required_qty"))
+			return
+
 		rm_obj = self.append(self.raw_material_table, bom_item)
 		if rm_obj.get("qty"):
 			# Qty field not exists
