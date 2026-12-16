@@ -716,7 +716,7 @@ class TestSerialandBatchBundle(ERPNextTestSuite):
 		self.assertEqual([d.batch_no for d in bundle.entries], [batch_no] * 5)
 
 		with patch.object(frappe.db, "sql", wraps=frappe.db.sql) as queries:
-			BundleBatchStock(bundle).validate_batch_quantity()
+			BundleBatchStock(bundle).validate_future_batch_quantity()
 
 		batch_counts = [
 			list(call.args[1].values()).count(batch_no)
