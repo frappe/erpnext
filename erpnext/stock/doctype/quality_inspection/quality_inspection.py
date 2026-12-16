@@ -51,6 +51,7 @@ class QualityInspection(UnitReadingsMixin, Document):
 		letter_head: DF.Link | None
 		manual_inspection: DF.Check
 		naming_series: DF.Literal["MAT-QA-.YYYY.-"]
+		periodic_quality_check: DF.Link | None
 		quality_inspection_template: DF.Link | None
 		quality_trigger: DF.Link | None
 		readings: DF.Table[QualityInspectionReading]
@@ -142,13 +143,12 @@ class QualityInspection(UnitReadingsMixin, Document):
 		}
 
 	def validate(self):
-		self.validate_reference_permission()
-		self.set_inspection_basis_from_lot()
 		self.set_batch_from_lot()
 		# the reference must be resolved before the unit machinery runs: the
 		# quantity under inspection comes off the referenced row or lot
 		self.validate_item_belongs_to_reference()
 		self.set_child_row_reference()
+		self.set_inspection_source()
 
 		if self.inspection_basis == "Each Quantity":
 			# per-unit readings live in the unit readings table; rows lurking in
@@ -428,29 +428,36 @@ class QualityInspection(UnitReadingsMixin, Document):
 
 		return has_batch, has_no_batch
 
-	def set_inspection_basis_from_lot(self):
-		"""Prefill how the stock is inspected (Sample / Each Quantity).
+	def set_inspection_source(self):
+		"""Record which rule asked for the inspection, and propose its basis.
 
-		The Quality Control Lot, or the inspection point of the referenced row,
-		proposes the basis. A basis already on the document is the inspector's
-		choice and is left alone. A row-less reference gets Sample on purpose:
-		without a row there is no point to answer.
+		The Quality Trigger or Periodic Quality Check is the lasting record of why
+		an inspection was required: the triggers may change later. The lot knows
+		both. A document row asks its inspection point. A basis already on the
+		document is the inspector's choice and is left alone. Without a row there
+		is no point to answer, so the basis is Sample and no rule is recorded.
 		"""
-		from erpnext.stock.services.inspection_plan import get_row_inspection_basis
-
-		if self.inspection_basis:
-			return
+		from erpnext.stock.services.inspection_plan import get_row_inspection_source
 
 		if self.reference_type == "Quality Control Lot" and self.reference_name:
-			self.inspection_basis = (
-				frappe.db.get_value("Quality Control Lot", self.reference_name, "inspection_basis")
-				or "Sample"
+			source = frappe.db.get_value(
+				"Quality Control Lot",
+				self.reference_name,
+				["inspection_basis", "quality_trigger", "periodic_quality_check"],
+				as_dict=True,
 			)
 		elif self.reference_type and self.reference_name and self.child_row_reference:
+			if not (self.is_new() or self.has_value_changed("child_row_reference")):
+				return
 			reference = frappe.get_doc(self.reference_type, self.reference_name)
-			self.inspection_basis = get_row_inspection_basis(reference, self.child_row_reference)
+			source = get_row_inspection_source(reference, self.child_row_reference)
 		else:
-			self.inspection_basis = "Sample"
+			source = None
+
+		source = source or frappe._dict()
+		self.quality_trigger = source.quality_trigger
+		self.periodic_quality_check = source.periodic_quality_check
+		self.inspection_basis = self.inspection_basis or source.inspection_basis or "Sample"
 
 	def set_batch_from_lot(self):
 		"""The lot holds the batch; a lot-referenced inspection mirrors it."""

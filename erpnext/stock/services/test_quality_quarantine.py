@@ -307,6 +307,13 @@ class TestQualityQuarantine(ERPNextTestSuite):
 		self.assertEqual(lot.quality_trigger, trigger.name)
 		self.assertEqual(lot.inspection_template, template)
 
+		# the lot's inspection records the trigger that asked for it
+		inspection = frappe.new_doc("Quality Inspection")
+		inspection.update({"reference_type": "Quality Control Lot", "reference_name": lot.name})
+		inspection.set_inspection_source()
+		self.assertEqual(inspection.quality_trigger, trigger.name)
+		self.assertIsNone(inspection.periodic_quality_check)
+
 	def test_auto_created_tracking_reaches_the_lot(self):
 		# nothing typed, no manual bundle: serial numbers, the batch and the
 		# bundle are all auto-created from the item's series during submission,

@@ -495,16 +495,16 @@ class TestMakeInspectionButton(ERPNextTestSuite):
 		# no point on the row falls back to a sample inspection
 		self.assertEqual(offered[plain.name]["inspection_basis"], "Sample")
 
-	def test_inspection_basis_comes_from_the_rows_point(self):
+	def test_inspection_source_comes_from_the_rows_point(self):
 		from erpnext.stock.doctype.quality_inspection.quality_inspection import QualityInspection
 
 		item = make_test_item()
-		make_quality_trigger(
+		trigger = make_quality_trigger(
 			item_code=item.name, inspection_basis="Each Quantity", events=[receipt_event("Block")]
 		)
 		entry = draft_receipt(item.name)
 
-		def basis(**fields):
+		def source(**fields):
 			inspection = frappe.new_doc("Quality Inspection")
 			inspection.update(
 				{
@@ -514,12 +514,35 @@ class TestMakeInspectionButton(ERPNextTestSuite):
 					**fields,
 				}
 			)
-			QualityInspection.set_inspection_basis_from_lot(inspection)
-			return inspection.inspection_basis
+			QualityInspection.set_inspection_source(inspection)
+			return inspection.inspection_basis, inspection.quality_trigger
 
-		self.assertEqual(basis(child_row_reference=entry.items[0].name), "Each Quantity")
+		self.assertEqual(source(child_row_reference=entry.items[0].name), ("Each Quantity", trigger.name))
 		# without a row there is no point to answer, so a sample is the deliberate default
-		self.assertEqual(basis(), "Sample")
+		self.assertEqual(source(), ("Sample", None))
+
+	def test_hand_made_inspection_records_the_rows_trigger(self):
+		item = make_test_item()
+		trigger = make_quality_trigger(item_code=item.name, events=[receipt_event("Block")])
+		entry = draft_receipt(item.name)
+
+		# the row is bound on validate, then its point names the trigger
+		inspection = frappe.get_doc(
+			{
+				"doctype": "Quality Inspection",
+				"inspection_type": "Incoming",
+				"reference_type": "Stock Entry",
+				"reference_name": entry.name,
+				"item_code": item.name,
+				"sample_size": 1,
+				"manual_inspection": 1,
+				"status": "Accepted",
+				"report_date": nowdate(),
+				"inspected_by": frappe.session.user,
+			}
+		).insert(ignore_permissions=True)
+		self.assertEqual(inspection.child_row_reference, entry.items[0].name)
+		self.assertEqual(inspection.quality_trigger, trigger.name)
 
 
 def receipt_event(action):
