@@ -212,7 +212,7 @@ frappe.ui.form.on("Work Order", {
 		if (
 			frm.doc.__onload?.is_process_manufacturing &&
 			!frm.is_new() &&
-			!["Completed", "Cancelled", "Closed"].includes(frm.doc.status) &&
+			!["Cancelled", "Closed"].includes(frm.doc.status) &&
 			frappe.boot.page_info?.["plant-builder"]
 		) {
 			frm.add_custom_button(__("Open in Plant Builder"), () => {
