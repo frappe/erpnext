@@ -251,20 +251,9 @@ class QualityControlReleaseStockEntry(MaterialTransferStockEntry):
 		if allowed_serials is None:
 			return
 
-		row_serials = set()
-		if row.get("serial_no"):
-			from erpnext.stock.doctype.serial_no.serial_no import get_serial_nos
+		from erpnext.stock.services.quality_tracking import get_row_serial_numbers, get_serial_numbers
 
-			row_serials.update(get_serial_nos(row.serial_no))
-		if row.get("serial_and_batch_bundle"):
-			row_serials.update(
-				frappe.get_all(
-					"Serial and Batch Entry",
-					filters={"parent": row.serial_and_batch_bundle, "serial_no": ("is", "set")},
-					pluck="serial_no",
-				)
-			)
-
+		row_serials = get_row_serial_numbers(row)
 		if not row_serials:
 			frappe.throw(
 				_("Row #{0}: Specify the {1} serial numbers of Quality Control Lot {2}.").format(
@@ -273,7 +262,7 @@ class QualityControlReleaseStockEntry(MaterialTransferStockEntry):
 				title=_("Serial Numbers Missing"),
 			)
 
-		mismatched = row_serials - allowed_serials
+		mismatched = row_serials - set(get_serial_numbers(lot.item_code, allowed_serials))
 		if mismatched:
 			frappe.throw(
 				_(
@@ -281,7 +270,7 @@ class QualityControlReleaseStockEntry(MaterialTransferStockEntry):
 					"Control Lot {3} and cannot move to {4}."
 				).format(
 					row.idx,
-					", ".join(get_link_to_form("Serial No", serial) for serial in sorted(mismatched)),
+					", ".join(frappe.bold(serial) for serial in sorted(mismatched)),
 					_(verdict.lower()),
 					lot.name,
 					get_link_to_form("Warehouse", row.t_warehouse),

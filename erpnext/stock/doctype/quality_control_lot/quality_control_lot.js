@@ -57,7 +57,12 @@ frappe.ui.form.on("Quality Control Lot", {
 							? frappe.utils.get_form_link("Warehouse", row.warehouse, true)
 							: "";
 						return `<tr>
-							<td>${frappe.utils.get_form_link("Serial No", row.serial_no, true)}</td>
+							<td>${frappe.utils.get_form_link(
+								"Serial No",
+								row.serial_no,
+								true,
+								frappe.utils.escape_html(row.serial_number)
+							)}</td>
 							<td>${verdict}</td>
 							<td>${warehouse}</td>
 							<td><span class="indicator-pill ${state_colors[row.state] || "gray"}">${__(row.state)}</span></td>

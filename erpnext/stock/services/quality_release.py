@@ -18,6 +18,7 @@ from frappe.utils import cint, flt, get_link_to_form
 from erpnext.stock.doctype.quality_control_lot.quality_control_lot import get_rejected_outstanding_qty
 from erpnext.stock.doctype.quality_inspection.unit_readings import get_verdict_split
 from erpnext.stock.services.quality_quarantine import stamp_tracking_on_outward_row
+from erpnext.stock.services.quality_tracking import get_serial_names
 
 
 def process_inspection_result(doc, method=None):
@@ -78,7 +79,7 @@ def process_inspection_result(doc, method=None):
 
 	accepted_serials = None
 	if doc.get("unit_readings"):
-		accepted_serials = split.accepted_serials or None
+		accepted_serials = list(get_serial_names(lot.item_code, split.accepted_serials).values()) or None
 	elif _union_unit_serials(lot, "Rejected") | _union_unit_serials(lot, "Accepted"):
 		# a verdict-less remainder after per-unit tranches: release exactly the
 		# serials no verdict rejected and no other verdict claimed
@@ -388,7 +389,7 @@ def make_rejected_stock_transfer_for_lot(lot_name: str):
 
 
 def get_verdict_serials_by_lot(lot_names, status):
-	"""The serials each lot's submitted verdicts gave this status."""
+	"""The Serial No names each lot's submitted verdicts gave this status."""
 	inspections = frappe.get_all(
 		"Quality Inspection",
 		filters={
@@ -396,7 +397,7 @@ def get_verdict_serials_by_lot(lot_names, status):
 			"reference_name": ("in", list(lot_names)),
 			"docstatus": 1,
 		},
-		fields=["name", "reference_name", "inspection_basis", "manual_inspection", "status"],
+		fields=["name", "reference_name", "item_code", "inspection_basis", "manual_inspection", "status"],
 	)
 	readings = defaultdict(list)
 	if inspections:
@@ -412,12 +413,29 @@ def get_verdict_serials_by_lot(lot_names, status):
 		):
 			readings[entry.parent].append(entry)
 
-	serials = defaultdict(set)
+	numbers = defaultdict(set)
 	for inspection in inspections:
 		split = get_verdict_split(inspection, unit_readings=readings[inspection.name])
-		serials[inspection.reference_name].update(
+		numbers[(inspection.reference_name, inspection.item_code)].update(
 			split.accepted_serials if status == "Accepted" else split.rejected_serials
 		)
+	return _get_serial_names_by_lot(numbers)
+
+
+def _get_serial_names_by_lot(numbers):
+	"""Turn the physical numbers verdicts name, by (lot, item), into Serial No names by lot."""
+	numbers_by_item = defaultdict(set)
+	for (_lot_name, item_code), lot_numbers in numbers.items():
+		numbers_by_item[item_code].update(lot_numbers)
+	names_by_item = {
+		item_code: get_serial_names(item_code, list(item_numbers))
+		for item_code, item_numbers in numbers_by_item.items()
+	}
+
+	serials = defaultdict(set)
+	for (lot_name, item_code), lot_numbers in numbers.items():
+		names = names_by_item[item_code]
+		serials[lot_name].update(names[number] for number in lot_numbers if number in names)
 	return serials
 
 

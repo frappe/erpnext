@@ -167,7 +167,7 @@ class UnitReadingsMixin:
 		if repeated:
 			frappe.throw(
 				_("Serial number(s) {0} were already decided by an earlier inspection of this lot.").format(
-					", ".join(get_link_to_form("Serial No", serial) for serial in sorted(repeated))
+					", ".join(frappe.bold(serial) for serial in sorted(repeated))
 				),
 				title=_("Serials Already Decided"),
 			)
@@ -420,7 +420,7 @@ class UnitReadingsMixin:
 		row's serials. Only an unambiguous one-serial-per-unit match prefills.
 		"""
 		from erpnext.stock.services.quality_quarantine import get_lot_serial_members
-		from erpnext.stock.services.quality_tracking import get_row_serial_nos
+		from erpnext.stock.services.quality_tracking import get_row_serial_numbers
 
 		if not self.item_code or not frappe.get_cached_value("Item", self.item_code, "has_serial_no"):
 			return {}
@@ -442,15 +442,19 @@ class UnitReadingsMixin:
 				as_dict=True,
 			)
 			if lot and lot.source_document_type and lot.source_document:
-				for serial in get_lot_serial_members(lot):
-					info = frappe.db.get_value("Serial No", serial, ["warehouse", "batch_no"], as_dict=True)
-					if not info or info.warehouse != lot.quality_warehouse:
-						continue
+				serials = sorted(
+					serial.serial_no
+					for serial in frappe.get_all(
+						"Serial No",
+						filters={
+							"name": ("in", list(get_lot_serial_members(lot)) or [""]),
+							"warehouse": lot.quality_warehouse,
+						},
+						fields=["serial_no", "batch_no"],
+					)
 					# a per-batch lot covers only its own batch's serials
-					if lot.batch_no and info.batch_no and info.batch_no != lot.batch_no:
-						continue
-					serials.append(serial)
-				serials.sort()
+					if not (lot.batch_no and serial.batch_no and serial.batch_no != lot.batch_no)
+				)
 		elif self.child_row_reference:
 			child_doctype = (
 				"Stock Entry Detail"
@@ -461,43 +465,47 @@ class UnitReadingsMixin:
 
 			row = get_reference_row_tracking(child_doctype, self.child_row_reference)
 			if row:
-				serials = sorted(get_row_serial_nos(row))
+				serials = sorted(get_row_serial_numbers(row))
 
 		if len(serials) != cint(self.unit_quantity):
 			return {}
 		return {unit_no: serial for unit_no, serial in enumerate(serials, start=1)}
 
 	def validate_unit_serials_exist(self):
-		"""Unit serials must exist, unless the referenced row creates them on submit.
+		"""Unit serials must be the item's, unless the referenced row creates them on submit.
 
 		An inward row inspected before submission (Block / Warn) types serials
 		that exist nowhere else yet; its units may name them.
 		"""
+		from erpnext.stock.services.quality_tracking import get_serial_names
+
 		unit_serials = {entry.serial_no for entry in self.unit_readings if entry.serial_no}
 		if not unit_serials:
 			return
 
-		unborn = unit_serials - set(
-			frappe.get_all("Serial No", filters={"name": ("in", list(unit_serials))}, pluck="name")
-		)
+		unborn = unit_serials - set(get_serial_names(self.item_code, list(unit_serials)))
 		if unborn:
 			unborn -= self.get_referenced_row_serials()
 		if unborn:
 			frappe.throw(
-				_("Serial No {0} does not exist.").format(
-					", ".join(frappe.bold(serial) for serial in sorted(unborn))
+				_("Serial No {0} does not exist for Item {1}.").format(
+					", ".join(frappe.bold(serial) for serial in sorted(unborn)),
+					get_link_to_form("Item", self.item_code),
 				),
 				title=_("Serial No Not Found"),
 			)
 
 	def get_referenced_row_serials(self):
-		"""Serials the referenced transaction row carries, typed or bundled."""
+		"""Physical serial numbers the referenced transaction row carries, typed or bundled."""
 		if self.reference_type == "Quality Control Lot" or not self.child_row_reference:
 			return set()
 
-		from erpnext.stock.services.quality_tracking import get_reference_row_tracking, get_row_serial_nos
+		from erpnext.stock.services.quality_tracking import (
+			get_reference_row_tracking,
+			get_row_serial_numbers,
+		)
 
 		child_doctype = (
 			"Stock Entry Detail" if self.reference_type == "Stock Entry" else self.reference_type + " Item"
 		)
-		return get_row_serial_nos(get_reference_row_tracking(child_doctype, self.child_row_reference))
+		return get_row_serial_numbers(get_reference_row_tracking(child_doctype, self.child_row_reference))

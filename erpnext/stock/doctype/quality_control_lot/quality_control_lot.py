@@ -267,8 +267,8 @@ def get_serial_numbers(lot_name: str):
 	for serial in frappe.get_all(
 		"Serial No",
 		filters={"name": ("in", list(members))},
-		fields=["name", "warehouse", "batch_no"],
-		order_by="name",
+		fields=["name", "serial_no", "warehouse", "batch_no"],
+		order_by="serial_no",
 	):
 		# a per-batch lot covers only its own batch's serials
 		if lot.batch_no and serial.batch_no and serial.batch_no != lot.batch_no:
@@ -286,6 +286,7 @@ def get_serial_numbers(lot_name: str):
 		serials.append(
 			{
 				"serial_no": serial.name,
+				"serial_number": serial.serial_no,
 				"verdict": verdicts.get(serial.name),
 				"warehouse": serial.warehouse,
 				"state": state,
