@@ -594,12 +594,12 @@ class StockController(AccountsController):
 		return qty_map
 
 	def before_submit(self):
-		from erpnext.stock.services.inspection_plan import get_inspection_plan
+		from erpnext.stock.services.inspection_plan import make_inspection_plan
 		from erpnext.stock.services.quality_quarantine import apply_quarantine_routing
 
 		# routing a release would quarantine the released stock again
 		if not self.is_quality_control_release():
-			apply_quarantine_routing(self, get_inspection_plan(self))
+			apply_quarantine_routing(self, make_inspection_plan(self))
 
 	def is_quality_control_release(self):
 		return self.doctype == "Stock Entry" and self.get("purpose") == "Quality Control Release"
@@ -625,8 +625,6 @@ class StockController(AccountsController):
 
 		# an amended draft gets its store back first, so the plan sees it
 		validate_quality_warehouse_usage(self)
-		# validate runs before routing, so the plan sees the entered warehouses;
-		# routing and lot creation in this request read the same plan
 		plan = make_inspection_plan(self)
 		announce_quarantine(self, plan)
 		enforce_inspection_points(self, plan)
@@ -635,12 +633,12 @@ class StockController(AccountsController):
 	def process_quality_control(self):
 		"""On submit: inspected serials must agree with the rows, then inbound
 		movements into Quality warehouses mint their Quality Control Lots."""
-		from erpnext.stock.services.inspection_plan import get_inspection_plan
+		from erpnext.stock.services.inspection_plan import make_inspection_plan
 		from erpnext.stock.services.quality_quarantine import create_quality_control_lots
 		from erpnext.stock.services.quality_tracking import validate_inspected_serial_consistency
 
 		validate_inspected_serial_consistency(self)
-		create_quality_control_lots(self, get_inspection_plan(self))
+		create_quality_control_lots(self, make_inspection_plan(self))
 
 	def validate_quality_control_cancel(self):
 		"""Before cancel: a lot that already released or rejected stock refuses
