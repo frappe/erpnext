@@ -1549,7 +1549,8 @@ class TestPickList(FrappeTestCase):
 				[_dict(item_code=over_transferred), _dict(item_code=pending)]
 			)
 		}
-		self.assertEqual(holds, {over_transferred: 0, pending: 5})
+		# the over-transferred row holds nothing, so it is left out
+		self.assertEqual(holds, {pending: 5})
 
 		other_work_order = make_wo_order_test_record(
 			production_item=finished_good,
