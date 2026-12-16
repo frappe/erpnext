@@ -9,6 +9,10 @@ rejected-stock dispositions are built from the lot. Serial guards union across
 every verdict of the lot — never a rejected or undecided serial leaves.
 """
 
+from collections import defaultdict
+from itertools import groupby
+from operator import itemgetter
+
 import frappe
 from frappe import _
 from frappe.utils import cint, flt, get_link_to_form
@@ -400,26 +404,54 @@ def make_rejected_stock_transfer_for_lot(lot_name: str):
 	return entry
 
 
-def _submitted_inspections_of(lot):
-	return frappe.get_all(
-		"Quality Inspection",
-		filters={
-			"reference_type": "Quality Control Lot",
-			"reference_name": lot.name,
-			"docstatus": 1,
-		},
-		pluck="name",
-	)
+def get_verdict_serials_by_lot(lot_names, status):
+	"""The serials each lot's submitted verdicts gave this status, in one query."""
+	from erpnext.stock.doctype.quality_inspection.unit_readings import get_unit_serials_by_status
+
+	reading = frappe.qb.DocType("Quality Inspection Reading Entry")
+	inspection = frappe.qb.DocType("Quality Inspection")
+	entries = (
+		frappe.qb.from_(reading)
+		.join(inspection)
+		.on(reading.parent == inspection.name)
+		.select(inspection.reference_name, reading.parent, reading.unit_no, reading.serial_no, reading.status)
+		.where(
+			(inspection.reference_type == "Quality Control Lot")
+			& (inspection.reference_name.isin(list(lot_names)))
+			& (inspection.docstatus == 1)
+			& (reading.parenttype == "Quality Inspection")
+			& (reading.parentfield == "unit_readings")
+		)
+		.orderby(reading.parent)
+		.orderby(reading.idx)
+	).run(as_dict=True)
+
+	serials = defaultdict(set)
+	for (lot_name, _inspection), readings in groupby(entries, key=itemgetter("reference_name", "parent")):
+		serials[lot_name].update(get_unit_serials_by_status(list(readings), status))
+	return serials
 
 
 def _union_unit_serials(lot, status):
 	"""The serials every submitted verdict of the lot gave this status."""
-	serials = set()
-	for name in _submitted_inspections_of(lot):
-		inspection = frappe.get_doc("Quality Inspection", name)
-		if inspection.get("unit_readings"):
-			serials.update(inspection.get_unit_serials(status))
-	return serials
+	return get_verdict_serials_by_lot([lot.name], status)[lot.name]
+
+
+def get_serials_held_by_lot(lot, serials):
+	"""Those of the serials still in the lot's Quality warehouse and of its batch."""
+	if not serials:
+		return set()
+
+	held = frappe.get_all(
+		"Serial No",
+		filters={"name": ("in", list(serials)), "warehouse": lot.quality_warehouse},
+		fields=["name", "batch_no"],
+	)
+	return {
+		serial.name
+		for serial in held
+		if not (lot.batch_no and serial.batch_no and serial.batch_no != lot.batch_no)
+	}
 
 
 def _accepted_serials_awaiting_release(lot):
@@ -427,36 +459,19 @@ def _accepted_serials_awaiting_release(lot):
 	is fully decided — claimed by no per-unit verdict at all (a verdict-less
 	remainder), and still in the Quality Control warehouse. Never a rejected or
 	undecided serial."""
+	from erpnext.stock.services.quality_quarantine import get_lot_serial_members
+
 	allowed = _union_unit_serials(lot, "Accepted")
 	if lot.undecided_qty() <= 0:
 		# fully decided: serials no per-unit verdict claimed belong to a
 		# verdict-less remainder verdict (partial verdicts of serialized items
 		# must name their units, so nothing here is undecided)
-		from erpnext.stock.doctype.quality_control_lot.quality_control_lot import get_serial_numbers
+		allowed |= get_lot_serial_members(lot) - _union_unit_serials(lot, "Rejected")
 
-		claimed = allowed | _union_unit_serials(lot, "Rejected")
-		allowed = allowed | {
-			row["serial_no"] for row in get_serial_numbers(lot.name) if row["serial_no"] not in claimed
-		}
-
-	return (
-		sorted(
-			serial
-			for serial in allowed
-			if frappe.db.get_value("Serial No", serial, "warehouse") == lot.quality_warehouse
-		)
-		or None
-	)
+	return sorted(get_serials_held_by_lot(lot, allowed)) or None
 
 
 def _rejected_serials_awaiting_return(lot, outstanding):
 	"""The rejected units' serials that are still in the Quality Control warehouse."""
-	rejected = sorted(_union_unit_serials(lot, "Rejected"))
-	if not rejected:
-		return None
-	still_held = [
-		serial
-		for serial in rejected
-		if frappe.db.get_value("Serial No", serial, "warehouse") == lot.quality_warehouse
-	]
+	still_held = sorted(get_serials_held_by_lot(lot, _union_unit_serials(lot, "Rejected")))
 	return still_held[: int(outstanding)] or None

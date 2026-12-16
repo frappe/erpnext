@@ -18,6 +18,21 @@ from erpnext.stock.doctype.quality_inspection_template.quality_inspection_templa
 )
 
 
+def get_unit_serials_by_status(unit_readings, status):
+	"""Serials of one inspection's units whose roll-up matches the status."""
+	rejected_units = {entry.unit_no for entry in unit_readings if entry.status == "Rejected"}
+	serial_by_unit = {}
+	for entry in unit_readings:
+		if entry.serial_no:
+			serial_by_unit.setdefault(entry.unit_no, entry.serial_no)
+
+	if status == "Accepted":
+		units = set(serial_by_unit) - rejected_units
+	else:
+		units = set(serial_by_unit) & rejected_units
+	return sorted(serial_by_unit[unit] for unit in units)
+
+
 class UnitReadingsMixin:
 	def set_status_from_unit_readings(self):
 		"""The per-unit roll-up decides the verdict unless the inspector overrides."""
@@ -264,17 +279,7 @@ class UnitReadingsMixin:
 		A unit is rejected if any of its readings rejected. Units without a
 		recorded serial are skipped — quantity accounting covers them.
 		"""
-		rejected_units = {entry.unit_no for entry in self.unit_readings if entry.status == "Rejected"}
-		serial_by_unit = {}
-		for entry in self.unit_readings:
-			if entry.serial_no:
-				serial_by_unit.setdefault(entry.unit_no, entry.serial_no)
-
-		if status == "Accepted":
-			units = set(serial_by_unit) - rejected_units
-		else:
-			units = set(serial_by_unit) & rejected_units
-		return sorted(serial_by_unit[unit] for unit in units)
+		return get_unit_serials_by_status(self.unit_readings, status)
 
 	def validate_unit_readings_complete(self):
 		"""An Each Quantity inspection means every unit was actually inspected.
