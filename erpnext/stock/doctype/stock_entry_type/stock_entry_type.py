@@ -179,7 +179,7 @@ class ManufactureEntry:
 		return min(flt(self.for_quantity) / for_quantity, 1)
 
 	def parse_available_serial_batches(self, item_dict, available_serial_batches):
-		key = (item_dict.item_code, item_dict.s_warehouse)
+		key = (item_dict.item_code, item_dict.from_warehouse)
 		if key not in available_serial_batches:
 			return [], {}
 
@@ -218,7 +218,7 @@ class ManufactureEntry:
 			sabb = SerialBatchCreation(
 				{
 					"item_code": item_dict.item_code,
-					"warehouse": item_dict.s_warehouse,
+					"warehouse": item_dict.from_warehouse,
 					"posting_datetime": get_combine_datetime(
 						self.stock_entry.posting_date, self.stock_entry.posting_time
 					),
@@ -287,18 +287,15 @@ class ManufactureEntry:
 
 			_avl_dict = available_serial_batches[key]
 
-<<<<<<< HEAD
 			sabb_data = frappe.get_all(
 				"Serial and Batch Entry",
 				filters={"parent": row.serial_and_batch_bundle},
 				fields=["serial_no", "batch_no", "qty"],
+				order_by="idx",
 			)
 			for entry in sabb_data:
-=======
-			for entry in entries_by_bundle.get(row.serial_and_batch_bundle, []):
 				# Bundles record outward quantities from the source, including transfers into WIP.
 				qty = -flt(entry.qty) if transfer_to_wip else flt(entry.qty)
->>>>>>> abf6607 (fix(stock): read transferred serial and batch bundles from s_warehouse)
 				if entry.serial_no:
 					_avl_dict.serial_nos[entry.serial_no] += qty
 				if entry.batch_no:
@@ -365,24 +362,4 @@ class ManufactureEntry:
 			"is_finished_item": 1,
 		}
 
-<<<<<<< HEAD
 		self.stock_entry.add_to_stock_entry_detail({self.production_item: args}, bom_no=self.bom_no)
-=======
-		self.stock_entry.append("items", args)
-
-
-def get_entries_by_bundle(bundles):
-	entries_by_bundle = {}
-	if not bundles:
-		return entries_by_bundle
-
-	for entry in frappe.get_all(
-		"Serial and Batch Entry",
-		filters={"parent": ("in", bundles)},
-		fields=["parent", "serial_no", "batch_no", "qty"],
-		order_by="idx",
-	):
-		entries_by_bundle.setdefault(entry.parent, []).append(entry)
-
-	return entries_by_bundle
->>>>>>> abf6607 (fix(stock): read transferred serial and batch bundles from s_warehouse)
