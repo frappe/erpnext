@@ -7,12 +7,14 @@ from unittest.mock import patch
 
 import frappe
 from frappe.handler import run_doc_method
+from frappe.utils import add_to_date, get_datetime
 
 from erpnext.accounts.doctype.accounting_dimension.test_accounting_dimension import (
 	create_dimension,
 	disable_dimension,
 )
 from erpnext.accounts.doctype.pos_closing_entry.pos_closing_entry import (
+	get_session_invoices,
 	make_closing_entry_from_opening,
 )
 from erpnext.accounts.doctype.pos_invoice.pos_invoice import make_sales_return
@@ -680,6 +682,26 @@ class TestPOSClosingEntry(unittest.TestCase):
 		self.assertIn("and 1 more", message)
 		self.assertEqual(sum(name in message for name in late_sales), 10)
 
+	def test_session_invoices_are_those_posted_within_the_session(self):
+		make_stock_entry(target="_Test Warehouse - _TC", qty=4, basic_rate=100)
+		test_user, pos_profile = init_user_and_profile()
+		opening_entry = create_opening_entry(pos_profile, test_user.name)
+		sales = [make_paid_pos_invoice([("Cash", 90)]) for _ in range(4)]
+		earlier_sale, last_sale, first_sale, later_sale = sales
+
+		end = add_to_date(get_datetime(opening_entry.period_start_date), hours=-1).replace(microsecond=0)
+		start = add_to_date(end, hours=-1)
+		set_posting_datetime(earlier_sale, add_to_date(start, seconds=-1))
+		set_posting_datetime(last_sale, end)
+		set_posting_datetime(first_sale, start)
+		set_posting_datetime(later_sale, add_to_date(end, seconds=1))
+
+		names = {sale.name for sale in sales}
+		session_invoices = get_session_invoices(start, end, pos_profile.name, test_user.name)
+		self.assertEqual(
+			[d.name for d in session_invoices if d.name in names], [first_sale.name, last_sale.name]
+		)
+
 
 MERGE_LOG_CLASS = "erpnext.accounts.doctype.pos_invoice_merge_log.pos_invoice_merge_log.POSInvoiceMergeLog"
 
@@ -737,6 +759,13 @@ def make_paid_pos_invoice(payments, **args):
 	pos_invoice.save()
 	pos_invoice.submit()
 	return pos_invoice
+
+
+def set_posting_datetime(invoice, posting_datetime):
+	invoice.db_set(
+		{"posting_date": posting_datetime.date(), "posting_time": posting_datetime.time()},
+		update_modified=False,
+	)
 
 
 def make_customers(count):
