@@ -466,6 +466,52 @@ class TestAccount(FrappeTestCase):
 		self.assertRaisesRegex(frappe.ValidationError, closing_voucher.name, account.save)
 		closing_voucher.cancel()
 
+	@change_settings("Accounts Settings", {"use_legacy_controller_for_pcv": 1})
+	def test_move_account_with_closed_entries_that_net_to_zero(self):
+		from erpnext.accounts.doctype.journal_entry.test_journal_entry import make_journal_entry
+		from erpnext.accounts.doctype.period_closing_voucher.test_period_closing_voucher import (
+			create_company,
+			create_cost_center,
+		)
+
+		company = create_company()
+		cost_center = create_cost_center("Test Cost Center 1")
+		ledger = create_account(
+			account_name="Zero Balance Ledger", parent_account="Current Assets - TPC", company=company
+		)
+		for debit_account, credit_account in ((ledger, "Cash - TPC"), ("Cash - TPC", ledger)):
+			make_journal_entry(
+				debit_account, credit_account, 500, cost_center, "2021-03-15", company=company, submit=True
+			)
+		closing_voucher = make_period_closing_voucher(company, "2021-12-31", cost_center)
+
+		account = frappe.get_doc("Account", ledger)
+		account.parent_account = "Indirect Income - TPC"
+		account.save()
+		self.assertEqual(frappe.db.get_value("Account", ledger, "report_type"), "Profit and Loss")
+		closing_voucher.cancel()
+
+	@change_settings("Accounts Settings", {"use_legacy_controller_for_pcv": 1})
+	def test_move_account_while_period_closing_failed(self):
+		from erpnext.accounts.doctype.period_closing_voucher.test_period_closing_voucher import (
+			create_company,
+			create_cost_center,
+		)
+
+		company = create_company()
+		cost_center = create_cost_center("Test Cost Center 1")
+		ledger = create_account(
+			account_name="Failed Closing Ledger", parent_account="Current Assets - TPC", company=company
+		)
+		closing_voucher = make_period_closing_voucher(company, "2021-12-31", cost_center)
+		closing_voucher.db_set("gle_processing_status", "Failed")
+
+		account = frappe.get_doc("Account", ledger)
+		account.parent_account = "Indirect Income - TPC"
+		self.assertRaisesRegex(frappe.ValidationError, "GL Entry Processing Status", account.save)
+		closing_voucher.db_set("gle_processing_status", "Completed")
+		closing_voucher.cancel()
+
 	def test_company_of_account_cannot_be_changed(self):
 		from erpnext.accounts.doctype.journal_entry.test_journal_entry import make_journal_entry
 
