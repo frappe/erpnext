@@ -2986,21 +2986,9 @@ class TestPurchaseInvoice(FrappeTestCase, StockTestMixin):
 			parent_account="Temporary Accounts - _TC",
 		)
 
-<<<<<<< HEAD
 		create_accounting_dimension(company="_Test Company", offsetting_account="Offsetting - _TC")
-=======
-		dim = frappe.get_doc("Accounting Dimension", "Branch")
-		dim.append(
-			"dimension_defaults",
-			{
-				"company": "_Test Company",
-				"reference_document": "Branch",
-				"automatically_post_balancing_accounting_entry": 1,
-				"offsetting_account": "Offsetting - _TC",
-			},
-		)
-		dim.save()
->>>>>>> 831cd71 (test: post balancing entries in accounting dimension offset tests)
+		self.addCleanup(disable_dimension)
+		self.addCleanup(clear_dimension_defaults, "Branch")
 
 		branch1 = frappe.new_doc("Branch")
 		branch1.branch = "Location 1"
@@ -3040,8 +3028,6 @@ class TestPurchaseInvoice(FrappeTestCase, StockTestMixin):
 			voucher_type="Purchase Invoice",
 			additional_columns=["branch"],
 		)
-		clear_dimension_defaults("Branch")
-		disable_dimension()
 
 	def test_offsetting_entries_swap_transaction_currency_amounts(self):
 		pi, branch1, branch2 = self.make_branch_offset_invoice(
