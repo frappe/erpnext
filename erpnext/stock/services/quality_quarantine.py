@@ -43,7 +43,7 @@ def get_lot_serial_members(lot) -> set[str]:
 	members = set()
 	for child_doctype in child_doctypes:
 		for row in frappe.get_all(
-			child_doctype, filters=filters, fields=["serial_no", "serial_and_batch_bundle"]
+			child_doctype, filters=filters, fields=["item_code", "serial_no", "serial_and_batch_bundle"]
 		):
 			members.update(get_row_serial_nos(row))
 	return members
@@ -194,10 +194,13 @@ def stamp_tracking_on_outward_row(
 	"""Stamp batch / serial identity on a generated outward row, honouring Stock Settings.
 
 	With use_serial_batch_fields enabled the legacy fields carry the (single)
-	batch or the serial list; otherwise a Serial and Batch Bundle is created for
-	the outward leg. Serial-tracked rows without an explicit list auto-pick.
+	batch or the serials' physical numbers; otherwise a Serial and Batch Bundle is
+	created for the outward leg. Serial-tracked rows without an explicit list
+	auto-pick. ``serial_nos`` are Serial No names.
 	"""
 	from frappe.utils import cint
+
+	from erpnext.stock.services.quality_tracking import get_serial_numbers
 
 	if not batch_no and not serial_nos:
 		has_serial_no = frappe.get_cached_value("Item", item_code, "has_serial_no")
@@ -209,7 +212,7 @@ def stamp_tracking_on_outward_row(
 		if batch_no:
 			row["batch_no"] = batch_no
 		if serial_nos:
-			row["serial_no"] = "\n".join(serial_nos)
+			row["serial_no"] = "\n".join(get_serial_numbers(item_code, serial_nos))
 		return row
 
 	from erpnext.stock.serial_batch_bundle import SerialBatchCreation

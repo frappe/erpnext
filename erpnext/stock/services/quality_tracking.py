@@ -8,6 +8,7 @@ from frappe import _
 from frappe.utils import flt, get_link_to_form
 
 from erpnext.stock.doctype.quality_inspection.unit_readings import get_verdict_split
+from erpnext.stock.serial_batch_identity import SerialBatchIdentity
 
 
 def get_reference_row_tracking(child_doctype, row_name):
@@ -19,25 +20,60 @@ def get_reference_row_tracking(child_doctype, row_name):
 	]
 	if not fields:
 		return frappe._dict()
-	return frappe.db.get_value(child_doctype, row_name, fields, as_dict=True) or frappe._dict()
+	return (
+		frappe.db.get_value(child_doctype, row_name, ["item_code", *fields], as_dict=True) or frappe._dict()
+	)
+
+
+def get_serial_names(item_code, numbers):
+	"""Serial No names of the item's physical serial numbers, by number.
+
+	Numbers not on record yet (typed on an inward row before submission) are left out.
+	"""
+	numbers = [number for number in numbers if number and number.strip()]
+	if not numbers:
+		return {}
+	records = SerialBatchIdentity("Serial No").get_records(item_code, numbers, ["name", "serial_no"])
+	names = {record.serial_no.lower(): record.name for record in records}
+	return {number: names[number.strip().lower()] for number in numbers if number.strip().lower() in names}
+
+
+def get_serial_numbers(item_code, names):
+	"""Physical serial numbers of the item's Serial No names, in their order."""
+	return SerialBatchIdentity("Serial No").get_numbers(item_code, list(names))
 
 
 def get_row_serial_nos(row):
-	"""The serial numbers a transaction row carries (legacy field or bundle)."""
+	"""The Serial No names a transaction row carries (serial field or bundle).
+
+	The row's serial field holds physical numbers; those not on record yet are left out.
+	"""
 	from erpnext.stock.doctype.serial_no.serial_no import get_serial_nos
 
-	serials = set()
+	serials = set(get_bundle_serial_nos(row))
 	if row.get("serial_no"):
-		serials.update(get_serial_nos(row.get("serial_no")))
-	if row.get("serial_and_batch_bundle"):
-		serials.update(
-			frappe.get_all(
-				"Serial and Batch Entry",
-				filters={"parent": row.get("serial_and_batch_bundle"), "serial_no": ("is", "set")},
-				pluck="serial_no",
-			)
-		)
+		serials.update(get_serial_names(row.get("item_code"), get_serial_nos(row.get("serial_no"))).values())
 	return serials
+
+
+def get_row_serial_numbers(row):
+	"""The physical serial numbers a transaction row carries, typed or bundled."""
+	from erpnext.stock.doctype.serial_no.serial_no import get_serial_nos
+
+	numbers = set(get_serial_nos(row.get("serial_no") or ""))
+	if bundled := get_bundle_serial_nos(row):
+		numbers.update(get_serial_numbers(row.get("item_code"), bundled))
+	return numbers
+
+
+def get_bundle_serial_nos(row):
+	if not row.get("serial_and_batch_bundle"):
+		return []
+	return frappe.get_all(
+		"Serial and Batch Entry",
+		filters={"parent": row.get("serial_and_batch_bundle"), "serial_no": ("is", "set")},
+		pluck="serial_no",
+	)
 
 
 def get_row_batch_nos(row):
@@ -94,9 +130,12 @@ def validate_inspected_serial_consistency(doc, method=None):
 		# inward documents materialise serials/bundles during submission via
 		# direct writes — the in-memory row may be stale, the database is not
 		db_row = frappe.db.get_value(
-			child_doctype, row.name, ["serial_no", "serial_and_batch_bundle", "batch_no"], as_dict=True
+			child_doctype,
+			row.name,
+			["item_code", "serial_no", "serial_and_batch_bundle", "batch_no"],
+			as_dict=True,
 		)
-		row_serials = get_row_serial_nos(row) or (get_row_serial_nos(db_row) if db_row else set())
+		row_serials = get_row_serial_numbers(row) or (get_row_serial_numbers(db_row) if db_row else set())
 		row_batches = get_row_batch_nos(row) or (get_row_batch_nos(db_row) if db_row else set())
 
 		for inspection in inspections:
@@ -245,7 +284,7 @@ def row_inspections(doc, row):
 
 
 def _inspection_serials(inspection):
-	"""The serials a verdict names — sampled on the document or per unit."""
+	"""The physical serial numbers a verdict names — sampled on the document or per unit."""
 	from erpnext.stock.doctype.serial_no.serial_no import get_serial_nos
 
 	serials = set(get_serial_nos(inspection.serial_no or ""))

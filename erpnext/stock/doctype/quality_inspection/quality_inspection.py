@@ -106,7 +106,7 @@ class QualityInspection(UnitReadingsMixin, Document):
 		from erpnext.stock.services.quality_tracking import (
 			get_reference_row_tracking,
 			get_row_batch_nos,
-			get_row_serial_nos,
+			get_row_serial_numbers,
 		)
 
 		child_doctype = (
@@ -115,7 +115,7 @@ class QualityInspection(UnitReadingsMixin, Document):
 		row = get_reference_row_tracking(child_doctype, self.child_row_reference)
 		if not get_row_batch_nos(row):
 			self.batch_no = None
-		if not get_row_serial_nos(row):
+		if not get_row_serial_numbers(row):
 			self.serial_no = None
 
 	@frappe.whitelist()
@@ -130,7 +130,7 @@ class QualityInspection(UnitReadingsMixin, Document):
 		from erpnext.stock.services.quality_tracking import (
 			get_reference_row_tracking,
 			get_row_batch_nos,
-			get_row_serial_nos,
+			get_row_serial_numbers,
 		)
 
 		child_doctype = (
@@ -139,7 +139,7 @@ class QualityInspection(UnitReadingsMixin, Document):
 		row = get_reference_row_tracking(child_doctype, self.child_row_reference)
 		return {
 			"has_batch": bool(get_row_batch_nos(row)),
-			"has_serials": bool(get_row_serial_nos(row)),
+			"has_serials": bool(get_row_serial_numbers(row)),
 		}
 
 	def validate(self):
@@ -481,7 +481,7 @@ class QualityInspection(UnitReadingsMixin, Document):
 		if self.reference_type != "Quality Control Lot":
 			from erpnext.stock.services.quality_tracking import (
 				get_reference_row_tracking,
-				get_row_serial_nos,
+				get_row_serial_numbers,
 			)
 
 			if not self.child_row_reference:
@@ -491,7 +491,9 @@ class QualityInspection(UnitReadingsMixin, Document):
 				if self.reference_type == "Stock Entry"
 				else self.reference_type + " Item"
 			)
-			if not get_row_serial_nos(get_reference_row_tracking(child_doctype, self.child_row_reference)):
+			if not get_row_serial_numbers(
+				get_reference_row_tracking(child_doctype, self.child_row_reference)
+			):
 				return
 
 		named = (self.serial_no or "").strip() or any(entry.serial_no for entry in self.get("unit_readings"))
@@ -506,24 +508,31 @@ class QualityInspection(UnitReadingsMixin, Document):
 
 	@frappe.whitelist()
 	def validate_serial_nos(self):
-		"""The recorded serials must be real and the item's; they set the sample size.
+		"""The recorded physical serial numbers must be the item's; they set the sample size.
 
 		Each Quantity inspections record serials per unit in the unit readings,
 		so the document-level field is cleared there.
 		"""
 		from erpnext.stock.doctype.serial_no.serial_no import get_serial_nos
+		from erpnext.stock.serial_batch_identity import SerialBatchIdentity
 
 		if self.inspection_basis == "Each Quantity":
 			self.serial_no = None
 			return
 
-		if not self.serial_no:
+		if not self.serial_no or not self.item_code:
 			return
 
 		serial_nos = get_serial_nos(self.serial_no)
-		incoming = self._referenced_row_typed_serials()
+		records = {
+			record.serial_no.lower(): record
+			for record in SerialBatchIdentity("Serial No").get_records(
+				self.item_code, serial_nos, ["serial_no", "batch_no"]
+			)
+		}
+		incoming = self.get_referenced_row_serials()
 		for serial in serial_nos:
-			info = frappe.db.get_value("Serial No", serial, ["item_code", "batch_no"], as_dict=True)
+			info = records.get(serial.lower())
 			if not info:
 				if serial in incoming:
 					# inward documents create their serials at submission; a serial
@@ -533,13 +542,9 @@ class QualityInspection(UnitReadingsMixin, Document):
 					# custody precedes stock identity: the supplier's printed
 					# serials exist on paper only until a receipt creates them
 					continue
-				frappe.throw(_("Serial No {0} does not exist.").format(frappe.bold(serial)))
-			if info.item_code != self.item_code:
 				frappe.throw(
-					_("Serial No {0} belongs to item {1}, not {2}.").format(
-						get_link_to_form("Serial No", serial),
-						get_link_to_form("Item", info.item_code),
-						get_link_to_form("Item", self.item_code),
+					_("Serial No {0} does not exist for Item {1}.").format(
+						frappe.bold(serial), get_link_to_form("Item", self.item_code)
 					)
 				)
 			# both-tracked items: the serial's own batch is the truth the named
@@ -547,7 +552,7 @@ class QualityInspection(UnitReadingsMixin, Document):
 			if self.batch_no and info.batch_no and info.batch_no != self.batch_no:
 				frappe.throw(
 					_("Serial No {0} belongs to batch {1}, not {2}.").format(
-						get_link_to_form("Serial No", serial),
+						frappe.bold(serial),
 						get_link_to_form("Batch", info.batch_no),
 						get_link_to_form("Batch", self.batch_no),
 					),
@@ -556,21 +561,6 @@ class QualityInspection(UnitReadingsMixin, Document):
 
 		if serial_nos:
 			self.sample_size = len(serial_nos)
-
-	def _referenced_row_typed_serials(self):
-		"""Serials typed on the referenced row — acceptable before they exist."""
-		from erpnext.stock.doctype.serial_no.serial_no import get_serial_nos
-
-		if not self.child_row_reference or self.reference_type == "Quality Control Lot":
-			return set()
-
-		child_doctype = (
-			"Stock Entry Detail" if self.reference_type == "Stock Entry" else self.reference_type + " Item"
-		)
-		from erpnext.stock.services.quality_tracking import get_reference_row_tracking
-
-		typed = get_reference_row_tracking(child_doctype, self.child_row_reference).get("serial_no")
-		return set(get_serial_nos(typed or ""))
 
 	def validate_sample_size(self):
 		"""A Sample inspection of zero units is a verdict about nothing.
@@ -663,7 +653,7 @@ class QualityInspection(UnitReadingsMixin, Document):
 		Serial Nos and the per-unit serials alike.
 		"""
 		from erpnext.stock.doctype.serial_no.serial_no import get_serial_nos
-		from erpnext.stock.services.quality_tracking import get_row_serial_nos
+		from erpnext.stock.services.quality_tracking import get_row_serial_numbers, get_serial_names
 
 		inspected = set(get_serial_nos(self.serial_no)) if (self.serial_no or "").strip() else set()
 		inspected.update(entry.serial_no for entry in self.get("unit_readings") if entry.serial_no)
@@ -687,9 +677,10 @@ class QualityInspection(UnitReadingsMixin, Document):
 			)
 
 			members = get_lot_serial_members(lot)
+			names = get_serial_names(lot.item_code, list(inspected))
 
 			if members:
-				missing = inspected - members
+				missing = {serial for serial in inspected if names.get(serial) not in members}
 				if missing:
 					frappe.throw(
 						_(
@@ -703,11 +694,14 @@ class QualityInspection(UnitReadingsMixin, Document):
 						title=_("Inspected Serials Mismatch"),
 					)
 			else:
-				strangers = [
-					serial
-					for serial in sorted(inspected)
-					if frappe.db.get_value("Serial No", serial, "warehouse") != lot.quality_warehouse
-				]
+				held = set(
+					frappe.get_all(
+						"Serial No",
+						filters={"name": ("in", list(names.values())), "warehouse": lot.quality_warehouse},
+						pluck="name",
+					)
+				)
+				strangers = [serial for serial in sorted(inspected) if names.get(serial) not in held]
 				if strangers:
 					frappe.throw(
 						_(
@@ -734,7 +728,7 @@ class QualityInspection(UnitReadingsMixin, Document):
 		if not row:
 			return
 
-		row_serials = get_row_serial_nos(row)
+		row_serials = get_row_serial_numbers(row)
 		if not row_serials:
 			return
 

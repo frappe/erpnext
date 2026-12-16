@@ -29,7 +29,13 @@ from erpnext.stock.services.quality_release import (
 	_rejected_serials_awaiting_return,
 	get_verdict_serials_by_lot,
 )
-from erpnext.stock.services.quality_tracking import get_row_batch_nos, get_row_batch_qty, get_row_serial_nos
+from erpnext.stock.services.quality_tracking import (
+	get_row_batch_nos,
+	get_row_batch_qty,
+	get_row_serial_nos,
+	get_serial_names,
+	get_serial_numbers,
+)
 from erpnext.stock.services.quality_warehouse import is_quality_warehouse
 
 RETURN_DOCTYPES = ("Purchase Receipt", "Purchase Invoice", "Subcontracting Receipt")
@@ -160,6 +166,7 @@ def _get_row_tracking(row):
 	"""The row's serial and batch identity, including a bundle stamped only on
 	the database row during submission."""
 	tracking = frappe._dict(
+		item_code=row.item_code,
 		serial_no=row.get("serial_no"),
 		batch_no=row.get("batch_no"),
 		serial_and_batch_bundle=row.get("serial_and_batch_bundle"),
@@ -186,7 +193,7 @@ def _validate_return_serials(row, stray_serial_nos):
 			_(
 				"Row #{0}: Serial No {1} is not rejected stock of this receipt awaiting return. Accepted "
 				"or undecided units leave quarantine through a Quality Control Release."
-			).format(row.idx, ", ".join(sorted(stray_serial_nos))),
+			).format(row.idx, ", ".join(sorted(get_serial_numbers(row.item_code, stray_serial_nos)))),
 			title=_("Serial Not Awaiting Return"),
 		)
 
@@ -214,7 +221,7 @@ def _book_return_allocation(doc, row, portion):
 				"quality_control_lot": lot.name,
 				"qty": allocated,
 				"batch_no": lot.batch_no,
-				"serial_no": "\n".join(sorted(portion.serial_nos))
+				"serial_no": "\n".join(sorted(get_serial_numbers(row.item_code, portion.serial_nos)))
 				if portion.serial_nos
 				else row.get("serial_no"),
 			}
@@ -536,7 +543,7 @@ def _prefill_rejections_from_row_inspection(return_doc, row, inspection_name):
 	if row.meta.has_field("received_qty"):
 		row.received_qty = -outstanding
 
-	rejected_serials = split.rejected_serials
+	rejected_serials = list(get_serial_names(row.item_code, split.rejected_serials).values())
 	if rejected_serials:
 		rejected_serials = frappe.get_all(
 			"Serial No",
