@@ -92,10 +92,11 @@ def get_reference_point(doc, row_name):
 
 
 def get_row_inspection_source(doc, row_name):
-	"""The rule that asks for an inspection of this row, and the basis it proposes.
+	"""The rule that asks for an inspection of this row, the basis it proposes
+	and the direction of the stock it inspects.
 
-	A row in a Quality Control Warehouse takes both from its lot. Any other row
-	takes them from its point. Without a point: Sample and no rule."""
+	A row in a Quality Control Warehouse takes them from its lot: inbound. Any
+	other row takes them from its point. Without a point: Sample and no rule."""
 	if _in_quality_warehouse(doc, row_name):
 		lot = frappe.db.get_value(
 			"Quality Control Lot",
@@ -108,14 +109,27 @@ def get_row_inspection_source(doc, row_name):
 			as_dict=True,
 		)
 		if lot:
-			return frappe._dict(lot, inspection_basis=lot.inspection_basis or "Sample")
+			return frappe._dict(lot, inspection_basis=lot.inspection_basis or "Sample", direction=INBOUND)
 
 	point = get_reference_point(doc, row_name)
 	return frappe._dict(
 		inspection_basis=point.inspection_basis if point else "Sample",
 		quality_trigger=point.quality_trigger if point else None,
 		periodic_quality_check=None,
+		direction=get_row_direction(doc, row_name, point),
 	)
+
+
+def get_row_direction(doc, row_name, point):
+	"""The way the row moves stock. A row moving both ways takes its point's direction."""
+	directions = {
+		direction
+		for row, direction, warehouse in movements_of(doc)
+		if row_name and row.get("name") == row_name
+	}
+	if len(directions) == 1:
+		return directions.pop()
+	return point.direction if point else None
 
 
 def _in_quality_warehouse(doc, row_name):
