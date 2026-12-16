@@ -598,7 +598,6 @@ class StatusService:
 				.where(
 					(work_order.production_plan_item == self.doc.production_plan_item)
 					& (work_order.docstatus == 1)
-					& (work_order.status != "Closed")
 				)
 			).run()[0][0]
 		)
