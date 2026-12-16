@@ -24,10 +24,10 @@ def make_qc_store(qc_warehouse):
 	return make_warehouse(f"{qc_warehouse.removesuffix(' - _TC')} Store", quality_warehouse=qc_warehouse)
 
 
-def make_quarantine_item(store, document_type="Stock Entry", uoms=None):
+def make_quarantine_item(store, document_type="Stock Entry", uoms=None, stock_uom="Nos"):
 	"""An item whose Quarantine trigger, filtered on the store, routes its
 	receipts into the store's Quality Control warehouse on submit."""
-	item = make_item(properties={"is_stock_item": 1}, uoms=uoms)
+	item = make_item(properties={"is_stock_item": 1, "stock_uom": stock_uom}, uoms=uoms)
 	event = {"document_type": document_type, "action": "Quarantine"}
 	if document_type == "Stock Entry":
 		event.update({"stock_entry_type": "Material Receipt", "direction": "Inbound"})
@@ -439,6 +439,30 @@ class TestQualityQuarantine(ERPNextTestSuite):
 			}
 		)
 		self.assertRaisesRegex(frappe.ValidationError, "await release", release.insert)
+
+	@ERPNextTestSuite.change_settings("Stock Settings", {"disable_automatic_quality_control_release": 1})
+	def test_release_rows_summing_to_the_awaiting_qty_pass(self):
+		qc = make_qc_warehouse("_Test QC Fraction WH")
+		store = make_qc_store(qc)
+		item = make_quarantine_item(store, stock_uom="Kg")
+		receipt = make_stock_entry(
+			item_code=item, qty=2.3, to_warehouse=store, purpose="Material Receipt", rate=100
+		)
+		lot = quality_control_lots_for(receipt.name)[0].name
+		submit_inspection_for_lot(lot, status="Accepted", manual_inspection=1)
+
+		# 2.1 + 0.2 sums to 2.3000000000000003 unrounded
+		release = frappe.new_doc("Stock Entry")
+		release.purpose = "Quality Control Release"
+		release.stock_entry_type = "Quality Control Release"
+		release.company = "_Test Company"
+		release.quality_control_lot = lot
+		for qty in (2.1, 0.2):
+			release.append("items", {"item_code": item, "qty": qty, "s_warehouse": qc, "t_warehouse": store})
+		release.insert()
+		release.submit()
+
+		self.assertEqual(frappe.db.get_value("Quality Control Lot", lot, "status"), "Released")
 
 	def test_manual_release_built_from_the_lot(self):
 		from erpnext.stock.services.quality_release import make_release_for_lot
