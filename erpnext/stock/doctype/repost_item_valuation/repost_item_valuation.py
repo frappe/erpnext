@@ -5,7 +5,6 @@ import json
 
 import frappe
 from frappe import _
-from frappe.desk.form.load import get_attachments
 from frappe.exceptions import QueryDeadlockError, QueryTimeoutError
 from frappe.model.document import Document
 from frappe.query_builder import Tuple
@@ -349,9 +348,8 @@ class RepostItemValuation(Document):
 			self.db_set("status", self.status)
 
 	def clear_attachment(self):
-		if attachments := get_attachments(self.doctype, self.name):
-			attachment = attachments[0]
-			frappe.delete_doc("File", attachment.name, ignore_permissions=True)
+		for file_name in get_reposting_data_file_names(self.name):
+			frappe.delete_doc("File", file_name, ignore_permissions=True)
 
 		if self.reposting_data_file:
 			self.db_set("reposting_data_file", None)
@@ -654,10 +652,20 @@ def repost(doc):
 
 
 def remove_attached_file(docname):
-	if file_name := frappe.db.get_value(
-		"File", {"attached_to_name": docname, "attached_to_doctype": "Repost Item Valuation"}, "name"
-	):
+	for file_name in get_reposting_data_file_names(docname):
 		frappe.delete_doc("File", file_name, ignore_permissions=True, delete_permanently=True, force=True)
+
+
+def get_reposting_data_file_names(docname):
+	return frappe.get_all(
+		"File",
+		filters={
+			"attached_to_doctype": "Repost Item Valuation",
+			"attached_to_name": docname,
+			"attached_to_field": "reposting_data_file",
+		},
+		pluck="name",
+	)
 
 
 def repost_sl_entries(doc):
@@ -781,7 +789,8 @@ def repost_entries():
 		doc = frappe.get_doc("Repost Item Valuation", row.name)
 		if doc.status in ("Queued", "In Progress"):
 			repost(doc)
-			doc.deduplicate_similar_repost()
+			if doc.status == "Completed":
+				doc.deduplicate_similar_repost()
 
 	riv_entries = get_repost_item_valuation_entries()
 	if riv_entries:

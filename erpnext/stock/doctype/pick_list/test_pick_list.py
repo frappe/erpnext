@@ -3736,6 +3736,51 @@ class TestPickList(FrappeTestCase):
 		pick_list = create_pick_list(new_order.name)
 		self.assertEqual(sum(row.stock_qty for row in pick_list.locations), 10)
 
+	def test_settled_material_request_releases_the_stock_its_pick_list_holds(self):
+		from erpnext.stock.doctype.material_request.material_request import (
+			create_pick_list as create_pick_list_from_request,
+		)
+		from erpnext.stock.doctype.material_request.material_request import (
+			make_stock_entry as make_stock_entry_from_request,
+		)
+		from erpnext.stock.doctype.material_request.test_material_request import make_material_request
+
+		warehouse = "_Test Warehouse - _TC"
+		item = make_item(properties={"is_stock_item": 1}).name
+		make_stock_entry(item=item, to_warehouse=warehouse, qty=50, basic_rate=100)
+		stopped_request, transferred_request = (
+			make_material_request(
+				material_request_type="Material Transfer",
+				item_code=item,
+				qty=20,
+				uom="Nos",
+				from_warehouse=warehouse,
+				warehouse="_Test Warehouse 1 - _TC",
+			)
+			for _ in range(2)
+		)
+		for request in (stopped_request, transferred_request):
+			create_pick_list_from_request(request.name).insert().submit()
+
+		new_order = make_sales_order(item_code=item, warehouse=warehouse, qty=30, rate=100)
+
+		def get_free_qty():
+			locations = create_pick_list(new_order.name).locations
+			return sum(row.stock_qty for row in locations if row.warehouse == warehouse)
+
+		stopped_request.reload()
+		stopped_request.update_status("Stopped")
+		self.assertEqual(get_free_qty(), 30)
+
+		# a transfer made without the pick list settles the request too
+		make_stock_entry_from_request(transferred_request.name).insert().submit()
+		self.assertEqual(get_free_qty(), 30)
+
+		# unstopping holds the stock again
+		stopped_request.reload()
+		stopped_request.update_status("Submitted")
+		self.assertEqual(get_free_qty(), 10)
+
 	def test_delivery_note_leaves_out_unselected_bundles_and_rows_without_order(self):
 		warehouse = "_Test Warehouse - _TC"
 		item = make_item(properties={"is_stock_item": 1}).name

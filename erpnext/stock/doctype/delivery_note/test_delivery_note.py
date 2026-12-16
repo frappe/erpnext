@@ -150,6 +150,14 @@ class TestDeliveryNote(FrappeTestCase):
 				billed_amount + dn.base_grand_total * remaining_qty / 2,
 			)
 
+	def test_return_currency_must_match_original(self):
+		make_stock_entry(item_code="_Test Item", target="_Test Warehouse - _TC", qty=1, basic_rate=100)
+		dn = create_delivery_note(qty=1, rate=100)
+
+		dn_return = make_sales_return(dn.name)
+		dn_return.currency = "USD"
+		self.assertRaisesRegex(frappe.ValidationError, "Currency must be same as", dn_return.insert)
+
 	def test_customer_outstanding_excludes_returned_delivery_qty(self):
 		make_stock_entry(item_code="_Test Item", target="_Test Warehouse - _TC", qty=4, basic_rate=100)
 		outstanding = get_customer_outstanding("_Test Customer", "_Test Company", True)
@@ -2074,6 +2082,41 @@ class TestDeliveryNote(FrappeTestCase):
 		self.assertEqual(
 			get_batches_from_bundle(dn.items[1].serial_and_batch_bundle), {first_batch: -2, second_batch: -3}
 		)
+
+	@change_settings(
+		"Stock Settings",
+		{"use_serial_batch_fields": 1, "auto_create_serial_and_batch_bundle_for_outward": 1},
+	)
+	def test_sales_return_of_serial_batch_item_delivered_with_only_batch_no(self):
+		item = make_item(
+			properties={
+				"is_stock_item": 1,
+				"has_serial_no": 1,
+				"serial_no_series": "TRSB-.#####",
+				"has_batch_no": 1,
+				"create_new_batch": 1,
+				"batch_number_series": "TRSBB-.#####",
+			}
+		).name
+		receipt = make_stock_entry(item_code=item, target="_Test Warehouse - _TC", qty=5, basic_rate=100)
+		batch = get_batch_from_bundle(receipt.items[0].serial_and_batch_bundle)
+
+		dn = create_delivery_note(item_code=item, qty=3, batch_no=batch, use_serial_batch_fields=1)
+		delivered = get_serial_nos_from_bundle(dn.items[0].serial_and_batch_bundle)
+		self.assertFalse(dn.items[0].serial_no)
+
+		first_return = make_sales_return(dn.name)
+		first_return.items[0].qty = -1
+		first_return.submit()
+		second_return = make_sales_return(dn.name)
+		second_return.submit()
+
+		first_serial_nos = get_serial_nos_from_bundle(first_return.items[0].serial_and_batch_bundle)
+		second_serial_nos = get_serial_nos_from_bundle(second_return.items[0].serial_and_batch_bundle)
+		self.assertEqual(second_return.items[0].qty, -2)
+		self.assertEqual(sorted(first_serial_nos + second_serial_nos), sorted(delivered))
+		self.assertEqual(get_batch_from_bundle(second_return.items[0].serial_and_batch_bundle), batch)
+		self.assertEqual(frappe.db.count("Serial No", {"item_code": item}), 5)
 
 	@change_settings(
 		"Stock Settings",

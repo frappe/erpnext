@@ -14,6 +14,7 @@ from frappe.permissions import get_user_permissions, has_user_permission
 from frappe.query_builder.functions import Abs, Coalesce, CombineDatetime, Sum
 from frappe.utils import (
 	cint,
+	create_batch,
 	cstr,
 	flt,
 	format_datetime,
@@ -393,12 +394,10 @@ class SerialandBatchBundle(Document):
 		available_serial_nos = get_available_serial_nos(kwargs)
 		for data in available_serial_nos:
 			if data.serial_no in serial_nos:
-				self.throw_error_message(
-					_("Serial No {0} is already present in the warehouse {1}.").format(
-						bold(data.serial_no), bold(data.warehouse)
-					),
-					SerialNoDuplicateError,
-				)
+				self.throw_duplicate_serial_no(data.serial_no, data.warehouse)
+
+		if self.docstatus == 1:
+			self.validate_serial_nos_in_same_row(serial_nos)
 
 		if (
 			self.voucher_type == "Stock Entry"
@@ -423,6 +422,43 @@ class SerialandBatchBundle(Document):
 							"Serial Nos {0} are already Delivered. You cannot use them again in Manufacture / Repack entry."
 						).format(bold(", ".join(serial_nos)))
 					)
+
+	def validate_serial_nos_in_same_row(self, serial_nos):
+		"""Check the row's other inward bundles (e.g. accepted and rejected), which the ledger check skips."""
+		if not serial_nos:
+			return
+
+		bundle = frappe.qb.DocType("Serial and Batch Bundle")
+		entry = frappe.qb.DocType("Serial and Batch Entry")
+		data = (
+			frappe.qb.from_(entry)
+			.inner_join(bundle)
+			.on(entry.parent == bundle.name)
+			.select(entry.serial_no, bundle.warehouse)
+			.where(
+				(bundle.voucher_type == self.voucher_type)
+				& (bundle.voucher_no == self.voucher_no)
+				& (bundle.voucher_detail_no == self.voucher_detail_no)
+				& (bundle.name != self.name)
+				& (bundle.type_of_transaction == "Inward")
+				& (bundle.docstatus == 1)
+				& (bundle.is_cancelled == 0)
+				& (entry.serial_no.isin(serial_nos))
+			)
+			.limit(1)
+			.run(as_dict=True)
+		)
+
+		if data:
+			self.throw_duplicate_serial_no(data[0].serial_no, data[0].warehouse)
+
+	def throw_duplicate_serial_no(self, serial_no, warehouse):
+		self.throw_error_message(
+			_("Serial No {0} is already present in the warehouse {1}.").format(
+				bold(serial_no), bold(warehouse)
+			),
+			SerialNoDuplicateError,
+		)
 
 	def throw_error_message(self, message, exception=frappe.ValidationError):
 		frappe.throw(message, exception, title=_("Error"))
@@ -802,6 +838,7 @@ class SerialandBatchBundle(Document):
 
 		val_method = get_valuation_method(self.item_code)
 
+		changed_entries = []
 		for d in self.entries:
 			available_qty = 0
 
@@ -843,13 +880,9 @@ class SerialandBatchBundle(Document):
 			d.stock_value_difference = flt(d.qty) * flt(d.incoming_rate)
 
 			if save:
-				d.db_set(
-					{
-						"incoming_rate": d.incoming_rate,
-						"stock_value_difference": d.stock_value_difference,
-						"stock_queue": d.get("stock_queue"),
-					}
-				)
+				changed_entries.append(d)
+
+		save_entry_rates(changed_entries)
 
 	def validate_negative_batch(self, batch_no, available_qty):
 		if available_qty < 0 and not self.is_stock_reco_for_valuation_adjustment(available_qty):
@@ -997,6 +1030,7 @@ class SerialandBatchBundle(Document):
 
 		entry_rates = self.get_transfer_rates() or self.get_subcontracting_return_rates()
 		precision = frappe.get_precision("Serial and Batch Entry", "incoming_rate")
+		changed_entries = []
 		for d in self.entries:
 			is_queue_valued = valuation_method in ("FIFO", "LIFO") and d.batch_no in batches
 
@@ -1025,13 +1059,9 @@ class SerialandBatchBundle(Document):
 				d.stock_queue = json.dumps(stock_queue)
 
 			if save:
-				d.db_set(
-					{
-						"incoming_rate": d.incoming_rate,
-						"stock_value_difference": d.stock_value_difference,
-						"stock_queue": d.get("stock_queue"),
-					}
-				)
+				changed_entries.append(d)
+
+		save_entry_rates(changed_entries)
 
 	def set_serial_and_batch_values(self, parent, row, qty_field=None):
 		self.validate_not_linked_to_another_draft(parent, row)
@@ -4116,6 +4146,35 @@ def get_stock_reco_details(voucher_detail_no):
 		],
 		as_dict=True,
 	)
+
+
+def save_entry_rates(entries):
+	entry = frappe.qb.DocType("Serial and Batch Entry")
+	modified, modified_by = now(), frappe.session.user
+
+	for (incoming_rate, stock_value_difference, stock_queue), names in group_by_rate(entries).items():
+		for batch in create_batch(names, 1000):
+			(
+				frappe.qb.update(entry)
+				.set(entry.incoming_rate, incoming_rate)
+				.set(entry.stock_value_difference, stock_value_difference)
+				.set(entry.stock_queue, stock_queue)
+				.set(entry.modified, modified)
+				.set(entry.modified_by, modified_by)
+				.where(entry.name.isin(batch))
+			).run()
+
+	for d in entries:
+		d.modified, d.modified_by = modified, modified_by
+
+
+def group_by_rate(entries):
+	groups = defaultdict(list)
+	for d in entries:
+		if d.name:
+			groups[(d.incoming_rate, d.stock_value_difference, d.get("stock_queue"))].append(d.name)
+
+	return groups
 
 
 def on_doctype_update():

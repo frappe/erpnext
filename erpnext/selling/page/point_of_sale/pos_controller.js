@@ -18,7 +18,8 @@ erpnext.PointOfSale.Controller = class {
 				// assuming only one opening voucher is available for the current user
 				this.prepare_app_defaults(r.message[0]);
 			} else {
-				this.create_opening_voucher();
+				// the user may have left the POS while the checks above were running
+				if (frappe.get_route_str() === "point-of-sale") this.create_opening_voucher();
 			}
 		});
 	}
@@ -108,6 +109,13 @@ erpnext.PointOfSale.Controller = class {
 				dialog.hide();
 			},
 			primary_action_label: __("Submit"),
+			// the dialog stays static so it is not closed by accident, but the user can leave the POS
+			secondary_action_label: __("Go Back"),
+			secondary_action: () => {
+				dialog.hide();
+				if (frappe.get_prev_route().length) window.history.back();
+				else frappe.set_route("selling");
+			},
 		});
 		dialog.show();
 		const pos_profile_query = () => {
@@ -126,9 +134,7 @@ erpnext.PointOfSale.Controller = class {
 		this.item_stock_map = {};
 		this.settings = {};
 
-		frappe.db.get_value("Stock Settings", undefined, "allow_negative_stock").then(({ message }) => {
-			this.allow_negative_stock = flt(message.allow_negative_stock) || false;
-		});
+		this.allow_negative_stock = cint(frappe.boot.sysdefaults.allow_negative_stock);
 
 		frappe.call({
 			method: "erpnext.selling.page.point_of_sale.point_of_sale.get_pos_profile_data",
@@ -292,7 +298,7 @@ erpnext.PointOfSale.Controller = class {
 		voucher.user = frappe.session.user;
 		voucher.company = this.frm.doc.company;
 		voucher.pos_opening_entry = this.pos_opening;
-		voucher.period_end_date = frappe.datetime.now_datetime();
+		voucher.period_end_date = frappe.datetime.system_datetime();
 		voucher.posting_date = frappe.datetime.now_date();
 		voucher.posting_time = frappe.datetime.now_time();
 		frappe.set_route("Form", "POS Closing Entry", voucher.name);

@@ -119,7 +119,7 @@ class StockLedgerEntry(Document):
 		available_qty = self.get_available_qty_after_prev_transaction(dimensions)
 
 		diff = flt(available_qty + flt(self.actual_qty), flt_precision)  # qty after current transaction
-		if diff < 0 and abs(diff) > 0.0001:
+		if diff < 0:
 			self.throw_validation_error(diff, dimensions)
 
 		if not self.flags.defer_future_dimension_check:
@@ -142,7 +142,7 @@ class StockLedgerEntry(Document):
 	def validate_future_inventory_dimension_balance(self, balance, dimensions, precision):
 		for actual_qty in self.get_future_dimension_qty(dimensions):
 			balance = flt(balance + flt(actual_qty), precision)
-			if balance < 0 and abs(balance) > 0.0001:
+			if balance < 0:
 				self.throw_validation_error(balance, dimensions)
 
 	def get_available_qty_after_prev_transaction(self, dimensions, include_same_time=False):

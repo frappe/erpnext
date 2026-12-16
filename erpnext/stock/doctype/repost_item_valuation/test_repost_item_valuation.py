@@ -8,6 +8,7 @@ import frappe
 from frappe.tests.utils import FrappeTestCase, change_settings
 from frappe.utils import add_days, add_to_date, flt, get_datetime, now, nowdate, today
 
+from erpnext.accounts import utils as accounts_utils
 from erpnext.accounts.doctype.accounting_period.accounting_period import ClosedAccountingPeriod
 from erpnext.accounts.doctype.accounting_period.test_accounting_period import create_accounting_period
 from erpnext.accounts.doctype.sales_invoice.test_sales_invoice import create_sales_invoice
@@ -92,14 +93,16 @@ class TestRepostItemValuation(FrappeTestCase, StockTestMixin):
 				msg=f"Exepcted false from : {case}",
 			)
 
-	def make_queued_item_repost(self, item_code, posting_date, warehouse="_Test Warehouse - _TC"):
+	def make_queued_item_repost(
+		self, item_code, posting_date, warehouse="_Test Warehouse - _TC", company="_Test Company"
+	):
 		repost = frappe.new_doc("Repost Item Valuation")
 		repost.update(
 			{
 				"based_on": "Item and Warehouse",
 				"item_code": item_code,
 				"warehouse": warehouse,
-				"company": "_Test Company",
+				"company": company,
 				"posting_date": posting_date,
 				"posting_time": "00:00:00",
 			}
@@ -108,6 +111,38 @@ class TestRepostItemValuation(FrappeTestCase, StockTestMixin):
 		repost.submit()
 		self.addCleanup(frappe.db.delete, "Repost Item Valuation", repost.name)
 		return repost
+
+	def test_later_repost_is_skipped_only_after_a_completed_repost(self):
+		from erpnext.stock.doctype.repost_item_valuation import repost_item_valuation as riv_module
+
+		for repost_status, later_repost_status in (
+			("Failed", "Queued"),
+			("In Progress", "Queued"),
+			("Completed", "Skipped"),
+		):
+			with self.subTest(repost_status=repost_status):
+				item_code = make_item(properties={"is_stock_item": 1}).name
+				running = self.make_queued_item_repost(item_code, add_days(today(), -10))
+				later = self.make_queued_item_repost(item_code, add_days(today(), -5))
+
+				with (
+					patch.object(riv_module, "in_configured_timeslot", return_value=True),
+					patch.object(
+						riv_module,
+						"get_repost_item_valuation_entries",
+						return_value=[frappe._dict(name=running.name)],
+					),
+					patch.object(
+						riv_module,
+						"repost",
+						side_effect=lambda doc, status=repost_status: doc.set_status(status),
+					),
+				):
+					riv_module.repost_entries()
+
+				self.assertEqual(
+					frappe.db.get_value("Repost Item Valuation", later.name, "status"), later_repost_status
+				)
 
 	def test_missing_or_corrupt_reposting_data_file_fails_loudly(self):
 		import gzip
@@ -461,9 +496,6 @@ class TestRepostItemValuation(FrappeTestCase, StockTestMixin):
 		utils.GL_REPOSTING_CHUNK = 1
 		self.addCleanup(setattr, utils, "GL_REPOSTING_CHUNK", orig_chunk_size)
 
-		doc = frappe.new_doc("Repost Item Valuation")
-		doc.db_set = MagicMock()
-
 		vouchers = []
 		company = "_Test Company with perpetual inventory"
 		posting_date = today()
@@ -471,6 +503,9 @@ class TestRepostItemValuation(FrappeTestCase, StockTestMixin):
 		for _ in range(3):
 			se = make_stock_entry(company=company, qty=1, rate=2, target="Stores - TCP1")
 			vouchers.append((se.doctype, se.name))
+
+		doc = self.make_queued_item_repost(se.items[0].item_code, posting_date, "Stores - TCP1", company)
+		doc.db_set = MagicMock(wraps=doc.db_set)
 
 		repost_gle_for_stock_vouchers(stock_vouchers=vouchers, posting_date=posting_date, repost_doc=doc)
 		self.assertIn(call("gl_reposting_index", 1), doc.db_set.mock_calls)
@@ -480,6 +515,50 @@ class TestRepostItemValuation(FrappeTestCase, StockTestMixin):
 		repost_gle_for_stock_vouchers(stock_vouchers=vouchers, posting_date=posting_date, repost_doc=doc)
 
 		self.assertNotIn(call("gl_reposting_index", 1), doc.db_set.mock_calls)
+
+	@patch.object(accounts_utils, "GL_REPOSTING_CHUNK", 1)
+	def test_resumed_gl_repost_keeps_its_voucher_list(self):
+		company = "_Test Company with perpetual inventory"
+		item_code = self.make_item().name
+		receipts = [
+			make_stock_entry(item_code=item_code, company=company, qty=1, rate=10, target="Stores - TCP1")
+			for _ in range(3)
+		]
+		vouchers = [(receipt.doctype, receipt.name) for receipt in receipts]
+		repost = self.make_queued_item_repost(item_code, today(), "Stores - TCP1", company)
+
+		get_voucherwise_gl_entries = accounts_utils.get_voucherwise_gl_entries
+		chunks = []
+
+		def stop_after_first_chunk(*args, **kwargs):
+			chunks.append(args)
+			if len(chunks) > 1:
+				raise frappe.QueryTimeoutError
+			return get_voucherwise_gl_entries(*args, **kwargs)
+
+		with patch.object(accounts_utils, "get_voucherwise_gl_entries", side_effect=stop_after_first_chunk):
+			self.assertRaises(
+				frappe.QueryTimeoutError,
+				repost_gle_for_stock_vouchers,
+				vouchers,
+				today(),
+				company,
+				repost_doc=repost,
+			)
+
+		with patch.dict(frappe.flags, {"dont_execute_stock_reposts": True}):
+			receipts[0].cancel()
+		self.addCleanup(frappe.db.delete, "Repost Item Valuation", {"voucher_no": receipts[0].name})
+
+		frappe.db.delete("GL Entry", {"voucher_type": "Stock Entry", "voucher_no": receipts[1].name})
+
+		repost.reload()
+		self.assertEqual(repost.gl_reposting_index, 1)
+		repost_gle_for_stock_vouchers(vouchers, today(), company, repost_doc=repost)
+
+		self.assertTrue(
+			frappe.db.exists("GL Entry", {"voucher_type": "Stock Entry", "voucher_no": receipts[1].name})
+		)
 
 	def test_gl_repost_leaves_a_cancelled_voucher_alone(self):
 		company = "_Test Company with perpetual inventory"
@@ -1398,3 +1477,57 @@ class TestRepostItemValuation(FrappeTestCase, StockTestMixin):
 						"name",
 					)
 				)
+
+	def test_rolled_back_checkpoint_keeps_the_saved_reposting_data(self):
+		from erpnext.stock.doctype.repost_item_valuation.repost_item_valuation import remove_attached_file
+		from erpnext.stock.stock_ledger import get_reposting_data
+
+		item_code = make_item(properties={"is_stock_item": 1}).name
+		repost = self.make_queued_item_repost(item_code, add_days(today(), -5))
+		item_wh = (item_code, "_Test Warehouse - _TC")
+
+		def save_checkpoint(vouchers, resume_from):
+			stock_ledger.update_args_in_repost_item_valuation(
+				repost, 0, [], set(vouchers), {item_wh: {"posting_datetime": resume_from}}
+			)
+
+		def get_saved_resume_point():
+			repost.reload()
+			data = get_reposting_data(repost.reposting_data_file)
+			return data.item_wh_wise_last_posted_sle[str(item_wh)]["posting_datetime"]
+
+		save_checkpoint([("Stock Entry", "Steel Sheet Receipt")], "2026-01-01 00:00:00")
+		frappe.db.savepoint("checkpoint")
+		save_checkpoint([("Stock Entry", "Steel Sheet Issue")], "2026-02-01 00:00:00")
+		frappe.db.rollback(save_point="checkpoint")
+
+		self.assertEqual(get_saved_resume_point(), "2026-01-01 00:00:00")
+		self.assertEqual(
+			get_reposting_data(repost.reposting_data_file).repost_affected_transaction,
+			[["Stock Entry", "Steel Sheet Receipt"]],
+		)
+
+		save_checkpoint([("Stock Entry", "Steel Sheet Issue")], "2026-03-01 00:00:00")
+
+		self.assertEqual(get_saved_resume_point(), "2026-03-01 00:00:00")
+		data_files = {
+			"attached_to_doctype": repost.doctype,
+			"attached_to_name": repost.name,
+			"attached_to_field": "reposting_data_file",
+		}
+		self.assertEqual(frappe.db.count("File", data_files), 2)
+
+		user_file = frappe.get_doc(
+			{
+				"doctype": "File",
+				"file_name": "repost-notes.txt",
+				"attached_to_doctype": repost.doctype,
+				"attached_to_name": repost.name,
+				"content": "Steel Sheet count checked",
+				"is_private": 1,
+			}
+		).insert()
+
+		remove_attached_file(repost.name)
+		self.assertEqual(frappe.db.count("File", data_files), 0)
+		self.assertTrue(frappe.db.exists("File", user_file.name))

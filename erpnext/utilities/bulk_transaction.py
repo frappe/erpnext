@@ -222,6 +222,7 @@ def create_log(doc_name, e, from_doctype, to_doctype, status, log_date=None, res
 
 
 def show_job_status(fail_count, deserialized_data_count, to_doctype):
+	# runs in a background job: without realtime, the message never reaches the user
 	if not fail_count:
 		frappe.msgprint(
 			_("Creation of <b><a href='/app/{0}'>{1}(s)</a></b> successful").format(
@@ -229,6 +230,7 @@ def show_job_status(fail_count, deserialized_data_count, to_doctype):
 			),
 			title="Successful",
 			indicator="green",
+			realtime=True,
 		)
 	elif fail_count != 0 and fail_count < deserialized_data_count:
 		frappe.msgprint(
@@ -238,6 +240,7 @@ def show_job_status(fail_count, deserialized_data_count, to_doctype):
 			).format(to_doctype),
 			title="Partially successful",
 			indicator="orange",
+			realtime=True,
 		)
 	else:
 		frappe.msgprint(
@@ -247,4 +250,5 @@ def show_job_status(fail_count, deserialized_data_count, to_doctype):
 			).format(to_doctype),
 			title="Failed",
 			indicator="red",
+			realtime=True,
 		)

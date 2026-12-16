@@ -5,6 +5,7 @@ import copy
 import gc
 import gzip
 import json
+import os
 from collections import deque
 from datetime import datetime
 from heapq import heappop, heappush, nsmallest
@@ -35,6 +36,7 @@ from erpnext.stock.doctype.bin.bin import update_qty as update_bin_qty
 from erpnext.stock.doctype.inventory_dimension.inventory_dimension import get_inventory_dimensions
 from erpnext.stock.doctype.serial_and_batch_bundle.serial_and_batch_bundle import (
 	get_auto_batch_nos,
+	save_entry_rates,
 )
 from erpnext.stock.doctype.stock_reservation_entry.stock_reservation_entry import (
 	get_sre_reserved_batch_nos_details,
@@ -472,15 +474,11 @@ def update_args_in_repost_item_valuation(
 	pending_item_wh=None,
 	item_wh_reposted_till=None,
 ):
-	file_name = ""
 	if not item_wh_wise_last_posted_sle:
 		item_wh_wise_last_posted_sle = {}
 
-	if doc.reposting_data_file:
-		file_name = get_reposting_file_name(doc.doctype, doc.name)
-		# frappe.delete_doc("File", file_name, ignore_permissions=True, delete_permanently=True)
-
-	doc.reposting_data_file = create_json_gz_file(
+	doc.reposting_data_file = write_reposting_data_file(
+		doc,
 		{
 			"repost_affected_transaction": repost_affected_transaction,
 			"item_wh_wise_last_posted_sle": {str(k): v for k, v in item_wh_wise_last_posted_sle.items()}
@@ -489,8 +487,6 @@ def update_args_in_repost_item_valuation(
 			"pending_item_wh": list(pending_item_wh or []),
 			"repost_started_at": doc.flags.repost_started_at,
 		},
-		doc,
-		file_name,
 	)
 
 	doc.db_set(
@@ -518,37 +514,46 @@ def update_args_in_repost_item_valuation(
 	)
 
 
-def get_reposting_file_name(dt, dn):
-	return frappe.db.get_value(
-		"File",
-		{
-			"attached_to_doctype": dt,
-			"attached_to_name": dn,
-			"attached_to_field": "reposting_data_file",
-		},
-		"name",
+def get_spare_reposting_file_name(doc):
+	file = frappe.qb.DocType("File")
+	query = (
+		frappe.qb.from_(file)
+		.select(file.name)
+		.where(
+			(file.attached_to_doctype == doc.doctype)
+			& (file.attached_to_name == doc.name)
+			& (file.attached_to_field == "reposting_data_file")
+		)
+		.limit(1)
 	)
 
+	if doc.reposting_data_file:
+		query = query.where(file.file_url != doc.reposting_data_file)
 
-def create_json_gz_file(data, doc, file_name=None) -> str:
-	encoded_content = frappe.safe_encode(frappe.as_json(data))
-	compressed_content = gzip.compress(encoded_content)
+	file_names = query.run(pluck=True)
+	return file_names[0] if file_names else None
 
+
+def write_reposting_data_file(doc, data) -> str:
+	data["checkpoint"] = frappe.generate_hash()
+	compressed_content = gzip.compress(frappe.safe_encode(frappe.as_json(data)))
+
+	file_name = get_spare_reposting_file_name(doc)
 	if not file_name:
 		return create_file(doc, compressed_content)
-	else:
-		file_doc = frappe.get_doc("File", file_name)
-		if "/frappe_s3_attachment." in file_doc.file_url:
-			file_doc.delete()
-			return create_file(doc, compressed_content)
 
-		path = file_doc.get_full_path()
+	file_doc = frappe.get_doc("File", file_name)
+	if "/frappe_s3_attachment." in file_doc.file_url:
+		file_doc.delete()
+		return create_file(doc, compressed_content)
 
-		# nosemgrep: frappe-semgrep-rules.rules.security.frappe-security-file-traversal -- path comes from a File document or upload
-		with open(path, "wb") as f:
-			f.write(compressed_content)
+	# nosemgrep: frappe-semgrep-rules.rules.security.frappe-security-file-traversal -- path comes from a File document or upload
+	with open(file_doc.get_full_path(), "wb") as f:
+		f.write(compressed_content)
+		f.flush()
+		os.fsync(f.fileno())
 
-		return doc.reposting_data_file
+	return file_doc.file_url
 
 
 def create_file(doc, compressed_content):
@@ -662,6 +667,21 @@ def get_reposting_data(file_path) -> dict:
 		)
 
 	return parse_json(data)
+
+
+def get_saved_gl_reposting_vouchers(doc) -> list[tuple[str, str]]:
+	if not doc or not doc.reposting_data_file:
+		return []
+
+	vouchers = get_reposting_data(doc.reposting_data_file).get("gl_reposting_vouchers") or []
+	return [tuple(voucher) for voucher in vouchers]
+
+
+def save_gl_reposting_vouchers(doc, vouchers):
+	data = get_reposting_data(doc.reposting_data_file) if doc.reposting_data_file else {}
+	data["gl_reposting_vouchers"] = vouchers
+	doc.reposting_data_file = write_reposting_data_file(doc, data)
+	doc.db_set("reposting_data_file", doc.reposting_data_file)
 
 
 def get_current_index(doc=None):
@@ -1707,11 +1727,7 @@ class update_entries_after:
 		)
 		diff = flt(diff, self.flt_precision)  # respect system precision
 
-		diff_threshold = 0.0001
-		if self.flt_precision > 4:
-			diff_threshold = 10 ** (-1 * self.flt_precision)
-
-		if diff < 0 and abs(diff) > diff_threshold:
+		if diff < 0:
 			# negative stock!
 			exc = sle.copy().update({"diff": diff})
 			self.exceptions.setdefault(sle.warehouse, []).append(exc)
@@ -1778,9 +1794,11 @@ class update_entries_after:
 
 	def update_bundle_rate(self, bundle, rate):
 		"""Write the rate onto the bundle, so later withdrawals of its serials and batches take the same value."""
-		for entry in bundle.entries:
-			if entry.incoming_rate != rate:
-				entry.db_set({"incoming_rate": rate, "stock_value_difference": flt(entry.qty) * rate})
+		changed = [entry for entry in bundle.entries if entry.incoming_rate != rate]
+		for entry in changed:
+			entry.incoming_rate, entry.stock_value_difference = rate, flt(entry.qty) * rate
+
+		save_entry_rates(changed)
 
 		bundle.calculate_qty_and_amount(save=True)
 
@@ -3229,7 +3247,7 @@ def is_negative_with_precision(neg_sle, is_batch=False):
 	precision = cint(frappe.db.get_default("float_precision")) or 2
 	qty_deficit = flt(neg_sle[0][field], precision)
 
-	return qty_deficit < 0 and abs(qty_deficit) > 0.0001
+	return qty_deficit < 0
 
 
 def get_future_sle_with_negative_qty(sle_args):
@@ -3316,7 +3334,7 @@ def validate_reserved_stock(kwargs):
 	balance_qty = _get_stock_balance(kwargs.item_code, kwargs.warehouse)
 
 	diff = flt(balance_qty - kwargs.get("reserved_stock", 0), precision)
-	if diff < 0 and abs(diff) > 0.0001:
+	if diff < 0:
 		msg = _("{0} units of {1} needed in {2} on {3} {4} to complete this transaction.").format(
 			abs(diff),
 			frappe.get_desk_link("Item", kwargs.item_code, show_title_with_name=True),

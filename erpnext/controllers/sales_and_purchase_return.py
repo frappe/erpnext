@@ -194,6 +194,13 @@ def validate_return_against(doc):
 					_("Posting timestamp must be after {0}").format(format_datetime(ref_posting_datetime))
 				)
 
+			if doc.get("currency") != ref_doc.get("currency"):
+				frappe.throw(
+					_("Currency must be same as {0} {1} ({2})").format(
+						doc.doctype, doc.return_against, ref_doc.currency
+					)
+				)
+
 			# validate same exchange rate
 			if doc.get("conversion_rate") != ref_doc.get("conversion_rate"):
 				frappe.throw(
@@ -1051,6 +1058,15 @@ def make_return_doc(doctype: str, source_name: str, target_doc=None, return_agai
 		):
 			target_doc.set("use_serial_batch_fields", 1)
 
+		if (
+			source_doc.serial_and_batch_bundle
+			and source_doc.use_serial_batch_fields
+			and not has_complete_serial_batch_fields(source_doc)
+		):
+			target_doc.set("use_serial_batch_fields", 0)
+			target_doc.serial_no = None
+			target_doc.batch_no = None
+
 		if source_doc.item_code and target_doc.get("use_serial_batch_fields"):
 			item_details = frappe.get_cached_value(
 				"Item", source_doc.item_code, ["has_batch_no", "has_serial_no"], as_dict=1
@@ -1060,6 +1076,15 @@ def make_return_doc(doctype: str, source_name: str, target_doc=None, return_agai
 				return
 
 			update_non_bundled_serial_nos(source_doc, target_doc, source_parent)
+
+	def has_complete_serial_batch_fields(source_doc):
+		if source_doc.serial_no:
+			return True
+
+		if not source_doc.batch_no:
+			return False
+
+		return not frappe.get_cached_value("Item", source_doc.item_code, "has_serial_no")
 
 	def update_non_bundled_serial_nos(source_doc, target_doc, source_parent):
 		from erpnext.stock.doctype.serial_no.serial_no import get_serial_nos

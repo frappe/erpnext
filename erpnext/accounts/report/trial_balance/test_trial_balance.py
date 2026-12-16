@@ -2,6 +2,7 @@
 # MIT License. See license.txt
 
 import frappe
+from frappe.desk.query_report import run
 from frappe.tests.utils import FrappeTestCase
 from frappe.utils import today
 
@@ -27,6 +28,29 @@ class TestTrialBalance(FrappeTestCase):
 		)
 		self.fiscal_year = get_fiscal_year(today(), company="Trial Balance Company")[0]
 		create_accounting_dimension()
+
+	def test_auditor_can_run_report_without_currency_read(self):
+		# Auditor has no read permission on Currency, which the hidden currency column must not need
+		user = frappe.get_doc(
+			{
+				"doctype": "User",
+				"email": f"trial-balance-auditor-{frappe.generate_hash(length=8)}@example.com",
+				"first_name": "Trial Balance Auditor",
+				"send_welcome_email": 0,
+				"roles": [{"role": "Auditor"}],
+			}
+		).insert()
+		self.addCleanup(frappe.delete_doc, "User", user.name, force=True)
+
+		filters = {"company": self.company, "fiscal_year": self.fiscal_year, "show_zero_values": 1}
+		expected = run("Trial Balance", filters=filters.copy(), ignore_prepared_report=True)["result"]
+		self.assertTrue(expected)
+
+		with self.set_user(user.name):
+			self.assertFalse(frappe.has_permission("Currency", "read"))
+			result = run("Trial Balance", filters=filters.copy(), ignore_prepared_report=True)["result"]
+
+		self.assertEqual(result, expected)
 
 	def test_opening_balances_follow_user_permissions(self):
 		from frappe.utils import add_days
