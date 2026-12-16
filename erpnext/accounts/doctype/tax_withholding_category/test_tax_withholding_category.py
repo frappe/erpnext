@@ -3,7 +3,6 @@
 
 import datetime
 import unittest
-from unittest.mock import patch
 
 import frappe
 from frappe.custom.doctype.custom_field.custom_field import create_custom_fields
@@ -11,7 +10,6 @@ from frappe.tests.utils import FrappeTestCase, change_settings
 from frappe.utils import add_days, add_months, today
 
 from erpnext.accounts.doctype.payment_entry.payment_entry import get_payment_entry
-from erpnext.accounts.doctype.tax_withholding_category.tax_withholding_category import normal_round
 from erpnext.accounts.utils import get_fiscal_year
 from erpnext.buying.doctype.purchase_order.purchase_order import make_purchase_invoice
 
@@ -19,11 +17,6 @@ test_dependencies = ["Supplier Group", "Customer Group"]
 
 
 class TestTaxWithholdingCategory(FrappeTestCase):
-	def test_commercial_rounding_of_return_tds(self):
-		with patch("frappe.get_system_settings", return_value="Commercial Rounding"):
-			self.assertEqual(normal_round(1006.5), 1007)
-			self.assertEqual(normal_round(-1006.5), -1007)
-
 	@classmethod
 	def setUpClass(self):
 		# create relevant supplier, etc
@@ -617,6 +610,61 @@ class TestTaxWithholdingCategory(FrappeTestCase):
 
 		# cancel invoices to avoid clashing
 		for d in reversed(invoices):
+			d.cancel()
+
+	def test_round_off_tds_on_return(self):
+		frappe.db.set_value(
+			"Supplier", "Test TDS Supplier9", "tax_withholding_category", "Round Off TDS Category"
+		)
+
+		for rounding_method in ("Banker's Rounding", "Commercial Rounding"):
+			with self.subTest(rounding_method=rounding_method), change_settings(
+				"System Settings", {"rounding_method": rounding_method}
+			):
+				pi = create_purchase_invoice(supplier="Test TDS Supplier9", rate=1006500)
+				pi.submit()
+				self.assertEqual(pi.taxes[0].tax_amount, 1007)
+
+				pi_return = create_purchase_invoice(supplier="Test TDS Supplier9", rate=1006500)
+				pi_return.is_return = 1
+				pi_return.items[0].qty = -1
+				pi_return.save()
+				pi_return.submit()
+				self.assertEqual(pi_return.taxes[0].tax_amount, -1007)
+
+				pi_return.cancel()
+				pi.cancel()
+
+	def test_round_off_tds_on_partial_returns_capped_at_tds_withheld(self):
+		frappe.db.set_value(
+			"Supplier", "Test TDS Supplier9", "tax_withholding_category", "Round Off TDS Category"
+		)
+
+		pi = create_purchase_invoice(supplier="Test TDS Supplier9", rate=1006500)
+		pi.submit()
+		self.assertEqual(pi.taxes[0].tax_amount, 1007)
+
+		returns = []
+		for expected_tax in (-336, -336, -335):
+			pi_return = create_purchase_invoice(
+				supplier="Test TDS Supplier9", is_return=1, return_against=pi.name, qty=-1, rate=335500
+			)
+			pi_return.submit()
+			self.assertEqual(pi_return.taxes[0].tax_amount, expected_tax)
+			returns.append(pi_return)
+
+		tds_balance = frappe.db.get_value(
+			"GL Entry",
+			{
+				"voucher_no": ("in", [pi.name, *[d.name for d in returns]]),
+				"account": pi.taxes[0].account_head,
+				"is_cancelled": 0,
+			},
+			"sum(credit) - sum(debit)",
+		)
+		self.assertEqual(tds_balance, 0)
+
+		for d in reversed([pi, *returns]):
 			d.cancel()
 
 	def test_tax_withholding_via_payment_entry_for_advances(self):
@@ -1242,6 +1290,7 @@ def create_records():
 		"Test TDS Supplier6",
 		"Test TDS Supplier7",
 		"Test TDS Supplier8",
+		"Test TDS Supplier9",
 		"Test LDC Supplier",
 	]:
 		if frappe.db.exists("Supplier", name):
@@ -1403,6 +1452,17 @@ def create_tax_withholding_category_records():
 		single_threshold=5000,
 		cumulative_threshold=10000,
 		consider_party_ledger_amount=1,
+	)
+
+	create_tax_withholding_category(
+		category_name="Round Off TDS Category",
+		rate=0.1,
+		from_date=from_date,
+		to_date=to_date,
+		account="TDS - _TC",
+		single_threshold=0,
+		cumulative_threshold=1,
+		round_off_tax_amount=1,
 	)
 
 	create_tax_withholding_category(
