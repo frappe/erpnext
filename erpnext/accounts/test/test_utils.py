@@ -2,6 +2,7 @@ import unittest
 
 import frappe
 from frappe.test_runner import make_test_objects
+from frappe.utils import today
 
 from erpnext.accounts.doctype.payment_entry.payment_entry import get_payment_entry
 from erpnext.accounts.doctype.purchase_invoice.test_purchase_invoice import make_purchase_invoice
@@ -83,6 +84,16 @@ class TestUtils(unittest.TestCase):
 
 	def test_update_reference_in_payment_entry(self):
 		item = make_item().name
+		# a stored rate, so get_payment_entry does not fetch it from the exchange rate API
+		frappe.get_doc(
+			{
+				"doctype": "Currency Exchange",
+				"date": today(),
+				"from_currency": "USD",
+				"to_currency": "INR",
+				"exchange_rate": 82.32,
+			}
+		).insert(ignore_if_duplicate=True)
 
 		purchase_invoice = make_purchase_invoice(
 			item=item, supplier="_Test Supplier USD", currency="USD", conversion_rate=82.32, do_not_submit=1
