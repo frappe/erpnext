@@ -5,14 +5,20 @@
 
 The preventive guards funnel every entry into and exit out of a Quality Control
 warehouse through controlled flows, so for each item the warehouse's ledger
-balance should equal the outstanding (pending + rejected, not yet returned)
-quantity of its Quality Control Lots. This report surfaces any drift — e.g.
+balance should equal what its Quality Control Lots expect to hold (pending plus
+rejected stock not yet returned or disposed). This report surfaces any drift — e.g.
 from direct database writes that bypass the application layer.
 """
+
+from collections import defaultdict
 
 import frappe
 from frappe import _
 from frappe.utils import flt
+
+from erpnext.stock.doctype.quality_control_lot.quality_control_lot import get_expected_hold_qty
+
+QUANTITY_FIELDS = ("pending_qty", "rejected_qty", "returned_qty", "disposed_qty")
 
 
 def execute(filters=None):
@@ -60,6 +66,12 @@ def get_columns():
 			"width": 140,
 		},
 		{
+			"fieldname": "disposed_qty",
+			"label": _("Moved to Rejected Warehouse"),
+			"fieldtype": "Float",
+			"width": 140,
+		},
+		{
 			"fieldname": "difference",
 			"label": _("Difference"),
 			"fieldtype": "Float",
@@ -89,30 +101,15 @@ def get_data(filters):
 		if flt(bin_row.actual_qty):
 			balances[(bin_row.warehouse, bin_row.item_code)] = flt(bin_row.actual_qty)
 
-	# outstanding lot quantities per (warehouse, item)
-	lots = {}
-	for lot in frappe.get_all(
-		"Quality Control Lot",
-		filters={"quality_warehouse": ("in", quality_warehouses)},
-		fields=["quality_warehouse", "item_code", "pending_qty", "rejected_qty", "returned_qty"],
-	):
-		key = (lot.quality_warehouse, lot.item_code)
-		entry = lots.setdefault(key, {"pending_qty": 0.0, "rejected_qty": 0.0, "returned_qty": 0.0})
-		entry["pending_qty"] += flt(lot.pending_qty)
-		entry["rejected_qty"] += flt(lot.rejected_qty)
-		entry["returned_qty"] += flt(lot.returned_qty)
+	lots = get_lot_totals(quality_warehouses)
+	precision = frappe.get_precision("Quality Control Lot", "pending_qty")
 
 	data = []
 	for key in sorted(set(balances) | set(lots)):
 		warehouse, item_code = key
 		ledger_qty = balances.get(key, 0.0)
-		pending_qty = lots.get(key, {}).get("pending_qty", 0.0)
-		rejected_qty = lots.get(key, {}).get("rejected_qty", 0.0)
-		returned_qty = lots.get(key, {}).get("returned_qty", 0.0)
-		# rejected stock already sent back to the supplier has left the ledger
-		difference = ledger_qty - pending_qty - (rejected_qty - returned_qty)
-
-		if not (ledger_qty or pending_qty or rejected_qty):
+		totals = lots[key]
+		if not (ledger_qty or totals["pending_qty"] or totals["rejected_qty"]):
 			continue
 
 		data.append(
@@ -120,11 +117,24 @@ def get_data(filters):
 				"quality_warehouse": warehouse,
 				"item_code": item_code,
 				"ledger_qty": ledger_qty,
-				"pending_qty": pending_qty,
-				"rejected_qty": rejected_qty,
-				"returned_qty": returned_qty,
-				"difference": difference,
+				**{field: totals[field] for field in QUANTITY_FIELDS},
+				"difference": flt(ledger_qty - totals["expected_qty"], precision),
 			}
 		)
 
 	return data
+
+
+def get_lot_totals(quality_warehouses):
+	"""Lot quantities and expected hold per (warehouse, item)."""
+	totals = defaultdict(lambda: defaultdict(float))
+	for lot in frappe.get_all(
+		"Quality Control Lot",
+		filters={"quality_warehouse": ("in", quality_warehouses)},
+		fields=["quality_warehouse", "item_code", *QUANTITY_FIELDS],
+	):
+		entry = totals[(lot.quality_warehouse, lot.item_code)]
+		for field in QUANTITY_FIELDS:
+			entry[field] += flt(lot[field])
+		entry["expected_qty"] += get_expected_hold_qty(lot)
+	return totals
