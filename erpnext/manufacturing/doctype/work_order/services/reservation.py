@@ -827,7 +827,7 @@ def _target_required_qty(wo, wo_item):
 	return (
 		Case()
 		.when(
-			(wo.complete_work_order_based_on == "Manufactured Qty") & (wo.qty > 0),
+			wo.complete_work_order_based_on == "Manufactured Qty",
 			wo_item.required_qty * (wo.qty + wo.process_loss_qty) / wo.qty,
 		)
 		.else_(wo_item.required_qty)
