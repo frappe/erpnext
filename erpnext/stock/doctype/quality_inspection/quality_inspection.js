@@ -40,15 +40,6 @@ frappe.ui.form.on("Quality Inspection", {
 			};
 		});
 
-		// a both-tracked item's units can only be the mirrored batch's serials
-		frm.set_query("serial_no", "unit_readings", function (doc) {
-			const filters = { item_code: doc.item_code };
-			if (doc.batch_no) {
-				filters.batch_no = doc.batch_no;
-			}
-			return { filters: filters };
-		});
-
 		// item code based on GRN/DN
 		frm.set_query("item_code", function (doc) {
 			if (doc.reference_type && doc.reference_name) {

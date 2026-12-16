@@ -21,7 +21,7 @@ class QualityInspectionReadingEntry(Document):
 		parentfield: DF.Data
 		parenttype: DF.Data
 		reading_value: DF.Data | None
-		serial_no: DF.Link | None
+		serial_no: DF.Data | None
 		specification: DF.Link
 		status: DF.Literal["Accepted", "Rejected"]
 		unit_no: DF.Int
