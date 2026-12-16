@@ -189,6 +189,19 @@ class TestQualityTriggerResolution(ERPNextTestSuite):
 		# movement into the applicable warehouse matches
 		self.assertEqual(len(resolve_inspection_points(pr_doc(item.name, warehouse=REAL_WH))), 1)
 
+	def test_store_trigger_follows_stock_into_its_quality_warehouse(self):
+		from erpnext.stock.services.test_quality_quarantine import make_qc_store, make_qc_warehouse
+
+		qc = make_qc_warehouse("_Test QC Trigger Follow WH")
+		store = make_qc_store(qc)
+		item = make_item(properties={"is_stock_item": 1})
+		item.append("quality_triggers", trigger_row(applicable_warehouse=store))
+		item.save()
+
+		# routed stock keeps its trigger, so the lot gets its template and basis
+		self.assertEqual(len(resolve_inspection_points(pr_doc(item.name, warehouse=qc))), 1)
+		self.assertEqual(resolve_inspection_points(pr_doc(item.name, warehouse=None)), [])
+
 
 def dn_doc(item_code, quality_inspection=None, docstatus=1):
 	# lightweight stand-in for a submitting Delivery Note
