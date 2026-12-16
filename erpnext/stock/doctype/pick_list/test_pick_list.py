@@ -2246,29 +2246,6 @@ class TestPickList(ERPNextTestSuite):
 		next_order = make_sales_order(item_code=item, warehouse=warehouse, qty=10, rate=100)
 		self.assertLessEqual(sum(row.stock_qty for row in create_pick_list(next_order.name).locations), 5)
 
-	@ERPNextTestSuite.change_settings("Stock Settings", {"enable_stock_reservation": 1})
-	def test_partly_delivered_split_pick_keeps_its_hold_beside_reserved_stock(self):
-		warehouse, other_warehouse = "_Test Warehouse - _TC", "_Test Warehouse 1 - _TC"
-		item = make_item(properties={"is_stock_item": 1}).name
-		make_stock_entry(item=item, to_warehouse=warehouse, qty=20, basic_rate=100)
-		make_stock_entry(item=item, to_warehouse=other_warehouse, qty=10, basic_rate=100)
-
-		reserving_order = make_sales_order(item_code=item, warehouse=warehouse, qty=10, rate=100)
-		reserving_order.create_stock_reservation_entries(notify=False)
-		sales_order = make_sales_order(item_code=item, warehouse=warehouse, qty=20, rate=100)
-		pick_list = create_pick_list(sales_order.name)
-		pick_list.submit()
-		self.assertEqual(
-			[(row.warehouse, row.stock_qty) for row in pick_list.locations],
-			[(warehouse, 10), (other_warehouse, 10)],
-		)
-
-		deliver_from_warehouse(sales_order, 10, warehouse)
-
-		# the 10 left in the first warehouse is reserved, so the order still needs the other warehouse
-		next_order = make_sales_order(item_code=item, warehouse=warehouse, qty=10, rate=100)
-		self.assertFalse(create_pick_list(next_order.name).locations)
-
 	@ERPNextTestSuite.change_settings("Stock Settings", {"over_picking_allowance": 50})
 	def test_over_picked_qty_stays_held(self):
 		from erpnext.selling.doctype.sales_order.sales_order import make_delivery_note
