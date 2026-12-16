@@ -14,6 +14,7 @@ from frappe import _
 from frappe.utils import flt, get_link_to_form
 
 from erpnext.controllers.sales_and_purchase_return import (
+	get_available_serial_nos,
 	get_return_against_item_fields,
 	set_qty_left_to_return,
 )
@@ -305,20 +306,14 @@ def make_purchase_return_for_lot(lot_name: str):
 
 	# the return carries the lot's batch and exactly the rejected serials still
 	# held in quarantine
-	row.serial_and_batch_bundle = None
-	row.batch_no = None
-	row.serial_no = None
-	tracking = stamp_tracking_on_outward_row(
-		{},
-		item_code=lot.item_code,
-		warehouse=lot.quality_warehouse,
-		qty=outstanding,
-		company=lot.company,
+	_stamp_return_tracking(
+		return_doc,
+		row,
+		lot.quality_warehouse,
+		outstanding,
 		batch_no=lot.batch_no,
 		serial_nos=_rejected_serials_awaiting_return(lot, outstanding),
-		voucher_type=lot.source_document_type,
 	)
-	row.update(tracking)
 
 	return return_doc
 
@@ -371,7 +366,7 @@ def _get_quarantined_return_rows(return_doc, row, warehouse):
 	lots = _rejected_outstanding_lots(row.item_code, warehouse, source=source, source_row=source_row)
 
 	rows = []
-	if released_row := _get_released_return_row(row, lots):
+	if released_row := _get_released_return_row(return_doc, row, lots):
 		rows.append(released_row)
 		# the receipt row's Rejected Qty goes back once, on the released row
 		row.rejected_qty = 0
@@ -380,24 +375,50 @@ def _get_quarantined_return_rows(return_doc, row, warehouse):
 	return rows
 
 
-def _get_released_return_row(row, lots):
+def _get_released_return_row(return_doc, row, lots):
 	"""A copy of the row returning its released units from the warehouse they were
-	quarantined from: what is left to return, less what quarantine holds or disposed of."""
+	quarantined from, with the row's serials that are still there."""
 	store = next((lot.quarantined_from_warehouse for lot in lots if lot.quarantined_from_warehouse), None)
 	if not store:
 		return None
 
-	held_qty = sum(get_expected_hold_qty(lot) + flt(lot.disposed_qty) for lot in lots)
-	released_qty = flt(
-		_get_row_stock_qty(row) - held_qty, frappe.get_precision("Quality Control Lot", "accepted_qty")
-	)
+	released_qty = _get_released_qty(row, lots)
+	serial_nos = _get_released_serial_nos(lots, store)
+	if serial_nos is not None:
+		released_qty = min(released_qty, len(serial_nos))
 	if released_qty <= 0:
 		return None
 
 	released_row = frappe.copy_doc(row)
 	released_row.warehouse = store
 	set_return_stock_qty(released_row, released_qty)
+	if serial_nos:
+		_stamp_return_tracking(
+			return_doc,
+			released_row,
+			store,
+			released_qty,
+			batch_no=lots[0].batch_no if len(lots) == 1 else None,
+			serial_nos=serial_nos[: int(released_qty)],
+		)
 	return released_row
+
+
+def _get_released_qty(row, lots):
+	"""What is left to return of the row, less what quarantine holds or disposed of."""
+	held_qty = sum(get_expected_hold_qty(lot) + flt(lot.disposed_qty) for lot in lots)
+	return flt(
+		_get_row_stock_qty(row) - held_qty, frappe.get_precision("Quality Control Lot", "accepted_qty")
+	)
+
+
+def _get_released_serial_nos(lots, store):
+	"""The receipt row's serials now in the store, which only a release puts there.
+	None for an item without serials."""
+	if not frappe.get_cached_value("Item", lots[0].item_code, "has_serial_no"):
+		return None
+	members = get_lot_serial_members(lots[0])
+	return sorted(get_available_serial_nos(list(members), store)) if members else []
 
 
 def set_return_stock_qty(row, stock_qty):
@@ -422,23 +443,42 @@ def _trim_to_rejected_outstanding(return_doc, row, warehouse, lots):
 
 	set_return_stock_qty(row, outstanding)
 
+	if len(lots) == 1:
+		lot = frappe.get_doc("Quality Control Lot", lots[0].name)
+		_stamp_return_tracking(
+			return_doc,
+			row,
+			warehouse,
+			outstanding,
+			batch_no=lot.batch_no,
+			serial_nos=_rejected_serials_awaiting_return(lot, outstanding),
+		)
+	else:
+		_clear_tracking(row)
+	return True
+
+
+def _stamp_return_tracking(return_doc, row, warehouse, qty, batch_no=None, serial_nos=None):
+	"""Replace the row's tracking with this batch and these serials, out of the warehouse."""
+	_clear_tracking(row)
+	row.update(
+		stamp_tracking_on_outward_row(
+			{},
+			item_code=row.item_code,
+			warehouse=warehouse,
+			qty=qty,
+			company=return_doc.company,
+			batch_no=batch_no,
+			serial_nos=serial_nos,
+			voucher_type=return_doc.doctype,
+		)
+	)
+
+
+def _clear_tracking(row):
 	row.serial_and_batch_bundle = None
 	row.batch_no = None
 	row.serial_no = None
-	if len(lots) == 1:
-		lot = frappe.get_doc("Quality Control Lot", lots[0].name)
-		tracking = stamp_tracking_on_outward_row(
-			{},
-			item_code=lot.item_code,
-			warehouse=warehouse,
-			qty=outstanding,
-			company=lot.company,
-			batch_no=lot.batch_no,
-			serial_nos=_rejected_serials_awaiting_return(lot, outstanding),
-			voucher_type=return_doc.doctype,
-		)
-		row.update(tracking)
-	return True
 
 
 def _get_source_row_inspections(return_doc):
