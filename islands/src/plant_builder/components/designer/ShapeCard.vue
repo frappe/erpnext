@@ -28,6 +28,7 @@ const FINISHES = [
 	"Violet",
 	"Gray",
 ];
+const COLORS = FINISHES.map((value) => ({ value, label: __(value === "Product" ? "Product Color" : value) }));
 const LABELS = { x: "X", y: "Y", z: "Z", width: "Width", depth: "Depth", radius: "Radius", height: "Height" };
 const TANKS = ["Tank", "Open Tank"];
 
@@ -76,14 +77,16 @@ function setShape(name) {
 					@update:model-value="setShape"
 				/>
 			</div>
-			<div class="w-32 shrink-0">
-				<DeskControl
-					v-if="spec.finish"
-					v-model="shape.finish"
-					fieldtype="Select"
-					:options="FINISHES"
-					:disabled="disabled"
-				/>
+			<div v-if="spec.finish" class="flex shrink-0 items-center gap-2">
+				<span class="text-xs text-ink-gray-5">{{ __("Color") }}</span>
+				<div class="w-36">
+					<DeskControl
+						v-model="shape.finish"
+						fieldtype="Select"
+						:options="COLORS"
+						:disabled="disabled"
+					/>
+				</div>
 			</div>
 			<div class="flex-1" />
 			<template v-if="!disabled">
