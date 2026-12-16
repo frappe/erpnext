@@ -116,6 +116,19 @@ erpnext.accounts.SalesInvoiceController = class SalesInvoiceController extends (
 				this.frm.page.set_inner_btn_group_as_primary(__("Create"));
 			}
 
+			if (doc.docstatus == 1 && !doc.is_return && doc.status != "Closed" && frappe.model.can_create("Return Form")) {
+			this.frm.add_custom_button(
+				__("Return Request"),
+				() =>
+					frappe.model.open_mapped_doc({
+						method: "erpnext.selling.doctype.return_form.return_form.make_return_form",
+						frm: this.frm,
+						args: { source_doctype: doc.doctype },
+					}),
+				__("Create")
+			);
+			}
+
 			if (cint(doc.update_stock) != 1 && frappe.model.can_create("Delivery Note")) {
 				if (!is_delivered_by_supplier) {
 					const should_create_delivery_note = doc.items.some(

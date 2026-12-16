@@ -413,6 +413,10 @@ period_closing_doctypes = [
 sqlite_search = ["erpnext.stock.doctype.item.item_search.ItemSearch"]
 
 doc_events = {
+	"Delivery Note": {
+		"on_submit": "erpnext.selling.doctype.return_form.return_form.link_back",
+		"on_cancel": "erpnext.selling.doctype.return_form.return_form.link_back",
+	},
 	"*": {
 		"validate": [
 			"erpnext.support.doctype.service_level_agreement.service_level_agreement.apply",
@@ -450,9 +454,11 @@ doc_events = {
 	},
 	"Sales Invoice": {
 		"on_submit": [
+			"erpnext.selling.doctype.return_form.return_form.link_back",
 			"erpnext.regional.italy.utils.sales_invoice_on_submit",
 		],
 		"on_cancel": [
+			"erpnext.selling.doctype.return_form.return_form.link_back",
 			"erpnext.regional.italy.utils.sales_invoice_on_cancel",
 		],
 		"on_trash": "erpnext.regional.check_deletion_permission",

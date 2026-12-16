@@ -50,6 +50,7 @@ def after_install():
 	update_pegged_currencies()
 	set_default_print_formats()
 	toggle_hidden_fields()
+	create_return_form_workflow()
 	frappe.db.commit()
 
 
@@ -415,6 +416,12 @@ def update_pegged_currencies():
 			doc.append("pegged_currency_item", currency)
 
 	doc.save()
+
+
+def create_return_form_workflow():
+	from erpnext.selling.doctype.return_form.install import after_install as install_return_form
+
+	install_return_form()
 
 
 def set_default_print_formats():

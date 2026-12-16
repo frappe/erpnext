@@ -1,0 +1,104 @@
+{
+ "doctype": "DocType",
+ "name": "Return Form Dispatch",
+ "module": "Selling",
+ "istable": 1,
+ "editable_grid": 1,
+ "engine": "InnoDB",
+ "field_order": [
+  "dispatch_date",
+  "return_date",
+  "vehicle",
+  "driver",
+  "driver_contact",
+  "cb",
+  "driver_name",
+  "vehicle_reg",
+  "sb_conf",
+  "driver_signature",
+  "cb2",
+  "return_datetime"
+ ],
+ "fields": [
+  {
+   "fieldname": "dispatch_date",
+   "fieldtype": "Date",
+   "label": "Date Goods Dispatched",
+   "in_list_view": 1,
+   "columns": 2
+  },
+  {
+   "fieldname": "return_date",
+   "fieldtype": "Date",
+   "label": "Date Goods Returned",
+   "default": "Today",
+   "in_list_view": 1,
+   "columns": 2
+  },
+  {
+   "fieldname": "vehicle",
+   "fieldtype": "Link",
+   "label": "Vehicle Registration Number",
+   "options": "Vehicle",
+   "in_list_view": 1,
+   "columns": 2
+  },
+  {
+   "fieldname": "driver",
+   "fieldtype": "Link",
+   "label": "Driver Name",
+   "options": "Driver",
+   "in_list_view": 1,
+   "columns": 2
+  },
+  {
+   "fieldname": "driver_contact",
+   "fieldtype": "Data",
+   "label": "Driver Contact",
+   "fetch_from": "driver.cell_number",
+   "options": "Phone",
+   "in_list_view": 1,
+   "columns": 2
+  },
+  {
+   "fieldname": "cb",
+   "fieldtype": "Column Break"
+  },
+  {
+   "fieldname": "driver_name",
+   "fieldtype": "Data",
+   "label": "Driver Name",
+   "fetch_from": "driver.full_name",
+   "read_only": 1
+  },
+  {
+   "fieldname": "vehicle_reg",
+   "fieldtype": "Data",
+   "label": "Registration No.",
+   "fetch_from": "vehicle.license_plate",
+   "fetch_if_empty": 1,
+   "read_only": 1
+  },
+  {
+   "fieldname": "sb_conf",
+   "fieldtype": "Section Break",
+   "label": "Driver Confirmation"
+  },
+  {
+   "fieldname": "driver_signature",
+   "fieldtype": "Signature",
+   "label": "Driver Signature"
+  },
+  {
+   "fieldname": "cb2",
+   "fieldtype": "Column Break"
+  },
+  {
+   "fieldname": "return_datetime",
+   "fieldtype": "Datetime",
+   "label": "Date & Time Goods Returned"
+  }
+ ],
+ "permissions": [],
+ "states": []
+}
