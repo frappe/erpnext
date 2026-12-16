@@ -1,0 +1,109 @@
+{
+ "app": "erpnext",
+ "charts": [
+  {
+   "label": "Messages Per Day",
+   "chart_name": "Messages Per Day"
+  },
+  {
+   "label": "Messages By Status",
+   "chart_name": "Messages By Status"
+  }
+ ],
+ "content": "[{\"id\": \"h1\", \"type\": \"header\", \"data\": {\"text\": \"<span class=\\\"h4\\\"><b>SMS Dashboard</b></span>\", \"col\": 12}}, {\"id\": \"n0\", \"type\": \"number_card\", \"data\": {\"number_card_name\": \"Credit Remaining\", \"col\": 6}}, {\"id\": \"n6\", \"type\": \"number_card\", \"data\": {\"number_card_name\": \"Delivered Messages\", \"col\": 3}}, {\"id\": \"n8\", \"type\": \"number_card\", \"data\": {\"number_card_name\": \"Waiting Messages\", \"col\": 3}}, {\"id\": \"n1\", \"type\": \"number_card\", \"data\": {\"number_card_name\": \"Credit Status\", \"col\": 4}}, {\"id\": \"n2\", \"type\": \"number_card\", \"data\": {\"number_card_name\": \"Low Credit Level\", \"col\": 4}}, {\"id\": \"n7\", \"type\": \"number_card\", \"data\": {\"number_card_name\": \"Failed Messages\", \"col\": 4}}, {\"id\": \"n3\", \"type\": \"number_card\", \"data\": {\"number_card_name\": \"Used Today\", \"col\": 4}}, {\"id\": \"n4\", \"type\": \"number_card\", \"data\": {\"number_card_name\": \"Used This Month\", \"col\": 4}}, {\"id\": \"n5\", \"type\": \"number_card\", \"data\": {\"number_card_name\": \"Used In Total\", \"col\": 4}}, {\"id\": \"c1\", \"type\": \"chart\", \"data\": {\"chart_name\": \"Messages Per Day\", \"col\": 8}}, {\"id\": \"c2\", \"type\": \"chart\", \"data\": {\"chart_name\": \"Messages By Status\", \"col\": 4}}, {\"id\": \"sp\", \"type\": \"spacer\", \"data\": {\"col\": 12}}, {\"id\": \"sc0\", \"type\": \"shortcut\", \"data\": {\"shortcut_name\": \"SMS List\", \"col\": 3}}, {\"id\": \"sc1\", \"type\": \"shortcut\", \"data\": {\"shortcut_name\": \"SMS Template\", \"col\": 3}}, {\"id\": \"sc2\", \"type\": \"shortcut\", \"data\": {\"shortcut_name\": \"SMS Provider\", \"col\": 3}}, {\"id\": \"sc3\", \"type\": \"shortcut\", \"data\": {\"shortcut_name\": \"SMS Link\", \"col\": 3}}, {\"id\": \"sc4\", \"type\": \"shortcut\", \"data\": {\"shortcut_name\": \"SMS Gateway Settings\", \"col\": 3}}]",
+ "creation": "2026-12-01 12:00:00.000000",
+ "custom_blocks": [],
+ "docstatus": 0,
+ "doctype": "Workspace",
+ "for_user": "",
+ "hide_custom": 0,
+ "icon": "message-square",
+ "idx": 0,
+ "is_hidden": 0,
+ "label": "SMS Gateway",
+ "links": [],
+ "modified": "2026-12-04 15:00:00.000000",
+ "modified_by": "Administrator",
+ "module": "SMS Gateway",
+ "name": "SMS Gateway",
+ "number_cards": [
+  {
+   "label": "Credit Remaining",
+   "number_card_name": "Credit Remaining"
+  },
+  {
+   "label": "Credit Status",
+   "number_card_name": "Credit Status"
+  },
+  {
+   "label": "Low Credit Level",
+   "number_card_name": "Low Credit Level"
+  },
+  {
+   "label": "Used Today",
+   "number_card_name": "Used Today"
+  },
+  {
+   "label": "Used This Month",
+   "number_card_name": "Used This Month"
+  },
+  {
+   "label": "Used In Total",
+   "number_card_name": "Used In Total"
+  },
+  {
+   "label": "Delivered Messages",
+   "number_card_name": "Delivered Messages"
+  },
+  {
+   "label": "Failed Messages",
+   "number_card_name": "Failed Messages"
+  },
+  {
+   "label": "Waiting Messages",
+   "number_card_name": "Waiting Messages"
+  }
+ ],
+ "owner": "Administrator",
+ "parent_page": "",
+ "public": 1,
+ "quick_lists": [],
+ "roles": [],
+ "sequence_id": 50.0,
+ "shortcuts": [
+  {
+   "label": "SMS List",
+   "link_to": "SMS List",
+   "type": "DocType",
+   "doc_view": "List"
+  },
+  {
+   "label": "SMS Template",
+   "link_to": "SMS Template",
+   "type": "DocType",
+   "doc_view": "List"
+  },
+  {
+   "label": "SMS Provider",
+   "link_to": "SMS Provider",
+   "type": "DocType",
+   "doc_view": "List"
+  },
+  {
+   "label": "SMS Link",
+   "link_to": "SMS Link",
+   "type": "DocType",
+   "doc_view": "List"
+  },
+  {
+   "label": "SMS Gateway Settings",
+   "link_to": "SMS Gateway Settings",
+   "type": "DocType",
+   "doc_view": ""
+  }
+ ],
+ "sidebar_items": [],
+ "standard": 1,
+ "title": "SMS Dashboard",
+ "type": "Workspace"
+}

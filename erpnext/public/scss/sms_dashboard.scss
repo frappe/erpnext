@@ -1,0 +1,47 @@
+/* SMS Dashboard: make the credit-balance card the hero number */
+.widget[data-widget-name="Credit Remaining"] {
+	min-height: 190px;
+	border-left: 6px solid #29cd42;
+	background: linear-gradient(135deg, var(--card-bg, #fff) 60%, rgba(41, 205, 66, 0.12));
+}
+.widget[data-widget-name="Credit Remaining"] .widget-title,
+.widget[data-widget-name="Credit Remaining"] .widget-label {
+	font-size: var(--text-lg, 16px);
+	font-weight: 600;
+}
+.widget[data-widget-name="Credit Remaining"] .widget-content .number {
+	font-size: 72px;
+	line-height: 1.1;
+	font-weight: 700;
+}
+/* Delivered / Waiting sit beside it, same height */
+.widget[data-widget-name="Delivered Messages"],
+.widget[data-widget-name="Waiting Messages"] {
+	min-height: 190px;
+}
+.widget[data-widget-name="Delivered Messages"] .widget-content .number,
+.widget[data-widget-name="Waiting Messages"] .widget-content .number {
+	font-size: 44px;
+	font-weight: 700;
+}
+
+/* Note 1: hero accent is the one blue; low credit turns it red */
+.widget[data-widget-name="Credit Remaining"] { border-left-color: #006eff; background: var(--card-bg, #fff); }
+.widget[data-widget-name="Credit Remaining"].sms-low { border-left-color: #e24c4c; }
+.sms-low-flag { color: var(--text-muted); font-size: var(--text-sm, 12px); margin-top: var(--margin-sm, 8px); }
+.sms-low-flag.is-low { color: #e24c4c; font-weight: 600; }
+.sms-spark { margin-top: var(--margin-md, 12px); }
+.sms-spark svg { display: block; width: 100%; height: 56px; }
+.sms-spark-caption { color: var(--text-muted); font-size: var(--text-xs, 11px); margin-top: 4px; }
+
+/* Note 2: comparison line under a number */
+.sms-delta { color: var(--text-muted); font-size: var(--text-sm, 12px); margin-top: var(--margin-xs, 4px); }
+.sms-delta-arrow { font-size: 10px; }
+
+/* Note 2: for Failed, down is good */
+.widget[data-widget-name="Failed Messages"] .green-stat { color: #e24c4c; }
+.widget[data-widget-name="Failed Messages"] .red-stat { color: #1a9f45; }
+
+/* Note 3: chart headline reads as the one question's answer */
+.widget[data-widget-name="Messages Per Day"] .widget-title,
+.widget[data-widget-name="Messages By Status"] .widget-title { font-size: var(--text-lg, 16px); font-weight: 600; }

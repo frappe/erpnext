@@ -1,0 +1,22 @@
+{
+ "color": "",
+ "creation": "2026-12-02 09:00:00.000000",
+ "docstatus": 0,
+ "doctype": "Number Card",
+ "document_type": "SMS List",
+ "dynamic_filters_json": "[]",
+ "filters_json": "[[\"SMS List\", \"status\", \"in\", [\"Queued\"]]]",
+ "idx": 0,
+ "is_public": 1,
+ "is_standard": 1,
+ "label": "Waiting Messages",
+ "modified": "2026-12-04 16:00:00.000000",
+ "modified_by": "Administrator",
+ "module": "SMS Gateway",
+ "name": "Waiting Messages",
+ "owner": "Administrator",
+ "show_percentage_stats": 1,
+ "stats_time_interval": "Daily",
+ "type": "Document Type",
+ "function": "Count"
+}

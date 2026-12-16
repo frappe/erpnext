@@ -1,0 +1,40 @@
+{
+ "doctype": "DocType",
+ "name": "SMS Recipient Source",
+ "module": "SMS Gateway",
+ "custom": 0,
+ "engine": "InnoDB",
+ "fields": [
+  {
+   "fieldname": "source_doctype",
+   "fieldtype": "Link",
+   "label": "Document Type",
+   "options": "DocType",
+   "reqd": 1,
+   "in_list_view": 1
+  },
+  {
+   "fieldname": "mobile_field",
+   "fieldtype": "Data",
+   "label": "Mobile Field",
+   "reqd": 1,
+   "in_list_view": 1
+  },
+  {
+   "fieldname": "reply_link_allowed",
+   "fieldtype": "Check",
+   "label": "Reply Link Allowed",
+   "in_list_view": 1
+  }
+ ],
+ "field_order": [
+  "source_doctype",
+  "mobile_field",
+  "reply_link_allowed"
+ ],
+ "sort_field": "creation",
+ "sort_order": "DESC",
+ "owner": "Administrator",
+ "istable": 1,
+ "permissions": []
+}
