@@ -406,6 +406,7 @@ class PurchaseReceipt(BuyingController):
 
 	# on submit
 	def before_submit(self):
+		super().before_submit()
 		self.validate_quality_receipt_flows()
 
 	def on_submit(self):

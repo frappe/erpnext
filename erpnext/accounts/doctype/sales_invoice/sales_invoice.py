@@ -484,6 +484,7 @@ class SalesInvoice(SellingController):
 		POSService(self).set_account_for_mode_of_payment()
 
 	def before_submit(self):
+		super().before_submit()
 		self.add_remarks()
 		if self.is_return:
 			validate_credit_of_returns(self)

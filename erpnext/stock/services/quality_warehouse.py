@@ -38,6 +38,14 @@ def get_quality_warehouse(warehouse: str | None) -> str | None:
 	return frappe.get_cached_value("Warehouse", warehouse, "quality_warehouse")
 
 
+def get_store_warehouse(quality_warehouse: str) -> str | None:
+	"""The store warehouse that quarantines into ``quality_warehouse``, if exactly one does."""
+	stores = frappe.get_all(
+		"Warehouse", filters={"quality_warehouse": quality_warehouse}, pluck="name", limit=2
+	)
+	return stores[0] if len(stores) == 1 else None
+
+
 def validate_quality_warehouse_exit(sle):
 	"""Block consuming stock out of a Quality Control warehouse.
 
