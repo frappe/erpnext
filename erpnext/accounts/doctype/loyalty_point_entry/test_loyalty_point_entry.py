@@ -384,6 +384,15 @@ class TestLoyaltyRedemptionAndReturns(ERPNextTestSuite):
 		self.assertEqual(sum(credited), -9950)
 		self.assertEqual(self.get_points(), 50)
 
+	def test_return_of_an_invoice_without_points_on_it_refunds_only_the_money(self):
+		invoice = self.make_redeeming_invoice()
+		frappe.db.set_value("Sales Invoice", invoice.name, "loyalty_points", 0)
+
+		credit_note = self.make_return(invoice)
+
+		self.assertEqual((credit_note.loyalty_points, credit_note.loyalty_amount), (-50, -50))
+		self.assertEqual(credit_note.outstanding_amount, -9950)
+
 	def test_return_reverses_the_loyalty_expense(self):
 		invoice = self.make_redeeming_invoice()
 		credit_note = self.make_return(invoice)
