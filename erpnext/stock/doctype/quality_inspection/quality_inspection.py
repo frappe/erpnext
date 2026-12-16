@@ -798,9 +798,9 @@ class QualityInspection(UnitReadingsMixin, Document):
 		self.update_qc_reference()
 
 	def on_submit(self):
+		# on_update, which runs right before on_submit, already linked the reference
 		from erpnext.stock.services.quality_release import process_inspection_result
 
-		self.update_qc_reference()
 		process_inspection_result(self)
 
 	def before_cancel(self):
