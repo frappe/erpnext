@@ -486,7 +486,8 @@ class StockController(AccountsController):
 			validate_warehouse_company(w, self.company)
 			is_group_warehouse(w)
 
-	def update_billing_percentage(self, update_modified=True, settled_return_qty=None):
+	def update_billing_percentage(self, update_modified=True, settled_return_qty=None, *, reuse_doc=False):
+		"""Set reuse_doc only when self was freshly loaded for this update."""
 		args = {
 			"target_dt": self.doctype + " Item",
 			"target_parent_dt": self.doctype,
@@ -504,7 +505,7 @@ class StockController(AccountsController):
 
 			args["billing_percentage"] = StatusService(self).get_percent_billed_by_qty()
 
-		self._update_percent_field(args, update_modified)
+		self._update_percent_field(args, update_modified, target=self if reuse_doc else None)
 
 	def get_delivery_note_billing_percentage(self, settled_return_qty=None):
 		from erpnext.stock.doctype.delivery_note.services.billing_status import get_returned_qty_in_row_uom
