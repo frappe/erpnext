@@ -4,6 +4,7 @@ import frappe
 from frappe.utils import flt, get_datetime, now_datetime
 
 from erpnext.manufacturing.doctype.work_order.services.plant_run.actions import get_operator
+from erpnext.manufacturing.doctype.work_order.services.plant_run.flow import takes_from_source
 from erpnext.manufacturing.doctype.workstation_type.workstation_type import get_workstation_details
 from erpnext.stock.doctype.quality_inspection_template.quality_inspection_template import (
 	get_template_details,
@@ -100,7 +101,10 @@ class PlantRunState:
 		materials = {row.item_code for row in self.plan.raw_rows}
 		return flt(
 			sum(
-				self.flow.get_weight(row.item_code, row.transferred_qty)
+				self.flow.get_weight(
+					row.item_code,
+					flt(row.transferred_qty) + (flt(row.consumed_qty) if takes_from_source(card) else 0),
+				)
 				for card in self.all_cards
 				for row in card.materials
 				if row.item_code in materials
