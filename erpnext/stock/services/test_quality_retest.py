@@ -232,3 +232,26 @@ class TestQualityRetest(ERPNextTestSuite):
 		)
 		self.assertEqual(len(transfers), 1)
 		self.assertEqual(get_qty(item, qc), 4)
+
+	def test_outbound_block_trigger_does_not_stop_a_retest_transfer(self):
+		from erpnext.stock.doctype.quality_trigger.test_quality_trigger import make_quality_trigger
+
+		qc = make_qc_warehouse("_Test QC Retest Block WH")
+		store = make_warehouse("_Test QC Retest Block Store", quality_warehouse=qc)
+		item = make_retest_item("TQRB-.####")
+		make_periodic_quality_check(item_code=item)
+
+		make_stock_entry(item_code=item, qty=3, to_warehouse=store, purpose="Material Receipt", rate=100)
+		batch = frappe.get_all("Batch", filters={"item": item}, pluck="name")[0]
+		frappe.db.set_value("Batch", batch, "next_quality_inspection_date", add_days(today(), -1))
+
+		# stock leaving the store needs an inspection, but not to move into inspection
+		make_quality_trigger(
+			item_code=item,
+			events=[{"document_type": "Stock Entry", "direction": "Outbound", "action": "Block"}],
+			warehouse=store,
+		)
+
+		self.assertTrue(quarantine_batch_for_retest(item, batch))
+		self.assertEqual(get_qty(item, store), 0)
+		self.assertEqual(get_qty(item, qc), 3)
