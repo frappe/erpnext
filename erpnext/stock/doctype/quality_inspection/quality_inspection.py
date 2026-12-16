@@ -828,8 +828,7 @@ class QualityInspection(UnitReadingsMixin, Document):
 			return
 
 		doctype = self.get_child_row_doctype()
-		# old Job Card inspections point at a document with no inspection link
-		if self.reference_name and frappe.get_meta(doctype).has_field("quality_inspection"):
+		if self.reference_name:
 			child_doc = frappe.qb.DocType(doctype)
 
 			query = (
