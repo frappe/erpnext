@@ -567,3 +567,79 @@ def draft_receipt(*item_codes, qty=5, warehouse=REAL_WH):
 
 def offer(entry):
 	return check_item_quality_inspection("Stock Entry", 0, [row.as_dict() for row in entry.items], entry.name)
+
+
+class TestBundleComponentInspection(ERPNextTestSuite):
+	def test_block_on_a_bundle_component_is_met_on_its_packed_row(self):
+		from erpnext.controllers.stock_controller import make_quality_inspections
+
+		delivery = bundle_delivery()
+		packed_row = delivery.packed_items[0]
+		self.assertRaises(frappe.ValidationError, delivery.submit)
+
+		delivery.reload()
+		rows = [row.as_dict() for row in (*delivery.items, *delivery.packed_items)]
+		offered = check_item_quality_inspection("Delivery Note", 0, rows, delivery.name)
+		self.assertTrue(next(row for row in offered if row["name"] == packed_row.name)["inspection_required"])
+
+		[name] = make_quality_inspections(
+			delivery.company,
+			"Delivery Note",
+			delivery.name,
+			[{"item_code": packed_row.item_code, "child_row_reference": packed_row.name, "qty": 1}],
+			"Outgoing",
+		)
+		accept_inspection(name)
+		self.assertEqual(frappe.db.get_value("Packed Item", packed_row.name, "quality_inspection"), name)
+
+		delivery.reload()
+		delivery.submit()
+		self.assertEqual(delivery.docstatus, 1)
+
+	def test_cancelled_inspection_clears_the_packed_row_link(self):
+		delivery = bundle_delivery()
+		packed_row = delivery.packed_items[0]
+
+		inspection = frappe.get_doc(
+			{
+				"doctype": "Quality Inspection",
+				"inspection_type": "Outgoing",
+				"reference_type": "Delivery Note",
+				"reference_name": delivery.name,
+				"item_code": packed_row.item_code,
+				"inspected_by": frappe.session.user,
+			}
+		).insert()
+		# the component has no item row, so the inspection binds its packed row
+		self.assertEqual(inspection.child_row_reference, packed_row.name)
+
+		accept_inspection(inspection.name)
+		self.assertEqual(
+			frappe.db.get_value("Packed Item", packed_row.name, "quality_inspection"), inspection.name
+		)
+
+		frappe.get_doc("Quality Inspection", inspection.name).cancel()
+		self.assertFalse(frappe.db.get_value("Packed Item", packed_row.name, "quality_inspection"))
+
+
+def bundle_delivery():
+	"""A draft Delivery Note of a Product Bundle whose component a Block trigger guards."""
+	from erpnext.selling.doctype.product_bundle.test_product_bundle import make_product_bundle
+	from erpnext.stock.doctype.delivery_note.test_delivery_note import create_delivery_note
+	from erpnext.stock.doctype.stock_entry.stock_entry_utils import make_stock_entry
+
+	component = make_test_item().name
+	bundle = make_item(f"_Test QC Bundle {frappe.generate_hash(length=8)}", {"is_stock_item": 0}).name
+	make_product_bundle(bundle, [component])
+	make_quality_trigger(
+		item_code=component,
+		events=[{"document_type": "Delivery Note", "direction": "Outbound", "action": "Block"}],
+	)
+	make_stock_entry(item_code=component, target=REAL_WH, qty=5, basic_rate=100)
+	return create_delivery_note(item_code=bundle, warehouse=REAL_WH, qty=1, rate=100, do_not_submit=True)
+
+
+def accept_inspection(name):
+	inspection = frappe.get_doc("Quality Inspection", name)
+	inspection.update({"manual_inspection": 1, "status": "Accepted"})
+	inspection.submit()
