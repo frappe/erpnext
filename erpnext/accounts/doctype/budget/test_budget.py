@@ -430,7 +430,24 @@ class TestBudget(ERPNextTestSuite):
 
 		frappe.db.set_value("Budget", budget.name, "action_if_accumulated_monthly_budget_exceeded", "Stop")
 
-		self.assertRaises(BudgetError, jv.cancel)
+		# Lowering an exceeded budget's expense is allowed, raising it is not
+		jv.cancel()
+		make_journal_entry(
+			"_Test Account Cost for Goods Sold - _TC",
+			"_Test Bank - _TC",
+			-1000,
+			"_Test Cost Center - _TC",
+			posting_date=posting_date,
+			submit=True,
+		)
+		jv = make_journal_entry(
+			"_Test Account Cost for Goods Sold - _TC",
+			"_Test Bank - _TC",
+			10,
+			"_Test Cost Center - _TC",
+			posting_date=posting_date,
+		)
+		self.assertRaises(BudgetError, jv.submit)
 
 		budget.load_from_db()
 		budget.cancel()
@@ -459,7 +476,7 @@ class TestBudget(ERPNextTestSuite):
 
 		frappe.db.set_value("Budget", budget.name, "action_if_accumulated_monthly_budget_exceeded", "Stop")
 
-		self.assertRaises(BudgetError, jv.cancel)
+		jv.cancel()
 
 		budget.load_from_db()
 		budget.cancel()
