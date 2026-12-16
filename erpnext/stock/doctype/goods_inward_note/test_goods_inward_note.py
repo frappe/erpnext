@@ -253,6 +253,107 @@ class TestGoodsInwardNote(ERPNextTestSuite):
 		note.get_items_from_order()
 		self.assertRaises(frappe.ValidationError, note.insert)
 
+	def make_manual_note(self, item, qty=3, supplier="_Test Supplier", submit=True):
+		note = frappe.get_doc(
+			{
+				"doctype": "Goods Inward Note",
+				"company": "_Test Company",
+				"supplier": supplier,
+				"warehouse": make_inward_warehouse(),
+				"items": [
+					{
+						"item_code": item,
+						"qty": qty,
+						"uom": frappe.db.get_value("Item", item, "stock_uom"),
+					}
+				],
+			}
+		)
+		note.insert(ignore_permissions=True)
+		if submit:
+			note.submit()
+		return note
+
+	def test_note_without_order_submits_and_books_receipt(self):
+		item = make_item(properties={"is_stock_item": 1}).name
+		note = self.make_manual_note(item, qty=3)
+
+		self.assertFalse(note.order_type)
+		self.assertFalse(note.order)
+		self.assertEqual(note.status, "In Custody")
+
+		receipt = make_receipt_from_goods_inward_note(note.name)
+		self.assertEqual(receipt.doctype, "Purchase Receipt")
+		self.assertEqual(receipt.supplier, "_Test Supplier")
+		self.assertEqual(receipt.items[0].item_code, item)
+		self.assertEqual(receipt.items[0].qty, 3)
+		self.assertEqual(receipt.items[0].goods_inward_note, note.name)
+		receipt.insert(ignore_permissions=True)
+		receipt.submit()
+
+		note.reload()
+		self.assertEqual(note.items[0].received_qty, 3)
+		self.assertEqual(note.status, "Received")
+
+		receipt.cancel()
+		note.reload()
+		self.assertEqual(note.items[0].received_qty, 0)
+		self.assertEqual(note.status, "In Custody")
+
+	def test_invoice_without_order_updates_stock_and_books_back(self):
+		from erpnext.stock.services.goods_inward import make_invoice_from_goods_inward_note
+
+		item = make_item(properties={"is_stock_item": 1}).name
+		note = self.make_manual_note(item, qty=2)
+
+		invoice = make_invoice_from_goods_inward_note(note.name)
+		self.assertEqual(invoice.doctype, "Purchase Invoice")
+		self.assertEqual(invoice.update_stock, 1)
+		self.assertEqual(invoice.supplier, "_Test Supplier")
+		self.assertEqual(invoice.items[0].item_code, item)
+		self.assertEqual(invoice.items[0].qty, 2)
+		invoice.insert(ignore_permissions=True)
+		invoice.submit()
+
+		note.reload()
+		self.assertEqual(note.items[0].received_qty, 2)
+		self.assertEqual(note.status, "Received")
+
+	def test_note_without_supplier_cannot_be_received(self):
+		item = make_item(properties={"is_stock_item": 1}).name
+		note = self.make_manual_note(item, supplier=None)
+		with self.assertRaisesRegex(frappe.ValidationError, "Supplier"):
+			make_receipt_from_goods_inward_note(note.name)
+
+	def test_order_requires_order_type(self):
+		item = make_item(properties={"is_stock_item": 1}).name
+		order = create_purchase_order(item_code=item, qty=2)
+		note = frappe.get_doc(
+			{
+				"doctype": "Goods Inward Note",
+				"order": order.name,
+				"warehouse": make_inward_warehouse(),
+				"items": [
+					{"item_code": item, "qty": 1, "uom": frappe.db.get_value("Item", item, "stock_uom")}
+				],
+			}
+		)
+		self.assertRaises(frappe.ValidationError, note.insert)
+
+	def test_subcontracting_order_type_requires_order(self):
+		item = make_item(properties={"is_stock_item": 1}).name
+		note = frappe.get_doc(
+			{
+				"doctype": "Goods Inward Note",
+				"order_type": "Subcontracting Order",
+				"warehouse": make_inward_warehouse(),
+				"items": [
+					{"item_code": item, "qty": 1, "uom": frappe.db.get_value("Item", item, "stock_uom")}
+				],
+			}
+		)
+		self.assertRaises(frappe.ValidationError, note.insert)
+
 	def test_stock_updating_invoice_path(self):
 		from erpnext.stock.services.goods_inward import make_invoice_from_goods_inward_note
 
@@ -1069,6 +1170,13 @@ class TestGoodsInwardNote(ERPNextTestSuite):
 		row = next(r for r in rows if r["goods_inward_note"] == note.name)
 		self.assertEqual(row["awaiting_qty"], 7)
 		self.assertEqual(row["warehouse"], make_inward_warehouse())
+
+		manual_item = make_item(properties={"is_stock_item": 1}).name
+		manual = self.make_manual_note(manual_item, qty=2)
+		_columns, rows = execute({"item_code": manual_item})
+		manual_row = next(r for r in rows if r["goods_inward_note"] == manual.name)
+		self.assertEqual(manual_row["awaiting_qty"], 2)
+		self.assertEqual(manual_row["order"], None)
 
 	def test_custody_split_rounds_tranches(self):
 		from erpnext.controllers.stock_controller import check_item_quality_inspection

@@ -76,14 +76,20 @@ frappe.ui.form.on("Goods Inward Note", {
 					__("Create")
 				);
 			};
-			if (frm.doc.order_type === "Purchase Order") {
+			if (frm.doc.order_type === "Subcontracting Order") {
+				receive_via(__("Subcontracting Receipt"), "make_receipt_from_goods_inward_note");
+			} else {
 				receive_via(__("Purchase Receipt"), "make_receipt_from_goods_inward_note");
 				// receive and bill in one document
 				receive_via(__("Purchase Invoice"), "make_invoice_from_goods_inward_note");
-			} else {
-				receive_via(__("Subcontracting Receipt"), "make_receipt_from_goods_inward_note");
 			}
 			frm.page.set_inner_btn_group_as_primary(__("Create"));
+		}
+	},
+
+	order_type(frm) {
+		if (frm.doc.order) {
+			frm.set_value("order", null);
 		}
 	},
 
