@@ -1448,6 +1448,10 @@ class TestDeliveryNote(ERPNextTestSuite):
 		update_delivery_note_status(dn.name, "Closed")
 		self.assertEqual(frappe.db.get_value("Delivery Note", dn.name, "status"), "Closed")
 
+		# The original instance still has the status from before the Delivery Note was closed.
+		dn.update_billing_percentage()
+		self.assertEqual(frappe.db.get_value("Delivery Note", dn.name, "status"), "Closed")
+
 		# Check cancelling closed delivery note
 		dn.load_from_db()
 		dn.cancel()
