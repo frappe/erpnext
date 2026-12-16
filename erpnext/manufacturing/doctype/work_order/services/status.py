@@ -92,6 +92,19 @@ class StatusService:
 				as_list=True,
 			)
 		)
+		# a bundle row is ordered in bundles, its reference in components
+		ordered_qty.update(
+			frappe.get_all(
+				"Packed Item",
+				filters={
+					"parenttype": "Sales Order",
+					"parent_detail_docname": ("in", list(ordered_qty)),
+					"item_code": self.doc.production_item,
+				},
+				fields=["parent_detail_docname", "qty"],
+				as_list=True,
+			)
+		)
 		max_qty = get_qty_before_process_loss(
 			self._max_consolidated_output(plan_row, references, ordered_qty),
 			self._planned_process_loss_percentage(),
