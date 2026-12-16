@@ -105,7 +105,7 @@ def _make_receiver(note, receipt_doctype):
 
 	kept = []
 	for row in receipt.items:
-		key = row.get(order_item_field) or row.item_code
+		key = custody_row_key(row.get(order_item_field), row.item_code)
 		outstanding = receivable.get(key)
 		if not outstanding:
 			continue
@@ -227,7 +227,7 @@ def _receivable_by_key(note, caps=None):
 		if cap is not None:
 			outstanding = min(outstanding, cap)
 		if outstanding > 0:
-			key = row.order_item or row.item_code
+			key = custody_row_key(row.order_item, row.item_code)
 			receivable[key] = receivable.get(key, 0) + outstanding
 	return receivable
 
@@ -245,7 +245,7 @@ def _custody_rejected_by_key(note, verdicts, receipt_doctype):
 		# verdicts count stock units; the receipt's rejected quantity is row units
 		amount = verdicts[row.name].rejected / (flt(row.conversion_factor) or 1)
 		if amount > 0:
-			key = row.order_item or row.item_code
+			key = custody_row_key(row.order_item, row.item_code)
 			rejected[key] = rejected.get(key, 0) + amount
 
 	if rejected:
@@ -255,7 +255,7 @@ def _custody_rejected_by_key(note, verdicts, receipt_doctype):
 			filters={"goods_inward_note": note.name, "docstatus": 1},
 			fields=[f"{order_item_field} as order_item", "item_code", "rejected_qty"],
 		):
-			key = prior.order_item or prior.item_code
+			key = custody_row_key(prior.order_item, prior.item_code)
 			if key in rejected:
 				rejected[key] = max(rejected[key] - flt(prior.rejected_qty), 0)
 
@@ -285,9 +285,17 @@ RECEIVERS_OF_THE_SAME_ORDER = {
 }
 
 
+def custody_row_key(order_item, item_code):
+	# a note without an order has no order rows: its rows are told apart by item
+	return order_item or item_code
+
+
 def get_custody_key(doc, row):
-	"""The (note, order row) a receiving row draws from."""
-	return (row.get("goods_inward_note"), row.get(ORDER_REFERENCE_FIELDS[doc.doctype][1]))
+	"""The (note, order row or item) a receiving row draws from."""
+	return (
+		row.get("goods_inward_note"),
+		custody_row_key(row.get(ORDER_REFERENCE_FIELDS[doc.doctype][1]), row.get("item_code")),
+	)
 
 
 def get_custody_coverage(doc):
@@ -339,23 +347,22 @@ def is_decided_in_custody(coverage):
 def _add_custody_verdicts(coverage):
 	note_rows = frappe.get_all(
 		"Goods Inward Note Item",
-		filters={
-			"parent": ("in", list({note for note, _order_item in coverage})),
-			"order_item": ("in", list({order_item for _note, order_item in coverage})),
-			"docstatus": 1,
-		},
-		fields=["name", "parent", "order_item"],
+		filters={"parent": ("in", list({note for note, _key in coverage})), "docstatus": 1},
+		fields=["name", "parent", "order_item", "item_code"],
 	)
+	note_rows = [
+		row for row in note_rows if (row.parent, custody_row_key(row.order_item, row.item_code)) in coverage
+	]
 	custody = get_custody_split([row.name for row in note_rows])
 	for row in note_rows:
-		entry = coverage.get((row.parent, row.order_item))
+		entry = coverage.get((row.parent, custody_row_key(row.order_item, row.item_code)))
 		if entry:
 			entry.verdict_decided += custody[row.name].decided
 			entry.verdict_accepted += custody[row.name].accepted
 
 
 def _subtract_earlier_receipts(doc, coverage):
-	filters = {"goods_inward_note": ("in", list({note for note, _order_item in coverage})), "docstatus": 1}
+	filters = {"goods_inward_note": ("in", list({note for note, _key in coverage})), "docstatus": 1}
 	if doc.name:
 		filters["parent"] = ("!=", doc.name)
 
@@ -367,12 +374,13 @@ def _subtract_earlier_receipts(doc, coverage):
 			fields=[
 				"goods_inward_note",
 				f"{order_item_field} as order_item",
+				"item_code",
 				"qty",
 				"rejected_qty",
 				"conversion_factor",
 			],
 		):
-			entry = coverage.get((row.goods_inward_note, row.order_item))
+			entry = coverage.get((row.goods_inward_note, custody_row_key(row.order_item, row.item_code)))
 			if entry:
 				conversion = flt(row.conversion_factor) or 1
 				entry.verdict_decided -= (flt(row.qty) + flt(row.rejected_qty)) * conversion
@@ -481,7 +489,7 @@ def update_goods_inward_note_on_receipt(doc, method=None):
 		if not row.get("goods_inward_note"):
 			continue
 		order_item_field = ORDER_REFERENCE_FIELDS[doc.doctype][1]
-		key = (row.goods_inward_note, row.get(order_item_field) or row.item_code)
+		key = (row.goods_inward_note, custody_row_key(row.get(order_item_field), row.item_code))
 		# rejected units leave custody too — into the Rejected warehouse
 		taken = flt(row.get("received_qty")) or (flt(row.get("qty")) + flt(row.get("rejected_qty")))
 		drawn[key] = drawn.get(key, 0) + taken
@@ -550,10 +558,10 @@ def _validate_note_capacity(note_name, key, qty, caps=None):
 def _validate_custody_rejections(doc):
 	"""Under a Block custody trigger, units the custody verdicts rejected come in
 	as rejected quantity only, as a rejected row-level verdict demands."""
-	for (note_name, order_item), coverage in get_custody_coverage(doc).items():
+	for (note_name, key), coverage in get_custody_coverage(doc).items():
 		if coverage.taken_accepted <= coverage.verdict_accepted:
 			continue
-		if order_item not in _blocked_order_items(note_name):
+		if key not in _blocked_keys(note_name):
 			continue
 		frappe.throw(
 			_(
@@ -569,11 +577,14 @@ def _validate_custody_rejections(doc):
 		)
 
 
-def _blocked_order_items(note_name):
+def _blocked_keys(note_name):
 	from erpnext.stock.services.inspection_plan import make_inspection_plan
 
 	note = frappe.get_doc("Goods Inward Note", note_name)
-	return {point.row.order_item for point in make_inspection_plan(note).for_action("Block")}
+	return {
+		custody_row_key(point.row.order_item, point.row.item_code)
+		for point in make_inspection_plan(note).for_action("Block")
+	}
 
 
 def _allocate_to_note(note_name, key, qty, direction, caps=None):
