@@ -322,6 +322,58 @@ class TestGoodsInwardNote(ERPNextTestSuite):
 		self.assertEqual(note.items[0].received_qty, 2)
 		self.assertEqual(note.status, "Received")
 
+	def test_custody_verdicts_cover_a_note_without_an_order(self):
+		from erpnext.stock.doctype.quality_trigger.test_quality_trigger import make_quality_trigger
+		from erpnext.stock.services.test_quality_warehouse import make_warehouse
+
+		item = make_item(properties={"is_stock_item": 1}).name
+		make_quality_trigger(
+			item_code=item,
+			events=[
+				{"document_type": "Goods Inward Note", "direction": "Inbound", "action": "Block"},
+				{"document_type": "Purchase Receipt", "direction": "Inbound", "action": "Block"},
+			],
+		)
+		note = self.make_manual_note(item, qty=4)
+		submit_custody_inspection(note, item, decided_quantity=3)
+		submit_custody_inspection(note, item, status="Rejected", decided_quantity=1)
+
+		# rows without an order are matched to their verdicts by item: the accepted
+		# units come in accepted, and the receipt needs no inspection of its own
+		receipt = make_receipt_from_goods_inward_note(note.name)
+		row = receipt.items[0]
+		self.assertEqual((row.qty, row.rejected_qty), (3, 1))
+		row.rejected_warehouse = row.rejected_warehouse or make_warehouse(
+			"_Test Custody Rejects", warehouse_type="Rejected"
+		)
+		receipt.insert(ignore_permissions=True)
+		receipt.submit()
+		self.assertFalse(receipt.items[0].quality_inspection)
+
+		# rows of two items on one note keep their own verdicts: taking the
+		# rejected item as accepted is refused even if the accepted one is rejected
+		other = make_item(properties={"is_stock_item": 1}).name
+		make_quality_trigger(
+			item_code=other,
+			events=[{"document_type": "Goods Inward Note", "direction": "Inbound", "action": "Block"}],
+		)
+		second = self.make_manual_note(item, qty=2, submit=False)
+		second.append(
+			"items", {"item_code": other, "qty": 2, "uom": frappe.db.get_value("Item", other, "stock_uom")}
+		)
+		second.submit()
+		submit_custody_inspection(second, item)
+		submit_custody_inspection(second, other, status="Rejected")
+		swapped = make_receipt_from_goods_inward_note(second.name)
+		for row in swapped.items:
+			accepted = row.item_code == other
+			row.qty, row.rejected_qty, row.received_qty = (2 if accepted else 0), (0 if accepted else 2), 2
+			row.rejected_warehouse = row.rejected_warehouse or make_warehouse(
+				"_Test Custody Rejects", warehouse_type="Rejected"
+			)
+		swapped.insert(ignore_permissions=True)
+		self.assertRaisesRegex(frappe.ValidationError, "custody verdicts", swapped.submit)
+
 	def test_note_without_supplier_cannot_be_received(self):
 		item = make_item(properties={"is_stock_item": 1}).name
 		note = self.make_manual_note(item, supplier=None)
