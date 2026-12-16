@@ -399,12 +399,10 @@ class SerialandBatchBundle(Document):
 		available_serial_nos = get_available_serial_nos(kwargs)
 		for data in available_serial_nos:
 			if data.serial_no in serial_nos:
-				self.throw_error_message(
-					_("Serial No {0} is already present in the warehouse {1}.").format(
-						bold(data.serial_no), bold(data.warehouse)
-					),
-					SerialNoDuplicateError,
-				)
+				self.throw_duplicate_serial_no(data.serial_no, data.warehouse)
+
+		if self.docstatus == 1:
+			self.validate_serial_nos_in_same_row(serial_nos)
 
 		if (
 			self.voucher_type == "Stock Entry"
@@ -429,6 +427,43 @@ class SerialandBatchBundle(Document):
 							"Serial Nos {0} are already Delivered. You cannot use them again in Manufacture / Repack entry."
 						).format(bold(", ".join(serial_nos)))
 					)
+
+	def validate_serial_nos_in_same_row(self, serial_nos):
+		"""Check the row's other inward bundles (e.g. accepted and rejected), which the ledger check skips."""
+		if not serial_nos:
+			return
+
+		bundle = frappe.qb.DocType("Serial and Batch Bundle")
+		entry = frappe.qb.DocType("Serial and Batch Entry")
+		data = (
+			frappe.qb.from_(entry)
+			.inner_join(bundle)
+			.on(entry.parent == bundle.name)
+			.select(entry.serial_no, bundle.warehouse)
+			.where(
+				(bundle.voucher_type == self.voucher_type)
+				& (bundle.voucher_no == self.voucher_no)
+				& (bundle.voucher_detail_no == self.voucher_detail_no)
+				& (bundle.name != self.name)
+				& (bundle.type_of_transaction == "Inward")
+				& (bundle.docstatus == 1)
+				& (bundle.is_cancelled == 0)
+				& (entry.serial_no.isin(serial_nos))
+			)
+			.limit(1)
+			.run(as_dict=True)
+		)
+
+		if data:
+			self.throw_duplicate_serial_no(data[0].serial_no, data[0].warehouse)
+
+	def throw_duplicate_serial_no(self, serial_no, warehouse):
+		self.throw_error_message(
+			_("Serial No {0} is already present in the warehouse {1}.").format(
+				bold(serial_no), bold(warehouse)
+			),
+			SerialNoDuplicateError,
+		)
 
 	def throw_error_message(self, message, exception=frappe.ValidationError):
 		frappe.throw(message, exception, title=_("Error"))
