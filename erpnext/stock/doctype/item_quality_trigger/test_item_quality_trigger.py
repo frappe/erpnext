@@ -159,6 +159,20 @@ class TestItemQualityTrigger(ERPNextTestSuite):
 		item.append("quality_triggers", trigger_row(applicable_warehouse=store_b))
 		self.assertRaises(frappe.ValidationError, item.save)
 
+		# rows that are never routed match only their own store
+		item.reload()
+		for store in (store_a, store_b):
+			item.append(
+				"quality_triggers",
+				trigger_row(
+					document_type="Delivery Note",
+					warehouse_role="Outbound",
+					quality_control_mode="Block",
+					applicable_warehouse=store,
+				),
+			)
+		item.save()
+
 	def test_quality_warehouse_cannot_scope_a_trigger(self):
 		from erpnext.stock.services.test_quality_warehouse import (
 			ensure_quality_warehouse_type,
