@@ -2367,6 +2367,7 @@ class AccountsController(TransactionBase):
 		elif self.doctype in ["Sales Order", "Purchase Order"]:
 			if frappe.get_single_value("Accounts Settings", "unlink_advance_payment_on_cancelation_of_order"):
 				unlink_ref_doc_from_payment_entries(self)
+				self.set_total_advance_paid()
 
 			if self.doctype == "Sales Order":
 				self.unlink_ref_doc_from_po()
