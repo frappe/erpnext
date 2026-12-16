@@ -159,6 +159,10 @@ def validate_expense_against_budget(args, expense_amount=0):
 	if not frappe.get_all("Budget", limit=1):
 		return
 
+	# A ledger credit lowers the expense, so allow it even when the budget is already exceeded
+	if flt(args.get("credit")) > flt(args.get("debit")):
+		return
+
 	if not args.fiscal_year:
 		args.fiscal_year = get_fiscal_year(args.get("posting_date"), company=args.get("company"))[0]
 
