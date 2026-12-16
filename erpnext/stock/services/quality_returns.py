@@ -13,75 +13,76 @@ import frappe
 from frappe import _
 from frappe.utils import flt, get_link_to_form
 
+from erpnext.controllers.sales_and_purchase_return import get_return_against_item_fields
 from erpnext.stock.doctype.quality_control_lot.quality_control_lot import get_rejected_outstanding_qty
 from erpnext.stock.services.quality_events import OUTBOUND, movements_of
 from erpnext.stock.services.quality_quarantine import stamp_tracking_on_outward_row
 from erpnext.stock.services.quality_release import _rejected_serials_awaiting_return
 from erpnext.stock.services.quality_warehouse import is_quality_warehouse
 
+RETURN_DOCTYPES = ("Purchase Receipt", "Purchase Invoice", "Subcontracting Receipt")
+
 
 def update_lots_for_purchase_return(doc, method=None):
 	"""Book a purchase return out of a Quality Control warehouse against its lots.
 
-	The return has no explicit lot link, so allocation is implicit: rows taking
-	stock out of a Quality Control warehouse are matched to that item's lots with
-	rejected quantity still awaiting return — batch matches first, then oldest
-	first. A return larger than the rejected-outstanding quantity is refused,
-	which also stops returns from smuggling accepted or pending stock out of
+	The return has no explicit lot link, so allocation is implicit: each row
+	taking stock out of a Quality Control warehouse books against the rejected
+	stock awaiting return in the lots its receipt row minted, oldest first. Rows
+	draw on shared lots one after another, and a row the lots cannot fully cover
+	is refused, so a return cannot take pending or accepted stock out of
 	quarantine. Cancelling the return books the allocation back.
 	"""
-	if doc.doctype not in (
-		"Purchase Receipt",
-		"Purchase Invoice",
-		"Subcontracting Receipt",
-	) or not doc.get("is_return"):
+	if method == "before_submit" or not is_purchase_return(doc):
 		return
-
-	# a return gives back the receipt's own stock: book against the lots that
-	# receipt minted, never against another lot of the same item that happens
-	# to share the Quality Control warehouse
-	source = (doc.doctype, doc.return_against) if doc.get("return_against") else None
 
 	for row, role, warehouse in movements_of(doc):
 		if role != OUTBOUND or not is_quality_warehouse(warehouse):
 			continue
 
-		return_qty = abs(flt(row.get("stock_qty")) or flt(row.get("qty")))
-		if not return_qty:
-			continue
-
-		if method == "before_submit":
-			# capacity is checked before anything persists, so a refused return
-			# leaves no half-submitted state behind
-			_validate_return_capacity(row, warehouse, return_qty, source)
-		elif method == "on_cancel":
+		if method == "on_cancel":
 			_reverse_return_allocation(doc, row)
 		else:
-			_book_return_allocation(doc, row, warehouse, return_qty, source)
+			_allocate_return_row(doc, row, warehouse)
 
 
-def _rejected_outstanding_lots(item_code, warehouse, batch_no=None, source=None):
+def is_purchase_return(doc):
+	return doc.doctype in RETURN_DOCTYPES and bool(doc.get("is_return"))
+
+
+def _rejected_outstanding_lots(item_code, warehouse, batch_no=None, source=None, source_row=None):
+	"""Lots of the item in the warehouse, oldest first, narrowed to a batch and
+	to the receipt (and receipt row) the return gives back."""
 	filters = {"item_code": item_code, "quality_warehouse": warehouse}
+	if batch_no:
+		filters["batch_no"] = batch_no
 	if source:
 		filters["source_document_type"], filters["source_document"] = source
-	lots = frappe.get_all(
+	if source_row:
+		filters["source_document_row"] = source_row
+	return frappe.get_all(
 		"Quality Control Lot",
 		filters=filters,
 		fields=["name", "batch_no", "rejected_qty", "returned_qty", "disposed_qty"],
 		order_by="creation",
 	)
-	# a return carrying a batch books only against that batch's lots — never
-	# against a lot holding a different batch
-	if batch_no:
-		lots = [lot for lot in lots if not lot.batch_no or lot.batch_no == batch_no]
-		lots.sort(key=lambda lot: 0 if lot.batch_no == batch_no else 1)
-	return lots
 
 
-def _validate_return_capacity(row, warehouse, return_qty, source=None):
-	lots = _rejected_outstanding_lots(row.get("item_code"), warehouse, row.get("batch_no"), source)
-	capacity = sum(get_rejected_outstanding_qty(lot) for lot in lots)
-	if return_qty > capacity:
+def _get_return_source(return_doc, row):
+	"""The receipt and receipt row a return row gives back."""
+	source = (return_doc.doctype, return_doc.return_against) if return_doc.get("return_against") else None
+	return source, row.get(get_return_against_item_fields(return_doc.doctype))
+
+
+def _allocate_return_row(doc, row, warehouse):
+	return_qty = abs(flt(row.get("stock_qty")) or flt(row.get("qty")))
+	if not return_qty:
+		return
+
+	source, source_row = _get_return_source(doc, row)
+	lots = _rejected_outstanding_lots(row.item_code, warehouse, row.get("batch_no"), source, source_row)
+	unallocated = _book_return_allocation(doc, row, lots, return_qty)
+	if unallocated > 0:
 		frappe.throw(
 			_(
 				"Row #{0}: Only {1} rejected unit(s) of {2} in {3} are awaiting return. Stock that "
@@ -89,41 +90,41 @@ def _validate_return_capacity(row, warehouse, return_qty, source=None):
 				"purchase return."
 			).format(
 				row.idx,
-				capacity,
-				get_link_to_form("Item", row.get("item_code")),
+				flt(return_qty - unallocated, frappe.get_precision("Quality Control Lot", "returned_qty")),
+				get_link_to_form("Item", row.item_code),
 				get_link_to_form("Warehouse", warehouse),
 			),
 			title=_("Return Exceeds Rejected Stock"),
 		)
 
 
-def _book_return_allocation(doc, row, warehouse, return_qty, source=None):
-	"""Take the return out of the item's lots and record what came from where."""
-	remaining = return_qty
-	for candidate in _rejected_outstanding_lots(row.get("item_code"), warehouse, row.get("batch_no"), source):
-		if remaining <= 0:
+def _book_return_allocation(doc, row, lots, qty):
+	"""Take qty out of the lots' rejected outstanding, record what came from
+	where, and return what the lots could not cover."""
+	for candidate in lots:
+		if qty <= 0:
 			break
 
 		lot = frappe.get_doc("Quality Control Lot", candidate.name, for_update=True)
-		capacity = get_rejected_outstanding_qty(lot)
-		if capacity <= 0:
+		allocated = min(get_rejected_outstanding_qty(lot), qty)
+		if allocated <= 0:
 			continue
 
-		allocated = min(capacity, remaining)
 		_add_returned_qty(lot, allocated)
 		frappe.get_doc(
 			{
 				"doctype": "Quality Control Lot Return Allocation",
 				"voucher_type": doc.doctype,
 				"voucher_no": doc.name,
-				"voucher_detail_no": row.get("name"),
+				"voucher_detail_no": row.name,
 				"quality_control_lot": lot.name,
 				"qty": allocated,
 				"batch_no": row.get("batch_no"),
 				"serial_no": row.get("serial_no"),
 			}
 		).insert(ignore_permissions=True)
-		remaining -= allocated
+		qty = flt(qty - allocated, lot.precision("returned_qty"))
+	return qty
 
 
 def _reverse_return_allocation(doc, row):
@@ -172,7 +173,7 @@ def make_purchase_return_for_lot(lot_name: str):
 	lot = frappe.get_doc("Quality Control Lot", lot_name)
 	lot.check_permission("read")
 
-	if lot.source_document_type not in ("Purchase Receipt", "Purchase Invoice", "Subcontracting Receipt"):
+	if lot.source_document_type not in RETURN_DOCTYPES:
 		frappe.throw(
 			_(
 				"A purchase return applies only to lots sourced from a Purchase Receipt, Purchase "
@@ -250,16 +251,10 @@ def trim_return_to_rejected_outstanding(return_doc):
 			continue
 
 		touched = True
-		lots = frappe.get_all(
-			"Quality Control Lot",
-			filters={
-				"source_document_type": return_doc.doctype,
-				"source_document": return_doc.get("return_against"),
-				"item_code": row.item_code,
-				"quality_warehouse": warehouse,
-			},
-			fields=["name", "rejected_qty", "returned_qty", "disposed_qty"],
-		)
+		# each row offers what its own receipt row's lots hold, so rows of one
+		# item never offer the same rejected stock twice
+		source, source_row = _get_return_source(return_doc, row)
+		lots = _rejected_outstanding_lots(row.item_code, warehouse, source=source, source_row=source_row)
 		outstanding = sum(max(get_rejected_outstanding_qty(lot), 0) for lot in lots)
 		if outstanding <= 0:
 			continue  # nothing awaits return from quarantine for this row
