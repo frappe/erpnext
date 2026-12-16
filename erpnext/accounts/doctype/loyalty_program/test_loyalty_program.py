@@ -552,6 +552,14 @@ class TestLoyaltyProgram(ERPNextTestSuite):
 
 		self.assertRaisesRegex(frappe.ValidationError, "not enrolled in a Loyalty Program", si.insert)
 
+	def test_loyalty_amount_without_points_is_refused(self):
+		si = create_sales_invoice_record()
+		si.redeem_loyalty_points = 1
+		si.loyalty_points = 0
+		si.loyalty_amount = 500
+
+		self.assertRaisesRegex(frappe.ValidationError, "must be greater than 0", si.insert)
+
 	def test_dashboard_shows_points_without_sales_invoice(self):
 		customer = frappe.get_doc(
 			{

@@ -415,11 +415,13 @@ class SalesInvoice(SellingController):
 
 		if (
 			self.redeem_loyalty_points
-			and self.loyalty_points
 			and not self.is_consolidated
 			and not LoyaltyService(self).is_return_of_invoice()
 		):
-			validate_loyalty_points(self, self.loyalty_points)
+			if self.loyalty_points:
+				validate_loyalty_points(self, self.loyalty_points)
+			elif self.loyalty_amount:
+				frappe.throw(_("Loyalty Points to redeem must be greater than 0."))
 
 		POSService(self).allow_write_off_only_on_pos()
 		self.reset_default_field_value("set_warehouse", "items", "warehouse")
