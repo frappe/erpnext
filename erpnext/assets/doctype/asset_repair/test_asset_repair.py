@@ -11,6 +11,7 @@ from frappe.utils import (
 	add_months,
 	flt,
 	get_first_day,
+	get_last_day,
 	getdate,
 	now_datetime,
 	nowdate,
@@ -24,6 +25,7 @@ from erpnext.assets.doctype.asset.asset import (
 	get_asset_value_after_depreciation,
 	make_sales_invoice,
 )
+from erpnext.assets.doctype.asset.depreciation import restore_asset, scrap_asset
 from erpnext.assets.doctype.asset.test_asset import (
 	create_asset,
 	create_asset_data,
@@ -31,6 +33,7 @@ from erpnext.assets.doctype.asset.test_asset import (
 )
 from erpnext.assets.doctype.asset_depreciation_schedule.asset_depreciation_schedule import (
 	get_asset_depr_schedule_doc,
+	get_depr_schedule,
 )
 from erpnext.assets.doctype.asset_repair.asset_repair import get_repair_cost_for_purchase_invoice
 from erpnext.stock.doctype.item.test_item import create_item
@@ -349,6 +352,36 @@ class TestAssetRepair(unittest.TestCase):
 			asset.finance_books[0].value_after_depreciation,
 		)
 
+	def test_restore_keeps_increase_in_asset_life(self):
+		asset = create_monthly_asset_for_restore()
+		create_asset_repair(asset=asset, capitalize_repair_cost=1, submit=1)
+		asset.reload()
+		self.assertEqual(num_of_depreciations(asset), 18)
+
+		for _ in range(2):
+			scrap_asset(asset.name)
+			restore_asset(asset.name)
+			asset.reload()
+
+			self.assertEqual(num_of_depreciations(asset), 18)
+			self.assert_total_depreciation(asset, 7000)
+
+	def test_restore_ignores_cancelled_asset_repair(self):
+		asset = create_monthly_asset_for_restore()
+		asset_repair = create_asset_repair(asset=asset, capitalize_repair_cost=1, submit=1)
+		asset_repair.cancel()
+
+		scrap_asset(asset.name)
+		restore_asset(asset.name)
+		asset.reload()
+
+		self.assertEqual(num_of_depreciations(asset), 6)
+		self.assert_total_depreciation(asset, 6000)
+
+	def assert_total_depreciation(self, asset, expected):
+		depr_schedule = get_depr_schedule(asset.name, "Active")
+		self.assertEqual(flt(sum(d.depreciation_amount for d in depr_schedule), 2), expected)
+
 	def test_asset_repiar_link_in_stock_entry(self):
 		asset = create_asset(calculate_depreciation=1, submit=1)
 		asset_repair = create_asset_repair(asset=asset, stock_consumption=1, submit=1)
@@ -567,6 +600,20 @@ class TestAssetRepair(unittest.TestCase):
 
 		with as_user(make_fenced_user("repair-sales-user@example.com", ["Sales User"])):
 			self.assertRaises(frappe.PermissionError, get_repair_cost_for_purchase_invoice, purchase_invoice)
+
+
+def create_monthly_asset_for_restore():
+	return create_asset(
+		calculate_depreciation=1,
+		available_for_use_date=get_last_day(add_months(nowdate(), -2)),
+		purchase_date=get_last_day(add_months(nowdate(), -2)),
+		depreciation_start_date=get_last_day(add_months(nowdate(), -1)),
+		frequency_of_depreciation=1,
+		total_number_of_depreciations=6,
+		gross_purchase_amount=6000,
+		purchase_amount=6000,
+		submit=1,
+	)
 
 
 def num_of_depreciations(asset):
