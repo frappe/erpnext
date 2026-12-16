@@ -1980,7 +1980,8 @@ class StockController(AccountsController):
 			validate_warehouse_company(w, self.company)
 			is_group_warehouse(w)
 
-	def update_billing_percentage(self, update_modified=True, settled_return_qty=None):
+	def update_billing_percentage(self, update_modified=True, settled_return_qty=None, *, reuse_doc=False):
+		"""Set reuse_doc only when self was freshly loaded for this update."""
 		target_ref_field = "amount"
 		billing_percentage = None
 		if self.doctype == "Delivery Note":
@@ -2016,6 +2017,7 @@ class StockController(AccountsController):
 				"billing_percentage": billing_percentage,
 			},
 			update_modified,
+			target=self if reuse_doc else None,
 		)
 
 	def validate_inspection(self):

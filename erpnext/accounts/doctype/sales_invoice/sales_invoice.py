@@ -2534,7 +2534,9 @@ class SalesInvoice(SellingController):
 
 		updated_delivery_notes = set(updated_delivery_notes)
 		for dn in updated_delivery_notes:
-			frappe.get_doc("Delivery Note", dn).update_billing_percentage(update_modified=update_modified)
+			frappe.get_doc("Delivery Note", dn).update_billing_percentage(
+				update_modified=update_modified, reuse_doc=True
+			)
 
 		# Returns of all deliveries of a Sales Order row share the row's over-billed qty.
 		so_details = [d.so_detail for d in self.items if d.so_detail]
