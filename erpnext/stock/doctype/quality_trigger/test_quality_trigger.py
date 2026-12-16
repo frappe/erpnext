@@ -48,13 +48,14 @@ def make_item_group(parent="All Item Groups", is_group=0):
 	return name
 
 
-def make_stock_entry_type(purpose):
+def make_stock_entry_type(purpose, add_to_transit=0):
 	return (
 		frappe.get_doc(
 			{
 				"doctype": "Stock Entry Type",
 				"name": f"_Test {purpose} {frappe.generate_hash(length=8)}",
 				"purpose": purpose,
+				"add_to_transit": add_to_transit,
 			}
 		)
 		.insert(ignore_permissions=True)
@@ -281,6 +282,124 @@ class TestQualityTrigger(ERPNextTestSuite):
 		)
 		trigger = make_quality_trigger(item_code=item.name, condition="doc.is_return or row.qty > 100")
 		self.assertTrue(trigger.condition)
+
+	def test_same_row_warning_for_transfer_block_both_directions(self):
+		item = make_test_item()
+		for purpose in ("Material Transfer", "Material Transfer for Manufacture"):
+			with self.subTest(purpose=purpose):
+				stock_entry_type = make_stock_entry_type(purpose)
+				frappe.clear_messages()
+				make_quality_trigger(
+					item_code=item.name,
+					events=[
+						{
+							"document_type": "Stock Entry",
+							"stock_entry_type": stock_entry_type,
+							"direction": "Inbound",
+							"action": "Block",
+						},
+						{
+							"document_type": "Stock Entry",
+							"stock_entry_type": stock_entry_type,
+							"direction": "Outbound",
+							"action": "Block",
+						},
+					],
+				)
+				messages = [str(message) for message in frappe.message_log]
+				self.assertTrue(any("Same Row Inspected Twice" in message for message in messages))
+				self.assertTrue(any("Add to Transit" in message for message in messages))
+
+	def test_same_row_warning_with_blank_stock_entry_type(self):
+		item = make_test_item()
+		stock_entry_type = make_stock_entry_type("Material Transfer")
+		frappe.clear_messages()
+		make_quality_trigger(
+			item_code=item.name,
+			events=[
+				{
+					"document_type": "Stock Entry",
+					"direction": "Inbound",
+					"action": "Block",
+				},
+				{
+					"document_type": "Stock Entry",
+					"stock_entry_type": stock_entry_type,
+					"direction": "Outbound",
+					"action": "Block",
+				},
+			],
+		)
+		self.assertTrue(any("Same Row Inspected Twice" in str(m) for m in frappe.message_log))
+
+	def test_no_same_row_warning_for_manufacture(self):
+		item = make_test_item()
+		stock_entry_type = make_stock_entry_type("Manufacture")
+		frappe.clear_messages()
+		make_quality_trigger(
+			item_code=item.name,
+			events=[
+				{
+					"document_type": "Stock Entry",
+					"stock_entry_type": stock_entry_type,
+					"direction": "Inbound",
+					"action": "Block",
+				},
+				{
+					"document_type": "Stock Entry",
+					"stock_entry_type": stock_entry_type,
+					"direction": "Outbound",
+					"action": "Block",
+				},
+			],
+		)
+		self.assertFalse(any("Same Row Inspected Twice" in str(m) for m in frappe.message_log))
+
+	def test_no_same_row_warning_with_add_to_transit(self):
+		item = make_test_item()
+		stock_entry_type = make_stock_entry_type("Material Transfer", add_to_transit=1)
+		frappe.clear_messages()
+		make_quality_trigger(
+			item_code=item.name,
+			events=[
+				{
+					"document_type": "Stock Entry",
+					"stock_entry_type": stock_entry_type,
+					"direction": "Inbound",
+					"action": "Block",
+				},
+				{
+					"document_type": "Stock Entry",
+					"stock_entry_type": stock_entry_type,
+					"direction": "Outbound",
+					"action": "Block",
+				},
+			],
+		)
+		self.assertFalse(any("Same Row Inspected Twice" in str(m) for m in frappe.message_log))
+
+	def test_no_same_row_warning_when_one_event_warns(self):
+		item = make_test_item()
+		stock_entry_type = make_stock_entry_type("Material Transfer")
+		frappe.clear_messages()
+		make_quality_trigger(
+			item_code=item.name,
+			events=[
+				{
+					"document_type": "Stock Entry",
+					"stock_entry_type": stock_entry_type,
+					"direction": "Inbound",
+					"action": "Block",
+				},
+				{
+					"document_type": "Stock Entry",
+					"stock_entry_type": stock_entry_type,
+					"direction": "Outbound",
+					"action": "Warn",
+				},
+			],
+		)
+		self.assertFalse(any("Same Row Inspected Twice" in str(m) for m in frappe.message_log))
 
 	def test_custom_stock_entry_type_uses_its_purpose(self):
 		item = make_test_item()
