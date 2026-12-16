@@ -1,0 +1,110 @@
+{% extends "templates/web.html" %}
+{% block page_content %}
+<style>
+  .navbar, footer, .web-footer, .page-header-wrapper, .page-breadcrumbs { display: none !important; }
+  body { background: #f4f6f8; }
+  .rp { max-width: 520px; margin: 0 auto; padding: 16px; font-size: 18px; color: #1d2530; }
+  .rp-card { background: #fff; border-radius: 16px; padding: 18px; margin-bottom: 18px; box-shadow: 0 1px 4px rgba(0,0,0,.12); }
+  .rp-text { white-space: pre-wrap; font-size: 19px; line-height: 1.45; }
+  .rp-q { font-size: 24px; font-weight: 700; text-align: center; margin: 4px 0 2px; }
+  .rp-sub { text-align: center; color: #5b6673; font-size: 15px; margin-bottom: 14px; }
+  .rp-btns { display: flex; gap: 14px; }
+  .rp-btn { flex: 1; border: 5px solid transparent; border-radius: 20px; padding: 18px 6px; color: #fff; cursor: pointer;
+            display: flex; flex-direction: column; align-items: center; gap: 6px; font-weight: 800; font-size: 28px; line-height: 1.1; transition: .15s; }
+  .rp-btn small { font-size: 15px; font-weight: 600; opacity: .95; }
+  .rp-btn svg { width: 74px; height: 74px; }
+  .rp-yes { background: #1f9d49; } .rp-no { background: #d93a3a; } .rp-other { background: #2b6cb0; }
+  .rp-btn.dim { opacity: .35; transform: scale(.95); }
+  .rp-btn.on { border-color: #1d2530; box-shadow: 0 0 0 4px rgba(29,37,48,.2); }
+  .rp-note { display: none; }
+  .rp-note label { font-weight: 700; display: block; margin-bottom: 4px; }
+  .rp-note label small { display: block; font-weight: 400; color: #5b6673; font-size: 14px; }
+  .rp-note textarea { width: 100%; border: 2px solid #c5ccd4; border-radius: 12px; padding: 12px; font-size: 18px; }
+  .rp-send { display: block; width: 100%; margin-top: 14px; padding: 18px; border: 0; border-radius: 18px; background: #1d2530; color: #fff;
+             font-size: 26px; font-weight: 800; cursor: pointer; }
+  .rp-send small { display: block; font-size: 14px; font-weight: 500; opacity: .85; }
+  .rp-send[disabled] { opacity: .5; }
+  .rp-big { text-align: center; padding: 28px 10px; }
+  .rp-big svg { width: 110px; height: 110px; }
+  .rp-big h2 { margin: 10px 0 2px; font-size: 32px; }
+  .rp-err { color: #b42318; text-align: center; font-weight: 700; margin-top: 10px; display: none; }
+</style>
+
+{% set tick %}<svg viewBox="0 0 64 64" fill="none" stroke="currentColor" stroke-width="9" stroke-linecap="round" stroke-linejoin="round"><circle cx="32" cy="32" r="27" stroke-width="5"/><path d="M19 33l9 9 17-19"/></svg>{% endset %}
+{% set cross %}<svg viewBox="0 0 64 64" fill="none" stroke="currentColor" stroke-width="9" stroke-linecap="round" stroke-linejoin="round"><circle cx="32" cy="32" r="27" stroke-width="5"/><path d="M22 22l20 20M42 22L22 42"/></svg>{% endset %}
+
+<div class="rp">
+{% if not link %}
+  <div class="rp-card rp-big" style="color:#b42318">{{ cross }}<h2>Kiungo si sahihi</h2><div>This link is not valid.</div></div>
+{% elif link.state != "Open" %}
+  {% set done = link.state == "Answered" %}
+  <div class="rp-card rp-big" style="color:{{ '#1f9d49' if done else '#5b6673' }}">{{ tick if done else cross }}
+    {% if done %}<h2>Asante!</h2><div>Jibu lako limepokelewa. / Your answer was already received.</div>
+    {% elif link.state == "Expired" %}<h2>Muda umeisha</h2><div>This link has expired.</div>
+    {% else %}<h2>Kiungo hakitumiki</h2><div>This link is no longer active.</div>{% endif %}
+  </div>
+{% else %}
+  <div class="rp-card"><div class="rp-text">{{ link.text }}</div></div>
+
+  <div class="rp-card" id="ask">
+  {% if link.kind == "Choice" %}
+    <div class="rp-q">{{ "Je, unakubali?" if link.yes_no else "Chagua jibu lako" }}</div>
+    <div class="rp-sub">{{ "Do you agree?" if link.yes_no else "Choose your answer" }}</div>
+    <div class="rp-btns">
+    {% for c in link.choices %}
+      {% if link.yes_no and c == "Confirm" %}
+        <button type="button" class="rp-btn rp-yes" data-answer="{{ c }}">{{ tick }}NDIYO<small>YES</small></button>
+      {% elif link.yes_no %}
+        <button type="button" class="rp-btn rp-no" data-answer="{{ c }}">{{ cross }}HAPANA<small>NO</small></button>
+      {% else %}
+        <button type="button" class="rp-btn rp-other" data-answer="{{ c }}">{{ c }}</button>
+      {% endif %}
+    {% endfor %}
+    </div>
+    <div class="rp-note" id="note-box">
+      <div style="height:16px"></div>
+      <label for="note">Maelezo mafupi (si lazima)<small>Short explanation (optional)</small></label>
+      <textarea id="note" rows="3" maxlength="300"></textarea>
+    </div>
+  {% else %}
+    <div class="rp-q">Andika jibu lako</div>
+    <div class="rp-sub">Write your answer</div>
+    <div class="rp-note" id="note-box" style="display:block"><textarea id="note" rows="4" maxlength="500"></textarea></div>
+  {% endif %}
+    <button type="button" class="rp-send" id="send" style="display:none">TUMA JIBU<small>SEND ANSWER</small></button>
+    <div class="rp-err" id="err">Samahani, jibu halikutumwa. Jaribu tena.<br><small>Sorry, it could not be sent. Please try again.</small></div>
+  </div>
+
+  <div class="rp-card rp-big" id="thanks" style="display:none;color:#1f9d49">{{ tick }}<h2>Asante!</h2><div>Jibu lako limepokelewa.<br><small>Thank you. Your answer was received.</small></div></div>
+
+  <script>
+  (function () {
+    var key = {{ key | tojson }}, kind = {{ link.kind | tojson }}, chosen = null;
+    var send = document.getElementById("send"), box = document.getElementById("note-box"), err = document.getElementById("err");
+    var btns = document.querySelectorAll("[data-answer]");
+    btns.forEach(function (b) {
+      b.onclick = function () {
+        chosen = b.dataset.answer;
+        btns.forEach(function (x) { x.classList.toggle("on", x === b); x.classList.toggle("dim", x !== b); });
+        box.style.display = "block"; send.style.display = "block"; err.style.display = "none";
+        send.scrollIntoView({behavior: "smooth", block: "center"});
+      };
+    });
+    if (kind !== "Choice") send.style.display = "block";
+    send.onclick = function () {
+      var note = document.getElementById("note").value.trim();
+      var answer = kind === "Choice" ? chosen : note, extra = kind === "Choice" ? note : "";
+      if (!answer) return;
+      send.disabled = true; err.style.display = "none";
+      fetch("/api/method/erpnext.sms_gateway.links.submit_answer", {method: "POST",
+        headers: {"Content-Type": "application/json", "X-Frappe-CSRF-Token": window.csrf_token || ""},
+        body: JSON.stringify({key: key, answer: answer, note: extra})})
+      .then(function (r) { if (!r.ok) throw 0; document.getElementById("ask").style.display = "none";
+        document.getElementById("thanks").style.display = "block"; window.scrollTo(0, 0); })
+      .catch(function () { send.disabled = false; err.style.display = "block"; });
+    };
+  })();
+  </script>
+{% endif %}
+</div>
+{% endblock %}

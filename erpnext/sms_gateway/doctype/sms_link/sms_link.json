@@ -1,0 +1,173 @@
+{
+ "doctype": "DocType",
+ "name": "SMS Link",
+ "module": "SMS Gateway",
+ "custom": 0,
+ "engine": "InnoDB",
+ "fields": [
+  {
+   "fieldname": "key",
+   "fieldtype": "Data",
+   "label": "Key",
+   "reqd": 1,
+   "unique": 1,
+   "read_only": 1
+  },
+  {
+   "fieldname": "kind",
+   "fieldtype": "Select",
+   "label": "Kind",
+   "options": "Choice\nFree text",
+   "reqd": 1,
+   "read_only": 1
+  },
+  {
+   "fieldname": "purpose",
+   "fieldtype": "Select",
+   "label": "Purpose",
+   "options": "Reply\nOrder confirmation",
+   "default": "Reply",
+   "read_only": 1
+  },
+  {
+   "fieldname": "sms_message",
+   "fieldtype": "Link",
+   "label": "Sms Message",
+   "options": "SMS List",
+   "read_only": 1
+  },
+  {
+   "fieldname": "reference_doctype",
+   "fieldtype": "Link",
+   "label": "Document Type",
+   "options": "DocType",
+   "read_only": 1
+  },
+  {
+   "fieldname": "reference_name",
+   "fieldtype": "Dynamic Link",
+   "label": "Document",
+   "options": "reference_doctype",
+   "read_only": 1
+  },
+  {
+   "fieldname": "person_type",
+   "fieldtype": "Link",
+   "label": "Person Type",
+   "options": "DocType",
+   "read_only": 1
+  },
+  {
+   "fieldname": "person",
+   "fieldtype": "Dynamic Link",
+   "label": "Person",
+   "options": "person_type",
+   "read_only": 1
+  },
+  {
+   "fieldname": "sent_to_number",
+   "fieldtype": "Data",
+   "label": "Sent To Number",
+   "read_only": 1
+  },
+  {
+   "fieldname": "sent_by",
+   "fieldtype": "Link",
+   "label": "Sent By",
+   "options": "User",
+   "read_only": 1
+  },
+  {
+   "fieldname": "col",
+   "fieldtype": "Column Break",
+   "label": "Col"
+  },
+  {
+   "fieldname": "state",
+   "fieldtype": "Select",
+   "label": "State",
+   "options": "Open\nAnswered\nExpired\nClosed",
+   "default": "Open",
+   "in_list_view": 1,
+   "read_only": 1
+  },
+  {
+   "fieldname": "valid_until",
+   "fieldtype": "Datetime",
+   "label": "Valid Until",
+   "reqd": 1,
+   "read_only": 1
+  },
+  {
+   "fieldname": "max_answers",
+   "fieldtype": "Int",
+   "label": "Max Answers",
+   "default": "1",
+   "read_only": 1
+  },
+  {
+   "fieldname": "answers",
+   "fieldtype": "Long Text",
+   "label": "Answers",
+   "read_only": 1,
+   "description": "One JSON line per answer"
+  },
+  {
+   "fieldname": "answer_count",
+   "fieldtype": "Int",
+   "label": "Answer Count",
+   "read_only": 1
+  },
+  {
+   "fieldname": "choices",
+   "fieldtype": "Small Text",
+   "label": "Choices",
+   "read_only": 1,
+   "description": "One choice per line (choice links)"
+  },
+  {
+   "fieldname": "last_answered_from",
+   "fieldtype": "Data",
+   "label": "Last Answered From",
+   "read_only": 1
+  },
+  {
+   "fieldname": "closed_reason",
+   "fieldtype": "Data",
+   "label": "Closed Reason",
+   "read_only": 1
+  }
+ ],
+ "field_order": [
+  "key",
+  "kind",
+  "purpose",
+  "sms_message",
+  "reference_doctype",
+  "reference_name",
+  "person_type",
+  "person",
+  "sent_to_number",
+  "sent_by",
+  "col",
+  "state",
+  "valid_until",
+  "max_answers",
+  "answers",
+  "answer_count",
+  "choices",
+  "last_answered_from",
+  "closed_reason"
+ ],
+ "sort_field": "creation",
+ "sort_order": "DESC",
+ "owner": "Administrator",
+ "autoname": "field:key",
+ "naming_rule": "By fieldname",
+ "permissions": [
+  {
+   "role": "System Manager",
+   "read": 1
+  }
+ ]
+}

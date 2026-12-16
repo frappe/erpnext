@@ -1,0 +1,137 @@
+{
+ "doctype": "DocType",
+ "name": "SMS Gateway Settings",
+ "module": "SMS Gateway",
+ "custom": 0,
+ "engine": "InnoDB",
+ "fields": [
+  {
+   "fieldname": "enabled",
+   "fieldtype": "Check",
+   "label": "Sending On"
+  },
+  {
+   "fieldname": "providers",
+   "fieldtype": "Table",
+   "label": "Providers",
+   "options": "SMS Provider Row"
+  },
+  {
+   "fieldname": "recipient_sources",
+   "fieldtype": "Table",
+   "label": "Recipient Sources",
+   "options": "SMS Recipient Source"
+  },
+  {
+   "fieldname": "document_links",
+   "fieldtype": "Table",
+   "label": "Document Links",
+   "options": "SMS Document Link",
+   "description": "What the document link in an SMS opens, per document type: print format, letter head and how long it works."
+  },
+  {
+   "fieldname": "column1",
+   "fieldtype": "Section Break",
+   "label": "Limits"
+  },
+  {
+   "fieldname": "retries",
+   "fieldtype": "Int",
+   "label": "Retries",
+   "default": "3"
+  },
+  {
+   "fieldname": "status_checks",
+   "fieldtype": "Int",
+   "label": "Status Checks",
+   "default": "6"
+  },
+  {
+   "fieldname": "link_time_hours",
+   "fieldtype": "Int",
+   "label": "Link Time (hours)",
+   "default": "6"
+  },
+  {
+   "fieldname": "free_text_answers",
+   "fieldtype": "Int",
+   "label": "Free-text Answers",
+   "default": "3"
+  },
+  {
+   "fieldname": "low_credit_level",
+   "fieldtype": "Float",
+   "label": "Low-credit Level",
+   "default": "1000"
+  },
+  {
+   "fieldname": "list_send_limit",
+   "fieldtype": "Int",
+   "label": "List Send Limit (0 = none)",
+   "default": "0"
+  },
+  {
+   "fieldname": "section_hold",
+   "fieldtype": "Section Break",
+   "label": "Order Confirmation"
+  },
+  {
+   "fieldname": "delivery_hold",
+   "fieldtype": "Check",
+   "label": "Hold Deliveries Until Order Confirmed"
+  },
+  {
+   "fieldname": "hold_sales_invoice",
+   "fieldtype": "Check",
+   "label": "Also Hold Sales Invoice (Update Stock) and Pick List",
+   "default": "1"
+  },
+  {
+   "fieldname": "refuse_staff_approver_number",
+   "fieldtype": "Check",
+   "label": "Refuse Approver Number That Matches Staff",
+   "default": "1"
+  },
+  {
+   "fieldname": "order_template",
+   "fieldtype": "Link",
+   "label": "Order Confirmation Template",
+   "options": "SMS Template"
+  }
+ ],
+ "field_order": [
+  "enabled",
+  "providers",
+  "recipient_sources",
+  "document_links",
+  "column1",
+  "retries",
+  "status_checks",
+  "link_time_hours",
+  "free_text_answers",
+  "low_credit_level",
+  "list_send_limit",
+  "section_hold",
+  "delivery_hold",
+  "hold_sales_invoice",
+  "refuse_staff_approver_number",
+  "order_template"
+ ],
+ "sort_field": "creation",
+ "sort_order": "DESC",
+ "owner": "Administrator",
+ "issingle": 1,
+ "permissions": [
+  {
+   "role": "System Manager",
+   "read": 1,
+   "write": 1,
+   "create": 1,
+   "delete": 1
+  },
+  {
+   "role": "SMS Sender",
+   "read": 1
+  }
+ ]
+}

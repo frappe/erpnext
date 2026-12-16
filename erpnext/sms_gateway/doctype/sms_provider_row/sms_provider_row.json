@@ -1,0 +1,35 @@
+{
+ "doctype": "DocType",
+ "name": "SMS Provider Row",
+ "module": "SMS Gateway",
+ "custom": 0,
+ "engine": "InnoDB",
+ "fields": [
+  {
+   "fieldname": "provider",
+   "fieldtype": "Link",
+   "label": "Provider",
+   "options": "SMS Provider",
+   "reqd": 1,
+   "in_list_view": 1
+  },
+  {
+   "fieldname": "usage",
+   "fieldtype": "Select",
+   "label": "Usage",
+   "options": "Default\nFallback",
+   "default": "Default",
+   "reqd": 1,
+   "in_list_view": 1
+  }
+ ],
+ "field_order": [
+  "provider",
+  "usage"
+ ],
+ "sort_field": "creation",
+ "sort_order": "DESC",
+ "owner": "Administrator",
+ "istable": 1,
+ "permissions": []
+}

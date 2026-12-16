@@ -2,6 +2,8 @@ import "./utils";
 import "./stock_reservation";
 import "./queries";
 import "./sms_manager";
+import "./sms_gateway/send_sms.js";
+import "./sms_gateway/sms_dashboard.js";
 import "./utils/party";
 import "./utils/draft_link_guard";
 import "./controllers/stock_controller";

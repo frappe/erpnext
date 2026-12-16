@@ -1,0 +1,21 @@
+{
+ "doctype": "DocType",
+ "name": "SMS Document Link",
+ "module": "SMS Gateway",
+ "custom": 0,
+ "engine": "InnoDB",
+ "istable": 1,
+ "fields": [
+  {"fieldname": "reference_doctype", "fieldtype": "Link", "label": "Document Type", "options": "DocType", "reqd": 1, "in_list_view": 1},
+  {"fieldname": "print_format", "fieldtype": "Link", "label": "Print Format", "options": "Print Format", "reqd": 1, "in_list_view": 1},
+  {"fieldname": "letter_head", "fieldtype": "Link", "label": "Letter Head", "options": "Letter Head", "in_list_view": 1,
+   "description": "Leave empty to use the default letter head"},
+  {"fieldname": "open_as", "fieldtype": "Select", "label": "Open As", "options": "PDF\nWeb page", "default": "PDF", "in_list_view": 1},
+  {"fieldname": "valid_days", "fieldtype": "Int", "label": "Link Valid (days)", "default": "30", "in_list_view": 1}
+ ],
+ "field_order": ["reference_doctype", "print_format", "letter_head", "open_as", "valid_days"],
+ "sort_field": "creation",
+ "sort_order": "DESC",
+ "owner": "Administrator",
+ "permissions": []
+}

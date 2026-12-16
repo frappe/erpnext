@@ -47,6 +47,11 @@ code_only_modules = {
 
 develop_version = "17.x.x-develop"
 
+after_migrate = ["erpnext.sms_gateway.setup.after_migrate"]
+
+# Replaces Frappe's SMS path only while the SMS Gateway is switched on (see sms_gateway.gateway)
+send_sms = "erpnext.sms_gateway.gateway.send_sms_hook"
+
 app_include_js = "erpnext.bundle.js"
 app_include_css = "erpnext.bundle.css"
 web_include_css = "erpnext-web.bundle.css"
@@ -148,6 +153,7 @@ demo_master_doctypes = [
 
 jinja = {
 	"methods": [
+		"erpnext.sms_gateway.print_helpers.delivery_notes",
 		"erpnext.stock.serial_batch_bundle.get_serial_or_batch_nos",
 	],
 }
@@ -449,6 +455,7 @@ doc_events = {
 		"on_update": "erpnext.crm.utils.disable_opportunity_creation_on_contact_us_disabled",
 	},
 	"Sales Invoice": {
+		"validate": "erpnext.sms_gateway.order_confirmation.validate_sales_invoice",
 		"on_submit": [
 			"erpnext.regional.italy.utils.sales_invoice_on_submit",
 		],
@@ -477,11 +484,19 @@ doc_events = {
 	"Contact": {
 		"on_trash": "erpnext.support.doctype.issue.issue.update_issue",
 		"on_update": "erpnext.telephony.doctype.call_log.call_log.link_existing_conversations",
-		"validate": ["erpnext.crm.utils.update_lead_phone_numbers"],
+		"validate": ["erpnext.crm.utils.update_lead_phone_numbers", "erpnext.sms_gateway.order_confirmation.validate_contact"],
 	},
 	"Lead": {
 		"on_update": "erpnext.telephony.doctype.call_log.call_log.link_existing_conversations",
 	},
+	"Customer": {"validate": "erpnext.sms_gateway.order_confirmation.validate_customer"},
+	"Sales Order": {
+		"before_submit": "erpnext.sms_gateway.order_confirmation.before_submit_sales_order",
+		"on_submit": "erpnext.sms_gateway.order_confirmation.on_submit_sales_order",
+	},
+	"Delivery Note": {"validate": "erpnext.sms_gateway.order_confirmation.validate_delivery_note"},
+	"Pick List": {"validate": "erpnext.sms_gateway.order_confirmation.validate_pick_list"},
+	"Notification": {"validate": "erpnext.sms_gateway.notifications.validate_notification"},
 	"Email Unsubscribe": {
 		"after_insert": "erpnext.crm.doctype.email_campaign.email_campaign.unsubscribe_recipient"
 	},
@@ -514,6 +529,9 @@ auto_cancel_exempted_doctypes = [
 
 scheduler_events = {
 	"cron": {
+		"* * * * *": [
+			"erpnext.sms_gateway.gateway.send_due",
+		],
 		"0/15 * * * *": [
 			"erpnext.manufacturing.doctype.bom_update_log.bom_update_log.resume_bom_cost_update_jobs",
 			"erpnext.stock.doctype.repost_item_valuation.repost_item_valuation.run_parallel_reposting",
@@ -526,6 +544,7 @@ scheduler_events = {
 		"45 0 * * *": [],
 	},
 	"hourly": [
+		"erpnext.sms_gateway.gateway.read_balances",
 		"erpnext.projects.doctype.project.project.hourly_reminder",
 		"erpnext.support.doctype.service_level_agreement.service_level_agreement.fail_overdue_agreements",
 	],

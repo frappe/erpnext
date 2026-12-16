@@ -1,0 +1,93 @@
+{
+ "doctype": "DocType",
+ "name": "SMS Provider",
+ "module": "SMS Gateway",
+ "custom": 0,
+ "engine": "InnoDB",
+ "fields": [
+  {
+   "fieldname": "provider_name",
+   "fieldtype": "Data",
+   "label": "Provider Name",
+   "reqd": 1,
+   "unique": 1,
+   "in_list_view": 1
+  },
+  {
+   "fieldname": "adapter",
+   "fieldtype": "Data",
+   "label": "Adapter",
+   "reqd": 1,
+   "in_list_view": 1,
+   "description": "Name of the adapter module, e.g. nextsms, beem, briq (a file in sms_gateway/providers)."
+  },
+  {
+   "fieldname": "api_token",
+   "fieldtype": "Password",
+   "label": "Api Token"
+  },
+  {
+   "fieldname": "secret_key",
+   "fieldtype": "Password",
+   "label": "Secret Key"
+  },
+  {
+   "fieldname": "sender_id",
+   "fieldtype": "Data",
+   "label": "Sender ID",
+   "length": 11,
+   "reqd": 1
+  },
+  {
+   "fieldname": "active",
+   "fieldtype": "Check",
+   "label": "Active",
+   "in_list_view": 1
+  },
+  {
+   "fieldname": "balance",
+   "fieldtype": "Float",
+   "label": "Balance",
+   "read_only": 1
+  },
+  {
+   "fieldname": "balance_read_at",
+   "fieldtype": "Datetime",
+   "label": "Balance Read At",
+   "read_only": 1
+  },
+  {
+   "fieldname": "low_credit_alerted",
+   "fieldtype": "Check",
+   "label": "Low Credit Alerted",
+   "hidden": 1,
+   "read_only": 1
+  }
+ ],
+ "field_order": [
+  "provider_name",
+  "adapter",
+  "api_token",
+  "secret_key",
+  "sender_id",
+  "active",
+  "balance",
+  "balance_read_at",
+  "low_credit_alerted"
+ ],
+ "sort_field": "creation",
+ "sort_order": "DESC",
+ "owner": "Administrator",
+ "autoname": "field:provider_name",
+ "naming_rule": "By fieldname",
+ "permissions": [
+  {
+   "role": "System Manager",
+   "read": 1,
+   "write": 1,
+   "create": 1,
+   "delete": 1
+  }
+ ],
+ "track_changes": 1
+}

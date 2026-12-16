@@ -1,0 +1,129 @@
+{
+ "doctype": "DocType",
+ "name": "SMS Template",
+ "module": "SMS Gateway",
+ "custom": 0,
+ "engine": "InnoDB",
+ "fields": [
+  {
+   "fieldname": "template_name",
+   "fieldtype": "Data",
+   "label": "Template Name",
+   "reqd": 1,
+   "unique": 1
+  },
+  {
+   "fieldname": "kind",
+   "fieldtype": "Select",
+   "label": "Kind",
+   "options": "Plain\nChoice\nFree text",
+   "default": "Plain",
+   "reqd": 1
+  },
+  {
+   "fieldname": "for_doctype",
+   "fieldtype": "Link",
+   "label": "For Document Type",
+   "options": "DocType"
+  },
+  {
+   "fieldname": "text",
+   "fieldtype": "Long Text",
+   "label": "Text",
+   "reqd": 1,
+   "description": "Jinja; e.g. {{ doc.customer_name }}"
+  },
+  {
+   "fieldname": "choices",
+   "fieldtype": "Small Text",
+   "label": "Choices",
+   "description": "One choice per line (kind = Choice)",
+   "depends_on": "eval:doc.kind=='Choice'"
+  },
+  {
+   "fieldname": "status",
+   "fieldtype": "Select",
+   "label": "Status",
+   "options": "Draft\nSent for approval\nApproved\nRetired",
+   "default": "Draft",
+   "read_only": 1,
+   "in_list_view": 1
+  },
+  {
+   "fieldname": "version",
+   "fieldtype": "Int",
+   "label": "Version",
+   "default": "1",
+   "read_only": 1
+  },
+  {
+   "fieldname": "col",
+   "fieldtype": "Column Break",
+   "label": "Col"
+  },
+  {
+   "fieldname": "author",
+   "fieldtype": "Link",
+   "label": "Author",
+   "options": "User",
+   "read_only": 1
+  },
+  {
+   "fieldname": "approved_by",
+   "fieldtype": "Link",
+   "label": "Approved By",
+   "options": "User",
+   "read_only": 1
+  },
+  {
+   "fieldname": "approved_on",
+   "fieldtype": "Datetime",
+   "label": "Approved On",
+   "read_only": 1
+  },
+  {
+   "fieldname": "rejection_reason",
+   "fieldtype": "Small Text",
+   "label": "Rejection Reason"
+  }
+ ],
+ "field_order": [
+  "template_name",
+  "kind",
+  "for_doctype",
+  "text",
+  "choices",
+  "status",
+  "version",
+  "col",
+  "author",
+  "approved_by",
+  "approved_on",
+  "rejection_reason"
+ ],
+ "sort_field": "creation",
+ "sort_order": "DESC",
+ "owner": "Administrator",
+ "autoname": "field:template_name",
+ "naming_rule": "By fieldname",
+ "track_changes": 1,
+ "permissions": [
+  {
+   "role": "System Manager",
+   "read": 1,
+   "write": 1,
+   "create": 1
+  },
+  {
+   "role": "SMS Sender",
+   "read": 1,
+   "write": 1,
+   "create": 1
+  },
+  {
+   "role": "SMS Template Approver",
+   "read": 1,
+   "write": 1
+  }
+ ]
+}

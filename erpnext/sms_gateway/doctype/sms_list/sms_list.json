@@ -1,0 +1,240 @@
+{
+ "doctype": "DocType",
+ "name": "SMS List",
+ "module": "SMS Gateway",
+ "custom": 0,
+ "engine": "InnoDB",
+ "fields": [
+  {
+   "fieldname": "naming_series",
+   "fieldtype": "Select",
+   "label": "Naming Series",
+   "options": "SMS-.YYYY.-.#####",
+   "default": "SMS-.YYYY.-.#####",
+   "hidden": 1
+  },
+  {
+   "fieldname": "send_batch",
+   "fieldtype": "Data",
+   "label": "Send Batch",
+   "search_index": 1,
+   "read_only": 1
+  },
+  {
+   "fieldname": "recipient_type",
+   "fieldtype": "Link",
+   "label": "Recipient Type",
+   "options": "DocType",
+   "read_only": 1
+  },
+  {
+   "fieldname": "recipient",
+   "fieldtype": "Dynamic Link",
+   "label": "Recipient",
+   "options": "recipient_type",
+   "read_only": 1
+  },
+  {
+   "fieldname": "typed_number",
+   "fieldtype": "Check",
+   "label": "Typed Number",
+   "read_only": 1
+  },
+  {
+   "fieldname": "number",
+   "fieldtype": "Data",
+   "label": "Number",
+   "reqd": 1,
+   "in_list_view": 1,
+   "search_index": 1,
+   "read_only": 1
+  },
+  {
+   "fieldname": "text",
+   "fieldtype": "Long Text",
+   "label": "Text",
+   "reqd": 1,
+   "read_only": 1
+  },
+  {
+   "fieldname": "how_made",
+   "fieldtype": "Select",
+   "label": "How Made",
+   "options": "Free text\nTemplate\nAutomatic\nTest",
+   "read_only": 1
+  },
+  {
+   "fieldname": "template",
+   "fieldtype": "Link",
+   "label": "Template",
+   "options": "SMS Template",
+   "read_only": 1
+  },
+  {
+   "fieldname": "reference_doctype",
+   "fieldtype": "Link",
+   "label": "Document Type",
+   "options": "DocType",
+   "read_only": 1
+  },
+  {
+   "fieldname": "reference_name",
+   "fieldtype": "Dynamic Link",
+   "label": "Document",
+   "options": "reference_doctype",
+   "read_only": 1,
+   "in_list_view": 1
+  },
+  {
+   "fieldname": "link_kind",
+   "fieldtype": "Select",
+   "label": "Link",
+   "options": "\nPlain\nDocument\nReply",
+   "read_only": 1
+  },
+  {
+   "fieldname": "reply_link",
+   "fieldtype": "Link",
+   "label": "Reply Link",
+   "options": "SMS Link",
+   "read_only": 1
+  },
+  {
+   "fieldname": "col",
+   "fieldtype": "Column Break",
+   "label": "Col"
+  },
+  {
+   "fieldname": "status",
+   "fieldtype": "Select",
+   "label": "Status",
+   "options": "Queued\nSent\nDelivered\nUndelivered\nFailed\nUnknown\nCancelled",
+   "default": "Queued",
+   "in_list_view": 1,
+   "in_standard_filter": 1,
+   "read_only": 1
+  },
+  {
+   "fieldname": "tries",
+   "fieldtype": "Int",
+   "label": "Tries",
+   "read_only": 1
+  },
+  {
+   "fieldname": "next_try_at",
+   "fieldtype": "Datetime",
+   "label": "Next Try At",
+   "read_only": 1,
+   "search_index": 1
+  },
+  {
+   "fieldname": "checks_made",
+   "fieldtype": "Int",
+   "label": "Checks Made",
+   "read_only": 1
+  },
+  {
+   "fieldname": "next_check_at",
+   "fieldtype": "Datetime",
+   "label": "Next Check At",
+   "read_only": 1,
+   "search_index": 1
+  },
+  {
+   "fieldname": "provider",
+   "fieldtype": "Link",
+   "label": "Provider",
+   "options": "SMS Provider",
+   "read_only": 1
+  },
+  {
+   "fieldname": "provider_message_id",
+   "fieldtype": "Data",
+   "label": "Provider Message ID",
+   "read_only": 1
+  },
+  {
+   "fieldname": "error",
+   "fieldtype": "Small Text",
+   "label": "Error",
+   "read_only": 1
+  },
+  {
+   "fieldname": "sent_by",
+   "fieldtype": "Link",
+   "label": "Sent By",
+   "options": "User",
+   "read_only": 1
+  },
+  {
+   "fieldname": "sent_at",
+   "fieldtype": "Datetime",
+   "label": "Sent At",
+   "read_only": 1
+  },
+  {
+   "fieldname": "customer_name",
+   "fieldtype": "Data",
+   "label": "Customer / Recipient Name",
+   "in_list_view": 1,
+   "in_standard_filter": 1,
+   "read_only": 1,
+   "search_index": 1
+  },
+  {
+   "fieldname": "response",
+   "fieldtype": "Small Text",
+   "label": "Response",
+   "in_list_view": 1,
+   "read_only": 1
+  }
+ ],
+ "field_order": [
+  "naming_series",
+  "send_batch",
+  "recipient_type",
+  "recipient",
+  "typed_number",
+  "number",
+  "customer_name",
+  "text",
+  "how_made",
+  "template",
+  "reference_doctype",
+  "reference_name",
+  "link_kind",
+  "reply_link",
+  "col",
+  "status",
+  "response",
+  "tries",
+  "next_try_at",
+  "checks_made",
+  "next_check_at",
+  "provider",
+  "provider_message_id",
+  "error",
+  "sent_by",
+  "sent_at"
+ ],
+ "sort_field": "creation",
+ "sort_order": "DESC",
+ "owner": "Administrator",
+ "autoname": "naming_series:",
+ "naming_rule": "By \"Naming Series\" field",
+ "permissions": [
+  {
+   "role": "System Manager",
+   "read": 1
+  },
+  {
+   "role": "SMS Sender",
+   "read": 1,
+   "create": 1,
+   "if_owner": 1
+  }
+ ],
+ "in_create": 1,
+ "title_field": "number",
+ "modified": "2026-12-02 12:00:00.000000"
+}
