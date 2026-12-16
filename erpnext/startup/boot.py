@@ -92,6 +92,12 @@ def boot_session(bootinfo):
 		bootinfo.sysdefaults.default_ageing_range = frappe.db.get_single_value(
 			"Accounts Settings", "default_ageing_range"
 		)
+		bootinfo.sysdefaults.show_future_payments_by_default = frappe.db.get_single_value(
+			"Accounts Settings", "show_future_payments_by_default"
+		)
+		bootinfo.sysdefaults.show_draft_future_payments_by_default = frappe.db.get_single_value(
+			"Accounts Settings", "show_draft_future_payments_by_default"
+		)
 		bootinfo.sysdefaults.repost_allowed_doctypes = frappe.get_hooks("repost_allowed_doctypes")
 
 

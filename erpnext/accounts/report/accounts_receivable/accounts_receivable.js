@@ -218,6 +218,7 @@ frappe.query_reports["Accounts Receivable"] = {
 		if (frappe.boot.sysdefaults.default_ageing_range) {
 			report.set_filter_value("range", frappe.boot.sysdefaults.default_ageing_range);
 		}
+		erpnext.utils.set_default_future_payment_filters(report);
 	},
 };
 

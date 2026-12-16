@@ -105,6 +105,8 @@ class AccountsSettings(Document):
 		role_to_override_stop_action: DF.Link | None
 		round_row_wise_tax: DF.Check
 		show_balance_in_coa: DF.Check
+		show_draft_future_payments_by_default: DF.Check
+		show_future_payments_by_default: DF.Check
 		show_inclusive_tax_in_print: DF.Check
 		show_payment_schedule_in_print: DF.Check
 		show_taxes_as_table_in_print: DF.Check
@@ -159,11 +161,19 @@ class AccountsSettings(Document):
 			toggle_overdue_billing_threshold_field(not self.enable_overdue_billing_threshold)
 			clear_cache = True
 
+		if self.has_value_changed_for_report_defaults(old_doc):
+			# these defaults are sent to the client in bootinfo
+			clear_cache = True
+
 		if clear_cache:
 			frappe.clear_cache()
 
 		self.validate_and_sync_auto_reconcile_config()
 		self.update_property_for_accounting_dimension()
+
+	def has_value_changed_for_report_defaults(self, old_doc):
+		fields = ("show_future_payments_by_default", "show_draft_future_payments_by_default")
+		return any(old_doc.get(field) != self.get(field) for field in fields)
 
 	def validate_stale_days(self):
 		if not self.allow_stale and cint(self.stale_days) <= 0:

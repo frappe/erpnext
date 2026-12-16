@@ -627,6 +627,16 @@ $.extend(erpnext.utils, {
 		});
 	},
 
+	set_default_future_payment_filters: function (report) {
+		const defaults = frappe.boot.sysdefaults;
+		if (defaults.show_future_payments_by_default) {
+			report.set_filter_value("show_future_payments", 1);
+		}
+		if (defaults.show_draft_future_payments_by_default) {
+			report.set_filter_value("show_draft_future_payments", 1);
+		}
+	},
+
 	get_link_options: function (doctype, txt, filters) {
 		const page_length = cint(frappe.boot.sysdefaults?.link_field_results_limit) || 10;
 		return frappe.db.get_link_options(doctype, txt, filters, page_length);

@@ -102,6 +102,8 @@
   "accounts_receivable_payable_tuning_section",
   "receivable_payable_fetch_method",
   "default_ageing_range",
+  "show_future_payments_by_default",
+  "show_draft_future_payments_by_default",
   "column_break_ntmi",
   "receivable_payable_remarks_length",
   "legacy_section",
@@ -657,6 +659,20 @@
    "fieldname": "default_ageing_range",
    "fieldtype": "Data",
    "label": "Default Ageing Range"
+  },
+  {
+   "default": "1",
+   "description": "Tick \"Show Future Payments\" by default in the Accounts Receivable, Accounts Payable and their Summary reports",
+   "fieldname": "show_future_payments_by_default",
+   "fieldtype": "Check",
+   "label": "Show Future Payments by Default"
+  },
+  {
+   "default": "1",
+   "description": "Tick \"Show Draft Future Payments\" by default in the same reports. Draft post-dated payments are then included in Future Payment Amount and deducted from Remaining Balance. Has no effect unless \"Show Future Payments\" is also ticked",
+   "fieldname": "show_draft_future_payments_by_default",
+   "fieldtype": "Check",
+   "label": "Show Draft Future Payments by Default"
   },
   {
    "fieldname": "chart_of_accounts_section",
