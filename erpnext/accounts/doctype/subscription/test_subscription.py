@@ -738,6 +738,10 @@ class TestSubscription(ERPNextTestSuite):
 			self.assertEqual(items[0].get("enable_deferred_revenue"), 1)
 			self.assertEqual(getdate(items[0]["service_start_date"]), getdate("2018-01-01"))
 			self.assertEqual(getdate(items[0]["service_end_date"]), getdate("2018-01-31"))
+
+			# A cancellation invoice bills only up to the cutoff, so service must end there too
+			items = subscription.get_items_from_plans(subscription.plans, to_date="2018-01-12")
+			self.assertEqual(getdate(items[0]["service_end_date"]), getdate("2018-01-12"))
 		finally:
 			frappe.db.set_value("Item", item_code, "enable_deferred_revenue", 0)
 
