@@ -121,16 +121,16 @@ class TestAsset(AssetSetup):
 		self.assertEqual(asset.finance_books[0].salvage_value_percentage, 0)
 
 	def test_written_down_value_rate_follows_a_changed_salvage_value(self):
-		asset = create_written_down_value_asset(rate=53.58)
+		asset = create_written_down_value_asset(rate=53.584)
 		asset.finance_books[0].expected_value_after_useful_life = 30000
 		asset.save()
 
 		asset.reload()
 		row = asset.finance_books[0]
-		self.assertEqual((row.rate_of_depreciation, row.is_rate_of_depreciation_entered), (33.06, 0))
+		self.assertEqual((row.rate_of_depreciation, row.is_rate_of_depreciation_entered), (33.057, 0))
 
 	def test_written_down_value_rate_follows_a_changed_gross_purchase_amount(self):
-		asset = create_written_down_value_asset(rate=53.58)
+		asset = create_written_down_value_asset(rate=53.584)
 		asset.gross_purchase_amount = asset.purchase_amount = 200000
 		# keep the salvage value at 10000, else it scales with the gross amount and the rate stays the same
 		asset.finance_books[0].salvage_value_percentage = 5
@@ -147,13 +147,13 @@ class TestAsset(AssetSetup):
 		self.assertEqual(asset.finance_books[0].rate_of_depreciation, 40)
 
 	def test_rate_entered_with_a_changed_salvage_value_is_kept(self):
-		asset = create_written_down_value_asset(rate=53.58)
+		asset = create_written_down_value_asset(rate=53.584)
 		row = asset.finance_books[0]
 		row.expected_value_after_useful_life = 30000
 		row.is_rate_of_depreciation_entered = 1
 		asset.save()
 
-		self.assertEqual(row.rate_of_depreciation, 53.58)
+		self.assertEqual(row.rate_of_depreciation, 53.584)
 
 	def test_derived_rate_of_existing_asset_is_kept_on_save(self):
 		asset = create_written_down_value_asset(
@@ -161,17 +161,20 @@ class TestAsset(AssetSetup):
 			total_number_of_depreciations=5,
 			opening_accumulated_depreciation=20000,
 			opening_number_of_booked_depreciations=2,
+			# the 2 booked periods must fall before the depreciation start date
+			available_for_use_date="2024-01-01",
+			purchase_date="2024-01-01",
 		)
 		asset.save()
 
 		self.assertEqual(asset.finance_books[0].rate_of_depreciation, 50)
 
 	def test_written_down_value_rate_is_kept_when_salvage_value_is_cleared(self):
-		asset = create_written_down_value_asset(rate=53.58)
+		asset = create_written_down_value_asset(rate=53.584)
 		asset.finance_books[0].expected_value_after_useful_life = 0
 		asset.save()
 
-		self.assertEqual(asset.finance_books[0].rate_of_depreciation, 53.58)
+		self.assertEqual(asset.finance_books[0].rate_of_depreciation, 53.584)
 
 	def test_asset_category_is_fetched(self):
 		"""Tests if the Item's Asset Category value is assigned to the Asset, if the field is empty."""
