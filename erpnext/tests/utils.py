@@ -198,8 +198,6 @@ class BootStrapTestData:
 		self.make_operation()
 		self.make_bom()
 		self.make_subcontracting_fixtures()
-		self.make_quality_inspection_param()
-		self.make_quality_inspection_template()
 		self.make_employees()
 		self.make_brand()
 		self.make_monthly_distribution()
@@ -2919,27 +2917,6 @@ class BootStrapTestData:
 			}
 		]
 		self.make_records(["warehouse_name", "company"], records)
-
-	def make_quality_inspection_param(self):
-		records = [{"doctype": "Quality Inspection Parameter", "parameter": "_Test Param"}]
-		self.make_records(["parameter"], records)
-
-	def make_quality_inspection_template(self):
-		records = [
-			{
-				"quality_inspection_template_name": "_Test Quality Inspection Template",
-				"doctype": "Quality Inspection Template",
-				"item_quality_inspection_parameter": [
-					{
-						"specification": "_Test Param",
-						"numeric": 1,
-						"doctype": "Item Quality Inspection Parameter",
-						"parentfield": "item_quality_inspection_parameter",
-					}
-				],
-			}
-		]
-		self.make_records(["quality_inspection_template_name"], records)
 
 	def make_brand(self):
 		records = [
