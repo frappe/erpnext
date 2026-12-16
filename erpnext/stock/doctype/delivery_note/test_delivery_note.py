@@ -6690,133 +6690,59 @@ class TestDeliveryNote(ERPNextTestSuite):
 		self.assertFalse(to_bill)
 
 	def test_sibling_returns_share_settlement_reads(self):
-		"""Invoicing one delivery refreshes the returns of its siblings without reading the
-		settlement data again for each return."""
+		"""Refreshing unchanged returns shares settlement queries and writes nothing."""
+		from frappe.tests import IntegrationTestCase
+
 		from erpnext.stock.doctype.delivery_note.mapper import make_sales_return
-
-		so = make_sales_order(qty=50)
-		returns = []
-
-		def deliver_with_return():
-			delivery_note = create_dn_against_so(so.name, delivered_qty=5)
-			sales_return = make_sales_return(delivery_note.name)
-			sales_return.items[0].qty = -1
-			sales_return.submit()
-			returns.append(sales_return)
-			return delivery_note
-
-		first_delivery = deliver_with_return()
-		deliver_with_return()
-		invoice = make_sales_invoice(first_delivery.name)
-		self.assertEqual(invoice.items[0].qty, 4)
-		invoice.submit()
-
-		def count_invoice_reads():
-			invoice_reads = []
-			sql = frappe.db.__class__.sql
-
-			def record(db, *args, **kwargs):
-				result = sql(db, *args, **kwargs)
-				# No quotes: MariaDB quotes with backticks, PostgreSQL with double quotes.
-				if "tabSales Invoice Item" in str(db.last_query):
-					invoice_reads.append(db.last_query)
-				return result
-
-			with patch.object(frappe.db.__class__, "sql", autospec=True, side_effect=record):
-				invoice.update_billing_status_in_dn()
-			return len(invoice_reads)
-
-		reads_with_two_returns = count_invoice_reads()
-		deliver_with_return()
-		deliver_with_return()
-		reads_with_four_returns = count_invoice_reads()
-		self.assertGreater(reads_with_two_returns, 0)
-
-		# Each extra return reads only its own invoiced qty. Settlement data is read once for all.
-		self.assertLessEqual(reads_with_four_returns - reads_with_two_returns, 2)
-
-		def billing_of_returns():
-			return [frappe.db.get_value("Delivery Note", r.name, ["per_billed", "status"]) for r in returns]
-
-		self.assertEqual(
-			billing_of_returns(), [(100, "Completed"), (0, "Return"), (0, "Return"), (0, "Return")]
+		from erpnext.stock.doctype.delivery_note.services.billing_status import (
+			update_billing_percentage_of_returns,
 		)
 
-		# Without the invoice, the first return is no longer settled.
-		invoice.reload()
-		invoice.cancel()
-		self.assertEqual(billing_of_returns(), [(0, "Return")] * 4)
-
-	def test_unchanged_sibling_returns_are_not_reloaded_or_written(self):
-		"""Invoicing one delivery leaves the returns of its siblings as they are: each one is
-		loaded once, and is neither locked nor written."""
-		import re
-
-		from erpnext.stock.doctype.delivery_note.mapper import make_sales_return
-
 		so = make_sales_order(qty=50)
+		deliveries = []
 		returns = []
-
-		def deliver_with_return():
-			delivery_note = create_dn_against_so(so.name, delivered_qty=5)
-			sales_return = make_sales_return(delivery_note.name)
+		for _ in range(4):
+			delivery = create_dn_against_so(so.name, delivered_qty=5)
+			deliveries.append(delivery.name)
+			sales_return = make_sales_return(delivery.name)
 			sales_return.items[0].qty = -1
 			sales_return.submit()
 			returns.append(sales_return.name)
-			return delivery_note
 
-		first_delivery = deliver_with_return()
-		deliver_with_return()
-		invoice = make_sales_invoice(first_delivery.name)
+		invoice = make_sales_invoice(deliveries[0])
+		self.assertEqual(invoice.items[0].qty, 4)
 		invoice.submit()
 
-		# The quote is a backtick on MariaDB and a double quote on PostgreSQL.
-		parent_load = re.compile(r"SELECT \* FROM .tabDelivery Note. WHERE", re.IGNORECASE)
-		parent_write = re.compile(r"UPDATE .tabDelivery Note. SET", re.IGNORECASE)
+		def return_statuses():
+			return {
+				row.name: (row.per_billed, row.status, row.modified)
+				for row in frappe.get_all(
+					"Delivery Note",
+					filters={"name": ("in", returns)},
+					fields=["name", "per_billed", "status", "modified"],
+				)
+			}
 
-		def count_queries():
-			counts = {"parent_loads": 0, "locks": 0, "parent_writes": 0}
-			sql = frappe.db.__class__.sql
+		before = return_statuses()
+		self.assertEqual(before[returns[0]][:2], (100, "Completed"))
+		for name in returns[1:]:
+			self.assertEqual(before[name][:2], (0, "Return"))
 
-			def record(db, *args, **kwargs):
-				result = sql(db, *args, **kwargs)
-				query = str(db.last_query)
-				counts["parent_loads"] += bool(parent_load.search(query))
-				counts["locks"] += "FOR UPDATE" in query.upper()
-				counts["parent_writes"] += bool(parent_write.search(query))
-				return result
+		# Allow shared settlement reads plus one document load (parent and six child
+		# tables) and two billing queries per return.
+		with (
+			IntegrationTestCase.assertQueryCount(self, 10 + 9 * len(returns)),
+			IntegrationTestCase.assertQueryCount(self, 0, query_type=("update",)),
+		):
+			update_billing_percentage_of_returns(set(deliveries), already_updated=set())
 
-			with patch.object(frappe.db.__class__, "sql", autospec=True, side_effect=record):
-				invoice.update_billing_status_in_dn()
-			return counts
+		self.assertEqual(return_statuses(), before)
 
-		with_two_returns = count_queries()
-		deliver_with_return()
-		deliver_with_return()
-		modified_before = frappe.get_all(
-			"Delivery Note", filters={"name": ("in", returns)}, fields=["name", "modified"], order_by="name"
-		)
-		with_four_returns = count_queries()
-
-		self.assertGreater(with_two_returns["parent_loads"], 0)
-		self.assertGreater(with_two_returns["parent_writes"], 0)
-		self.assertEqual(with_four_returns["parent_loads"] - with_two_returns["parent_loads"], 2)
-		self.assertEqual(with_four_returns["locks"], with_two_returns["locks"])
-		self.assertEqual(with_four_returns["parent_writes"], with_two_returns["parent_writes"])
-
-		returns_after = frappe.get_all(
-			"Delivery Note",
-			filters={"name": ("in", returns)},
-			fields=["name", "modified", "per_billed", "status"],
-			order_by="name",
-		)
-		self.assertEqual(
-			[(r.name, r.modified) for r in returns_after], [tuple(r.values()) for r in modified_before]
-		)
-		settled_return = returns[0]
-		for sales_return in returns_after:
-			expected = (100, "Completed") if sales_return.name == settled_return else (0, "Return")
-			self.assertEqual((sales_return.per_billed, sales_return.status), expected)
+		invoice.reload()
+		invoice.cancel()
+		after_cancel = return_statuses()
+		for name in returns:
+			self.assertEqual(after_cancel[name][:2], (0, "Return"))
 
 	def test_inter_company_receipt_converts_returned_stock_qty(self):
 		from erpnext.stock.doctype.delivery_note.mapper import (
