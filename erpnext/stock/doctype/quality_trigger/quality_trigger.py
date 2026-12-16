@@ -26,11 +26,20 @@ class QualityTrigger(Document):
 	if TYPE_CHECKING:
 		from frappe.types import DF
 
+		from erpnext.stock.doctype.quality_trigger_customer.quality_trigger_customer import (
+			QualityTriggerCustomer,
+		)
 		from erpnext.stock.doctype.quality_trigger_event.quality_trigger_event import QualityTriggerEvent
+		from erpnext.stock.doctype.quality_trigger_supplier.quality_trigger_supplier import (
+			QualityTriggerSupplier,
+		)
+		from erpnext.stock.doctype.quality_trigger_warehouse.quality_trigger_warehouse import (
+			QualityTriggerWarehouse,
+		)
 
 		apply_on: DF.Literal["Item", "Item Group"]
 		condition: DF.Code | None
-		customer: DF.Link | None
+		customers: DF.Table[QualityTriggerCustomer]
 		enabled: DF.Check
 		events: DF.Table[QualityTriggerEvent]
 		inspection_basis: DF.Literal["Sample", "Each Quantity"]
@@ -39,10 +48,10 @@ class QualityTrigger(Document):
 		item_group: DF.Link | None
 		sample_size: DF.Float
 		sample_size_is_percentage: DF.Check
-		supplier: DF.Link | None
+		suppliers: DF.Table[QualityTriggerSupplier]
 		title: DF.Data | None
 		transfer_type: DF.Literal["", "External", "Internal Transfer"]
-		warehouse: DF.Link | None
+		warehouses: DF.Table[QualityTriggerWarehouse]
 
 	# end: auto-generated types
 
@@ -166,21 +175,22 @@ class QualityTrigger(Document):
 
 		documents = {row.document_type for row in self.events}
 		errors = []
-		if is_quality_warehouse(self.warehouse) or is_rejected_warehouse(self.warehouse):
-			errors.append(
-				_(
-					"Warehouse cannot be a Quality or Rejected warehouse. Select the store: "
-					"quarantined stock moves from it into its Quality Control Warehouse."
+		for warehouse in sorted(_filter_values(self, "warehouses")):
+			if is_quality_warehouse(warehouse) or is_rejected_warehouse(warehouse):
+				errors.append(
+					_(
+						"Warehouse {0} cannot be a Quality or Rejected warehouse. Select the store: "
+						"quarantined stock moves from it into its Quality Control Warehouse."
+					).format(get_link_to_form("Warehouse", warehouse))
 				)
-			)
-		if self.supplier and not documents & BUYING:
+		if _filter_values(self, "suppliers") and not documents & BUYING:
 			errors.append(
 				_(
 					"Supplier is set, but no event inspects a buying document. Add a Purchase Receipt, "
 					"Purchase Invoice, Subcontracting Receipt or Goods Inward Note event, or clear the Supplier."
 				)
 			)
-		if self.customer and not documents & SELLING:
+		if _filter_values(self, "customers") and not documents & SELLING:
 			errors.append(
 				_(
 					"Customer is set, but no event inspects a selling document. Add a Delivery Note or "
@@ -245,20 +255,19 @@ class QualityTrigger(Document):
 		)
 
 	def warn_missing_quality_warehouse(self):
-		if not self.warehouse:
-			return
 		if not any(row.action == "Quarantine" for row in self.events):
 			return
-		if frappe.db.get_value("Warehouse", self.warehouse, "quality_warehouse"):
-			return
-		frappe.msgprint(
-			_(
-				"{0} has no Quality Control warehouse. A Quarantine event cannot route stock there "
-				"until one is set."
-			).format(get_link_to_form("Warehouse", self.warehouse)),
-			title=_("No Quality Control Warehouse"),
-			indicator="orange",
-		)
+		for warehouse in sorted(_filter_values(self, "warehouses")):
+			if frappe.db.get_value("Warehouse", warehouse, "quality_warehouse"):
+				continue
+			frappe.msgprint(
+				_(
+					"{0} has no Quality Control warehouse. A Quarantine event cannot route stock there "
+					"until one is set."
+				).format(get_link_to_form("Warehouse", warehouse)),
+				title=_("No Quality Control Warehouse"),
+				indicator="orange",
+			)
 
 
 def _row_error(row, message):
@@ -289,11 +298,23 @@ def _same_event(first, second):
 	)
 
 
+FILTER_CHILD_FIELDS = {"warehouses": "warehouse", "suppliers": "supplier", "customers": "customer"}
+
+
+def _filter_values(trigger, fieldname):
+	child_field = FILTER_CHILD_FIELDS[fieldname]
+	return {row.get(child_field) for row in trigger.get(fieldname) or [] if row.get(child_field)}
+
+
 def _same_filters(first, second):
 	# a blank filter matches every value, so it overlaps any other value
-	for fieldname in ("warehouse", "supplier", "customer", "transfer_type"):
-		first_value = first.get(fieldname) or ""
-		second_value = second.get(fieldname) or ""
-		if first_value and second_value and first_value != second_value:
+	for fieldname in FILTER_CHILD_FIELDS:
+		first_values = _filter_values(first, fieldname)
+		second_values = _filter_values(second, fieldname)
+		if first_values and second_values and not (first_values & second_values):
 			return False
+	first_transfer = first.get("transfer_type") or ""
+	second_transfer = second.get("transfer_type") or ""
+	if first_transfer and second_transfer and first_transfer != second_transfer:
+		return False
 	return True

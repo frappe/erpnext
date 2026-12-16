@@ -8,11 +8,11 @@ frappe.ui.form.on("Quality Trigger", {
 			filters: { purpose: ["!=", "Quality Control Release"] },
 		}));
 		// quarantine and reject warehouses are reached by the release flow, not named by a rule
-		frm.set_query("warehouse", () => ({
+		frm.set_query("warehouse", "warehouses", () => ({
 			filters: { is_group: 0, warehouse_type: ["not in", ["Quality", "Rejected"]] },
 		}));
-		frm.set_query("supplier", () => ({ filters: { disabled: 0 } }));
-		frm.set_query("customer", () => ({ filters: { disabled: 0 } }));
+		frm.set_query("supplier", "suppliers", () => ({ filters: { disabled: 0 } }));
+		frm.set_query("customer", "customers", () => ({ filters: { disabled: 0 } }));
 	},
 	onload(frm) {
 		load_registry(frm);
@@ -134,8 +134,8 @@ function toggle_filters(frm) {
 	if (!registry) return;
 	const documents = (frm.doc.events || []).map((row) => row.document_type);
 	const applies = (filter) => documents.some((document) => registry.filters[document]?.[filter]);
-	frm.toggle_display("supplier", applies("supplier"));
-	frm.toggle_display("customer", applies("customer"));
+	frm.toggle_display("suppliers", applies("supplier"));
+	frm.toggle_display("customers", applies("customer"));
 	frm.toggle_display("transfer_type", applies("transfer_type"));
 }
 

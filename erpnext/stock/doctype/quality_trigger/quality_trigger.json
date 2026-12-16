@@ -23,10 +23,10 @@
   "events_section",
   "events",
   "only_when_section",
-  "warehouse",
-  "supplier",
+  "warehouses",
+  "suppliers",
   "column_break_only_when",
-  "customer",
+  "customers",
   "transfer_type",
   "advanced_section",
   "condition"
@@ -136,17 +136,17 @@
   },
   {
    "description": "Target on Inbound, source on Outbound. Blank = every warehouse.",
-   "fieldname": "warehouse",
-   "fieldtype": "Link",
-   "label": "Warehouse",
-   "options": "Warehouse"
+   "fieldname": "warehouses",
+   "fieldtype": "Table MultiSelect",
+   "label": "Warehouses",
+   "options": "Quality Trigger Warehouse"
   },
   {
    "description": "Checked on buying events only. Blank = every supplier.",
-   "fieldname": "supplier",
-   "fieldtype": "Link",
-   "label": "Supplier",
-   "options": "Supplier"
+   "fieldname": "suppliers",
+   "fieldtype": "Table MultiSelect",
+   "label": "Suppliers",
+   "options": "Quality Trigger Supplier"
   },
   {
    "fieldname": "column_break_only_when",
@@ -154,10 +154,10 @@
   },
   {
    "description": "Checked on selling events only. Blank = every customer.",
-   "fieldname": "customer",
-   "fieldtype": "Link",
-   "label": "Customer",
-   "options": "Customer"
+   "fieldname": "customers",
+   "fieldtype": "Table MultiSelect",
+   "label": "Customers",
+   "options": "Quality Trigger Customer"
   },
   {
    "description": "Checked on PR, PI, DN and SI only. Blank = both.",
@@ -183,7 +183,7 @@
  "grid_page_length": 50,
  "link_display_mode": "Search",
  "links": [],
- "modified": "2026-12-11 15:26:48.019434",
+ "modified": "2026-12-16 13:23:04.689159",
  "modified_by": "Administrator",
  "module": "Stock",
  "name": "Quality Trigger",

@@ -13,6 +13,23 @@ TEST_CUSTOMER = "_Test Customer"
 
 
 def make_quality_trigger(item_code=None, item_group=None, events=None, **fields):
+	for singular, plural, child_field in (
+		("warehouse", "warehouses", "warehouse"),
+		("supplier", "suppliers", "supplier"),
+		("customer", "customers", "customer"),
+	):
+		if singular in fields:
+			value = fields.pop(singular)
+		elif plural in fields:
+			value = fields.pop(plural)
+		else:
+			continue
+		if not value:
+			fields[plural] = []
+		elif isinstance(value, str):
+			fields[plural] = [{child_field: value}]
+		else:
+			fields[plural] = [{child_field: item} for item in value]
 	doc = frappe.get_doc(
 		{
 			"doctype": "Quality Trigger",
@@ -185,7 +202,7 @@ class TestQualityTrigger(ERPNextTestSuite):
 			supplier=TEST_SUPPLIER,
 			events=[{"document_type": "Purchase Receipt"}],
 		)
-		self.assertEqual(trigger.supplier, TEST_SUPPLIER)
+		self.assertEqual([row.supplier for row in trigger.suppliers], [TEST_SUPPLIER])
 
 	def test_customer_needs_a_selling_event(self):
 		item = make_test_item()
@@ -201,7 +218,49 @@ class TestQualityTrigger(ERPNextTestSuite):
 			customer=TEST_CUSTOMER,
 			events=[{"document_type": "Delivery Note", "direction": "Inbound"}],
 		)
-		self.assertEqual(trigger.customer, TEST_CUSTOMER)
+		self.assertEqual([row.customer for row in trigger.customers], [TEST_CUSTOMER])
+
+	def test_quality_warehouse_anywhere_in_the_list_is_refused(self):
+		from erpnext.stock.services.test_quality_quarantine import make_qc_store, make_qc_warehouse
+
+		qc = make_qc_warehouse("_Test QC Scope List WH")
+		item = make_test_item()
+		self.assertRaisesRegex(
+			frappe.ValidationError,
+			"Quality or Rejected",
+			make_quality_trigger,
+			item_code=item.name,
+			warehouse=[make_qc_store(qc), qc],
+		)
+
+	def test_overlapping_filter_lists_are_duplicates(self):
+		item = make_test_item()
+		make_quality_trigger(
+			item_code=item.name,
+			warehouse=["_Test Warehouse - _TC", "_Test Warehouse 1 - _TC"],
+		)
+
+		self.assertRaises(
+			frappe.ValidationError,
+			make_quality_trigger,
+			item_code=item.name,
+			warehouse=["_Test Warehouse 1 - _TC", "_Test Warehouse 2 - _TC"],
+		)
+		# a disjoint list cannot match the same movement
+		make_quality_trigger(item_code=item.name, warehouse=["_Test Warehouse 2 - _TC"])
+
+		supplier_item = make_test_item()
+		make_quality_trigger(
+			item_code=supplier_item.name,
+			supplier=["_Test Supplier", "_Test Supplier 1"],
+		)
+		self.assertRaises(
+			frappe.ValidationError,
+			make_quality_trigger,
+			item_code=supplier_item.name,
+			supplier=["_Test Supplier 1", "_Test Supplier 2"],
+		)
+		make_quality_trigger(item_code=supplier_item.name, supplier=["_Test Supplier 2"])
 
 	def test_duplicate_trigger_is_refused(self):
 		item = make_test_item()
