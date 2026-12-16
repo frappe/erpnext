@@ -4,7 +4,7 @@
 """Purchase returns of rejected quarantined stock.
 
 A return out of a Quality Control warehouse books against the lots its receipt
-minted — capacity-checked before submission, allocated on submission, given
+minted — allocated on submission, refused when the lots cannot cover it, given
 back on cancellation — and returns built from a lot or a receipt are trimmed
 and pre-filled with the rejected units still held.
 """
@@ -37,7 +37,7 @@ def update_lots_for_purchase_return(doc, method=None):
 	is refused, so a return cannot take pending or accepted stock out of
 	quarantine. Cancelling the return books the allocation back.
 	"""
-	if method == "before_submit" or not is_purchase_return(doc):
+	if method == "before_submit" or doc.doctype not in RETURN_DOCTYPES or not doc.get("is_return"):
 		return
 
 	for row, role, warehouse in movements_of(doc):
@@ -48,10 +48,6 @@ def update_lots_for_purchase_return(doc, method=None):
 			_reverse_return_allocation(doc, row)
 		else:
 			_allocate_return_row(doc, row, warehouse)
-
-
-def is_purchase_return(doc):
-	return doc.doctype in RETURN_DOCTYPES and bool(doc.get("is_return"))
 
 
 def _rejected_outstanding_lots(item_code, warehouse, source=None, source_row=None):
