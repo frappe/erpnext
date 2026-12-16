@@ -281,10 +281,14 @@ class TestPOSClosingEntry(ERPNextTestSuite):
 	def test_currency_patch_sets_invoice_reference_currency(self):
 		from erpnext.patches.v16_0.set_currency_in_pos_opening_and_closing_entries import execute
 
+		opening_entry = create_opening_entry(self.pos_profile, self.test_user.name)
 		pos_inv = create_pos_invoice(rate=100, do_not_submit=1)
 		pos_inv.append("payments", {"mode_of_payment": "Cash", "account": "Cash - _TC", "amount": 100})
 		pos_inv.submit()
-		consolidate_pos_invoices()
+		closing_entry = make_closing_entry_from_opening(opening_entry)
+		closing_entry.payment_reconciliation[0].closing_amount = 100
+		closing_entry.flags.in_test = True
+		closing_entry.submit()
 
 		reference = frappe.db.get_value(
 			"POS Invoice Reference", {"pos_invoice": pos_inv.name, "parenttype": "POS Invoice Merge Log"}
