@@ -395,10 +395,8 @@ class TestQualityQuarantine(ERPNextTestSuite):
 		self.assertEqual(get_qty(item.name, store), 0)
 		self.assertEqual(get_qty(item.name, qc), 3)
 
-		# one candidate store: the release dialog defaults to it
-		lot_doc = frappe.get_doc("Quality Control Lot", lot)
-		lot_doc.run_method("onload")
-		self.assertEqual(lot_doc.get_onload("default_release_warehouse"), store)
+		# the release dialog defaults to the store the stock was quarantined from
+		self.assertEqual(frappe.db.get_value("Quality Control Lot", lot, "quarantined_from_warehouse"), store)
 
 		# the manual path stays open
 		release = make_release_for_lot(lot, store)
@@ -464,11 +462,12 @@ class TestQualityQuarantine(ERPNextTestSuite):
 
 		self.assertEqual(frappe.db.get_value("Quality Control Lot", lot, "status"), "Released")
 
+	@ERPNextTestSuite.change_settings("Stock Settings", {"disable_automatic_quality_control_release": 1})
 	def test_manual_release_built_from_the_lot(self):
 		from erpnext.stock.services.quality_release import make_release_for_lot
 
-		# two stores share the Quality Control warehouse: no unique release
-		# target, so nothing auto-releases on inspection submission
+		# two more stores share the Quality Control warehouse; automatic release
+		# is off, so nothing moves on inspection submission
 		qc = make_qc_warehouse("_Test QC Ambiguous WH")
 		store_one = make_warehouse("_Test QC Ambiguous Store One", quality_warehouse=qc)
 		make_warehouse("_Test QC Ambiguous Store Two", quality_warehouse=qc)
@@ -487,21 +486,17 @@ class TestQualityQuarantine(ERPNextTestSuite):
 		# decided but nothing has physically left quarantine yet
 		self.assertEqual(frappe.db.get_value("Quality Control Lot", lot, "status"), "Awaiting Release")
 
-		# two candidate stores: the release dialog gets no default
-		lot_doc = frappe.get_doc("Quality Control Lot", lot)
-		lot_doc.run_method("onload")
-		self.assertFalse(lot_doc.get_onload("default_release_warehouse"))
-
 		# the form prefill (picking the lot on a Stock Entry) carries the same
-		# row: accepted quantity out of the Quality Control warehouse, target open
+		# row: accepted quantity out of the Quality Control warehouse, back into
+		# the store it was quarantined from
 		from erpnext.stock.services.quality_release import get_release_prefill_for_lot
 
 		prefill = get_release_prefill_for_lot(lot)
 		self.assertEqual(prefill["row"]["qty"], 4)
 		self.assertEqual(prefill["row"]["s_warehouse"], qc)
-		self.assertFalse(prefill["row"]["t_warehouse"])
+		self.assertEqual(prefill["row"]["t_warehouse"], make_qc_store(qc))
 
-		# pre-filled with the accepted quantity; the user picked the store
+		# pre-filled with the accepted quantity; the user picked another store
 		release = make_release_for_lot(lot, store_one)
 		self.assertEqual(release.items[0].qty, 4)
 		self.assertEqual(release.items[0].s_warehouse, qc)
@@ -511,6 +506,37 @@ class TestQualityQuarantine(ERPNextTestSuite):
 
 		self.assertEqual(get_qty(item, store_one), 4)
 		self.assertEqual(frappe.db.get_value("Quality Control Lot", lot, "status"), "Released")
+
+	def test_auto_release_sends_each_lot_back_to_its_own_store(self):
+		qc = make_qc_warehouse("_Test QC Shared Release WH")
+		store_one = make_warehouse("_Test QC Shared Release Store One", quality_warehouse=qc)
+		store_two = make_warehouse("_Test QC Shared Release Store Two", quality_warehouse=qc)
+		item = make_item(properties={"is_stock_item": 1}).name
+		make_quality_trigger(
+			item_code=item,
+			events=[
+				{
+					"document_type": "Stock Entry",
+					"stock_entry_type": "Material Receipt",
+					"direction": "Inbound",
+					"action": "Quarantine",
+				}
+			],
+		)
+
+		for store, qty in ((store_one, 2), (store_two, 3)):
+			receipt = make_stock_entry(
+				item_code=item, qty=qty, to_warehouse=store, purpose="Material Receipt", rate=100
+			)
+			lot = quality_control_lots_for(receipt.name)[0].name
+			self.assertEqual(
+				frappe.db.get_value("Quality Control Lot", lot, "quarantined_from_warehouse"), store
+			)
+			submit_inspection_for_lot(lot)
+
+		self.assertEqual(get_qty(item, store_one), 2)
+		self.assertEqual(get_qty(item, store_two), 3)
+		self.assertEqual(get_qty(item, qc), 0)
 
 	def test_multi_batch_row_mints_one_lot_per_batch(self):
 		from erpnext.stock.serial_batch_bundle import SerialBatchCreation

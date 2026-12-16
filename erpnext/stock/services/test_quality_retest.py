@@ -149,6 +149,7 @@ class TestQualityRetest(ERPNextTestSuite):
 		)
 		self.assertIsNotNone(lot)
 		self.assertEqual(frappe.db.get_value("Quality Control Lot", lot, "batch_no"), batch)
+		self.assertEqual(frappe.db.get_value("Quality Control Lot", lot, "quarantined_from_warehouse"), store)
 		# the date is cleared while the batch is under inspection
 		self.assertIsNone(frappe.db.get_value("Batch", batch, "next_quality_inspection_date"))
 
