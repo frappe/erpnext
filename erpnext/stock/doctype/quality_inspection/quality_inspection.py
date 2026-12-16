@@ -70,7 +70,6 @@ class QualityInspection(UnitReadingsMixin, Document):
 			"Delivery Note",
 			"Sales Invoice",
 			"Stock Entry",
-			"Job Card",
 			"Quality Control Lot",
 		]
 		remarks: DF.Text | None
@@ -160,17 +159,6 @@ class QualityInspection(UnitReadingsMixin, Document):
 			self.roll_up_unit_results()
 			if not self.readings and self.item_code:
 				self.get_item_specification_details()
-
-		if (
-			self.inspection_type == "In Process"
-			and self.reference_type == "Job Card"
-			and self.quality_inspection_template
-		):
-			parameters = get_template_details(self.quality_inspection_template)
-			for reading in self.readings:
-				for d in parameters:
-					if reading.specification == d.specification:
-						reading.update(d)
 
 		if self.readings:
 			self.validate_reading_number_format()
@@ -279,19 +267,6 @@ class QualityInspection(UnitReadingsMixin, Document):
 					_("Quality Control Lot {0} holds item {1}, not {2}.").format(
 						get_link_to_form("Quality Control Lot", self.reference_name),
 						get_link_to_form("Item", lot_item),
-						get_link_to_form("Item", self.item_code),
-					),
-					title=_("Item Not On Reference"),
-				)
-			return
-
-		if self.reference_type == "Job Card":
-			production_item = frappe.db.get_value("Job Card", self.reference_name, "production_item")
-			if production_item and production_item != self.item_code:
-				frappe.throw(
-					_("Job Card {0} produces item {1}, not {2}.").format(
-						get_link_to_form("Job Card", self.reference_name),
-						get_link_to_form("Item", production_item),
 						get_link_to_form("Item", self.item_code),
 					),
 					title=_("Item Not On Reference"),
@@ -858,55 +833,43 @@ class QualityInspection(UnitReadingsMixin, Document):
 		if self.reference_type in ("Quality Control Lot", "Goods Inward Note"):
 			return
 
-		if self.reference_type == "Job Card":
-			if self.reference_name and self.item_code == self.get_job_card_produced_item():
-				ref = frappe.qb.DocType(self.reference_type)
-				(
-					frappe.qb.update(ref)
-					.set(ref.quality_inspection, quality_inspection)
-					.set(ref.modified, self.modified)
-					.where(ref.name == self.reference_name)
-				).run()
+		doctype = self.get_child_row_doctype()
+		# old Job Card inspections point at a document with no inspection link
+		if self.reference_name and frappe.get_meta(doctype).has_field("quality_inspection"):
+			child_doc = frappe.qb.DocType(doctype)
 
-		else:
-			doctype = self.get_child_row_doctype()
-			if self.reference_name:
-				child_doc = frappe.qb.DocType(doctype)
+			query = (
+				frappe.qb.update(child_doc)
+				.set(child_doc.quality_inspection, quality_inspection)
+				.where((child_doc.parent == self.reference_name) & (child_doc.item_code == self.item_code))
+			)
 
-				query = (
-					frappe.qb.update(child_doc)
-					.set(child_doc.quality_inspection, quality_inspection)
-					.where(
-						(child_doc.parent == self.reference_name) & (child_doc.item_code == self.item_code)
-					)
-				)
+			# an unbound inspection falls back to the typed batch to find its
+			# row — a bound one is already pinned, and bundle rows type none
+			if (
+				not self.child_row_reference
+				and self.batch_no
+				and self.docstatus < 2
+				and frappe.get_meta(doctype).has_field("batch_no")
+			):
+				query = query.where(child_doc.batch_no == self.batch_no)
 
-				# an unbound inspection falls back to the typed batch to find its
-				# row — a bound one is already pinned, and bundle rows type none
-				if (
-					not self.child_row_reference
-					and self.batch_no
-					and self.docstatus < 2
-					and frappe.get_meta(doctype).has_field("batch_no")
-				):
-					query = query.where(child_doc.batch_no == self.batch_no)
+			if self.docstatus == 2 or remove_reference:
+				query = query.where(child_doc.quality_inspection == self.name)
+			else:
+				query = query.where(IfNull(child_doc.quality_inspection, "").isin(["", self.name]))
 
-				if self.docstatus == 2 or remove_reference:
-					query = query.where(child_doc.quality_inspection == self.name)
-				else:
-					query = query.where(IfNull(child_doc.quality_inspection, "").isin(["", self.name]))
+			if self.child_row_reference:
+				query = query.where(child_doc.name == self.child_row_reference)
 
-				if self.child_row_reference:
-					query = query.where(child_doc.name == self.child_row_reference)
+			query.run()
 
-				query.run()
-
-				frappe.db.set_value(
-					self.reference_type,
-					self.reference_name,
-					"modified",
-					self.modified,
-				)
+			frappe.db.set_value(
+				self.reference_type,
+				self.reference_name,
+				"modified",
+				self.modified,
+			)
 
 		if (
 			self.reference_type
@@ -1082,15 +1045,6 @@ def item_query(doctype: Any, txt: str | None, searchfield: Any, start: int, page
 
 	if not reference_doctype or not reference_name or not isinstance(reference_name, str):
 		return []
-	elif reference_doctype == "Job Card":
-		job_cards = frappe.get_list(
-			"Job Card", filters={"name": reference_name}, fields=["finished_good", "production_item"]
-		)
-		if not job_cards:
-			return []
-
-		item_code = job_cards[0].finished_good or job_cards[0].production_item
-		return [[item_code, frappe.get_cached_value("Item", item_code, "item_name")]]
 	elif reference_doctype == "Quality Control Lot":
 		# a lot quarantines exactly one item; it has no items child table
 		item_code = frappe.get_value("Quality Control Lot", filters.get("reference_name"), "item_code")
