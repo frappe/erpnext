@@ -190,9 +190,9 @@ class SubcontractingReceipt(SubcontractingController):
 
 		self.reset_supplied_items()
 		self.validate_posting_time()
+		self.validate_inspection()
 
 		if not self.get("is_return"):
-			self.validate_inspection()
 			self.validate_purchase_orders_share_terms()
 			self.validate_additional_cost_accounts()
 			self.validate_order_costs_are_not_repeated()
