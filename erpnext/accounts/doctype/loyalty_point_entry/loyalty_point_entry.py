@@ -235,7 +235,7 @@ def cancel_expiry_entries(lots: list[str]) -> None:
 		make_entry(get_reverse_entry(entry))
 
 
-def get_unused_lots(from_date=None, to_date=None, **filters) -> list[dict]:
+def get_unused_lots(from_date=None, to_date=None, posted_until=None, **filters) -> list[dict]:
 	"""Return lots that expire in the date range and still have points, without locking them."""
 	lot = frappe.qb.DocType("Loyalty Point Entry").as_("lot")
 	used = frappe.qb.DocType("Loyalty Point Entry").as_("used")
@@ -267,6 +267,8 @@ def get_unused_lots(from_date=None, to_date=None, **filters) -> list[dict]:
 		query = query.where(lot.expiry_date >= from_date)
 	if to_date:
 		query = query.where(lot.expiry_date <= to_date)
+	if posted_until:
+		query = query.where(lot.posting_date <= posted_until)
 	for field, value in filters.items():
 		if value:
 			query = query.where(lot[field] == value)
