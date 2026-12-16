@@ -1588,7 +1588,7 @@ class TestStockReservationEntry(FrappeTestCase):
 		dn.save()
 		self.assertRaisesRegex(frappe.ValidationError, "is reserved for", dn.submit)
 
-	@ERPNextTestSuite.change_settings(
+	@change_settings(
 		"Stock Settings",
 		{
 			"allow_negative_stock": 0,
