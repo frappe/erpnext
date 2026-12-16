@@ -377,19 +377,127 @@ class TestAccount(ERPNextTestSuite):
 		ledger = create_account(account_name="Root Type Ledger", parent_account=group, company=company)
 		make_journal_entry(ledger, "Cash - _TC", 500, submit=True)
 
-		account = frappe.get_doc("Account", ledger)
-		account.parent_account = "Indirect Income - _TC"
-		self.assertRaisesRegex(frappe.ValidationError, "Cannot change Report Type", account.save)
-
 		account = frappe.get_doc("Account", group)
 		account.parent_account = "Indirect Expenses - _TC"
-		self.assertRaisesRegex(frappe.ValidationError, "Cannot change Report Type", account.save)
-		self.assertEqual(frappe.db.get_value("Account", ledger, "root_type"), "Asset")
+		account.save()
+		self.assertEqual(
+			frappe.db.get_value("Account", ledger, ["root_type", "report_type"]),
+			("Expense", "Profit and Loss"),
+		)
 
-		account = frappe.get_doc("Account", ledger)
-		account.parent_account = "Current Liabilities - _TC"
+	@ERPNextTestSuite.change_settings("Accounts Settings", {"use_legacy_controller_for_pcv": 1})
+	def test_move_account_with_ledger_entries_in_closed_period(self):
+		from erpnext.accounts.doctype.journal_entry.test_journal_entry import make_journal_entry
+		from erpnext.accounts.doctype.period_closing_voucher.test_period_closing_voucher import (
+			create_cost_center,
+		)
+
+		company = "Test PCV Company"
+		cost_center = create_cost_center("Test Cost Center 1")
+		group = create_account(
+			account_name="Closed Period Group",
+			is_group=1,
+			parent_account="Current Assets - TPC",
+			company=company,
+		)
+		ledger = create_account(account_name="Closed Period Ledger", parent_account=group, company=company)
+		open_ledger = create_account(
+			account_name="Open Period Ledger", parent_account="Current Assets - TPC", company=company
+		)
+		for account, posting_date in ((ledger, "2021-03-15"), (open_ledger, "2022-03-15")):
+			make_journal_entry(
+				account, "Cash - TPC", 500, cost_center, posting_date, company=company, submit=True
+			)
+		closing_voucher = make_period_closing_voucher(company, "2021-12-31", cost_center)
+
+		account = frappe.get_doc("Account", group)
+		account.parent_account = "Indirect Income - TPC"
+		self.assertRaisesRegex(frappe.ValidationError, closing_voucher.name, account.save)
+
+		account = frappe.get_doc("Account", group)
+		account.parent_account = "Current Liabilities - TPC"
 		account.save()
 		self.assertEqual(frappe.db.get_value("Account", ledger, "root_type"), "Liability")
+
+		account = frappe.get_doc("Account", open_ledger)
+		account.parent_account = "Indirect Income - TPC"
+		account.save()
+		self.assertEqual(frappe.db.get_value("Account", open_ledger, "report_type"), "Profit and Loss")
+
+		closing_voucher.cancel()
+		account = frappe.get_doc("Account", group)
+		account.parent_account = "Indirect Income - TPC"
+		account.save()
+		self.assertEqual(frappe.db.get_value("Account", ledger, "report_type"), "Profit and Loss")
+
+	@ERPNextTestSuite.change_settings("Accounts Settings", {"use_legacy_controller_for_pcv": 1})
+	def test_move_account_with_opening_entry_dated_after_closed_period(self):
+		from erpnext.accounts.doctype.journal_entry.test_journal_entry import make_journal_entry
+		from erpnext.accounts.doctype.period_closing_voucher.test_period_closing_voucher import (
+			create_cost_center,
+		)
+
+		company = "Test PCV Company"
+		cost_center = create_cost_center("Test Cost Center 1")
+		ledger = create_account(
+			account_name="Opening Balance Ledger", parent_account="Current Assets - TPC", company=company
+		)
+		opening_entry = make_journal_entry(
+			ledger, "Cash - TPC", 500, cost_center, "2022-01-15", company=company, save=False
+		)
+		opening_entry.is_opening = "Yes"
+		opening_entry.submit()
+		closing_voucher = make_period_closing_voucher(company, "2021-12-31", cost_center)
+		self.assertTrue(
+			frappe.db.exists(
+				"Account Closing Balance", {"period_closing_voucher": closing_voucher.name, "account": ledger}
+			)
+		)
+
+		account = frappe.get_doc("Account", ledger)
+		account.parent_account = "Indirect Income - TPC"
+		self.assertRaisesRegex(frappe.ValidationError, closing_voucher.name, account.save)
+
+	@ERPNextTestSuite.change_settings("Accounts Settings", {"use_legacy_controller_for_pcv": 1})
+	def test_move_account_with_closed_entries_that_net_to_zero(self):
+		from erpnext.accounts.doctype.journal_entry.test_journal_entry import make_journal_entry
+		from erpnext.accounts.doctype.period_closing_voucher.test_period_closing_voucher import (
+			create_cost_center,
+		)
+
+		company = "Test PCV Company"
+		cost_center = create_cost_center("Test Cost Center 1")
+		ledger = create_account(
+			account_name="Zero Balance Ledger", parent_account="Current Assets - TPC", company=company
+		)
+		for debit_account, credit_account in ((ledger, "Cash - TPC"), ("Cash - TPC", ledger)):
+			make_journal_entry(
+				debit_account, credit_account, 500, cost_center, "2021-03-15", company=company, submit=True
+			)
+		make_period_closing_voucher(company, "2021-12-31", cost_center)
+
+		account = frappe.get_doc("Account", ledger)
+		account.parent_account = "Indirect Income - TPC"
+		account.save()
+		self.assertEqual(frappe.db.get_value("Account", ledger, "report_type"), "Profit and Loss")
+
+	@ERPNextTestSuite.change_settings("Accounts Settings", {"use_legacy_controller_for_pcv": 1})
+	def test_move_account_while_period_closing_failed(self):
+		from erpnext.accounts.doctype.period_closing_voucher.test_period_closing_voucher import (
+			create_cost_center,
+		)
+
+		company = "Test PCV Company"
+		cost_center = create_cost_center("Test Cost Center 1")
+		ledger = create_account(
+			account_name="Failed Closing Ledger", parent_account="Current Assets - TPC", company=company
+		)
+		closing_voucher = make_period_closing_voucher(company, "2021-12-31", cost_center)
+		closing_voucher.db_set("gle_processing_status", "Failed")
+
+		account = frappe.get_doc("Account", ledger)
+		account.parent_account = "Indirect Income - TPC"
+		self.assertRaisesRegex(frappe.ValidationError, "GL Entry Processing Status", account.save)
 
 	def test_company_of_account_cannot_be_changed(self):
 		from erpnext.accounts.doctype.journal_entry.test_journal_entry import make_journal_entry
@@ -591,3 +699,25 @@ def create_account(**kwargs):
 
 		account.save()
 		return account.name
+
+
+def make_period_closing_voucher(company, period_end_date, cost_center):
+	from erpnext.accounts.doctype.period_closing_voucher.test_period_closing_voucher import (
+		create_account as create_closing_account,
+	)
+	from erpnext.accounts.utils import get_fiscal_year
+
+	fiscal_year, start_date, end_date = get_fiscal_year(period_end_date, company=company)
+	return frappe.get_doc(
+		{
+			"doctype": "Period Closing Voucher",
+			"transaction_date": period_end_date,
+			"period_start_date": start_date,
+			"period_end_date": end_date,
+			"company": company,
+			"fiscal_year": fiscal_year,
+			"cost_center": cost_center,
+			"closing_account_head": create_closing_account(),
+			"remarks": "test",
+		}
+	).submit()
