@@ -131,7 +131,7 @@ class TestQualityRetest(ERPNextTestSuite):
 		qc = make_qc_warehouse("_Test QC Retest WH")
 		store = make_warehouse("_Test QC Retest Store", quality_warehouse=qc)
 		item = make_retest_item("TQRD-.####")
-		make_periodic_quality_check(item_code=item)
+		check = make_periodic_quality_check(item_code=item)
 
 		make_stock_entry(item_code=item, qty=5, to_warehouse=store, purpose="Material Receipt", rate=100)
 		batch = frappe.get_all("Batch", filters={"item": item}, pluck="name")[0]
@@ -153,7 +153,11 @@ class TestQualityRetest(ERPNextTestSuite):
 		self.assertIsNone(frappe.db.get_value("Batch", batch, "next_quality_inspection_date"))
 
 		# acceptance releases the stock back and schedules the next re-test
-		submit_inspection_for_lot(lot, status="Accepted")
+		inspection = submit_inspection_for_lot(lot, status="Accepted")
+		# the inspection records the check that asked for it, which its Connections tab lists
+		self.assertEqual(inspection.periodic_quality_check, check.name)
+		self.assertIsNone(inspection.quality_trigger)
+		self.assertEqual(frappe.db.count("Quality Inspection", {"periodic_quality_check": check.name}), 1)
 		self.assertEqual(get_qty(item, store), 5)
 		self.assertEqual(
 			getdate(frappe.db.get_value("Batch", batch, "next_quality_inspection_date")),
