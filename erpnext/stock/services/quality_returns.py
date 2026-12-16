@@ -27,7 +27,7 @@ from erpnext.stock.services.quality_events import OUTBOUND, movements_of
 from erpnext.stock.services.quality_quarantine import get_lot_serial_members, stamp_tracking_on_outward_row
 from erpnext.stock.services.quality_release import (
 	_rejected_serials_awaiting_return,
-	get_verdict_serials_by_lot,
+	get_verdict_serials,
 )
 from erpnext.stock.services.quality_tracking import (
 	get_items_doctype,
@@ -81,6 +81,8 @@ def _rejected_outstanding_lots(item_code, warehouse, source=None, source_row=Non
 			"name",
 			"item_code",
 			"batch_no",
+			"received_qty",
+			"decided_qty",
 			"pending_qty",
 			"rejected_qty",
 			"returned_qty",
@@ -148,11 +150,9 @@ def _get_return_portions(row, lots):
 
 
 def _get_serial_portions(row, serial_nos, lots):
-	"""Each lot covers the row's serials it rejected. Without per-unit verdicts
-	the serials need only belong to the lots, and no portion is returned."""
-	rejected = get_verdict_serials_by_lot([lot.name for lot in lots], "Rejected") if lots else {}
-	allowed = set().union(*rejected.values())
-	_validate_return_serials(row, serial_nos - (allowed or _get_lot_members(lots)))
+	"""Each lot covers the row's serials it rejected."""
+	rejected = get_verdict_serials(lots, "Rejected") if lots else {}
+	_validate_return_serials(row, serial_nos - set().union(*rejected.values()))
 	return [
 		frappe._dict(lots=[lot], qty=len(lot_serial_nos), serial_nos=lot_serial_nos)
 		for lot in lots
@@ -178,14 +178,9 @@ def _get_row_tracking(row):
 	return tracking
 
 
-def _get_lot_members(lots):
-	return set().union(*(get_lot_serial_members(lot) for lot in lots))
-
-
 def _validate_return_serials(row, stray_serial_nos):
-	"""A return sends back only the serials its lots rejected, or any of their
-	own serials when no per-unit verdict was recorded. The stock ledger already
-	ensures each serial was still in the Quality warehouse."""
+	"""A return sends back only the serials its lots rejected. The stock ledger
+	already ensures each serial was still in the Quality warehouse."""
 	if stray_serial_nos:
 		frappe.throw(
 			_(

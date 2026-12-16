@@ -212,21 +212,21 @@ class QualityControlReleaseStockEntry(MaterialTransferStockEntry):
 		"""The serials the lot's verdicts allow this movement, or None when no
 		per-serial verdicts were recorded (quantity and batch guards apply instead).
 
-		Verdicts accumulate across the lot's inspections. Accepted releases may
-		also move the serials of a verdict-less remainder once the lot is fully
-		decided — never a rejected or undecided serial.
+		Verdicts accumulate across the lot's inspections. A row may also move the
+		serials of a verdict-less remainder of its status once the lot is fully
+		decided — never a serial of the other status or an undecided one.
 		"""
 		from erpnext.stock.services.quality_release import (
 			_accepted_serials_awaiting_release,
 			_union_unit_serials,
+			get_verdict_serials,
 		)
 
-		rejected = _union_unit_serials(lot, "Rejected")
-		if not rejected and not _union_unit_serials(lot, "Accepted"):
+		if not (_union_unit_serials(lot, "Rejected") or _union_unit_serials(lot, "Accepted")):
 			return None
 
 		if status == "Rejected":
-			return rejected or None
+			return get_verdict_serials([lot], "Rejected")[lot.name] or None
 
 		return set(_accepted_serials_awaiting_release(lot) or []) or None
 

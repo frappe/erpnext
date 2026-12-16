@@ -422,6 +422,69 @@ def get_verdict_serials_by_lot(lot_names, status):
 	return _get_serial_names_by_lot(numbers)
 
 
+def get_verdict_serials(lots, status):
+	"""By lot, the Serial No names its verdicts gave this status.
+
+	Per-unit verdicts name their serials. Once a lot is decided, the units no
+	verdict named are its verdict-less remainder's, and they count for the
+	status when it covers more units than its verdicts named.
+	"""
+	lot_names = [lot.name for lot in lots]
+	named = get_verdict_serials_by_lot(lot_names, status)
+	opposite = get_verdict_serials_by_lot(lot_names, "Accepted" if status == "Rejected" else "Rejected")
+	unnamed = _get_unnamed_serials(
+		[lot for lot in lots if _has_unnamed_units(lot, status, len(named[lot.name]))], opposite
+	)
+	return {lot.name: named[lot.name] | unnamed.get(lot.name, set()) for lot in lots}
+
+
+def _has_unnamed_units(lot, status, named_count):
+	"""Whether a decided lot has more units of this status than its verdicts named."""
+	precision = frappe.get_precision("Quality Control Lot", "decided_qty")
+	if flt(flt(lot.received_qty) - flt(lot.decided_qty), precision) > 0:
+		return False
+
+	status_qty = flt(lot.rejected_qty)
+	if status == "Accepted":
+		status_qty = flt(lot.decided_qty) - status_qty
+	return flt(status_qty, precision) > named_count
+
+
+def _get_unnamed_serials(lots, opposite):
+	"""By lot, its own serials of its batch that no verdict of the opposite status named."""
+	from erpnext.stock.services.quality_quarantine import get_lot_serial_members
+
+	members = {}
+	candidates = {}
+	for lot in lots:
+		# lots of one source row (one per batch) share its serials
+		source_row = (lot.source_document_type, lot.source_document, lot.source_document_row)
+		if source_row not in members:
+			members[source_row] = get_lot_serial_members(lot)
+		candidates[lot.name] = members[source_row] - opposite[lot.name]
+
+	all_candidates = set().union(*candidates.values())
+	if not all_candidates:
+		return {}
+
+	batches = dict(
+		frappe.get_all(
+			"Serial No",
+			filters={"name": ("in", list(all_candidates))},
+			fields=["name", "batch_no"],
+			as_list=True,
+		)
+	)
+	return {
+		lot.name: {
+			serial
+			for serial in candidates[lot.name]
+			if not (lot.batch_no and batches.get(serial) and batches[serial] != lot.batch_no)
+		}
+		for lot in lots
+	}
+
+
 def _get_serial_names_by_lot(numbers):
 	"""Turn the physical numbers verdicts name, by (lot, item), into Serial No names by lot."""
 	numbers_by_item = defaultdict(set)
@@ -479,6 +542,6 @@ def _accepted_serials_awaiting_release(lot):
 
 
 def _rejected_serials_awaiting_return(lot, outstanding):
-	"""The rejected units' serials that are still in the Quality Control warehouse."""
-	still_held = sorted(get_serials_held_by_lot(lot, _union_unit_serials(lot, "Rejected")))
-	return still_held[: int(outstanding)] or None
+	"""The rejected serials still in the Quality Control warehouse."""
+	rejected = get_verdict_serials([lot], "Rejected")[lot.name]
+	return sorted(get_serials_held_by_lot(lot, rejected))[: int(outstanding)] or None
