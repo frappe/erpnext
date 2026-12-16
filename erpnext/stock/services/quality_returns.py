@@ -334,7 +334,7 @@ def trim_return_to_rejected_outstanding(return_doc):
 		if not warehouse or not is_quality_warehouse(warehouse):
 			# Block flow: stock was never held, but the row's inspection still
 			# knows what was rejected — prefill as an editable default
-			_, source_row = _get_return_source(return_doc, row)
+			source_row = _get_return_source(return_doc, row)[1]
 			_prefill_rejections_from_row_inspection(return_doc, row, source_inspections.get(source_row))
 			kept.append(row)
 			continue
