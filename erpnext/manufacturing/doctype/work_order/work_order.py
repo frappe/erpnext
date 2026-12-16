@@ -2,6 +2,7 @@
 # License: GNU General Public License v3. See license.txt
 
 import json
+import math
 
 import frappe
 from frappe import _
@@ -254,9 +255,16 @@ class WorkOrder(Document):
 	def uses_wip_warehouse(self):
 		return bool(not self.skip_transfer or self.from_wip_warehouse)
 
-	def get_required_qty_for_target(self, required_qty):
+	def get_required_qty_for_target(self, required_qty, stock_uom=None):
+		"""Required qty of a row for the target qty, rounded up for a whole number UOM."""
 		extra_qty = self.target_qty - flt(self.qty)
-		return flt(required_qty) + flt(required_qty) * extra_qty / flt(self.qty)
+		if not extra_qty:
+			return flt(required_qty)
+
+		target_required_qty = flt(required_qty) + flt(required_qty) * extra_qty / flt(self.qty)
+		if stock_uom and cint(frappe.get_cached_value("UOM", stock_uom, "must_be_whole_number")):
+			return math.ceil(flt(target_required_qty, 9))
+		return target_required_qty
 
 	@property
 	def secondary_items(self):

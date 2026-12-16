@@ -759,11 +759,15 @@ def _allocate_material_demand(work_order, fraction):
 	at the group's proportional share of the item's pending pool. Whole number UOMs
 	round up, within the item's rounded up total and its unrounded pending qty."""
 	required_by_item = {}
+	target_by_item = {}
 	covered_by_item = {}
 	required_by_group = {}
 	uom_by_item = {}
 	for row in work_order.required_items:
 		required_by_item[row.item_code] = required_by_item.get(row.item_code, 0.0) + flt(row.required_qty)
+		target_by_item[row.item_code] = target_by_item.get(
+			row.item_code, 0.0
+		) + work_order.get_required_qty_for_target(row.required_qty, row.stock_uom)
 		uom_by_item.setdefault(row.item_code, row.stock_uom)
 		covered_by_item.setdefault(row.item_code, flt(row.requested_qty) + flt(row.picked_qty))
 		covered_by_item[row.item_code] += flt(row.transferred_qty)
@@ -772,10 +776,8 @@ def _allocate_material_demand(work_order, fraction):
 
 	precision = frappe.get_precision("Work Order Item", "required_qty")
 	pending_pool = {
-		item_code: flt(
-			work_order.get_required_qty_for_target(required_qty) - covered_by_item[item_code], precision
-		)
-		for item_code, required_qty in required_by_item.items()
+		item_code: flt(target_qty - covered_by_item[item_code], precision)
+		for item_code, target_qty in target_by_item.items()
 	}
 
 	remaining_by_item = {
