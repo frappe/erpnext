@@ -10,6 +10,38 @@ from frappe.utils import flt
 from erpnext.stock.services.quality_tracking import get_row_batch_nos, row_inspections
 
 
+def validate_inspection_references(doc):
+	"""A row may link only an inspection made for this document and the row's item."""
+	rows = [row for row in doc.get("items") if row.get("quality_inspection")]
+	if not rows:
+		return
+
+	inspections = {
+		inspection.name: inspection
+		for inspection in frappe.get_all(
+			"Quality Inspection",
+			filters={"name": ("in", {row.quality_inspection for row in rows})},
+			fields=["name", "reference_type", "reference_name", "item_code"],
+		)
+	}
+	for row in rows:
+		inspection = inspections.get(row.quality_inspection)
+		if not inspection:
+			continue
+		if (inspection.reference_type, inspection.reference_name) != (doc.doctype, doc.name):
+			frappe.throw(
+				_(
+					"Row #{0}: Please select a valid Quality Inspection with Reference Type {1} and Reference Name {2}."
+				).format(row.idx, frappe.bold(doc.doctype), frappe.bold(doc.name))
+			)
+		if inspection.item_code != row.item_code:
+			frappe.throw(
+				_("Row #{0}: Please select a valid Quality Inspection with Item Code {1}.").format(
+					row.idx, frappe.bold(row.item_code)
+				)
+			)
+
+
 def enforce_inspection_points(doc, plan):
 	"""Enforce Block / Warn inspection points on a stock transaction.
 

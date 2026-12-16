@@ -606,12 +606,17 @@ class StockController(AccountsController):
 
 	def validate_inspection(self):
 		from erpnext.stock.services.inspection_plan import make_inspection_plan
-		from erpnext.stock.services.quality_enforcement import enforce_inspection_points
+		from erpnext.stock.services.quality_enforcement import (
+			enforce_inspection_points,
+			validate_inspection_references,
+		)
 		from erpnext.stock.services.quality_quarantine import (
 			announce_quarantine,
 			validate_quality_warehouse_usage,
 		)
 		from erpnext.stock.services.quality_tracking import validate_inspected_serial_consistency
+
+		validate_inspection_references(self)
 
 		# a Quality Control Release is the outcome of an inspection: gating it
 		# would contradict the recorded decision
