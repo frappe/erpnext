@@ -2908,7 +2908,8 @@ class TestPickList(ERPNextTestSuite):
 				[_dict(item_code=over_transferred), _dict(item_code=pending)]
 			)
 		}
-		self.assertEqual(holds, {over_transferred: 0, pending: 5})
+		# a row that holds nothing is left out
+		self.assertEqual(holds, {pending: 5})
 
 		other_work_order = make_wo_order_test_record(
 			production_item=finished_good,
