@@ -4,7 +4,9 @@
 
 import frappe
 from frappe import _, throw
-from frappe.utils import add_to_date, cint, cstr, pretty_date
+from frappe.query_builder import Case
+from frappe.query_builder.functions import Min
+from frappe.utils import add_to_date, cint, cstr, get_link_to_form, getdate, pretty_date
 from frappe.utils.nestedset import NestedSet, get_ancestors_of, get_descendants_of
 
 import erpnext
@@ -202,11 +204,19 @@ class Account(NestedSet):
 		if not doc_before_save or doc_before_save.report_type == self.report_type:
 			return
 
-		if has_ledger_entries_in_subtree(doc_before_save.lft, doc_before_save.rgt):
+		closing_voucher = get_period_closing_voucher_with_entries(
+			self.company, doc_before_save.lft, doc_before_save.rgt
+		)
+		if closing_voucher:
 			throw(
 				_(
-					"Cannot change Report Type of {0} from {1} to {2} because the account or its child accounts have ledger entries."
-				).format(frappe.bold(self.name), _(doc_before_save.report_type), _(self.report_type))
+					"Cannot change Report Type of {0} from {1} to {2} because Period Closing Voucher {3} has closed a period with ledger entries of the account or its child accounts. Cancel {3} and the Period Closing Vouchers after it, starting with the latest, and try again."
+				).format(
+					frappe.bold(self.name),
+					_(doc_before_save.report_type),
+					_(self.report_type),
+					get_link_to_form("Period Closing Voucher", closing_voucher),
+				)
 			)
 
 	def validate_receivable_payable_account_type(self):
@@ -538,17 +548,43 @@ def get_parent_account(doctype, txt, searchfield, start, page_len, filters):
 	)
 
 
-def has_ledger_entries_in_subtree(lft: int, rgt: int) -> bool:
+def get_period_closing_voucher_with_entries(company: str, lft: int, rgt: int) -> str | None:
+	closing_vouchers = frappe.get_all(
+		"Period Closing Voucher",
+		filters={"company": company, "docstatus": 1},
+		fields=["name", "period_end_date"],
+		order_by="period_end_date asc",
+	)
+	if not closing_vouchers:
+		return None
+
+	first_closed_date = get_first_closed_entry_date(
+		lft, rgt, closing_vouchers[0].period_end_date, closing_vouchers[-1].period_end_date
+	)
+	if not first_closed_date:
+		return None
+
+	return next(
+		voucher.name for voucher in closing_vouchers if voucher.period_end_date >= getdate(first_closed_date)
+	)
+
+
+def get_first_closed_entry_date(lft: int, rgt: int, first_closing_date, last_closing_date):
 	account = frappe.qb.DocType("Account")
 	gl_entry = frappe.qb.DocType("GL Entry")
-	return bool(
+	is_opening = gl_entry.is_opening == "Yes"
+	return (
 		frappe.qb.from_(gl_entry)
 		.inner_join(account)
 		.on(gl_entry.account == account.name)
-		.select(gl_entry.name)
-		.where((account.lft >= lft) & (account.rgt <= rgt) & (gl_entry.is_cancelled == 0))
-		.limit(1)
-		.run()
+		.select(Min(Case().when(is_opening, first_closing_date).else_(gl_entry.posting_date)))
+		.where(
+			(account.lft >= lft)
+			& (account.rgt <= rgt)
+			& (gl_entry.is_cancelled == 0)
+			& ((gl_entry.posting_date <= last_closing_date) | is_opening)
+		)
+		.run()[0][0]
 	)
 
 
