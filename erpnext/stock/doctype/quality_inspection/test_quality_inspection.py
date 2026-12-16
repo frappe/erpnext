@@ -8,6 +8,7 @@ import frappe
 from frappe.utils import nowdate
 from frappe.utils.number_format import NumberFormat
 
+from erpnext.controllers.sales_and_purchase_return import make_return_doc
 from erpnext.controllers.stock_controller import (
 	QualityInspectionNotSubmittedError,
 	QualityInspectionRejectedError,
@@ -16,12 +17,19 @@ from erpnext.controllers.stock_controller import (
 )
 from erpnext.stock.doctype.delivery_note.test_delivery_note import create_delivery_note
 from erpnext.stock.doctype.item.test_item import create_item
+from erpnext.stock.doctype.quality_control_lot.quality_control_lot import make_inspections_for_lots
 from erpnext.stock.doctype.quality_inspection.quality_inspection import (
 	get_reading_separators,
 	parse_reading,
 )
 from erpnext.stock.doctype.stock_entry.stock_entry_utils import make_stock_entry
 from erpnext.stock.serial_batch_bundle import get_serial_nos_from_bundle
+from erpnext.stock.services.test_quality_quarantine import (
+	make_qc_store,
+	make_qc_warehouse,
+	make_quarantine_item,
+	quality_control_lots_for,
+)
 from erpnext.tests.utils import ERPNextTestSuite
 
 
@@ -757,6 +765,63 @@ class TestSampleWithinDecided(ERPNextTestSuite):
 
 		inspection.decided_quantity = 4
 		inspection.validate_sample_within_decided()
+
+
+class TestInspectionType(ERPNextTestSuite):
+	def inspection_type_of(self, voucher):
+		[name] = make_quality_inspections(
+			voucher.company, voucher.doctype, voucher.name, [voucher.items[0].as_dict()]
+		)
+		return frappe.db.get_value("Quality Inspection", name, "inspection_type")
+
+	def test_material_receipt_row_is_incoming(self):
+		receipt = make_stock_entry(
+			item_code="_Test Item", target="_Test Warehouse - _TC", qty=1, basic_rate=100, do_not_submit=True
+		)
+		self.assertEqual(self.inspection_type_of(receipt), "Incoming")
+
+	def test_material_issue_row_is_outgoing(self):
+		make_stock_entry(item_code="_Test Item", target="_Test Warehouse - _TC", qty=1, basic_rate=100)
+		issue = make_stock_entry(
+			item_code="_Test Item", source="_Test Warehouse - _TC", qty=1, do_not_submit=True
+		)
+		self.assertEqual(self.inspection_type_of(issue), "Outgoing")
+
+	def test_delivery_note_return_row_is_incoming(self):
+		make_stock_entry(item_code="_Test Item", target="_Test Warehouse - _TC", qty=1, basic_rate=100)
+		delivery = create_delivery_note(item_code="_Test Item", warehouse="_Test Warehouse - _TC", qty=1)
+		sales_return = make_return_doc("Delivery Note", delivery.name)
+		sales_return.insert()
+		self.assertEqual(self.inspection_type_of(sales_return), "Incoming")
+
+	def test_lot_inspection_is_incoming(self):
+		store = make_qc_store(make_qc_warehouse())
+		item = make_quarantine_item(store)
+		receipt = make_stock_entry(
+			item_code=item, qty=2, to_warehouse=store, purpose="Material Receipt", rate=100
+		)
+		[lot] = quality_control_lots_for(receipt.name)
+
+		[name] = make_inspections_for_lots(frappe.as_json([lot.name]))
+		self.assertEqual(frappe.db.get_value("Quality Inspection", name, "inspection_type"), "Incoming")
+
+	def test_wrong_type_on_a_bound_row_is_corrected(self):
+		receipt = make_stock_entry(
+			item_code="_Test Item", target="_Test Warehouse - _TC", qty=1, basic_rate=100, do_not_submit=True
+		)
+		inspection = frappe.get_doc(
+			{
+				"doctype": "Quality Inspection",
+				"inspection_type": "Outgoing",
+				"reference_type": "Stock Entry",
+				"reference_name": receipt.name,
+				"child_row_reference": receipt.items[0].name,
+				"item_code": "_Test Item",
+				"report_date": nowdate(),
+				"inspected_by": frappe.session.user,
+			}
+		).insert()
+		self.assertEqual(inspection.inspection_type, "Incoming")
 
 
 def create_quality_inspection(**args):
