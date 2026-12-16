@@ -3458,6 +3458,32 @@ class TestQualityQuarantine(ERPNextTestSuite):
 		return_doc.insert()
 		self.assertRaises(frappe.ValidationError, return_doc.submit)
 
+	def test_return_from_a_lot_uses_its_own_receipt_row(self):
+		from erpnext.stock.doctype.purchase_receipt.test_purchase_receipt import make_purchase_receipt
+		from erpnext.stock.services.quality_returns import make_purchase_return_for_lot
+
+		qc = make_qc_warehouse("_Test QC Lot Row Return WH")
+		store = make_qc_store(qc)
+		item = make_quarantine_item(store, "Purchase Receipt")
+		receipt = make_purchase_receipt(item_code=item, qty=10, warehouse=store, rate=100, do_not_submit=True)
+		receipt.append(
+			"items", {"item_code": item, "qty": 4, "received_qty": 4, "warehouse": store, "rate": 100}
+		)
+		receipt.save()
+		receipt.submit()
+
+		lots = [
+			frappe.db.get_value("Quality Control Lot", {"source_document_row": row.name})
+			for row in receipt.items
+		]
+		for lot in lots:
+			submit_inspection_for_lot(lot, status="Rejected")
+
+		return_doc = make_purchase_return_for_lot(lots[1])
+		self.assertEqual(len(return_doc.items), 1)
+		self.assertEqual(return_doc.items[0].purchase_receipt_item, receipt.items[1].name)
+		self.assertEqual(return_doc.items[0].qty, -4)
+
 	def test_return_books_against_its_own_receipts_lot(self):
 		from erpnext.controllers.sales_and_purchase_return import make_return_doc
 		from erpnext.stock.doctype.purchase_receipt.test_purchase_receipt import make_purchase_receipt
