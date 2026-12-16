@@ -1,6 +1,8 @@
 # Copyright (c) 2026, Frappe Technologies Pvt. Ltd. and Contributors
 # See license.txt
 
+from unittest.mock import patch
+
 import frappe
 from frappe.utils import add_days, getdate, today
 
@@ -110,8 +112,8 @@ class TestLoyaltyPointAdjustment(ERPNextTestSuite):
 		)
 		balance = get_balance()
 
-		make_expiry_entries()
-		make_expiry_entries()
+		run_expiry_job()
+		run_expiry_job()
 
 		self.assertEqual(get_expiry_points(lot), [-79])
 		self.assertEqual(get_expiry_points(used_lot), [])
@@ -128,7 +130,7 @@ class TestLoyaltyPointAdjustment(ERPNextTestSuite):
 			points=[{"loyalty_points": 50, "expiry_date": add_days(today(), -1), "reason": "Goodwill"}],
 		)
 		lot = get_entries(adjustment)[0].name
-		make_expiry_entries()
+		run_expiry_job()
 
 		adjustment.cancel()
 
@@ -140,7 +142,7 @@ class TestLoyaltyPointAdjustment(ERPNextTestSuite):
 			customer=CUSTOMER, qty=10, rate=100, posting_date=add_days(today(), -400), set_posting_time=1
 		)
 		lot = get_entries(invoice)[0].name
-		make_expiry_entries()
+		run_expiry_job()
 		self.assertEqual(get_expiry_points(lot), [-10])
 
 		credit_note = make_sales_return(invoice.name)
@@ -151,17 +153,61 @@ class TestLoyaltyPointAdjustment(ERPNextTestSuite):
 			[(d.redeem_against, d.loyalty_points) for d in get_entries(credit_note)], [(lot, -5)]
 		)
 		self.assertEqual(get_balance(), 30)
-		make_expiry_entries()
+		run_expiry_job()
 		self.assertEqual(get_expiry_points(lot), [-5])
 
 		credit_note.cancel()
-		make_expiry_entries()
+		run_expiry_job()
 		self.assertEqual(get_expiry_points(lot), [-10])
 		self.assertFalse(frappe.db.exists("Loyalty Point Entry", {"redeem_against": later_lot}))
 
 		invoice.reload()
 		invoice.cancel()
 		self.assertEqual(get_expiry_points(lot), [])
+
+	def test_a_lot_that_fails_does_not_stop_the_expiry_job(self):
+		broken = make_lot(10, add_days(today(), -2), posting_date=add_days(today(), -10))
+		lot = make_lot(20, add_days(today(), -1), posting_date=add_days(today(), -10))
+		frappe.db.set_value("Loyalty Point Entry", broken, "loyalty_program", "_Test Missing Program")
+
+		commit, rollback = run_expiry_job()
+
+		self.assertEqual(get_expiry_points(broken), [])
+		self.assertEqual(get_expiry_points(lot), [-20])
+		self.assertEqual((commit.call_count, rollback.call_count), (2, 1))
+		self.assertTrue(
+			frappe.get_all(
+				"Error Log", filters={"reference_doctype": "Loyalty Point Entry", "reference_name": broken}
+			)
+		)
+
+	def test_cancel_of_an_invoice_whose_points_expired(self):
+		invoice = make_old_sale()
+		run_expiry_job()
+		self.assertEqual(get_expiry_points(get_entries(invoice)[0].name), [-10])
+
+		invoice.cancel()
+
+		entries = get_entries(invoice)
+		self.assertTrue(all(d.is_cancelled for d in entries))
+		self.assertEqual(
+			sorted((d.entry_type, d.loyalty_points) for d in entries),
+			[("Earn", -10), ("Earn", 10), ("Expiry", -10), ("Expiry", 10)],
+		)
+		self.assertEqual(get_balance(), 0)
+		self.assertEqual(get_balance(add_days(today(), -400)), 0)
+
+	def test_cancel_of_a_redemption_from_an_expired_lot(self):
+		lot = make_lot(100, add_days(today(), -1), posting_date=add_days(today(), -10))
+		redemption = redeem_points(30, posting_date=add_days(today(), -5), set_posting_time=1)
+		run_expiry_job()
+		self.assertEqual(get_expiry_points(lot), [-70])
+
+		redemption.cancel()
+		self.assertEqual(get_expiry_points(lot), [])
+
+		run_expiry_job()
+		self.assertEqual(get_expiry_points(lot), [-100])
 
 	def test_accounts_manager_can_submit_and_cancel(self):
 		for permission in ("create", "submit", "cancel"):
@@ -208,6 +254,20 @@ def get_entries(voucher):
 		filters={"voucher_type": voucher.doctype, "voucher_no": voucher.name},
 		fields=["*"],
 		order_by="creation asc",
+	)
+
+
+def run_expiry_job():
+	# the job commits each lot, which would keep the test records on the site
+	with patch.object(frappe.db, "commit") as commit, patch.object(frappe.db, "rollback") as rollback:
+		make_expiry_entries()
+
+	return commit, rollback
+
+
+def make_old_sale():
+	return create_sales_invoice(
+		customer=CUSTOMER, qty=10, rate=100, posting_date=add_days(today(), -400), set_posting_time=1
 	)
 
 
