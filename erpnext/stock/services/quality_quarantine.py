@@ -15,6 +15,7 @@ from frappe.utils import flt, get_link_to_form
 
 from erpnext.stock.services.quality_events import INBOUND, movements_of
 from erpnext.stock.services.quality_scope import inspection_template_for
+from erpnext.stock.services.quality_tracking import get_items_doctype
 from erpnext.stock.services.quality_warehouse import get_quality_warehouse, is_quality_warehouse
 from erpnext.stock.utils import get_combine_datetime
 
@@ -32,7 +33,7 @@ def get_lot_serial_members(lot) -> set[str]:
 		return set()
 
 	source_doctype = lot.get("source_document_type")
-	child_doctypes = ["Stock Entry Detail" if source_doctype == "Stock Entry" else source_doctype + " Item"]
+	child_doctypes = [get_items_doctype(source_doctype)]
 	if source_doctype in ("Delivery Note", "Sales Invoice"):
 		child_doctypes.append("Packed Item")
 

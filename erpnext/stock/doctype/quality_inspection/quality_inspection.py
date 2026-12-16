@@ -18,6 +18,7 @@ from erpnext.stock.doctype.quality_inspection.unit_readings import UnitReadingsM
 from erpnext.stock.doctype.quality_inspection_template.quality_inspection_template import (
 	get_template_details,
 )
+from erpnext.stock.services.quality_tracking import get_items_doctype, get_reference_row_tracking
 
 
 class QualityInspection(UnitReadingsMixin, Document):
@@ -103,16 +104,9 @@ class QualityInspection(UnitReadingsMixin, Document):
 		if not self.child_row_reference:
 			return
 
-		from erpnext.stock.services.quality_tracking import (
-			get_reference_row_tracking,
-			get_row_batch_nos,
-			get_row_serial_numbers,
-		)
+		from erpnext.stock.services.quality_tracking import get_row_batch_nos, get_row_serial_numbers
 
-		child_doctype = (
-			"Stock Entry Detail" if self.reference_type == "Stock Entry" else self.reference_type + " Item"
-		)
-		row = get_reference_row_tracking(child_doctype, self.child_row_reference)
+		row = self.get_reference_row()
 		if not get_row_batch_nos(row):
 			self.batch_no = None
 		if not get_row_serial_numbers(row):
@@ -127,16 +121,9 @@ class QualityInspection(UnitReadingsMixin, Document):
 		if not self.child_row_reference:
 			return None
 
-		from erpnext.stock.services.quality_tracking import (
-			get_reference_row_tracking,
-			get_row_batch_nos,
-			get_row_serial_numbers,
-		)
+		from erpnext.stock.services.quality_tracking import get_row_batch_nos, get_row_serial_numbers
 
-		child_doctype = (
-			"Stock Entry Detail" if self.reference_type == "Stock Entry" else self.reference_type + " Item"
-		)
-		row = get_reference_row_tracking(child_doctype, self.child_row_reference)
+		row = self.get_reference_row()
 		return {
 			"has_batch": bool(get_row_batch_nos(row)),
 			"has_serials": bool(get_row_serial_numbers(row)),
@@ -307,11 +294,8 @@ class QualityInspection(UnitReadingsMixin, Document):
 				)
 			return
 
-		child_doctype = (
-			"Stock Entry Detail" if self.reference_type == "Stock Entry" else self.reference_type + " Item"
-		)
 		if not frappe.db.exists(
-			child_doctype,
+			self.get_child_row_doctype(),
 			{"parent": self.reference_name, "item_code": self.item_code, "docstatus": ("<", 2)},
 		):
 			frappe.throw(
@@ -322,6 +306,14 @@ class QualityInspection(UnitReadingsMixin, Document):
 				),
 				title=_("Item Not On Reference"),
 			)
+
+	def get_child_row_doctype(self):
+		"""The child doctype of the referenced row."""
+		return get_items_doctype(self.reference_type)
+
+	def get_reference_row(self):
+		"""Serial and batch tracking of the referenced row."""
+		return get_reference_row_tracking(self.get_child_row_doctype(), self.child_row_reference)
 
 	def set_child_row_reference(self):
 		if self.child_row_reference:
@@ -334,10 +326,7 @@ class QualityInspection(UnitReadingsMixin, Document):
 		if self.reference_type == "Quality Control Lot":
 			return
 
-		doctype = self.reference_type + " Item"
-		if self.reference_type == "Stock Entry":
-			doctype = "Stock Entry Detail"
-
+		doctype = self.get_child_row_doctype()
 		if self.reference_type == "Goods Inward Note":
 			# a custody row may be inspected in batches: bind to the first row of
 			# this item that still has undecided units in custody, past
@@ -479,21 +468,11 @@ class QualityInspection(UnitReadingsMixin, Document):
 			return
 
 		if self.reference_type != "Quality Control Lot":
-			from erpnext.stock.services.quality_tracking import (
-				get_reference_row_tracking,
-				get_row_serial_numbers,
-			)
+			from erpnext.stock.services.quality_tracking import get_row_serial_numbers
 
 			if not self.child_row_reference:
 				return
-			child_doctype = (
-				"Stock Entry Detail"
-				if self.reference_type == "Stock Entry"
-				else self.reference_type + " Item"
-			)
-			if not get_row_serial_numbers(
-				get_reference_row_tracking(child_doctype, self.child_row_reference)
-			):
+			if not get_row_serial_numbers(self.get_reference_row()):
 				return
 
 		named = (self.serial_no or "").strip() or any(entry.serial_no for entry in self.get("unit_readings"))
@@ -620,19 +599,7 @@ class QualityInspection(UnitReadingsMixin, Document):
 		if not self.child_row_reference:
 			return
 
-		child_doctype = (
-			"Stock Entry Detail" if self.reference_type == "Stock Entry" else self.reference_type + " Item"
-		)
-		row = frappe.db.get_value(
-			child_doctype,
-			self.child_row_reference,
-			["batch_no", "serial_and_batch_bundle"],
-			as_dict=True,
-		)
-		if not row:
-			return
-
-		row_batches = get_row_batch_nos(row)
+		row_batches = get_row_batch_nos(self.get_reference_row())
 		if row_batches and self.batch_no not in row_batches:
 			frappe.throw(
 				_(
@@ -719,16 +686,7 @@ class QualityInspection(UnitReadingsMixin, Document):
 		if not self.child_row_reference:
 			return
 
-		child_doctype = (
-			"Stock Entry Detail" if self.reference_type == "Stock Entry" else self.reference_type + " Item"
-		)
-		from erpnext.stock.services.quality_tracking import get_reference_row_tracking
-
-		row = get_reference_row_tracking(child_doctype, self.child_row_reference)
-		if not row:
-			return
-
-		row_serials = get_row_serial_numbers(row)
+		row_serials = get_row_serial_numbers(self.get_reference_row())
 		if not row_serials:
 			return
 
@@ -790,11 +748,6 @@ class QualityInspection(UnitReadingsMixin, Document):
 			return flt(lot.received_qty) - flt(lot.decided_qty)
 
 		if self.child_row_reference:
-			child_doctype = (
-				"Stock Entry Detail"
-				if self.reference_type == "Stock Entry"
-				else self.reference_type + " Item"
-			)
 			if self.reference_type == "Goods Inward Note":
 				# only what still sits in custody, undecided, can be inspected —
 				# received units became stock, and earlier batch inspections
@@ -805,7 +758,9 @@ class QualityInspection(UnitReadingsMixin, Document):
 				row = custody.get(self.child_row_reference)
 				return row.undecided_in_custody if row else None
 			# returns carry negative quantities; inspection thinks in physical units
-			return abs(flt(frappe.db.get_value(child_doctype, self.child_row_reference, "qty")))
+			return abs(
+				flt(frappe.db.get_value(self.get_child_row_doctype(), self.child_row_reference, "qty"))
+			)
 
 		return None
 
@@ -899,12 +854,8 @@ class QualityInspection(UnitReadingsMixin, Document):
 				).run()
 
 		else:
-			doctype = self.reference_type + " Item"
-
-			if self.reference_type == "Stock Entry":
-				doctype = "Stock Entry Detail"
-
-			if doctype and self.reference_name:
+			doctype = self.get_child_row_doctype()
+			if self.reference_name:
 				child_doc = frappe.qb.DocType(doctype)
 
 				query = (

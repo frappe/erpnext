@@ -1316,12 +1316,13 @@ def check_item_quality_inspection(
 	the saved document. A Quarantine row is inspected on its lot after submit.
 	"""
 	from erpnext.stock.services.inspection_plan import get_reference_point
+	from erpnext.stock.services.quality_tracking import get_items_doctype
 
 	items = frappe.parse_json(items)
 	reference = _saved_reference(
 		doctype, docname or next((i.get("parent") for i in items if i.get("parent")), None)
 	)
-	child_doctype = "Stock Entry Detail" if doctype == "Stock Entry" else doctype + " Item"
+	child_doctype = get_items_doctype(doctype)
 	custody = {}
 	if doctype == "Goods Inward Note" and reference:
 		from erpnext.stock.doctype.goods_inward_note.goods_inward_note import get_custody_split

@@ -30,6 +30,7 @@ from erpnext.stock.services.quality_release import (
 	get_verdict_serials_by_lot,
 )
 from erpnext.stock.services.quality_tracking import (
+	get_items_doctype,
 	get_row_batch_nos,
 	get_row_batch_qty,
 	get_row_serial_nos,
@@ -492,7 +493,7 @@ def _get_source_row_inspections(return_doc):
 	"""The inspection on each row of the returned receipt."""
 	return dict(
 		frappe.get_all(
-			f"{return_doc.doctype} Item",
+			get_items_doctype(return_doc.doctype),
 			filters={"parent": return_doc.return_against, "quality_inspection": ("is", "set")},
 			fields=["name", "quality_inspection"],
 			as_list=True,
