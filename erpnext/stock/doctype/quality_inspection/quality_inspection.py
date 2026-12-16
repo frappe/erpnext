@@ -703,7 +703,9 @@ class QualityInspection(UnitReadingsMixin, Document):
 		if not row_serials:
 			return
 
-		missing = inspected - row_serials
+		# serial numbers match without regard to case, as Serial No lookups do
+		row_keys = {serial.casefold() for serial in row_serials}
+		missing = {serial for serial in inspected if serial.casefold() not in row_keys}
 		if missing:
 			frappe.throw(
 				_(
