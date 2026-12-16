@@ -616,7 +616,6 @@ class StockEntry(StockController, SubcontractingInwardController):
 
 		self.repost_future_sle_and_gle()
 		self.update_project_consumed_material_cost()
-		self.update_quality_inspection()
 		super().on_submit_subcontracting_inward()
 		self.update_material_request_qty()
 		self.process_quality_control()
@@ -656,7 +655,6 @@ class StockEntry(StockController, SubcontractingInwardController):
 		self.make_gl_entries_on_cancel()
 		self.repost_future_sle_and_gle()
 		self.update_project_consumed_material_cost()
-		self.update_quality_inspection()
 		self.adjust_stock_reservation_entries_for_return()
 		self.update_stock_reservation_entries()
 		# Recompute (now excludes this cancelled entry) so the freed reservation is restored.
@@ -2486,19 +2484,6 @@ class StockEntry(StockController, SubcontractingInwardController):
 		]:
 			for item in self.get("items"):
 				item.validate_batch()
-
-	def update_quality_inspection(self):
-		reference_type = reference_name = ""
-		if self.docstatus == 1:
-			reference_name = self.name
-			reference_type = "Stock Entry"
-
-		if inspections := [d.quality_inspection for d in self.items if d.quality_inspection]:
-			frappe.db.set_value(
-				"Quality Inspection",
-				{"name": ("in", inspections)},
-				{"reference_type": reference_type, "reference_name": reference_name},
-			)
 
 	def update_subcontracting_order_status(self):
 		if self.subcontracting_order and self.purpose in ["Send to Subcontractor", "Material Transfer"]:
