@@ -58,8 +58,6 @@ class QualityControlReleaseStockEntry(MaterialTransferStockEntry):
 
 		accepted_serials = self._get_unit_serials(lot, "Accepted")
 		rejected_serials = self._get_unit_serials(lot, "Rejected")
-		release_qty = 0.0
-		disposal_qty = 0.0
 		for row in doc.items:
 			if row.item_code != lot.item_code:
 				frappe.throw(
@@ -83,11 +81,10 @@ class QualityControlReleaseStockEntry(MaterialTransferStockEntry):
 			self._validate_row_batch(row, lot)
 			if is_rejected_warehouse(row.t_warehouse):
 				self._validate_row_serials(row, lot, rejected_serials, verdict="Rejected")
-				disposal_qty += self.get_stock_qty(row)
 			else:
 				self._validate_row_serials(row, lot, accepted_serials, verdict="Accepted")
-				release_qty += self.get_stock_qty(row)
 
+		release_qty, disposal_qty = self.get_released_and_disposed_qty(lot.precision("accepted_qty"))
 		# inspections may decide the lot in parts: only the accepted-and-not-yet-
 		# released quantity may leave — never undecided stock that merely shares
 		# the warehouse
@@ -159,15 +156,14 @@ class QualityControlReleaseStockEntry(MaterialTransferStockEntry):
 		if lot.batch_no:
 			from erpnext.stock.doctype.batch.batch import get_batch_qty
 
-			held = flt(get_batch_qty(lot.batch_no, lot.quality_warehouse))
+			held = get_batch_qty(lot.batch_no, lot.quality_warehouse)
 		else:
-			held = flt(
-				frappe.db.get_value(
-					"Bin",
-					{"item_code": lot.item_code, "warehouse": lot.quality_warehouse},
-					"actual_qty",
-				)
+			held = frappe.db.get_value(
+				"Bin",
+				{"item_code": lot.item_code, "warehouse": lot.quality_warehouse},
+				"actual_qty",
 			)
+		held = flt(held, lot.precision("pending_qty"))
 
 		if claimed > held:
 			frappe.throw(
@@ -301,16 +297,21 @@ class QualityControlReleaseStockEntry(MaterialTransferStockEntry):
 		super().on_cancel()
 		self._apply_to_lot(-1)
 
-	def _apply_to_lot(self, direction):
-		doc = self.doc
-		lot = frappe.get_doc("Quality Control Lot", doc.quality_control_lot, for_update=True)
+	def get_released_and_disposed_qty(self, precision):
+		"""Stock qty the rows release to stores and dispose of to Rejected warehouses."""
 		released = disposed = 0.0
-		for row in doc.items:
+		for row in self.doc.items:
 			if is_rejected_warehouse(row.t_warehouse):
 				disposed += self.get_stock_qty(row)
 			else:
 				released += self.get_stock_qty(row)
-		lot.accepted_qty = flt(lot.accepted_qty) + direction * released
-		lot.disposed_qty = flt(lot.disposed_qty) + direction * disposed
+		return flt(released, precision), flt(disposed, precision)
+
+	def _apply_to_lot(self, direction):
+		lot = frappe.get_doc("Quality Control Lot", self.doc.quality_control_lot, for_update=True)
+		precision = lot.precision("accepted_qty")
+		released, disposed = self.get_released_and_disposed_qty(precision)
+		lot.accepted_qty = flt(flt(lot.accepted_qty) + direction * released, precision)
+		lot.disposed_qty = flt(flt(lot.disposed_qty) + direction * disposed, precision)
 		lot.flags.ignore_permissions = True
 		lot.save()
