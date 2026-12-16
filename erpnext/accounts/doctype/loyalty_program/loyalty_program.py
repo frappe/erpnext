@@ -364,10 +364,11 @@ def validate_points_not_held_by_orders(ref_doc, points_to_redeem, available_poin
 	if own_orders:
 		query = query.where(so.name.notin(list(own_orders)))
 
-	free_points = cint(max(available_points - sum(cint(row[0]) for row in query.run()), 0))
+	held_points = sum(cint(row[0]) for row in query.run())
+	free_points = cint(max(available_points - held_points, 0))
 	if points_to_redeem > free_points:
 		frappe.throw(
 			_(
-				"Only {0} Loyalty Points of Customer {1} are free. The other points are used in open Shopping Cart orders."
-			).format(free_points, ref_doc.customer)
+				"Only {0} Loyalty Points of Customer {1} can be redeemed. Open Shopping Cart orders hold {2} points."
+			).format(free_points, ref_doc.customer, held_points)
 		)
