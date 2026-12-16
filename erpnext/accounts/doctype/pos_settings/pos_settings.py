@@ -37,7 +37,6 @@ DO_NOT_INCLUDE_FIELDS = (
 	"sales_uom",
 	"deferred_revenue_account",
 	"deferred_expense_account",
-	"quality_inspection_template",
 	"route",
 	"slideshow",
 	"website_image_alt",

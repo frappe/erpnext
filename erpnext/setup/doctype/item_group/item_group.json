@@ -115,7 +115,7 @@
    "cannot_delete_rows": 1,
    "read_only": 1,
    "print_hide": 1,
-   "description": "Most specific first. The first trigger that matches a movement decides it. A blank Template uses the item's Quality Inspection Template."
+   "description": "Most specific first. The first trigger that matches a movement decides it."
   },
   {
    "fieldname": "applicable_periodic_checks",
@@ -171,7 +171,7 @@
  "is_tree": 1,
  "links": [],
  "max_attachments": 3,
- "modified": "2026-12-14 11:41:11.362513",
+ "modified": "2026-12-16 18:00:00.000000",
  "modified_by": "Administrator",
  "module": "Setup",
  "name": "Item Group",

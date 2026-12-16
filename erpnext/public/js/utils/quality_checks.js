@@ -102,7 +102,6 @@ async function make_trigger_dialog(doc) {
 				fieldtype: "Link",
 				options: "Quality Inspection Template",
 				label: __("Quality Inspection Template"),
-				description: __("Blank uses the template of each item."),
 			},
 			{ fieldtype: "Column Break" },
 			{
@@ -238,7 +237,6 @@ function make_periodic_check_dialog(doc) {
 				fieldtype: "Link",
 				options: "Quality Inspection Template",
 				label: __("Quality Inspection Template"),
-				description: __("Blank uses the template of each item."),
 			},
 			{ fieldname: "sample_size", fieldtype: "Float", label: __("Sample Size") },
 			{
