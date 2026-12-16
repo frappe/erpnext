@@ -263,6 +263,13 @@ class TestPlantRun(ERPNextTestSuite):
 		self.assertEqual((repeat.skip_transfer, repeat.wip_warehouse, repeat.fg_warehouse), (1, None, STORE))
 		repeat.submit()
 
+		repeat = frappe.get_doc(
+			"Work Order",
+			repeat_work_order(work_order.name, wip_warehouse=STORE, fg_warehouse=STORE, skip_transfer=0),
+		)
+		self.assertEqual((repeat.skip_transfer, repeat.wip_warehouse), (0, STORE))
+		repeat.submit()
+
 	def test_plant_builder_run_follows_work_order_permissions(self):
 		from erpnext.manufacturing.page.plant_builder.plant_builder import get_run, set_run_qty
 
