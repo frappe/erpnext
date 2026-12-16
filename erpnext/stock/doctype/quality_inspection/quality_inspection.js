@@ -77,7 +77,10 @@ frappe.ui.form.on("Quality Inspection", {
 			"child_row_reference",
 			"batch_no",
 		]) {
-			const read_only = locked || fieldname === "child_row_reference";
+			// a blank batch is still the inspector's to pick on a row of several batches
+			const read_only =
+				fieldname === "child_row_reference" ||
+				(locked && (fieldname !== "batch_no" || Boolean(frm.doc.batch_no)));
 			frm.set_df_property(fieldname, "read_only", read_only ? 1 : 0);
 		}
 	},
@@ -238,7 +241,11 @@ frappe.ui.form.on("Quality Inspection", {
 			const is_custody = frm.doc.reference_type === "Goods Inward Note";
 
 			frm.toggle_display("batch_no", cint(r.message?.has_batch_no) && !is_custody);
-			frm.set_df_property("batch_no", "read_only", is_lot || reference_is_locked(frm) ? 1 : 0);
+			frm.set_df_property(
+				"batch_no",
+				"read_only",
+				is_lot || (reference_is_locked(frm) && frm.doc.batch_no) ? 1 : 0
+			);
 			frm.set_df_property("batch_no", "reqd", 0);
 
 			frm.toggle_display("serial_no", frm.__item_is_serialized && !bundle_decided);

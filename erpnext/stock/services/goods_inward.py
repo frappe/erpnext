@@ -160,6 +160,8 @@ def _make_receipt_from_note(note, receipt_doctype):
 				"goods_inward_note": note.name,
 			},
 		)
+	# the order mappers fill item details, rates and accounts the same way
+	receipt.run_method("set_missing_values")
 	return receipt
 
 

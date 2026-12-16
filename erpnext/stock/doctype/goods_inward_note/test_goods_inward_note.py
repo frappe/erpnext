@@ -288,6 +288,9 @@ class TestGoodsInwardNote(ERPNextTestSuite):
 		self.assertEqual(receipt.items[0].item_code, item)
 		self.assertEqual(receipt.items[0].qty, 3)
 		self.assertEqual(receipt.items[0].goods_inward_note, note.name)
+		# item details arrive before the form opens, as on a receipt mapped from an order
+		self.assertTrue(receipt.items[0].item_name)
+		self.assertTrue(receipt.items[0].stock_uom)
 		receipt.insert(ignore_permissions=True)
 		receipt.submit()
 
