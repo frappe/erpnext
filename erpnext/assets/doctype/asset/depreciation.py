@@ -119,13 +119,9 @@ def get_depreciable_asset_depr_schedules_data(date):
 		.on(ads.asset == a.name)
 		.join(ds)
 		.on(ads.name == ds.parent)
-<<<<<<< HEAD
-		.select(ads.name, a.name, a.asset_category, a.company, Min(ds.idx) - 1, Max(ds.idx))
-=======
 		.left_join(afb)
 		.on((afb.parent == a.name) & (Coalesce(afb.finance_book, "") == Coalesce(ads.finance_book, "")))
-		.select(ads.name, a.name, Min(ds.idx) - 1, Max(ds.idx))
->>>>>>> 676bdda (fix(assets): skip finance books written off by a manual depreciation entry)
+		.select(ads.name, a.name, a.asset_category, a.company, Min(ds.idx) - 1, Max(ds.idx))
 		.where(a.calculate_depreciation == 1)
 		.where(a.docstatus == 1)
 		.where(ads.docstatus == 1)
