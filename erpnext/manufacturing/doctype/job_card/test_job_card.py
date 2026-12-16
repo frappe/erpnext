@@ -530,6 +530,34 @@ class TestJobCard(FrappeTestCase):
 		returned_item = job_card.get("items", {"item_code": return_entry.items[0].item_code})[0]
 		self.assertEqual(returned_item.transferred_qty, 1)
 
+	def test_return_components_finished_good_qty_within_returned_components(self):
+		self.transfer_material_against = "Job Card"
+		self.source_warehouse = "Stores - _TC"
+		self.generate_required_stock(self.work_order)
+
+		job_card = frappe.get_last_doc("Job Card", {"work_order": self.work_order.name})
+		make_stock_entry_from_jc(job_card.name).submit()
+
+		def make_partial_return():
+			return_entry = make_stock_return_entry(job_card.name)
+			return_entry.items = return_entry.items[:1]
+			return_entry.items[0].qty -= 1
+			return return_entry
+
+		return_entry = make_partial_return()
+		self.assertRaisesRegex(frappe.ValidationError, "returned components cover", return_entry.insert)
+
+		return_entry = make_partial_return()
+		returned_qty = return_entry.items[0].qty
+		return_entry.fg_completed_qty = flt(
+			2 * returned_qty / (returned_qty + 1), return_entry.precision("fg_completed_qty")
+		)
+		return_entry.insert()
+		return_entry.submit()
+
+		job_card.reload()
+		self.assertAlmostEqual(job_card.transferred_qty, 2 - return_entry.fg_completed_qty, places=6)
+
 	def test_cancel_transfer_after_components_returned(self):
 		self.transfer_material_against = "Job Card"
 		self.source_warehouse = "Stores - _TC"
