@@ -142,6 +142,23 @@ class TestItemQualityTrigger(ERPNextTestSuite):
 		item.append("quality_triggers", trigger_row(applicable_warehouse="_Test Warehouse 1 - _TC"))
 		item.save()
 
+	def test_stores_sharing_a_quality_warehouse_overlap(self):
+		from erpnext.stock.services.test_quality_warehouse import (
+			ensure_quality_warehouse_type,
+			make_warehouse,
+		)
+
+		# stock routed into the shared Quality warehouse would match both rows
+		ensure_quality_warehouse_type()
+		qc = make_warehouse("_Test QC Shared Trigger WH", warehouse_type="Quality")
+		store_a = make_warehouse("_Test QC Shared Trigger Store A", quality_warehouse=qc)
+		store_b = make_warehouse("_Test QC Shared Trigger Store B", quality_warehouse=qc)
+
+		item = make_item(properties={"is_stock_item": 1})
+		item.append("quality_triggers", trigger_row(applicable_warehouse=store_a))
+		item.append("quality_triggers", trigger_row(applicable_warehouse=store_b))
+		self.assertRaises(frappe.ValidationError, item.save)
+
 	def test_quality_warehouse_cannot_scope_a_trigger(self):
 		from erpnext.stock.services.test_quality_warehouse import (
 			ensure_quality_warehouse_type,
