@@ -558,6 +558,10 @@ class Asset(AccountsController):
 	def set_depreciation_rate(self):
 		for d in self.get("finance_books"):
 			self.validate_asset_finance_books(d)
+			if self.is_derived_rate_unchanged(d):
+				# the stored rate came from the old values, so derive it again from the new ones
+				d.db_set("rate_of_depreciation", self.get_initial_depreciation_rate(d), update_modified=False)
+
 			if self.docstatus == 0 or getattr(self, "_action", None) == "submit":
 				d.is_rate_of_depreciation_entered = self.is_entered_depreciation_rate(d)
 			if self.flags.increase_in_asset_value_due_to_repair and is_depreciation_rate_entered(self, d):
@@ -566,6 +570,21 @@ class Asset(AccountsController):
 			d.rate_of_depreciation = flt(
 				self.get_depreciation_rate(d, on_validate=True), d.precision("rate_of_depreciation")
 			)
+
+	def is_derived_rate_unchanged(self, row) -> bool:
+		"""A rate that was derived from the old values, not entered, and that this save did not change."""
+		before = self.get_doc_before_save()
+		previous = before and before.get("finance_books", {"name": row.name})
+		precision = row.precision("rate_of_depreciation")
+		return bool(
+			previous
+			and row.depreciation_method == "Written Down Value"
+			and flt(row.expected_value_after_useful_life)
+			and not row.is_rate_of_depreciation_entered
+			and flt(previous[0].rate_of_depreciation, precision) == flt(row.rate_of_depreciation, precision)
+			# rows saved before the entered flag existed have it unset, so judge by the old values
+			and not before.is_entered_depreciation_rate(previous[0])
+		)
 
 	def is_entered_depreciation_rate(self, settings) -> bool:
 		"""A Written Down Value rate is entered when it differs from the rate derived from the salvage value.
