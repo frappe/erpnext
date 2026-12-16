@@ -95,16 +95,14 @@ class StatusService:
 			)
 		)
 		so_qty = sum(flt(qty) for qty in ordered_qty.values())
+		qty_by_row = live_work_order_qty_by_row({ref.sales_order for ref in references})
 		free_qty = 0
-		for sales_order in {ref.sales_order for ref in references}:
-			qty_by_row = live_work_order_qty_by_row(sales_order)
-			for ref in references:
-				if ref.sales_order == sales_order:
-					row_qty = flt(ordered_qty.get(ref.sales_order_item))
-					max_row_qty = row_qty + allowance_percentage / 100 * row_qty
-					free_qty += max(
-						max_row_qty - flt(qty_by_row.get((ref.sales_order_item, self.doc.production_item))), 0
-					)
+		for ref in references:
+			row_qty = flt(ordered_qty.get(ref.sales_order_item))
+			max_row_qty = row_qty + allowance_percentage / 100 * row_qty
+			free_qty += max(
+				max_row_qty - flt(qty_by_row.get((ref.sales_order_item, self.doc.production_item))), 0
+			)
 
 		max_qty = get_qty_before_process_loss(
 			free_qty, self._planned_process_loss_percentage(), self.doc.stock_uom
@@ -146,7 +144,7 @@ class StatusService:
 				& (IfNull(wo.production_plan_sub_assembly_item, "") == "")
 			)
 		).run()[0][0]
-		consolidated_qty = consolidated_qty_by_so_row(self.doc.sales_order, self.doc.name)
+		consolidated_qty = consolidated_qty_by_so_row([self.doc.sales_order])
 		return flt(direct_qty) + sum(
 			qty
 			for (_row, item_code), qty in consolidated_qty.items()
@@ -615,7 +613,7 @@ class StatusService:
 			work_order_qty = self._sales_order_work_order_qty()
 		else:
 			work_order_qty = flt(
-				live_work_order_qty_by_row(self.doc.sales_order).get(
+				live_work_order_qty_by_row([self.doc.sales_order]).get(
 					(self.doc.sales_order_item, self.doc.production_item)
 				)
 			)
@@ -692,14 +690,12 @@ class StatusService:
 
 	def _set_live_work_order_qty(self, references):
 		precision = frappe.get_precision("Sales Order Item", "work_order_qty")
-		for sales_order in {ref.sales_order for ref in references}:
-			qty_by_row = live_work_order_qty_by_row(sales_order)
-			for ref in references:
-				if ref.sales_order == sales_order:
-					qty = qty_by_row.get((ref.sales_order_item, self.doc.production_item))
-					frappe.db.set_value(
-						"Sales Order Item", ref.sales_order_item, "work_order_qty", flt(qty, precision)
-					)
+		qty_by_row = live_work_order_qty_by_row({ref.sales_order for ref in references})
+		for ref in references:
+			qty = qty_by_row.get((ref.sales_order_item, self.doc.production_item))
+			frappe.db.set_value(
+				"Sales Order Item", ref.sales_order_item, "work_order_qty", flt(qty, precision)
+			)
 
 	def _total_bundle_qty(self):
 		if not self.doc.product_bundle_item:
@@ -729,13 +725,13 @@ def qty_against_sales_order(wo, plan_item):
 	return Case().when(wo.status == "Closed", wo.produced_qty).else_(output_qty)
 
 
-def live_work_order_qty_by_row(sales_order):
+def live_work_order_qty_by_row(sales_orders):
 	from erpnext.selling.doctype.sales_order.sales_order import get_work_order_qty_by_row
 
-	return get_work_order_qty_by_row(sales_order)
+	return get_work_order_qty_by_row(list(sales_orders))
 
 
-def consolidated_qty_by_so_row(sales_order, exclude_work_order=None):
+def consolidated_qty_by_so_row(sales_orders):
 	"""Consolidated plan Work Order qty allotted to each Sales Order row, keyed by (row name, item code)."""
 	from erpnext.manufacturing.doctype.production_plan.production_plan import (
 		allocate_reference_qty,
@@ -743,13 +739,13 @@ def consolidated_qty_by_so_row(sales_order, exclude_work_order=None):
 		get_references,
 	)
 
-	plans = get_plans_with_references([sales_order])
+	plans = get_plans_with_references(sales_orders)
 	if not plans:
 		return {}
 
 	wo = frappe.qb.DocType("Work Order")
 	plan_item = frappe.qb.DocType("Production Plan Item")
-	query = (
+	rows = (
 		frappe.qb.from_(wo)
 		.join(plan_item)
 		.on(plan_item.name == wo.production_plan_item)
@@ -768,11 +764,7 @@ def consolidated_qty_by_so_row(sales_order, exclude_work_order=None):
 			& (IfNull(wo.production_plan_sub_assembly_item, "") == "")
 		)
 		.groupby(plan_item.parent, plan_item.sales_order_item, wo.production_item)
-	)
-	if exclude_work_order:
-		query = query.where(wo.name != exclude_work_order)
-
-	rows = query.run(as_dict=True)
+	).run(as_dict=True)
 	if not rows:
 		return {}
 
@@ -782,7 +774,7 @@ def consolidated_qty_by_so_row(sales_order, exclude_work_order=None):
 	qty_by_row = {}
 	for reference, line in zip(references, allocate_reference_qty(references, ordered_qty), strict=True):
 		item = item_code.get((reference.parent, reference.item_reference))
-		if item and line.sales_order == sales_order and line.qty:
+		if item and line.sales_order in sales_orders and line.qty:
 			key = (line.sales_order_item, item)
 			qty_by_row[key] = qty_by_row.get(key, 0) + line.qty
 	return qty_by_row
