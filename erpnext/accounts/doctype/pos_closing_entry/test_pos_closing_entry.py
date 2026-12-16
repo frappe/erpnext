@@ -262,6 +262,40 @@ class TestPOSClosingEntry(ERPNextTestSuite):
 
 		self.assertEqual(opening_entry.reload().currency, company_currency)
 
+	def test_currency_patch_ignores_customer_currency_invoices(self):
+		from erpnext.patches.v16_0.set_currency_in_pos_opening_and_closing_entries import execute
+
+		company_currency = frappe.get_cached_value("Company", self.pos_profile.company, "default_currency")
+		frappe.db.set_value("Customer", "_Test Customer", "default_currency", "CDF")
+		opening_entry = create_opening_entry(self.pos_profile, self.test_user.name, get_obj=True)
+		pos_inv = create_pos_invoice(rate=100, do_not_submit=1)
+		pos_inv.append("payments", {"mode_of_payment": "Cash", "account": "Cash - _TC", "amount": 100})
+		pos_inv.submit()
+		self.assertEqual(pos_inv.currency, "CDF")
+
+		opening_entry.db_set("currency", None)
+		execute()
+
+		self.assertEqual(opening_entry.reload().currency, company_currency)
+
+	def test_currency_patch_sets_invoice_reference_currency(self):
+		from erpnext.patches.v16_0.set_currency_in_pos_opening_and_closing_entries import execute
+
+		pos_inv = create_pos_invoice(rate=100, do_not_submit=1)
+		pos_inv.append("payments", {"mode_of_payment": "Cash", "account": "Cash - _TC", "amount": 100})
+		pos_inv.submit()
+		consolidate_pos_invoices()
+
+		reference = frappe.db.get_value(
+			"POS Invoice Reference", {"pos_invoice": pos_inv.name, "parenttype": "POS Invoice Merge Log"}
+		)
+		frappe.db.set_value("POS Invoice Reference", reference, "currency", None)
+		execute()
+
+		self.assertEqual(
+			frappe.db.get_value("POS Invoice Reference", reference, "currency"), pos_inv.currency
+		)
+
 	def test_pos_closing_without_item_code(self):
 		"""
 		Test if POS Closing Entry is created without item code
@@ -932,8 +966,9 @@ class TestPOSClosingEntry(ERPNextTestSuite):
 		closing_entry = make_closing_entry_from_opening(opening_entry)
 		closing_entry.submit()
 
-		with failures_handled_outside_tests(), patch(
-			f"{MERGE_LOG_CLASS}.cancel", side_effect=frappe.ValidationError
+		with (
+			failures_handled_outside_tests(),
+			patch(f"{MERGE_LOG_CLASS}.cancel", side_effect=frappe.ValidationError),
 		):
 			self.assertRaises(frappe.ValidationError, closing_entry.cancel)
 
@@ -947,8 +982,9 @@ class TestPOSClosingEntry(ERPNextTestSuite):
 		make_paid_pos_invoice([("Cash", 90)])
 		closing_entry = make_closing_entry_from_opening(opening_entry).insert()
 
-		with failures_handled_outside_tests(), patch(
-			f"{MERGE_LOG_CLASS}.submit", side_effect=frappe.ValidationError
+		with (
+			failures_handled_outside_tests(),
+			patch(f"{MERGE_LOG_CLASS}.submit", side_effect=frappe.ValidationError),
 		):
 			self.assertRaises(frappe.ValidationError, closing_entry.submit)
 
@@ -970,8 +1006,9 @@ class TestPOSClosingEntry(ERPNextTestSuite):
 			closing_entry.cancel()
 
 		job, job_arguments = enqueue.call_args.args[0], enqueue.call_args.kwargs
-		with failures_handled_outside_tests(), patch(
-			f"{MERGE_LOG_CLASS}.cancel", side_effect=frappe.ValidationError
+		with (
+			failures_handled_outside_tests(),
+			patch(f"{MERGE_LOG_CLASS}.cancel", side_effect=frappe.ValidationError),
 		):
 			self.assertRaises(
 				frappe.ValidationError,
