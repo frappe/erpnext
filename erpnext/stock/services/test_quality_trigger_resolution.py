@@ -196,11 +196,21 @@ class TestQualityTriggerResolution(ERPNextTestSuite):
 		store = make_qc_store(qc)
 		item = make_item(properties={"is_stock_item": 1})
 		item.append("quality_triggers", trigger_row(applicable_warehouse=store))
+		# REAL_WH has no Quality warehouse
+		item.append(
+			"quality_triggers",
+			trigger_row(
+				document_type="Goods Inward Note", quality_control_mode="Block", applicable_warehouse=REAL_WH
+			),
+		)
 		item.save()
 
 		# routed stock keeps its trigger, so the lot gets its template and basis
 		self.assertEqual(len(resolve_inspection_points(pr_doc(item.name, warehouse=qc))), 1)
-		self.assertEqual(resolve_inspection_points(pr_doc(item.name, warehouse=None)), [])
+
+		# a custody row has no warehouse, so a warehouse-scoped trigger never matches it
+		custody = frappe._dict(doctype="Goods Inward Note", items=[frappe._dict(item_code=item.name, qty=1)])
+		self.assertEqual(resolve_inspection_points(custody), [])
 
 
 def dn_doc(item_code, quality_inspection=None, docstatus=1):
