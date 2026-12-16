@@ -3326,6 +3326,38 @@ class TestQualityQuarantine(ERPNextTestSuite):
 		self.assertEqual(frappe.db.get_value("Quality Control Lot", lot, "returned_qty"), 4)
 		self.assertEqual(get_qty(item, qc), 0)
 
+	def test_return_rows_of_one_item_share_the_rejected_stock(self):
+		from erpnext.controllers.sales_and_purchase_return import make_return_doc
+		from erpnext.stock.doctype.purchase_receipt.test_purchase_receipt import make_purchase_receipt
+
+		qc = make_qc_warehouse("_Test QC Two Row Return WH")
+		store = make_qc_store(qc)
+		item = make_quarantine_item(store, "Purchase Receipt")
+		receipt = make_purchase_receipt(item_code=item, qty=10, warehouse=store, rate=100, do_not_submit=True)
+		receipt.append(
+			"items", {"item_code": item, "qty": 10, "received_qty": 10, "warehouse": store, "rate": 100}
+		)
+		receipt.save()
+		receipt.submit()
+
+		rejected_lot = frappe.db.get_value(
+			"Quality Control Lot", {"source_document_row": receipt.items[0].name}
+		)
+		submit_inspection_for_lot(rejected_lot, status="Rejected")
+
+		# only the rejected row is offered, with its own lot's quantity
+		return_doc = make_return_doc("Purchase Receipt", receipt.name)
+		self.assertEqual(len(return_doc.items), 1)
+		self.assertEqual(return_doc.items[0].purchase_receipt_item, receipt.items[0].name)
+		self.assertEqual(return_doc.items[0].qty, -10)
+
+		# the undecided row cannot ride on the rejected row's stock
+		undecided_row = return_doc.items[0].as_dict(no_default_fields=True)
+		undecided_row["purchase_receipt_item"] = receipt.items[1].name
+		return_doc.append("items", undecided_row)
+		return_doc.insert()
+		self.assertRaises(frappe.ValidationError, return_doc.submit)
+
 	def test_return_books_against_its_own_receipts_lot(self):
 		from erpnext.controllers.sales_and_purchase_return import make_return_doc
 		from erpnext.stock.doctype.purchase_receipt.test_purchase_receipt import make_purchase_receipt
