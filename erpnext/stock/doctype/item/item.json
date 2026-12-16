@@ -138,7 +138,6 @@
   "column_break_vipt",
   "customer_code",
   "quality_tab",
-  "quality_inspection_template",
   "applicable_quality_triggers",
   "applicable_periodic_checks",
   "pricing_tab",
@@ -802,13 +801,6 @@
    "options": "Item Tax"
   },
   {
-   "fieldname": "quality_inspection_template",
-   "fieldtype": "Link",
-   "label": "Quality Inspection Template",
-   "options": "Quality Inspection Template",
-   "print_hide": 1
-  },
-  {
    "fieldname": "applicable_quality_triggers",
    "fieldtype": "Table",
    "label": "Quality Triggers",
@@ -818,7 +810,7 @@
    "cannot_delete_rows": 1,
    "read_only": 1,
    "print_hide": 1,
-   "description": "Most specific first. The first trigger that matches a movement decides it. A blank Template uses the item's Quality Inspection Template."
+   "description": "Most specific first. The first trigger that matches a movement decides it."
   },
   {
    "fieldname": "applicable_periodic_checks",
@@ -1142,7 +1134,7 @@
  "image_field": "image",
  "links": [],
  "make_attachments_public": 1,
- "modified": "2026-12-15 15:45:26.204188",
+ "modified": "2026-12-16 18:00:00.000000",
  "modified_by": "Administrator",
  "module": "Stock",
  "name": "Item",

@@ -16,7 +16,7 @@ import frappe
 from frappe.utils import add_days, flt, getdate, today
 from frappe.utils.nestedset import get_descendants_of
 
-from erpnext.stock.services.quality_scope import inspection_template_for, records_for_item
+from erpnext.stock.services.quality_scope import records_for_item
 from erpnext.stock.services.quality_tracking import get_row_batch_nos
 from erpnext.stock.services.quality_warehouse import (
 	get_quality_warehouse,
@@ -31,7 +31,7 @@ def get_periodic_check(item_code):
 		return None
 	return frappe._dict(
 		name=check.name,
-		inspection_template=inspection_template_for(check, item_code),
+		inspection_template=check.inspection_template,
 		inspection_basis="Sample",
 		sample_size=check.sample_size,
 		sample_size_is_percentage=check.sample_size_is_percentage,

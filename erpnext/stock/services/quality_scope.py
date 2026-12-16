@@ -36,12 +36,6 @@ def _enabled_records(doctype: str, filters: dict) -> list:
 	return records
 
 
-def inspection_template_for(record, item_code: str):
-	return record.inspection_template or frappe.get_cached_value(
-		"Item", item_code, "quality_inspection_template"
-	)
-
-
 def get_sample_size(record, qty):
 	"""The sample to inspect for a quantity, per the record's configuration.
 

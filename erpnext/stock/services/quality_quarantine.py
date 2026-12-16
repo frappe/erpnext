@@ -14,7 +14,6 @@ from frappe.query_builder.functions import IfNull
 from frappe.utils import flt, get_link_to_form
 
 from erpnext.stock.services.quality_events import INBOUND, movements_of
-from erpnext.stock.services.quality_scope import inspection_template_for
 from erpnext.stock.services.quality_tracking import get_row_doctypes, get_row_stock_qty
 from erpnext.stock.services.quality_warehouse import get_quality_warehouse, is_quality_warehouse
 from erpnext.stock.utils import get_combine_datetime
@@ -398,9 +397,7 @@ def create_quality_control_lots(doc, plan):
 		point = plan.inbound_point(row.get("name"))
 		check = periodic_check
 		if check:
-			template = inspection_template_for(
-				frappe.get_cached_doc("Periodic Quality Check", check), row.get("item_code")
-			)
+			template = frappe.get_cached_value("Periodic Quality Check", check, "inspection_template")
 			basis = "Sample"
 			quality_trigger = None
 			# a re-test transfer takes the batch out of its store

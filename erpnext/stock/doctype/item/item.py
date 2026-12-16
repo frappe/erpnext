@@ -143,7 +143,6 @@ class Item(Document):
 		over_delivery_receipt_allowance: DF.Float
 		purchase_tax_withholding_category: DF.Link | None
 		purchase_uom: DF.Link | None
-		quality_inspection_template: DF.Link | None
 		reorder_levels: DF.Table[ItemReorder]
 		restrict_to_companies: DF.Check
 		retain_sample: DF.Check

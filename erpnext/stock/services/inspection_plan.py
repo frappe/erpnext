@@ -26,11 +26,7 @@ from erpnext.stock.services.goods_inward import (
 )
 from erpnext.stock.services.quality_events import INBOUND, filters_for, movements_of
 from erpnext.stock.services.quality_retest import is_due_retest_transfer
-from erpnext.stock.services.quality_scope import (
-	get_sample_size,
-	inspection_template_for,
-	records_for_item,
-)
+from erpnext.stock.services.quality_scope import get_sample_size, records_for_item
 from erpnext.stock.services.quality_warehouse import is_quality_warehouse
 
 
@@ -170,7 +166,7 @@ def _resolve_points(doc):
 			warehouse=warehouse,
 			quality_trigger=trigger.name,
 			action=event.action,
-			inspection_template=inspection_template_for(trigger, item_code),
+			inspection_template=trigger.inspection_template,
 			inspection_basis=trigger.inspection_basis or "Sample",
 			_trigger=trigger,
 		)
