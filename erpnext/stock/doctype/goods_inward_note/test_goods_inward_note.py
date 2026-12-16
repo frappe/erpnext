@@ -45,6 +45,28 @@ def make_goods_inward_note(order, qty=None, submit=True):
 	return note
 
 
+def submit_custody_inspection(note, item_code, status="Accepted", decided_quantity=None):
+	"""A manual custody verdict on the note's row of the item."""
+	inspection = frappe.get_doc(
+		{
+			"doctype": "Quality Inspection",
+			"inspection_type": "Incoming",
+			"reference_type": "Goods Inward Note",
+			"reference_name": note.name,
+			"item_code": item_code,
+			"manual_inspection": 1,
+			"status": status,
+			"sample_size": 0,
+			"decided_quantity": decided_quantity,
+			"report_date": nowdate(),
+			"inspected_by": frappe.session.user,
+		}
+	)
+	inspection.insert(ignore_permissions=True)
+	inspection.submit()
+	return inspection
+
+
 class TestGoodsInwardNote(ERPNextTestSuite):
 	def test_note_prefills_from_the_order_and_tracks_custody(self):
 		item = make_item(properties={"is_stock_item": 1}).name
@@ -1048,3 +1070,25 @@ class TestGoodsInwardNote(ERPNextTestSuite):
 		row = next(r for r in rows if r["goods_inward_note"] == note.name)
 		self.assertEqual(row["awaiting_qty"], 7)
 		self.assertEqual(row["current_inward_location"], "_Test Factory Gate")
+
+	def test_custody_split_rounds_tranches(self):
+		from erpnext.controllers.stock_controller import check_item_quality_inspection
+		from erpnext.stock.doctype.goods_inward_note.goods_inward_note import get_custody_split
+
+		item = make_item(properties={"is_stock_item": 1}).name
+		order = create_purchase_order(item_code=item, qty=1)
+		note = make_goods_inward_note(order)
+
+		# 0.7 + 0.2 + 0.1 falls just short of 1 in floating point
+		for decided_quantity in (0.7, 0.2, 0.1):
+			submit_custody_inspection(note, item, decided_quantity=decided_quantity)
+
+		row = note.items[0].name
+		split = get_custody_split([row])[row]
+		self.assertEqual(split.decided, 1)
+		self.assertEqual(split.undecided, 0)
+		self.assertEqual(split.undecided_in_custody, 0)
+
+		rows = check_item_quality_inspection("Goods Inward Note", note.docstatus, [note.items[0].as_dict()])
+		self.assertEqual(rows[0]["qty"], 0)
+		self.assertEqual(rows[0]["quality_inspection"], "fully decided")
