@@ -1009,6 +1009,30 @@ class TestQualityQuarantine(ERPNextTestSuite):
 		# the plan of the amended draft is built on the store, so its trigger matches
 		self.assertTrue(any("will be quarantined" in str(message) for message in frappe.message_log))
 
+	def test_amendment_gets_back_its_own_store_of_a_shared_quality_warehouse(self):
+		qc = make_qc_warehouse("_Test QC Shared Amend WH")
+		store = make_qc_store(qc)
+		make_warehouse("_Test QC Shared Amend Other Store", quality_warehouse=qc)
+		item = make_quarantine_item(store)
+
+		receipt = make_stock_entry(
+			item_code=item, qty=2, to_warehouse=store, purpose="Material Receipt", rate=100
+		)
+		self.assertEqual(receipt.items[0].t_warehouse, qc)
+		self.assertEqual(receipt.items[0].quarantined_from_warehouse, store)
+
+		receipt.cancel()
+		amended = frappe.copy_doc(receipt)
+		amended.docstatus = 0
+		amended.amended_from = receipt.name
+		amended.insert()
+		self.assertEqual(amended.items[0].t_warehouse, store)
+		self.assertFalse(amended.items[0].quarantined_from_warehouse)
+
+		amended.submit()
+		self.assertEqual(amended.items[0].t_warehouse, qc)
+		self.assertEqual(amended.items[0].quarantined_from_warehouse, store)
+
 	@ERPNextTestSuite.change_settings("Stock Settings", {"disable_automatic_quality_control_release": 1})
 	def test_quality_warehouse_exit_is_locked(self):
 		# automatic release is off, so nothing leaves quarantine on its own
