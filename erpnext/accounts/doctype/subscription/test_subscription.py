@@ -18,6 +18,7 @@ from frappe.utils.data import (
 )
 from freezegun import freeze_time
 
+from erpnext.accounts.doctype.account.test_account import create_account
 from erpnext.accounts.doctype.subscription.subscription import get_plan_dimensions, get_prorata_factor
 
 test_dependencies = ("UOM", "Item Group", "Item")
@@ -721,7 +722,7 @@ class TestSubscription(FrappeTestCase):
 		# Without a company the item fallback is skipped.
 		self.assertNotIn("cost_center", get_plan_dimensions("_Test Sub Plan No CC"))
 
-	def test_deferred_service_end_date_follows_invoice_cutoff(self):
+	def test_deferred_service_end_date_follows_billing_period(self):
 		item_code = "_Test Non Stock Item"
 		frappe.db.set_value("Item", item_code, "enable_deferred_expense", 1)
 		try:
@@ -731,12 +732,33 @@ class TestSubscription(FrappeTestCase):
 			subscription.update_subscription_period("2018-01-01")
 			items = subscription.get_items_from_plans(subscription.plans)
 			self.assertEqual(getdate(items[0]["service_end_date"]), getdate("2018-01-31"))
-
-			# A cancellation invoice bills only up to the cutoff, so service must end there too
-			items = subscription.get_items_from_plans(subscription.plans, to_date="2018-01-12")
-			self.assertEqual(getdate(items[0]["service_end_date"]), getdate("2018-01-12"))
 		finally:
 			frappe.db.set_value("Item", item_code, "enable_deferred_expense", 0)
+
+	def test_cancellation_invoice_with_deferred_item(self):
+		item_code = "_Test Non Stock Item"
+		account_field = "default_deferred_expense_account"
+		default_account = frappe.db.get_value("Company", "_Test Company", account_field)
+		deferred_account = create_account(
+			account_name="Deferred Expense",
+			parent_account="Current Assets - _TC",
+			company="_Test Company",
+		)
+		frappe.db.set_value("Company", "_Test Company", account_field, deferred_account)
+		frappe.db.set_value("Item", item_code, "enable_deferred_expense", 1)
+		try:
+			subscription = create_subscription(party_type="Supplier", party="_Test Supplier")
+			subscription.cancel_subscription()
+
+			invoice = subscription.get_current_invoice()
+			self.assertEqual(subscription.status, "Cancelled")
+			self.assertEqual(getdate(invoice.posting_date), getdate(subscription.cancelation_date))
+			self.assertEqual(
+				getdate(invoice.items[0].service_end_date), getdate(subscription.cancelation_date)
+			)
+		finally:
+			frappe.db.set_value("Item", item_code, "enable_deferred_expense", 0)
+			frappe.db.set_value("Company", "_Test Company", account_field, default_account)
 
 
 def make_plans():
