@@ -858,6 +858,7 @@ class TaxWithholdingController:
 				for_update = False
 
 			tax_row.add_deduct_tax = add_deduct_tax
+			tax_row._fixed_base_tax_amount = base_amount
 			# Set item-wise tax breakup for this tax row
 			self._set_item_wise_tax_for_tds(
 				tax_row, account_head, category_withholding_map, for_update=for_update
@@ -1228,9 +1229,10 @@ class TaxWithholdingController:
 
 	def _clear_existing_tax_amounts(self):
 		for row in self.doc.taxes:
-			if row.is_tax_withholding_account and row.tax_amount:
+			if row.is_tax_withholding_account:
 				row.tax_amount = 0
 				row.base_tax_amount_after_discount_amount = 0
+				row._fixed_base_tax_amount = None
 
 	def calculate_taxes_and_totals(self):
 		self.doc.calculate_taxes_and_totals()
