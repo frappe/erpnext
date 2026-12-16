@@ -841,9 +841,10 @@ class TestGoodsInwardNote(ERPNextTestSuite):
 
 	def test_custody_verdict_skips_requarantine_at_the_receipt(self):
 		from erpnext.stock.doctype.item_quality_trigger.test_item_quality_trigger import trigger_row
-		from erpnext.stock.services.test_quality_quarantine import make_qc_warehouse
+		from erpnext.stock.services.test_quality_quarantine import make_qc_store, make_qc_warehouse
 
 		qc = make_qc_warehouse("_Test QC Custody WH")
+		store = make_qc_store(qc)
 		item = make_item(properties={"is_stock_item": 1})
 		item.append(
 			"quality_triggers",
@@ -859,12 +860,12 @@ class TestGoodsInwardNote(ERPNextTestSuite):
 				document_type="Purchase Receipt",
 				warehouse_role=None,
 				quality_control_mode="Quarantine",
-				applicable_warehouse=qc,
+				applicable_warehouse=store,
 			),
 		)
 		item.save()
 
-		order = create_purchase_order(item_code=item.name, qty=2)
+		order = create_purchase_order(item_code=item.name, qty=2, warehouse=store)
 		note = make_goods_inward_note(order)
 
 		inspection = frappe.get_doc(

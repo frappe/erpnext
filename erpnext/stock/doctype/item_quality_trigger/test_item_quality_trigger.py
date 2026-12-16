@@ -142,6 +142,19 @@ class TestItemQualityTrigger(ERPNextTestSuite):
 		item.append("quality_triggers", trigger_row(applicable_warehouse="_Test Warehouse 1 - _TC"))
 		item.save()
 
+	def test_quality_warehouse_cannot_scope_a_trigger(self):
+		from erpnext.stock.services.test_quality_warehouse import (
+			ensure_quality_warehouse_type,
+			make_warehouse,
+		)
+
+		# routing reaches the Quality warehouse; a trigger names the store
+		ensure_quality_warehouse_type()
+		qc = make_warehouse("_Test QC Trigger Scope WH", warehouse_type="Quality")
+		item = make_item(properties={"is_stock_item": 1})
+		item.append("quality_triggers", trigger_row(applicable_warehouse=qc))
+		self.assertRaises(frappe.ValidationError, item.save)
+
 	def test_quarantine_rejected_on_outbound_rows(self):
 		item = make_item(properties={"is_stock_item": 1})
 		item.append(
