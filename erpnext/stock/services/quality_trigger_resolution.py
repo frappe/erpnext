@@ -176,14 +176,20 @@ def _is_internal_transfer(doc):
 	return bool(doc.get("is_internal_supplier") or doc.get("is_internal_customer"))
 
 
+def get_routed_warehouse(trigger):
+	"""The Quality warehouse a store-scoped Quarantine trigger routes into; it matches there too."""
+	if trigger.get("quality_control_mode") != "Quarantine" or not trigger.get("applicable_warehouse"):
+		return None
+	return get_quality_warehouse(trigger.applicable_warehouse)
+
+
 def _trigger_matches(trigger, doc, row, role, warehouse):
 	if trigger.document_type != doc.doctype:
 		return False
 	if trigger.warehouse_role and trigger.warehouse_role != role:
 		return False
 	if trigger.applicable_warehouse and warehouse != trigger.applicable_warehouse:
-		# stock routed out of the store into its Quality warehouse still matches
-		if not warehouse or warehouse != get_quality_warehouse(trigger.applicable_warehouse):
+		if not warehouse or warehouse != get_routed_warehouse(trigger):
 			return False
 
 	# Stock Entry Type filter (blank = any type)
