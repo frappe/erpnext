@@ -3078,6 +3078,32 @@ class TestQualityQuarantine(ERPNextTestSuite):
 		# both returns count: nothing is left to return
 		self.assertRaises(frappe.ValidationError, make_return_doc, "Purchase Receipt", receipt.name)
 
+	def test_released_stock_returns_from_a_restocked_store(self):
+		from erpnext.controllers.sales_and_purchase_return import make_return_doc
+		from erpnext.stock.doctype.purchase_receipt.test_purchase_receipt import make_purchase_receipt
+
+		qc = make_qc_warehouse("_Test QC Restocked Return WH")
+		store = make_qc_store(qc)
+		item = make_item(properties={"is_stock_item": 1, "valuation_method": "FIFO"}).name
+		make_quality_trigger(
+			item_code=item,
+			events=[{"document_type": "Purchase Receipt", "action": "Quarantine"}],
+			warehouse=store,
+		)
+		receipt = make_purchase_receipt(item_code=item, qty=10, warehouse=store, rate=100)
+		submit_inspection_for_lot(quality_control_lots_for(receipt.name, "Purchase Receipt")[0].name)
+
+		# the released stock is used, and the store is restocked at another rate
+		make_stock_entry(item_code=item, qty=10, from_warehouse=store, purpose="Material Issue")
+		make_stock_entry(item_code=item, qty=10, to_warehouse=store, purpose="Material Receipt", rate=120)
+
+		# the store is the receipt's own warehouse: no receipt rate needed in its queue
+		return_doc = make_return_doc("Purchase Receipt", receipt.name)
+		self.assertEqual([(row.warehouse, row.qty) for row in return_doc.items], [(store, -10)])
+		return_doc.save()
+		return_doc.submit()
+		self.assertEqual(get_qty(item, store), 0)
+
 	@ERPNextTestSuite.change_settings("Stock Settings", {"use_serial_batch_fields": 1})
 	def test_split_return_sends_each_serial_from_where_it_is(self):
 		self.check_split_serial_return("_Test QC Serial Split Fields", "QCSSF.#####")
