@@ -2522,10 +2522,12 @@ def update_linked_doc(doctype, name, inter_company_reference):
 
 def unlink_inter_company_doc(doctype, name, inter_company_reference):
 	ref_doc, ref_field = get_inter_company_counterpart(doctype)
+	# Amendments of cancelled counterparts cannot link this cancelled document.
+	frappe.db.set_value(ref_doc, {ref_field: name, "docstatus": 2}, ref_field, "")
 	if not inter_company_reference:
 		return
 
-	frappe.db.set_value(doctype, name, ref_field, "")
+	# The cancelled document keeps its own reference, so its amendment stays linked.
 	if frappe.db.get_value(ref_doc, inter_company_reference, ref_field) != name:
 		return
 
