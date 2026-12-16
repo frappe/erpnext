@@ -894,9 +894,11 @@ erpnext.TransactionController = class TransactionController extends erpnext.taxe
 			else {
 				// Replace all occurences of comma with line feed
 				item.serial_no = item.serial_no.replace(/,/g, '\n');
-				item.conversion_factor = item.conversion_factor || 1;
+				if (!item.conversion_factor && (!item.uom || item.uom === item.stock_uom)) {
+					item.conversion_factor = 1;
+				}
 				refresh_field("serial_no", item.name, item.parentfield);
-				if (!doc.is_return) {
+				if (!doc.is_return && item.conversion_factor) {
 					setTimeout(() => {
 						me.update_qty(cdt, cdn);
 					}, 3000);
@@ -1506,14 +1508,19 @@ erpnext.TransactionController = class TransactionController extends erpnext.taxe
 		var me = this;
 		var item = frappe.get_doc(cdt, cdn);
 		if(item.item_code && item.uom) {
+			const { item_code, uom } = item;
+			const is_current = () => item.item_code === item_code && item.uom === uom;
 			return this.frm.call({
 				method: "erpnext.stock.get_item_details.get_conversion_factor",
 				args: {
-					item_code: item.item_code,
-					uom: item.uom
+					item_code: item_code,
+					uom: uom,
+					throw_if_missing: 1,
 				},
+				// ignore a response for an item or uom the row no longer has
+				error: () => is_current() && frappe.model.set_value(cdt, cdn, "conversion_factor", 0),
 				callback: function(r) {
-					if(!r.exc) {
+					if(!r.exc && is_current()) {
 						frappe.model.set_value(cdt, cdn, 'conversion_factor', r.message.conversion_factor);
 						frappe.run_serially([
 							() => me.apply_price_list(item, true),
