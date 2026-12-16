@@ -476,7 +476,7 @@ class Subscription(Document):
 		Creates a `Invoice`, submits it and returns it
 		"""
 		company = self._resolve_company()
-		invoice = self._init_invoice_doc(company, posting_date)
+		invoice = self._init_invoice_doc(company, posting_date, to_date)
 		self._set_invoice_party(invoice)
 		self._set_invoice_currency(invoice)
 		self._apply_accounting_dimensions(invoice)
@@ -497,20 +497,28 @@ class Subscription(Document):
 			)
 		return company
 
-	def _init_invoice_doc(self, company: str, posting_date: DateTimeLikeObject | None = None) -> Document:
+	def _init_invoice_doc(
+		self,
+		company: str,
+		posting_date: DateTimeLikeObject | None = None,
+		to_date: DateTimeLikeObject | None = None,
+	) -> Document:
 		invoice = frappe.new_doc(self.invoice_document_type)
 		invoice.company = company
 		invoice.set_posting_time = 1
-		invoice.posting_date = self._invoice_posting_date(posting_date)
+		invoice.posting_date = self._invoice_posting_date(posting_date, to_date)
 		invoice.cost_center = self.cost_center
 		return invoice
 
-	def _invoice_posting_date(self, posting_date: DateTimeLikeObject | None = None) -> DateTimeLikeObject:
+	def _invoice_posting_date(
+		self, posting_date: DateTimeLikeObject | None = None, to_date: DateTimeLikeObject | None = None
+	) -> DateTimeLikeObject:
 		if self.generate_invoice_at == GENERATE_AT_BEGINNING:
 			return self.next_billing_period_start
 		if self.generate_invoice_at == GENERATE_AT_DAYS_BEFORE:
 			return posting_date or self.next_billing_period_start
-		return self.next_billing_period_end
+		# A period cut short by cancellation is billed on its last day
+		return min(getdate(to_date or self.next_billing_period_end), getdate(self.next_billing_period_end))
 
 	def _set_invoice_party(self, invoice: Document) -> None:
 		if self.invoice_document_type == "Sales Invoice":
