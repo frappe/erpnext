@@ -114,10 +114,14 @@ def get_sale_summary(doc) -> dict:
 
 	posting_date = doc.posting_date or today()
 	lots = get_unused_lots(
-		from_date=posting_date, customer=doc.customer, loyalty_program=program.name, company=doc.company
+		from_date=posting_date,
+		posted_until=posting_date,
+		customer=doc.customer,
+		loyalty_program=program.name,
+		company=doc.company,
 	)
 	balance = get_loyalty_details(doc.customer, program.name, posting_date, doc.company)
-	# the same limit that validate_loyalty_points applies
+	# the same limit as get_redeemable_points, read without locks
 	points = cint(max(min(flt(balance.get("loyalty_points")), sum(lot.points_left for lot in lots)), 0))
 	max_points = get_max_points(doc, points, flt(program.conversion_factor))
 	tier = get_loyalty_program_details_with_points(

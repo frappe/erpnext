@@ -10,6 +10,7 @@ from erpnext.accounts.doctype.loyalty_point_adjustment.test_loyalty_point_adjust
 	get_entries,
 	make_adjustment_program,
 	make_lot,
+	redeem_points,
 )
 from erpnext.accounts.doctype.pos_invoice.pos_invoice import make_sales_return as make_pos_return
 from erpnext.accounts.doctype.pos_invoice.test_pos_invoice import POSInvoiceTestMixin, create_pos_invoice
@@ -58,6 +59,25 @@ class TestLoyaltySummary(ERPNextTestSuite):
 		invoice.redeem_loyalty_points = 1
 		invoice.loyalty_points = summary["max_points"]
 		invoice.insert().submit()
+
+	def test_backdated_sale_offers_only_the_points_open_on_its_date(self):
+		make_lot(10, add_days(today(), 100), posting_date=add_days(today(), -30))
+		redeem_points(10, posting_date=add_days(today(), -20), set_posting_time=1)
+		make_lot(20, add_days(today(), 100))
+		invoice = create_sales_invoice(
+			customer=CUSTOMER,
+			qty=1,
+			rate=1000,
+			posting_date=add_days(today(), -25),
+			set_posting_time=1,
+			do_not_save=True,
+		)
+		invoice.set_missing_values()
+		invoice.calculate_taxes_and_totals()
+
+		summary = get_loyalty_summary(invoice.as_dict())
+
+		self.assertEqual((summary["points"], summary["max_points"]), (0, 0))
 
 	def test_redeemed_amount_does_not_earn(self):
 		make_lot(500, add_days(today(), 100))
