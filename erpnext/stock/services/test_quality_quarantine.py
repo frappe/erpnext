@@ -3728,6 +3728,28 @@ class TestQualityQuarantine(ERPNextTestSuite):
 		self.assertEqual(frappe.db.get_value("Quality Control Lot", lot, "returned_qty"), 4)
 		self.assertEqual(get_qty(item, qc), 0)
 
+	def test_purchase_return_from_a_partly_released_lot(self):
+		from erpnext.stock.doctype.purchase_receipt.test_purchase_receipt import make_purchase_receipt
+		from erpnext.stock.services.quality_returns import make_purchase_return_for_lot
+
+		qc = make_qc_warehouse("_Test QC Partly Released Return WH")
+		store = make_qc_store(qc)
+		item = make_quarantine_item(store, "Purchase Receipt")
+		receipt = make_purchase_receipt(item_code=item, qty=10, warehouse=store, rate=100)
+		lot = quality_control_lots_for(receipt.name, "Purchase Receipt")[0].name
+		submit_inspection_for_lot(
+			lot, unit_results={unit: ["Accepted" if unit <= 6 else "Rejected"] for unit in range(1, 11)}
+		)
+		self.assertEqual(get_qty(item, store), 6)
+
+		# only the rejected units go back, from quarantine
+		return_doc = make_purchase_return_for_lot(lot)
+		self.assertEqual([(row.warehouse, row.qty) for row in return_doc.items], [(qc, -4)])
+		return_doc.save()
+		return_doc.submit()
+		self.assertEqual(frappe.db.get_value("Quality Control Lot", lot, "returned_qty"), 4)
+		self.assertEqual(get_qty(item, store), 6)
+
 	def test_return_rows_of_one_item_share_the_rejected_stock(self):
 		from erpnext.controllers.sales_and_purchase_return import make_return_doc
 		from erpnext.stock.doctype.purchase_receipt.test_purchase_receipt import make_purchase_receipt
