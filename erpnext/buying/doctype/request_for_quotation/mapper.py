@@ -58,7 +58,7 @@ def make_supplier_quotation_from_rfq(
 
 
 # This method is used to make supplier quotation from supplier's portal.
-@frappe.whitelist(methods=["POST"])
+@frappe.whitelist(methods=["POST"], allow_website_user=True)
 def create_supplier_quotation(doc: str | Document | dict):
 	doc = frappe.parse_json(doc)
 	supplier = doc.get("supplier")
