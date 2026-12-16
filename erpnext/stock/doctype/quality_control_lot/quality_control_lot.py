@@ -61,7 +61,7 @@ class QualityControlLot(Document):
 		release it with. Cancelling the source document is the supported unwind,
 		and it reverses the stock in the same breath.
 		"""
-		if self.flags.from_source_cancellation:
+		if self.is_source_cancelled():
 			return
 
 		frappe.throw(
@@ -75,6 +75,11 @@ class QualityControlLot(Document):
 				else _("its source document"),
 			),
 			title=_("System Managed Lot"),
+		)
+
+	def is_source_cancelled(self):
+		return bool(self.source_document) and (
+			frappe.db.get_value(self.source_document_type, self.source_document, "docstatus") == 2
 		)
 
 	def after_delete(self):

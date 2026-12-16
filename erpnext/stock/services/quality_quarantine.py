@@ -283,9 +283,7 @@ def handle_source_document_cancel(doc, method=None):
 	"""
 	for lot in _lots_minted_by(doc):
 		_unlink_cancelled_lot_references(lot.name)
-		lot_doc = frappe.get_doc("Quality Control Lot", lot.name)
-		lot_doc.flags.from_source_cancellation = True
-		lot_doc.delete(ignore_permissions=True)
+		frappe.delete_doc("Quality Control Lot", lot.name, ignore_permissions=True)
 
 
 def _unlink_cancelled_lot_references(lot_name):
