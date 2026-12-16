@@ -59,6 +59,69 @@ class StatusService:
 			OverProductionError,
 		)
 
+	def validate_consolidated_work_order_against_so(self):
+		"""A consolidated plan Work Order carries no Sales Order, so check it against every order it covers."""
+		from erpnext.manufacturing.doctype.production_plan.services.planning_queries import (
+			get_qty_before_process_loss,
+		)
+		from erpnext.manufacturing.doctype.work_order.work_order import OverProductionError
+
+		plan_row = frappe.db.get_value(
+			"Production Plan Item",
+			self.doc.production_plan_item,
+			["parent", "sales_order", "sales_order_item", "product_bundle_item"],
+			as_dict=True,
+		)
+		if not plan_row or plan_row.sales_order or plan_row.product_bundle_item:
+			return
+
+		references = frappe.get_all(
+			"Production Plan Item Reference",
+			filters={"parent": plan_row.parent, "item_reference": plan_row.sales_order_item},
+			fields=["sales_order", "sales_order_item"],
+		)
+		if not references:
+			return
+
+		allowance_percentage = flt(
+			frappe.db.get_single_value("Manufacturing Settings", "overproduction_percentage_for_sales_order")
+		)
+		ordered_qty = frappe._dict(
+			frappe.get_all(
+				"Sales Order Item",
+				filters={"name": ("in", [ref.sales_order_item for ref in references])},
+				fields=["name", "stock_qty"],
+				as_list=True,
+			)
+		)
+		so_qty = sum(flt(qty) for qty in ordered_qty.values())
+		free_qty = 0
+		for sales_order in {ref.sales_order for ref in references}:
+			qty_by_row = live_work_order_qty_by_row(sales_order)
+			for ref in references:
+				if ref.sales_order == sales_order:
+					row_qty = flt(ordered_qty.get(ref.sales_order_item))
+					max_row_qty = row_qty + allowance_percentage / 100 * row_qty
+					free_qty += max(
+						max_row_qty - flt(qty_by_row.get((ref.sales_order_item, self.doc.production_item))), 0
+					)
+
+		max_qty = get_qty_before_process_loss(
+			free_qty, self._planned_process_loss_percentage(), self.doc.stock_uom
+		)
+		precision = self.doc.precision("qty")
+		if flt(self.doc.qty, precision) <= flt(max_qty, precision):
+			return
+
+		frappe.throw(
+			_("Cannot produce more Item {0} than Sales Order quantity {1} {2}").format(
+				get_link_to_form("Item", self.doc.production_item),
+				frappe.bold(so_qty),
+				frappe.bold(frappe.get_value("Item", self.doc.production_item, "stock_uom")),
+			),
+			OverProductionError,
+		)
+
 	def _planned_process_loss_percentage(self):
 		if not self.doc.production_plan_item:
 			return 0
@@ -548,7 +611,14 @@ class StatusService:
 			return
 
 		total_bundle_qty = self._total_bundle_qty()
-		work_order_qty = self._sales_order_work_order_qty()
+		if self.doc.product_bundle_item:
+			work_order_qty = self._sales_order_work_order_qty()
+		else:
+			work_order_qty = flt(
+				live_work_order_qty_by_row(self.doc.sales_order).get(
+					(self.doc.sales_order_item, self.doc.production_item)
+				)
+			)
 		frappe.db.set_value(
 			"Sales Order Item",
 			self.doc.sales_order_item,
@@ -586,6 +656,11 @@ class StatusService:
 		item_reference = frappe.get_value(
 			"Production Plan Item", self.doc.production_plan_item, "sales_order_item"
 		)
+		if not self.doc.product_bundle_item:
+			self._set_live_work_order_qty(
+				[ref for ref in prod_plan.prod_plan_references if ref.item_reference == item_reference]
+			)
+			return
 
 		work_order = frappe.qb.DocType("Work Order")
 		plan_item = frappe.qb.DocType("Production Plan Item")
@@ -615,6 +690,17 @@ class StatusService:
 				allocated_qty / total_bundle_qty,
 			)
 
+	def _set_live_work_order_qty(self, references):
+		precision = frappe.get_precision("Sales Order Item", "work_order_qty")
+		for sales_order in {ref.sales_order for ref in references}:
+			qty_by_row = live_work_order_qty_by_row(sales_order)
+			for ref in references:
+				if ref.sales_order == sales_order:
+					qty = qty_by_row.get((ref.sales_order_item, self.doc.production_item))
+					frappe.db.set_value(
+						"Sales Order Item", ref.sales_order_item, "work_order_qty", flt(qty, precision)
+					)
+
 	def _total_bundle_qty(self):
 		if not self.doc.product_bundle_item:
 			return 1
@@ -641,6 +727,12 @@ def qty_against_sales_order(wo, plan_item):
 	loss_qty = Case().when(recorded_loss_qty > planned_loss_qty, recorded_loss_qty).else_(planned_loss_qty)
 	output_qty = Case().when(wo.produced_qty > wo.qty - loss_qty, wo.produced_qty).else_(wo.qty - loss_qty)
 	return Case().when(wo.status == "Closed", wo.produced_qty).else_(output_qty)
+
+
+def live_work_order_qty_by_row(sales_order):
+	from erpnext.selling.doctype.sales_order.sales_order import get_work_order_qty_by_row
+
+	return get_work_order_qty_by_row(sales_order)
 
 
 def consolidated_qty_by_so_row(sales_order, exclude_work_order=None):
