@@ -7,6 +7,8 @@ import frappe
 from frappe import _
 from frappe.utils import flt, get_link_to_form
 
+from erpnext.stock.doctype.quality_inspection.unit_readings import get_verdict_split
+
 
 def get_reference_row_tracking(child_doctype, row_name):
 	"""The tracking values of a referenced child row, tolerant of doctypes
@@ -181,17 +183,9 @@ def get_inspection_outcomes(doc: dict | str):
 
 		info = frappe.get_doc("Quality Inspection", row.quality_inspection)
 		received_qty = flt(row.received_qty) or flt(row.qty) + flt(row.rejected_qty)
-		rejected_serials = None
-		if info.get("unit_readings"):
-			rejected_qty = min(flt(info.rejected_unit_quantity), received_qty)
-			rejected_serials = info.get_unit_serials("Rejected")
-		elif info.status == "Rejected":
-			rejected_qty = received_qty
-		elif info.status == "Accepted":
-			rejected_qty = 0.0
-		else:
-			# partially accepted without per-unit verdicts: nothing says which units
-			continue
+		verdict = get_verdict_split(info, received_qty)
+		rejected_qty = min(verdict.rejected_qty, received_qty)
+		rejected_serials = verdict.rejected_serials or None
 
 		outcome = {"idx": row.idx, "qty": received_qty - rejected_qty, "rejected_qty": rejected_qty}
 
