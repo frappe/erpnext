@@ -16,6 +16,8 @@ from frappe import _
 from frappe.model.document import Document
 from frappe.utils import flt, get_link_to_form
 
+from erpnext.stock.doctype.quality_inspection.unit_readings import get_verdict_split
+
 ORDER_ITEM_DOCTYPES = {
 	"Purchase Order": "Purchase Order Item",
 	"Subcontracting Order": "Subcontracting Order Item",
@@ -449,20 +451,16 @@ def get_custody_verdicts(row_name, exclude_inspection=None, row_qty=None):
 			"inspection_basis",
 			"manual_inspection",
 			"status",
-			"unit_quantity",
+			"accepted_unit_quantity",
 			"rejected_unit_quantity",
 			"decided_quantity",
 		],
 		order_by="creation asc",
 	):
-		if verdict.inspection_basis == "Each Quantity" and not verdict.manual_inspection:
-			decided += flt(verdict.unit_quantity)
-			rejected += flt(verdict.rejected_unit_quantity)
-		else:
-			# a Sample or manual verdict decides its stated tranche, defaulting
-			# to whatever the earlier batches left
-			tranche = min(flt(verdict.decided_quantity) or row_qty, max(row_qty - decided, 0))
-			decided += tranche
-			if verdict.status == "Rejected":
-				rejected += tranche
+		# a Sample or manual verdict decides its stated tranche, defaulting
+		# to whatever the earlier batches left
+		tranche = min(flt(verdict.decided_quantity) or row_qty, max(row_qty - decided, 0))
+		split = get_verdict_split(verdict, tranche)
+		decided += split.accepted_qty + split.rejected_qty
+		rejected += split.rejected_qty
 	return frappe._dict(decided=min(decided, row_qty), rejected=min(rejected, row_qty))

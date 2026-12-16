@@ -33,6 +33,35 @@ def get_unit_serials_by_status(unit_readings, status):
 	return sorted(serial_by_unit[unit] for unit in units)
 
 
+def get_verdict_split(inspection, decided_qty=None, unit_readings=None):
+	"""Units and serials one verdict accepted and rejected.
+
+	Unit readings decide per unit unless the verdict is manual; a manual or
+	Sample verdict applies to all it decides (``decided_qty``, by default the
+	Decided Quantity) and to every serial its unit readings name.
+	"""
+	if unit_readings is None:
+		unit_readings = inspection.get("unit_readings") or []
+
+	if inspection.inspection_basis == "Each Quantity" and not inspection.manual_inspection:
+		return frappe._dict(
+			accepted_qty=flt(inspection.accepted_unit_quantity),
+			rejected_qty=flt(inspection.rejected_unit_quantity),
+			accepted_serials=get_unit_serials_by_status(unit_readings, "Accepted"),
+			rejected_serials=get_unit_serials_by_status(unit_readings, "Rejected"),
+		)
+
+	decided_qty = flt(inspection.decided_quantity if decided_qty is None else decided_qty)
+	serials = sorted({entry.serial_no for entry in unit_readings if entry.serial_no})
+	if inspection.status == "Rejected":
+		return frappe._dict(
+			accepted_qty=0.0, rejected_qty=decided_qty, accepted_serials=[], rejected_serials=serials
+		)
+	return frappe._dict(
+		accepted_qty=decided_qty, rejected_qty=0.0, accepted_serials=serials, rejected_serials=[]
+	)
+
+
 class UnitReadingsMixin:
 	def set_status_from_unit_readings(self):
 		"""The per-unit roll-up decides the verdict unless the inspector overrides."""
@@ -272,14 +301,6 @@ class UnitReadingsMixin:
 
 		self.rejected_unit_quantity = len(rejected_units)
 		self.accepted_unit_quantity = len(inspected_units - rejected_units)
-
-	def get_unit_serials(self, status):
-		"""Serial numbers of units whose roll-up matches the status.
-
-		A unit is rejected if any of its readings rejected. Units without a
-		recorded serial are skipped — quantity accounting covers them.
-		"""
-		return get_unit_serials_by_status(self.unit_readings, status)
 
 	def validate_unit_readings_complete(self):
 		"""An Each Quantity inspection means every unit was actually inspected.

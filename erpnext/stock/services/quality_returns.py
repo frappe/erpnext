@@ -15,6 +15,7 @@ from frappe.utils import flt, get_link_to_form
 
 from erpnext.controllers.sales_and_purchase_return import get_return_against_item_fields
 from erpnext.stock.doctype.quality_control_lot.quality_control_lot import get_rejected_outstanding_qty
+from erpnext.stock.doctype.quality_inspection.unit_readings import get_verdict_split
 from erpnext.stock.services.quality_events import OUTBOUND, movements_of
 from erpnext.stock.services.quality_quarantine import get_lot_serial_members, stamp_tracking_on_outward_row
 from erpnext.stock.services.quality_release import (
@@ -403,11 +404,10 @@ def _prefill_rejections_from_row_inspection(return_doc, row, inspection_name):
 		return
 
 	inspection = frappe.get_doc("Quality Inspection", inspection_name)
-	if (
-		inspection.docstatus != 1
-		or not inspection.get("unit_readings")
-		or not flt(inspection.rejected_unit_quantity)
-	):
+	if inspection.docstatus != 1 or not inspection.get("unit_readings"):
+		return
+	split = get_verdict_split(inspection, inspection.unit_quantity)
+	if not split.rejected_qty:
 		return
 
 	prior_returns = frappe.get_all(
@@ -427,7 +427,7 @@ def _prefill_rejections_from_row_inspection(return_doc, row, inspection_name):
 			)
 		)
 
-	outstanding = min(flt(inspection.rejected_unit_quantity) - already_returned, abs(flt(row.qty)))
+	outstanding = min(split.rejected_qty - already_returned, abs(flt(row.qty)))
 	if outstanding <= 0:
 		return
 
@@ -435,7 +435,7 @@ def _prefill_rejections_from_row_inspection(return_doc, row, inspection_name):
 	if row.meta.has_field("received_qty"):
 		row.received_qty = -outstanding
 
-	rejected_serials = inspection.get_unit_serials("Rejected")
+	rejected_serials = split.rejected_serials
 	if rejected_serials:
 		rejected_serials = frappe.get_all(
 			"Serial No",

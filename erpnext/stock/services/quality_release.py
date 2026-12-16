@@ -10,14 +10,13 @@ every verdict of the lot — never a rejected or undecided serial leaves.
 """
 
 from collections import defaultdict
-from itertools import groupby
-from operator import itemgetter
 
 import frappe
 from frappe import _
 from frappe.utils import cint, flt, get_link_to_form
 
 from erpnext.stock.doctype.quality_control_lot.quality_control_lot import get_rejected_outstanding_qty
+from erpnext.stock.doctype.quality_inspection.unit_readings import get_verdict_split
 from erpnext.stock.services.quality_quarantine import stamp_tracking_on_outward_row
 from erpnext.stock.services.quality_warehouse import get_store_warehouse
 
@@ -45,15 +44,9 @@ def process_inspection_result(doc, method=None):
 	# the inspection's basis governs (the lot's is the fetched proposal, which
 	# the inspector may override); inspections may decide the lot in parts, so
 	# every increment is bounded by what no earlier verdict has decided
-	if doc.get("inspection_basis") == "Each Quantity" and not doc.get("manual_inspection"):
-		accepted_qty = min(flt(doc.accepted_unit_quantity), undecided_qty)
-		rejected_qty = min(flt(doc.rejected_unit_quantity), undecided_qty - accepted_qty)
-	else:
-		decided_qty = min(flt(doc.decided_quantity) or undecided_qty, undecided_qty)
-		if doc.status == "Rejected":
-			accepted_qty, rejected_qty = 0.0, decided_qty
-		else:
-			accepted_qty, rejected_qty = decided_qty, 0.0
+	split = get_verdict_split(doc, min(flt(doc.decided_quantity) or undecided_qty, undecided_qty))
+	accepted_qty = min(split.accepted_qty, undecided_qty)
+	rejected_qty = min(split.rejected_qty, undecided_qty - accepted_qty)
 
 	lot.decided_qty = flt(lot.decided_qty) + accepted_qty + rejected_qty
 	if rejected_qty:
@@ -88,7 +81,7 @@ def process_inspection_result(doc, method=None):
 
 	accepted_serials = None
 	if doc.get("unit_readings"):
-		accepted_serials = doc.get_unit_serials("Accepted") or None
+		accepted_serials = split.accepted_serials or None
 	elif _union_unit_serials(lot, "Rejected") | _union_unit_serials(lot, "Accepted"):
 		# a verdict-less remainder after per-unit tranches: release exactly the
 		# serials no verdict rejected and no other verdict claimed
@@ -184,16 +177,9 @@ def reverse_inspection_result(doc, method=None):
 		return
 
 	# one verdict of several: remove its increment, keep the rest standing
-	if doc.get("inspection_basis") == "Each Quantity" and not doc.get("manual_inspection"):
-		accepted_qty = flt(doc.accepted_unit_quantity)
-		rejected_qty = flt(doc.rejected_unit_quantity)
-	elif doc.status == "Rejected":
-		accepted_qty, rejected_qty = 0.0, flt(doc.decided_quantity)
-	else:
-		accepted_qty, rejected_qty = flt(doc.decided_quantity), 0.0
-
-	remaining_decided = flt(lot.decided_qty) - accepted_qty - rejected_qty
-	remaining_rejected = flt(lot.rejected_qty) - rejected_qty
+	split = get_verdict_split(doc)
+	remaining_decided = flt(lot.decided_qty) - split.accepted_qty - split.rejected_qty
+	remaining_rejected = flt(lot.rejected_qty) - split.rejected_qty
 
 	if remaining_rejected < flt(lot.returned_qty) + flt(lot.disposed_qty):
 		frappe.throw(
@@ -405,30 +391,36 @@ def make_rejected_stock_transfer_for_lot(lot_name: str):
 
 
 def get_verdict_serials_by_lot(lot_names, status):
-	"""The serials each lot's submitted verdicts gave this status, in one query."""
-	from erpnext.stock.doctype.quality_inspection.unit_readings import get_unit_serials_by_status
-
-	reading = frappe.qb.DocType("Quality Inspection Reading Entry")
-	inspection = frappe.qb.DocType("Quality Inspection")
-	entries = (
-		frappe.qb.from_(reading)
-		.join(inspection)
-		.on(reading.parent == inspection.name)
-		.select(inspection.reference_name, reading.parent, reading.unit_no, reading.serial_no, reading.status)
-		.where(
-			(inspection.reference_type == "Quality Control Lot")
-			& (inspection.reference_name.isin(list(lot_names)))
-			& (inspection.docstatus == 1)
-			& (reading.parenttype == "Quality Inspection")
-			& (reading.parentfield == "unit_readings")
-		)
-		.orderby(reading.parent)
-		.orderby(reading.idx)
-	).run(as_dict=True)
+	"""The serials each lot's submitted verdicts gave this status."""
+	inspections = frappe.get_all(
+		"Quality Inspection",
+		filters={
+			"reference_type": "Quality Control Lot",
+			"reference_name": ("in", list(lot_names)),
+			"docstatus": 1,
+		},
+		fields=["name", "reference_name", "inspection_basis", "manual_inspection", "status"],
+	)
+	readings = defaultdict(list)
+	if inspections:
+		for entry in frappe.get_all(
+			"Quality Inspection Reading Entry",
+			filters={
+				"parenttype": "Quality Inspection",
+				"parentfield": "unit_readings",
+				"parent": ("in", [inspection.name for inspection in inspections]),
+			},
+			fields=["parent", "unit_no", "serial_no", "status"],
+			order_by="parent, idx",
+		):
+			readings[entry.parent].append(entry)
 
 	serials = defaultdict(set)
-	for (lot_name, _inspection), readings in groupby(entries, key=itemgetter("reference_name", "parent")):
-		serials[lot_name].update(get_unit_serials_by_status(list(readings), status))
+	for inspection in inspections:
+		split = get_verdict_split(inspection, unit_readings=readings[inspection.name])
+		serials[inspection.reference_name].update(
+			split.accepted_serials if status == "Accepted" else split.rejected_serials
+		)
 	return serials
 
 
