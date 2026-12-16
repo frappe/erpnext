@@ -378,6 +378,32 @@ class TestAssetRepair(unittest.TestCase):
 		self.assertEqual(num_of_depreciations(asset), 6)
 		self.assert_total_depreciation(asset, 6000)
 
+	def test_restore_keeps_last_schedule_date_when_repair_adds_a_period(self):
+		available_for_use_date = get_last_day(add_months(nowdate(), -2))
+		asset = create_asset(
+			calculate_depreciation=1,
+			available_for_use_date=available_for_use_date,
+			purchase_date=available_for_use_date,
+			depreciation_start_date=get_last_day(add_months(available_for_use_date, 9)),
+			frequency_of_depreciation=12,
+			total_number_of_depreciations=5,
+			gross_purchase_amount=6000,
+			purchase_amount=6000,
+			submit=1,
+		)
+		# 10 months push the last schedule date into a new year, so the repair adds one depreciation
+		create_asset_repair(asset=asset, capitalize_repair_cost=1, increase_in_asset_life=10, submit=1)
+		asset.reload()
+		self.assertEqual(num_of_depreciations(asset), 6)
+		last_schedule_date = get_depr_schedule(asset.name, "Active")[-1].schedule_date
+
+		scrap_asset(asset.name)
+		restore_asset(asset.name)
+		asset.reload()
+
+		self.assertEqual(num_of_depreciations(asset), 6)
+		self.assertEqual(get_depr_schedule(asset.name, "Active")[-1].schedule_date, last_schedule_date)
+
 	def assert_total_depreciation(self, asset, expected):
 		depr_schedule = get_depr_schedule(asset.name, "Active")
 		self.assertEqual(flt(sum(d.depreciation_amount for d in depr_schedule), 2), expected)
@@ -709,7 +735,7 @@ def create_asset_repair(**args):
 			asset_repair.capitalize_repair_cost = 1
 			asset_repair.repair_cost = 1000
 			if asset.calculate_depreciation:
-				asset_repair.increase_in_asset_life = 12
+				asset_repair.increase_in_asset_life = args.increase_in_asset_life or 12
 			pi = make_purchase_invoice(
 				item=args.item or "_Test Non Stock Item",
 				company=asset.company,
