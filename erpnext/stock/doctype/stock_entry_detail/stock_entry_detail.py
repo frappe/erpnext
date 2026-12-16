@@ -64,6 +64,7 @@ class StockEntryDetail(Document):
 		putaway_rule: DF.Link | None
 		qty: DF.Float
 		quality_inspection: DF.Link | None
+		quarantined_from_warehouse: DF.Link | None
 		reference_purchase_receipt: DF.Link | None
 		retain_sample: DF.Check
 		s_warehouse: DF.Link | None

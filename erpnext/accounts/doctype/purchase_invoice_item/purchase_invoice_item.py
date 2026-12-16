@@ -74,6 +74,7 @@ class PurchaseInvoiceItem(Document):
 		purchase_receipt: DF.Link | None
 		qty: DF.Float
 		quality_inspection: DF.Link | None
+		quarantined_from_warehouse: DF.Link | None
 		rate: DF.Currency
 		rate_with_margin: DF.Currency
 		received_qty: DF.Float
