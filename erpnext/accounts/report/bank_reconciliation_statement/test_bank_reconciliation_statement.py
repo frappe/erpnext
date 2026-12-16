@@ -2,6 +2,7 @@
 # See license.txt
 
 import frappe
+from frappe.utils import nowdate
 
 from erpnext.accounts.doctype.account.test_account import create_account
 from erpnext.accounts.doctype.journal_entry.test_journal_entry import make_journal_entry
@@ -122,6 +123,24 @@ class TestBankReconciliationStatement(ERPNextTestSuite):
 			rows = self.get_summary_rows("2025-09-08")
 			self.assertEqual(rows["Bank Statement balance as per General Ledger"].debit, 1000)
 			self.assertEqual(rows["Calculated Bank Statement balance"].debit, 1000)
+
+	def test_report_rejects_an_account_the_picker_does_not_offer(self):
+		disabled_bank = create_account(
+			account_name="_Test Disabled Bank",
+			parent_account="Bank Accounts - _TC",
+			account_type="Bank",
+			company="_Test Company",
+		)
+		frappe.db.set_value("Account", disabled_bank, "disabled", 1)
+
+		for account in ("Debtors - _TC", "Bank Accounts - _TC", disabled_bank, "_Test Bank - _TC1"):
+			with self.subTest(account=account):
+				filters = frappe._dict(company="_Test Company", account=account, report_date=nowdate())
+				self.assertRaises(frappe.ValidationError, execute, filters)
+
+	def test_report_accepts_a_cash_account(self):
+		filters = frappe._dict(company="_Test Company", account="Cash - _TC", report_date=nowdate())
+		self.assertTrue(execute(filters)[1])
 
 	def test_vouchers_cleared_before_posting_date_are_signed(self):
 		opening = make_journal_entry(self.bank, "Cash - _TC", 10000, posting_date="2025-09-01", submit=True)
