@@ -17,7 +17,7 @@ from frappe import _
 from frappe.utils import flt, get_link_to_form
 from frappe.utils.nestedset import get_ancestors_of
 
-from erpnext.stock.services.quality_warehouse import is_transit_warehouse
+from erpnext.stock.services.quality_warehouse import get_quality_warehouse, is_transit_warehouse
 
 INBOUND = "Inbound"
 OUTBOUND = "Outbound"
@@ -181,8 +181,10 @@ def _trigger_matches(trigger, doc, row, role, warehouse):
 		return False
 	if trigger.warehouse_role and trigger.warehouse_role != role:
 		return False
-	if trigger.applicable_warehouse and trigger.applicable_warehouse != warehouse:
-		return False
+	if trigger.applicable_warehouse and warehouse != trigger.applicable_warehouse:
+		# stock routed out of the store into its Quality warehouse still matches
+		if not warehouse or warehouse != get_quality_warehouse(trigger.applicable_warehouse):
+			return False
 
 	# Stock Entry Type filter (blank = any type)
 	if doc.doctype == "Stock Entry" and trigger.stock_entry_type:
