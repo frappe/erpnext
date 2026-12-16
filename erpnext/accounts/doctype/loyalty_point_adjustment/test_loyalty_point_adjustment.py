@@ -6,7 +6,10 @@ from unittest.mock import patch
 import frappe
 from frappe.utils import add_days, getdate, today
 
-from erpnext.accounts.doctype.loyalty_point_entry.loyalty_point_entry import make_expiry_entries
+from erpnext.accounts.doctype.loyalty_point_entry.loyalty_point_entry import (
+	make_expiry_entries,
+	make_expiry_entry,
+)
 from erpnext.accounts.doctype.loyalty_program.loyalty_program import get_loyalty_details
 from erpnext.accounts.doctype.loyalty_program.test_loyalty_program import make_loyalty_program
 from erpnext.accounts.doctype.sales_invoice.mapper import make_sales_return
@@ -168,9 +171,14 @@ class TestLoyaltyPointAdjustment(ERPNextTestSuite):
 	def test_a_lot_that_fails_does_not_stop_the_expiry_job(self):
 		broken = make_lot(10, add_days(today(), -2), posting_date=add_days(today(), -10))
 		lot = make_lot(20, add_days(today(), -1), posting_date=add_days(today(), -10))
-		frappe.db.set_value("Loyalty Point Entry", broken, "loyalty_program", "_Test Missing Program")
 
-		commit, rollback = run_expiry_job()
+		def expire(row):
+			if row.name == broken:
+				raise frappe.ValidationError("Cannot expire this lot")
+			make_expiry_entry(row)
+
+		with patch(f"{make_expiry_entries.__module__}.make_expiry_entry", side_effect=expire):
+			commit, rollback = run_expiry_job()
 
 		self.assertEqual(get_expiry_points(broken), [])
 		self.assertEqual(get_expiry_points(lot), [-20])
