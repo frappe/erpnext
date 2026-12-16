@@ -5,7 +5,7 @@ import unittest
 from itertools import product
 
 import frappe
-from frappe.tests.utils import FrappeTestCase
+from frappe.tests.utils import FrappeTestCase, change_settings
 from frappe.utils import (
 	add_days,
 	add_months,
@@ -2095,7 +2095,7 @@ class TestDepreciationBasics(AssetSetup):
 		self.assertEqual(len(depr_schedule), 6)
 		self.assertTrue(all(d.journal_entry for d in depr_schedule))
 
-	@ERPNextTestSuite.change_settings("Accounts Settings", {"book_asset_depreciation_entry_automatically": 1})
+	@change_settings("Accounts Settings", {"book_asset_depreciation_entry_automatically": 1})
 	def test_no_depreciation_posted_after_manual_depreciation_entry_writes_off_asset(self):
 		asset = create_asset(
 			item_code="Macbook Pro",
@@ -2112,7 +2112,7 @@ class TestDepreciationBasics(AssetSetup):
 		jv = make_journal_entry(
 			"_Test Depreciations - _TC",
 			"_Test Accumulated Depreciations - _TC",
-			asset.value_after_depreciation,
+			asset.finance_books[0].value_after_depreciation,
 			posting_date="2020-07-15",
 			save=False,
 		)
@@ -2128,7 +2128,7 @@ class TestDepreciationBasics(AssetSetup):
 		post_depreciation_entries(date="2020-12-31")
 
 		asset.load_from_db()
-		self.assertEqual(asset.value_after_depreciation, 0)
+		self.assertEqual(asset.finance_books[0].value_after_depreciation, 0)
 		depr_schedule = get_depr_schedule(asset.name, "Active")
 		self.assertFalse(any(d.journal_entry for d in depr_schedule[6:]))
 
