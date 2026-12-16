@@ -11,7 +11,6 @@ from frappe.model.document import Document
 from frappe.utils import (
 	add_days,
 	flt,
-	get_date_str,
 	get_link_to_form,
 	getdate,
 	now_datetime,
@@ -82,6 +81,10 @@ def lock_company_for_closing(company):
 
 @request_cache
 def _get_completed_closing_entry(company, closed_upto):
+	return get_completed_closing_entry(company, closed_upto)
+
+
+def get_completed_closing_entry(company, closed_upto):
 	filters = apply_unscoped_filters(
 		{
 			"company": company,
@@ -363,9 +366,13 @@ class StockClosingEntry(Document):
 		self.enqueue_job()
 
 	def create_stock_closing_balance_entries(self):
+		from erpnext.stock.report.stock_ageing.stock_ageing import FIFOSlots
 		from erpnext.stock.utils import get_combine_datetime
 
 		stk_cl_obj = StockClosing(self.company, self.from_date, self.to_date)
+		fifo_queues = FIFOSlots(
+			frappe._dict(company=self.company, to_date=str(self.to_date)), ignore_permissions=True
+		).get_closing_balance_queues()
 
 		qty_precision = frappe.get_precision("Stock Closing Balance", "actual_qty")
 
@@ -378,8 +385,8 @@ class StockClosingEntry(Document):
 			if not row.actual_qty and not row.stock_value_difference:
 				continue
 
-			if row.fifo_queue is not None:
-				row.fifo_queue = json.dumps(row.fifo_queue)
+			if not row.inventory_dimension_key and not row.get("batch_no"):
+				row.fifo_queue = fifo_queues.get(key)
 
 			set_stock_value_and_valuation_rate(row)
 			new_doc = frappe.new_doc("Stock Closing Balance")
@@ -474,11 +481,6 @@ class StockClosing:
 							and row.qty_after_transaction is not None
 						):
 							closing_stock[key].actual_qty = row.qty_after_transaction
-
-						fifo_queue = closing_stock[key].fifo_queue
-						if fifo_queue is not None:
-							self.update_fifo_queue(fifo_queue, actual_qty, row.posting_date)
-							closing_stock[key].fifo_queue = fifo_queue
 					else:
 						entries = self.get_initialized_entry(row, dimension_fields, value_difference)
 						closing_stock[key] = entries
@@ -509,34 +511,9 @@ class StockClosing:
 
 		return flt(row.stock_value_difference)
 
-	def update_fifo_queue(self, fifo_queue, actual_qty, posting_date):
-		if actual_qty > 0:
-			fifo_queue.append([actual_qty, get_date_str(posting_date)])
-			return
-
-		qty_to_consume = abs(actual_qty)
-		while qty_to_consume > 0 and fifo_queue:
-			if fifo_queue[0][0] > qty_to_consume:
-				fifo_queue[0][0] -= qty_to_consume
-				break
-
-			qty_to_consume -= fifo_queue[0][0]
-			fifo_queue.pop(0)
-
-	def get_initial_fifo_queue(self, row, actual_qty, has_serial_no):
-		if has_serial_no:
-			return None
-
-		if row.from_closing_balance and row.fifo_queue:
-			fifo_queue = json.loads(row.fifo_queue)
-			if not flt(sum(slot[0] for slot in fifo_queue) - actual_qty, 6):
-				return fifo_queue
-
-		return [[actual_qty, get_date_str(row.posting_date)]] if actual_qty else []
-
 	def get_initialized_entry(self, row, dimension_fields, value_difference):
 		item_details = frappe.get_cached_value(
-			"Item", row.item_code, ["item_group", "item_name", "stock_uom", "has_serial_no"], as_dict=1
+			"Item", row.item_code, ["item_group", "item_name", "stock_uom"], as_dict=1
 		)
 
 		inventory_dimension_key = None
@@ -560,7 +537,6 @@ class StockClosing:
 				"item_name": item_details.item_name,
 				"stock_uom": item_details.stock_uom,
 				"inventory_dimension_key": inventory_dimension_key,
-				"fifo_queue": self.get_initial_fifo_queue(row, actual_qty, item_details.has_serial_no),
 			}
 		)
 
@@ -593,7 +569,6 @@ class StockClosing:
 					"valuation_rate",
 					"stock_value",
 					"stock_value_difference",
-					"fifo_queue",
 				],
 				filters={
 					"company": self.company,
