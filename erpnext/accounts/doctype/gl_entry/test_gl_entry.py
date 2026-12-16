@@ -9,21 +9,7 @@ from erpnext.accounts.doctype.account_closing_balance.account_closing_balance im
 	set_amount_in_reporting_currency,
 )
 from erpnext.accounts.doctype.journal_entry.test_journal_entry import make_journal_entry
-<<<<<<< HEAD
 from erpnext.accounts.general_ledger import make_round_off_gle
-=======
-from erpnext.accounts.doctype.purchase_invoice.test_purchase_invoice import make_purchase_invoice
-from erpnext.accounts.doctype.sales_invoice.test_sales_invoice import create_sales_invoice
-<<<<<<< HEAD
-from erpnext.accounts.general_ledger import (
-	get_round_off_account_and_cost_center,
-	make_round_off_gle,
-	split_amount,
-)
->>>>>>> 069929e (test: transaction currency split remainder on accounting dimension offsets)
-=======
-from erpnext.accounts.general_ledger import get_round_off_account_and_cost_center, make_round_off_gle
->>>>>>> 604d05d (revert: round transaction currency offset shares before merging)
 from erpnext.tests.utils import ERPNextTestSuite
 
 
