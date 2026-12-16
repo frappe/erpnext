@@ -48,7 +48,7 @@ class QualityInspection(UnitReadingsMixin, Document):
 		description: DF.SmallText | None
 		inspected_by: DF.Link
 		inspection_basis: DF.Literal["", "Sample", "Each Quantity"]
-		inspection_type: DF.Literal["", "Incoming", "Outgoing", "In Process"]
+		inspection_type: DF.Literal["", "Incoming", "Outgoing"]
 		item_code: DF.Link
 		item_name: DF.Data | None
 		serial_no: DF.SmallText | None
