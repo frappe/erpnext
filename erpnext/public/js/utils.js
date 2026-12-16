@@ -1705,7 +1705,6 @@ erpnext.utils.add_quality_control_lot_buttons = function (frm) {
 					__("Quality Inspection"),
 					() => {
 						frappe.new_doc("Quality Inspection", {
-							inspection_type: "Incoming",
 							reference_type: "Quality Control Lot",
 							reference_name: lot.name,
 							item_code: lot.item_code,

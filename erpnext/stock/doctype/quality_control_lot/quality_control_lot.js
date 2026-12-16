@@ -107,7 +107,6 @@ frappe.ui.form.on("Quality Control Lot", {
 				__("Quality Inspection"),
 				() => {
 					frappe.new_doc("Quality Inspection", {
-						inspection_type: "Incoming",
 						reference_type: "Quality Control Lot",
 						reference_name: frm.doc.name,
 						item_code: frm.doc.item_code,

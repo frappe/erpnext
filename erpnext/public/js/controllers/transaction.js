@@ -443,17 +443,10 @@ erpnext.TransactionController = class TransactionController extends erpnext.taxe
 			erpnext.utils.add_quality_control_lot_buttons(this.frm);
 		}
 
-		const inspection_type = ["Purchase Receipt", "Purchase Invoice", "Subcontracting Receipt"].includes(
-			this.frm.doc.doctype
-		)
-			? "Incoming"
-			: "Outgoing";
-
 		let quality_inspection_field = this.frm.get_docfield("items", "quality_inspection");
 		quality_inspection_field.get_route_options_for_new_doc = function (row) {
 			if (me.frm.is_new()) return {};
 			return {
-				inspection_type: inspection_type,
 				reference_type: me.frm.doc.doctype,
 				reference_name: me.frm.doc.name,
 				child_row_reference: row.doc.name,
@@ -469,7 +462,6 @@ erpnext.TransactionController = class TransactionController extends erpnext.taxe
 			return {
 				filters: {
 					docstatus: ["<", 2],
-					inspection_type: inspection_type,
 					reference_name: doc.name,
 					item_code: d.item_code,
 					child_row_reference: d.name,
@@ -3175,11 +3167,6 @@ erpnext.TransactionController = class TransactionController extends erpnext.taxe
 		];
 
 		const me = this;
-		const inspection_type = ["Purchase Receipt", "Purchase Invoice", "Subcontracting Receipt"].includes(
-			this.frm.doc.doctype
-		)
-			? "Incoming"
-			: "Outgoing";
 		const dialog = new frappe.ui.Dialog({
 			title: __("Select Items for Quality Inspection"),
 			size: "large",
@@ -3231,7 +3218,6 @@ erpnext.TransactionController = class TransactionController extends erpnext.taxe
 						doctype: me.frm.doc.doctype,
 						docname: me.frm.doc.name,
 						items: selected_data,
-						inspection_type: inspection_type,
 					},
 					freeze: true,
 					callback: function (r) {
