@@ -1,9 +1,13 @@
 # Copyright (c) 2015, Frappe Technologies Pvt. Ltd. and Contributors
 # License: GNU General Public License v3. See license.txt
 
+import frappe
 from frappe.utils import today
 
 from erpnext.accounts.doctype.sales_invoice.test_sales_invoice import create_sales_invoice
+from erpnext.accounts.report.consolidated_accounts_payable.consolidated_accounts_payable import (
+	execute as execute_payable,
+)
 from erpnext.accounts.report.consolidated_accounts_receivable.consolidated_accounts_receivable import (
 	execute,
 )
@@ -51,6 +55,16 @@ class TestConsolidatedAccountsReceivable(ERPNextTestSuite, ConsolidatedReportMix
 		self.create_customer("_Test Consolidation Customer")
 		# the mixin would otherwise pass company=None, which Item Default rejects
 		self.create_item("_Test Consolidation Item", company=self.company_a)
+
+	def test_party_type_must_be_of_the_report_account_type(self):
+		# the Desk offers only the party types of the report's account type
+		for party_type in ("Item", "Supplier"):
+			with self.subTest(party_type=party_type):
+				self.assertRaises(
+					frappe.ValidationError, execute, self.filters(party_type=party_type, party=[])
+				)
+
+		self.assertRaises(frappe.ValidationError, execute_payable, self.filters(party=[]))
 
 	def test_rows_carry_the_company_they_came_from(self):
 		self.create_invoice(self.company_a, "_TUNA", 200)
