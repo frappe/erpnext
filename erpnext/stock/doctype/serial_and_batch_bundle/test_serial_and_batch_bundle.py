@@ -523,6 +523,370 @@ class TestSerialandBatchBundle(FrappeTestCase):
 
 		return item_code, serial_no_ids
 
+<<<<<<< HEAD
+=======
+	def test_transfer_saves_entry_rates_with_one_update_per_rate(self):
+		item_code = make_item(
+			"_Test Serial Grouped Rate Item",
+			{"has_serial_no": 1, "serial_no_series": "TEST-SER-GRR-.#####", "is_stock_item": 1},
+		).name
+		receipt = make_stock_entry(item_code=item_code, qty=5, rate=100, target="_Test Warehouse - _TC")
+		serial_nos = [
+			frappe.db.get_value("Serial No", name, "serial_no")
+			for name in get_serial_nos_from_bundle(receipt.items[0].serial_and_batch_bundle)
+		]
+
+		with patch.object(frappe.db, "sql", wraps=frappe.db.sql) as queries:
+			transfer = make_stock_entry(
+				item_code=item_code,
+				qty=5,
+				source="_Test Warehouse - _TC",
+				target="_Test Warehouse 1 - _TC",
+				serial_no=serial_nos,
+				use_serial_batch_fields=1,
+			)
+
+		rate_updates = [
+			query
+			for query in get_query_texts(queries)
+			if query.startswith("UPDATE `tabSerial and Batch Entry` SET `incoming_rate`")
+		]
+		self.assertEqual(len(rate_updates), 1)
+
+		for actual_qty in (-1, 1):
+			bundle = frappe.db.get_value(
+				"Stock Ledger Entry",
+				{"voucher_no": transfer.name, "actual_qty": actual_qty * 5, "is_cancelled": 0},
+				"serial_and_batch_bundle",
+			)
+			entries = frappe.get_all(
+				"Serial and Batch Entry",
+				filters={"parent": bundle},
+				fields=["incoming_rate", "stock_value_difference"],
+			)
+			self.assertEqual(len(entries), 5)
+			for entry in entries:
+				self.assertEqual(flt(entry.incoming_rate), 100)
+				self.assertEqual(flt(entry.stock_value_difference), 100 * actual_qty)
+
+	def test_auto_created_serial_bundle_is_inserted_once(self):
+		from erpnext.stock.doctype.purchase_receipt.test_purchase_receipt import make_purchase_receipt
+
+		item_code = make_item(
+			"_Test Serial Insert Once Item",
+			{"has_serial_no": 1, "serial_no_series": "TEST-SER-INO-.#####", "is_stock_item": 1},
+		).name
+
+		with patch.object(frappe.db, "sql", wraps=frappe.db.sql) as queries:
+			receipt = make_purchase_receipt(item_code=item_code, qty=5, rate=100)
+
+		entry_rewrites = [
+			query
+			for query in get_query_texts(queries)
+			if query.startswith("UPDATE `tabSerial and Batch Entry` SET `owner`")
+		]
+		self.assertEqual(len(entry_rewrites), 0)
+
+		bundle = frappe.db.get_value(
+			"Stock Ledger Entry", {"voucher_no": receipt.name, "is_cancelled": 0}, "serial_and_batch_bundle"
+		)
+		self.assertEqual(bundle, receipt.items[0].serial_and_batch_bundle)
+		self.assertEqual(frappe.db.get_value("Serial and Batch Bundle", bundle, "docstatus"), 1)
+		entries = frappe.get_all(
+			"Serial and Batch Entry",
+			filters={"parent": bundle},
+			fields=["docstatus", "incoming_rate", "stock_value_difference"],
+		)
+		self.assertEqual(len(entries), 5)
+		for entry in entries:
+			self.assertEqual(entry.docstatus, 1)
+			self.assertEqual(flt(entry.incoming_rate), 100)
+			self.assertEqual(flt(entry.stock_value_difference), 100)
+
+	@ERPNextTestSuite.change_settings(
+		"Stock Settings",
+		{
+			"use_serial_batch_fields": 1,
+			"auto_create_serial_and_batch_bundle_for_outward": 1,
+			"pick_serial_and_batch_based_on": "FIFO",
+		},
+	)
+	def test_auto_picked_batch_skips_batch_held_by_a_later_row(self):
+		item_code = make_item(
+			"_Test Batch Held By Later Row Item",
+			{
+				"has_batch_no": 1,
+				"create_new_batch": 1,
+				"batch_number_series": "TBHLR-.#####",
+				"is_stock_item": 1,
+			},
+		).name
+		warehouse = "_Test Warehouse - _TC"
+		first = make_stock_entry(item_code=item_code, qty=5, rate=100, target=warehouse)
+		second = make_stock_entry(item_code=item_code, qty=5, rate=100, target=warehouse)
+		first_batch = get_batch_from_bundle(first.items[0].serial_and_batch_bundle)
+		second_batch = get_batch_from_bundle(second.items[0].serial_and_batch_bundle)
+
+		delivery = frappe.new_doc("Delivery Note")
+		delivery.update({"company": "_Test Company", "customer": "_Test Customer"})
+		for batch_no in (None, first_batch):
+			delivery.append(
+				"items",
+				{
+					"item_code": item_code,
+					"warehouse": warehouse,
+					"qty": 5,
+					"rate": 150,
+					"use_serial_batch_fields": cint(bool(batch_no)),
+					"batch_no": batch_no,
+				},
+			)
+		delivery.insert()
+
+		with patch.object(frappe.db, "sql", wraps=frappe.db.sql) as queries:
+			delivery.submit()
+
+		self.assertFalse(
+			[query for query in get_query_texts(queries) if "IN (SELECT `serial_and_batch_bundle`" in query]
+		)
+		bundles = [
+			frappe.db.get_value(
+				"Stock Ledger Entry",
+				{"voucher_detail_no": row.name, "is_cancelled": 0},
+				"serial_and_batch_bundle",
+			)
+			for row in delivery.items
+		]
+		self.assertEqual([get_batch_from_bundle(bundle) for bundle in bundles], [second_batch, first_batch])
+
+	def test_cancel_marks_bundle_entries_cancelled_by_parent(self):
+		item_code = make_item(
+			"_Test Serial Cancel By Parent Item",
+			{"has_serial_no": 1, "serial_no_series": "TEST-SER-CNP-.#####", "is_stock_item": 1},
+		).name
+		receipt = make_stock_entry(item_code=item_code, qty=3, rate=100, target="_Test Warehouse - _TC")
+		bundle = receipt.items[0].serial_and_batch_bundle
+
+		with patch.object(frappe.db, "sql", wraps=frappe.db.sql) as queries:
+			receipt.cancel()
+
+		entry_updates = [
+			query
+			for query in get_query_texts(queries)
+			if query.startswith("UPDATE `tabSerial and Batch Entry`")
+		]
+		self.assertTrue(entry_updates)
+		for query in entry_updates:
+			self.assertNotIn("`voucher_no`=", query)
+
+		self.assertEqual(frappe.db.get_value("Serial and Batch Bundle", bundle, "is_cancelled"), 1)
+		self.assertEqual(
+			frappe.get_all("Serial and Batch Entry", filters={"parent": bundle}, pluck="is_cancelled"),
+			[1, 1, 1],
+		)
+
+	def test_bundle_submit_updates_entries_in_one_query(self):
+		item_code = make_item(
+			"_Test Serial Submit Update Item",
+			{"has_serial_no": 1, "serial_no_series": "TEST-SER-SUB-.#####", "is_stock_item": 1},
+		).name
+		receipt = make_stock_entry(item_code=item_code, qty=5, rate=100, target="_Test Warehouse - _TC")
+		serial_nos = [
+			frappe.db.get_value("Serial No", name, "serial_no")
+			for name in get_serial_nos_from_bundle(receipt.items[0].serial_and_batch_bundle)
+		]
+
+		with patch.object(frappe.db, "sql", wraps=frappe.db.sql) as queries:
+			transfer = make_stock_entry(
+				item_code=item_code,
+				qty=5,
+				source="_Test Warehouse - _TC",
+				target="_Test Warehouse 1 - _TC",
+				serial_no=serial_nos,
+				use_serial_batch_fields=1,
+			)
+
+		row_by_row_writes = [
+			query
+			for query in get_query_texts(queries)
+			if query.startswith(
+				("UPDATE `tabSerial and Batch Entry` SET `owner`", "DELETE FROM `tabSerial and Batch Entry`")
+			)
+		]
+		self.assertEqual(len(row_by_row_writes), 0)
+
+		bundle = frappe.db.get_value(
+			"Stock Ledger Entry",
+			{"voucher_no": transfer.name, "actual_qty": -5, "is_cancelled": 0},
+			"serial_and_batch_bundle",
+		)
+		entries = frappe.get_all(
+			"Serial and Batch Entry",
+			filters={"parent": bundle},
+			fields=["docstatus", "incoming_rate", "stock_value_difference"],
+		)
+		self.assertEqual(len(entries), 5)
+		for entry in entries:
+			self.assertEqual(entry.docstatus, 1)
+			self.assertEqual(flt(entry.incoming_rate), 100)
+			self.assertEqual(flt(entry.stock_value_difference), -100)
+
+	def test_batch_quantity_queries_list_each_batch_once(self):
+		item_code = make_item(
+			"_Test Serial Batch Quantity Query Item",
+			{
+				"has_serial_no": 1,
+				"serial_no_series": "TEST-SBQ-SER-.#####",
+				"has_batch_no": 1,
+				"create_new_batch": 1,
+				"batch_number_series": "TEST-SBQ-BAT-.#####",
+				"is_stock_item": 1,
+			},
+		).name
+		receipt = make_stock_entry(item_code=item_code, qty=5, rate=100, target="_Test Warehouse - _TC")
+		batch_no = get_batch_from_bundle(receipt.items[0].serial_and_batch_bundle)
+		serial_nos = [
+			frappe.db.get_value("Serial No", name, "serial_no")
+			for name in get_serial_nos_from_bundle(receipt.items[0].serial_and_batch_bundle)
+		]
+		issue = make_stock_entry(
+			item_code=item_code,
+			qty=5,
+			source="_Test Warehouse - _TC",
+			serial_no=serial_nos,
+			batch_no=batch_no,
+			use_serial_batch_fields=1,
+		)
+		bundle = frappe.get_doc(
+			"Serial and Batch Bundle",
+			frappe.db.get_value(
+				"Stock Ledger Entry", {"voucher_no": issue.name, "is_cancelled": 0}, "serial_and_batch_bundle"
+			),
+		)
+		self.assertEqual([d.batch_no for d in bundle.entries], [batch_no] * 5)
+
+		with patch.object(frappe.db, "sql", wraps=frappe.db.sql) as queries:
+			BundleBatchStock(bundle).validate_future_batch_quantity()
+
+		batch_counts = [
+			list(call.args[1].values()).count(batch_no)
+			for call in queries.call_args_list
+			if len(call.args) > 1 and isinstance(call.args[1], dict) and batch_no in call.args[1].values()
+		]
+		self.assertEqual(batch_counts, [1, 1, 1, 1])
+
+	def test_saving_draft_bundle_keeps_changed_and_removed_entries(self):
+		item_code = make_item(
+			"_Test Batch Draft Update Item",
+			{
+				"has_batch_no": 1,
+				"create_new_batch": 1,
+				"batch_number_series": "TST-BDU-.#####",
+				"is_stock_item": 1,
+			},
+		).name
+		batches = frappe._dict()
+		for batch_id, qty in (("TST-BDU-A", 2), ("TST-BDU-B", 3), ("TST-BDU-C", 4)):
+			if not frappe.db.exists("Batch", {"item": item_code, "batch_id": batch_id}):
+				frappe.get_doc(
+					{"doctype": "Batch", "batch_id": batch_id, "item": item_code, "company": "_Test Company"}
+				).insert(ignore_permissions=True)
+			batches[frappe.db.get_value("Batch", {"item": item_code, "batch_id": batch_id}, "name")] = qty
+
+		bundle = make_serial_batch_bundle(
+			{
+				"item_code": item_code,
+				"warehouse": "_Test Warehouse - _TC",
+				"voucher_type": "Stock Entry",
+				"qty": 9,
+				"batches": batches,
+				"type_of_transaction": "Inward",
+				"do_not_submit": True,
+			}
+		)
+
+		bundle = frappe.get_doc("Serial and Batch Bundle", bundle.name)
+		bundle.entries[0].qty = 5
+		bundle.save()
+		saved_qty = frappe.get_all("Serial and Batch Entry", filters={"parent": bundle.name}, pluck="qty")
+		self.assertEqual(sorted(saved_qty), [3, 4, 5])
+
+		bundle.remove(bundle.entries[1])
+		bundle.save()
+		saved_qty = frappe.get_all("Serial and Batch Entry", filters={"parent": bundle.name}, pluck="qty")
+		self.assertEqual(sorted(saved_qty), [4, 5])
+
+	def test_bundle_entries_are_inserted_in_one_query(self):
+		item_code = make_item(
+			"_Test Serial Bulk Insert Item",
+			{"has_serial_no": 1, "serial_no_series": "TEST-SER-BLK-.#####", "is_stock_item": 1},
+		).name
+
+		with patch.object(frappe.db, "bulk_insert", wraps=frappe.db.bulk_insert) as bulk_insert:
+			receipt = make_stock_entry(item_code=item_code, qty=5, rate=100, target="_Test Warehouse - _TC")
+
+		entry_inserts = [
+			call for call in bulk_insert.call_args_list if call.args[0] == "Serial and Batch Entry"
+		]
+		self.assertEqual([len(call.args[2]) for call in entry_inserts], [5])
+
+		bundle = receipt.items[0].serial_and_batch_bundle
+		entries = frappe.get_all(
+			"Serial and Batch Entry",
+			filters={"parent": bundle},
+			fields=["serial_no", "qty", "idx", "parenttype", "parentfield", "docstatus", "incoming_rate"],
+			order_by="idx",
+		)
+		self.assertEqual(len(entries), 5)
+		self.assertEqual(len({entry.serial_no for entry in entries}), 5)
+		self.assertEqual([entry.idx for entry in entries], [1, 2, 3, 4, 5])
+		for entry in entries:
+			self.assertEqual(entry.qty, 1)
+			self.assertEqual(entry.parenttype, "Serial and Batch Bundle")
+			self.assertEqual(entry.parentfield, "entries")
+			self.assertEqual(entry.docstatus, 1)
+			self.assertEqual(flt(entry.incoming_rate), 100)
+
+	def test_entry_added_to_saved_draft_bundle_is_inserted(self):
+		item_code = make_item(
+			"_Test Batch Draft Add Item",
+			{
+				"has_batch_no": 1,
+				"create_new_batch": 1,
+				"batch_number_series": "TST-BDA-.#####",
+				"is_stock_item": 1,
+			},
+		).name
+		batches = []
+		for batch_id in ("TST-BDA-A", "TST-BDA-B"):
+			if not frappe.db.exists("Batch", {"item": item_code, "batch_id": batch_id}):
+				frappe.get_doc(
+					{"doctype": "Batch", "batch_id": batch_id, "item": item_code, "company": "_Test Company"}
+				).insert(ignore_permissions=True)
+			batches.append(frappe.db.get_value("Batch", {"item": item_code, "batch_id": batch_id}, "name"))
+
+		bundle = make_serial_batch_bundle(
+			{
+				"item_code": item_code,
+				"warehouse": "_Test Warehouse - _TC",
+				"voucher_type": "Stock Entry",
+				"qty": 2,
+				"batches": frappe._dict({batches[0]: 2}),
+				"type_of_transaction": "Inward",
+				"do_not_submit": True,
+			}
+		)
+
+		bundle = frappe.get_doc("Serial and Batch Bundle", bundle.name)
+		bundle.append("entries", {"batch_no": batches[1], "qty": 3})
+		bundle.save()
+
+		saved = frappe.get_all(
+			"Serial and Batch Entry", filters={"parent": bundle.name}, fields=["batch_no", "qty"]
+		)
+		self.assertEqual({row.batch_no: row.qty for row in saved}, {batches[0]: 2, batches[1]: 3})
+
+>>>>>>> 7900cf7 (test(stock): count the batch walk's queries directly)
 	def test_repost_values_serial_without_later_inward_on_same_posting_datetime(self):
 		item_code = make_item(
 			"_Test Serial Same Posting Datetime Item",
