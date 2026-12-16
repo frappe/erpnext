@@ -299,11 +299,9 @@ def validate_loyalty_points(ref_doc, points_to_redeem, ignore_permissions=False)
 			frappe.has_permission("Customer", doc=ref_doc.customer, throw=True)
 
 		program = frappe.get_cached_doc("Loyalty Program", loyalty_program)
-		balance = get_loyalty_details(ref_doc.customer, loyalty_program, posting_date, ref_doc.company)
-
-		lots = get_open_lots(ref_doc.customer, loyalty_program, ref_doc.company, posting_date)
-		# the balance of a past date can hold points that a later invoice has already spent
-		available_points = min(flt(balance.get("loyalty_points")), sum(lot.available_points for lot in lots))
+		available_points = get_redeemable_points(
+			ref_doc.customer, loyalty_program, ref_doc.company, posting_date
+		)
 		if points_to_redeem > available_points:
 			frappe.throw(_("You don't have enough Loyalty Points to redeem"))
 
@@ -331,6 +329,14 @@ def validate_loyalty_points(ref_doc, points_to_redeem, ignore_permissions=False)
 
 		elif ref_doc.doctype == "Sales Order":
 			return loyalty_amount
+
+
+def get_redeemable_points(customer, loyalty_program, company, date) -> float:
+	"""Locks the open lots until the transaction ends."""
+	balance = get_loyalty_details(customer, loyalty_program, date, company)
+	lots = get_open_lots(customer, loyalty_program, company, date)
+	# the balance of a past date can hold points that a later invoice has already spent
+	return min(flt(balance.get("loyalty_points")), sum(lot.available_points for lot in lots))
 
 
 def validate_points_not_held_by_orders(ref_doc, points_to_redeem, available_points, own_orders):

@@ -1991,6 +1991,44 @@ class TestPaymentRequest(ERPNextTestSuite):
 			mute_email=1,
 		)
 
+	def test_points_held_by_orders_are_taken_from_the_points_left_in_lots(self):
+		customer = make_customer_with_loyalty_points()
+		points = cint(
+			get_loyalty_details(customer, "Test Single Loyalty", company="_Test Company").get(
+				"loyalty_points"
+			)
+		)
+		# a future invoice spends the lots but not today's balance
+		later_sale = create_sales_invoice(
+			customer=customer,
+			qty=1,
+			rate=100000,
+			posting_date=add_days(nowdate(), 5),
+			set_posting_time=1,
+			do_not_save=True,
+		)
+		later_sale.redeem_loyalty_points = 1
+		later_sale.loyalty_points = points - 40
+		later_sale.insert().submit()
+
+		make_payment_request(
+			dt="Sales Order",
+			dn=make_shopping_cart_order(customer).name,
+			loyalty_points=30,
+			mute_email=1,
+			submit_doc=1,
+		)
+
+		self.assertRaisesRegex(
+			frappe.ValidationError,
+			"Only 10 Loyalty Points",
+			make_payment_request,
+			dt="Sales Order",
+			dn=make_shopping_cart_order(customer).name,
+			loyalty_points=20,
+			mute_email=1,
+		)
+
 	def test_later_payment_request_replaces_the_points_on_the_order(self):
 		customer = make_customer_with_loyalty_points()
 		so = make_shopping_cart_order(customer, 1000)
