@@ -62,3 +62,18 @@ class TestQualityControlLot(ERPNextTestSuite):
 		lot = make_quality_control_lot(rejected_qty=10)
 		self.assertEqual(lot.status, "Rejected")
 		self.assertEqual(lot.pending_qty, 0)
+
+	def test_quantities_stay_within_what_backs_them(self):
+		self.assertRaises(frappe.ValidationError, make_quality_control_lot, decided_qty=11)
+		self.assertRaises(frappe.ValidationError, make_quality_control_lot, accepted_qty=5, decided_qty=4)
+		self.assertRaises(
+			frappe.ValidationError, make_quality_control_lot, accepted_qty=5, rejected_qty=2, decided_qty=6
+		)
+
+		lot = make_quality_control_lot(rejected_qty=4)
+		lot.returned_qty = 3
+		lot.disposed_qty = 1
+		lot.save()
+
+		lot.disposed_qty = 2
+		self.assertRaises(frappe.ValidationError, lot.save)
