@@ -14,20 +14,7 @@ from frappe import _
 from frappe.utils import cint, flt, get_link_to_form
 
 from erpnext.stock.services.quality_quarantine import stamp_tracking_on_outward_row
-
-
-def get_release_warehouse(quality_warehouse):
-	"""The store warehouse to release accepted stock into.
-
-	Resolved by reverse lookup: the warehouse whose quality_warehouse points at
-	this Quality Control warehouse. Ambiguous (several stores sharing one Quality
-	Control warehouse) resolves to None — the user releases manually and picks the
-	target.
-	"""
-	stores = frappe.get_all(
-		"Warehouse", filters={"quality_warehouse": quality_warehouse, "disabled": 0}, pluck="name"
-	)
-	return stores[0] if len(stores) == 1 else None
+from erpnext.stock.services.quality_warehouse import get_store_warehouse
 
 
 def process_inspection_result(doc, method=None):
@@ -80,7 +67,7 @@ def process_inspection_result(doc, method=None):
 		# manually created Quality Control Release
 		return
 
-	release_warehouse = get_release_warehouse(lot.quality_warehouse)
+	release_warehouse = get_store_warehouse(lot.quality_warehouse)
 	if not release_warehouse:
 		frappe.msgprint(
 			_(
@@ -277,7 +264,7 @@ def get_release_prefill_for_lot(lot_name: str, release_warehouse: str | None = N
 		"stock_uom": stock_uom,
 		"conversion_factor": 1,
 		"s_warehouse": lot.quality_warehouse,
-		"t_warehouse": release_warehouse or get_release_warehouse(lot.quality_warehouse),
+		"t_warehouse": release_warehouse or get_store_warehouse(lot.quality_warehouse),
 	}
 	stamp_tracking_on_outward_row(
 		row,
