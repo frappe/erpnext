@@ -83,10 +83,10 @@ class QualityControlReleaseStockEntry(MaterialTransferStockEntry):
 			self._validate_row_batch(row, lot)
 			if is_rejected_warehouse(row.t_warehouse):
 				self._validate_row_serials(row, lot, rejected_serials, verdict="Rejected")
-				disposal_qty += flt(row.transfer_qty or row.qty)
+				disposal_qty += self.get_stock_qty(row)
 			else:
 				self._validate_row_serials(row, lot, accepted_serials, verdict="Accepted")
-				release_qty += flt(row.transfer_qty or row.qty)
+				release_qty += self.get_stock_qty(row)
 
 		# inspections may decide the lot in parts: only the accepted-and-not-yet-
 		# released quantity may leave — never undecided stock that merely shares
@@ -307,9 +307,9 @@ class QualityControlReleaseStockEntry(MaterialTransferStockEntry):
 		released = disposed = 0.0
 		for row in doc.items:
 			if is_rejected_warehouse(row.t_warehouse):
-				disposed += flt(row.transfer_qty or row.qty)
+				disposed += self.get_stock_qty(row)
 			else:
-				released += flt(row.transfer_qty or row.qty)
+				released += self.get_stock_qty(row)
 		lot.accepted_qty = flt(lot.accepted_qty) + direction * released
 		lot.disposed_qty = flt(lot.disposed_qty) + direction * disposed
 		lot.flags.ignore_permissions = True
