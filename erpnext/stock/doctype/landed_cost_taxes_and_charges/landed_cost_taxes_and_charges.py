@@ -20,6 +20,7 @@ class LandedCostTaxesandCharges(Document):
 		description: DF.SmallText
 		exchange_rate: DF.Float
 		expense_account: DF.Link | None
+		has_carried_cost: DF.Check
 		has_corrective_cost: DF.Check
 		has_operating_cost: DF.Check
 		item_row: DF.Data | None
@@ -29,6 +30,8 @@ class LandedCostTaxesandCharges(Document):
 		parentfield: DF.Data
 		parenttype: DF.Data
 		qty: DF.Float
+		subcontracting_order_cost: DF.Data | None
+		work_order: DF.Link | None
 	# end: auto-generated types
 
 	pass

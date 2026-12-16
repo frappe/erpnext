@@ -3,7 +3,6 @@ from html import unescape
 from urllib.parse import urlsplit
 
 import frappe
-import requests
 from frappe import _
 from frappe.core.doctype.file.utils import get_safe_file_name
 from frappe.utils import escape_html
@@ -97,6 +96,8 @@ def is_local_file_url(file_url: str | None) -> bool:
 
 
 def fetch_genericode_from_url(url: str) -> bytes:
+	import requests
+
 	response = requests.get(url, timeout=GENERICODE_FETCH_TIMEOUT)
 	response.raise_for_status()
 	return response.content

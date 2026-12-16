@@ -7,6 +7,7 @@ from frappe.defaults import get_user_default
 from frappe.utils import cint
 
 import erpnext.accounts.utils
+from erpnext.accounts.default_accounts import get_purposes
 from erpnext.stock.doctype.price_list.price_list import is_price_list_enabled
 
 BOOT_COMPANY_FIELDS = (
@@ -61,6 +62,9 @@ def boot_session(bootinfo):
 		bootinfo.sysdefaults.pick_serial_and_batch_based_on = frappe.get_single_value(
 			"Stock Settings", "pick_serial_and_batch_based_on"
 		)
+		bootinfo.sysdefaults.enable_operations_and_job_cards = cint(
+			frappe.get_single_value("Manufacturing Settings", "enable_operations_and_job_cards")
+		)
 
 		remove_disabled_price_list_defaults(bootinfo)
 
@@ -108,6 +112,13 @@ def get_readable_company_defaults():
 		return {}
 
 	companies = frappe.get_list("Company", fields=list(READABLE_COMPANY_FIELDS), limit_page_length=0)
+	purposes = get_purposes()
+	for company in companies:
+		company_doc = frappe.get_cached_doc("Company", company.name)
+		company.default_accounts = {
+			purpose: account for purpose in purposes if (account := company_doc.get_default_account(purpose))
+		}
+
 	return {company.name: company for company in companies}
 
 

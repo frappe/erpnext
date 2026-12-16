@@ -67,9 +67,9 @@ erpnext.PointOfSale.Payment = class {
 				}
 				this.hide();
 			},
-		});
-		me.addl_dlg.$wrapper.on("hide.bs.modal", function () {
-			me.addl_dlg.complete_order = false;
+			on_hide() {
+				me.addl_dlg.complete_order = false;
+			},
 		});
 		me.add_btn_field_click_listener();
 		me.set_value_on_dialog_fields();

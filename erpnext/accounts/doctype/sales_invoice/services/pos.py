@@ -7,6 +7,7 @@ import frappe
 from frappe import _
 from frappe.utils import cint, cstr, flt, get_datetime, get_link_to_form, getdate, strip_html
 
+from erpnext.accounts.default_accounts import CASH, get_default_account
 from erpnext.accounts.doctype.mode_of_payment.mode_of_payment import validate_enabled_mode_of_payment
 
 
@@ -38,9 +39,7 @@ class POSService:
 	def _set_default_change_amount_account(self) -> None:
 		doc = self.doc
 		if not doc.account_for_change_amount:
-			doc.account_for_change_amount = frappe.get_cached_value(
-				"Company", doc.company, "default_cash_account"
-			)
+			doc.account_for_change_amount = get_default_account(doc.company, CASH)
 
 	def _ensure_pos_profile(self) -> bool:
 		"""Auto-pick a POS Profile for the company; return False if none could be found."""
@@ -89,6 +88,7 @@ class POSService:
 
 	def _copy_pos_profile_fields(self, pos, for_validate: bool) -> None:
 		doc = self.doc
+		previous_currency = doc.currency
 		for fieldname in (
 			"currency",
 			"letter_head",
@@ -103,6 +103,8 @@ class POSService:
 		):
 			if (not for_validate) or (for_validate and not doc.get(fieldname)):
 				doc.set(fieldname, pos.get(fieldname))
+		if doc.currency != previous_currency:
+			doc.conversion_rate = 0
 
 	def _set_selling_price_list(self, pos) -> None:
 		doc = self.doc
@@ -394,6 +396,16 @@ class POSService:
 		for entry in self.doc.payments:
 			if entry.amount > 0:
 				frappe.throw(_("Row #{0} (Payment Table): Amount must be negative").format(entry.idx))
+
+
+def check_mode_of_payment_permission(mode_of_payment: str) -> None:
+	if not frappe.get_list("Mode of Payment", filters={"name": mode_of_payment}, pluck="name", limit=1):
+		frappe.throw(
+			_("You do not have permission to select Mode of Payment {0}").format(
+				frappe.bold(mode_of_payment)
+			),
+			frappe.PermissionError,
+		)
 
 
 def get_bank_cash_account(mode_of_payment: str, company: str) -> dict:

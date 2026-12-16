@@ -9,6 +9,7 @@ Purchase Receipt owns the shared buying billing logic.
 
 import frappe
 from frappe import _
+from frappe.query_builder import Case
 from frappe.query_builder.functions import CombineDatetime
 from frappe.utils import flt
 from pypika import functions as fn
@@ -34,6 +35,20 @@ class BillingStatusService:
 		for pr in set(updated_pr):
 			pr_doc = doc if (pr == doc.name) else frappe.get_lazy_doc("Purchase Receipt", pr)
 			update_billing_percentage(pr_doc, update_modified=update_modified)
+
+		self.update_landed_cost_of_returned_receipt(update_modified)
+
+	def update_landed_cost_of_returned_receipt(self, update_modified: bool) -> None:
+		if not self.doc.is_return or not is_billed_by_qty():
+			return
+
+		for pr in get_returned_receipts_with_invoice_debit_notes([self.doc.name]):
+			update_billing_percentage(
+				frappe.get_lazy_doc("Purchase Receipt", pr),
+				update_modified=update_modified,
+				adjust_incoming_rate=True,
+				is_refresh=True,
+			)
 
 
 def update_billed_amount_based_on_po(po_details: list, update_modified: bool = True, pr_doc=None) -> list:
@@ -546,6 +561,7 @@ def get_billed_qty_amount_against_purchase_receipt(pr_names: list) -> dict:
 
 	parent_table = frappe.qb.DocType("Purchase Invoice")
 	table = frappe.qb.DocType("Purchase Invoice Item")
+	is_debit_note = is_invoice_debit_note(parent_table, table)
 	query = (
 		frappe.qb.from_(parent_table)
 		.inner_join(table)
@@ -553,7 +569,8 @@ def get_billed_qty_amount_against_purchase_receipt(pr_names: list) -> dict:
 		.select(
 			table.pr_detail,
 			fn.Sum(table.base_net_amount).as_("amount"),
-			fn.Sum(table.qty).as_("qty"),
+			fn.Sum(Case().when(is_debit_note, 0).else_(table.qty)).as_("qty"),
+			fn.Sum(Case().when(is_debit_note, -table.qty).else_(0)).as_("debit_note_qty"),
 		)
 		.where(
 			(table.pr_detail.isin(pr_names))
@@ -564,19 +581,93 @@ def get_billed_qty_amount_against_purchase_receipt(pr_names: list) -> dict:
 	)
 	invoice_data = query.run(as_dict=1)
 
-	if not invoice_data:
-		return frappe._dict()
-
-	billed_qty_amt = frappe._dict()
-
-	for row in invoice_data:
-		if row.pr_detail not in billed_qty_amt:
-			billed_qty_amt[row.pr_detail] = {"amount": 0, "qty": 0}
-
-		billed_qty_amt[row.pr_detail]["amount"] += flt(row.amount)
-		billed_qty_amt[row.pr_detail]["qty"] += flt(row.qty)
+	billed_qty_amt = frappe._dict(
+		(row.pr_detail, {"amount": flt(row.amount), "qty": flt(row.qty)}) for row in invoice_data
+	)
+	debit_note_qty = {row.pr_detail: flt(row.debit_note_qty) for row in invoice_data if row.debit_note_qty}
+	if debit_note_qty:
+		returned_qty = get_returned_qty_left_for_invoice_debit_notes(list(debit_note_qty))
+		for pr_detail, qty in debit_note_qty.items():
+			billed = billed_qty_amt[pr_detail]
+			billed["qty"] -= min(qty, flt(returned_qty.get(pr_detail)))
+			# drop float residue, keep every other qty exact
+			if not flt(billed["qty"], 9):
+				billed["qty"] = 0
 
 	return billed_qty_amt
+
+
+def is_invoice_debit_note(invoice, invoice_item):
+	return (
+		(invoice.is_return == 1)
+		& (invoice.update_stock == 0)
+		& invoice_item.purchase_invoice_item.isnotnull()
+		& (invoice_item.purchase_invoice_item != "")
+	)
+
+
+def get_returned_receipts_with_invoice_debit_notes(return_receipts: list | set) -> list:
+	if not return_receipts:
+		return []
+
+	receipt = frappe.qb.DocType("Purchase Receipt")
+	return_item = frappe.qb.DocType("Purchase Receipt Item")
+	invoice = frappe.qb.DocType("Purchase Invoice")
+	invoice_item = frappe.qb.DocType("Purchase Invoice Item")
+	return (
+		frappe.qb.from_(receipt)
+		.inner_join(return_item)
+		.on(return_item.parent == receipt.name)
+		.inner_join(invoice_item)
+		.on(invoice_item.pr_detail == return_item.purchase_receipt_item)
+		.inner_join(invoice)
+		.on(invoice.name == invoice_item.parent)
+		.select(receipt.return_against)
+		.distinct()
+		.where(
+			(receipt.name.isin(list(return_receipts)))
+			& (receipt.is_return == 1)
+			& (return_item.purchase_receipt_item != "")
+			& (invoice_item.docstatus == 1)
+			& is_invoice_debit_note(invoice, invoice_item)
+		)
+		.run(pluck=True)
+	)
+
+
+def get_returned_qty_left_for_invoice_debit_notes(pr_names: list) -> dict:
+	receipt = frappe.qb.DocType("Purchase Receipt")
+	return_item = frappe.qb.DocType("Purchase Receipt Item")
+	receipt_item = frappe.qb.DocType("Purchase Receipt Item").as_("receipt_item")
+	invoice_item = frappe.qb.DocType("Purchase Invoice Item")
+	billed_on_returns = frappe._dict(
+		frappe.qb.from_(invoice_item)
+		.inner_join(return_item)
+		.on(return_item.name == invoice_item.pr_detail)
+		.inner_join(receipt)
+		.on(receipt.name == return_item.parent)
+		.inner_join(receipt_item)
+		.on(receipt_item.name == return_item.purchase_receipt_item)
+		.select(
+			return_item.purchase_receipt_item,
+			fn.Sum(fn.Abs(invoice_item.qty) * invoice_item.conversion_factor)
+			/ receipt_item.conversion_factor,
+		)
+		.where(
+			(return_item.purchase_receipt_item.isin(pr_names))
+			& (receipt.is_return == 1)
+			& (receipt.docstatus == 1)
+			& (return_item.return_qty_from_rejected_warehouse == 0)
+			& (invoice_item.docstatus == 1)
+		)
+		.groupby(return_item.purchase_receipt_item, receipt_item.conversion_factor)
+		.run()
+	)
+
+	return {
+		pr_detail: max(flt(qty) - flt(billed_on_returns.get(pr_detail)), 0)
+		for pr_detail, qty in get_item_wise_returned_qty(pr_names).items()
+	}
 
 
 def adjust_incoming_rate_for_pr(doc) -> None:
@@ -590,22 +681,45 @@ def adjust_incoming_rate_for_pr(doc) -> None:
 
 	doc.repost_future_sle_and_gle(force=True)
 
+	if doc.get("subcontracting_receipt"):
+		adjust_incoming_rate_for_scr(frappe.get_doc("Subcontracting Receipt", doc.subcontracting_receipt))
+
+
+def adjust_incoming_rate_for_scr(scr) -> None:
+	"""Revalue the finished goods with the service's Amount Difference with Purchase Invoice."""
+	scr.calculate_items_qty_and_amount()
+	scr.db_update()
+	for item in scr.items:
+		item.db_update()
+
+	scr.repost_future_sle_and_gle(force=True)
+
 
 def get_item_wise_returned_qty(items: list) -> dict:
+	"""Qty returned per Purchase Receipt Item, in the receipt row's UOM."""
+	if not items:
+		return frappe._dict()
+
+	receipt = frappe.qb.DocType("Purchase Receipt")
+	return_item = frappe.qb.DocType("Purchase Receipt Item")
+	receipt_item = frappe.qb.DocType("Purchase Receipt Item").as_("receipt_item")
+
 	return frappe._dict(
-		frappe.get_all(
-			"Purchase Receipt",
-			fields=[
-				"`tabPurchase Receipt Item`.purchase_receipt_item",
-				{"SUM": [{"ABS": "`tabPurchase Receipt Item`.qty"}], "as": "qty"},
-			],
-			filters=[
-				["Purchase Receipt", "docstatus", "=", 1],
-				["Purchase Receipt", "is_return", "=", 1],
-				["Purchase Receipt Item", "purchase_receipt_item", "in", items],
-				["Purchase Receipt Item", "return_qty_from_rejected_warehouse", "=", 0],
-			],
-			group_by="`tabPurchase Receipt Item`.purchase_receipt_item",
-			as_list=1,
+		frappe.qb.from_(return_item)
+		.inner_join(receipt)
+		.on(receipt.name == return_item.parent)
+		.inner_join(receipt_item)
+		.on(receipt_item.name == return_item.purchase_receipt_item)
+		.select(
+			return_item.purchase_receipt_item,
+			fn.Sum(fn.Abs(return_item.qty) * return_item.conversion_factor) / receipt_item.conversion_factor,
 		)
+		.where(
+			(receipt.docstatus == 1)
+			& (receipt.is_return == 1)
+			& (return_item.purchase_receipt_item.isin(items))
+			& (return_item.return_qty_from_rejected_warehouse == 0)
+		)
+		.groupby(return_item.purchase_receipt_item, receipt_item.conversion_factor)
+		.run()
 	)

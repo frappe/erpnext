@@ -18,6 +18,8 @@ class TimesheetBillingService:
 
 	def validate_time_sheets_are_submitted(self) -> None:
 		listed = set()
+		time_logs = self.get_linked_records("Timesheet Detail", "timesheet_detail", ["sales_invoice"])
+		timesheets = self.get_linked_records("Timesheet", "time_sheet", ["status", "customer"])
 		for data in self.doc.timesheets:
 			if data.timesheet_detail in listed:
 				frappe.throw(
@@ -28,9 +30,7 @@ class TimesheetBillingService:
 
 			if data.time_sheet and data.timesheet_detail:
 				listed.add(data.timesheet_detail)
-				if sales_invoice := frappe.db.get_value(
-					"Timesheet Detail", data.timesheet_detail, "sales_invoice"
-				):
+				if sales_invoice := time_logs.get(data.timesheet_detail, {}).get("sales_invoice"):
 					frappe.throw(
 						_("Row {0}: Sales Invoice {1} is already created for {2}").format(
 							data.idx, frappe.bold(sales_invoice), frappe.bold(data.time_sheet)
@@ -38,11 +38,28 @@ class TimesheetBillingService:
 					)
 
 			if data.time_sheet:
-				status = frappe.db.get_value("Timesheet", data.time_sheet, "status")
+				timesheet = timesheets[data.time_sheet]
+				status, customer = timesheet.status, timesheet.customer
 				if status not in ["Submitted", "Payslip", "Partially Billed", "Billed"]:
 					frappe.throw(
 						_("Timesheet {0} cannot be invoiced in its current state").format(data.time_sheet)
 					)
+				if customer and customer != self.doc.customer:
+					frappe.throw(
+						_("Row {0}: Timesheet {1} belongs to Customer {2}").format(
+							data.idx, frappe.bold(data.time_sheet), frappe.bold(customer)
+						)
+					)
+
+	def get_linked_records(self, doctype: str, fieldname: str, fields: list) -> dict:
+		names = list({d.get(fieldname) for d in self.doc.timesheets if d.get(fieldname)})
+		if not names:
+			return {}
+
+		return {
+			d.name: d
+			for d in frappe.get_all(doctype, filters={"name": ["in", names]}, fields=["name", *fields])
+		}
 
 	def update_time_sheet(self, sales_invoice: str | None) -> None:
 		for d in self.doc.timesheets:
@@ -135,7 +152,7 @@ class TimesheetBillingService:
 		doc = self.doc
 		doc.set("timesheets", [])
 		if doc.project:
-			for data in get_projectwise_timesheet_data(doc.project):
+			for data in get_projectwise_timesheet_data(doc.project, customer=doc.customer):
 				doc.append("timesheets", self.get_timesheet_row(data))
 			self.calculate_billing_amount_for_timesheet()
 

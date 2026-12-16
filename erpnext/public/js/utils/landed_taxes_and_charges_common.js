@@ -47,6 +47,7 @@ erpnext.landed_cost_taxes_and_charges = {
 					frm.set_df_property(row.parentfield, "hidden", 0, frm.docname, "exchange_rate", cdn);
 					frappe.call({
 						method: "erpnext.accounts.doctype.journal_entry.journal_entry.get_exchange_rate",
+						type: "GET",
 						args: {
 							posting_date: frm.doc.posting_date,
 							account: row.expense_account,

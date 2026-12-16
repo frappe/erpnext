@@ -8,6 +8,7 @@ from frappe.utils import cint, flt, get_datetime, getdate, now_datetime
 from pypika.terms import ExistsCriterion
 
 from erpnext.manufacturing.doctype.job_card.job_card import get_workstation_minutes
+from erpnext.manufacturing.doctype.work_order.work_order import get_process_manufacturing_boms
 from erpnext.manufacturing.doctype.workstation.workstation import (
 	get_status_color,
 	get_time_logs,
@@ -83,6 +84,7 @@ WORK_ORDER_FIELDS = [
 	"planned_start_date",
 	"sales_order",
 	"bom_no",
+	"track_semi_finished_goods",
 ]
 
 
@@ -405,7 +407,9 @@ def _enrich_work_orders(work_orders: list[dict]) -> None:
 	wo_names = [row.name for row in work_orders]
 	jc_counts = _get_job_card_status_counts(wo_names)
 	workstation_map = _get_current_workstation_map(wo_names)
+	process_boms = get_process_manufacturing_boms([row.bom_no for row in work_orders])
 	for row in work_orders:
+		row.runs_in_plant_builder = bool(row.track_semi_finished_goods) and row.bom_no in process_boms
 		row.item_image = (
 			frappe.get_cached_value("Item", row.production_item, "image") if row.production_item else None
 		)
@@ -562,11 +566,9 @@ def _fetch_job_cards(filters, mode):
 	In work_order mode the whole routing is shown (incl. completed/submitted job cards), ordered
 	by the operation sequence so the operator reads them in manufacturing order.
 	"""
-	order_by = (
-		"sequence_id asc, expected_start_date, expected_end_date"
-		if mode == "work_order"
-		else "expected_start_date, expected_end_date"
-	)
+	order_by = "expected_start_date asc nulls first, expected_end_date asc nulls first"
+	if mode == "work_order":
+		order_by = f"sequence_id asc, {order_by}"
 	# Drafts are the operator's working set; submitted "To Manufacture" cards are also kept so
 	# the station shows what still needs a Manufacture Stock Entry (its own section, client-side).
 	# This must be part of the query, not a post-filter: a busy workstation's history would

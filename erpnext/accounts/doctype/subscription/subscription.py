@@ -7,6 +7,7 @@ from datetime import date
 import frappe
 from frappe import _
 from frappe.model.document import Document
+from frappe.query_builder import Order
 from frappe.utils.data import (
 	add_days,
 	add_months,
@@ -301,15 +302,23 @@ class Subscription(Document):
 			self.status = STATUS_ACTIVE
 
 	def _set_current_invoice_dates(self) -> None:
-		invoice = frappe.get_all(
-			self.invoice_document_type,
-			filters={"subscription": self.name, "docstatus": ("<", 2), "is_return": 0},
-			fields=["from_date", "to_date"],
-			order_by="to_date desc",
-			limit=1,
+		invoice = self._get_latest_invoice("from_date", "to_date")
+		self.current_invoice_start = invoice.from_date if invoice else None
+		self.current_invoice_end = invoice.to_date if invoice else None
+
+	def _get_latest_invoice(self, *fields: str) -> dict | None:
+		"""The invoice with the latest `to_date`. Undated invoices come last, where MariaDB sorts NULLs."""
+		invoice = frappe.qb.DocType(self.invoice_document_type)
+		invoices = (
+			frappe.qb.from_(invoice)
+			.select(*fields)
+			.where((invoice.subscription == self.name) & (invoice.docstatus < 2) & (invoice.is_return == 0))
+			.orderby(invoice.to_date.isnull())
+			.orderby(invoice.to_date, order=Order.desc)
+			.limit(1)
+			.run(as_dict=True)
 		)
-		self.current_invoice_start = invoice[0].from_date if invoice else None
-		self.current_invoice_end = invoice[0].to_date if invoice else None
+		return invoices[0] if invoices else None
 
 	def is_trialling(self) -> bool:
 		"""
@@ -744,16 +753,10 @@ class Subscription(Document):
 		"""
 		Returns the most recent generated invoice.
 		"""
-		invoice = frappe.get_all(
-			self.invoice_document_type,
-			{"subscription": self.name, "docstatus": ("<", 2), "is_return": 0},
-			limit=1,
-			order_by="to_date desc",
-			pluck="name",
-		)
+		invoice = self._get_latest_invoice("name")
 
 		if invoice:
-			return frappe.get_doc(self.invoice_document_type, invoice[0])
+			return frappe.get_doc(self.invoice_document_type, invoice.name)
 
 	@property
 	def invoices(self) -> list[dict]:

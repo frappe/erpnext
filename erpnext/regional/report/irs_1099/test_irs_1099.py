@@ -90,6 +90,15 @@ class TestIRS1099(ERPNextTestSuite):
 	def test_total_payments_in_company_currency(self):
 		supplier = make_1099_supplier(currency="EUR", payable_account=make_eur_payable_account())
 		pi = make_us_purchase_invoice(supplier, currency="EUR", conversion_rate=1.1, qty=10, rate=100)
+		frappe.get_doc(
+			{
+				"doctype": "Currency Exchange",
+				"date": nowdate(),
+				"from_currency": "EUR",
+				"to_currency": "USD",
+				"exchange_rate": 1.1,
+			}
+		).insert()
 		payment = get_payment_entry("Purchase Invoice", pi.name, bank_account="_Test Bank EUR - _TC1")
 		payment.source_exchange_rate = payment.target_exchange_rate = 1.1
 		payment.reference_no, payment.reference_date = "_Test Payment", nowdate()

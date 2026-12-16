@@ -3,7 +3,7 @@
 
 
 import frappe
-from frappe.utils import getdate
+from frappe.utils import getdate, nowdate
 
 from erpnext.accounts.doctype.bank_transaction.test_bank_transaction import (
 	create_bank_account,
@@ -249,6 +249,85 @@ class TestPaymentOrder(ERPNextTestSuite):
 			frappe.db.get_value("Payment Request", payment_request.name, ["status", "outstanding_amount"]),
 			("Payment Ordered", 1000),
 		)
+
+	def test_journal_entry_for_foreign_currency_supplier_from_company_currency_bank(self):
+		journal_entry = self.make_usd_journal_entry()
+
+		self.assertTrue(journal_entry.multi_currency)
+		party_row, bank_row = journal_entry.accounts
+		self.assertEqual(
+			(party_row.debit_in_account_currency, party_row.exchange_rate, party_row.debit), (100, 80, 8000)
+		)
+		self.assertEqual((bank_row.account_currency, bank_row.credit), ("INR", 8000))
+
+	def test_journal_entry_for_foreign_currency_supplier_from_foreign_currency_bank(self):
+		frappe.db.set_value("Account", self.gl_account, "account_currency", "USD")
+		frappe.db.delete("Currency Exchange", {"date": nowdate(), "from_currency": "USD"})
+		frappe.get_doc(
+			{
+				"doctype": "Currency Exchange",
+				"date": nowdate(),
+				"from_currency": "USD",
+				"to_currency": "INR",
+				"exchange_rate": 83,
+				"for_buying": 1,
+				"for_selling": 1,
+			}
+		).insert()
+		journal_entry = self.make_usd_journal_entry()
+
+		party_row, bank_row, loss_row = journal_entry.accounts
+		self.assertEqual(party_row.debit, 8000)
+		self.assertEqual((bank_row.credit_in_account_currency, bank_row.credit), (100, 8300))
+		self.assertEqual(loss_row.debit, 300)
+
+	@ERPNextTestSuite.change_settings("Currency Exchange Settings", {"disabled": 1})
+	def test_journal_entry_needs_exchange_rate_of_bank_in_another_currency(self):
+		frappe.db.set_value("Account", self.gl_account, "account_currency", "CHF")
+		for field in ("from_currency", "to_currency"):
+			frappe.db.delete("Currency Exchange", {field: "CHF"})
+
+		self.assertRaisesRegex(
+			frappe.ValidationError, "Exchange rate from CHF to INR", self.make_usd_journal_entry
+		)
+
+	def make_usd_journal_entry(self):
+		"""Return the submitted Journal Entry that pays a USD 100 invoice booked at 80."""
+		purchase_invoice = make_purchase_invoice(
+			supplier="_Test Supplier USD",
+			credit_to="_Test Payable USD - _TC",
+			currency="USD",
+			conversion_rate=80,
+			qty=1,
+			rate=100,
+		)
+		payment_request = make_payment_request(
+			dt="Purchase Invoice",
+			dn=purchase_invoice.name,
+			party_type="Supplier",
+			party="_Test Supplier USD",
+			mute_email=1,
+			submit_doc=1,
+			return_doc=1,
+		)
+		payment_order = make_payment_order_from_payment_request(payment_request.name)
+		payment_order.company_bank_account = self.bank_account
+		payment_order.references[0].bank_account = self.bank_account
+		payment_order.insert()
+		payment_order.submit()
+		make_payment_records(payment_order.name, "_Test Supplier USD")
+
+		journal_entry = frappe.get_doc("Journal Entry", {"payment_order": payment_order.name})
+		journal_entry.cheque_no = "_Test_Payment_Order"
+		journal_entry.cheque_date = getdate()
+		journal_entry.submit()
+		purchase_invoice.reload()
+		self.assertEqual(purchase_invoice.outstanding_amount, 0)
+		self.assertEqual(
+			frappe.db.get_value("Payment Request", payment_request.name, ["status", "outstanding_amount"]),
+			("Paid", 0),
+		)
+		return journal_entry
 
 	def make_payment_request(self, submit_doc=1, rate=1000):
 		purchase_invoice = make_purchase_invoice(qty=1, rate=rate)

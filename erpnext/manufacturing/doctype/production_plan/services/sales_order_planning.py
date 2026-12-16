@@ -11,6 +11,7 @@ from pypika.terms import ExistsCriterion
 
 from erpnext.manufacturing.doctype.production_plan.services.planning_queries import (
 	get_item_or_template_bom_query,
+	get_reserved_packed_item_qty,
 	get_reserved_qty_from_stock,
 	get_reserved_work_order_output_qty,
 	get_sales_orders,
@@ -192,7 +193,10 @@ class SalesOrderSourcingService:
 		)
 		if self.doc.item_code:
 			query = query.where(so_item.item_code == self.doc.item_code)
-		return query.run(as_dict=True)
+
+		items = query.run(as_dict=True)
+		_set_packed_item_pending_qty(items)
+		return items
 
 	def get_mr_items(self):
 		# Check for empty table or empty rows
@@ -260,6 +264,7 @@ class SalesOrderSourcingService:
 		if self.doc.get_items_from == "Sales Order":
 			pi.sales_order = data.parent
 			pi.sales_order_item = data.name
+			pi.sales_order_packed_item = data.get("packed_item")
 			pi.description = data.description
 		elif self.doc.get_items_from == "Material Request":
 			pi.material_request = data.parent
@@ -281,11 +286,21 @@ class SalesOrderSourcingService:
 		}
 
 	def _apply_combined_refs(self, refs):
+		"""Clear the Sales Order and add references only on rows that combine several order lines."""
+		combined = {
+			bom_no: ref
+			for bom_no, ref in refs.items()
+			if len({detail["sales_order_item"] for detail in ref["so_details"]}) > 1
+		}
 		for po_item in self.doc.po_items:
-			po_item.planned_qty = refs[po_item.bom_no]["qty"]
-			po_item.pending_qty = refs[po_item.bom_no]["qty"]
-			po_item.sales_order = ""
-		self.add_pp_ref(refs)
+			ref = refs[po_item.bom_no]
+			po_item.planned_qty = ref["qty"]
+			po_item.pending_qty = ref["qty"]
+			if len(ref["so_details"]) > 1:
+				po_item.sales_order_packed_item = ""
+			if po_item.bom_no in combined:
+				po_item.sales_order = ""
+		self.add_pp_ref(combined)
 
 	def add_pp_ref(self, refs):
 		for bom_no in refs:
@@ -336,23 +351,47 @@ def _set_so_item_pending_qty(items):
 			item.reserved_work_order_output_qty
 		)
 		pending_qty = flt(item.qty) - max(item.work_order_qty, delivered_or_reserved_qty, 0)
-		item.pending_qty = flt(min(pending_qty, flt(item.qty) - flt(item.production_plan_qty)), precision)
+		item.pending_qty = flt(
+			max(min(pending_qty, flt(item.qty) - flt(item.production_plan_qty)), 0), precision
+		)
+
+
+def _set_packed_item_pending_qty(items):
+	"""Share out what is left to plan of each component of a Sales Order line across its packed rows."""
+	so_items = [item.name for item in items]
+	planned_qty = get_planned_bundle_component_qty(so_items)
+	reserved_qty = get_reserved_bundle_component_qty(so_items)
+	totals = {}
+	for item in items:
+		key = (item.name, item.item_code)
+		unplanned, pending = totals.get(key, (-planned_qty.get(key, 0) - reserved_qty.get(key, 0), 0))
+		totals[key] = (unplanned + flt(item.qty), pending + flt(item.pending_qty))
+	remaining = {key: min(unplanned, pending) for key, (unplanned, pending) in totals.items()}
+
+	precision = frappe.get_precision("Production Plan Item", "planned_qty")
+	for item in items:
+		key = (item.name, item.item_code)
+		item.pending_qty = flt(max(min(flt(item.pending_qty), remaining[key]), 0), precision)
+		remaining[key] -= item.pending_qty
 
 
 def _so_packed_columns(so_item, pi):
-	pending_qty = (
+	per_bundle = pi.qty / so_item.qty
+	work_order_qty = so_item.work_order_qty * per_bundle
+	# reserved stock may be Work Order output, so like deliveries it overlaps work_order_qty
+	delivered_or_reserved_qty = so_item.delivered_qty * per_bundle + get_reserved_packed_item_qty(pi)
+	pending_qty = pi.qty - (
 		frappe.qb.terms.Case()
-		.when(
-			(so_item.work_order_qty > so_item.delivered_qty),
-			(((so_item.qty - so_item.work_order_qty) * pi.qty) / so_item.qty),
-		)
-		.else_(((so_item.qty - so_item.delivered_qty) * pi.qty) / so_item.qty)
+		.when(work_order_qty > delivered_or_reserved_qty, work_order_qty)
+		.else_(delivered_or_reserved_qty)
 	)
 	return [
 		pi.parent,
+		pi.name.as_("packed_item"),
 		pi.item_code,
 		pi.warehouse.as_("warehouse"),
 		pending_qty.as_("pending_qty"),
+		pi.qty,
 		pi.parent_item,
 		pi.description,
 		so_item.name,
@@ -375,6 +414,93 @@ def _so_packed_filter(bom, so_item, pi, so_list):
 		& pending
 		& bom_exists
 	)
+
+
+def get_planned_bundle_component_qty(so_items):
+	"""Qty of each product bundle component of a Sales Order line planned on submitted plans."""
+	if not so_items:
+		return {}
+
+	rows = frappe.get_all(
+		"Production Plan Item",
+		filters={
+			"sales_order": ("is", "set"),
+			"sales_order_item": ("in", so_items),
+			"product_bundle_item": ("is", "set"),
+			"docstatus": 1,
+		},
+		fields=["sales_order_item", "item_code", {"SUM": "planned_qty", "as": "qty"}],
+		group_by="sales_order_item, item_code",
+	)
+	return {(row.sales_order_item, row.item_code): flt(row.qty) for row in rows}
+
+
+def get_reserved_bundle_component_qty(so_items):
+	"""Stock reserved for each product bundle component of a Sales Order line, less Work Order output."""
+	if not so_items:
+		return {}
+
+	sre = frappe.qb.DocType("Stock Reservation Entry")
+	pi = frappe.qb.DocType("Packed Item")
+	rows = (
+		frappe.qb.from_(sre)
+		.join(pi)
+		.on(pi.name == sre.voucher_detail_no)
+		.select(
+			pi.parent_detail_docname,
+			pi.item_code,
+			Sum(sre.reserved_qty - sre.delivered_qty - sre.transferred_qty - sre.consumed_qty).as_("qty"),
+		)
+		.where(
+			(sre.docstatus == 1)
+			& (sre.voucher_type == "Sales Order")
+			& (IfNull(sre.from_voucher_type, "") != "Stock Entry")
+			& pi.parent_detail_docname.isin(so_items)
+		)
+		.groupby(pi.parent_detail_docname, pi.item_code)
+	).run(as_dict=True)
+	return {(row.parent_detail_docname, row.item_code): flt(row.qty) for row in rows}
+
+
+def get_planned_bundle_qty(sales_orders):
+	"""Bundles planned per Sales Order line: the least planned share among its manufactured components."""
+	components = _get_manufactured_bundle_components(sales_orders)
+	planned_qty = get_planned_bundle_component_qty(list({row.sales_order_item for row in components}))
+	precision = frappe.get_precision("Sales Order Item", "production_plan_qty")
+
+	bundle_qty = {}
+	for row in components:
+		key = (row.sales_order, row.sales_order_item)
+		planned = planned_qty.get((row.sales_order_item, row.item_code), 0)
+		qty = flt(planned * flt(row.stock_qty) / flt(row.qty), precision)
+		bundle_qty[key] = min(bundle_qty.get(key, qty), qty)
+
+	return [
+		frappe._dict(sales_order=key[0], sales_order_item=key[1], qty=qty) for key, qty in bundle_qty.items()
+	]
+
+
+def _get_manufactured_bundle_components(sales_orders):
+	bom = frappe.qb.DocType("BOM")
+	so_item = frappe.qb.DocType("Sales Order Item")
+	pi = frappe.qb.DocType("Packed Item")
+	bom_exists = ExistsCriterion(
+		frappe.qb.from_(bom).select(bom.name).where((bom.item == pi.item_code) & (bom.is_active == 1))
+	)
+	return (
+		frappe.qb.from_(pi)
+		.join(so_item)
+		.on(pi.parent_detail_docname == so_item.name)
+		.select(
+			pi.parent.as_("sales_order"),
+			so_item.name.as_("sales_order_item"),
+			so_item.stock_qty,
+			pi.item_code,
+			Sum(pi.qty).as_("qty"),
+		)
+		.where((pi.parenttype == "Sales Order") & pi.parent.isin(sales_orders) & (pi.qty > 0) & bom_exists)
+		.groupby(pi.parent, so_item.name, so_item.stock_qty, pi.item_code)
+	).run(as_dict=True)
 
 
 def _mr_item_columns(mr_item):

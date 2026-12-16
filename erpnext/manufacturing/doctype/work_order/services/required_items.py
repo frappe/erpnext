@@ -10,6 +10,7 @@ callers and the whitelisted entry point keep working unchanged.
 
 import frappe
 from frappe import _
+from frappe.query_builder import Case
 from frappe.query_builder.functions import IfNull
 from frappe.utils import cint, flt
 from pypika import functions as fn
@@ -165,21 +166,23 @@ class RequiredItemsService:
 			"operation_row_id": item.operation_row_id,
 		}
 
-	def set_rate_for_edited_items(self):
-		"""Fetch rate afresh for rows whose item was added or changed by hand."""
+	def set_details_for_edited_items(self):
+		"""Fetch item details and rate afresh for rows whose item was added or changed by hand."""
 		previous = self.doc.get_doc_before_save()
-		previous_items = {d.name: d.item_code for d in previous.required_items} if previous else {}
+		previous_rows = {d.name: d for d in previous.required_items} if previous else {}
 		bom_items = get_bom_items_as_dict(
 			self.doc.bom_no, self.doc.company, fetch_exploded=self.doc.use_multi_level_bom
 		)
 		edited_rows = [
-			d for d in self.doc.get("required_items") if _is_edited_item(d, previous_items, bom_items)
+			d for d in self.doc.get("required_items") if _is_edited_item(d, previous_rows, bom_items)
 		]
 		if not edited_rows:
 			return
 
 		bom_doc = frappe.get_cached_doc("BOM", self.doc.bom_no)
 		for d in edited_rows:
+			if d.item_code:
+				_set_item_details(d, previous_rows.get(d.name))
 			d.rate = flt(get_raw_material_rate(d, self.doc, bom_doc), d.precision("rate"))
 
 	def set_required_item_amounts(self):
@@ -248,8 +251,9 @@ class RequiredItemsService:
 			flt(transferred_items.get(item_code) or 0) / required_qty
 			for item_code, required_qty in required_by_item.items()
 		)
-		min_fraction = min(min_fraction, 1.0)
-		material_transferred = max(min_fraction * flt(self.doc.qty), sum_fg_completed_qty)
+		material_transferred = max(
+			min(min_fraction * flt(self.doc.qty), self.doc.target_qty), sum_fg_completed_qty
+		)
 		self.doc.db_set(
 			"material_transferred_for_manufacturing",
 			flt(material_transferred, self.doc.precision("material_transferred_for_manufacturing")),
@@ -295,7 +299,7 @@ class RequiredItemsService:
 				continue
 
 			pending = flt(
-				get_allowed_transfer_qty(required_by_item[item_code])
+				get_allowed_transfer_qty(required_by_item[item_code], self.doc)
 				- flt(transferred.get(item_code))
 				- flt(requested.get(item_code))
 				- flt(picked.get(item_code)),
@@ -389,7 +393,7 @@ class RequiredItemsService:
 			.select(
 				ste_child.item_code,
 				ste_child.original_item,
-				fn.Sum(ste_child.transfer_qty).as_("qty"),
+				fn.Sum(self._signed_transfer_qty(ste, ste_child)).as_("qty"),
 			)
 			.where(self._material_transfer_filter(ste, is_return))
 			.where(fn.Coalesce(job_card.is_corrective_job_card, 0) == 0)
@@ -419,9 +423,11 @@ class RequiredItemsService:
 				ste_child.item_code,
 				ste_child.original_item,
 				ste_child.s_warehouse,
+				ste_child.t_warehouse,
+				ste.is_return,
 				job_card.operation_row_id,
 				job_card.operation,
-				fn.Sum(ste_child.transfer_qty).as_("qty"),
+				fn.Sum(self._signed_transfer_qty(ste, ste_child)).as_("qty"),
 			)
 			.where(self._material_transfer_filter(ste, 0))
 			.where(fn.Coalesce(job_card.is_corrective_job_card, 0) == 0)
@@ -429,13 +435,16 @@ class RequiredItemsService:
 				ste_child.item_code,
 				ste_child.original_item,
 				ste_child.s_warehouse,
+				ste_child.t_warehouse,
+				ste.is_return,
 				job_card.operation_row_id,
 				job_card.operation,
 			)
 		)
 		qty_by_key = {}
 		for d in query.run(as_dict=1) or []:
-			key = (d.original_item or d.item_code, d.s_warehouse, d.operation_row_id, d.operation)
+			warehouse = d.t_warehouse if d.is_return else d.s_warehouse
+			key = (d.original_item or d.item_code, warehouse, d.operation_row_id, d.operation)
 			qty_by_key[key] = qty_by_key.get(key, 0.0) + flt(d.qty)
 
 		return qty_by_key
@@ -452,21 +461,29 @@ class RequiredItemsService:
 		)
 
 	def _material_transfer_filter(self, ste, is_return):
+		has_job_card = IfNull(ste.job_card, "") != ""
+		if is_return:
+			return_filter = (ste.is_return == 1) & ~has_job_card
+		else:
+			return_filter = (ste.is_return == 0) | has_job_card
+
 		return (
 			(ste.docstatus == 1)
 			& (ste.work_order == self.doc.name)
 			& (ste.purpose == "Material Transfer for Manufacture")
-			& (ste.is_return == is_return)
+			& return_filter
 		)
+
+	def _signed_transfer_qty(self, ste, ste_child):
+		is_job_card_return = (ste.is_return == 1) & (IfNull(ste.job_card, "") != "")
+		return Case().when(is_job_card_return, -ste_child.transfer_qty).else_(ste_child.transfer_qty)
 
 	def update_consumed_qty_for_required_items(self):
 		"""
 		Update consumed qty from submitted stock entries
 		against a work order for each stock item
 		"""
-		wip_warehouse = self.doc.wip_warehouse
-		if self.doc.skip_transfer and not self.doc.from_wip_warehouse:
-			wip_warehouse = None
+		wip_warehouse = self.doc.wip_warehouse if self.doc.uses_wip_warehouse else None
 
 		consumed_by_item = self._consumed_qty_by_item()
 		consumed_by_row = distribute_over_rows(self.doc.required_items, consumed_by_item)
@@ -520,23 +537,7 @@ class RequiredItemsService:
 		return consumption_by_row
 
 	def _consumed_qty_by_item(self):
-		ste = frappe.qb.DocType("Stock Entry")
-		ste_child = frappe.qb.DocType("Stock Entry Detail")
-		item_code = fn.Coalesce(ste_child.original_item, ste_child.item_code)
-		query = (
-			frappe.qb.from_(ste)
-			.inner_join(ste_child)
-			.on(ste_child.parent == ste.name)
-			.select(item_code.as_("item_code"), fn.Sum(ste_child.transfer_qty).as_("qty"))
-			.where(
-				(ste.work_order == self.doc.name)
-				& (ste.purpose.isin(CONSUMPTION_PURPOSES))
-				& (ste.docstatus == 1)
-				& (IfNull(ste_child.s_warehouse, "") != "")
-			)
-			.groupby(item_code)
-		)
-		return frappe._dict({d.item_code: flt(d.qty) for d in query.run(as_dict=1)})
+		return get_consumed_qty_by_work_order([self.doc.name]).get(self.doc.name, frappe._dict())
 
 	def remove_additional_items(self, stock_entry):
 		for row in stock_entry.items:
@@ -590,10 +591,22 @@ class RequiredItemsService:
 		}
 
 
-def _is_edited_item(row, previous_items, bom_items):
-	if row.name in previous_items:
-		return previous_items[row.name] != row.item_code
-	return not row.rate or not _find_bom_item(bom_items, row)
+def _set_item_details(row, previous_row):
+	details = frappe.get_cached_value(
+		"Item",
+		row.item_code,
+		["item_name", "description", "allow_alternative_item", "include_item_in_manufacturing"],
+		as_dict=True,
+	)
+	# details the form fetched for the new item are kept, the user may have changed its checks
+	if row.item_name != details.item_name or (previous_row and previous_row.item_name == row.item_name):
+		row.update(details)
+
+
+def _is_edited_item(row, previous_rows, bom_items):
+	if row.name in previous_rows:
+		return previous_rows[row.name].item_code != row.item_code
+	return not row.rate or not row.item_name or not _find_bom_item(bom_items, row)
 
 
 def _find_bom_item(item_dict, row):
@@ -630,12 +643,13 @@ def distribute_transfers_over_rows(rows, qty_by_item_warehouse_and_operation):
 	return qty_by_row
 
 
-def get_allowed_transfer_qty(required_qty):
-	"""Required qty plus the Transfer Extra Materials Percentage allowance."""
+def get_allowed_transfer_qty(required_qty, work_order=None):
+	"""Required qty for the Work Order's target qty, plus the Transfer Extra Materials Percentage allowance."""
 	extra_pct = flt(
 		frappe.db.get_single_value("Manufacturing Settings", "transfer_extra_materials_percentage")
 	)
-	return flt(required_qty) + flt(required_qty) * extra_pct / 100
+	target_qty = work_order.get_required_qty_for_target(required_qty) if work_order else flt(required_qty)
+	return target_qty + flt(required_qty) * extra_pct / 100
 
 
 def is_row_of_operation(row, operation):
@@ -644,6 +658,31 @@ def is_row_of_operation(row, operation):
 		return cint(row.operation_row_id) == cint(operation.operation_row_id)
 
 	return not row.operation or row.operation == operation.operation
+
+
+def get_consumed_qty_by_work_order(work_orders):
+	"""Return {work_order: {item_code: qty}} consumed by submitted stock entries, returns excluded."""
+	ste = frappe.qb.DocType("Stock Entry")
+	ste_child = frappe.qb.DocType("Stock Entry Detail")
+	item_code = fn.Coalesce(ste_child.original_item, ste_child.item_code)
+	query = (
+		frappe.qb.from_(ste)
+		.inner_join(ste_child)
+		.on(ste_child.parent == ste.name)
+		.select(ste.work_order, item_code.as_("item_code"), fn.Sum(ste_child.transfer_qty).as_("qty"))
+		.where(
+			(ste.work_order.isin(work_orders))
+			& (ste.purpose.isin(CONSUMPTION_PURPOSES))
+			& (ste.docstatus == 1)
+			& (IfNull(ste_child.s_warehouse, "") != "")
+		)
+		.groupby(ste.work_order, item_code)
+	)
+
+	consumed = {}
+	for d in query.run(as_dict=1):
+		consumed.setdefault(d.work_order, frappe._dict())[d.item_code] = flt(d.qty)
+	return consumed
 
 
 def distribute_over_rows(rows, qty_by_item):

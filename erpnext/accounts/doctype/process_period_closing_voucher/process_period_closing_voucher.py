@@ -14,6 +14,7 @@ from frappe.utils.scheduler import is_scheduler_inactive
 from erpnext.accounts.doctype.account_closing_balance.account_closing_balance import (
 	make_closing_entries,
 )
+from erpnext.accounts.doctype.period_closing_voucher.period_closing_voucher import has_balance
 
 
 class ProcessPeriodClosingVoucher(Document):
@@ -285,7 +286,9 @@ def get_gle_for_closing_account(pcv, dimension_balance, dimensions):
 			"company": pcv.company,
 			"posting_date": pcv.period_end_date,
 			"account": pcv.closing_account_head,
-			"account_currency": frappe.db.get_value("Account", pcv.closing_account_head, "account_currency"),
+			"account_currency": frappe.get_cached_value(
+				"Account", pcv.closing_account_head, "account_currency"
+			),
 			"debit_in_account_currency": debit,
 			"debit": debit,
 			"credit_in_account_currency": credit,
@@ -470,8 +473,7 @@ def get_bs_closing_entries(dimension_wise_balance, pcv):
 	closing_entries = []
 	for dimensions, account_balances in dimension_wise_balance.items():
 		for acc, balances in account_balances.items():
-			balance_in_company_currency = flt(balances.debit) - flt(balances.credit)
-			if acc != "balances" and balance_in_company_currency:
+			if acc != "balances" and has_balance(balances):
 				closing_entries.append(get_closing_entry(pcv, acc, balances, dimensions))
 
 	return closing_entries

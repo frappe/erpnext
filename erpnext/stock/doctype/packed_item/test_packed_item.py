@@ -68,6 +68,19 @@ class TestPackedItem(ERPNextTestSuite):
 		self.assertEqual(so.packed_items[0].item_code, self.bundle_items[0])
 		self.assertEqual(so.packed_items[0].qty, 2)
 
+	def test_packed_items_follow_a_changed_bundle_row_warehouse(self):
+		so = make_sales_order(item_code=self.bundle, qty=1, warehouse=self.warehouse, do_not_submit=True)
+		so.packed_items[1].warehouse = "_Test Warehouse 2 - _TC"
+		so.save()
+
+		so.items[0].warehouse = "_Test Warehouse 1 - _TC"
+		so.save()
+
+		# a packed row moved to its own warehouse keeps it
+		self.assertEqual(
+			[row.warehouse for row in so.packed_items], ["_Test Warehouse 1 - _TC", "_Test Warehouse 2 - _TC"]
+		)
+
 	def test_updating_bundle_item(self):
 		"Test impact on packed items if bundle item row is updated."
 		so = make_sales_order(item_code=self.bundle, qty=1, do_not_submit=True)

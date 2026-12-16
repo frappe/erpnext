@@ -39,6 +39,7 @@
   "skip_material_transfer",
   "backflush_from_wip_warehouse",
   "track_semi_finished_goods",
+  "skip_semi_finished_goods",
   "wip_warehouse",
   "target_warehouse",
   "section_break_folk",
@@ -628,6 +629,16 @@
    "read_only": 1
   },
   {
+   "default": "0",
+   "description": "Only the last step makes an item. The other steps consume their raw materials, and their cost goes into the item of the last step.",
+   "fetch_from": "work_order.skip_semi_finished_goods",
+   "fieldname": "skip_semi_finished_goods",
+   "fieldtype": "Check",
+   "hidden": 1,
+   "label": "Skip Semi-Finished Goods",
+   "read_only": 1
+  },
+  {
    "fieldname": "section_break_jcmx",
    "fieldtype": "Section Break",
    "label": "Serial / Batch"
@@ -668,7 +679,8 @@
   {
    "fieldname": "pending_qty",
    "fieldtype": "Float",
-   "label": "Pending qty"
+   "label": "Pending qty",
+   "non_negative": 1
   },
   {
    "fieldname": "section_break_wpjf",
@@ -705,7 +717,7 @@
  "icon": "clipboard-list",
  "is_submittable": 1,
  "links": [],
- "modified": "2026-11-04 18:54:22.353167",
+ "modified": "2026-12-05 05:30:00.000000",
  "modified_by": "Administrator",
  "module": "Manufacturing",
  "name": "Job Card",

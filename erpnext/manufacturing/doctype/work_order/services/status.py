@@ -67,6 +67,7 @@ class StatusService:
 		)
 
 	def _ordered_qty_against_so(self):
+		# Sub-assembly Work Orders make input for the parent assembly, not the qty sold
 		wo = frappe.qb.DocType("Work Order")
 		plan_item = frappe.qb.DocType("Production Plan Item")
 		return (
@@ -79,6 +80,7 @@ class StatusService:
 				& (wo.sales_order == self.doc.sales_order)
 				& (wo.docstatus == 1)
 				& (wo.name != self.doc.name)
+				& (IfNull(wo.production_plan_sub_assembly_item, "") == "")
 			)
 		).run()[0][0]
 
@@ -126,6 +128,16 @@ class StatusService:
 
 		return status or self.doc.status
 
+	def refresh_status(self):
+		"""Save the computed status if it changed, unless the order is Stopped or Closed or another transaction changed its status."""
+		status = self.get_status()
+		if status == self.doc.status:
+			return
+
+		saved_status = frappe.db.get_value("Work Order", self.doc.name, "status", for_update=True)
+		if saved_status == self.doc.status and saved_status not in ("Stopped", "Closed"):
+			self.doc.db_set("status", status)
+
 	def get_status(self, status=None):
 		"""Return the status based on stock entries against this work order"""
 		status = status or self.doc.status
@@ -164,7 +176,7 @@ class StatusService:
 		)
 		precision = frappe.get_precision("Work Order", "produced_qty")
 		total_qty = flt(self.doc.produced_qty, precision) + flt(self.doc.process_loss_qty, precision)
-		if flt(total_qty, precision) >= flt(self.doc.qty, precision):
+		if flt(total_qty, precision) >= flt(self.doc.target_qty, precision):
 			status = "Completed"
 		return status
 
@@ -216,7 +228,7 @@ class StatusService:
 
 		precision = frappe.get_precision("Work Order", "produced_qty")
 		total_qty = flt(self.doc.produced_qty, precision) + flt(self.doc.process_loss_qty, precision)
-		return flt(self.doc.qty, precision) > flt(total_qty, precision)
+		return flt(self.doc.target_qty, precision) > flt(total_qty, precision)
 
 	def _reservation_status(self, status):
 		rows = self.doc.required_items
@@ -261,7 +273,7 @@ class StatusService:
 			return
 
 		qty = self.get_transferred_or_manufactured_qty(purpose, fieldname)
-		completed_qty = self.doc.qty + (self._qty_allowance(purpose) / 100 * self.doc.qty)
+		completed_qty = self.doc.target_qty + (self._qty_allowance(purpose) / 100 * self.doc.qty)
 		qty_to_validate = qty + flt(self.doc.process_loss_qty) if purpose == "Manufacture" else qty
 		precision = self.doc.precision(fieldname)
 		if flt(qty_to_validate, precision) > flt(completed_qty, precision):
@@ -510,8 +522,14 @@ class StatusService:
 		return flt(result[0][0]) if result else 0
 
 	def update_work_order_qty_in_sales_orders(self):
-		if self.doc.production_plan and frappe.db.exists(
-			"Production Plan Item Reference", {"parent": self.doc.production_plan}
+		# a plan row that kept its Sales Order has no references
+		has_own_order = self.doc.production_plan_item and frappe.db.get_value(
+			"Production Plan Item", self.doc.production_plan_item, "sales_order"
+		)
+		if (
+			not has_own_order
+			and self.doc.production_plan
+			and frappe.db.exists("Production Plan Item Reference", {"parent": self.doc.production_plan})
 		):
 			self.update_work_order_qty_in_combined_so()
 		else:
@@ -529,7 +547,9 @@ class StatusService:
 			"Sales Order Item",
 			self.doc.sales_order_item,
 			"work_order_qty",
-			flt(work_order_qty / total_bundle_qty, 2),
+			flt(
+				work_order_qty / total_bundle_qty, frappe.get_precision("Sales Order Item", "work_order_qty")
+			),
 		)
 
 	def _sales_order_work_order_qty(self):
@@ -612,8 +632,11 @@ def qty_against_sales_order(wo, plan_item):
 	"""Good output a Work Order counts against its Sales Order, after recorded or planned process loss."""
 	loss_percentage = IfNull(plan_item.process_loss_percentage, 0)
 	planned_loss_qty = wo.qty * loss_percentage / 100
-	loss_qty = (
-		Case().when(wo.process_loss_qty > planned_loss_qty, wo.process_loss_qty).else_(planned_loss_qty)
-	)
+	recorded_loss_qty = counted_process_loss_qty(wo)
+	loss_qty = Case().when(recorded_loss_qty > planned_loss_qty, recorded_loss_qty).else_(planned_loss_qty)
 	output_qty = Case().when(wo.produced_qty > wo.qty - loss_qty, wo.produced_qty).else_(wo.qty - loss_qty)
 	return Case().when(wo.status == "Closed", wo.produced_qty).else_(output_qty)
+
+
+def counted_process_loss_qty(wo):
+	return Case().when(wo.complete_work_order_based_on == "Manufactured Qty", 0).else_(wo.process_loss_qty)

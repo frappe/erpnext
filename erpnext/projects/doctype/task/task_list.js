@@ -31,7 +31,7 @@ frappe.listview_settings["Task"] = {
 			Cancelled: "dark grey",
 			Template: "blue",
 		};
-		return [__(doc.status), colors[doc.status], "status,=," + doc.status];
+		return [__(doc.status, null, "Task"), colors[doc.status], "status,=," + doc.status];
 	},
 	gantt_custom_popup_html: function (ganttobj, task) {
 		let html = `

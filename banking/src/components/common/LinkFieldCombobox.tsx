@@ -1,6 +1,6 @@
 import { useDocType } from "@/hooks/useDocType";
 import { getSystemDefault, slug } from "@/lib/frappe";
-import { Filter, useFrappeGetCall } from "frappe-react-sdk"
+import { Filter, useFrappeGetCall, useFrappeGetDocList } from "frappe-react-sdk"
 import { useLayoutEffect, useMemo, useRef, useState } from "react";
 import { canCreateDocument } from "@/lib/permissions";
 import { useDebounceValue } from "usehooks-ts";
@@ -134,19 +134,17 @@ const LinkFieldCombobox = ({
 
     const [searchInput, setSearchInput] = useDebounceValue('', 400)
 
-    const { data: linkTitleData } = useFrappeGetCall('frappe.client.get_value', {
-        doctype,
-        filters: JSON.stringify({
-            name: value
-        }),
-        fieldname: meta?.title_field
+    const { data: linkTitleData } = useFrappeGetDocList(doctype, {
+        fields: [meta?.title_field],
+        filters: [['name', '=', value ?? '']],
+        limit: 1,
     }, (meta?.show_title_field_in_link ?? false) && (meta?.title_field) && value ? `link_title::${doctype}::${value}` : null, {
         revalidateIfStale: false,
         revalidateOnFocus: false,
         revalidateOnReconnect: false,
     })
 
-    const linkTitle = meta?.title_field && meta?.show_title_field_in_link ? (linkTitleData?.message?.[meta?.title_field] ?? value) : value
+    const linkTitle = meta?.title_field && meta?.show_title_field_in_link ? (linkTitleData?.[0]?.[meta?.title_field] ?? value) : value
 
     const buttonRef = useRef<HTMLButtonElement>(null)
 

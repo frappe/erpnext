@@ -48,6 +48,7 @@ frappe.ui.form.on("Task", {
 
 		frappe.call({
 			method: "erpnext.projects.doctype.task.task.check_if_child_exists",
+			type: "GET",
 			args: {
 				name: frm.doc.name,
 			},

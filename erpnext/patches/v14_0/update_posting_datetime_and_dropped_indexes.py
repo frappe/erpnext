@@ -1,13 +1,12 @@
 import frappe
+from frappe.query_builder.functions import CombineDatetime, DateFormat
+
+from erpnext.patches.v14_0.update_posting_datetime import set_posting_datetime
 
 
 def execute():
-	frappe.db.sql(
-		"""
-		UPDATE `tabStock Ledger Entry`
-			SET posting_datetime = DATE_FORMAT(timestamp(posting_date, posting_time), '%Y-%m-%d %H:%i:%s')
-	"""
-	)
+	sle = frappe.qb.DocType("Stock Ledger Entry")
+	set_posting_datetime(DateFormat(CombineDatetime(sle.posting_date, sle.posting_time), "%Y-%m-%d %H:%i:%s"))
 
 	drop_indexes()
 

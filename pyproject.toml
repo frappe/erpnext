@@ -12,7 +12,7 @@ dependencies = [
     "Unidecode~=1.4.0",
     "barcodenumber~=0.5.0",
     "rapidfuzz~=3.14.3",
-    "holidays~=0.87",
+    "holidays>=0.87,<0.110",
 
     # integration dependencies
     "googlemaps~=4.10.0",

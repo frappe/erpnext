@@ -51,7 +51,7 @@ def create_delivery(
 	if any(
 		not row.sales_order and flt(row.picked_qty) > flt(row.delivered_qty) for row in pick_list.locations
 	):
-		documents.append(create_delivery_wo_so(pick_list, target, target_doc))
+		documents.append(create_delivery_wo_so(pick_list, target, target_doc).save())
 
 	if not documents:
 		frappe.throw(_("Nothing picked in this Pick List is left to deliver."))
@@ -147,7 +147,7 @@ def get_sales_order_taxes(sales_orders):
 
 
 def create_dn_wo_so(pick_list, delivery_note=None):
-	return create_delivery_wo_so(pick_list, "Delivery Note", delivery_note)
+	return create_delivery_wo_so(pick_list, "Delivery Note", delivery_note).save()
 
 
 def create_delivery_wo_so(pick_list, target, target_doc=None, selected_locations=None):
@@ -174,7 +174,6 @@ def create_delivery_wo_so(pick_list, target, target_doc=None, selected_locations
 	target_doc.flags.ignore_mandatory = True
 	if target == "Sales Invoice":
 		target_doc.update_stock = 1
-	target_doc.save()
 
 	return target_doc
 
@@ -210,8 +209,14 @@ def create_dn_for_pick_lists(
 		pick_list, sales_orders, "Delivery Note", target_doc=target_doc, kwargs=kwargs
 	)
 
-	if not sales_order_arg and not all(item.sales_order for item in pick_list.locations):
-		if isinstance(delivery_note, str):
+	# rows without a Sales Order belong to the Pick List's own customer, if it has one
+	is_other_customer = customer_arg and pick_list.customer and customer_arg != pick_list.customer
+	if (
+		not sales_order_arg
+		and not is_other_customer
+		and not all(item.sales_order for item in pick_list.locations)
+	):
+		if isinstance(delivery_note, str | dict):
 			delivery_note = frappe.get_doc(frappe.parse_json(delivery_note))
 
 		delivery_note = create_delivery_wo_so(
@@ -292,12 +297,15 @@ def map_pl_locations(pick_list, item_mapper, target_doc, sales_order=None, selec
 		{d.name: d for d in frappe.get_doc("Sales Order", sales_order).items} if sales_order else {}
 	)
 	condition = item_mapper.get("condition")
-	moved_serial_nos = get_moved_serial_nos(
-		[location for location in pick_list.locations if location.sales_order == sales_order]
+	# an emptied Sales Order link is stored as ""
+	locations = [row for row in pick_list.locations if (row.sales_order or None) == sales_order]
+	moved_serial_nos = get_moved_serial_nos(locations)
+	cost_centers = get_cost_centers(
+		[sales_order_items.get(row.sales_order_item) or row for row in locations], target_doc
 	)
 
-	for location in pick_list.locations:
-		if location.sales_order != sales_order or location.product_bundle_item:
+	for location in locations:
+		if location.product_bundle_item:
 			continue
 
 		if selected_locations and location.name not in selected_locations:
@@ -326,7 +334,7 @@ def map_pl_locations(pick_list, item_mapper, target_doc, sales_order=None, selec
 				target_doc.items.remove(child_item)
 				continue
 
-			update_child_item(source_doc, child_item, target_doc)
+			update_child_item(source_doc, child_item, target_doc, cost_centers)
 
 	if sales_order:
 		add_product_bundles_to_target(pick_list, target_doc, item_mapper, sales_order, selected_locations)
@@ -489,23 +497,43 @@ def update_delivery_note_item(source, target, delivery_note):
 	return update_child_item(source, target, delivery_note)
 
 
-def update_child_item(source, target, target_doc):
-	cost_center = frappe.db.get_value("Project", target_doc.project, "cost_center")
-	if not cost_center:
-		cost_center = get_cost_center(source.item_code, "Item", target_doc.company)
+def update_child_item(source, target, target_doc, cost_centers=None):
+	"""``cost_centers``: from get_cost_centers, to skip the per row queries."""
+	if cost_centers is None:
+		cost_centers = get_cost_centers([source], target_doc)
 
-	if not cost_center:
-		cost_center = get_cost_center(source.item_group, "Item Group", target_doc.company)
-
-	target.cost_center = cost_center
+	target.cost_center = cost_centers.get((source.item_code, source.item_group))
 
 
-def get_cost_center(for_item, from_doctype, company):
-	"""Returns Cost Center for Item or Item Group"""
-	return frappe.db.get_value(
-		"Item Default",
-		fieldname=["buying_cost_center"],
-		filters={"parent": for_item, "parenttype": from_doctype, "company": company},
+def get_cost_centers(sources, target_doc):
+	"""Cost Center per (item_code, item_group) of `sources`: the Project's, else the Item's,
+	else the Item Group's."""
+	keys = {(source.item_code, source.item_group) for source in sources}
+	if cost_center := frappe.db.get_value("Project", target_doc.project, "cost_center"):
+		return dict.fromkeys(keys, cost_center)
+
+	item_cost_centers = get_cost_center({item for item, _group in keys}, "Item", target_doc.company)
+	groups = {group for item, group in keys if not item_cost_centers.get(item)}
+	group_cost_centers = get_cost_center(groups, "Item Group", target_doc.company)
+
+	return {
+		(item, group): item_cost_centers.get(item) or group_cost_centers.get(group) for item, group in keys
+	}
+
+
+def get_cost_center(for_items, from_doctype, company):
+	"""Returns Cost Center for each Item or Item Group"""
+	for_items = [item for item in for_items if item]
+	if not for_items:
+		return {}
+
+	return dict(
+		frappe.get_all(
+			"Item Default",
+			filters={"parent": ("in", for_items), "parenttype": from_doctype, "company": company},
+			fields=["parent", "buying_cost_center"],
+			as_list=True,
+		)
 	)
 
 

@@ -125,6 +125,7 @@ frappe.ui.form.on("Process Payment Reconciliation", {
 		if (!frm.doc.receivable_payable_account && frm.doc.party_type && frm.doc.party) {
 			return frappe.call({
 				method: "erpnext.accounts.party.get_party_account",
+				type: "GET",
 				args: {
 					company: frm.doc.company,
 					party_type: frm.doc.party_type,

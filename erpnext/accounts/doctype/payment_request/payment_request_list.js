@@ -13,6 +13,6 @@ frappe.listview_settings["Payment Request"] = {
 	get_indicator: function (doc) {
 		if (!doc.status || !INDICATORS[doc.status]) return;
 
-		return [__(doc.status), INDICATORS[doc.status], `status,=,${doc.status}`];
+		return [__(doc.status, null, "Payment Request"), INDICATORS[doc.status], `status,=,${doc.status}`];
 	},
 };

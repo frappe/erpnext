@@ -5,7 +5,17 @@
 import frappe
 from frappe import _, throw
 from frappe.model.document import Document
-from frappe.utils import DateTimeLikeObject, cint, cstr, flt, formatdate, get_link_to_form, getdate, nowdate
+from frappe.utils import (
+	DateTimeLikeObject,
+	cint,
+	cstr,
+	flt,
+	formatdate,
+	get_link_to_form,
+	getdate,
+	nowdate,
+	sanitize_html,
+)
 
 import erpnext
 from erpnext.accounts.deferred_revenue import validate_service_stop_date
@@ -251,6 +261,8 @@ class PurchaseInvoice(BuyingController):
 				"billing_flag": "update_billed_amount_in_purchase_order",
 				"extra_cond": """ and exists(select name from `tabPurchase Invoice`
 				where name=`tabPurchase Invoice Item`.parent and (is_return=0 or update_billed_amount_in_purchase_order=1))""",
+				# billing a receipt is allowed after its order row is closed
+				"closed_check_exclude_if_field": "purchase_receipt",
 			}
 		]
 		self.closed_source_links = [
@@ -675,15 +687,22 @@ class PurchaseInvoice(BuyingController):
 			throw(_("Please enter a valid Write Off Cost Center"))
 
 	def check_prev_docstatus(self):
+		submitted_orders = self.get_submitted_names("Purchase Order", "purchase_order")
+		submitted_receipts = self.get_submitted_names("Purchase Receipt", "purchase_receipt")
 		for d in self.get("items"):
-			if d.purchase_order:
-				submitted = frappe.db.exists("Purchase Order", {"docstatus": 1, "name": d.purchase_order})
-				if not submitted:
-					frappe.throw(_("Purchase Order {0} is not submitted").format(d.purchase_order))
-			if d.purchase_receipt:
-				submitted = frappe.db.exists("Purchase Receipt", {"docstatus": 1, "name": d.purchase_receipt})
-				if not submitted:
-					frappe.throw(_("Purchase Receipt {0} is not submitted").format(d.purchase_receipt))
+			if d.purchase_order and d.purchase_order not in submitted_orders:
+				frappe.throw(_("Purchase Order {0} is not submitted").format(d.purchase_order))
+			if d.purchase_receipt and d.purchase_receipt not in submitted_receipts:
+				frappe.throw(_("Purchase Receipt {0} is not submitted").format(d.purchase_receipt))
+
+	def get_submitted_names(self, doctype, fieldname):
+		names = {d.get(fieldname) for d in self.get("items") if d.get(fieldname)}
+		if not names:
+			return set()
+
+		return set(
+			frappe.get_all(doctype, filters={"docstatus": 1, "name": ["in", list(names)]}, pluck="name")
+		)
 
 	def update_status_updater_args(self):
 		if is_billed_by_qty():
@@ -726,7 +745,7 @@ class PurchaseInvoice(BuyingController):
 					"extra_cond": """ and exists(select name from `tabPurchase Invoice`
 					where name=`tabPurchase Invoice Item`.parent and update_stock = 1)""",
 					"percent_join_field": "material_request",
-					"validate_qty": False,
+					"validate_overflow": False,
 				}
 			)
 			if cint(self.is_return):
@@ -1005,7 +1024,9 @@ class PurchaseInvoice(BuyingController):
 		self.release_date = release_date
 		self.validate_block_invoice()
 
-		self.db_set({"on_hold": 1, "hold_comment": cstr(hold_comment), "release_date": release_date})
+		self.db_set(
+			{"on_hold": 1, "hold_comment": sanitize_html(cstr(hold_comment)), "release_date": release_date}
+		)
 
 	@frappe.whitelist(methods=["POST"])
 	def unblock_invoice(self):
@@ -1118,7 +1139,6 @@ def get_list_context(context=None):
 			"show_search": True,
 			"no_breadcrumbs": True,
 			"title": _("Purchase Invoices"),
-			"list_template": "templates/includes/list/list.html",
 		}
 	)
 	return list_context

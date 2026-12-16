@@ -24,6 +24,23 @@ class TestItemManufacturer(ERPNextTestSuite):
 			}
 		).insert()
 
+	def test_purchase_order_part_no_follows_manufacturer(self):
+		from erpnext.buying.doctype.purchase_order.test_purchase_order import create_purchase_order
+
+		self.make_row("_Test IM Maker 1", "P-1", is_default=1)
+		self.make_row("_Test IM Maker 2", "Q-1")
+		order = create_purchase_order(item_code=self.item_code, do_not_submit=True)
+		self.assertEqual(order.items[0].manufacturer_part_no, "P-1")
+
+		order.items[0].manufacturer = "_Test IM Maker 2"
+		order.save()
+		self.assertEqual(order.items[0].manufacturer_part_no, "Q-1")
+
+		self.make_row("_Test IM Maker 1", "Q-1")
+		order.items[0].manufacturer = "_Test IM Maker 1"
+		order.save()
+		self.assertEqual(order.items[0].manufacturer_part_no, "Q-1")
+
 	def get_item_default(self, item_code=None):
 		return tuple(
 			frappe.db.get_value(

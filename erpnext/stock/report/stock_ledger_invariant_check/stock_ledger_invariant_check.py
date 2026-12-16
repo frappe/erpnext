@@ -8,7 +8,7 @@ from frappe import _
 from frappe.utils import cint, flt, get_link_to_form, parse_json
 
 from erpnext.stock.report.utils import prepare_serial_batch_report
-from erpnext.stock.utils import get_valuation_method
+from erpnext.stock.utils import get_stock_value_precision, get_valuation_method
 
 SLE_FIELDS = (
 	"name",
@@ -53,18 +53,43 @@ def get_stock_ledger_entries(filters):
 	)
 
 
-def add_invariant_check_fields(sles, filters):
-	balance_qty = 0.0
-	balance_stock_value = 0.0
+def is_reco_balance_entry(sle):
+	# the reset of an Adjustment Entry moves stock, it does not set a balance
+	return (
+		sle.voucher_type == "Stock Reconciliation"
+		and not sle.batch_no
+		and not sle.serial_and_batch_bundle
+		and not sle.is_adjustment_entry
+	)
+
+
+def get_stock_reco_item_qty(sles):
+	voucher_detail_nos = [sle.voucher_detail_no for sle in sles if is_reco_balance_entry(sle)]
+	if not voucher_detail_nos:
+		return {}
+
+	return dict(
+		frappe.get_all(
+			"Stock Reconciliation Item",
+			filters={"name": ("in", voucher_detail_nos)},
+			fields=["name", "qty"],
+			as_list=True,
+		)
+	)
+
+
+def add_invariant_check_fields(sles, filters, opening_sle=None):
+	opening_sle = opening_sle or frappe._dict()
+	balance_qty = flt(opening_sle.qty_after_transaction)
+	balance_stock_value = flt(opening_sle.stock_value)
 
 	company = frappe.get_cached_value("Warehouse", filters.warehouse, "company")
 	valuation_method = get_valuation_method(filters.item_code, company)
 
 	incorrect_idx = None
 	float_precision = cint(frappe.db.get_single_value("System Settings", "float_precision")) or 3
-	currency_precision = (
-		cint(frappe.db.get_single_value("System Settings", "currency_precision")) or float_precision
-	)
+	currency_precision = get_stock_value_precision()
+	reco_qty = get_stock_reco_item_qty(sles)
 	for idx, sle in enumerate(sles):
 		if sle.batch_no:
 			sle.use_batchwise_valuation = frappe.db.get_value(
@@ -76,14 +101,8 @@ def add_invariant_check_fields(sles, filters):
 
 		balance_qty += sle.actual_qty
 		balance_stock_value += sle.stock_value_difference
-		# the reset of an Adjustment Entry moves stock, it does not set a balance
-		if (
-			sle.voucher_type == "Stock Reconciliation"
-			and not sle.batch_no
-			and not sle.serial_and_batch_bundle
-			and not sle.is_adjustment_entry
-		):
-			balance_qty = frappe.db.get_value("Stock Reconciliation Item", sle.voucher_detail_no, "qty")
+		if is_reco_balance_entry(sle):
+			balance_qty = reco_qty.get(sle.voucher_detail_no)
 			if balance_qty is None:
 				balance_qty = sle.qty_after_transaction
 

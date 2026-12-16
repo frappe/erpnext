@@ -37,6 +37,7 @@ Object.assign(erpnext.proforma, {
 
 	open_dialog(frm) {
 		frappe.call({
+			type: "GET",
 			method: "erpnext.selling.doctype.proforma_invoice.proforma_invoice.get_sales_order_items",
 			args: { sales_order: frm.doc.name },
 			callback: (r) => this.show_dialog(frm, r.message || []),

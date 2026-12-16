@@ -8,7 +8,6 @@ from contextlib import contextmanager
 
 import frappe
 from frappe import _, bold, qb, throw
-from frappe.automation.doctype.auto_repeat.auto_repeat import month_map
 from frappe.contacts.doctype.address.address import get_address_display
 from frappe.query_builder import DocType
 from frappe.query_builder.functions import Sum
@@ -35,6 +34,7 @@ from erpnext.accounts.doctype.pricing_rule.utils import (
 	apply_pricing_rule_on_transaction,
 	get_applied_pricing_rules,
 )
+from erpnext.accounts.doctype.shipping_rule.shipping_rule import validate_untaxed_shipping_charge
 from erpnext.accounts.general_ledger import get_round_off_account_and_cost_center
 from erpnext.accounts.party import (
 	PURCHASE_TRANSACTION_TYPES,
@@ -323,6 +323,8 @@ class AccountsController(TransactionBase):
 
 		if self.meta.get_field("currency"):
 			self.calculate_taxes_and_totals()
+			if self.get("shipping_rule") and self.get("_action") in ("save", "submit"):
+				validate_untaxed_shipping_charge(self)
 
 			if not self.meta.get_field("is_return") or not self.is_return:
 				if not self.is_negative_grand_total_allowed():
@@ -352,7 +354,9 @@ class AccountsController(TransactionBase):
 
 			pos_check_field = "is_pos" if self.doctype == "Sales Invoice" else "is_paid"
 			if cint(self.allocate_advances_automatically) and not cint(self.get(pos_check_field)):
-				self.set_advances()
+				from erpnext.accounts.services.advances import set_advances
+
+				set_advances(self)
 
 			self.set_advance_gain_or_loss()
 
@@ -635,6 +639,8 @@ class AccountsController(TransactionBase):
 
 	def shift_service_dates(self, reference_doc, auto_repeat_doc):
 		"""Move item service dates into the new invoice period (used by Auto Repeat)."""
+		from frappe.automation.doctype.auto_repeat.auto_repeat import month_map
+
 		if not (self.from_date and self.to_date and reference_doc.from_date and reference_doc.to_date):
 			return
 
@@ -760,7 +766,7 @@ class AccountsController(TransactionBase):
 					self.paid_amount = flt(flt(self.grand_total), self.precision("paid_amount"))
 
 				elif not flt(self.paid_amount) and flt(self.outstanding_amount) > 0:
-					self.paid_amount = flt(flt(self.outstanding_amount), self.precision("paid_amount"))
+					self.set_default_paid_amount()
 
 				self.base_paid_amount = flt(
 					self.paid_amount * self.conversion_rate, self.precision("base_paid_amount")
@@ -768,6 +774,25 @@ class AccountsController(TransactionBase):
 			else:
 				self.paid_amount = 0
 				self.base_paid_amount = 0
+
+	def set_default_paid_amount(self):
+		"""Pay the whole outstanding. It is in party account currency, paid amount in invoice currency."""
+		in_invoice_currency = self.party_account_currency == self.currency
+		paid_amount = (
+			self.outstanding_amount
+			if in_invoice_currency
+			else (self.outstanding_amount / flt(self.conversion_rate))
+		)
+		self.paid_amount = flt(paid_amount, self.precision("paid_amount"))
+
+		paid_in_party_currency = (
+			self.paid_amount
+			if in_invoice_currency
+			else flt(self.paid_amount * self.conversion_rate, self.precision("base_paid_amount"))
+		)
+		self.outstanding_amount = flt(
+			self.outstanding_amount - paid_in_party_currency, self.precision("outstanding_amount")
+		)
 
 	def set_missing_values(self, for_validate=False):
 		if frappe.in_test:
@@ -862,8 +887,12 @@ class AccountsController(TransactionBase):
 				if self.price_list_currency == self.company_currency:
 					self.plc_conversion_rate = 1.0
 
-				elif not self.plc_conversion_rate or (
-					previous_price_list_currency and previous_price_list_currency != self.price_list_currency
+				elif self.price_list_currency != self.currency and (
+					not self.plc_conversion_rate
+					or (
+						previous_price_list_currency
+						and previous_price_list_currency != self.price_list_currency
+					)
 				):
 					self.plc_conversion_rate = get_exchange_rate(
 						self.price_list_currency, self.company_currency, transaction_date, args
@@ -879,6 +908,9 @@ class AccountsController(TransactionBase):
 				self.conversion_rate = get_exchange_rate(
 					self.currency, self.company_currency, transaction_date, args
 				)
+
+			if self.price_list_currency == self.currency:
+				self.plc_conversion_rate = self.conversion_rate
 
 	def on_recurring(self, reference_doc, auto_repeat_doc):
 		self.refresh_exchange_rates()
@@ -1201,6 +1233,8 @@ class AccountsController(TransactionBase):
 		if self.shipping_rule:
 			shipping_rule = frappe.get_doc("Shipping Rule", self.shipping_rule)
 			shipping_rule.apply(self)
+
+		if self.shipping_rule or self.get("taxes", {"set_by_shipping_rule": 1}):
 			self.calculate_taxes_and_totals()
 
 	def get_shipping_address(self):
@@ -1220,6 +1254,18 @@ class AccountsController(TransactionBase):
 	@frappe.whitelist()
 	def set_advances(self):
 		from erpnext.accounts.services.advances import set_advances
+
+		# Advance rows show voucher amounts and remarks. Saving the invoice fills them without this check.
+		if not self.flags.ignore_permissions and not (
+			frappe.has_permission("Payment Entry", "read") and frappe.has_permission("Journal Entry", "read")
+		):
+			frappe.throw(
+				_("You need read permission on {0} and {1} to get advances.").format(
+					_("Payment Entry"), _("Journal Entry")
+				),
+				frappe.PermissionError,
+				title=_("Not Permitted"),
+			)
 
 		set_advances(self)
 

@@ -3,6 +3,7 @@
 
 import json
 from collections import defaultdict
+from math import floor
 
 import frappe
 from frappe import _, bold
@@ -194,6 +195,13 @@ def validate_return_against(doc):
 					_("Posting timestamp must be after {0}").format(format_datetime(ref_posting_datetime))
 				)
 
+			if doc.get("currency") != ref_doc.get("currency"):
+				frappe.throw(
+					_("Currency must be same as {0} {1} ({2})").format(
+						doc.doctype, doc.return_against, ref_doc.currency
+					)
+				)
+
 			# validate same exchange rate
 			if doc.get("conversion_rate") != ref_doc.get("conversion_rate"):
 				frappe.throw(
@@ -276,9 +284,12 @@ def validate_returned_items(doc):
 					validate_delivery_note_item_qty(doc, key, d, valid_items, already_returned_items)
 				add_returned_row(doc, key, d, already_returned_items)
 
+				# the return row may be in another UOM than the original
+				rate_precision = d.precision("rate")
 				if (
-					ref.rate
-					and flt(d.rate) > ref.rate
+					ref.stock_uom_rate
+					and flt(d.rate, rate_precision)
+					> flt(ref.stock_uom_rate * flt(d.conversion_factor or 1), rate_precision)
 					and doc.doctype in ("Delivery Note", "Sales Invoice")
 					and get_valuation_method(d.item_code, doc.company) != "Moving Average"
 				):
@@ -393,9 +404,8 @@ def validate_returned_bundle_components(doc, valid_items, already_returned_items
 
 
 def validate_quantity(doc, key, args, ref, valid_items, already_returned_items):
+	# stock qty, so that a return in another UOM is held to what was billed or moved
 	fields = ["stock_qty"]
-	if (doc.doctype == "Purchase Invoice" or doc.doctype == "Sales Invoice") and not doc.update_stock:
-		fields = ["qty"]
 
 	tracks_accepted_rejected_split = doc.doctype in (
 		"Purchase Receipt",
@@ -411,10 +421,14 @@ def validate_quantity(doc, key, args, ref, valid_items, already_returned_items):
 	already_returned_data = already_returned_items.get(key) or {}
 	returns_nothing = not (flt(args.get("qty")) or flt(args.get("rejected_qty")))
 
+	# an invoice without Update Stock bills in the row's UOM, so its qty is checked in that UOM
+	bills_in_row_uom = doc.doctype in ("Purchase Invoice", "Sales Invoice") and not doc.update_stock
+	uom_factor = get_return_check_uom_factor(doc, key, args, bills_in_row_uom)
+
 	company_currency = erpnext.get_company_currency(doc.company)
 	field_precision = get_field_precision(
 		frappe.get_meta(doc.doctype + " Item").get_field(
-			"stock_qty" if doc.get("update_stock", "") else "qty"
+			"stock_qty" if doc.get("update_stock") and uom_factor == 1 else "qty"
 		),
 		currency=company_currency,
 	)
@@ -429,13 +443,11 @@ def validate_quantity(doc, key, args, ref, valid_items, already_returned_items):
 
 		returned_qty = flt(already_returned_data.get(returned_column, 0))
 
-		if column in ("stock_qty", "qty") and not args.get("return_qty_from_rejected_warehouse"):
+		if column == "stock_qty" and not args.get("return_qty_from_rejected_warehouse"):
 			reference_qty = ref.get(column)
-			current_stock_qty = args.get(column)
-			if column == "stock_qty":
-				current_stock_qty = flt(args.get("qty")) * flt(args.get("conversion_factor") or 1)
-				if current_stock_qty < 0:
-					current_stock_qty = -get_counted_stock_qty(doc, args)
+			current_stock_qty = flt(args.get("qty")) * flt(args.get("conversion_factor") or 1)
+			if current_stock_qty < 0:
+				current_stock_qty = -get_counted_stock_qty(doc, args)
 		elif args.get("return_qty_from_rejected_warehouse"):
 			reference_qty = ref.get("rejected_qty") * ref.get("conversion_factor", 1.0)
 			current_stock_qty = (
@@ -447,27 +459,52 @@ def validate_quantity(doc, key, args, ref, valid_items, already_returned_items):
 			reference_qty = ref.get(column) * ref.get("conversion_factor", 1.0)
 			current_stock_qty = flt(args.get(column)) * args.get("conversion_factor", 1.0)
 
-		max_returnable_qty = flt(flt(reference_qty, field_precision) - returned_qty, field_precision)
+		reference_qty, returned_qty, current_stock_qty = (
+			flt(qty) / uom_factor for qty in (reference_qty, returned_qty, current_stock_qty)
+		)
+		# billed qty converted to the row's UOM is rounded down, so a return never exceeds it
+		billed_qty = (
+			round_down(reference_qty, field_precision)
+			if bills_in_row_uom
+			else flt(reference_qty, field_precision)
+		)
+		max_returnable_qty = flt(billed_qty - returned_qty, field_precision)
 		label = column.replace("_", " ").title()
 
 		if reference_qty or flt(current_stock_qty):
 			if flt(current_stock_qty) > 0:
 				frappe.throw(_("{0} must be negative in return document").format(label))
-			elif (
-				flt(returned_qty, field_precision) >= flt(reference_qty, field_precision) and returns_nothing
-			):
+			elif flt(returned_qty, field_precision) >= billed_qty and returns_nothing:
 				frappe.throw(
 					_("Item {0} has already been returned").format(args.item_code), StockOverReturnError
 				)
-			elif flt(returned_qty + abs(flt(current_stock_qty)), field_precision) > flt(
-				reference_qty, field_precision
-			):
+			elif flt(returned_qty + abs(flt(current_stock_qty)), field_precision) > billed_qty:
 				frappe.throw(
 					_("Row # {0}: Cannot return more than {1} for Item {2}").format(
 						args.idx, max_returnable_qty, args.item_code
 					),
 					StockOverReturnError,
 				)
+
+
+def get_return_check_uom_factor(doc, key, row, bills_in_row_uom) -> float:
+	"""Factor from stock UOM to the UOM a return row's qty is checked in."""
+	conversion_factor = flt(row.get("conversion_factor")) or 1
+	if bills_in_row_uom:
+		return conversion_factor
+
+	# a Delivery Note's item total counts unlinked rows at their stored stock qty, which may be rounded
+	if doc.doctype == "Delivery Note" and key == row.item_code:
+		return 1
+
+	# the finer of the row and stock UOMs, so that neither precision rounds a return away
+	return min(conversion_factor, 1)
+
+
+def round_down(value: float, precision: int) -> float:
+	"""Round down to the precision, ignoring float noise so that 9.9999999 stays 10."""
+	factor = 10 ** cint(precision)
+	return floor(flt(flt(value) * factor, 6)) / factor
 
 
 def validate_delivery_note_item_qty(doc, key, row, valid_items, already_returned_items):
@@ -528,7 +565,7 @@ def get_ref_item_dict(valid_items, ref_item_row):
 		frappe._dict(
 			{
 				"qty": 0,
-				"rate": 0,
+				"stock_uom_rate": 0,
 				"stock_qty": 0,
 				"rejected_qty": 0,
 				"received_qty": 0,
@@ -541,8 +578,8 @@ def get_ref_item_dict(valid_items, ref_item_row):
 	item_dict = valid_items[key]
 	item_dict["qty"] += ref_item_row.qty
 	item_dict["stock_qty"] += ref_item_row.get("stock_qty", 0)
-	if ref_item_row.get("rate", 0) > item_dict["rate"]:
-		item_dict["rate"] = ref_item_row.get("rate", 0)
+	stock_uom_rate = flt(ref_item_row.get("rate")) / flt(ref_item_row.get("conversion_factor") or 1)
+	item_dict["stock_uom_rate"] = max(item_dict["stock_uom_rate"], stock_uom_rate)
 
 	if ref_item_row.parenttype in ["Purchase Invoice", "Purchase Receipt", "Subcontracting Receipt"]:
 		item_dict["received_qty"] += ref_item_row.received_qty
@@ -689,21 +726,21 @@ def get_returned_qty_map_for_purchase_flow(return_against, supplier, row_name, d
 	_return_map = frappe._dict({})
 
 	for row in data:
-		if row.warehouse and row.warehouse not in _return_map:
-			_return_map[row.warehouse] = frappe._dict({"qty": 0, "stock_qty": 0})
-
-		if row.rejected_warehouse and row.rejected_warehouse not in _return_map:
-			_return_map[row.rejected_warehouse] = frappe._dict({"qty": 0, "stock_qty": 0})
+		for warehouse in (row.warehouse, row.rejected_warehouse):
+			if warehouse and warehouse not in _return_map:
+				_return_map[warehouse] = frappe._dict({"qty": 0, "stock_qty": 0, "qty_in_stock_uom": 0})
 
 		if row.warehouse:
 			qty_map = _return_map.get(row.warehouse)
 			qty_map.qty += abs(flt(row.qty))
 			qty_map.stock_qty += abs(flt(row.stock_qty))
+			qty_map.qty_in_stock_uom += abs(flt(row.qty)) * flt(row.conversion_factor)
 
 		if row.rejected_warehouse:
 			rejected_qty_map = _return_map.get(row.rejected_warehouse)
 			rejected_qty_map.qty += abs(flt(row.rejected_qty))
 			rejected_qty_map.stock_qty += abs(flt(row.rejected_qty) * flt(row.conversion_factor))
+			rejected_qty_map.qty_in_stock_uom += abs(flt(row.rejected_qty)) * flt(row.conversion_factor)
 
 	return _return_map
 
@@ -717,8 +754,16 @@ def get_returned_qty_map_for_row(return_against, party, row_name, doctype):
 	else:
 		party_type = "customer"
 
+	def sum_in_stock_uom(column):
+		table = f"`tab{child_doctype}`"
+		return {
+			"SUM": [{"MUL": [{"ABS": f"{table}.{column}"}, f"{table}.conversion_factor"]}],
+			"as": f"{column}_in_stock_uom",
+		}
+
 	fields = [
 		{"SUM": [{"ABS": f"`tab{child_doctype}`.qty"}], "as": "qty"},
+		sum_in_stock_uom("qty"),
 	]
 
 	if doctype != "Subcontracting Receipt":
@@ -729,6 +774,7 @@ def get_returned_qty_map_for_row(return_against, party, row_name, doctype):
 	if doctype in ("Purchase Receipt", "Purchase Invoice", "Subcontracting Receipt"):
 		fields += [
 			{"SUM": [{"ABS": f"`tab{child_doctype}`.rejected_qty"}], "as": "rejected_qty"},
+			sum_in_stock_uom("rejected_qty"),
 		]
 
 		if doctype == "Purchase Receipt":
@@ -750,6 +796,50 @@ def get_returned_qty_map_for_row(return_against, party, row_name, doctype):
 	)
 
 	return data[0]
+
+
+def get_stock_qty_left_to_return(source_row, returned_qty_in_stock_uom, fieldname="qty") -> float:
+	"""Stock qty of the source row left to return; earlier returns may be in another UOM."""
+	stock_qty = flt(source_row.get(fieldname)) * flt(source_row.conversion_factor or 1)
+	return stock_qty - flt(returned_qty_in_stock_uom)
+
+
+def set_qty_left_to_return(row, stock_qty_left: dict):
+	"""Set the return row's qtys from what is left, in its UOM if that UOM holds it exactly, else in stock UOM."""
+	if not all(fits_in_uom(row, stock_qty) for stock_qty in stock_qty_left.values()):
+		map_in_stock_uom(row)
+
+	conversion_factor = flt(row.conversion_factor) or 1
+	for fieldname, stock_qty in stock_qty_left.items():
+		row.set(fieldname, -flt(stock_qty / conversion_factor, row.precision(fieldname)))
+
+
+def fits_in_uom(row, stock_qty) -> bool:
+	"""Whether the row's UOM holds the stock qty exactly. A Subcontracting Receipt row has no UOM field."""
+	if not row.get("uom") or row.uom == row.stock_uom:
+		return True
+
+	conversion_factor = flt(row.conversion_factor) or 1
+
+	qty = flt(stock_qty / conversion_factor, row.precision("qty"))
+	if frappe.get_cached_value("UOM", row.uom, "must_be_whole_number") and qty != cint(qty):
+		return False
+
+	precision = row.precision("stock_qty")
+	return flt(qty * conversion_factor, precision) == flt(stock_qty, precision)
+
+
+def map_in_stock_uom(row):
+	"""Move the return row to its stock UOM, with its per unit prices."""
+	fieldnames = ["rate", "price_list_rate", "discount_amount", "rate_with_margin"]
+	if row.margin_type == "Amount":
+		fieldnames.append("margin_rate_or_amount")
+
+	for fieldname in fieldnames:
+		row.set(fieldname, flt(flt(row.get(fieldname)) / row.conversion_factor, row.precision(fieldname)))
+
+	row.uom = row.stock_uom
+	row.conversion_factor = 1
 
 
 def make_return_doc(doctype: str, source_name: str, target_doc=None, return_against_rejected_qty=False):
@@ -878,12 +968,17 @@ def make_return_doc(doctype: str, source_name: str, target_doc=None, return_agai
 			wh_map = returned_qty_map.get(source_doc.warehouse) or frappe._dict()
 			rejected_wh_map = returned_qty_map.get(source_doc.rejected_warehouse) or frappe._dict()
 
+			stock_qty_left = {"qty": get_stock_qty_left_to_return(source_doc, wh_map.qty_in_stock_uom)}
+			rejected_stock_qty_left = get_stock_qty_left_to_return(
+				source_doc, rejected_wh_map.qty_in_stock_uom, "rejected_qty"
+			)
 			if doctype == "Subcontracting Receipt":
 				target_doc.received_qty = -1 * flt(source_doc.qty)
 			else:
-				target_doc.rejected_qty = -1 * flt(source_doc.rejected_qty - (rejected_wh_map.qty or 0))
+				stock_qty_left["rejected_qty"] = rejected_stock_qty_left
 
-			target_doc.qty = -1 * flt(source_doc.qty - (wh_map.qty or 0))
+			if not return_against_rejected_qty:
+				set_qty_left_to_return(target_doc, stock_qty_left)
 
 			if hasattr(target_doc, "stock_qty") and not return_against_rejected_qty:
 				target_doc.stock_qty = -1 * flt(source_doc.stock_qty - (flt(wh_map.stock_qty) or 0))
@@ -895,7 +990,7 @@ def make_return_doc(doctype: str, source_name: str, target_doc=None, return_agai
 				target_doc.rejected_warehouse = source_doc.rejected_warehouse
 				target_doc.subcontracting_receipt_item = source_doc.name
 				if return_against_rejected_qty:
-					target_doc.qty = -1 * flt(source_doc.rejected_qty - (rejected_wh_map.qty or 0))
+					set_qty_left_to_return(target_doc, {"qty": rejected_stock_qty_left})
 					target_doc.rejected_qty = 0.0
 					target_doc.rejected_warehouse = ""
 					target_doc.warehouse = source_doc.rejected_warehouse
@@ -910,7 +1005,7 @@ def make_return_doc(doctype: str, source_name: str, target_doc=None, return_agai
 				target_doc.delivery_note_packed_item = source_doc.delivery_note_packed_item
 
 			if doctype == "Purchase Receipt" and return_against_rejected_qty:
-				target_doc.qty = -1 * flt(source_doc.rejected_qty - (rejected_wh_map.qty or 0))
+				set_qty_left_to_return(target_doc, {"qty": rejected_stock_qty_left})
 				target_doc.rejected_qty = 0.0
 				target_doc.rejected_warehouse = ""
 				target_doc.warehouse = source_doc.rejected_warehouse
@@ -921,10 +1016,15 @@ def make_return_doc(doctype: str, source_name: str, target_doc=None, return_agai
 			returned_qty_map = get_returned_qty_map_for_row(
 				source_parent.name, source_parent.supplier, source_doc.name, doctype
 			)
-			target_doc.rejected_qty = -1 * flt(
-				source_doc.rejected_qty - (returned_qty_map.get("rejected_qty") or 0)
+			set_qty_left_to_return(
+				target_doc,
+				{
+					"qty": get_stock_qty_left_to_return(source_doc, returned_qty_map.get("qty_in_stock_uom")),
+					"rejected_qty": get_stock_qty_left_to_return(
+						source_doc, returned_qty_map.get("rejected_qty_in_stock_uom"), "rejected_qty"
+					),
+				},
 			)
-			target_doc.qty = -1 * flt(source_doc.qty - (returned_qty_map.get("qty") or 0))
 			# debit notes without Update Stock store no received qty, so derive it
 			target_doc.received_qty = flt(
 				target_doc.qty + target_doc.rejected_qty, target_doc.precision("received_qty")
@@ -944,7 +1044,10 @@ def make_return_doc(doctype: str, source_name: str, target_doc=None, return_agai
 			returned_qty_map = get_returned_qty_map_for_row(
 				source_parent.name, source_parent.customer, source_doc.name, doctype
 			)
-			target_doc.qty = -1 * flt(source_doc.qty - (returned_qty_map.get("qty") or 0))
+			set_qty_left_to_return(
+				target_doc,
+				{"qty": get_stock_qty_left_to_return(source_doc, returned_qty_map.get("qty_in_stock_uom"))},
+			)
 			target_doc.stock_qty = -1 * flt(source_doc.stock_qty - (returned_qty_map.get("stock_qty") or 0))
 
 			target_doc.against_sales_order = source_doc.against_sales_order
@@ -960,7 +1063,10 @@ def make_return_doc(doctype: str, source_name: str, target_doc=None, return_agai
 			returned_qty_map = get_returned_qty_map_for_row(
 				source_parent.name, source_parent.customer, source_doc.name, doctype
 			)
-			target_doc.qty = -1 * flt(source_doc.qty - (returned_qty_map.get("qty") or 0))
+			set_qty_left_to_return(
+				target_doc,
+				{"qty": get_stock_qty_left_to_return(source_doc, returned_qty_map.get("qty_in_stock_uom"))},
+			)
 			target_doc.stock_qty = -1 * flt(source_doc.stock_qty - (returned_qty_map.get("stock_qty") or 0))
 
 			target_doc.sales_order = source_doc.sales_order
@@ -991,12 +1097,13 @@ def make_return_doc(doctype: str, source_name: str, target_doc=None, return_agai
 			target_doc.set("use_serial_batch_fields", 1)
 
 		if (
-			not source_doc.serial_no
-			and not source_doc.batch_no
-			and source_doc.serial_and_batch_bundle
+			source_doc.serial_and_batch_bundle
 			and source_doc.use_serial_batch_fields
+			and not has_complete_serial_batch_fields(source_doc)
 		):
 			target_doc.set("use_serial_batch_fields", 0)
+			target_doc.serial_no = None
+			target_doc.batch_no = None
 
 		if source_doc.item_code and target_doc.get("use_serial_batch_fields"):
 			item_details = frappe.get_cached_value(
@@ -1007,6 +1114,15 @@ def make_return_doc(doctype: str, source_name: str, target_doc=None, return_agai
 				return
 
 			update_non_bundled_serial_nos(source_doc, target_doc, source_parent)
+
+	def has_complete_serial_batch_fields(source_doc):
+		if source_doc.serial_no:
+			return True
+
+		if not source_doc.batch_no:
+			return False
+
+		return not frappe.get_cached_value("Item", source_doc.item_code, "has_serial_no")
 
 	def update_non_bundled_serial_nos(source_doc, target_doc, source_parent):
 		from erpnext.stock.doctype.serial_no.serial_no import get_serial_nos
@@ -1071,7 +1187,12 @@ def make_return_doc(doctype: str, source_name: str, target_doc=None, return_agai
 			},
 			doctype + " Item": {
 				"doctype": doctype + " Item",
-				"field_map": {"serial_no": "serial_no", "batch_no": "batch_no", "bom": "bom"},
+				"field_map": {
+					"serial_no": "serial_no",
+					"batch_no": "batch_no",
+					"bom": "bom",
+					"allow_zero_valuation_rate": "allow_zero_valuation_rate",
+				},
 				"postprocess": update_item,
 				"condition": item_condition,
 			},
@@ -1159,7 +1280,7 @@ def get_rate_for_return(
 	if rate is None:
 		rate = flt(frappe.db.get_value("Stock Ledger Entry", filters, select_field))
 	if not (rate and return_against) and voucher_type in ["Sales Invoice", "Delivery Note"]:
-		rate = frappe.db.get_value(f"{voucher_type} Item", voucher_detail_no, "incoming_rate")
+		rate = get_incoming_rate_of_return_row(voucher_type, voucher_detail_no, sle, return_against)
 
 		if rate is None and sle:
 			rate = _get_incoming_rate(
@@ -1177,15 +1298,29 @@ def get_rate_for_return(
 				raise_error_if_no_rate=False,
 			)
 
-	if not rate and voucher_type in ["Sales Invoice", "Delivery Note"]:
-		details = frappe.db.get_value(
-			voucher_type + " Item", voucher_detail_no, ["rate", "allow_zero_valuation_rate"], as_dict=1
-		)
-
-		if details and not details.allow_zero_valuation_rate:
-			rate = flt(details.rate)
-
 	return rate
+
+
+def get_incoming_rate_of_return_row(voucher_type, voucher_detail_no, sle=None, return_against=None):
+	"""Incoming rate entered on a return's row; for a stand-alone return's bundle component, on its packed rows."""
+	from erpnext.stock.doctype.packed_item.packed_item import get_location_filters
+
+	row = frappe.db.get_value(
+		f"{voucher_type} Item", voucher_detail_no, ["item_code", "incoming_rate"], as_dict=True
+	)
+	if row and sle and not return_against and row.item_code != sle.item_code:
+		filters = {"parent_detail_docname": voucher_detail_no, "item_code": sle.item_code}
+		packed_rows = frappe.get_all(
+			"Packed Item", filters=filters | get_location_filters(sle), fields=["qty", "incoming_rate"]
+		)
+		if not packed_rows:
+			return None
+
+		# by qty, as a component listed twice in the bundle has a ledger entry per packed row
+		qty = sum(flt(d.qty) for d in packed_rows)
+		return sum(flt(d.qty) * flt(d.incoming_rate) for d in packed_rows) / qty
+
+	return row.incoming_rate if row else None
 
 
 def get_rate_for_returned_packed_item(voucher_type, return_against, item_row=None, sle=None):
@@ -1719,7 +1854,7 @@ def remove_picked_serial_batches(data, picked, parent_doc):
 
 
 def get_available_batch_qty(parent_doc, batch_no, warehouse):
-	from erpnext.stock.doctype.serial_and_batch_bundle.serial_and_batch_bundle import get_batch_qty_for_stock
+	from erpnext.stock.serial_batch_bundle.availability.batches import get_batch_qty_for_stock
 
 	return get_batch_qty_for_stock(
 		batch_no,
@@ -1844,14 +1979,36 @@ def is_invoice_returnable(doctype: str, invoice: str):
 		return False
 
 	invoice_item_qty = frappe.db.get_all(f"{doctype} Item", {"parent": invoice}, ["name", "qty"])
+	returned_qty = get_returned_qty_by_row(doctype, invoice, customer)
 
 	already_full_returned = 0
 	for d in invoice_item_qty:
-		returned_qty = get_returned_qty_map_for_row(invoice, customer, d.name, doctype)
-		if returned_qty.qty == d.qty:
+		if returned_qty.get(d.name) == d.qty:
 			already_full_returned += 1
 
 	return len(invoice_item_qty) != already_full_returned
+
+
+def get_returned_qty_by_row(doctype, invoice, customer) -> dict:
+	"""Map each invoice row to the qty returned against it."""
+	parent = DocType(doctype)
+	child = DocType(f"{doctype} Item")
+	reference_field = child[frappe.scrub(f"{doctype} Item")]
+
+	return dict(
+		frappe.qb.from_(parent)
+		.join(child)
+		.on(child.parent == parent.name)
+		.select(reference_field, Sum(Abs(child.qty)))
+		.where(
+			(parent.return_against == invoice)
+			& (parent.customer == customer)
+			& (parent.docstatus == 1)
+			& (parent.is_return == 1)
+		)
+		.groupby(reference_field)
+		.run()
+	)
 
 
 def get_sales_invoice_item_from_consolidated_invoice(return_against_pos_invoice, pos_invoice_item):

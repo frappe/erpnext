@@ -65,6 +65,7 @@ from frappe.utils import cint, create_batch, flt, get_datetime, getdate
 
 from erpnext.controllers.sales_and_purchase_return import get_return_against_item_fields
 from erpnext.stock.doctype.serial_no.serial_no import get_serial_nos
+from erpnext.stock.utils import get_stock_value_precision
 
 # Why an entry got the value it did; shown next to the expected values.
 BASIS_INCOMING_RATE = "Incoming rate"
@@ -193,7 +194,8 @@ class QueuePool:
 
 	@property
 	def value(self) -> float:
-		return sum(qty * rate for qty, rate in self.layers)
+		# added up in order like the ledger's queue: sum() compensates and can round a half cent the other way
+		return reduce(operator.add, (qty * rate for qty, rate in self.layers), 0.0)
 
 	def receive(self, qty: float, rate: float) -> None:
 		self.last_rate = rate or self.last_rate
@@ -494,7 +496,7 @@ def value_ledger_entry(stock: ItemWarehouseStock, entry, details: "ValuationDeta
 		basis = BASIS_INCOMING_RATE
 
 	if abs(stock.qty) < details.qty_tolerance:
-		if abs(stock.carried_value + stock.value - value_before) >= details.value_tolerance:
+		if abs(stock.carried_value + (stock.value - value_before)) >= details.value_tolerance:
 			basis = f"{basis}, {BASIS_WRITE_OFF}" if basis != BASIS_WRITE_OFF else basis
 		stock.write_off_leftover_value()
 		stock.carried_value = 0.0
@@ -503,10 +505,10 @@ def value_ledger_entry(stock: ItemWarehouseStock, entry, details: "ValuationDeta
 		carry_moving_average_rate_from_rounded_value(stock)
 	else:
 		stock.carried_value = flt(
-			stock.carried_value + stock.value - value_before, details.currency_precision
+			stock.carried_value + (stock.value - value_before), details.currency_precision
 		)
 
-	return make_expected_values(stock, carried_value_before, basis)
+	return make_expected_values(stock, carried_value_before, basis, details.is_rated_by_queue(entry))
 
 
 def value_adjustment_entry(stock: ItemWarehouseStock, entry, details: "ValuationDetails") -> ExpectedValues:
@@ -536,12 +538,12 @@ def value_adjustment_entry(stock: ItemWarehouseStock, entry, details: "Valuation
 			stock.carried_value = flt(stock.value, details.currency_precision)
 		else:
 			stock.carried_value = flt(
-				stock.carried_value + stock.value - value_before, details.currency_precision
+				stock.carried_value + (stock.value - value_before), details.currency_precision
 			)
 
 	carry_moving_average_rate_from_rounded_value(stock)
 
-	return make_expected_values(stock, carried_value_before, BASIS_ADJUSTED)
+	return make_expected_values(stock, carried_value_before, BASIS_ADJUSTED, details.is_rated_by_queue(entry))
 
 
 def count_in_adjustment_row(stock: ItemWarehouseStock, row, details: "ValuationDetails") -> None:
@@ -629,11 +631,14 @@ def value_at_standard_cost(stock: ItemWarehouseStock, entry, details: "Valuation
 
 
 def make_expected_values(
-	stock: ItemWarehouseStock, carried_value_before: float, basis: str
+	stock: ItemWarehouseStock, carried_value_before: float, basis: str, rated_by_queue: bool = False
 ) -> ExpectedValues:
 	qty = stock.qty
 
-	if qty:
+	# like the ledger, a queue is rated at its own value, not the rounded balance
+	if rated_by_queue and stock.pool.qty and qty == stock.pool.qty:
+		stock.last_valuation_rate = stock.pool.value / stock.pool.qty
+	elif qty:
 		stock.last_valuation_rate = stock.carried_value / qty
 
 	return ExpectedValues(
@@ -650,9 +655,7 @@ class ValuationSettings:
 
 	def __init__(self):
 		float_precision = cint(frappe.db.get_single_value("System Settings", "float_precision")) or 3
-		self.currency_precision = (
-			cint(frappe.db.get_single_value("System Settings", "currency_precision")) or float_precision
-		)
+		self.currency_precision = get_stock_value_precision()
 		self.qty_tolerance = 1.0 / 10**float_precision
 		self.value_tolerance = 1.0 / 10**self.currency_precision
 		self.dimension_fields = get_inventory_dimension_fields()
@@ -770,9 +773,14 @@ class ValuationDetails:
 		"""Whether the ledger works the entry's balance out afresh as qty x rate, which it does
 		for a moving average entry without serial / batch nos. Every other entry adds its change
 		to the balance carried from the entry before."""
-		if self.valuation_method != "Moving Average":
-			return False
+		return self.valuation_method == "Moving Average" and self.is_valued_in_pool(entry)
 
+	def is_rated_by_queue(self, entry) -> bool:
+		"""Whether the ledger takes the entry's rate from its FIFO / LIFO queue."""
+		return self.valuation_method in ("FIFO", "LIFO") and self.is_valued_in_pool(entry)
+
+	def is_valued_in_pool(self, entry) -> bool:
+		"""Whether the ledger values the entry in the pool, not by its serial / batch nos."""
 		if self.values_everything_in_pool:
 			return True
 

@@ -10,15 +10,12 @@ from datetime import date, datetime
 
 import frappe
 import mt940
-import openpyxl
 from frappe import _
 from frappe.core.doctype.data_import.data_import import DataImport
 from frappe.core.doctype.data_import.importer import Importer, ImportFile
 from frappe.utils.background_jobs import enqueue
 from frappe.utils.file_manager import get_file, save_file
 from frappe.utils.xlsxutils import ILLEGAL_CHARACTERS_RE, handle_html
-from openpyxl.styles import Font
-from openpyxl.utils import get_column_letter
 
 INVALID_VALUES = ("", None)
 
@@ -366,6 +363,10 @@ def write_files(import_file, data):
 
 def write_xlsx(data, sheet_name, wb=None, column_widths=None, file_path=None):
 	"""Write data to Excel file with formatting."""
+	import openpyxl
+	from openpyxl.styles import Font
+	from openpyxl.utils import get_column_letter
+
 	# from xlsx utils with changes
 	column_widths = column_widths or []
 	if wb is None:

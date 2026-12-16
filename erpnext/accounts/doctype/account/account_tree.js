@@ -20,6 +20,7 @@ frappe.treeview_settings["Account"] = {
 				}
 				frappe.call({
 					method: "erpnext.accounts.doctype.account.account.get_root_company",
+					type: "GET",
 					args: {
 						company: company,
 					},
@@ -122,6 +123,7 @@ frappe.treeview_settings["Account"] = {
 				if (value) {
 					frappe.call({
 						method: "erpnext.accounts.utils.get_account_balances_coa",
+						type: "GET",
 						args: {
 							company: cur_tree.args.company,
 							include_default_fb_balances: true,

@@ -10,6 +10,7 @@ from unittest.mock import patch
 import frappe
 from frappe.utils import add_days, cstr, flt, nowdate, nowtime
 
+from erpnext.accounts.default_accounts import STOCK_ADJUSTMENT, get_default_account
 from erpnext.accounts.utils import get_stock_and_account_balance
 from erpnext.stock.doctype.item.test_item import create_item
 from erpnext.stock.doctype.purchase_receipt.test_purchase_receipt import make_purchase_receipt
@@ -41,6 +42,13 @@ from erpnext.tests.utils import ERPNextTestSuite
 
 
 class TestStockReconciliation(ERPNextTestSuite, StockTestMixin):
+	@classmethod
+	def setUpClass(cls):
+		super().setUpClass()
+		# Creating the dimension alters tables, which commits the open transaction,
+		# so do it before setUp changes Stock Settings.
+		make_plant_dimension()
+
 	def setUp(self):
 		frappe.db.set_single_value("Stock Settings", "allow_negative_stock", 1)
 		frappe.local.future_sle = {}
@@ -3115,6 +3123,52 @@ class TestStockReconciliation(ERPNextTestSuite, StockTestMixin):
 		make_opening(plant_a, -3, 5)
 		self.assertEqual(make_opening(plant_b, -2, 3).docstatus, 1)
 		self.assertRaises(frappe.ValidationError, make_opening, plant_a, -1, 7)
+		self.assertRaises(frappe.ValidationError, make_opening, None, -1, 7)
+
+	def test_later_opening_stock_overrides_earlier_opening_stock(self):
+		from erpnext.stock.doctype.stock_entry.stock_entry_utils import make_stock_entry
+
+		item_code = create_item("_Test Reco Opening Override").name
+		opening_date = add_days(nowdate(), -5)
+
+		def make_opening(posting_date, posting_time, rate):
+			return create_stock_reconciliation(
+				item_code=item_code,
+				purpose="Opening Stock",
+				company="_Test Company with perpetual inventory",
+				warehouse="Stores - TCP1",
+				expense_account="Temporary Opening - TCP1",
+				posting_date=posting_date,
+				posting_time=posting_time,
+				qty=10,
+				rate=rate,
+			)
+
+		make_opening(opening_date, "10:00:00", 100)
+		issue = make_stock_entry(
+			item_code=item_code,
+			company="_Test Company with perpetual inventory",
+			source="Stores - TCP1",
+			qty=4,
+			posting_date=add_days(nowdate(), -3),
+		)
+
+		self.assertRaises(frappe.ValidationError, make_opening, add_days(nowdate(), -2), "10:00:00", 200)
+		correction = make_opening(opening_date, "10:00:01", 200)
+
+		issue_value = frappe.db.get_value(
+			"Stock Ledger Entry", {"voucher_no": issue.name, "is_cancelled": 0}, "stock_value_difference"
+		)
+		self.assertEqual(issue_value, -800)
+		gl_entries = frappe.get_all(
+			"GL Entry",
+			filters={"voucher_no": correction.name, "is_cancelled": 0},
+			fields=["account", "debit", "credit", "is_opening"],
+		)
+		self.assertEqual(
+			{(row.account, row.debit, row.credit, row.is_opening) for row in gl_entries},
+			{("Stock In Hand - TCP1", 1000, 0, "Yes"), ("Temporary Opening - TCP1", 0, 1000, "Yes")},
+		)
 
 	def test_new_item_without_rate_takes_the_item_valuation_rate(self):
 		item_code = create_item("_Test Reco Item Valuation Fallback", valuation_rate=50).name
@@ -3339,7 +3393,7 @@ def create_stock_reconciliation(**args):
 	sr.company = args.company or "_Test Company"
 	sr.expense_account = args.expense_account or (
 		(
-			frappe.get_cached_value("Company", sr.company, "stock_adjustment_account")
+			get_default_account(sr.company, STOCK_ADJUSTMENT)
 			or frappe.get_cached_value(
 				"Account", {"account_type": "Stock Adjustment", "company": sr.company}, "name"
 			)

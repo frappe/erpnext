@@ -23,6 +23,7 @@ from frappe.utils import (
 	create_batch,
 	cstr,
 	flt,
+	fmt_money,
 	formatdate,
 	get_datetime,
 	get_number_format_info,
@@ -408,45 +409,55 @@ def get_count_on(account, fieldname, date):
 			as_dict=True,
 		)
 
+		if fieldname not in ("invoiced_amount", "payables"):
+			return len(entries)
+
+		dr_or_cr = "debit" if fieldname == "invoiced_amount" else "credit"
+		cr_or_dr = "credit" if fieldname == "invoiced_amount" else "debit"
+		invoice_entries = [
+			gle
+			for gle in entries
+			if (not gle.against_voucher)
+			or (gle.against_voucher_type in ["Sales Order", "Purchase Order"])
+			or (gle.against_voucher == gle.voucher_no and gle.get(dr_or_cr) > 0)
+		]
+		payments = get_gl_entries_against_vouchers({gle.voucher_no for gle in invoice_entries}, date)
+		currency_precision = get_currency_precision() or 2
+
 		count = 0
-		for gle in entries:
-			if fieldname not in ("invoiced_amount", "payables"):
+		for gle in invoice_entries:
+			payment_amount = sum(
+				flt(payment.get(cr_or_dr)) - flt(payment.get(dr_or_cr))
+				for payment in payments[(gle.voucher_no, gle.party)]
+				if payment.name != gle.name
+			)
+			outstanding_amount = flt(gle.get(dr_or_cr)) - flt(gle.get(cr_or_dr)) - payment_amount
+			if abs(flt(outstanding_amount)) > 0.1 / 10**currency_precision:
 				count += 1
-			else:
-				dr_or_cr = "debit" if fieldname == "invoiced_amount" else "credit"
-				cr_or_dr = "credit" if fieldname == "invoiced_amount" else "debit"
-				gl = frappe.qb.DocType("GL Entry")
-				amount_expr = (
-					Sum(gl.credit - gl.debit) if fieldname == "invoiced_amount" else Sum(gl.debit - gl.credit)
-				)
-
-				if (
-					(not gle.against_voucher)
-					or (gle.against_voucher_type in ["Sales Order", "Purchase Order"])
-					or (gle.against_voucher == gle.voucher_no and gle.get(dr_or_cr) > 0)
-				):
-					payment_amount = (
-						(
-							frappe.qb.from_(gl)
-							.select(amount_expr)
-							.where(
-								(gl.docstatus < 2)
-								& (gl.posting_date <= date)
-								& (gl.against_voucher == gle.voucher_no)
-								& (gl.party == gle.party)
-								& (gl.name != gle.name)
-							)
-							.run()[0][0]
-						)
-						or 0
-					)
-
-					outstanding_amount = flt(gle.get(dr_or_cr)) - flt(gle.get(cr_or_dr)) - payment_amount
-					currency_precision = get_currency_precision() or 2
-					if abs(flt(outstanding_amount)) > 0.1 / 10**currency_precision:
-						count += 1
 
 		return count
+
+
+def get_gl_entries_against_vouchers(voucher_nos: set[str], date) -> defaultdict:
+	"""GL entries up to date against the vouchers, keyed by (against voucher, party)."""
+	gl_entries = defaultdict(list)
+	if not voucher_nos:
+		return gl_entries
+
+	gl = frappe.qb.DocType("GL Entry")
+	for row in (
+		frappe.qb.from_(gl)
+		.select(gl.name, gl.against_voucher, gl.party, gl.debit, gl.credit)
+		.where(
+			(gl.docstatus < 2)
+			& (gl.posting_date <= date)
+			& (gl.against_voucher.isin(list(voucher_nos)))
+			& (gl.party.isnotnull())
+		)
+	).run(as_dict=True):
+		gl_entries[(row.against_voucher, row.party)].append(row)
+
+	return gl_entries
 
 
 @frappe.whitelist()
@@ -687,14 +698,20 @@ def update_reference_in_journal_entry(d, journal_entry, do_not_save=False):
 		d["unadjusted_amount"] = d["unadjusted_amount"] * -1
 
 	insert_position = -1
+	company_currency_field = "debit" if d["dr_or_cr"] == "debit_in_account_currency" else "credit"
+	precision = jv_detail.precision(company_currency_field)
+	original_amount_in_company_currency = flt(jv_detail.get(company_currency_field))
+	allocated_amount_in_company_currency = original_amount_in_company_currency
 	if flt(d["unadjusted_amount"]) - flt(d["allocated_amount"]) != 0:
-		# adjust the unreconciled balance
+		# adjust the unreconciled balance; it absorbs rounding so the split keeps the original base total
+		allocated_amount_in_company_currency = flt(
+			d["allocated_amount"] * flt(jv_detail.exchange_rate), precision
+		)
 		amount_in_account_currency = flt(d["unadjusted_amount"]) - flt(d["allocated_amount"])
-		amount_in_company_currency = amount_in_account_currency * flt(jv_detail.exchange_rate)
 		jv_detail.set(d["dr_or_cr"], amount_in_account_currency)
 		jv_detail.set(
-			"debit" if d["dr_or_cr"] == "debit_in_account_currency" else "credit",
-			amount_in_company_currency,
+			company_currency_field,
+			flt(original_amount_in_company_currency - allocated_amount_in_company_currency, precision),
 		)
 	else:
 		journal_entry.remove(jv_detail)
@@ -710,10 +727,7 @@ def update_reference_in_journal_entry(d, journal_entry, do_not_save=False):
 	]
 
 	new_row.set(d["dr_or_cr"], d["allocated_amount"])
-	new_row.set(
-		"debit" if d["dr_or_cr"] == "debit_in_account_currency" else "credit",
-		d["allocated_amount"] * flt(jv_detail.exchange_rate),
-	)
+	new_row.set(company_currency_field, allocated_amount_in_company_currency)
 
 	new_row.set(
 		"credit_in_account_currency"
@@ -780,30 +794,15 @@ def update_reference_in_payment_entry(
 			)
 		existing_row = existing_rows[0]
 
-		precision = d.get("precision")
-		if precision is None:
-			precision = DEFAULT_DECIMAL_PRECISION
-		excess_amount = d.allocated_amount - existing_row.allocated_amount
-		if flt(excess_amount, precision) > 0:
-			frappe.throw(
-				_(
-					"Cannot allocate {0} against {1} {2}. Only {3} is unallocated in row #{4} of {5} {6}. "
-					"Please refresh the unreconciled entries and allocate again."
-				).format(
-					d.allocated_amount,
-					d.against_voucher_type,
-					d.against_voucher,
-					existing_row.allocated_amount,
-					existing_row.idx,
-					payment_entry.doctype,
-					payment_entry.name,
-				),
-				title=_("Over Allocation"),
-			)
-
+		remaining_amount = get_remaining_reference_amount(
+			existing_row,
+			d.allocated_amount,
+			payment_entry.get("party_account_currency"),
+			precision=d.get("precision"),
+		)
 		# A difference below the allocation precision must not create a negative advance balance.
 		reference_details["allocated_amount"] = min(d.allocated_amount, existing_row.allocated_amount)
-		existing_row.allocated_amount = max(0, flt(-excess_amount, DEFAULT_DECIMAL_PRECISION))
+		existing_row.allocated_amount = remaining_amount
 
 		new_row = payment_entry.append("references")
 		new_row.docstatus = 1
@@ -844,7 +843,14 @@ def update_reference_in_payment_entry(
 	payment_entry.set_amounts()
 
 	payment_entry.make_exchange_gain_loss_journal(
-		frappe._dict({"difference_posting_date": d.difference_posting_date}), dimensions_dict
+		frappe._dict(
+			{
+				"difference_posting_date": d.difference_posting_date,
+				"difference_account": d.difference_account,
+				"reference_idx": row.idx,
+			}
+		),
+		dimensions_dict,
 	)
 
 	# Ledgers will be reposted by Reconciliation tool
@@ -853,6 +859,27 @@ def update_reference_in_payment_entry(
 		payment_entry.save(ignore_permissions=True)
 
 	return row
+
+
+def get_remaining_reference_amount(reference_row, allocated_amount, currency, precision=None):
+	if precision is None:
+		precision = DEFAULT_DECIMAL_PRECISION
+	excess_amount = flt(allocated_amount) - reference_row.allocated_amount
+	if flt(excess_amount, precision) > 0:
+		frappe.throw(
+			_(
+				"Row #{0}: Cannot allocate {1} against {2} {3}, only {4} is remaining. "
+				"Please refresh the unreconciled entries and allocate again."
+			).format(
+				reference_row.idx,
+				fmt_money(allocated_amount, currency=currency),
+				_(reference_row.reference_doctype),
+				reference_row.reference_name,
+				fmt_money(reference_row.allocated_amount, currency=currency),
+			),
+			title=_("Over Allocation"),
+		)
+	return max(0, flt(-excess_amount, DEFAULT_DECIMAL_PRECISION))
 
 
 def get_reconciliation_effect_date(against_voucher_type, against_voucher, company, posting_date):
@@ -1665,13 +1692,20 @@ def create_payment_gateway_account(gateway, payment_channel="Email", company=Non
 		bank_account = create_bank_account({"company_name": company, "bank_account": _(gateway)})
 
 	if not bank_account:
-		frappe.msgprint(_("Payment Gateway Account not created, please create one manually."))
+		frappe.msgprint(
+			_("Payment Gateway Account not created, please create one under a Payment Gateway manually.")
+		)
 		return
 
 	# if payment gateway account exists, return
 	if frappe.db.exists(
 		"Payment Gateway Account",
-		{"payment_gateway": gateway, "currency": bank_account.account_currency},
+		{
+			"parent": gateway,
+			"parenttype": "Payment Gateway",
+			"company": company,
+			"currency": bank_account.account_currency,
+		},
 	):
 		return
 
@@ -1679,8 +1713,10 @@ def create_payment_gateway_account(gateway, payment_channel="Email", company=Non
 		frappe.get_doc(
 			{
 				"doctype": "Payment Gateway Account",
+				"parent": gateway,
+				"parenttype": "Payment Gateway",
+				"parentfield": "payment_gateway_account",
 				"is_default": 1,
-				"payment_gateway": gateway,
 				"payment_account": bank_account.name,
 				"currency": bank_account.account_currency,
 				"payment_channel": payment_channel,
@@ -1829,7 +1865,7 @@ def repost_gle_for_stock_vouchers(
 	if not warehouse_account:
 		warehouse_account = get_warehouse_account_map(company)
 
-	stock_vouchers = sort_stock_vouchers_by_posting_date(stock_vouchers, company=company)
+	stock_vouchers = get_stock_vouchers_to_repost_gl(stock_vouchers, company, repost_doc)
 	if repost_doc and repost_doc.gl_reposting_index:
 		# Restore progress
 		stock_vouchers = stock_vouchers[cint(repost_doc.gl_reposting_index) :]
@@ -1858,15 +1894,28 @@ def repost_gle_for_stock_vouchers(
 			else:
 				_delete_accounting_ledger_entries(voucher_type, voucher_no)
 
-		if not frappe.in_test:
-			# nosemgrep: frappe-semgrep-rules.rules.frappe-manual-commit -- background job saves progress or failure status
-			frappe.db.commit()
-
 		if repost_doc:
 			repost_doc.db_set(
 				"gl_reposting_index",
 				cint(repost_doc.gl_reposting_index) + len(stock_vouchers_chunk),
 			)
+
+		if not frappe.in_test:
+			# nosemgrep: frappe-semgrep-rules.rules.frappe-manual-commit -- background job saves progress or failure status
+			frappe.db.commit()
+
+
+def get_stock_vouchers_to_repost_gl(stock_vouchers, company=None, repost_doc=None):
+	from erpnext.stock.stock_ledger import get_saved_gl_reposting_vouchers, save_gl_reposting_vouchers
+
+	if saved_vouchers := get_saved_gl_reposting_vouchers(repost_doc):
+		return saved_vouchers
+
+	stock_vouchers = sort_stock_vouchers_by_posting_date(stock_vouchers, company=company)
+	if repost_doc and len(stock_vouchers) > GL_REPOSTING_CHUNK:
+		save_gl_reposting_vouchers(repost_doc, stock_vouchers)
+
+	return stock_vouchers
 
 
 def _delete_pl_entries(voucher_type, voucher_no):
@@ -2306,7 +2355,13 @@ def get_advance_ledger_entry(
 
 
 def create_payment_ledger_entry(
-	gl_entries, cancel=0, adv_adj=0, update_outstanding="Yes", from_repost=0, partial_cancel=False
+	gl_entries,
+	cancel=0,
+	adv_adj=0,
+	update_outstanding="Yes",
+	from_repost=0,
+	partial_cancel=False,
+	posting_date=None,
 ):
 	if gl_entries:
 		ple_map = get_payment_ledger_entries(gl_entries, cancel=cancel)
@@ -2319,7 +2374,7 @@ def create_payment_ledger_entry(
 					delink_original_entry(ple, partial_cancel=partial_cancel)
 				else:
 					ple.delinked = 0
-					ple.posting_date = frappe.form_dict.get("posting_date") or getdate()
+					ple.posting_date = posting_date or getdate()
 				ple.flags.ignore_links = True
 
 			ple.flags.ignore_permissions = 1
@@ -2534,62 +2589,47 @@ class QueryPaymentLedger:
 			filter_on_against_voucher_no.append(ple.against_voucher_no.like(f"%{self.voucher_no}%"))
 
 		# build outstanding amount filter
-		filter_on_outstanding_amount = []
-		if self.min_outstanding:
-			if self.min_outstanding > 0:
-				filter_on_outstanding_amount.append(
-					Table("outstanding").amount_in_account_currency >= self.min_outstanding
-				)
-			else:
-				filter_on_outstanding_amount.append(
-					Table("outstanding").amount_in_account_currency <= self.min_outstanding
-				)
-		if self.max_outstanding:
-			if self.max_outstanding > 0:
-				filter_on_outstanding_amount.append(
-					Table("outstanding").amount_in_account_currency <= self.max_outstanding
-				)
-			else:
-				filter_on_outstanding_amount.append(
-					Table("outstanding").amount_in_account_currency >= self.max_outstanding
-				)
+		filter_on_outstanding_amount = self.get_outstanding_amount_filters(
+			Table("outstanding").amount_in_account_currency
+		)
 
 		if self.limit and self.get_invoices:
+			own_row = (ple.voucher_no == ple.against_voucher_no) & (
+				ple.voucher_type == ple.against_voucher_type
+			)
+			own_row_matches_filters = Criterion.all(
+				[own_row, *self.dimensions_filter, *self.voucher_posting_date]
+			)
+			outstanding_amount = Sum(ple.amount_in_account_currency)
 			outstanding_vouchers = (
 				qb.from_(ple)
 				.select(
 					ple.against_voucher_no.as_("voucher_no"),
-					Sum(ple.amount_in_account_currency).as_("amount_in_account_currency"),
-					Max(
-						Case().when(
-							(
-								(ple.voucher_no == ple.against_voucher_no)
-								& (ple.voucher_type == ple.against_voucher_type)
-							),
-							(ple.posting_date),
-						)
-					).as_("invoice_date"),
+					outstanding_amount.as_("amount_in_account_currency"),
+					Max(Case().when(own_row, ple.posting_date)).as_("invoice_date"),
 				)
 				.where(ple.delinked == 0)
 				.where(Criterion.all(filter_on_against_voucher_no))
 				.where(Criterion.all(self.common_filter))
-				.where(Criterion.all(self.dimensions_filter))
-				.where(Criterion.all(self.voucher_posting_date))
 				.groupby(
 					ple.account, ple.against_voucher_type, ple.against_voucher_no, ple.party_type, ple.party
 				)
 				# order by the select aliases (postgres can't ORDER BY a non-existent ple column)
 				.orderby(qb.Field("invoice_date"), qb.Field("voucher_no"))
 				# postgres HAVING can't reference a select alias; use the aggregate expression
-				.having(Sum(ple.amount_in_account_currency) > 0)
+				.having(outstanding_amount > 0)
+				.having(Criterion.all(self.get_outstanding_amount_filters(outstanding_amount)))
+				.having(Max(Case().when(own_row_matches_filters, 1).else_(0)) == 1)
 				.limit(self.limit)
 				.run()
 			)
-			if outstanding_vouchers:
-				filter_on_voucher_no.append(ple.voucher_no.isin([x[0] for x in outstanding_vouchers]))
-				filter_on_against_voucher_no.append(
-					ple.against_voucher_no.isin([x[0] for x in outstanding_vouchers])
-				)
+			if not outstanding_vouchers:
+				return
+
+			filter_on_voucher_no.append(ple.voucher_no.isin([x[0] for x in outstanding_vouchers]))
+			filter_on_against_voucher_no.append(
+				ple.against_voucher_no.isin([x[0] for x in outstanding_vouchers])
+			)
 
 		# build query for voucher amount
 		# account is grouped, not aggregated: it is a join key against the outstanding CTE below, and
@@ -2768,6 +2808,18 @@ class QueryPaymentLedger:
 
 		return self.voucher_outstandings
 
+	def get_outstanding_amount_filters(self, amount):
+		filters = []
+		if self.min_outstanding:
+			filters.append(
+				amount >= self.min_outstanding if self.min_outstanding > 0 else amount <= self.min_outstanding
+			)
+		if self.max_outstanding:
+			filters.append(
+				amount <= self.max_outstanding if self.max_outstanding > 0 else amount >= self.max_outstanding
+			)
+		return filters
+
 
 def create_gain_loss_journal(
 	company,
@@ -2851,6 +2903,19 @@ def create_gain_loss_journal(
 
 def get_party_types_from_account_type(account_type):
 	return frappe.db.get_all("Party Type", {"account_type": account_type}, pluck="name")
+
+
+def get_voucher_values(vouchers, fields: list) -> dict:
+	"""`fields` of each (doctype, name) in `vouchers`, keyed by (doctype, name). One query per doctype."""
+	names_by_doctype = {}
+	for doctype, name in vouchers:
+		names_by_doctype.setdefault(doctype, set()).add(name)
+
+	values = {}
+	for doctype, names in names_by_doctype.items():
+		for row in frappe.get_all(doctype, filters={"name": ["in", list(names)]}, fields=["name", *fields]):
+			values[(doctype, row.name)] = row
+	return values
 
 
 def get_advance_payment_doctypes(payment_type=None):

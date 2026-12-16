@@ -13,6 +13,7 @@
 """
 
 import json
+from collections import Counter, defaultdict
 
 import frappe
 from frappe import _
@@ -20,6 +21,7 @@ from frappe.contacts.doctype.address.address import get_address_display
 from frappe.query_builder.functions import Sum
 from frappe.utils import flt, getdate
 
+from erpnext.accounts.doctype.dunning_letter_text.dunning_letter_text import render_letter_text
 from erpnext.controllers.accounts_controller import AccountsController
 from erpnext.setup.utils import get_exchange_rate
 
@@ -285,14 +287,20 @@ class Dunning(AccountsController):
 
 		for row in self.overdue_payments:
 			row.overdue_days = (getdate(self.posting_date) - getdate(row.due_date)).days or 0
-			row.interest = row.outstanding * daily_interest * row.overdue_days
+			row.interest = flt(row.outstanding * daily_interest * row.overdue_days, row.precision("interest"))
 
 	def validate_totals(self):
-		self.total_outstanding = sum(row.outstanding for row in self.overdue_payments)
-		self.total_interest = sum(row.interest for row in self.overdue_payments)
-		self.dunning_amount = self.total_interest + self.dunning_fee
-		self.base_dunning_amount = self.dunning_amount * self.conversion_rate
-		self.grand_total = self.total_outstanding + self.dunning_amount
+		total_outstanding = sum(row.outstanding for row in self.overdue_payments)
+		total_interest = sum(row.interest for row in self.overdue_payments)
+		dunning_amount = total_interest + self.dunning_fee
+
+		self.total_outstanding = flt(total_outstanding, self.precision("total_outstanding"))
+		self.total_interest = flt(total_interest, self.precision("total_interest"))
+		self.dunning_amount = flt(dunning_amount, self.precision("dunning_amount"))
+		self.base_dunning_amount = flt(
+			self.dunning_amount * self.conversion_rate, self.precision("base_dunning_amount")
+		)
+		self.grand_total = flt(total_outstanding + dunning_amount, self.precision("grand_total"))
 
 	def set_party_details(self):
 		from erpnext.accounts.party import _get_party_details
@@ -320,17 +328,23 @@ class Dunning(AccountsController):
 		self.set("company_address_display", get_address_display(self.company_address))
 
 	def set_dunning_level(self):
-		for row in self.overdue_payments:
-			past_dunnings = frappe.get_all(
+		if not self.overdue_payments:
+			return
+
+		past_dunnings = Counter(
+			(row.sales_invoice, row.payment_schedule or None)
+			for row in frappe.get_all(
 				"Overdue Payment",
 				filters={
-					"sales_invoice": row.sales_invoice,
-					"payment_schedule": row.payment_schedule or ("is", "not set"),
-					"parent": ("!=", row.parent),
+					"sales_invoice": ("in", {row.sales_invoice for row in self.overdue_payments}),
+					"parent": ("!=", self.name),
 					"docstatus": 1,
 				},
+				fields=["sales_invoice", "payment_schedule"],
 			)
-			row.dunning_level = len(past_dunnings) + 1
+		)
+		for row in self.overdue_payments:
+			row.dunning_level = past_dunnings[(row.sales_invoice, row.payment_schedule or None)] + 1
 
 	def get_unpaid_base_dunning_amount(self, ignore_successors=False):
 		"""Interest and dunning fee that is still to be collected, in company currency."""
@@ -351,6 +365,8 @@ class Dunning(AccountsController):
 		if self.docstatus != 1 or not payment_schedules or not all(payment_schedules):
 			return
 
+		precision = self.precision("dunning_amount")
+
 		for row in frappe.get_all(
 			"Dunning",
 			filters=[
@@ -359,17 +375,19 @@ class Dunning(AccountsController):
 				["Dunning", "company", "=", self.company],
 				["Dunning", "currency", "=", self.currency],
 				["Dunning", "posting_date", ">=", self.posting_date],
-				["Dunning", "dunning_amount", ">=", self.dunning_amount],
 				["Overdue Payment", "payment_schedule", "in", list(payment_schedules)],
 			],
 			or_filters=[
 				["Dunning", "posting_date", ">", self.posting_date],
 				["Dunning", "creation", ">", self.creation],
 			],
-			fields=["name"],
+			# creation is selected so postgres keeps the default oldest-first order under DISTINCT
+			fields=["name", "creation"],
 			distinct=True,
 		):
 			successor = frappe.get_doc("Dunning", row.name)
+			if flt(successor.dunning_amount, precision) < flt(self.dunning_amount, precision):
+				continue
 			if not payment_schedules.issubset(
 				{payment.payment_schedule for payment in successor.overdue_payments}
 			):
@@ -388,10 +406,22 @@ class Dunning(AccountsController):
 
 	def get_unpaid_overdue_payments(self, in_account_currency=False):
 		"""Overdue payments with their outstanding as of now, not as of dunning creation."""
+		if not self.overdue_payments:
+			return []
+
+		invoices, payment_schedules = get_invoices_with_payment_schedules(self.overdue_payments)
 		return [
 			(row, outstanding)
 			for row in self.overdue_payments
-			if (outstanding := get_current_outstanding(row, in_account_currency=in_account_currency)) > 0
+			if (
+				outstanding := get_current_outstanding(
+					row,
+					invoices.get(row.sales_invoice),
+					payment_schedules[row.sales_invoice],
+					in_account_currency=in_account_currency,
+				)
+			)
+			> 0
 		]
 
 	def before_cancel(self):
@@ -443,12 +473,12 @@ class Dunning(AccountsController):
 			frappe.msgprint(msg, alert=True, indicator="yellow")
 
 		self.body_text = (
-			frappe.render_template(letter_text.body_text, self.as_dict(), restrict_globals=True)
+			render_letter_text(letter_text.body_text, self.as_dict(), self.dunning_type)
 			if letter_text
 			else None
 		)
 		self.closing_text = (
-			frappe.render_template(letter_text.closing_text, self.as_dict(), restrict_globals=True)
+			render_letter_text(letter_text.closing_text, self.as_dict(), self.dunning_type)
 			if letter_text
 			else None
 		)
@@ -637,25 +667,37 @@ def get_paid_dunning_amount(dunning: str) -> float:
 	return -flt(paid[0][0]) if paid else 0.0
 
 
-def get_current_outstanding(overdue_payment, in_account_currency=False) -> float:
+def get_invoices_with_payment_schedules(overdue_payments) -> tuple[dict, defaultdict]:
+	"""Live invoice balances and payment schedules of the overdue payments' invoices."""
+	invoices = {
+		invoice.name: invoice
+		for invoice in frappe.get_all(
+			"Sales Invoice",
+			filters={"name": ("in", {row.sales_invoice for row in overdue_payments})},
+			fields=["name", "outstanding_amount", "currency", "party_account_currency", "conversion_rate"],
+		)
+	}
+
+	payment_schedules = defaultdict(list)
+	if invoices_with_schedule := {row.sales_invoice for row in overdue_payments if row.payment_schedule}:
+		for row in frappe.get_all(
+			"Payment Schedule",
+			filters={"parent": ("in", invoices_with_schedule), "parenttype": "Sales Invoice"},
+			fields=["parent", "name", "idx", "due_date", "outstanding"],
+		):
+			payment_schedules[row.parent].append(row)
+
+	return invoices, payment_schedules
+
+
+def get_current_outstanding(overdue_payment, invoice, payment_schedule, in_account_currency=False) -> float:
 	"""Return the live outstanding in transaction currency, or in receivable-account currency."""
-	invoice = frappe.db.get_value(
-		"Sales Invoice",
-		overdue_payment.sales_invoice,
-		["outstanding_amount", "currency", "party_account_currency", "conversion_rate"],
-		as_dict=True,
-	)
 	outstanding = flt(overdue_payment.outstanding)
 	if in_account_currency and invoice.currency != invoice.party_account_currency:
 		outstanding = flt(
 			outstanding * flt(invoice.conversion_rate), overdue_payment.precision("outstanding")
 		)
 	if overdue_payment.payment_schedule:
-		payment_schedule = frappe.get_all(
-			"Payment Schedule",
-			filters={"parent": overdue_payment.sales_invoice, "parenttype": "Sales Invoice"},
-			fields=["name", "idx", "due_date", "outstanding"],
-		)
 		schedule_outstanding = get_payment_schedule_outstanding(
 			invoice, payment_schedule, in_account_currency=in_account_currency
 		)

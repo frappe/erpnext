@@ -256,6 +256,8 @@ def get_so_with_invoices(filters):
 				& (si.docstatus == 1)
 			)
 			.groupby(sii.parent, sii.sales_order)
+			# invoices are consumed FIFO; MariaDB returns them in group order implicitly
+			.orderby(sii.parent, sii.sales_order)
 		)
 		invoices = query_inv.run(as_dict=True)
 		allocate_invoice_amount_across_orders(invoices)

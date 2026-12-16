@@ -118,6 +118,7 @@ frappe.ui.form.on("Subscription Plan Detail", {
 
 		frappe.call({
 			method: "erpnext.accounts.doctype.subscription.subscription.get_plan_dimensions",
+			type: "GET",
 			args: {
 				plan: requested_plan,
 				company: frm.doc.company,

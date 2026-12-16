@@ -845,12 +845,12 @@ def get_items_tagged_to_wip_composite_asset(params: dict | str):
 
 	stock_items = []
 	asset_items = []
+	capitalized_pr_items = get_capitalized_pr_items(pr_items)
 
 	for d in pr_items:
 		if not d.is_fixed_asset:
-			stock_item = process_stock_item(d)
-			if stock_item:
-				stock_items.append(stock_item)
+			if d.purchase_receipt_item not in capitalized_pr_items:
+				stock_items.append(frappe._dict(d))
 		else:
 			asset_item = process_fixed_asset(d)
 			if asset_item:
@@ -859,23 +859,23 @@ def get_items_tagged_to_wip_composite_asset(params: dict | str):
 	return stock_items, asset_items
 
 
-def process_stock_item(d):
-	stock_capitalized = frappe.db.exists(
-		"Asset Capitalization Stock Item",
-		{
-			"purchase_receipt_item": d.purchase_receipt_item,
-			"parentfield": "stock_items",
-			"parenttype": "Asset Capitalization",
-			"docstatus": 1,
-		},
+def get_capitalized_pr_items(pr_items):
+	stock_pr_items = [d.purchase_receipt_item for d in pr_items if not d.is_fixed_asset]
+	if not stock_pr_items:
+		return set()
+
+	return set(
+		frappe.get_all(
+			"Asset Capitalization Stock Item",
+			filters={
+				"purchase_receipt_item": ["in", stock_pr_items],
+				"parentfield": "stock_items",
+				"parenttype": "Asset Capitalization",
+				"docstatus": 1,
+			},
+			pluck="purchase_receipt_item",
+		)
 	)
-
-	if stock_capitalized:
-		return None
-
-	stock_item_data = frappe._dict(d)
-	stock_item_data.purchase_receipt_item = d.purchase_receipt_item
-	return stock_item_data
 
 
 def process_fixed_asset(d):

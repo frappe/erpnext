@@ -20,11 +20,11 @@ frappe.listview_settings["Issue"] = {
 				Medium: "orange",
 				High: "red",
 			};
-			return [__(doc.status), color[doc.priority] || "red", `status,=,Open`];
+			return [__(doc.status, null, "Issue"), color[doc.priority] || "red", `status,=,Open`];
 		} else if (doc.status === "Closed") {
-			return [__(doc.status), "green", "status,=," + doc.status];
+			return [__(doc.status, null, "Issue"), "green", "status,=," + doc.status];
 		} else {
-			return [__(doc.status), "gray", "status,=," + doc.status];
+			return [__(doc.status, null, "Issue"), "gray", "status,=," + doc.status];
 		}
 	},
 };

@@ -176,6 +176,7 @@ class VisualStock {
 	async get_stock_summary(start, item_code, item_group) {
 		let stock_summary = await frappe.call({
 			method: "erpnext.manufacturing.doctype.plant_floor.plant_floor.get_stock_summary",
+			type: "GET",
 			args: {
 				warehouse: this.frm.doc.warehouse,
 				start: start,

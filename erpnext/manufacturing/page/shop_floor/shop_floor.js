@@ -7,10 +7,13 @@ frappe.pages["shop-floor"].on_page_load = function (wrapper) {
 		hide_sidebar: true,
 	});
 
-	frappe.shop_floor = new frappe.ui.ShopFloor(
-		{ wrapper: $(wrapper).find(".layout-main-section") },
-		wrapper.page
-	);
+	frappe.require("shop_floor.bundle.js").then(() => {
+		frappe.shop_floor = new frappe.ui.ShopFloor(
+			{ wrapper: $(wrapper).find(".layout-main-section") },
+			wrapper.page
+		);
+		if (frappe.get_route()[0] === "shop-floor") frappe.shop_floor.on_show();
+	});
 };
 
 // Pick up filters passed in via frappe.route_options (e.g. the "Shop Floor" button on Work Order)

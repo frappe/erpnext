@@ -11,6 +11,7 @@ from frappe.utils import flt
 from erpnext.stock.doctype.purchase_receipt.services.billing_status import (
 	get_purchase_receipts_against_po_details,
 	get_receipt_billing_data,
+	get_returned_receipts_with_invoice_debit_notes,
 	is_billed_by_qty,
 	update_billed_amount_based_on_po,
 	update_billing_percentage,
@@ -28,21 +29,18 @@ class BillingStatusService:
 
 		updated_pr = []
 		po_details = []
+		pr_item_updates = {}
 
 		pr_details_billed_amt = self.get_pr_details_billed_amt()
 
 		for d in doc.get("items"):
 			if d.pr_detail:
-				frappe.db.set_value(
-					"Purchase Receipt Item",
-					d.pr_detail,
-					"billed_amt",
-					flt(pr_details_billed_amt.get(d.pr_detail)),
-					update_modified=update_modified,
-				)
+				pr_item_updates[d.pr_detail] = {"billed_amt": flt(pr_details_billed_amt.get(d.pr_detail))}
 				updated_pr.append(d.purchase_receipt)
 			elif d.po_detail:
 				po_details.append(d.po_detail)
+
+		frappe.db.bulk_update("Purchase Receipt Item", pr_item_updates, update_modified=update_modified)
 
 		if po_details:
 			updated_pr += update_billed_amount_based_on_po(po_details, update_modified)
@@ -58,7 +56,10 @@ class BillingStatusService:
 	def update_billing_status_in_receipts_on_po_lines(self, updated_pr: set, update_modified: bool) -> None:
 		"""Order invoices are spread over every receipt on the line, so all of them are refreshed from one split."""
 		pr_docs = [
-			frappe.get_lazy_doc("Purchase Receipt", pr) for pr in updated_pr | self.get_receipts_on_po_lines()
+			frappe.get_lazy_doc("Purchase Receipt", pr)
+			for pr in updated_pr
+			| self.get_receipts_on_po_lines()
+			| set(get_returned_receipts_with_invoice_debit_notes(updated_pr))
 		]
 
 		pr_items = []

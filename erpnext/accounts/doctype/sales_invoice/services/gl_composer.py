@@ -62,6 +62,12 @@ class SalesInvoiceGLComposer(BaseGLComposer):
 
 	def make_precision_loss_gl_entry(self, gl_entries):
 		doc = self.doc
+		precision_loss = doc.get("base_net_total") - flt(
+			doc.get("net_total") * doc.conversion_rate, doc.precision("net_total")
+		)
+		if not precision_loss:
+			return
+
 		(
 			round_off_account,
 			round_off_cost_center,
@@ -69,25 +75,19 @@ class SalesInvoiceGLComposer(BaseGLComposer):
 		) = get_round_off_account_and_cost_center(
 			doc.company, "Sales Invoice", doc.name, doc.use_company_roundoff_cost_center
 		)
-
-		precision_loss = doc.get("base_net_total") - flt(
-			doc.get("net_total") * doc.conversion_rate, doc.precision("net_total")
-		)
-
-		if precision_loss:
-			gl_entries.append(
-				doc.get_gl_dict(
-					{
-						"account": round_off_account,
-						"against": doc.customer,
-						"debit": precision_loss,
-						"cost_center": round_off_cost_center
-						if doc.use_company_roundoff_cost_center
-						else doc.cost_center or round_off_cost_center,
-						"remarks": _("Net total calculation precision loss"),
-					}
-				)
+		gl_entries.append(
+			doc.get_gl_dict(
+				{
+					"account": round_off_account,
+					"against": doc.customer,
+					"debit": precision_loss,
+					"cost_center": round_off_cost_center
+					if doc.use_company_roundoff_cost_center
+					else doc.cost_center or round_off_cost_center,
+					"remarks": _("Net total calculation precision loss"),
+				}
 			)
+		)
 
 	def make_discount_gl_entries(self, gl_entries):
 		doc = self.doc
@@ -526,15 +526,14 @@ class SalesInvoiceGLComposer(BaseGLComposer):
 	def make_pos_gl_entries(self, gl_entries):
 		doc = self.doc
 		if cint(doc.is_pos):
-			skip_change_gl_entries = not cint(
-				frappe.get_single_value("POS Settings", "post_change_gl_entries")
-			)
+			change_payment = self.get_payment_to_net_change_from()
 
 			for payment_mode in doc.payments:
-				if skip_change_gl_entries and payment_mode.account == doc.account_for_change_amount:
-					payment_mode.base_amount -= flt(doc.base_change_amount)
+				base_amount = payment_mode.base_amount
+				if payment_mode is change_payment:
+					base_amount -= flt(doc.base_change_amount)
 
-				if payment_mode.base_amount:
+				if base_amount:
 					# POS, make payment entries
 					gl_entries.append(
 						self.get_gl_dict(
@@ -543,9 +542,9 @@ class SalesInvoiceGLComposer(BaseGLComposer):
 								"party_type": "Customer",
 								"party": doc.customer,
 								"against": payment_mode.account,
-								"credit": payment_mode.base_amount,
+								"credit": base_amount,
 								"credit_in_account_currency": self._get_amount_in_account_currency(
-									doc.party_account_currency, payment_mode.base_amount, payment_mode.amount
+									doc.party_account_currency, base_amount, payment_mode.amount
 								),
 								"credit_in_transaction_currency": payment_mode.amount,
 								"against_voucher": self._resolve_against_voucher(),
@@ -563,10 +562,10 @@ class SalesInvoiceGLComposer(BaseGLComposer):
 							{
 								"account": payment_mode.account,
 								"against": doc.customer,
-								"debit": payment_mode.base_amount,
+								"debit": base_amount,
 								"debit_in_account_currency": self._get_amount_in_account_currency(
 									payment_mode_account_currency,
-									payment_mode.base_amount,
+									base_amount,
 									payment_mode.amount,
 								),
 								"debit_in_transaction_currency": payment_mode.amount,
@@ -577,8 +576,18 @@ class SalesInvoiceGLComposer(BaseGLComposer):
 						)
 					)
 
-			if not skip_change_gl_entries:
+			if not change_payment:
 				gl_entries.extend(self.get_gle_for_change_amount())
+
+	def get_payment_to_net_change_from(self):
+		doc = self.doc
+		if cint(frappe.get_single_value("POS Settings", "post_change_gl_entries")):
+			return None
+
+		return next(
+			(payment for payment in doc.payments if payment.account == doc.account_for_change_amount),
+			None,
+		)
 
 	def get_gle_for_change_amount(self) -> list[dict]:
 		doc = self.doc

@@ -184,35 +184,17 @@ class BOMCostingService:
 		)
 
 	def _accumulate_operation_cost(self, d, update_hour_rate, save=True):
-		self.set_cost_based_on_bom_qty(d, save)
 		if d.workstation or d.workstation_type:
 			self.update_rate_and_time(d, update_hour_rate, save)
 
 		operating_cost = d.operating_cost
 		base_operating_cost = d.base_operating_cost
-		if d.set_cost_based_on_bom_qty:
+		if is_costed_per_batch(d):
 			operating_cost = flt(d.cost_per_unit) * flt(self.doc.quantity)
 			base_operating_cost = flt(d.base_cost_per_unit) * flt(self.doc.quantity)
 
 		self.doc.operating_cost += flt(operating_cost)
 		self.doc.base_operating_cost += flt(base_operating_cost)
-
-	def set_cost_based_on_bom_qty(self, row, save):
-		"""As in the Work Order, fixed time is never per batch and a batch based operation always is."""
-		if row.fixed_time:
-			per_batch = 0
-		elif frappe.get_cached_value("Operation", row.operation, "create_job_card_based_on_batch_size"):
-			per_batch = 1
-		else:
-			return
-
-		if cint(row.set_cost_based_on_bom_qty) == per_batch:
-			return
-
-		row.set_cost_based_on_bom_qty = per_batch
-		if save:
-			# the row is saved only when hour rates are refreshed, so save the flag on its own
-			row.db_set("set_cost_based_on_bom_qty", per_batch, update_modified=False)
 
 	def _set_fg_based_operating_cost(self):
 		total = flt(self.doc.get("quantity")) * flt(self.doc.get("operating_cost_per_bom_quantity"))
@@ -272,6 +254,7 @@ class BOMCostingService:
 		"""Fetch RM rate as per today's valuation rate and calculate totals"""
 		total_rm_cost = 0
 		base_total_rm_cost = 0
+		made_by_operation = self.get_semi_finished_goods()
 
 		for d in self.doc.get("items"):
 			old_rate, old_base_amount = d.rate, d.base_amount
@@ -279,8 +262,10 @@ class BOMCostingService:
 				d.rate = self.get_rm_rate(self._rm_rate_args(d), notify=False)
 
 			self._set_item_amounts(d)
-			total_rm_cost += d.amount
-			base_total_rm_cost += d.base_amount
+			made_by = made_by_operation.get(d.item_code)
+			if not made_by or made_by >= cint(d.operation_row_id):
+				total_rm_cost += d.amount
+				base_total_rm_cost += d.base_amount
 			if save and (old_rate != d.rate or old_base_amount != d.base_amount):
 				d.db_update()
 
@@ -288,6 +273,19 @@ class BOMCostingService:
 		self.doc.base_raw_material_cost = flt(
 			base_total_rm_cost, self.doc.precision("base_raw_material_cost")
 		)
+
+	def get_semi_finished_goods(self) -> dict[str, int]:
+		"""The first operation that makes each semi-finished good. A later operation that consumes
+		it adds no cost, because the materials of that operation already carry it."""
+		if not self.doc.track_semi_finished_goods:
+			return {}
+
+		made_by = {}
+		for row in self.doc.operations:
+			if row.finished_good and not row.is_final_finished_good:
+				made_by.setdefault(row.finished_good, row.idx)
+
+		return made_by
 
 	def _rm_rate_args(self, d):
 		return {
@@ -383,6 +381,14 @@ class BOMCostingService:
 			if old_rate != row.rate:
 				# Only db_update if changed
 				row.db_update()
+
+
+def is_costed_per_batch(row) -> bool:
+	"""As in the Work Order: never for fixed time, always for a batch based Operation."""
+	return not row.fixed_time and bool(
+		row.set_cost_based_on_bom_qty
+		or frappe.get_cached_value("Operation", row.operation, "create_job_card_based_on_batch_size")
+	)
 
 
 def get_secondary_process_loss_qty(row) -> float:

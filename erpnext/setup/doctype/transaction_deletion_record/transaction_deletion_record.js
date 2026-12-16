@@ -42,6 +42,7 @@ frappe.ui.form.on("Transaction Deletion Record", {
 			// Fetch protected doctypes list for filtering
 			frappe.call({
 				method: "erpnext.setup.doctype.transaction_deletion_record.transaction_deletion_record.get_protected_doctypes",
+				type: "GET",
 				callback: function (r) {
 					if (r.message) {
 						frm.protected_doctypes_list = r.message;
@@ -52,6 +53,7 @@ frappe.ui.form.on("Transaction Deletion Record", {
 			// Fetch ignored doctypes and populate table
 			frappe.call({
 				method: "erpnext.setup.doctype.transaction_deletion_record.transaction_deletion_record.get_doctypes_to_be_ignored",
+				type: "GET",
 				callback: function (r) {
 					let doctypes_to_be_ignored_array = r.message;
 					populate_doctypes_to_be_ignored(doctypes_to_be_ignored_array, frm);
@@ -231,6 +233,7 @@ frappe.ui.form.on("Transaction Deletion Record To Delete", {
 			// Fetch company fields for auto-selection (only if exactly 1 field exists)
 			frappe.call({
 				method: "erpnext.setup.doctype.transaction_deletion_record.transaction_deletion_record.get_company_link_fields",
+				type: "GET",
 				args: {
 					doctype_name: row.doctype_name,
 				},

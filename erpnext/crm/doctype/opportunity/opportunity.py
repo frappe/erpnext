@@ -14,6 +14,7 @@ from frappe.utils import comma_or, flt, get_fullname, today
 from pypika.terms import Criterion
 
 from erpnext.accounts.party import validate_party_frozen_disabled
+from erpnext.crm.doctype.lead.mapper import validate_lead_is_enabled
 from erpnext.crm.utils import (
 	CRMNote,
 	copy_comments,
@@ -132,6 +133,7 @@ class Opportunity(TransactionBase, CRMNote):
 
 	def validate(self):
 		self.set_opportunity_type()
+		self.validate_lead()
 		self.make_new_lead_if_required()
 		self.validate_opportunity_from()
 		self.validate_item_details()
@@ -139,6 +141,7 @@ class Opportunity(TransactionBase, CRMNote):
 		self.validate_cust_name()
 		self.validate_party()
 		self.validate_party_specific_items()
+		self.set_party_address_and_contact(self.opportunity_from, "party_name")
 		self.validate_party_contact_and_address()
 		self.refresh_party_fields()
 		self.map_fields()
@@ -231,13 +234,18 @@ class Opportunity(TransactionBase, CRMNote):
 			self.db_set("lost_on", self.get_lost_on(), update_modified=update_modified)
 
 	def map_fields(self):
-		for field in self.meta.get_valid_columns():
-			if not self.get(field) and frappe.db.field_exists(self.opportunity_from, field):
-				try:
-					value = frappe.db.get_value(self.opportunity_from, self.party_name, field)
-					self.set(field, value)
-				except Exception:
-					continue
+		"""Fill empty columns from the party's standard fields of the same name."""
+		party_meta = frappe.get_meta(self.opportunity_from)
+		party_columns = set(party_meta.get_valid_columns()).intersection(
+			df.fieldname for df in party_meta.fields if not df.get("is_custom_field")
+		)
+		fields = [f for f in self.meta.get_valid_columns() if not self.get(f) and f in party_columns]
+		if not fields:
+			return
+
+		values = frappe.db.get_value(self.opportunity_from, self.party_name, fields, as_dict=True) or {}
+		for field in fields:
+			self.set(field, values.get(field))
 
 	def set_opportunity_type(self):
 		if self.is_new() and not self.opportunity_type:
@@ -435,6 +443,11 @@ class Opportunity(TransactionBase, CRMNote):
 		if self.opportunity_from == "Customer":
 			validate_party_frozen_disabled(self.company, "Customer", self.party_name)
 
+	def validate_lead(self) -> None:
+		"""Runs before make_new_lead_if_required, so an inbound email from a disabled lead still gets its Opportunity."""
+		if self.opportunity_from == "Lead" and self.party_name and self.has_party_changed():
+			validate_lead_is_enabled(self.party_name, "Opportunity")
+
 	def validate_party_contact_and_address(self):
 		"""Contact and address must be linked to the party, as the form's filters require."""
 		if not self.party_name:
@@ -506,20 +519,26 @@ class Opportunity(TransactionBase, CRMNote):
 				self.customer_name = self.party_name
 
 	def validate_item_details(self):
-		if not self.get("items"):
+		item_codes = list({d.item_code for d in self.items if d.item_code})
+		if not item_codes:
 			return
 
 		# set missing values
-		item_fields = ("item_name", "description", "item_group", "brand")
+		item_fields = ("item_name", "description", "item_group", "brand", "stock_uom as uom")
+		items = {
+			item.pop("name"): item
+			for item in frappe.get_all(
+				"Item", filters={"name": ("in", item_codes)}, fields=["name", *item_fields]
+			)
+		}
 
 		for d in self.items:
 			if not d.item_code:
 				continue
 
-			item = frappe.db.get_value("Item", d.item_code, item_fields, as_dict=True)
-			for key in item_fields:
+			for key, value in items.get(d.item_code, {}).items():
 				if not d.get(key):
-					d.set(key, item.get(key))
+					d.set(key, value)
 
 	def get_notification_email(self):
 		"""Hook to return the target email address for notifications."""

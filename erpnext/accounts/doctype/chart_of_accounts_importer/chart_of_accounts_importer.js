@@ -109,6 +109,7 @@ frappe.ui.form.on("Chart of Accounts Importer", {
 			// validate that no Gl Entry record for the company exists.
 			frappe.call({
 				method: "erpnext.accounts.doctype.chart_of_accounts_importer.chart_of_accounts_importer.validate_company",
+				type: "GET",
 				args: {
 					company: frm.doc.company,
 				},

@@ -258,6 +258,7 @@ function populate_item_group_company_defaults(frm, cdt, cdn, row) {
 
 	frappe.call({
 		method: "erpnext.setup.doctype.item_group.item_group.get_company_resolved_defaults",
+		type: "GET",
 		args: { company: company },
 		freeze: false,
 		callback: function (r) {

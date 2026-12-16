@@ -138,6 +138,7 @@ class WorkOrder(Document):
 		batch_size: DF.Float
 		bom_no: DF.Link
 		company: DF.Link
+		complete_work_order_based_on: DF.Literal["Manufactured Qty + Process Loss Qty", "Manufactured Qty"]
 		corrective_operation_cost: DF.Currency
 		description: DF.TextEditor | None
 		disassembled_qty: DF.Float
@@ -175,6 +176,7 @@ class WorkOrder(Document):
 		sales_order_item: DF.Data | None
 		scrap_warehouse: DF.Link | None
 		secondary_items: DF.Table[WorkOrderAdditionalItem]
+		skip_semi_finished_goods: DF.Check
 		skip_transfer: DF.Check
 		source_warehouse: DF.Link | None
 		status: DF.Literal[
@@ -200,6 +202,12 @@ class WorkOrder(Document):
 		wip_warehouse: DF.Link | None
 	# end: auto-generated types
 
+	@property
+	def is_process_manufacturing(self) -> bool:
+		return bool(self.track_semi_finished_goods) and self.bom_no in get_process_manufacturing_boms(
+			[self.bom_no]
+		)
+
 	def onload(self):
 		from erpnext.stock.doctype.stock_entry.services.manufacturing import get_converted_fg_qty
 
@@ -218,6 +226,7 @@ class WorkOrder(Document):
 			"operation_target_qty", {d.name: get_operation_target_qty(self, d) for d in self.operations}
 		)
 		self.set_onload("upstream_process_loss", get_upstream_process_loss(self))
+		self.set_onload("is_process_manufacturing", self.is_process_manufacturing)
 		self.set_onload(
 			"enable_stock_reservation",
 			frappe.db.get_single_value("Stock Settings", "enable_stock_reservation"),
@@ -234,6 +243,20 @@ class WorkOrder(Document):
 				"Item Alternative", {"alternative_item_code": self.production_item, "two_way": 1}
 			)
 		)
+
+	@property
+	def target_qty(self):
+		if self.complete_work_order_based_on == "Manufactured Qty":
+			return flt(self.qty) + flt(self.process_loss_qty)
+		return flt(self.qty)
+
+	@property
+	def uses_wip_warehouse(self):
+		return bool(not self.skip_transfer or self.from_wip_warehouse)
+
+	def get_required_qty_for_target(self, required_qty):
+		extra_qty = self.target_qty - flt(self.qty)
+		return flt(required_qty) + flt(required_qty) * extra_qty / flt(self.qty)
 
 	@property
 	def secondary_items(self):
@@ -341,6 +364,7 @@ class WorkOrder(Document):
 		self.validate_qty()
 		self.validate_transfer_against()
 		self.validate_operations()
+		self.set_complete_work_order_based_on()
 		self.status = self.get_status()
 		self.validate_workstation_type()
 		WorkOrderStockReservation(self).clear_reserve_stock_if_disabled()
@@ -358,7 +382,7 @@ class WorkOrder(Document):
 		):
 			self.set_required_items(reset_only_qty=len(self.get("required_items")))
 		else:
-			self.set_rate_for_edited_items()
+			self.set_details_for_edited_items()
 
 		self.set_required_item_amounts()
 		WorkOrderStockReservation(self).enable_auto_reserve_stock()
@@ -628,6 +652,8 @@ class WorkOrder(Document):
 			self.wip_warehouse = frappe.get_cached_value("Company", self.company, "default_wip_warehouse")
 		if not self.fg_warehouse:
 			self.fg_warehouse = self.get_default_fg_warehouse()
+		if not self.scrap_warehouse:
+			self.scrap_warehouse = frappe.get_cached_value("Company", self.company, "default_scrap_warehouse")
 
 	def get_default_fg_warehouse(self):
 		return (
@@ -650,7 +676,7 @@ class WorkOrder(Document):
 		) or get_item_group_defaults(self.production_item, self.company).get("default_warehouse")
 
 	def check_wip_warehouse_skip(self):
-		if self.skip_transfer and not self.from_wip_warehouse:
+		if not self.uses_wip_warehouse:
 			self.wip_warehouse = None
 
 	def validate_warehouse_belongs_to_company(self):
@@ -667,7 +693,7 @@ class WorkOrder(Document):
 			"Manufacturing Settings", "transfer_extra_materials_percentage"
 		)
 
-		allowed_qty = flt(self.qty) + flt(flt(self.qty) * flt(transfer_extra_materials_percentage) / 100)
+		allowed_qty = self.target_qty + flt(flt(self.qty) * flt(transfer_extra_materials_percentage) / 100)
 
 		actual_qty = flt(self.material_transferred_for_manufacturing) + flt(self.additional_transferred_qty)
 
@@ -684,6 +710,13 @@ class WorkOrder(Document):
 			frappe.throw(_("Work-in-Progress Warehouse is required before Submit"))
 		if not self.fg_warehouse and not self.track_semi_finished_goods:
 			frappe.throw(_("Target Warehouse is required before Submit"))
+		for row in self.required_items:
+			if not row.source_warehouse:
+				frappe.throw(
+					_("Row #{0}: Source Warehouse is required for item {1} before Submit").format(
+						row.idx, get_link_to_form("Item", row.item_code)
+					)
+				)
 
 	def before_submit(self):
 		if self.production_plan:
@@ -1076,6 +1109,12 @@ class WorkOrder(Document):
 			if d.time_in_mins <= 0:
 				frappe.throw(_("Operation Time must be greater than 0 for Operation {0}").format(d.operation))
 
+	def set_complete_work_order_based_on(self):
+		based_on = frappe.db.get_single_value("Manufacturing Settings", "complete_work_order_based_on")
+		if self.operations or based_on != "Manufactured Qty":
+			based_on = "Manufactured Qty + Process Loss Qty"
+		self.complete_work_order_based_on = based_on
+
 	@frappe.whitelist()
 	def make_bom(self):
 		bom = frappe.new_doc("BOM")
@@ -1227,8 +1266,8 @@ class WorkOrder(Document):
 	def set_required_items(self, reset_only_qty=False, reset_source_warehouse=False):
 		return RequiredItemsService(self).set_required_items(reset_only_qty, reset_source_warehouse)
 
-	def set_rate_for_edited_items(self):
-		return RequiredItemsService(self).set_rate_for_edited_items()
+	def set_details_for_edited_items(self):
+		return RequiredItemsService(self).set_details_for_edited_items()
 
 	def set_required_item_amounts(self):
 		return RequiredItemsService(self).set_required_item_amounts()
@@ -1256,6 +1295,9 @@ class WorkOrder(Document):
 
 	def update_status(self, status=None):
 		return StatusService(self).update_status(status)
+
+	def refresh_status(self):
+		return StatusService(self).refresh_status()
 
 	def get_status(self, status=None):
 		return StatusService(self).get_status(status)
@@ -1440,8 +1482,9 @@ def query_sales_order(doctype: str, txt: str, searchfield: str, start: int, page
 			["Sales Order Item", "item_code", "=", filters.get("production_item")],
 			["Packed Item", "item_code", "=", filters.get("production_item")],
 		],
+		# group_by, not distinct: frappe drops the default newest-first order from a distinct query on postgres
+		group_by="name",
 		as_list=True,
-		distinct=True,
 	)
 
 
@@ -1475,3 +1518,20 @@ def close_work_order(work_order: str, status: str):
 	frappe.msgprint(_("Work Order has been {0}").format(status))
 	work_order.notify_update()
 	return work_order.status
+
+
+def get_process_manufacturing_boms(boms: list[str]) -> set[str]:
+	boms = [bom for bom in boms if bom]
+	if not boms:
+		return set()
+
+	bom = frappe.qb.DocType("BOM")
+	creator = frappe.qb.DocType("BOM Creator")
+	return set(
+		frappe.qb.from_(bom)
+		.inner_join(creator)
+		.on(creator.name == bom.bom_creator)
+		.select(bom.name)
+		.where(bom.name.isin(boms) & (creator.manufacturing_type == "Process"))
+		.run(pluck=True)
+	)

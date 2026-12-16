@@ -6,12 +6,14 @@ import frappe
 from frappe import _
 from frappe.utils import flt
 
+from erpnext.accounts.report.trial_balance.trial_balance import validate_company_permission
 from erpnext.selling.doctype.customer.customer import get_credit_limit_settings, get_customer_outstanding
 
 
 def execute(filters=None):
 	if not filters:
 		filters = {}
+	validate_company_permission(filters.get("company"))
 	# Check if customer id is according to naming series or customer name
 	customer_naming_type = frappe.get_single_value("Selling Settings", "cust_master_name")
 	columns = get_columns(customer_naming_type)

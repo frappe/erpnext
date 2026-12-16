@@ -50,6 +50,7 @@ def sales_order_query(
 		.distinct()
 		.where(
 			((table.stock_qty - get_reserved_qty_from_stock(table)) > table.production_plan_qty)
+			& (table.delivered_qty < table.qty)
 			& (table.docstatus == 1)
 			& (table.closed == 0)
 			& (so_table.status != "Closed")

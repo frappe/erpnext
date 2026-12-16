@@ -3,10 +3,9 @@
 # These owners will be the default owners for everything in
 # the repo. Unless a later match takes precedence,
 
-erpnext/accounts/               @ruthra-kumar
+erpnext/accounts/               @khushi8112 @Shllokkk
 erpnext/assets/                 @khushi8112
-erpnext/regional                @ruthra-kumar
-erpnext/selling                 @ruthra-kumar
+erpnext/selling                 @rohitwaghchaure @mihir-kandoi
 banking/                        @nikkothari22
 
 erpnext/buying/                 @rohitwaghchaure @mihir-kandoi
@@ -17,8 +16,8 @@ erpnext/stock/                  @rohitwaghchaure @mihir-kandoi
 erpnext/subcontracting/         @mihir-kandoi
 erpnext/projects/               @nishkagosalia
 
-erpnext/controllers/            @ruthra-kumar @rohitwaghchaure @mihir-kandoi
-erpnext/patches/                @ruthra-kumar @rohitwaghchaure @mihir-kandoi
+erpnext/controllers/            @rohitwaghchaure @mihir-kandoi
+erpnext/patches/                @rohitwaghchaure @mihir-kandoi
 
-.github/                        @ruthra-kumar @mihir-kandoi
-pyproject.toml                  @ruthra-kumar
+.github/                        @mihir-kandoi
+pyproject.toml                  @mihir-kandoi

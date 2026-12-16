@@ -300,10 +300,10 @@ def validate_single_purchase_receipt(subcontracting_receipt, purchase_receipt=No
 
 def add_po_items_to_pr(scr_doc, target_doc):
 	fg_items = {(item.item_code, item.purchase_order): item.qty for item in scr_doc.items}
+	po_docs = {po_name: frappe.get_doc("Purchase Order", po_name) for _item_code, po_name in fg_items}
 
 	for (item_code, po_name), fg_qty in fg_items.items():
-		po_doc = frappe.get_doc("Purchase Order", po_name)
-		for item in po_doc.items:
+		for item in po_docs[po_name].items:
 			if item.fg_item != item_code:
 				continue
 

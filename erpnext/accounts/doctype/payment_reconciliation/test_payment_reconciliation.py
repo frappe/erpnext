@@ -6,6 +6,15 @@ import frappe
 from frappe.utils import add_days, add_years, cint, flt, getdate, nowdate, today
 from frappe.utils.data import getdate as convert_to_date
 
+from erpnext.accounts.default_accounts import (
+	ADVANCE_PAID,
+	ADVANCE_RECEIVED,
+	EXCHANGE_GAIN,
+	EXCHANGE_LOSS,
+	PAYMENT_DISCOUNT,
+	get_default_account,
+	set_default_account,
+)
 from erpnext.accounts.doctype.account.test_account import create_account
 from erpnext.accounts.doctype.payment_entry.payment_entry import get_payment_entry
 from erpnext.accounts.doctype.payment_entry.test_payment_entry import create_payment_entry
@@ -34,7 +43,7 @@ class TestPaymentReconciliation(ERPNextTestSuite):
 		self.advance_payable_account = "Advance Paid - _TC"
 		self.income_account = "Sales - _TC"
 		self.expense_account = "Cost of Goods Sold - _TC"
-		self.warehouse = "All Warehouses - _TC"
+		self.warehouse = "_Test Warehouse - _TC"
 		self.customer_usd = "_Test Customer USD"
 		self.debtors_usd = "_Test Receivable USD - _TC"
 		self.creditors_usd = "_Test Payable USD - _TC"
@@ -449,8 +458,8 @@ class TestPaymentReconciliation(ERPNextTestSuite):
 			parent_account="Indirect Expenses - _TC",
 			company=self.company,
 		)
-		frappe.db.set_value("Company", self.company, "exchange_gain_account", gain_account)
-		frappe.db.set_value("Company", self.company, "exchange_loss_account", loss_account)
+		set_default_account(self.company, EXCHANGE_GAIN, gain_account)
+		set_default_account(self.company, EXCHANGE_LOSS, loss_account)
 		return gain_account, loss_account
 
 	def create_foreign_currency_sales_invoice(self, conversion_rate):
@@ -482,6 +491,21 @@ class TestPaymentReconciliation(ERPNextTestSuite):
 		je.save()
 		je.submit()
 		return je
+
+	def create_foreign_currency_payment_entry(self, debtors_account, exchange_rate):
+		pe = create_payment_entry(
+			company=self.company,
+			payment_type="Receive",
+			party_type="Customer",
+			party=self.customer_usd,
+			paid_from=debtors_account,
+			paid_to=self.bank,
+			paid_amount=100,
+		)
+		pe.source_exchange_rate = exchange_rate
+		pe.received_amount = 100 * exchange_rate
+		pe.save().submit()
+		return pe
 
 	def test_voucher_outstanding_metadata_comes_from_one_ledger_entry(self):
 		"""cost_center and remarks must describe the same Payment Ledger Entry.
@@ -1131,7 +1155,7 @@ class TestPaymentReconciliation(ERPNextTestSuite):
 					],
 				}
 			).insert()
-		frappe.db.set_value("Company", self.company, "default_discount_account", "Write Off - _TC")
+		set_default_account(self.company, PAYMENT_DISCOUNT, "Write Off - _TC")
 
 		si = self.create_sales_invoice(rate=200, do_not_submit=True)
 		si.payment_terms_template = "_Test Template With Discount On Second Term"
@@ -1792,8 +1816,16 @@ class TestPaymentReconciliation(ERPNextTestSuite):
 			company=self.company,
 		)
 
+		for make_payment in (
+			self.create_foreign_currency_journal_payment,
+			self.create_foreign_currency_payment_entry,
+		):
+			with self.subTest(payment=make_payment.__name__):
+				self.assert_difference_account_override(make_payment, loss_account, override_account)
+
+	def assert_difference_account_override(self, make_payment, loss_account, override_account):
 		si = self.create_foreign_currency_sales_invoice(conversion_rate=85)
-		self.create_foreign_currency_journal_payment(self.debtors_usd, exchange_rate=80)
+		make_payment(self.debtors_usd, exchange_rate=80)
 
 		pr = self.create_payment_reconciliation()
 		pr.party = self.customer_usd
@@ -2373,6 +2405,42 @@ class TestPaymentReconciliation(ERPNextTestSuite):
 		self.assertEqual(pay.unallocated_amount, 1000)
 		self.assertEqual(pay.difference_amount, 0)
 
+	def test_split_order_advance_with_fractional_amounts(self):
+		from erpnext.accounts.utils import update_reference_in_payment_entry
+
+		self.supplier = "_Test Supplier"
+		pi1 = self.create_purchase_invoice(rate=127.54, do_not_save=True)
+		pi2 = self.create_purchase_invoice(rate=247.72, do_not_save=True)
+		po = self.create_purchase_order(rate=375.26, do_not_save=True)
+		for doc in (pi1, pi2, po):
+			doc.disable_rounded_total = 1
+			doc.save().submit()
+
+		pay = get_payment_entry(po.doctype, po.name).save().submit()
+
+		over_allocation = frappe._dict(
+			voucher_detail_no=pay.references[0].name,
+			against_voucher_type=pi1.doctype,
+			against_voucher=pi1.name,
+			allocated_amount=375.27,
+		)
+		with self.assertRaisesRegex(frappe.ValidationError, "only .* is remaining"):
+			update_reference_in_payment_entry(over_allocation, frappe.get_doc(pay.doctype, pay.name))
+
+		pr = self.create_payment_reconciliation(party_is_customer=False)
+		pr.get_unreconciled_entries()
+		invoices = [x.as_dict() for x in pr.invoices]
+		payments = [x.as_dict() for x in pr.payments]
+		pr.allocate_entries(frappe._dict({"invoices": invoices, "payments": payments}))
+		self.assertEqual([x.allocated_amount for x in pr.allocation], [127.54, 247.72])
+		pr.reconcile()
+
+		pay.reload()
+		self.assertEqual(
+			[(x.reference_name, x.allocated_amount) for x in pay.references],
+			[(pi1.name, 127.54), (pi2.name, 247.72)],
+		)
+
 	def test_rounding_of_unallocated_amount(self):
 		self.supplier = "_Test Supplier USD"
 		pi = self.create_purchase_invoice(qty=1, rate=10, do_not_submit=True)
@@ -2541,14 +2609,8 @@ class TestPaymentReconciliation(ERPNextTestSuite):
 		"""
 		Reconcile an Advance payment against reverse payment, for a supplier.
 		"""
-		frappe.db.set_value(
-			"Company",
-			self.company,
-			{
-				"book_advance_payments_in_separate_party_account": 1,
-				"default_advance_paid_account": self.advance_payable_account,
-			},
-		)
+		frappe.db.set_value("Company", self.company, "book_advance_payments_in_separate_party_account", 1)
+		set_default_account(self.company, ADVANCE_PAID, self.advance_payable_account)
 
 		self.supplier = "_Test Supplier"
 		amount = 4000
@@ -2672,10 +2734,10 @@ class TestPaymentReconciliation(ERPNextTestSuite):
 			self.company,
 			{
 				"book_advance_payments_in_separate_party_account": 1,
-				"default_advance_paid_account": self.advance_payable_account,
 				"reconciliation_takes_effect_on": "Advance Payment Date",
 			},
 		)
+		set_default_account(self.company, ADVANCE_PAID, self.advance_payable_account)
 
 		self.supplier = "_Test Supplier"
 		amount = 1500
@@ -2721,20 +2783,20 @@ class TestPaymentReconciliation(ERPNextTestSuite):
 			self.company,
 			[
 				"reconciliation_takes_effect_on",
-				"default_advance_paid_account",
 				"book_advance_payments_in_separate_party_account",
 			],
 			as_dict=True,
 		)
+		old_advance_paid_account = get_default_account(self.company, ADVANCE_PAID)
 		frappe.db.set_value(
 			"Company",
 			self.company,
 			{
 				"book_advance_payments_in_separate_party_account": 1,
-				"default_advance_paid_account": self.advance_payable_account,
 				"reconciliation_takes_effect_on": "Oldest Of Invoice Or Advance",
 			},
 		)
+		set_default_account(self.company, ADVANCE_PAID, self.advance_payable_account)
 
 		self.supplier = "_Test Supplier"
 
@@ -2775,6 +2837,7 @@ class TestPaymentReconciliation(ERPNextTestSuite):
 		po.cancel()
 
 		frappe.db.set_value("Company", self.company, old_settings)
+		set_default_account(self.company, ADVANCE_PAID, old_advance_paid_account)
 
 	def test_advance_payment_reconciliation_against_journal_for_customer(self):
 		frappe.db.set_value(
@@ -2782,10 +2845,10 @@ class TestPaymentReconciliation(ERPNextTestSuite):
 			self.company,
 			{
 				"book_advance_payments_in_separate_party_account": 1,
-				"default_advance_received_account": self.advance_receivable_account,
 				"reconciliation_takes_effect_on": "Oldest Of Invoice Or Advance",
 			},
 		)
+		set_default_account(self.company, ADVANCE_RECEIVED, self.advance_receivable_account)
 		amount = 200.0
 		je = self.create_journal_entry(self.debit_to, self.bank, amount)
 		je.accounts[0].cost_center = self.main_cc
@@ -2891,10 +2954,10 @@ class TestPaymentReconciliation(ERPNextTestSuite):
 			self.company,
 			{
 				"book_advance_payments_in_separate_party_account": 1,
-				"default_advance_paid_account": self.advance_payable_account,
 				"reconciliation_takes_effect_on": "Oldest Of Invoice Or Advance",
 			},
 		)
+		set_default_account(self.company, ADVANCE_PAID, self.advance_payable_account)
 		amount = 200.0
 		je = self.create_journal_entry(self.creditors, self.bank, -amount)
 		je.accounts[0].cost_center = self.main_cc
@@ -3119,10 +3182,10 @@ class TestPaymentReconciliation(ERPNextTestSuite):
 			self.company,
 			{
 				"book_advance_payments_in_separate_party_account": 1,
-				"default_advance_received_account": self.advance_receivable_account,
 				"reconciliation_takes_effect_on": "Reconciliation Date",
 			},
 		)
+		set_default_account(self.company, ADVANCE_RECEIVED, self.advance_receivable_account)
 		inv_date = convert_to_date(add_days(nowdate(), -1))
 		adv_date = convert_to_date(add_days(nowdate(), -2))
 
@@ -3218,11 +3281,11 @@ class TestPaymentReconciliation(ERPNextTestSuite):
 			self.company,
 			[
 				"book_advance_payments_in_separate_party_account",
-				"default_advance_paid_account",
 				"reconciliation_takes_effect_on",
 			],
 			as_dict=True,
 		)
+		default_advance_paid_account = get_default_account(self.company, ADVANCE_PAID)
 		first_fy_start_date = frappe.db.get_value(
 			"Fiscal Year", {"disabled": 0}, [{"MIN": "year_start_date"}]
 		)
@@ -3238,10 +3301,10 @@ class TestPaymentReconciliation(ERPNextTestSuite):
 			self.company,
 			{
 				"book_advance_payments_in_separate_party_account": 1,
-				"default_advance_paid_account": self.advance_payable_account,
 				"reconciliation_takes_effect_on": "Oldest Of Invoice Or Advance",
 			},
 		)
+		set_default_account(self.company, ADVANCE_PAID, self.advance_payable_account)
 
 		self.supplier = "_Test Supplier"
 
@@ -3340,6 +3403,7 @@ class TestPaymentReconciliation(ERPNextTestSuite):
 		self.assertEqual(getdate(pe.references[1].reconcile_effect_on), getdate(pi2.posting_date))
 
 		frappe.db.set_value("Company", self.company, default_settings)
+		set_default_account(self.company, ADVANCE_PAID, default_advance_paid_account)
 
 	def test_foreign_currency_reverse_payment_entry_against_payment_entry_for_customer(self):
 		transaction_date = nowdate()

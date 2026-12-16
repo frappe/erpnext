@@ -229,6 +229,7 @@ frappe.ui.form.on("Asset", {
 			if (frm.doc.asset_type == "Composite Asset") {
 				frappe.call({
 					method: "erpnext.assets.doctype.asset.asset.has_active_capitalization",
+					type: "GET",
 					args: {
 						asset: frm.doc.name,
 					},
@@ -467,14 +468,15 @@ frappe.ui.form.on("Asset", {
 			}
 
 			let asset_depr_schedule_doc = (
-				await frappe.call(
-					"erpnext.assets.doctype.asset_depreciation_schedule.asset_depreciation_schedule.get_asset_depreciation_schedule",
-					{
+				await frappe.call({
+					method: "erpnext.assets.doctype.asset_depreciation_schedule.asset_depreciation_schedule.get_asset_depreciation_schedule",
+					type: "GET",
+					args: {
 						asset_name: frm.doc.name,
 						status: "Active",
 						finance_book: frm.doc.finance_books[0].finance_book || null,
-					}
-				)
+					},
+				})
 			).message;
 
 			$.each(asset_depr_schedule_doc.depreciation_schedule || [], function (i, v) {
@@ -508,10 +510,7 @@ frappe.ui.form.on("Asset", {
 			}
 
 			let depr_entries = (
-				await frappe.call({
-					method: "get_manual_depreciation_entries",
-					doc: frm.doc,
-				})
+				await frappe.call({ type: "QUERY", method: "get_manual_depreciation_entries", doc: frm.doc })
 			).message;
 
 			$.each(depr_entries || [], function (i, v) {
@@ -556,6 +555,7 @@ frappe.ui.form.on("Asset", {
 
 		frappe.call({
 			method: "erpnext.assets.doctype.asset.asset.get_item_details",
+			type: "GET",
 			args: {
 				item_code: item_code,
 				asset_category: frm.doc.asset_category,
@@ -811,6 +811,7 @@ frappe.ui.form.on("Asset", {
 	set_values_from_purchase_doc: (frm, doctype) => {
 		frappe.call({
 			method: "erpnext.assets.doctype.asset.asset.get_values_from_purchase_doc",
+			type: "GET",
 			args: {
 				purchase_doc_name: frm.doc.purchase_receipt || frm.doc.purchase_invoice,
 				item_code: frm.doc.item_code,
@@ -851,6 +852,7 @@ frappe.ui.form.on("Asset", {
 			row.expected_value_after_useful_life
 		) {
 			frappe.call({
+				type: "QUERY",
 				method: "get_depreciation_rate",
 				doc: frm.doc,
 				args: row,
@@ -977,7 +979,6 @@ erpnext.asset.scrap_asset = function (frm) {
 			},
 		],
 		size: "medium",
-		primary_action_label: "Submit",
 		primary_action(values) {
 			frappe.call({
 				args: {

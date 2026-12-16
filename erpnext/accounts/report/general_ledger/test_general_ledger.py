@@ -5,6 +5,7 @@ import frappe
 from frappe import qb
 from frappe.utils import add_days, flt, today
 
+from erpnext.accounts.default_accounts import UNREALIZED_EXCHANGE_GAIN_LOSS, set_default_account
 from erpnext.accounts.doctype.accounting_dimension.accounting_dimension import (
 	BLANK_ACCOUNTING_DIMENSION,
 	get_dimension_filter_condition,
@@ -163,6 +164,34 @@ class TestGeneralLedger(ERPNextTestSuite):
 
 		self.assertTrue(invoice_rows)
 		self.assertIn("_Test Customer", {row.get("party") for row in invoice_rows})
+
+	def test_dimension_columns_link_to_their_doctype(self):
+		from erpnext.accounts.doctype.accounting_dimension.accounting_dimension import (
+			get_accounting_dimensions,
+		)
+
+		# a label that differs from the DocType
+		frappe.db.set_value("Accounting Dimension", {"document_type": "Branch"}, "label", "Sales Branch")
+		frappe.db.value_cache.clear()
+
+		columns, _ = execute(
+			frappe._dict(
+				company=self.company,
+				from_date=today(),
+				to_date=today(),
+				categorize_by="Categorize by Voucher (Consolidated)",
+				include_dimensions=1,
+			)
+		)
+		columns = {column["fieldname"]: column for column in columns}
+
+		# Link columns let the report show the record's title and open the record
+		dimensions = {"project": "Project", "cost_center": "Cost Center"}
+		dimensions.update({d.fieldname: d.document_type for d in get_accounting_dimensions(as_list=False)})
+		self.assertIn("Branch", dimensions.values())
+		for fieldname, doctype in dimensions.items():
+			self.assertEqual(columns[fieldname].get("fieldtype"), "Link", fieldname)
+			self.assertEqual(columns[fieldname].get("options"), doctype, fieldname)
 
 	def clear_old_entries(self):
 		doctype_list = [
@@ -360,9 +389,7 @@ class TestGeneralLedger(ERPNextTestSuite):
 		revaluation.submit()
 
 		# post journal entry to revaluate
-		frappe.db.set_value(
-			"Company", company, "unrealized_exchange_gain_loss_account", "_Test Exchange Gain/Loss - _TC"
-		)
+		set_default_account(company, UNREALIZED_EXCHANGE_GAIN_LOSS, "_Test Exchange Gain/Loss - _TC")
 		revaluation_jv = revaluation.make_jv_for_revaluation()
 		revaluation_jv.cost_center = "_Test Cost Center - _TC"
 		for acc in revaluation_jv.get("accounts"):
@@ -464,9 +491,7 @@ class TestGeneralLedger(ERPNextTestSuite):
 		revaluation = revaluation.save().submit()
 
 		# post journal entry for Revaluation doc
-		frappe.db.set_value(
-			"Company", company, "unrealized_exchange_gain_loss_account", "_Test Exchange Gain/Loss - _TC"
-		)
+		set_default_account(company, UNREALIZED_EXCHANGE_GAIN_LOSS, "_Test Exchange Gain/Loss - _TC")
 		revaluation_jv = revaluation.make_jv_for_revaluation()
 		revaluation_jv.cost_center = "_Test Cost Center - _TC"
 		for acc in revaluation_jv.get("accounts"):

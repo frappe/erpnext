@@ -161,6 +161,41 @@ class TestContract(ERPNextTestSuite):
 		contract.cancel()
 		self.assertEqual(frappe.db.get_value("Contract", contract.name, "status"), "Cancelled")
 
+	def test_template_terms_and_fulfilment_are_copied_on_save(self):
+		template = frappe.get_doc(
+			{
+				"doctype": "Contract Template",
+				"title": "_Test Fulfilment Contract Template",
+				"contract_terms": "Party: {{ party_name }}",
+				"requires_fulfilment": 1,
+				"fulfilment_terms": [{"requirement": "Deliver the goods"}],
+			}
+		).insert()
+		self.contract_doc.contract_terms = None
+		self.contract_doc.contract_template = template.name
+		self.contract_doc.insert()
+
+		self.assertEqual(self.contract_doc.contract_terms, "Party: _Test Customer")
+		self.assertTrue(self.contract_doc.requires_fulfilment)
+		self.assertEqual(
+			[term.requirement for term in self.contract_doc.fulfilment_terms], ["Deliver the goods"]
+		)
+
+	def test_unchecked_requires_fulfilment_is_kept(self):
+		template = frappe.get_doc(
+			{
+				"doctype": "Contract Template",
+				"title": "_Test Unchecked Fulfilment Template",
+				"requires_fulfilment": 1,
+				"fulfilment_terms": [{"requirement": "Deliver the goods"}],
+			}
+		).insert()
+		self.contract_doc.contract_template = template.name
+		self.contract_doc.insert()
+
+		self.assertFalse(self.contract_doc.requires_fulfilment)
+		self.assertFalse(self.contract_doc.fulfilment_terms)
+
 	def test_party_full_name_follows_the_party(self):
 		self.contract_doc.insert()
 		self.contract_doc.party_name = "_Test Customer 1"

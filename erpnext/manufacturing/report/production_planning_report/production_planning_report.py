@@ -95,10 +95,14 @@ class ProductionPlanReport:
 					(child.stock_qty > child.produced_qty)
 					& (parent.per_delivered < 100.0)
 					& (parent.status.notin(["Completed", "Closed"]))
+					& (child.closed == 0)
 				)
 
 				if order_by == "Delivery Date":
-					query = query.orderby(child.delivery_date, order=Order.asc)
+					# undated rows first on every database
+					query = query.orderby(child.delivery_date.isnotnull()).orderby(
+						child.delivery_date, order=Order.asc
+					)
 				elif order_by == "Total Amount":
 					query = query.orderby(parent.base_grand_total, order=Order.desc)
 
@@ -277,6 +281,7 @@ class ProductionPlanReport:
 				& (poi.warehouse.isin(self.warehouses))
 				& (po.docstatus == 1)
 				& (po.status.notin(["Closed", "Completed", "Cancelled"]))
+				& (poi.closed == 0)
 				& (poi.qty > poi.received_qty)
 			)
 			.groupby(poi.item_code, poi.warehouse)

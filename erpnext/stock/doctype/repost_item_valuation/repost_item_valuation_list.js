@@ -3,17 +3,17 @@ frappe.listview_settings["Repost Item Valuation"] = {
 	get_indicator: function (doc) {
 		if (doc.status === "Completed") {
 			// Closed
-			return [__("Completed"), "green", "status,=,Completed"];
+			return [__("Completed", null, "Repost Item Valuation"), "green", "status,=,Completed"];
 		} else if (doc.status === "Queued") {
 			// on hold
-			return [__("Queued"), "red", "status,=,Queued"];
+			return [__("Queued", null, "Repost Item Valuation"), "red", "status,=,Queued"];
 		} else if (doc.status === "In Progress") {
 			// on hold
-			return [__("In Progress"), "orange", "status,=,In Progress"];
+			return [__("In Progress", null, "Repost Item Valuation"), "orange", "status,=,In Progress"];
 		} else if (doc.status === "Failed") {
-			return [__("Failed"), "red", "status,=,Failed"];
+			return [__("Failed", null, "Repost Item Valuation"), "red", "status,=,Failed"];
 		} else {
-			return [__(doc.status), "blue", true];
+			return [__(doc.status, null, "Repost Item Valuation"), "blue", true];
 		}
 	},
 	onload: function (listview) {

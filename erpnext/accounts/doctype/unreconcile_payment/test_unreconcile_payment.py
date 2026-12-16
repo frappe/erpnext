@@ -4,6 +4,7 @@
 import frappe
 from frappe.utils import today
 
+from erpnext.accounts.default_accounts import ADVANCE_RECEIVED, set_default_account
 from erpnext.accounts.doctype.payment_entry.test_payment_entry import create_payment_entry
 from erpnext.accounts.doctype.sales_invoice.test_sales_invoice import create_sales_invoice
 from erpnext.accounts.party import get_party_account
@@ -13,6 +14,7 @@ from erpnext.selling.doctype.sales_order.mapper import make_sales_invoice
 from erpnext.selling.doctype.sales_order.test_sales_order import make_sales_order
 from erpnext.tests.permission_test_utils import (
 	as_user,
+	assert_refused,
 	assert_refused_for_names,
 	make_company_fenced_user,
 )
@@ -430,9 +432,7 @@ class TestUnreconcilePayment(ERPNextTestSuite, AccountsTestMixin):
 
 	def test_07_adv_from_so_to_invoice(self):
 		frappe.db.set_value("Company", self.company, "book_advance_payments_in_separate_party_account", 1)
-		frappe.db.set_value(
-			"Company", self.company, "default_advance_received_account", "Advance Received - _TC"
-		)
+		set_default_account(self.company, ADVANCE_RECEIVED, "Advance Received - _TC")
 
 		so = self.create_sales_order()
 		pe = self.create_payment_entry()
@@ -606,7 +606,10 @@ class TestUnreconcilePayment(ERPNextTestSuite, AccountsTestMixin):
 		self.assertEqual(po.advance_paid, 0)
 
 	def test_reference_count_needs_voucher_read(self):
-		from erpnext.accounts.doctype.unreconcile_payment.unreconcile_payment import doc_has_references
+		from erpnext.accounts.doctype.unreconcile_payment.unreconcile_payment import (
+			doc_has_references,
+			get_linked_payments_for_doc,
+		)
 
 		si = self.create_sales_invoice()
 		pe = self.create_payment_entry()
@@ -615,6 +618,12 @@ class TestUnreconcilePayment(ERPNextTestSuite, AccountsTestMixin):
 			{"reference_doctype": si.doctype, "reference_name": si.name, "allocated_amount": 100},
 		)
 		pe.save().submit()
+
+		credit_note = create_sales_invoice(qty=-1, rate=300, is_return=1)
+		self.assertEqual(doc_has_references(credit_note.doctype, credit_note.name), 0)
+		self.assertEqual(
+			get_linked_payments_for_doc(credit_note.company, credit_note.doctype, credit_note.name), []
+		)
 
 		inside = make_company_fenced_user("unrec-count@example.com", ["Accounts User"], self.company)
 		with as_user(inside):
@@ -665,3 +674,47 @@ class TestUnreconcilePayment(ERPNextTestSuite, AccountsTestMixin):
 			create_unreconcile_doc_for_selection(selection(pe.name))
 		si.reload()
 		self.assertEqual(si.outstanding_amount, 100)
+
+	def test_unreconcile_document_fences_the_vouchers(self):
+		si = self.create_sales_invoice()
+		unpaid_si = self.create_sales_invoice()
+		pe = self.create_payment_entry()
+		pe.append(
+			"references",
+			{"reference_doctype": si.doctype, "reference_name": si.name, "allocated_amount": 100},
+		)
+		pe.save().submit()
+
+		def unreconcile(company, voucher_no, reference_name):
+			doc = frappe.new_doc("Unreconcile Payment")
+			doc.company = company
+			doc.voucher_type = pe.doctype
+			doc.voucher_no = voucher_no
+			doc.append(
+				"allocations",
+				{
+					"reference_doctype": si.doctype,
+					"reference_name": reference_name,
+					"account": self.cash,
+					"party": "_Test Missing Party",
+				},
+			)
+			doc.insert()
+			doc.submit()
+			return doc
+
+		outside = make_company_fenced_user("unrec-doc@example.com", ["Accounts User"], "_Test Company 1")
+		with as_user(outside):
+			assert_refused(self, unreconcile, "_Test Company 1", pe.name, si.name)
+			assert_refused(self, unreconcile, "_Test Company 1", "", si.name)
+		self.assertEqual(si.reload().outstanding_amount, 0)
+
+		inside = make_company_fenced_user("unrec-doc@example.com", ["Accounts User"], self.company)
+		with as_user(inside):
+			self.assertRaises(frappe.ValidationError, unreconcile, self.company, pe.name, unpaid_si.name)
+			doc = unreconcile(self.company, pe.name, si.name)
+
+		row = doc.allocations[0]
+		self.assertEqual((row.account, row.party_type, row.party), (self.debit_to, "Customer", self.customer))
+		self.assertEqual(si.reload().outstanding_amount, 100)
+		self.assertEqual(pe.reload().unallocated_amount, 200)

@@ -58,6 +58,7 @@ frappe.ui.form.on("Asset Value Adjustment", {
 		if (frm.doc.asset) {
 			frm.call({
 				method: "erpnext.assets.doctype.asset.asset.get_asset_value_after_depreciation",
+				type: "GET",
 				args: {
 					asset_name: frm.doc.asset,
 					finance_book: frm.doc.finance_book,
@@ -75,6 +76,7 @@ frappe.ui.form.on("Asset Value Adjustment", {
 		if (frm.doc.asset) {
 			frm.call({
 				method: "erpnext.assets.doctype.asset_value_adjustment.asset_value_adjustment.get_value_of_accounting_dimensions",
+				type: "GET",
 				args: {
 					asset_name: frm.doc.asset,
 				},

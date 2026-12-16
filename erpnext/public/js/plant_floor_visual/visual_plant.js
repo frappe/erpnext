@@ -47,6 +47,7 @@ class VisualPlantFloor {
 	prepare_data() {
 		frappe.call({
 			method: "erpnext.manufacturing.doctype.workstation.workstation.get_workstations",
+			type: "GET",
 			args: {
 				plant_floor: this.plant_floor,
 			},
@@ -137,6 +138,7 @@ class VisualPlantFloor {
 		if (plant_floor) {
 			frappe.call({
 				method: "erpnext.manufacturing.doctype.workstation.workstation.get_workstations",
+				type: "GET",
 				args: {
 					plant_floor: plant_floor,
 					workstation_type: this.workstation_type.get_value(),

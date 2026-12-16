@@ -214,6 +214,28 @@ def get_item_warehouse_projected_qty(items_to_consider):
 	return item_warehouse_projected_qty
 
 
+def get_purchase_conversion_factors(items):
+	"""Conversion factor of each item's purchase UOM, by (item, UOM)."""
+	purchase_uoms = {
+		(item.name, item.purchase_uom)
+		for item in (d.get("item_details") for d in items)
+		if item.purchase_uom and item.purchase_uom != item.stock_uom
+	}
+	if not purchase_uoms:
+		return {}
+
+	rows = frappe.get_all(
+		"UOM Conversion Detail",
+		filters={
+			"parent": ("in", list({item for item, _uom in purchase_uoms})),
+			"uom": ("in", list({uom for _item, uom in purchase_uoms})),
+		},
+		fields=["parent", "uom", "conversion_factor"],
+		as_list=True,
+	)
+	return {(parent, uom): conversion_factor for parent, uom, conversion_factor in rows}
+
+
 def create_material_request(material_requests):
 	"""Create indent on reaching reorder level"""
 	mr_list = []
@@ -240,6 +262,9 @@ def create_material_request(material_requests):
 					}
 				)
 
+				conversion_factors = (
+					get_purchase_conversion_factors(items) if request_type == "Purchase" else {}
+				)
 				for d in items:
 					d = frappe._dict(d)
 					item = d.get("item_details")
@@ -249,14 +274,7 @@ def create_material_request(material_requests):
 					if request_type == "Purchase":
 						uom = item.purchase_uom or item.stock_uom
 						if uom != item.stock_uom:
-							conversion_factor = (
-								frappe.db.get_value(
-									"UOM Conversion Detail",
-									{"parent": item.name, "uom": uom},
-									"conversion_factor",
-								)
-								or 1.0
-							)
+							conversion_factor = conversion_factors.get((item.name, uom)) or 1.0
 
 					must_be_whole_number = frappe.db.get_value("UOM", uom, "must_be_whole_number", cache=True)
 					qty = d.reorder_qty / conversion_factor

@@ -8,6 +8,7 @@ from frappe.model import mapper
 from frappe.utils import add_days, flt, nowdate, today
 
 from erpnext import get_default_cost_center
+from erpnext.accounts.default_accounts import INCOME, get_default_account
 from erpnext.accounts.doctype.payment_entry.test_payment_entry import get_payment_entry
 from erpnext.accounts.doctype.sales_invoice.mapper import (
 	create_dunning as create_dunning_from_sales_invoice,
@@ -141,8 +142,6 @@ class TestDunning(ERPNextTestSuite):
 		"Accounts Settings", {"allow_multi_currency_invoices_against_single_party_account": 1}
 	)
 	def test_document_api_defaults_converted_fee_and_preserves_overrides(self):
-		from frappe.client import insert
-
 		create_dunning_type("API Fee Notice", 100, 0, 0)
 		invoice = create_sales_invoice(
 			posting_date=add_days(today(), -15),
@@ -159,7 +158,7 @@ class TestDunning(ERPNextTestSuite):
 					payload.pop("dunning_fee")
 				else:
 					payload.dunning_fee = fee
-				dunning = frappe.get_doc("Dunning", insert(payload)["name"])
+				dunning = frappe.get_doc("Dunning", frappe.get_doc(payload).insert().name)
 				self.assertEqual(dunning.dunning_fee, expected)
 				dunning.conversion_rate = 100
 				dunning.save()
@@ -281,6 +280,25 @@ class TestDunning(ERPNextTestSuite):
 		self.assertEqual(round(dunning.dunning_fee, 2), 10.00)
 		self.assertEqual(round(dunning.dunning_amount, 2), 10.41)
 		self.assertEqual(round(dunning.grand_total, 2), 110.41)
+
+	def test_dunning_stores_amounts_at_field_precision(self):
+		dunning = create_dunning(overdue_days=15, dunning_type_name="Second Notice - _TC")
+
+		self.assertEqual(frappe.db.get_value("Overdue Payment", {"parent": dunning.name}, "interest"), 0.41)
+		self.assertEqual(
+			frappe.db.get_value(
+				"Dunning",
+				dunning.name,
+				["total_interest", "dunning_amount", "base_dunning_amount", "grand_total"],
+				as_dict=True,
+			),
+			{
+				"total_interest": 0.41,
+				"dunning_amount": 10.41,
+				"base_dunning_amount": 10.41,
+				"grand_total": 110.41,
+			},
+		)
 
 	def test_dunning_with_payment_entry(self):
 		dunning = create_dunning(overdue_days=15, dunning_type_name="Second Notice - _TC")
@@ -415,16 +433,16 @@ class TestDunning(ERPNextTestSuite):
 		self.assertEqual(dunning.currency, "USD")
 		self.assertEqual(dunning.conversion_rate, 50)
 		self.assertEqual(round(dunning.dunning_amount, 2), 10.41)
-		self.assertEqual(round(dunning.base_dunning_amount, 2), 520.55)
+		self.assertEqual(round(dunning.base_dunning_amount, 2), 520.50)
 
 		# nothing collected yet, in either currency
-		self.assertEqual(round(dunning.get_unpaid_base_dunning_amount(), 2), 520.55)
+		self.assertEqual(round(dunning.get_unpaid_base_dunning_amount(), 2), 520.50)
 		self.assertEqual(round(dunning.get_unpaid_dunning_amount(), 2), 10.41)
 
 		# the deduction booking the interest is in company currency
 		dunning.submit()
 		pe = get_payment_entry("Dunning", dunning.name)
-		self.assertEqual(round(pe.deductions[0].amount, 2), -520.55)
+		self.assertEqual(round(pe.deductions[0].amount, 2), -520.50)
 
 	def test_fetch_overdue_payments(self):
 		"""
@@ -899,7 +917,7 @@ def create_dunning_type(title, fee, interest, is_default):
 
 def get_income_account(company):
 	return (
-		frappe.get_value("Company", company, "default_income_account")
+		get_default_account(company, INCOME)
 		or frappe.get_all(
 			"Account",
 			filters={"is_group": 0, "company": company},

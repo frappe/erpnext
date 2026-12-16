@@ -38,12 +38,11 @@ def get_data(filters):
 	start_date = getdate(filters.from_date)
 	data = []
 	time_slot_wise_total_count = {}
+	issue_counts = get_issue_counts(filters)
 	while start_date <= getdate(filters.to_date):
 		hours_count = {"date": start_date}
-		for key, value in time_slots.items():
-			start_time = get_datetime("{} {}".format(start_date.strftime("%Y-%m-%d"), value))
-			end_time = add_to_date(start_time, hours=3)
-			hours_count[key] = get_hours_count(start_time, end_time, filters.get("company"))
+		for key in time_slots:
+			hours_count[key] = issue_counts.get((start_date, key), 0)
 			time_slot_wise_total_count[key] = time_slot_wise_total_count.get(key, 0) + hours_count[key]
 
 		if hours_count:
@@ -54,12 +53,22 @@ def get_data(filters):
 	return data, time_slot_wise_total_count
 
 
-def get_hours_count(start_time, end_time, company=None):
-	filters = [["creation", ">=", start_time], ["creation", "<", end_time]]
-	if company:
-		filters.append(["company", "=", company])
+def get_issue_counts(filters):
+	"""Issue count per (date, time slot)."""
+	issue_filters = [
+		["creation", ">=", get_datetime(filters.from_date)],
+		["creation", "<", add_to_date(get_datetime(filters.to_date), days=1)],
+	]
+	if filters.get("company"):
+		issue_filters.append(["company", "=", filters.get("company")])
 
-	return frappe.get_list("Issue", filters=filters, fields=[{"COUNT": "*", "as": "count"}])[0].count
+	slots = list(time_slots)
+	issue_counts = {}
+	for creation in frappe.get_list("Issue", filters=issue_filters, pluck="creation"):
+		key = (creation.date(), slots[creation.hour // 3])
+		issue_counts[key] = issue_counts.get(key, 0) + 1
+
+	return issue_counts
 
 
 def get_columns():

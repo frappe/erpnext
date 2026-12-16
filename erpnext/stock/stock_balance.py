@@ -258,16 +258,19 @@ def get_subcontracting_order_qty(item_code, warehouse, precision=None):
 
 
 def get_planned_qty(item_code, warehouse):
+	from erpnext.manufacturing.doctype.work_order.services.status import counted_process_loss_qty
+
 	wo = frappe.qb.DocType("Work Order")
+	pending_qty = wo.qty - wo.produced_qty - counted_process_loss_qty(wo)
 	planned_qty = (
 		frappe.qb.from_(wo)
-		.select(Sum(wo.qty - wo.produced_qty - wo.process_loss_qty))
+		.select(Sum(pending_qty))
 		.where(
 			(wo.production_item == item_code)
 			& (wo.fg_warehouse == warehouse)
 			& wo.status.notin(["Stopped", "Completed", "Closed"])
 			& (wo.docstatus == 1)
-			& (wo.qty > wo.produced_qty + wo.process_loss_qty)
+			& (pending_qty > 0)
 		)
 		.run()
 	)

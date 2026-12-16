@@ -77,6 +77,8 @@ class BankClearance(Document):
 			frappe.throw(_("Account is mandatory to get payment entries"))
 
 		frappe.get_doc("Account", self.account).check_permission("read")
+		if self.bank_account:
+			erpnext.require_permission("Bank Account", self.bank_account)
 
 		entries = []
 
@@ -131,55 +133,32 @@ class BankClearance(Document):
 				cheque_date=entry.get("cheque_date"),
 			)
 
-			entries_to_update.append(row)
+			entries_to_update.append((row, voucher))
 
 		if not entries_to_update:
 			msgprint(_("Clearance Date not mentioned"))
 			return
 
-		for d in entries_to_update:
-			if d.payment_document == "Sales Invoice":
-				old_clearance_date = frappe.db.get_value(
-					"Sales Invoice Payment",
-					{
-						"parent": d.payment_entry,
-						"account": self.account,
-						"amount": ["!=", 0],
-					},
-					"clearance_date",
-				)
-				if d.clearance_date or old_clearance_date:
-					frappe.db.set_value(
-						"Sales Invoice Payment",
-						{"parent": d.payment_entry, "account": self.get("account"), "amount": ["!=", 0]},
-						"clearance_date",
-						d.clearance_date,
-					)
-					sales_invoice = frappe.get_lazy_doc("Sales Invoice", d.payment_entry)
-					sales_invoice.add_comment(
-						"Comment",
-						_("Clearance date changed from {0} to {1} via Bank Clearance Tool").format(
-							old_clearance_date, d.clearance_date
-						),
-					)
-
-			else:
-				payment_entry = frappe.get_lazy_doc(d.payment_document, d.payment_entry)
-				old_clearance_date = payment_entry.clearance_date
-
-				if d.clearance_date or old_clearance_date:
-					# using db_set to trigger notification
-					payment_entry.db_set("clearance_date", d.clearance_date)
-
-					payment_entry.add_comment(
-						"Comment",
-						_("Clearance date changed from {0} to {1} via Bank Clearance Tool").format(
-							old_clearance_date, d.clearance_date
-						),
-					)
+		# rows reaching here have a changed clearance date, so each voucher needs an update
+		for row, voucher in entries_to_update:
+			set_clearance_date(voucher, row.clearance_date, self.doctype, self.name, account=self.account)
 
 		self.get_payment_entries()
 		msgprint(_("Clearance Date updated"))
+
+
+def set_clearance_date(voucher, clearance_date, updater_doctype, updater_name, account=None):
+	voucher.load_doc_before_save()
+
+	if voucher.doctype == "Sales Invoice":
+		for row in voucher.payments:
+			if row.amount and (not account or row.account == account):
+				row.db_set("clearance_date", clearance_date)
+	else:
+		voucher.db_set("clearance_date", clearance_date)
+
+	voucher.flags.updater_reference = {"doctype": updater_doctype, "docname": updater_name}
+	voucher.save_version()
 
 
 def validate_clearance_date(voucher, clearance_date, account, row_idx=None, cheque_date=None):

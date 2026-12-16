@@ -110,11 +110,13 @@ class SalesOrderStockReservation:
 		if not items_details:
 			return []
 
-		packed_items = [
-			item
-			for item in items_details
-			if not frappe.db.exists("Sales Order Item", item.get("sales_order_item"))
-		]
+		row_names = [item.get("sales_order_item") for item in items_details if item.get("sales_order_item")]
+		existing_rows = (
+			set(frappe.get_all("Sales Order Item", filters={"name": ("in", row_names)}, pluck="name"))
+			if row_names
+			else set()
+		)
+		packed_items = [item for item in items_details if item.get("sales_order_item") not in existing_rows]
 
 		packed_item_warehouses = {d.name: d.warehouse for d in self.doc.packed_items}
 		for item in packed_items:

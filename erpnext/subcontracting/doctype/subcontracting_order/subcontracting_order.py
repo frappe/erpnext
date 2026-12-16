@@ -328,10 +328,9 @@ class SubcontractingOrder(SubcontractingController):
 			item.service_cost_per_qty = service_amount / item.qty if item.qty else 0
 
 	def calculate_supplied_items_qty_and_amount(self):
+		rm_cost_per_qty = get_rm_cost_per_bom_qty({item.bom for item in self.get("items")})
 		for item in self.get("items"):
-			bom = frappe.get_doc("BOM", item.bom)
-			rm_cost = sum(flt(rm_item.base_rate) * flt(rm_item.qty) for rm_item in bom.items)
-			item.rm_cost_per_qty = flt(rm_cost / flt(bom.quantity), item.precision("rm_cost_per_qty"))
+			item.rm_cost_per_qty = flt(rm_cost_per_qty[item.bom], item.precision("rm_cost_per_qty"))
 
 	def calculate_items_qty_and_amount(self):
 		total_qty = total = 0
@@ -375,12 +374,30 @@ class SubcontractingOrder(SubcontractingController):
 		):
 			update_subcontracted_qty(work_order)
 
+	def get_service_purchase_order_items(self):
+		po_items = frappe.get_all(
+			"Purchase Order Item",
+			filters={"name": ["in", [si.purchase_order_item for si in self.service_items if si.fg_item]]},
+			fields=[
+				"name",
+				"qty",
+				"subcontracted_qty",
+				"fg_item_qty",
+				"production_plan_sub_assembly_item",
+				"project",
+				"bom",
+			],
+			as_list=True,
+		)
+		return {name: values for name, *values in po_items}
+
 	def populate_items_table(self):
 		items = []
+		po_items = self.get_service_purchase_order_items()
 
 		for si in self.service_items:
 			if si.fg_item:
-				item = frappe.get_doc("Item", si.fg_item)
+				item = frappe.get_cached_doc("Item", si.fg_item)
 
 				(
 					qty,
@@ -389,18 +406,7 @@ class SubcontractingOrder(SubcontractingController):
 					production_plan_sub_assembly_item,
 					project,
 					bom,
-				) = frappe.db.get_value(
-					"Purchase Order Item",
-					si.purchase_order_item,
-					[
-						"qty",
-						"subcontracted_qty",
-						"fg_item_qty",
-						"production_plan_sub_assembly_item",
-						"project",
-						"bom",
-					],
-				)
+				) = po_items[si.purchase_order_item]
 				available_qty = flt(qty) - flt(subcontracted_qty)
 
 				if available_qty == 0:
@@ -724,6 +730,22 @@ def update_subcontracted_qty(work_order: str):
 		if flt(row.subcontracted_qty) != qty:
 			row.db_set("subcontracted_qty", qty)
 	doc.update_reserved_qty_for_production()
+	doc.refresh_status()
+
+
+def get_rm_cost_per_bom_qty(boms: set[str]) -> dict[str, float]:
+	"""Raw material cost of one unit of each BOM's quantity."""
+	rm_cost = dict.fromkeys(boms, 0.0)
+	for rm_item in frappe.get_all(
+		"BOM Item",
+		filters={"parent": ["in", list(boms)], "parenttype": "BOM", "parentfield": "items"},
+		fields=["parent", "base_rate", "qty"],
+		order_by="idx",
+	):
+		rm_cost[rm_item.parent] += flt(rm_item.base_rate) * flt(rm_item.qty)
+
+	bom_qty = frappe.get_all("BOM", filters={"name": ["in", list(boms)]}, fields=["name", "quantity"])
+	return {d.name: rm_cost[d.name] / flt(d.quantity) for d in bom_qty}
 
 
 def get_finished_good_bom_for_row(item: Document, purchase_order_bom: str | None) -> str | None:
@@ -767,13 +789,7 @@ def get_mapped_subcontracting_receipt(source_name, target_doc=None, items=None):
 
 		target.amount = (flt(source.qty) - flt(source.received_qty)) * flt(source.rate)
 
-	def update_additional_cost(source, target, source_parent):
-		target.amount = flt(source.amount * additional_cost_share, target.precision("amount"))
-
 	items = {item["name"]: item["qty"] for item in items} if items else {}
-	additional_cost_share = get_additional_cost_share(
-		frappe.get_doc("Subcontracting Order", source_name), items
-	)
 	target_doc = get_mapped_doc(
 		"Subcontracting Order",
 		source_name,
@@ -802,7 +818,7 @@ def get_mapped_subcontracting_receipt(source_name, target_doc=None, items=None):
 			},
 			"Landed Cost Taxes and Charges": {
 				"doctype": "Landed Cost Taxes and Charges",
-				"postprocess": update_additional_cost,
+				"field_map": {"name": "subcontracting_order_cost"},
 			},
 		},
 		target_doc,
@@ -810,43 +826,6 @@ def get_mapped_subcontracting_receipt(source_name, target_doc=None, items=None):
 	target_doc.set_additional_costs()
 
 	return target_doc
-
-
-def get_additional_cost_share(order: Document, items: dict) -> float:
-	"""Share of the order's additional costs a receipt takes: what earlier receipts left of them,
-	in proportion to the qty it takes of what is still to be received."""
-	total_cost = sum(flt(row.qty) * flt(row.additional_cost_per_qty) for row in order.items)
-	if not total_cost:
-		# costs that net to zero leave valuation unchanged, so keep their rows in full
-		return 1.0
-
-	pending_cost = received_cost = 0.0
-	for row in order.items:
-		pending_qty = max(flt(row.qty) - flt(row.received_qty), 0)
-		pending_cost += pending_qty * flt(row.additional_cost_per_qty)
-		if not items or row.name in items:
-			received_cost += flt(items.get(row.name) or pending_qty) * flt(row.additional_cost_per_qty)
-
-	if not pending_cost:
-		return 0.0
-
-	remaining_share = max(1 - get_additional_cost_taken_by_receipts(order.name) / total_cost, 0)
-	return remaining_share * min(received_cost / pending_cost, 1)
-
-
-def get_additional_cost_taken_by_receipts(order: str) -> float:
-	receipt = frappe.qb.DocType("Subcontracting Receipt")
-	receipt_item = frappe.qb.DocType("Subcontracting Receipt Item")
-	costing_qty = receipt_item.qty + receipt_item.rejected_qty + receipt_item.process_loss_qty
-	return flt(
-		(
-			frappe.qb.from_(receipt_item)
-			.inner_join(receipt)
-			.on(receipt.name == receipt_item.parent)
-			.select(Sum(costing_qty * receipt_item.additional_cost_per_qty))
-			.where((receipt.docstatus == 1) & (receipt_item.subcontracting_order == order))
-		).run()[0][0]
-	)
 
 
 def set_subcontracting_order_status(sco: str | Document, status: str | None = None):

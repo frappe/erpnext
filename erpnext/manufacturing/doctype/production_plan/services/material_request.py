@@ -35,6 +35,9 @@ from erpnext.manufacturing.doctype.production_plan.services.planning_queries imp
 	get_warehouse_list,
 	set_default_warehouses,
 )
+from erpnext.manufacturing.doctype.production_plan.services.sub_assembly import (
+	reset_shared_temporary_names,
+)
 from erpnext.manufacturing.doctype.production_plan.services.sub_assembly_queries import (
 	get_raw_materials_of_sub_assembly_items,
 	get_sub_assembly_items,
@@ -335,19 +338,21 @@ def _collect_item_details(doc, po_items):
 	all_requested = set().union(*requested_sub_assemblies.values())
 	all_planned = {key: value for rows in planned_sub_assemblies.values() for key, value in rows.items()}
 	combined = doc.get("combine_sub_items")
+	reset_shared_temporary_names(po_items)
 	for data in po_items:
 		if not data.get("include_exploded_items") and doc.get("sub_assembly_items"):
 			data["include_exploded_items"] = 1
+		row_name = data.get("name") or data.get("temporary_name")
 		data["requested_sub_assemblies"] = (
-			all_requested if combined else requested_sub_assemblies.get(data.get("name"), set())
+			all_requested if combined else requested_sub_assemblies.get(row_name, set())
 		)
-		data["planned_sub_assemblies"] = (
-			all_planned if combined else planned_sub_assemblies.get(data.get("name"), {})
-		)
+		data["planned_sub_assemblies"] = all_planned if combined else planned_sub_assemblies.get(row_name, {})
 		item_details = _item_details_for_row(
 			doc, data, company, sub_assembly_items, existing_sub_assembly_items
 		)
-		_accumulate_so_items(so_item_details, data.get("sales_order"), item_details, qty_precision)
+		# a consolidated plan requests the raw materials of all its orders together
+		sales_order = "" if doc.get("combine_items") else data.get("sales_order")
+		_accumulate_so_items(so_item_details, sales_order, item_details, qty_precision)
 	return so_item_details
 
 

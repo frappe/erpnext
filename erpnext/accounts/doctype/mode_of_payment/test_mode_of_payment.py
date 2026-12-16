@@ -2,6 +2,7 @@
 # See license.txt
 
 import frappe
+from frappe.permissions import add_user_permission
 
 from erpnext.accounts.doctype.journal_entry.journal_entry import get_default_bank_cash_account
 from erpnext.accounts.doctype.sales_invoice.sales_invoice import get_bank_cash_account
@@ -130,6 +131,38 @@ class TestModeofPayment(ERPNextTestSuite):
 
 		with self.set_user(self.make_user("mop-sales-user@example.com", "Sales User")):
 			self.assertEqual(get_bank_cash_account(mop.name, COMPANY), {"account": "Cash - _TC"})
+
+	def test_default_account_lookup_ignores_other_company_rows(self):
+		mop = self.make_mop(accounts=[(COMPANY, "Cash - _TC"), ("_Test Company 1", "Cash - _TC1")]).insert()
+		user = self.make_user("mop-company-user@example.com", "Accounts User")
+		add_user_permission("Company", COMPANY, user)
+
+		with self.set_user(user):
+			self.assertEqual(get_bank_cash_account(mop.name, COMPANY), {"account": "Cash - _TC"})
+			self.assertEqual(
+				get_default_bank_cash_account(COMPANY, "Cash", mode_of_payment=mop.name, fetch_balance=False)[
+					"account"
+				],
+				"Cash - _TC",
+			)
+
+		other_mop = self.make_mop(accounts=[(COMPANY, "Cash - _TC")]).insert()
+		add_user_permission("Mode of Payment", other_mop.name, user)
+
+		with self.set_user(user):
+			with self.assertRaises(frappe.PermissionError):
+				get_bank_cash_account(mop.name, COMPANY)
+
+	def test_default_account_lookup_checks_returned_account(self):
+		allowed_mop = self.make_mop(accounts=[(COMPANY, "Cash - _TC")]).insert()
+		restricted_mop = self.make_mop(accounts=[(COMPANY, "_Test Bank - _TC")]).insert()
+		user = self.make_user("mop-account-user@example.com", "Accounts User")
+		add_user_permission("Account", "Cash - _TC", user, applicable_for="Account")
+
+		with self.set_user(user):
+			self.assertEqual(get_bank_cash_account(allowed_mop.name, COMPANY), {"account": "Cash - _TC"})
+			with self.assertRaises(frappe.PermissionError):
+				get_bank_cash_account(restricted_mop.name, COMPANY)
 
 	def make_user(self, email, role=None):
 		user = frappe.new_doc("User")

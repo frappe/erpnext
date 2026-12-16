@@ -335,6 +335,7 @@ frappe.ui.form.on("Request for Quotation Supplier", {
 		var d = locals[cdt][cdn];
 		frappe.call({
 			method: "erpnext.accounts.party.get_party_details",
+			type: "QUERY",
 			args: {
 				party: d.supplier,
 				party_type: "Supplier",
@@ -491,6 +492,7 @@ erpnext.buying.RequestforQuotationController = class RequestforQuotationControll
 							frappe
 								.call({
 									method: "erpnext.buying.doctype.request_for_quotation.request_for_quotation.get_supplier_tag",
+									type: "GET",
 								})
 								.then((r) => {
 									dialog.set_df_property("tag", "options", r.message);
