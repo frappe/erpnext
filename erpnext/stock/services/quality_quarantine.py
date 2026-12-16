@@ -122,24 +122,14 @@ def get_inbound_warehouse_field(doc):
 def validate_quality_warehouse_usage(doc):
 	"""Refuse an inbound Quality Control warehouse that routing did not pick.
 
-	Routing fills it in on submit, so a draft names one only when the item's
-	Quarantine trigger names that warehouse, or on a due re-test transfer. An
-	amended document gets its store warehouse back and is routed again.
+	Routing fills it in on submit, so a draft names one only on a due re-test
+	transfer. An amended document gets its store warehouse back and is routed
+	again.
 	"""
 	from erpnext.stock.services.quality_retest import is_due_retest_transfer
 
-	points = {(id(point.row), point.role): point for point in resolve_inspection_points(doc)}
-
 	for row, role, warehouse in movements_of(doc):
 		if role != INBOUND or not is_quality_warehouse(warehouse):
-			continue
-
-		point = points.get((id(row), INBOUND))
-		if (
-			point
-			and point.quality_control_mode == "Quarantine"
-			and point.trigger.applicable_warehouse == warehouse
-		):
 			continue
 		if is_due_retest_transfer(doc, row):
 			continue

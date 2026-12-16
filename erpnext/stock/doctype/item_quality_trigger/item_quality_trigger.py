@@ -189,6 +189,19 @@ def _validate_condition_syntax(row):
 		)
 
 
+def _validate_applicable_warehouse(row):
+	from erpnext.stock.services.quality_warehouse import is_quality_warehouse, is_rejected_warehouse
+
+	warehouse = row.get("applicable_warehouse")
+	if is_quality_warehouse(warehouse) or is_rejected_warehouse(warehouse):
+		frappe.throw(
+			_(
+				"Row #{0}: Applicable Warehouse cannot be a Quality or Rejected warehouse. Select the "
+				"store warehouse: quarantined stock is moved to its Quality Control warehouse."
+			).format(row.idx)
+		)
+
+
 def _validate_trigger_row(row):
 	# Without a template the inspection is verdict-style, which is fine for a
 	# sample — but Each Quantity generates its per-unit readings from the
@@ -233,6 +246,8 @@ def _validate_trigger_row(row):
 
 	if not row.document_type:
 		frappe.throw(_("Row #{0}: Document Type is required for a Transaction trigger.").format(row.idx))
+
+	_validate_applicable_warehouse(row)
 
 	# Stock Entry Type only applies to Stock Entry rows.
 	if row.stock_entry_type and row.document_type != "Stock Entry":
