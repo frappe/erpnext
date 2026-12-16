@@ -1,14 +1,15 @@
 <script setup>
 import { computed, inject, ref, watch } from "vue";
-import { Button, Checkbox, Dialog } from "frappe-ui";
+import { Button, Checkbox, Dialog, TextInput } from "frappe-ui";
 import Link from "@framework/ui/components/Link/Link.vue";
 import { __, call, openForm, setRoute } from "../../lib/api";
-import { fmt } from "../../lib/format";
+import { num, plural } from "../../lib/format";
 
 const open = defineModel("open", { type: Boolean, default: false });
 const run = inject("run");
 const order = computed(() => run.state.value.work_order);
 
+const qty = ref(0);
 const skipTransfer = ref(false);
 const wipWarehouse = ref(null);
 const fgWarehouse = ref(null);
@@ -16,6 +17,7 @@ const busy = ref(false);
 
 watch(open, (value) => {
 	if (!value) return;
+	qty.value = order.value.qty;
 	skipTransfer.value = !!order.value.skip_transfer;
 	wipWarehouse.value = order.value.wip_warehouse || null;
 	fgWarehouse.value = order.value.fg_warehouse || null;
@@ -24,7 +26,10 @@ watch(open, (value) => {
 const needsWipWarehouse = computed(() => !skipTransfer.value || !!order.value.from_wip_warehouse);
 const needsFgWarehouse = computed(() => !order.value.track_semi_finished_goods);
 const isReady = computed(
-	() => (!needsWipWarehouse.value || wipWarehouse.value) && (!needsFgWarehouse.value || fgWarehouse.value)
+	() =>
+		num(qty.value) > 0 &&
+		(!needsWipWarehouse.value || wipWarehouse.value) &&
+		(!needsFgWarehouse.value || fgWarehouse.value)
 );
 const filters = computed(() => ({ company: order.value.company, is_group: 0 }));
 
@@ -33,6 +38,7 @@ async function repeat(openFullForm) {
 	try {
 		const name = await call("repeat_work_order", {
 			work_order: order.value.name,
+			qty: num(qty.value),
 			skip_transfer: skipTransfer.value ? 1 : 0,
 			wip_warehouse: wipWarehouse.value,
 			fg_warehouse: fgWarehouse.value,
@@ -50,14 +56,14 @@ async function repeat(openFullForm) {
 	<Dialog v-model:open="open" :title="__('Run Another Batch')">
 		<div class="space-y-4">
 			<p class="text-p-sm text-ink-gray-6">
-				{{
-					__("A new Work Order for {0} {1} {2}. You can change the quantity in Plan the Batch.", [
-						fmt(order.qty),
-						order.stock_uom,
-						order.item_name,
-					])
-				}}
+				{{ __("A new Work Order for {0}.", [order.item_name]) }}
 			</p>
+			<TextInput
+				v-model="qty"
+				type="number"
+				:label="__('{0} to Make', [plural(order.stock_uom)])"
+				:error="num(qty) > 0 ? '' : __('Enter a quantity above 0')"
+			/>
 			<Checkbox v-model="skipTransfer" :label="__('Skip Material Transfer to WIP Warehouse')" />
 			<Link
 				v-model="wipWarehouse"
