@@ -977,6 +977,19 @@ erpnext.selling.SalesOrderController = class SalesOrderController extends erpnex
 		let allow_delivery = false;
 
 		if (doc.docstatus == 1) {
+			if (doc.status != "Closed" && flt(doc.per_delivered) + flt(doc.per_billed) > 0 && frappe.model.can_create("Return Form")) {
+				this.frm.add_custom_button(
+					__("Return Request"),
+					() =>
+						frappe.model.open_mapped_doc({
+							method: "erpnext.selling.doctype.return_form.return_form.make_return_form",
+							frm: this.frm,
+							args: { source_doctype: doc.doctype },
+						}),
+					__("Create")
+				);
+			}
+
 			if (
 				!["Closed", "Completed"].includes(doc.status) &&
 				flt(doc.per_delivered) < 100 &&

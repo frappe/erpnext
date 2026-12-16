@@ -267,6 +267,19 @@ erpnext.stock.DeliveryNoteController = class DeliveryNoteController extends (
 				);
 			}
 
+			if (doc.docstatus == 1 && !doc.is_return && doc.status != "Closed" && frappe.model.can_create("Return Form")) {
+			this.frm.add_custom_button(
+				__("Return Request"),
+				() =>
+					frappe.model.open_mapped_doc({
+						method: "erpnext.selling.doctype.return_form.return_form.make_return_form",
+						frm: this.frm,
+						args: { source_doctype: doc.doctype },
+					}),
+				__("Create")
+			);
+			}
+
 			if (doc.docstatus == 1 && this.frm.has_perm("create")) {
 				this.frm.add_custom_button(
 					__("Sales Return"),

@@ -1,0 +1,544 @@
+{
+ "doctype": "DocType",
+ "name": "Return Form",
+ "module": "Selling",
+ "autoname": "RR-.####",
+ "naming_rule": "Expression (old style)",
+ "document_type": "Document",
+ "engine": "InnoDB",
+ "is_submittable": 0,
+ "track_changes": 1,
+ "allow_import": 1,
+ "sort_field": "creation",
+ "sort_order": "DESC",
+ "title_field": "customer_name",
+ "search_fields": "customer,customer_name,sales_invoice,delivery_note,sales_order",
+ "field_order": [
+  "posting_date",
+  "company",
+  "cb0",
+  "delivery_note",
+  "cb0b",
+  "status",
+  "workflow_state",
+  "sp_status",
+  "sp_by",
+  "sp_on",
+  "sm_status",
+  "sm_by",
+  "sm_on",
+  "cfo_status",
+  "cfo_by",
+  "cfo_on",
+  "sb_cust",
+  "customer",
+  "customer_name",
+  "cb1",
+  "customer_address",
+  "address_display",
+  "cb2",
+  "contact_mobile",
+  "cb3",
+  "sales_invoice",
+  "sales_order",
+  "sb_items",
+  "items",
+  "total_qty",
+  "total_amount",
+  "currency",
+  "sb_reason",
+  "damaged_on_delivery",
+  "wrong_product",
+  "wrong_quantity",
+  "other_reason_check",
+  "other_reason",
+  "sb_store",
+  "dispatch_details",
+  "sb_remarks",
+  "remarks",
+  "sb_notes",
+  "notes",
+  "sb_links",
+  "delivery_note_return",
+  "cb_l",
+  "credit_note",
+  "sb_progress",
+  "approval_progress",
+  "rejection_reason"
+ ],
+ "fields": [
+  {
+   "fieldname": "posting_date",
+   "fieldtype": "Date",
+   "label": "Date",
+   "default": "Today",
+   "reqd": 1,
+   "in_list_view": 1
+  },
+  {
+   "fieldname": "company",
+   "fieldtype": "Link",
+   "label": "Company",
+   "options": "Company",
+   "reqd": 1,
+   "remember_last_selected_value": 1
+  },
+  {
+   "fieldname": "cb0",
+   "fieldtype": "Column Break"
+  },
+  {
+   "fieldname": "delivery_note",
+   "fieldtype": "Link",
+   "label": "Delivery Note",
+   "options": "Delivery Note",
+   "in_standard_filter": 1
+  },
+  {
+   "fieldname": "cb0b",
+   "fieldtype": "Column Break"
+  },
+  {
+   "fieldname": "status",
+   "fieldtype": "Select",
+   "label": "Status",
+   "options": "Draft\nApproved\nNot Approved\nCompleted\nCancelled",
+   "default": "Draft",
+   "read_only": 1,
+   "no_copy": 1,
+   "in_list_view": 1,
+   "in_standard_filter": 1
+  },
+  {
+   "fieldname": "workflow_state",
+   "fieldtype": "Link",
+   "label": "Workflow State",
+   "options": "Workflow State",
+   "read_only": 1,
+   "hidden": 1,
+   "no_copy": 1,
+   "allow_on_submit": 1
+  },
+  {
+   "fieldname": "sp_status",
+   "fieldtype": "Select",
+   "label": "Store Person status",
+   "options": "Pending\nApproved\nRejected",
+   "default": "Pending",
+   "hidden": 1,
+   "read_only": 1,
+   "no_copy": 1,
+   "allow_on_submit": 1
+  },
+  {
+   "fieldname": "sp_by",
+   "fieldtype": "Link",
+   "options": "User",
+   "label": "Store Person by",
+   "hidden": 1,
+   "read_only": 1,
+   "no_copy": 1,
+   "allow_on_submit": 1
+  },
+  {
+   "fieldname": "sp_on",
+   "fieldtype": "Datetime",
+   "label": "Store Person on",
+   "hidden": 1,
+   "read_only": 1,
+   "no_copy": 1,
+   "allow_on_submit": 1
+  },
+  {
+   "fieldname": "sm_status",
+   "fieldtype": "Select",
+   "label": "Store Manager status",
+   "options": "Pending\nApproved\nRejected",
+   "default": "Pending",
+   "hidden": 1,
+   "read_only": 1,
+   "no_copy": 1,
+   "allow_on_submit": 1
+  },
+  {
+   "fieldname": "sm_by",
+   "fieldtype": "Link",
+   "options": "User",
+   "label": "Store Manager by",
+   "hidden": 1,
+   "read_only": 1,
+   "no_copy": 1,
+   "allow_on_submit": 1
+  },
+  {
+   "fieldname": "sm_on",
+   "fieldtype": "Datetime",
+   "label": "Store Manager on",
+   "hidden": 1,
+   "read_only": 1,
+   "no_copy": 1,
+   "allow_on_submit": 1
+  },
+  {
+   "fieldname": "cfo_status",
+   "fieldtype": "Select",
+   "label": "CFO status",
+   "options": "Pending\nApproved\nRejected",
+   "default": "Pending",
+   "hidden": 1,
+   "read_only": 1,
+   "no_copy": 1,
+   "allow_on_submit": 1
+  },
+  {
+   "fieldname": "cfo_by",
+   "fieldtype": "Link",
+   "options": "User",
+   "label": "CFO by",
+   "hidden": 1,
+   "read_only": 1,
+   "no_copy": 1,
+   "allow_on_submit": 1
+  },
+  {
+   "fieldname": "cfo_on",
+   "fieldtype": "Datetime",
+   "label": "CFO on",
+   "hidden": 1,
+   "read_only": 1,
+   "no_copy": 1,
+   "allow_on_submit": 1
+  },
+  {
+   "fieldname": "sb_cust",
+   "fieldtype": "Section Break",
+   "label": "1. Customer Details"
+  },
+  {
+   "fieldname": "customer",
+   "fieldtype": "Link",
+   "label": "Customer Name",
+   "options": "Customer",
+   "reqd": 1,
+   "in_standard_filter": 1
+  },
+  {
+   "fieldname": "customer_name",
+   "fieldtype": "Data",
+   "label": "Customer Name",
+   "fetch_from": "customer.customer_name",
+   "read_only": 1,
+   "hidden": 1,
+   "in_list_view": 1
+  },
+  {
+   "fieldname": "cb1",
+   "fieldtype": "Column Break"
+  },
+  {
+   "fieldname": "customer_address",
+   "fieldtype": "Link",
+   "label": "Customer Address",
+   "options": "Address",
+   "fetch_from": "customer.customer_primary_address"
+  },
+  {
+   "fieldname": "address_display",
+   "fieldtype": "Small Text",
+   "label": "Address",
+   "read_only": 1,
+   "hidden": 1
+  },
+  {
+   "fieldname": "cb2",
+   "fieldtype": "Column Break"
+  },
+  {
+   "fieldname": "contact_mobile",
+   "fieldtype": "Data",
+   "label": "Contact Number",
+   "options": "Phone",
+   "fetch_from": "customer.mobile_no"
+  },
+  {
+   "fieldname": "cb3",
+   "fieldtype": "Column Break"
+  },
+  {
+   "fieldname": "sales_invoice",
+   "fieldtype": "Link",
+   "label": "Invoice Number",
+   "options": "Sales Invoice",
+   "in_standard_filter": 1
+  },
+  {
+   "fieldname": "sales_order",
+   "fieldtype": "Link",
+   "label": "Sales Order",
+   "options": "Sales Order",
+   "in_standard_filter": 1,
+   "no_copy": 0
+  },
+  {
+   "fieldname": "sb_items",
+   "fieldtype": "Section Break",
+   "label": "2. Product Details"
+  },
+  {
+   "fieldname": "items",
+   "fieldtype": "Table",
+   "label": "Products",
+   "options": "Return Form Item",
+   "reqd": 1
+  },
+  {
+   "fieldname": "total_qty",
+   "fieldtype": "Float",
+   "label": "Total Quantity",
+   "read_only": 1,
+   "hidden": 1
+  },
+  {
+   "fieldname": "total_amount",
+   "fieldtype": "Currency",
+   "label": "Total Return Amount",
+   "read_only": 1,
+   "hidden": 1,
+   "options": "currency"
+  },
+  {
+   "fieldname": "currency",
+   "fieldtype": "Link",
+   "label": "Currency",
+   "options": "Currency",
+   "hidden": 1
+  },
+  {
+   "fieldname": "sb_reason",
+   "fieldtype": "Section Break",
+   "label": "3. Reason for Return"
+  },
+  {
+   "fieldname": "damaged_on_delivery",
+   "fieldtype": "Check",
+   "label": "Damaged on delivery"
+  },
+  {
+   "fieldname": "wrong_product",
+   "fieldtype": "Check",
+   "label": "Wrong product"
+  },
+  {
+   "fieldname": "wrong_quantity",
+   "fieldtype": "Check",
+   "label": "Wrong quantity"
+  },
+  {
+   "fieldname": "other_reason_check",
+   "fieldtype": "Check",
+   "label": "Other (please specify):"
+  },
+  {
+   "fieldname": "other_reason",
+   "fieldtype": "Small Text",
+   "label": "Other (please specify)",
+   "depends_on": "other_reason_check",
+   "mandatory_depends_on": "other_reason_check"
+  },
+  {
+   "fieldname": "sb_store",
+   "fieldtype": "Section Break",
+   "label": "4. Store Delivery Details & Driver Confirmation"
+  },
+  {
+   "fieldname": "dispatch_details",
+   "fieldtype": "Table",
+   "label": "Delivery Details",
+   "options": "Return Form Dispatch"
+  },
+  {
+   "fieldname": "sb_remarks",
+   "fieldtype": "Section Break",
+   "label": "Comments / Recommendations",
+   "permlevel": 2
+  },
+  {
+   "fieldname": "remarks",
+   "fieldtype": "Small Text",
+   "label": "Comments / Recommendations",
+   "permlevel": 2
+  },
+  {
+   "fieldname": "sb_notes",
+   "fieldtype": "Section Break"
+  },
+  {
+   "fieldname": "notes",
+   "fieldtype": "HTML",
+   "label": "Important Notes",
+   "options": "<div style='margin-top:6px'><b>Important Notes:</b><br>1. Returned goods must be received in their original packaging unless damaged in transit.<br>2. All returns must be inspected by our Store team.<br>3. A valid return will be processed within 7 business days after approval.</div>"
+  },
+  {
+   "fieldname": "sb_links",
+   "fieldtype": "Section Break",
+   "label": "Linked Documents",
+   "collapsible": 1
+  },
+  {
+   "fieldname": "delivery_note_return",
+   "fieldtype": "Link",
+   "label": "Delivery Note (Return)",
+   "options": "Delivery Note",
+   "read_only": 1,
+   "no_copy": 1
+  },
+  {
+   "fieldname": "cb_l",
+   "fieldtype": "Column Break"
+  },
+  {
+   "fieldname": "credit_note",
+   "fieldtype": "Link",
+   "label": "Credit Note",
+   "options": "Sales Invoice",
+   "read_only": 1,
+   "no_copy": 1
+  },
+  {
+   "fieldname": "sb_progress",
+   "fieldtype": "Section Break",
+   "label": "Approval Progress",
+   "depends_on": "eval:!doc.__islocal"
+  },
+  {
+   "fieldname": "approval_progress",
+   "fieldtype": "HTML",
+   "label": "Approval Progress"
+  },
+  {
+   "fieldname": "rejection_reason",
+   "fieldtype": "Small Text",
+   "label": "Reason for rejection",
+   "read_only": 1,
+   "no_copy": 1,
+   "allow_on_submit": 1,
+   "depends_on": "eval:doc.rejection_reason"
+  }
+ ],
+ "permissions": [
+  {
+   "role": "System Manager",
+   "create": 1,
+   "delete": 1,
+   "write": 1,
+   "read": 1,
+   "report": 1,
+   "export": 1,
+   "print": 1,
+   "email": 1,
+   "share": 1
+  },
+  {
+   "role": "Stock Manager",
+   "create": 1,
+   "delete": 1,
+   "write": 1,
+   "read": 1,
+   "report": 1,
+   "export": 1,
+   "print": 1,
+   "email": 1,
+   "share": 1
+  },
+  {
+   "role": "Stock User",
+   "create": 1,
+   "write": 1,
+   "read": 1,
+   "report": 1,
+   "print": 1,
+   "email": 1,
+   "share": 1
+  },
+  {
+   "role": "Accounts Manager",
+   "create": 1,
+   "write": 1,
+   "read": 1,
+   "report": 1,
+   "export": 1,
+   "print": 1,
+   "email": 1,
+   "share": 1
+  },
+  {
+   "role": "Accounts User",
+   "read": 1,
+   "report": 1,
+   "print": 1,
+   "email": 1
+  },
+  {
+   "role": "Sales User",
+   "create": 1,
+   "write": 1,
+   "read": 1,
+   "report": 1,
+   "print": 1,
+   "email": 1
+  },
+  {
+   "role": "Store Person",
+   "create": 1,
+   "write": 1,
+   "read": 1,
+   "report": 1,
+   "print": 1,
+   "email": 1,
+   "share": 1
+  },
+  {
+   "role": "Store Manager",
+   "write": 1,
+   "read": 1,
+   "report": 1,
+   "print": 1,
+   "email": 1,
+   "share": 1
+  },
+  {
+   "role": "CFO",
+   "write": 1,
+   "read": 1,
+   "report": 1,
+   "print": 1,
+   "email": 1,
+   "share": 1
+  },
+  {
+   "role": "System Manager",
+   "permlevel": 2,
+   "read": 1,
+   "write": 1
+  },
+  {
+   "role": "Store Person",
+   "permlevel": 2,
+   "read": 1,
+   "write": 1
+  },
+  {
+   "role": "Stock User",
+   "permlevel": 2,
+   "read": 1,
+   "write": 1
+  },
+  {
+   "role": "Sales User",
+   "permlevel": 2,
+   "read": 1,
+   "write": 1
+  }
+ ],
+ "states": []
+}

@@ -12,6 +12,7 @@ def get_data():
 			"Auto Repeat": "reference_document",
 			"Maintenance Visit": "prevdoc_docname",
 			"Stock Reservation Entry": "voucher_no",
+			"Return Form": "sales_order",
 		},
 		"internal_links": {
 			"Quotation": ["items", "prevdoc_docname"],
@@ -25,6 +26,7 @@ def get_data():
 				"items": ["Sales Invoice", "Pick List", "Delivery Note", "Maintenance Visit"],
 			},
 			{"label": _("Proforma"), "items": ["Proforma Invoice"]},
+			{"label": _("Returns"), "items": ["Return Form"]},
 			{"label": _("Purchasing"), "items": ["Material Request", "Purchase Order"]},
 			{"label": _("Projects"), "items": ["Project"]},
 			{"label": _("Manufacturing"), "items": ["Work Order", "BOM", "Blanket Order"]},

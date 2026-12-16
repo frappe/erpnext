@@ -1,0 +1,55 @@
+<style>
+.rf{font-family:"Times New Roman",serif;font-size:12px;color:#000}
+.rf h4{margin:14px 0 4px;font-size:13px}
+.rf table{width:100%;border-collapse:collapse}
+.rf th,.rf td{border:1px solid #000;padding:4px 6px;text-align:left;vertical-align:top;font-weight:normal}
+.rf th{font-weight:bold}
+.rf td{height:26px}
+.rf .r{text-align:right}
+.rf .cb{margin:2px 0}
+.rf .line{display:inline-block;min-width:200px;border-bottom:1px solid #000}
+.rf .fm{text-align:right;font-weight:bold;font-size:14px}
+</style>
+{%- macro box(v) -%}{% if v %}[&#10003;]{% else %}[&nbsp;&nbsp;]{% endif %}{%- endmacro -%}
+<div class="rf">
+<div class="fm">FM Number: {{ doc.name }}</div>
+
+<h4>1. Customer Details</h4>
+<table><tr><th>Customer Name</th><th>Customer Address</th><th>Contact Number</th><th>Invoice Number</th></tr>
+<tr><td>{{ doc.customer_name or doc.customer }}</td><td>{{ doc.address_display or doc.customer_address or "" }}</td><td>{{ doc.contact_mobile or "" }}</td><td>{{ doc.sales_invoice or "" }}</td></tr></table>
+
+<h4>2. Product Details</h4>
+<table><tr><th>Product Name</th><th>Quantity Returned</th><th>Price @</th><th>Amount Returned</th></tr>
+{% for r in doc.items %}<tr><td>{{ r.item_name or r.item_code }}</td><td class="r">{{ r.qty }}</td><td class="r">{{ frappe.utils.fmt_money(r.rate, currency=doc.currency) }}</td><td class="r">{{ frappe.utils.fmt_money(r.amount, currency=doc.currency) }}</td></tr>{% endfor %}
+</table>
+
+<h4>3. Reason for Return</h4>
+<div class="cb">{{ box(doc.damaged_on_delivery) }} Damaged on delivery</div>
+<div class="cb">{{ box(doc.wrong_product) }} Wrong product</div>
+<div class="cb">{{ box(doc.wrong_quantity) }} Wrong quantity</div>
+<div class="cb">{{ box(doc.other_reason_check) }} Other (please specify): <span class="line">{{ doc.other_reason or "" }}</span></div>
+
+<h4>4. Store Delivery Details & Driver Confirmation</h4>
+<table><tr><th>Date Goods Dispatched</th><th>Date Goods Returned</th><th>Vehicle Registration Number</th><th>Driver Name</th><th>Driver Contact</th><th>Driver Signature</th><th>Date & Time Goods Returned</th></tr>
+{% for r in doc.dispatch_details %}<tr><td>{{ frappe.utils.formatdate(r.dispatch_date) if r.dispatch_date else "" }}</td><td>{{ frappe.utils.formatdate(r.return_date) if r.return_date else "" }}</td><td>{{ r.vehicle_reg or r.vehicle or "" }}</td><td>{{ r.driver_name or r.driver or "" }}</td><td>{{ r.driver_contact or "" }}</td><td>{% if r.driver_signature %}<img src="{{ r.driver_signature }}" style="height:40px">{% endif %}</td><td>{{ frappe.utils.format_datetime(r.return_datetime) if r.return_datetime else "" }}</td></tr>{% endfor %}
+</table>
+
+{% set roles = frappe.get_roles() %}
+{% if not ("Store Manager" in roles or "CFO" in roles) or "System Manager" in roles or "Store Person" in roles %}
+<h4>5. Comments / Recommendations</h4>
+<div style="border-bottom:1px solid #000;min-height:20px">{{ doc.remarks or "" }}</div>
+{% endif %}
+
+<h4>6. Approvals</h4>
+<table><tr><th></th><th>Name</th><th>Approval Status</th><th>Date</th></tr>
+<tr><td>Store Person</td><td>{{ frappe.db.get_value("User", doc.sp_by, "full_name") if doc.sp_by else "" }}</td><td>{{ doc.sp_status or "Pending" }}</td><td>{{ frappe.utils.format_datetime(doc.sp_on) if doc.sp_on else "" }}</td></tr>
+<tr><td>Store Manager</td><td>{{ frappe.db.get_value("User", doc.sm_by, "full_name") if doc.sm_by else "" }}</td><td>{{ doc.sm_status or "Pending" }}</td><td>{{ frappe.utils.format_datetime(doc.sm_on) if doc.sm_on else "" }}</td></tr>
+<tr><td>CFO</td><td>{{ frappe.db.get_value("User", doc.cfo_by, "full_name") if doc.cfo_by else "" }}</td><td>{{ doc.cfo_status or "Pending" }}</td><td>{{ frappe.utils.format_datetime(doc.cfo_on) if doc.cfo_on else "" }}</td></tr>
+</table>
+{% if doc.rejection_reason %}<p><b>Reason for rejection:</b> {{ doc.rejection_reason }}</p>{% endif %}
+
+<h4>Important Notes:</h4>
+<div>1. Returned goods must be received in their original packaging unless damaged in transit.<br>
+2. All returns must be inspected by our Store team.<br>
+3. A valid return will be processed within 7 business days after approval.</div>
+</div>

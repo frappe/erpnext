@@ -12,6 +12,7 @@ def get_data():
 			"Sales Invoice": "return_against",
 			"Auto Repeat": "reference_document",
 			"Purchase Invoice": "inter_company_invoice_reference",
+			"Return Form": "sales_invoice",
 		},
 		"internal_links": {
 			"Sales Order": ["items", "sales_order"],
@@ -32,7 +33,7 @@ def get_data():
 				],
 			},
 			{"label": _("Reference"), "items": ["Timesheet", "Delivery Note", "Sales Order"]},
-			{"label": _("Returns"), "items": ["Sales Invoice"]},
+			{"label": _("Returns"), "items": ["Sales Invoice", "Return Form"]},
 			{"label": _("Subscription"), "items": ["Auto Repeat"]},
 			{"label": _("Internal Transfers"), "items": ["Purchase Invoice"]},
 		],

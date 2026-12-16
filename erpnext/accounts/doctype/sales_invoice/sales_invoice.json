@@ -26,6 +26,7 @@
   "is_consolidated",
   "is_return",
   "return_against",
+  "return_form",
   "update_outstanding_for_self",
   "update_billed_amount_in_sales_order",
   "update_billed_amount_in_delivery_note",
@@ -457,6 +458,15 @@
    "print_hide": 1,
    "read_only_depends_on": "eval:doc.is_return",
    "search_index": 1
+  },
+  {
+   "fieldname": "return_form",
+   "fieldtype": "Link",
+   "label": "Return Form",
+   "options": "Return Form",
+   "read_only": 1,
+   "no_copy": 1,
+   "print_hide": 1
   },
   {
    "default": "0",
