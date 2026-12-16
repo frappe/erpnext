@@ -263,14 +263,16 @@ const PaymentEntryForm = ({ selectedTransaction, selectedBankAccount }: { select
 
     const isWithdrawal = (selectedTransaction.withdrawal && selectedTransaction.withdrawal > 0) ? true : false
 
+    const { party_type, party } = (!rule?.party && selectedTransaction.party) ? selectedTransaction : (rule ?? {})
+
     const form = useForm<PaymentEntry>({
         defaultValues: {
             payment_type: isWithdrawal ? 'Pay' : 'Receive',
             bank_account: selectedTransaction.bank_account,
             company: selectedTransaction?.company,
             // If the money is paid, it's usually to a supplier. If it's received, it's usually from a customer
-            party_type: rule?.party_type ?? (isWithdrawal ? 'Supplier' : 'Customer'),
-            party: rule?.party ?? '',
+            party_type: party_type ?? (isWithdrawal ? 'Supplier' : 'Customer'),
+            party: party ?? '',
             // If the transaction is a withdrawal, set the paid from to the selected bank account
             paid_from: isWithdrawal ? selectedBankAccount.account : (rule?.account ?? ''),
             // If the transaction is a deposit, set the paid to to the selected bank account
@@ -498,7 +500,7 @@ const isUnpaidInvoicesButtonOpen = atom(false)
 
 const PartyField = () => {
 
-    const { control, setValue } = useFormContext<PaymentEntry>()
+    const { control, getValues, setValue } = useFormContext<PaymentEntry>()
 
     const party_type = useWatch({
         control,
@@ -517,23 +519,35 @@ const PartyField = () => {
 
     const setIsOpen = useSetAtom(isUnpaidInvoicesButtonOpen)
 
+    const fetchPartyDetails = (party: string) => {
+        call.get('erpnext.accounts.doctype.payment_entry.payment_entry.get_party_details', {
+            company: company,
+            party_type: party_type,
+            party: party,
+            date: today()
+        }).then((res) => {
+            setValue('party_name', res.message.party_name)
+            if (type === 'Pay') {
+                setValue('paid_to', res.message.party_account)
+            } else {
+                setValue('paid_from', res.message.party_account)
+            }
+            setIsOpen(true)
+        })
+    }
+
+    useEffect(() => {
+        // A party set by default does not trigger onChange
+        if (party && !getValues(type === 'Pay' ? 'paid_to' : 'paid_from')) {
+            fetchPartyDetails(party)
+        }
+        // eslint-disable-next-line react-hooks/exhaustive-deps
+    }, [])
+
     const onChange = (event: ChangeEvent<HTMLInputElement>) => {
         // Fetch the party and account
         if (event.target.value) {
-            call.get('erpnext.accounts.doctype.payment_entry.payment_entry.get_party_details', {
-                company: company,
-                party_type: party_type,
-                party: event.target.value,
-                date: today()
-            }).then((res) => {
-                setValue('party_name', res.message.party_name)
-                if (type === 'Pay') {
-                    setValue('paid_to', res.message.party_account)
-                } else {
-                    setValue('paid_from', res.message.party_account)
-                }
-                setIsOpen(true)
-            })
+            fetchPartyDetails(event.target.value)
         } else {
             // Clear the party and account
             setValue('party_name', '')
