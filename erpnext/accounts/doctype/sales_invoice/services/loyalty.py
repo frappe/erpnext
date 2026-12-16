@@ -134,12 +134,7 @@ class LoyaltyService:
 		original = frappe.db.get_value(
 			doc.doctype,
 			doc.return_against,
-			[
-				"loyalty_points",
-				"loyalty_amount",
-				"loyalty_redemption_account",
-				"loyalty_redemption_cost_center",
-			],
+			["loyalty_redemption_account", "loyalty_redemption_cost_center"],
 			as_dict=True,
 		)
 		points = self._get_points_to_reverse(-redeemed, "Redeem Reversal") if redeemed else 0
@@ -147,9 +142,7 @@ class LoyaltyService:
 		doc.redeem_loyalty_points = cint(bool(points))
 		doc.loyalty_points = -points
 		doc.loyalty_amount = (
-			flt(-points * original.loyalty_amount / original.loyalty_points, doc.precision("loyalty_amount"))
-			if points
-			else 0
+			flt(-points * self._get_redeem_rate(-redeemed), doc.precision("loyalty_amount")) if points else 0
 		)
 		doc.loyalty_redemption_account = original.loyalty_redemption_account
 		doc.loyalty_redemption_cost_center = original.loyalty_redemption_cost_center
@@ -312,6 +305,14 @@ class LoyaltyService:
 			pluck="loyalty_points",
 		)
 		return sum(rows)
+
+	def _get_redeem_rate(self, redeemed: int) -> float:
+		original = frappe.db.get_value(
+			self.doc.doctype, self.doc.return_against, ["loyalty_points", "loyalty_amount"], as_dict=True
+		)
+		# old invoices can have Redeem rows but no points on the invoice
+		points = original.loyalty_points or redeemed
+		return flt(original.loyalty_amount) / points if points else 0
 
 	def _validate_restored_points_not_spent(self) -> None:
 		doc = self.doc
