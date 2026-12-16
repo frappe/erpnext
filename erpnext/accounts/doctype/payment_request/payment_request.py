@@ -1485,15 +1485,13 @@ def clear_loyalty_points(sales_order, payment_request):
 
 def validate_loyalty_points_used_in_other_orders(sales_order, loyalty_points: int):
 	from erpnext.accounts.doctype.loyalty_program.loyalty_program import (
-		get_loyalty_details,
+		get_redeemable_points,
 		validate_points_not_held_by_orders,
 	)
 
 	loyalty_program = frappe.db.get_value("Customer", sales_order.customer, "loyalty_program")
-	available_points = cint(
-		get_loyalty_details(sales_order.customer, loyalty_program, company=sales_order.company).get(
-			"loyalty_points"
-		)
+	available_points = get_redeemable_points(
+		sales_order.customer, loyalty_program, sales_order.company, nowdate()
 	)
 	validate_points_not_held_by_orders(sales_order, loyalty_points, available_points, {sales_order.name})
 
