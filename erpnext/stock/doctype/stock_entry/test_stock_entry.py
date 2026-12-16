@@ -2968,7 +2968,7 @@ class TestStockEntry(ERPNextTestSuite):
 						"reference_name": stock_entry.name,
 						"inspected_by": "Administrator",
 						"reference_type": "Stock Entry",
-						"inspection_type": "In Process",
+						"inspection_type": "Incoming",
 						"status": "Accepted",
 						"manual_inspection": 1,
 						"sample_size": 1,
