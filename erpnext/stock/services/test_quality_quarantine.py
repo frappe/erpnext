@@ -739,6 +739,36 @@ class TestQualityQuarantine(ERPNextTestSuite):
 		self.assertEqual(lots[0].quality_warehouse, qc)
 		self.assertEqual(lots[0].received_qty, 4)
 
+	def test_quarantine_routing_waits_for_submit(self):
+		qc = make_qc_warehouse("_Test QC Submit Route WH")
+		store = make_warehouse("_Test QC Submit Route Store", quality_warehouse=qc)
+		item = self._quarantine_item()
+
+		receipt = make_stock_entry(
+			item_code=item,
+			qty=2,
+			to_warehouse=store,
+			purpose="Material Receipt",
+			rate=100,
+			do_not_submit=True,
+		)
+		self.assertEqual(receipt.items[0].t_warehouse, store)
+		receipt.submit()
+		self.assertEqual(receipt.items[0].t_warehouse, qc)
+
+		# a Quality Control warehouse the routing did not pick is refused
+		direct = make_stock_entry(
+			item_code=item, qty=1, to_warehouse=qc, purpose="Material Receipt", rate=100, do_not_save=True
+		)
+		self.assertRaises(frappe.ValidationError, direct.insert)
+
+		# an amendment gets its store warehouse back and is routed again on submit
+		receipt.cancel()
+		amended = frappe.copy_doc(receipt)
+		amended.amended_from = receipt.name
+		amended.insert()
+		self.assertEqual(amended.items[0].t_warehouse, store)
+
 	def test_quality_warehouse_exit_is_locked(self):
 		# dedicated Quality Control warehouse no store points at, so nothing auto-releases
 		qc = make_qc_warehouse("_Test QC Lock WH")
