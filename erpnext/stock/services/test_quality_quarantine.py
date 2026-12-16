@@ -2029,6 +2029,47 @@ class TestQualityQuarantine(ERPNextTestSuite):
 		self.assertEqual(frappe.db.get_value("Quality Control Lot", lot, "status"), "Released")
 		self.assertEqual(get_qty(item.name, store), 3)
 
+	@ERPNextTestSuite.change_settings("Stock Settings", {"use_serial_batch_fields": 1})
+	def test_manual_verdict_releases_every_serial_of_its_unit_readings(self):
+		qc = make_qc_warehouse("_Test QC Manual Serial WH")
+		store = make_qc_store(qc)
+		item = make_item(
+			properties={"is_stock_item": 1, "has_serial_no": 1, "serial_no_series": "QCMV.#####"}
+		).name
+		make_quality_trigger(
+			item_code=item,
+			events=[
+				{
+					"document_type": "Stock Entry",
+					"stock_entry_type": "Material Receipt",
+					"direction": "Inbound",
+					"action": "Quarantine",
+				}
+			],
+			warehouse=store,
+			inspection_basis="Each Quantity",
+		)
+		receipt = make_stock_entry(
+			item_code=item, qty=3, to_warehouse=store, purpose="Material Receipt", rate=100
+		)
+		lot = quality_control_lots_for(receipt.name)[0].name
+		serials = frappe.get_all(
+			"Serial No", filters={"item_code": item, "warehouse": qc}, pluck="name", order_by="name"
+		)
+
+		# the readings reject unit 2, but the inspector accepts the lot by hand
+		submit_inspection_for_lot(
+			lot,
+			status="Accepted",
+			manual_inspection=1,
+			unit_results={1: ["Accepted"], 2: ["Rejected"], 3: ["Accepted"]},
+			unit_serials=dict(enumerate(serials, start=1)),
+		)
+
+		self.assertEqual(frappe.db.get_value("Quality Control Lot", lot, "status"), "Released")
+		for serial in serials:
+			self.assertEqual(frappe.db.get_value("Serial No", serial, "warehouse"), store)
+
 	def test_purchase_receipt_stamps_basis_on_the_lot(self):
 		from erpnext.stock.doctype.purchase_receipt.test_purchase_receipt import make_purchase_receipt
 
