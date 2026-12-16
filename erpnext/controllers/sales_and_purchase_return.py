@@ -90,7 +90,7 @@ def get_moved_rows(doc) -> dict:
 	receipt_rows = frappe.get_all(
 		f"{doc.doctype} Item",
 		filters={"parent": doc.return_against},
-		fields=["name", "item_code", "warehouse", "rejected_warehouse"],
+		fields=["name", "item_code", "warehouse", "rejected_warehouse", "quarantined_from_warehouse"],
 		limit_page_length=0,
 	)
 	moved_rows = {}
@@ -132,7 +132,12 @@ def get_receipt_warehouses_if_moved(doc, row, receipt_rows) -> list:
 		warehouse
 		for receipt_row in receipt_rows
 		if receipt_row.name == reference or (not reference and receipt_row.item_code == row.item_code)
-		for warehouse in (receipt_row.warehouse, receipt_row.rejected_warehouse)
+		# a row routed into quarantine was received into the warehouse it was quarantined from
+		for warehouse in (
+			receipt_row.warehouse,
+			receipt_row.rejected_warehouse,
+			receipt_row.quarantined_from_warehouse,
+		)
 		if warehouse
 	]
 	if not receipt_warehouses or row.warehouse in receipt_warehouses:
