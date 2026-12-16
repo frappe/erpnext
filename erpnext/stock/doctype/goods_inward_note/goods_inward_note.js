@@ -25,7 +25,9 @@ frappe.ui.form.on("Goods Inward Note", {
 			return { filters };
 		});
 		frm.set_query("transporter", () => ({ filters: { is_transporter: 1 } }));
-		frm.set_query("current_inward_location", () => ({ filters: { disabled: 0 } }));
+		frm.set_query("warehouse", (doc) => ({
+			filters: { company: doc.company, is_group: 0, disabled: 0 },
+		}));
 		frm.set_query("item_code", "items", (doc) => {
 			if (doc.order_type && doc.order) {
 				const child_doctype =

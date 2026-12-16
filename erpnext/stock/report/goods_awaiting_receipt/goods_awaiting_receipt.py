@@ -27,10 +27,10 @@ def get_columns():
 			"width": 170,
 		},
 		{
-			"fieldname": "current_inward_location",
-			"label": _("Current Location"),
+			"fieldname": "warehouse",
+			"label": _("Warehouse"),
 			"fieldtype": "Link",
-			"options": "Inward Location",
+			"options": "Warehouse",
 			"width": 150,
 		},
 		{
@@ -63,14 +63,14 @@ def get_columns():
 
 def get_data(filters):
 	note_filters = {"docstatus": 1, "status": ("in", ["In Custody", "Partially Received"])}
-	for field in ("company", "supplier", "current_inward_location"):
+	for field in ("company", "supplier", "warehouse"):
 		if filters.get(field):
 			note_filters[field] = filters[field]
 
 	notes = frappe.get_all(
 		"Goods Inward Note",
 		filters=note_filters,
-		fields=["name", "supplier", "order_type", "order", "current_inward_location", "arrived_on"],
+		fields=["name", "supplier", "order_type", "order", "warehouse", "arrived_on"],
 		order_by="arrived_on",
 	)
 
@@ -91,7 +91,7 @@ def get_data(filters):
 			data.append(
 				{
 					"goods_inward_note": note.name,
-					"current_inward_location": note.current_inward_location,
+					"warehouse": note.warehouse,
 					"supplier": note.supplier,
 					"order": note.order,
 					"order_type": note.order_type,

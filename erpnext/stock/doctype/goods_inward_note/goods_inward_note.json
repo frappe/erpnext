@@ -12,7 +12,7 @@
   "supplier",
   "column_break_order",
   "company",
-  "current_inward_location",
+  "warehouse",
   "arrived_on",
   "status",
   "items_section",
@@ -92,12 +92,12 @@
   {
    "allow_on_submit": 1,
    "description": "Where the goods physically wait \u2014 updated as the consignment moves (customs, gate, yard).",
-   "fieldname": "current_inward_location",
+   "fieldname": "warehouse",
    "fieldtype": "Link",
    "in_list_view": 1,
    "in_standard_filter": 1,
-   "label": "Current Inward Location",
-   "options": "Inward Location",
+   "label": "Warehouse",
+   "options": "Warehouse",
    "reqd": 1
   },
   {
@@ -229,7 +229,7 @@
  ],
  "is_submittable": 1,
  "links": [],
- "modified": "2026-06-12 00:00:01.000000",
+ "modified": "2026-12-16 13:13:21.429203",
  "modified_by": "Administrator",
  "module": "Stock",
  "name": "Goods Inward Note",
