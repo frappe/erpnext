@@ -952,19 +952,27 @@ def get_earlier_credits(original_rows: list, deliveries: list) -> list:
 	dn = frappe.qb.DocType("Delivery Note")
 	dni = frappe.qb.DocType("Delivery Note Item")
 	sii = frappe.qb.DocType("Sales Invoice Item")
-	condition = dni.dn_detail.isin([row.name for row in original_rows])
-	condition |= dn.return_against.isin(deliveries)
-
-	return (
+	credits = (
 		frappe.qb.from_(sii)
 		.join(dni)
 		.on(dni.name == sii.dn_detail)
 		.join(dn)
 		.on(dn.name == dni.parent)
-		.select(dn.return_against, dni.dn_detail, dni.item_code, Abs(Sum(sii.stock_qty)).as_("stock_qty"))
-		.where(condition & (dn.docstatus == 1) & (dn.is_return == 1) & (sii.docstatus == 1) & (sii.qty < 0))
+		.select(
+			dni.name,
+			dn.return_against,
+			dni.dn_detail,
+			dni.item_code,
+			Abs(Sum(sii.stock_qty)).as_("stock_qty"),
+		)
+		.where((dn.docstatus == 1) & (dn.is_return == 1) & (sii.docstatus == 1) & (sii.qty < 0))
 		.groupby(dn.return_against, dni.name, dni.dn_detail, dni.item_code)
-	).run(as_dict=True)
+	)
+	# An OR across both tables can cause a full table scan.
+	# UNION lets each branch use its own index and removes overlapping matches.
+	linked_to_rows = credits.where(dni.dn_detail.isin([row.name for row in original_rows]))
+	against_deliveries = credits.where(dn.return_against.isin(deliveries))
+	return linked_to_rows.union(against_deliveries).run(as_dict=True)
 
 
 def get_settled_return_qty(delivery_note: str | list) -> dict[str, float]:
