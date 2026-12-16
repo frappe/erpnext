@@ -11,10 +11,10 @@ frappe.query_reports["Goods Awaiting Receipt"] = {
 			default: frappe.defaults.get_user_default("Company"),
 		},
 		{
-			fieldname: "current_inward_location",
-			label: __("Current Location"),
+			fieldname: "warehouse",
+			label: __("Warehouse"),
 			fieldtype: "Link",
-			options: "Inward Location",
+			options: "Warehouse",
 		},
 		{
 			fieldname: "supplier",

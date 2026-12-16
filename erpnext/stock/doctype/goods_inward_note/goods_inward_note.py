@@ -17,6 +17,7 @@ from frappe.model.document import Document
 from frappe.utils import flt, get_link_to_form
 
 from erpnext.stock.doctype.quality_inspection.unit_readings import get_verdict_split
+from erpnext.stock.utils import validate_disabled_warehouse, validate_warehouse_company
 
 ORDER_ITEM_DOCTYPES = {
 	"Purchase Order": "Purchase Order Item",
@@ -53,7 +54,7 @@ class GoodsInwardNote(Document):
 		amended_from: DF.Link | None
 		arrived_on: DF.Datetime
 		company: DF.Link
-		current_inward_location: DF.Link
+		warehouse: DF.Link
 		customs_reference: DF.Data | None
 		gross_weight: DF.Float
 		items: DF.Table[GoodsInwardNoteItem]
@@ -75,7 +76,7 @@ class GoodsInwardNote(Document):
 
 	def validate(self):
 		self.set_details_from_order()
-		self.validate_inward_location()
+		self.validate_warehouse()
 		self.validate_items_against_order()
 		self.validate_quantities()
 		self.validate_arrivals_against_order_qty()
@@ -105,7 +106,7 @@ class GoodsInwardNote(Document):
 		if pending:
 			frappe.msgprint(
 				_("Quality inspection pending at {0} for: {1}.").format(
-					get_link_to_form("Inward Location", self.current_inward_location),
+					get_link_to_form("Warehouse", self.warehouse),
 					", ".join(get_link_to_form("Item", item) for item in pending),
 				),
 				title=_("Inspect In Custody"),
@@ -115,18 +116,13 @@ class GoodsInwardNote(Document):
 
 	def on_update_after_submit(self):
 		# the location may change while the consignment moves
-		self.validate_inward_location()
+		self.validate_warehouse()
 		self.validate_quantities()
 		self.update_status()
 
-	def validate_inward_location(self):
-		# the picker filters disabled locations; the server is the authority
-		if frappe.db.get_value("Inward Location", self.current_inward_location, "disabled"):
-			frappe.throw(
-				_("Inward Location {0} is disabled.").format(
-					get_link_to_form("Inward Location", self.current_inward_location)
-				)
-			)
+	def validate_warehouse(self):
+		validate_disabled_warehouse(self.warehouse)
+		validate_warehouse_company(self.warehouse, self.company)
 
 	def update_status(self):
 		# runs after the database write: the recomputed status must persist itself

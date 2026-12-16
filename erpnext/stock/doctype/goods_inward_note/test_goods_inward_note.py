@@ -10,10 +10,10 @@ from erpnext.stock.services.goods_inward import make_receipt_from_goods_inward_n
 from erpnext.tests.utils import ERPNextTestSuite
 
 
-def make_inward_location(name="_Test Factory Gate"):
-	if not frappe.db.exists("Inward Location", name):
-		frappe.get_doc({"doctype": "Inward Location", "location_name": name}).insert(ignore_permissions=True)
-	return name
+def make_inward_warehouse(name="_Test Factory Gate"):
+	from erpnext.stock.services.test_quality_warehouse import make_warehouse
+
+	return make_warehouse(name)
 
 
 def receive_from_note(note, qty=None):
@@ -32,7 +32,7 @@ def make_goods_inward_note(order, qty=None, submit=True):
 			"doctype": "Goods Inward Note",
 			"order_type": "Purchase Order",
 			"order": order.name,
-			"current_inward_location": make_inward_location(),
+			"warehouse": make_inward_warehouse(),
 		}
 	)
 	note.get_items_from_order()
@@ -79,7 +79,7 @@ class TestGoodsInwardNote(ERPNextTestSuite):
 		self.assertEqual(note.status, "In Custody")
 
 		# the consignment moves: the same note follows it
-		note.db_set("current_inward_location", make_inward_location("_Test Customs Area"))
+		note.db_set("warehouse", make_inward_warehouse("_Test Customs Area"))
 
 		# a second note for the same order only offers what no open note holds
 		second = frappe.get_doc(
@@ -87,7 +87,7 @@ class TestGoodsInwardNote(ERPNextTestSuite):
 				"doctype": "Goods Inward Note",
 				"order_type": "Purchase Order",
 				"order": order.name,
-				"current_inward_location": make_inward_location(),
+				"warehouse": make_inward_warehouse(),
 			}
 		)
 		second.get_items_from_order()
@@ -219,9 +219,9 @@ class TestGoodsInwardNote(ERPNextTestSuite):
 		oversized.insert(ignore_permissions=True)
 		self.assertRaises(frappe.ValidationError, oversized.submit)
 
-	def test_disabled_inward_location_is_refused(self):
-		location = make_inward_location("_Test Closed Yard")
-		frappe.db.set_value("Inward Location", location, "disabled", 1)
+	def test_disabled_warehouse_is_refused(self):
+		location = make_inward_warehouse("_Test Closed Yard")
+		frappe.db.set_value("Warehouse", location, "disabled", 1)
 
 		item = make_item(properties={"is_stock_item": 1}).name
 		order = create_purchase_order(item_code=item, qty=2)
@@ -230,7 +230,24 @@ class TestGoodsInwardNote(ERPNextTestSuite):
 				"doctype": "Goods Inward Note",
 				"order_type": "Purchase Order",
 				"order": order.name,
-				"current_inward_location": location,
+				"warehouse": location,
+			}
+		)
+		note.get_items_from_order()
+		self.assertRaises(frappe.ValidationError, note.insert)
+
+	def test_warehouse_of_another_company_is_refused(self):
+		from erpnext.stock.doctype.warehouse.test_warehouse import create_warehouse
+
+		warehouse = create_warehouse("_Test GIN Other Company WH", company="_Test Company 1")
+		item = make_item(properties={"is_stock_item": 1}).name
+		order = create_purchase_order(item_code=item, qty=2)
+		note = frappe.get_doc(
+			{
+				"doctype": "Goods Inward Note",
+				"order_type": "Purchase Order",
+				"order": order.name,
+				"warehouse": warehouse,
 			}
 		)
 		note.get_items_from_order()
@@ -401,7 +418,7 @@ class TestGoodsInwardNote(ERPNextTestSuite):
 				"doctype": "Goods Inward Note",
 				"order_type": "Purchase Order",
 				"order": order.name,
-				"current_inward_location": make_inward_location(),
+				"warehouse": make_inward_warehouse(),
 				"items": [
 					{
 						"item_code": item,
@@ -950,7 +967,7 @@ class TestGoodsInwardNote(ERPNextTestSuite):
 				"doctype": "Goods Inward Note",
 				"order_type": "Purchase Order",
 				"order": sco.purchase_order,
-				"current_inward_location": make_inward_location(),
+				"warehouse": make_inward_warehouse(),
 			}
 		)
 		self.assertRaises(frappe.ValidationError, note.insert)
@@ -992,7 +1009,7 @@ class TestGoodsInwardNote(ERPNextTestSuite):
 				"doctype": "Goods Inward Note",
 				"order_type": "Subcontracting Order",
 				"order": sco.name,
-				"current_inward_location": make_inward_location(),
+				"warehouse": make_inward_warehouse(),
 			}
 		)
 		note.get_items_from_order()
@@ -1051,7 +1068,7 @@ class TestGoodsInwardNote(ERPNextTestSuite):
 		_columns, rows = execute({"item_code": item})
 		row = next(r for r in rows if r["goods_inward_note"] == note.name)
 		self.assertEqual(row["awaiting_qty"], 7)
-		self.assertEqual(row["current_inward_location"], "_Test Factory Gate")
+		self.assertEqual(row["warehouse"], make_inward_warehouse())
 
 	def test_custody_split_rounds_tranches(self):
 		from erpnext.controllers.stock_controller import check_item_quality_inspection
