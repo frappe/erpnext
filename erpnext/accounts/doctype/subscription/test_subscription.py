@@ -721,6 +721,23 @@ class TestSubscription(FrappeTestCase):
 		# Without a company the item fallback is skipped.
 		self.assertNotIn("cost_center", get_plan_dimensions("_Test Sub Plan No CC"))
 
+	def test_deferred_service_end_date_follows_invoice_cutoff(self):
+		item_code = "_Test Non Stock Item"
+		frappe.db.set_value("Item", item_code, "enable_deferred_expense", 1)
+		try:
+			subscription = create_subscription(
+				start_date="2018-01-01", party_type="Supplier", party="_Test Supplier", do_not_save=True
+			)
+			subscription.update_subscription_period("2018-01-01")
+			items = subscription.get_items_from_plans(subscription.plans)
+			self.assertEqual(getdate(items[0]["service_end_date"]), getdate("2018-01-31"))
+
+			# A cancellation invoice bills only up to the cutoff, so service must end there too
+			items = subscription.get_items_from_plans(subscription.plans, to_date="2018-01-12")
+			self.assertEqual(getdate(items[0]["service_end_date"]), getdate("2018-01-12"))
+		finally:
+			frappe.db.set_value("Item", item_code, "enable_deferred_expense", 0)
+
 
 def make_plans():
 	create_plan(plan_name="_Test Plan Name", cost=900, currency="INR")
