@@ -451,7 +451,11 @@ frappe.ui.form.on("POS Invoice", {
 			var remaining_amount =
 				flt(frm.doc.grand_total) - flt(frm.doc.total_advance) - flt(frm.doc.write_off_amount);
 			if (frm.doc.grand_total && remaining_amount < loyalty_amount) {
-				let redeemable_points = parseInt(remaining_amount / frm.redemption_conversion_factor);
+				let redeemable_points = erpnext.loyalty.get_whole_points(
+					remaining_amount,
+					frm.redemption_conversion_factor,
+					precision("loyalty_amount")
+				);
 				frappe.throw(__("You can only redeem max {0} points in this order.", [redeemable_points]));
 			}
 			frm.set_value("loyalty_amount", loyalty_amount);

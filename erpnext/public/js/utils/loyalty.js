@@ -107,6 +107,15 @@ erpnext.loyalty = {
 			});
 		this.render($wrapper, frm.doc, redeem_max);
 	},
+
+	get_whole_points(amount, conversion_factor, amount_precision) {
+		if (!(amount > 0 && conversion_factor > 0)) return 0;
+
+		const points = cint(amount / conversion_factor);
+		// the division can fall just short of a whole point, e.g. 0.30 / 0.10
+		const next_amount = flt((points + 1) * conversion_factor, amount_precision);
+		return next_amount <= flt(amount, amount_precision) ? points + 1 : points;
+	},
 };
 
 erpnext.loyalty.show_on_form_later = frappe.utils.debounce((frm) => erpnext.loyalty.show_on_form(frm), 300);
