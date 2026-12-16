@@ -9,6 +9,7 @@ from erpnext.stock.doctype.quality_control_lot.quality_control_lot import (
 	get_expected_hold_qty,
 	get_rejected_outstanding_qty,
 )
+from erpnext.stock.services.quality_tracking import get_row_batch_nos
 from erpnext.stock.services.quality_warehouse import is_rejected_warehouse
 from erpnext.stock.utils import get_combine_datetime
 
@@ -185,18 +186,7 @@ class QualityControlReleaseStockEntry(MaterialTransferStockEntry):
 		if not lot.batch_no:
 			return
 
-		row_batches = set()
-		if row.get("batch_no"):
-			row_batches.add(row.batch_no)
-		if row.get("serial_and_batch_bundle"):
-			row_batches.update(
-				frappe.get_all(
-					"Serial and Batch Entry",
-					filters={"parent": row.serial_and_batch_bundle},
-					pluck="batch_no",
-				)
-			)
-
+		row_batches = get_row_batch_nos(row)
 		if row_batches - {lot.batch_no}:
 			frappe.throw(
 				_("Row #{0}: Quality Control Lot {1} holds batch {2} — a release cannot move {3}.").format(
