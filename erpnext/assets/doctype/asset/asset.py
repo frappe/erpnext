@@ -10,12 +10,16 @@ from frappe import _
 from frappe.model.document import Document
 from frappe.query_builder.functions import IfNull, Sum
 from frappe.utils import (
+	DateTimeLikeObject,
+	add_days,
+	add_months,
 	cint,
 	flt,
 	get_datetime,
 	get_last_day,
 	get_link_to_form,
 	getdate,
+	is_last_day_of_the_month,
 	nowdate,
 	today,
 )
@@ -447,7 +451,9 @@ class Asset(AccountsController):
 			self.asset_category = frappe.get_cached_value("Item", self.item_code, "asset_category")
 
 		if self.item_code and not self.get("finance_books"):
-			finance_books = get_item_details(self.item_code, self.asset_category, self.net_purchase_amount)
+			finance_books = get_item_details(
+				self.item_code, self.asset_category, self.net_purchase_amount, self.available_for_use_date
+			)
 			self.set("finance_books", finance_books)
 
 		if self.asset_owner == "Company" and not self.asset_owner_company:
@@ -732,6 +738,26 @@ class Asset(AccountsController):
 			self.opening_number_of_booked_depreciations = 0
 		else:
 			self.validate_opening_depreciation_values(row)
+
+		self.validate_first_depreciation_period(row)
+
+	def validate_first_depreciation_period(self, row):
+		if not self.available_for_use_date or cint(self.opening_number_of_booked_depreciations):
+			return
+
+		# a whole period left uncovered before the first posting date stretches the asset's life
+		two_periods_back = add_months(row.depreciation_start_date, -2 * cint(row.frequency_of_depreciation))
+		if is_last_day_of_the_month(row.depreciation_start_date):
+			two_periods_back = get_last_day(two_periods_back)
+
+		previous_period_start = add_days(two_periods_back, 1)
+		if getdate(self.available_for_use_date) <= getdate(previous_period_start):
+			frappe.throw(
+				_(
+					"Row #{0}: Depreciation Posting Date is more than one depreciation period after the Available-for-use Date"
+				).format(row.idx),
+				title=_("Invalid Schedule"),
+			)
 
 	def validate_written_down_value_rate(self, row):
 		if (
@@ -1334,6 +1360,7 @@ def get_item_details(
 	item_code: str,
 	asset_category: str,
 	net_purchase_amount: float,
+	available_for_use_date: DateTimeLikeObject | None = None,
 ):
 	frappe.has_permission("Asset Category", "read", asset_category, throw=True)
 	asset_category_doc = frappe.get_cached_doc("Asset Category", asset_category)
@@ -1350,7 +1377,8 @@ def get_item_details(
 				"salvage_value_percentage": d.salvage_value_percentage,
 				"expected_value_after_useful_life": flt(net_purchase_amount)
 				* flt(d.salvage_value_percentage / 100),
-				"depreciation_start_date": d.depreciation_start_date or nowdate(),
+				"depreciation_start_date": d.depreciation_start_date
+				or get_last_day(available_for_use_date or nowdate()),
 				"rate_of_depreciation": d.rate_of_depreciation,
 			}
 		)
