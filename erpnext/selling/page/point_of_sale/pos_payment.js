@@ -697,13 +697,8 @@ erpnext.PointOfSale.Payment = class {
 	}
 
 	get_whole_points(amount, conversion_factor) {
-		if (!(amount > 0 && conversion_factor > 0)) return 0;
-
 		const amount_precision = precision("loyalty_amount", this.events.get_frm().doc);
-		const points = cint(amount / conversion_factor);
-		// the division can fall just short of a whole point, e.g. 0.30 / 0.10
-		const next_amount = flt((points + 1) * conversion_factor, amount_precision);
-		return next_amount <= flt(amount, amount_precision) ? points + 1 : points;
+		return erpnext.loyalty.get_whole_points(amount, conversion_factor, amount_precision);
 	}
 
 	highlight_selected_mode() {
