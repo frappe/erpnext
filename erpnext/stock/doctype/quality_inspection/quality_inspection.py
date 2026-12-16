@@ -547,6 +547,11 @@ class QualityInspection(UnitReadingsMixin, Document):
 				)
 
 		if serial_nos:
+			# recorded as stored, so later checks compare like with like
+			self.serial_no = "\n".join(
+				records[serial.lower()].serial_no if serial.lower() in records else serial
+				for serial in serial_nos
+			)
 			self.sample_size = len(serial_nos)
 
 	def validate_sample_size(self):
