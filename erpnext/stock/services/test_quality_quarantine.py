@@ -3078,6 +3078,53 @@ class TestQualityQuarantine(ERPNextTestSuite):
 		# both returns count: nothing is left to return
 		self.assertRaises(frappe.ValidationError, make_return_doc, "Purchase Receipt", receipt.name)
 
+	@ERPNextTestSuite.change_settings("Stock Settings", {"use_serial_batch_fields": 1})
+	def test_split_return_sends_each_serial_from_where_it_is(self):
+		self.check_split_serial_return("_Test QC Serial Split Fields", "QCSSF.#####")
+
+	@ERPNextTestSuite.change_settings("Stock Settings", {"use_serial_batch_fields": 0})
+	def test_split_return_bundles_each_serial_from_where_it_is(self):
+		self.check_split_serial_return("_Test QC Serial Split Bundle", "QCSSB.#####")
+
+	def check_split_serial_return(self, name, serial_no_series):
+		from erpnext.controllers.sales_and_purchase_return import make_return_doc
+		from erpnext.stock.doctype.purchase_receipt.test_purchase_receipt import make_purchase_receipt
+
+		qc = make_qc_warehouse(f"{name} WH")
+		store = make_qc_store(qc)
+		item = make_item(
+			properties={"is_stock_item": 1, "has_serial_no": 1, "serial_no_series": serial_no_series}
+		).name
+		make_quality_trigger(
+			item_code=item,
+			events=[{"document_type": "Purchase Receipt", "action": "Quarantine"}],
+			warehouse=store,
+			inspection_basis="Each Quantity",
+		)
+		receipt = make_purchase_receipt(item_code=item, qty=3, warehouse=store, rate=100)
+		lot = quality_control_lots_for(receipt.name, "Purchase Receipt")[0].name
+		serials = frappe.get_all(
+			"Serial No", filters={"item_code": item, "warehouse": qc}, pluck="name", order_by="name"
+		)
+		submit_inspection_for_lot(
+			lot,
+			unit_results={1: ["Accepted"], 2: ["Rejected"], 3: ["Accepted"]},
+			unit_serials=dict(enumerate(serials, start=1)),
+		)
+		released, rejected = {serials[0], serials[2]}, {serials[1]}
+		self.assertEqual(get_qty(item, store), 2)
+
+		# the store row carries only the released serials, the quarantine row the rejected one
+		return_doc = make_return_doc("Purchase Receipt", receipt.name)
+		self.assertEqual(
+			[(row.warehouse, row.qty, get_row_serial_nos(row)) for row in return_doc.items],
+			[(store, -2, released), (qc, -1, rejected)],
+		)
+		return_doc.save()
+		return_doc.submit()
+		self.assertEqual(get_qty(item, store), 0)
+		self.assertEqual(get_qty(item, qc), 0)
+
 	def test_quarantine_return_is_set_in_the_row_uom(self):
 		from erpnext.controllers.sales_and_purchase_return import make_return_doc
 		from erpnext.stock.doctype.purchase_receipt.test_purchase_receipt import make_purchase_receipt
