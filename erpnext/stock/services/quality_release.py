@@ -4,7 +4,7 @@
 """Releases out of quarantine: the verdict's consequences on the Quality Control Lot.
 
 A submitted Quality Inspection books its accepted/rejected increment on the lot
-and auto-releases accepted stock when a unique store exists; manual releases and
+and auto-releases accepted stock into the warehouse it was quarantined from; manual releases and
 rejected-stock dispositions are built from the lot. Serial guards union across
 every verdict of the lot — never a rejected or undecided serial leaves.
 """
@@ -18,7 +18,6 @@ from frappe.utils import cint, flt, get_link_to_form
 from erpnext.stock.doctype.quality_control_lot.quality_control_lot import get_rejected_outstanding_qty
 from erpnext.stock.doctype.quality_inspection.unit_readings import get_verdict_split
 from erpnext.stock.services.quality_quarantine import stamp_tracking_on_outward_row
-from erpnext.stock.services.quality_warehouse import get_store_warehouse
 
 
 def process_inspection_result(doc, method=None):
@@ -26,7 +25,7 @@ def process_inspection_result(doc, method=None):
 
 	The verdict books its increment on the lot — per-unit counts for an Each
 	Quantity inspection, the decided quantity otherwise — and the accepted part
-	auto-releases when a unique store points at the Quality Control warehouse.
+	auto-releases into the warehouse the lot was quarantined from.
 	"""
 	if doc.reference_type != "Quality Control Lot" or not doc.reference_name:
 		return
@@ -66,16 +65,13 @@ def process_inspection_result(doc, method=None):
 		# manually created Quality Control Release
 		return
 
-	release_warehouse = get_store_warehouse(lot.quality_warehouse)
+	release_warehouse = lot.quarantined_from_warehouse
 	if not release_warehouse:
 		frappe.msgprint(
 			_(
-				"Quality Control Lot {0} is accepted, but no unique release warehouse points at {1}. "
+				"Quality Control Lot {0} is accepted, but it has no warehouse it was quarantined from. "
 				"Create the Quality Control Release manually."
-			).format(
-				get_link_to_form("Quality Control Lot", lot.name),
-				get_link_to_form("Warehouse", lot.quality_warehouse),
-			),
+			).format(get_link_to_form("Quality Control Lot", lot.name)),
 			alert=True,
 		)
 		return
@@ -222,7 +218,7 @@ def get_release_prefill_for_lot(lot_name: str, release_warehouse: str | None = N
 	Shared by make_release_for_lot and the Stock Entry form (picking the lot on
 	a Quality Control Release prefills the row): the quantity the inspection
 	accepted that has not left quarantine, the lot's batch and exactly the
-	accepted serials; the target stays open unless a unique store resolves.
+	accepted serials; the target defaults to the warehouse the lot was quarantined from.
 	"""
 	frappe.has_permission("Stock Entry", "create", throw=True)
 	lot = frappe.get_doc("Quality Control Lot", lot_name)
@@ -257,7 +253,7 @@ def get_release_prefill_for_lot(lot_name: str, release_warehouse: str | None = N
 		"stock_uom": stock_uom,
 		"conversion_factor": 1,
 		"s_warehouse": lot.quality_warehouse,
-		"t_warehouse": release_warehouse or get_store_warehouse(lot.quality_warehouse),
+		"t_warehouse": release_warehouse or lot.quarantined_from_warehouse,
 	}
 	stamp_tracking_on_outward_row(
 		row,
@@ -275,9 +271,8 @@ def get_release_prefill_for_lot(lot_name: str, release_warehouse: str | None = N
 def make_release_for_lot(lot_name: str, release_warehouse: str | None = None):
 	"""A Quality Control Release pre-filled with the lot's accepted stock.
 
-	The path for when the automatic release could not run — typically several
-	stores share one Quality Control warehouse, so no unique release target
-	exists. The caller (or the form) picks the target warehouse.
+	The path for when the automatic release is off or could not run. The caller
+	(or the form) picks the target warehouse.
 	"""
 	prefill = get_release_prefill_for_lot(lot_name, release_warehouse)
 	entry = frappe.new_doc("Stock Entry")
@@ -295,9 +290,9 @@ def make_releases_for_lots(lots: str, release_warehouse: str) -> list[str]:
 
 	A receipt spanning batches quarantines a lot per batch, and releasing them
 	meant building and submitting a Stock Entry from each. Submits rather than
-	drafts, mirroring the automatic release that already runs per lot whenever a
-	unique store resolves — the verdict is on record, the stock has somewhere to
-	go, and a draft per lot would leave the same pile of documents behind.
+	drafts, mirroring the automatic release that already runs per lot — the
+	verdict is on record, the stock has somewhere to go, and a draft per lot
+	would leave the same pile of documents behind.
 	"""
 	frappe.has_permission("Stock Entry", "create", throw=True)
 
