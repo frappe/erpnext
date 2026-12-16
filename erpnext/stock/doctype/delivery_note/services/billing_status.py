@@ -321,7 +321,8 @@ def get_earlier_credits(original_rows: list, deliveries: list) -> list:
 		.where((dn.docstatus == 1) & (dn.is_return == 1) & (sii.docstatus == 1) & (sii.qty < 0))
 		.groupby(dn.return_against, dni.name, dni.dn_detail, dni.item_code)
 	)
-	# One OR over both tables cannot use an index. UNION merges a return row that both queries find.
+	# An OR across both tables can cause a full table scan.
+	# UNION lets each branch use its own index and removes overlapping matches.
 	linked_to_rows = credits.where(dni.dn_detail.isin([row.name for row in original_rows]))
 	against_deliveries = credits.where(dn.return_against.isin(deliveries))
 	return linked_to_rows.union(against_deliveries).run(as_dict=True)
