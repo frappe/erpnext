@@ -139,10 +139,8 @@ class LoyaltyService:
 		if not points:
 			return 0
 
-		original = frappe.db.get_value(
-			self.doc.doctype, self.doc.return_against, ["loyalty_points", "loyalty_amount"], as_dict=True
-		)
-		return flt(points * original.loyalty_amount / original.loyalty_points, 2)
+		redeemed = -self._get_original_points("Redeem")
+		return flt(points * self._get_redeem_rate(redeemed), 2)
 
 	def make_return_entries(self) -> None:
 		original_rows = get_live_entries(self.doc.doctype, self.doc.return_against)

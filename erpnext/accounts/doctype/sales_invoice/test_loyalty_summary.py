@@ -88,6 +88,19 @@ class TestLoyaltySummary(ERPNextTestSuite):
 		credit_note.cancel()
 		self.assertEqual(get_loyalty_summary(credit_note.as_dict()), {})
 
+	def test_return_of_an_invoice_without_points_on_it_refunds_only_the_money(self):
+		make_lot(50, add_days(today(), 100))
+		invoice = create_sales_invoice(customer=CUSTOMER, qty=10, rate=1000, do_not_save=True)
+		invoice.redeem_loyalty_points = 1
+		invoice.loyalty_points = 50
+		invoice.insert().submit()
+		frappe.db.set_value("Sales Invoice", invoice.name, "loyalty_points", 0)
+		credit_note = make_sales_return(invoice.name)
+
+		summary = get_loyalty_summary(credit_note.as_dict())
+
+		self.assertEqual((summary["restored"], summary["refund"]), (50, 9950))
+
 	def test_print_shows_the_points_of_the_sale(self):
 		make_lot(50, add_days(today(), 100))
 		invoice = create_sales_invoice(customer=CUSTOMER, qty=1, rate=1000, do_not_save=True)
