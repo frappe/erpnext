@@ -417,10 +417,14 @@ class SubcontractingInwardOrder(SubcontractingController):
 		def calculate_qty_as_per_bom(rm_item, fg_item):
 			# the row's own requirement per finished good, whichever BOM rows it stands for
 			loss_qty = (
+<<<<<<< HEAD
 				rm_item.required_qty / (fg_item.qty * fg_item.conversion_factor) * fg_item.process_loss_qty
 				if fg_item.process_loss_qty
 				else 0
 >>>>>>> 32cf9fb (fix(subcontracting): inward order keeps one received row per material and finished good)
+=======
+				rm_item.required_qty * fg_item.process_loss_qty / (fg_item.qty * fg_item.conversion_factor)
+>>>>>>> eb3d4e1 (refactor(subcontracting): drop redundant zero loss check)
 			)
 			qty = flt(
 				rm_item.required_qty - rm_item.received_qty + rm_item.returned_qty + loss_qty,
