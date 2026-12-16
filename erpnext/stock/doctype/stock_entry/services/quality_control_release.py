@@ -5,6 +5,10 @@ import frappe
 from frappe import _
 from frappe.utils import flt, format_datetime, get_datetime, get_link_to_form
 
+from erpnext.stock.doctype.quality_control_lot.quality_control_lot import (
+	get_expected_hold_qty,
+	get_rejected_outstanding_qty,
+)
 from erpnext.stock.services.quality_warehouse import is_rejected_warehouse
 from erpnext.stock.utils import get_combine_datetime
 
@@ -97,7 +101,7 @@ class QualityControlReleaseStockEntry(MaterialTransferStockEntry):
 				title=_("Quantity Exceeds Accepted Stock"),
 			)
 
-		rejected_outstanding = flt(lot.rejected_qty) - flt(lot.returned_qty) - flt(lot.disposed_qty)
+		rejected_outstanding = get_rejected_outstanding_qty(lot)
 		if disposal_qty > rejected_outstanding:
 			frappe.throw(
 				_(
@@ -150,10 +154,7 @@ class QualityControlReleaseStockEntry(MaterialTransferStockEntry):
 			},
 			fields=["pending_qty", "rejected_qty", "returned_qty", "disposed_qty"],
 		)
-		claimed = sum(
-			flt(row.pending_qty) + flt(row.rejected_qty) - flt(row.returned_qty) - flt(row.disposed_qty)
-			for row in claims
-		)
+		claimed = flt(sum(get_expected_hold_qty(row) for row in claims), lot.precision("pending_qty"))
 
 		if lot.batch_no:
 			from erpnext.stock.doctype.batch.batch import get_batch_qty

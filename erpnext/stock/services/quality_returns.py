@@ -13,6 +13,7 @@ import frappe
 from frappe import _
 from frappe.utils import flt, get_link_to_form
 
+from erpnext.stock.doctype.quality_control_lot.quality_control_lot import get_rejected_outstanding_qty
 from erpnext.stock.services.quality_events import OUTBOUND, movements_of
 from erpnext.stock.services.quality_quarantine import stamp_tracking_on_outward_row
 from erpnext.stock.services.quality_release import _rejected_serials_awaiting_return
@@ -79,7 +80,7 @@ def _rejected_outstanding_lots(item_code, warehouse, batch_no=None, source=None)
 
 def _validate_return_capacity(row, warehouse, return_qty, source=None):
 	lots = _rejected_outstanding_lots(row.get("item_code"), warehouse, row.get("batch_no"), source)
-	capacity = sum(flt(lot.rejected_qty) - flt(lot.returned_qty) - flt(lot.disposed_qty) for lot in lots)
+	capacity = sum(get_rejected_outstanding_qty(lot) for lot in lots)
 	if return_qty > capacity:
 		frappe.throw(
 			_(
@@ -104,7 +105,7 @@ def _book_return_allocation(doc, row, warehouse, return_qty, source=None):
 			break
 
 		lot = frappe.get_doc("Quality Control Lot", candidate.name, for_update=True)
-		capacity = flt(lot.rejected_qty) - flt(lot.returned_qty) - flt(lot.disposed_qty)
+		capacity = get_rejected_outstanding_qty(lot)
 		if capacity <= 0:
 			continue
 
@@ -186,7 +187,7 @@ def make_purchase_return_for_lot(lot_name: str):
 			).format(get_link_to_form("Quality Control Lot", lot.name), frappe.bold(lot.source_document_type))
 		)
 
-	outstanding = flt(lot.rejected_qty) - flt(lot.returned_qty) - flt(lot.disposed_qty)
+	outstanding = get_rejected_outstanding_qty(lot)
 	if outstanding <= 0:
 		frappe.throw(
 			_("Quality Control Lot {0} has no rejected quantity awaiting return.").format(
@@ -266,9 +267,7 @@ def trim_return_to_rejected_outstanding(return_doc):
 			},
 			fields=["name", "rejected_qty", "returned_qty", "disposed_qty"],
 		)
-		outstanding = sum(
-			max(flt(lot.rejected_qty) - flt(lot.returned_qty) - flt(lot.disposed_qty), 0) for lot in lots
-		)
+		outstanding = sum(max(get_rejected_outstanding_qty(lot), 0) for lot in lots)
 		if outstanding <= 0:
 			continue  # nothing awaits return from quarantine for this row
 

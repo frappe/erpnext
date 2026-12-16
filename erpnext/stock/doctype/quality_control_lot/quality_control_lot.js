@@ -160,9 +160,7 @@ frappe.ui.form.on("Quality Control Lot", {
 			);
 		}
 
-		const rejected_outstanding =
-			flt(frm.doc.rejected_qty) - flt(frm.doc.returned_qty) - flt(frm.doc.disposed_qty);
-		if (rejected_outstanding > 0) {
+		if (flt(frm.doc.__onload?.rejected_outstanding_qty) > 0) {
 			if (
 				["Purchase Receipt", "Purchase Invoice", "Subcontracting Receipt"].includes(
 					frm.doc.source_document_type
