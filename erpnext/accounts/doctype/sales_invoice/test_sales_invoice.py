@@ -4038,6 +4038,8 @@ class TestSalesInvoice(FrappeTestCase):
 		self.assertEqual(amended_pi.inter_company_invoice_reference, si.name)
 		self.assertEqual(si.get_db_value("inter_company_invoice_reference"), amended_pi.name)
 
+	# v15 checks the transit stock the purchase invoice took when the sales invoice is cancelled first
+	@change_settings("Stock Settings", {"allow_negative_stock": 1})
 	def test_amended_sales_invoice_drops_its_cancelled_purchase_invoice(self):
 		si, pi = make_internal_sales_and_purchase_invoice()
 		si.reload()
