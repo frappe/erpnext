@@ -29,6 +29,7 @@ class QualityControlLot(Document):
 		periodic_quality_check: DF.Link | None
 		quality_trigger: DF.Link | None
 		quality_warehouse: DF.Link
+		quarantined_from_warehouse: DF.Link | None
 		received_qty: DF.Float
 		rejected_qty: DF.Float
 		returned_qty: DF.Float
@@ -43,11 +44,6 @@ class QualityControlLot(Document):
 	# end: auto-generated types
 
 	def onload(self):
-		from erpnext.stock.services.quality_warehouse import get_store_warehouse
-
-		# the release dialog defaults to the unique store pointing at this
-		# lot's Quality Control warehouse; ambiguity leaves the choice open
-		self.set_onload("default_release_warehouse", get_store_warehouse(self.quality_warehouse))
 		self.set_onload("rejected_outstanding_qty", get_rejected_outstanding_qty(self))
 
 	def on_update(self):
@@ -136,8 +132,8 @@ class QualityControlLot(Document):
 			if flt(self.accepted_qty) > 0:
 				self.status = "Partially Released"
 			else:
-				# the verdict is in but no stock has left yet — typically no
-				# unique release warehouse, so the release awaits the user
+				# the verdict is in but no stock has left yet — typically
+				# automatic release is off, so the release awaits the user
 				self.status = "Awaiting Release"
 		elif flt(self.received_qty) <= 0 or moved <= 0:
 			self.status = "Under Inspection"

@@ -404,10 +404,13 @@ def create_quality_control_lots(doc, plan):
 			)
 			basis = "Sample"
 			quality_trigger = None
+			# a re-test transfer takes the batch out of its store
+			quarantined_from = row.get("s_warehouse")
 		else:
 			template = point.inspection_template if point else None
 			basis = point.inspection_basis if point else None
 			quality_trigger = point.quality_trigger if point else None
+			quarantined_from = row.get("quarantined_from_warehouse")
 
 		for batch_no, batch_qty in batch_qty_map.items():
 			lot = frappe.get_doc(
@@ -416,6 +419,7 @@ def create_quality_control_lots(doc, plan):
 					"item_code": row.get("item_code"),
 					"company": doc.get("company"),
 					"quality_warehouse": warehouse,
+					"quarantined_from_warehouse": quarantined_from,
 					"batch_no": batch_no,
 					"received_qty": batch_qty,
 					"source_document_type": doc.doctype,
