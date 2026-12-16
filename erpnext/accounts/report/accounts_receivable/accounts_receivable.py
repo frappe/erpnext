@@ -672,16 +672,21 @@ class ReceivablePayableReport:
 			self.append_row(additional_row)
 
 	def get_future_payments(self):
-		if self.filters.show_future_payments:
-			self.future_payments = frappe._dict()
-			future_payments = list(self.get_future_payments_from_payment_entry())
-			future_payments += list(self.get_future_payments_from_journal_entry())
-			if future_payments:
-				for d in future_payments:
-					if d.future_amount and d.invoice_no:
-						self.future_payments.setdefault((d.invoice_no, d.party), []).append(d)
+		if not self.filters.show_future_payments:
+			return
 
-	def get_future_payments_from_payment_entry(self):
+		docstatuses = [0, 1] if self.filters.show_draft_future_payments else [1]
+		future_payments = list(self.get_future_payments_from_payment_entry(docstatuses))
+		future_payments += list(self.get_future_payments_from_journal_entry(docstatuses))
+		# submitted first, so they take priority when the invoice is short of balance
+		future_payments.sort(key=lambda d: d.docstatus, reverse=True)
+
+		self.future_payments = frappe._dict()
+		for d in future_payments:
+			if d.future_amount and d.invoice_no:
+				self.future_payments.setdefault((d.invoice_no, d.party), []).append(d)
+
+	def get_future_payments_from_payment_entry(self, docstatuses):
 		pe = frappe.qb.DocType("Payment Entry")
 		pe_ref = frappe.qb.DocType("Payment Entry Reference")
 
@@ -693,6 +698,7 @@ class ReceivablePayableReport:
 				(pe_ref.reference_name).as_("invoice_no"),
 				pe.party,
 				pe.party_type,
+				pe.docstatus,
 				(pe.posting_date).as_("future_date"),
 				(pe_ref.allocated_amount).as_("future_amount"),
 				(pe.reference_no).as_("future_ref"),
@@ -706,13 +712,13 @@ class ReceivablePayableReport:
 				.as_("future_amount_in_base_currency"),
 			)
 			.where(
-				(pe.docstatus == 1)
+				(pe.docstatus.isin(docstatuses))
 				& (pe.posting_date > self.filters.report_date)
 				& (pe.party_type.isin(self.party_type))
 			)
 		).run(as_dict=True)
 
-	def get_future_payments_from_journal_entry(self):
+	def get_future_payments_from_journal_entry(self, docstatuses):
 		je = frappe.qb.DocType("Journal Entry")
 		jea = frappe.qb.DocType("Journal Entry Account")
 		query = (
@@ -723,11 +729,12 @@ class ReceivablePayableReport:
 				jea.reference_name.as_("invoice_no"),
 				jea.party,
 				jea.party_type,
+				je.docstatus,
 				je.posting_date.as_("future_date"),
 				je.cheque_no.as_("future_ref"),
 			)
 			.where(
-				(je.docstatus == 1)
+				(je.docstatus.isin(docstatuses))
 				& (je.posting_date > self.filters.report_date)
 				& (jea.party_type.isin(self.party_type))
 				& (jea.reference_name.isnotnull())
@@ -759,7 +766,15 @@ class ReceivablePayableReport:
 		# amounts across JE Account rows that hit the same invoice. Without this GROUP BY the implicit
 		# single-group aggregate collapsed every future JE payment into one row keyed by an arbitrary
 		# invoice, mis-allocating the whole sum.
-		group_by = (je.name, jea.reference_name, jea.party, jea.party_type, je.posting_date, je.cheque_no)
+		group_by = (
+			je.name,
+			je.docstatus,
+			jea.reference_name,
+			jea.party,
+			jea.party_type,
+			je.posting_date,
+			je.cheque_no,
+		)
 		query = query.groupby(*group_by).orderby(*group_by)
 		# use the aggregate expression in HAVING; postgres can't reference a SELECT alias there
 		query = query.having(future_amount > 0)
@@ -786,8 +801,9 @@ class ReceivablePayableReport:
 				future[future_amount_field] -= amount
 				row.remaining_balance = row.outstanding - row.future_amount
 
+				draft_suffix = f" ({_('Draft')})" if future.docstatus == 0 else ""
 				row.setdefault("future_ref", []).append(
-					cstr(future.future_ref) + "/" + cstr(future.future_date)
+					cstr(future.future_ref) + "/" + cstr(future.future_date) + draft_suffix
 				)
 
 		if row.future_ref:
