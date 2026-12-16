@@ -3522,6 +3522,43 @@ class TestQualityQuarantine(ERPNextTestSuite):
 		return_doc = make_return_doc("Purchase Receipt", receipt.name)
 		self.assertEqual(return_doc.items[0].qty, -1)
 
+	def test_block_flow_return_keeps_the_rows_rejected_qty(self):
+		from erpnext.controllers.sales_and_purchase_return import make_return_doc
+		from erpnext.stock.doctype.purchase_receipt.test_purchase_receipt import make_purchase_receipt
+
+		item = make_item(properties={"is_stock_item": 1})
+		make_quality_trigger(
+			item_code=item.name,
+			events=[{"document_type": "Purchase Receipt", "action": "Block"}],
+			inspection_basis="Each Quantity",
+		)
+		receipt = make_purchase_receipt(
+			item_code=item.name, qty=3, rejected_qty=1, warehouse=REAL_WH, rate=100, do_not_submit=True
+		)
+		frappe.get_doc(
+			{
+				"doctype": "Quality Inspection",
+				"inspection_type": "Incoming",
+				"reference_type": "Purchase Receipt",
+				"reference_name": receipt.name,
+				"item_code": item.name,
+				"report_date": nowdate(),
+				"inspected_by": frappe.session.user,
+				"inspection_basis": "Each Quantity",
+				"unit_readings": unit_reading_rows({1: ["Accepted"], 2: ["Accepted"], 3: ["Rejected"]}),
+			}
+		).insert(ignore_permissions=True).submit()
+		receipt.reload()
+		receipt.submit()
+
+		# the proposed rejected unit leaves Received Qty = Accepted + Rejected Qty
+		return_doc = make_return_doc("Purchase Receipt", receipt.name)
+		row = return_doc.items[0]
+		self.assertEqual((row.qty, row.rejected_qty, row.received_qty), (-1, -1, -2))
+		return_doc.save()
+		return_doc.submit()
+		self.assertEqual(return_doc.docstatus, 1)
+
 	def test_wholly_rejected_verdict_is_received_as_rejected_only(self):
 		from erpnext.stock.doctype.purchase_receipt.test_purchase_receipt import make_purchase_receipt
 
