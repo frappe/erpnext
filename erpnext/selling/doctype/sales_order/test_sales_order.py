@@ -2854,7 +2854,36 @@ class TestSalesOrder(AccountsTestMixin, FrappeTestCase):
 
 		self.assertRaises(frappe.LinkExistsError, so_doc.cancel)
 
+<<<<<<< HEAD
 	@change_settings("Accounts Settings", {"unlink_advance_payment_on_cancelation_of_order": 1})
+=======
+	@ERPNextTestSuite.change_settings(
+		"Accounts Settings", {"unlink_advance_payment_on_cancelation_of_order": 1}
+	)
+	def test_advance_paid_reset_on_sales_order_cancel(self):
+		from erpnext.accounts.doctype.payment_entry.test_payment_entry import get_payment_entry
+
+		so = make_sales_order()
+
+		pe = get_payment_entry("Sales Order", so.name, bank_account="_Test Bank - _TC")
+		pe.reference_no = "1"
+		pe.reference_date = nowdate()
+		pe.paid_amount = so.grand_total
+		pe.save(ignore_permissions=True)
+		pe.submit()
+
+		so.reload()
+		self.assertEqual(so.advance_paid, so.base_grand_total)
+		so.cancel()
+
+		so.reload()
+		self.assertEqual(so.advance_paid, 0)
+		self.assertEqual(so.advance_payment_status, "Not Requested")
+
+	@ERPNextTestSuite.change_settings(
+		"Accounts Settings", {"unlink_advance_payment_on_cancelation_of_order": 1}
+	)
+>>>>>>> f4937d0 (test(accounts): check advance paid after order cancel)
 	def test_advance_paid_upon_payment_cancellation(self):
 		from erpnext.accounts.doctype.payment_entry.test_payment_entry import get_payment_entry
 
