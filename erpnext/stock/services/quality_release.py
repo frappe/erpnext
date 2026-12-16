@@ -48,9 +48,10 @@ def process_inspection_result(doc, method=None):
 	accepted_qty = min(split.accepted_qty, undecided_qty)
 	rejected_qty = min(split.rejected_qty, undecided_qty - accepted_qty)
 
-	lot.decided_qty = flt(lot.decided_qty) + accepted_qty + rejected_qty
+	precision = lot.precision("decided_qty")
+	lot.decided_qty = flt(flt(lot.decided_qty) + accepted_qty + rejected_qty, precision)
 	if rejected_qty:
-		lot.rejected_qty = flt(lot.rejected_qty) + rejected_qty
+		lot.rejected_qty = flt(flt(lot.rejected_qty) + rejected_qty, precision)
 	# save unconditionally: the deciding inspection is on record now, so the
 	# status recomputes even when nothing books yet (Awaiting Release when the
 	# release cannot run automatically)
@@ -178,10 +179,11 @@ def reverse_inspection_result(doc, method=None):
 
 	# one verdict of several: remove its increment, keep the rest standing
 	split = get_verdict_split(doc)
-	remaining_decided = flt(lot.decided_qty) - split.accepted_qty - split.rejected_qty
-	remaining_rejected = flt(lot.rejected_qty) - split.rejected_qty
+	precision = lot.precision("decided_qty")
+	remaining_decided = flt(flt(lot.decided_qty) - split.accepted_qty - split.rejected_qty, precision)
+	remaining_rejected = flt(flt(lot.rejected_qty) - split.rejected_qty, precision)
 
-	if remaining_rejected < flt(lot.returned_qty) + flt(lot.disposed_qty):
+	if remaining_rejected < flt(flt(lot.returned_qty) + flt(lot.disposed_qty), precision):
 		frappe.throw(
 			_(
 				"Cannot cancel: returns or dispositions already moved more rejected stock of "
@@ -189,7 +191,7 @@ def reverse_inspection_result(doc, method=None):
 			).format(get_link_to_form("Quality Control Lot", lot.name)),
 			title=_("Rejected Stock Already Moved"),
 		)
-	if remaining_decided - remaining_rejected < flt(lot.accepted_qty):
+	if flt(remaining_decided - remaining_rejected, precision) < flt(lot.accepted_qty, precision):
 		frappe.throw(
 			_(
 				"Cannot cancel: releases already moved more accepted stock of Quality Control "

@@ -118,10 +118,13 @@ class QualityControlLot(Document):
 				)
 
 	def set_pending_qty_and_status(self):
-		self.pending_qty = flt(self.received_qty) - flt(self.accepted_qty) - flt(self.rejected_qty)
+		self.pending_qty = flt(
+			flt(self.received_qty) - flt(self.accepted_qty) - flt(self.rejected_qty),
+			self.precision("pending_qty"),
+		)
 
-		undecided = flt(self.received_qty) - flt(self.decided_qty)
-		awaiting_release = flt(self.decided_qty) - flt(self.rejected_qty) - flt(self.accepted_qty)
+		undecided = self.undecided_qty()
+		awaiting_release = self.awaiting_release_qty()
 		moved = flt(self.accepted_qty) + flt(self.rejected_qty)
 		if undecided > 0:
 			# inspections may decide the lot in parts; until every unit is
@@ -144,10 +147,13 @@ class QualityControlLot(Document):
 			self.status = "Released"
 
 	def undecided_qty(self):
-		return flt(self.received_qty) - flt(self.decided_qty)
+		return flt(flt(self.received_qty) - flt(self.decided_qty), self.precision("decided_qty"))
 
 	def awaiting_release_qty(self):
-		return flt(self.decided_qty) - flt(self.rejected_qty) - flt(self.accepted_qty)
+		return flt(
+			flt(self.decided_qty) - flt(self.rejected_qty) - flt(self.accepted_qty),
+			self.precision("accepted_qty"),
+		)
 
 
 def get_rejected_outstanding_qty(lot) -> float:
