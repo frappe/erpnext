@@ -24,10 +24,10 @@ def make_qc_store(qc_warehouse):
 	return make_warehouse(f"{qc_warehouse.removesuffix(' - _TC')} Store", quality_warehouse=qc_warehouse)
 
 
-def make_quarantine_item(store, document_type="Stock Entry"):
+def make_quarantine_item(store, document_type="Stock Entry", uoms=None):
 	"""An item whose Quarantine trigger, filtered on the store, routes its
 	receipts into the store's Quality Control warehouse on submit."""
-	item = make_item(properties={"is_stock_item": 1})
+	item = make_item(properties={"is_stock_item": 1}, uoms=uoms)
 	event = {"document_type": document_type, "action": "Quarantine"}
 	if document_type == "Stock Entry":
 		event.update({"stock_entry_type": "Material Receipt", "direction": "Inbound"})
@@ -405,6 +405,40 @@ class TestQualityQuarantine(ERPNextTestSuite):
 		release.insert()
 		release.submit()
 		self.assertEqual(get_qty(item.name, store), 3)
+
+	@ERPNextTestSuite.change_settings("Stock Settings", {"disable_automatic_quality_control_release": 1})
+	def test_release_caps_the_stock_qty_of_a_converted_row(self):
+		qc = make_qc_warehouse("_Test QC UOM WH")
+		store = make_qc_store(qc)
+		item = make_quarantine_item(store, uoms=[{"uom": "Box", "conversion_factor": 12}])
+		receipt = make_stock_entry(
+			item_code=item, qty=24, to_warehouse=store, purpose="Material Receipt", rate=100
+		)
+		lot = quality_control_lots_for(receipt.name)[0].name
+		submit_inspection_for_lot(lot, unit_results={1: ["Accepted"], 2: ["Accepted"]})
+
+		# inserted submitted, so the cap runs before transfer_qty is set: 2 Box is 24 Nos
+		release = frappe.get_doc(
+			{
+				"doctype": "Stock Entry",
+				"purpose": "Quality Control Release",
+				"stock_entry_type": "Quality Control Release",
+				"company": "_Test Company",
+				"quality_control_lot": lot,
+				"docstatus": 1,
+				"items": [
+					{
+						"item_code": item,
+						"qty": 2,
+						"uom": "Box",
+						"conversion_factor": 12,
+						"s_warehouse": qc,
+						"t_warehouse": store,
+					}
+				],
+			}
+		)
+		self.assertRaisesRegex(frappe.ValidationError, "await release", release.insert)
 
 	def test_manual_release_built_from_the_lot(self):
 		from erpnext.stock.services.quality_release import make_release_for_lot
