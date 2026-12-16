@@ -187,6 +187,7 @@ class QualityInspection(UnitReadingsMixin, Document):
 
 		self.set_decided_quantity_default()
 		self.validate_serial_nos()
+		self.validate_unit_serials_exist()
 		# named identity must describe the reference from the first save, not
 		# only when the verdict lands
 		self.validate_inspected_serials_against_reference()

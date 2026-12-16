@@ -467,39 +467,37 @@ class UnitReadingsMixin:
 			return {}
 		return {unit_no: serial for unit_no, serial in enumerate(serials, start=1)}
 
-	def _validate_links(self):
-		# frappe validates links before validate() runs, so the waiver must
-		# intercept here rather than set a flag from validate
-		if self._unborn_unit_serials_vouched_by_referenced_row():
-			return
-		super()._validate_links()
+	def validate_unit_serials_exist(self):
+		"""Unit serials must exist, unless the referenced row creates them on submit.
 
-	def _unborn_unit_serials_vouched_by_referenced_row(self):
-		"""Whether every unborn unit-reading serial is one the inspected document will create.
-
-		An inward document inspected before submission (Block / Warn) types its
-		serials on the row; they exist nowhere else yet. Unit readings may name
-		them — the per-unit verdicts are exactly what the accepted/rejected
-		split needs — so when every unborn serial is vouched for by the
-		referenced row's typed serials, link validation stands down.
+		An inward row inspected before submission (Block / Warn) types serials
+		that exist nowhere else yet; its units may name them.
 		"""
-		unborn = {
-			entry.serial_no
-			for entry in self.get("unit_readings") or []
-			if entry.serial_no and not frappe.db.exists("Serial No", entry.serial_no)
-		}
-		if not unborn:
-			return False
+		unit_serials = {entry.serial_no for entry in self.unit_readings if entry.serial_no}
+		if not unit_serials:
+			return
 
+		unborn = unit_serials - set(
+			frappe.get_all("Serial No", filters={"name": ("in", list(unit_serials))}, pluck="name")
+		)
+		if unborn:
+			unborn -= self.get_referenced_row_serials()
+		if unborn:
+			frappe.throw(
+				_("Serial No {0} does not exist.").format(
+					", ".join(frappe.bold(serial) for serial in sorted(unborn))
+				),
+				title=_("Serial No Not Found"),
+			)
+
+	def get_referenced_row_serials(self):
+		"""Serials the referenced transaction row carries, typed or bundled."""
 		if self.reference_type == "Quality Control Lot" or not self.child_row_reference:
-			return False
+			return set()
 
-		from erpnext.stock.services.quality_tracking import get_row_serial_nos
+		from erpnext.stock.services.quality_tracking import get_reference_row_tracking, get_row_serial_nos
 
 		child_doctype = (
 			"Stock Entry Detail" if self.reference_type == "Stock Entry" else self.reference_type + " Item"
 		)
-		from erpnext.stock.services.quality_tracking import get_reference_row_tracking
-
-		row = get_reference_row_tracking(child_doctype, self.child_row_reference)
-		return bool(row) and not (unborn - set(get_row_serial_nos(row)))
+		return get_row_serial_nos(get_reference_row_tracking(child_doctype, self.child_row_reference))
