@@ -930,16 +930,7 @@ class TestGoodsInwardNote(ERPNextTestSuite):
 	def test_subcontracted_purchase_order_is_refused(self):
 		from erpnext.controllers.tests.test_subcontracting_controller import (
 			get_subcontracting_order,
-			make_bom_for_subcontracted_items,
-			make_raw_materials,
-			make_service_items,
-			make_subcontracted_items,
 		)
-
-		make_subcontracted_items()
-		make_raw_materials()
-		make_service_items()
-		make_bom_for_subcontracted_items()
 
 		service_items = [
 			{
@@ -970,21 +961,12 @@ class TestGoodsInwardNote(ERPNextTestSuite):
 		from erpnext.controllers.tests.test_subcontracting_controller import (
 			get_rm_items,
 			get_subcontracting_order,
-			make_bom_for_subcontracted_items,
-			make_raw_materials,
-			make_service_items,
 			make_stock_in_entry,
 			make_stock_transfer_entry,
-			make_subcontracted_items,
 			set_backflush_based_on,
 		)
 
 		set_backflush_based_on("BOM")
-		make_subcontracted_items()
-		make_raw_materials()
-		make_service_items()
-		make_bom_for_subcontracted_items()
-
 		service_items = [
 			{
 				"warehouse": "_Test Warehouse - _TC",
