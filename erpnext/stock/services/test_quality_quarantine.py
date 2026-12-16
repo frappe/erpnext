@@ -160,6 +160,46 @@ def get_qty(item_code, warehouse):
 	return frappe.db.get_value("Bin", {"item_code": item_code, "warehouse": warehouse}, "actual_qty") or 0.0
 
 
+def make_lot_with_rejected_remainder(qc_name, unit_results):
+	"""A received lot of 10 serials: the first units decided by name, per
+	``unit_results``, the rest rejected on a Sample verdict."""
+	from erpnext.stock.doctype.purchase_receipt.test_purchase_receipt import make_purchase_receipt
+
+	qc = make_qc_warehouse(qc_name)
+	store = make_qc_store(qc)
+	item = make_item(
+		properties={"is_stock_item": 1, "has_serial_no": 1, "serial_no_series": "QCRR.#####"}
+	).name
+	make_quality_trigger(
+		item_code=item,
+		events=[{"document_type": "Purchase Receipt"}],
+		warehouse=store,
+		inspection_basis="Each Quantity",
+	)
+	receipt = make_purchase_receipt(item_code=item, qty=10, warehouse=store, rate=100)
+	lot = quality_control_lots_for(receipt.name, "Purchase Receipt")[0].name
+	serials = get_serial_numbers_in(item, qc)
+
+	submit_inspection_for_lot(lot, unit_results=unit_results, unit_serials=dict(enumerate(serials, start=1)))
+	frappe.get_doc(
+		{
+			"doctype": "Quality Inspection",
+			"inspection_type": "Incoming",
+			"reference_type": "Quality Control Lot",
+			"reference_name": lot,
+			"item_code": item,
+			"inspection_basis": "Sample",
+			"manual_inspection": 1,
+			"status": "Rejected",
+			"sample_size": 1,
+			"serial_no": serials[len(unit_results)],
+			"report_date": nowdate(),
+			"inspected_by": frappe.session.user,
+		}
+	).insert(ignore_permissions=True).submit()
+	return lot, serials, store
+
+
 class TestQualityQuarantine(ERPNextTestSuite):
 	def test_quality_control_lot_minted_on_receipt_into_qc_warehouse(self):
 		from erpnext.stock.doctype.quality_inspection.quality_inspection import item_query
@@ -3749,6 +3789,53 @@ class TestQualityQuarantine(ERPNextTestSuite):
 		return_doc.submit()
 		self.assertEqual(frappe.db.get_value("Quality Control Lot", lot, "returned_qty"), 4)
 		self.assertEqual(get_qty(item, store), 6)
+
+	@ERPNextTestSuite.change_settings(
+		"Stock Settings", {"disable_automatic_quality_control_release": 1, "use_serial_batch_fields": 1}
+	)
+	def test_return_takes_the_serials_of_a_rejected_remainder(self):
+		from erpnext.stock.services.quality_returns import make_purchase_return_for_lot, set_return_stock_qty
+
+		lot, serials, _store = make_lot_with_rejected_remainder(
+			"_Test QC Remainder Return WH",
+			{1: ["Accepted"], 2: ["Accepted"], 3: ["Rejected"], 4: ["Rejected"]},
+		)
+		self.assertEqual(frappe.db.get_value("Quality Control Lot", lot, "rejected_qty"), 8)
+
+		# an accepted serial still in quarantine is not rejected stock
+		accepted_return = make_purchase_return_for_lot(lot)
+		set_return_stock_qty(accepted_return.items[0], 1)
+		accepted_return.items[0].serial_no = serials[0]
+		accepted_return.insert()
+
+		return_doc = make_purchase_return_for_lot(lot)
+		self.assertEqual(sorted(return_doc.items[0].serial_no.split("\n")), serials[2:])
+		return_doc.insert()
+		return_doc.submit()
+		self.assertEqual(frappe.db.get_value("Quality Control Lot", lot, "returned_qty"), 8)
+
+		self.assertRaisesRegex(frappe.ValidationError, "not rejected stock", accepted_return.submit)
+
+	@ERPNextTestSuite.change_settings(
+		"Stock Settings", {"disable_automatic_quality_control_release": 1, "use_serial_batch_fields": 1}
+	)
+	def test_rejected_remainder_moves_only_to_a_rejected_warehouse(self):
+		if not frappe.db.exists("Warehouse Type", "Rejected"):
+			frappe.get_doc({"doctype": "Warehouse Type", "name": "Rejected"}).insert(ignore_permissions=True)
+		rejected_warehouse = make_warehouse("_Test QC Remainder Rejects", warehouse_type="Rejected")
+
+		# no unit reading rejects anything: the remainder is rejected on a sample
+		lot, serials, store = make_lot_with_rejected_remainder(
+			"_Test QC Remainder Disposal WH", {1: ["Accepted"], 2: ["Accepted"]}
+		)
+
+		self.assertRaises(
+			frappe.ValidationError, make_release, lot, 1, rejected_warehouse, serial_no=serials[0]
+		)
+		self.assertRaises(frappe.ValidationError, make_release, lot, 1, store, serial_no=serials[2])
+
+		make_release(lot, 1, rejected_warehouse, serial_no=serials[2])
+		self.assertEqual(get_serial_warehouse(serials[2]), rejected_warehouse)
 
 	def test_return_rows_of_one_item_share_the_rejected_stock(self):
 		from erpnext.controllers.sales_and_purchase_return import make_return_doc
