@@ -250,7 +250,7 @@ def _add_returned_qty(lot, qty):
 def make_purchase_return_for_lot(lot_name: str):
 	"""A purchase return pre-filled with the lot's rejected quantity awaiting return.
 
-	Built from the lot's source document, trimmed to the lot's item, with the
+	Built from the lot's source document, trimmed to the lot's own source row, with the
 	quantity set to the rejected-outstanding units and the Quality Control
 	warehouse as the source — the only stock a return may take out of quarantine.
 	"""
@@ -276,12 +276,11 @@ def make_purchase_return_for_lot(lot_name: str):
 		)
 
 	return_doc = make_return_doc(lot.source_document_type, lot.source_document)
-	rows = [
-		row
-		for row in return_doc.items
-		if row.item_code == lot.item_code and row.get("warehouse") == lot.quality_warehouse
-	]
-	if not rows:
+	source_row_field = get_return_against_item_fields(lot.source_document_type)
+	row = next(
+		(row for row in return_doc.items if row.get(source_row_field) == lot.source_document_row), None
+	)
+	if not row:
 		frappe.throw(
 			_("{0} has no returnable row for item {1} in {2}.").format(
 				get_link_to_form(lot.source_document_type, lot.source_document),
@@ -290,7 +289,6 @@ def make_purchase_return_for_lot(lot_name: str):
 			)
 		)
 
-	row = rows[0]
 	return_doc.set("items", [row])
 	row.qty = -outstanding
 	if row.meta.has_field("received_qty"):
