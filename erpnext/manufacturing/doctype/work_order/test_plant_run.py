@@ -763,6 +763,8 @@ class TestPlantRun(ERPNextTestSuite):
 		work_order.reload()
 		self.assertEqual(work_order.produced_qty, 2000)
 		self.assertEqual(frappe.db.count("Job Card", {"work_order": work_order.name, "docstatus": 1}), 3)
+		state = PlantRunState(PlantRun(work_order.name)).as_dict()
+		self.assertEqual(state.work_order["charged_weight"], 1250)
 
 	def test_pending_lot_with_skipped_semi_finished_goods_carries_all_cost(self):
 		stock_ketchup_materials()
