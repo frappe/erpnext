@@ -17,6 +17,7 @@ from frappe.utils import add_days, flt, getdate, today
 from frappe.utils.nestedset import get_descendants_of
 
 from erpnext.stock.services.quality_scope import inspection_template_for, records_for_item
+from erpnext.stock.services.quality_tracking import get_row_batch_nos
 from erpnext.stock.services.quality_warehouse import (
 	get_quality_warehouse,
 	is_quality_warehouse,
@@ -36,6 +37,29 @@ def get_periodic_check(item_code):
 		sample_size_is_percentage=check.sample_size_is_percentage,
 		retest_interval_days=check.retest_interval_days,
 	)
+
+
+def is_due_retest_transfer(doc, row):
+	"""Whether a row is the scheduler's transfer of due batches into their store's Quality Control Warehouse.
+
+	Setting the flags through the API gains nothing: every batch must be due."""
+	if doc.doctype != "Stock Entry" or not doc.get("is_system_generated"):
+		return False
+	if doc.purpose != "Material Transfer" or row.get("t_warehouse") != get_quality_warehouse(
+		row.get("s_warehouse")
+	):
+		return False
+
+	check = get_periodic_check(row.get("item_code"))
+	if not check or check.name != doc.get("periodic_quality_check"):
+		return False
+
+	batches = get_row_batch_nos(row)
+	if not batches:
+		return False
+
+	due_filters = {"name": ("in", list(batches)), "next_quality_inspection_date": ("<=", today())}
+	return frappe.db.count("Batch", due_filters) == len(batches)
 
 
 def items_with_periodic_checks():
@@ -127,6 +151,7 @@ def quarantine_batch_for_retest(item_code, batch_no):
 		transfer.stock_entry_type = "Material Transfer"
 		transfer.company = company
 		transfer.periodic_quality_check = check.name if check else None
+		transfer.is_system_generated = 1
 		transfer_row = {
 			"item_code": item_code,
 			"qty": qty,

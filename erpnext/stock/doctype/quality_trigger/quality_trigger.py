@@ -160,8 +160,17 @@ class QualityTrigger(Document):
 		return errors
 
 	def filter_errors(self):
+		from erpnext.stock.services.quality_warehouse import is_quality_warehouse, is_rejected_warehouse
+
 		documents = {row.document_type for row in self.events}
 		errors = []
+		if is_quality_warehouse(self.warehouse) or is_rejected_warehouse(self.warehouse):
+			errors.append(
+				_(
+					"Warehouse cannot be a Quality or Rejected warehouse. Select the store: "
+					"quarantined stock moves from it into its Quality Control Warehouse."
+				)
+			)
 		if self.supplier and not documents & BUYING:
 			errors.append(
 				_(
