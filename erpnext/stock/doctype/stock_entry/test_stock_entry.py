@@ -2976,9 +2976,9 @@ class TestStockEntry(ERPNextTestSuite):
 					}
 				)
 
-				qc_name = qc.submit()
-				row.quality_inspection = qc_name
+				qc.submit()
 
+		# each submitted inspection links its own row
 		stock_entry.reload()
 		stock_entry.submit()
 		for row in stock_entry.items:
