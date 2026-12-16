@@ -19,6 +19,11 @@ import frappe
 from frappe import _
 from frappe.utils import get_link_to_form
 
+from erpnext.stock.services.goods_inward import (
+	get_custody_coverage,
+	get_custody_key,
+	is_decided_in_custody,
+)
 from erpnext.stock.services.quality_events import INBOUND, filters_for, movements_of
 from erpnext.stock.services.quality_scope import (
 	get_sample_size,
@@ -137,14 +142,17 @@ def _inbound_first(points):
 
 def _resolve_points(doc):
 	triggers_by_item = {}
+	decided_in_custody = {
+		key for key, coverage in get_custody_coverage(doc).items() if is_decided_in_custody(coverage)
+	}
 
 	for row, direction, warehouse in movements_of(doc):
 		item_code = row.get("item_code")
 		if not item_code:
 			continue
 
-		# goods decided by a custody inspection are not re-inspected on receipt
-		if direction == INBOUND and _decided_in_custody(doc, row):
+		# goods custody verdicts fully decided are not re-inspected on receipt
+		if decided_in_custody and direction == INBOUND and get_custody_key(doc, row) in decided_in_custody:
 			continue
 
 		if item_code not in triggers_by_item:
@@ -245,34 +253,3 @@ def _header_filters_pass(trigger, doc, row, warehouse):
 
 def _is_internal_transfer(doc):
 	return bool(doc.get("is_internal_supplier") or doc.get("is_internal_customer"))
-
-
-def _decided_in_custody(doc, row):
-	"""Whether a custody inspection already decided this receiving row's goods."""
-	if doc.doctype not in ("Purchase Receipt", "Purchase Invoice", "Subcontracting Receipt"):
-		return False
-	if not row.get("goods_inward_note"):
-		return False
-
-	from erpnext.stock.doctype.goods_inward_note.goods_inward_note import ORDER_REFERENCE_FIELDS
-
-	order_item_field = ORDER_REFERENCE_FIELDS[doc.doctype][1]
-	note_rows = frappe.get_all(
-		"Goods Inward Note Item",
-		filters={"parent": row.goods_inward_note, "order_item": row.get(order_item_field)},
-		pluck="name",
-	)
-	if not note_rows:
-		return False
-
-	# partial verdicts are safe to exempt: the receipt is capped to decided units
-	return bool(
-		frappe.db.exists(
-			"Quality Inspection",
-			{
-				"reference_type": "Goods Inward Note",
-				"child_row_reference": ("in", note_rows),
-				"docstatus": 1,
-			},
-		)
-	)
