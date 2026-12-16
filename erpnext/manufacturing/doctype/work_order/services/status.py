@@ -60,10 +60,7 @@ class StatusService:
 		)
 
 	def validate_consolidated_work_order_against_so(self):
-		"""A consolidated plan Work Order carries no Sales Order, so check it against every order it covers."""
-		from erpnext.manufacturing.doctype.production_plan.services.planning_queries import (
-			get_qty_before_process_loss,
-		)
+		"""A consolidated plan Work Order carries no Sales Order, so check the share each order row gets."""
 		from erpnext.manufacturing.doctype.work_order.work_order import OverProductionError
 
 		plan_row = frappe.db.get_value(
@@ -78,7 +75,8 @@ class StatusService:
 		references = frappe.get_all(
 			"Production Plan Item Reference",
 			filters={"parent": plan_row.parent, "item_reference": plan_row.sales_order_item},
-			fields=["sales_order", "sales_order_item"],
+			fields=["parent", "item_reference", "sales_order", "sales_order_item", "qty"],
+			order_by="idx",
 		)
 		if not references:
 			return
@@ -94,31 +92,36 @@ class StatusService:
 				as_list=True,
 			)
 		)
-		so_qty = sum(flt(qty) for qty in ordered_qty.values())
 		qty_by_row = live_work_order_qty_by_row({ref.sales_order for ref in references})
-		free_qty = 0
-		for ref in references:
-			row_qty = flt(ordered_qty.get(ref.sales_order_item))
-			max_row_qty = row_qty + allowance_percentage / 100 * row_qty
-			free_qty += max(
-				max_row_qty - flt(qty_by_row.get((ref.sales_order_item, self.doc.production_item))), 0
-			)
-
-		max_qty = get_qty_before_process_loss(
-			free_qty, self._planned_process_loss_percentage(), self.doc.stock_uom
-		)
 		precision = self.doc.precision("qty")
-		if flt(self.doc.qty, precision) <= flt(max_qty, precision):
-			return
+		for ref, share in zip(references, self._consolidated_share(plan_row, references), strict=True):
+			row_qty = flt(ordered_qty.get(ref.sales_order_item))
+			total_qty = flt(qty_by_row.get((ref.sales_order_item, self.doc.production_item))) + share
+			max_qty = row_qty + allowance_percentage / 100 * row_qty
+			if flt(share, precision) and flt(total_qty, precision) > flt(max_qty, precision):
+				frappe.throw(
+					_("Cannot produce more Item {0} than Sales Order quantity {1} {2}").format(
+						get_link_to_form("Item", self.doc.production_item),
+						frappe.bold(row_qty),
+						frappe.bold(self.doc.stock_uom),
+					),
+					OverProductionError,
+				)
 
-		frappe.throw(
-			_("Cannot produce more Item {0} than Sales Order quantity {1} {2}").format(
-				get_link_to_form("Item", self.doc.production_item),
-				frappe.bold(so_qty),
-				frappe.bold(frappe.get_value("Item", self.doc.production_item, "stock_uom")),
-			),
-			OverProductionError,
+	def _consolidated_share(self, plan_row, references):
+		"""Qty this Work Order adds to each reference. A plan row fills its references in order."""
+		from erpnext.manufacturing.doctype.production_plan.production_plan import allocate_reference_qty
+
+		key = (plan_row.parent, plan_row.sales_order_item)
+		submitted_qty = sum(
+			flt(row.qty)
+			for row in get_consolidated_output([plan_row.parent])
+			if row.sales_order_item == plan_row.sales_order_item
 		)
+		output_qty = flt(self.doc.qty) * (1 - flt(self._planned_process_loss_percentage()) / 100)
+		before = allocate_reference_qty(references, {key: submitted_qty})
+		after = allocate_reference_qty(references, {key: submitted_qty + output_qty})
+		return [new.qty - old.qty for old, new in zip(before, after, strict=True)]
 
 	def _planned_process_loss_percentage(self):
 		if not self.doc.production_plan_item:
@@ -739,9 +742,27 @@ def consolidated_qty_by_so_row(sales_orders):
 	if not plans:
 		return {}
 
+	rows = get_consolidated_output(plans)
+	if not rows:
+		return {}
+
+	item_code = {(row.parent, row.sales_order_item): row.production_item for row in rows}
+	ordered_qty = {(row.parent, row.sales_order_item): flt(row.qty) for row in rows}
+	references = get_references(plans)
+	qty_by_row = {}
+	for reference, line in zip(references, allocate_reference_qty(references, ordered_qty), strict=True):
+		item = item_code.get((reference.parent, reference.item_reference))
+		if item and line.sales_order in sales_orders and line.qty:
+			key = (line.sales_order_item, item)
+			qty_by_row[key] = qty_by_row.get(key, 0) + line.qty
+	return qty_by_row
+
+
+def get_consolidated_output(plans):
+	"""Output qty of consolidated plan Work Orders, by plan, plan row reference and item."""
 	wo = frappe.qb.DocType("Work Order")
 	plan_item = frappe.qb.DocType("Production Plan Item")
-	rows = (
+	return (
 		frappe.qb.from_(wo)
 		.join(plan_item)
 		.on(plan_item.name == wo.production_plan_item)
@@ -761,19 +782,6 @@ def consolidated_qty_by_so_row(sales_orders):
 		)
 		.groupby(plan_item.parent, plan_item.sales_order_item, wo.production_item)
 	).run(as_dict=True)
-	if not rows:
-		return {}
-
-	item_code = {(row.parent, row.sales_order_item): row.production_item for row in rows}
-	ordered_qty = {(row.parent, row.sales_order_item): flt(row.qty) for row in rows}
-	references = get_references(plans)
-	qty_by_row = {}
-	for reference, line in zip(references, allocate_reference_qty(references, ordered_qty), strict=True):
-		item = item_code.get((reference.parent, reference.item_reference))
-		if item and line.sales_order in sales_orders and line.qty:
-			key = (line.sales_order_item, item)
-			qty_by_row[key] = qty_by_row.get(key, 0) + line.qty
-	return qty_by_row
 
 
 def counted_process_loss_qty(wo):
