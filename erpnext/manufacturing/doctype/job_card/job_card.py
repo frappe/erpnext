@@ -1189,7 +1189,6 @@ class JobCard(Document):
 			self.set_manufactured_qty()
 
 	def on_cancel(self):
-		self.ignore_linked_doctypes = ("Quality Inspection",)
 		self.validate_later_operations()
 		self.update_work_order()
 		self.set_transferred_qty()

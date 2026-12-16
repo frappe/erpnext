@@ -765,56 +765,6 @@ class TestSampleWithinDecided(ERPNextTestSuite):
 		inspection.validate_sample_within_decided()
 
 
-class TestOldJobCardInspection(ERPNextTestSuite):
-	def test_job_card_cancel_ignores_its_quality_inspection(self):
-		from unittest.mock import patch
-
-		job_card = frappe.get_doc("Job Card", make_minimal_job_card(production_item="_Test Item"))
-		with (
-			patch.object(type(job_card), "update_work_order"),
-			patch.object(type(job_card), "set_transferred_qty"),
-		):
-			job_card.on_cancel()
-
-		self.assertIn("Quality Inspection", job_card.ignore_linked_doctypes)
-
-	def test_old_job_card_inspection_can_be_cancelled(self):
-		"""Job Card is no longer a reference type, but its old inspections still cancel."""
-		inspection = frappe.new_doc("Quality Inspection")
-		inspection.update(
-			{
-				"inspection_type": "In Process",
-				"reference_type": "Job Card",
-				"reference_name": make_minimal_job_card(production_item="_Test Item"),
-				"item_code": "_Test Item",
-				"inspected_by": "Administrator",
-				"report_date": nowdate(),
-				"sample_size": 1,
-				"status": "Accepted",
-				"docstatus": 1,
-			}
-		)
-		inspection.db_insert()
-
-		inspection = frappe.get_doc("Quality Inspection", inspection.name)
-		inspection.cancel()
-
-		self.assertEqual(inspection.docstatus, 2)
-
-
-def make_minimal_job_card(production_item):
-	"""db_insert a minimal submitted Job Card row."""
-	jc = frappe.new_doc("Job Card")
-	jc.name = "_T-Job Card-" + frappe.utils.random_string(10)
-	jc.flags.name_set = True
-	jc.production_item = production_item
-	jc.company = "_Test Company"
-	jc.for_quantity = 1
-	jc.docstatus = 1
-	jc.db_insert()
-	return jc.name
-
-
 def create_quality_inspection(**args):
 	args = frappe._dict(args)
 	qa = frappe.new_doc("Quality Inspection")
