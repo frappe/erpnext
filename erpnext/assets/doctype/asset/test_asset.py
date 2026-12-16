@@ -129,10 +129,10 @@ class TestAsset(AssetSetup):
 		row = asset.finance_books[0]
 		self.assertEqual((row.rate_of_depreciation, row.is_rate_of_depreciation_entered), (33.06, 0))
 
-	def test_written_down_value_rate_follows_a_changed_net_purchase_amount(self):
+	def test_written_down_value_rate_follows_a_changed_gross_purchase_amount(self):
 		asset = create_written_down_value_asset(rate=53.58)
-		asset.net_purchase_amount = asset.purchase_amount = 200000
-		# keep the salvage value at 10000, else it scales with the net amount and the rate stays the same
+		asset.gross_purchase_amount = asset.purchase_amount = 200000
+		# keep the salvage value at 10000, else it scales with the gross amount and the rate stays the same
 		asset.finance_books[0].salvage_value_percentage = 5
 		asset.save()
 
@@ -2432,8 +2432,6 @@ def get_gl_entries(doctype, docname):
 	)
 
 
-<<<<<<< HEAD
-<<<<<<< HEAD
 def create_asset_data():
 	if not frappe.db.exists("Asset Category", "Computers"):
 		create_asset_category()
@@ -2452,19 +2450,8 @@ def create_asset_data():
 
 	if not frappe.db.exists("Finance Book", "Test Finance Book 3"):
 		frappe.get_doc({"doctype": "Finance Book", "finance_book_name": "Test Finance Book 3"}).insert()
-=======
-def create_written_down_value_asset(rate):
-	asset = create_asset(
-		calculate_depreciation=1,
-		depreciation_method="Written Down Value",
-		expected_value_after_useful_life=10000,
-		total_number_of_depreciations=3,
-		frequency_of_depreciation=12,
-		available_for_use_date="2026-01-01",
-		purchase_date="2026-01-01",
-		depreciation_start_date="2026-12-31",
-	)
-=======
+
+
 def create_written_down_value_asset(rate, **args):
 	args = {
 		"calculate_depreciation": 1,
@@ -2478,12 +2465,10 @@ def create_written_down_value_asset(rate, **args):
 		**args,
 	}
 	asset = create_asset(**args)
->>>>>>> a7330d6 (test: existing asset rate kept on save and rate kept when salvage is cleared)
 	# the rate the form saves on the row
 	asset.finance_books[0].db_set("rate_of_depreciation", rate)
 	asset.reload()
 	return asset
->>>>>>> e8e784e (test: written down value rate follows net amount and keeps an old typed rate)
 
 
 def create_asset(**args):
