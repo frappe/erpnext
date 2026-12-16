@@ -1367,6 +1367,7 @@ class TestQualityQuarantine(ERPNextTestSuite):
 						"quality_warehouse": qc,
 						"batch_no": batch_no,
 						"received_qty": rejected,
+						"decided_qty": rejected,
 						"rejected_qty": rejected,
 					}
 				)
