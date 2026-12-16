@@ -262,8 +262,8 @@ frappe.ui.form.on("Stock Entry", {
 			var d = locals[cdt][cdn];
 
 			return {
-				query: "erpnext.stock.doctype.quality_inspection.quality_inspection.quality_inspection_query",
 				filters: {
+					docstatus: ["<", 2],
 					item_code: d.item_code,
 					reference_name: doc.name,
 					child_row_reference: d.name,
