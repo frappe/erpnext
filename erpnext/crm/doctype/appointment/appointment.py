@@ -53,11 +53,7 @@ class Appointment(Document):
 		super().check_if_latest()
 
 	def validate(self):
-<<<<<<< HEAD
-=======
-		self.validate_appointment_with()
 		self.validate_calendar_event()
->>>>>>> 992379a (fix(crm): keep an appointment's calendar event set by the appointment)
 		self.validate_status_update()
 		if self.has_value_changed("scheduled_time"):
 			self.validate_schedule()
@@ -76,12 +72,6 @@ class Appointment(Document):
 			self.validate_holiday()
 			self.validate_slot_timing()
 
-<<<<<<< HEAD
-=======
-	def validate_appointment_with(self):
-		if self.appointment_with and self.appointment_with not in ("Customer", "Lead"):
-			frappe.throw(_("Appointment With must be a Customer or a Lead"))
-
 	def validate_calendar_event(self):
 		previous = self.get_doc_before_save()
 		linked_event = previous.calendar_event if previous else None
@@ -96,7 +86,6 @@ class Appointment(Document):
 			title=_("Not Allowed"),
 		)
 
->>>>>>> 992379a (fix(crm): keep an appointment's calendar event set by the appointment)
 	def validate_status_update(self):
 		if not self.has_value_changed("status"):
 			return
