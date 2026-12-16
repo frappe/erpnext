@@ -18,7 +18,11 @@ from erpnext.stock.services.quality_trigger_resolution import (
 	movements_of,
 	resolve_inspection_points,
 )
-from erpnext.stock.services.quality_warehouse import get_quality_warehouse, is_quality_warehouse
+from erpnext.stock.services.quality_warehouse import (
+	get_quality_warehouse,
+	get_store_warehouse,
+	is_quality_warehouse,
+)
 from erpnext.stock.utils import get_combine_datetime
 
 
@@ -55,12 +59,11 @@ def get_lot_serial_members(lot) -> set[str]:
 def apply_quarantine_routing(doc):
 	"""Redirect Quarantine-triggered inbound rows into the Quality Control warehouse.
 
-	Runs at validate time so the document still submits freely — the gate is on
-	the stock (quarantined in the Quality Control warehouse until released), not
-	on the document. Rows already pointed at a Quality Control warehouse are left
-	alone, which also makes the routing idempotent across repeated validations.
+	Runs before submit, so a draft keeps its store warehouse and validate refuses
+	any Quality Control warehouse the routing did not pick. Rows already in one
+	passed that check and are left alone.
 	"""
-	target_fieldname = "t_warehouse" if doc.doctype == "Stock Entry" else "warehouse"
+	target_fieldname = get_inbound_warehouse_field(doc)
 
 	for point in resolve_inspection_points(doc):
 		if point.quality_control_mode != "Quarantine" or point.role != INBOUND:
@@ -112,40 +115,46 @@ def _redirect_draft_bundle(row, quality_warehouse):
 	frappe.qb.update(entry).set(entry.warehouse, quality_warehouse).where(entry.parent == bundle).run()
 
 
-def validate_quality_warehouse_usage(doc):
-	"""A Quality Control warehouse only receives stock that requires quarantine.
+def get_inbound_warehouse_field(doc):
+	return "t_warehouse" if doc.doctype == "Stock Entry" else "warehouse"
 
-	Allowed inbound movements: those whose trigger resolves to Quarantine (the
-	routed flow, or a direct receipt of a quarantine-triggered item) and items
-	under a Periodic Re-test trigger (the scheduler's transfer). Anything else —
-	parking ordinary stock in quarantine — is refused: it would sit locked behind
-	the exit guard with no inspection path to release it.
+
+def validate_quality_warehouse_usage(doc):
+	"""Refuse an inbound Quality Control warehouse that routing did not pick.
+
+	Routing fills it in on submit, so a draft names one only when the item's
+	Quarantine trigger names that warehouse, or on a due re-test transfer. An
+	amended document gets its store warehouse back and is routed again.
 	"""
+	from erpnext.stock.services.quality_retest import is_due_retest_transfer
+
 	points = {(id(point.row), point.role): point for point in resolve_inspection_points(doc)}
-	retest_items = {}
 
 	for row, role, warehouse in movements_of(doc):
 		if role != INBOUND or not is_quality_warehouse(warehouse):
 			continue
 
 		point = points.get((id(row), INBOUND))
-		if point and point.quality_control_mode == "Quarantine":
+		if (
+			point
+			and point.quality_control_mode == "Quarantine"
+			and point.trigger.applicable_warehouse == warehouse
+		):
+			continue
+		if is_due_retest_transfer(doc, row):
 			continue
 
-		item_code = row.get("item_code")
-		if item_code not in retest_items:
-			from erpnext.stock.services.quality_retest import get_retest_trigger
-
-			retest_items[item_code] = bool(get_retest_trigger(item_code))
-		if retest_items[item_code]:
+		store = doc.get("amended_from") and get_store_warehouse(warehouse)
+		if store:
+			row.set(get_inbound_warehouse_field(doc), store)
+			_redirect_draft_bundle(row, store)
 			continue
 
 		frappe.throw(
 			_(
-				"Row #{0}: {1} is a Quality Control warehouse — it only receives stock that "
-				"requires quarantine. Item {2} has no Quarantine trigger for this movement; "
-				"receive it into a normal warehouse instead."
-			).format(row.idx, get_link_to_form("Warehouse", warehouse), get_link_to_form("Item", item_code)),
+				"Row #{0}: {1} is a Quality Control warehouse. Select the store warehouse instead: "
+				"stock that needs quarantine is moved to its Quality Control warehouse on submit."
+			).format(row.idx, get_link_to_form("Warehouse", warehouse)),
 			title=_("Quality Control Warehouse"),
 		)
 

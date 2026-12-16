@@ -236,6 +236,7 @@ class SubcontractingReceipt(SubcontractingController):
 		self.set_supplied_items_inventory_dimensions()
 
 	def before_submit(self):
+		super().before_submit()
 		self.validate_quality_receipt_flows()
 
 	def validate_purchase_orders_share_terms(self):

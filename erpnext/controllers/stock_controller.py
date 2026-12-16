@@ -593,23 +593,28 @@ class StockController(AccountsController):
 
 		return qty_map
 
+	def before_submit(self):
+		from erpnext.stock.services.quality_quarantine import apply_quarantine_routing
+
+		# routing a release would quarantine the released stock again
+		if not self.is_quality_control_release():
+			apply_quarantine_routing(self)
+
+	def is_quality_control_release(self):
+		return self.doctype == "Stock Entry" and self.get("purpose") == "Quality Control Release"
+
 	def validate_inspection(self):
-		from erpnext.stock.services.quality_quarantine import (
-			apply_quarantine_routing,
-			validate_quality_warehouse_usage,
-		)
+		from erpnext.stock.services.quality_quarantine import validate_quality_warehouse_usage
 		from erpnext.stock.services.quality_trigger_resolution import (
 			enforce_inspection_points,
 			validate_inspected_serial_consistency,
 		)
 
-		# A Quality Control Release is itself the outcome of an inspection: routing
-		# it again would quarantine the released stock in a loop, and gating it
-		# would contradict the recorded decision.
-		if self.doctype == "Stock Entry" and self.get("purpose") == "Quality Control Release":
+		# a Quality Control Release is the outcome of an inspection: gating it
+		# would contradict the recorded decision
+		if self.is_quality_control_release():
 			return
 
-		apply_quarantine_routing(self)
 		validate_quality_warehouse_usage(self)
 		enforce_inspection_points(self)
 		validate_inspected_serial_consistency(self)
