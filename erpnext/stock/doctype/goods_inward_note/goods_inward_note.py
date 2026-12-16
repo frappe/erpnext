@@ -94,13 +94,12 @@ class GoodsInwardNote(Document):
 		"""
 		from erpnext.stock.services.inspection_plan import make_inspection_plan
 
+		custody = get_custody_split([row.name for row in self.items])
 		pending = sorted(
 			{
 				point.item_code
 				for point in make_inspection_plan(self)
-				if point.action in ("Block", "Warn")
-				and flt(point.row.stock_qty)
-				> get_custody_verdicts(point.row.name, row_qty=point.row.stock_qty).decided
+				if point.action in ("Block", "Warn") and custody[point.row.name].undecided > 0
 			}
 		)
 		if pending:
@@ -424,30 +423,23 @@ class GoodsInwardNote(Document):
 		).run(as_dict=True)
 
 
-def get_custody_verdicts(row_name, exclude_inspection=None, row_qty=None):
-	"""Submitted verdicts on a note row, summed across batch inspections.
+def get_custody_split(row_names, exclude_inspection=None):
+	"""Per Goods Inward Note row, in stock units: what was received and what custody verdicts decided.
 
-	A row may be inspected a tranche at a time: each Each Quantity inspection
-	decides its unit quantity, while a Sample or manual verdict decides the
-	whole row at once. Returns how many units the verdicts decided and how
-	many of those they rejected, both capped at what arrived.
+	A row may be inspected a tranche at a time: an Each Quantity verdict decides
+	its unit quantity, a Sample or manual verdict its Decided Quantity, by
+	default whatever earlier verdicts left. Decided and rejected are capped at
+	what arrived. Undecided in custody is what an inspection may still decide.
 	"""
-	if row_qty is None:
-		row_qty = frappe.db.get_value("Goods Inward Note Item", row_name, "stock_qty")
-	row_qty = flt(row_qty)
-	filters = {
-		"reference_type": "Goods Inward Note",
-		"child_row_reference": row_name,
-		"docstatus": 1,
-	}
-	if exclude_inspection:
-		filters["name"] = ("!=", exclude_inspection)
+	if not row_names:
+		return {}
 
-	decided = rejected = 0.0
+	verdicts_by_row = {}
 	for verdict in frappe.get_all(
 		"Quality Inspection",
-		filters=filters,
+		filters=_custody_verdict_filters(row_names, exclude_inspection),
 		fields=[
+			"child_row_reference",
 			"inspection_basis",
 			"manual_inspection",
 			"status",
@@ -457,10 +449,47 @@ def get_custody_verdicts(row_name, exclude_inspection=None, row_qty=None):
 		],
 		order_by="creation asc",
 	):
-		# a Sample or manual verdict decides its stated tranche, defaulting
-		# to whatever the earlier batches left
-		tranche = min(flt(verdict.decided_quantity) or row_qty, max(row_qty - decided, 0))
+		verdicts_by_row.setdefault(verdict.child_row_reference, []).append(verdict)
+
+	precision = frappe.get_precision("Goods Inward Note Item", "stock_qty")
+	return {
+		row.name: _custody_split(row, verdicts_by_row.get(row.name, []), precision)
+		for row in frappe.get_all(
+			"Goods Inward Note Item",
+			filters={"name": ("in", list(row_names))},
+			fields=["name", "stock_qty", "received_qty", "conversion_factor"],
+		)
+	}
+
+
+def _custody_verdict_filters(row_names, exclude_inspection):
+	filters = {
+		"reference_type": "Goods Inward Note",
+		"child_row_reference": ("in", list(row_names)),
+		"docstatus": 1,
+	}
+	if exclude_inspection:
+		filters["name"] = ("!=", exclude_inspection)
+	return filters
+
+
+def _custody_split(row, verdicts, precision):
+	arrived = flt(row.stock_qty)
+	decided = rejected = 0.0
+	for verdict in verdicts:
+		tranche = min(flt(verdict.decided_quantity) or arrived, max(arrived - decided, 0))
 		split = get_verdict_split(verdict, tranche)
 		decided += split.accepted_qty + split.rejected_qty
 		rejected += split.rejected_qty
-	return frappe._dict(decided=min(decided, row_qty), rejected=min(rejected, row_qty))
+
+	decided = min(decided, arrived)
+	rejected = min(rejected, arrived)
+	received = flt(row.received_qty) * (flt(row.conversion_factor) or 1)
+	return frappe._dict(
+		received=flt(received, precision),
+		decided=flt(decided, precision),
+		accepted=flt(decided - rejected, precision),
+		rejected=flt(rejected, precision),
+		undecided=flt(arrived - decided, precision),
+		undecided_in_custody=flt(max(min(arrived - received, arrived - decided), 0), precision),
+	)

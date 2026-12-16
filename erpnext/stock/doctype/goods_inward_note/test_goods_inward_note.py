@@ -718,9 +718,9 @@ class TestGoodsInwardNote(ERPNextTestSuite):
 		inspection.submit()
 
 		note.reload()
-		from erpnext.stock.doctype.goods_inward_note.goods_inward_note import get_custody_verdicts
+		from erpnext.stock.doctype.goods_inward_note.goods_inward_note import get_custody_split
 
-		verdicts = get_custody_verdicts(note.items[0].name, row_qty=note.items[0].qty)
+		verdicts = get_custody_split([note.items[0].name])[note.items[0].name]
 		self.assertEqual(verdicts.decided, 4)
 
 		receipt = make_receipt_from_goods_inward_note(note.name)

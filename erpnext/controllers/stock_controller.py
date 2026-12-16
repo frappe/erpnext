@@ -1317,23 +1317,24 @@ def check_item_quality_inspection(
 		doctype, docname or next((i.get("parent") for i in items if i.get("parent")), None)
 	)
 	child_doctype = "Stock Entry Detail" if doctype == "Stock Entry" else doctype + " Item"
+	custody = {}
+	if doctype == "Goods Inward Note" and reference:
+		from erpnext.stock.doctype.goods_inward_note.goods_inward_note import get_custody_split
+
+		custody = get_custody_split([row.name for row in reference.items])
 	for item in items:
 		# returns carry negative quantities; inspection thinks in physical units
 		item["qty"] = abs(flt(item.get("qty")))
 		if doctype == "Goods Inward Note":
-			# only what still sits in custody, undecided, can be inspected —
-			# received units became stock, and earlier batch inspections keep
-			# their verdicts
-			from erpnext.stock.doctype.goods_inward_note.goods_inward_note import get_custody_verdicts
-
-			# custody inspects physical stock units
+			# only stock units still undecided in custody can be inspected; an
+			# unsaved row holds all it arrived with
+			split = custody.get(item.get("name"))
 			conversion = flt(item.get("conversion_factor")) or 1
-			stock_qty = abs(flt(item.get("stock_qty"))) or item["qty"] * conversion
-			in_custody = max(stock_qty - flt(item.get("received_qty")) * conversion, 0)
-			undecided = stock_qty
-			if item.get("name"):
-				undecided = max(stock_qty - get_custody_verdicts(item.get("name")).decided, 0)
-			item["qty"] = min(in_custody, undecided)
+			item["qty"] = (
+				split.undecided_in_custody
+				if split
+				else abs(flt(item.get("stock_qty"))) or item["qty"] * conversion
+			)
 		point = get_reference_point(reference, item.get("name")) if reference else None
 		item["inspection_required"] = bool(point and point.action in ("Block", "Warn"))
 		item["inspected_on_lot"] = bool(point and point.action == "Quarantine")
