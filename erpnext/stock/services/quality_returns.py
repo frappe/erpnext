@@ -323,6 +323,7 @@ def trim_return_to_rejected_outstanding(return_doc):
 	(pending and accepted stock leaves quarantine through inspection, not
 	returns). Rows from normal warehouses are untouched.
 	"""
+	source_inspections = _get_source_row_inspections(return_doc)
 	kept = []
 	touched = False
 	for row in return_doc.items:
@@ -330,7 +331,8 @@ def trim_return_to_rejected_outstanding(return_doc):
 		if not warehouse or not is_quality_warehouse(warehouse):
 			# Block flow: stock was never held, but the row's inspection still
 			# knows what was rejected — prefill as an editable default
-			_prefill_rejections_from_row_inspection(return_doc, row)
+			_, source_row = _get_return_source(return_doc, row)
+			_prefill_rejections_from_row_inspection(return_doc, row, source_inspections.get(source_row))
 			kept.append(row)
 			continue
 
@@ -381,7 +383,19 @@ def trim_return_to_rejected_outstanding(return_doc):
 			row.idx = idx
 
 
-def _prefill_rejections_from_row_inspection(return_doc, row):
+def _get_source_row_inspections(return_doc):
+	"""The inspection on each row of the returned receipt."""
+	return dict(
+		frappe.get_all(
+			f"{return_doc.doctype} Item",
+			filters={"parent": return_doc.return_against, "quality_inspection": ("is", "set")},
+			fields=["name", "quality_inspection"],
+			as_list=True,
+		)
+	)
+
+
+def _prefill_rejections_from_row_inspection(return_doc, row, inspection_name):
 	"""Best-effort prefill for Block-flow returns.
 
 	Without quarantine there is no lot ledger or lock — the rejected units sit
@@ -389,29 +403,15 @@ def _prefill_rejections_from_row_inspection(return_doc, row):
 	rejected unit count minus what prior returns already took, with the rejected
 	serials still present in the warehouse. The row stays editable.
 	"""
-	source = getattr(return_doc, "_quality_source_doc", None)
-	if source is None:
-		source = frappe.get_doc(return_doc.doctype, return_doc.return_against)
-		return_doc._quality_source_doc = source
-
-	source_row = next(
-		(
-			r
-			for r in source.items
-			if r.item_code == row.item_code
-			and r.get("warehouse") == row.get("warehouse")
-			and r.get("quality_inspection")
-		),
-		None,
-	)
-	if not source_row:
+	if not inspection_name:
 		return
 
-	if frappe.db.get_value("Quality Inspection", source_row.quality_inspection, "docstatus") != 1:
-		return
-
-	inspection = frappe.get_doc("Quality Inspection", source_row.quality_inspection)
-	if not inspection.get("unit_readings") or not flt(inspection.rejected_unit_quantity):
+	inspection = frappe.get_doc("Quality Inspection", inspection_name)
+	if (
+		inspection.docstatus != 1
+		or not inspection.get("unit_readings")
+		or not flt(inspection.rejected_unit_quantity)
+	):
 		return
 
 	prior_returns = frappe.get_all(
@@ -439,11 +439,15 @@ def _prefill_rejections_from_row_inspection(return_doc, row):
 	if row.meta.has_field("received_qty"):
 		row.received_qty = -outstanding
 
-	rejected_serials = [
-		serial
-		for serial in inspection.get_unit_serials("Rejected")
-		if frappe.db.get_value("Serial No", serial, "warehouse") == row.get("warehouse")
-	][: int(outstanding)]
+	rejected_serials = inspection.get_unit_serials("Rejected")
+	if rejected_serials:
+		rejected_serials = frappe.get_all(
+			"Serial No",
+			filters={"name": ("in", rejected_serials), "warehouse": row.get("warehouse")},
+			pluck="name",
+			order_by="name",
+			limit=int(outstanding),
+		)
 	if rejected_serials:
 		row.serial_and_batch_bundle = None
 		row.serial_no = None
@@ -452,7 +456,7 @@ def _prefill_rejections_from_row_inspection(return_doc, row):
 			item_code=row.item_code,
 			warehouse=row.get("warehouse"),
 			qty=outstanding,
-			company=source.company,
+			company=return_doc.company,
 			batch_no=row.get("batch_no"),
 			serial_nos=rejected_serials,
 			voucher_type=return_doc.doctype,
