@@ -452,7 +452,10 @@ class Subscription(Document):
 		elif self.generate_invoice_at == "Days before the current subscription period":
 			invoice.posting_date = posting_date or self.current_invoice_start
 		else:
-			invoice.posting_date = self.current_invoice_end
+			# A period cut short by cancellation is billed on its last day
+			invoice.posting_date = min(
+				getdate(to_date or self.current_invoice_end), getdate(self.current_invoice_end)
+			)
 
 		invoice.cost_center = self.cost_center
 
