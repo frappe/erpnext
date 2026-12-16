@@ -16,8 +16,12 @@ from frappe.utils import flt, get_link_to_form
 from erpnext.controllers.sales_and_purchase_return import get_return_against_item_fields
 from erpnext.stock.doctype.quality_control_lot.quality_control_lot import get_rejected_outstanding_qty
 from erpnext.stock.services.quality_events import OUTBOUND, movements_of
-from erpnext.stock.services.quality_quarantine import stamp_tracking_on_outward_row
-from erpnext.stock.services.quality_release import _rejected_serials_awaiting_return
+from erpnext.stock.services.quality_quarantine import get_lot_serial_members, stamp_tracking_on_outward_row
+from erpnext.stock.services.quality_release import (
+	_rejected_serials_awaiting_return,
+	get_verdict_serials_by_lot,
+)
+from erpnext.stock.services.quality_tracking import get_row_batch_nos, get_row_batch_qty, get_row_serial_nos
 from erpnext.stock.services.quality_warehouse import is_quality_warehouse
 
 RETURN_DOCTYPES = ("Purchase Receipt", "Purchase Invoice", "Subcontracting Receipt")
@@ -50,12 +54,10 @@ def is_purchase_return(doc):
 	return doc.doctype in RETURN_DOCTYPES and bool(doc.get("is_return"))
 
 
-def _rejected_outstanding_lots(item_code, warehouse, batch_no=None, source=None, source_row=None):
-	"""Lots of the item in the warehouse, oldest first, narrowed to a batch and
-	to the receipt (and receipt row) the return gives back."""
+def _rejected_outstanding_lots(item_code, warehouse, source=None, source_row=None):
+	"""Lots of the item in the warehouse, oldest first, narrowed to the receipt
+	(and receipt row) the return gives back."""
 	filters = {"item_code": item_code, "quality_warehouse": warehouse}
-	if batch_no:
-		filters["batch_no"] = batch_no
 	if source:
 		filters["source_document_type"], filters["source_document"] = source
 	if source_row:
@@ -63,7 +65,17 @@ def _rejected_outstanding_lots(item_code, warehouse, batch_no=None, source=None,
 	return frappe.get_all(
 		"Quality Control Lot",
 		filters=filters,
-		fields=["name", "batch_no", "rejected_qty", "returned_qty", "disposed_qty"],
+		fields=[
+			"name",
+			"item_code",
+			"batch_no",
+			"rejected_qty",
+			"returned_qty",
+			"disposed_qty",
+			"source_document_type",
+			"source_document",
+			"source_document_row",
+		],
 		order_by="creation",
 	)
 
@@ -75,33 +87,105 @@ def _get_return_source(return_doc, row):
 
 
 def _allocate_return_row(doc, row, warehouse):
-	return_qty = abs(flt(row.get("stock_qty")) or flt(row.get("qty")))
-	if not return_qty:
+	if not flt(row.get("qty")):
 		return
 
 	source, source_row = _get_return_source(doc, row)
-	lots = _rejected_outstanding_lots(row.item_code, warehouse, row.get("batch_no"), source, source_row)
-	unallocated = _book_return_allocation(doc, row, lots, return_qty)
-	if unallocated > 0:
+	lots = _rejected_outstanding_lots(row.item_code, warehouse, source=source, source_row=source_row)
+	for portion in _get_return_portions(row, lots):
+		unallocated = _book_return_allocation(doc, row, portion)
+		if unallocated > 0:
+			frappe.throw(
+				_(
+					"Row #{0}: Only {1} rejected unit(s) of {2} in {3} are awaiting return. Stock that "
+					"is pending or accepted leaves quarantine through a Quality Control Release, not a "
+					"purchase return."
+				).format(
+					row.idx,
+					flt(
+						portion.qty - unallocated, frappe.get_precision("Quality Control Lot", "returned_qty")
+					),
+					get_link_to_form("Item", row.item_code),
+					get_link_to_form("Warehouse", warehouse),
+				),
+				title=_("Return Exceeds Rejected Stock"),
+			)
+
+
+def _get_return_portions(row, lots):
+	"""Split a return row by what must cover it: each lot its own rejected
+	serials, else each batch its own lots, else the row's lots together."""
+	tracking = _get_row_tracking(row)
+	serial_nos = get_row_serial_nos(tracking)
+	if serial_nos and (portions := _get_serial_portions(row, serial_nos, lots)):
+		return portions
+
+	batch_nos = get_row_batch_nos(tracking)
+	if batch_nos:
+		return [
+			frappe._dict(
+				lots=[lot for lot in lots if lot.batch_no == batch_no],
+				qty=get_row_batch_qty(tracking, batch_no),
+			)
+			for batch_no in sorted(batch_nos)
+		]
+
+	return [frappe._dict(lots=lots, qty=abs(flt(row.get("stock_qty")) or flt(row.get("qty"))))]
+
+
+def _get_serial_portions(row, serial_nos, lots):
+	"""Each lot covers the row's serials it rejected. Without per-unit verdicts
+	the serials need only belong to the lots, and no portion is returned."""
+	rejected = get_verdict_serials_by_lot([lot.name for lot in lots], "Rejected") if lots else {}
+	allowed = set().union(*rejected.values())
+	_validate_return_serials(row, serial_nos - (allowed or _get_lot_members(lots)))
+	return [
+		frappe._dict(lots=[lot], qty=len(lot_serial_nos), serial_nos=lot_serial_nos)
+		for lot in lots
+		if (lot_serial_nos := serial_nos & rejected[lot.name])
+	]
+
+
+def _get_row_tracking(row):
+	"""The row's serial and batch identity, including a bundle stamped only on
+	the database row during submission."""
+	tracking = frappe._dict(
+		serial_no=row.get("serial_no"),
+		batch_no=row.get("batch_no"),
+		serial_and_batch_bundle=row.get("serial_and_batch_bundle"),
+		stock_qty=row.get("stock_qty"),
+		qty=row.get("qty"),
+	)
+	if not (tracking.serial_no or tracking.batch_no or tracking.serial_and_batch_bundle):
+		tracking.serial_and_batch_bundle = frappe.db.get_value(
+			row.doctype, row.name, "serial_and_batch_bundle"
+		)
+	return tracking
+
+
+def _get_lot_members(lots):
+	return set().union(*(get_lot_serial_members(lot) for lot in lots))
+
+
+def _validate_return_serials(row, stray_serial_nos):
+	"""A return sends back only the serials its lots rejected, or any of their
+	own serials when no per-unit verdict was recorded. The stock ledger already
+	ensures each serial was still in the Quality warehouse."""
+	if stray_serial_nos:
 		frappe.throw(
 			_(
-				"Row #{0}: Only {1} rejected unit(s) of {2} in {3} are awaiting return. Stock that "
-				"is pending or accepted leaves quarantine through a Quality Control Release, not a "
-				"purchase return."
-			).format(
-				row.idx,
-				flt(return_qty - unallocated, frappe.get_precision("Quality Control Lot", "returned_qty")),
-				get_link_to_form("Item", row.item_code),
-				get_link_to_form("Warehouse", warehouse),
-			),
-			title=_("Return Exceeds Rejected Stock"),
+				"Row #{0}: Serial No {1} is not rejected stock of this receipt awaiting return. Accepted "
+				"or undecided units leave quarantine through a Quality Control Release."
+			).format(row.idx, ", ".join(sorted(stray_serial_nos))),
+			title=_("Serial Not Awaiting Return"),
 		)
 
 
-def _book_return_allocation(doc, row, lots, qty):
-	"""Take qty out of the lots' rejected outstanding, record what came from
-	where, and return what the lots could not cover."""
-	for candidate in lots:
+def _book_return_allocation(doc, row, portion):
+	"""Take the portion out of its lots' rejected outstanding, record what came
+	from where, and return what the lots could not cover."""
+	qty = portion.qty
+	for candidate in portion.lots:
 		if qty <= 0:
 			break
 
@@ -119,8 +203,10 @@ def _book_return_allocation(doc, row, lots, qty):
 				"voucher_detail_no": row.name,
 				"quality_control_lot": lot.name,
 				"qty": allocated,
-				"batch_no": row.get("batch_no"),
-				"serial_no": row.get("serial_no"),
+				"batch_no": lot.batch_no,
+				"serial_no": "\n".join(sorted(portion.serial_nos))
+				if portion.serial_nos
+				else row.get("serial_no"),
 			}
 		).insert(ignore_permissions=True)
 		qty = flt(qty - allocated, lot.precision("returned_qty"))
