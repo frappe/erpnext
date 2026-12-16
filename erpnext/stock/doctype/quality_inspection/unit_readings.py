@@ -465,16 +465,22 @@ class UnitReadingsMixin:
 	def validate_unit_serials_exist(self):
 		"""Unit serials must be the item's, unless the referenced row creates them on submit.
 
-		An inward row inspected before submission (Block / Warn) types serials
-		that exist nowhere else yet; its units may name them.
+		Each one on record is rewritten as stored, so later checks compare like
+		with like. An inward row inspected before submission (Block / Warn) types
+		serials that exist nowhere else yet; its units may name them.
 		"""
-		from erpnext.stock.services.quality_tracking import get_serial_names
+		from erpnext.stock.services.quality_tracking import get_serial_records
 
 		unit_serials = {entry.serial_no for entry in self.unit_readings if entry.serial_no}
 		if not unit_serials:
 			return
 
-		unborn = unit_serials - set(get_serial_names(self.item_code, list(unit_serials)))
+		records = get_serial_records(self.item_code, list(unit_serials))
+		for entry in self.unit_readings:
+			if entry.serial_no in records:
+				entry.serial_no = records[entry.serial_no].serial_no
+
+		unborn = unit_serials - set(records)
 		if unborn:
 			unborn -= self.get_referenced_row_serials()
 		if unborn:

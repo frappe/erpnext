@@ -146,6 +146,7 @@ class QualityInspection(UnitReadingsMixin, Document):
 			# per-unit readings live in the unit readings table; rows lurking in
 			# the hidden readings table would invisibly block submission
 			self.set("readings", [])
+			self.validate_unit_serials_exist()
 			self.assign_unit_numbers_from_serials()
 			if not cint(self.unit_quantity):
 				self.unit_quantity = self._whole_quantity_under_inspection()
@@ -179,7 +180,6 @@ class QualityInspection(UnitReadingsMixin, Document):
 
 		self.set_decided_quantity_default()
 		self.validate_serial_nos()
-		self.validate_unit_serials_exist()
 		# named identity must describe the reference from the first save, not
 		# only when the verdict lands
 		self.validate_inspected_serials_against_reference()

@@ -59,8 +59,9 @@ def get_reference_row_tracking(child_doctype, row_name):
 	)
 
 
-def get_serial_names(item_code, numbers):
-	"""Serial No names of the item's physical serial numbers, by number.
+def get_serial_records(item_code, numbers):
+	"""Serial No records (name, stored serial_no) of the item's physical serial numbers,
+	by number as typed.
 
 	Numbers not on record yet (typed on an inward row before submission) are left out.
 	"""
@@ -68,8 +69,15 @@ def get_serial_names(item_code, numbers):
 	if not numbers:
 		return {}
 	records = SerialBatchIdentity("Serial No").get_records(item_code, numbers, ["name", "serial_no"])
-	names = {record.serial_no.lower(): record.name for record in records}
-	return {number: names[number.strip().lower()] for number in numbers if number.strip().lower() in names}
+	by_number = {record.serial_no.lower(): record for record in records}
+	return {
+		number: by_number[number.strip().lower()] for number in numbers if number.strip().lower() in by_number
+	}
+
+
+def get_serial_names(item_code, numbers):
+	"""Serial No names of the item's physical serial numbers, by number."""
+	return {number: record.name for number, record in get_serial_records(item_code, numbers).items()}
 
 
 def get_serial_numbers(item_code, names):
