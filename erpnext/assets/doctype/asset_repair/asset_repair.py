@@ -500,7 +500,8 @@ class AssetRepair(AccountsController):
 
 			asset.flags.increase_in_asset_life = True
 			depr_schedule = get_depr_schedule(asset.name, "Active", row.finance_book)
-			asset.to_date = add_months(depr_schedule[-1].schedule_date, extra_months)
+			last_schedule_date = depr_schedule[-1].schedule_date
+			asset.to_date = add_months(last_schedule_date, extra_months)
 
 			# the stored total already holds the period added when the repair crossed into it
 			last_period_end = add_months(
@@ -509,7 +510,10 @@ class AssetRepair(AccountsController):
 				* cint(row.frequency_of_depreciation),
 			)
 			if getdate(asset.to_date) > getdate(last_period_end):
-				asset.to_date = add_months(asset.to_date, -cint(row.frequency_of_depreciation))
+				# one step from the last schedule date, so a month end such as 29 February is kept
+				asset.to_date = add_months(
+					last_schedule_date, extra_months - cint(row.frequency_of_depreciation)
+				)
 
 		return asset.flags.increase_in_asset_life
 
