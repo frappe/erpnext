@@ -2048,6 +2048,54 @@ class TestQualityQuarantine(ERPNextTestSuite):
 		self.assertEqual(get_serial_warehouse(serials[2]), store)
 		self.assertEqual(frappe.db.get_value("Quality Control Lot", lot, "status"), "Released")
 
+	def test_serials_are_recorded_as_stored(self):
+		from erpnext.stock.doctype.purchase_receipt.test_purchase_receipt import make_purchase_receipt
+
+		qc = make_qc_warehouse("_Test QC Serial Case WH")
+		store = make_qc_store(qc)
+		item = make_item(
+			properties={"is_stock_item": 1, "has_serial_no": 1, "serial_no_series": "QCSC.#####"}
+		).name
+		make_quality_trigger(
+			item_code=item,
+			events=[{"document_type": "Purchase Receipt"}],
+			warehouse=store,
+			inspection_basis="Each Quantity",
+		)
+		receipt = make_purchase_receipt(item_code=item, qty=2, warehouse=store, rate=100)
+		lot = quality_control_lots_for(receipt.name, "Purchase Receipt")[0].name
+		serials = get_serial_numbers_in(item, qc)
+
+		submit_inspection_for_lot(lot, unit_results={1: ["Rejected"]}, unit_serials={1: serials[0]})
+
+		# the same serial typed in another case is still the decided one
+		self.assertRaisesRegex(
+			frappe.ValidationError,
+			"already decided",
+			submit_inspection_for_lot,
+			lot,
+			unit_results={1: ["Accepted"]},
+			unit_serials={1: serials[0].lower()},
+		)
+
+		sample = frappe.get_doc(
+			{
+				"doctype": "Quality Inspection",
+				"inspection_type": "Incoming",
+				"reference_type": "Quality Control Lot",
+				"reference_name": lot,
+				"item_code": item,
+				"inspection_basis": "Sample",
+				"manual_inspection": 1,
+				"status": "Accepted",
+				"sample_size": 1,
+				"serial_no": serials[1].lower(),
+				"report_date": nowdate(),
+				"inspected_by": frappe.session.user,
+			}
+		).insert(ignore_permissions=True)
+		self.assertEqual(sample.serial_no, serials[1])
+
 	@ERPNextTestSuite.change_settings("Stock Settings", {"disable_automatic_quality_control_release": 1})
 	def test_sample_inspection_demands_recorded_readings(self):
 		qc = make_qc_warehouse("_Test QC Rubber Stamp WH")
