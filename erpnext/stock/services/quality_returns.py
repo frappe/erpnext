@@ -110,13 +110,7 @@ def _book_return_allocation(doc, row, warehouse, return_qty, source=None):
 			continue
 
 		allocated = min(capacity, remaining)
-		frappe.db.set_value(
-			"Quality Control Lot",
-			lot.name,
-			"returned_qty",
-			flt(lot.returned_qty) + allocated,
-			update_modified=False,
-		)
+		_add_returned_qty(lot, allocated)
 		frappe.get_doc(
 			{
 				"doctype": "Quality Control Lot Return Allocation",
@@ -151,19 +145,18 @@ def _reverse_return_allocation(doc, row):
 
 	for allocation in allocations:
 		lot = frappe.get_doc("Quality Control Lot", allocation.quality_control_lot, for_update=True)
-		frappe.db.set_value(
-			"Quality Control Lot",
-			lot.name,
-			"returned_qty",
-			flt(lot.returned_qty) - flt(allocation.qty),
-			update_modified=False,
-		)
+		_add_returned_qty(lot, -flt(allocation.qty))
 		frappe.delete_doc(
 			"Quality Control Lot Return Allocation",
 			allocation.name,
 			ignore_permissions=True,
 			force=True,
 		)
+
+
+def _add_returned_qty(lot, qty):
+	lot.returned_qty = flt(flt(lot.returned_qty) + qty, lot.precision("returned_qty"))
+	lot.save(ignore_permissions=True)
 
 
 @frappe.whitelist()
