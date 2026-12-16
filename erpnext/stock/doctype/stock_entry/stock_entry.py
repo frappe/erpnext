@@ -158,6 +158,7 @@ class StockEntry(StockController, SubcontractingInwardController):
 		is_fg_conversion: DF.Check
 		is_opening: DF.Literal["No", "Yes"]
 		is_return: DF.Check
+		is_system_generated: DF.Check
 		items: DF.Table[StockEntryDetail]
 		job_card: DF.Link | None
 		letter_head: DF.Link | None
@@ -593,6 +594,7 @@ class StockEntry(StockController, SubcontractingInwardController):
 
 	def before_submit(self):
 		self.validate_additional_cost_accounts()
+		super().before_submit()
 		if self.purpose_cls and hasattr(self.purpose_cls, "before_submit"):
 			self.purpose_cls(self).before_submit()
 

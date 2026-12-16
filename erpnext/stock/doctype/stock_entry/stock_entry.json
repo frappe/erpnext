@@ -16,6 +16,7 @@
   "weight_per_piece",
   "purpose",
   "quality_control_lot",
+  "is_system_generated",
   "col2",
   "set_posting_time",
   "posting_date",
@@ -120,6 +121,16 @@
    "label": "Quality Control Lot",
    "mandatory_depends_on": "eval:doc.purpose=='Quality Control Release'",
    "options": "Quality Control Lot"
+  },
+  {
+   "default": "0",
+   "depends_on": "eval:doc.is_system_generated",
+   "fieldname": "is_system_generated",
+   "fieldtype": "Check",
+   "label": "Is System Generated",
+   "no_copy": 1,
+   "print_hide": 1,
+   "read_only": 1
   },
   {
    "fieldname": "stock_entry_type",
@@ -808,7 +819,7 @@
  "index_web_pages_for_search": 1,
  "is_submittable": 1,
  "links": [],
- "modified": "2026-12-11 11:15:00.000000",
+ "modified": "2026-12-16 12:00:00.000000",
  "modified_by": "Administrator",
  "module": "Stock",
  "name": "Stock Entry",

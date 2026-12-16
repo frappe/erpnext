@@ -16,7 +16,7 @@ import frappe
 from frappe.utils import add_days, flt, getdate, today
 from frappe.utils.nestedset import get_descendants_of
 
-from erpnext.stock.services.quality_trigger_resolution import _ordered_triggers
+from erpnext.stock.services.quality_trigger_resolution import _ordered_triggers, get_row_batch_nos
 from erpnext.stock.services.quality_warehouse import (
 	get_quality_warehouse,
 	is_quality_warehouse,
@@ -30,6 +30,23 @@ def get_retest_trigger(item_code):
 		if trigger.get("trigger_type") == "Periodic Re-test":
 			return trigger
 	return None
+
+
+def is_due_retest_transfer(doc, row):
+	"""Whether a row is the scheduler's transfer of due re-test batches into their store's Quality warehouse."""
+	if doc.doctype != "Stock Entry" or not doc.get("is_system_generated"):
+		return False
+	if doc.purpose != "Material Transfer" or row.t_warehouse != get_quality_warehouse(row.s_warehouse):
+		return False
+	if not get_retest_trigger(row.item_code):
+		return False
+
+	batches = get_row_batch_nos(row)
+	if not batches:
+		return False
+
+	due_filters = {"name": ("in", list(batches)), "next_quality_inspection_date": ("<=", today())}
+	return frappe.db.count("Batch", due_filters) == len(batches)
 
 
 def items_with_retest_triggers():
@@ -121,6 +138,7 @@ def quarantine_batch_for_retest(item_code, batch_no):
 		transfer.purpose = "Material Transfer"
 		transfer.stock_entry_type = "Material Transfer"
 		transfer.company = company
+		transfer.is_system_generated = 1
 		transfer_row = {
 			"item_code": item_code,
 			"qty": qty,
