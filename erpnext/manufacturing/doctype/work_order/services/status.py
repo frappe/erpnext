@@ -81,27 +81,18 @@ class StatusService:
 			fields=["sales_order", "sales_order_item", "qty"],
 			order_by="idx",
 		)
-		if not references:
+		so_items = [ref.sales_order_item for ref in references]
+		# bundle lines are left out, as bundle plan rows are
+		if not references or frappe.db.exists(
+			"Packed Item", {"parenttype": "Sales Order", "parent_detail_docname": ("in", so_items)}
+		):
 			return
 
 		ordered_qty = frappe._dict(
 			frappe.get_all(
 				"Sales Order Item",
-				filters={"name": ("in", [ref.sales_order_item for ref in references])},
+				filters={"name": ("in", so_items)},
 				fields=["name", "stock_qty"],
-				as_list=True,
-			)
-		)
-		# a bundle row is ordered in bundles, its reference in components
-		ordered_qty.update(
-			frappe.get_all(
-				"Packed Item",
-				filters={
-					"parenttype": "Sales Order",
-					"parent_detail_docname": ("in", list(ordered_qty)),
-					"item_code": self.doc.production_item,
-				},
-				fields=["parent_detail_docname", "qty"],
 				as_list=True,
 			)
 		)
