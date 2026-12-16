@@ -153,14 +153,13 @@ def get_loyalty_program_details(
 	return lp_details
 
 
-@frappe.whitelist()
+@frappe.whitelist(allow_website_user=True)
 def get_redeemption_factor(loyalty_program: str | None = None, customer: str | None = None):
-	# both call sites send only `loyalty_program`, so the calling form is the boundary; the customer branch stays guarded
-	if not (frappe.has_permission("Sales Invoice") or frappe.has_permission("POS Invoice")):
-		frappe.throw(_("Not permitted"), frappe.PermissionError)
-
-	if customer:
-		frappe.has_permission("Customer", doc=customer, throw=True)
+	if is_portal_user_of_customer(customer):
+		# the webshop order page asks for the factor of the user's own customer
+		loyalty_program = None
+	else:
+		validate_desk_access(customer)
 
 	customer_loyalty_program = None
 	if not loyalty_program:
@@ -170,6 +169,24 @@ def get_redeemption_factor(loyalty_program: str | None = None, customer: str | N
 		return frappe.db.get_value("Loyalty Program", loyalty_program, "conversion_factor")
 	else:
 		frappe.throw(_("Customer isn't enrolled in any Loyalty Program"))
+
+
+def is_portal_user_of_customer(customer: str | None) -> bool:
+	from erpnext.controllers.website_list_for_contact import get_parents_for_user
+
+	if not customer or "Customer" not in frappe.get_roles():
+		return False
+
+	return customer in get_parents_for_user("Customer")
+
+
+def validate_desk_access(customer: str | None) -> None:
+	# both desk call sites send only `loyalty_program`, so the calling form is the boundary
+	if not (frappe.has_permission("Sales Invoice") or frappe.has_permission("POS Invoice")):
+		frappe.throw(_("Not permitted"), frappe.PermissionError)
+
+	if customer:
+		frappe.has_permission("Customer", doc=customer, throw=True)
 
 
 def validate_loyalty_points(ref_doc, points_to_redeem):
