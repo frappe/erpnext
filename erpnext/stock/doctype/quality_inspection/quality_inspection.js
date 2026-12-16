@@ -3,6 +3,8 @@
 
 frappe.ui.form.on("Quality Inspection", {
 	onload(frm) {
+		// a form opened on a reference already copied its fields from that document
+		frm.__reference_locked = Boolean(frm.doc.reference_type && frm.doc.reference_name);
 		frm.trigger("set_default_company");
 
 		// the blank option exists only so the server can tell "not chosen yet"
@@ -58,10 +60,26 @@ frappe.ui.form.on("Quality Inspection", {
 	refresh: function (frm) {
 		// Ignore cancellation of reference doctype on cancel all.
 		frm.ignore_doctypes_on_cancel_all = [frm.doc.reference_type, "Serial and Batch Bundle"];
+		frm.trigger("toggle_reference_locks");
 		frm.trigger("toggle_batch_and_serial_fields");
 		frm.trigger("toggle_unit_quantity");
 		frm.trigger("add_copy_readings_button");
 		frm.trigger("toggle_status_options");
+	},
+
+	toggle_reference_locks(frm) {
+		const locked = reference_is_locked(frm);
+		for (const fieldname of [
+			"inspection_type",
+			"reference_type",
+			"reference_name",
+			"item_code",
+			"child_row_reference",
+			"batch_no",
+		]) {
+			const read_only = locked || fieldname === "child_row_reference";
+			frm.set_df_property(fieldname, "read_only", read_only ? 1 : 0);
+		}
 	},
 
 	toggle_status_options(frm) {
@@ -220,7 +238,7 @@ frappe.ui.form.on("Quality Inspection", {
 			const is_custody = frm.doc.reference_type === "Goods Inward Note";
 
 			frm.toggle_display("batch_no", cint(r.message?.has_batch_no) && !is_custody);
-			frm.set_df_property("batch_no", "read_only", is_lot ? 1 : 0);
+			frm.set_df_property("batch_no", "read_only", is_lot || reference_is_locked(frm) ? 1 : 0);
 			frm.set_df_property("batch_no", "reqd", 0);
 
 			frm.toggle_display("serial_no", frm.__item_is_serialized && !bundle_decided);
@@ -371,6 +389,12 @@ frappe.ui.form.on("Quality Inspection", {
 		frm.trigger("toggle_unit_quantity");
 	},
 });
+
+function reference_is_locked(frm) {
+	return Boolean(
+		frm.__reference_locked || (!frm.is_new() && frm.doc.reference_type && frm.doc.reference_name)
+	);
+}
 
 frappe.ui.form.on("Quality Inspection Reading Entry", {
 	serial_no(frm, cdt, cdn) {
