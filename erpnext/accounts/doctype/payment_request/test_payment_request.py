@@ -2021,7 +2021,7 @@ class TestPaymentRequest(ERPNextTestSuite):
 
 		self.assertRaisesRegex(
 			frappe.ValidationError,
-			"Only 10 Loyalty Points",
+			"Only 10 Loyalty Points .* can be redeemed. Open Shopping Cart orders hold 30 points",
 			make_payment_request,
 			dt="Sales Order",
 			dn=make_shopping_cart_order(customer).name,
