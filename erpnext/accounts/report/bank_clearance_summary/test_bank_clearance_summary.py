@@ -64,6 +64,15 @@ class TestBankClearanceSummary(ERPNextTestSuite):
 		finally:
 			frappe.set_user("Administrator")
 
+	def test_report_rejects_an_account_the_picker_does_not_offer(self):
+		for account in ("Debtors - _TC", "Bank Accounts - _TC"):
+			with self.subTest(account=account):
+				self.assertRaises(frappe.ValidationError, self.run_report, account=account)
+
+	def test_report_accepts_a_cash_account(self):
+		je = make_journal_entry("Cash - _TC", "Sales - _TC", 1000, submit=True, posting_date="2026-06-01")
+		self.assertIsNotNone(self.find_row(self.run_report(account="Cash - _TC"), je.name))
+
 	def test_date_filter_excludes_out_of_range_entries(self):
 		je = make_journal_entry(BANK_ACCOUNT, "Sales - _TC", 3000, submit=True, posting_date="2026-06-10")
 
