@@ -615,7 +615,6 @@ class TestBundleComponentInspection(ERPNextTestSuite):
 			"Delivery Note",
 			delivery.name,
 			[{"item_code": packed_row.item_code, "child_row_reference": packed_row.name, "qty": 1}],
-			"Outgoing",
 		)
 		accept_inspection(name)
 		self.assertEqual(frappe.db.get_value("Packed Item", packed_row.name, "quality_inspection"), name)

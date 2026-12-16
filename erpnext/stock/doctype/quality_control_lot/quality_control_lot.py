@@ -188,7 +188,6 @@ def make_inspections_for_lots(lots: str) -> list[str]:
 			continue
 
 		inspection = frappe.new_doc("Quality Inspection")
-		inspection.inspection_type = "Incoming"
 		inspection.reference_type = "Quality Control Lot"
 		inspection.reference_name = lot.name
 		inspection.item_code = lot.item_code

@@ -596,7 +596,7 @@ class TestGoodsInwardNote(ERPNextTestSuite):
 		# the dialog offers the undecided remainder; the user inspects a tranche
 		row = note.items[0].as_dict()
 		row["qty"] = 2
-		created = make_quality_inspections(note.company, "Goods Inward Note", note.name, [row], "Incoming")
+		created = make_quality_inspections(note.company, "Goods Inward Note", note.name, [row])
 		inspection = frappe.get_doc("Quality Inspection", created[0])
 		self.assertEqual(inspection.decided_quantity, 2)
 

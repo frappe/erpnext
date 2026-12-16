@@ -1366,9 +1366,7 @@ def check_item_quality_inspection(
 
 
 @frappe.whitelist(methods=["POST"])
-def make_quality_inspections(
-	company: str, doctype: str, docname: str, items: str | list, inspection_type: str
-):
+def make_quality_inspections(company: str, doctype: str, docname: str, items: str | list):
 	from erpnext.stock.services.inspection_plan import get_reference_point
 
 	items = frappe.parse_json(items)
@@ -1405,7 +1403,6 @@ def make_quality_inspections(
 			{
 				"company": company,
 				"doctype": "Quality Inspection",
-				"inspection_type": inspection_type,
 				"inspected_by": frappe.session.user,
 				"reference_type": doctype,
 				"reference_name": docname,
