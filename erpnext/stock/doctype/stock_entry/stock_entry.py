@@ -810,6 +810,7 @@ class StockEntry(StockController, SubcontractingInwardController):
 		# before the negative-stock guard runs in update_stock_ledger().
 		self.update_wo_reservation_for_subcontracting()
 		self.update_stock_ledger()
+		self.validate_future_batch_quantity()
 		# finished good serial / batch nos exist only after the stock ledger is posted
 		set_fg_mapping_on_submit(self)
 		self.make_stock_reserve_for_wip_and_fg()
@@ -832,6 +833,23 @@ class StockEntry(StockController, SubcontractingInwardController):
 			self.set_material_request_transfer_status("Completed")
 
 		super().on_submit_subcontracting_inward()
+
+	def validate_future_batch_quantity(self):
+		"""Block a batch taken out from going negative later, once the target legs are posted."""
+		bundles = frappe.get_all(
+			"Serial and Batch Bundle",
+			filters={
+				"voucher_type": self.doctype,
+				"voucher_no": self.name,
+				"type_of_transaction": "Outward",
+				"has_batch_no": 1,
+				"docstatus": 1,
+				"is_cancelled": 0,
+			},
+			pluck="name",
+		)
+		for bundle in bundles:
+			frappe.get_doc("Serial and Batch Bundle", bundle).validate_future_batch_quantity()
 
 	def before_cancel(self):
 		super().before_cancel()
