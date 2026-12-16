@@ -250,6 +250,8 @@ def get_serial_numbers(lot_name: str):
 		return []
 
 	members = get_lot_serial_members(lot)
+	if not members:
+		return []
 
 	from erpnext.stock.services.quality_release import _union_unit_serials
 
@@ -260,28 +262,30 @@ def get_serial_numbers(lot_name: str):
 		verdicts[serial] = "Rejected"
 
 	serials = []
-	for serial in sorted(members):
-		info = frappe.db.get_value("Serial No", serial, ["warehouse", "batch_no"], as_dict=True)
-		if not info:
-			continue
+	for serial in frappe.get_all(
+		"Serial No",
+		filters={"name": ("in", list(members))},
+		fields=["name", "warehouse", "batch_no"],
+		order_by="name",
+	):
 		# a per-batch lot covers only its own batch's serials
-		if lot.batch_no and info.batch_no and info.batch_no != lot.batch_no:
+		if lot.batch_no and serial.batch_no and serial.batch_no != lot.batch_no:
 			continue
 
-		if info.warehouse == lot.quality_warehouse:
+		if serial.warehouse == lot.quality_warehouse:
 			state = "In Quarantine"
-		elif is_rejected_warehouse(info.warehouse):
+		elif is_rejected_warehouse(serial.warehouse):
 			state = "Rejected Stock"
-		elif info.warehouse:
+		elif serial.warehouse:
 			state = "Released"
 		else:
 			state = "Returned"
 
 		serials.append(
 			{
-				"serial_no": serial,
-				"verdict": verdicts.get(serial),
-				"warehouse": info.warehouse,
+				"serial_no": serial.name,
+				"verdict": verdicts.get(serial.name),
+				"warehouse": serial.warehouse,
 				"state": state,
 			}
 		)
