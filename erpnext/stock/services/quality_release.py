@@ -525,20 +525,9 @@ def get_serials_held_by_lot(lot, serials):
 
 
 def _accepted_serials_awaiting_release(lot):
-	"""The serials a release may move: accepted by a verdict, or — once the lot
-	is fully decided — claimed by no per-unit verdict at all (a verdict-less
-	remainder), and still in the Quality Control warehouse. Never a rejected or
-	undecided serial."""
-	from erpnext.stock.services.quality_quarantine import get_lot_serial_members
-
-	allowed = _union_unit_serials(lot, "Accepted")
-	if lot.undecided_qty() <= 0:
-		# fully decided: serials no per-unit verdict claimed belong to a
-		# verdict-less remainder verdict (partial verdicts of serialized items
-		# must name their units, so nothing here is undecided)
-		allowed |= get_lot_serial_members(lot) - _union_unit_serials(lot, "Rejected")
-
-	return sorted(get_serials_held_by_lot(lot, allowed)) or None
+	"""The accepted serials still in the Quality Control warehouse."""
+	accepted = get_verdict_serials([lot], "Accepted")[lot.name]
+	return sorted(get_serials_held_by_lot(lot, accepted)) or None
 
 
 def _rejected_serials_awaiting_return(lot, outstanding):

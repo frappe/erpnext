@@ -216,19 +216,12 @@ class QualityControlReleaseStockEntry(MaterialTransferStockEntry):
 		serials of a verdict-less remainder of its status once the lot is fully
 		decided — never a serial of the other status or an undecided one.
 		"""
-		from erpnext.stock.services.quality_release import (
-			_accepted_serials_awaiting_release,
-			_union_unit_serials,
-			get_verdict_serials,
-		)
+		from erpnext.stock.services.quality_release import _union_unit_serials, get_verdict_serials
 
 		if not (_union_unit_serials(lot, "Rejected") or _union_unit_serials(lot, "Accepted")):
 			return None
 
-		if status == "Rejected":
-			return get_verdict_serials([lot], "Rejected")[lot.name] or None
-
-		return set(_accepted_serials_awaiting_release(lot) or []) or None
+		return get_verdict_serials([lot], status)[lot.name] or None
 
 	def _validate_row_serials(self, row, lot, allowed_serials, verdict):
 		"""A row moves only serials whose inspection verdict matches its target.
