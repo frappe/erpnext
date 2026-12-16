@@ -239,6 +239,106 @@ ORDER_ITEM_DOCTYPES_BY_RECEIVER = {
 	"Purchase Invoice": "Purchase Order Item",
 	"Subcontracting Receipt": "Subcontracting Order Item",
 }
+# the receiving documents that draw on the same order rows
+RECEIVERS_OF_THE_SAME_ORDER = {
+	"Purchase Receipt": ("Purchase Receipt", "Purchase Invoice"),
+	"Purchase Invoice": ("Purchase Receipt", "Purchase Invoice"),
+	"Subcontracting Receipt": ("Subcontracting Receipt",),
+}
+
+
+def get_custody_key(doc, row):
+	"""The (note, order row) a receiving row draws from."""
+	return (row.get("goods_inward_note"), row.get(ORDER_REFERENCE_FIELDS[doc.doctype][1]))
+
+
+def get_custody_coverage(doc):
+	"""Per (note, order row) a receiving document draws from, in stock units: what
+	it takes, and what the custody verdicts decided that earlier receipts left.
+
+	An earlier receipt uses up verdicts by count: its accepted units accepted
+	verdicts, all its units decided ones.
+	"""
+	if doc.doctype not in ORDER_REFERENCE_FIELDS:
+		return {}
+
+	coverage = {}
+	for row in doc.get("items") or []:
+		if not row.get("goods_inward_note"):
+			continue
+		entry = coverage.setdefault(
+			get_custody_key(doc, row),
+			frappe._dict(
+				item_code=row.get("item_code"),
+				taken=0.0,
+				taken_accepted=0.0,
+				verdict_decided=0.0,
+				verdict_accepted=0.0,
+			),
+		)
+		conversion = flt(row.get("conversion_factor")) or 1
+		entry.taken += (flt(row.get("qty")) + flt(row.get("rejected_qty"))) * conversion
+		entry.taken_accepted += flt(row.get("qty")) * conversion
+	if not coverage:
+		return {}
+
+	_add_custody_verdicts(coverage)
+	_subtract_earlier_receipts(doc, coverage)
+
+	precision = frappe.get_precision("Goods Inward Note Item", "stock_qty")
+	for entry in coverage.values():
+		for field in ("taken", "taken_accepted", "verdict_decided", "verdict_accepted"):
+			entry[field] = flt(entry[field], precision)
+	return coverage
+
+
+def is_decided_in_custody(coverage):
+	"""Every unit taken carries a custody verdict, and none comes in accepted
+	that a verdict did not accept: rejected quantity may take accepted units."""
+	return coverage.taken <= coverage.verdict_decided and coverage.taken_accepted <= coverage.verdict_accepted
+
+
+def _add_custody_verdicts(coverage):
+	note_rows = frappe.get_all(
+		"Goods Inward Note Item",
+		filters={
+			"parent": ("in", list({note for note, _order_item in coverage})),
+			"order_item": ("in", list({order_item for _note, order_item in coverage})),
+			"docstatus": 1,
+		},
+		fields=["name", "parent", "order_item"],
+	)
+	custody = get_custody_split([row.name for row in note_rows])
+	for row in note_rows:
+		entry = coverage.get((row.parent, row.order_item))
+		if entry:
+			entry.verdict_decided += custody[row.name].decided
+			entry.verdict_accepted += custody[row.name].accepted
+
+
+def _subtract_earlier_receipts(doc, coverage):
+	filters = {"goods_inward_note": ("in", list({note for note, _order_item in coverage})), "docstatus": 1}
+	if doc.name:
+		filters["parent"] = ("!=", doc.name)
+
+	for receiver in RECEIVERS_OF_THE_SAME_ORDER[doc.doctype]:
+		order_item_field = ORDER_REFERENCE_FIELDS[receiver][1]
+		for row in frappe.get_all(
+			receiver + " Item",
+			filters=filters,
+			fields=[
+				"goods_inward_note",
+				f"{order_item_field} as order_item",
+				"qty",
+				"rejected_qty",
+				"conversion_factor",
+			],
+		):
+			entry = coverage.get((row.goods_inward_note, row.order_item))
+			if entry:
+				conversion = flt(row.conversion_factor) or 1
+				entry.verdict_decided -= (flt(row.qty) + flt(row.rejected_qty)) * conversion
+				entry.verdict_accepted -= flt(row.qty) * conversion
 
 
 def validate_custody_claims(doc, method=None):
@@ -359,6 +459,7 @@ def update_goods_inward_note_on_receipt(doc, method=None):
 	if method == "before_submit":
 		for (note_name, order_item), qty in drawn.items():
 			_validate_note_capacity(note_name, order_item, qty, caps_on(note_name))
+		_validate_custody_rejections(doc)
 	else:
 		direction = -1 if method == "on_cancel" else +1
 		notes = set()
@@ -403,6 +504,35 @@ def _validate_note_capacity(note_name, order_item, qty, caps=None):
 			).format(capacity, get_link_to_form("Goods Inward Note", note_name)),
 			title=_("More Than In Custody"),
 		)
+
+
+def _validate_custody_rejections(doc):
+	"""Under a Block custody trigger, units the custody verdicts rejected come in
+	as rejected quantity only, as a rejected row-level verdict demands."""
+	for (note_name, order_item), coverage in get_custody_coverage(doc).items():
+		if coverage.taken_accepted <= coverage.verdict_accepted:
+			continue
+		if order_item not in _blocked_order_items(note_name):
+			continue
+		frappe.throw(
+			_(
+				"The custody verdicts on {0} accepted {1} unit(s) of {2} not yet received, but this "
+				"document accepts {3}. Receive the rest as Rejected Quantity."
+			).format(
+				get_link_to_form("Goods Inward Note", note_name),
+				max(coverage.verdict_accepted, 0),
+				get_link_to_form("Item", coverage.item_code),
+				coverage.taken_accepted,
+			),
+			title=_("Custody Verdict Rejected"),
+		)
+
+
+def _blocked_order_items(note_name):
+	from erpnext.stock.services.inspection_plan import make_inspection_plan
+
+	note = frappe.get_doc("Goods Inward Note", note_name)
+	return {point.row.order_item for point in make_inspection_plan(note).for_action("Block")}
 
 
 def _allocate_to_note(note_name, order_item, qty, direction, caps=None):
