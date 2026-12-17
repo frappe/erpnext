@@ -4,7 +4,7 @@ import { Button, Dropdown, TextInput } from "frappe-ui";
 import DeskControl from "../DeskControl.vue";
 import { __ } from "../../lib/api";
 import { MATERIAL_TONES, STORAGE_OPTIONS, SWATCH } from "../../lib/machines";
-import { READ_ONLY } from "../../lib/plant";
+import { READ_ONLY, madeItems } from "../../lib/plant";
 import { num, round } from "../../lib/format";
 
 const props = defineProps({
@@ -17,6 +17,10 @@ const props = defineProps({
 const readOnly = inject(READ_ONLY, ref(false));
 
 const all = computed(() => props.doc.materials);
+const itemFilters = computed(() => {
+	const made = [...madeItems(props.doc)];
+	return made.length ? { is_stock_item: 1, name: ["not in", made] } : { is_stock_item: 1 };
+});
 const packing = computed(() => props.doc.packing_materials);
 const isPacking = computed(() => props.stageNo === props.packingNo);
 const batch = computed(() => num(props.doc.batch_size) || 1);
@@ -180,7 +184,7 @@ function add() {
 					:class="toneOf(row)"
 					:title="isPacking ? '' : __(row.storage || 'Tank')"
 				/>
-				<DeskControl v-model="row.item_code" options="Item" :filters="{ is_stock_item: 1 }" />
+				<DeskControl v-model="row.item_code" options="Item" :filters="itemFilters" />
 				<TextInput
 					:model-value="shown(row, 'qty', qtyOf(row))"
 					type="number"
