@@ -63,7 +63,7 @@ export class DesignIsland {
 
 	get_tables() {
 		return this.is_process
-			? ["operations", "materials", "secondary_items"]
+			? ["materials", "secondary_items"]
 			: ["items", "operations", "secondary_items"];
 	}
 

@@ -1,11 +1,14 @@
 import frappe
-from frappe.utils import cint, flt
+from frappe.utils import cint, flt, strip_html
 
 from erpnext.manufacturing.doctype.bom_creator.operation_plan import OperationPlan
 from erpnext.manufacturing.doctype.work_order.services.plant_run.actions import PlantRun
 from erpnext.manufacturing.doctype.work_order.services.plant_run.state import PlantRunState
 from erpnext.manufacturing.doctype.work_order.work_order import make_work_order
-from erpnext.manufacturing.doctype.workstation_type.workstation_type import get_preset_shapes
+from erpnext.manufacturing.doctype.workstation_type.workstation_type import (
+	PACKING_MACHINE_MODELS,
+	get_preset_shapes,
+)
 
 
 @frappe.whitelist()
@@ -32,7 +35,12 @@ def check_design(doc: str | dict) -> dict:
 		"weight_losses": {
 			operation_id: flt(loss * batch, 3) for operation_id, loss in formula.get_weight_losses().items()
 		},
+		"input_weights": {
+			operation_id: flt(weight * batch, 3)
+			for operation_id, weight in formula.get_input_weights().items()
+		},
 		"inputs": get_stage_inputs(plan, batch),
+		"problems": [strip_html(problem) for problem in plan.get_problems()],
 		"items": get_items(
 			[row.item_code for row in formula.materials] + [row.output_item for row in formula.stages]
 		),
@@ -81,14 +89,15 @@ def get_machine_catalog() -> dict:
 	designed = frappe.get_all(
 		"Workstation Type Shape", filters={"parenttype": "Workstation Type"}, pluck="parent", distinct=True
 	)
-	return {
-		"workstation_types": frappe.get_list(
-			"Workstation Type",
-			or_filters={"machine_model": ("is", "set"), "name": ("in", designed)},
-			fields=["name", "machine_model"],
-			order_by="name",
-		),
-	}
+	types = frappe.get_list(
+		"Workstation Type",
+		or_filters={"machine_model": ("is", "set"), "name": ("in", designed)},
+		fields=["name", "machine_model"],
+		order_by="name",
+	)
+	for row in types:
+		row.is_packing = row.machine_model in PACKING_MACHINE_MODELS
+	return {"workstation_types": types}
 
 
 @frappe.whitelist()

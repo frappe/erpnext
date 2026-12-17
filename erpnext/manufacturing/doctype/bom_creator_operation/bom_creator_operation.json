@@ -7,16 +7,16 @@
  "field_order": [
   "operation_id",
   "bom_node_id",
+  "sequence_id",
   "operation",
   "workstation_type",
-  "time_in_mins",
   "workstation",
-  "sequence_id",
   "column_break_output",
   "output_node_id",
   "output_item",
   "output_quantity",
   "yield_percentage",
+  "time_in_mins",
   "is_subcontracted",
   "service_item"
  ],
@@ -38,10 +38,21 @@
    "show_description_on_click": 1
   },
   {
+   "allow_on_submit": 1,
+   "description": "Operations with the same Sequence ID run at the same time.",
+   "fieldname": "sequence_id",
+   "fieldtype": "Int",
+   "label": "Sequence ID",
+   "non_negative": 1,
+   "show_description_on_click": 1,
+   "in_list_view": 1,
+   "columns": 1
+  },
+  {
    "fieldname": "operation",
    "fieldtype": "Link",
    "in_list_view": 1,
-   "columns": 3,
+   "columns": 2,
    "label": "Operation",
    "options": "Operation",
    "reqd": 1,
@@ -50,20 +61,10 @@
   {
    "fieldname": "workstation_type",
    "fieldtype": "Link",
-   "in_list_view": 1,
-   "columns": 2,
    "label": "Workstation Type",
    "options": "Workstation Type",
-   "allow_on_submit": 1
-  },
-  {
-   "fieldname": "time_in_mins",
-   "fieldtype": "Float",
-   "in_list_view": 1,
-   "columns": 1,
-   "label": "Operation Time (Minutes)",
-   "non_negative": 1,
-   "allow_on_submit": 1
+   "allow_on_submit": 1,
+   "fetch_from": "workstation.workstation_type"
   },
   {
    "fieldname": "column_break_output",
@@ -80,7 +81,7 @@
    "fieldtype": "Link",
    "in_list_view": 1,
    "columns": 2,
-   "label": "Output Item",
+   "label": "Semi-finished Good",
    "options": "Item",
    "allow_on_submit": 1
   },
@@ -97,16 +98,9 @@
    "fieldname": "workstation",
    "fieldtype": "Link",
    "label": "Workstation",
-   "options": "Workstation"
-  },
-  {
-   "allow_on_submit": 1,
-   "description": "Operations with the same Sequence ID run at the same time.",
-   "fieldname": "sequence_id",
-   "fieldtype": "Int",
-   "label": "Sequence ID",
-   "non_negative": 1,
-   "show_description_on_click": 1
+   "options": "Workstation",
+   "in_list_view": 1,
+   "columns": 2
   },
   {
    "allow_on_submit": 1,
@@ -116,7 +110,18 @@
    "fieldtype": "Percent",
    "label": "Yield",
    "non_negative": 1,
-   "show_description_on_click": 1
+   "show_description_on_click": 1,
+   "in_list_view": 1,
+   "columns": 1
+  },
+  {
+   "fieldname": "time_in_mins",
+   "fieldtype": "Float",
+   "in_list_view": 1,
+   "columns": 1,
+   "label": "Time (Minutes)",
+   "non_negative": 1,
+   "allow_on_submit": 1
   },
   {
    "allow_on_submit": 1,
@@ -140,7 +145,7 @@
  ],
  "istable": 1,
  "links": [],
- "modified": "2026-12-09 12:00:00.000000",
+ "modified": "2026-12-17 12:00:00.000000",
  "modified_by": "Administrator",
  "module": "Manufacturing",
  "name": "BOM Creator Operation",

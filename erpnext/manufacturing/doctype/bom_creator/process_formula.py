@@ -162,6 +162,14 @@ class ProcessFormula:
 		flows = self.get_flows(self.get_charged_weights(self.charged_balance_weight))[0]
 		return {operation_id: weight - output for operation_id, (weight, output) in flows.items()}
 
+	def get_input_weights(self) -> dict[int, float]:
+		"""Weight that goes into each process operation, for one unit of the finished good."""
+		if not self.can_compute:
+			return {}
+
+		flows = self.get_flows(self.get_charged_weights(self.charged_balance_weight))[0]
+		return {operation_id: weight for operation_id, (weight, _output) in flows.items()}
+
 	def apply(self):
 		self.set_sequence_ids()
 		self.set_material_uoms()

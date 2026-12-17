@@ -15,6 +15,10 @@ frappe.ui.form.on("BOM Creator", {
 		frm.set_query("raw_material_warehouse", (doc) => ({
 			filters: { company: doc.company, is_group: 0 },
 		}));
+		frm.set_query("workstation", "operations", () => ({ filters: { disabled: 0 } }));
+		frm.set_query("output_item", "operations", (doc) => ({
+			filters: { is_stock_item: 1, name: ["!=", doc.item_code] },
+		}));
 		frm.get_field("design_file").df.options = {
 			restrictions: { allowed_file_types: [".step", ".stp", ".csv"] },
 		};
@@ -383,6 +387,27 @@ frappe.ui.form.on("BOM Creator", {
 		dialog.$body.html(sections.map(([title, rows]) => get_changes_table(title, rows)).join(""));
 		dialog.show();
 	},
+});
+
+const render_design = (frm) => frm.design_view?.render();
+
+frappe.ui.form.on("BOM Creator Operation", {
+	operations_add(frm, cdt, cdn) {
+		if (frm.design_view?.is_process) frm.design_view.operations.add(locals[cdt][cdn]);
+	},
+	operations_remove(frm) {
+		if (frm.design_view?.is_process) frm.design_view.operations.update();
+	},
+	operations_move(frm) {
+		if (frm.design_view?.is_process) frm.design_view.operations.update();
+	},
+	operation: render_design,
+	workstation: render_design,
+	workstation_type: render_design,
+	output_item: render_design,
+	yield_percentage: render_design,
+	time_in_mins: render_design,
+	sequence_id: render_design,
 });
 
 function get_changes_table(title, rows) {
