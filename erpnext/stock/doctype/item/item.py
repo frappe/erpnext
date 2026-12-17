@@ -76,11 +76,19 @@ class Item(Document):
 		from erpnext.stock.doctype.item_supplier.item_supplier import ItemSupplier
 		from erpnext.stock.doctype.item_tax.item_tax import ItemTax
 		from erpnext.stock.doctype.item_variant_attribute.item_variant_attribute import ItemVariantAttribute
+		from erpnext.stock.doctype.periodic_quality_check_summary.periodic_quality_check_summary import (
+			PeriodicQualityCheckSummary,
+		)
+		from erpnext.stock.doctype.quality_trigger_summary.quality_trigger_summary import (
+			QualityTriggerSummary,
+		)
 		from erpnext.stock.doctype.uom_conversion_detail.uom_conversion_detail import UOMConversionDetail
 
 		allow_alternative_item: DF.Check
 		allow_negative_stock: DF.Check
 		allowed_companies: DF.TableMultiSelect[CompanyRestriction]
+		applicable_periodic_checks: DF.Table[PeriodicQualityCheckSummary]
+		applicable_quality_triggers: DF.Table[QualityTriggerSummary]
 		asset_category: DF.Link | None
 		asset_naming_series: DF.Literal[None]
 		attributes: DF.Table[ItemVariantAttribute]
@@ -112,8 +120,6 @@ class Item(Document):
 		has_variants: DF.Check
 		image: DF.AttachImage | None
 		include_item_in_manufacturing: DF.Check
-		inspection_required_before_delivery: DF.Check
-		inspection_required_before_purchase: DF.Check
 		is_customer_provided_item: DF.Check
 		is_fixed_asset: DF.Check
 		is_grouped_asset: DF.Check
@@ -137,7 +143,6 @@ class Item(Document):
 		over_delivery_receipt_allowance: DF.Float
 		purchase_tax_withholding_category: DF.Link | None
 		purchase_uom: DF.Link | None
-		quality_inspection_template: DF.Link | None
 		reorder_levels: DF.Table[ItemReorder]
 		restrict_to_companies: DF.Check
 		retain_sample: DF.Check
@@ -162,6 +167,18 @@ class Item(Document):
 		weight_per_unit: DF.Float
 		weight_uom: DF.Link | None
 	# end: auto-generated types
+
+	@property
+	def applicable_quality_triggers(self):
+		from erpnext.stock.services.quality_item_panel import applicable_quality_triggers
+
+		return applicable_quality_triggers("Item", None if self.is_new() else self.name)
+
+	@property
+	def applicable_periodic_checks(self):
+		from erpnext.stock.services.quality_item_panel import applicable_periodic_checks
+
+		return applicable_periodic_checks("Item", None if self.is_new() else self.name)
 
 	def onload(self):
 		self.set_onload("stock_exists", self.stock_ledger_created())

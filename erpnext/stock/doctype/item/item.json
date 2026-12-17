@@ -138,10 +138,8 @@
   "column_break_vipt",
   "customer_code",
   "quality_tab",
-  "inspection_required_before_purchase",
-  "inspection_required_before_delivery",
-  "column_break_pxjh",
-  "quality_inspection_template",
+  "applicable_quality_triggers",
+  "applicable_periodic_checks",
   "pricing_tab",
   "item_prices_column",
   "prices_html",
@@ -622,7 +620,7 @@
    "oldfieldtype": "Currency"
   },
   {
-   "description": "Minimum stock level to maintain as a buffer. Used to calculate recommended reorder level: Reorder Level = Safety Stock + (Average Daily Consumption \u00d7 Lead Time).",
+   "description": "Minimum stock level to maintain as a buffer. Used to calculate recommended reorder level: Reorder Level = Safety Stock + (Average Daily Consumption × Lead Time).",
    "fieldname": "safety_stock",
    "fieldtype": "Float",
    "label": "Safety Stock",
@@ -803,29 +801,29 @@
    "options": "Item Tax"
   },
   {
-   "default": "0",
-   "description": "A quality inspection must be completed before generating a Purchase Receipt for this item.",
-   "fieldname": "inspection_required_before_purchase",
-   "fieldtype": "Check",
-   "label": "Inspection Required before Purchase",
-   "oldfieldname": "inspection_required",
-   "oldfieldtype": "Select",
-   "show_description_on_click": 1
+   "fieldname": "applicable_quality_triggers",
+   "fieldtype": "Table",
+   "label": "Quality Triggers",
+   "options": "Quality Trigger Summary",
+   "is_virtual": 1,
+   "cannot_add_rows": 1,
+   "cannot_delete_rows": 1,
+   "read_only": 1,
+   "print_hide": 1,
+   "description": "Most specific first. The first trigger that matches a movement decides it."
   },
   {
-   "default": "0",
-   "description": "A quality inspection must be completed before generating a Delivery Note for this item.",
-   "fieldname": "inspection_required_before_delivery",
-   "fieldtype": "Check",
-   "label": "Inspection Required before Delivery",
-   "show_description_on_click": 1
-  },
-  {
-   "fieldname": "quality_inspection_template",
-   "fieldtype": "Link",
-   "label": "Quality Inspection Template",
-   "options": "Quality Inspection Template",
-   "print_hide": 1
+   "fieldname": "applicable_periodic_checks",
+   "fieldtype": "Table",
+   "label": "Periodic Quality Checks",
+   "options": "Periodic Quality Check Summary",
+   "is_virtual": 1,
+   "cannot_add_rows": 1,
+   "cannot_delete_rows": 1,
+   "read_only": 1,
+   "print_hide": 1,
+   "description": "Only one enabled check applies: the most specific one.",
+   "depends_on": "eval:doc.has_batch_no"
   },
   {
    "collapsible": 1,
@@ -1039,10 +1037,6 @@
    "fieldtype": "Column Break"
   },
   {
-   "fieldname": "column_break_pxjh",
-   "fieldtype": "Column Break"
-  },
-  {
    "fieldname": "section_break_xili",
    "fieldtype": "Section Break"
   },
@@ -1140,7 +1134,7 @@
  "image_field": "image",
  "links": [],
  "make_attachments_public": 1,
- "modified": "2026-12-11 19:50:00.000000",
+ "modified": "2026-12-16 18:00:00.000000",
  "modified_by": "Administrator",
  "module": "Stock",
  "name": "Item",

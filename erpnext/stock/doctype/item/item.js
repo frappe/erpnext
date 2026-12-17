@@ -77,6 +77,7 @@ frappe.ui.form.on("Item", {
 		frm.set_query("allowed_companies", () => ({
 			query: "erpnext.stock.doctype.company_restriction.company_restriction.company_query",
 		}));
+
 		frm.add_fetch("attribute", "numeric_values", "numeric_values");
 		frm.add_fetch("attribute", "from_range", "from_range");
 		frm.add_fetch("attribute", "to_range", "to_range");
@@ -182,6 +183,8 @@ frappe.ui.form.on("Item", {
 		}
 
 		frm.toggle_display("disabled", true);
+
+		erpnext.utils.add_quality_check_buttons(frm);
 
 		if (frm.doc.is_stock_item) {
 			frm.add_custom_button(
@@ -1694,3 +1697,5 @@ function open_form(frm, doctype, child_doctype, parentfield) {
 		]);
 	});
 }
+
+frappe.ui.form.on("Item", erpnext.utils.quality_table_events());

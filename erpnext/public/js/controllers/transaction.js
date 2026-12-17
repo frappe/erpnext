@@ -1,39 +1,6 @@
 // Copyright (c) 2015, Frappe Technologies Pvt. Ltd. and Contributors
 // License: GNU General Public License v3. See license.txt
 
-// Keep these in sync with QI_INCOMING_PURPOSES / QI_OUTGOING_PURPOSES /
-// stock_entry_row_requires_inspection in stock/services/quality_inspection_service.py.
-erpnext.stock = erpnext.stock || {};
-erpnext.stock.qi_incoming_purposes = [
-	"Material Receipt",
-	"Repack",
-	"Receive from Customer",
-	"Subcontracting Return",
-];
-erpnext.stock.qi_outgoing_purposes = [
-	"Material Issue",
-	"Material Transfer",
-	"Material Transfer for Manufacture",
-	"Send to Subcontractor",
-	"Subcontracting Delivery",
-	"Disassemble",
-];
-erpnext.stock.secondary_item_purposes = ["Manufacture", "Repack", "Disassemble"];
-erpnext.stock.is_incoming_qi_purpose = (purpose) =>
-	purpose === "Manufacture" || erpnext.stock.qi_incoming_purposes.includes(purpose);
-erpnext.stock.row_requires_quality_inspection = (purpose, row) => {
-	if (
-		erpnext.stock.secondary_item_purposes.includes(purpose) &&
-		(row.secondary_item_type || row.valuation_type)
-	)
-		return false;
-	if (purpose === "Manufacture") return !!row.is_finished_item;
-	if (erpnext.stock.qi_incoming_purposes.includes(purpose)) return !!row.t_warehouse;
-	if (erpnext.stock.qi_outgoing_purposes.includes(purpose))
-		return !!row.s_warehouse && row.s_warehouse !== row.t_warehouse;
-	return false;
-};
-
 erpnext.TransactionController = class TransactionController extends erpnext.taxes_and_totals {
 	setup() {
 		super.setup();
@@ -459,7 +426,7 @@ erpnext.TransactionController = class TransactionController extends erpnext.taxe
 		const me = this;
 		if (
 			!this.frm.is_new() &&
-			(this.frm.doc.docstatus === 0 || this.frm.doc.__onload?.allow_to_make_qc_after_submission) &&
+			this.frm.doc.docstatus === 0 &&
 			frappe.model.can_create("Quality Inspection") &&
 			show_qc_button
 		) {
@@ -472,19 +439,20 @@ erpnext.TransactionController = class TransactionController extends erpnext.taxe
 			);
 		}
 
-		const inspection_type = this.quality_inspection_type();
+		if (this.frm.doc.docstatus === 1 && frappe.model.can_create("Quality Inspection")) {
+			erpnext.utils.add_quality_control_lot_buttons(this.frm);
+		}
 
 		let quality_inspection_field = this.frm.get_docfield("items", "quality_inspection");
 		quality_inspection_field.get_route_options_for_new_doc = function (row) {
 			if (me.frm.is_new()) return {};
 			return {
-				inspection_type: inspection_type,
 				reference_type: me.frm.doc.doctype,
 				reference_name: me.frm.doc.name,
 				child_row_reference: row.doc.name,
 				item_code: row.doc.item_code,
 				description: row.doc.description,
-				item_serial_no: row.doc.serial_no ? row.doc.serial_no.split("\n")[0] : null,
+				serial_no: row.doc.serial_no,
 				batch_no: row.doc.batch_no,
 			};
 		};
@@ -494,7 +462,6 @@ erpnext.TransactionController = class TransactionController extends erpnext.taxe
 			return {
 				filters: {
 					docstatus: ["<", 2],
-					inspection_type: inspection_type,
 					reference_name: doc.name,
 					item_code: d.item_code,
 					child_row_reference: d.name,
@@ -3099,6 +3066,12 @@ erpnext.TransactionController = class TransactionController extends erpnext.taxe
 	}
 
 	make_quality_inspection() {
+		// the inspection points are read from the saved document
+		if (this.frm.is_dirty()) {
+			this.frm.save().then(() => this.make_quality_inspection());
+			return;
+		}
+
 		let data = [];
 		const fields = [
 			{
@@ -3118,53 +3091,75 @@ erpnext.TransactionController = class TransactionController extends erpnext.taxe
 						hidden: true,
 					},
 					{
-						fieldtype: "Read Only",
+						fieldtype: "Data",
 						fieldname: "item_code",
 						label: __("Item Code"),
 						in_list_view: true,
+						read_only: true,
+						columns: 3,
 					},
 					{
-						fieldtype: "Read Only",
+						fieldtype: "Data",
 						fieldname: "item_name",
 						label: __("Item Name"),
 						in_list_view: true,
+						read_only: true,
+						columns: 4,
+					},
+					{
+						fieldtype: "Data",
+						fieldname: "note",
+						label: __("Note"),
+						in_list_view: this.frm.doc.doctype !== "Goods Inward Note",
+						hidden: this.frm.doc.doctype === "Goods Inward Note",
+						read_only: true,
+						columns: 3,
 					},
 					{
 						fieldtype: "Float",
 						fieldname: "qty",
-						label: __("Accepted Quantity"),
-						in_list_view: true,
-						read_only: true,
+						label: __("Qty to Inspect"),
+						// custody rows may be decided in tranches: on a Goods
+						// Inward Note the quantity is the user's to choose,
+						// prefilled with the undecided remainder
+						in_list_view: this.frm.doc.doctype === "Goods Inward Note",
+						hidden: this.frm.doc.doctype !== "Goods Inward Note",
 					},
 					{
 						fieldtype: "Float",
+						fieldname: "remaining_qty",
+						hidden: true,
+					},
+					// the rest rides along unseen — sample sizes are reviewed
+					// on the draft inspections themselves
+					{
+						fieldtype: "Float",
 						fieldname: "sample_size",
-						label: __("Sample Size"),
-						reqd: true,
-						in_list_view: true,
+						hidden: true,
+					},
+					{
+						fieldtype: "Data",
+						fieldname: "inspection_basis",
+						hidden: true,
 					},
 					{
 						fieldtype: "Data",
 						fieldname: "description",
-						label: __("Description"),
 						hidden: true,
 					},
 					{
 						fieldtype: "Data",
 						fieldname: "serial_no",
-						label: __("Serial No"),
 						hidden: true,
 					},
 					{
 						fieldtype: "Data",
 						fieldname: "batch_no",
-						label: __("Batch No"),
 						hidden: true,
 					},
 					{
 						fieldtype: "Data",
 						fieldname: "child_row_reference",
-						label: __("Child Row Reference"),
 						hidden: true,
 					},
 				],
@@ -3172,13 +3167,50 @@ erpnext.TransactionController = class TransactionController extends erpnext.taxe
 		];
 
 		const me = this;
-		const inspection_type = this.quality_inspection_type();
 		const dialog = new frappe.ui.Dialog({
 			title: __("Select Items for Quality Inspection"),
-			size: "extra-large",
+			size: "large",
 			fields: fields,
-			primary_action: function (data) {
-				const selected_data = data.items.filter((item) => item?.__checked == 1);
+			primary_action: function () {
+				const data = dialog.get_values();
+				const selected_data = (data.items || []).filter((item) => item?.__checked == 1);
+				if (!selected_data.length) {
+					frappe.msgprint({
+						message: __("Select at least one item to inspect."),
+						title: __("No Items Selected"),
+						indicator: "red",
+					});
+					return;
+				}
+				if (me.frm.doc.doctype === "Goods Inward Note") {
+					for (const item of selected_data) {
+						if (flt(item.qty) <= 0) {
+							frappe.msgprint({
+								message: __("{0}: Qty to Inspect must be greater than zero.", [
+									frappe.utils.escape_html(item.item_code),
+								]),
+								title: __("Invalid Quantity"),
+								indicator: "red",
+							});
+							return;
+						}
+						if (flt(item.qty) > flt(item.remaining_qty)) {
+							frappe.msgprint({
+								message: __(
+									"{0}: Qty to Inspect ({1}) exceeds the undecided quantity ({2}).",
+									[
+										frappe.utils.escape_html(item.item_code),
+										flt(item.qty),
+										flt(item.remaining_qty),
+									]
+								),
+								title: __("Invalid Quantity"),
+								indicator: "red",
+							});
+							return;
+						}
+					}
+				}
 				frappe.call({
 					method: "erpnext.controllers.stock_controller.make_quality_inspections",
 					args: {
@@ -3186,7 +3218,6 @@ erpnext.TransactionController = class TransactionController extends erpnext.taxe
 						doctype: me.frm.doc.doctype,
 						docname: me.frm.doc.name,
 						items: selected_data,
-						inspection_type: inspection_type,
 					},
 					freeze: true,
 					callback: function (r) {
@@ -3214,38 +3245,34 @@ erpnext.TransactionController = class TransactionController extends erpnext.taxe
 			args: {
 				doctype: this.frm.doc.doctype,
 				docstatus: this.frm.doc.docstatus,
-				items: this.frm.doc.items,
+				// a Product Bundle's components are inspected on their packed rows
+				items: [...this.frm.doc.items, ...(this.frm.doc.packed_items || [])],
+				docname: this.frm.doc.name,
 			},
 			freeze: true,
 			callback: function (r) {
-				if (r.message.length == 0) {
-					let type = inspection_type === "Incoming" ? "Purchase" : "Delivery";
-					let fieldname =
-						inspection_type === "Incoming"
-							? "Inspection Required before Purchase"
-							: "Inspection Required before Delivery";
-
-					frappe.msgprint({
-						title: __("Quality Inspection Not Configured"),
-						message: __(`Enable <b>{0}</b> on the Item master to proceed with {1} inspection.`, [
-							fieldname,
-							type,
-						]),
-					});
-					return;
-				}
-
-				r.message.forEach((item) => {
-					if (me.has_inspection_required(item)) {
+				(r.message || []).forEach((item) => {
+					if (!item.quality_inspection) {
 						let dialog_items = dialog.fields_dict.items;
 						dialog_items.df.data.push({
+							// rows the triggers demand start checked; the rest can be
+							// ticked for an ad-hoc inspection
+							__checked: item.inspection_required ? 1 : 0,
 							item_code: item.item_code,
 							item_name: item.item_name,
+							note: item.inspected_on_lot
+								? __("Inspected on its lot after submit")
+								: item.parent_item
+								? __("Component of {0}", [frappe.utils.escape_html(item.parent_item)])
+								: "",
 							qty: item.qty,
+							remaining_qty: item.qty,
 							description: item.description,
 							serial_no: item.serial_no,
 							batch_no: item.batch_no,
-							sample_size: item.sample_quantity,
+							sample_size:
+								item.inspection_basis === "Each Quantity" ? null : item.sample_quantity,
+							inspection_basis: item.inspection_basis,
 							child_row_reference: item.name,
 						});
 						dialog_items.grid.refresh();
@@ -3262,25 +3289,6 @@ erpnext.TransactionController = class TransactionController extends erpnext.taxe
 				}
 			},
 		});
-	}
-
-	quality_inspection_type() {
-		const incoming_doctypes = ["Purchase Receipt", "Purchase Invoice", "Subcontracting Receipt"];
-		const is_incoming =
-			incoming_doctypes.includes(this.frm.doc.doctype) ||
-			(this.frm.doc.doctype === "Stock Entry" &&
-				erpnext.stock.is_incoming_qi_purpose(this.frm.doc.purpose));
-		return is_incoming ? "Incoming" : "Outgoing";
-	}
-
-	has_inspection_required(item) {
-		if (item.quality_inspection) {
-			return false;
-		}
-		if (this.frm.doc.doctype !== "Stock Entry") {
-			return true;
-		}
-		return erpnext.stock.row_requires_quality_inspection(this.frm.doc.purpose, item);
 	}
 
 	get_method_for_payment() {

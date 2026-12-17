@@ -1,0 +1,228 @@
+{
+ "actions": [],
+ "allow_bulk_edit": 1,
+ "allow_rename": 1,
+ "autoname": "format:QT-{#####}",
+ "creation": "2026-12-11 15:21:51.555857",
+ "doctype": "DocType",
+ "editable_grid": 1,
+ "engine": "InnoDB",
+ "field_order": [
+  "title",
+  "enabled",
+  "apply_on_section",
+  "apply_on",
+  "item_code",
+  "item_group",
+  "inspection_section",
+  "inspection_template",
+  "inspection_basis",
+  "sample_size",
+  "column_break_inspection",
+  "sample_size_is_percentage",
+  "events_section",
+  "events",
+  "only_when_section",
+  "warehouses",
+  "suppliers",
+  "column_break_only_when",
+  "customers",
+  "transfer_type",
+  "advanced_section",
+  "condition"
+ ],
+ "fields": [
+  {
+   "fieldname": "title",
+   "fieldtype": "Data",
+   "in_list_view": 1,
+   "label": "Title"
+  },
+  {
+   "default": "1",
+   "fieldname": "enabled",
+   "fieldtype": "Check",
+   "label": "Enabled"
+  },
+  {
+   "fieldname": "apply_on_section",
+   "fieldtype": "Section Break",
+   "label": "Apply On"
+  },
+  {
+   "default": "Item",
+   "fieldname": "apply_on",
+   "fieldtype": "Select",
+   "in_list_view": 1,
+   "in_standard_filter": 1,
+   "label": "Apply On",
+   "options": "Item\nItem Group",
+   "reqd": 1
+  },
+  {
+   "depends_on": "eval:doc.apply_on == 'Item'",
+   "fieldname": "item_code",
+   "fieldtype": "Link",
+   "in_list_view": 1,
+   "in_standard_filter": 1,
+   "label": "Item",
+   "mandatory_depends_on": "eval:doc.apply_on == 'Item'",
+   "options": "Item"
+  },
+  {
+   "depends_on": "eval:doc.apply_on == 'Item Group'",
+   "fieldname": "item_group",
+   "fieldtype": "Link",
+   "in_list_view": 1,
+   "in_standard_filter": 1,
+   "label": "Item Group",
+   "mandatory_depends_on": "eval:doc.apply_on == 'Item Group'",
+   "options": "Item Group"
+  },
+  {
+   "fieldname": "inspection_section",
+   "fieldtype": "Section Break",
+   "label": "Inspection"
+  },
+  {
+   "fieldname": "inspection_template",
+   "fieldtype": "Link",
+   "label": "Inspection Template",
+   "options": "Quality Inspection Template"
+  },
+  {
+   "default": "Sample",
+   "fieldname": "inspection_basis",
+   "fieldtype": "Select",
+   "label": "Inspection Basis",
+   "options": "Sample\nEach Quantity",
+   "reqd": 1
+  },
+  {
+   "depends_on": "eval:doc.inspection_basis == 'Sample'",
+   "fieldname": "sample_size",
+   "fieldtype": "Float",
+   "label": "Sample Size"
+  },
+  {
+   "fieldname": "column_break_inspection",
+   "fieldtype": "Column Break"
+  },
+  {
+   "default": "0",
+   "depends_on": "eval:doc.inspection_basis == 'Sample'",
+   "fieldname": "sample_size_is_percentage",
+   "fieldtype": "Check",
+   "label": "Sample Size is Percentage"
+  },
+  {
+   "fieldname": "events_section",
+   "fieldtype": "Section Break",
+   "label": "Inspect On"
+  },
+  {
+   "fieldname": "events",
+   "fieldtype": "Table",
+   "label": "Inspect On",
+   "options": "Quality Trigger Event",
+   "reqd": 1
+  },
+  {
+   "description": "Blank = no filter.",
+   "fieldname": "only_when_section",
+   "fieldtype": "Section Break",
+   "label": "Only When"
+  },
+  {
+   "description": "Target on Inbound, source on Outbound. Blank = every warehouse.",
+   "fieldname": "warehouses",
+   "fieldtype": "Table MultiSelect",
+   "label": "Warehouses",
+   "options": "Quality Trigger Warehouse"
+  },
+  {
+   "description": "Checked on buying events only. Blank = every supplier.",
+   "fieldname": "suppliers",
+   "fieldtype": "Table MultiSelect",
+   "label": "Suppliers",
+   "options": "Quality Trigger Supplier"
+  },
+  {
+   "fieldname": "column_break_only_when",
+   "fieldtype": "Column Break"
+  },
+  {
+   "description": "Checked on selling events only. Blank = every customer.",
+   "fieldname": "customers",
+   "fieldtype": "Table MultiSelect",
+   "label": "Customers",
+   "options": "Quality Trigger Customer"
+  },
+  {
+   "description": "Checked on PR, PI, DN and SI only. Blank = both.",
+   "fieldname": "transfer_type",
+   "fieldtype": "Select",
+   "label": "Transfer Type",
+   "options": "\nExternal\nInternal Transfer"
+  },
+  {
+   "collapsible": 1,
+   "fieldname": "advanced_section",
+   "fieldtype": "Section Break",
+   "label": "Advanced"
+  },
+  {
+   "description": "Python expression on the transaction: doc and row are in scope.",
+   "fieldname": "condition",
+   "fieldtype": "Code",
+   "label": "Condition",
+   "options": "Python"
+  }
+ ],
+ "grid_page_length": 50,
+ "link_display_mode": "Search",
+ "links": [],
+ "modified": "2026-12-16 18:00:00.000000",
+ "modified_by": "Administrator",
+ "module": "Stock",
+ "name": "Quality Trigger",
+ "naming_rule": "Expression (old style)",
+ "owner": "Administrator",
+ "permissions": [
+  {
+   "create": 1,
+   "delete": 1,
+   "email": 1,
+   "export": 1,
+   "print": 1,
+   "read": 1,
+   "report": 1,
+   "role": "Stock Manager",
+   "share": 1,
+   "write": 1
+  },
+  {
+   "create": 1,
+   "delete": 1,
+   "email": 1,
+   "export": 1,
+   "print": 1,
+   "read": 1,
+   "report": 1,
+   "role": "Quality Manager",
+   "share": 1,
+   "write": 1
+  },
+  {
+   "read": 1,
+   "role": "Stock User"
+  }
+ ],
+ "row_format": "Dynamic",
+ "rows_threshold_for_grid_search": 20,
+ "search_fields": "title,item_code,item_group",
+ "sort_field": "modified",
+ "sort_order": "DESC",
+ "states": [],
+ "track_changes": 1
+}

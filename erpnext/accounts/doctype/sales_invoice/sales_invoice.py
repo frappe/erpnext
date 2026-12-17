@@ -197,6 +197,15 @@ class SalesInvoice(SellingController):
 		pos_profile: DF.Link | None
 		posting_date: DF.Date
 		posting_time: DF.Time | None
+		quality_status: DF.Literal[
+			"",
+			"Under Inspection",
+			"Awaiting Release",
+			"Partially Released",
+			"Released",
+			"Rejected",
+			"Inspection Completed",
+		]
 		price_list_currency: DF.Link
 		pricing_rules: DF.Table[PricingRuleDetail]
 		project: DF.Link | None
@@ -452,6 +461,7 @@ class SalesInvoice(SellingController):
 		POSService(self).set_account_for_mode_of_payment()
 
 	def before_submit(self):
+		super().before_submit()
 		self.add_remarks()
 		if self.is_return:
 			validate_credit_of_returns(self)
@@ -552,6 +562,8 @@ class SalesInvoice(SellingController):
 				frappe.get_doc(self.doctype, self.return_against).set_status(update=True)
 			self.refresh_subscription_status()
 
+		self.process_quality_control()
+
 	def before_cancel(self):
 		validate_deferred_revenue_return_cancellation(self)
 		POSService(self).check_if_created_using_pos_and_pos_closing_entry_generated()
@@ -562,6 +574,7 @@ class SalesInvoice(SellingController):
 		TimesheetBillingService(self).update_time_sheet(
 			self.return_against if (self.is_return and self.return_against) else None
 		)
+		self.validate_quality_control_cancel()
 
 	def on_cancel(self):
 		check_if_return_invoice_linked_with_payment_entry(self)
@@ -646,6 +659,7 @@ class SalesInvoice(SellingController):
 			frappe.get_doc(self.doctype, self.return_against).set_status(update=True)
 
 		self.refresh_subscription_status()
+		self.cancel_quality_control()
 
 	def update_status_updater_args(self):
 		if not cint(self.update_stock):

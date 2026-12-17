@@ -8,10 +8,6 @@
  "is_standard": 1,
  "mappings": [
   {
-   "setting_field": "allow_to_make_quality_inspection_after_purchase_or_delivery",
-   "settings_doctype": "Stock Settings"
-  },
-  {
    "setting_field": "pr_required",
    "settings_doctype": "Buying Settings"
   },
@@ -72,7 +68,7 @@
    "settings_doctype": "Accounts Settings"
   }
  ],
- "modified": "2026-07-20 15:56:46.025286",
+ "modified": "2026-12-16 12:00:00.000000",
  "modified_by": "Administrator",
  "module": "Accounts",
  "name": "Purchase Invoice - Accounts",

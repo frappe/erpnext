@@ -68,6 +68,7 @@
   "rm_supp_cost",
   "warehouse_section",
   "warehouse",
+  "quarantined_from_warehouse",
   "add_serial_batch_bundle",
   "serial_and_batch_bundle",
   "use_serial_batch_fields",
@@ -110,6 +111,7 @@
   "col_break6",
   "purchase_order",
   "po_detail",
+  "goods_inward_note",
   "purchase_receipt",
   "pr_detail",
   "sales_invoice_item",
@@ -448,6 +450,17 @@
    "print_hide": 1
   },
   {
+   "depends_on": "quarantined_from_warehouse",
+   "description": "The warehouse entered on this row. A Quarantine trigger moved the stock from it into its Quality Control Warehouse.",
+   "fieldname": "quarantined_from_warehouse",
+   "fieldtype": "Link",
+   "label": "Quarantined From Warehouse",
+   "no_copy": 1,
+   "options": "Warehouse",
+   "print_hide": 1,
+   "read_only": 1
+  },
+  {
    "fieldname": "rejected_warehouse",
    "fieldtype": "Link",
    "ignore_user_permissions": 1,
@@ -461,7 +474,8 @@
    "label": "Quality Inspection",
    "no_copy": 1,
    "options": "Quality Inspection",
-   "print_hide": 1
+   "print_hide": 1,
+   "read_only": 1
   },
   {
    "fieldname": "batch_no",
@@ -692,6 +706,17 @@
    "no_copy": 1,
    "oldfieldname": "po_detail",
    "oldfieldtype": "Data",
+   "print_hide": 1,
+   "read_only": 1,
+   "search_index": 1
+  },
+  {
+   "description": "The custody note this row receives against.",
+   "fieldname": "goods_inward_note",
+   "fieldtype": "Link",
+   "label": "Goods Inward Note",
+   "no_copy": 1,
+   "options": "Goods Inward Note",
    "print_hide": 1,
    "read_only": 1,
    "search_index": 1
@@ -1046,7 +1071,7 @@
  "idx": 1,
  "istable": 1,
  "links": [],
- "modified": "2026-11-16 18:00:00.000000",
+ "modified": "2026-12-16 12:00:00.000000",
  "modified_by": "Administrator",
  "module": "Accounts",
  "name": "Purchase Invoice Item",

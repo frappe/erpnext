@@ -134,14 +134,6 @@ class BuyingController(SubcontractingController):
 			frappe.db.get_single_value("Buying Settings", "backflush_raw_materials_of_subcontract_based_on"),
 		)
 
-		if self.docstatus == 1 and self.doctype in ["Purchase Receipt", "Purchase Invoice"]:
-			self.set_onload(
-				"allow_to_make_qc_after_submission",
-				frappe.get_single_value(
-					"Stock Settings", "allow_to_make_quality_inspection_after_purchase_or_delivery"
-				),
-			)
-
 		if self.docstatus.is_draft() and self.get("company") and not self.get("terms"):
 			if not self.get("tc_name"):
 				self.tc_name = frappe.get_value("Company", self.company, "default_buying_terms")

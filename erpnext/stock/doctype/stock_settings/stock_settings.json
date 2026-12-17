@@ -39,6 +39,10 @@
   "internal_transfer_rules_section",
   "allow_internal_transfer_at_arms_length_price",
   "validate_material_transfer_warehouses",
+  "quality_inspection_section",
+  "pending_quality_inspection_reminder_days",
+  "column_break_vhic",
+  "disable_automatic_quality_control_release",
   "serial_and_batch_item_settings_tab",
   "enable_serial_and_batch_no_for_item",
   "section_break_7",
@@ -68,11 +72,6 @@
   "auto_reserve_stock_for_sales_order_on_purchase",
   "serial_and_batch_reservation_section",
   "auto_reserve_serial_and_batch",
-  "quality_tab",
-  "quality_inspection_settings_section",
-  "allow_to_make_quality_inspection_after_purchase_or_delivery",
-  "action_if_quality_inspection_is_rejected",
-  "action_if_quality_inspection_is_not_submitted",
   "stock_planning_tab",
   "auto_material_request",
   "auto_indent",
@@ -129,13 +128,6 @@
    "fieldtype": "Float",
    "label": "Over Delivery/Receipt Allowance (%)",
    "non_negative": 1
-  },
-  {
-   "default": "Stop",
-   "fieldname": "action_if_quality_inspection_is_not_submitted",
-   "fieldtype": "Select",
-   "label": "Action if Quality Inspection is not submitted",
-   "options": "Stop\nWarn"
   },
   {
    "default": "1",
@@ -262,17 +254,6 @@
    "fieldname": "section_break_9",
    "fieldtype": "Section Break",
    "label": "Quantity Tolerance"
-  },
-  {
-   "fieldname": "quality_inspection_settings_section",
-   "fieldtype": "Section Break"
-  },
-  {
-   "default": "Stop",
-   "fieldname": "action_if_quality_inspection_is_rejected",
-   "fieldtype": "Select",
-   "label": "Action if Quality Inspection is rejected",
-   "options": "Stop\nWarn"
   },
   {
    "description": "The percentage you are allowed to transfer more against the quantity ordered. For example, if you have ordered 100 units, and your Allowance is 10%, then you are allowed transfer 110 units.",
@@ -479,17 +460,6 @@
    "label": "Allow UOM with conversion rate defined in Item"
   },
   {
-   "fieldname": "quality_tab",
-   "fieldtype": "Tab Break",
-   "label": "Quality"
-  },
-  {
-   "default": "0",
-   "fieldname": "allow_to_make_quality_inspection_after_purchase_or_delivery",
-   "fieldtype": "Check",
-   "label": "Allow to make Quality Inspection after Purchase / Delivery"
-  },
-  {
    "default": "Rate",
    "depends_on": "eval: doc.auto_insert_price_list_rate_if_missing",
    "fieldname": "update_price_list_based_on",
@@ -592,6 +562,29 @@
    "label": "Use Inline Serial / Batch Editor"
   },
   {
+   "fieldname": "quality_inspection_section",
+   "fieldtype": "Section Break",
+   "label": "Quality Inspection"
+  },
+  {
+   "default": "0",
+   "description": "Notify Quality Managers about Quality Control Lots awaiting inspection for longer than this many days. Zero disables the reminder.",
+   "fieldname": "pending_quality_inspection_reminder_days",
+   "fieldtype": "Int",
+   "label": "Pending Quality Inspection Reminder Days"
+  },
+  {
+   "default": "0",
+   "description": "Accepted stock then stays on its lot (Awaiting Release) until a Quality Control Release is created manually.",
+   "fieldname": "disable_automatic_quality_control_release",
+   "fieldtype": "Check",
+   "label": "Disable Automatic Quality Control Release"
+  },
+  {
+   "fieldname": "column_break_vhic",
+   "fieldtype": "Column Break"
+  },
+  {
    "default": "0",
    "depends_on": "enable_serial_and_batch_no_for_item",
    "description": "On submit of a Manufacture / Repack entry, map the raw material serial / batch nos that were not mapped in draft to the finished goods, in order",
@@ -606,7 +599,7 @@
  "index_web_pages_for_search": 1,
  "issingle": 1,
  "links": [],
- "modified": "2026-10-08 12:00:00.000000",
+ "modified": "2026-12-08 15:36:43.589803",
  "modified_by": "Administrator",
  "module": "Stock",
  "name": "Stock Settings",

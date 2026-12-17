@@ -142,6 +142,7 @@ frappe.ui.form.on("Item Group", {
 			frm.add_custom_button(__("Items"), function () {
 				frappe.set_route("List", "Item", { item_group: frm.doc.name });
 			});
+			erpnext.utils.add_quality_check_buttons(frm);
 		}
 	},
 
@@ -297,3 +298,5 @@ function update_item_group_vf_labels(frm, cdn, defaults) {
 		$label.text(source ? `${base} (${__(source)})` : base);
 	});
 }
+
+frappe.ui.form.on("Item Group", erpnext.utils.quality_table_events());

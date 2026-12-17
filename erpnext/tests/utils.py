@@ -198,8 +198,6 @@ class BootStrapTestData:
 		self.make_operation()
 		self.make_bom()
 		self.make_subcontracting_fixtures()
-		self.make_quality_inspection_param()
-		self.make_quality_inspection_template()
 		self.make_employees()
 		self.make_brand()
 		self.make_monthly_distribution()
@@ -1493,7 +1491,6 @@ class BootStrapTestData:
 				"doctype": "Item",
 				"has_batch_no": 0,
 				"has_serial_no": 0,
-				"inspection_required": 0,
 				"is_stock_item": 1,
 				"is_sub_contracted_item": 0,
 				"item_code": "_Test Item",
@@ -1532,7 +1529,6 @@ class BootStrapTestData:
 				"doctype": "Item",
 				"has_batch_no": 0,
 				"has_serial_no": 0,
-				"inspection_required": 0,
 				"is_stock_item": 1,
 				"is_sub_contracted_item": 0,
 				"item_code": "_Test Item 2",
@@ -1557,7 +1553,6 @@ class BootStrapTestData:
 				"doctype": "Item",
 				"has_batch_no": 0,
 				"has_serial_no": 0,
-				"inspection_required": 0,
 				"is_stock_item": 1,
 				"is_sub_contracted_item": 0,
 				"item_code": "_Test Item Home Desktop 100",
@@ -1588,7 +1583,6 @@ class BootStrapTestData:
 				"doctype": "Item",
 				"has_batch_no": 0,
 				"has_serial_no": 0,
-				"inspection_required": 0,
 				"is_sub_contracted_item": 0,
 				"item_code": "_Test Item Home Desktop 200",
 				"item_group": "_Test Item Group Desktops",
@@ -1610,7 +1604,6 @@ class BootStrapTestData:
 				"doctype": "Item",
 				"has_batch_no": 0,
 				"has_serial_no": 0,
-				"inspection_required": 0,
 				"is_stock_item": 0,
 				"is_sub_contracted_item": 0,
 				"item_code": "_Test Product Bundle Item",
@@ -1633,7 +1626,6 @@ class BootStrapTestData:
 				"doctype": "Item",
 				"has_batch_no": 0,
 				"has_serial_no": 0,
-				"inspection_required": 0,
 				"is_stock_item": 1,
 				"is_sub_contracted_item": 1,
 				"item_code": "_Test FG Item",
@@ -1656,7 +1648,6 @@ class BootStrapTestData:
 				"doctype": "Item",
 				"has_batch_no": 0,
 				"has_serial_no": 0,
-				"inspection_required": 0,
 				"is_stock_item": 0,
 				"is_sub_contracted_item": 0,
 				"item_code": "_Test Non Stock Item",
@@ -1679,7 +1670,6 @@ class BootStrapTestData:
 				"doctype": "Item",
 				"has_batch_no": 0,
 				"has_serial_no": 1,
-				"inspection_required": 0,
 				"is_stock_item": 1,
 				"is_sub_contracted_item": 0,
 				"item_code": "_Test Serialized Item",
@@ -1702,7 +1692,6 @@ class BootStrapTestData:
 				"doctype": "Item",
 				"has_batch_no": 0,
 				"has_serial_no": 1,
-				"inspection_required": 0,
 				"is_stock_item": 1,
 				"is_sub_contracted_item": 0,
 				"item_code": "_Test Serialized Item With Series",
@@ -1726,7 +1715,6 @@ class BootStrapTestData:
 				"doctype": "Item",
 				"has_batch_no": 0,
 				"has_serial_no": 0,
-				"inspection_required": 0,
 				"is_stock_item": 1,
 				"is_sub_contracted_item": 0,
 				"item_code": "_Test Item Home Desktop Manufactured",
@@ -1749,7 +1737,6 @@ class BootStrapTestData:
 				"doctype": "Item",
 				"has_batch_no": 0,
 				"has_serial_no": 0,
-				"inspection_required": 0,
 				"is_stock_item": 1,
 				"is_sub_contracted_item": 1,
 				"item_code": "_Test FG Item 2",
@@ -1772,7 +1759,6 @@ class BootStrapTestData:
 				"doctype": "Item",
 				"has_batch_no": 0,
 				"has_serial_no": 0,
-				"inspection_required": 0,
 				"is_stock_item": 1,
 				"is_sub_contracted_item": 1,
 				"item_code": "_Test Variant Item",
@@ -1806,7 +1792,6 @@ class BootStrapTestData:
 				"doctype": "Item",
 				"has_batch_no": 0,
 				"has_serial_no": 0,
-				"inspection_required": 0,
 				"is_stock_item": 1,
 				"is_sub_contracted_item": 0,
 				"item_code": "_Test Item Warehouse Group Wise Reorder",
@@ -1839,7 +1824,6 @@ class BootStrapTestData:
 				"doctype": "Item",
 				"has_batch_no": 0,
 				"has_serial_no": 0,
-				"inspection_required": 0,
 				"is_stock_item": 1,
 				"is_sub_contracted_item": 0,
 				"item_code": "_Test Item With Item Tax Template",
@@ -1875,7 +1859,6 @@ class BootStrapTestData:
 				"doctype": "Item",
 				"has_batch_no": 0,
 				"has_serial_no": 0,
-				"inspection_required": 0,
 				"is_stock_item": 1,
 				"is_sub_contracted_item": 0,
 				"item_code": "_Test Item Inherit Group Item Tax Template 1",
@@ -1898,7 +1881,6 @@ class BootStrapTestData:
 				"doctype": "Item",
 				"has_batch_no": 0,
 				"has_serial_no": 0,
-				"inspection_required": 0,
 				"is_stock_item": 1,
 				"is_sub_contracted_item": 0,
 				"item_code": "_Test Item Inherit Group Item Tax Template 2",
@@ -1921,7 +1903,6 @@ class BootStrapTestData:
 				"doctype": "Item",
 				"has_batch_no": 0,
 				"has_serial_no": 0,
-				"inspection_required": 0,
 				"is_stock_item": 1,
 				"is_sub_contracted_item": 0,
 				"item_code": "_Test Item Override Group Item Tax Template",
@@ -2936,26 +2917,6 @@ class BootStrapTestData:
 			}
 		]
 		self.make_records(["warehouse_name", "company"], records)
-
-	def make_quality_inspection_param(self):
-		records = [{"doctype": "Quality Inspection Parameter", "parameter": "_Test Param"}]
-		self.make_records(["parameter"], records)
-
-	def make_quality_inspection_template(self):
-		records = [
-			{
-				"quality_inspection_template_name": "_Test Quality Inspection Template",
-				"doctype": "Quality Inspection Template",
-				"item_quality_inspection_parameter": [
-					{
-						"specification": "_Test Param",
-						"doctype": "Item Quality Inspection Parameter",
-						"parentfield": "item_quality_inspection_parameter",
-					}
-				],
-			}
-		]
-		self.make_records(["quality_inspection_template_name"], records)
 
 	def make_brand(self):
 		records = [

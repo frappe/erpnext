@@ -49,14 +49,7 @@ frappe.ui.form.on("Subcontracting Order", {
 
 		frm.set_indicator_formatter("item_code", (doc) => (doc.qty <= doc.received_qty ? "green" : "orange"));
 
-		frm.set_query("supplier_warehouse", () => {
-			return {
-				filters: {
-					company: frm.doc.company,
-					is_group: 0,
-				},
-			};
-		});
+		frm.set_query("supplier_warehouse", () => erpnext.queries.warehouse(frm.doc));
 
 		frm.set_query("purchase_order", () => {
 			return {
@@ -83,21 +76,9 @@ frappe.ui.form.on("Subcontracting Order", {
 			};
 		});
 
-		frm.set_query("set_warehouse", () => {
-			return {
-				filters: {
-					company: frm.doc.company,
-					is_group: 0,
-				},
-			};
-		});
+		frm.set_query("set_warehouse", () => erpnext.queries.warehouse(frm.doc));
 
-		frm.set_query("warehouse", "items", () => ({
-			filters: {
-				company: frm.doc.company,
-				is_group: 0,
-			},
-		}));
+		frm.set_query("warehouse", "items", () => erpnext.queries.warehouse(frm.doc));
 
 		frm.set_query("expense_account", "items", () => ({
 			query: "erpnext.controllers.queries.get_expense_account",
@@ -123,6 +104,7 @@ frappe.ui.form.on("Subcontracting Order", {
 					company: frm.doc.company,
 					name: ["!=", frm.doc.supplier_warehouse],
 					is_group: 0,
+					warehouse_type: ["!=", "Quality"],
 				},
 			};
 		});
@@ -647,6 +629,16 @@ erpnext.buying.SubcontractingOrderController = class SubcontractingOrderControll
 					this.frm.add_custom_button(
 						__("Subcontracting Receipt"),
 						() => this.frm.events.make_subcontracting_receipt(this),
+						__("Create")
+					);
+					this.frm.add_custom_button(
+						__("Goods Inward Note"),
+						() => {
+							frappe.new_doc("Goods Inward Note", {
+								order_type: "Subcontracting Order",
+								order: doc.name,
+							});
+						},
 						__("Create")
 					);
 					if (me.has_unsupplied_items()) {

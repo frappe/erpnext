@@ -22,19 +22,9 @@
    "hidden": 0,
    "is_query_report": 0,
    "label": "Quality Reports",
-   "link_count": 3,
+   "link_count": 2,
    "onboard": 0,
    "type": "Card Break"
-  },
-  {
-   "hidden": 0,
-   "is_query_report": 1,
-   "label": "Quality Inspection Summary",
-   "link_count": 0,
-   "link_to": "Quality Inspection Summary",
-   "link_type": "Report",
-   "onboard": 0,
-   "type": "Link"
   },
   {
    "hidden": 0,
@@ -85,7 +75,7 @@
    "type": "Link"
   }
  ],
- "modified": "2026-10-05 00:00:00.000000",
+ "modified": "2026-12-11 16:06:17.786810",
  "modified_by": "Administrator",
  "module": "Quality Management",
  "name": "Quality",
@@ -259,6 +249,30 @@
    "keep_closed": 0,
    "label": "Quality Inspection Template",
    "link_to": "Quality Inspection Template",
+   "link_type": "DocType",
+   "open_in_new_tab": 0,
+   "show_arrow": 0,
+   "type": "Link"
+  },
+  {
+   "child": 1,
+   "collapsible": 1,
+   "indent": 0,
+   "keep_closed": 0,
+   "label": "Quality Trigger",
+   "link_to": "Quality Trigger",
+   "link_type": "DocType",
+   "open_in_new_tab": 0,
+   "show_arrow": 0,
+   "type": "Link"
+  },
+  {
+   "child": 1,
+   "collapsible": 1,
+   "indent": 0,
+   "keep_closed": 0,
+   "label": "Periodic Quality Check",
+   "link_to": "Periodic Quality Check",
    "link_type": "DocType",
    "open_in_new_tab": 0,
    "show_arrow": 0,

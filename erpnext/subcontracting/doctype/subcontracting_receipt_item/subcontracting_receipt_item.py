@@ -42,6 +42,7 @@ class SubcontractingReceiptItem(Document):
 		purchase_order_item: DF.Data | None
 		qty: DF.Float
 		quality_inspection: DF.Link | None
+		quarantined_from_warehouse: DF.Link | None
 		rate: DF.Currency
 		received_qty: DF.Float
 		reference_name: DF.Data | None

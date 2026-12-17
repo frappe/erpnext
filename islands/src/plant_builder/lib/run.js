@@ -18,7 +18,6 @@ export function useRun(workOrder) {
 		output: {},
 		lossQty: {},
 		pendingQty: {},
-		readings: {},
 		seeded: {},
 		preview: {},
 		pending: {},
@@ -121,11 +120,6 @@ export function useRun(workOrder) {
 				Math.max(num(stage.output.planned_qty) - num(local.output[stage.idx]), 0),
 				3
 			);
-			if (stage.quality) {
-				local.readings[stage.idx] = Object.fromEntries(
-					stage.quality.parameters.map((p) => [p.specification, ""])
-				);
-			}
 		});
 	}
 
@@ -197,17 +191,11 @@ export function useRun(workOrder) {
 	}
 
 	async function produce(stage) {
-		const readings = Object.entries(local.readings[stage.idx] || {}).map(([specification, value]) => ({
-			specification,
-			reading_value: value,
-			status: "Accepted",
-		}));
 		await act("produce_output", {
 			job_card: stage.job_card.name,
 			output_qty: local.output[stage.idx],
 			pending_qty: num(local.pendingQty[stage.idx]),
 			process_loss_qty: num(local.lossQty[stage.idx]),
-			readings,
 		});
 		delete local.review[stage.idx];
 	}
