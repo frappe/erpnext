@@ -12,7 +12,7 @@ from dateutil.relativedelta import relativedelta
 from frappe import _
 from frappe.model.document import Document
 from frappe.model.mapper import get_mapped_doc
-from frappe.query_builder import Case, Order
+from frappe.query_builder import Case, CustomFunction, Order
 from frappe.query_builder.functions import Coalesce, CombineDatetime, Count, IfNull, Max, Min, Sum
 from frappe.utils import (
 	cint,
@@ -212,9 +212,17 @@ class WorkOrder(Document):
 			return flt(self.qty) + flt(self.process_loss_qty)
 		return flt(self.qty)
 
-	def get_required_qty_for_target(self, required_qty):
+	def get_required_qty_for_target(self, required_qty, stock_uom=None):
+		"""Required qty of a row for the target qty, rounded up for a whole number UOM."""
+		from erpnext.stock.doctype.stock_entry.stock_entry import ceil_qty_if_uom_has_whole_number
+
 		extra_qty = self.target_qty - flt(self.qty)
-		return flt(required_qty) + flt(required_qty) * extra_qty / flt(self.qty)
+		if not extra_qty:
+			return flt(required_qty)
+
+		return ceil_qty_if_uom_has_whole_number(
+			flt(required_qty) + flt(required_qty) * extra_qty / flt(self.qty), stock_uom
+		)
 
 	@property
 	def secondary_items(self):
@@ -2508,10 +2516,12 @@ class WorkOrder(Document):
 	def validate_incoming_material_demand(self, incoming_qty_by_item):
 		"""Reject demand exceeding the pending requirement; callers must hold the
 		work order row lock (for_update=True)."""
-		required_by_item = {}
+		allowed_by_item = {}
 		uom_by_item = {}
 		for row in self.required_items:
-			required_by_item[row.item_code] = required_by_item.get(row.item_code, 0.0) + flt(row.required_qty)
+			allowed_by_item[row.item_code] = allowed_by_item.get(
+				row.item_code, 0.0
+			) + get_allowed_transfer_qty(row.required_qty, self, row.stock_uom)
 			uom_by_item.setdefault(row.item_code, row.stock_uom)
 
 		transferred = self._material_transfer_qty_by_item(is_return=0)
@@ -2520,11 +2530,11 @@ class WorkOrder(Document):
 		precision = frappe.get_precision("Work Order Item", "required_qty")
 
 		for item_code, incoming_qty in incoming_qty_by_item.items():
-			if item_code not in required_by_item:
+			if item_code not in allowed_by_item:
 				continue
 
 			pending = flt(
-				get_allowed_transfer_qty(required_by_item[item_code], self)
+				allowed_by_item[item_code]
 				- flt(transferred.get(item_code))
 				- flt(requested.get(item_code))
 				- flt(picked.get(item_code)),
@@ -3825,12 +3835,14 @@ def distribute_over_rows(rows, qty_by_item):
 	return qty_by_row
 
 
-def get_allowed_transfer_qty(required_qty, work_order=None):
+def get_allowed_transfer_qty(required_qty, work_order=None, stock_uom=None):
 	"""Required qty for the Work Order's target qty, plus the Transfer Extra Materials Percentage allowance."""
 	extra_pct = flt(
 		frappe.db.get_single_value("Manufacturing Settings", "transfer_extra_materials_percentage")
 	)
-	target_qty = work_order.get_required_qty_for_target(required_qty) if work_order else flt(required_qty)
+	target_qty = (
+		work_order.get_required_qty_for_target(required_qty, stock_uom) if work_order else flt(required_qty)
+	)
 	return target_qty + flt(required_qty) * extra_pct / 100
 
 
@@ -4230,11 +4242,15 @@ def _allocate_material_demand(work_order, fraction):
 	at the group's proportional share of the item's pending pool. Whole number UOMs
 	round up, within the item's rounded up total and its unrounded pending qty."""
 	required_by_item = {}
+	target_by_item = {}
 	covered_by_item = {}
 	required_by_group = {}
 	uom_by_item = {}
 	for row in work_order.required_items:
 		required_by_item[row.item_code] = required_by_item.get(row.item_code, 0.0) + flt(row.required_qty)
+		target_by_item[row.item_code] = target_by_item.get(
+			row.item_code, 0.0
+		) + work_order.get_required_qty_for_target(row.required_qty, row.stock_uom)
 		uom_by_item.setdefault(row.item_code, row.stock_uom)
 		covered_by_item.setdefault(row.item_code, flt(row.requested_qty) + flt(row.picked_qty))
 		covered_by_item[row.item_code] += flt(row.transferred_qty)
@@ -4243,10 +4259,8 @@ def _allocate_material_demand(work_order, fraction):
 
 	precision = frappe.get_precision("Work Order Item", "required_qty")
 	pending_pool = {
-		item_code: flt(
-			work_order.get_required_qty_for_target(required_qty) - covered_by_item[item_code], precision
-		)
-		for item_code, required_qty in required_by_item.items()
+		item_code: flt(target_qty - covered_by_item[item_code], precision)
+		for item_code, target_qty in target_by_item.items()
 	}
 
 	remaining_by_item = {
@@ -4336,11 +4350,13 @@ def get_reserved_qty_for_production(
 	"""Get total reserved quantity for any item in specified warehouse"""
 	wo = frappe.qb.DocType("Work Order")
 	wo_item = frappe.qb.DocType("Work Order Item")
+	stock_uom = frappe.get_cached_value("Item", item_code, "stock_uom")
+	round_up = cint(frappe.get_cached_value("UOM", stock_uom, "must_be_whole_number"))
+	required_qty = _target_required_qty(wo, wo_item, round_up)
 
 	if check_production_plan:
 		qty_field = wo_item.required_qty
 	else:
-		required_qty = _target_required_qty(wo, wo_item)
 		qty_field = Case()
 		qty_field = qty_field.when((wo.skip_transfer == 0) & (wo_item.transferred_qty > required_qty), 0.0)
 		qty_field = qty_field.when(wo.skip_transfer == 0, required_qty - wo_item.transferred_qty)
@@ -4373,10 +4389,7 @@ def get_reserved_qty_for_production(
 	else:
 		query = query.where(
 			(wo.status.notin(["Stopped", "Completed", "Closed"]))
-			& (
-				(_target_required_qty(wo, wo_item) > wo_item.transferred_qty)
-				| (_target_required_qty(wo, wo_item) > wo_item.consumed_qty)
-			)
+			& ((required_qty > wo_item.transferred_qty) | (required_qty > wo_item.consumed_qty))
 			& ExistsCriterion(_earlier_operation_making_item(wo, wo_item)).negate()
 		)
 
@@ -4386,13 +4399,18 @@ def get_reserved_qty_for_production(
 	return query.run()[0][0] or 0.0
 
 
-def _target_required_qty(wo, wo_item):
-	"""Required qty for the Work Order's target qty, which includes lost qty it makes again."""
+def _target_required_qty(wo, wo_item, round_up):
+	"""Required qty for the Work Order's target qty, which includes lost qty it makes again.
+	A whole number UOM rounds it up, as `WorkOrder.get_required_qty_for_target` does."""
+	target_required_qty = wo_item.required_qty * (wo.qty + wo.process_loss_qty) / wo.qty
+	if round_up:
+		target_required_qty = CustomFunction("CEIL", ["qty"])(target_required_qty)
+
 	return (
 		Case()
 		.when(
-			wo.complete_work_order_based_on == "Manufactured Qty",
-			wo_item.required_qty * (wo.qty + wo.process_loss_qty) / wo.qty,
+			(wo.complete_work_order_based_on == "Manufactured Qty") & (wo.process_loss_qty > 0),
+			target_required_qty,
 		)
 		.else_(wo_item.required_qty)
 	)
