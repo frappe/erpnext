@@ -445,6 +445,23 @@ class TestEmployee(ERPNextTestSuite):
 				self.assertTrue(frappe.has_permission("Employee", "select", other_employee))
 				self.assertIn(other_employee, frappe.get_list("Employee", pluck="name"))
 
+	def test_personal_details_filter_needs_hr_or_own_employee(self):
+		from erpnext.tests.permission_test_utils import as_user, make_fenced_user
+
+		user = "employee-personal-details@example.com"
+		employee = make_employee(user, company="_Test Company")
+		frappe.db.set_value("Employee", employee, "passport_number", "P1234567")
+		filters = {"name": employee, "passport_number": ["like", "P1%"]}
+
+		with as_user(make_fenced_user("employee-personal-details-accounts@example.com", ["Accounts User"])):
+			self.assertRaises(frappe.PermissionError, frappe.get_list, "Employee", filters=filters)
+
+		for reader in (make_fenced_user("employee-personal-details-hr@example.com", ["HR User"]), user):
+			with as_user(reader):
+				self.assertEqual(
+					frappe.get_list("Employee", filters=filters, pluck="passport_number"), ["P1234567"]
+				)
+
 	def test_changing_or_clearing_user_removes_previous_user_access(self):
 		from erpnext.tests.permission_test_utils import as_user, make_fenced_user
 
