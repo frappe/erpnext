@@ -20,6 +20,12 @@ class TestRegionalAddressTemplate(ERPNextTestSuite):
 		self.assertIsInstance(templates, list)
 		self.assertIsInstance(templates[0], tuple)
 
+	def test_address_templates_use_exact_country_names(self):
+		"""Each template's country matches a Country name exactly, as PostgreSQL compares case."""
+		countries = set(frappe.get_all("Country", pluck="name"))
+		for country, _html in get_address_templates():
+			self.assertIn(country, countries)
+
 	def test_create_address_template(self):
 		"""Create a new Address Template."""
 		country = ensure_country("Germany")
