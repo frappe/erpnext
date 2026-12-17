@@ -77,11 +77,10 @@ frappe.ui.form.on("Payment Order", {
 			date_field: "posting_date",
 			setters: {
 				party_type: "Supplier",
-				party: frm.doc.supplier || "",
+				party: "",
 			},
 			get_query_filters: {
 				company: frm.doc.company,
-				bank: frm.doc.bank,
 				docstatus: 1,
 				payment_type: ["!=", "Receive"],
 				bank_account: frm.doc.company_bank_account,
@@ -99,13 +98,13 @@ frappe.ui.form.on("Payment Order", {
 			target: frm,
 			setters: {
 				party_type: "Supplier",
-				party: frm.doc.supplier || "",
+				party: "",
 			},
 			get_query_filters: {
 				company: frm.doc.company,
-				bank: frm.doc.bank,
 				docstatus: 1,
-				status: ["=", "Initiated"],
+				payment_request_type: "Outward",
+				status: ["in", ["Initiated", "Partially Paid"]],
 			},
 		});
 	},
