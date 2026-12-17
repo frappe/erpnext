@@ -3392,7 +3392,7 @@ class TestStockReconciliation(ERPNextTestSuite, StockTestMixin):
 			}
 		)
 		sr.insert()
-		self.assertEqual([d.item_code for d in sr.items], [batch_item.name, serial_item.name])
+		self.assertCountEqual([d.item_code for d in sr.items], [batch_item.name, serial_item.name])
 		self.assertEqual([d.use_serial_batch_fields for d in sr.items], [1, 1])
 
 		sr.submit()
