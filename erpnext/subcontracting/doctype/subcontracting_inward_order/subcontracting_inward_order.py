@@ -341,7 +341,8 @@ class SubcontractingInwardOrder(SubcontractingController):
 				[
 					flt(
 						(item.received_qty - item.returned_qty - item.work_order_qty)
-						/ flt(item.required_qty / d.qty, d.precision("qty")),
+						* d.qty
+						/ item.required_qty,
 						d.precision("qty"),
 					)
 					for item in self.get("received_items")
