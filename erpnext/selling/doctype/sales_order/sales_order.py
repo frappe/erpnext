@@ -639,14 +639,10 @@ class SalesOrder(SellingController):
 		if self.status == "Closed":
 			frappe.throw(_("Closed order cannot be cancelled. Unclose to cancel."))
 
-<<<<<<< HEAD
-		self.delete_delivery_schedule_items()
-=======
 		super().on_cancel()
 		super().update_prevdoc_status()
 
-		DeliveryScheduleService(self).delete_delivery_schedule_items()
->>>>>>> 27efde9 (fix(selling): check closed sales order before unlinking its advances)
+		self.delete_delivery_schedule_items()
 		self.check_nextdoc_docstatus()
 		self.update_reserved_qty()
 		self.update_project()
