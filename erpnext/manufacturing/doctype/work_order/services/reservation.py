@@ -799,8 +799,8 @@ def get_reserved_qty_for_production(item_code: str, warehouse: str) -> float:
 			& (wo_item.source_warehouse == warehouse)
 			& (wo.status.notin(["Stopped", "Completed", "Closed"]))
 			& (
-				(wo_item.required_qty > wo_item.transferred_qty)
-				| (wo_item.required_qty > wo_item.consumed_qty)
+				(_target_required_qty(wo, wo_item) > wo_item.transferred_qty)
+				| (_target_required_qty(wo, wo_item) > wo_item.consumed_qty)
 			)
 			& ExistsCriterion(_earlier_operation_making_item(wo, wo_item)).negate()
 		)
@@ -822,17 +822,28 @@ def _earlier_operation_making_item(wo, wo_item):
 	)
 
 
-def _production_reserved_qty_field(wo, wo_item):
-	qty_field = Case()
-	qty_field = qty_field.when(
-		(wo.skip_transfer == 0) & (wo_item.transferred_qty > wo_item.required_qty), 0.0
+def _target_required_qty(wo, wo_item):
+	"""Required qty for the Work Order's target qty, which includes lost qty it makes again."""
+	return (
+		Case()
+		.when(
+			wo.complete_work_order_based_on == "Manufactured Qty",
+			wo_item.required_qty * (wo.qty + wo.process_loss_qty) / wo.qty,
+		)
+		.else_(wo_item.required_qty)
 	)
-	qty_field = qty_field.when(wo.skip_transfer == 0, wo_item.required_qty - wo_item.transferred_qty)
-	qty_field = qty_field.when(wo_item.consumed_qty > wo_item.required_qty, 0.0)
-	qty_field = qty_field.else_(wo_item.required_qty - wo_item.consumed_qty)
+
+
+def _production_reserved_qty_field(wo, wo_item):
+	required_qty = _target_required_qty(wo, wo_item)
+	qty_field = Case()
+	qty_field = qty_field.when((wo.skip_transfer == 0) & (wo_item.transferred_qty > required_qty), 0.0)
+	qty_field = qty_field.when(wo.skip_transfer == 0, required_qty - wo_item.transferred_qty)
+	qty_field = qty_field.when(wo_item.consumed_qty > required_qty, 0.0)
+	qty_field = qty_field.else_(required_qty - wo_item.consumed_qty)
 	# what Subcontracting Orders took over is their demand, not the Work Order's, even when they
 	# send what the Work Order already transferred
-	not_subcontracted = wo_item.required_qty - wo_item.subcontracted_qty
+	not_subcontracted = required_qty - wo_item.subcontracted_qty
 	return (
 		Case()
 		.when(not_subcontracted <= 0, 0.0)
