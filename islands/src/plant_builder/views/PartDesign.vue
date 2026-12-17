@@ -63,11 +63,11 @@ const hasStages = computed(
 		<component
 			:is="host.hasModel ? ScrollArea : 'div'"
 			v-bind="
-				host.hasModel ? { class: 'min-h-0 flex-1', viewportClass: 'p-5 pb-16' } : { class: 'py-5' }
+				host.hasModel ? { class: 'min-h-0 flex-1', viewportClass: 'p-5 pb-16' } : { class: 'pb-5' }
 			"
 		>
 			<section class="min-w-0 space-y-3">
-				<h2 class="text-lg-semibold text-ink-gray-8">{{ __("Materials") }}</h2>
+				<h2 class="text-base text-ink-gray-6">{{ __("Materials") }}</h2>
 				<AssemblyOperations
 					v-if="hasStages"
 					:doc="doc"

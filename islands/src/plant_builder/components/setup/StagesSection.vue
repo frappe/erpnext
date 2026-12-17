@@ -21,7 +21,7 @@ const readOnly = inject(READ_ONLY, ref(false));
 <template>
 	<section class="space-y-3">
 		<div class="flex items-center gap-3">
-			<h2 class="text-lg-semibold text-ink-gray-8">{{ __("Formula and Materials") }}</h2>
+			<h2 class="text-base text-ink-gray-6">{{ __("Formula and Materials") }}</h2>
 			<slot name="status" />
 		</div>
 		<fieldset :disabled="readOnly" class="m-0 min-w-0 space-y-3 border-0 p-0">

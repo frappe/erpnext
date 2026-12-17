@@ -107,7 +107,7 @@ const summary = computed(() => {
 	<LoadFailed v-if="failed" @retry="loadCatalog" />
 	<StagesSection
 		v-else-if="doc"
-		class="py-5"
+		class="pb-5"
 		:doc="doc"
 		:machines="data.machines"
 		:outputs="data.outputs"
