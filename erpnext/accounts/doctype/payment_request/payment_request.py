@@ -5,14 +5,17 @@ import frappe
 from frappe import _
 from frappe.model.document import Document
 from frappe.query_builder.functions import Sum
-from frappe.utils import cint, flt, get_email_address, nowdate
+from frappe.utils import cint, flt, get_email_address, nowdate, validate_phone_number
 from frappe.utils.background_jobs import enqueue
 
 from erpnext import get_company_currency
 from erpnext.accounts.doctype.accounting_dimension.accounting_dimension import (
 	get_accounting_dimensions,
 )
-from erpnext.accounts.doctype.bank_account.bank_account import get_party_bank_account
+from erpnext.accounts.doctype.bank_account.bank_account import (
+	get_default_company_bank_account,
+	get_party_bank_account,
+)
 from erpnext.accounts.doctype.mode_of_payment.mode_of_payment import validate_enabled_mode_of_payment
 from erpnext.accounts.doctype.payment_entry.payment_entry import (
 	get_payment_entry,
@@ -150,11 +153,14 @@ class PaymentRequest(Document):
 		if self.get("__islocal"):
 			self.status = "Draft"
 		self.validate_reference_document()
+		self.payment_request_type = get_payment_request_type(self.reference_doctype)
 		ref_doc = frappe.get_doc(self.reference_doctype, self.reference_name)
 		if not self.flags.portal_payment:
 			ref_doc.check_permission("read")
 		self.validate_reference_company(ref_doc)
 		self.validate_party(ref_doc)
+		self.validate_payment_route()
+		self.validate_payment_destination()
 		self.validate_payment_account()
 		self.validate_bank_account()
 		self.validate_print_format()
@@ -162,11 +168,46 @@ class PaymentRequest(Document):
 		self.validate_payment_request_amount(ref_doc)
 		self.validate_subscription_details()
 
-	def validate_payment_account(self):
-		# these fields are hidden on outward requests, so staff could not correct them
-		if self.payment_request_type != "Inward":
+	def validate_payment_route(self):
+		if not self.meta.has_field("payment_gateway"):
 			return
 
+		# a gateway only collects money, and the other fields are hidden and unused without one
+		if self.payment_request_type == "Outward" or not self.get("payment_gateway"):
+			for field in ("payment_gateway", "payment_account", "payment_channel", "phone_number"):
+				self.set(field, None)
+			return
+
+		if self.bank_account:
+			frappe.throw(
+				_("Select either a Bank Account or a Payment Gateway, not both."),
+				title=_("Choose One Payment Route"),
+			)
+
+		if self.get("payment_channel") == "Phone" and not self.get("phone_number"):
+			frappe.throw(
+				_("Set the Phone Number the payment prompt is sent to."), title=_("Phone Number Required")
+			)
+
+	def validate_payment_destination(self):
+		# a submitted request asks the customer to pay, so it must say where
+		if (
+			self.docstatus != 1
+			or self.payment_request_type != "Inward"
+			or self.bank_account
+			or self.get("payment_gateway")
+		):
+			return
+
+		if self.meta.has_field("payment_gateway"):
+			message = _(
+				"Select the company Bank Account the customer pays into, or the Payment Gateway they pay through."
+			)
+		else:
+			message = _("Select the company Bank Account the customer pays into.")
+		frappe.throw(message, title=_("Payment Details Missing"))
+
+	def validate_payment_account(self):
 		if not self.get("payment_gateway") or not self.get("payment_account"):
 			return
 
@@ -228,22 +269,23 @@ class PaymentRequest(Document):
 		if not bank_account or bank_account.disabled:
 			frappe.throw(_("Bank Account {0} is missing or disabled").format(self.bank_account))
 
-		if bank_account.is_company_account:
-			if not self.company or bank_account.company != self.company:
+		# inward names the company account the party pays into, outward the party's account we pay to
+		if self.payment_request_type == "Inward":
+			if not bank_account.is_company_account or bank_account.company != self.company:
 				frappe.throw(
-					_("Bank Account {0} does not belong to Company {1}").format(
-						self.bank_account, self.company
+					_("Bank Account {0} is not a bank account of Company {1}").format(
+						frappe.bold(self.bank_account), frappe.bold(self.company)
 					)
 				)
 		elif (
-			not self.party_type
+			bank_account.is_company_account
 			or not self.party
 			or bank_account.party_type != self.party_type
 			or bank_account.party != self.party
 		):
 			frappe.throw(
-				_("Bank Account {0} does not belong to {1} {2}").format(
-					self.bank_account, self.party_type, self.party
+				_("Bank Account {0} is not a bank account of {1} {2}").format(
+					frappe.bold(self.bank_account), _(self.party_type), frappe.bold(self.party)
 				)
 			)
 
@@ -879,7 +921,15 @@ def make_payment_request(**args):
 	if not args.get("company"):
 		args.company = ref_doc.company
 
-	gateway_account = get_gateway_details(args) or frappe._dict()
+	args.payment_request_type = get_payment_request_type(args.dt)
+
+	gateway_account = get_request_gateway_account(args, ref_doc)
+	# the portal can only send the customer to a payment link
+	if is_portal_payment and not gateway_account.get("parent"):
+		frappe.throw(
+			_("Online payment isn't available for this order. Please contact {0}.").format(ref_doc.company),
+			title=_("Payment Not Available"),
+		)
 
 	# Schedule-based PRs are allowed only if no Payment Entry exists for this document.
 	# Any existing Payment Entry forces legacy (amount-based) flow.
@@ -986,13 +1036,7 @@ def make_payment_request(**args):
 		)
 		party_field = frappe.scrub(party_type)
 		party = ref_doc.get(party_field)
-		bank_account = get_party_bank_account(party_type, party) if args.get("party_type") else ""
 		pr = frappe.new_doc("Payment Request")
-
-		if not args.get("payment_request_type"):
-			args["payment_request_type"] = (
-				"Outward" if args.get("dt") in ["Purchase Order", "Purchase Invoice"] else "Inward"
-			)
 
 		party_account_currency = ref_doc.get("party_account_currency")
 
@@ -1020,7 +1064,7 @@ def make_payment_request(**args):
 				"company": ref_doc.get("company"),
 				"party_type": party_type,
 				"party": party,
-				"bank_account": bank_account,
+				"bank_account": get_request_bank_account(args, ref_doc, party_type, party, gateway_account),
 				"party_name": ref_doc.get(f"{party_field}_name"),
 				"make_sales_invoice": ref_doc.doctype == "Sales Order"
 				and (
@@ -1032,7 +1076,9 @@ def make_payment_request(**args):
 					or args.order_type == "Shopping Cart"  # compat for webshop app
 					or gateway_account.get("payment_channel", "Email") != "Email"
 				),
-				"phone_number": args.get("phone_number") if args.get("phone_number") else None,
+				"phone_number": get_request_phone_number(args)
+				if gateway_account.get("payment_channel") == "Phone"
+				else args.get("phone_number") or None,
 				"is_a_subscription": 1 if subscription_plans else 0,
 			}
 		)
@@ -1081,6 +1127,46 @@ def make_payment_request(**args):
 		return pr
 
 	return pr.as_dict()
+
+
+def get_payment_request_type(reference_doctype):
+	# the document decides who pays, so a sale can't be requested as a payment to the customer
+	return "Outward" if reference_doctype in ("Purchase Order", "Purchase Invoice") else "Inward"
+
+
+def get_request_gateway_account(args, ref_doc):
+	# a gateway only collects money, and naming a bank account picks the bank route instead
+	if args.payment_request_type == "Outward" or (
+		args.get("bank_account") and not args.get("payment_gateway")
+	):
+		return frappe._dict()
+
+	if args.get("payment_gateway") or args.get("payment_gateway_account"):
+		return get_gateway_details(args) or frappe._dict()
+
+	return (
+		get_default_gateway_account(args.company, ref_doc.get("currency"), get_request_phone_number(args))
+		or frappe._dict()
+	)
+
+
+def get_request_bank_account(args, ref_doc, party_type, party, gateway_account):
+	if args.payment_request_type == "Outward":
+		return args.get("bank_account") or (get_party_bank_account(party_type, party) if party else "")
+
+	# a gateway asks for payment through its link instead
+	if args.get("bank_account") or gateway_account.get("parent"):
+		return args.get("bank_account")
+
+	return get_default_company_bank_account(ref_doc.company, party_type, party)
+
+
+def get_request_phone_number(args) -> str | None:
+	if args.get("phone_number"):
+		return args.phone_number
+
+	# older callers send the number as the recipient
+	return args.get("recipient_id") if validate_phone_number(args.get("recipient_id")) else None
 
 
 def get_portal_payment_args(doctype: str, docname: str, submit_doc: str | int | None) -> frappe._dict:
@@ -1333,23 +1419,45 @@ def get_existing_payment_request_amount(ref_doc, statuses: list | None = None) -
 
 def get_gateway_details(args):  # nosemgrep
 	"""
-	Return gateway and payment account of the named or default payment gateway
+	Return gateway and payment account of the named payment gateway
 	"""
 	if "payments" not in frappe.get_installed_apps():
 		return
 
-	filters = {"parenttype": "Payment Gateway", "company": args.company}
 	if args.get("payment_gateway_account"):
 		# migrated rows keep their old names, so callers of the old argument get the same row
 		filters = {"parenttype": "Payment Gateway", "name": args.payment_gateway_account}
-	elif args.get("payment_gateway"):
-		filters["parent"] = args.payment_gateway
+	else:
+		filters = {"parenttype": "Payment Gateway", "company": args.company, "parent": args.payment_gateway}
 		if args.get("payment_account"):
 			filters["payment_account"] = args.payment_account
-	else:
-		filters["is_default"] = 1
 
 	return get_payment_gateway_account(filters)
+
+
+def get_default_gateway_account(company, currency=None, phone_number=None):
+	if "payments" not in frappe.get_installed_apps():
+		return
+
+	accounts = frappe.get_all(
+		"Payment Gateway Account",
+		filters={"parenttype": "Payment Gateway", "company": company},
+		fields=["parent", "payment_account", "payment_channel", "message", "currency", "is_default"],
+		order_by="is_default desc, creation asc",
+	)
+	# a phone gateway can only ask a number
+	if accounts and accounts[0].is_default and (accounts[0].payment_channel != "Phone" or phone_number):
+		return accounts[0]
+
+	# nobody chose the others as the default, so one is only picked if it collects in the document's currency
+	return next(
+		(
+			account
+			for account in accounts
+			if account.payment_channel != "Phone" and account.currency == currency
+		),
+		None,
+	)
 
 
 def get_payment_gateway_account(filter):

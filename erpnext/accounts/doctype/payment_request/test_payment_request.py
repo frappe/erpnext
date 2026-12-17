@@ -27,6 +27,7 @@ from erpnext.accounts.doctype.payment_entry.payment_entry import get_payment_ent
 from erpnext.accounts.doctype.payment_entry.test_payment_entry import create_payment_terms_template
 from erpnext.accounts.doctype.payment_request.payment_request import (
 	get_payment_account,
+	get_request_bank_account,
 	get_subscription_details,
 	make_payment_request,
 )
@@ -202,6 +203,7 @@ class TestPaymentRequest(ERPNextTestSuite):
 			dn=so.name,
 			payment_gateway="_Test Gateway Phone",
 			payment_account="_Test Bank USD - _TC",
+			phone_number="0712345678",
 			submit_doc=True,
 			return_doc=True,
 		)
@@ -256,6 +258,25 @@ class TestPaymentRequest(ERPNextTestSuite):
 		self.assertEqual(self.send_email.call_count, 1)  # no increment on shopping cart
 		self.assertEqual(self._get_payment_gateway_controller.call_count, 5)
 		pr.cancel()
+
+	def test_phone_number_sent_as_recipient(self):
+		args = {
+			"dt": "Sales Order",
+			"dn": make_sales_order(currency="USD").name,
+			"payment_gateway": "_Test Gateway Phone",
+			"payment_account": "_Test Bank USD - _TC",
+			"submit_doc": True,
+			"return_doc": True,
+		}
+		self.assertRaisesRegex(
+			frappe.ValidationError,
+			"Set the Phone Number",
+			make_payment_request,
+			**args,
+			recipient_id="customer@example.com",
+		)
+		pr = make_payment_request(**args, recipient_id="0712345678")
+		self.assertEqual(pr.phone_number, "0712345678")
 
 	def test_payment_entry_against_purchase_invoice(self):
 		si_usd = make_purchase_invoice(
@@ -1579,42 +1600,102 @@ class TestPaymentRequest(ERPNextTestSuite):
 		)
 
 	def test_request_uses_the_company_default_account(self):
-		for pr in (
-			make_payment_request(dt="Sales Order", dn=make_sales_order().name, return_doc=1),
-			make_payment_request(dt="Purchase Order", dn=create_purchase_order().name, return_doc=1),
-		):
-			self.assertEqual((pr.payment_gateway, pr.payment_account), ("_Test Gateway", "_Test Bank - _TC"))
+		pr = make_payment_request(dt="Sales Order", dn=make_sales_order().name, return_doc=1)
+		self.assertEqual((pr.payment_gateway, pr.payment_account), ("_Test Gateway", "_Test Bank - _TC"))
+		self.assertFalse(pr.bank_account)
 
-	def test_outward_request_only_pays_from_the_gateway_account(self):
+	def test_inward_request_route(self):
+		bank_account = get_company_bank_account()
+		so = make_sales_order(currency="INR")
+
+		# naming a bank account picks the bank route over the default gateway, and only one route is kept
+		pr = make_payment_request(dt="Sales Order", dn=so.name, bank_account=bank_account, return_doc=1)
+		self.assertEqual(pr.bank_account, bank_account)
+		self.assertFalse(pr.payment_gateway)
+		# an account left without its gateway would still be paid into, though the form hides it
+		pr.payment_account = "_Test Bank - _TC"
+		pr.save()
+		self.assertFalse(pr.payment_account)
+		pr.update({"payment_gateway": "_Test Gateway", "payment_account": "_Test Bank - _TC"})
+		self.assertRaisesRegex(frappe.ValidationError, "not both", pr.save)
+
+		# with a phone gateway as the default, a gateway that pays by link is picked instead
+		frappe.db.set_value(
+			"Payment Gateway Account",
+			{"parenttype": "Payment Gateway", "company": "_Test Company"},
+			"is_default",
+			0,
+		)
+		frappe.db.set_value("Payment Gateway Account", {"parent": "_Test Gateway Phone"}, "is_default", 1)
+		pr = make_payment_request(dt="Sales Order", dn=make_sales_order(currency="INR").name, return_doc=1)
+		self.assertEqual((pr.payment_gateway, pr.payment_account), ("_Test Gateway", "_Test Bank - _TC"))
+
+		# a phone gateway needs the number to prompt, even when named
+		self.assertRaisesRegex(
+			frappe.ValidationError,
+			"Phone Number",
+			make_payment_request,
+			dt="Sales Order",
+			dn=make_sales_order(currency="USD").name,
+			payment_gateway="_Test Gateway Phone",
+			payment_account="_Test Bank USD - _TC",
+		)
+
+		# with only a phone gateway, desk falls back to the bank route and the portal refuses
+		frappe.db.set_value(
+			"Payment Gateway Account",
+			{
+				"parenttype": "Payment Gateway",
+				"company": "_Test Company",
+				"parent": ["!=", "_Test Gateway Phone"],
+			},
+			"company",
+			"_Test Company 1",
+		)
+		so = make_sales_order(currency="INR")
+		pr = make_payment_request(dt="Sales Order", dn=so.name, return_doc=1)
+		self.assertFalse(pr.payment_gateway)
+
+		user = make_portal_user("_test_portal_phone_only@example.com", so.customer)
+		with as_user(user):
+			self.assertRaisesRegex(
+				frappe.ValidationError,
+				"Online payment isn't available",
+				make_payment_request,
+				dt="Sales Order",
+				dn=so.name,
+				order_type="Shopping Cart",
+				submit_doc=1,
+			)
+		self.assertEqual(frappe.db.count("Payment Request", {"reference_name": so.name, "docstatus": 1}), 0)
+
+	def test_outward_request_has_no_gateway(self):
 		frappe.db.set_value(
 			"Payment Gateway Account",
 			{"parent": "_Test Gateway", "is_default": 1},
 			"payment_account",
 			"_Test Cash - _TC",
 		)
-		pr = make_payment_request(
-			dt="Purchase Order", dn=create_purchase_order().name, submit_doc=1, return_doc=1
-		)
+		pr = make_payment_request(dt="Purchase Order", dn=create_purchase_order().name, return_doc=1)
+		self.assertFalse(pr.payment_gateway or pr.payment_account)
 
+		# older outward requests got the default gateway, which is hidden on the form
+		pr.update({"payment_gateway": "_Test Gateway", "payment_account": "_Test Cash - _TC"})
+		pr.save()
+		self.assertFalse(pr.payment_gateway or pr.payment_account)
+
+		pr.submit()
 		self.assertEqual(pr.status, "Initiated")
-		self.assertEqual((pr.payment_gateway, pr.payment_account), ("_Test Gateway", "_Test Cash - _TC"))
-		self.assertFalse(pr.payment_url)
 		self.get_payment_url.assert_not_called()
 		self.send_email.assert_not_called()
-		self.assertEqual(pr.create_payment_entry(submit=False).paid_from, "_Test Cash - _TC")
-
-		# the account can change while hidden fields still hold the old one
-		frappe.db.set_value(
-			"Payment Gateway Account",
-			{"parent": "_Test Gateway", "is_default": 1},
-			"payment_account",
-			"_Test Bank - _TC",
-		)
-		pr.validate_payment_account()
 
 	def test_request_without_payments_app_fields(self):
-		pr = make_payment_request(dt="Sales Order", dn=make_sales_order().name, return_doc=1)
-		pr.save()
+		pr = make_payment_request(
+			dt="Sales Order",
+			dn=make_sales_order().name,
+			bank_account=get_company_bank_account(),
+			return_doc=1,
+		)
 
 		# these are custom fields of the payments app
 		for fieldname in (
@@ -2639,6 +2720,7 @@ class TestPaymentRequestV2Gateway(ERPNextTestSuite):
 							return_doc=True,
 						)
 						pr.payment_channel = "Phone"
+						pr.phone_number = "0712345678"
 						pr.submit()
 
 						# Phone payment should be called
@@ -2666,8 +2748,9 @@ class TestPaymentRequestV2Gateway(ERPNextTestSuite):
 						submit_doc=False,
 						return_doc=True,
 					)
-					# Clear the payment gateway
+					# Clear the payment gateway, the customer pays into the bank account instead
 					pr.payment_gateway = None
+					pr.bank_account = get_company_bank_account()
 					pr.submit()
 
 					# Neither v1 nor v2 flow should be called
@@ -3197,3 +3280,95 @@ class TestPaymentRequestV2Gateway(ERPNextTestSuite):
 
 			payer_email = get_controller.return_value.get_payment_url.call_args.kwargs["payer_email"]
 			self.assertEqual(payer_email, user.email)
+
+
+@patch(
+	"erpnext.accounts.doctype.payment_request.payment_request.PaymentRequest.send_email",
+	new=SEND_EMAIL_MOCK,
+)
+class TestPaymentRequestBankRoute(ERPNextTestSuite):
+	def setUp(self):
+		SEND_EMAIL_MOCK.reset_mock()
+		self.send_email = SEND_EMAIL_MOCK
+
+	def test_bank_account_belongs_to_the_side_being_paid(self):
+		so = make_sales_order(currency="INR")
+		self.assertRaisesRegex(
+			frappe.ValidationError,
+			"not a bank account of Company",
+			make_bank_route_request,
+			so,
+			bank_account=make_party_bank_account("Customer", so.customer),
+		)
+
+		po = create_purchase_order()
+		pr = make_payment_request(dt="Purchase Order", dn=po.name, return_doc=1)
+		pr.bank_account = get_company_bank_account()
+		self.assertRaisesRegex(frappe.ValidationError, "not a bank account of Supplier", pr.save)
+
+	def test_bank_route_defaults(self):
+		so = make_sales_order(currency="INR")
+		so.contact_email = "customer@example.com"
+		bank_account = get_company_bank_account()
+		frappe.db.set_value("Bank Account", bank_account, "is_default", 1)
+		args = frappe._dict(payment_request_type="Inward")
+
+		self.assertEqual(get_request_bank_account(args, so, "Customer", so.customer, {}), bank_account)
+		# a gateway asks for payment through its own link
+		self.assertFalse(get_request_bank_account(args, so, "Customer", so.customer, {"parent": "Gateway"}))
+
+
+def make_bank_route_request(ref_doc, bank_account=None, **fields):
+	pr = make_payment_request(dt=ref_doc.doctype, dn=ref_doc.name, return_doc=1)
+	# CI installs payments, whose default gateway would take the request off the bank route
+	for field in ("payment_gateway", "payment_account", "payment_channel"):
+		pr.set(field, None)
+
+	pr.bank_account = get_company_bank_account() if bank_account is None else bank_account
+	pr.email_to = "customer@example.com"
+	pr.update(fields)
+	# bank details are fetched on save, as on the form
+	return pr.save()
+
+
+def get_company_bank_account(bank_account_no="000123456789"):
+	name = frappe.db.get_value("Bank Account", {"account": "_Test Bank - _TC"})
+	if not name:
+		bank_account = frappe.new_doc("Bank Account")
+		bank_account.update(
+			{"account_name": "_Test Bank Route", "bank": make_test_bank(), "account": "_Test Bank - _TC"}
+		)
+		name = bank_account.insert().name
+
+	frappe.db.set_value(
+		"Bank Account",
+		name,
+		{
+			"is_company_account": 1,
+			"company": "_Test Company",
+			"disabled": 0,
+			"bank_account_no": bank_account_no,
+		},
+	)
+	return name
+
+
+def make_party_bank_account(party_type, party):
+	bank_account = frappe.new_doc("Bank Account")
+	bank_account.update(
+		{
+			"account_name": f"_Test {party_type} Bank",
+			"bank": make_test_bank(),
+			"party_type": party_type,
+			"party": party,
+		}
+	)
+	return bank_account.insert().name
+
+
+def make_test_bank():
+	if not frappe.db.exists("Bank", "_Test Bank Route"):
+		bank = frappe.new_doc("Bank")
+		bank.bank_name = "_Test Bank Route"
+		bank.insert()
+	return "_Test Bank Route"
