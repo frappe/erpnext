@@ -1,7 +1,10 @@
 # Copyright (c) 2026, Frappe Technologies Pvt. Ltd. and Contributors
 # License: GNU General Public License v3. See license.txt
 
+from unittest.mock import patch
+
 import frappe
+from frappe.model.document import Document
 from frappe.utils import add_days, today
 
 from erpnext.accounts.doctype.sales_invoice.mapper import make_sales_return
@@ -123,6 +126,18 @@ class TestDefaultTaxes(ERPNextTestSuite):
 				doc.save()
 				self.assert_untaxed(doc)
 
+	def test_no_taxes_on_purpose_stops_item_tax(self):
+		item = {"item_tax_template": "_Test Account Excise Duty @ 10 - _TC"}
+		doc = self.make_doc(taxes_and_charges="", item=item).insert()
+		self.assert_untaxed(doc)
+		doc.save()
+		self.assert_untaxed(doc)
+
+		# as before, when only the item tax setting is on
+		frappe.db.set_single_value("Accounts Settings", "add_taxes_from_taxes_and_charges_template", 0)
+		doc = self.make_doc(taxes_and_charges="", item=item).insert()
+		self.assertEqual(doc.grand_total, 110)
+
 	def test_saved_document_stays_untaxed(self):
 		doc = self.make_doc().insert()
 		doc.update({"taxes_and_charges": None, "taxes": []})
@@ -158,24 +173,34 @@ class TestDefaultTaxes(ERPNextTestSuite):
 		order.db_set("taxes_and_charges", None)
 		self.assert_untaxed(make_sales_invoice(order.name).insert())
 
-		# the same document, sent back by an API client
-		mapped = frappe.parse_json(make_sales_invoice(order.name).as_json())
+		# the same document, sent back by an API client that drops `__onload`
+		mapped = make_sales_invoice(order.name).as_dict(convert_dates_to_str=True)
+		mapped.pop("__onload", None)
 		self.assert_untaxed(frappe.get_doc(mapped).insert())
 
 	def test_purchase_order_from_material_request_gets_default(self):
-		# a Material Request has no taxes to keep
+		# a Material Request has no taxes to keep, even when it was made for a Sales Order
+		sales_order = self.make_doc("Sales Order", taxes_and_charges="").insert().submit()
 		request = frappe.get_doc(
 			doctype="Material Request",
 			material_request_type="Purchase",
 			company=COMPANY,
 			schedule_date=add_days(today(), 5),
-			items=[{"item_code": "_Test Item", "qty": 1, "warehouse": "_Test Warehouse - _TC"}],
+			items=[
+				{
+					"item_code": "_Test Item",
+					"qty": 1,
+					"warehouse": "_Test Warehouse - _TC",
+					"sales_order": sales_order.name,
+				}
+			],
 		).insert()
 		request.submit()
 
 		order = make_purchase_order(request.name)
 		order.supplier = "_Test Supplier"
 		order.items[0].rate = 100
+		self.assertEqual(order.items[0].sales_order, sales_order.name)
 		self.assertEqual(order.insert().grand_total, 106)
 
 	def test_return_reverses_taxes_of_returned_document(self):
@@ -197,6 +222,11 @@ class TestDefaultTaxes(ERPNextTestSuite):
 				partial = self.make_doc(doctype, item={"qty": -1}, **values).insert()
 				self.assertEqual(partial.grand_total, -125)
 
+				# rows linked to those of the invoice, as an API client may send them
+				row_field = "sales_invoice_item" if doctype == "Sales Invoice" else "purchase_invoice_item"
+				linked = self.make_doc(doctype, item={"qty": -1, row_field: invoice.items[0].name}, **values)
+				self.assertEqual(linked.insert().grand_total, -125)
+
 				untaxed = self.make_doc(doctype, item={"qty": -1}, taxes_and_charges="", **values)
 				self.assert_untaxed(untaxed.insert())
 
@@ -208,6 +238,18 @@ class TestDefaultTaxes(ERPNextTestSuite):
 
 		credit_note = self.make_doc(is_return=1, return_against=invoice.name, item={**item, "qty": -1})
 		self.assertEqual(credit_note.insert().grand_total, -106)
+
+	def test_return_copies_no_taxes_the_user_cannot_read(self):
+		invoice = self.make_doc().insert().submit()
+		self.assertEqual(invoice.grand_total, 106)
+
+		def has_permission(doc, permtype="read", *args, **kwargs):
+			return doc.name != invoice.name
+
+		credit_note = {"is_return": 1, "return_against": invoice.name, "item": {"qty": -1}}
+		with patch.object(Document, "has_permission", autospec=True, side_effect=has_permission):
+			self.assert_untaxed(self.make_doc(**credit_note).insert())
+			self.assertEqual(self.make_doc(**credit_note).insert(ignore_permissions=True).grand_total, -106)
 
 	def test_return_without_reference_stays_untaxed(self):
 		self.assert_untaxed(self.make_doc(is_return=1, item={"qty": -1}).insert())

@@ -18,6 +18,16 @@ from erpnext.stock.get_item_details import (
 	_get_item_tax_template_from_item_group,
 )
 
+# links of an item row to the row it was mapped from, as in `is_a_mapped_document` in transaction.js
+MAPPED_ITEM_FIELDS = {
+	"Delivery Note": ("si_detail", "so_detail", "dn_detail"),
+	"Sales Invoice": ("dn_detail", "so_detail", "sales_invoice_item"),
+	"Purchase Receipt": ("purchase_order_item", "purchase_invoice_item", "purchase_receipt_item"),
+	"Purchase Invoice": ("purchase_order_item", "pr_detail", "po_detail"),
+	"Sales Order": ("prevdoc_docname", "quotation_item"),
+	"Purchase Order": ("supplier_quotation_item",),
+}
+
 
 class TaxService:
 	def __init__(self, doc):
@@ -62,6 +72,9 @@ class TaxService:
 		if doc.meta.get_field("taxes_and_charges") and frappe.get_single_value(
 			"Accounts Settings", "add_taxes_from_taxes_and_charges_template"
 		):
+			if doc.get("taxes_and_charges") == "":
+				return  # no taxes, on purpose
+
 			if self.needs_default_taxes():
 				if doc.get("is_return"):
 					self.append_taxes_from_returned_document()
@@ -81,14 +94,28 @@ class TaxService:
 		doc = self.doc
 		return (
 			doc.is_new()
-			and doc.get("taxes_and_charges") is None  # an empty string means no taxes, on purpose
-			and not (doc.get("__onload") or {}).get("load_after_mapping")  # mapped from another document
+			and doc.get("taxes_and_charges") is None
+			and not self.is_mapped()
 			and not doc.get("amended_from")
 			and not doc.get("auto_repeat")  # repeats a document as it is
 			and doc.get("is_opening") != "Yes"  # the opening amount already includes tax
 			and doc.get("order_type") != "Shopping Cart"  # the cart sets its own taxes on every change
 			and not frappe.flags.in_import  # a blank cell cannot be told from "no taxes"
 		)
+
+	def is_mapped(self) -> bool:
+		"""Whether the document was made from another one that has taxes, such as an order."""
+		doc = self.doc
+		if (doc.get("__onload") or {}).get("load_after_mapping"):
+			return True
+
+		# a return takes its taxes from `return_against`, whatever its rows link to
+		if doc.get("is_return"):
+			return False
+
+		# API clients drop `__onload`, but the item rows keep their links to the source rows
+		fields = MAPPED_ITEM_FIELDS.get(doc.doctype, ())
+		return any(row.get(field) for row in doc.get("items") or [] for field in fields)
 
 	def append_taxes_from_returned_document(self) -> None:
 		"""Add the tax rows that a return mapped from the same document has."""
@@ -100,7 +127,11 @@ class TaxService:
 		if not doc.get("return_against"):
 			return
 
-		for tax in frappe.get_doc(doc.doctype, doc.return_against).taxes:
+		returned_doc = frappe.get_doc(doc.doctype, doc.return_against)
+		if not doc.flags.ignore_permissions and not returned_doc.has_permission("read"):
+			return
+
+		for tax in returned_doc.taxes:
 			map_child_doc(tax, doc, {"doctype": tax.doctype})
 		negate_actual_taxes(doc)
 
