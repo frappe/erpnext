@@ -1905,7 +1905,7 @@ def make_payment_order(source_name: str, target_doc: str | dict | Document | Non
 			{
 				"reference_doctype": source.reference_doctype,
 				"reference_name": source.reference_name,
-				# Journal Entry debits the supplier in party account currency.
+				# the supplier is paid in the party account currency
 				"amount": source.outstanding_amount,
 				"supplier": source.party,
 				"payment_request": source_name,
