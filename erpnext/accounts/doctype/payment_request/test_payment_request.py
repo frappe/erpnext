@@ -3517,6 +3517,37 @@ class TestPaymentRequestBankRoute(ERPNextTestSuite):
 		self.assertEqual((pr.status, pr.outstanding_amount), ("Paid", 0))
 		self.assertEqual(so.reload().advance_payment_status, "Fully Paid")
 
+	def test_amount_paid_on_an_invoice_is_not_requested_again(self):
+		so = make_sales_order(currency="INR", qty=10, rate=100)
+		pr = make_bank_route_request(so, mute_email=1)
+		pr.submit()
+
+		si = make_sales_invoice(so.name)
+		si.items[0].qty = 4
+		si.insert().submit()
+		pe = make_bank_payment_entry(get_payment_entry("Sales Invoice", si.name))
+		pe.submit()
+		self.assertEqual(pr.reload().outstanding_amount, 600)
+		self.assertRaisesRegex(frappe.ValidationError, "already created", make_bank_route_request, so)
+
+		# with the payment and its request cancelled, the whole order can be requested again
+		pe.cancel()
+		pr.reload().cancel()
+		self.assertEqual(make_bank_route_request(so).grand_total, 1000)
+
+	def test_advance_moved_to_an_invoice_is_counted_once(self):
+		so = make_sales_order(currency="INR", qty=10, rate=100)
+		pr = make_bank_route_request(so, mute_email=1, grand_total=400)
+		pr.submit()
+		pr.create_payment_entry()
+
+		si = make_sales_invoice(so.name)
+		si.items[0].qty = 4
+		si.allocate_advances_automatically = 1
+		si.insert().submit()
+		self.assertEqual(si.reload().outstanding_amount, 0)
+		self.assertEqual(make_bank_route_request(so).grand_total, 600)
+
 	def test_invoice_payment_leaves_other_order_requests(self):
 		so1, so2, so3 = (make_sales_order(currency="INR") for _ in range(3))
 		pr = make_bank_route_request(so1, mute_email=1)
