@@ -18,6 +18,10 @@ frappe.ui.form.on("Payment Request", {
 			});
 		}
 
+		frm.set_query("print_format", function () {
+			return { filters: { doc_type: frm.doc.reference_doctype, disabled: 0 } };
+		});
+
 		frm.set_query("bank_account", function () {
 			return {
 				query: "erpnext.accounts.doctype.payment_request.payment_request.get_bank_account_query",
@@ -57,19 +61,6 @@ frappe.ui.form.on("Payment Request", {
 			"Payment Gateway"
 		);
 	},
-});
-
-frappe.ui.form.on("Payment Request", "onload", function (frm, dt, dn) {
-	if (frm.doc.reference_doctype) {
-		frappe.call({
-			method: "erpnext.accounts.doctype.payment_request.payment_request.get_print_format_list",
-			type: "GET",
-			args: { ref_doctype: frm.doc.reference_doctype },
-			callback: function (r) {
-				set_field_options("print_format", r.message["print_format"]);
-			},
-		});
-	}
 });
 
 frappe.ui.form.on("Payment Request", "refresh", function (frm) {

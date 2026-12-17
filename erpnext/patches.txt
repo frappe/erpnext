@@ -603,3 +603,4 @@ erpnext.patches.v16_0.remove_mandatory_from_inv_dimension_fields
 erpnext.patches.v16_0.set_parallel_process_operations
 erpnext.patches.v16_0.set_batch_output_quantity_of_process_operations
 erpnext.patches.v16_0.set_assembly_of_bom_creator_rows
+erpnext.patches.v17_0.clear_standard_print_format_in_payment_requests
