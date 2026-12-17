@@ -2113,11 +2113,17 @@ class SerialandBatchBundle(Document):
 		self.remove_source_document_no()
 
 	def validate_batch_quantity(self):
-		# a reconciliation checks its outward bundles once its inward ones are posted
-		if self.type_of_transaction != "Outward" or self.voucher_type == "Stock Reconciliation":
+		if self.type_of_transaction != "Outward" or self.is_checked_by_voucher():
 			return
 
 		self.validate_future_batch_quantity()
+
+	def is_checked_by_voucher(self):
+		"""A reconciliation, or a stock entry on submit, checks its outward bundles after its inward ones."""
+		if self.voucher_type == "Stock Reconciliation":
+			return True
+
+		return self.voucher_type == "Stock Entry" and self.docstatus == 1
 
 	def validate_future_batch_quantity(self):
 		if not self.has_batch_no:
