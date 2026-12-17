@@ -2854,12 +2854,7 @@ class TestSalesOrder(AccountsTestMixin, FrappeTestCase):
 
 		self.assertRaises(frappe.LinkExistsError, so_doc.cancel)
 
-<<<<<<< HEAD
 	@change_settings("Accounts Settings", {"unlink_advance_payment_on_cancelation_of_order": 1})
-=======
-	@ERPNextTestSuite.change_settings(
-		"Accounts Settings", {"unlink_advance_payment_on_cancelation_of_order": 1}
-	)
 	def test_advance_paid_reset_on_sales_order_cancel(self):
 		from erpnext.accounts.doctype.payment_entry.test_payment_entry import get_payment_entry
 
@@ -2880,12 +2875,7 @@ class TestSalesOrder(AccountsTestMixin, FrappeTestCase):
 		self.assertEqual(so.advance_paid, 0)
 		self.assertEqual(so.advance_payment_status, "Not Requested")
 
-	@ERPNextTestSuite.change_settings(
-		"Accounts Settings", {"unlink_advance_payment_on_cancelation_of_order": 1}
-	)
-<<<<<<< HEAD
->>>>>>> f4937d0 (test(accounts): check advance paid after order cancel)
-=======
+	@change_settings("Accounts Settings", {"unlink_advance_payment_on_cancelation_of_order": 1})
 	def test_closed_sales_order_with_advance_cannot_be_cancelled(self):
 		from erpnext.accounts.doctype.payment_entry.test_payment_entry import get_payment_entry
 
@@ -2902,10 +2892,7 @@ class TestSalesOrder(AccountsTestMixin, FrappeTestCase):
 		so.update_status("Closed")
 		self.assertRaises(frappe.ValidationError, so.cancel)
 
-	@ERPNextTestSuite.change_settings(
-		"Accounts Settings", {"unlink_advance_payment_on_cancelation_of_order": 1}
-	)
->>>>>>> c868b98 (test(selling): closed sales order with advance cannot be cancelled)
+	@change_settings("Accounts Settings", {"unlink_advance_payment_on_cancelation_of_order": 1})
 	def test_advance_paid_upon_payment_cancellation(self):
 		from erpnext.accounts.doctype.payment_entry.test_payment_entry import get_payment_entry
 
