@@ -4,7 +4,6 @@
 
 import csv
 import os
-from functools import reduce
 
 import frappe
 from frappe import _
@@ -215,17 +214,12 @@ def build_forest(data):
 	"""
 	validate_columns(data)
 
-	# set the value of nested dictionary
-	def set_nested(d, path, value):
-		reduce(lambda d, k: d.setdefault(k, {}), path[:-1], d)[path[-1]] = value
-		return d
-
-	# returns the path of any node in list format
-	def return_parent(parent_accounts, child):
-		path = []
-		while child:
-			if child in path:
+	def return_parent(parent_accounts, child, placed):
+		path, seen = [], set()
+		while child and child not in placed:
+			if child in seen:
 				frappe.throw(_("Circular reference found for account {0}").format(frappe.bold(child)))
+			seen.add(child)
 			path.append(child)
 			parent_account = parent_accounts[child]
 			if parent_account == child:
@@ -284,13 +278,13 @@ def build_forest(data):
 	if error_messages:
 		frappe.throw("<br>".join(error_messages))
 
-	out = {}
+	out, placed = {}, set()
 	for account_name in charts_map:
-		path = return_parent(parent_accounts, account_name)[::-1]
-		for n, account_name in enumerate(path):
-			set_nested(
-				out, path[: n + 1], charts_map[account_name]
-			)  # setting the value of nested dictionary.
+		for node in reversed(return_parent(parent_accounts, account_name, placed)):
+			parent_account = parent_accounts[node]
+			siblings = charts_map[parent_account] if parent_account in placed else out
+			siblings[node] = charts_map[node]
+			placed.add(node)
 
 	return out
 
