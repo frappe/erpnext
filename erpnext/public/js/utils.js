@@ -540,26 +540,7 @@ erpnext.utils.select_alternate_items = function (opts) {
 						in_list_view: 1,
 						label: __("Alternate Item"),
 						onchange: function () {
-<<<<<<< HEAD
-							const item_code = this.get_value();
-							const warehouse = this.grid_row.on_grid_fields_dict.warehouse.get_value();
-							if (item_code && warehouse) {
-								frappe.call({
-									method: "erpnext.stock.utils.get_latest_stock_qty",
-									args: {
-										item_code: item_code,
-										warehouse: warehouse,
-									},
-									callback: (r) => {
-										this.grid_row.on_grid_fields_dict.actual_qty.set_value(
-											r.message || 0
-										);
-									},
-								});
-							}
-=======
 							set_available_qty(this.grid_row.on_grid_fields_dict);
->>>>>>> d6be0f0 (fix(manufacturing): look up the alternate item's qty when the dialog warehouse changes)
 						},
 						get_query: (e) => {
 							return {
@@ -578,26 +559,7 @@ erpnext.utils.select_alternate_items = function (opts) {
 						in_list_view: 1,
 						label: __("Warehouse"),
 						onchange: function () {
-<<<<<<< HEAD
-							const warehouse = this.get_value();
-							const item_code = this.grid_row.on_grid_fields_dict.item_code.get_value();
-							if (item_code && warehouse) {
-								frappe.call({
-									method: "erpnext.stock.utils.get_latest_stock_qty",
-									args: {
-										item_code: item_code,
-										warehouse: warehouse,
-									},
-									callback: (r) => {
-										this.grid_row.on_grid_fields_dict.actual_qty.set_value(
-											r.message || 0
-										);
-									},
-								});
-							}
-=======
 							set_available_qty(this.grid_row.on_grid_fields_dict);
->>>>>>> d6be0f0 (fix(manufacturing): look up the alternate item's qty when the dialog warehouse changes)
 						},
 					},
 					{
