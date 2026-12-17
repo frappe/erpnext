@@ -362,7 +362,8 @@ class PurchaseInvoice(BuyingController):
 		pre_submit_validation(self, check_prev_docstatus=True)
 
 	def reset_receipt_qty(self):
-		"""Clear qty left over from Update Stock once it is turned off."""
+		"""Clear qty left over from Update Stock once it is turned off, and keep a debit note's received qty
+		in step with its returned qty."""
 		if self.update_stock:
 			return
 
@@ -370,6 +371,8 @@ class PurchaseInvoice(BuyingController):
 			if not row.pr_detail:
 				row.received_qty = 0
 				row.rejected_qty = 0
+			elif self.is_return:
+				row.received_qty = flt(row.qty + row.rejected_qty, row.precision("received_qty"))
 
 	def set_percentage_received(self):
 		total_billed_qty = 0.0
