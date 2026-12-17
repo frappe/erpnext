@@ -536,55 +536,11 @@ def update_linked_dunnings(doc, previous_outstanding_amount):
 		},
 		pluck="name",
 	)
-	if not dunnings:
-		return
-
-	dunnings = [frappe.get_doc("Dunning", name) for name in dunnings]
-	invoices = set()
-	payment_schedule_ids = set()
-
-	for dunning in dunnings:
-		for overdue_payment in dunning.overdue_payments:
-			invoices.add(overdue_payment.sales_invoice)
-			if overdue_payment.payment_schedule:
-				payment_schedule_ids.add(overdue_payment.payment_schedule)
-
-	invoice_outstanding_amounts = dict(
-		frappe.get_all(
-			"Sales Invoice",
-			filters={"name": ["in", list(invoices)]},
-			fields=["name", "outstanding_amount"],
-			as_list=True,
+	for name in dunnings:
+		dunning = frappe.get_doc("Dunning", name)
+		set_dunning_status(
+			dunning, bool(dunning.get_unpaid_overdue_payments()), respect_manual_resolution=True
 		)
-	)
-
-	ps_outstanding_amounts = (
-		dict(
-			frappe.get_all(
-				"Payment Schedule",
-				filters={"name": ["in", list(payment_schedule_ids)]},
-				fields=["name", "outstanding"],
-				as_list=True,
-			)
-		)
-		if payment_schedule_ids
-		else {}
-	)
-
-	for dunning in dunnings:
-		has_outstanding = False
-		for overdue_payment in dunning.overdue_payments:
-			invoice_outstanding = invoice_outstanding_amounts[overdue_payment.sales_invoice]
-			ps_outstanding = (
-				ps_outstanding_amounts.get(overdue_payment.payment_schedule, 0)
-				if overdue_payment.payment_schedule
-				else invoice_outstanding
-			)
-			has_outstanding = invoice_outstanding > 0 and ps_outstanding > 0
-			if has_outstanding:
-				break
-
-		set_dunning_status(dunning, has_outstanding, respect_manual_resolution=True)
 
 
 def update_dunnings_linked_to_payment(payment_entry):
