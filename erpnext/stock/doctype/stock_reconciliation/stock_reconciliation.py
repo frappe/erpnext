@@ -82,6 +82,7 @@ class StockReconciliation(StockController):
 		self.set_new_serial_and_batch_bundle()
 		self.validate_duplicate_serial_and_batch_bundle("items")
 		self.remove_items_with_no_change()
+		self.validate_serial_and_batch_bundle()
 		self.validate_data()
 		self.change_row_indexes()
 		self.validate_expense_account()
@@ -247,6 +248,7 @@ class StockReconciliation(StockController):
 				).format(get_link_to_form("Item", item_code), ", ".join(frappe.bold(wh) for wh in missing))
 			)
 
+<<<<<<< HEAD
 	def _is_empty_unchanged_serial_batch_row(self, item, has_batch_no=False) -> bool:
 		"""Zero-qty rows with no stock or bundle in the ledger are dropped by remove_items_with_no_change."""
 		if flt(item.qty) or flt(item.current_qty) or not item.warehouse:
@@ -278,6 +280,8 @@ class StockReconciliation(StockController):
 		return item.valuation_rate in ("", None) or flt(item.valuation_rate, rate_precision) in expected_rates
 
 >>>>>>> 78ade69 (fix(stock): keep serial/batch mode consistent on fetched stock reconciliation items)
+=======
+>>>>>>> f1be2f1 (fix(stock): check serial and batch bundle after unchanged rows are removed)
 	def set_current_serial_and_batch_bundle(self, voucher_detail_no=None, save=False) -> None:
 		"""Set Serial and Batch Bundle for each item"""
 		for item in self.items:
@@ -301,14 +305,11 @@ class StockReconciliation(StockController):
 			):
 				if item.batch_no or item.serial_no:
 					item.use_serial_batch_fields = 1
-				elif self._is_empty_unchanged_serial_batch_row(item, item_details.has_batch_no):
-					continue
+				elif flt(item.qty):
+					self.throw_missing_serial_and_batch_bundle(item)
 				else:
-					frappe.throw(
-						_("Row # {0}: Please add Serial and Batch Bundle for Item {1}").format(
-							item.idx, frappe.bold(item.item_code)
-						)
-					)
+					# validate_serial_and_batch_bundle checks it once unchanged rows are removed
+					continue
 
 			if not item.reconcile_all_serial_batch and item.serial_and_batch_bundle:
 				bundle = self.get_bundle_for_specific_serial_batch(item)
@@ -456,6 +457,28 @@ class StockReconciliation(StockController):
 				}
 				serial_and_batch_bundle.db_set(values)
 				set_entry_header_values(serial_and_batch_bundle.name, values)
+
+	def validate_serial_and_batch_bundle(self):
+		for item in self.items:
+			if (
+				item.use_serial_batch_fields
+				or item.reconcile_all_serial_batch
+				or item.serial_and_batch_bundle
+			):
+				continue
+
+			has_serial_no, has_batch_no = frappe.get_cached_value(
+				"Item", item.item_code, ["has_serial_no", "has_batch_no"]
+			)
+			if has_serial_no or has_batch_no:
+				self.throw_missing_serial_and_batch_bundle(item)
+
+	def throw_missing_serial_and_batch_bundle(self, item):
+		frappe.throw(
+			_("Row # {0}: Please add Serial and Batch Bundle for Item {1}").format(
+				item.idx, frappe.bold(item.item_code)
+			)
+		)
 
 	def get_bundle_for_specific_serial_batch(self, row) -> str:
 		from erpnext.stock.serial_batch_bundle import SerialBatchCreation
@@ -1502,7 +1525,7 @@ def get_items(warehouse, posting_date, posting_time, company, item_code=None, ig
 			if ignore_empty_stock and not stock_bal[0]:
 				continue
 
-			if not qty and cint(d.get("has_batch_no")):
+			if not qty and d.has_batch_no:
 				valuation_rate = 0
 
 			args = get_item_data(d, qty, valuation_rate, serial_no)
