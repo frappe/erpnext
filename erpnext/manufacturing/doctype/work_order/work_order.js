@@ -655,9 +655,9 @@ frappe.ui.form.on("Work Order Item", {
 					item_code: row.item_code,
 					company: frm.doc.company,
 				},
-				callback: function (r) {
+				callback: async function (r) {
 					if (r.message) {
-						frappe.model.set_value(cdt, cdn, {
+						await frappe.model.set_value(cdt, cdn, {
 							required_qty: row.required_qty || 1,
 							item_name: r.message.item_name,
 							description: r.message.description,
@@ -665,6 +665,9 @@ frappe.ui.form.on("Work Order Item", {
 							allow_alternative_item: r.message.allow_alternative_item,
 							include_item_in_manufacturing: r.message.include_item_in_manufacturing,
 						});
+						// warehouse may be unchanged, so its qty is not refreshed by set_value
+						frm.script_manager.trigger("source_warehouse", cdt, cdn);
+						frm.refresh_field("required_items");
 					}
 				},
 			});
