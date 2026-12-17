@@ -38,7 +38,14 @@ for (const file of [
   fs.writeFileSync(path.join(dir, file), source);
 }
 const { fromDesign, toDesign } = await import(path.join(dir, "design.js"));
-const { removeStage, toScenePlant } = await import(path.join(dir, "plant.js"));
+const { toScenePlant } = await import(path.join(dir, "plant.js"));
+fs.copyFileSync(
+  path.join(ROOT, "erpnext/public/js/bom_creator/process_operations.js"),
+  path.join(dir, "process_operations.js")
+);
+const { ProcessOperations } = await import(
+  path.join(dir, "process_operations.js")
+);
 
 const MODELS = { Kettle: "Steam Kettle", Filler: "Filling Line" };
 
@@ -67,24 +74,7 @@ function makeDesign() {
   };
 }
 
-describe("removing the packing operation", () => {
-  it("removes its packing materials instead of moving them to the operation before it", () => {
-    const doc = fromDesign(makeDesign(), MODELS);
-    assert.deepEqual(
-      doc.packing_materials.map((row) => row.item_code),
-      ["Bottle"]
-    );
-
-    removeStage(doc, 1);
-    const design = toDesign(doc);
-
-    assert.deepEqual(
-      design.materials.map((row) => [row.operation_id, row.item_code]),
-      [[1, "Vinegar"]]
-    );
-    assert.deepEqual(doc.packing_materials, []);
-  });
-
+describe("packing materials", () => {
   it("keeps the packing materials on the packing operation", () => {
     const design = toDesign(fromDesign(makeDesign(), MODELS));
 
@@ -132,5 +122,75 @@ describe("raw material store", () => {
       ["Vinegar"]
     );
     assert.deepEqual(plant.stages[0].packaging, ["Bottle"]);
+  });
+});
+
+describe("operations table of a process design", () => {
+  globalThis.cint = (value) => parseInt(value, 10) || 0;
+  globalThis.frappe = {
+    xcall: async () => ({
+      workstation_types: [
+        { name: "Kettle", is_packing: false },
+        { name: "Filler", is_packing: true },
+      ],
+    }),
+  };
+
+  function makeGrid() {
+    const doc = makeDesign();
+    doc.operations.forEach((row, index) => (row.idx = index + 1));
+    const view = { frm: { doc, refresh_field() {} }, render() {} };
+    return { doc, operations: new ProcessOperations(view) };
+  }
+
+  it("puts a new operation before the packing operation", async () => {
+    const { doc, operations } = makeGrid();
+    const row = { idx: 3, operation: "Mixing" };
+    doc.operations.push(row);
+
+    await operations.add(row);
+
+    assert.deepEqual(
+      doc.operations.map((row) => [
+        row.operation,
+        row.operation_id,
+        row.sequence_id,
+      ]),
+      [
+        ["Cooking", 1, 1],
+        ["Mixing", 3, 2],
+        ["Filling", 2, 3],
+      ]
+    );
+  });
+
+  it("removes the materials of a removed operation", () => {
+    const { doc, operations } = makeGrid();
+    doc.operations.pop();
+
+    operations.update();
+
+    assert.deepEqual(
+      doc.materials.map((row) => row.item_code),
+      ["Vinegar"]
+    );
+  });
+
+  it("numbers the operations in table order and keeps parallel ones together", () => {
+    const { doc, operations } = makeGrid();
+    doc.operations.splice(
+      1,
+      0,
+      { idx: 2, operation_id: 3, sequence_id: 1 },
+      { idx: 3, operation_id: 4, sequence_id: 7 }
+    );
+    doc.operations.at(-1).idx = 4;
+
+    operations.update();
+
+    assert.deepEqual(
+      doc.operations.map((row) => row.sequence_id),
+      [1, 1, 2, 3]
+    );
   });
 });
