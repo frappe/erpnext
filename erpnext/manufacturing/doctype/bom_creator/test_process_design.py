@@ -109,6 +109,22 @@ class TestProcessDesign(ERPNextTestSuite):
 			[problem for problem in problems if "Weight Per Unit of _Test Ketchup PET Bottle" in problem]
 		)
 
+	def test_item_made_in_the_design_cannot_be_a_raw_material(self):
+		design = make_ketchup_design()
+		message = "is made in this design and goes to the next operation on its own"
+		self.assertFalse([problem for problem in ProcessFormula(design).get_problems() if message in problem])
+
+		design.append("materials", {"operation_id": 2, "item_code": "_Test Ketchup Pre-mix", "qty": 0.1})
+		design.append("materials", {"operation_id": 3, "item_code": "_Test Ketchup Bottle", "qty": 1})
+
+		self.assertEqual(
+			[problem for problem in ProcessFormula(design).get_problems() if message in problem],
+			[
+				f"_Test Ketchup Bottle {message}, so remove it from the raw materials",
+				f"_Test Ketchup Pre-mix {message}, so remove it from the raw materials",
+			],
+		)
+
 	def test_each_stage_makes_its_own_semi_finished_good(self):
 		design = make_ketchup_design()
 		design.operations[1].output_item = "_Test Ketchup Pre-mix"

@@ -227,6 +227,13 @@ class ProcessFormula:
 					"Remove the stage outputs from the materials. Each stage passes its output on by Sequence ID."
 				)
 			)
+		made = {self.design.item_code, *self.stage_outputs.values()}
+		for item_code in sorted({row.item_code for row in self.materials if row.item_code in made}):
+			problems.append(
+				_(
+					"{0} is made in this design and goes to the next operation on its own, so remove it from the raw materials"
+				).format(item_code)
+			)
 		for row in self.materials:
 			stock_uom = self.stock_uoms.get(row.item_code)
 			if row.uom and stock_uom and row.uom != stock_uom:
