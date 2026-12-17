@@ -24,6 +24,8 @@
   "sec_break_quality",
   "applicable_quality_triggers",
   "applicable_periodic_checks",
+  "quality_triggers",
+  "quality_retests",
   "lft",
   "old_parent",
   "rgt"
@@ -106,28 +108,42 @@
    "label": "Quality"
   },
   {
+   "cannot_add_rows": 1,
+   "cannot_delete_rows": 1,
+   "description": "Most specific first. The first trigger that matches a movement decides it.",
    "fieldname": "applicable_quality_triggers",
    "fieldtype": "Table",
+   "is_virtual": 1,
    "label": "Quality Triggers",
    "options": "Quality Trigger Summary",
-   "is_virtual": 1,
-   "cannot_add_rows": 1,
-   "cannot_delete_rows": 1,
-   "read_only": 1,
    "print_hide": 1,
-   "description": "Most specific first. The first trigger that matches a movement decides it."
+   "read_only": 1
   },
   {
-   "fieldname": "applicable_periodic_checks",
-   "fieldtype": "Table",
-   "label": "Periodic Quality Checks",
-   "options": "Periodic Quality Check Summary",
-   "is_virtual": 1,
    "cannot_add_rows": 1,
    "cannot_delete_rows": 1,
-   "read_only": 1,
+   "description": "Only one enabled check applies: the most specific one.",
+   "fieldname": "applicable_periodic_checks",
+   "fieldtype": "Table",
+   "is_virtual": 1,
+   "label": "Periodic Quality Checks",
+   "options": "Periodic Quality Check Summary",
    "print_hide": 1,
-   "description": "Only one enabled check applies: the most specific one."
+   "read_only": 1
+  },
+  {
+   "description": "Apply to every item in this group and its sub-groups. An item's own rows and a nearer group's rows are checked first.",
+   "fieldname": "quality_triggers",
+   "fieldtype": "Table",
+   "label": "Quality Triggers",
+   "options": "Item Quality Trigger"
+  },
+  {
+   "description": "Re-test stored batches of this group's batch items on an interval, unless the item or a nearer group has its own row.",
+   "fieldname": "quality_retests",
+   "fieldtype": "Table",
+   "label": "Periodic Re-tests",
+   "options": "Item Quality Retest"
   },
   {
    "fieldname": "lft",
@@ -171,7 +187,7 @@
  "is_tree": 1,
  "links": [],
  "max_attachments": 3,
- "modified": "2026-12-16 18:00:00.000000",
+ "modified": "2026-12-17 17:47:12.379019",
  "modified_by": "Administrator",
  "module": "Setup",
  "name": "Item Group",

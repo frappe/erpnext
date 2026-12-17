@@ -40,6 +40,7 @@ from erpnext.stock.doctype.item.item_series import validate_item_series
 from erpnext.stock.doctype.item_default.item_default import ItemDefault
 from erpnext.stock.serial_batch_bundle import SerialBatchCreation
 from erpnext.stock.serial_batch_identity import SerialBatchIdentity
+from erpnext.stock.services.quality_rule_validation import validate_quality_rules
 from erpnext.stock.utils import get_valuation_method
 
 
@@ -72,6 +73,8 @@ class Item(Document):
 		from erpnext.stock.doctype.item_barcode.item_barcode import ItemBarcode
 		from erpnext.stock.doctype.item_customer_detail.item_customer_detail import ItemCustomerDetail
 		from erpnext.stock.doctype.item_default.item_default import ItemDefault
+		from erpnext.stock.doctype.item_quality_retest.item_quality_retest import ItemQualityRetest
+		from erpnext.stock.doctype.item_quality_trigger.item_quality_trigger import ItemQualityTrigger
 		from erpnext.stock.doctype.item_reorder.item_reorder import ItemReorder
 		from erpnext.stock.doctype.item_supplier.item_supplier import ItemSupplier
 		from erpnext.stock.doctype.item_tax.item_tax import ItemTax
@@ -143,6 +146,8 @@ class Item(Document):
 		over_delivery_receipt_allowance: DF.Float
 		purchase_tax_withholding_category: DF.Link | None
 		purchase_uom: DF.Link | None
+		quality_retests: DF.Table[ItemQualityRetest]
+		quality_triggers: DF.Table[ItemQualityTrigger]
 		reorder_levels: DF.Table[ItemReorder]
 		restrict_to_companies: DF.Check
 		retain_sample: DF.Check
@@ -294,6 +299,7 @@ class Item(Document):
 		self.set_valuation_method_for_serial_no_wise_valuation()
 		self.validate_standard_cost_change()
 		self.validate_item_tax_net_rate_range()
+		validate_quality_rules(self)
 
 		if not self.is_new():
 			self.old_item_group = frappe.db.get_value(self.doctype, self.name, "item_group")
