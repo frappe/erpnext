@@ -501,7 +501,7 @@ class MaterialTransferForManufactureStockEntry(BaseMaterialTransferStockEntry):
 		for r in wo.required_items:
 			pending_by_item[r.item_code] = (
 				pending_by_item.get(r.item_code, 0.0)
-				+ get_allowed_transfer_qty(r.required_qty, wo)
+				+ get_allowed_transfer_qty(r.required_qty, wo, r.stock_uom)
 				- flt(r.transferred_qty)
 			)
 
@@ -587,9 +587,7 @@ class MaterialTransferForManufactureStockEntry(BaseMaterialTransferStockEntry):
 		return transfer_limit_qty >= to_transfer_qty
 
 	def _calculate_item_transfer_qty(self, item_details, allow_overproduction, max_qty):
-		pending_to_issue = self.wo_doc.get_required_qty_for_target(item_details.required_qty) - flt(
-			item_details.transferred_qty
-		)
+		pending_to_issue = flt(item_details.target_required_qty) - flt(item_details.transferred_qty)
 		desire_to_transfer = flt(self.doc.fg_completed_qty) * flt(item_details.required_qty) / max_qty
 		can_transfer = (
 			desire_to_transfer <= pending_to_issue
@@ -638,7 +636,9 @@ class MaterialTransferForManufactureStockEntry(BaseMaterialTransferStockEntry):
 			return
 		if consider_job_card and not self._is_row_of_job_card_operation(d):
 			return
-		transfer_pending = get_allowed_transfer_qty(d.required_qty, work_order) > flt(d.transferred_qty)
+		transfer_pending = get_allowed_transfer_qty(d.required_qty, work_order, d.stock_uom) > flt(
+			d.transferred_qty
+		)
 		can_transfer = transfer_pending or self.backflush_based_on == "Material Transferred for Manufacture"
 		if not can_transfer or not d.include_item_in_manufacturing:
 			return
@@ -646,13 +646,16 @@ class MaterialTransferForManufactureStockEntry(BaseMaterialTransferStockEntry):
 
 	def _build_required_item_row(self, item_dict, d, consider_job_card, wip_warehouse, work_order):
 		key = (d.item_code, d.source_warehouse)
+		target_required_qty = work_order.get_required_qty_for_target(d.required_qty, d.stock_uom)
 		if existing_row := item_dict.get(key):
 			existing_row["required_qty"] = flt(existing_row["required_qty"]) + flt(d.required_qty)
+			existing_row["target_required_qty"] += target_required_qty
 			existing_row["transferred_qty"] = flt(existing_row["transferred_qty"]) + flt(d.transferred_qty)
 			return
 
 		item_row = d.as_dict()
 		item_row["idx"] = len(item_dict) + 1
+		item_row["target_required_qty"] = target_required_qty
 		if consider_job_card:
 			item_row["job_card_item"] = self._get_job_card_item(d.item_code)
 		if d.source_warehouse and not frappe.db.get_value("Warehouse", d.source_warehouse, "is_group"):
