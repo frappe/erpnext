@@ -57,7 +57,6 @@
   "message_examples",
   "mute_email",
   "section_break_7",
-  "payment_order",
   "amended_from"
  ],
  "fields": [
@@ -347,13 +346,6 @@
    "fieldtype": "Section Break"
   },
   {
-   "fieldname": "payment_order",
-   "fieldtype": "Link",
-   "label": "Payment Order",
-   "options": "Payment Order",
-   "read_only": 1
-  },
-  {
    "fieldname": "amended_from",
    "fieldtype": "Link",
    "label": "Amended From",
@@ -420,7 +412,7 @@
  "index_web_pages_for_search": 1,
  "is_submittable": 1,
  "links": [],
- "modified": "2026-11-06 18:00:00.000000",
+ "modified": "2026-12-16 16:05:00.000000",
  "modified_by": "Administrator",
  "module": "Accounts",
  "name": "Payment Request",
