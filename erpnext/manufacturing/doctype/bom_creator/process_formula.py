@@ -81,10 +81,14 @@ class ProcessFormula:
 
 	@property
 	def sequences(self):
-		sequences = defaultdict(list)
+		"""Operations in table order, grouped with the parallel operations below them."""
+		sequences = []
 		for stage in self.stages:
-			sequences[cint(stage.sequence_id)].append(stage)
-		return [sequences[sequence_id] for sequence_id in sorted(sequences)]
+			if sequences and cint(stage.is_parallel):
+				sequences[-1].append(stage)
+			else:
+				sequences.append([stage])
+		return sequences
 
 	@property
 	def stage_outputs(self):
@@ -175,6 +179,8 @@ class ProcessFormula:
 		self.set_finished_good_output()
 		self.set_material_uoms()
 		if not self.can_compute:
+			for stage in self.stages:
+				stage.batch_output_quantity = 0
 			return
 
 		balance = self.charged_balance_weight
@@ -188,6 +194,15 @@ class ProcessFormula:
 				weight = flows[cint(stage.operation_id)][1]
 				stage.output_quantity = flt(self.get_stock_qty(output_item, weight), QTY_PRECISION)
 		self.packing_stage.output_quantity = 1
+		self.set_batch_output_quantities()
+
+	def set_batch_output_quantities(self):
+		"""What each operation makes for the Finished Good Quantity, for the Operations table."""
+		batch = flt(self.design.qty)
+		outputs = self.stage_outputs
+		for stage in self.stages:
+			makes_item = stage is self.packing_stage or cint(stage.operation_id) in outputs
+			stage.batch_output_quantity = flt(stage.output_quantity) * batch if makes_item else 0
 
 	def set_finished_good_output(self):
 		"""The last operation makes the finished good, and no other operation does."""
@@ -199,9 +214,12 @@ class ProcessFormula:
 			self.stages[-1].output_item = self.design.item_code
 
 	def set_sequence_ids(self):
-		if not any(cint(stage.sequence_id) for stage in self.stages):
-			for number, stage in enumerate(self.stages, start=1):
-				stage.sequence_id = number
+		if self.stages:
+			self.stages[0].is_parallel = 0
+
+		for sequence_id, stages in enumerate(self.sequences, start=1):
+			for stage in stages:
+				stage.sequence_id = sequence_id
 
 	@cached_property
 	def stock_uoms(self):
@@ -382,20 +400,11 @@ class ProcessFormula:
 		return problems + self.get_unit_problems([self.stage_outputs.get(cint(stage.operation_id))])
 
 	def get_sequence_problems(self):
-		problems, previous = [], 0
-		for number, stage in enumerate(self.stages, start=1):
-			sequence_id = cint(stage.sequence_id)
-			if number == 1 and sequence_id != 1:
-				problems.append(_("Operation 1 needs Sequence ID 1"))
-			elif number > 1 and sequence_id not in (previous, previous + 1):
-				problems.append(
-					_("Operation {0} needs Sequence ID {1} or {2}").format(number, previous, previous + 1)
-				)
-			previous = sequence_id
-
-		if len(self.stages) > 1 and cint(self.stages[-1].sequence_id) == cint(self.stages[-2].sequence_id):
-			problems.append(_("The packing operation runs on its own, after all other operations"))
-		return problems
+		if len(self.stages) > 1 and len(self.sequences[-1]) > 1:
+			return [
+				_("Clear Parallel on the last operation. It runs on its own, after all other operations.")
+			]
+		return []
 
 	def get_first_sequence_problems(self):
 		charged = {cint(row.operation_id) for row in self.raw_materials}

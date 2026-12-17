@@ -16,6 +16,15 @@ FINISHED_GOODS = "Finished Goods - _TC"
 
 
 class TestProcessDesign(ERPNextTestSuite):
+	def test_parallel_operations_share_a_sequence(self):
+		design = make_parallel_ketchup_design()
+		design.operations[0].is_parallel = 1
+		design.operations[2].sequence_id = 9
+		design.save()
+
+		self.assertEqual([row.is_parallel for row in design.operations], [0, 1, 0, 0])
+		self.assertEqual([row.sequence_id for row in design.operations], [1, 1, 2, 3])
+
 	def test_formula_tops_up_the_balance_item_and_sets_stage_outputs(self):
 		design = make_ketchup_design()
 
@@ -24,6 +33,9 @@ class TestProcessDesign(ERPNextTestSuite):
 		self.assertEqual(materials["_Test Process Water"].uom, "Litre")
 		self.assertEqual(
 			[round(row.output_quantity * 2000, 3) for row in design.operations], [1250, 1000, 2000]
+		)
+		self.assertEqual(
+			[round(row.batch_output_quantity, 3) for row in design.operations], [1250, 1000, 2000]
 		)
 		self.assertEqual([row.sequence_id for row in design.operations], [1, 2, 3])
 		self.assertEqual(ProcessFormula(design).get_problems(), [])
@@ -66,7 +78,7 @@ class TestProcessDesign(ERPNextTestSuite):
 
 	def test_submit_needs_each_semi_finished_good_used_by_a_stage(self):
 		design = make_ketchup_design()
-		design.operations[2].sequence_id = 2
+		design.operations[2].is_parallel = 1
 
 		self.assertRaisesRegex(frappe.ValidationError, "_Test Cooked Ketchup Base", design.submit)
 
@@ -181,15 +193,15 @@ class TestProcessDesign(ERPNextTestSuite):
 
 	def test_problems_for_parallel_stages(self):
 		design = make_parallel_ketchup_design()
-		design.operations[2].sequence_id = 3
-		design.operations[3].sequence_id = 3
+		design.operations[3].is_parallel = 1
 		for row in design.materials:
 			if row.item_code == "_Test Ketchup Spices":
 				row.operation_id = 2
 		problems = ProcessFormula(design).get_problems()
 
-		self.assertIn("Operation 3 needs Sequence ID 1 or 2", problems)
-		self.assertIn("The packing operation runs on its own, after all other operations", problems)
+		self.assertIn(
+			"Clear Parallel on the last operation. It runs on its own, after all other operations.", problems
+		)
 		self.assertIn("Operation 1 starts the process, so give it at least one raw material", problems)
 
 	def test_weight_per_unit_converts_an_item_to_the_formula_weight(self):
@@ -434,17 +446,13 @@ def make_parallel_ketchup_design():
 	design = make_ketchup_design()
 	mill = get_stage(4, "Mill", "Mill", "_Test Ketchup Spice Mix")
 	design.operations = []
-	for sequence_id, stage in zip(
-		(1, 1, 2, 3),
-		(
-			mill,
-			get_stage(1, "Mixer", "Mixer", "_Test Ketchup Pre-mix"),
-			get_stage(2, "Kettle", "Steam Kettle", "_Test Cooked Ketchup Base", 80),
-			get_stage(3, "Filler", "Filling Line"),
-		),
-		strict=True,
+	for stage in (
+		mill,
+		{**get_stage(1, "Mixer", "Mixer", "_Test Ketchup Pre-mix"), "is_parallel": 1},
+		get_stage(2, "Kettle", "Steam Kettle", "_Test Cooked Ketchup Base", 80),
+		get_stage(3, "Filler", "Filling Line"),
 	):
-		design.append("operations", {**stage, "sequence_id": sequence_id})
+		design.append("operations", stage)
 
 	sugar = next(row for row in design.materials if row.item_code == "_Test Ketchup Sugar")
 	sugar.qty = 0.15625
