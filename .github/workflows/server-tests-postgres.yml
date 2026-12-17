@@ -113,10 +113,18 @@ jobs:
           "$PG_BIN/pg_ctl" -D /home/runner/pgdata -m fast -w stop
           mv /home/runner/pgdata /home/runner/pilot/benches/frappe-bench/pgdata
 
+      - name: Restore test timings
+        uses: actions/cache/restore@v4
+        with:
+          path: ${{ runner.temp }}/test-timings.json
+          key: erpnext-postgres-timings-${{ github.run_id }}
+          restore-keys: erpnext-postgres-timings-
+
       - name: Package bench for test shards
         run: |
           cp "${GITHUB_WORKSPACE}/.github/helper/hydrate.sh" /home/runner/pilot/benches/frappe-bench/hydrate.sh
           cp "${GITHUB_WORKSPACE}/.github/helper/start-db.sh" /home/runner/pilot/benches/frappe-bench/start-db.sh
+          [ -f "${RUNNER_TEMP}/test-timings.json" ] && cp "${RUNNER_TEMP}/test-timings.json" /home/runner/pilot/benches/frappe-bench/test-timings.json || true
           tar -I "zstd -T0 -3" -cpf "${GITHUB_WORKSPACE}/bench.tar.zst" -C /home/runner \
             --exclude='.git' --exclude='node_modules' pilot/benches/frappe-bench
           ls -lh "${GITHUB_WORKSPACE}/bench.tar.zst"
@@ -174,8 +182,53 @@ jobs:
           # PDF tests fetch the asset bundles from http://test_site:8000/assets/...
           ( nohup python3 -m http.server 8000 --bind 127.0.0.1 > ../web.log 2>&1 & )
           for _ in $(seq 1 15); do (exec 3<>/dev/tcp/127.0.0.1/8000) 2>/dev/null && { exec 3>&- 3<&-; break; }; sleep 1; done
-          "$HOME/pilot/benches/frappe-bench/env/bin/python" -m frappe.utils.bench_helper frappe --site test_site run-parallel-tests --lightmode --app erpnext \
-            --total-builds ${{ strategy.job-total }} --build-number ${{ matrix.container }}
+          "$HOME/pilot/benches/frappe-bench/env/bin/python" -m frappe.utils.bench_helper frappe --site test_site run-tests \
+            --lightmode \
+            --app erpnext \
+            --workers 3 \
+            --shard "${{ matrix.container }}/${{ strategy.job-total }}" \
+            --retries 1 \
+            --timings-path "$HOME/pilot/benches/frappe-bench/test-timings.json" \
+            --write-timings "$RUNNER_TEMP/test-timings-${{ matrix.container }}.json"
         env:
           TYPE: server
           FRAPPE_PRELOAD_DATABASE_DRIVERS: postgres
+
+      - name: Upload test timings
+        if: ${{ github.event_name != 'pull_request' }}
+        uses: actions/upload-artifact@v4
+        with:
+          name: timings-pg-${{ matrix.container }}
+          path: ${{ runner.temp }}/test-timings-${{ matrix.container }}.json
+          if-no-files-found: ignore
+          retention-days: 1
+
+  save-timings:
+    name: Save Test Timings
+    needs: [test]
+    if: ${{ needs.test.result == 'success' && github.event_name != 'pull_request' }}
+    runs-on: ubuntu-latest
+    steps:
+      - name: Download test timings
+        uses: actions/download-artifact@v4
+        with:
+          pattern: timings-pg-*
+
+      - name: Merge test timings
+        run: |
+          python3 -c '
+          import glob, json, os
+          merged = {}
+          for p in sorted(glob.glob("timings-pg-*/test-timings-*.json")):
+              merged.update(json.load(open(p)))
+          if merged:
+              out = os.path.join(os.environ["RUNNER_TEMP"], "test-timings.json")
+              json.dump(dict(sorted(merged.items())), open(out, "w"), indent=2)
+          '
+
+      - name: Save test timings cache
+        continue-on-error: true
+        uses: actions/cache/save@v4
+        with:
+          path: ${{ runner.temp }}/test-timings.json
+          key: erpnext-postgres-timings-${{ github.run_id }}
