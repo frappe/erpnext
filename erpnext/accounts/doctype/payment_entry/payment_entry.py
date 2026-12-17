@@ -438,11 +438,23 @@ class PaymentEntry(AccountsController):
 		self.trigger_invoice_update_for_subscriptions()
 
 	def update_payment_requests(self, cancel=False):
+		from erpnext.accounts.doctype.payment_order.payment_order import (
+			reset_payment_order_requests,
+		)
 		from erpnext.accounts.doctype.payment_request.payment_request import (
 			update_payment_requests_as_per_pe_references,
 		)
 
 		update_payment_requests_as_per_pe_references(self.references, cancel=cancel)
+
+		if cancel:
+			reset_payment_order_requests(self)
+
+	def on_trash(self):
+		from erpnext.accounts.doctype.payment_order.payment_order import clear_payment_reference
+
+		super().on_trash()
+		clear_payment_reference(self)
 
 	def update_outstanding_amounts(self):
 		self.set_missing_ref_details(force=True)

@@ -43,9 +43,9 @@ frappe.ui.form.on("Payment Order", {
 			frm.trigger("remove_button");
 		}
 
-		// payment Entry
-		if (frm.doc.docstatus === 1 && frm.doc.payment_order_type === "Payment Request") {
-			frm.add_custom_button(__("Create Journal Entries"), function () {
+		const has_unpaid_rows = frm.doc.references.some((row) => !row.payment_reference);
+		if (frm.doc.docstatus === 1 && frm.doc.payment_order_type === "Payment Request" && has_unpaid_rows) {
+			frm.add_custom_button(__("Create Payment Entries"), function () {
 				frm.trigger("make_payment_records");
 			});
 		}
@@ -153,7 +153,8 @@ frappe.ui.form.on("Payment Order", {
 				freeze: true,
 				callback: function (r) {
 					dialog.hide();
-					frm.refresh();
+					// the rows got their payment on the server
+					frm.reload_doc();
 				},
 			});
 		});
