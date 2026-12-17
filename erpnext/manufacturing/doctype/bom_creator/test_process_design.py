@@ -221,7 +221,6 @@ class TestProcessDesign(ERPNextTestSuite):
 		self.assertEqual(result["balance_qty"], 375)
 		self.assertIn("_Test Mixer", result["machines"])
 		self.assertEqual(result["items"]["_Test Process Water"].stock_uom, "Litre")
-		self.assertEqual(result["formula_weight"], 1250)
 		self.assertEqual(
 			[(row["operation_id"], row["from_operation_id"], row["item_code"]) for row in result["inputs"]],
 			[(2, 1, "_Test Ketchup Pre-mix"), (3, 2, "_Test Cooked Ketchup Base")],
@@ -243,11 +242,12 @@ class TestProcessDesign(ERPNextTestSuite):
 	def test_plant_builder_shows_the_weight_that_goes_into_each_operation(self):
 		from erpnext.manufacturing.page.plant_builder.plant_builder import check_design
 
-		result = check_design(make_ketchup_design().as_dict())
+		design = make_ketchup_design()
+		result = check_design(design.as_dict())
 		weights, losses = result["input_weights"], result["weight_losses"]
 
 		self.assertEqual(set(weights), {1, 2})
-		self.assertAlmostEqual(weights[1], result["formula_weight"], places=2)
+		self.assertAlmostEqual(weights[1], ProcessFormula(design).charged_weight * design.qty, places=2)
 		self.assertAlmostEqual(weights[2], weights[1] - losses[1], places=2)
 
 	def test_process_bom_gets_the_secondary_items_of_the_design(self):
