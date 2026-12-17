@@ -3,7 +3,7 @@ import { computed, inject, ref } from "vue";
 import { Button, Dropdown, TextInput } from "frappe-ui";
 import DeskControl from "../DeskControl.vue";
 import { __ } from "../../lib/api";
-import { MATERIAL_TONES, STORAGE_OPTIONS, SWATCH } from "../../lib/machines";
+import { MATERIAL_TONES, SWATCH } from "../../lib/machines";
 import { READ_ONLY, madeItems } from "../../lib/plant";
 import { fmt, num, round } from "../../lib/format";
 
@@ -118,18 +118,6 @@ function moveTo(row, stageNo) {
 }
 
 const rowMenu = (row) => [
-	...(isPacking.value
-		? []
-		: [
-				{
-					group: __("Storage"),
-					options: STORAGE_OPTIONS.map((option) => ({
-						label: __(option.label),
-						icon: row.storage === option.value ? "lucide-check" : undefined,
-						onClick: () => (row.storage = option.value),
-					})),
-				},
-		  ]),
 	...(props.stageOptions.length
 		? [
 				{
@@ -241,12 +229,7 @@ function add() {
 					class="lucide-scale size-4 text-ink-gray-6"
 					:title="__('Balance item')"
 				/>
-				<span
-					v-else
-					class="size-4 rounded-full border border-outline-gray-3"
-					:class="toneOf(row)"
-					:title="isPacking ? '' : __(row.storage || 'Tank')"
-				/>
+				<span v-else class="size-4 rounded-full border border-outline-gray-3" :class="toneOf(row)" />
 				<DeskControl v-model="row.item_code" options="Item" :filters="itemFilters" />
 				<TextInput
 					:model-value="shown(row, 'qty', qtyOf(row))"

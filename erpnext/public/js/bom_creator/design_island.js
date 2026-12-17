@@ -43,7 +43,6 @@ export class DesignIsland {
 			host: this.is_process ? null : this.get_host(),
 			readOnly: !this.view.is_editable(),
 			onChange: (rows) => this.set_rows(rows),
-			onUpdate: (values) => this.frm.set_value(values),
 			onOutputs: (outputs) => this.view.operations.set_outputs(outputs),
 		};
 	}
@@ -58,12 +57,22 @@ export class DesignIsland {
 			newItemValues: (node_id) => view.get_new_item_values(node_id),
 			select: (node_ids) => view.highlight_nodes(node_ids),
 			run: (action, node_id) => view.actions.run(action, node_id),
-			getRoutingOperations: () => view.actions.get_routing_operations(),
+			setLevel: (node_id) => (view.open_node_id = node_id),
+			addOperation: (node_id) => this.add_rows("operations", node_id),
+			addRouting: (node_id) => view.actions.add_routing(node_id),
+			addSecondaryItem: (node_id) => this.add_rows("secondary_items", node_id),
 		};
 	}
 
+	add_rows(table, node_id) {
+		const operations = this.view.part_operations;
+		if (table === "operations") operations.add_rows([{}], node_id);
+		else operations.add_secondary_item(this.frm.add_child(table), node_id);
+		this.frm.scroll_to_field(table);
+	}
+
 	get_tables() {
-		return this.is_process ? ["materials"] : ["items", "operations", "secondary_items"];
+		return this.is_process ? ["materials"] : ["items"];
 	}
 
 	get_rows(table) {
@@ -88,7 +97,12 @@ export class DesignIsland {
 		}
 		this.frm.dirty();
 		this.view.index_parts();
+		if (!this.is_process && this.view.part_operations.sync()) {
+			this.frm.refresh_field("operations");
+			this.frm.refresh_field("secondary_items");
+			this.view.render();
+			return;
+		}
 		this.view.placement_panel.sync();
-		this.view.render_summary();
 	}
 }

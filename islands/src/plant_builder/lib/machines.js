@@ -132,9 +132,3 @@ export const INK = {
 	violet: "text-ink-violet-5",
 	gray: "text-ink-gray-5",
 };
-
-export const STORAGE_OPTIONS = [
-	{ label: "Tank", value: "Tank" },
-	{ label: "Silo", value: "Silo" },
-	{ label: "Sacks", value: "Sacks" },
-];

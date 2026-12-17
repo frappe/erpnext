@@ -13,7 +13,7 @@ const props = defineProps({
 	host: { type: Object, default: null },
 	readOnly: Boolean,
 });
-const emit = defineEmits(["title", "actions", "change", "update", "outputs"]);
+const emit = defineEmits(["title", "actions", "change", "outputs"]);
 
 const part = (index) => (props.route[index] ? decodeURIComponent(props.route[index]) : null);
 const machine = computed(() => (props.route[2] === "design" ? part(1) : null));
@@ -45,7 +45,6 @@ function selectNumber(event) {
 			:host="host"
 			:read-only="readOnly"
 			@change="emit('change', $event)"
-			@update="emit('update', $event)"
 		/>
 		<ProcessDesign
 			v-else-if="design"
