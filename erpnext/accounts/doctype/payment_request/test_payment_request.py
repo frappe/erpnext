@@ -3534,6 +3534,34 @@ class TestPaymentRequestBankRoute(ERPNextTestSuite):
 		pe.references[0].payment_request = pr.name
 		self.assertRaisesRegex(frappe.ValidationError, "is not made against", pe.insert)
 
+	def test_reconciled_payment_settles_invoice_request(self):
+		si = create_sales_invoice()
+		pr = make_bank_route_request(si, mute_email=1)
+		pr.submit()
+		pe = make_unallocated_payment(si.customer, si.grand_total)
+
+		reconcile_payments(si.customer)
+
+		pr.reload()
+		self.assertEqual(pr.status, "Paid")
+		self.assertEqual(
+			frappe.db.get_value("Payment Entry Reference", {"parent": pe.name}, "payment_request"), pr.name
+		)
+
+		# an advance paid before the order's request isn't counted on it
+		so = make_sales_order(currency="INR", qty=10, rate=100)
+		advance = make_bank_payment_entry(get_payment_entry("Sales Order", so.name, party_amount=400))
+		advance.submit()
+		pr = make_bank_route_request(so, mute_email=1)
+		pr.submit()
+		self.assertEqual(pr.grand_total, 600)
+
+		make_sales_invoice(so.name).insert().submit()
+		reconcile_payments(so.customer)
+
+		pr.reload()
+		self.assertEqual((pr.status, pr.outstanding_amount), ("Requested", 600))
+
 
 FIND_OUTGOING_EMAIL_ACCOUNT = (
 	"erpnext.accounts.doctype.payment_request.payment_request.EmailAccount.find_outgoing"
@@ -3601,3 +3629,37 @@ def make_bank_payment_entry(pe):
 	pe.reference_no = "BANK-REF"
 	pe.reference_date = nowdate()
 	return pe
+
+
+def make_unallocated_payment(customer, amount):
+	pe = frappe.new_doc("Payment Entry")
+	pe.update(
+		{
+			"payment_type": "Receive",
+			"company": "_Test Company",
+			"party_type": "Customer",
+			"party": customer,
+			"paid_from": "Debtors - _TC",
+			"paid_to": "_Test Bank - _TC",
+			"paid_amount": amount,
+			"received_amount": amount,
+		}
+	)
+	return make_bank_payment_entry(pe).insert().submit()
+
+
+def reconcile_payments(customer):
+	tool = frappe.new_doc("Payment Reconciliation")
+	tool.update(
+		{
+			"company": "_Test Company",
+			"party_type": "Customer",
+			"party": customer,
+			"receivable_payable_account": "Debtors - _TC",
+		}
+	)
+	tool.get_unreconciled_entries()
+	invoices = [row.as_dict() for row in tool.invoices]
+	payments = [row.as_dict() for row in tool.payments]
+	tool.allocate_entries(frappe._dict({"invoices": invoices, "payments": payments}))
+	tool.reconcile()
