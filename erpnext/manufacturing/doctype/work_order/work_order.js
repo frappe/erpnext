@@ -655,9 +655,9 @@ frappe.ui.form.on("Work Order Item", {
 					item_code: row.item_code,
 					company: frm.doc.company,
 				},
-				callback: async function (r) {
+				callback: function (r) {
 					if (r.message) {
-						await frappe.model.set_value(cdt, cdn, {
+						frappe.model.set_value(cdt, cdn, {
 							required_qty: row.required_qty || 1,
 							item_name: r.message.item_name,
 							description: r.message.description,
