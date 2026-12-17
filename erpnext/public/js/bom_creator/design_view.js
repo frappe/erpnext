@@ -102,18 +102,11 @@ export class DesignView {
 	}
 
 	render_summary() {
-		const texts = this.is_process ? this.get_operation_summary() : this.get_tree_summary();
-		this.wrapper.find(".design-summary").html(texts.map((text) => `<span>${text}</span>`).join(""));
-	}
-
-	get_operation_summary() {
-		const operations = this.frm.doc.operations || [];
-		const minutes = operations.reduce((total, row) => total + flt(row.time_in_mins), 0);
-		return [
-			operations.length === 1 ? __("1 operation") : __("{0} operations", [operations.length]),
-			__("{0} minutes", [format_number(minutes, null, 0)]),
-			this.get_cost_summary(),
-		].filter(Boolean);
+		const texts = this.is_process ? [] : this.get_tree_summary();
+		this.wrapper
+			.find(".design-summary")
+			.toggle(texts.length > 0)
+			.html(texts.map((text) => `<span>${text}</span>`).join(""));
 	}
 
 	get_tree_summary() {
