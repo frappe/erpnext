@@ -372,6 +372,34 @@ class IntegrationTestSubcontractingInwardOrder(ERPNextTestSuite):
 		wo = frappe.get_doc("Work Order", scio.make_work_order()[0])
 		self.assertEqual(wo.qty, 2)
 
+	def test_customer_material_on_two_bom_rows(self):
+		new_bom = frappe.copy_doc(frappe.get_doc("BOM", "BOM-Basic FG Item-001"))
+		new_bom.items = new_bom.items[:1]
+		new_bom.append("items", {"item_code": "Basic RM", "qty": 2})
+		new_bom.submit()
+		sc_bom = frappe.get_doc("Subcontracting BOM", {"finished_good": "Basic FG Item"})
+		sc_bom.finished_good_bom = new_bom.name
+		sc_bom.save()
+
+		so, scio = create_so_scio()
+		frappe.new_doc("Stock Entry").update(scio.make_rm_stock_entry_inward()).submit()
+		scio.reload()
+		wo = frappe.get_doc("Work Order", scio.make_work_order()[0])
+		wo.skip_transfer = 1
+		wo.submit()
+		manufacture = frappe.new_doc("Stock Entry").update(make_stock_entry_from_wo(wo.name, "Manufacture"))
+		manufacture.save()
+		manufacture.process_loss_qty = 1
+		manufacture.items[-1].qty = 4
+		manufacture.submit()
+
+		scio.reload()
+		self.assertEqual(
+			[(d.required_qty, d.received_qty, d.work_order_qty, d.consumed_qty) for d in scio.received_items],
+			[(15, 15, 15, 15)],
+		)
+		self.assertEqual([d.qty for d in scio.make_rm_stock_entry_inward().get("items")], [3])
+
 	def test_raw_material_received_ignores_excess_of_one_material(self):
 		so, scio = create_so_scio()
 		rm_in = frappe.new_doc("Stock Entry").update(scio.make_rm_stock_entry_inward())

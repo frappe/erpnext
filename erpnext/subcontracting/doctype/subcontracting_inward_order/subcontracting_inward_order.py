@@ -409,23 +409,13 @@ class SubcontractingInwardOrder(SubcontractingController):
 
 	@frappe.whitelist()
 	def make_rm_stock_entry_inward(self, target_doc: Document | str | None = None):
-		def calculate_qty_as_per_bom(rm_item):
-			data = frappe.get_value(
-				"Subcontracting Inward Order Item",
-				{"name": rm_item.reference_name},
-				["process_loss_qty", "include_exploded_items"],
-				as_dict=True,
-			)
-			qty_consumed_per_unit = frappe.get_value(
-				"BOM Explosion Item" if data.include_exploded_items else "BOM Item",
-				{"name": rm_item.bom_detail_no},
-				"qty_consumed_per_unit",
+		def calculate_qty_as_per_bom(rm_item, fg_item):
+			# the row's own requirement per finished good, whichever BOM rows it stands for
+			loss_qty = (
+				rm_item.required_qty * fg_item.process_loss_qty / (fg_item.qty * fg_item.conversion_factor)
 			)
 			qty = flt(
-				rm_item.required_qty
-				- rm_item.received_qty
-				+ rm_item.returned_qty
-				+ qty_consumed_per_unit * data.process_loss_qty,
+				rm_item.required_qty - rm_item.received_qty + rm_item.returned_qty + loss_qty,
 				frappe.get_precision("Subcontracting Inward Order Received Item", "required_qty"),
 			)
 			return max(qty, 0)
@@ -438,6 +428,7 @@ class SubcontractingInwardOrder(SubcontractingController):
 			target.subcontracting_inward_order = source.name
 			target.set_stock_entry_type()
 
+			fg_items = {d.name: d for d in source.items}
 			for rm_item in source.received_items:
 				if not rm_item.required_qty or not rm_item.is_customer_provided_item:
 					continue
@@ -447,7 +438,7 @@ class SubcontractingInwardOrder(SubcontractingController):
 					{
 						"scio_detail": rm_item.get("name"),
 						"item_code": rm_item.get("rm_item_code"),
-						"qty": calculate_qty_as_per_bom(rm_item),
+						"qty": calculate_qty_as_per_bom(rm_item, fg_items[rm_item.reference_name]),
 						"t_warehouse": rm_item.get("warehouse"),
 						"stock_uom": rm_item.get("stock_uom"),
 					},
