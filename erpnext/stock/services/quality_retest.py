@@ -4,7 +4,7 @@
 """Periodic re-test of stored batches.
 
 Industries like pharmaceuticals re-inspect stored stock on an interval. A
-Periodic Quality Check declares the interval; this scheduler watches each
+Periodic Re-tests row on the Item or its Item Group declares the interval; this scheduler watches each
 batch's next_quality_inspection_date and, when it arrives, auto-transfers the
 batch into the Quality Control warehouse. From there the standard quarantine
 machinery applies: a Quality Control Lot is minted, the stock is locked, and a
@@ -26,23 +26,13 @@ from erpnext.stock.services.quality_warehouse import (
 
 
 def get_periodic_check(item_code):
-	check = next(iter(records_for_item("Periodic Quality Check", item_code)), None)
-	if not check:
-		return None
-	return frappe._dict(
-		name=check.name,
-		inspection_template=check.inspection_template,
-		inspection_basis="Sample",
-		sample_size=check.sample_size,
-		sample_size_is_percentage=check.sample_size_is_percentage,
-		retest_interval_days=check.retest_interval_days,
-	)
+	"""The item's Periodic Re-tests row, else the nearest Item Group's."""
+	return next(iter(records_for_item("Item Quality Retest", item_code)), None)
 
 
 def clear_manual_retest_fields(doc):
 	if not doc.flags.get("periodic_retest_transfer"):
 		doc.is_periodic_retest_transfer = 0
-		doc.periodic_quality_check = None
 
 
 def is_due_retest_transfer(doc, row):
@@ -56,8 +46,7 @@ def is_due_retest_transfer(doc, row):
 	):
 		return False
 
-	check = get_periodic_check(row.get("item_code"))
-	if not check or check.name != doc.get("periodic_quality_check"):
+	if not get_periodic_check(row.get("item_code")):
 		return False
 
 	batches = get_row_batch_nos(row)
@@ -70,13 +59,13 @@ def is_due_retest_transfer(doc, row):
 
 def items_with_periodic_checks():
 	checks = frappe.get_all(
-		"Periodic Quality Check",
-		filters={"enabled": 1},
-		fields=["apply_on", "item_code", "item_group"],
+		"Item Quality Retest",
+		filters={"parenttype": ("in", ["Item", "Item Group"])},
+		fields=["parenttype", "parent"],
 	)
 
-	items = {check.item_code for check in checks if check.apply_on == "Item" and check.item_code}
-	groups = {check.item_group for check in checks if check.apply_on == "Item Group" and check.item_group}
+	items = {check.parent for check in checks if check.parenttype == "Item"}
+	groups = {check.parent for check in checks if check.parenttype == "Item Group"}
 	for group in list(groups):
 		groups.update(get_descendants_of("Item Group", group))
 
@@ -140,7 +129,6 @@ def quarantine_batch_for_retest(item_code, batch_no):
 	from erpnext.stock.doctype.batch.batch import get_batch_qty
 	from erpnext.stock.services.quality_quarantine import stamp_tracking_on_outward_row
 
-	check = get_periodic_check(item_code)
 	transferred = False
 	for held in get_batch_qty(batch_no=batch_no) or []:
 		warehouse, qty = held.get("warehouse"), flt(held.get("qty"))
@@ -156,7 +144,6 @@ def quarantine_batch_for_retest(item_code, batch_no):
 		transfer.purpose = "Material Transfer"
 		transfer.stock_entry_type = "Material Transfer"
 		transfer.company = company
-		transfer.periodic_quality_check = check.name if check else None
 		transfer.is_periodic_retest_transfer = 1
 		transfer.flags.periodic_retest_transfer = True
 		transfer_row = {

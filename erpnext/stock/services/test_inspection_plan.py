@@ -6,7 +6,7 @@ from frappe.utils import nowdate
 
 from erpnext.controllers.stock_controller import check_item_quality_inspection
 from erpnext.stock.doctype.item.test_item import make_item
-from erpnext.stock.doctype.quality_trigger.test_quality_trigger import (
+from erpnext.stock.doctype.item_quality_trigger.test_item_quality_trigger import (
 	make_item_group,
 	make_quality_trigger,
 )
@@ -171,12 +171,20 @@ class TestInspectionPlan(ERPNextTestSuite):
 
 	def test_resolves_item_level_trigger(self):
 		item = make_test_item()
-		trigger = make_quality_trigger(item_code=item.name)  # Purchase Receipt / Inbound
+		(trigger,) = make_quality_trigger(item_code=item.name)  # Purchase Receipt / Inbound
 
 		points = plan_points(pr_doc(item.name))
 		self.assertEqual(len(points), 1)
 		point = points[0]
-		self.assertEqual(point.quality_trigger, trigger.name)
+		self.assertEqual(point.rule.name, trigger.name)
+		self.assertEqual(
+			point.rule_fields(),
+			{
+				"quality_rule_source_type": "Item",
+				"quality_rule_source": item.name,
+				"quality_rule": "Purchase Receipt · Inbound · Quarantine",
+			},
+		)
 		self.assertEqual(point.action, "Quarantine")
 		self.assertEqual(point.direction, INBOUND)
 		self.assertEqual(point.inspection_basis, "Sample")
@@ -236,12 +244,6 @@ class TestInspectionPlan(ERPNextTestSuite):
 
 		self.assertEqual(plan_points(pr_doc(item.name, qty=5))[0].action, "Quarantine")
 		self.assertEqual(plan_points(pr_doc(item.name, qty=200))[0].action, "Warn")
-
-	def test_disabled_trigger_is_skipped(self):
-		item = make_test_item()
-		make_quality_trigger(item_code=item.name, enabled=0)
-
-		self.assertEqual(plan_points(pr_doc(item.name)), [])
 
 	def test_template_comes_from_the_trigger(self):
 		template = make_qi_template()
@@ -527,7 +529,7 @@ class TestMakeInspectionButton(ERPNextTestSuite):
 		from erpnext.stock.doctype.quality_inspection.quality_inspection import QualityInspection
 
 		item = make_test_item()
-		trigger = make_quality_trigger(
+		(trigger,) = make_quality_trigger(
 			item_code=item.name, inspection_basis="Each Quantity", events=[receipt_event("Block")]
 		)
 		entry = draft_receipt(item.name)
@@ -543,15 +545,17 @@ class TestMakeInspectionButton(ERPNextTestSuite):
 				}
 			)
 			QualityInspection.set_inspection_source(inspection)
-			return inspection.inspection_basis, inspection.quality_trigger
+			return inspection.inspection_basis, inspection.quality_rule
 
-		self.assertEqual(source(child_row_reference=entry.items[0].name), ("Each Quantity", trigger.name))
+		self.assertEqual(
+			source(child_row_reference=entry.items[0].name), ("Each Quantity", trigger.describe())
+		)
 		# without a row there is no point to answer, so a sample is the deliberate default
 		self.assertEqual(source(), ("Sample", None))
 
 	def test_hand_made_inspection_records_the_rows_trigger(self):
 		item = make_test_item()
-		trigger = make_quality_trigger(item_code=item.name, events=[receipt_event("Block")])
+		(trigger,) = make_quality_trigger(item_code=item.name, events=[receipt_event("Block")])
 		entry = draft_receipt(item.name)
 
 		# the row is bound on validate, then its point names the trigger
@@ -570,7 +574,9 @@ class TestMakeInspectionButton(ERPNextTestSuite):
 			}
 		).insert(ignore_permissions=True)
 		self.assertEqual(inspection.child_row_reference, entry.items[0].name)
-		self.assertEqual(inspection.quality_trigger, trigger.name)
+		self.assertEqual(inspection.quality_rule_source_type, "Item")
+		self.assertEqual(inspection.quality_rule_source, item.name)
+		self.assertEqual(inspection.quality_rule, trigger.describe())
 
 
 def receipt_event(action):

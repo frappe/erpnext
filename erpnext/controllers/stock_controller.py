@@ -1368,6 +1368,7 @@ def check_item_quality_inspection(
 @frappe.whitelist(methods=["POST"])
 def make_quality_inspections(company: str, doctype: str, docname: str, items: str | list):
 	from erpnext.stock.services.inspection_plan import get_reference_point
+	from erpnext.stock.services.quality_scope import rule_fields
 
 	items = frappe.parse_json(items)
 	reference = _saved_reference(doctype, docname)
@@ -1412,7 +1413,7 @@ def make_quality_inspections(company: str, doctype: str, docname: str, items: st
 				"serial_no": item.get("serial_no"),
 				"batch_no": item.get("batch_no"),
 				"child_row_reference": item.get("child_row_reference"),
-				"quality_trigger": point.quality_trigger if point else None,
+				**rule_fields(point.rule if point else None),
 				**tranche,
 			}
 		)

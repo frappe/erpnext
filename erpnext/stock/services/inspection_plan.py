@@ -2,11 +2,11 @@
 # License: GNU General Public License v3. See license.txt
 
 """The Inspection Plan of a stock document: one Inspection Point per movement
-that a Quality Trigger says must be inspected.
+that a Quality Trigger row says must be inspected.
 
 Each row is split into directional movements (inbound into a target warehouse,
 outbound out of a source warehouse). Each movement takes the first matching
-Quality Trigger of the item and its Item Groups, most specific first.
+Quality Trigger row of the item and its Item Groups, most specific first.
 
 A plan is worked out from the warehouses the user entered. Validate builds it
 once, before quarantine routing changes them, and keeps it on the document;
@@ -26,7 +26,7 @@ from erpnext.stock.services.goods_inward import (
 )
 from erpnext.stock.services.quality_events import INBOUND, filters_for, movements_of
 from erpnext.stock.services.quality_retest import is_due_retest_transfer
-from erpnext.stock.services.quality_scope import get_sample_size, records_for_item
+from erpnext.stock.services.quality_scope import RULE_FIELDS, get_sample_size, records_for_item, rule_fields
 from erpnext.stock.services.quality_warehouse import is_quality_warehouse
 
 
@@ -36,14 +36,16 @@ class InspectionPoint:
 	row: object
 	direction: str
 	warehouse: str | None
-	quality_trigger: str
 	action: str
 	inspection_template: str | None
 	inspection_basis: str
-	_trigger: object = field(repr=False, compare=False)
+	rule: object = field(repr=False, compare=False)
 
 	def sample_size(self, qty):
-		return get_sample_size(self._trigger, qty)
+		return get_sample_size(self.rule, qty)
+
+	def rule_fields(self):
+		return rule_fields(self.rule)
 
 
 class InspectionPlan:
@@ -105,7 +107,7 @@ def get_row_inspection_source(doc, row_name):
 				"source_document": doc.name,
 				"source_document_row": row_name,
 			},
-			["inspection_basis", "quality_trigger", "periodic_quality_check"],
+			["inspection_basis", *RULE_FIELDS],
 			as_dict=True,
 		)
 		if lot:
@@ -113,9 +115,8 @@ def get_row_inspection_source(doc, row_name):
 
 	point = get_reference_point(doc, row_name)
 	return frappe._dict(
+		rule_fields(point.rule if point else None),
 		inspection_basis=point.inspection_basis if point else "Sample",
-		quality_trigger=point.quality_trigger if point else None,
-		periodic_quality_check=None,
 		direction=get_row_direction(doc, row_name, point),
 	)
 
@@ -158,7 +159,7 @@ def _resolve_points(doc):
 		if not item_code:
 			continue
 
-		# a re-test transfer answers to its Periodic Quality Check, on the lot
+		# a re-test transfer answers to its Periodic Re-test, on the lot
 		if is_due_retest_transfer(doc, row):
 			continue
 
@@ -167,9 +168,16 @@ def _resolve_points(doc):
 			continue
 
 		if item_code not in triggers_by_item:
-			triggers_by_item[item_code] = records_for_item("Quality Trigger", item_code)
+			triggers_by_item[item_code] = records_for_item("Item Quality Trigger", item_code)
 
-		trigger, event = _matching_trigger(triggers_by_item[item_code], doc, row, direction, warehouse)
+		trigger = next(
+			(
+				trigger
+				for trigger in triggers_by_item[item_code]
+				if _event_matches(trigger, doc, direction) and _filters_pass(trigger, doc, row, warehouse)
+			),
+			None,
+		)
 		if not trigger:
 			continue
 
@@ -178,48 +186,33 @@ def _resolve_points(doc):
 			row=row,
 			direction=direction,
 			warehouse=warehouse,
-			quality_trigger=trigger.name,
-			action=event.action,
+			action=trigger.action,
 			inspection_template=trigger.inspection_template,
 			inspection_basis=trigger.inspection_basis or "Sample",
-			_trigger=trigger,
+			rule=trigger,
 		)
 
 
-def _matching_trigger(triggers, doc, row, direction, warehouse):
-	for trigger in triggers:
-		event = _matching_event(trigger, doc, direction)
-		if event and _header_filters_pass(trigger, doc, row, warehouse):
-			return trigger, event
-	return None, None
+def _event_matches(trigger, doc, direction):
+	if trigger.document_type != doc.doctype or trigger.direction != direction:
+		return False
+	# Stock Entry Type filter (blank = any type)
+	if doc.doctype == "Stock Entry" and trigger.stock_entry_type:
+		return trigger.stock_entry_type == doc.get("stock_entry_type")
+	return True
 
 
-def _matching_event(trigger, doc, direction):
-	for event in trigger.events:
-		if event.document_type != doc.doctype or event.direction != direction:
-			continue
-		# Stock Entry Type filter (blank = any type)
-		if doc.doctype == "Stock Entry" and event.stock_entry_type:
-			if event.stock_entry_type != doc.get("stock_entry_type"):
-				continue
-		return event
-	return None
-
-
-def _header_filters_pass(trigger, doc, row, warehouse):
+def _filters_pass(trigger, doc, row, warehouse):
 	filters = filters_for(doc.doctype)
 
 	# the movement's warehouse: the target inbound, the source outbound
-	warehouses = [row.warehouse for row in trigger.warehouses]
-	if warehouses and warehouse not in warehouses:
+	if trigger.warehouse and warehouse != trigger.warehouse:
 		return False
 
 	# party filters apply only to the documents that carry that party
-	suppliers = [row.supplier for row in trigger.suppliers]
-	if filters["supplier"] and suppliers and doc.get("supplier") not in suppliers:
+	if filters["supplier"] and trigger.supplier and doc.get("supplier") != trigger.supplier:
 		return False
-	customers = [row.customer for row in trigger.customers]
-	if filters["customer"] and customers and doc.get("customer") not in customers:
+	if filters["customer"] and trigger.customer and doc.get("customer") != trigger.customer:
 		return False
 
 	# External / Internal Transfer filter (blank = both)
@@ -239,8 +232,12 @@ def _header_filters_pass(trigger, doc, row, warehouse):
 			item_code = row.get("item_code")
 			frappe.log_error(
 				title="Quality trigger condition failed",
-				message=_("Quality Trigger {0}, evaluating {1} against {2} {3} (item {4})").format(
-					trigger.name,
+				message=_(
+					"Quality Trigger row #{0} of {1} {2}, evaluating {3} against {4} {5} (item {6})"
+				).format(
+					trigger.idx,
+					trigger.parenttype,
+					trigger.parent,
 					trigger.condition,
 					doc.doctype,
 					doc.name,
@@ -251,11 +248,12 @@ def _header_filters_pass(trigger, doc, row, warehouse):
 			)
 			frappe.throw(
 				_(
-					"Quality trigger condition on {0} could not be evaluated for item {1}: {2}<br><br>"
+					"Quality trigger condition in row #{0} of {1} could not be evaluated for item {2}: {3}<br><br>"
 					"Fix the condition before submitting — stock is not cleared while the rule that "
 					"decides its inspection is broken."
 				).format(
-					get_link_to_form("Quality Trigger", trigger.name),
+					trigger.idx,
+					get_link_to_form(trigger.parenttype, trigger.parent),
 					get_link_to_form("Item", item_code),
 					frappe.bold(trigger.condition),
 				),
