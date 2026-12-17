@@ -9733,6 +9733,21 @@ class TestWorkOrder(ERPNextTestSuite):
 		wo.reload()
 		self.assertEqual((wo.produced_qty, wo.process_loss_qty, wo.status), (10, 2, "Completed"))
 
+	@ERPNextTestSuite.change_settings(
+		"Manufacturing Settings", {"complete_work_order_based_on": "Manufactured Qty"}
+	)
+	def test_material_for_lost_qty_made_again_is_requested_and_reserved(self):
+		from erpnext.manufacturing.doctype.work_order.work_order import create_pick_list
+
+		wo = make_work_order_with_process_loss()
+		rm_item = wo.required_items[0].item_code
+
+		material_request = make_material_request(wo.name)
+		self.assertEqual([(row.item_code, row.qty) for row in material_request.items], [(rm_item, 2)])
+		pick_list = create_pick_list(wo.name, for_qty=2)
+		self.assertEqual([(row.item_code, row.qty) for row in pick_list.locations], [(rm_item, 2)])
+		self.assertEqual(get_reserved_qty_for_production(rm_item, "_Test Warehouse - _TC"), 2)
+
 	def test_process_loss_completes_work_order_by_default(self):
 		wo = make_work_order_with_process_loss()
 		self.assertEqual(wo.complete_work_order_based_on, "Manufactured Qty + Process Loss Qty")
