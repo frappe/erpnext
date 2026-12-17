@@ -165,6 +165,7 @@ frappe.ui.form.on("Work Order", {
 					frm: frm,
 					child_docname: "required_items",
 					warehouse_field: "source_warehouse",
+					available_qty_field: "available_qty_at_source_warehouse",
 					child_doctype: "Work Order Item",
 					original_item_field: "original_item",
 					condition: (d) => {
@@ -877,6 +878,9 @@ frappe.ui.form.on("Work Order Item", {
 							allow_alternative_item: r.message.allow_alternative_item,
 							include_item_in_manufacturing: r.message.include_item_in_manufacturing,
 						});
+						// warehouse may be unchanged, so its qty is not refreshed by set_value
+						frm.script_manager.trigger("source_warehouse", cdt, cdn);
+						frm.refresh_field("required_items");
 					}
 				},
 			});
