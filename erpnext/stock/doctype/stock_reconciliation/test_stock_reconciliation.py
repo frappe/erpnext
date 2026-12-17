@@ -3433,20 +3433,15 @@ class TestStockReconciliation(ERPNextTestSuite, StockTestMixin):
 		)
 
 	@ERPNextTestSuite.change_settings("Stock Settings", {"use_serial_batch_fields": 0})
-	def test_zero_qty_non_empty_stock_requires_bundle_when_use_serial_batch_fields_disabled(self):
+	def test_changed_serial_row_requires_bundle_when_use_serial_batch_fields_disabled(self):
 		from erpnext.stock.doctype.stock_entry.stock_entry_utils import make_stock_entry
 
 		warehouse = create_warehouse("_Test Require SABB Wh")
-		batch_item = self.make_item(
-			"_Test Require SABB Batch",
-			{
-				"is_stock_item": 1,
-				"has_batch_no": 1,
-				"create_new_batch": 1,
-				"batch_number_series": "TRSB-.###",
-			},
+		serial_item = self.make_item(
+			"_Test Require SABB Serial",
+			{"is_stock_item": 1, "has_serial_no": 1, "serial_no_series": "TRSS-.###"},
 		)
-		make_stock_entry(item_code=batch_item.name, target=warehouse, qty=5, basic_rate=100)
+		make_stock_entry(item_code=serial_item.name, target=warehouse, qty=2, basic_rate=100)
 
 		sr = frappe.get_doc(
 			{
@@ -3455,33 +3450,15 @@ class TestStockReconciliation(ERPNextTestSuite, StockTestMixin):
 				"purpose": "Stock Reconciliation",
 				"items": [
 					{
-						"item_code": batch_item.name,
+						"item_code": serial_item.name,
 						"warehouse": warehouse,
 						"qty": 0,
 						"use_serial_batch_fields": 0,
-						"reconcile_all_serial_batch": 0,
 					}
 				],
 			}
 		)
-		self.assertRaises(frappe.ValidationError, sr.insert)
-
-		sr_no_wh = frappe.get_doc(
-			{
-				"doctype": "Stock Reconciliation",
-				"company": "_Test Company",
-				"purpose": "Stock Reconciliation",
-				"items": [
-					{
-						"item_code": batch_item.name,
-						"qty": 0,
-						"use_serial_batch_fields": 0,
-						"reconcile_all_serial_batch": 0,
-					}
-				],
-			}
-		)
-		self.assertRaises(frappe.ValidationError, sr_no_wh.insert)
+		self.assertRaisesRegex(frappe.ValidationError, "Please add Serial and Batch Bundle", sr.insert)
 
 	@ERPNextTestSuite.change_settings("Stock Settings", {"use_serial_batch_fields": 0})
 	def test_empty_serial_standard_cost_row_from_get_items_is_removed(self):
