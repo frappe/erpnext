@@ -200,20 +200,36 @@ frappe.ui.form.on("Stock Reconciliation", {
 	set_valuation_rate_and_qty: function (frm, cdt, cdn, keep_counted_values = false) {
 		var d = frappe.model.get_doc(cdt, cdn);
 
-		if (d.item_code && d.warehouse) {
+		if (d && d.item_code && d.warehouse) {
+			const { item_code, warehouse, batch_no } = d;
+			const { posting_date, posting_time, company } = frm.doc;
+
 			frappe.call({
 				method: "erpnext.stock.doctype.stock_reconciliation.stock_reconciliation.get_stock_balance_for",
 				args: {
-					item_code: d.item_code,
-					warehouse: d.warehouse,
-					posting_date: frm.doc.posting_date,
-					posting_time: frm.doc.posting_time,
-					batch_no: d.batch_no,
+					item_code,
+					warehouse,
+					posting_date,
+					posting_time,
+					batch_no,
 					row: d,
-					company: frm.doc.company,
+					company,
 				},
 				callback: function (r) {
 					const row = frappe.model.get_doc(cdt, cdn);
+					if (
+						!row ||
+						!r.message ||
+						row.item_code !== item_code ||
+						row.warehouse !== warehouse ||
+						(row.batch_no || "") !== (batch_no || "") ||
+						frm.doc.posting_date !== posting_date ||
+						frm.doc.posting_time !== posting_time ||
+						frm.doc.company !== company
+					) {
+						return;
+					}
+
 					// a value the user changed is kept; one still at the book value follows the book
 					const is_changed = (field, current_field) =>
 						flt(row[field], precision(field, row)) !=
