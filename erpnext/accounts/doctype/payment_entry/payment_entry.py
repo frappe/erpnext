@@ -3382,6 +3382,60 @@ def get_item_orders_of_invoices(references: set) -> dict:
 	return item_orders
 
 
+# links rows added by reconciliation to an open request that takes the whole row;
+# rows are not split here, as reconciliation books its ledger per row
+def link_open_payment_requests_to_reconciled_rows(rows: list) -> list:
+	# an advance against an order was paid before any later request on it was raised
+	rows = [
+		row
+		for row in rows
+		if not (row.payment_request or row.advance_voucher_no) and flt(row.allocated_amount) > 0
+	]
+	open_payment_requests = get_open_payment_requests_for_references(rows)
+
+	if not open_payment_requests:
+		return []
+
+	# a request in a Payment Order is paid from that order
+	ordered = set(
+		frappe.get_all(
+			"Payment Request",
+			filters={
+				"name": [
+					"in",
+					list({name for requests in open_payment_requests.values() for name in requests}),
+				],
+				"status": "Payment Ordered",
+			},
+			pluck="name",
+		)
+	)
+	linked_rows = []
+
+	for row in rows:
+		payment_requests = open_payment_requests.get((row.reference_doctype, row.reference_name)) or {}
+		precision = row.precision("allocated_amount")
+		payment_request = next(
+			(
+				name
+				for name, outstanding_amount in payment_requests.items()
+				if name not in ordered and flt(outstanding_amount - row.allocated_amount, precision) >= 0
+			),
+			None,
+		)
+
+		if not payment_request:
+			continue
+
+		payment_requests[payment_request] = flt(
+			payment_requests[payment_request] - row.allocated_amount, precision
+		)
+		row.payment_request = payment_request
+		linked_rows.append(row)
+
+	return linked_rows
+
+
 def allocate_open_payment_requests_to_references(references=None, precision=None):
 	"""
 	Allocate unpaid Payment Requests to the references. \n
