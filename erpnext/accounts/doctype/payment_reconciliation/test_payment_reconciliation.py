@@ -3039,6 +3039,56 @@ class TestPaymentReconciliation(ERPNextTestSuite):
 		)
 		self.assertEqual(flt(sum(row.debit - row.credit for row in party_gl_entries)), 0)
 
+	def test_foreign_currency_reverse_payment_entry_at_same_rate_has_no_gain_loss(self):
+		amount, rate = 100, 90
+		self.supplier = "_Test Supplier USD"
+		for is_customer, party, party_account in (
+			(False, self.supplier, self.creditors_usd),
+			(True, self.customer_usd, self.debtors_usd),
+		):
+			payment_type = "Receive" if is_customer else "Pay"
+			entries = []
+			for ptype in (payment_type, "Pay" if payment_type == "Receive" else "Receive"):
+				pe = self.create_payment_entry(amount=amount, posting_date=nowdate())
+				pe.update(
+					{
+						"payment_type": ptype,
+						"party_type": "Customer" if is_customer else "Supplier",
+						"party": party,
+						"paid_from": party_account if ptype == "Receive" else self.cash,
+						"paid_to": self.cash if ptype == "Receive" else party_account,
+						"paid_from_account_currency": "USD" if ptype == "Receive" else "INR",
+						"paid_to_account_currency": "INR" if ptype == "Receive" else "USD",
+						"source_exchange_rate": rate if ptype == "Receive" else 1,
+						"target_exchange_rate": 1 if ptype == "Receive" else rate,
+						"paid_amount": amount if ptype == "Receive" else amount * rate,
+						"received_amount": amount * rate if ptype == "Receive" else amount,
+					}
+				)
+				entries.append(pe.save().submit())
+			payment, reverse_payment = entries
+
+			pr = self.create_payment_reconciliation(party_is_customer=is_customer)
+			pr.party = party
+			pr.receivable_payable_account = party_account
+			pr.get_unreconciled_entries()
+			invoices = [row.as_dict() for row in pr.invoices if row.invoice_number == reverse_payment.name]
+			payments = [row.as_dict() for row in pr.payments if row.reference_name == payment.name]
+			pr.allocate_entries(frappe._dict({"invoices": invoices, "payments": payments}))
+			self.assertEqual(flt(pr.allocation[0].difference_amount), 0)
+			pr.reconcile()
+
+			payment.reload()
+			reference = next(row for row in payment.references if row.reference_name == reverse_payment.name)
+			self.assertEqual(reference.exchange_rate, rate)
+			self.assertEqual(reference.exchange_gain_loss, 0)
+			self.assertFalse(
+				frappe.db.exists(
+					"Journal Entry Account",
+					{"reference_name": payment.name, "docstatus": 1},
+				)
+			)
+
 	def test_foreign_currency_reverse_journal_entry_against_journal_entry_for_customer(self):
 		transaction_date = nowdate()
 		customer = self.customer_usd
