@@ -265,7 +265,8 @@ def get_rate_locked_source_row(ctx: ItemDetailsCtx, doc) -> frappe._dict | None:
 
 	The rate is read from the linked source row in the database (not the mutable
 	target row), so a re-fetch always restores the source pricing the maintain-same-
-	rate validator checks against, even after an unsaved edit on the target row.
+	rate validator checks against, even after an unsaved edit on the target row. The
+	row is also locked when the user cannot write the rate, as Frappe resets it on save.
 	"""
 	if isinstance(doc, str):
 		doc = json.loads(doc)
