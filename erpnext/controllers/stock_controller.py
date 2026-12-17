@@ -1705,14 +1705,15 @@ class StockController(AccountsController):
 		return {key: list(charges.values()) for key, charges in item_account_wise_cost.items()}
 
 	def validate_inventory_dimension_mandatory(self):
-		# Mandatory inventory dimensions are enforced here (instead of via field-level `reqd`)
-		# so we can skip service rows and never block a document that is being cancelled.
-		if self.docstatus >= 2:
+		# Done here instead of field-level `reqd`, to skip service rows and never block a cancel.
+		# An invoice without Update Stock moves no stock, so dimensions do not apply to it.
+		if self.docstatus >= 2 or (
+			self.doctype in ("Sales Invoice", "Purchase Invoice") and not self.update_stock
+		):
 			return
 
 		for table_field in ["items", "packed_items", "supplied_items"]:
-			rows = self.get(table_field)
-			if rows:
+			if rows := self.get(table_field):
 				self.validate_mandatory_dimensions_in_table(rows)
 
 	def validate_mandatory_dimensions_in_table(self, rows):
@@ -1725,7 +1726,7 @@ class StockController(AccountsController):
 		for dimension in dimensions:
 			mandatory_fields = get_mandatory_dimension_fields(child_doctype, dimension)
 			for row in rows:
-				if mandatory_fields and not self.is_service_item_row(row):
+				if not self.is_service_item_row(row):
 					self.validate_mandatory_dimension_row(row, dimension, mandatory_fields, child_meta)
 
 	def is_service_item_row(self, row) -> bool:
