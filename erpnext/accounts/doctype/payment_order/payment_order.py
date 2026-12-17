@@ -340,19 +340,14 @@ def get_supplier_query(doctype: str, txt: str, searchfield: str, start: int, pag
 	if not _readable_payment_order(filters):
 		return []
 
-	return frappe.get_all(
+	rows = frappe.get_all(
 		"Payment Order Reference",
-		filters={
-			"parent": filters.get("parent"),
-			"supplier": ["like", f"%{txt}%"],
-			"payment_reference": ["is", "not set"],
-		},
-		fields=["supplier"],
-		limit_start=start,
-		limit_page_length=page_len,
-		order_by="",  # match the original query (no ORDER BY); avoid get_all's default sort
-		as_list=True,
+		filters={"parent": filters.get("parent"), "supplier": ["like", f"%{txt}%"]},
+		fields=["supplier", "payment_request"],
 	)
+	owing = get_requests_still_owed([row.payment_request for row in rows])
+	suppliers = sorted({row.supplier for row in rows if row.payment_request in owing})
+	return [(supplier,) for supplier in suppliers[start : start + page_len]]
 
 
 @frappe.whitelist(methods=["POST"])
@@ -466,28 +461,71 @@ def get_unpaid_rows(doc, supplier, mode_of_payment=None):
 	rows = [
 		d
 		for d in doc.references
-		if d.supplier == supplier
-		and not d.payment_reference
-		and (not mode_of_payment or mode_of_payment == d.mode_of_payment)
+		if d.supplier == supplier and (not mode_of_payment or mode_of_payment == d.mode_of_payment)
 	]
-	if rows:
-		payment_references = dict(
-			frappe.qb.get_query(
-				"Payment Order Reference",
-				fields=["name", "payment_reference"],
-				filters={"name": ["in", [d.name for d in rows]]},
-				for_update=True,
-			).run()
+	# locked, so two users can't both make a payment for the same request
+	owing = get_requests_still_owed([d.payment_request for d in rows], for_update=True)
+	in_draft = get_requests_in_draft_payments(list(owing))
+	# an older order's draft Journal Entry still holds its rows
+	draft_journals = set(
+		frappe.get_all(
+			"Journal Entry",
+			filters={
+				"name": ["in", [d.payment_reference for d in rows if d.payment_reference] or [""]],
+				"docstatus": 0,
+			},
+			pluck="name",
 		)
-		rows = [d for d in rows if not payment_references.get(d.name)]
+	)
 
+	# a request partly paid elsewhere is paid for what is left
+	rows = [
+		frappe._dict(d.as_dict(), amount=owing[d.payment_request])
+		for d in rows
+		if d.payment_request in owing
+		and d.payment_request not in in_draft
+		and d.payment_reference not in draft_journals
+	]
 	if not rows:
 		frappe.throw(_("Payments are already created for Supplier {0}").format(supplier))
 
 	return rows
 
 
-def set_payment_reference(rows: list[str], voucher_no: str):
+def get_requests_in_draft_payments(payment_requests: list[str]) -> set[str]:
+	# a discarded payment keeps its rows at docstatus 0, so the payment itself is checked
+	payment = frappe.qb.DocType("Payment Entry")
+	reference = frappe.qb.DocType("Payment Entry Reference")
+	return {
+		row[0]
+		for row in frappe.qb.from_(reference)
+		.join(payment)
+		.on(payment.name == reference.parent)
+		.select(reference.payment_request)
+		.where(reference.payment_request.isin(payment_requests or [""]))
+		.where(payment.docstatus == 0)
+		.for_update()
+		.run()
+	}
+
+
+def get_requests_still_owed(payment_requests: list[str], for_update=False) -> dict[str, float]:
+	# what is left to pay on each request that is not paid yet
+	return dict(
+		frappe.qb.get_query(
+			"Payment Request",
+			fields=["name", "outstanding_amount"],
+			filters={
+				"name": ["in", list(set(payment_requests)) or [""]],
+				"status": ["not in", ("Paid", "Cancelled")],
+				"outstanding_amount": [">", 0],
+			},
+			for_update=for_update,
+		).run()
+	)
+
+
+def set_payment_reference(rows: list[str], voucher_no: str | None):
 	order_reference = frappe.qb.DocType("Payment Order Reference")
 	frappe.qb.update(order_reference).set(order_reference.payment_reference, voucher_no).where(
 		order_reference.name.isin(rows)
@@ -506,23 +544,28 @@ def clear_payment_reference(voucher):
 
 
 def reset_payment_order_requests(payment_entry):
-	"""A cancelled payment of an order leaves its requests ordered, to be paid again from the order."""
+	# a cancelled payment of an order leaves its unpaid requests ordered, to be paid again from the order
 	if not payment_entry.payment_order:
 		return
 
+	ordered_requests = frappe.get_all(
+		"Payment Order Reference",
+		filters={
+			"parent": payment_entry.payment_order,
+			"parenttype": "Payment Order",
+			"payment_request": ["in", [row.payment_request for row in payment_entry.references]],
+		},
+		pluck="payment_request",
+	)
 	set_payment_requests_as_ordered(
 		frappe.get_all(
-			"Payment Order Reference",
-			filters={
-				"parent": payment_entry.payment_order,
-				"parenttype": "Payment Order",
-				"payment_reference": payment_entry.name,
-				"payment_request": ["is", "set"],
-			},
-			pluck="payment_request",
+			"Payment Request", filters={"name": ["in", ordered_requests], "status": "Initiated"}, pluck="name"
 		)
+		if ordered_requests
+		else []
 	)
 	clear_payment_reference(payment_entry)
+	update_payment_order_status(payment_entry.payment_order)
 
 
 def update_payment_requests_from_journal_entry(journal_entry, cancel=False):

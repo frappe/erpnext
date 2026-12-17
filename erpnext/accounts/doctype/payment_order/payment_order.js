@@ -43,8 +43,8 @@ frappe.ui.form.on("Payment Order", {
 			frm.trigger("remove_button");
 		}
 
-		const has_unpaid_rows = frm.doc.references.some((row) => !row.payment_reference);
-		if (frm.doc.docstatus === 1 && frm.doc.payment_order_type === "Payment Request" && has_unpaid_rows) {
+		const is_unpaid = ["Pending", "Partially Paid"].includes(frm.doc.status);
+		if (frm.doc.docstatus === 1 && frm.doc.payment_order_type === "Payment Request" && is_unpaid) {
 			frm.add_custom_button(__("Create Payment Entries"), function () {
 				frm.trigger("make_payment_records");
 			});

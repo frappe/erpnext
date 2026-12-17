@@ -272,12 +272,23 @@ class TestPaymentOrder(ERPNextTestSuite):
 			frappe.db.get_value("Payment Request", payment_request.name, ["status", "outstanding_amount"]),
 			("Partially Paid", 600),
 		)
+		self.assertEqual(frappe.db.get_value("Payment Order", payment_order.name, "status"), "Partially Paid")
+
+		# the rest is paid from the order
+		make_payment_records(payment_order.name, "_Test Supplier")
+		rest = frappe.get_doc("Payment Entry", {"payment_order": payment_order.name, "docstatus": 0})
+		self.assertEqual(rest.references[0].allocated_amount, 600)
+		rest.delete()
 
 		payment_entry.cancel()
 		self.assertEqual(
 			frappe.db.get_value("Payment Request", payment_request.name, ["status", "outstanding_amount"]),
 			("Payment Ordered", 1000),
 		)
+
+		# paid through the request itself, the order follows
+		payment_request.reload().create_payment_entry()
+		self.assertEqual(frappe.db.get_value("Payment Order", payment_order.name, "status"), "Completed")
 
 	def test_payment_entry_for_foreign_currency_supplier_from_company_currency_bank(self):
 		payment_entry = self.make_usd_payment_entry()
