@@ -31,7 +31,7 @@
   {
    "allow_on_submit": 1,
    "columns": 3,
-   "description": "The assembly whose BOM has this row. Drill into an assembly in the design to add rows to it.",
+   "description": "The assembly whose BOM has this row. Expand an assembly in the design to add rows to it.",
    "fieldname": "assembly",
    "fieldtype": "Data",
    "in_list_view": 1,
