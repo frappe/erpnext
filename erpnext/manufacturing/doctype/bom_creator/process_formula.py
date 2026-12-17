@@ -227,13 +227,24 @@ class ProcessFormula:
 					"Remove the stage outputs from the materials. Each stage passes its output on by Sequence ID."
 				)
 			)
-		made = {self.design.item_code, *self.stage_outputs.values()}
-		for item_code in sorted({row.item_code for row in self.materials if row.item_code in made}):
-			problems.append(
-				_(
-					"{0} is made in this design and goes to the next operation on its own, so remove it from the raw materials"
-				).format(item_code)
-			)
+		makers = {item_code: operation_id for operation_id, item_code in self.stage_outputs.items()}
+		for row in self.materials:
+			if row.item_code == self.design.item_code:
+				problems.append(
+					_("Remove {0} from the materials of {1}. It is the finished good of this design.").format(
+						row.item_code, self.get_stage_name(row.operation_id)
+					)
+				)
+			elif row.item_code in makers:
+				problems.append(
+					_(
+						"Remove {0} from the materials of {1}. It is made by {2}, which passes it to the next operation."
+					).format(
+						row.item_code,
+						self.get_stage_name(row.operation_id),
+						self.get_stage_name(makers[row.item_code]),
+					)
+				)
 		for row in self.materials:
 			stock_uom = self.stock_uoms.get(row.item_code)
 			if row.uom and stock_uom and row.uom != stock_uom:
@@ -307,12 +318,17 @@ class ProcessFormula:
 			problems.append(_("Only the last operation can pack the finished good"))
 		if self.packing_stage and not self.packing_materials:
 			problems.append(_("Add at least one packing material"))
-		for item_code in sorted({row.item_code for row in self.raw_materials} & self.packing_item_codes):
-			problems.append(
-				_(
-					"{0} is a packing material, so remove it from the raw materials of the other operations"
-				).format(item_code)
-			)
+		for row in self.raw_materials:
+			if row.item_code in self.packing_item_codes:
+				problems.append(
+					_(
+						"Remove {0} from the materials of {1}. It is already a packing material of {2}."
+					).format(
+						row.item_code,
+						self.get_stage_name(row.operation_id),
+						self.get_stage_name(self.packing_id),
+					)
+				)
 
 		outputs = list(self.stage_outputs.values())
 		for item_code in sorted({item for item in outputs if outputs.count(item) > 1}):
@@ -325,6 +341,12 @@ class ProcessFormula:
 		for number, stage in enumerate(self.stages, start=1):
 			problems.extend(self.get_problems_for_stage(number, stage))
 		return problems + self.get_sequence_problems() + self.get_first_sequence_problems()
+
+	def get_stage_name(self, operation_id) -> str:
+		for number, stage in enumerate(self.stages, start=1):
+			if cint(stage.operation_id) == cint(operation_id):
+				return stage.operation or _("operation {0}").format(number)
+		return _("operation {0}").format(operation_id)
 
 	def get_problems_for_stage(self, number, stage):
 		problems = []
