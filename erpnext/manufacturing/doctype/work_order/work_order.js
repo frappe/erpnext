@@ -148,6 +148,7 @@ frappe.ui.form.on("Work Order", {
 					frm: frm,
 					child_docname: "required_items",
 					warehouse_field: "source_warehouse",
+					available_qty_field: "available_qty_at_source_warehouse",
 					child_doctype: "Work Order Item",
 					original_item_field: "original_item",
 					condition: (d) => {

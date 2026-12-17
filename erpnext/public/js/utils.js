@@ -624,7 +624,7 @@ erpnext.utils.select_alternate_items = function (opts) {
 				docname: d.name,
 				item_code: d[item_field],
 				warehouse: d[warehouse_field],
-				actual_qty: d.actual_qty,
+				actual_qty: d[opts.available_qty_field || "actual_qty"],
 			});
 		}
 	});
