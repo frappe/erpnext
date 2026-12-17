@@ -1017,6 +1017,42 @@ class TestBOMCreator(ERPNextTestSuite):
 
 		self.assertTrue([problem for problem in problems if "must be a non-stock item" in problem])
 
+	def test_parallel_discrete_operations_share_a_sequence_and_feed_the_next_one(self):
+		cut_sheet = make_item("_Test Creator Cut Sheet", {"is_stock_item": 1}).name
+		bent_sheet = make_item("_Test Creator Bent Sheet", {"is_stock_item": 1}).name
+		steel = make_item("_Test Creator Steel Sheet", {"is_stock_item": 1}).name
+		design = make_operation_design(
+			[
+				{"operation": "_Test Operation 1", "output_item": cut_sheet, "is_parallel": 1},
+				{"operation": "_Test Operation 2", "output_item": bent_sheet, "is_parallel": 1},
+				{"operation": "_Test Operation 3"},
+			],
+			submit=False,
+		)
+		design.append("items", {"item_code": steel, "qty": 1, "operation_id": 2})
+		design.save()
+		design.submit()
+
+		self.assertEqual(
+			[(row.is_parallel, row.sequence_id) for row in design.operations], [(0, 1), (1, 1), (0, 2)]
+		)
+		bom = frappe.get_doc("BOM", make_boms(design)[design.item_code])
+		self.assertEqual([row.sequence_id for row in bom.operations], [1, 1, 2])
+		self.assertEqual(
+			{(row.item_code, row.operation_row_id) for row in bom.items},
+			{("_Test Item", 1), (steel, 2), (cut_sheet, 3), (bent_sheet, 3)},
+		)
+
+	def test_last_discrete_operation_cannot_be_parallel(self):
+		design = make_operation_design(
+			[{"operation": "_Test Operation 1"}, {"operation": "_Test Operation 2", "is_parallel": 1}],
+			submit=False,
+		)
+
+		self.assertIn(
+			"clear Parallel Operation on the last operation", "".join(design.get_bom_plan().get_problems())
+		)
+
 	def test_operations_are_cleared_without_with_operations(self):
 		design = make_operation_design([{"operation": "_Test Operation 1"}], submit=False)
 		design.update({"with_operations": 0, "skip_semi_finished_goods": 1})
@@ -1032,6 +1068,24 @@ class TestBOMCreator(ERPNextTestSuite):
 		design.items[0].operation_id = 9
 
 		self.assertRaisesRegex(frappe.ValidationError, "not an operation of its assembly", design.save)
+
+	def test_rows_name_their_assembly_and_its_last_operation_makes_it(self):
+		make_item("STEEL-OFFCUT", {"is_stock_item": 1})
+		design = make_mapped_design()
+		frame = get_part(design, "FRAME-ASM")
+		design.with_operations = 1
+		add_operation(design, "_Test Operation 1", output_item="BIKE-100")
+		add_operation(design, "_Test Operation 2")
+		add_operation(design, "_Test Operation 1", bom_node_id=frame.node_id)
+		add_secondary_item(design, "STEEL-OFFCUT", 0.5, bom=frame.node_id)
+		design.save()
+
+		frame_name = frame.part_name or frame.part_number
+		self.assertEqual(
+			[(row.assembly, row.output_item) for row in design.operations],
+			[(design.design_name, None), (design.design_name, "BIKE-100"), (frame_name, "FRAME-ASM")],
+		)
+		self.assertEqual(design.secondary_items[0].assembly, frame_name)
 
 	def test_phantom_design_cannot_have_operations(self):
 		kit = make_item("_Test Creator Phantom Kit", {"is_stock_item": 0}).name

@@ -580,3 +580,4 @@ erpnext.patches.v16_0.create_default_workstation_types
 erpnext.patches.v16_0.set_bom_creator_manufacturing_type
 erpnext.patches.v16_0.set_parallel_process_operations
 erpnext.patches.v16_0.set_batch_output_quantity_of_process_operations
+erpnext.patches.v16_0.set_assembly_of_bom_creator_rows

@@ -46,6 +46,11 @@ fs.copyFileSync(
 const { ProcessOperations } = await import(
   path.join(dir, "process_operations.js")
 );
+fs.copyFileSync(
+  path.join(ROOT, "erpnext/public/js/bom_creator/part_actions.js"),
+  path.join(dir, "part_actions.js")
+);
+const { PartActions } = await import(path.join(dir, "part_actions.js"));
 
 const MODELS = { Kettle: "Steam Kettle", Filler: "Filling Line" };
 
@@ -217,6 +222,43 @@ describe("operations table of a process design", () => {
       doc.materials.map((row) => row.item_code),
       ["Vinegar"]
     );
+  });
+
+  it("adds routing operations before the packing operation and runs operations of one sequence in parallel", async () => {
+    const { doc, operations } = makeGrid();
+    doc.operations.forEach((row) => (row.name = undefined));
+    doc.operations[1].output_item = "Ketchup";
+    operations.frm.add_child = (table, values) => {
+      const row = { ...values, idx: doc[table].length + 1 };
+      doc[table].push(row);
+      return row;
+    };
+    const actions = new PartActions({ is_process: true });
+    const rows = actions.get_operation_rows([
+      { idx: 1, sequence_id: 2, operation: "Mixing", time_in_mins: "20" },
+      { idx: 2, sequence_id: 1, operation: "Peeling", workstation: "Peeler" },
+      { idx: 3, sequence_id: 2, operation: "Grinding", is_subcontracted: 1 },
+    ]);
+
+    await operations.add_rows(rows);
+
+    assert.deepEqual(
+      doc.operations.map((row) => [
+        row.operation,
+        row.operation_id,
+        row.is_parallel || 0,
+        row.sequence_id,
+      ]),
+      [
+        ["Cooking", 1, 0, 1],
+        ["Peeling", 3, 0, 2],
+        ["Mixing", 4, 0, 3],
+        ["Grinding", 5, 1, 3],
+        ["Filling", 2, 0, 4],
+      ]
+    );
+    assert.equal(doc.operations[2].time_in_mins, 20);
+    assert.equal(doc.operations[3].is_subcontracted, 0);
   });
 
   it("numbers the operations in table order and shares the number of parallel ones", () => {

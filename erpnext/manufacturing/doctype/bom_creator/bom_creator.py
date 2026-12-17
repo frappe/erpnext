@@ -106,6 +106,7 @@ class BOMCreator(Document):
 		self.validate_existing_boms()
 		self.validate_finished_good()
 		self.set_operation_settings()
+		self.set_assemblies()
 		self.validate_operations_enabled_in_manufacturing_settings()
 		OperationPlan(self).validate()
 		self.validate_part_operations()
@@ -141,6 +142,7 @@ class BOMCreator(Document):
 		self.validate_part_models()
 		self.validate_existing_boms()
 		self.set_operation_settings()
+		self.set_assemblies()
 		self.validate_operations_enabled_in_manufacturing_settings()
 		OperationPlan(self).validate()
 		self.validate_part_operations()
@@ -233,6 +235,41 @@ class BOMCreator(Document):
 					),
 					title=_("Invalid Operation"),
 				)
+
+	def set_assemblies(self):
+		"""Name the assembly of each operation and secondary item. In a discrete design the last operation of an assembly makes it."""
+		names = {0: self.design_name} | {
+			cint(row.node_id): row.part_name or row.part_number for row in self.items
+		}
+		for row in [*self.operations, *self.secondary_items]:
+			row.assembly = names.get(cint(row.bom_node_id))
+
+		if not self.is_process_manufacturing:
+			self.set_assembly_outputs()
+			self.set_assembly_sequences()
+
+	def set_assembly_outputs(self):
+		item_codes = {0: self.item_code} | {cint(row.node_id): row.item_code for row in self.items}
+		for row in self.operations:
+			if row.output_item == item_codes.get(cint(row.bom_node_id)):
+				row.output_item = None
+
+		last_operations = {cint(row.bom_node_id): row for row in self.operations}
+		for node_id, row in last_operations.items():
+			row.output_item = item_codes.get(node_id)
+
+	def set_assembly_sequences(self):
+		"""Number the operations of each assembly in table order. A parallel operation shares the number of the one above it."""
+		sequence_ids = {}
+		for row in self.operations:
+			node_id = cint(row.bom_node_id)
+			if node_id not in sequence_ids:
+				row.is_parallel = 0
+
+			if not cint(row.is_parallel):
+				sequence_ids[node_id] = sequence_ids.get(node_id, 0) + 1
+
+			row.sequence_id = sequence_ids[node_id]
 
 	def validate_operations_enabled_in_manufacturing_settings(self):
 		label = self.get_operations_field_label()

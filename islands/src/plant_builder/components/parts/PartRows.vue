@@ -5,15 +5,7 @@ import DeskControl from "../DeskControl.vue";
 import { __ } from "../../lib/api";
 import { num } from "../../lib/format";
 import { EXPANDED_PARTS, READ_ONLY } from "../../lib/plant";
-import {
-	addPart,
-	addRoutingStages,
-	childrenOf,
-	hasChildren,
-	removePart,
-	stagesOf,
-	usesExistingBom,
-} from "../../lib/parts";
+import { addPart, childrenOf, hasChildren, removePart, stagesOf, usesExistingBom } from "../../lib/parts";
 
 const props = defineProps({
 	doc: Object,
@@ -67,8 +59,8 @@ async function add(itemCode) {
 const run = (action, part) => props.host.run(action, part.node_id);
 
 async function addRouting(part) {
-	addRoutingStages(props.doc, part.node_id, await props.host.getRoutingOperations());
-	emit("open", part.node_id);
+	await props.host.addRouting(part.node_id);
+	emit("level", part.node_id);
 }
 
 function rowMenu(part) {
@@ -130,7 +122,18 @@ function materialOptions(part) {
 			  ]
 			: []),
 		...(hasChildren(props.doc.items, part)
-			? [{ label: __("Secondary Items"), onClick: () => emit("level", part.node_id) }]
+			? [
+					{
+						label: __("Add Secondary Item"),
+						onClick: () => props.host.addSecondaryItem(part.node_id),
+					},
+					{
+						label: num(part.process_loss_percentage)
+							? __("Process Loss {0}%", [part.process_loss_percentage])
+							: __("Set Process Loss"),
+						onClick: () => run("process_loss", part),
+					},
+			  ]
 			: []),
 		...(part.item_code
 			? [
