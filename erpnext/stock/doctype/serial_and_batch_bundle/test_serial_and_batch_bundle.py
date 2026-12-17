@@ -381,7 +381,7 @@ class TestSerialandBatchBundle(ERPNextTestSuite):
 		self.assertEqual([d.batch_no for d in bundle.entries], [batch_no] * 5)
 
 		with patch.object(frappe.db, "sql", wraps=frappe.db.sql) as queries:
-			bundle.validate_batch_quantity()
+			bundle.validate_future_batch_quantity()
 
 		batch_counts = [
 			list(call.args[1].values()).count(batch_no)
@@ -2593,6 +2593,57 @@ class TestSerialandBatchBundle(ERPNextTestSuite):
 
 		# the batch ends at 20, but the issue would go to -3 without the backdated receipt
 		self.assertRaises(NegativeStockError, backdated.cancel)
+
+	def _make_batch_entry(self, item_code, batch_no, qty, days, posting_time, is_inward=True):
+		return make_stock_entry(
+			item_code=item_code,
+			qty=qty,
+			rate=100,
+			target="_Test Warehouse - _TC" if is_inward else None,
+			source=None if is_inward else "_Test Warehouse - _TC",
+			use_serial_batch_fields=True,
+			batch_no=batch_no,
+			posting_date=add_days(today(), days),
+			posting_time=posting_time,
+		)
+
+	def _make_batch_repack(self, item_code, batch_no, days, posting_time):
+		"""Take 10 of the batch out and put 10 of it back."""
+		row = {
+			"item_code": item_code,
+			"qty": 10,
+			"basic_rate": 100,
+			"batch_no": batch_no,
+			"use_serial_batch_fields": 1,
+		}
+		return frappe.get_doc(
+			{
+				"doctype": "Stock Entry",
+				"purpose": "Repack",
+				"stock_entry_type": "Repack",
+				"company": "_Test Company",
+				"set_posting_time": 1,
+				"posting_date": add_days(today(), days),
+				"posting_time": posting_time,
+				"items": [
+					{**row, "s_warehouse": "_Test Warehouse - _TC"},
+					{**row, "t_warehouse": "_Test Warehouse - _TC", "is_finished_item": 1},
+				],
+			}
+		).submit()
+
+	def test_backdated_repack_of_a_batch_into_itself(self):
+		item_code = "Test Backdated Batch Repack Item"
+		ballast_batch, batch_no = "TBBR-BALLAST-001", "TBBR-BATCH-001"
+		self._setup_negative_batch_item(item_code, [ballast_batch, batch_no])
+		self._make_batch_entry(item_code, ballast_batch, 100, -10, "09:00:00")
+		self._make_batch_entry(item_code, batch_no, 10, -3, "10:00:00")
+		self._make_batch_entry(item_code, batch_no, 5, -2, "10:00:00")
+		self._make_batch_entry(item_code, batch_no, 15, -2, "11:00:00", is_inward=False)
+
+		# the batch goes 10 -> 10 -> 15 -> 0
+		repack = self._make_batch_repack(item_code, batch_no, -3, "11:00:00")
+		self.assertEqual(repack.docstatus, 1)
 
 	def test_batch_quantity_check_follows_ledger_order(self):
 		item_code = "Test Batch Check Ledger Order Item"
