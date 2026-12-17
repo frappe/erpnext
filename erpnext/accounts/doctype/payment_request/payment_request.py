@@ -874,7 +874,7 @@ def make_payment_request(**args):
 	args = frappe._dict(args)
 	is_portal_payment = args.order_type == "Shopping Cart"
 	if is_portal_payment:
-		args = get_portal_payment_args(args.dt, args.dn, args.submit_doc)
+		args = get_portal_payment_args(args.dt, args.dn, args.submit_doc, args.loyalty_points)
 
 	if args.dt not in ALLOWED_DOCTYPES_FOR_PAYMENT_REQUEST:
 		frappe.throw(_("Payment Requests cannot be created against: {0}").format(frappe.bold(args.dt)))
@@ -953,8 +953,9 @@ def make_payment_request(**args):
 	if not grand_total:
 		frappe.throw(_("Payment Entry is already created"))
 
-	if args.loyalty_points and ref_doc.doctype == "Sales Order":
-		grand_total -= apply_loyalty_points(ref_doc, cint(args.loyalty_points))
+	loyalty_points = cint(args.loyalty_points) if ref_doc.doctype == "Sales Order" else 0
+	if loyalty_points:
+		grand_total -= apply_loyalty_points(ref_doc, loyalty_points, ignore_permissions=is_portal_payment)
 	# fetches existing payment request `grand_total` amount
 	existing_payment_request_amount = get_existing_payment_request_amount(ref_doc)
 
@@ -1084,6 +1085,9 @@ def make_payment_request(**args):
 			pr.flags.ignore_permissions = is_portal_payment
 			pr.submit()
 
+		if ref_doc.doctype == "Sales Order" and not loyalty_points:
+			clear_loyalty_points(ref_doc, pr)
+
 	if args.order_type == "Shopping Cart":
 		frappe.local.response["type"] = "redirect"
 		frappe.local.response["location"] = pr.get_payment_url()
@@ -1094,7 +1098,9 @@ def make_payment_request(**args):
 	return pr.as_dict()
 
 
-def get_portal_payment_args(doctype: str, docname: str, submit_doc: str | int | None) -> frappe._dict:
+def get_portal_payment_args(
+	doctype: str, docname: str, submit_doc: str | int | None, loyalty_points: str | int | None = None
+) -> frappe._dict:
 	"""Allow a portal user to pay only a submitted order or invoice of their own customer.
 
 	Returns only the arguments the portal Pay button sends, so the rest comes from the document.
@@ -1112,7 +1118,12 @@ def get_portal_payment_args(doctype: str, docname: str, submit_doc: str | int | 
 		frappe.throw_permission_error()
 
 	return frappe._dict(
-		dt=doctype, dn=docname, order_type="Shopping Cart", submit_doc=submit_doc, ref_doc=ref_doc
+		dt=doctype,
+		dn=docname,
+		order_type="Shopping Cart",
+		submit_doc=submit_doc,
+		ref_doc=ref_doc,
+		loyalty_points=cint(loyalty_points),
 	)
 
 
@@ -1125,14 +1136,16 @@ def is_unbilled_shopping_cart_order(args: frappe._dict, ref_doc: Document) -> bo
 	)
 
 
-def apply_loyalty_points(sales_order, loyalty_points: int) -> float:
+def apply_loyalty_points(sales_order, loyalty_points: int, ignore_permissions: bool = False) -> float:
 	from erpnext.accounts.doctype.loyalty_program.loyalty_program import validate_loyalty_points
 
 	if sales_order.order_type != "Shopping Cart":
 		frappe.throw(_("Loyalty Points can be redeemed in a Payment Request only for Shopping Cart orders"))
 
-	sales_order.check_permission("write")
-	loyalty_amount = validate_loyalty_points(sales_order, loyalty_points)
+	# a portal user has no write access; get_portal_payment_args has checked that the order is theirs
+	if not ignore_permissions:
+		sales_order.check_permission("write")
+	loyalty_amount = validate_loyalty_points(sales_order, loyalty_points, ignore_permissions)
 	if loyalty_amount is None:
 		frappe.throw(_("Customer {0} is not enrolled in a Loyalty Program").format(sales_order.customer))
 
@@ -1141,39 +1154,31 @@ def apply_loyalty_points(sales_order, loyalty_points: int) -> float:
 	return loyalty_amount
 
 
+def clear_loyalty_points(sales_order, payment_request):
+	if not (sales_order.loyalty_points or sales_order.loyalty_amount):
+		return
+
+	# a request that is not submitted can be discarded, so it must not drop the points of a submitted one
+	if not payment_request.docstatus and frappe.db.exists(
+		"Payment Request",
+		{"reference_doctype": sales_order.doctype, "reference_name": sales_order.name, "docstatus": 1},
+	):
+		return
+
+	sales_order.db_set({"loyalty_points": 0, "loyalty_amount": 0}, update_modified=False)
+
+
 def validate_loyalty_points_used_in_other_orders(sales_order, loyalty_points: int):
-	from erpnext.accounts.doctype.loyalty_program.loyalty_program import get_loyalty_details
+	from erpnext.accounts.doctype.loyalty_program.loyalty_program import (
+		get_redeemable_points,
+		validate_points_not_held_by_orders,
+	)
 
 	loyalty_program = frappe.db.get_value("Customer", sales_order.customer, "loyalty_program")
-	available_points = cint(
-		get_loyalty_details(sales_order.customer, loyalty_program, company=sales_order.company).get(
-			"loyalty_points"
-		)
+	available_points = get_redeemable_points(
+		sales_order.customer, loyalty_program, sales_order.company, nowdate()
 	)
-
-	so = frappe.qb.DocType("Sales Order")
-	points_in_other_orders = (
-		frappe.qb.from_(so)
-		.select(Sum(so.loyalty_points))
-		.where(
-			(so.customer == sales_order.customer)
-			& (so.company == sales_order.company)
-			& (so.order_type == "Shopping Cart")
-			& (so.docstatus == 1)
-			& (so.per_billed == 0)
-			& (so.status != "Closed")
-			& (so.name != sales_order.name)
-		)
-		.run()[0][0]
-	)
-
-	free_points = max(available_points - cint(points_in_other_orders), 0)
-	if loyalty_points > free_points:
-		frappe.throw(
-			_(
-				"Only {0} Loyalty Points of Customer {1} are free. The other points are used in open Shopping Cart orders."
-			).format(free_points, sales_order.customer)
-		)
+	validate_points_not_held_by_orders(sales_order, loyalty_points, available_points, {sales_order.name})
 
 
 def apply_payment_references(pr, payment_reference):

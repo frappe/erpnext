@@ -599,3 +599,5 @@ erpnext.patches.v17_0.rename_employee_preferred_user_email
 erpnext.patches.v17_0.add_item_code_warehouse_creation_index_to_serial_no
 erpnext.patches.v17_0.set_bom_creator_manufacturing_type
 erpnext.patches.v16_0.delete_orphan_mint_rule_link_fields
+erpnext.patches.v16_0.align_loyalty_point_entry_with_ledgers
+erpnext.patches.v16_0.enable_loyalty_point_program_if_in_use

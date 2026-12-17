@@ -505,6 +505,7 @@ erpnext.accounts.SalesInvoiceController = class SalesInvoiceController extends (
 				type: "GET",
 				args: {
 					customer: this.frm.doc.customer,
+					company: this.frm.doc.company,
 				},
 				callback: function (r) {
 					if (!r.message || !r.message.length) return;
@@ -963,7 +964,11 @@ frappe.ui.form.on("Sales Invoice", {
 	},
 
 	redeem_loyalty_points: function (frm) {
-		frm.events.get_loyalty_details(frm);
+		if (frm.doc.redeem_loyalty_points) {
+			frm.events.get_loyalty_details(frm);
+		} else {
+			frm.set_value({ loyalty_points: 0, loyalty_amount: 0 });
+		}
 	},
 
 	loyalty_points: function (frm) {
@@ -1027,8 +1032,12 @@ frappe.ui.form.on("Sales Invoice", {
 				},
 				callback: function (r) {
 					if (r) {
-						frm.set_value("loyalty_redemption_account", r.message.expense_account);
-						frm.set_value("loyalty_redemption_cost_center", r.message.cost_center);
+						if (!frm.doc.loyalty_redemption_account) {
+							frm.set_value("loyalty_redemption_account", r.message.expense_account);
+						}
+						if (!frm.doc.loyalty_redemption_cost_center) {
+							frm.set_value("loyalty_redemption_cost_center", r.message.cost_center);
+						}
 						frm.redemption_conversion_factor = r.message.conversion_factor;
 					}
 				},

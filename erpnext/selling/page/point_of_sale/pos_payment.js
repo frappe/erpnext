@@ -198,6 +198,7 @@ erpnext.PointOfSale.Payment = class {
 			if (!$(e.target).is(mode_clicked)) return;
 
 			const mode = mode_clicked.attr("data-mode");
+			me.snap_loyalty_amount_to_whole_points();
 
 			// hide all control fields and shortcuts
 			$(`.mode-of-payment-control`).css("display", "none");
@@ -239,6 +240,7 @@ erpnext.PointOfSale.Payment = class {
 			const numpad_btn_click = $(e.target).closest(".numpad-btn").length;
 
 			if (!mode_of_payment_click && !numpad_btn_click && me.selected_mode) {
+				me.snap_loyalty_amount_to_whole_points();
 				me.selected_mode = "";
 				me.hide_zero_amount();
 				$(".mode-of-payment").removeClass("border-primary");
@@ -607,7 +609,7 @@ erpnext.PointOfSale.Payment = class {
 		this.$payment_modes.append(
 			`<div class="payment-mode-wrapper">
 				<div class="mode-of-payment loyalty-card" data-mode="loyalty-amount" data-payment-type="loyalty-amount">
-					Redeem Loyalty Points
+					${__("Redeem Loyalty Points")}
 					<div class="loyalty-amount-amount pay-amount">${amount}</div>
 					<div class="loyalty-amount-name">${frappe.utils.escape_html(loyalty_program)}</div>
 					<div class="loyalty-amount mode-of-payment-control"></div>
@@ -618,6 +620,7 @@ erpnext.PointOfSale.Payment = class {
 		this["loyalty-amount_control"] = frappe.ui.form.make_control({
 			df: {
 				label: __("Redeem Loyalty Points"),
+				is_loyalty_amount: true,
 				fieldtype: "Currency",
 				placeholder: __("Enter amount to be redeemed."),
 				options: "company:currency",
@@ -647,7 +650,7 @@ erpnext.PointOfSale.Payment = class {
 						doc.doctype,
 						doc.name,
 						"loyalty_points",
-						parseInt(this.value / conversion_factor)
+						me.get_whole_points(this.value, conversion_factor)
 					);
 				},
 				description,
@@ -659,6 +662,38 @@ erpnext.PointOfSale.Payment = class {
 
 		this.highlight_selected_mode();
 		// this.render_add_payment_method_dom();
+	}
+
+	// runs when the cashier leaves the tile: the number pad builds an amount one key at a time
+	snap_loyalty_amount_to_whole_points() {
+		const control = this.selected_mode;
+		if (!control?.df.is_loyalty_amount) return;
+
+		const doc = this.events.get_frm().doc;
+		const { conversion_factor } = this.events.get_customer_details();
+		const amount_precision = precision("loyalty_amount", doc);
+		const typed_amount = flt(control.get_value(), amount_precision);
+		const points = this.get_whole_points(typed_amount, conversion_factor);
+		const amount = flt(points * conversion_factor, amount_precision);
+		if (typed_amount === amount) return;
+
+		frappe.show_alert({
+			message: __("Only whole points can be redeemed. The amount is set to {0}.", [
+				format_currency(amount, doc.currency),
+			]),
+			indicator: "orange",
+		});
+		control.set_value(amount);
+	}
+
+	get_whole_points(amount, conversion_factor) {
+		if (!(amount > 0 && conversion_factor > 0)) return 0;
+
+		const amount_precision = precision("loyalty_amount", this.events.get_frm().doc);
+		const points = cint(amount / conversion_factor);
+		// the division can fall just short of a whole point, e.g. 0.30 / 0.10
+		const next_amount = flt((points + 1) * conversion_factor, amount_precision);
+		return next_amount <= flt(amount, amount_precision) ? points + 1 : points;
 	}
 
 	highlight_selected_mode() {
