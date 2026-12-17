@@ -494,7 +494,7 @@ class TestPurchaseInvoice(ERPNextTestSuite, StockTestMixin):
 		)
 		self.assertEqual(actual_qty, -5)
 
-	def test_partial_debit_note_against_a_receipt_bills_its_own_received_qty(self):
+	def test_partial_debit_note_against_a_receipt_sets_received_qty_from_its_qty(self):
 		pr = make_purchase_receipt(qty=60, rate=4)
 		pi = create_purchase_invoice_from_receipt(pr.name)
 		pi.submit()
