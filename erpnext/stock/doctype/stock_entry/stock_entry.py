@@ -2126,7 +2126,7 @@ class StockEntry(StockController, SubcontractingInwardController):
 		for r in wo.required_items:
 			pending_by_item[r.item_code] = (
 				pending_by_item.get(r.item_code, 0.0)
-				+ get_allowed_transfer_qty(r.required_qty, wo)
+				+ get_allowed_transfer_qty(r.required_qty, wo, r.stock_uom)
 				- flt(r.transferred_qty)
 			)
 
@@ -5518,9 +5518,7 @@ class StockEntry(StockController, SubcontractingInwardController):
 			allow_overproduction = True
 
 		for item, item_details in item_dict.items():
-			pending_to_issue = self.pro_doc.get_required_qty_for_target(item_details.required_qty) - flt(
-				item_details.transferred_qty
-			)
+			pending_to_issue = flt(item_details.target_required_qty) - flt(item_details.transferred_qty)
 			desire_to_transfer = flt(self.fg_completed_qty) * flt(item_details.required_qty) / max_qty
 
 			if (
@@ -5581,7 +5579,9 @@ class StockEntry(StockController, SubcontractingInwardController):
 			if consider_job_card and not is_row_of_job_card_operation(d, job_card_operation):
 				continue
 
-			transfer_pending = get_allowed_transfer_qty(d.required_qty, work_order) > flt(d.transferred_qty)
+			transfer_pending = get_allowed_transfer_qty(d.required_qty, work_order, d.stock_uom) > flt(
+				d.transferred_qty
+			)
 
 			can_transfer = transfer_pending or (backflush_based_on == "Material Transferred for Manufacture")
 
@@ -5592,13 +5592,16 @@ class StockEntry(StockController, SubcontractingInwardController):
 
 	def add_required_item_row(self, item_dict, d, work_order, consider_job_card, wip_warehouse):
 		key = (d.item_code, d.source_warehouse)
+		target_required_qty = work_order.get_required_qty_for_target(d.required_qty, d.stock_uom)
 		if existing_row := item_dict.get(key):
 			existing_row["required_qty"] = flt(existing_row["required_qty"]) + flt(d.required_qty)
+			existing_row["target_required_qty"] += target_required_qty
 			existing_row["transferred_qty"] = flt(existing_row["transferred_qty"]) + flt(d.transferred_qty)
 			return
 
 		item_row = d.as_dict()
 		item_row["idx"] = len(item_dict) + 1
+		item_row["target_required_qty"] = target_required_qty
 
 		if consider_job_card:
 			job_card_item = frappe.db.get_value(
