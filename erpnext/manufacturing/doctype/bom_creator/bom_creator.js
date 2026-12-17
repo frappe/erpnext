@@ -111,7 +111,7 @@ frappe.ui.form.on("BOM Creator", {
 	},
 
 	item_code(frm) {
-		if (frm.design_view?.is_process) frm.design_view.operations.update();
+		if (frm.doc.with_operations) frm.design_view?.operations.update();
 		frm.design_view?.render();
 		if (frm.is_new()) frm.events.read_design_file(frm);
 	},
@@ -394,13 +394,13 @@ const render_design = (frm) => frm.design_view?.render();
 
 frappe.ui.form.on("BOM Creator Operation", {
 	operations_add(frm, cdt, cdn) {
-		if (frm.design_view?.is_process) frm.design_view.operations.add(locals[cdt][cdn]);
+		frm.design_view?.operations.add(locals[cdt][cdn]);
 	},
 	operations_remove(frm) {
-		if (frm.design_view?.is_process) frm.design_view.operations.update();
+		frm.design_view?.operations.update();
 	},
 	operations_move(frm) {
-		if (frm.design_view?.is_process) frm.design_view.operations.update();
+		frm.design_view?.operations.update();
 	},
 	operation: render_design,
 	workstation: render_design,
@@ -408,12 +408,18 @@ frappe.ui.form.on("BOM Creator Operation", {
 	output_item: render_design,
 	yield_percentage: render_design,
 	time_in_mins: render_design,
+	is_subcontracted: render_design,
 	is_parallel(frm) {
-		if (frm.design_view?.is_process) frm.design_view.operations.update();
+		frm.design_view?.operations.update();
 	},
 });
 
 frappe.ui.form.on("BOM Creator Secondary Item", {
+	secondary_items_add(frm, cdt, cdn) {
+		if (frm.design_view && !frm.design_view.is_process) {
+			frm.design_view.part_operations.add_secondary_item(locals[cdt][cdn]);
+		}
+	},
 	secondary_items_remove: render_design,
 	item_code: render_design,
 	qty: render_design,

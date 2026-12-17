@@ -26,6 +26,21 @@ export class ProcessOperations {
 		this.update();
 	}
 
+	async add_rows(rows) {
+		const packing = this.rows.at(-1);
+		const before_packing = packing && (await this.is_packing(packing));
+		let operation_id = Math.max(0, ...this.rows.map((row) => cint(row.operation_id)));
+		for (const values of rows) {
+			this.frm.add_child("operations", { ...values, operation_id: ++operation_id });
+		}
+		if (before_packing) {
+			const operations = this.frm.doc.operations;
+			operations.push(...operations.splice(operations.indexOf(packing), 1));
+			operations.forEach((row, index) => (row.idx = index + 1));
+		}
+		this.update();
+	}
+
 	update() {
 		this.set_sequences();
 		this.set_finished_good();

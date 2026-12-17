@@ -153,6 +153,7 @@ class PartTreePlan(BOMPlan):
 				flt(row.yield_percentage),
 				cint(row.is_subcontracted),
 				row.service_item,
+				cint(row.is_parallel),
 			)
 			for row in self.get_stages(node_id).rows
 		]
@@ -211,7 +212,7 @@ class PartTreePlan(BOMPlan):
 		)
 		for index in range(len(stages.rows)):
 			bom.append("operations", stages.get_bom_operation(index, quantity, stage_boms.get(index)))
-			if previous_output := stages.get_previous_output(index, quantity):
+			for previous_output in stages.get_previous_outputs(index, quantity):
 				bom.append("items", previous_output)
 
 		for part, qty in self.merge_rows(node_id):
@@ -245,7 +246,7 @@ class PartTreePlan(BOMPlan):
 				"bom_creator_item": "",
 			}
 		)
-		if previous_output := stages.get_previous_output(index, quantity):
+		for previous_output in stages.get_previous_outputs(index, quantity):
 			previous_output.pop("operation_row_id")
 			bom.append("items", previous_output)
 

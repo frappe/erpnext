@@ -7,6 +7,7 @@
  "field_order": [
   "operation_id",
   "bom_node_id",
+  "assembly",
   "sequence_id",
   "operation",
   "workstation_type",
@@ -39,6 +40,17 @@
    "allow_on_submit": 1,
    "show_description_on_click": 1,
    "hidden": 1
+  },
+  {
+   "allow_on_submit": 1,
+   "columns": 3,
+   "description": "The assembly whose BOM has this row. Drill into an assembly in the design to add rows to it.",
+   "fieldname": "assembly",
+   "fieldtype": "Data",
+   "in_list_view": 1,
+   "label": "Assembly",
+   "read_only": 1,
+   "show_description_on_click": 1
   },
   {
    "allow_on_submit": 1,
@@ -144,13 +156,13 @@
   {
    "allow_on_submit": 1,
    "default": "0",
-   "description": "Runs at the same time as the operation above it. The next operation starts when both finish. The first operation cannot be parallel.",
+   "description": "Runs at the same time as the operation above it. The next operation starts when both finish. The first operation of an assembly cannot be parallel.",
    "fieldname": "is_parallel",
    "fieldtype": "Check",
    "in_list_view": 1,
    "columns": 2,
    "label": "Parallel Operation",
-   "read_only_depends_on": "eval:doc.idx === 1"
+   "read_only_depends_on": "eval:doc.idx === 1 || cint(parent.operations.find((row) => row.idx === doc.idx - 1)?.bom_node_id) !== cint(doc.bom_node_id)"
   },
   {
    "allow_on_submit": 1,
@@ -159,7 +171,9 @@
    "fieldname": "is_subcontracted",
    "fieldtype": "Check",
    "label": "Subcontracted",
-   "show_description_on_click": 1
+   "show_description_on_click": 1,
+   "in_list_view": 1,
+   "columns": 2
   },
   {
    "allow_on_submit": 1,
@@ -174,7 +188,7 @@
  ],
  "istable": 1,
  "links": [],
- "modified": "2026-12-17 17:00:00.000000",
+ "modified": "2026-12-17 19:00:00.000000",
  "modified_by": "Administrator",
  "module": "Manufacturing",
  "name": "BOM Creator Operation",

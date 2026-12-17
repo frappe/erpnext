@@ -1,16 +1,16 @@
 <script setup>
 import { computed, provide, reactive, ref, watch } from "vue";
-import { Button, ScrollArea, TextInput } from "frappe-ui";
+import { Button, ScrollArea } from "frappe-ui";
 import PartRows from "../components/parts/PartRows.vue";
 import PartStageCard from "../components/parts/PartStageCard.vue";
-import SecondaryItems from "../components/SecondaryItems.vue";
+import ParallelGroups from "../components/ParallelGroups.vue";
 import { __ } from "../lib/api";
 import { num } from "../lib/format";
 import { EXPANDED_PARTS, READ_ONLY } from "../lib/plant";
-import { addRoutingStages, addStage, childrenOf, pathTo, setPartStages, stagesOf } from "../lib/parts";
+import { childrenOf, pathTo, stagesOf } from "../lib/parts";
 
 const props = defineProps({ design: Object, readOnly: Boolean, host: Object });
-const emit = defineEmits(["change", "update"]);
+const emit = defineEmits(["change"]);
 
 const doc = ref(null);
 const nodeId = ref(0);
@@ -19,24 +19,11 @@ provide(READ_ONLY, readOnly);
 const expanded = reactive(new Set());
 provide(EXPANDED_PARTS, expanded);
 
-const rowsKey = (value) =>
-	JSON.stringify({
-		items: value.items,
-		operations: value.operations,
-		secondary_items: value.secondary_items || [],
-	});
+const rowsKey = (value) => JSON.stringify({ items: value.items, operations: value.operations });
 let emittedKey = null;
 
 function load() {
-	const value = JSON.parse(
-		JSON.stringify({
-			items: props.design.items,
-			operations: props.design.operations,
-			secondary_items: props.design.secondary_items || [],
-		})
-	);
-	value.secondary_items ??= [];
-	setPartStages(value);
+	const value = JSON.parse(rowsKey(props.design));
 	doc.value = value;
 	emittedKey = rowsKey(value);
 	if (nodeId.value && !value.items.some((row) => row.node_id === nodeId.value)) nodeId.value = 0;
@@ -54,7 +41,7 @@ watch(
 		const key = rowsKey(value);
 		if (key === emittedKey || readOnly.value) return;
 		emittedKey = key;
-		emit("change", JSON.parse(key));
+		emit("change", { items: JSON.parse(key).items });
 	},
 	{ deep: true }
 );
@@ -84,31 +71,18 @@ const stageOptions = computed(() =>
 	}))
 );
 
+watch(nodeId, (id) => props.host.setLevel(id), { immediate: true });
+
 function openOperations(id) {
 	if (!stagesOf(doc.value.operations, id).length) {
 		if (readOnly.value) return;
-		addStage(doc.value, id);
+		props.host.addOperation(id);
 	}
 	nodeId.value = id;
 }
 
-async function addRouting() {
-	const id = nodeId.value;
-	const operations = await props.host.getRoutingOperations();
-	addRoutingStages(doc.value, id, operations);
-}
-
 function openLevel(id) {
 	nodeId.value = id;
-}
-
-const level = computed(() => doc.value.items.find((row) => row.node_id === nodeId.value));
-const processLoss = computed(() =>
-	nodeId.value ? level.value?.process_loss_percentage : props.design.process_loss_percentage
-);
-function setProcessLoss(value) {
-	if (nodeId.value) level.value.process_loss_percentage = num(value);
-	else emit("update", { process_loss_percentage: num(value) });
 }
 
 watch(
@@ -139,35 +113,24 @@ const partsOf = (stage) => parts.value.filter((part) => num(part.operation_id) =
 						/>
 					</template>
 				</nav>
-				<section v-if="design.with_operations" class="space-y-3">
-					<h2 class="text-lg-semibold text-ink-gray-8">{{ __("Operations") }}</h2>
-					<PartStageCard
-						v-for="(stage, i) in stages"
-						:key="stage.operation_id"
-						:doc="doc"
-						:stage="stage"
-						:index="i"
-						:count="stages.length"
-						:parts="partsOf(stage)"
-						:stage-options="stageOptions"
-						:skips-semi-finished-goods="!!design.skip_semi_finished_goods"
-						:host="host"
-						:currency="design.currency"
-						@open="openOperations"
-						@level="openLevel"
-					/>
-					<div v-if="!readOnly" class="flex gap-2">
-						<Button
-							icon-left="lucide-plus"
-							:label="__('Add Operation')"
-							@click="addStage(doc, nodeId)"
+				<section class="space-y-3">
+					<h2 class="text-lg-semibold text-ink-gray-8">{{ __("Materials") }}</h2>
+					<ParallelGroups v-slot="{ stage, index }" :stages="stages" stacked>
+						<PartStageCard
+							:doc="doc"
+							:stage="stage"
+							:index="index"
+							:parts="partsOf(stage)"
+							:stage-options="stageOptions"
+							:makes-item="!design.skip_semi_finished_goods || index === stages.length - 1"
+							:host="host"
+							:currency="design.currency"
+							@open="openOperations"
+							@level="openLevel"
 						/>
-						<Button icon-left="lucide-route" :label="__('Add Routing')" @click="addRouting" />
-					</div>
-				</section>
-				<section v-if="!stages.length" class="space-y-3">
-					<h2 class="text-lg-semibold text-ink-gray-8">{{ __("Raw Materials") }}</h2>
+					</ParallelGroups>
 					<PartRows
+						v-if="!stages.length"
 						:doc="doc"
 						:parts="parts"
 						:node-id="nodeId"
@@ -177,25 +140,19 @@ const partsOf = (stage) => parts.value.filter((part) => num(part.operation_id) =
 						@open="openOperations"
 						@level="openLevel"
 					/>
+					<div v-if="design.with_operations && !readOnly" class="flex gap-2">
+						<Button
+							icon-left="lucide-plus"
+							:label="__('Add Operation')"
+							@click="host.addOperation(nodeId)"
+						/>
+						<Button
+							icon-left="lucide-route"
+							:label="__('Add Routing')"
+							@click="host.addRouting(nodeId)"
+						/>
+					</div>
 				</section>
-				<SecondaryItems
-					:rows="doc.secondary_items"
-					:node-id="nodeId"
-					:quantity-label="__('Quantity per Unit')"
-					:currency="design.currency"
-				>
-					<TextInput
-						class="w-64"
-						:model-value="processLoss || 0"
-						type="number"
-						variant="outline"
-						:label="__('Process Loss %')"
-						:description="__('Share of the quantity lost in production')"
-						:disabled="readOnly"
-						:debounce="300"
-						@update:model-value="setProcessLoss"
-					/>
-				</SecondaryItems>
 			</div>
 		</ScrollArea>
 	</div>

@@ -13,6 +13,7 @@ class BOMCreatorSecondaryItem(Document):
 	if TYPE_CHECKING:
 		from frappe.types import DF
 
+		assembly: DF.Data | None
 		bom_node_id: DF.Int
 		cost: DF.Currency
 		cost_allocation_per: DF.Percent
