@@ -25,17 +25,45 @@ frappe.ui.form.on("Payment Request", {
 		frm.set_query("bank_account", function () {
 			return {
 				query: "erpnext.accounts.doctype.payment_request.payment_request.get_bank_account_query",
-				filters: {
-					company: frm.doc.company,
-					party_type: frm.doc.party_type,
-					party: frm.doc.party,
-				},
+				// inward is paid into a company account, outward into the party's account
+				filters:
+					frm.doc.payment_request_type == "Outward"
+						? { party_type: frm.doc.party_type, party: frm.doc.party }
+						: { company: frm.doc.company },
 			};
 		});
 	},
 
-	payment_gateway: function (frm) {
-		frm.set_value("payment_account", null);
+	refresh(frm) {
+		frm.set_df_property(
+			"bank_account",
+			"label",
+			frm.doc.payment_request_type == "Outward" ? __("Party Bank Account") : __("Company Bank Account")
+		);
+		if (frm.doc.status == "Failed") {
+			frm.set_intro(__("Failure: {0}", [frm.doc.failed_reason]), "red");
+		}
+		add_payment_email_button(frm);
+		add_payment_entry_button(frm);
+	},
+
+	async bank_account(frm) {
+		// an inward request is paid either into a bank account or through a gateway
+		if (frm.doc.payment_request_type == "Inward" && frm.doc.bank_account && frm.doc.payment_gateway) {
+			await frm.set_value("payment_gateway", null);
+			frappe.show_alert(__("Gateway details cleared, as a bank account is selected"));
+		}
+		collapse_unused_route(frm);
+	},
+
+	async payment_gateway(frm) {
+		set_payment_account(frm);
+		set_subscription(frm);
+		if (frm.doc.payment_gateway && frm.doc.bank_account) {
+			await frm.set_value("bank_account", null);
+			frappe.show_alert(__("Bank details cleared, as a payment gateway is selected"));
+		}
+		collapse_unused_route(frm);
 	},
 
 	payment_account: function (frm) {
@@ -61,90 +89,127 @@ frappe.ui.form.on("Payment Request", {
 			"Payment Gateway"
 		);
 	},
+
+	is_a_subscription(frm) {
+		if (frm.doc.is_a_subscription && frm.doc.reference_doctype && frm.doc.reference_name) {
+			fetch_subscription_plans(frm, true).then((plans) => set_subscription_plans(frm, plans));
+		}
+	},
 });
 
-frappe.ui.form.on("Payment Request", "refresh", function (frm) {
-	if (frm.doc.status == "Failed") {
-		frm.set_intro(__("Failure: {0}", [frm.doc.failed_reason]), "red");
+function collapse_unused_route(frm) {
+	// a section the user opened stays open otherwise, even after they switch to the other route
+	for (const fieldname of ["bank_account_details", "payment_details_section"]) {
+		const section = frm.fields_dict[fieldname];
+		if (section) section.expanded_by_user = false;
 	}
+	// a required field left empty keeps its section open, so first drop what the cleared gateway required
+	frm.layout.refresh_dependency();
+	frm.layout.refresh_section_collapse();
+}
 
-	let sending_email = false;
+async function set_payment_account(frm) {
+	const { payment_gateway, company } = frm.doc;
+	frm.set_value("payment_account", null);
 
-	if (
-		frm.doc.payment_request_type == "Inward" &&
-		frm.doc.payment_channel !== "Phone" &&
-		!["Initiated", "Paid"].includes(frm.doc.status) &&
-		!frm.doc.__islocal &&
-		frm.doc.docstatus == 1
-	) {
-		frm.add_custom_button(__("Resend Payment Email"), function () {
-			if (sending_email) {
-				frappe.show_alert({ message: __("Sending Email"), indicator: "blue" });
-				return;
-			}
-			sending_email = true;
-			frappe.show_alert({ message: __("Sending Email"), indicator: "blue" });
-			frm.call("resend_payment_email").then((r) => {
-				const msg = !r.exc ? __("Email Sent") : __("Email couldn't be sent.");
-				frappe.show_alert({ message: msg, indicator: !r.exc ? "green" : "red" });
-				sending_email = false;
-			});
+	let account;
+	if (payment_gateway) {
+		// the server picks in the same order when a gateway is named
+		[account] = await frappe.db.get_list("Payment Gateway Account", {
+			parent_doctype: "Payment Gateway",
+			filters: { parenttype: "Payment Gateway", parent: payment_gateway, company },
+			fields: ["payment_account"],
+			order_by: "is_default desc, creation asc",
+			limit: 1,
 		});
+		if (frm.doc.payment_gateway !== payment_gateway) return;
 	}
 
-	if (
-		frm.doc.payment_request_type == "Outward" &&
-		["Initiated", "Partially Paid"].includes(frm.doc.status)
-	) {
-		frm.add_custom_button(
-			__("Create Payment Entry"),
-			function () {
-				frappe.call({
-					method: "erpnext.accounts.doctype.payment_request.payment_request.make_payment_entry",
-					type: "GET",
-					args: { docname: frm.doc.name },
-					freeze: true,
-					callback: function (r) {
-						if (!r.exc) {
-							var doc = frappe.model.sync(r.message);
-							frappe.set_route("Form", r.message.doctype, r.message.name);
-						}
-					},
-				});
-			},
-			null,
-			"primary"
-		);
+	if (account) {
+		// this also sets the channel and the message
+		frm.set_value("payment_account", account.payment_account);
 	}
-});
+}
 
-frappe.ui.form.on("Payment Request", "is_a_subscription", function (frm) {
-	if (frm.fields_dict.payment_gateway) {
-		frm.toggle_reqd("payment_gateway", frm.doc.is_a_subscription);
+function set_subscription(frm) {
+	// only a gateway charges the plans
+	if (!frm.doc.payment_gateway) {
+		frm.set_value("is_a_subscription", 0);
+		set_subscription_plans(frm, []);
+		return;
 	}
-	frm.toggle_reqd("subscription_plans", frm.doc.is_a_subscription);
 
-	if (frm.doc.is_a_subscription && frm.doc.reference_doctype && frm.doc.reference_name) {
-		frappe.call({
+	// plans already in the table mean the user has made their choice, such as unticking the box
+	if (frm.doc.subscription_plans?.length || !frm.doc.reference_doctype || !frm.doc.reference_name) return;
+
+	fetch_subscription_plans(frm).then((plans) => {
+		if (!plans.length || !frm.doc.payment_gateway) return;
+
+		set_subscription_plans(frm, plans);
+		// set directly, as ticking the box fetches the plans again
+		frm.doc.is_a_subscription = 1;
+		frm.refresh_field("is_a_subscription");
+	});
+}
+
+function fetch_subscription_plans(frm, freeze = false) {
+	return frappe
+		.call({
 			method: "erpnext.accounts.doctype.payment_request.payment_request.get_subscription_details",
 			type: "GET",
 			args: { reference_doctype: frm.doc.reference_doctype, reference_name: frm.doc.reference_name },
+			freeze,
+		})
+		.then((r) => r.message || []);
+}
+
+function set_subscription_plans(frm, plans) {
+	frm.clear_table("subscription_plans");
+	plans.forEach(({ plan, qty }) => frm.add_child("subscription_plans", { plan, qty }));
+	frm.refresh_field("subscription_plans");
+}
+
+function add_payment_email_button(frm) {
+	const can_email =
+		frm.doc.docstatus == 1 &&
+		frm.doc.payment_request_type == "Inward" &&
+		frm.doc.payment_channel !== "Phone" &&
+		!["Initiated", "Paid"].includes(frm.doc.status);
+	if (!can_email) return;
+
+	let sending_email = false;
+	frm.add_custom_button(__("Resend Payment Email"), () => {
+		if (sending_email) return;
+
+		sending_email = true;
+		frappe.show_alert({ message: __("Sending Email"), indicator: "blue" });
+		frm.call("resend_payment_email").then((r) => {
+			const msg = !r.exc ? __("Email Sent") : __("Email couldn't be sent.");
+			frappe.show_alert({ message: msg, indicator: !r.exc ? "green" : "red" });
+			sending_email = false;
+		});
+	});
+}
+
+function add_payment_entry_button(frm) {
+	if (
+		frm.doc.payment_request_type != "Outward" ||
+		!["Initiated", "Partially Paid"].includes(frm.doc.status)
+	)
+		return;
+
+	const create_payment_entry = () =>
+		frappe.call({
+			method: "erpnext.accounts.doctype.payment_request.payment_request.make_payment_entry",
+			type: "GET",
+			args: { docname: frm.doc.name },
 			freeze: true,
-			callback: function (data) {
-				if (!data.exc) {
-					frm.clear_table("subscription_plans");
-					$.each(data.message || [], function (i, v) {
-						var d = frappe.model.add_child(
-							frm.doc,
-							"Subscription Plan Detail",
-							"subscription_plans"
-						);
-						d.qty = v.qty;
-						d.plan = v.plan;
-					});
-					frm.refresh_field("subscription_plans");
+			callback: (r) => {
+				if (!r.exc) {
+					frappe.model.sync(r.message);
+					frappe.set_route("Form", r.message.doctype, r.message.name);
 				}
 			},
 		});
-	}
-});
+	frm.add_custom_button(__("Create Payment Entry"), create_payment_entry, null, "primary");
+}
