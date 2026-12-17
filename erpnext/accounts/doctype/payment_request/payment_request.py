@@ -63,12 +63,16 @@ def _is_v2_gateway(payment_gateway):
 	Returns False if payments app is not installed, doesn't have v2 support, or if
 	any error occurs during detection (to prevent submission failures).
 	"""
+	if "payments" not in frappe.get_installed_apps():
+		return False
+
 	try:
-		with payment_app_import_guard():
-			from payments.utils import is_v2_gateway
+		# no import guard here, as its "not installed" message would still reach the user
+		from payments.utils import is_v2_gateway
+
 		return is_v2_gateway(payment_gateway)
-	except frappe.ValidationError:
-		# payments app not installed - fall back to v1
+	except (ImportError, frappe.ValidationError):
+		# this payments version has no v2 gateways - fall back to v1
 		return False
 	except Exception as e:
 		# Catch-all for any other errors (database errors, misconfigured gateways, etc.)
