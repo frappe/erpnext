@@ -62,11 +62,17 @@ class BundleBatchStock:
 				)
 
 	def validate_batch_quantity(self):
-		# a reconciliation checks its outward bundles once its inward ones are posted
-		if self.doc.type_of_transaction != "Outward" or self.doc.voucher_type == "Stock Reconciliation":
+		if self.doc.type_of_transaction != "Outward" or self.is_checked_by_voucher():
 			return
 
 		self.validate_future_batch_quantity()
+
+	def is_checked_by_voucher(self):
+		"""A reconciliation, or a stock entry on submit, checks its outward bundles after its inward ones."""
+		if self.doc.voucher_type == "Stock Reconciliation":
+			return True
+
+		return self.doc.voucher_type == "Stock Entry" and self.doc.docstatus == 1
 
 	def validate_future_batch_quantity(self):
 		if not self.doc.has_batch_no:
