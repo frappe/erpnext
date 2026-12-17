@@ -38,7 +38,7 @@ for (const file of [
   fs.writeFileSync(path.join(dir, file), source);
 }
 const { fromDesign, toDesign } = await import(path.join(dir, "design.js"));
-const { removeStage } = await import(path.join(dir, "plant.js"));
+const { removeStage, toScenePlant } = await import(path.join(dir, "plant.js"));
 
 const MODELS = { Kettle: "Steam Kettle", Filler: "Filling Line" };
 
@@ -105,5 +105,32 @@ describe("removing the packing operation", () => {
       toDesign(doc).materials.map((row) => row.item_code),
       ["Vinegar"]
     );
+  });
+});
+
+describe("raw material store", () => {
+  it("has a tank only for items that no operation of the design makes", () => {
+    const design = makeDesign();
+    design.operations.unshift({
+      operation_id: 3,
+      operation: "Pulping",
+      workstation_type: "Kettle",
+      output_item: "Pulp",
+      sequence_id: 0,
+    });
+    design.materials.push(
+      { name: "m3", operation_id: 1, item_code: "Pulp", qty: 1 },
+      { name: "m4", operation_id: 2, item_code: "Ketchup", qty: 1 }
+    );
+    const doc = fromDesign(design, MODELS);
+
+    globalThis.window = { __: (text) => text };
+    const plant = toScenePlant(doc, {}, null);
+
+    assert.deepEqual(
+      plant.materials.map((row) => row.id),
+      ["Vinegar"]
+    );
+    assert.deepEqual(plant.stages[0].packaging, ["Bottle"]);
   });
 });
