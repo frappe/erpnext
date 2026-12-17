@@ -399,32 +399,11 @@ class SubcontractingInwardOrder(SubcontractingController):
 			frappe.msgprint(_("{0} created").format(comma_and(doc_list)))
 
 	@frappe.whitelist()
-<<<<<<< HEAD
 	def make_rm_stock_entry_inward(self, target_doc=None):
-		def calculate_qty_as_per_bom(rm_item):
-			data = frappe.get_value(
-				"Subcontracting Inward Order Item",
-				{"name": rm_item.reference_name},
-				["process_loss_qty", "include_exploded_items"],
-				as_dict=True,
-			)
-			qty_consumed_per_unit = frappe.get_value(
-				"BOM Explosion Item" if data.include_exploded_items else "BOM Item",
-				{"name": rm_item.bom_detail_no},
-				"qty_consumed_per_unit",
-=======
-	def make_rm_stock_entry_inward(self, target_doc: Document | str | None = None):
 		def calculate_qty_as_per_bom(rm_item, fg_item):
 			# the row's own requirement per finished good, whichever BOM rows it stands for
 			loss_qty = (
-<<<<<<< HEAD
-				rm_item.required_qty / (fg_item.qty * fg_item.conversion_factor) * fg_item.process_loss_qty
-				if fg_item.process_loss_qty
-				else 0
->>>>>>> 32cf9fb (fix(subcontracting): inward order keeps one received row per material and finished good)
-=======
 				rm_item.required_qty * fg_item.process_loss_qty / (fg_item.qty * fg_item.conversion_factor)
->>>>>>> eb3d4e1 (refactor(subcontracting): drop redundant zero loss check)
 			)
 			qty = flt(
 				rm_item.required_qty - rm_item.received_qty + rm_item.returned_qty + loss_qty,
