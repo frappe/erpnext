@@ -89,10 +89,6 @@ async function check() {
 	}
 }
 
-const weightLost = computed(() =>
-	Object.values(data.value.weight_losses || {}).reduce((total, loss) => total + num(loss), 0)
-);
-
 const problems = computed(() => data.value.problems);
 const batchWeight = computed(() => num(data.value.item?.weight_per_unit) * num(props.design.qty));
 </script>
@@ -131,15 +127,5 @@ const batchWeight = computed(() => num(data.value.item?.weight_per_unit) * num(p
 			</p>
 		</div>
 		<StagesSection :doc="doc" :machines="data.machines" :outputs="data.outputs" :data="data" />
-		<p v-if="weightLost && data.formula_weight" class="text-p-sm text-ink-gray-5">
-			{{
-				__("The operations lose {0} {1} of the {2} {1} charged per batch ({3}%).", [
-					fmt(weightLost),
-					data.item?.weight_uom || "",
-					fmt(data.formula_weight),
-					fmt((weightLost / data.formula_weight) * 100),
-				])
-			}}
-		</p>
 	</fieldset>
 </template>
