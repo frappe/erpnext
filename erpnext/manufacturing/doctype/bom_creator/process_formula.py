@@ -295,6 +295,13 @@ class ProcessFormula:
 			problems.append(_("Only the last operation can pack the finished good"))
 		if self.packing_stage and not self.packing_materials:
 			problems.append(_("Add at least one packing material"))
+		packing_items = {row.item_code for row in self.packing_materials if row.item_code}
+		for item_code in sorted({row.item_code for row in self.raw_materials} & packing_items):
+			problems.append(
+				_(
+					"{0} is a packing material, so remove it from the raw materials of the other operations"
+				).format(item_code)
+			)
 
 		outputs = list(self.stage_outputs.values())
 		for item_code in sorted({item for item in outputs if outputs.count(item) > 1}):

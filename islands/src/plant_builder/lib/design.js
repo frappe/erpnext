@@ -53,7 +53,8 @@ export function fromDesign(design, typeModels = {}) {
 export function toDesign(doc) {
 	const batch = num(doc.batch_size) || 1;
 	const stages = doc.stages;
-	const packingId = stages.at(-1)?.operation_id;
+	const last = stages.at(-1);
+	const packingMaterials = isPackingModel(last?.machine_model) ? doc.packing_materials : [];
 	const operations = stages.map((stage, i) => ({
 		...pick(stage, OPERATION_FIELDS),
 		operation: stage.operation || null,
@@ -66,9 +67,9 @@ export function toDesign(doc) {
 			operation_id: idOf(row),
 			qty: num(row.qty) / batch,
 		})),
-		...doc.packing_materials.map((row) => ({
+		...packingMaterials.map((row) => ({
 			name: row.name,
-			operation_id: packingId ?? null,
+			operation_id: last.operation_id,
 			item_code: row.item_code,
 			qty: num(row.qty_per_unit),
 			is_balance_item: 0,

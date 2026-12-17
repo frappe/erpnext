@@ -1,4 +1,4 @@
-import { MATERIAL_TONES, toneFor } from "./machines";
+import { MATERIAL_TONES, isPackingModel, toneFor } from "./machines";
 import { __ } from "./api";
 import { num } from "./format";
 
@@ -73,6 +73,7 @@ export function insertStage(doc, index, stage) {
 }
 
 export function removeStage(doc, index) {
+	if (isPackingModel(doc.stages[index]?.machine_model)) doc.packing_materials?.splice(0);
 	arrange(
 		doc,
 		doc.stages.filter((_, i) => i !== index)
