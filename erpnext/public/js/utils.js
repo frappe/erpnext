@@ -491,6 +491,19 @@ erpnext.utils.select_alternate_items = function (opts) {
 	const warehouse_field = opts.warehouse_field || "warehouse";
 	const item_field = opts.item_field || "item_code";
 
+	const set_available_qty = (fields) => {
+		const item_code = fields.alternate_item.get_value() || fields.item_code.get_value();
+		const warehouse = fields.warehouse.get_value();
+		if (!item_code || !warehouse) return;
+
+		frappe.call({
+			method: "erpnext.stock.utils.get_latest_stock_qty",
+			type: "GET",
+			args: { item_code, warehouse },
+			callback: (r) => fields.actual_qty.set_value(r.message || 0),
+		});
+	};
+
 	this.data = [];
 	const dialog = new frappe.ui.Dialog({
 		title: __("Select Alternate Item"),
@@ -527,6 +540,7 @@ erpnext.utils.select_alternate_items = function (opts) {
 						in_list_view: 1,
 						label: __("Alternate Item"),
 						onchange: function () {
+<<<<<<< HEAD
 							const item_code = this.get_value();
 							const warehouse = this.grid_row.on_grid_fields_dict.warehouse.get_value();
 							if (item_code && warehouse) {
@@ -543,6 +557,9 @@ erpnext.utils.select_alternate_items = function (opts) {
 									},
 								});
 							}
+=======
+							set_available_qty(this.grid_row.on_grid_fields_dict);
+>>>>>>> d6be0f0 (fix(manufacturing): look up the alternate item's qty when the dialog warehouse changes)
 						},
 						get_query: (e) => {
 							return {
@@ -561,6 +578,7 @@ erpnext.utils.select_alternate_items = function (opts) {
 						in_list_view: 1,
 						label: __("Warehouse"),
 						onchange: function () {
+<<<<<<< HEAD
 							const warehouse = this.get_value();
 							const item_code = this.grid_row.on_grid_fields_dict.item_code.get_value();
 							if (item_code && warehouse) {
@@ -577,6 +595,9 @@ erpnext.utils.select_alternate_items = function (opts) {
 									},
 								});
 							}
+=======
+							set_available_qty(this.grid_row.on_grid_fields_dict);
+>>>>>>> d6be0f0 (fix(manufacturing): look up the alternate item's qty when the dialog warehouse changes)
 						},
 					},
 					{
