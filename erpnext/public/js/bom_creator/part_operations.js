@@ -86,8 +86,9 @@ export class PartOperations {
 		const last_rows = {};
 		for (const row of this.frm.doc.operations || []) last_rows[cint(row.bom_node_id)] = row;
 
+		const skip = cint(this.frm.doc.skip_semi_finished_goods);
 		for (const row of this.frm.doc.operations || []) {
-			if (row.output_item === this.get_item_code(cint(row.bom_node_id))) row.output_item = null;
+			if (skip || row.output_item === this.get_item_code(cint(row.bom_node_id))) row.output_item = null;
 		}
 		for (const [node_id, row] of Object.entries(last_rows)) {
 			row.output_item = this.get_item_code(cint(node_id)) || null;
