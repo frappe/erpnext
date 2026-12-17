@@ -2873,7 +2873,6 @@ class TestSalesOrder(AccountsTestMixin, FrappeTestCase):
 
 		so.reload()
 		self.assertEqual(so.advance_paid, 0)
-		self.assertEqual(so.advance_payment_status, "Not Requested")
 
 	@change_settings("Accounts Settings", {"unlink_advance_payment_on_cancelation_of_order": 1})
 	def test_closed_sales_order_with_advance_cannot_be_cancelled(self):

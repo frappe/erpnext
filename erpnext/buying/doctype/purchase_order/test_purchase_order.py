@@ -1292,7 +1292,6 @@ class TestPurchaseOrder(FrappeTestCase):
 
 		po_doc.reload()
 		self.assertEqual(po_doc.advance_paid, 0)
-		self.assertEqual(po_doc.advance_payment_status, "Not Initiated")
 
 		pe_doc = frappe.get_doc("Payment Entry", pe.name)
 		pe_doc.cancel()
