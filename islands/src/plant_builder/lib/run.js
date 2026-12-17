@@ -294,7 +294,7 @@ export function useRun(workOrder) {
 
 	const previewOf = (stage) => local.preview[stage.idx];
 	const plannedOf = (stage, row) => previewOf(stage)?.items[row.name]?.planned_qty ?? row.required_qty;
-	const usedOf = (stage, row) => previewOf(stage)?.items[row.name]?.qty ?? row.transferred_qty;
+	const usedOf = (stage, row) => previewOf(stage)?.items[row.name]?.qty ?? row.held_qty;
 	const isOff = (stage, row) => !!previewOf(stage)?.items[row.name]?.is_off;
 	const isPreviewing = (stage) => !!local.pending[stage.idx];
 
@@ -330,6 +330,8 @@ export function useRun(workOrder) {
 		produce,
 		setQty: (qty) => act("set_run_qty", { qty }),
 		start: (stage) => act("start_run", { job_card: stage?.job_card?.name }),
+		changeWorkstation: (stage, workstation) =>
+			act("change_run_workstation", { job_card: stage.job_card.name, workstation }),
 		reportBreakdown: (stage) => act("report_breakdown", { job_card: stage.job_card.name }),
 		restartMachine: (stage, values) =>
 			act("restart_machine", { job_card: stage.job_card.name, ...values }),

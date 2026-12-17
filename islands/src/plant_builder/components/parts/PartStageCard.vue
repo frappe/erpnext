@@ -19,7 +19,7 @@ const props = defineProps({
 	host: Object,
 	currency: String,
 });
-const emit = defineEmits(["open"]);
+const emit = defineEmits(["open", "level"]);
 const readOnly = inject(READ_ONLY, ref(false));
 
 const isLast = computed(() => props.index === props.count - 1);
@@ -75,12 +75,18 @@ const setSubcontracted = (value) =>
 			</template>
 		</div>
 		<div class="space-y-3 p-3">
-			<div class="grid grid-cols-3 gap-3">
+			<div class="grid grid-cols-4 gap-3">
 				<DeskControl v-model="stage.operation" options="Operation" :label="__('Operation')" />
 				<DeskControl
 					v-model="stage.workstation_type"
 					options="Workstation Type"
 					:label="__('Workstation Type')"
+				/>
+				<DeskControl
+					v-model="stage.workstation"
+					options="Workstation"
+					:label="__('Workstation')"
+					:filters="stage.workstation_type ? { workstation_type: stage.workstation_type } : {}"
 				/>
 				<TextInput
 					:model-value="stage.time_in_mins"
@@ -127,6 +133,7 @@ const setSubcontracted = (value) =>
 				:host="host"
 				:currency="currency"
 				@open="emit('open', $event)"
+				@level="emit('level', $event)"
 			/>
 		</div>
 	</div>

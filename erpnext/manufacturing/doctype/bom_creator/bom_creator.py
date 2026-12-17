@@ -15,6 +15,7 @@ from erpnext.manufacturing.doctype.bom_creator.item_matcher import ItemMatcher
 from erpnext.manufacturing.doctype.bom_creator.material_cost import MaterialCost
 from erpnext.manufacturing.doctype.bom_creator.operation_plan import OperationPlan
 from erpnext.manufacturing.doctype.bom_creator.part_tree_plan import PartTreePlan
+from erpnext.manufacturing.doctype.bom_creator.secondary_items import SecondaryItems
 from erpnext.manufacturing.doctype.bom_creator.step_file import read_step_file
 
 DESIGN_FILE_READERS = {"step": read_step_file, "stp": read_step_file, "csv": read_bom_csv_file}
@@ -30,6 +31,7 @@ MAPPING_FIELDS = (
 	"sourced_by_supplier",
 	"operation_id",
 	"instruction",
+	"process_loss_percentage",
 )
 
 
@@ -46,6 +48,9 @@ class BOMCreator(Document):
 		from erpnext.manufacturing.doctype.bom_creator_material.bom_creator_material import BOMCreatorMaterial
 		from erpnext.manufacturing.doctype.bom_creator_operation.bom_creator_operation import (
 			BOMCreatorOperation,
+		)
+		from erpnext.manufacturing.doctype.bom_creator_secondary_item.bom_creator_secondary_item import (
+			BOMCreatorSecondaryItem,
 		)
 
 		amended_from: DF.Link | None
@@ -71,6 +76,7 @@ class BOMCreator(Document):
 		plc_conversion_rate: DF.Float
 		previous_revision: DF.Link | None
 		price_list_currency: DF.Link | None
+		process_loss_percentage: DF.Percent
 		project: DF.Link | None
 		qty: DF.Float
 		raw_material_cost: DF.Currency
@@ -78,6 +84,7 @@ class BOMCreator(Document):
 		remarks: DF.TextEditor | None
 		revision: DF.Int
 		rm_cost_as_per: DF.Literal["Valuation Rate", "Last Purchase Rate", "Price List"]
+		secondary_items: DF.Table[BOMCreatorSecondaryItem]
 		set_rate_based_on_warehouse: DF.Check
 		skip_semi_finished_goods: DF.Check
 		status: DF.Literal[
@@ -102,6 +109,7 @@ class BOMCreator(Document):
 		self.validate_operations_enabled_in_manufacturing_settings()
 		OperationPlan(self).validate()
 		self.validate_part_operations()
+		SecondaryItems(self).validate()
 		self.set_revision_changes()
 		MaterialCost(self).set_costs()
 		self.set_status()
@@ -136,6 +144,7 @@ class BOMCreator(Document):
 		self.validate_operations_enabled_in_manufacturing_settings()
 		OperationPlan(self).validate()
 		self.validate_part_operations()
+		SecondaryItems(self).validate()
 		self.set_revision_changes()
 		MaterialCost(self).set_costs()
 
@@ -390,7 +399,14 @@ class BOMCreator(Document):
 				)
 
 	def validate_design_can_change(self):
-		status = self.get_doc_before_save().get_status()
+		before_save = self.get_doc_before_save()
+		if self.is_process_manufacturing or before_save.is_process_manufacturing:
+			frappe.throw(
+				_("A submitted process design cannot be changed. Make a new revision to change it."),
+				title=_("Not Allowed"),
+			)
+
+		status = before_save.get_status()
 		if status not in ("Submitted", "Failed"):
 			frappe.throw(
 				_("A design with the status {0} cannot be changed. Make a new revision to change it.").format(

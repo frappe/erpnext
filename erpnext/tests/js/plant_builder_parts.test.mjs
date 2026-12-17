@@ -99,6 +99,54 @@ describe("plant builder parts", () => {
     );
   });
 
+  it("adds routing operations in sequence after the existing operations", () => {
+    const doc = makeDoc();
+    parts.addStage(doc, 1);
+    parts.addRoutingStages(doc, 1, [
+      {
+        idx: 1,
+        sequence_id: 2,
+        operation: "Painting",
+        workstation_type: "Booth",
+        time_in_mins: 15,
+      },
+      {
+        idx: 2,
+        sequence_id: 1,
+        operation: "Welding",
+        workstation: "Welder 1",
+        time_in_mins: 40,
+        is_subcontracted: 1,
+      },
+    ]);
+
+    assert.deepEqual(
+      doc.operations.map((row) => [
+        row.operation_id,
+        row.bom_node_id,
+        row.operation,
+      ]),
+      [
+        [1, 1, ""],
+        [2, 1, "Welding"],
+        [3, 1, "Painting"],
+      ]
+    );
+    assert.equal(doc.operations[1].workstation, "Welder 1");
+    assert.equal(doc.operations[1].workstation_type, "");
+    assert.equal(doc.operations[1].is_subcontracted, 1);
+    assert.equal(doc.operations[2].time_in_mins, 15);
+    assert.equal(doc.operations[2].output_quantity, 1);
+    assert.equal(doc.items[1].operation_id, 1);
+  });
+
+  it("gives the parts of an assembly the first routing operation", () => {
+    const doc = makeDoc();
+    parts.addRoutingStages(doc, 1, [{ idx: 1, operation: "Welding" }]);
+    assert.equal(doc.items[1].operation_id, 1);
+    assert.equal(doc.operations[0].time_in_mins, 0);
+  });
+
   it("adds a part with the next node id", () => {
     const doc = makeDoc();
     parts.addStage(doc, 1);
@@ -132,6 +180,19 @@ describe("plant builder parts", () => {
     assert.deepEqual(
       doc.operations.map((row) => row.bom_node_id),
       [0]
+    );
+  });
+
+  it("removes the secondary items of a removed assembly", () => {
+    const doc = makeDoc();
+    doc.secondary_items = [
+      { bom_node_id: 1, item_code: "Steel Offcut" },
+      { bom_node_id: 0, item_code: "Packing Waste" },
+    ];
+    parts.removePart(doc, doc.items[0]);
+    assert.deepEqual(
+      doc.secondary_items.map((row) => row.item_code),
+      ["Packing Waste"]
     );
   });
 

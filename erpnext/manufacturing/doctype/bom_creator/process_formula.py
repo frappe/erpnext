@@ -150,6 +150,14 @@ class ProcessFormula:
 	def made_weight(self):
 		return self.get_flows(self.get_charged_weights(self.charged_balance_weight))[1]
 
+	def get_weight_losses(self) -> dict[int, float]:
+		"""Weight each process operation loses through its yield, for one unit of the finished good."""
+		if not self.can_compute:
+			return {}
+
+		flows = self.get_flows(self.get_charged_weights(self.charged_balance_weight))[0]
+		return {operation_id: weight - output for operation_id, (weight, output) in flows.items()}
+
 	def apply(self):
 		self.set_sequence_ids()
 		self.set_material_uoms()

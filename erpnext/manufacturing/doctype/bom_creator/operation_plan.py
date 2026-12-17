@@ -9,6 +9,7 @@ from frappe.utils import cint, flt
 
 from erpnext.manufacturing.doctype.bom_creator.bom_plan import BOMPlan
 from erpnext.manufacturing.doctype.bom_creator.process_formula import ProcessFormula
+from erpnext.manufacturing.doctype.bom_creator.secondary_items import SecondaryItems
 
 
 class OperationPlan(BOMPlan):
@@ -125,6 +126,7 @@ class OperationPlan(BOMPlan):
 			problems.extend(self.get_bom_problems(node_id))
 
 		problems.extend(self.get_duplicate_problems())
+		problems.extend(SecondaryItems(self.design).get_problems(self))
 		if self.formula:
 			problems.extend(self.formula.get_problems())
 		return problems
@@ -254,6 +256,7 @@ class OperationPlan(BOMPlan):
 		if self.formula and not node_id:
 			self.add_process_values(bom, operations, quantity)
 
+		self.add_secondary_items(bom, node_id, quantity)
 		return self.submit_bom(bom)
 
 	def add_process_values(self, bom, operations, quantity: float):
@@ -353,6 +356,9 @@ class OperationPlan(BOMPlan):
 		for row in list(self.design.materials):
 			self.remap_row(row, ("bom_node_id", "part_node_id"), new_node_ids, "materials")
 
+		for row in list(self.design.secondary_items):
+			self.remap_row(row, ("bom_node_id",), new_node_ids, "secondary_items")
+
 		operation_ids = {cint(row.operation_id) for row in self.design.operations}
 		for row in list(self.design.materials):
 			if cint(row.from_operation_id) and cint(row.from_operation_id) not in operation_ids:
@@ -360,7 +366,7 @@ class OperationPlan(BOMPlan):
 			elif cint(row.operation_id) not in operation_ids:
 				row.operation_id = 0
 
-		for table in ("operations", "materials"):
+		for table in ("operations", "materials", "secondary_items"):
 			for index, row in enumerate(self.design.get(table), start=1):
 				row.idx = index
 
@@ -374,7 +380,7 @@ class OperationPlan(BOMPlan):
 				frappe.msgprint(
 					_(
 						"A row in {0} was removed because its design part is not in the new design file."
-					).format(_(table.title()))
+					).format(_(frappe.unscrub(table)))
 				)
 				return
 

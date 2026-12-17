@@ -1,15 +1,16 @@
 <script setup>
 import { computed, provide, reactive, ref, watch } from "vue";
-import { Button, ScrollArea } from "frappe-ui";
+import { Button, ScrollArea, TextInput } from "frappe-ui";
 import PartRows from "../components/parts/PartRows.vue";
 import PartStageCard from "../components/parts/PartStageCard.vue";
+import SecondaryItems from "../components/SecondaryItems.vue";
 import { __ } from "../lib/api";
 import { num } from "../lib/format";
 import { EXPANDED_PARTS, READ_ONLY } from "../lib/plant";
-import { addStage, childrenOf, pathTo, setPartStages, stagesOf } from "../lib/parts";
+import { addRoutingStages, addStage, childrenOf, pathTo, setPartStages, stagesOf } from "../lib/parts";
 
 const props = defineProps({ design: Object, readOnly: Boolean, host: Object });
-const emit = defineEmits(["change"]);
+const emit = defineEmits(["change", "update"]);
 
 const doc = ref(null);
 const nodeId = ref(0);
@@ -18,13 +19,23 @@ provide(READ_ONLY, readOnly);
 const expanded = reactive(new Set());
 provide(EXPANDED_PARTS, expanded);
 
-const rowsKey = (value) => JSON.stringify({ items: value.items, operations: value.operations });
+const rowsKey = (value) =>
+	JSON.stringify({
+		items: value.items,
+		operations: value.operations,
+		secondary_items: value.secondary_items || [],
+	});
 let emittedKey = null;
 
 function load() {
 	const value = JSON.parse(
-		JSON.stringify({ items: props.design.items, operations: props.design.operations })
+		JSON.stringify({
+			items: props.design.items,
+			operations: props.design.operations,
+			secondary_items: props.design.secondary_items || [],
+		})
 	);
+	value.secondary_items ??= [];
 	setPartStages(value);
 	doc.value = value;
 	emittedKey = rowsKey(value);
@@ -81,8 +92,27 @@ function openOperations(id) {
 	nodeId.value = id;
 }
 
+async function addRouting() {
+	const id = nodeId.value;
+	const operations = await props.host.getRoutingOperations();
+	addRoutingStages(doc.value, id, operations);
+}
+
+function openLevel(id) {
+	nodeId.value = id;
+}
+
+const level = computed(() => doc.value.items.find((row) => row.node_id === nodeId.value));
+const processLoss = computed(() =>
+	nodeId.value ? level.value?.process_loss_percentage : props.design.process_loss_percentage
+);
+function setProcessLoss(value) {
+	if (nodeId.value) level.value.process_loss_percentage = num(value);
+	else emit("update", { process_loss_percentage: num(value) });
+}
+
 watch(
-	() => nodeId.value && !stages.value.length,
+	() => nodeId.value && !stages.value.length && !parts.value.length,
 	(isEmptyAssembly) => isEmptyAssembly && (nodeId.value = 0)
 );
 const partsOf = (stage) => parts.value.filter((part) => num(part.operation_id) === num(stage.operation_id));
@@ -124,13 +154,16 @@ const partsOf = (stage) => parts.value.filter((part) => num(part.operation_id) =
 						:host="host"
 						:currency="design.currency"
 						@open="openOperations"
+						@level="openLevel"
 					/>
-					<Button
-						v-if="!readOnly"
-						icon-left="lucide-plus"
-						:label="__('Add Operation')"
-						@click="addStage(doc, nodeId)"
-					/>
+					<div v-if="!readOnly" class="flex gap-2">
+						<Button
+							icon-left="lucide-plus"
+							:label="__('Add Operation')"
+							@click="addStage(doc, nodeId)"
+						/>
+						<Button icon-left="lucide-route" :label="__('Add Routing')" @click="addRouting" />
+					</div>
 				</section>
 				<section v-if="!stages.length" class="space-y-3">
 					<h2 class="text-lg-semibold text-ink-gray-8">{{ __("Raw Materials") }}</h2>
@@ -142,8 +175,27 @@ const partsOf = (stage) => parts.value.filter((part) => num(part.operation_id) =
 						:host="host"
 						:currency="design.currency"
 						@open="openOperations"
+						@level="openLevel"
 					/>
 				</section>
+				<SecondaryItems
+					:rows="doc.secondary_items"
+					:node-id="nodeId"
+					:quantity-label="__('Quantity per Unit')"
+					:currency="design.currency"
+				>
+					<TextInput
+						class="w-64"
+						:model-value="processLoss || 0"
+						type="number"
+						variant="outline"
+						:label="__('Process Loss %')"
+						:description="__('Share of the quantity lost in production')"
+						:disabled="readOnly"
+						:debounce="300"
+						@update:model-value="setProcessLoss"
+					/>
+				</SecondaryItems>
 			</div>
 		</ScrollArea>
 	</div>

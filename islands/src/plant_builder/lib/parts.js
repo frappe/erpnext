@@ -28,7 +28,7 @@ export function setPartStages(doc) {
 	}
 }
 
-export function addStage(doc, nodeId) {
+export function addStage(doc, nodeId, values = {}) {
 	doc.operations.push({
 		operation_id: nextId(doc.operations, "operation_id"),
 		bom_node_id: nodeId,
@@ -39,8 +39,24 @@ export function addStage(doc, nodeId) {
 		output_quantity: 1,
 		is_subcontracted: 0,
 		service_item: "",
+		...values,
 	});
 	setPartStages(doc);
+}
+
+export function addRoutingStages(doc, nodeId, routingOperations) {
+	const ordered = [...routingOperations].sort(
+		(a, b) => num(a.sequence_id) - num(b.sequence_id) || num(a.idx) - num(b.idx)
+	);
+	for (const row of ordered) {
+		addStage(doc, nodeId, {
+			operation: row.operation,
+			workstation_type: row.workstation_type || "",
+			workstation: row.workstation || "",
+			time_in_mins: num(row.time_in_mins),
+			is_subcontracted: num(row.is_subcontracted),
+		});
+	}
 }
 
 export function removeStage(doc, stage) {
@@ -82,5 +98,9 @@ export function removePart(doc, part) {
 
 	childrenOf(doc.items, part.node_id).forEach((child) => removePart(doc, child));
 	stagesOf(doc.operations, part.node_id).forEach((stage) => removeStage(doc, stage));
+	const secondaryItems = doc.secondary_items || [];
+	for (const row of secondaryItems.filter((row) => num(row.bom_node_id) === part.node_id)) {
+		secondaryItems.splice(secondaryItems.indexOf(row), 1);
+	}
 	doc.items.splice(doc.items.indexOf(part), 1);
 }

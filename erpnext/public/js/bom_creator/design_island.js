@@ -36,6 +36,7 @@ export class DesignIsland {
 			items: this.is_process ? [] : this.get_rows("items"),
 			operations: this.get_rows("operations"),
 			materials: this.is_process ? this.get_rows("materials") : [],
+			secondary_items: this.get_rows("secondary_items"),
 		};
 		return {
 			design: JSON.parse(JSON.stringify(design)),
@@ -56,11 +57,14 @@ export class DesignIsland {
 			newItemValues: (node_id) => view.get_new_item_values(node_id),
 			select: (node_ids) => view.highlight_nodes(node_ids),
 			run: (action, node_id) => view.actions.run(action, node_id),
+			getRoutingOperations: () => view.actions.get_routing_operations(),
 		};
 	}
 
 	get_tables() {
-		return this.is_process ? ["operations", "materials"] : ["items", "operations"];
+		return this.is_process
+			? ["operations", "materials", "secondary_items"]
+			: ["items", "operations", "secondary_items"];
 	}
 
 	get_rows(table) {

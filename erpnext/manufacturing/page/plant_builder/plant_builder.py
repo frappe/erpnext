@@ -28,6 +28,9 @@ def check_design(doc: str | dict) -> dict:
 			cint(row.operation_id): flt(flt(row.output_quantity) * batch, 3) for row in formula.process_stages
 		},
 		"formula_weight": flt(formula.charged_weight * batch, 3) if formula.can_compute else 0,
+		"weight_losses": {
+			operation_id: flt(loss * batch, 3) for operation_id, loss in formula.get_weight_losses().items()
+		},
 		"items": get_items(
 			[row.item_code for row in formula.materials] + [row.output_item for row in formula.stages]
 		),
@@ -91,14 +94,33 @@ def save_machine_design(workstation_type: str, shapes: str | list) -> dict:
 	return get_machine_design(doc.name)
 
 
+REPEATED_FIELDS = ("skip_transfer", "from_wip_warehouse", "wip_warehouse", "fg_warehouse", "scrap_warehouse")
+
+
 @frappe.whitelist(methods=["POST"])
-def repeat_work_order(work_order: str) -> str:
+def repeat_work_order(
+	work_order: str,
+	qty: float | None = None,
+	wip_warehouse: str | None = None,
+	fg_warehouse: str | None = None,
+	skip_transfer: bool | None = None,
+) -> str:
 	source = frappe.get_doc("Work Order", work_order)
 	source.check_permission("read")
 	repeat = make_work_order(
-		source.bom_no, source.production_item, source.qty, source.company, source.project
+		source.bom_no, source.production_item, flt(qty) or source.qty, source.company, source.project
 	)
-	repeat.update({"wip_warehouse": source.wip_warehouse, "fg_warehouse": source.fg_warehouse})
+	repeat.update({field: source.get(field) for field in REPEATED_FIELDS})
+	if skip_transfer is not None:
+		repeat.skip_transfer = cint(skip_transfer)
+		if not repeat.skip_transfer:
+			repeat.from_wip_warehouse = 0
+	repeat.update(
+		{
+			"wip_warehouse": wip_warehouse or repeat.wip_warehouse,
+			"fg_warehouse": fg_warehouse or repeat.fg_warehouse,
+		}
+	)
 	repeat.insert()
 	return repeat.name
 
@@ -112,7 +134,7 @@ def get_run(work_order: str) -> dict:
 		**state.as_dict(),
 		"plant": {
 			"doc": plan.get_plant_doc(),
-			"machines": add_machine_shapes(plan.machines),
+			"machines": add_machine_shapes(state.machine_details),
 			"item": plan.item,
 		},
 	}
@@ -131,6 +153,11 @@ def set_run_qty(work_order: str, qty: float) -> dict:
 @frappe.whitelist(methods=["POST"])
 def start_run(work_order: str, job_card: str | None = None) -> dict:
 	return run_action(work_order, lambda run: run.start(job_card))
+
+
+@frappe.whitelist(methods=["POST"])
+def change_run_workstation(work_order: str, job_card: str, workstation: str) -> dict:
+	return run_action(work_order, lambda run: run.change_workstation(job_card, workstation))
 
 
 @frappe.whitelist(methods=["POST"])
