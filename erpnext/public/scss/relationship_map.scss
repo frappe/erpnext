@@ -1,0 +1,145 @@
+@media (min-width: 992px) {
+	.relationship-map-dialog .modal-dialog {
+		max-width: min(1600px, 95vw);
+	}
+}
+
+.relationship-map-toolbar {
+	display: flex;
+	align-items: center;
+	gap: var(--margin-md);
+	margin-bottom: var(--margin-sm);
+}
+
+.relationship-map-cancelled {
+	display: flex;
+	align-items: center;
+	margin: 0;
+	font-weight: normal;
+}
+
+.relationship-map-notice {
+	flex: 1;
+}
+
+.relationship-map-viewport {
+	position: relative;
+	height: 65vh;
+	overflow: hidden;
+	cursor: grab;
+	touch-action: none;
+	user-select: none;
+	background-color: var(--subtle-fg);
+	border: 1px solid var(--border-color);
+	border-radius: var(--border-radius-md);
+
+	&:active {
+		cursor: grabbing;
+	}
+}
+
+.relationship-map-canvas {
+	position: absolute;
+	top: 0;
+	// cards are placed from the left, also in right-to-left languages
+	direction: ltr;
+}
+
+.relationship-map-links {
+	position: absolute;
+	top: 0;
+
+	> path {
+		fill: none;
+		stroke: var(--text-muted);
+		stroke-width: 1.5;
+
+		&.is-active {
+			stroke: var(--blue-500);
+			stroke-width: 2.5;
+		}
+	}
+
+	marker path {
+		fill: var(--text-muted);
+	}
+}
+
+.relationship-map-stage {
+	position: absolute;
+	top: 16px;
+	display: flex;
+	flex-direction: column;
+	align-items: center;
+	gap: 6px;
+	color: var(--text-muted);
+	text-align: center;
+}
+
+.relationship-map-stage-icon {
+	display: flex;
+	align-items: center;
+	justify-content: center;
+	width: 40px;
+	height: 40px;
+	background-color: var(--card-bg);
+	border: 1px solid var(--border-color);
+	border-radius: 50%;
+}
+
+.relationship-map-card {
+	position: absolute;
+	display: flex;
+	flex-direction: column;
+	align-items: flex-start;
+	gap: 3px;
+	padding: 10px 12px;
+	background-color: var(--card-bg);
+	border: 1px solid var(--border-color);
+	border-radius: var(--border-radius-md);
+	color: var(--text-color);
+
+	&:hover,
+	&:focus-visible {
+		color: var(--text-color);
+		text-decoration: none;
+		border-color: var(--gray-500);
+		box-shadow: var(--shadow-sm);
+	}
+
+	&.is-origin {
+		border: 2px solid var(--blue-500);
+		padding: 9px 11px;
+	}
+
+	&.is-cancelled {
+		color: var(--text-muted);
+		border-style: dashed;
+
+		.relationship-map-name {
+			text-decoration: line-through;
+		}
+	}
+}
+
+.relationship-map-name,
+.relationship-map-party {
+	max-width: 100%;
+	overflow: hidden;
+	text-overflow: ellipsis;
+	white-space: nowrap;
+}
+
+.relationship-map-name {
+	font-weight: 600;
+}
+
+.relationship-map-party,
+.relationship-map-date {
+	font-size: var(--text-sm);
+	color: var(--text-muted);
+}
+
+.relationship-map-amount {
+	margin-top: auto;
+}
