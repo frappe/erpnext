@@ -9737,7 +9737,7 @@ class TestWorkOrder(ERPNextTestSuite):
 		"Manufacturing Settings", {"complete_work_order_based_on": "Manufactured Qty"}
 	)
 	def test_material_for_lost_qty_made_again_is_requested_and_reserved(self):
-		from erpnext.manufacturing.doctype.work_order.mapper import create_pick_list
+		from erpnext.manufacturing.doctype.work_order.work_order import create_pick_list
 
 		wo = make_work_order_with_process_loss()
 		rm_item = wo.required_items[0].item_code
