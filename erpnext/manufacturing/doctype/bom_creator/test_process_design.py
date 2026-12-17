@@ -98,7 +98,10 @@ class TestProcessDesign(ERPNextTestSuite):
 
 	def test_packing_material_used_by_another_operation_is_a_problem(self):
 		design = make_ketchup_design()
-		message = "_Test Ketchup PET Bottle is a packing material, so remove it from the raw materials of the other operations"
+		message = (
+			"Remove _Test Ketchup PET Bottle from the materials of _Test Kettle Operation. "
+			"It is already a packing material of _Test Filler Operation."
+		)
 		self.assertNotIn(message, ProcessFormula(design).get_problems())
 
 		design.append("materials", {"operation_id": 2, "item_code": "_Test Ketchup PET Bottle", "qty": 1})
@@ -111,19 +114,19 @@ class TestProcessDesign(ERPNextTestSuite):
 
 	def test_item_made_in_the_design_cannot_be_a_raw_material(self):
 		design = make_ketchup_design()
-		message = "is made in this design and goes to the next operation on its own"
-		self.assertFalse([problem for problem in ProcessFormula(design).get_problems() if message in problem])
+		messages = [
+			"Remove _Test Ketchup Pre-mix from the materials of _Test Kettle Operation. "
+			"It is made by _Test Mixer Operation, which passes it to the next operation.",
+			"Remove _Test Ketchup Bottle from the materials of _Test Filler Operation. "
+			"It is the finished good of this design.",
+		]
+		self.assertFalse(set(messages) & set(ProcessFormula(design).get_problems()))
 
 		design.append("materials", {"operation_id": 2, "item_code": "_Test Ketchup Pre-mix", "qty": 0.1})
 		design.append("materials", {"operation_id": 3, "item_code": "_Test Ketchup Bottle", "qty": 1})
 
-		self.assertEqual(
-			[problem for problem in ProcessFormula(design).get_problems() if message in problem],
-			[
-				f"_Test Ketchup Bottle {message}, so remove it from the raw materials",
-				f"_Test Ketchup Pre-mix {message}, so remove it from the raw materials",
-			],
-		)
+		problems = ProcessFormula(design).get_problems()
+		self.assertEqual([problem for problem in problems if problem in messages], messages)
 
 	def test_each_stage_makes_its_own_semi_finished_good(self):
 		design = make_ketchup_design()
