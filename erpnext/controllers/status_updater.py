@@ -784,19 +784,26 @@ class StatusUpdater(Document):
 					args["name"] = name
 					self._update_percent_field(args, update_modified)
 
-	def _update_percent_field(self, args, update_modified=True):
-		"""Update percent field in parent transaction"""
+	def _update_percent_field(self, args, update_modified=True, target=None):
+		"""Update percent field in parent transaction.
+
+		Pass `target` when the caller already holds the document to update, loaded from the
+		database and not changed in memory since.
+		"""
 
 		update_data = {}
 
 		if args.get("target_parent_field"):
-			update_data[args.get("target_parent_field")] = self._calculate_target_parent_percentage(
-				args["name"],
-				args["target_parent_dt"],
-				args["target_dt"],
-				args["target_ref_field"],
-				args["target_field"],
-			)
+			if args.get("billing_percentage") is not None:
+				update_data[args.get("target_parent_field")] = args["billing_percentage"]
+			else:
+				update_data[args.get("target_parent_field")] = self._calculate_target_parent_percentage(
+					args["name"],
+					args["target_parent_dt"],
+					args["target_dt"],
+					args["target_ref_field"],
+					args["target_field"],
+				)
 			update_data[args.get("target_parent_field")] = self.snap_full_percentage(
 				update_data[args.get("target_parent_field")]
 			)
@@ -807,11 +814,19 @@ class StatusUpdater(Document):
 				)
 
 		if update_data:
-			target = frappe.get_lazy_doc(args["target_parent_dt"], args["name"])
+			target = target or frappe.get_lazy_doc(args["target_parent_dt"], args["name"])
+			previous_data = {fieldname: target.get(fieldname) for fieldname in update_data}
 			target.update(update_data)  # status calculus might depend on it
 			status = target.get_status()
 			if status.get("status"):
+				for fieldname in status:
+					previous_data.setdefault(fieldname, target.get(fieldname))
 				update_data.update(status)
+
+			# Nothing to write, and the write would lock and load the full document again.
+			if not update_modified and update_data == previous_data:
+				return
+
 			target.db_set(update_data, update_modified=update_modified, notify=True)
 
 	def _update_modified(self, args, update_modified):

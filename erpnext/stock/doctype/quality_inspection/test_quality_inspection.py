@@ -662,6 +662,20 @@ class TestQualityInspection(ERPNextTestSuite):
 		qa.cancel()
 		self.assertEqual(frappe.db.get_value("Quality Inspection", qa.name, "status"), "Cancelled")
 
+	def test_delete_cancelled_qi_after_its_receipt_is_deleted(self):
+		from erpnext.stock.doctype.purchase_receipt.test_purchase_receipt import make_purchase_receipt
+
+		frappe.db.set_value("Item", "_Test Item with QA", "inspection_required_before_purchase", 1)
+		receipt = make_purchase_receipt(item_code="_Test Item with QA", do_not_submit=True)
+		qa = create_quality_inspection(
+			reference_type="Purchase Receipt", reference_name=receipt.name, inspection_type="Incoming"
+		)
+		qa.cancel()
+		receipt.delete()
+
+		qa.delete()
+		self.assertFalse(frappe.db.exists("Quality Inspection", qa.name))
+
 	def test_secondary_keys_do_not_skip_purchase_receipt_qi(self):
 		from erpnext.stock.doctype.purchase_receipt.test_purchase_receipt import make_purchase_receipt
 
@@ -762,6 +776,22 @@ class TestQualityInspection(ERPNextTestSuite):
 					frappe.PermissionError, item_query, *args, {**filters, "reference_name": reference_name}
 				)
 			self.assertEqual(item_query(*args, {**filters, "reference_name": {"name": stock_entry.name}}), [])
+
+	def test_qi_requires_read_permission_on_reference(self):
+		from erpnext.tests.permission_test_utils import as_user, make_fenced_user
+
+		dn = create_delivery_note(item_code="_Test Item with QA", do_not_submit=True)
+		create_quality_inspection_parameter("Size")
+		user = make_fenced_user("qi-reference-reader@example.com", ["Quality Manager"])
+
+		with as_user(user):
+			self.assertRaises(
+				frappe.PermissionError,
+				create_quality_inspection,
+				reference_type="Delivery Note",
+				reference_name=dn.name,
+				do_not_submit=True,
+			)
 
 	def test_qi_updates_job_card_reference(self):
 		"""Submitting a QI with reference_type 'Job Card' writes its name onto the

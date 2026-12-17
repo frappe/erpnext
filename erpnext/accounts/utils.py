@@ -21,6 +21,7 @@ from frappe.utils import (
 	create_batch,
 	cstr,
 	flt,
+	fmt_money,
 	formatdate,
 	get_datetime,
 	get_number_format_info,
@@ -678,14 +679,20 @@ def update_reference_in_journal_entry(d, journal_entry, do_not_save=False):
 		d["unadjusted_amount"] = d["unadjusted_amount"] * -1
 
 	insert_position = -1
+	company_currency_field = "debit" if d["dr_or_cr"] == "debit_in_account_currency" else "credit"
+	precision = jv_detail.precision(company_currency_field)
+	original_amount_in_company_currency = flt(jv_detail.get(company_currency_field))
+	allocated_amount_in_company_currency = original_amount_in_company_currency
 	if flt(d["unadjusted_amount"]) - flt(d["allocated_amount"]) != 0:
-		# adjust the unreconciled balance
+		# adjust the unreconciled balance; it absorbs rounding so the split keeps the original base total
+		allocated_amount_in_company_currency = flt(
+			d["allocated_amount"] * flt(jv_detail.exchange_rate), precision
+		)
 		amount_in_account_currency = flt(d["unadjusted_amount"]) - flt(d["allocated_amount"])
-		amount_in_company_currency = amount_in_account_currency * flt(jv_detail.exchange_rate)
 		jv_detail.set(d["dr_or_cr"], amount_in_account_currency)
 		jv_detail.set(
-			"debit" if d["dr_or_cr"] == "debit_in_account_currency" else "credit",
-			amount_in_company_currency,
+			company_currency_field,
+			flt(original_amount_in_company_currency - allocated_amount_in_company_currency, precision),
 		)
 	else:
 		journal_entry.remove(jv_detail)
@@ -701,10 +708,7 @@ def update_reference_in_journal_entry(d, journal_entry, do_not_save=False):
 	]
 
 	new_row.set(d["dr_or_cr"], d["allocated_amount"])
-	new_row.set(
-		"debit" if d["dr_or_cr"] == "debit_in_account_currency" else "credit",
-		d["allocated_amount"] * flt(jv_detail.exchange_rate),
-	)
+	new_row.set(company_currency_field, allocated_amount_in_company_currency)
 
 	new_row.set(
 		"credit_in_account_currency"
@@ -763,21 +767,21 @@ def update_reference_in_payment_entry(
 
 	if d.voucher_detail_no:
 		existing_row = payment_entry.get("references", {"name": d["voucher_detail_no"]})[0]
+		existing_row.allocated_amount = get_remaining_reference_amount(
+			existing_row, d.allocated_amount, payment_entry.party_account_currency
+		)
 
-		if d.allocated_amount <= existing_row.allocated_amount:
-			existing_row.allocated_amount -= d.allocated_amount
+		new_row = payment_entry.append("references")
+		new_row.docstatus = 1
+		for field in list(reference_details):
+			new_row.set(field, reference_details[field])
 
-			new_row = payment_entry.append("references")
-			new_row.docstatus = 1
-			for field in list(reference_details):
-				new_row.set(field, reference_details[field])
+		if existing_row.reference_doctype in advance_payment_doctypes:
+			new_row.advance_voucher_type = existing_row.reference_doctype
+			new_row.advance_voucher_no = existing_row.reference_name
+			new_row.payment_request = existing_row.payment_request
 
-			if existing_row.reference_doctype in advance_payment_doctypes:
-				new_row.advance_voucher_type = existing_row.reference_doctype
-				new_row.advance_voucher_no = existing_row.reference_name
-				new_row.payment_request = existing_row.payment_request
-
-			row = new_row
+		row = new_row
 
 	else:
 		new_row = payment_entry.append("references")
@@ -806,7 +810,14 @@ def update_reference_in_payment_entry(
 	payment_entry.set_amounts()
 
 	payment_entry.make_exchange_gain_loss_journal(
-		frappe._dict({"difference_posting_date": d.difference_posting_date}), dimensions_dict
+		frappe._dict(
+			{
+				"difference_posting_date": d.difference_posting_date,
+				"difference_account": d.difference_account,
+				"reference_idx": row.idx,
+			}
+		),
+		dimensions_dict,
 	)
 
 	# Ledgers will be reposted by Reconciliation tool
@@ -815,6 +826,23 @@ def update_reference_in_payment_entry(
 		payment_entry.save(ignore_permissions=True)
 
 	return row
+
+
+def get_remaining_reference_amount(reference_row, allocated_amount, currency):
+	remaining_amount = flt(
+		reference_row.allocated_amount - flt(allocated_amount), reference_row.precision("allocated_amount")
+	)
+	if remaining_amount < 0:
+		frappe.throw(
+			_("Row #{0}: Cannot allocate {1} against {2} {3}, only {4} is remaining").format(
+				reference_row.idx,
+				fmt_money(allocated_amount, currency=currency),
+				_(reference_row.reference_doctype),
+				reference_row.reference_name,
+				fmt_money(reference_row.allocated_amount, currency=currency),
+			)
+		)
+	return remaining_amount
 
 
 def get_reconciliation_effect_date(against_voucher_type, against_voucher, company, posting_date):
@@ -1783,7 +1811,7 @@ def repost_gle_for_stock_vouchers(
 	if not warehouse_account:
 		warehouse_account = get_warehouse_account_map(company)
 
-	stock_vouchers = sort_stock_vouchers_by_posting_date(stock_vouchers, company=company)
+	stock_vouchers = get_stock_vouchers_to_repost_gl(stock_vouchers, company, repost_doc)
 	if repost_doc and repost_doc.gl_reposting_index:
 		# Restore progress
 		stock_vouchers = stock_vouchers[cint(repost_doc.gl_reposting_index) :]
@@ -1812,15 +1840,28 @@ def repost_gle_for_stock_vouchers(
 			else:
 				_delete_accounting_ledger_entries(voucher_type, voucher_no)
 
-		if not frappe.in_test:
-			# nosemgrep: frappe-semgrep-rules.rules.frappe-manual-commit -- background job saves progress or failure status
-			frappe.db.commit()
-
 		if repost_doc:
 			repost_doc.db_set(
 				"gl_reposting_index",
 				cint(repost_doc.gl_reposting_index) + len(stock_vouchers_chunk),
 			)
+
+		if not frappe.in_test:
+			# nosemgrep: frappe-semgrep-rules.rules.frappe-manual-commit -- background job saves progress or failure status
+			frappe.db.commit()
+
+
+def get_stock_vouchers_to_repost_gl(stock_vouchers, company=None, repost_doc=None):
+	from erpnext.stock.stock_ledger import get_saved_gl_reposting_vouchers, save_gl_reposting_vouchers
+
+	if saved_vouchers := get_saved_gl_reposting_vouchers(repost_doc):
+		return saved_vouchers
+
+	stock_vouchers = sort_stock_vouchers_by_posting_date(stock_vouchers, company=company)
+	if repost_doc and len(stock_vouchers) > GL_REPOSTING_CHUNK:
+		save_gl_reposting_vouchers(repost_doc, stock_vouchers)
+
+	return stock_vouchers
 
 
 def _delete_pl_entries(voucher_type, voucher_no):

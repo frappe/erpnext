@@ -27,11 +27,24 @@ class OrderBillingAsOn:
 		"""Part of each row's billed_amt (in company currency) that order-level billing spread on
 		it only after the date; negative when the row held more of it on the date."""
 		order_lines = self.get_order_lines_billed_after()
+		if self.links.invoiced_row_link:
+			order_lines = list({*order_lines, *self.get_order_lines_delivered_from_invoice_after()})
 		if not order_lines:
 			return {}
 
 		billed_against_lines = self.get_billed_against_order_lines(order_lines)
 		rows = self.get_rows(order_lines)
+		if self.doctype == "Delivery Note":
+			from erpnext.stock.doctype.delivery_note.delivery_note import get_invoice_credits
+
+			credits = get_invoice_credits(rows, "amount")
+			credits_then = get_invoice_credits(rows, "amount", self.as_on_date)
+			for row in rows:
+				if row.si_detail:
+					row.amount_then = (
+						flt(row.amount) - credits_then.get(row.name, 0) if row.invoice_as_on_date else 0
+					)
+					row.amount = flt(row.amount) - credits.get(row.name, 0)
 		billed_against_rows = self.get_billed_against_rows([row.name for row in rows])
 
 		billed_later = {}
@@ -57,7 +70,11 @@ class OrderBillingAsOn:
 	) -> dict[str, float]:
 		"""Order-level share of each row when `amount` / `qty` were billed against the order line."""
 		pool = OrderBillingPool(amount, qty)
-		take = pool.take_for_receipt if self.doctype == "Purchase Receipt" else pool.take_for_delivery
+		if self.doctype == "Purchase Receipt":
+			take = pool.take_for_receipt
+		else:
+			pool.bill_deliveries_from_invoice(rows, billed_field)
+			take = pool.take_for_delivery
 		return {
 			row.name: take(row, flt(billed_against_rows.get(row.name, {}).get(billed_field))) for row in rows
 		}
@@ -73,6 +90,24 @@ class OrderBillingAsOn:
 			.distinct()
 			.where((invoice.docstatus == 1) & (invoice.posting_date > self.as_on_date))
 			.where(order_link.isnotnull() & (order_link != ""))
+		).run(pluck=True)
+
+	def get_order_lines_delivered_from_invoice_after(self) -> list[str]:
+		"""A delivery made from an invoice after the date takes its billing away from the other
+		deliveries of the order line, also when no invoice follows."""
+		parent = frappe.qb.DocType(self.doctype)
+		child = frappe.qb.DocType(self.doctype + " Item")
+		order_link = child[self.links.order_link]
+		return (
+			frappe.qb.from_(child)
+			.inner_join(parent)
+			.on(parent.name == child.parent)
+			.select(order_link)
+			.distinct()
+			.where((parent.docstatus == 1) & (parent.is_return == 0))
+			.where(parent.posting_date > self.as_on_date)
+			.where(IfNull(child[self.links.invoiced_row_link], "") != "")
+			.where(IfNull(order_link, "") != "")
 		).run(pluck=True)
 
 	def get_billed_against_order_lines(self, order_lines: list[str]) -> dict[str, frappe._dict]:
@@ -134,7 +169,19 @@ class OrderBillingAsOn:
 			.orderby(parent.posting_date, parent.posting_time, parent.name, child.idx)
 		)
 		if self.links.invoiced_row_link:
-			query = query.select(child[self.links.invoiced_row_link].as_("invoiced_row"))
+			# On the date, an invoice bills its delivery only if both were posted by then.
+			query = (
+				query.left_join(self.invoice)
+				.on(
+					(self.invoice.name == child.against_sales_invoice)
+					& (self.invoice.posting_date <= self.as_on_date)
+					& (parent.posting_date <= self.as_on_date)
+				)
+				.select(
+					child[self.links.invoiced_row_link].as_("si_detail"),
+					self.invoice.name.as_("invoice_as_on_date"),
+				)
+			)
 		return query.run(as_dict=True)
 
 
@@ -145,11 +192,17 @@ class OrderBillingPool:
 		self.amount = flt(amount)
 		self.qty = flt(qty)
 
+	def bill_deliveries_from_invoice(self, rows: list[frappe._dict], billed_field: str) -> None:
+		"""An invoice that made a delivery bills that delivery first, like
+		update_billed_amount_based_on_so: only the rest is handed out first in, first out."""
+		self.invoice_field = billed_field
+		billed_by_deliveries_from_invoice = sum(flt(row[billed_field]) for row in rows if row.si_detail)
+		self.amount = max(self.amount - billed_by_deliveries_from_invoice, 0)
+
 	def take_for_delivery(self, row: frappe._dict, billed: float) -> float:
 		"""Same first in, first out fill as update_billed_amount_based_on_so."""
-		if row.invoiced_row:
-			self.amount -= flt(row.amount)
-			return flt(row.amount)
+		if row.si_detail:
+			return flt(row[self.invoice_field])
 		if self.amount <= 0 or billed >= flt(row.amount):
 			return 0
 		share = min(flt(row.amount) - billed, self.amount)

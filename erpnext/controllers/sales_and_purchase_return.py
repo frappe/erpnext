@@ -193,6 +193,13 @@ def validate_return_against(doc):
 					_("Posting timestamp must be after {0}").format(format_datetime(ref_posting_datetime))
 				)
 
+			if doc.get("currency") != ref_doc.get("currency"):
+				frappe.throw(
+					_("Currency must be same as {0} {1} ({2})").format(
+						doc.doctype, doc.return_against, ref_doc.currency
+					)
+				)
+
 			# validate same exchange rate
 			if doc.get("conversion_rate") != ref_doc.get("conversion_rate"):
 				frappe.throw(

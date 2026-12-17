@@ -5,7 +5,7 @@
 import frappe
 from frappe import _
 from frappe.query_builder import Order
-from frappe.query_builder.functions import Max, Min
+from frappe.query_builder.functions import Coalesce, Max, Min
 from frappe.utils import (
 	DateTimeLikeObject,
 	add_months,
@@ -83,6 +83,7 @@ def get_depreciable_assets_data(date):
 	a = frappe.qb.DocType("Asset")
 	ads = frappe.qb.DocType("Asset Depreciation Schedule")
 	ds = frappe.qb.DocType("Depreciation Schedule")
+	afb = frappe.qb.DocType("Asset Finance Book")
 
 	res = (
 		frappe.qb.from_(ads)
@@ -90,12 +91,20 @@ def get_depreciable_assets_data(date):
 		.on(ads.asset == a.name)
 		.join(ds)
 		.on(ads.name == ds.parent)
+		.left_join(afb)
+		.on((afb.parent == a.name) & (Coalesce(afb.finance_book, "") == Coalesce(ads.finance_book, "")))
 		.select(ads.name, a.name, Min(ds.idx) - 1, Max(ds.idx))
 		.where(a.calculate_depreciation == 1)
 		.where(a.docstatus == 1)
 		.where(ads.docstatus == 1)
-		# an asset under maintenance keeps depreciating
-		.where(a.status.isin(["Submitted", "Partially Depreciated", "In Maintenance"]))
+		# an asset under maintenance keeps depreciating, and the status follows only the default
+		# finance book, so a fully depreciated asset can still have other books left to post
+		.where(a.status.isin(["Submitted", "Partially Depreciated", "Fully Depreciated", "In Maintenance"]))
+		# a manual Depreciation Entry can finish a book without linking its schedule rows
+		.where(
+			(a.status != "Fully Depreciated")
+			| (afb.value_after_depreciation > afb.expected_value_after_useful_life)
+		)
 		.where(ds.journal_entry.isnull())
 		.where(ds.schedule_date <= date)
 		.groupby(ads.name)
@@ -176,7 +185,7 @@ def make_depreciation_entry(
 	depr_schedule_doc = frappe.get_doc("Asset Depreciation Schedule", depr_schedule_name)
 	frappe.has_permission("Asset Depreciation Schedule", "write", depr_schedule_doc, throw=True)
 	frappe.has_permission("Asset", "write", depr_schedule_doc.asset, throw=True)
-	frappe.has_permission("Journal Entry", throw=True)
+	frappe.has_permission("Journal Entry", "submit", throw=True)
 
 	return _make_depreciation_entry(
 		depr_schedule_name, date, sch_start_idx, sch_end_idx, accounting_dimensions

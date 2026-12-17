@@ -85,6 +85,8 @@ def make_acc_dimensions_offsetting_entry(gl_map):
 			offsetting_entry = gle.copy()
 			debit = flt(gle.credit) / no_of_dimensions if gle.credit != 0 else 0
 			credit = flt(gle.debit) / no_of_dimensions if gle.debit != 0 else 0
+			debit_in_transaction_currency = flt(gle.get("credit_in_transaction_currency")) / no_of_dimensions
+			credit_in_transaction_currency = flt(gle.get("debit_in_transaction_currency")) / no_of_dimensions
 			offsetting_entry.update(
 				{
 					"account": dimension.offsetting_account,
@@ -92,6 +94,8 @@ def make_acc_dimensions_offsetting_entry(gl_map):
 					"credit": credit,
 					"debit_in_account_currency": debit,
 					"credit_in_account_currency": credit,
+					"debit_in_transaction_currency": debit_in_transaction_currency,
+					"credit_in_transaction_currency": credit_in_transaction_currency,
 					"remarks": _("Offsetting for Accounting Dimension") + f" - {dimension.name}",
 					"against_voucher": None,
 					"account_currency": dimension.account_currency,

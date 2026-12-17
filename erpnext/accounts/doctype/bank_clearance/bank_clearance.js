@@ -58,6 +58,7 @@ frappe.ui.form.on("Bank Clearance", {
 
 	get_payment_entries: function (frm) {
 		return frappe.call({
+			type: "QUERY",
 			method: "get_payment_entries",
 			doc: frm.doc,
 			callback: function () {

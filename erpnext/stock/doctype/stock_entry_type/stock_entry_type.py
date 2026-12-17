@@ -190,22 +190,20 @@ class ManufactureEntry:
 		batches = frappe._dict()
 
 		if _avl_dict.serial_nos:
-			serial_nos = _avl_dict.serial_nos[: cint(qty)]
+			serial_nos = [sn for sn, sn_qty in _avl_dict.serial_nos.items() if sn_qty > 0][: cint(qty)]
 			qty -= len(serial_nos)
 			for sn in serial_nos:
-				_avl_dict.serial_nos.remove(sn)
+				del _avl_dict.serial_nos[sn]
 
 		elif _avl_dict.batches:
-			batches = frappe._dict()
+			precision = frappe.get_precision("Serial and Batch Entry", "qty")
 			for batch_no, batch_qty in _avl_dict.batches.items():
 				if qty <= 0:
 					break
-				if batch_qty <= qty:
+				batch_qty = flt(min(batch_qty, qty), precision)
+				if batch_qty > 0:
 					batches[batch_no] = batch_qty
-					qty -= batch_qty
-				else:
-					batches[batch_no] = qty
-					qty = 0
+					qty = flt(qty - batch_qty, precision)
 
 			for _used_batch_no in batches:
 				_avl_dict.batches[_used_batch_no] -= batches[_used_batch_no]
@@ -251,12 +249,21 @@ class ManufactureEntry:
 				stock_entry_detail.s_warehouse,
 				stock_entry_detail.t_warehouse,
 				stock_entry.purpose,
+				stock_entry.is_return,
 			)
 			.where(
 				(stock_entry.job_card == self.job_card)
 				& (stock_entry_detail.serial_and_batch_bundle.isnotnull())
 				& (stock_entry.docstatus == 1)
-				& (stock_entry.purpose.isin(["Material Transfer for Manufacture", "Manufacture"]))
+				& (
+					stock_entry.purpose.isin(
+						[
+							"Material Transfer for Manufacture",
+							"Manufacture",
+							"Material Consumption for Manufacture",
+						]
+					)
+				)
 			)
 			.orderby(stock_entry.posting_date, stock_entry.posting_time)
 		).run(as_dict=True)
@@ -267,15 +274,14 @@ class ManufactureEntry:
 		stock_entry_data = self.get_stock_entry_data()
 
 		for row in stock_entry_data:
-			warehouse = (
-				row.t_warehouse if row.purpose == "Material Transfer for Manufacture" else row.s_warehouse
-			)
+			transfer_to_wip = row.purpose == "Material Transfer for Manufacture" and not row.is_return
+			warehouse = row.t_warehouse if transfer_to_wip else row.s_warehouse
 			key = (row.item_code, warehouse)
 			if key not in available_serial_batches:
 				available_serial_batches[key] = frappe._dict(
 					{
 						"batches": defaultdict(float),
-						"serial_nos": [],
+						"serial_nos": defaultdict(float),
 					}
 				)
 
@@ -285,17 +291,15 @@ class ManufactureEntry:
 				"Serial and Batch Entry",
 				filters={"parent": row.serial_and_batch_bundle},
 				fields=["serial_no", "batch_no", "qty"],
+				order_by="idx",
 			)
 			for entry in sabb_data:
+				# Bundles record outward quantities from the source, including transfers into WIP.
+				qty = -flt(entry.qty) if transfer_to_wip else flt(entry.qty)
 				if entry.serial_no:
-					if entry.qty > 0:
-						_avl_dict.serial_nos.append(entry.serial_no)
-					else:
-						_avl_dict.serial_nos.remove(entry.serial_no)
+					_avl_dict.serial_nos[entry.serial_no] += qty
 				if entry.batch_no:
-					_avl_dict.batches[entry.batch_no] += flt(entry.qty) * (
-						-1 if row.purpose == "Material Transfer for Manufacture" else 1
-					)
+					_avl_dict.batches[entry.batch_no] += qty
 
 		return available_serial_batches
 

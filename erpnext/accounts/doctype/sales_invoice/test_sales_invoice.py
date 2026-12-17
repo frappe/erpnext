@@ -1681,6 +1681,45 @@ class TestSalesInvoice(ERPNextTestSuite):
 
 		frappe.db.set_single_value("POS Settings", "post_change_gl_entries", 1)
 
+	@ERPNextTestSuite.change_settings("POS Settings", {"post_change_gl_entries": 0})
+	def test_pos_change_account_edited_after_submit(self):
+		petty_cash = create_account(
+			account_name="_Test Petty Cash",
+			parent_account="Cash In Hand - _TC",
+			company="_Test Company",
+			account_type="Cash",
+		)
+
+		si = create_sales_invoice(do_not_save=True)
+		si.is_pos = 1
+		si.account_for_change_amount = "Cash - _TC"
+		si.append("payments", {"mode_of_payment": "Cash", "account": "Cash - _TC", "amount": 150})
+		si.submit()
+		self.assertEqual(si.change_amount, 50)
+
+		def ledger_balances():
+			balances = {}
+			for gle in frappe.get_all(
+				"GL Entry",
+				filters={"voucher_no": si.name, "is_cancelled": 0},
+				fields=["account", "debit", "credit"],
+			):
+				balances[gle.account] = balances.get(gle.account, 0) + gle.debit - gle.credit
+			return balances
+
+		si.reload()
+		si.account_for_change_amount = petty_cash
+		si.save()
+		self.assertEqual(
+			ledger_balances(),
+			{"Cash - _TC": 150, petty_cash: -50, "Debtors - _TC": 0, "Sales - _TC": -100},
+		)
+
+		si.reload()
+		si.account_for_change_amount = "Cash - _TC"
+		si.save()
+		self.assertEqual(ledger_balances(), {"Cash - _TC": 100, "Debtors - _TC": 0, "Sales - _TC": -100})
+
 	def validate_pos_gl_entry(self, si, pos, cash_amount, validate_without_change_gle=False):
 		if validate_without_change_gle:
 			cash_amount -= pos.change_amount
@@ -4276,6 +4315,32 @@ class TestSalesInvoice(ERPNextTestSuite):
 			self, target_doc.name, pi_gl_entries, add_days(nowdate(), -1), voucher_type="Purchase Invoice"
 		)
 
+	def test_amended_internal_purchase_invoice_keeps_its_sales_invoice(self):
+		si, pi = make_internal_sales_and_purchase_invoice()
+		pi.cancel()
+		pi.reload()
+
+		amended_pi = frappe.copy_doc(pi)
+		amended_pi.amended_from = pi.name
+		amended_pi.submit()
+
+		self.assertEqual(amended_pi.inter_company_invoice_reference, si.name)
+		self.assertEqual(si.get_db_value("inter_company_invoice_reference"), amended_pi.name)
+
+	def test_amended_sales_invoice_drops_its_cancelled_purchase_invoice(self):
+		si, pi = make_internal_sales_and_purchase_invoice()
+		si.reload()
+		si.cancel()
+		pi.reload()
+		pi.cancel()
+		si.reload()
+
+		amended_si = frappe.copy_doc(si)
+		amended_si.amended_from = si.name
+		amended_si.submit()
+
+		self.assertFalse(amended_si.inter_company_invoice_reference)
+
 	def test_internal_transfer_gl_precision_issues(self):
 		# Make a stock queue of an item with two valuations
 
@@ -5405,6 +5470,24 @@ class TestSalesInvoice(ERPNextTestSuite):
 			},
 		)
 		self.assertRaises(frappe.ValidationError, si.submit)
+
+	def test_party_account_not_allowed_as_income_or_tax_account(self):
+		si = create_sales_invoice(do_not_save=True)
+		si.items[0].income_account = "Creditors - _TC"
+		self.assertRaisesRegex(frappe.ValidationError, "is a Payable account", si.save)
+
+		si = create_sales_invoice(do_not_save=True)
+		si.append(
+			"taxes",
+			{
+				"charge_type": "On Net Total",
+				"account_head": "Debtors - _TC",
+				"description": "Test Tax",
+				"rate": 10,
+				"cost_center": "Main - _TC",
+			},
+		)
+		self.assertRaisesRegex(frappe.ValidationError, "is a Receivable account", si.save)
 
 	def test_advance_entries_as_liability(self):
 		from erpnext.accounts.doctype.payment_entry.test_payment_entry import create_payment_entry
@@ -7211,6 +7294,32 @@ def add_taxes(doc):
 			"rate": 12,
 		},
 	)
+
+
+def make_internal_sales_and_purchase_invoice():
+	si = create_sales_invoice(
+		company="_Test Company with perpetual inventory",
+		customer="_Test Internal Customer 2",
+		debit_to="Debtors - TCP1",
+		warehouse="Stores - TCP1",
+		income_account="Sales - TCP1",
+		expense_account="Cost of Goods Sold - TCP1",
+		cost_center="Main - TCP1",
+		currency="INR",
+		do_not_save=1,
+	)
+	si.selling_price_list = "_Test Price List Rest of the World"
+	si.update_stock = 1
+	si.items[0].target_warehouse = "Work In Progress - TCP1"
+	make_stock_entry(
+		target="Stores - TCP1", company="_Test Company with perpetual inventory", qty=1, basic_rate=100
+	)
+	si.submit()
+
+	pi = make_inter_company_transaction("Sales Invoice", si.name)
+	pi.items[0].warehouse = "Finished Goods - TCP1"
+	pi.submit()
+	return si, pi
 
 
 def make_recurring_reference_invoice(from_date, to_date, service_dates):

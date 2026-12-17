@@ -1921,6 +1921,32 @@ def validate_item_default_company_links(item_defaults: list[ItemDefault]) -> Non
 					)
 
 		validate_default_inventory_account(item_default)
+		validate_expense_pair_account_currency(item_default)
+
+
+def validate_expense_pair_account_currency(item_default: ItemDefault) -> None:
+	"""The expense pairs post the stock value in company currency, as the Company defaults do."""
+	company_currency = frappe.get_cached_value("Company", item_default.company, "default_currency")
+	for field in (
+		"purchase_expense_account",
+		"purchase_expense_contra_account",
+		"expenses_added_to_stock_account",
+		"expenses_added_to_stock_contra_account",
+	):
+		account = item_default.get(field)
+		if not account:
+			continue
+
+		if frappe.get_cached_value("Account", account, "account_currency") != company_currency:
+			frappe.throw(
+				_("Row #{0}: {1} {2} must be in the company currency {3}.").format(
+					item_default.idx,
+					_(item_default.meta.get_label(field)),
+					frappe.bold(account),
+					frappe.bold(company_currency),
+				),
+				title=_("Invalid Item Defaults"),
+			)
 
 
 def validate_default_inventory_account(item_default) -> None:

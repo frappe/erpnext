@@ -2102,6 +2102,51 @@ class TestPickList(ERPNextTestSuite):
 		pick_list = create_pick_list(new_order.name)
 		self.assertEqual(sum(row.stock_qty for row in pick_list.locations), 10)
 
+	def test_settled_material_request_releases_the_stock_its_pick_list_holds(self):
+		from erpnext.stock.doctype.material_request.material_request import (
+			create_pick_list as create_pick_list_from_request,
+		)
+		from erpnext.stock.doctype.material_request.material_request import (
+			make_stock_entry as make_stock_entry_from_request,
+		)
+		from erpnext.stock.doctype.material_request.test_material_request import make_material_request
+
+		warehouse = "_Test Warehouse - _TC"
+		item = make_item(properties={"is_stock_item": 1}).name
+		make_stock_entry(item=item, to_warehouse=warehouse, qty=50, basic_rate=100)
+		stopped_request, transferred_request = (
+			make_material_request(
+				material_request_type="Material Transfer",
+				item_code=item,
+				qty=20,
+				uom="Nos",
+				from_warehouse=warehouse,
+				warehouse="_Test Warehouse 1 - _TC",
+			)
+			for _ in range(2)
+		)
+		for request in (stopped_request, transferred_request):
+			create_pick_list_from_request(request.name).insert().submit()
+
+		new_order = make_sales_order(item_code=item, warehouse=warehouse, qty=30, rate=100)
+
+		def get_free_qty():
+			locations = create_pick_list(new_order.name).locations
+			return sum(row.stock_qty for row in locations if row.warehouse == warehouse)
+
+		stopped_request.reload()
+		stopped_request.update_status("Stopped")
+		self.assertEqual(get_free_qty(), 30)
+
+		# a transfer made without the pick list settles the request too
+		make_stock_entry_from_request(transferred_request.name).insert().submit()
+		self.assertEqual(get_free_qty(), 30)
+
+		# unstopping holds the stock again
+		stopped_request.reload()
+		stopped_request.update_status("Submitted")
+		self.assertEqual(get_free_qty(), 10)
+
 	def test_delivery_note_leaves_out_unselected_bundles_and_rows_without_order(self):
 		warehouse = "_Test Warehouse - _TC"
 		item = make_item(properties={"is_stock_item": 1}).name
@@ -2140,6 +2185,127 @@ class TestPickList(ERPNextTestSuite):
 		pick_list = create_pick_list(next_order.name)
 
 		self.assertEqual(sum(row.stock_qty for row in pick_list.locations), 15)
+
+	def test_pick_list_holds_only_what_a_partly_delivered_order_row_still_needs(self):
+		warehouse = "_Test Warehouse - _TC"
+		item = make_item(properties={"is_stock_item": 1}).name
+		make_stock_entry(item=item, to_warehouse=warehouse, qty=40, basic_rate=100)
+		sales_order = make_sales_order(item_code=item, warehouse=warehouse, qty=30, rate=100)
+		create_pick_list(sales_order.name).submit()
+		deliver_from_warehouse(sales_order, 20, warehouse)
+
+		self.assertEqual(sum(row.picked_qty for row in get_pick_list_holds(item)), 10)
+		next_order = make_sales_order(item_code=item, warehouse=warehouse, qty=20, rate=100)
+		self.assertEqual(sum(row.stock_qty for row in create_pick_list(next_order.name).locations), 10)
+
+	def test_pick_made_after_a_partial_delivery_keeps_its_hold(self):
+		from erpnext.selling.doctype.sales_order.sales_order import make_delivery_note
+
+		warehouse = "_Test Warehouse - _TC"
+		item = make_item(properties={"is_stock_item": 1}).name
+		make_stock_entry(item=item, to_warehouse=warehouse, qty=40, basic_rate=100)
+		sales_order = make_sales_order(item_code=item, warehouse=warehouse, qty=30, rate=100)
+		delivery_note = make_delivery_note(sales_order.name)
+		delivery_note.items[0].qty = 20
+		delivery_note.submit()
+
+		create_pick_list(sales_order.name).submit()
+		self.assertEqual(sum(row.picked_qty for row in get_pick_list_holds(item)), 10)
+
+	def test_partly_delivered_split_pick_keeps_its_holds(self):
+		warehouse, other_warehouse, third_warehouse = (
+			"_Test Warehouse - _TC",
+			"_Test Warehouse 1 - _TC",
+			"_Test Warehouse 2 - _TC",
+		)
+		item = make_item(properties={"is_stock_item": 1}).name
+		for to_warehouse, qty in ((warehouse, 10), (other_warehouse, 10), (third_warehouse, 5)):
+			make_stock_entry(item=item, to_warehouse=to_warehouse, qty=qty, basic_rate=100)
+
+		split_order = make_sales_order(item_code=item, warehouse=warehouse, qty=20, rate=100)
+		split_pick = create_pick_list(split_order.name)
+		split_pick.submit()
+		self.assertEqual(
+			[(row.warehouse, row.stock_qty) for row in split_pick.locations],
+			[(warehouse, 10), (other_warehouse, 10)],
+		)
+		make_stock_entry(item=item, to_warehouse=warehouse, qty=20, basic_rate=100)
+		other_order = make_sales_order(item_code=item, warehouse=warehouse, qty=20, rate=100)
+		create_pick_list(other_order.name).submit()
+
+		deliver_from_warehouse(split_order, 10, warehouse)
+		deliver_from_warehouse(other_order, 5, third_warehouse)
+
+		split_holds = {
+			row.warehouse: row.picked_qty
+			for row in get_pick_list_holds(item)
+			if row.sales_order_item == split_order.items[0].name
+		}
+		self.assertEqual(split_holds, {warehouse: 10, other_warehouse: 10})
+		# both orders still need 25 of the 30 left in the first two warehouses
+		next_order = make_sales_order(item_code=item, warehouse=warehouse, qty=10, rate=100)
+		self.assertLessEqual(sum(row.stock_qty for row in create_pick_list(next_order.name).locations), 5)
+
+	@ERPNextTestSuite.change_settings("Stock Settings", {"over_picking_allowance": 50})
+	def test_over_picked_qty_stays_held(self):
+		from erpnext.selling.doctype.sales_order.sales_order import make_delivery_note
+
+		warehouse = "_Test Warehouse - _TC"
+		item = make_item(properties={"is_stock_item": 1}).name
+		make_stock_entry(item=item, to_warehouse=warehouse, qty=15, basic_rate=100)
+		sales_order = make_sales_order(item_code=item, warehouse=warehouse, qty=10, rate=100)
+		pick_list = create_pick_list(sales_order.name)
+		pick_list.locations[0].update({"qty": 15, "stock_qty": 15})
+		pick_list.submit()
+		self.assertEqual(sum(row.picked_qty for row in get_pick_list_holds(item)), 15)
+
+		# the allowance stays a share of the ordered qty after a direct delivery: 6 pending + 5
+		delivery_note = make_delivery_note(sales_order.name)
+		delivery_note.items[0].qty = 4
+		delivery_note.submit()
+		self.assertEqual(sum(row.picked_qty for row in get_pick_list_holds(item)), 11)
+
+	@ERPNextTestSuite.change_settings("Stock Settings", {"use_serial_batch_fields": 1})
+	def test_reduced_hold_keeps_its_picked_serials_away_from_other_picks(self):
+		from erpnext.selling.doctype.sales_order.sales_order import make_delivery_note
+
+		warehouse = "_Test Warehouse - _TC"
+		item = make_item(
+			properties={"is_stock_item": 1, "has_serial_no": 1, "serial_no_series": "PL-HOLD-SN-.####"}
+		).name
+		stock_entry = make_stock_entry(item=item, to_warehouse=warehouse, qty=50, basic_rate=100)
+		serial_nos = get_serial_nos_from_bundle(stock_entry.items[0].serial_and_batch_bundle)
+		sales_order = make_sales_order(item_code=item, warehouse=warehouse, qty=30, rate=100)
+		first_pick = create_pick_list(sales_order.name)
+		first_pick.locations[0].update(
+			{
+				"qty": 15,
+				"stock_qty": 15,
+				"serial_no": "\n".join(get_serial_nos(first_pick.locations[0].serial_no)[:15]),
+			}
+		)
+		first_pick.submit()
+		second_pick = create_pick_list(sales_order.name)
+		second_pick.submit()
+
+		picked = {
+			sn for pick in (first_pick, second_pick) for sn in get_serial_nos(pick.locations[0].serial_no)
+		}
+		delivery_note = make_delivery_note(sales_order.name)
+		delivery_note.items[0].update(
+			{
+				"qty": 20,
+				"serial_no": "\n".join([sn for sn in serial_nos if sn not in picked][:20]),
+				"use_serial_batch_fields": 1,
+			}
+		)
+		delivery_note.submit()
+
+		# the second pick list now holds no qty, but may still deliver its picked serials
+		self.assertEqual([row.picked_qty for row in get_pick_list_holds(item)], [10, 0])
+		next_order = make_sales_order(item_code=item, warehouse=warehouse, qty=20, rate=100)
+		next_pick = create_pick_list(next_order.name)
+		self.assertFalse(picked & {sn for row in next_pick.locations for sn in get_serial_nos(row.serial_no)})
 
 	def test_order_partly_delivered_without_a_pick_list_is_not_over_picked(self):
 		from erpnext.selling.doctype.sales_order.sales_order import make_delivery_note
@@ -2719,7 +2885,8 @@ class TestPickList(ERPNextTestSuite):
 				[_dict(item_code=over_transferred), _dict(item_code=pending)]
 			)
 		}
-		self.assertEqual(holds, {over_transferred: 0, pending: 5})
+		# a row that holds nothing is left out
+		self.assertEqual(holds, {pending: 5})
 
 		other_work_order = make_wo_order_test_record(
 			production_item=finished_good,
@@ -5083,3 +5250,16 @@ def deliver_bundle_from_first_of_two_warehouses(reserve_stock=0):
 def copy_of_row(row, **values):
 	"""A new child row with the fields of `row`, placed after the existing rows."""
 	return {**row.as_dict(), "name": None, "idx": None, **values}
+
+
+def deliver_from_warehouse(sales_order, qty, warehouse):
+	from erpnext.selling.doctype.sales_order.sales_order import make_delivery_note
+
+	delivery_note = make_delivery_note(sales_order.name)
+	delivery_note.items[0].update({"qty": qty, "warehouse": warehouse})
+	delivery_note.submit()
+
+
+def get_pick_list_holds(item_code):
+	"""Open pick list rows holding the item, as a new pick list sees them."""
+	return frappe.new_doc("Pick List")._get_pick_list_items([_dict(item_code=item_code)])

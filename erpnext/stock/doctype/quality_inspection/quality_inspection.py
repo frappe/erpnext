@@ -75,6 +75,8 @@ class QualityInspection(Document):
 		self.db_set("status", "Cancelled")
 
 	def validate(self):
+		self.validate_reference_permission()
+
 		if not self.readings and self.item_code:
 			self.get_item_specification_details()
 
@@ -89,6 +91,14 @@ class QualityInspection(Document):
 		self.validate_status()
 		self.set_child_row_reference()
 		self.set_company()
+
+	def validate_reference_permission(self):
+		"""Only users who can read the reference document may inspect it."""
+		if self.flags.ignore_permissions or not (self.reference_type and self.reference_name):
+			return
+
+		if self.has_value_changed("reference_type") or self.has_value_changed("reference_name"):
+			frappe.has_permission(self.reference_type, "read", self.reference_name, throw=True)
 
 	def set_acceptance_criteria_from_template(self):
 		template = self.quality_inspection_template or frappe.db.get_value(
@@ -362,7 +372,11 @@ class QualityInspection(Document):
 					self.modified,
 				)
 
-		if self.reference_type and self.reference_name:
+		if (
+			self.reference_type
+			and self.reference_name
+			and frappe.db.exists(self.reference_type, self.reference_name)
+		):
 			frappe.get_lazy_doc(self.reference_type, self.reference_name).notify_update()
 
 	def inspect_and_set_status(self):

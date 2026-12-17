@@ -22,6 +22,7 @@ frappe.ui.form.on("Exchange Rate Revaluation", {
 	refresh: function (frm) {
 		if (frm.doc.docstatus == 1) {
 			frappe.call({
+				type: "QUERY",
 				method: "check_journal_and_reversal",
 				doc: frm.doc,
 				callback: function (r) {
@@ -66,6 +67,7 @@ frappe.ui.form.on("Exchange Rate Revaluation", {
 
 	get_entries: function (frm, account) {
 		frappe.call({
+			type: "QUERY",
 			method: "get_accounts_data",
 			doc: frm.doc,
 			account: account,

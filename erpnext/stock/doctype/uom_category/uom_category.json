@@ -22,7 +22,7 @@
  ],
  "icon": "ruler",
  "links": [],
- "modified": "2026-04-14 21:31:18.260962",
+ "modified": "2026-12-11 19:50:00.000000",
  "modified_by": "Administrator",
  "module": "Stock",
  "name": "UOM Category",
@@ -81,5 +81,6 @@
  "row_format": "Dynamic",
  "sort_field": "creation",
  "sort_order": "DESC",
- "states": []
+ "states": [],
+ "translated_doctype": 1
 }

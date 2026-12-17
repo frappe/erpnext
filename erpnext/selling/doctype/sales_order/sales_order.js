@@ -463,6 +463,7 @@ frappe.ui.form.on("Sales Order", {
 		});
 
 		frappe.call({
+			type: "QUERY",
 			doc: frm.doc,
 			method: "has_unreserved_stock",
 			args: {
@@ -915,6 +916,7 @@ frappe.ui.form.on("Sales Order Item", {
 		}
 
 		frappe.call({
+			type: "QUERY",
 			method: "get_delivery_schedule",
 			doc: frm.doc,
 			args: {

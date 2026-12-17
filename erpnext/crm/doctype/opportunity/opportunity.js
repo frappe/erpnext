@@ -161,6 +161,7 @@ frappe.ui.form.on("Opportunity", {
 		let company_currency = erpnext.get_currency(frm.doc.company);
 		if (company_currency != frm.doc.currency) {
 			frappe.call({
+				type: "GET",
 				method: "erpnext.setup.utils.get_exchange_rate",
 				args: {
 					from_currency: frm.doc.currency,

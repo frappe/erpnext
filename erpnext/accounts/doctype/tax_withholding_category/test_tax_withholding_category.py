@@ -3536,6 +3536,7 @@ class TestTaxWithholdingCategory(ERPNextTestSuite):
 		pe.save()
 		pe.submit()
 		invoices.append(pe)
+		self.assertEqual(pe.taxes[0].base_tax_amount, 4000)
 
 		pe_expected = [
 			self.get_tax_withholding_entry(

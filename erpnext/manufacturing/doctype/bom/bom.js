@@ -712,6 +712,7 @@ frappe.ui.form.on("BOM", {
 		// instead of keeping the old ones.
 		if (frm.doc.routing && frm.doc.with_operations) {
 			frappe.call({
+				type: "QUERY",
 				doc: frm.doc,
 				method: "get_routing",
 				freeze: true,
@@ -885,6 +886,7 @@ var get_bom_material_detail = function (doc, cdt, cdn, secondary_items) {
 	var d = locals[cdt][cdn];
 	if (d.item_code) {
 		return frappe.call({
+			type: "QUERY",
 			doc: doc,
 			method: "get_bom_material_detail",
 			args: {
@@ -1248,6 +1250,7 @@ erpnext.bom.fetch_secondary_item_cost = function (doc, cdt, cdn) {
 
 	// not a doc method: its reply syncs back the row as sent, undoing later edits
 	frappe.call({
+		type: "GET",
 		method: "erpnext.manufacturing.doctype.bom.bom.get_secondary_item_valuation_rate",
 		args: args,
 		callback(r) {

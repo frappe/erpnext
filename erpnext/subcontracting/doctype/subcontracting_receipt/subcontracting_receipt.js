@@ -181,6 +181,7 @@ frappe.ui.form.on("Subcontracting Receipt", {
 
 	get_secondary_items: (frm) => {
 		frappe.call({
+			type: "QUERY",
 			doc: frm.doc,
 			method: "get_secondary_items",
 			args: {

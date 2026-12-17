@@ -1,6 +1,7 @@
 {
  "add_total_row": 1, 
  "creation": "2018-10-11 19:28:37.085066", 
+ "description": "Number of work orders per period by status: not started, pending, overdue, completed, stopped and closed. A trend view, not a list of work orders.",
  "disable_prepared_report": 0, 
  "disabled": 0, 
  "docstatus": 0, 
@@ -9,7 +10,7 @@
  "idx": 0, 
  "is_standard": "Yes", 
  "letter_head": "", 
- "modified": "2019-02-12 14:32:16.392521", 
+ "modified": "2026-12-09 12:00:00.000000", 
  "modified_by": "Administrator", 
  "module": "Manufacturing", 
  "name": "Production Analytics", 

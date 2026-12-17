@@ -2979,7 +2979,7 @@ class TestPurchaseInvoice(ERPNextTestSuite, StockTestMixin):
 			0,
 		)
 
-	def test_offsetting_entries_for_accounting_dimensions(self):
+	def make_branch_offset_invoice(self, **args):
 		from erpnext.accounts.doctype.account.test_account import create_account
 
 		create_account(
@@ -2994,6 +2994,7 @@ class TestPurchaseInvoice(ERPNextTestSuite, StockTestMixin):
 			{
 				"company": "_Test Company",
 				"reference_document": "Branch",
+				"automatically_post_balancing_accounting_entry": 1,
 				"offsetting_account": "Offsetting - _TC",
 			},
 		)
@@ -3010,14 +3011,17 @@ class TestPurchaseInvoice(ERPNextTestSuite, StockTestMixin):
 			company="_Test Company",
 			do_not_save=True,
 			do_not_submit=True,
-			rate=1000,
-			price_list_rate=1000,
 			qty=1,
+			**args,
 		)
 		pi.branch = branch1.branch
 		pi.items[0].branch = branch2.branch
 		pi.save()
 		pi.submit()
+		return pi, branch1, branch2
+
+	def test_offsetting_entries_for_accounting_dimensions(self):
+		pi, branch1, branch2 = self.make_branch_offset_invoice(rate=1000, price_list_rate=1000)
 
 		expected_gle = [
 			["_Test Account Cost for Goods Sold - _TC", 1000, 0.0, nowdate(), branch2.branch],
@@ -3034,6 +3038,36 @@ class TestPurchaseInvoice(ERPNextTestSuite, StockTestMixin):
 			voucher_type="Purchase Invoice",
 			additional_columns=["branch"],
 		)
+
+	def test_offsetting_entries_swap_transaction_currency_amounts(self):
+		pi, branch1, branch2 = self.make_branch_offset_invoice(
+			supplier="_Test Supplier USD",
+			credit_to="_Test Payable USD - _TC",
+			currency="USD",
+			conversion_rate=50,
+			rate=20,
+			price_list_rate=20,
+		)
+
+		offsets = frappe.get_all(
+			"GL Entry",
+			filters={"voucher_no": pi.name, "account": "Offsetting - _TC", "is_cancelled": 0},
+			fields=[
+				"branch",
+				"debit",
+				"credit",
+				"debit_in_transaction_currency",
+				"credit_in_transaction_currency",
+			],
+		)
+		offsets = {row.branch: row for row in offsets}
+
+		self.assertEqual(offsets[branch1.branch].debit, 1000)
+		self.assertEqual(offsets[branch1.branch].debit_in_transaction_currency, 20)
+		self.assertEqual(offsets[branch1.branch].credit_in_transaction_currency, 0)
+		self.assertEqual(offsets[branch2.branch].credit, 1000)
+		self.assertEqual(offsets[branch2.branch].credit_in_transaction_currency, 20)
+		self.assertEqual(offsets[branch2.branch].debit_in_transaction_currency, 0)
 
 	def test_repost_accounting_entries(self):
 		# update repost settings
@@ -4799,6 +4833,99 @@ class TestPurchaseInvoice(ERPNextTestSuite, StockTestMixin):
 		pi.submit()
 
 		self.assertEqual(pi.docstatus, 1)
+
+	@ERPNextTestSuite.change_settings("Accounts Settings", {"over_billing_allowance": 0})
+	@ERPNextTestSuite.change_settings(
+		"Buying Settings",
+		{
+			"maintain_same_rate": 0,
+			"set_landed_cost_based_on_purchase_invoice_rate": 1,
+			"bill_for_rejected_quantity_in_purchase_invoice": 0,
+		},
+	)
+	def test_receipt_over_billing_by_qty_when_landed_cost_follows_invoice_rate(self):
+		pr = make_purchase_receipt(qty=100, rate=50)
+		for qty in (25, 75):
+			pi = create_purchase_invoice_from_receipt(pr.name)
+			pi.items[0].qty = qty
+			pi.items[0].rate = 200
+			pi.submit()
+
+		pr.reload()
+		self.assertEqual(pr.status, "Completed")
+
+		extra_invoice = frappe.copy_doc(pi)
+		extra_invoice.items[0].qty = 100
+		self.assertRaisesRegex(frappe.ValidationError, "Cannot overbill", extra_invoice.submit)
+
+	@ERPNextTestSuite.change_settings("Accounts Settings", {"over_billing_allowance": 0})
+	@ERPNextTestSuite.change_settings(
+		"Buying Settings",
+		{
+			"maintain_same_rate": 0,
+			"set_landed_cost_based_on_purchase_invoice_rate": 1,
+			"bill_for_rejected_quantity_in_purchase_invoice": 1,
+		},
+	)
+	def test_qty_over_billing_counts_billed_rejected_qty(self):
+		pr = make_purchase_receipt(received_qty=100, qty=90, rejected_qty=10, rate=50)
+		pi = create_purchase_invoice_from_receipt(pr.name)
+		pi.submit()
+		self.assertEqual(pi.items[0].qty, 100)
+
+		extra_invoice = frappe.copy_doc(pi)
+		extra_invoice.items[0].qty = 50
+		self.assertRaisesRegex(frappe.ValidationError, "Cannot overbill", extra_invoice.submit)
+
+	@ERPNextTestSuite.change_settings("Accounts Settings", {"over_billing_allowance": 0})
+	@ERPNextTestSuite.change_settings(
+		"Buying Settings",
+		{
+			"maintain_same_rate": 0,
+			"set_landed_cost_based_on_purchase_invoice_rate": 1,
+			"bill_for_rejected_quantity_in_purchase_invoice": 0,
+		},
+	)
+	def test_non_updating_debit_note_gives_no_qty_billing_room(self):
+		from erpnext.accounts.doctype.purchase_invoice.purchase_invoice import make_debit_note
+
+		pr = make_purchase_receipt(qty=100, rate=50)
+		pi = create_purchase_invoice_from_receipt(pr.name)
+		pi.submit()
+
+		debit_note = make_debit_note(pi.name)
+		debit_note.items[0].qty = -20
+		debit_note.update_billed_amount_in_purchase_receipt = 0
+		debit_note.submit()
+
+		extra_invoice = frappe.copy_doc(pi)
+		extra_invoice.items[0].qty = 20
+		self.assertRaisesRegex(frappe.ValidationError, "Cannot overbill", extra_invoice.submit)
+
+	@ERPNextTestSuite.change_settings("Accounts Settings", {"over_billing_allowance": 0})
+	@ERPNextTestSuite.change_settings(
+		"Buying Settings",
+		{
+			"maintain_same_rate": 0,
+			"set_landed_cost_based_on_purchase_invoice_rate": 1,
+			"bill_for_rejected_quantity_in_purchase_invoice": 0,
+		},
+	)
+	def test_rate_only_debit_note_gives_no_qty_billing_room(self):
+		from erpnext.accounts.doctype.purchase_invoice.purchase_invoice import make_debit_note
+
+		pr = make_purchase_receipt(qty=100, rate=50)
+		pi = create_purchase_invoice_from_receipt(pr.name)
+		pi.submit()
+
+		debit_note = make_debit_note(pi.name)
+		debit_note.items[0].qty = -20
+		debit_note.items[0].rate = 5
+		debit_note.submit()
+
+		extra_invoice = frappe.copy_doc(pi)
+		extra_invoice.items[0].qty = 20
+		self.assertRaisesRegex(frappe.ValidationError, "Cannot overbill", extra_invoice.submit)
 
 	@ERPNextTestSuite.change_settings("Accounts Settings", {"over_billing_allowance": 0})
 	def test_non_stock_item_over_billing_against_po_is_blocked(self):
