@@ -20,6 +20,7 @@ from erpnext.accounts.doctype.bank_account.bank_account import (
 )
 from erpnext.accounts.doctype.mode_of_payment.mode_of_payment import validate_enabled_mode_of_payment
 from erpnext.accounts.doctype.payment_entry.payment_entry import (
+	get_orders_of_invoices,
 	get_payment_entry,
 	get_reference_as_per_payment_terms,
 )
@@ -1732,6 +1733,7 @@ def update_payment_requests_as_per_pe_references(references=None, cancel=False):
 		)
 	}
 	doc_updates = {}
+	orders_paid_through_invoices = set()
 
 	for ref in references:
 		if not ref.payment_request:
@@ -1739,6 +1741,10 @@ def update_payment_requests_as_per_pe_references(references=None, cancel=False):
 
 		payment_request = referenced_payment_requests[ref.payment_request]
 		pr_outstanding = payment_request["outstanding_amount"]
+
+		request_on = (payment_request.reference_doctype, payment_request.reference_name)
+		if request_on != (ref.reference_doctype, ref.reference_name):
+			orders_paid_through_invoices.add(request_on)
 
 		# update outstanding amount
 		new_outstanding_amount = flt(
@@ -1768,6 +1774,11 @@ def update_payment_requests_as_per_pe_references(references=None, cancel=False):
 	# bulk update all payment requests
 	if doc_updates:
 		frappe.db.bulk_update("Payment Request", doc_updates)
+
+	# the payment entry refreshes only the documents on its rows
+	for doctype, name in orders_paid_through_invoices:
+		if doctype in get_advance_payment_doctypes():
+			frappe.get_doc(doctype, name).set_advance_payment_status()
 
 
 def get_payment_requests_with_total_requested(names: list[str]) -> list[frappe._dict]:
@@ -1953,24 +1964,36 @@ def get_open_payment_requests_query(
 	if txt:
 		filters.name = ["like", f"%{txt}%"]
 
-	open_payment_requests = frappe.get_list(
-		"Payment Request",
-		filters=filters,
-		fields=["name", "grand_total", "outstanding_amount"],
-		order_by="transaction_date ASC,creation ASC",
-	)
+	invoice = (filters.reference_doctype, filters.reference_name)
+	# requests made on the orders an invoice was billed from can be picked for it too
+	references = [invoice, *sorted(get_orders_of_invoices({invoice}).get(invoice, ()))]
 
+	open_payment_requests = []
+	for reference_doctype, reference_name in references:
+		open_payment_requests += frappe.get_list(
+			"Payment Request",
+			filters={**filters, "reference_doctype": reference_doctype, "reference_name": reference_name},
+			fields=[
+				"name",
+				"reference_doctype",
+				"reference_name",
+				"transaction_date",
+				"creation",
+				"grand_total",
+				"outstanding_amount",
+			],
+		)
+
+	open_payment_requests.sort(key=lambda pr: (pr.transaction_date or pr.creation.date(), pr.creation))
+
+	# rows, not dicts: link search no longer passes dicts through
 	return [
-		{
-			"value": pr.name,
-			"description": ", ".join(
-				[
-					_("<strong>Grand Total:</strong> {0}").format(pr.grand_total),
-					_("<strong>Outstanding Amount:</strong> {0}").format(pr.outstanding_amount),
-				]
-			),
-			"description_html": True,
-		}
+		(
+			pr.name,
+			_("Against: {0} {1}").format(_(pr.reference_doctype), pr.reference_name),
+			_("Grand Total: {0}").format(pr.grand_total),
+			_("Outstanding Amount: {0}").format(pr.outstanding_amount),
+		)
 		for pr in open_payment_requests
 	]
 

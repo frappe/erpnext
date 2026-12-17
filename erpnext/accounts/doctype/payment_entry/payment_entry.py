@@ -505,6 +505,7 @@ class PaymentEntry(AccountsController):
 		if self.payment_type == "Internal Transfer":
 			return
 
+		self.validate_payment_request_references()
 		self.validate_allocated_amount_as_per_payment_request()
 
 		if self.party_type in ("Customer", "Supplier"):
@@ -523,6 +524,40 @@ class PaymentEntry(AccountsController):
 			# Check for negative outstanding invoices as well
 			if allocated_amount < 0 and allocated_amount < outstanding_amount:
 				frappe.throw(fail_message.format(d.idx))
+
+	def validate_payment_request_references(self):
+		# a request may be on the row's document, the order an advance came from or an order an invoice was billed from
+		rows = [row for row in self.references if row.payment_request]
+		if not rows:
+			return
+
+		requested_against = {
+			request.name: (request.reference_doctype, request.reference_name)
+			for request in frappe.get_all(
+				"Payment Request",
+				filters={"name": ["in", list({row.payment_request for row in rows})]},
+				fields=["name", "reference_doctype", "reference_name"],
+			)
+		}
+		invoice_orders = get_orders_of_invoices({(row.reference_doctype, row.reference_name) for row in rows})
+
+		for row in rows:
+			reference = (row.reference_doctype, row.reference_name)
+			allowed = {reference, (row.advance_voucher_type, row.advance_voucher_no)}
+			allowed.update(invoice_orders.get(reference, ()))
+
+			if requested_against.get(row.payment_request) not in allowed:
+				frappe.throw(
+					_(
+						"Row #{0}: Payment Request {1} is not made against {2} {3} or an order it was billed from."
+					).format(
+						row.idx,
+						get_link_to_form("Payment Request", row.payment_request),
+						_(row.reference_doctype),
+						frappe.bold(row.reference_name),
+					),
+					title=_("Invalid Payment Request"),
+				)
 
 	def validate_allocated_amount_as_per_payment_request(self):
 		"""
@@ -3254,12 +3289,15 @@ def get_open_payment_requests_for_references(references=None):
 	if not refs:
 		return
 
+	# an invoice billed wholly from one order is also paid against that order's requests
+	single_orders = get_single_orders_of_invoices(refs)
+
 	PR = frappe.qb.DocType("Payment Request")
 
 	response = (
 		frappe.qb.from_(PR)
-		.select(PR.name, PR.reference_doctype, PR.reference_name, PR.outstanding_amount)
-		.where(Tuple(PR.reference_doctype, PR.reference_name).isin(list(refs)))
+		.select(PR.name, PR.reference_doctype, PR.reference_name, PR.outstanding_amount, PR.status)
+		.where(Tuple(PR.reference_doctype, PR.reference_name).isin(list(refs | set(single_orders.values()))))
 		.where(PR.status != "Paid")
 		.where(PR.docstatus == 1)
 		.where(PR.outstanding_amount > 0)  # to avoid old PRs with 0 outstanding amount
@@ -3276,13 +3314,72 @@ def get_open_payment_requests_for_references(references=None):
 
 	for row in response:
 		key = (row.reference_doctype, row.reference_name)
+		# an ordered request is paid by its Payment Order, not by a payment of the order's invoice
+		if row.status == "Payment Ordered" and key not in refs:
+			continue
 
 		if key not in reference_payment_requests:
 			reference_payment_requests[key] = {row.name: row.outstanding_amount}
 		else:
 			reference_payment_requests[key][row.name] = row.outstanding_amount
 
+	# the invoice shares the order's dict, so the order's outstanding is used up only once
+	# when several invoices of that order, or the order itself, are paid together
+	for invoice, order in single_orders.items():
+		if invoice not in reference_payment_requests and order in reference_payment_requests:
+			reference_payment_requests[invoice] = reference_payment_requests[order]
+
 	return reference_payment_requests
+
+
+# invoice doctype: (item doctype, item field holding the order, order doctype)
+INVOICE_ORDER_FIELDS = {
+	"Sales Invoice": ("Sales Invoice Item", "sales_order", "Sales Order"),
+	"Purchase Invoice": ("Purchase Invoice Item", "purchase_order", "Purchase Order"),
+}
+
+
+# {("Sales Invoice", "SINV-00001"): {("Sales Order", "SO-00001")}}
+def get_orders_of_invoices(references: set) -> dict:
+	return {
+		invoice: {order for order in orders if order[1]}
+		for invoice, orders in get_item_orders_of_invoices(references).items()
+	}
+
+
+# for invoices whose items all came from one order: {("Sales Invoice", "SINV-00001"): ("Sales Order", "SO-00001")}
+def get_single_orders_of_invoices(references: set) -> dict:
+	return {
+		invoice: next(iter(orders))
+		for invoice, orders in get_item_orders_of_invoices(references).items()
+		if len(orders) == 1 and next(iter(orders))[1]
+	}
+
+
+# a blank order stands for an item billed without one
+def get_item_orders_of_invoices(references: set) -> dict:
+	item_orders = {}
+
+	for invoice_doctype, (item_doctype, order_field, order_doctype) in INVOICE_ORDER_FIELDS.items():
+		invoices = [name for doctype, name in references if doctype == invoice_doctype]
+		# a return keeps its order on the items, but it gives money back rather than paying the order
+		invoices = invoices and frappe.get_all(
+			invoice_doctype, filters={"name": ["in", invoices], "is_return": 0}, pluck="name"
+		)
+		if not invoices:
+			continue
+
+		for item in frappe.get_all(
+			item_doctype,
+			filters={"parenttype": invoice_doctype, "parent": ["in", invoices]},
+			fields=["parent", order_field],
+			distinct=True,
+		):
+			item_orders.setdefault((invoice_doctype, item.parent), set()).add(
+				(order_doctype, item.get(order_field) or "")
+			)
+
+	return item_orders
 
 
 def allocate_open_payment_requests_to_references(references=None, precision=None):
