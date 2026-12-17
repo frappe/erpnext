@@ -36,13 +36,11 @@ export class ProcessOperations {
 
 	set_sequences() {
 		let sequence = 0;
-		let previous = null;
-		for (const row of this.rows) {
-			const current = cint(row.sequence_id);
-			if (!current || current !== previous) sequence++;
-			previous = current;
+		this.rows.forEach((row, index) => {
+			if (index === 0) row.is_parallel = 0;
+			if (!cint(row.is_parallel)) sequence++;
 			row.sequence_id = sequence;
-		}
+		});
 	}
 
 	set_finished_good() {
@@ -55,13 +53,12 @@ export class ProcessOperations {
 	}
 
 	set_outputs(outputs) {
-		const qty = flt(this.frm.doc.qty) || 1;
 		const grid_rows = this.frm.fields_dict.operations.grid.grid_rows_by_docname;
 		for (const row of this.rows) {
-			const output = outputs[cint(row.operation_id)];
-			if (output === undefined || flt(row.output_quantity * qty, 3) === flt(output, 3)) continue;
-			row.output_quantity = output / qty;
-			grid_rows[row.name]?.refresh_field("output_quantity");
+			const output = flt(outputs[cint(row.operation_id)], 3);
+			if (flt(row.batch_output_quantity, 3) === output) continue;
+			row.batch_output_quantity = output;
+			grid_rows[row.name]?.refresh_field("batch_output_quantity");
 		}
 	}
 

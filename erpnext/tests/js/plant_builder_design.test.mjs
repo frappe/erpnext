@@ -173,17 +173,17 @@ describe("operations table of a process design", () => {
     );
   });
 
-  it("sets the output quantity for one unit and refreshes only changed rows", () => {
+  it("sets the output quantity for the batch and refreshes only changed rows", () => {
     const { doc, refreshed, operations } = makeGrid();
-    doc.operations[0].output_quantity = 1.05;
+    doc.operations[0].batch_output_quantity = 105;
 
     operations.set_outputs({ 1: 105, 2: 100 });
 
     assert.deepEqual(
-      doc.operations.map((row) => row.output_quantity),
-      [1.05, 1]
+      doc.operations.map((row) => row.batch_output_quantity),
+      [105, 100]
     );
-    assert.deepEqual(refreshed, [["Filling", "output_quantity"]]);
+    assert.deepEqual(refreshed, [["Filling", "batch_output_quantity"]]);
   });
 
   it("puts a new operation before the packing operation", async () => {
@@ -219,21 +219,27 @@ describe("operations table of a process design", () => {
     );
   });
 
-  it("numbers the operations in table order and keeps parallel ones together", () => {
+  it("numbers the operations in table order and shares the number of parallel ones", () => {
     const { doc, operations } = makeGrid();
+    doc.operations[0].is_parallel = 1;
     doc.operations.splice(
       1,
       0,
-      { idx: 2, operation_id: 3, sequence_id: 1 },
-      { idx: 3, operation_id: 4, sequence_id: 7 }
+      { idx: 2, operation_id: 3, is_parallel: 1 },
+      { idx: 3, operation_id: 4, sequence_id: 9 }
     );
     doc.operations.at(-1).idx = 4;
 
     operations.update();
 
     assert.deepEqual(
-      doc.operations.map((row) => row.sequence_id),
-      [1, 1, 2, 3]
+      doc.operations.map((row) => [row.is_parallel || 0, row.sequence_id]),
+      [
+        [0, 1],
+        [1, 1],
+        [0, 2],
+        [0, 3],
+      ]
     );
   });
 });

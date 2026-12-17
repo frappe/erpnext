@@ -12,6 +12,7 @@ const OPERATION_FIELDS = [
 	"output_item",
 	"yield_percentage",
 	"sequence_id",
+	"is_parallel",
 ];
 const MATERIAL_FIELDS = ["name", "operation_id", "item_code", "qty", "is_balance_item", "storage"];
 
@@ -96,6 +97,7 @@ const NUMBERS = [
 	"time_in_mins",
 	"yield_percentage",
 	"sequence_id",
+	"is_parallel",
 	"qty",
 	"is_balance_item",
 	"bom_node_id",
