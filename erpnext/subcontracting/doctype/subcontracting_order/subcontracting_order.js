@@ -191,6 +191,7 @@ frappe.ui.form.on("Subcontracting Order", {
 				if (
 					frm.doc.__onload &&
 					frm.doc.__onload.has_reserved_stock &&
+					frm.has_perm("write") &&
 					frappe.model.can_cancel("Stock Reservation Entry")
 				) {
 					frm.add_custom_button(
