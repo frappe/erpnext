@@ -728,17 +728,10 @@ class StockEntry(StockController):
 		self.make_bundle_using_old_serial_batch_fields()
 		self.update_disassembled_order()
 		self.update_stock_ledger()
-<<<<<<< HEAD
+		self.validate_future_batch_quantity()
 		self.update_work_order()
 		self.validate_subcontract_order()
 		self.update_subcontract_order_supplied_items()
-=======
-		self.validate_future_batch_quantity()
-		# finished good serial / batch nos exist only after the stock ledger is posted
-		set_fg_mapping_on_submit(self)
-		self.make_stock_reserve_for_wip_and_fg()
-		self.reserve_stock_for_subcontracting()
->>>>>>> c50f56b (fix(stock): check a stock entry's outward batches after its inward ones)
 		self.update_subcontracting_order_status()
 		self.update_pick_list_status()
 
@@ -749,36 +742,10 @@ class StockEntry(StockController):
 		self.update_transferred_qty()
 		self.update_quality_inspection()
 
-<<<<<<< HEAD
-<<<<<<< HEAD
 		if self.purpose == "Material Transfer" and self.add_to_transit:
 			self.set_material_request_transfer_status("In Transit")
 		if self.purpose == "Material Transfer" and self.outgoing_stock_entry:
 			self.set_material_request_transfer_status("Completed")
-=======
-	def validate_future_batch_quantity(self):
-		"""Block a batch taken out from going negative later, once the target legs are posted."""
-		bundles = frappe.get_all(
-			"Serial and Batch Bundle",
-			filters={
-				"voucher_type": self.doctype,
-				"voucher_no": self.name,
-				"type_of_transaction": "Outward",
-				"has_batch_no": 1,
-				"docstatus": 1,
-				"is_cancelled": 0,
-			},
-			pluck="name",
-		)
-		for bundle in bundles:
-			frappe.get_doc("Serial and Batch Bundle", bundle).validate_future_batch_quantity()
-
-=======
->>>>>>> c3a7449 (refactor(stock): move the voucher batch check to StockController)
-	def before_cancel(self):
-		super().before_cancel()
-		self.validate_reserved_stock_not_moved_on()
->>>>>>> c50f56b (fix(stock): check a stock entry's outward batches after its inward ones)
 
 	def on_cancel(self):
 		self.validate_asset_repair_is_cancelled()
