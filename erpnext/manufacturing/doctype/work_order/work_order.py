@@ -72,6 +72,7 @@ from erpnext.setup.doctype.item_group.item_group import get_item_group_defaults
 from erpnext.stock.doctype.batch.batch import make_batch
 from erpnext.stock.doctype.item.item import get_item_defaults, validate_end_of_life
 from erpnext.stock.doctype.serial_no.serial_no import get_available_serial_nos
+from erpnext.stock.doctype.stock_entry.services.manufacturing import ceil_qty_if_uom_has_whole_number
 from erpnext.stock.serial_batch_identity import SerialBatchIdentity
 from erpnext.stock.utils import validate_warehouse_company
 from erpnext.utilities.transaction_base import validate_uom_is_integer
@@ -254,9 +255,15 @@ class WorkOrder(Document):
 	def uses_wip_warehouse(self):
 		return bool(not self.skip_transfer or self.from_wip_warehouse)
 
-	def get_required_qty_for_target(self, required_qty):
+	def get_required_qty_for_target(self, required_qty, stock_uom=None):
+		"""Required qty of a row for the target qty, rounded up for a whole number UOM."""
 		extra_qty = self.target_qty - flt(self.qty)
-		return flt(required_qty) + flt(required_qty) * extra_qty / flt(self.qty)
+		if not extra_qty:
+			return flt(required_qty)
+
+		return ceil_qty_if_uom_has_whole_number(
+			flt(required_qty) + flt(required_qty) * extra_qty / flt(self.qty), stock_uom
+		)
 
 	@property
 	def secondary_items(self):
