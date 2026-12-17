@@ -292,7 +292,7 @@
   {
    "default": "1",
    "depends_on": "eval:doc.user_id || doc.create_user_automatically",
-   "description": "This will restrict user access to other employee records",
+   "description": "Limits the user to their own Employee record, those of the people who report to them, and their Company. This applies to users with an HR role too.",
    "fieldname": "create_user_permission",
    "fieldtype": "Check",
    "label": "Create User Permission"
@@ -847,7 +847,7 @@
  "is_tree": 1,
  "link_display_mode": "Search",
  "links": [],
- "modified": "2026-12-03 20:09:37.602742",
+ "modified": "2026-12-17 20:00:00.000000",
  "modified_by": "Administrator",
  "module": "Setup",
  "name": "Employee",
