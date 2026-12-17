@@ -14,7 +14,8 @@ def check_design(doc: str | dict) -> dict:
 	design = frappe.get_doc(
 		{**frappe.parse_json(doc), "doctype": "BOM Creator", "manufacturing_type": "Process"}
 	)
-	formula = OperationPlan(design).formula
+	plan = OperationPlan(design)
+	formula = plan.formula
 	for workstation in {row.workstation for row in formula.stages if row.workstation}:
 		frappe.has_permission("Workstation", doc=workstation, throw=True)
 	formula.apply()
@@ -31,10 +32,27 @@ def check_design(doc: str | dict) -> dict:
 		"weight_losses": {
 			operation_id: flt(loss * batch, 3) for operation_id, loss in formula.get_weight_losses().items()
 		},
+		"inputs": get_stage_inputs(plan, batch),
 		"items": get_items(
 			[row.item_code for row in formula.materials] + [row.output_item for row in formula.stages]
 		),
 	}
+
+
+def get_stage_inputs(plan, batch: float) -> list[dict]:
+	if not plan.produces_item_at_each_operation:
+		return []
+
+	return [
+		{
+			"operation_id": cint(row.stage.operation_id),
+			"from_operation_id": cint(row.source.operation_id),
+			"item_code": row.source.output_item,
+			"qty": flt(row.qty * batch, 3),
+		}
+		for row in plan.formula.get_stage_inputs()
+		if row.source.output_item
+	]
 
 
 def get_items(item_codes):

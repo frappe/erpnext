@@ -4,8 +4,8 @@ import { Button, Dropdown, TextInput } from "frappe-ui";
 import DeskControl from "../DeskControl.vue";
 import { __ } from "../../lib/api";
 import { MATERIAL_TONES, STORAGE_OPTIONS, SWATCH } from "../../lib/machines";
-import { READ_ONLY, madeItems } from "../../lib/plant";
-import { num, round } from "../../lib/format";
+import { READ_ONLY, SKIPS_SEMI_FINISHED_GOODS, madeItems } from "../../lib/plant";
+import { fmt, num, round } from "../../lib/format";
 
 const props = defineProps({
 	doc: Object,
@@ -15,6 +15,7 @@ const props = defineProps({
 	stageOptions: { type: Array, default: () => [] },
 });
 const readOnly = inject(READ_ONLY, ref(false));
+const skipsSemiFinishedGoods = inject(SKIPS_SEMI_FINISHED_GOODS, ref(false));
 
 const all = computed(() => props.doc.materials);
 const itemFilters = computed(() => {
@@ -22,6 +23,19 @@ const itemFilters = computed(() => {
 	return made.length ? { is_stock_item: 1, name: ["not in", made] } : { is_stock_item: 1 };
 });
 const packing = computed(() => props.doc.packing_materials);
+const operationId = computed(() => num(props.doc.stages[props.stageNo - 1]?.operation_id));
+const incoming = computed(() =>
+	(props.data.inputs || []).filter((row) => row.operation_id === operationId.value)
+);
+const heading = computed(() =>
+	!skipsSemiFinishedGoods.value && incoming.value.length
+		? __("Additional Raw Materials")
+		: __("Raw Materials")
+);
+function stageName(operationId) {
+	const index = props.doc.stages.findIndex((stage) => num(stage.operation_id) === operationId);
+	return props.doc.stages[index]?.operation || __("Operation {0}", [index + 1]);
+}
 const isPacking = computed(() => props.stageNo === props.packingNo);
 const batch = computed(() => num(props.doc.batch_size) || 1);
 const stageOf = (row) => num(row.stage_row_id) || 1;
@@ -160,8 +174,36 @@ function add() {
 </script>
 
 <template>
-	<div v-if="materials.length || !readOnly" class="space-y-2">
-		<p class="text-xs text-ink-gray-5">{{ __("Raw Materials") }}</p>
+	<div v-if="materials.length || incoming.length || !readOnly" class="space-y-2">
+		<div
+			v-if="incoming.length"
+			class="divide-y divide-outline-gray-1 rounded-5 border border-outline-gray-2 bg-surface-gray-1"
+		>
+			<div
+				v-for="row in incoming"
+				:key="`from-${row.from_operation_id}`"
+				class="grid h-11 items-center gap-2 px-2"
+				:class="columns"
+				:title="__('Comes from the previous operation. Do not add it as a raw material.')"
+			>
+				<span class="lucide-corner-down-right size-4 text-ink-gray-5" aria-hidden="true" />
+				<div class="min-w-0">
+					<p class="truncate text-sm text-ink-gray-8">
+						{{ data.items?.[row.item_code]?.item_name || row.item_code }}
+					</p>
+					<p class="truncate text-xs text-ink-gray-5">
+						{{ __("From {0}", [stageName(row.from_operation_id)]) }}
+					</p>
+				</div>
+				<p class="text-right text-sm tabular-nums text-ink-gray-8">
+					{{ fmt(row.qty) }}
+					<span class="text-xs text-ink-gray-5">{{ uomOf(row) }}</span>
+				</p>
+				<span v-if="!isPacking" />
+				<span />
+			</div>
+		</div>
+		<p v-if="materials.length || !readOnly" class="text-xs text-ink-gray-5">{{ heading }}</p>
 		<div
 			v-if="materials.length"
 			class="divide-y divide-outline-gray-1 rounded-5 border border-outline-gray-2"
