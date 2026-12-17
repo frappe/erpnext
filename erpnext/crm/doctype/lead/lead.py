@@ -101,6 +101,7 @@ class Lead(SellingController, CRMNote):
 		self.set_status()
 		self.check_email_id_is_unique()
 		self.validate_email_id()
+		self.set_note_authors()
 
 	def set_status(self, update: bool = False, status: str | None = None, update_modified: bool = True):
 		if self.status == "Do Not Contact":

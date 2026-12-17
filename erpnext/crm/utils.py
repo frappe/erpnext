@@ -308,3 +308,24 @@ class CRMNote(Document):
 				self.remove(d)
 				break
 		self.save()
+
+	def set_note_authors(self):
+		saved_notes = {}
+		if previous := self.get_doc_before_save():
+			saved_notes = {cstr(row.name): row for row in previous.notes}
+
+		for row in self.notes:
+			if saved := saved_notes.get(cstr(row.name)):
+				row.added_by, row.added_on = saved.added_by, saved.added_on
+			elif not is_copied_note(row):
+				row.added_by, row.added_on = frappe.session.user, now()
+
+
+def is_copied_note(row: Document) -> bool:
+	return bool(
+		row.added_by
+		and row.added_on
+		and frappe.db.exists(
+			"CRM Note", {"note": row.note, "added_by": row.added_by, "added_on": row.added_on}
+		)
+	)
