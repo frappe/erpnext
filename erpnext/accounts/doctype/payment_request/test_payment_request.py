@@ -3118,8 +3118,16 @@ class TestPaymentRequestV2Gateway(ERPNextTestSuite):
 	def test_payment_request_with_subscription(self):
 		make_plans()
 
+		# the plan's gateway is picked over the company default
+		gateway = frappe.get_doc("Payment Gateway", "_Test Gateway Other")
+		gateway.append(
+			"payment_gateway_account",
+			{"payment_account": "_Test Bank - _TC", "currency": "INR", "company": "_Test Company"},
+		)
+		gateway.save()
+
 		subscription_plan = frappe.get_doc("Subscription Plan", "_Test Plan Name")
-		subscription_plan.payment_gateway = "_Test Gateway"
+		subscription_plan.payment_gateway = "_Test Gateway Other"
 		subscription_plan.payment_account = "_Test Bank - _TC"
 		subscription_plan.save()
 
@@ -3148,6 +3156,10 @@ class TestPaymentRequestV2Gateway(ERPNextTestSuite):
 
 		self.assertEqual(payment_request.is_a_subscription, 1)
 		self.assertEqual(len(payment_request.subscription_plans), 1)
+		self.assertEqual(
+			(payment_request.payment_gateway, payment_request.payment_account),
+			("_Test Gateway Other", "_Test Bank - _TC"),
+		)
 
 		subscription_plan = payment_request.subscription_plans[0]
 		self.assertEqual(subscription_plan.plan, "_Test Plan Name")
@@ -3202,12 +3214,9 @@ class TestPaymentRequestV2Gateway(ERPNextTestSuite):
 			recipient_id="test@example.com",
 		)
 
-		self.assertEqual(payment_request.is_a_subscription, 1)
-		self.assertEqual(len(payment_request.subscription_plans), 1)
-
-		subscription_plan = payment_request.subscription_plans[0]
-		self.assertEqual(subscription_plan.plan, "_Test Plan Name")
-		self.assertEqual(subscription_plan.qty, 1)
+		# only a gateway charges the plans, and an outward request has none
+		self.assertEqual(payment_request.is_a_subscription, 0)
+		self.assertEqual(len(payment_request.subscription_plans), 0)
 		self.assertEqual(payment_request.reference_doctype, "Purchase Invoice")
 		self.assertEqual(payment_request.reference_name, invoice_name)
 
