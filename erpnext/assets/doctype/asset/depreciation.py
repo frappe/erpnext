@@ -590,14 +590,19 @@ def create_reverse_depreciation_entry(asset_name, journal_entry):
 		)
 
 	frappe.flags.is_reverse_depr_entry = True
-	if not reverse_journal_entry.meta.get_workflow():
-		reverse_journal_entry.flags.ignore_permissions = True
-		reverse_journal_entry.submit()
-		return reverse_journal_entry
-	else:
-		frappe.throw(
-			_("Please disable workflow temporarily for Journal Entry {0}").format(reverse_journal_entry.name)
-		)
+	try:
+		if not reverse_journal_entry.meta.get_workflow():
+			reverse_journal_entry.flags.ignore_permissions = True
+			reverse_journal_entry.submit()
+			return reverse_journal_entry
+		else:
+			frappe.throw(
+				_("Please disable workflow temporarily for Journal Entry {0}").format(
+					reverse_journal_entry.name
+				)
+			)
+	finally:
+		frappe.flags.is_reverse_depr_entry = False
 
 
 def update_value_after_depreciation_on_asset_restore(schedule, row, journal_entry):

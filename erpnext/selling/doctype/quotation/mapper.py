@@ -71,7 +71,7 @@ def _make_sales_order(source_name, target_doc=None, ignore_permissions=False, ar
 	for name, stock_qty in mapped_items.items():
 		ordered_items[name] = flt(ordered_items.get(name)) + stock_qty
 
-	selected_rows = [x.get("name") for x in frappe.flags.get("args", {}).get("selected_items", [])]
+	selected_rows = [x.get("name") for x in (frappe.flags.get("args") or {}).get("selected_items", [])]
 
 	# 0 qty is accepted, as the qty uncertain for some items
 	has_unit_price_items = frappe.db.get_value("Quotation", source_name, "has_unit_price_items")

@@ -648,6 +648,7 @@ class TestAsset(AssetSetup):
 		self.assertCountEqual(gle, expected_gle)
 
 		si.cancel()
+		self.assertFalse(frappe.flags.is_reverse_depr_entry)
 		self.assertEqual(frappe.db.get_value("Asset", asset.name, "status"), "Partially Depreciated")
 
 	def test_gle_made_by_asset_sale_for_existing_asset(self):
