@@ -169,9 +169,10 @@ frappe.ui.form.on("Stock Reconciliation", {
 
 							item.qty = item.qty || 0;
 							item.valuation_rate = item.valuation_rate || 0;
-							item.use_serial_batch_fields = cint(
-								frappe.user_defaults?.use_serial_batch_fields
-							);
+							item.use_serial_batch_fields =
+								row.batch_no || row.serial_no
+									? 1
+									: cint(frappe.user_defaults?.use_serial_batch_fields);
 						});
 						frm.refresh_field("items");
 					},
