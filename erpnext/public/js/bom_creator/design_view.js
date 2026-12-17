@@ -61,15 +61,15 @@ export class DesignView {
 					flex: 0 0 34%; position: relative; border: 1px solid var(--border-color);
 					border-radius: var(--radius-md); overflow: hidden; background: var(--subtle-fg);
 				}
-				.bom-creator-view.is-process { height: auto; }
-				.bom-creator-view.is-process .design-body { overflow: visible; border: 0; border-radius: 0; }
+				.bom-creator-view.is-flow { height: auto; }
+				.bom-creator-view.is-flow .design-body { height: auto; overflow: visible; border: 0; border-radius: 0; }
 				@media (max-width: 991px) {
 					.bom-creator-view { flex-direction: column; height: auto; }
 					.bom-creator-view .design-model { flex: none; height: 360px; }
 					.bom-creator-view .design-body { height: 680px; flex: none; }
 				}
 			</style>
-			<div class="bom-creator-view ${this.is_process ? "is-process" : ""}">
+			<div class="bom-creator-view ${has_model ? "" : "is-flow"}">
 				<div class="design-model" style="${has_model ? "" : "display:none;"}">
 					<div class="design-model-message text-muted" style="position:absolute;inset:0;display:flex;
 						align-items:center;justify-content:center;pointer-events:none;">${__("Loading 3D model...")}</div>

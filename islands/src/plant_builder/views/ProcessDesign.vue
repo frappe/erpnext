@@ -1,6 +1,7 @@
 <script setup>
 import { computed, onMounted, provide, ref, watch } from "vue";
 import LoadFailed from "../components/LoadFailed.vue";
+import FormulaStatus from "../components/setup/FormulaStatus.vue";
 import StagesSection from "../components/setup/StagesSection.vue";
 import { __, call } from "../lib/api";
 import { READ_ONLY, SKIPS_SEMI_FINISHED_GOODS } from "../lib/plant";
@@ -90,42 +91,30 @@ async function check() {
 }
 
 const problems = computed(() => data.value.problems);
-const batchWeight = computed(() => num(data.value.item?.weight_per_unit) * num(props.design.qty));
+const summary = computed(() => {
+	const weight = num(data.value.item?.weight_per_unit) * num(props.design.qty);
+	if (!problems.value || !weight) return "";
+	return __("The formula makes {0} {1} for {2} {3}.", [
+		fmt(weight),
+		data.value.item?.weight_uom || "",
+		fmt(num(props.design.qty)),
+		data.value.item?.stock_uom || "",
+	]);
+});
 </script>
 
 <template>
 	<LoadFailed v-if="failed" @retry="loadCatalog" />
-	<fieldset v-else-if="doc" :disabled="readOnly" class="m-0 min-w-0 space-y-8 border-0 px-0 py-5">
-		<div
-			v-if="problems?.length"
-			class="flex gap-2 rounded-5 border border-outline-red-2 bg-surface-red-1 px-3 py-2.5"
-		>
-			<span class="lucide-triangle-alert mt-0.5 size-4 shrink-0 text-ink-red-5" aria-hidden="true" />
-			<div class="min-w-0 space-y-1">
-				<p class="text-base font-medium text-ink-gray-8">
-					{{ __("Fix these before creating BOMs") }}
-				</p>
-				<ul class="list-disc space-y-0.5 pl-4 text-p-sm text-ink-gray-7">
-					<li v-for="problem in problems" :key="problem">{{ problem }}</li>
-				</ul>
-			</div>
-		</div>
-		<div
-			v-else-if="problems && batchWeight"
-			class="flex items-center gap-2 rounded-5 border border-outline-green-2 bg-surface-green-2 px-3 py-2.5"
-		>
-			<span class="lucide-circle-check size-4 shrink-0 text-ink-green-5" aria-hidden="true" />
-			<p class="text-base text-ink-gray-8">
-				{{
-					__("The formula balances. It makes {0} {1} for {2} {3}.", [
-						fmt(batchWeight),
-						data.item?.weight_uom || "",
-						fmt(num(design.qty)),
-						data.item?.stock_uom || "",
-					])
-				}}
-			</p>
-		</div>
-		<StagesSection :doc="doc" :machines="data.machines" :outputs="data.outputs" :data="data" />
-	</fieldset>
+	<StagesSection
+		v-else-if="doc"
+		class="py-5"
+		:doc="doc"
+		:machines="data.machines"
+		:outputs="data.outputs"
+		:data="data"
+	>
+		<template #status>
+			<FormulaStatus :problems="problems" :summary="summary" />
+		</template>
+	</StagesSection>
 </template>
