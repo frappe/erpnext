@@ -281,7 +281,7 @@ frappe.ui.form.on("Production Plan", {
 					fieldname: "start_date",
 					fieldtype: "Datetime",
 					reqd: 1,
-					default: frappe.datetime.now_datetime(),
+					default: frappe.datetime.system_datetime(),
 				},
 				{
 					label: __("Use Item Wise Start Dates"),
