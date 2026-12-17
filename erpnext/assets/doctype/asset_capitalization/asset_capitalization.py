@@ -101,6 +101,8 @@ class AssetCapitalization(StockController):
 		self.set_asset_values()
 		self.calculate_totals()
 		self.set_title()
+		# validate() does not call super(), so the shared check runs here
+		self.validate_inventory_dimension_mandatory()
 
 	def on_update(self):
 		if self.stock_items:
