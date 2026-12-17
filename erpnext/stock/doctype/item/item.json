@@ -140,6 +140,8 @@
   "quality_tab",
   "applicable_quality_triggers",
   "applicable_periodic_checks",
+  "quality_triggers",
+  "quality_retests",
   "pricing_tab",
   "item_prices_column",
   "prices_html",
@@ -391,11 +393,11 @@
   },
   {
    "depends_on": "is_stock_item",
+   "description": "Serialized items are valued at Moving Average once stock transactions exist and Serial No Wise Valuation is disabled.",
    "documentation_url": "https://docs.frappe.io/erpnext/change-valuation-method",
    "fieldname": "valuation_method",
    "fieldtype": "Select",
    "label": "Valuation Method",
-   "description": "Serialized items are valued at Moving Average once stock transactions exist and Serial No Wise Valuation is disabled.",
    "options": "\nFIFO\nMoving Average\nLIFO\nStandard Cost"
   },
   {
@@ -801,29 +803,44 @@
    "options": "Item Tax"
   },
   {
+   "cannot_add_rows": 1,
+   "cannot_delete_rows": 1,
+   "description": "Most specific first. The first trigger that matches a movement decides it.",
    "fieldname": "applicable_quality_triggers",
    "fieldtype": "Table",
+   "is_virtual": 1,
    "label": "Quality Triggers",
    "options": "Quality Trigger Summary",
-   "is_virtual": 1,
-   "cannot_add_rows": 1,
-   "cannot_delete_rows": 1,
-   "read_only": 1,
    "print_hide": 1,
-   "description": "Most specific first. The first trigger that matches a movement decides it."
+   "read_only": 1
   },
   {
-   "fieldname": "applicable_periodic_checks",
-   "fieldtype": "Table",
-   "label": "Periodic Quality Checks",
-   "options": "Periodic Quality Check Summary",
-   "is_virtual": 1,
    "cannot_add_rows": 1,
    "cannot_delete_rows": 1,
-   "read_only": 1,
-   "print_hide": 1,
+   "depends_on": "eval:doc.has_batch_no",
    "description": "Only one enabled check applies: the most specific one.",
-   "depends_on": "eval:doc.has_batch_no"
+   "fieldname": "applicable_periodic_checks",
+   "fieldtype": "Table",
+   "is_virtual": 1,
+   "label": "Periodic Quality Checks",
+   "options": "Periodic Quality Check Summary",
+   "print_hide": 1,
+   "read_only": 1
+  },
+  {
+   "description": "Which movements of this item are inspected. These rows are checked first, then the Item Group's rows, nearest group first. The first row that matches a movement decides it.",
+   "fieldname": "quality_triggers",
+   "fieldtype": "Table",
+   "label": "Quality Triggers",
+   "options": "Item Quality Trigger"
+  },
+  {
+   "depends_on": "eval:doc.has_batch_no",
+   "description": "Re-test stored batches on an interval. A row here replaces the Item Group's.",
+   "fieldname": "quality_retests",
+   "fieldtype": "Table",
+   "label": "Periodic Re-tests",
+   "options": "Item Quality Retest"
   },
   {
    "collapsible": 1,
@@ -1134,7 +1151,7 @@
  "image_field": "image",
  "links": [],
  "make_attachments_public": 1,
- "modified": "2026-12-16 18:00:00.000000",
+ "modified": "2026-12-17 17:47:12.379019",
  "modified_by": "Administrator",
  "module": "Stock",
  "name": "Item",
