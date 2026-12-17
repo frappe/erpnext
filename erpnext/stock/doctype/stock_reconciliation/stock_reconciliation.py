@@ -180,6 +180,89 @@ class StockReconciliation(StockController):
 					}
 				)
 
+<<<<<<< HEAD
+=======
+	def validate_standard_cost_items(self):
+		"""Validate the Standard Cost rows of the reconciliation.
+
+		For a Standard Cost item the valuation rate is owned by Item Standard Cost, so a reconciliation
+		is primarily a quantity adjustment (the value difference is booked to Stock Adjustment at the
+		standard rate). Two things it may do with the rate, handled on submit:
+		- opening entry (no Item Standard Cost yet): the entered rate sets the item's standard cost
+		  (set_standard_cost_for_opening_items);
+		- rate change (rate differs from the current standard): a new Item Standard Cost is created,
+		  which revalues on-hand stock (apply_standard_cost_rate_changes).
+
+		Here we only guard the inputs: an opening row needs a positive rate, and because a standard cost
+		is company-wide, all rows for the same item must carry the same rate."""
+		if self.flags.via_item_standard_cost:
+			return
+
+		from erpnext.stock.doctype.item_standard_cost.item_standard_cost import has_item_standard_cost
+
+		rates = {}
+		for item in self.items:
+			if not item.item_code or not is_standard_cost_item(item.item_code, self.company):
+				continue
+
+			if not has_item_standard_cost(item.item_code, self.company) and flt(item.valuation_rate) <= 0:
+				# Opening entry with no standard cost yet: there is no rate to value the stock at.
+				frappe.throw(
+					_(
+						"Row #{0}: Enter a Valuation Rate for Item {1} to set up its opening Standard Cost."
+					).format(item.idx, get_link_to_form("Item", item.item_code))
+				)
+
+			if flt(item.valuation_rate):
+				rate = flt(item.valuation_rate, item.precision("valuation_rate"))
+				if rates.setdefault(item.item_code, rate) != rate:
+					frappe.throw(
+						_(
+							"Row #{0}: Valuation Rate for Item {1} must be the same across all rows, as it is the item's company-wide Standard Cost."
+						).format(item.idx, get_link_to_form("Item", item.item_code))
+					)
+
+		for item_code, rate in rates.items():
+			self.validate_rate_change_covers_stocked_warehouses(item_code, rate)
+
+	def validate_rate_change_covers_stocked_warehouses(self, item_code, rate):
+		from erpnext.stock.doctype.item_standard_cost.item_standard_cost import (
+			get_item_standard_rate,
+			has_item_standard_cost,
+		)
+
+		if not has_item_standard_cost(item_code, self.company):
+			return
+
+		standard_rate = get_item_standard_rate(item_code, self.company, self.posting_date)
+		if flt(rate) == flt(standard_rate):
+			return
+
+		reco_warehouses = {row.warehouse for row in self.items if row.item_code == item_code}
+		missing = [wh for wh in get_stocked_warehouses(item_code, self.company) if wh not in reco_warehouses]
+		if missing:
+			frappe.throw(
+				_(
+					"The Standard Cost of Item {0} applies to the whole company. Add rows for warehouses {1} that hold its stock, or change the rate through Item Standard Cost."
+				).format(get_link_to_form("Item", item_code), ", ".join(frappe.bold(wh) for wh in missing))
+			)
+
+	def _is_empty_unchanged_serial_batch_row(self, item, has_batch_no=False) -> bool:
+		"""Zero-qty rows with no stock or bundle in the ledger are dropped by remove_items_with_no_change."""
+		if flt(item.qty) or flt(item.current_qty) or not item.warehouse:
+			return False
+
+		previous_sle = self.get_balance_before_reconciliation(item)
+		if flt(previous_sle.get("qty_after_transaction")) or abs(
+			self.get_stranded_stock_value(item, previous_sle=previous_sle)
+		):
+			return False
+
+		rate_precision = item.precision("valuation_rate")
+		expected_rate = 0.0 if has_batch_no else flt(previous_sle.get("valuation_rate"), rate_precision)
+		return item.valuation_rate in ("", None) or flt(item.valuation_rate, rate_precision) == expected_rate
+
+>>>>>>> 78ade69 (fix(stock): keep serial/batch mode consistent on fetched stock reconciliation items)
 	def set_current_serial_and_batch_bundle(self, voucher_detail_no=None, save=False) -> None:
 		"""Set Serial and Batch Bundle for each item"""
 		for item in self.items:
@@ -201,11 +284,16 @@ class StockReconciliation(StockController):
 				and not item.reconcile_all_serial_batch
 				and not item.serial_and_batch_bundle
 			):
-				frappe.throw(
-					_("Row # {0}: Please add Serial and Batch Bundle for Item {1}").format(
-						item.idx, frappe.bold(item.item_code)
+				if item.batch_no or item.serial_no:
+					item.use_serial_batch_fields = 1
+				elif self._is_empty_unchanged_serial_batch_row(item, item_details.has_batch_no):
+					continue
+				else:
+					frappe.throw(
+						_("Row # {0}: Please add Serial and Batch Bundle for Item {1}").format(
+							item.idx, frappe.bold(item.item_code)
+						)
 					)
-				)
 
 			if not item.reconcile_all_serial_batch and item.serial_and_batch_bundle:
 				bundle = self.get_bundle_for_specific_serial_batch(item)
@@ -1396,6 +1484,9 @@ def get_items(warehouse, posting_date, posting_time, company, item_code=None, ig
 			if ignore_empty_stock and not stock_bal[0]:
 				continue
 
+			if not qty and cint(d.get("has_batch_no")):
+				valuation_rate = 0
+
 			args = get_item_data(d, qty, valuation_rate, serial_no)
 
 			res.append(args)
@@ -1407,15 +1498,46 @@ def get_item_and_warehouses(item_code, warehouse):
 	from frappe.utils.nestedset import get_descendants_of
 
 	items = []
+<<<<<<< HEAD
 	stock_uom = frappe.get_cached_value("Item", item_code, "stock_uom")
+=======
+	stock_uom, has_serial_no, has_batch_no = frappe.get_cached_value(
+		"Item", item_code, ["stock_uom", "has_serial_no", "has_batch_no"]
+	)
+>>>>>>> 78ade69 (fix(stock): keep serial/batch mode consistent on fetched stock reconciliation items)
 	if frappe.get_cached_value("Warehouse", warehouse, "is_group"):
 		childrens = get_descendants_of("Warehouse", warehouse, ignore_permissions=True, order_by="lft")
 		for ch_warehouse in childrens:
 			items.append(
+<<<<<<< HEAD
 				frappe._dict({"item_code": item_code, "warehouse": ch_warehouse, "stock_uom": stock_uom})
 			)
 	else:
 		items = [frappe._dict({"item_code": item_code, "warehouse": warehouse, "stock_uom": stock_uom})]
+=======
+				frappe._dict(
+					{
+						"item_code": item_code,
+						"warehouse": ch_warehouse,
+						"stock_uom": stock_uom,
+						"has_serial_no": has_serial_no,
+						"has_batch_no": has_batch_no,
+					}
+				)
+			)
+	else:
+		items = [
+			frappe._dict(
+				{
+					"item_code": item_code,
+					"warehouse": warehouse,
+					"stock_uom": stock_uom,
+					"has_serial_no": has_serial_no,
+					"has_batch_no": has_batch_no,
+				}
+			)
+		]
+>>>>>>> 78ade69 (fix(stock): keep serial/batch mode consistent on fetched stock reconciliation items)
 
 	return items
 
