@@ -117,7 +117,7 @@ class PaymentRequest(Document):
 		party_type: DF.Link | None
 		payment_reference: DF.Table[PaymentReference]
 		payment_request_type: DF.Literal["Outward", "Inward"]
-		print_format: DF.Literal[None]
+		print_format: DF.Link | None
 		project: DF.Link | None
 		reference_doctype: DF.Link | None
 		reference_name: DF.DynamicLink | None
@@ -273,7 +273,7 @@ class PaymentRequest(Document):
 			)
 
 	def validate_print_format(self):
-		if not self.print_format or self.print_format == "Standard":
+		if not self.print_format:
 			return
 
 		if frappe.db.get_value("Print Format", self.print_format, "doc_type") != self.reference_doctype:
@@ -1356,15 +1356,6 @@ def get_payment_gateway_account(filter):
 		as_dict=1,
 		order_by="is_default desc, creation asc",
 	)
-
-
-@frappe.whitelist()
-def get_print_format_list(ref_doctype: str):
-	print_format_list = ["Standard"]
-
-	print_format_list.extend(frappe.get_list("Print Format", filters={"doc_type": ref_doctype}, pluck="name"))
-
-	return {"print_format": print_format_list}
 
 
 @frappe.whitelist()

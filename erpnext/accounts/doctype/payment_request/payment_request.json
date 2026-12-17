@@ -269,10 +269,11 @@
    "label": "Recipient Message And Payment Details"
   },
   {
-   "depends_on": "eval: doc.payment_channel == \"Email\" || (!doc.payment_channel)",
+   "description": "Layout of the invoice or order PDF attached to the email. Leave empty to use its default print format.",
    "fieldname": "print_format",
-   "fieldtype": "Select",
-   "label": "Print Format"
+   "fieldtype": "Link",
+   "label": "Attachment Print Format",
+   "options": "Print Format"
   },
   {
    "fieldname": "email_to",
