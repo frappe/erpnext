@@ -208,6 +208,11 @@ class TestProcessDesign(ERPNextTestSuite):
 		self.assertIn("_Test Mixer", result["machines"])
 		self.assertEqual(result["items"]["_Test Process Water"].stock_uom, "Litre")
 		self.assertEqual(result["formula_weight"], 1250)
+		self.assertEqual(
+			[(row["operation_id"], row["from_operation_id"], row["item_code"]) for row in result["inputs"]],
+			[(2, 1, "_Test Ketchup Pre-mix"), (3, 2, "_Test Cooked Ketchup Base")],
+		)
+		self.assertTrue(all(row["qty"] > 0 for row in result["inputs"]))
 
 	def test_plant_builder_shows_the_weight_each_operation_loses(self):
 		from erpnext.manufacturing.page.plant_builder.plant_builder import check_design
