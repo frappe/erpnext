@@ -34,6 +34,7 @@ frappe.ui.form.on("BOM Creator", {
 		frm.page.sidebar.toggle(false);
 		frm.page.wrapper.css("--page-max-width", "100%");
 		frm.events.render_design_view(frm);
+		frm.events.set_output_quantity_formatter(frm);
 		frm.events.add_actions(frm);
 		frm.toggle_enable(
 			frm.meta.fields.filter((df) => df.allow_on_submit && !df.read_only).map((df) => df.fieldname),
@@ -47,6 +48,16 @@ frappe.ui.form.on("BOM Creator", {
 				"red"
 			);
 		}
+	},
+
+	set_output_quantity_formatter(frm) {
+		const format_float = frappe.form.get_formatter("Float");
+		frm.fields_dict.operations.grid.update_docfield_property(
+			"output_quantity",
+			"formatter",
+			(value, df, options, row) =>
+				row?.output_item ? format_float(flt(value) * flt(frm.doc.qty), df, options, row) : ""
+		);
 	},
 
 	toggle_operations(frm) {
@@ -104,6 +115,7 @@ frappe.ui.form.on("BOM Creator", {
 
 	qty(frm) {
 		frm.design_view?.render();
+		frm.refresh_field("operations");
 	},
 
 	formula_tolerance(frm) {
@@ -111,6 +123,7 @@ frappe.ui.form.on("BOM Creator", {
 	},
 
 	item_code(frm) {
+		if (frm.design_view?.is_process) frm.design_view.operations.update();
 		frm.design_view?.render();
 		if (frm.is_new()) frm.events.read_design_file(frm);
 	},
@@ -408,6 +421,13 @@ frappe.ui.form.on("BOM Creator Operation", {
 	yield_percentage: render_design,
 	time_in_mins: render_design,
 	sequence_id: render_design,
+});
+
+frappe.ui.form.on("BOM Creator Secondary Item", {
+	secondary_items_remove: render_design,
+	item_code: render_design,
+	qty: render_design,
+	process_loss_per: render_design,
 });
 
 function get_changes_table(title, rows) {

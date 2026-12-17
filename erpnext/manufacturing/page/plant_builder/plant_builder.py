@@ -29,7 +29,7 @@ def check_design(doc: str | dict) -> dict:
 		"weight_factors": formula.weight_factors,
 		"balance_qty": flt(flt(formula.balance_row.qty) * batch, 3) if formula.balance_row else None,
 		"outputs": {
-			cint(row.operation_id): flt(flt(row.output_quantity) * batch, 3) for row in formula.process_stages
+			cint(row.operation_id): flt(flt(row.output_quantity) * batch, 3) for row in formula.stages
 		},
 		"formula_weight": flt(formula.charged_weight * batch, 3) if formula.can_compute else 0,
 		"weight_losses": {

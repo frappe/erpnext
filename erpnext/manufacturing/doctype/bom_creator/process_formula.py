@@ -172,6 +172,7 @@ class ProcessFormula:
 
 	def apply(self):
 		self.set_sequence_ids()
+		self.set_finished_good_output()
 		self.set_material_uoms()
 		if not self.can_compute:
 			return
@@ -187,6 +188,15 @@ class ProcessFormula:
 				weight = flows[cint(stage.operation_id)][1]
 				stage.output_quantity = flt(self.get_stock_qty(output_item, weight), QTY_PRECISION)
 		self.packing_stage.output_quantity = 1
+
+	def set_finished_good_output(self):
+		"""The last operation makes the finished good, and no other operation does."""
+		for stage in self.stages:
+			if stage.output_item == self.design.item_code:
+				stage.output_item = None
+
+		if self.stages:
+			self.stages[-1].output_item = self.design.item_code
 
 	def set_sequence_ids(self):
 		if not any(cint(stage.sequence_id) for stage in self.stages):

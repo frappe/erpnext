@@ -28,6 +28,19 @@ class TestProcessDesign(ERPNextTestSuite):
 		self.assertEqual([row.sequence_id for row in design.operations], [1, 2, 3])
 		self.assertEqual(ProcessFormula(design).get_problems(), [])
 
+	def test_last_operation_makes_the_finished_good(self):
+		design = make_ketchup_design()
+		self.assertEqual(design.operations[-1].output_item, design.item_code)
+
+		design.operations[0].output_item = design.item_code
+		design.operations[-1].output_item = None
+		design.save()
+
+		self.assertEqual(
+			[row.output_item for row in design.operations],
+			[None, "_Test Cooked Ketchup Base", design.item_code],
+		)
+
 	def test_process_bom_carries_machines_warehouses_and_stage_inputs(self):
 		bom = frappe.get_doc("BOM", make_ketchup_bom(make_ketchup_design()))
 
@@ -244,7 +257,7 @@ class TestProcessDesign(ERPNextTestSuite):
 			"secondary_items",
 			{
 				"item_code": "_Test Tomato Skins",
-				"qty": 0.01,
+				"qty": 20,
 				"secondary_item_type": "By-Product",
 				"valuation_type": "% of Component Cost",
 				"cost_allocation_per": 5,

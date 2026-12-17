@@ -1,5 +1,3 @@
-import { num } from "./format";
-
 export const COMPONENT_COST = "% of Component Cost";
 
 export const SECONDARY_FIELDS = [
@@ -32,6 +30,3 @@ export function addSecondaryItem(rows, nodeId) {
 export function removeSecondaryItem(rows, row) {
 	rows.splice(rows.indexOf(row), 1);
 }
-
-export const scaleSecondaryItems = (rows, factor) =>
-	rows.map((row) => ({ ...row, qty: num(row.qty) * factor, cost: num(row.cost) * factor }));
