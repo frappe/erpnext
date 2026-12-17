@@ -44,6 +44,7 @@ export class DesignIsland {
 			readOnly: !this.view.is_editable(),
 			onChange: (rows) => this.set_rows(rows),
 			onUpdate: (values) => this.frm.set_value(values),
+			onOutputs: (outputs) => this.view.operations.set_outputs(outputs),
 		};
 	}
 
@@ -62,9 +63,7 @@ export class DesignIsland {
 	}
 
 	get_tables() {
-		return this.is_process
-			? ["materials", "secondary_items"]
-			: ["items", "operations", "secondary_items"];
+		return this.is_process ? ["materials"] : ["items", "operations", "secondary_items"];
 	}
 
 	get_rows(table) {
