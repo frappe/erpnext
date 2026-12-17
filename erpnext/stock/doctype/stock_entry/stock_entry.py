@@ -454,6 +454,8 @@ class StockEntry(StockController, SubcontractingInwardController):
 		validation.validate_serialized_batch()
 		self.calculate_rate_and_amount()
 		validate_putaway_capacity(self)
+		# validate() does not call super(), so the shared check runs here
+		self.validate_inventory_dimension_mandatory()
 		self.validate_closed_subcontracting_order()
 		super().validate_subcontracting_inward()
 
