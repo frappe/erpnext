@@ -4,10 +4,11 @@ from textwrap import dedent
 
 import frappe
 from frappe import _
+from frappe.core.doctype.communication.email import make
+from frappe.email.doctype.email_account.email_account import EmailAccount
 from frappe.model.document import Document
 from frappe.query_builder.functions import Sum
-from frappe.utils import cint, flt, get_email_address, nowdate, validate_phone_number
-from frappe.utils.background_jobs import enqueue
+from frappe.utils import cint, flt, get_email_address, nowdate, validate_email_address, validate_phone_number
 
 from erpnext import get_company_currency
 from erpnext.accounts.doctype.accounting_dimension.accounting_dimension import (
@@ -145,6 +146,9 @@ class PaymentRequest(Document):
 		swift_number: DF.ReadOnly | None
 		transaction_date: DF.Date | None
 	# end: auto-generated types
+
+	def onload(self):
+		self.set_onload("payment_email_sent", self.is_payment_email_sent())
 
 	def on_discard(self):
 		self.db_set("status", "Cancelled")
@@ -417,17 +421,53 @@ class PaymentRequest(Document):
 				# Legacy v1 phone payment - phone payments do not generate email/link
 				# communications as the payment is initiated directly via phone channel
 				self.request_phone_payment()
-				return
 			else:
 				# Legacy v1 URL payment
 				self.set_payment_request_url()
 
-			if not (self.mute_email or self.flags.mute_email):
-				self.send_email()
-				self.make_communication_entry()
+	def send_email_on_submit(self):
+		if (
+			self.payment_request_type != "Inward"
+			# a v1 phone gateway prompts the phone instead
+			or (self.get("payment_channel") == "Phone" and not _is_v2_gateway(self.payment_gateway))
+			or self.mute_email
+			or self.flags.mute_email
+		):
+			return
+
+		# an email problem must not stop the request, it can be sent again from the form
+		if problem := self.get_email_problem():
+			frappe.msgprint(
+				_("The payment email was not sent. {0}").format(problem),
+				title=_("Payment Email Not Sent"),
+				indicator="orange",
+			)
+			return
+
+		self.send_email()
+		self.make_communication_entry()
+
+	def refresh_bank_details(self):
+		# copied on save, so a Bank Account completed after submit would otherwise never reach the email
+		if self.bank_account and not self.get("payment_gateway"):
+			fields = ("bank", "bank_account_no", "iban", "branch_code")
+			details = frappe.db.get_value("Bank Account", self.bank_account, fields, as_dict=True)
+			details.swift_number = frappe.db.get_value("Bank", details.bank, "swift_number")
+			self.db_set(details)
+
+	def get_bank_details_problem(self) -> str | None:
+		if not self.bank_account:
+			return _("Select the company Bank Account the customer should pay into.")
+
+		if not (self.bank_account_no or self.iban):
+			return _("Set the Bank Account No or IBAN on Bank Account {0}.").format(
+				frappe.bold(self.bank_account)
+			)
 
 	def on_submit(self):
 		self.update_reference_advance_payment_status()
+		# sent once the request is saved, as mailing checks permission on the saved request
+		self.send_email_on_submit()
 
 	def _process_v2_gateway(self):
 		"""Process payment using the new PaymentController interface (v2 gateways)."""
@@ -612,6 +652,7 @@ class PaymentRequest(Document):
 		si.submit()
 
 	def payment_gateway_validation(self):
+		messages = frappe.get_message_log()
 		try:
 			controller = _get_payment_gateway_controller(self.payment_gateway)
 			if hasattr(controller, "on_payment_request_submission"):
@@ -624,6 +665,9 @@ class PaymentRequest(Document):
 				reference_doctype=self.doctype,
 				reference_name=self.name,
 			)
+			if not (self.mute_email or self.flags.mute_email):
+				# an error message here would hide the email warning shown on submit
+				frappe.local.message_log = messages
 			return False
 
 	def set_payment_request_url(self):
@@ -769,17 +813,49 @@ class PaymentRequest(Document):
 		):
 			frappe.throw(_("Payment Link couldn't be sent."))
 
+		self.refresh_bank_details()
+		if problem := self.get_email_problem():
+			frappe.throw(problem, title=_("Payment Email Not Sent"))
+
 		self.send_email()
 
+	def get_email_problem(self) -> str | None:
+		if not frappe.permissions.is_system_user() or not frappe.has_permission(self.doctype, "email", self):
+			return _("You don't have permission to email this Payment Request.")
+
+		if not EmailAccount.find_outgoing(match_by_doctype=self.doctype):
+			return _("No outgoing Email Account is set up.")
+
+		recipients = [email.strip() for email in (self.email_to or "").split(",") if email.strip()]
+		if not recipients or not all(validate_email_address(email) for email in recipients):
+			return _("{0} has an invalid email address.").format(frappe.bold(_("To")))
+
+		if self.get("payment_gateway"):
+			# a gateway that charges a saved mandate, or fails, gives no link
+			if not self.payment_url:
+				return _("The payment gateway gave no payment link.")
+		elif problem := self.get_bank_details_problem():
+			return problem
+
+		if not self.subject:
+			return _("The subject is empty.")
+
+		if not self.message:
+			return _("The message is empty.")
+
 	def send_email(self):
-		"""send email with payment link"""
-		email_args = {
-			"recipients": self.email_to,
-			"sender": None,
-			"subject": self.subject,
-			"message": self.get_message(),
-			"now": True,
-			"attachments": [
+		"""send email with payment link or bank details"""
+		# sent from the company's account and logged on this request, where its delivery status shows
+		email_account = EmailAccount.find_outgoing(match_by_doctype=self.doctype)
+		make(
+			doctype=self.doctype,
+			name=self.name,
+			sender=email_account.default_sender if email_account else None,
+			content=self.get_message(),
+			subject=self.subject,
+			recipients=self.email_to,
+			send_email=True,
+			attachments=[
 				frappe.attach_print(
 					self.reference_doctype,
 					self.reference_name,
@@ -787,18 +863,20 @@ class PaymentRequest(Document):
 					print_format=self.print_format,
 				)
 			],
-		}
-		job_id = f"send_payment_email::{self.name}"
-		enqueue(
-			method=frappe.sendmail,
-			queue="short",
-			timeout=300,
-			is_async=True,
-			job_id=job_id,
-			deduplicate=True,
-			enqueue_after_commit=True,
-			**email_args,
 		)
+
+	def is_payment_email_sent(self) -> bool:
+		delivery_statuses = frappe.get_all(
+			"Communication",
+			filters={
+				"reference_doctype": self.doctype,
+				"reference_name": self.name,
+				"communication_medium": "Email",
+				"sent_or_received": "Sent",
+			},
+			pluck="delivery_status",
+		)
+		return any(status not in ("Error", "Expired") for status in delivery_statuses)
 
 	def get_message(self):
 		"""return message with payment gateway link or bank details"""
@@ -1075,7 +1153,8 @@ def make_payment_request(**args):
 				"party_account_currency": party_account_currency,
 				"grand_total": grand_total,
 				"mode_of_payment": args.mode_of_payment,
-				"email_to": args.recipient_id or get_email_address(ref_doc.owner),
+				# left empty rather than emailing the staff member who made the document
+				"email_to": args.recipient_id or ref_doc.get("contact_email"),
 				"subject": _("Payment Request for {0}").format(args.dn),
 				"message": gateway_account.get("message")
 				or get_default_message(gateway_account.get("parent")),

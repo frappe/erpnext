@@ -26,6 +26,7 @@ from erpnext.accounts.doctype.loyalty_program.loyalty_program import get_loyalty
 from erpnext.accounts.doctype.payment_entry.payment_entry import get_payment_entry
 from erpnext.accounts.doctype.payment_entry.test_payment_entry import create_payment_terms_template
 from erpnext.accounts.doctype.payment_request.payment_request import (
+	PaymentRequest,
 	get_default_message,
 	get_payment_account,
 	get_request_bank_account,
@@ -101,6 +102,10 @@ payment_gateways = [
 ]
 
 
+@patch(
+	"erpnext.accounts.doctype.payment_request.payment_request.PaymentRequest.get_email_problem",
+	new=MagicMock(return_value=None),
+)
 @patch(
 	"erpnext.accounts.doctype.payment_request.payment_request.PaymentRequest.send_email",
 	new=SEND_EMAIL_MOCK,
@@ -278,6 +283,34 @@ class TestPaymentRequest(ERPNextTestSuite):
 		)
 		pr = make_payment_request(**args, recipient_id="0712345678")
 		self.assertEqual(pr.phone_number, "0712345678")
+
+	def test_failed_gateway_shows_one_warning(self):
+		def fail(payment_gateway):
+			frappe.throw("Settings not found")
+
+		self._get_payment_gateway_controller.side_effect = fail
+		self.addCleanup(setattr, self._get_payment_gateway_controller, "side_effect", None)
+
+		# with the email muted, the error is the only sign that there is no link
+		for mute_email, shown in ((False, "The payment email was not sent"), (True, "Settings not found")):
+			frappe.clear_messages()
+			with patch.object(PaymentRequest, "get_email_problem", return_value="No payment link"):
+				pr = make_payment_request(
+					dt="Sales Order",
+					dn=make_sales_order(currency="USD").name,
+					recipient_id="saurabh@erpnext.com",
+					payment_gateway="_Test Gateway",
+					payment_account="_Test Bank USD - _TC",
+					mute_email=mute_email,
+					submit_doc=True,
+					return_doc=True,
+				)
+			self.assertEqual(pr.status, "Requested")
+			self.assertFalse(pr.payment_url)
+
+			messages = [message.message for message in frappe.get_message_log()]
+			self.assertEqual(len(messages), 1, messages)
+			self.assertIn(shown, messages[0])
 
 	def test_payment_entry_against_purchase_invoice(self):
 		si_usd = make_purchase_invoice(
@@ -1588,7 +1621,7 @@ class TestPaymentRequest(ERPNextTestSuite):
 		pr = frappe.get_doc("Payment Request", {"reference_name": so.name})
 		self.assertEqual(pr.docstatus, 1)
 		self.assertEqual(pr.grand_total, so.grand_total)
-		self.assertEqual(pr.email_to, frappe.utils.get_email_address(so.owner))
+		self.assertEqual(pr.email_to, so.contact_email)
 		self.assertEqual(pr.party, so.customer)
 		self.assertTrue(pr.make_sales_invoice)
 		self.assertEqual(
@@ -1697,6 +1730,7 @@ class TestPaymentRequest(ERPNextTestSuite):
 			bank_account=get_company_bank_account(),
 			return_doc=1,
 		)
+		pr.email_to = "customer@example.com"
 
 		# these are custom fields of the payments app
 		for fieldname in (
@@ -1710,7 +1744,9 @@ class TestPaymentRequest(ERPNextTestSuite):
 
 		pr.validate()
 		pr.before_submit()
-		self.send_email.assert_not_called()
+		pr.send_email_on_submit()
+		# without a gateway the customer is emailed the bank details
+		self.send_email.assert_called_once()
 		self.assertTrue(pr.get_message())
 
 		with patch(
@@ -2079,15 +2115,23 @@ class TestPaymentRequest(ERPNextTestSuite):
 			submit_doc=1,
 		)
 
-	def test_payment_request_emails_reference_owner(self):
+	def test_payment_request_never_emails_reference_owner(self):
 		from frappe.core.doctype.user.test_user import test_user
 
 		with test_user(roles=["Accounts User"], generated_id=True) as user:
 			si = create_sales_invoice(qty=1, rate=1000)
 			si.db_set("owner", user.name)
-			pr = make_payment_request(dt="Sales Invoice", dn=si.name, mute_email=1, return_doc=1)
+			pr = make_payment_request(
+				dt="Sales Invoice", dn=si.name, payment_gateway="_Test Gateway", mute_email=1, return_doc=1
+			)
+			self.assertFalse(pr.email_to)
 
-			self.assertEqual(pr.email_to, user.email)
+			si = create_sales_invoice(qty=1, rate=1000)
+			si.db_set({"owner": user.name, "contact_email": "customer@example.com"})
+			pr = make_payment_request(
+				dt="Sales Invoice", dn=si.name, payment_gateway="_Test Gateway", mute_email=1, return_doc=1
+			)
+			self.assertEqual(pr.email_to, "customer@example.com")
 
 
 def make_shopping_cart_order(customer, rate=1000):
@@ -2133,6 +2177,10 @@ def get_payment_schedules_json(doc):
 	)
 
 
+@patch(
+	"erpnext.accounts.doctype.payment_request.payment_request.PaymentRequest.get_email_problem",
+	new=MagicMock(return_value=None),
+)
 class TestPaymentRequestV2Gateway(ERPNextTestSuite):
 	"""Tests for PaymentController v2 gateway integration."""
 
@@ -3301,6 +3349,59 @@ class TestPaymentRequestBankRoute(ERPNextTestSuite):
 		SEND_EMAIL_MOCK.reset_mock()
 		self.send_email = SEND_EMAIL_MOCK
 
+	def test_bank_route_email_problem_only_warns(self):
+		so = make_sales_order(currency="INR")
+
+		# an email problem leaves the request submitted and unsent, and resending says why
+		with patch(FIND_OUTGOING_EMAIL_ACCOUNT, return_value=None):
+			pr = make_bank_route_request(so)
+			pr.submit()
+			self.assertEqual(pr.status, "Requested")
+			self.send_email.assert_not_called()
+			self.assertRaisesRegex(
+				frappe.ValidationError, "No outgoing Email Account", pr.resend_payment_email
+			)
+
+		with patch(FIND_OUTGOING_EMAIL_ACCOUNT, return_value=MagicMock()):
+			pr.resend_payment_email()
+			self.send_email.assert_called_once()
+			pr.cancel()
+			self.send_email.reset_mock()
+
+			# missing bank or email details are just another email problem
+			for details in (
+				{"bank_account": get_company_bank_account(bank_account_no="")},
+				{"email_to": ""},
+				{"email_to": "customer@example.com, not-an-email"},
+			):
+				pr = make_bank_route_request(so, **details)
+				pr.submit()
+				self.assertEqual(pr.status, "Requested")
+				self.send_email.assert_not_called()
+				pr.cancel()
+
+			# completing the Bank Account after submit is enough to send it
+			bank_account = get_company_bank_account(bank_account_no="")
+			pr = make_bank_route_request(so, bank_account=bank_account)
+			pr.submit()
+			frappe.db.set_value("Bank Account", bank_account, "bank_account_no", "000123456789")
+			bank = frappe.db.get_value("Bank Account", bank_account, "bank")
+			frappe.db.set_value("Bank", bank, "swift_number", "TESTSWIFT")
+			pr.resend_payment_email()
+			self.send_email.assert_called_once()
+			self.assertIn("000123456789", pr.get_message())
+			self.assertIn("TESTSWIFT", pr.get_message())
+
+			# nor is a gateway request emailed without its link
+			pr.update({"payment_gateway": "_Test Gateway", "payment_url": None})
+			self.assertIn("no payment link", pr.get_email_problem())
+			pr.reload()
+			pr.cancel()
+
+			# nor can a request be submitted without saying where to pay
+			pr = make_bank_route_request(so, bank_account="")
+			self.assertRaisesRegex(frappe.ValidationError, "Bank Account the customer pays into", pr.submit)
+
 	def test_bank_account_belongs_to_the_side_being_paid(self):
 		so = make_sales_order(currency="INR")
 		self.assertRaisesRegex(
@@ -3365,6 +3466,11 @@ class TestPaymentRequestBankRoute(ERPNextTestSuite):
 		pr.payment_url = PAYMENT_URL
 		self.assertIn(f'href="{PAYMENT_URL}"', pr.get_message())
 		pr.reload()
+
+
+FIND_OUTGOING_EMAIL_ACCOUNT = (
+	"erpnext.accounts.doctype.payment_request.payment_request.EmailAccount.find_outgoing"
+)
 
 
 def make_bank_route_request(ref_doc, bank_account=None, **fields):
