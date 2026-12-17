@@ -149,6 +149,7 @@ class Opportunity(TransactionBase, CRMNote):
 		self.validate_status()
 		self.set_lost_on()
 		self.set_exchange_rate()
+		self.set_note_authors()
 
 		if not self.title:
 			self.title = self.customer_name

@@ -47,6 +47,7 @@ class Prospect(CRMNote):
 
 	def validate(self):
 		self.validate_leads()
+		self.set_note_authors()
 
 	def validate_leads(self):
 		leads = [row.lead for row in self.leads]
