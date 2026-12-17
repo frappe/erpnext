@@ -51,7 +51,7 @@ frappe.ui.form.on("Inventory Dimension", {
 				"fetch_from_parent",
 				"type_of_transaction",
 				"condition",
-				"mandatory_depends_on",
+				"mandatory_depends_on_backend",
 				"validate_negative_stock",
 			];
 

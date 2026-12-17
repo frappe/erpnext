@@ -16,6 +16,7 @@ from erpnext.stock.doctype.inventory_dimension.inventory_dimension import (
 	DoNotChangeError,
 	delete_dimension,
 	get_evaluated_inventory_dimension,
+	get_mandatory_dimension_fields,
 	get_parent_fields,
 )
 from erpnext.stock.doctype.item.test_item import create_item, make_item
@@ -308,16 +309,41 @@ class TestInventoryDimension(ERPNextTestSuite):
 		doc.reqd = 1
 		doc.save()
 
-		self.assertTrue(
+		# Mandatory enforcement is now done server-side, so the custom field must NOT be `reqd`.
+		self.assertFalse(
 			frappe.db.get_value(
-				"Custom Field", {"fieldname": "pallet_75", "dt": "Delivery Note Item", "reqd": 1}, "name"
+				"Custom Field", {"fieldname": "pallet_75", "dt": "Delivery Note Item"}, "reqd"
 			)
 		)
+
+		item_code = "Test Mandatory Dimension Item"
+		create_item(item_code)
+		warehouse = create_warehouse("Mandatory Dimension Warehouse")
+
+		dn_doc = create_delivery_note(item_code=item_code, qty=5, warehouse=warehouse, do_not_save=True)
+
+		# Dimension value missing -> server-side validation should block the document.
+		self.assertRaises(frappe.ValidationError, dn_doc.save)
+
+		draft = create_delivery_note(item_code=item_code, qty=5, warehouse=warehouse, do_not_save=True)
+		draft.flags.ignore_mandatory = True
+		draft.save()
+		self.assertRaisesRegex(
+			frappe.ValidationError, "is mandatory for the Inventory Dimension", draft.submit
+		)
+
+		if not frappe.db.exists("Pallet", "Pallet 75 Value"):
+			frappe.get_doc({"doctype": "Pallet", "pallet_name": "Pallet 75 Value"}).insert(
+				ignore_permissions=True
+			)
+
+		dn_doc.items[0].pallet_75 = "Pallet 75 Value"
+		dn_doc.save()
 
 		doc.reqd = 0
 		doc.save()
 
-	def test_new_mandatory_dimension_keeps_document_field_mandatory(self):
+	def test_new_mandatory_dimension_leaves_fields_optional(self):
 		doc = create_inventory_dimension(
 			reference_document="Pallet",
 			dimension_name="Pallet Mandatory New",
@@ -335,8 +361,9 @@ class TestInventoryDimension(ERPNextTestSuite):
 		custom_fields = create_custom_fields.call_args[0][0]
 		document_field = custom_fields["Delivery Note Item"][1]
 		ledger_field = custom_fields["Stock Ledger Entry"][0]
-		self.assertEqual((document_field["fieldname"], document_field["reqd"]), ("pallet_mandatory_new", 1))
-		self.assertEqual(ledger_field["reqd"], 0)
+		self.assertEqual(document_field["fieldname"], "pallet_mandatory_new")
+		self.assertFalse(document_field.get("reqd") or document_field.get("mandatory_depends_on"))
+		self.assertFalse(ledger_field.get("reqd") or ledger_field.get("mandatory_depends_on"))
 
 	def test_dimension_condition_limits_rows(self):
 		dimension = frappe._dict(name="Pallet", condition="doc.qty > 100", type_of_transaction="Both")
@@ -372,25 +399,54 @@ class TestInventoryDimension(ERPNextTestSuite):
 			frappe.db.get_value("Stock Entry", stock_entry.name, "remarks"), "Changed by condition"
 		)
 
-	def test_check_mandatory_depends_on_dimensions(self):
+	def test_check_mandatory_depends_on_backend(self):
 		doc = create_inventory_dimension(
 			reference_document="Pallet",
 			type_of_transaction="Outward",
-			dimension_name="Pallet",
+			dimension_name="Pallet Backend",
 			apply_to_all_doctypes=0,
-			document_type="Stock Entry Detail",
+			document_type="Delivery Note Item",
 		)
 
-		doc.mandatory_depends_on = "t_warehouse"
+		doc.reqd = 0
+		doc.mandatory_depends_on_backend = "doc.qty > 0"
 		doc.save()
 
-		self.assertTrue(
+		# The condition is enforced server-side, the custom field must not carry field-level `reqd`.
+		self.assertFalse(
 			frappe.db.get_value(
-				"Custom Field",
-				{"fieldname": "pallet", "dt": "Stock Entry Detail", "mandatory_depends_on": "t_warehouse"},
-				"name",
+				"Custom Field", {"fieldname": "pallet_backend", "dt": "Delivery Note Item"}, "reqd"
 			)
 		)
+
+		item_code = "Test Backend Dimension Item"
+		create_item(item_code)
+		warehouse = create_warehouse("Backend Dimension Warehouse")
+
+		dn_doc = create_delivery_note(item_code=item_code, qty=5, warehouse=warehouse, do_not_save=True)
+
+		# qty > 0 -> backend condition is met, so the dimension is mandatory and blocks the save.
+		self.assertRaises(frappe.ValidationError, dn_doc.save)
+
+		if not frappe.db.exists("Pallet", "Pallet Backend Value"):
+			frappe.get_doc({"doctype": "Pallet", "pallet_name": "Pallet Backend Value"}).insert(
+				ignore_permissions=True
+			)
+
+		dn_doc.items[0].pallet_backend = "Pallet Backend Value"
+		dn_doc.save()
+
+		# Reset so the always-true condition does not make the dimension mandatory for
+		# subsequent Delivery Note tests sharing the same test database.
+		doc.mandatory_depends_on_backend = ""
+		doc.save()
+
+	def test_backend_condition_keeps_the_source_field_gate(self):
+		dimension = frappe._dict(
+			source_fieldname="pallet", reqd=0, mandatory_depends_on_backend="doc.qty > 0"
+		)
+		fields = dict(get_mandatory_dimension_fields("Stock Entry Detail", dimension))
+		self.assertEqual(fields["pallet"], "(doc.s_warehouse) and (doc.qty > 0)")
 
 	def test_for_purchase_sales_and_stock_transaction(self):
 		from erpnext.controllers.sales_and_purchase_return import make_return_doc
