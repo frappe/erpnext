@@ -4,12 +4,12 @@
 from unittest.mock import patch
 
 import frappe
+from frappe.tests.utils import FrappeTestCase
 
 from erpnext.accounts.dashboard_chart_source.account_balance_timeline.account_balance_timeline import get
-from erpnext.tests.utils import ERPNextTestSuite
 
 
-class TestAccountBalanceTimeline(ERPNextTestSuite):
+class TestAccountBalanceTimeline(FrappeTestCase):
 	def get_points(self, timespan, time_interval):
 		filters = {"company": "_Test Company", "account": "Debtors - _TC"}
 		chart = {
