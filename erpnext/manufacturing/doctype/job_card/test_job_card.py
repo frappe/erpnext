@@ -194,6 +194,32 @@ class TestJobCard(FrappeTestCase):
 		jc2.save()
 		self.assertTrue(jc2.name)
 
+	def test_time_log_that_crosses_a_log_of_another_job_card_is_an_overlap(self):
+		workstation = make_workstation(workstation_name=random_string(5)).name
+		jc1 = frappe.get_last_doc("Job Card", {"work_order": self.work_order.name})
+		jc1.workstation = workstation
+		jc1.append("time_logs", {"from_time": "2021-02-01 10:00:00", "to_time": "2021-02-01 12:00:00"})
+		jc1.save()
+
+		wo2 = make_wo_order_test_record(item="_Test FG Item 2", qty=2)
+
+		def log_on_second_card(from_time, to_time):
+			jc2 = frappe.get_last_doc("Job Card", {"work_order": wo2.name})
+			jc2.workstation = workstation
+			jc2.append("time_logs", {"from_time": from_time, "to_time": to_time})
+			jc2.save()
+
+		for from_time, to_time in [
+			("2021-02-01 09:00:00", "2021-02-01 11:00:00"),
+			("2021-02-01 11:00:00", "2021-02-01 13:00:00"),
+			("2021-02-01 09:00:00", "2021-02-01 13:00:00"),
+			("2021-02-01 10:30:00", "2021-02-01 11:30:00"),
+			("2021-02-01 10:00:00", "2021-02-01 12:00:00"),
+		]:
+			self.assertRaises(OverlapError, log_on_second_card, from_time, to_time)
+
+		log_on_second_card("2021-02-01 12:00:00", "2021-02-01 13:00:00")
+
 	def test_job_card_multiple_materials_transfer(self):
 		"Test transferring RMs separately against Job Card with multiple RMs."
 		self.transfer_material_against = "Job Card"
