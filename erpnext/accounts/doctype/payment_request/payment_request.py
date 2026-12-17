@@ -21,6 +21,7 @@ from erpnext.accounts.doctype.bank_account.bank_account import (
 from erpnext.accounts.doctype.mode_of_payment.mode_of_payment import validate_enabled_mode_of_payment
 from erpnext.accounts.doctype.payment_entry.payment_entry import (
 	get_payment_entry,
+	get_reference_as_per_payment_terms,
 )
 from erpnext.accounts.doctype.subscription_plan.subscription_plan import get_plan_rate
 from erpnext.accounts.party import find_party_account, get_party_account
@@ -776,6 +777,7 @@ class PaymentRequest(Document):
 			# get_payment_entry sets the party's default Bank Account, not the one the request names
 			payment_entry.party_bank_account = self.bank_account
 
+		self.set_requested_terms(payment_entry, ref_doc)
 		payment_entry.set_missing_ref_details(force=True)
 
 		payment_entry.update(
@@ -958,6 +960,23 @@ class PaymentRequest(Document):
 			ref_doc = frappe.get_doc(self.reference_doctype, self.reference_name)
 			ref_doc.set_advance_payment_status()
 
+	def set_requested_terms(self, payment_entry, ref_doc):
+		if not self.payment_reference or not has_distinct_payment_terms(ref_doc):
+			return
+
+		allocated_amount = sum(flt(row.allocated_amount) for row in payment_entry.references)
+		references = split_by_payment_terms(
+			{
+				"reference_doctype": self.reference_doctype,
+				"reference_name": self.reference_name,
+				"allocated_amount": allocated_amount,
+			},
+			get_unpaid_terms(ref_doc, payment_entry.party_account_currency),
+			{row.payment_term for row in self.payment_reference},
+		)
+		if is_fully_allocated(references, allocated_amount):
+			payment_entry.set("references", references)
+
 	def _allocate_payment_request_to_pe_references(self, references):
 		"""
 		Allocate the Payment Request to the Payment Entry references based on\n
@@ -1049,60 +1068,26 @@ def make_payment_request(**args):
 			title=_("Payment Not Available"),
 		)
 
-	# Schedule-based PRs are allowed only if no Payment Entry exists for this document.
-	# Any existing Payment Entry forces legacy (amount-based) flow.
 	selected_payment_schedules = (
 		get_selected_payment_schedules(ref_doc, frappe.parse_json(args.get("schedules")))
 		if args.get("schedules")
 		else []
 	)
 
-	# Backend guard:
-	# If any Payment Entry exists, schedule-based PRs are not allowed.
-	if selected_payment_schedules and get_existing_payment_entry(ref_doc.name):
+	if selected_payment_schedules and is_paid_outside_schedule(ref_doc):
 		frappe.throw(
 			_(
-				"Payment Schedule based Payment Requests cannot be created because a Payment Entry already exists for this document."
+				"Payment Schedule based Payment Requests cannot be created because a Payment Entry without payment terms already exists for this document."
 			)
 		)
 
-	has_payment_entry = bool(get_existing_payment_entry(ref_doc.name))
-
 	payment_reference = []
-
 	if selected_payment_schedules:
-		existing_payment_references = get_existing_payment_references(ref_doc.name)
-
-		if existing_payment_references:
-			existing_ids = {r["payment_schedule"] for r in existing_payment_references}
-			selected_ids = {r["name"] for r in selected_payment_schedules}
-			duplicate_ids = existing_ids & selected_ids
-
-			if duplicate_ids:
-				duplicate_schedules = []
-				for row in selected_payment_schedules:
-					if row["name"] in duplicate_ids:
-						existing_ref = next(
-							(r for r in existing_payment_references if r["payment_schedule"] == row["name"]),
-							{},
-						)
-						existing_pr = existing_ref.get("parent")
-						duplicate_schedules.append(
-							f"Payment Term: {row.get('payment_term')}, "
-							f"Due Date: {row.get('due_date')}, "
-							f"Amount: {row.get('payment_amount')} "
-							f"(already requested in PR {existing_pr})"
-						)
-				frappe.throw(
-					_("The following payment schedule(s) already exist:\n{0}").format(
-						"\n".join(duplicate_schedules)
-					)
-				)
-
+		validate_schedules_not_requested(ref_doc, selected_payment_schedules)
 		payment_reference = set_payment_references(selected_payment_schedules)
 
 	# Determine grand_total
-	if selected_payment_schedules and not has_payment_entry:
+	if selected_payment_schedules:
 		grand_total = sum(row.get("payment_amount") for row in selected_payment_schedules)
 	else:
 		grand_total = get_amount(ref_doc, gateway_account.get("payment_account"))
@@ -1410,32 +1395,74 @@ def get_selected_payment_schedules(ref_doc, selected: list) -> list[dict]:
 					frappe.bold(name), _(ref_doc.doctype), frappe.bold(ref_doc.name)
 				)
 			)
-		rows[name] = {**schedules[name].as_dict(), "currency": ref_doc.get("currency")}
+		if flt(schedules[name].outstanding) <= 0:
+			frappe.throw(
+				_("Row #{0} of the Payment Schedule in {1} {2} is already paid").format(
+					schedules[name].idx, _(ref_doc.doctype), frappe.bold(ref_doc.name)
+				)
+			)
+		rows[name] = {
+			**schedules[name].as_dict(),
+			"payment_amount": schedules[name].outstanding,
+			"currency": ref_doc.get("currency"),
+		}
 
 	return list(rows.values())
 
 
-def set_payment_references(payment_schedules):
-	payment_schedules = frappe.parse_json(payment_schedules) if payment_schedules else []
-	payment_reference = []
-
-	for row in payment_schedules:
-		payment_reference.append(
-			{
-				"payment_term": row.get("payment_term"),
-				"payment_schedule": row.get("name"),
-				"description": row.get("description"),
-				"due_date": row.get("due_date"),
-				"amount": row.get("payment_amount"),
-				"currency": row.get("currency"),
-			}
+def validate_schedules_not_requested(ref_doc, payment_schedules: list[dict]):
+	requested_in = {row.payment_schedule: row.parent for row in get_existing_payment_references(ref_doc.name)}
+	duplicate_schedules = [
+		f"Payment Term: {row.get('payment_term')}, "
+		f"Due Date: {row.get('due_date')}, "
+		f"Amount: {row.get('payment_amount')} "
+		f"(already requested in PR {requested_in[row['name']]})"
+		for row in payment_schedules
+		if row["name"] in requested_in
+	]
+	if duplicate_schedules:
+		frappe.throw(
+			_("The following payment schedule(s) already exist:\n{0}").format("\n".join(duplicate_schedules))
 		)
 
-	return payment_reference
+
+def set_payment_references(payment_schedules: list[dict]) -> list[dict]:
+	return [
+		{
+			"payment_term": row.get("payment_term"),
+			"payment_schedule": row.get("name"),
+			"description": row.get("description"),
+			"due_date": row.get("due_date"),
+			"amount": row.get("payment_amount"),
+			"currency": row.get("currency"),
+		}
+		for row in payment_schedules
+	]
 
 
 def get_existing_payment_entry(ref_docname: str) -> str | None:
 	return frappe.db.exists("Payment Entry Reference", {"reference_name": ref_docname, "docstatus": ["<", 2]})
+
+
+# a payment without a term lowers what is owed but not the schedule, so its terms can't be relied on
+def is_paid_outside_schedule(ref_doc) -> bool:
+	if not get_existing_payment_entry(ref_doc.name):
+		return False
+
+	# these are in the party account currency, the schedule is in the document's
+	rate = 1
+	if ref_doc.get("party_account_currency") and ref_doc.party_account_currency != ref_doc.currency:
+		rate = flt(ref_doc.conversion_rate) or 1
+
+	if ref_doc.meta.has_field("outstanding_amount"):
+		unpaid = flt(ref_doc.outstanding_amount) / rate
+	else:
+		unpaid = flt(ref_doc.rounded_total or ref_doc.grand_total) - flt(ref_doc.advance_paid) / rate
+
+	scheduled = sum(flt(term.outstanding) for term in ref_doc.payment_schedule)
+	# each term is rounded on its own
+	tolerance = len(ref_doc.payment_schedule) / 10 ** ref_doc.precision("grand_total")
+	return abs(scheduled - unpaid) > tolerance
 
 
 def get_amount(ref_doc, payment_account=None):
@@ -1610,6 +1637,50 @@ def make_payment_entry(docname: str):
 	doc = frappe.get_doc("Payment Request", docname)
 	doc.check_permission("read")
 	return doc.create_payment_entry(submit=False).as_dict()
+
+
+# a Payment Entry updates the schedule by the name of the term
+def has_distinct_payment_terms(ref_doc) -> bool:
+	terms = [row.payment_term for row in ref_doc.get("payment_schedule") or []]
+	return bool(terms) and all(terms) and len(set(terms)) == len(terms)
+
+
+def get_unpaid_terms(ref_doc, party_account_currency: str) -> list[frappe._dict]:
+	terms = get_reference_as_per_payment_terms(
+		ref_doc.payment_schedule, ref_doc.doctype, ref_doc.name, ref_doc, 0, 0, party_account_currency
+	)
+	return [frappe._dict(term) for term in terms]
+
+
+# the requested terms are paid first, anything left goes to the other terms in order
+def split_by_payment_terms(reference: dict, unpaid_terms: list, requested_terms: set) -> list[dict]:
+	precision = frappe.get_precision("Payment Entry Reference", "allocated_amount")
+	remaining = flt(reference["allocated_amount"], precision)
+	references = []
+
+	for term in sorted(unpaid_terms, key=lambda term: term.payment_term not in requested_terms):
+		allocated_amount = min(flt(term.payment_term_outstanding, precision), remaining)
+		if allocated_amount <= 0:
+			continue
+
+		references.append(
+			{
+				**reference,
+				"payment_term": term.payment_term,
+				"payment_term_outstanding": term.payment_term_outstanding,
+				"allocated_amount": allocated_amount,
+			}
+		)
+		# the next request on this document can only use what is left of the term
+		term.payment_term_outstanding = flt(term.payment_term_outstanding - allocated_amount, precision)
+		remaining = flt(remaining - allocated_amount, precision)
+
+	return references
+
+
+def is_fully_allocated(references: list[dict], amount: float) -> bool:
+	precision = frappe.get_precision("Payment Entry Reference", "allocated_amount")
+	return not flt(amount - sum(row["allocated_amount"] for row in references), precision)
 
 
 def get_requested_amount_in_party_account_currency(doc) -> float:
@@ -1923,16 +1994,21 @@ def get_available_payment_schedules(reference_doctype: str, reference_name: str)
 	ref_doc = frappe.get_doc(reference_doctype, reference_name)
 	ref_doc.check_permission()
 
-	if not hasattr(ref_doc, "payment_schedule") or not ref_doc.payment_schedule:
+	# a single row is the whole document, there is nothing to choose
+	if len(ref_doc.get("payment_schedule") or []) < 2:
 		return []
 
-	if get_existing_payment_entry(reference_name):
+	if is_paid_outside_schedule(ref_doc):
 		return []
 
 	existing_refs = get_existing_payment_references(reference_name)
 	existing_ids = {r["payment_schedule"] for r in existing_refs if r.get("payment_schedule")}
 
-	return [r for r in ref_doc.payment_schedule if r.name not in existing_ids]
+	return [
+		{**r.as_dict(), "payment_amount": r.outstanding}
+		for r in ref_doc.payment_schedule
+		if r.name not in existing_ids and flt(r.outstanding) > 0
+	]
 
 
 def get_existing_payment_references(reference_name):
@@ -1943,13 +2019,7 @@ def get_existing_payment_references(reference_name):
 		frappe.qb.from_(PR)
 		.join(PRF)
 		.on(PR.name == PRF.parent)
-		.select(
-			PRF.payment_term,
-			PRF.due_date,
-			PRF.amount.as_("payment_amount"),
-			PRF.payment_schedule,
-			PRF.parent,
-		)
+		.select(PRF.payment_schedule, PRF.parent)
 		.where(PR.reference_name == reference_name)
 		.where(PR.docstatus < 2)
 		.where(
