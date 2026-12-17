@@ -6728,10 +6728,10 @@ class TestDeliveryNote(ERPNextTestSuite):
 		for name in returns[1:]:
 			self.assertEqual(before[name][:2], (0, "Return"))
 
-		# Allow shared settlement reads plus one document load (parent and six child
-		# tables) and two billing queries per return.
+		# Allow shared settlement reads plus, per return, one load of the parent and its
+		# items and two billing queries. The status rules must not load other child tables.
 		with (
-			IntegrationTestCase.assertQueryCount(self, 10 + 9 * len(returns)),
+			IntegrationTestCase.assertQueryCount(self, 10 + 4 * len(returns)),
 			IntegrationTestCase.assertQueryCount(self, 0, query_type=("update",)),
 		):
 			update_billing_percentage_of_returns(set(deliveries), already_updated=set())
