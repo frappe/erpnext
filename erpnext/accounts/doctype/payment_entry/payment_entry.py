@@ -3103,13 +3103,19 @@ def get_reference_details(
 		if reverse_payment_details := frappe.db.get_all(
 			"Payment Entry",
 			filters={"name": reference_name},
-			fields=["payment_type", "party_type"],
+			fields=["payment_type", "party_type", "source_exchange_rate", "target_exchange_rate"],
 		)[0]:
 			payment_type = reverse_payment_details.payment_type
 			account_type = frappe.db.get_value(
 				"Party Type", reverse_payment_details.party_type, "account_type"
 			)
-		exchange_rate = 1
+			# rate of the party account side of the reverse payment
+			exchange_rate = (
+				reverse_payment_details.source_exchange_rate
+				if payment_type == "Receive"
+				else reverse_payment_details.target_exchange_rate
+			)
+		exchange_rate = exchange_rate or 1
 
 	elif reference_doctype != "Journal Entry":
 		if not total_amount:
