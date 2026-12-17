@@ -59,14 +59,50 @@ class TaxService:
 		if doc.flags.dont_auto_add_taxes:
 			return
 
-		if frappe.get_single_value(
+		if doc.meta.get_field("taxes_and_charges") and frappe.get_single_value(
 			"Accounts Settings", "add_taxes_from_taxes_and_charges_template"
-		) and hasattr(doc, "taxes_and_charges"):
-			if tax_master_doctype := doc.meta.get_field("taxes_and_charges").options:
-				self.append_taxes_from_master(tax_master_doctype)
+		):
+			if self.needs_default_taxes():
+				if doc.get("is_return"):
+					self.append_taxes_from_returned_document()
+					if doc.get("taxes"):
+						return
+				else:
+					doc.taxes_and_charges = frappe.db.get_value(
+						doc.meta.get_options("taxes_and_charges"), {"is_default": 1, "company": doc.company}
+					)
+			self.append_taxes_from_master()
 
 		if frappe.get_single_value("Accounts Settings", "add_taxes_from_item_tax_template"):
 			self.append_taxes_from_item_tax_template()
+
+	def needs_default_taxes(self) -> bool:
+		"""Whether the document is new and says nothing about its taxes."""
+		doc = self.doc
+		return (
+			doc.is_new()
+			and doc.get("taxes_and_charges") is None  # an empty string means no taxes, on purpose
+			and not (doc.get("__onload") or {}).get("load_after_mapping")  # mapped from another document
+			and not doc.get("amended_from")
+			and not doc.get("auto_repeat")  # repeats a document as it is
+			and doc.get("is_opening") != "Yes"  # the opening amount already includes tax
+			and doc.get("order_type") != "Shopping Cart"  # the cart sets its own taxes on every change
+			and not frappe.flags.in_import  # a blank cell cannot be told from "no taxes"
+		)
+
+	def append_taxes_from_returned_document(self) -> None:
+		"""Add the tax rows that a return mapped from the same document has."""
+		from frappe.model.mapper import map_child_doc
+
+		from erpnext.controllers.sales_and_purchase_return import negate_actual_taxes
+
+		doc = self.doc
+		if not doc.get("return_against"):
+			return
+
+		for tax in frappe.get_doc(doc.doctype, doc.return_against).taxes:
+			map_child_doc(tax, doc, {"doctype": tax.doctype})
+		negate_actual_taxes(doc)
 
 	def append_taxes_from_master(self, tax_master_doctype=None) -> None:
 		doc = self.doc
