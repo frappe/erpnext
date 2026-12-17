@@ -47,9 +47,9 @@ def update_address_template(country, html, is_default=0):
 		return
 
 	if frappe.db.exists("Address Template", country):
-		frappe.db.set_value("Address Template", country, "template", html)
-		frappe.db.set_value("Address Template", country, "is_default", is_default)
+		template = frappe.get_doc("Address Template", country)
 	else:
-		frappe.get_doc(
-			doctype="Address Template", country=country, is_default=is_default, template=html
-		).insert()
+		template = frappe.new_doc("Address Template")
+
+	template.update({"country": country, "template": html, "is_default": is_default})
+	template.save()
