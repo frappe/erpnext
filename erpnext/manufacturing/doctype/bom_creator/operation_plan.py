@@ -356,6 +356,9 @@ class OperationPlan(BOMPlan):
 		for row in list(self.design.materials):
 			self.remap_row(row, ("bom_node_id", "part_node_id"), new_node_ids, "materials")
 
+		for row in list(self.design.secondary_items):
+			self.remap_row(row, ("bom_node_id",), new_node_ids, "secondary_items")
+
 		operation_ids = {cint(row.operation_id) for row in self.design.operations}
 		for row in list(self.design.materials):
 			if cint(row.from_operation_id) and cint(row.from_operation_id) not in operation_ids:
@@ -363,7 +366,7 @@ class OperationPlan(BOMPlan):
 			elif cint(row.operation_id) not in operation_ids:
 				row.operation_id = 0
 
-		for table in ("operations", "materials"):
+		for table in ("operations", "materials", "secondary_items"):
 			for index, row in enumerate(self.design.get(table), start=1):
 				row.idx = index
 
@@ -377,7 +380,7 @@ class OperationPlan(BOMPlan):
 				frappe.msgprint(
 					_(
 						"A row in {0} was removed because its design part is not in the new design file."
-					).format(_(table.title()))
+					).format(_(frappe.unscrub(table)))
 				)
 				return
 

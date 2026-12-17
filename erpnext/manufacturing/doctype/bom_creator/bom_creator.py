@@ -31,6 +31,7 @@ MAPPING_FIELDS = (
 	"sourced_by_supplier",
 	"operation_id",
 	"instruction",
+	"process_loss_percentage",
 )
 
 

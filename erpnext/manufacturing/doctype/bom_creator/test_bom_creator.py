@@ -383,6 +383,38 @@ class TestBOMCreator(ERPNextTestSuite):
 
 		self.assertRaisesRegex(frappe.ValidationError, "different raw materials", design.enqueue_create_boms)
 
+	def test_assemblies_of_one_item_need_the_same_settings(self):
+		make_item("STEEL-OFFCUT", {"is_stock_item": 1})
+		design = make_mapped_design()
+		wheel = get_part(design, "WHEEL-26")
+		wheel.item_code = "FRAME-ASM"
+		design.append("items", {"item_code": "TUBE-25", "qty": 3, "parent_node_id": wheel.node_id})
+		design.append("items", {"item_code": "BOLT-M6", "qty": 4, "parent_node_id": wheel.node_id})
+		design.save()
+		message = "different operations, secondary items or process loss"
+
+		self.assertFalse([problem for problem in design.get_bom_plan().get_problems() if message in problem])
+
+		add_secondary_item(design, "STEEL-OFFCUT", 1, bom=get_part(design, "FRAME-ASM").node_id)
+		design.save()
+
+		self.assertRaisesRegex(frappe.ValidationError, message, design.enqueue_create_boms)
+
+	def test_assembly_removed_from_the_bom_keeps_its_secondary_items(self):
+		make_item("STEEL-OFFCUT", {"is_stock_item": 1})
+		design = make_mapped_design()
+		frame = get_part(design, "FRAME-ASM")
+		add_secondary_item(design, "STEEL-OFFCUT", 1, bom=frame.node_id)
+		design.save()
+
+		frame.exclude_from_bom = 1
+		design.save()
+		boms = make_boms(design)
+
+		self.assertEqual([row.bom_node_id for row in design.secondary_items], [frame.node_id])
+		self.assertEqual(list(boms), ["BIKE-100"])
+		self.assertFalse(frappe.get_doc("BOM", boms["BIKE-100"]).secondary_items)
+
 	def test_part_mapped_to_its_own_assembly_is_refused(self):
 		design = make_mapped_design()
 		get_part(design, "TUBE-25").item_code = "FRAME-ASM"
@@ -1175,6 +1207,34 @@ class TestBOMCreator(ERPNextTestSuite):
 		self.assertEqual(
 			[(row.item_code, row.qty) for row in get_parts(design, "BOLT-M6")], [(bolts[0], 2), (bolts[1], 3)]
 		)
+
+	def test_new_design_file_keeps_secondary_items_and_process_loss_of_each_assembly(self):
+		make_item("STEEL-OFFCUT", {"is_stock_item": 1})
+		design = make_design()
+		for part in design.items:
+			part.item_code = make_item(part.part_number, {"is_stock_item": 1}).name
+		frame = get_part(design, "FRAME-ASM")
+		frame.process_loss_percentage = 5
+		add_secondary_item(design, "STEEL-OFFCUT", 1, bom=frame.node_id)
+		design.save()
+
+		design.design_file = make_step_file(
+			{**BICYCLE_PRODUCTS, "BELL-01": "Bell"}, [("BIKE-100", "BELL-01", 1), *BICYCLE_LINKS]
+		)
+		design.save()
+
+		moved_frame = get_part(design, "FRAME-ASM")
+		self.assertNotEqual(moved_frame.node_id, frame.node_id)
+		self.assertEqual(moved_frame.process_loss_percentage, 5)
+		self.assertEqual(
+			[(row.bom_node_id, row.item_code) for row in design.secondary_items],
+			[(moved_frame.node_id, "STEEL-OFFCUT")],
+		)
+
+		design.design_file = make_step_file(BICYCLE_PRODUCTS, [("BIKE-100", "WHEEL-26", 2)])
+		design.save()
+
+		self.assertFalse(design.secondary_items)
 
 	def test_parts_check_on_update_after_submit_needs_no_previous_version(self):
 		design = frappe.get_doc("BOM Creator", make_submitted_design().name)
