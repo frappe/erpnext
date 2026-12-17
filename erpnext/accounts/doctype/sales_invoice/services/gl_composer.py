@@ -490,7 +490,8 @@ class SalesInvoiceGLComposer(BaseGLComposer):
 
 	def make_loyalty_point_redemption_gle(self, gl_entries):
 		doc = self.doc
-		if cint(doc.redeem_loyalty_points and doc.loyalty_points):
+		# a POS Invoice submitted before 0 points were refused can bring an amount with no points
+		if doc.redeem_loyalty_points and (doc.loyalty_points or (doc.is_consolidated and doc.loyalty_amount)):
 			gl_entries.append(
 				self.get_gl_dict(
 					{
@@ -502,7 +503,7 @@ class SalesInvoiceGLComposer(BaseGLComposer):
 						+ " for the Loyalty Program",
 						"credit": doc.loyalty_amount,
 						"credit_in_transaction_currency": doc.loyalty_amount,
-						"against_voucher": doc.return_against if cint(doc.is_return) else doc.name,
+						"against_voucher": self._resolve_against_voucher(),
 						"against_voucher_type": doc.doctype,
 						"cost_center": doc.cost_center,
 					},
@@ -513,7 +514,7 @@ class SalesInvoiceGLComposer(BaseGLComposer):
 				self.get_gl_dict(
 					{
 						"account": doc.loyalty_redemption_account,
-						"cost_center": doc.cost_center or doc.loyalty_redemption_cost_center,
+						"cost_center": doc.loyalty_redemption_cost_center or doc.cost_center,
 						"against": doc.customer,
 						"debit": doc.loyalty_amount,
 						"debit_in_transaction_currency": doc.loyalty_amount,

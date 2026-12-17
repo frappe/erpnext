@@ -111,6 +111,7 @@ frappe.ui.form.on("POS Closing Entry", {
 				set_transaction_form_data(inv_docs, frm);
 				refresh_payments(r.message.payments, frm);
 				add_taxes(r.message.taxes, frm);
+				Object.assign(frm.doc, r.message.loyalty);
 				refresh_fields(frm);
 			},
 		});
@@ -185,6 +186,8 @@ function reset_values(frm) {
 	frm.set_value("net_total", 0);
 	frm.set_value("total_taxes_and_charges", 0);
 	frm.set_value("total_quantity", 0);
+	frm.set_value("loyalty_amount", 0);
+	frm.set_value("loyalty_points", 0);
 }
 
 function refresh_fields(frm) {
@@ -196,4 +199,6 @@ function refresh_fields(frm) {
 	frm.refresh_field("net_total");
 	frm.refresh_field("total_taxes_and_charges");
 	frm.refresh_field("total_quantity");
+	frm.refresh_field("loyalty_amount");
+	frm.refresh_field("loyalty_points");
 }

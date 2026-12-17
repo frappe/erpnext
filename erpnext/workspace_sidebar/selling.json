@@ -178,6 +178,17 @@
    "type": "Link"
   },
   {
+   "child": 1,
+   "collapsible": 1,
+   "indent": 0,
+   "keep_closed": 0,
+   "label": "Loyalty Point Adjustment",
+   "link_to": "Loyalty Point Adjustment",
+   "link_type": "DocType",
+   "show_arrow": 0,
+   "type": "Link"
+  },
+  {
    "child": 0,
    "collapsible": 1,
    "icon": "package",
@@ -646,6 +657,39 @@
    "collapsible": 1,
    "indent": 0,
    "keep_closed": 0,
+   "label": "Loyalty Points Balance",
+   "link_to": "Loyalty Points Balance",
+   "link_type": "Report",
+   "show_arrow": 0,
+   "type": "Link"
+  },
+  {
+   "child": 1,
+   "collapsible": 1,
+   "indent": 0,
+   "keep_closed": 0,
+   "label": "Loyalty Points Statement",
+   "link_to": "Loyalty Points Statement",
+   "link_type": "Report",
+   "show_arrow": 0,
+   "type": "Link"
+  },
+  {
+   "child": 1,
+   "collapsible": 1,
+   "indent": 0,
+   "keep_closed": 0,
+   "label": "Expiring Points",
+   "link_to": "Expiring Points",
+   "link_type": "Report",
+   "show_arrow": 0,
+   "type": "Link"
+  },
+  {
+   "child": 1,
+   "collapsible": 1,
+   "indent": 0,
+   "keep_closed": 0,
    "label": "Quotation Trends",
    "link_to": "Quotation Trends",
    "link_type": "Report",
@@ -698,7 +742,7 @@
    "type": "Link"
   }
  ],
- "modified": "2026-07-03 14:38:37.179705",
+ "modified": "2026-12-08 13:49:18.347235",
  "modified_by": "Administrator",
  "module": "Selling",
  "module_onboarding": "Selling Onboarding",

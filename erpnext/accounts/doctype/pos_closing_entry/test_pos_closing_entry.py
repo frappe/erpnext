@@ -5,8 +5,14 @@ from contextlib import contextmanager
 from unittest.mock import patch
 
 import frappe
-from frappe.utils import add_days, get_time, getdate, nowdate
+from frappe.utils import add_days, get_time, getdate, nowdate, today
 
+from erpnext.accounts.doctype.loyalty_point_adjustment.test_loyalty_point_adjustment import (
+	CUSTOMER,
+	PROGRAM,
+	make_adjustment_program,
+	make_lot,
+)
 from erpnext.accounts.doctype.pos_closing_entry.pos_closing_entry import (
 	get_invoices,
 	make_closing_entry_from_opening,
@@ -59,6 +65,26 @@ class TestPOSClosingEntry(ERPNextTestSuite):
 
 		self.assertEqual(pcv_doc.total_quantity, 2)
 		self.assertEqual(pcv_doc.net_total, 6700)
+
+	def test_closing_shows_the_amount_paid_with_loyalty_points(self):
+		make_adjustment_program()
+		frappe.db.set_value("Customer", CUSTOMER, "loyalty_program", PROGRAM)
+		make_lot(500, add_days(today(), 100))
+		opening_entry = create_opening_entry(self.pos_profile, self.test_user.name)
+
+		invoice = create_pos_invoice(customer=CUSTOMER, rate=1000, do_not_save=1)
+		invoice.redeem_loyalty_points = 1
+		invoice.loyalty_points = 500
+		invoice.append("payments", {"mode_of_payment": "Cash", "account": "Cash - _TC", "amount": 500})
+		invoice.insert().submit()
+
+		closing_entry = make_closing_entry_from_opening(opening_entry)
+		closing_entry.flags.in_test = True
+		closing_entry.submit()
+
+		self.assertEqual(closing_entry.grand_total, 1000)
+		self.assertEqual(closing_entry.payment_reconciliation[0].expected_amount, 500)
+		self.assertEqual((closing_entry.loyalty_amount, closing_entry.loyalty_points), (500, 500))
 
 	def test_closing_with_disabled_sales_person(self):
 		opening = create_opening_entry(self.pos_profile, self.test_user.name)

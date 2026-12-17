@@ -851,6 +851,31 @@ class TestPOSInvoiceMergeLog(ERPNextTestSuite):
 			0,
 		)
 
+	def test_consolidated_invoice_keeps_loyalty_amount_that_has_no_points(self):
+		customer = "Test Loyalty Customer"
+		frappe.db.set_value("Customer", customer, "loyalty_program", "Test Single Loyalty")
+
+		earning_sale = create_pos_invoice(customer=customer, rate=10000, do_not_save=1)
+		earning_sale.append("payments", {"mode_of_payment": "Cash", "account": "Cash - _TC", "amount": 10000})
+		earning_sale.insert().submit()
+
+		sale = create_pos_invoice(customer=customer, rate=1000, do_not_save=1)
+		sale.redeem_loyalty_points = 1
+		sale.loyalty_points = 10
+		sale.append("payments", {"mode_of_payment": "Cash", "account": "Cash - _TC", "amount": 990})
+		sale.insert().submit()
+		# a POS Invoice submitted before 0 points were refused
+		sale.db_set("loyalty_points", 0)
+
+		self.make_closing_entry()
+
+		consolidated_invoice = frappe.get_doc(
+			"Sales Invoice", frappe.db.get_value("POS Invoice", sale.name, "consolidated_invoice")
+		)
+		self.assertEqual(consolidated_invoice.loyalty_amount, 10)
+		self.assertEqual(consolidated_invoice.outstanding_amount, 0)
+		self.assertEqual(consolidated_invoice.status, "Paid")
+
 	def test_cancel_cancels_every_consolidated_credit_note(self):
 		first_sale = sell_over_the_counter([("_Test Item", 2, 500)])
 		self.make_closing_entry()

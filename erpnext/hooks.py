@@ -156,6 +156,7 @@ demo_master_doctypes = [
 jinja = {
 	"methods": [
 		"erpnext.stock.serial_batch_bundle.get_serial_or_batch_nos",
+		"erpnext.accounts.doctype.sales_invoice.services.loyalty_summary.get_loyalty_print_details",
 	],
 }
 
@@ -420,7 +421,9 @@ scheduler_events = {
 		"erpnext.accounts.doctype.bank_transaction_rule.bank_transaction_rule.scheduler_run_rule_evaluation",
 	],
 	"daily": [],
-	"daily_long": [],
+	"daily_long": [
+		"erpnext.accounts.doctype.loyalty_point_entry.loyalty_point_entry.make_expiry_entries",
+	],
 	"daily_maintenance": [
 		"erpnext.support.doctype.issue.issue.auto_close_tickets",
 		"erpnext.crm.doctype.opportunity.opportunity.auto_close_opportunity",

@@ -411,6 +411,8 @@ erpnext.PointOfSale.PastOrderSummary = class {
 
 		this.attach_payments_info(doc);
 
+		this.attach_loyalty_info(doc);
+
 		const condition_btns_map = this.get_condition_btn_map(after_submission);
 
 		this.add_summary_btns(condition_btns_map);
@@ -465,6 +467,17 @@ erpnext.PointOfSale.PastOrderSummary = class {
 			});
 			this.$payment_container.append(payment_dom);
 		}
+	}
+
+	attach_loyalty_info(doc) {
+		this.$component.find(".loyalty-summary").remove();
+		// the points of a sale are on the receipt; here only a return shows what it changed
+		if (!doc.is_return) return;
+
+		const $wrapper = $('<div class="loyalty-summary text-muted mt-2"></div>').insertAfter(
+			this.$payment_container
+		);
+		erpnext.loyalty.render($wrapper, doc);
 	}
 
 	attach_totals_info(doc) {

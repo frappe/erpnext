@@ -207,6 +207,36 @@
   {
    "hidden": 0,
    "is_query_report": 1,
+   "label": "Loyalty Points Balance",
+   "link_count": 0,
+   "link_to": "Loyalty Points Balance",
+   "link_type": "Report",
+   "onboard": 0,
+   "type": "Link"
+  },
+  {
+   "hidden": 0,
+   "is_query_report": 1,
+   "label": "Loyalty Points Statement",
+   "link_count": 0,
+   "link_to": "Loyalty Points Statement",
+   "link_type": "Report",
+   "onboard": 0,
+   "type": "Link"
+  },
+  {
+   "hidden": 0,
+   "is_query_report": 1,
+   "label": "Expiring Points",
+   "link_count": 0,
+   "link_to": "Expiring Points",
+   "link_type": "Report",
+   "onboard": 0,
+   "type": "Link"
+  },
+  {
+   "hidden": 0,
+   "is_query_report": 1,
    "label": "Payment Terms Status for Sales Order",
    "link_count": 0,
    "link_to": "Payment Terms Status for Sales Order",
@@ -457,7 +487,7 @@
    "type": "Link"
   }
  ],
- "modified": "2026-10-04 21:00:00.000000",
+ "modified": "2026-12-08 13:49:18.351924",
  "modified_by": "Administrator",
  "module": "Selling",
  "module_onboarding": "Selling Onboarding",
@@ -681,6 +711,19 @@
    "keep_closed": 0,
    "label": "Loyalty Point Entry",
    "link_to": "Loyalty Point Entry",
+   "link_type": "DocType",
+   "open_in_new_tab": 0,
+   "show_arrow": 0,
+   "type": "Link"
+  },
+  {
+   "child": 1,
+   "collapsible": 1,
+   "default_workspace": 0,
+   "indent": 0,
+   "keep_closed": 0,
+   "label": "Loyalty Point Adjustment",
+   "link_to": "Loyalty Point Adjustment",
    "link_type": "DocType",
    "open_in_new_tab": 0,
    "show_arrow": 0,

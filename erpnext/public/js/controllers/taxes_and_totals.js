@@ -1263,8 +1263,12 @@ erpnext.taxes_and_totals = class TaxesAndTotals extends erpnext.stock.StockContr
 				? this.frm.doc.total_advance
 				: this.frm.doc.total_advance / this.frm.doc.conversion_rate;
 		let amount_precision = precision("grand_total");
+		// loyalty_amount is in company currency; a return gives these points back instead of money
+		let loyalty_amount = this.frm.doc.redeem_loyalty_points
+			? flt(this.frm.doc.loyalty_amount) / flt(this.frm.doc.conversion_rate || 1)
+			: 0;
 		let total_amount_to_pay = flt(
-			grand_total - total_advance - this.frm.doc.write_off_amount,
+			grand_total - total_advance - this.frm.doc.write_off_amount - loyalty_amount,
 			amount_precision
 		);
 
