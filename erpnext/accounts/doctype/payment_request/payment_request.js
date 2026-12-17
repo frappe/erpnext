@@ -193,20 +193,29 @@ function add_payment_email_button(frm) {
 		frm.doc.docstatus == 1 &&
 		frm.doc.payment_request_type == "Inward" &&
 		frm.doc.payment_channel !== "Phone" &&
+		(frm.doc.payment_gateway || frm.doc.account) &&
 		!["Initiated", "Paid"].includes(frm.doc.status);
 	if (!can_email) return;
 
 	let sending_email = false;
-	frm.add_custom_button(__("Resend Payment Email"), () => {
+	const label = frm.doc.__onload?.payment_email_sent
+		? __("Resend Payment Email")
+		: __("Send Payment Email");
+
+	frm.add_custom_button(label, () => {
 		if (sending_email) return;
 
 		sending_email = true;
-		frappe.show_alert({ message: __("Sending Email"), indicator: "blue" });
-		frm.call("resend_payment_email").then((r) => {
-			const msg = !r.exc ? __("Email Sent") : __("Email couldn't be sent.");
-			frappe.show_alert({ message: msg, indicator: !r.exc ? "green" : "red" });
-			sending_email = false;
-		});
+		frm.call("resend_payment_email")
+			.then((r) => {
+				if (!r.exc) {
+					frappe.show_alert({ message: __("Email queued"), indicator: "green" });
+					frm.reload_doc();
+				}
+			})
+			.always(() => {
+				sending_email = false;
+			});
 	});
 }
 
