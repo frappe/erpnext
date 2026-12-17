@@ -1987,9 +1987,10 @@ class TestPaymentRequest(ERPNextTestSuite):
 			payment_account="_Test Bank - _TC",
 		)
 
+		# read before the first confirmation is recorded, as when both arrive together
+		second = frappe.get_doc("Payment Request", pr.name)
 		pr.run_method("on_payment_authorized", "Completed")
-		pr.reload()
-		pr.run_method("on_payment_authorized", "Completed")
+		second.run_method("on_payment_authorized", "Completed")
 
 		self.assertEqual(
 			frappe.db.count("Payment Entry Reference", {"payment_request": pr.name, "docstatus": 1}),

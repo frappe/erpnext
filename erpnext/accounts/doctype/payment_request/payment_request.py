@@ -713,6 +713,10 @@ class PaymentRequest(Document):
 			self.set_as_paid()
 
 	def set_as_paid(self):
+		# a gateway can confirm the same payment twice at once, so the second waits here for the first
+		if frappe.db.get_value(self.doctype, self.name, "status", for_update=True) == "Paid":
+			return
+
 		if self.get("payment_channel") == "Phone":
 			self.db_set({"status": "Paid", "outstanding_amount": 0})
 
