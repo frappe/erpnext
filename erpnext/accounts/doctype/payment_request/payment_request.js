@@ -84,6 +84,8 @@ frappe.ui.form.on("Payment Request", {
 				frm.set_value("payment_channel", r?.payment_channel || null);
 				if (r?.message) {
 					frm.set_value("message", r.message);
+				} else {
+					set_default_message(frm);
 				}
 			},
 			"Payment Gateway"
@@ -128,6 +130,8 @@ async function set_payment_account(frm) {
 	if (account) {
 		// this also sets the channel and the message
 		frm.set_value("payment_account", account.payment_account);
+	} else {
+		set_default_message(frm);
 	}
 }
 
@@ -167,6 +171,21 @@ function set_subscription_plans(frm, plans) {
 	frm.clear_table("subscription_plans");
 	plans.forEach(({ plan, qty }) => frm.add_child("subscription_plans", { plan, qty }));
 	frm.refresh_field("subscription_plans");
+}
+
+function set_default_message(frm) {
+	// the body shows the payment link or the bank details, so it follows the route
+	const payment_gateway = frm.doc.payment_gateway;
+	frappe.call({
+		method: "erpnext.accounts.doctype.payment_request.payment_request.get_default_message",
+		type: "GET",
+		args: { payment_gateway },
+		callback: (r) => {
+			if (frm.doc.payment_gateway === payment_gateway) {
+				frm.set_value("message", r.message);
+			}
+		},
+	});
 }
 
 function add_payment_email_button(frm) {
