@@ -750,6 +750,7 @@ class StockEntry(StockController):
 		self.update_quality_inspection()
 
 <<<<<<< HEAD
+<<<<<<< HEAD
 		if self.purpose == "Material Transfer" and self.add_to_transit:
 			self.set_material_request_transfer_status("In Transit")
 		if self.purpose == "Material Transfer" and self.outgoing_stock_entry:
@@ -772,6 +773,8 @@ class StockEntry(StockController):
 		for bundle in bundles:
 			frappe.get_doc("Serial and Batch Bundle", bundle).validate_future_batch_quantity()
 
+=======
+>>>>>>> c3a7449 (refactor(stock): move the voucher batch check to StockController)
 	def before_cancel(self):
 		super().before_cancel()
 		self.validate_reserved_stock_not_moved_on()

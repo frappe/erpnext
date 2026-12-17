@@ -527,7 +527,29 @@ class StockController(AccountsController):
 		if not table_name:
 			table_name = "items"
 
+<<<<<<< HEAD
 		self.make_bundle_for_non_rejected_qty(table_name)
+=======
+	def validate_future_batch_quantity(self):
+		"""Block a batch taken out from going negative later. Call once the voucher's ledger is posted."""
+		bundles = frappe.get_all(
+			"Serial and Batch Bundle",
+			filters={
+				"voucher_type": self.doctype,
+				"voucher_no": self.name,
+				"type_of_transaction": "Outward",
+				"has_batch_no": 1,
+				"docstatus": 1,
+				"is_cancelled": 0,
+			},
+			pluck="name",
+		)
+		for bundle in bundles:
+			frappe.get_doc("Serial and Batch Bundle", bundle).validate_future_batch_quantity()
+
+	def set_use_serial_batch_fields(self):
+		from erpnext.stock.services.serial_batch_bundle_service import SerialBatchBundleService
+>>>>>>> c3a7449 (refactor(stock): move the voucher batch check to StockController)
 
 		if self.doctype in ["Purchase Invoice", "Purchase Receipt", "Subcontracting Receipt"]:
 			self.make_bundle_for_rejected_qty(table_name)
