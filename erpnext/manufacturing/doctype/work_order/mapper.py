@@ -772,7 +772,9 @@ def _allocate_material_demand(work_order, fraction):
 
 	precision = frappe.get_precision("Work Order Item", "required_qty")
 	pending_pool = {
-		item_code: flt(required_qty - covered_by_item[item_code], precision)
+		item_code: flt(
+			work_order.get_required_qty_for_target(required_qty) - covered_by_item[item_code], precision
+		)
 		for item_code, required_qty in required_by_item.items()
 	}
 
