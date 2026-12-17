@@ -614,7 +614,8 @@ class PaymentRequest(Document):
 			reference_docname=self.name,
 			payment_reference=self.reference_name,
 			request_amount=request_amount,
-			sender=self.email_to,
+			# older payments apps dial the sender
+			sender=self.phone_number or self.email_to,
 			currency=self.currency,
 			payment_gateway=self.payment_gateway,
 			phone_number=self.phone_number,
