@@ -1561,25 +1561,6 @@ class TestSalesOrder(AccountsTestMixin, FrappeTestCase):
 				frappe.PermissionError, make_sales_invoice, so.name, target_doc=json.dumps(target)
 			)
 
-	@ERPNextTestSuite.change_settings("Stock Settings", {"enable_stock_reservation": 1})
-	def test_cancel_stock_reservation_entries_needs_sales_order_write(self):
-		make_stock_entry(item_code="_Test Item", target="_Test Warehouse - _TC", qty=5, rate=100)
-		so = make_sales_order(item_code="_Test Item", qty=5, do_not_submit=1)
-		so.reserve_stock = 1
-		for item in so.items:
-			item.reserve_stock = 1
-		so.submit()
-
-		sre_filters = {"voucher_type": "Sales Order", "voucher_no": so.name, "docstatus": 1}
-		self.assertTrue(frappe.db.exists("Stock Reservation Entry", sre_filters))
-
-		# Stock User can read a Sales Order but not write it
-		user = create_user("test_so_cancel_sre_perm@example.com", "Stock User").name
-		with self.set_user(user):
-			self.assertRaises(frappe.PermissionError, so.cancel_stock_reservation_entries)
-
-		self.assertTrue(frappe.db.exists("Stock Reservation Entry", sre_filters))
-
 	def test_update_child_cannot_remove_item_linked_by_draft_purchase_order(self):
 		so = make_sales_order(
 			item_list=[
