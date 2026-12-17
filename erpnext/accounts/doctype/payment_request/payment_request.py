@@ -370,31 +370,35 @@ class PaymentRequest(Document):
 				)
 
 	def validate_subscription_details(self):
-		if self.is_a_subscription:
-			amount = 0
-			for subscription_plan in self.subscription_plans:
-				# these are custom fields of the payments app
-				if self.meta.has_field("payment_gateway"):
-					plan_account = frappe.db.get_value(
-						"Subscription Plan", subscription_plan.plan, ["payment_gateway", "payment_account"]
-					)
-					if plan_account != (self.payment_gateway, self.payment_account):
-						frappe.throw(
-							_(
-								"The payment gateway account in plan {0} is different from the payment gateway account in this payment request"
-							).format(subscription_plan.name)
-						)
+		# only a gateway charges the plans
+		if self.payment_request_type == "Outward" or not self.get("payment_gateway"):
+			self.is_a_subscription = 0
+			self.set("subscription_plans", [])
+			return
 
-				rate = get_plan_rate(subscription_plan.plan, quantity=subscription_plan.qty)
+		if not self.is_a_subscription:
+			return
 
-				amount += rate
-
-			if amount != self.grand_total:
-				frappe.msgprint(
+		amount = 0
+		for subscription_plan in self.subscription_plans:
+			plan_account = frappe.db.get_value(
+				"Subscription Plan", subscription_plan.plan, ["payment_gateway", "payment_account"]
+			)
+			if plan_account != (self.payment_gateway, self.payment_account):
+				frappe.throw(
 					_(
-						"The amount of {0} set in this payment request is different from the calculated amount of all payment plans: {1}. Make sure this is correct before submitting the document."
-					).format(self.grand_total, amount)
+						"The payment gateway account in plan {0} is different from the payment gateway account in this payment request"
+					).format(subscription_plan.plan)
 				)
+
+			amount += get_plan_rate(subscription_plan.plan, quantity=subscription_plan.qty)
+
+		if amount != self.grand_total:
+			frappe.msgprint(
+				_(
+					"The amount of {0} set in this payment request is different from the calculated amount of all payment plans: {1}. Make sure this is correct before submitting the document."
+				).format(self.grand_total, amount)
+			)
 
 	def before_submit(self):
 		self.outstanding_amount = get_requested_amount_in_party_account_currency(self)
@@ -923,7 +927,8 @@ def make_payment_request(**args):
 
 	args.payment_request_type = get_payment_request_type(args.dt)
 
-	gateway_account = get_request_gateway_account(args, ref_doc)
+	subscription_plans = get_subscription_plans(ref_doc.doctype, ref_doc.name)
+	gateway_account = get_request_gateway_account(args, ref_doc, subscription_plans)
 	# the portal can only send the customer to a payment link
 	if is_portal_payment and not gateway_account.get("parent"):
 		frappe.throw(
@@ -1045,7 +1050,6 @@ def make_payment_request(**args):
 			party_account = find_account(party_type, party, ref_doc.company)
 			party_account_currency = get_account_currency(party_account)
 
-		subscription_plans = get_subscription_plans(ref_doc.doctype, ref_doc.name)
 		pr.update(
 			{
 				"payment_gateway": gateway_account.get("parent"),
@@ -1079,14 +1083,15 @@ def make_payment_request(**args):
 				"phone_number": get_request_phone_number(args)
 				if gateway_account.get("payment_channel") == "Phone"
 				else args.get("phone_number") or None,
-				"is_a_subscription": 1 if subscription_plans else 0,
 			}
 		)
 
 		if selected_payment_schedules:
 			apply_payment_references(pr, payment_reference)
 
-		if subscription_plans:
+		# only a gateway charges the plans
+		if subscription_plans and gateway_account.get("parent"):
+			pr.is_a_subscription = 1
 			pr.set(
 				"subscription_plans",
 				[
@@ -1134,7 +1139,7 @@ def get_payment_request_type(reference_doctype):
 	return "Outward" if reference_doctype in ("Purchase Order", "Purchase Invoice") else "Inward"
 
 
-def get_request_gateway_account(args, ref_doc):
+def get_request_gateway_account(args, ref_doc, subscription_plans):
 	# a gateway only collects money, and naming a bank account picks the bank route instead
 	if args.payment_request_type == "Outward" or (
 		args.get("bank_account") and not args.get("payment_gateway")
@@ -1145,9 +1150,24 @@ def get_request_gateway_account(args, ref_doc):
 		return get_gateway_details(args) or frappe._dict()
 
 	return (
-		get_default_gateway_account(args.company, ref_doc.get("currency"), get_request_phone_number(args))
+		get_subscription_gateway_account(args.company, subscription_plans)
+		or get_default_gateway_account(args.company, ref_doc.get("currency"), get_request_phone_number(args))
 		or frappe._dict()
 	)
+
+
+def get_subscription_gateway_account(company, subscription_plans):
+	# the plan's gateway is the one its subscription is billed through
+	if not subscription_plans or not frappe.get_meta("Subscription Plan").has_field("payment_gateway"):
+		return
+
+	payment_gateway, payment_account = frappe.db.get_value(
+		"Subscription Plan", subscription_plans[0].plan, ["payment_gateway", "payment_account"]
+	)
+	if payment_gateway:
+		return get_gateway_details(
+			frappe._dict(company=company, payment_gateway=payment_gateway, payment_account=payment_account)
+		)
 
 
 def get_request_bank_account(args, ref_doc, party_type, party, gateway_account):
