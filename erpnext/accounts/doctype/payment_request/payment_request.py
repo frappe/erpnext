@@ -1102,8 +1102,8 @@ def make_payment_request(**args):
 	existing_payment_request_amount = get_existing_payment_request_amount(ref_doc)
 
 	def validate_and_calculate_grand_total(grand_total, existing_payment_request_amount):
-		grand_total -= existing_payment_request_amount
-		if not grand_total:
+		grand_total = flt(grand_total - existing_payment_request_amount, get_currency_precision())
+		if grand_total <= 0:
 			frappe.throw(_("Payment Request is already created"))
 		return grand_total
 
@@ -1573,11 +1573,37 @@ def get_existing_payment_request_amount(ref_doc, statuses: list | None = None) -
 	response = query.run()
 
 	os_amount_in_transaction_currency = flt(response[0][0] if response[0] else 0)
+	if ref_doc.doctype in ("Sales Order", "Purchase Order"):
+		os_amount_in_transaction_currency += get_requested_amount_paid_on_invoices(ref_doc, statuses)
 
 	if ref_doc.currency != ref_doc.party_account_currency:
 		os_amount_in_transaction_currency = flt(os_amount_in_transaction_currency / ref_doc.conversion_rate)
 
 	return os_amount_in_transaction_currency
+
+
+# an order's advance_paid misses this, so it would be requested again;
+# an advance moved to an invoice names the order on its row and is already in advance_paid
+def get_requested_amount_paid_on_invoices(order, statuses: list | None = None) -> float:
+	PR = frappe.qb.DocType("Payment Request")
+	reference = frappe.qb.DocType("Payment Entry Reference")
+
+	query = (
+		frappe.qb.from_(reference)
+		.join(PR)
+		.on(PR.name == reference.payment_request)
+		.select(Sum(reference.allocated_amount))
+		.where(PR.reference_doctype == order.doctype)
+		.where(PR.reference_name == order.name)
+		.where(PR.docstatus == 1)
+		.where(reference.docstatus == 1)
+		.where(reference.reference_doctype != order.doctype)
+		.where(reference.advance_voucher_no.isnull() | (reference.advance_voucher_no != order.name))
+	)
+	if statuses:
+		query = query.where(PR.status.isin(statuses))
+
+	return flt(query.run()[0][0])
 
 
 def get_gateway_details(args):  # nosemgrep
