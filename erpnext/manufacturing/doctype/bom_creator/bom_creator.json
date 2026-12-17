@@ -23,6 +23,7 @@
   "formula_tolerance",
   "design_view_section",
   "operations",
+  "materials_section",
   "design_view",
   "items",
   "materials",
@@ -148,6 +149,10 @@
   },
   {
    "fieldname": "design_view_section",
+   "fieldtype": "Section Break"
+  },
+  {
+   "fieldname": "materials_section",
    "fieldtype": "Section Break"
   },
   {
@@ -465,7 +470,7 @@
    "group": "Revisions"
   }
  ],
- "modified": "2026-12-17 21:30:00.000000",
+ "modified": "2026-12-17 22:00:00.000000",
  "modified_by": "Administrator",
  "module": "Manufacturing",
  "name": "BOM Creator",
