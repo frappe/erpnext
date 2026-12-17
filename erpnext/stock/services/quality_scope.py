@@ -7,7 +7,6 @@ A rule is a row of the Quality Triggers or Periodic Re-tests table on an Item
 or an Item Group."""
 
 import frappe
-from frappe import _
 from frappe.utils import flt
 from frappe.utils.nestedset import get_ancestors_of
 
@@ -69,14 +68,3 @@ def get_sample_size(record, qty):
 		return min(qty, math.ceil(qty * flt(record.sample_size) / 100)) if qty else None
 
 	return min(qty, flt(record.sample_size)) if qty else flt(record.sample_size)
-
-
-def validate_apply_on(doc):
-	if doc.apply_on == "Item Group":
-		doc.item_code = None
-		if not doc.item_group:
-			frappe.throw(_("Select an Item Group."))
-	else:
-		doc.item_group = None
-		if not doc.item_code:
-			frappe.throw(_("Select an Item."))

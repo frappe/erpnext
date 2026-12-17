@@ -106,7 +106,7 @@
    "oldfieldtype": "Date"
   },
   {
-   "description": "Set by the Periodic Quality Check. When this date arrives, the batch is auto-quarantined into the Quality Control warehouse for re-inspection.",
+   "description": "Set by the Periodic Re-test of the item or its Item Group. When this date arrives, the batch is auto-quarantined into the Quality Control warehouse for re-inspection.",
    "fieldname": "next_quality_inspection_date",
    "fieldtype": "Date",
    "label": "Next Quality Inspection Date",
@@ -229,7 +229,7 @@
  "image_field": "image",
  "links": [],
  "max_attachments": 5,
- "modified": "2026-12-11 16:06:17.786810",
+ "modified": "2026-12-17 17:58:46.094461",
  "modified_by": "Administrator",
  "module": "Stock",
  "name": "Batch",
