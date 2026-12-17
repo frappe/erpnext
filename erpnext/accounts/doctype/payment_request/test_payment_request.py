@@ -34,6 +34,7 @@ from erpnext.accounts.doctype.payment_request.payment_request import (
 	make_payment_request,
 )
 from erpnext.accounts.doctype.purchase_invoice.test_purchase_invoice import make_purchase_invoice
+from erpnext.accounts.doctype.sales_invoice.mapper import make_sales_return
 from erpnext.accounts.doctype.sales_invoice.test_sales_invoice import create_sales_invoice
 from erpnext.accounts.doctype.subscription.test_subscription import (
 	create_plan,
@@ -3481,6 +3482,58 @@ class TestPaymentRequestBankRoute(ERPNextTestSuite):
 		self.assertEqual(pe.bank_account, pr.bank_account)
 		self.assertEqual(pe.references[0].payment_request, pr.name)
 
+	def test_invoice_payment_settles_its_order_request(self):
+		from frappe.desk.search import search_link
+
+		so = make_sales_order(currency="INR")
+		pr = make_bank_route_request(so, mute_email=1)
+		pr.submit()
+		si = make_sales_invoice(so.name).insert().submit()
+
+		# the invoice's request picker offers the order's request
+		rows = search_link(
+			"Payment Request",
+			"",
+			query="erpnext.accounts.doctype.payment_request.payment_request.get_open_payment_requests_query",
+			filters={"reference_doctype": si.doctype, "reference_name": si.name, "docstatus": 1},
+		)
+		self.assertEqual([row["value"] for row in rows], [pr.name])
+		self.assertIn(so.name, rows[0]["description"])
+
+		# a refund on the invoice's credit note leaves the request open
+		credit_note = make_sales_return(si.name)
+		credit_note.items[0].qty = -1
+		credit_note.insert().submit()
+		pe = make_bank_payment_entry(get_payment_entry("Sales Invoice", credit_note.name))
+		self.assertFalse(pe.references[0].payment_request)
+		pe.submit()
+		self.assertEqual(pr.reload().outstanding_amount, pr.grand_total)
+
+		pe = make_bank_payment_entry(get_payment_entry("Sales Invoice", si.name))
+		self.assertEqual(pe.references[0].payment_request, pr.name)
+		pe.submit()
+
+		pr.reload()
+		self.assertEqual((pr.status, pr.outstanding_amount), ("Paid", 0))
+		self.assertEqual(so.reload().advance_payment_status, "Fully Paid")
+
+	def test_invoice_payment_leaves_other_order_requests(self):
+		so1, so2, so3 = (make_sales_order(currency="INR") for _ in range(3))
+		pr = make_bank_route_request(so1, mute_email=1)
+		pr.submit()
+		make_bank_route_request(so2, mute_email=1).submit()
+
+		# an invoice from several orders can't tell which request it pays
+		si = make_sales_invoice(so2.name, target_doc=make_sales_invoice(so1.name)).insert().submit()
+		pe = make_bank_payment_entry(get_payment_entry("Sales Invoice", si.name))
+		self.assertFalse([row.payment_request for row in pe.references if row.payment_request])
+
+		# a request of an order the invoice wasn't billed from is refused
+		si = make_sales_invoice(so3.name).insert().submit()
+		pe = make_bank_payment_entry(get_payment_entry("Sales Invoice", si.name))
+		pe.references[0].payment_request = pr.name
+		self.assertRaisesRegex(frappe.ValidationError, "is not made against", pe.insert)
+
 
 FIND_OUTGOING_EMAIL_ACCOUNT = (
 	"erpnext.accounts.doctype.payment_request.payment_request.EmailAccount.find_outgoing"
@@ -3542,3 +3595,9 @@ def make_test_bank():
 		bank.bank_name = "_Test Bank Route"
 		bank.insert()
 	return "_Test Bank Route"
+
+
+def make_bank_payment_entry(pe):
+	pe.reference_no = "BANK-REF"
+	pe.reference_date = nowdate()
+	return pe
