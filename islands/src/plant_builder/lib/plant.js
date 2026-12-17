@@ -1,4 +1,4 @@
-import { MATERIAL_TONES, isPackingModel, toneFor } from "./machines";
+import { MATERIAL_TONES, toneFor } from "./machines";
 import { __ } from "./api";
 import { num } from "./format";
 
@@ -44,49 +44,6 @@ export function toScenePlant(doc, machines, item) {
 			.filter((m, i) => isBought(doc.materials[i])),
 		stages,
 	};
-}
-
-export const groupOf = (stages, i) =>
-	stages.filter((stage) => num(stage.sequence_id) === num(stages[i].sequence_id));
-
-function arrange(doc, stages) {
-	const order = [...stages].sort((a, b) => num(a.sequence_id) - num(b.sequence_id));
-	const positionOf = (no) => order.indexOf(doc.stages[no - 1]) + 1 || 1;
-	(doc.materials || []).forEach((row) => (row.stage_row_id = positionOf(num(row.stage_row_id) || 1)));
-	let sequence = 0;
-	const sequences = order.map((stage, i) =>
-		i && num(stage.sequence_id) === num(order[i - 1].sequence_id) ? sequence : ++sequence
-	);
-	order.forEach((stage, i) => (stage.sequence_id = sequences[i]));
-	doc.stages.splice(0, doc.stages.length, ...order);
-}
-
-export function setRunsWith(doc, index, other) {
-	const stage = doc.stages[index];
-	stage.sequence_id = other === null ? num(stage.sequence_id) + 0.5 : num(doc.stages[other].sequence_id);
-	arrange(doc, doc.stages);
-}
-
-export function moveStage(doc, from, to) {
-	const stages = [...doc.stages];
-	[stages[from], stages[to]] = [stages[to], stages[from]];
-	[stages[from].sequence_id, stages[to].sequence_id] = [stages[to].sequence_id, stages[from].sequence_id];
-	arrange(doc, stages);
-}
-
-export function insertStage(doc, index, stage) {
-	const stages = [...doc.stages];
-	stage.sequence_id = index ? num(stages[index - 1].sequence_id) + 0.5 : 0.5;
-	stages.splice(index, 0, stage);
-	arrange(doc, stages);
-}
-
-export function removeStage(doc, index) {
-	if (isPackingModel(doc.stages[index]?.machine_model)) doc.packing_materials?.splice(0);
-	arrange(
-		doc,
-		doc.stages.filter((_, i) => i !== index)
-	);
 }
 
 export const READ_ONLY = Symbol("readOnly");

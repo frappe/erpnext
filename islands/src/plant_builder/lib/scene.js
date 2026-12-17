@@ -105,24 +105,6 @@ function turnCamera(rot, tilt, toRot, toTilt) {
 	requestAnimationFrame(step);
 }
 
-export function previewView(plant, animate, focus) {
-	const level = {};
-	plant.materials.forEach((m) => (level[`m:${m.id}`] = 75));
-	plant.stages.forEach((_, i) => (level[`s${i}`] = animate ? 60 : 0));
-	const all = (value) => plant.stages.map(() => value);
-	return {
-		level,
-		mode: all(animate ? "run" : "off"),
-		working: all(animate),
-		flow: all(animate),
-		active: plant.stages.map((_, i) => focus === i),
-		storeActive: false,
-		fgActive: false,
-		cartons: animate ? 0.5 : 0,
-		crates: 1,
-	};
-}
-
 function stationTag(plant, station, view, holding) {
 	const machine = machineOf(station.stage.machine_model);
 	const title = station.stage.name || __(machine.label);

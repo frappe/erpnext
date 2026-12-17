@@ -1,14 +1,12 @@
 <script setup>
 import { computed, onMounted, provide, ref, watch } from "vue";
-import { Button, ScrollArea, TextInput, Tooltip } from "frappe-ui";
-import PlantScene from "../components/scene/PlantScene.vue";
+import { TextInput } from "frappe-ui";
 import LoadFailed from "../components/LoadFailed.vue";
 import StagesSection from "../components/setup/StagesSection.vue";
 import SecondaryItems from "../components/SecondaryItems.vue";
 import { __, call } from "../lib/api";
-import { READ_ONLY, SKIPS_SEMI_FINISHED_GOODS, toScenePlant } from "../lib/plant";
+import { READ_ONLY, SKIPS_SEMI_FINISHED_GOODS } from "../lib/plant";
 import { designRows, fromDesign, rowsKey, toDesign } from "../lib/design";
-import { previewView } from "../lib/scene";
 import { fmt, num } from "../lib/format";
 import { useLoad } from "../lib/load";
 
@@ -26,8 +24,6 @@ const HEADER_FIELDS = [
 const catalog = ref(null);
 const doc = ref(null);
 const data = ref({ machines: {}, item: null, weight_factors: {}, outputs: {}, items: {} });
-const animate = ref(true);
-const focus = ref(null);
 const readOnly = computed(() => props.readOnly);
 provide(READ_ONLY, readOnly);
 provide(
@@ -94,33 +90,12 @@ async function check() {
 	}
 }
 
-const scenePlant = computed(() => {
-	const items = data.value.items || {};
-	const named = (rows) =>
-		rows.map((row) => ({ ...row, item_name: items[row.item_code]?.item_name || row.item_code }));
-	const factors = data.value.weight_factors || {};
-	const materials = named(doc.value.materials).map((row) => ({
-		...row,
-		weight: num(row.qty) / (num(factors[row.item_code]) || 1),
-	}));
-	const total = materials.reduce((sum, row) => sum + row.weight, 0);
-	return toScenePlant(
-		{
-			...doc.value,
-			materials: materials.map((row) => ({
-				...row,
-				percentage: total ? (row.weight / total) * 100 : 0,
-			})),
-			packing_materials: named(doc.value.packing_materials),
-		},
-		data.value.machines,
-		data.value.item
-	);
-});
-const view = computed(() => previewView(scenePlant.value, animate.value, focus.value));
 const weightLost = computed(() =>
 	Object.values(data.value.weight_losses || {}).reduce((total, loss) => total + num(loss), 0)
 );
+
+const problems = computed(() => data.value.problems);
+const batchWeight = computed(() => num(data.value.item?.weight_per_unit) * num(props.design.qty));
 
 const batchKey = ref(0);
 function setBatchSize(value) {
@@ -133,76 +108,78 @@ function restoreBatchSize(event) {
 
 <template>
 	<LoadFailed v-if="failed" @retry="loadCatalog" />
-	<div v-else-if="doc" class="flex min-h-0 flex-1">
-		<aside class="flex w-[32rem] shrink-0 flex-col border-r border-outline-gray-2">
-			<ScrollArea class="min-h-0 flex-1" viewport-class="px-5 pt-5 pb-16">
-				<fieldset :disabled="readOnly" class="m-0 min-w-0 space-y-8 border-0 p-0">
-					<div class="grid grid-cols-2 gap-3">
-						<TextInput
-							:key="batchKey"
-							:model-value="design.qty"
-							type="number"
-							variant="outline"
-							:label="__('Finished Good Quantity')"
-							:disabled="readOnly"
-							:debounce="500"
-							@update:model-value="setBatchSize"
-							@blur="restoreBatchSize"
-						>
-							<template v-if="data.item?.stock_uom" #suffix>
-								<span class="text-xs text-ink-gray-5">{{ data.item.stock_uom }}</span>
-							</template>
-						</TextInput>
-						<TextInput
-							:model-value="design.formula_tolerance"
-							type="number"
-							variant="outline"
-							:label="__('Formula Tolerance (%)')"
-							:disabled="readOnly"
-							:debounce="500"
-							@update:model-value="emit('update', { formula_tolerance: num($event) })"
-						/>
-					</div>
-					<StagesSection
-						:doc="doc"
-						:machines="data.machines"
-						:catalog="catalog"
-						:outputs="data.outputs"
-						:data="data"
-						:focus="focus"
-						@focus="focus = $event"
-					/>
-					<p v-if="weightLost && data.formula_weight" class="text-p-sm text-ink-gray-5">
-						{{
-							__("The operations lose {0} {1} of the {2} {1} charged per batch ({3}%).", [
-								fmt(weightLost),
-								data.item?.weight_uom || "",
-								fmt(data.formula_weight),
-								fmt((weightLost / data.formula_weight) * 100),
-							])
-						}}
-					</p>
-					<SecondaryItems
-						:rows="doc.secondary_items"
-						:quantity-label="__('Quantity per Batch')"
-						:currency="design.currency"
-					/>
-				</fieldset>
-			</ScrollArea>
-		</aside>
-		<div class="relative min-w-0 flex-1 bg-surface-gray-1">
-			<PlantScene :plant="scenePlant" :view="view">
-				<template #tools>
-					<Tooltip :text="animate ? __('Stop Machines') : __('Animate Machines')">
-						<Button
-							variant="ghost"
-							:aria-label="animate ? __('Stop Machines') : __('Animate Machines')"
-							:icon="animate ? 'lucide-pause' : 'lucide-play'"
-							@click="animate = !animate"
-						/>
-					</Tooltip>
+	<fieldset v-else-if="doc" :disabled="readOnly" class="m-0 min-w-0 space-y-8 border-0 p-5">
+		<div class="grid max-w-xl grid-cols-2 gap-3">
+			<TextInput
+				:key="batchKey"
+				:model-value="design.qty"
+				type="number"
+				variant="outline"
+				:label="__('Finished Good Quantity')"
+				:disabled="readOnly"
+				:debounce="500"
+				@update:model-value="setBatchSize"
+				@blur="restoreBatchSize"
+			>
+				<template v-if="data.item?.stock_uom" #suffix>
+					<span class="text-xs text-ink-gray-5">{{ data.item.stock_uom }}</span>
 				</template>
-			</PlantScene>
+			</TextInput>
+			<TextInput
+				:model-value="design.formula_tolerance"
+				type="number"
+				variant="outline"
+				:label="__('Formula Tolerance (%)')"
+				:disabled="readOnly"
+				:debounce="500"
+				@update:model-value="emit('update', { formula_tolerance: num($event) })"
+			/>
 		</div>
-	</div>
+		<div
+			v-if="problems?.length"
+			class="flex gap-2 rounded-5 border border-outline-red-2 bg-surface-red-1 px-3 py-2.5"
+		>
+			<span class="lucide-triangle-alert mt-0.5 size-4 shrink-0 text-ink-red-5" aria-hidden="true" />
+			<div class="min-w-0 space-y-1">
+				<p class="text-base font-medium text-ink-gray-8">
+					{{ __("Fix these before creating BOMs") }}
+				</p>
+				<ul class="list-disc space-y-0.5 pl-4 text-p-sm text-ink-gray-7">
+					<li v-for="problem in problems" :key="problem">{{ problem }}</li>
+				</ul>
+			</div>
+		</div>
+		<div
+			v-else-if="problems && batchWeight"
+			class="flex items-center gap-2 rounded-5 border border-outline-green-2 bg-surface-green-2 px-3 py-2.5"
+		>
+			<span class="lucide-circle-check size-4 shrink-0 text-ink-green-5" aria-hidden="true" />
+			<p class="text-base text-ink-gray-8">
+				{{
+					__("The formula balances. It makes {0} {1} for {2} {3}.", [
+						fmt(batchWeight),
+						data.item?.weight_uom || "",
+						fmt(num(design.qty)),
+						data.item?.stock_uom || "",
+					])
+				}}
+			</p>
+		</div>
+		<StagesSection :doc="doc" :machines="data.machines" :outputs="data.outputs" :data="data" />
+		<p v-if="weightLost && data.formula_weight" class="text-p-sm text-ink-gray-5">
+			{{
+				__("The operations lose {0} {1} of the {2} {1} charged per batch ({3}%).", [
+					fmt(weightLost),
+					data.item?.weight_uom || "",
+					fmt(data.formula_weight),
+					fmt((weightLost / data.formula_weight) * 100),
+				])
+			}}
+		</p>
+		<SecondaryItems
+			:rows="doc.secondary_items"
+			:quantity-label="__('Quantity per Batch')"
+			:currency="design.currency"
+		/>
+	</fieldset>
 </template>

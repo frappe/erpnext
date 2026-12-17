@@ -2,6 +2,7 @@
 # See license.txt
 
 import frappe
+from frappe import _
 from frappe.core.doctype.user_permission.test_user_permission import create_user
 
 from erpnext.manufacturing.doctype.bom_creator.process_formula import ProcessFormula
@@ -213,6 +214,7 @@ class TestProcessDesign(ERPNextTestSuite):
 			[(2, 1, "_Test Ketchup Pre-mix"), (3, 2, "_Test Cooked Ketchup Base")],
 		)
 		self.assertTrue(all(row["qty"] > 0 for row in result["inputs"]))
+		self.assertEqual(result["problems"], [_("Set the Raw Material Warehouse")])
 
 	def test_plant_builder_shows_the_weight_each_operation_loses(self):
 		from erpnext.manufacturing.page.plant_builder.plant_builder import check_design
@@ -224,6 +226,16 @@ class TestProcessDesign(ERPNextTestSuite):
 		lost = (formula.charged_weight - formula.made_weight) * design.qty
 		self.assertAlmostEqual(sum(result["weight_losses"].values()), lost, places=3)
 		self.assertGreater(lost, 0)
+
+	def test_plant_builder_shows_the_weight_that_goes_into_each_operation(self):
+		from erpnext.manufacturing.page.plant_builder.plant_builder import check_design
+
+		result = check_design(make_ketchup_design().as_dict())
+		weights, losses = result["input_weights"], result["weight_losses"]
+
+		self.assertEqual(set(weights), {1, 2})
+		self.assertAlmostEqual(weights[1], result["formula_weight"], places=2)
+		self.assertAlmostEqual(weights[2], weights[1] - losses[1], places=2)
 
 	def test_process_bom_gets_the_secondary_items_of_the_design(self):
 		make_item("_Test Tomato Skins", {"is_stock_item": 1, "stock_uom": "Kg"})
