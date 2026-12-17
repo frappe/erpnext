@@ -14,6 +14,8 @@ from frappe.query_builder.functions import IfNull
 from frappe.utils import flt, get_link_to_form
 
 from erpnext.stock.services.quality_events import INBOUND, movements_of
+from erpnext.stock.services.quality_retest import get_periodic_check
+from erpnext.stock.services.quality_scope import rule_fields
 from erpnext.stock.services.quality_tracking import get_row_doctypes, get_row_stock_qty
 from erpnext.stock.services.quality_warehouse import get_quality_warehouse, is_quality_warehouse
 from erpnext.stock.utils import get_combine_datetime
@@ -350,7 +352,7 @@ def block_stock_reconciliation_on_quality_warehouse(doc, method=None):
 
 def create_quality_control_lots(doc, plan):
 	"""Mint a Quality Control Lot for each item moving into a Quality warehouse on this document."""
-	periodic_check = doc.get("periodic_quality_check") if doc.doctype == "Stock Entry" else None
+	retest_transfer = doc.doctype == "Stock Entry" and doc.get("is_periodic_retest_transfer")
 
 	for row, role, warehouse in movements_of(doc):
 		if role != INBOUND or not is_quality_warehouse(warehouse):
@@ -392,20 +394,20 @@ def create_quality_control_lots(doc, plan):
 		if not batch_qty_map:
 			batch_qty_map = {None: received_qty}
 
-		# a re-test transfer exists only for its check, so the check decides the
-		# inspection even when a Quarantine trigger also matches the movement
+		# a re-test transfer exists only for its re-test, so the re-test decides
+		# the inspection even when a Quarantine trigger also matches the movement
 		point = plan.inbound_point(row.get("name"))
-		check = periodic_check
+		check = get_periodic_check(row.get("item_code")) if retest_transfer else None
 		if check:
-			template = frappe.get_cached_value("Periodic Quality Check", check, "inspection_template")
-			basis = "Sample"
-			quality_trigger = None
+			template = check.inspection_template
+			basis = check.inspection_basis or "Sample"
+			rule = check
 			# a re-test transfer takes the batch out of its store
 			quarantined_from = row.get("s_warehouse")
 		else:
 			template = point.inspection_template if point else None
 			basis = point.inspection_basis if point else None
-			quality_trigger = point.quality_trigger if point else None
+			rule = point.rule if point else None
 			quarantined_from = row.get("quarantined_from_warehouse")
 
 		for batch_no, batch_qty in batch_qty_map.items():
@@ -423,8 +425,7 @@ def create_quality_control_lots(doc, plan):
 					"source_document_row": row.get("name"),
 					"source_posting_datetime": get_combine_datetime(doc.posting_date, doc.posting_time),
 					"inspection_template": template,
-					"quality_trigger": quality_trigger,
-					"periodic_quality_check": check,
+					**rule_fields(rule),
 				}
 			)
 			if basis:

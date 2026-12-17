@@ -11,6 +11,7 @@ from erpnext.stock.services.quality_retest import (
 	process_periodic_retests,
 	quarantine_batch_for_retest,
 )
+from erpnext.stock.services.test_inspection_plan import make_qi_template
 from erpnext.stock.services.test_quality_quarantine import (
 	get_qty,
 	make_qc_warehouse,
@@ -22,19 +23,11 @@ from erpnext.tests.utils import ERPNextTestSuite
 INTERVAL = 30
 
 
-def make_periodic_quality_check(item_code=None, item_group=None, **fields):
-	doc = frappe.get_doc(
-		{
-			"doctype": "Periodic Quality Check",
-			"apply_on": "Item Group" if item_group else "Item",
-			"item_code": item_code,
-			"item_group": item_group,
-			"retest_interval_days": INTERVAL,
-			**fields,
-		}
-	)
-	doc.insert(ignore_permissions=True)
-	return doc
+def make_quality_retest(item_code=None, item_group=None, **fields):
+	parent = frappe.get_doc("Item Group" if item_group else "Item", item_group or item_code)
+	row = parent.append("quality_retests", {"retest_interval_days": INTERVAL, **fields})
+	parent.save(ignore_permissions=True)
+	return row
 
 
 def make_retest_item(series):
@@ -66,7 +59,7 @@ class TestQualityRetest(ERPNextTestSuite):
 		qc = make_qc_warehouse("_Test QC Retest Init WH")
 		store = make_warehouse("_Test QC Retest Init Store", quality_warehouse=qc)
 		item = make_retest_item("TQRI-.####")
-		make_periodic_quality_check(item_code=item)
+		make_quality_retest(item_code=item)
 
 		make_stock_entry(item_code=item, qty=3, to_warehouse=store, purpose="Material Receipt", rate=100)
 		batch = frappe.get_all("Batch", filters={"item": item}, pluck="name")[0]
@@ -83,7 +76,7 @@ class TestQualityRetest(ERPNextTestSuite):
 		qc = make_qc_warehouse("_Test QC Retest Overdue WH")
 		store = make_warehouse("_Test QC Retest Overdue Store", quality_warehouse=qc)
 		item = make_retest_item("TQRO-.####")
-		make_periodic_quality_check(item_code=item)
+		make_quality_retest(item_code=item)
 
 		make_stock_entry(item_code=item, qty=2, to_warehouse=store, purpose="Material Receipt", rate=100)
 		batch = frappe.get_all("Batch", filters={"item": item}, pluck="name")[0]
@@ -100,7 +93,7 @@ class TestQualityRetest(ERPNextTestSuite):
 		qc = make_qc_warehouse("_Test QC Retest Manual WH")
 		store = make_warehouse("_Test QC Retest Manual Store", quality_warehouse=qc)
 		item = make_retest_item("TQRM-.####")
-		check = make_periodic_quality_check(item_code=item)
+		make_quality_retest(item_code=item)
 
 		make_stock_entry(item_code=item, qty=2, to_warehouse=store, purpose="Material Receipt", rate=100)
 		batch = frappe.get_all("Batch", filters={"item": item}, pluck="name")[0]
@@ -113,7 +106,6 @@ class TestQualityRetest(ERPNextTestSuite):
 				"stock_entry_type": "Material Transfer",
 				"company": "_Test Company",
 				"is_periodic_retest_transfer": 1,
-				"periodic_quality_check": check.name,
 				"items": [
 					{
 						"item_code": item,
@@ -130,7 +122,7 @@ class TestQualityRetest(ERPNextTestSuite):
 
 	def test_manual_retest_fields_are_reset_into_an_ordinary_warehouse(self):
 		item = make_retest_item("TQRX-.####")
-		check = make_periodic_quality_check(item_code=item)
+		make_quality_retest(item_code=item)
 		store = make_warehouse("_Test QC Retest Ordinary Store")
 		target = make_warehouse("_Test QC Retest Ordinary Target")
 
@@ -144,7 +136,6 @@ class TestQualityRetest(ERPNextTestSuite):
 				"stock_entry_type": "Material Transfer",
 				"company": "_Test Company",
 				"is_periodic_retest_transfer": 1,
-				"periodic_quality_check": check.name,
 				"items": [
 					{
 						"item_code": item,
@@ -159,13 +150,12 @@ class TestQualityRetest(ERPNextTestSuite):
 		)
 		transfer.insert()
 		self.assertEqual(transfer.is_periodic_retest_transfer, 0)
-		self.assertFalse(transfer.periodic_quality_check)
 
 	def test_due_batch_is_quarantined_and_decision_schedules_next_retest(self):
 		qc = make_qc_warehouse("_Test QC Retest WH")
 		store = make_warehouse("_Test QC Retest Store", quality_warehouse=qc)
 		item = make_retest_item("TQRD-.####")
-		check = make_periodic_quality_check(item_code=item)
+		make_quality_retest(item_code=item)
 
 		make_stock_entry(item_code=item, qty=5, to_warehouse=store, purpose="Material Receipt", rate=100)
 		batch = frappe.get_all("Batch", filters={"item": item}, pluck="name")[0]
@@ -189,10 +179,10 @@ class TestQualityRetest(ERPNextTestSuite):
 
 		# acceptance releases the stock back and schedules the next re-test
 		inspection = submit_inspection_for_lot(lot, status="Accepted")
-		# the inspection records the check that asked for it, which its Connections tab lists
-		self.assertEqual(inspection.periodic_quality_check, check.name)
-		self.assertIsNone(inspection.quality_trigger)
-		self.assertEqual(frappe.db.count("Quality Inspection", {"periodic_quality_check": check.name}), 1)
+		# the inspection records the re-test that asked for it
+		self.assertEqual(inspection.quality_rule_source_type, "Item")
+		self.assertEqual(inspection.quality_rule_source, item)
+		self.assertEqual(inspection.quality_rule, f"Re-test every {INTERVAL} days")
 		self.assertEqual(get_qty(item, store), 5)
 		self.assertEqual(
 			getdate(frappe.db.get_value("Batch", batch, "next_quality_inspection_date")),
@@ -201,26 +191,27 @@ class TestQualityRetest(ERPNextTestSuite):
 
 	def test_non_batch_item_is_refused(self):
 		item = make_item(properties={"is_stock_item": 1})
-		self.assertRaises(frappe.ValidationError, make_periodic_quality_check, item_code=item.name)
+		self.assertRaises(frappe.ValidationError, make_quality_retest, item_code=item.name)
 
-	def test_second_enabled_check_on_the_same_item_is_refused(self):
+	def test_second_retest_on_the_same_item_is_refused(self):
 		item = make_retest_item("TQRU-.####")
-		make_periodic_quality_check(item_code=item)
-		self.assertRaises(frappe.ValidationError, make_periodic_quality_check, item_code=item)
+		make_quality_retest(item_code=item)
+		self.assertRaises(frappe.ValidationError, make_quality_retest, item_code=item)
 
-		# a disabled check does not compete with the enabled one
-		make_periodic_quality_check(item_code=item, enabled=0)
+	def test_interval_must_be_more_than_zero(self):
+		item = make_retest_item("TQRZ-.####")
+		self.assertRaises(frappe.ValidationError, make_quality_retest, item_code=item, retest_interval_days=0)
 
-	def test_second_enabled_check_on_the_same_group_is_refused(self):
+	def test_second_retest_on_the_same_group_is_refused(self):
 		group = make_item_group()
-		make_periodic_quality_check(item_group=group)
-		self.assertRaises(frappe.ValidationError, make_periodic_quality_check, item_group=group)
+		make_quality_retest(item_group=group)
+		self.assertRaises(frappe.ValidationError, make_quality_retest, item_group=group)
 
-	def test_item_check_beats_its_group_check(self):
+	def test_item_retest_beats_its_group_retest(self):
 		group = make_item_group()
 		item = make_item(properties={"is_stock_item": 1, "has_batch_no": 1, "item_group": group}).name
-		item_check = make_periodic_quality_check(item_code=item)
-		make_periodic_quality_check(item_group=group)
+		item_check = make_quality_retest(item_code=item)
+		make_quality_retest(item_group=group)
 
 		self.assertEqual(get_periodic_check(item).name, item_check.name)
 
@@ -228,7 +219,7 @@ class TestQualityRetest(ERPNextTestSuite):
 		qc = make_qc_warehouse("_Test QC Retest Expired WH")
 		store = make_warehouse("_Test QC Retest Expired Store", quality_warehouse=qc)
 		item = make_retest_item("TQRE-.####")
-		make_periodic_quality_check(item_code=item)
+		make_quality_retest(item_code=item)
 
 		make_stock_entry(item_code=item, qty=2, to_warehouse=store, purpose="Material Receipt", rate=100)
 		batch = frappe.get_all("Batch", filters={"item": item}, pluck="name")[0]
@@ -248,11 +239,13 @@ class TestQualityRetest(ERPNextTestSuite):
 		# an expired batch is left alone: its date is neither set nor cleared
 		self.assertIsNone(frappe.db.get_value("Batch", batch, "next_quality_inspection_date"))
 
-	def test_transfer_carries_the_periodic_quality_check(self):
+	def test_lot_of_a_retest_transfer_records_the_retest(self):
 		qc = make_qc_warehouse("_Test QC Retest Link WH")
 		store = make_warehouse("_Test QC Retest Link Store", quality_warehouse=qc)
 		item = make_retest_item("TQRL-.####")
-		check = make_periodic_quality_check(item_code=item)
+		make_quality_retest(
+			item_code=item, inspection_basis="Each Quantity", inspection_template=make_qi_template()
+		)
 
 		make_stock_entry(item_code=item, qty=4, to_warehouse=store, purpose="Material Receipt", rate=100)
 		batch = frappe.get_all("Batch", filters={"item": item}, pluck="name")[0]
@@ -260,23 +253,23 @@ class TestQualityRetest(ERPNextTestSuite):
 
 		self.assertTrue(quarantine_batch_for_retest(item, batch))
 
-		transfers = frappe.get_all(
-			"Stock Entry",
-			filters={"periodic_quality_check": check.name, "is_periodic_retest_transfer": 1, "docstatus": 1},
-			pluck="name",
-		)
-		self.assertEqual(len(transfers), 1)
 		self.assertEqual(get_qty(item, qc), 4)
-		lot = frappe.get_doc("Quality Control Lot", {"source_document": transfers[0]})
-		self.assertEqual(lot.periodic_quality_check, check.name)
+		lot = frappe.get_doc("Quality Control Lot", {"item_code": item, "quality_warehouse": qc})
+		self.assertTrue(
+			frappe.db.get_value("Stock Entry", lot.source_document, "is_periodic_retest_transfer")
+		)
+		self.assertEqual(lot.quality_rule_source, item)
+		self.assertEqual(lot.quality_rule, f"Re-test every {INTERVAL} days")
+		# the lot inspects the way the re-test row says
+		self.assertEqual(lot.inspection_basis, "Each Quantity")
 
 	def test_outbound_block_trigger_does_not_stop_a_retest_transfer(self):
-		from erpnext.stock.doctype.quality_trigger.test_quality_trigger import make_quality_trigger
+		from erpnext.stock.doctype.item_quality_trigger.test_item_quality_trigger import make_quality_trigger
 
 		qc = make_qc_warehouse("_Test QC Retest Block WH")
 		store = make_warehouse("_Test QC Retest Block Store", quality_warehouse=qc)
 		item = make_retest_item("TQRB-.####")
-		make_periodic_quality_check(item_code=item)
+		make_quality_retest(item_code=item)
 
 		make_stock_entry(item_code=item, qty=3, to_warehouse=store, purpose="Material Receipt", rate=100)
 		batch = frappe.get_all("Batch", filters={"item": item}, pluck="name")[0]

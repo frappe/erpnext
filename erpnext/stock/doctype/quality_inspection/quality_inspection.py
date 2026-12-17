@@ -19,6 +19,7 @@ from erpnext.stock.doctype.quality_inspection_template.quality_inspection_templa
 	get_template_details,
 )
 from erpnext.stock.services.quality_events import INBOUND, OUTBOUND
+from erpnext.stock.services.quality_scope import RULE_FIELDS
 from erpnext.stock.services.quality_tracking import (
 	get_reference_row_tracking,
 	get_row_doctype,
@@ -59,9 +60,7 @@ class QualityInspection(UnitReadingsMixin, Document):
 		letter_head: DF.Link | None
 		manual_inspection: DF.Check
 		naming_series: DF.Literal["MAT-QA-.YYYY.-"]
-		periodic_quality_check: DF.Link | None
 		quality_inspection_template: DF.Link | None
-		quality_trigger: DF.Link | None
 		readings: DF.Table[QualityInspectionReading]
 		reference_name: DF.DynamicLink
 		reference_type: DF.Literal[
@@ -80,6 +79,9 @@ class QualityInspection(UnitReadingsMixin, Document):
 		sample_size: DF.Float
 		decided_quantity: DF.Float
 		accepted_unit_quantity: DF.Int
+		quality_rule: DF.SmallText | None
+		quality_rule_source: DF.DynamicLink | None
+		quality_rule_source_type: DF.Literal["", "Item", "Item Group"]
 		rejected_unit_quantity: DF.Int
 		unit_quantity: DF.Int
 		unit_readings: DF.Table[QualityInspectionReadingEntry]
@@ -404,9 +406,9 @@ class QualityInspection(UnitReadingsMixin, Document):
 	def set_inspection_source(self):
 		"""Record which rule asked for the inspection, propose its basis and set its type.
 
-		The Quality Trigger or Periodic Quality Check is the lasting record of why
-		an inspection was required: the triggers may change later. The lot knows
-		both. A document row asks its inspection point. A basis already on the
+		The rule's source and its text are the lasting record of why an
+		inspection was required: the rule may change later. A lot keeps
+		them for its inspections. A document row asks its inspection point. A basis already on the
 		document is the inspector's choice and is left alone. Without a row there
 		is no point to answer, so the basis is Sample and no rule is recorded.
 
@@ -419,7 +421,7 @@ class QualityInspection(UnitReadingsMixin, Document):
 			lot = frappe.db.get_value(
 				"Quality Control Lot",
 				self.reference_name,
-				["inspection_basis", "quality_trigger", "periodic_quality_check"],
+				["inspection_basis", *RULE_FIELDS],
 				as_dict=True,
 			)
 			source = frappe._dict(lot or {}, direction=INBOUND)
@@ -436,8 +438,8 @@ class QualityInspection(UnitReadingsMixin, Document):
 			source = None
 
 		source = source or frappe._dict()
-		self.quality_trigger = source.quality_trigger
-		self.periodic_quality_check = source.periodic_quality_check
+		for fieldname in RULE_FIELDS:
+			self.set(fieldname, source.get(fieldname))
 		self.inspection_basis = self.inspection_basis or source.inspection_basis or "Sample"
 		self.inspection_type = INSPECTION_TYPES.get(source.direction) or self.inspection_type or "Outgoing"
 

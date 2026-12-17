@@ -35,8 +35,9 @@
   "column_break_source",
   "inspection_template",
   "inspection_basis",
-  "quality_trigger",
-  "periodic_quality_check",
+  "quality_rule_source_type",
+  "quality_rule_source",
+  "quality_rule",
   "serial_numbers_section",
   "serial_numbers_html"
  ],
@@ -60,8 +61,8 @@
    "in_standard_filter": 1,
    "label": "Item",
    "options": "Item",
-   "reqd": 1,
-   "read_only": 1
+   "read_only": 1,
+   "reqd": 1
   },
   {
    "fetch_from": "item_code.stock_uom",
@@ -96,8 +97,8 @@
    "in_standard_filter": 1,
    "label": "Quality Warehouse",
    "options": "Warehouse",
-   "reqd": 1,
-   "read_only": 1
+   "read_only": 1,
+   "reqd": 1
   },
   {
    "description": "The warehouse the stock came from. Accepted stock is released back into it.",
@@ -117,8 +118,8 @@
    "fieldtype": "Float",
    "in_list_view": 1,
    "label": "Received Qty",
-   "reqd": 1,
-   "read_only": 1
+   "read_only": 1,
+   "reqd": 1
   },
   {
    "description": "Decided by inspections so far — a lot may be decided in parts.",
@@ -128,11 +129,11 @@
    "read_only": 1
   },
   {
+   "description": "Accepted stock that has left quarantine through a release.",
    "fieldname": "accepted_qty",
    "fieldtype": "Float",
    "label": "Released Qty",
-   "read_only": 1,
-   "description": "Accepted stock that has left quarantine through a release."
+   "read_only": 1
   },
   {
    "fieldname": "rejected_qty",
@@ -141,12 +142,12 @@
    "read_only": 1
   },
   {
+   "depends_on": "eval:['Purchase Receipt', 'Purchase Invoice', 'Subcontracting Receipt'].includes(doc.source_document_type)",
    "description": "Rejected stock sent back with a purchase return.",
    "fieldname": "returned_qty",
    "fieldtype": "Float",
    "label": "Returned Qty",
-   "read_only": 1,
-   "depends_on": "eval:['Purchase Receipt', 'Purchase Invoice', 'Subcontracting Receipt'].includes(doc.source_document_type)"
+   "read_only": 1
   },
   {
    "description": "Rejected stock moved to a Rejected warehouse.",
@@ -229,22 +230,34 @@
    "read_only": 1
   },
   {
-   "fieldname": "quality_trigger",
-   "fieldtype": "Link",
-   "label": "Quality Trigger",
-   "options": "Quality Trigger",
-   "read_only": 1,
+   "depends_on": "eval:doc.quality_rule_source",
+   "fieldname": "quality_rule_source_type",
+   "fieldtype": "Select",
+   "label": "Rule Set On",
    "no_copy": 1,
-   "print_hide": 1
+   "options": "\nItem\nItem Group",
+   "print_hide": 1,
+   "read_only": 1
   },
   {
-   "fieldname": "periodic_quality_check",
-   "fieldtype": "Link",
-   "label": "Periodic Quality Check",
-   "options": "Periodic Quality Check",
-   "read_only": 1,
+   "depends_on": "eval:doc.quality_rule_source",
+   "fieldname": "quality_rule_source",
+   "fieldtype": "Dynamic Link",
+   "label": "Rule Source",
    "no_copy": 1,
-   "print_hide": 1
+   "options": "quality_rule_source_type",
+   "print_hide": 1,
+   "read_only": 1
+  },
+  {
+   "depends_on": "eval:doc.quality_rule",
+   "description": "The rule that asked for this inspection, as it was then.",
+   "fieldname": "quality_rule",
+   "fieldtype": "Small Text",
+   "label": "Quality Rule",
+   "no_copy": 1,
+   "print_hide": 1,
+   "read_only": 1
   },
   {
    "collapsible": 1,
@@ -263,7 +276,7 @@
   }
  ],
  "links": [],
- "modified": "2026-12-16 12:00:00.000000",
+ "modified": "2026-12-17 17:52:32.998552",
  "modified_by": "Administrator",
  "module": "Stock",
  "name": "Quality Control Lot",

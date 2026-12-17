@@ -207,7 +207,6 @@ class StockEntry(StockController, SubcontractingInwardController):
 		source_stock_entry: DF.Link | None
 		source_warehouse_address: DF.Link | None
 		stock_entry_type: DF.Link
-		periodic_quality_check: DF.Link | None
 		subcontracting_inward_order: DF.Link | None
 		subcontracting_order: DF.Link | None
 		supplier: DF.Link | None

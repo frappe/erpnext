@@ -26,8 +26,9 @@ class QualityControlLot(Document):
 		item_code: DF.Link
 		naming_series: DF.Literal["QCLOT-.YYYY.-"]
 		pending_qty: DF.Float
-		periodic_quality_check: DF.Link | None
-		quality_trigger: DF.Link | None
+		quality_rule: DF.SmallText | None
+		quality_rule_source: DF.DynamicLink | None
+		quality_rule_source_type: DF.Literal["", "Item", "Item Group"]
 		quality_warehouse: DF.Link
 		quarantined_from_warehouse: DF.Link | None
 		received_qty: DF.Float

@@ -2977,7 +2977,7 @@ class TestStockEntry(ERPNextTestSuite):
 				self.assertTrue(row.quality_inspection)
 
 	def test_quality_check(self):
-		from erpnext.stock.doctype.quality_trigger.test_quality_trigger import make_quality_trigger
+		from erpnext.stock.doctype.item_quality_trigger.test_item_quality_trigger import make_quality_trigger
 
 		item_code = "_Test Item For QC"
 		if not frappe.db.exists("Item", item_code):

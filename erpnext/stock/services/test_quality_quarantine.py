@@ -5,7 +5,7 @@ import frappe
 from frappe.utils import add_days, nowdate, today
 
 from erpnext.stock.doctype.item.test_item import make_item
-from erpnext.stock.doctype.quality_trigger.test_quality_trigger import make_quality_trigger
+from erpnext.stock.doctype.item_quality_trigger.test_item_quality_trigger import make_quality_trigger
 from erpnext.stock.doctype.stock_entry.stock_entry_utils import make_stock_entry
 from erpnext.stock.services.quality_tracking import get_row_serial_numbers
 from erpnext.stock.services.test_quality_warehouse import ensure_quality_warehouse_type, make_warehouse
@@ -302,7 +302,7 @@ class TestQualityQuarantine(ERPNextTestSuite):
 		item = make_item(
 			properties={"is_stock_item": 1, "has_batch_no": 1, "batch_number_series": "QCWF.#####"}
 		)
-		trigger = make_quality_trigger(
+		(trigger,) = make_quality_trigger(
 			item_code=item.name,
 			warehouse=store,
 			inspection_template=template,
@@ -358,15 +358,19 @@ class TestQualityQuarantine(ERPNextTestSuite):
 		self.assertEqual(receipt.items[0].t_warehouse, qc)
 		lot = frappe.get_doc("Quality Control Lot", quality_control_lots_for(receipt.name)[0].name)
 		self.assertEqual(lot.quality_warehouse, qc)
-		self.assertEqual(lot.quality_trigger, trigger.name)
+		rule = {
+			"quality_rule_source_type": "Item",
+			"quality_rule_source": item.name,
+			"quality_rule": trigger.describe(),
+		}
+		self.assertEqual({field: lot.get(field) for field in rule}, rule)
 		self.assertEqual(lot.inspection_template, template)
 
 		# the lot's inspection records the trigger that asked for it
 		inspection = frappe.new_doc("Quality Inspection")
 		inspection.update({"reference_type": "Quality Control Lot", "reference_name": lot.name})
 		inspection.set_inspection_source()
-		self.assertEqual(inspection.quality_trigger, trigger.name)
-		self.assertIsNone(inspection.periodic_quality_check)
+		self.assertEqual({field: inspection.get(field) for field in rule}, rule)
 
 	def test_auto_created_tracking_reaches_the_lot(self):
 		# nothing typed, no manual bundle: serial numbers, the batch and the
@@ -954,7 +958,8 @@ class TestQualityQuarantine(ERPNextTestSuite):
 
 	def test_retest_item_needs_the_periodic_check_to_enter_quarantine(self):
 		from erpnext.stock.services.test_quality_retest import (
-			make_periodic_quality_check,
+			INTERVAL,
+			make_quality_retest,
 			make_retest_item,
 			quarantine_batch_for_retest,
 		)
@@ -962,7 +967,7 @@ class TestQualityQuarantine(ERPNextTestSuite):
 		qc = make_qc_warehouse("_Test QC Retest Guard WH")
 		store = make_warehouse("_Test QC Retest Guard Store", quality_warehouse=qc)
 		item = make_retest_item("TQRG-.####")
-		check = make_periodic_quality_check(item_code=item)
+		make_quality_retest(item_code=item)
 
 		make_stock_entry(item_code=item, qty=2, to_warehouse=store, purpose="Material Receipt", rate=100)
 		batch = frappe.get_all("Batch", filters={"item": item}, pluck="name")[0]
@@ -981,7 +986,7 @@ class TestQualityQuarantine(ERPNextTestSuite):
 			use_serial_batch_fields=1,
 		)
 
-		def retest_transfer(check_name):
+		def retest_transfer():
 			return frappe.get_doc(
 				{
 					"doctype": "Stock Entry",
@@ -989,7 +994,6 @@ class TestQualityQuarantine(ERPNextTestSuite):
 					"stock_entry_type": "Material Transfer",
 					"company": "_Test Company",
 					"is_periodic_retest_transfer": 1,
-					"periodic_quality_check": check_name,
 					"items": [
 						{
 							"item_code": item,
@@ -1006,17 +1010,17 @@ class TestQualityQuarantine(ERPNextTestSuite):
 		# only a due batch may enter, as the scheduler's transfer does
 		frappe.db.set_value("Batch", batch, "next_quality_inspection_date", add_days(today(), -1))
 
-		# a hand-made transfer is refused even with its own check; only the
+		# a hand-made transfer is refused even with the re-test flag; only the
 		# scheduler's transfer carries the server-side flag
-		other_check = make_periodic_quality_check(item_code=make_retest_item("TQRO-.####"))
-		self.assertRaises(frappe.ValidationError, retest_transfer(other_check.name).insert)
-		self.assertRaises(frappe.ValidationError, retest_transfer(check.name).insert)
+		self.assertRaises(frappe.ValidationError, retest_transfer().insert)
 
 		self.assertTrue(quarantine_batch_for_retest(item, batch))
-		transfer = frappe.get_doc("Stock Entry", {"periodic_quality_check": check.name, "docstatus": 1})
-
-		lot = frappe.get_doc("Quality Control Lot", {"source_document": transfer.name})
-		self.assertEqual(lot.periodic_quality_check, check.name)
+		lot = frappe.get_doc("Quality Control Lot", {"item_code": item, "quality_warehouse": qc})
+		self.assertTrue(
+			frappe.db.get_value("Stock Entry", lot.source_document, "is_periodic_retest_transfer")
+		)
+		self.assertEqual(lot.quality_rule_source, item)
+		self.assertEqual(lot.quality_rule, f"Re-test every {INTERVAL} days")
 		self.assertEqual(lot.inspection_basis, "Sample")
 
 	def test_no_quality_control_lot_for_normal_warehouse(self):

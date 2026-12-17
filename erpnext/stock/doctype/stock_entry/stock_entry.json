@@ -13,7 +13,6 @@
   "company",
   "naming_series",
   "stock_entry_type",
-  "periodic_quality_check",
   "weight_per_piece",
   "purpose",
   "quality_control_lot",
@@ -142,16 +141,6 @@
    "options": "Stock Entry Type",
    "reqd": 1,
    "search_index": 1
-  },
-  {
-   "depends_on": "eval:doc.is_periodic_retest_transfer",
-   "fieldname": "periodic_quality_check",
-   "fieldtype": "Link",
-   "label": "Periodic Quality Check",
-   "no_copy": 1,
-   "options": "Periodic Quality Check",
-   "print_hide": 1,
-   "read_only": 1
   },
   {
    "depends_on": "eval:doc.purpose == 'Repack'",
@@ -830,7 +819,7 @@
  "index_web_pages_for_search": 1,
  "is_submittable": 1,
  "links": [],
- "modified": "2026-12-16 13:40:56.484123",
+ "modified": "2026-12-17 17:52:32.998552",
  "modified_by": "Administrator",
  "module": "Stock",
  "name": "Stock Entry",
