@@ -180,6 +180,48 @@ frappe.ui.form.on("Subcontracting Order", {
 					__("Status")
 				);
 			}
+<<<<<<< HEAD
+=======
+
+			if (frm.doc.reserve_stock) {
+				if (frm.doc.status !== "Closed") {
+					if (frm.doc.__onload && frm.doc.__onload.unreserved_qty) {
+						frm.add_custom_button(
+							__("Reserve"),
+							() => frm.events.create_stock_reservation_entries(frm),
+							__("Stock Reservation")
+						);
+					}
+				}
+
+				if (
+					frm.doc.__onload &&
+					frm.doc.__onload.has_reserved_stock &&
+					frm.has_perm("write") &&
+					frappe.model.can_cancel("Stock Reservation Entry")
+				) {
+					frm.add_custom_button(
+						__("Unreserve"),
+						() => frm.events.cancel_stock_reservation_entries(frm),
+						__("Stock Reservation")
+					);
+				}
+
+				frm.doc.supplied_items.forEach((item) => {
+					if (
+						flt(item.stock_reserved_qty) > 0 &&
+						frappe.model.can_read("Stock Reservation Entry")
+					) {
+						frm.add_custom_button(
+							__("Reserved Stock"),
+							() => frm.events.show_reserved_stock(frm),
+							__("Stock Reservation")
+						);
+						return;
+					}
+				});
+			}
+>>>>>>> 6968367 (fix: show Unreserve only to users who can write the order)
 		}
 
 		frm.trigger("get_materials_from_supplier");
