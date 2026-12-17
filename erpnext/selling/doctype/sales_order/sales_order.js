@@ -54,7 +54,6 @@ frappe.ui.form.on("Sales Order", {
 		frm.set_query("sales_person", "sales_team", function () {
 			return {
 				filters: {
-					is_group: 0,
 					enabled: 1,
 				},
 			};

@@ -319,7 +319,7 @@ class SellingController(StockController):
 		sales_person_status = frappe.db.get_all(
 			"Sales Person",
 			filters={"name": ["in", sales_persons]},
-			fields=["name", "enabled", "is_group", "commission_rate"],
+			fields=["name", "enabled", "commission_rate"],
 		)
 
 		inherited = set()
@@ -329,8 +329,6 @@ class SellingController(StockController):
 			inherited = self.get_inherited_sales_persons()
 
 		for row in sales_person_status:
-			if row.is_group:
-				frappe.throw(_("Sales Person {0} is a group.").format(frappe.bold(row.name)))
 			if not row.enabled and row.name not in inherited:
 				frappe.throw(_("Sales Person <b>{0}</b> is disabled.").format(row.name))
 
