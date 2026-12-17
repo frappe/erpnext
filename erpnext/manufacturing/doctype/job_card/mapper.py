@@ -1,6 +1,8 @@
 # Copyright (c) 2021, Frappe Technologies Pvt. Ltd. and contributors
 # For license information, please see license.txt
 
+from collections import defaultdict
+
 import frappe
 from frappe import _
 from frappe.model.document import Document
@@ -63,22 +65,32 @@ def make_subcontracting_po(source_name: str, target_doc: str | dict | Document |
 
 def get_qty_to_receive(job_card):
 	"""Finished good qty still to be received on the open purchase orders of the job card."""
+	return get_qty_to_receive_by_job_card([job_card]).get(job_card, 0)
+
+
+def get_qty_to_receive_by_job_card(job_cards):
 	po = frappe.qb.DocType("Purchase Order")
 	po_item = frappe.qb.DocType("Purchase Order Item")
 	rows = (
 		frappe.qb.from_(po_item)
 		.inner_join(po)
 		.on(po.name == po_item.parent)
-		.select(po_item.name, po_item.fg_item_qty)
+		.select(po_item.name, po_item.job_card, po_item.fg_item_qty)
 		.where(
-			(po_item.job_card == job_card)
+			(po_item.job_card.isin(job_cards))
 			& (po.docstatus < 2)
 			& (po.status != "Closed")
 			& (po_item.closed == 0)
 		)
 	).run(as_dict=True)
-	if not rows:
-		return 0
+	return get_qty_still_to_come(rows)
+
+
+def get_qty_still_to_come(po_items):
+	"""Finished good qty the given purchase order rows have still to deliver, per job card."""
+	qty_by_job_card = defaultdict(float)
+	if not po_items:
+		return qty_by_job_card
 
 	sco = frappe.qb.DocType("Subcontracting Order")
 	sco_item = frappe.qb.DocType("Subcontracting Order Item")
@@ -91,11 +103,42 @@ def get_qty_to_receive(job_card):
 			sco_item.purchase_order_item,
 			Sum(Case().when(sco.status == "Closed", sco_item.qty).else_(sco_item.received_qty)),
 		)
-		.where((sco_item.purchase_order_item.isin([d.name for d in rows])) & (sco.docstatus == 1))
+		.where((sco_item.purchase_order_item.isin([d.name for d in po_items])) & (sco.docstatus == 1))
 		.groupby(sco_item.purchase_order_item)
 		.run()
 	)
-	return sum(max(flt(d.fg_item_qty) - flt(settled.get(d.name)), 0) for d in rows)
+	for d in po_items:
+		qty_by_job_card[d.job_card] += max(flt(d.fg_item_qty) - flt(settled.get(d.name)), 0)
+
+	return qty_by_job_card
+
+
+def validate_reopen_of_purchase_order_rows(po_items):
+	"""Refuse reopening purchase order rows that would order more than their job card's qty."""
+	validate_reopen_against_job_cards(get_qty_still_to_come([d for d in po_items if d.get("job_card")]))
+
+
+def validate_reopen_against_job_cards(qty_by_job_card):
+	"""Refuse a reopen that puts more than a job card's qty on order."""
+	precision = frappe.get_precision("Purchase Order Item", "fg_item_qty")
+	qty_by_job_card = {jc: qty for jc, qty in qty_by_job_card.items() if flt(qty, precision) > 0}
+	if not qty_by_job_card:
+		return
+
+	job_cards = frappe.get_all(
+		"Job Card",
+		filters={"name": ["in", list(qty_by_job_card)]},
+		fields=["name", "for_quantity", "manufactured_qty"],
+	)
+	qty_to_receive = get_qty_to_receive_by_job_card(list(qty_by_job_card))
+	for jc in job_cards:
+		on_order = jc.manufactured_qty + qty_to_receive.get(jc.name, 0) + qty_by_job_card[jc.name]
+		if flt(on_order - jc.for_quantity, precision) > 0:
+			frappe.throw(
+				_(
+					"Reopening orders more than the qty of Job Card {0}, as other Purchase Orders already cover it"
+				).format(frappe.bold(jc.name))
+			)
 
 
 @frappe.whitelist()

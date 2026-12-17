@@ -13,6 +13,11 @@ from frappe.utils import flt
 
 from erpnext.buying.utils import check_on_hold_or_closed_status
 from erpnext.controllers.subcontracting_controller import SubcontractingController
+<<<<<<< HEAD
+=======
+from erpnext.manufacturing.doctype.job_card.mapper import validate_reopen_against_job_cards
+from erpnext.manufacturing.doctype.production_plan.services.reservation import hand_off_reserved_stock
+>>>>>>> 08e815c (fix(manufacturing): refuse reopening orders that would over order a job card)
 from erpnext.stock.doctype.stock_reservation_entry.stock_reservation_entry import (
 	StockReservation,
 	_get_stock_reservation_entries_for_voucher,
@@ -269,6 +274,33 @@ class SubcontractingOrder(SubcontractingController):
 					)
 				)
 
+<<<<<<< HEAD
+=======
+	def validate_purchase_order_rows_are_open(self):
+		"""A row still to be received cannot be on a closed Purchase Order row."""
+		po_items = self.get_purchase_order_items()
+		for item in self.items:
+			po_item = po_items[item.purchase_order_item]
+			if po_item.closed and flt(item.received_qty) < flt(item.qty):
+				frappe.throw(
+					_("Row #{0}: Item {1} is closed in {2} {3} and cannot be processed further").format(
+						item.idx,
+						frappe.bold(po_item.item_code),
+						_("Purchase Order"),
+						frappe.bold(self.purchase_order),
+					)
+				)
+
+	def validate_reopen_against_job_cards(self):
+		"""Reopening brings back the unreceived qty, which a later order may cover."""
+		qty_by_job_card = defaultdict(float)
+		for item in self.items:
+			if item.job_card:
+				qty_by_job_card[item.job_card] += max(flt(item.qty) - flt(item.received_qty), 0)
+
+		validate_reopen_against_job_cards(qty_by_job_card)
+
+>>>>>>> 08e815c (fix(manufacturing): refuse reopening orders that would over order a job card)
 	def validate_supplied_items(self):
 		if self.supplier_warehouse:
 			for item in self.supplied_items:
@@ -799,4 +831,11 @@ def update_subcontracting_order_status(sco: str | Document, status: str | None =
 	if sco.docstatus != 1:
 		frappe.throw(_("Only a submitted Subcontracting Order can be closed or re-opened."))
 
+<<<<<<< HEAD
+=======
+	if not status and sco.status == "Closed":
+		sco.validate_purchase_order_rows_are_open()
+		sco.validate_reopen_against_job_cards()
+
+>>>>>>> 08e815c (fix(manufacturing): refuse reopening orders that would over order a job card)
 	set_subcontracting_order_status(sco, status)
