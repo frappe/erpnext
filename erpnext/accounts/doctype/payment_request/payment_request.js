@@ -49,6 +49,7 @@ frappe.ui.form.on("Payment Request", {
 			frm.set_intro(__("Failure: {0}", [frm.doc.failed_reason]), "red");
 		}
 		add_payment_email_button(frm);
+		add_payment_prompt_button(frm);
 		add_payment_entry_button(frm);
 	},
 
@@ -208,7 +209,7 @@ function add_payment_email_button(frm) {
 		: __("Send Payment Email");
 
 	frm.add_custom_button(label, () => {
-		if (sending_email) return;
+		if (sending_email || has_unsaved_changes(frm)) return;
 
 		sending_email = true;
 		frm.call("resend_payment_email")
@@ -222,6 +223,27 @@ function add_payment_email_button(frm) {
 				sending_email = false;
 			});
 	});
+}
+
+function add_payment_prompt_button(frm) {
+	if (frm.doc.docstatus != 1 || frm.doc.payment_channel !== "Phone" || frm.doc.status !== "Requested")
+		return;
+
+	frm.add_custom_button(__("Send Payment Prompt"), () => {
+		if (has_unsaved_changes(frm)) return;
+
+		frm.call({ method: "resend_payment_prompt", doc: frm.doc, freeze: true }).then((r) => {
+			if (!r.exc) frm.reload_doc();
+		});
+	});
+}
+
+function has_unsaved_changes(frm) {
+	// only the saved phone number or email address is used
+	if (!frm.is_dirty()) return false;
+
+	frappe.msgprint(__("Save your changes with Update first, then send."));
+	return true;
 }
 
 function add_payment_entry_button(frm) {
