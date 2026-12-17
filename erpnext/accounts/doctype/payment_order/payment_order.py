@@ -41,7 +41,6 @@ class PaymentOrder(Document):
 		company_bank: DF.Link | None
 		company_bank_account: DF.Link
 		naming_series: DF.Literal["PMO-"]
-		party: DF.Link | None
 		payment_order_type: DF.Literal["", "Payment Request", "Payment Entry"]
 		posting_date: DF.Date | None
 		references: DF.Table[PaymentOrderReference]
