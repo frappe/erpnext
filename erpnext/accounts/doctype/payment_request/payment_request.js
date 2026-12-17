@@ -220,11 +220,12 @@ function add_payment_email_button(frm) {
 }
 
 function add_payment_entry_button(frm) {
-	if (
-		frm.doc.payment_request_type != "Outward" ||
-		!["Initiated", "Partially Paid"].includes(frm.doc.status)
-	)
-		return;
+	// a gateway records its own payment, the bank route is paid by hand or from a bank statement
+	const pay_by_hand =
+		frm.doc.payment_request_type == "Outward"
+			? ["Initiated", "Partially Paid"].includes(frm.doc.status)
+			: !frm.doc.payment_gateway && ["Requested", "Partially Paid"].includes(frm.doc.status);
+	if (frm.doc.docstatus != 1 || !pay_by_hand) return;
 
 	const create_payment_entry = () =>
 		frappe.call({

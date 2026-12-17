@@ -741,8 +741,20 @@ class PaymentRequest(Document):
 			or get_account_currency(party_account)
 		)
 
+		# only an inward request goes through a gateway and is paid into its account
+		bank_account = self.get("payment_account") if self.payment_request_type == "Inward" else None
+		paid_into_request_account = (
+			not bank_account and self.payment_request_type == "Inward" and bool(self.account)
+		)
+		if paid_into_request_account:
+			bank_account = self.account
+
 		bank_amount = None
-		if party_account_currency == ref_doc.company_currency and party_account_currency != self.currency:
+		if (
+			party_account_currency == ref_doc.company_currency
+			and party_account_currency != self.currency
+			and (not bank_account or get_account_currency(bank_account) == self.currency)
+		):
 			exchange_rate = ref_doc.get("conversion_rate")
 			# Keep the request-currency amount based on the rate used for the reference document.
 			bank_amount = flt(self.outstanding_amount / exchange_rate, self.precision("grand_total"))
@@ -752,15 +764,23 @@ class PaymentRequest(Document):
 			self.reference_doctype,
 			self.reference_name,
 			party_amount=self.outstanding_amount,
-			bank_account=self.get("payment_account"),
+			bank_account=bank_account,
 			bank_amount=bank_amount,
 			created_from_payment_request=True,
 		)
+		if paid_into_request_account:
+			# get_payment_entry sets the company's default Bank Account, not the one the request names
+			payment_entry.bank_account = self.bank_account
+			payment_entry.set_bank_account_data()
+		elif self.payment_request_type == "Outward" and self.bank_account:
+			# get_payment_entry sets the party's default Bank Account, not the one the request names
+			payment_entry.party_bank_account = self.bank_account
+
 		payment_entry.set_missing_ref_details(force=True)
 
 		payment_entry.update(
 			{
-				"mode_of_payment": self.mode_of_payment,
+				"mode_of_payment": self.mode_of_payment or payment_entry.mode_of_payment,
 				"reference_no": self.name,  # to prevent validation error
 				"reference_date": nowdate(),
 				"remarks": f"Payment Entry against {self.reference_doctype} {self.reference_name} via Payment Request {self.name}",
@@ -1152,7 +1172,7 @@ def make_payment_request(**args):
 				"currency": ref_doc.currency,
 				"party_account_currency": party_account_currency,
 				"grand_total": grand_total,
-				"mode_of_payment": args.mode_of_payment,
+				"mode_of_payment": args.mode_of_payment or ref_doc.get("mode_of_payment"),
 				# left empty rather than emailing the staff member who made the document
 				"email_to": args.recipient_id or ref_doc.get("contact_email"),
 				"subject": _("Payment Request for {0}").format(args.dn),

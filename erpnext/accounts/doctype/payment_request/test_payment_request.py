@@ -1715,6 +1715,7 @@ class TestPaymentRequest(ERPNextTestSuite):
 
 		# older outward requests got the default gateway, which is hidden on the form
 		pr.update({"payment_gateway": "_Test Gateway", "payment_account": "_Test Cash - _TC"})
+		self.assertNotEqual(pr.create_payment_entry(submit=False).paid_from, "_Test Cash - _TC")
 		pr.save()
 		self.assertFalse(pr.payment_gateway or pr.payment_account)
 
@@ -1755,7 +1756,7 @@ class TestPaymentRequest(ERPNextTestSuite):
 			get_payment_entry.return_value.references = [MagicMock()]
 			pr.create_payment_entry(submit=False)
 
-		self.assertIsNone(get_payment_entry.call_args.kwargs["bank_account"])
+		self.assertEqual(get_payment_entry.call_args.kwargs["bank_account"], "_Test Bank - _TC")
 
 	def test_gateway_account_creation_keeps_one_default_per_company(self):
 		def default_gateways():
@@ -3416,6 +3417,13 @@ class TestPaymentRequestBankRoute(ERPNextTestSuite):
 		pr.bank_account = get_company_bank_account()
 		self.assertRaisesRegex(frappe.ValidationError, "not a bank account of Supplier", pr.save)
 
+		# the supplier's account the request names is the one the Payment Entry pays into
+		pr.reload()
+		pr.bank_account = make_party_bank_account("Supplier", po.supplier)
+		pr.save()
+		pr.submit()
+		self.assertEqual(pr.create_payment_entry(submit=False).party_bank_account, pr.bank_account)
+
 	def test_patch_shows_how_to_pay_in_old_messages(self):
 		from erpnext.patches.v17_0 import show_how_to_pay_in_old_payment_request_messages as patch_module
 
@@ -3465,6 +3473,13 @@ class TestPaymentRequestBankRoute(ERPNextTestSuite):
 		pr.payment_url = PAYMENT_URL
 		self.assertIn(f'href="{PAYMENT_URL}"', pr.get_message())
 		pr.reload()
+
+		# the Payment Entry pays into the request's account
+		pr.submit()
+		pe = pr.create_payment_entry(submit=False)
+		self.assertEqual(pe.paid_to, "_Test Bank - _TC")
+		self.assertEqual(pe.bank_account, pr.bank_account)
+		self.assertEqual(pe.references[0].payment_request, pr.name)
 
 
 FIND_OUTGOING_EMAIL_ACCOUNT = (
