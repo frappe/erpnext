@@ -525,6 +525,19 @@ class TestDunning(FrappeTestCase):
 		self.assertEqual(sales_invoice.status, "Overdue")
 		self.assertEqual(dunning.status, "Unresolved")
 
+		# a payment without a payment term settles the oldest installment first
+		template = frappe.get_doc("Payment Terms Template", "_Test 50-50 for Dunning")
+		template.db_set("allocate_payment_based_on_payment_terms", 0)
+		self.addCleanup(template.db_set, "allocate_payment_based_on_payment_terms", 1)
+		pe = get_payment_entry("Sales Invoice", sales_invoice.name)
+		pe.paid_amount = pe.received_amount = pe.references[0].allocated_amount = 50
+		pe.reference_no, pe.reference_date = "2", nowdate()
+		pe.insert().submit()
+
+		self.assertFalse(pe.references[0].payment_term)
+		self.assertEqual(sales_invoice.reload().payment_schedule[0].outstanding, 50)
+		self.assertEqual(dunning.reload().status, "Resolved")
+
 	@change_settings("Accounts Settings", {"allow_multi_currency_invoices_against_single_party_account": 1})
 	def test_dunning_uses_recalculated_foreign_currency_schedule_outstanding(self):
 		create_payment_terms_template_for_dunning()
