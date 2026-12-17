@@ -43,6 +43,7 @@ class PaymentOrder(Document):
 		payment_order_type: DF.Literal["", "Payment Request", "Payment Entry"]
 		posting_date: DF.Date | None
 		references: DF.Table[PaymentOrderReference]
+		status: DF.Literal["Draft", "Pending", "Partially Paid", "Completed", "Cancelled"]
 	# end: auto-generated types
 
 	def validate(self):
@@ -184,9 +185,14 @@ class PaymentOrder(Document):
 
 	def on_submit(self):
 		self.update_payment_status()
+		self.db_set("status", get_payment_order_status(self.name, self.payment_order_type))
 
 	def on_cancel(self):
 		self.update_payment_status(cancel=True)
+		self.db_set("status", "Cancelled")
+
+	def on_discard(self):
+		self.db_set("status", "Cancelled")
 
 	def update_payment_status(self, cancel=False):
 		if self.payment_order_type == "Payment Request":
@@ -220,6 +226,73 @@ class PaymentOrder(Document):
 			for payment_request in payment_requests
 		}
 		frappe.db.bulk_update("Payment Request", status_updates)
+
+
+def update_payment_order_status(payment_order: str | None):
+	order = payment_order and frappe.db.get_value(
+		"Payment Order", payment_order, ["docstatus", "payment_order_type"], as_dict=True
+	)
+	if order and order.docstatus == 1:
+		status = get_payment_order_status(payment_order, order.payment_order_type)
+		frappe.db.set_value("Payment Order", payment_order, "status", status)
+
+
+def get_payment_order_status(payment_order: str, payment_order_type: str) -> str:
+	# these orders are made from payments that are already submitted
+	if payment_order_type == "Payment Entry":
+		return "Completed"
+
+	rows = frappe.get_all(
+		"Payment Order Reference",
+		filters={"parent": payment_order, "parenttype": "Payment Order"},
+		fields=["payment_request", "payment_reference"],
+	)
+	# a request tracks every payment made on it, from the order or not
+	request_status = dict(
+		frappe.get_all(
+			"Payment Request",
+			filters={"name": ["in", [row.payment_request for row in rows]]},
+			fields=["name", "status"],
+			as_list=True,
+		)
+	)
+	submitted_payments = get_submitted_payments(
+		[row.payment_reference for row in rows if row.payment_reference]
+	)
+
+	def is_paid(row):
+		status = request_status.get(row.payment_request)
+		# older Journal Entries of an order did not always update the request
+		return status in ("Paid", "Cancelled") or (
+			status == "Payment Ordered" and row.payment_reference in submitted_payments
+		)
+
+	paid_rows = [is_paid(row) for row in rows]
+	if all(paid_rows):
+		return "Completed"
+
+	if any(paid_rows) or "Partially Paid" in request_status.values():
+		return "Partially Paid"
+
+	return "Pending"
+
+
+def get_submitted_payments(payments: list[str]) -> set[str]:
+	return {
+		name
+		for doctype in ("Payment Entry", "Journal Entry")
+		for name in frappe.get_all(doctype, filters={"name": ["in", payments], "docstatus": 1}, pluck="name")
+	}
+
+
+def update_payment_orders_of_requests(payment_requests: list[str]):
+	for payment_order in frappe.get_all(
+		"Payment Order Reference",
+		filters={"parenttype": "Payment Order", "payment_request": ["in", payment_requests]},
+		pluck="parent",
+		distinct=True,
+	):
+		update_payment_order_status(payment_order)
 
 
 def set_payment_requests_as_ordered(payment_requests: list[str]):
@@ -462,6 +535,8 @@ def update_payment_requests_from_journal_entry(journal_entry, cancel=False):
 	if cancel:
 		set_payment_requests_as_ordered([row.payment_request for row in references])
 		clear_payment_reference(journal_entry)
+
+	update_payment_order_status(journal_entry.payment_order)
 
 
 def get_payment_request_allocations(journal_entry):
