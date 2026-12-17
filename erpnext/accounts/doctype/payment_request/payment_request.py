@@ -1801,6 +1801,11 @@ def update_payment_requests_as_per_pe_references(references=None, cancel=False):
 	if doc_updates:
 		frappe.db.bulk_update("Payment Request", doc_updates)
 
+	if doc_updates:
+		from erpnext.accounts.doctype.payment_order.payment_order import update_payment_orders_of_requests
+
+		update_payment_orders_of_requests(list(doc_updates))
+
 	# the payment entry refreshes only the documents on its rows
 	for doctype, name in orders_paid_through_invoices:
 		if doctype in get_advance_payment_doctypes():
@@ -1922,7 +1927,7 @@ def make_payment_order(source_name: str, target_doc: str | dict | Document | Non
 			"Payment Request": {
 				"doctype": "Payment Order",
 				# keep the company of an existing order; references are validated against it
-				"field_no_map": ["company"] if target_doc else [],
+				"field_no_map": ["status", "company"] if target_doc else ["status"],
 			}
 		},
 		target_doc,

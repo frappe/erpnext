@@ -58,6 +58,7 @@ class TestPaymentOrder(ERPNextTestSuite):
 		self.assertEqual(reference_doc.reference_doctype, "Payment Entry")
 		self.assertEqual(reference_doc.supplier, "_Test Supplier")
 		self.assertEqual(reference_doc.amount, 250)
+		self.assertEqual(doc.status, "Completed")
 
 	def test_payment_order_from_payment_entry_uses_its_own_naming_series(self):
 		payment_entry = self.make_payment_entry()
@@ -179,6 +180,35 @@ class TestPaymentOrder(ERPNextTestSuite):
 				"Payment Order Reference", {"parent": payment_order.name}, "payment_reference"
 			)
 		)
+
+	def test_payment_order_status_follows_its_submitted_payments(self):
+		def status():
+			return frappe.db.get_value("Payment Order", payment_order.name, "status")
+
+		cash_request = self.make_payment_request()
+		cash_request.db_set("mode_of_payment", "Cash")
+		payment_order = make_payment_order_from_payment_request(cash_request.name)
+		payment_order = make_payment_order_from_payment_request(
+			self.make_payment_request().name, payment_order
+		)
+		payment_order.company_bank_account = self.bank_account
+		payment_order.insert()
+		self.assertEqual(status(), "Draft")
+		payment_order.submit()
+		self.assertEqual(status(), "Pending")
+
+		make_payment_records(payment_order.name, "_Test Supplier", "Cash")
+		first_payment = self.get_order_payment_entry(payment_order)
+		self.assertEqual(status(), "Pending")
+		first_payment.submit()
+		self.assertEqual(status(), "Partially Paid")
+
+		make_payment_records(payment_order.name, "_Test Supplier")
+		frappe.get_doc("Payment Entry", {"payment_order": payment_order.name, "docstatus": 0}).submit()
+		self.assertEqual(status(), "Completed")
+
+		first_payment.reload().cancel()
+		self.assertEqual(status(), "Partially Paid")
 
 	def test_payment_made_from_an_order_cannot_be_ordered_again(self):
 		payment_order = self.make_submitted_payment_order(self.make_payment_request())

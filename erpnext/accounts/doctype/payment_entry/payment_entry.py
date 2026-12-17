@@ -440,6 +440,7 @@ class PaymentEntry(AccountsController):
 	def update_payment_requests(self, cancel=False):
 		from erpnext.accounts.doctype.payment_order.payment_order import (
 			reset_payment_order_requests,
+			update_payment_order_status,
 		)
 		from erpnext.accounts.doctype.payment_request.payment_request import (
 			update_payment_requests_as_per_pe_references,
@@ -449,6 +450,7 @@ class PaymentEntry(AccountsController):
 
 		if cancel:
 			reset_payment_order_requests(self)
+		update_payment_order_status(self.payment_order)
 
 	def on_trash(self):
 		from erpnext.accounts.doctype.payment_order.payment_order import clear_payment_reference
@@ -3991,7 +3993,9 @@ def make_payment_order(source_name: str, target_doc: str | dict | Document | Non
 				"doctype": "Payment Order",
 				"validation": {"docstatus": ["=", 1]},
 				# keep the company of an existing order; references are validated against it
-				"field_no_map": ["naming_series", "company"] if target_doc else ["naming_series"],
+				"field_no_map": ["naming_series", "status", "company"]
+				if target_doc
+				else ["naming_series", "status"],
 			}
 		},
 		target_doc,

@@ -11,6 +11,7 @@
   "naming_series",
   "company",
   "payment_order_type",
+  "status",
   "column_break_2",
   "posting_date",
   "company_bank_account",
@@ -76,6 +77,18 @@
    "options": "\nPayment Request\nPayment Entry",
    "read_only": 1,
    "reqd": 1
+  },
+  {
+   "default": "Draft",
+   "fieldname": "status",
+   "fieldtype": "Select",
+   "hidden": 1,
+   "in_standard_filter": 1,
+   "label": "Status",
+   "no_copy": 1,
+   "options": "Draft\nPending\nPartially Paid\nCompleted\nCancelled",
+   "print_hide": 1,
+   "read_only": 1
   },
   {
    "fieldname": "company_bank_account",
