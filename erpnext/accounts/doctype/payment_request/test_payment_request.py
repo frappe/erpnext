@@ -26,6 +26,7 @@ from erpnext.accounts.doctype.loyalty_program.loyalty_program import get_loyalty
 from erpnext.accounts.doctype.payment_entry.payment_entry import get_payment_entry
 from erpnext.accounts.doctype.payment_entry.test_payment_entry import create_payment_terms_template
 from erpnext.accounts.doctype.payment_request.payment_request import (
+	get_default_message,
 	get_payment_account,
 	get_request_bank_account,
 	get_subscription_details,
@@ -3315,6 +3316,27 @@ class TestPaymentRequestBankRoute(ERPNextTestSuite):
 		pr.bank_account = get_company_bank_account()
 		self.assertRaisesRegex(frappe.ValidationError, "not a bank account of Supplier", pr.save)
 
+	def test_patch_shows_how_to_pay_in_old_messages(self):
+		from erpnext.patches.v17_0 import show_how_to_pay_in_old_payment_request_messages as patch_module
+
+		pr = make_bank_route_request(make_sales_order(currency="INR"), mute_email=1)
+		# as saved by version 15, and by version 16 after sanitising
+		for link in (
+			'<a href="{{ payment_url }}">Make Payment</a>',
+			'<a href="{{ payment_url }}" rel="noopener noreferrer">{{ _("Make Payment") }}</a>',
+		):
+			pr.db_set("message", f"<p>Hello</p>{link}<p>Thanks</p>")
+			patch_module.execute()
+			pr.reload()
+			self.assertEqual(pr.message, "<p>Hello</p>{{ bank_details }}<p>Thanks</p>")
+			self.assertIn("000123456789", pr.get_message())
+
+		# a gateway account's old default never had a link
+		pr.db_set("message", patch_module.MESSAGE_WITHOUT_LINK)
+		patch_module.execute()
+		pr.reload()
+		self.assertIn("000123456789", pr.get_message())
+
 	def test_bank_route_defaults(self):
 		so = make_sales_order(currency="INR")
 		so.contact_email = "customer@example.com"
@@ -3326,6 +3348,24 @@ class TestPaymentRequestBankRoute(ERPNextTestSuite):
 		# a gateway asks for payment through its own link
 		self.assertFalse(get_request_bank_account(args, so, "Customer", so.customer, {"parent": "Gateway"}))
 
+		# the bank details show where the message places them, and only on the bank route
+		pr = make_bank_route_request(so)
+		self.assertIn("000123456789", pr.get_message())
+		self.assertIn(f"quote {so.name} as the payment reference", pr.get_message())
+		self.assertNotIn("Make Payment", pr.get_message())
+
+		pr.message = "Pay us"
+		self.assertEqual(pr.get_message(), "Pay us")
+
+		pr.message = get_default_message()
+		pr.payment_gateway = "_Test Gateway"
+		self.assertNotIn("000123456789", pr.get_message())
+
+		pr.message = get_default_message("_Test Gateway")
+		pr.payment_url = PAYMENT_URL
+		self.assertIn(f'href="{PAYMENT_URL}"', pr.get_message())
+		pr.reload()
+
 
 def make_bank_route_request(ref_doc, bank_account=None, **fields):
 	pr = make_payment_request(dt=ref_doc.doctype, dn=ref_doc.name, return_doc=1)
@@ -3335,6 +3375,7 @@ def make_bank_route_request(ref_doc, bank_account=None, **fields):
 
 	pr.bank_account = get_company_bank_account() if bank_account is None else bank_account
 	pr.email_to = "customer@example.com"
+	pr.message = get_default_message()
 	pr.update(fields)
 	# bank details are fetched on save, as on the form
 	return pr.save()

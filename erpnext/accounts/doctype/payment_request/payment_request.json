@@ -322,7 +322,7 @@
    "fieldname": "message_examples",
    "fieldtype": "HTML",
    "label": "Message Examples",
-   "options": "<pre><h5>Message Example</h5>\n\n&lt;p&gt;Dear {{ doc.contact_person }},&lt;/p&gt;\n\n&lt;p&gt;Requesting payment for {{ doc.doctype }}, {{ doc.name }} for {{ doc.grand_total }}.&lt;/p&gt;\n\n&lt;a href=\"{{ payment_url }}\"&gt; click here to pay &lt;/a&gt;\n\n</pre>\n",
+   "options": "<pre><h5>Message Example</h5>\n\n&lt;p&gt;Dear {{ doc.contact_display }},&lt;/p&gt;\n\n&lt;p&gt;Requesting payment of {{ payment_request.get_formatted(\"grand_total\") }} for {{ doc.doctype }} {{ doc.name }}.&lt;/p&gt;\n\nWhen paid through a payment gateway:\n&lt;a href=\"{{ payment_url }}\"&gt;Click here to pay&lt;/a&gt;\n\nWhen paid into a bank account:\n{{ bank_details }}\n\n</pre>\n",
    "print_hide": 1
   },
   {

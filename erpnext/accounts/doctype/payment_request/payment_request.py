@@ -1,5 +1,6 @@
 import json
 from contextlib import contextmanager
+from textwrap import dedent
 
 import frappe
 from frappe import _
@@ -800,16 +801,30 @@ class PaymentRequest(Document):
 		)
 
 	def get_message(self):
-		"""return message with payment gateway link"""
+		"""return message with payment gateway link or bank details"""
 
 		context = {
 			"doc": frappe.get_doc(self.reference_doctype, self.reference_name),
 			"payment_url": self.get("payment_url"),
+			"bank_details": self.get_bank_details_html(),
 			"payment_request": self,
 		}
 
-		if self.message:
-			return frappe.render_template(self.message, context, restrict_globals=True)
+		return frappe.render_template(self.message, context, restrict_globals=True) if self.message else ""
+
+	def get_bank_details_html(self):
+		if self.get("payment_gateway") or not self.bank_account:
+			return ""
+
+		details = [
+			(_(self.meta.get_label(field)), self.get(field))
+			for field in ("bank", "bank_account_no", "iban", "branch_code", "swift_number")
+			if self.get(field)
+		]
+		return frappe.render_template(
+			"""<ul>{% for label, value in details %}<li>{{ label }}: {{ value | e }}</li>{% endfor %}</ul>""",
+			{"details": details},
+		)
 
 	def set_as_cancelled(self):
 		self.db_set("status", "Cancelled")
@@ -1062,7 +1077,8 @@ def make_payment_request(**args):
 				"mode_of_payment": args.mode_of_payment,
 				"email_to": args.recipient_id or get_email_address(ref_doc.owner),
 				"subject": _("Payment Request for {0}").format(args.dn),
-				"message": gateway_account.get("message") or get_dummy_message(ref_doc),
+				"message": gateway_account.get("message")
+				or get_default_message(gateway_account.get("parent")),
 				"reference_doctype": ref_doc.doctype,
 				"reference_name": ref_doc.name,
 				"company": ref_doc.get("company"),
@@ -1613,26 +1629,36 @@ def get_payment_request_status(payment_request, outstanding_amount, total_reques
 	return "Paid" if outstanding_amount <= 0 else "Partially Paid"
 
 
-def get_dummy_message(doc):
-	return """
-		{% if doc.contact_person -%}
-		<p>Dear {{ doc.contact_person }},</p>
-		{%- else %}<p>Hello,</p>{% endif %}
-
-		<p>
-			{{ _("Requesting payment against {0} {1} for amount {2}").format(
-				doc.doctype,
-				doc.name,
-				payment_request.get_formatted("grand_total")
-			) }}
-		</p>
-
-		<a href="{{ payment_url }}">{{ _("Make Payment") }}</a>
-
+@frappe.whitelist()
+def get_default_message(payment_gateway: str | None = None) -> str:
+	"""Return the default email body, with the payment link for a gateway and the bank details otherwise."""
+	greeting = """
+		{% set contact = doc.contact_display or payment_request.party_name %}
+		<p>{% if contact %}{{ _("Dear {0},").format(contact) | e }}{% else %}{{ _("Hello,") }}{% endif %}</p>
+	"""
+	gateway_body = """
+		<p>{{ _("Please pay {0} for {1} {2} online using the link below.").format(
+			payment_request.get_formatted("grand_total"), _(doc.doctype), doc.name
+		) }}</p>
+		<p><a class="btn btn-primary" href="{{ payment_url }}">{{ _("Make Payment") }}</a></p>
+	"""
+	bank_body = """
+		<p>{{ _("Please transfer {0} for {1} {2} to the bank account below.").format(
+			payment_request.get_formatted("grand_total"), _(doc.doctype), doc.name
+		) }}</p>
+		{{ bank_details }}
+		<p>{{ _("Please quote {0} as the payment reference, so we can match your payment.").format(doc.name) }}</p>
+	"""
+	# a request for selected payment terms has due dates of its own
+	closing = """
+		{% if doc.due_date and not payment_request.payment_reference %}
+		<p>{{ _("Due Date") }}: {{ doc.get_formatted("due_date") }}</p>
+		{% endif %}
 		<p>{{ _("If you have any questions, please get back to us.") }}</p>
-
 		<p>{{ _("Thank you for your business!") }}</p>
 	"""
+	parts = (greeting, gateway_body if payment_gateway else bank_body, closing)
+	return "\n".join(dedent(part).strip() for part in parts)
 
 
 @frappe.whitelist()
