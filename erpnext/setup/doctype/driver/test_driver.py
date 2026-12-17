@@ -52,6 +52,20 @@ class TestDriver(ERPNextTestSuite):
 		for permission in ("create", "write", "delete"):
 			self.assertTrue(frappe.has_permission("Driver", permission, user=user))
 
+	def test_license_filter_needs_driver_read(self):
+		from erpnext.tests.permission_test_utils import as_user, make_fenced_user
+
+		driver = frappe.get_doc(
+			{"doctype": "Driver", "full_name": "Test Driver", "status": "Active", "license_number": "DL0042"}
+		).insert()
+		filters = {"name": driver.name, "license_number": ["like", "DL0%"]}
+
+		with as_user(make_fenced_user("driver-license-stock@example.com", ["Stock User"])):
+			self.assertRaises(frappe.PermissionError, frappe.get_list, "Driver", filters=filters)
+
+		with as_user(make_fenced_user("driver-license-delivery@example.com", ["Delivery User"])):
+			self.assertEqual(frappe.get_list("Driver", filters=filters, pluck="license_number"), ["DL0042"])
+
 	def test_employee_user_sync_and_manual_user(self):
 		user = f"driver-{frappe.generate_hash(length=10)}@example.com"
 		employee = make_employee(user, company="_Test Company")

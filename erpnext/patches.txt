@@ -600,3 +600,4 @@ erpnext.patches.v17_0.add_item_code_warehouse_creation_index_to_serial_no
 erpnext.patches.v17_0.set_bom_creator_manufacturing_type
 erpnext.patches.v16_0.delete_orphan_mint_rule_link_fields
 erpnext.patches.v16_0.remove_mandatory_from_inv_dimension_fields
+erpnext.patches.v17_0.set_driver_license_details_level

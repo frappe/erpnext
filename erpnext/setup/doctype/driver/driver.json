@@ -72,7 +72,8 @@
   {
    "fieldname": "cell_number",
    "fieldtype": "Data",
-   "label": "Cellphone Number"
+   "label": "Cellphone Number",
+   "permlevel": 1
   },
   {
    "fieldname": "license_details",
@@ -82,7 +83,8 @@
   {
    "fieldname": "license_number",
    "fieldtype": "Data",
-   "label": "License Number"
+   "label": "License Number",
+   "permlevel": 1
   },
   {
    "fieldname": "column_break_8",
@@ -91,7 +93,8 @@
   {
    "fieldname": "issuing_date",
    "fieldtype": "Date",
-   "label": "Issuing Date"
+   "label": "Issuing Date",
+   "permlevel": 1
   },
   {
    "fieldname": "column_break_10",
@@ -100,7 +103,8 @@
   {
    "fieldname": "expiry_date",
    "fieldtype": "Date",
-   "label": "Expiry Date"
+   "label": "Expiry Date",
+   "permlevel": 1
   },
   {
    "fieldname": "driving_license_categories",
@@ -130,7 +134,7 @@
  ],
  "icon": "car",
  "links": [],
- "modified": "2026-08-21 23:11:41.847540",
+ "modified": "2026-12-09 00:07:26.084806",
  "modified_by": "Administrator",
  "module": "Setup",
  "name": "Driver",
@@ -175,6 +179,29 @@
    "report": 1,
    "role": "System Manager",
    "share": 1,
+   "write": 1
+  },
+  {
+   "permlevel": 1,
+   "read": 1,
+   "role": "Fleet Manager",
+   "write": 1
+  },
+  {
+   "permlevel": 1,
+   "read": 1,
+   "role": "Delivery User"
+  },
+  {
+   "permlevel": 1,
+   "read": 1,
+   "role": "Delivery Manager",
+   "write": 1
+  },
+  {
+   "permlevel": 1,
+   "read": 1,
+   "role": "System Manager",
    "write": 1
   },
   {
