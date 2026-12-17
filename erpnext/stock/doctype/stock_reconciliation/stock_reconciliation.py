@@ -359,6 +359,21 @@ class StockReconciliation(StockController):
 				).format(get_link_to_form("Item", item_code), ", ".join(frappe.bold(wh) for wh in missing))
 			)
 
+	def _is_empty_unchanged_serial_batch_row(self, item, has_batch_no=False) -> bool:
+		"""Zero-qty rows with no stock or bundle in the ledger are dropped by remove_items_with_no_change."""
+		if flt(item.qty) or flt(item.current_qty) or not item.warehouse:
+			return False
+
+		previous_sle = self.get_balance_before_reconciliation(item)
+		if flt(previous_sle.get("qty_after_transaction")) or abs(
+			self.get_stranded_stock_value(item, previous_sle=previous_sle)
+		):
+			return False
+
+		rate_precision = item.precision("valuation_rate")
+		expected_rate = 0.0 if has_batch_no else flt(previous_sle.get("valuation_rate"), rate_precision)
+		return item.valuation_rate in ("", None) or flt(item.valuation_rate, rate_precision) == expected_rate
+
 	def set_current_serial_and_batch_bundle(self, voucher_detail_no=None, save=False) -> None:
 		"""Set Serial and Batch Bundle for each item"""
 		for item in self.items:
@@ -380,11 +395,16 @@ class StockReconciliation(StockController):
 				and not item.reconcile_all_serial_batch
 				and not item.serial_and_batch_bundle
 			):
-				frappe.throw(
-					_("Row # {0}: Please add Serial and Batch Bundle for Item {1}").format(
-						item.idx, frappe.bold(item.item_code)
+				if item.batch_no or item.serial_no:
+					item.use_serial_batch_fields = 1
+				elif self._is_empty_unchanged_serial_batch_row(item, item_details.has_batch_no):
+					continue
+				else:
+					frappe.throw(
+						_("Row # {0}: Please add Serial and Batch Bundle for Item {1}").format(
+							item.idx, frappe.bold(item.item_code)
+						)
 					)
-				)
 
 			if not item.reconcile_all_serial_batch and item.serial_and_batch_bundle:
 				bundle = self.get_bundle_for_specific_serial_batch(item)
@@ -1634,6 +1654,9 @@ def get_items(
 			if ignore_empty_stock and not stock_bal[0]:
 				continue
 
+			if not qty and cint(d.get("has_batch_no")):
+				valuation_rate = 0
+
 			args = get_item_data(d, qty, valuation_rate, serial_no)
 
 			res.append(args)
@@ -1645,15 +1668,46 @@ def get_item_and_warehouses(item_code, warehouse):
 	from frappe.utils.nestedset import get_descendants_of
 
 	items = []
+<<<<<<< HEAD
 	stock_uom = frappe.get_cached_value("Item", item_code, "stock_uom")
+=======
+	stock_uom, has_serial_no, has_batch_no = frappe.get_cached_value(
+		"Item", item_code, ["stock_uom", "has_serial_no", "has_batch_no"]
+	)
+>>>>>>> 78ade69 (fix(stock): keep serial/batch mode consistent on fetched stock reconciliation items)
 	if frappe.get_cached_value("Warehouse", warehouse, "is_group"):
 		childrens = get_descendants_of("Warehouse", warehouse, ignore_permissions=True, order_by="lft")
 		for ch_warehouse in childrens:
 			items.append(
+<<<<<<< HEAD
 				frappe._dict({"item_code": item_code, "warehouse": ch_warehouse, "stock_uom": stock_uom})
 			)
 	else:
 		items = [frappe._dict({"item_code": item_code, "warehouse": warehouse, "stock_uom": stock_uom})]
+=======
+				frappe._dict(
+					{
+						"item_code": item_code,
+						"warehouse": ch_warehouse,
+						"stock_uom": stock_uom,
+						"has_serial_no": has_serial_no,
+						"has_batch_no": has_batch_no,
+					}
+				)
+			)
+	else:
+		items = [
+			frappe._dict(
+				{
+					"item_code": item_code,
+					"warehouse": warehouse,
+					"stock_uom": stock_uom,
+					"has_serial_no": has_serial_no,
+					"has_batch_no": has_batch_no,
+				}
+			)
+		]
+>>>>>>> 78ade69 (fix(stock): keep serial/batch mode consistent on fetched stock reconciliation items)
 
 	return items
 
