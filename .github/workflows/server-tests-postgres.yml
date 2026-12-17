@@ -50,45 +50,53 @@ jobs:
       - name: Clone
         uses: actions/checkout@v6
 
-      - name: Setup Python
-        id: setup-python
-        uses: actions/setup-python@v6
-        with:
-          python-version: ${{ env.PYTHON_VERSION }}
+      - parallel:
+          - name: Setup Python
+            id: setup-python
+            uses: actions/setup-python@v6
+            with:
+              python-version: ${{ env.PYTHON_VERSION }}
 
-      - name: Check for valid Python & Merge Conflicts
-        run: |
-          python -m compileall -fq "${GITHUB_WORKSPACE}"
-          if grep -lr --exclude-dir=node_modules "^<<<<<<< " "${GITHUB_WORKSPACE}"
-              then echo "Found merge conflicts"
-              exit 1
-          fi
+          - name: Check for valid Python & Merge Conflicts
+            run: |
+              python -m compileall -fq "${GITHUB_WORKSPACE}"
+              if grep -lr --exclude-dir=node_modules "^<<<<<<< " "${GITHUB_WORKSPACE}"
+                  then echo "Found merge conflicts"
+                  exit 1
+              fi
 
-      - name: Setup Node
-        uses: actions/setup-node@v6
-        with:
-          node-version: 24
-          check-latest: true
+          - name: Setup Node
+            uses: actions/setup-node@v6
+            with:
+              node-version: 24
+              check-latest: true
 
-      - name: Add to Hosts
-        run: echo "127.0.0.1 test_site" | sudo tee -a /etc/hosts
+          - name: Add to Hosts
+            run: echo "127.0.0.1 test_site" | sudo tee -a /etc/hosts
 
-      - name: Cache deps (uv/pip/npm/yarn)
-        uses: actions/cache@v4
-        with:
-          path: |
-            ~/.cache/uv
-            ~/.cache/pip
-            ~/.npm
-            ~/.cache/yarn
-          key: ${{ runner.os }}-deps-${{ hashFiles('**/*requirements.txt', '**/pyproject.toml', '**/yarn.lock') }}
-          restore-keys: ${{ runner.os }}-deps-
+          - name: Cache deps (uv/pip/npm/yarn)
+            uses: actions/cache@v4
+            with:
+              path: |
+                ~/.cache/uv
+                ~/.cache/pip
+                ~/.npm
+                ~/.cache/yarn
+              key: ${{ runner.os }}-deps-${{ hashFiles('**/*requirements.txt', '**/pyproject.toml', '**/yarn.lock') }}
+              restore-keys: ${{ runner.os }}-deps-
 
-      - name: Start DB
-        run: bash ${GITHUB_WORKSPACE}/.github/helper/start-db.sh
-        env:
-          DB: postgres
-          CI_DB_DATADIR: /home/runner/pgdata
+          - name: Restore test timings
+            uses: actions/cache/restore@v4
+            with:
+              path: ${{ runner.temp }}/test-timings.json
+              key: erpnext-postgres-timings-${{ github.run_id }}
+              restore-keys: erpnext-postgres-timings-
+
+          - name: Start DB
+            run: bash ${GITHUB_WORKSPACE}/.github/helper/start-db.sh
+            env:
+              DB: postgres
+              CI_DB_DATADIR: /home/runner/pgdata
 
       - name: Install
         run: bash "$GITHUB_WORKSPACE/.github/helper/setup-pilot.sh"
@@ -112,13 +120,6 @@ jobs:
           # MariaDB sister's "don't bake a dirty datadir" guard.
           "$PG_BIN/pg_ctl" -D /home/runner/pgdata -m fast -w stop
           mv /home/runner/pgdata /home/runner/pilot/benches/frappe-bench/pgdata
-
-      - name: Restore test timings
-        uses: actions/cache/restore@v4
-        with:
-          path: ${{ runner.temp }}/test-timings.json
-          key: erpnext-postgres-timings-${{ github.run_id }}
-          restore-keys: erpnext-postgres-timings-
 
       - name: Package bench for test shards
         run: |
@@ -147,21 +148,22 @@ jobs:
       matrix:
         container: [1, 2, 3, 4]
     steps:
-      - name: Download bench artifact
-        uses: actions/download-artifact@v4
-        with:
-          name: bench-pg
+      - parallel:
+          - name: Download bench artifact
+            uses: actions/download-artifact@v4
+            with:
+              name: bench-pg
 
-      - name: Setup Python
-        uses: actions/setup-python@v6
-        with:
-          python-version: ${{ needs.setup.outputs.python-version }}
+          - name: Setup Python
+            uses: actions/setup-python@v6
+            with:
+              python-version: ${{ needs.setup.outputs.python-version }}
 
-      - name: Add to Hosts
-        run: echo "127.0.0.1 test_site" | sudo tee -a /etc/hosts
+          - name: Add to Hosts
+            run: echo "127.0.0.1 test_site" | sudo tee -a /etc/hosts
 
-      - name: Install shard runtime (redis)
-        run: command -v redis-server >/dev/null || { sudo apt-get update -qq && sudo apt-get install -y -qq redis-server; }
+          - name: Install shard runtime (redis)
+            run: command -v redis-server >/dev/null || { sudo apt-get update -qq && sudo apt-get install -y -qq redis-server; }
 
       - name: Untar bench
         run: |
