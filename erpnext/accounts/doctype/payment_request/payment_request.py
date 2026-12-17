@@ -718,16 +718,35 @@ class PaymentRequest(Document):
 		if frappe.db.get_value(self.doctype, self.name, "status", for_update=True) == "Paid":
 			return
 
-		if self.get("payment_channel") == "Phone":
+		if self.is_payment_recorded_on_invoice():
 			self.db_set({"status": "Paid", "outstanding_amount": 0})
+			return
 
-		else:
-			with run_as_administrator():
-				payment_entry = self.create_payment_entry()
-				if self.make_sales_invoice:
-					self.make_invoice()
+		with run_as_administrator():
+			payment_entry = self.create_payment_entry()
+			if self.make_sales_invoice:
+				self.make_invoice()
 
-			return payment_entry
+		return payment_entry
+
+	def is_payment_recorded_on_invoice(self) -> bool:
+		# a POS sale carries its phone payment on the invoice itself, a Payment Entry would count it twice
+		if self.get("payment_channel") != "Phone":
+			return False
+		if self.reference_doctype == "POS Invoice":
+			return True
+
+		return self.reference_doctype == "Sales Invoice" and bool(
+			frappe.db.exists(
+				"Sales Invoice Payment",
+				{
+					"parenttype": "Sales Invoice",
+					"parent": self.reference_name,
+					"type": "Phone",
+					"account": self.payment_account,
+				},
+			)
+		)
 
 	def create_payment_entry(self, submit=True):
 		"""create entry"""

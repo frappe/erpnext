@@ -1941,6 +1941,31 @@ class TestPaymentRequest(ERPNextTestSuite):
 		self.assertEqual(pr.outstanding_amount, 0)
 		self.assertEqual(frappe.db.get_value("Sales Invoice", si.name, "outstanding_amount"), 0)
 
+	def test_phone_payment_is_recorded_once(self):
+		invoice = create_sales_invoice(qty=1, rate=1000)
+		pos_invoice = create_sales_invoice(qty=1, rate=1000)
+		# a POS sale already has the payment on the invoice
+		frappe.get_doc(
+			{
+				"doctype": "Sales Invoice Payment",
+				"parenttype": "Sales Invoice",
+				"parent": pos_invoice.name,
+				"parentfield": "payments",
+				"type": "Phone",
+				"account": "_Test Bank USD - _TC",
+			}
+		).db_insert()
+
+		for si, outstanding, payments in ((invoice, 0, 1), (pos_invoice, 1000, 0)):
+			pr = make_phone_request(si)
+			pr.run_method("on_payment_authorized", "Completed")
+			self.assertEqual(pr.reload().status, "Paid")
+			self.assertEqual(si.reload().outstanding_amount, outstanding)
+			self.assertEqual(
+				frappe.db.count("Payment Entry Reference", {"payment_request": pr.name, "docstatus": 1}),
+				payments,
+			)
+
 	def test_gateway_payment_authorization_as_guest_books_payment(self):
 		si = create_sales_invoice(qty=1, rate=1000)
 		pr = make_payment_request(
@@ -3599,6 +3624,18 @@ class TestPaymentRequestBankRoute(ERPNextTestSuite):
 FIND_OUTGOING_EMAIL_ACCOUNT = (
 	"erpnext.accounts.doctype.payment_request.payment_request.EmailAccount.find_outgoing"
 )
+
+
+def make_phone_request(ref_doc):
+	return make_payment_request(
+		dt=ref_doc.doctype,
+		dn=ref_doc.name,
+		payment_gateway="_Test Gateway Phone",
+		payment_account="_Test Bank USD - _TC",
+		phone_number="0712345678",
+		submit_doc=1,
+		return_doc=1,
+	)
 
 
 def make_bank_route_request(ref_doc, bank_account=None, **fields):
