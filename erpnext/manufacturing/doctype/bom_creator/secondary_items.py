@@ -19,7 +19,7 @@ class SecondaryItems:
 	def validate(self):
 		self.validate_process_loss()
 		plan = self.design.get_bom_plan()
-		levels = {0} if self.design.is_process_manufacturing else set(plan.get_bom_node_ids())
+		levels = {0} if self.design.is_process_manufacturing else self.get_assembly_node_ids()
 		self.set_uoms()
 		seen = set()
 		allocated = defaultdict(float)
@@ -39,6 +39,9 @@ class SecondaryItems:
 					).format(bold(self.get_level_name(plan, node_id)), flt(total, 2)),
 					title=_("Invalid Cost Allocation"),
 				)
+
+	def get_assembly_node_ids(self) -> set[int]:
+		return {0} | {cint(row.parent_node_id) for row in self.design.items}
 
 	def validate_process_loss(self):
 		rows = [(self.design.design_name or self.design.item_code, self.design.process_loss_percentage)]
