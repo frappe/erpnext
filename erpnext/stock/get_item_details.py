@@ -214,7 +214,7 @@ def _get_item_details(
 	if not ctx.price_list_rate:
 		ctx.price_list_rate = out.price_list_rate
 
-	if not source_row:
+	if not (source_row and source_row.skip_pricing_rules):
 		out.update(get_pricing_rule_for_item(ctx, doc=doc, for_validate=for_validate))
 
 	if (
@@ -276,7 +276,8 @@ def get_rate_locked_source_row(ctx: ItemDetailsCtx, doc) -> frappe._dict | None:
 	if not source_fields or not doc or ctx.get("is_return"):
 		return None
 
-	if not maintain_same_rate_enabled(ctx, doc) and has_rate_write_access(parenttype):
+	same_rate = maintain_same_rate_enabled(ctx, doc)
+	if not same_rate and has_rate_write_access(parenttype):
 		return None
 
 	row = (
@@ -295,6 +296,7 @@ def get_rate_locked_source_row(ctx: ItemDetailsCtx, doc) -> frappe._dict | None:
 				source_doctype, source_name, [*LOCKED_RATE_FIELDS, "parent", "parenttype"], as_dict=True
 			)
 			if source and has_source_doc_permission(source.parenttype, source.parent, frappe.session.user):
+				source.skip_pricing_rules = same_rate
 				return source
 			return None
 	return None
@@ -322,8 +324,9 @@ def has_rate_write_access(parenttype: str) -> bool:
 
 def lock_source_rate(out: frappe._dict, source_row) -> None:
 	"""Copy the source row's whole pricing block onto out so a mapped row keeps its
-	exact rate. Pricing rules are skipped for these rows, so nothing re-derives it and
-	the manual discount or margin that made rate differ from price_list_rate survives.
+	exact rate. With maintain same rate on, pricing rules are skipped for these rows, so
+	nothing re-derives it and the manual discount or margin that made rate differ from
+	price_list_rate survives.
 	"""
 	out.price_list_rate = flt(source_row.get("price_list_rate")) or flt(source_row.get("rate"))
 	out.rate = flt(source_row.get("rate"))
@@ -2116,7 +2119,7 @@ def apply_price_list_on_item(ctx, doc=None):
 	else:
 		item_details = get_price_list_rate(ctx, item_doc)
 
-	if not source_row:
+	if not (source_row and source_row.skip_pricing_rules):
 		item_details.update(get_pricing_rule_for_item(ctx, doc=doc))
 
 	return item_details
