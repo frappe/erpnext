@@ -10,10 +10,11 @@ defineProps({
 	parts: Array,
 	stageOptions: Array,
 	makesItem: Boolean,
+	skipsSemiFinishedGoods: Boolean,
 	host: Object,
 	currency: String,
+	finishedGood: String,
 });
-const emit = defineEmits(["open", "level"]);
 </script>
 
 <template>
@@ -47,8 +48,8 @@ const emit = defineEmits(["open", "level"]);
 				with-operations
 				:host="host"
 				:currency="currency"
-				@open="emit('open', $event)"
-				@level="emit('level', $event)"
+				:finished-good="finishedGood"
+				:skips-semi-finished-goods="skipsSemiFinishedGoods"
 			/>
 		</div>
 		<div class="flex h-12 items-center gap-2 border-t border-outline-gray-1 bg-surface-gray-1 px-3">
