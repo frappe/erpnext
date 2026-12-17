@@ -237,7 +237,7 @@ class BOMCreator(Document):
 				)
 
 	def set_assemblies(self):
-		"""Name the assembly of each operation and secondary item. In a discrete design the last operation of an assembly makes it."""
+		"""Name the assembly of each operation and secondary item. In a discrete design the last operation of an assembly makes it, and with skipped semi-finished goods no other operation makes an item."""
 		names = {0: self.design_name} | {
 			cint(row.node_id): row.part_name or row.part_number for row in self.items
 		}
@@ -251,7 +251,7 @@ class BOMCreator(Document):
 	def set_assembly_outputs(self):
 		item_codes = {0: self.item_code} | {cint(row.node_id): row.item_code for row in self.items}
 		for row in self.operations:
-			if row.output_item == item_codes.get(cint(row.bom_node_id)):
+			if self.skip_semi_finished_goods or row.output_item == item_codes.get(cint(row.bom_node_id)):
 				row.output_item = None
 
 		last_operations = {cint(row.bom_node_id): row for row in self.operations}

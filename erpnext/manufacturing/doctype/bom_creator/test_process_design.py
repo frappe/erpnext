@@ -91,9 +91,8 @@ class TestProcessDesign(ERPNextTestSuite):
 	def test_skipped_stages_make_no_semi_finished_goods(self):
 		design = make_ketchup_design()
 		design.skip_semi_finished_goods = 1
-		for stage in design.operations:
-			stage.output_item = None
 		design.save()
+		self.assertEqual([row.output_item for row in design.operations], [None, None, design.item_code])
 		self.assertEqual(ProcessFormula(design).get_problems(), [])
 
 		bom = frappe.get_doc("BOM", make_ketchup_bom(design))
