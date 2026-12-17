@@ -127,6 +127,11 @@ describe("raw material store", () => {
 
 describe("operations table of a process design", () => {
   globalThis.cint = (value) => parseInt(value, 10) || 0;
+  globalThis.flt = (value, precision) =>
+    precision === undefined
+      ? parseFloat(value) || 0
+      : Math.round((parseFloat(value) || 0) * 10 ** precision) /
+        10 ** precision;
   globalThis.frappe = {
     xcall: async () => ({
       workstation_types: [
@@ -139,9 +144,47 @@ describe("operations table of a process design", () => {
   function makeGrid() {
     const doc = makeDesign();
     doc.operations.forEach((row, index) => (row.idx = index + 1));
-    const view = { frm: { doc, refresh_field() {} }, render() {} };
-    return { doc, operations: new ProcessOperations(view) };
+    const refreshed = [];
+    const grid_rows_by_docname = Object.fromEntries(
+      doc.operations.map((row) => [
+        row.operation,
+        { refresh_field: (field) => refreshed.push([row.operation, field]) },
+      ])
+    );
+    doc.operations.forEach((row) => (row.name = row.operation));
+    const frm = {
+      doc,
+      refresh_field() {},
+      fields_dict: { operations: { grid: { grid_rows_by_docname } } },
+    };
+    const view = { frm, render() {} };
+    return { doc, refreshed, operations: new ProcessOperations(view) };
   }
+
+  it("makes the finished good at the last operation only", () => {
+    const { doc, operations } = makeGrid();
+    doc.operations[0].output_item = "Ketchup";
+
+    operations.update();
+
+    assert.deepEqual(
+      doc.operations.map((row) => row.output_item),
+      [null, "Ketchup"]
+    );
+  });
+
+  it("sets the output quantity for one unit and refreshes only changed rows", () => {
+    const { doc, refreshed, operations } = makeGrid();
+    doc.operations[0].output_quantity = 1.05;
+
+    operations.set_outputs({ 1: 105, 2: 100 });
+
+    assert.deepEqual(
+      doc.operations.map((row) => row.output_quantity),
+      [1.05, 1]
+    );
+    assert.deepEqual(refreshed, [["Filling", "output_quantity"]]);
+  });
 
   it("puts a new operation before the packing operation", async () => {
     const { doc, operations } = makeGrid();

@@ -54,7 +54,7 @@ export class DesignView {
 					border-radius: var(--radius-md); overflow: hidden; background: var(--subtle-fg);
 				}
 				.bom-creator-view.is-process { height: auto; }
-				.bom-creator-view.is-process .design-body { overflow: visible; }
+				.bom-creator-view.is-process .design-body { overflow: visible; border: 0; border-radius: 0; }
 				@media (max-width: 991px) {
 					.bom-creator-view { flex-direction: column; height: auto; }
 					.bom-creator-view .design-model { flex: none; height: 360px; }

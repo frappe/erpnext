@@ -28,6 +28,7 @@ export class ProcessOperations {
 
 	update() {
 		this.set_sequences();
+		this.set_finished_good();
 		this.remove_orphan_materials();
 		this.frm.refresh_field("operations");
 		this.view.render();
@@ -41,6 +42,26 @@ export class ProcessOperations {
 			if (!current || current !== previous) sequence++;
 			previous = current;
 			row.sequence_id = sequence;
+		}
+	}
+
+	set_finished_good() {
+		const item_code = this.frm.doc.item_code;
+		for (const row of this.rows) {
+			if (row.output_item === item_code) row.output_item = null;
+		}
+		const last = this.rows.at(-1);
+		if (last) last.output_item = item_code;
+	}
+
+	set_outputs(outputs) {
+		const qty = flt(this.frm.doc.qty) || 1;
+		const grid_rows = this.frm.fields_dict.operations.grid.grid_rows_by_docname;
+		for (const row of this.rows) {
+			const output = outputs[cint(row.operation_id)];
+			if (output === undefined || flt(row.output_quantity * qty, 3) === flt(output, 3)) continue;
+			row.output_quantity = output / qty;
+			grid_rows[row.name]?.refresh_field("output_quantity");
 		}
 	}
 

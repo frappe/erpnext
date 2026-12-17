@@ -114,7 +114,8 @@ class SecondaryItems:
 				losses.append((plan.get_node_item(node_id), quantity * percentage / 100))
 			for row in self.design.secondary_items:
 				if cint(row.bom_node_id) == node_id and flt(row.process_loss_per):
-					losses.append((row.item_code, flt(row.qty) * quantity * flt(row.process_loss_per) / 100))
+					qty = flt(row.qty) * self.get_quantity_factor(quantity)
+					losses.append((row.item_code, qty * flt(row.process_loss_per) / 100))
 
 		whole_number_items = get_whole_number_items({item_code for item_code, _qty in losses})
 		return [
@@ -125,16 +126,21 @@ class SecondaryItems:
 			if item_code in whole_number_items and flt(qty, precision) % 1
 		]
 
+	def get_quantity_factor(self, quantity: float) -> float:
+		"""A process design enters secondary items for the batch, a discrete design for one unit."""
+		return 1 if self.design.is_process_manufacturing else quantity
+
 	def get_bom_rows(self, node_id: int, quantity: float) -> list[dict]:
+		factor = self.get_quantity_factor(quantity)
 		return [
 			{
 				"secondary_item_type": row.secondary_item_type,
 				"item_code": row.item_code,
-				"qty": flt(row.qty) * quantity,
+				"qty": flt(row.qty) * factor,
 				"uom": row.uom,
 				"valuation_type": row.valuation_type,
 				"cost_allocation_per": row.cost_allocation_per,
-				"cost": flt(row.cost) * quantity,
+				"cost": flt(row.cost) * factor,
 				"process_loss_per": row.process_loss_per,
 			}
 			for row in self.design.secondary_items

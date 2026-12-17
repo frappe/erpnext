@@ -1,6 +1,6 @@
 import { num } from "./format";
 import { isPackingModel } from "./machines";
-import { SECONDARY_FIELDS, scaleSecondaryItems } from "./secondary";
+import { SECONDARY_FIELDS } from "./secondary";
 
 const OPERATION_FIELDS = [
 	"name",
@@ -46,7 +46,7 @@ export function fromDesign(design, typeModels = {}) {
 		packing_materials: rows
 			.filter((row) => row.operation_id === packingId)
 			.map((row) => ({ name: row.name, item_code: row.item_code, qty_per_unit: num(row.qty) })),
-		secondary_items: scaleSecondaryItems(design.secondary_items || [], batch),
+		secondary_items: design.secondary_items || [],
 	};
 }
 
@@ -55,10 +55,10 @@ export function toDesign(doc) {
 	const stages = doc.stages;
 	const last = stages.at(-1);
 	const packingMaterials = isPackingModel(last?.machine_model) ? doc.packing_materials : [];
-	const operations = stages.map((stage, i) => ({
+	const operations = stages.map((stage) => ({
 		...pick(stage, OPERATION_FIELDS),
 		operation: stage.operation || null,
-		output_item: i === stages.length - 1 ? null : stage.semi_finished_good || null,
+		output_item: stage.semi_finished_good || null,
 	}));
 	const idOf = (row) => (stages[(row.stage_row_id || 1) - 1] || stages[0])?.operation_id ?? null;
 	const materials = [
@@ -79,9 +79,7 @@ export function toDesign(doc) {
 	return {
 		operations,
 		materials: materials.map((row) => pick(row, MATERIAL_FIELDS)),
-		secondary_items: scaleSecondaryItems(doc.secondary_items, 1 / batch).map((row) =>
-			pick(row, SECONDARY_FIELDS)
-		),
+		secondary_items: doc.secondary_items.map((row) => pick(row, SECONDARY_FIELDS)),
 	};
 }
 

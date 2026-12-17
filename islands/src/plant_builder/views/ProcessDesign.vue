@@ -1,9 +1,7 @@
 <script setup>
 import { computed, onMounted, provide, ref, watch } from "vue";
-import { TextInput } from "frappe-ui";
 import LoadFailed from "../components/LoadFailed.vue";
 import StagesSection from "../components/setup/StagesSection.vue";
-import SecondaryItems from "../components/SecondaryItems.vue";
 import { __, call } from "../lib/api";
 import { READ_ONLY, SKIPS_SEMI_FINISHED_GOODS } from "../lib/plant";
 import { designRows, fromDesign, rowsKey, toDesign } from "../lib/design";
@@ -11,7 +9,7 @@ import { fmt, num } from "../lib/format";
 import { useLoad } from "../lib/load";
 
 const props = defineProps({ design: Object, readOnly: Boolean });
-const emit = defineEmits(["change", "update"]);
+const emit = defineEmits(["change", "outputs"]);
 
 const HEADER_FIELDS = [
 	"design_name",
@@ -84,6 +82,7 @@ async function check() {
 		doc: { ...values, ...toDesign(doc.value) },
 	});
 	data.value = result;
+	if (!readOnly.value) emit("outputs", result.outputs);
 	const balance = doc.value.materials.find((row) => row.is_balance_item);
 	if (balance && result.balance_qty !== null && Math.abs(num(balance.qty) - result.balance_qty) > 0.0005) {
 		balance.qty = result.balance_qty;
@@ -96,45 +95,11 @@ const weightLost = computed(() =>
 
 const problems = computed(() => data.value.problems);
 const batchWeight = computed(() => num(data.value.item?.weight_per_unit) * num(props.design.qty));
-
-const batchKey = ref(0);
-function setBatchSize(value) {
-	if (num(value) > 0) emit("update", { qty: num(value) });
-}
-function restoreBatchSize(event) {
-	if (num(event.target.value) <= 0) batchKey.value++;
-}
 </script>
 
 <template>
 	<LoadFailed v-if="failed" @retry="loadCatalog" />
-	<fieldset v-else-if="doc" :disabled="readOnly" class="m-0 min-w-0 space-y-8 border-0 p-5">
-		<div class="grid max-w-xl grid-cols-2 gap-3">
-			<TextInput
-				:key="batchKey"
-				:model-value="design.qty"
-				type="number"
-				variant="outline"
-				:label="__('Finished Good Quantity')"
-				:disabled="readOnly"
-				:debounce="500"
-				@update:model-value="setBatchSize"
-				@blur="restoreBatchSize"
-			>
-				<template v-if="data.item?.stock_uom" #suffix>
-					<span class="text-xs text-ink-gray-5">{{ data.item.stock_uom }}</span>
-				</template>
-			</TextInput>
-			<TextInput
-				:model-value="design.formula_tolerance"
-				type="number"
-				variant="outline"
-				:label="__('Formula Tolerance (%)')"
-				:disabled="readOnly"
-				:debounce="500"
-				@update:model-value="emit('update', { formula_tolerance: num($event) })"
-			/>
-		</div>
+	<fieldset v-else-if="doc" :disabled="readOnly" class="m-0 min-w-0 space-y-8 border-0 px-0 py-5">
 		<div
 			v-if="problems?.length"
 			class="flex gap-2 rounded-5 border border-outline-red-2 bg-surface-red-1 px-3 py-2.5"
@@ -176,10 +141,5 @@ function restoreBatchSize(event) {
 				])
 			}}
 		</p>
-		<SecondaryItems
-			:rows="doc.secondary_items"
-			:quantity-label="__('Quantity per Batch')"
-			:currency="design.currency"
-		/>
 	</fieldset>
 </template>
