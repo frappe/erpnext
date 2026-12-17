@@ -817,30 +817,51 @@ erpnext.TransactionController = class TransactionController extends erpnext.taxe
 		let update_stock = ["Sales Invoice", "Purchase Invoice"].includes(doc.doctype) ? doc.update_stock : 0;
 		var me = this;
 
-		item.weight_per_unit = 0;
-		item.weight_uom = "";
-		item.uom = null; // make UOM blank to update the existing UOM when item changes
-		item.conversion_factor = 0;
-		item.barcode = null;
-		this.drop_mapped_discount(item);
-
+		const reset_fields = {
+			weight_per_unit: 0,
+			weight_uom: "",
+			uom: null,
+			conversion_factor: 0,
+			barcode: null,
+		};
 		if (item.item_code || item.serial_no) {
 			if (!this.validate_company_and_party()) {
 				this.frm.fields_dict["items"].grid.grid_rows[item.idx - 1].remove();
 			} else {
 				if (item.pricing_rules) {
-					item.margin_type = "";
-					item.margin_rate_or_amount = 0;
+					reset_fields.margin_type = "";
+					reset_fields.margin_rate_or_amount = 0;
 				}
-				item.pricing_rules = "";
-				return this.frm.call({
+				reset_fields.pricing_rules = "";
+				const request_state = this._get_pricing_request_state();
+				const transaction_doc = this.frm.doc;
+				const reset_item_details = item.parentfield === "items";
+				const request_item = {
+					...item,
+					...reset_fields,
+					pricing_rules: reset_item_details ? item.pricing_rules : "",
+					mapped_additional_discount_amount: 0,
+				};
+				const request_doc = {
+					...transaction_doc,
+					[item.parentfield]: transaction_doc[item.parentfield].map((row) =>
+						row.name === item.name ? request_item : row
+					),
+				};
+				if (
+					flt(item.mapped_additional_discount_amount) &&
+					!request_doc.items.some((row) => flt(row.mapped_additional_discount_amount))
+				) {
+					request_doc.discount_amount = 0;
+				}
+				return frappe.call({
 					method: "erpnext.stock.get_item_details.get_item_details",
-					child: item,
 					args: {
-						doc: me.frm.doc,
+						doc: request_doc,
+						reset_item_details,
 						ctx: {
 							item_code: item.item_code,
-							barcode: item.barcode,
+							barcode: request_item.barcode,
 							serial_no: item.serial_no,
 							batch_no: item.batch_no,
 							set_warehouse: me.frm.doc.set_warehouse,
@@ -873,10 +894,10 @@ erpnext.TransactionController = class TransactionController extends erpnext.taxe
 							net_rate: item.rate,
 							base_net_rate: item.base_net_rate,
 							stock_qty: item.stock_qty,
-							conversion_factor: item.conversion_factor,
-							weight_per_unit: item.weight_per_unit,
-							uom: item.uom,
-							weight_uom: item.weight_uom,
+							conversion_factor: request_item.conversion_factor,
+							weight_per_unit: request_item.weight_per_unit,
+							uom: request_item.uom,
+							weight_uom: request_item.weight_uom,
 							manufacturer: item.manufacturer,
 							stock_uom: item.stock_uom,
 							pos_profile: cint(me.frm.doc.is_pos) ? me.frm.doc.pos_profile : "",
@@ -893,7 +914,37 @@ erpnext.TransactionController = class TransactionController extends erpnext.taxe
 					},
 
 					callback: function (r) {
-						if (!r.exc) {
+						if (
+							!r.exc &&
+							r.message &&
+							me.frm.doc === transaction_doc &&
+							frappe.get_doc(cdt, cdn) === item &&
+							item.item_code === request_item.item_code &&
+							item.serial_no === request_item.serial_no
+						) {
+							if (me._get_pricing_request_state() !== request_state) {
+								return me.process_item_selection(doc, cdt, cdn);
+							}
+
+							const { mixed_conditions_siblings, removed_free_item_rules, ...details } =
+								r.message;
+							const standard_fields = new Set([
+								"doctype",
+								...frappe.model.std_fields_list,
+								...frappe.model.child_table_field_list,
+							]);
+							Object.assign(item, reset_fields);
+							me.drop_mapped_discount(item);
+							for (const [field, value] of Object.entries(details)) {
+								if (!standard_fields.has(field)) item[field] = value;
+							}
+							me.frm.fields_dict[item.parentfield].refresh();
+							if (mixed_conditions_siblings?.length || removed_free_item_rules) {
+								me._set_values_for_item_list(
+									mixed_conditions_siblings || [],
+									removed_free_item_rules
+								);
+							}
 							frappe.run_serially([
 								() => {
 									if (
@@ -937,6 +988,9 @@ erpnext.TransactionController = class TransactionController extends erpnext.taxe
 					},
 				});
 			}
+		} else {
+			Object.assign(item, reset_fields);
+			this.drop_mapped_discount(item);
 		}
 	}
 
@@ -2395,18 +2449,43 @@ erpnext.TransactionController = class TransactionController extends erpnext.taxe
 			return;
 		}
 
+		const request_state = this._get_pricing_request_state();
+		const transaction_doc = this.frm.doc;
+		const scope = item || transaction_doc;
+		this._pricing_rule_requests ??= new WeakMap();
+		const requests = this._pricing_rule_requests;
+		const request = { document_request: requests.get(transaction_doc) };
+		requests.set(scope, request);
 		return this.frm.call({
 			method: "erpnext.accounts.doctype.pricing_rule.pricing_rule.apply_pricing_rule",
 			type: "QUERY",
 			args: { args: args, doc: me.frm.doc },
 			callback: function (r) {
-				if (!r.exc && r.message) {
-					me._set_values_for_item_list(r.message);
-					if (item) me.set_gross_profit(item);
-					if (me.frm.doc.apply_discount_on) me.frm.trigger("apply_discount_on");
+				if (
+					r.exc ||
+					!r.message ||
+					me.frm.doc !== transaction_doc ||
+					requests.get(scope) !== request ||
+					(item &&
+						(requests.get(transaction_doc) !== request.document_request ||
+							!frappe.get_doc(item.doctype, item.name)))
+				) {
+					return;
 				}
+				if (me._get_pricing_request_state() !== request_state) {
+					return me.apply_pricing_rule(item, calculate_taxes_and_totals);
+				}
+				me._set_values_for_item_list(r.message);
+				if (item) me.set_gross_profit(item);
+				if (me.frm.doc.apply_discount_on) me.frm.trigger("apply_discount_on");
 			},
 		});
+	}
+
+	_get_pricing_request_state(price_list_updates = {}) {
+		return JSON.stringify({ ...this.frm.doc, ...price_list_updates }, (key, value) =>
+			key === "__unsaved" ? undefined : value
+		);
 	}
 
 	_get_args(item) {
@@ -2484,11 +2563,18 @@ erpnext.TransactionController = class TransactionController extends erpnext.taxe
 		return item_list;
 	}
 
-	_set_values_for_item_list(children) {
+	_set_values_for_item_list(children, selected_row_removals = {}) {
 		const items_rule_dict = {};
+		const removed_free_items = new Map(Object.entries(selected_row_removals));
+		const items_to_refresh = [];
 
-		for (const child of children) {
-			const existing_pricing_rule = frappe.model.get_value(child.doctype, child.name, "pricing_rules");
+		for (const { removed_free_item_rules, ...child } of children) {
+			const item = frappe.get_doc(child.doctype, child.name);
+			if (!item) continue;
+			const existing_pricing_rule = item.pricing_rules;
+			for (const [rule, free_item] of Object.entries(removed_free_item_rules || {})) {
+				removed_free_items.set(rule, free_item);
+			}
 
 			for (const [key, value] of Object.entries(child)) {
 				// The percentage handler calculates the amount; triggering both clears the discount.
@@ -2496,8 +2582,7 @@ erpnext.TransactionController = class TransactionController extends erpnext.taxe
 
 				if (!["doctype", "name"].includes(key)) {
 					if (key === "price_list_rate") {
-						const doc = frappe.get_doc(child.doctype, child.name);
-						if (doc) doc.price_list_rate = value; // silent update so rate trigger uses correct value
+						item.price_list_rate = value; // silent update so rate trigger uses correct value
 						frappe.model.set_value(child.doctype, child.name, "rate", value);
 					}
 
@@ -2526,8 +2611,8 @@ erpnext.TransactionController = class TransactionController extends erpnext.taxe
 			]);
 
 			// if pricing rule set as blank from an existing value, apply price_list
-			if (!this.frm.doc.ignore_pricing_rule && existing_pricing_rule && !child.pricing_rules) {
-				this.apply_price_list(frappe.get_doc(child.doctype, child.name));
+			if (!this.frm.doc.ignore_pricing_rule && existing_pricing_rule && item.pricing_rules === "") {
+				items_to_refresh.push(item);
 			} else if (!child.pricing_rules) {
 				this.remove_pricing_rule(frappe.get_doc(child.doctype, child.name));
 			}
@@ -2542,7 +2627,43 @@ erpnext.TransactionController = class TransactionController extends erpnext.taxe
 		}
 
 		this.apply_rule_on_other_items(items_rule_dict);
+		this.remove_expired_free_items(removed_free_items);
 		this.calculate_taxes_and_totals();
+		if (items_to_refresh.length) {
+			this.apply_price_list(items_to_refresh.length === 1 ? items_to_refresh[0] : null);
+		}
+	}
+
+	remove_expired_free_items(removed_free_items) {
+		if (!removed_free_items.size) return;
+
+		const items = this.frm.doc.items || [];
+		const active_items_by_rule = new Map();
+		for (const row of items) {
+			if (row.is_free_item || !row.pricing_rules) continue;
+			const rules = row.pricing_rules.startsWith("[")
+				? JSON.parse(row.pricing_rules)
+				: row.pricing_rules.split(",");
+			for (const rule of rules) {
+				if (!active_items_by_rule.has(rule)) active_items_by_rule.set(rule, new Set());
+				active_items_by_rule.get(rule).add(row.item_code);
+			}
+		}
+		for (const row of [...items]) {
+			const rule = row.pricing_rules;
+			const free_item = removed_free_items.get(rule);
+			const active_items = active_items_by_rule.get(rule);
+			if (
+				row.is_free_item &&
+				removed_free_items.has(rule) &&
+				(free_item === null
+					? !active_items?.has(row.item_code)
+					: free_item === row.item_code && !active_items)
+			) {
+				frappe.model.clear_doc(row.doctype, row.name);
+			}
+		}
+		this.frm.refresh_field("items");
 	}
 
 	apply_rule_on_other_items(args) {
@@ -2617,74 +2738,50 @@ erpnext.TransactionController = class TransactionController extends erpnext.taxe
 		refresh_field("items");
 	}
 
-	apply_price_list(item, reset_plc_conversion) {
-		// We need to reset plc_conversion_rate sometimes because the call to
-		// `erpnext.stock.get_item_details.apply_price_list` is sensitive to its value
-
-		if (["Material Request", "Request for Quotation"].includes(this.frm.doc.doctype)) {
+	async apply_price_list(item, reset_plc_conversion) {
+		const doc = this.frm.doc;
+		if (this.in_apply_price_list || ["Material Request", "Request for Quotation"].includes(doc.doctype)) {
 			return;
 		}
-
 		if (!reset_plc_conversion) {
 			this.frm.set_value("plc_conversion_rate", "");
 		}
+		const args = this._get_args(item);
+		if (!args.items.length && !args.price_list) return;
 
-		let me = this;
-		let args = this._get_args(item);
-		if (!((args.items && args.items.length) || args.price_list)) {
-			return;
-		}
-
-		if (me.in_apply_price_list == true) return;
-
-		me.in_apply_price_list = true;
-		return this.frm
-			.call({
+		const request_state = this._get_pricing_request_state();
+		this.in_apply_price_list = true;
+		try {
+			const { exc, message } = await frappe.call({
 				method: "erpnext.stock.get_item_details.apply_price_list",
-				args: { ctx: args, doc: me.frm.doc },
-				callback: function (r) {
-					if (!r.exc) {
-						frappe.run_serially([
-							() => {
-								if (r.message.parent.price_list_currency)
-									me.frm.set_value(
-										"price_list_currency",
-										r.message.parent.price_list_currency
-									);
-							},
-							() => {
-								// a rate of 0 means none was found, keep it so the user is asked for one
-								if (r.message.parent.price_list_currency)
-									me.frm.set_value(
-										"plc_conversion_rate",
-										r.message.parent.plc_conversion_rate
-									);
-							},
-							() => {
-								if (args.items.length) {
-									me._set_values_for_item_list(r.message.children);
-									$.each(r.message.children || [], function (i, d) {
-										me.apply_discount_on_item(
-											d,
-											d.doctype,
-											d.name,
-											"discount_percentage"
-										);
-									});
-								}
-							},
-							() => {
-								me.in_apply_price_list = false;
-							},
-						]);
-					} else {
-						me.in_apply_price_list = false;
-					}
-				},
-			})
-			.always(() => {
-				me.in_apply_price_list = false;
+				args: { ctx: args, doc },
 			});
+			if (exc || !message || this.frm.doc !== doc) return;
+
+			if (this._get_pricing_request_state() === request_state) {
+				const { price_list_currency, plc_conversion_rate } = message.parent;
+				// Keep a zero exchange rate so Desk can ask the user for the missing rate.
+				const updates = price_list_currency ? { price_list_currency, plc_conversion_rate } : {};
+				const updated_state = this._get_pricing_request_state(updates);
+				for (const [field, value] of Object.entries(updates)) {
+					if (this.frm.doc !== doc) return;
+					await this.frm.set_value(field, value);
+				}
+				if (this.frm.doc !== doc) return;
+				if (this._get_pricing_request_state() === updated_state) {
+					if (args.items.length) {
+						this._set_values_for_item_list(message.children);
+						for (const row of message.children) {
+							this.apply_discount_on_item(row, row.doctype, row.name, "discount_percentage");
+						}
+					}
+					return;
+				}
+			}
+		} finally {
+			this.in_apply_price_list = false;
+		}
+		return this.apply_price_list(null, true);
 	}
 
 	remove_pricing_rule(item, removed_pricing_rule, row_name) {

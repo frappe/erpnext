@@ -36,6 +36,24 @@ CUMULATIVE_APPLICABLE_FOR_FIELDS = {
 }
 
 
+def is_other_item_rule(rule) -> bool:
+	"""Return True when `rule` forwards its discount/rate to another item (non-mixed)."""
+	return bool(rule and rule.get("apply_rule_on_other") and not rule.get("mixed_conditions"))
+
+
+def is_non_target_other_rule(rule, args) -> bool:
+	"""Return True when an `apply_rule_on_other` rule matched `args` as a trigger rather than a target."""
+	if not is_other_item_rule(rule):
+		return False
+
+	apply_on_other_field = frappe.scrub(rule.get("apply_rule_on_other"))
+	target_value = rule.get(f"other_{apply_on_other_field}")
+	if not target_value:
+		return False
+
+	return args.get(apply_on_other_field) != target_value
+
+
 def has_enabled_pricing_rules(transaction_type):
 	if transaction_type not in ("buying", "selling"):
 		return bool(frappe.db.count("Pricing Rule", cache=True))
@@ -48,25 +66,297 @@ def has_enabled_pricing_rules(transaction_type):
 	return cache[cache_key]
 
 
-def get_pricing_rules(args, doc=None):
+def get_enabled_mixed_pricing_rules(transaction_type):
+	cache = frappe.db.value_cache["Pricing Rule"]
+	cache_key = ("enabled_mixed_pricing_rules", transaction_type)
+	if cache_key not in cache:
+		filters = {"disable": 0, "mixed_conditions": 1}
+		if transaction_type in ("buying", "selling"):
+			filters[transaction_type] = 1
+		cache[cache_key] = frappe.get_all("Pricing Rule", filters=filters, pluck="name")
+
+	return cache[cache_key]
+
+
+def get_matching_mixed_rule_names(args, rows, exclude=None):
+	"""Return enabled mixed_conditions Pricing Rule names matching any row criteria in `rows`."""
+	tx_type = args.get("transaction_type")
+	if tx_type not in ("buying", "selling") or not rows:
+		return set()
+
+	rule_names = [r for r in get_enabled_mixed_pricing_rules(tx_type) if not exclude or r not in exclude]
+	if not rule_names:
+		return set()
+
+	item_codes, groups, brands, variants = set(), set(), set(), set()
+	for r in rows:
+		item_code = r.get("item_code")
+		if not item_code:
+			continue
+		item_codes.add(item_code)
+		meta = (
+			frappe.get_cached_value("Item", item_code, ["item_group", "brand", "variant_of"], as_dict=True)
+			or {}
+		)
+		if ig := (r.get("item_group") or meta.get("item_group")):
+			groups.add(ig)
+		if brand := (r.get("brand") or meta.get("brand")):
+			brands.add(brand)
+		if variant := (r.get("variant_of") or meta.get("variant_of")):
+			variants.add(variant)
+
+	all_groups = {g for g_set in _get_tree_ancestors_map("Item Group", groups).values() for g in g_set}
+	criteria = {
+		"item_code": item_codes | variants,
+		"item_group": all_groups,
+		"brand": brands,
+	}
+
+	matched = set()
+	for rule_name in rule_names:
+		try:
+			pr_doc = frappe.get_cached_doc("Pricing Rule", rule_name)
+		except frappe.DoesNotExistError:
+			continue
+		field = frappe.scrub(pr_doc.apply_on)
+		vals = criteria.get(field)
+		if vals and set(get_pricing_rule_items(pr_doc) or []) & vals:
+			matched.add(rule_name)
+	return matched
+
+
+def _get_tree_ancestors_map(doctype, names):
+	names = [n for n in set(names or ()) if n]
+	if not names:
+		return {}
+
+	if len(names) == 1:
+		name = names[0]
+		vals = frappe.get_cached_value(doctype, name, ["lft", "rgt"], as_dict=True)
+		nodes = [frappe._dict(name=name, **vals)] if vals else []
+	else:
+		nodes = frappe.get_all(doctype, fields=["name", "lft", "rgt"], filters={"name": ("in", names)})
+	if not nodes:
+		return {}
+
+	max_lft = max(d.lft for d in nodes)
+	min_rgt = min(d.rgt for d in nodes)
+	ancestors = frappe.get_all(
+		doctype,
+		fields=["name", "lft", "rgt"],
+		filters={"lft": ("<=", max_lft), "rgt": (">=", min_rgt)},
+	)
+	roots = set()
+	if doctype in ("Customer Group", "Item Group", "Territory"):
+		cache = frappe.db.value_cache[doctype]
+		cache_key = ("tree_roots", doctype)
+		if cache_key not in cache:
+			parent_field = f"parent_{frappe.scrub(doctype)}"
+			cache[cache_key] = set(
+				frappe.db.get_all(
+					doctype,
+					filters={"is_group": 1, parent_field: ("is", "not set")},
+					pluck="name",
+					ignore_permissions=True,
+				)
+			)
+		roots = cache[cache_key]
+
+	return {d.name: {a.name for a in ancestors if a.lft <= d.lft and a.rgt >= d.rgt} | roots for d in nodes}
+
+
+def prefetch_pricing_rules_cache(header, doc, rows, coupon_pricing_rule=None):
+	item_codes = {r.get("item_code") for r in rows if r.get("item_code")}
+	item_meta = {}
+	if item_codes:
+		for d in frappe.get_all(
+			"Item",
+			fields=["name", "item_group", "brand", "variant_of"],
+			filters={"name": ("in", list(item_codes))},
+		):
+			item_meta[d.name] = d
+
+	if not header.get("price_list"):
+		header.price_list = None
+
+	groups = {
+		r.get("item_group") or item_meta.get(r.get("item_code"), {}).get("item_group")
+		for r in rows
+		if r.get("item_code")
+	}
+	warehouses = {r.get("warehouse") for r in rows if r.get("warehouse")}
+	group_ancestors = _get_tree_ancestors_map("Item Group", groups)
+	wh_ancestors = _get_tree_ancestors_map("Warehouse", warehouses)
+
+	rules_by_apply_on = {}
+	if not has_enabled_pricing_rules(header.transaction_type) or not rows:
+		return {
+			"rules_by_apply_on": rules_by_apply_on,
+			"items": item_meta,
+			"item_group_ancestors": group_ancestors,
+			"warehouse_ancestors": wh_ancestors,
+			"rule_items": {},
+			"mixed_totals": {},
+			"coupon_pricing_rule": coupon_pricing_rule,
+		}
+
+	other_values = {"price_list": header.get("price_list")}
+	other_conditions = get_other_conditions("", other_values, header)
+	other_conditions += " and coalesce(`tabPricing Rule`.for_price_list, '') in (%(price_list)s, '')"
+
+	all_wh = {w for wh_set in wh_ancestors.values() for w in wh_set}
+	if all_wh:
+		other_values["batch_warehouses"] = tuple(all_wh | {""})
+		wh_cond = " and coalesce(`tabPricing Rule`.warehouse, '') in %(batch_warehouses)s"
+	else:
+		wh_cond = " and coalesce(`tabPricing Rule`.warehouse, '') = ''"
+
+	brands = {
+		r.get("brand") or item_meta.get(r.get("item_code"), {}).get("brand")
+		for r in rows
+		if r.get("item_code")
+	} - {None, ""}
+	variants = {
+		r.get("variant_of") or item_meta.get(r.get("item_code"), {}).get("variant_of")
+		for r in rows
+		if r.get("item_code")
+	} - {None, ""}
+	all_group_ancestors = {g for g_set in group_ancestors.values() for g in g_set}
+
+	batch_sets = {
+		"Item Code": (item_codes | variants, item_codes),
+		"Item Group": (all_group_ancestors, {g for g in groups if g}),
+		"Brand": (brands, brands),
+	}
+
+	for apply_on in ("Item Code", "Item Group", "Brand"):
+		child_vals, raw_vals = batch_sets[apply_on]
+		if not child_vals and not raw_vals:
+			rules_by_apply_on[apply_on] = []
+			continue
+
+		apply_on_field = frappe.scrub(apply_on)
+		child_doc = f"`tabPricing Rule {apply_on}`"
+		values = dict(other_values)
+		match_parts = []
+		if child_vals:
+			values["child_vals"] = tuple(child_vals)
+			match_parts.append(f"{child_doc}.{apply_on_field} in %(child_vals)s")
+		if raw_vals:
+			values["raw_vals"] = tuple(raw_vals)
+			match_parts.append(
+				f"(`tabPricing Rule`.apply_rule_on_other is not null and coalesce(`tabPricing Rule`.mixed_conditions, 0) = 0 and `tabPricing Rule`.other_{apply_on_field} in %(raw_vals)s)"
+			)
+
+		fetched = _query_pricing_rule_rows(
+			apply_on, header.transaction_type, " or ".join(match_parts), wh_cond, other_conditions, values
+		)
+		fetched = [r for r in fetched if not r.coupon_code_based or r.name == coupon_pricing_rule]
+		rules_by_apply_on[apply_on] = filter_pricing_rule_based_on_condition(fetched, doc)
+
+	return {
+		"rules_by_apply_on": rules_by_apply_on,
+		"items": item_meta,
+		"item_group_ancestors": group_ancestors,
+		"warehouse_ancestors": wh_ancestors,
+		"rule_items": {},
+		"mixed_totals": {},
+		"coupon_pricing_rule": coupon_pricing_rule,
+	}
+
+
+def _get_prefetched_candidates(apply_on, args, pricing_cache):
+	apply_on_field = frappe.scrub(apply_on)
+	row_val = args.get(apply_on_field)
+	if not row_val:
+		return []
+
+	wh = args.get("warehouse")
+	wh_ancestors = pricing_cache["warehouse_ancestors"].get(wh, {wh} if wh else set())
+	ig_ancestors = (
+		pricing_cache["item_group_ancestors"].get(row_val, {row_val}) if apply_on == "Item Group" else None
+	)
+	row_uom = args.get("uom")
+	variant_of = args.get("variant_of") if apply_on == "Item Code" else None
+
+	matched = []
+	for rule in pricing_cache["rules_by_apply_on"].get(apply_on, ()):
+		if rule.warehouse and (not wh or rule.warehouse not in wh_ancestors):
+			continue
+
+		rule_child_val = rule.get(apply_on_field)
+		is_other_target = bool(is_other_item_rule(rule) and rule.get(f"other_{apply_on_field}") == row_val)
+		if apply_on == "Item Code":
+			is_child_match = rule_child_val == row_val and (
+				not row_uom or not rule.uom or rule.uom == row_uom
+			)
+			is_match = is_child_match or bool(variant_of and rule_child_val == variant_of) or is_other_target
+		elif apply_on == "Item Group":
+			is_child_match = rule_child_val in ig_ancestors and (
+				not row_uom or not rule.uom or rule.uom == row_uom
+			)
+			is_match = is_child_match or is_other_target
+		else:
+			is_match = (rule_child_val == row_val) or is_other_target
+
+		if is_match:
+			matched.append(copy.copy(rule))
+
+	return matched
+
+
+def get_pricing_rules(
+	args,
+	doc=None,
+	*,
+	exclude_other_trigger_rules=False,
+	extra_pricing_rules=None,
+	pricing_cache=None,
+):
 	pricing_rules = []
 	values = {}
 
 	if not has_enabled_pricing_rules(args.transaction_type):
 		return
 
-	coupon_pricing_rule = (
-		frappe.get_cached_value("Coupon Code", args.coupon_code, "pricing_rule")
-		if args.get("coupon_code")
-		else None
-	)
+	if pricing_cache and "coupon_pricing_rule" in pricing_cache:
+		coupon_pricing_rule = pricing_cache["coupon_pricing_rule"]
+	else:
+		coupon_pricing_rule = (
+			frappe.get_cached_value("Coupon Code", args.coupon_code, "pricing_rule")
+			if args.get("coupon_code")
+			else None
+		)
+	use_prefetch = pricing_cache and "rules_by_apply_on" in pricing_cache
 	for apply_on in ["Item Code", "Item Group", "Brand"]:
-		candidates = [
-			rule
-			for rule in _get_pricing_rules(apply_on, args, values)
-			if not rule.coupon_code_based or rule.name == coupon_pricing_rule
-		]
-		pricing_rules.extend(filter_pricing_rule_based_on_condition(candidates, doc))
+		if use_prefetch:
+			candidates = [
+				rule
+				for rule in _get_prefetched_candidates(apply_on, args, pricing_cache)
+				if not (exclude_other_trigger_rules and is_non_target_other_rule(rule, args))
+			]
+		else:
+			candidates = [
+				rule
+				for rule in _get_pricing_rules(apply_on, args, values)
+				if (not rule.coupon_code_based or rule.name == coupon_pricing_rule)
+				and not (exclude_other_trigger_rules and is_non_target_other_rule(rule, args))
+			]
+			candidates = filter_pricing_rule_based_on_condition(candidates, doc)
+
+		if extra_pricing_rules:
+			existing_names = {rule.name for rule in candidates}
+			extra_candidates = [
+				copy.copy(extra_rule)
+				for extra_rule in extra_pricing_rules
+				if extra_rule.apply_on == apply_on
+				and extra_rule.name not in existing_names
+				and (not extra_rule.coupon_code_based or extra_rule.name == coupon_pricing_rule)
+			]
+			if extra_candidates:
+				candidates.extend(filter_pricing_rule_based_on_condition(extra_candidates, doc))
+
+		pricing_rules.extend(candidates)
 		if pricing_rules and pricing_rules[0].has_priority:
 			continue
 
@@ -79,27 +369,27 @@ def get_pricing_rules(args, doc=None):
 		return []
 
 	if apply_multiple_pricing_rules(pricing_rules):
-		pricing_rules = sorted_by_priority(pricing_rules, args, doc)
+		pricing_rules = sorted_by_priority(pricing_rules, args, doc, pricing_cache=pricing_cache)
 		for pricing_rule in pricing_rules:
 			if isinstance(pricing_rule, list):
 				rules.extend(pricing_rule)
 			else:
 				rules.append(pricing_rule)
 	else:
-		pricing_rule = filter_pricing_rules(args, pricing_rules, doc)
+		pricing_rule = filter_pricing_rules(args, pricing_rules, doc, pricing_cache=pricing_cache)
 		if pricing_rule:
 			rules.append(pricing_rule)
 
 	return rules
 
 
-def sorted_by_priority(pricing_rules, args, doc=None):
+def sorted_by_priority(pricing_rules, args, doc=None, *, pricing_cache=None):
 	# If more than one pricing rules, then sort by priority
 	pricing_rules_list = []
 	pricing_rule_dict = {}
 
 	for pricing_rule in pricing_rules:
-		pricing_rule = filter_pricing_rules(args, pricing_rule, doc)
+		pricing_rule = filter_pricing_rules(args, pricing_rule, doc, pricing_cache=pricing_cache)
 		if pricing_rule:
 			if not pricing_rule.get("priority"):
 				pricing_rule["priority"] = 1
@@ -183,35 +473,38 @@ def _get_pricing_rules(apply_on, args, values):
 	conditions += " and coalesce(`tabPricing Rule`.for_price_list, '') in (%(price_list)s, '')"
 	values["price_list"] = args.get("price_list")
 
-	pricing_rules = (
-		# nosemgrep: frappe-semgrep-rules.rules.security.frappe-sql-format-injection -- transaction_type is validated; values use placeholders or are escaped
+	other_item = (
+		f"(`tabPricing Rule`.apply_rule_on_other is not null and coalesce(`tabPricing Rule`.mixed_conditions, 0) = 0"
+		f" and `tabPricing Rule`.other_{apply_on_field}=%({apply_on_field})s)"
+	)
+	return _query_pricing_rule_rows(
+		apply_on,
+		args.transaction_type,
+		f"{item_conditions} or {other_item}{item_variant_condition}",
+		warehouse_conditions,
+		conditions,
+		values,
+	)
+
+
+def _query_pricing_rule_rows(apply_on, transaction_type, match, warehouse_conditions, conditions, values):
+	if transaction_type not in ("buying", "selling"):
+		frappe.throw(_("Invalid Transaction Type"))
+	child_doc = f"`tabPricing Rule {apply_on}`"
+	# nosemgrep: frappe-semgrep-rules.rules.security.frappe-sql-format-injection -- transaction_type is validated; values use placeholders or are escaped
+	return (
 		frappe.db.sql(
-			"""select `tabPricing Rule`.*,
-			{child_doc}.{apply_on_field}, {child_doc}.uom
+			f"""select `tabPricing Rule`.*, {child_doc}.{frappe.scrub(apply_on)}, {child_doc}.uom
 		from `tabPricing Rule`, {child_doc}
-		where ({item_conditions} or (`tabPricing Rule`.apply_rule_on_other is not null
-			and `tabPricing Rule`.{apply_on_other_field}=%({apply_on_field})s) {item_variant_condition})
-			and {child_doc}.parent = `tabPricing Rule`.name
-			and `tabPricing Rule`.disable = 0 and
-			`tabPricing Rule`.{transaction_type} = 1 {warehouse_cond} {conditions}
-		order by coalesce(`tabPricing Rule`.priority, '') desc,
-			`tabPricing Rule`.name desc""".format(
-				child_doc=child_doc,
-				apply_on_field=apply_on_field,
-				item_conditions=item_conditions,
-				item_variant_condition=item_variant_condition,
-				transaction_type=args.transaction_type,
-				warehouse_cond=warehouse_conditions,
-				apply_on_other_field=f"other_{apply_on_field}",
-				conditions=conditions,
-			),
+		where ({match}) and {child_doc}.parent = `tabPricing Rule`.name
+			and `tabPricing Rule`.disable = 0
+			and `tabPricing Rule`.{transaction_type} = 1 {warehouse_conditions} {conditions}
+		order by coalesce(`tabPricing Rule`.priority, '') desc, `tabPricing Rule`.name desc""",
 			values,
 			as_dict=1,
 		)
 		or []
 	)
-
-	return pricing_rules
 
 
 def apply_multiple_pricing_rules(pricing_rules):
@@ -316,7 +609,78 @@ def get_other_conditions(conditions, values, args):
 	return conditions
 
 
-def filter_pricing_rules(args, pricing_rules, doc=None):
+def _get_cached_mixed_totals(doc, pr_doc, args, pricing_cache):
+	if pricing_cache is None:
+		return get_qty_and_rate_for_mixed_conditions(doc, pr_doc, args)
+
+	cached = pricing_cache["mixed_totals"].get(pr_doc.name)
+	if cached is None:
+		apply_on = frappe.scrub(pr_doc.get("apply_on"))
+		items = pricing_cache["rule_items"].get(pr_doc.name)
+		if items is None:
+			items = set(get_pricing_rule_items(pr_doc) or [])
+			pricing_cache["rule_items"][pr_doc.name] = items
+
+		total_qty, total_amt = 0.0, 0.0
+		by_row = {}
+		complete = True
+		item_meta = pricing_cache.get("items") or {}
+		if items and doc.get("items"):
+			for row in doc.get("items"):
+				if row.get("is_free_item"):
+					continue
+				item_code = row.get("item_code")
+				row_val = row.get(apply_on) or item_meta.get(item_code, {}).get(apply_on)
+				if (
+					not row_val
+					and item_code
+					and item_code not in item_meta
+					and apply_on in ("item_code", "item_group", "brand")
+				):
+					row_val = frappe.get_cached_value("Item", item_code, apply_on)
+				if not row_val:
+					continue
+				if row_val in items:
+					row_price = row.get("price_list_rate")
+					if row_price is None:
+						row_price = row.get("rate")
+					row_name = row.get("child_docname") or row.get("name")
+					if row_price is None or not row_name:
+						complete = False
+						break
+					row_qty = _get_mixed_row_stock_qty(row)
+					row_amt = flt(row.get("qty")) * flt(row_price)
+					total_qty += row_qty
+					total_amt += row_amt
+					by_row[row_name] = (row_qty, row_amt)
+
+			if complete and pr_doc.is_cumulative:
+				data = get_qty_amount_data_for_cumulative(pr_doc, doc, list(items))
+				if data and data[0]:
+					total_qty += data[0]
+					total_amt += data[1]
+
+		cached = (complete, total_qty, total_amt, by_row, items, apply_on)
+		pricing_cache["mixed_totals"][pr_doc.name] = cached
+
+	complete, total_qty, total_amt, by_row, items, apply_on = cached
+	if not complete:
+		return get_qty_and_rate_for_mixed_conditions(doc, pr_doc, args, cached_items=list(items))
+
+	row_name = args.get("child_docname")
+	if not row_name:
+		return total_qty, total_amt, list(items)
+
+	old_qty, old_amt = by_row.get(row_name, (0.0, 0.0))
+	if args.get(apply_on) in items:
+		cur_qty = _get_mixed_row_stock_qty(args)
+		cur_amt = flt(args.get("qty")) * flt(args.get("price_list_rate"))
+		return total_qty - old_qty + cur_qty, total_amt - old_amt + cur_amt, list(items)
+
+	return total_qty - old_qty, total_amt - old_amt, list(items)
+
+
+def filter_pricing_rules(args, pricing_rules, doc=None, *, pricing_cache=None):
 	if not isinstance(pricing_rules, list):
 		pricing_rules = [pricing_rules]
 
@@ -330,16 +694,14 @@ def filter_pricing_rules(args, pricing_rules, doc=None):
 		pr_doc = frappe.get_cached_doc("Pricing Rule", pricing_rules[0].name)
 
 		if pricing_rules[0].mixed_conditions and doc:
-			stock_qty, amount, items = get_qty_and_rate_for_mixed_conditions(doc, pr_doc, args)
-			for pricing_rule_args in pricing_rules:
-				pricing_rule_args.apply_rule_on_other_items = items
+			stock_qty, amount, _items = _get_cached_mixed_totals(doc, pr_doc, args, pricing_cache)
 
 		elif pricing_rules[0].is_cumulative:
 			cumulative_qty, cumulative_amount = get_cumulative_qty_and_amount_for_row(pr_doc, args, doc)
 			stock_qty += cumulative_qty
 			amount += cumulative_amount
 
-		if pricing_rules[0].apply_rule_on_other and not pricing_rules[0].mixed_conditions and doc:
+		if is_other_item_rule(pricing_rules[0]) and doc:
 			pricing_rules = get_qty_and_rate_for_other_item(doc, pr_doc, pricing_rules, args) or []
 		else:
 			pricing_rules = filter_pricing_rules_for_qty_amount(stock_qty, amount, pricing_rules, args)
@@ -494,23 +856,75 @@ def apply_internal_priority(pricing_rules, field_set, args):
 	return filtered_rules or pricing_rules
 
 
-def get_qty_and_rate_for_mixed_conditions(doc, pr_doc, args):
+def _get_mixed_row_conversion_factor(row):
+	from erpnext.stock.get_item_details import get_conversion_factor
+
+	if conversion_factor := flt(row.get("conversion_factor")):
+		return conversion_factor
+	if row.get("item_code") and row.get("uom") and row.get("uom") != row.get("stock_uom"):
+		return get_conversion_factor(row.get("item_code"), row.get("uom"))["conversion_factor"]
+	return 1.0
+
+
+def _get_mixed_row_stock_qty(row):
+	return flt(row.get("stock_qty")) or (flt(row.get("qty")) * _get_mixed_row_conversion_factor(row))
+
+
+def get_qty_and_rate_for_mixed_conditions(doc, pr_doc, args, cached_items=None):
 	sum_qty, sum_amt = [0, 0]
-	items = get_pricing_rule_items(pr_doc) or []
+	items = cached_items if cached_items is not None else (get_pricing_rule_items(pr_doc) or [])
 	apply_on = frappe.scrub(pr_doc.get("apply_on"))
+	selected_name = args.get("child_docname")
 
 	if items and doc.get("items"):
 		for row in doc.get("items"):
-			if row.get("is_free_item") or (row.get(apply_on) or args.get(apply_on)) not in items:
+			if row.get("is_free_item"):
+				continue
+			is_selected = selected_name and selected_name == (row.get("child_docname") or row.get("name"))
+			row_val = args.get(apply_on, row.get(apply_on)) if is_selected else row.get(apply_on)
+			if not row_val and row.get("item_code") and apply_on in ("item_code", "item_group", "brand"):
+				item_code = args.get("item_code") if is_selected else row.get("item_code")
+				row_val = frappe.get_cached_value("Item", item_code, apply_on)
+			if row_val not in items:
 				continue
 
 			if pr_doc.mixed_conditions:
-				amt = args.get("qty") * args.get("price_list_rate")
-				if not is_row_being_priced(row, args):
-					amt = flt(row.get("qty")) * flt(row.get("price_list_rate") or args.get("rate"))
+				if is_selected:
+					sum_qty += _get_mixed_row_stock_qty(args)
+					sum_amt += flt(args.get("qty")) * flt(args.get("price_list_rate"))
+					continue
 
-				sum_qty += flt(row.get("stock_qty")) or flt(args.get("stock_qty")) or flt(args.get("qty"))
-				sum_amt += amt
+				row_stock_qty = flt(row.get("stock_qty"))
+				row_qty = flt(row.get("qty"))
+				row_price = row.get("price_list_rate")
+				if row_price is None:
+					row_price = row.get("rate")
+				if row_price is None and row.get("item_code") and args.get("price_list"):
+					from erpnext.stock.get_item_details import get_price_list_rate
+
+					sib_item = frappe.get_cached_doc("Item", row.get("item_code"))
+					sib_item.check_permission()
+					stock_uom = row.get("stock_uom") or sib_item.stock_uom
+					conversion_factor = _get_mixed_row_conversion_factor(row)
+					price_args = frappe._dict(
+						args,
+						item_code=sib_item.name,
+						batch_no=row.get("batch_no") or "",
+						ignore_party=False,
+						stock_uom=stock_uom,
+						uom=row.get("uom") or stock_uom,
+						conversion_factor=conversion_factor,
+						qty=row_qty or 1,
+						stock_qty=row_stock_qty or ((row_qty or 1) * conversion_factor),
+						price_list_rate=None,
+						rate=0,
+					)
+					row_price = get_price_list_rate(price_args, sib_item).get("price_list_rate")
+					row_stock_qty = row_stock_qty or (row_qty * conversion_factor)
+				else:
+					row_stock_qty = _get_mixed_row_stock_qty(row)
+				sum_qty += row_stock_qty
+				sum_amt += row_qty * flt(row_price)
 
 		if pr_doc.is_cumulative:
 			data = get_qty_amount_data_for_cumulative(pr_doc, doc, items)
@@ -520,13 +934,6 @@ def get_qty_and_rate_for_mixed_conditions(doc, pr_doc, args):
 				sum_amt += data[1]
 
 	return sum_qty, sum_amt, items
-
-
-def is_row_being_priced(row, args):
-	if args.get("child_docname"):
-		return row.get("name") == args.get("child_docname")
-
-	return row.get("item_code") == args.get("item_code")
 
 
 def get_qty_and_rate_for_other_item(doc, pr_doc, pricing_rules, row_item):
@@ -847,6 +1254,33 @@ def get_applied_pricing_rules(pricing_rules):
 			return pricing_rules.split(",")
 
 	return []
+
+
+def get_enforced_free_item_rules(rule_names):
+	"""Map each enforced rule to its configured gift, using None for a same-item rule."""
+	free_items_by_rule = {}
+	for rule in rule_names:
+		try:
+			pr = frappe.get_cached_doc("Pricing Rule", rule)
+		except frappe.DoesNotExistError:
+			continue
+		if (
+			pr.price_or_product_discount == "Product"
+			and pr.apply_on != "Transaction"
+			and not pr.dont_enforce_free_item_qty
+			and (pr.same_item or pr.free_item)
+		):
+			free_items_by_rule[rule] = None if pr.same_item else pr.free_item
+	return free_items_by_rule
+
+
+def add_removed_free_item_rules(result, previous_rules):
+	if previous_rules and "pricing_rules" in result:
+		removed_rules = set(get_applied_pricing_rules(previous_rules)).difference(
+			get_applied_pricing_rules(result["pricing_rules"])
+		)
+		if free_items := get_enforced_free_item_rules(removed_rules):
+			result["removed_free_item_rules"] = free_items
 
 
 def get_product_discount_rule(pricing_rule, item_details, args=None, doc=None):

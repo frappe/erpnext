@@ -13,6 +13,10 @@ from erpnext.accounts.doctype.pricing_rule.pricing_rule import (
 	reset_pricing_rule_details,
 	validate_pricing_context,
 )
+from erpnext.accounts.doctype.pricing_rule.utils import (
+	get_applied_pricing_rules,
+	get_enforced_free_item_rules,
+)
 from erpnext.accounts.party import complete_contact_details, get_default_contact, render_address
 from erpnext.controllers.status_updater import StatusUpdater
 from erpnext.manufacturing.doctype.blanket_order.blanket_order_pricing import get_effective_base_rate
@@ -20,6 +24,7 @@ from erpnext.setup.doctype.uom.uom import validate_uoms_are_enabled
 from erpnext.stock.get_item_details import (
 	NOT_APPLICABLE_TAX,
 	_get_item_details,
+	_reprice_mixed_conditions_from_item_details,
 	has_source_doc_permission,
 )
 from erpnext.stock.utils import _get_incoming_rate
@@ -427,7 +432,7 @@ class TransactionBase(StatusUpdater):
 						)
 					)
 
-	def fetch_item_details(self, item: dict) -> dict:
+	def fetch_item_details(self, item: dict, *, reprice_siblings: bool = False) -> dict:
 		ctx = frappe._dict(
 			{
 				"item_code": item.get("item_code"),
@@ -485,7 +490,24 @@ class TransactionBase(StatusUpdater):
 		)
 		# the doc may be client-built, so check the parties and price list it names
 		validate_pricing_context(ctx)
-		return _get_item_details(ctx, self)
+		base_capture = {}
+		out = _get_item_details(ctx, self, _out_base=base_capture)
+		if (
+			reprice_siblings
+			and self.doctype != "Request for Quotation"
+			and ctx.get("item_code")
+			and not item.get("is_free_item")
+			and not self.get("ignore_pricing_rule")
+		):
+			_reprice_mixed_conditions_from_item_details(
+				ctx,
+				self,
+				out,
+				row_idx=item.get("idx"),
+				base_price_list_rate=base_capture.get("price_list_rate"),
+				check_row_permissions=True,
+			)
+		return out
 
 	@frappe.whitelist()
 	def process_item_selection(
@@ -497,7 +519,10 @@ class TransactionBase(StatusUpdater):
 		if not item_obj or not item_obj.item_code:
 			return
 
+		old_rules = set()
 		if cint(reset_item_details):
+			if parentfield == "items":
+				old_rules.update(get_applied_pricing_rules(item_obj.get("pricing_rules")))
 			self.reset_pricing_rule_values(item_obj)
 			# Do not carry item-specific values from the previously selected item.
 			for fieldname in (
@@ -514,7 +539,8 @@ class TransactionBase(StatusUpdater):
 				self.drop_mapped_discount(item_obj)
 
 		# 'item_details' has latest item related values
-		item_details = self.fetch_item_details(item_obj)
+		item_details = self.fetch_item_details(item_obj, reprice_siblings=(parentfield == "items"))
+		sibling_updates = item_details.pop("mixed_conditions_siblings", None) or []
 
 		self.set_fetched_values(item_obj, item_details)
 
@@ -526,7 +552,77 @@ class TransactionBase(StatusUpdater):
 		self.add_free_item(item_obj, item_details)
 		self.handle_internal_parties(item_obj, item_details)
 		self.conversion_factor(item_obj, item_details)
+		removed_free_items = get_enforced_free_item_rules(old_rules)
+		if sibling_updates or removed_free_items:
+			self._apply_mixed_sibling_updates(parentfield, sibling_updates, removed_free_items)
 		self.calculate_taxes_and_totals()
+
+	def _apply_mixed_sibling_updates(
+		self, parentfield: str, sibling_updates: list[dict], removed_free_items: dict[str, str | None]
+	) -> None:
+		rows = list(self.get(parentfield) or [])
+		rows_by_key = {(r.get("name") or f"row_{i}"): r for i, r in enumerate(rows)}
+
+		for sibling_details in sibling_updates:
+			row_key = sibling_details.get("child_docname") or sibling_details.get("name")
+			sib_row = rows_by_key.get(row_key)
+			if not sib_row:
+				continue
+
+			locked_rate_only = (
+				"rate" in sibling_details
+				and not sibling_details.get("discount_percentage")
+				and not sibling_details.get("discount_amount")
+				and not sibling_details.get("margin_rate_or_amount")
+			)
+			for k, v in sibling_details.items():
+				if k not in (
+					"doctype",
+					"name",
+					"child_docname",
+					"parent",
+					"parenttype",
+					"free_item_data",
+					"remove_free_item",
+					"removed_free_item_rules",
+				) and hasattr(sib_row, k):
+					setattr(sib_row, k, v)
+
+			removed_free_items.update(sibling_details.get("removed_free_item_rules") or {})
+
+			if not locked_rate_only:
+				self.set_item_rate_and_discounts(
+					sib_row,
+					frappe._dict(
+						{"price_list_rate": sibling_details.get("price_list_rate") or sib_row.price_list_rate}
+					),
+				)
+			if sibling_details.get("free_item_data"):
+				self.add_free_item(sib_row, sibling_details)
+			self.calculate_stock_uom_rate(sib_row)
+
+		if not removed_free_items:
+			return
+
+		active_grants = {
+			(rule, row.get("item_code"))
+			for row in (self.get(parentfield) or [])
+			if not row.get("is_free_item")
+			for rule in get_applied_pricing_rules(row.get("pricing_rules"))
+		}
+		active_rules = {rule for rule, _item_code in active_grants}
+		for row in list(self.get(parentfield) or []):
+			rule = row.get("pricing_rules")
+			if not row.get("is_free_item") or rule not in removed_free_items:
+				continue
+			item_code = row.get("item_code")
+			free_item = removed_free_items[rule]
+			if free_item is None:
+				can_remove = (rule, item_code) not in active_grants
+			else:
+				can_remove = free_item == item_code and rule not in active_rules
+			if can_remove:
+				self.remove(row)
 
 	def reset_pricing_rule_values(self, item_obj: object) -> None:
 		"""Clear the margin that the previous item's pricing rules set. Item details reset the discount."""

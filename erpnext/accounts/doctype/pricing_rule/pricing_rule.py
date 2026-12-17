@@ -3,7 +3,6 @@
 # For license information, please see license.txt
 
 
-import copy
 import json
 import re
 
@@ -12,6 +11,8 @@ from frappe import _, throw
 from frappe.model.document import Document
 from frappe.utils import cint, flt, get_link_to_form
 from frappe.utils.nestedset import get_ancestors_of
+
+import erpnext
 
 # the transactions the pricing engine is called for, from transaction.js and the POS
 PRICING_TRANSACTION_DOCTYPES = frozenset(
@@ -61,6 +62,44 @@ PRICING_PARENT_FIELDS = (
 	"buying_price_list",
 	"posting_date",
 	"transaction_date",
+)
+
+PRICING_HEADER_FIELDS = frozenset(
+	{
+		"company",
+		"customer",
+		"party_name",
+		"ignore_party",
+		"quotation_to",
+		"customer_group",
+		"territory",
+		"supplier",
+		"supplier_group",
+		"currency",
+		"conversion_rate",
+		"price_list",
+		"selling_price_list",
+		"buying_price_list",
+		"price_list_currency",
+		"price_list_uom_dependant",
+		"plc_conversion_rate",
+		"transaction_date",
+		"posting_date",
+		"campaign",
+		"utm_campaign",
+		"sales_partner",
+		"ignore_pricing_rule",
+		"doctype",
+		"name",
+		"is_return",
+		"return_against",
+		"update_stock",
+		"pos_profile",
+		"coupon_code",
+		"is_internal_supplier",
+		"is_internal_customer",
+		"transaction_type",
+	}
 )
 
 apply_on_dict = {"Item Code": "items", "Item Group": "item_groups", "Brand": "brands"}
@@ -421,6 +460,8 @@ def apply_pricing_rule(args: str | dict, doc: str | dict | Document | None = Non
 	}
 	"""
 
+	from erpnext.accounts.doctype.pricing_rule.utils import add_removed_free_item_rules
+
 	args = frappe._dict(frappe.parse_json(args))
 	validate_pricing_context(args)
 
@@ -431,6 +472,13 @@ def apply_pricing_rule(args: str | dict, doc: str | dict | Document | None = Non
 
 	if args.get("doctype") == "Material Request":
 		return out
+
+	if doc and not isinstance(doc, Document):
+		doc = frappe.parse_json(doc) if isinstance(doc, str) else doc
+		try:
+			doc = frappe.get_doc(doc)
+		except Exception:
+			doc = frappe._dict(doc)
 
 	item_list = args.get("items")
 	args.pop("items")
@@ -447,13 +495,600 @@ def apply_pricing_rule(args: str | dict, doc: str | dict | Document | None = Non
 		serialized_items.setdefault(item_code, val)
 
 	for item in item_list:
-		args_copy = copy.deepcopy(args)
-		args_copy.update(item)
+		args_copy = get_pricing_row_args(args, item)
+		args_copy.child_docname = item.get("child_docname") or item.get("name")
 		set_transaction_type(args_copy)
-		data = get_pricing_rule_for_item(args_copy, doc=doc)
+		data = _get_rate_locked_row_data(args_copy, doc, item) or get_pricing_rule_for_item(
+			args_copy, doc=doc
+		)
 		out.append(data)
 
+	if doc:
+		reprice_mixed_conditions_sibling_items(args, doc, item_list, out, check_row_permissions=True)
+
+	for item, result in zip(item_list, out, strict=False):
+		add_removed_free_item_rules(result, item.get("pricing_rules"))
+
 	return out
+
+
+def _get_row_field(row_dict, field, item_cache=None):
+	val = row_dict.get(field)
+	if val:
+		return val
+	item_code = row_dict.get("item_code")
+	if item_cache is not None and item_code in item_cache:
+		return item_cache[item_code].get(field)
+	return frappe.get_cached_value("Item", item_code, field)
+
+
+class _EffectivePricingDoc:
+	def __init__(self, doc, items):
+		self._doc = doc
+		self.items = [frappe._dict(r) for r in items]
+
+	def get(self, key, default=None):
+		return self.items if key == "items" else self._doc.get(key, default)
+
+	def as_dict(self):
+		data = self._doc.as_dict() if hasattr(self._doc, "as_dict") else dict(self._doc)
+		data["items"] = [dict(r) for r in self.items]
+		return data
+
+	def __getattr__(self, name):
+		return getattr(self._doc, name)
+
+
+def has_non_target_other_rate_rule(row_out, row_args) -> bool:
+	"""Return True when `row_out` applied a provisional `Rate` rule meant only for another item."""
+	if not row_out or not row_out.get("has_pricing_rule_for_rate"):
+		return False
+
+	from erpnext.accounts.doctype.pricing_rule.utils import (
+		get_applied_pricing_rules,
+		is_non_target_other_rule,
+		is_other_item_rule,
+	)
+
+	for rule_name in get_applied_pricing_rules(row_out.get("pricing_rules")):
+		if not rule_name:
+			continue
+		try:
+			pr_doc = frappe.get_cached_doc("Pricing Rule", rule_name)
+		except frappe.DoesNotExistError:
+			continue
+		if (
+			is_other_item_rule(pr_doc)
+			and pr_doc.rate_or_discount == "Rate"
+			and is_non_target_other_rule(pr_doc, row_args)
+		):
+			return True
+
+	return False
+
+
+def _build_effective_pricing_doc(doc, item_list, out):
+	doc_items = doc.get("items") or []
+	synced = [row.as_dict() if hasattr(row, "as_dict") else dict(row) for row in doc_items]
+	by_name = {(r.get("child_docname") or r.get("name") or f"row_{idx}"): idx for idx, r in enumerate(synced)}
+	for idx, item in enumerate(item_list):
+		row_name = item.get("child_docname") or item.get("name")
+		target_idx = by_name.get(row_name)
+		item_out = out[idx] if idx < len(out) else {}
+		updates = {
+			k: item[k]
+			for k in (
+				"item_code",
+				"item_group",
+				"brand",
+				"uom",
+				"qty",
+				"stock_qty",
+				"conversion_factor",
+				"warehouse",
+			)
+			if item.get(k) is not None
+		}
+		rate_check_row = None
+		if item_out.get("price_list_rate") is not None and item_out.get("has_pricing_rule_for_rate"):
+			base_row = synced[target_idx] if target_idx is not None else {}
+			rate_check_row = {**base_row, **updates}
+			for field in ("item_group", "brand"):
+				if not rate_check_row.get(field) and rate_check_row.get("item_code"):
+					rate_check_row[field] = _get_row_field(rate_check_row, field)
+		if item_out.get("price_list_rate") is not None and not (
+			rate_check_row is not None and has_non_target_other_rate_rule(item_out, rate_check_row)
+		):
+			updates["price_list_rate"] = item_out["price_list_rate"]
+		elif item.get("price_list_rate") is not None:
+			updates["price_list_rate"] = item["price_list_rate"]
+		for field in (
+			"pricing_rules",
+			"discount_percentage",
+			"discount_amount",
+			"margin_type",
+			"margin_rate_or_amount",
+		):
+			if field in item_out:
+				updates[field] = item_out[field]
+			elif field == "pricing_rules" and field in item:
+				updates[field] = item[field]
+		if target_idx is None:
+			if row_name:
+				synced.append({**item, **updates, "name": row_name})
+		else:
+			synced[target_idx].update(updates)
+	return _EffectivePricingDoc(doc, synced)
+
+
+def _has_pricing_changed(row_dict, new_data, doc_items):
+	from erpnext.accounts.doctype.pricing_rule.utils import get_applied_pricing_rules
+
+	if get_applied_pricing_rules(row_dict.get("pricing_rules")) != get_applied_pricing_rules(
+		new_data.get("pricing_rules")
+	):
+		return True
+
+	if "price_list_rate" in new_data and flt(new_data.get("price_list_rate"), 9) != flt(
+		row_dict.get("price_list_rate"), 9
+	):
+		return True
+
+	for field in ("discount_percentage", "discount_amount"):
+		if field in new_data and flt(new_data.get(field), 9) != flt(row_dict.get(field), 9):
+			return True
+
+	old_margin = flt(row_dict.get("margin_rate_or_amount"), 9)
+	new_margin = (
+		flt(new_data.get("margin_rate_or_amount"), 9) if "margin_rate_or_amount" in new_data else old_margin
+	)
+	if new_margin != old_margin or (
+		new_margin
+		and "margin_type" in new_data
+		and (new_data.get("margin_type") or "") != (row_dict.get("margin_type") or "")
+	):
+		return True
+
+	if cint(new_data.get("validate_applied_rule")) != cint(row_dict.get("validate_applied_rule")):
+		return True
+
+	if new_data.get("remove_free_item") and any(
+		r.get("is_free_item") and r.get("item_code") == new_data.get("remove_free_item") for r in doc_items
+	):
+		return True
+
+	if new_data.get("free_item_data"):
+		existing_free = {
+			(r.get("item_code"), r.get("pricing_rules"), flt(r.get("qty"), 9))
+			for r in doc_items
+			if r.get("is_free_item")
+		}
+		for fi in new_data["free_item_data"]:
+			if (fi.get("item_code"), fi.get("pricing_rules"), flt(fi.get("qty"), 9)) not in existing_free:
+				return True
+
+	return False
+
+
+def get_pricing_row_args(header_args, row):
+	# Item rows carry their own identity and quantities. The transaction authorizes pricing context.
+	args = frappe._dict(header_args)
+	args.update(
+		{
+			key: value
+			for key, value in row.items()
+			if key not in PRICING_HEADER_FIELDS or key in ("doctype", "name")
+		}
+	)
+	return args
+
+
+def _build_row_pricing_args(base_args, doc, row_dict, row_name, item_cache=None):
+	row_args = get_pricing_row_args(base_args, row_dict)
+	row_args["ignore_party"] = False
+	parent_dt = base_args.get("doctype") or (doc.get("doctype") if hasattr(doc, "get") else None)
+	row_args["doctype"] = row_dict.get("doctype") or (
+		f"{parent_dt} Item" if parent_dt and not parent_dt.endswith(" Item") else parent_dt
+	)
+	row_args["name"] = row_dict.get("child_docname") or row_dict.get("name") or row_name
+	row_args["child_docname"] = row_dict.get("child_docname") or row_args["name"]
+	row_args["parenttype"] = parent_dt or row_dict.get("parenttype")
+	row_args["parent"] = (
+		row_dict.get("parent") or base_args.get("name") or (doc.get("name") if hasattr(doc, "get") else None)
+	)
+	row_args["conversion_factor"] = flt(row_args.get("conversion_factor")) or 1.0
+	item_code = row_args.get("item_code")
+	if item_cache is not None and item_code in item_cache:
+		meta = item_cache[item_code]
+		if not row_args.get("item_group"):
+			row_args["item_group"] = meta.get("item_group")
+		if not row_args.get("brand"):
+			row_args["brand"] = meta.get("brand")
+		if "variant_of" not in row_args:
+			row_args["variant_of"] = meta.get("variant_of")
+		row_args["_prefetched_item"] = True
+	set_transaction_type(row_args)
+	return row_args
+
+
+def _get_rate_locked_row_data(args, doc, row_dict=None):
+	"""Return locked source-row pricing when Maintain Same Rate applies to a mapped row."""
+	if not doc:
+		return None
+
+	from erpnext.stock.get_item_details import get_rate_locked_source_row, lock_source_rate
+
+	lock_args = frappe._dict(args)
+	if row_dict is not None and not (row_dict.get("name") or row_dict.get("child_docname")):
+		lock_args["child_docname"] = None
+	for field in ("is_return", "is_internal_customer", "is_internal_supplier"):
+		if lock_args.get(field) is None and doc.get(field) is not None:
+			lock_args[field] = doc.get(field)
+
+	source_row = get_rate_locked_source_row(lock_args, doc)
+	if not source_row:
+		return None
+
+	row_data = frappe._dict(
+		{
+			"doctype": args.get("doctype"),
+			"name": args.get("name"),
+			"parent": args.get("parent"),
+			"parenttype": args.get("parenttype"),
+			"child_docname": args.get("child_docname"),
+		}
+	)
+	lock_source_rate(row_data, source_row)
+	existing_rules = (row_dict or args).get("pricing_rules")
+	if existing_rules:
+		row_data["pricing_rules"] = existing_rules
+	return row_data
+
+
+def _evaluate_independent_row(
+	base_args,
+	doc,
+	row_dict,
+	row_name,
+	*,
+	initial_data=None,
+	extra_pricing_rules=None,
+	pricing_cache,
+):
+	"""Price a row independently through the standard pipeline without forwarding other-item triggers."""
+	from erpnext.accounts.doctype.pricing_rule.utils import (
+		get_applied_pricing_rules,
+		is_non_target_other_rule,
+		is_other_item_rule,
+	)
+
+	row_args = _build_row_pricing_args(base_args, doc, row_dict, row_name, item_cache=pricing_cache["items"])
+	eval_args = frappe._dict(row_args)
+	if locked_data := _get_rate_locked_row_data(eval_args, doc, row_dict):
+		return locked_data, []
+	if initial_data is None:
+		initial_data = get_pricing_rule_for_item(
+			eval_args, doc=doc, extra_pricing_rules=extra_pricing_rules, pricing_cache=pricing_cache
+		)
+	else:
+		update_args_for_pricing_rule(eval_args)
+
+	applied_other_rules = [
+		pr_doc
+		for r in get_applied_pricing_rules(initial_data.get("pricing_rules"))
+		if r and is_other_item_rule(pr_doc := frappe.get_cached_doc("Pricing Rule", r))
+	]
+	non_target_rules = {pr.name for pr in applied_other_rules if is_non_target_other_rule(pr, eval_args)}
+
+	if non_target_rules:
+		clean_args = frappe._dict(row_args)
+		if clean_args.get("pricing_rules"):
+			remaining = [
+				r for r in get_applied_pricing_rules(clean_args["pricing_rules"]) if r not in non_target_rules
+			]
+			clean_args["pricing_rules"] = frappe.as_json(remaining) if remaining else ""
+
+		row_data = get_pricing_rule_for_item(
+			clean_args,
+			doc=doc,
+			exclude_other_trigger_rules=True,
+			extra_pricing_rules=extra_pricing_rules,
+			pricing_cache=pricing_cache,
+		)
+		# Clear stale target rule names if Desk previously stored them on this trigger row.
+		if row_data.get("pricing_rules") is None and row_dict.get("pricing_rules"):
+			row_data["pricing_rules"] = ""
+		if (
+			initial_data
+			and initial_data.get("has_pricing_rule_for_rate")
+			and not row_data.get("has_pricing_rule_for_rate")
+		):
+			if row_data.get("price_list_rate") is None and clean_args.get("price_list_rate") is not None:
+				row_data["price_list_rate"] = clean_args["price_list_rate"]
+			row_data["has_pricing_rule_for_rate"] = 0
+	else:
+		row_data = initial_data
+
+	for field in ("applied_on_items", "apply_on", "apply_rule_on_other_items"):
+		if row_data.get(field):
+			row_data[field] = ""
+	return row_data, applied_other_rules
+
+
+def reprice_mixed_conditions_sibling_items(args, doc, item_list, out, *, check_row_permissions=False):
+	"""Reprice sibling rows in `doc.items` matching any affected mixed conditions pricing rules."""
+	doc_items = doc.get("items") if doc else None
+	if not doc_items or len(item_list) >= len(doc_items):
+		return
+
+	initial_out_len = len(out)
+	out_index_by_row_name = {
+		d.get("child_docname") or d.get("name"): idx
+		for idx, d in enumerate(out)
+		if (d.get("child_docname") or d.get("name"))
+	}
+	edited_rows = {
+		rn: item_list[idx]
+		for rn, idx in out_index_by_row_name.items()
+		if idx < len(item_list) and not item_list[idx].get("is_free_item")
+	}
+	unpriced_rows = {}
+	for idx, row in enumerate(doc_items):
+		row_dict = row.as_dict() if hasattr(row, "as_dict") else dict(row)
+		row_name = row_dict.get("child_docname") or row_dict.get("name") or f"row_{idx}"
+		if not row_dict.get("is_free_item") and row_name not in out_index_by_row_name:
+			unpriced_rows[row_name] = row_dict
+
+	if not unpriced_rows:
+		return
+
+	from erpnext.accounts.doctype.pricing_rule.utils import (
+		add_removed_free_item_rules,
+		get_applied_pricing_rules,
+		get_matching_mixed_rule_names,
+		get_pricing_rule_items,
+		get_product_discount_rule,
+		is_other_item_rule,
+		prefetch_pricing_rules_cache,
+	)
+
+	header_args = frappe._dict(args)
+	set_transaction_type(header_args)
+
+	candidate_rules = {
+		r
+		for row in (out + item_list + list(unpriced_rows.values()))
+		for r in get_applied_pricing_rules(row.get("pricing_rules"))
+		if r
+	}
+
+	candidate_docs = {}
+	for rule_name in candidate_rules:
+		try:
+			candidate_docs[rule_name] = frappe.get_cached_doc("Pricing Rule", rule_name)
+		except frappe.DoesNotExistError:
+			pass
+
+	for rule_name in get_matching_mixed_rule_names(header_args, item_list, exclude=candidate_docs):
+		try:
+			candidate_docs[rule_name] = frappe.get_cached_doc("Pricing Rule", rule_name)
+		except frappe.DoesNotExistError:
+			pass
+
+	if not candidate_docs:
+		return
+
+	rule_items_cache = {}
+	mixed_rule_criteria = []
+	for rule_name, pr_doc in candidate_docs.items():
+		# Include disabled mixed rules so editing one row still clears stale sibling discounts.
+		if pr_doc.mixed_conditions:
+			items = set(get_pricing_rule_items(pr_doc) or [])
+			rule_items_cache[rule_name] = items
+			mixed_rule_criteria.append((rule_name, frappe.scrub(pr_doc.apply_on), items))
+
+	if not mixed_rule_criteria:
+		return
+
+	effective_doc = _build_effective_pricing_doc(doc, item_list, out)
+	coupon_pricing_rule = (
+		frappe.get_cached_value("Coupon Code", header_args.coupon_code, "pricing_rule")
+		if header_args.get("coupon_code")
+		else None
+	)
+
+	# Identify matching siblings (plus edited rows) and prefetch all rules & mixed totals in one pass.
+	sibling_rows_to_eval = []
+	for row_name, row_dict in unpriced_rows.items():
+		row_rules = set(get_applied_pricing_rules(row_dict.get("pricing_rules")))
+		if any(
+			rn in row_rules or _get_row_field(row_dict, fld) in r_items
+			for rn, fld, r_items in mixed_rule_criteria
+		):
+			sibling_rows_to_eval.append((row_name, row_dict))
+
+	# Other-item rules may target any row, so include those rows in the same lookup.
+	prefetch_rows = [*unpriced_rows.values(), *edited_rows.values()]
+	populate_pricing_party_fields(header_args)
+	pricing_cache = prefetch_pricing_rules_cache(
+		header_args, effective_doc, prefetch_rows, coupon_pricing_rule=coupon_pricing_rule
+	)
+	pricing_cache["rule_items"].update(rule_items_cache)
+	item_meta_map = pricing_cache.get("items") or {}
+	for eff_row in effective_doc.items:
+		meta = item_meta_map.get(eff_row.get("item_code"))
+		if meta:
+			if not eff_row.get("item_group"):
+				eff_row["item_group"] = meta.get("item_group")
+			if not eff_row.get("brand"):
+				eff_row["brand"] = meta.get("brand")
+
+	pending_target_rules = []
+	triggered_other_rule_names = set()
+	cross_dim_rules_by_name = {}
+	checked_warehouses = set()
+	readable_items = None
+
+	def _evaluate_and_record(row_dict, row_name, *, idx=None, **kwargs):
+		nonlocal readable_items
+
+		if check_row_permissions and idx is None:
+			try:
+				if frappe.session.user != "Administrator" and (item_code := row_dict.get("item_code")):
+					if readable_items is None:
+						readable_items = set()
+						if not frappe.only_has_select_perm("Item"):
+							item_codes = {
+								row["item_code"] for row in unpriced_rows.values() if row.get("item_code")
+							}
+							readable_items.update(
+								frappe.get_list(
+									"Item", filters={"name": ("in", item_codes)}, pluck="name", limit=0
+								)
+							)
+					if item_code not in readable_items:
+						frappe.get_cached_doc("Item", item_code).check_permission()
+						readable_items.add(item_code)
+				if (warehouse := row_dict.get("warehouse")) and warehouse not in checked_warehouses:
+					erpnext.require_user_permission("Warehouse", warehouse)
+					checked_warehouses.add(warehouse)
+			except frappe.PermissionError:
+				frappe.throw(
+					_("Pricing requires access to the Item and Warehouse on every affected row."),
+					frappe.PermissionError,
+				)
+		data, other_rules = _evaluate_independent_row(
+			header_args,
+			effective_doc,
+			row_dict,
+			row_name,
+			pricing_cache=pricing_cache,
+			**kwargs,
+		)
+		if idx is None:
+			out_index_by_row_name[row_name] = len(out)
+			out.append(data)
+		else:
+			out[idx] = data
+		pending_target_rules.extend(other_rules)
+		triggered_other_rule_names.update(pr.name for pr in other_rules)
+
+	# Strip non-target `apply_rule_on_other` rules from edited rows so mixed + target discounts never compound.
+	for idx, item_data in enumerate(list(out)):
+		if any(
+			r and is_other_item_rule(frappe.get_cached_doc("Pricing Rule", r))
+			for r in get_applied_pricing_rules(item_data.get("pricing_rules"))
+		):
+			_evaluate_and_record(
+				item_list[idx] if idx < len(item_list) else {},
+				item_data.get("child_docname") or item_data.get("name"),
+				idx=idx,
+				initial_data=item_data,
+			)
+
+	for row_name, row_dict in sibling_rows_to_eval:
+		if row_name not in out_index_by_row_name:
+			_evaluate_and_record(row_dict, row_name)
+
+	# Queue stale `apply_rule_on_other` rules carried on unpriced rows when their triggers changed.
+	evaluated_rows = list(item_list) + [
+		unpriced_rows[rn] for rn in out_index_by_row_name if rn in unpriced_rows
+	]
+	item_cache = pricing_cache.get("items")
+	for rule_name, pr_doc in candidate_docs.items():
+		if rule_name not in triggered_other_rule_names and is_other_item_rule(pr_doc):
+			trigger_field = frappe.scrub(pr_doc.apply_on)
+			trigger_items = rule_items_cache.get(rule_name)
+			if trigger_items is None:
+				trigger_items = set(get_pricing_rule_items(pr_doc) or [])
+				rule_items_cache[rule_name] = trigger_items
+			if any(_get_row_field(r, trigger_field, item_cache) in trigger_items for r in evaluated_rows):
+				pending_target_rules.append(pr_doc)
+
+	processed_target_rules = set()
+	while pending_target_rules:
+		target_pr = pending_target_rules.pop(0)
+		if target_pr.name in processed_target_rules:
+			continue
+		processed_target_rules.add(target_pr.name)
+
+		target_apply_on = frappe.scrub(target_pr.apply_rule_on_other)
+		target_items = set(get_pricing_rule_items(target_pr, other_items=True) or [])
+		if not target_items:
+			continue
+
+		is_actively_triggered = target_pr.name in triggered_other_rule_names
+		is_cross_dim = is_actively_triggered and target_pr.apply_on != target_pr.apply_rule_on_other
+		if is_cross_dim:
+			cross_dim_rules_by_name[target_pr.name] = (
+				target_apply_on,
+				target_items,
+				frappe._dict(target_pr.as_dict(), uom=None),
+			)
+
+		for row_name, row_dict in {**edited_rows, **unpriced_rows}.items():
+			if _get_row_field(row_dict, target_apply_on, item_cache) not in target_items:
+				continue
+
+			existing_idx = out_index_by_row_name.get(row_name)
+			if existing_idx is not None and (
+				not is_cross_dim
+				or target_pr.name in get_applied_pricing_rules(out[existing_idx].get("pricing_rules"))
+			):
+				continue
+
+			extra_for_row = [
+				cand
+				for fld, t_items, cand in cross_dim_rules_by_name.values()
+				if _get_row_field(row_dict, fld, item_cache) in t_items
+			]
+			_evaluate_and_record(
+				row_dict,
+				row_name,
+				idx=existing_idx,
+				extra_pricing_rules=extra_for_row or None,
+			)
+
+		# Keep triggered free-item product rules active even if no target row exists in doc.items yet.
+		if (
+			is_actively_triggered
+			and target_pr.price_or_product_discount == "Product"
+			and not any(
+				not r.get("is_free_item") and _get_row_field(r, target_apply_on, item_cache) in target_items
+				for r in doc_items
+			)
+		):
+			trigger_items = set(get_pricing_rule_items(target_pr) or [])
+			trigger_field = frappe.scrub(target_pr.apply_on)
+			for idx, item_data in enumerate(out):
+				row_name = item_data.get("child_docname") or item_data.get("name")
+				row_dict = unpriced_rows.get(row_name) or (item_list[idx] if idx < len(item_list) else {})
+				if _get_row_field(
+					row_dict, trigger_field, item_cache
+				) in trigger_items and target_pr.name not in {
+					f.get("pricing_rules") for f in (item_data.get("free_item_data") or [])
+				}:
+					get_product_discount_rule(
+						target_pr,
+						item_data,
+						_build_row_pricing_args(header_args, effective_doc, row_dict, row_name, item_cache),
+						effective_doc,
+					)
+					break
+
+	# Keep all caller-requested rows in out[:initial_out_len], and return only changed sibling rows.
+	if len(out) > initial_out_len:
+		changed_siblings = []
+		for row_data in out[initial_out_len:]:
+			row_name = row_data.get("child_docname") or row_data.get("name")
+			old_row = unpriced_rows.get(row_name)
+			if old_row and not _has_pricing_changed(old_row, row_data, doc_items):
+				continue
+			if old_row:
+				add_removed_free_item_rules(row_data, old_row.get("pricing_rules"))
+			changed_siblings.append(row_data)
+		del out[initial_out_len:]
+		out.extend(changed_siblings)
 
 
 def update_pricing_rule_uom(pricing_rule, args):
@@ -475,17 +1110,26 @@ def update_pricing_rule_uom(pricing_rule, args):
 			pricing_rule.uom = row.uom
 
 
-def get_pricing_rule_for_item(args, doc=None, for_validate=False):
+def get_pricing_rule_for_item(
+	args,
+	doc=None,
+	for_validate=False,
+	*,
+	exclude_other_trigger_rules=False,
+	extra_pricing_rules=None,
+	pricing_cache=None,
+):
 	from erpnext.accounts.doctype.pricing_rule.utils import (
 		get_applied_pricing_rules,
 		get_pricing_rule_items,
 		get_product_discount_rule,
+		is_other_item_rule,
 	)
 
-	doc = frappe.parse_json(doc)
-
-	if doc:
-		doc = frappe.get_doc(doc)
+	if doc and not isinstance(doc, Document | _EffectivePricingDoc):
+		doc = frappe.parse_json(doc)
+		if doc:
+			doc = frappe.get_doc(doc)
 
 	if args.get("is_free_item") or args.get("parenttype") == "Material Request":
 		return {}
@@ -520,7 +1164,14 @@ def get_pricing_rule_for_item(args, doc=None, for_validate=False):
 		if args.get("coupon_code")
 		else None
 	)
-	pricing_rules = select_pricing_rules(args, doc, for_validate)
+	pricing_rules = select_pricing_rules(
+		args,
+		doc,
+		for_validate,
+		exclude_other_trigger_rules=exclude_other_trigger_rules,
+		extra_pricing_rules=extra_pricing_rules,
+		pricing_cache=pricing_cache,
+	)
 
 	selected_rules = {
 		rule if isinstance(rule, str) else rule.get("name") for rule in (pricing_rules or []) if rule
@@ -572,7 +1223,7 @@ def get_pricing_rule_for_item(args, doc=None, for_validate=False):
 			if isinstance(pricing_rule, str):
 				pricing_rule = frappe.get_cached_doc("Pricing Rule", pricing_rule)
 				update_pricing_rule_uom(pricing_rule, args)
-				fetch_other_item = True if pricing_rule.apply_rule_on_other else False
+				fetch_other_item = is_other_item_rule(pricing_rule)
 				pricing_rule.apply_rule_on_other_items = (
 					get_pricing_rule_items(pricing_rule, other_items=fetch_other_item) or []
 				)
@@ -591,15 +1242,11 @@ def get_pricing_rule_for_item(args, doc=None, for_validate=False):
 
 			rules.append(get_pricing_rule_details(args, pricing_rule))
 
-			if pricing_rule.mixed_conditions or pricing_rule.apply_rule_on_other:
+			if is_other_item_rule(pricing_rule):
 				item_details.update(
 					{
 						"price_or_product_discount": pricing_rule.price_or_product_discount,
-						"apply_rule_on": (
-							frappe.scrub(pricing_rule.apply_rule_on_other)
-							if pricing_rule.apply_rule_on_other
-							else frappe.scrub(pricing_rule.get("apply_on"))
-						),
+						"apply_rule_on": frappe.scrub(pricing_rule.apply_rule_on_other),
 					}
 				)
 
@@ -663,13 +1310,27 @@ def get_pricing_rule_for_item(args, doc=None, for_validate=False):
 	return item_details
 
 
-def select_pricing_rules(args, doc, for_validate):
+def select_pricing_rules(
+	args,
+	doc,
+	for_validate,
+	*,
+	exclude_other_trigger_rules=False,
+	extra_pricing_rules=None,
+	pricing_cache=None,
+):
 	from erpnext.accounts.doctype.pricing_rule.utils import get_applied_pricing_rules, get_pricing_rules
 
 	if for_validate and args.get("pricing_rules") and is_row_unchanged_since_save(args, doc):
 		return get_applied_pricing_rules(args.get("pricing_rules"))
 
-	return get_pricing_rules(args, doc)
+	return get_pricing_rules(
+		args,
+		doc,
+		exclude_other_trigger_rules=exclude_other_trigger_rules,
+		extra_pricing_rules=extra_pricing_rules,
+		pricing_cache=pricing_cache,
+	)
 
 
 def is_row_unchanged_since_save(args, doc):
@@ -697,7 +1358,7 @@ def notify_removed_pricing_rules(args, removed_rules):
 
 
 def update_args_for_pricing_rule(args):
-	if not (args.item_group and args.brand):
+	if not (args.item_group and args.brand) and not args.get("_prefetched_item") and args.get("item_code"):
 		item = frappe.get_cached_value("Item", args.item_code, ("item_group", "brand"))
 		if not item:
 			return
@@ -707,6 +1368,10 @@ def update_args_for_pricing_rule(args):
 		if not args.item_group:
 			frappe.throw(_("Item Group not mentioned in item master for item {0}").format(args.item_code))
 
+	populate_pricing_party_fields(args)
+
+
+def populate_pricing_party_fields(args):
 	if args.transaction_type == "selling":
 		if args.customer and not (args.customer_group and args.territory):
 			if args.quotation_to and args.quotation_to != "Customer":
@@ -838,12 +1503,16 @@ def reset_pricing_rule_details(pricing_rules, item_details, item_code=None, rate
 	from erpnext.accounts.doctype.pricing_rule.utils import (
 		get_applied_pricing_rules,
 		get_pricing_rule_items,
+		is_other_item_rule,
 	)
 
 	for d in get_applied_pricing_rules(pricing_rules):
-		if not d or not frappe.db.exists("Pricing Rule", d):
+		if not d:
 			continue
-		pricing_rule = frappe.get_cached_doc("Pricing Rule", d)
+		try:
+			pricing_rule = frappe.get_cached_doc("Pricing Rule", d)
+		except frappe.DoesNotExistError:
+			continue
 
 		if pricing_rule.price_or_product_discount == "Price":
 			if pricing_rule.rate_or_discount in ["Rate", "Discount Percentage", "Discount Amount"]:
@@ -861,13 +1530,9 @@ def reset_pricing_rule_details(pricing_rules, item_details, item_code=None, rate
 				item_code if pricing_rule.get("same_item") else pricing_rule.get("free_item")
 			)
 
-		if pricing_rule.get("mixed_conditions") or pricing_rule.get("apply_rule_on_other"):
+		if is_other_item_rule(pricing_rule):
 			items = get_pricing_rule_items(pricing_rule, other_items=True)
-			item_details.apply_on = (
-				frappe.scrub(pricing_rule.apply_rule_on_other)
-				if pricing_rule.apply_rule_on_other
-				else frappe.scrub(pricing_rule.get("apply_on"))
-			)
+			item_details.apply_on = frappe.scrub(pricing_rule.apply_rule_on_other)
 			item_details.applied_on_items = ",".join(items)
 
 	item_details.pricing_rules = ""

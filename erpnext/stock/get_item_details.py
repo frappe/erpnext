@@ -30,7 +30,10 @@ from erpnext.accounts.default_accounts import (
 	get_default_account,
 )
 from erpnext.accounts.doctype.pricing_rule.pricing_rule import (
+	PRICING_HEADER_FIELDS,
+	get_pricing_row_args,
 	get_pricing_rule_for_item,
+	reprice_mixed_conditions_sibling_items,
 	set_transaction_type,
 	validate_pricing_context,
 )
@@ -53,6 +56,7 @@ purchase_doctypes = [
 	"Purchase Receipt",
 	"Purchase Invoice",
 ]
+SUPPLIER_PRICE_DOCTYPES = ("Purchase Order", "Purchase Receipt", "Purchase Invoice")
 
 NOT_APPLICABLE_TAX = "N/A"
 
@@ -91,6 +95,140 @@ def _preprocess_ctx(ctx):
 	set_transaction_type(ctx)
 
 
+_PRICING_RESULT_DEFAULTS = {
+	"pricing_rules": "",
+	"discount_percentage": 0,
+	"discount_amount": 0,
+	"margin_type": "",
+	"margin_rate_or_amount": 0,
+	"has_margin": 0,
+	"has_pricing_rule": 0,
+	"has_pricing_rule_for_rate": 0,
+	"pricing_rule_for": "",
+	"apply_rule_on": None,
+	"apply_rule_on_other_items": "",
+	"applied_on_items": "",
+	"apply_on": "",
+	"validate_applied_rule": 0,
+	"price_or_product_discount": "",
+	"pricing_rule_removed": None,
+	"remove_free_item": "",
+}
+
+
+def _prepare_independent_base_price(row_input, row_out, base_price_list_rate):
+	from erpnext.accounts.doctype.pricing_rule.pricing_rule import has_non_target_other_rate_rule
+
+	if base_price_list_rate is not None and has_non_target_other_rate_rule(row_out, row_input):
+		row_input["price_list_rate"] = base_price_list_rate
+
+
+def _sync_pricing_result(target, source, base_price_list_rate):
+	if "price_list_rate" in source:
+		target["price_list_rate"] = source["price_list_rate"]
+	elif target.get("has_pricing_rule_for_rate") and base_price_list_rate is not None:
+		target["price_list_rate"] = base_price_list_rate
+	for field, default in _PRICING_RESULT_DEFAULTS.items():
+		if field in source:
+			target[field] = source[field]
+		elif field in target and default is not None:
+			target[field] = default
+	if "free_item_data" in source or "free_item_data" in target:
+		target["free_item_data"] = source.get("free_item_data", [])
+
+
+def _coerce_doc_for_pricing(doc):
+	if not doc or isinstance(doc, Document):
+		return doc
+	parsed = parse_json(doc) if isinstance(doc, str) else doc
+	if isinstance(parsed, dict):
+		try:
+			return frappe.get_doc(parsed)
+		except Exception:
+			return frappe._dict(parsed)
+	return parsed
+
+
+def _header_pricing_args(ctx, doc_obj):
+	header = frappe._dict({k: v for k, v in ctx.items() if k in PRICING_HEADER_FIELDS})
+	if not header.get("price_list"):
+		header["price_list"] = header.get("selling_price_list") or header.get("buying_price_list")
+	if doc_obj:
+		if not header.get("transaction_date"):
+			header["transaction_date"] = doc_obj.get("transaction_date") or doc_obj.get("posting_date")
+		if not header.get("posting_date") and doc_obj.get("posting_date") is not None:
+			header["posting_date"] = doc_obj.get("posting_date")
+	return header
+
+
+def _reprice_mixed_conditions_from_item_details(
+	ctx,
+	doc,
+	out,
+	*,
+	row_idx=None,
+	item_code=None,
+	base_price_list_rate=None,
+	check_row_permissions=False,
+):
+	doc_obj = _coerce_doc_for_pricing(doc)
+	if not doc_obj or not doc_obj.get("items"):
+		return
+
+	row_name = ctx.get("child_docname") or (f"row_{row_idx - 1}" if row_idx else None)
+	if not row_name:
+		return
+
+	row_doctype = ctx.get("child_doctype") or (
+		f"{doc_obj.get('doctype')} Item" if doc_obj.get("doctype") else None
+	)
+	qty = flt(ctx.get("qty")) or 1.0
+	cf = flt(out.get("conversion_factor") or ctx.get("conversion_factor")) or 1.0
+	row_input = frappe._dict(
+		{
+			"doctype": row_doctype,
+			"name": row_name,
+			"child_docname": row_name,
+			"item_code": item_code or ctx.get("item_code"),
+			"item_group": ctx.get("item_group") or out.get("item_group"),
+			"brand": ctx.get("brand") or out.get("brand"),
+			"uom": ctx.get("uom") or out.get("uom"),
+			"qty": qty,
+			"conversion_factor": cf,
+			"stock_qty": flt(out.get("stock_qty") or ctx.get("stock_qty")) or (qty * cf),
+			"price_list_rate": (
+				out.get("price_list_rate")
+				if out.get("price_list_rate") is not None
+				else ctx.get("price_list_rate")
+			),
+			"warehouse": out.get("warehouse") or ctx.get("warehouse"),
+			"pricing_rules": ctx.get("pricing_rules") if ctx.get("pricing_rules") is not None else "",
+		}
+	)
+	out_copy = frappe._dict(out)
+	out_copy["name"] = row_name
+	out_copy["child_docname"] = row_name
+	if row_doctype:
+		out_copy["doctype"] = row_doctype
+
+	_prepare_independent_base_price(row_input, out_copy, base_price_list_rate)
+
+	out_list = [out_copy]
+	reprice_mixed_conditions_sibling_items(
+		_header_pricing_args(ctx, doc_obj),
+		doc_obj,
+		[row_input],
+		out_list,
+		check_row_permissions=check_row_permissions,
+	)
+
+	if out_list[0] is not out_copy:
+		_sync_pricing_result(out, out_list[0], base_price_list_rate)
+
+	if len(out_list) > 1:
+		out["mixed_conditions_siblings"] = out_list[1:]
+
+
 @frappe.whitelist()
 @erpnext.normalize_ctx_input(ItemDetailsCtx)
 def get_item_details(
@@ -98,12 +236,51 @@ def get_item_details(
 	doc: Document | str | dict | None = None,
 	for_validate: bool | None = False,
 	overwrite_warehouse: bool = True,
+	reset_item_details: bool = False,
 ):
+	from erpnext.accounts.doctype.pricing_rule.utils import (
+		get_applied_pricing_rules,
+		get_enforced_free_item_rules,
+	)
+
 	validate_pricing_context(ctx)
-	out = _get_item_details(ctx, doc, for_validate, overwrite_warehouse)
+	previous_rules = None
+	if reset_item_details and doc and ctx.get("child_docname"):
+		doc = frappe._dict(doc.as_dict() if isinstance(doc, Document) else frappe.parse_json(doc))
+		doc["items"] = [dict(row) for row in doc.get("items") or []]
+		for row in doc["items"]:
+			if ctx.child_docname == (row.get("child_docname") or row.get("name")):
+				previous_rules = row.get("pricing_rules")
+				row["pricing_rules"] = None
+				break
+
+	base_capture = {}
+	out = _get_item_details(ctx, doc, for_validate, overwrite_warehouse, _out_base=base_capture)
 	for warehouse in (out.warehouse, ctx.warehouse):
 		if warehouse:
 			erpnext.require_user_permission("Warehouse", warehouse)
+
+	resolved_item_code = ctx.get("item_code") or base_capture.get("item_code")
+	if (
+		doc
+		and not for_validate
+		and resolved_item_code
+		and not ctx.get("is_free_item")
+		and not ctx.get("ignore_pricing_rule")
+	):
+		_reprice_mixed_conditions_from_item_details(
+			ctx,
+			doc,
+			out,
+			item_code=resolved_item_code,
+			base_price_list_rate=base_capture.get("price_list_rate"),
+			check_row_permissions=True,
+		)
+
+	if previous_rules and (
+		removed_free_items := get_enforced_free_item_rules(get_applied_pricing_rules(previous_rules))
+	):
+		out["removed_free_item_rules"] = removed_free_items
 
 	return out
 
@@ -114,6 +291,8 @@ def _get_item_details(
 	doc: Document | str | dict | None = None,
 	for_validate: bool | None = False,
 	overwrite_warehouse: bool = True,
+	*,
+	_out_base: dict | None = None,
 ):
 	"""
 	ctx = {
@@ -177,7 +356,7 @@ def _get_item_details(
 
 	# Never try to find a customer price if customer is set in these Doctype
 	current_customer = ctx.customer
-	if ctx.doctype in ["Purchase Order", "Purchase Receipt", "Purchase Invoice"]:
+	if ctx.doctype in SUPPLIER_PRICE_DOCTYPES:
 		ctx.customer = None
 
 	source_row = get_rate_locked_source_row(ctx, doc)
@@ -211,6 +390,10 @@ def _get_item_details(
 
 	if not ctx.price_list_rate:
 		ctx.price_list_rate = out.price_list_rate
+
+	if _out_base is not None:
+		_out_base["item_code"] = ctx.get("item_code")
+		_out_base["price_list_rate"] = out.get("price_list_rate")
 
 	if not source_row:
 		out.update(get_pricing_rule_for_item(ctx, doc=doc, for_validate=for_validate))
@@ -1630,11 +1813,12 @@ def get_price_list_rate_for(ctx: ItemDetailsCtx, item_code: str):
 	:param qty: Desired Qty
 	:param transaction_date: Date of the price
 	"""
+	doctype = ctx.get("parenttype") or (ctx.get("doctype") or "").removesuffix(" Item")
 	pctx = frappe._dict(
 		{
 			"item_code": item_code,
 			"price_list": ctx.get("price_list"),
-			"customer": ctx.get("customer"),
+			"customer": None if doctype in SUPPLIER_PRICE_DOCTYPES else ctx.get("customer"),
 			"supplier": ctx.get("supplier"),
 			"uom": ctx.get("uom"),
 			"transaction_date": ctx.get("transaction_date"),
@@ -2045,6 +2229,8 @@ def _apply_price_list(ctx: ItemDetailsCtx, as_doc: bool = False, doc: Document |
 	                "ignore_pricing_rule": 0/1
 	        }
 	"""
+	from erpnext.accounts.doctype.pricing_rule.utils import add_removed_free_item_rules
+
 	_preprocess_ctx(ctx)
 	parent = get_price_list_currency_and_exchange_rate(ctx)
 	ctx.update(parent)
@@ -2054,15 +2240,57 @@ def _apply_price_list(ctx: ItemDetailsCtx, as_doc: bool = False, doc: Document |
 	if "items" in ctx:
 		item_list = ctx.get("items")
 		ctx.update(parent)
+		ctx_copies = []
 
 		for item in item_list:
-			ctx_copy = frappe._dict(ctx.copy())
-			ctx_copy.update(item)
-			# a row must not replace the transaction type the context was normalised to,
-			# the Pricing Rule query uses it as a column name
-			ctx_copy.transaction_type = ctx.transaction_type
+			ctx_copy = get_pricing_row_args(ctx, item)
+			row_name = item.get("child_docname") or item.get("name")
+			if row_name:
+				ctx_copy.child_docname = row_name
 			item_details = apply_price_list_on_item(ctx_copy, doc=doc)
+			if row_name:
+				item_details["name"] = row_name
+				item_details["child_docname"] = row_name
 			children.append(item_details)
+			ctx_copies.append(ctx_copy)
+
+	if doc and not as_doc and ctx.get("items") and not ctx.get("ignore_pricing_rule"):
+		doc_obj = _coerce_doc_for_pricing(doc)
+		if doc_obj and doc_obj.get("items"):
+			effective_items = []
+			original_children = children.copy()
+			for item, row_ctx, result in zip(item_list, ctx_copies, original_children, strict=True):
+				row = frappe._dict(item)
+				for field in (
+					"price_list_rate",
+					"uom",
+					"conversion_factor",
+					"stock_qty",
+					"item_group",
+					"brand",
+				):
+					value = result.get(field)
+					if value is None:
+						value = row_ctx.get(field)
+					if value is not None:
+						row[field] = value
+				if row_ctx.child_docname:
+					row.name = row.child_docname = row_ctx.child_docname
+				if not row.stock_qty and row.qty:
+					row.stock_qty = flt(row.qty) * (flt(row.conversion_factor) or 1)
+				_prepare_independent_base_price(row, result, row_ctx.get("_pre_rule_price_list_rate"))
+				effective_items.append(row)
+			reprice_mixed_conditions_sibling_items(
+				_header_pricing_args(ctx, doc_obj),
+				doc_obj,
+				effective_items,
+				children,
+				check_row_permissions=True,
+			)
+			for i, result in enumerate(original_children):
+				if children[i] is not result:
+					_sync_pricing_result(result, children[i], ctx_copies[i].get("_pre_rule_price_list_rate"))
+					children[i] = result
 
 	if as_doc:
 		ctx.price_list_currency = (parent.price_list_currency,)
@@ -2076,6 +2304,8 @@ def _apply_price_list(ctx: ItemDetailsCtx, as_doc: bool = False, doc: Document |
 						item[fieldname] = children[i][fieldname]
 		return ctx
 	else:
+		for item, result in zip(ctx.get("items") or [], children, strict=False):
+			add_removed_free_item_rules(result, item.get("pricing_rules"))
 		return {"parent": parent, "children": children}
 
 
@@ -2094,6 +2324,9 @@ def apply_price_list_on_item(ctx, doc=None):
 		item_details = get_price_list_rate(ctx, item_doc)
 
 	if not source_row:
+		ctx["_pre_rule_price_list_rate"] = item_details.get("price_list_rate")
+		if ctx["_pre_rule_price_list_rate"] is not None:
+			ctx.price_list_rate = ctx["_pre_rule_price_list_rate"]
 		item_details.update(get_pricing_rule_for_item(ctx, doc=doc))
 
 	return item_details

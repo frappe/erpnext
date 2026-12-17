@@ -2399,6 +2399,1255 @@ class TestPricingRule(ERPNextTestSuite):
 
 		self.assertEqual(get_qty_and_rate_for_mixed_conditions(doc, rule, args)[:2], (11, 600))
 
+	def test_mixed_conditions_uses_each_rows_quantity_without_a_selected_row_id(self):
+		from erpnext.accounts.doctype.pricing_rule.utils import _get_cached_mixed_totals
+
+		rule = self._make_mixed_group_rule(min_qty=3)
+		group = "_Test Item Group Desktops"
+		doc = frappe._dict(
+			items=[
+				frappe._dict(
+					name=f"row-{qty}",
+					item_code="A",
+					item_group=group,
+					qty=qty,
+					stock_qty=qty,
+					price_list_rate=100,
+				)
+				for qty in (1, 2)
+			]
+		)
+		args = frappe._dict(item_code="A", item_group=group, qty=1, stock_qty=1, price_list_rate=100)
+		cache = {"mixed_totals": {}, "rule_items": {}}
+		for pricing_cache in (None, cache):
+			self.assertEqual(_get_cached_mixed_totals(doc, rule, args, pricing_cache)[:2], (3, 300))
+			self.assertEqual(
+				_get_cached_mixed_totals(doc, rule, frappe._dict(args, child_docname="row-2"), pricing_cache)[
+					:2
+				],
+				(2, 200),
+			)
+
+	def _make_priced_items(self, *names, item_group="_Test Item Group Desktops", uom=None):
+		if uom and not frappe.db.exists("UOM", uom):
+			frappe.get_doc({"doctype": "UOM", "uom_name": uom}).insert()
+		items = []
+		for name in names:
+			doc = make_item(name, {"is_stock_item": 0, "item_group": item_group})
+			if uom:
+				doc.append("uoms", {"uom": uom, "conversion_factor": 10})
+				doc.save()
+			make_item_price(doc.name, "_Test Price List", 100)
+			items.append(doc.name)
+		return items
+
+	def _make_mixed_group_rule(self, *, priority="1", **fields):
+		return make_item_pricing_rule(
+			apply_on="Item Group",
+			item_group="_Test Item Group Desktops",
+			mixed_conditions=1,
+			apply_multiple_pricing_rules=1,
+			discount_percentage=5,
+			has_priority=1,
+			priority=priority,
+			**fields,
+		)
+
+	def _make_mixed_rule_sales_invoice(self, rows):
+		first = rows[0]
+		si = create_sales_invoice(item_code=first["item_code"], qty=first.get("qty", 1), do_not_save=True)
+		template = si.items[0]
+		si.items[0].update({"price_list_rate": first.get("price_list_rate", 100), **first})
+		si.items[0].stock_qty = si.items[0].qty * (si.items[0].conversion_factor or 1)
+		si.items[0].name = "row-1"
+
+		for idx, spec in enumerate(rows[1:], 2):
+			qty = spec.get("qty", 1)
+			cf = spec.get("conversion_factor", 1)
+			row = si.append(
+				"items",
+				{
+					"stock_uom": "_Test UOM",
+					"uom": "_Test UOM",
+					"cost_center": template.cost_center,
+					"expense_account": template.expense_account,
+					"warehouse": template.warehouse,
+					"conversion_factor": cf,
+					"qty": qty,
+					"stock_qty": qty * cf,
+					"price_list_rate": 100,
+					**spec,
+					"item_name": spec["item_code"],
+				},
+			)
+			row.name = f"row-{idx}"
+
+		si.selling_price_list = "_Test Price List"
+		return si
+
+	def _draft_pricing_context(self, invoice, **fields):
+		return {
+			"doctype": invoice.doctype,
+			"name": invoice.name,
+			"customer": invoice.customer,
+			"company": invoice.company,
+			"currency": invoice.currency,
+			"conversion_rate": invoice.conversion_rate,
+			"price_list": invoice.selling_price_list,
+			"price_list_currency": invoice.price_list_currency,
+			"plc_conversion_rate": invoice.plc_conversion_rate,
+			**fields,
+		}
+
+	def _apply_pricing_rule_for_row(self, si, row_idx=0):
+		from erpnext.accounts.doctype.pricing_rule.pricing_rule import apply_pricing_rule
+
+		rows = si.items if row_idx is None else [si.items[row_idx]]
+		args = self._draft_pricing_context(
+			si,
+			items=[{**row.as_dict(), "child_docname": row.name} for row in rows],
+			customer_group=si.customer_group,
+			transaction_date=si.posting_date,
+		)
+		return apply_pricing_rule(args, doc=si.as_dict())
+
+	def test_mixed_conditions_reprices_sibling_rows_independently(self):
+		item_a, item_b = self._make_priced_items("PR Sibling Item A", "PR Sibling Item B")
+		pr_mixed = self._make_mixed_group_rule(min_amt=300)
+		pr_item_a = make_item_pricing_rule(
+			item_a,
+			apply_multiple_pricing_rules=1,
+			min_qty=2,
+			discount_percentage=10,
+			has_priority=1,
+			priority="2",
+		)
+
+		si = self._make_mixed_rule_sales_invoice(
+			[{"item_code": item_a, "qty": 1}, {"item_code": item_b, "qty": 1}]
+		)
+
+		out = self._apply_pricing_rule_for_row(si)
+		self.assertEqual(len(out), 1)
+		self.assertFalse(out[0].get("discount_percentage"))
+		self.assertFalse(out[0].get("pricing_rules"))
+
+		si.items[0].qty = si.items[0].stock_qty = 2
+		out = self._apply_pricing_rule_for_row(si)
+		self.assertEqual(len(out), 2)
+		self.assertEqual((out[0].name, out[1].name), ("row-1", "row-2"))
+		self.assertEqual(out[0].discount_percentage, 15)
+		self.assertIn(pr_mixed.name, out[0].pricing_rules)
+		self.assertIn(pr_item_a.name, out[0].pricing_rules)
+		self.assertEqual(out[1].discount_percentage, 5)
+		self.assertIn(pr_mixed.name, out[1].pricing_rules)
+		self.assertNotIn(pr_item_a.name, out[1].pricing_rules)
+		self.assertTrue(all(not row.get("apply_rule_on_other_items") for row in out))
+
+		si.items[0].qty = si.items[0].stock_qty = 1
+		si.items[0].pricing_rules = f"{pr_mixed.name},{pr_item_a.name}"
+		si.items[1].pricing_rules = pr_mixed.name
+		out = self._apply_pricing_rule_for_row(si)
+		self.assertEqual(len(out), 2)
+		self.assertEqual((out[0].discount_percentage, out[0].pricing_rules), (0, ""))
+		self.assertEqual((out[1].discount_percentage, out[1].pricing_rules), (0, ""))
+		self.assertFalse(out[1].get("applied_on_items"))
+		self.assertFalse(out[1].get("apply_on"))
+
+		(item_other,) = self._make_priced_items("PR Sibling Other Item", item_group="All Item Groups")
+		si.items[0].update(
+			{
+				"item_code": item_other,
+				"item_group": "All Item Groups",
+				"pricing_rules": "",
+				"qty": 2,
+				"stock_qty": 2,
+			}
+		)
+		si.items[1].pricing_rules = pr_mixed.name
+		out = self._apply_pricing_rule_for_row(si)
+		self.assertEqual(len(out), 2)
+		self.assertEqual((out[1].name, out[1].discount_percentage, out[1].pricing_rules), ("row-2", 0, ""))
+
+		# A disabled mixed rule must still clear the sibling while keeping the selected item's discount.
+		pr_mixed.reload()
+		pr_mixed.disable = 1
+		pr_mixed.save()
+		si.items[0].update({"item_code": item_a, "item_group": "_Test Item Group Desktops"})
+		si.items[0].pricing_rules = f"{pr_mixed.name},{pr_item_a.name}"
+		out = self._apply_pricing_rule_for_row(si)
+		self.assertEqual(out[0].discount_percentage, 10)
+		self.assertIn(pr_item_a.name, out[0].pricing_rules)
+		self.assertNotIn(pr_mixed.name, out[0].pricing_rules)
+		self.assertEqual((out[1].discount_percentage, out[1].pricing_rules), (0, ""))
+
+	def test_mixed_conditions_preserves_apply_rule_on_other_for_siblings(self):
+		item_a, item_b, item_c_same_group = self._make_priced_items(
+			"PR Trigger Item A", "PR Trigger Item B", "PR Target Item C Same"
+		)
+		(item_d_other_group,) = self._make_priced_items(
+			"PR Target Item D Other", item_group="All Item Groups"
+		)
+
+		pr_mixed = self._make_mixed_group_rule(min_qty=3)
+		rule_other_c = make_item_pricing_rule(
+			item_b,
+			apply_rule_on_other="Item Code",
+			other_item_code=item_c_same_group,
+			min_qty=1,
+			discount_percentage=20,
+			has_priority=1,
+			priority="2",
+			apply_multiple_pricing_rules=1,
+		)
+		rule_other_d = make_item_pricing_rule(
+			item_b,
+			apply_rule_on_other="Item Code",
+			other_item_code=item_d_other_group,
+			min_qty=1,
+			discount_percentage=20,
+			has_priority=1,
+			priority="3",
+			apply_multiple_pricing_rules=1,
+		)
+
+		si = self._make_mixed_rule_sales_invoice(
+			[
+				{"item_code": item_a, "qty": 2},
+				{"item_code": item_b},
+				{"item_code": item_c_same_group},
+				{"item_code": item_d_other_group},
+			]
+		)
+		out = self._apply_pricing_rule_for_row(si)
+		self.assertGreaterEqual(len(out), 4)
+
+		# Sibling B only gets its own 5% mixed rule, without target rule discount or forwarding
+		row_2 = next(d for d in out if d.get("name") == "row-2")
+		self.assertEqual(row_2.get("discount_percentage"), 5.0)
+		self.assertIn(pr_mixed.name, row_2.get("pricing_rules"))
+		self.assertNotIn(rule_other_c.name, row_2.get("pricing_rules") or "")
+		self.assertNotIn(rule_other_d.name, row_2.get("pricing_rules") or "")
+		self.assertFalse(row_2.get("apply_rule_on_other_items"))
+
+		# Target C in same mixed group retains both its 5% mixed discount and 20% target discount
+		row_3 = next(d for d in out if d.get("name") == "row-3")
+		self.assertEqual(row_3.get("discount_percentage"), 25.0)
+		self.assertIn(pr_mixed.name, row_3.get("pricing_rules"))
+		self.assertIn(rule_other_c.name, row_3.get("pricing_rules"))
+		self.assertFalse(row_3.get("apply_rule_on_other_items"))
+
+		# Target D in another group receives only its 20% target discount, not B's 5% mixed rule
+		row_4 = next(d for d in out if d.get("name") == "row-4")
+		self.assertEqual(row_4.get("discount_percentage"), 20.0)
+		self.assertIn(rule_other_d.name, row_4.get("pricing_rules"))
+		self.assertNotIn(pr_mixed.name, row_4.get("pricing_rules") or "")
+		self.assertFalse(row_4.get("apply_rule_on_other_items"))
+
+	def test_mixed_conditions_sibling_and_target_respect_margin_uom_and_validate_rule(self):
+		(item_a,) = self._make_priced_items("PR Edge Item A")
+		(item_b,) = self._make_priced_items("PR Edge Item B", uom="Box")
+		(item_c,) = self._make_priced_items("PR Edge Item C", item_group="All Item Groups", uom="Box")
+		(item_d,) = self._make_priced_items("PR Edge Item D", item_group="All Item Groups")
+
+		pr_mixed = self._make_mixed_group_rule(min_qty=3)
+		pr_b_own = make_item_pricing_rule(
+			item_b,
+			rate_or_discount="Rate",
+			rate=500,
+			margin_type="Percentage",
+			margin_rate_or_amount=10,
+			uom="Box",
+			min_qty=1,
+			has_priority=1,
+			priority="2",
+			apply_multiple_pricing_rules=1,
+		)
+		pr_b_validate = make_item_pricing_rule(
+			item_b,
+			discount_percentage=30,
+			validate_applied_rule=1,
+			min_qty=1,
+			has_priority=1,
+			priority="2",
+			apply_multiple_pricing_rules=1,
+		)
+		pr_c_rate = make_item_pricing_rule(
+			item_b,
+			apply_rule_on_other="Item Code",
+			rate_or_discount="Rate",
+			rate=50,
+			other_item_code=item_c,
+			min_qty=1,
+			has_priority=1,
+			priority="3",
+			apply_multiple_pricing_rules=1,
+		)
+		pr_d_validate = make_item_pricing_rule(
+			item_b,
+			apply_rule_on_other="Item Code",
+			discount_percentage=25,
+			validate_applied_rule=1,
+			other_item_code=item_d,
+			min_qty=1,
+			has_priority=1,
+			priority="4",
+			apply_multiple_pricing_rules=1,
+		)
+
+		si = self._make_mixed_rule_sales_invoice(
+			[
+				{"item_code": item_a, "qty": 2},
+				{"item_code": item_b, "uom": "Box", "conversion_factor": 10, "price_list_rate": 1000},
+				{"item_code": item_c, "uom": "Box", "conversion_factor": 10, "price_list_rate": 1000},
+				{"item_code": item_d},
+			]
+		)
+		out = self._apply_pricing_rule_for_row(si)
+
+		# Sibling B: Box Rate = 500 (not 5000), Margin = 10% (not 20%), Mixed Discount = 5% (30% validate rule NOT applied)
+		row_2 = next(d for d in out if d.get("name") == "row-2")
+		self.assertEqual(row_2.get("price_list_rate"), 500.0)
+		self.assertEqual(row_2.get("margin_rate_or_amount"), 10.0)
+		self.assertEqual(row_2.get("discount_percentage"), 5.0)
+		self.assertIn(pr_mixed.name, row_2.get("pricing_rules"))
+		self.assertIn(pr_b_own.name, row_2.get("pricing_rules"))
+		self.assertIn(pr_b_validate.name, row_2.get("pricing_rules"))
+
+		# Target C (sold in Box, cf=10): stock-unit rate 50 * 10 = 500
+		row_3 = next(d for d in out if d.get("name") == "row-3")
+		self.assertEqual(row_3.get("price_list_rate"), 500.0)
+		self.assertIn(pr_c_rate.name, row_3.get("pricing_rules"))
+
+		# Target D (validate_applied_rule=1): rule recorded, manual discount NOT overwritten
+		row_4 = next(d for d in out if d.get("name") == "row-4")
+		self.assertEqual(row_4.get("validate_applied_rule"), 1)
+		self.assertIn(pr_d_validate.name, row_4.get("pricing_rules"))
+		self.assertIsNone(row_4.get("discount_percentage"))
+
+	def test_mixed_conditions_updates_siblings_from_get_item_details_and_apply_price_list(self):
+		item_a, item_b = self._make_priced_items("PR AddRow Item A", "PR AddRow Item B")
+		(item_other,) = self._make_priced_items("PR AddRow Other", item_group="All Item Groups")
+		pr_mixed = self._make_mixed_group_rule(min_qty=3)
+
+		si = self._make_mixed_rule_sales_invoice(
+			[
+				{"item_code": item_a, "qty": 2},
+				{"item_code": item_b, "qty": 1, "item_group": None, "price_list_rate": 0, "stock_qty": 0},
+			]
+		)
+		ctx = self._draft_pricing_context(
+			si,
+			item_code=item_b,
+			qty=1,
+			child_doctype="Sales Invoice Item",
+			child_docname="row-2",
+		)
+		details = get_item_details(ctx, doc=si.as_json())
+		self.assertEqual(details.discount_percentage, 5.0)
+		self.assertIn(pr_mixed.name, details.pricing_rules)
+		siblings = details.get("mixed_conditions_siblings") or []
+		self.assertEqual(len(siblings), 1)
+		self.assertEqual(siblings[0].name, "row-1")
+		self.assertEqual(siblings[0].discount_percentage, 5.0)
+		self.assertIn(pr_mixed.name, siblings[0].pricing_rules)
+
+		# Replace row-2 via get_item_details with an out-of-group item; row-1 must lose its mixed discount
+		si.items[0].update(
+			{
+				"pricing_rules": siblings[0].pricing_rules,
+				"discount_percentage": 5.0,
+				"discount_amount": 5.0,
+			}
+		)
+		si.items[1].update(
+			{
+				"item_code": item_other,
+				"item_group": "All Item Groups",
+				"price_list_rate": 100,
+				"stock_qty": 1,
+				"pricing_rules": "",
+			}
+		)
+		ctx["item_code"] = item_other
+		details = get_item_details(ctx, doc=si.as_json())
+		siblings = details.get("mixed_conditions_siblings") or []
+		self.assertEqual(len(siblings), 1)
+		self.assertEqual(
+			(siblings[0].name, siblings[0].discount_percentage, siblings[0].pricing_rules), ("row-1", 0, "")
+		)
+
+		# apply_price_list for a single row also reprices changed siblings and ignores unchanged ones
+		si2 = self._make_mixed_rule_sales_invoice(
+			[{"item_code": item_a, "qty": 2}, {"item_code": item_b, "qty": 1}]
+		)
+		price_ctx = self._draft_pricing_context(
+			si2,
+			transaction_date=si2.posting_date,
+			items=[{**si2.items[1].as_dict(), "child_docname": "row-2"}],
+		)
+		res = apply_price_list(price_ctx, doc=si2.as_dict())
+		self.assertEqual(len(res["children"]), 2)
+		row_1 = next(d for d in res["children"] if d.get("name") == "row-1")
+		self.assertEqual(row_1.discount_percentage, 5.0)
+		self.assertIn(pr_mixed.name, row_1.pricing_rules)
+
+	def test_mixed_conditions_skips_unchanged_siblings_and_runs_in_single_pass(self):
+		items = self._make_priced_items(*(f"PR Bulk Item {i}" for i in range(20)))
+		pr_mixed = self._make_mixed_group_rule(min_qty=3)
+
+		si = self._make_mixed_rule_sales_invoice(
+			[{"item_code": it, "qty": 2 if i == 0 else 1} for i, it in enumerate(items * 20)]
+		)
+
+		with patch.object(frappe.db, "sql", wraps=frappe.db.sql) as sql:
+			out = self._apply_pricing_rule_for_row(si)
+
+		self.assertLessEqual(len(sql.call_args_list), 20)
+		self.assertEqual(len(out), 400)
+		for row_out in out:
+			self.assertEqual(row_out.discount_percentage, 5.0)
+			self.assertIn(pr_mixed.name, row_out.pricing_rules)
+
+		for row, row_out in zip(si.items, out, strict=True):
+			row.update(
+				{
+					"discount_percentage": row_out.discount_percentage,
+					"discount_amount": row_out.discount_amount,
+					"pricing_rules": row_out.pricing_rules,
+				}
+			)
+
+		si.items[0].qty = si.items[0].stock_qty = 3
+		with patch.object(frappe.db, "sql", wraps=frappe.db.sql) as sql:
+			out_after = self._apply_pricing_rule_for_row(si)
+
+		self.assertLessEqual(len(sql.call_args_list), 20)
+		self.assertEqual(len(out_after), 1)
+		self.assertEqual(out_after[0].name, "row-1")
+		self.assertEqual(out_after[0].discount_percentage, 5.0)
+
+	def test_mixed_conditions_preserves_locked_source_rate_on_mapped_siblings(self):
+		from erpnext.selling.doctype.sales_order.mapper import make_sales_invoice
+		from erpnext.selling.doctype.sales_order.test_sales_order import make_sales_order
+
+		item_a, item_b = self._make_priced_items("PR Locked Item A", "PR Locked Item B")
+		pr_mixed = self._make_mixed_group_rule(min_qty=3)
+
+		frappe.flags.dont_fetch_price_list_rate = True
+		try:
+			so = make_sales_order(item_code=item_a, qty=2, do_not_save=True)
+			so.selling_price_list = "_Test Price List"
+			so.items[0].price_list_rate = 100
+			so.items[0].discount_percentage = 12
+			so.items[0].discount_amount = 12
+			so.items[0].rate = 88
+			so.insert()
+			so.submit()
+		finally:
+			frappe.flags.dont_fetch_price_list_rate = False
+
+		si = make_sales_invoice(so.name)
+		si.items[0].name = "mapped-row-1"
+		si.append(
+			"items",
+			{
+				"name": "new-row-2",
+				"item_code": item_b,
+				"qty": 1,
+				"uom": si.items[0].uom,
+				"stock_uom": si.items[0].stock_uom,
+				"conversion_factor": 1,
+			},
+		)
+
+		ctx = self._draft_pricing_context(
+			si,
+			item_code=item_b,
+			qty=1,
+			child_doctype="Sales Invoice Item",
+			child_docname="new-row-2",
+		)
+
+		with self.change_settings("Selling Settings", maintain_same_sales_rate=1):
+			details = get_item_details(ctx, doc=si.as_json())
+			self.assertEqual(details.discount_percentage, 5.0)
+			self.assertIn(pr_mixed.name, details.pricing_rules)
+			self.assertFalse(details.get("mixed_conditions_siblings"))
+
+			# Unsaved mapped sibling without a row name (name=None) must also stay locked.
+			si_nameless = make_sales_invoice(so.name)
+			si_nameless.items[0].name = None
+			si_nameless.append(
+				"items",
+				{
+					"name": "new-row-2",
+					"item_code": item_b,
+					"qty": 1,
+					"uom": si.items[0].uom,
+					"stock_uom": si.items[0].stock_uom,
+					"conversion_factor": 1,
+				},
+			)
+			details_nameless = get_item_details(ctx, doc=si_nameless.as_json())
+			self.assertEqual(details_nameless.discount_percentage, 5.0)
+			self.assertFalse(details_nameless.get("mixed_conditions_siblings"))
+
+			# Editing the unmapped row's qty via apply_pricing_rule must not reprice mapped siblings either.
+			out = self._apply_pricing_rule_for_row(si, row_idx=1)
+			self.assertEqual(len(out), 1)
+			self.assertEqual(out[0].name, "new-row-2")
+			self.assertEqual(out[0].discount_percentage, 5.0)
+
+		# Control: with maintain_same_sales_rate disabled, the mapped sibling is repriced.
+		with self.change_settings("Selling Settings", maintain_same_sales_rate=0):
+			details_unlocked = get_item_details(ctx, doc=si.as_json())
+			siblings = details_unlocked.get("mixed_conditions_siblings") or []
+			self.assertEqual(len(siblings), 1)
+			self.assertEqual(siblings[0].name, "mapped-row-1")
+			self.assertEqual(siblings[0].discount_percentage, 5.0)
+			self.assertIn(pr_mixed.name, siblings[0].pricing_rules)
+
+	def test_mixed_conditions_discovered_when_edited_row_has_exclusive_rule(self):
+		item_a, item_b = self._make_priced_items("PR Excl Item A", "PR Excl Item B")
+		pr_excl = make_item_pricing_rule(
+			item_a,
+			apply_multiple_pricing_rules=0,
+			min_qty=1,
+			discount_percentage=15,
+		)
+		pr_mixed = self._make_mixed_group_rule(min_qty=3)
+
+		si = self._make_mixed_rule_sales_invoice(
+			[
+				{"item_code": item_a, "qty": 2, "pricing_rules": pr_excl.name},
+				{"item_code": item_b, "qty": 1},
+			]
+		)
+		out = self._apply_pricing_rule_for_row(si, row_idx=0)
+		self.assertEqual(len(out), 2)
+		row_1 = next(d for d in out if d.get("name") == "row-1")
+		row_2 = next(d for d in out if d.get("name") == "row-2")
+		self.assertEqual(row_1.discount_percentage, 15.0)
+		self.assertIn(pr_excl.name, row_1.pricing_rules)
+		self.assertEqual(row_2.discount_percentage, 5.0)
+		self.assertIn(pr_mixed.name, row_2.pricing_rules)
+
+	def test_mixed_brand_rule_ignores_brandless_rows(self):
+		brand = (
+			frappe.get_doc({"doctype": "Brand", "brand": "_Test Mixed Brand"})
+			.insert(ignore_if_duplicate=True)
+			.name
+		)
+		item_a = make_item("PR Brand Item A", {"is_stock_item": 0, "brand": brand}).name
+		item_b = make_item("PR Brand Item B", {"is_stock_item": 0, "brand": brand}).name
+		item_plain = make_item("PR Brandless Item", {"is_stock_item": 0}).name
+		for it in (item_a, item_b, item_plain):
+			make_item_price(it, "_Test Price List", 100)
+
+		pr_brand = make_item_pricing_rule(
+			apply_on="Brand",
+			brand=brand,
+			mixed_conditions=1,
+			min_qty=3,
+			discount_percentage=10,
+		)
+
+		si = self._make_mixed_rule_sales_invoice(
+			[
+				{"item_code": item_a, "qty": 1, "brand": brand},
+				{"item_code": item_b, "qty": 1, "brand": brand},
+				{"item_code": item_plain, "qty": 5, "brand": None},
+			]
+		)
+		out = self._apply_pricing_rule_for_row(si, row_idx=0)
+		for row_out in out:
+			self.assertFalse(row_out.get("discount_percentage"))
+			self.assertNotIn(pr_brand.name, row_out.get("pricing_rules") or "")
+
+		si.items[1].update({"qty": 2, "stock_qty": 2})
+		out = self._apply_pricing_rule_for_row(si, row_idx=1)
+		row_1 = next(d for d in out if d.get("name") == "row-1")
+		self.assertEqual(row_1.discount_percentage, 10.0)
+		self.assertIn(pr_brand.name, row_1.pricing_rules)
+		self.assertFalse(any(d.get("name") == "row-3" and d.get("discount_percentage") for d in out))
+
+	def test_mixed_conditions_uses_unsaved_doc_date_for_siblings(self):
+		from frappe.utils import add_days
+
+		item_a, item_b = self._make_priced_items("PR Date Item A", "PR Date Item B")
+		future_date = add_days(frappe.utils.nowdate(), 10)
+		pr_mixed = self._make_mixed_group_rule(min_qty=3, valid_from=future_date, valid_upto=future_date)
+
+		si = self._make_mixed_rule_sales_invoice(
+			[
+				{"item_code": item_a, "qty": 2},
+				{"item_code": item_b, "qty": 1},
+			]
+		)
+		si.insert()
+		# Move posting_date on the unsaved draft snapshot into the rule's validity window.
+		si.posting_date = future_date
+		ctx = self._draft_pricing_context(
+			si,
+			item_code=item_b,
+			qty=1,
+			child_doctype="Sales Invoice Item",
+			child_docname=si.items[1].name,
+		)
+		details = get_item_details(ctx, doc=si.as_json())
+		self.assertEqual(details.discount_percentage, 5.0)
+		siblings = details.get("mixed_conditions_siblings") or []
+		self.assertEqual(len(siblings), 1)
+		self.assertEqual(siblings[0].discount_percentage, 5.0)
+		self.assertIn(pr_mixed.name, siblings[0].pricing_rules)
+
+	def test_other_item_rate_rule_preserves_trigger_base_price(self):
+		item_a, item_b = self._make_priced_items("PR RateTrig A", "PR RateSib B")
+		(item_target,) = self._make_priced_items("PR RateTarg C", item_group="All Item Groups")
+
+		pr_other_rate = make_item_pricing_rule(
+			item_a,
+			apply_rule_on_other="Item Code",
+			other_item_code=item_target,
+			rate_or_discount="Rate",
+			rate=50,
+			apply_multiple_pricing_rules=1,
+			min_qty=1,
+		)
+		pr_mixed = self._make_mixed_group_rule(min_amt=250)
+
+		si = self._make_mixed_rule_sales_invoice(
+			[
+				{"item_code": item_a, "qty": 2},
+				{"item_code": item_b, "qty": 1},
+				{"item_code": item_target, "qty": 1, "item_group": "All Item Groups"},
+			]
+		)
+		ctx = self._draft_pricing_context(
+			si,
+			item_code=item_a,
+			qty=2,
+			child_doctype="Sales Invoice Item",
+			child_docname="row-1",
+		)
+		details = get_item_details(ctx, doc=si.as_json())
+		details.name = si.items[0].name
+		from_item_selection = [details, *details.get("mixed_conditions_siblings", [])]
+		for results in (from_item_selection, self._apply_pricing_rule_for_row(si)):
+			by_name = {row.name: row for row in results}
+			edited, sibling, target = (by_name[name] for name in ("row-1", "row-2", "row-3"))
+			self.assertEqual(edited.price_list_rate, 100)
+			self.assertFalse(edited.get("has_pricing_rule_for_rate"))
+			self.assertEqual(edited.discount_percentage, 5)
+			self.assertEqual(edited.discount_amount, 5)
+			self.assertIn(pr_mixed.name, edited.pricing_rules)
+			self.assertNotIn(pr_other_rate.name, edited.pricing_rules)
+			self.assertEqual(sibling.discount_percentage, 5)
+			self.assertIn(pr_mixed.name, sibling.pricing_rules)
+			self.assertEqual(target.price_list_rate, 50)
+			self.assertIn(pr_other_rate.name, target.pricing_rules)
+
+	def test_process_item_selection_reprices_mixed_siblings_and_totals(self):
+		item_a, item_b = self._make_priced_items("PR DeskSel A", "PR DeskSel B")
+		pr_mixed = self._make_mixed_group_rule(min_qty=3)
+
+		si = self._make_mixed_rule_sales_invoice([{"item_code": item_a, "qty": 2}])
+		si.append("items", {"item_code": item_b, "qty": 1})
+		si.process_item_selection(si.items[1].idx, reset_item_details=True)
+
+		self.assertEqual(si.items[0].discount_percentage, 5.0)
+		self.assertEqual(si.items[0].rate, 95.0)
+		self.assertIn(pr_mixed.name, si.items[0].pricing_rules)
+		self.assertEqual(si.items[1].discount_percentage, 5.0)
+		self.assertEqual(si.items[1].rate, 95.0)
+		self.assertEqual(si.total, 285.0)
+
+	def test_apply_price_list_reuses_resolved_conversion_factor_for_mixed_siblings(self):
+		(item_a,) = self._make_priced_items("PR ConvBox A", uom="Box")
+		(item_b,) = self._make_priced_items("PR ConvSib B")
+		pr_mixed = self._make_mixed_group_rule(min_qty=15)
+
+		si = self._make_mixed_rule_sales_invoice(
+			[
+				{"item_code": item_b, "qty": 1},
+				{"item_code": item_a, "qty": 2, "uom": "Box", "conversion_factor": 1, "stock_qty": 2},
+			]
+		)
+		price_ctx = self._draft_pricing_context(
+			si,
+			transaction_date=si.posting_date,
+			items=[
+				{
+					"doctype": "Sales Invoice Item",
+					"item_code": item_a,
+					"qty": 2,
+					"uom": "Box",
+					"child_docname": "row-2",
+				}
+			],
+		)
+		res = apply_price_list(price_ctx, doc=si.as_dict())
+		self.assertEqual(len(res["children"]), 2)
+		self.assertEqual(res["children"][0].name, "row-2")
+		self.assertEqual(res["children"][0].child_docname, "row-2")
+		self.assertEqual(res["children"][1].name, "row-1")
+		for row in res["children"]:
+			self.assertEqual(row.discount_percentage, 5.0)
+			self.assertIn(pr_mixed.name, row.pricing_rules)
+
+		price_ctx["items"][0]["name"] = "row-2"
+		res_both = apply_price_list(price_ctx, doc=si.as_dict())
+		self.assertEqual(len(res_both["children"]), 2)
+		self.assertEqual(res_both["children"][0].name, "row-2")
+
+	def test_mixed_sibling_pricing_uses_transaction_price_context(self):
+		from erpnext.accounts.doctype.pricing_rule.pricing_rule import _build_row_pricing_args
+
+		header = frappe._dict(doctype="Sales Invoice", customer="Customer A", price_list="Standard Selling")
+		row = frappe._dict(
+			name="row-2", item_code="Sibling", qty=2, customer="Customer B", price_list="Retail"
+		)
+		args = _build_row_pricing_args(header, frappe._dict(), row, row.name)
+
+		self.assertEqual(args.customer, header.customer)
+		self.assertEqual(args.price_list, header.price_list)
+		self.assertEqual((args.child_docname, args.item_code, args.qty), (row.name, row.item_code, row.qty))
+
+	def test_buying_price_lookup_uses_the_supplier_for_purchase_rows(self):
+		from erpnext.stock.get_item_details import get_price_list_rate_for
+
+		ctx = frappe._dict(
+			doctype="Purchase Invoice Item",
+			price_list="Standard Buying",
+			customer="_Test Customer",
+			supplier="_Test Supplier",
+			uom="Nos",
+			stock_uom="Nos",
+		)
+		with patch("erpnext.stock.get_item_details.get_item_price", return_value=[]) as get_price:
+			get_price_list_rate_for(ctx, "_Test Item")
+		price_context = get_price.call_args.args[0]
+		self.assertEqual(price_context.supplier, ctx.supplier)
+		self.assertIsNone(price_context.customer)
+
+	def test_apply_price_list_uses_fetched_rate_for_selected_mixed_row(self):
+		item_a, item_b = self._make_priced_items("PR Fetched A", "PR Fetched B")
+		rule = self._make_mixed_group_rule(min_amt=175)
+		si = self._make_mixed_rule_sales_invoice(
+			[{"item_code": item_a, "qty": 1, "price_list_rate": 40}, {"item_code": item_b, "qty": 1}]
+		)
+		ctx = self._draft_pricing_context(
+			si,
+			transaction_date=si.posting_date,
+			items=[si.items[0].as_dict()],
+		)
+		children = apply_price_list(ctx, doc=si.as_dict())["children"]
+		self.assertEqual([row.name for row in children], ["row-1", "row-2"])
+		for row in children:
+			self.assertEqual(row.discount_percentage, 5)
+			self.assertIn(rule.name, row.pricing_rules)
+
+		item_price = frappe.get_value(
+			"Item Price", {"item_code": item_a, "price_list": si.selling_price_list}
+		)
+		frappe.db.set_value("Item Price", item_price, "price_list_rate", 0)
+		si.items[0].price_list_rate = ctx["items"][0]["price_list_rate"] = 100
+		children = apply_price_list(ctx, doc=si.as_dict())["children"]
+		self.assertEqual(children[0].price_list_rate, 0)
+		self.assertTrue(all(not row.get("discount_percentage") for row in children))
+
+	def test_mixed_pricing_endpoints_enforce_sibling_warehouse_permissions(self):
+		from erpnext.tests.permission_test_utils import as_user, make_fenced_user
+
+		item_a, item_b = self._make_priced_items("PR Perm Item A", "PR Perm Item B")
+		self._make_mixed_group_rule(min_qty=3)
+		allowed_warehouse = "Stores - _TC"
+		user = make_fenced_user(
+			"_test_mixed_wh_perm@example.com",
+			["Sales User", "Accounts User"],
+			[("Customer", "_Test Customer"), ("Warehouse", allowed_warehouse)],
+		)
+		si = self._make_mixed_rule_sales_invoice(
+			[
+				{"item_code": item_a, "qty": 2, "warehouse": allowed_warehouse},
+				{"item_code": item_b, "qty": 1, "warehouse": allowed_warehouse},
+			]
+		)
+		row = si.items[1]
+
+		def fetch_item_details():
+			ctx = self._draft_pricing_context(
+				si,
+				item_code=item_b,
+				warehouse=row.warehouse,
+				qty=row.qty,
+				child_doctype=row.doctype,
+				child_docname=row.name,
+			)
+			return get_item_details(ctx, doc=si.as_json()).get("mixed_conditions_siblings", [])
+
+		def fetch_price_list():
+			ctx = self._draft_pricing_context(si, transaction_date=si.posting_date, items=[row.as_dict()])
+			return apply_price_list(ctx, doc=si.as_dict())["children"][1:]
+
+		def fetch_pricing_rule():
+			return self._apply_pricing_rule_for_row(si, row_idx=1)[1:]
+
+		with as_user(user):
+			for endpoint in (fetch_item_details, fetch_pricing_rule, fetch_price_list):
+				with self.subTest(endpoint=endpoint.__name__):
+					si.items[0].warehouse = allowed_warehouse
+					self.assertEqual([row.name for row in endpoint()], ["row-1"])
+					si.items[0].warehouse = "_Test Warehouse - _TC"
+					self.assertRaises(frappe.PermissionError, endpoint)
+
+	def test_mixed_item_group_uom_rule_discovered_alongside_stackable_brand_rule(self):
+		if not frappe.db.exists("UOM", "Box"):
+			frappe.get_doc({"doctype": "UOM", "uom_name": "Box"}).insert()
+		brand = (
+			frappe.get_doc({"doctype": "Brand", "brand": "_Test Mixed Stack Brand"})
+			.insert(ignore_if_duplicate=True)
+			.name
+		)
+		item_a = make_item(
+			"PR StackBrand A",
+			{
+				"is_stock_item": 0,
+				"item_group": "_Test Item Group Desktops",
+				"brand": brand,
+				"stock_uom": "Nos",
+			},
+		).name
+		item_b = make_item(
+			"PR StackBrand B",
+			{"is_stock_item": 0, "item_group": "All Item Groups", "brand": brand, "stock_uom": "Nos"},
+		).name
+		item_c = make_item(
+			"PR StackGroup C",
+			{"is_stock_item": 0, "item_group": "_Test Item Group Desktops", "stock_uom": "Nos"},
+			uoms=[{"uom": "Box", "conversion_factor": 10}],
+		).name
+		for it in (item_a, item_b, item_c):
+			make_item_price(it, "_Test Price List", 100)
+
+		pr_brand = make_item_pricing_rule(
+			apply_on="Brand",
+			brand=brand,
+			mixed_conditions=1,
+			apply_multiple_pricing_rules=1,
+			min_qty=1,
+			discount_percentage=10,
+			has_priority=1,
+			priority="1",
+		)
+		pr_group_box = make_item_pricing_rule(
+			apply_on="Item Group",
+			item_group="_Test Item Group Desktops",
+			mixed_conditions=1,
+			uom="Box",
+			min_qty=12,
+			discount_percentage=20,
+			has_priority=1,
+			priority="2",
+		)
+
+		si = self._make_mixed_rule_sales_invoice(
+			[
+				{"item_code": item_a, "qty": 3, "uom": "Nos", "pricing_rules": pr_brand.name},
+				{"item_code": item_b, "qty": 1, "uom": "Nos", "pricing_rules": pr_brand.name},
+				{"item_code": item_c, "qty": 1, "uom": "Box", "conversion_factor": 10, "stock_qty": 10},
+			]
+		)
+		out = self._apply_pricing_rule_for_row(si, row_idx=0)
+		row_1 = next(d for d in out if d.get("name") == "row-1")
+		row_3 = next(d for d in out if d.get("name") == "row-3")
+		self.assertEqual(row_1.discount_percentage, 10.0)
+		self.assertNotIn(pr_group_box.name, row_1.pricing_rules)
+		self.assertEqual(row_3.discount_percentage, 20.0)
+		self.assertIn(pr_group_box.name, row_3.pricing_rules)
+
+	def test_mixed_conditions_excludes_other_item_forwarding_when_target_stored(self):
+		from erpnext.accounts.doctype.pricing_rule.pricing_rule import reset_pricing_rule_details
+
+		item_a, item_b = self._make_priced_items("PR Switched A", "PR Switched B")
+		(item_target,) = self._make_priced_items("PR Switched Target", item_group="All Item Groups")
+
+		pr = make_item_pricing_rule(
+			item_a,
+			apply_rule_on_other="Item Code",
+			other_item_code=item_target,
+			min_qty=1,
+			discount_percentage=15,
+		)
+		pr.mixed_conditions = 1
+		pr.save()
+		# Even with target stored on the rule, switching to Mixed Conditions must disable forwarding.
+		self.assertTrue(pr.other_item_code)
+
+		si = self._make_mixed_rule_sales_invoice(
+			[
+				{"item_code": item_a, "qty": 1},
+				{"item_code": item_target, "qty": 1, "item_group": "All Item Groups"},
+			]
+		)
+		out = self._apply_pricing_rule_for_row(si, row_idx=0)
+		self.assertEqual(len(out), 1)
+		self.assertIsNone(out[0].get("apply_rule_on_other_items"))
+		self.assertEqual(out[0].discount_percentage, 15.0)
+
+		reset = reset_pricing_rule_details(pr.name, frappe._dict(), item_code=item_a, rate=100)
+		self.assertFalse(reset.get("applied_on_items"))
+		self.assertFalse(reset.get("apply_on"))
+
+	def test_mixed_conditions_keeps_zero_priced_row_in_cached_totals(self):
+		item_a, item_b, item_zero = self._make_priced_items("PR Zero A", "PR Zero B", "PR Zero C")
+		pr_mixed = self._make_mixed_group_rule(min_amt=250, min_qty=0)
+
+		si = self._make_mixed_rule_sales_invoice(
+			[
+				{"item_code": item_a, "qty": 1, "price_list_rate": 100},
+				{"item_code": item_b, "qty": 1, "price_list_rate": 100, "rate": 100},
+				{"item_code": item_zero, "qty": 1, "price_list_rate": 0, "rate": 0},
+			]
+		)
+		out = self._apply_pricing_rule_for_row(si, row_idx=1)
+		for row_out in out:
+			self.assertFalse(row_out.get("discount_percentage"))
+			self.assertNotIn(pr_mixed.name, row_out.get("pricing_rules") or "")
+
+	def test_get_item_details_reprices_mixed_siblings_after_serial_no_lookup(self):
+		(item_a,) = self._make_priced_items("PR Serial A")
+		item_b = make_item(
+			"PR Serial B",
+			{"is_stock_item": 1, "has_serial_no": 1, "item_group": "_Test Item Group Desktops"},
+		).name
+		make_item_price(item_b, "_Test Price List", 100)
+		serial_no = (
+			frappe.get_doc(
+				{
+					"doctype": "Serial No",
+					"item_code": item_b,
+					"serial_no": "SN-PR-MIXED-1",
+					"company": "_Test Company",
+				}
+			)
+			.insert()
+			.serial_no
+		)
+		pr_mixed = self._make_mixed_group_rule(min_qty=3)
+
+		si = self._make_mixed_rule_sales_invoice(
+			[
+				{"item_code": item_a, "qty": 2},
+				{"item_code": item_b, "qty": 1, "serial_no": serial_no},
+			]
+		)
+		ctx = self._draft_pricing_context(
+			si,
+			item_code=None,
+			serial_no=serial_no,
+			qty=1,
+			child_doctype="Sales Invoice Item",
+			child_docname="row-2",
+		)
+		details = get_item_details(ctx, doc=si.as_json())
+		self.assertEqual(details.discount_percentage, 5.0)
+		siblings = details.get("mixed_conditions_siblings") or []
+		self.assertEqual(len(siblings), 1)
+		self.assertEqual(siblings[0].discount_percentage, 5.0)
+		self.assertIn(pr_mixed.name, siblings[0].pricing_rules)
+
+	def test_mixed_conditions_uses_sibling_uom_conversion_factor_for_price_lookup(self):
+		from erpnext.accounts.doctype.pricing_rule.utils import (
+			_get_cached_mixed_totals,
+			get_qty_and_rate_for_mixed_conditions,
+		)
+
+		(item_box,) = self._make_priced_items("PR SibUOM Box", uom="Box")
+		(item_nos,) = self._make_priced_items("PR SibUOM Nos")
+		pr_mixed = self._make_mixed_group_rule(min_amt=500, min_qty=0)
+
+		doc = frappe._dict(
+			doctype="Sales Invoice",
+			items=[
+				frappe._dict(
+					name="row-1",
+					item_code=item_nos,
+					item_group="_Test Item Group Desktops",
+					uom="Nos",
+					qty=1,
+					stock_qty=1,
+					conversion_factor=1,
+					price_list_rate=100,
+				),
+				frappe._dict(
+					name="row-2",
+					item_code=item_box,
+					item_group="_Test Item Group Desktops",
+					uom="Box",
+					qty=1,
+					price_list_rate=None,
+					rate=None,
+				),
+			],
+		)
+		args = frappe._dict(
+			doctype="Sales Invoice",
+			child_docname="row-1",
+			item_code=item_nos,
+			item_group="_Test Item Group Desktops",
+			stock_uom="Nos",
+			uom="Nos",
+			conversion_factor=1,
+			qty=1,
+			stock_qty=1,
+			price_list_rate=100,
+			price_list="_Test Price List",
+			currency="INR",
+			company="_Test Company",
+			customer="_Test Customer",
+			transaction_type="selling",
+			selling=1,
+		)
+		total_qty, total_amt, _items = get_qty_and_rate_for_mixed_conditions(doc, pr_mixed, args)
+		self.assertEqual(total_qty, 11.0)
+		self.assertEqual(total_amt, 1100.0)
+
+		# Explicit 0 on the sibling skips lookup and keeps total below min_amt.
+		doc["items"][1].price_list_rate = 0
+		zero_qty, zero_amt, _items = get_qty_and_rate_for_mixed_conditions(doc, pr_mixed, args)
+		self.assertEqual(zero_qty, 11.0)
+		self.assertEqual(zero_amt, 100.0)
+		pricing_cache = {"mixed_totals": {}, "rule_items": {}}
+		self.assertEqual(
+			_get_cached_mixed_totals(doc, pr_mixed, args, pricing_cache)[:2], (zero_qty, zero_amt)
+		)
+
+	def test_mixed_conditions_uses_the_siblings_batch_for_price_lookup(self):
+		from erpnext.accounts.doctype.pricing_rule.utils import get_qty_and_rate_for_mixed_conditions
+
+		item = make_item(
+			"PR Batch Price",
+			{"has_batch_no": 1, "is_stock_item": 1, "item_group": "_Test Item Group Desktops"},
+		)
+		batch = frappe.get_doc(doctype="Batch", batch_id="PR Mixed Batch", item=item.name).insert()
+		make_item_price(item.name, "_Test Price List", 100)
+		frappe.get_doc(
+			doctype="Item Price",
+			item_code=item.name,
+			price_list="_Test Price List",
+			price_list_rate=150,
+			batch_no=batch.name,
+		).insert()
+		rule = self._make_mixed_group_rule(min_amt=200)
+		args = frappe._dict(
+			doctype="Sales Invoice",
+			child_docname="row-1",
+			item_code=item.name,
+			item_group=item.item_group,
+			qty=1,
+			stock_qty=1,
+			price_list_rate=100,
+			price_list="_Test Price List",
+			currency="INR",
+			company="_Test Company",
+			transaction_type="selling",
+		)
+		doc = frappe._dict(
+			items=[
+				frappe._dict(name="row-1", item_code=item.name, item_group=item.item_group),
+				frappe._dict(name="row-2", item_code=item.name, item_group=item.item_group, qty=1),
+			]
+		)
+		sibling = doc["items"][1]
+		sibling.batch_no = batch.name
+		self.assertEqual(get_qty_and_rate_for_mixed_conditions(doc, rule, args)[:2], (2, 250))
+
+		args.batch_no = batch.name
+		sibling.batch_no = None
+		self.assertEqual(get_qty_and_rate_for_mixed_conditions(doc, rule, args)[:2], (2, 200))
+
+	def test_stock_adapters_preserve_other_rate_rule_when_repricing_skipped(self):
+		(item_a,) = self._make_priced_items("PR GuardRate A")
+		(item_target,) = self._make_priced_items("PR GuardRate Target", item_group="All Item Groups")
+
+		pr_other_rate = make_item_pricing_rule(
+			item_a,
+			apply_rule_on_other="Item Code",
+			other_item_code=item_target,
+			rate_or_discount="Rate",
+			rate=50,
+			min_qty=1,
+		)
+
+		si = self._make_mixed_rule_sales_invoice(
+			[
+				{"item_code": item_a, "qty": 1},
+				{"item_code": item_target, "qty": 1, "item_group": "All Item Groups"},
+			]
+		)
+		ctx = self._draft_pricing_context(
+			si,
+			item_code=item_a,
+			qty=1,
+			child_doctype="Sales Invoice Item",
+			child_docname="row-1",
+		)
+		details = get_item_details(ctx, doc=si.as_json())
+		self.assertEqual(details.price_list_rate, 50.0)
+		self.assertTrue(details.get("has_pricing_rule_for_rate"))
+		self.assertIn(pr_other_rate.name, details.pricing_rules)
+		self.assertTrue(details.get("apply_rule_on_other_items"))
+
+		price_ctx = self._draft_pricing_context(
+			si,
+			transaction_date=si.posting_date,
+			items=[{**row.as_dict(), "child_docname": row.name} for row in si.items],
+		)
+		res = apply_price_list(price_ctx, doc=si.as_dict())
+		first = res["children"][0]
+		self.assertEqual(first.price_list_rate, 50.0)
+		self.assertTrue(first.get("has_pricing_rule_for_rate"))
+		self.assertIn(pr_other_rate.name, first.pricing_rules)
+		self.assertTrue(first.get("apply_rule_on_other_items"))
+
+	def test_process_item_selection_removes_all_expired_stackable_mixed_free_items(self):
+		free_item_1 = make_item("PR Stack Free 1", {"is_stock_item": 0}).name
+		free_item_2 = make_item("PR Stack Free 2", {"is_stock_item": 0}).name
+		item_a, item_b = self._make_priced_items("PR StackFree A", "PR StackFree B")
+		(item_other,) = self._make_priced_items("PR StackFree Other", item_group="All Item Groups")
+
+		mixed_rules = [
+			self._make_mixed_group_rule(
+				min_qty=3,
+				price_or_product_discount="Product",
+				free_item=free_item,
+				free_qty=1,
+				priority=str(priority),
+			)
+			for priority, free_item in enumerate((free_item_1, free_item_2), 1)
+		]
+		pr_keep = make_item_pricing_rule(
+			item_b, discount_percentage=10, apply_multiple_pricing_rules=1, has_priority=1, priority="3"
+		)
+		pr_tx = make_pricing_rule(
+			selling=1,
+			apply_on="Transaction",
+			min_qty=2,
+			price_or_product_discount="Product",
+			free_item=free_item_1,
+			free_qty=1,
+			apply_multiple_pricing_rules=1,
+			has_priority=1,
+			priority="4",
+		)
+
+		mixed_names = frappe.as_json([rule.name for rule in mixed_rules])
+		si = self._make_mixed_rule_sales_invoice(
+			[
+				{"item_code": item_a, "qty": 1, "pricing_rules": mixed_names},
+				{"item_code": item_b, "qty": 2, "pricing_rules": mixed_names},
+			]
+		)
+		for rule in [*mixed_rules, pr_tx]:
+			si.append(
+				"items",
+				{"item_code": rule.free_item, "qty": 1, "is_free_item": 1, "pricing_rules": rule.name},
+			)
+
+		si.items[0].item_code = item_other
+		si.process_item_selection(si.items[0].idx, reset_item_details=True)
+
+		remaining_free_rules = [row.pricing_rules for row in si.items if row.is_free_item]
+		self.assertEqual(remaining_free_rules, [pr_tx.name])
+		self.assertIn(pr_keep.name, si.items[1].pricing_rules)
+		self.assertEqual(si.items[1].discount_percentage, 10)
+
+	def test_process_item_selection_removes_expired_free_item_without_sibling_updates(self):
+		(item_a,) = self._make_priced_items("PR Selected Free A")
+		item_other, free_item = self._make_priced_items(
+			"PR Selected Free Other", "PR Selected Free Benefit", item_group="All Item Groups"
+		)
+		si = self._make_mixed_rule_sales_invoice(
+			[{"item_code": item_a, "qty": 2}, {"item_code": item_other, "qty": 1}]
+		)
+		rule = make_item_pricing_rule(
+			item_a,
+			mixed_conditions=1,
+			min_qty=2,
+			price_or_product_discount="Product",
+			free_item=free_item,
+			free_qty=1,
+		)
+		si.items[0].pricing_rules = rule.name
+		si.append("items", {"item_code": free_item, "qty": 1, "is_free_item": 1, "pricing_rules": rule.name})
+
+		si.items[0].item_code = item_other
+		details = get_item_details(
+			self._draft_pricing_context(
+				si,
+				item_code=item_other,
+				qty=si.items[0].qty,
+				child_docname=si.items[0].name,
+			),
+			doc=si.as_json(),
+			reset_item_details=True,
+		)
+		self.assertFalse(details.get("mixed_conditions_siblings"))
+		self.assertEqual(details.removed_free_item_rules, {rule.name: free_item})
+
+		si.process_item_selection(si.items[0].idx, reset_item_details=True)
+
+		self.assertEqual([row.item_code for row in si.items], [item_other, item_other])
+
+	def test_full_pricing_refresh_reports_expired_mixed_free_item(self):
+		item_a, item_b = self._make_priced_items("PR Refresh Gift A", "PR Refresh Gift B")
+		free_item = make_item("PR Refresh Gift", {"is_stock_item": 0}).name
+		si = self._make_mixed_rule_sales_invoice(
+			[{"item_code": item_a, "qty": 1}, {"item_code": item_b, "qty": 1}]
+		)
+		rule = make_item_pricing_rule(
+			apply_on="Item Group",
+			item_group="_Test Item Group Desktops",
+			min_qty=3,
+			mixed_conditions=1,
+			price_or_product_discount="Product",
+			free_item=free_item,
+			free_qty=1,
+		)
+		for row in si.items:
+			row.pricing_rules = rule.name
+		si.append("items", {"item_code": free_item, "qty": 1, "is_free_item": 1, "pricing_rules": rule.name})
+
+		results = self._apply_pricing_rule_for_row(si, row_idx=None)
+		for row in results[:2]:
+			self.assertFalse(row.pricing_rules)
+			self.assertEqual(row.removed_free_item_rules, {rule.name: free_item})
+
+	def test_process_item_selection_removes_only_the_expired_same_item_grant(self):
+		item_a, item_b = self._make_priced_items("PR Same Gift A", "PR Same Gift B")
+		(item_other,) = self._make_priced_items("PR Same Gift Other", item_group="All Item Groups")
+		si = self._make_mixed_rule_sales_invoice(
+			[{"item_code": item_a, "qty": 1}, {"item_code": item_b, "qty": 1}]
+		)
+		rule = make_item_pricing_rule(
+			apply_on="Item Group",
+			item_group="_Test Item Group Desktops",
+			price_or_product_discount="Product",
+			same_item=1,
+			free_qty=1,
+		)
+		for row in list(si.items):
+			row.pricing_rules = rule.name
+			si.append(
+				"items", {"item_code": row.item_code, "qty": 1, "is_free_item": 1, "pricing_rules": rule.name}
+			)
+
+		si.items[0].item_code = item_other
+		si.process_item_selection(si.items[0].idx, reset_item_details=True)
+		self.assertEqual([row.item_code for row in si.items if row.is_free_item], [item_b])
+
 	def test_recursive_product_rule_on_transaction_is_not_allowed(self):
 		free_item = make_item("PR Recheck Free Item", {"is_stock_item": 0}).name
 		rule = frappe.get_doc(
