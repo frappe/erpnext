@@ -1287,7 +1287,11 @@ class TestPurchaseOrder(FrappeTestCase):
 		pe.submit()
 
 		po_doc = frappe.get_doc("Purchase Order", po_doc.name)
+		self.assertEqual(po_doc.advance_paid, po_doc.grand_total)
 		po_doc.cancel()
+
+		po_doc.reload()
+		self.assertEqual(po_doc.advance_paid, 0)
 
 		pe_doc = frappe.get_doc("Payment Entry", pe.name)
 		pe_doc.cancel()
