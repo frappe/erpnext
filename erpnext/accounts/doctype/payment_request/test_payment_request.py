@@ -4,6 +4,7 @@
 import json
 import re
 import sys
+import types
 from itertools import product
 from unittest.mock import MagicMock, patch
 
@@ -2329,17 +2330,17 @@ class TestPaymentRequestV2Gateway(ERPNextTestSuite):
 	# Codecov Gap Tests
 	# ============================================================================
 
-	def test_is_v2_gateway_returns_false_when_payments_not_installed(self):
-		"""_is_v2_gateway returns False when payments app raises ValidationError."""
+	def test_is_v2_gateway_shows_no_message_without_v2_support(self):
 		from erpnext.accounts.doctype.payment_request.payment_request import _is_v2_gateway
 
-		# Simulate payments app not installed (ValidationError from import guard)
-		with patch(
-			"erpnext.accounts.doctype.payment_request.payment_request.payment_app_import_guard",
-			side_effect=frappe.ValidationError("Payments app not installed"),
-		):
-			result = _is_v2_gateway("_Test Gateway")
-			self.assertFalse(result)
+		frappe.clear_messages()
+		# a payments version without the v2 helper, then no payments app at all
+		with patch.dict(sys.modules, {"payments.utils": types.ModuleType("payments.utils")}):
+			self.assertFalse(_is_v2_gateway("_Test Gateway"))
+		with patch("frappe.get_installed_apps", return_value=["frappe", "erpnext"]):
+			self.assertFalse(_is_v2_gateway("_Test Gateway"))
+
+		self.assertFalse(frappe.get_message_log())
 
 	def test_process_v2_gateway_handles_initiate_failure(self):
 		"""_process_v2_gateway shows user-friendly error on initiate failure."""
