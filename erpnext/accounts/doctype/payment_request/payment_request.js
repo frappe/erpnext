@@ -40,6 +40,11 @@ frappe.ui.form.on("Payment Request", {
 			"label",
 			frm.doc.payment_request_type == "Outward" ? __("Party Bank Account") : __("Company Bank Account")
 		);
+		// the payment terms are shown as part of Transaction Details
+		frm.fields_dict.transaction_details.wrapper.toggleClass(
+			"hide-border",
+			!!frm.doc.payment_reference?.length
+		);
 		if (frm.doc.status == "Failed") {
 			frm.set_intro(__("Failure: {0}", [frm.doc.failed_reason]), "red");
 		}
