@@ -56,6 +56,10 @@ class ProcessFormula:
 		return [row for row in self.materials if cint(row.operation_id) == self.packing_id]
 
 	@property
+	def packing_item_codes(self) -> set[str]:
+		return {row.item_code for row in self.packing_materials if row.item_code}
+
+	@property
 	def balance_row(self):
 		return next((row for row in self.raw_materials if row.is_balance_item), None)
 
@@ -254,7 +258,8 @@ class ProcessFormula:
 			problems.append(_("Every raw material needs a quantity above zero"))
 		if self.can_compute:
 			problems.extend(self.get_balance_problems())
-		return problems + self.get_unit_problems(items)
+		packing_items = self.packing_item_codes
+		return problems + self.get_unit_problems([item for item in items if item not in packing_items])
 
 	def get_balance_problems(self):
 		batch = flt(self.design.qty) or 1
@@ -295,8 +300,7 @@ class ProcessFormula:
 			problems.append(_("Only the last operation can pack the finished good"))
 		if self.packing_stage and not self.packing_materials:
 			problems.append(_("Add at least one packing material"))
-		packing_items = {row.item_code for row in self.packing_materials if row.item_code}
-		for item_code in sorted({row.item_code for row in self.raw_materials} & packing_items):
+		for item_code in sorted({row.item_code for row in self.raw_materials} & self.packing_item_codes):
 			problems.append(
 				_(
 					"{0} is a packing material, so remove it from the raw materials of the other operations"

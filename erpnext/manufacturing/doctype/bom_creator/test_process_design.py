@@ -103,7 +103,11 @@ class TestProcessDesign(ERPNextTestSuite):
 
 		design.append("materials", {"operation_id": 2, "item_code": "_Test Ketchup PET Bottle", "qty": 1})
 
-		self.assertIn(message, ProcessFormula(design).get_problems())
+		problems = ProcessFormula(design).get_problems()
+		self.assertIn(message, problems)
+		self.assertFalse(
+			[problem for problem in problems if "Weight Per Unit of _Test Ketchup PET Bottle" in problem]
+		)
 
 	def test_each_stage_makes_its_own_semi_finished_good(self):
 		design = make_ketchup_design()
