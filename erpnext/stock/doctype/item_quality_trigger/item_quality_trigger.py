@@ -34,6 +34,7 @@ class ItemQualityTrigger(Document):
 		customer: DF.Link | None
 		direction: DF.Literal["", "Inbound", "Outbound"]
 		document_type: DF.Literal[
+			"",
 			"Purchase Receipt",
 			"Purchase Invoice",
 			"Subcontracting Receipt",
