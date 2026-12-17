@@ -16,6 +16,7 @@ from erpnext.controllers.subcontracting_controller import SubcontractingControll
 from erpnext.stock.doctype.stock_reservation_entry.stock_reservation_entry import (
 	StockReservation,
 	_get_stock_reservation_entries_for_voucher,
+	cancel_stock_reservation_entries,
 	clear_reserve_stock_if_disabled,
 	get_stock_reservation_entries_for_voucher,
 	has_reserved_stock,
@@ -633,11 +634,7 @@ class SubcontractingOrder(SubcontractingController):
 				sre_list.append(sre.name)
 
 		if sre_list:
-			from erpnext.stock.doctype.stock_reservation_entry.stock_reservation_entry import (
-				cancel_stock_reservation_entries,
-			)
-
-			# Not the whitelisted method: closing from a Purchase Order must not need write on this order
+			# skips the write check: closing from a Purchase Order needs no write on this order
 			cancel_stock_reservation_entries(
 				voucher_type=self.doctype, voucher_no=self.name, sre_list=sre_list, notify=False
 			)
@@ -668,11 +665,6 @@ class SubcontractingOrder(SubcontractingController):
 		"""Cancel Stock Reservation Entries for Subcontracting Order raw materials."""
 >>>>>>> 4b2dea8 (fix(selling): check Sales Order write before cancelling stock reservations)
 		self.check_permission("write")
-
-		from erpnext.stock.doctype.stock_reservation_entry.stock_reservation_entry import (
-			cancel_stock_reservation_entries,
-		)
-
 		cancel_stock_reservation_entries(
 			voucher_type=self.doctype, voucher_no=self.name, sre_list=sre_list, notify=notify
 		)
