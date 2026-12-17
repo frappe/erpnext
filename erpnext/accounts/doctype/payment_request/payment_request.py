@@ -115,7 +115,6 @@ class PaymentRequest(Document):
 		party_account_currency: DF.Link | None
 		party_name: DF.Data | None
 		party_type: DF.Link | None
-		payment_order: DF.Link | None
 		payment_reference: DF.Table[PaymentReference]
 		payment_request_type: DF.Literal["Outward", "Inward"]
 		print_format: DF.Literal[None]
@@ -157,7 +156,6 @@ class PaymentRequest(Document):
 		self.validate_print_format()
 		self.validate_against_payment_reference()
 		self.validate_payment_request_amount(ref_doc)
-		# self.validate_currency()
 		self.validate_subscription_details()
 
 	def validate_payment_account(self):
@@ -324,13 +322,6 @@ class PaymentRequest(Document):
 						self.reference_doctype
 					)
 				)
-
-	def validate_currency(self):
-		ref_doc = frappe.get_doc(self.reference_doctype, self.reference_name)
-		if self.payment_account and ref_doc.currency != frappe.get_cached_value(
-			"Account", self.payment_account, "account_currency"
-		):
-			frappe.throw(_("Transaction currency must be same as Payment Gateway currency"))
 
 	def validate_subscription_details(self):
 		if self.is_a_subscription:
@@ -770,18 +761,12 @@ class PaymentRequest(Document):
 		if self.message:
 			return frappe.render_template(self.message, context, restrict_globals=True)
 
-	def set_failed(self):
-		pass
-
 	def set_as_cancelled(self):
 		self.db_set("status", "Cancelled")
 
 	def check_if_payment_entry_exists(self):
 		if self.status == "Paid":
-			if frappe.db.exists(
-				"Payment Entry Reference",
-				{"reference_name": self.reference_name, "docstatus": ["<", 2]},
-			):
+			if get_existing_payment_entry(self.reference_name):
 				frappe.throw(_("Payment Entry already exists"), title=_("Error"))
 
 	def make_communication_entry(self):
@@ -1224,22 +1209,8 @@ def set_payment_references(payment_schedules):
 	return payment_reference
 
 
-def get_existing_payment_entry(ref_docname):
-	pe = frappe.qb.DocType("Payment Entry")
-	per = frappe.qb.DocType("Payment Entry Reference")
-
-	existing_pe = (
-		frappe.qb.from_(pe)
-		.join(per)
-		.on(per.parent == pe.name)
-		.select(pe.name)
-		.where(pe.docstatus < 2)
-		.where(per.reference_name == ref_docname)
-		.limit(1)
-		.run()
-	)
-
-	return existing_pe
+def get_existing_payment_entry(ref_docname: str) -> str | None:
+	return frappe.db.exists("Payment Entry Reference", {"reference_name": ref_docname, "docstatus": ["<", 2]})
 
 
 def get_amount(ref_doc, payment_account=None):
@@ -1329,7 +1300,7 @@ def cancel_old_payment_requests(ref_dt, ref_dn, ignore_permissions=False):
 						frappe.db.set_value("Integration Request", ireq.name, "status", "Cancelled")
 
 
-def get_existing_payment_request_amount(ref_doc, statuses: list | None = None) -> list:
+def get_existing_payment_request_amount(ref_doc, statuses: list | None = None) -> float:
 	"""
 	Return the total amount of Payment Requests against a reference document.
 	"""
