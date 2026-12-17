@@ -10,7 +10,7 @@ def execute():
 	frappe.reload_doc("stock", "doctype", "item")
 
 	# Item.quality_inspection_template was removed in the Quality module refactor
-	# (replaced by Quality Trigger). This legacy patch only populated that field,
+	# (replaced by the Quality Triggers table). This legacy patch only populated that field,
 	# so it is now a no-op when the field is absent.
 	if not frappe.get_meta("Item").has_field("quality_inspection_template"):
 		return

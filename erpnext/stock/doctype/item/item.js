@@ -184,8 +184,6 @@ frappe.ui.form.on("Item", {
 
 		frm.toggle_display("disabled", true);
 
-		erpnext.utils.add_quality_check_buttons(frm);
-
 		if (frm.doc.is_stock_item) {
 			frm.add_custom_button(
 				__("Stock Balance"),
@@ -1697,5 +1695,3 @@ function open_form(frm, doctype, child_doctype, parentfield) {
 		]);
 	});
 }
-
-frappe.ui.form.on("Item", erpnext.utils.quality_table_events());

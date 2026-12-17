@@ -22,8 +22,6 @@
   "sec_break_taxes",
   "taxes",
   "sec_break_quality",
-  "applicable_quality_triggers",
-  "applicable_periodic_checks",
   "quality_triggers",
   "quality_retests",
   "lft",
@@ -108,30 +106,6 @@
    "label": "Quality"
   },
   {
-   "cannot_add_rows": 1,
-   "cannot_delete_rows": 1,
-   "description": "Most specific first. The first trigger that matches a movement decides it.",
-   "fieldname": "applicable_quality_triggers",
-   "fieldtype": "Table",
-   "is_virtual": 1,
-   "label": "Quality Triggers",
-   "options": "Quality Trigger Summary",
-   "print_hide": 1,
-   "read_only": 1
-  },
-  {
-   "cannot_add_rows": 1,
-   "cannot_delete_rows": 1,
-   "description": "Only one enabled check applies: the most specific one.",
-   "fieldname": "applicable_periodic_checks",
-   "fieldtype": "Table",
-   "is_virtual": 1,
-   "label": "Periodic Quality Checks",
-   "options": "Periodic Quality Check Summary",
-   "print_hide": 1,
-   "read_only": 1
-  },
-  {
    "description": "Apply to every item in this group and its sub-groups. An item's own rows and a nearer group's rows are checked first.",
    "fieldname": "quality_triggers",
    "fieldtype": "Table",
@@ -187,7 +161,7 @@
  "is_tree": 1,
  "links": [],
  "max_attachments": 3,
- "modified": "2026-12-17 17:47:12.379019",
+ "modified": "2026-12-17 17:58:46.094461",
  "modified_by": "Administrator",
  "module": "Setup",
  "name": "Item Group",
