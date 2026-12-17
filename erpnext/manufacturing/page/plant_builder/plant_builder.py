@@ -28,9 +28,7 @@ def check_design(doc: str | dict) -> dict:
 		"machines": add_machine_shapes(formula.machines),
 		"weight_factors": formula.weight_factors,
 		"balance_qty": flt(flt(formula.balance_row.qty) * batch, 3) if formula.balance_row else None,
-		"outputs": {
-			cint(row.operation_id): flt(flt(row.output_quantity) * batch, 3) for row in formula.stages
-		},
+		"outputs": {cint(row.operation_id): flt(row.batch_output_quantity, 3) for row in formula.stages},
 		"weight_losses": {
 			operation_id: flt(loss * batch, 3) for operation_id, loss in formula.get_weight_losses().items()
 		},
