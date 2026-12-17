@@ -80,6 +80,10 @@ def update_closed_status(doctype: str, name: str, item_names: str | list[str], c
 
 		validate_reopen_against_blanket_order(doc, changed)
 
+		validate_rows = getattr(doc, "validate_item_reopen", None)
+		if validate_rows:
+			validate_rows(changed)
+
 	for row in changed:
 		row.db_set("closed", closed)
 
