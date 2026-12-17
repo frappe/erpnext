@@ -96,6 +96,15 @@ class TestProcessDesign(ERPNextTestSuite):
 		problems = ProcessFormula(design).get_problems()
 		self.assertIn("End with exactly one packing operation, a Filling Line or a Bagging Line", problems)
 
+	def test_packing_material_used_by_another_operation_is_a_problem(self):
+		design = make_ketchup_design()
+		message = "_Test Ketchup PET Bottle is a packing material, so remove it from the raw materials of the other operations"
+		self.assertNotIn(message, ProcessFormula(design).get_problems())
+
+		design.append("materials", {"operation_id": 2, "item_code": "_Test Ketchup PET Bottle", "qty": 1})
+
+		self.assertIn(message, ProcessFormula(design).get_problems())
+
 	def test_each_stage_makes_its_own_semi_finished_good(self):
 		design = make_ketchup_design()
 		design.operations[1].output_item = "_Test Ketchup Pre-mix"
