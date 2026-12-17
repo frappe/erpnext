@@ -728,6 +728,7 @@ class StockEntry(StockController):
 		self.make_bundle_using_old_serial_batch_fields()
 		self.update_disassembled_order()
 		self.update_stock_ledger()
+		self.validate_future_batch_quantity()
 		self.update_work_order()
 		self.validate_subcontract_order()
 		self.update_subcontract_order_supplied_items()
