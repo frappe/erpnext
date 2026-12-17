@@ -893,10 +893,15 @@ class TestBOMCreator(ERPNextTestSuite):
 		self.assertEqual(get_process_manufacturing_boms([bom]), set())
 
 	def test_discrete_operations_can_skip_semi_finished_goods(self):
+		cut_sheet = make_item("_Test Creator Cut Sheet", {"is_stock_item": 1}).name
 		design = make_operation_design(
-			[{"operation": "_Test Operation 1"}, {"operation": "_Test Operation 2"}],
+			[
+				{"operation": "_Test Operation 1", "output_item": cut_sheet},
+				{"operation": "_Test Operation 2"},
+			],
 			skip_semi_finished_goods=1,
 		)
+		self.assertEqual([row.output_item for row in design.operations], [None, design.item_code])
 
 		bom = frappe.get_doc("BOM", make_boms(design)[design.item_code])
 

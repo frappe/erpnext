@@ -59,9 +59,9 @@ export class ProcessOperations {
 	}
 
 	set_finished_good() {
-		const item_code = this.frm.doc.item_code;
+		const { item_code, skip_semi_finished_goods } = this.frm.doc;
 		for (const row of this.rows) {
-			if (row.output_item === item_code) row.output_item = null;
+			if (skip_semi_finished_goods || row.output_item === item_code) row.output_item = null;
 		}
 		const last = this.rows.at(-1);
 		if (last) last.output_item = item_code;

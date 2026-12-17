@@ -205,9 +205,9 @@ class ProcessFormula:
 			stage.batch_output_quantity = flt(stage.output_quantity) * batch if makes_item else 0
 
 	def set_finished_good_output(self):
-		"""The last operation makes the finished good, and no other operation does."""
+		"""The last operation makes the finished good. With skipped semi-finished goods, no other operation makes an item."""
 		for stage in self.stages:
-			if stage.output_item == self.design.item_code:
+			if stage.output_item == self.design.item_code or self.design.skip_semi_finished_goods:
 				stage.output_item = None
 
 		if self.stages:
