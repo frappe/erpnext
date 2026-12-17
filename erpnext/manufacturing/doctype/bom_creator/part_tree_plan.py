@@ -6,7 +6,7 @@ from functools import cached_property
 
 import frappe
 from frappe import _, bold
-from frappe.utils import flt
+from frappe.utils import cint, flt
 
 from erpnext.manufacturing.doctype.bom_creator.bom_plan import BOMPlan
 from erpnext.manufacturing.doctype.bom_creator.part_stages import PartStages, get_item_flags
@@ -117,18 +117,50 @@ class PartTreePlan(BOMPlan):
 				(part.item_code or "", part.uom or "", flt(qty)) for part, qty in self.merge_rows(row.node_id)
 			)
 			other, other_materials = assemblies.setdefault(row.item_code, (row, materials))
-			if other is not row and other_materials != materials:
+			if other is row:
+				continue
+
+			names = (
+				bold(other.part_name or other.part_number),
+				bold(row.part_name or row.part_number),
+				bold(row.item_code),
+			)
+			if other_materials != materials:
 				problems.append(
 					_(
 						"Assemblies {0} and {1} are mapped to item {2} but have different raw materials."
-					).format(
-						bold(other.part_name or other.part_number),
-						bold(row.part_name or row.part_number),
-						bold(row.item_code),
-					)
+					).format(*names)
+				)
+			elif self.get_assembly_settings(other.node_id) != self.get_assembly_settings(row.node_id):
+				problems.append(
+					_(
+						"Assemblies {0} and {1} are mapped to item {2} but have different operations, secondary items or process loss."
+					).format(*names)
 				)
 
 		return problems
+
+	def get_assembly_settings(self, node_id: int) -> tuple:
+		secondary_items = SecondaryItems(self.design)
+		operations = [
+			(
+				row.operation,
+				row.workstation_type,
+				row.workstation,
+				flt(row.time_in_mins),
+				row.output_item,
+				flt(row.output_quantity),
+				flt(row.yield_percentage),
+				cint(row.is_subcontracted),
+				row.service_item,
+			)
+			for row in self.get_stages(node_id).rows
+		]
+		rows = sorted(
+			secondary_items.get_bom_rows(node_id, 1),
+			key=lambda row: (row["item_code"] or "", row["secondary_item_type"] or ""),
+		)
+		return secondary_items.get_process_loss_percentage(node_id), rows, operations
 
 	def get_cycle_problems(self, used: set[int]) -> list[str]:
 		problems = []
