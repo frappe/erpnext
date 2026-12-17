@@ -259,8 +259,23 @@ class StockReconciliation(StockController):
 			return False
 
 		rate_precision = item.precision("valuation_rate")
-		expected_rate = 0.0 if has_batch_no else flt(previous_sle.get("valuation_rate"), rate_precision)
-		return item.valuation_rate in ("", None) or flt(item.valuation_rate, rate_precision) == expected_rate
+		expected_rates = {0.0 if has_batch_no else flt(previous_sle.get("valuation_rate"), rate_precision)}
+		if (
+			not has_batch_no
+			and not previous_sle
+			and self.company
+			and is_standard_cost_item(item.item_code, self.company)
+		):
+			from erpnext.stock.doctype.item_standard_cost.item_standard_cost import (
+				get_item_standard_rate,
+			)
+
+			if (
+				standard_rate := get_item_standard_rate(item.item_code, self.company, self.posting_date)
+			) is not None:
+				expected_rates.add(flt(standard_rate, rate_precision))
+
+		return item.valuation_rate in ("", None) or flt(item.valuation_rate, rate_precision) in expected_rates
 
 >>>>>>> 78ade69 (fix(stock): keep serial/batch mode consistent on fetched stock reconciliation items)
 	def set_current_serial_and_batch_bundle(self, voucher_detail_no=None, save=False) -> None:
@@ -659,8 +674,11 @@ class StockReconciliation(StockController):
 			)
 
 			if not item_dict.get("qty") and not item.qty and not item.valuation_rate and not item.current_qty:
-				if abs(self.get_stranded_stock_value(item)) > 0:
+				previous_sle = self.get_balance_before_reconciliation(item)
+				if abs(self.get_stranded_stock_value(item, previous_sle=previous_sle)) > 0:
 					return True
+				if not previous_sle and is_standard_cost_item(item.item_code, self.company):
+					return False
 
 			rate_precision = item.precision("valuation_rate")
 			rate = flt(item_dict.get("rate"), rate_precision)
