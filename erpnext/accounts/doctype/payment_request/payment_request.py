@@ -8,7 +8,17 @@ from frappe.core.doctype.communication.email import make
 from frappe.email.doctype.email_account.email_account import EmailAccount
 from frappe.model.document import Document
 from frappe.query_builder.functions import Sum
-from frappe.utils import cint, flt, get_email_address, nowdate, validate_email_address, validate_phone_number
+from frappe.utils import (
+	add_to_date,
+	cint,
+	flt,
+	fmt_money,
+	get_datetime,
+	get_email_address,
+	nowdate,
+	validate_email_address,
+	validate_phone_number,
+)
 
 from erpnext import get_company_currency
 from erpnext.accounts.doctype.accounting_dimension.accounting_dimension import (
@@ -39,6 +49,7 @@ ALLOWED_DOCTYPES_FOR_PAYMENT_REQUEST = [
 ]
 
 PORTAL_PAYABLE_DOCTYPES = ("Sales Order", "Sales Invoice")
+PHONE_PROMPT_MINUTES = 2
 
 
 @contextmanager
@@ -608,6 +619,8 @@ class PaymentRequest(Document):
 	def request_phone_payment(self):
 		controller = _get_payment_gateway_controller(self.payment_gateway)
 		request_amount = self.get_request_amount()
+		if request_amount <= 0:
+			frappe.throw(_("The customer has already paid this request in full."))
 
 		payment_record = dict(
 			reference_doctype="Payment Request",
@@ -623,23 +636,34 @@ class PaymentRequest(Document):
 
 		controller.validate_transaction_currency(self.currency)
 		controller.request_for_payment(**payment_record)
+		# the timeline puts the user's name before this
+		self.add_comment(
+			"Info",
+			_("sent a payment prompt for {0} to {1}").format(
+				fmt_money(request_amount, currency=self.currency), self.phone_number or self.email_to
+			),
+		)
 
 	def get_request_amount(self):
+		return flt(self.grand_total - self.get_amount_paid_on_prompts(), self.precision("grand_total"))
+
+	def get_amount_paid_on_prompts(self) -> float:
 		data_of_completed_requests = frappe.get_all(
 			"Integration Request",
 			filters={
 				"reference_doctype": self.doctype,
 				"reference_docname": self.name,
 				"status": "Completed",
+				# a deleted request's number is used again, and its prompts are not for this one
+				"creation": [">=", self.creation],
 			},
 			pluck="data",
 		)
 
-		if not data_of_completed_requests:
-			return self.grand_total
+		return sum(flt(json.loads(d).get("request_amount")) for d in data_of_completed_requests)
 
-		request_amounts = sum(json.loads(d).get("request_amount") for d in data_of_completed_requests)
-		return request_amounts
+	def before_cancel(self):
+		self.check_if_phone_payment_is_unrecorded()
 
 	def on_cancel(self):
 		self.check_if_payment_entry_exists()
@@ -866,6 +890,59 @@ class PaymentRequest(Document):
 
 		self.send_email()
 
+	@frappe.whitelist(methods=["POST"])
+	def resend_payment_prompt(self):
+		# reads before this lock miss a prompt another resend just sent, so start a new transaction
+		if not frappe.in_test:
+			frappe.db.commit()  # nosemgrep
+		frappe.db.get_value(self.doctype, self.name, "name", for_update=True)
+		# the caller can supply this document's values, so only the saved ones are trusted
+		self.reload()
+		self.check_permission("email")
+		frappe.has_permission(self.reference_doctype, "read", self.reference_name, throw=True)
+
+		if (
+			self.docstatus != 1
+			or self.status != "Requested"
+			or self.get("payment_channel") != "Phone"
+			or _is_v2_gateway(self.payment_gateway)
+		):
+			frappe.throw(_("Only an unpaid phone request can be sent again."))
+
+		if self.get_request_amount() <= 0:
+			# the customer paid but recording it failed, so asking again would charge them twice
+			self.set_as_paid()
+			frappe.msgprint(_("The customer had already paid. The payment is now recorded."), alert=True)
+			return
+
+		if not self.phone_number:
+			frappe.throw(_("Set the Phone Number the payment prompt is sent to."))
+
+		self.validate_no_open_prompt()
+		self.request_phone_payment()
+		frappe.msgprint(_("Payment prompt sent to {0}").format(self.phone_number), alert=True)
+
+	def validate_no_open_prompt(self):
+		# an unanswered prompt stays on the phone for a while, and the customer could pay both
+		if frappe.db.exists(
+			"Integration Request",
+			{
+				"reference_doctype": self.doctype,
+				"reference_docname": self.name,
+				"status": "Queued",
+				"creation": [
+					">=",
+					max(get_datetime(self.creation), add_to_date(None, minutes=-PHONE_PROMPT_MINUTES)),
+				],
+			},
+		):
+			frappe.throw(
+				_(
+					"The customer can still answer the last prompt. Try again {0} minutes after it was sent."
+				).format(PHONE_PROMPT_MINUTES),
+				title=_("Prompt Still Open"),
+			)
+
 	def get_email_problem(self) -> str | None:
 		if not frappe.permissions.is_system_user() or not frappe.has_permission(self.doctype, "email", self):
 			return _("You don't have permission to email this Payment Request.")
@@ -958,6 +1035,24 @@ class PaymentRequest(Document):
 		if self.status == "Paid":
 			if get_existing_payment_entry(self.reference_name):
 				frappe.throw(_("Payment Entry already exists"), title=_("Error"))
+
+	def check_if_phone_payment_is_unrecorded(self):
+		if (
+			self.status != "Requested"
+			or self.get("payment_channel") != "Phone"
+			or self.is_payment_recorded_on_invoice()
+			# it was recorded and then cancelled on purpose, as for a refund
+			or frappe.db.exists("Payment Entry Reference", {"payment_request": self.name, "docstatus": 2})
+		):
+			return
+
+		if paid_amount := self.get_amount_paid_on_prompts():
+			frappe.throw(
+				_(
+					"The customer has already paid {0} of this request by phone, but it is not recorded yet. Record it before cancelling, or they could be asked to pay it again."
+				).format(frappe.bold(fmt_money(paid_amount, currency=self.currency))),
+				title=_("Payment Not Recorded"),
+			)
 
 	def make_communication_entry(self):
 		"""Make communication entry"""

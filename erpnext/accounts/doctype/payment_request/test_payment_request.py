@@ -1966,6 +1966,54 @@ class TestPaymentRequest(ERPNextTestSuite):
 				payments,
 			)
 
+	def test_resend_payment_prompt(self):
+		si = create_sales_invoice(qty=1, rate=1000)
+		pr = make_phone_request(si)
+		send_prompt = self._get_payment_gateway_controller.return_value.request_for_payment
+
+		# left by a deleted request that had the same number
+		old_prompt = make_phone_prompt(pr, 1000)
+		old_prompt.db_set({"status": "Completed", "creation": add_days(pr.creation, -1)})
+
+		prompt = make_phone_prompt(pr, 400)
+		send_prompt.reset_mock()
+		self.assertRaisesRegex(frappe.ValidationError, "last prompt", pr.resend_payment_prompt)
+		send_prompt.assert_not_called()
+
+		# declined, so the whole amount is asked again
+		prompt.db_set("status", "Failed")
+		pr.db_set("phone_number", "0798765432")
+		pr.resend_payment_prompt()
+		self.assertEqual(send_prompt.call_args.kwargs["request_amount"], 1000)
+		self.assertEqual(send_prompt.call_args.kwargs["phone_number"], "0798765432")
+		log = frappe.get_last_doc("Comment", {"reference_name": pr.name, "comment_type": "Info"})
+		self.assertRegex(log.content, r"sent a payment prompt for .*1,000.* to 0798765432")
+
+		self.assertEqual(send_prompt.call_args.kwargs["sender"], "0798765432")
+
+		# partly paid, so only the rest is asked
+		prompt.db_set("status", "Completed")
+		pr.resend_payment_prompt()
+		self.assertEqual(send_prompt.call_args.kwargs["request_amount"], 600)
+
+		self.assertRaisesRegex(frappe.ValidationError, "not recorded yet", pr.cancel)
+		pr.reload()
+
+		# paid in full but not recorded, so it is recorded without asking again
+		make_phone_prompt(pr, 600).db_set("status", "Completed")
+		send_prompt.reset_mock()
+		pr.resend_payment_prompt()
+		send_prompt.assert_not_called()
+		self.assertEqual(pr.reload().status, "Paid")
+		self.assertEqual(si.reload().outstanding_amount, 0)
+		self.assertRaisesRegex(frappe.ValidationError, "Only an unpaid", pr.resend_payment_prompt)
+
+		# refunded, so the request can go too
+		payment = frappe.db.get_value("Payment Entry Reference", {"payment_request": pr.name}, "parent")
+		frappe.get_doc("Payment Entry", payment).cancel()
+		pr.reload().cancel()
+		self.assertEqual(pr.status, "Cancelled")
+
 	def test_gateway_payment_authorization_as_guest_books_payment(self):
 		si = create_sales_invoice(qty=1, rate=1000)
 		pr = make_payment_request(
@@ -3636,6 +3684,19 @@ def make_phone_request(ref_doc):
 		submit_doc=1,
 		return_doc=1,
 	)
+
+
+def make_phone_prompt(payment_request, amount):
+	prompt = frappe.new_doc("Integration Request")
+	prompt.update(
+		{
+			"status": "Queued",
+			"reference_doctype": payment_request.doctype,
+			"reference_docname": payment_request.name,
+			"data": json.dumps({"request_amount": amount}),
+		}
+	)
+	return prompt.insert(ignore_permissions=True)
 
 
 def make_bank_route_request(ref_doc, bank_account=None, **fields):
