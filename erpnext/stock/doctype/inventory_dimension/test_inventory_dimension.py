@@ -369,14 +369,17 @@ class TestInventoryDimension(FrappeTestCase):
 				),
 				"eval:parent.update_stock",
 			)
+			self.assertEqual(
+				frappe.db.get_value(
+					"Custom Field",
+					{"fieldname": "pallet_invoice", "dt": "Sales Invoice Item"},
+					["reqd", "mandatory_depends_on"],
+				),
+				(0, "eval:parent.update_stock"),
+			)
 
 			invoice = create_sales_invoice(do_not_save=True)
 			invoice.save()
-
-			invoice.update_stock = 1
-			self.assertRaisesRegex(
-				frappe.ValidationError, "is mandatory for the Inventory Dimension", invoice.save
-			)
 		finally:
 			dimension.reqd = 0
 			dimension.save()

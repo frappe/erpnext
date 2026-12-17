@@ -220,6 +220,8 @@ class InventoryDimension(Document):
 				mandatory_depends_on = "eval:doc.s_warehouse"
 			elif doctype == "Packed Item":
 				mandatory_depends_on = "eval:doc.parent_detail_docname && ['Delivery Note', 'Sales Invoice', 'POS Invoice'].includes(parent.doctype)"
+			elif doctype in STOCK_UPDATE_OPTIONAL_DOCTYPES and not self.mandatory_depends_on:
+				mandatory_depends_on = "eval:parent.update_stock"
 
 		dimension_fields = [
 			dict(
@@ -241,7 +243,7 @@ class InventoryDimension(Document):
 				reqd=1
 				if self.reqd
 				and not self.mandatory_depends_on
-				and doctype not in ["Stock Entry Detail", "Packed Item"]
+				and doctype not in ["Stock Entry Detail", "Packed Item", *STOCK_UPDATE_OPTIONAL_DOCTYPES]
 				else 0,
 				mandatory_depends_on=mandatory_depends_on,
 			),

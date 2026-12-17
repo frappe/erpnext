@@ -105,20 +105,10 @@ class StockController(AccountsController):
 		self.validate_internal_transfer()
 		self.validate_putaway_capacity()
 
-<<<<<<< HEAD
 	def validate_warehouse_of_sabb(self):
 		is_internal_transfer = self.is_internal_transfer()
 		doc_before_save = self.get_doc_before_save()
 		bundle_details = {}
-=======
-	def validate_inventory_dimension_mandatory(self):
-		# Done here instead of field-level `reqd`, to skip service rows and never block a cancel.
-		# An invoice without Update Stock moves no stock, so dimensions do not apply to it.
-		if self.docstatus >= 2 or (
-			self.doctype in ("Sales Invoice", "Purchase Invoice") and not self.update_stock
-		):
-			return
->>>>>>> bfabaeb (fix(stock): skip inventory dimensions on invoices that do not update stock)
 
 		for row in self.items:
 			for fieldname in ("serial_and_batch_bundle", "rejected_serial_and_batch_bundle"):
