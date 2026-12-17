@@ -24,12 +24,19 @@ from erpnext.stock.serial_batch_identity import SerialBatchIdentity
 
 
 def get_invoiced_qty_map(purchase_receipt: str) -> dict:
-	"""returns a map: {pr_detail: invoiced_qty}"""
+	"""returns a map: {pr_detail: invoiced_qty}, leaving out returns that do not touch the receipt"""
+	pi = frappe.qb.DocType("Purchase Invoice")
 	pi_item = frappe.qb.DocType("Purchase Invoice Item")
 	query = (
 		frappe.qb.from_(pi_item)
+		.inner_join(pi)
+		.on(pi.name == pi_item.parent)
 		.select(pi_item.pr_detail, Sum(pi_item.qty).as_("qty"))
-		.where((pi_item.purchase_receipt == purchase_receipt) & (pi_item.docstatus == 1))
+		.where(
+			(pi_item.purchase_receipt == purchase_receipt)
+			& (pi_item.docstatus == 1)
+			& ((pi.is_return == 0) | (pi.update_billed_amount_in_purchase_receipt == 1))
+		)
 		.groupby(pi_item.pr_detail)
 	).run(as_list=1)
 
