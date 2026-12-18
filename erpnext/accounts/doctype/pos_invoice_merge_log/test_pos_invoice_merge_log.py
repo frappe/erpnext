@@ -19,6 +19,7 @@ from erpnext.accounts.doctype.pos_closing_entry.test_pos_closing_entry import in
 from erpnext.accounts.doctype.pos_invoice.pos_invoice import make_sales_return
 from erpnext.accounts.doctype.pos_invoice.test_pos_invoice import create_pos_invoice
 from erpnext.accounts.doctype.pos_opening_entry.test_pos_opening_entry import create_opening_entry
+from erpnext.controllers.status_updater import OverAllowanceError
 from erpnext.stock.doctype.item.test_item import make_item
 from erpnext.stock.doctype.serial_and_batch_bundle.test_serial_and_batch_bundle import (
 	get_serial_nos_from_bundle,
@@ -242,6 +243,98 @@ class TestPOSInvoiceMergeLog(ERPNextTestSuite):
 					invoice.reload().cancel()
 				with self.set_user("Administrator"):
 					stock_entry.cancel()
+
+	def make_linked_pos_invoice(self, so, qty, customer=None, do_not_save=False):
+		pos_inv = create_pos_invoice(
+			item=so.items[0].item_code, qty=qty, rate=300, customer=customer, do_not_save=1
+		)
+		pos_inv.items[0].sales_order = so.name
+		pos_inv.items[0].so_detail = so.items[0].name
+		pos_inv.append("payments", {"mode_of_payment": "Cash", "account": "Cash - _TC", "amount": 300 * qty})
+		if not do_not_save:
+			pos_inv.insert().submit()
+		return pos_inv
+
+	def make_sales_order_with_stock(self, reserve_stock=0):
+		from erpnext.selling.doctype.sales_order.test_sales_order import make_sales_order
+
+		item = make_item("_Test POS Sales Order Link Item", {"is_stock_item": 1}).name
+		make_stock_entry(item_code=item, target="_Test Warehouse - _TC", qty=10, basic_rate=100)
+		so = make_sales_order(item_code=item, qty=2, rate=300, do_not_submit=True)
+		so.reserve_stock = reserve_stock
+		so.submit()
+		return so
+
+	@ERPNextTestSuite.change_settings("Stock Settings", {"enable_stock_reservation": 1})
+	def test_consolidated_invoice_delivers_and_bills_linked_sales_order(self):
+		so = self.make_sales_order_with_stock(reserve_stock=1)
+		pos_inv = self.make_linked_pos_invoice(so, qty=2)
+
+		closing_entry = self.make_closing_entry()
+
+		pos_inv.load_from_db()
+		row = frappe.db.get_value(
+			"Sales Invoice Item",
+			{"parent": pos_inv.consolidated_invoice},
+			["sales_order", "so_detail"],
+			as_dict=True,
+		)
+		self.assertEqual((row.sales_order, row.so_detail), (so.name, so.items[0].name))
+
+		so.load_from_db()
+		self.assertEqual((so.items[0].delivered_qty, so.per_delivered, so.per_billed), (2, 100, 100))
+		reservation = {"voucher_detail_no": so.items[0].name, "docstatus": 1}
+		self.assertEqual(frappe.db.get_value("Stock Reservation Entry", reservation, "delivered_qty"), 2)
+
+		# cancelling the closing hands the order and its reservation back
+		closing_entry.cancel()
+		so.load_from_db()
+		self.assertEqual((so.items[0].delivered_qty, so.per_billed), (0, 0))
+		self.assertEqual(frappe.db.get_value("Stock Reservation Entry", reservation, "delivered_qty"), 0)
+
+	def test_consolidated_return_reverses_sales_order_delivery(self):
+		so = self.make_sales_order_with_stock()
+		pos_inv = self.make_linked_pos_invoice(so, qty=2)
+		pos_return = make_sales_return(pos_inv.name)
+		pos_return.paid_amount = pos_return.payments[0].amount = -600
+		pos_return.submit()
+
+		self.make_closing_entry()
+
+		so.load_from_db()
+		self.assertEqual((so.items[0].delivered_qty, so.items[0].returned_qty, so.per_delivered), (0, 2, 0))
+
+	def test_pos_invoice_refuses_sales_order_rows_consolidation_would_refuse(self):
+		so = self.make_sales_order_with_stock()
+		with self.subTest(case="another customer"):
+			pos_inv = self.make_linked_pos_invoice(so, qty=1, customer="_Test Customer 2", do_not_save=True)
+			self.assertRaises(frappe.ValidationError, pos_inv.insert)
+
+		with self.subTest(case="closed order"):
+			so.update_status("Closed")
+			pos_inv = self.make_linked_pos_invoice(so, qty=1, do_not_save=True)
+			self.assertRaises(frappe.ValidationError, pos_inv.insert)
+			so.update_status("Draft")
+
+		with self.subTest(case="more than the order row has left"):
+			self.make_linked_pos_invoice(so, qty=2)
+			pos_inv = self.make_linked_pos_invoice(so, qty=1, do_not_save=True).insert()
+			self.assertRaises(OverAllowanceError, pos_inv.submit)
+
+	def test_consolidation_keeps_order_link_with_invoice_discount_and_same_rate_rule(self):
+		so = self.make_sales_order_with_stock()
+		with self.change_settings(
+			"Selling Settings", {"maintain_same_sales_rate": 1, "maintain_same_rate_action": "Stop"}
+		):
+			pos_inv = self.make_linked_pos_invoice(so, qty=2, do_not_save=True)
+			pos_inv.additional_discount_percentage = 10
+			pos_inv.payments[0].amount = 540
+			pos_inv.insert().submit()
+
+			self.make_closing_entry()
+
+		so.load_from_db()
+		self.assertEqual((so.per_delivered, so.items[0].billed_amt), (100, 540))
 
 	def test_consolidation_for_customer_on_hold(self):
 		pos_inv = create_pos_invoice(rate=300, do_not_submit=1)
