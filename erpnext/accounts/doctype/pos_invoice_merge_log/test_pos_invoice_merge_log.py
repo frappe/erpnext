@@ -435,9 +435,29 @@ class TestPOSInvoiceMergeLog(ERPNextTestSuite):
 		batch = frappe.db.get_value("Batch", {"item": item})
 		first, second = make_order(item, 2), make_order(item, 2)
 		self.make_linked_pos_invoice(first, qty=2)
+
+		# a reservation left out of what is subtracted gives no credit either
+		first_reservation = frappe.db.get_value("Stock Reservation Entry", {"voucher_no": first.name})
+		free_batches = get_auto_batch_nos(
+			frappe._dict(
+				item_code=item, warehouse="_Test Warehouse - _TC", ignore_voucher_nos=[first_reservation]
+			)
+		)
+		self.assertEqual(free_batches, [])
+
 		self.assertEqual(
 			picked(self.make_linked_pos_invoice(second, qty=2)), [{"batch_no": batch, "qty": -2}]
 		)
+
+		# an older pending sale whose order row belongs to another order holds no part of that reservation
+		item = make_batch_item("_Test POS Mismatched Batch Item", "PSM-.#####")
+		make_stock_entry(item_code=item, target="_Test Warehouse - _TC", qty=4, basic_rate=100)
+		reserved_order = make_order(item, 2)
+		other_order = make_sales_order(item_code=item, qty=2, rate=300)
+		sale = self.make_linked_pos_invoice(other_order, qty=2)
+		frappe.db.set_value("POS Invoice Item", sale.items[0].name, "so_detail", reserved_order.items[0].name)
+		free_batches = get_auto_batch_nos(frappe._dict(item_code=item, warehouse="_Test Warehouse - _TC"))
+		self.assertEqual(free_batches, [])
 
 		# a row that reserved one unit in each of two batches takes those units, not a free one
 		item = make_batch_item("_Test POS Split Batch Item", "PSP-.#####")
