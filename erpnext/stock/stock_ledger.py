@@ -39,6 +39,7 @@ from erpnext.stock.doctype.repost_affected_voucher.repost_affected_voucher impor
 )
 from erpnext.stock.doctype.serial_and_batch_bundle.services.valuation import save_entry_rates
 from erpnext.stock.doctype.stock_entry.services.carried_cost import CarriedCost, get_carrying_entries
+from erpnext.stock.repost_voucher_rates import StaleVoucherRates
 from erpnext.stock.utils import (
 	_get_stock_balance,
 	get_combine_datetime,
@@ -1026,6 +1027,7 @@ class update_entries_after:
 		self.recalculated_stock_entries = set()
 		self.reserved_stock = {}
 		self.pending_sle_updates = {}
+		self.stale_voucher_rates = StaleVoucherRates(self.update_outgoing_rate_on_transaction)
 
 		self.data = frappe._dict()
 
@@ -1221,6 +1223,9 @@ class update_entries_after:
 			if not self.can_defer_write(sle) or (sle.item_code, sle.warehouse) not in self.prev_sle_dict:
 				self.flush_sle_updates()
 
+			if self.reads_stale_voucher_rates(sle):
+				self.stale_voucher_rates.flush()
+
 			self.prepare_item_wh_for_entry(queued_sle)
 
 			saved_balance = frappe._dict({field: sle.get(field) for field in BALANCE_FIELDS})
@@ -1243,6 +1248,7 @@ class update_entries_after:
 				self.update_data_in_repost(len(self._sles), i)
 
 		self.flush_sle_updates()
+		self.stale_voucher_rates.flush()
 
 	def prepare_item_wh_for_entry(self, queued_sle):
 		item_wh_key = (queued_sle.item_code, queued_sle.warehouse)
@@ -1547,6 +1553,8 @@ class update_entries_after:
 			return
 
 		self.flush_sle_updates()
+		self.stale_voucher_rates.flush()
+
 		values_to_update = {
 			"total_vouchers": cint(total_sles) + cint(index),
 			"vouchers_posted": index or 0,
@@ -1905,6 +1913,8 @@ class update_entries_after:
 		)
 		if self.needs_rate_on_transaction(sle, is_value_changed):
 			self.update_outgoing_rate_on_transaction(sle)
+		elif not self.args.get("sle_id"):
+			self.check_rate_on_transaction(sle)
 
 		if not is_value_changed:
 			return
@@ -1927,6 +1937,18 @@ class update_entries_after:
 
 		walk_start = self.walk_start.get((sle.item_code, sle.warehouse))
 		return not walk_start or get_datetime(sle.posting_datetime) <= walk_start
+
+	def check_rate_on_transaction(self, sle):
+		if self.stale_voucher_rates.can_check(sle):
+			self.stale_voucher_rates.add(sle)
+		else:
+			self.update_outgoing_rate_on_transaction(sle)
+
+	def reads_stale_voucher_rates(self, sle):
+		if sle.voucher_no in self.stale_voucher_rates.voucher_nos:
+			return True
+
+		return bool(sle.recalculate_rate) and sle.voucher_type != "Stock Entry"
 
 	def save_valuation_fields(self, sle, stored_values):
 		if get_valuation_values(sle) == stored_values:
