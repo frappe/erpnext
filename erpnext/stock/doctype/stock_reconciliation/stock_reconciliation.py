@@ -671,8 +671,6 @@ class StockReconciliation(StockController):
 		if diff:
 			bundle = row.current_serial_and_batch_bundle
 			row.current_serial_and_batch_bundle = None
-			row.current_qty = 0
-			row.current_valuation_rate = 0
 			frappe.delete_doc("Serial and Batch Bundle", bundle)
 
 			return True
