@@ -645,6 +645,7 @@ extend_bootinfo = [
 
 default_log_clearing_doctypes = {
 	"Repost Item Valuation": 60,
+	"Repost Affected Voucher": 30,
 }
 
 export_python_type_annotations = True
