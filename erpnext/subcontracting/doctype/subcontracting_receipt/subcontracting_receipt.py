@@ -23,6 +23,7 @@ from erpnext.setup.doctype.brand.brand import get_brand_defaults
 from erpnext.setup.doctype.item_group.item_group import get_item_group_defaults
 from erpnext.stock.doctype.inventory_dimension.inventory_dimension import get_inventory_dimensions
 from erpnext.stock.doctype.item.item import get_item_defaults
+from erpnext.stock.doctype.stock_entry.services.serial_batch import set_fg_mapping_on_submit
 from erpnext.stock.get_item_details import get_default_cost_center, get_default_expense_account
 from erpnext.stock.stock_ledger import get_valuation_rate
 from erpnext.stock.utils import get_combine_datetime
@@ -289,6 +290,7 @@ class SubcontractingReceipt(SubcontractingController):
 		# after the ledger makes the automatic bundles, so consumed serial nos and batches are known
 		self.set_consumed_qty_in_subcontract_order()
 		self.validate_consumed_batches()
+		set_fg_mapping_on_submit(self)
 		self.make_gl_entries()
 		self.repost_future_sle_and_gle()
 		self.update_status()

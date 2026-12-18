@@ -469,8 +469,14 @@ class ReportData:
 		materials = self.get_supplied_material_rows(sabb_data.reference_name, list(rows))
 		for material in materials:
 			row = rows[material.receipt_row]
+			# a secondary item comes from every supplied item of its row, whichever finished good it maps to
+			if row.is_secondary:
+				material.fg_serial_no = material.fg_batch_no = None
+
 			material.fg_completed_qty = row.received_qty
-			material.qty = get_material_qty(material, flt(sabb_data.qty) * row.made_qty / made_qty)
+			material.qty = get_material_qty(
+				material, flt(sabb_data.qty) * row.made_qty / made_qty, row.made_qty
+			)
 			material.is_estimated = row.makes_other_goods and not is_mapped(material)
 
 		return materials
@@ -512,7 +518,12 @@ class ReportData:
 				continue
 
 			row = rows.setdefault(
-				main_row, frappe._dict(made_qty=0, received_qty=flt(entry.qty) + flt(entry.rejected_qty))
+				main_row,
+				frappe._dict(
+					made_qty=0,
+					received_qty=flt(entry.qty) + flt(entry.rejected_qty),
+					is_secondary=bool(entry.secondary_item_type),
+				),
 			)
 			row.made_qty += abs(flt(entry.made_qty))
 
@@ -548,6 +559,8 @@ class ReportData:
 				sabb_entry.batch_no,
 				sabb_entry.serial_no,
 				sabb_entry.qty.as_("quantity"),
+				sabb_entry.fg_serial_no,
+				sabb_entry.fg_batch_no,
 			)
 			.where((supplied_item.parent == receipt_name) & supplied_item.reference_name.isin(receipt_rows))
 		).run(as_dict=True)
@@ -790,6 +803,14 @@ class ReportData:
 			self.add_direct_outward_entry(row, batch_details)
 			return
 
+		# a mapped material went into that finished good only, and into the row's secondary items
+		if fg_value := row.fg_serial_no or row.fg_batch_no:
+			goods = [
+				good
+				for good in goods
+				if good.secondary_item_type or fg_value in (good.serial_no, good.batch_no)
+			]
+
 		raw_key = (row.item_code, row.reference_name, row.serial_no, row.batch_no)
 		new_goods = []
 		for good in goods:
@@ -838,6 +859,7 @@ class ReportData:
 			.select(
 				item.item_code,
 				item.item_name,
+				item.secondary_item_type,
 				item.parenttype.as_("reference_doctype"),
 				item.parent.as_("reference_name"),
 				Coalesce(sabe.warehouse, item.warehouse).as_("warehouse"),
