@@ -28,7 +28,13 @@ PERIOD_ON = {
 	"use_period_balance": 1,
 	"use_bin_repost_queue": 0,
 }
-PERIOD_OFF = {"use_period_balance": 0, "use_bin_repost_queue": 0}
+PERIOD_OFF = {
+	"period_balance_fill_started_on": None,
+	"period_balance_filled_on": None,
+	"period_balance_fill_cursor": None,
+	"use_period_balance": 0,
+	"use_bin_repost_queue": 0,
+}
 NEGATIVE_STOCK_OFF = {"allow_negative_stock": 0}
 
 
@@ -378,7 +384,7 @@ class TestPeriodBalance(ERPNextTestSuite):
 
 	def test_fill_job_builds_periods_and_turning_off_needs_a_new_fill(self):
 		item_code, _docs = self.make_worked_example()
-		with self.change_settings("Stock Reposting Settings", {"use_period_balance": 0}):
+		with self.change_settings("Stock Reposting Settings", PERIOD_OFF):
 			settings = frappe.get_doc("Stock Reposting Settings")
 			settings.use_period_balance = 1
 			self.assertRaises(frappe.ValidationError, settings.save)
