@@ -21,9 +21,13 @@ from erpnext.accounts.default_accounts import (
 	set_default_account,
 )
 from erpnext.accounts.doctype.account.test_account import create_account
+from erpnext.accounts.doctype.journal_entry.test_journal_entry import make_journal_entry
 from erpnext.accounts.doctype.loyalty_program.loyalty_program import get_loyalty_details
 from erpnext.accounts.doctype.payment_entry.payment_entry import get_payment_entry
-from erpnext.accounts.doctype.payment_entry.test_payment_entry import create_payment_terms_template
+from erpnext.accounts.doctype.payment_entry.test_payment_entry import (
+	create_payment_term,
+	create_payment_terms_template,
+)
 from erpnext.accounts.doctype.payment_request.payment_request import (
 	get_payment_account,
 	get_print_format_list,
@@ -1824,6 +1828,77 @@ class TestPaymentRequest(ERPNextTestSuite):
 			schedules=get_payment_schedules_json(si),
 		)
 
+	def test_schedule_payment_request_after_partial_journal_entry(self):
+		for term in ("First Half", "Second Half"):
+			create_payment_term(term)
+
+		for allocate_based_on_terms in (1, 0):
+			with self.subTest(allocate_based_on_terms=allocate_based_on_terms):
+				si = create_sales_invoice(qty=1, rate=1000, do_not_save=1)
+				si.payment_terms_template = make_two_term_template(allocate_based_on_terms)
+				si.submit()
+
+				receive_by_journal_entry(si, 400)
+				si.reload()
+				self.assertEqual([row.outstanding for row in si.payment_schedule], [100, 500])
+
+				requests = [
+					make_payment_request(
+						dt="Sales Invoice",
+						dn=si.name,
+						mute_email=1,
+						submit_doc=1,
+						return_doc=1,
+						schedules=json.dumps([{"name": row.name}]),
+					)
+					for row in reversed(si.payment_schedule)
+				]
+				self.assertEqual([request.grand_total for request in requests], [500, 100])
+
+				# paying the second installment first settles that row only
+				payment_entry = requests[0].create_payment_entry()
+				self.assertEqual(
+					[(row.payment_term, row.allocated_amount) for row in payment_entry.references],
+					[("Second Half", 500)],
+				)
+				si.reload()
+				self.assertEqual([row.outstanding for row in si.payment_schedule], [100, 0])
+
+	def test_schedule_payment_request_when_requested_row_is_paid_later(self):
+		for term in ("First Half", "Second Half"):
+			create_payment_term(term)
+
+		# amount received by Journal Entry after the request: expected allocation, row outstanding
+		cases = (
+			(500, [("Second Half", 500)], [0, 0]),
+			(400, [("First Half", 100), ("Second Half", 400)], [0, 100]),
+		)
+		for allocate_based_on_terms in (1, 0):
+			for received, allocation, outstanding in cases:
+				with self.subTest(allocate_based_on_terms=allocate_based_on_terms, received=received):
+					si = create_sales_invoice(qty=1, rate=1000, do_not_save=1)
+					si.payment_terms_template = make_two_term_template(allocate_based_on_terms)
+					si.submit()
+					request = make_payment_request(
+						dt="Sales Invoice",
+						dn=si.name,
+						mute_email=1,
+						submit_doc=1,
+						return_doc=1,
+						schedules=json.dumps([{"name": si.payment_schedule[0].name}]),
+					)
+					receive_by_journal_entry(si, received)
+
+					payment_entry = request.create_payment_entry()
+
+					self.assertEqual(
+						[(row.payment_term, row.allocated_amount) for row in payment_entry.references],
+						allocation,
+					)
+					self.assertEqual(payment_entry.unallocated_amount, 0)
+					si.reload()
+					self.assertEqual([row.outstanding for row in si.payment_schedule], outstanding)
+
 	def test_gateway_payment_authorization_books_payment(self):
 		si = create_sales_invoice(qty=1, rate=1000)
 		pr = make_payment_request(
@@ -2059,6 +2134,42 @@ def make_portal_user(email, customer):
 	customer_doc.append("portal_users", {"user": user})
 	customer_doc.save()
 	return user
+
+
+def receive_by_journal_entry(si, amount):
+	je = make_journal_entry("_Test Bank - _TC", si.debit_to, amount, save=False)
+	je.accounts[1].update(
+		{
+			"party_type": "Customer",
+			"party": si.customer,
+			"reference_type": "Sales Invoice",
+			"reference_name": si.name,
+		}
+	)
+	je.submit()
+
+
+def make_two_term_template(allocate_payment_based_on_payment_terms):
+	template_name = f"_Test Two Halves {allocate_payment_based_on_payment_terms}"
+	if not frappe.db.exists("Payment Terms Template", template_name):
+		frappe.get_doc(
+			{
+				"doctype": "Payment Terms Template",
+				"template_name": template_name,
+				"allocate_payment_based_on_payment_terms": allocate_payment_based_on_payment_terms,
+				"terms": [
+					{
+						"payment_term": term,
+						"invoice_portion": 50,
+						"credit_days_based_on": "Day(s) after invoice date",
+						"credit_days": credit_days,
+					}
+					for term, credit_days in (("First Half", 0), ("Second Half", 30))
+				],
+			}
+		).insert()
+
+	return template_name
 
 
 def get_payment_schedules_json(doc):

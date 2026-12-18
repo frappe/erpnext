@@ -5,7 +5,7 @@ import frappe
 from frappe import _
 from frappe.model.document import Document
 from frappe.query_builder.functions import Sum
-from frappe.utils import cint, flt, get_email_address, nowdate
+from frappe.utils import cint, flt, formatdate, get_email_address, nowdate
 from frappe.utils.background_jobs import enqueue
 
 from erpnext import get_company_currency
@@ -16,6 +16,7 @@ from erpnext.accounts.doctype.bank_account.bank_account import get_party_bank_ac
 from erpnext.accounts.doctype.mode_of_payment.mode_of_payment import validate_enabled_mode_of_payment
 from erpnext.accounts.doctype.payment_entry.payment_entry import (
 	get_payment_entry,
+	get_reference_as_per_payment_terms,
 )
 from erpnext.accounts.doctype.subscription_plan.subscription_plan import get_plan_rate
 from erpnext.accounts.party import find_party_account, get_party_account
@@ -670,6 +671,7 @@ class PaymentRequest(Document):
 			bank_amount=bank_amount,
 			created_from_payment_request=True,
 		)
+		self.set_requested_payment_terms(payment_entry, ref_doc, party_account_currency)
 		payment_entry.set_missing_ref_details(force=True)
 
 		payment_entry.update(
@@ -711,6 +713,29 @@ class PaymentRequest(Document):
 			payment_entry.submit()
 
 		return payment_entry
+
+	def set_requested_payment_terms(self, payment_entry, ref_doc, party_account_currency):
+		"""Pay the schedule rows this request is for, not the earliest unpaid ones."""
+		requested = {row.payment_schedule for row in self.payment_reference if row.payment_schedule}
+		schedules = [row for row in ref_doc.get("payment_schedule") or [] if row.name in requested]
+		if not schedules or not payment_entry.references or not all(row.payment_term for row in schedules):
+			return
+
+		# A requested row may have been paid in another way since. The rest goes to the other rows.
+		schedules += [
+			row for row in ref_doc.payment_schedule if row.name not in requested and row.payment_term
+		]
+		references = get_reference_as_per_payment_terms(
+			schedules,
+			self.reference_doctype,
+			self.reference_name,
+			ref_doc,
+			payment_entry.references[0].total_amount,
+			self.outstanding_amount,
+			party_account_currency,
+		)
+		if references := [row for row in references if row["allocated_amount"]]:
+			payment_entry.set("references", references)
 
 	@frappe.whitelist(methods=["POST"])
 	def resend_payment_email(self):
@@ -946,7 +971,7 @@ def make_payment_request(**args):
 
 	# Determine grand_total
 	if selected_payment_schedules and not has_payment_entry:
-		grand_total = sum(row.get("payment_amount") for row in selected_payment_schedules)
+		grand_total = sum(flt(row.get("outstanding")) for row in selected_payment_schedules)
 	else:
 		grand_total = get_amount(ref_doc, gateway_account.get("payment_account"))
 
@@ -1200,6 +1225,14 @@ def get_selected_payment_schedules(ref_doc, selected: list) -> list[dict]:
 					frappe.bold(name), _(ref_doc.doctype), frappe.bold(ref_doc.name)
 				)
 			)
+
+		if flt(schedules[name].outstanding) <= 0:
+			frappe.throw(
+				_("Payment Schedule {0} due on {1} has already been paid.").format(
+					frappe.bold(schedules[name].payment_term or name),
+					formatdate(schedules[name].due_date),
+				)
+			)
 		rows[name] = {**schedules[name].as_dict(), "currency": ref_doc.get("currency")}
 
 	return list(rows.values())
@@ -1216,7 +1249,8 @@ def set_payment_references(payment_schedules):
 				"payment_schedule": row.get("name"),
 				"description": row.get("description"),
 				"due_date": row.get("due_date"),
-				"amount": row.get("payment_amount"),
+				# a Journal Entry or credit note may have paid part of the row
+				"amount": row.get("outstanding"),
 				"currency": row.get("currency"),
 			}
 		)
@@ -1713,7 +1747,7 @@ def get_available_payment_schedules(reference_doctype: str, reference_name: str)
 	existing_refs = get_existing_payment_references(reference_name)
 	existing_ids = {r["payment_schedule"] for r in existing_refs if r.get("payment_schedule")}
 
-	return [r for r in ref_doc.payment_schedule if r.name not in existing_ids]
+	return [r for r in ref_doc.payment_schedule if r.name not in existing_ids and flt(r.outstanding) > 0]
 
 
 def get_existing_payment_references(reference_name):
