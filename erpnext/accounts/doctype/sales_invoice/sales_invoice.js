@@ -698,7 +698,8 @@ erpnext.accounts.SalesInvoiceController = class SalesInvoiceController extends (
 						row.doctype,
 						row.name,
 						me.frm.doc.currency,
-						row.timesheet_detail
+						row.timesheet_detail,
+						me.frm
 					);
 				})
 			);
@@ -1238,7 +1239,7 @@ frappe.ui.form.on("Sales Invoice Payment", {
 	},
 });
 
-var set_timesheet_detail_rate = function (cdt, cdn, currency, timelog) {
+var set_timesheet_detail_rate = function (cdt, cdn, currency, timelog, frm) {
 	return frappe.call({
 		method: "erpnext.projects.doctype.timesheet.timesheet.get_timesheet_detail_rate",
 		type: "GET",
@@ -1247,7 +1248,7 @@ var set_timesheet_detail_rate = function (cdt, cdn, currency, timelog) {
 			currency: currency,
 		},
 		callback: function (r) {
-			if (!r.exc && r.message) {
+			if (!r.exc && r.message && currency === frm.doc.currency) {
 				frappe.model.set_value(cdt, cdn, "billing_amount", r.message);
 			}
 		},
