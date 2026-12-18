@@ -370,6 +370,19 @@ class TestPOSInvoiceMergeLog(ERPNextTestSuite):
 		pos_inv = self.make_linked_pos_invoice(so, qty=1, do_not_save=True).insert()
 		self.assertRaises(OverAllowanceError, pos_inv.submit)
 
+		# and a sale without stock update still delivers what a pending stock sale left
+		so = self.make_sales_order_with_stock()
+		with_stock = self.make_linked_pos_invoice(so, qty=2, do_not_save=True)
+		with_stock.items[0].rate = 50
+		with_stock.payments[0].amount = 100
+		with_stock.insert().submit()
+		without_stock = self.make_linked_pos_invoice(so, qty=1, do_not_save=True)
+		without_stock.update_stock = 0
+		without_stock.items[0].rate = 50
+		without_stock.payments[0].amount = 50
+		without_stock.insert()
+		self.assertRaises(OverAllowanceError, without_stock.submit)
+
 		# a pending return frees nothing until its closing posts it
 		so = self.make_sales_order_with_stock()
 		sale = self.make_linked_pos_invoice(so, qty=2)
