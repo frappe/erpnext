@@ -62,6 +62,7 @@ def get_supplied_material_entries(receipt, draft_only=False, for_update=False):
 		.on(sabb.name == sabe.parent)
 		.select(
 			sabe.name,
+			sabe.parent,
 			supplied_item.rm_item_code.as_("item_code"),
 			supplied_item.item_name,
 			supplied_item.reference_name.as_("group"),
