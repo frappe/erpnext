@@ -14,6 +14,55 @@ def create_queued_reposts():
 	create_reposts_from_bins(add_to_date(now_datetime(), minutes=-quiet_period))
 
 
+def mark_voucher_bins(voucher_type, voucher_no, repost_from):
+	from erpnext.stock.bin_state import request_repost
+
+	for item_code, warehouse in get_voucher_item_warehouses(voucher_type, voucher_no):
+		request_repost(item_code, warehouse, repost_from)
+
+	create_reposts_in_test(voucher_type, voucher_no)
+
+
+def get_voucher_item_warehouses(voucher_type, voucher_no):
+	sle = frappe.qb.DocType("Stock Ledger Entry")
+	return (
+		frappe.qb.from_(sle)
+		.select(sle.item_code, sle.warehouse)
+		.distinct()
+		.where((sle.voucher_type == voucher_type) & (sle.voucher_no == voucher_no))
+		.orderby(sle.item_code)
+		.orderby(sle.warehouse)
+		.run()
+	)
+
+
+def create_reposts_in_test(voucher_type, voucher_no):
+	if not frappe.in_test or cint(
+		frappe.get_single_value("Stock Reposting Settings", "repost_quiet_period_minutes")
+	):
+		return
+
+	for bin_name in get_requested_bins_of_voucher(voucher_type, voucher_no):
+		create_repost_from_bin(bin_name)
+
+
+def get_requested_bins_of_voucher(voucher_type, voucher_no):
+	bin = frappe.qb.DocType("Bin")
+	sle = frappe.qb.DocType("Stock Ledger Entry")
+	return (
+		frappe.qb.from_(sle)
+		.inner_join(bin)
+		.on((bin.item_code == sle.item_code) & (bin.warehouse == sle.warehouse))
+		.select(bin.name)
+		.distinct()
+		.where(
+			(sle.voucher_type == voucher_type) & (sle.voucher_no == voucher_no) & bin.repost_from.isnotnull()
+		)
+		.orderby(bin.name)
+		.run(pluck=True)
+	)
+
+
 def create_reposts_from_bins(requested_before=None):
 	last_name = ""
 	while bin_names := get_requested_bins(last_name, requested_before):

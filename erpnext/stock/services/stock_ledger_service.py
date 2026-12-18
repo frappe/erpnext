@@ -262,6 +262,14 @@ class StockLedgerService:
 		if (has_future_entries or self.doc.docstatus == 2) and self.is_marked_on_bins(
 			via_landed_cost_voucher
 		):
+			from erpnext.stock.bin_repost_queue import mark_voucher_bins
+			from erpnext.stock.utils import get_combine_datetime
+
+			mark_voucher_bins(
+				self.doc.doctype,
+				self.doc.name,
+				get_combine_datetime(self.doc.posting_date, self.doc.posting_time),
+			)
 			return
 
 		if force or has_future_entries or repost_required_for_queue(self.doc):

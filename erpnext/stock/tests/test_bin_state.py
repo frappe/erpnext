@@ -21,7 +21,9 @@ BIN_STATE_ON = {
 	"compare_bin_state_with_ledger": 0,
 }
 QUEUE_ON = {"use_bin_repost_queue": 1, "repost_quiet_period_minutes": 0}
+QUEUE_MARK_ONLY = {"use_bin_repost_queue": 1, "repost_quiet_period_minutes": 1}
 PREVIOUS_ENTRY_QUERY = "ORDER BY `posting_datetime` DESC,`creation` DESC LIMIT 1 FOR UPDATE"
+RATE_PREVIOUS_ENTRY_QUERY = "posting_datetime as `timestamp`"
 
 
 def get_ledger(item_code):
@@ -119,7 +121,7 @@ class TestBinState(ERPNextTestSuite):
 		item_code = self.make_fifo_item()
 		latest = get_bin(item_code).last_posting_datetime
 
-		with self.change_settings("Stock Reposting Settings", QUEUE_ON):
+		with self.change_settings("Stock Reposting Settings", QUEUE_MARK_ONLY):
 			receipt = make_purchase_receipt(
 				item_code=item_code, warehouse=WAREHOUSE, qty=2, rate=70, posting_date=add_days(today(), -12)
 			)
@@ -165,6 +167,19 @@ class TestBinState(ERPNextTestSuite):
 		ledger_queries = [q for q in get_query_texts(queries) if "`tabStock Ledger Entry`" in q]
 		self.assertFalse([q for q in ledger_queries if PREVIOUS_ENTRY_QUERY in q])
 		self.assertFalse([q for q in ledger_queries if "`posting_datetime`>=" in q])
+		self.assertFalse([q for q in ledger_queries if RATE_PREVIOUS_ENTRY_QUERY in q])
+
+	def test_delivery_note_rate_from_bin_state_matches_ledger(self):
+		rates = []
+		for settings in ({"use_bin_state_for_posting": 0}, BIN_STATE_ON):
+			item_code = self.make_fifo_item()
+			make_stock_entry(item_code=item_code, target=WAREHOUSE, qty=2, basic_rate=80.37)
+			with self.change_settings("Stock Reposting Settings", settings):
+				note = create_delivery_note(item_code=item_code, warehouse=WAREHOUSE, qty=5, rate=500)
+			rates.append(note.items[0].incoming_rate)
+
+		self.assertEqual(rates[0], rates[1])
+		self.assertAlmostEqual(rates[0], (4 * 50 + 80.37) / 5, places=3)
 
 	@ERPNextTestSuite.change_settings("Stock Settings", {"insert_ledger_entries_in_bulk": 1})
 	def test_bulk_posting_reads_and_writes_bin_state(self):
@@ -222,12 +237,12 @@ class TestBinState(ERPNextTestSuite):
 				posting_date=add_days(today(), days),
 			)
 
-		with self.change_settings("Stock Reposting Settings", QUEUE_ON):
+		with self.change_settings("Stock Reposting Settings", QUEUE_MARK_ONLY):
 			make_purchase_receipt(
 				item_code=item_code, warehouse=WAREHOUSE, qty=1, rate=30, posting_date=add_days(today(), -11)
 			)
 			with patch.dict(frappe.flags, {"dont_execute_stock_reposts": True}):
-				create_queued_reposts()
+				create_reposts_from_bins()
 
 			self.assertFalse(get_bin(item_code).repost_from)
 			make_purchase_receipt(
@@ -237,7 +252,7 @@ class TestBinState(ERPNextTestSuite):
 				get_datetime(get_bin(item_code).repost_from).date(),
 				get_datetime(add_days(today(), -12)).date(),
 			)
-			create_queued_reposts()
+			create_reposts_from_bins()
 			self.assertFalse(get_bin(item_code).repost_from)
 
 		for riv in frappe.get_all("Repost Item Valuation", {"item_code": item_code, "status": "Queued"}):
@@ -270,6 +285,7 @@ class TestBinState(ERPNextTestSuite):
 				frappe.db.exists("Repost Item Valuation", {"item_code": item_code, "docstatus": 1})
 			)
 
+	@ERPNextTestSuite.change_settings("Stock Reposting Settings", {"use_bin_repost_queue": 0})
 	def test_queue_job_does_nothing_with_the_setting_off(self):
 		item_code = self.make_fifo_item()
 		frappe.db.set_value(
@@ -283,9 +299,10 @@ class TestBinState(ERPNextTestSuite):
 		self.assertTrue(get_bin(item_code).repost_from)
 		self.assertFalse(frappe.db.exists("Repost Item Valuation", {"item_code": item_code}))
 
+	@ERPNextTestSuite.change_settings("Stock Reposting Settings", {"use_bin_repost_queue": 0})
 	def test_turning_the_queue_off_creates_reposts_for_marked_bins(self):
 		item_code = self.make_fifo_item()
-		with self.change_settings("Stock Reposting Settings", QUEUE_ON):
+		with self.change_settings("Stock Reposting Settings", QUEUE_MARK_ONLY):
 			make_purchase_receipt(
 				item_code=item_code, warehouse=WAREHOUSE, qty=1, rate=30, posting_date=add_days(today(), -11)
 			)
@@ -301,11 +318,34 @@ class TestBinState(ERPNextTestSuite):
 	def test_cancel_with_the_queue_marks_the_bin(self):
 		item_code = self.make_fifo_item()
 		receipt = make_purchase_receipt(item_code=item_code, warehouse=WAREHOUSE, qty=1, rate=30)
-		with self.change_settings("Stock Reposting Settings", QUEUE_ON):
+		with self.change_settings("Stock Reposting Settings", QUEUE_MARK_ONLY):
 			receipt.cancel()
 			self.assertEqual(get_datetime(get_bin(item_code).repost_from), get_posting_datetime(receipt))
-			create_queued_reposts()
+			create_reposts_from_bins()
 
+		self.assertBinMatchesLastEntry(item_code)
+
+	def test_queue_runs_at_once_in_tests_without_a_quiet_period(self):
+		item_code, expected = self.make_fifo_item(), self.make_fifo_item()
+		for code in (item_code, expected):
+			create_delivery_note(item_code=code, warehouse=WAREHOUSE, qty=3, rate=500)
+
+		make_purchase_receipt(
+			item_code=expected, warehouse=WAREHOUSE, qty=1, rate=30, posting_date=add_days(today(), -11)
+		)
+		with self.change_settings("Stock Reposting Settings", QUEUE_ON):
+			make_purchase_receipt(
+				item_code=item_code, warehouse=WAREHOUSE, qty=1, rate=30, posting_date=add_days(today(), -11)
+			)
+
+		self.assertFalse(get_bin(item_code).repost_from)
+		self.assertEqual(
+			frappe.get_all(
+				"Repost Item Valuation", {"item_code": item_code, "docstatus": 1}, pluck="based_on"
+			),
+			["Item and Warehouse"],
+		)
+		self.assertEqual(get_ledger(item_code), get_ledger(expected))
 		self.assertBinMatchesLastEntry(item_code)
 
 	def test_shadow_compare_logs_only_mismatches(self):

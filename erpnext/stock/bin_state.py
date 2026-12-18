@@ -35,15 +35,9 @@ class BinStatePosting:
 		posting_datetime = get_combine_datetime(
 			first_entry.get("posting_date"), first_entry.get("posting_time")
 		)
-		current_dated = {
-			(row.item_code, row.warehouse)
-			for row in get_bin_states(self.item_warehouses)
-			if row.last_posting_datetime
-			and not row.repost_from
-			and get_datetime(row.last_posting_datetime) <= posting_datetime
-			and get_valuation_method(row.item_code, first_entry.get("company")) != "Standard Cost"
-		}
-		return current_dated - get_item_warehouses_with_open_repost(current_dated)
+		return set(
+			get_current_dated_states(self.item_warehouses, posting_datetime, first_entry.get("company"))
+		)
 
 	def get_previous_entry(self, args):
 		from erpnext.stock.stock_ledger import get_previous_sle_of_current_voucher
@@ -62,9 +56,34 @@ class BinStatePosting:
 		return from_bin if self.is_used else from_ledger
 
 
-def get_bin_states(item_warehouses):
+def get_current_dated_states(item_warehouses, posting_datetime, company, for_update=True):
+	states = {
+		(row.item_code, row.warehouse): row
+		for row in get_bin_states(item_warehouses, for_update)
+		if row.last_posting_datetime
+		and not row.repost_from
+		and get_datetime(row.last_posting_datetime) <= get_datetime(posting_datetime)
+		and get_valuation_method(row.item_code, company) != "Standard Cost"
+	}
+	for item_warehouse in get_item_warehouses_with_open_repost(set(states)):
+		states.pop(item_warehouse)
+
+	return states
+
+
+def get_previous_entries_for_rate(item_warehouses, posting_datetime, company):
+	if not item_warehouses or not cint(
+		frappe.get_single_value("Stock Reposting Settings", "use_bin_state_for_posting")
+	):
+		return {}
+
+	states = get_current_dated_states(item_warehouses, posting_datetime, company, for_update=False)
+	return {key: get_previous_entry_from_state(state) for key, state in states.items()}
+
+
+def get_bin_states(item_warehouses, for_update=True):
 	bin = frappe.qb.DocType("Bin")
-	return (
+	query = (
 		frappe.qb.from_(bin)
 		.select(
 			bin.name,
@@ -78,9 +97,11 @@ def get_bin_states(item_warehouses):
 			bin.repost_from,
 		)
 		.where(Tuple(bin.item_code, bin.warehouse).isin(sorted(item_warehouses)))
-		.for_update()
-		.run(as_dict=True)
 	)
+	if for_update:
+		query = query.for_update()
+
+	return query.run(as_dict=True)
 
 
 def get_item_warehouses_with_open_repost(item_warehouses):
