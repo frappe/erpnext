@@ -6922,6 +6922,80 @@ class TestJobCard(ERPNextTestSuite):
 		self.assertFalse(frappe.db.get_value("Job Card", restricted_card.name, "quality_inspection"))
 
 	@ERPNextTestSuite.change_settings("Manufacturing Settings", {"disable_capacity_planning": 1})
+	def test_shop_floor_ignores_mismatched_item_quality_inspection(self):
+		from erpnext.manufacturing.page.shop_floor.shop_floor import (
+			_get_job_card_qc,
+			get_quality_inspection_checklist,
+			submit_quality_inspection,
+		)
+		from erpnext.stock.doctype.quality_inspection.test_quality_inspection import (
+			create_quality_inspection_parameter,
+		)
+
+		create_quality_inspection_parameter("Diameter")
+		template_name = "_Test SFG Shop Floor QI Template"
+		if not frappe.db.exists("Quality Inspection Template", template_name):
+			frappe.get_doc(
+				{
+					"doctype": "Quality Inspection Template",
+					"quality_inspection_template_name": template_name,
+					"item_quality_inspection_parameter": [
+						{"specification": "Diameter", "numeric": 0, "value": "OK"}
+					],
+				}
+			).insert()
+
+		workstation = make_jc_review_workstation()
+		operation = make_jc_review_operation(workstation)
+		sfg_item = make_jc_review_item()
+		fg_item = make_jc_review_item()
+		raw_item = make_jc_review_item()
+		wo = make_jc_review_work_order(
+			fg_item,
+			[{"item_code": raw_item, "qty": 1}],
+			[{"operation": operation, "workstation": workstation, "time_in_mins": 60}],
+			skip_transfer=1,
+		)
+
+		jc = get_jc_review_job_cards(wo.name)[0]
+		jc.db_set(
+			{
+				"track_semi_finished_goods": 1,
+				"finished_good": sfg_item,
+				"quality_inspection_template": template_name,
+			}
+		)
+
+		old_qi = frappe.get_doc(
+			{
+				"doctype": "Quality Inspection",
+				"inspection_type": "In Process",
+				"reference_type": "Job Card",
+				"reference_name": jc.name,
+				"item_code": fg_item,
+				"sample_size": 1,
+				"inspected_by": "Administrator",
+				"status": "Accepted",
+			}
+		).insert()
+		old_qi.submit()
+		jc.db_set("quality_inspection", old_qi.name)
+		jc.reload()
+
+		self.assertIsNone(_get_job_card_qc(jc)["name"])
+		checklist = get_quality_inspection_checklist(jc.name)
+		self.assertIsNone(checklist["existing"])
+		self.assertEqual(checklist["item_code"], sfg_item)
+
+		res = submit_quality_inspection(jc.name)
+		self.assertNotEqual(res["name"], old_qi.name)
+		self.assertEqual(frappe.db.get_value("Quality Inspection", res["name"], "item_code"), sfg_item)
+		self.assertEqual(frappe.db.get_value("Job Card", jc.name, "quality_inspection"), res["name"])
+
+		# Idempotent once a matching finished_good QI is linked.
+		self.assertEqual(submit_quality_inspection(jc.name)["name"], res["name"])
+
+	@ERPNextTestSuite.change_settings("Manufacturing Settings", {"disable_capacity_planning": 1})
 	def test_second_material_transfer_maps_only_pending_rows(self):
 		workstation = make_jc_review_workstation()
 		operation = make_jc_review_operation(workstation)

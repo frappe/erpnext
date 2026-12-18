@@ -213,11 +213,16 @@ def get_quality_inspection_checklist(job_card: str):
 			}
 		)
 
+	expected_item = jc.finished_good or jc.production_item
+	existing = jc.quality_inspection
+	if existing and frappe.db.get_value("Quality Inspection", existing, "item_code") != expected_item:
+		existing = None
+
 	return {
 		"template": template,
 		"parameters": parameters,
-		"existing": jc.quality_inspection,
-		"item_code": jc.finished_good or jc.production_item,
+		"existing": existing,
+		"item_code": expected_item,
 	}
 
 
@@ -240,12 +245,13 @@ def submit_quality_inspection(job_card: str, readings: str | None = None):
 	if jc.docstatus != 0:
 		frappe.throw(_("Quality Inspection can be added only to a draft Job Card"))
 
-	# Idempotent: if a submitted inspection is already linked, don't create another.
+	# Idempotent: if a submitted inspection for the expected item is already linked, don't create another.
+	expected_item = jc.finished_good or jc.production_item
 	if jc.quality_inspection:
 		existing = frappe.db.get_value(
-			"Quality Inspection", jc.quality_inspection, ["status", "docstatus"], as_dict=True
+			"Quality Inspection", jc.quality_inspection, ["item_code", "status", "docstatus"], as_dict=True
 		)
-		if existing and existing.docstatus == 1:
+		if existing and existing.docstatus == 1 and existing.item_code == expected_item:
 			return {"name": jc.quality_inspection, "status": existing.status}
 
 	template = jc.quality_inspection_template
@@ -661,9 +667,13 @@ def _get_job_card_qc(row) -> dict:
 	}
 	if row.get("quality_inspection"):
 		qi = frappe.db.get_value(
-			"Quality Inspection", row.quality_inspection, ["name", "status", "docstatus"], as_dict=True
+			"Quality Inspection",
+			row.quality_inspection,
+			["name", "item_code", "status", "docstatus"],
+			as_dict=True,
 		)
-		if qi:
+		expected_item = row.get("finished_good") or row.get("production_item")
+		if qi and (not expected_item or qi.item_code == expected_item):
 			info.update({"name": qi.name, "status": qi.status, "docstatus": qi.docstatus})
 	return info
 
