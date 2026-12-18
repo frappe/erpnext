@@ -5,7 +5,7 @@ from frappe.query_builder import DocType
 
 
 def execute():
-	"""Name the assembly of each operation and secondary item of a BOM Creator, which the tables show.
+	"""Name the assembly of each operation and secondary item of a draft BOM Creator, which the tables show.
 	The last operation of an assembly in a discrete design makes the item of the assembly."""
 	for doctype in ("BOM Creator Operation", "BOM Creator Secondary Item"):
 		rows = get_rows(doctype)
@@ -59,7 +59,7 @@ def get_rows(doctype: str) -> list:
 			part.part_number,
 			part.item_code.as_("part_item_code"),
 		)
-		.where(row.parenttype == "BOM Creator")
+		.where((row.parenttype == "BOM Creator") & (creator.docstatus == 0))
 		.orderby(row.parent)
 		.orderby(row.idx)
 		.run(as_dict=True)
