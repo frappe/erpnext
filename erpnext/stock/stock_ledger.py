@@ -136,8 +136,6 @@ class RepostQueue:
 
 
 class LaterEntryPages:
-	"""Later entries of one item-warehouse, read in pages ordered by the ledger index."""
-
 	def __init__(self, kwargs):
 		self.item_code = kwargs.get("item_code")
 		self.warehouse = kwargs.get("warehouse")
@@ -3487,10 +3485,6 @@ def get_future_qty_update_query(args, qty_shift):
 
 
 class FutureQtyShift:
-	"""Walks the later entries of an item-warehouse once, in ledger order and in pages, up to the
-	next balance-setting Stock Reconciliation. Shifts their qty by primary key and finds the first
-	entry the shift leaves negative."""
-
 	PAGE_SIZE = 1000
 
 	def __init__(self, args, qty_shift):
