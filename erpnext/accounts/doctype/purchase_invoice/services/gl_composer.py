@@ -10,7 +10,6 @@ from erpnext.accounts.default_accounts import (
 	ASSET_RECEIVED_BUT_NOT_BILLED,
 	COST_OF_GOODS_SOLD,
 	EXCHANGE_GAIN_LOSS,
-	PROVISIONAL,
 	STOCK_RECEIVED_BUT_NOT_BILLED,
 	get_default_account,
 )

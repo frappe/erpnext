@@ -361,9 +361,7 @@ def get_provisional_receipt_rows(company, po_details) -> dict:
 			pr_item.name,
 			pr_item.purchase_order_item,
 			pr_item.qty,
-			pr_item.rate,
 			pr_item.provisional_expense_account,
-			pr.conversion_rate,
 		)
 		.where((pr_item.purchase_order_item.isin(po_details)) & (pr.docstatus == 1) & (pr.is_return == 0))
 		.orderby(pr.posting_date)
