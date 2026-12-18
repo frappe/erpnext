@@ -371,6 +371,12 @@ class JournalEntry(AccountsController):
 		self.update_payment_order_requests(cancel=True)
 		self.sync_payment_schedules()
 
+	def on_discard(self):
+		from erpnext.accounts.doctype.payment_order.payment_order import clear_payment_reference
+
+		super().on_discard()
+		clear_payment_reference(self)
+
 	def on_trash(self):
 		from erpnext.accounts.doctype.payment_order.payment_order import clear_payment_reference
 
