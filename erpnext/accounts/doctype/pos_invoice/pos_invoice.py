@@ -353,7 +353,6 @@ class POSInvoice(SalesInvoice):
 				pos_item.qty,
 				pos_item.net_amount,
 				pos_inv.is_return,
-				pos_inv.update_stock,
 				pos_inv.update_billed_amount_in_sales_order,
 			)
 			.where(
@@ -366,8 +365,7 @@ class POSInvoice(SalesInvoice):
 
 		totals = defaultdict(lambda: frappe._dict(qty=0.0, amount=0.0))
 		for row in rows:
-			if cint(row.update_stock):
-				totals[row.so_detail].qty += flt(row.qty)
+			totals[row.so_detail].qty += flt(row.qty)
 			# a return lowers the order's billed amount only when it is set to
 			if not row.is_return or cint(row.update_billed_amount_in_sales_order):
 				totals[row.so_detail].amount += flt(row.net_amount)
