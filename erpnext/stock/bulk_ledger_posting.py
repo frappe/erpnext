@@ -4,6 +4,8 @@ import frappe
 from frappe.utils import flt, now_datetime
 
 from erpnext.stock.doctype.inventory_dimension.inventory_dimension import get_inventory_dimensions
+from erpnext.stock.period_balance import is_period_balance_maintained
+from erpnext.stock.period_balance.posting import add_current_dated_entries
 from erpnext.stock.stock_ledger import (
 	STORED_RATE_PRECISION,
 	get_previous_sle_of_current_voucher,
@@ -113,6 +115,8 @@ def insert_ledger_entries_in_bulk(
 		sle_doc.run_post_save_methods()
 
 	valuation.update_bin()
+	if is_period_balance_maintained():
+		add_current_dated_entries([sle_doc.as_dict() for sle_doc in sle_docs])
 	validate_future_dimension_balances(sle_docs, defer=defer_dimension_checks)
 
 
