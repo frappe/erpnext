@@ -758,6 +758,12 @@ class StockReconciliation(StockController):
 
 				return True
 
+			if item.serial_and_batch_bundle and not item.reconcile_all_serial_batch:
+				# none of the selected serial and batch nos are in stock
+				item.current_qty = item.current_valuation_rate = 0.0
+				self.calculate_difference_amount(item, {"qty": 0.0, "rate": 0.0})
+				return True
+
 			inventory_dimensions_dict = {}
 			if not item.batch_no and not item.serial_no:
 				for dimension in get_inventory_dimensions():
@@ -1517,6 +1523,10 @@ class StockReconciliation(StockController):
 				"Serial and Batch Bundle", row.current_serial_and_batch_bundle, "total_qty"
 			)
 			return abs(flt(total_qty, row.precision("current_qty")))
+
+		if row.serial_and_batch_bundle and not row.reconcile_all_serial_batch:
+			# none of the selected serial and batch nos were in stock
+			return 0.0
 
 		previous_sle = self.get_previous_ledger_entry(row)
 		if previous_sle is None:
