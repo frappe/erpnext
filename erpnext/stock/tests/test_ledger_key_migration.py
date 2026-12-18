@@ -38,7 +38,9 @@ def offline():
 
 
 class TestLedgerKeyMigration(ERPNextTestSuite, StockTestMixin):
-	def test_migration_needs_maintenance_mode_and_disabled_scheduler(self):
+	@patch.object(ledger_key_migration, "validate_can_migrate", side_effect=AssertionError)
+	@patch.object(ledger_key_migration, "validate_can_rollback", side_effect=AssertionError)
+	def test_migration_needs_maintenance_mode_and_disabled_scheduler(self, *mocks):
 		with patch.dict(frappe.local.conf, {"maintenance_mode": 0}):
 			self.assertRaises(LedgerKeyMigrationError, migrate_stock_ledger_key)
 			self.assertRaises(LedgerKeyMigrationError, rollback_stock_ledger_key)
@@ -49,7 +51,22 @@ class TestLedgerKeyMigration(ERPNextTestSuite, StockTestMixin):
 		):
 			self.assertRaises(LedgerKeyMigrationError, migrate_stock_ledger_key)
 
-		self.assertFalse(table_exists(ledger_key_migration.BIGINT_TABLE))
+	@patch.object(ledger_key_migration, "validate_can_migrate", side_effect=AssertionError)
+	def test_migration_waits_for_repost_in_progress(self, _validate_can_migrate):
+		repost = frappe.get_doc(
+			{
+				"doctype": "Repost Item Valuation",
+				"based_on": "Item and Warehouse",
+				"item_code": self.make_fifo_item(),
+				"warehouse": WAREHOUSE,
+				"posting_date": today(),
+				"posting_time": "00:00:00",
+			}
+		).insert()
+		repost.db_set("status", "In Progress")
+
+		with offline():
+			self.assertRaises(LedgerKeyMigrationError, migrate_stock_ledger_key)
 
 	def test_new_site_conversion_skips_ledger_with_entries(self):
 		self.post_receipt(self.make_fifo_item(), 1, 100, 1)
