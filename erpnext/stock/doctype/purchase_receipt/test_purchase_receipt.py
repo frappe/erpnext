@@ -1404,8 +1404,12 @@ class TestPurchaseReceipt(FrappeTestCase):
 		self.assertEqual(pr.per_billed, 100)
 
 <<<<<<< HEAD
+<<<<<<< HEAD
 	@change_settings(
 =======
+=======
+	@ERPNextTestSuite.change_settings("Accounts Settings", {"over_billing_allowance": 0})
+>>>>>>> 5034953 (test: pin over-billing allowance in receipt-neutral debit note test)
 	@ERPNextTestSuite.change_settings(
 		"Buying Settings", {"maintain_same_rate": 0, "set_landed_cost_based_on_purchase_invoice_rate": 0}
 	)
