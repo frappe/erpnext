@@ -88,6 +88,7 @@ class TestPaymentReconciliation(FrappeTestCase):
 		self.customer3 = make_customer("_Test PR Customer 3", "EUR")
 		self.customer4 = make_customer("_Test PR Customer 4", "EUR")
 		self.customer5 = make_customer("_Test PR Customer 5", "EUR")
+		self.customer_usd = make_customer("_Test PR Customer USD", "USD")
 
 	def create_account(self):
 		accounts = [
@@ -96,6 +97,13 @@ class TestPaymentReconciliation(FrappeTestCase):
 				"account_name": "Debtors EUR",
 				"parent_account": "Accounts Receivable - _PR",
 				"account_currency": "EUR",
+				"account_type": "Receivable",
+			},
+			{
+				"attribute": "debtors_usd",
+				"account_name": "Debtors USD",
+				"parent_account": "Accounts Receivable - _PR",
+				"account_currency": "USD",
 				"account_type": "Receivable",
 			},
 			{
