@@ -21,6 +21,7 @@ from frappe.utils import add_days, add_to_date, flt, getdate, nowdate
 
 from erpnext.accounts.default_accounts import INVENTORY, get_default_account
 from erpnext.accounts.utils import get_fiscal_year
+from erpnext.stock.bin_state import set_bin_state_from_ledger
 from erpnext.stock.doctype.item.test_item import make_item
 from erpnext.stock.doctype.purchase_receipt.test_purchase_receipt import make_purchase_receipt
 from erpnext.stock.doctype.repost_item_valuation.repost_item_valuation import repost as run_repost
@@ -261,6 +262,7 @@ class ValuationFixTestCase(ERPNextTestSuite):
 			item_code=item, source=WAREHOUSE, qty=4, batch_no=batch_no, posting_date=last_year(50)
 		)
 		self.corrupt_entry(issue.name, stock_value_difference=-300, stock_value=700)
+		set_bin_state_from_ledger(item, WAREHOUSE)
 		make_stock_entry(
 			item_code=item, source=WAREHOUSE, qty=1, batch_no=batch_no, posting_date=this_year(1)
 		)
