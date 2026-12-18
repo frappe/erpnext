@@ -102,6 +102,25 @@ class POSInvoiceMergeLog(Document):
 					)
 				)
 
+		# the merged invoice bills one customer, which cannot deliver another customer's Sales Order
+		other_customer_invoices = [d.pos_invoice for d in self.pos_invoices if d.customer != self.customer]
+		linked_invoices = set(
+			frappe.get_all(
+				"POS Invoice Item",
+				filters={"parent": ["in", other_customer_invoices], "so_detail": ["is", "set"]},
+				pluck="parent",
+			)
+			if other_customer_invoices
+			else []
+		)
+		for d in self.pos_invoices:
+			if d.pos_invoice in linked_invoices:
+				frappe.throw(
+					_(
+						"Row #{0}: POS Invoice {1} delivers a Sales Order of Customer {2}. Merge it based on Customer."
+					).format(d.idx, frappe.bold(d.pos_invoice), frappe.bold(d.customer))
+				)
+
 	def validate_pos_invoice_status(self):
 		pos_invoice_names = [d.pos_invoice for d in self.pos_invoices]
 		invoices = get_pos_invoice_values(
