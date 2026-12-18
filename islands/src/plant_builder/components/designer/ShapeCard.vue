@@ -14,20 +14,11 @@ const props = defineProps({
 const emit = defineEmits(["select", "duplicate", "remove"]);
 
 const SHAPE_NAMES = Object.keys(SHAPES);
-const FINISHES = [
-	"Steel",
-	"Dark",
-	"Plate",
-	"Product",
-	"Heat",
-	"Red",
-	"Amber",
-	"Cream",
-	"Blue",
-	"Green",
-	"Violet",
-	"Gray",
-];
+const LIQUID_COLORS = ["Product", "Heat", "Red", "Amber", "Cream", "Blue", "Green", "Violet", "Gray"];
+const SHAPE_COLORS = { Box: ["Steel", "Dark", "Plate", ...LIQUID_COLORS], Steam: ["Steel", "Blue"] };
+const COLOR_LABELS = { Product: "Product Color" };
+const STEAM_LABELS = { Steel: "Gray" };
+const colorsFor = (shape) => SHAPE_COLORS[shape] ?? LIQUID_COLORS;
 const LABELS = { x: "X", y: "Y", z: "Z", width: "Width", depth: "Depth", radius: "Radius", height: "Height" };
 const TANKS = ["Tank", "Open Tank"];
 
@@ -35,6 +26,15 @@ const spec = computed(() => SHAPES[props.shape.shape] || { size: {} });
 const numbers = computed(() => {
 	const fields = ["x", "y", "z", ...Object.keys(spec.value.size)];
 	return [...fields, ...Array(6 - fields.length).fill(null)];
+});
+const colors = computed(() => {
+	const labels = props.shape.shape === "Steam" ? STEAM_LABELS : COLOR_LABELS;
+	const values = colorsFor(props.shape.shape);
+	const finish = props.shape.finish;
+	return [...values, ...(finish && !values.includes(finish) ? [finish] : [])].map((value) => ({
+		value,
+		label: __(labels[value] ?? value),
+	}));
 });
 const checks = computed(() => [
 	...(TANKS.includes(props.shape.shape) ? [["shows_level", __("Show Batch Level")]] : []),
@@ -48,8 +48,8 @@ function setShape(name) {
 		if (!props.shape[field]) props.shape[field] = value;
 	});
 	const finish = props.shape.finish;
-	if (next.finish && (!finish || finish === SHAPES[props.shape.shape]?.finish))
-		props.shape.finish = next.finish;
+	const isDefault = !finish || finish === SHAPES[props.shape.shape]?.finish;
+	if (next.finish && (isDefault || !colorsFor(name).includes(finish))) props.shape.finish = next.finish;
 	props.shape.shape = name;
 }
 </script>
@@ -76,14 +76,16 @@ function setShape(name) {
 					@update:model-value="setShape"
 				/>
 			</div>
-			<div class="w-32 shrink-0">
-				<DeskControl
-					v-if="spec.finish"
-					v-model="shape.finish"
-					fieldtype="Select"
-					:options="FINISHES"
-					:disabled="disabled"
-				/>
+			<div v-if="spec.finish" class="flex shrink-0 items-center gap-2">
+				<span class="text-xs text-ink-gray-5">{{ __("Color") }}</span>
+				<div class="w-36">
+					<DeskControl
+						v-model="shape.finish"
+						fieldtype="Select"
+						:options="colors"
+						:disabled="disabled"
+					/>
+				</div>
 			</div>
 			<div class="flex-1" />
 			<template v-if="!disabled">

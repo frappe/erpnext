@@ -1,6 +1,6 @@
 <script setup>
 import { computed, inject, ref } from "vue";
-import { Button, Progress } from "frappe-ui";
+import { Button, Progress, Select } from "frappe-ui";
 import StepHeader from "./StepHeader.vue";
 import StageInputs from "./StageInputs.vue";
 import StageOutput from "./StageOutput.vue";
@@ -38,6 +38,20 @@ function actionLabel(pack) {
 }
 
 const canStart = computed(() => props.stage.can_start && run.state.value.work_order.docstatus === 1);
+const machines = computed(() => props.stage.machines || []);
+const isMachineBusy = computed(
+	() => !machines.value.find((row) => row.workstation === props.stage.workstation)?.is_free
+);
+const hasFreeMachine = computed(() => machines.value.some((row) => row.is_free));
+const machineOptions = computed(() =>
+	machines.value.map((row) => ({
+		label: `${row.workstation} · ${row.is_free ? __("Free") : __("Busy")}`,
+		value: row.workstation,
+	}))
+);
+function changeMachine(workstation) {
+	if (workstation !== props.stage.workstation) run.changeWorkstation(props.stage, workstation);
+}
 const status = computed(() => {
 	if (canStart.value) return "active";
 	return { waiting: "waiting", done: "done" }[props.stage.phase] ?? "active";
@@ -117,11 +131,25 @@ const canConsume = computed(
 		<div v-else-if="status === 'active'" class="space-y-4 px-3 pb-4">
 			<p class="text-p-sm text-ink-gray-6">{{ meta.instruction }}</p>
 			<template v-if="canStart">
-				<p class="text-p-sm text-ink-amber-5">
+				<Select
+					v-if="machines.length > 1"
+					:model-value="stage.workstation"
+					:options="machineOptions"
+					:label="__('Machine')"
+					variant="outline"
+					:disabled="run.busy.value"
+					@update:model-value="changeMachine"
+				/>
+				<p v-if="isMachineBusy" class="text-p-sm text-ink-amber-5">
 					{{
-						__("{0} is busy with another batch. Start this operation when it is free.", [
-							stage.workstation,
-						])
+						hasFreeMachine
+							? __(
+									"{0} is busy with another batch. Select a free machine, or start when it is free.",
+									[stage.workstation]
+							  )
+							: __("{0} is busy with another batch. Start this operation when it is free.", [
+									stage.workstation,
+							  ])
 					}}
 				</p>
 				<Button
@@ -178,6 +206,7 @@ const canConsume = computed(
 				</div>
 				<Button
 					v-if="stage.phase === 'processing'"
+					variant="solid"
 					icon-left="lucide-clipboard-check"
 					:label="__('Record Output')"
 					class="w-full"

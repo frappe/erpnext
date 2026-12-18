@@ -15,6 +15,7 @@ from erpnext.manufacturing.doctype.bom_creator.item_matcher import ItemMatcher
 from erpnext.manufacturing.doctype.bom_creator.material_cost import MaterialCost
 from erpnext.manufacturing.doctype.bom_creator.operation_plan import OperationPlan
 from erpnext.manufacturing.doctype.bom_creator.part_tree_plan import PartTreePlan
+from erpnext.manufacturing.doctype.bom_creator.secondary_items import SecondaryItems
 from erpnext.manufacturing.doctype.bom_creator.step_file import read_step_file
 
 DESIGN_FILE_READERS = {"step": read_step_file, "stp": read_step_file, "csv": read_bom_csv_file}
@@ -30,6 +31,7 @@ MAPPING_FIELDS = (
 	"sourced_by_supplier",
 	"operation_id",
 	"instruction",
+	"process_loss_percentage",
 )
 
 
@@ -46,6 +48,9 @@ class BOMCreator(Document):
 		from erpnext.manufacturing.doctype.bom_creator_material.bom_creator_material import BOMCreatorMaterial
 		from erpnext.manufacturing.doctype.bom_creator_operation.bom_creator_operation import (
 			BOMCreatorOperation,
+		)
+		from erpnext.manufacturing.doctype.bom_creator_secondary_item.bom_creator_secondary_item import (
+			BOMCreatorSecondaryItem,
 		)
 
 		amended_from: DF.Link | None
@@ -71,6 +76,7 @@ class BOMCreator(Document):
 		plc_conversion_rate: DF.Float
 		previous_revision: DF.Link | None
 		price_list_currency: DF.Link | None
+		process_loss_percentage: DF.Percent
 		project: DF.Link | None
 		qty: DF.Float
 		raw_material_cost: DF.Currency
@@ -78,6 +84,7 @@ class BOMCreator(Document):
 		remarks: DF.TextEditor | None
 		revision: DF.Int
 		rm_cost_as_per: DF.Literal["Valuation Rate", "Last Purchase Rate", "Price List"]
+		secondary_items: DF.Table[BOMCreatorSecondaryItem]
 		set_rate_based_on_warehouse: DF.Check
 		skip_semi_finished_goods: DF.Check
 		status: DF.Literal[
@@ -99,9 +106,11 @@ class BOMCreator(Document):
 		self.validate_existing_boms()
 		self.validate_finished_good()
 		self.set_operation_settings()
+		self.set_assemblies()
 		self.validate_operations_enabled_in_manufacturing_settings()
 		OperationPlan(self).validate()
 		self.validate_part_operations()
+		SecondaryItems(self).validate()
 		self.set_revision_changes()
 		MaterialCost(self).set_costs()
 		self.set_status()
@@ -133,9 +142,11 @@ class BOMCreator(Document):
 		self.validate_part_models()
 		self.validate_existing_boms()
 		self.set_operation_settings()
+		self.set_assemblies()
 		self.validate_operations_enabled_in_manufacturing_settings()
 		OperationPlan(self).validate()
 		self.validate_part_operations()
+		SecondaryItems(self).validate()
 		self.set_revision_changes()
 		MaterialCost(self).set_costs()
 
@@ -224,6 +235,41 @@ class BOMCreator(Document):
 					),
 					title=_("Invalid Operation"),
 				)
+
+	def set_assemblies(self):
+		"""Name the assembly of each operation and secondary item. In a discrete design the last operation of an assembly makes it, and with skipped semi-finished goods no other operation makes an item."""
+		names = {0: self.design_name} | {
+			cint(row.node_id): row.part_name or row.part_number for row in self.items
+		}
+		for row in [*self.operations, *self.secondary_items]:
+			row.assembly = names.get(cint(row.bom_node_id))
+
+		if not self.is_process_manufacturing:
+			self.set_assembly_outputs()
+			self.set_assembly_sequences()
+
+	def set_assembly_outputs(self):
+		item_codes = {0: self.item_code} | {cint(row.node_id): row.item_code for row in self.items}
+		for row in self.operations:
+			if self.skip_semi_finished_goods or row.output_item == item_codes.get(cint(row.bom_node_id)):
+				row.output_item = None
+
+		last_operations = {cint(row.bom_node_id): row for row in self.operations}
+		for node_id, row in last_operations.items():
+			row.output_item = item_codes.get(node_id)
+
+	def set_assembly_sequences(self):
+		"""Number the operations of each assembly in table order. A parallel operation shares the number of the one above it."""
+		sequence_ids = {}
+		for row in self.operations:
+			node_id = cint(row.bom_node_id)
+			if node_id not in sequence_ids:
+				row.is_parallel = 0
+
+			if not cint(row.is_parallel):
+				sequence_ids[node_id] = sequence_ids.get(node_id, 0) + 1
+
+			row.sequence_id = sequence_ids[node_id]
 
 	def validate_operations_enabled_in_manufacturing_settings(self):
 		label = self.get_operations_field_label()
@@ -390,7 +436,14 @@ class BOMCreator(Document):
 				)
 
 	def validate_design_can_change(self):
-		status = self.get_doc_before_save().get_status()
+		before_save = self.get_doc_before_save()
+		if self.is_process_manufacturing or before_save.is_process_manufacturing:
+			frappe.throw(
+				_("A submitted process design cannot be changed. Make a new revision to change it."),
+				title=_("Not Allowed"),
+			)
+
+		status = before_save.get_status()
 		if status not in ("Submitted", "Failed"):
 			frappe.throw(
 				_("A design with the status {0} cannot be changed. Make a new revision to change it.").format(

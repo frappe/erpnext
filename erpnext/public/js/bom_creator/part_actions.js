@@ -15,6 +15,7 @@ export class PartActions {
 			place: () => this.view.placement_panel.start(node_id),
 			get_items_from_bom: () => this.get_items_from_bom(node_id, part.item_code),
 			include_existing_bom: () => this.include_existing_bom(part),
+			process_loss: () => this.set_process_loss(part),
 		};
 		actions[action]?.();
 	}
@@ -23,6 +24,25 @@ export class PartActions {
 		Object.assign(part, values);
 		this.frm.dirty();
 		this.view.render();
+	}
+
+	set_process_loss(part) {
+		frappe.prompt(
+			{
+				fieldname: "process_loss_percentage",
+				fieldtype: "Percent",
+				label: __("Process Loss %"),
+				non_negative: 1,
+				default: part.process_loss_percentage,
+				description: __(
+					"Share of the quantity of {0} that is lost in production. It is set on its BOM.",
+					[frappe.utils.escape_html(part.part_name || part.part_number)]
+				),
+			},
+			({ process_loss_percentage }) => this.update(part, { process_loss_percentage }),
+			__("Set Process Loss"),
+			__("Set")
+		);
 	}
 
 	upload_model(part) {
@@ -124,6 +144,61 @@ export class PartActions {
 			},
 		});
 		dialog.show();
+	}
+
+	get_routing_rows(description) {
+		return new Promise((resolve) => {
+			const dialog = new frappe.ui.Dialog({
+				title: __("Add Routing"),
+				fields: [
+					{
+						fieldname: "routing",
+						fieldtype: "Link",
+						options: "Routing",
+						label: __("Routing"),
+						reqd: 1,
+						get_query: () => ({ filters: { disabled: 0 } }),
+						description,
+					},
+				],
+				primary_action_label: __("Add Operations"),
+				primary_action: async ({ routing }) => {
+					const { operations } = await frappe.db.get_doc("Routing", routing);
+					if (!operations?.length) {
+						frappe.throw(
+							__("Routing {0} has no operations.", [frappe.utils.escape_html(routing)])
+						);
+					}
+					dialog.hide();
+					resolve(this.get_operation_rows(operations));
+				},
+			});
+			dialog.show();
+		});
+	}
+
+	get_operation_rows(routing_operations) {
+		const ordered = [...routing_operations].sort(
+			(a, b) => cint(a.sequence_id) - cint(b.sequence_id) || a.idx - b.idx
+		);
+		return ordered.map((row, index) => ({
+			operation: row.operation,
+			workstation_type: row.workstation_type,
+			workstation: row.workstation,
+			time_in_mins: flt(row.time_in_mins),
+			is_subcontracted: this.view.is_process ? 0 : cint(row.is_subcontracted),
+			is_parallel: index && cint(row.sequence_id) === cint(ordered[index - 1].sequence_id) ? 1 : 0,
+		}));
+	}
+
+	async add_routing(node_id = this.view.open_node_id) {
+		const assembly = frappe.utils.escape_html(this.view.get_node_label(node_id));
+		const rows = await this.get_routing_rows(
+			this.view.is_process
+				? __("Its operations are added to the Operations table.")
+				: __("Its operations are added after the operations of {0}.", [`<b>${assembly}</b>`])
+		);
+		await this.view.operations.add_rows(rows, node_id);
 	}
 
 	add_bom_rows(parent_node_id, rows) {

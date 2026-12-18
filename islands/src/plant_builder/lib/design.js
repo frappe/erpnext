@@ -1,5 +1,6 @@
 import { num } from "./format";
 import { isPackingModel } from "./machines";
+import { SECONDARY_FIELDS } from "./secondary";
 
 const OPERATION_FIELDS = [
 	"name",
@@ -11,6 +12,7 @@ const OPERATION_FIELDS = [
 	"output_item",
 	"yield_percentage",
 	"sequence_id",
+	"is_parallel",
 ];
 const MATERIAL_FIELDS = ["name", "operation_id", "item_code", "qty", "is_balance_item", "storage"];
 
@@ -45,17 +47,19 @@ export function fromDesign(design, typeModels = {}) {
 		packing_materials: rows
 			.filter((row) => row.operation_id === packingId)
 			.map((row) => ({ name: row.name, item_code: row.item_code, qty_per_unit: num(row.qty) })),
+		secondary_items: design.secondary_items || [],
 	};
 }
 
 export function toDesign(doc) {
 	const batch = num(doc.batch_size) || 1;
 	const stages = doc.stages;
-	const packingId = stages.at(-1)?.operation_id;
-	const operations = stages.map((stage, i) => ({
+	const last = stages.at(-1);
+	const packingMaterials = isPackingModel(last?.machine_model) ? doc.packing_materials : [];
+	const operations = stages.map((stage) => ({
 		...pick(stage, OPERATION_FIELDS),
 		operation: stage.operation || null,
-		output_item: i === stages.length - 1 ? null : stage.semi_finished_good || null,
+		output_item: stage.semi_finished_good || null,
 	}));
 	const idOf = (row) => (stages[(row.stage_row_id || 1) - 1] || stages[0])?.operation_id ?? null;
 	const materials = [
@@ -64,26 +68,43 @@ export function toDesign(doc) {
 			operation_id: idOf(row),
 			qty: num(row.qty) / batch,
 		})),
-		...doc.packing_materials.map((row) => ({
+		...packingMaterials.map((row) => ({
 			name: row.name,
-			operation_id: packingId ?? null,
+			operation_id: last.operation_id,
 			item_code: row.item_code,
 			qty: num(row.qty_per_unit),
 			is_balance_item: 0,
 			storage: "Tank",
 		})),
 	];
-	return { operations, materials: materials.map((row) => pick(row, MATERIAL_FIELDS)) };
+	return {
+		operations,
+		materials: materials.map((row) => pick(row, MATERIAL_FIELDS)),
+		secondary_items: doc.secondary_items.map((row) => pick(row, SECONDARY_FIELDS)),
+	};
 }
 
 export function designRows(design) {
 	return {
 		operations: (design.operations || []).map((row) => pick(row, OPERATION_FIELDS)),
 		materials: (design.materials || []).map((row) => pick(row, MATERIAL_FIELDS)),
+		secondary_items: (design.secondary_items || []).map((row) => pick(row, SECONDARY_FIELDS)),
 	};
 }
 
-const NUMBERS = ["operation_id", "time_in_mins", "yield_percentage", "sequence_id", "qty", "is_balance_item"];
+const NUMBERS = [
+	"operation_id",
+	"time_in_mins",
+	"yield_percentage",
+	"sequence_id",
+	"is_parallel",
+	"qty",
+	"is_balance_item",
+	"bom_node_id",
+	"cost",
+	"cost_allocation_per",
+	"process_loss_per",
+];
 
 export const rowsKey = (rows) =>
 	JSON.stringify(rows, (key, value) =>

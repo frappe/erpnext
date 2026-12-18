@@ -2,6 +2,7 @@
 # See license.txt
 
 import frappe
+from frappe import _
 from frappe.core.doctype.user_permission.test_user_permission import create_user
 
 from erpnext.manufacturing.doctype.bom_creator.process_formula import ProcessFormula
@@ -15,6 +16,15 @@ FINISHED_GOODS = "Finished Goods - _TC"
 
 
 class TestProcessDesign(ERPNextTestSuite):
+	def test_parallel_operations_share_a_sequence(self):
+		design = make_parallel_ketchup_design()
+		design.operations[0].is_parallel = 1
+		design.operations[2].sequence_id = 9
+		design.save()
+
+		self.assertEqual([row.is_parallel for row in design.operations], [0, 1, 0, 0])
+		self.assertEqual([row.sequence_id for row in design.operations], [1, 1, 2, 3])
+
 	def test_formula_tops_up_the_balance_item_and_sets_stage_outputs(self):
 		design = make_ketchup_design()
 
@@ -24,8 +34,24 @@ class TestProcessDesign(ERPNextTestSuite):
 		self.assertEqual(
 			[round(row.output_quantity * 2000, 3) for row in design.operations], [1250, 1000, 2000]
 		)
+		self.assertEqual(
+			[round(row.batch_output_quantity, 3) for row in design.operations], [1250, 1000, 2000]
+		)
 		self.assertEqual([row.sequence_id for row in design.operations], [1, 2, 3])
 		self.assertEqual(ProcessFormula(design).get_problems(), [])
+
+	def test_last_operation_makes_the_finished_good(self):
+		design = make_ketchup_design()
+		self.assertEqual(design.operations[-1].output_item, design.item_code)
+
+		design.operations[0].output_item = design.item_code
+		design.operations[-1].output_item = None
+		design.save()
+
+		self.assertEqual(
+			[row.output_item for row in design.operations],
+			[None, "_Test Cooked Ketchup Base", design.item_code],
+		)
 
 	def test_process_bom_carries_machines_warehouses_and_stage_inputs(self):
 		bom = frappe.get_doc("BOM", make_ketchup_bom(make_ketchup_design()))
@@ -52,7 +78,7 @@ class TestProcessDesign(ERPNextTestSuite):
 
 	def test_submit_needs_each_semi_finished_good_used_by_a_stage(self):
 		design = make_ketchup_design()
-		design.operations[2].sequence_id = 2
+		design.operations[2].is_parallel = 1
 
 		self.assertRaisesRegex(frappe.ValidationError, "_Test Cooked Ketchup Base", design.submit)
 
@@ -65,9 +91,8 @@ class TestProcessDesign(ERPNextTestSuite):
 	def test_skipped_stages_make_no_semi_finished_goods(self):
 		design = make_ketchup_design()
 		design.skip_semi_finished_goods = 1
-		for stage in design.operations:
-			stage.output_item = None
 		design.save()
+		self.assertEqual([row.output_item for row in design.operations], [None, None, design.item_code])
 		self.assertEqual(ProcessFormula(design).get_problems(), [])
 
 		bom = frappe.get_doc("BOM", make_ketchup_bom(design))
@@ -95,6 +120,38 @@ class TestProcessDesign(ERPNextTestSuite):
 		design.operations[2].workstation = "_Test Mixer"
 		problems = ProcessFormula(design).get_problems()
 		self.assertIn("End with exactly one packing operation, a Filling Line or a Bagging Line", problems)
+
+	def test_packing_material_used_by_another_operation_is_a_problem(self):
+		design = make_ketchup_design()
+		message = (
+			"Remove _Test Ketchup PET Bottle from the materials of _Test Kettle Operation. "
+			"It is already a packing material of _Test Filler Operation."
+		)
+		self.assertNotIn(message, ProcessFormula(design).get_problems())
+
+		design.append("materials", {"operation_id": 2, "item_code": "_Test Ketchup PET Bottle", "qty": 1})
+
+		problems = ProcessFormula(design).get_problems()
+		self.assertIn(message, problems)
+		self.assertFalse(
+			[problem for problem in problems if "Weight Per Unit of _Test Ketchup PET Bottle" in problem]
+		)
+
+	def test_item_made_in_the_design_cannot_be_a_raw_material(self):
+		design = make_ketchup_design()
+		messages = [
+			"Remove _Test Ketchup Pre-mix from the materials of _Test Kettle Operation. "
+			"It is made by _Test Mixer Operation, which passes it to the next operation.",
+			"Remove _Test Ketchup Bottle from the materials of _Test Filler Operation. "
+			"It is the finished good of this design.",
+		]
+		self.assertFalse(set(messages) & set(ProcessFormula(design).get_problems()))
+
+		design.append("materials", {"operation_id": 2, "item_code": "_Test Ketchup Pre-mix", "qty": 0.1})
+		design.append("materials", {"operation_id": 3, "item_code": "_Test Ketchup Bottle", "qty": 1})
+
+		problems = ProcessFormula(design).get_problems()
+		self.assertEqual([problem for problem in problems if problem in messages], messages)
 
 	def test_each_stage_makes_its_own_semi_finished_good(self):
 		design = make_ketchup_design()
@@ -135,15 +192,15 @@ class TestProcessDesign(ERPNextTestSuite):
 
 	def test_problems_for_parallel_stages(self):
 		design = make_parallel_ketchup_design()
-		design.operations[2].sequence_id = 3
-		design.operations[3].sequence_id = 3
+		design.operations[3].is_parallel = 1
 		for row in design.materials:
 			if row.item_code == "_Test Ketchup Spices":
 				row.operation_id = 2
 		problems = ProcessFormula(design).get_problems()
 
-		self.assertIn("Operation 3 needs Sequence ID 1 or 2", problems)
-		self.assertIn("The packing operation runs on its own, after all other operations", problems)
+		self.assertIn(
+			"Clear Parallel on the last operation. It runs on its own, after all other operations.", problems
+		)
 		self.assertIn("Operation 1 starts the process, so give it at least one raw material", problems)
 
 	def test_weight_per_unit_converts_an_item_to_the_formula_weight(self):
@@ -175,7 +232,61 @@ class TestProcessDesign(ERPNextTestSuite):
 		self.assertEqual(result["balance_qty"], 375)
 		self.assertIn("_Test Mixer", result["machines"])
 		self.assertEqual(result["items"]["_Test Process Water"].stock_uom, "Litre")
-		self.assertEqual(result["formula_weight"], 1250)
+		self.assertEqual(
+			[(row["operation_id"], row["from_operation_id"], row["item_code"]) for row in result["inputs"]],
+			[(2, 1, "_Test Ketchup Pre-mix"), (3, 2, "_Test Cooked Ketchup Base")],
+		)
+		self.assertTrue(all(row["qty"] > 0 for row in result["inputs"]))
+		self.assertEqual(result["problems"], [_("Set the Raw Material Warehouse")])
+
+	def test_plant_builder_shows_the_weight_each_operation_loses(self):
+		from erpnext.manufacturing.page.plant_builder.plant_builder import check_design
+
+		design = make_ketchup_design()
+		formula = ProcessFormula(design)
+		result = check_design(design.as_dict())
+
+		lost = (formula.charged_weight - formula.made_weight) * design.qty
+		self.assertAlmostEqual(sum(result["weight_losses"].values()), lost, places=3)
+		self.assertGreater(lost, 0)
+
+	def test_plant_builder_shows_the_weight_that_goes_into_each_operation(self):
+		from erpnext.manufacturing.page.plant_builder.plant_builder import check_design
+
+		design = make_ketchup_design()
+		result = check_design(design.as_dict())
+		weights, losses = result["input_weights"], result["weight_losses"]
+
+		self.assertEqual(set(weights), {1, 2})
+		self.assertAlmostEqual(weights[1], ProcessFormula(design).charged_weight * design.qty, places=2)
+		self.assertAlmostEqual(weights[2], weights[1] - losses[1], places=2)
+
+	def test_process_bom_gets_the_secondary_items_of_the_design(self):
+		make_item("_Test Tomato Skins", {"is_stock_item": 1, "stock_uom": "Kg"})
+		design = make_ketchup_design()
+		design.append(
+			"secondary_items",
+			{
+				"item_code": "_Test Tomato Skins",
+				"qty": 20,
+				"secondary_item_type": "By-Product",
+				"valuation_type": "% of Component Cost",
+				"cost_allocation_per": 5,
+			},
+		)
+		design.save()
+
+		bom = frappe.get_doc("BOM", make_ketchup_bom(design))
+
+		self.assertEqual(bom.process_loss_percentage, 0)
+		self.assertEqual(
+			[(row.item_code, row.qty, row.cost_allocation_per) for row in bom.secondary_items],
+			[("_Test Tomato Skins", 20, 5)],
+		)
+
+		design.reload()
+		design.secondary_items[0].bom_node_id = 1
+		self.assertRaisesRegex(frappe.ValidationError, "not made by a BOM", design.save)
 
 	def test_plant_builder_checks_a_design_it_cannot_compute_yet(self):
 		from erpnext.manufacturing.page.plant_builder.plant_builder import check_design
@@ -334,17 +445,13 @@ def make_parallel_ketchup_design():
 	design = make_ketchup_design()
 	mill = get_stage(4, "Mill", "Mill", "_Test Ketchup Spice Mix")
 	design.operations = []
-	for sequence_id, stage in zip(
-		(1, 1, 2, 3),
-		(
-			mill,
-			get_stage(1, "Mixer", "Mixer", "_Test Ketchup Pre-mix"),
-			get_stage(2, "Kettle", "Steam Kettle", "_Test Cooked Ketchup Base", 80),
-			get_stage(3, "Filler", "Filling Line"),
-		),
-		strict=True,
+	for stage in (
+		mill,
+		{**get_stage(1, "Mixer", "Mixer", "_Test Ketchup Pre-mix"), "is_parallel": 1},
+		get_stage(2, "Kettle", "Steam Kettle", "_Test Cooked Ketchup Base", 80),
+		get_stage(3, "Filler", "Filling Line"),
 	):
-		design.append("operations", {**stage, "sequence_id": sequence_id})
+		design.append("operations", stage)
 
 	sugar = next(row for row in design.materials if row.item_code == "_Test Ketchup Sugar")
 	sugar.qty = 0.15625

@@ -399,7 +399,10 @@ class JobCard(Document):
 	def get_work_order_qty_details(self):
 		work_order = (
 			frappe.db.get_value(
-				"Work Order", self.work_order, ["qty", "track_semi_finished_goods"], as_dict=True
+				"Work Order",
+				self.work_order,
+				["qty", "track_semi_finished_goods", "production_item"],
+				as_dict=True,
 			)
 			or frappe._dict()
 		)
@@ -464,6 +467,9 @@ class JobCard(Document):
 		qty = flt(self.for_quantity)
 		if not self.semi_fg_bom and self.work_order:
 			work_order = self.get_work_order_qty_details()
+			if work_order.track_semi_finished_goods and self.finished_good != work_order.production_item:
+				return
+
 			if work_order.operation_qty:
 				qty = qty * flt(work_order.qty) / work_order.operation_qty
 
@@ -817,6 +823,35 @@ class JobCard(Document):
 			time_logs = [row for row in overlapping_time_logs if row.workstation == workstation]
 			if not time_logs or not self.has_overlap(self.get_production_capacity(workstation), time_logs):
 				return workstation
+
+	def get_alternative_workstations(self) -> list[str]:
+		workstation_type = self.workstation_type or frappe.get_cached_value(
+			"Workstation", self.workstation, "workstation_type"
+		)
+		workstations = get_workstations(workstation_type) if workstation_type else []
+		return workstations if self.workstation in workstations else [self.workstation, *workstations]
+
+	def get_workstations_free_at(self, from_time, workstations) -> set[str]:
+		"""Workstations whose time logs and reserved slots leave room to start this card at from_time."""
+		args = frappe._dict(from_time=from_time, parent=self.name)
+		time_logs = []
+		for doctype in ("Job Card Time Log", "Job Card Scheduled Time"):
+			jc, log = frappe.qb.DocType("Job Card"), frappe.qb.DocType(doctype)
+			query = self.get_base_overlap_query(jc, log, args, include_running=True)
+			query = self.apply_docstatus_filters(query.where(jc.workstation.isin(workstations)), jc, doctype)
+			time_logs.extend(query.run(as_dict=True))
+
+		for time_log in time_logs:
+			time_log.to_time = time_log.to_time or RUNNING_TIME_LOG_END
+
+		return {
+			workstation
+			for workstation in workstations
+			if not self.has_overlap(
+				self.get_production_capacity(workstation),
+				[row for row in time_logs if row.workstation == workstation],
+			)
+		}
 
 	def schedule_time_logs(self, row):
 		row.remaining_time_in_mins = flt(self.time_required)

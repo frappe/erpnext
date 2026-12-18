@@ -1,7 +1,8 @@
 <script setup>
-import { computed, inject } from "vue";
+import { computed, inject, ref } from "vue";
 import { Button } from "frappe-ui";
-import { __, call, setRoute } from "../../lib/api";
+import RepeatDialog from "./RepeatDialog.vue";
+import { __ } from "../../lib/api";
 import { machineOf } from "../../lib/machines";
 import { fmt, fmtTimer, num, plural, round } from "../../lib/format";
 
@@ -57,9 +58,7 @@ const chain = computed(() => {
 	return [raw, ...steps];
 });
 
-async function runAnother() {
-	setRoute("run", await call("repeat_work_order", { work_order: order.value.name }));
-}
+const showRepeat = ref(false);
 </script>
 
 <template>
@@ -96,10 +95,12 @@ async function runAnother() {
 			</div>
 		</div>
 		<Button
+			variant="solid"
 			icon-left="lucide-rotate-ccw"
 			:label="__('Run Another Batch')"
 			class="w-full"
-			@click="runAnother"
+			@click="showRepeat = true"
 		/>
+		<RepeatDialog v-model:open="showRepeat" />
 	</div>
 </template>

@@ -219,7 +219,12 @@ frappe.ui.form.on("Work Order", {
 				erpnext.work_order.get_operation_target_qty(frm, op)
 		);
 		// Jump to the operator Shop Floor view, pre-filtered to this work order.
-		if (frm.doc.docstatus === 1 && frm.doc.status !== "Closed" && pending_ops && pending_ops.length > 0) {
+		if (
+			frm.doc.docstatus === 1 &&
+			frm.doc.status !== "Closed" &&
+			!frm.doc.track_semi_finished_goods &&
+			pending_ops?.length
+		) {
 			frm.add_custom_button(__("Operator Dashboard"), () => {
 				frappe.route_options = { work_order: frm.doc.name };
 				frappe.set_route("shop-floor");
@@ -230,7 +235,7 @@ frappe.ui.form.on("Work Order", {
 		if (
 			frm.doc.__onload?.is_process_manufacturing &&
 			!frm.is_new() &&
-			!["Completed", "Cancelled", "Closed"].includes(frm.doc.status) &&
+			!["Cancelled", "Closed"].includes(frm.doc.status) &&
 			frappe.boot.page_info?.["plant-builder"]
 		) {
 			frm.add_custom_button(__("Open in Plant Builder"), () => {

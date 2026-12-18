@@ -3,9 +3,9 @@ import { computed, inject, ref } from "vue";
 import { Button, Dropdown, TextInput } from "frappe-ui";
 import DeskControl from "../DeskControl.vue";
 import { __ } from "../../lib/api";
-import { MATERIAL_TONES, STORAGE_OPTIONS, SWATCH } from "../../lib/machines";
-import { READ_ONLY } from "../../lib/plant";
-import { num, round } from "../../lib/format";
+import { MATERIAL_TONES, SWATCH } from "../../lib/machines";
+import { READ_ONLY, madeItems } from "../../lib/plant";
+import { fmt, num, round } from "../../lib/format";
 
 const props = defineProps({
 	doc: Object,
@@ -17,7 +17,19 @@ const props = defineProps({
 const readOnly = inject(READ_ONLY, ref(false));
 
 const all = computed(() => props.doc.materials);
+const itemFilters = computed(() => {
+	const made = [...madeItems(props.doc)];
+	return made.length ? { is_stock_item: 1, name: ["not in", made] } : { is_stock_item: 1 };
+});
 const packing = computed(() => props.doc.packing_materials);
+const operationId = computed(() => num(props.doc.stages[props.stageNo - 1]?.operation_id));
+const incoming = computed(() =>
+	(props.data.inputs || []).filter((row) => row.operation_id === operationId.value)
+);
+function stageName(operationId) {
+	const index = props.doc.stages.findIndex((stage) => num(stage.operation_id) === operationId);
+	return props.doc.stages[index]?.operation || __("Operation {0}", [index + 1]);
+}
 const isPacking = computed(() => props.stageNo === props.packingNo);
 const batch = computed(() => num(props.doc.batch_size) || 1);
 const stageOf = (row) => num(row.stage_row_id) || 1;
@@ -27,8 +39,18 @@ const materials = computed(() =>
 const balanceRow = computed(() => materials.value.find((row) => row.is_balance_item));
 const factorOf = (row) => num(props.data.weight_factors?.[row.item_code]);
 const weightOf = (row) => (factorOf(row) ? num(row.qty) / factorOf(row) : 0);
-const totalWeight = computed(() => all.value.reduce((sum, row) => sum + weightOf(row), 0));
-const percentageOf = (row) => (totalWeight.value ? round((weightOf(row) / totalWeight.value) * 100, 3) : 0);
+const ownWeight = computed(() =>
+	isPacking.value ? 0 : materials.value.reduce((sum, row) => sum + weightOf(row), 0)
+);
+const serverInputWeight = computed(() => num(props.data.input_weights?.[operationId.value]));
+const carriedWeight = computed(() =>
+	incoming.value.length
+		? incoming.value.reduce((sum, row) => sum + weightOf(row), 0)
+		: Math.max(serverInputWeight.value - ownWeight.value, 0)
+);
+const inputWeight = computed(() => carriedWeight.value + ownWeight.value);
+const percentageOf = (row) => (inputWeight.value ? round((weightOf(row) / inputWeight.value) * 100, 2) : 0);
+const itemName = (row) => props.data.items?.[row.item_code]?.item_name || row.item_code;
 const uomOf = (row) => props.data.items?.[row.item_code]?.stock_uom || "";
 const toneOf = (row) =>
 	isPacking.value
@@ -40,7 +62,9 @@ const shown = (row, field, value) =>
 	draft.value?.row === row && draft.value.field === field ? draft.value.text : value;
 function edit(row, field, text, apply) {
 	draft.value = { row, field, text };
-	if (text !== "" && Number.isFinite(Number(text))) apply(row, num(text));
+	if (text === "" || !Number.isFinite(Number(text))) return;
+	row.is_balance_item = 0;
+	apply(row, num(text));
 }
 const stopEditing = () => (draft.value = null);
 
@@ -54,18 +78,18 @@ function setQty(row, value) {
 }
 
 function setPercentage(row, value) {
-	const others = totalWeight.value - weightOf(row);
-	const hasBalance = all.value.some((m) => m.is_balance_item && m !== row);
-	if (!factorOf(row) || value < 0 || (!hasBalance && value >= 100)) return;
-	const batchWeight = num(props.data.formula_weight) || totalWeight.value;
-	const weight = hasBalance ? (value / 100) * batchWeight : (value / (100 - value)) * others;
+	if (!factorOf(row) || value < 0 || value >= 100) return;
+	const balanced = all.value.some((m) => m.is_balance_item && m !== row && stageOf(m) <= props.stageNo);
+	const weight = balanced
+		? (value / 100) * (serverInputWeight.value || inputWeight.value)
+		: (value / (100 - value)) * (inputWeight.value - weightOf(row));
 	row.qty = round(weight * factorOf(row), 6);
 }
 
 const columns = computed(() =>
 	isPacking.value
 		? "grid-cols-[1rem_minmax(0,1fr)_8rem_1.75rem]"
-		: "grid-cols-[1rem_minmax(0,1fr)_8rem_3.5rem_1.75rem]"
+		: "grid-cols-[1rem_minmax(0,1fr)_8rem_4.5rem_1.75rem]"
 );
 
 const setBalance = (row, on) => all.value.forEach((m) => (m.is_balance_item = on && m === row ? 1 : 0));
@@ -94,18 +118,6 @@ function moveTo(row, stageNo) {
 }
 
 const rowMenu = (row) => [
-	...(isPacking.value
-		? []
-		: [
-				{
-					group: __("Storage"),
-					options: STORAGE_OPTIONS.map((option) => ({
-						label: __(option.label),
-						icon: row.storage === option.value ? "lucide-check" : undefined,
-						onClick: () => (row.storage = option.value),
-					})),
-				},
-		  ]),
 	...(props.stageOptions.length
 		? [
 				{
@@ -156,10 +168,10 @@ function add() {
 </script>
 
 <template>
-	<div v-if="materials.length || !readOnly" class="space-y-2">
-		<p class="text-xs text-ink-gray-5">{{ __("Raw Materials") }}</p>
+	<div v-if="materials.length || incoming.length || !readOnly" class="space-y-2">
+		<p class="text-xs text-ink-gray-5">{{ isPacking ? __("Packing Materials") : __("Raw Materials") }}</p>
 		<div
-			v-if="materials.length"
+			v-if="materials.length || incoming.length"
 			class="divide-y divide-outline-gray-1 rounded-5 border border-outline-gray-2"
 		>
 			<div class="grid h-8 items-center gap-2 px-2 text-xs text-ink-gray-5" :class="columns">
@@ -170,28 +182,67 @@ function add() {
 				<span />
 			</div>
 			<div
+				v-for="row in incoming"
+				:key="`from-${row.from_operation_id}`"
+				class="grid h-11 items-center gap-2 px-2"
+				:class="columns"
+				:title="__('Comes from the previous operation. Do not add it again.')"
+			>
+				<span class="lucide-corner-down-right size-4 text-ink-gray-5" aria-hidden="true" />
+				<TextInput :model-value="itemName(row)" size="sm" class="[&_input]:pr-28" disabled>
+					<template #suffix>
+						<span class="truncate text-xs text-ink-gray-5">
+							{{ __("From {0}", [stageName(row.from_operation_id)]) }}
+						</span>
+					</template>
+				</TextInput>
+				<TextInput
+					:model-value="round(num(row.qty), 3)"
+					type="number"
+					size="sm"
+					class="[&_input]:text-right"
+					:class="{ '[&_input]:pr-12': uomOf(row) }"
+					disabled
+				>
+					<template v-if="uomOf(row)" #suffix>
+						<span class="text-xs text-ink-gray-5">{{ uomOf(row) }}</span>
+					</template>
+				</TextInput>
+				<TextInput
+					v-if="!isPacking"
+					:model-value="percentageOf(row)"
+					type="number"
+					size="sm"
+					class="[&_input]:text-right"
+					disabled
+				/>
+				<span />
+			</div>
+			<div
 				v-for="(row, i) in materials"
 				:key="row.name || i"
 				class="grid h-11 items-center gap-2 px-2"
 				:class="columns"
 			>
 				<span
-					class="size-4 rounded-full border border-outline-gray-3"
-					:class="toneOf(row)"
-					:title="isPacking ? '' : __(row.storage || 'Tank')"
+					v-if="row.is_balance_item"
+					class="lucide-scale size-4 text-ink-gray-6"
+					:title="__('Balance item')"
 				/>
-				<DeskControl v-model="row.item_code" options="Item" :filters="{ is_stock_item: 1 }" />
+				<span v-else class="size-4 rounded-full border border-outline-gray-3" :class="toneOf(row)" />
+				<DeskControl v-model="row.item_code" options="Item" :filters="itemFilters" />
 				<TextInput
 					:model-value="shown(row, 'qty', qtyOf(row))"
 					type="number"
 					size="sm"
 					class="[&_input]:text-right"
-					:class="{
-						'[&_input]:bg-surface-base': !row.is_balance_item,
-						'[&_input]:pr-12': uomOf(row),
-					}"
-					:disabled="!!row.is_balance_item"
-					:title="row.is_balance_item ? __('Balance item') : uomOf(row)"
+					:class="{ '[&_input]:bg-surface-base': !readOnly, '[&_input]:pr-12': uomOf(row) }"
+					:disabled="readOnly"
+					:title="
+						row.is_balance_item
+							? __('Worked out by the formula. Type a quantity to set it yourself.')
+							: uomOf(row)
+					"
 					@update:model-value="edit(row, 'qty', $event, setQty)"
 					@blur="stopEditing"
 				>
@@ -205,8 +256,8 @@ function add() {
 					type="number"
 					size="sm"
 					class="[&_input]:text-right"
-					:class="{ '[&_input]:bg-surface-base': !row.is_balance_item }"
-					:disabled="!!row.is_balance_item || !factorOf(row)"
+					:class="{ '[&_input]:bg-surface-base': !readOnly }"
+					:disabled="readOnly || !factorOf(row)"
 					@update:model-value="edit(row, 'percentage', $event, setPercentage)"
 					@blur="stopEditing"
 				/>
@@ -218,7 +269,7 @@ function add() {
 		<p v-if="balanceRow?.item_code" class="text-xs text-ink-gray-5">
 			{{
 				__(
-					"{0} is the balance item. Its quantity is worked out so the batch makes the finished good weight after each operation's yield.",
+					"{0} is the balance item. Its quantity is worked out so the batch makes the finished good weight after each operation's yield. Type a quantity to set it yourself.",
 					[data.items?.[balanceRow.item_code]?.item_name || balanceRow.item_code]
 				)
 			}}
@@ -227,7 +278,7 @@ function add() {
 			v-if="!readOnly"
 			size="sm"
 			icon-left="lucide-plus"
-			:label="__('Add Raw Material')"
+			:label="isPacking ? __('Add Packing Material') : __('Add Raw Material')"
 			@click="add"
 		/>
 	</div>

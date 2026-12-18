@@ -44,7 +44,146 @@ const TONES = {
 	gray: face("bg-surface-gray-4", "bg-surface-gray-5", "bg-surface-gray-4", "border-outline-gray-5"),
 };
 
-const t = computed(() => TONES[props.tone] ?? TONES.steel);
+const DARK_TONES = {
+	steel: face(
+		"dark:bg-surface-gray-6",
+		"dark:bg-surface-gray-4",
+		"dark:bg-surface-gray-5",
+		"dark:border-outline-gray-2"
+	),
+	dark: face(
+		"dark:bg-surface-gray-4",
+		"dark:bg-surface-gray-2",
+		"dark:bg-surface-gray-3",
+		"dark:border-outline-gray-2"
+	),
+	belt: face(
+		"dark:bg-surface-gray-2",
+		"dark:bg-surface-gray-4",
+		"dark:bg-surface-gray-5",
+		"dark:border-outline-gray-3"
+	),
+	wood: face(
+		"dark:bg-surface-amber-7",
+		"dark:bg-surface-amber-5",
+		"dark:bg-surface-amber-6",
+		"dark:border-outline-amber-3"
+	),
+	carton: face(
+		"dark:bg-surface-amber-8",
+		"dark:bg-surface-amber-6",
+		"dark:bg-surface-amber-7",
+		"dark:border-outline-amber-4"
+	),
+	crate: face(
+		"dark:bg-surface-blue-6",
+		"dark:bg-surface-blue-4",
+		"dark:bg-surface-blue-5",
+		"dark:border-outline-blue-3"
+	),
+	plate: face(
+		"dark:bg-surface-blue-5",
+		"dark:bg-surface-blue-3",
+		"dark:bg-surface-blue-4",
+		"dark:border-outline-blue-3"
+	),
+	glass: face(
+		"dark:bg-surface-gray-7",
+		"dark:bg-surface-gray-6",
+		"dark:bg-surface-gray-7",
+		"dark:border-outline-gray-4"
+	),
+	sack: face(
+		"dark:bg-surface-gray-8",
+		"dark:bg-surface-gray-6",
+		"dark:bg-surface-gray-7",
+		"dark:border-outline-gray-4"
+	),
+	go: face(
+		"dark:bg-surface-green-9",
+		"dark:bg-surface-green-7",
+		"dark:bg-surface-green-8",
+		"dark:border-outline-green-5"
+	),
+	godim: face(
+		"dark:bg-surface-green-4",
+		"dark:bg-surface-green-2",
+		"dark:bg-surface-green-3",
+		"dark:border-outline-green-2"
+	),
+	hold: face(
+		"dark:bg-surface-amber-8",
+		"dark:bg-surface-amber-6",
+		"dark:bg-surface-amber-7",
+		"dark:border-outline-amber-4"
+	),
+	off: face(
+		"dark:bg-surface-gray-5",
+		"dark:bg-surface-gray-3",
+		"dark:bg-surface-gray-4",
+		"dark:border-outline-gray-2"
+	),
+	down: face(
+		"dark:bg-surface-red-8",
+		"dark:bg-surface-red-6",
+		"dark:bg-surface-red-7",
+		"dark:border-outline-red-4"
+	),
+	downdim: face(
+		"dark:bg-surface-red-3",
+		"dark:bg-surface-red-1",
+		"dark:bg-surface-red-2",
+		"dark:border-outline-red-1"
+	),
+	red: face(
+		"dark:bg-surface-red-8",
+		"dark:bg-surface-red-6",
+		"dark:bg-surface-red-7",
+		"dark:border-outline-red-4"
+	),
+	amber: face(
+		"dark:bg-surface-amber-8",
+		"dark:bg-surface-amber-6",
+		"dark:bg-surface-amber-7",
+		"dark:border-outline-amber-4"
+	),
+	cream: face(
+		"dark:bg-surface-amber-9",
+		"dark:bg-surface-amber-7",
+		"dark:bg-surface-amber-8",
+		"dark:border-outline-amber-5"
+	),
+	blue: face(
+		"dark:bg-surface-blue-7",
+		"dark:bg-surface-blue-5",
+		"dark:bg-surface-blue-6",
+		"dark:border-outline-blue-4"
+	),
+	green: face(
+		"dark:bg-surface-green-8",
+		"dark:bg-surface-green-6",
+		"dark:bg-surface-green-7",
+		"dark:border-outline-green-4"
+	),
+	violet: face(
+		"dark:bg-surface-violet-8",
+		"dark:bg-surface-violet-6",
+		"dark:bg-surface-violet-7",
+		"dark:border-outline-violet-5"
+	),
+	gray: face(
+		"dark:bg-surface-gray-7",
+		"dark:bg-surface-gray-5",
+		"dark:bg-surface-gray-6",
+		"dark:border-outline-gray-3"
+	),
+};
+
+const t = computed(() => {
+	const light = TONES[props.tone] ?? TONES.steel;
+	const dark = DARK_TONES[props.tone] ?? DARK_TONES.steel;
+	return face(...["top", "side", "front", "edge"].map((key) => `${light[key]} ${dark[key]}`));
+});
 const facing = useFacing([90, -90, 180, 0], -0.2);
 const px = (n) => `${n}px`;
 </script>

@@ -147,6 +147,14 @@ class TestWorkstationType(ERPNextTestSuite):
 		self.assertIn("_Test WT Own Design", names)
 		self.assertNotIn("_Test WT No Design", names)
 
+	def test_catalog_marks_packing_machines(self):
+		create_workstation_type(workstation_type="_Test WT Filler", machine_model="Filling Line")
+		create_workstation_type(workstation_type="_Test WT Kettle", machine_model="Steam Kettle")
+
+		packing = {row.name: row.is_packing for row in get_machine_catalog()["workstation_types"]}
+		self.assertTrue(packing["_Test WT Filler"])
+		self.assertFalse(packing["_Test WT Kettle"])
+
 	def test_plant_machine_carries_the_type_shapes(self):
 		workstation_type = create_workstation_type(workstation_type="_Test WT Plant Shapes")
 		save_machine_design(
