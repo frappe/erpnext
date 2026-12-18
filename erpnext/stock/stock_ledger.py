@@ -3155,6 +3155,7 @@ def get_previous_sle_of_current_voucher(args, operator="<", exclude_current_vouc
 		)
 		.orderby(sle_doctype.posting_datetime, order=Order.desc)
 		.orderby(sle_doctype.creation, order=Order.desc)
+		.orderby(sle_doctype.name, order=Order.desc)
 		.limit(1)
 		.for_update()
 	)
@@ -3277,7 +3278,7 @@ def get_stock_ledger_entries(
 		from `tabStock Ledger Entry`
 		where is_cancelled = 0
 		{conditions}
-		order by posting_datetime {order}, creation {order}
+		order by posting_datetime {order}, creation {order}, name {order}
 		{limit} {for_update}""".format(
 			select_fields=select_fields,
 			conditions=conditions,
@@ -3476,6 +3477,7 @@ def get_valuation_rate(
 		)
 		.orderby(sle_entry.posting_datetime, order=frappe.qb.desc)
 		.orderby(sle_entry.creation, order=frappe.qb.desc)
+		.orderby(sle_entry.name, order=frappe.qb.desc)
 		.limit(1)
 	)
 	if voucher_no:
