@@ -297,3 +297,44 @@ class TestLedgerScale(ERPNextTestSuite, StockTestMixin):
 			self.assertEqual(
 				frappe.db.get_value("Delivery Note Item", {"parent": note.name}, "incoming_rate"), 20
 			)
+
+	def test_repost_queue_reads_later_entries_in_pages(self):
+		import erpnext.stock.stock_ledger as stock_ledger
+
+		item = make_item(properties={"valuation_method": "FIFO"}).name
+		make_stock_entry(
+			item_code=item, target=WAREHOUSE, qty=10, rate=10, posting_date=add_days(today(), -9)
+		)
+		issues = [
+			make_stock_entry(item_code=item, source=WAREHOUSE, qty=1, posting_date=add_days(today(), days))
+			for days in (-8, -7, -6, -5, -4)
+		]
+
+		largest_page = []
+		get_next_page = stock_ledger.LaterEntryPages.get_next_page
+
+		def record_page(pages):
+			page = get_next_page(pages)
+			largest_page.append(len(page))
+			return page
+
+		with (
+			patch.object(stock_ledger, "REPOST_QUEUE_PAGE_SIZE", 2),
+			patch.object(stock_ledger.LaterEntryPages, "get_next_page", record_page),
+		):
+			make_stock_entry(
+				item_code=item, target=WAREHOUSE, qty=10, rate=20, posting_date=add_days(today(), -10)
+			)
+
+		self.assertEqual(max(largest_page), 2)
+		self.assertEqual(
+			[
+				frappe.db.get_value(
+					"Stock Ledger Entry",
+					{"voucher_no": issue.name, "is_cancelled": 0},
+					"stock_value_difference",
+				)
+				for issue in issues
+			],
+			[-20] * 5,
+		)

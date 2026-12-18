@@ -50,6 +50,7 @@ from erpnext.stock.valuation import FIFOValuation, LIFOValuation, round_off_if_n
 # reposting. The reposting queue itself only holds the identity/sort keys of the
 # entries so that a repost spanning millions of entries does not blow up the worker.
 REPOST_SLE_BATCH_SIZE = 500
+REPOST_QUEUE_PAGE_SIZE = 10000
 
 # How many of the most recent messages to keep when trimming `frappe.local.message_log`
 # during a repost. The failure handler in Repost Item Valuation reads the tail of this
@@ -103,22 +104,84 @@ class RepostQueue:
 		self._counter = count()
 		self.extend(sles or [])
 
-	def extend(self, sles):
+	def extend(self, sles, pages=None):
 		for sle in sles:
 			key = (get_datetime(sle.posting_datetime), get_datetime(sle.creation), next(self._counter))
-			heappush(self._heap, (*key, sle))
+			heappush(self._heap, (*key, sle, pages))
+
+	def add_pages(self, pages):
+		self.extend(pages.get_next_page(), pages)
 
 	def popleft(self):
-		return heappop(self._heap)[-1]
+		*_, sle, pages = heappop(self._heap)
+		if pages and pages.is_last_loaded(sle):
+			self.add_pages(pages)
+
+		return sle
 
 	def first(self):
-		return self._heap[0][-1]
+		return self._heap[0][-2]
 
 	def peek(self, n):
-		return [entry[-1] for entry in nsmallest(n, self._heap)]
+		return [entry[-2] for entry in nsmallest(n, self._heap)]
 
 	def __len__(self):
 		return len(self._heap)
+
+
+class LaterEntryPages:
+	"""Later entries of one item-warehouse, read in pages ordered by the ledger index."""
+
+	def __init__(self, kwargs):
+		self.item_code = kwargs.get("item_code")
+		self.warehouse = kwargs.get("warehouse")
+		self.posting_datetime = get_start_datetime(kwargs)
+		kwargs.setdefault("posting_datetime", self.posting_datetime)
+		self.last = None
+		self.is_exhausted = False
+
+	def get_next_page(self):
+		if self.is_exhausted:
+			return []
+
+		rows = self.get_query().run(as_dict=True)
+		self.is_exhausted = len(rows) < REPOST_QUEUE_PAGE_SIZE
+		self.last = rows[-1] if rows else None
+		return rows
+
+	def is_last_loaded(self, sle):
+		return not self.is_exhausted and sle is self.last
+
+	def get_query(self):
+		sle = frappe.qb.DocType("Stock Ledger Entry")
+		query = (
+			frappe.qb.from_(sle)
+			.select(*REPOST_SLE_QUEUE_FIELDS, sle.posting_datetime.as_("timestamp"))
+			.where(
+				(sle.item_code == self.item_code)
+				& (sle.warehouse == self.warehouse)
+				& (sle.is_cancelled == 0)
+				& (sle.posting_datetime >= self.posting_datetime)
+			)
+			.orderby(sle.posting_datetime)
+			.orderby(sle.creation)
+			.orderby(sle.name)
+			.limit(REPOST_QUEUE_PAGE_SIZE)
+		)
+		if self.last:
+			query = query.where(get_after_entry_condition(sle, self.last))
+
+		return query
+
+
+def get_start_datetime(kwargs):
+	if kwargs.get("posting_datetime"):
+		return kwargs.get("posting_datetime")
+
+	if not kwargs.get("posting_date"):
+		return "1900-01-01 00:00:00"
+
+	return get_combine_datetime(kwargs.get("posting_date"), kwargs.get("posting_time") or "00:00:00")
 
 
 class SerialNoExistsInFutureTransaction(frappe.ValidationError):
@@ -1089,7 +1152,7 @@ class update_entries_after:
 				self.distinct_dependant_item_wh.add((sle.item_code, sle.warehouse))
 
 			self.mark_walk_start(sle)
-			sles.extend(self.get_future_entries_to_repost(sle))
+			sles.add_pages(self.get_future_entries_to_repost(sle))
 
 		return sles
 
@@ -1318,7 +1381,7 @@ class update_entries_after:
 				continue
 
 			self.distinct_dependant_item_wh.add(item_wh_key)
-			self._sles.extend(self.get_future_entries_to_repost(pending))
+			self._sles.add_pages(self.get_future_entries_to_repost(pending))
 			# resume from here if a checkpoint is saved before its first entry is reposted
 			self.item_wh_wise_last_posted_sle[item_wh_key] = pending
 			started = True
@@ -1415,7 +1478,7 @@ class update_entries_after:
 				continue
 
 			self.distinct_dependant_item_wh.add(item_wh_key)
-			self._sles.extend(self.get_future_entries_to_repost(depend_sle))
+			self._sles.add_pages(self.get_future_entries_to_repost(depend_sle))
 
 			if produced_by_manufacture:
 				self.reposted_dependant_item_wh.setdefault(
@@ -1493,9 +1556,7 @@ class update_entries_after:
 		# The queue holds only the identity and sort keys, and is not locked. Rows are
 		# locked REPOST_SLE_BATCH_SIZE at a time in `get_sle_to_repost`, so a repost
 		# spanning millions of entries does not hold a lock on all of them.
-		return get_stock_ledger_entries(
-			kwargs, ">=", "asc", check_serial_no=False, fields=REPOST_SLE_QUEUE_FIELDS
-		)
+		return LaterEntryPages(kwargs)
 
 	def get_incoming_sles_of_entry(self, sle):
 		return (
@@ -1799,9 +1860,6 @@ class update_entries_after:
 		)
 		if self.needs_rate_on_transaction(sle, is_value_changed):
 			self.update_outgoing_rate_on_transaction(sle)
-
-		if not is_value_changed:
-			return
 
 		if not cint(erpnext.is_perpetual_inventory_enabled(sle.company)):
 			return
