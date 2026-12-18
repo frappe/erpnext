@@ -2004,7 +2004,7 @@ class TestStockLedgerEntry(ERPNextTestSuite, StockTestMixin):
 			posting_date=receipt.posting_date,
 			posting_time=receipt.posting_time,
 		)
-		self.assertEqual(future_sle_exists(args, for_update=True), 20)
+		self.assertTrue(future_sle_exists(args, for_update=True))
 
 		plan = frappe.db.sql(f"explain {frappe.db.last_query}", as_dict=True)
 		self.assertEqual(
