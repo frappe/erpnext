@@ -22,15 +22,11 @@ frappe.listview_settings["Purchase Receipt"] = {
 				"per_returned,=,100|docstatus,=,1",
 			];
 		} else if (flt(doc.grand_total || doc.base_grand_total) !== 0 && flt(doc.per_billed, 2) == 0) {
-			return [__("To Bill", null, "Purchase Receipt"), "orange", "per_billed,<,100|docstatus,=,1"];
+			return [__("To Bill", null, "Purchase Receipt"), "orange", "status,=,To Bill"];
 		} else if (flt(doc.per_billed, 2) > 0 && flt(doc.per_billed, 2) < 100) {
-			return [
-				__("Partly Billed", null, "Purchase Receipt"),
-				"yellow",
-				"per_billed,<,100|docstatus,=,1",
-			];
+			return [__("Partly Billed", null, "Purchase Receipt"), "yellow", "status,=,Partly Billed"];
 		} else if (flt(doc.grand_total) === 0 || flt(doc.per_billed, 2) >= 100) {
-			return [__("Completed", null, "Purchase Receipt"), "green", "per_billed,>=,100|docstatus,=,1"];
+			return [__("Completed", null, "Purchase Receipt"), "green", "status,=,Completed"];
 		}
 	},
 
