@@ -1730,6 +1730,44 @@ class TestPurchaseReceipt(ERPNextTestSuite):
 		pr.reload()
 		self.assertEqual(pr.per_billed, 60)
 
+	@ERPNextTestSuite.change_settings("Accounts Settings", {"over_billing_allowance": 0})
+	@ERPNextTestSuite.change_settings(
+		"Buying Settings",
+		{
+			"maintain_same_rate": 0,
+			"set_landed_cost_based_on_purchase_invoice_rate": 0,
+			"bill_for_rejected_quantity_in_purchase_invoice": 0,
+		},
+	)
+	def test_billing_repair_patch_leaves_out_receipt_neutral_debit_notes(self):
+		from erpnext.accounts.doctype.purchase_invoice.mapper import make_debit_note
+		from erpnext.patches.v16_0 import (
+			recalculate_purchase_receipt_billing_without_receipt_neutral_debit_notes as repair_patch,
+		)
+
+		pr = make_purchase_receipt(qty=10, rate=100)
+		pi = make_purchase_invoice(pr.name)
+		pi.submit()
+
+		debit_note = make_debit_note(pi.name)
+		debit_note.items[0].qty = -2
+		debit_note.update_billed_amount_in_purchase_receipt = 0
+		debit_note.submit()
+
+		# the old rule counted the debit note, so it let 2 more units through
+		with self.change_settings("Accounts Settings", {"over_billing_allowance": 20}):
+			pi = make_purchase_invoice(pr.name)
+			pi.items[0].qty = 2
+			pi.submit()
+
+		frappe.db.set_value("Purchase Receipt Item", pr.items[0].name, "billed_amt", 1000)
+
+		repair_patch.execute()
+
+		pr.reload()
+		self.assertEqual(pr.items[0].billed_amt, 1200)
+		self.assertEqual(pr.per_billed, 100)
+
 	@ERPNextTestSuite.change_settings(
 		"Buying Settings", {"maintain_same_rate": 0, "set_landed_cost_based_on_purchase_invoice_rate": 1}
 	)
