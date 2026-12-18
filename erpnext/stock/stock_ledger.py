@@ -3562,11 +3562,20 @@ def update_qty_in_future_sle(args, allow_negative_stock=False):
 	if args.voucher_type == "Stock Reconciliation":
 		qty_shift = get_stock_reco_qty_shift(args)
 
-	shift = FutureQtyShift(args, qty_shift)
+	shift = get_qty_shift(args, qty_shift)
 	shift.run(get_future_qty_update_query(args, qty_shift))
 
 	validate_negative_qty_in_future_sle(args, allow_negative_stock, negative_sle=shift.first_negative)
 	return shift
+
+
+def get_qty_shift(args, qty_shift):
+	from erpnext.stock.period_balance.qty_shift import PeriodQtyShift, is_period_shift_used
+
+	if is_period_shift_used(args):
+		return PeriodQtyShift(args, qty_shift)
+
+	return FutureQtyShift(args, qty_shift)
 
 
 def get_future_qty_update_query(args, qty_shift):
@@ -3608,6 +3617,8 @@ class FutureQtyShift:
 		self.creation = args.get("creation") if not args.get("is_cancelled") else None
 		self.first_negative = []
 		self.batches = None
+		self.from_datetime = self.posting_datetime
+		self.to_datetime = None
 		self.reco = None
 		self.has_later_entries = False
 
@@ -3643,7 +3654,7 @@ class FutureQtyShift:
 				(sle.item_code == self.args.get("item_code"))
 				& (sle.warehouse == self.args.get("warehouse"))
 				& (sle.is_cancelled == 0)
-				& (sle.posting_datetime >= self.posting_datetime)
+				& (sle.posting_datetime >= self.from_datetime)
 			)
 			.orderby(sle.posting_datetime)
 			.orderby(sle.creation)
@@ -3653,6 +3664,8 @@ class FutureQtyShift:
 		)
 		if last:
 			query = query.where(get_after_entry_condition(sle, last))
+		if self.to_datetime:
+			query = query.where(sle.posting_datetime < self.to_datetime)
 
 		if frappe.db.db_type == "mariadb":
 			query = query.force_index("item_code_warehouse_posting_datetime_creation_index")
@@ -3891,6 +3904,11 @@ def get_next_stock_reco(kwargs):
 
 	if frappe.db.db_type == "mariadb":
 		query = query.force_index("item_code_warehouse_posting_datetime_creation_index").for_update()
+
+	from erpnext.stock.period_balance.qty_shift import get_next_stock_reco_from_periods, is_period_lookup_used
+
+	if is_period_lookup_used(kwargs.get("item_code")):
+		return get_next_stock_reco_from_periods(query, sle, kwargs)
 
 	next_reco = query.run(as_dict=True)
 	if next_reco and is_batch_reco(next_reco[0]):
