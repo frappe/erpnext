@@ -2589,10 +2589,6 @@ def set_mandatory_dimension_default_for_other_company(test_case):
 	dimension = get_department_dimension()
 	test_case.addCleanup(restore_department_dimension, dimension.disabled)
 	dimension.disabled = 0
-	# A rolled back cleanup can leave the row committed by the dimension's custom field DDL
-	dimension.dimension_defaults = [
-		row for row in dimension.dimension_defaults if row.company != "_Test Company 1"
-	]
 	dimension.append(
 		"dimension_defaults",
 		{
@@ -2607,9 +2603,10 @@ def set_mandatory_dimension_default_for_other_company(test_case):
 
 
 def get_department_dimension():
-	if frappe.db.exists("Accounting Dimension", "Department"):
-		return frappe.get_doc("Accounting Dimension", "Department")
-	return frappe.get_doc({"doctype": "Accounting Dimension", "document_type": "Department"})
+	if not frappe.db.exists("Accounting Dimension", "Department"):
+		# Its custom field DDL commits, so create it before the test default is added
+		frappe.get_doc({"doctype": "Accounting Dimension", "document_type": "Department"}).insert()
+	return frappe.get_doc("Accounting Dimension", "Department")
 
 
 def restore_department_dimension(disabled):
