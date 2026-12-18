@@ -4861,6 +4861,7 @@ class TestPurchaseInvoice(FrappeTestCase, StockTestMixin):
 		extra_invoice.items[0].qty = 20
 		self.assertRaisesRegex(frappe.ValidationError, "Cannot overbill", extra_invoice.submit)
 
+<<<<<<< HEAD
 	@change_settings("Accounts Settings", {"over_billing_allowance": 0})
 	@change_settings(
 		"Buying Settings",
@@ -4887,6 +4888,37 @@ class TestPurchaseInvoice(FrappeTestCase, StockTestMixin):
 		self.assertRaisesRegex(frappe.ValidationError, "Cannot overbill", extra_invoice.submit)
 
 	@change_settings("Accounts Settings", {"over_billing_allowance": 0})
+=======
+	@ERPNextTestSuite.change_settings("Accounts Settings", {"over_billing_allowance": 0})
+	@ERPNextTestSuite.change_settings(
+		"Buying Settings", {"maintain_same_rate": 0, "bill_for_rejected_quantity_in_purchase_invoice": 0}
+	)
+	def test_non_updating_debit_note_capped_by_purchase_return(self):
+		pr = make_purchase_receipt(qty=10, rate=100)
+		purchase_return = make_purchase_receipt(qty=-2, rate=100, is_return=1, return_against=pr.name)
+		debit_note = create_purchase_invoice_from_receipt(purchase_return.name)
+		debit_note.update_billed_amount_in_purchase_receipt = 0
+
+		debit_note.items[0].qty = -3
+		self.assert_overbilled_in_both_billing_modes(debit_note)
+
+		debit_note.items[0].qty = -2
+		debit_note.submit()
+
+		debit_note.items[0].qty = -1
+		self.assert_overbilled_in_both_billing_modes(debit_note)
+
+	def assert_overbilled_in_both_billing_modes(self, invoice):
+		for qty_billing in (0, 1):
+			with self.change_settings(
+				"Buying Settings", {"set_landed_cost_based_on_purchase_invoice_rate": qty_billing}
+			):
+				self.assertRaisesRegex(
+					frappe.ValidationError, "Cannot overbill", frappe.copy_doc(invoice).submit
+				)
+
+	@ERPNextTestSuite.change_settings("Accounts Settings", {"over_billing_allowance": 0})
+>>>>>>> 5331aa7 (test(buying): debit note made from a Purchase Return is capped by it)
 	def test_non_stock_item_over_billing_against_po_is_blocked(self):
 		service_item = create_item(
 			"_Test Service Item Non Stock PI",
