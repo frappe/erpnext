@@ -446,3 +446,54 @@ class TestLedgerScale(ERPNextTestSuite, StockTestMixin):
 		RepostAffectedVoucher.clear_old_logs()
 
 		self.assertFalse(frappe.db.exists("Repost Affected Voucher", {"repost_item_valuation": riv.name}))
+
+	def test_repost_walk_waits_for_another_walk_of_the_item_warehouse(self):
+		import threading
+
+		import erpnext.stock.stock_ledger as stock_ledger
+
+		if frappe.db.db_type != "mariadb":
+			return
+
+		item = make_item().name
+		make_stock_entry(item_code=item, target=WAREHOUSE, qty=1, rate=10, posting_date=add_days(today(), -2))
+		locked, release = threading.Event(), threading.Event()
+		thread = threading.Thread(
+			target=hold_walk_lock,
+			args=(
+				frappe.local.site,
+				frappe.local.sites_path,
+				f"stock_walk::{item}::{WAREHOUSE}",
+				locked,
+				release,
+			),
+		)
+		thread.start()
+		self.assertTrue(locked.wait(30))
+
+		try:
+			with patch.object(stock_ledger, "REPOST_WALK_LOCK_TIMEOUT", 1):
+				self.assertRaises(
+					frappe.QueryTimeoutError,
+					stock_ledger.update_entries_after,
+					{
+						"item_code": item,
+						"warehouse": WAREHOUSE,
+						"posting_date": add_days(today(), -3),
+						"posting_time": "00:00:00",
+					},
+				)
+		finally:
+			release.set()
+			thread.join()
+
+
+def hold_walk_lock(site, sites_path, key, locked, release):
+	frappe.init(site, sites_path=sites_path)
+	frappe.connect()
+	try:
+		with frappe.db.advisory_lock(key):
+			locked.set()
+			release.wait(30)
+	finally:
+		frappe.destroy()
