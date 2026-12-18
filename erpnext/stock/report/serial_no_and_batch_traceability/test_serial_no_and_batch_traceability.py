@@ -1474,3 +1474,54 @@ class TestSerialNoAndBatchTraceability(ERPNextTestSuite):
 		references = {row.get("reference_name") for row in rows}
 		self.assertIn(receipt.name, references)
 		self.assertNotIn(other.name, references)
+
+	@ERPNextTestSuite.change_settings("Stock Settings", {"auto_map_raw_materials_to_finished_goods": 1})
+	def test_qty_shared_by_finished_goods_is_estimated(self):
+		rm_item, batch_rm_item, fg_item = (
+			self.make_rm_item(),
+			self.make_rm_item(batch=True),
+			self.make_fg_item(),
+		)
+		self.receive(rm_item)
+		self.receive(batch_rm_item)
+		repack = self.make_repack([(rm_item, 3, None), (batch_rm_item, 3, None)], [(fg_item, 3, None)])
+
+		rows = self.run_report(
+			item_code=fg_item,
+			serial_nos=[get_fg_values(repack.name)[0].value],
+			traceability_direction="Backward",
+		)
+
+		# the serial raw material is mapped to its finished good, the batch is shared by all three
+		self.assertEqual(
+			sorted((row["item_code"], bool(row["is_estimated"])) for row in rows if row.get("indent") == 1),
+			sorted([(rm_item, False), (batch_rm_item, True)]),
+		)
+
+	def test_estimate_carries_down_to_earlier_materials(self):
+		raw, middle, finished_good = (self.make_batch_item(prefix) for prefix in ("TRER", "TREM", "TREF"))
+		raw_batch = self.get_batch(
+			make_stock_entry(item_code=raw, to_warehouse="Stores - _TC", qty=2, rate=100), 0
+		)
+		middle_batch = self.get_batch(self.make_batch_repack((raw, raw_batch, 2), (middle, None, 2), 2), 1)
+		make_stock_entry(
+			item_code=middle,
+			from_warehouse="Finished Goods - _TC",
+			to_warehouse="Stores - _TC",
+			qty=2,
+			batch_no=middle_batch,
+			use_serial_batch_fields=1,
+		)
+		repack = self.make_repack([(middle, 2, None)], [(finished_good, 1, None), (finished_good, 1, None)])
+		repack.reload()
+
+		rows = self.get_traced_rows(finished_good, self.get_batch(repack, 1), "Backward")
+		self.assertEqual(
+			[(row["item_code"], row["indent"], bool(row["is_estimated"])) for row in rows],
+			[(finished_good, 0, False), (middle, 1, True), (raw, 2, True)],
+		)
+
+		rows = self.get_traced_rows(middle, middle_batch, "Backward")
+		self.assertEqual(
+			[(row["item_code"], bool(row["is_estimated"])) for row in rows], [(middle, False), (raw, False)]
+		)
