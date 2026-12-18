@@ -401,6 +401,9 @@ scheduler_events = {
 			"erpnext.manufacturing.doctype.bom_update_log.bom_update_log.resume_bom_cost_update_jobs",
 			"erpnext.stock.doctype.repost_item_valuation.repost_item_valuation.run_parallel_reposting",
 		],
+		"0/5 * * * *": [
+			"erpnext.stock.bin_repost_queue.create_queued_reposts",
+		],
 		# Daily but offset by 45 minutes
 		"45 0 * * *": [],
 	},
