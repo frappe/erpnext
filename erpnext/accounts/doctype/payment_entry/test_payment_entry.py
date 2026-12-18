@@ -3,6 +3,7 @@
 
 
 from itertools import product
+from unittest.mock import patch
 
 import frappe
 from frappe import qb
@@ -239,6 +240,22 @@ class TestPaymentEntry(ERPNextTestSuite):
 		)
 
 		self.assertIn(pi.name, [row.voucher_no for row in references])
+
+	def test_payment_entry_from_si_without_an_exchange_rate(self):
+		si = create_sales_invoice(
+			customer="_Test Customer USD",
+			debit_to="_Test Receivable USD - _TC",
+			currency="USD",
+			conversion_rate=50,
+		)
+		with patch("erpnext.accounts.doctype.payment_entry.payment_entry.get_exchange_rate", return_value=0):
+			pe = get_payment_entry("Sales Invoice", si.name, bank_account="_Test Bank USD - _TC")
+
+		self.assertEqual(pe.source_exchange_rate, 0)
+		self.assertEqual(pe.unallocated_amount, 0)
+		pe.reference_no = "1"
+		pe.reference_date = nowdate()
+		self.assertRaises(frappe.ValidationError, pe.insert)
 
 	def test_payment_entry_against_si_usd_to_usd(self):
 		si = create_sales_invoice(
