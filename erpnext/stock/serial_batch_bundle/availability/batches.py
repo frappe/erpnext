@@ -10,6 +10,7 @@ from erpnext.stock.serial_batch_bundle.availability.reservations import (
 	get_cross_warehouse_sre_details,
 	get_reserved_batches_for_pos,
 	get_reserved_batches_for_sre,
+	get_reserved_voucher_details,
 )
 
 
@@ -60,9 +61,14 @@ def get_auto_batch_nos(kwargs):
 	if not kwargs.for_stock_levels:
 		pos_invoice_batches = get_reserved_batches_for_pos(kwargs)
 
-	sre_reserved_batches = frappe._dict()
+	sre_reserved_batches, own_order_batches = frappe._dict(), frappe._dict()
 	if not kwargs.ignore_reserved_stock:
 		sre_reserved_batches = get_reserved_batches_for_sre(kwargs)
+		# a sale against its own Sales Order row may deliver what that row reserved
+		if own_order_rows := get_own_order_rows(kwargs):
+			own_order_batches = get_reserved_batches_for_sre(kwargs, order_rows=own_order_rows)
+			for key, data in own_order_batches.items():
+				sre_reserved_batches[key].qty -= data.qty
 
 	if kwargs.against_sales_order and only_consider_batches:
 		kwargs.batch_no = kwargs.warehouse = None
@@ -88,6 +94,11 @@ def get_auto_batch_nos(kwargs):
 	if kwargs.based_on == "Expiry":
 		available_batches = sorted(available_batches, key=lambda x: x.expiry_date or getdate("9999-12-31"))
 
+	if own_order_batches:
+		available_batches = sorted(
+			available_batches, key=lambda d: (d.batch_no, d.warehouse) not in own_order_batches
+		)
+
 	# stock levels read the ledger as of the posting date, without the later entries
 	if (
 		not kwargs.get("do_not_check_future_batches")
@@ -107,6 +118,20 @@ def get_auto_batch_nos(kwargs):
 		return available_batches
 
 	return get_qty_based_available_batches(available_batches, qty)
+
+
+def get_own_order_rows(kwargs):
+	if not kwargs.get("pick_reserved_items") or kwargs.get("sabb_voucher_type") not in (
+		"Delivery Note",
+		"Sales Invoice",
+		"POS Invoice",
+	):
+		return []
+
+	if kwargs.get("sales_order_item"):
+		return [kwargs.sales_order_item]
+
+	return [d for d in get_reserved_voucher_details(kwargs) if d]
 
 
 def remove_reservation_conflict_batches(available_batches, kwargs):
