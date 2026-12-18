@@ -100,7 +100,9 @@ class TestProcessDeferredAccounting(ERPNextTestSuite):
 			si.items[0].service_end_date = "2026-10-31"
 			si.items[0].deferred_revenue_account = deferred_account
 			si.save()
-			return si.submit()
+			si.submit()
+			si.reload()
+			return si
 
 		failing, healthy = make_invoice(), make_invoice()
 		post_gl_entries = deferred_revenue.make_gl_entries
