@@ -1676,23 +1676,13 @@ def get_item_and_warehouses(item_code, warehouse):
 	from frappe.utils.nestedset import get_descendants_of
 
 	items = []
-<<<<<<< HEAD
-	stock_uom = frappe.get_cached_value("Item", item_code, "stock_uom")
-=======
 	stock_uom, has_serial_no, has_batch_no = frappe.get_cached_value(
 		"Item", item_code, ["stock_uom", "has_serial_no", "has_batch_no"]
 	)
->>>>>>> 78ade69 (fix(stock): keep serial/batch mode consistent on fetched stock reconciliation items)
 	if frappe.get_cached_value("Warehouse", warehouse, "is_group"):
 		childrens = get_descendants_of("Warehouse", warehouse, ignore_permissions=True, order_by="lft")
 		for ch_warehouse in childrens:
 			items.append(
-<<<<<<< HEAD
-				frappe._dict({"item_code": item_code, "warehouse": ch_warehouse, "stock_uom": stock_uom})
-			)
-	else:
-		items = [frappe._dict({"item_code": item_code, "warehouse": warehouse, "stock_uom": stock_uom})]
-=======
 				frappe._dict(
 					{
 						"item_code": item_code,
@@ -1715,7 +1705,6 @@ def get_item_and_warehouses(item_code, warehouse):
 				}
 			)
 		]
->>>>>>> 78ade69 (fix(stock): keep serial/batch mode consistent on fetched stock reconciliation items)
 
 	return items
 
