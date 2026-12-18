@@ -328,7 +328,11 @@ class QualityInspection(Document):
 					item_matches = (has_finished_good & (ref.finished_good == self.item_code)) | (
 						~has_finished_good & (ref.production_item == self.item_code)
 					)
-					condition = (ref.name == self.reference_name) & item_matches
+					condition = (
+						(ref.name == self.reference_name)
+						& item_matches
+						& IfNull(ref.quality_inspection, "").isin(["", self.name])
+					)
 				else:
 					# Clear only if the Job Card still points to this inspection.
 					condition = (ref.name == self.reference_name) & (ref.quality_inspection == self.name)

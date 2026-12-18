@@ -868,13 +868,16 @@ class TestQualityInspection(ERPNextTestSuite):
 		)
 		self.assertEqual(frappe.db.get_value("Job Card", jc, "quality_inspection"), qa.name)
 
-		# Superseded QI cancellation must not clear the newer QI link on the Job Card.
+		# A second QI must not overwrite an existing linked QI on the Job Card.
 		qa2 = create_quality_inspection(
 			item_code=sfg_item,
 			reference_type="Job Card",
 			reference_name=jc,
 		)
-		self.assertEqual(frappe.db.get_value("Job Card", jc, "quality_inspection"), qa2.name)
+		self.assertEqual(frappe.db.get_value("Job Card", jc, "quality_inspection"), qa.name)
+
+		# If the Job Card is manually switched to qa2, cancelling qa must not clear qa2.
+		frappe.db.set_value("Job Card", jc, "quality_inspection", qa2.name)
 		qa.cancel()
 		self.assertEqual(frappe.db.get_value("Job Card", jc, "quality_inspection"), qa2.name)
 
