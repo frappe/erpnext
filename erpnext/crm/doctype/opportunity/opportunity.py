@@ -164,6 +164,11 @@ class Opportunity(TransactionBase, CRMNote):
 	def after_delete(self):
 		self.update_lead_status()
 
+	def get_source_leads(self) -> list[str]:
+		if self.opportunity_from == "Lead" and self.party_name:
+			return [self.party_name]
+		return []
+
 	def update_lead_status(self):
 		if self.opportunity_from == "Lead" and frappe.db.exists("Lead", self.party_name):
 			frappe.get_doc("Lead", self.party_name).set_status(update=True)
