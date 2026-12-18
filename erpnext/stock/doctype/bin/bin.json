@@ -30,7 +30,11 @@
   "company",
   "column_break_0slj",
   "valuation_rate",
-  "stock_value"
+  "stock_value",
+  "stock_queue",
+  "last_posting_datetime",
+  "repost_from",
+  "repost_requested_on"
  ],
  "fields": [
   {
@@ -163,6 +167,39 @@
    "read_only": 1
   },
   {
+   "fieldname": "stock_queue",
+   "fieldtype": "Long Text",
+   "hidden": 1,
+   "label": "Stock Queue",
+   "no_copy": 1,
+   "read_only": 1
+  },
+  {
+   "fieldname": "last_posting_datetime",
+   "fieldtype": "Datetime",
+   "hidden": 1,
+   "label": "Last Posting Datetime",
+   "no_copy": 1,
+   "read_only": 1
+  },
+  {
+   "fieldname": "repost_from",
+   "fieldtype": "Datetime",
+   "hidden": 1,
+   "label": "Repost From",
+   "no_copy": 1,
+   "read_only": 1,
+   "search_index": 1
+  },
+  {
+   "fieldname": "repost_requested_on",
+   "fieldtype": "Datetime",
+   "hidden": 1,
+   "label": "Repost Requested On",
+   "no_copy": 1,
+   "read_only": 1
+  },
+  {
    "fieldname": "reserved_qty_for_production_plan",
    "fieldtype": "Float",
    "label": "Reserved Qty for Production Plan",
@@ -224,7 +261,7 @@
  "idx": 1,
  "in_create": 1,
  "links": [],
- "modified": "2026-02-05 17:34:44.541175",
+ "modified": "2026-12-18 04:31:19.285709",
  "modified_by": "Administrator",
  "module": "Stock",
  "name": "Bin",

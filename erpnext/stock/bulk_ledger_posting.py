@@ -98,13 +98,15 @@ def has_reserved_stock(sl_entries):
 	)
 
 
-def insert_ledger_entries_in_bulk(sl_entries, allow_negative_stock=False, defer_dimension_checks=False):
+def insert_ledger_entries_in_bulk(
+	sl_entries, allow_negative_stock=False, defer_dimension_checks=False, bin_state=None
+):
 	created_at = now_datetime()
 	sle_docs = [
 		make_entry_doc(sle, created_at + datetime.timedelta(microseconds=index), allow_negative_stock)
 		for index, sle in enumerate(sl_entries)
 	]
-	valuation = value_entries(sle_docs, allow_negative_stock)
+	valuation = value_entries(sle_docs, allow_negative_stock, bin_state)
 
 	insert_entries(sle_docs)
 	for sle_doc in sle_docs:
@@ -134,7 +136,7 @@ def make_entry_doc(sle, creation, allow_negative_stock):
 	return doc
 
 
-def value_entries(sle_docs, allow_negative_stock):
+def value_entries(sle_docs, allow_negative_stock, bin_state=None):
 	first = sle_docs[0]
 	valuation = VoucherValuation(
 		{
@@ -148,7 +150,7 @@ def value_entries(sle_docs, allow_negative_stock):
 	)
 	for sle_doc in sle_docs:
 		row = get_entry_row(sle_doc)
-		seed_previous_entry(valuation, row)
+		seed_previous_entry(valuation, row, bin_state)
 		valuation.process_sle(row)
 		if valuation.exceptions:
 			valuation.raise_exceptions()
@@ -168,12 +170,13 @@ def get_entry_row(sle_doc):
 	return row
 
 
-def seed_previous_entry(valuation, row):
+def seed_previous_entry(valuation, row, bin_state=None):
 	key = (row.item_code, row.warehouse)
 	if key in valuation.prev_sle_dict:
 		return
 
-	previous = get_previous_sle_of_current_voucher(frappe._dict(row, sle_id=row.name))
+	args = frappe._dict(row, sle_id=row.name)
+	previous = bin_state.get_previous_entry(args) if bin_state else get_previous_sle_of_current_voucher(args)
 	if previous:
 		valuation.prev_sle_dict[key] = previous
 

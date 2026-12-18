@@ -822,6 +822,7 @@ def mark_covered_transaction_reposts(source, coverage, affected, started_at=None
 def on_doctype_update():
 	frappe.db.add_index("Repost Item Valuation", ["warehouse", "item_code"], "item_warehouse")
 	frappe.db.add_index("Repost Item Valuation", ["voucher_no", "voucher_type", "status"], "voucher_status")
+	frappe.db.add_index("Repost Item Valuation", ["based_on", "status"], "based_on_status")
 
 	if frappe.db.db_type == "postgres":
 		frappe.db.add_index(

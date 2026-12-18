@@ -206,7 +206,10 @@ class StockLedgerService:
 		from erpnext.stock.services.serial_batch_validation_service import SerialBatchValidationService
 		from erpnext.stock.stock_ledger import make_sl_entries
 
-		make_sl_entries(sl_entries, allow_negative_stock, via_landed_cost_voucher)
+		posted_from_bin_state = make_sl_entries(sl_entries, allow_negative_stock, via_landed_cost_voucher)
+		self.doc.flags.posted_from_bin_state = bool(posted_from_bin_state) and self.doc.flags.get(
+			"posted_from_bin_state", True
+		)
 		update_batch_qty(
 			self.doc.doctype,
 			self.doc.name,
@@ -215,6 +218,12 @@ class StockLedgerService:
 		)
 
 		SerialBatchValidationService(self.doc).validate_reserved_batches()
+
+	@staticmethod
+	def is_marked_on_bins(via_landed_cost_voucher):
+		from erpnext.stock.bin_state import is_bin_repost_queue_used
+
+		return not via_landed_cost_voucher and is_bin_repost_queue_used()
 
 	def repost_future_sle_and_gle(self, force=False, via_landed_cost_voucher=False):
 		from erpnext.controllers.stock_controller import (
@@ -245,7 +254,17 @@ class StockLedgerService:
 				return
 			force = True
 
-		if force or future_sle_exists(args, for_update=True) or repost_required_for_queue(self.doc):
+		has_future_entries = (
+			not force
+			and not self.doc.flags.posted_from_bin_state
+			and future_sle_exists(args, for_update=True)
+		)
+		if (has_future_entries or self.doc.docstatus == 2) and self.is_marked_on_bins(
+			via_landed_cost_voucher
+		):
+			return
+
+		if force or has_future_entries or repost_required_for_queue(self.doc):
 			item_based_reposting = frappe.get_single_value("Stock Reposting Settings", "item_based_reposting")
 			if item_based_reposting:
 				repost_entries = create_item_wise_repost_entries(
