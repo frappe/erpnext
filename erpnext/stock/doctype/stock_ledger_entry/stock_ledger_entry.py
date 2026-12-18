@@ -9,7 +9,7 @@ from frappe import _
 from frappe.core.doctype.role.role import get_users
 from frappe.model.document import Document
 from frappe.model.naming import make_autoname
-from frappe.query_builder.functions import Max, Min, Sum
+from frappe.query_builder.functions import Min, Sum
 from frappe.utils import add_days, cint, flt, formatdate, get_datetime, get_user_display_id, getdate
 
 from erpnext.accounts.utils import get_fiscal_year
@@ -409,18 +409,7 @@ class StockLedgerEntry(Document):
 		if authorized_role:
 			authorized_users = get_users(authorized_role)
 			if authorized_users and frappe.session.user not in authorized_users:
-				sle = frappe.qb.DocType("Stock Ledger Entry")
-				last_transaction_time = (
-					frappe.qb.from_(sle)
-					.select(Max(sle.posting_datetime))
-					.where(
-						(sle.docstatus == 1)
-						& (sle.is_cancelled == 0)
-						& (sle.item_code == self.item_code)
-						& (sle.warehouse == self.warehouse)
-					)
-					.run()
-				)[0][0]
+				last_transaction_time = self.get_last_transaction_datetime()
 
 				cur_doc_posting_datetime = "{} {}".format(
 					self.posting_date,
@@ -443,6 +432,26 @@ class StockLedgerEntry(Document):
 					msg += "<br><br>" + _("Please contact any of the following users for this transaction.")
 					msg += "<br>" + "<br>".join(get_user_display_id(user) for user in authorized_users)
 					frappe.throw(msg, BackDatedStockTransaction, title=_("Backdated Stock Entry"))
+
+	def get_last_transaction_datetime(self):
+		sle = frappe.qb.DocType("Stock Ledger Entry")
+		query = (
+			frappe.qb.from_(sle)
+			.select(sle.posting_datetime)
+			.where(
+				(sle.item_code == self.item_code)
+				& (sle.warehouse == self.warehouse)
+				& (sle.docstatus == 1)
+				& (sle.is_cancelled == 0)
+			)
+			.orderby(sle.posting_datetime, order=frappe.qb.desc)
+			.limit(1)
+		)
+		if frappe.db.db_type == "mariadb":
+			query = query.force_index("item_code_warehouse_posting_datetime_creation_index")
+
+		result = query.run()
+		return result[0][0] if result else None
 
 	def on_cancel(self):
 		msg = _("Individual Stock Ledger Entry cannot be cancelled.")
