@@ -1715,6 +1715,7 @@ class TestPurchaseReceipt(ERPNextTestSuite):
 		pr.reload()
 		self.assertEqual(pr.per_billed, 100)
 
+		pi.reload()
 		pi.cancel()
 		pr.reload()
 		self.assertEqual(pr.per_billed, 60)
