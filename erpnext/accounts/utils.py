@@ -572,7 +572,22 @@ def reconcile_against_document(
 
 				reposting_rows.append(referenced_row)
 
+		linked_payment_request_rows = []
+		if voucher_type == "Payment Entry":
+			from erpnext.accounts.doctype.payment_entry.payment_entry import (
+				link_open_payment_requests_to_reconciled_rows,
+			)
+
+			linked_payment_request_rows = link_open_payment_requests_to_reconciled_rows(reposting_rows)
+
 		doc.save(ignore_permissions=True)
+
+		if linked_payment_request_rows:
+			from erpnext.accounts.doctype.payment_request.payment_request import (
+				update_payment_requests_as_per_pe_references,
+			)
+
+			update_payment_requests_as_per_pe_references(linked_payment_request_rows)
 
 		if voucher_type == "Payment Entry" and doc.book_advance_payments_in_separate_party_account:
 			for row in reposting_rows:

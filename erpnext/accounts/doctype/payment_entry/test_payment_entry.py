@@ -778,6 +778,8 @@ class TestPaymentEntry(ERPNextTestSuite):
 		self.assertEqual(frappe.db.get_value("Sales Invoice", si.name, "outstanding_amount"), 0)
 
 	def test_payment_schedule_records_only_applied_discounts(self):
+		from erpnext.accounts.doctype.payment_request.test_payment_request import get_company_bank_account
+
 		create_payment_terms_template_with_discount()
 		create_payment_term("Remaining Balance")
 		set_default_account("_Test Company", PAYMENT_DISCOUNT, "Write Off - _TC")
@@ -869,7 +871,12 @@ class TestPaymentEntry(ERPNextTestSuite):
 		invoice.payment_terms_template = "Test Discount Template"
 		invoice.submit()
 		request = make_payment_request(
-			dt=invoice.doctype, dn=invoice.name, submit_doc=True, return_doc=True, mute_email=True
+			dt=invoice.doctype,
+			dn=invoice.name,
+			bank_account=get_company_bank_account(),
+			submit_doc=True,
+			return_doc=True,
+			mute_email=True,
 		)
 		payment = get_payment_entry(invoice.doctype, invoice.name, bank_account="_Test Cash - _TC")
 		payment.references[0].allocated_amount = 1
@@ -2767,9 +2774,16 @@ class TestPaymentEntry(ERPNextTestSuite):
 				self.assertEqual(invoice.reload().outstanding_amount, 83335)
 
 	def test_total_allocation_across_reference_rows(self):
+		from erpnext.accounts.doctype.payment_request.test_payment_request import get_company_bank_account
+
 		invoice = create_sales_invoice(qty=1, rate=100)
 		payment_request = make_payment_request(
-			dt=invoice.doctype, dn=invoice.name, submit_doc=True, return_doc=True, mute_email=True
+			dt=invoice.doctype,
+			dn=invoice.name,
+			bank_account=get_company_bank_account(),
+			submit_doc=True,
+			return_doc=True,
+			mute_email=True,
 		)
 		payment = get_payment_entry(invoice.doctype, invoice.name)
 		self.assertEqual(payment.references[0].payment_request, payment_request.name)

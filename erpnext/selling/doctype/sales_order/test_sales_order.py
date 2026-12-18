@@ -3847,14 +3847,10 @@ class TestSalesOrder(ERPNextTestSuite):
 				self.assertEqual(so.items[0].rate, scenario.get("expected_rate"))
 				self.assertEqual(so.packed_items[0].rate, scenario.get("expected_rate"))
 
-	@patch(
-		# this also shadows one (1) call to _get_payment_gateway_controller
-		"erpnext.accounts.doctype.payment_request.payment_request.PaymentRequest.get_payment_url",
-		return_value=None,
-	)
-	def test_sales_order_advance_payment_status(self, mocked_get_payment_url):
+	def test_sales_order_advance_payment_status(self):
 		from erpnext.accounts.doctype.payment_entry.test_payment_entry import get_payment_entry
 		from erpnext.accounts.doctype.payment_request.payment_request import make_payment_request
+		from erpnext.accounts.doctype.payment_request.test_payment_request import get_company_bank_account
 
 		# Flow progressing to SI with payment entries "moved" from SO to SI
 		so = make_sales_order(qty=1, rate=100, do_not_submit=True)
@@ -3866,6 +3862,7 @@ class TestSalesOrder(ERPNextTestSuite):
 		pr = make_payment_request(
 			dt=so.doctype,
 			dn=so.name,
+			bank_account=get_company_bank_account(),
 			make_sales_invoice=True,
 			submit_doc=True,
 			return_doc=True,
@@ -3896,7 +3893,12 @@ class TestSalesOrder(ERPNextTestSuite):
 		self.assertEqual(frappe.db.get_value(so.doctype, so.name, "advance_payment_status"), "Not Requested")
 
 		pr = make_payment_request(
-			dt=so.doctype, dn=so.name, submit_doc=True, return_doc=True, mute_email=True
+			dt=so.doctype,
+			dn=so.name,
+			bank_account=get_company_bank_account(),
+			submit_doc=True,
+			return_doc=True,
+			mute_email=True,
 		)
 		self.assertEqual(frappe.db.get_value(so.doctype, so.name, "advance_payment_status"), "Requested")
 
@@ -3915,18 +3917,21 @@ class TestSalesOrder(ERPNextTestSuite):
 			frappe.db.get_value(so.doctype, so.name, "advance_payment_status"), "Not Requested"
 		)  # here: reset
 
-	@patch(
-		"erpnext.accounts.doctype.payment_request.payment_request.PaymentRequest.get_payment_url",
-		return_value=None,
-	)
-	def test_invoice_cancellation_retains_advance_payment_request(self, mocked_get_payment_url):
+	def test_invoice_cancellation_retains_advance_payment_request(self):
+		from erpnext.accounts.doctype.payment_request.test_payment_request import get_company_bank_account
+
 		frappe.db.set_single_value("Accounts Settings", "unlink_payment_on_cancellation_of_invoice", 1)
 		company = frappe.get_doc("Company", "_Test Company")
 		company.book_advance_payments_in_separate_party_account = 0
 		company.save()
 		so = make_sales_order(qty=1, rate=100)
 		pr = make_payment_request(
-			dt=so.doctype, dn=so.name, submit_doc=True, return_doc=True, mute_email=True
+			dt=so.doctype,
+			dn=so.name,
+			bank_account=get_company_bank_account(),
+			submit_doc=True,
+			return_doc=True,
+			mute_email=True,
 		)
 		pe = pr.set_as_paid()
 		si = make_sales_invoice(so.name)
@@ -4068,15 +4073,18 @@ class TestSalesOrder(ERPNextTestSuite):
 			0,
 		)
 
-	@patch(
-		"erpnext.accounts.doctype.payment_request.payment_request.PaymentRequest.get_payment_url",
-		return_value=None,
-	)
-	def test_partial_invoice_cancellation_restores_order_advance(self, mocked_get_payment_url):
+	def test_partial_invoice_cancellation_restores_order_advance(self):
+		from erpnext.accounts.doctype.payment_request.test_payment_request import get_company_bank_account
+
 		frappe.db.set_single_value("Accounts Settings", "unlink_payment_on_cancellation_of_invoice", 1)
 		so = make_sales_order(qty=2, rate=50)
 		pr = make_payment_request(
-			dt=so.doctype, dn=so.name, submit_doc=True, return_doc=True, mute_email=True
+			dt=so.doctype,
+			dn=so.name,
+			bank_account=get_company_bank_account(),
+			submit_doc=True,
+			return_doc=True,
+			mute_email=True,
 		)
 		pe = pr.set_as_paid()
 		si = make_sales_invoice(so.name)

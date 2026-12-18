@@ -897,7 +897,8 @@ class POSInvoice(SalesInvoice):
 		args = {
 			"dt": "POS Invoice",
 			"dn": self.name,
-			"recipient_id": self.contact_mobile,
+			"recipient_id": self.contact_email,
+			"phone_number": self.contact_mobile,
 			"mode_of_payment": mop.mode_of_payment,
 			"payment_gateway": payment_gateway_details.parent,
 			"payment_account": payment_gateway_details.payment_account,
@@ -913,9 +914,11 @@ class POSInvoice(SalesInvoice):
 			"reference_doctype": "POS Invoice",
 			"reference_name": self.name,
 			"payment_account": pay.account,
-			"email_to": self.contact_mobile,
 		}
-		pr = frappe.db.get_value("Payment Request", filters=filters)
+		# requests made before the phone number field was used carry the number in email_to
+		pr = frappe.db.get_value(
+			"Payment Request", filters={**filters, "phone_number": self.contact_mobile}
+		) or frappe.db.get_value("Payment Request", filters={**filters, "email_to": self.contact_mobile})
 		if pr:
 			return frappe.get_doc("Payment Request", pr)
 
