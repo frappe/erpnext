@@ -31,7 +31,9 @@ class BillingStatusService:
 		po_details = []
 		pr_item_updates = {}
 
-		pr_details_billed_amt = self.get_pr_details_billed_amt()
+		pr_details_billed_amt = get_billed_amount_against_pr(
+			[d.pr_detail for d in doc.get("items") if d.pr_detail]
+		)
 
 		for d in doc.get("items"):
 			if d.pr_detail:
@@ -94,10 +96,6 @@ class BillingStatusService:
 
 		for purchase_order in {item.purchase_order for item in doc.items if item.purchase_order}:
 			frappe.get_doc("Purchase Order", purchase_order).update_billing_percentage()
-
-	def get_pr_details_billed_amt(self) -> dict:
-		pr_details = [d.get("pr_detail") for d in self.doc.get("items") if d.get("pr_detail")]
-		return get_billed_amount_against_pr(pr_details)
 
 	def cancel_provisional_entries(self) -> None:
 		rows = set()
