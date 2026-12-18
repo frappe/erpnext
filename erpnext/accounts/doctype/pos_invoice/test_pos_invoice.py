@@ -1428,6 +1428,152 @@ class TestPOSInvoice(POSInvoiceTestMixin):
 		pos.submit()
 		self.assertEqual(pos.docstatus, 1)
 
+	@ERPNextTestSuite.change_settings(
+		"Stock Settings", {"enable_stock_reservation": 1, "allow_negative_stock": 0}
+	)
+	def test_pending_pos_invoices_of_reserved_orders_are_counted_once(self):
+		from erpnext.accounts.doctype.pos_invoice.pos_invoice import get_stock_availability
+		from erpnext.selling.doctype.sales_order.test_sales_order import make_sales_order
+
+		warehouse = "_Test Warehouse - _TC"
+		item_code = make_stock_item_with_qty(4)
+		for _i in range(2):
+			so = make_sales_order(item_code=item_code, qty=2, rate=100, warehouse=warehouse)
+			so.create_stock_reservation_entries()
+
+			pos = create_pos_invoice(item=item_code, qty=2, rate=100, do_not_save=1)
+			pos.items[0].update({"sales_order": so.name, "so_detail": so.items[0].name})
+			pos.append("payments", {"mode_of_payment": "Cash", "amount": 200, "default": 1})
+			pos.insert()
+			pos.submit()
+
+		# both orders' pending invoices hold all 4 units, counted once
+		self.assertEqual(get_stock_availability(item_code, warehouse)[0], 0)
+
+	@ERPNextTestSuite.change_settings(
+		"Stock Settings", {"enable_stock_reservation": 1, "allow_negative_stock": 0}
+	)
+	def test_unlinked_row_cannot_use_stock_reserved_for_the_order(self):
+		from erpnext.selling.doctype.sales_order.test_sales_order import make_sales_order
+
+		warehouse = "_Test Warehouse - _TC"
+		item_code = make_stock_item_with_qty(2)
+		so = make_sales_order(item_code=item_code, qty=2, rate=100, warehouse=warehouse)
+		so.create_stock_reservation_entries()
+
+		pos = create_pos_invoice(item=item_code, qty=1, rate=100, do_not_save=1)
+		pos.append("items", {**pos.items[0].as_dict(), "name": None, "idx": None})
+		pos.items[0].update({"sales_order": so.name, "so_detail": so.items[0].name})
+		pos.append("payments", {"mode_of_payment": "Cash", "amount": 200, "default": 1})
+		pos.insert()
+		self.assertRaisesRegex(frappe.ValidationError, "Available", pos.submit)
+
+	@ERPNextTestSuite.change_settings(
+		"Stock Settings", {"enable_stock_reservation": 1, "allow_negative_stock": 0}
+	)
+	def test_fractional_qty_left_on_a_reservation_can_be_delivered(self):
+		from erpnext.selling.doctype.sales_order.test_sales_order import make_sales_order
+
+		warehouse = "_Test Warehouse - _TC"
+		item_code = make_item(properties={"is_stock_item": 1, "stock_uom": "Kg"}).name
+		make_stock_entry(item_code=item_code, target=warehouse, qty=0.3, basic_rate=100)
+		so = make_sales_order(item_code=item_code, qty=0.3, rate=100, warehouse=warehouse)
+		so.create_stock_reservation_entries()
+
+		for qty in (0.1, 0.2):
+			pos = create_pos_invoice(item=item_code, qty=qty, rate=100, do_not_save=1)
+			pos.items[0].update({"sales_order": so.name, "so_detail": so.items[0].name})
+			pos.append("payments", {"mode_of_payment": "Cash", "amount": qty * 100, "default": 1})
+			pos.insert()
+			pos.submit()
+
+	@ERPNextTestSuite.change_settings(
+		"Stock Settings",
+		{
+			"enable_stock_reservation": 1,
+			"auto_reserve_serial_and_batch": 1,
+			"auto_create_serial_and_batch_bundle_for_outward": 1,
+		},
+	)
+	def test_reserved_serial_no_held_by_another_pos_invoice_is_not_picked(self):
+		from erpnext.selling.doctype.sales_order.test_sales_order import make_sales_order
+		from erpnext.stock.doctype.item.test_item import make_item
+		from erpnext.stock.serial_batch_bundle.availability.serial_nos import get_available_serial_nos
+
+		warehouse = "_Test Warehouse - _TC"
+		item_code = make_item(
+			properties={"is_stock_item": 1, "has_serial_no": 1, "serial_no_series": "PSR-SP-.#####"}
+		).name
+		make_stock_entry(item_code=item_code, target=warehouse, qty=2, basic_rate=100)
+		so = make_sales_order(item_code=item_code, qty=2, rate=100, warehouse=warehouse)
+		so.create_stock_reservation_entries()
+		reserved = frappe.get_all(
+			"Serial No", {"item_code": item_code}, ["name", "serial_no"], order_by="creation, name"
+		)
+
+		first = create_pos_invoice(
+			item=item_code,
+			qty=1,
+			rate=100,
+			use_serial_batch_fields=1,
+			serial_no=reserved[0].serial_no,
+			do_not_save=1,
+		)
+		first.items[0].update({"sales_order": so.name, "so_detail": so.items[0].name})
+		first.append("payments", {"mode_of_payment": "Cash", "amount": 100, "default": 1})
+		first.insert()
+		first.submit()
+
+		serial_nos = get_available_serial_nos(
+			frappe._dict(
+				item_code=item_code,
+				warehouse=warehouse,
+				qty=1,
+				sabb_voucher_type="POS Invoice",
+				sales_order_item=so.items[0].name,
+				pick_reserved_items=True,
+			)
+		)
+
+		self.assertEqual([d.serial_no for d in serial_nos], [reserved[1].name])
+
+	@ERPNextTestSuite.change_settings("Stock Settings", {"allow_negative_stock": 0})
+	def test_pending_return_of_an_order_row_leaves_returned_stock_sellable(self):
+		from erpnext.selling.doctype.sales_order.test_sales_order import make_sales_order
+
+		warehouse = "_Test Warehouse - _TC"
+		item_code = make_stock_item_with_qty(2)
+		so = make_sales_order(item_code=item_code, qty=2, rate=100, warehouse=warehouse)
+
+		sale = create_pos_invoice(item=item_code, qty=2, rate=100, do_not_save=1)
+		sale.items[0].update({"sales_order": so.name, "so_detail": so.items[0].name})
+		sale.append("payments", {"mode_of_payment": "Cash", "amount": 200, "default": 1})
+		sale.insert()
+		sale.submit()
+
+		merge_log = frappe.new_doc("POS Invoice Merge Log")
+		merge_log.update(
+			{
+				"company": sale.company,
+				"customer": sale.customer,
+				"posting_date": sale.posting_date,
+				"posting_time": sale.posting_time,
+			}
+		)
+		merge_log.append("pos_invoices", {"pos_invoice": sale.name})
+		merge_log.insert().submit()
+
+		pos_return = make_sales_return(sale.name)
+		pos_return.payments[0].amount = -200
+		pos_return.insert()
+		pos_return.submit()
+		self.assertEqual(pos_return.items[0].so_detail, so.items[0].name)
+
+		resale = create_pos_invoice(item=item_code, qty=2, rate=100, do_not_save=1)
+		resale.append("payments", {"mode_of_payment": "Cash", "amount": 200, "default": 1})
+		resale.insert()
+		resale.submit()
+
 	def test_stock_check_excludes_reserved_stock(self):
 		from erpnext.accounts.doctype.pos_invoice.pos_invoice import get_stock_availability
 
