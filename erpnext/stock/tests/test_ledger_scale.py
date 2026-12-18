@@ -137,3 +137,30 @@ class TestLedgerScale(ERPNextTestSuite, StockTestMixin):
 				self.assertRaises(ItemsBusyError, lock_bins, [item_warehouse])
 		finally:
 			thread.join()
+
+	def test_to_rename_index_patch_skips_tables_without_the_index(self):
+		from erpnext.patches.v17_0 import drop_to_rename_index_from_ledgers as patch_module
+
+		with (
+			patch.object(frappe.db, "has_index", return_value=False),
+			patch.object(frappe.db, "sql_ddl") as ddl,
+		):
+			patch_module.execute()
+
+		ddl.assert_not_called()
+
+	def test_to_rename_index_patch_logs_the_statement_after_three_lock_timeouts(self):
+		from erpnext.patches.v17_0 import drop_to_rename_index_from_ledgers as patch_module
+
+		with (
+			patch.object(frappe.db, "has_index", side_effect=lambda table, index: table == "tabGL Entry"),
+			patch.object(frappe.db, "sql_ddl", side_effect=frappe.QueryTimeoutError) as ddl,
+			patch.object(frappe.db, "rollback"),
+			patch.object(frappe.db, "sql", wraps=frappe.db.sql) as queries,
+			patch.object(frappe, "log_error") as log_error,
+		):
+			patch_module.execute()
+
+		self.assertEqual(ddl.call_count, 3)
+		self.assertIn("SET SESSION lock_wait_timeout = 10", get_query_texts(queries))
+		self.assertIn("DROP INDEX `to_rename`", log_error.call_args.kwargs["message"])
