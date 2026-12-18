@@ -28,7 +28,7 @@ def migrate_stock_ledger_key(batch_size: int = COPY_BATCH_SIZE):
 	copy_ledger(cint(batch_size) or COPY_BATCH_SIZE)
 	frappe.db.sql_ddl(f"alter table `{TABLE}` drop index `{ORDER_INDEX}`")
 	validate_copy()
-	enable_autoincrement_naming(get_last_copied_row().name)
+	enable_autoincrement_naming((get_last_copied_row() or frappe._dict(name=0)).name)
 	frappe.db.sql_ddl(f"rename table `{TABLE}` to `{LEGACY_TABLE}`, `{BIGINT_TABLE}` to `{TABLE}`")
 	frappe.clear_cache()
 
@@ -70,6 +70,11 @@ def validate_offline():
 				"Enable maintenance mode and disable the scheduler before you change the Stock Ledger Entry key"
 			),
 			LedgerKeyMigrationError,
+		)
+
+	if frappe.db.exists("Repost Item Valuation", {"status": "In Progress"}):
+		frappe.throw(
+			_("Wait until the Repost Item Valuation in progress is finished"), LedgerKeyMigrationError
 		)
 
 
@@ -140,7 +145,8 @@ def copy_ledger(batch_size: int):
 	last_row = frappe._dict(name=0)
 	while True:
 		copy_batch(columns, last_row, batch_size)
-		frappe.db.commit()  # nosemgrep
+		# nosemgrep: frappe-semgrep-rules.rules.frappe-manual-commit -- offline copy commits each batch
+		frappe.db.commit()
 		next_row = get_last_copied_row()
 		if not next_row or next_row.name == last_row.name:
 			return
@@ -180,9 +186,8 @@ def get_last_copied_row():
 
 
 def get_ledger_columns(table: str) -> list[str]:
-	return [
-		column for column in frappe.db.get_db_table_columns(table) if column not in ("name", "legacy_name")
-	]
+	columns = frappe.db.get_table_columns_description(table)
+	return [column.name for column in columns if column.name not in ("name", "legacy_name")]
 
 
 def get_ledger_checksum(table: str, name_column: str) -> tuple:
