@@ -48,6 +48,10 @@ from erpnext.accounts.doctype.sales_invoice.services.pos import (
 	get_mode_of_payment_info,
 	get_mode_of_payments_info,
 )
+from erpnext.accounts.report.payment_period_based_on_invoice_date.payment_period_based_on_invoice_date import (
+	get_paid_invoice_entries,
+)
+from erpnext.accounts.report.sales_register.sales_register import execute as sales_register
 from erpnext.accounts.utils import PaymentEntryUnlinkError
 from erpnext.assets.doctype.asset.depreciation import post_depreciation_entries
 from erpnext.assets.doctype.asset.test_asset import create_asset
@@ -1689,6 +1693,21 @@ class TestSalesInvoice(ERPNextTestSuite):
 		self.assertEqual(gl["Cash - _TC"], 200)
 		self.assertEqual(gl[account], -5)
 		self.assertEqual(gl["Debtors - _TC"], 0)
+
+		# the reports settle the invoice like its GL entries do, without the change kept
+		filters = frappe._dict(
+			company="_Test Company",
+			from_date=pos.posting_date,
+			to_date=pos.posting_date,
+			customer=pos.customer,
+			party=pos.customer,
+			payment_type="Incoming",
+			include_payments=True,
+		)
+		row = next(r for r in sales_register(filters)[1] if r.get("voucher_no") == pos.name)
+		self.assertEqual((row["debit"], row["credit"]), (195, 195))
+		entry = next(e for e in get_paid_invoice_entries(filters) if e.voucher_no == pos.name)
+		self.assertEqual(entry.amount, 195)
 
 		# 194.99 paid with 200, and there is no coin for the last cent of the change
 		pos = self.make_pos_with_change_adjustment(194.99, 0.01)
