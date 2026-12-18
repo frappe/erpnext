@@ -41,6 +41,7 @@ class POSClosingEntry(StatusUpdater):
 
 		amended_from: DF.Link | None
 		company: DF.Link
+		currency: DF.Link | None
 		error_message: DF.SmallText | None
 		grand_total: DF.Currency
 		net_total: DF.Currency
@@ -453,6 +454,7 @@ def make_closing_entry_from_opening(opening_entry):
 	closing_entry.pos_profile = opening_entry.pos_profile
 	closing_entry.user = opening_entry.user
 	closing_entry.company = opening_entry.company
+	closing_entry.currency = opening_entry.currency
 	closing_entry.grand_total = 0
 	closing_entry.net_total = 0
 	closing_entry.total_quantity = 0
@@ -487,6 +489,7 @@ def make_closing_entry_from_opening(opening_entry):
 			{
 				invoice: d.name,
 				"posting_date": d.posting_date,
+				"currency": d.currency,
 				"grand_total": d.grand_total,
 				"customer": d.customer,
 				"is_return": d.is_return,
@@ -519,6 +522,7 @@ def build_invoice_query(invoice_doctype, user, pos_profile, start, end):
 			InvoiceDocType.name,
 			InvoiceDocType.customer,
 			InvoiceDocType.posting_date,
+			InvoiceDocType.currency,
 			InvoiceDocType.grand_total,
 			InvoiceDocType.net_total,
 			InvoiceDocType.total_qty,
