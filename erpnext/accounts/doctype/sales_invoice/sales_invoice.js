@@ -1143,10 +1143,25 @@ frappe.ui.form.on("Sales Invoice", {
 			return frm.events.set_timesheet_data(frm, timesheets);
 		}
 
+		const skipped_currencies = [];
 		timesheets.forEach((timesheet, idx) => {
-			if (!exchange_rates[idx]) return;
+			if (!exchange_rates[idx]) {
+				skipped_currencies.push(timesheet.currency);
+				return;
+			}
 			frm.events.append_time_log(frm, timesheet, exchange_rates[idx]);
 		});
+
+		if (skipped_currencies.length) {
+			frappe.msgprint({
+				title: __("Missing Exchange Rate"),
+				indicator: "orange",
+				message: __(
+					"No exchange rate from {0} to {1} is available, so some timesheets were skipped. Please set up a Currency Exchange rate and try again.",
+					[frappe.utils.unique(skipped_currencies).join(", "), invoice_currency]
+				),
+			});
+		}
 
 		frm.trigger("calculate_timesheet_totals");
 		frm.refresh();
