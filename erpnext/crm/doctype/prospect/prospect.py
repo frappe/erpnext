@@ -60,6 +60,9 @@ class Prospect(CRMNote):
 			if other := frappe.db.get_value("Prospect Lead", filters, "parent"):
 				self.throw_lead_in_other_prospect(lead, other)
 
+	def get_source_leads(self) -> list[str]:
+		return [row.lead for row in self.leads if row.lead]
+
 	def throw_lead_in_other_prospect(self, lead: str, other: str):
 		message = _("Lead {0} is already in another Prospect").format(frappe.bold(lead))
 		if frappe.has_permission("Prospect", "read", other):
