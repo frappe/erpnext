@@ -94,13 +94,14 @@ class PartStages:
 		return {"operation": self.rows[index].operation}
 
 	def get_previous_outputs(self, index: int, quantity: float) -> list[dict]:
-		"""Outputs of the operations that finish just before this one starts."""
+		"""Outputs of the operations that finish just before this one starts.
+		Of a parallel group, only the first operation takes them, so each output is used once."""
 		if not self.is_tracked or self.is_skipped:
 			return []
 
 		sequences = self.sequences
 		position = next(i for i, sequence in enumerate(sequences) if index in sequence)
-		previous = sequences[position - 1] if position else []
+		previous = sequences[position - 1] if position and sequences[position][0] == index else []
 		return [
 			{
 				"item_code": self.get_output_item(previous_index),
