@@ -7,6 +7,7 @@ import gzip
 import json
 import os
 from collections import deque
+from contextlib import ExitStack
 from datetime import datetime
 from heapq import heappop, heappush, nsmallest
 from itertools import count
@@ -55,6 +56,7 @@ from erpnext.stock.valuation import FIFOValuation, LIFOValuation, round_off_if_n
 # entries so that a repost spanning millions of entries does not blow up the worker.
 REPOST_SLE_BATCH_SIZE = 500
 REPOST_QUEUE_PAGE_SIZE = 10000
+REPOST_WALK_LOCK_TIMEOUT = 60
 
 # How many of the most recent messages to keep when trimming `frappe.local.message_log`
 # during a repost. The failure handler in Repost Item Valuation reads the tail of this
@@ -1118,13 +1120,14 @@ class update_entries_after:
 			if not future_sle_exists(self.args):
 				self.update_bin()
 		else:
-			self.item_wh_wise_last_posted_sle = self.get_item_wh_wise_last_posted_sle()
-			item_wh_sles = self.sort_sles(self.item_wh_wise_last_posted_sle.values())
-			self.initialize_reposting()
-			self.repost_stock_ledgers(item_wh_sles)
-			self.update_bin()
-			self.reset_vouchers_and_idx()
-			self.update_data_in_repost()
+			with ExitStack() as self.item_wh_locks:
+				self.item_wh_wise_last_posted_sle = self.get_item_wh_wise_last_posted_sle()
+				item_wh_sles = self.sort_sles(self.item_wh_wise_last_posted_sle.values())
+				self.initialize_reposting()
+				self.repost_stock_ledgers(item_wh_sles)
+				self.update_bin()
+				self.reset_vouchers_and_idx()
+				self.update_data_in_repost()
 
 		if self.exceptions:
 			self.raise_exceptions()
@@ -1149,6 +1152,7 @@ class update_entries_after:
 		self.last_balance_reset = {}
 		self.change_datetimes = {}
 		self.next_linked_rate_entry = {}
+		self.locked_item_wh = set()
 
 	def get_item_wh_wise_last_posted_sle(self):
 		if self.args and self.args.get("item_wh_wise_last_posted_sle"):
@@ -1573,7 +1577,17 @@ class update_entries_after:
 		# The queue holds only the identity and sort keys, and is not locked. Rows are
 		# locked REPOST_SLE_BATCH_SIZE at a time in `get_sle_to_repost`, so a repost
 		# spanning millions of entries does not hold a lock on all of them.
+		self.lock_item_warehouse(kwargs.get("item_code"), kwargs.get("warehouse"))
 		return LaterEntryPages(kwargs)
+
+	def lock_item_warehouse(self, item_code, warehouse):
+		if (item_code, warehouse) in self.locked_item_wh or frappe.db.db_type not in ("mariadb", "postgres"):
+			return
+
+		self.item_wh_locks.enter_context(
+			frappe.db.advisory_lock(f"stock_walk::{item_code}::{warehouse}", timeout=REPOST_WALK_LOCK_TIMEOUT)
+		)
+		self.locked_item_wh.add((item_code, warehouse))
 
 	def get_incoming_sles_of_entry(self, sle):
 		return (
