@@ -129,6 +129,16 @@ boot_session = "erpnext.startup.boot.boot_session"
 notification_config = "erpnext.startup.notifications.get_notification_config"
 filters_config = "erpnext.startup.filters.get_filters_config"
 additional_print_settings = "erpnext.controllers.print_settings.get_print_settings"
+letter_head_preview_doctypes = [
+	"Company",
+	"Sales Invoice",
+	"Sales Order",
+	"Quotation",
+	"Delivery Note",
+	"Purchase Order",
+	"Purchase Invoice",
+	"Payment Entry",
+]
 
 on_session_creation = "erpnext.portal.utils.create_customer_or_supplier"
 
