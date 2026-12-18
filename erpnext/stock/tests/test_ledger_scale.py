@@ -164,3 +164,71 @@ class TestLedgerScale(ERPNextTestSuite, StockTestMixin):
 		self.assertEqual(ddl.call_count, 3)
 		self.assertIn("SET SESSION lock_wait_timeout = 10", get_query_texts(queries))
 		self.assertIn("DROP INDEX `to_rename`", log_error.call_args.kwargs["message"])
+
+	def test_back_dated_shift_updates_later_entries_by_name_and_stops_at_the_reco(self):
+		from erpnext.stock.doctype.stock_reconciliation.test_stock_reconciliation import (
+			create_stock_reconciliation,
+		)
+		from erpnext.stock.stock_ledger import FutureQtyShift
+
+		item = make_item().name
+		receipts = [
+			make_stock_entry(
+				item_code=item, target=WAREHOUSE, qty=1, rate=10, posting_date=add_days(today(), days)
+			)
+			for days in (-10, -9, -8)
+		]
+		reco = create_stock_reconciliation(
+			item_code=item, warehouse=WAREHOUSE, qty=10, rate=10, posting_date=add_days(today(), -7)
+		)
+		after_reco = make_stock_entry(
+			item_code=item, target=WAREHOUSE, qty=1, rate=10, posting_date=add_days(today(), -6)
+		)
+
+		with (
+			patch.dict(frappe.flags, {"dont_execute_stock_reposts": True}),
+			patch.object(FutureQtyShift, "PAGE_SIZE", 2),
+			patch.object(frappe.db, "sql", wraps=frappe.db.sql) as queries,
+		):
+			make_stock_entry(
+				item_code=item, target=WAREHOUSE, qty=5, rate=10, posting_date=add_days(today(), -11)
+			)
+
+		shifts = [
+			query
+			for query in get_ledger_queries(queries)
+			if "`qty_after_transaction`=`qty_after_transaction`+" in query
+		]
+		self.assertEqual(len(shifts), 2)
+		self.assertTrue(all("`name` IN (" in query for query in shifts))
+		self.assertFalse([q for q in get_ledger_queries(queries) if "`qty_after_transaction`<0" in q])
+
+		def get_qty(voucher):
+			return frappe.db.get_value(
+				"Stock Ledger Entry", {"voucher_no": voucher.name, "is_cancelled": 0}, "qty_after_transaction"
+			)
+
+		self.assertEqual([get_qty(doc) for doc in receipts], [6, 7, 8])
+		self.assertEqual(get_qty(reco), 10)
+		self.assertEqual(get_qty(after_reco), 11)
+
+	def test_back_dated_issue_names_the_first_entry_it_leaves_negative(self):
+		from erpnext.stock.stock_ledger import FutureQtyShift, NegativeStockError
+
+		item = make_item().name
+		make_stock_entry(item_code=item, target=WAREHOUSE, qty=3, rate=10, posting_date=add_days(today(), -9))
+		issues = [
+			make_stock_entry(item_code=item, source=WAREHOUSE, qty=1, posting_date=add_days(today(), days))
+			for days in (-5, -4, -3)
+		]
+
+		with patch.object(FutureQtyShift, "PAGE_SIZE", 2):
+			self.assertRaisesRegex(
+				NegativeStockError,
+				issues[2].name,
+				make_stock_entry,
+				item_code=item,
+				source=WAREHOUSE,
+				qty=1,
+				posting_date=add_days(today(), -8),
+			)

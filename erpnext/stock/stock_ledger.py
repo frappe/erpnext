@@ -3278,26 +3278,15 @@ def update_qty_in_future_sle(args, allow_negative_stock=False):
 	if args.voucher_type == "Stock Reconciliation":
 		qty_shift = get_stock_reco_qty_shift(args)
 
+	shift = FutureQtyShift(args, qty_shift)
+	shift.run(get_future_qty_update_query(args, qty_shift))
+
+	validate_negative_qty_in_future_sle(args, allow_negative_stock, negative_sle=shift.first_negative)
+
+
+def get_future_qty_update_query(args, qty_shift):
 	sle = frappe.qb.DocType("Stock Ledger Entry")
-
-	future_condition = sle.posting_datetime > posting_datetime
-	if args.get("creation") and not args.get("is_cancelled"):
-		future_condition = future_condition | (
-			(sle.posting_datetime == posting_datetime) & (sle.creation > args.get("creation"))
-		)
-
-	query = frappe.qb.update(sle).where(
-		(sle.item_code == args.get("item_code"))
-		& (sle.warehouse == args.get("warehouse"))
-		& (sle.is_cancelled == 0)
-		& future_condition
-	)
-
-	# find the next nearest stock reco so that we only recalculate SLEs till that point
-	next_stock_reco_detail = get_next_stock_reco(args)
-	if next_stock_reco_detail:
-		query = query.where(get_datetime_limit_condition(sle, next_stock_reco_detail[0]))
-
+	query = frappe.qb.update(sle).where(sle.is_cancelled == 0)
 	new_qty = sle.qty_after_transaction + qty_shift
 	valuation_method = get_valuation_method(args.get("item_code"), args.get("company"))
 
@@ -3321,10 +3310,168 @@ def update_qty_in_future_sle(args, allow_negative_stock=False):
 	else:
 		query = set_value_shift_in_future_sle(query, sle, args, new_qty, valuation_method)
 
-	query = query.set(sle.qty_after_transaction, new_qty)
-	query.run()
+	return query.set(sle.qty_after_transaction, new_qty)
 
-	validate_negative_qty_in_future_sle(args, allow_negative_stock)
+
+class FutureQtyShift:
+	"""Walks the later entries of an item-warehouse once, in ledger order and in pages, up to the
+	next balance-setting Stock Reconciliation. Shifts their qty by primary key and finds the first
+	entry the shift leaves negative."""
+
+	PAGE_SIZE = 1000
+
+	def __init__(self, args, qty_shift):
+		self.args = args
+		self.qty_shift = flt(qty_shift)
+		self.posting_datetime = get_datetime(args.posting_datetime)
+		self.creation = args.get("creation") if not args.get("is_cancelled") else None
+		self.first_negative = []
+		self.batches = None
+
+	def run(self, update_query):
+		table = frappe.qb.DocType("Stock Ledger Entry")
+		for page in self.get_pages():
+			names, reached_reco = self.read_page(page)
+			if names:
+				update_query.where(table.name.isin(names)).run()
+
+			if reached_reco:
+				return
+
+	def get_pages(self):
+		last = None
+		while True:
+			page = self.get_page(last)
+			if not page:
+				return
+
+			yield page
+			if len(page) < self.PAGE_SIZE:
+				return
+
+			last = page[-1]
+
+	def get_page(self, last):
+		sle = frappe.qb.DocType("Stock Ledger Entry")
+		query = (
+			frappe.qb.from_(sle)
+			.select(*FUTURE_SHIFT_FIELDS)
+			.where(
+				(sle.item_code == self.args.get("item_code"))
+				& (sle.warehouse == self.args.get("warehouse"))
+				& (sle.is_cancelled == 0)
+				& (sle.posting_datetime >= self.posting_datetime)
+			)
+			.orderby(sle.posting_datetime)
+			.orderby(sle.creation)
+			.orderby(sle.name)
+			.limit(self.PAGE_SIZE)
+			.for_update()
+		)
+		if last:
+			query = query.where(get_after_entry_condition(sle, last))
+
+		if frappe.db.db_type == "mariadb":
+			query = query.force_index("item_code_warehouse_posting_datetime_creation_index")
+
+		return query.run(as_dict=True)
+
+	def read_page(self, page):
+		names = []
+		balance_setting_bundles = self.get_balance_setting_bundles(page)
+		for row in page:
+			is_later = self.is_later(row)
+			if self.is_reco_candidate(row, is_later) and self.is_balance_setting(row, balance_setting_bundles):
+				return names, True
+
+			if is_later:
+				names.append(row.name)
+				row.qty_after_transaction = flt(flt(row.qty_after_transaction) + self.qty_shift, 9)
+
+			self.check_negative(row)
+
+		return names, False
+
+	def is_later(self, row):
+		posting_datetime = get_datetime(row.posting_datetime)
+		if posting_datetime != self.posting_datetime:
+			return posting_datetime > self.posting_datetime
+
+		return bool(self.creation) and get_datetime(row.creation) > get_datetime(self.creation)
+
+	def is_reco_candidate(self, row, is_later):
+		if row.voucher_type != "Stock Reconciliation" or row.voucher_no == self.args.get("voucher_no"):
+			return False
+
+		return is_later or bool(self.args.get("is_cancelled"))
+
+	def is_balance_setting(self, row, balance_setting_bundles):
+		if not is_batch_reco(row):
+			return True
+
+		batches = self.get_batches()
+		return row.batch_no in batches or row.serial_and_batch_bundle in balance_setting_bundles
+
+	def get_batches(self):
+		if self.batches is None:
+			self.batches = set(get_batches_of_entry(self.args))
+
+		return self.batches
+
+	def get_balance_setting_bundles(self, page):
+		bundles = [
+			row.serial_and_batch_bundle
+			for row in page
+			if row.voucher_type == "Stock Reconciliation" and row.serial_and_batch_bundle and is_batch_reco(row)
+		]
+		if not bundles or not self.get_batches():
+			return set()
+
+		entry = frappe.qb.DocType("Serial and Batch Entry")
+		return set(
+			frappe.qb.from_(entry)
+			.select(entry.parent)
+			.distinct()
+			.where(
+				entry.parent.isin(bundles)
+				& (entry.warehouse == self.args.get("warehouse"))
+				& entry.batch_no.isin(list(self.get_batches()))
+				& (entry.voucher_type == "Stock Reconciliation")
+			)
+			.run(pluck=True)
+		)
+
+	def check_negative(self, row):
+		if self.first_negative or row.voucher_no == self.args.get("voucher_no"):
+			return
+
+		if flt(row.qty_after_transaction) < 0:
+			self.first_negative = [row]
+
+
+FUTURE_SHIFT_FIELDS = (
+	"name",
+	"posting_date",
+	"posting_time",
+	"posting_datetime",
+	"creation",
+	"voucher_type",
+	"voucher_no",
+	"qty_after_transaction",
+	"has_batch_no",
+	"batch_no",
+	"serial_and_batch_bundle",
+)
+
+
+def get_after_entry_condition(table, entry):
+	return (table.posting_datetime > entry.posting_datetime) | (
+		(table.posting_datetime == entry.posting_datetime)
+		& (
+			(table.creation > entry.creation)
+			| ((table.creation == entry.creation) & (table.name > entry.name))
+		)
+	)
 
 
 def set_value_shift_in_future_sle(query, sle, args, new_qty, valuation_method):
@@ -3499,15 +3646,7 @@ def get_batches_of_entry(kwargs):
 	return list(batches)
 
 
-def get_datetime_limit_condition(sle, detail):
-	posting_datetime = get_combine_datetime(detail.posting_date, detail.posting_time)
-
-	return (sle.posting_datetime < posting_datetime) | (
-		(sle.posting_datetime == posting_datetime) & (sle.creation < detail.creation)
-	)
-
-
-def validate_negative_qty_in_future_sle(args, allow_negative_stock=False):
+def validate_negative_qty_in_future_sle(args, allow_negative_stock=False, negative_sle=None):
 	if (
 		args.voucher_type == "Stock Reconciliation"
 		and args.actual_qty < 0
@@ -3524,7 +3663,7 @@ def validate_negative_qty_in_future_sle(args, allow_negative_stock=False):
 	if args.actual_qty >= 0 and args.voucher_type != "Stock Reconciliation":
 		return
 
-	neg_sle = get_future_sle_with_negative_qty(args)
+	neg_sle = negative_sle if negative_sle is not None else get_future_sle_with_negative_qty(args)
 
 	if is_negative_with_precision(neg_sle):
 		message = _("{0} units of {1} needed in {2} on {3} {4} for {5} to complete this transaction.").format(
