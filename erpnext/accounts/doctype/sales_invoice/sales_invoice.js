@@ -1143,6 +1143,7 @@ frappe.ui.form.on("Sales Invoice", {
 		}
 
 		timesheets.forEach((timesheet, idx) => {
+			if (!exchange_rates[idx]) return;
 			frm.events.append_time_log(frm, timesheet, exchange_rates[idx]);
 		});
 
