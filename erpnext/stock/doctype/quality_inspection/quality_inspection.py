@@ -323,11 +323,15 @@ class QualityInspection(Document):
 		if self.reference_type == "Job Card":
 			if self.reference_name:
 				ref = frappe.qb.DocType(self.reference_type)
+				has_finished_good = IfNull(ref.finished_good, "") != ""
+				item_matches = (has_finished_good & (ref.finished_good == self.item_code)) | (
+					~has_finished_good & (ref.production_item == self.item_code)
+				)
 				(
 					frappe.qb.update(ref)
 					.set(ref.quality_inspection, quality_inspection)
 					.set(ref.modified, self.modified)
-					.where((ref.name == self.reference_name) & (ref.production_item == self.item_code))
+					.where((ref.name == self.reference_name) & item_matches)
 				).run()
 
 		else:
@@ -533,12 +537,20 @@ def item_query(doctype: Any, txt: str | None, searchfield: Any, start: int, page
 	if not reference_doctype or not reference_name or not isinstance(reference_name, str):
 		return []
 	elif reference_doctype == "Job Card":
-		return frappe.get_list(
+		job_cards = frappe.get_list(
 			"Job Card",
 			filters={"name": reference_name},
-			fields=["production_item", "item_name"],
-			as_list=True,
+			fields=["finished_good", "production_item", "item_name"],
 		)
+		if not job_cards:
+			return []
+
+		jc = job_cards[0]
+		if jc.finished_good:
+			item_name = frappe.db.get_value("Item", jc.finished_good, "item_name") or jc.finished_good
+			return [[jc.finished_good, item_name]]
+
+		return [[jc.production_item, jc.item_name]]
 	else:
 		my_filters = [
 			["items.parent", "=", reference_name],

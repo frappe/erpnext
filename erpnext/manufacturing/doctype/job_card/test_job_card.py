@@ -166,7 +166,110 @@ class TestJobCard(ERPNextTestSuite):
 				"completed_qty": 1,
 			},
 		)
-		self.assertRaises(frappe.ValidationError, job_card_doc.submit)
+		job_card_doc.save()
+		frappe.db.savepoint("missing_qi")
+		try:
+			self.assertRaisesRegex(frappe.ValidationError, cut_fg.name, job_card_doc.submit)
+		finally:
+			frappe.db.rollback(save_point="missing_qi")
+		job_card_doc.reload()
+
+		# Quality Inspection for the final production_item must be rejected for a semi-finished operation.
+		wrong_qi = frappe.get_doc(
+			{
+				"doctype": "Quality Inspection",
+				"inspection_type": "In Process",
+				"reference_type": "Job Card",
+				"reference_name": job_card_doc.name,
+				"item_code": final.name,
+				"sample_size": 1,
+				"inspected_by": "Administrator",
+				"status": "Accepted",
+			}
+		).insert()
+		wrong_qi.submit()
+		job_card_doc.reload()
+		self.assertFalse(job_card_doc.quality_inspection)
+		job_card_doc.quality_inspection = wrong_qi.name
+		frappe.db.savepoint("wrong_qi")
+		try:
+			self.assertRaisesRegex(
+				frappe.ValidationError,
+				f"Item Code.*{cut_fg.name}",
+				job_card_doc.submit,
+			)
+		finally:
+			frappe.db.rollback(save_point="wrong_qi")
+		job_card_doc.reload()
+
+		# Quality Inspection for the semi-finished good (finished_good) links and allows submission.
+		valid_qi = frappe.get_doc(
+			{
+				"doctype": "Quality Inspection",
+				"inspection_type": "In Process",
+				"reference_type": "Job Card",
+				"reference_name": job_card_doc.name,
+				"item_code": cut_fg.name,
+				"sample_size": 1,
+				"inspected_by": "Administrator",
+				"status": "Accepted",
+			}
+		).insert()
+		valid_qi.submit()
+		job_card_doc.reload()
+		self.assertEqual(job_card_doc.quality_inspection, valid_qi.name)
+		job_card_doc.submit()
+		self.assertEqual(job_card_doc.docstatus, 1)
+
+	def test_quality_inspection_error_message_uses_production_item_when_no_finished_good(self):
+		from erpnext.manufacturing.doctype.operation.test_operation import make_operation
+
+		raw = create_item("Single-Level-Raw-" + frappe.utils.random_string(4))
+		final = create_item("Single-Level-FG-" + frappe.utils.random_string(4))
+		op = make_operation({"operation": "Assembly", "workstation": "_Test Workstation 1"})
+
+		bom = frappe.new_doc(
+			"BOM",
+			item=final.name,
+			quantity=1,
+			with_operations=1,
+			company="_Test Company",
+			inspection_required=1,
+		)
+		bom.append("items", {"item_code": raw.name, "qty": 1})
+		bom.append(
+			"operations",
+			{
+				"operation": op.name,
+				"workstation": "_Test Workstation 1",
+				"time_in_mins": 60,
+				"quality_inspection_required": 1,
+			},
+		)
+		bom.insert()
+		bom.submit()
+
+		work_order = make_work_order(bom.name, final.name, 1, variant_items=[], use_multi_level_bom=0)
+		work_order.company = "_Test Company"
+		work_order.wip_warehouse = "Work In Progress - _TC"
+		work_order.fg_warehouse = "Finished Goods - _TC"
+		work_order.scrap_warehouse = "All Warehouses - _TC"
+		work_order.source_warehouse = "Stores - _TC"
+		work_order.submit()
+
+		jc_name = frappe.get_value("Job Card", {"work_order": work_order.name}, "name")
+		jc = frappe.get_doc("Job Card", jc_name)
+		self.assertIsNone(jc.finished_good)
+		jc.append(
+			"time_logs",
+			{
+				"from_time": "2024-01-01 08:00:00",
+				"to_time": "2024-01-01 09:00:00",
+				"time_in_mins": 60,
+				"completed_qty": 1,
+			},
+		)
+		self.assertRaisesRegex(frappe.ValidationError, final.name, jc.submit)
 
 	def test_set_operation_id(self):
 		work_order = make_wo_order_test_record(item="_Test FG Item 2", qty=2, do_not_submit=1)

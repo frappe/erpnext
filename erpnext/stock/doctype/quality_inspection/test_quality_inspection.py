@@ -732,6 +732,18 @@ class TestQualityInspection(ERPNextTestSuite):
 			["_Test Item"],
 		)
 
+		sfg_item = create_item("_Test SFG Item for QC " + frappe.utils.random_string(6)).name
+		sfg_job_card = make_minimal_job_card(production_item="_Test Item", finished_good=sfg_item)
+		self.assertEqual(
+			[
+				row[0]
+				for row in item_query(
+					*args, {"reference_doctype": "Job Card", "reference_name": sfg_job_card}
+				)
+			],
+			[sfg_item],
+		)
+
 		user = create_user("test_qi_item_query@example.com", "Website Manager")
 		frappe.set_user(user.name)
 		try:
@@ -836,6 +848,26 @@ class TestQualityInspection(ERPNextTestSuite):
 		# name matches but production_item != item_code, so the row is left untouched.
 		self.assertFalse(frappe.db.get_value("Job Card", jc, "quality_inspection"))
 
+	def test_qi_updates_job_card_reference_for_finished_good(self):
+		sfg_item = create_item("_Test SFG QC " + frappe.utils.random_string(6)).name
+		jc = make_minimal_job_card(production_item="_Test Item", finished_good=sfg_item)
+
+		# QI for production_item must not link when the Job Card produces a distinct finished_good.
+		create_quality_inspection(
+			item_code="_Test Item",
+			reference_type="Job Card",
+			reference_name=jc,
+		)
+		self.assertFalse(frappe.db.get_value("Job Card", jc, "quality_inspection"))
+
+		# QI for finished_good links to the Job Card.
+		qa = create_quality_inspection(
+			item_code=sfg_item,
+			reference_type="Job Card",
+			reference_name=jc,
+		)
+		self.assertEqual(frappe.db.get_value("Job Card", jc, "quality_inspection"), qa.name)
+
 	def test_job_card_qi_keeps_manually_rejected_reading(self):
 		create_quality_inspection_parameter("Finish")
 		parameter = {"specification": "Finish", "numeric": 0, "value": "OK"}
@@ -913,13 +945,14 @@ def make_qi_template(name, min_value, max_value):
 	return name
 
 
-def make_minimal_job_card(production_item):
+def make_minimal_job_card(production_item, finished_good=None):
 	"""db_insert a minimal submitted Job Card row carrying only the columns the
-	converted UPDATE reads (name, production_item, quality_inspection, modified)."""
+	converted UPDATE reads (name, production_item, finished_good, quality_inspection, modified)."""
 	jc = frappe.new_doc("Job Card")
 	jc.name = "_T-Job Card-" + frappe.utils.random_string(10)
 	jc.flags.name_set = True
 	jc.production_item = production_item
+	jc.finished_good = finished_good
 	jc.company = "_Test Company"
 	jc.for_quantity = 1
 	jc.docstatus = 1
