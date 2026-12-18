@@ -2589,6 +2589,10 @@ def set_mandatory_dimension_default_for_other_company(test_case):
 	dimension = get_department_dimension()
 	test_case.addCleanup(restore_department_dimension, dimension.disabled)
 	dimension.disabled = 0
+	# A rolled back cleanup can leave the row committed by the dimension's custom field DDL
+	dimension.dimension_defaults = [
+		row for row in dimension.dimension_defaults if row.company != "_Test Company 1"
+	]
 	dimension.append(
 		"dimension_defaults",
 		{
