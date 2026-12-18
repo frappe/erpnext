@@ -18,8 +18,7 @@ def execute():
 	directly_billed_items = [
 		item
 		for item in receipt_items
-		if not item.purchase_invoice_item
-		and (item.is_return or item.purchase_order_item not in purchase_order_items)
+		if not item.purchase_invoice_item and (item.is_return or not item.purchase_order_item)
 	]
 
 	updated_purchase_receipts = update_directly_billed_amounts(directly_billed_items)
