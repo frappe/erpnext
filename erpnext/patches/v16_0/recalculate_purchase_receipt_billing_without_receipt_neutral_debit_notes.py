@@ -19,9 +19,7 @@ def execute():
 	directly_billed_items = [
 		item
 		for item in receipt_items
-		if not item.purchase_invoice_item
-		and (item.is_return or not item.purchase_order_item)
-		and item.parent not in skipped_receipts
+		if (item.is_return or not item.purchase_order_item) and item.parent not in skipped_receipts
 	]
 
 	updated_purchase_receipts = update_directly_billed_amounts(directly_billed_items)
@@ -36,18 +34,21 @@ def execute():
 
 def get_repairable_purchase_order_items(receipt_items: list) -> tuple[set[str], set[str]]:
 	"""Order lines to repair, and receipts to leave whole as they are.
-	Lines with invoice-created receipts are left out, as in the v16 billing repair, and so is every
-	receipt on them with all its other lines, so no receipt is repaired in part."""
+	Receipts made from an invoice and lines that have them are left out, as in the v16 billing repair,
+	and so is every receipt on such a line with all its other lines, so no receipt is repaired in part."""
 	candidates = set(get_purchase_order_items_with_neutral_debit_notes())
 	candidates.update(
 		item.purchase_order_item for item in receipt_items if item.purchase_order_item and not item.is_return
 	)
-	if not candidates:
-		return set(), set()
+	repairable = set()
+	if candidates:
+		repairable = set(exclude_purchase_order_items_with_invoice_created_receipts(list(candidates)))
 
-	repairable = set(exclude_purchase_order_items_with_invoice_created_receipts(list(candidates)))
-	skipped_lines = candidates - repairable
-	skipped_receipts = set()
+	skipped_receipts = {item.parent for item in receipt_items if item.purchase_invoice_item}
+	skipped_lines = (candidates - repairable) | (
+		get_purchase_order_items_of_receipts(skipped_receipts) & repairable
+	)
+	repairable -= skipped_lines
 	while skipped_lines:
 		receipts = {row.parent for row in get_purchase_receipts_against_po_details(list(skipped_lines))}
 		receipts -= skipped_receipts
