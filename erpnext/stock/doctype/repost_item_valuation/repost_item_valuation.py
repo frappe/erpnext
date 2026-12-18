@@ -27,7 +27,7 @@ from rq.timeouts import JobTimeoutException
 import erpnext
 from erpnext.accounts.doctype.accounting_period.accounting_period import ClosedAccountingPeriod
 from erpnext.accounts.services.gl_validator import validate_accounting_period
-from erpnext.accounts.utils import get_future_stock_vouchers, repost_gle_for_stock_vouchers
+from erpnext.accounts.utils import repost_gle_for_stock_vouchers
 from erpnext.projects.doctype.project.project import update_consumed_material_cost_for_vouchers
 from erpnext.stock.doctype.stock_closing_entry.stock_closing_entry import (
 	get_closing_entry_for_closed_period,
@@ -997,49 +997,40 @@ def repost_gl_entries(doc, transactions: list | None = None):
 
 
 def get_reposted_vouchers(doc):
-	return _get_directly_dependent_vouchers(doc) + list(get_affected_transactions(doc))
+	vouchers = get_starting_vouchers(doc)
+	return vouchers + [voucher for voucher in get_affected_transactions(doc) if voucher not in vouchers]
 
 
-def _get_directly_dependent_vouchers(doc):
-	"""Get stock vouchers that are directly affected by reposting
-	i.e. any one item-warehouse is present in the stock transaction"""
+def get_starting_vouchers(doc):
+	if doc.voucher_type and doc.voucher_no:
+		return [(doc.voucher_type, doc.voucher_no)]
 
-	items = set()
-	warehouses = set()
+	if doc.based_on != "Item and Warehouse":
+		return []
 
-	if doc.based_on == "Transaction":
-		ref_doc = frappe.get_lazy_doc(doc.voucher_type, doc.voucher_no)
-		doc_items, doc_warehouses = ref_doc.get_items_and_warehouses()
-		items.update(doc_items)
-		warehouses.update(doc_warehouses)
+	vouchers = []
+	for row in doc.get_item_reposts():
+		for voucher in get_vouchers_posted_at(row):
+			if voucher not in vouchers:
+				vouchers.append(voucher)
 
-		repost_items = get_items_to_be_repost(doc.voucher_type, doc.voucher_no)
-	else:
-		repost_items = doc.get_item_reposts()
+	return vouchers
 
-	items.update(row.item_code for row in repost_items)
-	warehouses.update(row.warehouse for row in repost_items)
 
-	affected_vouchers = get_future_stock_vouchers(
-		posting_date=doc.posting_date,
-		posting_time=doc.posting_time,
-		for_warehouses=list(warehouses),
-		for_items=list(items),
-		company=doc.company,
-		to_datetime=get_reposted_till(doc, repost_items),
+def get_vouchers_posted_at(row):
+	sle = frappe.qb.DocType("Stock Ledger Entry")
+	return (
+		frappe.qb.from_(sle)
+		.select(sle.voucher_type, sle.voucher_no)
+		.distinct()
+		.where(
+			(sle.item_code == row.item_code)
+			& (sle.warehouse == row.warehouse)
+			& (sle.posting_datetime == get_combine_datetime(row.posting_date, row.posting_time))
+			& (sle.is_cancelled == 0)
+		)
+		.run()
 	)
-	return affected_vouchers
-
-
-def get_reposted_till(doc, repost_items):
-	if not cint(erpnext.is_perpetual_inventory_enabled(doc.company)):
-		return
-
-	reposted_till = [
-		doc.get_item_wh_reposted_till().get((row.item_code, row.warehouse)) for row in repost_items
-	]
-	if reposted_till and all(reposted_till):
-		return max(get_datetime(till) for till in reposted_till)
 
 
 def _update_post_delivery_billed_vouchers(transactions: list) -> None:
