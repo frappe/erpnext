@@ -20,7 +20,9 @@ def execute():
 
 	updated_purchase_receipts = update_billed_amount_based_on_po(purchase_order_items)
 	for purchase_receipt in set(updated_purchase_receipts):
-		update_billing_percentage(frappe.get_doc("Purchase Receipt", purchase_receipt))
+		update_billing_percentage(
+			frappe.get_doc("Purchase Receipt", purchase_receipt), validate_over_billing=False
+		)
 
 
 def get_affected_purchase_order_items() -> list[str]:

@@ -5,10 +5,10 @@
 
 import frappe
 from frappe import qb
-from frappe.query_builder.functions import Sum
 from frappe.utils import flt
 
 from erpnext.stock.doctype.purchase_receipt.services.billing_status import (
+	get_billed_amount_against_pr,
 	get_purchase_receipts_against_po_details,
 	get_receipt_billing_data,
 	get_returned_receipts_with_invoice_debit_notes,
@@ -31,7 +31,9 @@ class BillingStatusService:
 		po_details = []
 		pr_item_updates = {}
 
-		pr_details_billed_amt = self.get_pr_details_billed_amt()
+		pr_details_billed_amt = get_billed_amount_against_pr(
+			[d.pr_detail for d in doc.get("items") if d.pr_detail]
+		)
 
 		for d in doc.get("items"):
 			if d.pr_detail:
@@ -94,24 +96,6 @@ class BillingStatusService:
 
 		for purchase_order in {item.purchase_order for item in doc.items if item.purchase_order}:
 			frappe.get_doc("Purchase Order", purchase_order).update_billing_percentage()
-
-	def get_pr_details_billed_amt(self) -> dict:
-		# Get billed amount based on purchase receipt item reference (pr_detail) in purchase invoice
-
-		pr_details_billed_amt = {}
-		pr_details = [d.get("pr_detail") for d in self.doc.get("items") if d.get("pr_detail")]
-		if pr_details:
-			doctype = frappe.qb.DocType("Purchase Invoice Item")
-			query = (
-				frappe.qb.from_(doctype)
-				.select(doctype.pr_detail, Sum(doctype.amount))
-				.where(doctype.pr_detail.isin(pr_details) & doctype.docstatus == 1)
-				.groupby(doctype.pr_detail)
-			)
-
-			pr_details_billed_amt = frappe._dict(query.run(as_list=1))
-
-		return pr_details_billed_amt
 
 	def cancel_provisional_entries(self) -> None:
 		rows = set()
