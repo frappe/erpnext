@@ -393,6 +393,19 @@ class TestPOSInvoiceMergeLog(ERPNextTestSuite):
 		pos_inv = self.make_linked_pos_invoice(so, qty=2, do_not_save=True).insert()
 		self.assertRaises(OverAllowanceError, pos_inv.submit)
 
+	def test_order_link_without_its_row_is_not_carried_to_the_consolidated_invoice(self):
+		so = self.make_sales_order_with_stock()
+		pos_inv = self.make_linked_pos_invoice(so, qty=1, do_not_save=True)
+		pos_inv.items[0].so_detail = None
+		pos_inv.insert().submit()
+
+		self.make_closing_entry()
+
+		consolidated_invoice = frappe.db.get_value("POS Invoice", pos_inv.name, "consolidated_invoice")
+		self.assertFalse(
+			frappe.db.get_value("Sales Invoice Item", {"parent": consolidated_invoice}, "sales_order")
+		)
+
 	def test_customer_group_merge_refuses_another_customers_sales_order(self):
 		so = self.make_sales_order_with_stock()
 		pos_inv = self.make_linked_pos_invoice(so, qty=1)
