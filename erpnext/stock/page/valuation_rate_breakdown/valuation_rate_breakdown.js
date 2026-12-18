@@ -710,7 +710,7 @@ erpnext.ValuationRateBreakdown = class ValuationRateBreakdown {
 	}
 
 	entry_step(entry) {
-		const focus = entry.name === this.focus;
+		const focus = String(entry.name) === String(this.focus);
 		const step = $(`
 			<div class="vrb-step" data-entry="${frappe.utils.escape_html(entry.name)}">
 				<div class="vrb-rail">
