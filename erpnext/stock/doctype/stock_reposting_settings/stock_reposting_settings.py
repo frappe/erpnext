@@ -43,6 +43,15 @@ class StockRepostingSettings(Document):
 	def before_save(self):
 		self.reset_parallel_reposting_settings()
 
+	def on_update(self):
+		if self.has_value_changed("use_bin_repost_queue") and not self.use_bin_repost_queue:
+			frappe.enqueue(
+				"erpnext.stock.bin_repost_queue.create_reposts_from_bins",
+				queue="long",
+				enqueue_after_commit=True,
+				now=frappe.in_test,
+			)
+
 	def validate_bin_state_filled(self):
 		if self.use_bin_state_for_posting and not self.bin_state_filled_on:
 			frappe.throw(

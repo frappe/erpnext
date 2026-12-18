@@ -4,6 +4,7 @@ from unittest.mock import patch
 import frappe
 from frappe.utils import add_days, add_to_date, get_datetime, now_datetime, today
 
+from erpnext.stock.bin_repost_queue import create_queued_reposts, create_reposts_from_bins
 from erpnext.stock.bin_state import fill_bin_state
 from erpnext.stock.doctype.delivery_note.test_delivery_note import create_delivery_note
 from erpnext.stock.doctype.item.test_item import make_item
@@ -202,6 +203,106 @@ class TestBinState(ERPNextTestSuite):
 			self.assertBinMatchesLastEntry(item_code)
 
 		self.assertEqual(results[0], results[1])
+
+	def test_back_dated_entry_after_claim_is_reposted_by_next_run(self):
+		item_code = self.make_fifo_item()
+		create_delivery_note(item_code=item_code, warehouse=WAREHOUSE, qty=3, rate=500)
+		expected = self.make_fifo_item()
+		create_delivery_note(item_code=expected, warehouse=WAREHOUSE, qty=3, rate=500)
+		for days, rate in ((-11, 30), (-12, 20)):
+			make_purchase_receipt(
+				item_code=expected,
+				warehouse=WAREHOUSE,
+				qty=1,
+				rate=rate,
+				posting_date=add_days(today(), days),
+			)
+
+		with self.change_settings("Stock Reposting Settings", QUEUE_ON):
+			make_purchase_receipt(
+				item_code=item_code, warehouse=WAREHOUSE, qty=1, rate=30, posting_date=add_days(today(), -11)
+			)
+			with patch.dict(frappe.flags, {"dont_execute_stock_reposts": True}):
+				create_queued_reposts()
+
+			self.assertFalse(get_bin(item_code).repost_from)
+			make_purchase_receipt(
+				item_code=item_code, warehouse=WAREHOUSE, qty=1, rate=20, posting_date=add_days(today(), -12)
+			)
+			self.assertEqual(
+				get_datetime(get_bin(item_code).repost_from).date(),
+				get_datetime(add_days(today(), -12)).date(),
+			)
+			create_queued_reposts()
+			self.assertFalse(get_bin(item_code).repost_from)
+
+		for riv in frappe.get_all("Repost Item Valuation", {"item_code": item_code, "status": "Queued"}):
+			repost(frappe.get_doc("Repost Item Valuation", riv.name))
+
+		self.assertEqual(get_ledger(item_code), get_ledger(expected))
+		self.assertFalse(get_bin(item_code).repost_from)
+		self.assertBinMatchesLastEntry(item_code)
+
+	def test_queue_job_waits_for_the_quiet_period(self):
+		item_code = self.make_fifo_item()
+		with self.change_settings(
+			"Stock Reposting Settings", {"use_bin_repost_queue": 1, "repost_quiet_period_minutes": 30}
+		):
+			make_purchase_receipt(
+				item_code=item_code, warehouse=WAREHOUSE, qty=1, rate=30, posting_date=add_days(today(), -11)
+			)
+			create_queued_reposts()
+			self.assertTrue(get_bin(item_code).repost_from)
+
+			frappe.db.set_value(
+				"Bin",
+				{"item_code": item_code},
+				"repost_requested_on",
+				add_to_date(now_datetime(), minutes=-31),
+			)
+			create_queued_reposts()
+			self.assertFalse(get_bin(item_code).repost_from)
+			self.assertTrue(
+				frappe.db.exists("Repost Item Valuation", {"item_code": item_code, "docstatus": 1})
+			)
+
+	def test_queue_job_does_nothing_with_the_setting_off(self):
+		item_code = self.make_fifo_item()
+		frappe.db.set_value(
+			"Bin",
+			{"item_code": item_code},
+			{"repost_from": now_datetime(), "repost_requested_on": add_to_date(now_datetime(), hours=-1)},
+		)
+
+		create_queued_reposts()
+
+		self.assertTrue(get_bin(item_code).repost_from)
+		self.assertFalse(frappe.db.exists("Repost Item Valuation", {"item_code": item_code}))
+
+	def test_turning_the_queue_off_creates_reposts_for_marked_bins(self):
+		item_code = self.make_fifo_item()
+		with self.change_settings("Stock Reposting Settings", QUEUE_ON):
+			make_purchase_receipt(
+				item_code=item_code, warehouse=WAREHOUSE, qty=1, rate=30, posting_date=add_days(today(), -11)
+			)
+			self.assertTrue(get_bin(item_code).repost_from)
+
+		self.assertFalse(get_bin(item_code).repost_from)
+		self.assertEqual(
+			frappe.db.get_value("Repost Item Valuation", {"item_code": item_code, "docstatus": 1}, "status"),
+			"Completed",
+		)
+		self.assertBinMatchesLastEntry(item_code)
+
+	def test_cancel_with_the_queue_marks_the_bin(self):
+		item_code = self.make_fifo_item()
+		receipt = make_purchase_receipt(item_code=item_code, warehouse=WAREHOUSE, qty=1, rate=30)
+		with self.change_settings("Stock Reposting Settings", QUEUE_ON):
+			receipt.cancel()
+			self.assertEqual(get_datetime(get_bin(item_code).repost_from), get_posting_datetime(receipt))
+			create_queued_reposts()
+
+		self.assertBinMatchesLastEntry(item_code)
 
 	def test_shadow_compare_logs_only_mismatches(self):
 		item_code = self.make_fifo_item()
