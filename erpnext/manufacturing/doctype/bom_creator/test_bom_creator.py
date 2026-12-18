@@ -1048,6 +1048,38 @@ class TestBOMCreator(ERPNextTestSuite):
 			{("_Test Item", 1), (steel, 2), (cut_sheet, 3), (bent_sheet, 3)},
 		)
 
+	def test_output_before_parallel_discrete_operations_is_used_once(self):
+		cut_sheet = make_item("_Test Creator Cut Sheet", {"is_stock_item": 1}).name
+		bent_sheet = make_item("_Test Creator Bent Sheet", {"is_stock_item": 1}).name
+		drilled_bracket = make_item("_Test Creator Drilled Bracket", {"is_stock_item": 1}).name
+		bracket = make_item("_Test Creator Bracket", {"is_stock_item": 1}).name
+		design = make_operation_design(
+			[
+				{"operation": "_Test Operation 1", "output_item": cut_sheet},
+				{"operation": "_Test Operation 2", "output_item": bent_sheet},
+				{"operation": "_Test Operation 3", "output_item": drilled_bracket, "is_parallel": 1},
+				{"operation": "_Test Operation 1"},
+			],
+			submit=False,
+		)
+		design.append("items", {"item_code": bracket, "qty": 1, "operation_id": 3})
+		design.save()
+		design.submit()
+
+		bom = frappe.get_doc("BOM", make_boms(design)[design.item_code])
+		self.assertEqual(
+			sorted((row.item_code, row.operation_row_id, row.qty) for row in bom.items),
+			sorted(
+				[
+					("_Test Item", 1, 1),
+					(cut_sheet, 2, 1),
+					(bracket, 3, 1),
+					(bent_sheet, 4, 1),
+					(drilled_bracket, 4, 1),
+				]
+			),
+		)
+
 	def test_last_discrete_operation_cannot_be_parallel(self):
 		design = make_operation_design(
 			[{"operation": "_Test Operation 1"}, {"operation": "_Test Operation 2", "is_parallel": 1}],
