@@ -304,6 +304,43 @@ class TestPOSInvoiceMergeLog(ERPNextTestSuite):
 		so.load_from_db()
 		self.assertEqual((so.items[0].delivered_qty, so.items[0].returned_qty, so.per_delivered), (0, 2, 0))
 
+	def test_return_made_in_sales_invoice_mode_reverses_sales_order_delivery(self):
+		so = self.make_sales_order_with_stock()
+		pos_inv = self.make_linked_pos_invoice(so, qty=2)
+		frappe.get_doc(
+			{
+				"doctype": "POS Invoice Merge Log",
+				"company": pos_inv.company,
+				"customer": pos_inv.customer,
+				"posting_date": pos_inv.posting_date,
+				"posting_time": pos_inv.posting_time,
+				"pos_invoices": [{"pos_invoice": pos_inv.name}],
+			}
+		).insert().submit()
+
+		frappe.db.set_single_value("POS Settings", "invoice_type", "Sales Invoice")
+		pos_return = make_sales_return(pos_inv.name)
+		pos_return.paid_amount = pos_return.payments[0].amount = -600
+		pos_return.submit()
+
+		so.load_from_db()
+		self.assertEqual((so.items[0].delivered_qty, so.items[0].returned_qty), (0, 2))
+
+	def test_returns_with_different_billed_amount_flags_get_their_own_credit_notes(self):
+		so = self.make_sales_order_with_stock()
+		pos_inv = self.make_linked_pos_invoice(so, qty=2)
+		for update_billed_amount in (1, 0):
+			pos_return = make_sales_return(pos_inv.name)
+			pos_return.items[0].qty = -1
+			pos_return.update_billed_amount_in_sales_order = update_billed_amount
+			pos_return.paid_amount = pos_return.payments[0].amount = -300
+			pos_return.submit()
+
+		self.make_closing_entry()
+
+		# only the return set to update the billed amount lowers it
+		self.assertEqual(frappe.db.get_value("Sales Order Item", so.items[0].name, "billed_amt"), 300)
+
 	def test_pos_invoice_refuses_sales_order_rows_consolidation_would_refuse(self):
 		so = self.make_sales_order_with_stock()
 		with self.subTest(case="another customer"):
