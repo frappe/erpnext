@@ -1750,6 +1750,16 @@ class TestSalesInvoice(ERPNextTestSuite):
 		frappe.db.set_value("POS Profile", "_Test POS Profile", "change_adjustment_account", "Debtors - _TC")
 		self.assertRaises(frappe.ValidationError, self.make_pos_with_change_adjustment, 195, 5, submit=False)
 
+		# a disabled account would only fail when the POS closing posts the session
+		disabled_account = create_account(
+			account_name="_Test Disabled Change Adjustment",
+			parent_account="Indirect Income - _TC",
+			company="_Test Company",
+		)
+		frappe.db.set_value("Account", disabled_account, "disabled", 1)
+		frappe.db.set_value("POS Profile", "_Test POS Profile", "change_adjustment_account", disabled_account)
+		self.assertRaises(frappe.ValidationError, self.make_pos_with_change_adjustment, 195, 5, submit=False)
+
 		# the consolidated invoice can only post to an account in the company or invoice currency
 		usd_account = create_account(
 			account_name="_Test Change Adjustment USD",
