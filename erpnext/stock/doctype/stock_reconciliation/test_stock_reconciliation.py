@@ -3337,6 +3337,224 @@ class TestStockReconciliation(ERPNextTestSuite, StockTestMixin):
 
 		self.assertEqual(sr.items[0].valuation_rate, 0.001)
 
+	@ERPNextTestSuite.change_settings("Stock Settings", {"use_serial_batch_fields": 0})
+	def test_save_get_items_rows_with_use_serial_batch_fields_disabled(self):
+		from erpnext.stock.doctype.stock_entry.stock_entry_utils import make_stock_entry
+
+		warehouse = create_warehouse("_Test Fetch Items SABB Wh")
+		batch_item = self.make_item(
+			"_Test Fetch SABB Batch",
+			{
+				"is_stock_item": 1,
+				"has_batch_no": 1,
+				"create_new_batch": 1,
+				"batch_number_series": "TFSB-.###",
+			},
+		)
+		empty_batch_item = self.make_item(
+			"_Test Fetch SABB Empty Batch",
+			{
+				"is_stock_item": 1,
+				"has_batch_no": 1,
+				"create_new_batch": 1,
+				"batch_number_series": "TFSEB-.###",
+			},
+		)
+		serial_item = self.make_item(
+			"_Test Fetch SABB Serial",
+			{"is_stock_item": 1, "has_serial_no": 1, "serial_no_series": "TFSS-.###"},
+		)
+
+		posting_date = add_days(nowdate(), -2)
+		make_stock_entry(
+			item_code=batch_item.name,
+			target=warehouse,
+			qty=10,
+			basic_rate=100,
+			posting_date=posting_date,
+			posting_time="09:00:00",
+		)
+		empty_receipt = make_stock_entry(
+			item_code=empty_batch_item.name,
+			target=warehouse,
+			qty=5,
+			basic_rate=100,
+			posting_date=posting_date,
+			posting_time="09:00:00",
+		)
+		make_stock_entry(
+			item_code=empty_batch_item.name,
+			source=warehouse,
+			qty=5,
+			batch_no=get_batch_from_bundle(empty_receipt.items[0].serial_and_batch_bundle),
+			posting_date=posting_date,
+			posting_time="10:00:00",
+		)
+		make_stock_entry(
+			item_code=serial_item.name,
+			target=warehouse,
+			qty=2,
+			basic_rate=100,
+			posting_date=posting_date,
+			posting_time="09:00:00",
+		)
+
+		single_item_rows = get_items(
+			warehouse, nowdate(), nowtime(), "_Test Company", item_code=empty_batch_item.name
+		)
+		self.assertEqual([(r["qty"], r["valuation_rate"]) for r in single_item_rows], [(0.0, 0)])
+
+		rows = get_items(warehouse, nowdate(), nowtime(), "_Test Company")
+		for row in rows:
+			row["use_serial_batch_fields"] = 0
+			if row["item_code"] == batch_item.name:
+				row["qty"] = 12
+			elif row["item_code"] == serial_item.name:
+				row["valuation_rate"] = 110
+
+		sr = frappe.get_doc(
+			{
+				"doctype": "Stock Reconciliation",
+				"company": "_Test Company",
+				"purpose": "Stock Reconciliation",
+				"posting_date": nowdate(),
+				"posting_time": nowtime(),
+				"items": rows,
+			}
+		)
+		sr.insert()
+		self.assertCountEqual([d.item_code for d in sr.items], [batch_item.name, serial_item.name])
+		self.assertEqual([d.use_serial_batch_fields for d in sr.items], [1, 1])
+
+		sr.submit()
+		self.assertEqual(get_stock_balance(batch_item.name, warehouse), 12)
+		self.assertEqual(
+			get_stock_balance(serial_item.name, warehouse, with_valuation_rate=True), (2.0, 110.0)
+		)
+
+	@ERPNextTestSuite.change_settings("Stock Settings", {"use_serial_batch_fields": 0})
+	def test_changed_serial_row_requires_bundle_when_use_serial_batch_fields_disabled(self):
+		from erpnext.stock.doctype.stock_entry.stock_entry_utils import make_stock_entry
+
+		warehouse = create_warehouse("_Test Require SABB Wh")
+		serial_item = self.make_item(
+			"_Test Require SABB Serial",
+			{"is_stock_item": 1, "has_serial_no": 1, "serial_no_series": "TRSS-.###"},
+		)
+		make_stock_entry(item_code=serial_item.name, target=warehouse, qty=2, basic_rate=100)
+
+		sr = frappe.get_doc(
+			{
+				"doctype": "Stock Reconciliation",
+				"company": "_Test Company",
+				"purpose": "Stock Reconciliation",
+				"items": [
+					{
+						"item_code": serial_item.name,
+						"warehouse": warehouse,
+						"qty": 0,
+						"use_serial_batch_fields": 0,
+					}
+				],
+			}
+		)
+		self.assertRaisesRegex(frappe.ValidationError, "Please add Serial and Batch Bundle", sr.insert)
+
+	@ERPNextTestSuite.change_settings("Stock Settings", {"use_serial_batch_fields": 0})
+	def test_empty_serial_standard_cost_row_from_get_items_is_removed(self):
+		from erpnext.stock.doctype.item_standard_cost.test_item_standard_cost import (
+			create_item_standard_cost,
+		)
+		from erpnext.stock.doctype.stock_entry.stock_entry_utils import make_stock_entry
+
+		warehouse = create_warehouse("_Test Serial Std Cost SABB Wh")
+		batch_item = self.make_item(
+			"_Test Serial Std Cost Batch",
+			{
+				"is_stock_item": 1,
+				"has_batch_no": 1,
+				"create_new_batch": 1,
+				"batch_number_series": "TSSB-.###",
+			},
+		)
+		serial_std_item = self.make_item(
+			"_Test Empty Serial Std Cost",
+			{
+				"is_stock_item": 1,
+				"has_serial_no": 1,
+				"serial_no_series": "TESS-.###",
+				"valuation_method": "Standard Cost",
+				"item_defaults": [{"company": "_Test Company", "default_warehouse": warehouse}],
+			},
+		)
+		create_item_standard_cost(serial_std_item.name, rate=100, company="_Test Company")
+
+		make_stock_entry(item_code=batch_item.name, target=warehouse, qty=5, basic_rate=50)
+
+		rows = get_items(warehouse, nowdate(), nowtime(), "_Test Company")
+		std_row = next(r for r in rows if r["item_code"] == serial_std_item.name)
+		self.assertEqual((std_row["qty"], std_row["valuation_rate"]), (0.0, 0.0))
+
+		for row in rows:
+			row["use_serial_batch_fields"] = 0
+			if row["item_code"] == batch_item.name:
+				row["qty"] = 7
+
+		sr = frappe.get_doc(
+			{
+				"doctype": "Stock Reconciliation",
+				"company": "_Test Company",
+				"purpose": "Stock Reconciliation",
+				"posting_date": nowdate(),
+				"posting_time": nowtime(),
+				"items": rows,
+			}
+		)
+		sr.insert()
+		self.assertEqual([d.item_code for d in sr.items], [batch_item.name])
+
+		# Matching standard_rate (100) with qty 0 is also removed when no ledger exists
+		sr_only_std = frappe.get_doc(
+			{
+				"doctype": "Stock Reconciliation",
+				"company": "_Test Company",
+				"purpose": "Stock Reconciliation",
+				"posting_date": nowdate(),
+				"posting_time": nowtime(),
+				"items": [
+					{
+						"item_code": serial_std_item.name,
+						"warehouse": warehouse,
+						"qty": 0,
+						"valuation_rate": 100,
+						"use_serial_batch_fields": 0,
+					}
+				],
+			}
+		)
+		self.assertRaises(EmptyStockReconciliationItemsError, sr_only_std.insert)
+
+		# Explicit rate change on qty 0 is not exempted as unchanged
+		sr_changed_rate = frappe.get_doc(
+			{
+				"doctype": "Stock Reconciliation",
+				"company": "_Test Company",
+				"purpose": "Stock Reconciliation",
+				"posting_date": nowdate(),
+				"posting_time": nowtime(),
+				"items": [
+					{
+						"item_code": serial_std_item.name,
+						"warehouse": warehouse,
+						"qty": 0,
+						"valuation_rate": 50,
+						"use_serial_batch_fields": 0,
+					}
+				],
+			}
+		)
+		self.assertRaises(frappe.ValidationError, sr_changed_rate.insert)
+
 
 def create_batch_item_with_batch(item_name, batch_id):
 	batch_item_doc = create_item(item_name, is_stock_item=1)
