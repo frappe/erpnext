@@ -10395,6 +10395,50 @@ class TestPurchaseReceipt(ERPNextTestSuite):
 			self.get_provisional_balance(receipt.name, first_invoice.name, second_invoice.name), 0
 		)
 
+	@ERPNextTestSuite.change_settings(
+		"Buying Settings", {"bill_for_rejected_quantity_in_purchase_invoice": 0}
+	)
+	def test_return_of_a_legacy_receipt_releases_its_gross_provision(self):
+		from erpnext.accounts.doctype.purchase_invoice.test_purchase_invoice import (
+			setup_provisional_accounting,
+			toggle_provisional_accounting_setting,
+		)
+		from erpnext.controllers.sales_and_purchase_return import make_return_doc
+
+		setup_provisional_accounting()
+		self.addCleanup(toggle_provisional_accounting_setting)
+		receipt = make_purchase_receipt(item_code="_Test Non Stock Item", qty=10, rate=200, do_not_save=1)
+		receipt.append(
+			"taxes",
+			{
+				"charge_type": "On Net Total",
+				"account_head": "_Test Account Service Tax - _TC",
+				"cost_center": "_Test Cost Center - _TC",
+				"description": "Service Tax",
+				"rate": 12,
+				"included_in_print_rate": 1,
+			},
+		)
+		receipt.submit()
+
+		# Older versions booked the gross amount, taxes included in the rate
+		gle = frappe.qb.DocType("GL Entry")
+		frappe.qb.update(gle).set(gle.credit, 2000).set(gle.credit_in_account_currency, 2000).where(
+			(gle.voucher_no == receipt.name) & (gle.account == "Provision Account - _TC")
+		).run()
+		frappe.qb.update(gle).set(gle.debit, 2000).set(gle.debit_in_account_currency, 2000).where(
+			(gle.voucher_no == receipt.name) & (gle.against == "Provision Account - _TC") & (gle.debit > 0)
+		).run()
+
+		receipt_return = make_return_doc("Purchase Receipt", receipt.name)
+		receipt_return.items[0].update({"qty": -2, "received_qty": -2})
+		receipt_return.submit()
+		invoice = make_purchase_invoice(receipt.name)
+		invoice.submit()
+
+		self.assertEqual(self.get_provisional_balance(receipt_return.name), 400)
+		self.assertEqual(self.get_provisional_balance(receipt.name, receipt_return.name, invoice.name), 0)
+
 	def test_invoice_after_a_zero_value_debit_note_clears_the_provision(self):
 		from erpnext.accounts.doctype.purchase_invoice.test_purchase_invoice import (
 			setup_provisional_accounting,
