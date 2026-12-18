@@ -30,6 +30,7 @@ class OpeningInvoiceCreationToolItem(Document):
 		project: DF.Link | None
 		qty: DF.Data | None
 		supplier_invoice_date: DF.Date | None
+		supplier_invoice_no: DF.Data | None
 		temporary_opening_account: DF.Link | None
 	# end: auto-generated types
 
