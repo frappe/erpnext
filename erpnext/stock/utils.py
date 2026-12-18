@@ -429,6 +429,7 @@ def _get_incoming_rate(
 	raise_error_if_no_rate: bool = True,
 	fallbacks: bool = True,
 	use_valuation_rate: bool = False,
+	previous_sle: dict | None = None,
 ):
 	"""Get Incoming Rate based on valuation method.
 
@@ -530,7 +531,7 @@ def _get_incoming_rate(
 
 		return batch_obj.get_incoming_rate()
 	else:
-		previous_sle = get_previous_sle({**args, "serial_no": None})
+		previous_sle = previous_sle or get_previous_sle({**args, "serial_no": None})
 		if valuation_method in ("FIFO", "LIFO") and not use_valuation_rate:
 			if previous_sle:
 				previous_stock_queue = json.loads(previous_sle.get("stock_queue", "[]") or "[]")
