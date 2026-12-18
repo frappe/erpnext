@@ -5,6 +5,7 @@ const INDICATORS = {
 	Failed: "red",
 	Initiated: "green",
 	Paid: "blue",
+	"Payment Ordered": "yellow",
 	Requested: "green",
 };
 
