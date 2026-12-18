@@ -138,6 +138,9 @@ export class DesignView {
 			this.parts_by_node[row.node_id] = row;
 			(this.children[row.parent_node_id || 0] ??= []).push(row);
 		}
+		this.top_names = new Set(
+			(this.children[0] || []).flatMap((part) => [part.part_name, part.part_number]).filter(Boolean)
+		);
 	}
 
 	is_editable() {
@@ -170,7 +173,7 @@ export class DesignView {
 		const has_name = (row, name) => [row.part_name, row.part_number].includes(name);
 		return (path) => {
 			let index = this.get_top_index(path);
-			if (!has_name(top, path[index])) return false;
+			if (index < 0 || !has_name(top, path[index])) return false;
 
 			for (const ancestor of ancestors) {
 				const found = path.findIndex(
@@ -203,10 +206,7 @@ export class DesignView {
 	}
 
 	get_top_index(path) {
-		const root = path.findIndex((name) =>
-			[this.frm.doc.design_name, this.frm.doc.part_number].includes(name)
-		);
-		return root >= 0 ? root + 1 : path.findIndex(Boolean);
+		return path.findIndex((name) => this.top_names.has(name));
 	}
 
 	get_node_ids_for_path(path) {
