@@ -4000,6 +4000,101 @@ class TestJobCard(ERPNextTestSuite):
 		)
 		self.assertEqual(completed_qty, 6)
 
+	def test_only_the_final_stage_makes_the_secondary_items_of_the_work_order_bom(self):
+		work_order, skins = self.make_stages_without_their_own_bom("Rows")
+
+		job_cards = frappe.get_all(
+			"Job Card", filters={"work_order": work_order.name}, pluck="name", order_by="sequence_id"
+		)
+		secondary_items = [
+			[(row.item_code, row.stock_qty) for row in frappe.get_doc("Job Card", name).secondary_items]
+			for name in job_cards
+		]
+		self.assertEqual(secondary_items, [[], [(skins, 1)]])
+
+	def test_final_stage_without_its_own_bom_splits_the_cost_with_its_secondary_items(self):
+		work_order, skins = self.make_stages_without_their_own_bom("Cost")
+
+		for hour, operation in ((8, "Pulping"), (9, "Cooking")):
+			job_card = self.get_semi_fg_job_card(work_order, f"_Test Stage Scrap Cost {operation}")
+			job_card.append(
+				"time_logs",
+				{
+					"from_time": f"2024-03-01 {hour:02}:00:00",
+					"to_time": f"2024-03-01 {hour:02}:59:00",
+					"completed_qty": 10,
+				},
+			)
+			job_card.submit()
+			entry = frappe.get_doc(job_card.make_stock_entry_for_semi_fg_item())
+			entry.submit()
+
+		amounts = {row.item_code: row.basic_amount for row in entry.items if row.t_warehouse}
+		consumed = sum(row.basic_amount for row in entry.items if row.s_warehouse)
+		self.assertEqual(amounts[skins], flt(consumed * 0.1, 2))
+		self.assertEqual(amounts[work_order.production_item] + amounts[skins], consumed)
+
+	def make_stages_without_their_own_bom(self, prefix):
+		"""Two stages without a BOM of their own, as BOM Creator makes for a process design; the
+		BOM has a Scrap row at 10% of the component cost."""
+		from erpnext.manufacturing.doctype.operation.test_operation import make_operation
+		from erpnext.stock.doctype.item.test_item import make_item
+
+		prefix = f"_Test Stage Scrap {prefix}"
+		raw_material, pulp, sauce, skins = (
+			make_item(f"{prefix} {name}", {"is_stock_item": 1}).name
+			for name in ("Tomato", "Pulp", "Sauce", "Skins")
+		)
+		bom = frappe.new_doc(
+			"BOM",
+			company="_Test Company",
+			item=sauce,
+			quantity=1,
+			with_operations=1,
+			track_semi_finished_goods=1,
+		)
+		for sequence_id, operation, finished_good in ((1, "Pulping", pulp), (2, "Cooking", sauce)):
+			row = {
+				"operation": f"{prefix} {operation}",
+				"workstation": "_Test Workstation A",
+				"finished_good": finished_good,
+				"finished_good_qty": 1,
+				"is_final_finished_good": sequence_id == 2,
+				"sequence_id": sequence_id,
+				"time_in_mins": 60,
+				"source_warehouse": "Stores - _TC",
+				"fg_warehouse": "Stores - _TC",
+				"skip_material_transfer": 1,
+			}
+			make_workstation(row)
+			make_operation(row)
+			bom.append("operations", row)
+		bom.append("items", {"item_code": raw_material, "qty": 1, "operation_row_id": 1})
+		bom.append("items", {"item_code": pulp, "qty": 1, "operation_row_id": 2})
+		bom.append(
+			"secondary_items",
+			{
+				"item_code": skins,
+				"qty": 0.1,
+				"secondary_item_type": "Scrap",
+				"valuation_type": "% of Component Cost",
+				"cost_allocation_per": 10,
+			},
+		)
+		bom.insert()
+		bom.submit()
+
+		make_stock_entry(item_code=raw_material, target="Stores - _TC", qty=10, basic_rate=100)
+		work_order = make_wo_order_test_record(
+			item=sauce,
+			qty=10,
+			bom_no=bom.name,
+			source_warehouse="Stores - _TC",
+			fg_warehouse="Stores - _TC",
+			skip_transfer=1,
+		)
+		return work_order, skins
+
 	def make_semi_fg_work_order(self, prefix, qty=5):
 		"""Two-operation semi FG work order: Op A makes the SFG from RM 1, final Op B
 		consumes it. Both operations skip material transfer; stock is pre-seeded."""

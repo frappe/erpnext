@@ -41,6 +41,7 @@ class BOMCreatorItem(Document):
 		part_name: DF.Data | None
 		part_number: DF.Data | None
 		placements: DF.JSON | None
+		process_loss_percentage: DF.Percent
 		qty: DF.Float
 		rate: DF.Currency
 		source: DF.Literal["CAD File", "Manual"]

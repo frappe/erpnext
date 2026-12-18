@@ -1,7 +1,9 @@
 import { DesignIsland } from "./design_island";
 import { ModelViewer } from "./model_viewer";
 import { PartActions } from "./part_actions";
+import { PartOperations } from "./part_operations";
 import { PlacementPanel } from "./placement_panel";
+import { ProcessOperations } from "./process_operations";
 
 export class DesignView {
 	constructor(frm) {
@@ -11,6 +13,13 @@ export class DesignView {
 		this.placement_panel = new PlacementPanel(this);
 		this.island = new DesignIsland(this);
 		this.actions = new PartActions(this);
+		this.process_operations = new ProcessOperations(this);
+		this.part_operations = new PartOperations(this);
+		this.open_node_id = 0;
+	}
+
+	get operations() {
+		return this.is_process ? this.process_operations : this.part_operations;
 	}
 
 	get is_process() {
@@ -25,9 +34,14 @@ export class DesignView {
 
 		if (this.layout_key !== layout_key) {
 			this.layout_key = layout_key;
+			this.open_node_id = 0;
 			this.make_layout(has_model);
+			this.set_tables();
 		}
 
+		this.frm.fields_dict.operations.grid
+			.add_custom_button(__("Add Routing"), () => this.actions.add_routing())
+			.toggle(this.is_editable());
 		this.render();
 	}
 
@@ -43,33 +57,47 @@ export class DesignView {
 				.bom-creator-view .design-body { flex: 1; min-height: 0; overflow: hidden;
 					border: 1px solid var(--border-color); border-radius: var(--radius-md); }
 				.bom-creator-view .design-process { height: 100%; }
-				.bom-creator-view .design-process .link-btn {
-					top: 1px; right: 1px; height: calc(100% - 2px); padding: 0 6px;
-					background-color: var(--fg-color); border-radius: 0 7px 7px 0;
-				}
 				.bom-creator-view .design-model {
 					flex: 0 0 34%; position: relative; border: 1px solid var(--border-color);
 					border-radius: var(--radius-md); overflow: hidden; background: var(--subtle-fg);
 				}
+				.bom-creator-view.is-flow { height: auto; }
+				.bom-creator-view.is-flow .design-body { height: auto; overflow: visible; border: 0; border-radius: 0; }
 				@media (max-width: 991px) {
 					.bom-creator-view { flex-direction: column; height: auto; }
 					.bom-creator-view .design-model { flex: none; height: 360px; }
 					.bom-creator-view .design-body { height: 680px; flex: none; }
 				}
 			</style>
-			<div class="bom-creator-view">
+			<div class="bom-creator-view ${has_model ? "" : "is-flow"}">
 				<div class="design-model" style="${has_model ? "" : "display:none;"}">
 					<div class="design-model-message text-muted" style="position:absolute;inset:0;display:flex;
 						align-items:center;justify-content:center;pointer-events:none;">${__("Loading 3D model...")}</div>
 				</div>
 				<div class="design-panel">
 					<div class="design-body"></div>
-					<div class="design-summary text-muted small" style="display:flex;flex-wrap:wrap;gap:4px 16px;
-						padding-top:var(--margin-sm);"></div>
 				</div>
 			</div>`);
 
 		if (has_model) this.load_model();
+	}
+
+	set_tables() {
+		const is_process = this.is_process;
+		const operations = this.frm.fields_dict.operations.grid;
+		operations.set_column_disp_in_list_view(["batch_output_quantity", "yield_percentage"], is_process);
+		operations.set_column_disp_in_list_view(
+			["assembly", "is_subcontracted", "service_item"],
+			!is_process
+		);
+		this.frm.fields_dict.secondary_items.grid.set_column_disp_in_list_view("assembly", !is_process);
+		this.frm.set_df_property(
+			"secondary_items",
+			"description",
+			is_process
+				? __("Quantity and cost are for the Finished Good Quantity.")
+				: __("Quantity and cost are per unit of the assembly.")
+		);
 	}
 
 	async load_model() {
@@ -94,52 +122,6 @@ export class DesignView {
 		this.load_item_images();
 		this.placement_panel.sync();
 		this.island.render(this.wrapper.find(".design-body"));
-		this.render_summary();
-	}
-
-	render_summary() {
-		const texts = this.is_process ? this.get_operation_summary() : this.get_tree_summary();
-		this.wrapper.find(".design-summary").html(texts.map((text) => `<span>${text}</span>`).join(""));
-	}
-
-	get_operation_summary() {
-		const operations = this.frm.doc.operations || [];
-		const minutes = operations.reduce((total, row) => total + flt(row.time_in_mins), 0);
-		return [
-			operations.length === 1 ? __("1 operation") : __("{0} operations", [operations.length]),
-			__("{0} minutes", [format_number(minutes, null, 0)]),
-			this.get_cost_summary(),
-		].filter(Boolean);
-	}
-
-	get_tree_summary() {
-		const all_parts = this.frm.doc.items || [];
-		const parts = all_parts.filter((part) => !this.is_excluded(part));
-		const has_children = new Set(parts.map((part) => part.parent_node_id));
-		const assemblies = new Set(
-			parts
-				.filter((part) => has_children.has(part.node_id))
-				.map((part) => part.item_code || part.node_id)
-		);
-		const unmapped = this.frm.doc.docstatus === 1 ? parts.filter((part) => !part.item_code).length : 0;
-		const removed = all_parts.filter((part) => part.exclude_from_bom).length;
-		const operation_rows = this.frm.doc.with_operations ? this.frm.doc.operations || [] : [];
-		const operations = operation_rows.length;
-		const stage_boms = operation_rows.filter((row) => row.is_subcontracted).length;
-		const boms = assemblies.size + 1 + stage_boms;
-		return [
-			parts.length === 1 ? __("1 part") : __("{0} parts", [parts.length]),
-			operations === 1 ? __("1 operation") : operations ? __("{0} operations", [operations]) : "",
-			removed ? __("{0} removed from BOM", [removed]) : "",
-			unmapped ? __("{0} parts not mapped", [unmapped]) : "",
-			boms === 1 ? __("1 BOM will be created") : __("{0} BOMs will be created", [boms]),
-			this.get_cost_summary(),
-		].filter(Boolean);
-	}
-
-	get_cost_summary() {
-		const cost = flt(this.frm.doc.raw_material_cost);
-		return cost ? __("Total Cost {0}", [format_currency(cost, this.frm.doc.currency)]) : "";
 	}
 
 	is_excluded(part) {
@@ -156,10 +138,13 @@ export class DesignView {
 			this.parts_by_node[row.node_id] = row;
 			(this.children[row.parent_node_id || 0] ??= []).push(row);
 		}
+		this.top_names = new Set(
+			(this.children[0] || []).flatMap((part) => [part.part_name, part.part_number]).filter(Boolean)
+		);
 	}
 
 	is_editable() {
-		return this.frm.doc.docstatus === 0 || ["Submitted", "Failed"].includes(this.frm.doc.status);
+		return this.frm.events.is_design_editable(this.frm);
 	}
 
 	get_part(node_id) {
@@ -188,7 +173,7 @@ export class DesignView {
 		const has_name = (row, name) => [row.part_name, row.part_number].includes(name);
 		return (path) => {
 			let index = this.get_top_index(path);
-			if (!has_name(top, path[index])) return false;
+			if (index < 0 || !has_name(top, path[index])) return false;
 
 			for (const ancestor of ancestors) {
 				const found = path.findIndex(
@@ -221,10 +206,7 @@ export class DesignView {
 	}
 
 	get_top_index(path) {
-		const root = path.findIndex((name) =>
-			[this.frm.doc.design_name, this.frm.doc.part_number].includes(name)
-		);
-		return root >= 0 ? root + 1 : path.findIndex(Boolean);
+		return path.findIndex((name) => this.top_names.has(name));
 	}
 
 	get_node_ids_for_path(path) {

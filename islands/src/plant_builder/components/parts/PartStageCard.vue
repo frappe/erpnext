@@ -1,34 +1,20 @@
 <script setup>
-import { computed, inject, ref } from "vue";
-import { Button, FormLabel, Switch, TextInput, Tooltip } from "frappe-ui";
-import DeskControl from "../DeskControl.vue";
 import PartRows from "./PartRows.vue";
 import { __ } from "../../lib/api";
-import { num } from "../../lib/format";
-import { READ_ONLY } from "../../lib/plant";
-import { moveStage, removeStage } from "../../lib/parts";
+import { fmt, num } from "../../lib/format";
 
-const props = defineProps({
+defineProps({
 	doc: Object,
 	stage: Object,
 	index: Number,
-	count: Number,
 	parts: Array,
 	stageOptions: Array,
+	makesItem: Boolean,
 	skipsSemiFinishedGoods: Boolean,
 	host: Object,
 	currency: String,
+	finishedGood: String,
 });
-const emit = defineEmits(["open"]);
-const readOnly = inject(READ_ONLY, ref(false));
-
-const isLast = computed(() => props.index === props.count - 1);
-const makesItem = computed(() => !props.skipsSemiFinishedGoods || isLast.value);
-const setSubcontracted = (value) =>
-	Object.assign(props.stage, {
-		is_subcontracted: value ? 1 : 0,
-		service_item: value ? props.stage.service_item : "",
-	});
 </script>
 
 <template>
@@ -39,84 +25,20 @@ const setSubcontracted = (value) =>
 			>
 				{{ index + 1 }}
 			</span>
-			<p class="min-w-0 flex-1 truncate text-base font-medium text-ink-gray-8">
+			<p class="min-w-0 truncate text-base font-medium text-ink-gray-8">
 				{{ stage.operation || __("New Operation") }}
 			</p>
-			<span v-if="stage.is_subcontracted" class="text-xs text-ink-gray-5">{{
-				__("Subcontracted")
-			}}</span>
-			<template v-if="!readOnly">
-				<Tooltip :text="__('Move Up')">
-					<Button
-						variant="ghost"
-						size="sm"
-						icon="lucide-arrow-up"
-						:disabled="!index"
-						@click="moveStage(doc, stage, -1)"
-					/>
-				</Tooltip>
-				<Tooltip :text="__('Move Down')">
-					<Button
-						variant="ghost"
-						size="sm"
-						icon="lucide-arrow-down"
-						:disabled="isLast"
-						@click="moveStage(doc, stage, 1)"
-					/>
-				</Tooltip>
-				<Tooltip :text="__('Remove Operation')">
-					<Button
-						variant="ghost"
-						size="sm"
-						icon="lucide-trash-2"
-						@click="removeStage(doc, stage)"
-					/>
-				</Tooltip>
-			</template>
+			<p class="min-w-0 flex-1 truncate text-sm text-ink-gray-5">
+				{{ stage.workstation || stage.workstation_type || __("No workstation") }}
+			</p>
+			<p v-if="stage.is_subcontracted" class="shrink-0 text-sm text-ink-gray-6">
+				{{ __("Subcontracted") }}
+			</p>
+			<p class="shrink-0 text-sm tabular-nums text-ink-gray-6">
+				{{ __("{0} min", [fmt(num(stage.time_in_mins))]) }}
+			</p>
 		</div>
-		<div class="space-y-3 p-3">
-			<div class="grid grid-cols-3 gap-3">
-				<DeskControl v-model="stage.operation" options="Operation" :label="__('Operation')" />
-				<DeskControl
-					v-model="stage.workstation_type"
-					options="Workstation Type"
-					:label="__('Workstation Type')"
-				/>
-				<TextInput
-					:model-value="stage.time_in_mins"
-					type="number"
-					variant="outline"
-					:label="__('Minutes')"
-					:disabled="readOnly"
-					@update:model-value="stage.time_in_mins = num($event)"
-				/>
-			</div>
-			<div v-if="makesItem" class="grid grid-cols-3 gap-3">
-				<DeskControl
-					v-if="!isLast"
-					v-model="stage.output_item"
-					options="Item"
-					:label="__('Semi-finished Good')"
-					:filters="{ is_stock_item: 1, disabled: 0 }"
-				/>
-				<div class="space-y-1.5">
-					<FormLabel :label="__('Subcontracted')" />
-					<div class="flex h-7 items-center">
-						<Switch
-							:model-value="!!stage.is_subcontracted"
-							:disabled="readOnly"
-							@update:model-value="setSubcontracted"
-						/>
-					</div>
-				</div>
-				<DeskControl
-					v-if="stage.is_subcontracted"
-					v-model="stage.service_item"
-					options="Item"
-					:label="__('Service Item')"
-					:filters="{ is_stock_item: 0, disabled: 0 }"
-				/>
-			</div>
+		<div class="p-3">
 			<PartRows
 				:doc="doc"
 				:parts="parts"
@@ -126,8 +48,21 @@ const setSubcontracted = (value) =>
 				with-operations
 				:host="host"
 				:currency="currency"
-				@open="emit('open', $event)"
+				:finished-good="finishedGood"
+				:skips-semi-finished-goods="skipsSemiFinishedGoods"
 			/>
+		</div>
+		<div class="flex h-12 items-center gap-2 border-t border-outline-gray-1 bg-surface-gray-1 px-3">
+			<span class="lucide-arrow-right size-4 shrink-0 text-ink-gray-6" aria-hidden="true" />
+			<p
+				v-if="makesItem && stage.output_item"
+				class="min-w-0 flex-1 truncate text-sm font-medium text-ink-gray-8"
+			>
+				{{ stage.output_item }}
+			</p>
+			<p v-else class="min-w-0 flex-1 truncate text-sm text-ink-gray-6">
+				{{ __("Passes to the next operation") }}
+			</p>
 		</div>
 	</div>
 </template>

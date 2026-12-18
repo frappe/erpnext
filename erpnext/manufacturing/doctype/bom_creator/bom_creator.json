@@ -13,17 +13,22 @@
   "design_tab",
   "design_name",
   "item_code",
-  "design_file",
-  "column_break_design_name",
-  "company",
   "manufacturing_type",
   "with_operations",
   "skip_semi_finished_goods",
+  "column_break_design_name",
+  "company",
+  "qty",
+  "design_file",
+  "formula_tolerance",
   "design_view_section",
+  "operations",
+  "materials_section",
   "design_view",
   "items",
-  "operations",
   "materials",
+  "secondary_items_tab",
+  "secondary_items",
   "costing_tab",
   "rm_cost_as_per",
   "buying_price_list",
@@ -35,13 +40,12 @@
   "currency",
   "conversion_rate",
   "raw_material_cost",
+  "process_loss_percentage",
   "details_tab",
   "naming_series",
   "item_group",
   "project",
   "raw_material_warehouse",
-  "qty",
-  "formula_tolerance",
   "column_break_details",
   "part_number",
   "is_phantom",
@@ -118,7 +122,7 @@
    "depends_on": "eval:!doc.is_phantom && doc.manufacturing_type !== \"Process\"",
    "fieldname": "with_operations",
    "fieldtype": "Check",
-   "label": "With Operations",
+   "label": "Add Operations",
    "description": "Plan the operations of each BOM and choose the raw materials each operation uses. An operation can make a semi-finished good, or be done by a subcontractor. Process manufacturing always has operations.",
    "show_description_on_click": 1
   },
@@ -141,11 +145,14 @@
    "non_negative": 1,
    "allow_on_submit": 1,
    "description": "The batch size. The BOM of the finished good is made for this quantity.",
-   "show_description_on_click": 1,
-   "depends_on": "eval:doc.manufacturing_type !== \"Process\""
+   "show_description_on_click": 1
   },
   {
    "fieldname": "design_view_section",
+   "fieldtype": "Section Break"
+  },
+  {
+   "fieldname": "materials_section",
    "fieldtype": "Section Break"
   },
   {
@@ -165,9 +172,9 @@
    "allow_on_submit": 1,
    "fieldname": "operations",
    "fieldtype": "Table",
-   "hidden": 1,
    "label": "Operations",
-   "options": "BOM Creator Operation"
+   "options": "BOM Creator Operation",
+   "depends_on": "with_operations"
   },
   {
    "allow_on_submit": 1,
@@ -176,6 +183,18 @@
    "hidden": 1,
    "label": "Materials",
    "options": "BOM Creator Material"
+  },
+  {
+   "fieldname": "secondary_items_tab",
+   "fieldtype": "Tab Break",
+   "label": "Secondary Items"
+  },
+  {
+   "allow_on_submit": 1,
+   "fieldname": "secondary_items",
+   "fieldtype": "Table",
+   "label": "Secondary Items",
+   "options": "BOM Creator Secondary Item"
   },
   {
    "fieldname": "costing_tab",
@@ -423,8 +442,18 @@
    "fieldtype": "Percent",
    "label": "Formula Tolerance",
    "non_negative": 1,
-   "show_description_on_click": 1,
-   "hidden": 1
+   "show_description_on_click": 1
+  },
+  {
+   "allow_on_submit": 1,
+   "default": "0",
+   "depends_on": "eval:doc.manufacturing_type !== \"Process\"",
+   "description": "Share of the finished good quantity that is lost in production. It is set on the BOM of the finished good. Set the process loss of an assembly from its row in the design.",
+   "fieldname": "process_loss_percentage",
+   "fieldtype": "Percent",
+   "label": "Process Loss %",
+   "non_negative": 1,
+   "show_description_on_click": 1
   }
  ],
  "icon": "list-plus",
@@ -441,7 +470,7 @@
    "group": "Revisions"
   }
  ],
- "modified": "2026-12-09 18:30:00.000000",
+ "modified": "2026-12-17 22:00:00.000000",
  "modified_by": "Administrator",
  "module": "Manufacturing",
  "name": "BOM Creator",

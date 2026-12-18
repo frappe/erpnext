@@ -6,10 +6,11 @@ from functools import cached_property
 
 import frappe
 from frappe import _, bold
-from frappe.utils import flt
+from frappe.utils import cint, flt
 
 from erpnext.manufacturing.doctype.bom_creator.bom_plan import BOMPlan
 from erpnext.manufacturing.doctype.bom_creator.part_stages import PartStages, get_item_flags
+from erpnext.manufacturing.doctype.bom_creator.secondary_items import SecondaryItems
 
 
 class PartTreePlan(BOMPlan):
@@ -61,6 +62,7 @@ class PartTreePlan(BOMPlan):
 		problems.extend(self.get_assembly_problems(used))
 		problems.extend(self.get_cycle_problems(used))
 		problems.extend(self.get_operation_problems())
+		problems.extend(SecondaryItems(self.design).get_problems(self))
 		return problems
 
 	@cached_property
@@ -115,18 +117,51 @@ class PartTreePlan(BOMPlan):
 				(part.item_code or "", part.uom or "", flt(qty)) for part, qty in self.merge_rows(row.node_id)
 			)
 			other, other_materials = assemblies.setdefault(row.item_code, (row, materials))
-			if other is not row and other_materials != materials:
+			if other is row:
+				continue
+
+			names = (
+				bold(other.part_name or other.part_number),
+				bold(row.part_name or row.part_number),
+				bold(row.item_code),
+			)
+			if other_materials != materials:
 				problems.append(
 					_(
 						"Assemblies {0} and {1} are mapped to item {2} but have different raw materials."
-					).format(
-						bold(other.part_name or other.part_number),
-						bold(row.part_name or row.part_number),
-						bold(row.item_code),
-					)
+					).format(*names)
+				)
+			elif self.get_assembly_settings(other.node_id) != self.get_assembly_settings(row.node_id):
+				problems.append(
+					_(
+						"Assemblies {0} and {1} are mapped to item {2} but have different operations, secondary items or process loss."
+					).format(*names)
 				)
 
 		return problems
+
+	def get_assembly_settings(self, node_id: int) -> tuple:
+		secondary_items = SecondaryItems(self.design)
+		operations = [
+			(
+				row.operation,
+				row.workstation_type,
+				row.workstation,
+				flt(row.time_in_mins),
+				row.output_item,
+				flt(row.output_quantity),
+				flt(row.yield_percentage),
+				cint(row.is_subcontracted),
+				row.service_item,
+				cint(row.is_parallel),
+			)
+			for row in self.get_stages(node_id).rows
+		]
+		rows = sorted(
+			secondary_items.get_bom_rows(node_id, 1),
+			key=lambda row: (row["item_code"] or "", row["secondary_item_type"] or ""),
+		)
+		return secondary_items.get_process_loss_percentage(node_id), rows, operations
 
 	def get_cycle_problems(self, used: set[int]) -> list[str]:
 		problems = []
@@ -177,7 +212,7 @@ class PartTreePlan(BOMPlan):
 		)
 		for index in range(len(stages.rows)):
 			bom.append("operations", stages.get_bom_operation(index, quantity, stage_boms.get(index)))
-			if previous_output := stages.get_previous_output(index, quantity):
+			for previous_output in stages.get_previous_outputs(index, quantity):
 				bom.append("items", previous_output)
 
 		for part, qty in self.merge_rows(node_id):
@@ -185,6 +220,7 @@ class PartTreePlan(BOMPlan):
 			bom_item.update(stages.get_material_fields(part.operation_id))
 			bom.append("items", bom_item)
 
+		self.add_secondary_items(bom, node_id, quantity)
 		return self.submit_bom(bom)
 
 	def make_stage_boms(self, node_id: int, boms: dict[str, str], quantity: float) -> dict[int, str]:
@@ -210,7 +246,7 @@ class PartTreePlan(BOMPlan):
 				"bom_creator_item": "",
 			}
 		)
-		if previous_output := stages.get_previous_output(index, quantity):
+		for previous_output in stages.get_previous_outputs(index, quantity):
 			previous_output.pop("operation_row_id")
 			bom.append("items", previous_output)
 

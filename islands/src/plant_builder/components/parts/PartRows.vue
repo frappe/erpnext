@@ -2,10 +2,19 @@
 import { computed, inject, ref } from "vue";
 import { Badge, Button, Dropdown, TextInput, Tooltip } from "frappe-ui";
 import DeskControl from "../DeskControl.vue";
+import AssemblyOperations from "./AssemblyOperations.vue";
 import { __ } from "../../lib/api";
 import { num } from "../../lib/format";
 import { EXPANDED_PARTS, READ_ONLY } from "../../lib/plant";
-import { addPart, childrenOf, hasChildren, removePart, stagesOf, usesExistingBom } from "../../lib/parts";
+import {
+	addPart,
+	childrenOf,
+	hasChildren,
+	pathTo,
+	removePart,
+	stagesOf,
+	usesExistingBom,
+} from "../../lib/parts";
 
 const props = defineProps({
 	doc: Object,
@@ -18,8 +27,9 @@ const props = defineProps({
 	parentName: { type: String, default: "" },
 	host: Object,
 	currency: String,
+	finishedGood: String,
+	skipsSemiFinishedGoods: Boolean,
 });
-const emit = defineEmits(["open"]);
 const readOnly = inject(READ_ONLY, ref(false));
 const expanded = inject(EXPANDED_PARTS);
 const adding = ref("");
@@ -30,10 +40,32 @@ const isAssembly = (part) => hasChildren(props.doc.items, part) || usesExistingB
 const canOpen = (part) => !part.exclude_from_bom && !usesExistingBom(props.doc.items, part);
 const operationCount = (part) => (canOpen(part) ? stagesOf(props.doc.operations, part.node_id).length : 0);
 const isExpandable = (part) =>
-	canOpen(part) && !operationCount(part) && (hasChildren(props.doc.items, part) || !readOnly.value);
+	canOpen(part) && (operationCount(part) || hasChildren(props.doc.items, part) || !readOnly.value);
 const isExpanded = (part) => isExpandable(part) && expanded.has(part.node_id);
-const toggle = (part) =>
-	expanded.has(part.node_id) ? expanded.delete(part.node_id) : expanded.add(part.node_id);
+
+function expand(part, open = true) {
+	if (open) expanded.add(part.node_id);
+	else expanded.delete(part.node_id);
+	if (operationCount(part)) props.host.setLevel(open ? part.node_id : props.nodeId);
+}
+
+function expandLabel(part) {
+	if (operationCount(part)) return __("Show Operations");
+	return hasChildren(props.doc.items, part) ? __("Show Materials") : __("Add Materials");
+}
+
+function addOperation(part) {
+	props.host.addOperation(part.node_id);
+	expand(part);
+}
+const itemFilters = computed(() => {
+	const assemblies = [
+		props.finishedGood,
+		...pathTo(props.doc.items, props.nodeId).map((row) => row.item_code),
+	];
+	const blocked = assemblies.filter(Boolean);
+	return blocked.length ? { disabled: 0, name: ["not in", blocked] } : { disabled: 0 };
+});
 const indent = computed(() => ({ paddingLeft: `${props.depth * 1.25}rem` }));
 const amount = (part) => window.format_currency(num(part.amount), props.currency);
 const image = (part) => props.host.images?.[part.item_code];
@@ -57,6 +89,11 @@ async function add(itemCode) {
 }
 
 const run = (action, part) => props.host.run(action, part.node_id);
+
+async function addRouting(part) {
+	await props.host.addRouting(part.node_id);
+	expand(part);
+}
 
 function rowMenu(part) {
 	if (part.exclude_from_bom) {
@@ -107,11 +144,26 @@ function materialOptions(part) {
 	}
 
 	return [
-		...(operationCount(part)
-			? [{ label: __("Open Operations"), onClick: () => emit("open", part.node_id) }]
-			: [{ label: __("Add Materials"), onClick: () => expanded.add(part.node_id) }]),
+		{ label: expandLabel(part), onClick: () => expand(part) },
 		...(props.withOperations && !operationCount(part)
-			? [{ label: __("Add Operations"), onClick: () => emit("open", part.node_id) }]
+			? [
+					{ label: __("Add Operations"), onClick: () => addOperation(part) },
+					{ label: __("Add Routing"), onClick: () => addRouting(part) },
+			  ]
+			: []),
+		...(hasChildren(props.doc.items, part)
+			? [
+					{
+						label: __("Add Secondary Item"),
+						onClick: () => props.host.addSecondaryItem(part.node_id),
+					},
+					{
+						label: num(part.process_loss_percentage)
+							? __("Process Loss {0}%", [part.process_loss_percentage])
+							: __("Set Process Loss"),
+						onClick: () => run("process_loss", part),
+					},
+			  ]
 			: []),
 		...(part.item_code
 			? [
@@ -181,20 +233,17 @@ function itemOptions(part) {
 						<span v-else-if="part.item_code" class="lucide-image size-4 text-ink-gray-5" />
 					</button>
 					<div class="flex min-w-0 items-center gap-1" :style="indent">
-						<Tooltip
-							v-if="isExpandable(part)"
-							:text="hasChildren(doc.items, part) ? __('Show Materials') : __('Add Materials')"
-						>
+						<Tooltip v-if="isExpandable(part)" :text="expandLabel(part)">
 							<Button
 								variant="ghost"
 								size="sm"
 								:icon="isExpanded(part) ? 'lucide-chevron-down' : 'lucide-chevron-right'"
-								:aria-label="
-									hasChildren(doc.items, part) ? __('Show Materials') : __('Add Materials')
-								"
+								:aria-label="expandLabel(part)"
 								:aria-expanded="isExpanded(part)"
-								:class="{ 'opacity-40': !hasChildren(doc.items, part) }"
-								@click.stop="toggle(part)"
+								:class="{
+									'opacity-40': !operationCount(part) && !hasChildren(doc.items, part),
+								}"
+								@click.stop="expand(part, !isExpanded(part))"
 							/>
 						</Tooltip>
 						<span v-else class="size-7 shrink-0" />
@@ -229,14 +278,13 @@ function itemOptions(part) {
 									? __('1 operation')
 									: __('{0} operations', [operationCount(part)])
 							"
-							icon-right="lucide-chevron-right"
-							@click.stop="emit('open', part.node_id)"
+							@click.stop="expand(part, !isExpanded(part))"
 						/>
 					</div>
 					<DeskControl
 						:model-value="part.item_code"
 						options="Item"
-						:filters="{ disabled: 0 }"
+						:filters="itemFilters"
 						:new-doc-values="() => host.newItemValues(part.node_id)"
 						:disabled="!!part.exclude_from_bom"
 						@update:model-value="setItem(part, $event)"
@@ -271,8 +319,22 @@ function itemOptions(part) {
 						<Button variant="ghost" size="sm" icon="lucide-ellipsis" :aria-label="__('More')" />
 					</Dropdown>
 				</div>
+				<div
+					v-if="isExpanded(part) && operationCount(part)"
+					class="bg-surface-gray-1 py-3 pr-3"
+					:style="{ paddingLeft: `${depth * 1.25 + 2.75}rem` }"
+				>
+					<AssemblyOperations
+						:doc="doc"
+						:node-id="part.node_id"
+						:skips-semi-finished-goods="skipsSemiFinishedGoods"
+						:host="host"
+						:currency="currency"
+						:finished-good="finishedGood"
+					/>
+				</div>
 				<PartRows
-					v-if="isExpanded(part)"
+					v-else-if="isExpanded(part)"
 					:doc="doc"
 					:parts="childrenOf(doc.items, part.node_id)"
 					:node-id="part.node_id"
@@ -281,7 +343,8 @@ function itemOptions(part) {
 					:parent-name="part.part_name || part.part_number"
 					:host="host"
 					:currency="currency"
-					@open="emit('open', $event)"
+					:finished-good="finishedGood"
+					:skips-semi-finished-goods="skipsSemiFinishedGoods"
 				/>
 			</template>
 			<div v-if="!readOnly" class="grid h-11 items-center gap-2 px-2" :class="columns">
@@ -295,7 +358,7 @@ function itemOptions(part) {
 						:placeholder="
 							depth ? __('Add raw material to {0}', [parentName]) : __('Add raw material')
 						"
-						:filters="{ disabled: 0 }"
+						:filters="itemFilters"
 						@update:model-value="add"
 					/>
 				</div>

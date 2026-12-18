@@ -56,6 +56,10 @@ class ProcessFormula:
 		return [row for row in self.materials if cint(row.operation_id) == self.packing_id]
 
 	@property
+	def packing_item_codes(self) -> set[str]:
+		return {row.item_code for row in self.packing_materials if row.item_code}
+
+	@property
 	def balance_row(self):
 		return next((row for row in self.raw_materials if row.is_balance_item), None)
 
@@ -77,10 +81,14 @@ class ProcessFormula:
 
 	@property
 	def sequences(self):
-		sequences = defaultdict(list)
+		"""Operations in table order, grouped with the parallel operations below them."""
+		sequences = []
 		for stage in self.stages:
-			sequences[cint(stage.sequence_id)].append(stage)
-		return [sequences[sequence_id] for sequence_id in sorted(sequences)]
+			if sequences and cint(stage.is_parallel):
+				sequences[-1].append(stage)
+			else:
+				sequences.append([stage])
+		return sequences
 
 	@property
 	def stage_outputs(self):
@@ -150,10 +158,29 @@ class ProcessFormula:
 	def made_weight(self):
 		return self.get_flows(self.get_charged_weights(self.charged_balance_weight))[1]
 
+	def get_weight_losses(self) -> dict[int, float]:
+		"""Weight each process operation loses through its yield, for one unit of the finished good."""
+		if not self.can_compute:
+			return {}
+
+		flows = self.get_flows(self.get_charged_weights(self.charged_balance_weight))[0]
+		return {operation_id: weight - output for operation_id, (weight, output) in flows.items()}
+
+	def get_input_weights(self) -> dict[int, float]:
+		"""Weight that goes into each process operation, for one unit of the finished good."""
+		if not self.can_compute:
+			return {}
+
+		flows = self.get_flows(self.get_charged_weights(self.charged_balance_weight))[0]
+		return {operation_id: weight for operation_id, (weight, _output) in flows.items()}
+
 	def apply(self):
 		self.set_sequence_ids()
+		self.set_finished_good_output()
 		self.set_material_uoms()
 		if not self.can_compute:
+			for stage in self.stages:
+				stage.batch_output_quantity = 0
 			return
 
 		balance = self.charged_balance_weight
@@ -167,11 +194,32 @@ class ProcessFormula:
 				weight = flows[cint(stage.operation_id)][1]
 				stage.output_quantity = flt(self.get_stock_qty(output_item, weight), QTY_PRECISION)
 		self.packing_stage.output_quantity = 1
+		self.set_batch_output_quantities()
+
+	def set_batch_output_quantities(self):
+		"""What each operation makes for the Finished Good Quantity, for the Operations table."""
+		batch = flt(self.design.qty)
+		outputs = self.stage_outputs
+		for stage in self.stages:
+			makes_item = stage is self.packing_stage or cint(stage.operation_id) in outputs
+			stage.batch_output_quantity = flt(stage.output_quantity) * batch if makes_item else 0
+
+	def set_finished_good_output(self):
+		"""The last operation makes the finished good. With skipped semi-finished goods, no other operation makes an item."""
+		for stage in self.stages:
+			if stage.output_item == self.design.item_code or self.design.skip_semi_finished_goods:
+				stage.output_item = None
+
+		if self.stages:
+			self.stages[-1].output_item = self.design.item_code
 
 	def set_sequence_ids(self):
-		if not any(cint(stage.sequence_id) for stage in self.stages):
-			for number, stage in enumerate(self.stages, start=1):
-				stage.sequence_id = number
+		if self.stages:
+			self.stages[0].is_parallel = 0
+
+		for sequence_id, stages in enumerate(self.sequences, start=1):
+			for stage in stages:
+				stage.sequence_id = sequence_id
 
 	@cached_property
 	def stock_uoms(self):
@@ -215,6 +263,24 @@ class ProcessFormula:
 					"Remove the stage outputs from the materials. Each stage passes its output on by Sequence ID."
 				)
 			)
+		makers = {item_code: operation_id for operation_id, item_code in self.stage_outputs.items()}
+		for row in self.materials:
+			if row.item_code == self.design.item_code:
+				problems.append(
+					_("Remove {0} from the materials of {1}. It is the finished good of this design.").format(
+						row.item_code, self.get_stage_name(row.operation_id)
+					)
+				)
+			elif row.item_code in makers:
+				problems.append(
+					_(
+						"Remove {0} from the materials of {1}. It is made by {2}, which passes it to the next operation."
+					).format(
+						row.item_code,
+						self.get_stage_name(row.operation_id),
+						self.get_stage_name(makers[row.item_code]),
+					)
+				)
 		for row in self.materials:
 			stock_uom = self.stock_uoms.get(row.item_code)
 			if row.uom and stock_uom and row.uom != stock_uom:
@@ -246,7 +312,8 @@ class ProcessFormula:
 			problems.append(_("Every raw material needs a quantity above zero"))
 		if self.can_compute:
 			problems.extend(self.get_balance_problems())
-		return problems + self.get_unit_problems(items)
+		packing_items = self.packing_item_codes
+		return problems + self.get_unit_problems([item for item in items if item not in packing_items])
 
 	def get_balance_problems(self):
 		batch = flt(self.design.qty) or 1
@@ -287,6 +354,17 @@ class ProcessFormula:
 			problems.append(_("Only the last operation can pack the finished good"))
 		if self.packing_stage and not self.packing_materials:
 			problems.append(_("Add at least one packing material"))
+		for row in self.raw_materials:
+			if row.item_code in self.packing_item_codes:
+				problems.append(
+					_(
+						"Remove {0} from the materials of {1}. It is already a packing material of {2}."
+					).format(
+						row.item_code,
+						self.get_stage_name(row.operation_id),
+						self.get_stage_name(self.packing_id),
+					)
+				)
 
 		outputs = list(self.stage_outputs.values())
 		for item_code in sorted({item for item in outputs if outputs.count(item) > 1}):
@@ -299,6 +377,12 @@ class ProcessFormula:
 		for number, stage in enumerate(self.stages, start=1):
 			problems.extend(self.get_problems_for_stage(number, stage))
 		return problems + self.get_sequence_problems() + self.get_first_sequence_problems()
+
+	def get_stage_name(self, operation_id) -> str:
+		for number, stage in enumerate(self.stages, start=1):
+			if cint(stage.operation_id) == cint(operation_id):
+				return stage.operation or _("operation {0}").format(number)
+		return _("operation {0}").format(operation_id)
 
 	def get_problems_for_stage(self, number, stage):
 		problems = []
@@ -316,20 +400,11 @@ class ProcessFormula:
 		return problems + self.get_unit_problems([self.stage_outputs.get(cint(stage.operation_id))])
 
 	def get_sequence_problems(self):
-		problems, previous = [], 0
-		for number, stage in enumerate(self.stages, start=1):
-			sequence_id = cint(stage.sequence_id)
-			if number == 1 and sequence_id != 1:
-				problems.append(_("Operation 1 needs Sequence ID 1"))
-			elif number > 1 and sequence_id not in (previous, previous + 1):
-				problems.append(
-					_("Operation {0} needs Sequence ID {1} or {2}").format(number, previous, previous + 1)
-				)
-			previous = sequence_id
-
-		if len(self.stages) > 1 and cint(self.stages[-1].sequence_id) == cint(self.stages[-2].sequence_id):
-			problems.append(_("The packing operation runs on its own, after all other operations"))
-		return problems
+		if len(self.stages) > 1 and len(self.sequences[-1]) > 1:
+			return [
+				_("Clear Parallel on the last operation. It runs on its own, after all other operations.")
+			]
+		return []
 
 	def get_first_sequence_problems(self):
 		charged = {cint(row.operation_id) for row in self.raw_materials}
