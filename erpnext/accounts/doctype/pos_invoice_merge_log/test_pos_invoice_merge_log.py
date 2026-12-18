@@ -337,6 +337,66 @@ class TestPOSInvoiceMergeLog(ERPNextTestSuite):
 		so.submit()
 		return so
 
+	@ERPNextTestSuite.change_settings(
+		"Stock Settings",
+		{
+			"enable_stock_reservation": 1,
+			"auto_reserve_serial_and_batch": 1,
+			"auto_create_serial_and_batch_bundle_for_outward": 1,
+			"allow_negative_stock": 0,
+		},
+	)
+	def test_linked_pos_invoice_delivers_the_stock_its_sales_order_reserved(self):
+		from erpnext.selling.doctype.sales_order.test_sales_order import make_sales_order
+
+		def reserved_entries(so):
+			sre = frappe.db.get_value("Stock Reservation Entry", {"voucher_no": so.name})
+			return sre, frappe.get_all("Serial and Batch Entry", {"parent": sre}, pluck="batch_no")
+
+		def picked(pos_inv, field):
+			return sorted(
+				frappe.get_all(
+					"Serial and Batch Entry",
+					{"parent": pos_inv.items[0].serial_and_batch_bundle},
+					pluck=field,
+				)
+			)
+
+		plain = make_item("_Test POS Reserved Plain Item", {"is_stock_item": 1}).name
+		batched = make_item(
+			"_Test POS Reserved Batch Item",
+			{
+				"is_stock_item": 1,
+				"has_batch_no": 1,
+				"create_new_batch": 1,
+				"batch_number_series": "PRB-.#####",
+			},
+		).name
+		serial = make_item(
+			"_Test POS Reserved Serial Item",
+			{"is_stock_item": 1, "has_serial_no": 1, "serial_no_series": "PRS-.#####"},
+		).name
+
+		orders = {}
+		for item in (plain, batched, serial):
+			make_stock_entry(item_code=item, target="_Test Warehouse - _TC", qty=2, basic_rate=100)
+			so = make_sales_order(item_code=item, qty=2, rate=300, do_not_submit=True)
+			so.reserve_stock = 1
+			orders[item] = so.submit()
+
+		# a free batch received later must not be picked before the reserved one
+		make_stock_entry(item_code=batched, target="_Test Warehouse - _TC", qty=2, basic_rate=100)
+		reserved_serials = sorted(frappe.get_all("Serial No", {"item_code": serial}, pluck="name"))
+
+		sales = {item: self.make_linked_pos_invoice(so, qty=2) for item, so in orders.items()}
+		self.assertEqual(picked(sales[batched], "batch_no"), reserved_entries(orders[batched])[1])
+		self.assertEqual(picked(sales[serial], "serial_no"), reserved_serials)
+
+		self.make_closing_entry()
+		for so in orders.values():
+			sre = reserved_entries(so)[0]
+			self.assertEqual(frappe.db.get_value("Stock Reservation Entry", sre, "delivered_qty"), 2)
+
 	@ERPNextTestSuite.change_settings("Stock Settings", {"enable_stock_reservation": 1})
 	def test_consolidated_invoice_delivers_and_bills_linked_sales_order(self):
 		so = self.make_sales_order_with_stock(reserve_stock=1)
