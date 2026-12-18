@@ -272,7 +272,15 @@ class POSInvoiceMergeLog(Document):
 				si_item = map_child_doc(
 					item,
 					invoice,
-					{"doctype": "Sales Invoice Item", "field_map": {"incoming_rate": "incoming_rate"}},
+					{
+						"doctype": "Sales Invoice Item",
+						# no_copy fields: the consolidated invoice delivers and bills the order rows
+						"field_map": {
+							"incoming_rate": "incoming_rate",
+							"sales_order": "sales_order",
+							"so_detail": "so_detail",
+						},
+					},
 				)
 				si_item.pos_invoice = doc.name
 				si_item.pos_invoice_item = item.name
