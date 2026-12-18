@@ -32,7 +32,13 @@
   "bin_state_filled_on",
   "column_break_bsqx",
   "use_bin_repost_queue",
-  "repost_quiet_period_minutes"
+  "repost_quiet_period_minutes",
+  "period_balance_section",
+  "use_period_balance",
+  "period_balance_filled_on",
+  "column_break_pbal",
+  "period_balance_fill_started_on",
+  "period_balance_fill_cursor"
  ],
  "fields": [
   {
@@ -182,13 +188,52 @@
    "fieldtype": "Int",
    "label": "Repost Quiet Period (Minutes)",
    "non_negative": 1
+  },
+  {
+   "fieldname": "period_balance_section",
+   "fieldtype": "Section Break",
+   "label": "Period Balances"
+  },
+  {
+   "default": "0",
+   "depends_on": "period_balance_filled_on",
+   "description": "Back-dated postings check negative stock and find the next reconciliation from monthly balances instead of reading every later ledger entry.",
+   "fieldname": "use_period_balance",
+   "fieldtype": "Check",
+   "label": "Use Period Balance"
+  },
+  {
+   "fieldname": "period_balance_filled_on",
+   "fieldtype": "Datetime",
+   "label": "Period Balance Filled On",
+   "no_copy": 1,
+   "read_only": 1
+  },
+  {
+   "fieldname": "column_break_pbal",
+   "fieldtype": "Column Break"
+  },
+  {
+   "fieldname": "period_balance_fill_started_on",
+   "fieldtype": "Datetime",
+   "label": "Period Balance Fill Started On",
+   "no_copy": 1,
+   "read_only": 1
+  },
+  {
+   "fieldname": "period_balance_fill_cursor",
+   "fieldtype": "Data",
+   "hidden": 1,
+   "label": "Period Balance Fill Cursor",
+   "no_copy": 1,
+   "read_only": 1
   }
  ],
  "icon": "settings",
  "index_web_pages_for_search": 1,
  "issingle": 1,
  "links": [],
- "modified": "2026-12-18 04:31:19.309073",
+ "modified": "2026-12-18 06:02:31.346853",
  "modified_by": "Administrator",
  "module": "Stock",
  "name": "Stock Reposting Settings",
