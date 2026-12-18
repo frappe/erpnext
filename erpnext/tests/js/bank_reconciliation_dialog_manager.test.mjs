@@ -178,10 +178,17 @@ describe("voucher table rendering", () => {
         assert.equal(dialog_manager.dialog.display, true);
         assert.equal(element, wrapper);
         renders.push(options.data);
-        this.rowmanager = { checkMap: [] };
+        this.rowmanager = {
+          checkMap: [],
+          checkAll(checked) {
+            assert.equal(checked, false);
+            this.checkMap = [];
+          },
+        };
       }
       refresh(data) {
         assert.equal(dialog_manager.dialog.display, true);
+        assert.deepEqual(this.rowmanager.checkMap, []);
         renders.push(data);
       }
     };

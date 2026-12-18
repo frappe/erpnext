@@ -235,8 +235,8 @@ erpnext.accounts.bank_reconciliation.DialogManager = class DialogManager {
 			};
 			this.datatable = new frappe.DataTable(proposals_wrapper.get(0), datatable_options);
 		} else {
+			this.datatable.rowmanager.checkAll(false);
 			this.datatable.refresh(this.data, this.columns);
-			this.datatable.rowmanager.checkMap = [];
 		}
 	}
 
