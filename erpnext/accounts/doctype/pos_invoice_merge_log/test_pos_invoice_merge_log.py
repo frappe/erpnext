@@ -397,6 +397,71 @@ class TestPOSInvoiceMergeLog(ERPNextTestSuite):
 			sre = reserved_entries(so)[0]
 			self.assertEqual(frappe.db.get_value("Stock Reservation Entry", sre, "delivered_qty"), 2)
 
+	@ERPNextTestSuite.change_settings(
+		"Stock Settings",
+		{
+			"enable_stock_reservation": 1,
+			"auto_reserve_serial_and_batch": 1,
+			"auto_create_serial_and_batch_bundle_for_outward": 1,
+			"allow_negative_stock": 0,
+		},
+	)
+	def test_sale_picks_the_batch_qty_its_order_row_reserved(self):
+		from erpnext.selling.doctype.sales_order.test_sales_order import make_sales_order
+		from erpnext.stock.serial_batch_bundle.availability.batches import get_auto_batch_nos
+
+		def make_order(item, qty):
+			so = make_sales_order(item_code=item, qty=qty, rate=300, do_not_submit=True)
+			so.reserve_stock = 1
+			return so.submit()
+
+		def picked(pos_inv):
+			return frappe.get_all(
+				"Serial and Batch Entry",
+				{"parent": pos_inv.items[0].serial_and_batch_bundle},
+				["batch_no", "qty"],
+				order_by="batch_no",
+			)
+
+		def make_batch_item(name, series):
+			return make_item(
+				name,
+				{"is_stock_item": 1, "has_batch_no": 1, "create_new_batch": 1, "batch_number_series": series},
+			).name
+
+		# a pending sale of one order is not counted twice against another order's share of the batch
+		item = make_batch_item("_Test POS Shared Batch Item", "PSH-.#####")
+		make_stock_entry(item_code=item, target="_Test Warehouse - _TC", qty=4, basic_rate=100)
+		batch = frappe.db.get_value("Batch", {"item": item})
+		first, second = make_order(item, 2), make_order(item, 2)
+		self.make_linked_pos_invoice(first, qty=2)
+		self.assertEqual(
+			picked(self.make_linked_pos_invoice(second, qty=2)), [{"batch_no": batch, "qty": -2}]
+		)
+
+		# a row that reserved one unit in each of two batches takes those units, not a free one
+		item = make_batch_item("_Test POS Split Batch Item", "PSP-.#####")
+		for _i in range(2):
+			make_stock_entry(item_code=item, target="_Test Warehouse - _TC", qty=1, basic_rate=100)
+		batches = sorted(frappe.get_all("Batch", {"item": item}, pluck="name"))
+		so = make_order(item, 2)
+		make_stock_entry(
+			item_code=item, target="_Test Warehouse - _TC", qty=1, basic_rate=100, batch_no=batches[0]
+		)
+		picked_batches = get_auto_batch_nos(
+			frappe._dict(
+				item_code=item,
+				warehouse="_Test Warehouse - _TC",
+				qty=2,
+				sabb_voucher_type="Delivery Note",
+				sales_order_item=so.items[0].name,
+				pick_reserved_items=True,
+			)
+		)
+		self.assertEqual(
+			sorted((d.batch_no, d.qty) for d in picked_batches), [(batches[0], 1), (batches[1], 1)]
+		)
+
 	@ERPNextTestSuite.change_settings("Stock Settings", {"enable_stock_reservation": 1})
 	def test_consolidated_invoice_delivers_and_bills_linked_sales_order(self):
 		so = self.make_sales_order_with_stock(reserve_stock=1)
