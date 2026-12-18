@@ -799,6 +799,7 @@ frappe.ui.form.on("Sales Invoice", {
 					report_type: "Profit and Loss",
 					is_group: 0,
 					company: doc.company,
+					disabled: 0,
 				},
 			};
 		});

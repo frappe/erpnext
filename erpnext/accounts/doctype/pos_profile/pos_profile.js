@@ -120,6 +120,7 @@ frappe.ui.form.on("POS Profile", {
 					report_type: "Profit and Loss",
 					is_group: 0,
 					company: doc.company,
+					disabled: 0,
 				},
 			};
 		});

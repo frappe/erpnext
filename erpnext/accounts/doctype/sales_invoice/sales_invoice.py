@@ -1138,16 +1138,24 @@ class SalesInvoice(SellingController):
 				)
 			frappe.throw(msg, title=_("Missing Account"))
 
-		company, is_group, report_type, account_currency = frappe.get_cached_value(
+		company, is_group, report_type, account_currency, disabled = frappe.get_cached_value(
 			"Account",
 			self.change_adjustment_account,
-			["company", "is_group", "report_type", "account_currency"],
+			["company", "is_group", "report_type", "account_currency", "disabled"],
 		)
 		if company != self.company or is_group or report_type != "Profit and Loss":
 			frappe.throw(
 				_(
 					"Change Adjustment Account {0} must be a Profit and Loss ledger account of Company {1}."
 				).format(frappe.bold(self.change_adjustment_account), frappe.bold(self.company))
+			)
+
+		# a POS Invoice would only fail at closing, which posts the whole session
+		if disabled:
+			frappe.throw(
+				_("Change Adjustment Account {0} is disabled.").format(
+					frappe.bold(self.change_adjustment_account)
+				)
 			)
 
 		# checked here as well as on posting: a POS Invoice posts nothing until it is consolidated
