@@ -367,6 +367,9 @@ class TestProcessStatementOfAccountsValidation(ERPNextTestSuite):
 		self.assertTrue(doc.subject)
 		self.assertTrue(doc.pdf_name)
 
+		doc.subject = "{{ frappe.db.get_value('User', 'Administrator', 'name') }}"
+		self.assertRaisesRegex(frappe.ValidationError, "cannot be used in", doc.validate)
+
 	def test_receivable_body_uses_the_posting_date(self):
 		doc = self.make_soa(report="Accounts Receivable")
 		doc.validate()

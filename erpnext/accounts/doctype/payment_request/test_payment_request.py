@@ -1630,6 +1630,8 @@ class TestPaymentRequest(ERPNextTestSuite):
 		pr.before_submit()
 		self.send_email.assert_not_called()
 		self.assertTrue(pr.get_message())
+		pr.message = "{{ frappe.db.get_value('User', 'Administrator', 'name') }}"
+		self.assertRaisesRegex(frappe.ValidationError, "could not be rendered", pr.get_message)
 
 		with patch(
 			"erpnext.accounts.doctype.payment_request.payment_request.get_payment_entry"

@@ -7,6 +7,7 @@ from frappe.model.document import Document
 from frappe.query_builder.functions import Sum
 from frappe.utils import cint, flt, get_email_address, nowdate
 from frappe.utils.background_jobs import enqueue
+from frappe.utils.safe_exec import SafeDoc
 
 from erpnext import get_company_currency
 from erpnext.accounts.doctype.accounting_dimension.accounting_dimension import (
@@ -21,6 +22,7 @@ from erpnext.accounts.doctype.subscription_plan.subscription_plan import get_pla
 from erpnext.accounts.party import find_party_account, get_party_account
 from erpnext.accounts.utils import get_account_currency, get_advance_payment_doctypes, get_currency_precision
 from erpnext.utilities import payment_app_import_guard
+from erpnext.utilities.message_template import render_message_template, validate_message_template
 
 ALLOWED_DOCTYPES_FOR_PAYMENT_REQUEST = [
 	"Sales Order",
@@ -155,6 +157,7 @@ class PaymentRequest(Document):
 		self.validate_payment_account()
 		self.validate_bank_account()
 		self.validate_print_format()
+		validate_message_template(self.message, _("Payment Request"))
 		self.validate_against_payment_reference()
 		self.validate_payment_request_amount(ref_doc)
 		# self.validate_currency()
@@ -762,13 +765,14 @@ class PaymentRequest(Document):
 		"""return message with payment gateway link"""
 
 		context = {
-			"doc": frappe.get_doc(self.reference_doctype, self.reference_name),
+			"doc": SafeDoc(frappe.get_doc(self.reference_doctype, self.reference_name).as_dict()),
 			"payment_url": self.get("payment_url"),
-			"payment_request": self,
+			"payment_request": SafeDoc(self.as_dict()),
 		}
 
 		if self.message:
-			return frappe.render_template(self.message, context, restrict_globals=True)
+			source = _("Payment Request {0}").format(frappe.bold(self.name))
+			return render_message_template(self.message, context, source)
 
 	def set_failed(self):
 		pass
