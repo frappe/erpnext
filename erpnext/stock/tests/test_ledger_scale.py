@@ -28,3 +28,25 @@ class TestLedgerScale(ERPNextTestSuite, StockTestMixin):
 		(query,) = get_ledger_queries(queries)
 		self.assertNotIn("MAX(", query.upper())
 		self.assertIn("ORDER BY `posting_datetime` DESC LIMIT 1", query)
+
+	def test_locking_future_check_stops_at_the_first_later_entry(self):
+		from erpnext.controllers.stock_controller import future_sle_exists
+
+		item = make_item().name
+		for _ in range(3):
+			make_stock_entry(item_code=item, target=WAREHOUSE, qty=1, rate=10)
+
+		args = frappe._dict(
+			voucher_type="Stock Entry",
+			voucher_no="_Test Missing Entry",
+			posting_date=add_days(today(), -1),
+			posting_time="00:00:00",
+		)
+		sl_entries = [frappe._dict(item_code=item, warehouse=WAREHOUSE)]
+
+		with patch.object(frappe.db, "sql", wraps=frappe.db.sql) as queries:
+			self.assertTrue(future_sle_exists(args, sl_entries, for_update=True))
+
+		(query,) = [query for query in get_ledger_queries(queries) if "FOR UPDATE" in query]
+		self.assertNotIn("COUNT(", query.upper())
+		self.assertIn("LIMIT 1 FOR UPDATE", query)
