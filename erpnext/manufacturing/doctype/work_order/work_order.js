@@ -784,6 +784,14 @@ frappe.ui.form.on("Work Order", {
 	},
 
 	bom_no: function (frm) {
+		// a new BOM brings its own default source warehouse
+		if (!frm.doc.subcontracting_inward_order) {
+			frm.doc.source_warehouse = "";
+		}
+		frm.trigger("get_items_and_operations_from_bom");
+	},
+
+	get_items_and_operations_from_bom: function (frm) {
 		return frm.call({
 			doc: frm.doc,
 			method: "get_items_and_operations_from_bom",
@@ -800,12 +808,12 @@ frappe.ui.form.on("Work Order", {
 
 	use_multi_level_bom: function (frm) {
 		if (frm.doc.bom_no) {
-			frm.trigger("bom_no");
+			frm.trigger("get_items_and_operations_from_bom");
 		}
 	},
 
 	qty: function (frm) {
-		frm.trigger("bom_no");
+		frm.trigger("get_items_and_operations_from_bom");
 	},
 
 	before_submit: function (frm) {

@@ -66,6 +66,7 @@ class RequiredItemsService:
 		if not self.doc.fg_warehouse:
 			self.doc.fg_warehouse = self.doc.get_default_fg_warehouse()
 
+		self.doc.set_default_source_warehouse()
 		self.set_required_items()
 		self.doc.set_work_order_operations()
 
@@ -132,11 +133,12 @@ class RequiredItemsService:
 				self.doc.project = item.get("project")
 
 	def _item_source_warehouse(self, item, reset_source_warehouse):
-		if reset_source_warehouse:
+		# a subcontracting inward order's header is the customer's warehouse, it wins over the BOM
+		if reset_source_warehouse or (self.doc.subcontracting_inward_order and self.doc.source_warehouse):
 			return self.doc.source_warehouse
 		return (
-			self.doc.source_warehouse
-			or item.source_warehouse
+			item.source_warehouse
+			or self.doc.source_warehouse
 			or item.default_warehouse
 			or self._item_group_warehouse(item)
 		)

@@ -659,18 +659,32 @@ class WorkOrder(Document):
 			self.wip_warehouse = frappe.get_cached_value("Company", self.company, "default_wip_warehouse")
 		if not self.fg_warehouse:
 			self.fg_warehouse = self.get_default_fg_warehouse()
+		self.set_default_source_warehouse()
 		if not self.scrap_warehouse:
 			self.scrap_warehouse = frappe.get_cached_value("Company", self.company, "default_scrap_warehouse")
 
+	def set_default_source_warehouse(self):
+		if not self.source_warehouse or self.has_bom_changed_without_source_warehouse():
+			self.source_warehouse = self.get_bom_warehouse("default_source_warehouse")
+
+	def has_bom_changed_without_source_warehouse(self):
+		previous = self.get_doc_before_save()
+		return bool(
+			previous
+			and not self.subcontracting_inward_order
+			and previous.bom_no != self.bom_no
+			and previous.source_warehouse == self.source_warehouse
+		)
+
 	def get_default_fg_warehouse(self):
 		return (
-			self.get_bom_target_warehouse()
+			self.get_bom_warehouse("default_target_warehouse")
 			or frappe.get_cached_value("Company", self.company, "default_fg_warehouse")
 			or self.get_production_item_warehouse()
 		)
 
-	def get_bom_target_warehouse(self):
-		warehouse = self.bom_no and frappe.get_cached_value("BOM", self.bom_no, "default_target_warehouse")
+	def get_bom_warehouse(self, fieldname):
+		warehouse = self.bom_no and frappe.get_cached_value("BOM", self.bom_no, fieldname)
 		if warehouse and frappe.get_cached_value("Warehouse", warehouse, "company") == self.company:
 			return warehouse
 
