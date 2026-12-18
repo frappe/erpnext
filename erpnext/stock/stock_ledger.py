@@ -69,6 +69,14 @@ REPOST_SLE_QUEUE_FIELDS = (
 )
 
 BALANCE_FIELDS = ("qty_after_transaction", "valuation_rate", "stock_value", "stock_queue")
+VALUATION_FIELDS = (
+	"incoming_rate",
+	"outgoing_rate",
+	"valuation_rate",
+	"qty_after_transaction",
+	"stock_value",
+	"stock_value_difference",
+)
 STORED_RATE_PRECISION = 9
 OPEN_REPOST_STATUSES = ("Queued", "In Progress", "Failed")
 LINKED_RATE_VOUCHER_TYPES = (
@@ -921,6 +929,7 @@ class update_entries_after:
 		self.item_wh_reposted_till = {}
 		self.recalculated_stock_entries = set()
 		self.reserved_stock = {}
+		self.pending_sle_updates = {}
 
 		self.data = frappe._dict()
 
@@ -1111,6 +1120,9 @@ class update_entries_after:
 				)
 				continue
 
+			if not self.can_defer_write(sle) or (sle.item_code, sle.warehouse) not in self.prev_sle_dict:
+				self.flush_sle_updates()
+
 			self.prepare_item_wh_for_entry(queued_sle)
 
 			saved_balance = frappe._dict({field: sle.get(field) for field in BALANCE_FIELDS})
@@ -1131,6 +1143,8 @@ class update_entries_after:
 
 			if i % 2000 == 0:
 				self.update_data_in_repost(len(self._sles), i)
+
+		self.flush_sle_updates()
 
 	def prepare_item_wh_for_entry(self, queued_sle):
 		item_wh_key = (queued_sle.item_code, queued_sle.warehouse)
@@ -1434,6 +1448,7 @@ class update_entries_after:
 		if not self.repost_doc:
 			return
 
+		self.flush_sle_updates()
 		values_to_update = {
 			"total_vouchers": cint(total_sles) + cint(index),
 			"vouchers_posted": index or 0,
@@ -1612,6 +1627,7 @@ class update_entries_after:
 			sle.incoming_rate = rate
 
 	def process_sle(self, sle):
+		stored_values = get_valuation_values(sle)
 		self.set_item_settings(sle.item_code)
 
 		# previous sle data for this warehouse
@@ -1774,20 +1790,17 @@ class update_entries_after:
 
 		sle.doctype = "Stock Ledger Entry"
 		sle.modified = now()
-		self.update_sle_valuation_fields(sle)
+		self.save_valuation_fields(sle, stored_values)
 
 		self.prev_sle_dict[key] = sle
 
-		if (
-			not self.args.get("sle_id")
-			or (sle.serial_and_batch_bundle and sle.auto_created_serial_and_batch_bundle)
-			or self.is_outward_internal_transfer_leg(sle)
-		):
+		is_value_changed = flt(old_stock_value_difference, self.currency_precision) != flt(
+			sle.stock_value_difference, self.currency_precision
+		)
+		if self.needs_rate_on_transaction(sle, is_value_changed):
 			self.update_outgoing_rate_on_transaction(sle)
 
-		if flt(old_stock_value_difference, self.currency_precision) == flt(
-			sle.stock_value_difference, self.currency_precision
-		):
+		if not is_value_changed:
 			return
 
 		if not cint(erpnext.is_perpetual_inventory_enabled(sle.company)):
@@ -1802,6 +1815,57 @@ class update_entries_after:
 
 	def has_inventory_dimensions(self, sle):
 		return any(sle.get(dimension.get("fieldname")) for dimension in get_inventory_dimensions())
+
+	def needs_rate_on_transaction(self, sle, is_value_changed):
+		if self.args.get("sle_id"):
+			return bool(
+				(sle.serial_and_batch_bundle and sle.auto_created_serial_and_batch_bundle)
+				or self.is_outward_internal_transfer_leg(sle)
+			)
+
+		if is_value_changed or sle.voucher_type == "Stock Reconciliation":
+			return True
+
+		walk_start = self.walk_start.get((sle.item_code, sle.warehouse))
+		return not walk_start or get_datetime(sle.posting_datetime) <= walk_start
+
+	def save_valuation_fields(self, sle, stored_values):
+		if get_valuation_values(sle) == stored_values:
+			return
+
+		if not self.can_defer_write(sle):
+			self.update_sle_valuation_fields(sle)
+			return
+
+		self.pending_sle_updates[sle.name] = {
+			fieldname: sle.get(fieldname) for fieldname in (*VALUATION_FIELDS, "stock_queue", "modified")
+		}
+		if len(self.pending_sle_updates) >= REPOST_SLE_BATCH_SIZE:
+			self.flush_sle_updates()
+
+	def can_defer_write(self, sle):
+		if self.args.get("sle_id") or sle.recalculate_rate or sle.dependant_sle_voucher_detail_no:
+			return False
+
+		if sle.is_adjustment_entry or sle.serial_no or sle.batch_no or sle.serial_and_batch_bundle:
+			return False
+
+		if sle.voucher_type in ("Delivery Note", "Sales Invoice"):
+			return flt(sle.actual_qty) < 0
+
+		return sle.voucher_type in ("Purchase Receipt", "Purchase Invoice") and flt(sle.actual_qty) > 0
+
+	def flush_sle_updates(self):
+		if not self.pending_sle_updates:
+			return
+
+		frappe.db.bulk_update(
+			"Stock Ledger Entry",
+			self.pending_sle_updates,
+			chunk_size=REPOST_SLE_BATCH_SIZE,
+			update_modified=False,
+		)
+		self.pending_sle_updates = {}
 
 	def update_sle_valuation_fields(self, sle):
 		# Write back only what the repost recomputes. A full db_update would also write the
@@ -2686,6 +2750,7 @@ class update_entries_after:
 	def get_fallback_rate(self, sle) -> float:
 		"""When exact incoming rate isn't available use any of other "average" rates as fallback.
 		This should only get used for negative stock."""
+		self.flush_sle_updates()
 		return get_valuation_rate(
 			sle.item_code,
 			sle.warehouse,
@@ -2791,6 +2856,13 @@ class update_entries_after:
 			return
 
 		update_bin_columns(bin_name, {"actual_qty": 0.0, "stock_value": 0.0, "valuation_rate": 0.0})
+
+
+def get_valuation_values(sle):
+	return (
+		*(flt(sle.get(fieldname), STORED_RATE_PRECISION) for fieldname in VALUATION_FIELDS),
+		sle.get("stock_queue") or "",
+	)
 
 
 def get_sle_against_current_voucher(kwargs):

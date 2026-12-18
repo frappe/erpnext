@@ -232,3 +232,68 @@ class TestLedgerScale(ERPNextTestSuite, StockTestMixin):
 				qty=1,
 				posting_date=add_days(today(), -8),
 			)
+
+	def test_repost_does_not_rewrite_unchanged_entries(self):
+		from erpnext.controllers.stock_controller import create_repost_item_valuation_entry
+
+		item = make_item().name
+		for days in (-3, -2, -1):
+			make_stock_entry(
+				item_code=item, target=WAREHOUSE, qty=1, rate=10, posting_date=add_days(today(), days)
+			)
+
+		with patch.object(frappe.db, "sql", wraps=frappe.db.sql) as queries:
+			create_repost_item_valuation_entry(
+				{
+					"based_on": "Item and Warehouse",
+					"item_code": item,
+					"warehouse": WAREHOUSE,
+					"posting_date": add_days(today(), -4),
+					"posting_time": "00:00:00",
+					"company": "_Test Company",
+				}
+			)
+
+		self.assertFalse(
+			[q for q in get_ledger_queries(queries) if q.startswith("UPDATE `tabStock Ledger Entry`")]
+		)
+
+	def test_repost_writes_changed_sales_entries_in_one_statement(self):
+		from erpnext.stock.doctype.delivery_note.test_delivery_note import create_delivery_note
+		from erpnext.stock.doctype.purchase_receipt.test_purchase_receipt import make_purchase_receipt
+		from erpnext.stock.doctype.repost_item_valuation.repost_item_valuation import repost
+
+		item = make_item(properties={"valuation_method": "FIFO"}).name
+		make_purchase_receipt(
+			item_code=item, warehouse=WAREHOUSE, qty=10, rate=10, posting_date=add_days(today(), -10)
+		)
+		notes = [
+			create_delivery_note(
+				item_code=item, warehouse=WAREHOUSE, qty=1, rate=50, posting_date=add_days(today(), days)
+			)
+			for days in (-5, -4, -3, -2)
+		]
+
+		with patch.dict(frappe.flags, {"dont_execute_stock_reposts": True}):
+			make_purchase_receipt(
+				item_code=item, warehouse=WAREHOUSE, qty=10, rate=20, posting_date=add_days(today(), -12)
+			)
+
+		riv = frappe.get_last_doc("Repost Item Valuation")
+		with patch.object(frappe.db, "sql", wraps=frappe.db.sql) as queries:
+			repost(riv)
+
+		updates = [q for q in get_ledger_queries(queries) if q.startswith("UPDATE `tabStock Ledger Entry`")]
+		self.assertEqual(len(updates), 1)
+		for note in notes:
+			self.assertEqual(
+				frappe.db.get_value(
+					"Stock Ledger Entry",
+					{"voucher_no": note.name, "is_cancelled": 0},
+					"stock_value_difference",
+				),
+				-20,
+			)
+			self.assertEqual(
+				frappe.db.get_value("Delivery Note Item", {"parent": note.name}, "incoming_rate"), 20
+			)
