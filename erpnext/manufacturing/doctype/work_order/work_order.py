@@ -45,6 +45,7 @@ from erpnext.manufacturing.doctype.production_plan.work_order_quantities import 
 from erpnext.setup.doctype.item_group.item_group import get_item_group_defaults
 from erpnext.stock.doctype.batch.batch import make_batch
 from erpnext.stock.doctype.item.item import get_item_defaults, validate_end_of_life
+from erpnext.stock.doctype.packed_item.packed_item import get_delivered_qty_of_packed_items
 from erpnext.stock.doctype.serial_no.serial_no import get_available_serial_nos, get_serial_nos
 from erpnext.stock.doctype.stock_reservation_entry.stock_reservation_entry import (
 	StockReservation,
@@ -58,6 +59,25 @@ from erpnext.stock.utils import get_bin, get_latest_stock_qty_for_items, validat
 from erpnext.utilities.transaction_base import validate_uom_is_integer
 
 CONSUMPTION_PURPOSES = ("Manufacture", "Material Consumption for Manufacture")
+_SO_FIELDS = [
+	"item_code",
+	"name",
+	"stock_qty",
+	"stock_reserved_qty",
+	"warehouse",
+	"parent as voucher_no",
+	"parenttype as voucher_type",
+	"delivered_qty",
+	"conversion_factor",
+]
+_PACKED_ITEM_FIELDS = [
+	"item_code",
+	"name",
+	"qty",
+	"warehouse",
+	"parent as voucher_no",
+	"parenttype as voucher_type",
+]
 
 
 class OverProductionError(frappe.ValidationError):
@@ -366,13 +386,10 @@ class WorkOrder(Document):
 			and not self.subcontracting_inward_order
 			and not self.production_plan_sub_assembly_item
 		):
-			warehouses = frappe.get_all(
-				"Sales Order Item",
-				filters={"parent": self.sales_order, "item_code": self.production_item},
-				pluck="warehouse",
-			)
+			so_items, packed_items = self.get_sales_order_rows(["warehouse"], ["warehouse"])
+			warehouses = [d.warehouse for d in so_items + packed_items if d.warehouse]
 
-			if self.fg_warehouse not in warehouses:
+			if warehouses and self.fg_warehouse not in warehouses:
 				frappe.throw(
 					_("Warehouse {0} is not allowed for Sales Order {1}, it should be {2}").format(
 						self.fg_warehouse, self.sales_order, warehouses[0]
@@ -3059,26 +3076,50 @@ class WorkOrder(Document):
 		)
 
 	def get_so_details(self):
-		filters = {"parent": self.sales_order, "item_code": self.production_item, "docstatus": 1}
-		if self.sales_order_item:
-			filters["name"] = self.sales_order_item
+		if frappe.db.get_value("Sales Order", self.sales_order, "status") == "Closed":
+			return []
 
-		return frappe.get_all(
+		so_items, packed_items = self.get_sales_order_rows(_SO_FIELDS, _PACKED_ITEM_FIELDS)
+		return so_items + self.set_packed_item_qty(packed_items)
+
+	def get_sales_order_rows(self, so_item_fields, packed_item_fields):
+		filters = {"parent": self.sales_order, "item_code": self.production_item, "docstatus": 1}
+		row = self.get_sales_order_row()
+		so_items = frappe.get_all(
 			"Sales Order Item",
-			filters=filters,
-			fields=[
-				"item_code",
-				"name",
-				"stock_qty",
-				"stock_reserved_qty",
-				"warehouse",
-				"parent as voucher_no",
-				"parenttype as voucher_type",
-				"delivered_qty",
-				"conversion_factor",
-			],
+			filters={**filters, "name": row} if row else filters,
+			fields=so_item_fields,
 			order_by="idx",
 		)
+		packed_items = frappe.get_all(
+			"Packed Item",
+			filters={**filters, "parenttype": "Sales Order"},
+			or_filters={"name": row, "parent_detail_docname": row} if row else None,
+			fields=packed_item_fields,
+			order_by="idx",
+		)
+		return so_items, packed_items
+
+	def get_sales_order_row(self):
+		if self.production_plan_item:
+			packed_item = frappe.db.get_value(
+				"Production Plan Item", self.production_plan_item, "sales_order_packed_item"
+			)
+			if packed_item:
+				return packed_item
+		return self.sales_order_item
+
+	def set_packed_item_qty(self, packed_items):
+		if not packed_items:
+			return packed_items
+
+		reserved = get_sre_reserved_qty_details_for_voucher("Sales Order", self.sales_order)
+		delivered_qty = get_delivered_qty_of_packed_items([d.name for d in packed_items])
+		for packed_item in packed_items:
+			packed_item.stock_qty = packed_item.qty
+			packed_item.stock_reserved_qty = flt(reserved.get(packed_item.name))
+			packed_item.delivered_qty = delivered_qty[packed_item.name]
+		return packed_items
 
 	def get_voucher_details(self, stock_entry):
 		vocher_detail_no = {}

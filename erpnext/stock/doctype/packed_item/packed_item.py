@@ -5,14 +5,7 @@
 
 
 import json
-<<<<<<< HEAD
-<<<<<<< HEAD
 from collections import Counter
-=======
-from collections import defaultdict
->>>>>>> b03a267 (fix(manufacturing): work order reservation fails for product bundle items)
-=======
->>>>>>> 6168529 (fix(stock): take a packed row's delivered qty as its share of the bundle row)
 
 import frappe
 import frappe.defaults
