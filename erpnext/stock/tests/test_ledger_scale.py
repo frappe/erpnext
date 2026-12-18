@@ -258,6 +258,41 @@ class TestLedgerScale(ERPNextTestSuite, StockTestMixin):
 			[q for q in get_ledger_queries(queries) if q.startswith("UPDATE `tabStock Ledger Entry`")]
 		)
 
+	def test_repost_corrects_stale_voucher_rates_of_unchanged_entries(self):
+		from erpnext.controllers.stock_controller import create_repost_item_valuation_entry
+		from erpnext.stock.doctype.delivery_note.test_delivery_note import create_delivery_note
+
+		item = make_item().name
+		make_stock_entry(
+			item_code=item, target=WAREHOUSE, qty=10, rate=100, posting_date=add_days(today(), -5)
+		)
+		issue = make_stock_entry(item_code=item, source=WAREHOUSE, qty=2, posting_date=add_days(today(), -3))
+		note = create_delivery_note(
+			item_code=item, warehouse=WAREHOUSE, qty=1, rate=500, posting_date=add_days(today(), -2)
+		)
+		frappe.db.set_value("Stock Entry Detail", issue.items[0].name, "basic_rate", 55)
+		frappe.db.set_value("Delivery Note Item", note.items[0].name, "incoming_rate", 77)
+
+		with patch.object(frappe.db, "sql", wraps=frappe.db.sql) as queries:
+			create_repost_item_valuation_entry(
+				{
+					"based_on": "Item and Warehouse",
+					"item_code": item,
+					"warehouse": WAREHOUSE,
+					"posting_date": add_days(today(), -4),
+					"posting_time": "00:00:00",
+					"company": "_Test Company",
+				}
+			)
+
+		self.assertEqual(frappe.db.get_value("Stock Entry Detail", issue.items[0].name, "basic_rate"), 100)
+		self.assertEqual(frappe.db.get_value("Delivery Note Item", note.items[0].name, "incoming_rate"), 100)
+		self.assertFalse(
+			[q for q in get_ledger_queries(queries) if q.startswith("UPDATE `tabStock Ledger Entry`")]
+		)
+		rate_reads = get_ledger_queries(queries, "`tabStock Entry Detail`")
+		self.assertEqual(len([q for q in rate_reads if q.startswith("SELECT") and " IN (" in q]), 1)
+
 	def test_repost_writes_changed_sales_entries_in_one_statement(self):
 		from erpnext.stock.doctype.delivery_note.test_delivery_note import create_delivery_note
 		from erpnext.stock.doctype.purchase_receipt.test_purchase_receipt import make_purchase_receipt
