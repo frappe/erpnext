@@ -376,10 +376,84 @@ class TestPOSInvoiceMergeLog(ERPNextTestSuite):
 			self.assertRaises(frappe.ValidationError, pos_inv.insert)
 			so.update_status("Draft")
 
+		with self.subTest(case="row of another order"):
+			other_so = self.make_sales_order_with_stock()
+			pos_inv = self.make_linked_pos_invoice(so, qty=1, do_not_save=True)
+			pos_inv.items[0].so_detail = other_so.items[0].name
+			self.assertRaises(frappe.ValidationError, pos_inv.insert)
+
+		with self.subTest(case="closed order row"):
+			from erpnext.controllers.item_close import update_closed_status
+			from erpnext.selling.doctype.sales_order.test_sales_order import make_sales_order
+
+			two_row_so = make_sales_order(
+				item_code=so.items[0].item_code, qty=2, rate=300, do_not_submit=True
+			)
+			two_row_so.append(
+				"items",
+				{
+					**two_row_so.items[0].as_dict(no_default_fields=True),
+					"name": None,
+					"item_code": "_Test Item",
+				},
+			)
+			two_row_so.submit()
+			update_closed_status("Sales Order", two_row_so.name, [two_row_so.items[0].name], 1)
+			pos_inv = self.make_linked_pos_invoice(two_row_so, qty=1, do_not_save=True).insert()
+			self.assertRaises(frappe.ValidationError, pos_inv.submit)
+
 		with self.subTest(case="more than the order row has left"):
 			self.make_linked_pos_invoice(so, qty=2)
 			pos_inv = self.make_linked_pos_invoice(so, qty=1, do_not_save=True).insert()
 			self.assertRaises(OverAllowanceError, pos_inv.submit)
+
+	@ERPNextTestSuite.change_settings("Stock Settings", {"enable_stock_reservation": 1})
+	def test_pos_invoice_refuses_a_warehouse_the_order_did_not_reserve(self):
+		so = self.make_sales_order_with_stock(reserve_stock=1)
+		make_stock_entry(
+			item_code=so.items[0].item_code, target="_Test Warehouse 1 - _TC", qty=2, basic_rate=100
+		)
+
+		pos_inv = self.make_linked_pos_invoice(so, qty=2, do_not_save=True)
+		pos_inv.items[0].warehouse = "_Test Warehouse 1 - _TC"
+		self.assertRaises(frappe.ValidationError, pos_inv.insert)
+
+	def test_pending_pos_invoices_count_only_what_consolidation_updates(self):
+		so = self.make_sales_order_with_stock()
+
+		# a pending invoice that does not update stock delivers nothing
+		without_stock = self.make_linked_pos_invoice(so, qty=2, do_not_save=True)
+		without_stock.update_stock = 0
+		without_stock.items[0].rate = 50
+		without_stock.payments[0].amount = 100
+		without_stock.insert().submit()
+		self.make_linked_pos_invoice(so, qty=1)
+
+		# a pending return set to update the billed amount frees what it returns
+		so = self.make_sales_order_with_stock()
+		sale = self.make_linked_pos_invoice(so, qty=2)
+		pos_return = make_sales_return(sale.name)
+		pos_return.update_billed_amount_in_sales_order = 1
+		pos_return.paid_amount = pos_return.payments[0].amount = -600
+		pos_return.submit()
+		self.make_linked_pos_invoice(so, qty=2)
+
+	def test_customer_group_merge_refuses_another_customers_sales_order(self):
+		so = self.make_sales_order_with_stock()
+		pos_inv = self.make_linked_pos_invoice(so, qty=1)
+		merge_log = frappe.get_doc(
+			{
+				"doctype": "POS Invoice Merge Log",
+				"company": "_Test Company",
+				"posting_date": frappe.utils.nowdate(),
+				"posting_time": frappe.utils.nowtime(),
+				"merge_invoices_based_on": "Customer Group",
+				"customer_group": "All Customer Groups",
+				"customer": "_Test Customer 2",
+				"pos_invoices": [{"pos_invoice": pos_inv.name}],
+			}
+		)
+		self.assertRaisesRegex(frappe.ValidationError, "Merge it based on Customer", merge_log.insert)
 
 	def test_consolidation_keeps_order_link_with_invoice_discount_and_same_rate_rule(self):
 		so = self.make_sales_order_with_stock()
