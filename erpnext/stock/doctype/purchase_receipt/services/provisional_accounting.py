@@ -85,15 +85,34 @@ class ProvisionalAccountingService:
 
 
 def get_returned_provision(item, provisional_account, amount) -> float:
-	"""Share of the provision the original receipt row booked, which predates net booking on older receipts"""
-	qty = flt(frappe.db.get_value("Purchase Receipt Item", item.purchase_receipt_item, "qty"))
-	booked = get_row_provisional_balances(
-		"Purchase Receipt", [item.purchase_receipt_item], {provisional_account}
-	).get(item.purchase_receipt_item)
-	if not qty or booked is None:
+	"""Share of what the original receipt row booked (gross on older receipts) for all its returns,
+	less what the other returns released, so they add up exactly"""
+	original_row = item.purchase_receipt_item
+	original_qty = flt(frappe.db.get_value("Purchase Receipt Item", original_row, "stock_qty"))
+	booked = get_row_provisional_balances("Purchase Receipt", [original_row], {provisional_account}).get(
+		original_row
+	)
+	if not original_qty or booked is None:
 		return amount
 
-	return flt(flt(booked) * flt(item.qty) / qty, item.precision("base_net_amount"))
+	other_returns = frappe.get_all(
+		"Purchase Receipt Item",
+		filters={"purchase_receipt_item": original_row, "docstatus": 1, "name": ("!=", item.name)},
+		fields=["name", "stock_qty"],
+	)
+	returned_qty = flt(item.stock_qty) + sum(flt(d.stock_qty) for d in other_returns)
+	released = (
+		get_row_provisional_balances(
+			"Purchase Receipt", [d.name for d in other_returns], {provisional_account}
+		)
+		if other_returns
+		else {}
+	)
+	precision = item.precision("base_net_amount")
+	return flt(
+		flt(flt(booked) * returned_qty / original_qty, precision) - sum(flt(v) for v in released.values()),
+		precision,
+	)
 
 
 def get_order_billing_provisional_reversals(invoice) -> dict:
