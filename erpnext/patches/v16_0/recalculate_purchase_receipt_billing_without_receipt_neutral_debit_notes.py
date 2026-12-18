@@ -47,11 +47,10 @@ def get_purchase_order_items(receipt_items: list) -> set[str]:
 def update_directly_billed_amounts(receipt_items: list) -> list[str]:
 	"""Same as a Purchase Invoice does for the receipt rows it bills."""
 	billed_amounts = get_billed_amount_against_pr([item.name for item in receipt_items])
-	precision = frappe.get_precision("Purchase Receipt Item", "billed_amt") or 2
 	updates = {}
 	for item in receipt_items:
-		billed_amount = flt(billed_amounts.get(item.name), precision)
-		if billed_amount != flt(item.billed_amt, precision):
+		billed_amount = flt(billed_amounts.get(item.name))
+		if billed_amount != flt(item.billed_amt):
 			updates[item.name] = {"billed_amt": billed_amount}
 
 	frappe.db.bulk_update("Purchase Receipt Item", updates)
@@ -93,7 +92,8 @@ def get_purchase_order_items_with_neutral_debit_notes() -> list[str]:
 
 
 def get_neutral_debit_note_rows(reference_field: str):
-	"""Reference rows of debit notes with Update Billed Amount in Purchase Receipt off."""
+	"""Reference rows of debit notes with Update Billed Amount in Purchase Receipt off.
+	Cancelled ones too: their cancel did not update the receipt either."""
 	purchase_invoice = frappe.qb.DocType("Purchase Invoice")
 	purchase_invoice_item = frappe.qb.DocType("Purchase Invoice Item")
 
@@ -104,9 +104,10 @@ def get_neutral_debit_note_rows(reference_field: str):
 		.select(purchase_invoice_item[reference_field])
 		.distinct()
 		.where(
-			(purchase_invoice.docstatus == 1)
+			purchase_invoice.docstatus.isin([1, 2])
 			& (purchase_invoice.is_return == 1)
 			& (purchase_invoice.update_billed_amount_in_purchase_receipt == 0)
 			& purchase_invoice_item[reference_field].isnotnull()
+			& (purchase_invoice_item[reference_field] != "")
 		)
 	)
