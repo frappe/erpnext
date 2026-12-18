@@ -10,6 +10,7 @@ from frappe.utils import flt, parse_json
 from erpnext.stock.doctype.serial_and_batch_bundle.csv_import import read_serial_batch_csv
 from erpnext.stock.doctype.serial_and_batch_bundle.services.batch_stock import BundleBatchStock
 from erpnext.stock.doctype.serial_and_batch_bundle.services.entry_update import BundleEntryUpdate
+from erpnext.stock.doctype.serial_and_batch_bundle.services.fg_mapping import keep_fg_mapping
 from erpnext.stock.doctype.serial_and_batch_bundle.services.future_transactions import (
 	BundleFutureTransactions,
 )
@@ -81,6 +82,7 @@ class SerialandBatchBundle(Document):
 
 		self.reset_serial_batch_bundle()
 		self.set_batch_no()
+		keep_fg_mapping(self)
 		validation.validate_serial_and_batch_no()
 		validation.validate_duplicate_serial_and_batch_no()
 		validation.validate_voucher_no()

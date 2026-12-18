@@ -593,7 +593,7 @@ def set_fg_mapping_on_submit(doc):
 
 	fg_targets_by_group = get_fg_targets_by_group(get_voucher_fg_values(doc))
 	raw_materials = get_voucher_raw_materials(doc)
-	if not fg_targets_by_group or not raw_materials:
+	if not raw_materials:
 		return
 
 	rows_by_item = defaultdict(list)
@@ -602,9 +602,9 @@ def set_fg_mapping_on_submit(doc):
 		target = ("fg_serial_no", row.fg_serial_no) if row.fg_serial_no else ("fg_batch_no", row.fg_batch_no)
 		if target[1] and target not in fg_targets:
 			frappe.throw(
-				_("Raw material {0} is mapped to {1}, which is not a finished good of this entry").format(
-					frappe.bold(row.serial_no or row.batch_no), frappe.bold(target[1])
-				)
+				_(
+					"Raw material {0} is mapped to {1}, which is not a finished good of this entry. Map it again, or remove the raw material row and add it again."
+				).format(frappe.bold(row.serial_no or row.batch_no), frappe.bold(target[1]))
 			)
 
 		row.fg_target = target if target[1] else None
