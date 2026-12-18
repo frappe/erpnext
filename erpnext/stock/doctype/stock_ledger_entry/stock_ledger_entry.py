@@ -147,15 +147,25 @@ class StockLedgerEntry(Document):
 				self.throw_validation_error(balance, dimensions)
 
 	def get_available_qty_after_prev_transaction(self, dimensions):
+		from erpnext.stock.period_balance import get_period_datetime, is_period_balance_used
+		from erpnext.stock.period_balance.dimension_balance import get_dimension_qty_from_periods
+
 		sle = frappe.qb.DocType("Stock Ledger Entry")
-		available_qty = (
+		query = (
 			self.get_dimension_sle_query(sle, dimensions)
 			.select(Sum(sle.actual_qty))
 			.where(sle.posting_datetime <= self.posting_datetime)
-			.run()
 		)
+		opening_qty = 0
+		if is_period_balance_used():
+			values = {fieldname: dimension.get("value") for fieldname, dimension in dimensions.items()}
+			period_start, opening_qty = get_dimension_qty_from_periods(
+				self.item_code, self.warehouse, values, self.posting_datetime
+			)
+			query = query.where(sle.posting_datetime >= get_period_datetime(period_start))
 
-		return available_qty[0][0] or 0
+		available_qty = query.run()
+		return flt(opening_qty) + flt(available_qty[0][0])
 
 	def get_future_dimension_qty(self, dimensions):
 		sle = frappe.qb.DocType("Stock Ledger Entry")

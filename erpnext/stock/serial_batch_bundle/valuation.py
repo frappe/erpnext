@@ -224,6 +224,8 @@ class BatchNoValuation(DeprecatedBatchNoValuation):
 
 		if self.stock_closing_from_datetime:
 			conditions &= child.posting_datetime >= self.stock_closing_from_datetime
+		elif self.can_read_batch_periods():
+			return self.get_batch_stock_with_periods(child, conditions)
 
 		query = (
 			frappe.qb.from_(child)
@@ -239,6 +241,41 @@ class BatchNoValuation(DeprecatedBatchNoValuation):
 			query = query.for_update()
 
 		return query.run(as_dict=True)
+
+	def can_read_batch_periods(self):
+		from erpnext.stock.period_balance.batch_balance import is_batch_period_read_used
+
+		return bool(self.sle.posting_datetime) and is_batch_period_read_used()
+
+	def get_batch_stock_with_periods(self, child, conditions):
+		from erpnext.stock.period_balance import get_period_datetime
+		from erpnext.stock.period_balance.batch_balance import get_batch_stock_from_periods
+
+		stock, period_start = get_batch_stock_from_periods(
+			self.sle.item_code,
+			self.sle.warehouse,
+			self.batchwise_valuation_batches,
+			self.sle.posting_datetime,
+		)
+		query = (
+			frappe.qb.from_(child)
+			.select(
+				child.batch_no,
+				Sum(child.stock_value_difference).as_("incoming_rate"),
+				Sum(child.qty).as_("qty"),
+			)
+			.where(conditions & (child.posting_datetime >= get_period_datetime(period_start)))
+			.groupby(child.batch_no)
+		)
+		if frappe.db.db_type != "postgres":
+			query = query.for_update()
+
+		for row in query.run(as_dict=True):
+			stock[row.batch_no].batch_no = row.batch_no
+			stock[row.batch_no].qty += flt(row.qty)
+			stock[row.batch_no].incoming_rate += flt(row.incoming_rate)
+
+		return list(stock.values())
 
 	def get_batch_entry_conditions(self, child, batches: list):
 		"""Entries of the batches in this warehouse posted before this ledger entry."""
