@@ -358,16 +358,17 @@ class TestPOSInvoiceMergeLog(ERPNextTestSuite):
 		pos_inv.items[0].warehouse = "_Test Warehouse 1 - _TC"
 		self.assertRaises(frappe.ValidationError, pos_inv.insert)
 
-	def test_pending_pos_invoices_count_only_what_consolidation_updates(self):
+	def test_pending_pos_invoices_count_what_consolidation_delivers_and_bills(self):
 		so = self.make_sales_order_with_stock()
 
-		# a pending invoice that does not update stock delivers nothing
+		# the merge applies one update stock flag to all rows, so this invoice still delivers
 		without_stock = self.make_linked_pos_invoice(so, qty=2, do_not_save=True)
 		without_stock.update_stock = 0
 		without_stock.items[0].rate = 50
 		without_stock.payments[0].amount = 100
 		without_stock.insert().submit()
-		self.make_linked_pos_invoice(so, qty=1)
+		pos_inv = self.make_linked_pos_invoice(so, qty=1, do_not_save=True).insert()
+		self.assertRaises(OverAllowanceError, pos_inv.submit)
 
 		# a pending return set to update the billed amount frees what it returns
 		so = self.make_sales_order_with_stock()
