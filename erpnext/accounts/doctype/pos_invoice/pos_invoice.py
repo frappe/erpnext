@@ -337,23 +337,19 @@ class POSInvoice(SalesInvoice):
 				)
 
 	def get_unconsolidated_sales_order_totals(self, so_details):
-		"""Qty and amount of other submitted POS Invoices not yet consolidated into the order rows."""
+		"""Qty and amount of other submitted POS sales not yet consolidated into the order rows.
+		Pending returns are left out: they free the order row only once their closing posts them."""
 		pos_inv = frappe.qb.DocType("POS Invoice")
 		pos_item = frappe.qb.DocType("POS Invoice Item")
 		rows = (
 			frappe.qb.from_(pos_item)
 			.join(pos_inv)
 			.on(pos_inv.name == pos_item.parent)
-			.select(
-				pos_item.so_detail,
-				pos_item.qty,
-				pos_item.net_amount,
-				pos_inv.is_return,
-				pos_inv.update_billed_amount_in_sales_order,
-			)
+			.select(pos_item.so_detail, pos_item.qty, pos_item.net_amount)
 			.where(
 				(pos_item.so_detail.isin(so_details))
 				& (pos_inv.docstatus == 1)
+				& (pos_inv.is_return == 0)
 				& (IfNull(pos_inv.consolidated_invoice, "") == "")
 				& (pos_inv.name != self.name)
 			)
@@ -362,9 +358,7 @@ class POSInvoice(SalesInvoice):
 		totals = defaultdict(lambda: frappe._dict(qty=0.0, amount=0.0))
 		for row in rows:
 			totals[row.so_detail].qty += flt(row.qty)
-			# a return lowers the order's billed amount only when it is set to
-			if not row.is_return or cint(row.update_billed_amount_in_sales_order):
-				totals[row.so_detail].amount += flt(row.net_amount)
+			totals[row.so_detail].amount += flt(row.net_amount)
 
 		return totals
 
