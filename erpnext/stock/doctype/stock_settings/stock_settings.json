@@ -39,6 +39,8 @@
   "internal_transfer_rules_section",
   "allow_internal_transfer_at_arms_length_price",
   "validate_material_transfer_warehouses",
+  "stock_posting_section",
+  "bin_lock_wait_in_web_request",
   "serial_and_batch_item_settings_tab",
   "enable_serial_and_batch_no_for_item",
   "section_break_7",
@@ -506,6 +508,19 @@
    "label": "Validate Material Transfer warehouses"
   },
   {
+   "fieldname": "stock_posting_section",
+   "fieldtype": "Section Break",
+   "label": "Stock Posting"
+  },
+  {
+   "default": "20",
+   "description": "Seconds a submit from the browser waits for another transaction on the same items before it asks the user to try again. Background jobs wait longer.",
+   "fieldname": "bin_lock_wait_in_web_request",
+   "fieldtype": "Int",
+   "label": "Wait for Busy Items (Seconds)",
+   "non_negative": 1
+  },
+  {
    "default": "0",
    "description": "If enabled, the system will allow negative stock entries for the batch. But, this may lead to incorrect valuation rates, so it is recommended to avoid using this option. The system will permit negative stock only when it is caused by backdated entries and will validate and block negative stock in all other cases.",
    "fieldname": "allow_negative_stock_for_batch",
@@ -606,7 +621,7 @@
  "index_web_pages_for_search": 1,
  "issingle": 1,
  "links": [],
- "modified": "2026-10-08 12:00:00.000000",
+ "modified": "2026-12-18 03:35:10.878955",
  "modified_by": "Administrator",
  "module": "Stock",
  "name": "Stock Settings",

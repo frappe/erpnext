@@ -35,6 +35,10 @@ class PendingRepostingError(frappe.ValidationError):
 	pass
 
 
+class ItemsBusyError(frappe.ValidationError):
+	pass
+
+
 def get_stock_value_from_bin(warehouse=None, item_code=None):
 	bin_dt = frappe.qb.DocType("Bin")
 	item = frappe.qb.DocType("Item")
@@ -351,15 +355,38 @@ def lock_bins(item_warehouses):
 	query, params = (
 		frappe.qb.from_(bin).select(bin.name).where(bin.name.isin(bin_names)).orderby(bin.name).for_update()
 	).walk()
-	frappe.db.sql(get_bin_lock_wait_clause() + query, params)
+	try:
+		frappe.db.sql(get_bin_lock_wait_clause() + query, params)
+	except Exception as e:
+		if is_web_request() and frappe.db.is_timedout(e):
+			throw_items_busy()
+		raise
 
 
 def get_bin_lock_wait_clause():
 	if frappe.db.db_type != "mariadb":
 		return ""
 
-	timeout = cint(frappe.conf.bin_lock_wait_timeout) or BIN_LOCK_WAIT_TIMEOUT
-	return f"SET STATEMENT innodb_lock_wait_timeout={timeout} FOR "
+	return f"SET STATEMENT innodb_lock_wait_timeout={get_bin_lock_wait_timeout()} FOR "
+
+
+def get_bin_lock_wait_timeout():
+	if is_web_request():
+		return cint(frappe.get_single_value("Stock Settings", "bin_lock_wait_in_web_request")) or 20
+
+	return cint(frappe.conf.bin_lock_wait_timeout) or BIN_LOCK_WAIT_TIMEOUT
+
+
+def is_web_request():
+	return bool(getattr(frappe.local, "request", None))
+
+
+def throw_items_busy():
+	frappe.throw(
+		_("Another transaction is posting stock for the same items. Please try again in a moment."),
+		ItemsBusyError,
+		title=_("Items Busy"),
+	)
 
 
 def _create_bin(item_code, warehouse):

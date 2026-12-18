@@ -100,3 +100,40 @@ class TestLedgerScale(ERPNextTestSuite, StockTestMixin):
 		)
 
 		self.assertEqual(frappe.db.get_value("Stock Ledger Entry", filters, fields, as_dict=True), posted)
+
+	@ERPNextTestSuite.change_settings("Stock Settings", {"bin_lock_wait_in_web_request": 1})
+	def test_web_request_stops_waiting_for_a_busy_bin(self):
+		import threading
+
+		from erpnext.stock.tests.test_utils import hold_bin_lock
+		from erpnext.stock.utils import ItemsBusyError, get_or_make_bin, lock_bins
+
+		if frappe.db.db_type != "mariadb":
+			return
+
+		item_warehouse = ("_Test Item", WAREHOUSE)
+		if not frappe.db.exists("Bin", {"item_code": item_warehouse[0], "warehouse": item_warehouse[1]}):
+			bin_name = get_or_make_bin(*item_warehouse)
+			frappe.db.commit()  # nosemgrep
+			self.addCleanup(frappe.db.commit)  # nosemgrep
+			self.addCleanup(frappe.db.delete, "Bin", bin_name)
+
+		locked = threading.Event()
+		thread = threading.Thread(
+			target=hold_bin_lock,
+			args=(
+				frappe.local.site,
+				frappe.local.sites_path,
+				get_or_make_bin(*item_warehouse),
+				frappe.db._conn.thread_id(),
+				locked,
+			),
+		)
+		thread.start()
+		self.assertTrue(locked.wait(30))
+
+		try:
+			with patch.object(frappe.local, "request", object(), create=True):
+				self.assertRaises(ItemsBusyError, lock_bins, [item_warehouse])
+		finally:
+			thread.join()
