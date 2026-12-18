@@ -235,13 +235,8 @@ def open_leads_opportunities_based_on_todays_event():
 
 class CRMNote(Document):
 	@frappe.whitelist()
-<<<<<<< HEAD
 	def add_note(self, note):
-		self.append("notes", {"note": note, "added_by": frappe.session.user, "added_on": now()})
-=======
-	def add_note(self, note: str):
 		self.append("notes", {"note": note})
->>>>>>> e3757ac (fix(crm): look up copied notes only on the source lead)
 		self.save()
 		notify_mentions(self.doctype, self.name, note)
 
