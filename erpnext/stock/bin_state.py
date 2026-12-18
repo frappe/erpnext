@@ -10,6 +10,7 @@ from erpnext.stock.valuation import FIFOValuation, LIFOValuation
 STATE_PRECISION = 9
 OPEN_REPOST_STATUSES = ("Queued", "In Progress", "Failed")
 QUEUE_VALUATIONS = {"FIFO": FIFOValuation, "LIFO": LIFOValuation}
+FILL_BATCH_SIZE = 100
 
 
 class BinStatePosting:
@@ -266,3 +267,56 @@ def get_last_entry(item_code, warehouse, for_update=False):
 
 	entries = query.run(as_dict=True)
 	return entries[0] if entries else None
+
+
+def fill_bin_state(batch_size=FILL_BATCH_SIZE):
+	last_name = ""
+	while bins := get_unfilled_bins(last_name, batch_size):
+		for row in bins:
+			fill_one_bin(row)
+
+		last_name = bins[-1].name
+		if not frappe.in_test:
+			frappe.db.commit()  # nosemgrep
+
+	frappe.db.set_single_value("Stock Reposting Settings", "bin_state_filled_on", now_datetime())
+
+
+def get_unfilled_bins(last_name, batch_size):
+	bin = frappe.qb.DocType("Bin")
+	return (
+		frappe.qb.from_(bin)
+		.select(bin.name, bin.item_code, bin.warehouse, bin.actual_qty, bin.stock_value, bin.valuation_rate)
+		.where((bin.name > last_name) & bin.last_posting_datetime.isnull())
+		.orderby(bin.name)
+		.limit(batch_size)
+		.for_update()
+		.run(as_dict=True)
+	)
+
+
+def fill_one_bin(row):
+	last_entry = get_last_entry(row.item_code, row.warehouse)
+	if not last_entry or not is_same_balance(row, last_entry):
+		return
+
+	bin = frappe.qb.DocType("Bin")
+	(
+		frappe.qb.update(bin)
+		.set(bin.stock_queue, last_entry.stock_queue or "[]")
+		.set(bin.last_posting_datetime, last_entry.posting_datetime)
+		.where(bin.name == row.name)
+	).run()
+
+
+def is_same_balance(row, last_entry):
+	return (
+		get_comparable_state(
+			frappe._dict(
+				qty_after_transaction=row.actual_qty,
+				stock_value=row.stock_value,
+				valuation_rate=row.valuation_rate,
+			)
+		)[:3]
+		== get_comparable_state(last_entry)[:3]
+	)

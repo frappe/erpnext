@@ -4,6 +4,7 @@ from unittest.mock import patch
 import frappe
 from frappe.utils import add_days, add_to_date, get_datetime, now_datetime, today
 
+from erpnext.stock.bin_state import fill_bin_state
 from erpnext.stock.doctype.delivery_note.test_delivery_note import create_delivery_note
 from erpnext.stock.doctype.item.test_item import make_item
 from erpnext.stock.doctype.purchase_receipt.test_purchase_receipt import make_purchase_receipt
@@ -217,6 +218,41 @@ class TestBinState(ERPNextTestSuite):
 			make_purchase_receipt(**receipt, posting_date=add_days(today(), -1))
 
 		self.assertEqual(log_error.call_args.kwargs["title"], "Bin state mismatch")
+
+	def test_fill_job_fills_unfilled_bins_and_resumes(self):
+		from erpnext.stock import bin_state
+
+		filled, unfilled, other = self.make_fifo_item(), self.make_fifo_item(), self.make_fifo_item()
+		frappe.db.set_value("Bin", {"item_code": filled}, "stock_queue", "[[1, 1]]")
+		for item_code in (unfilled, other):
+			frappe.db.set_value(
+				"Bin", {"item_code": item_code}, {"stock_queue": None, "last_posting_datetime": None}
+			)
+
+		calls = []
+		fill_one_bin = bin_state.fill_one_bin
+
+		def fail_on_second_bin(row):
+			if len(calls) == 1:
+				raise frappe.ValidationError
+
+			calls.append(row.name)
+			fill_one_bin(row)
+
+		with patch.object(bin_state, "fill_one_bin", side_effect=fail_on_second_bin):
+			self.assertRaises(frappe.ValidationError, fill_bin_state, 1)
+
+		filled_first = calls.pop()
+		with patch.object(bin_state, "fill_one_bin", side_effect=lambda row: calls.append(row.name)):
+			fill_bin_state(1)
+		self.assertNotIn(filled_first, calls)
+
+		fill_bin_state(1)
+		self.assertEqual(get_bin(filled).stock_queue, "[[1, 1]]")
+		for item_code in (unfilled, other):
+			state, last = self.assertBinMatchesLastEntry(item_code)
+			self.assertEqual(state.last_posting_datetime, last.posting_datetime)
+		self.assertTrue(frappe.db.get_single_value("Stock Reposting Settings", "bin_state_filled_on"))
 
 	def test_bin_state_posting_needs_filled_bins(self):
 		settings = frappe.get_doc("Stock Reposting Settings")

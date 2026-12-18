@@ -52,6 +52,18 @@ class StockRepostingSettings(Document):
 				title=_("Bin State Not Filled"),
 			)
 
+	@frappe.whitelist(methods=["POST"])
+	def fill_bin_state(self):
+		self.check_permission("write")
+		frappe.enqueue(
+			"erpnext.stock.bin_state.fill_bin_state",
+			queue="long",
+			job_id="fill_bin_state",
+			deduplicate=True,
+			enqueue_after_commit=True,
+		)
+		frappe.msgprint(_("Bin state fill has been queued."))
+
 	def reset_parallel_reposting_settings(self):
 		if not self.item_based_reposting and self.enable_parallel_reposting:
 			self.enable_parallel_reposting = 0
