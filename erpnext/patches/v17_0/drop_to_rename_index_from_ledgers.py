@@ -26,7 +26,9 @@ def drop_index(table):
 		finally:
 			set_lock_wait_timeout(None)
 
-	frappe.log_error(title=f"Drop {INDEX} index later", message=f"Run this when the site is idle:\n{statement}")
+	frappe.log_error(
+		title=f"Drop {INDEX} index later", message=f"Run this when the site is idle:\n{statement}"
+	)
 
 
 def get_drop_statement(table):
