@@ -13,6 +13,7 @@ from erpnext.stock.doctype.company_restriction.company_restriction import (
 	get_allowed_companies_condition,
 	get_allowed_masters_condition,
 )
+from erpnext.stock.doctype.stock_entry.services.serial_batch import get_fg_values
 from erpnext.stock.report.utils import prepare_serial_batch_report
 from erpnext.stock.utils import get_combine_datetime
 
@@ -123,6 +124,7 @@ class ReportData:
 				"posting_datetime": sabb.posting_datetime,
 				"indent": indent,
 				"direction": direction,
+				"is_estimated": sabb.get("is_estimated"),
 				"batch_expiry_date": sabb.get("batch_expiry_date"),
 				"warranty_expiry_date": sabb.get("warranty_expiry_date"),
 				"amc_expiry_date": sabb.get("amc_expiry_date"),
@@ -297,6 +299,9 @@ class ReportData:
 		if material.fg_batch_no and material.fg_batch_no != sabb_data.batch_no:
 			return
 
+		# a share of an estimated qty is an estimate too
+		material.is_estimated = material.is_estimated or sabb_data.get("is_estimated")
+
 		# Recursive: batch has sub-components
 		if material.serial_no or material.batch_no:
 			self.set_backward_data_for_component(sabb_data, material)
@@ -310,6 +315,7 @@ class ReportData:
 					"item_name": material.item_name,
 					"qty": material.qty or material.quantity,
 					"warehouse": material.warehouse,
+					"is_estimated": material.is_estimated,
 				}
 			)
 
@@ -324,6 +330,8 @@ class ReportData:
 		produced_qty = sum(abs(flt(details.qty)) for details in sources)
 		for details in sources:
 			share = abs(flt(details.qty)) / produced_qty if produced_qty else 1 / len(sources)
+			# entries that made the same serial / batch can't be told apart
+			details.is_estimated = material.is_estimated or len(sources) > 1
 			self.set_backward_data(details, flt(material.qty) * share)
 
 	def get_component_sources(self, value):
@@ -452,8 +460,10 @@ class ReportData:
 			stock_entry.purpose.isin(["Manufacture", "Repack"])
 			& (stock_entry.name == sabb_data.reference_name)
 		)
+		makes_other_goods = bool(materials) and len(get_fg_values(sabb_data.reference_name)) > 1
 		for material in materials:
 			material.qty = get_material_qty(material, sabb_data.qty, self.get_mapped_fg_batch_qty(material))
+			material.is_estimated = makes_other_goods and not is_mapped(material)
 
 		return materials + self.get_consumed_materials(sabb_data)
 
@@ -469,6 +479,7 @@ class ReportData:
 			row = rows[material.receipt_row]
 			material.fg_completed_qty = row.received_qty
 			material.qty = get_material_qty(material, flt(sabb_data.qty) * row.made_qty / made_qty)
+			material.is_estimated = row.makes_other_goods and not is_mapped(material)
 
 		return materials
 
@@ -517,6 +528,10 @@ class ReportData:
 				row.received_qty += (flt(entry.qty) + flt(entry.rejected_qty)) * (
 					flt(entry.conversion_factor) or 1
 				)
+
+		precision = frappe.get_precision("Serial and Batch Entry", "qty")
+		for row in rows.values():
+			row.makes_other_goods = flt(row.made_qty, precision) < flt(row.received_qty, precision)
 
 		return rows
 
@@ -576,6 +591,7 @@ class ReportData:
 			key = (operations.get(row.job_card), row.item_code)
 			consumptions[key][row.reference_name] = row
 
+		makes_other_goods = len(self.get_work_order_fg_values(work_order.name)) > 1
 		for material in materials:
 			key = (operations.get(material.job_card), material.item_code)
 			eligible = [good for good in goods if good.made_on >= material.entry_datetime]
@@ -587,8 +603,24 @@ class ReportData:
 			)
 			material.fg_completed_qty = max(covered, produced)
 			material.qty = get_material_qty(material, sabb_data.qty)
+			material.is_estimated = makes_other_goods
 
 		return materials
+
+	def get_work_order_fg_values(self, work_order):
+		"""Serial / batch nos of the finished goods the work order made."""
+		bundles = [row.serial_and_batch_bundle for row in self.get_work_order_finished_goods(work_order)]
+		if not bundles:
+			return set()
+
+		return {
+			row.serial_no or row.batch_no
+			for row in frappe.get_all(
+				"Serial and Batch Entry",
+				filters={"parent": ("in", bundles)},
+				fields=["serial_no", "batch_no"],
+			)
+		}
 
 	def get_job_card_operations(self, job_cards):
 		if not job_cards:
@@ -1221,6 +1253,10 @@ class ReportData:
 			)
 
 		return columns
+
+
+def is_mapped(material):
+	return bool(material.fg_serial_no or material.fg_batch_no)
 
 
 def get_material_qty(material, fg_qty, mapped_fg_qty=0):
