@@ -315,18 +315,18 @@ class POSInvoice(SalesInvoice):
 			item = frappe._dict(
 				order_row, idx=next(d.idx for d in self.items if d.so_detail == order_row.name)
 			)
-			if cint(self.update_stock):
-				item.delivered_qty = flt(order_row.delivered_qty) + totals.qty
-				item.target_ref_field = "qty"
-				self.check_overflow_with_allowance(
-					item,
-					{
-						"target_dt": "Sales Order Item",
-						"target_field": "delivered_qty",
-						"target_ref_field": "qty",
-						"overflow_type": "delivery",
-					},
-				)
+			# the merge applies one update stock flag to all rows, so check delivery either way
+			item.delivered_qty = flt(order_row.delivered_qty) + totals.qty
+			item.target_ref_field = "qty"
+			self.check_overflow_with_allowance(
+				item,
+				{
+					"target_dt": "Sales Order Item",
+					"target_field": "delivered_qty",
+					"target_ref_field": "qty",
+					"overflow_type": "delivery",
+				},
+			)
 			if flt(order_row.amount):
 				item.billed_amt = flt(order_row.billed_amt) + totals.amount
 				item.target_ref_field = "amount"
