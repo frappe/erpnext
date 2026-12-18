@@ -6,6 +6,7 @@ from erpnext.patches.v16_0.recalculate_purchase_receipt_billing_status import (
 )
 from erpnext.stock.doctype.purchase_receipt.services.billing_status import (
 	get_billed_amount_against_pr,
+	get_purchase_receipts_against_po_details,
 	update_billed_amount_based_on_po,
 	update_billing_percentage,
 )
@@ -14,11 +15,13 @@ from erpnext.stock.doctype.purchase_receipt.services.billing_status import (
 def execute():
 	"""Receipt billing used to count debit notes with Update Billed Amount in Purchase Receipt off."""
 	receipt_items = get_receipt_items_with_neutral_debit_notes()
-	purchase_order_items = get_purchase_order_items(receipt_items)
+	purchase_order_items, skipped_receipts = get_repairable_purchase_order_items(receipt_items)
 	directly_billed_items = [
 		item
 		for item in receipt_items
-		if not item.purchase_invoice_item and (item.is_return or not item.purchase_order_item)
+		if not item.purchase_invoice_item
+		and (item.is_return or not item.purchase_order_item)
+		and item.parent not in skipped_receipts
 	]
 
 	updated_purchase_receipts = update_directly_billed_amounts(directly_billed_items)
@@ -31,16 +34,41 @@ def execute():
 		)
 
 
-def get_purchase_order_items(receipt_items: list) -> set[str]:
-	"""Order lines whose billing is spread over their receipts, as the v16 billing repair picks them."""
-	purchase_order_items = set(get_purchase_order_items_with_neutral_debit_notes())
-	purchase_order_items.update(
+def get_repairable_purchase_order_items(receipt_items: list) -> tuple[set[str], set[str]]:
+	"""Order lines to repair, and receipts to leave whole as they are.
+	Lines with invoice-created receipts are left out, as in the v16 billing repair, and so is every
+	receipt on them with all its other lines, so no receipt is repaired in part."""
+	candidates = set(get_purchase_order_items_with_neutral_debit_notes())
+	candidates.update(
 		item.purchase_order_item for item in receipt_items if item.purchase_order_item and not item.is_return
 	)
-	if not purchase_order_items:
+	if not candidates:
+		return set(), set()
+
+	repairable = set(exclude_purchase_order_items_with_invoice_created_receipts(list(candidates)))
+	skipped_lines = candidates - repairable
+	skipped_receipts = set()
+	while skipped_lines:
+		receipts = {row.parent for row in get_purchase_receipts_against_po_details(list(skipped_lines))}
+		receipts -= skipped_receipts
+		skipped_receipts |= receipts
+		skipped_lines = get_purchase_order_items_of_receipts(receipts) & repairable
+		repairable -= skipped_lines
+
+	return repairable, skipped_receipts
+
+
+def get_purchase_order_items_of_receipts(purchase_receipts: set) -> set[str]:
+	if not purchase_receipts:
 		return set()
 
-	return set(exclude_purchase_order_items_with_invoice_created_receipts(list(purchase_order_items)))
+	return set(
+		frappe.get_all(
+			"Purchase Receipt Item",
+			filters={"parent": ("in", list(purchase_receipts)), "purchase_order_item": ("is", "set")},
+			pluck="purchase_order_item",
+		)
+	)
 
 
 def update_directly_billed_amounts(receipt_items: list) -> list[str]:
