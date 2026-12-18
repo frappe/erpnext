@@ -338,3 +338,32 @@ class TestLedgerScale(ERPNextTestSuite, StockTestMixin):
 			],
 			[-20] * 5,
 		)
+
+	def test_gl_repost_covers_only_vouchers_whose_stock_value_changed(self):
+		import erpnext.stock.doctype.repost_item_valuation.repost_item_valuation as riv_module
+
+		warehouse = "Stores - TCP1"
+		item = make_item(properties={"valuation_method": "FIFO"}).name
+
+		def post(days, **kwargs):
+			return make_stock_entry(
+				item_code=item,
+				posting_date=add_days(today(), days),
+				expense_account="Stock Adjustment - TCP1",
+				**kwargs,
+			)
+
+		post(-10, target=warehouse, qty=10, rate=10)
+		issue = post(-5, source=warehouse, qty=1)
+		post(-3, target=warehouse, qty=5, rate=10)
+		with patch.dict(frappe.flags, {"dont_execute_stock_reposts": True}):
+			back_dated = post(-12, target=warehouse, qty=10, rate=20)
+
+		riv = frappe.get_last_doc("Repost Item Valuation")
+		with patch.object(riv_module, "repost_gl_entries") as repost_gl_entries:
+			riv_module.repost(riv)
+
+		vouchers = repost_gl_entries.call_args.args[1]
+		self.assertEqual(
+			sorted(vouchers), sorted([("Stock Entry", back_dated.name), ("Stock Entry", issue.name)])
+		)

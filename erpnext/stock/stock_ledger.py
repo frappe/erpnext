@@ -1850,14 +1850,10 @@ class update_entries_after:
 		if self.needs_rate_on_transaction(sle, is_value_changed):
 			self.update_outgoing_rate_on_transaction(sle)
 
-		if not cint(erpnext.is_perpetual_inventory_enabled(sle.company)):
+		if not is_value_changed:
 			return
 
-		if (
-			self.args.item_code != sle.item_code
-			or self.args.warehouse != sle.warehouse
-			or key in self.item_wh_reposted_till
-		):
+		if cint(erpnext.is_perpetual_inventory_enabled(sle.company)):
 			self.repost_affected_transaction.add((sle.voucher_type, sle.voucher_no))
 
 	def has_inventory_dimensions(self, sle):
