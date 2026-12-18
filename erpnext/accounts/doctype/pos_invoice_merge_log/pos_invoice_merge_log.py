@@ -314,6 +314,9 @@ class POSInvoiceMergeLog(Document):
 				)
 				si_item.pos_invoice = doc.name
 				si_item.pos_invoice_item = item.name
+				# an order link without its row was never checked, so it must not skip the credit limit check
+				if not si_item.so_detail:
+					si_item.sales_order = None
 				if doc.is_return:
 					reversed_row = reversed_rows.get(item.pos_invoice_item) or frappe._dict()
 					si_item.sales_invoice_item = reversed_row.get("name")
