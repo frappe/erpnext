@@ -1126,16 +1126,21 @@ frappe.ui.form.on("Sales Invoice", {
 		frm.clear_table("timesheets");
 
 		const request = (frm._timesheet_data_request = (frm._timesheet_data_request || 0) + 1);
+		const invoice_currency = frm.doc.currency;
 
 		const exchange_rates = await Promise.all(
 			timesheets.map((timesheet) =>
-				frm.doc.currency != timesheet.currency
-					? frm.events.get_exchange_rate(frm, timesheet.currency, frm.doc.currency)
+				invoice_currency != timesheet.currency
+					? frm.events.get_exchange_rate(frm, timesheet.currency, invoice_currency)
 					: Promise.resolve(1.0)
 			)
 		);
 
 		if (request !== frm._timesheet_data_request) return;
+
+		if (frm.doc.currency !== invoice_currency) {
+			return frm.events.set_timesheet_data(frm, timesheets);
+		}
 
 		timesheets.forEach((timesheet, idx) => {
 			frm.events.append_time_log(frm, timesheet, exchange_rates[idx]);
