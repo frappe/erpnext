@@ -249,7 +249,8 @@ def get_receipt_row_reversals(invoice) -> dict:
 	reversals = {}
 	for item in items:
 		row = receipt_rows.get(item.pr_detail)
-		if not row:
+		# only a row of the receipt the invoice row names
+		if not row or row.parent != item.purchase_receipt:
 			continue
 
 		precision = item.precision("base_net_amount")
@@ -268,7 +269,7 @@ def get_receipt_row_provisions(company, pr_details) -> dict:
 	rows = frappe.get_all(
 		"Purchase Receipt Item",
 		filters={"name": ("in", list(pr_details)), "docstatus": 1},
-		fields=["name", "qty", "provisional_expense_account"],
+		fields=["name", "parent", "qty", "provisional_expense_account"],
 	)
 	if not rows:
 		return {}
