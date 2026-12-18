@@ -323,15 +323,20 @@ class QualityInspection(Document):
 		if self.reference_type == "Job Card":
 			if self.reference_name:
 				ref = frappe.qb.DocType(self.reference_type)
-				has_finished_good = IfNull(ref.finished_good, "") != ""
-				item_matches = (has_finished_good & (ref.finished_good == self.item_code)) | (
-					~has_finished_good & (ref.production_item == self.item_code)
-				)
+				if quality_inspection:
+					has_finished_good = IfNull(ref.finished_good, "") != ""
+					item_matches = (has_finished_good & (ref.finished_good == self.item_code)) | (
+						~has_finished_good & (ref.production_item == self.item_code)
+					)
+					condition = (ref.name == self.reference_name) & item_matches
+				else:
+					# Clear only if the Job Card still points to this inspection.
+					condition = (ref.name == self.reference_name) & (ref.quality_inspection == self.name)
 				(
 					frappe.qb.update(ref)
 					.set(ref.quality_inspection, quality_inspection)
 					.set(ref.modified, self.modified)
-					.where((ref.name == self.reference_name) & item_matches)
+					.where(condition)
 				).run()
 
 		else:

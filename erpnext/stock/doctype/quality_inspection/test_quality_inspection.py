@@ -868,6 +868,27 @@ class TestQualityInspection(ERPNextTestSuite):
 		)
 		self.assertEqual(frappe.db.get_value("Job Card", jc, "quality_inspection"), qa.name)
 
+		# Superseded QI cancellation must not clear the newer QI link on the Job Card.
+		qa2 = create_quality_inspection(
+			item_code=sfg_item,
+			reference_type="Job Card",
+			reference_name=jc,
+		)
+		self.assertEqual(frappe.db.get_value("Job Card", jc, "quality_inspection"), qa2.name)
+		qa.cancel()
+		self.assertEqual(frappe.db.get_value("Job Card", jc, "quality_inspection"), qa2.name)
+
+		# Cancelling the currently linked QI on a draft Job Card clears the link.
+		draft_jc = make_minimal_job_card(production_item="_Test Item", finished_good=sfg_item, docstatus=0)
+		draft_qa = create_quality_inspection(
+			item_code=sfg_item,
+			reference_type="Job Card",
+			reference_name=draft_jc,
+		)
+		self.assertEqual(frappe.db.get_value("Job Card", draft_jc, "quality_inspection"), draft_qa.name)
+		draft_qa.cancel()
+		self.assertFalse(frappe.db.get_value("Job Card", draft_jc, "quality_inspection"))
+
 	def test_job_card_qi_keeps_manually_rejected_reading(self):
 		create_quality_inspection_parameter("Finish")
 		parameter = {"specification": "Finish", "numeric": 0, "value": "OK"}
@@ -945,8 +966,8 @@ def make_qi_template(name, min_value, max_value):
 	return name
 
 
-def make_minimal_job_card(production_item, finished_good=None):
-	"""db_insert a minimal submitted Job Card row carrying only the columns the
+def make_minimal_job_card(production_item, finished_good=None, docstatus=1):
+	"""db_insert a minimal Job Card row carrying only the columns the
 	converted UPDATE reads (name, production_item, finished_good, quality_inspection, modified)."""
 	jc = frappe.new_doc("Job Card")
 	jc.name = "_T-Job Card-" + frappe.utils.random_string(10)
@@ -955,7 +976,7 @@ def make_minimal_job_card(production_item, finished_good=None):
 	jc.finished_good = finished_good
 	jc.company = "_Test Company"
 	jc.for_quantity = 1
-	jc.docstatus = 1
+	jc.docstatus = docstatus
 	jc.db_insert()
 	return jc.name
 
