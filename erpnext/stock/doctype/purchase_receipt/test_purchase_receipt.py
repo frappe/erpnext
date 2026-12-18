@@ -1633,6 +1633,10 @@ class TestPurchaseReceipt(ERPNextTestSuite):
 		debit_note.submit()
 
 		pi = make_purchase_invoice(pr.name)
+		pi.items[0].qty = 5
+		self.assertRaisesRegex(frappe.ValidationError, "Cannot overbill", pi.submit)
+
+		pi = make_purchase_invoice(pr.name)
 		pi.items[0].qty = 4
 		pi.submit()
 
