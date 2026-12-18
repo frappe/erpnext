@@ -318,6 +318,7 @@ class SalesInvoice(SellingController):
 
 		self.validate_auto_set_posting_time()
 		self.unlink_rate_adjustment_from_orders()
+		self.set_loyalty_amount()
 		super().validate()
 
 		self.is_subcontracted()
@@ -413,6 +414,18 @@ class SalesInvoice(SellingController):
 		self.validate_subcontracted_sales_order()
 		self.validate_scio_self_rm_qty()
 		pre_submit_validation(self, check_prev_docstatus=True, check_credit_limit=True)
+
+	def set_loyalty_amount(self):
+		# the totals count the loyalty amount as paid, so it must be set before they run
+		if not (self.redeem_loyalty_points and self.loyalty_points) or self.is_consolidated:
+			return
+
+		loyalty_program = self.loyalty_program or frappe.db.get_value(
+			"Customer", self.customer, "loyalty_program"
+		)
+		if loyalty_program:
+			conversion_factor = frappe.db.get_value("Loyalty Program", loyalty_program, "conversion_factor")
+			self.loyalty_amount = flt(self.loyalty_points * conversion_factor)
 
 	def validate_update_stock_for_pick_list_reference(self):
 		if self.update_stock or self.is_return:
