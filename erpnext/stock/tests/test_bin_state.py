@@ -4,6 +4,7 @@ from unittest.mock import patch
 import frappe
 from frappe.utils import add_days, add_to_date, get_datetime, now_datetime, today
 
+from erpnext.accounts.utils import get_fiscal_year
 from erpnext.stock.bin_repost_queue import create_queued_reposts, create_reposts_from_bins
 from erpnext.stock.bin_state import fill_bin_state
 from erpnext.stock.doctype.delivery_note.test_delivery_note import create_delivery_note
@@ -11,6 +12,12 @@ from erpnext.stock.doctype.item.test_item import make_item
 from erpnext.stock.doctype.purchase_receipt.test_purchase_receipt import make_purchase_receipt
 from erpnext.stock.doctype.repost_item_valuation.repost_item_valuation import repost
 from erpnext.stock.doctype.stock_entry.stock_entry_utils import make_stock_entry
+from erpnext.stock.period_balance.fill import verify_period_balances
+from erpnext.stock.report.stock_valuation_comparison.stock_valuation_comparison import (
+	SHOW_ALL_DIFFERENCES,
+	execute,
+	make_adjustment_entry,
+)
 from erpnext.tests.utils import ERPNextTestSuite, get_query_texts
 
 WAREHOUSE = "_Test Warehouse - _TC"
@@ -19,6 +26,11 @@ BIN_STATE_ON = {
 	"bin_state_filled_on": now_datetime(),
 	"use_bin_state_for_posting": 1,
 	"compare_bin_state_with_ledger": 0,
+}
+PERIOD_ON = {
+	"period_balance_fill_started_on": now_datetime(),
+	"period_balance_filled_on": now_datetime(),
+	"use_period_balance": 1,
 }
 QUEUE_ON = {"use_bin_repost_queue": 1, "repost_quiet_period_minutes": 0}
 QUEUE_MARK_ONLY = {"use_bin_repost_queue": 1, "repost_quiet_period_minutes": 1}
@@ -409,3 +421,43 @@ class TestBinState(ERPNextTestSuite):
 		settings.bin_state_filled_on = None
 		settings.use_bin_state_for_posting = 1
 		self.assertRaises(frappe.ValidationError, settings.save)
+
+	@ERPNextTestSuite.change_settings("Stock Reposting Settings", {**BIN_STATE_ON, **PERIOD_ON})
+	def test_adjustment_entry_resets_a_ledger_that_bin_and_periods_do_not_match(self):
+		company = "_Test Company"
+		adjustment_date = str(get_fiscal_year(today(), company=company)[1])
+		item_code = make_item(properties={"valuation_method": "FIFO"}).name
+		make_stock_entry(
+			item_code=item_code,
+			target=WAREHOUSE,
+			qty=10,
+			rate=100,
+			posting_date=add_days(adjustment_date, -60),
+		)
+		issue = make_stock_entry(
+			item_code=item_code, source=WAREHOUSE, qty=4, posting_date=add_days(adjustment_date, -50)
+		)
+		frappe.db.set_value(
+			"Stock Ledger Entry",
+			{"voucher_no": issue.name, "is_cancelled": 0},
+			{
+				"qty_after_transaction": 7,
+				"stock_value": 700,
+				"stock_value_difference": -300,
+				"stock_queue": json.dumps([[7, 100]]),
+			},
+			update_modified=False,
+		)
+		differences = [
+			row.stock_ledger_entry
+			for row in execute(frappe._dict(company=company, item_code=item_code, show=SHOW_ALL_DIFFERENCES))[
+				1
+			]
+		]
+
+		result = make_adjustment_entry(company, differences, adjustment_date, "00:00:00")
+		frappe.get_doc("Stock Reconciliation", result["adjustment_entry"]).submit()
+
+		state, last = self.assertBinMatchesLastEntry(item_code)
+		self.assertEqual((last.qty_after_transaction, last.stock_value), (6, 600))
+		self.assertEqual(verify_period_balances(item_code, WAREHOUSE), [])
