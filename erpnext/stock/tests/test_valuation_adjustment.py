@@ -16,6 +16,7 @@ from copy import deepcopy
 from unittest.mock import patch
 
 import frappe
+from frappe.model.naming import set_new_name
 from frappe.utils import add_days, add_to_date, flt, getdate, nowdate
 
 from erpnext.accounts.default_accounts import INVENTORY, get_default_account
@@ -363,9 +364,8 @@ class ValuationFixTestCase(ERPNextTestSuite):
 			"Stock Ledger Entry", {"voucher_no": receipt.name, "item_code": item, "is_cancelled": 0}
 		)
 		copy = frappe.copy_doc(sle)
-		copy.update(
-			{"name": frappe.generate_hash(length=10), "creation": add_to_date(sle.creation, seconds=-1)}
-		)
+		copy.creation = add_to_date(sle.creation, seconds=-1)
+		set_new_name(copy)
 		copy.db_insert()
 		sle.db_set({"qty_after_transaction": 4, "stock_value": 400}, update_modified=False)
 
