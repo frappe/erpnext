@@ -74,3 +74,29 @@ class TestLedgerScale(ERPNextTestSuite, StockTestMixin):
 		self.assertEqual(engine.flt_precision, audit.float_precision)
 		self.assertEqual(engine.flt_precision, 3)
 		self.assertTrue(shortfall_below_engine_precision)
+
+	def test_moving_average_repost_matches_the_posted_ledger(self):
+		from erpnext.controllers.stock_controller import create_repost_item_valuation_entry
+
+		item = make_item(properties={"valuation_method": "Moving Average"}).name
+		for days, qty, rate in ((-3, 33, 10), (-2, 20000000, 11.11), (-1, 24, 13)):
+			last = make_stock_entry(
+				item_code=item, target=WAREHOUSE, qty=qty, rate=rate, posting_date=add_days(today(), days)
+			)
+
+		fields = ["stock_value", "valuation_rate", "stock_queue"]
+		filters = {"voucher_no": last.name, "is_cancelled": 0}
+		posted = frappe.db.get_value("Stock Ledger Entry", filters, fields, as_dict=True)
+
+		create_repost_item_valuation_entry(
+			{
+				"based_on": "Item and Warehouse",
+				"item_code": item,
+				"warehouse": WAREHOUSE,
+				"posting_date": add_days(today(), -4),
+				"posting_time": "00:00:00",
+				"company": "_Test Company",
+			}
+		)
+
+		self.assertEqual(frappe.db.get_value("Stock Ledger Entry", filters, fields, as_dict=True), posted)
