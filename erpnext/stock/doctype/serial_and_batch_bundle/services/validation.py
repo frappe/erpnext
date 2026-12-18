@@ -201,8 +201,9 @@ class BundleValidation:
 			if row.serial_no:
 				serial_nos.append(row.serial_no)
 
+			# a batch split between finished goods has one entry per finished good
 			if row.batch_no and not row.serial_no:
-				batch_nos.append(row.batch_no)
+				batch_nos.append((row.batch_no, row.fg_serial_no, row.fg_batch_no))
 
 		if serial_nos:
 			for key, value in collections.Counter(serial_nos).items():
@@ -214,10 +215,12 @@ class BundleValidation:
 					)
 
 		if batch_nos:
-			for key, value in collections.Counter(batch_nos).items():
+			for (batch_no, *_fg_values), value in collections.Counter(batch_nos).items():
 				if value > 1:
 					self.doc.throw_error_message(
-						_("Duplicate Batch No {0} found").format(SerialBatchIdentity("Batch").get_label(key))
+						_("Duplicate Batch No {0} found").format(
+							SerialBatchIdentity("Batch").get_label(batch_no)
+						)
 					)
 
 	def allow_existing_serial_nos(self):

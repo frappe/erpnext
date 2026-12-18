@@ -415,9 +415,14 @@ class SubcontractingController(StockController):
 						serial_number=row.serial_number,
 						batch_no=row.batch_no,
 						qty=0.0,
-						rate=row.incoming_rate,
+						consumed_qty=0.0,
+						consumed_amount=0.0,
 					),
 				)
+				# a batch split between finished goods is consumed in parts, each at its own rate
+				identity.consumed_qty += abs(flt(row.qty))
+				identity.consumed_amount += abs(flt(row.qty)) * flt(row.incoming_rate)
+				identity.rate = identity.consumed_amount / identity.consumed_qty
 			else:
 				identity = returnable.get(key, {}).get((row.serial_no, row.batch_no))
 
