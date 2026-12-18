@@ -10439,6 +10439,61 @@ class TestPurchaseReceipt(ERPNextTestSuite):
 		self.assertEqual(self.get_provisional_balance(receipt_return.name), 400)
 		self.assertEqual(self.get_provisional_balance(receipt.name, receipt_return.name, invoice.name), 0)
 
+	def test_partial_returns_release_exactly_what_the_receipt_booked(self):
+		from erpnext.accounts.doctype.purchase_invoice.test_purchase_invoice import (
+			setup_provisional_accounting,
+			toggle_provisional_accounting_setting,
+		)
+		from erpnext.controllers.sales_and_purchase_return import make_return_doc
+
+		setup_provisional_accounting()
+		self.addCleanup(toggle_provisional_accounting_setting)
+		receipt = make_purchase_receipt(item_code="_Test Non Stock Item", qty=3, rate=100, do_not_save=1)
+		receipt.append(
+			"taxes",
+			{
+				"charge_type": "On Net Total",
+				"account_head": "_Test Account Service Tax - _TC",
+				"cost_center": "_Test Cost Center - _TC",
+				"description": "Service Tax",
+				"rate": 12,
+				"included_in_print_rate": 1,
+			},
+		)
+		receipt.submit()
+
+		# 267.86 booked, each unit rounds to 89.29
+		vouchers = [receipt.name]
+		for _i in range(3):
+			receipt_return = make_return_doc("Purchase Receipt", receipt.name)
+			receipt_return.items[0].update({"qty": -1, "received_qty": -1})
+			receipt_return.submit()
+			vouchers.append(receipt_return.name)
+
+		self.assertEqual(self.get_provisional_balance(*vouchers), 0)
+
+	def test_return_in_another_uom_releases_its_share_of_the_provision(self):
+		from erpnext.accounts.doctype.purchase_invoice.test_purchase_invoice import (
+			setup_provisional_accounting,
+			toggle_provisional_accounting_setting,
+		)
+		from erpnext.controllers.sales_and_purchase_return import make_return_doc
+
+		setup_provisional_accounting()
+		self.addCleanup(toggle_provisional_accounting_setting)
+		receipt = make_purchase_receipt(item_code="_Test Non Stock Item", qty=10, rate=100, do_not_save=1)
+		receipt.items[0].update({"uom": "Box", "conversion_factor": 10})
+		receipt.submit()
+
+		# 10 Nos is one of the 10 boxes
+		receipt_return = make_return_doc("Purchase Receipt", receipt.name)
+		receipt_return.items[0].update(
+			{"qty": -10, "received_qty": -10, "uom": "Nos", "conversion_factor": 1, "rate": 10}
+		)
+		receipt_return.submit()
+
+		self.assertEqual(self.get_provisional_balance(receipt_return.name), 100)
+
 	def test_invoice_after_a_zero_value_debit_note_clears_the_provision(self):
 		from erpnext.accounts.doctype.purchase_invoice.test_purchase_invoice import (
 			setup_provisional_accounting,
