@@ -340,6 +340,7 @@ def make_sl_entries(
 	                        stock)
 	"""
 	from erpnext.controllers.stock_controller import future_sle_exists, invalidate_future_sle_cache
+	from erpnext.stock.bulk_ledger_posting import can_insert_in_bulk, insert_ledger_entries_in_bulk
 
 	if sl_entries:
 		validate_stock_frozen_by_closing_entry(sl_entries)
@@ -353,7 +354,12 @@ def make_sl_entries(
 
 		args = get_args_for_future_sle(sl_entries[0])
 		invalidate_future_sle_cache(args.voucher_type, args.voucher_no)
-		future_sle_exists(args, sl_entries)
+		has_future_entries = future_sle_exists(args, sl_entries)
+
+		if can_insert_in_bulk(sl_entries, cancelled, via_landed_cost_voucher, has_future_entries):
+			insert_ledger_entries_in_bulk(sl_entries, allow_negative_stock, defer_dimension_checks)
+			invalidate_future_sle_cache(args.voucher_type, args.voucher_no)
+			return
 
 		sle_docs = []
 		for sle in sl_entries:

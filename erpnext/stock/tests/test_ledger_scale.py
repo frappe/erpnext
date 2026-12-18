@@ -520,6 +520,98 @@ class TestLedgerScale(ERPNextTestSuite, StockTestMixin):
 
 		self.assertLess(bin_lock, parent_update)
 
+	def post_voucher(self, purpose, rows, **kwargs):
+		entry = make_stock_entry(
+			item_code=rows[0][0], qty=rows[0][1], rate=rows[0][2], purpose=purpose, do_not_save=True, **kwargs
+		)
+		entry.items = entry.items[:1]
+		for item_code, qty, rate in rows[1:]:
+			entry.append(
+				"items", {**entry.items[0].as_dict(), "name": None, "item_code": item_code, "qty": qty}
+			)
+			entry.items[-1].update({"basic_rate": rate, "transfer_qty": qty})
+		entry.insert()
+		with patch.object(frappe.db, "sql", wraps=frappe.db.sql) as queries:
+			entry.submit()
+		return entry, queries
+
+	def post_receipt_and_issue(self):
+		fifo = make_item(properties={"valuation_method": "FIFO"}).name
+		average = make_item(properties={"valuation_method": "Moving Average"}).name
+		queries = self.post_voucher(
+			"Material Receipt",
+			[(fifo, 7, 10.33), (average, 3, 11.11), (fifo, 5, 13.7)],
+			to_warehouse=WAREHOUSE,
+		)[1]
+		self.post_voucher(
+			"Material Issue", [(fifo, 9, 0), (average, 2, 0), (average, 1, 0)], from_warehouse=WAREHOUSE
+		)
+		ledger = frappe.get_all(
+			"Stock Ledger Entry",
+			filters={"item_code": ("in", [fifo, average])},
+			fields=[
+				"actual_qty",
+				"incoming_rate",
+				"outgoing_rate",
+				"valuation_rate",
+				"qty_after_transaction",
+				"stock_value",
+				"stock_value_difference",
+				"stock_queue",
+			],
+			order_by="posting_datetime, creation",
+		)
+		bins = frappe.get_all(
+			"Bin",
+			filters={"item_code": ("in", [fifo, average])},
+			fields=["actual_qty", "stock_value", "valuation_rate", "projected_qty"],
+			order_by="actual_qty",
+		)
+		return ledger, bins, queries
+
+	def test_bulk_posting_matches_the_row_by_row_ledger(self):
+		row_by_row = self.post_receipt_and_issue()
+
+		with self.change_settings("Stock Settings", {"insert_ledger_entries_in_bulk": 1}):
+			bulk = self.post_receipt_and_issue()
+
+		self.assertEqual(bulk[0], row_by_row[0])
+		self.assertEqual(bulk[1], row_by_row[1])
+
+	def test_bulk_posting_inserts_a_voucher_in_one_statement(self):
+		with self.change_settings("Stock Settings", {"insert_ledger_entries_in_bulk": 1}):
+			queries = self.post_receipt_and_issue()[2]
+
+		self.assertEqual(len(get_ledger_queries(queries, "INSERT INTO `tabStock Ledger Entry`")), 1)
+		self.assertEqual(len(get_ledger_queries(queries, "UPDATE `tabBin` SET")), 2)
+
+	def test_bulk_posting_still_blocks_negative_stock(self):
+		item = make_item().name
+		self.post_voucher("Material Receipt", [(item, 2, 10)], to_warehouse=WAREHOUSE)
+
+		with self.change_settings("Stock Settings", {"insert_ledger_entries_in_bulk": 1}):
+			self.assertRaises(
+				frappe.ValidationError,
+				self.post_voucher,
+				"Material Issue",
+				[(item, 1, 0), (item, 2, 0)],
+				from_warehouse=WAREHOUSE,
+			)
+
+	def test_back_dated_voucher_posts_row_by_row_with_bulk_posting_on(self):
+		item = make_item().name
+		self.post_voucher("Material Receipt", [(item, 5, 10)], to_warehouse=WAREHOUSE)
+
+		with self.change_settings("Stock Settings", {"insert_ledger_entries_in_bulk": 1}):
+			queries = self.post_voucher(
+				"Material Receipt",
+				[(item, 1, 10), (item, 2, 10)],
+				to_warehouse=WAREHOUSE,
+				posting_date=add_days(today(), -2),
+			)[1]
+
+		self.assertEqual(len(get_ledger_queries(queries, "INSERT INTO `tabStock Ledger Entry`")), 2)
+
 
 def hold_walk_lock(site, sites_path, key, locked, release):
 	frappe.init(site, sites_path=sites_path)

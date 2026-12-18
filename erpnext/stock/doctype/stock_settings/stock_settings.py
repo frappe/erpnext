@@ -54,6 +54,7 @@ class StockSettings(Document):
 		do_not_use_batchwise_valuation: DF.Check
 		enable_serial_and_batch_no_for_item: DF.Check
 		enable_stock_reservation: DF.Check
+		insert_ledger_entries_in_bulk: DF.Check
 		item_group: DF.Link | None
 		item_naming_by: DF.Literal["Item Code", "Naming Series"]
 		mr_qty_allowance: DF.Float
