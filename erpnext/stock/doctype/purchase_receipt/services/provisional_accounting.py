@@ -42,6 +42,8 @@ class ProvisionalAccountingService:
 		# Net of taxes: the Purchase Invoice books the expense without the taxes
 		# included in the rate, which go to their own tax accounts
 		amount = item.base_net_amount
+		if doc.doctype == "Purchase Receipt" and doc.get("is_return") and item.get("purchase_receipt_item"):
+			amount = get_returned_provision(item, provisional_account, amount)
 
 		if reverse:
 			multiplication_factor = -1
@@ -80,6 +82,18 @@ class ProvisionalAccountingService:
 			item=item,
 			posting_date=posting_date,
 		)
+
+
+def get_returned_provision(item, provisional_account, amount) -> float:
+	"""Share of the provision the original receipt row booked, which predates net booking on older receipts"""
+	qty = flt(frappe.db.get_value("Purchase Receipt Item", item.purchase_receipt_item, "qty"))
+	booked = get_row_provisional_balances(
+		"Purchase Receipt", [item.purchase_receipt_item], {provisional_account}
+	).get(item.purchase_receipt_item)
+	if not qty or booked is None:
+		return amount
+
+	return flt(flt(booked) * flt(item.qty) / qty, item.precision("base_net_amount"))
 
 
 def get_order_billing_provisional_reversals(invoice) -> dict:
