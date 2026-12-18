@@ -19,6 +19,7 @@ class OverduePayment(Document):
 		due_date: DF.Date | None
 		dunning_level: DF.Int
 		interest: DF.Currency
+		interest_from: DF.Date | None
 		invoice_portion: DF.Percent
 		mode_of_payment: DF.Link | None
 		outstanding: DF.Currency
