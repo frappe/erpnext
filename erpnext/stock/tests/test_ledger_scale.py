@@ -487,6 +487,39 @@ class TestLedgerScale(ERPNextTestSuite, StockTestMixin):
 			release.set()
 			thread.join()
 
+	def get_bin_lock_position(self, doc):
+		with patch.object(frappe.db, "sql", wraps=frappe.db.sql) as queries:
+			doc.submit()
+
+		texts = get_query_texts(queries)
+		bin_lock = next(i for i, q in enumerate(texts) if "FROM `tabBin`" in q and "FOR UPDATE" in q)
+		parent_update = next(i for i, q in enumerate(texts) if q.startswith(f"UPDATE `tab{doc.doctype}` SET"))
+		return bin_lock, parent_update
+
+	def test_plain_delivery_note_locks_bins_after_validate(self):
+		from erpnext.stock.doctype.delivery_note.test_delivery_note import create_delivery_note
+
+		item = make_item().name
+		make_stock_entry(item_code=item, target=WAREHOUSE, qty=5, rate=10)
+		note = create_delivery_note(item_code=item, warehouse=WAREHOUSE, qty=1, rate=50, do_not_submit=True)
+
+		bin_lock, parent_update = self.get_bin_lock_position(note)
+
+		self.assertGreater(bin_lock, parent_update)
+
+	def test_batch_delivery_note_locks_bins_before_validate(self):
+		from erpnext.stock.doctype.delivery_note.test_delivery_note import create_delivery_note
+
+		item = make_item(
+			properties={"has_batch_no": 1, "create_new_batch": 1, "batch_number_series": "LSB-.#####"}
+		).name
+		make_stock_entry(item_code=item, target=WAREHOUSE, qty=5, rate=10)
+		note = create_delivery_note(item_code=item, warehouse=WAREHOUSE, qty=1, rate=50, do_not_submit=True)
+
+		bin_lock, parent_update = self.get_bin_lock_position(note)
+
+		self.assertLess(bin_lock, parent_update)
+
 
 def hold_walk_lock(site, sites_path, key, locked, release):
 	frappe.init(site, sites_path=sites_path)
