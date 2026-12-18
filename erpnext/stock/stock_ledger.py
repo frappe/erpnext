@@ -3534,7 +3534,9 @@ class FutureQtyShift:
 		balance_setting_bundles = self.get_balance_setting_bundles(page)
 		for row in page:
 			is_later = self.is_later(row)
-			if self.is_reco_candidate(row, is_later) and self.is_balance_setting(row, balance_setting_bundles):
+			if self.is_reco_candidate(row, is_later) and self.is_balance_setting(
+				row, balance_setting_bundles
+			):
 				return names, True
 
 			if is_later:
@@ -3575,7 +3577,9 @@ class FutureQtyShift:
 		bundles = [
 			row.serial_and_batch_bundle
 			for row in page
-			if row.voucher_type == "Stock Reconciliation" and row.serial_and_batch_bundle and is_batch_reco(row)
+			if row.voucher_type == "Stock Reconciliation"
+			and row.serial_and_batch_bundle
+			and is_batch_reco(row)
 		]
 		if not bundles or not self.get_batches():
 			return set()
