@@ -505,6 +505,7 @@ class PaymentEntry(AccountsController):
 		if self.payment_type == "Internal Transfer":
 			return
 
+		self.validate_payment_request_reference()
 		self.validate_allocated_amount_as_per_payment_request()
 
 		if self.party_type in ("Customer", "Supplier"):
@@ -523,6 +524,75 @@ class PaymentEntry(AccountsController):
 			# Check for negative outstanding invoices as well
 			if allocated_amount < 0 and allocated_amount < outstanding_amount:
 				frappe.throw(fail_message.format(d.idx))
+
+	def validate_payment_request_reference(self):
+		"""A row's Payment Request must belong to the row's document (or the order it was advanced against)."""
+		payment_requests = {ref.payment_request for ref in self.references if ref.payment_request}
+		if not payment_requests:
+			return
+
+		pr_references = {
+			pr.name: (pr.reference_doctype, pr.reference_name)
+			for pr in frappe.get_all(
+				"Payment Request",
+				filters={"name": ("in", list(payment_requests))},
+				fields=["name", "reference_doctype", "reference_name"],
+			)
+		}
+
+		amended_rows = self.get_amended_payment_request_rows(payment_requests)
+
+		for ref in self.references:
+			if not ref.payment_request:
+				continue
+
+			request_reference = pr_references.get(ref.payment_request)
+			if request_reference != (
+				ref.reference_doctype,
+				ref.reference_name,
+			) and not self.is_reconciled_advance_row(ref, request_reference, amended_rows):
+				frappe.throw(
+					_("Row #{0}: Payment Request {1} does not belong to {2} {3}").format(
+						ref.idx,
+						get_link_to_form("Payment Request", ref.payment_request),
+						_(ref.reference_doctype),
+						frappe.bold(ref.reference_name),
+					),
+					title=_("Invalid Payment Request"),
+				)
+
+	def get_amended_payment_request_rows(self, payment_requests):
+		if not self.amended_from:
+			return []
+
+		return frappe.get_all(
+			"Payment Entry Reference",
+			filters={
+				"parent": self.amended_from,
+				"parenttype": "Payment Entry",
+				"payment_request": ("in", list(payment_requests)),
+			},
+			fields=[
+				"payment_request",
+				"reference_doctype",
+				"reference_name",
+				"advance_voucher_type",
+				"advance_voucher_no",
+			],
+		)
+
+	def is_reconciled_advance_row(self, ref, request_reference, amended_rows):
+		"""The advance voucher counts only if the amended payment held the request on this reconciled row."""
+		advance = (ref.advance_voucher_type, ref.advance_voucher_no)
+		if not all(advance) or request_reference != advance:
+			return False
+
+		return any(
+			row.payment_request == ref.payment_request
+			and (row.reference_doctype, row.reference_name) == (ref.reference_doctype, ref.reference_name)
+			and (row.advance_voucher_type, row.advance_voucher_no) == advance
+			for row in amended_rows
+		)
 
 	def validate_allocated_amount_as_per_payment_request(self):
 		"""
