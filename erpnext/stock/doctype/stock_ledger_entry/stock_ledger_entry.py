@@ -19,6 +19,7 @@ from erpnext.stock.doctype.serial_no.serial_no import get_serial_nos as get_pars
 from erpnext.stock.serial_batch_bundle import SerialBatchBundle, get_serial_nos
 from erpnext.stock.serial_batch_bundle.availability.serial_nos import get_legacy_serial_no_condition
 from erpnext.stock.serial_batch_identity import SerialBatchIdentity
+from erpnext.stock.utils import get_float_precision
 from erpnext.stock.valuation_adjustment import validate_no_later_adjustment_entry
 
 
@@ -117,7 +118,7 @@ class StockLedgerEntry(Document):
 		if not dimensions:
 			return
 
-		flt_precision = cint(frappe.db.get_default("float_precision")) or 2
+		flt_precision = get_float_precision()
 		available_qty = self.get_available_qty_after_prev_transaction(dimensions)
 
 		diff = flt(available_qty + flt(self.actual_qty), flt_precision)  # qty after current transaction
@@ -135,7 +136,7 @@ class StockLedgerEntry(Document):
 		if not dimensions:
 			return
 
-		flt_precision = cint(frappe.db.get_default("float_precision")) or 2
+		flt_precision = get_float_precision()
 		balance = flt(self.get_available_qty_after_prev_transaction(dimensions), flt_precision)
 		self.validate_future_inventory_dimension_balance(balance, dimensions, flt_precision)
 

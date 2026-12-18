@@ -924,3 +924,7 @@ def get_default_stock_uom() -> str | None:
 
 def get_stock_value_precision() -> int:
 	return get_field_precision(frappe.get_meta("Stock Ledger Entry").get_field("stock_value"))
+
+
+def get_float_precision() -> int:
+	return cint(frappe.db.get_default("float_precision")) or 3

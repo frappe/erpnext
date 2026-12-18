@@ -50,3 +50,27 @@ class TestLedgerScale(ERPNextTestSuite, StockTestMixin):
 		(query,) = [query for query in get_ledger_queries(queries) if "FOR UPDATE" in query]
 		self.assertNotIn("COUNT(", query.upper())
 		self.assertIn("LIMIT 1 FOR UPDATE", query)
+
+	def test_engine_and_audit_share_the_float_precision_fallback(self):
+		from erpnext.stock.stock_ledger import is_negative_with_precision, update_entries_after
+		from erpnext.stock.stock_ledger_audit import StockLedgerAudit
+
+		get_default = frappe.db.get_default
+		with (
+			patch.object(
+				frappe.db,
+				"get_default",
+				side_effect=lambda key, *args, **kwargs: None
+				if key == "float_precision"
+				else get_default(key, *args, **kwargs),
+			),
+			patch.object(frappe.db, "get_single_value", return_value=None),
+		):
+			engine = frappe._dict()
+			update_entries_after.set_precision(engine)
+			audit = StockLedgerAudit("_Test Company", today())
+			shortfall_below_engine_precision = is_negative_with_precision([{"qty_after_transaction": -0.004}])
+
+		self.assertEqual(engine.flt_precision, audit.float_precision)
+		self.assertEqual(engine.flt_precision, 3)
+		self.assertTrue(shortfall_below_engine_precision)
