@@ -193,10 +193,7 @@ def get_billed_amount_against_pr(pr_items: list) -> dict:
 		.where(
 			(purchase_invoice_item.pr_detail.isin(pr_items))
 			& (purchase_invoice.docstatus == 1)
-			& (
-				(purchase_invoice.is_return == 0)
-				| (purchase_invoice.update_billed_amount_in_purchase_receipt == 1)
-			)
+			& updates_receipt_billing(purchase_invoice)
 		)
 		.groupby(purchase_invoice_item.pr_detail)
 	).run(as_dict=1)
@@ -226,10 +223,7 @@ def get_billed_amount_against_po(po_items: list) -> dict:
 			& (purchase_invoice.docstatus == 1)
 			& (purchase_invoice_item.pr_detail.isnull())
 			& (purchase_invoice.update_stock == 0)
-			& (
-				(purchase_invoice.is_return == 0)
-				| (purchase_invoice.update_billed_amount_in_purchase_receipt == 1)
-			)
+			& updates_receipt_billing(purchase_invoice)
 		)
 		.groupby(purchase_invoice_item.po_detail)
 	).run(as_dict=1)
@@ -465,10 +459,7 @@ def get_po_invoices(po_details: list) -> dict:
 			& ((purchase_invoice_item.pr_detail.isnull()) | (purchase_invoice_item.pr_detail == ""))
 			& (purchase_invoice.docstatus == 1)
 			& (purchase_invoice.update_stock == 0)
-			& (
-				(purchase_invoice.is_return == 0)
-				| (purchase_invoice.update_billed_amount_in_purchase_receipt == 1)
-			)
+			& updates_receipt_billing(purchase_invoice)
 		)
 		.orderby(CombineDatetime(purchase_invoice.posting_date, purchase_invoice.posting_time))
 		.orderby(purchase_invoice.name)
@@ -586,9 +577,7 @@ def get_billed_qty_amount_against_purchase_receipt(pr_names: list) -> dict:
 			fn.Sum(Case().when(is_debit_note, -table.qty).else_(0)).as_("debit_note_qty"),
 		)
 		.where(
-			(table.pr_detail.isin(pr_names))
-			& (table.docstatus == 1)
-			& ((parent_table.is_return == 0) | (parent_table.update_billed_amount_in_purchase_receipt == 1))
+			(table.pr_detail.isin(pr_names)) & (table.docstatus == 1) & updates_receipt_billing(parent_table)
 		)
 		.groupby(table.pr_detail)
 	)
@@ -608,6 +597,11 @@ def get_billed_qty_amount_against_purchase_receipt(pr_names: list) -> dict:
 				billed["qty"] = 0
 
 	return billed_qty_amt
+
+
+def updates_receipt_billing(invoice):
+	"""Invoices that count as billing of a receipt: debit notes count only with Update Billed Amount in Purchase Receipt."""
+	return (invoice.is_return == 0) | (invoice.update_billed_amount_in_purchase_receipt == 1)
 
 
 def is_invoice_debit_note(invoice, invoice_item):
