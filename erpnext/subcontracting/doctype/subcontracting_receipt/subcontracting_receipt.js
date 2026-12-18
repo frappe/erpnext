@@ -82,6 +82,15 @@ frappe.ui.form.on("Subcontracting Receipt", {
 			}
 		}
 
+		// mapped on draft; after submit, only the raw materials left unmapped can be mapped
+		if (frm.doc.docstatus < 2 && !frm.is_new() && !frm.doc.is_return) {
+			frm.add_custom_button(
+				__("Map Raw Materials to Finished Goods"),
+				() => erpnext.stock.map_raw_materials_to_finished_goods(frm),
+				__("Actions")
+			);
+		}
+
 		if (!frm.doc.is_return && frm.doc.docstatus === 1 && frm.doc.per_returned < 100) {
 			frm.add_custom_button(
 				__("Subcontract Return"),

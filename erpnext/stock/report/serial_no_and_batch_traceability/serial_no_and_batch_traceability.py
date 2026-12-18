@@ -610,8 +610,14 @@ class ReportData:
 		]
 		for material in materials:
 			row = rows[material.receipt_row]
+			# a secondary item comes from every supplied item of its row, whichever finished good it maps to
+			if row.is_secondary:
+				material.fg_serial_no = material.fg_batch_no = None
+
 			material.fg_completed_qty = row.received_qty
-			material.qty = get_material_qty(material, flt(sabb_data.qty) * row.made_qty / made_qty)
+			material.qty = get_material_qty(
+				material, flt(sabb_data.qty) * row.made_qty / made_qty, row.made_qty
+			)
 			material.is_estimated = is_part or (row.makes_other_goods and not is_mapped(material))
 
 		return materials
@@ -625,7 +631,9 @@ class ReportData:
 		for entry in entries.get((sabb_data.item_code, value_field, sabb_data[value_field]), ()):
 			# a secondary item comes from the supplied items of its finished good row
 			main_row = entry.reference_name or entry.name
-			row = rows.setdefault(main_row, frappe._dict(made_qty=0, received_qty=0))
+			row = rows.setdefault(
+				main_row, frappe._dict(made_qty=0, received_qty=0, is_secondary=bool(entry.reference_name))
+			)
 			row.made_qty += abs(flt(entry.made_qty))
 			# a receipt row comes once for each of its accepted and rejected entries
 			if entry.name not in counted:
@@ -702,6 +710,8 @@ class ReportData:
 				sabb_entry.qty.as_("quantity"),
 				sabb_entry.posting_datetime,
 				get_ledger_creation(sabb_entry.parent).as_("ledger_creation"),
+				sabb_entry.fg_serial_no,
+				sabb_entry.fg_batch_no,
 			)
 			.where(supplied_item.parent == receipt_name)
 		)
@@ -1044,6 +1054,10 @@ class ReportData:
 		if not goods:
 			self.add_direct_outward_entry(row, batch_details)
 			return
+
+		# a mapped material went into that finished good only, and into the row's secondary items
+		if fg_value := row.fg_serial_no or row.fg_batch_no:
+			goods = [good for good in goods if good.main_row or fg_value in (good.serial_no, good.batch_no)]
 
 		new_goods, keys = [], set()
 		for good in goods:
