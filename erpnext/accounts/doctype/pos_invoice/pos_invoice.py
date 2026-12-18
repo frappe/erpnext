@@ -468,7 +468,17 @@ class POSInvoice(SalesInvoice):
 		)
 		items, taxes, payments = [], [], []
 		for d in self.items:
-			si_item = map_child_doc(d, return_sales_invoice, {"doctype": "Sales Invoice Item"})
+			si_item = map_child_doc(
+				d,
+				return_sales_invoice,
+				# no_copy fields: the return reverses the order rows the sale delivered
+				{
+					"doctype": "Sales Invoice Item",
+					"field_map": {"sales_order": "sales_order", "so_detail": "so_detail"},
+				},
+			)
+			if not si_item.so_detail:
+				si_item.sales_order = None
 			si_item.pos_invoice = self.name
 			si_item.pos_invoice_item = d.name
 			si_item.sales_invoice_item = get_sales_invoice_item_from_consolidated_invoice(

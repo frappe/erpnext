@@ -216,26 +216,26 @@ class POSInvoiceMergeLog(Document):
 
 	def process_merging_into_credit_notes(self, data):
 		credit_notes = {}
-		for key, value in data.items():
-			if not value:
-				continue
+		for key, returns in data.items():
+			# a credit note applies one billed amount flag to all its rows, so keep each choice apart
+			for flag in sorted({cint(d.update_billed_amount_in_sales_order) for d in returns}):
+				value = [d for d in returns if cint(d.update_billed_amount_in_sales_order) == flag]
+				credit_note = self.get_new_sales_invoice()
+				credit_note.is_return = 1
 
-			credit_note = self.get_new_sales_invoice()
-			credit_note.is_return = 1
+				credit_note = self.merge_pos_invoice_into(credit_note, value)
+				credit_note.return_against = key
 
-			credit_note = self.merge_pos_invoice_into(credit_note, value)
-			credit_note.return_against = key
+				credit_note.is_consolidated = 1
+				credit_note.flags.is_consolidated = True
+				credit_note.set_posting_time = 1
+				# TODO: return could be against multiple sales invoice which could also have been consolidated?
+				# credit_note.return_against = self.consolidated_invoice
+				credit_note.save()
+				credit_note.submit()
 
-			credit_note.is_consolidated = 1
-			credit_note.flags.is_consolidated = True
-			credit_note.set_posting_time = 1
-			# TODO: return could be against multiple sales invoice which could also have been consolidated?
-			# credit_note.return_against = self.consolidated_invoice
-			credit_note.save()
-			credit_note.submit()
-
-			self.consolidated_credit_note = credit_note.name
-			credit_notes[credit_note.name] = [d.name for d in value]
+				self.consolidated_credit_note = credit_note.name
+				credit_notes[credit_note.name] = [d.name for d in value]
 
 		return credit_notes
 
