@@ -258,11 +258,42 @@ class POSInvoice(SalesInvoice):
 		if not any(d.so_detail for d in self.items):
 			return
 
+		self.validate_sales_order_rows()
 		self.check_prev_docstatus()
 		self.check_sales_order_on_hold_or_close("sales_order")
 		self.validate_with_previous_doc()
+		if cint(self.update_stock):
+			self.validate_against_stock_reservation_entries()
 		if self.docstatus == 1 and not self.is_return:
 			self.validate_sales_order_limits()
+
+	def validate_sales_order_rows(self):
+		rows = [d for d in self.items if d.so_detail]
+		order_rows = {
+			d.name: d
+			for d in frappe.get_all(
+				"Sales Order Item",
+				filters={"name": ["in", list({d.so_detail for d in rows})]},
+				fields=["name", "parent", "closed"],
+			)
+		}
+		for d in rows:
+			order_row = order_rows.get(d.so_detail)
+			if not order_row or order_row.parent != d.sales_order:
+				frappe.throw(
+					_("Row #{0}: Sales Order Item {1} does not belong to Sales Order {2}.").format(
+						d.idx, bold(d.so_detail), bold(d.sales_order)
+					),
+					title=_("Invalid Sales Order Reference"),
+				)
+			# returns are allowed against a closed row, as on the Sales Invoice
+			if order_row.closed and self.docstatus == 1 and not self.is_return:
+				frappe.throw(
+					_("Row #{0}: Item {1} is closed in Sales Order {2}.").format(
+						d.idx, bold(d.item_code), bold(d.sales_order)
+					),
+					title=_("Closed Sales Order Item"),
+				)
 
 	def validate_sales_order_limits(self):
 		so_details = list({d.so_detail for d in self.items if d.so_detail})
@@ -317,7 +348,14 @@ class POSInvoice(SalesInvoice):
 			frappe.qb.from_(pos_item)
 			.join(pos_inv)
 			.on(pos_inv.name == pos_item.parent)
-			.select(pos_item.so_detail, pos_item.qty, pos_item.net_amount, pos_inv.is_return)
+			.select(
+				pos_item.so_detail,
+				pos_item.qty,
+				pos_item.net_amount,
+				pos_inv.is_return,
+				pos_inv.update_stock,
+				pos_inv.update_billed_amount_in_sales_order,
+			)
 			.where(
 				(pos_item.so_detail.isin(so_details))
 				& (pos_inv.docstatus == 1)
@@ -328,9 +366,10 @@ class POSInvoice(SalesInvoice):
 
 		totals = defaultdict(lambda: frappe._dict(qty=0.0, amount=0.0))
 		for row in rows:
-			totals[row.so_detail].qty += flt(row.qty)
-			# returns do not lower the order's billed amount
-			if not row.is_return:
+			if cint(row.update_stock):
+				totals[row.so_detail].qty += flt(row.qty)
+			# a return lowers the order's billed amount only when it is set to
+			if not row.is_return or cint(row.update_billed_amount_in_sales_order):
 				totals[row.so_detail].amount += flt(row.net_amount)
 
 		return totals
