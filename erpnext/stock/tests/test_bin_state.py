@@ -15,7 +15,11 @@ from erpnext.tests.utils import ERPNextTestSuite, get_query_texts
 
 WAREHOUSE = "_Test Warehouse - _TC"
 OTHER_WAREHOUSE = "_Test Warehouse 1 - _TC"
-BIN_STATE_ON = {"bin_state_filled_on": now_datetime(), "use_bin_state_for_posting": 1}
+BIN_STATE_ON = {
+	"bin_state_filled_on": now_datetime(),
+	"use_bin_state_for_posting": 1,
+	"compare_bin_state_with_ledger": 0,
+}
 QUEUE_ON = {"use_bin_repost_queue": 1, "repost_quiet_period_minutes": 0}
 PREVIOUS_ENTRY_QUERY = "ORDER BY `posting_datetime` DESC,`creation` DESC LIMIT 1 FOR UPDATE"
 
@@ -319,6 +323,11 @@ class TestBinState(ERPNextTestSuite):
 			make_purchase_receipt(**receipt, posting_date=add_days(today(), -1))
 
 		self.assertEqual(log_error.call_args.kwargs["title"], "Bin state mismatch")
+
+	def test_shadow_compare_reads_a_null_queue(self):
+		from erpnext.stock.bin_state import get_comparable_state
+
+		self.assertEqual(get_comparable_state({"stock_queue": "null"}), get_comparable_state({}))
 
 	def test_fill_job_fills_unfilled_bins_and_resumes(self):
 		from erpnext.stock import bin_state

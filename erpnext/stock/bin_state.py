@@ -153,7 +153,7 @@ def log_mismatch(args, from_bin, from_ledger):
 def get_comparable_state(entry):
 	stock_queue = entry.get("stock_queue") or "[]"
 	if isinstance(stock_queue, str):
-		stock_queue = json.loads(stock_queue)
+		stock_queue = json.loads(stock_queue) or []
 
 	return [
 		flt(entry.get("qty_after_transaction"), STATE_PRECISION),
@@ -187,7 +187,7 @@ def get_back_dated_state(state, entry, valuation_method):
 
 
 def get_back_dated_queue(state, entry, valuation_method):
-	stock_queue = json.loads(state.stock_queue or "[]")
+	stock_queue = json.loads(state.stock_queue or "[]") or []
 	if valuation_method not in QUEUE_VALUATIONS or not state.stock_queue or not flt(entry.actual_qty):
 		return stock_queue
 
