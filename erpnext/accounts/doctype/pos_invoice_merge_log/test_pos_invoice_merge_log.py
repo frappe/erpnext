@@ -370,14 +370,15 @@ class TestPOSInvoiceMergeLog(ERPNextTestSuite):
 		pos_inv = self.make_linked_pos_invoice(so, qty=1, do_not_save=True).insert()
 		self.assertRaises(OverAllowanceError, pos_inv.submit)
 
-		# a pending return set to update the billed amount frees what it returns
+		# a pending return frees nothing until its closing posts it
 		so = self.make_sales_order_with_stock()
 		sale = self.make_linked_pos_invoice(so, qty=2)
 		pos_return = make_sales_return(sale.name)
 		pos_return.update_billed_amount_in_sales_order = 1
 		pos_return.paid_amount = pos_return.payments[0].amount = -600
 		pos_return.submit()
-		self.make_linked_pos_invoice(so, qty=2)
+		pos_inv = self.make_linked_pos_invoice(so, qty=2, do_not_save=True).insert()
+		self.assertRaises(OverAllowanceError, pos_inv.submit)
 
 	def test_customer_group_merge_refuses_another_customers_sales_order(self):
 		so = self.make_sales_order_with_stock()
