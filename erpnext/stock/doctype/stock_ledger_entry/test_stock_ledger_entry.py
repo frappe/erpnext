@@ -6,6 +6,7 @@ from unittest.mock import patch
 from uuid import uuid4
 
 import frappe
+from frappe.model.naming import is_autoincremented
 from frappe.query_builder.functions import CombineDatetime
 from frappe.utils import add_days, add_to_date, flt, today
 
@@ -82,8 +83,10 @@ class TestStockLedgerEntry(ERPNextTestSuite, StockTestMixin):
 			{"doctype": "Serial No", "serial_no": serial, "item_code": item, "company": company_b}
 		).insert(ignore_permissions=True)
 
+		text_key = not is_autoincremented("Stock Ledger Entry")
+
 		def mk_sle(name, rate):
-			if frappe.db.exists("Stock Ledger Entry", name):
+			if text_key and frappe.db.exists("Stock Ledger Entry", name):
 				frappe.delete_doc("Stock Ledger Entry", name, force=1)
 			doc = frappe.get_doc(
 				{
@@ -101,7 +104,7 @@ class TestStockLedgerEntry(ERPNextTestSuite, StockTestMixin):
 					"voucher_no": "TEST-TIE",
 				}
 			)
-			doc.name = name
+			doc.name = name if text_key else frappe.db.get_next_sequence_val("Stock Ledger Entry")
 			doc.flags.name_set = True
 			doc.db_insert()
 
