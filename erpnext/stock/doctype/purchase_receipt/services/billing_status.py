@@ -178,17 +178,26 @@ def get_purchase_receipts_against_po_details(po_details: list) -> list[dict]:
 
 
 def get_billed_amount_against_pr(pr_items: list) -> dict:
-	# Get billed amount directly against Purchase Receipt
-
+	"""Billed amount directly against Purchase Receipt; debit notes that do not update the receipt are left out."""
 	if not pr_items:
 		return {}
 
+	purchase_invoice = frappe.qb.DocType("Purchase Invoice")
 	purchase_invoice_item = frappe.qb.DocType("Purchase Invoice Item")
 
 	query = (
 		frappe.qb.from_(purchase_invoice_item)
+		.inner_join(purchase_invoice)
+		.on(purchase_invoice_item.parent == purchase_invoice.name)
 		.select(fn.Sum(purchase_invoice_item.amount).as_("billed_amt"), purchase_invoice_item.pr_detail)
-		.where((purchase_invoice_item.pr_detail.isin(pr_items)) & (purchase_invoice_item.docstatus == 1))
+		.where(
+			(purchase_invoice_item.pr_detail.isin(pr_items))
+			& (purchase_invoice.docstatus == 1)
+			& (
+				(purchase_invoice.is_return == 0)
+				| (purchase_invoice.update_billed_amount_in_purchase_receipt == 1)
+			)
+		)
 		.groupby(purchase_invoice_item.pr_detail)
 	).run(as_dict=1)
 
@@ -196,7 +205,7 @@ def get_billed_amount_against_pr(pr_items: list) -> dict:
 
 
 def get_billed_amount_against_po(po_items: list) -> dict:
-	# Get billed amount directly against Purchase Order
+	"""Billed amount directly against Purchase Order; debit notes that do not update the receipt are left out."""
 	if not po_items:
 		return {}
 
@@ -217,6 +226,10 @@ def get_billed_amount_against_po(po_items: list) -> dict:
 			& (purchase_invoice.docstatus == 1)
 			& (purchase_invoice_item.pr_detail.isnull())
 			& (purchase_invoice.update_stock == 0)
+			& (
+				(purchase_invoice.is_return == 0)
+				| (purchase_invoice.update_billed_amount_in_purchase_receipt == 1)
+			)
 		)
 		.groupby(purchase_invoice_item.po_detail)
 	).run(as_dict=1)
