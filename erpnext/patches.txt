@@ -607,3 +607,4 @@ erpnext.patches.v17_0.clear_other_side_bank_account_from_payment_requests
 erpnext.patches.v17_0.show_how_to_pay_in_old_payment_request_messages
 erpnext.patches.v17_0.clear_standard_print_format_in_payment_requests
 erpnext.patches.v17_0.set_payment_order_status
+erpnext.patches.v17_0.drop_to_rename_index_from_ledgers
