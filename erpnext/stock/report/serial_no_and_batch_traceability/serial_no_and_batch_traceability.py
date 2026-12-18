@@ -466,20 +466,34 @@ class ReportData:
 		if not made_qty:
 			return []
 
-		materials = self.get_supplied_material_rows(sabb_data.reference_name, list(rows))
-		for material in materials:
-			row = rows[material.receipt_row]
+		materials = {}
+		for material in self.get_supplied_material_rows(sabb_data.reference_name, list(rows)):
 			# a secondary item comes from every supplied item of its row, whichever finished good it maps to
-			if row.is_secondary:
+			if rows[material.receipt_row].is_secondary:
 				material.fg_serial_no = material.fg_batch_no = None
 
+			# parts of a batch split between finished goods, which a secondary item takes together
+			key = (
+				material.name,
+				material.serial_no,
+				material.batch_no,
+				material.fg_serial_no,
+				material.fg_batch_no,
+			)
+			if key in materials:
+				materials[key].quantity = flt(materials[key].quantity) + flt(material.quantity)
+			else:
+				materials[key] = material
+
+		for material in materials.values():
+			row = rows[material.receipt_row]
 			material.fg_completed_qty = row.received_qty
 			material.qty = get_material_qty(
 				material, flt(sabb_data.qty) * row.made_qty / made_qty, row.made_qty
 			)
 			material.is_estimated = row.makes_other_goods and not is_mapped(material)
 
-		return materials
+		return list(materials.values())
 
 	def get_receipt_rows(self, sabb_data):
 		"""Received qty of the serial / batch per receipt row, keyed by the row whose supplied items made it."""

@@ -251,7 +251,7 @@ class BundleReturn(BundleValuation):
 			.on((consumed.reference_name == original.name) & (consumed.rm_item_code == returned.rm_item_code))
 			.join(entry)
 			.on(entry.parent == consumed.serial_and_batch_bundle)
-			.select(entry.serial_no, entry.batch_no, entry.incoming_rate)
+			.select(entry.serial_no, entry.batch_no, entry.qty, entry.incoming_rate)
 			.where(
 				(returned.name == self.doc.voucher_detail_no)
 				& (consumed.parent == return_against)
@@ -263,7 +263,8 @@ class BundleReturn(BundleValuation):
 			.orderby(entry.idx)
 		).run(as_dict=True)
 
-		return self.get_valuation_details(bundle_data)
+		# a batch split between finished goods is consumed in parts, each at its own rate
+		return self.get_valuation_details(get_average_batch_rates(bundle_data))
 
 	@staticmethod
 	def get_valuation_details(bundle_data):
@@ -532,3 +533,23 @@ class BundleReturn(BundleValuation):
 			)
 			.groupby(entry.batch_no)
 		).run()
+
+
+def get_average_batch_rates(bundle_data):
+	"""One row per batch at its qty weighted rate; serial no rows as they are."""
+	rows = [row for row in bundle_data if row.serial_no or not row.batch_no]
+	batches = {}
+	for row in bundle_data:
+		if row.serial_no or not row.batch_no:
+			continue
+
+		batch = batches.setdefault(row.batch_no, frappe._dict(batch_no=row.batch_no, qty=0.0, amount=0.0))
+		batch.qty += abs(flt(row.qty))
+		batch.amount += abs(flt(row.qty)) * flt(row.incoming_rate)
+
+	for batch in batches.values():
+		rows.append(
+			frappe._dict(batch_no=batch.batch_no, incoming_rate=batch.amount / batch.qty if batch.qty else 0)
+		)
+
+	return rows

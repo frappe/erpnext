@@ -123,18 +123,38 @@ erpnext.stock.map_raw_materials_to_finished_goods = async (frm) => {
 					},
 				],
 			},
+			{
+				fieldtype: "Button",
+				fieldname: "split_batch",
+				label: __("Split Selected Batch"),
+				description: __("Share a batch between finished goods, before the entry is submitted"),
+				hidden: is_submitted,
+				click: () => split_selected_batch(),
+			},
 		],
 		primary_action_label: __("Save"),
 		primary_action: async (values) => {
-			const mapping = {};
+			const rows_by_entry = {};
 			(values.raw_materials || []).forEach((row) => {
-				mapping[row.entry] = targets[row.fg_value] || null;
+				(rows_by_entry[row.entry] ||= []).push(row);
+			});
+
+			// a split batch sends each part with its quantity
+			const mapping = {};
+			Object.entries(rows_by_entry).forEach(([entry, rows]) => {
+				mapping[entry] =
+					rows.length === 1
+						? targets[rows[0].fg_value] || null
+						: rows.map((row) => ({ target: targets[row.fg_value] || null, qty: row.qty }));
 			});
 
 			await frappe.xcall(`${method}.set_voucher_fg_mapping`, { ...voucher, mapping });
 
 			dialog.hide();
 			frappe.show_alert({ message: __("Mapping saved"), indicator: "green" });
+			if (Object.values(rows_by_entry).some((rows) => rows.length > 1)) {
+				frm.reload_doc();
+			}
 		},
 		secondary_action_label: __("Auto Assign"),
 		secondary_action: () => {
@@ -170,6 +190,33 @@ erpnext.stock.map_raw_materials_to_finished_goods = async (frm) => {
 			grid.refresh();
 		},
 	});
+
+	const split_selected_batch = () => {
+		const grid = dialog.fields_dict.raw_materials.grid;
+		const selected = grid.get_selected_children();
+		if (selected.length !== 1 || !selected[0].batch_no || selected[0].serial_no) {
+			frappe.msgprint(__("Select one batch to split"));
+			return;
+		}
+
+		const row = selected[0];
+		frappe.prompt(
+			{ fieldtype: "Float", fieldname: "qty", label: __("Qty to Split Off"), reqd: 1 },
+			({ qty }) => {
+				if (qty <= 0 || qty >= row.qty) {
+					frappe.msgprint(__("Enter a quantity more than 0 and less than {0}", [row.qty]));
+					return;
+				}
+
+				row.qty -= qty;
+				const { entry, item_code, item_name, batch_no, group } = row;
+				const data = grid.df.data;
+				data.splice(data.indexOf(row) + 1, 0, { entry, item_code, item_name, batch_no, group, qty });
+				grid.refresh();
+			},
+			__("Split Batch")
+		);
+	};
 
 	dialog.show();
 };
