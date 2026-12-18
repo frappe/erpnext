@@ -1362,6 +1362,13 @@ def invalidate_future_sle_cache(voucher_type, voucher_no):
 		frappe.local.future_sle.pop((voucher_type, voucher_no), None)
 
 
+def set_no_future_sle(voucher_type, voucher_no):
+	if not hasattr(frappe.local, "future_sle"):
+		frappe.local.future_sle = {}
+
+	frappe.local.future_sle[(voucher_type, voucher_no)] = frappe._dict()
+
+
 def future_sle_exists(args, sl_entries=None, for_update=False):
 	from erpnext.stock.utils import get_combine_datetime
 

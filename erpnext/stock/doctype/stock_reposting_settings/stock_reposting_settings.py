@@ -16,6 +16,8 @@ class StockRepostingSettings(Document):
 	if TYPE_CHECKING:
 		from frappe.types import DF
 
+		bin_state_filled_on: DF.Datetime | None
+		compare_bin_state_with_ledger: DF.Check
 		do_not_fetch_incoming_rate_from_serial_no: DF.Check
 		enable_parallel_reposting: DF.Check
 		enable_separate_reposting_for_gl: DF.Check
@@ -28,14 +30,27 @@ class StockRepostingSettings(Document):
 		no_of_parallel_reposting: DF.Int
 		notify_reposting_error_to_role: DF.Link | None
 		repost_incorrect_valuation_entries: DF.Check
+		repost_quiet_period_minutes: DF.Int
 		start_time: DF.Time | None
+		use_bin_repost_queue: DF.Check
+		use_bin_state_for_posting: DF.Check
 	# end: auto-generated types
 
 	def validate(self):
 		self.set_minimum_reposting_time_slot()
+		self.validate_bin_state_filled()
 
 	def before_save(self):
 		self.reset_parallel_reposting_settings()
+
+	def validate_bin_state_filled(self):
+		if self.use_bin_state_for_posting and not self.bin_state_filled_on:
+			frappe.throw(
+				_("Fill the Bin state before you turn on {0}.").format(
+					frappe.bold(_("Use Bin State for Posting"))
+				),
+				title=_("Bin State Not Filled"),
+			)
 
 	def reset_parallel_reposting_settings(self):
 		if not self.item_based_reposting and self.enable_parallel_reposting:

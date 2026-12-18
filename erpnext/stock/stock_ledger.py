@@ -338,7 +338,12 @@ def make_sl_entries(
 	        such cases certain validations need to be ignored (like negative
 	                        stock)
 	"""
-	from erpnext.controllers.stock_controller import future_sle_exists, invalidate_future_sle_cache
+	from erpnext.controllers.stock_controller import (
+		future_sle_exists,
+		invalidate_future_sle_cache,
+		set_no_future_sle,
+	)
+	from erpnext.stock.bin_state import BinStatePosting
 	from erpnext.stock.bulk_ledger_posting import can_insert_in_bulk, insert_ledger_entries_in_bulk
 
 	if sl_entries:
@@ -353,12 +358,17 @@ def make_sl_entries(
 
 		args = get_args_for_future_sle(sl_entries[0])
 		invalidate_future_sle_cache(args.voucher_type, args.voucher_no)
-		has_future_entries = future_sle_exists(args, sl_entries)
+		bin_state = BinStatePosting(sl_entries, cancelled, via_landed_cost_voucher)
+		if bin_state.covers_voucher:
+			set_no_future_sle(args.voucher_type, args.voucher_no)
+			has_future_entries = False
+		else:
+			has_future_entries = future_sle_exists(args, sl_entries)
 
 		if can_insert_in_bulk(sl_entries, cancelled, via_landed_cost_voucher, has_future_entries):
-			insert_ledger_entries_in_bulk(sl_entries, allow_negative_stock, defer_dimension_checks)
+			insert_ledger_entries_in_bulk(sl_entries, allow_negative_stock, defer_dimension_checks, bin_state)
 			invalidate_future_sle_cache(args.voucher_type, args.voucher_no)
-			return
+			return bin_state.covers_voucher
 
 		sle_docs = []
 		for sle in sl_entries:
@@ -395,6 +405,10 @@ def make_sl_entries(
 			if is_stock_item:
 				bin_name = get_or_make_bin(args.get("item_code"), args.get("warehouse"))
 				args.reserved_stock = flt(frappe.db.get_value("Bin", bin_name, "reserved_stock"))
+				args.bin_state = bin_state
+				if cancelled:
+					args.cancelled_entry = get_cancelled_entry(sle)
+
 				repost_current_voucher(
 					args, allow_negative_stock, via_landed_cost_voucher, cancelled=cancelled
 				)
@@ -407,6 +421,16 @@ def make_sl_entries(
 		validate_future_dimension_balances(sle_docs, defer=defer_dimension_checks)
 
 		invalidate_future_sle_cache(sl_entries[0].get("voucher_type"), sl_entries[0].get("voucher_no"))
+		return bin_state.covers_voucher
+
+
+def get_cancelled_entry(sle):
+	rate = flt(sle.get("incoming_rate")) if flt(sle.get("actual_qty")) > 0 else flt(sle.get("outgoing_rate"))
+	return frappe._dict(
+		actual_qty=flt(sle.get("actual_qty")),
+		incoming_rate=flt(sle.get("incoming_rate")),
+		stock_value_difference=flt(sle.get("actual_qty")) * rate,
+	)
 
 
 def validate_future_dimension_balances(sle_docs, defer=False):
@@ -451,10 +475,17 @@ def repost_current_voucher(args, allow_negative_stock=False, via_landed_cost_vou
 					"creation": args.get("creation"),
 					"reserved_stock": args.get("reserved_stock"),
 					"cancelled": cancelled,
+					"bin_state": args.get("bin_state"),
+					"cancelled_entry": args.get("cancelled_entry"),
 				},
 				allow_negative_stock=allow_negative_stock,
 				via_landed_cost_voucher=via_landed_cost_voucher,
 			)
+
+		bin_state = args.get("bin_state")
+		if bin_state and bin_state.is_used_for(args.item_code, args.warehouse):
+			validate_negative_qty_in_future_sle(args, allow_negative_stock, negative_sle=[])
+			return
 
 		# update qty in future sle and Validate negative qty
 		# For LCV: update future balances with -ve LCV SLE, which will be balanced by +ve LCV SLE
@@ -1101,7 +1132,10 @@ class update_entries_after:
 		if self.stock_ledgers_to_repost:
 			return
 
-		previous_sle = get_previous_sle_of_current_voucher(args)
+		bin_state = args.get("bin_state")
+		previous_sle = (
+			bin_state.get_previous_entry(args) if bin_state else get_previous_sle_of_current_voucher(args)
+		)
 		if previous_sle:
 			self.prev_sle_dict[(args.get("item_code"), args.get("warehouse"))] = previous_sle
 
@@ -1123,15 +1157,21 @@ class update_entries_after:
 
 		if self.args.get("sle_id"):
 			self.process_sle_against_current_timestamp()
-			if not future_sle_exists(self.args):
+			has_future_entries = future_sle_exists(self.args)
+			if not has_future_entries:
 				self.update_bin()
+			elif not self.via_landed_cost_voucher:
+				self.update_back_dated_bin()
+
+			if (has_future_entries or self.args.cancelled) and not self.via_landed_cost_voucher:
+				self.request_bin_repost()
 		else:
 			with ExitStack() as self.item_wh_locks:
 				self.item_wh_wise_last_posted_sle = self.get_item_wh_wise_last_posted_sle()
 				item_wh_sles = self.sort_sles(self.item_wh_wise_last_posted_sle.values())
 				self.initialize_reposting()
 				self.repost_stock_ledgers(item_wh_sles)
-				self.update_bin()
+				self.set_bin_states_from_ledger()
 				self.reset_vouchers_and_idx()
 				self.update_data_in_repost()
 
@@ -2946,20 +2986,48 @@ class update_entries_after:
 				raise NegativeStockError(message)
 
 	def update_bin(self):
-		# update bin for each warehouse
+		from erpnext.stock.bin_state import get_state_values
+
 		for (item_code, warehouse), data in self.prev_sle_dict.items():
 			bin_name = get_or_make_bin(item_code, warehouse)
 
-			updated_values = {
-				"actual_qty": flt(data.qty_after_transaction),
-				"stock_value": flt(data.stock_value),
-			}
-			if data.valuation_rate is not None:
-				updated_values["valuation_rate"] = flt(data.valuation_rate)
+			updated_values = get_state_values(data)
+			if data.valuation_rate is None:
+				updated_values.pop("valuation_rate")
+
+			if not self.args.get("cancelled"):
+				updated_values["last_posting_datetime"] = data.posting_datetime
 
 			update_bin_columns(bin_name, updated_values)
 
 		self.reset_bin_without_stock_ledger_entries()
+
+	def update_back_dated_bin(self):
+		from erpnext.stock.bin_state import update_back_dated_bin_state
+
+		item_code, warehouse = self.args.item_code, self.args.warehouse
+		entry = self.prev_sle_dict.get((item_code, warehouse)) if not self.args.cancelled else None
+		update_back_dated_bin_state(
+			item_code,
+			warehouse,
+			entry or self.args.get("cancelled_entry") or frappe._dict(),
+			self.valuation_method,
+		)
+
+	def request_bin_repost(self):
+		from erpnext.stock.bin_state import request_repost
+
+		request_repost(
+			self.args.item_code,
+			self.args.warehouse,
+			get_combine_datetime(self.args.posting_date, self.args.posting_time),
+		)
+
+	def set_bin_states_from_ledger(self):
+		from erpnext.stock.bin_state import set_bin_state_from_ledger
+
+		for item_code, warehouse in sorted(self.distinct_dependant_item_wh):
+			set_bin_state_from_ledger(item_code, warehouse)
 
 	def reset_bin_without_stock_ledger_entries(self):
 		"""Reset the bin when its ledger has no entries left, prev_sle_dict never covers that case."""

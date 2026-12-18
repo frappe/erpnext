@@ -34,14 +34,18 @@ class Bin(Document):
 		company: DF.Link | None
 		indented_qty: DF.Float
 		item_code: DF.Link
+		last_posting_datetime: DF.Datetime | None
 		ordered_qty: DF.Float
 		planned_qty: DF.Float
 		projected_qty: DF.Float
+		repost_from: DF.Datetime | None
+		repost_requested_on: DF.Datetime | None
 		reserved_qty: DF.Float
 		reserved_qty_for_production: DF.Float
 		reserved_qty_for_production_plan: DF.Float
 		reserved_qty_for_sub_contract: DF.Float
 		reserved_stock: DF.Float
+		stock_queue: DF.LongText | None
 		stock_uom: DF.Link | None
 		stock_value: DF.Float
 		valuation_rate: DF.Float
