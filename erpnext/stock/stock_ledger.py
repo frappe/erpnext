@@ -37,6 +37,7 @@ from erpnext.stock.doctype.stock_entry.services.carried_cost import CarriedCost,
 from erpnext.stock.utils import (
 	_get_stock_balance,
 	get_combine_datetime,
+	get_float_precision,
 	get_incoming_outgoing_rate_for_cancel,
 	get_or_make_bin,
 	get_serial_nos_data,
@@ -962,7 +963,7 @@ class update_entries_after:
 		return self.reserved_stock[(item_code, warehouse)]
 
 	def set_precision(self):
-		self.flt_precision = cint(frappe.db.get_default("float_precision")) or 2
+		self.flt_precision = get_float_precision()
 		self.currency_precision = get_field_precision(
 			frappe.get_meta("Stock Ledger Entry").get_field("stock_value")
 		)
@@ -3573,7 +3574,7 @@ def is_negative_with_precision(neg_sle, is_batch=False):
 		return False
 
 	field = "cumulative_total" if is_batch else "qty_after_transaction"
-	precision = cint(frappe.db.get_default("float_precision")) or 2
+	precision = get_float_precision()
 	qty_deficit = flt(neg_sle[0][field], precision)
 
 	return qty_deficit < 0
@@ -3632,7 +3633,7 @@ def get_future_sle_with_negative_batch_qty(sle_args):
 
 def validate_reserved_stock(kwargs):
 	# Qty based validation for non-serial-batch items OR SRE with Reservation Based On Qty.
-	precision = cint(frappe.db.get_default("float_precision")) or 2
+	precision = get_float_precision()
 	balance_qty = _get_stock_balance(kwargs.item_code, kwargs.warehouse)
 
 	diff = flt(balance_qty - kwargs.get("reserved_stock", 0), precision)
