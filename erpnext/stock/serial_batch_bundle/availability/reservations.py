@@ -377,8 +377,9 @@ def get_reserved_batches_for_pos(kwargs) -> dict:
 	return pos_batches
 
 
-def get_reserved_batches_for_sre(kwargs) -> dict:
-	"""Returns a dict of `Batch No` followed by the `Qty` reserved in Stock Reservation Entry."""
+def get_reserved_batches_for_sre(kwargs, order_rows=None) -> dict:
+	"""Returns a dict of `Batch No` followed by the `Qty` reserved in Stock Reservation Entry,
+	only for the given Sales Order rows when `order_rows` is passed."""
 
 	sre = frappe.qb.DocType("Stock Reservation Entry")
 	sb_entry = frappe.qb.DocType("Serial and Batch Entry")
@@ -415,6 +416,9 @@ def get_reserved_batches_for_sre(kwargs) -> dict:
 
 	if kwargs.ignore_voucher_nos:
 		query = query.where(sre.name.notin(kwargs.ignore_voucher_nos))
+
+	if order_rows:
+		query = query.where((sre.voucher_type == "Sales Order") & sre.voucher_detail_no.isin(order_rows))
 
 	data = query.run(as_dict=True)
 
