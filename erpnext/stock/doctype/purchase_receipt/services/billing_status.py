@@ -237,9 +237,11 @@ def update_billing_percentage(
 	adjust_incoming_rate: bool = False,
 	billing_data: frappe._dict | None = None,
 	is_refresh: bool = False,
+	validate_over_billing: bool = True,
 ) -> None:
 	"""`billing_data` from get_receipt_billing_data lets receipts on one order line share one fetch.
-	A refresh leaves the receipt alone when its billing % did not move."""
+	A refresh leaves the receipt alone when its billing % did not move.
+	Repair patches turn off `validate_over_billing`, so receipts billed over their allowance do not stop them."""
 	buying_settings = frappe.get_single("Buying Settings")
 	bill_for_rejected = buying_settings.bill_for_rejected_quantity_in_purchase_invoice
 	items = [item for item in pr_doc.items if not item.closed] or pr_doc.items
@@ -249,7 +251,7 @@ def update_billing_percentage(
 			billing_data = get_receipt_billing_data(pr_doc.items, bill_for_rejected)
 		percent_billed = get_percent_billed_by_qty(pr_doc, items, bill_for_rejected, billing_data)
 	else:
-		percent_billed = get_percent_billed_by_amount(pr_doc, items, bill_for_rejected)
+		percent_billed = get_percent_billed_by_amount(pr_doc, items, bill_for_rejected, validate_over_billing)
 
 	precision = pr_doc.precision("per_billed")
 	if not is_refresh or flt(percent_billed, precision) != flt(pr_doc.per_billed, precision):
@@ -270,7 +272,9 @@ def get_receipt_billing_data(pr_items: list, bill_for_rejected: bool) -> frappe.
 	)
 
 
-def get_percent_billed_by_amount(pr_doc, items: list, bill_for_rejected: bool) -> float:
+def get_percent_billed_by_amount(
+	pr_doc, items: list, bill_for_rejected: bool, validate_over_billing: bool
+) -> float:
 	over_billing_allowance, role_allowed_to_over_bill = frappe.get_single_value(
 		"Accounts Settings", ["over_billing_allowance", "role_allowed_to_over_bill"]
 	)
@@ -301,7 +305,7 @@ def get_percent_billed_by_amount(pr_doc, items: list, bill_for_rejected: bool) -
 
 		amount = flt(item.amount) + rejected_amount
 
-		if amount and item.billed_amt > amount:
+		if validate_over_billing and amount and item.billed_amt > amount:
 			per_over_billed = flt(item.billed_amt / amount * 100 - 100, 2)
 			if (
 				per_over_billed > over_billing_allowance
