@@ -47,7 +47,7 @@ class TestLedgerScale(ERPNextTestSuite, StockTestMixin):
 		with patch.object(frappe.db, "sql", wraps=frappe.db.sql) as queries:
 			self.assertTrue(future_sle_exists(args, sl_entries, for_update=True))
 
-		(query,) = [query for query in get_ledger_queries(queries) if "FOR UPDATE" in query]
+		(query,) = (query for query in get_ledger_queries(queries) if "FOR UPDATE" in query)
 		self.assertNotIn("COUNT(", query.upper())
 		self.assertIn("LIMIT 1 FOR UPDATE", query)
 
@@ -367,3 +367,82 @@ class TestLedgerScale(ERPNextTestSuite, StockTestMixin):
 		self.assertEqual(
 			sorted(vouchers), sorted([("Stock Entry", back_dated.name), ("Stock Entry", issue.name)])
 		)
+
+	def make_queued_repost(self):
+		from erpnext.controllers.stock_controller import create_repost_item_valuation_entry
+
+		with patch.dict(frappe.flags, {"dont_execute_stock_reposts": True}):
+			create_repost_item_valuation_entry(
+				{
+					"based_on": "Item and Warehouse",
+					"item_code": make_item().name,
+					"warehouse": WAREHOUSE,
+					"posting_date": today(),
+					"posting_time": "00:00:00",
+					"company": "_Test Company",
+				}
+			)
+
+		return frappe.get_last_doc("Repost Item Valuation")
+
+	def test_repost_checkpoint_saves_affected_vouchers_as_rows(self):
+		from erpnext.stock.stock_ledger import (
+			get_affected_transactions,
+			get_reposting_data,
+			update_args_in_repost_item_valuation,
+		)
+
+		riv = self.make_queued_repost()
+		update_args_in_repost_item_valuation(riv, 0, [], {("Stock Entry", "A")})
+		update_args_in_repost_item_valuation(riv, 0, [], {("Stock Entry", "A"), ("Stock Entry", "B")})
+
+		rows = frappe.get_all(
+			"Repost Affected Voucher",
+			{"repost_item_valuation": riv.name},
+			pluck="voucher_no",
+			order_by="name",
+		)
+		self.assertEqual(rows, ["A", "B"])
+		self.assertNotIn("repost_affected_transaction", get_reposting_data(riv.reposting_data_file))
+		self.assertEqual(
+			get_affected_transactions(frappe.get_doc("Repost Item Valuation", riv.name)),
+			{("Stock Entry", "A"), ("Stock Entry", "B")},
+		)
+
+	def test_repost_with_a_legacy_file_keeps_affected_vouchers_in_the_file(self):
+		from erpnext.stock.stock_ledger import (
+			get_affected_transactions,
+			get_reposting_data,
+			update_args_in_repost_item_valuation,
+			write_reposting_data_file,
+		)
+
+		riv = self.make_queued_repost()
+		riv.db_set(
+			"reposting_data_file",
+			write_reposting_data_file(riv, {"repost_affected_transaction": [["Stock Entry", "A"]]}),
+		)
+
+		resumed = frappe.get_doc("Repost Item Valuation", riv.name)
+		update_args_in_repost_item_valuation(resumed, 0, [], {("Stock Entry", "A"), ("Stock Entry", "B")})
+
+		self.assertFalse(frappe.db.exists("Repost Affected Voucher", {"repost_item_valuation": riv.name}))
+		self.assertEqual(
+			sorted(map(tuple, get_reposting_data(resumed.reposting_data_file).repost_affected_transaction)),
+			[("Stock Entry", "A"), ("Stock Entry", "B")],
+		)
+		self.assertEqual(get_affected_transactions(resumed), {("Stock Entry", "A"), ("Stock Entry", "B")})
+
+	def test_affected_voucher_rows_are_cleared_after_the_repost_is_old(self):
+		from erpnext.stock.doctype.repost_affected_voucher.repost_affected_voucher import (
+			RepostAffectedVoucher,
+			save_affected_vouchers,
+		)
+
+		riv = self.make_queued_repost()
+		save_affected_vouchers(riv.name, [("Stock Entry", "A")])
+		riv.db_set({"status": "Completed", "modified": add_days(today(), -31)}, update_modified=False)
+
+		RepostAffectedVoucher.clear_old_logs()
+
+		self.assertFalse(frappe.db.exists("Repost Affected Voucher", {"repost_item_valuation": riv.name}))

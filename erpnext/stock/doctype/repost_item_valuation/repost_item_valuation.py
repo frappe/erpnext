@@ -29,6 +29,10 @@ from erpnext.accounts.doctype.accounting_period.accounting_period import ClosedA
 from erpnext.accounts.services.gl_validator import validate_accounting_period
 from erpnext.accounts.utils import repost_gle_for_stock_vouchers
 from erpnext.projects.doctype.project.project import update_consumed_material_cost_for_vouchers
+from erpnext.stock.doctype.repost_affected_voucher.repost_affected_voucher import (
+	delete_affected_vouchers,
+	mark_gl_reposted,
+)
 from erpnext.stock.doctype.stock_closing_entry.stock_closing_entry import (
 	get_closing_entry_for_closed_period,
 	mark_closing_entries_outdated,
@@ -384,6 +388,8 @@ class RepostItemValuation(Document):
 
 		if self.reposting_data_file:
 			self.db_set("reposting_data_file", None)
+
+		delete_affected_vouchers(self.name)
 
 	def on_submit(self):
 		"""During tests reposts are executed immediately.
@@ -856,6 +862,7 @@ def repost(doc):
 			doc.flags.item_wh_reposted_till = get_item_wh_reposted_till_from_reposting_data(doc)
 			vouchers = get_reposted_vouchers(doc)
 			repost_gl_entries(doc, vouchers)
+			mark_gl_reposted(doc.name)
 			update_consumed_material_cost_for_vouchers(vouchers)
 
 		doc.skip_merged_reposts()

@@ -32,6 +32,10 @@ from frappe.utils import (
 import erpnext
 from erpnext.stock.doctype.bin.bin import update_bin_columns, update_qty_from_sle
 from erpnext.stock.doctype.inventory_dimension.inventory_dimension import get_inventory_dimensions
+from erpnext.stock.doctype.repost_affected_voucher.repost_affected_voucher import (
+	get_affected_vouchers,
+	save_affected_vouchers,
+)
 from erpnext.stock.doctype.serial_and_batch_bundle.services.valuation import save_entry_rates
 from erpnext.stock.doctype.stock_entry.services.carried_cost import CarriedCost, get_carrying_entries
 from erpnext.stock.utils import (
@@ -539,6 +543,8 @@ def repost_future_sle(
 		reposting_data = get_reposting_data(doc.reposting_data_file)
 
 	repost_affected_transaction = get_affected_transactions(doc, reposting_data) or set()
+	if doc:
+		doc.flags.saved_affected_vouchers = set(repost_affected_transaction)
 	resume_item_wh_wise_last_posted_sle = (
 		get_item_wh_wise_last_posted_sle_from_reposting_data(doc, reposting_data) or {}
 	)
@@ -701,18 +707,19 @@ def update_args_in_repost_item_valuation(
 	if not item_wh_first_reposted:
 		item_wh_first_reposted = {}
 
-	doc.reposting_data_file = write_reposting_data_file(
-		doc,
-		{
-			"repost_affected_transaction": repost_affected_transaction,
-			"item_wh_wise_last_posted_sle": {str(k): v for k, v in item_wh_wise_last_posted_sle.items()}
-			or {},
-			"item_wh_first_reposted": {str(k): v for k, v in item_wh_first_reposted.items()},
-			"item_wh_reposted_till": {str(k): v for k, v in (item_wh_reposted_till or {}).items()},
-			"pending_item_wh": list(pending_item_wh or []),
-			"repost_started_at": doc.flags.repost_started_at,
-		},
-	)
+	reposting_data = {
+		"item_wh_wise_last_posted_sle": {str(k): v for k, v in item_wh_wise_last_posted_sle.items()} or {},
+		"item_wh_first_reposted": {str(k): v for k, v in item_wh_first_reposted.items()},
+		"item_wh_reposted_till": {str(k): v for k, v in (item_wh_reposted_till or {}).items()},
+		"pending_item_wh": list(pending_item_wh or []),
+		"repost_started_at": doc.flags.repost_started_at,
+	}
+	if has_affected_vouchers_in_file(doc):
+		reposting_data["repost_affected_transaction"] = repost_affected_transaction
+	else:
+		save_new_affected_vouchers(doc, repost_affected_transaction)
+
+	doc.reposting_data_file = write_reposting_data_file(doc, reposting_data)
 
 	doc.db_set(
 		{
@@ -737,6 +744,25 @@ def update_args_in_repost_item_valuation(
 		doctype=doc.doctype,
 		docname=doc.name,
 	)
+
+
+def has_affected_vouchers_in_file(doc):
+	if doc.flags.has_affected_vouchers_in_file is None:
+		doc.flags.has_affected_vouchers_in_file = bool(
+			doc.reposting_data_file
+			and "repost_affected_transaction" in get_reposting_data(doc.reposting_data_file)
+		)
+
+	return doc.flags.has_affected_vouchers_in_file
+
+
+def save_new_affected_vouchers(doc, repost_affected_transaction):
+	saved = doc.flags.saved_affected_vouchers or set()
+	new_vouchers = set(repost_affected_transaction) - saved
+	if new_vouchers:
+		save_affected_vouchers(doc.name, sorted(new_vouchers))
+
+	doc.flags.saved_affected_vouchers = saved | new_vouchers
 
 
 def get_spare_reposting_file_name(doc):
@@ -839,10 +865,11 @@ def get_affected_transactions(doc, reposting_data=None) -> set[tuple[str, str]]:
 	if not reposting_data and doc and doc.reposting_data_file:
 		reposting_data = get_reposting_data(doc.reposting_data_file)
 
+	affected = get_affected_vouchers(doc.name) if doc and doc.name else set()
 	if reposting_data and reposting_data.repost_affected_transaction:
-		return {tuple(transaction) for transaction in reposting_data.repost_affected_transaction}
+		affected.update(tuple(transaction) for transaction in reposting_data.repost_affected_transaction)
 
-	return set()
+	return affected
 
 
 def get_item_wh_wise_last_posted_sle_from_reposting_data(doc, reposting_data=None):
