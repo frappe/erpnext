@@ -458,6 +458,9 @@ def get_open_batch_reservations_by_order_row(kwargs) -> dict:
 		warehouses = kwargs.warehouse if isinstance(kwargs.warehouse, list) else [kwargs.warehouse]
 		query = query.where(sre.warehouse.isin(warehouses))
 
+	if kwargs.get("ignore_voucher_nos"):
+		query = query.where(sre.name.notin(kwargs.get("ignore_voucher_nos")))
+
 	return {
 		(d.voucher_detail_no, d.batch_no, d.warehouse): d.qty for d in query.run(as_dict=True) if d.qty > 0
 	}
@@ -467,10 +470,14 @@ def get_pending_pos_batches_by_order_row(kwargs) -> dict:
 	"""Batch qty that submitted, unconsolidated POS Invoices hold for each Sales Order row."""
 	pos_inv = frappe.qb.DocType("POS Invoice")
 	pos_item = frappe.qb.DocType("POS Invoice Item")
+	so_item = frappe.qb.DocType("Sales Order Item")
 	query = (
 		frappe.qb.from_(pos_inv)
 		.inner_join(pos_item)
 		.on(pos_inv.name == pos_item.parent)
+		# only rows whose order row belongs to their order hold part of its reservation
+		.inner_join(so_item)
+		.on((so_item.name == pos_item.so_detail) & (so_item.parent == pos_item.sales_order))
 		.select(
 			pos_item.so_detail,
 			pos_item.batch_no,
