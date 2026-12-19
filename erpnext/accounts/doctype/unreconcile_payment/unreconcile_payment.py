@@ -99,6 +99,10 @@ class UnreconcilePayment(Document):
 		for alloc in self.allocations:
 			doc = frappe.get_doc(alloc.reference_doctype, alloc.reference_name)
 			unlink_ref_doc_from_payment_entries(doc, self.voucher_no)
+			if self.voucher_type == "Payment Entry" and alloc.reference_doctype == "Payment Entry":
+				# A reverse payment in another account holds a mirror reference back to this payment
+				voucher = frappe.get_doc(self.voucher_type, self.voucher_no)
+				unlink_ref_doc_from_payment_entries(voucher, alloc.reference_name)
 			cancel_exchange_gain_loss_journal(doc, self.voucher_type, self.voucher_no)
 
 			# update outstanding amounts
@@ -284,6 +288,8 @@ def doc_has_references(doctype: str | None = None, docname: str | None = None):
 				"event": ["=", "Submit"],
 			},
 		)
+		if doctype == "Payment Entry":
+			count += len(get_reverse_payments_against(docname))
 
 	return count
 
@@ -357,9 +363,47 @@ def get_linked_payments_for_doc(
 
 			res += get_linked_advances(company, _dn)
 
+			if _dt == "Payment Entry":
+				linked = {x.reference_name for x in res}
+				res += [
+					x for x in get_reverse_payments_against(_dn, company) if x.reference_name not in linked
+				]
+
 			return res
 
 	return []
+
+
+def get_reverse_payments_against(payment_entry, company=None):
+	ple = qb.DocType("Payment Ledger Entry")
+	criteria = [
+		(ple.delinked == 0),
+		(ple.voucher_type == "Payment Entry"),
+		(ple.voucher_no != payment_entry),
+		(ple.against_voucher_type == "Payment Entry"),
+		(ple.against_voucher_no == payment_entry),
+	]
+	if company:
+		criteria.append(ple.company == company)
+
+	return (
+		qb.from_(ple)
+		.select(
+			Max(ple.company).as_("company"),
+			Max(ple.account).as_("account"),
+			Max(ple.party_type).as_("party_type"),
+			Max(ple.party).as_("party"),
+			Max(ple.voucher_type).as_("reference_doctype"),
+			ple.voucher_no.as_("reference_name"),
+			Abs(Sum(ple.amount_in_account_currency)).as_("allocated_amount"),
+			Max(ple.account_currency).as_("account_currency"),
+		)
+		.where(Criterion.all(criteria))
+		.groupby(ple.voucher_no)
+		.having(Abs(Sum(ple.amount_in_account_currency)) > 0)
+		.orderby(ple.voucher_no)
+		.run(as_dict=True)
+	)
 
 
 def get_linked_advances(company, docname):
