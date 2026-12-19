@@ -13,6 +13,7 @@ from frappe.query_builder.functions import Abs, IfNull, NullIf, Sum
 from frappe.utils import cint, flt, fmt_money, format_datetime, get_datetime, get_link_to_form
 
 import erpnext
+from erpnext.stock.ledger_balance import fold_corrections, get_effective_entries
 from erpnext.stock.serial_batch_bundle import get_batches_from_bundle
 from erpnext.stock.serial_batch_identity import SerialBatchIdentity
 from erpnext.stock.utils import _get_incoming_rate, get_combine_datetime, get_valuation_method, getdate
@@ -1248,12 +1249,6 @@ def get_rate_for_return(
 		warehouse=sle.get("warehouse") if sle else None,
 	)
 
-	if voucher_type in ("Purchase Receipt", "Purchase Invoice", "Subcontracting Receipt"):
-		select_field = "incoming_rate"
-	else:
-		StockLedgerEntry = frappe.qb.DocType("Stock Ledger Entry")
-		select_field = Abs(StockLedgerEntry.stock_value_difference / NullIf(StockLedgerEntry.actual_qty, 0))
-
 	item_details = frappe.get_cached_value("Item", item_code, ["has_batch_no", "has_expiry_date"], as_dict=1)
 	set_zero_rate_for_expired_batch = frappe.db.get_single_value(
 		"Selling Settings", "set_zero_rate_for_expired_batch"
@@ -1279,7 +1274,7 @@ def get_rate_for_return(
 
 	rate = get_rate_for_returned_packed_item(voucher_type, return_against, item_row, sle)
 	if rate is None:
-		rate = flt(frappe.db.get_value("Stock Ledger Entry", filters, select_field))
+		rate = get_returned_entry_rate(voucher_type, filters)
 	if not (rate and return_against) and voucher_type in ["Sales Invoice", "Delivery Note"]:
 		rate = get_incoming_rate_of_return_row(voucher_type, voucher_detail_no, sle, return_against)
 
@@ -1300,6 +1295,21 @@ def get_rate_for_return(
 			)
 
 	return rate
+
+
+def get_returned_entry_rate(voucher_type, filters):
+	entries = get_effective_entries(filters, limit=1)
+	if not entries:
+		return 0.0
+
+	if voucher_type in ("Purchase Receipt", "Purchase Invoice", "Subcontracting Receipt"):
+		return flt(entries[0].incoming_rate)
+
+	return get_entry_rate(entries[0])
+
+
+def get_entry_rate(entry):
+	return abs(flt(entry.stock_value_difference) / flt(entry.actual_qty)) if flt(entry.actual_qty) else 0.0
 
 
 def get_incoming_rate_of_return_row(voucher_type, voucher_detail_no, sle=None, return_against=None):
@@ -1383,16 +1393,24 @@ def get_delivered_packed_item_rates(voucher_type, voucher_no, packed_items) -> d
 			& (sle.item_code == packed_item.item_code)
 			& same_location
 		)
-		.select(packed_item.name, Abs(sle.stock_value_difference / NullIf(sle.actual_qty, 0)))
+		.select(
+			packed_item.name.as_("packed_item"),
+			sle.name,
+			sle.actual_qty,
+			sle.stock_value_difference,
+			sle.incoming_rate,
+			sle.outgoing_rate,
+		)
 		.where(
 			packed_item.name.isin(packed_items)
 			& (sle.voucher_type == voucher_type)
 			& (sle.voucher_no == voucher_no)
 			& (sle.is_cancelled == 0)
+			& sle.correction_of.isnull()
 		)
-		.run()
+		.run(as_dict=True)
 	)
-	return dict(rates)
+	return {entry.packed_item: get_entry_rate(entry) for entry in fold_corrections(rates)}
 
 
 def get_return_against_item_fields(voucher_type):

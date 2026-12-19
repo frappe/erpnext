@@ -1576,7 +1576,12 @@ class BuyingController(SubcontractingController):
 	def get_submitted_package(self, row, warehouse):
 		return frappe.db.get_value(
 			"Stock Ledger Entry",
-			{"voucher_detail_no": row.name, "warehouse": warehouse, "is_cancelled": 0},
+			{
+				"voucher_detail_no": row.name,
+				"warehouse": warehouse,
+				"is_cancelled": 0,
+				"correction_of": ("is", "not set"),
+			},
 			"serial_and_batch_bundle",
 		)
 
@@ -1664,7 +1669,11 @@ class BuyingController(SubcontractingController):
 					if self.is_internal_transfer() and self.is_return and self.docstatus == 2:
 						serial_and_batch_bundle = frappe.db.get_value(
 							"Stock Ledger Entry",
-							{"voucher_detail_no": d.name, "warehouse": d.from_warehouse},
+							{
+								"voucher_detail_no": d.name,
+								"warehouse": d.from_warehouse,
+								"correction_of": ("is", "not set"),
+							},
 							"serial_and_batch_bundle",
 						)
 

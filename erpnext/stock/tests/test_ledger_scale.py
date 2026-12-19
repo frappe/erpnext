@@ -6,7 +6,7 @@ from frappe.utils import add_days, today
 from erpnext.stock.doctype.item.test_item import make_item
 from erpnext.stock.doctype.stock_entry.stock_entry_utils import make_stock_entry
 from erpnext.stock.ledger_balance import get_balance, get_point_after
-from erpnext.stock.tests.test_utils import StockTestMixin
+from erpnext.stock.tests.test_utils import StockTestMixin, get_ledger_entry
 from erpnext.tests.utils import ERPNextTestSuite, get_query_texts
 
 WAREHOUSE = "_Test Warehouse - _TC"
@@ -275,7 +275,7 @@ class TestLedgerScale(ERPNextTestSuite, StockTestMixin):
 		rate_reads = get_ledger_queries(queries, "`tabStock Entry Detail`")
 		self.assertEqual(len([q for q in rate_reads if q.startswith("SELECT") and " IN (" in q]), 1)
 
-	def test_repost_writes_changed_sales_entries_in_one_statement(self):
+	def test_repost_writes_corrections_of_changed_sales_entries_in_one_statement(self):
 		from erpnext.stock.doctype.delivery_note.test_delivery_note import create_delivery_note
 		from erpnext.stock.doctype.purchase_receipt.test_purchase_receipt import make_purchase_receipt
 		from erpnext.stock.doctype.repost_item_valuation.repost_item_valuation import repost
@@ -300,16 +300,13 @@ class TestLedgerScale(ERPNextTestSuite, StockTestMixin):
 		with patch.object(frappe.db, "sql", wraps=frappe.db.sql) as queries:
 			repost(riv)
 
-		updates = [q for q in get_ledger_queries(queries) if q.startswith("UPDATE `tabStock Ledger Entry`")]
-		self.assertEqual(len(updates), 1)
+		ledger_queries = get_ledger_queries(queries)
+		self.assertFalse([q for q in ledger_queries if q.startswith("UPDATE `tabStock Ledger Entry`")])
+		inserts = [q for q in ledger_queries if q.startswith("INSERT INTO `tabStock Ledger Entry`")]
+		self.assertEqual(len(inserts), 1)
 		for note in notes:
 			self.assertEqual(
-				frappe.db.get_value(
-					"Stock Ledger Entry",
-					{"voucher_no": note.name, "is_cancelled": 0},
-					"stock_value_difference",
-				),
-				-20,
+				get_ledger_entry({"voucher_no": note.name, "is_cancelled": 0}).stock_value_difference, -20
 			)
 			self.assertEqual(
 				frappe.db.get_value("Delivery Note Item", {"parent": note.name}, "incoming_rate"), 20
@@ -346,11 +343,7 @@ class TestLedgerScale(ERPNextTestSuite, StockTestMixin):
 		self.assertEqual(max(largest_page), 2)
 		self.assertEqual(
 			[
-				frappe.db.get_value(
-					"Stock Ledger Entry",
-					{"voucher_no": issue.name, "is_cancelled": 0},
-					"stock_value_difference",
-				)
+				get_ledger_entry({"voucher_no": issue.name, "is_cancelled": 0}).stock_value_difference
 				for issue in issues
 			],
 			[-20] * 5,

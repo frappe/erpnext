@@ -21,6 +21,7 @@ from erpnext.stock.period_balance.fill import (
 	verify_period_balances,
 )
 from erpnext.stock.stock_ledger import NegativeStockError, get_next_stock_reco
+from erpnext.stock.tests.test_utils import get_ledger_entries, get_ledger_entry
 from erpnext.tests.utils import ERPNextTestSuite
 
 WAREHOUSE = "_Test Warehouse - _TC"
@@ -56,19 +57,11 @@ def get_period(item_code, month, warehouse=WAREHOUSE):
 
 
 def get_ledger(item_code):
-	return frappe.get_all(
-		"Stock Ledger Entry",
-		filters={"item_code": item_code, "is_cancelled": 0},
-		fields=[
-			"warehouse",
-			"posting_date",
-			"qty_after_transaction",
-			"stock_value",
-			"stock_value_difference",
-		],
-		order_by="warehouse, posting_datetime, creation",
-		as_list=True,
+	fields = ["warehouse", "posting_date", "qty_after_transaction", "stock_value", "stock_value_difference"]
+	entries = get_ledger_entries(
+		{"item_code": item_code, "is_cancelled": 0}, fields, order_by="warehouse, posting_datetime, creation"
 	)
+	return [tuple(entry.values()) for entry in entries]
 
 
 def make_random_ops(rng, count):
@@ -189,9 +182,7 @@ class TestPeriodBalance(ERPNextTestSuite):
 			as_dict=True,
 		)
 		self.assertEqual((bin.actual_qty, bin.stock_value), (4, 480))
-		last_queue = frappe.db.get_value(
-			"Stock Ledger Entry", {"voucher_no": current_issue.name, "is_cancelled": 0}, "stock_queue"
-		)
+		last_queue = get_ledger_entry({"voucher_no": current_issue.name, "is_cancelled": 0}).stock_queue
 		self.assertEqual(json.loads(last_queue), [[4, 120]])
 		december, november = (get_period(item_code, month, PERPETUAL_WAREHOUSE) for month in (12, 11))
 		self.assertEqual(december.closing_value, 480)

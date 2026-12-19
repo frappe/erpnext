@@ -537,7 +537,7 @@ class SerialBatchBundle:
 			return
 
 		if self.sle.voucher_type == "Stock Reconciliation" and self.sle.actual_qty > 0:
-			update_serial_no_status_for_stock_reco(serial_nos)
+			update_serial_no_status_for_stock_reco(serial_nos, None if self.sle.is_cancelled else self.sle)
 			return
 
 		update_serial_no_status(self.sle, serial_nos)

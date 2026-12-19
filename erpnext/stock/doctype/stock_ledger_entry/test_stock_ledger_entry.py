@@ -25,7 +25,7 @@ from erpnext.stock.doctype.stock_reconciliation.test_stock_reconciliation import
 	create_stock_reconciliation,
 )
 from erpnext.stock.stock_ledger import NegativeStockError, get_previous_sle
-from erpnext.stock.tests.test_utils import StockTestMixin
+from erpnext.stock.tests.test_utils import StockTestMixin, get_ledger_entries, get_ledger_entry
 from erpnext.stock.utils import get_stock_balance, get_stock_value_on
 from erpnext.tests.utils import ERPNextTestSuite, get_query_texts
 
@@ -45,9 +45,7 @@ class TestStockLedgerEntry(ERPNextTestSuite, StockTestMixin):
 		dn.items[0].update({"uom": "_Test Third", "conversion_factor": 0.3333333})
 		dn.submit()
 
-		rate = frappe.db.get_value(
-			"Stock Ledger Entry", {"voucher_no": dn.name, "is_cancelled": 0}, "valuation_rate"
-		)
+		rate = get_ledger_entry({"voucher_no": dn.name, "is_cancelled": 0}).valuation_rate
 		self.assertAlmostEqual(rate, 10.01, delta=0.01)
 
 	def test_negative_stock_fallback_rate_ignores_later_entries(self):
@@ -158,8 +156,7 @@ class TestStockLedgerEntry(ERPNextTestSuite, StockTestMixin):
 			posting_date="2020-04-30",
 			posting_time="14:00",
 		)
-		target_wh_sle = frappe.db.get_value(
-			"Stock Ledger Entry",
+		target_wh_sle = get_ledger_entry(
 			{
 				"item_code": "_Test Item for Reposting",
 				"warehouse": "Finished Goods - _TC",
@@ -167,7 +164,6 @@ class TestStockLedgerEntry(ERPNextTestSuite, StockTestMixin):
 				"voucher_no": se.name,
 			},
 			["valuation_rate"],
-			as_dict=1,
 		)
 
 		self.assertEqual(target_wh_sle.get("valuation_rate"), 150)
@@ -175,8 +171,7 @@ class TestStockLedgerEntry(ERPNextTestSuite, StockTestMixin):
 		# Repack entry on 5-5-2020
 		repack = create_repack_entry(company=company, posting_date="2020-05-05", posting_time="14:00")
 
-		finished_item_sle = frappe.db.get_value(
-			"Stock Ledger Entry",
+		finished_item_sle = get_ledger_entry(
 			{
 				"item_code": "_Test Finished Item for Reposting",
 				"warehouse": "Finished Goods - _TC",
@@ -184,7 +179,6 @@ class TestStockLedgerEntry(ERPNextTestSuite, StockTestMixin):
 				"voucher_no": repack.name,
 			},
 			["incoming_rate", "valuation_rate"],
-			as_dict=1,
 		)
 		self.assertEqual(finished_item_sle.get("incoming_rate"), 540)
 		self.assertEqual(finished_item_sle.get("valuation_rate"), 540)
@@ -216,8 +210,7 @@ class TestStockLedgerEntry(ERPNextTestSuite, StockTestMixin):
 		self.assertEqual(target_wh_sle.get("valuation_rate"), 175)
 
 		# Check valuation rate of repacked item after back-dated entry at Stores
-		finished_item_sle = frappe.db.get_value(
-			"Stock Ledger Entry",
+		finished_item_sle = get_ledger_entry(
 			{
 				"item_code": "_Test Finished Item for Reposting",
 				"warehouse": "Finished Goods - _TC",
@@ -225,7 +218,6 @@ class TestStockLedgerEntry(ERPNextTestSuite, StockTestMixin):
 				"voucher_no": repack.name,
 			},
 			["incoming_rate", "valuation_rate"],
-			as_dict=1,
 		)
 		self.assertEqual(finished_item_sle.get("incoming_rate"), 790)
 		self.assertEqual(finished_item_sle.get("valuation_rate"), 790)
@@ -256,22 +248,20 @@ class TestStockLedgerEntry(ERPNextTestSuite, StockTestMixin):
 		)
 
 		# check sle
-		outgoing_rate, stock_value_difference = frappe.db.get_value(
-			"Stock Ledger Entry",
+		outgoing_rate, stock_value_difference = get_ledger_entry(
 			{"voucher_type": "Purchase Receipt", "voucher_no": return_pr.name},
 			["outgoing_rate", "stock_value_difference"],
-		)
+		).values()
 
 		self.assertEqual(outgoing_rate, 100)
 		self.assertEqual(stock_value_difference, -200)
 
 		create_landed_cost_voucher("Purchase Receipt", pr.name, pr.company)
 
-		outgoing_rate, stock_value_difference = frappe.db.get_value(
-			"Stock Ledger Entry",
+		outgoing_rate, stock_value_difference = get_ledger_entry(
 			{"voucher_type": "Purchase Receipt", "voucher_no": return_pr.name},
 			["outgoing_rate", "stock_value_difference"],
-		)
+		).values()
 
 		self.assertEqual(outgoing_rate, 110)
 		self.assertEqual(stock_value_difference, -220)
@@ -303,11 +293,7 @@ class TestStockLedgerEntry(ERPNextTestSuite, StockTestMixin):
 
 		# check outgoing_rate for DN
 		outgoing_rate = abs(
-			frappe.db.get_value(
-				"Stock Ledger Entry",
-				{"voucher_type": "Delivery Note", "voucher_no": dn.name},
-				"stock_value_difference",
-			)
+			get_ledger_entry({"voucher_type": "Delivery Note", "voucher_no": dn.name}).stock_value_difference
 			/ 5
 		)
 
@@ -328,11 +314,10 @@ class TestStockLedgerEntry(ERPNextTestSuite, StockTestMixin):
 		)
 
 		# check incoming rate for Return entry
-		incoming_rate, stock_value_difference = frappe.db.get_value(
-			"Stock Ledger Entry",
+		incoming_rate, stock_value_difference = get_ledger_entry(
 			{"voucher_type": "Delivery Note", "voucher_no": return_dn.name},
 			["incoming_rate", "stock_value_difference"],
-		)
+		).values()
 
 		self.assertEqual(return_dn.items[0].incoming_rate, 100)
 		self.assertEqual(incoming_rate, 100)
@@ -345,11 +330,7 @@ class TestStockLedgerEntry(ERPNextTestSuite, StockTestMixin):
 
 		# check outgoing_rate for DN after reposting
 		outgoing_rate = abs(
-			frappe.db.get_value(
-				"Stock Ledger Entry",
-				{"voucher_type": "Delivery Note", "voucher_no": dn.name},
-				"stock_value_difference",
-			)
+			get_ledger_entry({"voucher_type": "Delivery Note", "voucher_no": dn.name}).stock_value_difference
 			/ 5
 		)
 		self.assertEqual(outgoing_rate, 110)
@@ -358,11 +339,10 @@ class TestStockLedgerEntry(ERPNextTestSuite, StockTestMixin):
 		self.assertEqual(dn.items[0].incoming_rate, 110)
 
 		# check incoming rate for Return entry after reposting
-		incoming_rate, stock_value_difference = frappe.db.get_value(
-			"Stock Ledger Entry",
+		incoming_rate, stock_value_difference = get_ledger_entry(
 			{"voucher_type": "Delivery Note", "voucher_no": return_dn.name},
 			["incoming_rate", "stock_value_difference"],
-		)
+		).values()
 
 		self.assertEqual(incoming_rate, 110)
 		self.assertEqual(stock_value_difference, 220)
@@ -399,11 +379,7 @@ class TestStockLedgerEntry(ERPNextTestSuite, StockTestMixin):
 
 		# check outgoing_rate for DN
 		outgoing_rate = abs(
-			frappe.db.get_value(
-				"Stock Ledger Entry",
-				{"voucher_type": "Delivery Note", "voucher_no": dn.name},
-				"stock_value_difference",
-			)
+			get_ledger_entry({"voucher_type": "Delivery Note", "voucher_no": dn.name}).stock_value_difference
 			/ 20
 		)
 
@@ -424,11 +400,10 @@ class TestStockLedgerEntry(ERPNextTestSuite, StockTestMixin):
 		)
 
 		# check incoming rate for Return entry
-		incoming_rate, stock_value_difference = frappe.db.get_value(
-			"Stock Ledger Entry",
+		incoming_rate, stock_value_difference = get_ledger_entry(
 			{"voucher_type": "Delivery Note", "voucher_no": return_dn.name},
 			["incoming_rate", "stock_value_difference"],
-		)
+		).values()
 
 		self.assertEqual(return_dn.packed_items[0].incoming_rate, 100)
 		self.assertEqual(incoming_rate, 100)
@@ -441,11 +416,7 @@ class TestStockLedgerEntry(ERPNextTestSuite, StockTestMixin):
 
 		# check outgoing_rate for DN after reposting
 		outgoing_rate = abs(
-			frappe.db.get_value(
-				"Stock Ledger Entry",
-				{"voucher_type": "Delivery Note", "voucher_no": dn.name},
-				"stock_value_difference",
-			)
+			get_ledger_entry({"voucher_type": "Delivery Note", "voucher_no": dn.name}).stock_value_difference
 			/ 20
 		)
 		self.assertEqual(outgoing_rate, 101)
@@ -454,11 +425,10 @@ class TestStockLedgerEntry(ERPNextTestSuite, StockTestMixin):
 		self.assertEqual(dn.packed_items[0].incoming_rate, 101)
 
 		# check incoming rate for Return entry after reposting
-		incoming_rate, stock_value_difference = frappe.db.get_value(
-			"Stock Ledger Entry",
+		incoming_rate, stock_value_difference = get_ledger_entry(
 			{"voucher_type": "Delivery Note", "voucher_no": return_dn.name},
 			["incoming_rate", "stock_value_difference"],
-		)
+		).values()
 
 		self.assertEqual(incoming_rate, 101)
 		self.assertEqual(stock_value_difference, 808)
@@ -1172,16 +1142,15 @@ class TestStockLedgerEntry(ERPNextTestSuite, StockTestMixin):
 
 		posting_date = "2022-01-01"
 		posting_time = "00:00:01"
-		sle = frappe.qb.DocType("Stock Ledger Entry")
 
 		def ordered_qty_after_transaction():
-			return (
-				frappe.qb.from_(sle)
-				.select("qty_after_transaction")
-				.where((sle.item_code == item) & (sle.warehouse == warehouse) & (sle.is_cancelled == 0))
-				.orderby(sle.posting_datetime)
-				.orderby(sle.creation)
-			).run(pluck=True)
+			return [
+				entry.qty_after_transaction
+				for entry in get_ledger_entries(
+					{"item_code": item, "warehouse": warehouse, "is_cancelled": 0},
+					order_by="posting_datetime, creation",
+				)
+			]
 
 		first = make_stock_entry(
 			item_code=item,
@@ -1329,19 +1298,11 @@ class TestStockLedgerEntry(ERPNextTestSuite, StockTestMixin):
 			posting_time="02:00:00.1234",
 		)
 
-		sle = frappe.get_all(
-			"Stock Ledger Entry",
-			filters={"voucher_no": reciept1.name},
-			fields=["qty_after_transaction", "actual_qty"],
-		)
+		sle = get_ledger_entries({"voucher_no": reciept1.name}, ["qty_after_transaction", "actual_qty"])
 		self.assertEqual(sle[0].qty_after_transaction, 100)
 		self.assertEqual(sle[0].actual_qty, 100)
 
-		sle = frappe.get_all(
-			"Stock Ledger Entry",
-			filters={"voucher_no": reciept2.name},
-			fields=["qty_after_transaction", "actual_qty"],
-		)
+		sle = get_ledger_entries({"voucher_no": reciept2.name}, ["qty_after_transaction", "actual_qty"])
 		self.assertEqual(sle[0].qty_after_transaction, 105)
 		self.assertEqual(sle[0].actual_qty, 5)
 
@@ -1373,11 +1334,9 @@ class TestStockLedgerEntry(ERPNextTestSuite, StockTestMixin):
 		)
 
 		def sle(voucher):
-			return frappe.db.get_value(
-				"Stock Ledger Entry",
+			return get_ledger_entry(
 				{"voucher_no": voucher.name, "is_cancelled": 0},
 				["name", "posting_date", "posting_time", "creation", "qty_after_transaction"],
-				as_dict=True,
 			)
 
 		sle1, sle2 = sle(receipt1), sle(receipt2)
@@ -1399,9 +1358,9 @@ class TestStockLedgerEntry(ERPNextTestSuite, StockTestMixin):
 		)
 		update_qty_in_future_sle(args, allow_negative_stock=True)
 
-		# receipt2 (same timestamp, later creation) is shifted; receipt1 (the current entry) is not.
-		self.assertEqual(frappe.db.get_value("Stock Ledger Entry", sle2.name, "qty_after_transaction"), 35)
-		self.assertEqual(frappe.db.get_value("Stock Ledger Entry", sle1.name, "qty_after_transaction"), 10)
+		self.assertEqual(frappe.db.get_value("Stock Ledger Entry", sle2.name, "qty_after_transaction"), 0)
+		self.assertEqual(frappe.db.get_value("Stock Ledger Entry", sle1.name, "qty_after_transaction"), 0)
+		self.assertEqual(sle(receipt2).qty_after_transaction, 30)
 
 	def test_cancel_shifts_same_timestamp_delivery_notes(self):
 		item = make_item().name
@@ -1434,11 +1393,9 @@ class TestStockLedgerEntry(ERPNextTestSuite, StockTestMixin):
 		dn.cancel()
 
 		expected_qty_after_transaction_of_dns3 = 40
-		qty_after_transaction_of_dns3 = frappe.db.get_value(
-			"Stock Ledger Entry",
-			{"voucher_no": dns[3].name, "is_cancelled": 0},
-			"qty_after_transaction",
-		)
+		qty_after_transaction_of_dns3 = get_ledger_entry(
+			{"voucher_no": dns[3].name, "is_cancelled": 0}
+		).qty_after_transaction
 
 		self.assertEqual(expected_qty_after_transaction_of_dns3, qty_after_transaction_of_dns3)
 
@@ -1556,9 +1513,7 @@ class TestStockLedgerEntry(ERPNextTestSuite, StockTestMixin):
 				receipt = make_stock_entry(
 					item_code=item, target=warehouse, qty=receipt_qty, rate=1000, posting_time="10:00:00"
 				)
-				receipt_value = frappe.db.get_value(
-					"Stock Ledger Entry", {"voucher_no": receipt.name, "is_cancelled": 0}, "stock_value"
-				)
+				receipt_value = get_ledger_entry({"voucher_no": receipt.name, "is_cancelled": 0}).stock_value
 				self.assertEqual(receipt_value, receipt_qty * 1000)
 				receipts.append((valuation_method, receipt_qty, item, receipt_value))
 
@@ -1569,11 +1524,9 @@ class TestStockLedgerEntry(ERPNextTestSuite, StockTestMixin):
 		for valuation_method, receipt_qty, item, receipt_value in receipts:
 			with self.subTest(valuation_method=valuation_method, receipt_qty=receipt_qty):
 				issue = make_stock_entry(item_code=item, source=warehouse, qty=100, posting_time="11:00:00")
-				sle = frappe.db.get_value(
-					"Stock Ledger Entry",
+				sle = get_ledger_entry(
 					{"voucher_no": issue.name, "is_cancelled": 0},
 					["qty_after_transaction", "stock_value", "stock_value_difference"],
-					as_dict=True,
 				)
 				self.assertEqual(sle.qty_after_transaction, 0)
 				self.assertEqual(sle.stock_value, 0)
@@ -1593,9 +1546,9 @@ class TestStockLedgerEntry(ERPNextTestSuite, StockTestMixin):
 				make_stock_entry(item_code=item, target=warehouse, qty=532.804521, rate=2)
 				issue = make_stock_entry(item_code=item, source=warehouse, qty=532.804518)
 
-				valuation_rate = frappe.db.get_value(
-					"Stock Ledger Entry", {"voucher_no": issue.name, "is_cancelled": 0}, "valuation_rate"
-				)
+				valuation_rate = get_ledger_entry(
+					{"voucher_no": issue.name, "is_cancelled": 0}
+				).valuation_rate
 				self.assertEqual(valuation_rate, 2)
 
 				receipt = make_stock_entry(item_code=item, target=warehouse, qty=40)
@@ -1828,14 +1781,13 @@ class TestStockLedgerEntry(ERPNextTestSuite, StockTestMixin):
 		riv.submit()
 
 		# the backdated row is replayed instead of contributing a stale balance
-		sle = frappe.qb.DocType("Stock Ledger Entry")
-		balances = (
-			frappe.qb.from_(sle)
-			.select(sle.qty_after_transaction)
-			.where((sle.item_code == fg) & (sle.warehouse == warehouse) & (sle.is_cancelled == 0))
-			.orderby(sle.posting_datetime)
-			.orderby(sle.creation)
-		).run(pluck=True)
+		balances = [
+			entry.qty_after_transaction
+			for entry in get_ledger_entries(
+				{"item_code": fg, "warehouse": warehouse, "is_cancelled": 0},
+				order_by="posting_datetime, creation",
+			)
+		]
 
 		self.assertEqual([flt(b) for b in balances], [123.0, 623.0, 1123.0, 623.0, 615.0])
 		self.assertEqual(
@@ -2023,14 +1975,15 @@ class TestStockLedgerEntry(ERPNextTestSuite, StockTestMixin):
 		)
 		sle = frappe.get_last_doc("Stock Ledger Entry", filters={"voucher_no": receipt.name})
 
-		rows = get_sle_against_current_voucher(
-			frappe._dict(
-				item_code=sle.item_code,
-				warehouse=sle.warehouse,
-				posting_datetime=sle.posting_datetime,
-				creation=sle.creation,
+		with patch("erpnext.stock.stock_ledger.fold_corrections", side_effect=lambda rows: rows):
+			rows = get_sle_against_current_voucher(
+				frappe._dict(
+					item_code=sle.item_code,
+					warehouse=sle.warehouse,
+					posting_datetime=sle.posting_datetime,
+					creation=sle.creation,
+				)
 			)
-		)
 		self.assertEqual([row.name for row in rows], [sle.name])
 
 		plan = frappe.db.sql(f"explain {frappe.db.last_query}", as_dict=True)
@@ -2511,13 +2464,12 @@ def create_delivery_note_entries_for_batchwise_item_valuation_test(dn_entry_list
 
 
 def fetch_sle_details_for_doc_list(doc_list, columns, as_dict=1):
-	return frappe.get_all(
-		"Stock Ledger Entry",
-		filters={"voucher_no": ["in", [doc.name for doc in doc_list]], "docstatus": 1},
-		fields=columns,
+	entries = get_ledger_entries(
+		{"voucher_no": ["in", [doc.name for doc in doc_list]], "docstatus": 1},
+		columns,
 		order_by="posting_datetime asc, creation asc",
-		as_list=not as_dict,
 	)
+	return entries if as_dict else [list(entry.values()) for entry in entries]
 
 
 def get_stock_value_from_q(q):

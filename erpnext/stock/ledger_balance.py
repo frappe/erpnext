@@ -6,6 +6,7 @@ from collections import defaultdict
 import frappe
 from frappe.model.meta import get_field_precision
 from frappe.query_builder import Order
+from frappe.query_builder.functions import Sum
 from frappe.utils import flt, get_datetime
 
 from erpnext.stock.doctype.inventory_dimension.inventory_dimension import get_inventory_dimensions
@@ -266,6 +267,22 @@ def fold_corrections(entries):
 	return entries
 
 
+def get_effective_entries(filters, limit=None):
+	entries = frappe.get_all(
+		"Stock Ledger Entry",
+		filters={**filters, "correction_of": ("is", "not set")},
+		fields=["name", *CORRECTED_FIELDS, *RATE_FIELDS],
+		limit=limit,
+	)
+	return fold_corrections(entries)
+
+
+def get_correction_value(name):
+	sle = frappe.qb.DocType("Stock Ledger Entry")
+	rows = frappe.qb.from_(sle).select(Sum(sle.stock_value_difference)).where(sle.correction_of == name).run()
+	return flt(rows[0][0]) if rows else 0.0
+
+
 def get_corrections(names):
 	if not names:
 		return {}
@@ -349,8 +366,6 @@ class LedgerReplay:
 			self.move(entry)
 
 		self.balance.value = flt(self.balance.value, self.currency_precision)
-		if not flt(self.balance.qty, self.flt_precision):
-			self.balance.value = 0.0
 
 		self.balance.posting_datetime = entry.posting_datetime
 		return self.balance
@@ -367,7 +382,7 @@ class LedgerReplay:
 		return any(entry.get(fieldname) for fieldname in self.dimensions)
 
 	def reset(self, entry):
-		qty, rate = flt(entry.qty_after_transaction), flt(entry.valuation_rate)
+		qty, rate = flt(entry.qty_after_transaction, self.flt_precision), flt(entry.valuation_rate)
 		self.balance.update(qty=qty, rate=rate, value=flt(qty * rate, self.currency_precision))
 		if self.valuation_method != "Moving Average":
 			self.balance.queue = [[qty, rate]]
@@ -375,7 +390,7 @@ class LedgerReplay:
 	def move(self, entry):
 		previous_qty = self.balance.qty
 		actual_qty = flt(entry.actual_qty)
-		self.balance.qty = round_off_if_near_zero(flt(previous_qty + actual_qty, RATE_PRECISION))
+		self.balance.qty = round_off_if_near_zero(flt(previous_qty + actual_qty, self.flt_precision))
 		self.balance.value = flt(self.balance.value) + flt(entry.stock_value_difference)
 		if self.is_bundle_valued(entry):
 			self.move_bundle(entry)
@@ -473,13 +488,44 @@ def get_bundle_queues(entries):
 	return {row.parent: json.loads(row.stock_queue) or [] for row in rows}
 
 
+def get_entries_with_balance(entries):
+	for entry in fold_corrections(entries):
+		balance = get_balance(entry.item_code, entry.warehouse, get_point_after(entry))
+		entry.update(
+			qty_after_transaction=flt(balance.qty),
+			valuation_rate=flt(balance.rate, RATE_PRECISION),
+			stock_value=get_held_value(balance),
+			stock_queue=json.dumps(balance.queue or []),
+		)
+
+	return entries
+
+
+def get_entry_balance(entry):
+	queue = entry.get("stock_queue") or []
+	if isinstance(queue, str):
+		queue = json.loads(queue) or []
+
+	return frappe._dict(
+		qty=flt(entry.get("qty_after_transaction")),
+		value=flt(entry.get("stock_value")),
+		rate=flt(entry.get("valuation_rate")),
+		queue=copy.deepcopy(queue),
+		posting_datetime=entry.get("posting_datetime"),
+	)
+
+
 def get_running_entry(balance, entry=None):
 	posting_datetime = get_datetime(balance.posting_datetime) if balance.posting_datetime else None
 	return frappe._dict(
 		entry or {},
 		qty_after_transaction=flt(balance.qty),
 		valuation_rate=flt(balance.rate),
-		stock_value=flt(balance.value),
+		stock_value=get_held_value(balance),
 		stock_queue=json.dumps(balance.queue or []),
 		posting_datetime=(entry or {}).get("posting_datetime") or posting_datetime,
 	)
+
+
+def get_held_value(balance):
+	return flt(balance.value) if flt(balance.qty, get_float_precision()) else 0.0

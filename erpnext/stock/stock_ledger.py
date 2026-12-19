@@ -35,6 +35,13 @@ from erpnext.stock.doctype.bin.bin import update_bin_columns, update_qty_from_sl
 from erpnext.stock.doctype.inventory_dimension.inventory_dimension import get_inventory_dimensions
 from erpnext.stock.doctype.serial_and_batch_bundle.services.valuation import save_entry_rates
 from erpnext.stock.doctype.stock_entry.services.carried_cost import CarriedCost, get_carrying_entries
+from erpnext.stock.ledger_balance import (
+	fold_corrections,
+	get_correction_value,
+	get_effective_values,
+	get_return_vouchers,
+)
+from erpnext.stock.ledger_corrections import get_correction, insert_corrections
 from erpnext.stock.period_balance import get_period_start, is_period_balance_maintained
 from erpnext.stock.period_balance.batch_balance import batch_period_reads_paused
 from erpnext.stock.period_balance.posting import refresh_walked_periods
@@ -75,15 +82,6 @@ REPOST_SLE_QUEUE_FIELDS = (
 	"creation",
 )
 
-BALANCE_FIELDS = ("qty_after_transaction", "valuation_rate", "stock_value", "stock_queue")
-VALUATION_FIELDS = (
-	"incoming_rate",
-	"outgoing_rate",
-	"valuation_rate",
-	"qty_after_transaction",
-	"stock_value",
-	"stock_value_difference",
-)
 STORED_RATE_PRECISION = 9
 POSTED_FIELDS = ("actual_qty", "incoming_rate", "outgoing_rate", "stock_value_difference")
 OPEN_REPOST_STATUSES = ("Queued", "In Progress", "Failed")
@@ -166,6 +164,7 @@ class LaterEntryPages:
 				(sle.item_code == self.item_code)
 				& (sle.warehouse == self.warehouse)
 				& (sle.is_cancelled == 0)
+				& sle.correction_of.isnull()
 				& (sle.posting_datetime >= self.posting_datetime)
 			)
 			.orderby(sle.posting_datetime)
@@ -1101,7 +1100,7 @@ class update_entries_after:
 		self.item_wh_reposted_till = {}
 		self.recalculated_stock_entries = set()
 		self.reserved_stock = {}
-		self.pending_sle_updates = {}
+		self.pending_corrections = []
 		self.stale_voucher_rates = StaleVoucherRates(self.update_outgoing_rate_on_transaction)
 
 		self.data = frappe._dict()
@@ -1213,8 +1212,8 @@ class update_entries_after:
 				self.initialize_reposting()
 				with batch_period_reads_paused():
 					self.repost_stock_ledgers(item_wh_sles)
-				self.set_bin_states_from_ledger()
 				refresh_walked_periods(self.walked_periods)
+				self.set_bin_states_from_ledger()
 				self.reset_vouchers_and_idx()
 				self.update_data_in_repost()
 
@@ -1244,6 +1243,8 @@ class update_entries_after:
 		self.change_datetimes = {}
 		self.next_linked_rate_entry = {}
 		self.locked_item_wh = set()
+		self.old_balances = {}
+		self.return_vouchers = set()
 
 	def get_item_wh_wise_last_posted_sle(self):
 		if self.args and self.args.get("item_wh_wise_last_posted_sle"):
@@ -1306,15 +1307,16 @@ class update_entries_after:
 				continue
 
 			if not self.can_defer_write(sle) or (sle.item_code, sle.warehouse) not in self.prev_sle_dict:
-				self.flush_sle_updates()
+				self.flush_corrections()
 
 			if self.reads_stale_voucher_rates(sle):
 				self.stale_voucher_rates.flush()
 
 			self.prepare_item_wh_for_entry(queued_sle)
 
-			saved_balance = frappe._dict({field: sle.get(field) for field in BALANCE_FIELDS})
+			stored_entry = frappe._dict(sle)
 			self.repost_stock_ledger_entry(sle)
+			self.apply_old_entry(stored_entry)
 			self.mark_walked_period(sle)
 
 			# To avoid duplicate reposting of same sle in case of multiple dependant sle
@@ -1327,13 +1329,13 @@ class update_entries_after:
 				self.include_carrying_entries_in_reposting(sle)
 				self.update_item_wh_wise_last_posted_sle(sle)
 
-			if self.is_settled(sle, saved_balance):
+			if self.is_settled(sle):
 				self.pause_item_wh(sle)
 
 			if i % 2000 == 0:
 				self.update_data_in_repost(len(self._sles), i)
 
-		self.flush_sle_updates()
+		self.flush_corrections()
 		self.stale_voucher_rates.flush()
 
 	def mark_walked_period(self, sle):
@@ -1357,6 +1359,29 @@ class update_entries_after:
 			)
 		elif item_wh_key not in self.prev_sle_dict:
 			self.prev_sle_dict[item_wh_key] = get_previous_sle_of_current_voucher(queued_sle)
+		else:
+			return
+
+		self.seed_old_balance(item_wh_key, self.prev_sle_dict[item_wh_key])
+
+	def seed_old_balance(self, item_wh_key, previous_entry):
+		from erpnext.stock.ledger_balance import LedgerReplay, get_entry_balance
+
+		replay = LedgerReplay(*item_wh_key, get_entry_balance(previous_entry or {}), company=self.company)
+		replay.return_vouchers = self.return_vouchers
+		self.old_balances[item_wh_key] = replay
+
+	def apply_old_entry(self, stored_entry):
+		item_wh_key = (stored_entry.item_code, stored_entry.warehouse)
+		replay = self.old_balances.get(item_wh_key)
+		if not replay:
+			return
+
+		if self.has_bundle_balance(stored_entry):
+			self.old_balances.pop(item_wh_key)
+			return
+
+		replay.apply(stored_entry)
 
 	def mark_walk_start(self, row):
 		item_wh_key = (row.item_code, row.warehouse)
@@ -1377,7 +1402,7 @@ class update_entries_after:
 		resume_at = self.paused_item_wh.get((queued_sle.item_code, queued_sle.warehouse))
 		return bool(resume_at) and get_datetime(queued_sle.posting_datetime) < resume_at
 
-	def is_settled(self, sle, saved_balance):
+	def is_settled(self, sle):
 		item_wh_key = (sle.item_code, sle.warehouse)
 		posting_datetime = get_datetime(sle.posting_datetime)
 		is_balance_reset = self.is_balance_reset(sle)
@@ -1392,9 +1417,7 @@ class update_entries_after:
 		if is_balance_reset:
 			return True
 
-		return self.has_saved_balance(sle, saved_balance) and not self.is_ledger_shifted(
-			item_wh_key, posting_datetime
-		)
+		return self.has_old_balance(sle) and not self.is_ledger_shifted(item_wh_key, posting_datetime)
 
 	def is_balance_reset(self, sle):
 		if sle.voucher_type != "Stock Reconciliation" or sle.is_adjustment_entry:
@@ -1415,17 +1438,24 @@ class update_entries_after:
 			"Stock Reconciliation Item", sle.voucher_detail_no, "reconcile_all_serial_batch", cache=True
 		)
 
-	def has_saved_balance(self, sle, saved_balance):
-		if sle.serial_no or (
-			(sle.has_serial_no or sle.has_batch_no) and not self.skip_serial_batch_valuation
-		):
+	def has_bundle_balance(self, sle):
+		return bool(
+			sle.serial_no
+			or ((sle.has_serial_no or sle.has_batch_no) and not self.skip_serial_batch_valuation)
+		)
+
+	def has_old_balance(self, sle):
+		from erpnext.stock.ledger_balance import get_running_entry
+
+		item_wh_key = (sle.item_code, sle.warehouse)
+		running_balance = self.prev_sle_dict.get(item_wh_key)
+		old_balance = self.old_balances.get(item_wh_key)
+		if not running_balance or not old_balance:
 			return False
 
-		running_balance = self.prev_sle_dict.get((sle.item_code, sle.warehouse))
-		if not running_balance:
-			return False
-
-		return self.get_comparable_balance(running_balance) == self.get_comparable_balance(saved_balance)
+		return self.get_comparable_balance(running_balance) == self.get_comparable_balance(
+			get_running_entry(old_balance.balance)
+		)
 
 	def get_comparable_balance(self, balance):
 		stock_queue = balance.stock_queue or []
@@ -1470,6 +1500,7 @@ class update_entries_after:
 			get_datetime(next_entry.posting_datetime) if next_entry else datetime.max
 		)
 		self.prev_sle_dict.pop(item_wh_key, None)
+		self.old_balances.pop(item_wh_key, None)
 
 		reposted_till = self.item_wh_reposted_till.get(item_wh_key)
 		if not reposted_till or get_datetime(sle.posting_datetime) < get_datetime(reposted_till):
@@ -1538,7 +1569,9 @@ class update_entries_after:
 				names.append(row.name)
 
 		missing = [name for name in names if name not in self._sle_batch]
-		self._sle_batch.update({row.name: row for row in get_sle_entries_by_names(missing)})
+		rows = get_sle_entries_by_names(missing)
+		self.return_vouchers |= get_return_vouchers(rows)
+		self._sle_batch.update({row.name: row for row in rows})
 		self._sle_batch = {name: self._sle_batch[name] for name in names if name in self._sle_batch}
 
 		return self._sle_batch.pop(queued_sle.name, None)
@@ -1644,7 +1677,7 @@ class update_entries_after:
 		if not self.repost_doc:
 			return
 
-		self.flush_sle_updates()
+		self.flush_corrections()
 		self.stale_voucher_rates.flush()
 
 		values_to_update = {
@@ -1743,6 +1776,7 @@ class update_entries_after:
 				"voucher_no": sle.voucher_no,
 				"voucher_detail_no": ("in", secondary_rows),
 				"is_cancelled": 0,
+				"correction_of": ("is", "not set"),
 			},
 			fields=["item_code", "warehouse", "posting_date", "posting_time", "posting_datetime", "creation"],
 		)
@@ -1835,7 +1869,7 @@ class update_entries_after:
 			sle.incoming_rate = rate
 
 	def process_sle(self, sle):
-		stored_values = get_valuation_values(sle)
+		effective_values = get_effective_values(sle)
 		self.set_item_settings(sle.item_code)
 
 		# previous sle data for this warehouse
@@ -1998,8 +2032,7 @@ class update_entries_after:
 			sle.stock_value_difference = flt(flt(sle.stock_value) - value_till_now, self.currency_precision)
 
 		sle.doctype = "Stock Ledger Entry"
-		sle.modified = now()
-		self.save_valuation_fields(sle, stored_values)
+		self.add_correction(sle, effective_values)
 
 		self.prev_sle_dict[key] = sle
 
@@ -2056,19 +2089,17 @@ class update_entries_after:
 
 		return bool(sle.recalculate_rate) and sle.voucher_type != "Stock Entry"
 
-	def save_valuation_fields(self, sle, stored_values):
-		if self.args.get("entry") or get_valuation_values(sle) == stored_values:
+	def add_correction(self, sle, effective_values):
+		if self.args.get("sle_id"):
 			return
 
-		if not self.can_defer_write(sle):
-			self.update_sle_valuation_fields(sle)
+		correction = get_correction(sle, effective_values, self.currency_precision)
+		if not correction:
 			return
 
-		self.pending_sle_updates[sle.name] = {
-			fieldname: sle.get(fieldname) for fieldname in (*VALUATION_FIELDS, "stock_queue", "modified")
-		}
-		if len(self.pending_sle_updates) >= REPOST_SLE_BATCH_SIZE:
-			self.flush_sle_updates()
+		self.pending_corrections.append(correction)
+		if not self.can_defer_write(sle) or len(self.pending_corrections) >= REPOST_SLE_BATCH_SIZE:
+			self.flush_corrections()
 
 	def can_defer_write(self, sle):
 		if self.args.get("sle_id") or sle.recalculate_rate or sle.dependant_sle_voucher_detail_no:
@@ -2082,37 +2113,9 @@ class update_entries_after:
 
 		return sle.voucher_type in ("Purchase Receipt", "Purchase Invoice") and flt(sle.actual_qty) > 0
 
-	def flush_sle_updates(self):
-		if not self.pending_sle_updates:
-			return
-
-		frappe.db.bulk_update(
-			"Stock Ledger Entry",
-			self.pending_sle_updates,
-			chunk_size=REPOST_SLE_BATCH_SIZE,
-			update_modified=False,
-		)
-		self.pending_sle_updates = {}
-
-	def update_sle_valuation_fields(self, sle):
-		# Write back only what the repost recomputes. A full db_update would also write the
-		# docstatus / is_cancelled read at the start of the repost, reviving an entry the user
-		# cancelled while the repost was running.
-		table = frappe.qb.DocType("Stock Ledger Entry")
-		query = frappe.qb.update(table)
-		for fieldname in (
-			"incoming_rate",
-			"outgoing_rate",
-			"valuation_rate",
-			"qty_after_transaction",
-			"stock_value",
-			"stock_value_difference",
-			"stock_queue",
-			"modified",
-		):
-			query = query.set(table[fieldname], sle.get(fieldname))
-
-		query.where((table.name == sle.name) & (table.is_cancelled == 0)).run()
+	def flush_corrections(self):
+		insert_corrections(self.pending_corrections)
+		self.pending_corrections = []
 
 	def get_serialized_values(self, sle):
 		from erpnext.stock.serial_batch_bundle import SerialNoValuation
@@ -2445,20 +2448,24 @@ class update_entries_after:
 
 	def get_outward_leg_value(self, sle):
 		"""Value that left the source warehouse for this transfer row, plus the row's additional cost."""
-		outward_value = frappe.db.get_value(
+		outward_legs = frappe.get_all(
 			"Stock Ledger Entry",
-			{
+			filters={
 				"voucher_type": sle.voucher_type,
 				"voucher_no": sle.voucher_no,
 				"voucher_detail_no": sle.voucher_detail_no,
 				"item_code": sle.item_code,
 				"actual_qty": ("<", 0),
 				"is_cancelled": 0,
+				"correction_of": ("is", "not set"),
 			},
-			"stock_value_difference",
+			fields=["name", "actual_qty", "incoming_rate", "outgoing_rate", "stock_value_difference"],
+			limit=1,
 		)
-		if outward_value is None:
+		if not outward_legs:
 			return None
+
+		outward_value = fold_corrections(outward_legs)[0].stock_value_difference
 
 		if sle.voucher_type != "Stock Entry":
 			return abs(flt(outward_value))
@@ -2977,7 +2984,7 @@ class update_entries_after:
 	def get_fallback_rate(self, sle) -> float:
 		"""When exact incoming rate isn't available use any of other "average" rates as fallback.
 		This should only get used for negative stock."""
-		self.flush_sle_updates()
+		self.flush_corrections()
 		return get_valuation_rate(
 			sle.item_code,
 			sle.warehouse,
@@ -3104,13 +3111,6 @@ class update_entries_after:
 		update_bin_columns(bin_name, {"actual_qty": 0.0, "stock_value": 0.0, "valuation_rate": 0.0})
 
 
-def get_valuation_values(sle):
-	return (
-		*(flt(sle.get(fieldname), STORED_RATE_PRECISION) for fieldname in VALUATION_FIELDS),
-		sle.get("stock_queue") or "",
-	)
-
-
 def get_sle_against_current_voucher(kwargs):
 	# Match on the row's stored posting_datetime. Re-deriving it from posting_date and posting_time
 	# makes rows whose stored value differs unmatchable, so the voucher gets reposted against nothing.
@@ -3130,6 +3130,7 @@ def get_sle_against_current_voucher(kwargs):
 			(doctype.item_code == kwargs.item_code)
 			& (doctype.warehouse == kwargs.warehouse)
 			& (doctype.is_cancelled == 0)
+			& doctype.correction_of.isnull()
 			& (doctype.posting_datetime == kwargs.posting_datetime)
 		)
 		.orderby(doctype.creation, order=Order.asc)
@@ -3142,7 +3143,7 @@ def get_sle_against_current_voucher(kwargs):
 	if frappe.db.db_type == "mariadb":
 		query = query.force_index("item_code_warehouse_posting_datetime_creation_index")
 
-	return query.run(as_dict=True)
+	return fold_corrections(query.run(as_dict=True))
 
 
 def get_previous_sle_of_current_voucher(args, operator="<", exclude_current_voucher=False):
@@ -3202,7 +3203,7 @@ def get_entry_with_balance(entry):
 	from erpnext.stock.ledger_balance import get_balance, get_point_after, get_running_entry
 
 	balance = get_balance(entry.item_code, entry.warehouse, get_point_after(entry))
-	return get_running_entry(balance, entry)
+	return get_running_entry(balance, fold_corrections([entry])[0])
 
 
 def get_previous_sle(args, for_update=False, extra_cond=None, for_report=False):
@@ -3327,16 +3328,15 @@ def get_sle_entries_by_names(names):
 	if not names:
 		return []
 
-	# nosemgrep
-	return frappe.db.sql(
-		"""
-		select *, posting_datetime as "timestamp"
-		from `tabStock Ledger Entry`
-		where name in %(names)s and is_cancelled = 0
-		for update""",
-		{"names": names},
-		as_dict=1,
+	table = frappe.qb.DocType("Stock Ledger Entry")
+	rows = (
+		frappe.qb.from_(table)
+		.select(table.star, table.posting_datetime.as_("timestamp"))
+		.where(table.name.isin(names) & (table.is_cancelled == 0) & table.correction_of.isnull())
+		.for_update()
+		.run(as_dict=True)
 	)
+	return fold_corrections(rows)
 
 
 def get_sle_by_voucher_detail_no(voucher_detail_no):
@@ -3345,6 +3345,7 @@ def get_sle_by_voucher_detail_no(voucher_detail_no):
 		filters={
 			"voucher_detail_no": voucher_detail_no,
 			"is_cancelled": 0,
+			"correction_of": ("is", "not set"),
 			"dependant_sle_voucher_detail_no": ("is", "not set"),
 		},
 		fields=["item_code", "warehouse", "posting_date", "posting_time", "posting_datetime", "creation"],
@@ -3791,7 +3792,7 @@ def get_stock_value_difference_of_cancelled_entry(args):
 	sle = frappe.qb.DocType("Stock Ledger Entry")
 	entry = (
 		frappe.qb.from_(sle)
-		.select(sle.stock_value_difference)
+		.select(sle.name, sle.stock_value_difference)
 		.where(
 			(sle.voucher_type == args.voucher_type)
 			& (sle.voucher_no == args.voucher_no)
@@ -3799,14 +3800,17 @@ def get_stock_value_difference_of_cancelled_entry(args):
 			& (sle.item_code == args.item_code)
 			& (sle.warehouse == args.warehouse)
 			& (sle.is_cancelled == 1)
+			& sle.correction_of.isnull()
 			& (sle.name != args.name)
 			& (sle.actual_qty * flt(args.actual_qty) <= 0)
 		)
 		.orderby(sle.creation, order=Order.desc)
 		.limit(1)
 	).run()
+	if not entry:
+		return 0.0
 
-	return flt(entry[0][0]) if entry else 0.0
+	return flt(entry[0][1]) + get_correction_value(entry[0][0])
 
 
 def get_stock_reco_qty_shift(kwargs):
@@ -3878,6 +3882,7 @@ def get_next_stock_reco(kwargs):
 			& (sle.voucher_type == "Stock Reconciliation")
 			& (sle.voucher_no != kwargs.get("voucher_no"))
 			& (sle.is_cancelled == 0)
+			& sle.correction_of.isnull()
 			& get_next_reco_datetime_condition(sle, kwargs)
 		)
 		.orderby(sle.posting_datetime)

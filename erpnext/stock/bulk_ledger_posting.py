@@ -38,7 +38,7 @@ class VoucherValuation(update_entries_after):
 	def initialize_previous_data(self, args):
 		pass
 
-	def save_valuation_fields(self, sle, stored_values):
+	def add_correction(self, sle, effective_values):
 		pass
 
 

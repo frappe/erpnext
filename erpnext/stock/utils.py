@@ -779,24 +779,28 @@ def add_additional_uom_columns(columns, result, include_uom, conversion_factors)
 
 
 def get_incoming_outgoing_rate_for_cancel(item_code, voucher_type, voucher_no, voucher_detail_no):
+	from erpnext.stock.ledger_balance import get_correction_value
+
 	sle = frappe.qb.DocType("Stock Ledger Entry")
-	outgoing_rate = (
+	entries = (
 		frappe.qb.from_(sle)
-		.select(Case().when(sle.actual_qty == 0, 0).else_(Abs(sle.stock_value_difference / sle.actual_qty)))
+		.select(sle.name, sle.actual_qty, sle.stock_value_difference)
 		.where(
 			(sle.voucher_type == voucher_type)
 			& (sle.voucher_no == voucher_no)
 			& (sle.item_code == item_code)
 			& (sle.voucher_detail_no == voucher_detail_no)
+			& sle.correction_of.isnull()
 		)
 		.orderby(sle.creation, order=frappe.qb.desc)
 		.limit(1)
-		.run()
+		.run(as_dict=True)
 	)
+	if not entries or not flt(entries[0].actual_qty):
+		return 0.0
 
-	outgoing_rate = outgoing_rate[0][0] if outgoing_rate else 0.0
-
-	return outgoing_rate
+	value = flt(entries[0].stock_value_difference) + get_correction_value(entries[0].name)
+	return abs(value / flt(entries[0].actual_qty))
 
 
 def is_reposting_item_valuation_in_progress():

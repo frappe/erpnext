@@ -945,7 +945,11 @@ class SellingController(StockController):
 			elif not serial_and_batch_bundle:
 				serial_and_batch_bundle = frappe.db.get_value(
 					"Stock Ledger Entry",
-					{"voucher_detail_no": item_row.name, "warehouse": item_row.warehouse},
+					{
+						"voucher_detail_no": item_row.name,
+						"warehouse": item_row.warehouse,
+						"correction_of": ("is", "not set"),
+					},
 					"serial_and_batch_bundle",
 				)
 
