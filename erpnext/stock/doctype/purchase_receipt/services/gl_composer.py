@@ -50,6 +50,7 @@ class PurchaseReceiptGLComposer(BaseStockGLComposer):
 		)
 		from erpnext.stock.doctype.landed_cost_voucher.landed_cost_voucher import (
 			get_custom_dimension_overrides,
+			update_draft_asset_amounts,
 		)
 		from erpnext.stock.doctype.purchase_receipt.purchase_receipt import get_stock_value_differences
 
@@ -381,7 +382,7 @@ class PurchaseReceiptGLComposer(BaseStockGLComposer):
 				warehouse_with_no_account.append(d.warehouse or d.rejected_warehouse)
 
 			if d.is_fixed_asset and d.landed_cost_voucher_amount:
-				doc.update_assets(d, d.valuation_rate)
+				update_draft_asset_amounts(doc, d)
 
 			# a non-stock item puts no rejected qty in stock
 			if d.item_code in stock_items and self.has_booked_rejected_material(d):
