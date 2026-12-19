@@ -5,7 +5,7 @@
 from unittest.mock import patch
 
 import frappe
-from frappe.utils import add_days, today
+from frappe.utils import add_days, cint, today
 
 from erpnext.accounts.doctype.pricing_rule.pricing_rule import reset_pricing_rule_details
 from erpnext.accounts.doctype.purchase_invoice.test_purchase_invoice import make_purchase_invoice
@@ -792,6 +792,31 @@ class TestPricingRule(ERPNextTestSuite):
 		si.submit()
 		item = si.items[0]
 		self.assertEqual(item.rate, 900)
+
+	def test_item_rule_qty_limits_on_standalone_return(self):
+		frappe.delete_doc_if_exists("Pricing Rule", "_Test Pricing Rule")
+		make_pricing_rule(selling=1, discount_percentage=10)
+
+		# a rule without limits applies to a return as it does to a sale
+		si = create_sales_invoice(is_return=1, qty=-3, do_not_submit=True)
+		self.assertEqual(si.items[0].discount_percentage, 10)
+		self.assertEqual(si.items[0].rate, 90)
+
+		frappe.delete_doc_if_exists("Pricing Rule", "_Test Pricing Rule")
+		make_pricing_rule(selling=1, discount_percentage=10, min_qty=3, min_amt=300)
+
+		# the size of the return is checked against the limits
+		for qty, rate in ((-2, 100), (-3, 90), (-5, 90)):
+			si = create_sales_invoice(is_return=1, qty=qty, do_not_submit=True)
+			self.assertEqual(si.items[0].rate, rate, f"return of qty {qty}")
+
+	def test_transaction_rule_qty_limits_on_standalone_return(self):
+		frappe.delete_doc_if_exists("Pricing Rule", "_Test Pricing Rule")
+		make_pricing_rule(selling=1, apply_on="Transaction", discount_percentage=10, min_qty=3)
+
+		for qty, grand_total in ((2, 200), (3, 270), (-2, -200), (-3, -270)):
+			si = create_sales_invoice(is_return=cint(qty < 0), qty=qty, do_not_submit=True)
+			self.assertEqual(si.grand_total, grand_total, f"invoice of qty {qty}")
 
 	def test_multiple_pricing_rules(self):
 		make_pricing_rule(

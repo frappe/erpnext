@@ -342,7 +342,9 @@ def filter_pricing_rules(args, pricing_rules, doc=None):
 		if pricing_rules[0].apply_rule_on_other and not pricing_rules[0].mixed_conditions and doc:
 			pricing_rules = get_qty_and_rate_for_other_item(doc, pr_doc, pricing_rules, args) or []
 		else:
-			pricing_rules = filter_pricing_rules_for_qty_amount(stock_qty, amount, pricing_rules, args)
+			pricing_rules = filter_pricing_rules_for_qty_amount(
+				stock_qty, amount, pricing_rules, args, standalone_return=is_standalone_return(args)
+			)
 
 		if not pricing_rules:
 			for d in original_pricing_rule:
@@ -433,12 +435,21 @@ def validate_quantity_and_amount_for_suggestion(args, qty, amount, item_code, tr
 	return msg
 
 
-def filter_pricing_rules_for_qty_amount(qty, rate, pricing_rules, args=None):
+def is_standalone_return(doc) -> bool:
+	"""A return without a source document is priced afresh, but its qty and amount are negative."""
+	return bool(doc and doc.get("is_return") and not doc.get("return_against"))
+
+
+def filter_pricing_rules_for_qty_amount(qty, rate, pricing_rules, args=None, standalone_return=False):
 	rules = []
 	# strip float noise only: Float and Currency columns hold 9 decimals, so no stored value is cut
 	precision = 9
 	qty = flt(qty, precision)
 	rate = flt(rate, precision)
+
+	if standalone_return:
+		# the qty and amount limits are for the size of the sale, so check the size of the return
+		qty, rate = abs(qty), abs(rate)
 
 	for rule in pricing_rules:
 		status = False
@@ -548,7 +559,9 @@ def get_qty_and_rate_for_other_item(doc, pr_doc, pricing_rules, row_item):
 
 			stock_qty = row.get("qty") * (row.get("conversion_factor") or 1.0)
 			amount = stock_qty * (flt(row.get("price_list_rate")) or flt(row.get("rate")))
-			pricing_rules = filter_pricing_rules_for_qty_amount(stock_qty, amount, pricing_rules, row)
+			pricing_rules = filter_pricing_rules_for_qty_amount(
+				stock_qty, amount, pricing_rules, row, standalone_return=is_standalone_return(doc)
+			)
 
 			if pricing_rules and pricing_rules[0]:
 				pricing_rules[0].apply_rule_on_other_items = other_items
@@ -660,7 +673,9 @@ def apply_pricing_rule_on_transaction(doc):
 	applied_rules = []
 
 	if pricing_rules:
-		pricing_rules = filter_pricing_rules_for_qty_amount(doc.total_qty, doc.total, pricing_rules)
+		pricing_rules = filter_pricing_rules_for_qty_amount(
+			doc.total_qty, doc.total, pricing_rules, standalone_return=is_standalone_return(doc)
+		)
 		pricing_rules = filter_pricing_rule_based_on_condition(pricing_rules, doc)
 
 	remove_free_item(doc, {d.name for d in pricing_rules})
@@ -760,7 +775,10 @@ def get_transaction_pricing_rules(doc):
 	# nosemgrep: frappe-semgrep-rules.rules.security.frappe-sql-format-injection -- transaction_type is validated; values use placeholders or are escaped
 	coupon_rules = frappe.db.sql(f"select * from `tabPricing Rule` where {conditions}", values, as_dict=True)
 	coupon_rules = filter_pricing_rules_for_qty_amount(
-		doc_before_save.total_qty, doc_before_save.total, coupon_rules
+		doc_before_save.total_qty,
+		doc_before_save.total,
+		coupon_rules,
+		standalone_return=is_standalone_return(doc_before_save),
 	)
 	for rule in filter_pricing_rule_based_on_condition(coupon_rules, doc_before_save):
 		field = "additional_discount_percentage" if rule.discount_percentage else "discount_amount"
