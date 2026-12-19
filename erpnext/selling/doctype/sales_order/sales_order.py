@@ -980,7 +980,7 @@ def get_work_order_items(sales_order: str, for_raw_material_request: int = 0):
 			)
 		]
 
-		work_order_qty = {} if for_raw_material_request else get_work_order_qty_by_row(so.name)
+		work_order_qty = {} if for_raw_material_request else get_work_order_qty_by_row([so.name])
 		overproduction_percentage_for_sales_order = (
 			frappe.get_single_value("Manufacturing Settings", "overproduction_percentage_for_sales_order")
 			/ 100
@@ -1021,9 +1021,12 @@ def get_work_order_items(sales_order: str, for_raw_material_request: int = 0):
 		return items
 
 
-def get_work_order_qty_by_row(sales_order: str) -> dict:
-	"""Submitted Work Order qty against each Sales Order row, keyed by (row name, item code)."""
-	from erpnext.manufacturing.doctype.work_order.services.status import qty_against_sales_order
+def get_work_order_qty_by_row(sales_orders: list) -> dict:
+	"""Submitted Work Order qty against each row of the Sales Orders, keyed by (row name, item code)."""
+	from erpnext.manufacturing.doctype.work_order.services.status import (
+		consolidated_qty_by_so_row,
+		qty_against_sales_order,
+	)
 
 	wo = qb.DocType("Work Order")
 	plan_item = qb.DocType("Production Plan Item")
@@ -1036,11 +1039,14 @@ def get_work_order_qty_by_row(sales_order: str) -> dict:
 			wo.production_item,
 			Sum(qty_against_sales_order(wo, plan_item)).as_("qty"),
 		)
-		.where((wo.sales_order == sales_order) & (wo.docstatus == 1))
+		.where(wo.sales_order.isin(sales_orders) & (wo.docstatus == 1))
 		.groupby(wo.sales_order_item, wo.production_item)
 		.run(as_dict=True)
 	)
-	return {(row.sales_order_item, row.production_item): row.qty for row in rows}
+	qty_by_row = {(row.sales_order_item, row.production_item): flt(row.qty) for row in rows}
+	for key, qty in consolidated_qty_by_so_row(sales_orders).items():
+		qty_by_row[key] = qty_by_row.get(key, 0) + qty
+	return qty_by_row
 
 
 @frappe.whitelist()
