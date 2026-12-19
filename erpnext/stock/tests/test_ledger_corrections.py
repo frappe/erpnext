@@ -4,6 +4,8 @@ from frappe.utils import add_days, flt, today
 from erpnext.accounts.utils import repost_gle_for_stock_vouchers
 from erpnext.stock import get_warehouse_account_map
 from erpnext.stock.doctype.item.test_item import make_item
+from erpnext.stock.doctype.purchase_receipt.mapper import make_purchase_invoice
+from erpnext.stock.doctype.purchase_receipt.test_purchase_receipt import make_purchase_receipt
 from erpnext.stock.doctype.stock_entry.stock_entry_utils import make_stock_entry
 from erpnext.stock.doctype.stock_reconciliation.test_stock_reconciliation import (
 	create_stock_reconciliation,
@@ -203,3 +205,21 @@ class TestLedgerCorrections(ERPNextTestSuite):
 
 		repost_gle_for_stock_vouchers([(issue.doctype, issue.name)], issue.posting_date, PERPETUAL_COMPANY)
 		self.assertEqual(get_gl_rows(issue.name), after)
+
+	@ERPNextTestSuite.change_settings(
+		"Buying Settings", {"maintain_same_rate": 0, "set_landed_cost_based_on_purchase_invoice_rate": 1}
+	)
+	def test_invoice_rate_corrects_the_receipt_without_changing_its_entry(self):
+		item_code = make_item(properties={"valuation_method": "FIFO"}).name
+		receipt = make_purchase_receipt(item_code=item_code, warehouse=WAREHOUSE, qty=10, rate=50)
+		before = get_ledger_rows(item_code)
+
+		invoice = make_purchase_invoice(receipt.name)
+		invoice.items[0].rate = 60
+		invoice.submit()
+
+		self.assert_old_rows_unchanged(before, get_ledger_rows(item_code))
+		corrections = get_corrections(item_code)
+		self.assertEqual([row.voucher_no for row in corrections], [receipt.name])
+		self.assertEqual(get_effective_value(receipt.name, item_code), 600)
+		self.assert_balances_follow_ledger(item_code)

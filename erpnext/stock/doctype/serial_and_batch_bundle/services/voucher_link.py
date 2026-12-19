@@ -225,10 +225,12 @@ class BundleVoucherLink:
 			).run()
 
 	def delink_serial_and_batch_bundle(self):
-		sles = frappe.get_all("Stock Ledger Entry", filters={"serial_and_batch_bundle": self.doc.name})
-
-		for sle in sles:
-			frappe.db.set_value("Stock Ledger Entry", sle.name, "serial_and_batch_bundle", None)
+		sle = frappe.qb.DocType("Stock Ledger Entry")
+		(
+			frappe.qb.update(sle)
+			.set(sle.serial_and_batch_bundle, None)
+			.where((sle.serial_and_batch_bundle == self.doc.name) & (sle.is_cancelled == 1))
+		).run()
 
 	def delink_reference_from_voucher(self):
 		or_filters = {"serial_and_batch_bundle": self.doc.name}

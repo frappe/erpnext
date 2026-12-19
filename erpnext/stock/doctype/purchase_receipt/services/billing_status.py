@@ -707,9 +707,6 @@ def adjust_incoming_rate_for_pr(doc) -> None:
 	for item in doc.get("items"):
 		item.db_update()
 
-	if doc.doctype == "Purchase Receipt":
-		doc.enable_recalculate_rate_in_sles()
-
 	doc.repost_future_sle_and_gle(force=True)
 
 	if doc.get("subcontracting_receipt"):
