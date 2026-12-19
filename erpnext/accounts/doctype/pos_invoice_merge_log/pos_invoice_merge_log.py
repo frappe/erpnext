@@ -102,6 +102,25 @@ class POSInvoiceMergeLog(Document):
 					)
 				)
 
+		# the merged invoice bills one customer, which cannot deliver another customer's Sales Order
+		other_customer_invoices = [d.pos_invoice for d in self.pos_invoices if d.customer != self.customer]
+		linked_invoices = set(
+			frappe.get_all(
+				"POS Invoice Item",
+				filters={"parent": ["in", other_customer_invoices], "so_detail": ["is", "set"]},
+				pluck="parent",
+			)
+			if other_customer_invoices
+			else []
+		)
+		for d in self.pos_invoices:
+			if d.pos_invoice in linked_invoices:
+				frappe.throw(
+					_(
+						"Row #{0}: POS Invoice {1} delivers a Sales Order of Customer {2}. Merge it based on Customer."
+					).format(d.idx, frappe.bold(d.pos_invoice), frappe.bold(d.customer))
+				)
+
 	def validate_pos_invoice_status(self):
 		pos_invoice_names = [d.pos_invoice for d in self.pos_invoices]
 		invoices = get_pos_invoice_values(
@@ -197,26 +216,26 @@ class POSInvoiceMergeLog(Document):
 
 	def process_merging_into_credit_notes(self, data):
 		credit_notes = {}
-		for key, value in data.items():
-			if not value:
-				continue
+		for key, returns in data.items():
+			# a credit note applies one billed amount flag to all its rows, so keep each choice apart
+			for flag in sorted({cint(d.update_billed_amount_in_sales_order) for d in returns}):
+				value = [d for d in returns if cint(d.update_billed_amount_in_sales_order) == flag]
+				credit_note = self.get_new_sales_invoice()
+				credit_note.is_return = 1
 
-			credit_note = self.get_new_sales_invoice()
-			credit_note.is_return = 1
+				credit_note = self.merge_pos_invoice_into(credit_note, value)
+				credit_note.return_against = key
 
-			credit_note = self.merge_pos_invoice_into(credit_note, value)
-			credit_note.return_against = key
+				credit_note.is_consolidated = 1
+				credit_note.flags.is_consolidated = True
+				credit_note.set_posting_time = 1
+				# TODO: return could be against multiple sales invoice which could also have been consolidated?
+				# credit_note.return_against = self.consolidated_invoice
+				credit_note.save()
+				credit_note.submit()
 
-			credit_note.is_consolidated = 1
-			credit_note.flags.is_consolidated = True
-			credit_note.set_posting_time = 1
-			# TODO: return could be against multiple sales invoice which could also have been consolidated?
-			# credit_note.return_against = self.consolidated_invoice
-			credit_note.save()
-			credit_note.submit()
-
-			self.consolidated_credit_note = credit_note.name
-			credit_notes[credit_note.name] = [d.name for d in value]
+				self.consolidated_credit_note = credit_note.name
+				credit_notes[credit_note.name] = [d.name for d in value]
 
 		return credit_notes
 
@@ -272,10 +291,21 @@ class POSInvoiceMergeLog(Document):
 				si_item = map_child_doc(
 					item,
 					invoice,
-					{"doctype": "Sales Invoice Item", "field_map": {"incoming_rate": "incoming_rate"}},
+					{
+						"doctype": "Sales Invoice Item",
+						# no_copy fields: the consolidated invoice delivers and bills the order rows
+						"field_map": {
+							"incoming_rate": "incoming_rate",
+							"sales_order": "sales_order",
+							"so_detail": "so_detail",
+						},
+					},
 				)
 				si_item.pos_invoice = doc.name
 				si_item.pos_invoice_item = item.name
+				# an order link without its row was never checked, so it must not skip the credit limit check
+				if not si_item.so_detail:
+					si_item.sales_order = None
 				if doc.is_return:
 					reversed_row = reversed_rows.get(item.pos_invoice_item) or frappe._dict()
 					si_item.sales_invoice_item = reversed_row.get("name")

@@ -19,6 +19,7 @@ from erpnext.accounts.doctype.pos_closing_entry.test_pos_closing_entry import in
 from erpnext.accounts.doctype.pos_invoice.pos_invoice import make_sales_return
 from erpnext.accounts.doctype.pos_invoice.test_pos_invoice import create_pos_invoice
 from erpnext.accounts.doctype.pos_opening_entry.test_pos_opening_entry import create_opening_entry
+from erpnext.controllers.status_updater import OverAllowanceError
 from erpnext.stock.doctype.item.test_item import make_item
 from erpnext.stock.doctype.serial_and_batch_bundle.test_serial_and_batch_bundle import (
 	get_serial_nos_from_bundle,
@@ -242,6 +243,382 @@ class TestPOSInvoiceMergeLog(ERPNextTestSuite):
 					invoice.reload().cancel()
 				with self.set_user("Administrator"):
 					stock_entry.cancel()
+
+	def make_linked_pos_invoice(self, so, qty, customer=None, do_not_save=False):
+		pos_inv = create_pos_invoice(
+			item=so.items[0].item_code, qty=qty, rate=300, customer=customer, do_not_save=1
+		)
+		pos_inv.items[0].sales_order = so.name
+		pos_inv.items[0].so_detail = so.items[0].name
+		pos_inv.append("payments", {"mode_of_payment": "Cash", "account": "Cash - _TC", "amount": 300 * qty})
+		if not do_not_save:
+			pos_inv.insert().submit()
+		return pos_inv
+
+	def make_sales_order_with_stock(self, reserve_stock=0):
+		from erpnext.selling.doctype.sales_order.test_sales_order import make_sales_order
+
+		item = make_item("_Test POS Sales Order Link Item", {"is_stock_item": 1}).name
+		make_stock_entry(item_code=item, target="_Test Warehouse - _TC", qty=10, basic_rate=100)
+		so = make_sales_order(item_code=item, qty=2, rate=300, do_not_submit=True)
+		so.reserve_stock = reserve_stock
+		so.submit()
+		return so
+
+	@ERPNextTestSuite.change_settings(
+		"Stock Settings",
+		{
+			"enable_stock_reservation": 1,
+			"auto_reserve_serial_and_batch": 1,
+			"auto_create_serial_and_batch_bundle_for_outward": 1,
+			"allow_negative_stock": 0,
+		},
+	)
+	def test_linked_pos_invoice_delivers_the_stock_its_sales_order_reserved(self):
+		from erpnext.selling.doctype.sales_order.test_sales_order import make_sales_order
+
+		def reserved_entries(so):
+			sre = frappe.db.get_value("Stock Reservation Entry", {"voucher_no": so.name})
+			return sre, frappe.get_all("Serial and Batch Entry", {"parent": sre}, pluck="batch_no")
+
+		def picked(pos_inv, field):
+			return sorted(
+				frappe.get_all(
+					"Serial and Batch Entry",
+					{"parent": pos_inv.items[0].serial_and_batch_bundle},
+					pluck=field,
+				)
+			)
+
+		plain = make_item("_Test POS Reserved Plain Item", {"is_stock_item": 1}).name
+		batched = make_item(
+			"_Test POS Reserved Batch Item",
+			{
+				"is_stock_item": 1,
+				"has_batch_no": 1,
+				"create_new_batch": 1,
+				"batch_number_series": "PRB-.#####",
+			},
+		).name
+		serial = make_item(
+			"_Test POS Reserved Serial Item",
+			{"is_stock_item": 1, "has_serial_no": 1, "serial_no_series": "PRS-.#####"},
+		).name
+
+		orders = {}
+		for item in (plain, batched, serial):
+			make_stock_entry(item_code=item, target="_Test Warehouse - _TC", qty=2, basic_rate=100)
+			so = make_sales_order(item_code=item, qty=2, rate=300, do_not_submit=True)
+			so.reserve_stock = 1
+			orders[item] = so.submit()
+
+		# a free batch received later must not be picked before the reserved one
+		make_stock_entry(item_code=batched, target="_Test Warehouse - _TC", qty=2, basic_rate=100)
+		reserved_serials = sorted(frappe.get_all("Serial No", {"item_code": serial}, pluck="name"))
+
+		sales = {item: self.make_linked_pos_invoice(so, qty=2) for item, so in orders.items()}
+		self.assertEqual(picked(sales[batched], "batch_no"), reserved_entries(orders[batched])[1])
+		self.assertEqual(picked(sales[serial], "serial_no"), reserved_serials)
+
+		self.make_closing_entry()
+		for so in orders.values():
+			sre = reserved_entries(so)[0]
+			self.assertEqual(frappe.db.get_value("Stock Reservation Entry", sre, "delivered_qty"), 2)
+
+	@ERPNextTestSuite.change_settings(
+		"Stock Settings",
+		{
+			"enable_stock_reservation": 1,
+			"auto_reserve_serial_and_batch": 1,
+			"auto_create_serial_and_batch_bundle_for_outward": 1,
+			"allow_negative_stock": 0,
+		},
+	)
+	def test_sale_picks_the_batch_qty_its_order_row_reserved(self):
+		from erpnext.selling.doctype.sales_order.test_sales_order import make_sales_order
+		from erpnext.stock.serial_batch_bundle.availability.batches import get_auto_batch_nos
+
+		def make_order(item, qty):
+			so = make_sales_order(item_code=item, qty=qty, rate=300, do_not_submit=True)
+			so.reserve_stock = 1
+			return so.submit()
+
+		def picked(pos_inv):
+			return frappe.get_all(
+				"Serial and Batch Entry",
+				{"parent": pos_inv.items[0].serial_and_batch_bundle},
+				["batch_no", "qty"],
+				order_by="batch_no",
+			)
+
+		def make_batch_item(name, series):
+			return make_item(
+				name,
+				{"is_stock_item": 1, "has_batch_no": 1, "create_new_batch": 1, "batch_number_series": series},
+			).name
+
+		# a pending sale of one order is not counted twice against another order's share of the batch
+		item = make_batch_item("_Test POS Shared Batch Item", "PSH-.#####")
+		make_stock_entry(item_code=item, target="_Test Warehouse - _TC", qty=4, basic_rate=100)
+		batch = frappe.db.get_value("Batch", {"item": item})
+		first, second = make_order(item, 2), make_order(item, 2)
+		self.make_linked_pos_invoice(first, qty=2)
+
+		# a reservation left out of what is subtracted gives no credit either
+		first_reservation = frappe.db.get_value("Stock Reservation Entry", {"voucher_no": first.name})
+		free_batches = get_auto_batch_nos(
+			frappe._dict(
+				item_code=item, warehouse="_Test Warehouse - _TC", ignore_voucher_nos=[first_reservation]
+			)
+		)
+		self.assertEqual(free_batches, [])
+
+		self.assertEqual(
+			picked(self.make_linked_pos_invoice(second, qty=2)), [{"batch_no": batch, "qty": -2}]
+		)
+
+		# an older pending sale whose order row belongs to another order holds no part of that reservation
+		item = make_batch_item("_Test POS Mismatched Batch Item", "PSM-.#####")
+		make_stock_entry(item_code=item, target="_Test Warehouse - _TC", qty=4, basic_rate=100)
+		reserved_order = make_order(item, 2)
+		other_order = make_sales_order(item_code=item, qty=2, rate=300)
+		sale = self.make_linked_pos_invoice(other_order, qty=2)
+		frappe.db.set_value("POS Invoice Item", sale.items[0].name, "so_detail", reserved_order.items[0].name)
+		free_batches = get_auto_batch_nos(frappe._dict(item_code=item, warehouse="_Test Warehouse - _TC"))
+		self.assertEqual(free_batches, [])
+
+		# a row that reserved one unit in each of two batches takes those units, not a free one
+		item = make_batch_item("_Test POS Split Batch Item", "PSP-.#####")
+		for _i in range(2):
+			make_stock_entry(item_code=item, target="_Test Warehouse - _TC", qty=1, basic_rate=100)
+		batches = sorted(frappe.get_all("Batch", {"item": item}, pluck="name"))
+		so = make_order(item, 2)
+		make_stock_entry(
+			item_code=item, target="_Test Warehouse - _TC", qty=1, basic_rate=100, batch_no=batches[0]
+		)
+		picked_batches = get_auto_batch_nos(
+			frappe._dict(
+				item_code=item,
+				warehouse="_Test Warehouse - _TC",
+				qty=2,
+				sabb_voucher_type="Delivery Note",
+				sales_order_item=so.items[0].name,
+				pick_reserved_items=True,
+			)
+		)
+		self.assertEqual(
+			sorted((d.batch_no, d.qty) for d in picked_batches), [(batches[0], 1), (batches[1], 1)]
+		)
+
+	@ERPNextTestSuite.change_settings("Stock Settings", {"enable_stock_reservation": 1})
+	def test_consolidated_invoice_delivers_and_bills_linked_sales_order(self):
+		so = self.make_sales_order_with_stock(reserve_stock=1)
+		pos_inv = self.make_linked_pos_invoice(so, qty=2)
+
+		closing_entry = self.make_closing_entry()
+
+		pos_inv.load_from_db()
+		row = frappe.db.get_value(
+			"Sales Invoice Item",
+			{"parent": pos_inv.consolidated_invoice},
+			["sales_order", "so_detail"],
+			as_dict=True,
+		)
+		self.assertEqual((row.sales_order, row.so_detail), (so.name, so.items[0].name))
+
+		so.load_from_db()
+		self.assertEqual((so.items[0].delivered_qty, so.per_delivered, so.per_billed), (2, 100, 100))
+		reservation = {"voucher_detail_no": so.items[0].name, "docstatus": 1}
+		self.assertEqual(frappe.db.get_value("Stock Reservation Entry", reservation, "delivered_qty"), 2)
+
+		# cancelling the closing hands the order and its reservation back
+		closing_entry.cancel()
+		so.load_from_db()
+		self.assertEqual((so.items[0].delivered_qty, so.per_billed), (0, 0))
+		self.assertEqual(frappe.db.get_value("Stock Reservation Entry", reservation, "delivered_qty"), 0)
+
+	def test_consolidated_return_reverses_sales_order_delivery(self):
+		so = self.make_sales_order_with_stock()
+		pos_inv = self.make_linked_pos_invoice(so, qty=2)
+		pos_return = make_sales_return(pos_inv.name)
+		pos_return.paid_amount = pos_return.payments[0].amount = -600
+		pos_return.submit()
+
+		self.make_closing_entry()
+
+		so.load_from_db()
+		self.assertEqual((so.items[0].delivered_qty, so.items[0].returned_qty, so.per_delivered), (0, 2, 0))
+
+	def test_return_made_in_sales_invoice_mode_reverses_sales_order_delivery(self):
+		so = self.make_sales_order_with_stock()
+		pos_inv = self.make_linked_pos_invoice(so, qty=2)
+		frappe.get_doc(
+			{
+				"doctype": "POS Invoice Merge Log",
+				"company": pos_inv.company,
+				"customer": pos_inv.customer,
+				"posting_date": pos_inv.posting_date,
+				"posting_time": pos_inv.posting_time,
+				"pos_invoices": [{"pos_invoice": pos_inv.name}],
+			}
+		).insert().submit()
+
+		frappe.db.set_single_value("POS Settings", "invoice_type", "Sales Invoice")
+		pos_return = make_sales_return(pos_inv.name)
+		pos_return.paid_amount = pos_return.payments[0].amount = -600
+		pos_return.submit()
+
+		so.load_from_db()
+		self.assertEqual((so.items[0].delivered_qty, so.items[0].returned_qty), (0, 2))
+
+	def test_returns_with_different_billed_amount_flags_get_their_own_credit_notes(self):
+		so = self.make_sales_order_with_stock()
+		pos_inv = self.make_linked_pos_invoice(so, qty=2)
+		for update_billed_amount in (1, 0):
+			pos_return = make_sales_return(pos_inv.name)
+			pos_return.items[0].qty = -1
+			pos_return.update_billed_amount_in_sales_order = update_billed_amount
+			pos_return.paid_amount = pos_return.payments[0].amount = -300
+			pos_return.submit()
+
+		self.make_closing_entry()
+
+		# only the return set to update the billed amount lowers it
+		self.assertEqual(frappe.db.get_value("Sales Order Item", so.items[0].name, "billed_amt"), 300)
+
+	def test_pos_invoice_refuses_sales_order_rows_consolidation_would_refuse(self):
+		so = self.make_sales_order_with_stock()
+		with self.subTest(case="another customer"):
+			pos_inv = self.make_linked_pos_invoice(so, qty=1, customer="_Test Customer 2", do_not_save=True)
+			self.assertRaises(frappe.ValidationError, pos_inv.insert)
+
+		with self.subTest(case="closed order"):
+			so.update_status("Closed")
+			pos_inv = self.make_linked_pos_invoice(so, qty=1, do_not_save=True)
+			self.assertRaises(frappe.ValidationError, pos_inv.insert)
+			so.update_status("Draft")
+
+		with self.subTest(case="row of another order"):
+			other_so = self.make_sales_order_with_stock()
+			pos_inv = self.make_linked_pos_invoice(so, qty=1, do_not_save=True)
+			pos_inv.items[0].so_detail = other_so.items[0].name
+			self.assertRaises(frappe.ValidationError, pos_inv.insert)
+
+		with self.subTest(case="closed order row"):
+			from erpnext.controllers.item_close import update_closed_status
+			from erpnext.selling.doctype.sales_order.test_sales_order import make_sales_order
+
+			two_row_so = make_sales_order(
+				item_code=so.items[0].item_code, qty=2, rate=300, do_not_submit=True
+			)
+			two_row_so.append(
+				"items",
+				{
+					**two_row_so.items[0].as_dict(no_default_fields=True),
+					"name": None,
+					"item_code": "_Test Item",
+				},
+			)
+			two_row_so.submit()
+			update_closed_status("Sales Order", two_row_so.name, [two_row_so.items[0].name], 1)
+			pos_inv = self.make_linked_pos_invoice(two_row_so, qty=1, do_not_save=True).insert()
+			self.assertRaises(frappe.ValidationError, pos_inv.submit)
+
+		with self.subTest(case="more than the order row has left"):
+			self.make_linked_pos_invoice(so, qty=2)
+			pos_inv = self.make_linked_pos_invoice(so, qty=1, do_not_save=True).insert()
+			self.assertRaises(OverAllowanceError, pos_inv.submit)
+
+	@ERPNextTestSuite.change_settings("Stock Settings", {"enable_stock_reservation": 1})
+	def test_pos_invoice_refuses_a_warehouse_the_order_did_not_reserve(self):
+		so = self.make_sales_order_with_stock(reserve_stock=1)
+		make_stock_entry(
+			item_code=so.items[0].item_code, target="_Test Warehouse 1 - _TC", qty=2, basic_rate=100
+		)
+
+		pos_inv = self.make_linked_pos_invoice(so, qty=2, do_not_save=True)
+		pos_inv.items[0].warehouse = "_Test Warehouse 1 - _TC"
+		self.assertRaises(frappe.ValidationError, pos_inv.insert)
+
+	def test_pending_pos_invoices_count_what_consolidation_delivers_and_bills(self):
+		so = self.make_sales_order_with_stock()
+
+		# the merge applies one update stock flag to all rows, so this invoice still delivers
+		without_stock = self.make_linked_pos_invoice(so, qty=2, do_not_save=True)
+		without_stock.update_stock = 0
+		without_stock.items[0].rate = 50
+		without_stock.payments[0].amount = 100
+		without_stock.insert().submit()
+		pos_inv = self.make_linked_pos_invoice(so, qty=1, do_not_save=True).insert()
+		self.assertRaises(OverAllowanceError, pos_inv.submit)
+
+		# and a sale without stock update still delivers what a pending stock sale left
+		so = self.make_sales_order_with_stock()
+		with_stock = self.make_linked_pos_invoice(so, qty=2, do_not_save=True)
+		with_stock.items[0].rate = 50
+		with_stock.payments[0].amount = 100
+		with_stock.insert().submit()
+		without_stock = self.make_linked_pos_invoice(so, qty=1, do_not_save=True)
+		without_stock.update_stock = 0
+		without_stock.items[0].rate = 50
+		without_stock.payments[0].amount = 50
+		without_stock.insert()
+		self.assertRaises(OverAllowanceError, without_stock.submit)
+
+		# a pending return frees nothing until its closing posts it
+		so = self.make_sales_order_with_stock()
+		sale = self.make_linked_pos_invoice(so, qty=2)
+		pos_return = make_sales_return(sale.name)
+		pos_return.update_billed_amount_in_sales_order = 1
+		pos_return.paid_amount = pos_return.payments[0].amount = -600
+		pos_return.submit()
+		pos_inv = self.make_linked_pos_invoice(so, qty=2, do_not_save=True).insert()
+		self.assertRaises(OverAllowanceError, pos_inv.submit)
+
+	def test_order_link_without_its_row_is_not_carried_to_the_consolidated_invoice(self):
+		so = self.make_sales_order_with_stock()
+		pos_inv = self.make_linked_pos_invoice(so, qty=1, do_not_save=True)
+		pos_inv.items[0].so_detail = None
+		pos_inv.insert().submit()
+
+		self.make_closing_entry()
+
+		consolidated_invoice = frappe.db.get_value("POS Invoice", pos_inv.name, "consolidated_invoice")
+		self.assertFalse(
+			frappe.db.get_value("Sales Invoice Item", {"parent": consolidated_invoice}, "sales_order")
+		)
+
+	def test_customer_group_merge_refuses_another_customers_sales_order(self):
+		so = self.make_sales_order_with_stock()
+		pos_inv = self.make_linked_pos_invoice(so, qty=1)
+		merge_log = frappe.get_doc(
+			{
+				"doctype": "POS Invoice Merge Log",
+				"company": "_Test Company",
+				"posting_date": frappe.utils.nowdate(),
+				"posting_time": frappe.utils.nowtime(),
+				"merge_invoices_based_on": "Customer Group",
+				"customer_group": "All Customer Groups",
+				"customer": "_Test Customer 2",
+				"pos_invoices": [{"pos_invoice": pos_inv.name}],
+			}
+		)
+		self.assertRaisesRegex(frappe.ValidationError, "Merge it based on Customer", merge_log.insert)
+
+	def test_consolidation_keeps_order_link_with_invoice_discount_and_same_rate_rule(self):
+		so = self.make_sales_order_with_stock()
+		with self.change_settings(
+			"Selling Settings", {"maintain_same_sales_rate": 1, "maintain_same_rate_action": "Stop"}
+		):
+			pos_inv = self.make_linked_pos_invoice(so, qty=2, do_not_save=True)
+			pos_inv.additional_discount_percentage = 10
+			pos_inv.payments[0].amount = 540
+			pos_inv.insert().submit()
+
+			self.make_closing_entry()
+
+		so.load_from_db()
+		self.assertEqual((so.per_delivered, so.items[0].billed_amt), (100, 540))
 
 	def test_consolidation_for_customer_on_hold(self):
 		pos_inv = create_pos_invoice(rate=300, do_not_submit=1)

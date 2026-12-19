@@ -16,6 +16,7 @@ def get_reserved_voucher_details(kwargs):
 	field_mapper = {
 		"Delivery Note": [["Delivery Note Item", "so_detail"]],
 		"Sales Invoice": [["Sales Invoice Item", "so_detail"]],
+		"POS Invoice": [["POS Invoice Item", "so_detail"]],
 		"Stock Entry": [["Stock Entry", "work_order"], ["Stock Entry", "subcontracting_inward_order"]],
 		"Work Order": [["Work Order", "production_plan"], ["Work Order", "subcontracting_inward_order"]],
 		"Pick List": [["Pick List", "work_order"]],
@@ -32,6 +33,7 @@ def get_reserved_voucher_details(kwargs):
 	voucher_based_filters = {
 		"Delivery Note": voucher_item_filters,
 		"Sales Invoice": voucher_item_filters,
+		"POS Invoice": voucher_item_filters,
 		"Stock Entry": {
 			"name": kwargs.get("sabb_voucher_no"),
 			"docstatus": ("<", 2),
@@ -56,7 +58,7 @@ def get_reserved_voucher_details(kwargs):
 			)
 		)
 
-	if kwargs.get("sabb_voucher_type") in ("Delivery Note", "Sales Invoice") and any(
+	if kwargs.get("sabb_voucher_type") in ("Delivery Note", "Sales Invoice", "POS Invoice") and any(
 		reserved_voucher_details
 	):
 		# bundle components are reserved against the Sales Order's packed item rows
@@ -423,6 +425,97 @@ def get_reserved_batches_for_sre(kwargs) -> dict:
 		)
 
 	return reserved_batches_details
+
+
+def get_open_batch_reservations_by_order_row(kwargs) -> dict:
+	"""Open batch qty reserved by each Sales Order row, by (row, batch, warehouse)."""
+	sre = frappe.qb.DocType("Stock Reservation Entry")
+	sb_entry = frappe.qb.DocType("Serial and Batch Entry")
+	query = (
+		frappe.qb.from_(sre)
+		.inner_join(sb_entry)
+		.on(sre.name == sb_entry.parent)
+		.select(
+			sre.voucher_detail_no,
+			sb_entry.batch_no,
+			sre.warehouse,
+			Sum(sb_entry.qty - sb_entry.delivered_qty).as_("qty"),
+		)
+		.where(
+			(sre.docstatus == 1)
+			& (sre.voucher_type == "Sales Order")
+			& (sre.item_code == kwargs.item_code)
+			& (sre.delivered_qty < sre.reserved_qty)
+			& (sre.reservation_based_on == "Serial and Batch")
+		)
+		.groupby(sre.voucher_detail_no, sb_entry.batch_no, sre.warehouse)
+	)
+
+	if kwargs.get("company"):
+		query = query.where(sre.company == kwargs.get("company"))
+
+	if kwargs.get("warehouse"):
+		warehouses = kwargs.warehouse if isinstance(kwargs.warehouse, list) else [kwargs.warehouse]
+		query = query.where(sre.warehouse.isin(warehouses))
+
+	if kwargs.get("ignore_voucher_nos"):
+		query = query.where(sre.name.notin(kwargs.get("ignore_voucher_nos")))
+
+	return {
+		(d.voucher_detail_no, d.batch_no, d.warehouse): d.qty for d in query.run(as_dict=True) if d.qty > 0
+	}
+
+
+def get_pending_pos_batches_by_order_row(kwargs) -> dict:
+	"""Batch qty that submitted, unconsolidated POS Invoices hold for each Sales Order row."""
+	pos_inv = frappe.qb.DocType("POS Invoice")
+	pos_item = frappe.qb.DocType("POS Invoice Item")
+	so_item = frappe.qb.DocType("Sales Order Item")
+	query = (
+		frappe.qb.from_(pos_inv)
+		.inner_join(pos_item)
+		.on(pos_inv.name == pos_item.parent)
+		# only rows whose order row belongs to their order hold part of its reservation
+		.inner_join(so_item)
+		.on((so_item.name == pos_item.so_detail) & (so_item.parent == pos_item.sales_order))
+		.select(
+			pos_item.so_detail,
+			pos_item.batch_no,
+			pos_item.warehouse,
+			pos_item.stock_qty,
+			pos_item.serial_and_batch_bundle,
+		)
+		.where(
+			(Coalesce(pos_inv.consolidated_invoice, "") == "")
+			& (pos_inv.docstatus == 1)
+			& (pos_item.item_code == kwargs.item_code)
+			& (Coalesce(pos_item.so_detail, "") != "")
+		)
+	)
+
+	if kwargs.get("company"):
+		query = query.where(pos_inv.company == kwargs.get("company"))
+
+	if kwargs.get("ignore_voucher_nos"):
+		query = query.where(pos_inv.name.notin(kwargs.get("ignore_voucher_nos")))
+
+	rows = query.run(as_dict=True)
+	held = defaultdict(float)
+	order_row_of_bundle = {d.serial_and_batch_bundle: d.so_detail for d in rows if d.serial_and_batch_bundle}
+	if order_row_of_bundle:
+		for d in frappe.get_all(
+			"Serial and Batch Entry",
+			filters={"parent": ("in", list(order_row_of_bundle)), "batch_no": ("is", "set")},
+			fields=["parent", "batch_no", "warehouse", "qty"],
+		):
+			held[(order_row_of_bundle[d.parent], d.batch_no, d.warehouse)] -= d.qty
+
+	# POS Invoices with a batch no but no bundle (old invoices)
+	for d in rows:
+		if d.batch_no and not d.serial_and_batch_bundle:
+			held[(d.so_detail, d.batch_no, d.warehouse)] += d.stock_qty
+
+	return held
 
 
 def get_cross_warehouse_sre_details(kwargs):
