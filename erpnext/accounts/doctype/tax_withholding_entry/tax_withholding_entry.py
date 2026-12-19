@@ -197,6 +197,8 @@ class TaxWithholdingEntry(Document):
 
 				new_entry = frappe.copy_doc(old_entry)
 				new_entry.update(values_to_update)
+				# copy_doc clears docstatus outside tests, the split stays submitted like its document
+				new_entry.docstatus = old_entry.docstatus
 				new_entry.flags.skip_docstatus_validation = True
 				new_entry.insert()
 
@@ -382,6 +384,8 @@ class TaxWithholdingEntry(Document):
 				"withholding_date": None,
 			}
 			new_entry.update(values_to_update)
+			# copy_doc clears docstatus outside tests, the reopened amount stays submitted like its document
+			new_entry.docstatus = entry.docstatus
 			new_entry.flags.skip_docstatus_validation = True
 			new_entry.insert()
 
