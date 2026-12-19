@@ -2545,12 +2545,9 @@ class update_entries_after:
 			if flt(self.wh_data.qty_after_transaction) >= 0 and sle.outgoing_rate:
 				self.wh_data.valuation_rate = sle.outgoing_rate
 
-			if not self.wh_data.valuation_rate and actual_qty > 0:
-				self.wh_data.valuation_rate = sle.incoming_rate
-
 			# Get valuation rate from previous SLE or Item master, if item does not have the
 			# allow zero valuration rate flag set
-			if not self.wh_data.valuation_rate and sle.voucher_detail_no:
+			if not self.wh_data.valuation_rate and actual_qty < 0 and sle.voucher_detail_no:
 				allow_zero_valuation_rate = self.check_if_allow_zero_valuation_rate(
 					sle.voucher_type, sle.voucher_detail_no
 				)

@@ -1111,6 +1111,70 @@ class TestStockLedgerEntry(ERPNextTestSuite, StockTestMixin):
 		receipt2 = make_stock_entry(item_code=item, target=warehouse, qty=15, rate=15)
 		self.assertSLEs(receipt2, [{"stock_queue": [[5, 15]], "stock_value_difference": 175}])
 
+	def test_purchase_return_on_short_stock_keeps_shortfall_rate(self):
+		warehouse = "_Test Warehouse - _TC"
+		for valuation_method in ("FIFO", "LIFO"):
+			with self.subTest(valuation_method=valuation_method):
+				item = make_item(
+					properties={"allow_negative_stock": 1, "valuation_method": valuation_method}
+				).name
+				make_stock_entry(item_code=item, target=warehouse, qty=5, rate=100)
+				make_stock_entry(item_code=item, source=warehouse, qty=9)
+				receipt = make_purchase_receipt(item_code=item, warehouse=warehouse, qty=3, rate=300)
+				purchase_return = make_purchase_receipt(
+					item_code=item,
+					warehouse=warehouse,
+					qty=-2,
+					rate=300,
+					is_return=1,
+					return_against=receipt.name,
+				)
+
+				self.assertSLEs(
+					purchase_return,
+					[
+						{
+							"qty_after_transaction": -3,
+							"stock_value": -300,
+							"stock_value_difference": -200,
+							"stock_queue": [[-3, 100]],
+						}
+					],
+				)
+
+	def test_receipt_on_zero_rated_moving_average_shortfall_keeps_its_rate(self):
+		warehouse = "_Test Warehouse - _TC"
+		item = make_item(properties={"allow_negative_stock": 1, "valuation_method": "Moving Average"}).name
+		issue = make_stock_entry(item_code=item, source=warehouse, qty=10, do_not_submit=True)
+		issue.items[0].allow_zero_valuation_rate = 1
+		issue.submit()
+
+		receipt_while_short = make_stock_entry(item_code=item, target=warehouse, qty=3, rate=100)
+		self.assertSLEs(
+			receipt_while_short,
+			[
+				{
+					"qty_after_transaction": -7,
+					"valuation_rate": 0,
+					"stock_value": 0,
+					"stock_value_difference": 0,
+				}
+			],
+		)
+
+		receipt = make_stock_entry(item_code=item, target=warehouse, qty=10, rate=100)
+		self.assertSLEs(
+			receipt,
+			[
+				{
+					"qty_after_transaction": 3,
+					"valuation_rate": 100,
+					"stock_value": 300,
+					"stock_value_difference": 300,
+				}
+			],
+		)
+
 	def test_dependent_gl_entry_reposting(self):
 		def _get_stock_credit(doc):
 			return frappe.db.get_value(
