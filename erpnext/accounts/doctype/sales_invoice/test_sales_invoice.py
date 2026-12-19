@@ -6269,6 +6269,15 @@ class TestSalesInvoice(ERPNextTestSuite):
 		for doc in (invoice, mapped_invoice):
 			self.assertIn(payment_entry.name, [row.reference_name for row in doc.advances])
 
+		self.assertEqual(invoice.total_advance, sum(row.allocated_amount for row in invoice.advances))
+		self.assertEqual(invoice.outstanding_amount, invoice.grand_total - invoice.total_advance)
+
+		# advances are allocated again, not kept from the previous save
+		invoice.items[0].rate = 100
+		invoice.save()
+		self.assertEqual(sum(row.allocated_amount for row in invoice.advances), 100)
+		self.assertEqual((invoice.total_advance, invoice.outstanding_amount), (100, 0))
+
 	def test_taxes_merging_from_delivery_note(self):
 		from erpnext.stock.doctype.delivery_note.test_delivery_note import create_delivery_note
 
