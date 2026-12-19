@@ -480,6 +480,7 @@ class PurchaseReceipt(BuyingController):
 				"purchase_receipt": self.name,
 				"item_code": item.item_code,
 				"purchase_receipt_item": ("in", [item.name, ""]),
+				"docstatus": 0,
 			},
 			fields=["name", "asset_quantity"],
 		)
