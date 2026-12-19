@@ -745,10 +745,21 @@ class AccountsController(TransactionBase):
 			"Sales Invoice": "deferred_revenue_account",
 			"Purchase Invoice": "deferred_expense_account",
 		}
+		doc_before_save = self.get_doc_before_save()
+		if not doc_before_save:
+			return
+
+		was_deferred = {
+			item.name
+			for item in doc_before_save.get("items")
+			if item.get("enable_deferred_revenue") or item.get("enable_deferred_expense")
+		}
 		account_field = field_map.get(self.doctype)
 
 		for item in self.get("items"):
-			if item.get("enable_deferred_revenue") or item.get("enable_deferred_expense"):
+			if (
+				item.get("enable_deferred_revenue") or item.get("enable_deferred_expense")
+			) or item.name not in was_deferred:
 				continue
 
 			item.service_start_date = None
