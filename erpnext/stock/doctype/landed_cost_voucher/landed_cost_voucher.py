@@ -951,3 +951,71 @@ def get_item_account_wise_lcv_entries(doc):
 						item_row.base_amount += item.applicable_charges
 
 	return {key: list(charges.values()) for key, charges in item_account_wise_cost.items()}
+
+
+def get_returned_lcv_entries(doc) -> dict:
+	"""Landed cost charges a purchase return sends back, shaped like `get_item_account_wise_lcv_entries`.
+
+	Each return row gets the charges its original row carried, scaled by the stock qty it moved
+	out of its accepted warehouse, so they are negative. The returned stock leaves at a rate that
+	includes them. Empty when the return has landed cost of its own.
+	"""
+	from erpnext.controllers.sales_and_purchase_return import get_return_against_item_fields
+
+	if not (doc.is_return and doc.return_against) or has_landed_cost_amount(doc):
+		return {}
+
+	original = frappe.get_doc(doc.doctype, doc.return_against)
+	original_entries = get_item_account_wise_lcv_entries(original)
+	if not original_entries:
+		return {}
+
+	original_rows = {row.name: row for row in original.items}
+	row_field = get_return_against_item_fields(doc.doctype)
+	returned_qty = get_returned_stock_qty(doc)
+	returned_entries = {}
+	for item in doc.items:
+		row = original_rows.get(item.get(row_field))
+		entries = row and original_entries.get((row.item_code, row.name))
+		valued_qty = row and original.get_valued_stock_qty(row)
+		# stock returned from the rejected warehouse carried no landed cost
+		if not (entries and valued_qty) or item.get("return_qty_from_rejected_warehouse"):
+			continue
+
+		# an asset row posts no stock
+		qty = doc.get_valued_stock_qty(item) if item.is_fixed_asset else returned_qty.get(item.name)
+		returned_share = flt(qty) / valued_qty
+		precision = item.precision("base_net_amount")
+		returned_entries[(item.item_code, item.name)] = [
+			frappe._dict(
+				entry,
+				amount=flt(entry.amount * returned_share, precision),
+				base_amount=flt(entry.base_amount * returned_share, precision),
+			)
+			for entry in entries
+		]
+
+	return returned_entries
+
+
+def get_returned_stock_qty(doc) -> dict:
+	"""Stock qty each return row moved out of its accepted warehouse, whose entry takes the landed cost."""
+	accepted_warehouses = {(item.name, item.warehouse) for item in doc.items}
+
+	returned_qty = {}
+	for entry in frappe.get_all(
+		"Stock Ledger Entry",
+		filters={"voucher_type": doc.doctype, "voucher_no": doc.name, "is_cancelled": 0},
+		fields=["voucher_detail_no", "warehouse", "actual_qty"],
+	):
+		if (entry.voucher_detail_no, entry.warehouse) in accepted_warehouses:
+			returned_qty[entry.voucher_detail_no] = (
+				returned_qty.get(entry.voucher_detail_no, 0) + entry.actual_qty
+			)
+
+	return returned_qty
+
+
+def get_row_landed_cost(lcv_entries: dict, item) -> float:
+	"""Total landed cost the entries put on this row, in company currency."""
+	return sum(flt(entry.base_amount) for entry in lcv_entries.get((item.item_code, item.name), []))
