@@ -299,6 +299,8 @@ doc_events = {
 	"User": {
 		"validate": "erpnext.setup.doctype.employee.employee.validate_employee_role",
 		"on_update": [
+			# before set_default_role, which can save the User again: then the role is no longer new
+			"erpnext.setup.doctype.employee.employee.show_hr_user_limit_on_new_role",
 			"erpnext.portal.utils.set_default_role",
 			"erpnext.setup.doctype.employee.employee.update_preferred_email",
 		],

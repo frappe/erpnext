@@ -32,6 +32,8 @@ PREFERRED_EMAIL_FIELDS = {
 	"User Email": "user_id",
 }
 
+HR_ROLES = ("HR User", "HR Manager")
+
 
 class EmployeeUserDisabledError(frappe.ValidationError):
 	pass
@@ -334,6 +336,8 @@ class Employee(NestedSet):
 			# add_user_permission skips a User Permission that exists.
 			add_user_permission("Employee", self.name, self.user_id, ignore_permissions=True)
 			add_user_permission("Company", self.company, self.user_id, ignore_permissions=True)
+			if not employee_user_permission_exists:
+				show_hr_user_limit(self.user_id)
 
 	def update_user(self):
 		# add employee role if missing
@@ -535,6 +539,34 @@ def remove_employee_role(user_id):
 	user = frappe.get_doc("User", user_id)
 	validate_employee_role(user)
 	user.save(ignore_permissions=True)
+
+
+def show_hr_user_limit_on_new_role(doc, method=None):
+	# called via User hook
+	previous = doc.get_doc_before_save()
+	if previous and not any(d.role in HR_ROLES for d in previous.roles):
+		show_hr_user_limit(doc.name)
+
+
+def show_hr_user_limit(user):
+	"""Tell who saves that User Permissions limit an HR user to their own Employee record."""
+	if not frappe.request or frappe.flags.in_import or user == "Administrator":
+		return
+	if not frappe.db.exists("Has Role", {"parenttype": "User", "parent": user, "role": ("in", HR_ROLES)}):
+		return
+
+	# not get_user_permissions: it would cache rows that a failed save rolls back
+	filters = {"user": user, "apply_to_all_doctypes": 1}
+	employees = frappe.get_all("User Permission", {**filters, "allow": "Employee"}, pluck="for_value")
+	companies = frappe.get_all("User Permission", {**filters, "allow": "Company"}, pluck="for_value")
+	if companies and frappe.db.exists("Employee", {"name": ("in", employees), "user_id": user}):
+		frappe.msgprint(
+			_(
+				"{0} has an HR role, but User Permissions limit them to their own Employee record and the people who report to them. To let them see all employees of {1}, a System Manager can delete their User Permissions for Employee and keep those for Company. Add them again if they leave HR."
+			).format(frappe.bold(get_user_display_id(user)), frappe.bold(", ".join(sorted(companies)))),
+			title=_("Limited by User Permissions"),
+			indicator="orange",
+		)
 
 
 def update_preferred_email(doc, method=None):
