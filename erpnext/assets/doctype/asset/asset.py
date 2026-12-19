@@ -1075,11 +1075,9 @@ class Asset(AccountsController):
 				# if cwip account isn't available do not make gl entries
 				return False
 
-			# if cwip is not booked from receipt then do not make gl entries
-			# if cwip is booked from receipt then make gl entries
-			return bool(
-				frappe.db.exists("GL Entry", {"voucher_no": purchase_document, "account": cwip_account})
-			)
+			# a receipt made from an invoice books nothing for the asset, the invoice booked the cwip
+			cwip_voucher = self.get_receipt_row_invoice() or purchase_document
+			return bool(frappe.db.exists("GL Entry", {"voucher_no": cwip_voucher, "account": cwip_account}))
 
 	def get_purchase_document(self):
 		asset_bought_with_invoice = self.purchase_invoice and frappe.db.get_value(
@@ -1088,6 +1086,12 @@ class Asset(AccountsController):
 		purchase_document = self.purchase_invoice if asset_bought_with_invoice else self.purchase_receipt
 
 		return purchase_document
+
+	def get_receipt_row_invoice(self):
+		if self.purchase_receipt_item:
+			return frappe.db.get_value(
+				"Purchase Receipt Item", self.purchase_receipt_item, "purchase_invoice"
+			)
 
 	def get_fixed_asset_account(self):
 		fixed_asset_account = get_asset_category_account(

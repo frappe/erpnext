@@ -28,6 +28,9 @@ from erpnext.accounts.default_accounts import (
 	set_default_account,
 )
 from erpnext.accounts.doctype.journal_entry.test_journal_entry import make_journal_entry
+from erpnext.accounts.doctype.purchase_invoice.mapper import (
+	make_purchase_receipt as make_receipt_from_invoice,
+)
 from erpnext.accounts.doctype.purchase_invoice.test_purchase_invoice import make_purchase_invoice
 from erpnext.assets.doctype.asset.asset import (
 	get_values_from_purchase_doc,
@@ -1075,6 +1078,21 @@ class TestAsset(AssetSetup):
 		asset_doc.submit()
 		gle = get_gl_entries("Asset", asset_doc.name)
 		self.assertTrue(gle)
+
+		# case 5 -- PI without update stock books cwip, PR made from it books nothing, Asset clears cwip
+		frappe.db.set_value("Asset Category", "Computers", "enable_cwip_accounting", 1)
+		pi = make_purchase_invoice(
+			item_code="Macbook Pro", qty=1, rate=200000.0, location="Test Location", update_stock=0
+		)
+		pr = make_receipt_from_invoice(pi.name)
+		pr.submit()
+		asset = frappe.db.get_value("Asset", {"purchase_receipt": pr.name, "docstatus": 0}, "name")
+		asset_doc = frappe.get_doc("Asset", asset)
+		asset_doc.available_for_use_date = nowdate()
+		asset_doc.calculate_depreciation = 0
+		asset_doc.submit()
+		gle = get_gl_entries("Asset", asset_doc.name)
+		self.assertCountEqual(gle, (("_Test Fixed Asset - _TC", 200000.0, 0.0), (cwip_acc, 0.0, 200000.0)))
 
 		frappe.db.set_value("Asset Category", "Computers", "enable_cwip_accounting", cwip)
 		frappe.db.set_value("Asset Category Account", name, "capital_work_in_progress_account", cwip_acc)
