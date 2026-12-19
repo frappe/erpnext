@@ -13,6 +13,7 @@ from frappe.utils import flt
 
 from erpnext.buying.utils import check_on_hold_or_closed_status
 from erpnext.controllers.subcontracting_controller import SubcontractingController
+from erpnext.manufacturing.doctype.job_card.mapper import validate_reopen_against_job_cards
 from erpnext.manufacturing.doctype.production_plan.services.reservation import hand_off_reserved_stock
 from erpnext.stock.doctype.stock_reservation_entry.stock_reservation_entry import (
 	StockReservation,
@@ -288,6 +289,15 @@ class SubcontractingOrder(SubcontractingController):
 						frappe.bold(self.purchase_order),
 					)
 				)
+
+	def validate_reopen_against_job_cards(self):
+		"""Reopening brings back the unreceived qty, which a later order may cover."""
+		qty_by_job_card = defaultdict(float)
+		for item in self.items:
+			if item.job_card:
+				qty_by_job_card[item.job_card] += max(flt(item.qty) - flt(item.received_qty), 0)
+
+		validate_reopen_against_job_cards(qty_by_job_card)
 
 	def validate_supplied_items(self):
 		if self.supplier_warehouse:
@@ -852,5 +862,6 @@ def update_subcontracting_order_status(sco: str | Document, status: str | None =
 
 	if not status and sco.status == "Closed":
 		sco.validate_purchase_order_rows_are_open()
+		sco.validate_reopen_against_job_cards()
 
 	set_subcontracting_order_status(sco, status)
