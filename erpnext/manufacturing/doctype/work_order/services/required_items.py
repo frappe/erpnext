@@ -120,8 +120,9 @@ class RequiredItemsService:
 				d.operation = operation
 
 	def _append_required_items(self, item_dict, operation, reset_source_warehouse):
+		use_header = reset_source_warehouse or self._header_overrides_bom_warehouse()
 		for item in sorted(item_dict.values(), key=lambda d: d["idx"] or float("inf")):
-			source_warehouse = self._item_source_warehouse(item, reset_source_warehouse)
+			source_warehouse = self._item_source_warehouse(item, use_header)
 			self.doc.append("required_items", self._required_item_row(item, operation, source_warehouse))
 
 			if self.doc.subcontracting_inward_order and not frappe.get_cached_value(
@@ -132,15 +133,23 @@ class RequiredItemsService:
 			if not self.doc.project:
 				self.doc.project = item.get("project")
 
-	def _item_source_warehouse(self, item, reset_source_warehouse):
-		# a subcontracting inward order's header is the customer's warehouse, it wins over the BOM
-		if reset_source_warehouse or (self.doc.subcontracting_inward_order and self.doc.source_warehouse):
+	def _item_source_warehouse(self, item, use_header):
+		if use_header:
 			return self.doc.source_warehouse
 		return (
 			item.source_warehouse
 			or self.doc.source_warehouse
 			or item.default_warehouse
 			or self._item_group_warehouse(item)
+		)
+
+	def _header_overrides_bom_warehouse(self):
+		# an inward order's header is the customer's warehouse; any other header the user changed
+		# from the BOM default is their pick, so it wins over the BOM rows
+		if not self.doc.source_warehouse:
+			return False
+		return bool(self.doc.subcontracting_inward_order) or (
+			self.doc.source_warehouse != self.doc.get_bom_warehouse("default_source_warehouse")
 		)
 
 	def _item_group_warehouse(self, item):
