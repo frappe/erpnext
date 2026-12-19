@@ -26,8 +26,21 @@
    "indent": 0,
    "keep_closed": 0,
    "label": "Dashboard",
-   "link_to": "Manufacturing",
-   "link_type": "Dashboard",
+   "link_to": "manufacturing-dashboard",
+   "link_type": "Page",
+   "open_in_new_tab": 0,
+   "show_arrow": 0,
+   "type": "Link"
+  },
+  {
+   "child": 0,
+   "collapsible": 1,
+   "icon": "calendar-range",
+   "indent": 0,
+   "keep_closed": 0,
+   "label": "Production Planning",
+   "link_to": "production-planning-dashboard",
+   "link_type": "Page",
    "open_in_new_tab": 0,
    "show_arrow": 0,
    "type": "Link"
@@ -508,7 +521,7 @@
    "type": "Link"
   }
  ],
- "modified": "2026-07-03 23:08:12.319618",
+ "modified": "2026-12-11 07:44:40.554646",
  "modified_by": "Administrator",
  "module": "Manufacturing",
  "module_onboarding": "Manufacturing Onboarding",
