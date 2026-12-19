@@ -10,13 +10,18 @@ from erpnext.accounts.doctype.sales_invoice.test_sales_invoice import create_sal
 from erpnext.accounts.report.pos_register.pos_register import execute
 from erpnext.selling.doctype.customer.test_customer import make_customer
 
-PAYMENT_ACCOUNTS = {"Cash": "Cash - _TC", "_Test POS Register Card": "_Test Bank - _TC"}
+PAYMENT_ACCOUNTS = {
+	"Cash": "Cash - _TC",
+	"_Test POS Register Card": "_Test Bank - _TC",
+	"_Test POS Register Drawer": "Cash - _TC",
+}
 
 
 class TestPOSRegister(FrappeTestCase):
 	def setUp(self):
 		self.pos_profile = make_pos_profile().name
 		make_card_mode_of_payment()
+		make_cash_drawer_mode_of_payment()
 
 	def tearDown(self):
 		frappe.db.rollback()
@@ -64,6 +69,13 @@ class TestPOSRegister(FrappeTestCase):
 		for group_by in ("Customer", "Payment Method"):
 			row = self.run_report(group_by=group_by)[0]
 			self.assertEqual((row.grand_total, row.paid_amount), (500, 500))
+
+	def test_change_is_deducted_once_with_two_cash_payments(self):
+		self.make_pos_sales_invoice({"Cash": 600, "_Test POS Register Drawer": 500})
+
+		rows = self.run_report(group_by="Payment Method")
+		paid = {row.mode_of_payment: row.paid_amount for row in rows if not row.get("bold") and row}
+		self.assertEqual(paid, {"Cash": 500, "_Test POS Register Drawer": 500})
 
 	def test_subtotals_include_only_permitted_invoices(self):
 		self.make_pos_sales_invoice({"Cash": 1000})
@@ -142,6 +154,18 @@ def make_card_mode_of_payment():
 				"mode_of_payment": "_Test POS Register Card",
 				"type": "Bank",
 				"accounts": [{"company": "_Test Company", "default_account": "_Test Bank - _TC"}],
+			}
+		).insert()
+
+
+def make_cash_drawer_mode_of_payment():
+	if not frappe.db.exists("Mode of Payment", "_Test POS Register Drawer"):
+		frappe.get_doc(
+			{
+				"doctype": "Mode of Payment",
+				"mode_of_payment": "_Test POS Register Drawer",
+				"type": "Cash",
+				"accounts": [{"company": "_Test Company", "default_account": "Cash - _TC"}],
 			}
 		).insert()
 
