@@ -106,7 +106,14 @@ erpnext.utils.get_party_details = function (frm, method, args, callback) {
 		);
 	}
 
-	args.currency = frm.doc.currency;
+	// a new party starts from its own defaults, not the previous party's currency and price list
+	if (frm.doc.__details_party == args.party) {
+		args.currency = frm.doc.currency;
+	} else {
+		args.price_list = frappe.defaults.get_default(
+			args.party_type == "Supplier" ? "buying_price_list" : "selling_price_list"
+		);
+	}
 	args.company = frm.doc.company;
 	args.doctype = frm.doc.doctype;
 	frappe.call({
@@ -118,6 +125,7 @@ erpnext.utils.get_party_details = function (frm, method, args, callback) {
 				frm.tax_withholding_category = r.message.tax_withholding_category;
 				frm.tax_withholding_group = r.message.tax_withholding_group;
 				const tax_category = frm.doc.tax_category;
+				frm.doc.__details_party = args.party;
 				frm.updating_party_details = true;
 				frappe.run_serially([
 					() => frm.set_value(r.message),
@@ -141,6 +149,14 @@ erpnext.utils.get_party_details = function (frm, method, args, callback) {
 			}
 		},
 	});
+};
+
+// the party whose currency and price list the doc carries
+erpnext.utils.set_details_party = function (frm) {
+	frm.doc.__details_party =
+		frm.doc.doctype == "Purchase Order"
+			? frm.doc.supplier
+			: frm.doc.customer || frm.doc.party_name || frm.doc.supplier;
 };
 
 erpnext.utils.add_item = function (frm) {
