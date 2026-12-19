@@ -19,7 +19,7 @@ from frappe.utils import cint
 
 from erpnext.manufacturing.doctype.workstation_type.workstation_type import create_default_workstation_types
 from erpnext.setup.doctype.incoterm.incoterm import create_incoterms
-from erpnext.stock.ledger_key_migration import convert_empty_stock_ledger_key
+from erpnext.stock.period_balance.fill import mark_period_balances_filled
 
 from .default_success_action import get_default_success_action
 
@@ -53,7 +53,7 @@ def after_install():
 	update_pegged_currencies()
 	set_default_print_formats()
 	toggle_hidden_fields()
-	convert_empty_stock_ledger_key()
+	mark_period_balances_filled()
 	# nosemgrep: frappe-semgrep-rules.rules.frappe-manual-commit -- after_install
 	frappe.db.commit()
 

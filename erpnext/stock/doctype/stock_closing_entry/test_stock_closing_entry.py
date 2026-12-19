@@ -5,7 +5,6 @@ from unittest.mock import patch
 
 import frappe
 from frappe.core.doctype.user_permission.test_user_permission import create_user
-from frappe.model.naming import set_new_name
 from frappe.utils import add_days, flt, today
 
 from erpnext.stock.doctype.item.test_item import make_item
@@ -96,7 +95,7 @@ class TestStockClosingEntry(ERPNextTestSuite):
 			}
 		)
 		sle.posting_datetime = get_combine_datetime(sle.posting_date, sle.posting_time)
-		set_new_name(sle)
+		sle.name = frappe.generate_hash(length=10)
 		sle.db_insert()
 
 		try:

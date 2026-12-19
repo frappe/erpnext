@@ -15,21 +15,17 @@ FILL_BATCH_SIZE = 100
 
 class BinStatePosting:
 	def __init__(self, sl_entries, cancelled=False, via_landed_cost_voucher=False):
-		self.is_used = cint(frappe.get_single_value("Stock Reposting Settings", "use_bin_state_for_posting"))
-		self.is_compared = cint(
-			frappe.get_single_value("Stock Reposting Settings", "compare_bin_state_with_ledger")
-		)
 		self.item_warehouses = {(sle.get("item_code"), sle.get("warehouse")) for sle in sl_entries}
 		self.current_dated = set()
-		if (self.is_used or self.is_compared) and not cancelled and not via_landed_cost_voucher:
+		if not cancelled and not via_landed_cost_voucher:
 			self.current_dated = self.get_current_dated(sl_entries[0])
 
 	@property
 	def covers_voucher(self):
-		return bool(self.is_used) and self.current_dated == self.item_warehouses
+		return self.current_dated == self.item_warehouses
 
 	def is_used_for(self, item_code, warehouse):
-		return bool(self.is_used) and (item_code, warehouse) in self.current_dated
+		return (item_code, warehouse) in self.current_dated
 
 	def get_current_dated(self, first_entry):
 		posting_datetime = get_combine_datetime(
@@ -47,13 +43,7 @@ class BinStatePosting:
 
 		args["posting_datetime"] = get_combine_datetime(args.posting_date, args.posting_time)
 		(state,) = get_bin_states({(args.item_code, args.warehouse)})
-		from_bin = get_previous_entry_from_state(state)
-		if not self.is_compared:
-			return from_bin
-
-		from_ledger = get_previous_sle_of_current_voucher(args)
-		log_mismatch(args, from_bin, from_ledger)
-		return from_bin if self.is_used else from_ledger
+		return get_previous_entry_from_state(state)
 
 
 def get_current_dated_states(item_warehouses, posting_datetime, company, for_update=True):
@@ -61,9 +51,9 @@ def get_current_dated_states(item_warehouses, posting_datetime, company, for_upd
 		(row.item_code, row.warehouse): row
 		for row in get_bin_states(item_warehouses, for_update)
 		if row.last_posting_datetime
-		and not row.repost_from
 		and get_datetime(row.last_posting_datetime) <= get_datetime(posting_datetime)
 		and get_valuation_method(row.item_code, company) != "Standard Cost"
+		and not has_serial_or_batch_no(row.item_code)
 	}
 	for item_warehouse in get_item_warehouses_with_open_repost(set(states)):
 		states.pop(item_warehouse)
@@ -71,10 +61,12 @@ def get_current_dated_states(item_warehouses, posting_datetime, company, for_upd
 	return states
 
 
+def has_serial_or_batch_no(item_code):
+	return any(frappe.get_cached_value("Item", item_code, ["has_serial_no", "has_batch_no"]) or [])
+
+
 def get_previous_entries_for_rate(item_warehouses, posting_datetime, company):
-	if not item_warehouses or not cint(
-		frappe.get_single_value("Stock Reposting Settings", "use_bin_state_for_posting")
-	):
+	if not item_warehouses:
 		return {}
 
 	states = get_current_dated_states(item_warehouses, posting_datetime, company, for_update=False)
@@ -94,7 +86,6 @@ def get_bin_states(item_warehouses, for_update=True):
 			bin.valuation_rate,
 			bin.stock_queue,
 			bin.last_posting_datetime,
-			bin.repost_from,
 		)
 		.where(Tuple(bin.item_code, bin.warehouse).isin(sorted(item_warehouses)))
 	)
@@ -148,26 +139,6 @@ def get_previous_entry_from_state(state):
 		posting_datetime=posting_datetime,
 		posting_date=posting_datetime.date(),
 		posting_time=posting_datetime.time(),
-	)
-
-
-def log_mismatch(args, from_bin, from_ledger):
-	if get_comparable_state(from_bin) == get_comparable_state(from_ledger):
-		return
-
-	frappe.log_error(
-		title="Bin state mismatch",
-		message=json.dumps(
-			{
-				"item_code": args.item_code,
-				"warehouse": args.warehouse,
-				"bin": get_comparable_state(from_bin),
-				"ledger": get_comparable_state(from_ledger),
-			},
-			indent=1,
-		),
-		reference_doctype=args.voucher_type,
-		reference_name=args.voucher_no,
 	)
 
 
@@ -229,28 +200,6 @@ def update_back_dated_bin_state(item_code, warehouse, entry, valuation_method):
 		update_bin_columns(states[0].name, get_back_dated_state(states[0], entry, valuation_method))
 
 
-def request_repost(item_code, warehouse, repost_from):
-	if not is_bin_repost_queue_used():
-		return
-
-	bin = frappe.qb.DocType("Bin")
-	(
-		frappe.qb.update(bin)
-		.set(
-			bin.repost_from,
-			Case()
-			.when(bin.repost_from.isnull() | (bin.repost_from > repost_from), repost_from)
-			.else_(bin.repost_from),
-		)
-		.set(bin.repost_requested_on, now_datetime())
-		.where((bin.item_code == item_code) & (bin.warehouse == warehouse))
-	).run()
-
-
-def is_bin_repost_queue_used():
-	return bool(cint(frappe.get_single_value("Stock Reposting Settings", "use_bin_repost_queue")))
-
-
 def set_bin_state_from_ledger(item_code, warehouse):
 	from erpnext.stock.doctype.bin.bin import update_bin_columns
 
@@ -299,8 +248,6 @@ def fill_bin_state(batch_size=FILL_BATCH_SIZE):
 		last_name = bins[-1].name
 		if not frappe.in_test:
 			frappe.db.commit()  # nosemgrep
-
-	frappe.db.set_single_value("Stock Reposting Settings", "bin_state_filled_on", now_datetime())
 
 
 def get_unfilled_bins(last_name, batch_size):

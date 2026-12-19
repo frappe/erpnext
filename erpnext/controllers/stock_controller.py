@@ -1400,36 +1400,28 @@ def future_sle_exists(args, sl_entries=None, for_update=False):
 	if creation := get_voucher_sle_creation(args):
 		is_later |= (sle.posting_datetime == posting_datetime) & (sle.creation > creation)
 
-	conditions = (
-		Criterion.any(or_conditions)
-		& is_later
-		& (sle.voucher_no != args["voucher_no"])
-		& (sle.is_cancelled == 0)
-	)
-
-	if for_update:
-		return has_later_entry_for_update(sle, conditions)
-
 	query = (
 		frappe.qb.from_(sle)
 		.select(sle.item_code, sle.warehouse, Count(sle.name).as_("total_row"))
-		.where(conditions)
+		.where(
+			Criterion.any(or_conditions)
+			& is_later
+			& (sle.voucher_no != args["voucher_no"])
+			& (sle.is_cancelled == 0)
+		)
 		.groupby(sle.item_code, sle.warehouse)
 	)
+
+	if for_update and frappe.db.db_type == "mariadb":
+		query = query.force_index("item_code_warehouse_posting_datetime_creation_index").for_update()
+
 	data = query.run(as_dict=1)
 
-	for d in data:
-		frappe.local.future_sle[key][(d.item_code, d.warehouse)] = d.total_row
+	if not for_update:
+		for d in data:
+			frappe.local.future_sle[key][(d.item_code, d.warehouse)] = d.total_row
 
 	return len(data)
-
-
-def has_later_entry_for_update(sle, conditions):
-	query = frappe.qb.from_(sle).select(sle.name).where(conditions).limit(1).for_update()
-	if frappe.db.db_type == "mariadb":
-		query = query.force_index("item_code_warehouse_posting_datetime_creation_index")
-
-	return len(query.run())
 
 
 def validate_future_sle_not_exists(args, key, sl_entries=None):

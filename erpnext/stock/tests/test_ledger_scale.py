@@ -29,28 +29,6 @@ class TestLedgerScale(ERPNextTestSuite, StockTestMixin):
 		self.assertNotIn("MAX(", query.upper())
 		self.assertIn("ORDER BY `posting_datetime` DESC LIMIT 1", query)
 
-	def test_locking_future_check_stops_at_the_first_later_entry(self):
-		from erpnext.controllers.stock_controller import future_sle_exists
-
-		item = make_item().name
-		for _ in range(3):
-			make_stock_entry(item_code=item, target=WAREHOUSE, qty=1, rate=10)
-
-		args = frappe._dict(
-			voucher_type="Stock Entry",
-			voucher_no="_Test Missing Entry",
-			posting_date=add_days(today(), -1),
-			posting_time="00:00:00",
-		)
-		sl_entries = [frappe._dict(item_code=item, warehouse=WAREHOUSE)]
-
-		with patch.object(frappe.db, "sql", wraps=frappe.db.sql) as queries:
-			self.assertTrue(future_sle_exists(args, sl_entries, for_update=True))
-
-		(query,) = (query for query in get_ledger_queries(queries) if "FOR UPDATE" in query)
-		self.assertNotIn("COUNT(", query.upper())
-		self.assertIn("LIMIT 1 FOR UPDATE", query)
-
 	def test_engine_and_audit_share_the_float_precision_fallback(self):
 		from erpnext.stock.stock_ledger import is_negative_with_precision, update_entries_after
 		from erpnext.stock.stock_ledger_audit import StockLedgerAudit
@@ -101,7 +79,7 @@ class TestLedgerScale(ERPNextTestSuite, StockTestMixin):
 
 		self.assertEqual(frappe.db.get_value("Stock Ledger Entry", filters, fields, as_dict=True), posted)
 
-	@ERPNextTestSuite.change_settings("Stock Settings", {"bin_lock_wait_in_web_request": 1})
+	@patch("erpnext.stock.utils.BIN_LOCK_WAIT_IN_WEB_REQUEST", 1)
 	def test_web_request_stops_waiting_for_a_busy_bin(self):
 		import threading
 
@@ -403,85 +381,6 @@ class TestLedgerScale(ERPNextTestSuite, StockTestMixin):
 			sorted(vouchers), sorted([("Stock Entry", back_dated.name), ("Stock Entry", issue.name)])
 		)
 
-	def make_queued_repost(self):
-		from erpnext.controllers.stock_controller import create_repost_item_valuation_entry
-
-		with patch.dict(frappe.flags, {"dont_execute_stock_reposts": True}):
-			create_repost_item_valuation_entry(
-				{
-					"based_on": "Item and Warehouse",
-					"item_code": make_item().name,
-					"warehouse": WAREHOUSE,
-					"posting_date": today(),
-					"posting_time": "00:00:00",
-					"company": "_Test Company",
-				}
-			)
-
-		return frappe.get_last_doc("Repost Item Valuation")
-
-	def test_repost_checkpoint_saves_affected_vouchers_as_rows(self):
-		from erpnext.stock.stock_ledger import (
-			get_affected_transactions,
-			get_reposting_data,
-			update_args_in_repost_item_valuation,
-		)
-
-		riv = self.make_queued_repost()
-		update_args_in_repost_item_valuation(riv, 0, [], {("Stock Entry", "A")})
-		update_args_in_repost_item_valuation(riv, 0, [], {("Stock Entry", "A"), ("Stock Entry", "B")})
-
-		rows = frappe.get_all(
-			"Repost Affected Voucher",
-			{"repost_item_valuation": riv.name},
-			pluck="voucher_no",
-			order_by="name",
-		)
-		self.assertEqual(rows, ["A", "B"])
-		self.assertNotIn("repost_affected_transaction", get_reposting_data(riv.reposting_data_file))
-		self.assertEqual(
-			get_affected_transactions(frappe.get_doc("Repost Item Valuation", riv.name)),
-			{("Stock Entry", "A"), ("Stock Entry", "B")},
-		)
-
-	def test_repost_with_a_legacy_file_keeps_affected_vouchers_in_the_file(self):
-		from erpnext.stock.stock_ledger import (
-			get_affected_transactions,
-			get_reposting_data,
-			update_args_in_repost_item_valuation,
-			write_reposting_data_file,
-		)
-
-		riv = self.make_queued_repost()
-		riv.db_set(
-			"reposting_data_file",
-			write_reposting_data_file(riv, {"repost_affected_transaction": [["Stock Entry", "A"]]}),
-		)
-
-		resumed = frappe.get_doc("Repost Item Valuation", riv.name)
-		update_args_in_repost_item_valuation(resumed, 0, [], {("Stock Entry", "A"), ("Stock Entry", "B")})
-
-		self.assertFalse(frappe.db.exists("Repost Affected Voucher", {"repost_item_valuation": riv.name}))
-		self.assertEqual(
-			sorted(map(tuple, get_reposting_data(resumed.reposting_data_file).repost_affected_transaction)),
-			[("Stock Entry", "A"), ("Stock Entry", "B")],
-		)
-		self.assertEqual(get_affected_transactions(resumed), {("Stock Entry", "A"), ("Stock Entry", "B")})
-
-	def test_affected_voucher_rows_are_cleared_after_the_repost_is_old(self):
-		from erpnext.stock.doctype.repost_affected_voucher.repost_affected_voucher import (
-			RepostAffectedVoucher,
-			save_affected_vouchers,
-		)
-
-		riv = self.make_queued_repost()
-		save_affected_vouchers(riv.name, [("Stock Entry", "A")])
-		riv.db_set({"status": "Completed", "modified": add_days(today(), -31)}, update_modified=False)
-
-		RepostAffectedVoucher.clear_old_logs()
-
-		self.assertFalse(frappe.db.exists("Repost Affected Voucher", {"repost_item_valuation": riv.name}))
-
 	def test_repost_walk_waits_for_another_walk_of_the_item_warehouse(self):
 		import threading
 
@@ -605,17 +504,16 @@ class TestLedgerScale(ERPNextTestSuite, StockTestMixin):
 		return ledger, bins, queries
 
 	def test_bulk_posting_matches_the_row_by_row_ledger(self):
-		row_by_row = self.post_receipt_and_issue()
+		with patch("erpnext.stock.bulk_ledger_posting.can_insert_in_bulk", return_value=False):
+			row_by_row = self.post_receipt_and_issue()
 
-		with self.change_settings("Stock Settings", {"insert_ledger_entries_in_bulk": 1}):
-			bulk = self.post_receipt_and_issue()
+		bulk = self.post_receipt_and_issue()
 
 		self.assertEqual(bulk[0], row_by_row[0])
 		self.assertEqual(bulk[1], row_by_row[1])
 
 	def test_bulk_posting_inserts_a_voucher_in_one_statement(self):
-		with self.change_settings("Stock Settings", {"insert_ledger_entries_in_bulk": 1}):
-			queries = self.post_receipt_and_issue()[2]
+		queries = self.post_receipt_and_issue()[2]
 
 		self.assertEqual(len(get_ledger_queries(queries, "INSERT INTO `tabStock Ledger Entry`")), 1)
 		self.assertEqual(len(get_ledger_queries(queries, "UPDATE `tabBin` SET")), 2)
@@ -624,26 +522,24 @@ class TestLedgerScale(ERPNextTestSuite, StockTestMixin):
 		item = make_item().name
 		self.post_voucher("Material Receipt", [(item, 2, 10)], to_warehouse=WAREHOUSE)
 
-		with self.change_settings("Stock Settings", {"insert_ledger_entries_in_bulk": 1}):
-			self.assertRaises(
-				frappe.ValidationError,
-				self.post_voucher,
-				"Material Issue",
-				[(item, 1, 0), (item, 2, 0)],
-				from_warehouse=WAREHOUSE,
-			)
+		self.assertRaises(
+			frappe.ValidationError,
+			self.post_voucher,
+			"Material Issue",
+			[(item, 1, 0), (item, 2, 0)],
+			from_warehouse=WAREHOUSE,
+		)
 
-	def test_back_dated_voucher_posts_row_by_row_with_bulk_posting_on(self):
+	def test_back_dated_voucher_posts_row_by_row(self):
 		item = make_item().name
 		self.post_voucher("Material Receipt", [(item, 5, 10)], to_warehouse=WAREHOUSE)
 
-		with self.change_settings("Stock Settings", {"insert_ledger_entries_in_bulk": 1}):
-			queries = self.post_voucher(
-				"Material Receipt",
-				[(item, 1, 10), (item, 2, 10)],
-				to_warehouse=WAREHOUSE,
-				posting_date=add_days(today(), -2),
-			)[1]
+		queries = self.post_voucher(
+			"Material Receipt",
+			[(item, 1, 10), (item, 2, 10)],
+			to_warehouse=WAREHOUSE,
+			posting_date=add_days(today(), -2),
+		)[1]
 
 		self.assertEqual(len(get_ledger_queries(queries, "INSERT INTO `tabStock Ledger Entry`")), 2)
 

@@ -16,12 +16,10 @@ from copy import deepcopy
 from unittest.mock import patch
 
 import frappe
-from frappe.model.naming import set_new_name
 from frappe.utils import add_days, add_to_date, flt, getdate, nowdate
 
 from erpnext.accounts.default_accounts import INVENTORY, get_default_account
 from erpnext.accounts.utils import get_fiscal_year
-from erpnext.stock.bin_state import set_bin_state_from_ledger
 from erpnext.stock.doctype.item.test_item import make_item
 from erpnext.stock.doctype.purchase_receipt.test_purchase_receipt import make_purchase_receipt
 from erpnext.stock.doctype.repost_item_valuation.repost_item_valuation import repost as run_repost
@@ -262,7 +260,6 @@ class ValuationFixTestCase(ERPNextTestSuite):
 			item_code=item, source=WAREHOUSE, qty=4, batch_no=batch_no, posting_date=last_year(50)
 		)
 		self.corrupt_entry(issue.name, stock_value_difference=-300, stock_value=700)
-		set_bin_state_from_ledger(item, WAREHOUSE)
 		make_stock_entry(
 			item_code=item, source=WAREHOUSE, qty=1, batch_no=batch_no, posting_date=this_year(1)
 		)
@@ -366,8 +363,9 @@ class ValuationFixTestCase(ERPNextTestSuite):
 			"Stock Ledger Entry", {"voucher_no": receipt.name, "item_code": item, "is_cancelled": 0}
 		)
 		copy = frappe.copy_doc(sle)
-		copy.creation = add_to_date(sle.creation, seconds=-1)
-		set_new_name(copy)
+		copy.update(
+			{"name": frappe.generate_hash(length=10), "creation": add_to_date(sle.creation, seconds=-1)}
+		)
 		copy.db_insert()
 		sle.db_set({"qty_after_transaction": 4, "stock_value": 400}, update_modified=False)
 
