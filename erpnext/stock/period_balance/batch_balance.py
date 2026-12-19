@@ -15,7 +15,7 @@ from erpnext.stock.period_balance import (
 	get_range_condition,
 	is_period_balance_used,
 )
-from erpnext.stock.period_balance.item_balance import get_next_name_term
+from erpnext.stock.utils import insert_rows_with_new_names
 
 BATCH_FIELDS = ("qty_change", "closing_qty", "min_qty", "closing_value")
 EXCLUDED_VOUCHER_TYPES = ("Pick List", "POS Invoice")
@@ -144,13 +144,12 @@ def insert_batch_periods(item_code, warehouse, periods):
 	if not periods:
 		return
 
-	next_name, timestamp = get_next_name_term("stock_batch_period_balance"), now()
-	frappe.db.bulk_insert(
+	timestamp = now()
+	insert_rows_with_new_names(
 		"Stock Batch Period Balance",
-		["name", "creation", "modified", "item_code", "warehouse", "batch_no", "period_start", *BATCH_FIELDS],
+		["creation", "modified", "item_code", "warehouse", "batch_no", "period_start", *BATCH_FIELDS],
 		[
 			(
-				next_name,
 				timestamp,
 				timestamp,
 				item_code,

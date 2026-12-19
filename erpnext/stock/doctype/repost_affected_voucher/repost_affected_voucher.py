@@ -4,7 +4,8 @@
 import frappe
 from frappe.model.document import Document
 from frappe.utils import add_days, now
-from pypika.terms import PseudoColumn
+
+from erpnext.stock.utils import insert_rows_with_new_names
 
 
 class RepostAffectedVoucher(Document):
@@ -46,23 +47,16 @@ def on_doctype_update():
 
 
 def save_affected_vouchers(repost_item_valuation, vouchers):
-	next_name, timestamp = get_next_name_term(), now()
-	frappe.db.bulk_insert(
+	timestamp = now()
+	insert_rows_with_new_names(
 		"Repost Affected Voucher",
-		["name", "creation", "modified", "repost_item_valuation", "voucher_type", "voucher_no"],
+		["creation", "modified", "repost_item_valuation", "voucher_type", "voucher_no"],
 		[
-			(next_name, timestamp, timestamp, repost_item_valuation, voucher_type, voucher_no)
+			(timestamp, timestamp, repost_item_valuation, voucher_type, voucher_no)
 			for voucher_type, voucher_no in vouchers
 		],
 		ignore_duplicates=True,
 	)
-
-
-def get_next_name_term():
-	if frappe.db.db_type == "postgres":
-		return PseudoColumn("""nextval('"repost_affected_voucher_id_seq"')""")
-
-	return PseudoColumn("nextval(`repost_affected_voucher_id_seq`)")
 
 
 def get_affected_vouchers(repost_item_valuation):

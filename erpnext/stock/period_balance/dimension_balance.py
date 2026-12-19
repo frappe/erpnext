@@ -13,7 +13,7 @@ from erpnext.stock.period_balance import (
 	get_period_start_of_month,
 	get_range_condition,
 )
-from erpnext.stock.period_balance.item_balance import get_next_name_term
+from erpnext.stock.utils import insert_rows_with_new_names
 
 DIMENSION_FIELDS = ("qty_change", "closing_qty", "min_qty")
 
@@ -167,11 +167,10 @@ def insert_dimension_periods(item_code, warehouse, periods):
 	if not periods:
 		return
 
-	next_name, timestamp = get_next_name_term("stock_dimension_period_balance"), now()
-	frappe.db.bulk_insert(
+	timestamp = now()
+	insert_rows_with_new_names(
 		"Stock Dimension Period Balance",
 		[
-			"name",
 			"creation",
 			"modified",
 			"item_code",
@@ -182,7 +181,6 @@ def insert_dimension_periods(item_code, warehouse, periods):
 		],
 		[
 			(
-				next_name,
 				timestamp,
 				timestamp,
 				item_code,
