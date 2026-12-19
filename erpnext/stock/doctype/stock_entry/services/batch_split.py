@@ -1,3 +1,5 @@
+from collections import defaultdict
+
 import frappe
 from frappe import _
 from frappe.utils import cint, flt
@@ -142,7 +144,12 @@ class BatchSplitFinishedGood:
 				order_by="idx",
 			)
 
-			return [(d.batch_no, abs(flt(d.qty))) for d in entries]
+			# a batch split between finished goods has several entries
+			batches = defaultdict(float)
+			for d in entries:
+				batches[d.batch_no] += abs(flt(d.qty))
+
+			return list(batches.items())
 
 		if row.batch_no:
 			return [(row.batch_no, flt(row.transfer_qty))]
