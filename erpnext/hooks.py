@@ -123,6 +123,8 @@ before_migrate = "erpnext.setup.utils.validate_payments_compatibility"
 never_skip_patches = [
 	"erpnext.patches.v16_0.update_serial_batch_entries",
 	"erpnext.patches.v16_0.move_sub_assembly_rate_setting_to_bom_item",
+	"erpnext.patches.v17_0.drop_to_rename_index_from_ledgers",
+	"erpnext.patches.v17_0.enqueue_stock_state_fills",
 ]
 
 boot_session = "erpnext.startup.boot.boot_session"

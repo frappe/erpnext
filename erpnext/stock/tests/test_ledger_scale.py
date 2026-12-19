@@ -127,21 +127,24 @@ class TestLedgerScale(ERPNextTestSuite, StockTestMixin):
 
 		ddl.assert_not_called()
 
-	def test_to_rename_index_patch_logs_the_statement_after_three_lock_timeouts(self):
+	def test_to_rename_index_patch_drops_the_index_and_logs_a_failed_drop(self):
 		from erpnext.patches.v17_0 import drop_to_rename_index_from_ledgers as patch_module
 
 		with (
-			patch.object(frappe.db, "has_index", side_effect=lambda table, index: table == "tabGL Entry"),
-			patch.object(frappe.db, "sql_ddl", side_effect=frappe.QueryTimeoutError) as ddl,
-			patch.object(frappe.db, "rollback"),
-			patch.object(frappe.db, "sql", wraps=frappe.db.sql) as queries,
+			patch.object(frappe.db, "has_index", return_value=True),
+			patch.object(frappe.db, "sql_ddl", side_effect=[None, frappe.QueryTimeoutError]) as ddl,
 			patch.object(frappe, "log_error") as log_error,
 		):
 			patch_module.execute()
 
-		self.assertEqual(ddl.call_count, 3)
-		self.assertIn("SET SESSION lock_wait_timeout = 10", get_query_texts(queries))
-		self.assertIn("DROP INDEX `to_rename`", log_error.call_args.kwargs["message"])
+		self.assertEqual(
+			[call.args[0] for call in ddl.call_args_list],
+			[
+				"ALTER TABLE `tabStock Ledger Entry` DROP INDEX `to_rename`",
+				"ALTER TABLE `tabGL Entry` DROP INDEX `to_rename`",
+			],
+		)
+		log_error.assert_called_once()
 
 	def test_back_dated_shift_updates_later_entries_by_name_and_stops_at_the_reco(self):
 		from erpnext.stock.doctype.stock_reconciliation.test_stock_reconciliation import (
