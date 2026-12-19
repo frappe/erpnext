@@ -39,6 +39,7 @@
   "tax_category",
   "section_break_19",
   "account_for_change_amount",
+  "change_adjustment_account",
   "disable_rounded_total",
   "column_break_23",
   "apply_discount_on",
@@ -564,6 +565,13 @@
    "fieldname": "utm_analytics_section",
    "fieldtype": "Section Break",
    "label": "Campaign"
+  },
+  {
+   "description": "Change kept by the store, or extra change given, is posted to this account",
+   "fieldname": "change_adjustment_account",
+   "fieldtype": "Link",
+   "label": "Change Adjustment Account",
+   "options": "Account"
   }
  ],
  "grid_page_length": 50,
@@ -592,7 +600,7 @@
    "link_fieldname": "pos_profile"
   }
  ],
- "modified": "2026-09-23 12:00:00.000000",
+ "modified": "2026-12-10 13:12:57.000000",
  "modified_by": "Administrator",
  "module": "Accounts",
  "name": "POS Profile",

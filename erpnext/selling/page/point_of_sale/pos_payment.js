@@ -300,12 +300,25 @@ erpnext.PointOfSale.Payment = class {
 			this.bind_paid_amount_event(frm);
 		});
 
+		frappe.ui.form.on("POS Invoice", "change_adjustment", (frm) => {
+			this.update_totals_section(frm.doc);
+		});
+
+		// a POS Invoice gives change out of the write-off as well
+		frappe.ui.form.on("POS Invoice", "write_off_amount", (frm) => {
+			this.update_totals_section(frm.doc);
+		});
+
 		frappe.ui.form.on("POS Invoice", "loyalty_amount", (frm) => {
 			this.bind_loyalty_amount_event(frm);
 		});
 
 		frappe.ui.form.on("Sales Invoice", "paid_amount", (frm) => {
 			this.bind_paid_amount_event(frm);
+		});
+
+		frappe.ui.form.on("Sales Invoice", "change_adjustment", (frm) => {
+			this.update_totals_section(frm.doc);
 		});
 
 		frappe.ui.form.on("Sales Invoice", "loyalty_amount", (frm) => {
@@ -685,9 +698,15 @@ erpnext.PointOfSale.Payment = class {
 			? doc.grand_total
 			: doc.rounded_total;
 		const remaining = grand_total - doc.paid_amount;
-		const change = doc.change_amount || remaining <= 0 ? -1 * remaining : undefined;
+		// a POS Invoice gives change out of the write-off as well, as it does on the server
+		const write_off = doc.doctype == "POS Invoice" ? flt(doc.write_off_amount) : 0;
+		const has_change = flt(paid_amount + write_off, precision("grand_total", doc)) > grand_total;
+		// change kept by the store (or extra change given) is not handed back
+		const change = has_change
+			? flt(write_off - remaining - flt(doc.change_adjustment), precision("change_amount", doc))
+			: undefined;
 		const currency = doc.currency;
-		const label = doc.paid_amount > grand_total ? __("Change Amount") : __("Remaining Amount");
+		const label = has_change ? __("Change Amount") : __("Remaining Amount");
 
 		if (!this.$totals.is(":visible")) {
 			return;
@@ -707,7 +726,7 @@ erpnext.PointOfSale.Payment = class {
 			<div class="col">
 				<div class="total-label">${label}</div>
 				<div class="value ${doc.paid_amount < grand_total ? "text-danger" : "text-success"}">${format_currency(
-				change || remaining,
+				change !== undefined ? change : remaining,
 				currency
 			)}</div>
 			</div>`

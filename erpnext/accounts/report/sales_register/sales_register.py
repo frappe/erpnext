@@ -206,7 +206,13 @@ def get_in_invoice_receivable_credit(inv):
 	# amount the invoice settles against its own receivable, matching the invoice's GL entries
 	credit = flt(inv.loyalty_amount)  # loyalty redemption, POS or not
 	if inv.is_pos:  # POS payments and write-off credit the receivable only on POS invoices
-		credit += flt(inv.base_paid_amount) - flt(inv.base_change_amount) + flt(inv.base_write_off_amount)
+		credit += (
+			flt(inv.base_paid_amount)
+			- flt(inv.base_change_amount)
+			# change kept by the store (or extra change given) does not settle the invoice
+			- flt(inv.base_change_adjustment)
+			+ flt(inv.base_write_off_amount)
+		)
 	return credit
 
 
@@ -500,6 +506,7 @@ def get_invoices(filters, additional_query_columns):
 			si.is_pos,
 			si.base_paid_amount,
 			si.base_change_amount,
+			si.base_change_adjustment,
 			si.base_write_off_amount,
 			si.loyalty_amount,
 			si.outstanding_amount,

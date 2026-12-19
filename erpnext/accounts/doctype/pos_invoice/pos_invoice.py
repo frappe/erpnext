@@ -74,6 +74,7 @@ class POSInvoice(SalesInvoice):
 		amount_eligible_for_commission: DF.Currency
 		apply_discount_on: DF.Literal["", "Grand Total", "Net Total"]
 		auto_repeat: DF.Link | None
+		base_change_adjustment: DF.Currency
 		base_change_amount: DF.Currency
 		base_discount_amount: DF.Currency
 		base_grand_total: DF.Currency
@@ -86,6 +87,8 @@ class POSInvoice(SalesInvoice):
 		base_total_taxes_and_charges: DF.Currency
 		base_write_off_amount: DF.Currency
 		cash_bank_account: DF.Link | None
+		change_adjustment: DF.Currency
+		change_adjustment_account: DF.Link | None
 		change_amount: DF.Currency
 		commission_rate: DF.Float
 		company: DF.Link
@@ -231,6 +234,7 @@ class POSInvoice(SalesInvoice):
 		self.validate_loyalty_transaction()
 		self.set_paid_amount()
 		self.validate_change_amount()
+		self.validate_change_adjustment()
 		self.validate_change_account()
 		self.validate_item_cost_centers()
 		self.validate_warehouse()
@@ -584,14 +588,26 @@ class POSInvoice(SalesInvoice):
 		self.paid_amount = flt(self.paid_amount, self.precision("paid_amount"))
 		self.base_paid_amount = flt(self.base_paid_amount, self.precision("base_paid_amount"))
 
+	def get_change_before_adjustment(self) -> float:
+		# a POS Invoice gives change out of the write-off as well
+		return flt(
+			super().get_change_before_adjustment() + flt(self.write_off_amount),
+			self.precision("change_amount"),
+		)
+
 	def validate_change_amount(self):
 		grand_total = flt(self.rounded_total) or flt(self.grand_total)
 		self.change_amount = self.base_change_amount = 0
+		self.change_adjustment = flt(self.change_adjustment, self.precision("change_adjustment"))
+		self.base_change_adjustment = flt(
+			self.change_adjustment * flt(self.conversion_rate), self.precision("base_change_adjustment")
+		)
 		if grand_total < flt(
 			flt(self.paid_amount) + flt(self.write_off_amount), self.precision("grand_total")
 		):
 			self.change_amount = flt(
-				self.paid_amount - grand_total + flt(self.write_off_amount), self.precision("change_amount")
+				self.paid_amount - grand_total + flt(self.write_off_amount) - self.change_adjustment,
+				self.precision("change_amount"),
 			)
 			self.base_change_amount = flt(
 				self.change_amount * flt(self.conversion_rate), self.precision("base_change_amount")
@@ -746,6 +762,7 @@ class POSInvoice(SalesInvoice):
 				"company",
 				"select_print_heading",
 				"write_off_account",
+				"change_adjustment_account",
 				"taxes_and_charges",
 				"write_off_cost_center",
 				"apply_discount_on",
