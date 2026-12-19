@@ -1321,6 +1321,7 @@ def make_post_gl_entry():
 				filters={
 					"asset_category": asset_category.name,
 					"booked_fixed_asset": 0,
+					"asset_type": ("!=", "Composite Component"),
 					"available_for_use_date": ("<=", nowdate()),
 					"docstatus": 1,
 				},
