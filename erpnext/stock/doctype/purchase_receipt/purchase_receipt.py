@@ -287,6 +287,7 @@ class PurchaseReceipt(BuyingController):
 		self.po_required()
 		self.validate_items_quality_inspection()
 		self.validate_with_previous_doc()
+		self.validate_exchange_rate_with_purchase_invoice()
 		self.validate_uom_is_integer()
 		self.validate_cwip_accounts()
 		ProvisionalAccountingService(self).validate_provisional_expense_account()
@@ -341,6 +342,51 @@ class PurchaseReceipt(BuyingController):
 			self.validate_rate_with_reference_doc(
 				[["Purchase Order", "purchase_order", "purchase_order_item"]]
 			)
+
+	def validate_exchange_rate_with_purchase_invoice(self):
+		if not self.should_validate_exchange_rate_with_linked_documents():
+			return
+
+		stock_items = self.get_stock_items()
+		invoices = {
+			item.purchase_invoice
+			for item in self.items
+			if item.purchase_invoice and item.item_code in stock_items
+		}
+		invoices.update(self.get_invoices_billed_through_order(stock_items))
+		self.validate_exchange_rate_with_linked_documents("Purchase Invoice", invoices)
+
+	def get_invoices_billed_through_order(self, stock_items):
+		if self.is_return:
+			return set()
+
+		po_details = list(
+			{
+				item.purchase_order_item
+				for item in self.items
+				if item.purchase_order_item and not item.purchase_invoice and item.item_code in stock_items
+			}
+		)
+		if not po_details:
+			return set()
+
+		purchase_invoice = frappe.qb.DocType("Purchase Invoice")
+		purchase_invoice_item = frappe.qb.DocType("Purchase Invoice Item")
+		return set(
+			frappe.qb.from_(purchase_invoice_item)
+			.inner_join(purchase_invoice)
+			.on(purchase_invoice.name == purchase_invoice_item.parent)
+			.select(purchase_invoice_item.parent)
+			.distinct()
+			.where(
+				(purchase_invoice_item.po_detail.isin(po_details))
+				& ((purchase_invoice_item.pr_detail.isnull()) | (purchase_invoice_item.pr_detail == ""))
+				& (purchase_invoice.docstatus == 1)
+				& (purchase_invoice.update_stock == 0)
+				& (purchase_invoice.is_return == 0)
+			)
+			.run(pluck=True)
+		)
 
 	def po_required(self):
 		if (
