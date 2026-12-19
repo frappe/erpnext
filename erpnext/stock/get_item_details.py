@@ -58,8 +58,9 @@ NOT_APPLICABLE_TAX = "N/A"
 
 # For each transaction, the child-row link field(s) that point to the source
 # document item, mapped to that source item doctype. When "maintain same rate" is
-# on, a mapped row keeps the persisted source pricing (read straight from that row),
-# so an unsaved edit on the target row can never lock in a non-source rate.
+# on, or the user cannot write the rate, a mapped row keeps the persisted source
+# pricing (read straight from that row), so an unsaved edit on the target row can
+# never lock in a non-source rate.
 maintain_same_rate_source_fields = {
 	"Purchase Order": {"supplier_quotation_item": "Supplier Quotation Item"},
 	"Purchase Receipt": {"purchase_order_item": "Purchase Order Item"},
@@ -212,7 +213,7 @@ def _get_item_details(
 	if not ctx.price_list_rate:
 		ctx.price_list_rate = out.price_list_rate
 
-	if not source_row:
+	if not (source_row and source_row.skip_pricing_rules):
 		out.update(get_pricing_rule_for_item(ctx, doc=doc, for_validate=for_validate))
 
 	if (
@@ -264,13 +265,19 @@ def get_rate_locked_source_row(ctx: ItemDetailsCtx, doc) -> frappe._dict | None:
 
 	The rate is read from the linked source row in the database (not the mutable
 	target row), so a re-fetch always restores the source pricing the maintain-same-
-	rate validator checks against, even after an unsaved edit on the target row.
+	rate validator checks against, even after an unsaved edit on the target row. The
+	row is also locked when the user cannot write the rate, as Frappe resets it on save.
 	"""
 	if isinstance(doc, str):
 		doc = json.loads(doc)
 
-	source_fields = maintain_same_rate_source_fields.get(ctx.parenttype or ctx.doctype)
-	if not source_fields or not doc or ctx.get("is_return") or not maintain_same_rate_enabled(ctx, doc):
+	parenttype = ctx.parenttype or ctx.doctype
+	source_fields = maintain_same_rate_source_fields.get(parenttype)
+	if not source_fields or not doc or ctx.get("is_return"):
+		return None
+
+	same_rate = maintain_same_rate_enabled(ctx, doc)
+	if not same_rate and has_rate_write_access(parenttype):
 		return None
 
 	row = (
@@ -289,6 +296,7 @@ def get_rate_locked_source_row(ctx: ItemDetailsCtx, doc) -> frappe._dict | None:
 				source_doctype, source_name, [*LOCKED_RATE_FIELDS, "parent", "parenttype"], as_dict=True
 			)
 			if source and has_source_doc_permission(source.parenttype, source.parent, frappe.session.user):
+				source.skip_pricing_rules = same_rate
 				return source
 			return None
 	return None
@@ -308,10 +316,17 @@ def maintain_same_rate_enabled(ctx: ItemDetailsCtx, doc) -> bool:
 	)
 
 
+def has_rate_write_access(parenttype: str) -> bool:
+	item_meta = frappe.get_meta(frappe.get_meta(parenttype).get_field("items").options)
+	permlevel = item_meta.get_field("rate").permlevel
+	return not permlevel or permlevel in item_meta.get_permlevel_access("write", parenttype)
+
+
 def lock_source_rate(out: frappe._dict, source_row) -> None:
 	"""Copy the source row's whole pricing block onto out so a mapped row keeps its
-	exact rate. Pricing rules are skipped for these rows, so nothing re-derives it and
-	the manual discount or margin that made rate differ from price_list_rate survives.
+	exact rate. With maintain same rate on, pricing rules are skipped for these rows, so
+	nothing re-derives it and the manual discount or margin that made rate differ from
+	price_list_rate survives.
 	"""
 	out.price_list_rate = flt(source_row.get("price_list_rate")) or flt(source_row.get("rate"))
 	out.rate = flt(source_row.get("rate"))
@@ -2093,7 +2108,7 @@ def apply_price_list_on_item(ctx, doc=None):
 	else:
 		item_details = get_price_list_rate(ctx, item_doc)
 
-	if not source_row:
+	if not (source_row and source_row.skip_pricing_rules):
 		item_details.update(get_pricing_rule_for_item(ctx, doc=doc))
 
 	return item_details
