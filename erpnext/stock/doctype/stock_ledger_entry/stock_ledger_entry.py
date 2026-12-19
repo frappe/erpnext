@@ -55,6 +55,7 @@ class StockLedgerEntry(Document):
 		auto_created_serial_and_batch_bundle: DF.Check
 		batch_no: DF.Data | None
 		company: DF.Link | None
+		correction_of: DF.Link | None
 		dependant_sle_voucher_detail_no: DF.Data | None
 		fiscal_year: DF.Data | None
 		has_batch_no: DF.Check

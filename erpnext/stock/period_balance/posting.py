@@ -27,7 +27,12 @@ def update_period_balances(args, processed_entry, shift, is_back_dated, rebuild)
 
 	entry = frappe._dict(args, posting_datetime=get_entry_datetime(args))
 	if is_back_dated:
-		update_back_dated_periods(entry, shift.qty_shift if shift else 0.0, shift.reco if shift else None)
+		update_back_dated_periods(
+			entry,
+			shift.qty_shift if shift else 0.0,
+			shift.reco if shift else None,
+			get_value_shift(args, shift),
+		)
 		rebuild_entry_batches(entry)
 		update_back_dated_dimension(entry)
 	elif rebuild or not processed_entry:
@@ -37,6 +42,15 @@ def update_period_balances(args, processed_entry, shift, is_back_dated, rebuild)
 		rebuild_entry_dimension(entry)
 	else:
 		add_current_dated_entries([processed_entry])
+
+
+def get_value_shift(args, shift):
+	from erpnext.stock.stock_ledger import get_value_shift_for_future_sle
+
+	if not shift or not shift.has_later_entries:
+		return 0.0
+
+	return get_value_shift_for_future_sle(args)
 
 
 def add_current_dated_entries(entries):

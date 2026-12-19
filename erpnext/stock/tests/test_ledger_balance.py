@@ -1,0 +1,243 @@
+import json
+
+import frappe
+from frappe.model.naming import set_new_name
+from frappe.utils import add_to_date, flt, getdate, now_datetime, today
+
+from erpnext.stock.doctype.item.test_item import make_item
+from erpnext.stock.doctype.stock_entry.stock_entry_utils import make_stock_entry
+from erpnext.stock.ledger_balance import (
+	LATEST_CREATION,
+	fold_corrections,
+	get_balance,
+	get_entry_pages,
+	get_point,
+	get_point_after,
+	get_running_balances,
+)
+from erpnext.stock.period_balance.item_balance import get_stored_periods, rebuild_periods
+from erpnext.stock.utils import get_combine_datetime
+from erpnext.tests.utils import ERPNextTestSuite
+
+WAREHOUSE = "_Test Warehouse - _TC"
+COMPANY = "_Test Company"
+PERIOD_ON = {
+	"period_balance_fill_started_on": now_datetime(),
+	"period_balance_filled_on": now_datetime(),
+}
+PERIOD_OFF = {
+	"period_balance_fill_started_on": None,
+	"period_balance_filled_on": None,
+	"period_balance_fill_cursor": None,
+}
+FIFO_LEDGER = (
+	("Stock Entry", (10, 1), 10, 100, 1000, 10, 1000, 100, [[10, 100]]),
+	("Stock Entry", (10, 2), 5, 120, 600, 15, 1600, 1600 / 15, [[10, 100], [5, 120]]),
+	("Stock Entry", (10, 3), -12, 0, -1240, 3, 360, 120, [[3, 120]]),
+	("Stock Reconciliation", (10, 4), 0, 0, 520, 8, 880, 110, [[8, 110]]),
+	("Stock Entry", (10, 5), -3, 0, -330, 5, 550, 110, [[5, 110]]),
+	("Stock Entry", (11, 1), 2, 130, 260, 7, 810, 810 / 7, [[5, 110], [2, 130]]),
+	("Stock Entry", (11, 2), -7, 0, -810, 0, 0, 810 / 7, [[0, 810 / 7]]),
+)
+MOVING_AVERAGE_LEDGER = (
+	("Stock Entry", (10, 1), 3, 10, 30, 3, 30, 10, []),
+	("Stock Entry", (10, 2), 4, 12, 48, 7, 78, 78 / 7, []),
+	("Stock Entry", (10, 3), -2, 0, -22.29, 5, 55.71, 11.142, []),
+	("Stock Reconciliation", (10, 4), 0, 0, 4.29, 6, 60, 10, []),
+	("Stock Entry", (11, 1), -6, 0, -60, 0, 0, 10, []),
+)
+
+
+def get_date(month, day):
+	return f"{getdate(today()).year - 1}-{month:02d}-{day:02d}"
+
+
+def insert_entry(item_code, row, index, **values):
+	voucher_type, (month, day), actual_qty, incoming_rate, difference, qty, value, rate, queue = row
+	entry = frappe.get_doc(
+		{
+			"doctype": "Stock Ledger Entry",
+			"item_code": item_code,
+			"warehouse": WAREHOUSE,
+			"company": COMPANY,
+			"posting_date": get_date(month, day),
+			"posting_time": "10:00:00",
+			"voucher_type": voucher_type,
+			"voucher_no": f"LEDGER-BALANCE-{index}",
+			"voucher_detail_no": f"LEDGER-BALANCE-ROW-{index}",
+			"actual_qty": actual_qty,
+			"incoming_rate": incoming_rate,
+			"stock_value_difference": difference,
+			"qty_after_transaction": qty,
+			"stock_value": value,
+			"valuation_rate": rate,
+			"stock_queue": json.dumps(queue),
+			"docstatus": 1,
+			**values,
+		}
+	)
+	entry.posting_datetime = get_combine_datetime(entry.posting_date, entry.posting_time)
+	entry.creation = entry.modified = add_to_date(now_datetime(), seconds=index)
+	set_new_name(entry)
+	entry.db_insert()
+	return entry
+
+
+def build_old_ledger(valuation_method, rows):
+	item_code = make_item(properties={"valuation_method": valuation_method}).name
+	return item_code, [insert_entry(item_code, row, index) for index, row in enumerate(rows)]
+
+
+def get_comparable(qty, value, rate, queue):
+	return (
+		flt(qty, 6),
+		flt(value, 2),
+		flt(rate, 6),
+		[[flt(bucket_qty, 6), flt(bucket_rate, 6)] for bucket_qty, bucket_rate in queue],
+	)
+
+
+def get_stored(entry):
+	return get_comparable(
+		entry.qty_after_transaction, entry.stock_value, entry.valuation_rate, json.loads(entry.stock_queue)
+	)
+
+
+def get_looked_up(balance):
+	return get_comparable(balance.qty, balance.value, balance.rate, balance.queue)
+
+
+class TestLedgerBalance(ERPNextTestSuite):
+	def assert_lookup_matches_stored(self, item_code, entries):
+		for entry in entries:
+			balance = get_balance(item_code, WAREHOUSE, get_point_after(entry))
+			self.assertEqual(get_looked_up(balance), get_stored(entry), entry.posting_date)
+
+	def test_fifo_lookup_equals_stored_running_values_of_old_ledger(self):
+		item_code, entries = build_old_ledger("FIFO", FIFO_LEDGER)
+		with self.change_settings("Stock Reposting Settings", PERIOD_OFF):
+			self.assert_lookup_matches_stored(item_code, entries)
+
+		with self.change_settings("Stock Reposting Settings", PERIOD_ON):
+			rebuild_periods(item_code, WAREHOUSE)
+			self.assert_lookup_matches_stored(item_code, entries)
+
+	def test_moving_average_lookup_equals_stored_running_values_of_old_ledger(self):
+		item_code, entries = build_old_ledger("Moving Average", MOVING_AVERAGE_LEDGER)
+		with self.change_settings("Stock Reposting Settings", PERIOD_OFF):
+			self.assert_lookup_matches_stored(item_code, entries)
+
+		with self.change_settings("Stock Reposting Settings", PERIOD_ON):
+			rebuild_periods(item_code, WAREHOUSE)
+			self.assert_lookup_matches_stored(item_code, entries)
+
+	def test_lookup_before_a_point_excludes_the_point(self):
+		item_code, entries = build_old_ledger("FIFO", FIFO_LEDGER)
+		with self.change_settings("Stock Reposting Settings", PERIOD_OFF):
+			balance = get_balance(
+				item_code, WAREHOUSE, get_point(entries[2].posting_datetime, entries[2].creation)
+			)
+
+		self.assertEqual(get_looked_up(balance), get_stored(entries[1]))
+
+	def test_lookup_starts_from_period_balance_of_earlier_month(self):
+		item_code, entries = build_old_ledger("FIFO", FIFO_LEDGER)
+		with self.change_settings("Stock Reposting Settings", PERIOD_ON):
+			rebuild_periods(item_code, WAREHOUSE)
+			october = get_stored_periods(item_code, WAREHOUSE)[0]
+			frappe.db.set_value(
+				"Stock Period Balance", october.name, {"closing_qty": 100, "closing_value": 10000}
+			)
+			balance = get_balance(item_code, WAREHOUSE, get_point_after(entries[5]))
+
+		self.assertEqual(balance.qty, 102)
+		self.assertEqual(balance.value, 10000 + 260)
+
+	def test_period_rebuild_uses_sums_and_replay_not_stored_running_values(self):
+		item_code, entries = build_old_ledger("FIFO", FIFO_LEDGER)
+		for entry in entries:
+			entry.db_set(
+				{"qty_after_transaction": 0, "stock_value": 0, "valuation_rate": 0, "stock_queue": None},
+				update_modified=False,
+			)
+		entries[3].db_set({"qty_after_transaction": 8, "valuation_rate": 110}, update_modified=False)
+
+		with self.change_settings("Stock Reposting Settings", PERIOD_ON):
+			rebuild_periods(item_code, WAREHOUSE)
+
+		october, november = get_stored_periods(item_code, WAREHOUSE)
+		self.assertEqual((october.closing_qty, october.closing_value), (5, 550))
+		self.assertEqual(json.loads(october.closing_stock_queue), [[5, 110]])
+		self.assertEqual((october.min_qty, october.min_qty_before_reconciliation), (3, 3))
+		self.assertEqual((november.closing_qty, november.closing_value, november.min_qty), (0, 0, 0))
+
+	def test_corrections_fold_into_their_entry(self):
+		item_code, entries = build_old_ledger("FIFO", FIFO_LEDGER[:3])
+		receipt = entries[1]
+		for index, rate in ((10, 125), (11, 130)):
+			insert_entry(
+				item_code,
+				("Stock Entry", (10, 2), 0, rate, 5 * (rate - 120) - (25 if rate == 130 else 0), 0, 0, 0, []),
+				index,
+				voucher_no=receipt.voucher_no,
+				posting_time=receipt.posting_time,
+				correction_of=receipt.name,
+				creation=receipt.creation,
+				modified=add_to_date(now_datetime(), seconds=index),
+			)
+
+		(page,) = list(get_entry_pages(item_code, WAREHOUSE))
+		self.assertEqual(len(page), 3)
+		self.assertEqual((page[1].stock_value_difference, page[1].incoming_rate), (650, 130))
+		self.assertEqual(page[1].stored_values["stock_value_difference"], 600)
+
+		with self.change_settings("Stock Reposting Settings", PERIOD_OFF):
+			balance = get_balance(item_code, WAREHOUSE, get_point_after(entries[1]))
+
+		self.assertEqual((balance.qty, balance.value), (15, 1650))
+		self.assertEqual(balance.queue, [[10, 100], [5, 130]])
+
+	def test_cancelled_corrections_are_not_folded(self):
+		item_code, entries = build_old_ledger("FIFO", FIFO_LEDGER[:1])
+		insert_entry(
+			item_code,
+			("Stock Entry", (10, 1), 0, 110, 100, 0, 0, 0, []),
+			5,
+			correction_of=entries[0].name,
+			is_cancelled=1,
+		)
+
+		(page,) = list(get_entry_pages(item_code, WAREHOUSE))
+		self.assertEqual((page[0].stock_value_difference, page[0].incoming_rate), (1000, 100))
+
+	def test_running_balances_follow_each_entry(self):
+		item_code, entries = build_old_ledger("FIFO", FIFO_LEDGER)
+		(page,) = list(get_entry_pages(item_code, WAREHOUSE))
+		running = [get_looked_up(balance) for _entry, balance in get_running_balances(fold_corrections(page))]
+
+		self.assertEqual(running, [get_stored(entry) for entry in entries])
+
+	def test_current_balance_reads_bin_and_matches_ledger(self):
+		item_code = make_item(properties={"valuation_method": "FIFO"}).name
+		for qty, rate in ((10, 100), (5, 120)):
+			make_stock_entry(item_code=item_code, target=WAREHOUSE, qty=qty, basic_rate=rate)
+		make_stock_entry(item_code=item_code, source=WAREHOUSE, qty=12)
+
+		current = get_balance(item_code, WAREHOUSE)
+		replayed = get_balance(
+			item_code, WAREHOUSE, get_point(add_to_date(now_datetime(), days=1), now_datetime())
+		)
+
+		self.assertEqual(get_looked_up(current), get_looked_up(replayed))
+		self.assertEqual(get_looked_up(current), (3, 360, 120, [[3, 120]]))
+
+	def test_latest_point_reads_bin(self):
+		item_code = make_item(properties={"valuation_method": "FIFO"}).name
+		make_stock_entry(item_code=item_code, target=WAREHOUSE, qty=10, basic_rate=100)
+		frappe.db.set_value("Bin", {"item_code": item_code, "warehouse": WAREHOUSE}, "stock_value", 999)
+
+		balance = get_balance(
+			item_code, WAREHOUSE, get_point(add_to_date(now_datetime(), days=1), LATEST_CREATION)
+		)
+
+		self.assertEqual(balance.value, 999)
