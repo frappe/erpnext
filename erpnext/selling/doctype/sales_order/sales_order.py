@@ -523,7 +523,7 @@ class SalesOrder(SellingController):
 		self.db_set("status", "Cancelled")
 
 		self.update_blanket_order()
-		self.cancel_stock_reservation_entries()
+		SalesOrderStockReservation(self).cancel_stock_reservation_entries()
 
 		unlink_inter_company_doc(self.doctype, self.name, self.inter_company_order_reference)
 		if self.coupon_code:
@@ -884,6 +884,7 @@ class SalesOrder(SellingController):
 	@frappe.whitelist()
 	def cancel_stock_reservation_entries(self, sre_list=None, notify=True) -> None:
 		"""Cancel Stock Reservation Entries for Sales Order Items."""
+<<<<<<< HEAD
 		# same guard as the sibling method on Pick List; run_doc_method only gates on `read`
 		self.check_permission("write")
 
@@ -894,6 +895,10 @@ class SalesOrder(SellingController):
 		cancel_stock_reservation_entries(
 			voucher_type=self.doctype, voucher_no=self.name, sre_list=sre_list, notify=notify
 		)
+=======
+		self.check_permission("write")
+		SalesOrderStockReservation(self).cancel_stock_reservation_entries(sre_list, notify)
+>>>>>>> 4b2dea8 (fix(selling): check Sales Order write before cancelling stock reservations)
 
 	def set_missing_values(self, for_validate=False):
 		super().set_missing_values(for_validate)
