@@ -1656,6 +1656,98 @@ class TestPricingRule(ERPNextTestSuite):
 		si.delete()
 		rule.delete()
 
+	def test_discount_on_other_items_for_each_apply_on(self):
+		"""The qualifying item only makes the rule apply. The discount goes to the other items."""
+		from erpnext.accounts.doctype.pricing_rule.utils import apply_on_table
+
+		for group in ("_Test Trigger Group", "_Test Target Group"):
+			if not frappe.db.exists("Item Group", group):
+				frappe.get_doc(
+					{
+						"doctype": "Item Group",
+						"item_group_name": group,
+						"parent_item_group": "All Item Groups",
+					}
+				).insert()
+		for brand in ("_Test Trigger Brand", "_Test Target Brand"):
+			if not frappe.db.exists("Brand", brand):
+				frappe.get_doc({"doctype": "Brand", "brand": brand}).insert()
+
+		items = {
+			# qualifying item
+			"T": ("_Test Trigger Group", "_Test Trigger Brand"),
+			# in the target item group and brand
+			"D": ("_Test Target Group", "_Test Target Brand"),
+			# only in the target item group
+			"E": ("_Test Target Group", None),
+			# only in the target brand
+			"F": ("_Test Item Group", "_Test Target Brand"),
+		}
+		for code, (item_group, brand) in items.items():
+			make_item(f"_Test Other {code}", {"item_group": item_group, "brand": brand, "is_stock_item": 0})
+			make_item_price(f"_Test Other {code}", "_Test Price List", 100)
+
+		trigger = {
+			"Item Code": "_Test Other T",
+			"Item Group": "_Test Trigger Group",
+			"Brand": "_Test Trigger Brand",
+		}
+		target = {
+			"Item Code": "_Test Other D",
+			"Item Group": "_Test Target Group",
+			"Brand": "_Test Target Brand",
+		}
+		discounted = {"Item Code": {"D"}, "Item Group": {"D", "E"}, "Brand": {"D", "F"}}
+
+		def make_invoice(rows):
+			si = create_sales_invoice(do_not_save=True, item_code=f"_Test Other {rows[0][0]}", qty=rows[0][1])
+			for code, qty in rows[1:]:
+				si.append(
+					"items",
+					{
+						"item_code": f"_Test Other {code}",
+						"qty": qty,
+						"uom": si.items[0].uom,
+						"conversion_factor": 1,
+						"cost_center": si.items[0].cost_center,
+						"income_account": si.items[0].income_account,
+					},
+				)
+			si.selling_price_list = "_Test Price List"
+			si.save()
+			return {d.item_code[-1] for d in si.items if d.discount_percentage}
+
+		for apply_on in ("Item Code", "Item Group", "Brand"):
+			for apply_rule_on_other in ("Item Code", "Item Group", "Brand"):
+				with self.subTest(apply_on=apply_on, apply_rule_on_other=apply_rule_on_other):
+					rule = frappe.get_doc(
+						{
+							"doctype": "Pricing Rule",
+							"title": "_Test Discount On Other Items",
+							"apply_on": apply_on,
+							"apply_rule_on_other": apply_rule_on_other,
+							f"other_{frappe.scrub(apply_rule_on_other)}": target[apply_rule_on_other],
+							"price_or_product_discount": "Price",
+							"rate_or_discount": "Discount Percentage",
+							"discount_percentage": 10,
+							"min_qty": 3,
+							"selling": 1,
+							"currency": "INR",
+							"company": "_Test Company",
+							apply_on_table[apply_on]: [{frappe.scrub(apply_on): trigger[apply_on]}],
+						}
+					).insert()
+
+					rows = [("T", 3), ("D", 1), ("E", 1), ("F", 1)]
+					self.assertEqual(make_invoice(rows), discounted[apply_rule_on_other])
+					self.assertEqual(make_invoice(rows[::-1]), discounted[apply_rule_on_other])
+
+					# not discounted without the target items or below the qualifying quantity
+					self.assertEqual(make_invoice([("T", 3)]), set())
+					self.assertEqual(make_invoice([("T", 2), ("D", 1), ("E", 1), ("F", 1)]), set())
+
+					rule.delete()
+
 	@ERPNextTestSuite.change_settings("Selling Settings", {"allow_multiple_items": 1})
 	def test_pricing_rule_for_product_free_item_rounded_qty_and_recursion(self):
 		frappe.delete_doc_if_exists("Pricing Rule", "_Test Pricing Rule")

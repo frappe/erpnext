@@ -12,7 +12,7 @@ from frappe import _, bold
 from frappe.query_builder.functions import Sum
 from frappe.utils import cint, flt, fmt_money, get_link_to_form, getdate, today
 from frappe.utils.caching import request_cache
-from frappe.utils.nestedset import get_descendants_of
+from frappe.utils.nestedset import get_ancestors_of, get_descendants_of
 
 from erpnext.setup.doctype.item_group.item_group import get_child_item_groups
 from erpnext.stock.doctype.warehouse.warehouse import get_child_warehouses
@@ -64,7 +64,9 @@ def get_pricing_rules(args, doc=None):
 		candidates = [
 			rule
 			for rule in _get_pricing_rules(apply_on, args, values)
-			if not rule.coupon_code_based or rule.name == coupon_pricing_rule
+			if (not rule.coupon_code_based or rule.name == coupon_pricing_rule)
+			# the items in the rule only qualify for the discount, it is given on the other items
+			and not is_discount_on_other_items(rule)
 		]
 		pricing_rules.extend(filter_pricing_rule_based_on_condition(candidates, doc))
 		if pricing_rules and pricing_rules[0].has_priority:
@@ -72,6 +74,13 @@ def get_pricing_rules(args, doc=None):
 
 		if pricing_rules and not apply_multiple_pricing_rules(pricing_rules):
 			break
+
+	candidates = [
+		rule
+		for rule in _get_pricing_rules_for_other_items(args)
+		if not rule.coupon_code_based or rule.name == coupon_pricing_rule
+	]
+	pricing_rules.extend(filter_pricing_rule_based_on_condition(candidates, doc))
 
 	rules = []
 
@@ -212,6 +221,74 @@ def _get_pricing_rules(apply_on, args, values):
 	)
 
 	return pricing_rules
+
+
+def is_discount_on_other_items(pricing_rule):
+	"""Price rule that gives its discount on the items set in Apply Rule On Other"""
+	return bool(
+		pricing_rule.apply_rule_on_other
+		and pricing_rule.price_or_product_discount == "Price"
+		and not pricing_rule.mixed_conditions
+	)
+
+
+def _get_pricing_rules_for_other_items(args):
+	"""Price rules that give their discount on the item, item group or brand of the row
+	through Apply Rule On Other"""
+	if args.transaction_type not in ("buying", "selling"):
+		frappe.throw(_("Invalid Transaction Type"))
+
+	values = {}
+	targets = []
+
+	if args.get("item_code"):
+		variant_of = args.get("variant_of") or frappe.get_cached_value("Item", args.item_code, "variant_of")
+		values["other_item_code"] = tuple(d for d in (args.item_code, variant_of) if d)
+		targets.append(
+			"(`tabPricing Rule`.apply_rule_on_other = 'Item Code'"
+			" and `tabPricing Rule`.other_item_code in %(other_item_code)s)"
+		)
+
+	if args.get("item_group"):
+		values["other_item_group"] = (
+			args.item_group,
+			*get_ancestors_of("Item Group", args.item_group),
+		)
+		targets.append(
+			"(`tabPricing Rule`.apply_rule_on_other = 'Item Group'"
+			" and `tabPricing Rule`.other_item_group in %(other_item_group)s)"
+		)
+
+	if args.get("brand"):
+		values["other_brand"] = args.brand
+		targets.append(
+			"(`tabPricing Rule`.apply_rule_on_other = 'Brand'"
+			" and `tabPricing Rule`.other_brand = %(other_brand)s)"
+		)
+
+	if not targets:
+		return []
+
+	conditions = get_other_conditions("", values, args)
+	warehouse_conditions = _get_tree_conditions(args, "Warehouse", "`tabPricing Rule`")
+	if warehouse_conditions:
+		conditions += f" and {warehouse_conditions}"
+
+	conditions += " and coalesce(`tabPricing Rule`.for_price_list, '') in (%(price_list)s, '')"
+	values["price_list"] = args.get("price_list")
+
+	# nosemgrep: frappe-semgrep-rules.rules.security.frappe-sql-format-injection -- transaction_type is validated; values use placeholders or are escaped
+	return frappe.db.sql(
+		f"""select `tabPricing Rule`.* from `tabPricing Rule`
+		where ({" or ".join(targets)})
+			and `tabPricing Rule`.price_or_product_discount = 'Price'
+			and `tabPricing Rule`.mixed_conditions = 0
+			and `tabPricing Rule`.disable = 0
+			and `tabPricing Rule`.{args.transaction_type} = 1 {conditions}
+		order by coalesce(`tabPricing Rule`.priority, '') desc, `tabPricing Rule`.name desc""",
+		values,
+		as_dict=1,
+	)
 
 
 def apply_multiple_pricing_rules(pricing_rules):
@@ -944,7 +1021,10 @@ def get_pricing_rule_items(pr_doc, other_items=False) -> list:
 
 	if pr_doc.apply_rule_on_other and other_items:
 		apply_on = frappe.scrub(pr_doc.apply_rule_on_other)
-		apply_on_data.append(pr_doc.get("other_" + apply_on))
+		if apply_on == "item_group":
+			apply_on_data.extend(get_child_item_groups(pr_doc.get("other_" + apply_on)))
+		else:
+			apply_on_data.append(pr_doc.get("other_" + apply_on))
 	else:
 		for d in pr_doc.get(pricing_rule_apply_on):
 			if apply_on == "item_group":
