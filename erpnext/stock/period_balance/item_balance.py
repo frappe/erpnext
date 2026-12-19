@@ -2,7 +2,6 @@ import frappe
 from frappe.query_builder import Case, Order
 from frappe.query_builder.functions import Coalesce, Min, Sum
 from frappe.utils import flt, get_datetime, now
-from pypika.terms import PseudoColumn
 
 from erpnext.stock.period_balance import (
 	get_month_terms,
@@ -12,6 +11,7 @@ from erpnext.stock.period_balance import (
 	get_period_start_of_month,
 	get_range_condition,
 )
+from erpnext.stock.utils import insert_rows_with_new_names
 
 PERIOD_FIELDS = (
 	"qty_change",
@@ -197,13 +197,12 @@ def insert_periods(item_code, warehouse, periods):
 		return
 
 	company = frappe.get_cached_value("Warehouse", warehouse, "company")
-	next_name, timestamp = get_next_name_term("stock_period_balance"), now()
-	frappe.db.bulk_insert(
+	timestamp = now()
+	insert_rows_with_new_names(
 		"Stock Period Balance",
-		["name", "creation", "modified", "item_code", "warehouse", "company", "period_start", *PERIOD_FIELDS],
+		["creation", "modified", "item_code", "warehouse", "company", "period_start", *PERIOD_FIELDS],
 		[
 			(
-				next_name,
 				timestamp,
 				timestamp,
 				item_code,
@@ -215,13 +214,6 @@ def insert_periods(item_code, warehouse, periods):
 			for period in periods
 		],
 	)
-
-
-def get_next_name_term(table_name):
-	if frappe.db.db_type == "postgres":
-		return PseudoColumn(f"nextval('\"{table_name}_id_seq\"')")
-
-	return PseudoColumn(f"nextval(`{table_name}_id_seq`)")
 
 
 def add_current_dated_entry(entry):

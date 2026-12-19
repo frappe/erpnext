@@ -11,8 +11,20 @@ from frappe import _
 from frappe.model.meta import get_field_precision
 from frappe.query_builder import Case, Tuple
 from frappe.query_builder.functions import Abs, IfNull, Sum
-from frappe.utils import cint, cstr, flt, get_link_to_form, get_time, getdate, nowdate, nowtime
+from frappe.utils import (
+	cint,
+	create_batch,
+	cstr,
+	flt,
+	get_link_to_form,
+	get_time,
+	getdate,
+	nowdate,
+	nowtime,
+	scrub,
+)
 from frappe.utils.data import DateTimeLikeObject
+from pypika.terms import PseudoColumn
 
 import erpnext
 from erpnext import require_user_permission
@@ -958,3 +970,22 @@ def get_stock_value_precision() -> int:
 
 def get_float_precision() -> int:
 	return cint(frappe.db.get_default("float_precision")) or 3
+
+
+def insert_rows_with_new_names(doctype, fields, rows, ignore_duplicates=False):
+	"""Insert rows of an autoincrement DocType. Each row takes its name from the DocType's sequence."""
+	table, next_name = frappe.qb.DocType(doctype), get_next_name_term(doctype)
+	for chunk in create_batch(rows, 1000):
+		query = frappe.qb.into(table).columns("name", *fields).insert(*((next_name, *row) for row in chunk))
+		if ignore_duplicates:
+			query = query.on_conflict().do_nothing() if frappe.db.db_type == "postgres" else query.ignore()
+
+		query.run()
+
+
+def get_next_name_term(doctype):
+	sequence = scrub(f"{doctype}_id_seq")
+	if frappe.db.db_type == "postgres":
+		return PseudoColumn(f"nextval('\"{sequence}\"')")
+
+	return PseudoColumn(f"nextval(`{sequence}`)")
