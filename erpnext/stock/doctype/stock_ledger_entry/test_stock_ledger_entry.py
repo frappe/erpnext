@@ -1083,16 +1083,17 @@ class TestStockLedgerEntry(ERPNextTestSuite, StockTestMixin):
 
 	def test_dependent_gl_entry_reposting(self):
 		def _get_stock_credit(doc):
-			return frappe.db.get_value(
+			rows = frappe.get_all(
 				"GL Entry",
-				{
+				filters={
 					"voucher_no": doc.name,
 					"voucher_type": doc.doctype,
 					"is_cancelled": 0,
 					"account": "Stock In Hand - TCP1",
 				},
-				[{"SUM": "credit"}],
+				fields=["credit", "debit"],
 			)
+			return flt(sum(row.credit - row.debit for row in rows), 2)
 
 		def _day(days):
 			return add_to_date(date=today(), days=days)

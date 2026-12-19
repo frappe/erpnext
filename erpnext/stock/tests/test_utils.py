@@ -6,7 +6,7 @@ from unittest.mock import patch
 import frappe
 from frappe.query_builder import Table
 from frappe.query_builder.functions import CombineDatetime
-from frappe.utils import nowdate, nowtime
+from frappe.utils import flt, nowdate, nowtime
 
 from erpnext.stock.dashboard.warehouse_capacity_dashboard import get_data
 from erpnext.stock.doctype.putaway_rule.putaway_rule import (
@@ -49,6 +49,13 @@ def get_ledger_entries(filters, fields=None, order_by="posting_datetime, creatio
 		return entries
 
 	return [frappe._dict({field: entry.get(field) for field in fields}) for entry in entries]
+
+
+def get_ledger_value(filters):
+	values = frappe.get_all(
+		"Stock Ledger Entry", filters={**filters, "is_cancelled": 0}, pluck="stock_value_difference"
+	)
+	return flt(sum(values), 6)
 
 
 def get_ledger_entry(filters, fields=None):

@@ -8,6 +8,7 @@ from frappe.utils import flt
 from erpnext.accounts.default_accounts import STOCK_ADJUSTMENT, get_default_account
 from erpnext.accounts.general_ledger import process_gl_map
 from erpnext.accounts.utils import get_account_currency
+from erpnext.stock.ledger_balance import get_effective_entries
 from erpnext.stock.services.base_stock_gl_composer import BaseStockGLComposer
 
 
@@ -190,14 +191,9 @@ class SubcontractingReceiptGLComposer(BaseStockGLComposer):
 	def _get_stock_value_differences(self) -> dict:
 		"""Stock value difference of the receipt's SLEs keyed by (voucher_detail_no, warehouse)."""
 		stock_value_diffs = {}
-		for sle in frappe.get_all(
-			"Stock Ledger Entry",
-			filters={
-				"voucher_type": "Subcontracting Receipt",
-				"voucher_no": self.doc.name,
-				"is_cancelled": 0,
-			},
-			fields=["voucher_detail_no", "warehouse", "stock_value_difference"],
+		for sle in get_effective_entries(
+			{"voucher_type": "Subcontracting Receipt", "voucher_no": self.doc.name, "is_cancelled": 0},
+			fields=("voucher_detail_no", "warehouse"),
 		):
 			stock_value_diffs.setdefault((sle.voucher_detail_no, sle.warehouse), sle.stock_value_difference)
 		return stock_value_diffs

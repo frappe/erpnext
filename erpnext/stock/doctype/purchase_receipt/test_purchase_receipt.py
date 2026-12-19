@@ -41,6 +41,7 @@ from erpnext.stock.doctype.serial_and_batch_bundle.test_serial_and_batch_bundle 
 )
 from erpnext.stock.doctype.warehouse.test_warehouse import create_warehouse, get_warehouse
 from erpnext.stock.get_item_details import get_conversion_factor
+from erpnext.stock.tests.test_utils import get_ledger_entries, get_ledger_entry, get_ledger_value
 from erpnext.tests.assertions import assert_raises_with_savepoint
 from erpnext.tests.utils import ERPNextTestSuite, get_query_texts
 
@@ -1885,12 +1886,7 @@ class TestPurchaseReceipt(ERPNextTestSuite):
 		pr.reload()
 		self.assertEqual(get_amount_differences([pr]), [57])
 		self.assertEqual(pr.per_billed, 100)
-		self.assertEqual(
-			frappe.db.get_value(
-				"Stock Ledger Entry", {"voucher_no": pr.name, "is_cancelled": 0}, "stock_value_difference"
-			),
-			657,
-		)
+		self.assertEqual(get_ledger_value({"voucher_no": pr.name}), 657)
 
 	@ERPNextTestSuite.change_settings(
 		"Buying Settings", {"maintain_same_rate": 0, "set_landed_cost_based_on_purchase_invoice_rate": 1}
@@ -2452,10 +2448,9 @@ class TestPurchaseReceipt(ERPNextTestSuite):
 					repost.submit()
 					self.assertEqual(repost.status, "Completed")
 
-				ledger = frappe.get_all(
-					"Stock Ledger Entry",
-					filters={"item_code": item, "voucher_no": ("in", [dn.name, pr.name]), "is_cancelled": 0},
-					fields=["voucher_type", "warehouse", "stock_value_difference", "stock_queue"],
+				ledger = get_ledger_entries(
+					{"item_code": item, "voucher_no": ("in", [dn.name, pr.name]), "is_cancelled": 0},
+					["voucher_type", "warehouse", "stock_value_difference", "stock_queue"],
 				)
 				self.assertEqual(
 					{(row.voucher_type, row.warehouse): row.stock_value_difference for row in ledger},
@@ -3936,18 +3931,14 @@ class TestPurchaseReceipt(ERPNextTestSuite):
 			rate=200,
 		)
 
-		dn_value = frappe.db.get_value(
-			"Stock Ledger Entry",
-			{"voucher_type": "Delivery Note", "voucher_no": dn1.name, "warehouse": target_warehouse},
-			"stock_value_difference",
+		dn_value = get_ledger_value(
+			{"voucher_type": "Delivery Note", "voucher_no": dn1.name, "warehouse": target_warehouse}
 		)
 
 		self.assertEqual(abs(dn_value), 200.00)
 
-		pr_value = frappe.db.get_value(
-			"Stock Ledger Entry",
-			{"voucher_type": "Purchase Receipt", "voucher_no": pr1.name, "warehouse": to_warehouse},
-			"stock_value_difference",
+		pr_value = get_ledger_value(
+			{"voucher_type": "Purchase Receipt", "voucher_no": pr1.name, "warehouse": to_warehouse}
 		)
 
 		self.assertEqual(abs(pr_value), 200.00)
@@ -4042,18 +4033,14 @@ class TestPurchaseReceipt(ERPNextTestSuite):
 			rate=200,
 		)
 
-		dn_value = frappe.db.get_value(
-			"Stock Ledger Entry",
-			{"voucher_type": "Delivery Note", "voucher_no": dn1.name, "warehouse": target_warehouse},
-			"stock_value_difference",
+		dn_value = get_ledger_value(
+			{"voucher_type": "Delivery Note", "voucher_no": dn1.name, "warehouse": target_warehouse}
 		)
 
 		self.assertEqual(abs(dn_value), 200.00)
 
-		pr_value = frappe.db.get_value(
-			"Stock Ledger Entry",
-			{"voucher_type": "Purchase Receipt", "voucher_no": pr1.name, "warehouse": to_warehouse},
-			"stock_value_difference",
+		pr_value = get_ledger_value(
+			{"voucher_type": "Purchase Receipt", "voucher_no": pr1.name, "warehouse": to_warehouse}
 		)
 
 		self.assertEqual(abs(pr_value), 200.00)
@@ -5830,17 +5817,11 @@ class TestPurchaseReceipt(ERPNextTestSuite):
 				"warehouse": inward_sle.warehouse,
 				"posting_date": inward_sle.posting_date,
 				"posting_time": inward_sle.posting_time,
-				"sle_id": inward_sle.name,
 				"creation": inward_sle.creation,
 			}
 		)
 
-		refreshed = frappe.db.get_value(
-			"Stock Ledger Entry",
-			inward_sle.name,
-			["incoming_rate", "stock_value_difference"],
-			as_dict=True,
-		)
+		refreshed = get_ledger_entry({"name": inward_sle.name}, ["incoming_rate", "stock_value_difference"])
 		self.assertEqual(flt(refreshed.incoming_rate), 100.0)
 		self.assertEqual(flt(refreshed.stock_value_difference), 100.0)
 
@@ -5932,18 +5913,14 @@ class TestPurchaseReceipt(ERPNextTestSuite):
 			rate=200,
 		)
 
-		si_value = frappe.db.get_value(
-			"Stock Ledger Entry",
-			{"voucher_type": si1.doctype, "voucher_no": si1.name, "warehouse": target_warehouse},
-			"stock_value_difference",
+		si_value = get_ledger_value(
+			{"voucher_type": si1.doctype, "voucher_no": si1.name, "warehouse": target_warehouse}
 		)
 
 		self.assertEqual(abs(si_value), 200.00)
 
-		pi_value = frappe.db.get_value(
-			"Stock Ledger Entry",
-			{"voucher_type": pi1.doctype, "voucher_no": pi1.name, "warehouse": to_warehouse},
-			"stock_value_difference",
+		pi_value = get_ledger_value(
+			{"voucher_type": pi1.doctype, "voucher_no": pi1.name, "warehouse": to_warehouse}
 		)
 
 		self.assertEqual(abs(pi_value), 200.00)
@@ -6485,11 +6462,9 @@ class TestPurchaseReceipt(ERPNextTestSuite):
 		ste7.reload()
 		self.assertEqual(ste7.items[0].valuation_rate, valuation_rate)
 
-		sle = frappe.db.get_value(
-			"Stock Ledger Entry",
+		sle = get_ledger_entry(
 			{"voucher_type": "Purchase Receipt", "voucher_no": new_pr.name, "is_cancelled": 0},
 			["stock_value", "qty_after_transaction"],
-			as_dict=1,
 		)
 
 		stock_value = flt(available_qty * valuation_rate) + 50000
@@ -6508,11 +6483,10 @@ class TestPurchaseReceipt(ERPNextTestSuite):
 
 		total_stock_qty += 100
 
-		qty_after_transaction = frappe.db.get_value(
-			"Stock Ledger Entry",
+		qty_after_transaction = get_ledger_entry(
 			{"voucher_type": "Purchase Receipt", "voucher_no": new_pr.name, "is_cancelled": 0},
 			["qty_after_transaction"],
-		)
+		).qty_after_transaction
 
 		self.assertEqual(qty_after_transaction, total_stock_qty)
 
@@ -6794,10 +6768,9 @@ class TestPurchaseReceipt(ERPNextTestSuite):
 			pr.save()
 			pr.submit()
 
-			return frappe.get_all(
-				"Stock Ledger Entry",
-				fields=["qty_after_transaction", "creation", "posting_datetime"],
-				filters={"voucher_no": pr.name, "is_cancelled": 0},
+			return get_ledger_entries(
+				{"voucher_no": pr.name, "is_cancelled": 0},
+				["qty_after_transaction", "creation", "posting_datetime"],
 				order_by="creation",
 			)
 
@@ -9241,11 +9214,18 @@ class TestPurchaseReceipt(ERPNextTestSuite):
 			if row.t_warehouse:
 				self.assertEqual(row.valuation_rate, 30)
 
-		sles = frappe.get_all(
-			"Stock Ledger Entry",
-			filters={"voucher_type": ste.doctype, "voucher_no": ste.name, "actual_qty": (">", 0)},
-			pluck="stock_value_difference",
-		)
+		sles = [
+			row.stock_value_difference
+			for row in get_ledger_entries(
+				{
+					"voucher_type": ste.doctype,
+					"voucher_no": ste.name,
+					"actual_qty": (">", 0),
+					"is_cancelled": 0,
+				},
+				["stock_value_difference"],
+			)
+		]
 
 		self.assertEqual(sles, [1500.0, 1500.0])
 
@@ -9548,8 +9528,7 @@ class TestPurchaseReceipt(ERPNextTestSuite):
 			use_serial_batch_fields=1,
 		)
 
-		stock_queue = frappe.db.get_value(
-			"Stock Ledger Entry",
+		stock_queue = get_ledger_entry(
 			{
 				"item_code": item_code,
 				"warehouse": warehouse,
@@ -9557,8 +9536,8 @@ class TestPurchaseReceipt(ERPNextTestSuite):
 				"voucher_type": "Stock Entry",
 				"voucher_no": se1.name,
 			},
-			"stock_queue",
-		)
+			["stock_queue"],
+		).stock_queue
 
 		stock_queue = frappe.parse_json(stock_queue)
 
@@ -9573,8 +9552,7 @@ class TestPurchaseReceipt(ERPNextTestSuite):
 			use_serial_batch_fields=1,
 		)
 
-		stock_queue = frappe.db.get_value(
-			"Stock Ledger Entry",
+		stock_queue = get_ledger_entry(
 			{
 				"item_code": item_code,
 				"warehouse": warehouse,
@@ -9582,8 +9560,8 @@ class TestPurchaseReceipt(ERPNextTestSuite):
 				"voucher_type": "Stock Entry",
 				"voucher_no": se2.name,
 			},
-			"stock_queue",
-		)
+			["stock_queue"],
+		).stock_queue
 
 		stock_queue = frappe.parse_json(stock_queue)
 		self.assertEqual(stock_queue, [[10, 100.0], [10, 200.0]])
@@ -9596,8 +9574,7 @@ class TestPurchaseReceipt(ERPNextTestSuite):
 			use_serial_batch_fields=1,
 		)
 
-		ste_details = frappe.db.get_value(
-			"Stock Ledger Entry",
+		ste_details = get_ledger_entry(
 			{
 				"item_code": item_code,
 				"warehouse": warehouse,
@@ -9606,7 +9583,6 @@ class TestPurchaseReceipt(ERPNextTestSuite):
 				"voucher_no": se3.name,
 			},
 			["stock_queue", "stock_value_difference"],
-			as_dict=1,
 		)
 
 		stock_queue = frappe.parse_json(ste_details.stock_queue)
@@ -9627,8 +9603,7 @@ class TestPurchaseReceipt(ERPNextTestSuite):
 		se4.items[0].allow_zero_valuation_rate = 1
 		se4.submit()
 
-		stock_queue = frappe.db.get_value(
-			"Stock Ledger Entry",
+		stock_queue = get_ledger_entry(
 			{
 				"item_code": item_code,
 				"warehouse": warehouse,
@@ -9636,8 +9611,8 @@ class TestPurchaseReceipt(ERPNextTestSuite):
 				"voucher_type": "Stock Entry",
 				"voucher_no": se4.name,
 			},
-			"stock_queue",
-		)
+			["stock_queue"],
+		).stock_queue
 
 		self.assertEqual(frappe.parse_json(stock_queue), [[20, 0.0]])
 

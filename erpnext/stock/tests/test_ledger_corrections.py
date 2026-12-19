@@ -1,6 +1,8 @@
 import frappe
 from frappe.utils import add_days, flt, today
 
+from erpnext.accounts.utils import repost_gle_for_stock_vouchers
+from erpnext.stock import get_warehouse_account_map
 from erpnext.stock.doctype.item.test_item import make_item
 from erpnext.stock.doctype.stock_entry.stock_entry_utils import make_stock_entry
 from erpnext.stock.doctype.stock_reconciliation.test_stock_reconciliation import (
@@ -11,6 +13,8 @@ from erpnext.tests.utils import ERPNextTestSuite
 
 WAREHOUSE = "_Test Warehouse - _TC"
 CANCEL_FIELDS = ("is_cancelled", "modified", "modified_by")
+PERPETUAL_COMPANY = "_Test Company with perpetual inventory"
+PERPETUAL_WAREHOUSE = "Stores - TCP1"
 
 
 def get_ledger_rows(item_code):
@@ -42,6 +46,19 @@ def get_sum(voucher_no, item_code, fieldname):
 		filters={"voucher_no": voucher_no, "item_code": item_code, "is_cancelled": 0},
 		fields=[{"SUM": fieldname, "as": "total"}],
 	)[0].total
+
+
+def get_gl_rows(voucher_no):
+	rows = frappe.get_all(
+		"GL Entry",
+		filters={"voucher_no": voucher_no, "is_cancelled": 0},
+		fields=["name", "account", "debit", "credit", "posting_date"],
+	)
+	return {row.name: row for row in rows}
+
+
+def get_gl_net(rows, account):
+	return flt(sum(row.debit - row.credit for row in rows.values() if row.account == account), 2)
 
 
 def get_state(balance):
@@ -158,3 +175,31 @@ class TestLedgerCorrections(ERPNextTestSuite):
 		self.assertTrue(all(after[name].is_cancelled for name in voucher_rows))
 		self.assertEqual(get_state(get_balance(item_code, WAREHOUSE)), (20, 3500, 175))
 		self.assert_balances_follow_ledger(item_code)
+
+	def test_back_dated_receipt_posts_gl_differences_and_deletes_no_gl_entry(self):
+		item_code = make_item(properties={"valuation_method": "FIFO"}).name
+		post = {"item_code": item_code, "company": PERPETUAL_COMPANY, "posting_time": "10:00:00"}
+		make_stock_entry(
+			**post, target=PERPETUAL_WAREHOUSE, qty=10, basic_rate=100, posting_date=add_days(today(), -10)
+		)
+		issue = make_stock_entry(
+			**post, source=PERPETUAL_WAREHOUSE, qty=5, posting_date=add_days(today(), -5)
+		)
+		stock_account = get_warehouse_account_map(PERPETUAL_COMPANY)[PERPETUAL_WAREHOUSE].account
+		before = get_gl_rows(issue.name)
+		self.assertEqual(get_gl_net(before, stock_account), -500)
+
+		make_stock_entry(
+			**post, target=PERPETUAL_WAREHOUSE, qty=10, basic_rate=40, posting_date=add_days(today(), -12)
+		)
+
+		after = get_gl_rows(issue.name)
+		self.assertEqual({name: after[name] for name in before}, before)
+		added = [row for name, row in after.items() if name not in before]
+		self.assertEqual(len(added), 2)
+		self.assertEqual({str(row.posting_date) for row in added}, {str(issue.posting_date)})
+		self.assertEqual(get_gl_net(after, stock_account), -200)
+		self.assertEqual(flt(sum(row.debit - row.credit for row in after.values()), 2), 0)
+
+		repost_gle_for_stock_vouchers([(issue.doctype, issue.name)], issue.posting_date, PERPETUAL_COMPANY)
+		self.assertEqual(get_gl_rows(issue.name), after)

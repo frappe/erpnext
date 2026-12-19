@@ -699,12 +699,12 @@ class TestRepostItemValuation(ERPNextTestSuite, StockTestMixin):
 			gle_filters={"account": "Stock In Hand - TCP1"},
 		)
 
-		# check that original consumption GLe is updated
-		self.assertGLEs(
-			consumption,
-			[{"credit": 50, "debit": 0}],
-			gle_filters={"account": "Stock In Hand - TCP1"},
+		gl_entries = frappe.get_all(
+			"GL Entry",
+			filters={"voucher_no": consumption.name, "account": "Stock In Hand - TCP1", "is_cancelled": 0},
+			fields=["credit", "debit"],
 		)
+		self.assertEqual(flt(sum(row.credit - row.debit for row in gl_entries), 2), 50)
 
 	@patch.object(accounts_utils, "GL_REPOSTING_CHUNK", 2)
 	def test_duplicate_ple_on_repost(self):

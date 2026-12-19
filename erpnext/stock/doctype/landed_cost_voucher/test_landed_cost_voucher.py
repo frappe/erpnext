@@ -28,6 +28,7 @@ from erpnext.stock.doctype.serial_and_batch_bundle.test_serial_and_batch_bundle 
 	get_serial_nos_from_bundle,
 )
 from erpnext.stock.serial_batch_bundle import SerialNoValuation
+from erpnext.stock.tests.test_utils import get_ledger_entry, get_ledger_value
 from erpnext.tests.utils import ERPNextTestSuite
 
 
@@ -473,8 +474,7 @@ class TestLandedCostVoucher(ERPNextTestSuite):
 			get_taxes_and_charges=True,
 		)
 
-		last_sle = frappe.db.get_value(
-			"Stock Ledger Entry",
+		last_sle = get_ledger_entry(
 			{
 				"voucher_type": pr.doctype,
 				"voucher_no": pr.name,
@@ -482,8 +482,7 @@ class TestLandedCostVoucher(ERPNextTestSuite):
 				"warehouse": "Stores - TCP1",
 				"is_cancelled": 0,
 			},
-			fieldname=["qty_after_transaction", "stock_value"],
-			as_dict=1,
+			["qty_after_transaction", "stock_value"],
 		)
 
 		create_landed_cost_voucher("Purchase Receipt", pr.name, pr.company)
@@ -493,8 +492,7 @@ class TestLandedCostVoucher(ERPNextTestSuite):
 		)
 		self.assertEqual(pr_lc_value, 25.0)
 
-		last_sle_after_landed_cost = frappe.db.get_value(
-			"Stock Ledger Entry",
+		last_sle_after_landed_cost = get_ledger_entry(
 			{
 				"voucher_type": pr.doctype,
 				"voucher_no": pr.name,
@@ -502,8 +500,7 @@ class TestLandedCostVoucher(ERPNextTestSuite):
 				"warehouse": "Stores - TCP1",
 				"is_cancelled": 0,
 			},
-			fieldname=["qty_after_transaction", "stock_value"],
-			as_dict=1,
+			["qty_after_transaction", "stock_value"],
 		)
 
 		self.assertEqual(last_sle.qty_after_transaction, last_sle_after_landed_cost.qty_after_transaction)
@@ -583,8 +580,7 @@ class TestLandedCostVoucher(ERPNextTestSuite):
 			posting_date=frappe.utils.nowdate(),
 		)
 
-		last_sle = frappe.db.get_value(  # SLE of second PR
-			"Stock Ledger Entry",
+		last_sle = get_ledger_entry(  # SLE of second PR
 			{
 				"voucher_type": pr2.doctype,
 				"voucher_no": pr2.name,
@@ -592,14 +588,12 @@ class TestLandedCostVoucher(ERPNextTestSuite):
 				"warehouse": warehouse,
 				"is_cancelled": 0,
 			},
-			fieldname=["qty_after_transaction", "stock_value"],
-			as_dict=1,
+			["qty_after_transaction", "stock_value"],
 		)
 
 		create_landed_cost_voucher("Purchase Receipt", pr1.name, pr1.company)
 
-		last_sle_after_landed_cost = frappe.db.get_value(  # SLE of second PR after LCV's effect
-			"Stock Ledger Entry",
+		last_sle_after_landed_cost = get_ledger_entry(  # SLE of second PR after LCV's effect
 			{
 				"voucher_type": pr2.doctype,
 				"voucher_no": pr2.name,
@@ -607,8 +601,7 @@ class TestLandedCostVoucher(ERPNextTestSuite):
 				"warehouse": warehouse,
 				"is_cancelled": 0,
 			},
-			fieldname=["qty_after_transaction", "stock_value"],
-			as_dict=1,
+			["qty_after_transaction", "stock_value"],
 		)
 
 		self.assertEqual(last_sle.qty_after_transaction, last_sle_after_landed_cost.qty_after_transaction)
@@ -735,16 +728,15 @@ class TestLandedCostVoucher(ERPNextTestSuite):
 			expense_account="_Test Account Cost for Goods Sold - TCP1",
 		)
 
-		last_sle = frappe.db.get_value(
-			"Stock Ledger Entry",
+		last_sle = get_ledger_entry(
 			{
 				"voucher_type": pi.doctype,
 				"voucher_no": pi.name,
 				"item_code": "_Test Item",
 				"warehouse": "Stores - TCP1",
+				"is_cancelled": 0,
 			},
-			fieldname=["qty_after_transaction", "stock_value"],
-			as_dict=1,
+			["qty_after_transaction", "stock_value"],
 		)
 
 		create_landed_cost_voucher("Purchase Invoice", pi.name, pi.company)
@@ -755,16 +747,15 @@ class TestLandedCostVoucher(ERPNextTestSuite):
 
 		self.assertEqual(pi_lc_value, 50.0)
 
-		last_sle_after_landed_cost = frappe.db.get_value(
-			"Stock Ledger Entry",
+		last_sle_after_landed_cost = get_ledger_entry(
 			{
 				"voucher_type": pi.doctype,
 				"voucher_no": pi.name,
 				"item_code": "_Test Item",
 				"warehouse": "Stores - TCP1",
+				"is_cancelled": 0,
 			},
-			fieldname=["qty_after_transaction", "stock_value"],
-			as_dict=1,
+			["qty_after_transaction", "stock_value"],
 		)
 
 		self.assertEqual(last_sle.qty_after_transaction, last_sle_after_landed_cost.qty_after_transaction)
@@ -902,15 +893,7 @@ class TestLandedCostVoucher(ERPNextTestSuite):
 		create_landed_cost_voucher("Purchase Receipt", pr.name, pr.company, charges=charges)
 		new_purchase_rate = serial_no_rate + charges
 
-		stock_value_difference = frappe.db.get_value(
-			"Stock Ledger Entry",
-			filters={
-				"voucher_no": dn.name,
-				"voucher_type": dn.doctype,
-				"is_cancelled": 0,  # LCV cancels with same name.
-			},
-			fieldname="stock_value_difference",
-		)
+		stock_value_difference = get_ledger_value({"voucher_no": dn.name, "voucher_type": dn.doctype})
 
 		# reposting should update the purchase rate in future delivery
 		self.assertEqual(stock_value_difference, -new_purchase_rate)

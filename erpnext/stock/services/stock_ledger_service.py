@@ -16,6 +16,7 @@ from erpnext.accounts.utils import get_fiscal_year
 from erpnext.stock.doctype.inventory_dimension.inventory_dimension import (
 	get_evaluated_inventory_dimension,
 )
+from erpnext.stock.ledger_balance import fold_corrections
 
 
 class StockLedgerService:
@@ -56,23 +57,22 @@ class StockLedgerService:
 				table.name,
 				table.warehouse,
 				table.stock_value_difference,
-				table.valuation_rate,
 				table.voucher_detail_no,
 				table.item_code,
 				table.posting_date,
 				table.posting_time,
 				table.actual_qty,
-				table.qty_after_transaction,
 				table.project,
 			)
 			.where(
 				(table.voucher_type == self.doc.doctype)
 				& (table.voucher_no == self.doc.name)
 				& (table.is_cancelled == 0)
+				& table.correction_of.isnull()
 			)
 		).run(as_dict=True)
 
-		for sle in stock_ledger_entries:
+		for sle in fold_corrections(stock_ledger_entries):
 			stock_ledger.setdefault(sle.voucher_detail_no, []).append(sle)
 
 		return stock_ledger

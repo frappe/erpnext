@@ -50,6 +50,7 @@ from erpnext.stock.doctype.stock_reconciliation.test_stock_reconciliation import
 from erpnext.stock.doctype.warehouse.test_warehouse import get_warehouse
 from erpnext.stock.serial_batch_bundle import get_batches_from_bundle
 from erpnext.stock.stock_ledger import get_previous_sle
+from erpnext.stock.tests.test_utils import get_ledger_entries, get_ledger_value
 from erpnext.tests.utils import ERPNextTestSuite
 
 
@@ -3542,10 +3543,9 @@ class TestDeliveryNote(ERPNextTestSuite):
 			dn.items[0].update({"uom": "_Test Third", "conversion_factor": 0.3333333})
 			dn.submit()
 
-		entries = frappe.get_all(
-			"Stock Ledger Entry",
-			filters={"item_code": item, "is_cancelled": 0},
-			fields=["actual_qty", "qty_after_transaction"],
+		entries = get_ledger_entries(
+			{"item_code": item, "is_cancelled": 0},
+			["actual_qty", "qty_after_transaction"],
 			order_by="posting_datetime, creation",
 		)
 		precision = frappe.get_precision("Stock Ledger Entry", "qty_after_transaction")
@@ -5496,7 +5496,7 @@ class TestDeliveryNote(ERPNextTestSuite):
 
 		# Verify initial DN GL: SDBNB Dr 500, Stock In Hand Cr 500
 		dn_gl = get_gl_entries("Delivery Note", dn.name)
-		sdbnb_debit = sum(gle.debit for gle in dn_gl if gle.account == self.perpetual_account)
+		sdbnb_debit = sum(gle.debit - gle.credit for gle in dn_gl if gle.account == self.perpetual_account)
 		self.assertEqual(flt(sdbnb_debit, 2), 500.0)
 
 		# SI from DN
@@ -5507,8 +5507,10 @@ class TestDeliveryNote(ERPNextTestSuite):
 
 		# Verify initial SI GL: SDBNB Cr 500, COGS Dr 500
 		si_gl = get_gl_entries("Sales Invoice", si.name)
-		sdbnb_credit = sum(gle.credit for gle in si_gl if gle.account == self.perpetual_account)
-		cogs_debit = sum(gle.debit for gle in si_gl if gle.account == self.perpetual_expense_account)
+		sdbnb_credit = sum(gle.credit - gle.debit for gle in si_gl if gle.account == self.perpetual_account)
+		cogs_debit = sum(
+			gle.debit - gle.credit for gle in si_gl if gle.account == self.perpetual_expense_account
+		)
 		self.assertEqual(flt(sdbnb_credit, 2), 500.0)
 		self.assertEqual(flt(cogs_debit, 2), 500.0)
 
@@ -5525,13 +5527,15 @@ class TestDeliveryNote(ERPNextTestSuite):
 
 		# After repost: DN GL should reflect new valuation (250 instead of 500)
 		dn_gl = get_gl_entries("Delivery Note", dn.name)
-		sdbnb_debit = sum(gle.debit for gle in dn_gl if gle.account == self.perpetual_account)
+		sdbnb_debit = sum(gle.debit - gle.credit for gle in dn_gl if gle.account == self.perpetual_account)
 		self.assertEqual(flt(sdbnb_debit, 2), 250.0)
 
 		# After repost: SI GL should also reflect new valuation
 		si_gl = get_gl_entries("Sales Invoice", si.name)
-		sdbnb_credit = sum(gle.credit for gle in si_gl if gle.account == self.perpetual_account)
-		cogs_debit = sum(gle.debit for gle in si_gl if gle.account == self.perpetual_expense_account)
+		sdbnb_credit = sum(gle.credit - gle.debit for gle in si_gl if gle.account == self.perpetual_account)
+		cogs_debit = sum(
+			gle.debit - gle.credit for gle in si_gl if gle.account == self.perpetual_expense_account
+		)
 		self.assertEqual(flt(sdbnb_credit, 2), 250.0)
 		self.assertEqual(flt(cogs_debit, 2), 250.0)
 
@@ -5568,7 +5572,7 @@ class TestDeliveryNote(ERPNextTestSuite):
 
 		# Verify initial DN GL: SDBNB Dr 500, Stock In Hand Cr 500
 		dn_gl = get_gl_entries("Delivery Note", dn.name)
-		sdbnb_debit = sum(gle.debit for gle in dn_gl if gle.account == self.perpetual_account)
+		sdbnb_debit = sum(gle.debit - gle.credit for gle in dn_gl if gle.account == self.perpetual_account)
 		self.assertEqual(flt(sdbnb_debit, 2), 500.0)
 
 		# SI from DN
@@ -5579,8 +5583,10 @@ class TestDeliveryNote(ERPNextTestSuite):
 
 		# Verify initial SI GL: SDBNB Cr 500, COGS Dr 500
 		si_gl = get_gl_entries("Sales Invoice", si.name)
-		sdbnb_credit = sum(gle.credit for gle in si_gl if gle.account == self.perpetual_account)
-		cogs_debit = sum(gle.debit for gle in si_gl if gle.account == self.perpetual_expense_account)
+		sdbnb_credit = sum(gle.credit - gle.debit for gle in si_gl if gle.account == self.perpetual_account)
+		cogs_debit = sum(
+			gle.debit - gle.credit for gle in si_gl if gle.account == self.perpetual_expense_account
+		)
 		self.assertEqual(flt(sdbnb_credit, 2), 500.0)
 		self.assertEqual(flt(cogs_debit, 2), 500.0)
 
@@ -5597,28 +5603,23 @@ class TestDeliveryNote(ERPNextTestSuite):
 		)
 
 		# Read actual stock_value_difference from reposted SLE
-		sle = frappe.db.get_value(
-			"Stock Ledger Entry",
-			{
-				"voucher_type": "Delivery Note",
-				"voucher_no": dn.name,
-				"item_code": item_code,
-				"is_cancelled": 0,
-			},
-			"stock_value_difference",
+		sle = get_ledger_value(
+			{"voucher_type": "Delivery Note", "voucher_no": dn.name, "item_code": item_code}
 		)
 		expected_amount = abs(flt(sle, 2))
 
 		# DN GL should reflect new moving average valuation
 		dn_gl = get_gl_entries("Delivery Note", dn.name)
-		sdbnb_debit = sum(gle.debit for gle in dn_gl if gle.account == self.perpetual_account)
+		sdbnb_debit = sum(gle.debit - gle.credit for gle in dn_gl if gle.account == self.perpetual_account)
 		self.assertEqual(flt(sdbnb_debit, 2), expected_amount)
 		self.assertLess(expected_amount, 500.0)
 
 		# SI GL should also reflect new valuation
 		si_gl = get_gl_entries("Sales Invoice", si.name)
-		sdbnb_credit = sum(gle.credit for gle in si_gl if gle.account == self.perpetual_account)
-		cogs_debit = sum(gle.debit for gle in si_gl if gle.account == self.perpetual_expense_account)
+		sdbnb_credit = sum(gle.credit - gle.debit for gle in si_gl if gle.account == self.perpetual_account)
+		cogs_debit = sum(
+			gle.debit - gle.credit for gle in si_gl if gle.account == self.perpetual_expense_account
+		)
 		self.assertEqual(flt(sdbnb_credit, 2), expected_amount)
 		self.assertEqual(flt(cogs_debit, 2), expected_amount)
 
