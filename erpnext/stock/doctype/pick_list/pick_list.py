@@ -2157,6 +2157,7 @@ def create_stock_entry(pick_list: str | dict):
 def get_pending_work_orders(doctype, txt, searchfield, start, page_length, filters, as_dict):
 	# same guard as the sibling get_pick_list_query; a Work Order guard would lose Stock and Manufacturing Manager
 	frappe.has_permission("Pick List", throw=True)
+	check_pick_list_company(filters.get("company"))
 
 	wo = frappe.qb.DocType("Work Order")
 	return (
