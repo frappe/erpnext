@@ -44,7 +44,11 @@ PARTY_FIELDS = {
 	"Purchase Receipt": "supplier",
 	"Stock Entry": "work_order",
 	"Delivery Note": "customer",
+	"Sales Invoice": "customer",
 }
+
+# the batch moves within stock, so the trace goes on from its next outward entry
+TRANSFER_PURPOSES = ("Material Transfer", "Material Transfer for Manufacture", "Send to Subcontractor")
 
 
 class ReportData:
@@ -489,11 +493,15 @@ class ReportData:
 			rows = self.get_sabb_entries(value)
 			stock_entries = self.get_stock_entries(rows)
 			for row in rows:
-				if row.reference_doctype == "Stock Entry":
-					self.process_manufacture_or_repack_entry(
-						row, sabb_data, stock_entries.get(row.reference_name)
-					)
-				else:
+				if row.reference_doctype != "Stock Entry":
+					self.add_direct_outward_entry(row, sabb_data)
+					continue
+
+				ste = stock_entries.get(row.reference_name)
+				if ste.purpose in ("Manufacture", "Repack"):
+					self.process_manufacture_or_repack_entry(row, sabb_data, ste)
+				elif ste.purpose not in TRANSFER_PURPOSES:
+					# issued, disassembled or sent to a customer
 					self.add_direct_outward_entry(row, sabb_data)
 		finally:
 			self.forward_trace_path.discard(value)

@@ -668,6 +668,31 @@ class TestSerialNoAndBatchTraceability(ERPNextTestSuite):
 			[(row.get("reference_name"), row.get("customer")) for row in rows],
 		)
 
+	def test_forward_trace_ends_where_the_batch_leaves_stock(self):
+		item = self.make_batch_item("TRI")
+		batch = self.get_batch(
+			make_stock_entry(item_code=item, to_warehouse="Stores - _TC", qty=4, rate=100), 0
+		)
+		make_stock_entry(
+			item_code=item,
+			from_warehouse="Stores - _TC",
+			to_warehouse="Finished Goods - _TC",
+			qty=4,
+			batch_no=batch,
+			use_serial_batch_fields=1,
+		)
+		issue = make_stock_entry(
+			item_code=item,
+			from_warehouse="Finished Goods - _TC",
+			qty=1,
+			batch_no=batch,
+			use_serial_batch_fields=1,
+		)
+
+		rows = self.run_report(item_code=item, batches=[batch], traceability_direction="Forward")
+
+		self.assertEqual([row["reference_name"] for row in rows if row.get("item_code")], [issue.name])
+
 	def make_batch_item(self, prefix):
 		return make_item(
 			properties={
