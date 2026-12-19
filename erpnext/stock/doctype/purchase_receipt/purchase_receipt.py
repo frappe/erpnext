@@ -14,6 +14,7 @@ from erpnext.accounts.default_accounts import ASSET_RECEIVED_BUT_NOT_BILLED, get
 from erpnext.assets.doctype.asset.asset import get_asset_account, is_cwip_accounting_enabled
 from erpnext.controllers.buying_controller import (
 	BuyingController,
+	get_asset_purchase_amounts,
 	get_received_stock_qty_status_args,
 	get_returned_stock_qty_status_args,
 )
@@ -480,12 +481,14 @@ class PurchaseReceipt(BuyingController):
 				"purchase_receipt": self.name,
 				"item_code": item.item_code,
 				"purchase_receipt_item": ("in", [item.name, ""]),
+				"docstatus": ("!=", 2),
 			},
 			fields=["name", "asset_quantity"],
 		)
 
-		for asset in assets:
-			purchase_amount = flt(valuation_rate) * flt(item.conversion_factor or 1) * asset.asset_quantity
+		unit_amount = flt(valuation_rate) * flt(item.conversion_factor or 1)
+		purchase_amounts = get_asset_purchase_amounts(unit_amount, [asset.asset_quantity for asset in assets])
+		for asset, purchase_amount in zip(assets, purchase_amounts, strict=True):
 			frappe.db.set_value(
 				"Asset",
 				asset.name,

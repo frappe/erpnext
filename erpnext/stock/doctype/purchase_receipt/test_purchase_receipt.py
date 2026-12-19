@@ -2016,6 +2016,10 @@ class TestPurchaseReceipt(ERPNextTestSuite):
 		new_pr_doc.cancel()
 
 	def test_auto_asset_creation(self):
+		from erpnext.stock.doctype.landed_cost_voucher.test_landed_cost_voucher import (
+			create_landed_cost_voucher,
+		)
+
 		asset_item = "Test Asset Item"
 
 		if not frappe.db.exists("Item", asset_item):
@@ -2058,15 +2062,38 @@ class TestPurchaseReceipt(ERPNextTestSuite):
 			)
 			asset_item = item_data.item_code
 
-		pr = make_purchase_receipt(item_code=asset_item, qty=3)
-		assets = frappe.db.get_all("Asset", filters={"purchase_receipt": pr.name})
+		pr = make_purchase_receipt(item_code=asset_item, qty=3, rate=1000, do_not_submit=True)
+		pr.append(
+			"taxes",
+			{
+				"category": "Valuation",
+				"charge_type": "Actual",
+				"account_head": "Expenses Included In Valuation - _TC",
+				"description": "Freight",
+				"tax_amount": 100,
+			},
+		)
+		pr.submit()
+		assets = frappe.db.get_all(
+			"Asset", filters={"purchase_receipt": pr.name}, fields=["name", "location"]
+		)
 
 		self.assertEqual(len(assets), 3)
+		self.assertEqual(assets[0].location, "Test Location")
 
-		location = frappe.db.get_value("Asset", assets[0].name, "location")
-		self.assertEqual(location, "Test Location")
+		# the rounding remainder goes to one asset so the assets add up to the receipt's 3,100
+		self.assertEqual(self.get_asset_amounts(pr.name), [1033.33, 1033.33, 1033.34])
 
+		lcv = create_landed_cost_voucher("Purchase Receipt", pr.name, pr.company, charges=100)
+		self.assertEqual(self.get_asset_amounts(pr.name), [1066.66, 1066.67, 1066.67])
+
+		lcv.cancel()
 		pr.cancel()
+
+	def get_asset_amounts(self, receipt):
+		return sorted(
+			frappe.get_all("Asset", filters={"purchase_receipt": receipt}, pluck="net_purchase_amount")
+		)
 
 	@ERPNextTestSuite.change_settings("Buying Settings", {"set_valuation_rate_for_rejected_materials": 1})
 	def test_rejected_qty_of_fixed_asset_item_with_rejected_materials_valued(self):
