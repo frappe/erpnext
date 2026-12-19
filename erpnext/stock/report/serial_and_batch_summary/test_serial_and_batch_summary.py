@@ -301,3 +301,33 @@ class TestSerialAndBatchSummary(ERPNextTestSuite):
 			frappe.utils.add_days(frappe.utils.now(), 1),
 		)
 		self.assertEqual(sum(lots.batch_qty.values()), 7)
+
+	@ERPNextTestSuite.change_settings("POS Settings", {"invoice_type": "POS Invoice"})
+	def test_unconsolidated_pos_invoice_is_left_out_of_batch_valuation(self):
+		from erpnext.accounts.doctype.pos_closing_entry.pos_closing_entry import (
+			make_closing_entry_from_opening,
+		)
+		from erpnext.stock.doctype.stock_entry.stock_entry_utils import make_stock_entry
+
+		opening_entry, pos_invoice = self.make_open_pos_invoice()
+		row = pos_invoice.items[0]
+		make_stock_entry(
+			item_code=row.item_code,
+			to_warehouse="_Test Warehouse - _TC",
+			qty=5,
+			basic_rate=80,
+			batch_no=row.batch_no,
+			use_serial_batch_fields=1,
+		)
+		issue = make_stock_entry(
+			item_code=row.item_code,
+			from_warehouse="_Test Warehouse - _TC",
+			qty=1,
+			batch_no=row.batch_no,
+			use_serial_batch_fields=1,
+		)
+
+		# 10 at 50 and 5 at 80, the POS Invoice has not moved stock
+		self.assertEqual(issue.items[0].valuation_rate, 60)
+		# an open entry blocks restoring the POS Settings invoice type
+		make_closing_entry_from_opening(opening_entry).submit()

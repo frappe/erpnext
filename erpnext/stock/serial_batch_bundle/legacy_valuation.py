@@ -3,6 +3,7 @@ import json
 from collections import defaultdict
 
 import frappe
+from frappe.query_builder import Case
 from frappe.query_builder.functions import Locate, Sum
 from frappe.utils import flt
 from pypika import Order
@@ -456,6 +457,7 @@ class DeprecatedBatchNoValuation:
 
 		bundle_child = frappe.qb.DocType("Serial and Batch Entry")
 		batch = frappe.qb.DocType("Batch")
+		bundle = frappe.qb.DocType("Serial and Batch Bundle")
 
 		posting_datetime = self.sle.posting_datetime
 		if not posting_datetime and self.sle.posting_date:
@@ -508,14 +510,21 @@ class DeprecatedBatchNoValuation:
 			conditions &= bundle_child.parent != self.sle.serial_and_batch_bundle
 		conditions &= bundle_child.voucher_type != "Pick List"
 
+		# an unconsolidated POS Invoice has not moved stock yet, but its batch qty is taken
+		is_open_pos = bundle.voucher_type == "POS Invoice"
 		query = (
 			frappe.qb.from_(bundle_child)
+			.inner_join(bundle)
+			.on(bundle_child.parent == bundle.name)
 			.inner_join(batch)
 			.on(bundle_child.batch_no == batch.name)
 			.select(
 				bundle_child.batch_no,
-				Sum(bundle_child.qty).as_("batch_qty"),
-				Sum(bundle_child.stock_value_difference).as_("batch_value"),
+				Sum(Case().when(is_open_pos, 0).else_(bundle_child.qty)).as_("batch_qty"),
+				Sum(Case().when(is_open_pos, 0).else_(bundle_child.stock_value_difference)).as_(
+					"batch_value"
+				),
+				Sum(Case().when(is_open_pos, bundle_child.qty).else_(0)).as_("open_pos_qty"),
 			)
 			.where(conditions)
 			.groupby(bundle_child.batch_no)
@@ -532,6 +541,7 @@ class DeprecatedBatchNoValuation:
 		batch_data = query.run(as_dict=True)
 		for d in batch_data:
 			self.available_qty[d.batch_no] += flt(d.batch_qty)
+			self.open_pos_qty[d.batch_no] += flt(d.open_pos_qty)
 			if moving_avg_item_non_batch_value:
 				self.non_batchwise_balance_qty[d.batch_no] += flt(d.batch_qty)
 				self.non_batchwise_balance_value[d.batch_no] += flt(d.batch_value)
