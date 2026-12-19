@@ -6,6 +6,7 @@ from frappe import _, scrub
 from frappe.model.meta import get_field_precision
 from frappe.utils import cstr, flt, fmt_money
 
+from erpnext import allow_regional
 from erpnext.accounts.deferred_revenue import get_deferred_booking_accounts
 from erpnext.accounts.doctype.invoice_discounting.invoice_discounting import (
 	get_party_account_based_on_invoice_discounting,
@@ -29,6 +30,13 @@ REFERENCE_VALIDATION_FIELDS = {
 }
 
 
+@allow_regional
+def is_link_used_as_reference_only(doc, row) -> bool:
+	"""Return True when the row's reference only records which document
+	the entry relates to and nothing else."""
+	return False
+
+
 class JournalEntryReferenceValidator:
 	"""Validates Journal Entry account rows against their referenced documents.
 
@@ -50,7 +58,7 @@ class JournalEntryReferenceValidator:
 		self.reference_docs = self._get_reference_docs()
 		for row in self.doc.get("accounts"):
 			self._normalize_reference_fields(row)
-			if not self._has_party_reference(row):
+			if not self._has_party_reference(row) or is_link_used_as_reference_only(self.doc, row):
 				continue
 			self._validate_order_direction(row)
 			self._register_reference(row)
