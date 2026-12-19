@@ -234,6 +234,38 @@ class TestAccountsReceivable(ERPNextTestSuite, AccountsTestMixin):
 		rpt_output = report[1]
 		self.assertEqual(len(rpt_output), 0)
 
+	def test_draft_future_payments_in_future_amount(self):
+		from frappe.utils import add_days
+
+		si = create_sales_invoice(
+			item=self.item,
+			company=self.company,
+			customer=self.customer,
+			debit_to=self.debit_to,
+			posting_date=today(),
+			parent_cost_center=self.cost_center,
+			cost_center=self.cost_center,
+			rate=200,
+			price_list_rate=200,
+		)
+		for amount, submit in ((50, True), (70, False)):
+			pe = get_payment_entry(si.doctype, si.name, party_amount=amount)
+			pe.posting_date = add_days(today(), 5)
+			pe.insert()
+			if submit:
+				pe.submit()
+
+		filters = {
+			"company": self.company,
+			"customer": self.customer,
+			"posting_date": today(),
+			"range": "30, 60, 90, 120",
+			"show_future_payments": True,
+			"show_draft_future_payments": True,
+		}
+		data = execute(filters)[1]
+		self.assertEqual([data[0].future_amount, data[0].remaining_balance], [120.0, 80.0])
+
 	def test_03_summary_sales_partner_column(self):
 		partner = "_Test Sales Partner India - 1"
 
