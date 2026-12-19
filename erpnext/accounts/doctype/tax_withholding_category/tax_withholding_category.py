@@ -763,7 +763,30 @@ def get_tax_amount_on_return(inv, tax_details, parties: list, pan_no: str | None
 	ldc_rate, ldc_amount = get_certificate_amount_to_reverse(inv, tax_details, parties, pan_no)
 	ldc_amount = min(returned_amount, ldc_amount)
 
-	return -(ldc_amount * flt(ldc_rate) + (returned_amount - ldc_amount) * tax_details.rate) / 100
+	tax_amount = -(ldc_amount * flt(ldc_rate) + (returned_amount - ldc_amount) * tax_details.rate) / 100
+	if cint(tax_details.round_off_tax_amount):
+		tax_amount = max(normal_round(tax_amount), -get_tax_left_to_reverse(inv))
+
+	return tax_amount
+
+
+def get_tax_left_to_reverse(inv) -> float:
+	returns = frappe.get_all(
+		"Purchase Invoice",
+		filters={"return_against": inv.return_against, "docstatus": 1},
+		pluck="name",
+	)
+	withheld = frappe.get_all(
+		"Purchase Taxes and Charges",
+		filters={
+			"parenttype": "Purchase Invoice",
+			"parent": ("in", [inv.return_against, *returns]),
+			"is_tax_withholding_account": 1,
+		},
+		pluck="tax_amount",
+	)
+
+	return max(sum(flt(amount) for amount in withheld), 0)
 
 
 def get_certificate_amount_to_reverse(inv, tax_details, parties: list, pan_no: str | None) -> tuple:
@@ -813,17 +836,4 @@ def is_valid_certificate(ldc, posting_date, limit_consumed):
 
 
 def normal_round(number):
-	"""
-	Rounds a number to the nearest integer.
-	:param number: The number to round.
-	"""
-	decimal_part = number - int(number)
-
-	if decimal_part >= 0.5:
-		decimal_part = 1
-	else:
-		decimal_part = 0
-
-	number = int(number) + decimal_part
-
-	return number
+	return flt(number, 0, rounding_method="Commercial Rounding")
