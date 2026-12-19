@@ -49,6 +49,7 @@ from erpnext.accounts.utils import (
 	update_voucher_outstanding,
 )
 from erpnext.assets.doctype.asset.asset import is_cwip_accounting_enabled
+from erpnext.assets.doctype.asset_repair.asset_repair import validate_debit_note_against_repair_cost
 from erpnext.controllers.buying_controller import BuyingController, get_received_stock_qty_status_args
 from erpnext.manufacturing.doctype.production_plan.services.reservation import reserve_received_stock
 from erpnext.projects.doctype.project.project import update_purchase_cost
@@ -833,6 +834,9 @@ class PurchaseInvoice(BuyingController):
 
 		# this sequence because outstanding may get -negative
 		self.make_gl_entries()
+
+		if self.is_return and self.return_against:
+			validate_debit_note_against_repair_cost(self)
 
 		if self.update_stock == 1:
 			self.repost_future_sle_and_gle()
