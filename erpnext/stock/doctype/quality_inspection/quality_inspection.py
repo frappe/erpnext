@@ -9,6 +9,7 @@ from frappe.model.mapper import get_mapped_doc
 from frappe.query_builder.functions import IfNull
 from frappe.utils import cint, cstr, flt, get_link_to_form, get_number_format_info
 
+import erpnext
 from erpnext.stock.doctype.quality_inspection_template.quality_inspection_template import (
 	get_template_details,
 )
@@ -439,10 +440,14 @@ def item_query(doctype, txt, searchfield, start, page_len, filters):
 	if not from_doctype or not frappe.db.exists("DocType", from_doctype):
 		return []
 
-	mcond = get_match_cond(parent_doctype or from_doctype)
 	cond, qi_condition = "", "and (quality_inspection is null or quality_inspection = '')"
 
 	if filters.get("parent"):
+		if not is_child_table_of(from_doctype, parent_doctype):
+			return []
+
+		erpnext.require_permission(parent_doctype, filters.get("parent"), "select")
+		mcond = get_match_cond(parent_doctype)
 		if (
 			from_doctype in ["Purchase Invoice Item", "Purchase Receipt Item"]
 			and filters.get("inspection_type") != "In Process"
@@ -474,6 +479,11 @@ def item_query(doctype, txt, searchfield, start, page_len, filters):
 		)
 
 	elif filters.get("reference_name"):
+		if from_doctype != "Job Card":
+			return []
+
+		erpnext.require_permission(from_doctype, filters.get("reference_name"), "select")
+		mcond = get_match_cond(from_doctype)
 		return frappe.db.sql(
 			f"""
 				SELECT production_item
@@ -485,6 +495,13 @@ def item_query(doctype, txt, searchfield, start, page_len, filters):
 			""",
 			{"reference_name": filters.get("reference_name"), "txt": "%%%s%%" % txt},
 		)
+
+
+def is_child_table_of(child_doctype, parent_doctype):
+	if not parent_doctype or not frappe.db.exists("DocType", parent_doctype):
+		return False
+
+	return child_doctype in {df.options for df in frappe.get_meta(parent_doctype).get_table_fields()}
 
 
 @frappe.whitelist()

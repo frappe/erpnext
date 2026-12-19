@@ -461,6 +461,50 @@ class TestQualityInspection(FrappeTestCase):
 		self.assertEqual(qa.readings[0].status, "Rejected")
 		self.assertEqual(qa.status, "Rejected")
 
+	def test_item_query_checks_the_job_card(self):
+		from frappe.core.doctype.user_permission.test_user_permission import create_user
+
+		from erpnext.stock.doctype.quality_inspection.quality_inspection import item_query
+
+		job_card = make_minimal_job_card(production_item="_Test Item")
+		filters = {"from": "Job Card", "parent_doctype": "Job Card", "reference_name": job_card}
+		decoy_filters = dict(filters, parent_doctype="Country")
+		accounts_user = create_user("qi-item-query-accounts-user@example.com", "Accounts User").name
+		reader = create_user("qi-item-query-manufacturing-user@example.com", "Manufacturing User").name
+		self.addCleanup(frappe.set_user, "Administrator")
+
+		frappe.set_user(accounts_user)
+		for query_filters in (filters, decoy_filters):
+			self.assertRaises(frappe.PermissionError, item_query, "Item", "", "name", 0, 20, query_filters)
+
+		frappe.set_user(reader)
+		for query_filters in (filters, decoy_filters):
+			self.assertEqual(item_query("Item", "", "name", 0, 20, query_filters), (("_Test Item",),))
+
+	def test_item_query_checks_the_parent_document(self):
+		from frappe.core.doctype.user_permission.test_user_permission import create_user
+
+		from erpnext.stock.doctype.quality_inspection.quality_inspection import item_query
+
+		delivery_note = create_delivery_note(item_code="_Test Item with QA", do_not_submit=True)
+		filters = {
+			"from": "Delivery Note Item",
+			"parent_doctype": "Delivery Note",
+			"parent": delivery_note.name,
+		}
+		website_user = create_user("qi-item-query-website-user@example.com", "Customer").name
+		stock_user = create_user("qi-item-query-stock-user@example.com", "Stock User").name
+		self.addCleanup(frappe.set_user, "Administrator")
+
+		frappe.set_user(website_user)
+		self.assertRaises(frappe.PermissionError, item_query, "Item", "", "name", 0, 20, filters)
+
+		frappe.set_user(stock_user)
+		items = item_query("Item", "", "name", 0, 20, filters)
+		self.assertEqual([row[0] for row in items], ["_Test Item with QA"])
+		mismatched_filters = dict(filters, parent_doctype="Purchase Receipt")
+		self.assertFalse(item_query("Item", "", "name", 0, 20, mismatched_filters))
+
 
 def make_minimal_job_card(production_item):
 	"""db_insert a minimal submitted Job Card row carrying only the columns the
