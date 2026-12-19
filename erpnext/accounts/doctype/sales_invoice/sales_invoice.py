@@ -318,6 +318,7 @@ class SalesInvoice(SellingController):
 
 		self.validate_auto_set_posting_time()
 		self.unlink_rate_adjustment_from_orders()
+		self.clear_stale_cash_discount()
 		super().validate()
 
 		self.is_subcontracted()
@@ -890,6 +891,11 @@ class SalesInvoice(SellingController):
 			self.validate_rate_with_reference_doc(
 				[["Sales Order", "sales_order", "so_detail"], ["Delivery Note", "delivery_note", "dn_detail"]]
 			)
+
+	def clear_stale_cash_discount(self):
+		# the form only hides this flag when the discount moves off Grand Total
+		if self.apply_discount_on != "Grand Total":
+			self.is_cash_or_non_trade_discount = 0
 
 	def unlink_rate_adjustment_from_orders(self):
 		"""A rate adjustment re-prices billed rows, so it must not bill their orders or delivery notes again."""
