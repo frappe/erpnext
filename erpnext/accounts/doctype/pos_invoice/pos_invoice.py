@@ -234,6 +234,7 @@ class POSInvoice(SalesInvoice):
 		self.validate_change_account()
 		self.validate_item_cost_centers()
 		self.validate_warehouse()
+		self.validate_sales_order_links()
 		self.validate_dropship_item()
 		self.validate_serialised_or_batched_item()
 		self.validate_stock_availablility()
@@ -246,6 +247,120 @@ class POSInvoice(SalesInvoice):
 		self.update_packing_list()
 		if self.coupon_code and self.counts_coupon_use():
 			validate_coupon_code(self.coupon_code, self.customer)
+
+	def validate_sales_order_links(self):
+		"""The consolidated Sales Invoice delivers and bills the linked order rows, so check the sale
+		against them now instead of failing at POS closing."""
+		if not any(d.so_detail for d in self.items):
+			return
+
+		self.validate_sales_order_rows()
+		self.check_prev_docstatus()
+		self.check_sales_order_on_hold_or_close("sales_order")
+		self.validate_with_previous_doc()
+		if cint(self.update_stock):
+			self.validate_against_stock_reservation_entries()
+		if self.docstatus == 1 and not self.is_return:
+			self.validate_sales_order_limits()
+
+	def validate_sales_order_rows(self):
+		rows = [d for d in self.items if d.so_detail]
+		order_rows = {
+			d.name: d
+			for d in frappe.get_all(
+				"Sales Order Item",
+				filters={"name": ["in", list({d.so_detail for d in rows})]},
+				fields=["name", "parent", "closed"],
+			)
+		}
+		for d in rows:
+			order_row = order_rows.get(d.so_detail)
+			if not order_row or order_row.parent != d.sales_order:
+				frappe.throw(
+					_("Row #{0}: Sales Order Item {1} does not belong to Sales Order {2}.").format(
+						d.idx, bold(d.so_detail), bold(d.sales_order)
+					),
+					title=_("Invalid Sales Order Reference"),
+				)
+			# returns are allowed against a closed row, as on the Sales Invoice
+			if order_row.closed and self.docstatus == 1 and not self.is_return:
+				frappe.throw(
+					_("Row #{0}: Item {1} is closed in Sales Order {2}.").format(
+						d.idx, bold(d.item_code), bold(d.sales_order)
+					),
+					title=_("Closed Sales Order Item"),
+				)
+
+	def validate_sales_order_limits(self):
+		so_details = list({d.so_detail for d in self.items if d.so_detail})
+		order_rows = frappe.get_all(
+			"Sales Order Item",
+			filters={"name": ["in", so_details]},
+			fields=["name", "item_code", "qty", "delivered_qty", "amount", "billed_amt"],
+		)
+		pending = self.get_unconsolidated_sales_order_totals(so_details)
+
+		for row in self.items:
+			if row.so_detail:
+				pending[row.so_detail].qty += flt(row.qty)
+				pending[row.so_detail].amount += flt(row.net_amount)
+
+		self.item_allowance, self.global_qty_allowance, self.global_amount_allowance = {}, None, None
+		for order_row in order_rows:
+			totals = pending[order_row.name]
+			item = frappe._dict(
+				order_row, idx=next(d.idx for d in self.items if d.so_detail == order_row.name)
+			)
+			# the merge applies one update stock flag to all rows, so check delivery either way
+			item.delivered_qty = flt(order_row.delivered_qty) + totals.qty
+			item.target_ref_field = "qty"
+			self.check_overflow_with_allowance(
+				item,
+				{
+					"target_dt": "Sales Order Item",
+					"target_field": "delivered_qty",
+					"target_ref_field": "qty",
+					"overflow_type": "delivery",
+				},
+			)
+			if flt(order_row.amount):
+				item.billed_amt = flt(order_row.billed_amt) + totals.amount
+				item.target_ref_field = "amount"
+				self.check_overflow_with_allowance(
+					item,
+					{
+						"target_dt": "Sales Order Item",
+						"target_field": "billed_amt",
+						"target_ref_field": "amount",
+						"overflow_type": "billing",
+					},
+				)
+
+	def get_unconsolidated_sales_order_totals(self, so_details):
+		"""Qty and amount of other submitted POS sales not yet consolidated into the order rows.
+		Pending returns are left out: they free the order row only once their closing posts them."""
+		pos_inv = frappe.qb.DocType("POS Invoice")
+		pos_item = frappe.qb.DocType("POS Invoice Item")
+		rows = (
+			frappe.qb.from_(pos_item)
+			.join(pos_inv)
+			.on(pos_inv.name == pos_item.parent)
+			.select(pos_item.so_detail, pos_item.qty, pos_item.net_amount)
+			.where(
+				(pos_item.so_detail.isin(so_details))
+				& (pos_inv.docstatus == 1)
+				& (pos_inv.is_return == 0)
+				& (IfNull(pos_inv.consolidated_invoice, "") == "")
+				& (pos_inv.name != self.name)
+			)
+		).run(as_dict=True)
+
+		totals = defaultdict(lambda: frappe._dict(qty=0.0, amount=0.0))
+		for row in rows:
+			totals[row.so_detail].qty += flt(row.qty)
+			totals[row.so_detail].amount += flt(row.net_amount)
+
+		return totals
 
 	def before_submit(self):
 		POSService(self).validate_mandatory_pos_fields()
@@ -353,7 +468,17 @@ class POSInvoice(SalesInvoice):
 		)
 		items, taxes, payments = [], [], []
 		for d in self.items:
-			si_item = map_child_doc(d, return_sales_invoice, {"doctype": "Sales Invoice Item"})
+			si_item = map_child_doc(
+				d,
+				return_sales_invoice,
+				# no_copy fields: the return reverses the order rows the sale delivered
+				{
+					"doctype": "Sales Invoice Item",
+					"field_map": {"sales_order": "sales_order", "so_detail": "so_detail"},
+				},
+			)
+			if not si_item.so_detail:
+				si_item.sales_order = None
 			si_item.pos_invoice = self.name
 			si_item.pos_invoice_item = d.name
 			si_item.sales_invoice_item = get_sales_invoice_item_from_consolidated_invoice(
