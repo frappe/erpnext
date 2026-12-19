@@ -9,6 +9,7 @@ from frappe.utils import set_request
 
 from erpnext.accounts.doctype.accounting_dimension.accounting_dimension import (
 	BLANK_ACCOUNTING_DIMENSION,
+	disable_dimension,
 	get_accounting_dimensions,
 	get_checks_for_pl_and_bs_accounts,
 	get_dimension_filter_sql_condition,
@@ -202,6 +203,30 @@ class TestAccountingDimension(ERPNextTestSuite):
 	def test_single_doctype_not_allowed_as_dimension(self):
 		dimension = frappe.get_doc({"doctype": "Accounting Dimension", "document_type": "Selling Settings"})
 		self.assertRaises(frappe.ValidationError, dimension.insert)
+
+	def test_fiscal_year_not_allowed_as_dimension(self):
+		dimension = frappe.get_doc({"doctype": "Accounting Dimension", "document_type": "Fiscal Year"})
+		self.assertRaises(frappe.ValidationError, dimension.insert)
+
+	def test_existing_fiscal_year_dimension_can_be_disabled(self):
+		dimension = frappe.get_doc({"doctype": "Accounting Dimension", "document_type": "Fiscal Year"})
+		with patch.object(dimension, "is_new", return_value=False):
+			self.assertRaises(frappe.ValidationError, dimension.validate_fiscal_year_dimension)
+
+			dimension.disabled = 1
+			dimension.validate_fiscal_year_dimension()
+
+	def test_fiscal_year_dimension_cannot_be_enabled(self):
+		dimension = {"document_type": "Fiscal Year", "fieldname": "fiscal_year", "disabled": 0}
+		with patch(
+			"erpnext.accounts.doctype.accounting_dimension.accounting_dimension.toggle_disabling"
+		) as toggle_disabling:
+			self.assertRaises(frappe.ValidationError, disable_dimension, frappe.as_json(dimension))
+			toggle_disabling.assert_not_called()
+
+			dimension["disabled"] = 1
+			disable_dimension(frappe.as_json(dimension))
+			toggle_disabling.assert_called_once()
 
 	def test_non_scalar_dimension_value_skipped_in_gl_dict(self):
 		si = create_sales_invoice(do_not_save=1)
