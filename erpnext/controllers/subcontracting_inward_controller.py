@@ -978,18 +978,23 @@ class SubcontractingInwardController:
 
 		if data := data.run(as_dict=True):
 			precision = frappe.get_precision("Subcontracting Inward Order Received Item", "consumed_qty")
-			used_item_wh = []
+			own_rows = {(d.rm_item_code, d.warehouse) for d in data if d.warehouse}
+			used_item_wh = set()
 			doc_updates = {}
 			for d in data:
-				if not d.warehouse:
-					d.warehouse = next(
-						key[1]
-						for key in item_code_wh.keys()
-						if key[0] == d.rm_item_code and key not in used_item_wh
-					)
-					used_item_wh.append((d.rm_item_code, d.warehouse))
+				if d.warehouse:
+					consumed = item_code_wh[(d.rm_item_code, d.warehouse)]
+				else:
+					# the BOM row takes its item from every warehouse that has no row of its own
+					keys = [
+						key
+						for key in item_code_wh
+						if key[0] == d.rm_item_code and key not in own_rows and key not in used_item_wh
+					]
+					used_item_wh.update(keys)
+					consumed = sum(item_code_wh[key] for key in keys)
 
-				qty = flt(d.consumed_qty + item_code_wh[(d.rm_item_code, d.warehouse)], precision)
+				qty = flt(d.consumed_qty + consumed, precision)
 				if qty or d.is_customer_provided_item or not d.is_additional_item:
 					doc_updates[d.name] = {"consumed_qty": qty}
 				else:
@@ -1013,7 +1018,7 @@ class SubcontractingInwardController:
 				)
 				+ 1
 			)
-			existing_rows = [(d.rm_item_code, d.warehouse) for d in data if not d.is_customer_provided_item]
+			existing_rows = own_rows | used_item_wh
 			for (item_code, warehouse), qty in item_code_wh.items():
 				if (item_code, warehouse) in existing_rows or frappe.get_cached_value(
 					"Item", item_code, "is_customer_provided_item"
