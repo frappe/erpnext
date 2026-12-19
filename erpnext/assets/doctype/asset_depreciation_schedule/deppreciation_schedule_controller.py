@@ -283,11 +283,17 @@ class DepreciationScheduleController(StraightLineMethod, WDVMethod):
 		)
 
 	def get_months_covered(self, previous_date, schedule_date) -> float:
-		frequency = cint(self.fb_row.frequency_of_depreciation)
-		if self.is_full_period(previous_date, schedule_date):
-			return frequency
+		if not self.fb_row.daily_prorata_based and self.is_full_period(previous_date, schedule_date):
+			return cint(self.fb_row.frequency_of_depreciation)
 
-		return get_elapsed_months(add_days(previous_date, 1), schedule_date, frequency)
+		return self.get_booked_months(add_days(previous_date, 1), schedule_date)
+
+	def get_booked_months(self, from_date, to_date) -> float:
+		if self.fb_row.daily_prorata_based:
+			# daily pro-rata rows are charged per day of their fiscal year, so count them the same way
+			return self.get_elapsed_years_by_days(from_date, to_date) * 12
+
+		return get_elapsed_months(from_date, to_date, cint(self.fb_row.frequency_of_depreciation))
 
 	def is_full_period(self, previous_date, schedule_date) -> bool:
 		"""Whether both dates are consecutive dates of the regular schedule."""
@@ -331,9 +337,7 @@ class DepreciationScheduleController(StraightLineMethod, WDVMethod):
 			)
 			if getdate(computed_available_for_use_date) < getdate(self.asset_doc.available_for_use_date):
 				computed_available_for_use_date = self.asset_doc.available_for_use_date
-			depr_booked_for_months = get_elapsed_months(
-				computed_available_for_use_date, last_depr_date, cint(self.fb_row.frequency_of_depreciation)
-			)
+			depr_booked_for_months = self.get_booked_months(computed_available_for_use_date, last_depr_date)
 		return depr_booked_for_months
 
 	def has_complete_opening_periods(self):
@@ -544,6 +548,16 @@ class DepreciationScheduleController(StraightLineMethod, WDVMethod):
 	def get_total_days_in_current_depr_year(self):
 		fy_start_date, fy_end_date = self.get_fiscal_year(self.schedule_date)
 		return date_diff(fy_end_date, fy_start_date) + 1
+
+	def get_elapsed_years_by_days(self, from_date, to_date) -> float:
+		years, from_date, to_date = 0, getdate(from_date), getdate(to_date)
+		while from_date <= to_date:
+			fy_start_date, fy_end_date = self.get_fiscal_year(from_date)
+			period_end = min(getdate(fy_end_date), to_date)
+			years += (date_diff(period_end, from_date) + 1) / (date_diff(fy_end_date, fy_start_date) + 1)
+			from_date = getdate(add_days(period_end, 1))
+
+		return years
 
 	def get_fiscal_year(self, date):
 		fy = get_fiscal_year(date, company=self.asset_doc.company, as_dict=True, raise_on_missing=False)
