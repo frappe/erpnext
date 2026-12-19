@@ -96,7 +96,7 @@ class AssetService:
 	def update_journal_entry_link_on_depr_schedule(self, asset, je_row) -> None:
 		"""Stamp this entry onto the matching (date + amount) depreciation schedule row."""
 		depr_schedule = get_depr_schedule(asset.name, "Active", self.doc.finance_book)
-		precision = je_row.precision("debit")
+		precision = self.doc.precision("debit", "accounts")
 		for d in depr_schedule or []:
 			if (
 				getdate(d.schedule_date) == getdate(self.doc.posting_date)
