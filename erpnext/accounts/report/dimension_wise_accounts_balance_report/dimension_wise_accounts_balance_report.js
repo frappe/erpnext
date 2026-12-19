@@ -70,10 +70,16 @@ frappe.query_reports["Dimension-wise Accounts Balance Report"] = {
 
 function get_accounting_dimension_options() {
 	let options = ["Cost Center", "Project"];
-	frappe.db.get_list("Accounting Dimension", { fields: ["document_type"] }).then((res) => {
-		res.forEach((dimension) => {
-			options.push(dimension.document_type);
+	frappe
+		.xcall(
+			"erpnext.accounts.doctype.accounting_dimension.accounting_dimension.get_dimensions_for_user",
+			{},
+			"GET"
+		)
+		.then(([dimensions]) => {
+			dimensions.forEach((dimension) => {
+				options.push(dimension.document_type);
+			});
 		});
-	});
 	return options;
 }
