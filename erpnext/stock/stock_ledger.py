@@ -781,6 +781,7 @@ def update_args_in_repost_item_valuation(
 		save_new_affected_vouchers(doc, repost_affected_transaction)
 
 	doc.reposting_data_file = write_reposting_data_file(doc, reposting_data)
+	doc.flags.affected_vouchers_file = doc.reposting_data_file
 
 	doc.db_set(
 		{
@@ -818,12 +819,20 @@ def has_affected_vouchers_in_file(doc):
 
 
 def save_new_affected_vouchers(doc, repost_affected_transaction):
-	saved = doc.flags.saved_affected_vouchers or set()
+	saved = get_saved_affected_vouchers(doc)
 	new_vouchers = set(repost_affected_transaction) - saved
 	if new_vouchers:
 		save_affected_vouchers(doc.name, sorted(new_vouchers))
 
 	doc.flags.saved_affected_vouchers = saved | new_vouchers
+
+
+def get_saved_affected_vouchers(doc):
+	stored_file = frappe.db.get_value(doc.doctype, doc.name, "reposting_data_file")
+	if doc.flags.saved_affected_vouchers is None or stored_file != doc.flags.affected_vouchers_file:
+		doc.flags.saved_affected_vouchers = get_affected_vouchers(doc.name)
+
+	return doc.flags.saved_affected_vouchers
 
 
 def get_spare_reposting_file_name(doc):
