@@ -199,6 +199,15 @@ class TestSalesInvoice(ERPNextTestSuite):
 		self.assertTrue(si.payment_schedule)
 		self.assertEqual(getdate(si.payment_schedule[0].due_date), getdate(si.due_date))
 
+	def test_due_date_follows_template_schedule_on_insert(self):
+		si = frappe.copy_doc(self.globalTestRecords["Sales Invoice"][2])
+		si.payment_terms_template = "_Test Payment Term Template 3"
+		si.due_date = add_days(si.posting_date, 10)
+		si.insert()
+
+		self.assertEqual(getdate(si.due_date), getdate(si.payment_schedule[-1].due_date))
+		self.assertEqual(getdate(si.due_date), getdate(add_days(si.posting_date, 30)))
+
 	def test_update_after_submit_with_company_default_terms(self):
 		si = create_sales_invoice()
 		terms = frappe.get_doc(
