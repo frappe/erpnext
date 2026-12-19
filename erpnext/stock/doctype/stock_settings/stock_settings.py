@@ -47,14 +47,12 @@ class StockSettings(Document):
 		auto_reserve_serial_and_batch: DF.Check
 		auto_reserve_stock: DF.Check
 		auto_reserve_stock_for_sales_order_on_purchase: DF.Check
-		bin_lock_wait_in_web_request: DF.Int
 		clean_description_html: DF.Check
 		disable_serial_no_and_batch_selector: DF.Check
 		do_not_update_serial_batch_on_creation_of_auto_bundle: DF.Check
 		do_not_use_batchwise_valuation: DF.Check
 		enable_serial_and_batch_no_for_item: DF.Check
 		enable_stock_reservation: DF.Check
-		insert_ledger_entries_in_bulk: DF.Check
 		item_group: DF.Link | None
 		item_naming_by: DF.Literal["Item Code", "Naming Series"]
 		mr_qty_allowance: DF.Float

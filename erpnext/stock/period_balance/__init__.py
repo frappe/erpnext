@@ -11,7 +11,7 @@ def is_period_balance_maintained():
 
 
 def is_period_balance_used():
-	return bool(cint(frappe.get_single_value("Stock Reposting Settings", "use_period_balance")))
+	return bool(frappe.get_single_value("Stock Reposting Settings", "period_balance_filled_on"))
 
 
 def get_period_start(posting_datetime):

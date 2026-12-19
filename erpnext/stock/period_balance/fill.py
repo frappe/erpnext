@@ -40,8 +40,34 @@ def fill_period_balances(batch_size=FILL_BATCH_SIZE):
 		if not frappe.in_test:
 			frappe.db.commit()  # nosemgrep
 
+	mark_period_balances_filled()
+
+
+def mark_period_balances_filled():
+	filled_on = now_datetime()
 	frappe.db.set_single_value(
-		SETTINGS, {"period_balance_filled_on": now_datetime(), "period_balance_fill_cursor": None}
+		SETTINGS,
+		{
+			"period_balance_fill_started_on": frappe.get_single_value(
+				SETTINGS, "period_balance_fill_started_on"
+			)
+			or filled_on,
+			"period_balance_filled_on": filled_on,
+			"period_balance_fill_cursor": None,
+		},
+	)
+
+
+def enqueue_period_balance_fill():
+	if frappe.get_single_value(SETTINGS, "period_balance_filled_on"):
+		return
+
+	frappe.enqueue(
+		"erpnext.stock.period_balance.fill.fill_period_balances",
+		queue="long",
+		job_id="fill_period_balances",
+		deduplicate=True,
+		enqueue_after_commit=True,
 	)
 
 

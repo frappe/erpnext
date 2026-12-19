@@ -4,12 +4,6 @@
 frappe.ui.form.on("Stock Reposting Settings", {
 	refresh: function (frm) {
 		frm.trigger("convert_to_item_based_reposting");
-		frm.add_custom_button(__("Fill Bin State"), () =>
-			frm.call({ method: "fill_bin_state", doc: frm.doc })
-		);
-		frm.add_custom_button(__("Fill Period Balances"), () =>
-			frm.call({ method: "fill_period_balances", doc: frm.doc })
-		);
 	},
 
 	convert_to_item_based_reposting: function (frm) {

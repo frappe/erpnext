@@ -15,7 +15,11 @@ from erpnext.stock.doctype.stock_reconciliation.stock_reconciliation import (
 from erpnext.stock.doctype.stock_reconciliation.test_stock_reconciliation import (
 	create_stock_reconciliation,
 )
-from erpnext.stock.period_balance.fill import fill_period_balances, verify_period_balances
+from erpnext.stock.period_balance.fill import (
+	enqueue_period_balance_fill,
+	fill_period_balances,
+	verify_period_balances,
+)
 from erpnext.stock.stock_ledger import NegativeStockError, get_next_stock_reco
 from erpnext.tests.utils import ERPNextTestSuite
 
@@ -25,15 +29,11 @@ PERPETUAL_WAREHOUSE = "Stores - TCP1"
 PERIOD_ON = {
 	"period_balance_fill_started_on": now_datetime(),
 	"period_balance_filled_on": now_datetime(),
-	"use_period_balance": 1,
-	"use_bin_repost_queue": 0,
 }
 PERIOD_OFF = {
 	"period_balance_fill_started_on": None,
 	"period_balance_filled_on": None,
 	"period_balance_fill_cursor": None,
-	"use_period_balance": 0,
-	"use_bin_repost_queue": 0,
 }
 NEGATIVE_STOCK_OFF = {"allow_negative_stock": 0}
 
@@ -382,21 +382,22 @@ class TestPeriodBalance(ERPNextTestSuite):
 			frappe.get_doc({"doctype": "Plant", "plant_name": name}).insert()
 		return name
 
-	def test_fill_job_builds_periods_and_turning_off_needs_a_new_fill(self):
+	def test_fill_job_builds_periods_and_marks_them_filled(self):
 		item_code, _docs = self.make_worked_example()
 		with self.change_settings("Stock Reposting Settings", PERIOD_OFF):
-			settings = frappe.get_doc("Stock Reposting Settings")
-			settings.use_period_balance = 1
-			self.assertRaises(frappe.ValidationError, settings.save)
+			with patch.object(frappe, "enqueue") as enqueue:
+				enqueue_period_balance_fill()
+			self.assertEqual(
+				enqueue.call_args.args[0], "erpnext.stock.period_balance.fill.fill_period_balances"
+			)
 
 			fill_period_balances(batch_size=1)
 			self.assertEqual(verify_period_balances(item_code), [])
 			self.assertEqual(get_period(item_code, 12).closing_qty, 1)
+			self.assertTrue(
+				frappe.db.get_single_value("Stock Reposting Settings", "period_balance_filled_on")
+			)
 
-			settings.reload()
-			settings.use_period_balance = 1
-			settings.save()
-			settings.use_period_balance = 0
-			settings.save()
-			self.assertFalse(settings.period_balance_filled_on)
-			self.assertFalse(settings.period_balance_fill_started_on)
+			with patch.object(frappe, "enqueue") as enqueue:
+				enqueue_period_balance_fill()
+			self.assertFalse(enqueue.called)

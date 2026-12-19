@@ -38,8 +38,6 @@ class Bin(Document):
 		ordered_qty: DF.Float
 		planned_qty: DF.Float
 		projected_qty: DF.Float
-		repost_from: DF.Datetime | None
-		repost_requested_on: DF.Datetime | None
 		reserved_qty: DF.Float
 		reserved_qty_for_production: DF.Float
 		reserved_qty_for_production_plan: DF.Float

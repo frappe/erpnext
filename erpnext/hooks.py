@@ -401,9 +401,6 @@ scheduler_events = {
 			"erpnext.manufacturing.doctype.bom_update_log.bom_update_log.resume_bom_cost_update_jobs",
 			"erpnext.stock.doctype.repost_item_valuation.repost_item_valuation.run_parallel_reposting",
 		],
-		"0/5 * * * *": [
-			"erpnext.stock.bin_repost_queue.create_queued_reposts",
-		],
 		# Daily but offset by 45 minutes
 		"45 0 * * *": [],
 	},
@@ -411,7 +408,9 @@ scheduler_events = {
 		"erpnext.projects.doctype.project.project.hourly_reminder",
 		"erpnext.support.doctype.service_level_agreement.service_level_agreement.fail_overdue_agreements",
 	],
-	"hourly_long": [],
+	"hourly_long": [
+		"erpnext.stock.period_balance.fill.enqueue_period_balance_fill",
+	],
 	"hourly_maintenance": [
 		"erpnext.crm.doctype.appointment.appointment.handle_expired_unverified_appointments",
 		"erpnext.stock.doctype.repost_item_valuation.repost_item_valuation.repost_entries",
@@ -648,7 +647,6 @@ extend_bootinfo = [
 
 default_log_clearing_doctypes = {
 	"Repost Item Valuation": 60,
-	"Repost Affected Voucher": 30,
 }
 
 export_python_type_annotations = True

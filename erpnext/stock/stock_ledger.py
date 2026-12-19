@@ -33,10 +33,6 @@ from frappe.utils import (
 import erpnext
 from erpnext.stock.doctype.bin.bin import update_bin_columns, update_qty_from_sle
 from erpnext.stock.doctype.inventory_dimension.inventory_dimension import get_inventory_dimensions
-from erpnext.stock.doctype.repost_affected_voucher.repost_affected_voucher import (
-	get_affected_vouchers,
-	save_affected_vouchers,
-)
 from erpnext.stock.doctype.serial_and_batch_bundle.services.valuation import save_entry_rates
 from erpnext.stock.doctype.stock_entry.services.carried_cost import CarriedCost, get_carrying_entries
 from erpnext.stock.period_balance import get_period_start, is_period_balance_maintained
@@ -604,8 +600,6 @@ def repost_future_sle(
 		reposting_data = get_reposting_data(doc.reposting_data_file)
 
 	repost_affected_transaction = get_affected_transactions(doc, reposting_data) or set()
-	if doc:
-		doc.flags.saved_affected_vouchers = set(repost_affected_transaction)
 	resume_item_wh_wise_last_posted_sle = (
 		get_item_wh_wise_last_posted_sle_from_reposting_data(doc, reposting_data) or {}
 	)
@@ -768,20 +762,18 @@ def update_args_in_repost_item_valuation(
 	if not item_wh_first_reposted:
 		item_wh_first_reposted = {}
 
-	reposting_data = {
-		"item_wh_wise_last_posted_sle": {str(k): v for k, v in item_wh_wise_last_posted_sle.items()} or {},
-		"item_wh_first_reposted": {str(k): v for k, v in item_wh_first_reposted.items()},
-		"item_wh_reposted_till": {str(k): v for k, v in (item_wh_reposted_till or {}).items()},
-		"pending_item_wh": list(pending_item_wh or []),
-		"repost_started_at": doc.flags.repost_started_at,
-	}
-	if has_affected_vouchers_in_file(doc):
-		reposting_data["repost_affected_transaction"] = repost_affected_transaction
-	else:
-		save_new_affected_vouchers(doc, repost_affected_transaction)
-
-	doc.reposting_data_file = write_reposting_data_file(doc, reposting_data)
-	doc.flags.affected_vouchers_file = doc.reposting_data_file
+	doc.reposting_data_file = write_reposting_data_file(
+		doc,
+		{
+			"repost_affected_transaction": repost_affected_transaction,
+			"item_wh_wise_last_posted_sle": {str(k): v for k, v in item_wh_wise_last_posted_sle.items()}
+			or {},
+			"item_wh_first_reposted": {str(k): v for k, v in item_wh_first_reposted.items()},
+			"item_wh_reposted_till": {str(k): v for k, v in (item_wh_reposted_till or {}).items()},
+			"pending_item_wh": list(pending_item_wh or []),
+			"repost_started_at": doc.flags.repost_started_at,
+		},
+	)
 
 	doc.db_set(
 		{
@@ -806,33 +798,6 @@ def update_args_in_repost_item_valuation(
 		doctype=doc.doctype,
 		docname=doc.name,
 	)
-
-
-def has_affected_vouchers_in_file(doc):
-	if doc.flags.has_affected_vouchers_in_file is None:
-		doc.flags.has_affected_vouchers_in_file = bool(
-			doc.reposting_data_file
-			and "repost_affected_transaction" in get_reposting_data(doc.reposting_data_file)
-		)
-
-	return doc.flags.has_affected_vouchers_in_file
-
-
-def save_new_affected_vouchers(doc, repost_affected_transaction):
-	saved = get_saved_affected_vouchers(doc)
-	new_vouchers = set(repost_affected_transaction) - saved
-	if new_vouchers:
-		save_affected_vouchers(doc.name, sorted(new_vouchers))
-
-	doc.flags.saved_affected_vouchers = saved | new_vouchers
-
-
-def get_saved_affected_vouchers(doc):
-	stored_file = frappe.db.get_value(doc.doctype, doc.name, "reposting_data_file")
-	if doc.flags.saved_affected_vouchers is None or stored_file != doc.flags.affected_vouchers_file:
-		doc.flags.saved_affected_vouchers = get_affected_vouchers(doc.name)
-
-	return doc.flags.saved_affected_vouchers
 
 
 def get_spare_reposting_file_name(doc):
@@ -935,11 +900,10 @@ def get_affected_transactions(doc, reposting_data=None) -> set[tuple[str, str]]:
 	if not reposting_data and doc and doc.reposting_data_file:
 		reposting_data = get_reposting_data(doc.reposting_data_file)
 
-	affected = get_affected_vouchers(doc.name) if doc and doc.name else set()
 	if reposting_data and reposting_data.repost_affected_transaction:
-		affected.update(tuple(transaction) for transaction in reposting_data.repost_affected_transaction)
+		return {tuple(transaction) for transaction in reposting_data.repost_affected_transaction}
 
-	return affected
+	return set()
 
 
 def get_item_wh_wise_last_posted_sle_from_reposting_data(doc, reposting_data=None):
@@ -1194,9 +1158,6 @@ class update_entries_after:
 				self.update_bin()
 			elif not self.via_landed_cost_voucher:
 				self.update_back_dated_bin()
-
-			if (has_future_entries or self.args.cancelled) and not self.via_landed_cost_voucher:
-				self.request_bin_repost()
 		else:
 			with ExitStack() as self.item_wh_locks:
 				self.item_wh_wise_last_posted_sle = self.get_item_wh_wise_last_posted_sle()
@@ -3055,15 +3016,6 @@ class update_entries_after:
 			warehouse,
 			entry or self.args.get("cancelled_entry") or frappe._dict(),
 			self.valuation_method,
-		)
-
-	def request_bin_repost(self):
-		from erpnext.stock.bin_state import request_repost
-
-		request_repost(
-			self.args.item_code,
-			self.args.warehouse,
-			get_combine_datetime(self.args.posting_date, self.args.posting_time),
 		)
 
 	def set_bin_states_from_ledger(self):

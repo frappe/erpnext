@@ -55,9 +55,6 @@ def can_insert_in_bulk(sl_entries, cancelled, via_landed_cost_voucher, has_futur
 	if cancelled or via_landed_cost_voucher or has_future_entries:
 		return False
 
-	if not frappe.db.get_single_value("Stock Settings", "insert_ledger_entries_in_bulk"):
-		return False
-
 	return all(is_plain_entry(sle) for sle in sl_entries) and not has_reserved_stock(sl_entries)
 
 

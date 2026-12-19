@@ -26,17 +26,7 @@
   "notify_reposting_error_to_role",
   "auto_reposting_section",
   "repost_incorrect_valuation_entries",
-  "bin_state_section",
-  "use_bin_state_for_posting",
-  "compare_bin_state_with_ledger",
-  "bin_state_filled_on",
-  "column_break_bsqx",
-  "use_bin_repost_queue",
-  "repost_quiet_period_minutes",
-  "period_balance_section",
-  "use_period_balance",
   "period_balance_filled_on",
-  "column_break_pbal",
   "period_balance_fill_started_on",
   "period_balance_fill_cursor"
  ],
@@ -143,79 +133,17 @@
    "label": "Auto Repost Incorrect Valuation Entries (Weekly)"
   },
   {
-   "fieldname": "bin_state_section",
-   "fieldtype": "Section Break",
-   "label": "Bin State"
-  },
-  {
-   "default": "0",
-   "depends_on": "bin_state_filled_on",
-   "description": "Current-dated postings read the previous balance from Bin instead of the stock ledger.",
-   "fieldname": "use_bin_state_for_posting",
-   "fieldtype": "Check",
-   "label": "Use Bin State for Posting"
-  },
-  {
-   "default": "0",
-   "description": "Logs an Error Log when the Bin state differs from the stock ledger.",
-   "fieldname": "compare_bin_state_with_ledger",
-   "fieldtype": "Check",
-   "label": "Compare Bin State with Ledger"
-  },
-  {
-   "fieldname": "bin_state_filled_on",
-   "fieldtype": "Datetime",
-   "label": "Bin State Filled On",
-   "no_copy": 1,
-   "read_only": 1
-  },
-  {
-   "fieldname": "column_break_bsqx",
-   "fieldtype": "Column Break"
-  },
-  {
-   "default": "0",
-   "description": "Back-dated postings and cancellations mark the Bin. A scheduled job creates one Repost Item Valuation per item and warehouse.",
-   "fieldname": "use_bin_repost_queue",
-   "fieldtype": "Check",
-   "label": "Use Bin Repost Queue"
-  },
-  {
-   "default": "0",
-   "depends_on": "use_bin_repost_queue",
-   "description": "Wait this long after the last back-dated posting before reposting.",
-   "fieldname": "repost_quiet_period_minutes",
-   "fieldtype": "Int",
-   "label": "Repost Quiet Period (Minutes)",
-   "non_negative": 1
-  },
-  {
-   "fieldname": "period_balance_section",
-   "fieldtype": "Section Break",
-   "label": "Period Balances"
-  },
-  {
-   "default": "0",
-   "depends_on": "period_balance_filled_on",
-   "description": "Back-dated postings check negative stock and find the next reconciliation from monthly balances instead of reading every later ledger entry.",
-   "fieldname": "use_period_balance",
-   "fieldtype": "Check",
-   "label": "Use Period Balance"
-  },
-  {
    "fieldname": "period_balance_filled_on",
    "fieldtype": "Datetime",
+   "hidden": 1,
    "label": "Period Balance Filled On",
    "no_copy": 1,
    "read_only": 1
   },
   {
-   "fieldname": "column_break_pbal",
-   "fieldtype": "Column Break"
-  },
-  {
    "fieldname": "period_balance_fill_started_on",
    "fieldtype": "Datetime",
+   "hidden": 1,
    "label": "Period Balance Fill Started On",
    "no_copy": 1,
    "read_only": 1
@@ -233,7 +161,7 @@
  "index_web_pages_for_search": 1,
  "issingle": 1,
  "links": [],
- "modified": "2026-12-18 06:02:31.346853",
+ "modified": "2026-12-19 02:44:47.717085",
  "modified_by": "Administrator",
  "module": "Stock",
  "name": "Stock Reposting Settings",

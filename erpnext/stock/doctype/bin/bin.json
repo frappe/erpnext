@@ -32,9 +32,7 @@
   "valuation_rate",
   "stock_value",
   "stock_queue",
-  "last_posting_datetime",
-  "repost_from",
-  "repost_requested_on"
+  "last_posting_datetime"
  ],
  "fields": [
   {
@@ -183,23 +181,6 @@
    "read_only": 1
   },
   {
-   "fieldname": "repost_from",
-   "fieldtype": "Datetime",
-   "hidden": 1,
-   "label": "Repost From",
-   "no_copy": 1,
-   "read_only": 1,
-   "search_index": 1
-  },
-  {
-   "fieldname": "repost_requested_on",
-   "fieldtype": "Datetime",
-   "hidden": 1,
-   "label": "Repost Requested On",
-   "no_copy": 1,
-   "read_only": 1
-  },
-  {
    "fieldname": "reserved_qty_for_production_plan",
    "fieldtype": "Float",
    "label": "Reserved Qty for Production Plan",
@@ -261,7 +242,7 @@
  "idx": 1,
  "in_create": 1,
  "links": [],
- "modified": "2026-12-18 04:31:19.285709",
+ "modified": "2026-12-19 02:44:47.717085",
  "modified_by": "Administrator",
  "module": "Stock",
  "name": "Bin",

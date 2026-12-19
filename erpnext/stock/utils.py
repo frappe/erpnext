@@ -37,6 +37,7 @@ from erpnext.stock.valuation import FIFOValuation, LIFOValuation
 
 BarcodeScanResult = dict[str, Any]
 BIN_LOCK_WAIT_TIMEOUT = 600
+BIN_LOCK_WAIT_IN_WEB_REQUEST = 20
 
 
 class InvalidWarehouseCompany(frappe.ValidationError):
@@ -384,7 +385,7 @@ def get_bin_lock_wait_clause():
 
 def get_bin_lock_wait_timeout():
 	if is_web_request():
-		return cint(frappe.get_single_value("Stock Settings", "bin_lock_wait_in_web_request")) or 20
+		return BIN_LOCK_WAIT_IN_WEB_REQUEST
 
 	return cint(frappe.conf.bin_lock_wait_timeout) or BIN_LOCK_WAIT_TIMEOUT
 

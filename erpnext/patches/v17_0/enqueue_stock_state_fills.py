@@ -1,5 +1,7 @@
 import frappe
 
+from erpnext.stock.period_balance.fill import enqueue_period_balance_fill
+
 
 def execute():
 	frappe.enqueue(
@@ -9,3 +11,4 @@ def execute():
 		deduplicate=True,
 		enqueue_after_commit=True,
 	)
+	enqueue_period_balance_fill()

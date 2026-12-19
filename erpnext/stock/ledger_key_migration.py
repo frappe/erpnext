@@ -43,19 +43,6 @@ def rollback_stock_ledger_key():
 	frappe.clear_cache()
 
 
-def convert_empty_stock_ledger_key():
-	if frappe.db.db_type != "mariadb" or is_ledger_key_bigint():
-		return
-
-	sle = frappe.qb.DocType(DOCTYPE)
-	if frappe.qb.from_(sle).select(sle.name).limit(1).run():
-		return
-
-	enable_autoincrement_naming(0)
-	change_name_column_type(DOCTYPE, "bigint")
-	frappe.clear_cache()
-
-
 def is_ledger_key_bigint() -> bool:
 	return frappe.db.get_column_type(DOCTYPE, "name").startswith("bigint")
 

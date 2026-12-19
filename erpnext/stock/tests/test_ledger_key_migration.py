@@ -9,7 +9,6 @@ from erpnext.stock.doctype.stock_entry.stock_entry_utils import make_stock_entry
 from erpnext.stock.ledger_key_migration import (
 	LEGACY_TABLE,
 	LedgerKeyMigrationError,
-	convert_empty_stock_ledger_key,
 	is_ledger_key_bigint,
 	migrate_stock_ledger_key,
 	rollback_stock_ledger_key,
@@ -67,14 +66,6 @@ class TestLedgerKeyMigration(ERPNextTestSuite, StockTestMixin):
 
 		with offline():
 			self.assertRaises(LedgerKeyMigrationError, migrate_stock_ledger_key)
-
-	def test_new_site_conversion_skips_ledger_with_entries(self):
-		self.post_receipt(self.make_fifo_item(), 1, 100, 1)
-		key_type = frappe.db.get_column_type("Stock Ledger Entry", "name")
-
-		convert_empty_stock_ledger_key()
-
-		self.assertEqual(frappe.db.get_column_type("Stock Ledger Entry", "name"), key_type)
 
 	def test_migrate_keeps_ledger_and_rollback_restores_it(self):
 		if not frappe.conf.allow_ledger_key_migration_tests:

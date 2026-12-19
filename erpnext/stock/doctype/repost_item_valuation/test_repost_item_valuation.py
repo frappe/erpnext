@@ -1647,16 +1647,13 @@ class TestRepostItemValuation(ERPNextTestSuite, StockTestMixin):
 
 		self.assertEqual(get_saved_resume_point(), "2026-01-01 00:00:00")
 		self.assertEqual(
-			stock_ledger.get_affected_transactions(repost), {("Stock Entry", "Steel Sheet Receipt")}
+			get_reposting_data(repost.reposting_data_file).repost_affected_transaction,
+			[["Stock Entry", "Steel Sheet Receipt"]],
 		)
 
 		save_checkpoint([("Stock Entry", "Steel Sheet Issue")], "2026-03-01 00:00:00")
 
 		self.assertEqual(get_saved_resume_point(), "2026-03-01 00:00:00")
-		self.assertEqual(
-			stock_ledger.get_affected_transactions(repost),
-			{("Stock Entry", "Steel Sheet Receipt"), ("Stock Entry", "Steel Sheet Issue")},
-		)
 		data_files = {
 			"attached_to_doctype": repost.doctype,
 			"attached_to_name": repost.name,
