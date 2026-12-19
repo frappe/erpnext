@@ -128,7 +128,7 @@ class POSClosingEntry(StatusUpdater):
 	def validate_session_invoices_are_included(self):
 		included_invoices = {d.pos_invoice for d in self.pos_transactions}
 		session_invoices = get_session_invoices(
-			self.period_start_date, frappe.utils.now_datetime(), self.pos_profile, self.user
+			self.period_start_date, self.period_end_date, self.pos_profile, self.user
 		)
 		missing_invoices = [d.name for d in session_invoices if d.name not in included_invoices]
 		if not missing_invoices:
