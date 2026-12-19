@@ -25,7 +25,10 @@
   "errors_notification_section",
   "notify_reposting_error_to_role",
   "auto_reposting_section",
-  "repost_incorrect_valuation_entries"
+  "repost_incorrect_valuation_entries",
+  "period_balance_filled_on",
+  "period_balance_fill_started_on",
+  "period_balance_fill_cursor"
  ],
  "fields": [
   {
@@ -128,13 +131,37 @@
    "fieldname": "repost_incorrect_valuation_entries",
    "fieldtype": "Check",
    "label": "Auto Repost Incorrect Valuation Entries (Weekly)"
+  },
+  {
+   "fieldname": "period_balance_filled_on",
+   "fieldtype": "Datetime",
+   "hidden": 1,
+   "label": "Period Balance Filled On",
+   "no_copy": 1,
+   "read_only": 1
+  },
+  {
+   "fieldname": "period_balance_fill_started_on",
+   "fieldtype": "Datetime",
+   "hidden": 1,
+   "label": "Period Balance Fill Started On",
+   "no_copy": 1,
+   "read_only": 1
+  },
+  {
+   "fieldname": "period_balance_fill_cursor",
+   "fieldtype": "Data",
+   "hidden": 1,
+   "label": "Period Balance Fill Cursor",
+   "no_copy": 1,
+   "read_only": 1
   }
  ],
  "icon": "settings",
  "index_web_pages_for_search": 1,
  "issingle": 1,
  "links": [],
- "modified": "2026-11-24 11:54:49.120357",
+ "modified": "2026-12-19 02:44:47.717085",
  "modified_by": "Administrator",
  "module": "Stock",
  "name": "Stock Reposting Settings",

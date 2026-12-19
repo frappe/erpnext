@@ -699,6 +699,15 @@ class SellingController(StockController):
 		# without Edit Posting Date and Time, the time moves to now on each save
 		return not self.get("set_posting_time") or get_posting_time(old_doc) == get_posting_time(self)
 
+	def get_previous_entries_for_rate(self, items):
+		from erpnext.stock.bin_state import get_previous_entries_for_rate
+
+		posting_datetime = get_combine_datetime(
+			self.get("posting_date") or self.get("transaction_date"), self.get("posting_time") or nowtime()
+		)
+		item_warehouses = {(d.item_code, d.warehouse) for d in items if d.item_code and d.warehouse}
+		return get_previous_entries_for_rate(item_warehouses, posting_datetime, self.company)
+
 	def set_incoming_rate(self):
 		def reset_incoming_rate():
 			old_item = next(
@@ -761,6 +770,7 @@ class SellingController(StockController):
 
 		old_doc = self.get_doc_before_save()
 		items = self.get("items") + (self.get("packed_items") or [])
+		previous_entries = self.get_previous_entries_for_rate(items)
 		for d in items:
 			if not frappe.get_cached_value("Item", d.item_code, "is_stock_item"):
 				continue
@@ -829,6 +839,7 @@ class SellingController(StockController):
 						fallbacks=not is_standalone,
 						# an external stand-alone return has no sale to take its cost from
 						use_valuation_rate=is_standalone and not self.is_internal_transfer(),
+						previous_sle=previous_entries.get((d.item_code, d.warehouse)),
 					)
 
 				if (

@@ -40,8 +40,11 @@ from frappe.utils import create_batch, flt, format_datetime, get_datetime, get_l
 from pypika.terms import ExistsCriterion
 
 from erpnext.accounts.default_accounts import STOCK_ADJUSTMENT, get_default_account
+from erpnext.stock.bin_state import set_bin_state_from_ledger
 from erpnext.stock.doctype.serial_no.serial_no import get_serial_nos
 from erpnext.stock.expected_valuation import ADJUSTMENT_ENTRY, QueuePool, iterate_expected_stock_at
+from erpnext.stock.period_balance import is_period_balance_maintained
+from erpnext.stock.period_balance.fill import rebuild_item_warehouse
 from erpnext.stock.serial_batch_bundle import RESERVING_VOUCHER_TYPES
 from erpnext.stock.stock_ledger import make_sl_entries
 from erpnext.stock.utils import get_combine_datetime
@@ -466,6 +469,7 @@ class AdjustmentEntry:
 		from erpnext.stock.serial_batch_bundle import update_batch_qty
 
 		for (item_code, warehouse), rows in self.get_rows_by_item_warehouse().items():
+			rebuild_state_from_ledger(item_code, warehouse)
 			self.reset(item_code, warehouse, rows)
 			self.validate_result(item_code, warehouse, rows)
 
@@ -723,6 +727,12 @@ class AdjustmentEntry:
 			flt(difference, self.doc.precision("difference_amount")),
 			update_modified=False,
 		)
+
+
+def rebuild_state_from_ledger(item_code: str, warehouse: str) -> None:
+	set_bin_state_from_ledger(item_code, warehouse)
+	if is_period_balance_maintained():
+		rebuild_item_warehouse(item_code, warehouse)
 
 
 def is_adjustment_voucher(voucher_type: str | None, voucher_no: str | None) -> bool:

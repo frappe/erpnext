@@ -9,7 +9,7 @@ from frappe import _
 from frappe.core.doctype.role.role import get_users
 from frappe.model.document import Document
 from frappe.model.naming import make_autoname
-from frappe.query_builder.functions import Max, Min, Sum
+from frappe.query_builder.functions import Min, Sum
 from frappe.utils import add_days, cint, flt, formatdate, get_datetime, get_user_display_id, getdate
 
 from erpnext.accounts.utils import get_fiscal_year
@@ -19,6 +19,7 @@ from erpnext.stock.doctype.serial_no.serial_no import get_serial_nos as get_pars
 from erpnext.stock.serial_batch_bundle import SerialBatchBundle, get_serial_nos
 from erpnext.stock.serial_batch_bundle.availability.serial_nos import get_legacy_serial_no_condition
 from erpnext.stock.serial_batch_identity import SerialBatchIdentity
+from erpnext.stock.utils import get_float_precision
 from erpnext.stock.valuation_adjustment import validate_no_later_adjustment_entry
 
 
@@ -117,7 +118,7 @@ class StockLedgerEntry(Document):
 		if not dimensions:
 			return
 
-		flt_precision = cint(frappe.db.get_default("float_precision")) or 2
+		flt_precision = get_float_precision()
 		available_qty = self.get_available_qty_after_prev_transaction(dimensions)
 
 		diff = flt(available_qty + flt(self.actual_qty), flt_precision)  # qty after current transaction
@@ -135,7 +136,7 @@ class StockLedgerEntry(Document):
 		if not dimensions:
 			return
 
-		flt_precision = cint(frappe.db.get_default("float_precision")) or 2
+		flt_precision = get_float_precision()
 		balance = flt(self.get_available_qty_after_prev_transaction(dimensions), flt_precision)
 		self.validate_future_inventory_dimension_balance(balance, dimensions, flt_precision)
 
@@ -146,15 +147,25 @@ class StockLedgerEntry(Document):
 				self.throw_validation_error(balance, dimensions)
 
 	def get_available_qty_after_prev_transaction(self, dimensions):
+		from erpnext.stock.period_balance import get_period_datetime, is_period_balance_used
+		from erpnext.stock.period_balance.dimension_balance import get_dimension_qty_from_periods
+
 		sle = frappe.qb.DocType("Stock Ledger Entry")
-		available_qty = (
+		query = (
 			self.get_dimension_sle_query(sle, dimensions)
 			.select(Sum(sle.actual_qty))
 			.where(sle.posting_datetime <= self.posting_datetime)
-			.run()
 		)
+		opening_qty = 0
+		if is_period_balance_used():
+			values = {fieldname: dimension.get("value") for fieldname, dimension in dimensions.items()}
+			period_start, opening_qty = get_dimension_qty_from_periods(
+				self.item_code, self.warehouse, values, self.posting_datetime
+			)
+			query = query.where(sle.posting_datetime >= get_period_datetime(period_start))
 
-		return available_qty[0][0] or 0
+		available_qty = query.run()
+		return flt(opening_qty) + flt(available_qty[0][0])
 
 	def get_future_dimension_qty(self, dimensions):
 		sle = frappe.qb.DocType("Stock Ledger Entry")
@@ -409,18 +420,7 @@ class StockLedgerEntry(Document):
 		if authorized_role:
 			authorized_users = get_users(authorized_role)
 			if authorized_users and frappe.session.user not in authorized_users:
-				sle = frappe.qb.DocType("Stock Ledger Entry")
-				last_transaction_time = (
-					frappe.qb.from_(sle)
-					.select(Max(sle.posting_datetime))
-					.where(
-						(sle.docstatus == 1)
-						& (sle.is_cancelled == 0)
-						& (sle.item_code == self.item_code)
-						& (sle.warehouse == self.warehouse)
-					)
-					.run()
-				)[0][0]
+				last_transaction_time = self.get_last_transaction_datetime()
 
 				cur_doc_posting_datetime = "{} {}".format(
 					self.posting_date,
@@ -443,6 +443,26 @@ class StockLedgerEntry(Document):
 					msg += "<br><br>" + _("Please contact any of the following users for this transaction.")
 					msg += "<br>" + "<br>".join(get_user_display_id(user) for user in authorized_users)
 					frappe.throw(msg, BackDatedStockTransaction, title=_("Backdated Stock Entry"))
+
+	def get_last_transaction_datetime(self):
+		sle = frappe.qb.DocType("Stock Ledger Entry")
+		query = (
+			frappe.qb.from_(sle)
+			.select(sle.posting_datetime)
+			.where(
+				(sle.item_code == self.item_code)
+				& (sle.warehouse == self.warehouse)
+				& (sle.docstatus == 1)
+				& (sle.is_cancelled == 0)
+			)
+			.orderby(sle.posting_datetime, order=frappe.qb.desc)
+			.limit(1)
+		)
+		if frappe.db.db_type == "mariadb":
+			query = query.force_index("item_code_warehouse_posting_datetime_creation_index")
+
+		result = query.run()
+		return result[0][0] if result else None
 
 	def on_cancel(self):
 		msg = _("Individual Stock Ledger Entry cannot be cancelled.")

@@ -31,8 +31,8 @@ QUEUE_METHODS = ("FIFO", "LIFO")
 def get_valuation_steps(
 	item_code: str,
 	warehouse: str,
-	upto: str | None = None,
-	before: str | None = None,
+	upto: str | int | None = None,
+	before: str | int | None = None,
 	batch_no: str | None = None,
 	serial_no: str | None = None,
 ) -> dict:
@@ -58,7 +58,7 @@ def get_valuation_steps(
 
 
 @frappe.whitelist(methods=["POST"])
-def repost_from_entry(entry: str) -> str:
+def repost_from_entry(entry: str | int) -> str:
 	row = frappe.db.get_value(
 		"Stock Ledger Entry",
 		entry,
@@ -86,7 +86,7 @@ def repost_from_entry(entry: str) -> str:
 
 
 @frappe.whitelist()
-def get_stock_breakdown(item_code: str, warehouse: str, upto: str) -> dict:
+def get_stock_breakdown(item_code: str, warehouse: str, upto: str | int) -> dict:
 	check_access(item_code, warehouse)
 	company = frappe.get_cached_value("Warehouse", warehouse, "company")
 	item = get_item_context(item_code, company)

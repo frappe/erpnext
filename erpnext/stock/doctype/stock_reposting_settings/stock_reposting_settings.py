@@ -27,6 +27,9 @@ class StockRepostingSettings(Document):
 		]
 		no_of_parallel_reposting: DF.Int
 		notify_reposting_error_to_role: DF.Link | None
+		period_balance_fill_cursor: DF.Data | None
+		period_balance_fill_started_on: DF.Datetime | None
+		period_balance_filled_on: DF.Datetime | None
 		repost_incorrect_valuation_entries: DF.Check
 		start_time: DF.Time | None
 	# end: auto-generated types

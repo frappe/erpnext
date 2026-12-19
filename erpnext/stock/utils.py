@@ -11,8 +11,20 @@ from frappe import _
 from frappe.model.meta import get_field_precision
 from frappe.query_builder import Case, Tuple
 from frappe.query_builder.functions import Abs, IfNull, Sum
-from frappe.utils import cint, cstr, flt, get_link_to_form, get_time, getdate, nowdate, nowtime
+from frappe.utils import (
+	cint,
+	create_batch,
+	cstr,
+	flt,
+	get_link_to_form,
+	get_time,
+	getdate,
+	nowdate,
+	nowtime,
+	scrub,
+)
 from frappe.utils.data import DateTimeLikeObject
+from pypika.terms import PseudoColumn
 
 import erpnext
 from erpnext import require_user_permission
@@ -25,6 +37,7 @@ from erpnext.stock.valuation import FIFOValuation, LIFOValuation
 
 BarcodeScanResult = dict[str, Any]
 BIN_LOCK_WAIT_TIMEOUT = 600
+BIN_LOCK_WAIT_IN_WEB_REQUEST = 20
 
 
 class InvalidWarehouseCompany(frappe.ValidationError):
@@ -32,6 +45,10 @@ class InvalidWarehouseCompany(frappe.ValidationError):
 
 
 class PendingRepostingError(frappe.ValidationError):
+	pass
+
+
+class ItemsBusyError(frappe.ValidationError):
 	pass
 
 
@@ -351,15 +368,38 @@ def lock_bins(item_warehouses):
 	query, params = (
 		frappe.qb.from_(bin).select(bin.name).where(bin.name.isin(bin_names)).orderby(bin.name).for_update()
 	).walk()
-	frappe.db.sql(get_bin_lock_wait_clause() + query, params)
+	try:
+		frappe.db.sql(get_bin_lock_wait_clause() + query, params)
+	except Exception as e:
+		if is_web_request() and frappe.db.is_timedout(e):
+			throw_items_busy()
+		raise
 
 
 def get_bin_lock_wait_clause():
 	if frappe.db.db_type != "mariadb":
 		return ""
 
-	timeout = cint(frappe.conf.bin_lock_wait_timeout) or BIN_LOCK_WAIT_TIMEOUT
-	return f"SET STATEMENT innodb_lock_wait_timeout={timeout} FOR "
+	return f"SET STATEMENT innodb_lock_wait_timeout={get_bin_lock_wait_timeout()} FOR "
+
+
+def get_bin_lock_wait_timeout():
+	if is_web_request():
+		return BIN_LOCK_WAIT_IN_WEB_REQUEST
+
+	return cint(frappe.conf.bin_lock_wait_timeout) or BIN_LOCK_WAIT_TIMEOUT
+
+
+def is_web_request():
+	return bool(getattr(frappe.local, "request", None))
+
+
+def throw_items_busy():
+	frappe.throw(
+		_("Another transaction is posting stock for the same items. Please try again in a moment."),
+		ItemsBusyError,
+		title=_("Items Busy"),
+	)
 
 
 def _create_bin(item_code, warehouse):
@@ -402,6 +442,7 @@ def _get_incoming_rate(
 	raise_error_if_no_rate: bool = True,
 	fallbacks: bool = True,
 	use_valuation_rate: bool = False,
+	previous_sle: dict | None = None,
 ):
 	"""Get Incoming Rate based on valuation method.
 
@@ -503,7 +544,7 @@ def _get_incoming_rate(
 
 		return batch_obj.get_incoming_rate()
 	else:
-		previous_sle = get_previous_sle({**args, "serial_no": None})
+		previous_sle = previous_sle or get_previous_sle({**args, "serial_no": None})
 		if valuation_method in ("FIFO", "LIFO") and not use_valuation_rate:
 			if previous_sle:
 				previous_stock_queue = json.loads(previous_sle.get("stock_queue", "[]") or "[]")
@@ -924,3 +965,26 @@ def get_default_stock_uom() -> str | None:
 
 def get_stock_value_precision() -> int:
 	return get_field_precision(frappe.get_meta("Stock Ledger Entry").get_field("stock_value"))
+
+
+def get_float_precision() -> int:
+	return cint(frappe.db.get_default("float_precision")) or 3
+
+
+def insert_rows_with_new_names(doctype, fields, rows, ignore_duplicates=False):
+	"""Insert rows of an autoincrement DocType. Each row takes its name from the DocType's sequence."""
+	table, next_name = frappe.qb.DocType(doctype), get_next_name_term(doctype)
+	for chunk in create_batch(rows, 1000):
+		query = frappe.qb.into(table).columns("name", *fields).insert(*((next_name, *row) for row in chunk))
+		if ignore_duplicates:
+			query = query.on_conflict().do_nothing() if frappe.db.db_type == "postgres" else query.ignore()
+
+		query.run()
+
+
+def get_next_name_term(doctype):
+	sequence = scrub(f"{doctype}_id_seq")
+	if frappe.db.db_type == "postgres":
+		return PseudoColumn(f"nextval('\"{sequence}\"')")
+
+	return PseudoColumn(f"nextval(`{sequence}`)")
