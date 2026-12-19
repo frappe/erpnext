@@ -3217,8 +3217,8 @@ class TestSalesOrder(AccountsTestMixin, FrappeTestCase):
 
 		si = create_sales_invoice(item_code=item.name, qty=10, do_not_save=1)
 		si.price_list = "_Test Price List"
+		# a rate of 0 entered with no discount is kept, not replaced by the price list rate
 		si.items[0].rate = 0
-		si.items[0].price_list_rate = 0
 		si.items[0].sales_order = so.name
 		si.items[0].so_detail = so.items[0].name
 		si.save()
