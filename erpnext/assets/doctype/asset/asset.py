@@ -32,6 +32,7 @@ from erpnext.assets.doctype.asset.depreciation import (
 	get_comma_separated_links,
 	get_depreciation_accounts,
 	get_disposal_account_and_cost_center,
+	get_gross_asset_value,
 )
 from erpnext.assets.doctype.asset_activity.asset_activity import add_asset_activity
 from erpnext.assets.doctype.asset_category.asset_category import get_asset_category_account
@@ -956,15 +957,13 @@ class Asset(AccountsController):
 				value_after_depreciation = self.value_after_depreciation
 
 				if self.calculate_depreciation:
-					idx = self.get_default_finance_book_idx() or 0
-					expected_value_after_useful_life = self.finance_books[
-						idx
-					].expected_value_after_useful_life
-					value_after_depreciation = self.finance_books[idx].value_after_depreciation
+					row = self.finance_books[self.get_default_finance_book_idx() or 0]
+					expected_value_after_useful_life = row.expected_value_after_useful_life
+					value_after_depreciation = row.value_after_depreciation
 
 					if flt(value_after_depreciation) <= expected_value_after_useful_life:
 						status = "Fully Depreciated"
-					elif flt(value_after_depreciation) < flt(self.net_purchase_amount):
+					elif flt(value_after_depreciation) < get_gross_asset_value(self, row.finance_book):
 						status = "Partially Depreciated"
 				elif self.is_fully_depreciated:
 					status = "Fully Depreciated"
