@@ -13,6 +13,7 @@ from erpnext.accounts.doctype.accounting_dimension.accounting_dimension import (
 from erpnext.assets.doctype.asset.asset import get_asset_value_after_depreciation
 from erpnext.assets.doctype.asset.depreciation import (
 	get_depreciation_accounts,
+	get_depreciation_cost_center_and_series,
 	get_last_depreciation_date,
 )
 from erpnext.assets.doctype.asset_activity.asset_activity import add_asset_activity
@@ -180,9 +181,7 @@ class AssetValueAdjustment(Document):
 			depreciation_expense_account,
 		) = get_depreciation_accounts(asset.asset_category, asset.company)
 
-		depreciation_cost_center, depreciation_series = frappe.get_cached_value(
-			"Company", asset.company, ["depreciation_cost_center", "series_for_depreciation_entry"]
-		)
+		depreciation_cost_center, depreciation_series = get_depreciation_cost_center_and_series(asset)
 
 		je = frappe.new_doc("Journal Entry")
 		je.voucher_type = "Journal Entry"
