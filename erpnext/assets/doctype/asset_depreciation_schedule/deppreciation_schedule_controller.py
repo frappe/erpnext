@@ -239,11 +239,7 @@ class DepreciationScheduleController(StraightLineMethod, WDVMethod):
 		then from date should be 01-04-2024
 		"""
 		if self.asset_doc.opening_number_of_booked_depreciations > 0:
-			from_date = add_days(
-				add_months(self.fb_row.depreciation_start_date, (self.fb_row.frequency_of_depreciation * -1)),
-				1,
-			)
-			return from_date
+			return add_days(self.get_next_schedule_date(-1), 1)
 		else:
 			return self.asset_doc.available_for_use_date
 
@@ -307,11 +303,7 @@ class DepreciationScheduleController(StraightLineMethod, WDVMethod):
 		if self.first_non_depreciated_row_idx > 0:
 			last_depr_date = self.depreciation_schedule[self.first_non_depreciated_row_idx - 1].schedule_date
 		elif self.asset_doc.opening_number_of_booked_depreciations > 0:
-			last_depr_date = add_months(
-				self.fb_row.depreciation_start_date, -1 * self.fb_row.frequency_of_depreciation
-			)
-			if self.has_complete_opening_periods() and self.should_get_last_day:
-				last_depr_date = get_last_day(last_depr_date)
+			last_depr_date = self.get_next_schedule_date(-1)
 		return last_depr_date
 
 	def get_booked_depr_for_months_count(self, last_depr_date):
@@ -323,11 +315,9 @@ class DepreciationScheduleController(StraightLineMethod, WDVMethod):
 
 		depr_booked_for_months = 0
 		if last_depr_date:
-			asset_used_for_months = self.fb_row.frequency_of_depreciation * (
-				1 + self.asset_doc.opening_number_of_booked_depreciations
-			)
 			computed_available_for_use_date = add_days(
-				add_months(self.fb_row.depreciation_start_date, -1 * asset_used_for_months), 1
+				self.get_next_schedule_date(-cint(self.asset_doc.opening_number_of_booked_depreciations) - 1),
+				1,
 			)
 			if getdate(computed_available_for_use_date) < getdate(self.asset_doc.available_for_use_date):
 				computed_available_for_use_date = self.asset_doc.available_for_use_date
@@ -400,8 +390,6 @@ class DepreciationScheduleController(StraightLineMethod, WDVMethod):
 			from_date = add_days(self.depreciation_schedule[-1].schedule_date, 1)
 		else:
 			from_date = self._get_modified_available_for_use_date_for_existing_assets()
-			if is_last_day_of_the_month(getdate(self.asset_doc.available_for_use_date)):
-				from_date = get_last_day(from_date)
 
 		remaining_depreciation = self.pending_depreciation_amount - flt(
 			self.fb_row.expected_value_after_useful_life
