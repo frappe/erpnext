@@ -1108,7 +1108,7 @@ class AccountsController(TransactionBase):
 				item.set("pricing_rules", pricing_rule_args.get("pricing_rules"))
 				if pricing_rule_args.get("apply_rule_on_other_items"):
 					other_items = json.loads(pricing_rule_args.get("apply_rule_on_other_items"))
-					if other_items and item.item_code not in other_items:
+					if other_items and item.get(pricing_rule_args.get("apply_rule_on")) not in other_items:
 						return
 
 				item.set("discount_percentage", pricing_rule_args.get("discount_percentage"))

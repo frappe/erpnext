@@ -2399,6 +2399,155 @@ class TestPricingRule(ERPNextTestSuite):
 
 		self.assertEqual(get_qty_and_rate_for_mixed_conditions(doc, rule, args)[:2], (11, 600))
 
+	def test_mixed_conditions_rule_reaches_the_other_rows_it_covers(self):
+		item_group = "_Test Item Group Desktops"
+		item = make_item("PR Mixed Item", {"is_stock_item": 0, "item_group": item_group}).name
+		other_item = make_item("PR Mixed Other Item", {"is_stock_item": 0, "item_group": item_group}).name
+		group_rule = make_item_pricing_rule(
+			apply_on="Item Group",
+			item_group=item_group,
+			mixed_conditions=1,
+			min_qty=11,
+			discount_percentage=5,
+			apply_multiple_pricing_rules=1,
+		).name
+		item_rule = make_item_pricing_rule(
+			item, min_qty=10, discount_percentage=5, apply_multiple_pricing_rules=1
+		).name
+
+		si = make_unsaved_invoice([(item, 10), (other_item, 1)], item_group=item_group)
+		row, other_row = si.items
+
+		priced = price_rows(si, row)
+		self.assertEqual([d.name for d in priced], ["row-1", "row-2"])
+		self.assertCountEqual(frappe.parse_json(priced[0].pricing_rules), [group_rule, item_rule])
+		self.assertEqual(frappe.parse_json(priced[1].pricing_rules), [group_rule])
+		self.assertEqual(priced[1].discount_percentage, 5)
+
+		row.pricing_rules, other_row.pricing_rules = priced[0].pricing_rules, priced[1].pricing_rules
+		self.assertEqual([d.name for d in price_rows(si, row)], ["row-1"])
+
+		row.qty = row.stock_qty = 9
+		priced = price_rows(si, row)
+		self.assertEqual([d.name for d in priced], ["row-1", "row-2"])
+		self.assertTrue(priced[1].pricing_rule_removed)
+
+	def test_rule_on_other_item_reaches_that_item_from_the_condition_row(self):
+		item = make_item("PR Condition Item", {"is_stock_item": 0}).name
+		other_item = make_item("PR Discounted Item", {"is_stock_item": 0}).name
+		make_item_pricing_rule(
+			item,
+			apply_rule_on_other="Item Code",
+			other_item_code=other_item,
+			min_qty=5,
+			discount_percentage=10,
+		)
+
+		si = make_unsaved_invoice([(item, 5), (other_item, 1)])
+		row, other_row = si.items
+
+		priced = price_rows(si, row)
+		self.assertEqual([d.name for d in priced], ["row-1", "row-2"])
+		self.assertEqual(priced[1].discount_percentage, 10)
+
+		row.pricing_rules, other_row.pricing_rules = priced[0].pricing_rules, priced[1].pricing_rules
+		self.assertEqual([d.name for d in price_rows(si, row)], ["row-1"])
+
+		row.qty = row.stock_qty = 4
+		priced = price_rows(si, row)
+		self.assertEqual([d.name for d in priced], ["row-1", "row-2"])
+		self.assertTrue(priced[1].pricing_rule_removed)
+
+	def test_quantity_edit_prices_no_other_row_while_the_row_keeps_its_rules(self):
+		from erpnext.accounts.doctype.pricing_rule import pricing_rule
+
+		item_group = "_Test Item Group Desktops"
+		item = make_item("PR Mixed Item", {"is_stock_item": 0, "item_group": item_group}).name
+		other_item = make_item("PR Mixed Other Item", {"is_stock_item": 0, "item_group": item_group}).name
+		group_rule = frappe.as_json(
+			[
+				make_item_pricing_rule(
+					apply_on="Item Group",
+					item_group=item_group,
+					mixed_conditions=1,
+					min_qty=3,
+					discount_percentage=5,
+				).name
+			]
+		)
+		item_rule = make_item_pricing_rule(other_item, discount_percentage=2, has_priority=1, priority="5")
+
+		def count_priced_rows(**row_fields):
+			with patch.object(
+				pricing_rule, "get_pricing_rule_for_item", wraps=pricing_rule.get_pricing_rule_for_item
+			) as priced:
+				self.assertEqual([d.name for d in price_rows(si, si.items[0], **row_fields)], ["row-1"])
+			return priced.call_count
+
+		si = make_unsaved_invoice([(item, 1), *[(other_item, 1)] * 5], item_group=item_group)
+		for row in si.items[1:]:
+			row.pricing_rules = frappe.as_json([item_rule.name])
+		self.assertEqual(count_priced_rows(), 6)
+		self.assertEqual(count_priced_rows(pricing_rules=group_rule), 1)
+		self.assertEqual(count_priced_rows(previous_pricing_rules=group_rule), 1)
+
+		for row in si.items[1:]:
+			row.pricing_rules = group_rule
+		self.assertEqual(count_priced_rows(), 1)
+
+	def test_quantity_edit_reaches_the_other_rows_through_the_price_list_request(self):
+		from erpnext.stock.get_item_details import apply_price_list
+
+		item_group = "_Test Item Group Desktops"
+		item = make_item("PR Mixed Item", {"is_stock_item": 0, "item_group": item_group}).name
+		other_item = make_item("PR Mixed Other Item", {"is_stock_item": 0, "item_group": item_group}).name
+		group_rule = frappe.as_json(
+			[
+				make_item_pricing_rule(
+					apply_on="Item Group",
+					item_group=item_group,
+					mixed_conditions=1,
+					min_qty=3,
+					discount_percentage=5,
+				).name
+			]
+		)
+
+		si = make_unsaved_invoice([(item, 1), (other_item, 1)], item_group=item_group)
+		si.items[1].pricing_rules = group_rule
+		children = price_rows(si, si.items[0], apply_price_list, previous_pricing_rules=group_rule)
+		self.assertEqual([d.name for d in children], ["row-1", "row-2"])
+		self.assertTrue(children[1].pricing_rule_removed)
+
+	def test_selecting_an_item_gives_the_other_rows_the_mixed_conditions_rule(self):
+		item_group = "_Test Item Group Desktops"
+		item = make_item("PR Mixed Item", {"is_stock_item": 0, "item_group": item_group}).name
+		other_item = make_item("PR Mixed Other Item", {"is_stock_item": 0, "item_group": item_group}).name
+		group_rule = make_item_pricing_rule(
+			apply_on="Item Group", item_group=item_group, mixed_conditions=1, min_qty=3, discount_percentage=5
+		).name
+
+		si = make_unsaved_invoice([(item, 2), (other_item, 1)], item_group=item_group)
+		row, selected_row = si.items
+		si.process_item_selection(selected_row.idx)
+
+		self.assertEqual(frappe.parse_json(selected_row.pricing_rules), [group_rule])
+		self.assertEqual(frappe.parse_json(row.pricing_rules), [group_rule])
+		self.assertEqual(row.discount_percentage, 5)
+		self.assertEqual(row.rate, 95)
+
+	def test_mixed_conditions_rule_on_item_group_sets_the_discount_on_save(self):
+		item_group = "_Test Item Group Desktops"
+		item = make_item("PR Mixed Item", {"is_stock_item": 0, "item_group": item_group}).name
+		make_item_pricing_rule(
+			apply_on="Item Group", item_group=item_group, mixed_conditions=1, min_qty=2, discount_percentage=5
+		)
+
+		si = create_sales_invoice(item_code=item, qty=2, do_not_save=True)
+		si.items[0].discount_percentage = 0
+		si.insert()
+		self.assertEqual(si.items[0].discount_percentage, 5)
+
 	def test_recursive_product_rule_on_transaction_is_not_allowed(self):
 		free_item = make_item("PR Recheck Free Item", {"is_stock_item": 0}).name
 		rule = frappe.get_doc(
@@ -2748,6 +2897,10 @@ def make_item_pricing_rule(item_code=None, **fields):
 
 
 def get_pricing_details_for_row(doc, row):
+	return price_rows(doc, row)[0]
+
+
+def price_rows(doc, row, method=None, **row_fields):
 	from erpnext.accounts.doctype.pricing_rule.pricing_rule import apply_pricing_rule
 
 	args = {
@@ -2760,9 +2913,25 @@ def get_pricing_details_for_row(doc, row):
 		"price_list": doc.selling_price_list,
 		"plc_conversion_rate": 1,
 		"transaction_date": doc.posting_date,
-		"items": [{**row.as_dict(), "child_docname": row.name}],
+		"items": [{**row.as_dict(), "child_docname": row.name, **row_fields}],
 	}
-	return frappe._dict(apply_pricing_rule(args, doc=doc.as_dict())[0])
+	if method:
+		return [frappe._dict(d) for d in method(args, doc=doc.as_dict())["children"]]
+
+	return [frappe._dict(d) for d in apply_pricing_rule(args, doc=doc.as_dict())]
+
+
+def make_unsaved_invoice(rows, **row_fields):
+	"""An invoice as the form sends it: every row is named and carries its qty and price."""
+	si = create_sales_invoice(item_code=rows[0][0], qty=rows[0][1], do_not_save=True)
+	for item_code, qty in rows[1:]:
+		si.append("items", {**si.items[0].as_dict(), "name": None, "item_code": item_code, "qty": qty})
+
+	for idx, row in enumerate(si.items, 1):
+		row.update(
+			{"name": f"row-{idx}", "idx": idx, "stock_qty": row.qty, "price_list_rate": 100, **row_fields}
+		)
+	return si
 
 
 def make_invoice_with_selected_item(item_code, **fields):

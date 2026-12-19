@@ -31,6 +31,7 @@ from erpnext.accounts.default_accounts import (
 )
 from erpnext.accounts.doctype.pricing_rule.pricing_rule import (
 	get_pricing_rule_for_item,
+	price_rows_sharing_rules,
 	set_transaction_type,
 	validate_pricing_context,
 )
@@ -2076,6 +2077,10 @@ def _apply_price_list(ctx: ItemDetailsCtx, as_doc: bool = False, doc: Document |
 						item[fieldname] = children[i][fieldname]
 		return ctx
 	else:
+		if "items" in ctx:
+			row_ctx = frappe._dict({key: value for key, value in ctx.items() if key != "items"})
+			children += price_rows_sharing_rules(row_ctx, item_list, children, doc)
+
 		return {"parent": parent, "children": children}
 
 

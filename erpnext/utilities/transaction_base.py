@@ -10,7 +10,9 @@ from frappe.utils import cint, flt, get_time, now_datetime
 
 from erpnext.accounts.doctype.accounting_dimension.accounting_dimension import get_dimensions
 from erpnext.accounts.doctype.pricing_rule.pricing_rule import (
+	price_rows_sharing_rules,
 	reset_pricing_rule_details,
+	set_transaction_type,
 	validate_pricing_context,
 )
 from erpnext.accounts.party import complete_contact_details, get_default_contact, render_address
@@ -428,6 +430,9 @@ class TransactionBase(StatusUpdater):
 					)
 
 	def fetch_item_details(self, item: dict) -> dict:
+		return _get_item_details(self.get_item_details_ctx(item), self)
+
+	def get_item_details_ctx(self, item: dict) -> frappe._dict:
 		ctx = frappe._dict(
 			{
 				"item_code": item.get("item_code"),
@@ -485,7 +490,7 @@ class TransactionBase(StatusUpdater):
 		)
 		# the doc may be client-built, so check the parties and price list it names
 		validate_pricing_context(ctx)
-		return _get_item_details(ctx, self)
+		return ctx
 
 	@frappe.whitelist()
 	def process_item_selection(
@@ -514,7 +519,8 @@ class TransactionBase(StatusUpdater):
 				self.drop_mapped_discount(item_obj)
 
 		# 'item_details' has latest item related values
-		item_details = self.fetch_item_details(item_obj)
+		ctx = self.get_item_details_ctx(item_obj)
+		item_details = _get_item_details(ctx, self)
 
 		self.set_fetched_values(item_obj, item_details)
 
@@ -526,7 +532,17 @@ class TransactionBase(StatusUpdater):
 		self.add_free_item(item_obj, item_details)
 		self.handle_internal_parties(item_obj, item_details)
 		self.conversion_factor(item_obj, item_details)
+		if parentfield == "items":
+			self.price_rows_sharing_rules(ctx, item_obj, item_details)
 		self.calculate_taxes_and_totals()
+
+	def price_rows_sharing_rules(self, ctx: frappe._dict, item_obj: object, item_details: dict) -> None:
+		"""Give the other rows the Mixed Conditions or Apply Rule On Other rule that the selected row started."""
+		set_transaction_type(ctx)
+		ctx.transaction_date = self.get("transaction_date") or self.get("posting_date")
+		selected_row = {**item_obj.as_dict(), "previous_pricing_rules": ""}
+		for details in price_rows_sharing_rules(ctx, [selected_row], [item_details], self):
+			self.apply_pricing_rule_on_items(self.get("items", {"name": details.name})[0], details)
 
 	def reset_pricing_rule_values(self, item_obj: object) -> None:
 		"""Clear the margin that the previous item's pricing rules set. Item details reset the discount."""
