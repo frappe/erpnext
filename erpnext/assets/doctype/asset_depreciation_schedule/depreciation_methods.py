@@ -60,14 +60,25 @@ class StraightLineMethod(Document):
 
 		shift_factor = asset_shift_factors_map.get(shift, 0)
 		shift_factors_sum = sum(
-			[
-				flt(asset_shift_factors_map.get(d.shift))
-				for d in self.schedules_before_clearing
-				if not d.journal_entry
-			]
+			flt(asset_shift_factors_map.get(d.shift)) * self.get_period_share(idx)
+			for idx, d in enumerate(self.schedules_before_clearing)
+			if not d.journal_entry
 		)
 
 		return (self.depreciable_value / shift_factors_sum) * shift_factor
+
+	def get_period_share(self, row_idx):
+		# the pro-rata first and last rows together cover one period
+		if not self.has_pro_rata:
+			return 1
+
+		if row_idx == 0 and not self.opening_accumulated_depreciation:
+			return self.first_period_share
+
+		if row_idx == cint(self.final_number_of_depreciations) - 1:
+			return 1 - self.first_period_share
+
+		return 1
 
 	def get_asset_shift_factors_map(self):
 		return dict(frappe.db.get_all("Asset Shift Factor", ["shift_name", "shift_factor"], as_list=True))

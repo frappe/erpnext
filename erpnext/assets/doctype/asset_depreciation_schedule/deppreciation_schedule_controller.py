@@ -226,6 +226,7 @@ class DepreciationScheduleController(StraightLineMethod, WDVMethod):
 					self.asset_doc.opening_number_of_booked_depreciations,
 				)
 			)
+		self.first_period_share = flt(days) / flt(total_days)
 		if days < total_days:
 			self.has_pro_rata = True
 			self.has_wdv_or_dd_non_yearly_pro_rata = True
