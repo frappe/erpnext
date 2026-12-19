@@ -1513,6 +1513,39 @@ class TestMaterialRequest(FrappeTestCase):
 		)
 		self.assertIn(">30.0<", message)
 
+	def test_default_supplier_query_checks_the_material_request(self):
+		from frappe.core.doctype.user_permission.test_user_permission import create_user
+		from frappe.permissions import add_user_permission
+
+		from erpnext.stock.doctype.material_request.material_request import get_default_supplier_query
+
+		item_defaults = [
+			{
+				"company": "_Test Company",
+				"default_warehouse": "_Test Warehouse - _TC",
+				"default_supplier": "_Test Supplier",
+			}
+		]
+		item = make_item(properties={"stock_uom": "_Test UOM", "item_defaults": item_defaults})
+		filters = {"doc": make_material_request(item_code=item.name).name}
+		website_user = create_user("mr-default-supplier-website-user@example.com", "Customer").name
+		other_company_user = create_user(
+			"mr-default-supplier-other-company@example.com", "Purchase User"
+		).name
+		purchase_user = create_user("mr-default-supplier-purchase-user@example.com", "Purchase User").name
+		add_user_permission("Company", "_Test Company 1", other_company_user)
+		self.addCleanup(frappe.set_user, "Administrator")
+
+		for user in (website_user, other_company_user):
+			frappe.set_user(user)
+			self.assertRaises(
+				frappe.PermissionError, get_default_supplier_query, "Supplier", "", "name", 0, 20, filters
+			)
+
+		frappe.set_user(purchase_user)
+		suppliers = get_default_supplier_query("Supplier", "", "name", 0, 20, filters)
+		self.assertEqual([row[0] for row in suppliers], ["_Test Supplier"])
+
 	@change_settings("Stock Settings", {"auto_indent": 1})
 	def test_variant_without_reorder_levels_is_reordered_from_its_template(self):
 		"""A variant with no re-order levels of its own uses its template's levels."""
