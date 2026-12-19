@@ -545,13 +545,11 @@ class TestPOSClosingEntry(unittest.TestCase):
 		sales_invoice = frappe.get_doc("Sales Invoice", pos_invoice.consolidated_invoice)
 
 		self.assertEqual(sales_invoice.change_amount, 425)
-		self.assertEqual(
-			get_net_by_account(sales_invoice.name, "Cash - _TC", "_Test Cash - _TC"), [515, -425]
-		)
+		self.assertEqual(get_net_by_account(sales_invoice.name, "Cash - _TC", "_Test Cash - _TC"), [90, 0])
 		self.assertEqual(sales_invoice.outstanding_amount, 0)
 
 	@change_settings("Accounts Settings", {"post_change_gl_entries": 0})
-	def test_change_is_posted_to_change_account_when_it_differs(self):
+	def test_change_is_taken_from_cash_row_when_change_account_differs(self):
 		test_user, pos_profile = init_user_and_profile()
 		opening_entry = create_opening_entry(pos_profile, test_user.name)
 		pos_invoice = make_paid_pos_invoice([("Cash", 100)], account_for_change_amount="_Test Cash - _TC")
@@ -562,7 +560,7 @@ class TestPOSClosingEntry(unittest.TestCase):
 		pos_invoice.reload()
 		sales_invoice = frappe.get_doc("Sales Invoice", pos_invoice.consolidated_invoice)
 
-		self.assertEqual(get_net_by_account(sales_invoice.name, "Cash - _TC", "_Test Cash - _TC"), [100, -10])
+		self.assertEqual(get_net_by_account(sales_invoice.name, "Cash - _TC", "_Test Cash - _TC"), [90, 0])
 		self.assertEqual(sales_invoice.outstanding_amount, 0)
 
 	def test_closing_refuses_session_invoices_left_out(self):

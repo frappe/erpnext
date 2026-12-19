@@ -1465,10 +1465,8 @@ class TestSalesInvoice(FrappeTestCase):
 		si.reload()
 		si.account_for_change_amount = petty_cash
 		si.save()
-		self.assertEqual(
-			ledger_balances(),
-			{"Cash - _TC": 150, petty_cash: -50, "Debtors - _TC": 0, "Sales - _TC": -100},
-		)
+		# no payment on the new change account: the change comes off the cash payment
+		self.assertEqual(ledger_balances(), {"Cash - _TC": 100, "Debtors - _TC": 0, "Sales - _TC": -100})
 
 		si.reload()
 		si.account_for_change_amount = "Cash - _TC"
