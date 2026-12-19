@@ -1898,23 +1898,50 @@ class TestDepreciationMethods(AssetSetup):
 			frequency_of_depreciation=12,
 		)
 
-		expected_schedules = [
-			["2030-12-31", 27616.44, 27616.44],
-			["2031-12-31", 30000.0, 57616.44],
-			["2032-12-31", 30000.0, 87616.44],
-			["2033-01-30", 2383.56, 90000.0],
+		mid_month_asset = create_asset(
+			calculate_depreciation=1,
+			available_for_use_date="2030-01-01",
+			purchase_date="2030-01-01",
+			net_purchase_amount=93000,
+			purchase_amount=93000,
+			depreciation_start_date="2030-01-15",
+			total_number_of_depreciations=3,
+			frequency_of_depreciation=1,
+		)
+
+		cases = [
+			(
+				asset,
+				[
+					["2030-12-31", 27616.44, 27616.44],
+					["2031-12-31", 30000.0, 57616.44],
+					["2032-12-31", 30000.0, 87616.44],
+					["2033-01-30", 2383.56, 90000.0],
+				],
+			),
+			(
+				mid_month_asset,
+				[
+					["2030-01-15", 15000.0, 15000.0],
+					["2030-02-15", 31000.0, 46000.0],
+					["2030-03-15", 31000.0, 77000.0],
+					["2030-04-01", 16000.0, 93000.0],
+				],
+			),
 		]
 
-		schedules = [
-			[
-				cstr(d.schedule_date),
-				flt(d.depreciation_amount, 2),
-				flt(d.accumulated_depreciation_amount, 2),
+		for case_asset, expected_schedules in cases:
+			schedules = [
+				[
+					cstr(d.schedule_date),
+					flt(d.depreciation_amount, 2),
+					flt(d.accumulated_depreciation_amount, 2),
+				]
+				for d in get_depr_schedule(case_asset.name, "Draft")
 			]
-			for d in get_depr_schedule(asset.name, "Draft")
-		]
 
-		self.assertEqual(schedules, expected_schedules)
+			with self.subTest(depreciation_start_date=expected_schedules[0][0]):
+				self.assertEqual(schedules, expected_schedules)
 
 	# WDV: Written Down Value method
 	def test_depreciation_entry_for_wdv_without_pro_rata(self):
