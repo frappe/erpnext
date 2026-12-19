@@ -8,7 +8,6 @@ from frappe.utils import cint, flt
 import erpnext
 from erpnext.accounts.default_accounts import (
 	ASSET_RECEIVED_BUT_NOT_BILLED,
-	COST_OF_GOODS_SOLD,
 	EXCHANGE_GAIN_LOSS,
 	STOCK_RECEIVED_BUT_NOT_BILLED,
 	get_default_account,
@@ -428,9 +427,9 @@ class PurchaseReceiptGLComposer(BaseStockGLComposer):
 		"""Account that absorbs the difference between the document value and the value actually
 		booked into stock. For a Standard Cost item this difference is a purchase price variance
 		(receipt rate vs standard rate), so it goes to the Purchase Price Variance account; for all
-		other items it keeps the existing behaviour (default expense account, or the item's expense
-		account on a return)."""
-		from erpnext.stock.utils import get_valuation_method
+		other items it goes to the stock difference account, or the item's expense account on a
+		return."""
+		from erpnext.stock.utils import get_stock_difference_account, get_valuation_method
 
 		doc = self.doc
 		if item.item_code and get_valuation_method(item.item_code, doc.company) == "Standard Cost":
@@ -440,7 +439,7 @@ class PurchaseReceiptGLComposer(BaseStockGLComposer):
 
 			return get_purchase_price_variance_account(item.item_code, doc.company)
 
-		loss_account = get_default_account(doc.company, COST_OF_GOODS_SOLD) or stock_asset_rbnb
+		loss_account = get_stock_difference_account(doc.company) or stock_asset_rbnb
 		if doc.is_return and item.expense_account and item.expense_account != stock_asset_rbnb:
 			loss_account = item.expense_account
 
