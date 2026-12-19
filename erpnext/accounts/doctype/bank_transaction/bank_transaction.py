@@ -423,7 +423,7 @@ def get_clearance_details(transaction, payment_entry, bt_allocations, gl_entries
 	"""
 	There should only be one bank gl entry for a voucher, except for JE.
 	For JE, there can be multiple bank gl entries for the same account.
-	In this case, the allocable_amount will be the sum of amounts of all gl entries of the account.
+	In this case, the allocable_amount will be the net amount of all gl entries of the account.
 	There will be no gl entry for a Bank Transaction so return the unallocated amount.
 	Should only clear the voucher if all bank gl entries are allocated.
 	"""
@@ -494,7 +494,7 @@ def get_related_bank_gl_entries(docs):
 			gle.voucher_type.as_("doctype"),
 			gle.voucher_no.as_("docname"),
 			gle.account.as_("gl_account"),
-			Sum(Abs(gle.credit_in_account_currency - gle.debit_in_account_currency)).as_("amount"),
+			Abs(Sum(gle.credit_in_account_currency - gle.debit_in_account_currency)).as_("amount"),
 		)
 		.where(
 			(ac.account_type == "Bank")
