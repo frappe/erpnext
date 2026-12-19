@@ -1129,7 +1129,7 @@ class TestAsset(AssetSetup):
 		self.assertEqual(asset.net_purchase_amount, 500000)
 		self.assertEqual(asset.status, "Sold")
 		self.assertEqual(
-			asset_depr_schedule_after_sale.depreciation_schedule[0].get("depreciation_amount"), 41666.66
+			asset_depr_schedule_after_sale.depreciation_schedule[0].get("depreciation_amount"), 41666.67
 		)
 
 	def test_asset_splitting_for_non_existing_asset(self):
@@ -1199,7 +1199,10 @@ class TestAsset(AssetSetup):
 		self.assertEqual(asset_doc.asset_quantity, 5)
 		self.assertEqual(asset_doc.net_purchase_amount, 500000)
 		self.assertEqual(
-			asset_depr_schedule_after_sale.depreciation_schedule[0].get("depreciation_amount"), 41666.66
+			asset_depr_schedule_after_sale.depreciation_schedule[0].get("depreciation_amount"), 41666.67
+		)
+		self.assertEqual(
+			asset_depr_schedule_after_sale.depreciation_schedule[-1].accumulated_depreciation_amount, 500000
 		)
 
 		# check new asset values after splitting
@@ -1207,6 +1210,9 @@ class TestAsset(AssetSetup):
 		self.assertEqual(new_asset.net_purchase_amount, 500000)
 		self.assertEqual(
 			new_asset_depr_schedule.depreciation_schedule[0].get("depreciation_amount"), 41666.66
+		)
+		self.assertEqual(
+			new_asset_depr_schedule.depreciation_schedule[-1].accumulated_depreciation_amount, 500000
 		)
 
 		frappe.db.set_value("Item", asset_item, "is_grouped_asset", 0)
