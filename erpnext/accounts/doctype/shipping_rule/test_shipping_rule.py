@@ -199,6 +199,78 @@ class TestShippingRule(ERPNextTestSuite):
 		self.assertEqual(so.taxes[2].row_id, "2")
 		self.assertEqual(so.taxes[2].tax_amount, 5)
 
+	def test_blank_to_value_row_applies_only_from_its_from_value(self):
+		shipping_rule = frappe.new_doc("Shipping Rule")
+		shipping_rule.append("conditions", {"from_value": 500, "to_value": 0, "shipping_amount": 20})
+		shipping_rule.append("conditions", {"from_value": 0, "to_value": 499, "shipping_amount": 50})
+
+		self.assertEqual(shipping_rule.get_shipping_amount_from_rules(100), 50)
+		self.assertEqual(shipping_rule.get_shipping_amount_from_rules(499), 50)
+		self.assertEqual(shipping_rule.get_shipping_amount_from_rules(500), 20)
+		self.assertEqual(shipping_rule.get_shipping_amount_from_rules(600), 20)
+
+	def test_blank_to_value_row_takes_the_gap_above_the_band_below(self):
+		"""0-499 and 500+ charge 499.50 like 500, as they did before the From Value check."""
+		for order in ((0, 1), (1, 0)):
+			shipping_rule = frappe.new_doc("Shipping Rule")
+			rows = [
+				{"from_value": 0, "to_value": 499, "shipping_amount": 50},
+				{"from_value": 500, "to_value": 0, "shipping_amount": 20},
+			]
+			for i in order:
+				shipping_rule.append("conditions", rows[i])
+
+			self.assertEqual(shipping_rule.get_shipping_amount_from_rules(499.50), 20)
+			self.assertEqual(shipping_rule.get_shipping_amount_from_rules(-100), 0)
+
+	def test_blank_to_value_row_alone_starts_at_its_from_value(self):
+		shipping_rule = frappe.new_doc("Shipping Rule")
+		shipping_rule.append("conditions", {"from_value": 500, "to_value": 0, "shipping_amount": 20})
+
+		self.assertEqual(shipping_rule.get_shipping_amount_from_rules(100), 0)
+		self.assertEqual(shipping_rule.get_shipping_amount_from_rules(500), 20)
+
+	def test_row_order_does_not_change_the_charge(self):
+		"""100-200 before an open row from 0: 150 is charged by the 100-200 row, before and after sorting."""
+		shipping_rule = frappe.new_doc("Shipping Rule")
+		shipping_rule.append("conditions", {"from_value": 100, "to_value": 200, "shipping_amount": 50})
+		shipping_rule.append("conditions", {"from_value": 0, "to_value": 0, "shipping_amount": 20})
+
+		self.assertEqual(shipping_rule.get_shipping_amount_from_rules(150), 50)
+		shipping_rule.sort_shipping_rule_conditions()
+		self.assertEqual(shipping_rule.conditions[0].from_value, 0)
+		self.assertEqual(shipping_rule.get_shipping_amount_from_rules(150), 50)
+		self.assertEqual(shipping_rule.get_shipping_amount_from_rules(50), 20)
+
+	def test_conditions_are_saved_in_from_value_order(self):
+		shipping_rule = make_shipping_rule(
+			"_Test Shipping Rule - Order",
+			[(500, 0, 20), (0, 499, 50)],
+		)
+		shipping_rule.reload()
+
+		self.assertEqual(
+			[(d.idx, d.from_value) for d in shipping_rule.conditions],
+			[(1, 0), (2, 500)],
+		)
+
+	def test_net_weight_is_rounded_before_matching_rows(self):
+		"""0.7 + 0.1 kg add up to 0.7999..., which must still reach the row from 0.8 kg."""
+		shipping_rule = make_shipping_rule("_Test Shipping Rule - Weight", [(0.8, 0, 20)], "Net Weight")
+		so = make_sales_order(qty=1, rate=100, do_not_save=True)
+		so.append("items", so.items[0].as_dict().copy())
+		so.items[0].weight_per_unit = 0.7
+		so.items[1].weight_per_unit = 0.1
+		so.set("taxes", [])
+		so.shipping_rule = shipping_rule.name
+		so.save()
+
+		self.assertNotEqual(so.items[0].total_weight + so.items[1].total_weight, 0.8)
+		shipping = [d for d in so.taxes if d.set_by_shipping_rule]
+		self.assertEqual(len(shipping), 1)
+		self.assertEqual(shipping[0].tax_amount, 20)
+		self.assertEqual(shipping[0].account_head, "_Test Account Shipping Charges - _TC")
+
 
 def create_shipping_rule(shipping_rule_type, shipping_rule_name):
 	if frappe.db.exists("Shipping Rule", shipping_rule_name):
@@ -246,3 +318,28 @@ def create_shipping_rule(shipping_rule_type, shipping_rule_name):
 	sr.insert(ignore_permissions=True)
 
 	return sr
+
+
+def make_shipping_rule(name, conditions, calculate_based_on="Net Total"):
+	"""A selling rule with (from_value, to_value, shipping_amount) rows, in the given order."""
+	if frappe.db.exists("Shipping Rule", name):
+		frappe.delete_doc("Shipping Rule", name, force=True)
+
+	sr = frappe.new_doc("Shipping Rule")
+	sr.update(
+		{
+			"name": name,
+			"label": name,
+			"shipping_rule_type": "Selling",
+			"calculate_based_on": calculate_based_on,
+			"company": "_Test Company",
+			"account": "_Test Account Shipping Charges - _TC",
+			"cost_center": "_Test Cost Center - _TC",
+		}
+	)
+	for from_value, to_value, shipping_amount in conditions:
+		sr.append(
+			"conditions",
+			{"from_value": from_value, "to_value": to_value, "shipping_amount": shipping_amount},
+		)
+	return sr.insert(ignore_permissions=True)
