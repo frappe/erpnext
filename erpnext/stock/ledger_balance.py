@@ -70,10 +70,10 @@ def get_point_after(entry):
 	return get_point(entry.posting_datetime, entry.creation, entry.get("name"), inclusive=True)
 
 
-def get_balance(item_code, warehouse, before=None, valuation_method=None):
+def get_balance(item_code, warehouse, before=None, valuation_method=None, from_ledger=False):
 	company = frappe.get_cached_value("Warehouse", warehouse, "company")
 	valuation_method = valuation_method or get_valuation_method(item_code, company)
-	if state := get_valid_bin_state(item_code, warehouse, company, before):
+	if not from_ledger and (state := get_valid_bin_state(item_code, warehouse, company, before)):
 		return get_bin_balance(state)
 
 	before = before or get_end_point(item_code, warehouse)
@@ -303,6 +303,19 @@ def get_effective_values(entry):
 	return {field: flt(entry.get(field)) for field in (*CORRECTED_FIELDS, *RATE_FIELDS)}
 
 
+def is_counted_entry(entry, valuation_method, skip_serial_batch_valuation, has_dimensions):
+	if entry.voucher_type != "Stock Reconciliation" or entry.is_adjustment_entry:
+		return False
+
+	if valuation_method == "Standard Cost":
+		return not entry.serial_and_batch_bundle
+
+	if (entry.serial_no or entry.serial_and_batch_bundle) and not skip_serial_batch_valuation:
+		return False
+
+	return not (entry.batch_no or entry.has_batch_no or has_dimensions)
+
+
 class LedgerReplay:
 	def __init__(self, item_code, warehouse, opening=None, valuation_method=None, company=None):
 		self.company = company or frappe.get_cached_value("Warehouse", warehouse, "company")
@@ -343,16 +356,9 @@ class LedgerReplay:
 		return self.balance
 
 	def is_counted(self, entry):
-		if entry.voucher_type != "Stock Reconciliation" or entry.is_adjustment_entry:
-			return False
-
-		if self.valuation_method == "Standard Cost":
-			return not entry.serial_and_batch_bundle
-
-		if self.is_bundle_valued(entry) or (entry.serial_no and not self.skip_serial_batch_valuation):
-			return False
-
-		return not (entry.batch_no or entry.has_batch_no or self.has_dimensions(entry))
+		return is_counted_entry(
+			entry, self.valuation_method, self.skip_serial_batch_valuation, self.has_dimensions(entry)
+		)
 
 	def is_bundle_valued(self, entry):
 		return bool(entry.serial_and_batch_bundle and not self.skip_serial_batch_valuation)

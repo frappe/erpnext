@@ -1242,6 +1242,7 @@ def repost_required_for_queue(doc: StockController) -> bool:
 
 	if queue exists for repeated items then SLEs need to reprocessed in background again.
 	"""
+	from erpnext.stock.utils import get_valuation_method
 
 	consuming_sles = frappe.db.get_all(
 		"Stock Ledger Entry",
@@ -1250,8 +1251,9 @@ def repost_required_for_queue(doc: StockController) -> bool:
 			"voucher_no": doc.name,
 			"actual_qty": ("<", 0),
 			"is_cancelled": 0,
+			"correction_of": ("is", "not set"),
 		},
-		fields=["item_code", "warehouse", "stock_queue"],
+		fields=["item_code", "warehouse", "company"],
 	)
 	item_warehouses = [(sle.item_code, sle.warehouse) for sle in consuming_sles]
 
@@ -1260,10 +1262,7 @@ def repost_required_for_queue(doc: StockController) -> bool:
 	if len(unique_item_warehouses) == len(item_warehouses):
 		return False
 
-	for sle in consuming_sles:
-		if sle.stock_queue != "[]":  # using FIFO/LIFO valuation
-			return True
-	return False
+	return any(get_valuation_method(sle.item_code, sle.company) in ("FIFO", "LIFO") for sle in consuming_sles)
 
 
 @frappe.whitelist()

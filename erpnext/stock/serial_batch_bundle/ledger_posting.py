@@ -101,7 +101,7 @@ class SerialBatchBundle:
 			type_of_transaction="Inward" if self.sle.actual_qty > 0 else "Outward",
 			do_not_submit=0,
 		)
-		self.sle.db_set({"serial_and_batch_bundle": new_bundle_id})
+		self.sle.update({"serial_and_batch_bundle": new_bundle_id})
 
 	def make_serial_batch_no_bundle(self):
 		if self.sle.actual_qty > 0 and (transit_package := self.get_transit_package()):
@@ -275,7 +275,7 @@ class SerialBatchBundle:
 
 	def set_serial_and_batch_bundle(self, sn_doc):
 		self.sle.auto_created_serial_and_batch_bundle = 1
-		self.sle.db_set({"serial_and_batch_bundle": sn_doc.name, "auto_created_serial_and_batch_bundle": 1})
+		self.sle.update({"serial_and_batch_bundle": sn_doc.name, "auto_created_serial_and_batch_bundle": 1})
 
 		if sn_doc.is_rejected:
 			frappe.db.set_value(
@@ -520,6 +520,7 @@ class SerialBatchBundle:
 		self.validate_actual_qty(doc)
 
 		doc.flags.ignore_voucher_validation = True
+		doc.flags.ledger_entry_in_posting = True
 		doc.submit()
 
 	def set_warehouse_and_status_in_serial_nos(self):

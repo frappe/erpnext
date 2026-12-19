@@ -317,19 +317,11 @@ def get_actual_qty(item_code, warehouse):
 
 
 def get_last_sle_values(item_code, warehouse):
-	sle = frappe.qb.DocType("Stock Ledger Entry")
+	from erpnext.stock.ledger_balance import get_balance
 
-	last_sle = (
-		frappe.qb.from_(sle)
-		.select(sle.qty_after_transaction, sle.valuation_rate, sle.stock_value)
-		.where((sle.item_code == item_code) & (sle.warehouse == warehouse) & (sle.is_cancelled == 0))
-		.orderby(sle.posting_datetime, order=Order.desc)
-		.orderby(sle.creation, order=Order.desc)
-		.limit(1)
-		.run(as_dict=True)
+	balance = get_balance(item_code, warehouse, from_ledger=True)
+	return frappe._dict(
+		qty_after_transaction=flt(balance.qty),
+		valuation_rate=flt(balance.rate),
+		stock_value=flt(balance.value),
 	)
-
-	if last_sle:
-		return last_sle[0]
-
-	return frappe._dict(qty_after_transaction=0.0, valuation_rate=0.0, stock_value=0.0)

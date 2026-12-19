@@ -5,6 +5,7 @@ from frappe.utils import add_days, today
 
 from erpnext.stock.doctype.item.test_item import make_item
 from erpnext.stock.doctype.stock_entry.stock_entry_utils import make_stock_entry
+from erpnext.stock.ledger_balance import get_balance, get_point_after
 from erpnext.stock.tests.test_utils import StockTestMixin
 from erpnext.tests.utils import ERPNextTestSuite, get_query_texts
 
@@ -13,6 +14,16 @@ WAREHOUSE = "_Test Warehouse - _TC"
 
 def get_ledger_queries(queries, marker="`tabStock Ledger Entry`"):
 	return [query for query in get_query_texts(queries) if marker in query]
+
+
+def get_balance_after(voucher):
+	entry = frappe.get_all(
+		"Stock Ledger Entry",
+		filters={"voucher_no": voucher.name, "is_cancelled": 0, "correction_of": ("is", "not set")},
+		fields=["item_code", "warehouse", "posting_datetime", "creation", "name"],
+		limit=1,
+	)[0]
+	return get_balance(entry.item_code, entry.warehouse, get_point_after(entry), from_ledger=True)
 
 
 class TestLedgerScale(ERPNextTestSuite, StockTestMixin):
@@ -62,9 +73,7 @@ class TestLedgerScale(ERPNextTestSuite, StockTestMixin):
 				item_code=item, target=WAREHOUSE, qty=qty, rate=rate, posting_date=add_days(today(), days)
 			)
 
-		fields = ["stock_value", "valuation_rate", "stock_queue"]
-		filters = {"voucher_no": last.name, "is_cancelled": 0}
-		posted = frappe.db.get_value("Stock Ledger Entry", filters, fields, as_dict=True)
+		posted = get_balance_after(last)
 
 		create_repost_item_valuation_entry(
 			{
@@ -77,7 +86,7 @@ class TestLedgerScale(ERPNextTestSuite, StockTestMixin):
 			}
 		)
 
-		self.assertEqual(frappe.db.get_value("Stock Ledger Entry", filters, fields, as_dict=True), posted)
+		self.assertEqual(get_balance_after(last), posted)
 
 	@patch("erpnext.stock.utils.BIN_LOCK_WAIT_IN_WEB_REQUEST", 1)
 	def test_web_request_stops_waiting_for_a_busy_bin(self):
@@ -146,7 +155,7 @@ class TestLedgerScale(ERPNextTestSuite, StockTestMixin):
 		)
 		log_error.assert_called_once()
 
-	def test_back_dated_shift_updates_later_entries_by_name_and_stops_at_the_reco(self):
+	def test_back_dated_shift_leaves_later_entries_unchanged_and_stops_at_the_reco(self):
 		from erpnext.stock.doctype.stock_reconciliation.test_stock_reconciliation import (
 			create_stock_reconciliation,
 		)
@@ -175,19 +184,11 @@ class TestLedgerScale(ERPNextTestSuite, StockTestMixin):
 				item_code=item, target=WAREHOUSE, qty=5, rate=10, posting_date=add_days(today(), -11)
 			)
 
-		shifts = [
-			query
-			for query in get_ledger_queries(queries)
-			if "`qty_after_transaction`=`qty_after_transaction`+" in query
-		]
-		self.assertEqual(len(shifts), 2)
-		self.assertTrue(all("`name` IN (" in query for query in shifts))
+		self.assertFalse([q for q in get_ledger_queries(queries) if q.startswith("UPDATE")])
 		self.assertFalse([q for q in get_ledger_queries(queries) if "`qty_after_transaction`<0" in q])
 
 		def get_qty(voucher):
-			return frappe.db.get_value(
-				"Stock Ledger Entry", {"voucher_no": voucher.name, "is_cancelled": 0}, "qty_after_transaction"
-			)
+			return get_balance_after(voucher).qty
 
 		self.assertEqual([get_qty(doc) for doc in receipts], [6, 7, 8])
 		self.assertEqual(get_qty(reco), 10)

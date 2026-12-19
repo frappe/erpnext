@@ -3,7 +3,7 @@ from contextlib import nullcontext
 from unittest.mock import patch
 
 import frappe
-from frappe.utils import add_days, get_datetime, now_datetime, today
+from frappe.utils import add_days, flt, get_datetime, now_datetime, today
 
 from erpnext.accounts.utils import get_fiscal_year
 from erpnext.stock import bin_state
@@ -13,6 +13,7 @@ from erpnext.stock.doctype.item.test_item import make_item
 from erpnext.stock.doctype.purchase_receipt.test_purchase_receipt import make_purchase_receipt
 from erpnext.stock.doctype.repost_item_valuation.repost_item_valuation import repost
 from erpnext.stock.doctype.stock_entry.stock_entry_utils import make_stock_entry
+from erpnext.stock.ledger_balance import get_balance, get_point_after, get_running_entry
 from erpnext.stock.period_balance.fill import verify_period_balances
 from erpnext.stock.report.stock_valuation_comparison.stock_valuation_comparison import (
 	SHOW_ALL_DIFFERENCES,
@@ -70,13 +71,22 @@ def get_bin(item_code, warehouse=WAREHOUSE):
 
 
 def get_last_entry(item_code, warehouse=WAREHOUSE):
-	return frappe.get_all(
+	last = frappe.get_all(
 		"Stock Ledger Entry",
-		filters={"item_code": item_code, "warehouse": warehouse, "is_cancelled": 0},
-		fields=["qty_after_transaction", "stock_value", "valuation_rate", "stock_queue", "posting_datetime"],
-		order_by="posting_datetime desc, creation desc",
+		filters={
+			"item_code": item_code,
+			"warehouse": warehouse,
+			"is_cancelled": 0,
+			"correction_of": ("is", "not set"),
+		},
+		fields=["name", "item_code", "warehouse", "posting_datetime", "creation"],
+		order_by="posting_datetime desc, creation desc, name desc",
 		limit=1,
 	)[0]
+	balance = get_balance(item_code, warehouse, get_point_after(last), from_ledger=True)
+	entry = get_running_entry(balance, {"posting_datetime": last.posting_datetime})
+	entry.valuation_rate = flt(entry.valuation_rate, 9)
+	return entry
 
 
 def get_posting_datetime(doc):

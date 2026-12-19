@@ -207,36 +207,22 @@ def set_bin_state_from_ledger(item_code, warehouse):
 	if not states:
 		return
 
-	last_entry = get_last_entry(item_code, warehouse, for_update=True) or frappe._dict()
-	values = get_state_values(last_entry)
-	values["last_posting_datetime"] = last_entry.get("posting_datetime")
+	balance = get_ledger_balance(item_code, warehouse)
+	values = get_state_values(get_running_entry(balance))
+	values["last_posting_datetime"] = balance.posting_datetime
 	update_bin_columns(states[0].name, values)
 
 
-def get_last_entry(item_code, warehouse, for_update=False):
-	sle = frappe.qb.DocType("Stock Ledger Entry")
-	query = (
-		frappe.qb.from_(sle)
-		.select(
-			sle.qty_after_transaction,
-			sle.stock_value,
-			sle.valuation_rate,
-			sle.stock_queue,
-			sle.posting_datetime,
-		)
-		.where((sle.item_code == item_code) & (sle.warehouse == warehouse) & (sle.is_cancelled == 0))
-		.orderby(sle.posting_datetime, order=Order.desc)
-		.orderby(sle.creation, order=Order.desc)
-		.limit(1)
-	)
-	if for_update:
-		query = query.for_update()
+def get_ledger_balance(item_code, warehouse):
+	from erpnext.stock.ledger_balance import get_balance
 
-	if frappe.db.db_type == "mariadb":
-		query = query.force_index("item_code_warehouse_posting_datetime_creation_index")
+	return get_balance(item_code, warehouse, from_ledger=True)
 
-	entries = query.run(as_dict=True)
-	return entries[0] if entries else None
+
+def get_running_entry(balance):
+	from erpnext.stock.ledger_balance import get_running_entry
+
+	return get_running_entry(balance)
 
 
 def fill_bin_state(batch_size=FILL_BATCH_SIZE):
@@ -264,15 +250,15 @@ def get_unfilled_bins(last_name, batch_size):
 
 
 def fill_one_bin(row):
-	last_entry = get_last_entry(row.item_code, row.warehouse)
-	if not last_entry or not is_same_balance(row, last_entry):
+	balance = get_ledger_balance(row.item_code, row.warehouse)
+	if not balance.posting_datetime or not is_same_balance(row, get_running_entry(balance)):
 		return
 
 	bin = frappe.qb.DocType("Bin")
 	(
 		frappe.qb.update(bin)
-		.set(bin.stock_queue, last_entry.stock_queue or "[]")
-		.set(bin.last_posting_datetime, last_entry.posting_datetime)
+		.set(bin.stock_queue, json.dumps(balance.queue or []))
+		.set(bin.last_posting_datetime, balance.posting_datetime)
 		.where(bin.name == row.name)
 	).run()
 

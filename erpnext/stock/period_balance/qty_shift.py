@@ -35,25 +35,10 @@ class PeriodQtyShift(FutureQtyShift):
 		self.period_start = get_period_start(self.posting_datetime)
 		self.to_datetime = get_period_datetime(get_next_period_start(self.period_start))
 
-	def run(self, update_query):
-		super().run(update_query)
-		if self.reco:
-			return
-
-		later_start = self.to_datetime
-		if not self.check_later_periods():
-			return
-
-		sle = frappe.qb.DocType("Stock Ledger Entry")
-		condition = (
-			(sle.item_code == self.args.get("item_code"))
-			& (sle.warehouse == self.args.get("warehouse"))
-			& (sle.posting_datetime >= later_start)
-		)
-		if self.reco:
-			condition &= get_before_entry_condition(sle, self.reco)
-
-		update_query.where(condition).run()
+	def run(self):
+		super().run()
+		if not self.reco:
+			self.check_later_periods()
 
 	def check_later_periods(self):
 		item_code, warehouse = self.args.get("item_code"), self.args.get("warehouse")
@@ -77,24 +62,15 @@ class PeriodQtyShift(FutureQtyShift):
 
 	def find_negative_in_period(self, period_start):
 		scan = FutureQtyShift(self.args, self.qty_shift)
+		scan.start_qty_shift = self.qty_shift
 		scan.from_datetime = get_period_datetime(period_start)
 		scan.to_datetime = get_period_datetime(get_next_period_start(period_start))
 		for page in scan.get_pages():
-			reached_reco = scan.read_page(page)[1]
+			reached_reco = scan.read_page(page)
 			if scan.first_negative or reached_reco:
 				break
 
 		return scan.first_negative
-
-
-def get_before_entry_condition(table, entry):
-	return (table.posting_datetime < entry.posting_datetime) | (
-		(table.posting_datetime == entry.posting_datetime)
-		& (
-			(table.creation < entry.creation)
-			| ((table.creation == entry.creation) & (table.name < entry.name))
-		)
-	)
 
 
 def get_next_stock_reco_from_periods(query, sle, kwargs):

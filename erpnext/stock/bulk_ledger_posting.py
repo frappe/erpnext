@@ -7,9 +7,10 @@ from erpnext.stock.doctype.inventory_dimension.inventory_dimension import get_in
 from erpnext.stock.period_balance import is_period_balance_maintained
 from erpnext.stock.period_balance.posting import add_current_dated_entries
 from erpnext.stock.stock_ledger import (
-	STORED_RATE_PRECISION,
+	get_entry_row,
 	get_previous_sle_of_current_voucher,
 	is_manufacture_or_repack_entry,
+	set_posted_values,
 	update_entries_after,
 	validate_future_dimension_balances,
 )
@@ -27,16 +28,6 @@ ROW_FLAGS = (
 	"reserved_qty",
 	"indented_qty",
 	"planned_qty",
-)
-STORED_QTY_FIELDS = ("actual_qty", "incoming_rate", "outgoing_rate")
-VALUED_FIELDS = (
-	"incoming_rate",
-	"outgoing_rate",
-	"valuation_rate",
-	"qty_after_transaction",
-	"stock_value",
-	"stock_value_difference",
-	"stock_queue",
 )
 
 
@@ -105,7 +96,7 @@ def insert_ledger_entries_in_bulk(
 		make_entry_doc(sle, created_at + datetime.timedelta(microseconds=index), allow_negative_stock)
 		for index, sle in enumerate(sl_entries)
 	]
-	valuation = value_entries(sle_docs, allow_negative_stock, bin_state)
+	valuation, rows = value_entries(sle_docs, allow_negative_stock, bin_state)
 
 	insert_entries(sle_docs)
 	for sle_doc in sle_docs:
@@ -113,16 +104,17 @@ def insert_ledger_entries_in_bulk(
 
 	valuation.update_bin()
 	if is_period_balance_maintained():
-		add_current_dated_entries([sle_doc.as_dict() for sle_doc in sle_docs])
+		add_current_dated_entries(rows)
 	validate_future_dimension_balances(sle_docs, defer=defer_dimension_checks)
 
 
-def make_entry_doc(sle, creation, allow_negative_stock):
+def make_entry_doc(sle, creation, allow_negative_stock, via_landed_cost_voucher=False):
 	doc = frappe.get_doc({**sle, "doctype": "Stock Ledger Entry"})
 	doc.flags.ignore_permissions = 1
+	doc.flags.ignore_links = bool(sle.get("is_cancelled"))
 	doc.flags.defer_future_dimension_check = True
 	doc.allow_negative_stock = allow_negative_stock
-	doc.via_landed_cost_voucher = False
+	doc.via_landed_cost_voucher = via_landed_cost_voucher
 	doc.docstatus = 1
 	doc._action = "submit"
 	doc.set("__islocal", True)
@@ -149,26 +141,18 @@ def value_entries(sle_docs, allow_negative_stock, bin_state=None):
 		},
 		allow_negative_stock=allow_negative_stock,
 	)
+	rows = []
 	for sle_doc in sle_docs:
-		row = get_entry_row(sle_doc)
+		row = get_entry_row(sle_doc.as_dict())
 		seed_previous_entry(valuation, row, bin_state)
 		valuation.process_sle(row)
 		if valuation.exceptions:
 			valuation.raise_exceptions()
 
-		sle_doc.update({fieldname: row.get(fieldname) for fieldname in VALUED_FIELDS})
+		set_posted_values(sle_doc, row)
+		rows.append(frappe._dict(row))
 
-	return valuation
-
-
-def get_entry_row(sle_doc):
-	row = frappe._dict(sle_doc.as_dict())
-	for fieldname in STORED_QTY_FIELDS:
-		row[fieldname] = flt(row.get(fieldname), STORED_RATE_PRECISION)
-
-	row.posting_datetime = get_combine_datetime(row.posting_date, row.posting_time)
-	row.timestamp = row.posting_datetime
-	return row
+	return valuation, rows
 
 
 def seed_previous_entry(valuation, row, bin_state=None):

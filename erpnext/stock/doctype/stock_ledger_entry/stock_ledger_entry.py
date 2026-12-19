@@ -306,10 +306,13 @@ class StockLedgerEntry(Document):
 
 		return last_inward_dimensions
 
+	def before_submit(self):
+		self.process_serial_and_batch_bundle()
+
 	def on_submit(self):
 		self.check_stock_frozen_date()
 
-		# Added to handle few test cases where serial_and_batch_bundles are not required
+	def process_serial_and_batch_bundle(self):
 		if frappe.in_test and frappe.flags.ignore_serial_batch_bundle_validation:
 			return
 
@@ -354,8 +357,7 @@ class StockLedgerEntry(Document):
 		if self.has_serial_no != item_detail.has_serial_no:
 			values_to_be_change["has_serial_no"] = item_detail.has_serial_no
 
-		if values_to_be_change:
-			self.db_set(values_to_be_change)
+		self.update(values_to_be_change)
 
 		if not item_detail:
 			frappe.throw(_("Item {0} not found").format(self.item_code))
