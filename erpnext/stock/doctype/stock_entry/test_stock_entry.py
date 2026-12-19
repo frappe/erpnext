@@ -2992,6 +2992,28 @@ class TestStockEntry(ERPNextTestSuite):
 		repack.insert()
 		self.assertRaises(frappe.ValidationError, repack.submit)
 
+	def test_material_receipt_of_customer_provided_item_requires_inspection(self):
+		item_code = make_item(
+			properties={
+				"is_stock_item": 1,
+				"is_purchase_item": 0,
+				"is_customer_provided_item": 1,
+				"customer": "_Test Customer",
+				"inspection_required_before_purchase": 1,
+			}
+		).name
+		se = make_stock_entry(
+			item_code=item_code,
+			target="_Test Warehouse - _TC",
+			qty=1,
+			basic_rate=0,
+			purpose="Material Receipt",
+			do_not_submit=True,
+		)
+
+		self.assertEqual(se.inspection_required, 1)
+		self.assertRaises(QualityInspectionRequiredError, se.submit)
+
 	def test_check_item_quality_inspection_returns_items_for_stock_entry(self):
 		from erpnext.controllers.stock_controller import check_item_quality_inspection
 
