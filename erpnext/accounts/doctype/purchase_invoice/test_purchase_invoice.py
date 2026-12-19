@@ -50,7 +50,7 @@ from erpnext.stock.doctype.serial_and_batch_bundle.test_serial_and_batch_bundle 
 	make_serial_batch_bundle,
 )
 from erpnext.stock.doctype.stock_entry.test_stock_entry import get_qty_after_transaction
-from erpnext.stock.tests.test_utils import StockTestMixin
+from erpnext.stock.tests.test_utils import StockTestMixin, get_ledger_value
 from erpnext.tests.utils import ERPNextTestSuite
 
 
@@ -2562,11 +2562,7 @@ class TestPurchaseInvoice(ERPNextTestSuite, StockTestMixin):
 		# Cost of Item is zero in Purchase Receipt
 		pr = make_purchase_receipt(qty=1, rate=0)
 
-		stock_value_difference = frappe.db.get_value(
-			"Stock Ledger Entry",
-			{"voucher_type": "Purchase Receipt", "voucher_no": pr.name},
-			"stock_value_difference",
-		)
+		stock_value_difference = get_ledger_value({"voucher_type": "Purchase Receipt", "voucher_no": pr.name})
 		self.assertEqual(stock_value_difference, 0)
 
 		pi = create_purchase_invoice_from_receipt(pr.name)
@@ -2576,22 +2572,14 @@ class TestPurchaseInvoice(ERPNextTestSuite, StockTestMixin):
 		pi.save()
 		pi.submit()
 
-		stock_value_difference = frappe.db.get_value(
-			"Stock Ledger Entry",
-			{"voucher_type": "Purchase Receipt", "voucher_no": pr.name},
-			"stock_value_difference",
-		)
+		stock_value_difference = get_ledger_value({"voucher_type": "Purchase Receipt", "voucher_no": pr.name})
 		self.assertEqual(stock_value_difference, 150)
 
 		# Increase the cost of the item
 
 		pr = make_purchase_receipt(qty=1, rate=100)
 
-		stock_value_difference = frappe.db.get_value(
-			"Stock Ledger Entry",
-			{"voucher_type": "Purchase Receipt", "voucher_no": pr.name},
-			"stock_value_difference",
-		)
+		stock_value_difference = get_ledger_value({"voucher_type": "Purchase Receipt", "voucher_no": pr.name})
 		self.assertEqual(stock_value_difference, 100)
 
 		pi = create_purchase_invoice_from_receipt(pr.name)
@@ -2601,22 +2589,14 @@ class TestPurchaseInvoice(ERPNextTestSuite, StockTestMixin):
 		pi.save()
 		pi.submit()
 
-		stock_value_difference = frappe.db.get_value(
-			"Stock Ledger Entry",
-			{"voucher_type": "Purchase Receipt", "voucher_no": pr.name},
-			"stock_value_difference",
-		)
+		stock_value_difference = get_ledger_value({"voucher_type": "Purchase Receipt", "voucher_no": pr.name})
 		self.assertEqual(stock_value_difference, 150)
 
 		# Reduce the cost of the item
 
 		pr = make_purchase_receipt(qty=1, rate=100)
 
-		stock_value_difference = frappe.db.get_value(
-			"Stock Ledger Entry",
-			{"voucher_type": "Purchase Receipt", "voucher_no": pr.name},
-			"stock_value_difference",
-		)
+		stock_value_difference = get_ledger_value({"voucher_type": "Purchase Receipt", "voucher_no": pr.name})
 		self.assertEqual(stock_value_difference, 100)
 
 		pi = create_purchase_invoice_from_receipt(pr.name)
@@ -2626,11 +2606,7 @@ class TestPurchaseInvoice(ERPNextTestSuite, StockTestMixin):
 		pi.save()
 		pi.submit()
 
-		stock_value_difference = frappe.db.get_value(
-			"Stock Ledger Entry",
-			{"voucher_type": "Purchase Receipt", "voucher_no": pr.name},
-			"stock_value_difference",
-		)
+		stock_value_difference = get_ledger_value({"voucher_type": "Purchase Receipt", "voucher_no": pr.name})
 		self.assertEqual(stock_value_difference, 50)
 
 		frappe.db.set_single_value("Buying Settings", "set_landed_cost_based_on_purchase_invoice_rate", 0)
@@ -2639,11 +2615,7 @@ class TestPurchaseInvoice(ERPNextTestSuite, StockTestMixin):
 
 		pr = make_purchase_receipt(qty=1, rate=100)
 
-		stock_value_difference = frappe.db.get_value(
-			"Stock Ledger Entry",
-			{"voucher_type": "Purchase Receipt", "voucher_no": pr.name},
-			"stock_value_difference",
-		)
+		stock_value_difference = get_ledger_value({"voucher_type": "Purchase Receipt", "voucher_no": pr.name})
 		self.assertEqual(stock_value_difference, 100)
 
 		pi = create_purchase_invoice_from_receipt(pr.name)
@@ -2653,11 +2625,7 @@ class TestPurchaseInvoice(ERPNextTestSuite, StockTestMixin):
 		pi.save()
 		pi.submit()
 
-		stock_value_difference = frappe.db.get_value(
-			"Stock Ledger Entry",
-			{"voucher_type": "Purchase Receipt", "voucher_no": pr.name},
-			"stock_value_difference",
-		)
+		stock_value_difference = get_ledger_value({"voucher_type": "Purchase Receipt", "voucher_no": pr.name})
 		self.assertEqual(stock_value_difference, 100)
 
 		frappe.db.set_single_value("Buying Settings", "maintain_same_rate", 1)
@@ -4149,11 +4117,7 @@ class TestPurchaseInvoice(ERPNextTestSuite, StockTestMixin):
 		self.assertEqual(pr.plc_conversion_rate, 1)
 		self.assertEqual(pr.base_grand_total, 6300 * 10)
 
-		stock_value_difference = frappe.db.get_value(
-			"Stock Ledger Entry",
-			{"voucher_type": "Purchase Receipt", "voucher_no": pr.name},
-			"stock_value_difference",
-		)
+		stock_value_difference = get_ledger_value({"voucher_type": "Purchase Receipt", "voucher_no": pr.name})
 		self.assertEqual(stock_value_difference, 6300 * 10)
 
 		make_landed_cost_voucher(
@@ -4171,11 +4135,7 @@ class TestPurchaseInvoice(ERPNextTestSuite, StockTestMixin):
 		pi.save()
 		pi.submit()
 
-		stock_value_difference = frappe.db.get_value(
-			"Stock Ledger Entry",
-			{"voucher_type": "Purchase Receipt", "voucher_no": pr.name},
-			"stock_value_difference",
-		)
+		stock_value_difference = get_ledger_value({"voucher_type": "Purchase Receipt", "voucher_no": pr.name})
 		self.assertEqual(stock_value_difference, 7230 * 10)
 
 		frappe.db.set_single_value("Buying Settings", "set_landed_cost_based_on_purchase_invoice_rate", 0)

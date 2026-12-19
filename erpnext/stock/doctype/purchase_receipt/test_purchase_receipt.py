@@ -6142,16 +6142,17 @@ class TestPurchaseReceipt(ERPNextTestSuite):
 		)
 
 		warehouse_account = get_warehouse_account_map(company)
-		stock_account_value = frappe.db.get_value(
+		gl_entries = frappe.get_all(
 			"GL Entry",
-			{
+			filters={
 				"account": warehouse_account[target_warehouse]["account"],
 				"voucher_type": "Purchase Receipt",
 				"voucher_no": pr.name,
 				"is_cancelled": 0,
 			},
-			fieldname=["credit"],
+			fields=["credit", "debit"],
 		)
+		stock_account_value = flt(sum(row.credit - row.debit for row in gl_entries), 2)
 		stock_diff = frappe.db.get_value(
 			"Stock Ledger Entry",
 			{
@@ -9137,9 +9138,13 @@ class TestPurchaseReceipt(ERPNextTestSuite):
 
 		repost_doc.submit()
 
-		gl_entries = get_gl_entries(se.doctype, se.name)
-		for row in gl_entries:
-			self.assertIn(row.account, ["Stock In Hand - TCP1", account])
+		balances = {}
+		for row in get_gl_entries(se.doctype, se.name):
+			balances[row.account] = flt(balances.get(row.account, 0) + row.debit - row.credit, 2)
+
+		self.assertEqual(
+			balances, {"Stock In Hand - TCP1": 1000, "Stock Adjustment - TCP1": 0, account: -1000}
+		)
 
 	def test_lcv_for_repack_entry(self):
 		from erpnext.stock.doctype.landed_cost_voucher.test_landed_cost_voucher import (
