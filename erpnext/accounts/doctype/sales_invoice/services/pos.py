@@ -167,8 +167,13 @@ class POSService:
 			data.base_amount = flt(data.amount * doc.conversion_rate, doc.precision("base_paid_amount"))
 			paid_amount += data.amount
 			base_paid_amount += data.base_amount
-		doc.paid_amount = paid_amount
-		doc.base_paid_amount = base_paid_amount
+
+		if doc.redeem_loyalty_points and doc.loyalty_amount:
+			base_paid_amount += flt(doc.loyalty_amount)
+			paid_amount += flt(doc.loyalty_amount) / flt(doc.conversion_rate)
+
+		doc.paid_amount = flt(paid_amount, doc.precision("paid_amount"))
+		doc.base_paid_amount = flt(base_paid_amount, doc.precision("base_paid_amount"))
 
 	def set_account_for_mode_of_payment(self) -> None:
 		for payment in self.doc.payments:
