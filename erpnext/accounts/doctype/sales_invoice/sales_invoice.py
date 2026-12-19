@@ -2017,10 +2017,8 @@ class SalesInvoice(SellingController):
 		if cint(frappe.db.get_single_value("Accounts Settings", "post_change_gl_entries")):
 			return None
 
-		return next(
-			(payment for payment in self.payments if payment.account == self.account_for_change_amount),
-			None,
-		)
+		# the same row the POS Closing Entry takes the change off, so each account matches the count
+		return get_change_payment_row(self.payments, self.account_for_change_amount)
 
 	def make_gle_for_change_amount(self, gl_entries):
 		if self.change_amount:
@@ -2539,6 +2537,18 @@ def unlink_inter_company_doc(doctype, name, inter_company_reference):
 
 	remaining_counterpart = frappe.db.get_value(doctype, {ref_field: inter_company_reference, "docstatus": 1})
 	frappe.db.set_value(ref_doc, inter_company_reference, ref_field, remaining_counterpart or "")
+
+
+def get_change_payment_row(rows, change_account):
+	"""Choose the payment row that supplied change for this invoice."""
+	rows = [row for row in rows if flt(row.amount) > 0] or rows
+	change_account_rows = [row for row in rows if row.account == change_account]
+	return (
+		next((row for row in change_account_rows if row.type == "Cash"), None)
+		or next(iter(change_account_rows), None)
+		or next((row for row in rows if row.type == "Cash"), None)
+		or max(rows, key=lambda row: flt(row.amount), default=None)
+	)
 
 
 def get_list_context(context=None):

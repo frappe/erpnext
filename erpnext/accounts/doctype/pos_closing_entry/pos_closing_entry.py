@@ -10,6 +10,7 @@ from erpnext.accounts.doctype.pos_invoice_merge_log.pos_invoice_merge_log import
 	consolidate_pos_invoices,
 	unconsolidate_pos_invoices,
 )
+from erpnext.accounts.doctype.sales_invoice.sales_invoice import get_change_payment_row
 from erpnext.controllers.status_updater import StatusUpdater
 
 
@@ -303,15 +304,3 @@ def make_closing_entry_from_opening(opening_entry):
 	closing_entry.set("taxes", taxes)
 
 	return closing_entry
-
-
-def get_change_payment_row(rows, change_account):
-	"""Choose the payment row that supplied change for this invoice."""
-	rows = [row for row in rows if flt(row.amount) > 0] or rows
-	change_account_rows = [row for row in rows if row.account == change_account]
-	return (
-		next((row for row in change_account_rows if row.type == "Cash"), None)
-		or next(iter(change_account_rows), None)
-		or next((row for row in rows if row.type == "Cash"), None)
-		or max(rows, key=lambda row: flt(row.amount), default=None)
-	)

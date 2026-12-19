@@ -10,7 +10,7 @@ from frappe.query_builder.functions import IfNull
 from frappe.utils import cstr, flt
 from pypika.terms import Bracket, LiteralValue
 
-from erpnext.accounts.doctype.pos_closing_entry.pos_closing_entry import get_change_payment_row
+from erpnext.accounts.doctype.sales_invoice.sales_invoice import get_change_payment_row
 from erpnext.accounts.report.sales_register.sales_register import get_mode_of_payments
 from erpnext.accounts.report.utils import validate_date_range
 
