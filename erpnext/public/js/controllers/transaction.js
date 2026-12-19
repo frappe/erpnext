@@ -288,7 +288,8 @@ erpnext.TransactionController = class TransactionController extends erpnext.taxe
 		}
 
 		if (this.frm.fields_dict["taxes"]) {
-			this["taxes_remove"] = this.calculate_taxes_and_totals;
+			this["taxes_remove"] = this.process_tax_removal;
+			this["taxes_delete"] = this.process_tax_removal;
 		}
 
 		if (this.frm.fields_dict["items"]) {
@@ -1979,6 +1980,14 @@ erpnext.TransactionController = class TransactionController extends erpnext.taxe
 	process_item_removal() {
 		this.frm.trigger("calculate_taxes_and_totals");
 		this.frm.trigger("calculate_net_weight");
+	}
+
+	process_tax_removal() {
+		// the server adds the rows of a selected template to a document without taxes
+		if (!this.frm.doc.taxes?.length && this.frm.doc.taxes_and_charges) {
+			this.frm.set_value("taxes_and_charges", "");
+		}
+		this.calculate_taxes_and_totals();
 	}
 
 	calculate_net_weight() {
