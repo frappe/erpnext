@@ -114,7 +114,7 @@ class ShippingRule(Document):
 			by_value = True
 
 		elif self.calculate_based_on == "Net Weight":
-			value = doc.total_net_weight
+			value = flt(doc.total_net_weight, doc.precision("total_net_weight"))
 			by_value = True
 
 		elif self.calculate_based_on == "Fixed":
@@ -151,11 +151,32 @@ class ShippingRule(Document):
 		return flt(base_net_total, doc.precision("base_net_total"))
 
 	def get_shipping_amount_from_rules(self, value):
-		for condition in self.get("conditions"):
-			if not condition.to_value or (flt(condition.from_value) <= flt(value) <= flt(condition.to_value)):
+		value = flt(value)
+		conditions = self.get("conditions")
+		# rows with a To Value come first, so the row order never changes the charge
+		for condition in conditions:
+			if condition.to_value and flt(condition.from_value) <= value <= flt(condition.to_value):
+				return condition.shipping_amount
+
+		for condition in conditions:
+			if not condition.to_value and (
+				value >= flt(condition.from_value) or value > self.get_band_below(condition)
+			):
 				return condition.shipping_amount
 
 		return 0.0
+
+	def get_band_below(self, open_condition):
+		"""Top of the highest band below a row with no To Value.
+
+		The open row also takes amounts in the gap above that band, so 0-499 and 500+ charge
+		499.50 as 500. With no band below, it starts at its own From Value.
+		"""
+		from_value = flt(open_condition.from_value)
+		tops = [
+			flt(d.to_value) for d in self.get("conditions") if d.to_value and flt(d.to_value) <= from_value
+		]
+		return max(tops) if tops else from_value
 
 	def validate_countries(self, doc):
 		# validate applicable countries
@@ -214,7 +235,7 @@ class ShippingRule(Document):
 
 	def sort_shipping_rule_conditions(self):
 		"""Sort Shipping Rule Conditions based on increasing From Value"""
-		self.shipping_rules_conditions = sorted(self.conditions, key=lambda d: flt(d.from_value))
+		self.conditions = sorted(self.conditions, key=lambda d: flt(d.from_value))
 		for i, d in enumerate(self.conditions):
 			d.idx = i + 1
 
