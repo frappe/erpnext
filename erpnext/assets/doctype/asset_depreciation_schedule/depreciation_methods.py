@@ -87,16 +87,16 @@ class WDVMethod(Document):
 
 	def get_wdv_depr_amount(self):
 		if self.is_fiscal_year_changed():
-			yearly_amount = (
-				flt(self.pending_depreciation_amount) * flt(self.fb_row.rate_of_depreciation) / 100
-			)
-
+			yearly_amount = self.get_yearly_wdv_depr_amount()
 			depreciation_amount = (yearly_amount * self.fb_row.frequency_of_depreciation) / 12
 			self.prev_depreciation_amount = depreciation_amount
 
 			return depreciation_amount
 		else:
 			return self.prev_depreciation_amount
+
+	def get_yearly_wdv_depr_amount(self):
+		return flt(self.yearly_opening_wdv) * flt(self.fb_row.rate_of_depreciation) / 100
 
 	def is_fiscal_year_changed(self):
 		fy_start_date, fy_end_date = self.get_fiscal_year(self.schedule_date)
@@ -112,9 +112,7 @@ class WDVMethod(Document):
 
 	def get_daily_wdv_depr_amount(self):
 		if self.is_fiscal_year_changed():
-			self.yearly_wdv_depr_amount = (
-				self.pending_depreciation_amount * self.fb_row.rate_of_depreciation / 100
-			)
+			self.yearly_wdv_depr_amount = self.get_yearly_wdv_depr_amount()
 
 		total_days_in_current_depr_year = self.get_total_days_in_current_depr_year()
 		return self.yearly_wdv_depr_amount / total_days_in_current_depr_year
