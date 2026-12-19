@@ -609,3 +609,4 @@ erpnext.patches.v17_0.clear_standard_print_format_in_payment_requests
 erpnext.patches.v17_0.set_payment_order_status
 erpnext.patches.v17_0.drop_to_rename_index_from_ledgers
 erpnext.patches.v17_0.enqueue_bin_state_fill
+erpnext.patches.v17_0.set_bin_lock_wait_in_web_request
