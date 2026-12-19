@@ -525,6 +525,29 @@ class TestPricingRule(ERPNextTestSuite):
 		self.assertEqual(item.discount_amount, 110)
 		self.assertEqual(item.rate, 990)
 
+	def test_validate_applied_rule_only_checks_the_row(self):
+		frappe.delete_doc_if_exists("Pricing Rule", "_Test Pricing Rule")
+		pricing_rule = make_pricing_rule(
+			selling=1, margin_type="Percentage", margin_rate_or_amount=10, discount_percentage=5
+		)
+		pricing_rule.validate_applied_rule = 1
+		pricing_rule.save()
+
+		si = make_invoice_with_rate(1000)
+		self.assertEqual(si.items[0].rate, 1000)
+		self.assertFalse(si.items[0].margin_rate_or_amount)
+		self.assertTrue(has_unapplied_rule_warning())
+
+		pricing_rule.update(
+			{"rate_or_discount": "Rate", "rate": 700, "discount_percentage": 0, "margin_type": None}
+		)
+		pricing_rule.save()
+		make_invoice_with_rate(1000)
+		self.assertTrue(has_unapplied_rule_warning())
+
+		make_invoice_with_rate(600)
+		self.assertFalse(has_unapplied_rule_warning())
+
 	def test_typed_rate_stays_when_no_pricing_rule_is_applied(self):
 		# A coupon based rule without its coupon is considered but not applied: the row holds "[]".
 		frappe.delete_doc_if_exists("Pricing Rule", "_Test Pricing Rule")
@@ -2610,6 +2633,20 @@ class TestPricingRule(ERPNextTestSuite):
 					item, sales_partner=partner, utm_campaign="_Test Campaign"
 				)
 				self.assertEqual(si.items[0].rate, rate)
+
+
+def make_invoice_with_rate(rate):
+	si = create_sales_invoice(do_not_save=True)
+	si.items[0].price_list_rate = 1000
+	si.items[0].rate = rate
+	si.payment_schedule = []
+	frappe.clear_messages()
+	si.insert(ignore_permissions=True)
+	return si
+
+
+def has_unapplied_rule_warning():
+	return any("user has not applied the rule" in log["message"] for log in frappe.get_message_log())
 
 
 def make_pricing_rule(**args):
