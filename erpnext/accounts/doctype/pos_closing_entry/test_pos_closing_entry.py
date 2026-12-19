@@ -485,6 +485,7 @@ class TestPOSClosingEntry(unittest.TestCase):
 		make_paid_pos_invoice([("Cash", 90)])
 
 		closing_entry = make_closing_entry_from_opening(opening_entry)
+		extend_period_end(closing_entry)
 		late_sale = make_paid_pos_invoice([("Cash", 90)])
 		self.assertRaises(frappe.ValidationError, closing_entry.submit)
 
@@ -541,6 +542,7 @@ class TestPOSClosingEntry(unittest.TestCase):
 		opening_entry = create_opening_entry(pos_profile, test_user.name)
 		make_paid_pos_invoice([("Cash", 90)])
 		closing_entry = make_closing_entry_from_opening(opening_entry)
+		extend_period_end(closing_entry)
 
 		consolidate = "erpnext.accounts.doctype.pos_closing_entry.pos_closing_entry.consolidate_pos_invoices"
 		with patch(consolidate):
@@ -671,6 +673,7 @@ class TestPOSClosingEntry(unittest.TestCase):
 		test_user, pos_profile = init_user_and_profile()
 		opening_entry = create_opening_entry(pos_profile, test_user.name)
 		closing_entry = make_closing_entry_from_opening(opening_entry)
+		extend_period_end(closing_entry)
 		late_sales = [make_paid_pos_invoice([("Cash", 90)]).name for _ in range(11)]
 
 		with self.assertRaises(frappe.ValidationError) as context:
@@ -679,6 +682,21 @@ class TestPOSClosingEntry(unittest.TestCase):
 		message = str(context.exception)
 		self.assertIn("and 1 more", message)
 		self.assertEqual(sum(name in message for name in late_sales), 10)
+
+	def test_closing_ignores_invoices_after_period_end(self):
+		test_user, pos_profile = init_user_and_profile()
+		opening_entry = create_opening_entry(pos_profile, test_user.name)
+		make_paid_pos_invoice([("Cash", 90)])
+		closing_entry = make_closing_entry_from_opening(opening_entry)
+		late_sale = make_paid_pos_invoice([("Cash", 90)])
+
+		closing_entry.submit()
+		late_sale.reload()
+		self.assertFalse(late_sale.consolidated_invoice)
+
+
+def extend_period_end(closing_entry):
+	closing_entry.period_end_date = frappe.utils.add_to_date(frappe.utils.now_datetime(), hours=1)
 
 
 MERGE_LOG_CLASS = "erpnext.accounts.doctype.pos_invoice_merge_log.pos_invoice_merge_log.POSInvoiceMergeLog"
