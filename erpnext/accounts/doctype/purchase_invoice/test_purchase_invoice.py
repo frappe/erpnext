@@ -1448,25 +1448,32 @@ class TestPurchaseInvoice(ERPNextTestSuite, StockTestMixin):
 		"Accounts Settings", {"allow_multi_currency_invoices_against_single_party_account": 1}
 	)
 	def test_is_paid_default_paid_amount_is_in_invoice_currency(self):
+		# qty -1 is a standalone debit note, refunded in cash
 		for currency, conversion_rate in (("INR", 1), ("USD", 83)):
-			pi = make_purchase_invoice(
-				currency=currency, conversion_rate=conversion_rate, qty=1, rate=100, do_not_save=True
-			)
-			pi.credit_to = "Creditors - _TC"
-			pi.disable_rounded_total = 1
-			pi.is_paid = 1
-			pi.mode_of_payment = "Cash"
-			pi.cash_bank_account = "Cash - _TC"
-			pi.insert()
+			for qty in (1, -1):
+				pi = make_purchase_invoice(
+					currency=currency,
+					conversion_rate=conversion_rate,
+					qty=qty,
+					rate=100,
+					is_return=qty < 0,
+					do_not_save=True,
+				)
+				pi.credit_to = "Creditors - _TC"
+				pi.disable_rounded_total = 1
+				pi.is_paid = 1
+				pi.mode_of_payment = "Cash"
+				pi.cash_bank_account = "Cash - _TC"
+				pi.insert()
 
-			self.assertEqual(pi.paid_amount, 100)
-			self.assertEqual(pi.base_paid_amount, 100 * conversion_rate)
-			self.assertEqual(pi.outstanding_amount, 0)
+				self.assertEqual(pi.paid_amount, 100 * qty)
+				self.assertEqual(pi.base_paid_amount, 100 * qty * conversion_rate)
+				self.assertEqual(pi.outstanding_amount, 0)
 
-			pi.submit()
-			pi.reload()
-			self.assertEqual(pi.outstanding_amount, 0)
-			self.assertEqual(pi.status, "Paid")
+				pi.submit()
+				pi.reload()
+				self.assertEqual(pi.outstanding_amount, 0)
+				self.assertEqual(pi.status, "Paid" if qty > 0 else "Return")
 
 	def test_purchase_invoice_for_is_paid_and_update_stock_gl_entry_with_perpetual_inventory(self):
 		pi = make_purchase_invoice(
