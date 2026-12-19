@@ -9,7 +9,6 @@ from frappe.utils import flt
 
 from erpnext.accounts.party import (
 	get_party_account_currency,
-	get_party_gle_currency,
 	validate_party_frozen_disabled,
 )
 from erpnext.accounts.utils import get_account_currency
@@ -167,7 +166,17 @@ class PartyValidator:
 			return
 
 		party_type, party = self.get_party()
-		party_gle_currency = get_party_gle_currency(party_type, party, self.doc.company)
+		# Any posting counts, including one on a separate advance account, like an invoice posted there before.
+		has_party_gle = frappe.db.exists(
+			"GL Entry",
+			{
+				"company": self.doc.company,
+				"party_type": party_type,
+				"party": party,
+				"docstatus": 1,
+				"is_cancelled": 0,
+			},
+		)
 		party_account = (
 			self.doc.get("debit_to") if self.doc.doctype == "Sales Invoice" else self.doc.get("credit_to")
 		)
@@ -176,11 +185,7 @@ class PartyValidator:
 			"Accounts Settings", "allow_multi_currency_invoices_against_single_party_account"
 		)
 
-		if (
-			not party_gle_currency
-			and party_account_currency != self.doc.currency
-			and not allow_multi_currency
-		):
+		if not has_party_gle and party_account_currency != self.doc.currency and not allow_multi_currency:
 			frappe.throw(
 				_("Party Account {0} currency ({1}) and document currency ({2}) should be same").format(
 					frappe.bold(party_account), party_account_currency, self.doc.currency
