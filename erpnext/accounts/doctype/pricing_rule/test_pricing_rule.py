@@ -2318,6 +2318,90 @@ class TestPricingRule(ERPNextTestSuite):
 		self.assertEqual(si.additional_discount_percentage, 10)
 		self.assertEqual(si.grand_total, 450)
 
+	def make_transaction_rules(self, *rules, **common):
+		return [
+			make_pricing_rule(
+				title=f"_Test Transaction Rule {i}",
+				selling=1,
+				apply_on="Transaction",
+				price_or_product_discount="Price",
+				has_priority=1,
+				**common,
+				**rule,
+			).name
+			for i, rule in enumerate(rules)
+		]
+
+	def get_transaction_rules_applied(self, si):
+		return sorted(d.pricing_rule for d in si.pricing_rules if d.rule_applied)
+
+	def test_transaction_rule_with_highest_priority_is_applied(self):
+		# the result must not depend on which rule was created last
+		for rules in (
+			({"discount_percentage": 10, "priority": 2}, {"discount_percentage": 20, "priority": 1}),
+			({"discount_percentage": 20, "priority": 1}, {"discount_percentage": 10, "priority": 2}),
+		):
+			names = self.make_transaction_rules(*rules)
+			high_priority_rule = names[0] if rules[0]["priority"] == 2 else names[1]
+
+			si = create_sales_invoice(qty=10, rate=100, do_not_submit=True)
+			self.assertEqual(si.additional_discount_percentage, 10)
+			self.assertEqual(si.grand_total, 900)
+			self.assertEqual(self.get_transaction_rules_applied(si), [high_priority_rule])
+
+			si.delete()
+			for name in names:
+				frappe.delete_doc("Pricing Rule", name)
+
+	def test_transaction_rules_with_same_priority_raise_conflict(self):
+		from erpnext.accounts.doctype.pricing_rule.utils import MultiplePricingRuleConflict
+
+		self.make_transaction_rules({"discount_percentage": 10}, {"discount_percentage": 20}, priority=1)
+		self.assertRaises(
+			MultiplePricingRuleConflict, create_sales_invoice, qty=10, rate=100, do_not_submit=True
+		)
+
+	def test_multiple_transaction_rules_are_added(self):
+		names = self.make_transaction_rules(
+			{"discount_percentage": 10, "priority": 2},
+			{"discount_percentage": 20, "priority": 1},
+			apply_multiple_pricing_rules=1,
+		)
+
+		si = create_sales_invoice(qty=10, rate=100, do_not_submit=True)
+		self.assertEqual(si.additional_discount_percentage, 30)
+		self.assertEqual(si.grand_total, 700)
+		self.assertEqual(self.get_transaction_rules_applied(si), sorted(names))
+
+	def test_multiple_transaction_rules_on_discounted_rate(self):
+		self.make_transaction_rules(
+			{"discount_percentage": 10, "priority": 2},
+			{"discount_percentage": 20, "priority": 3},
+			apply_multiple_pricing_rules=1,
+			apply_discount_on_rate=1,
+		)
+
+		si = create_sales_invoice(qty=10, rate=100, do_not_submit=True)
+		self.assertEqual(si.additional_discount_percentage, 28)
+		self.assertEqual(si.grand_total, 720)
+
+	def test_multiple_transaction_rules_with_percentage_and_amount(self):
+		self.make_transaction_rules(
+			{"discount_percentage": 10, "priority": 1},
+			{"rate_or_discount": "Discount Amount", "discount_amount": 50, "priority": 2},
+			apply_multiple_pricing_rules=1,
+		)
+
+		si = create_sales_invoice(qty=10, rate=100, do_not_submit=True)
+		self.assertEqual(si.additional_discount_percentage, 0)
+		self.assertEqual(si.discount_amount, 150)
+		self.assertEqual(si.grand_total, 850)
+
+		# saving again keeps the same discount
+		si.save()
+		self.assertEqual(si.discount_amount, 150)
+		self.assertEqual(si.grand_total, 850)
+
 	def test_free_qty_with_apply_recursion_over(self):
 		item = make_item("PR Recursion Item", {"is_stock_item": 0}).name
 		make_item_pricing_rule(
