@@ -267,11 +267,11 @@ def fold_corrections(entries):
 	return entries
 
 
-def get_effective_entries(filters, limit=None):
+def get_effective_entries(filters, limit=None, fields=()):
 	entries = frappe.get_all(
 		"Stock Ledger Entry",
 		filters={**filters, "correction_of": ("is", "not set")},
-		fields=["name", *CORRECTED_FIELDS, *RATE_FIELDS],
+		fields=["name", *CORRECTED_FIELDS, *RATE_FIELDS, *fields],
 		limit=limit,
 	)
 	return fold_corrections(entries)
@@ -400,7 +400,16 @@ class LedgerReplay:
 			self.move_average(entry, previous_qty)
 
 	def is_legacy_entry(self, entry):
-		return bool((entry.serial_no or entry.batch_no) and not self.skip_serial_batch_valuation)
+		if self.skip_serial_batch_valuation:
+			return False
+
+		if entry.serial_no:
+			return True
+
+		return bool(
+			entry.batch_no
+			and frappe.db.get_value("Batch", entry.batch_no, "use_batchwise_valuation", cache=True)
+		)
 
 	def move_bundle(self, entry):
 		if entry.serial_and_batch_bundle in self.bundle_queues:

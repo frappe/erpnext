@@ -420,11 +420,19 @@ def post_ledger_entry(sle, allow_negative_stock, via_landed_cost_voucher, bin_st
 
 	entries = value_current_entry(args, allow_negative_stock, via_landed_cost_voucher, cancelled)
 	set_posted_values(sle_doc, entries.args.entry if entries else None)
+	if cancelled:
+		drop_cancelled_bundle(sle_doc)
 	insert_entry(sle_doc)
 	args.update({field: sle_doc.get(field) for field in POSTED_FIELDS})
 	repost_current_voucher(args, entries, allow_negative_stock, via_landed_cost_voucher)
 	update_qty_from_sle(bin_name, args)
 	return sle_doc
+
+
+def drop_cancelled_bundle(sle_doc):
+	bundle = sle_doc.serial_and_batch_bundle
+	if bundle and frappe.db.get_value("Serial and Batch Bundle", bundle, "docstatus") == 2:
+		sle_doc.serial_and_batch_bundle = None
 
 
 def get_posting_args(sle_doc, sle):
