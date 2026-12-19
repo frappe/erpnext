@@ -1317,6 +1317,7 @@ class TestSalesInvoice(ERPNextTestSuite):
 		"Accounts Settings",
 		{"add_taxes_from_item_tax_template": 0, "add_taxes_from_taxes_and_charges_template": 0},
 	)
+	@ERPNextTestSuite.change_settings("Selling Settings", {"enable_discount_accounting": 0})
 	def test_rounded_total_with_cash_discount(self):
 		si = frappe.copy_doc(self.globalTestRecords["Sales Invoice"][2])
 
@@ -1332,12 +1333,19 @@ class TestSalesInvoice(ERPNextTestSuite):
 		si.set("taxes", [])
 		si.apply_discount_on = "Grand Total"
 		si.is_cash_or_non_trade_discount = 1
+		si.additional_discount_account = "_Test Account Discount - _TC"
 		si.discount_amount = 1
 		si.insert()
 
 		self.assertEqual(si.grand_total, 14959.66)
 		self.assertEqual(si.rounded_total, 14960)
 		self.assertEqual(si.rounding_adjustment, 0.34)
+
+		# moving the discount to Net Total must clear the hidden cash discount flag
+		si.apply_discount_on = "Net Total"
+		si.save()
+		self.assertEqual(si.is_cash_or_non_trade_discount, 0)
+		si.submit()
 
 	def test_payment(self):
 		w = self.make()
