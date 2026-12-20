@@ -301,6 +301,9 @@ class POSInvoiceMergeLog(Document):
 				if doc.is_return:
 					reversed_row = reversed_rows.get(item.pos_invoice_item) or frappe._dict()
 					si_item.sales_invoice_item = reversed_row.get("name")
+					# reverse only what the sale posted to the Sales Order
+					si_item.sales_order = reversed_row.get("sales_order")
+					si_item.so_detail = reversed_row.get("so_detail")
 					# quote the rate of the row being reversed: rounding an invoice-level discount
 					# can leave a return's net rate a minor unit above the sale's, and
 					# validate_returned_items refuses a return priced above its original
@@ -563,7 +566,13 @@ def get_reversed_rows(return_against):
 	rows = (
 		frappe.qb.from_(sales_invoice)
 		.from_(sales_invoice_item)
-		.select(sales_invoice_item.name, sales_invoice_item.rate, sales_invoice_item.pos_invoice_item)
+		.select(
+			sales_invoice_item.name,
+			sales_invoice_item.rate,
+			sales_invoice_item.pos_invoice_item,
+			sales_invoice_item.sales_order,
+			sales_invoice_item.so_detail,
+		)
 		.where(
 			(sales_invoice.name == sales_invoice_item.parent)
 			& (sales_invoice.is_return == 0)
