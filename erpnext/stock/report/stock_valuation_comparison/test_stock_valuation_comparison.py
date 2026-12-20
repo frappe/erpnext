@@ -246,13 +246,13 @@ class TestStockValuationComparison(ERPNextTestSuite):
 		# the replay works the reconciled balance out itself, so a wrong one is still caught
 		count_in = frappe.db.get_value(
 			"Stock Ledger Entry",
-			{"voucher_no": reconciliation.name, "actual_qty": (">", 0), "is_cancelled": 0},
+			{"voucher_no": reconciliation.name, "stock_value_difference": (">", 0), "is_cancelled": 0},
 			"name",
 		)
 		frappe.db.set_value(
 			"Stock Ledger Entry",
 			count_in,
-			{"stock_value": 999, "valuation_rate": 333, "stock_value_difference": 999},
+			{"valuation_rate": 333, "stock_value_difference": 999},
 			update_modified=False,
 		)
 		self.assertEqual(self.run_report(item, show=SHOW_FIRST_DIFFERENCE)[0].stock_ledger_entry, count_in)
