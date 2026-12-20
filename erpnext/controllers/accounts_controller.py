@@ -535,12 +535,16 @@ class AccountsController(TransactionBase):
 				title=_("Immutable Ledger Enabled"),
 			)
 
+		delete_ledger_entries = frappe.get_single_value("Accounts Settings", "delete_linked_ledger_entries")
+		if not delete_ledger_entries:
+			self.validate_no_ledger_entries()
+
 		self._remove_references_in_repost_doctypes()
 		self._remove_references_in_unreconcile()
 		self.remove_serial_and_batch_bundle()
 
 		# delete sl and gl entries on deletion of transaction
-		if frappe.get_single_value("Accounts Settings", "delete_linked_ledger_entries"):
+		if delete_ledger_entries:
 			# delete linked exchange gain/loss journal
 			delete_exchange_gain_loss_journal(self)
 
@@ -564,6 +568,21 @@ class AccountsController(TransactionBase):
 			).run()
 
 			self._remove_advance_payment_ledger_entries()
+
+	def validate_no_ledger_entries(self):
+		filters = {"voucher_type": self.doctype, "voucher_no": self.name}
+		if not any(frappe.db.exists(ledger, filters) for ledger in ("Stock Ledger Entry", "GL Entry")):
+			return
+
+		frappe.throw(
+			_(
+				"Cannot delete {0} {1} because it is linked to ledger entries. To delete it, enable 'Delete Accounting and Stock Ledger entries on deletion of transaction' in {2}."
+			).format(
+				_(self.doctype),
+				frappe.bold(self.name),
+				get_link_to_form("Accounts Settings", "Accounts Settings", _("Accounts Settings")),
+			)
+		)
 
 	def remove_serial_and_batch_bundle(self):
 		bundles = frappe.get_all(
