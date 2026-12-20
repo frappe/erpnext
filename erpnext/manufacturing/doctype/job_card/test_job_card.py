@@ -190,30 +190,27 @@ class TestJobCard(ERPNextTestSuite):
 				}
 			).submit()
 
-		def submit_with_time_log(inspection):
-			job_card.reload()
-			job_card.quality_inspection = inspection
-			job_card.append(
-				"time_logs",
-				{
-					"from_time": "2024-01-01 08:00:00",
-					"to_time": "2024-01-01 09:00:00",
-					"time_in_mins": 60,
-					"completed_qty": 1,
-				},
-			)
-			job_card.submit()
-
 		production_item_inspection = make_inspection(job_card.production_item)
 		self.assertFalse(frappe.db.get_value("Job Card", job_card.name, "quality_inspection"))
-		self.assertRaises(frappe.ValidationError, submit_with_time_log, production_item_inspection.name)
+		job_card.quality_inspection = production_item_inspection.name
+		self.assertRaises(frappe.ValidationError, job_card.validate_inspection)
 
 		inspection = make_inspection(job_card.finished_good)
 		self.assertEqual(
 			frappe.db.get_value("Job Card", job_card.name, "quality_inspection"), inspection.name
 		)
 
-		submit_with_time_log(inspection.name)
+		job_card.reload()
+		job_card.append(
+			"time_logs",
+			{
+				"from_time": "2024-01-01 08:00:00",
+				"to_time": "2024-01-01 09:00:00",
+				"time_in_mins": 60,
+				"completed_qty": 1,
+			},
+		)
+		job_card.submit()
 		self.assertEqual(job_card.docstatus, 1)
 
 	def test_set_operation_id(self):
