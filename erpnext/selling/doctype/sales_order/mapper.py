@@ -46,7 +46,7 @@ def get_requested_item_qty(sales_order: str) -> dict:
 	so = frappe.get_doc("Sales Order", sales_order)
 
 	for item in so.items:
-		if is_product_bundle(item.item_code):
+		if item.is_product_bundle:
 			for packed_item in so.get("packed_items"):
 				if (
 					packed_item.parent_item == item.item_code
@@ -145,7 +145,7 @@ def make_material_request(source_name: str, target_doc: str | dict | Document | 
 					"delivery_date": "schedule_date",
 					"bom_no": "bom_no",
 				},
-				"condition": lambda item: not is_product_bundle(item.item_code)
+				"condition": lambda item: not item.is_product_bundle
 				and not item.closed
 				and get_remaining_qty(item) > 0,
 				"postprocess": update_item,
