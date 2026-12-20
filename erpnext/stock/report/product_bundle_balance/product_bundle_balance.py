@@ -8,10 +8,11 @@ from decimal import Decimal
 import frappe
 from frappe import _
 from frappe.query_builder.functions import IfNull, Max
-from frappe.utils import flt
+from frappe.utils import add_days, flt, nowdate
 
 from erpnext.stock.doctype.packed_item.packed_item import get_component_conversion_factor
 from erpnext.stock.doctype.warehouse.warehouse import apply_warehouse_filter
+from erpnext.stock.ledger_running import get_openings
 from erpnext.stock.report.stock_ledger.stock_ledger import get_item_group_condition
 
 
@@ -229,32 +230,18 @@ def get_stock_ledger_entries(filters, items):
 	if not items:
 		return []
 
-	max_posting_datetime_query = get_item_wise_max_posting_datetime(filters, items)
-
-	sle = frappe.qb.DocType("Stock Ledger Entry")
-	query = (
-		frappe.qb.from_(sle)
-		.join(max_posting_datetime_query)
-		.on(
-			(sle.item_code == max_posting_datetime_query.item_code)
-			& (sle.warehouse == max_posting_datetime_query.warehouse)
-			& (sle.posting_datetime == max_posting_datetime_query.posting_datetime)
+	keys = get_item_wise_max_posting_datetime(filters, items).run(as_dict=True)
+	date = add_days(filters.get("date") or nowdate(), 1)
+	openings = get_openings([(row.item_code, row.warehouse) for row in keys], date)
+	return [
+		frappe._dict(
+			item_code=row.item_code,
+			warehouse=row.warehouse,
+			company=frappe.get_cached_value("Warehouse", row.warehouse, "company"),
+			qty_after_transaction=openings[(row.item_code, row.warehouse)].qty,
 		)
-		.select(sle.item_code, sle.warehouse, sle.qty_after_transaction, sle.company)
-		.where(sle.is_cancelled == 0)
-		.orderby(sle.creation)
-	)
-
-	if filters.get("warehouse"):
-		query = apply_warehouse_filter(query, sle, filters)
-
-	if filters.get("company"):
-		query = query.where(sle.company == filters.get("company"))
-
-	if filters.get("date"):
-		query = query.where(sle.posting_date <= filters.get("date"))
-
-	return query.run(as_dict=True)
+		for row in keys
+	]
 
 
 def get_item_wise_max_posting_datetime(filters, items):

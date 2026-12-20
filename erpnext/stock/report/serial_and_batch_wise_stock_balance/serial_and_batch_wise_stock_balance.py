@@ -8,6 +8,7 @@ from frappe.utils import flt, getdate
 from erpnext.accounts.report.utils import validate_date_range
 from erpnext.stock.doctype.serial_no.serial_no import get_serial_nos
 from erpnext.stock.doctype.stock_closing_entry.stock_closing_entry import StockClosing
+from erpnext.stock.ledger_running import get_effective_term
 from erpnext.stock.report.stock_balance.stock_balance import (
 	StockBalanceFilter,
 	StockBalanceReport,
@@ -107,10 +108,10 @@ class SerialAndBatchWiseStockBalanceReport(StockBalanceReport):
 				sle.is_adjustment_entry,
 				Coalesce(bundle_entry.batch_no, sle.batch_no).as_("batch_no"),
 				Coalesce(bundle_entry.serial_no, sle.serial_no).as_("serial_no"),
-				Coalesce(bundle_entry.qty, sle.actual_qty).as_("actual_qty"),
-				Coalesce(bundle_entry.stock_value_difference, sle.stock_value_difference).as_(
-					"stock_value_difference"
-				),
+				Coalesce(bundle_entry.qty, get_effective_term(sle, "actual_qty")).as_("actual_qty"),
+				Coalesce(
+					bundle_entry.stock_value_difference, get_effective_term(sle, "stock_value_difference")
+				).as_("stock_value_difference"),
 				item_table.item_group,
 				item_table.stock_uom,
 				item_table.item_name,
@@ -118,6 +119,7 @@ class SerialAndBatchWiseStockBalanceReport(StockBalanceReport):
 			.where(
 				(sle.docstatus < 2)
 				& (sle.is_cancelled == 0)
+				& sle.correction_of.isnull()
 				& ((item_table.has_batch_no == 1) | (item_table.has_serial_no == 1))
 			)
 		)

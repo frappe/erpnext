@@ -336,6 +336,16 @@ def is_counted_entry(entry, valuation_method, skip_serial_batch_valuation, has_d
 	return not (entry.batch_no or entry.has_batch_no or has_dimensions)
 
 
+def is_count_without_qty_change(entry):
+	"""A Stock Reconciliation entry posted before entries carried their qty change, whose counted qty
+	sets the balance. The reset of an Adjustment Entry moves stock, it does not set a balance."""
+	return (
+		entry.voucher_type == "Stock Reconciliation"
+		and not entry.get("is_adjustment_entry")
+		and not flt(entry.actual_qty)
+	)
+
+
 class LedgerReplay:
 	def __init__(self, item_code, warehouse, opening=None, valuation_method=None, company=None):
 		self.company = company or frappe.get_cached_value("Warehouse", warehouse, "company")

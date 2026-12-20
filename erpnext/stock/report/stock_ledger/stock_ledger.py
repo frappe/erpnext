@@ -16,6 +16,17 @@ from pypika.analytics import RowNumber
 from erpnext.accounts.report.utils import validate_date_range
 from erpnext.stock.doctype.inventory_dimension.inventory_dimension import get_inventory_dimensions
 from erpnext.stock.doctype.warehouse.warehouse import apply_warehouse_filter
+from erpnext.stock.ledger_balance import (
+	get_balance,
+	get_entry_fields,
+	get_held_value,
+	get_point,
+	get_point_after,
+)
+from erpnext.stock.ledger_running import (
+	get_ledger_entries_with_running_values,
+	set_running_values_of_part,
+)
 from erpnext.stock.report.utils import prepare_serial_batch_report
 from erpnext.stock.utils import (
 	is_reposting_item_valuation_in_progress,
@@ -182,25 +193,8 @@ def set_reconciliation_in_out_qty(sle, prev_sle):
 
 
 def get_qty_before_entry(entry):
-	sle = frappe.qb.DocType("Stock Ledger Entry")
-	result = (
-		frappe.qb.from_(sle)
-		.select(sle.qty_after_transaction)
-		.where(
-			(sle.item_code == entry.item_code)
-			& (sle.warehouse == entry.warehouse)
-			& (sle.is_cancelled == 0)
-			& (
-				(sle.posting_datetime < entry.date)
-				| ((sle.posting_datetime == entry.date) & (sle.creation < entry.creation))
-			)
-		)
-		.orderby(sle.posting_datetime, order=Order.desc)
-		.orderby(sle.creation, order=Order.desc)
-		.limit(1)
-	).run()
-
-	return result[0][0] if result else 0
+	point = get_point(entry.date, entry.creation, entry.stock_ledger_entry)
+	return get_balance(entry.item_code, entry.warehouse, point, from_ledger=True).qty
 
 
 def get_opening_conversion_factor(filters, item_details):
@@ -496,37 +490,28 @@ def get_stock_ledger_entries(filters, items):
 	query = (
 		frappe.qb.from_(sle)
 		.select(
-			sle.item_code,
+			*get_entry_fields(sle),
 			sle.posting_datetime.as_("date"),
-			sle.warehouse,
-			sle.posting_date,
-			sle.posting_time,
-			sle.actual_qty,
-			sle.incoming_rate,
-			sle.valuation_rate,
-			sle.company,
-			sle.voucher_type,
-			sle.qty_after_transaction,
-			sle.stock_value_difference,
-			sle.serial_and_batch_bundle,
-			sle.voucher_no,
-			sle.stock_value,
-			sle.batch_no,
-			sle.serial_no,
 			sle.project,
-			sle.creation,
 			sle.name.as_("stock_ledger_entry"),
 		)
-		.where((sle.docstatus < 2) & (sle.is_cancelled == 0) & (sle.posting_datetime[from_date:to_date]))
+		.where(
+			(sle.docstatus < 2)
+			& (sle.is_cancelled == 0)
+			& sle.correction_of.isnull()
+			& (sle.posting_datetime[from_date:to_date])
+		)
 		.orderby(sle.posting_datetime)
 		.orderby(sle.creation)
+		.orderby(sle.name)
 	)
 
 	inventory_dimension_fields = get_inventory_dimension_fields()
+	is_part = False
 	if inventory_dimension_fields:
 		for fieldname in inventory_dimension_fields:
-			query = query.select(fieldname)
 			if values := filters.get(fieldname):
+				is_part = True
 				query = query.where(sle[fieldname].isin([values] if isinstance(values, str) else values))
 
 	if items:
@@ -534,9 +519,11 @@ def get_stock_ledger_entries(filters, items):
 
 	for field in ["voucher_no", "project", "company"]:
 		if filters.get(field) and field not in inventory_dimension_fields:
+			is_part = is_part or field != "company"
 			query = query.where(sle[field] == filters.get(field))
 
 	if filters.get("batch_no"):
+		is_part = True
 		bundles = get_serial_and_batch_bundles(filters)
 
 		if bundles:
@@ -548,7 +535,11 @@ def get_stock_ledger_entries(filters, items):
 
 	query = apply_warehouse_filter(query, sle, filters)
 
-	return query.run(as_dict=True)
+	entries = query.run(as_dict=True)
+	if is_part:
+		return set_running_values_of_part(entries, from_date, to_date)
+
+	return get_ledger_entries_with_running_values(entries, from_date)
 
 
 def get_serial_and_batch_bundles(filters):
@@ -788,8 +779,11 @@ def get_opening_balance(filters, columns, sl_entries, inv_dimension_wise_value=N
 	subq = (
 		frappe.qb.from_(sle_doctype)
 		.select(
-			sle_doctype.qty_after_transaction,
-			sle_doctype.stock_value,
+			sle_doctype.name,
+			sle_doctype.item_code,
+			sle_doctype.warehouse,
+			sle_doctype.posting_datetime,
+			sle_doctype.creation,
 			RowNumber()
 			.over(sle_doctype.item_code, sle_doctype.warehouse)
 			.orderby(sle_doctype.posting_datetime, sle_doctype.creation, sle_doctype.name, order=Order.desc)
@@ -797,6 +791,7 @@ def get_opening_balance(filters, columns, sl_entries, inv_dimension_wise_value=N
 		)
 		.where(sle_doctype.docstatus < 2)
 		.where(sle_doctype.is_cancelled == 0)
+		.where(sle_doctype.correction_of.isnull())
 		.where(sle_doctype.item_code.isin(item_codes))
 		.where(sle_doctype.warehouse.isin(warehouses))
 		.where(sle_cond)
@@ -812,19 +807,19 @@ def get_opening_balance(filters, columns, sl_entries, inv_dimension_wise_value=N
 			if filters.get(fieldname):
 				subq = subq.where(sle_doctype[fieldname].isin(filters.get(fieldname)))
 
-	query = (
+	last_entries = (
 		frappe.qb.from_(subq)
-		.select(
-			IfNull(Sum(subq.qty_after_transaction), 0.0).as_("total_qty"),
-			IfNull(Sum(subq.stock_value), 0.0).as_("total_stock_value"),
-		)
+		.select(subq.name, subq.item_code, subq.warehouse, subq.posting_datetime, subq.creation)
 		.where(subq.rn == 1)
+		.run(as_dict=True)
 	)
+	balances = [
+		get_balance(entry.item_code, entry.warehouse, get_point_after(entry), from_ledger=True)
+		for entry in last_entries
+	]
 
-	res = query.run(as_dict=True)
-
-	total_qty = flt(res[0].total_qty) if res else 0.0
-	total_stock_value = flt(res[0].total_stock_value) if res else 0.0
+	total_qty = sum(flt(balance.qty) for balance in balances)
+	total_stock_value = sum(get_held_value(balance) for balance in balances)
 	valuation_rate = flt(total_stock_value / total_qty) if total_qty else 0.0
 
 	return {

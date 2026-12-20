@@ -145,9 +145,17 @@ def get_stock_ledger_preview(doc, filters):
 
 
 def get_sl_entries_for_preview(doctype, docname, fields):
+	from erpnext.stock.ledger_balance import get_entry_fieldnames
+	from erpnext.stock.ledger_running import group_by_item_warehouse, set_window_running_values
+
 	sl_entries = frappe.get_all(
-		"Stock Ledger Entry", filters={"voucher_type": doctype, "voucher_no": docname}, fields=fields
+		"Stock Ledger Entry",
+		filters={"voucher_type": doctype, "voucher_no": docname, "correction_of": ("is", "not set")},
+		fields=list({*get_entry_fieldnames(), *fields}),
+		order_by="posting_datetime desc, creation desc, name desc",
 	)
+	for (item_code, warehouse), rows in group_by_item_warehouse(sl_entries).items():
+		set_window_running_values(item_code, warehouse, rows)
 
 	for entry in sl_entries:
 		if entry.actual_qty > 0:

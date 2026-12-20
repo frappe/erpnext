@@ -6,6 +6,7 @@ from frappe.core.doctype.user_permission.test_user_permission import create_user
 from frappe.utils import add_days, today
 
 from erpnext.stock.doctype.stock_entry.stock_entry_utils import make_stock_entry
+from erpnext.stock.ledger_balance import get_balance, get_point
 from erpnext.stock.report.stock_ledger.stock_ledger import execute, formatter
 from erpnext.stock.serial_batch_bundle import get_serial_nos_from_bundle
 from erpnext.tests.utils import ERPNextTestSuite
@@ -317,7 +318,7 @@ class TestStockLedgerReport(ERPNextTestSuite):
 				"warehouse": WAREHOUSE,
 				"is_cancelled": 0,
 			},
-			fields=["name", "qty_after_transaction"],
+			fields=["name"],
 			order_by="name desc",
 		)
 		self.assertEqual(len(sle_rows), 2)
@@ -342,11 +343,8 @@ class TestStockLedgerReport(ERPNextTestSuite):
 
 		opening_rows = [row for row in rows if row.get("item_code") == "'Opening'"]
 		self.assertEqual(len(opening_rows), 1)
-		self.assertEqual(opening_rows[0]["qty_after_transaction"], sle_rows[0].qty_after_transaction)
-		self.assertNotEqual(
-			opening_rows[0]["qty_after_transaction"],
-			sum(sle.qty_after_transaction for sle in sle_rows),
-		)
+		balance = get_balance(item, WAREHOUSE, get_point(filters.from_date), from_ledger=True)
+		self.assertEqual(opening_rows[0]["qty_after_transaction"], balance.qty)
 
 	def test_opening_row_keeps_its_balance_in_the_stock_uom(self):
 		from erpnext.stock.doctype.item.test_item import make_item

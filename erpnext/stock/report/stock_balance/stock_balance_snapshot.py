@@ -37,16 +37,17 @@ MOVEMENT_FIELDS = (
 	"bal_val",
 )
 BATCH_SIZE = 1000
-SEGMENT_DETAILS = ("company", "valuation_rate")
+SEGMENT_DETAILS = ("company",)
 
 LEDGER_SQL = """
 	CREATE TEMP TABLE ledger AS
 	SELECT * EXCLUDE (posting_datetime, creation),
 		row_number() OVER (ORDER BY posting_datetime, creation) AS row_no
 	FROM (
-		SELECT sle.item_code, sle.warehouse, sle.company, sle.actual_qty::DOUBLE AS actual_qty,
-			sle.stock_value_difference::DOUBLE AS stock_value_difference,
-			sle.valuation_rate::DOUBLE AS valuation_rate{dimensions},
+		SELECT sle.item_code, sle.warehouse, sle.company,
+			(sle.actual_qty + coalesce(correction.actual_qty, 0))::DOUBLE AS actual_qty,
+			(sle.stock_value_difference + coalesce(correction.stock_value_difference, 0))::DOUBLE
+				AS stock_value_difference{dimensions},
 			{dimension_key} AS dimension_key, sle.posting_datetime, sle.creation,
 			sle.posting_date < $from_date
 				OR (sle.voucher_type = 'Stock Entry' AND list_contains($opening_entries::VARCHAR[], sle.voucher_no))
@@ -60,15 +61,24 @@ LEDGER_SQL = """
 			CASE WHEN replay THEN sle.name END AS name
 		FROM "tabStock Ledger Entry" sle
 		JOIN snapshot_items item ON item.name = sle.item_code
+		LEFT JOIN ({corrections}) correction ON correction.correction_of = sle.name
 		WHERE {conditions}
 	)
 """
+
+CORRECTIONS_SQL = """
+	SELECT correction_of, sum(actual_qty) AS actual_qty, sum(stock_value_difference) AS stock_value_difference
+	FROM "tabStock Ledger Entry"
+	WHERE correction_of IS NOT NULL AND is_cancelled = 0
+	GROUP BY correction_of
+"""
+NO_CORRECTIONS_SQL = "SELECT NULL::VARCHAR AS correction_of, NULL::DOUBLE AS actual_qty, NULL::DOUBLE AS stock_value_difference"
 
 REPLAY_SQL = """
 	CREATE TEMP TABLE replay AS
 	SELECT ledger.* EXCLUDE (name), sle.posting_date, sle.voucher_type, sle.voucher_no, sle.voucher_detail_no,
 		sle.batch_no, sle.serial_no, sle.serial_and_batch_bundle, sle.is_adjustment_entry,
-		sle.qty_after_transaction::DOUBLE AS qty_after_transaction, sle.stock_value::DOUBLE AS stock_value,
+		sle.qty_after_transaction::DOUBLE AS qty_after_transaction,
 		item.item_group, item.stock_uom, item.item_name, item.has_serial_no
 	FROM ledger
 	JOIN "tabStock Ledger Entry" sle ON sle.item_code = ledger.item_code AND sle.name = ledger.name
@@ -87,13 +97,26 @@ SERIAL_RECONCILIATIONS_SQL = """
 REPLAY_ROWS_SQL = "SELECT * FROM replay"
 
 LATEST_RATES_SQL = """
-	SELECT sle.item_code, sle.warehouse, sle.valuation_rate::DOUBLE AS valuation_rate
-	FROM "tabStock Ledger Entry" sle
-	JOIN rate_pairs USING (item_code, warehouse)
-	WHERE sle.is_cancelled = 0 AND sle.posting_date <= $to_date
-	QUALIFY row_number() OVER (
-		PARTITION BY sle.item_code, sle.warehouse ORDER BY sle.posting_datetime DESC, sle.creation DESC, sle.name DESC
-	) = 1
+	SELECT item_code, warehouse, arg_max(value / qty, row_no) FILTER (WHERE abs(qty) > 1e-9) AS valuation_rate
+	FROM (
+		SELECT item_code, warehouse, row_no,
+			sum(actual_qty) OVER running AS qty, sum(stock_value_difference) OVER running AS value
+		FROM (
+			SELECT sle.item_code, sle.warehouse,
+				sle.actual_qty + coalesce(correction.actual_qty, 0) AS actual_qty,
+				sle.stock_value_difference + coalesce(correction.stock_value_difference, 0)
+					AS stock_value_difference,
+				row_number() OVER (
+					PARTITION BY sle.item_code, sle.warehouse ORDER BY sle.posting_datetime, sle.creation, sle.name
+				) AS row_no
+			FROM "tabStock Ledger Entry" sle
+			JOIN rate_pairs USING (item_code, warehouse)
+			LEFT JOIN ({corrections}) correction ON correction.correction_of = sle.name
+			WHERE {conditions}
+		)
+		WINDOW running AS (PARTITION BY item_code, warehouse ORDER BY row_no)
+	)
+	GROUP BY item_code, warehouse
 """
 
 SEGMENTS_SQL = """
@@ -208,6 +231,7 @@ class StockBalanceSnapshotReport(StockBalanceReport):
 			dimension_key=f"list_filter([{grouped}], value -> coalesce(value, '') <> '')"
 			if grouped
 			else "NULL",
+			corrections=CORRECTIONS_SQL if self.has_corrections else NO_CORRECTIONS_SQL,
 			conditions=conditions,
 		)
 		self.conn.execute(
@@ -245,6 +269,9 @@ class StockBalanceSnapshotReport(StockBalanceReport):
 
 	def get_conditions(self):
 		conditions = ["sle.docstatus < 2", "sle.is_cancelled = 0", "sle.posting_date <= $to_date"]
+		if self.has_corrections:
+			conditions.append("sle.correction_of IS NULL")
+
 		params = {"to_date": self.to_date}
 
 		if not self.filters.ignore_closing_balance and self.start_from:
@@ -265,6 +292,11 @@ class StockBalanceSnapshotReport(StockBalanceReport):
 				params[f"dimension_{index}"] = list(values)
 
 		return " AND ".join(conditions), params
+
+	@cached_property
+	def has_corrections(self):
+		"""Whether the sync has correction rows, which a sync made before them does not."""
+		return "correction_of" in set(self.conn.table("tabStock Ledger Entry").columns)
 
 	@cached_property
 	def dimension_columns(self):
@@ -328,11 +360,11 @@ class StockBalanceSnapshotReport(StockBalanceReport):
 		)
 		for field in MOVEMENT_FIELDS:
 			balance[field] += change[field]
-		balance.val_rate = change.valuation_rate
 		for field in self.inventory_dimensions:
 			balance[field] = change.get(field)
 
 	def get_latest_valuation_rates(self, rows) -> dict:
+		"""The rate at the last nonzero balance of each item and warehouse, from the synced ledger."""
 		pairs = {(row.item_code, row.warehouse) for row in rows}
 		if not pairs:
 			return {}
@@ -341,8 +373,16 @@ class StockBalanceSnapshotReport(StockBalanceReport):
 			"rate_pairs",
 			pa.Table.from_pylist([{"item_code": item, "warehouse": warehouse} for item, warehouse in pairs]),
 		)
-		rates = self.run_sql(LATEST_RATES_SQL, {"to_date": self.to_date})
-		return {(rate.item_code, rate.warehouse): rate.valuation_rate for rate in rates}
+		conditions = ["sle.is_cancelled = 0", "sle.posting_date <= $to_date"]
+		if self.has_corrections:
+			conditions.append("sle.correction_of IS NULL")
+
+		sql = LATEST_RATES_SQL.format(
+			corrections=CORRECTIONS_SQL if self.has_corrections else NO_CORRECTIONS_SQL,
+			conditions=" AND ".join(conditions),
+		)
+		rates = self.run_sql(sql, {"to_date": self.to_date})
+		return {(rate.item_code, rate.warehouse): rate.valuation_rate or 0.0 for rate in rates}
 
 	def run_sql(self, sql, params=None):
 		cursor = self.conn.execute(sql, params)

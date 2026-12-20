@@ -45,16 +45,7 @@ class TestStockBalance(ERPNextTestSuite):
 			make_stock_entry(item_code=item_code, **movement)
 
 	def assertInvariants(self, rows):
-		item_wh_stock = _dict()
-
-		# Latest balance per (item_code, warehouse): first row wins because of the desc ordering.
-		for line in frappe.get_all(
-			"Stock Ledger Entry",
-			filters={"is_cancelled": 0},
-			fields=["item_code", "warehouse", "stock_value", "qty_after_transaction"],
-			order_by="posting_datetime desc, creation desc",
-		):
-			item_wh_stock.setdefault((line.item_code, line.warehouse), line)
+		from erpnext.stock.ledger_balance import get_balance, get_held_value
 
 		for row in rows:
 			msg = f"Invariants not met for {rows=}"
@@ -64,10 +55,10 @@ class TestStockBalance(ERPNextTestSuite):
 			# value invariant
 			self.assertAlmostEqual(row.bal_val, row.opening_val + row.in_val - row.out_val, msg)
 
-			# check against SLE
-			last_sle = item_wh_stock[(row.item_code, row.warehouse)]
-			self.assertAlmostEqual(row.bal_qty, last_sle.qty_after_transaction, 3)
-			self.assertAlmostEqual(row.bal_val, last_sle.stock_value, 3)
+			# check against the ledger
+			balance = get_balance(row.item_code, row.warehouse, from_ledger=True)
+			self.assertAlmostEqual(row.bal_qty, balance.qty, 3)
+			self.assertAlmostEqual(row.bal_val, get_held_value(balance), 3)
 
 			# valuation rate
 			if not row.bal_qty:
@@ -199,10 +190,7 @@ class TestStockBalance(ERPNextTestSuite):
 		self.assertEqual([(row.bal_qty, row.bal_val) for row in stock_balance(filters)], [(10, 1500)])
 
 		rows = stock_balance(_dict(filters, show_dimension_wise_stock=1))
-		self.assertEqual(
-			{row.id_plant: (row.bal_qty, row.bal_val) for row in rows},
-			{plant_b: (10, 1000), None: (0, 500)},
-		)
+		self.assertEqual({row.id_plant: (row.bal_qty, row.bal_val) for row in rows}, {plant_b: (10, 1500)})
 
 	def test_include_zero_stock_items(self):
 		"""Items whose balance nets to zero are hidden by default and shown only when the filter is on."""

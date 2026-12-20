@@ -6,7 +6,7 @@ from frappe import _
 from frappe.utils import cint, flt
 
 from erpnext.accounts.report.utils import get_filter_values
-from erpnext.stock.ledger_balance import get_entry_fields
+from erpnext.stock.ledger_balance import get_entry_fields, is_count_without_qty_change
 from erpnext.stock.ledger_running import get_ledger_entries_with_running_values
 
 
@@ -66,7 +66,7 @@ def get_incorrect_data(data, precision, reconciled_qty):
 	balance_qty = 0.0
 	for row in data:
 		balance_qty += row.actual_qty
-		if is_counted_without_qty_change(row):
+		if not row.batch_no and is_count_without_qty_change(row):
 			balance_qty = flt(reconciled_qty.get(row.voucher_detail_no, row.qty_after_transaction))
 
 		row.expected_balance_qty = balance_qty
@@ -74,17 +74,6 @@ def get_incorrect_data(data, precision, reconciled_qty):
 		if difference:
 			row.differnce = difference
 			return row
-
-
-def is_counted_without_qty_change(row):
-	"""A count posted before entries carried their quantity change. The reset of an Adjustment
-	Entry moves stock, it does not set a balance."""
-	return (
-		row.voucher_type == "Stock Reconciliation"
-		and not row.batch_no
-		and not row.is_adjustment_entry
-		and not row.actual_qty
-	)
 
 
 def get_stock_ledger_entries(report_filters):

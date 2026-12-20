@@ -1,7 +1,7 @@
 import frappe
 from frappe import _
 from frappe.desk.reportview import build_match_conditions
-from frappe.utils import cint, escape_html, flt, now_datetime
+from frappe.utils import cint, escape_html, flt
 
 
 @frappe.whitelist()
@@ -106,19 +106,11 @@ def get_stock_balances(capacity_data):
 		return {}
 
 	rule = frappe.qb.DocType("Putaway Rule")
-	ledger = frappe.qb.DocType("Stock Ledger Entry")
+	bin = frappe.qb.DocType("Bin")
 	latest_balance = (
-		frappe.qb.from_(ledger)
-		.select(ledger.qty_after_transaction)
-		.where(
-			(ledger.item_code == rule.item_code)
-			& (ledger.warehouse == rule.warehouse)
-			& (ledger.is_cancelled == 0)
-			& (ledger.posting_datetime <= now_datetime())
-		)
-		.orderby(ledger.posting_datetime, order=frappe.qb.desc)
-		.orderby(ledger.creation, order=frappe.qb.desc)
-		.limit(1)
+		frappe.qb.from_(bin)
+		.select(bin.actual_qty)
+		.where((bin.item_code == rule.item_code) & (bin.warehouse == rule.warehouse))
 	)
 
 	# Rule names come from the permission-filtered list above.
