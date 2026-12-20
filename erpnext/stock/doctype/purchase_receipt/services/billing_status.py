@@ -247,10 +247,11 @@ def update_billing_percentage(
 	"""`billing_data` from get_receipt_billing_data lets receipts on one order line share one fetch.
 	A refresh leaves the receipt alone when its billing % did not move.
 	Repair patches turn off `validate_over_billing`, so receipts billed over their allowance do not stop them."""
-	buying_settings = frappe.get_single("Buying Settings")
-	if buying_settings.set_landed_cost_based_on_purchase_invoice_rate and billing_data is None:
+	items = get_items_to_bill(pr_doc)
+	if billing_data is None and is_billed_by_qty():
 		billing_data = get_receipt_billing_data(
-			pr_doc.items, buying_settings.bill_for_rejected_quantity_in_purchase_invoice
+			pr_doc.items,
+			frappe.db.get_single_value("Buying Settings", "bill_for_rejected_quantity_in_purchase_invoice"),
 		)
 
 	percent_billed = get_percent_billed(pr_doc, billing_data, validate_over_billing)
@@ -261,9 +262,7 @@ def update_billing_percentage(
 			pr_doc.set_status(update=True)
 			pr_doc.notify_update()
 
-	if adjust_incoming_rate and set_amount_difference_with_purchase_invoice(
-		get_items_to_bill(pr_doc), billing_data.invoiced
-	):
+	if adjust_incoming_rate and set_amount_difference_with_purchase_invoice(items, billing_data.invoiced):
 		adjust_incoming_rate_for_pr(pr_doc)
 
 
@@ -271,10 +270,11 @@ def get_percent_billed(
 	pr_doc, billing_data: frappe._dict | None, validate_over_billing: bool = True
 ) -> float:
 	"""Billing by qty needs `billing_data` from get_receipt_billing_data."""
-	buying_settings = frappe.get_single("Buying Settings")
-	bill_for_rejected = buying_settings.bill_for_rejected_quantity_in_purchase_invoice
+	bill_for_rejected = frappe.db.get_single_value(
+		"Buying Settings", "bill_for_rejected_quantity_in_purchase_invoice"
+	)
 	items = get_items_to_bill(pr_doc)
-	if buying_settings.set_landed_cost_based_on_purchase_invoice_rate:
+	if is_billed_by_qty():
 		return get_percent_billed_by_qty(pr_doc, items, bill_for_rejected, billing_data)
 
 	return get_percent_billed_by_amount(pr_doc, items, bill_for_rejected, validate_over_billing)
@@ -393,13 +393,12 @@ def get_billable_qty(item, returned_qty: float | None, bill_for_rejected: bool) 
 
 
 def get_invoiced_qty(pr_doc, invoiced: dict) -> dict:
-	invoiced_qty = {name: row.qty for name, row in invoiced.items()}
-
-	for item in pr_doc.items:
-		if item.purchase_invoice_item:
-			invoiced_qty[item.name] = flt(item.qty)
-
-	return invoiced_qty
+	"""Invoiced qty of this receipt's rows; `invoiced` can hold rows of other receipts too."""
+	return {
+		item.name: flt(item.qty) if item.purchase_invoice_item else invoiced[item.name].qty
+		for item in pr_doc.items
+		if item.purchase_invoice_item or item.name in invoiced
+	}
 
 
 def get_invoiced_qty_and_amount(pr_items: list, bill_for_rejected: bool) -> dict:
