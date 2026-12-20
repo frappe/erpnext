@@ -49,6 +49,17 @@ class POSInvoiceMergeLog(Document):
 		self.validate_customer()
 		self.validate_pos_invoice_status()
 		self.validate_duplicate_pos_invoices()
+		self.validate_change_adjustment_account()
+
+	def validate_change_adjustment_account(self):
+		"""The consolidated invoice posts all change adjustments to a single account."""
+		if accounts := get_change_adjustment_accounts([d.pos_invoice for d in self.pos_invoices]):
+			if len(accounts) > 1:
+				frappe.throw(
+					_(
+						"POS Invoices with Change Adjustments posted to different accounts ({0}) cannot be merged together."
+					).format(", ".join(frappe.bold(account) for account in accounts))
+				)
 
 	def validate_duplicate_pos_invoices(self):
 		pos_occurences = {}
@@ -349,11 +360,16 @@ class POSInvoiceMergeLog(Document):
 				"base_rounded_total",
 				"change_amount",
 				"base_change_amount",
+				"change_adjustment",
+				"base_change_adjustment",
 				"write_off_amount",
 				"base_write_off_amount",
 			],
 		)
 		invoice.flags.keep_change_amount = True
+		# map_doc leaves the account of the last invoice, which may have had no adjustment
+		if accounts := get_change_adjustment_accounts([doc.name for doc in data]):
+			invoice.change_adjustment_account = accounts[0]
 		# the write-offs of the POS invoices are summed above, the flag of the last one mapped
 		# would write off the unpaid balance of all of them
 		invoice.write_off_outstanding_amount_automatically = 0
@@ -491,6 +507,19 @@ class POSInvoiceMergeLog(Document):
 			si.cancel()
 
 
+def get_change_adjustment_accounts(pos_invoices: list[str]) -> list[str]:
+	if not pos_invoices:
+		return []
+
+	accounts = frappe.get_all(
+		"POS Invoice",
+		filters={"name": ["in", pos_invoices], "change_adjustment": ["!=", 0]},
+		pluck="change_adjustment_account",
+		distinct=True,
+	)
+	return sorted(accounts, key=str.casefold)
+
+
 def set_summed_amounts(invoice, data, fieldnames):
 	for fieldname in fieldnames:
 		invoice.set(fieldname, sum(flt(doc.get(fieldname)) for doc in data))
@@ -571,7 +600,8 @@ def split_invoices_by_accounting_dimension(pos_invoices):
 	# }
 	pos_invoice_accounting_dimensions_map = {}
 	dimension_fields = [d.fieldname for d in get_checks_for_pl_and_bs_accounts()]
-	dimension_fields += ["cost_center", "project"]
+	# invoices posting change adjustments to different accounts are consolidated separately
+	dimension_fields += ["cost_center", "project", "change_adjustment_account"]
 	invoice_dimensions = get_pos_invoice_values([d.pos_invoice for d in pos_invoices], dimension_fields)
 	for invoice in pos_invoices:
 		dimensions = invoice_dimensions[invoice.pos_invoice]
