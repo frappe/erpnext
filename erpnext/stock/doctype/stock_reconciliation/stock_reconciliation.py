@@ -490,9 +490,13 @@ class StockReconciliation(StockController):
 		return False
 
 	def round_row_qty(self):
-		"""A blank qty means the current qty, so leave it blank."""
+		"""Leave a blank qty (the current qty) blank, and a negative one unrounded for validate_data to reject."""
 		for item in self.items:
-			if item.qty not in ("", None):
+			if item.qty in ("", None):
+				continue
+
+			item.qty = flt(item.qty)
+			if item.qty > 0:
 				item.qty = flt(item.qty, item.precision("qty"))
 
 	def set_new_bundle_from_current(self, item):
