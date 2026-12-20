@@ -3524,6 +3524,80 @@ class TestStockReconciliation(ERPNextTestSuite, StockTestMixin):
 		)
 		self.assertRaises(frappe.ValidationError, sr_changed_rate.insert)
 
+	def test_specific_serial_no_without_serial_no_wise_valuation_moves_stock(self):
+		from erpnext.stock.doctype.stock_entry.stock_entry_utils import make_stock_entry
+
+		item = self.make_item(
+			properties={
+				"is_stock_item": 1,
+				"has_serial_no": 1,
+				"serial_no_series": "TSSM-.####",
+				"use_serial_no_wise_valuation": 0,
+			}
+		).name
+		warehouse = "_Test Warehouse - _TC"
+		receipt = make_stock_entry(
+			item_code=item, target=warehouse, qty=2, basic_rate=100, posting_date=add_days(nowdate(), -3)
+		)
+		make_stock_entry(
+			item_code=item, target=warehouse, qty=1, basic_rate=100, posting_date=add_days(nowdate(), -1)
+		)
+
+		# back-dated, so the later receipt is reposted through it
+		create_stock_reconciliation(
+			item_code=item,
+			warehouse=warehouse,
+			qty=1,
+			rate=120,
+			serial_no=get_serial_nos_from_bundle(receipt.items[0].serial_and_batch_bundle)[:1],
+			reconcile_all_serial_batch=0,
+			posting_date=add_days(nowdate(), -2),
+		)
+
+		balance = frappe.get_all(
+			"Stock Ledger Entry",
+			filters={"item_code": item, "warehouse": warehouse, "is_cancelled": 0},
+			fields=["qty_after_transaction", "stock_value"],
+			order_by="posting_datetime desc, creation desc",
+			limit=1,
+		)[0]
+		self.assertEqual((balance.qty_after_transaction, balance.stock_value), (3, 320))
+
+	def test_selected_serial_no_out_of_stock_has_zero_current_qty(self):
+		from erpnext.stock.doctype.stock_entry.stock_entry_utils import make_stock_entry
+
+		item = self.make_item(
+			properties={
+				"is_stock_item": 1,
+				"has_serial_no": 1,
+				"serial_no_series": "TSOOS-.####",
+				"use_serial_no_wise_valuation": 0,
+			}
+		).name
+		warehouse = "_Test Warehouse - _TC"
+		receipt = make_stock_entry(item_code=item, target=warehouse, qty=2, basic_rate=100)
+		issued_serial_no = get_serial_nos_from_bundle(receipt.items[0].serial_and_batch_bundle)[0]
+		make_stock_entry(item_code=item, source=warehouse, qty=1, serial_no=[issued_serial_no])
+
+		sr = create_stock_reconciliation(
+			item_code=item,
+			warehouse=warehouse,
+			qty=1,
+			rate=120,
+			serial_no=[issued_serial_no],
+			reconcile_all_serial_batch=0,
+		)
+
+		self.assertEqual(sr.items[0].current_qty, 0)
+		self.assertEqual(sr.difference_amount, 120)
+		balance = frappe.db.get_value(
+			"Stock Ledger Entry",
+			{"voucher_no": sr.name, "is_cancelled": 0},
+			["qty_after_transaction", "stock_value"],
+			as_dict=True,
+		)
+		self.assertEqual((balance.qty_after_transaction, balance.stock_value), (2, 220))
+
 
 def create_batch_item_with_batch(item_name, batch_id):
 	batch_item_doc = create_item(item_name, is_stock_item=1)

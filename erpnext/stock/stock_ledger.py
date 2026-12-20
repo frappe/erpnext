@@ -1154,7 +1154,17 @@ class update_entries_after:
 		if sle.has_batch_no or sle.batch_no or sle.serial_no or self.has_inventory_dimensions(sle):
 			return False
 
-		return not sle.has_serial_no or self.skip_serial_batch_valuation
+		if not sle.has_serial_no:
+			return True
+
+		return self.skip_serial_batch_valuation and not self.is_specific_serial_batch_count(sle)
+
+	@staticmethod
+	def is_specific_serial_batch_count(sle):
+		"""A reconciliation row that counts only its selected serial and batch nos, not the whole warehouse."""
+		return bool(sle.serial_and_batch_bundle) and not frappe.db.get_value(
+			"Stock Reconciliation Item", sle.voucher_detail_no, "reconcile_all_serial_batch", cache=True
+		)
 
 	def has_saved_balance(self, sle, saved_balance):
 		if sle.serial_no or (
@@ -1623,6 +1633,7 @@ class update_entries_after:
 				and not sle.batch_no
 				and not sle.has_batch_no
 				and not has_dimensions
+				and not self.is_specific_serial_batch_count(sle)
 			):
 				# assert
 				self.wh_data.valuation_rate = sle.valuation_rate
