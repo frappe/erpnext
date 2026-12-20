@@ -24,17 +24,6 @@ commands_restrictions:
           - sender=vorasmit
 
 pull_request_rules:
-  - name: Auto-close PRs on stable branch
-    conditions:
-      - author!=frappe-release-bot[bot]
-      - author!=mergify[bot]
-      - base~=^version-\d+$
-    actions:
-      close:
-      comment:
-        message: |
-          @{{author}}, thanks for the contribution, but we do not accept pull requests on a stable branch. Please raise PR on an appropriate hotfix branch.
-          https://github.com/frappe/erpnext/wiki/Pull-Request-Checklist#which-branch
   - name: backport to develop
     conditions:
       - label="backport develop"
