@@ -50,7 +50,7 @@ from erpnext.stock.doctype.serial_and_batch_bundle.test_serial_and_batch_bundle 
 	make_serial_batch_bundle,
 )
 from erpnext.stock.doctype.stock_entry.test_stock_entry import get_qty_after_transaction
-from erpnext.stock.tests.test_utils import StockTestMixin, get_ledger_value
+from erpnext.stock.tests.test_utils import StockTestMixin, get_ledger_entry, get_ledger_value
 from erpnext.tests.utils import ERPNextTestSuite
 
 
@@ -4154,11 +4154,9 @@ class TestPurchaseInvoice(ERPNextTestSuite, StockTestMixin):
 		pr.save()
 		pr.submit()
 
-		incoming_rate = frappe.db.get_value(
-			"Stock Ledger Entry",
-			{"voucher_type": "Purchase Receipt", "voucher_no": pr.name},
-			"incoming_rate",
-		)
+		incoming_rate = get_ledger_entry(
+			{"voucher_type": "Purchase Receipt", "voucher_no": pr.name}, ["incoming_rate"]
+		).incoming_rate
 		self.assertEqual(incoming_rate, 53000)  # Asserting to confirm if the default calculation is correct
 
 		pi = create_purchase_invoice_from_receipt(pr.name)
@@ -4168,11 +4166,9 @@ class TestPurchaseInvoice(ERPNextTestSuite, StockTestMixin):
 		pi.save()
 		pi.submit()
 
-		incoming_rate = frappe.db.get_value(
-			"Stock Ledger Entry",
-			{"voucher_type": "Purchase Receipt", "voucher_no": pr.name},
-			"incoming_rate",
-		)
+		incoming_rate = get_ledger_entry(
+			{"voucher_type": "Purchase Receipt", "voucher_no": pr.name}, ["incoming_rate"]
+		).incoming_rate
 		# Test 1 : Incoming rate should not change as only the qty has changed and not the rate (this was not the case before)
 		self.assertEqual(incoming_rate, 53000)
 
@@ -4184,11 +4180,9 @@ class TestPurchaseInvoice(ERPNextTestSuite, StockTestMixin):
 		pi.save()
 		pi.submit()
 
-		incoming_rate = frappe.db.get_value(
-			"Stock Ledger Entry",
-			{"voucher_type": "Purchase Receipt", "voucher_no": pr.name},
-			"incoming_rate",
-		)
+		incoming_rate = get_ledger_entry(
+			{"voucher_type": "Purchase Receipt", "voucher_no": pr.name}, ["incoming_rate"]
+		).incoming_rate
 		# Test 2 : Rate in new PI is lower than PR, so incoming rate should also be lower
 		self.assertEqual(incoming_rate, 50350)
 
@@ -4200,11 +4194,9 @@ class TestPurchaseInvoice(ERPNextTestSuite, StockTestMixin):
 		pi.save()
 		pi.submit()
 
-		incoming_rate = frappe.db.get_value(
-			"Stock Ledger Entry",
-			{"voucher_type": "Purchase Receipt", "voucher_no": pr.name},
-			"incoming_rate",
-		)
+		incoming_rate = get_ledger_entry(
+			{"voucher_type": "Purchase Receipt", "voucher_no": pr.name}, ["incoming_rate"]
+		).incoming_rate
 		# Test 3 : Rate in new PI is higher than PR, so incoming rate should also be higher
 		self.assertEqual(incoming_rate, 54766.667)
 
