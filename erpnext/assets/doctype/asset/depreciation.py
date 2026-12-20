@@ -582,14 +582,17 @@ def reset_depreciation_schedule(asset_doc, date, notes):
 
 def modify_depreciation_schedule_for_asset_repairs(asset, notes):
 	asset_repairs = frappe.get_all(
-		"Asset Repair", filters={"asset": asset.name}, fields=["name", "increase_in_asset_life"]
+		"Asset Repair",
+		filters={"asset": asset.name, "docstatus": 1, "increase_in_asset_life": (">", 0)},
+		fields=["name"],
+		order_by="creation",
 	)
 
 	for repair in asset_repairs:
-		if repair.increase_in_asset_life:
-			asset_repair = frappe.get_doc("Asset Repair", repair.name)
-			asset_repair.asset_doc = asset
-			asset_repair.modify_depreciation_schedule()
+		asset_repair = frappe.get_doc("Asset Repair", repair.name)
+		asset_repair.asset_doc = asset
+		# the stored total already includes the increase, so only the extra months move the last date
+		if asset_repair.set_last_schedule_date_for_extra_months():
 			make_new_active_asset_depr_schedules_and_cancel_current_ones(asset, notes)
 
 
