@@ -1,15 +1,14 @@
 frappe.listview_settings["Journal Entry"] = {
 	add_fields: ["voucher_type", "posting_date", "total_debit", "company", "remark", "reversal_of"],
-	get_indicator: function (doc) {
-		if (doc.docstatus === 1) {
-			if (doc.reversal_of && doc.voucher_type == "Exchange Rate Revaluation") {
-				return [__("Reversal Of Exchange Rate Revaluation"), "blue"];
-			}
-			return [
-				__(doc.voucher_type, null, "Journal Entry"),
-				"blue",
-				`voucher_type,=,${doc.voucher_type}`,
-			];
-		}
+	formatters: {
+		voucher_type: function (value, df, doc) {
+			const label =
+				doc.reversal_of && value == "Exchange Rate Revaluation"
+					? __("Reversal Of Exchange Rate Revaluation")
+					: __(value, null, "Journal Entry");
+			const filter = frappe.utils.escape_html(`voucher_type,=,${value}`);
+
+			return `<a class="filterable ellipsis" data-filter="${filter}">${label}</a>`;
+		},
 	},
 };
