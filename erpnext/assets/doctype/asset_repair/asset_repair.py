@@ -490,6 +490,33 @@ class AssetRepair(AccountsController):
 			if extra_months != 0:
 				self.calculate_last_schedule_date(self.asset_doc, row, extra_months)
 
+	def set_last_schedule_date_for_extra_months(self):
+		asset = self.asset_doc
+		for row in asset.finance_books:
+			asset.flags.increase_in_asset_life = False
+			extra_months = self.increase_in_asset_life % row.frequency_of_depreciation
+			if not extra_months:
+				continue
+
+			asset.flags.increase_in_asset_life = True
+			depr_schedule = get_depr_schedule(asset.name, "Active", row.finance_book)
+			last_schedule_date = depr_schedule[-1].schedule_date
+			asset.to_date = add_months(last_schedule_date, extra_months)
+
+			# the stored total already holds the period added when the repair crossed into it
+			last_period_end = add_months(
+				row.depreciation_start_date,
+				(cint(row.total_number_of_depreciations) - cint(asset.opening_number_of_booked_depreciations))
+				* cint(row.frequency_of_depreciation),
+			)
+			if getdate(asset.to_date) > getdate(last_period_end):
+				# one step from the last schedule date, so a month end such as 29 February is kept
+				asset.to_date = add_months(
+					last_schedule_date, extra_months - cint(row.frequency_of_depreciation)
+				)
+
+		return asset.flags.increase_in_asset_life
+
 	# to help modify depreciation schedule when increase_in_asset_life is not a multiple of frequency_of_depreciation
 	def calculate_last_schedule_date(self, asset, row, extra_months):
 		asset.flags.increase_in_asset_life = True
