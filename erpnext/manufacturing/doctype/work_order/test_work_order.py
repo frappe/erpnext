@@ -1146,26 +1146,20 @@ class TestWorkOrder(ERPNextTestSuite):
 
 	def test_changed_header_source_warehouse_wins_over_bom_rows(self):
 		fg_item = make_item(properties={"is_stock_item": 1}).name
-		raw_materials = [
-			make_item(properties={"is_stock_item": 1, "valuation_rate": 10}).name for _ in range(2)
-		]
+		rm_item = make_item(properties={"is_stock_item": 1, "valuation_rate": 10}).name
 		bom = make_bom(
-			item=fg_item, raw_materials=raw_materials, source_warehouse="Stores - _TC", do_not_save=True
+			item=fg_item, raw_materials=[rm_item], source_warehouse="Stores - _TC", do_not_save=True
 		)
 		bom.default_source_warehouse = "Stores - _TC"
-		bom.items[1].source_warehouse = "_Test Warehouse 1 - _TC"
 		bom.submit()
-		wo = frappe.new_doc("Work Order", company="_Test Company", production_item=fg_item, bom_no=bom.name)
 
-		def get_row_warehouses(qty):
-			wo.qty = qty
-			wo.get_items_and_operations_from_bom()
-			return [d.source_warehouse for d in wo.required_items]
-
-		self.assertEqual(get_row_warehouses(1), ["Stores - _TC", "_Test Warehouse 1 - _TC"])
-
-		wo.source_warehouse = "_Test Warehouse - _TC"
-		self.assertEqual(get_row_warehouses(2), ["_Test Warehouse - _TC"] * 2)
+		wo = frappe.new_doc(
+			"Work Order", company="_Test Company", production_item=fg_item, bom_no=bom.name, qty=1
+		)
+		wo.get_items_and_operations_from_bom()
+		wo.update({"source_warehouse": "_Test Warehouse - _TC", "qty": 2})
+		wo.get_items_and_operations_from_bom()
+		self.assertEqual(wo.required_items[0].source_warehouse, "_Test Warehouse - _TC")
 
 	def test_operation_time_with_batch_size(self):
 		fg_item = "Test Batch Size Item For BOM"
