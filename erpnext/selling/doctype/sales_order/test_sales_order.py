@@ -1920,6 +1920,24 @@ class TestSalesOrder(ERPNextTestSuite):
 		mr = make_material_request(so.name)
 		self.assertEqual(mr.items[0].item_code, "_Packed Item New 2")
 
+	def test_inactive_bundle_version_requests_only_components(self):
+		component = make_item(properties={"is_stock_item": 1}).name
+		bundle = make_item(properties={"is_stock_item": 0}).name
+		product_bundle = make_product_bundle(bundle, [component], qty=2)
+		so = make_sales_order(item_code=bundle, qty=3, warehouse="_Test Warehouse - _TC")
+
+		product_bundle.is_active = 0
+		product_bundle.save()
+
+		mr = make_material_request(so.name)
+		self.assertEqual([(row.item_code, row.qty) for row in mr.items], [(component, 6)])
+		mr.items[0].qty = 2
+		mr.schedule_date = mr.items[0].schedule_date = so.delivery_date
+		mr.submit()
+
+		mr = make_material_request(so.name)
+		self.assertEqual([(row.item_code, row.qty) for row in mr.items], [(component, 4)])
+
 	def test_bin_details_of_packed_item(self):
 		# test Update Items with product bundle
 		if not frappe.db.exists("Item", "_Test Product Bundle Item New"):
