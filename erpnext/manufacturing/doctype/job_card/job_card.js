@@ -647,14 +647,8 @@ frappe.ui.form.on("Job Card", {
 				inspection_type: "In Process",
 				reference_type: "Job Card",
 				reference_name: frm.doc.name,
-<<<<<<< HEAD
-				item_code: frm.doc.production_item,
-				item_name: frm.doc.item_name,
-				item_serial_no: frm.doc.serial_no,
-=======
 				item_code: frm.doc.finished_good || frm.doc.production_item,
-				item_serial_no: frm.doc.serial_no ? frm.doc.serial_no.split("\n")[0] : null,
->>>>>>> 5929c47 (fix(manufacturing): inspect the semi-finished good on its job card)
+				item_serial_no: frm.doc.serial_no,
 				batch_no: frm.doc.batch_no,
 				quality_inspection_template: frm.doc.quality_inspection_template,
 			};

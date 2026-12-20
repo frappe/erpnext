@@ -327,26 +327,15 @@ class QualityInspection(Document):
 		quality_inspection = self.name if self.docstatus < 2 and not remove_reference else ""
 
 		if self.reference_type == "Job Card":
-<<<<<<< HEAD
-			if self.reference_name:
+			if self.reference_name and self.item_code == self.get_job_card_produced_item():
 				frappe.db.sql(
 					f"""
 					UPDATE `tab{self.reference_type}`
 					SET quality_inspection = %s, modified = %s
-					WHERE name = %s and production_item = %s
+					WHERE name = %s
 				""",
-					(quality_inspection, self.modified, self.reference_name, self.item_code),
+					(quality_inspection, self.modified, self.reference_name),
 				)
-=======
-			if self.reference_name and self.item_code == self.get_job_card_produced_item():
-				ref = frappe.qb.DocType(self.reference_type)
-				(
-					frappe.qb.update(ref)
-					.set(ref.quality_inspection, quality_inspection)
-					.set(ref.modified, self.modified)
-					.where(ref.name == self.reference_name)
-				).run()
->>>>>>> 5929c47 (fix(manufacturing): inspect the semi-finished good on its job card)
 
 		else:
 			doctype = self.reference_type + " Item"
