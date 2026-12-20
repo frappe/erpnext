@@ -171,7 +171,6 @@ def get_redeemption_factor(loyalty_program=None, customer=None):
 
 
 def validate_loyalty_points(ref_doc, points_to_redeem):
-	loyalty_program = None
 	posting_date = None
 
 	if ref_doc.doctype == "Sales Invoice":
@@ -179,10 +178,7 @@ def validate_loyalty_points(ref_doc, points_to_redeem):
 	else:
 		posting_date = today()
 
-	if hasattr(ref_doc, "loyalty_program") and ref_doc.loyalty_program:
-		loyalty_program = ref_doc.loyalty_program
-	else:
-		loyalty_program = frappe.db.get_value("Customer", ref_doc.customer, ["loyalty_program"])
+	loyalty_program = get_loyalty_program(ref_doc)
 
 	if (
 		loyalty_program
@@ -201,7 +197,7 @@ def validate_loyalty_points(ref_doc, points_to_redeem):
 		if points_to_redeem > loyalty_program_details.loyalty_points:
 			frappe.throw(_("You don't have enough Loyalty Points to redeem"))
 
-		loyalty_amount = flt(points_to_redeem * loyalty_program_details.conversion_factor)
+		loyalty_amount = get_loyalty_amount(loyalty_program, points_to_redeem)
 
 		total_amount = ref_doc.grand_total if ref_doc.is_rounded_total_disabled() else ref_doc.rounded_total
 		if loyalty_amount > total_amount:
@@ -221,3 +217,14 @@ def validate_loyalty_points(ref_doc, points_to_redeem):
 
 		elif ref_doc.doctype == "Sales Order":
 			return loyalty_amount
+
+
+def get_loyalty_program(ref_doc):
+	return ref_doc.get("loyalty_program") or frappe.db.get_value(
+		"Customer", ref_doc.customer, "loyalty_program"
+	)
+
+
+def get_loyalty_amount(loyalty_program, points_to_redeem):
+	conversion_factor = frappe.get_cached_value("Loyalty Program", loyalty_program, "conversion_factor")
+	return flt(points_to_redeem * conversion_factor)
