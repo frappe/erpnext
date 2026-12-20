@@ -675,7 +675,10 @@ class TestStockReconciliation(FrappeTestCase, StockTestMixin):
 					posting_date=add_days(nowdate(), -3),
 				)
 
-				self.assertRaises(SerialNoExistsInFutureTransactionError, sr.cancel)
+				with self.assertRaises(SerialNoExistsInFutureTransactionError) as error:
+					sr.cancel()
+
+				self.assertIn("You cannot cancel this transaction", str(error.exception))
 
 	def test_cancel_allowed_when_kept_serial_no_is_issued_later(self):
 		from erpnext.stock.doctype.stock_entry.stock_entry_utils import make_stock_entry
@@ -705,6 +708,62 @@ class TestStockReconciliation(FrappeTestCase, StockTestMixin):
 			"Serial No", {"item_code": item, "warehouse": warehouse, "status": "Active"}, pluck="name"
 		)
 		self.assertEqual(sorted(active_serial_nos), sorted(serial_nos[1:]))
+
+	def test_backdated_entry_before_later_serial_no_movement_is_blocked(self):
+		from erpnext.stock.doctype.serial_and_batch_bundle.serial_and_batch_bundle import (
+			SerialNoExistsInFutureTransactionError,
+		)
+		from erpnext.stock.doctype.stock_entry.stock_entry_utils import make_stock_entry
+
+		warehouse = "_Test Warehouse - _TC"
+		item, serial_nos = self.receive_serial_nos(warehouse, 1)
+		make_stock_entry(
+			item_code=item,
+			source=warehouse,
+			target="_Test Warehouse 1 - _TC",
+			qty=1,
+			serial_no=serial_nos,
+			posting_date=add_days(nowdate(), -3),
+		)
+
+		with self.assertRaises(SerialNoExistsInFutureTransactionError) as error:
+			make_stock_entry(
+				item_code=item,
+				source=warehouse,
+				qty=1,
+				serial_no=serial_nos,
+				posting_date=add_days(nowdate(), -5),
+			)
+
+		self.assertIn("You cannot post this backdated transaction", str(error.exception))
+
+	def test_backdated_entry_before_reconciliation_names_the_reconciliation(self):
+		from erpnext.stock.doctype.serial_and_batch_bundle.serial_and_batch_bundle import (
+			SerialNoExistsInFutureTransactionError,
+		)
+		from erpnext.stock.doctype.stock_entry.stock_entry_utils import make_stock_entry
+
+		warehouse = "_Test Warehouse - _TC"
+		item, serial_nos = self.receive_serial_nos(warehouse, 2)
+		create_stock_reconciliation(
+			item_code=item,
+			warehouse=warehouse,
+			qty=2,
+			rate=150,
+			serial_no=serial_nos,
+			posting_date=add_days(nowdate(), -3),
+		)
+
+		with self.assertRaises(SerialNoExistsInFutureTransactionError) as error:
+			make_stock_entry(
+				item_code=item,
+				source=warehouse,
+				qty=1,
+				serial_no=serial_nos[:1],
+				posting_date=add_days(nowdate(), -5),
+			)
+
+		self.assertIn("Since the stock reconciliation exists for future dates", str(error.exception))
 
 	def receive_serial_nos(self, warehouse, qty):
 		from erpnext.stock.doctype.item.test_item import make_item

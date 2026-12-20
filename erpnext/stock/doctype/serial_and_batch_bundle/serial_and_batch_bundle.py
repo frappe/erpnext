@@ -1250,19 +1250,34 @@ class SerialandBatchBundle(Document):
 			else:
 				title = _("Batches Exists In Future Transaction(s)")
 
+			frappe.throw(
+				self.get_future_entries_message(future_entries, is_cancelled),
+				title=title,
+				exc=SerialNoExistsInFutureTransactionError,
+			)
+
+	def get_future_entries_message(self, future_entries, is_cancelled=False):
+		label = _("Serial Nos") if self.has_serial_no else _("Batches")
+		if all(d.voucher_type == "Stock Reconciliation" for d in future_entries):
 			msg = _(
 				"Since the stock reconciliation exists for future dates, cancel it first. For Serial/Batch, if you want to make a backdated transaction, avoid using stock reconciliation. For more details about the transaction, please refer to the list below."
 			)
+		elif is_cancelled:
+			msg = _(
+				"You cannot cancel this transaction because the {0} below are used in later transactions. Cancel those transactions first."
+			).format(label)
+		else:
+			msg = _(
+				"You cannot post this backdated transaction because the {0} below are used in later transactions. Cancel those transactions first, or post this transaction after them."
+			).format(label)
 
-			msg += "<br><br><ul>"
+		msg += "<br><br><ul>"
+		for d in future_entries:
+			number = d.serial_no if self.has_serial_no else d.batch_no
+			link = get_link_to_form(d.voucher_type, d.voucher_no)
+			msg += "<li>" + _("{0} in {1}").format(number, link) + "</li>"
 
-			for d in future_entries:
-				number = d.serial_no if self.has_serial_no else d.batch_no
-				link = get_link_to_form(d.voucher_type, d.voucher_no)
-				msg += "<li>" + _("{0} in {1}").format(number, link) + "</li>"
-			msg += "</li></ul>"
-
-			frappe.throw(msg, title=title, exc=SerialNoExistsInFutureTransactionError)
+		return msg + "</ul>"
 
 	def get_serial_nos_for_validate(self, is_cancelled=False):
 		serial_nos = [d.serial_no for d in self.entries if d.serial_no]
