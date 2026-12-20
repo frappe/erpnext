@@ -11,7 +11,6 @@ from frappe.utils import cstr, flt
 from erpnext.buying.doctype.purchase_order.services.subcontracting import SubcontractingService
 from erpnext.controllers.item_close import validate_parent_reopen
 from erpnext.manufacturing.doctype.blanket_order.blanket_order import validate_reopen_against_blanket_order
-from erpnext.manufacturing.doctype.job_card.mapper import validate_reopen_of_purchase_order_rows
 from erpnext.stock.doctype.purchase_receipt.services.billing_status import (
 	get_invoiced_qty_against_po_items,
 	get_qty_based_percent_billed,
@@ -30,8 +29,6 @@ class StatusService:
 		if status != "Closed" and was_closed:
 			validate_parent_reopen(doc)
 			validate_reopen_against_blanket_order(doc)
-			if doc.is_subcontracted:
-				validate_reopen_of_purchase_order_rows([d for d in doc.items if not d.closed])
 
 		doc.set_status(update=True, status=status)
 		doc.update_requested_qty()

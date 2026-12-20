@@ -14,8 +14,11 @@ from frappe.utils import flt
 from erpnext.buying.utils import check_on_hold_or_closed_status
 from erpnext.controllers.subcontracting_controller import SubcontractingController
 <<<<<<< HEAD
+<<<<<<< HEAD
 =======
 from erpnext.manufacturing.doctype.job_card.mapper import validate_reopen_against_job_cards
+=======
+>>>>>>> 1f42838 (fix(manufacturing): drop the reopen checks for job card purchase orders)
 from erpnext.manufacturing.doctype.production_plan.services.reservation import hand_off_reserved_stock
 >>>>>>> 08e815c (fix(manufacturing): refuse reopening orders that would over order a job card)
 from erpnext.stock.doctype.stock_reservation_entry.stock_reservation_entry import (
@@ -291,6 +294,7 @@ class SubcontractingOrder(SubcontractingController):
 					)
 				)
 
+<<<<<<< HEAD
 	def validate_reopen_against_job_cards(self):
 		"""Reopening brings back the unreceived qty, which a later order may cover."""
 		qty_by_job_card = defaultdict(float)
@@ -301,6 +305,8 @@ class SubcontractingOrder(SubcontractingController):
 		validate_reopen_against_job_cards(qty_by_job_card)
 
 >>>>>>> 08e815c (fix(manufacturing): refuse reopening orders that would over order a job card)
+=======
+>>>>>>> 1f42838 (fix(manufacturing): drop the reopen checks for job card purchase orders)
 	def validate_supplied_items(self):
 		if self.supplier_warehouse:
 			for item in self.supplied_items:
@@ -835,7 +841,6 @@ def update_subcontracting_order_status(sco: str | Document, status: str | None =
 =======
 	if not status and sco.status == "Closed":
 		sco.validate_purchase_order_rows_are_open()
-		sco.validate_reopen_against_job_cards()
 
 >>>>>>> 08e815c (fix(manufacturing): refuse reopening orders that would over order a job card)
 	set_subcontracting_order_status(sco, status)
