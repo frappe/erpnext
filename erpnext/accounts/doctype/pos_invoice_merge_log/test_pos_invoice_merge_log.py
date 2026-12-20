@@ -461,6 +461,18 @@ class TestPOSInvoiceMergeLog(ERPNextTestSuite):
 			pos_inv = self.make_linked_pos_invoice(two_row_so, qty=1, do_not_save=True).insert()
 			self.assertRaises(frappe.ValidationError, pos_inv.submit)
 
+		with self.subTest(case="subcontracted order"):
+			from erpnext.selling.doctype.sales_order.test_sales_order import make_sales_order
+
+			subcontracted_so = make_sales_order(
+				is_subcontracted=1,
+				item_list=[
+					{"item_code": "Service Item 1", "qty": 1, "fg_item": "Basic FG Item", "fg_item_qty": 1}
+				],
+			)
+			pos_inv = self.make_linked_pos_invoice(subcontracted_so, qty=1, do_not_save=True)
+			self.assertRaisesRegex(frappe.ValidationError, "subcontracted", pos_inv.insert)
+
 		with self.subTest(case="more than the order row has left"):
 			self.make_linked_pos_invoice(so, qty=2)
 			pos_inv = self.make_linked_pos_invoice(so, qty=1, do_not_save=True).insert()
