@@ -1124,6 +1124,10 @@ class calculate_taxes_and_totals:
 
 			self.doc.total_advance = flt(total_allocated_amount, self.doc.precision("total_advance"))
 
+			# auto write-off is recalculated below, so its saved value must not shrink the limit
+			if self.doc.get("write_off_outstanding_amount_automatically"):
+				self.doc.write_off_amount = 0
+
 			grand_total = self.doc.rounded_total or self.doc.grand_total
 
 			if self.doc.party_account_currency == self.doc.currency:
@@ -1140,15 +1144,12 @@ class calculate_taxes_and_totals:
 					- base_write_off_amount
 				)
 
-			if invoice_total > 0 and self.doc.total_advance > invoice_total:
+			if invoice_total >= 0 and self.doc.total_advance > invoice_total:
 				frappe.throw(
 					_("Advance amount cannot be greater than {0} {1}").format(
 						self.doc.party_account_currency, invoice_total
 					)
 				)
-
-			if self.doc.get("write_off_outstanding_amount_automatically"):
-				self.doc.write_off_amount = 0
 
 			self.calculate_outstanding_amount()
 			self.calculate_write_off_amount()
