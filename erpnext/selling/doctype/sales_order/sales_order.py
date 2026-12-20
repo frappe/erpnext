@@ -341,7 +341,7 @@ class SalesOrder(SellingController):
 							frappe.bold(
 								_("'Allow Multiple Sales Orders Against a Customer's Purchase Order'")
 							),
-							get_link_to_form("Selling Settings", "Selling Settings"),
+							get_link_to_form("Selling Settings", "Selling Settings", _("Selling Settings")),
 						)
 					)
 
