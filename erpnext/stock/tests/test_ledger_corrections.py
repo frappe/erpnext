@@ -2,6 +2,7 @@ import frappe
 from frappe.utils import add_days, flt, today
 
 from erpnext.accounts.utils import repost_gle_for_stock_vouchers
+from erpnext.controllers.stock_controller import create_repost_item_valuation_entry
 from erpnext.stock import get_warehouse_account_map
 from erpnext.stock.doctype.item.test_item import make_item
 from erpnext.stock.doctype.purchase_receipt.mapper import make_purchase_invoice
@@ -11,6 +12,7 @@ from erpnext.stock.doctype.stock_reconciliation.test_stock_reconciliation import
 	create_stock_reconciliation,
 )
 from erpnext.stock.ledger_balance import get_balance
+from erpnext.stock.stock_ledger import get_valuation_rate
 from erpnext.tests.utils import ERPNextTestSuite
 
 WAREHOUSE = "_Test Warehouse - _TC"
@@ -223,3 +225,48 @@ class TestLedgerCorrections(ERPNextTestSuite):
 		self.assertEqual([row.voucher_no for row in corrections], [receipt.name])
 		self.assertEqual(get_effective_value(receipt.name, item_code), 600)
 		self.assert_balances_follow_ledger(item_code)
+
+	def test_correction_of_a_legacy_batch_entry_counts_in_the_batch_rate(self):
+		item_code = make_item(
+			properties={"has_batch_no": 1, "create_new_batch": 1, "batch_number_series": "SLC-LEG-.###"}
+		).name
+		receipt = self.post(item_code, -10, 10, 100)
+		sle = frappe.db.get_value(
+			"Stock Ledger Entry",
+			{"voucher_no": receipt, "is_cancelled": 0},
+			["name", "serial_and_batch_bundle"],
+			as_dict=True,
+		)
+		batch_no = frappe.db.get_value(
+			"Serial and Batch Entry", {"parent": sle.serial_and_batch_bundle}, "batch_no"
+		)
+		self.assertTrue(frappe.db.get_value("Batch", batch_no, "use_batchwise_valuation"))
+		frappe.db.set_value(
+			"Serial and Batch Entry", {"parent": sle.serial_and_batch_bundle}, "is_cancelled", 1
+		)
+		frappe.db.set_value(
+			"Stock Ledger Entry",
+			sle.name,
+			{"serial_and_batch_bundle": None, "batch_no": batch_no, "stock_value_difference": 800},
+		)
+
+		create_repost_item_valuation_entry(
+			{
+				"based_on": "Item and Warehouse",
+				"item_code": item_code,
+				"warehouse": WAREHOUSE,
+				"posting_date": add_days(today(), -10),
+				"posting_time": "00:00:00",
+			}
+		)
+
+		self.assertEqual(
+			[(row.correction_of, flt(row.stock_value_difference, 2)) for row in get_corrections(item_code)],
+			[(sle.name, 200)],
+		)
+		self.assertEqual(
+			frappe.db.get_value("Stock Ledger Entry", {"correction_of": sle.name}, "batch_no"), batch_no
+		)
+		self.assertEqual(
+			get_valuation_rate(item_code, WAREHOUSE, "Stock Entry", None, batch_no=batch_no), 100
+		)

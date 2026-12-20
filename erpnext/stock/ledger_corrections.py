@@ -20,6 +20,7 @@ COPIED_FIELDS = (
 	"project",
 	"is_adjustment_entry",
 	"stock_uom",
+	"batch_no",
 )
 
 
