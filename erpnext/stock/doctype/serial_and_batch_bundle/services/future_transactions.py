@@ -187,16 +187,13 @@ class BundleFutureTransactions:
 			else:
 				current_batches = set(get_batches_from_bundle(data.current_serial_and_batch_bundle))
 
-			if is_cancelled:
-				return list(current_serial_nos), list(current_batches)
+			if self.doc.has_serial_no and data.serial_and_batch_bundle:
+				serial_nos = set(get_serial_nos_from_bundle(data.serial_and_batch_bundle))
 
-			if self.doc.has_serial_no:
-				serial_nos = (
-					set(get_serial_nos_from_bundle(data.serial_and_batch_bundle))
-					if data.serial_and_batch_bundle
-					else set([])
-				)
-			elif self.doc.has_batch_no and data.serial_and_batch_bundle:
+			if is_cancelled:
+				return list(serial_nos.intersection(current_serial_nos)), list(current_batches)
+
+			if not self.doc.has_serial_no and self.doc.has_batch_no and data.serial_and_batch_bundle:
 				batches = set(get_batches_from_bundle(data.serial_and_batch_bundle))
 
 			return list(serial_nos.intersection(current_serial_nos)), list(
