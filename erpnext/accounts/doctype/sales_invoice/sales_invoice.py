@@ -20,6 +20,7 @@ from erpnext.accounts.doctype.dunning.dunning import (
 	get_payment_schedule_outstanding,
 )
 from erpnext.accounts.doctype.loyalty_program.loyalty_program import (
+	get_loyalty_amount,
 	get_loyalty_program_details_with_points,
 	validate_loyalty_points,
 )
@@ -301,6 +302,7 @@ class SalesInvoice(SellingController):
 		self.validate_auto_set_posting_time()
 		self.unlink_rate_adjustment_from_orders()
 		self.clear_stale_cash_discount()
+		self.set_loyalty_amount()
 		super().validate()
 
 		if not (self.is_pos or self.is_debit_note):
@@ -396,6 +398,16 @@ class SalesInvoice(SellingController):
 		self.allow_write_off_only_on_pos()
 		self.reset_default_field_value("set_warehouse", "items", "warehouse")
 		self.reset_default_field_value("set_target_warehouse", "items", "target_warehouse")
+
+	def set_loyalty_amount(self):
+		# the totals count the loyalty amount as paid, so it must be set before they run
+		if (
+			not (self.redeem_loyalty_points and self.loyalty_program and self.loyalty_points)
+			or self.is_consolidated
+		):
+			return
+
+		self.loyalty_amount = get_loyalty_amount(self.loyalty_program, self.loyalty_points)
 
 	def validate_accounts(self):
 		self.validate_write_off_account()
