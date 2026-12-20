@@ -1746,6 +1746,9 @@ class TestPurchaseReceipt(ERPNextTestSuite):
 		)
 
 		pr = make_purchase_receipt(qty=10, rate=100)
+		# mapped now: once the receipt is fully invoiced, it has nothing left to map
+		extra_invoice = make_purchase_invoice(pr.name)
+		extra_invoice.items[0].qty = 2
 		pi = make_purchase_invoice(pr.name)
 		pi.submit()
 
@@ -1756,9 +1759,7 @@ class TestPurchaseReceipt(ERPNextTestSuite):
 
 		# the old rule counted the debit note, so it let 2 more units through
 		with self.change_settings("Accounts Settings", {"over_billing_allowance": 20}):
-			pi = make_purchase_invoice(pr.name)
-			pi.items[0].qty = 2
-			pi.submit()
+			extra_invoice.submit()
 
 		frappe.db.set_value("Purchase Receipt Item", pr.items[0].name, "billed_amt", 1000)
 
