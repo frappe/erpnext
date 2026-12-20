@@ -1,0 +1,35 @@
+name: Close stable branch PRs
+
+on:
+  pull_request_target:
+    types: [opened, reopened, edited]
+    branches:
+      - "version-*"
+      - "!version-*-*"
+
+permissions:
+  contents: read
+  pull-requests: write
+
+jobs:
+  close:
+    runs-on: ubuntu-latest
+    if: >-
+      github.event.pull_request.user.login != 'frappe-release-bot[bot]' &&
+      github.event.pull_request.user.login != 'mergify[bot]' &&
+      (github.event.action != 'edited' || github.event.changes.base)
+    steps:
+      - name: Close the PR unless its author is a repo admin
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+          PR: ${{ github.event.pull_request.number }}
+          AUTHOR: ${{ github.event.pull_request.user.login }}
+        run: |
+          permission=$(gh api "repos/$REPO/collaborators/$AUTHOR/permission" --jq .permission)
+          [ "$permission" = "admin" ] && exit 0
+          # The base may have changed while this run was queued
+          base=$(gh pr view "$PR" --repo "$REPO" --json state,baseRefName --jq 'select(.state == "OPEN") | .baseRefName')
+          [[ "$base" =~ ^version-[0-9]+$ ]] || exit 0
+          gh pr close "$PR" --repo "$REPO" --comment "@$AUTHOR, thanks for the contribution, but we do not accept pull requests on a stable branch. Please raise PR on an appropriate hotfix branch.
+          https://github.com/frappe/erpnext/wiki/Pull-Request-Checklist#which-branch"
