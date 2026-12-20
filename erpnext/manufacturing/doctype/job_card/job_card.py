@@ -343,6 +343,11 @@ class JobCard(Document):
 		self.set_status(update_status=True)
 
 	@property
+	def produced_item(self):
+		"""The semi-finished good this operation makes, else the Work Order's production item."""
+		return self.finished_good or self.production_item
+
+	@property
 	def is_cost_carried_forward(self):
 		return bool(self.skip_semi_finished_goods and not self.finished_good)
 
@@ -1210,12 +1215,12 @@ class JobCard(Document):
 			frappe.throw(
 				_(
 					"Quality Inspection is required for the item {0} before completing the job card {1}"
-				).format(get_link_to_form("Item", self.finished_good), bold(self.name))
+				).format(get_link_to_form("Item", self.produced_item), bold(self.name))
 			)
 
 		from erpnext.stock.services.quality_inspection_service import validate_qi_reference
 
-		validate_qi_reference(self, self, item_code=self.production_item)
+		validate_qi_reference(self, self, item_code=self.produced_item)
 
 		action_submit, action_reject = frappe.get_single_value(
 			"Stock Settings",
@@ -1233,7 +1238,7 @@ class JobCard(Document):
 	def handle_unsubmitted_inspection(self, action_submit):
 		message = _("Quality Inspection {0} is not submitted for the item: {1}").format(
 			get_link_to_form("Quality Inspection", self.quality_inspection),
-			get_link_to_form("Item", self.finished_good),
+			get_link_to_form("Item", self.produced_item),
 		)
 		if action_submit == "Stop":
 			frappe.throw(message, title=_("Inspection Submission"), exc=QualityInspectionNotSubmittedError)
@@ -1243,7 +1248,7 @@ class JobCard(Document):
 	def handle_rejected_inspection(self, action_reject):
 		message = _("Quality Inspection {0} is rejected for the item: {1}").format(
 			get_link_to_form("Quality Inspection", self.quality_inspection),
-			get_link_to_form("Item", self.finished_good),
+			get_link_to_form("Item", self.produced_item),
 		)
 		if action_reject == "Stop":
 			frappe.throw(message, title=_("Inspection Rejected"), exc=QualityInspectionRejectedError)
@@ -1900,9 +1905,8 @@ class JobCard(Document):
 			self.wip_warehouse = frappe.get_cached_value("Company", self.company, "default_wip_warehouse")
 
 	def set_stock_uom(self):
-		item_code = self.finished_good or self.production_item
-		if item_code:
-			self.stock_uom = frappe.get_cached_value("Item", item_code, "stock_uom")
+		if self.produced_item:
+			self.stock_uom = frappe.get_cached_value("Item", self.produced_item, "stock_uom")
 
 	def set_operation_id(self):
 		if not (self.work_order and self.operation):
