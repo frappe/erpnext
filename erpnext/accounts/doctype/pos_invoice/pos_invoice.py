@@ -312,9 +312,7 @@ class POSInvoice(SalesInvoice):
 		self.item_allowance, self.global_qty_allowance, self.global_amount_allowance = {}, None, None
 		for order_row in order_rows:
 			totals = pending[order_row.name]
-			item = frappe._dict(
-				order_row, idx=next(d.idx for d in self.items if d.so_detail == order_row.name)
-			)
+			item = frappe._dict(order_row)
 			# the merge applies one update stock flag to all rows, so check delivery either way
 			item.delivered_qty = flt(order_row.delivered_qty) + totals.qty
 			item.target_ref_field = "qty"
