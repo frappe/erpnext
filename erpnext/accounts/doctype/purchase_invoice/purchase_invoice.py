@@ -2261,7 +2261,9 @@ class PurchaseInvoice(BuyingController):
 		return bool(
 			self.is_return
 			and pr_details
-			and frappe.db.exists("Purchase Receipt Item", {"name": ("in", pr_details), "received_qty": ("<", 0)})
+			and frappe.db.exists(
+				"Purchase Receipt Item", {"name": ("in", pr_details), "received_qty": ("<", 0)}
+			)
 		)
 
 	def get_already_billed_amount(self, reference_names, item_ref_dn, based_on):
