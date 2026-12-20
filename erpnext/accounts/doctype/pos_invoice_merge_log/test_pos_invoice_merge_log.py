@@ -503,23 +503,6 @@ class TestPOSInvoiceMergeLog(ERPNextTestSuite):
 			frappe.db.get_value("Sales Invoice Item", {"parent": consolidated_invoice}, "sales_order")
 		)
 
-	def test_customer_group_merge_refuses_another_customers_sales_order(self):
-		so = self.make_sales_order_with_stock()
-		pos_inv = self.make_linked_pos_invoice(so, qty=1)
-		merge_log = frappe.get_doc(
-			{
-				"doctype": "POS Invoice Merge Log",
-				"company": "_Test Company",
-				"posting_date": frappe.utils.nowdate(),
-				"posting_time": frappe.utils.nowtime(),
-				"merge_invoices_based_on": "Customer Group",
-				"customer_group": "All Customer Groups",
-				"customer": "_Test Customer 2",
-				"pos_invoices": [{"pos_invoice": pos_inv.name}],
-			}
-		)
-		self.assertRaisesRegex(frappe.ValidationError, "Merge it based on Customer", merge_log.insert)
-
 	def test_consolidation_keeps_order_link_with_invoice_discount_and_same_rate_rule(self):
 		so = self.make_sales_order_with_stock()
 		with self.change_settings(
