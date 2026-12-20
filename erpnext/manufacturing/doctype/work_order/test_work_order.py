@@ -1144,6 +1144,29 @@ class TestWorkOrder(ERPNextTestSuite):
 		frappe.db.set_value("Company", "_Test Company", "default_fg_warehouse", None)
 		self.assertEqual(get_fg_warehouse(), "_Test Warehouse 1 - _TC")
 
+	def test_changed_header_source_warehouse_wins_over_bom_rows(self):
+		fg_item = make_item(properties={"is_stock_item": 1}).name
+		raw_materials = [
+			make_item(properties={"is_stock_item": 1, "valuation_rate": 10}).name for _ in range(2)
+		]
+		bom = make_bom(
+			item=fg_item, raw_materials=raw_materials, source_warehouse="Stores - _TC", do_not_save=True
+		)
+		bom.default_source_warehouse = "Stores - _TC"
+		bom.items[1].source_warehouse = "_Test Warehouse 1 - _TC"
+		bom.submit()
+		wo = frappe.new_doc("Work Order", company="_Test Company", production_item=fg_item, bom_no=bom.name)
+
+		def get_row_warehouses(qty):
+			wo.qty = qty
+			wo.get_items_and_operations_from_bom()
+			return [d.source_warehouse for d in wo.required_items]
+
+		self.assertEqual(get_row_warehouses(1), ["Stores - _TC", "_Test Warehouse 1 - _TC"])
+
+		wo.source_warehouse = "_Test Warehouse - _TC"
+		self.assertEqual(get_row_warehouses(2), ["_Test Warehouse - _TC"] * 2)
+
 	def test_operation_time_with_batch_size(self):
 		fg_item = "Test Batch Size Item For BOM"
 		rm1 = "Test Batch Size Item RM 1 For BOM"
