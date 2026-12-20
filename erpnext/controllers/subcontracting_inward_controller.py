@@ -724,6 +724,28 @@ class SubcontractingInwardController:
 				if item.secondary_item_type or item.valuation_type:
 					secondary_qty[(item.item_code, item.t_warehouse)] += item.transfer_qty
 
+			own_rows = {
+				(row.rm_item_code, row.warehouse if row.is_additional_item else None): row
+				for row in frappe.get_all(
+					"Subcontracting Inward Order Received Item",
+					filters={
+						"docstatus": 1,
+						"parent": self.subcontracting_inward_order,
+						"reference_name": fg_item_name,
+						"is_customer_provided_item": 0,
+					},
+					fields=[
+						"rm_item_code",
+						"warehouse",
+						"is_additional_item",
+						"required_qty",
+						"consumed_qty",
+						"billed_qty",
+						"returned_qty",
+					],
+				)
+			}
+			rm_precision = frappe.get_precision("Subcontracting Inward Order Received Item", "consumed_qty")
 			consumed_by_item = defaultdict(float)
 			for item in [item for item in self.items if not item.is_finished_item]:
 				if item.secondary_item_type or item.valuation_type:
@@ -749,34 +771,17 @@ class SubcontractingInwardController:
 							).format(item.idx, get_link_to_form("Item", item.item_code))
 						)
 				else:
-					filters = {
-						"docstatus": 1,
-						"parent": self.subcontracting_inward_order,
-						"reference_name": fg_item_name,
-						"rm_item_code": item.item_code,
-						"warehouse": item.s_warehouse,
-						"is_customer_provided_item": 0,
-						"is_additional_item": 1,
-					}
-					fields = ["required_qty", "consumed_qty", "billed_qty", "returned_qty"]
 					key = (item.item_code, item.s_warehouse)
-					scio_rm_item = frappe.get_value(
-						"Subcontracting Inward Order Received Item", filters, fields, as_dict=True
-					)
-					if not scio_rm_item:
+					if key not in own_rows:
 						# a warehouse without a row of its own was consumed on the BOM row
-						filters.update({"warehouse": ("is", "not set"), "is_additional_item": 0})
 						key = (item.item_code, None)
-						scio_rm_item = frappe.get_value(
-							"Subcontracting Inward Order Received Item", filters, fields, as_dict=True
-						)
 					consumed_by_item[key] += item.transfer_qty
-					precision = item.precision("transfer_qty")
+					scio_rm_item = own_rows.get(key)
 					if scio_rm_item and flt(
-						scio_rm_item.billed_qty - scio_rm_item.returned_qty, precision
+						scio_rm_item.billed_qty - scio_rm_item.returned_qty, rm_precision
 					) > flt(
 						max(scio_rm_item.required_qty, scio_rm_item.consumed_qty - consumed_by_item[key]),
-						precision,
+						rm_precision,
 					):
 						frappe.throw(
 							_(
