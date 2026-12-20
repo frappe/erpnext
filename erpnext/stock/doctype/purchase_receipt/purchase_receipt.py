@@ -1795,12 +1795,14 @@ def get_sales_invoice_items(delivery_note_items: list) -> dict:
 
 
 def get_invoiced_qty_map(purchase_receipt):
-	"""returns a map: {pr_detail: invoiced_qty}"""
+	"""returns a map: {pr_detail: invoiced_qty}, leaving out returns that do not touch the receipt"""
 	invoiced_qty_map = {}
 
 	for pr_detail, qty in frappe.db.sql(
-		"""select pr_detail, qty from `tabPurchase Invoice Item`
-		where purchase_receipt=%s and docstatus=1""",
+		"""select pi_item.pr_detail, pi_item.qty from `tabPurchase Invoice Item` pi_item
+		inner join `tabPurchase Invoice` pi on pi.name = pi_item.parent
+		where pi_item.purchase_receipt=%s and pi_item.docstatus=1
+		and (pi.is_return = 0 or pi.update_billed_amount_in_purchase_receipt = 1)""",
 		purchase_receipt,
 	):
 		if not invoiced_qty_map.get(pr_detail):
