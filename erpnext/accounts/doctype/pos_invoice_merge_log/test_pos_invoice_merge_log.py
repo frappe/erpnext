@@ -537,6 +537,40 @@ class TestPOSInvoiceMergeLog(ERPNextTestSuite):
 			frappe.db.get_value("Sales Invoice Item", {"parent": consolidated_invoice}, "sales_order")
 		)
 
+	def test_subcontracted_order_link_of_a_legacy_sale_is_not_carried_to_the_consolidated_invoice(self):
+		from erpnext.selling.doctype.sales_order.test_sales_order import make_sales_order
+
+		subcontracted_so = make_sales_order(
+			is_subcontracted=1,
+			item_list=[
+				{"item_code": "Service Item 1", "qty": 1, "fg_item": "Basic FG Item", "fg_item_qty": 1}
+			],
+		)
+		legacy_sale = self.make_linked_pos_invoice(subcontracted_so, qty=1, do_not_save=True)
+		legacy_sale.items[0].sales_order = legacy_sale.items[0].so_detail = None
+		legacy_sale.insert().submit()
+		# a link set before POS refused subcontracted orders
+		frappe.db.set_value(
+			"POS Invoice Item",
+			legacy_sale.items[0].name,
+			{"sales_order": subcontracted_so.name, "so_detail": subcontracted_so.items[0].name},
+		)
+		so = self.make_sales_order_with_stock()
+		linked_sale = self.make_linked_pos_invoice(so, qty=1)
+
+		self.make_closing_entry()
+
+		consolidated_invoice = frappe.db.get_value("POS Invoice", legacy_sale.name, "consolidated_invoice")
+		links = frappe.get_all(
+			"Sales Invoice Item",
+			filters={"parent": consolidated_invoice},
+			fields=["pos_invoice", "sales_order", "so_detail"],
+		)
+		self.assertEqual(
+			{d.pos_invoice: (d.sales_order, d.so_detail) for d in links},
+			{legacy_sale.name: (None, None), linked_sale.name: (so.name, so.items[0].name)},
+		)
+
 	def test_consolidation_keeps_order_link_with_invoice_discount_and_same_rate_rule(self):
 		so = self.make_sales_order_with_stock()
 		with self.change_settings(
