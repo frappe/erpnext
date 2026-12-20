@@ -25,7 +25,6 @@ from erpnext.manufacturing.doctype.blanket_order.blanket_order import (
 	clear_unticked_blanket_orders,
 	validate_against_blanket_order,
 )
-from erpnext.manufacturing.doctype.job_card.mapper import validate_reopen_of_purchase_order_rows
 from erpnext.stock.doctype.item.item import get_last_purchase_details
 from erpnext.stock.stock_balance import get_ordered_qty, update_bin_qty
 from erpnext.subcontracting.doctype.subcontracting_bom.subcontracting_bom import (
@@ -464,10 +463,6 @@ class PurchaseOrder(BuyingController):
 
 	def validate_item_close(self, items):
 		SubcontractingService(self).validate_item_close(items)
-
-	def validate_item_reopen(self, items):
-		if self.is_subcontracted:
-			validate_reopen_of_purchase_order_rows(items)
 
 	def update_prevdoc_status(self):
 		if self.is_subcontracted:
