@@ -114,7 +114,7 @@ class ShippingRule(Document):
 			by_value = True
 
 		elif self.calculate_based_on == "Net Weight":
-			value = doc.total_net_weight
+			value = flt(doc.total_net_weight, doc.precision("total_net_weight"))
 			by_value = True
 
 		elif self.calculate_based_on == "Fixed":
@@ -151,9 +151,20 @@ class ShippingRule(Document):
 		return flt(base_net_total, doc.precision("base_net_total"))
 
 	def get_shipping_amount_from_rules(self, value):
-		for condition in self.get("conditions"):
-			if not condition.to_value or (flt(condition.from_value) <= flt(value) <= flt(condition.to_value)):
+		value = flt(value)
+		conditions = self.get("conditions")
+		for condition in conditions:
+			if flt(condition.from_value) <= value and (
+				not condition.to_value or value <= flt(condition.to_value)
+			):
 				return condition.shipping_amount
+
+		# An amount in a gap between rows (499.50 with 0-499 and 500+, or 150 with 0-100,
+		# 200-300 and 500+) is still charged by the row with no To Value. Below every row, none applies.
+		if conditions and value > min(flt(d.from_value) for d in conditions):
+			for condition in conditions:
+				if not condition.to_value:
+					return condition.shipping_amount
 
 		return 0.0
 
