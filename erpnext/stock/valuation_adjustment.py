@@ -43,7 +43,13 @@ from erpnext.accounts.default_accounts import STOCK_ADJUSTMENT, get_default_acco
 from erpnext.stock.bin_state import set_bin_state_from_ledger
 from erpnext.stock.doctype.serial_no.serial_no import get_serial_nos
 from erpnext.stock.expected_valuation import ADJUSTMENT_ENTRY, QueuePool, iterate_expected_stock_at
-from erpnext.stock.ledger_balance import get_balance, get_point, get_point_after, get_running_entry
+from erpnext.stock.ledger_balance import (
+	fold_corrections,
+	get_balance,
+	get_point,
+	get_point_after,
+	get_running_entry,
+)
 from erpnext.stock.period_balance import is_period_balance_maintained
 from erpnext.stock.period_balance.fill import rebuild_item_warehouse
 from erpnext.stock.serial_batch_bundle import RESERVING_VOUCHER_TYPES
@@ -51,6 +57,7 @@ from erpnext.stock.stock_ledger import make_sl_entries
 from erpnext.stock.utils import get_combine_datetime
 
 QTY_NOISE = 1e-9
+CANCEL_SKIPPED_FIELDS = ("name", "stock_value_difference", "stored_values")
 
 
 class BackdatedEntryBeforeAdjustmentError(frappe.ValidationError):
@@ -669,8 +676,14 @@ class AdjustmentEntry:
 		"""Reverse every entry of the reset, the last one first."""
 		entries = frappe.get_all(
 			"Stock Ledger Entry",
-			filters={"voucher_type": self.doc.doctype, "voucher_no": self.doc.name, "is_cancelled": 0},
+			filters={
+				"voucher_type": self.doc.doctype,
+				"voucher_no": self.doc.name,
+				"is_cancelled": 0,
+				"correction_of": ("is", "not set"),
+			},
 			fields=[
+				"name",
 				"item_code",
 				"warehouse",
 				"posting_date",
@@ -682,12 +695,12 @@ class AdjustmentEntry:
 				"serial_and_batch_bundle",
 				"stock_uom",
 			],
-			order_by="posting_datetime asc, creation asc",
+			order_by="posting_datetime asc, creation asc, name asc",
 		)
 
 		sl_entries = [
 			frappe._dict(
-				entry,
+				{field: value for field, value in entry.items() if field not in CANCEL_SKIPPED_FIELDS},
 				doctype="Stock Ledger Entry",
 				voucher_type=self.doc.doctype,
 				voucher_no=self.doc.name,
@@ -695,7 +708,7 @@ class AdjustmentEntry:
 				is_cancelled=1,
 				is_adjustment_entry=1,
 			)
-			for entry in entries
+			for entry in fold_corrections(entries)
 		]
 		sl_entries.reverse()
 

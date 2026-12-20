@@ -10,6 +10,7 @@ from erpnext.accounts.utils import get_fiscal_year
 from erpnext.stock.doctype.item.test_item import make_item
 from erpnext.stock.doctype.stock_entry.stock_entry_utils import make_stock_entry
 from erpnext.stock.stock_ledger_audit import StockLedgerAudit, audit_stock_ledger_entries
+from erpnext.stock.tests.test_utils import get_ledger_entry
 from erpnext.tests.utils import ERPNextTestSuite
 
 COMPANY = "_Test Company"
@@ -19,7 +20,7 @@ WAREHOUSE = "Stores - _TC"
 class TestStockLedgerAudit(ERPNextTestSuite):
 	def setUp(self):
 		self.from_date = get_fiscal_year(today(), company=COMPANY)[1]
-		self.item = make_item(properties={"valuation_method": "Moving Average"}).name
+		self.item = make_item(properties={"valuation_method": "FIFO"}).name
 
 	def make_receipt(self, qty, rate, posting_date=None):
 		entry = make_stock_entry(
@@ -36,7 +37,7 @@ class TestStockLedgerAudit(ERPNextTestSuite):
 	def make_incorrect_entry(self):
 		self.make_receipt(10, 100)
 		sle = self.make_receipt(5, 120)
-		frappe.db.set_value("Stock Ledger Entry", sle, {"stock_value": 1500, "valuation_rate": 100})
+		frappe.db.set_value("Stock Ledger Entry", sle, "stock_value_difference", 500)
 		return sle
 
 	def run_audit(self):
@@ -59,7 +60,7 @@ class TestStockLedgerAudit(ERPNextTestSuite):
 		self.assertEqual(len(reposts), 1)
 		self.assertEqual((reposts[0].posting_date, reposts[0].posting_time), posting)
 		self.assertEqual(reposts[0].status, "Completed")
-		self.assertEqual(frappe.db.get_value("Stock Ledger Entry", sle, "stock_value"), 1600)
+		self.assertEqual(get_ledger_entry({"name": sle}).stock_value, 1600)
 
 	def test_correct_entries_are_not_reposted(self):
 		self.make_receipt(10, 100)
@@ -71,7 +72,7 @@ class TestStockLedgerAudit(ERPNextTestSuite):
 
 	def test_entries_before_fiscal_year_are_not_audited(self):
 		sle = self.make_receipt(10, 100, posting_date=add_days(self.from_date, -1))
-		frappe.db.set_value("Stock Ledger Entry", sle, {"stock_value": 900, "valuation_rate": 90})
+		frappe.db.set_value("Stock Ledger Entry", sle, "stock_value_difference", 900)
 		self.make_receipt(5, 120)
 
 		self.run_audit()

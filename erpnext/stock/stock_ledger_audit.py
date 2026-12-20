@@ -6,6 +6,8 @@ from frappe import _
 from frappe.utils import get_datetime, today
 
 from erpnext.accounts.utils import get_fiscal_year
+from erpnext.stock.ledger_balance import fold_corrections
+from erpnext.stock.ledger_running import get_openings_at_queue_value, set_running_values
 from erpnext.stock.report.stock_ledger_invariant_check.stock_ledger_invariant_check import (
 	SLE_FIELDS,
 	add_invariant_check_fields,
@@ -99,36 +101,29 @@ class StockLedgerAudit:
 	def get_first_incorrect_sle(self, item_code, warehouse):
 		sles = frappe.get_all(
 			"Stock Ledger Entry",
-			fields=[*SLE_FIELDS, "item_code", "warehouse"],
+			fields=SLE_FIELDS,
 			filters={
 				"item_code": item_code,
 				"warehouse": warehouse,
 				"is_cancelled": 0,
+				"correction_of": ("is", "not set"),
 				"posting_datetime": (">=", self.from_datetime),
 			},
-			order_by="posting_datetime, creation",
+			order_by="posting_datetime, creation, name",
 		)
+		opening = get_openings_at_queue_value([(item_code, warehouse)], self.from_datetime)[
+			(item_code, warehouse)
+		]
+		set_running_values(fold_corrections(sles), {(item_code, warehouse): opening})
 
 		filters = frappe._dict(item_code=item_code, warehouse=warehouse)
-		add_invariant_check_fields(sles, filters, self.get_opening_sle(item_code, warehouse))
+		add_invariant_check_fields(
+			sles, filters, frappe._dict(qty_after_transaction=opening.qty, stock_value=opening.value)
+		)
 
 		for sle in sles:
 			if not is_sle_has_correct_data(sle, self.float_precision, self.currency_precision):
 				return sle
-
-	def get_opening_sle(self, item_code, warehouse):
-		return frappe.db.get_value(
-			"Stock Ledger Entry",
-			{
-				"item_code": item_code,
-				"warehouse": warehouse,
-				"is_cancelled": 0,
-				"posting_datetime": ("<", self.from_datetime),
-			},
-			["qty_after_transaction", "stock_value"],
-			order_by="posting_datetime desc, creation desc",
-			as_dict=True,
-		)
 
 	def has_scheduler_repost(self, sle):
 		return frappe.db.exists(

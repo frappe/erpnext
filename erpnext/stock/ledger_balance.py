@@ -7,7 +7,7 @@ import frappe
 from frappe.model.meta import get_field_precision
 from frappe.query_builder import Order
 from frappe.query_builder.functions import Sum
-from frappe.utils import flt, get_datetime
+from frappe.utils import create_batch, flt, get_datetime
 
 from erpnext.stock.doctype.inventory_dimension.inventory_dimension import get_inventory_dimensions
 from erpnext.stock.period_balance import (
@@ -223,9 +223,11 @@ def get_entry_page(item_code, warehouse, from_datetime, before, last):
 
 
 def get_entry_fields(sle):
-	fields = [sle[field] for field in ENTRY_FIELDS]
-	fields.extend(sle[dimension.fieldname] for dimension in get_inventory_dimensions())
-	return fields
+	return [sle[field] for field in get_entry_fieldnames()]
+
+
+def get_entry_fieldnames():
+	return [*ENTRY_FIELDS, *(dimension.fieldname for dimension in get_inventory_dimensions())]
 
 
 def get_before_condition(table, point):
@@ -284,23 +286,24 @@ def get_correction_value(name):
 
 
 def get_corrections(names):
-	if not names:
-		return {}
+	corrections = defaultdict(list)
+	for names_to_read in create_batch(names, PAGE_SIZE):
+		for row in get_correction_rows(names_to_read):
+			corrections[row.correction_of].append(row)
 
+	return corrections
+
+
+def get_correction_rows(names):
 	sle = frappe.qb.DocType("Stock Ledger Entry")
-	rows = (
+	return (
 		frappe.qb.from_(sle)
-		.select(sle.correction_of, *CORRECTED_FIELDS, *RATE_FIELDS)
+		.select(sle.correction_of, sle.modified, *CORRECTED_FIELDS, *RATE_FIELDS)
 		.where(sle.correction_of.isin(names) & (sle.is_cancelled == 0))
 		.orderby(sle.modified)
 		.orderby(sle.name)
 		.run(as_dict=True)
 	)
-	corrections = defaultdict(list)
-	for row in rows:
-		corrections[row.correction_of].append(row)
-
-	return corrections
 
 
 def apply_corrections(entry, corrections):
@@ -500,14 +503,18 @@ def get_bundle_queues(entries):
 def get_entries_with_balance(entries):
 	for entry in fold_corrections(entries):
 		balance = get_balance(entry.item_code, entry.warehouse, get_point_after(entry))
-		entry.update(
-			qty_after_transaction=flt(balance.qty),
-			valuation_rate=flt(balance.rate, RATE_PRECISION),
-			stock_value=get_held_value(balance),
-			stock_queue=json.dumps(balance.queue or []),
-		)
+		entry.update(get_running_fields(balance))
 
 	return entries
+
+
+def get_running_fields(balance):
+	return {
+		"qty_after_transaction": flt(balance.qty),
+		"valuation_rate": flt(balance.rate, RATE_PRECISION),
+		"stock_value": get_held_value(balance),
+		"stock_queue": json.dumps(balance.queue or []),
+	}
 
 
 def get_entry_balance(entry):

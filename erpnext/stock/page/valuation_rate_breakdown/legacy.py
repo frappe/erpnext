@@ -4,6 +4,7 @@ from frappe.utils import flt
 from pypika.terms import Criterion
 
 from erpnext.stock.doctype.serial_no.serial_no import get_serial_nos
+from erpnext.stock.ledger_balance import fold_corrections
 
 SQL_FILTERED_SERIALS = 50
 
@@ -62,7 +63,7 @@ def has_legacy_rows(item_code, warehouse):
 	first = (
 		frappe.qb.from_(sle)
 		.select(sle.serial_and_batch_bundle, sle.batch_no, sle.serial_no)
-		.where(in_warehouse & (sle.creation == first_created))
+		.where(in_warehouse & (sle.creation == first_created) & sle.correction_of.isnull())
 		.limit(1)
 		.run(as_dict=True)
 	)
@@ -150,7 +151,7 @@ def get_serial_rows(item_code, warehouse, row, wanted=None, inclusive=True):
 		frappe.qb.from_(sle)
 		.select(sle.name, sle.voucher_type, sle.voucher_no, sle.posting_date, sle.posting_datetime)
 		.select(sle.creation, sle.actual_qty, sle.stock_value_difference, sle.serial_no, sle.batch_no)
-		.select(sle.serial_and_batch_bundle)
+		.select(sle.serial_and_batch_bundle, sle.incoming_rate, sle.outgoing_rate)
 		.where(legacy_condition(sle, item_code, warehouse, row, inclusive))
 		.where(sle.serial_no.isnotnull() & (sle.serial_no != ""))
 	)
@@ -160,4 +161,4 @@ def get_serial_rows(item_code, warehouse, row, wanted=None, inclusive=True):
 
 		query = query.where(Criterion.any([has_serial(sle, serial_no) for serial_no in sorted(wanted)]))
 
-	return query.run(as_dict=True)
+	return fold_corrections(query.run(as_dict=True))

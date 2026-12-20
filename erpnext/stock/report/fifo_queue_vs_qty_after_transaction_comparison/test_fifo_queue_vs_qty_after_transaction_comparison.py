@@ -42,9 +42,7 @@ class TestFifoQueueVsQtyAfterTransactionComparison(ERPNextTestSuite):
 			"name",
 		)
 
-		# corrupt the running balance so it no longer matches the FIFO queue (the queue holds 10,
-		# but the stored qty_after_transaction now claims 7)
-		frappe.db.set_value("Stock Ledger Entry", sle, "qty_after_transaction", 7, update_modified=False)
+		frappe.db.set_value("Stock Ledger Entry", sle, "stock_value_difference", 700, update_modified=False)
 
 		data = self.run_report({"company": "_Test Company", "item_code": item, "warehouse": warehouse})
 
@@ -65,7 +63,7 @@ class TestFifoQueueVsQtyAfterTransactionComparison(ERPNextTestSuite):
 		).name
 		entry = make_stock_entry(item_code=item, to_warehouse="Stores - _TC", qty=3, rate=100)
 		sle = frappe.db.get_value("Stock Ledger Entry", {"voucher_no": entry.name, "item_code": item}, "name")
-		frappe.db.set_value("Stock Ledger Entry", sle, "qty_after_transaction", 2, update_modified=False)
+		frappe.db.set_value("Stock Ledger Entry", sle, "stock_value_difference", 200, update_modified=False)
 
 		data = self.run_report({"company": "_Test Company", "item_code": item})
 
@@ -92,7 +90,7 @@ class TestFifoQueueVsQtyAfterTransactionComparison(ERPNextTestSuite):
 			item_code=item, to_warehouse="Stores - _TC", qty=5, rate=100, posting_date="2026-06-20"
 		)
 		sle = frappe.db.get_value("Stock Ledger Entry", {"voucher_no": entry.name}, "name")
-		frappe.db.set_value("Stock Ledger Entry", sle, "qty_after_transaction", 7, update_modified=False)
+		frappe.db.set_value("Stock Ledger Entry", sle, "stock_value_difference", 700, update_modified=False)
 
 		data = self.run_report(
 			{

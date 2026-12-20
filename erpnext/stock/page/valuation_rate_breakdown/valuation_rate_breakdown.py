@@ -6,6 +6,17 @@ from frappe.query_builder import Order
 from frappe.utils import escape_html, flt
 from pypika.terms import ExistsCriterion
 
+from erpnext.stock import ledger_balance
+from erpnext.stock.ledger_balance import (
+	fold_corrections,
+	get_before_condition,
+	get_entries_with_balance,
+	get_entry_fields,
+	get_held_value,
+	get_point,
+	get_point_after,
+)
+from erpnext.stock.ledger_running import set_window_running_values
 from erpnext.stock.page.valuation_rate_breakdown import legacy
 from erpnext.stock.page.valuation_rate_breakdown.backdated import set_backdated_details
 from erpnext.stock.page.valuation_rate_breakdown.ledger_checks import set_ledger_problems, set_repost_start
@@ -47,7 +58,14 @@ def get_valuation_steps(
 	if item.valued_by:
 		set_serial_batch_details(result.entries, rows, item, warehouse, focus)
 
-	set_backdated_details(result.entries, rows, item_code, warehouse, get_lot_method(item))
+	set_backdated_details(
+		result.entries,
+		rows,
+		item_code,
+		warehouse,
+		get_lot_method(item),
+		is_repost_due=bool(result.repost_status),
+	)
 	if focus:
 		apply_focus(result, focus)
 	else:
@@ -236,14 +254,17 @@ def get_anchor(entry, item_code, warehouse):
 	anchor = frappe.db.get_value(
 		"Stock Ledger Entry",
 		entry,
-		["item_code", "warehouse", "posting_datetime", "creation", "stock_value"],
+		["name", "item_code", "warehouse", "posting_datetime", "creation", "correction_of"],
 		as_dict=True,
 	)
-	if not anchor or anchor.item_code != item_code or anchor.warehouse != warehouse:
+	if not anchor or anchor.item_code != item_code or anchor.warehouse != warehouse or anchor.correction_of:
 		frappe.throw(
 			_("Stock Ledger Entry {0} does not belong to this item and warehouse").format(escape_html(entry))
 		)
 
+	anchor.stock_value = get_held_value(
+		ledger_balance.get_balance(item_code, warehouse, get_point_after(anchor))
+	)
 	return anchor
 
 
@@ -251,41 +272,27 @@ def fetch_ledger_rows(item_code, warehouse, anchor, inclusive, focus=None):
 	sle = frappe.qb.DocType("Stock Ledger Entry")
 	query = (
 		frappe.qb.from_(sle)
-		.select(
-			sle.name,
-			sle.posting_date,
-			sle.posting_time,
-			sle.voucher_type,
-			sle.voucher_no,
-			sle.actual_qty,
-			sle.incoming_rate,
-			sle.qty_after_transaction,
-			sle.valuation_rate,
-			sle.stock_value,
-			sle.stock_value_difference,
-			sle.stock_queue,
-			sle.is_adjustment_entry,
-			sle.serial_and_batch_bundle,
-			sle.batch_no,
-			sle.serial_no,
-			sle.posting_datetime,
-			sle.creation,
-			sle.modified,
+		.select(*get_entry_fields(sle), sle.modified)
+		.where(
+			(sle.item_code == item_code)
+			& (sle.warehouse == warehouse)
+			& (sle.is_cancelled == 0)
+			& sle.correction_of.isnull()
 		)
-		.where((sle.item_code == item_code) & (sle.warehouse == warehouse) & (sle.is_cancelled == 0))
 		.orderby(sle.posting_datetime, order=Order.desc)
 		.orderby(sle.creation, order=Order.desc)
+		.orderby(sle.name, order=Order.desc)
 		.limit(PAGE_SIZE + 1)
 	)
 	if anchor:
-		same_time = sle.posting_datetime == anchor.posting_datetime
-		creation = sle.creation <= anchor.creation if inclusive else sle.creation < anchor.creation
-		query = query.where((sle.posting_datetime < anchor.posting_datetime) | (same_time & creation))
+		point = get_point(anchor.posting_datetime, anchor.creation, anchor.name, inclusive=inclusive)
+		query = query.where(get_before_condition(sle, point))
 
 	if focus:
-		query = query.where(moves_focus(sle, focus))
+		rows = query.where(moves_focus(sle, focus)).run(as_dict=True)
+		return get_entries_with_balance(rows)
 
-	return query.run(as_dict=True)
+	return set_window_running_values(item_code, warehouse, query.run(as_dict=True))
 
 
 def moves_focus(sle, focus):
@@ -436,17 +443,19 @@ def get_original_rates(voucher_nos, item_code, warehouse):
 	sle = frappe.qb.DocType("Stock Ledger Entry")
 	rows = (
 		frappe.qb.from_(sle)
-		.select(sle.voucher_no, sle.actual_qty, sle.incoming_rate, sle.stock_value_difference)
+		.select(sle.name, sle.voucher_no, sle.actual_qty, sle.incoming_rate, sle.outgoing_rate)
+		.select(sle.stock_value_difference)
 		.where(
 			(sle.item_code == item_code)
 			& (sle.warehouse == warehouse)
 			& (sle.is_cancelled == 0)
+			& sle.correction_of.isnull()
 			& (sle.actual_qty != 0)
 			& (sle.voucher_no.isin(list(voucher_nos)))
 		)
 		.run(as_dict=True)
 	)
-	return get_weighted_rates(rows)
+	return get_weighted_rates(fold_corrections(rows))
 
 
 def get_weighted_rates(rows):

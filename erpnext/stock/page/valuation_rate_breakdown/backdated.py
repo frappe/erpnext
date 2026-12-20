@@ -1,9 +1,15 @@
 import json
 
 import frappe
-from frappe.query_builder import Order
 from frappe.utils import flt
 
+from erpnext.stock.ledger_balance import (
+	apply_corrections,
+	get_balance,
+	get_corrections,
+	get_point,
+	get_running_entry,
+)
 from erpnext.stock.valuation import FIFOValuation, LIFOValuation
 
 REPLAY_LIMIT = 2000
@@ -11,7 +17,7 @@ MA_METHOD = "Moving Average"
 QUEUE_CLASSES = {"FIFO": FIFOValuation, "LIFO": LIFOValuation}
 
 
-def set_backdated_details(entries, rows, item_code, warehouse, valuation_method):
+def set_backdated_details(entries, rows, item_code, warehouse, valuation_method, is_repost_due=False):
 	if not rows:
 		return
 
@@ -25,15 +31,11 @@ def set_backdated_details(entries, rows, item_code, warehouse, valuation_method)
 		entry.later_dated_count = counts.get(entry.name, 0)
 		entry.changed_by = get_changed_by(row, late_rows)
 		if entry.changed_by:
-			entry.awaiting_recalculation = is_awaiting_recalculation(row, entry.changed_by)
+			entry.awaiting_recalculation = is_repost_due
 			affected.append((entry, row))
 
 	if affected and can_replay(valuation_method):
 		set_rates_when_entered(affected, item_code, warehouse, valuation_method)
-
-
-def is_awaiting_recalculation(row, changed_by):
-	return row.modified < max(change.changed_on for change in changed_by)
 
 
 def can_replay(valuation_method):
@@ -51,6 +53,7 @@ def get_later_dated_counts(rows, item_code, warehouse):
 			& (sle.posting_datetime > min(row.posting_datetime for row in rows))
 			& (sle.creation < max(row.creation for row in rows))
 			& (sle.is_cancelled == 0)
+			& sle.correction_of.isnull()
 		)
 		.run(as_dict=True)
 	)
@@ -99,6 +102,7 @@ def late_rows_query(sle, rows, item_code, warehouse):
 			(sle.item_code == item_code)
 			& (sle.warehouse == warehouse)
 			& (sle.posting_datetime < max(row.posting_datetime for row in rows))
+			& sle.correction_of.isnull()
 		)
 	)
 
@@ -139,72 +143,49 @@ def get_change_kind(late, entered_on):
 
 def set_rates_when_entered(affected, item_code, warehouse, valuation_method):
 	earliest = min(change.posting_datetime for entry, _row in affected for change in entry.changed_by)
-	start = get_start_row(item_code, warehouse, earliest)
 	upto = max(row.posting_datetime for _entry, row in affected)
-	if is_too_long_to_replay(item_code, warehouse, start, upto):
+	if is_too_long_to_replay(item_code, warehouse, earliest, upto):
 		return
 
-	history = get_history(item_code, warehouse, start, upto, valuation_method)
+	start = get_running_entry(get_balance(item_code, warehouse, get_point(earliest), from_ledger=True))
+	history = get_history(item_code, warehouse, earliest, upto)
+	corrections = get_corrections([row.name for row in history])
 	for entry, row in affected:
-		replayed = replay_until(row, start, history, valuation_method, get_return_rate(entry))
+		replayed = replay_until(row, start, history, corrections, valuation_method, get_return_rate(entry))
 		if replayed:
 			entry.rate_when_entered = replayed.rate
 			entry.rate_after_when_entered = replayed.rate_after
 
 
-def get_start_row(item_code, warehouse, earliest):
+def is_too_long_to_replay(item_code, warehouse, earliest, upto):
 	sle = frappe.qb.DocType("Stock Ledger Entry")
-	rows = (
-		frappe.qb.from_(sle)
-		.select(sle.posting_datetime, sle.creation, sle.qty_after_transaction, sle.valuation_rate)
-		.select(sle.stock_value, sle.stock_queue)
-		.where(
-			(sle.item_code == item_code)
-			& (sle.warehouse == warehouse)
-			& (sle.is_cancelled == 0)
-			& (sle.posting_datetime < earliest)
-		)
-		.orderby(sle.posting_datetime, order=Order.desc)
-		.orderby(sle.creation, order=Order.desc)
-		.limit(1)
-		.run(as_dict=True)
-	)
-	return rows[0] if rows else None
-
-
-def is_too_long_to_replay(item_code, warehouse, start, upto):
-	sle = frappe.qb.DocType("Stock Ledger Entry")
-	query = history_query(sle, item_code, warehouse, start, upto)
+	query = history_query(sle, item_code, warehouse, earliest, upto)
 	return bool(query.select(sle.name).limit(1).offset(REPLAY_LIMIT).run())
 
 
-def get_history(item_code, warehouse, start, upto, valuation_method):
+def get_history(item_code, warehouse, earliest, upto):
 	sle = frappe.qb.DocType("Stock Ledger Entry")
-	query = (
-		history_query(sle, item_code, warehouse, start, upto)
+	return (
+		history_query(sle, item_code, warehouse, earliest, upto)
 		.select(sle.name, sle.voucher_type, sle.voucher_no, sle.posting_datetime, sle.creation, sle.modified)
-		.select(sle.is_cancelled, sle.actual_qty, sle.incoming_rate, sle.stock_value_difference)
-		.select(sle.qty_after_transaction, sle.valuation_rate, sle.stock_value, sle.is_adjustment_entry)
+		.select(sle.is_cancelled, sle.actual_qty, sle.incoming_rate, sle.outgoing_rate)
+		.select(sle.stock_value_difference, sle.qty_after_transaction, sle.valuation_rate)
+		.select(sle.is_adjustment_entry)
 		.orderby(sle.posting_datetime)
 		.orderby(sle.creation)
+		.orderby(sle.name)
+		.run(as_dict=True)
 	)
-	if valuation_method in QUEUE_CLASSES:
-		query = query.select(sle.stock_queue)
-
-	return query.run(as_dict=True)
 
 
-def history_query(sle, item_code, warehouse, start, upto):
-	query = frappe.qb.from_(sle).where(
-		(sle.item_code == item_code) & (sle.warehouse == warehouse) & (sle.posting_datetime <= upto)
+def history_query(sle, item_code, warehouse, earliest, upto):
+	return frappe.qb.from_(sle).where(
+		(sle.item_code == item_code)
+		& (sle.warehouse == warehouse)
+		& (sle.posting_datetime >= earliest)
+		& (sle.posting_datetime <= upto)
+		& sle.correction_of.isnull()
 	)
-	if start:
-		query = query.where(
-			(sle.posting_datetime > start.posting_datetime)
-			| ((sle.posting_datetime == start.posting_datetime) & (sle.creation > start.creation))
-		)
-
-	return query
 
 
 def get_return_rate(entry):
@@ -214,21 +195,24 @@ def get_return_rate(entry):
 	return None
 
 
-def replay_until(target, start, history, valuation_method, return_rate=None):
+def replay_until(target, start, history, corrections, valuation_method, return_rate=None):
 	book = make_book(start, valuation_method)
 	for row in history:
 		if not existed_when_entered(row, target.creation):
 			continue
 
+		row = get_row_when_entered(row, corrections.get(row.name, []), target.creation)
 		if row.name == target.name:
 			return book.apply(row, return_rate)
 
-		if row.modified <= target.creation and not row.is_cancelled:
-			book.sync(row)
-		else:
-			book.apply(row)
+		book.apply(row)
 
 	return None
+
+
+def get_row_when_entered(row, corrections, entered_on):
+	made_before = [correction for correction in corrections if correction.modified <= entered_on]
+	return apply_corrections(frappe._dict(row), made_before)
 
 
 def existed_when_entered(row, entered_on):

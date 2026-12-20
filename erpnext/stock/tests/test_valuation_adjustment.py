@@ -49,10 +49,12 @@ from erpnext.stock.report.stock_valuation_comparison.stock_valuation_comparison 
 from erpnext.stock.report.stock_valuation_comparison.test_stock_valuation_comparison import (
 	make_batch_without_batch_wise_valuation,
 )
+from erpnext.stock.tests.test_utils import get_ledger_entries
 from erpnext.stock.valuation_adjustment import (
 	ADJUSTMENT_ENTRY,
 	BackdatedEntryBeforeAdjustmentError,
 	ManualAdjustmentEntryError,
+	rebuild_state_from_ledger,
 )
 from erpnext.tests.utils import ERPNextTestSuite
 
@@ -89,17 +91,21 @@ class ValuationFixTestCase(ERPNextTestSuite):
 		return [row.stock_ledger_entry for row in self.run_report(item_code)]
 
 	def corrupt_entry(self, voucher_no, item_code=None, bundle_value=None, **values) -> str:
-		"""Leave wrong values on the voucher's ledger entry, and on its bundle when given."""
-		filters = {"voucher_no": voucher_no, "is_cancelled": 0}
+		"""Leave wrong values on the voucher's ledger entry, and on its bundle when given, and hold
+		the balances the ledger then adds up to."""
+		filters = {"voucher_no": voucher_no, "is_cancelled": 0, "correction_of": ("is", "not set")}
 		if item_code:
 			filters["item_code"] = item_code
 
-		sle = frappe.db.get_value("Stock Ledger Entry", filters, "name")
-		frappe.db.set_value("Stock Ledger Entry", sle, values, update_modified=False)
+		sle = frappe.db.get_value(
+			"Stock Ledger Entry", filters, ["name", "item_code", "warehouse"], as_dict=True
+		)
+		frappe.db.set_value("Stock Ledger Entry", sle.name, values, update_modified=False)
+		rebuild_state_from_ledger(sle.item_code, sle.warehouse)
 
 		if bundle_value is not None:
 			# the bundle carries the same wrong value, and the rate it makes
-			bundle = frappe.db.get_value("Stock Ledger Entry", sle, "serial_and_batch_bundle")
+			bundle = frappe.db.get_value("Stock Ledger Entry", sle.name, "serial_and_batch_bundle")
 			entry = frappe.db.get_value(
 				"Serial and Batch Entry", {"parent": bundle}, ["name", "qty"], as_dict=True
 			)
@@ -110,20 +116,14 @@ class ValuationFixTestCase(ERPNextTestSuite):
 				update_modified=False,
 			)
 
-		return sle
+		return sle.name
 
 	def get_ledger_before_adjustment(self, item_code) -> list[tuple]:
-		return frappe.get_all(
-			"Stock Ledger Entry",
-			filters={
-				"item_code": item_code,
-				"is_cancelled": 0,
-				"posting_date": ("<", get_adjustment_date()),
-			},
-			fields=["name", "qty_after_transaction", "stock_value", "stock_value_difference"],
-			order_by="posting_datetime, creation",
-			as_list=True,
+		fields = ["name", "qty_after_transaction", "stock_value", "stock_value_difference"]
+		entries = get_ledger_entries(
+			{"item_code": item_code, "is_cancelled": 0, "posting_date": ("<", get_adjustment_date())}
 		)
+		return [tuple(entry[field] for field in fields) for entry in entries]
 
 	def fix_by_repost(self, item_code):
 		differences = self.get_differences(item_code)
@@ -198,7 +198,7 @@ class ValuationFixTestCase(ERPNextTestSuite):
 		make_stock_entry(item_code=item, target=WAREHOUSE, qty=10, rate=100, posting_date=last_year(60))
 		make_stock_entry(item_code=item, target=WAREHOUSE, qty=10, rate=150, posting_date=last_year(55))
 		issue = make_stock_entry(item_code=item, source=WAREHOUSE, qty=4, posting_date=last_year(50))
-		self.corrupt_entry(issue.name, stock_value_difference=-450, stock_value=2050)
+		self.corrupt_entry(issue.name, stock_value_difference=-450)
 		make_stock_entry(item_code=item, source=WAREHOUSE, qty=2, posting_date=this_year(1))
 
 		return item
@@ -209,24 +209,19 @@ class ValuationFixTestCase(ERPNextTestSuite):
 
 		make_stock_entry(item_code=item, target=WAREHOUSE, qty=10, rate=100, posting_date=last_year(60))
 		issue = make_stock_entry(item_code=item, source=WAREHOUSE, qty=4, posting_date=last_year(50))
-		self.corrupt_entry(issue.name, stock_value_difference=-430, stock_value=570)
+		self.corrupt_entry(issue.name, stock_value_difference=-430)
 		make_stock_entry(item_code=item, source=WAREHOUSE, qty=1, posting_date=this_year(1))
 
 		return item
 
 	def make_wrong_balance_qty(self) -> str:
-		"""The issue left a balance of 7 at 700 behind, where 6 at 600 are on hand."""
+		"""The issue of 4 took out 300 instead of 400: the ledger holds 6 at 700, where 6 at 600 are on
+		hand. Its qty adds up from its entries, so only the value can be wrong."""
 		item = make_item(properties={"is_stock_item": 1, "valuation_method": "FIFO"}).name
 
 		make_stock_entry(item_code=item, target=WAREHOUSE, qty=10, rate=100, posting_date=last_year(60))
 		issue = make_stock_entry(item_code=item, source=WAREHOUSE, qty=4, posting_date=last_year(50))
-		self.corrupt_entry(
-			issue.name,
-			qty_after_transaction=7,
-			stock_value=700,
-			stock_value_difference=-300,
-			stock_queue=frappe.as_json([[7, 100]]),
-		)
+		self.corrupt_entry(issue.name, stock_value_difference=-300)
 
 		return item
 
@@ -259,7 +254,7 @@ class ValuationFixTestCase(ERPNextTestSuite):
 		issue = make_stock_entry(
 			item_code=item, source=WAREHOUSE, qty=4, batch_no=batch_no, posting_date=last_year(50)
 		)
-		self.corrupt_entry(issue.name, stock_value_difference=-300, stock_value=700)
+		self.corrupt_entry(issue.name, stock_value_difference=-300)
 		make_stock_entry(
 			item_code=item, source=WAREHOUSE, qty=1, batch_no=batch_no, posting_date=this_year(1)
 		)
@@ -276,7 +271,7 @@ class ValuationFixTestCase(ERPNextTestSuite):
 		issue = make_stock_entry(
 			item_code=item, source=WAREHOUSE, qty=10, batch_no=empty_batch, posting_date=last_year(50)
 		)
-		self.corrupt_entry(issue.name, bundle_value=-800, stock_value_difference=-800, stock_value=800)
+		self.corrupt_entry(issue.name, bundle_value=-800, stock_value_difference=-800)
 
 		return item, empty_batch
 
@@ -299,13 +294,7 @@ class ValuationFixTestCase(ERPNextTestSuite):
 		issue = make_stock_entry(
 			item_code=item, source=WAREHOUSE, qty=4, batch_no=second_batch, posting_date=last_year(50)
 		)
-		self.corrupt_entry(
-			issue.name,
-			bundle_value=-600,
-			stock_value_difference=-600,
-			stock_value=1900,
-			stock_queue=frappe.as_json([[10, 100], [6, 150]]),
-		)
+		self.corrupt_entry(issue.name, bundle_value=-600, stock_value_difference=-600)
 
 		return item
 
@@ -326,7 +315,7 @@ class ValuationFixTestCase(ERPNextTestSuite):
 		issue = make_stock_entry(
 			item_code=item, source=WAREHOUSE, qty=4, batch_no=batch_no, posting_date=last_year(50)
 		)
-		self.corrupt_entry(issue.name, stock_value_difference=-500, stock_value=500)
+		self.corrupt_entry(issue.name, stock_value_difference=-500)
 
 		return item
 
@@ -347,7 +336,7 @@ class ValuationFixTestCase(ERPNextTestSuite):
 		issue = make_stock_entry(
 			item_code=item, source=WAREHOUSE, qty=1, serial_no=[serial_no], posting_date=last_year(50)
 		)
-		self.corrupt_entry(issue.name, bundle_value=-150, stock_value_difference=-150, stock_value=450)
+		self.corrupt_entry(issue.name, bundle_value=-150, stock_value_difference=-150)
 
 		return item
 
@@ -367,7 +356,7 @@ class ValuationFixTestCase(ERPNextTestSuite):
 			{"name": frappe.generate_hash(length=10), "creation": add_to_date(sle.creation, seconds=-1)}
 		)
 		copy.db_insert()
-		sle.db_set({"qty_after_transaction": 4, "stock_value": 400}, update_modified=False)
+		rebuild_state_from_ledger(item, WAREHOUSE)
 
 		return item
 
@@ -382,20 +371,14 @@ class ValuationFixTestCase(ERPNextTestSuite):
 		return item
 
 	def make_standard_cost_balance_qty_wrong(self) -> str:
-		"""A Standard Cost item at 100: the issue left a balance of 7 at 700 behind, where 6 are on
-		hand."""
+		"""A Standard Cost item at 100: the issue of 4 took out 300 instead of 400, so the ledger holds 6
+		at 700 where 6 at 600 are on hand. The issue after it was posted before the value went wrong."""
 		item = self.make_standard_cost_item()
 
 		make_stock_entry(item_code=item, target=WAREHOUSE, qty=10, basic_rate=100, posting_date=last_year(60))
 		issue = make_stock_entry(item_code=item, source=WAREHOUSE, qty=4, posting_date=last_year(50))
-		self.corrupt_entry(
-			issue.name,
-			qty_after_transaction=7,
-			stock_value=700,
-			stock_value_difference=-300,
-			stock_queue=frappe.as_json([[7, 100]]),
-		)
 		make_stock_entry(item_code=item, source=WAREHOUSE, qty=1, posting_date=this_year(1))
+		self.corrupt_entry(issue.name, stock_value_difference=-300)
 
 		return item
 
@@ -412,7 +395,7 @@ class ValuationFixTestCase(ERPNextTestSuite):
 		issue = make_stock_entry(
 			item_code=item, source=WAREHOUSE, qty=1, serial_no=[serial_no], posting_date=last_year(50)
 		)
-		self.corrupt_entry(issue.name, stock_value_difference=-150, stock_value=150)
+		self.corrupt_entry(issue.name, stock_value_difference=-150)
 
 		return item
 
@@ -544,7 +527,7 @@ class TestFixingWrongLedgers(ValuationFixTestCase):
 		issue = make_stock_entry(
 			item_code=item, source=WAREHOUSE, qty=1, serial_no=[serial_no], posting_date=last_year(50)
 		)
-		self.corrupt_entry(issue.name, bundle_value=-50, stock_value_difference=-50, stock_value=1616.66)
+		self.corrupt_entry(issue.name, bundle_value=-50, stock_value_difference=-50)
 
 		adjustment = self.fix_by_adjustment_entry(item)
 
@@ -558,7 +541,7 @@ class TestFixingWrongLedgers(ValuationFixTestCase):
 		receipt = make_stock_entry(
 			item_code=item, target=WAREHOUSE, qty=1, rate=10, posting_date=last_year(50)
 		)
-		self.corrupt_entry(receipt.name, stock_value_difference=15, stock_value=21)
+		self.corrupt_entry(receipt.name, stock_value_difference=15)
 
 		# the ledger rounds the value after every counted-in row: 16, not 16.01
 		self.fix_by_adjustment_entry(item)
@@ -575,7 +558,7 @@ class TestFixingWrongLedgers(ValuationFixTestCase):
 				item_code=item, target=WAREHOUSE, qty=3, basic_rate=1.001, posting_date=last_year(days)
 			)
 		issue = make_stock_entry(item_code=item, source=WAREHOUSE, qty=1, posting_date=last_year(50))
-		self.corrupt_entry(issue.name, stock_value_difference=-6, stock_value=24.03)
+		self.corrupt_entry(issue.name, stock_value_difference=-6)
 
 		# a row per batch, but the ledger values the whole balance at the standard rate: 29.03, not 29
 		self.fix_by_adjustment_entry(item)
@@ -623,7 +606,7 @@ class TestAdjustmentEntry(ValuationFixTestCase):
 		item = make_item(properties={"is_stock_item": 1, "valuation_method": "FIFO"}).name
 		make_stock_entry(item_code=item, target=warehouse, qty=10, rate=100, posting_date=last_year(60))
 		issue = make_stock_entry(item_code=item, source=warehouse, qty=4, posting_date=last_year(50))
-		self.corrupt_entry(issue.name, stock_value_difference=-450, stock_value=550)
+		self.corrupt_entry(issue.name, stock_value_difference=-450)
 
 		differences = [
 			row.stock_ledger_entry
@@ -858,11 +841,11 @@ class TestAdjustmentEntry(ValuationFixTestCase):
 		)
 
 	def test_reserved_stock_blocks_an_adjustment_that_changes_qty(self):
-		item = self.make_wrong_balance_qty()
+		item = self.make_serial_no_counted_twice()
 		result = make_adjustment_entry(COMPANY, self.get_differences(item), get_adjustment_date(), "00:00:00")
 		adjustment = frappe.get_doc("Stock Reconciliation", result["adjustment_entry"])
 
-		# the ledger holds 7 and the adjustment sets 6, which reserved stock may not allow
+		# the ledger holds 4 and the adjustment sets 2, which reserved stock may not allow
 		with patch_reserved_qty({(item, WAREHOUSE): 1}):
 			self.assertRaises(frappe.ValidationError, adjustment.submit)
 

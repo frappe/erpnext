@@ -66,6 +66,8 @@ from frappe.utils import cint, create_batch, flt, get_datetime, getdate
 
 from erpnext.controllers.sales_and_purchase_return import get_return_against_item_fields
 from erpnext.stock.doctype.serial_no.serial_no import get_serial_nos
+from erpnext.stock.ledger_balance import fold_corrections
+from erpnext.stock.ledger_running import get_ledger_entries_with_running_values
 from erpnext.stock.utils import get_stock_value_precision
 
 # Why an entry got the value it did; shown next to the expected values.
@@ -115,6 +117,8 @@ LEDGER_FIELDS = (
 	"batch_no",
 	"serial_and_batch_bundle",
 	"is_adjustment_entry",
+	"has_batch_no",
+	"has_serial_no",
 )
 
 
@@ -869,17 +873,18 @@ def get_ledger_entries(item_warehouses: list[tuple[str, str]], to_date, settings
 	query = (
 		frappe.qb.from_(sle)
 		.select(*fields)
-		.where((sle.is_cancelled == 0) & of_item_warehouses)
+		.where((sle.is_cancelled == 0) & sle.correction_of.isnull() & of_item_warehouses)
 		.orderby(sle.item_code)
 		.orderby(sle.warehouse)
 		.orderby(sle.posting_datetime)
 		.orderby(sle.creation)
+		.orderby(sle.name)
 	)
 	if to_date:
 		query = query.where(sle.posting_date <= getdate(to_date))
 
 	entries_by_item_warehouse = {}
-	for entry in query.run(as_dict=True):
+	for entry in get_ledger_entries_with_running_values(query.run(as_dict=True)):
 		entries_by_item_warehouse.setdefault((entry.item_code, entry.warehouse), []).append(entry)
 
 	return entries_by_item_warehouse
@@ -1044,17 +1049,19 @@ def get_purchase_return_rates(ledger_entries) -> dict[str, float | None]:
 		)
 
 		receipt_rates, receipt_row_rates = {}, {}
-		for receipt in frappe.get_all(
+		receipts = frappe.get_all(
 			"Stock Ledger Entry",
 			filters={
 				"voucher_type": voucher_type,
 				"voucher_no": ("in", list(set(returned_vouchers.values()))),
 				"is_cancelled": 0,
+				"correction_of": ("is", "not set"),
 				"actual_qty": (">", 0),
 			},
-			fields=["voucher_no", "voucher_detail_no", "item_code", "warehouse", "incoming_rate"],
+			fields=["name", "voucher_no", "voucher_detail_no", "item_code", "warehouse", "incoming_rate"],
 			order_by="posting_datetime asc, creation asc",
-		):
+		)
+		for receipt in fold_corrections(receipts):
 			key = (receipt.voucher_no, receipt.item_code, receipt.warehouse)
 			receipt_rates.setdefault(key, flt(receipt.incoming_rate))
 			receipt_row_rates.setdefault((*key, receipt.voucher_detail_no), flt(receipt.incoming_rate))

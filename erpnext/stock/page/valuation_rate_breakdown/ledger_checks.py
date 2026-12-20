@@ -4,6 +4,8 @@ import frappe
 from frappe.query_builder import Order
 from frappe.utils import cint, flt
 
+from erpnext.stock.ledger_balance import get_before_condition, get_entry_fields, get_point
+from erpnext.stock.ledger_running import set_window_running_values
 from erpnext.stock.page.valuation_rate_breakdown.serial_batch import ROUNDING_GAP
 
 QUEUE_METHODS = ("FIFO", "LIFO")
@@ -151,27 +153,20 @@ def find_run_start(item, warehouse, row, precision):
 
 def get_older_rows(item_code, warehouse, row):
 	sle = frappe.qb.DocType("Stock Ledger Entry")
-	same_time = (sle.posting_datetime == row.posting_datetime) & (sle.creation < row.creation)
-	return (
+	rows = (
 		frappe.qb.from_(sle)
-		.select(
-			sle.name,
-			sle.posting_date,
-			sle.posting_time,
-			sle.voucher_type,
-			sle.voucher_no,
-			sle.qty_after_transaction,
-			sle.valuation_rate,
-			sle.stock_value,
-			sle.stock_queue,
-			sle.serial_and_batch_bundle,
-			sle.posting_datetime,
-			sle.creation,
+		.select(*get_entry_fields(sle))
+		.where(
+			(sle.item_code == item_code)
+			& (sle.warehouse == warehouse)
+			& (sle.is_cancelled == 0)
+			& sle.correction_of.isnull()
 		)
-		.where((sle.item_code == item_code) & (sle.warehouse == warehouse) & (sle.is_cancelled == 0))
-		.where((sle.posting_datetime < row.posting_datetime) | same_time)
+		.where(get_before_condition(sle, get_point(row.posting_datetime, row.creation, row.name)))
 		.orderby(sle.posting_datetime, order=Order.desc)
 		.orderby(sle.creation, order=Order.desc)
+		.orderby(sle.name, order=Order.desc)
 		.limit(WALK_SIZE)
 		.run(as_dict=True)
 	)
+	return set_window_running_values(item_code, warehouse, rows)

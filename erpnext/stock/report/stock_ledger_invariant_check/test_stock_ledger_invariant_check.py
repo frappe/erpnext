@@ -6,7 +6,10 @@ import json
 import frappe
 
 from erpnext.stock.doctype.stock_entry.stock_entry_utils import make_stock_entry
-from erpnext.stock.report.stock_ledger_invariant_check.stock_ledger_invariant_check import execute
+from erpnext.stock.report.stock_ledger_invariant_check.stock_ledger_invariant_check import (
+	add_fifo_fields,
+	execute,
+)
 from erpnext.tests.utils import ERPNextTestSuite
 
 WAREHOUSE = "Stores - _TC"
@@ -54,7 +57,7 @@ class TestStockLedgerInvariantCheck(ERPNextTestSuite):
 			"Stock Ledger Entry", {"item_code": item, "warehouse": WAREHOUSE, "is_cancelled": 0}
 		)
 		frappe.db.set_value(
-			"Stock Ledger Entry", sle.name, "qty_after_transaction", sle.qty_after_transaction + 5
+			"Stock Ledger Entry", sle.name, "stock_value_difference", sle.stock_value_difference + 50
 		)
 
 		data = self.run_report(item_code=item, show_incorrect_entries=1)
@@ -67,36 +70,38 @@ class TestStockLedgerInvariantCheck(ERPNextTestSuite):
 		sle = frappe.get_last_doc(
 			"Stock Ledger Entry", {"item_code": item, "warehouse": WAREHOUSE, "is_cancelled": 0}
 		)
-		tampered_queue = json.dumps([[sle.qty_after_transaction + 5, 100]])
-		frappe.db.set_value("Stock Ledger Entry", sle.name, "stock_queue", tampered_queue)
+		frappe.db.set_value("Stock Ledger Entry", sle.name, "actual_qty", sle.actual_qty - 5)
 
 		data = self.run_report(item_code=item, show_incorrect_entries=1)
 		self.assertEqual(len(data), 2)
 		self.assertEqual(data[-1].name, sle.name)
 
 	def test_null_rate_in_fifo_queue_is_valued_at_zero(self):
-		item = self.make_movements()
-		sle = frappe.get_last_doc(
-			"Stock Ledger Entry", {"item_code": item, "warehouse": WAREHOUSE, "is_cancelled": 0}
-		)
-		frappe.db.set_value(
-			"Stock Ledger Entry", sle.name, "stock_queue", json.dumps([[sle.qty_after_transaction, None]])
+		sle = frappe._dict(
+			stock_queue=json.dumps([[11, None]]),
+			qty_after_transaction=11,
+			stock_value=0,
+			valuation_rate=0,
+			stock_value_difference=0,
 		)
 
-		data = self.run_report(item_code=item)
+		add_fifo_fields(sle, None)
 
-		self.assertEqual(data[-1].fifo_stock_value, 0)
+		self.assertEqual(sle.fifo_stock_value, 0)
 
 	def test_show_incorrect_entries_catches_a_wrong_valuation_rate(self):
 		item = self.make_movements()
-		sle = frappe.get_last_doc(
-			"Stock Ledger Entry", {"item_code": item, "warehouse": WAREHOUSE, "is_cancelled": 0}
-		)
-		frappe.db.set_value("Stock Ledger Entry", sle.name, "valuation_rate", sle.valuation_rate + 10)
+		receipt = frappe.get_all(
+			"Stock Ledger Entry",
+			filters={"item_code": item, "warehouse": WAREHOUSE, "is_cancelled": 0},
+			fields=["name", "incoming_rate"],
+			order_by="posting_datetime, creation",
+		)[1]
+		frappe.db.set_value("Stock Ledger Entry", receipt.name, "incoming_rate", receipt.incoming_rate + 10)
 
 		data = self.run_report(item_code=item, show_incorrect_entries=1)
 
-		self.assertEqual(data[-1].name if data else None, sle.name)
+		self.assertEqual([row.name for row in data][1:2], [receipt.name])
 
 	@ERPNextTestSuite.change_settings("System Settings", {"float_precision": 3, "currency_precision": 2})
 	def test_rounded_stock_values_are_not_incorrect(self):
