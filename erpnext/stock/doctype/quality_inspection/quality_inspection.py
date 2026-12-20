@@ -317,10 +317,17 @@ class QualityInspection(Document):
 			if not reading.status:
 				frappe.throw(_("Row #{0}: Status is mandatory").format(reading.idx))
 
+	def get_job_card_produced_item(self):
+		finished_good, production_item = frappe.db.get_value(
+			"Job Card", self.reference_name, ["finished_good", "production_item"]
+		) or (None, None)
+		return finished_good or production_item
+
 	def update_qc_reference(self, remove_reference=False):
 		quality_inspection = self.name if self.docstatus < 2 and not remove_reference else ""
 
 		if self.reference_type == "Job Card":
+<<<<<<< HEAD
 			if self.reference_name:
 				frappe.db.sql(
 					f"""
@@ -330,6 +337,16 @@ class QualityInspection(Document):
 				""",
 					(quality_inspection, self.modified, self.reference_name, self.item_code),
 				)
+=======
+			if self.reference_name and self.item_code == self.get_job_card_produced_item():
+				ref = frappe.qb.DocType(self.reference_type)
+				(
+					frappe.qb.update(ref)
+					.set(ref.quality_inspection, quality_inspection)
+					.set(ref.modified, self.modified)
+					.where(ref.name == self.reference_name)
+				).run()
+>>>>>>> 5929c47 (fix(manufacturing): inspect the semi-finished good on its job card)
 
 		else:
 			doctype = self.reference_type + " Item"
@@ -534,12 +551,14 @@ def item_query(doctype: Any, txt: str | None, searchfield: Any, start: int, page
 	if not reference_doctype or not reference_name or not isinstance(reference_name, str):
 		return []
 	elif reference_doctype == "Job Card":
-		return frappe.get_list(
-			"Job Card",
-			filters={"name": reference_name},
-			fields=["production_item", "item_name"],
-			as_list=True,
+		job_cards = frappe.get_list(
+			"Job Card", filters={"name": reference_name}, fields=["finished_good", "production_item"]
 		)
+		if not job_cards:
+			return []
+
+		item_code = job_cards[0].finished_good or job_cards[0].production_item
+		return [[item_code, frappe.get_cached_value("Item", item_code, "item_name")]]
 	else:
 		my_filters = [
 			["items.parent", "=", reference_name],
