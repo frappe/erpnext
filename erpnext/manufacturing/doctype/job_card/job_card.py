@@ -315,6 +315,11 @@ class JobCard(Document):
 		made_qty = flt(self.total_completed_qty) + flt(self.process_loss_qty)
 		return flt(made_qty, precision) < flt(self.for_quantity, precision)
 
+	@property
+	def produced_item(self):
+		"""The semi-finished good this operation makes, else the Work Order's production item."""
+		return self.finished_good or self.production_item
+
 	def set_manufactured_qty(self):
 		table_name = "Stock Entry"
 		child_name = "Stock Entry Detail"
@@ -1107,12 +1112,12 @@ class JobCard(Document):
 				frappe.throw(
 					_(
 						"Quality Inspection is required for the item {0} before completing the job card {1}"
-					).format(get_link_to_form("Item", self.finished_good), bold(self.name))
+					).format(get_link_to_form("Item", self.produced_item), bold(self.name))
 				)
 
 			from erpnext.stock.doctype.quality_inspection.quality_inspection import validate_qi_reference
 
-			validate_qi_reference(self, self, item_code=self.production_item)
+			validate_qi_reference(self, self, item_code=self.produced_item)
 
 			qa_status, docstatus = frappe.get_value(
 				"Quality Inspection", self.quality_inspection, ["status", "docstatus"]
@@ -1122,7 +1127,7 @@ class JobCard(Document):
 					frappe.throw(
 						_("Quality Inspection {0} is not submitted for the item: {1}").format(
 							get_link_to_form("Quality Inspection", self.quality_inspection),
-							get_link_to_form("Item", self.finished_good),
+							get_link_to_form("Item", self.produced_item),
 						),
 						title=_("Inspection Submission"),
 						exc=QualityInspectionNotSubmittedError,
@@ -1131,7 +1136,7 @@ class JobCard(Document):
 					frappe.msgprint(
 						_("Quality Inspection {0} is not submitted for the item: {1}").format(
 							get_link_to_form("Quality Inspection", self.quality_inspection),
-							get_link_to_form("Item", self.finished_good),
+							get_link_to_form("Item", self.produced_item),
 						),
 						alert=True,
 						indicator="orange",
@@ -1141,7 +1146,7 @@ class JobCard(Document):
 					frappe.throw(
 						_("Quality Inspection {0} is rejected for the item: {1}").format(
 							get_link_to_form("Quality Inspection", self.quality_inspection),
-							get_link_to_form("Item", self.finished_good),
+							get_link_to_form("Item", self.produced_item),
 						),
 						title=_("Inspection Rejected"),
 						exc=QualityInspectionRejectedError,
@@ -1150,7 +1155,7 @@ class JobCard(Document):
 					frappe.msgprint(
 						_("Quality Inspection {0} is rejected for the item: {1}").format(
 							get_link_to_form("Quality Inspection", self.quality_inspection),
-							get_link_to_form("Item", self.finished_good),
+							get_link_to_form("Item", self.produced_item),
 						),
 						alert=True,
 						indicator="orange",
@@ -1767,9 +1772,8 @@ class JobCard(Document):
 			self.wip_warehouse = frappe.get_cached_value("Company", self.company, "default_wip_warehouse")
 
 	def set_stock_uom(self):
-		item_code = self.finished_good or self.production_item
-		if item_code:
-			self.stock_uom = frappe.get_cached_value("Item", item_code, "stock_uom")
+		if self.produced_item:
+			self.stock_uom = frappe.get_cached_value("Item", self.produced_item, "stock_uom")
 
 	def set_operation_id(self):
 		if not (self.work_order and self.operation):

@@ -204,7 +204,7 @@ frappe.ui.form.on("Job Card", {
 		frm.set_query("quality_inspection", () => ({
 			query: "erpnext.stock.doctype.quality_inspection.quality_inspection.quality_inspection_query",
 			filters: {
-				item_code: doc.production_item,
+				item_code: doc.finished_good || doc.production_item,
 				reference_name: doc.name,
 			},
 		}));
@@ -647,8 +647,7 @@ frappe.ui.form.on("Job Card", {
 				inspection_type: "In Process",
 				reference_type: "Job Card",
 				reference_name: frm.doc.name,
-				item_code: frm.doc.production_item,
-				item_name: frm.doc.item_name,
+				item_code: frm.doc.finished_good || frm.doc.production_item,
 				item_serial_no: frm.doc.serial_no,
 				batch_no: frm.doc.batch_no,
 				quality_inspection_template: frm.doc.quality_inspection_template,
