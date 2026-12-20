@@ -343,7 +343,12 @@ class PurchaseInvoice(BuyingController):
 				"Purchase Order", "po_detail", "qty", billing_flag="update_billed_amount_in_purchase_order"
 			)
 		else:
-			billing_validation.validate_multiple_billing("Purchase Receipt", "pr_detail", "amount")
+			billing_validation.validate_multiple_billing(
+				"Purchase Receipt",
+				"pr_detail",
+				"amount",
+				billing_flag="update_billed_amount_in_purchase_receipt",
+			)
 		self.set_status()
 		self.validate_purchase_receipt_if_update_stock()
 		self.validate_exchange_rate_with_purchase_receipt()
