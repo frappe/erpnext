@@ -2638,11 +2638,7 @@ class TestPurchaseInvoice(ERPNextTestSuite, StockTestMixin):
 		# Cost of Item is zero in Purchase Receipt
 		pr = make_purchase_receipt(qty=1, rejected_qty=1, rate=0)
 
-		stock_value_difference = frappe.db.get_value(
-			"Stock Ledger Entry",
-			{"voucher_type": "Purchase Receipt", "voucher_no": pr.name},
-			"stock_value_difference",
-		)
+		stock_value_difference = get_ledger_value({"voucher_type": "Purchase Receipt", "voucher_no": pr.name})
 		self.assertEqual(stock_value_difference, 0)
 
 		pi = create_purchase_invoice_from_receipt(pr.name)
@@ -2653,21 +2649,17 @@ class TestPurchaseInvoice(ERPNextTestSuite, StockTestMixin):
 		pi.save()
 		pi.submit()
 
-		stock_value_difference = frappe.db.get_value(
-			"Stock Ledger Entry",
-			{"voucher_type": "Purchase Receipt", "voucher_no": pr.name, "warehouse": pi.items[0].warehouse},
-			"stock_value_difference",
+		stock_value_difference = get_ledger_value(
+			{"voucher_type": "Purchase Receipt", "voucher_no": pr.name, "warehouse": pi.items[0].warehouse}
 		)
 		self.assertEqual(stock_value_difference, 150)
 
-		stock_value_difference = frappe.db.get_value(
-			"Stock Ledger Entry",
+		stock_value_difference = get_ledger_value(
 			{
 				"voucher_type": "Purchase Receipt",
 				"voucher_no": pr.name,
 				"warehouse": pi.items[0].rejected_warehouse,
-			},
-			"stock_value_difference",
+			}
 		)
 
 		self.assertFalse(stock_value_difference)

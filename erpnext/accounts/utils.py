@@ -3012,6 +3012,24 @@ def is_immutable_ledger_enabled():
 	return frappe.get_single_value("Accounts Settings", "enable_immutable_ledger")
 
 
+def get_vouchers_with_ledger_entries(voucher_type: str, voucher_nos: list) -> set:
+	"""The vouchers of `voucher_type` among `voucher_nos` that have Stock Ledger or GL entries."""
+	if not voucher_nos:
+		return set()
+
+	voucher = DocType(voucher_type)
+	has_entries = Criterion.any(
+		ExistsCriterion(
+			frappe.qb.from_(ledger)
+			.select(ledger.name)
+			.where((ledger.voucher_type == voucher_type) & (ledger.voucher_no == voucher.name))
+		)
+		for ledger in (DocType("Stock Ledger Entry"), DocType("GL Entry"))
+	)
+	query = frappe.qb.from_(voucher).select(voucher.name).where(voucher.name.isin(voucher_nos) & has_entries)
+	return set(query.run(pluck=True))
+
+
 def pre_submit_validation(doc, check_prev_docstatus=False, check_credit_limit=False, check_packed_qty=False):
 	if (
 		doc.docstatus != 0

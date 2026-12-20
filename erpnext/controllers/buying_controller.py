@@ -2018,6 +2018,7 @@ class BuyingController(SubcontractingController):
 		return asset.name
 
 	def update_fixed_asset(self, field, delete_asset=False):
+		kept_assets = self.get_assets_kept_on_cancel(field) if delete_asset else set()
 		for d in self.get("items"):
 			if d.is_fixed_asset:
 				is_auto_create_enabled = frappe.db.get_value("Item", d.item_code, "auto_create_assets")
@@ -2025,7 +2026,7 @@ class BuyingController(SubcontractingController):
 
 				for asset in assets:
 					asset = frappe.get_doc("Asset", asset.name)
-					if delete_asset and is_auto_create_enabled:
+					if delete_asset and is_auto_create_enabled and asset.name not in kept_assets:
 						# need to delete movements to delete assets otherwise throws link exists error
 						movements = frappe.get_all(
 							"Asset Movement Item",
@@ -2057,6 +2058,16 @@ class BuyingController(SubcontractingController):
 						asset.flags.ignore_validate = True
 
 					asset.save()
+
+	def get_assets_kept_on_cancel(self, field):
+		"""Assets with ledger entries stay cancelled unless Accounts Settings allows deleting them."""
+		from erpnext.accounts.utils import get_vouchers_with_ledger_entries
+
+		if frappe.get_single_value("Accounts Settings", "delete_linked_ledger_entries"):
+			return set()
+
+		assets = frappe.get_all("Asset", filters={field: self.name}, pluck="name")
+		return get_vouchers_with_ledger_entries("Asset", assets)
 
 	def delete_linked_asset(self):
 		if self.doctype == "Purchase Invoice" and not self.get("update_stock"):

@@ -570,8 +570,9 @@ class AccountsController(TransactionBase):
 			self._remove_advance_payment_ledger_entries()
 
 	def validate_no_ledger_entries(self):
-		filters = {"voucher_type": self.doctype, "voucher_no": self.name}
-		if not any(frappe.db.exists(ledger, filters) for ledger in ("Stock Ledger Entry", "GL Entry")):
+		from erpnext.accounts.utils import get_vouchers_with_ledger_entries
+
+		if not get_vouchers_with_ledger_entries(self.doctype, [self.name]):
 			return
 
 		frappe.throw(
