@@ -10,8 +10,13 @@
 #   - Optional platform prefix: platform:username (e.g., github:user).
 #   - Denounce with minus prefix: -username or -platform:username.
 #   - Optional details after a space following the handle.
+0xD0M1M0
 aakvatech
+dafrose
+HenningWendtland
+humedi
 loicdokos
+MarcCon
 rtdany10
 Sudhanshu-Badole
 trustedcomputer
