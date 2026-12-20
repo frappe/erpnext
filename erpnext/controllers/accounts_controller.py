@@ -2714,20 +2714,31 @@ class AccountsController(TransactionBase):
 
 		return ref_wise_billed_amount
 
-	def get_already_billed_amount(self, reference_names, item_ref_dn, based_on):
+	def get_already_billed_amount(
+		self, reference_names, item_ref_dn, based_on, billing_flag: str | None = None
+	):
+		"""With `billing_flag`, debit notes that have that invoice field off are left out."""
 		item_doctype = frappe.qb.DocType(self.items[0].doctype)
-		based_on_field = frappe.qb.Field(based_on)
-		join_field = frappe.qb.Field(item_ref_dn)
+		based_on_field = item_doctype[based_on]
+		join_field = item_doctype[item_ref_dn]
 
-		return frappe._dict(
-			(
-				frappe.qb.from_(item_doctype)
-				.select(join_field, Sum(based_on_field))
-				.where(join_field.isin(reference_names))
-				.where((item_doctype.docstatus == 1) & (item_doctype.parent != self.name))
-				.groupby(join_field)
-			).run()
+		query = (
+			frappe.qb.from_(item_doctype)
+			.select(join_field, Sum(based_on_field))
+			.where(join_field.isin(reference_names))
+			.where((item_doctype.docstatus == 1) & (item_doctype.parent != self.name))
+			.groupby(join_field)
 		)
+
+		if billing_flag:
+			invoice = frappe.qb.DocType(self.doctype)
+			query = (
+				query.inner_join(invoice)
+				.on(invoice.name == item_doctype.parent)
+				.where((invoice.is_return == 0) | (invoice[billing_flag] == 1))
+			)
+
+		return frappe._dict(query.run())
 
 	def throw_overbill_exception(self, overbilled_items, precision, based_on: str):
 		message = (

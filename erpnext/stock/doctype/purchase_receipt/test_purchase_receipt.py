@@ -1626,7 +1626,7 @@ class TestPurchaseReceipt(ERPNextTestSuite):
 		},
 	)
 	def test_non_updating_debit_note_kept_out_of_amount_billing(self):
-		from erpnext.accounts.doctype.purchase_invoice.mapper import make_debit_note
+		from erpnext.accounts.doctype.purchase_invoice.purchase_invoice import make_debit_note
 
 		pr = make_purchase_receipt(qty=10, rate=100)
 		pi = make_purchase_invoice(pr.name)
