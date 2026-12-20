@@ -2827,6 +2827,24 @@ class TestPurchaseInvoice(ERPNextTestSuite, StockTestMixin):
 
 		set_advance_flag(company="_Test Company", flag=0, default_account="")
 
+	def test_auto_allocated_advance_leaves_room_for_write_off(self):
+		from erpnext.accounts.doctype.payment_entry.test_payment_entry import create_payment_entry
+
+		supplier = create_supplier().name
+		create_payment_entry(party=supplier, paid_amount=100, save=True, submit=True)
+
+		pi = make_purchase_invoice(supplier=supplier, rate=100, qty=1, do_not_save=True)
+		pi.disable_rounded_total = 1
+		pi.write_off_amount = 10
+		pi.write_off_account = "_Test Write Off - _TC"
+		pi.write_off_cost_center = "_Test Cost Center - _TC"
+		pi.allocate_advances_automatically = 1
+		pi.save()
+		pi.submit()
+
+		self.assertEqual(pi.total_advance, 90)
+		self.assertEqual(pi.outstanding_amount, 0)
+
 	def test_gl_entries_for_standalone_debit_note(self):
 		from erpnext.stock.doctype.item.test_item import make_item
 
