@@ -575,6 +575,7 @@ def get_reversed_rows(return_against):
 		)
 		.where(
 			(sales_invoice.name == sales_invoice_item.parent)
+			& (sales_invoice.docstatus == 1)
 			& (sales_invoice.is_return == 0)
 			& (sales_invoice_item.pos_invoice.isin(return_against))
 		)
