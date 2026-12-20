@@ -4469,7 +4469,7 @@ def parse_serial_nos(serial_no):
 
 @frappe.request_cache
 def get_stock_reco_details(voucher_detail_no):
-	return frappe.db.get_value(
+	data = frappe.db.get_value(
 		"Stock Reconciliation Item",
 		voucher_detail_no,
 		[
@@ -4483,6 +4483,20 @@ def get_stock_reco_details(voucher_detail_no):
 		],
 		as_dict=True,
 	)
+
+	if data and data.current_serial_and_batch_bundle and not data.serial_and_batch_bundle:
+		data.serial_and_batch_bundle = frappe.db.get_value(
+			"Serial and Batch Bundle",
+			{
+				"voucher_type": "Stock Reconciliation",
+				"voucher_detail_no": voucher_detail_no,
+				"type_of_transaction": "Inward",
+				"docstatus": ("!=", 0),
+			},
+			"name",
+		)
+
+	return data
 
 
 def save_entry_rates(entries):
