@@ -1137,7 +1137,7 @@ class TestStockReconciliation(ERPNextTestSuite, StockTestMixin):
 
 	def test_negative_row_qty_is_rejected_before_rounding(self):
 		reco = create_stock_reconciliation(qty=-0.004, rate=100, do_not_save=True)
-		self.assertRaises(frappe.ValidationError, reco.insert)
+		self.assertRaisesRegex(frappe.ValidationError, "Negative Quantity is not allowed", reco.insert)
 
 	def test_difference_amount_synced_with_gl_after_repost_batched(self):
 		from erpnext.stock.doctype.landed_cost_voucher.test_landed_cost_voucher import (
