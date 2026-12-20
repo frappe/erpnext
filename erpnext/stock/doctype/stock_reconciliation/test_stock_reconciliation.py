@@ -1107,6 +1107,31 @@ class TestStockReconciliation(ERPNextTestSuite, StockTestMixin):
 		self.assertEqual(reco.difference_amount, (20000 - 12000) + (30000 - 10000))
 		self.assert_reco_difference_matches_gl(reco.name)
 
+	def test_row_qty_is_rounded_to_its_precision(self):
+		item_code = self.make_item(
+			properties={
+				"is_stock_item": 1,
+				"has_batch_no": 1,
+				"create_new_batch": 1,
+				"batch_number_series": "TEST-RECO-ROUND-.###",
+			},
+		).name
+		warehouse = "_Test Warehouse - _TC"
+		pr = make_purchase_receipt(item_code=item_code, warehouse=warehouse, qty=2, rate=100)
+		batch_no = get_batch_from_bundle(pr.items[0].serial_and_batch_bundle)
+
+		reco = create_stock_reconciliation(
+			item_code=item_code,
+			warehouse=warehouse,
+			qty=3.004,
+			rate=100,
+			batch_no=batch_no,
+			use_serial_batch_fields=1,
+		)
+
+		self.assertEqual(reco.items[0].qty, 3)
+		self.assertEqual(get_stock_balance(item_code, warehouse), 3)
+
 	def test_difference_amount_synced_with_gl_after_repost_batched(self):
 		from erpnext.stock.doctype.landed_cost_voucher.test_landed_cost_voucher import (
 			make_landed_cost_voucher,
