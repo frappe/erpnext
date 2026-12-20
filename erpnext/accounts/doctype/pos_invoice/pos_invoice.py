@@ -16,6 +16,7 @@ from erpnext import _refuse
 from erpnext.accounts.default_accounts import CASH, get_default_account
 from erpnext.accounts.doctype.loyalty_program.loyalty_program import validate_loyalty_points
 from erpnext.accounts.doctype.payment_request.payment_request import make_payment_request
+from erpnext.accounts.doctype.pos_invoice_merge_log.pos_invoice_merge_log import get_reversed_rows
 from erpnext.accounts.doctype.pricing_rule.utils import validate_coupon_code
 from erpnext.accounts.doctype.sales_invoice.sales_invoice import (
 	SalesInvoice,
@@ -27,7 +28,6 @@ from erpnext.accounts.doctype.sales_invoice.services.pos import POSService
 from erpnext.accounts.doctype.sales_invoice.services.status import get_discounting_status
 from erpnext.accounts.party import get_due_date, get_party_account
 from erpnext.controllers.queries import item_query as _item_query
-from erpnext.controllers.sales_and_purchase_return import get_sales_invoice_item_from_consolidated_invoice
 from erpnext.selling.doctype.product_bundle.product_bundle import get_active_product_bundle
 from erpnext.stock.serial_batch_bundle import get_serial_batch_list_from_item
 from erpnext.stock.serial_batch_identity import SerialBatchIdentity
@@ -471,23 +471,16 @@ class POSInvoice(SalesInvoice):
 			"POS Invoice", self.return_against, "consolidated_invoice"
 		)
 		items, taxes, payments = [], [], []
+		reversed_rows = get_reversed_rows([self.return_against])
 		for d in self.items:
-			si_item = map_child_doc(
-				d,
-				return_sales_invoice,
-				# no_copy fields: the return reverses the order rows the sale delivered
-				{
-					"doctype": "Sales Invoice Item",
-					"field_map": {"sales_order": "sales_order", "so_detail": "so_detail"},
-				},
-			)
-			if not si_item.so_detail:
-				si_item.sales_order = None
+			si_item = map_child_doc(d, return_sales_invoice, {"doctype": "Sales Invoice Item"})
 			si_item.pos_invoice = self.name
 			si_item.pos_invoice_item = d.name
-			si_item.sales_invoice_item = get_sales_invoice_item_from_consolidated_invoice(
-				self.return_against, d.pos_invoice_item
-			)
+			reversed_row = reversed_rows.get(d.pos_invoice_item) or frappe._dict()
+			si_item.sales_invoice_item = reversed_row.get("name")
+			# reverse only what the sale posted to the Sales Order
+			si_item.sales_order = reversed_row.get("sales_order")
+			si_item.so_detail = reversed_row.get("so_detail")
 			items.append(si_item)
 
 		for d in self.get("taxes"):
