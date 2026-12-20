@@ -2231,6 +2231,8 @@ class WorkOrder(Document):
 					if not d.operation:
 						d.operation = operation
 			else:
+				header = self.source_warehouse
+				is_user_pick = header != self.get_bom_warehouse("default_source_warehouse")
 				for item in sorted(item_dict.values(), key=lambda d: d["idx"] or float("inf")):
 					self.append(
 						"required_items",
@@ -2252,12 +2254,12 @@ class WorkOrder(Document):
 									"default_warehouse"
 								)
 							)
-							# a subcontracting inward order's header is the customer's warehouse, it wins over the BOM
+							# header wins if it is an inward order's customer warehouse or the user changed the BOM default
 							if not (
 								reset_source_warehouse
-								or (self.subcontracting_inward_order and self.source_warehouse)
+								or (header and (self.subcontracting_inward_order or is_user_pick))
 							)
-							else self.source_warehouse,
+							else header,
 							"include_item_in_manufacturing": item.include_item_in_manufacturing,
 							"operation_row_id": item.operation_row_id,
 						},
