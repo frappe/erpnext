@@ -5,6 +5,11 @@ name: Run CI on label
 on:
   pull_request:
     types: [labeled]
+    # Stable PRs always run the tests; a label run there would cancel the required checks
+    branches:
+      - '**'
+      - '!version-*'
+      - 'version-*-hotfix'
     paths-ignore:
       - '**/locale/main.pot'
 
