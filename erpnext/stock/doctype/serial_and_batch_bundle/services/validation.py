@@ -100,16 +100,17 @@ class BundleValidation:
 		for row in self.doc.entries:
 			if not flt(row.qty, row.precision("qty")) and row.batch_no and not row.serial_no:
 				if (
-					self.doc.voucher_type == "Stock Reconciliation"
-					and self.doc.type_of_transaction == "Inward"
+					self.doc.voucher_type != "Stock Reconciliation"
+					or self.doc.type_of_transaction != "Inward"
 				):
-					continue
-
-				frappe.throw(
-					_("At row {0}: Qty is mandatory for the batch {1}").format(
-						bold(row.idx), bold(SerialBatchIdentity("Batch").get_label(row.batch_no))
+					frappe.throw(
+						_("At row {0}: Qty is mandatory for the batch {1}").format(
+							bold(row.idx), bold(SerialBatchIdentity("Batch").get_label(row.batch_no))
+						)
 					)
-				)
+
+				if not row.qty:
+					continue
 
 			if self.doc.has_serial_no and not row.serial_no:
 				frappe.throw(
