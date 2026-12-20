@@ -12,7 +12,6 @@
 #   - Optional details after a space following the handle.
 aakvatech
 loicdokos
-PatrickDEissler
 rtdany10
 Sudhanshu-Badole
 trustedcomputer
