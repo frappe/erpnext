@@ -14,7 +14,6 @@ from erpnext.stock.doctype.purchase_receipt.services.billing_status import (
 
 def execute():
 	"""Receipt billing used to count debit notes with Update Billed Amount in Purchase Receipt off."""
-	frappe.db.auto_commit_on_many_writes = 1
 	receipt_items = get_receipt_items_with_neutral_debit_notes()
 	purchase_order_items, skipped_receipts = get_repairable_purchase_order_items(receipt_items)
 	directly_billed_items = [
