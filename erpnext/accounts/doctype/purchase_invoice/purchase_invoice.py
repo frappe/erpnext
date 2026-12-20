@@ -8,7 +8,17 @@ import frappe
 from frappe import _, qb, throw
 from frappe.model.mapper import get_mapped_doc
 from frappe.query_builder.functions import Sum
-from frappe.utils import DateTimeLikeObject, cint, cstr, flt, formatdate, get_link_to_form, getdate, nowdate
+from frappe.utils import (
+	DateTimeLikeObject,
+	cint,
+	cstr,
+	flt,
+	fmt_money,
+	formatdate,
+	get_link_to_form,
+	getdate,
+	nowdate,
+)
 
 import erpnext
 from erpnext.accounts.deferred_revenue import validate_service_stop_date
@@ -319,6 +329,7 @@ class PurchaseInvoice(BuyingController):
 		self.set_against_expense_account()
 		self.validate_write_off_account()
 		self.validate_write_off_cost_center()
+		self.validate_write_off_amount()
 		buying_settings = frappe.get_cached_doc("Buying Settings")
 		if not buying_settings.set_landed_cost_based_on_purchase_invoice_rate:
 			self.validate_multiple_billing("Purchase Receipt", "pr_detail", "amount")
@@ -855,6 +866,18 @@ class PurchaseInvoice(BuyingController):
 
 		if not doc or doc.is_group or doc.company != self.company:
 			throw(_("Please enter a valid Write Off Cost Center"))
+
+	def validate_write_off_amount(self):
+		# Returns carry negative amounts, so compare sizes.
+		precision = self.precision("grand_total")
+		write_off_amount = abs(flt(self.write_off_amount, precision))
+		grand_total = abs(flt(self.get("rounded_total") or self.grand_total, precision))
+		if write_off_amount > grand_total:
+			throw(
+				_("Write Off Amount cannot be greater than {0}").format(
+					frappe.bold(fmt_money(grand_total, currency=self.currency))
+				)
+			)
 
 	def check_prev_docstatus(self):
 		for d in self.get("items"):
