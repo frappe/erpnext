@@ -84,7 +84,8 @@ class TestJobCard(ERPNextTestSuite):
 				basic_rate=100,
 			)
 
-	def test_quality_inspection_mandatory_check(self):
+	def make_cutting_job_card_with_inspection(self):
+		"""Cutting Job Card of a semi-finished goods Work Order whose operation needs inspection."""
 		from erpnext.manufacturing.doctype.operation.test_operation import make_operation
 
 		raw = create_item("Fabric-Raw")
@@ -157,6 +158,10 @@ class TestJobCard(ERPNextTestSuite):
 		work_order.submit()
 		job_card = frappe.get_all("Job Card", filters={"work_order": work_order.name, "operation": "Cutting"})
 		job_card_doc = frappe.get_doc("Job Card", job_card[0].name)
+		return job_card_doc
+
+	def test_quality_inspection_mandatory_check(self):
+		job_card_doc = self.make_cutting_job_card_with_inspection()
 		job_card_doc.append(
 			"time_logs",
 			{
@@ -167,6 +172,49 @@ class TestJobCard(ERPNextTestSuite):
 			},
 		)
 		self.assertRaises(frappe.ValidationError, job_card_doc.submit)
+
+	def test_semi_finished_good_quality_inspection(self):
+		job_card = self.make_cutting_job_card_with_inspection()
+
+		def make_inspection(item_code):
+			return frappe.get_doc(
+				{
+					"doctype": "Quality Inspection",
+					"inspection_type": "In Process",
+					"reference_type": "Job Card",
+					"reference_name": job_card.name,
+					"item_code": item_code,
+					"sample_size": 1,
+					"inspected_by": "Administrator",
+					"status": "Accepted",
+				}
+			).submit()
+
+		def submit_with_time_log(inspection):
+			job_card.reload()
+			job_card.quality_inspection = inspection
+			job_card.append(
+				"time_logs",
+				{
+					"from_time": "2024-01-01 08:00:00",
+					"to_time": "2024-01-01 09:00:00",
+					"time_in_mins": 60,
+					"completed_qty": 1,
+				},
+			)
+			job_card.submit()
+
+		production_item_inspection = make_inspection(job_card.production_item)
+		self.assertFalse(frappe.db.get_value("Job Card", job_card.name, "quality_inspection"))
+		self.assertRaises(frappe.ValidationError, submit_with_time_log, production_item_inspection.name)
+
+		inspection = make_inspection(job_card.finished_good)
+		self.assertEqual(
+			frappe.db.get_value("Job Card", job_card.name, "quality_inspection"), inspection.name
+		)
+
+		submit_with_time_log(inspection.name)
+		self.assertEqual(job_card.docstatus, 1)
 
 	def test_set_operation_id(self):
 		work_order = make_wo_order_test_record(item="_Test FG Item 2", qty=2, do_not_submit=1)
