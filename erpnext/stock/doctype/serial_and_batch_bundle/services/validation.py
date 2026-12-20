@@ -3,7 +3,7 @@ import collections
 import frappe
 from frappe import _, bold
 from frappe.query_builder.functions import Coalesce
-from frappe.utils import escape_html, get_link_to_form
+from frappe.utils import escape_html, flt, get_link_to_form
 
 from erpnext.stock.doctype.serial_and_batch_bundle.services.future_transactions import (
 	BundleFutureTransactions,
@@ -98,7 +98,7 @@ class BundleValidation:
 
 		serial_batches = {}
 		for row in self.doc.entries:
-			if not row.qty and row.batch_no and not row.serial_no:
+			if not flt(row.qty, row.precision("qty")) and row.batch_no and not row.serial_no:
 				if (
 					self.doc.voucher_type == "Stock Reconciliation"
 					and self.doc.type_of_transaction == "Inward"
