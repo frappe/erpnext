@@ -641,6 +641,84 @@ class TestStockReconciliation(ERPNextTestSuite, StockTestMixin):
 
 		self.assertEqual(len(active_sr_no), 10)
 
+	def test_cancel_blocked_when_removed_serial_no_is_received_again(self):
+		from erpnext.stock.doctype.serial_and_batch_bundle.serial_and_batch_bundle import (
+			SerialNoExistsInFutureTransactionError,
+		)
+		from erpnext.stock.doctype.stock_entry.stock_entry_utils import make_stock_entry
+
+		warehouse = "_Test Warehouse - _TC"
+		for later_warehouse in ("_Test Warehouse 1 - _TC", warehouse):
+			with self.subTest(later_warehouse=later_warehouse):
+				item, serial_nos = self.receive_serial_nos(warehouse, 3)
+				sr = create_stock_reconciliation(
+					item_code=item,
+					warehouse=warehouse,
+					qty=2,
+					rate=150,
+					serial_no=serial_nos[:2],
+					posting_date=add_days(nowdate(), -5),
+				)
+				make_stock_entry(
+					item_code=item,
+					target=later_warehouse,
+					qty=1,
+					rate=100,
+					serial_no=serial_nos[2:],
+					posting_date=add_days(nowdate(), -3),
+				)
+
+				self.assertRaises(SerialNoExistsInFutureTransactionError, sr.cancel)
+
+	def test_cancel_allowed_when_kept_serial_no_is_issued_later(self):
+		from erpnext.stock.doctype.stock_entry.stock_entry_utils import make_stock_entry
+
+		warehouse = "_Test Warehouse - _TC"
+		item, serial_nos = self.receive_serial_nos(warehouse, 3)
+		sr = create_stock_reconciliation(
+			item_code=item,
+			warehouse=warehouse,
+			qty=3,
+			rate=150,
+			serial_no=serial_nos,
+			posting_date=add_days(nowdate(), -5),
+		)
+		make_stock_entry(
+			item_code=item,
+			source=warehouse,
+			qty=1,
+			serial_no=serial_nos[:1],
+			posting_date=add_days(nowdate(), -3),
+		)
+
+		sr.cancel()
+
+		self.assertEqual(get_stock_balance(item, warehouse), 2)
+		active_serial_nos = frappe.get_all(
+			"Serial No", {"item_code": item, "warehouse": warehouse, "status": "Active"}, pluck="name"
+		)
+		self.assertEqual(sorted(active_serial_nos), sorted(serial_nos[1:]))
+
+	def receive_serial_nos(self, warehouse, qty):
+		from erpnext.stock.doctype.item.test_item import make_item
+		from erpnext.stock.doctype.stock_entry.stock_entry_utils import make_stock_entry
+
+		item = make_item(
+			properties={
+				"has_serial_no": 1,
+				"serial_no_series": f"{frappe.generate_hash(length=6)}-.###",
+			}
+		).name
+		receipt = make_stock_entry(
+			item_code=item,
+			target=warehouse,
+			qty=qty,
+			rate=100,
+			posting_date=add_days(nowdate(), -10),
+		)
+
+		return item, get_serial_nos_from_bundle(receipt.items[0].serial_and_batch_bundle)
+
 	def test_serial_no_creation_and_inactivation(self):
 		item = create_item("_TestItemCreatedWithStockReco", is_stock_item=1)
 		if not item.has_serial_no:
