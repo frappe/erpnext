@@ -902,8 +902,12 @@ class SalesInvoice(SellingController):
 			paid_amount += data.amount
 			base_paid_amount += data.base_amount
 
-		self.paid_amount = paid_amount
-		self.base_paid_amount = base_paid_amount
+		if self.redeem_loyalty_points and self.loyalty_amount:
+			base_paid_amount += flt(self.loyalty_amount)
+			paid_amount += flt(self.loyalty_amount) / flt(self.conversion_rate)
+
+		self.paid_amount = flt(paid_amount, self.precision("paid_amount"))
+		self.base_paid_amount = flt(base_paid_amount, self.precision("base_paid_amount"))
 
 	@frappe.whitelist()
 	def set_account_for_mode_of_payment(self):

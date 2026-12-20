@@ -46,6 +46,7 @@ class TestLoyaltyProgram(unittest.TestCase):
 		si_redeem.redeem_loyalty_points = 1
 		si_redeem.loyalty_points = earned_points
 		si_redeem.insert()
+		self.assertEqual(si_redeem.paid_amount, si_redeem.loyalty_amount)
 		si_redeem.submit()
 
 		earned_after_redemption = get_points_earned(si_redeem)
