@@ -259,6 +259,10 @@ class POSInvoiceMergeLog(Document):
 		loyalty_amount_sum, loyalty_points_sum, idx = 0, 0, 1
 
 		reversed_rows = get_reversed_rows([doc.return_against for doc in data if doc.is_return])
+		sales_orders = [d.sales_order for doc in data for d in doc.get("items") if d.so_detail]
+		subcontracted_orders = frappe.get_all(
+			"Sales Order", filters={"name": ["in", sales_orders], "is_subcontracted": 1}, pluck="name"
+		)
 
 		for doc in data:
 			old_new_item_map = frappe._dict()
@@ -295,9 +299,10 @@ class POSInvoiceMergeLog(Document):
 				)
 				si_item.pos_invoice = doc.name
 				si_item.pos_invoice_item = item.name
-				# an order link without its row was never checked, so it must not skip the credit limit check
-				if not si_item.so_detail:
-					si_item.sales_order = None
+				# an order link without its row was never checked, so it must not skip the credit limit check;
+				# a subcontracted order, linked before POS refused it, would make the whole invoice subcontracted
+				if not si_item.so_detail or si_item.sales_order in subcontracted_orders:
+					si_item.sales_order = si_item.so_detail = None
 				if doc.is_return:
 					reversed_row = reversed_rows.get(item.pos_invoice_item) or frappe._dict()
 					si_item.sales_invoice_item = reversed_row.get("name")
