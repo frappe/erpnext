@@ -18,10 +18,13 @@ commands_restrictions:
   queue:
     conditions:
       - or:
-          - sender=@erpnext-maintainers
+          - sender=@erpnext-team
+          - sender=@framework-team
           - sender-permission=admin
           - sender=barredterra
           - sender=vorasmit
+          - sender=Sudharsanan11
+          - sender=ljain112
 
 pull_request_rules:
   - name: backport to develop
