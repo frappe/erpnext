@@ -322,9 +322,11 @@ class PurchaseInvoice(BuyingController):
 		self.validate_write_off_cost_center()
 		self.validate_write_off_amount()
 		buying_settings = frappe.get_cached_doc("Buying Settings")
-		if not buying_settings.set_landed_cost_based_on_purchase_invoice_rate:
+		if not self.counts_as_receipt_billing():
+			pass
+		elif not buying_settings.set_landed_cost_based_on_purchase_invoice_rate:
 			self.validate_multiple_billing("Purchase Receipt", "pr_detail", "amount")
-		elif not self.is_return or self.update_billed_amount_in_purchase_receipt:
+		else:
 			self.validate_multiple_billing(
 				"Purchase Receipt",
 				"pr_detail",
@@ -333,19 +335,6 @@ class PurchaseInvoice(BuyingController):
 				if buying_settings.bill_for_rejected_quantity_in_purchase_invoice
 				else "qty",
 			)
-<<<<<<< HEAD
-=======
-			billing_validation.validate_multiple_billing(
-				"Purchase Order", "po_detail", "qty", billing_flag="update_billed_amount_in_purchase_order"
-			)
-		else:
-			billing_validation.validate_multiple_billing(
-				"Purchase Receipt",
-				"pr_detail",
-				"amount",
-				billing_flag="update_billed_amount_in_purchase_receipt",
-			)
->>>>>>> b2b7689 (fix(buying): leave receipt-neutral debit notes out of Purchase Receipt amount billing)
 		self.set_status()
 		self.validate_purchase_receipt_if_update_stock()
 		self.validate_exchange_rate_with_purchase_receipt()
@@ -2145,7 +2134,9 @@ class PurchaseInvoice(BuyingController):
 		updated_pr = []
 		po_details = []
 
-		pr_details_billed_amt = self.get_pr_details_billed_amt()
+		pr_details_billed_amt = get_billed_amount_against_pr(
+			[d.pr_detail for d in self.get("items") if d.pr_detail]
+		)
 
 		for d in self.get("items"):
 			if d.pr_detail:
@@ -2196,31 +2187,33 @@ class PurchaseInvoice(BuyingController):
 			pr_doc = frappe.get_lazy_doc("Purchase Receipt", pr)
 			update_billing_percentage(pr_doc, update_modified=update_modified)
 
+	def counts_as_receipt_billing(self) -> bool:
+		"""Debit notes count as billing only with Update Billed Amount in Purchase Receipt, or when made from a Purchase Return."""
+		return (
+			not self.is_return
+			or self.update_billed_amount_in_purchase_receipt
+			or self.has_purchase_return_reference()
+		)
+
+	def has_purchase_return_reference(self) -> bool:
+		"""A debit note made from a Purchase Return is capped by it whatever its billing flag."""
+		pr_details = [d.pr_detail for d in self.items if d.pr_detail]
+		return bool(
+			self.is_return
+			and pr_details
+			and frappe.db.exists("Purchase Receipt Item", {"name": ("in", pr_details), "received_qty": ("<", 0)})
+		)
+
 	def get_already_billed_amount(self, reference_names, item_ref_dn, based_on):
-		"""Qty billing counts each receipt row's invoiced qty the way the receipt's billing status does."""
+		"""Debit notes that do not update the receipt are left out, except against a Purchase Return.
+		Qty billing counts each receipt row's invoiced qty the way the receipt's billing status does."""
+		billing_only = not self.has_purchase_return_reference()
 		if based_on != "qty":
-			return super().get_already_billed_amount(reference_names, item_ref_dn, based_on)
+			billing_flag = "update_billed_amount_in_purchase_receipt" if billing_only else None
+			return super().get_already_billed_amount(reference_names, item_ref_dn, based_on, billing_flag)
 
-		billed = get_billed_qty_amount_against_purchase_receipt(reference_names, billing_only=True)
+		billed = get_billed_qty_amount_against_purchase_receipt(reference_names, billing_only=billing_only)
 		return frappe._dict((pr_detail, row["qty"]) for pr_detail, row in billed.items())
-
-	def get_pr_details_billed_amt(self):
-		# Get billed amount based on purchase receipt item reference (pr_detail) in purchase invoice
-
-		pr_details_billed_amt = {}
-		pr_details = [d.get("pr_detail") for d in self.get("items") if d.get("pr_detail")]
-		if pr_details:
-			doctype = frappe.qb.DocType("Purchase Invoice Item")
-			query = (
-				frappe.qb.from_(doctype)
-				.select(doctype.pr_detail, Sum(doctype.amount))
-				.where(doctype.pr_detail.isin(pr_details) & doctype.docstatus == 1)
-				.groupby(doctype.pr_detail)
-			)
-
-			pr_details_billed_amt = frappe._dict(query.run(as_list=1))
-
-		return pr_details_billed_amt
 
 	def on_recurring(self, reference_doc, auto_repeat_doc):
 		self.due_date = None

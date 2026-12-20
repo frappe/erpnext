@@ -1403,14 +1403,8 @@ class TestPurchaseReceipt(FrappeTestCase):
 		pr.reload()
 		self.assertEqual(pr.per_billed, 100)
 
-<<<<<<< HEAD
-<<<<<<< HEAD
+	@change_settings("Accounts Settings", {"over_billing_allowance": 0})
 	@change_settings(
-=======
-=======
-	@ERPNextTestSuite.change_settings("Accounts Settings", {"over_billing_allowance": 0})
->>>>>>> 5034953 (test: pin over-billing allowance in receipt-neutral debit note test)
-	@ERPNextTestSuite.change_settings(
 		"Buying Settings",
 		{
 			"maintain_same_rate": 0,
@@ -1419,7 +1413,7 @@ class TestPurchaseReceipt(FrappeTestCase):
 		},
 	)
 	def test_non_updating_debit_note_kept_out_of_amount_billing(self):
-		from erpnext.accounts.doctype.purchase_invoice.mapper import make_debit_note
+		from erpnext.accounts.doctype.purchase_invoice.purchase_invoice import make_debit_note
 
 		pr = make_purchase_receipt(qty=10, rate=100)
 		pi = make_purchase_invoice(pr.name)
@@ -1447,8 +1441,7 @@ class TestPurchaseReceipt(FrappeTestCase):
 		pr.reload()
 		self.assertEqual(pr.per_billed, 60)
 
-	@ERPNextTestSuite.change_settings(
->>>>>>> f02152e (test: receipt-neutral debit note stays out of Purchase Receipt amount billing)
+	@change_settings(
 		"Buying Settings", {"maintain_same_rate": 0, "set_landed_cost_based_on_purchase_invoice_rate": 1}
 	)
 	def test_zero_rate_receipt_billed_by_qty(self):
