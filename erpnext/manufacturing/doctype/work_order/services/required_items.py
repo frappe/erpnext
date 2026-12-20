@@ -133,9 +133,11 @@ class RequiredItemsService:
 				self.doc.project = item.get("project")
 
 	def _item_source_warehouse(self, item, reset_source_warehouse):
-		# a subcontracting inward order's header is the customer's warehouse, it wins over the BOM
-		if reset_source_warehouse or (self.doc.subcontracting_inward_order and self.doc.source_warehouse):
-			return self.doc.source_warehouse
+		# header wins if it is an inward order's customer warehouse or the user changed the BOM default
+		header = self.doc.source_warehouse
+		is_user_pick = header != self.doc.get_bom_warehouse("default_source_warehouse")
+		if reset_source_warehouse or (header and (self.doc.subcontracting_inward_order or is_user_pick)):
+			return header
 		return (
 			item.source_warehouse
 			or self.doc.source_warehouse
