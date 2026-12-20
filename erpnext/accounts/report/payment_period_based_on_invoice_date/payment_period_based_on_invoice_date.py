@@ -217,7 +217,9 @@ def get_paid_invoice_entries(filters) -> list[dict]:
 	else:
 		doctype, party_type = "Sales Invoice", "Customer"
 		invoice = qb.DocType(doctype)
-		party, paid_amount = invoice.customer, invoice.base_paid_amount - invoice.base_change_amount
+		party = invoice.customer
+		# the change handed back and the change the store kept are not paid against the invoice
+		paid_amount = invoice.base_paid_amount - invoice.base_change_amount - invoice.base_change_adjustment
 		conditions = [invoice.is_pos.eq(1)]
 
 	conditions += [invoice.docstatus.eq(1), invoice.company.eq(filters.get("company")), paid_amount.ne(0)]
