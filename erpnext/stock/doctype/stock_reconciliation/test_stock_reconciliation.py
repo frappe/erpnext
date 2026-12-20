@@ -668,6 +668,7 @@ class TestStockReconciliation(ERPNextTestSuite, StockTestMixin):
 					posting_date=add_days(nowdate(), -3),
 				)
 
+				frappe.local.request_cache.clear()
 				with self.assertRaises(SerialNoExistsInFutureTransactionError) as error:
 					sr.cancel()
 
@@ -681,9 +682,9 @@ class TestStockReconciliation(ERPNextTestSuite, StockTestMixin):
 		sr = create_stock_reconciliation(
 			item_code=item,
 			warehouse=warehouse,
-			qty=3,
+			qty=2,
 			rate=150,
-			serial_no=serial_nos,
+			serial_no=serial_nos[:2],
 			posting_date=add_days(nowdate(), -5),
 		)
 		make_stock_entry(
@@ -694,6 +695,7 @@ class TestStockReconciliation(ERPNextTestSuite, StockTestMixin):
 			posting_date=add_days(nowdate(), -3),
 		)
 
+		frappe.local.request_cache.clear()
 		sr.cancel()
 
 		self.assertEqual(get_stock_balance(item, warehouse), 2)
