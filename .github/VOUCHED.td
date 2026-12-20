@@ -11,17 +11,8 @@
 #   - Denounce with minus prefix: -username or -platform:username.
 #   - Optional details after a space following the handle.
 aakvatech
-Afsalsyed
-akhtarmohsin
-dependabot[bot]
-ervishnucs
-gajjug004
-kaulith
-kavin-114
 loicdokos
-mergify[bot]
 PatrickDEissler
-raghavisruia
 rtdany10
 Sudhanshu-Badole
 trustedcomputer
