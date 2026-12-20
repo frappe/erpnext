@@ -1685,7 +1685,7 @@ class TestPurchaseReceipt(ERPNextTestSuite):
 		"Buying Settings", {"maintain_same_rate": 0, "set_landed_cost_based_on_purchase_invoice_rate": 1}
 	)
 	def test_receipt_neutral_debit_note_stays_out_of_later_billing(self):
-		from erpnext.accounts.doctype.purchase_invoice.mapper import make_debit_note
+		from erpnext.accounts.doctype.purchase_invoice.purchase_invoice import make_debit_note
 
 		pr = make_purchase_receipt(qty=10, rate=100)
 		pi = make_purchase_invoice(pr.name)
