@@ -1815,11 +1815,8 @@ class AccountsController(TransactionBase):
 		)
 
 		advance_allocated = 0
+		amount = self.get_amount_to_allocate()
 		for d in res:
-			if self.get("party_account_currency") == self.company_currency:
-				amount = self.get("base_rounded_total") or self.base_grand_total
-			else:
-				amount = self.get("rounded_total") or self.grand_total
 			allocated_amount = min(amount - advance_allocated, d.amount)
 			advance_allocated += flt(allocated_amount)
 
@@ -1840,6 +1837,15 @@ class AccountsController(TransactionBase):
 				advance_row["account"] = d.paid_to
 
 			self.append("advances", advance_row)
+
+	def get_amount_to_allocate(self):
+		# The write-off settles part of the invoice, so advances can only cover the rest.
+		if self.get("party_account_currency") == self.company_currency:
+			grand_total = self.get("base_rounded_total") or self.base_grand_total
+			return grand_total - flt(self.get("base_write_off_amount"))
+
+		grand_total = self.get("rounded_total") or self.grand_total
+		return grand_total - flt(self.get("write_off_amount"))
 
 	def get_advance_entries(self, include_unallocated=True):
 		party_account = []
