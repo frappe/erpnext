@@ -17,11 +17,7 @@ on:
   workflow_dispatch:
 
 permissions:
-<<<<<<< HEAD
-  contents: read
-=======
   actions: write
->>>>>>> 1523dc0 (ci: use GITHUB_TOKEN to dispatch hotfix translation syncs)
 
 jobs:
   trigger-runners:
