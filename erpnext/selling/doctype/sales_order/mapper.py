@@ -801,7 +801,7 @@ def make_purchase_order(
 	def filter_items(item, supplier):
 		if (
 			qty_to_order[item.name] > 0
-			and not is_product_bundle(item.item_code)
+			and not item.is_product_bundle
 			and item.name in items_to_map
 			and items_to_map[item.name] == supplier
 		):
