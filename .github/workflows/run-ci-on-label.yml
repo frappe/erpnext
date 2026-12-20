@@ -1,0 +1,29 @@
+name: Run CI on label
+
+# Label runs live here, not in the test workflows: any 'labeled' trigger there makes every
+# other label create a skipped run that hides the test results in the merge box.
+on:
+  pull_request:
+    types: [labeled]
+    # Stable PRs always run the tests; a label run there would cancel the required checks
+    branches:
+      - '**'
+      - '!version-*'
+      - 'version-*-hotfix'
+    paths-ignore:
+      - '**/locale/main.pot'
+
+permissions:
+  contents: read
+  packages: read
+
+jobs:
+  mariadb:
+    if: github.event.label.name == 'run CI'
+    uses: ./.github/workflows/server-tests-mariadb.yml
+    secrets: inherit
+
+  patch:
+    if: github.event.label.name == 'run CI'
+    uses: ./.github/workflows/patch.yml
+    secrets: inherit
