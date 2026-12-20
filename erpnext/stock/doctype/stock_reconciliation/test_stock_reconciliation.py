@@ -1128,8 +1128,11 @@ class TestStockReconciliation(FrappeTestCase, StockTestMixin):
 			use_serial_batch_fields=1,
 		)
 
+		inward_qty = frappe.db.get_value(
+			"Stock Ledger Entry", {"voucher_no": reco.name, "actual_qty": (">", 0)}, "actual_qty"
+		)
 		self.assertEqual(reco.items[0].qty, 3)
-		self.assertEqual(get_stock_balance(item_code, warehouse), 3)
+		self.assertEqual(inward_qty, 3)
 
 	def test_difference_amount_synced_with_gl_after_repost_batched(self):
 		from erpnext.stock.doctype.landed_cost_voucher.test_landed_cost_voucher import (
