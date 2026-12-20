@@ -2171,6 +2171,7 @@ class WorkOrder(Document):
 		if not self.fg_warehouse:
 			self.fg_warehouse = self.get_default_fg_warehouse()
 
+		self.set_default_source_warehouse()
 		self.set_required_items()
 		self.set_work_order_operations()
 
@@ -2227,14 +2228,18 @@ class WorkOrder(Document):
 							"allow_alternative_item": item.allow_alternative_item,
 							"required_qty": item.qty,
 							"source_warehouse": (
-								self.source_warehouse
-								or item.source_warehouse
+								item.source_warehouse
+								or self.source_warehouse
 								or item.default_warehouse
 								or get_item_group_defaults(item.item_code, self.company).get(
 									"default_warehouse"
 								)
 							)
-							if not reset_source_warehouse
+							# a subcontracting inward order's header is the customer's warehouse, it wins over the BOM
+							if not (
+								reset_source_warehouse
+								or (self.subcontracting_inward_order and self.source_warehouse)
+							)
 							else self.source_warehouse,
 							"include_item_in_manufacturing": item.include_item_in_manufacturing,
 							"operation_row_id": item.operation_row_id,
