@@ -259,6 +259,7 @@ class POSInvoice(SalesInvoice):
 			return
 
 		self.validate_sales_order_rows()
+		self.validate_sales_order_not_subcontracted()
 		self.check_prev_docstatus()
 		self.check_sales_order_on_hold_or_close("sales_order")
 		self.validate_with_previous_doc()
@@ -294,6 +295,14 @@ class POSInvoice(SalesInvoice):
 					),
 					title=_("Closed Sales Order Item"),
 				)
+
+	def validate_sales_order_not_subcontracted(self):
+		"""A subcontracted order makes the consolidated invoice refuse every unlinked row in the batch."""
+		sales_orders = list({d.sales_order for d in self.items if d.so_detail})
+		if not self.is_return and frappe.db.exists(
+			"Sales Order", {"name": ["in", sales_orders], "is_subcontracted": 1}
+		):
+			frappe.throw(_("A POS Invoice cannot be linked to a subcontracted Sales Order."))
 
 	def validate_sales_order_limits(self):
 		so_details = list({d.so_detail for d in self.items if d.so_detail})
