@@ -315,6 +315,18 @@ class TestPOSInvoiceMergeLog(ERPNextTestSuite):
 			pos_inv.insert().submit()
 		return pos_inv
 
+	def consolidate(self, pos_inv):
+		frappe.get_doc(
+			{
+				"doctype": "POS Invoice Merge Log",
+				"company": pos_inv.company,
+				"customer": pos_inv.customer,
+				"posting_date": pos_inv.posting_date,
+				"posting_time": pos_inv.posting_time,
+				"pos_invoices": [{"pos_invoice": pos_inv.name}],
+			}
+		).insert().submit()
+
 	def make_sales_order_with_stock(self, reserve_stock=0):
 		from erpnext.selling.doctype.sales_order.test_sales_order import make_sales_order
 
@@ -367,16 +379,7 @@ class TestPOSInvoiceMergeLog(ERPNextTestSuite):
 	def test_return_made_in_sales_invoice_mode_reverses_sales_order_delivery(self):
 		so = self.make_sales_order_with_stock()
 		pos_inv = self.make_linked_pos_invoice(so, qty=2)
-		frappe.get_doc(
-			{
-				"doctype": "POS Invoice Merge Log",
-				"company": pos_inv.company,
-				"customer": pos_inv.customer,
-				"posting_date": pos_inv.posting_date,
-				"posting_time": pos_inv.posting_time,
-				"pos_invoices": [{"pos_invoice": pos_inv.name}],
-			}
-		).insert().submit()
+		self.consolidate(pos_inv)
 
 		frappe.db.set_single_value("POS Settings", "invoice_type", "Sales Invoice")
 		pos_return = make_sales_return(pos_inv.name)
@@ -385,6 +388,25 @@ class TestPOSInvoiceMergeLog(ERPNextTestSuite):
 
 		so.load_from_db()
 		self.assertEqual((so.items[0].delivered_qty, so.items[0].returned_qty), (0, 2))
+
+	def test_return_of_a_sale_consolidated_without_its_order_link_leaves_the_order_alone(self):
+		so = self.make_sales_order_with_stock()
+		pos_inv = create_pos_invoice(item=so.items[0].item_code, qty=2, rate=300, do_not_save=1)
+		pos_inv.append("payments", {"mode_of_payment": "Cash", "account": "Cash - _TC", "amount": 600})
+		pos_inv.insert().submit()
+		self.consolidate(pos_inv)
+		# a link that consolidation dropped before order links were kept
+		frappe.db.set_value(
+			"POS Invoice Item", pos_inv.items[0].name, {"sales_order": so.name, "so_detail": so.items[0].name}
+		)
+
+		pos_return = make_sales_return(pos_inv.name)
+		pos_return.paid_amount = pos_return.payments[0].amount = -600
+		pos_return.submit()
+		self.make_closing_entry()
+
+		so.load_from_db()
+		self.assertEqual((so.items[0].delivered_qty, so.items[0].returned_qty), (0, 0))
 
 	def test_returns_with_different_billed_amount_flags_get_their_own_credit_notes(self):
 		so = self.make_sales_order_with_stock()
