@@ -141,10 +141,10 @@ class ReportData:
 
 		parties = {}
 		for doctype, party_field in PARTY_FIELDS.items():
-			if not names[doctype]:
+			if not names[doctype] or not frappe.has_permission(doctype, "read"):
 				continue
 
-			for d in frappe.get_all(
+			for d in frappe.get_list(
 				doctype, filters={"name": ("in", list(names[doctype]))}, fields=["name", party_field]
 			):
 				parties[(doctype, d.name)] = d[party_field]
@@ -546,7 +546,7 @@ class ReportData:
 			self.add_direct_outward_entry(frappe._dict(row, qty=-written_off_qty), batch_details)
 
 	def add_direct_outward_entry(self, row, batch_details):
-		key = (row.item_code, row.reference_name, row.serial_no, row.batch_no)
+		key = (row.item_code, row.reference_name, row.warehouse, row.serial_no, row.batch_no)
 		if key not in batch_details:
 			row["indent"] = 0
 			batch_details[key] = row
