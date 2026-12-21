@@ -205,6 +205,7 @@ class SerialBatchCreation:
 				"company": self.get("company"),
 				"qty": abs(self.actual_qty) if self.actual_qty else 0,
 				"based_on": frappe.get_single_value("Stock Settings", "pick_serial_and_batch_based_on"),
+				"expiry_from": self.get("posting_datetime"),
 			}
 		)
 
@@ -230,13 +231,11 @@ class SerialBatchCreation:
 			kwargs["batches"] = list(self.get("batches"))
 			# a Stock Entry checks the expiry of its batches by purpose
 			kwargs["include_expired_batches"] = self.get("voucher_type") == "Stock Entry"
-			kwargs["expiry_from"] = self.get("posting_datetime")
 			self.serial_nos = get_serial_nos_for_outward(kwargs)
 		elif self.has_serial_no and not self.get("serial_nos"):
 			if self.has_batch_no and self.get("voucher_type") != "Stock Entry":
 				# the bundle of auto picked serials is made after the batch expiry check
 				kwargs["exclude_expired_batches"] = 1
-				kwargs["expiry_from"] = self.get("posting_datetime")
 			self.serial_nos = get_serial_nos_for_outward(kwargs)
 		elif not self.has_serial_no and self.has_batch_no and not self.get("batches"):
 			if self.get("posting_datetime"):
