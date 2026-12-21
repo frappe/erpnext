@@ -9,6 +9,7 @@ from unittest.mock import patch
 
 import frappe
 from frappe.utils import add_days, cstr, flt, nowdate, nowtime
+from frappe.workflow.doctype.workflow.test_workflow import create_workflow_state_field
 
 from erpnext.accounts.default_accounts import STOCK_ADJUSTMENT, get_default_account
 from erpnext.accounts.utils import get_stock_and_account_balance
@@ -45,9 +46,10 @@ class TestStockReconciliation(ERPNextTestSuite, StockTestMixin):
 	@classmethod
 	def setUpClass(cls):
 		super().setUpClass()
-		# Creating the dimension alters tables, which commits the open transaction,
-		# so do it before setUp changes Stock Settings.
+		# Creating the dimension and the workflow state field alters tables, which commits
+		# the open transaction, so do it before setUp changes Stock Settings.
 		make_plant_dimension()
+		create_workflow_state_field("Stock Reconciliation")
 
 	def setUp(self):
 		frappe.db.set_single_value("Stock Settings", "allow_negative_stock", 1)
@@ -3460,9 +3462,7 @@ class TestStockReconciliation(ERPNextTestSuite, StockTestMixin):
 
 	def test_queued_approval_moves_the_workflow_state_on_submit(self):
 		from frappe.model.workflow import apply_workflow
-		from frappe.workflow.doctype.workflow.test_workflow import create_workflow_state_field
 
-		create_workflow_state_field("Stock Reconciliation")
 		frappe.get_doc({"doctype": "Workflow State", "workflow_state_name": "Final Approved"}).insert(
 			ignore_if_duplicate=True
 		)
