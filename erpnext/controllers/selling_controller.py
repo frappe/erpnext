@@ -1235,13 +1235,14 @@ class SellingController(StockController):
 								available_batch_qty = delivered_batch_qty.get(entry.batch_no, 0)
 								if available_batch_qty > 0:
 									pending_qty = entry.qty - entry.delivered_qty
-									delivered_qty = get_qty_up_to_rounding(
-										min(pending_qty, available_batch_qty), pending_qty
-									)
+									qty_from_batch = min(pending_qty, available_batch_qty)
+									delivered_qty = get_qty_up_to_rounding(qty_from_batch, pending_qty)
 									entry.delivered_qty += delivered_qty
 									entry.db_update()
 									qty_can_be_deliver += delivered_qty
-									delivered_batch_qty[entry.batch_no] = available_batch_qty - delivered_qty
+									delivered_batch_qty[entry.batch_no] = available_batch_qty - qty_from_batch
+									# the rounding that closes the entry uses none of the row's qty
+									qty_to_deliver += delivered_qty - qty_from_batch
 					else:
 						# `Delivered Qty` should be less than or equal to `Reserved Qty`.
 						qty_can_be_deliver = min(
