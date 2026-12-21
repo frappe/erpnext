@@ -1106,6 +1106,7 @@ class TestStockReconciliation(FrappeTestCase, StockTestMixin):
 		self.assertEqual(reco.difference_amount, (20000 - 12000) + (30000 - 10000))
 		self.assert_reco_difference_matches_gl(reco.name)
 
+	@change_settings("System Settings", {"float_precision": 2})
 	def test_row_qty_is_rounded_to_its_precision(self):
 		item_code = self.make_item(
 			properties={
