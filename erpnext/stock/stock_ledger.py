@@ -3053,19 +3053,17 @@ def get_stock_value_difference_of_cancelled_entry(args):
 
 def get_stock_reco_qty_shift(args):
 	stock_reco_qty_shift = 0
+	if args.get("serial_and_batch_bundle"):
+		# a bundle entry moves its serial and batch nos in and out, on submit and on cancel
+		return flt(args.actual_qty)
+
 	if args.get("is_cancelled"):
 		if args.get("previous_qty_after_transaction"):
-			if args.get("serial_and_batch_bundle"):
-				return args.get("previous_qty_after_transaction")
-
 			# get qty (balance) that was set at submission
 			last_balance = args.get("previous_qty_after_transaction")
 			stock_reco_qty_shift = flt(args.qty_after_transaction) - flt(last_balance)
 		else:
 			stock_reco_qty_shift = flt(args.actual_qty)
-
-	elif args.get("serial_and_batch_bundle"):
-		stock_reco_qty_shift = flt(args.actual_qty)
 
 	else:
 		# reco is being submitted
