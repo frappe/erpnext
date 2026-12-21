@@ -52,16 +52,7 @@ class BillingStatusService:
 
 
 def update_billed_amount_based_on_po(po_details: list, update_modified: bool = True, pr_doc=None) -> list:
-	po_billed_amt_details = get_billed_amount_against_po(po_details)
-
-	# Get all Purchase Receipt Item rows against the Purchase Order Items
-	pr_details = get_purchase_receipts_against_po_details(po_details)
-
-	pr_items = [pr_detail.name for pr_detail in pr_details]
-	pr_items_billed_amount = get_billed_amount_against_pr(pr_items)
-	set_qty_and_amount_net_of_returns(pr_details)
-
-	allocated_amounts = get_billed_amounts(pr_details, po_billed_amt_details, pr_items_billed_amount)
+	pr_details, allocated_amounts = get_billed_amounts_based_on_po(po_details)
 	updated_pr = []
 	for pr_item in pr_details:
 		billed_amt_against_pr = allocated_amounts[pr_item.name]
@@ -84,6 +75,20 @@ def update_billed_amount_based_on_po(po_details: list, update_modified: bool = T
 			updated_pr.append(pr_item.parent)
 
 	return updated_pr
+
+
+def get_billed_amounts_based_on_po(po_details: list) -> tuple[list, dict]:
+	"""Receipt rows on the order lines, and the billed amount of each row."""
+	po_billed_amt_details = get_billed_amount_against_po(po_details)
+
+	# Get all Purchase Receipt Item rows against the Purchase Order Items
+	pr_details = get_purchase_receipts_against_po_details(po_details)
+
+	pr_items = [pr_detail.name for pr_detail in pr_details]
+	pr_items_billed_amount = get_billed_amount_against_pr(pr_items)
+	set_qty_and_amount_net_of_returns(pr_details)
+
+	return pr_details, get_billed_amounts(pr_details, po_billed_amt_details, pr_items_billed_amount)
 
 
 def get_billed_amounts(pr_details, po_billed_amt_details, pr_items_billed_amount):
@@ -237,20 +242,19 @@ def update_billing_percentage(
 	adjust_incoming_rate: bool = False,
 	billing_data: frappe._dict | None = None,
 	is_refresh: bool = False,
+	validate_over_billing: bool = True,
 ) -> None:
 	"""`billing_data` from get_receipt_billing_data lets receipts on one order line share one fetch.
-	A refresh leaves the receipt alone when its billing % did not move."""
-	buying_settings = frappe.get_single("Buying Settings")
-	bill_for_rejected = buying_settings.bill_for_rejected_quantity_in_purchase_invoice
-	items = [item for item in pr_doc.items if not item.closed] or pr_doc.items
+	A refresh leaves the receipt alone when its billing % did not move.
+	Repair patches turn off `validate_over_billing`, so receipts billed over their allowance do not stop them."""
+	items = get_items_to_bill(pr_doc)
+	if billing_data is None and is_billed_by_qty():
+		billing_data = get_receipt_billing_data(
+			pr_doc.items,
+			frappe.db.get_single_value("Buying Settings", "bill_for_rejected_quantity_in_purchase_invoice"),
+		)
 
-	if buying_settings.set_landed_cost_based_on_purchase_invoice_rate:
-		if billing_data is None:
-			billing_data = get_receipt_billing_data(pr_doc.items, bill_for_rejected)
-		percent_billed = get_percent_billed_by_qty(pr_doc, items, bill_for_rejected, billing_data)
-	else:
-		percent_billed = get_percent_billed_by_amount(pr_doc, items, bill_for_rejected)
-
+	percent_billed = get_percent_billed(pr_doc, billing_data, validate_over_billing)
 	precision = pr_doc.precision("per_billed")
 	if not is_refresh or flt(percent_billed, precision) != flt(pr_doc.per_billed, precision):
 		pr_doc.db_set("per_billed", percent_billed)
@@ -262,6 +266,25 @@ def update_billing_percentage(
 		adjust_incoming_rate_for_pr(pr_doc)
 
 
+def get_percent_billed(
+	pr_doc, billing_data: frappe._dict | None, validate_over_billing: bool = True
+) -> float:
+	"""Billing by qty needs `billing_data` from get_receipt_billing_data."""
+	bill_for_rejected = frappe.db.get_single_value(
+		"Buying Settings", "bill_for_rejected_quantity_in_purchase_invoice"
+	)
+	items = get_items_to_bill(pr_doc)
+	if is_billed_by_qty():
+		return get_percent_billed_by_qty(pr_doc, items, bill_for_rejected, billing_data)
+
+	return get_percent_billed_by_amount(pr_doc, items, bill_for_rejected, validate_over_billing)
+
+
+def get_items_to_bill(pr_doc) -> list:
+	"""Closed rows are left out, unless every row is closed."""
+	return [item for item in pr_doc.items if not item.closed] or pr_doc.items
+
+
 def get_receipt_billing_data(pr_items: list, bill_for_rejected: bool) -> frappe._dict:
 	"""Invoice split and returned qty for a set of receipt rows, fetched once for all of them."""
 	return frappe._dict(
@@ -270,7 +293,9 @@ def get_receipt_billing_data(pr_items: list, bill_for_rejected: bool) -> frappe.
 	)
 
 
-def get_percent_billed_by_amount(pr_doc, items: list, bill_for_rejected: bool) -> float:
+def get_percent_billed_by_amount(
+	pr_doc, items: list, bill_for_rejected: bool, validate_over_billing: bool
+) -> float:
 	over_billing_allowance, role_allowed_to_over_bill = frappe.get_single_value(
 		"Accounts Settings", ["over_billing_allowance", "role_allowed_to_over_bill"]
 	)
@@ -301,7 +326,7 @@ def get_percent_billed_by_amount(pr_doc, items: list, bill_for_rejected: bool) -
 
 		amount = flt(item.amount) + rejected_amount
 
-		if amount and item.billed_amt > amount:
+		if validate_over_billing and amount and item.billed_amt > amount:
 			per_over_billed = flt(item.billed_amt / amount * 100 - 100, 2)
 			if (
 				per_over_billed > over_billing_allowance
@@ -368,13 +393,12 @@ def get_billable_qty(item, returned_qty: float | None, bill_for_rejected: bool) 
 
 
 def get_invoiced_qty(pr_doc, invoiced: dict) -> dict:
-	invoiced_qty = {name: row.qty for name, row in invoiced.items()}
-
-	for item in pr_doc.items:
-		if item.purchase_invoice_item:
-			invoiced_qty[item.name] = flt(item.qty)
-
-	return invoiced_qty
+	"""Invoiced qty of this receipt's rows; `invoiced` can hold rows of other receipts too."""
+	return {
+		item.name: flt(item.qty) if item.purchase_invoice_item else invoiced[item.name].qty
+		for item in pr_doc.items
+		if item.purchase_invoice_item or item.name in invoiced
+	}
 
 
 def get_invoiced_qty_and_amount(pr_items: list, bill_for_rejected: bool) -> dict:
