@@ -1,8 +1,7 @@
 {%- from "templates/print_formats/standard_macros.html" import add_header -%}
 {% macro party_name(party_type, party) -%}
     {%- if party_type and party -%}
-        {%- set title_field = frappe.get_meta(party_type).title_field or "name" -%}
-        {{ (frappe.db.get_value(party_type, party, title_field) or party) | e }}
+        {{ (doc.party_name if party_type == doc.party_type and party == doc.party and doc.party_name else party) | e }}
     {%- endif -%}
 {%- endmacro %}
 <style>
@@ -14,6 +13,7 @@
 </style>
 <div>
     {% set gl = frappe.get_list(doctype="GL Entry",  fields=["account", "party_type", "party", "debit", "credit", "remarks"], filters={"voucher_type": doc.doctype, "voucher_no": doc.name}) %}
+    {% set company_currency = frappe.db.get_value("Company", doc.company, "default_currency") %}
     {%- if not doc.get("print_heading") and not doc.get("select_print_heading")
         and doc.set("select_print_heading", _("Payment Entry")) -%}{%- endif -%}
     {{ add_header(0, 1, doc, letter_head, no_letterhead, print_settings) }}
@@ -46,7 +46,7 @@
                 <td class="right top-bottom">{{ entries.account }}</td>
                 <td class="right left top-bottom">{{ _(entries.party_type) if entries.party_type else "" }}</td>
                 <td class="right left top-bottom">{{ party_name(entries.party_type, entries.party) }}</td>
-                <td class="left top-bottom">{{ frappe.format(entries.debit, {"fieldtype": "Currency"}) }}</td>
+                <td class="left top-bottom">{{ frappe.format(entries.debit, {"fieldtype": "Currency"}, currency=company_currency) }}</td>
             </tr>
             <tr>
                 <td class="top-bottom"colspan="4"><strong>{{ _("Narration") }}</strong><br>{{ entries.remarks }}</td>
@@ -55,7 +55,7 @@
             {% endfor %}
             <tr>
                     <td class="right" colspan="3" ><strong>{{ _("Total (debit)") }}</strong></td>
-                    <td class="left" >{{ frappe.format((gl | sum(attribute="debit")), {"fieldtype": "Currency"}) }}</td>
+                    <td class="left" >{{ frappe.format((gl | sum(attribute="debit")), {"fieldtype": "Currency"}, currency=company_currency) }}</td>
             </tr>
             <tr>
                     <td class="top-bottom" colspan="5"><strong>{{ _("Credit") }}</strong></td>
@@ -66,7 +66,7 @@
                 <td class="right top-bottom">{{ entries.account }}</td>
                 <td class="right left top-bottom">{{ _(entries.party_type) if entries.party_type else "" }}</td>
                 <td class="right left top-bottom">{{ party_name(entries.party_type, entries.party) }}</td>
-                <td class="left top-bottom">{{ frappe.format(entries.credit, {"fieldtype": "Currency"}) }}</td>
+                <td class="left top-bottom">{{ frappe.format(entries.credit, {"fieldtype": "Currency"}, currency=company_currency) }}</td>
             </tr>
             <tr>
                 <td class="top-bottom" colspan="4"><strong>{{ _("Narration") }}</strong><br>{{ entries.remarks }}</td>
@@ -75,7 +75,7 @@
             {% endfor %}
             <tr>
                     <td class="right" colspan="3"><strong>{{ _("Total (credit)") }}</strong></td>
-                    <td class="left" >{{ frappe.format((gl | sum(attribute="credit")), {"fieldtype": "Currency"}) }}</td>
+                    <td class="left" >{{ frappe.format((gl | sum(attribute="credit")), {"fieldtype": "Currency"}, currency=company_currency) }}</td>
             </tr>
         </table>
     <div>
