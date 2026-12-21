@@ -597,6 +597,40 @@ class TestBatch(ERPNextTestSuite):
 					get_batch_from_bundle(delivery_note.items[0].serial_and_batch_bundle), batches[1]
 				)
 
+	@ERPNextTestSuite.change_settings("Stock Settings", {"use_serial_batch_fields": 0})
+	def test_resized_material_issue_keeps_serials_of_an_expired_batch(self):
+		item = make_item(
+			properties={
+				"has_batch_no": 1,
+				"create_new_batch": 1,
+				"batch_number_series": "BEXPR-.#####",
+				"has_serial_no": 1,
+				"serial_no_series": "SEXPR-.#####",
+			}
+		).name
+		receipt = make_stock_entry(
+			item_code=item,
+			target="_Test Warehouse - _TC",
+			qty=3,
+			basic_rate=10,
+			posting_date=add_to_date(getdate(), days=-10),
+		)
+		batch_no = get_batch_from_bundle(receipt.items[0].serial_and_batch_bundle)
+		frappe.db.set_value("Batch", batch_no, "expiry_date", add_to_date(getdate(), days=-3))
+
+		serial_no = get_serial_nos_from_bundle(receipt.items[0].serial_and_batch_bundle)[0]
+		issue = make_stock_entry(
+			item_code=item,
+			source="_Test Warehouse - _TC",
+			qty=1,
+			purpose="Material Issue",
+			serial_no=[serial_no],
+			do_not_submit=True,
+		)
+		issue.items[0].qty = issue.items[0].transfer_qty = 2
+		issue.submit()
+		self.assertEqual(len(get_serial_nos_from_bundle(issue.items[0].serial_and_batch_bundle)), 2)
+
 	def test_disabled_batch_cannot_be_issued(self):
 		receipt = self.test_purchase_receipt(10)
 		batch_no = get_batch_from_bundle(receipt.items[0].serial_and_batch_bundle)
