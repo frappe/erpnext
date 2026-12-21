@@ -5,6 +5,7 @@ import copy
 import gc
 import gzip
 import json
+import os
 from collections import deque
 from datetime import datetime
 from heapq import heappop, heappush, nsmallest
@@ -31,6 +32,8 @@ from frappe.utils import (
 import erpnext
 from erpnext.stock.doctype.bin.bin import update_bin_columns, update_qty_from_sle
 from erpnext.stock.doctype.inventory_dimension.inventory_dimension import get_inventory_dimensions
+from erpnext.stock.doctype.serial_and_batch_bundle.services.valuation import save_entry_rates
+from erpnext.stock.doctype.stock_entry.services.carried_cost import CarriedCost, get_carrying_entries
 from erpnext.stock.utils import (
 	_get_stock_balance,
 	get_combine_datetime,
@@ -620,18 +623,14 @@ def update_args_in_repost_item_valuation(
 	pending_item_wh=None,
 	item_wh_reposted_till=None,
 ):
-	file_name = ""
 	if not item_wh_wise_last_posted_sle:
 		item_wh_wise_last_posted_sle = {}
 
 	if not item_wh_first_reposted:
 		item_wh_first_reposted = {}
 
-	if doc.reposting_data_file:
-		file_name = get_reposting_file_name(doc.doctype, doc.name)
-		# frappe.delete_doc("File", file_name, ignore_permissions=True, delete_permanently=True)
-
-	doc.reposting_data_file = create_json_gz_file(
+	doc.reposting_data_file = write_reposting_data_file(
+		doc,
 		{
 			"repost_affected_transaction": repost_affected_transaction,
 			"item_wh_wise_last_posted_sle": {str(k): v for k, v in item_wh_wise_last_posted_sle.items()}
@@ -641,8 +640,6 @@ def update_args_in_repost_item_valuation(
 			"pending_item_wh": list(pending_item_wh or []),
 			"repost_started_at": doc.flags.repost_started_at,
 		},
-		doc,
-		file_name,
 	)
 
 	doc.db_set(
@@ -670,37 +667,46 @@ def update_args_in_repost_item_valuation(
 	)
 
 
-def get_reposting_file_name(dt, dn):
-	return frappe.db.get_value(
-		"File",
-		{
-			"attached_to_doctype": dt,
-			"attached_to_name": dn,
-			"attached_to_field": "reposting_data_file",
-		},
-		"name",
+def get_spare_reposting_file_name(doc):
+	file = frappe.qb.DocType("File")
+	query = (
+		frappe.qb.from_(file)
+		.select(file.name)
+		.where(
+			(file.attached_to_doctype == doc.doctype)
+			& (file.attached_to_name == doc.name)
+			& (file.attached_to_field == "reposting_data_file")
+		)
+		.limit(1)
 	)
 
+	if doc.reposting_data_file:
+		query = query.where(file.file_url != doc.reposting_data_file)
 
-def create_json_gz_file(data, doc, file_name=None) -> str:
-	encoded_content = frappe.safe_encode(frappe.as_json(data))
-	compressed_content = gzip.compress(encoded_content)
+	file_names = query.run(pluck=True)
+	return file_names[0] if file_names else None
 
+
+def write_reposting_data_file(doc, data) -> str:
+	data["checkpoint"] = frappe.generate_hash()
+	compressed_content = gzip.compress(frappe.safe_encode(frappe.as_json(data)))
+
+	file_name = get_spare_reposting_file_name(doc)
 	if not file_name:
 		return create_file(doc, compressed_content)
-	else:
-		file_doc = frappe.get_doc("File", file_name)
-		if "/frappe_s3_attachment." in file_doc.file_url:
-			file_doc.delete()
-			return create_file(doc, compressed_content)
 
-		path = file_doc.get_full_path()
+	file_doc = frappe.get_doc("File", file_name)
+	if "/frappe_s3_attachment." in file_doc.file_url:
+		file_doc.delete()
+		return create_file(doc, compressed_content)
 
-		# nosemgrep: frappe-semgrep-rules.rules.security.frappe-security-file-traversal -- path comes from a File document or upload
-		with open(path, "wb") as f:
-			f.write(compressed_content)
+	# nosemgrep: frappe-semgrep-rules.rules.security.frappe-security-file-traversal -- path comes from a File document or upload
+	with open(file_doc.get_full_path(), "wb") as f:
+		f.write(compressed_content)
+		f.flush()
+		os.fsync(f.fileno())
 
-		return doc.reposting_data_file
+	return file_doc.file_url
 
 
 def create_file(doc, compressed_content):
@@ -828,6 +834,21 @@ def get_reposting_data(file_path) -> dict:
 		)
 
 	return parse_json(data)
+
+
+def get_saved_gl_reposting_vouchers(doc) -> list[tuple[str, str]]:
+	if not doc or not doc.reposting_data_file:
+		return []
+
+	vouchers = get_reposting_data(doc.reposting_data_file).get("gl_reposting_vouchers") or []
+	return [tuple(voucher) for voucher in vouchers]
+
+
+def save_gl_reposting_vouchers(doc, vouchers):
+	data = get_reposting_data(doc.reposting_data_file) if doc.reposting_data_file else {}
+	data["gl_reposting_vouchers"] = vouchers
+	doc.reposting_data_file = write_reposting_data_file(doc, data)
+	doc.db_set("reposting_data_file", doc.reposting_data_file)
 
 
 def get_current_index(doc=None):
@@ -1079,8 +1100,6 @@ class update_entries_after:
 				continue
 
 			i += 1
-			self.prepare_item_wh_for_entry(queued_sle)
-
 			sle = self.get_sle_to_repost(queued_sle)
 			if not sle:
 				# the entry was cancelled or deleted after it was queued, so it must not be
@@ -1091,6 +1110,8 @@ class update_entries_after:
 				)
 				continue
 
+			self.prepare_item_wh_for_entry(queued_sle)
+
 			saved_balance = frappe._dict({field: sle.get(field) for field in BALANCE_FIELDS})
 			self.repost_stock_ledger_entry(sle)
 
@@ -1099,6 +1120,9 @@ class update_entries_after:
 
 			if sle.dependant_sle_voucher_detail_no:
 				self.include_dependant_sle_in_reposting(sle)
+				self.update_item_wh_wise_last_posted_sle(sle)
+			elif self.is_carried_consumption(sle):
+				self.include_carrying_entries_in_reposting(sle)
 				self.update_item_wh_wise_last_posted_sle(sle)
 
 			if self.is_settled(sle, saved_balance):
@@ -1168,7 +1192,17 @@ class update_entries_after:
 		if sle.has_batch_no or sle.batch_no or sle.serial_no or self.has_inventory_dimensions(sle):
 			return False
 
-		return not sle.has_serial_no or self.skip_serial_batch_valuation
+		if not sle.has_serial_no:
+			return True
+
+		return self.skip_serial_batch_valuation and not self.is_specific_serial_batch_count(sle)
+
+	@staticmethod
+	def is_specific_serial_batch_count(sle):
+		"""A reconciliation row that counts only its selected serial and batch nos, not the whole warehouse."""
+		return bool(sle.serial_and_batch_bundle) and not frappe.db.get_value(
+			"Stock Reconciliation Item", sle.voucher_detail_no, "reconcile_all_serial_batch", cache=True
+		)
 
 	def has_saved_balance(self, sle, saved_balance):
 		if sle.serial_no or (
@@ -1327,6 +1361,39 @@ class update_entries_after:
 		if sle.voucher_type == "Subcontracting Receipt":
 			dependant_sles += self.get_secondary_item_sles_of_receipt(sle)
 
+		self.queue_dependant_sles(dependant_sles, produced_by_manufacture)
+
+	@staticmethod
+	def is_carried_consumption(sle):
+		return (
+			sle.voucher_type == "Stock Entry"
+			and flt(sle.actual_qty) < 0
+			and frappe.db.get_value("Stock Entry", sle.voucher_no, "purpose", cache=True)
+			== "Material Consumption for Manufacture"
+		)
+
+	def include_carrying_entries_in_reposting(self, sle):
+		if carrying_entries := get_carrying_entries(sle.voucher_no):
+			dependant_sles = frappe.get_all(
+				"Stock Ledger Entry",
+				filters={
+					"voucher_type": "Stock Entry",
+					"voucher_no": ("in", carrying_entries),
+					"actual_qty": (">", 0),
+					"is_cancelled": 0,
+				},
+				fields=[
+					"item_code",
+					"warehouse",
+					"posting_date",
+					"posting_time",
+					"posting_datetime",
+					"creation",
+				],
+			)
+			self.queue_dependant_sles(dependant_sles)
+
+	def queue_dependant_sles(self, dependant_sles, produced_by_manufacture=False):
 		for depend_sle in dependant_sles:
 			item_wh_key = self.mark_walk_start(depend_sle)
 			if item_wh_key in self.distinct_dependant_item_wh:
@@ -1387,6 +1454,8 @@ class update_entries_after:
 		if not frappe.in_test:
 			# To maintain the state of the reposting, so if timeout happens, it can be resumed from the last posted voucher
 			frappe.db.commit()  # nosemgrep
+			# the commit released the prefetched rows' locks, so they may be cancelled now
+			self._sle_batch = {}
 
 		release_reposting_memory()
 
@@ -1636,6 +1705,7 @@ class update_entries_after:
 				and not sle.batch_no
 				and not sle.has_batch_no
 				and not has_dimensions
+				and not self.is_specific_serial_batch_count(sle)
 			):
 				# assert
 				self.wh_data.valuation_rate = sle.valuation_rate
@@ -1873,6 +1943,7 @@ class update_entries_after:
 		tot_amt = 0.0
 		total_qty = 0.0
 		avg_rate = 0.0
+		entry_updates = {}
 
 		for d in sabb_data:
 			incoming_rate = get_incoming_rate_for_serial_and_batch(sle.item_code, d, sn_obj, self.company)
@@ -1893,12 +1964,9 @@ class update_entries_after:
 			if d.stock_queue:
 				values_to_update["stock_queue"] = d.stock_queue
 
-			frappe.db.set_value(
-				"Serial and Batch Entry",
-				d.name,
-				values_to_update,
-				update_modified=False,
-			)
+			entry_updates[d.name] = values_to_update
+
+		frappe.db.bulk_update("Serial and Batch Entry", entry_updates, update_modified=False)
 
 		if total_qty:
 			avg_rate = tot_amt / total_qty
@@ -1952,11 +2020,7 @@ class update_entries_after:
 		diff = self.wh_data.qty_after_transaction + flt(sle.actual_qty) - self.get_reserved_stock_to_keep(sle)
 		diff = flt(diff, self.flt_precision)  # respect system precision
 
-		diff_threshold = 0.0001
-		if self.flt_precision > 4:
-			diff_threshold = 10 ** (-1 * self.flt_precision)
-
-		if diff < 0 and abs(diff) > diff_threshold:
+		if diff < 0:
 			# negative stock!
 			exc = sle.copy().update({"diff": diff})
 			self.exceptions.setdefault(sle.warehouse, []).append(exc)
@@ -1965,6 +2029,11 @@ class update_entries_after:
 			return True
 
 	def get_dynamic_incoming_outgoing_rate(self, sle):
+		if sle.voucher_type == "Stock Entry" and flt(sle.actual_qty) < 0:
+			# the ledger values it; a stored rate is left over from an old Recalculate Valuation Rate repost
+			sle.outgoing_rate = 0.0
+			return
+
 		# Get updated incoming/outgoing rate from transaction
 		if (
 			sle.recalculate_rate
@@ -2026,9 +2095,11 @@ class update_entries_after:
 
 	def update_bundle_rate(self, bundle, rate):
 		"""Write the rate onto the bundle, so later withdrawals of its serials and batches take the same value."""
-		for entry in bundle.entries:
-			if entry.incoming_rate != rate:
-				entry.db_set({"incoming_rate": rate, "stock_value_difference": flt(entry.qty) * rate})
+		changed = [entry for entry in bundle.entries if entry.incoming_rate != rate]
+		for entry in changed:
+			entry.incoming_rate, entry.stock_value_difference = rate, flt(entry.qty) * rate
+
+		save_entry_rates(changed)
 
 		bundle.calculate_qty_and_amount(save=True)
 
@@ -2319,6 +2390,8 @@ class update_entries_after:
 		stock_entry.flags.via_repost = True
 		stock_entry.calculate_rate_and_amount(reset_outgoing_rate=False, raise_error_if_no_rate=False)
 		stock_entry.db_update()
+		if CarriedCost(stock_entry).has_carried_cost:
+			stock_entry.update_child_table("additional_costs")
 		update_additional_cost_rows = bool(stock_entry.get("additional_costs"))
 		for d in stock_entry.items:
 			# Additional costs are redistributed across all incoming rows.
@@ -2359,7 +2432,9 @@ class update_entries_after:
 					as_dict=True,
 				)
 				if details.is_internal_supplier or (details.is_return and not details.return_against):
-					rate = outgoing_rate if details.is_return else sle.outgoing_rate
+					rate = (
+						outgoing_rate if details.is_return else self.get_internal_receipt_valuation_rate(sle)
+					)
 
 					frappe.db.set_value(
 						f"{sle.voucher_type} Item", sle.voucher_detail_no, "valuation_rate", rate
@@ -2375,6 +2450,16 @@ class update_entries_after:
 			doc.update_valuation_rate(reset_outgoing_rate=False)
 			for d in doc.items + doc.supplied_items:
 				d.db_update()
+
+	def get_internal_receipt_valuation_rate(self, sle):
+		"""Rate of the stock an internal receipt row accepted: what its transit leg gives back plus
+		the landed cost over the accepted qty, as the receipt itself values it."""
+		from erpnext.controllers.buying_controller import get_stock_qty
+
+		row = frappe.get_doc(sle.voucher_type + " Item", sle.voucher_detail_no)
+		return flt(sle.outgoing_rate) + get_landed_cost_rate(
+			row.doctype, row.name, get_stock_qty(row, row.qty)
+		)
 
 	def update_rate_on_subcontracting_receipt(self, sle, outgoing_rate):
 		if frappe.db.exists("Subcontracting Receipt Item", sle.voucher_detail_no):
@@ -2519,9 +2604,9 @@ class update_entries_after:
 				is_return_purchase_entry=self.is_return_purchase_entry(sle),
 			)
 
-		_qty, stock_value = stock_queue.get_total_stock_and_value()
+		queue_qty, queue_value = stock_queue.get_total_stock_and_value()
 
-		stock_value_difference = stock_value - prev_stock_value
+		stock_value_difference = queue_value - prev_stock_value
 
 		self.wh_data.stock_queue = stock_queue.state
 		self.wh_data.stock_value = round_off_if_near_zero(self.wh_data.stock_value + stock_value_difference)
@@ -2531,8 +2616,9 @@ class update_entries_after:
 				[0, sle.incoming_rate or sle.outgoing_rate or self.wh_data.valuation_rate]
 			)
 
-		if flt(self.wh_data.qty_after_transaction, self.flt_precision):
-			self.wh_data.valuation_rate = self.wh_data.stock_value / self.wh_data.qty_after_transaction
+		# running stock value is rounded to currency precision, the queue keeps the exact value
+		if flt(queue_qty, self.flt_precision):
+			self.wh_data.valuation_rate = queue_value / queue_qty
 
 	def is_return_purchase_entry(self, sle):
 		if self.skip_serial_batch_valuation:
@@ -2731,6 +2817,9 @@ def get_sle_against_current_voucher(kwargs):
 
 	if not kwargs.get("cancelled"):
 		query = query.where(doctype.creation == kwargs.creation)
+
+	if frappe.db.db_type == "mariadb":
+		query = query.force_index("item_code_warehouse_posting_datetime_creation_index")
 
 	return query.run(as_dict=True)
 
@@ -3120,38 +3209,43 @@ def get_valuation_rate(
 		and raise_error_if_no_rate
 		and cint(erpnext.is_perpetual_inventory_enabled(company))
 	):
-		form_link = get_link_to_form("Item", item_code)
+		throw_valuation_rate_missing(item_code, voucher_type, voucher_no, fallbacks)
 
-		message = _(
-			"Valuation Rate for the Item {0}, is required to do accounting entries for {1} {2}."
-		).format(form_link, voucher_type, voucher_no)
-		message += "<br><br>" + _("Here are the options to proceed:")
-		solutions = (
-			"<li>"
-			+ _(
-				"If the item is transacting as a Zero Valuation Rate item in this entry, please enable 'Allow Zero Valuation Rate' in the {0} Item table."
-			).format(voucher_type)
-			+ "</li>"
-		)
-		solutions += (
-			"<li>"
-			+ _("If not, you can Cancel / Submit this entry")
-			+ " {} ".format(frappe.bold(_("after")))
-			+ _("performing either one below:")
-			+ "</li>"
-		)
-		sub_solutions = "<ul><li>" + _("Create an incoming stock transaction for the Item.") + "</li>"
-		if fallbacks:
-			sub_solutions += "<li>" + _("Mention Valuation Rate in the Item master.") + "</li></ul>"
-		else:
-			sub_solutions += (
-				"<li>"
-				+ _("Enter the Incoming Rate (Costing) in the {0} Item table.").format(voucher_type)
-				+ "</li></ul>"
-			)
-		msg = message + solutions + sub_solutions + "</li>"
 
-		frappe.throw(msg=msg, title=_("Valuation Rate Missing"))
+def throw_valuation_rate_missing(item_code, voucher_type, voucher_no, fallbacks=True):
+	"""Tell the user how to give the item a valuation rate."""
+	form_link = get_link_to_form("Item", item_code)
+
+	message = _("Valuation Rate for the Item {0}, is required to do accounting entries for {1} {2}.").format(
+		form_link, voucher_type, voucher_no
+	)
+	message += "<br><br>" + _("Here are the options to proceed:")
+	solutions = (
+		"<li>"
+		+ _(
+			"If the item is transacting as a Zero Valuation Rate item in this entry, please enable 'Allow Zero Valuation Rate' in the {0} Item table."
+		).format(voucher_type)
+		+ "</li>"
+	)
+	solutions += (
+		"<li>"
+		+ _("If not, you can Cancel / Submit this entry")
+		+ " {} ".format(frappe.bold(_("after")))
+		+ _("performing either one below:")
+		+ "</li>"
+	)
+	sub_solutions = "<ul><li>" + _("Create an incoming stock transaction for the Item.") + "</li>"
+	if fallbacks:
+		sub_solutions += "<li>" + _("Mention Valuation Rate in the Item master.") + "</li></ul>"
+	else:
+		sub_solutions += (
+			"<li>"
+			+ _("Enter the Incoming Rate (Costing) in the {0} Item table.").format(voucher_type)
+			+ "</li></ul>"
+		)
+	msg = message + solutions + sub_solutions + "</li>"
+
+	frappe.throw(msg=msg, title=_("Valuation Rate Missing"))
 
 
 def get_buying_price_per_stock_uom(item_code, currency):
@@ -3280,6 +3374,10 @@ def get_stock_value_difference_of_cancelled_entry(args):
 
 def get_stock_reco_qty_shift(kwargs):
 	stock_reco_qty_shift = 0
+	if kwargs.get("serial_and_batch_bundle"):
+		# a bundle entry moves its serial and batch nos in and out, on submit and on cancel
+		return flt(kwargs.actual_qty)
+
 	if kwargs.get("is_adjustment_entry") and not kwargs.get("is_cancelled"):
 		# an adjustment entry moves stock rather than setting a balance, which the reset of an
 		# Adjustment Entry does in several entries of one voucher
@@ -3287,17 +3385,11 @@ def get_stock_reco_qty_shift(kwargs):
 
 	if kwargs.get("is_cancelled"):
 		if kwargs.get("previous_qty_after_transaction"):
-			if kwargs.get("serial_and_batch_bundle"):
-				return kwargs.get("previous_qty_after_transaction")
-
 			# get qty (balance) that was set at submission
 			last_balance = kwargs.get("previous_qty_after_transaction")
 			stock_reco_qty_shift = flt(kwargs.qty_after_transaction) - flt(last_balance)
 		else:
 			stock_reco_qty_shift = flt(kwargs.actual_qty)
-
-	elif kwargs.get("serial_and_batch_bundle"):
-		stock_reco_qty_shift = flt(kwargs.actual_qty)
 
 	else:
 		# reco is being submitted
@@ -3356,9 +3448,8 @@ def get_next_stock_reco(kwargs):
 		.limit(1)
 	)
 
-	# The caller's UPDATE shifts the latest committed rows, so find the bounding reco among them too.
 	if frappe.db.db_type == "mariadb":
-		query = query.for_update()
+		query = query.force_index("item_code_warehouse_posting_datetime_creation_index").for_update()
 
 	next_reco = query.run(as_dict=True)
 	if next_reco and is_batch_reco(next_reco[0]):
@@ -3485,7 +3576,7 @@ def is_negative_with_precision(neg_sle, is_batch=False):
 	precision = cint(frappe.db.get_default("float_precision")) or 2
 	qty_deficit = flt(neg_sle[0][field], precision)
 
-	return qty_deficit < 0 and abs(qty_deficit) > 0.0001
+	return qty_deficit < 0
 
 
 def get_future_sle_with_negative_qty(sle_args):
@@ -3545,7 +3636,7 @@ def validate_reserved_stock(kwargs):
 	balance_qty = _get_stock_balance(kwargs.item_code, kwargs.warehouse)
 
 	diff = flt(balance_qty - kwargs.get("reserved_stock", 0), precision)
-	if diff < 0 and abs(diff) > 0.0001:
+	if diff < 0:
 		msg = _("{0} units of {1} needed in {2} on {3} {4} to complete this transaction.").format(
 			abs(diff),
 			frappe.get_desk_link("Item", kwargs.item_code, show_title_with_name=True),
@@ -3569,7 +3660,6 @@ def get_incoming_rate_for_inter_company_transfer(sle) -> float:
 	For inter company transfer, incoming rate is the average of the outgoing rate
 	"""
 	rate = 0.0
-	lcv_rate = 0.0
 
 	field = "delivery_note_item" if sle.voucher_type == "Purchase Receipt" else "sales_invoice_item"
 
@@ -3596,17 +3686,25 @@ def get_incoming_rate_for_inter_company_transfer(sle) -> float:
 			"incoming_rate",
 		)
 
-	# add lcv amount in incoming_rate
-	lcv_amount = frappe.db.get_value(child_doctype, sle.voucher_detail_no, "landed_cost_voucher_amount")
+	# the landed cost is added to the stock accepted, not to what leaves transit or was rejected
+	rejected_warehouse = frappe.get_cached_value(child_doctype, sle.voucher_detail_no, "rejected_warehouse")
+	if sle.actual_qty < 0 or sle.warehouse == rejected_warehouse:
+		return rate
 
-	if lcv_amount:
-		lcv_rate = flt(lcv_amount / abs(sle.actual_qty))
+	return rate + get_landed_cost_rate(child_doctype, sle.voucher_detail_no, abs(sle.actual_qty))
 
-	return rate + lcv_rate
+
+def get_landed_cost_rate(child_doctype, voucher_detail_no, stock_qty) -> float:
+	"""Landed cost of a receipt row per unit of stock_qty."""
+	if not stock_qty:
+		return 0.0
+
+	lcv_amount = frappe.db.get_value(child_doctype, voucher_detail_no, "landed_cost_voucher_amount")
+	return flt(lcv_amount) / stock_qty
 
 
 def is_internal_transfer(sle):
-	data = frappe.get_cached_value(
+	data = frappe.db.get_value(
 		sle.voucher_type,
 		sle.voucher_no,
 		["is_internal_supplier", "represents_company", "company"],

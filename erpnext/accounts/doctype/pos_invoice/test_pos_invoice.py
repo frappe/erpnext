@@ -14,13 +14,13 @@ from erpnext.accounts.doctype.pos_profile.test_pos_profile import make_pos_profi
 from erpnext.accounts.doctype.sales_invoice.sales_invoice import PartialPaymentValidationError
 from erpnext.accounts.doctype.sales_invoice.test_sales_invoice import create_sales_invoice
 from erpnext.stock.doctype.item.test_item import make_item
-from erpnext.stock.doctype.serial_and_batch_bundle.serial_and_batch_bundle import get_auto_batch_nos
 from erpnext.stock.doctype.serial_and_batch_bundle.test_serial_and_batch_bundle import (
 	get_batch_from_bundle,
 	get_serial_nos_from_bundle,
 	make_serial_batch_bundle,
 )
 from erpnext.stock.doctype.stock_entry.stock_entry_utils import make_stock_entry
+from erpnext.stock.serial_batch_bundle.availability.batches import get_auto_batch_nos
 from erpnext.tests.permission_test_utils import (
 	as_user,
 	assert_not_found,
@@ -55,6 +55,13 @@ class TestPOSInvoice(POSInvoiceTestMixin):
 		from erpnext.accounts.doctype.pos_opening_entry.test_pos_opening_entry import create_opening_entry
 
 		self.opening_entry = create_opening_entry(self.pos_profile, self.test_user.name)
+
+	def test_draft_save_does_not_warn_about_zero_incoming_rate(self):
+		pos_inv = create_pos_invoice(do_not_submit=1)
+		pos_inv.reload()
+		frappe.clear_messages()
+		pos_inv.save()
+		self.assertFalse([msg for msg in frappe.get_message_log() if "has zero rate" in str(msg)])
 
 	def test_partner_change_preserves_explicit_commission_rate(self):
 		partners = [
@@ -103,6 +110,15 @@ class TestPOSInvoice(POSInvoiceTestMixin):
 			update_modified=False,
 		)
 		self.assertRaises(frappe.TimestampMismatchError, w2.save)
+
+	def test_drop_ship_item_not_allowed(self):
+		inv = create_pos_invoice(qty=1, rate=100, do_not_save=1)
+		inv.items[0].delivered_by_supplier = 1
+		with self.assertRaisesRegex(frappe.ValidationError, "drop shipping"):
+			inv.insert()
+
+		inv.update_stock = 0
+		inv.insert()
 
 	def test_change_naming_series(self):
 		inv = create_pos_invoice(do_not_submit=1)
@@ -873,12 +889,10 @@ class TestPOSInvoice(POSInvoiceTestMixin):
 		self.assertEqual(si_lpe.redeem_against, pos_lpe.name)
 
 	def test_pos_batch_reservation(self):
-		from erpnext.stock.doctype.serial_and_batch_bundle.serial_and_batch_bundle import (
-			get_auto_batch_nos,
-		)
 		from erpnext.stock.doctype.stock_reconciliation.test_stock_reconciliation import (
 			create_batch_item_with_batch,
 		)
+		from erpnext.stock.serial_batch_bundle.availability.batches import get_auto_batch_nos
 
 		create_batch_item_with_batch("_BATCH ITEM Test For Reserve", "TestBatch-RS 02")
 		se = make_stock_entry(
@@ -966,6 +980,68 @@ class TestPOSInvoice(POSInvoiceTestMixin):
 			{batch.batch_no: batch.qty for batch in get_auto_batch_nos(batch_args)},
 			dict.fromkeys(batch_nos, 9),
 		)
+
+	def test_pos_batch_reservation_in_stock_uom(self):
+		item = make_item(
+			properties={"is_stock_item": 1, "has_batch_no": 1, "create_new_batch": 1, "stock_uom": "Nos"},
+			uoms=[{"uom": "Box", "conversion_factor": 12}],
+		)
+		se = make_stock_entry(target="_Test Warehouse - _TC", item_code=item.name, qty=24, basic_rate=100)
+		batch_no = get_batch_from_bundle(se.items[0].serial_and_batch_bundle)
+
+		# 1 Box and 3 Nos of the same batch reserve 15 Nos
+		pos_inv = create_pos_invoice(
+			item=item.name, batch_no=batch_no, use_serial_batch_fields=1, rate=100, do_not_save=1
+		)
+		pos_inv.items[0].update({"uom": "Box", "conversion_factor": 12})
+		pos_inv.append("items", copy.deepcopy(pos_inv.items[0])).update(
+			{"uom": "Nos", "conversion_factor": 1, "qty": 3}
+		)
+		pos_inv.append("payments", {"mode_of_payment": "Cash", "amount": 400})
+		pos_inv.insert().submit()
+
+		batch_args = frappe._dict(item_code=item.name, warehouse="_Test Warehouse - _TC")
+		self.assertEqual(
+			{batch.batch_no: batch.qty for batch in get_auto_batch_nos(batch_args)}, {batch_no: 9}
+		)
+
+		# returning the Box frees 12 Nos
+		pos_return = make_sales_return(pos_inv.name)
+		pos_return.items = [row for row in pos_return.items if row.uom == "Box"]
+		pos_return.payments[0].amount = -100
+		pos_return.insert().submit()
+		self.assertEqual(
+			{batch.batch_no: batch.qty for batch in get_auto_batch_nos(batch_args)}, {batch_no: 21}
+		)
+
+	def test_credit_note_for_batch_sold_out_by_unconsolidated_pos_invoice(self):
+		item_code = make_item(
+			"_Test Item Sold Out By POS Batch",
+			{"has_batch_no": 1, "create_new_batch": 1, "batch_number_series": "BATCH-TSOPB.####"},
+		).name
+		warehouse = "_Test Warehouse - _TC"
+		se = make_stock_entry(
+			item_code=item_code, target=warehouse, qty=1, basic_rate=10, posting_date=add_days(nowdate(), -2)
+		)
+		batch_no = get_batch_from_bundle(se.items[0].serial_and_batch_bundle)
+		make_stock_entry(
+			item_code=item_code,
+			target=warehouse,
+			qty=1,
+			basic_rate=30,
+			batch_no=batch_no,
+			posting_date=add_days(nowdate(), -1),
+		)
+
+		pos_inv = create_pos_invoice(item=item_code, rate=57, qty=2, batch_no=batch_no, do_not_submit=1)
+		pos_inv.append("payments", {"mode_of_payment": "Cash", "amount": pos_inv.grand_total})
+		pos_inv.submit()
+
+		# the POS Invoice has no stock ledger entry until it is consolidated, but its batch went out at 20
+		si = create_sales_invoice(
+			item=item_code, qty=-1, rate=57, is_return=1, update_stock=1, batch_no=batch_no
+		)
+		self.assertEqual(si.items[0].incoming_rate, 20)
 
 	def test_pos_batch_item_qty_validation(self):
 		from erpnext.stock.doctype.serial_and_batch_bundle.serial_and_batch_bundle import (
@@ -1156,6 +1232,18 @@ class TestPOSInvoice(POSInvoiceTestMixin):
 
 		frappe.set_user(self.test_user.name)
 
+	def test_item_query_checks_pos_profile(self):
+		from erpnext.accounts.doctype.pos_invoice.pos_invoice import item_query
+
+		def query(pos_profile):
+			return item_query("Item", "", "name", 0, 5, {"pos_profile": ["=", pos_profile]})
+
+		self.assertTrue(query(self.pos_profile.name))
+		assert_refused(self, query, {"warehouse": ["like", "%"]})
+		with as_user(make_fenced_user("pos-items@example.com", ["Sales User"])):
+			assert_refused(self, query, self.pos_profile.name)
+			assert_refused(self, query, "_Test Missing POS Profile")
+
 	def test_make_merge_log_refuses_empty_and_malformed_names(self):
 		from erpnext.accounts.doctype.pos_invoice.pos_invoice import make_merge_log
 
@@ -1186,6 +1274,32 @@ class TestPOSInvoice(POSInvoiceTestMixin):
 		with as_user(inside):
 			merge_log = make_merge_log([{"name": invoice.name}])
 		self.assertEqual(merge_log["pos_invoices"][0]["pos_invoice"], invoice.name)
+
+	def test_resending_phone_payment_request_needs_email_permission(self):
+		from unittest.mock import patch
+
+		from erpnext.accounts.doctype.payment_request.payment_request import PaymentRequest
+		from erpnext.accounts.doctype.pos_invoice.pos_invoice import POSInvoice
+
+		invoice = frappe.new_doc("POS Invoice")
+		invoice.contact_mobile = "9999900000"
+		invoice.append("payments", {"type": "Phone", "amount": 100})
+		sales_user = make_fenced_user("pos-resend-sales@example.com", ["Sales User"])
+		accounts_user = make_fenced_user("pos-resend-accounts@example.com", ["Accounts User"])
+
+		with (
+			patch.object(
+				POSInvoice, "get_existing_payment_request", return_value=frappe.new_doc("Payment Request")
+			),
+			patch.object(PaymentRequest, "request_phone_payment") as request_phone_payment,
+		):
+			with as_user(sales_user):
+				self.assertRaises(frappe.PermissionError, invoice.create_payment_request)
+			request_phone_payment.assert_not_called()
+
+			with as_user(accounts_user):
+				invoice.create_payment_request()
+			request_phone_payment.assert_called_once()
 
 	def test_serial_and_batch_item_with_only_batch_in_fields(self):
 		from erpnext.stock.doctype.item.test_item import make_item

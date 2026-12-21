@@ -8,6 +8,7 @@ from typing import Any
 
 import frappe
 from frappe import _
+from frappe.model.meta import get_field_precision
 from frappe.query_builder import Case, Tuple
 from frappe.query_builder.functions import Abs, IfNull, Sum
 from frappe.utils import cint, cstr, flt, get_link_to_form, get_time, getdate, nowdate, nowtime
@@ -16,9 +17,9 @@ from frappe.utils.data import DateTimeLikeObject
 import erpnext
 from erpnext import require_user_permission
 from erpnext.stock.doctype.inventory_dimension.inventory_dimension import get_inventory_dimensions
-from erpnext.stock.doctype.serial_and_batch_bundle.serial_and_batch_bundle import get_available_serial_nos
 from erpnext.stock.doctype.warehouse.warehouse import get_child_warehouses
 from erpnext.stock.serial_batch_bundle import BatchNoValuation, SerialNoValuation
+from erpnext.stock.serial_batch_bundle.availability.serial_nos import get_available_serial_nos
 from erpnext.stock.serial_batch_identity import SerialBatchIdentity
 from erpnext.stock.valuation import FIFOValuation, LIFOValuation
 
@@ -84,9 +85,10 @@ def get_stock_value_on(
 			warehouses = [warehouses]
 
 		warehouses = set(warehouses)
-		for wh in list(warehouses):
-			if frappe.db.get_value("Warehouse", wh, "is_group"):
-				warehouses.update(get_child_warehouses(wh))
+		for wh in frappe.get_all(
+			"Warehouse", filters={"name": ("in", list(warehouses)), "is_group": 1}, pluck="name"
+		):
+			warehouses.update(get_child_warehouses(wh))
 
 		query = query.where(sle.warehouse.isin(warehouses))
 
@@ -395,8 +397,15 @@ def get_incoming_rate(args: dict | str, raise_error_if_no_rate: bool = True, fal
 	return _get_incoming_rate(args, raise_error_if_no_rate, fallbacks)
 
 
-def _get_incoming_rate(args: dict | str, raise_error_if_no_rate: bool = True, fallbacks: bool = True):
-	"""Get Incoming Rate based on valuation method"""
+def _get_incoming_rate(
+	args: dict | str,
+	raise_error_if_no_rate: bool = True,
+	fallbacks: bool = True,
+	use_valuation_rate: bool = False,
+):
+	"""Get Incoming Rate based on valuation method.
+
+	use_valuation_rate: value a FIFO or LIFO item at the warehouse's valuation rate, not by its queue."""
 	from erpnext.stock.stock_ledger import get_previous_sle, get_valuation_rate
 
 	args = frappe.parse_json(args)
@@ -495,7 +504,7 @@ def _get_incoming_rate(args: dict | str, raise_error_if_no_rate: bool = True, fa
 		return batch_obj.get_incoming_rate()
 	else:
 		previous_sle = get_previous_sle({**args, "serial_no": None})
-		if valuation_method in ("FIFO", "LIFO"):
+		if valuation_method in ("FIFO", "LIFO") and not use_valuation_rate:
 			if previous_sle:
 				previous_stock_queue = json.loads(previous_sle.get("stock_queue", "[]") or "[]")
 				in_rate = (
@@ -503,7 +512,7 @@ def _get_incoming_rate(args: dict | str, raise_error_if_no_rate: bool = True, fa
 					if previous_stock_queue
 					else None
 				)
-		elif valuation_method == "Moving Average":
+		elif valuation_method == "Moving Average" or use_valuation_rate:
 			in_rate = previous_sle.get("valuation_rate")
 
 	if in_rate is None:
@@ -715,10 +724,12 @@ def add_additional_uom_columns(columns, result, include_uom, conversion_factors)
 
 	for row_idx, row in enumerate(result):
 		for convertible_col, data in convertible_column_map.items():
-			conversion_factor = conversion_factors.get(row.get("item_code")) or 1.0
+			conversion_factor = conversion_factors.get(row.get("item_code"))
 			for_type = data.for_type
 			value_before_conversion = row.get(convertible_col)
-			if for_type == "rate":
+			if not conversion_factor:
+				row[data.converted_col] = None
+			elif for_type == "rate":
 				row[data.converted_col] = flt(value_before_conversion) * conversion_factor
 			else:
 				row[data.converted_col] = flt(value_before_conversion) / conversion_factor
@@ -911,3 +922,7 @@ def get_default_stock_uom() -> str | None:
 	)
 
 	return next((uom for uom in acceptable_default_uoms if uom in available_default_uoms), None)
+
+
+def get_stock_value_precision() -> int:
+	return get_field_precision(frappe.get_meta("Stock Ledger Entry").get_field("stock_value"))

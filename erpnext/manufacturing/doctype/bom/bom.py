@@ -9,11 +9,12 @@ from frappe import _, bold
 from frappe.model.document import Document
 from frappe.query_builder import Field
 from frappe.query_builder.functions import Count, IfNull, Max, Min, NullIf, Sum
-from frappe.utils import cint, cstr, flt, get_link_to_form, parse_json, today
+from frappe.utils import cast, cint, cstr, flt, get_link_to_form, parse_json, today
 from frappe.utils.caching import request_cache
 from frappe.website.website_generator import WebsiteGenerator
 
 import erpnext
+from erpnext.accounts.default_accounts import STOCK_ADJUSTMENT, get_default_account
 from erpnext.setup.utils import get_exchange_rate
 from erpnext.stock.doctype.item.item import _get_item_details
 from erpnext.stock.get_item_details import get_conversion_factor, get_price_list_rate
@@ -31,6 +32,8 @@ from erpnext.manufacturing.doctype.bom.mapper import (
 )
 from erpnext.manufacturing.doctype.bom.services.costing import (
 	BOMCostingService,
+	get_exploded_good_qty,
+	get_secondary_process_loss_qty,
 )
 from erpnext.manufacturing.doctype.bom.services.exploded_items import (
 	BOMExplodedItemsService,
@@ -55,9 +58,11 @@ class BOMTree:
 
 	# specifying the attributes to save resources
 	# ref: https://docs.python.org/3/reference/datamodel.html#slots
-	__slots__ = ["name", "child_items", "is_bom", "item_code", "qty", "exploded_qty", "bom_qty"]
+	__slots__ = ["name", "child_items", "is_bom", "item_code", "qty", "exploded_qty", "bom_qty", "good_qty"]
 
-	def __init__(self, name: str, is_bom: bool = True, exploded_qty: float = 1.0, qty: float = 1) -> None:
+	def __init__(
+		self, name: str, is_bom: bool = True, exploded_qty: float = 1.0, qty: float = 1, is_root: bool = True
+	) -> None:
 		self.name = name  # name of node, BOM number if is_bom else item_code
 		self.child_items: list["BOMTree"] = []  # list of child items
 		self.is_bom = is_bom  # true if the node is a BOM and not a leaf item
@@ -67,18 +72,20 @@ class BOMTree:
 		if not self.is_bom:
 			self.item_code = self.name
 		else:
-			self.__create_tree()
+			self.__create_tree(is_root)
 
-	def __create_tree(self):
+	def __create_tree(self, is_root):
 		bom = frappe.get_cached_doc("BOM", self.name)
 		self.item_code = bom.item
 		self.bom_qty = bom.quantity
+		# a sub-assembly is made in excess of its process loss, as in the exploded items
+		self.good_qty = bom.quantity if is_root else get_exploded_good_qty(bom)
 
 		for item in bom.get("items", []):
-			qty = item.stock_qty / bom.quantity  # quantity per unit
+			qty = item.stock_qty / self.good_qty  # quantity per unit
 			exploded_qty = self.exploded_qty * qty
 			if item.bom_no:
-				child = BOMTree(item.bom_no, exploded_qty=exploded_qty, qty=qty)
+				child = BOMTree(item.bom_no, exploded_qty=exploded_qty, qty=qty, is_root=False)
 				self.child_items.append(child)
 			else:
 				self.child_items.append(
@@ -158,6 +165,7 @@ class BOM(WebsiteGenerator):
 		description: DF.TextEditor | None
 		exploded_items: DF.Table[BOMExplosionItem]
 		fg_based_operating_cost: DF.Check
+		formula_tolerance: DF.Percent
 		has_variants: DF.Check
 		image: DF.AttachImage | None
 		inspection_required: DF.Check
@@ -187,6 +195,7 @@ class BOM(WebsiteGenerator):
 		show_in_website: DF.Check
 		show_items: DF.Check
 		show_operations: DF.Check
+		skip_semi_finished_goods: DF.Check
 		thumbnail: DF.Data | None
 		total_cost: DF.Currency
 		track_semi_finished_goods: DF.Check
@@ -250,6 +259,17 @@ class BOM(WebsiteGenerator):
 		super().onload()
 
 		self.set_onload_for_multi_level_bom()
+		# the form previews these per batch, as is_costed_per_batch does
+		operations = list({row.operation for row in self.operations if row.operation})
+		self.set_onload(
+			"batch_based_operations",
+			operations
+			and frappe.get_all(
+				"Operation",
+				filters={"name": ("in", operations), "create_job_card_based_on_batch_size": 1},
+				pluck="name",
+			),
+		)
 
 	def set_onload_for_multi_level_bom(self):
 		use_multi_level_bom = frappe.db.get_value(
@@ -285,15 +305,8 @@ class BOM(WebsiteGenerator):
 
 	def before_validate(self):
 		for item in self.items:
-			if not item.conversion_factor:
-				item.conversion_factor = (
-					frappe.get_value(
-						"UOM Conversion Detail",
-						{"parent": item.item_code, "uom": item.uom},
-						"conversion_factor",
-					)
-					or 1
-				)
+			if not item.conversion_factor and item.uom:
+				item.conversion_factor = get_conversion_factor(item.item_code, item.uom)["conversion_factor"]
 
 	def validate(self):
 		self.route = frappe.scrub(self.name).replace("_", "-")
@@ -306,6 +319,7 @@ class BOM(WebsiteGenerator):
 		self._validate_uoms_and_goods()
 
 	def _validate_setup(self):
+		self.validate_operations_enabled_in_manufacturing_settings()
 		self.clear_operations()
 		self.clear_inspection()
 		self.validate_main_item()
@@ -356,12 +370,24 @@ class BOM(WebsiteGenerator):
 			if row.is_final_finished_good and not row.finished_good:
 				row.finished_good = self.item
 
+		self.clear_skipped_semi_finished_goods()
+
+	def clear_skipped_semi_finished_goods(self):
+		if not self.skip_semi_finished_goods:
+			return
+
+		for row in self.operations:
+			if not row.is_final_finished_good:
+				row.update({"finished_good": None, "bom_no": None, "finished_good_qty": 0})
+
 	def set_default_last_step(self):
 		if not self.operations or any(row.is_final_finished_good for row in self.operations):
 			return
 
 		makes_bom_item = [row for row in self.operations if row.finished_good == self.item]
-		if len(makes_bom_item) == 1:
+		if self.skip_semi_finished_goods:
+			self.operations[-1].is_final_finished_good = 1
+		elif len(makes_bom_item) == 1:
 			makes_bom_item[0].is_final_finished_good = 1
 		elif not makes_bom_item and not self.operations[-1].finished_good:
 			self.operations[-1].is_final_finished_good = 1
@@ -371,6 +397,7 @@ class BOM(WebsiteGenerator):
 			return
 
 		problems = self.get_output_item_problems() + self.get_last_step_problems()
+		problems.extend(self.get_skipped_step_problems())
 		if self.docstatus == 1:
 			problems.extend(self.get_raw_material_problems())
 
@@ -383,7 +410,7 @@ class BOM(WebsiteGenerator):
 	def get_output_item_problems(self):
 		problems = []
 		for row in self.operations:
-			if not row.finished_good:
+			if not row.finished_good and (row.is_final_finished_good or not self.skip_semi_finished_goods):
 				problems.append(
 					_("{0}: choose the Output Item, that is the item this step makes.").format(
 						self.get_step_label(row)
@@ -414,9 +441,43 @@ class BOM(WebsiteGenerator):
 				)
 			]
 
+		if self.skip_semi_finished_goods and not self.operations[-1].is_final_finished_good:
+			return [
+				_(
+					"{0} is the Last Step, so move it to the end. With Skip Semi-Finished Goods, the steps after it have no item to carry their cost to."
+				).format(self.get_step_label(last_steps[0]))
+			]
+
 		return []
 
+	def get_skipped_step_problems(self):
+		if not self.skip_semi_finished_goods:
+			return []
+
+		problems = []
+		for row in self.operations:
+			if row.is_final_finished_good:
+				continue
+
+			if row.is_subcontracted:
+				problems.append(
+					_("{0}: a subcontracted step must make an item, so untick Is Subcontracted.").format(
+						self.get_step_label(row)
+					)
+				)
+			if row.get("batch_split"):
+				problems.append(
+					_("{0}: Batch Split needs an item to split, so untick Batch Split.").format(
+						self.get_step_label(row)
+					)
+				)
+
+		return problems
+
 	def get_raw_material_problems(self):
+		if self.skip_semi_finished_goods:
+			return []
+
 		steps_with_materials = {cint(row.operation_row_id) for row in self.items if row.operation_row_id}
 
 		return [
@@ -680,6 +741,8 @@ class BOM(WebsiteGenerator):
 		)
 		args.update(item)
 
+		# the form may send a stale price list exchange rate
+		self.set_plc_conversion_rate()
 		rate = self.get_rm_rate(args) if args.get("fetch_rate") else 0
 		return self._build_rm_detail(args, item, rate)
 
@@ -763,12 +826,34 @@ class BOM(WebsiteGenerator):
 
 		frappe.db.set_value("Item", self.item, "default_bom", next_default)
 
+	def validate_operations_enabled_in_manufacturing_settings(self):
+		if not self.with_operations or frappe.get_single_value(
+			"Manufacturing Settings", "enable_operations_and_job_cards"
+		):
+			return
+
+		doc_before_save = self.get_doc_before_save()
+		if doc_before_save and doc_before_save.with_operations:
+			return
+
+		frappe.throw(
+			_("Cannot enable {0} as {1} is disabled in {2}").format(
+				bold(self.meta.get_translated_label("with_operations")),
+				bold(_("Enable Operations & Job Cards")),
+				get_link_to_form("Manufacturing Settings", "Manufacturing Settings"),
+			),
+			title=_("Operations Not Enabled"),
+		)
+
 	def clear_operations(self):
 		if not self.with_operations:
 			self.set("operations", [])
 
 		if not self.with_operations and self.track_semi_finished_goods:
 			self.track_semi_finished_goods = 0
+
+		if not self.track_semi_finished_goods:
+			self.skip_semi_finished_goods = 0
 
 	def clear_inspection(self):
 		if not self.inspection_required:
@@ -876,13 +961,23 @@ class BOM(WebsiteGenerator):
 
 	def update_stock_qty(self):
 		for m in self.get("items") + self.get("secondary_items"):
-			if not m.conversion_factor:
+			if not m.conversion_factor or self.has_stale_conversion_factor(m):
 				m.conversion_factor = flt(get_conversion_factor(m.item_code, m.uom)["conversion_factor"])
 			if m.uom and m.qty:
 				m.stock_qty = flt(m.conversion_factor) * flt(m.qty)
 			if not m.uom and m.stock_uom:
 				m.uom = m.stock_uom
 				m.qty = m.stock_qty
+
+	def has_stale_conversion_factor(self, row):
+		"""Item or UOM changed but the conversion factor did not, e.g. through the API."""
+		before = self.get_doc_before_save()
+		previous = before and before.get(row.parentfield, {"name": row.name})
+		precision = row.precision("conversion_factor")
+		return bool(previous) and (
+			(previous[0].item_code, previous[0].uom) != (row.item_code, row.uom)
+			and flt(previous[0].conversion_factor, precision) == flt(row.conversion_factor, precision)
+		)
 
 	def validate_uom_is_interger(self):
 		from erpnext.utilities.transaction_base import validate_uom_is_integer
@@ -924,9 +1019,12 @@ class BOM(WebsiteGenerator):
 
 		if self.price_list_currency == self.company_currency():
 			self.plc_conversion_rate = 1
-		elif flt(self.plc_conversion_rate) in (0, 1) or self.has_value_changed("buying_price_list"):
-			self.plc_conversion_rate = get_exchange_rate(
-				self.price_list_currency, self.company_currency(), args="for_buying"
+		elif self.price_list_currency == self.currency:
+			self.plc_conversion_rate = self.conversion_rate
+		else:
+			self.plc_conversion_rate = (
+				get_exchange_rate(self.price_list_currency, self.company_currency(), args="for_buying")
+				or self.plc_conversion_rate
 			)
 
 	def validate_materials(self):
@@ -1209,8 +1307,35 @@ class BOM(WebsiteGenerator):
 
 	def set_routing_operations(self):
 		self.validate_routing()
-		if self.routing and self.with_operations and not self.operations:
+		if self.routing and self.with_operations and (not self.operations or self.is_routing_changed_alone()):
 			self.set_operations_from_routing()
+			self.set_operation_finished_goods()
+
+	def is_routing_changed_alone(self):
+		"""The routing changed but the operations are as last saved."""
+		before_save = self.get_doc_before_save()
+		if not before_save or before_save.routing == self.routing:
+			return False
+
+		return self.get_operation_values(before_save) == self.get_operation_values(self)
+
+	@classmethod
+	def get_operation_values(cls, doc):
+		"""Caller-set operation values. Operating cost is recomputed on save, so it is left out."""
+		fields = ["name", *(f for f in cls._get_routing_fields() if f != "operating_cost")]
+		return [[cls.get_typed_value(row, field) for field in fields] for row in doc.operations]
+
+	@staticmethod
+	def get_typed_value(row, fieldname):
+		"""Value cast to its field type and precision, so a string number or extra decimals are not an edit."""
+		df = row.meta.get_field(fieldname)
+		if not df:
+			return row.get(fieldname)
+
+		if df.fieldtype in ("Currency", "Float", "Percent"):
+			return flt(row.get(fieldname), row.precision(fieldname))
+
+		return cast(df.fieldtype, row.get(fieldname))
 
 	def validate_routing(self):
 		if not self.routing or not self.has_value_changed("routing"):
@@ -1256,9 +1381,7 @@ class BOM(WebsiteGenerator):
 		)
 
 		for item in self.secondary_items:
-			item.process_loss_qty = flt(
-				item.stock_qty * (item.process_loss_per / 100), self.precision("quantity")
-			)
+			item.process_loss_qty = get_secondary_process_loss_qty(item)
 
 	def validate_uoms(self):
 		self.validate_uom(self.item, self.uom, self.process_loss_percentage, self.process_loss_qty)
@@ -1402,6 +1525,15 @@ def _get_price_list_item_rate(args, bom_doc):
 	return price_list_data.price_list_rate
 
 
+@frappe.whitelist()
+def get_secondary_item_valuation_rate(item_code: str, company: str, warehouse: str | None = None) -> float:
+	"""Company currency rate a Valuation Rate secondary item is costed at."""
+	frappe.has_permission("BOM", "read", throw=True)
+	return get_valuation_rate(
+		{"item_code": item_code, "company": company, "warehouse": warehouse, "set_rate_based_on_warehouse": 1}
+	)
+
+
 def get_valuation_rate(data):
 	"""
 	1) Get average valuation rate from the scoping warehouse if one is passed
@@ -1472,11 +1604,6 @@ def _get_last_valuation_rate_from_sle(item_code, company):
 	).run(as_dict=True)
 
 	return flt(last_val_rate[0].get("valuation_rate")) if last_val_rate else 0
-
-
-def get_list_context(context):
-	context.title = _("Bill of Materials")
-	# context.introduction = _('Boms')
 
 
 def get_step_material_names(bom, operation_row_id):
@@ -1643,7 +1770,7 @@ def _add_bom_item_columns(query, t, bom, opts, track_semi_finished_goods):
 	is_stock_item = cint(not opts.include_non_stock_items)
 	stock_item_condition = t.item_doc.is_stock_item.isin([1, is_stock_item])
 	if opts.fetch_secondary_items:
-		return _add_secondary_item_columns(query, t, stock_item_condition)
+		return _add_secondary_item_columns(query, t, opts.qty, stock_item_condition)
 
 	# BOM Item rate is per row UOM, while BOM Explosion Item rate is per stock UOM. Select the
 	# matching quantity so a normal BOM row's conversion factor is not applied twice.
@@ -1689,14 +1816,14 @@ def _add_exploded_item_columns(query, t, bom, amount_col, stock_item_condition):
 	return query, [t.bom_item.item_code, t.item_doc.stock_uom, t.bom_item.operation]
 
 
-def _add_secondary_item_columns(query, t, stock_item_condition):
+def _add_secondary_item_columns(query, t, qty, stock_item_condition):
 	# grouped by (item_code, secondary_item_type), which the BOM keeps unique, so every Max()
 	# below returns the single grouped row's own value while keeping the GROUP BY valid on
 	# postgres.
 	query = query.select(
 		Max(t.item_doc.description).as_("description"),
 		Max(t.bom_item.cost_allocation_per).as_("cost_allocation_per"),
-		Max(t.bom_item.process_loss_per).as_("process_loss_per"),
+		(Sum(t.bom_item.process_loss_qty / IfNull(t.bom_doc.quantity, 1)) * qty).as_("process_loss_qty"),
 		t.bom_item.secondary_item_type,
 		Max(t.bom_item.name).as_("name"),
 	).where(stock_item_condition)
@@ -1778,9 +1905,9 @@ def _merge_phantom_bom_items(item_dict, item, stock_qty, company, opts):
 
 def _set_default_accounts_for_items(item_dict, company):
 	fields = [
-		["Account", "expense_account", "stock_adjustment_account"],
-		["Cost Center", "cost_center", "cost_center"],
-		["Warehouse", "default_warehouse", ""],
+		["Account", "expense_account"],
+		["Cost Center", "cost_center"],
+		["Warehouse", "default_warehouse"],
 	]
 
 	company_of = {}
@@ -1801,7 +1928,21 @@ def _set_default_accounts_for_items(item_dict, company):
 		for d in fields:
 			company_in_record = company_of[d[0]].get(item_details.get(d[1]))
 			if not item_details.get(d[1]) or (company_in_record and company != company_in_record):
-				item_dict[item][d[1]] = frappe.get_cached_value("Company", company, d[2]) if d[2] else None
+				item_dict[item][d[1]] = _get_company_fallback(company, d[0])
+
+
+def _get_company_fallback(company, doctype):
+	# A work order without a company asks for the BOM items with an empty company
+	if not company:
+		return None
+
+	if doctype == "Account":
+		return get_default_account(company, STOCK_ADJUSTMENT)
+
+	if doctype == "Cost Center":
+		return frappe.get_cached_value("Company", company, "cost_center")
+
+	return None
 
 
 @frappe.whitelist()
@@ -1862,14 +2003,9 @@ def _bom_produces_item(bom, item):
 	)
 
 
-def get_backflush_based_on(bom_no=None):
-	backflush_based_on = None
-	if bom_no:
-		backflush_based_on = frappe.db.get_value("BOM", bom_no, "backflush_based_on")
+def get_backflush_based_on(*bom_nos):
+	for bom_no in filter(None, bom_nos):
+		if backflush_based_on := frappe.db.get_value("BOM", bom_no, "backflush_based_on"):
+			return backflush_based_on
 
-	if not backflush_based_on:
-		backflush_based_on = frappe.db.get_single_value(
-			"Manufacturing Settings", "backflush_raw_materials_based_on"
-		)
-
-	return backflush_based_on
+	return frappe.db.get_single_value("Manufacturing Settings", "backflush_raw_materials_based_on")

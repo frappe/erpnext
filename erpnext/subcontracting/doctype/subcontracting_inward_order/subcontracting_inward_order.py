@@ -150,13 +150,19 @@ class SubcontractingInwardOrder(SubcontractingController):
 			self.db_set("status", status, update_modified=update_modified)
 
 	def update_subcontracted_quantity_in_so(self):
-		for service_item in self.service_items:
-			doc = frappe.get_doc("Sales Order Item", service_item.sales_order_item)
-			doc.subcontracted_qty = (
-				(doc.subcontracted_qty + service_item.qty)
-				if self._action == "submit"
-				else (doc.subcontracted_qty - service_item.qty)
-			)
+		"""Sales Order rows keep subcontracted qty in stock UOM, from all submitted finished good rows."""
+		table = frappe.qb.DocType("Subcontracting Inward Order Item")
+		fg_qty = dict(
+			frappe.qb.from_(table)
+			.select(table.sales_order_item, Sum(table.qty))
+			.where(table.sales_order_item.isin([item.sales_order_item for item in self.items]))
+			.where(table.docstatus == 1)
+			.groupby(table.sales_order_item)
+			.run()
+		)
+		for item in self.items:
+			doc = frappe.get_doc("Sales Order Item", item.sales_order_item)
+			doc.subcontracted_qty = flt(fg_qty.get(item.sales_order_item)) * doc.stock_qty / doc.fg_item_qty
 			doc.save()
 
 	def set_subcontracting_conversion_factor(self):
@@ -201,20 +207,32 @@ class SubcontractingInwardOrder(SubcontractingController):
 			if service_item.sales_order_item in sales_order_items
 		]
 
+		so_items = {
+			so_item.name: so_item
+			for so_item in frappe.get_all(
+				"Sales Order Item",
+				filters={"name": ["in", sales_order_items]},
+				fields=["name", "qty", "fg_item_qty", "uom", "rate"],
+			)
+		}
 		for service_item in self.service_items:
 			item = next(item for item in self.items if item.sales_order_item == service_item.sales_order_item)
-			service_item.qty = item.qty * item.subcontracting_conversion_factor
+			so_item = so_items[service_item.sales_order_item]
+			service_item.uom, service_item.rate = so_item.uom, so_item.rate
+			qty = item.qty * so_item.qty / so_item.fg_item_qty
+			service_item.qty = flt(qty, service_item.precision("qty"))
 			service_item.fg_item_qty = item.qty
-			service_item.amount = service_item.qty * service_item.rate
+			service_item.amount = flt(qty * service_item.rate, service_item.precision("amount"))
 
 	def populate_items_table(self):
 		items = []
+		so_items = self.get_sales_order_items()
 
 		for si in self.service_items:
 			if si.fg_item:
-				item = frappe.get_doc("Item", si.fg_item)
+				item = frappe.get_cached_doc("Item", si.fg_item)
 
-				so_item = frappe.get_doc("Sales Order Item", si.sales_order_item)
+				so_item = so_items[si.sales_order_item]
 				available_qty = so_item.stock_qty - so_item.subcontracted_qty
 
 				if available_qty == 0:
@@ -225,15 +243,15 @@ class SubcontractingInwardOrder(SubcontractingController):
 				si.fg_item_qty = flt(
 					available_qty / conversion_factor, frappe.get_precision("Sales Order Item", "qty")
 				)
-				si.amount = available_qty * si.rate
+				qty = available_qty * so_item.qty / so_item.stock_qty
+				si.qty = flt(qty, si.precision("qty"))
+				si.amount = flt(qty * si.rate, si.precision("amount"))
 
 				items.append(
 					{
 						"item_code": item.name,
 						"item_name": item.item_name,
-						"expected_delivery_date": frappe.get_cached_value(
-							"Sales Order Item", si.sales_order_item, "delivery_date"
-						),
+						"expected_delivery_date": so_item.delivery_date,
 						"description": item.description,
 						"qty": si.fg_item_qty,
 						"subcontracting_conversion_factor": conversion_factor,
@@ -252,6 +270,16 @@ class SubcontractingInwardOrder(SubcontractingController):
 		if items:
 			for item in items:
 				self.append("items", item)
+
+	def get_sales_order_items(self):
+		return {
+			d.name: d
+			for d in frappe.get_all(
+				"Sales Order Item",
+				filters={"name": ["in", [si.sales_order_item for si in self.service_items if si.fg_item]]},
+				fields=["name", "stock_qty", "subcontracted_qty", "fg_item_qty", "qty", "delivery_date"],
+			)
+		}
 
 	def validate_customer_provided_items(self):
 		"""Check if atleast one raw material is customer provided"""
@@ -313,7 +341,8 @@ class SubcontractingInwardOrder(SubcontractingController):
 				[
 					flt(
 						(item.received_qty - item.returned_qty - item.work_order_qty)
-						/ flt(item.required_qty / d.qty, d.precision("qty")),
+						* d.qty
+						/ item.required_qty,
 						d.precision("qty"),
 					)
 					for item in self.get("received_items")
@@ -332,12 +361,14 @@ class SubcontractingInwardOrder(SubcontractingController):
 
 	def get_pending_work_order_qty(self):
 		"""Qty still to be produced by open Work Orders, per inward order item."""
+		from erpnext.manufacturing.doctype.work_order.services.status import counted_process_loss_qty
+
 		wo = frappe.qb.DocType("Work Order")
 		query = (
 			frappe.qb.from_(wo)
 			.select(
 				wo.subcontracting_inward_order_item,
-				Sum(wo.qty - wo.produced_qty - wo.process_loss_qty),
+				Sum(wo.qty - wo.produced_qty - counted_process_loss_qty(wo)),
 			)
 			.where(
 				(wo.subcontracting_inward_order == self.name)
@@ -379,23 +410,13 @@ class SubcontractingInwardOrder(SubcontractingController):
 
 	@frappe.whitelist()
 	def make_rm_stock_entry_inward(self, target_doc: Document | str | None = None):
-		def calculate_qty_as_per_bom(rm_item):
-			data = frappe.get_value(
-				"Subcontracting Inward Order Item",
-				{"name": rm_item.reference_name},
-				["process_loss_qty", "include_exploded_items"],
-				as_dict=True,
-			)
-			qty_consumed_per_unit = frappe.get_value(
-				"BOM Explosion Item" if data.include_exploded_items else "BOM Item",
-				{"name": rm_item.bom_detail_no},
-				"qty_consumed_per_unit",
+		def calculate_qty_as_per_bom(rm_item, fg_item):
+			# the row's own requirement per finished good, whichever BOM rows it stands for
+			loss_qty = (
+				rm_item.required_qty * fg_item.process_loss_qty / (fg_item.qty * fg_item.conversion_factor)
 			)
 			qty = flt(
-				rm_item.required_qty
-				- rm_item.received_qty
-				+ rm_item.returned_qty
-				+ qty_consumed_per_unit * data.process_loss_qty,
+				rm_item.required_qty - rm_item.received_qty + rm_item.returned_qty + loss_qty,
 				frappe.get_precision("Subcontracting Inward Order Received Item", "required_qty"),
 			)
 			return max(qty, 0)
@@ -408,6 +429,7 @@ class SubcontractingInwardOrder(SubcontractingController):
 			target.subcontracting_inward_order = source.name
 			target.set_stock_entry_type()
 
+			fg_items = {d.name: d for d in source.items}
 			for rm_item in source.received_items:
 				if not rm_item.required_qty or not rm_item.is_customer_provided_item:
 					continue
@@ -417,7 +439,7 @@ class SubcontractingInwardOrder(SubcontractingController):
 					{
 						"scio_detail": rm_item.get("name"),
 						"item_code": rm_item.get("rm_item_code"),
-						"qty": calculate_qty_as_per_bom(rm_item),
+						"qty": calculate_qty_as_per_bom(rm_item, fg_items[rm_item.reference_name]),
 						"t_warehouse": rm_item.get("warehouse"),
 						"stock_uom": rm_item.get("stock_uom"),
 					},
@@ -576,6 +598,7 @@ class SubcontractingInwardOrder(SubcontractingController):
 		def postprocess(source, target):
 			target.purpose = "Subcontracting Return"
 			target.set_stock_entry_type()
+			delivery_accounts = source.get_delivery_accounts()
 
 			for fg_item in source.items:
 				qty = fg_item.delivered_qty - fg_item.returned_qty
@@ -590,6 +613,7 @@ class SubcontractingInwardOrder(SubcontractingController):
 						"stock_uom": fg_item.stock_uom,
 						"scio_detail": fg_item.name,
 						"is_finished_item": 1,
+						"expense_account": delivery_accounts.get(fg_item.name),
 					},
 				)
 
@@ -614,6 +638,23 @@ class SubcontractingInwardOrder(SubcontractingController):
 			return stock_entry
 		else:
 			return stock_entry.as_dict()
+
+	def get_delivery_accounts(self):
+		"""Map each finished good row to the Difference Account of its deliveries, if they all used one."""
+		accounts = {}
+		for row in frappe.get_all(
+			"Stock Entry",
+			filters=[
+				["Stock Entry Detail", "scio_detail", "in", [item.name for item in self.items]],
+				["purpose", "=", "Subcontracting Delivery"],
+				["docstatus", "=", 1],
+			],
+			fields=["`tabStock Entry Detail`.scio_detail", "`tabStock Entry Detail`.expense_account"],
+			distinct=True,
+		):
+			accounts.setdefault(row.scio_detail, set()).add(row.expense_account)
+
+		return {scio_detail: used.pop() for scio_detail, used in accounts.items() if len(used) == 1}
 
 
 def set_subcontracting_inward_order_status(scio: str | Document, status: str | None = None):

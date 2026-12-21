@@ -11,6 +11,7 @@ are called from other modules.
 import frappe
 from dateutil.relativedelta import relativedelta
 from frappe import _
+from frappe.query_builder import Case
 from frappe.query_builder.functions import CombineDatetime, IfNull, Max, Min, Sum
 from frappe.utils import (
 	cint,
@@ -82,9 +83,8 @@ class OperationsService:
 			self.doc.precision("total_operating_cost"),
 		)
 
-	@staticmethod
-	def _set_operation_cost(d, job_card_costs):
-		if not d.hour_rate and d.workstation:
+	def _set_operation_cost(self, d, job_card_costs):
+		if d.workstation and (not d.hour_rate or self._has_stale_hour_rate(d)):
 			d.hour_rate = get_hour_rate(d.workstation)
 
 		d.planned_operating_cost = flt(
@@ -95,16 +95,37 @@ class OperationsService:
 			actual_cost = flt(d.hour_rate) * (flt(d.actual_operation_time) / 60.0)
 		d.actual_operating_cost = flt(actual_cost, d.precision("actual_operating_cost"))
 
+	def _has_stale_hour_rate(self, row):
+		"""Workstation changed but the hour rate did not, e.g. through the API."""
+		before = self.doc.get_doc_before_save()
+		previous = before and before.get("operations", {"name": row.name})
+		return bool(previous) and (
+			previous[0].workstation != row.workstation and flt(previous[0].hour_rate) == flt(row.hour_rate)
+		)
+
 	def _job_card_operating_costs(self):
 		if self.doc.docstatus != 1 or not self.doc.get("operations"):
 			return {}
 
 		job_card = frappe.qb.DocType("Job Card")
+		operation = frappe.qb.DocType("Work Order Operation")
+		workstation = frappe.qb.DocType("Workstation")
+		# Job Cards made before they stored a rate: the operation's rate on its workstation, else their workstation's
+		legacy_rate = (
+			Case()
+			.when(job_card.workstation == operation.workstation, operation.hour_rate)
+			.else_(IfNull(workstation.hour_rate, 0))
+		)
+		hour_rate = Case().when(IfNull(job_card.hour_rate, 0) == 0, legacy_rate).else_(job_card.hour_rate)
 		rows = (
 			frappe.qb.from_(job_card)
+			.join(operation)
+			.on(operation.name == job_card.operation_id)
+			.left_join(workstation)
+			.on(workstation.name == job_card.workstation)
 			.select(
 				job_card.operation_id,
-				Sum(job_card.total_time_in_mins * job_card.hour_rate / 60.0).as_("cost"),
+				Sum(job_card.total_time_in_mins * hour_rate / 60.0).as_("cost"),
 			)
 			.where(
 				(job_card.work_order == self.doc.name)
@@ -272,6 +293,9 @@ class OperationsService:
 
 	def sync_operations_with_bom(self, previous):
 		if previous is None:
+			# never filled from the BOM, as the API and reports can leave it; the form fills both tables
+			if not self.doc.operations and not self.doc.required_items:
+				self.set_work_order_operations()
 			return
 
 		if previous.bom_no != self.doc.bom_no or previous.use_multi_level_bom != self.doc.use_multi_level_bom:
@@ -337,19 +361,26 @@ class OperationsService:
 				op.wip_warehouse = self.doc.wip_warehouse
 
 	def _collect_bom_operations(self):
-		groups = []
+		bom_groups = []
 		if self.doc.use_multi_level_bom:
 			bom_tree = frappe.get_doc("BOM", self.doc.bom_no).get_tree_representation()
 			for node in reversed(bom_tree.level_order_traversal()):
 				if node.is_bom:
-					qty = node.exploded_qty / node.bom_qty
-					groups.append((self._bom_operations(node.name), qty, node.exploded_qty, True))
+					qty = node.exploded_qty / node.good_qty
+					bom_groups.append((node.name, qty, qty * node.bom_qty, True))
 
 		bom_qty = frappe.get_cached_value("BOM", self.doc.bom_no, "quantity")
-		groups.append((self._bom_operations(self.doc.bom_no), bom_qty, 1, False))
+		bom_groups.append((self.doc.bom_no, bom_qty, 1, False))
+
+		# copy rows per group as a BOM can repeat in the tree and rows get adjusted in place
+		operations_by_bom = self._get_operations_by_bom({bom_no for bom_no, *_rest in bom_groups})
+		groups = [
+			([frappe._dict(d) for d in operations_by_bom.get(bom_no, [])], qty, units, exploded)
+			for bom_no, qty, units, exploded in bom_groups
+		]
 
 		all_rows = [d for rows, _qty, _units, _exploded in groups for d in rows]
-		batch_size_flags = self._get_batch_size_flags(d.operation for d in all_rows)
+		batch_size_flags = get_batch_size_flags(d.operation for d in all_rows)
 
 		operations = []
 		for rows, qty, units, exploded in groups:
@@ -358,33 +389,36 @@ class OperationsService:
 				operations.append(d)
 		return operations
 
-	def _bom_operations(self, bom_no):
-		return frappe.get_all(
-			"BOM Operation", filters={"parent": bom_no}, fields=_BOM_OPERATION_FIELDS, order_by="idx"
-		)
-
-	def _get_batch_size_flags(self, operation_names):
-		names = {name for name in operation_names if name}
-		if not names:
-			return {}
-		return dict(
-			frappe.get_all(
-				"Operation",
-				filters={"name": ["in", list(names)]},
-				fields=["name", "create_job_card_based_on_batch_size"],
-				as_list=True,
-				limit_page_length=0,
-			)
-		)
+	def _get_operations_by_bom(self, bom_nos):
+		operations_by_bom = {}
+		for d in frappe.get_all(
+			"BOM Operation",
+			filters={"parent": ["in", list(bom_nos)]},
+			fields=_BOM_OPERATION_FIELDS,
+			order_by="idx",
+		):
+			operations_by_bom.setdefault(d.bom, []).append(d)
+		return operations_by_bom
 
 	def _adjust_operation_row(self, d, qty, units, exploded, batch_size_flags):
 		if not d.fixed_time:
-			d.time_in_mins = _operation_time_per_unit(d, qty, units, exploded, batch_size_flags)
+			d.time_in_mins = get_operation_time_per_unit(d, qty, units, exploded, batch_size_flags)
 
 		d.status = "Pending"
 		d.output_qty = self._operation_output_qty(d, qty, exploded)
+		d.batch_size = self._operation_batch_size(d, units)
 		if self.doc.track_semi_finished_goods and not d.sequence_id:
 			d.sequence_id = d.idx
+
+	def _operation_batch_size(self, d, units):
+		"""Batch size in the qty Job Cards split on, so they follow a sub-assembly operation's batches."""
+		if self.doc.track_semi_finished_goods and d.output_qty:
+			return d.batch_size
+
+		# a Job Card qty is in Work Order units: keep the BOM batch size if a batch is not a whole
+		# number of them (e.g. 8 sub-assemblies at 3 per finished good)
+		batch_size = flt(flt(d.batch_size) / flt(units), 9)
+		return batch_size if batch_size.is_integer() else d.batch_size
 
 	def _operation_output_qty(self, d, qty, exploded):
 		finished_good_qty = flt(d.pop("finished_good_qty", 0))
@@ -503,8 +537,9 @@ class OperationsService:
 			)
 
 
-def _operation_time_per_unit(d, qty, units, exploded, batch_size_flags):
-	if batch_size_flags.get(d.operation) and flt(d.batch_size):
+def get_operation_time_per_unit(d, qty, units, exploded, batch_size_flags):
+	is_per_batch = batch_size_flags.get(d.operation) or d.set_cost_based_on_bom_qty
+	if is_per_batch and flt(d.batch_size):
 		return d.time_in_mins * flt(units) / flt(d.batch_size)
 	return d.time_in_mins * flt(qty) if exploded else d.time_in_mins / flt(qty)
 
@@ -512,3 +547,18 @@ def _operation_time_per_unit(d, qty, units, exploded, batch_size_flags):
 @frappe.request_cache
 def get_hour_rate(workstation):
 	return frappe.get_cached_value("Workstation", workstation, "hour_rate") or 0.0
+
+
+def get_batch_size_flags(operation_names):
+	names = {name for name in operation_names if name}
+	if not names:
+		return {}
+	return dict(
+		frappe.get_all(
+			"Operation",
+			filters={"name": ["in", list(names)]},
+			fields=["name", "create_job_card_based_on_batch_size"],
+			as_list=True,
+			limit_page_length=0,
+		)
+	)

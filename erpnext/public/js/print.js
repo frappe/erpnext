@@ -40,6 +40,7 @@ function should_fetch_company_details() {
 function fetch_company_details(current_doctype, current_docname) {
 	frappe.call({
 		method: "erpnext.controllers.accounts_controller.get_missing_company_details",
+		type: "GET",
 		args: { doctype: current_doctype, docname: current_docname },
 		callback: function (r) {
 			if (r && r.message) {
@@ -139,10 +140,14 @@ function skip_company_details(company) {
 		const skipped = settings.skipped_print_details || [];
 		if (skipped.includes(company)) return;
 
-		frappe.xcall("frappe.model.utils.user_settings.save", {
-			doctype: "Company",
-			user_settings: { skipped_print_details: [...skipped, company] },
-		});
+		frappe.xcall(
+			"frappe.model.utils.user_settings.save",
+			{
+				doctype: "Company",
+				user_settings: { skipped_print_details: [...skipped, company] },
+			},
+			"QUERY"
+		);
 	});
 }
 

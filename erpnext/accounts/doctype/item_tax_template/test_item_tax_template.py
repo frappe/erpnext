@@ -189,6 +189,38 @@ class TestItemTaxTemplate(ERPNextTestSuite):
 		self.assertEqual(si.items[0].item_tax_template, template_18)
 		self.assertEqual(si.taxes[0].tax_amount, 180)
 
+	def test_rate_band_uses_rate_without_inclusive_tax(self):
+		template_5 = self.make_tax_template(5)
+		template_12 = self.make_tax_template(12)
+		item_code = self.make_item_with_taxes(
+			[
+				{"item_tax_template": template_5, "minimum_net_rate": 0, "maximum_net_rate": 1000},
+				{"item_tax_template": template_12, "minimum_net_rate": 1000.01, "maximum_net_rate": 1000000},
+			]
+		)
+
+		for item_tax_template in (template_5, template_12):
+			si = create_sales_invoice(item_code=item_code, rate=1050, do_not_save=True)
+			si.disable_rounded_total = 1
+			si.items[0].item_tax_template = item_tax_template
+			si.append(
+				"taxes",
+				{
+					"charge_type": "On Net Total",
+					"account_head": TAX_ACCOUNT,
+					"description": "VAT",
+					"rate": 0,
+					"included_in_print_rate": 1,
+				},
+			)
+			si.insert()
+
+			# 1,050 with 5% tax is 1,000 without it, which is in the 5% band
+			self.assertEqual(si.items[0].item_tax_template, template_5)
+			self.assertEqual(si.items[0].net_rate, 1000)
+			self.assertEqual(si.taxes[0].tax_amount, 50)
+			self.assertEqual(si.grand_total, 1050)
+
 	def make_item_group_with_taxes(self, taxes):
 		item_group = frappe.get_doc(
 			{

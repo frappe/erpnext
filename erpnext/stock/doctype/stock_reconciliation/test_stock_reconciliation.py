@@ -10,6 +10,7 @@ from unittest.mock import patch
 import frappe
 from frappe.utils import add_days, cstr, flt, nowdate, nowtime
 
+from erpnext.accounts.default_accounts import STOCK_ADJUSTMENT, get_default_account
 from erpnext.accounts.utils import get_stock_and_account_balance
 from erpnext.stock.doctype.item.test_item import create_item
 from erpnext.stock.doctype.purchase_receipt.test_purchase_receipt import make_purchase_receipt
@@ -41,6 +42,13 @@ from erpnext.tests.utils import ERPNextTestSuite
 
 
 class TestStockReconciliation(ERPNextTestSuite, StockTestMixin):
+	@classmethod
+	def setUpClass(cls):
+		super().setUpClass()
+		# Creating the dimension alters tables, which commits the open transaction,
+		# so do it before setUp changes Stock Settings.
+		make_plant_dimension()
+
 	def setUp(self):
 		frappe.db.set_single_value("Stock Settings", "allow_negative_stock", 1)
 		frappe.local.future_sle = {}
@@ -633,6 +641,145 @@ class TestStockReconciliation(ERPNextTestSuite, StockTestMixin):
 
 		self.assertEqual(len(active_sr_no), 10)
 
+	def test_cancel_blocked_when_removed_serial_no_is_received_again(self):
+		from erpnext.stock.doctype.serial_and_batch_bundle.serial_and_batch_bundle import (
+			SerialNoExistsInFutureTransactionError,
+		)
+		from erpnext.stock.doctype.stock_entry.stock_entry_utils import make_stock_entry
+
+		warehouse = "_Test Warehouse - _TC"
+		for later_warehouse in ("_Test Warehouse 1 - _TC", warehouse):
+			with self.subTest(later_warehouse=later_warehouse):
+				item, serial_nos = self.receive_serial_nos(warehouse, 3)
+				sr = create_stock_reconciliation(
+					item_code=item,
+					warehouse=warehouse,
+					qty=2,
+					rate=150,
+					serial_no=serial_nos[:2],
+					posting_date=add_days(nowdate(), -5),
+				)
+				make_stock_entry(
+					item_code=item,
+					target=later_warehouse,
+					qty=1,
+					rate=100,
+					serial_no=serial_nos[2:],
+					posting_date=add_days(nowdate(), -3),
+				)
+
+				frappe.local.request_cache.clear()
+				with self.assertRaises(SerialNoExistsInFutureTransactionError) as error:
+					sr.cancel()
+
+				self.assertIn("You cannot cancel this transaction", str(error.exception))
+
+	def test_cancel_allowed_when_kept_serial_no_is_issued_later(self):
+		from erpnext.stock.doctype.stock_entry.stock_entry_utils import make_stock_entry
+
+		warehouse = "_Test Warehouse - _TC"
+		item, serial_nos = self.receive_serial_nos(warehouse, 3)
+		sr = create_stock_reconciliation(
+			item_code=item,
+			warehouse=warehouse,
+			qty=2,
+			rate=150,
+			serial_no=serial_nos[:2],
+			posting_date=add_days(nowdate(), -5),
+		)
+		make_stock_entry(
+			item_code=item,
+			source=warehouse,
+			qty=1,
+			serial_no=serial_nos[:1],
+			posting_date=add_days(nowdate(), -3),
+		)
+
+		frappe.local.request_cache.clear()
+		sr.cancel()
+
+		self.assertEqual(get_stock_balance(item, warehouse), 2)
+		active_serial_nos = frappe.get_all(
+			"Serial No", {"item_code": item, "warehouse": warehouse, "status": "Active"}, pluck="name"
+		)
+		self.assertEqual(sorted(active_serial_nos), sorted(serial_nos[1:]))
+
+	def test_backdated_entry_before_later_serial_no_movement_is_blocked(self):
+		from erpnext.stock.doctype.serial_and_batch_bundle.serial_and_batch_bundle import (
+			SerialNoExistsInFutureTransactionError,
+		)
+		from erpnext.stock.doctype.stock_entry.stock_entry_utils import make_stock_entry
+
+		warehouse = "_Test Warehouse - _TC"
+		item, serial_nos = self.receive_serial_nos(warehouse, 1)
+		make_stock_entry(
+			item_code=item,
+			source=warehouse,
+			target="_Test Warehouse 1 - _TC",
+			qty=1,
+			serial_no=serial_nos,
+			posting_date=add_days(nowdate(), -3),
+		)
+
+		with self.assertRaises(SerialNoExistsInFutureTransactionError) as error:
+			make_stock_entry(
+				item_code=item,
+				source=warehouse,
+				qty=1,
+				serial_no=serial_nos,
+				posting_date=add_days(nowdate(), -5),
+			)
+
+		self.assertIn("You cannot post this backdated transaction", str(error.exception))
+
+	def test_backdated_entry_before_reconciliation_names_the_reconciliation(self):
+		from erpnext.stock.doctype.serial_and_batch_bundle.serial_and_batch_bundle import (
+			SerialNoExistsInFutureTransactionError,
+		)
+		from erpnext.stock.doctype.stock_entry.stock_entry_utils import make_stock_entry
+
+		warehouse = "_Test Warehouse - _TC"
+		item, serial_nos = self.receive_serial_nos(warehouse, 2)
+		create_stock_reconciliation(
+			item_code=item,
+			warehouse=warehouse,
+			qty=2,
+			rate=150,
+			serial_no=serial_nos,
+			posting_date=add_days(nowdate(), -3),
+		)
+
+		with self.assertRaises(SerialNoExistsInFutureTransactionError) as error:
+			make_stock_entry(
+				item_code=item,
+				source=warehouse,
+				qty=1,
+				serial_no=serial_nos[:1],
+				posting_date=add_days(nowdate(), -5),
+			)
+
+		self.assertIn("Since the stock reconciliation exists for future dates", str(error.exception))
+
+	def receive_serial_nos(self, warehouse, qty):
+		from erpnext.stock.doctype.item.test_item import make_item
+		from erpnext.stock.doctype.stock_entry.stock_entry_utils import make_stock_entry
+
+		item = make_item(
+			properties={
+				"has_serial_no": 1,
+				"serial_no_series": f"{frappe.generate_hash(length=6)}-.###",
+			}
+		).name
+		receipt = make_stock_entry(
+			item_code=item,
+			target=warehouse,
+			qty=qty,
+			rate=100,
+			posting_date=add_days(nowdate(), -10),
+		)
+
+		return item, get_serial_nos_from_bundle(receipt.items[0].serial_and_batch_bundle)
+
 	def test_serial_no_creation_and_inactivation(self):
 		item = create_item("_TestItemCreatedWithStockReco", is_stock_item=1)
 		if not item.has_serial_no:
@@ -963,6 +1110,38 @@ class TestStockReconciliation(ERPNextTestSuite, StockTestMixin):
 		reco.load_from_db()
 		self.assertEqual(reco.difference_amount, (20000 - 12000) + (30000 - 10000))
 		self.assert_reco_difference_matches_gl(reco.name)
+
+	def test_row_qty_is_rounded_to_its_precision(self):
+		item_code = self.make_item(
+			properties={
+				"is_stock_item": 1,
+				"has_batch_no": 1,
+				"create_new_batch": 1,
+				"batch_number_series": "TEST-RECO-ROUND-.###",
+			},
+		).name
+		warehouse = "_Test Warehouse - _TC"
+		pr = make_purchase_receipt(item_code=item_code, warehouse=warehouse, qty=2, rate=100)
+		batch_no = get_batch_from_bundle(pr.items[0].serial_and_batch_bundle)
+
+		reco = create_stock_reconciliation(
+			item_code=item_code,
+			warehouse=warehouse,
+			qty=3.004,
+			rate=100,
+			batch_no=batch_no,
+			use_serial_batch_fields=1,
+		)
+
+		inward_qty = frappe.db.get_value(
+			"Stock Ledger Entry", {"voucher_no": reco.name, "actual_qty": (">", 0)}, "actual_qty"
+		)
+		self.assertEqual(reco.items[0].qty, 3)
+		self.assertEqual(inward_qty, 3)
+
+	def test_negative_row_qty_is_rejected_before_rounding(self):
+		reco = create_stock_reconciliation(qty=-0.004, rate=100, do_not_save=True)
+		self.assertRaisesRegex(frappe.ValidationError, "Negative Quantity is not allowed", reco.insert)
 
 	def test_difference_amount_synced_with_gl_after_repost_batched(self):
 		from erpnext.stock.doctype.landed_cost_voucher.test_landed_cost_voucher import (
@@ -3115,6 +3294,52 @@ class TestStockReconciliation(ERPNextTestSuite, StockTestMixin):
 		make_opening(plant_a, -3, 5)
 		self.assertEqual(make_opening(plant_b, -2, 3).docstatus, 1)
 		self.assertRaises(frappe.ValidationError, make_opening, plant_a, -1, 7)
+		self.assertRaises(frappe.ValidationError, make_opening, None, -1, 7)
+
+	def test_later_opening_stock_overrides_earlier_opening_stock(self):
+		from erpnext.stock.doctype.stock_entry.stock_entry_utils import make_stock_entry
+
+		item_code = create_item("_Test Reco Opening Override").name
+		opening_date = add_days(nowdate(), -5)
+
+		def make_opening(posting_date, posting_time, rate):
+			return create_stock_reconciliation(
+				item_code=item_code,
+				purpose="Opening Stock",
+				company="_Test Company with perpetual inventory",
+				warehouse="Stores - TCP1",
+				expense_account="Temporary Opening - TCP1",
+				posting_date=posting_date,
+				posting_time=posting_time,
+				qty=10,
+				rate=rate,
+			)
+
+		make_opening(opening_date, "10:00:00", 100)
+		issue = make_stock_entry(
+			item_code=item_code,
+			company="_Test Company with perpetual inventory",
+			source="Stores - TCP1",
+			qty=4,
+			posting_date=add_days(nowdate(), -3),
+		)
+
+		self.assertRaises(frappe.ValidationError, make_opening, add_days(nowdate(), -2), "10:00:00", 200)
+		correction = make_opening(opening_date, "10:00:01", 200)
+
+		issue_value = frappe.db.get_value(
+			"Stock Ledger Entry", {"voucher_no": issue.name, "is_cancelled": 0}, "stock_value_difference"
+		)
+		self.assertEqual(issue_value, -800)
+		gl_entries = frappe.get_all(
+			"GL Entry",
+			filters={"voucher_no": correction.name, "is_cancelled": 0},
+			fields=["account", "debit", "credit", "is_opening"],
+		)
+		self.assertEqual(
+			{(row.account, row.debit, row.credit, row.is_opening) for row in gl_entries},
+			{("Stock In Hand - TCP1", 1000, 0, "Yes"), ("Temporary Opening - TCP1", 0, 1000, "Yes")},
+		)
 
 	def test_new_item_without_rate_takes_the_item_valuation_rate(self):
 		item_code = create_item("_Test Reco Item Valuation Fallback", valuation_rate=50).name
@@ -3241,6 +3466,395 @@ class TestStockReconciliation(ERPNextTestSuite, StockTestMixin):
 
 		self.assertEqual(flt(sr.items[0].quantity_difference), 0.2)
 
+	def test_rate_from_buying_price_in_another_uom_is_per_stock_uom(self):
+		"""A row without a rate for an item without stock takes the buying price per stock UOM."""
+		from erpnext.stock.doctype.item.test_item import make_item
+
+		item_code = make_item(
+			properties={
+				"is_stock_item": 1,
+				"stock_uom": "Nos",
+				"valuation_rate": 0,
+				"uoms": [{"uom": "Box", "conversion_factor": 1000}],
+			}
+		).name
+		price_list = frappe.get_doc(
+			{
+				"doctype": "Price List",
+				"price_list_name": "_Test Buying Price List Default Currency",
+				"currency": frappe.db.get_default("currency"),
+				"buying": 1,
+				"enabled": 1,
+			}
+		).insert(ignore_if_duplicate=True)
+		frappe.get_doc(
+			{
+				"doctype": "Item Price",
+				"item_code": item_code,
+				"price_list": price_list.name,
+				"uom": "Box",
+				"price_list_rate": 1,
+			}
+		).insert()
+
+		sr = frappe.get_doc(
+			{
+				"doctype": "Stock Reconciliation",
+				"company": "_Test Company",
+				"purpose": "Stock Reconciliation",
+				"items": [{"item_code": item_code, "warehouse": "_Test Warehouse - _TC", "qty": 10}],
+			}
+		).insert()
+
+		self.assertEqual(sr.items[0].valuation_rate, 0.001)
+
+	@ERPNextTestSuite.change_settings("Stock Settings", {"use_serial_batch_fields": 0})
+	def test_save_get_items_rows_with_use_serial_batch_fields_disabled(self):
+		from erpnext.stock.doctype.stock_entry.stock_entry_utils import make_stock_entry
+
+		warehouse = create_warehouse("_Test Fetch Items SABB Wh")
+		batch_item = self.make_item(
+			"_Test Fetch SABB Batch",
+			{
+				"is_stock_item": 1,
+				"has_batch_no": 1,
+				"create_new_batch": 1,
+				"batch_number_series": "TFSB-.###",
+			},
+		)
+		empty_batch_item = self.make_item(
+			"_Test Fetch SABB Empty Batch",
+			{
+				"is_stock_item": 1,
+				"has_batch_no": 1,
+				"create_new_batch": 1,
+				"batch_number_series": "TFSEB-.###",
+			},
+		)
+		serial_item = self.make_item(
+			"_Test Fetch SABB Serial",
+			{"is_stock_item": 1, "has_serial_no": 1, "serial_no_series": "TFSS-.###"},
+		)
+
+		posting_date = add_days(nowdate(), -2)
+		make_stock_entry(
+			item_code=batch_item.name,
+			target=warehouse,
+			qty=10,
+			basic_rate=100,
+			posting_date=posting_date,
+			posting_time="09:00:00",
+		)
+		empty_receipt = make_stock_entry(
+			item_code=empty_batch_item.name,
+			target=warehouse,
+			qty=5,
+			basic_rate=100,
+			posting_date=posting_date,
+			posting_time="09:00:00",
+		)
+		make_stock_entry(
+			item_code=empty_batch_item.name,
+			source=warehouse,
+			qty=5,
+			batch_no=get_batch_from_bundle(empty_receipt.items[0].serial_and_batch_bundle),
+			posting_date=posting_date,
+			posting_time="10:00:00",
+		)
+		make_stock_entry(
+			item_code=serial_item.name,
+			target=warehouse,
+			qty=2,
+			basic_rate=100,
+			posting_date=posting_date,
+			posting_time="09:00:00",
+		)
+
+		single_item_rows = get_items(
+			warehouse, nowdate(), nowtime(), "_Test Company", item_code=empty_batch_item.name
+		)
+		self.assertEqual([(r["qty"], r["valuation_rate"]) for r in single_item_rows], [(0.0, 0)])
+
+		rows = get_items(warehouse, nowdate(), nowtime(), "_Test Company")
+		for row in rows:
+			row["use_serial_batch_fields"] = 0
+			if row["item_code"] == batch_item.name:
+				row["qty"] = 12
+			elif row["item_code"] == serial_item.name:
+				row["valuation_rate"] = 110
+
+		sr = frappe.get_doc(
+			{
+				"doctype": "Stock Reconciliation",
+				"company": "_Test Company",
+				"purpose": "Stock Reconciliation",
+				"posting_date": nowdate(),
+				"posting_time": nowtime(),
+				"items": rows,
+			}
+		)
+		sr.insert()
+		self.assertCountEqual([d.item_code for d in sr.items], [batch_item.name, serial_item.name])
+		self.assertEqual([d.use_serial_batch_fields for d in sr.items], [1, 1])
+
+		sr.submit()
+		self.assertEqual(get_stock_balance(batch_item.name, warehouse), 12)
+		self.assertEqual(
+			get_stock_balance(serial_item.name, warehouse, with_valuation_rate=True), (2.0, 110.0)
+		)
+
+	@ERPNextTestSuite.change_settings("Stock Settings", {"use_serial_batch_fields": 0})
+	def test_changed_serial_row_requires_bundle_when_use_serial_batch_fields_disabled(self):
+		from erpnext.stock.doctype.stock_entry.stock_entry_utils import make_stock_entry
+
+		warehouse = create_warehouse("_Test Require SABB Wh")
+		serial_item = self.make_item(
+			"_Test Require SABB Serial",
+			{"is_stock_item": 1, "has_serial_no": 1, "serial_no_series": "TRSS-.###"},
+		)
+		make_stock_entry(item_code=serial_item.name, target=warehouse, qty=2, basic_rate=100)
+
+		sr = frappe.get_doc(
+			{
+				"doctype": "Stock Reconciliation",
+				"company": "_Test Company",
+				"purpose": "Stock Reconciliation",
+				"items": [
+					{
+						"item_code": serial_item.name,
+						"warehouse": warehouse,
+						"qty": 0,
+						"use_serial_batch_fields": 0,
+					}
+				],
+			}
+		)
+		self.assertRaisesRegex(frappe.ValidationError, "Please add Serial and Batch Bundle", sr.insert)
+
+	@ERPNextTestSuite.change_settings("Stock Settings", {"use_serial_batch_fields": 0})
+	def test_empty_serial_standard_cost_row_from_get_items_is_removed(self):
+		from erpnext.stock.doctype.item_standard_cost.test_item_standard_cost import (
+			create_item_standard_cost,
+		)
+		from erpnext.stock.doctype.stock_entry.stock_entry_utils import make_stock_entry
+
+		warehouse = create_warehouse("_Test Serial Std Cost SABB Wh")
+		batch_item = self.make_item(
+			"_Test Serial Std Cost Batch",
+			{
+				"is_stock_item": 1,
+				"has_batch_no": 1,
+				"create_new_batch": 1,
+				"batch_number_series": "TSSB-.###",
+			},
+		)
+		serial_std_item = self.make_item(
+			"_Test Empty Serial Std Cost",
+			{
+				"is_stock_item": 1,
+				"has_serial_no": 1,
+				"serial_no_series": "TESS-.###",
+				"valuation_method": "Standard Cost",
+				"item_defaults": [{"company": "_Test Company", "default_warehouse": warehouse}],
+			},
+		)
+		create_item_standard_cost(serial_std_item.name, rate=100, company="_Test Company")
+
+		make_stock_entry(item_code=batch_item.name, target=warehouse, qty=5, basic_rate=50)
+
+		rows = get_items(warehouse, nowdate(), nowtime(), "_Test Company")
+		std_row = next(r for r in rows if r["item_code"] == serial_std_item.name)
+		self.assertEqual((std_row["qty"], std_row["valuation_rate"]), (0.0, 0.0))
+
+		for row in rows:
+			row["use_serial_batch_fields"] = 0
+			if row["item_code"] == batch_item.name:
+				row["qty"] = 7
+
+		sr = frappe.get_doc(
+			{
+				"doctype": "Stock Reconciliation",
+				"company": "_Test Company",
+				"purpose": "Stock Reconciliation",
+				"posting_date": nowdate(),
+				"posting_time": nowtime(),
+				"items": rows,
+			}
+		)
+		sr.insert()
+		self.assertEqual([d.item_code for d in sr.items], [batch_item.name])
+
+		# Matching standard_rate (100) with qty 0 is also removed when no ledger exists
+		sr_only_std = frappe.get_doc(
+			{
+				"doctype": "Stock Reconciliation",
+				"company": "_Test Company",
+				"purpose": "Stock Reconciliation",
+				"posting_date": nowdate(),
+				"posting_time": nowtime(),
+				"items": [
+					{
+						"item_code": serial_std_item.name,
+						"warehouse": warehouse,
+						"qty": 0,
+						"valuation_rate": 100,
+						"use_serial_batch_fields": 0,
+					}
+				],
+			}
+		)
+		self.assertRaises(EmptyStockReconciliationItemsError, sr_only_std.insert)
+
+		# Explicit rate change on qty 0 is not exempted as unchanged
+		sr_changed_rate = frappe.get_doc(
+			{
+				"doctype": "Stock Reconciliation",
+				"company": "_Test Company",
+				"purpose": "Stock Reconciliation",
+				"posting_date": nowdate(),
+				"posting_time": nowtime(),
+				"items": [
+					{
+						"item_code": serial_std_item.name,
+						"warehouse": warehouse,
+						"qty": 0,
+						"valuation_rate": 50,
+						"use_serial_batch_fields": 0,
+					}
+				],
+			}
+		)
+		self.assertRaises(frappe.ValidationError, sr_changed_rate.insert)
+
+	def test_specific_serial_no_without_serial_no_wise_valuation_moves_stock(self):
+		from erpnext.stock.doctype.stock_entry.stock_entry_utils import make_stock_entry
+
+		item = self.make_item(
+			properties={
+				"is_stock_item": 1,
+				"has_serial_no": 1,
+				"serial_no_series": "TSSM-.####",
+				"use_serial_no_wise_valuation": 0,
+			}
+		).name
+		warehouse = "_Test Warehouse - _TC"
+		receipt = make_stock_entry(
+			item_code=item, target=warehouse, qty=2, basic_rate=100, posting_date=add_days(nowdate(), -3)
+		)
+		make_stock_entry(
+			item_code=item, target=warehouse, qty=1, basic_rate=100, posting_date=add_days(nowdate(), -1)
+		)
+
+		# back-dated, so the later receipt is reposted through it
+		create_stock_reconciliation(
+			item_code=item,
+			warehouse=warehouse,
+			qty=1,
+			rate=120,
+			serial_no=get_serial_nos_from_bundle(receipt.items[0].serial_and_batch_bundle)[:1],
+			reconcile_all_serial_batch=0,
+			posting_date=add_days(nowdate(), -2),
+		)
+
+		balance = frappe.get_all(
+			"Stock Ledger Entry",
+			filters={"item_code": item, "warehouse": warehouse, "is_cancelled": 0},
+			fields=["qty_after_transaction", "stock_value"],
+			order_by="posting_datetime desc, creation desc",
+			limit=1,
+		)[0]
+		self.assertEqual((balance.qty_after_transaction, balance.stock_value), (3, 320))
+
+	def test_selected_serial_no_out_of_stock_has_zero_current_qty(self):
+		from erpnext.stock.doctype.stock_entry.stock_entry_utils import make_stock_entry
+
+		item = self.make_item(
+			properties={
+				"is_stock_item": 1,
+				"has_serial_no": 1,
+				"serial_no_series": "TSOOS-.####",
+				"use_serial_no_wise_valuation": 0,
+			}
+		).name
+		warehouse = "_Test Warehouse - _TC"
+		receipt = make_stock_entry(item_code=item, target=warehouse, qty=2, basic_rate=100)
+		issued_serial_no = get_serial_nos_from_bundle(receipt.items[0].serial_and_batch_bundle)[0]
+		make_stock_entry(item_code=item, source=warehouse, qty=1, serial_no=[issued_serial_no])
+
+		sr = create_stock_reconciliation(
+			item_code=item,
+			warehouse=warehouse,
+			qty=1,
+			rate=120,
+			serial_no=[issued_serial_no],
+			reconcile_all_serial_batch=0,
+		)
+
+		self.assertEqual(sr.items[0].current_qty, 0)
+		self.assertEqual(sr.difference_amount, 120)
+		balance = frappe.db.get_value(
+			"Stock Ledger Entry",
+			{"voucher_no": sr.name, "is_cancelled": 0},
+			["qty_after_transaction", "stock_value"],
+			as_dict=True,
+		)
+		self.assertEqual((balance.qty_after_transaction, balance.stock_value), (2, 220))
+
+	def test_cancelling_a_specific_serial_no_selection_reverses_its_movement(self):
+		from erpnext.stock.doctype.stock_entry.stock_entry_utils import make_stock_entry
+
+		item = self.make_item(
+			properties={"is_stock_item": 1, "has_serial_no": 1, "serial_no_series": "TSCSM-.####"}
+		).name
+		warehouse = "_Test Warehouse - _TC"
+		receipt = make_stock_entry(
+			item_code=item, target=warehouse, qty=2, basic_rate=100, posting_date=add_days(nowdate(), -3)
+		)
+		serial_a, serial_b = get_serial_nos_from_bundle(receipt.items[0].serial_and_batch_bundle)
+		found_serial = (
+			frappe.get_doc(
+				{
+					"doctype": "Serial No",
+					"item_code": item,
+					"serial_no": "TSCSM-FOUND",
+					"company": "_Test Company",
+				}
+			)
+			.insert()
+			.name
+		)
+
+		sr = create_stock_reconciliation(
+			item_code=item,
+			warehouse=warehouse,
+			qty=2,
+			rate=100,
+			serial_no=[serial_a, found_serial],
+			reconcile_all_serial_batch=0,
+			posting_date=add_days(nowdate(), -2),
+		)
+		issue = make_stock_entry(
+			item_code=item,
+			source=warehouse,
+			qty=1,
+			serial_no=[serial_b],
+			posting_date=add_days(nowdate(), -1),
+		)
+
+		# without the queued repost, which would correct later entries on its own
+		with patch.dict(frappe.flags, {"dont_execute_stock_reposts": True}):
+			sr.cancel()
+
+		self.assertEqual(
+			frappe.db.get_value(
+				"Stock Ledger Entry", {"voucher_no": issue.name, "is_cancelled": 0}, "qty_after_transaction"
+			),
+			1,
+		)
+		self.assertEqual(
+			frappe.db.get_value("Bin", {"item_code": item, "warehouse": warehouse}, "actual_qty"), 1
+		)
+
 
 def create_batch_item_with_batch(item_name, batch_id):
 	batch_item_doc = create_item(item_name, is_stock_item=1)
@@ -3297,7 +3911,7 @@ def create_stock_reconciliation(**args):
 	sr.company = args.company or "_Test Company"
 	sr.expense_account = args.expense_account or (
 		(
-			frappe.get_cached_value("Company", sr.company, "stock_adjustment_account")
+			get_default_account(sr.company, STOCK_ADJUSTMENT)
 			or frappe.get_cached_value(
 				"Account", {"account_type": "Stock Adjustment", "company": sr.company}, "name"
 			)

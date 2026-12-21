@@ -20,9 +20,13 @@ from frappe.utils import (
 	today,
 )
 
+from erpnext.accounts.default_accounts import OPERATING_COST, set_default_account
 from erpnext.manufacturing.doctype.bom.services.operations_cost import add_additional_cost
 from erpnext.manufacturing.doctype.job_card.job_card import JobCardCancelError
 from erpnext.manufacturing.doctype.job_card.mapper import make_stock_entry as make_stock_entry_from_jc
+from erpnext.manufacturing.doctype.production_plan.services.work_order_quantities import (
+	ProductionPlanWorkOrderQuantities,
+)
 from erpnext.manufacturing.doctype.production_plan.test_production_plan import (
 	create_production_plan,
 	make_bom,
@@ -55,7 +59,11 @@ from erpnext.stock.doctype.serial_and_batch_bundle.test_serial_and_batch_bundle 
 )
 from erpnext.stock.doctype.serial_no.serial_no import get_serial_nos
 from erpnext.stock.doctype.stock_entry import test_stock_entry
-from erpnext.stock.doctype.stock_entry.stock_entry import OperationsNotCompleteError
+from erpnext.stock.doctype.stock_entry.services.manufacturing import (
+	get_secondary_item_qty,
+	get_secondary_items,
+)
+from erpnext.stock.doctype.stock_entry.stock_entry import OperationsNotCompleteError, get_pending_fg_qty
 from erpnext.stock.doctype.warehouse.test_warehouse import create_warehouse
 from erpnext.stock.utils import get_bin
 from erpnext.tests.utils import ERPNextTestSuite
@@ -179,9 +187,41 @@ class TestWorkOrder(ERPNextTestSuite):
 		)
 
 		s = frappe.get_doc(make_stock_entry(wo_doc.name, "Manufacture", 7))
-		s.insert()
+		self.assertRaisesRegex(frappe.ValidationError, "not yet produced", s.insert)
 
-		self.assertRaises(StockOverProductionError, s.submit)
+	@ERPNextTestSuite.change_settings("Manufacturing Settings", {"backflush_raw_materials_based_on": "BOM"})
+	def test_manufacture_refused_beyond_transferred_qty(self):
+		rm_item = make_item(properties={"is_stock_item": 1}).name
+		fg_item = make_item(properties={"is_stock_item": 1}).name
+		bom = make_bom(item=fg_item, raw_materials=[rm_item], rm_qty=2)
+		test_stock_entry.make_stock_entry(item_code=rm_item, target="Stores - _TC", qty=20, basic_rate=100)
+		work_order = make_wo_order_test_record(
+			production_item=fg_item, bom_no=bom.name, qty=10, source_warehouse="Stores - _TC"
+		)
+		frappe.get_doc(make_stock_entry(work_order.name, "Material Transfer for Manufacture", 4)).submit()
+
+		manufacture = frappe.get_doc(make_stock_entry(work_order.name, "Manufacture", 10))
+		self.assertRaisesRegex(frappe.ValidationError, "not yet produced", manufacture.insert)
+		frappe.get_doc(make_stock_entry(work_order.name, "Manufacture", 4)).submit()
+
+	@ERPNextTestSuite.change_settings(
+		"Manufacturing Settings", {"overproduction_percentage_for_work_order": 0}
+	)
+	def test_manufacture_refused_beyond_transferred_qty_left_after_production(self):
+		rm_item = make_item(properties={"is_stock_item": 1, "valuation_rate": 100}).name
+		fg_item = make_item(properties={"is_stock_item": 1, "stock_uom": "Kg"}).name
+		bom = make_review_bom(fg_item, [{"item_code": rm_item, "qty": 1}], process_loss_percentage=20)
+		test_stock_entry.make_stock_entry(
+			item_code=rm_item, target="_Test Warehouse - _TC", qty=10, basic_rate=100
+		)
+		wo = make_review_work_order(fg_item, bom.name, 10)
+		frappe.get_doc(make_stock_entry(wo.name, "Material Transfer for Manufacture", 10)).submit()
+		frappe.get_doc(make_stock_entry(wo.name, "Manufacture", 5)).submit()
+
+		# 4 produced and 1 lost leave 5 of the 10 transferred
+		manufacture = frappe.get_doc(make_stock_entry(wo.name, "Manufacture", 6))
+		self.assertRaisesRegex(frappe.ValidationError, "not yet produced", manufacture.insert)
+		frappe.get_doc(make_stock_entry(wo.name, "Manufacture", 5)).submit()
 
 	def test_planned_operating_cost(self):
 		wo_order = make_wo_order_test_record(
@@ -192,6 +232,72 @@ class TestWorkOrder(ERPNextTestSuite):
 		wo_order.qty = 2
 		wo_order.set_work_order_operations()
 		self.assertEqual(wo_order.planned_operating_cost, cost * 2)
+
+	def test_hour_rate_follows_changed_workstation(self):
+		from erpnext.manufacturing.doctype.workstation.test_workstation import make_workstation
+
+		fg = make_item(properties={"is_stock_item": 1}).name
+		rm = make_item(properties={"is_stock_item": 1, "valuation_rate": 100}).name
+		workstation = make_workstation(
+			workstation=f"_Test WO Review Workstation {frappe.generate_hash(length=6)}", hour_rate_rent=100
+		).name
+		new_workstation = make_workstation(
+			workstation=f"_Test WO Review Workstation {frappe.generate_hash(length=6)}", hour_rate_rent=500
+		).name
+		operation = make_operation(
+			operation=f"_Test WO Review Operation {frappe.generate_hash(length=6)}", workstation=workstation
+		).name
+		bom = make_review_bom(
+			fg,
+			[{"item_code": rm, "qty": 1}],
+			operations=[{"operation": operation, "workstation": workstation, "time_in_mins": 60}],
+		)
+		work_order = make_review_work_order(fg, bom.name, 1, submit=False)
+
+		work_order.operations[0].workstation = new_workstation
+		work_order.save()
+
+		self.assertEqual(work_order.operations[0].hour_rate, 500)
+		self.assertEqual(work_order.planned_operating_cost, 500)
+
+		work_order.operations[0].workstation = workstation
+		work_order.operations[0].hour_rate = 250
+		work_order.save()
+
+		self.assertEqual(work_order.operations[0].hour_rate, 250)
+
+	def test_new_work_order_gets_operations_from_bom(self):
+		rm_item = make_item(properties={"is_stock_item": 1, "valuation_rate": 100}).name
+		fg_item = make_item(properties={"is_stock_item": 1}).name
+		operation, workstation = make_review_operation()
+		bom = make_review_bom(
+			fg_item,
+			[{"item_code": rm_item, "qty": 1}],
+			operations=[{"operation": operation, "workstation": workstation, "time_in_mins": 10}],
+		)
+
+		def new_work_order():
+			return frappe.get_doc(
+				{
+					"doctype": "Work Order",
+					"production_item": fg_item,
+					"bom_no": bom.name,
+					"qty": 2,
+					"company": "_Test Company",
+					"wip_warehouse": "_Test Warehouse 1 - _TC",
+					"fg_warehouse": "_Test Warehouse 2 - _TC",
+				}
+			)
+
+		wo = new_work_order().insert()
+		self.assertEqual([(row.operation, row.time_in_mins) for row in wo.operations], [(operation, 20)])
+
+		# operations removed after filling from the BOM, as in the form, stay removed
+		wo = new_work_order()
+		wo.get_items_and_operations_from_bom()
+		wo.operations = []
+		wo.insert()
+		self.assertEqual(wo.operations, [])
 
 	def test_reserved_qty_for_partial_completion(self):
 		item = "_Test Item"
@@ -489,6 +595,7 @@ class TestWorkOrder(ERPNextTestSuite):
 		work_order = frappe.get_doc("Work Order", {"production_plan": plan.name})
 		self.assertEqual(work_order.qty, 100)
 		work_order.wip_warehouse = "Work In Progress - _TC"
+		work_order.source_warehouse = "_Test Warehouse - _TC"
 		work_order.submit()
 		self.assertEqual(frappe.db.get_value("Sales Order Item", so.items[0].name, "work_order_qty"), 80)
 
@@ -537,6 +644,49 @@ class TestWorkOrder(ERPNextTestSuite):
 		entry.submit()
 
 		self.assertEqual(frappe.db.get_value("Sales Order Item", so.items[0].name, "work_order_qty"), 70)
+
+	@ERPNextTestSuite.change_settings(
+		"Manufacturing Settings", {"complete_work_order_based_on": "Manufactured Qty"}
+	)
+	def test_sales_order_work_order_qty_ignores_loss_made_again(self):
+		fg_item = make_item(properties={"is_stock_item": 1, "stock_uom": "Kg"}).name
+		rm_item = make_item(properties={"is_stock_item": 1, "stock_uom": "Kg"}).name
+		make_bom(item=fg_item, raw_materials=[rm_item])
+		so = make_sales_order(item_code=fg_item, qty=80)
+		work_order = make_wo_order_test_record(
+			production_item=fg_item,
+			sales_order=so.name,
+			qty=80,
+			stock_uom="Kg",
+			skip_transfer=1,
+			source_warehouse="_Test Warehouse - _TC",
+			do_not_save=True,
+		)
+		work_order.sales_order_item = so.items[0].name
+		work_order.submit()
+		test_stock_entry.make_stock_entry(
+			item_code=rm_item, target="_Test Warehouse - _TC", qty=80, basic_rate=10
+		)
+
+		entry = frappe.get_doc(make_stock_entry(work_order.name, "Manufacture", 80))
+		entry.process_loss_percentage = 12.5
+		entry.process_loss_qty = 10
+		for item in entry.items:
+			if item.is_finished_item:
+				item.qty = 70
+		entry.submit()
+
+		self.assertEqual(frappe.db.get_value("Sales Order Item", so.items[0].name, "work_order_qty"), 80)
+
+	def test_production_plan_ignores_loss_made_again(self):
+		quantities = ProductionPlanWorkOrderQuantities("_Test Production Plan")
+		work_order = frappe._dict(
+			qty=10, produced_qty=8, process_loss_qty=2, complete_work_order_based_on="Manufactured Qty"
+		)
+		self.assertEqual(quantities._get_committed_qty(work_order, 2, 0), 10)
+
+		work_order.complete_work_order_based_on = "Manufactured Qty + Process Loss Qty"
+		self.assertEqual(quantities._get_committed_qty(work_order, 2, 0), 8)
 
 	def test_work_order_with_non_stock_item(self):
 		items = {
@@ -978,6 +1128,23 @@ class TestWorkOrder(ERPNextTestSuite):
 
 		frappe.db.set_value("Company", "_Test Company", "default_fg_warehouse", None)
 		self.assertEqual(get_fg_warehouse(), "_Test Warehouse 1 - _TC")
+
+	def test_changed_header_source_warehouse_wins_over_bom_rows(self):
+		fg_item = make_item(properties={"is_stock_item": 1}).name
+		rm_item = make_item(properties={"is_stock_item": 1, "valuation_rate": 10}).name
+		bom = make_bom(
+			item=fg_item, raw_materials=[rm_item], source_warehouse="Stores - _TC", do_not_save=True
+		)
+		bom.default_source_warehouse = "Stores - _TC"
+		bom.submit()
+
+		wo = frappe.new_doc(
+			"Work Order", company="_Test Company", production_item=fg_item, bom_no=bom.name, qty=1
+		)
+		wo.get_items_and_operations_from_bom()
+		wo.update({"source_warehouse": "_Test Warehouse - _TC", "qty": 2})
+		wo.get_items_and_operations_from_bom()
+		self.assertEqual(wo.required_items[0].source_warehouse, "_Test Warehouse - _TC")
 
 	def test_operation_time_with_batch_size(self):
 		fg_item = "Test Batch Size Item For BOM"
@@ -1738,7 +1905,9 @@ class TestWorkOrder(ERPNextTestSuite):
 		make_bom(item=fg_item, raw_materials=[rm_item])
 		user = create_user_with_roles("wo-manufacturing-user@example.com", "Manufacturing User").name
 		with self.set_user(user):
-			wo = make_wo_order_test_record(item=fg_item, qty=2, batch_size=1, skip_transfer=1)
+			wo = make_wo_order_test_record(
+				item=fg_item, qty=2, batch_size=1, skip_transfer=1, source_warehouse="_Test Warehouse - _TC"
+			)
 
 		self.assertEqual(frappe.db.count("Batch", {"reference_name": wo.name}), 2)
 
@@ -2269,6 +2438,28 @@ class TestWorkOrder(ERPNextTestSuite):
 		)
 		self.assertRaisesRegex(frappe.ValidationError, "closed Work Order", consumption.submit)
 
+	@ERPNextTestSuite.change_settings("Manufacturing Settings", {"material_consumption": 0})
+	def test_material_consumption_refused_when_setting_is_off(self):
+		rm_item = make_item(properties={"is_stock_item": 1}).name
+		fg_item = make_item(properties={"is_stock_item": 1}).name
+		bom = make_bom(item=fg_item, raw_materials=[rm_item], rm_qty=1)
+		work_order = make_wo_order_test_record(
+			production_item=fg_item, bom_no=bom.name, qty=10, source_warehouse="Stores - _TC"
+		)
+
+		consumption = frappe.get_doc(
+			make_stock_entry(work_order.name, "Material Consumption for Manufacture", 10)
+		)
+		self.assertRaisesRegex(frappe.ValidationError, "Material Consumption is not set", consumption.save)
+
+	def test_stock_entry_takes_bom_from_work_order(self):
+		work_order = make_wo_order_test_record(planned_start_date=now(), qty=4)
+		entry = frappe.get_doc(make_stock_entry(work_order.name, "Material Transfer for Manufacture", 4))
+		entry.bom_no = None
+		entry.save()
+
+		self.assertEqual(entry.bom_no, work_order.bom_no)
+
 	def test_status_in_process_when_only_one_required_item_transferred(self):
 		"""Stock Entry created from a Pick List that picked only one of the required items:
 		min-fraction keeps material_transferred_for_manufacturing at 0, but the work order must
@@ -2355,6 +2546,62 @@ class TestWorkOrder(ERPNextTestSuite):
 		work_order.reload()
 		self.assertEqual(work_order.material_transferred_for_manufacturing, 0.0)
 		self.assertEqual(work_order.status, "In Process")
+
+	@ERPNextTestSuite.change_settings(
+		"Manufacturing Settings",
+		{"backflush_raw_materials_based_on": "Material Transferred for Manufacture"},
+	)
+	def test_transferred_qty_counts_direct_and_pick_list_transfers(self):
+		work_order = make_mixed_transfer_work_order()
+		self.assertEqual(work_order.material_transferred_for_manufacturing, 10)
+
+		manufacture = frappe.get_doc(make_stock_entry(work_order.name, "Manufacture", 4))
+		self.assertEqual([row.qty for row in manufacture.items if row.s_warehouse], [8])
+
+		# both transfers count towards the qty a Manufacture may take
+		frappe.get_doc(make_stock_entry(work_order.name, "Manufacture", 10)).insert()
+
+	def test_patch_recalculates_transferred_qty_of_open_mixed_transfer_work_orders(self):
+		from erpnext.patches.v16_0.recalculate_transferred_qty_of_work_orders_with_mixed_transfers import (
+			execute,
+		)
+
+		open_order = make_mixed_transfer_work_order()
+		closed_order = make_mixed_transfer_work_order()
+		closed_order.db_set("status", "Closed")
+		# the value stored before pick list transfers counted next to direct ones
+		for work_order in (open_order, closed_order):
+			work_order.db_set("material_transferred_for_manufacturing", 4)
+
+		execute()
+
+		self.assertEqual(open_order.reload().material_transferred_for_manufacturing, 10)
+		self.assertEqual(closed_order.reload().material_transferred_for_manufacturing, 4)
+		frappe.get_doc(make_stock_entry(open_order.name, "Manufacture", 10)).insert()
+
+	def test_pick_list_transfer_first_covers_what_direct_transfer_left_out(self):
+		from erpnext.manufacturing.doctype.work_order.mapper import create_pick_list
+		from erpnext.stock.doctype.pick_list.mapper import create_stock_entry
+
+		rm_items = [make_item(properties={"is_stock_item": 1}).name for _ in range(2)]
+		fg_item = make_item(properties={"is_stock_item": 1}).name
+		bom = make_bom(item=fg_item, raw_materials=rm_items, rm_qty=2)
+		for rm_item in rm_items:
+			test_stock_entry.make_stock_entry(
+				item_code=rm_item, target="Stores - _TC", qty=20, basic_rate=100
+			)
+		work_order = make_wo_order_test_record(
+			production_item=fg_item, bom_no=bom.name, qty=10, source_warehouse="Stores - _TC"
+		)
+		transfer = frappe.get_doc(make_stock_entry(work_order.name, "Material Transfer for Manufacture", 4))
+		transfer.items = [row for row in transfer.items if row.item_code == rm_items[0]]
+		transfer.submit()
+		pick_list = create_pick_list(work_order.name, for_qty=4)
+		pick_list.submit()
+		frappe.get_doc(create_stock_entry(pick_list.as_dict())).submit()
+
+		# the second item covers only 4 of the 10
+		self.assertEqual(work_order.reload().material_transferred_for_manufacturing, 4)
 
 	def test_material_request_qty_scales_with_requested_qty(self):
 		work_order = make_wo_order_test_record(
@@ -2964,6 +3211,7 @@ class TestWorkOrder(ERPNextTestSuite):
 
 		self.assertFalse(serial_nos)
 
+	@ERPNextTestSuite.change_settings("Manufacturing Settings", {"material_consumption": 1})
 	def test_backflushed_batch_raw_materials_based_on_transferred_autosabb(self):
 		prepare_data_for_backflush_based_on_materials_transferred()
 		frappe.db.set_single_value(
@@ -3031,6 +3279,7 @@ class TestWorkOrder(ERPNextTestSuite):
 		)
 		self.assertEqual(manufacture_ste_doc.items[0].qty, 4.0)
 
+	@ERPNextTestSuite.change_settings("Manufacturing Settings", {"material_consumption": 1})
 	def test_backflushed_serial_no_raw_materials_based_on_transferred_autosabb(self):
 		prepare_data_for_backflush_based_on_materials_transferred()
 		frappe.db.set_single_value(
@@ -3391,7 +3640,7 @@ class TestWorkOrder(ERPNextTestSuite):
 				}
 			).insert()
 
-		frappe.db.set_value("Company", company, "default_operating_cost_account", operating_cost_account)
+		set_default_account(company, OPERATING_COST, operating_cost_account)
 
 		for item in ["TEST RM OP COST Item 1", "TEST FG OP COST Item"]:
 			if not frappe.db.exists("Item", item):
@@ -3520,6 +3769,316 @@ class TestWorkOrder(ERPNextTestSuite):
 		amounts = make_sub_assembly_co_product_entry(sub_bom_qty=10, process_loss_per=50)
 		self.assertEqual(amounts["co_product"], 20)
 		self.assertEqual(amounts["fg_item"], 980)
+
+	@ERPNextTestSuite.change_settings(
+		"Manufacturing Settings", {"set_op_cost_and_secondary_items_from_sub_assemblies": 1}
+	)
+	def test_nested_sub_assembly_co_product_takes_its_share_net_of_the_inner_co_product(self):
+		# FG: 2 SA2 + 1 RMB at 900; SA2: 1 SA1, 20% co-product; SA1: 1 RMA at 100, 20% co-product
+		rm_a, rm_b = make_co_product_raw_materials()
+		inner, outer, fg_item, inner_co_product, outer_co_product = (
+			make_item(properties={"is_stock_item": 1, "stock_uom": "Nos"}).name for _ in range(5)
+		)
+		inner_bom = make_co_product_bom(inner, [(rm_a, 1, None)], inner_co_product)
+		outer_bom = make_co_product_bom(outer, [(inner, 1, inner_bom)], outer_co_product)
+		bom = make_co_product_bom(fg_item, [(outer, 2, outer_bom), (rm_b, 1, None)])
+		se_doc = make_multi_level_manufacture_entry(fg_item, bom)
+
+		# as BOM costing: SA1 80 (co-product 20), SA2 64 (co-product 16 of 80), FG 2 x 64 + 900
+		rows = {d.item_code: (d.qty, d.amount) for d in se_doc.items if not d.s_warehouse}
+		self.assertEqual(rows[inner_co_product], (2, 40))
+		self.assertEqual(rows[outer_co_product], (2, 32))
+		self.assertEqual(rows[fg_item], (1, 1028))
+
+	@ERPNextTestSuite.change_settings(
+		"Manufacturing Settings", {"set_op_cost_and_secondary_items_from_sub_assemblies": 1}
+	)
+	def test_outer_sub_assembly_co_product_nets_only_its_own_inner_co_product(self):
+		# FG: 1 SA2 + 1 SA1 + 1 RMB at 900; SA2: 1 SA1, 20% co-product; SA1: 1 RMA at 100, 20% co-product
+		rm_a, rm_b = make_co_product_raw_materials()
+		inner, outer, fg_item, inner_co_product, outer_co_product = (
+			make_item(properties={"is_stock_item": 1, "stock_uom": "Nos"}).name for _ in range(5)
+		)
+		inner_bom = make_co_product_bom(inner, [(rm_a, 1, None)], inner_co_product)
+		outer_bom = make_co_product_bom(outer, [(inner, 1, inner_bom)], outer_co_product)
+		bom = make_co_product_bom(fg_item, [(outer, 1, outer_bom), (inner, 1, inner_bom), (rm_b, 1, None)])
+		se_doc = make_multi_level_manufacture_entry(fg_item, bom)
+
+		# as BOM costing: SA1 80 (co-product 20), SA2 64 (co-product 16 of 80), FG 64 + 80 + 900
+		rows = defaultdict(lambda: [0, 0])
+		for d in se_doc.items:
+			if not d.s_warehouse:
+				rows[d.item_code][0] += d.qty
+				rows[d.item_code][1] += d.amount
+
+		self.assertEqual(rows[inner_co_product], [2, 40])
+		self.assertEqual(rows[outer_co_product], [1, 16])
+		self.assertEqual(rows[fg_item], [1, 1044])
+
+	@ERPNextTestSuite.change_settings(
+		"Manufacturing Settings", {"set_op_cost_and_secondary_items_from_sub_assemblies": 1}
+	)
+	def test_nested_sub_assembly_co_products_count_the_sub_assembly_process_loss(self):
+		# FG: 8 SA2 + 1 RMB at 900; SA2: 10 SA1 make 8, 20% co-product; SA1: 1 RMA at 100, 20% co-product
+		rm_a, rm_b = make_co_product_raw_materials()
+		test_stock_entry.make_stock_entry(
+			item_code=rm_a, target="_Test Warehouse - _TC", qty=5, basic_rate=100
+		)
+		inner, outer, fg_item, inner_co_product, outer_co_product = (
+			make_item(properties={"is_stock_item": 1, "stock_uom": "Nos"}).name for _ in range(5)
+		)
+		inner_bom = make_co_product_bom(inner, [(rm_a, 1, None)], inner_co_product)
+		outer_bom = make_co_product_bom(
+			outer,
+			[(inner, 10, inner_bom)],
+			outer_co_product,
+			quantity=10,
+			co_product_qty=10,
+			process_loss_percentage=20,
+		)
+		bom = make_co_product_bom(fg_item, [(outer, 8, outer_bom), (rm_b, 1, None)])
+		se_doc = make_multi_level_manufacture_entry(fg_item, bom)
+
+		# as BOM costing: 10 SA1 made, co-product 20 each; SA2 co-product 160 of 800; FG 8 x 80 + 900
+		rows = {d.item_code: (d.qty, d.amount) for d in se_doc.items if not d.s_warehouse}
+		self.assertEqual(rows[inner_co_product], (10, 200))
+		self.assertEqual(rows[outer_co_product], (10, 160))
+		self.assertEqual(rows[fg_item], (1, 1540))
+
+	@ERPNextTestSuite.change_settings(
+		"Manufacturing Settings", {"set_op_cost_and_secondary_items_from_sub_assemblies": 1}
+	)
+	def test_sub_assembly_from_two_boms_takes_each_bom_yield(self):
+		# FG: 8 SA from BOM A (4 RMA make 8 of 10, 10 co-product) and 2 SA from BOM B (5 RMA make 10)
+		rm_a, rm_b = make_co_product_raw_materials()
+		sub_assembly, fg_item, co_product = (
+			make_item(properties={"is_stock_item": 1, "stock_uom": "Nos"}).name for _ in range(3)
+		)
+		bom_a = make_co_product_bom(
+			sub_assembly,
+			[(rm_a, 4, None)],
+			co_product,
+			quantity=10,
+			co_product_qty=10,
+			process_loss_percentage=20,
+		)
+		bom_b = make_co_product_bom(sub_assembly, [(rm_a, 5, None)], quantity=10)
+		bom = make_co_product_bom(fg_item, [(sub_assembly, 8, bom_a), (sub_assembly, 2, bom_b)])
+		se_doc = make_multi_level_manufacture_entry(fg_item, bom)
+
+		# 8 good SA from BOM A take one run of 10, which makes 10 co-product
+		self.assertEqual(next(d.qty for d in se_doc.items if d.item_code == co_product), 10)
+
+	@ERPNextTestSuite.change_settings(
+		"Manufacturing Settings", {"set_op_cost_and_secondary_items_from_sub_assemblies": 1}
+	)
+	def test_sub_assembly_co_product_net_of_its_loss_is_not_rounded_up_a_unit(self):
+		# SA: 9 RMA make 9 of 10; 10 co-product less 10%. 1 SA makes 10 / 9 x 0.9 = 1 co-product
+		rm_a, rm_b = make_co_product_raw_materials()
+		sub_assembly, fg_item, co_product = (
+			make_item(properties={"is_stock_item": 1, "stock_uom": "Nos"}).name for _ in range(3)
+		)
+		sub_bom = make_co_product_bom(
+			sub_assembly,
+			[(rm_a, 9, None)],
+			co_product,
+			quantity=10,
+			co_product_qty=10,
+			process_loss_per=10,
+			process_loss_percentage=10,
+		)
+		bom = make_co_product_bom(fg_item, [(sub_assembly, 1, sub_bom), (rm_b, 1, None)])
+		se_doc = make_multi_level_manufacture_entry(fg_item, bom)
+
+		self.assertEqual(next(d.qty for d in se_doc.items if d.item_code == co_product), 1)
+
+	def test_co_product_net_of_a_rounded_loss_is_not_rounded_up_a_unit(self):
+		# 33.33% of 3 is 0.9999, which the BOM rounds to a loss of 1
+		rm_a, rm_b = make_co_product_raw_materials()
+		fg_item, co_product = (
+			make_item(properties={"is_stock_item": 1, "stock_uom": "Nos"}).name for _ in range(2)
+		)
+		bom = make_co_product_bom(
+			fg_item, [(rm_a, 1, None)], co_product, co_product_qty=3, process_loss_per=33.33
+		)
+		se_doc = make_multi_level_manufacture_entry(fg_item, bom)
+
+		self.assertEqual(next(d.qty for d in se_doc.items if d.item_code == co_product), 2)
+
+	def test_disassembly_from_bom_takes_the_co_product_qty_manufacture_makes(self):
+		# 33.33% of 3 Nos is a BOM loss of 1, so 100 FG make 200, not 201
+		rm_item, fg_item, co_product = (
+			make_item(properties={"is_stock_item": 1, "stock_uom": "Nos"}).name for _ in range(3)
+		)
+		test_stock_entry.make_stock_entry(
+			item_code=rm_item, target="_Test Warehouse - _TC", qty=100, basic_rate=100
+		)
+		bom = make_co_product_bom(
+			fg_item, [(rm_item, 1, None)], co_product, co_product_qty=3, process_loss_per=33.33
+		)
+		wo_order = make_wo_order_test_record(
+			production_item=fg_item,
+			bom_no=bom,
+			qty=100,
+			skip_transfer=1,
+			source_warehouse="_Test Warehouse - _TC",
+		)
+		manufacture = frappe.get_doc(make_stock_entry(wo_order.name, "Manufacture", 100))
+		manufacture.insert()
+		disassembly = frappe.get_doc(
+			{
+				"doctype": "Stock Entry",
+				"purpose": "Disassemble",
+				"stock_entry_type": "Disassemble",
+				"company": "_Test Company",
+				"from_bom": 1,
+				"bom_no": bom,
+				"fg_completed_qty": 100,
+				"from_warehouse": "_Test Warehouse - _TC",
+				"to_warehouse": "_Test Warehouse - _TC",
+			}
+		)
+		disassembly.get_items()
+
+		for entry in (manufacture, disassembly):
+			self.assertEqual(next(d.qty for d in entry.items if d.item_code == co_product), 200)
+
+	def test_co_product_below_the_row_precision_is_left_out(self):
+		# 1 FG of a BOM for 3 makes a third of the smallest qty the row holds, which saves as 0
+		rm_a, rm_b = make_co_product_raw_materials()
+		fg_item = make_item(properties={"is_stock_item": 1, "stock_uom": "Nos"}).name
+		co_product = make_item(properties={"is_stock_item": 1, "stock_uom": "Kg"}).name
+		precision = frappe.get_precision("BOM Secondary Item", "qty")
+		bom = make_co_product_bom(
+			fg_item, [(rm_a, 3, None)], co_product, quantity=3, co_product_qty=10**-precision
+		)
+		se_doc = make_multi_level_manufacture_entry(fg_item, bom)
+
+		self.assertFalse([d for d in se_doc.items if d.item_code == co_product])
+
+	def test_whole_number_co_product_below_the_row_precision_is_rounded_up(self):
+		# 1 Nos per 1,000 FG: 4 FG make 0.004, which a whole number UOM rounds up to 1
+		rm_a, rm_b = make_co_product_raw_materials()
+		fg_item, co_product = (
+			make_item(properties={"is_stock_item": 1, "stock_uom": "Nos"}).name for _ in range(2)
+		)
+		bom = make_co_product_bom(fg_item, [(rm_a, 1000, None)], co_product, quantity=1000)
+
+		self.assertEqual(get_secondary_item_qty(get_secondary_items(bom)[0], 4), 1)
+
+	@ERPNextTestSuite.change_settings(
+		"Manufacturing Settings", {"set_op_cost_and_secondary_items_from_sub_assemblies": 1}
+	)
+	def test_sub_assembly_co_product_takes_no_more_than_the_posted_component_cost(self):
+		# 2 FG need 2 RMA at 100 for 2 SA, but only 1 is posted: the co-product takes 20% of 100, not 200
+		rm_a, rm_b = make_co_product_raw_materials()
+		sub_assembly, fg_item, co_product = (
+			make_item(properties={"is_stock_item": 1, "stock_uom": "Nos"}).name for _ in range(3)
+		)
+		sub_bom = make_co_product_bom(sub_assembly, [(rm_a, 1, None)], co_product)
+		bom = make_co_product_bom(fg_item, [(sub_assembly, 1, sub_bom), (rm_b, 1, None)])
+		wo_order = make_wo_order_test_record(
+			production_item=fg_item,
+			bom_no=bom,
+			qty=2,
+			use_multi_level_bom=1,
+			skip_transfer=1,
+			source_warehouse="_Test Warehouse - _TC",
+		)
+		se_doc = frappe.get_doc(make_stock_entry(wo_order.name, "Manufacture", 2))
+		next(d for d in se_doc.items if d.item_code == rm_a).qty = 1
+		se_doc.insert()
+		se_doc.submit()
+
+		amounts = {d.item_code: d.amount for d in se_doc.items}
+		self.assertEqual(amounts[co_product], 20)
+		self.assertEqual(amounts[fg_item], 1880)
+
+	@ERPNextTestSuite.change_settings(
+		"Manufacturing Settings", {"set_op_cost_and_secondary_items_from_sub_assemblies": 1}
+	)
+	def test_sub_assembly_co_product_takes_nothing_when_its_manual_rows_exceed_the_posted_cost(self):
+		# SA: 1 RMA at 100, 20% co-product and a Manual scrap of 60; 2 FG post 1 RMA, worth less than 120 scrap
+		rm_a, rm_b = make_co_product_raw_materials()
+		sub_assembly, fg_item, co_product, scrap = (
+			make_item(properties={"is_stock_item": 1, "stock_uom": "Nos"}).name for _ in range(4)
+		)
+		sub_bom = frappe.new_doc("BOM")
+		sub_bom.update({"item": sub_assembly, "quantity": 1, "company": "_Test Company", "currency": "INR"})
+		sub_bom.append("items", {"item_code": rm_a, "qty": 1})
+		sub_bom.append(
+			"secondary_items",
+			{
+				"item_code": co_product,
+				"secondary_item_type": "Co-Product",
+				"qty": 1,
+				"cost_allocation_per": 20,
+				"valuation_type": "% of Component Cost",
+			},
+		)
+		sub_bom.append(
+			"secondary_items",
+			{
+				"item_code": scrap,
+				"secondary_item_type": "Scrap",
+				"qty": 1,
+				"cost": 60,
+				"valuation_type": "Manual",
+			},
+		)
+		sub_bom.submit()
+		bom = make_co_product_bom(fg_item, [(sub_assembly, 1, sub_bom.name), (rm_b, 1, None)])
+		wo_order = make_wo_order_test_record(
+			production_item=fg_item,
+			bom_no=bom,
+			qty=2,
+			use_multi_level_bom=1,
+			skip_transfer=1,
+			source_warehouse="_Test Warehouse - _TC",
+		)
+		se_doc = frappe.get_doc(make_stock_entry(wo_order.name, "Manufacture", 2))
+		next(d for d in se_doc.items if d.item_code == rm_a).qty = 1
+		se_doc.insert()
+		se_doc.submit()
+
+		# 100 + 1,800 in: scrap 120, co-product 0, FG the rest
+		amounts = {d.item_code: d.amount for d in se_doc.items}
+		self.assertEqual(amounts[scrap], 120)
+		self.assertEqual(amounts[co_product], 0)
+		self.assertEqual(amounts[fg_item], 1780)
+
+	@ERPNextTestSuite.change_settings(
+		"Manufacturing Settings", {"set_op_cost_and_secondary_items_from_sub_assemblies": 1}
+	)
+	def test_co_product_of_a_sub_assembly_reached_through_two_paths_is_rounded_once(self):
+		# FG: 1 SA1 + 1 SA2, each using 4 SA; SA's BOM makes 1 Nos co-product per 1,000: 0.008 is 1
+		rm_a, rm_b = make_co_product_raw_materials()
+		test_stock_entry.make_stock_entry(
+			item_code=rm_a, target="_Test Warehouse - _TC", qty=5, basic_rate=100
+		)
+		sub_assembly, sa1, sa2, fg_item, co_product = (
+			make_item(properties={"is_stock_item": 1, "stock_uom": "Nos"}).name for _ in range(5)
+		)
+		sub_bom = make_co_product_bom(sub_assembly, [(rm_a, 1000, None)], co_product, quantity=1000)
+		bom_1 = make_co_product_bom(sa1, [(sub_assembly, 4, sub_bom)])
+		bom_2 = make_co_product_bom(sa2, [(sub_assembly, 4, sub_bom)])
+		bom = make_co_product_bom(fg_item, [(sa1, 1, bom_1), (sa2, 1, bom_2)])
+		se_doc = make_multi_level_manufacture_entry(fg_item, bom)
+
+		self.assertEqual([d.qty for d in se_doc.items if d.item_code == co_product], [1])
+
+	def test_job_card_default_takes_the_co_product_qty_manufacture_makes(self):
+		# 33.33% of 3 Nos is a BOM loss of 1, so 100 FG make 200, not 200.01
+		rm_item, fg_item, co_product = (
+			make_item(properties={"is_stock_item": 1, "stock_uom": "Nos"}).name for _ in range(3)
+		)
+		bom = make_co_product_bom(
+			fg_item, [(rm_item, 1, None)], co_product, co_product_qty=3, process_loss_per=33.33
+		)
+		job_card = frappe.new_doc("Job Card", company="_Test Company", bom_no=bom, for_quantity=100)
+		job_card.set_secondary_items()
+
+		self.assertEqual(job_card.secondary_items[0].stock_qty, 200)
 
 	@ERPNextTestSuite.change_settings(
 		"Manufacturing Settings", {"material_consumption": 1, "get_rm_cost_from_consumption_entry": 1}
@@ -3757,7 +4316,13 @@ class TestWorkOrder(ERPNextTestSuite):
 	def test_disassembled_qty_sums_without_float_noise(self):
 		wo = frappe.new_doc("Work Order")
 		wo.update({"docstatus": 1, "produced_qty": 0.3, "disassembled_qty": 0.1})
-		with patch.object(wo, "db_set"):
+		with (
+			patch.object(wo, "db_set"),
+			patch(
+				"erpnext.stock.doctype.stock_entry.services.manufacturing.get_available_fg_qty",
+				return_value=0.2,
+			),
+		):
 			wo.update_disassembled_qty(0.2)
 
 		self.assertEqual(wo.disassembled_qty, 0.3)
@@ -4454,6 +5019,55 @@ class TestWorkOrder(ERPNextTestSuite):
 			self.assertEqual(item.against_stock_entry, se_manufacture1.name)
 			self.assertTrue(item.ste_detail)
 
+	def test_disassembly_cannot_be_posted_before_source_manufacture(self):
+		from erpnext.stock.doctype.stock_entry.test_stock_entry import (
+			make_stock_entry as make_stock_entry_test_record,
+		)
+
+		raw_item = make_item("Test Raw Disassembly Posting Time", {"is_stock_item": 1}).name
+		fg_item = make_item("Test FG Disassembly Posting Time", {"is_stock_item": 1}).name
+		bom = make_bom(item=fg_item, quantity=1, raw_materials=[raw_item], rm_qty=2)
+		wo = make_wo_order_test_record(production_item=fg_item, qty=5, bom_no=bom.name, status="Not Started")
+
+		setup_date, manufacture_date = add_days(today(), -2), add_days(today(), -1)
+		make_stock_entry_test_record(
+			item_code=raw_item,
+			purpose="Material Receipt",
+			target=wo.wip_warehouse,
+			qty=50,
+			basic_rate=13.37,
+			posting_date=setup_date,
+			posting_time="08:00:00",
+		)
+		make_stock_entry_test_record(
+			item_code=fg_item,
+			purpose="Material Receipt",
+			target=wo.fg_warehouse,
+			qty=3,
+			basic_rate=50,
+			posting_date=setup_date,
+			posting_time="08:00:00",
+		)
+
+		def make_entry(purpose, qty, posting_time, date=manufacture_date):
+			entry = frappe.get_doc(make_stock_entry(wo.name, purpose, qty))
+			entry.update({"set_posting_time": 1, "posting_date": date, "posting_time": posting_time})
+			return entry
+
+		se_transfer = make_entry("Material Transfer for Manufacture", wo.qty, "09:00:00", setup_date)
+		for item in se_transfer.items:
+			item.s_warehouse = wo.wip_warehouse
+		se_transfer.submit()
+		se_manufacture = make_entry("Manufacture", wo.qty, "10:30:00")
+		se_manufacture.submit()
+
+		disassembly = make_entry("Disassemble", 3, "10:29:59")
+		self.assertEqual(disassembly.source_stock_entry, se_manufacture.name)
+		self.assertRaisesRegex(frappe.ValidationError, "cannot be before", disassembly.save)
+
+		disassembly.posting_time = "10:30:00"
+		disassembly.submit()
+
 	def test_disassembly_auto_sets_source_stock_entry(self):
 		from erpnext.stock.doctype.stock_entry.test_stock_entry import (
 			make_stock_entry as make_stock_entry_test_record,
@@ -4772,6 +5386,178 @@ class TestWorkOrder(ERPNextTestSuite):
 
 		self.assertCountEqual(used_serials[rm_item], rm_serials)
 		self.assertCountEqual(used_serials[fg_item], fg_serials)
+
+	@ERPNextTestSuite.change_settings(
+		"Manufacturing Settings", {"backflush_raw_materials_based_on": "BOM", "material_consumption": 0}
+	)
+	def test_partial_manufactures_round_whole_number_raw_material_once(self):
+		work_order, rm_item = make_whole_number_partial_work_order(rm_qty=1)
+
+		consumed_qty, fg_rates = [], []
+		for _ in range(4):
+			manufacture = submit_manufacture_of_one(work_order)
+			consumed_qty.append(sum(row.qty for row in manufacture.items if row.item_code == rm_item))
+			fg_rates.append(next(row.valuation_rate for row in manufacture.items if row.is_finished_item))
+
+		self.assertEqual(consumed_qty, [1, 0, 0, 0])
+		self.assertEqual(fg_rates, [100, 0, 0, 0])
+
+	@ERPNextTestSuite.change_settings(
+		"Manufacturing Settings", {"backflush_raw_materials_based_on": "BOM", "material_consumption": 0}
+	)
+	def test_partial_manufactures_take_whole_number_raw_material_not_consumed_yet(self):
+		work_order, rm_item = make_whole_number_partial_work_order(rm_qty=2)
+		consumed_qty = []
+		for _ in range(4):
+			manufacture = submit_manufacture_of_one(work_order)
+			consumed_qty.append(sum(row.qty for row in manufacture.items if row.item_code == rm_item))
+		self.assertEqual(consumed_qty, [1, 0, 1, 0])
+
+		work_order, rm_item = make_whole_number_partial_work_order(rm_qty=1)
+		submit_manufacture_of_one(work_order).cancel()
+		manufacture = submit_manufacture_of_one(work_order)
+		self.assertEqual(sum(row.qty for row in manufacture.items if row.item_code == rm_item), 1)
+
+	@ERPNextTestSuite.change_settings(
+		"Manufacturing Settings",
+		{
+			"backflush_raw_materials_based_on": "BOM",
+			"material_consumption": 0,
+			"validate_components_quantities_per_bom": 1,
+		},
+	)
+	def test_bom_component_check_takes_whole_number_share_of_running_total(self):
+		# 1.5 per unit: rounding each entry up would expect 2 every time
+		work_order, rm_item = make_whole_number_partial_work_order(rm_qty=6)
+		test_stock_entry.make_stock_entry(item_code=rm_item, target="Stores - _TC", qty=2, basic_rate=100)
+		consumed_qty = []
+		for _ in range(4):
+			manufacture = submit_manufacture_of_one(work_order)
+			consumed_qty.append(sum(row.qty for row in manufacture.items if row.item_code == rm_item))
+		self.assertEqual(consumed_qty, [2, 1, 2, 1])
+
+	@ERPNextTestSuite.change_settings(
+		"Manufacturing Settings",
+		{
+			"backflush_raw_materials_based_on": "BOM",
+			"material_consumption": 1,
+			"validate_components_quantities_per_bom": 1,
+		},
+	)
+	def test_bom_component_check_takes_unconsumed_share_with_continuous_consumption(self):
+		# 0.5 per unit: the second entry takes 1 of the 1 unconsumed, not 0 of the running total
+		work_order, rm_item = make_whole_number_partial_work_order(rm_qty=2)
+		consumed_qty = []
+		for _ in range(2):
+			manufacture = submit_manufacture_of_one(work_order)
+			consumed_qty.append(sum(row.qty for row in manufacture.items if row.item_code == rm_item))
+		self.assertEqual(consumed_qty, [1, 1])
+
+	def test_bom_component_check_keeps_bom_qty_for_semi_finished_goods(self):
+		"""A semi-finished goods entry is checked on its own BOM, not on the Work Order's running total."""
+		from erpnext.stock.doctype.stock_entry.services.manufacturing import ManufactureStockEntry
+
+		# the Work Order's BOM needs 1 Nos per 4 finished goods, the Job Card BOM 1 Nos per unit
+		work_order, rm_item = make_whole_number_partial_work_order(rm_qty=1)
+		entry = frappe.new_doc("Stock Entry", purpose="Manufacture", fg_completed_qty=4)
+		service = ManufactureStockEntry(entry)
+		service._wo_doc = work_order
+		work_order_bom_item = frappe._dict(item_code=rm_item, qty=0.25, stock_uom="Nos")
+		self.assertEqual(service.get_bom_component_qty(work_order_bom_item), 1)
+
+		work_order.track_semi_finished_goods = 1
+		job_card_bom_item = frappe._dict(item_code=rm_item, qty=1, stock_uom="Nos")
+		self.assertEqual(service.get_bom_component_qty(job_card_bom_item), 4)
+
+	@ERPNextTestSuite.change_settings(
+		"Manufacturing Settings", {"backflush_raw_materials_based_on": "BOM", "material_consumption": 0}
+	)
+	def test_partial_manufactures_without_raw_materials_value_scrap_at_zero(self):
+		"""An entry whose whole-number share was consumed earlier values nothing, its scrap included."""
+		for valuation_type in ("Valuation Rate", "Manual"):
+			with self.subTest(valuation_type=valuation_type):
+				rates = get_partial_manufacture_scrap_rates(valuation_type)
+				self.assertEqual(rates, [(90, 10), (0, 0), (0, 0), (0, 0)])
+
+	@ERPNextTestSuite.change_settings(
+		"Manufacturing Settings", {"backflush_raw_materials_based_on": "BOM", "material_consumption": 0}
+	)
+	def test_partial_manufactures_cap_scrap_at_consumed_cost(self):
+		"""Scrap worth more than the entry's consumed cost is scaled down to it, so the finished good is not negative."""
+		for valuation_type in ("Valuation Rate", "Manual"):
+			with self.subTest(valuation_type=valuation_type):
+				# later entries consume 1 Kg at 1 but no Nos, against scrap at 10
+				rates = get_partial_manufacture_scrap_rates(valuation_type, kg_rm_qty=4)
+				self.assertEqual(rates, [(91, 10), (0, 1), (0, 1), (0, 1)])
+
+	@ERPNextTestSuite.change_settings(
+		"Manufacturing Settings", {"backflush_raw_materials_based_on": "BOM", "material_consumption": 0}
+	)
+	def test_repost_keeps_capped_scrap_rate(self):
+		"""A repost after later entries submit still caps the scrap of a short entry."""
+		scrap_item = make_item(properties={"is_stock_item": 1, "stock_uom": "Nos", "valuation_rate": 10}).name
+		work_order, _rm_item = make_whole_number_partial_work_order(
+			rm_qty=1, scrap_item=scrap_item, kg_rm_qty=4
+		)
+		manufactures = [submit_manufacture_of_one(work_order) for _ in range(4)]
+
+		manufacture = frappe.get_doc("Stock Entry", manufactures[1].name)
+		manufacture.flags.via_repost = True
+		manufacture.calculate_rate_and_amount(reset_outgoing_rate=False, raise_error_if_no_rate=False)
+		scrap_row = next(row for row in manufacture.items if row.item_code == scrap_item)
+		self.assertEqual(scrap_row.basic_rate, 1)
+
+	@ERPNextTestSuite.change_settings(
+		"Manufacturing Settings", {"backflush_raw_materials_based_on": "BOM", "material_consumption": 0}
+	)
+	def test_capped_manual_scrap_rate_goes_back_up_with_consumed_cost(self):
+		"""A Manual scrap rate capped on a short draft goes back to its BOM rate once the consumed cost covers it."""
+		scrap_item = make_item(properties={"is_stock_item": 1, "stock_uom": "Nos"}).name
+		work_order, _rm_item = make_whole_number_partial_work_order(
+			rm_qty=1, scrap_item=scrap_item, scrap_valuation_type="Manual", kg_rm_qty=4
+		)
+		submit_manufacture_of_one(work_order)
+
+		# consumes 1 Kg at 1 and no Nos, against scrap at 10
+		manufacture = frappe.get_doc(make_stock_entry(work_order.name, "Manufacture", 1))
+		manufacture.save()
+		scrap_row = next(row for row in manufacture.items if row.item_code == scrap_item)
+		self.assertEqual(scrap_row.basic_rate, 1)
+
+		# only Kg at 99 is left to consume
+		kg_item = next(row.item_code for row in manufacture.items if row.s_warehouse)
+		test_stock_entry.make_stock_entry(item_code=kg_item, target="Stores - _TC", qty=3, basic_rate=99)
+		test_stock_entry.make_stock_entry(item_code=kg_item, source="Stores - _TC", qty=3)
+		manufacture.save()
+		scrap_row = next(row for row in manufacture.items if row.item_code == scrap_item)
+		self.assertEqual(scrap_row.basic_rate, 10)
+
+	def test_capped_secondary_rows_add_up_to_consumed_cost(self):
+		"""Capping rounds the running total, so a small consumed cost leaves no row negative."""
+		entry = frappe.new_doc("Stock Entry")
+		for _ in range(5):
+			entry.append("items", {"transfer_qty": 1, "basic_rate": 1, "basic_amount": 1})
+
+		entry.cap_costed_out_items(entry.items, 0.03)
+		self.assertEqual([row.basic_amount for row in entry.items], [0.01, 0, 0.01, 0, 0.01])
+
+	def test_capping_sets_negative_secondary_rows_to_zero(self):
+		"""A sub-assembly row priced below zero by own-cost rows is not kept negative by the cap."""
+		entry = frappe.new_doc("Stock Entry")
+		for amount in (10, -4.5):
+			entry.append("items", {"transfer_qty": 1, "basic_rate": amount, "basic_amount": amount})
+
+		entry.cap_costed_out_items(entry.items, 1)
+		self.assertEqual([row.basic_amount for row in entry.items], [1, 0])
+
+	def test_capping_sets_negative_secondary_rows_to_zero_within_the_consumed_cost(self):
+		"""Rows that add up to less than the consumed cost still keep no negative row."""
+		entry = frappe.new_doc("Stock Entry")
+		for amount in (0.6, -0.05):
+			entry.append("items", {"transfer_qty": 1, "basic_rate": amount, "basic_amount": amount})
+
+		entry.cap_costed_out_items(entry.items, 1)
+		self.assertEqual([row.basic_amount for row in entry.items], [0.6, 0])
 
 	def test_partial_disassemblies_round_whole_number_components(self):
 		frappe.db.set_value("UOM", "Nos", "must_be_whole_number", 1)
@@ -5593,6 +6379,463 @@ class TestWorkOrder(ERPNextTestSuite):
 		finally:
 			frappe.db.set_single_value("Stock Settings", "enable_stock_reservation", 0)
 
+	@ERPNextTestSuite.change_settings("Stock Settings", {"enable_stock_reservation": 1})
+	def test_bundle_item_work_order_reserves_finished_good_against_packed_item(self):
+		fg_item = make_bundle_fg_items(1, rm_qty=10)[0]
+		so = make_bundle_sales_order([fg_item], qty=10)
+		wo = make_wo_order_test_record(
+			production_item=fg_item,
+			qty=10,
+			sales_order=so.name,
+			reserve_stock=1,
+			source_warehouse="_Test Warehouse - _TC",
+			wip_warehouse="_Test Warehouse 1 - _TC",
+			fg_warehouse="_Test Warehouse - _TC",
+		)
+		frappe.get_doc(make_stock_entry(wo.name, "Material Transfer for Manufacture", 10)).submit()
+		manufacture = frappe.get_doc(make_stock_entry(wo.name, "Manufacture", 10))
+		manufacture.submit()
+
+		self.assertEqual(
+			get_sales_order_reservations(so.name), [(so.packed_items[0].name, "_Test Warehouse - _TC", 10)]
+		)
+
+		manufacture.cancel()
+		self.assertEqual(get_sales_order_reservations(so.name), [])
+
+	@ERPNextTestSuite.change_settings("Stock Settings", {"enable_stock_reservation": 1})
+	def test_sales_order_work_order_rejects_other_target_warehouse(self):
+		fg_item, second_fg_item = make_bundle_fg_items(2)
+		bundle_so = make_bundle_sales_order([fg_item], qty=10)
+		so = make_sales_order(item_code=second_fg_item, warehouse="_Test Warehouse - _TC", qty=10)
+
+		for sales_order, item_code in ((bundle_so, fg_item), (so, second_fg_item)):
+			work_order = make_wo_order_test_record(
+				production_item=item_code,
+				qty=10,
+				sales_order=sales_order.name,
+				reserve_stock=1,
+				fg_warehouse="_Test Warehouse 2 - _TC",
+				do_not_save=True,
+			)
+			self.assertRaisesRegex(frappe.ValidationError, "is not allowed for Sales Order", work_order.save)
+
+	@ERPNextTestSuite.change_settings("Stock Settings", {"enable_stock_reservation": 1})
+	def test_bundle_item_work_order_reserves_only_unreserved_qty(self):
+		from erpnext.selling.doctype.sales_order.mapper import make_delivery_note
+
+		fg_item = make_bundle_fg_items(1, rm_qty=10)[0]
+		test_stock_entry.make_stock_entry(
+			item_code=fg_item, target="_Test Warehouse - _TC", qty=4, basic_rate=100
+		)
+		so = make_bundle_sales_order([fg_item], qty=10)
+		so.create_stock_reservation_entries(
+			items_details=[
+				{
+					"sales_order_item": so.packed_items[0].name,
+					"item_code": fg_item,
+					"warehouse": "_Test Warehouse - _TC",
+					"qty_to_reserve": 4,
+				}
+			],
+			notify=False,
+		)
+
+		wo = make_wo_order_test_record(
+			production_item=fg_item,
+			qty=10,
+			sales_order=so.name,
+			reserve_stock=1,
+			source_warehouse="_Test Warehouse - _TC",
+			wip_warehouse="_Test Warehouse 1 - _TC",
+			fg_warehouse="_Test Warehouse - _TC",
+		)
+		frappe.get_doc(make_stock_entry(wo.name, "Material Transfer for Manufacture", 10)).submit()
+		manufacture = frappe.get_doc(make_stock_entry(wo.name, "Manufacture", 10))
+		manufacture.submit()
+
+		self.assertEqual(
+			frappe.db.get_value(
+				"Stock Reservation Entry",
+				{"from_voucher_no": manufacture.name, "docstatus": 1},
+				"reserved_qty",
+			),
+			6,
+		)
+
+		make_delivery_note(so.name).submit()
+		delivered_qty = frappe.get_all(
+			"Stock Reservation Entry", {"voucher_no": so.name, "docstatus": 1}, pluck="delivered_qty"
+		)
+		self.assertEqual(sum(delivered_qty), 10)
+
+	@ERPNextTestSuite.change_settings("Stock Settings", {"enable_stock_reservation": 1})
+	def test_sales_order_work_orders_reserve_against_their_own_row(self):
+		from erpnext.selling.doctype.sales_order.mapper import make_work_orders
+		from erpnext.selling.doctype.sales_order.sales_order import get_work_order_items
+
+		fg_item = make_bundle_fg_items(1, rm_qty=10)[0]
+		so = make_bundle_sales_order([fg_item], qty=5, fg_item_qty=5)
+		items = frappe.as_json({"items": get_work_order_items(so.name)})
+		manufacture_work_orders(reversed(make_work_orders(items, so.name, so.company)))
+
+		self.assertCountEqual(
+			get_sales_order_reservations(so.name),
+			[
+				(so.items[0].name, "_Test Warehouse - _TC", 5),
+				(so.packed_items[0].name, "_Test Warehouse - _TC", 5),
+			],
+		)
+
+	@ERPNextTestSuite.change_settings("Stock Settings", {"enable_stock_reservation": 1})
+	def test_production_plan_work_orders_reserve_against_their_own_row(self):
+		fg_item = make_bundle_fg_items(1, rm_qty=10)[0]
+		so = make_bundle_sales_order([fg_item], qty=5, fg_item_qty=5)
+		plan = create_production_plan(
+			get_items_from="Sales Order", sales_order=so, skip_getting_mr_items=True
+		)
+		plan.make_work_order()
+		manufacture_work_orders(frappe.get_all("Work Order", {"production_plan": plan.name}, pluck="name"))
+
+		self.assertCountEqual(
+			get_sales_order_reservations(so.name),
+			[
+				(so.items[0].name, "_Test Warehouse - _TC", 5),
+				(so.packed_items[0].name, "_Test Warehouse - _TC", 5),
+			],
+		)
+
+	@ERPNextTestSuite.change_settings("Stock Settings", {"enable_stock_reservation": 1})
+	def test_production_plan_work_order_reserves_against_its_own_occurrence_of_a_component(self):
+		fg_item = make_bundle_fg_items(1, rm_qty=4)[0]
+		bundle_item = make_item(properties={"is_stock_item": 0}).name
+		bundle = frappe.get_doc(
+			{
+				"doctype": "Product Bundle",
+				"new_item_code": bundle_item,
+				"items": [{"item_code": fg_item, "qty": 3}, {"item_code": fg_item, "qty": 1}],
+			}
+		)
+		bundle.insert()
+		bundle.submit()
+		so = make_sales_order(item_code=bundle_item, qty=1, rate=500, warehouse="_Test Warehouse - _TC")
+		plan = create_production_plan(
+			get_items_from="Sales Order", sales_order=so, skip_getting_mr_items=True
+		)
+		plan.make_work_order()
+		work_order = frappe.get_value("Work Order", {"production_plan": plan.name, "qty": 1})
+		manufacture_work_orders([work_order])
+
+		self.assertEqual(
+			get_sales_order_reservations(so.name), [(so.packed_items[1].name, "_Test Warehouse - _TC", 1)]
+		)
+
+	@ERPNextTestSuite.change_settings("Stock Settings", {"enable_stock_reservation": 1})
+	def test_bundle_items_use_their_own_packed_item_warehouse(self):
+		from erpnext.selling.doctype.sales_order.mapper import make_work_orders
+		from erpnext.selling.doctype.sales_order.sales_order import get_work_order_items
+
+		fg_item, second_fg_item = make_bundle_fg_items(2, rm_qty=15)
+		so = make_bundle_sales_order(
+			[fg_item, second_fg_item],
+			qty=5,
+			fg_item_qty=5,
+			packed_item_warehouses={fg_item: "_Test Warehouse 2 - _TC"},
+		)
+		packed_items = {row.item_code: row.name for row in so.packed_items}
+
+		for item_code, sales_order_item, fg_warehouse in (
+			(fg_item, so.items[0].name, "_Test Warehouse 2 - _TC"),
+			(fg_item, packed_items[fg_item], "_Test Warehouse - _TC"),
+			(second_fg_item, packed_items[second_fg_item], "_Test Warehouse 2 - _TC"),
+			(fg_item, so.items[1].name, "_Test Warehouse - _TC"),
+			(second_fg_item, so.items[1].name, "_Test Warehouse 2 - _TC"),
+		):
+			work_order = make_wo_order_test_record(
+				production_item=item_code,
+				qty=1,
+				sales_order=so.name,
+				reserve_stock=1,
+				fg_warehouse=fg_warehouse,
+				do_not_save=True,
+			)
+			work_order.sales_order_item = sales_order_item
+			self.assertRaisesRegex(frappe.ValidationError, "is not allowed for Sales Order", work_order.save)
+
+		items = frappe.as_json({"items": get_work_order_items(so.name)})
+		manufacture_work_orders(make_work_orders(items, so.name, so.company))
+
+		self.assertCountEqual(
+			get_sales_order_reservations(so.name),
+			[
+				(so.items[0].name, "_Test Warehouse - _TC", 5),
+				(packed_items[fg_item], "_Test Warehouse 2 - _TC", 5),
+				(packed_items[second_fg_item], "_Test Warehouse - _TC", 5),
+			],
+		)
+
+	@ERPNextTestSuite.change_settings("Stock Settings", {"enable_stock_reservation": 1})
+	def test_service_bundle_of_manufactured_items_reserves_every_row(self):
+		from erpnext.selling.doctype.product_bundle.test_product_bundle import make_product_bundle
+		from erpnext.selling.doctype.sales_order.mapper import make_delivery_note, make_work_orders
+		from erpnext.selling.doctype.sales_order.sales_order import get_work_order_items
+
+		fg_item, first_component, second_component = make_bundle_fg_items(3, rm_qty=14)
+		service_item = make_item(properties={"is_stock_item": 0}).name
+		make_product_bundle(service_item, [first_component, second_component], qty=2)
+		so = make_sales_order(
+			item_list=[
+				{"item_code": fg_item, "qty": 4, "rate": 100, "warehouse": "_Test Warehouse - _TC"},
+				{"item_code": service_item, "qty": 2, "rate": 500, "warehouse": "_Test Warehouse - _TC"},
+			]
+		)
+		packed_items = {row.item_code: row.name for row in so.packed_items}
+
+		items = frappe.as_json({"items": get_work_order_items(so.name)})
+		manufacture_work_orders(make_work_orders(items, so.name, so.company))
+
+		self.assertCountEqual(
+			get_sales_order_reservations(so.name),
+			[
+				(so.items[0].name, "_Test Warehouse - _TC", 4),
+				(packed_items[first_component], "_Test Warehouse - _TC", 4),
+				(packed_items[second_component], "_Test Warehouse - _TC", 4),
+			],
+		)
+
+		make_delivery_note(so.name).submit()
+		delivered_qty = frappe.get_all(
+			"Stock Reservation Entry", {"voucher_no": so.name, "docstatus": 1}, pluck="delivered_qty"
+		)
+		self.assertEqual(sum(delivered_qty), 12)
+
+	@ERPNextTestSuite.change_settings("Stock Settings", {"enable_stock_reservation": 1})
+	def test_production_plan_work_orders_reserve_in_their_own_row_warehouse(self):
+		fg_item = make_bundle_fg_items(1, rm_qty=10)[0]
+		so = make_bundle_sales_order(
+			[fg_item], qty=5, fg_item_qty=5, packed_item_warehouses={fg_item: "_Test Warehouse 2 - _TC"}
+		)
+		plan = create_production_plan(
+			get_items_from="Sales Order", sales_order=so, skip_getting_mr_items=True
+		)
+		plan.make_work_order()
+		manufacture_work_orders(frappe.get_all("Work Order", {"production_plan": plan.name}, pluck="name"))
+
+		self.assertCountEqual(
+			get_sales_order_reservations(so.name),
+			[
+				(so.items[0].name, "_Test Warehouse - _TC", 5),
+				(so.packed_items[0].name, "_Test Warehouse 2 - _TC", 5),
+			],
+		)
+
+	@ERPNextTestSuite.change_settings("Stock Settings", {"enable_stock_reservation": 1})
+	def test_work_order_without_sales_order_item_reserves_across_rows(self):
+		fg_item = make_bundle_fg_items(1, rm_qty=6)[0]
+		so = make_bundle_sales_order([fg_item], qty=5, fg_item_qty=5)
+		wo = make_wo_order_test_record(
+			production_item=fg_item,
+			qty=6,
+			sales_order=so.name,
+			reserve_stock=1,
+			source_warehouse="_Test Warehouse - _TC",
+			wip_warehouse="_Test Warehouse 1 - _TC",
+			fg_warehouse="_Test Warehouse - _TC",
+		)
+		frappe.get_doc(make_stock_entry(wo.name, "Material Transfer for Manufacture", 6)).submit()
+		frappe.get_doc(make_stock_entry(wo.name, "Manufacture", 6)).submit()
+
+		self.assertCountEqual(
+			get_sales_order_reservations(so.name),
+			[
+				(so.items[0].name, "_Test Warehouse - _TC", 5),
+				(so.packed_items[0].name, "_Test Warehouse - _TC", 1),
+			],
+		)
+
+	@ERPNextTestSuite.change_settings("Stock Settings", {"enable_stock_reservation": 1})
+	def test_manufacture_row_split_across_rows_reserves_each_serial_no_once(self):
+		from erpnext.selling.doctype.sales_order.mapper import make_delivery_note
+
+		rm_item = make_item(properties={"is_stock_item": 1, "valuation_rate": 100}).name
+		test_stock_entry.make_stock_entry(
+			item_code=rm_item, target="_Test Warehouse - _TC", qty=4, basic_rate=100
+		)
+		fg_item = make_item(
+			properties={"is_stock_item": 1, "has_serial_no": 1, "serial_no_series": "SR-SPLIT-.#####"}
+		).name
+		make_review_bom(fg_item, [{"item_code": rm_item, "qty": 1}])
+		so = make_bundle_sales_order([fg_item], qty=2, fg_item_qty=2)
+		wo = make_wo_order_test_record(
+			production_item=fg_item,
+			qty=4,
+			sales_order=so.name,
+			reserve_stock=1,
+			source_warehouse="_Test Warehouse - _TC",
+			wip_warehouse="_Test Warehouse 1 - _TC",
+			fg_warehouse="_Test Warehouse - _TC",
+		)
+		frappe.get_doc(make_stock_entry(wo.name, "Material Transfer for Manufacture", 4)).submit()
+		frappe.get_doc(make_stock_entry(wo.name, "Manufacture", 4)).submit()
+
+		reservations = frappe.get_all(
+			"Stock Reservation Entry",
+			filters={"voucher_no": so.name, "docstatus": 1},
+			fields=["name", "voucher_detail_no", "reserved_qty", "reservation_based_on"],
+		)
+		self.assertEqual(
+			sorted((row.voucher_detail_no, row.reservation_based_on) for row in reservations),
+			sorted([(so.items[0].name, "Serial and Batch"), (so.packed_items[0].name, "Serial and Batch")]),
+		)
+
+		serial_nos = frappe.get_all(
+			"Serial and Batch Entry",
+			filters={"parent": ("in", [row.name for row in reservations])},
+			pluck="serial_no",
+		)
+		self.assertEqual(len(serial_nos), 4)
+		self.assertEqual(len(set(serial_nos)), 4)
+
+		make_delivery_note(so.name).submit()
+		delivered_qty = frappe.get_all(
+			"Stock Reservation Entry", {"voucher_no": so.name, "docstatus": 1}, pluck="delivered_qty"
+		)
+		self.assertEqual(sum(delivered_qty), 4)
+
+	@ERPNextTestSuite.change_settings("Stock Settings", {"enable_stock_reservation": 1})
+	def test_manufacture_after_partial_delivery_reserves_the_rest(self):
+		from erpnext.selling.doctype.sales_order.mapper import make_delivery_note
+
+		fg_item, second_fg_item = make_bundle_fg_items(2, rm_qty=12)
+		bundle_so = make_bundle_sales_order([fg_item], qty=10)
+		so = make_sales_order(item_code=second_fg_item, warehouse="_Test Warehouse - _TC", qty=10)
+
+		for sales_order, item_code, row in (
+			(bundle_so, fg_item, bundle_so.packed_items[0].name),
+			(so, second_fg_item, so.items[0].name),
+		):
+			test_stock_entry.make_stock_entry(
+				item_code=item_code, target="_Test Warehouse - _TC", qty=4, basic_rate=100
+			)
+			delivery_note = make_delivery_note(sales_order.name)
+			delivery_note.items[0].qty = 4
+			delivery_note.submit()
+
+			wo = make_wo_order_test_record(
+				production_item=item_code,
+				qty=6,
+				sales_order=sales_order.name,
+				reserve_stock=1,
+				source_warehouse="_Test Warehouse - _TC",
+				wip_warehouse="_Test Warehouse 1 - _TC",
+				fg_warehouse="_Test Warehouse - _TC",
+			)
+			frappe.get_doc(make_stock_entry(wo.name, "Material Transfer for Manufacture", 6)).submit()
+			frappe.get_doc(make_stock_entry(wo.name, "Manufacture", 6)).submit()
+
+			self.assertEqual(
+				get_sales_order_reservations(sales_order.name), [(row, "_Test Warehouse - _TC", 6)]
+			)
+
+	@ERPNextTestSuite.change_settings("Stock Settings", {"enable_stock_reservation": 1})
+	@ERPNextTestSuite.change_settings("Selling Settings", {"allow_multiple_items": 1})
+	def test_work_order_does_not_reserve_against_a_closed_bundle_row(self):
+		from erpnext.controllers.item_close import update_closed_status
+		from erpnext.selling.doctype.product_bundle.test_product_bundle import make_product_bundle
+
+		fg_item = make_bundle_fg_items(1, rm_qty=5)[0]
+		bundle_item = make_item(properties={"is_stock_item": 0}).name
+		make_product_bundle(bundle_item, [fg_item])
+		so = make_sales_order(
+			item_list=[
+				{"item_code": bundle_item, "qty": 5, "rate": 100, "warehouse": "_Test Warehouse - _TC"},
+				{"item_code": bundle_item, "qty": 5, "rate": 100, "warehouse": "_Test Warehouse - _TC"},
+			]
+		)
+		update_closed_status("Sales Order", so.name, [so.items[0].name], 1)
+		open_row = next(row.name for row in so.packed_items if row.parent_detail_docname == so.items[1].name)
+
+		wo = make_wo_order_test_record(
+			production_item=fg_item,
+			qty=5,
+			sales_order=so.name,
+			reserve_stock=1,
+			source_warehouse="_Test Warehouse - _TC",
+			wip_warehouse="_Test Warehouse 1 - _TC",
+			fg_warehouse="_Test Warehouse - _TC",
+		)
+		frappe.get_doc(make_stock_entry(wo.name, "Material Transfer for Manufacture", 5)).submit()
+		frappe.get_doc(make_stock_entry(wo.name, "Manufacture", 5)).submit()
+
+		self.assertEqual(get_sales_order_reservations(so.name), [(open_row, "_Test Warehouse - _TC", 5)])
+
+	@ERPNextTestSuite.change_settings("Stock Settings", {"enable_stock_reservation": 1})
+	def test_work_order_for_a_closed_row_still_checks_the_target_warehouse(self):
+		from erpnext.controllers.item_close import update_closed_status
+
+		fg_item = make_bundle_fg_items(1)[0]
+		so = make_sales_order(
+			item_list=[
+				{"item_code": fg_item, "qty": 10, "rate": 100, "warehouse": "_Test Warehouse - _TC"},
+				{"item_code": fg_item, "qty": 10, "rate": 100, "warehouse": "_Test Warehouse 1 - _TC"},
+			]
+		)
+		work_order = make_wo_order_test_record(
+			production_item=fg_item,
+			qty=10,
+			sales_order=so.name,
+			reserve_stock=1,
+			fg_warehouse="_Test Warehouse 2 - _TC",
+			do_not_save=True,
+		)
+		work_order.sales_order_item = so.items[0].name
+		update_closed_status("Sales Order", so.name, [so.items[0].name], 1)
+
+		self.assertRaisesRegex(frappe.ValidationError, "is not allowed for Sales Order", work_order.save)
+
+	@ERPNextTestSuite.change_settings("Stock Settings", {"enable_stock_reservation": 1})
+	def test_work_order_without_a_sales_order_row_checks_only_open_row_warehouses(self):
+		from erpnext.controllers.item_close import update_closed_status
+
+		fg_item = make_bundle_fg_items(1)[0]
+		so = make_sales_order(
+			item_list=[
+				{"item_code": fg_item, "qty": 10, "rate": 100, "warehouse": "_Test Warehouse - _TC"},
+				{"item_code": fg_item, "qty": 10, "rate": 100, "warehouse": "_Test Warehouse 1 - _TC"},
+			]
+		)
+		update_closed_status("Sales Order", so.name, [so.items[0].name], 1)
+		work_order = make_wo_order_test_record(
+			production_item=fg_item,
+			qty=10,
+			sales_order=so.name,
+			reserve_stock=1,
+			fg_warehouse="_Test Warehouse - _TC",
+			do_not_save=True,
+		)
+
+		self.assertRaisesRegex(frappe.ValidationError, "is not allowed for Sales Order", work_order.save)
+
+	@ERPNextTestSuite.change_settings("Stock Settings", {"enable_stock_reservation": 1})
+	def test_work_order_does_not_reserve_for_a_closed_sales_order(self):
+		fg_item = make_bundle_fg_items(1, rm_qty=5)[0]
+		so = make_bundle_sales_order([fg_item], qty=5)
+		wo = make_wo_order_test_record(
+			production_item=fg_item,
+			qty=5,
+			sales_order=so.name,
+			reserve_stock=1,
+			source_warehouse="_Test Warehouse - _TC",
+			wip_warehouse="_Test Warehouse 1 - _TC",
+			fg_warehouse="_Test Warehouse - _TC",
+		)
+		frappe.get_doc(make_stock_entry(wo.name, "Material Transfer for Manufacture", 5)).submit()
+		so.reload()
+		so.update_status("Closed")
+		frappe.get_doc(make_stock_entry(wo.name, "Manufacture", 5)).submit()
+
+		self.assertEqual(get_sales_order_reservations(so.name), [])
+
 	@ERPNextTestSuite.change_settings(
 		"Stock Settings", {"enable_stock_reservation": 1, "allow_negative_stock": 0}
 	)
@@ -5866,6 +7109,399 @@ class TestWorkOrder(ERPNextTestSuite):
 		sco = self.subcontract_work_order(wo, 10)
 		self.assertEqual([row.reserve_warehouse for row in sco.supplied_items], ["Stores - _TC"])
 
+	@ERPNextTestSuite.change_settings("Stock Settings", {"enable_stock_reservation": 1})
+	def test_stock_sent_to_subcontractor_is_not_reserved_again(self):
+		wo = self.send_reserved_cloth_to_subcontractor(10)
+		items = [{**get_unreserved_items(wo)[0], "required_qty": 10}]
+		self.assertRaisesRegex(
+			frappe.ValidationError,
+			"Cannot reserve more than Allowed Qty",
+			make_stock_reservation_entries,
+			wo.as_dict(),
+			items=items,
+			is_transfer=0,
+		)
+
+	@ERPNextTestSuite.change_settings("Stock Settings", {"enable_stock_reservation": 1})
+	def test_stock_sent_to_subcontractor_leaves_the_work_order_row_reservation(self):
+		wo = self.send_reserved_cloth_to_subcontractor(4)
+		self.assertEqual(wo.required_items[0].stock_reserved_qty, 6)
+
+	@ERPNextTestSuite.change_settings("Stock Settings", {"enable_stock_reservation": 1})
+	def test_reservation_partly_sent_to_subcontractor_can_be_updated(self):
+		wo = self.send_reserved_cloth_to_subcontractor(4)
+		frappe.get_doc("Stock Reservation Entry", {"voucher_no": wo.name, "docstatus": 1}).save()
+
+	@ERPNextTestSuite.change_settings("Stock Settings", {"enable_stock_reservation": 1})
+	def test_stock_sent_to_subcontractor_stays_reserved_in_the_status(self):
+		for qty in (4, 10):
+			wo = self.send_reserved_cloth_to_subcontractor(qty)
+			self.assertEqual(wo.get_status(), "Stock Reserved")
+
+	@ERPNextTestSuite.change_settings(
+		"Stock Settings", {"enable_stock_reservation": 1, "allow_partial_reservation": 1}
+	)
+	def test_subcontracting_refreshes_the_saved_work_order_status(self):
+		from erpnext.controllers.subcontracting_controller import make_rm_stock_entry
+
+		cloth = make_item("Test SOI Cloth", {"is_stock_item": 1}).name
+		test_stock_entry.make_stock_entry(item_code=cloth, target="Stores - _TC", qty=6, basic_rate=100)
+		wo = self.make_subcontracted_operation_work_order(skip_transfer=1, reserve_stock=1)
+		sco = self.subcontract_work_order(wo, 4)
+		self.assertEqual(frappe.db.get_value("Work Order", wo.name, "status"), "Stock Reserved")
+
+		send = frappe.new_doc("Stock Entry").update(make_rm_stock_entry(sco.name))
+		send.submit()
+		self.assertEqual(frappe.db.get_value("Work Order", wo.name, "status"), "Stock Partially Reserved")
+
+		send.cancel()
+		self.assertEqual(frappe.db.get_value("Work Order", wo.name, "status"), "Stock Reserved")
+
+		sco.reload()
+		sco.cancel()
+		self.assertEqual(frappe.db.get_value("Work Order", wo.name, "status"), "Stock Partially Reserved")
+
+	def test_subcontracting_po_from_job_card_leaves_out_ordered_qty(self):
+		from erpnext.manufacturing.doctype.job_card.mapper import make_subcontracting_po
+
+		wo = self.make_subcontracted_operation_work_order(skip_transfer=1)
+		self.subcontract_work_order(wo, 4)
+
+		job_card = frappe.db.get_value("Job Card", {"work_order": wo.name})
+		self.assertEqual([(d.qty, d.fg_item_qty) for d in make_subcontracting_po(job_card).items], [(6, 6)])
+
+		self.subcontract_work_order(wo, 6)
+		self.assertRaises(frappe.ValidationError, make_subcontracting_po, job_card)
+
+	def test_subcontracting_po_from_job_card_after_closing_po_short(self):
+		from erpnext.buying.doctype.purchase_order.purchase_order import update_status
+		from erpnext.controllers.subcontracting_controller import make_rm_stock_entry
+		from erpnext.manufacturing.doctype.job_card.mapper import make_subcontracting_po
+		from erpnext.subcontracting.doctype.subcontracting_order.subcontracting_order import (
+			make_subcontracting_receipt,
+		)
+
+		cloth = make_item("Test SOI Cloth", {"is_stock_item": 1}).name
+		test_stock_entry.make_stock_entry(item_code=cloth, target="Stores - _TC", qty=10, basic_rate=100)
+		wo = self.make_subcontracted_operation_work_order(skip_transfer=1)
+		sco = self.subcontract_work_order(wo, 10)
+		frappe.new_doc("Stock Entry").update(make_rm_stock_entry(sco.name)).submit()
+		scr = make_subcontracting_receipt(sco.name)
+		scr.items[0].qty = 4
+		scr.submit()
+
+		job_card = frappe.db.get_value("Job Card", {"work_order": wo.name})
+		self.assertRaises(frappe.ValidationError, make_subcontracting_po, job_card)
+
+		update_status("Closed", sco.purchase_order)
+		self.assertEqual([(d.qty, d.fg_item_qty) for d in make_subcontracting_po(job_card).items], [(6, 6)])
+
+	def test_subcontracting_po_from_job_card_for_rejected_qty(self):
+		from erpnext.controllers.subcontracting_controller import make_rm_stock_entry
+		from erpnext.manufacturing.doctype.job_card.mapper import make_subcontracting_po
+		from erpnext.subcontracting.doctype.subcontracting_order.subcontracting_order import (
+			make_subcontracting_receipt,
+		)
+
+		cloth = make_item("Test SOI Cloth", {"is_stock_item": 1}).name
+		test_stock_entry.make_stock_entry(item_code=cloth, target="Stores - _TC", qty=10, basic_rate=100)
+		wo = self.make_subcontracted_operation_work_order(skip_transfer=1)
+		sco = self.subcontract_work_order(wo, 10)
+		frappe.new_doc("Stock Entry").update(make_rm_stock_entry(sco.name)).submit()
+		scr = make_subcontracting_receipt(sco.name)
+		scr.items[0].qty = 8
+		scr.items[0].rejected_qty = 2
+		scr.items[0].rejected_warehouse = "_Test Warehouse - _TC"
+		scr.submit()
+
+		job_card = frappe.db.get_value("Job Card", {"work_order": wo.name})
+		self.assertEqual([(d.qty, d.fg_item_qty) for d in make_subcontracting_po(job_card).items], [(2, 2)])
+
+	def test_subcontracting_po_from_job_card_after_closing_sco_short(self):
+		from erpnext.controllers.subcontracting_controller import make_rm_stock_entry
+		from erpnext.manufacturing.doctype.job_card.mapper import make_subcontracting_po
+		from erpnext.subcontracting.doctype.subcontracting_order.subcontracting_order import (
+			make_subcontracting_receipt,
+			update_subcontracting_order_status,
+		)
+
+		cloth = make_item("Test SOI Cloth", {"is_stock_item": 1}).name
+		test_stock_entry.make_stock_entry(item_code=cloth, target="Stores - _TC", qty=10, basic_rate=100)
+		wo = self.make_subcontracted_operation_work_order(skip_transfer=1)
+		sco = self.subcontract_work_order(wo, 10)
+		frappe.new_doc("Stock Entry").update(make_rm_stock_entry(sco.name)).submit()
+		scr = make_subcontracting_receipt(sco.name)
+		scr.items[0].qty = 4
+		scr.submit()
+
+		update_subcontracting_order_status(sco.name, "Closed")
+		job_card = frappe.db.get_value("Job Card", {"work_order": wo.name})
+		self.assertEqual([(d.qty, d.fg_item_qty) for d in make_subcontracting_po(job_card).items], [(6, 6)])
+
+	@ERPNextTestSuite.change_settings("Buying Settings", {"allow_multiple_items": 1})
+	def test_subcontracting_po_from_job_card_after_closing_po_row(self):
+		from erpnext.buying.doctype.purchase_order.mapper import make_subcontracting_order
+		from erpnext.controllers.item_close import update_closed_status
+		from erpnext.controllers.subcontracting_controller import make_rm_stock_entry
+		from erpnext.manufacturing.doctype.job_card.mapper import make_subcontracting_po
+		from erpnext.stock.doctype.warehouse.test_warehouse import create_warehouse
+		from erpnext.subcontracting.doctype.subcontracting_order.subcontracting_order import (
+			make_subcontracting_receipt,
+		)
+
+		cloth = make_item("Test SOI Cloth", {"is_stock_item": 1}).name
+		test_stock_entry.make_stock_entry(item_code=cloth, target="Stores - _TC", qty=10, basic_rate=100)
+		wo = self.make_subcontracted_operation_work_order(skip_transfer=1)
+		job_card = frappe.db.get_value("Job Card", {"work_order": wo.name})
+
+		supplier_warehouse = create_warehouse("Test SOI Supplier WH", company="_Test Company")
+		po = frappe.get_doc(make_subcontracting_po(job_card))
+		po.supplier = "_Test Supplier"
+		po.supplier_warehouse = supplier_warehouse
+		po.schedule_date = nowdate()
+		po.items[0].schedule_date = nowdate()
+		po.items[0].qty = po.items[0].fg_item_qty = 4
+		po.append("items", {**po.items[0].as_dict(no_default_fields=True), "qty": 6, "fg_item_qty": 6})
+		po.insert()
+		po.submit()
+
+		# the row closed with nothing received counts for nothing; the open row counts its rest once
+		update_closed_status("Purchase Order", po.name, [po.items[0].name], 1)
+		sco = make_subcontracting_order(po.name)
+		sco.supplier_warehouse = supplier_warehouse
+		sco.insert()
+		sco.submit()
+		frappe.new_doc("Stock Entry").update(make_rm_stock_entry(sco.name)).submit()
+		scr = make_subcontracting_receipt(sco.name)
+		scr.items[0].qty = 2
+		scr.submit()
+
+		self.assertEqual([(d.qty, d.fg_item_qty) for d in make_subcontracting_po(job_card).items], [(4, 4)])
+
+	def send_reserved_cloth_to_subcontractor(self, qty):
+		"""A skip-transfer Work Order that reserved its cloth and sent qty of it to a subcontractor."""
+		from erpnext.controllers.subcontracting_controller import make_rm_stock_entry
+
+		cloth = make_item("Test SOI Cloth", {"is_stock_item": 1}).name
+		test_stock_entry.make_stock_entry(item_code=cloth, target="Stores - _TC", qty=20, basic_rate=100)
+		wo = self.make_subcontracted_operation_work_order(skip_transfer=1, reserve_stock=1)
+		sco = self.subcontract_work_order(wo, qty)
+		frappe.new_doc("Stock Entry").update(make_rm_stock_entry(sco.name)).submit()
+		wo.reload()
+		return wo
+
+	@ERPNextTestSuite.change_settings(
+		"Manufacturing Settings", {"add_corrective_operation_cost_in_finished_good_valuation": 1}
+	)
+	def test_subcontracted_final_operation_books_work_order_costs(self):
+		sco = self.make_subcontracted_work_order_with_costs()
+
+		first = self.make_receipt_of_subcontracted_work_order(sco, 4)
+		second = self.make_receipt_of_subcontracted_work_order(sco, 6)
+
+		for scr, additional, corrective in ((first, 40, 20), (second, 60, 30)):
+			self.assertEqual(self.get_additional_cost(scr, "Additional Operating Cost"), additional)
+			self.assertEqual(self.get_additional_cost(scr, "Corrective Operation Cost"), corrective)
+			self.assertEqual({row.item_row for row in scr.additional_costs}, {scr.items[0].name})
+		self.assertEqual(flt(first.items[0].additional_cost_per_qty), 15)
+
+	def test_work_order_cost_shares_add_up_to_the_cost(self):
+		from erpnext.manufacturing.doctype.bom.services.operations_cost import _split_per_unit_cost
+
+		shares = _split_per_unit_cost(50 / 3, [1, 1, 1], 2)
+		self.assertEqual(shares, [16.67, 16.66, 16.67])
+		self.assertEqual(flt(sum(shares), 2), 50)
+
+	@ERPNextTestSuite.change_settings(
+		"Manufacturing Settings", {"add_corrective_operation_cost_in_finished_good_valuation": 1}
+	)
+	def test_returned_corrective_operation_cost_is_booked_again(self):
+		from erpnext.controllers.sales_and_purchase_return import make_return_doc
+
+		sco = self.make_subcontracted_work_order_with_costs()
+		scr = self.make_receipt_of_subcontracted_work_order(sco, 4)
+
+		scr_return = make_return_doc("Subcontracting Receipt", scr.name)
+		scr_return.items[0].qty = -2
+		scr_return.submit()
+		self.assertEqual(self.get_additional_cost(scr_return, "Corrective Operation Cost"), -10)
+
+		rest = self.make_receipt_of_subcontracted_work_order(sco, 8)
+		self.assertEqual(self.get_additional_cost(rest, "Corrective Operation Cost"), 40)
+
+	@ERPNextTestSuite.change_settings(
+		"Manufacturing Settings", {"add_corrective_operation_cost_in_finished_good_valuation": 0}
+	)
+	def test_work_order_costs_are_replaced_on_save(self):
+		from erpnext.subcontracting.doctype.subcontracting_order.subcontracting_order import (
+			make_subcontracting_receipt,
+		)
+
+		sco = self.make_subcontracted_work_order_with_costs()
+		scr = make_subcontracting_receipt(sco.name)
+		scr.items[0].qty = 4
+		scr.append(
+			"additional_costs",
+			{
+				"expense_account": "Expenses Included In Valuation - _TC",
+				"description": "Freight",
+				"amount": 10,
+			},
+		)
+		scr.save()
+		scr.save()
+
+		self.assertEqual(
+			[(row.description, row.amount) for row in scr.additional_costs],
+			[("Freight", 10), ("Additional Operating Cost", 40)],
+		)
+
+	@ERPNextTestSuite.change_settings(
+		"Manufacturing Settings", {"add_corrective_operation_cost_in_finished_good_valuation": 0}
+	)
+	def test_work_order_cost_keeps_the_account_picked(self):
+		from erpnext.subcontracting.doctype.subcontracting_order.subcontracting_order import (
+			make_subcontracting_receipt,
+		)
+
+		sco = self.make_subcontracted_work_order_with_costs()
+		scr = make_subcontracting_receipt(sco.name)
+		scr.items[0].qty = 4
+		scr.save()
+
+		scr.additional_costs[0].expense_account = "Expenses Included In Valuation - _TC"
+		scr.save()
+		self.assertEqual(scr.additional_costs[0].expense_account, "Expenses Included In Valuation - _TC")
+
+	def test_work_order_cost_rows_keep_their_accounts_on_first_save(self):
+		from erpnext.subcontracting.doctype.subcontracting_order.subcontracting_order import (
+			make_subcontracting_receipt,
+		)
+
+		sco = self.make_subcontracted_work_order_with_costs()
+		scr = make_subcontracting_receipt(sco.name)
+		scr.items[0].qty = 2
+		scr.append("items", scr.items[0].as_dict(no_default_fields=True))
+		# rows of an unsaved form carry temporary names
+		for item in scr.items:
+			item.name = f"new-subcontracting-receipt-item-{item.idx}"
+		scr.set_missing_values()
+
+		picked_account = "Expenses Included In Valuation - _TC"
+		cost_rows = [row for row in scr.additional_costs if row.work_order and not row.has_corrective_cost]
+		default_account = cost_rows[0].expense_account
+		cost_rows[1].expense_account = picked_account
+		scr.insert()
+
+		accounts = [
+			row.expense_account
+			for row in scr.additional_costs
+			if row.work_order and not row.has_corrective_cost
+		]
+		self.assertEqual(accounts, [default_account, picked_account])
+
+	@ERPNextTestSuite.change_settings(
+		"Manufacturing Settings", {"add_corrective_operation_cost_in_finished_good_valuation": 0}
+	)
+	def test_work_order_costs_leave_the_order_costs_to_later_receipts(self):
+		from erpnext.controllers.sales_and_purchase_return import make_return_doc
+
+		freight = {
+			"expense_account": "Expenses Included In Valuation - _TC",
+			"description": "Freight",
+			"amount": 100,
+		}
+		sco = self.make_subcontracted_work_order_with_costs(additional_costs=[freight])
+
+		first = self.make_receipt_of_subcontracted_work_order(sco, 4)
+		scr_return = make_return_doc("Subcontracting Receipt", first.name)
+		scr_return.items[0].qty = -2
+		scr_return.submit()
+		rest = self.make_receipt_of_subcontracted_work_order(sco, 8)
+
+		self.assertEqual(self.get_additional_cost(rest, "Freight"), 80)
+
+	@ERPNextTestSuite.change_settings(
+		"Manufacturing Settings", {"add_corrective_operation_cost_in_finished_good_valuation": 0}
+	)
+	def test_work_order_costs_of_unlinked_receipt_leave_the_order_costs_to_later_receipts(self):
+		from erpnext.subcontracting.doctype.subcontracting_order.subcontracting_order import (
+			get_mapped_subcontracting_receipt,
+		)
+
+		freight = {
+			"expense_account": "Expenses Included In Valuation - _TC",
+			"description": "Freight",
+			"amount": 100,
+		}
+		sco = self.make_subcontracted_work_order_with_costs(additional_costs=[freight])
+
+		first = get_mapped_subcontracting_receipt(sco.name, items=[{"name": sco.items[0].name, "qty": 4}])
+		first.set("additional_costs", [])
+		first.submit()
+		self.assertEqual(self.get_additional_cost(first, "Additional Operating Cost"), 40)
+		rest = self.make_receipt_of_subcontracted_work_order(sco, 6)
+
+		self.assertEqual(self.get_additional_cost(rest, "Freight"), 100)
+
+	@ERPNextTestSuite.change_settings(
+		"Manufacturing Settings", {"add_corrective_operation_cost_in_finished_good_valuation": 1}
+	)
+	def test_work_order_costs_are_booked_on_process_loss_qty_too(self):
+		sco = self.make_subcontracted_work_order_with_costs()
+
+		receipts = [
+			self.make_receipt_of_subcontracted_work_order(sco, 5, process_loss_qty=1) for _ in range(2)
+		]
+
+		for description, cost in (("Additional Operating Cost", 100), ("Corrective Operation Cost", 50)):
+			self.assertEqual(sum(self.get_additional_cost(scr, description) for scr in receipts), cost)
+
+	@ERPNextTestSuite.change_settings(
+		"Manufacturing Settings", {"add_corrective_operation_cost_in_finished_good_valuation": 1}
+	)
+	def test_rejected_return_leaves_the_corrective_cost_to_later_receipts(self):
+		from erpnext.controllers.sales_and_purchase_return import make_return_doc
+		from erpnext.stock.doctype.warehouse.test_warehouse import create_warehouse
+		from erpnext.subcontracting.doctype.subcontracting_order.subcontracting_order import (
+			get_mapped_subcontracting_receipt,
+		)
+
+		sco = self.make_subcontracted_work_order_with_costs()
+		first = get_mapped_subcontracting_receipt(sco.name, items=[{"name": sco.items[0].name, "qty": 5}])
+		first.items[0].qty = 4
+		first.items[0].rejected_qty = 1
+		first.items[0].rejected_warehouse = create_warehouse("Test SOI Rejected WH", company="_Test Company")
+		first.submit()
+		make_return_doc("Subcontracting Receipt", first.name, return_against_rejected_qty=True).submit()
+		rest = self.make_receipt_of_subcontracted_work_order(sco, 6)
+
+		self.assertEqual(self.get_additional_cost(rest, "Corrective Operation Cost"), 30)
+
+	def make_subcontracted_work_order_with_costs(self, additional_costs=()):
+		"""Subcontracting Order for all of a Work Order with 100 additional and 50 corrective operation cost."""
+		from erpnext.controllers.subcontracting_controller import make_rm_stock_entry
+
+		wo = self.make_subcontracted_operation_work_order(skip_transfer=1)
+		wo.db_set({"additional_operating_cost": 100, "corrective_operation_cost": 50})
+		test_stock_entry.make_stock_entry(
+			item_code=wo.required_items[0].item_code, target="Stores - _TC", qty=10, basic_rate=100
+		)
+		sco = self.subcontract_work_order(wo, 10, additional_costs=additional_costs)
+		frappe.get_doc(make_rm_stock_entry(sco.name)).submit()
+		return sco
+
+	def make_receipt_of_subcontracted_work_order(self, sco, qty, process_loss_qty=0):
+		from erpnext.subcontracting.doctype.subcontracting_order.subcontracting_order import (
+			get_mapped_subcontracting_receipt,
+		)
+
+		scr = get_mapped_subcontracting_receipt(sco.name, items=[{"name": sco.items[0].name, "qty": qty}])
+		scr.items[0].qty = qty - process_loss_qty
+		scr.items[0].process_loss_qty = process_loss_qty
+		scr.submit()
+		return scr
+
 	def make_subcontracted_operation_work_order(self, **kwargs):
 		"""A Work Order for 10 shirts whose only operation, a subcontracted dyeing, uses 10 cloth."""
 		company = "_Test Company"
@@ -5935,7 +7571,7 @@ class TestWorkOrder(ERPNextTestSuite):
 			**kwargs,
 		)
 
-	def subcontract_work_order(self, wo, qty, reserve_warehouse=None):
+	def subcontract_work_order(self, wo, qty, reserve_warehouse=None, additional_costs=()):
 		"""Submit a Subcontracting Order for qty of the Work Order's subcontracted Job Card."""
 		from erpnext.buying.doctype.purchase_order.mapper import make_subcontracting_order
 		from erpnext.manufacturing.doctype.job_card.mapper import make_subcontracting_po
@@ -5955,9 +7591,114 @@ class TestWorkOrder(ERPNextTestSuite):
 		sco = make_subcontracting_order(po.name)
 		sco.supplier_warehouse = supplier_warehouse
 		sco.set_reserve_warehouse = reserve_warehouse
+		for row in additional_costs:
+			sco.append("additional_costs", row)
 		sco.insert()
 		sco.submit()
 		return sco
+
+	def test_subcontracted_final_operation_without_bom_supplies_only_its_own_materials(self):
+		from erpnext.buying.doctype.purchase_order.mapper import make_subcontracting_order
+		from erpnext.manufacturing.doctype.job_card.mapper import make_subcontracting_po
+
+		company = "_Test Company"
+		cloth = make_item("Test SFO Cloth", {"is_stock_item": 1}).name
+		cut_cloth = make_item("Test SFO Cut Cloth", {"is_stock_item": 1}).name
+		shirt = make_item("Test SFO Shirt", {"is_stock_item": 1, "is_sub_contracted_item": 1}).name
+		service_item = make_item("Test SFO Stitching Service", {"is_stock_item": 0}).name
+
+		cut_cloth_bom = frappe.new_doc("BOM")
+		cut_cloth_bom.company = company
+		cut_cloth_bom.item = cut_cloth
+		cut_cloth_bom.quantity = 1
+		cut_cloth_bom.append("items", {"item_code": cloth, "qty": 1})
+		cut_cloth_bom.insert()
+		cut_cloth_bom.submit()
+
+		if not frappe.db.exists("Workstation", "Test SFO Workstation"):
+			make_workstation(workstation="Test SFO Workstation", production_capacity=1)
+		for operation in ("Test SFO Cutting", "Test SFO Stitching"):
+			if not frappe.db.exists("Operation", operation):
+				make_operation(operation=operation, workstation="Test SFO Workstation")
+
+		# The final operation has no BOM of its own, so its Job Card uses this one.
+		bom = frappe.new_doc("BOM")
+		bom.company = company
+		bom.item = shirt
+		bom.quantity = 1
+		bom.with_operations = 1
+		bom.track_semi_finished_goods = 1
+		bom.append(
+			"operations",
+			{
+				"operation": "Test SFO Cutting",
+				"workstation": "Test SFO Workstation",
+				"finished_good": cut_cloth,
+				"finished_good_qty": 1,
+				"bom_no": cut_cloth_bom.name,
+				"time_in_mins": 60,
+				"sequence_id": 1,
+			},
+		)
+		bom.append(
+			"operations",
+			{
+				"operation": "Test SFO Stitching",
+				"workstation": "Test SFO Workstation",
+				"finished_good": shirt,
+				"finished_good_qty": 1,
+				"is_final_finished_good": 1,
+				"is_subcontracted": 1,
+				"time_in_mins": 60,
+				"sequence_id": 2,
+			},
+		)
+		bom.append("items", {"item_code": cloth, "qty": 1, "operation_row_id": 1})
+		bom.append("items", {"item_code": cut_cloth, "qty": 1, "operation_row_id": 2})
+		bom.insert()
+		bom.submit()
+
+		if not frappe.db.exists("Subcontracting BOM", {"finished_good": shirt}):
+			frappe.get_doc(
+				{
+					"doctype": "Subcontracting BOM",
+					"finished_good": shirt,
+					"finished_good_qty": 1,
+					"service_item": service_item,
+					"service_item_qty": 1,
+					"finished_good_bom": bom.name,
+					"is_active": 1,
+				}
+			).insert()
+
+		wo = make_wo_order_test_record(
+			production_item=shirt,
+			qty=10,
+			bom_no=bom.name,
+			skip_transfer=1,
+			source_warehouse="Stores - _TC",
+			wip_warehouse="Stores - _TC",
+			fg_warehouse="Stores - _TC",
+		)
+		job_card = frappe.db.get_value("Job Card", {"work_order": wo.name, "operation": "Test SFO Stitching"})
+
+		supplier_warehouse = create_warehouse("Test SFO Supplier WH", company=company)
+		po = frappe.get_doc(make_subcontracting_po(job_card))
+		po.supplier = "_Test Supplier"
+		po.supplier_warehouse = supplier_warehouse
+		po.schedule_date = nowdate()
+		for item in po.items:
+			item.schedule_date = nowdate()
+		po.insert()
+		po.submit()
+
+		sco = make_subcontracting_order(po.name)
+		sco.supplier_warehouse = supplier_warehouse
+		sco.insert()
+
+		# The cloth belongs to the Cutting operation, which the Work Order does itself.
+		supplied = {row.rm_item_code: row.required_qty for row in sco.supplied_items}
+		self.assertEqual(supplied, {cut_cloth: 10})
 
 	def test_rework_keeps_the_reworked_item_reserved(self):
 		warehouse = "Stores - _TC"
@@ -6004,6 +7745,200 @@ class TestWorkOrder(ERPNextTestSuite):
 
 		# The item to rework comes from the warehouse, though the operation makes it again.
 		self.assertEqual(get_reserved_qty_for_production(item, warehouse), 10)
+
+	@ERPNextTestSuite.change_settings("Stock Settings", {"enable_stock_reservation": 1})
+	def test_work_order_reserves_available_stock_when_its_plan_holds_none(self):
+		source_warehouse = "Stores - _TC"
+		fg_item = make_item("Test Plan Without Reservation FG", {"is_stock_item": 1}).name
+		rm_item = make_item("Test Plan Without Reservation RM", {"is_stock_item": 1}).name
+		make_bom(item=fg_item, raw_materials=[rm_item], source_warehouse=source_warehouse, rm_qty=2)
+
+		plan = create_production_plan(
+			item_code=fg_item,
+			planned_qty=5,
+			ignore_existing_ordered_qty=1,
+			for_warehouse=source_warehouse,
+			reserve_stock=1,
+		)
+		test_stock_entry.make_stock_entry(item_code=rm_item, target=source_warehouse, qty=10, basic_rate=10)
+
+		plan.make_work_order()
+		wo = frappe.get_doc("Work Order", {"production_plan": plan.name})
+		wo.wip_warehouse = "_Test Warehouse - _TC"
+		wo.fg_warehouse = "_Test Warehouse 1 - _TC"
+		wo.submit()
+
+		self.assertEqual(get_bin(rm_item, source_warehouse).reserved_stock, 10)
+		self.assertEqual(frappe.db.get_value("Work Order", wo.name, "status"), "Stock Reserved")
+
+	@ERPNextTestSuite.change_settings("Stock Settings", {"enable_stock_reservation": 1})
+	def test_alternative_item_transfer_uses_the_work_order_reservation(self):
+		source_warehouse = "Stores - _TC"
+		fg_item = make_item("Test Alternative Reservation FG", {"is_stock_item": 1}).name
+		rm_item = make_item(
+			"Test Alternative Reservation RM", {"is_stock_item": 1, "allow_alternative_item": 1}
+		)
+		alternative_item = make_item(
+			"Test Alternative Reservation RM Alternate", {"is_stock_item": 1, "allow_alternative_item": 1}
+		)
+		for item in (rm_item.name, alternative_item.name):
+			test_stock_entry.make_stock_entry(item_code=item, target=source_warehouse, qty=10, basic_rate=10)
+
+		frappe.get_doc(
+			{
+				"doctype": "Item Alternative",
+				"item_code": rm_item.name,
+				"alternative_item_code": alternative_item.name,
+				"two_way": 1,
+			}
+		).insert()
+		make_bom(item=fg_item, raw_materials=[rm_item.name], source_warehouse=source_warehouse)
+
+		wo = make_wo_order_test_record(
+			item=fg_item, qty=5, reserve_stock=1, source_warehouse=source_warehouse, allow_alternative_item=1
+		)
+		transfer = frappe.get_doc(make_stock_entry(wo.name, "Material Transfer for Manufacture", 5))
+		transfer.items[0].item_code = alternative_item.name
+		transfer.items[0].original_item = rm_item.name
+		transfer.submit()
+		self.assertEqual(get_bin(rm_item.name, source_warehouse).reserved_stock, 0)
+		self.assertEqual(get_bin(alternative_item.name, wo.wip_warehouse).reserved_stock, 5)
+
+		frappe.get_doc(make_stock_entry(wo.name, "Manufacture", 5)).submit()
+		self.assertEqual(frappe.db.get_value("Work Order", wo.name, "status"), "Completed")
+		self.assertEqual(get_bin(alternative_item.name, wo.wip_warehouse).reserved_stock, 0)
+
+	@ERPNextTestSuite.change_settings("Stock Settings", {"enable_stock_reservation": 1})
+	@ERPNextTestSuite.change_settings("Selling Settings", {"allow_multiple_items": 1})
+	def test_finished_good_is_reserved_for_the_sales_order_row_of_the_work_order(self):
+		source_warehouse = "Stores - _TC"
+		fg_warehouse = "_Test Warehouse 1 - _TC"
+		fg_item = make_item("Test Sales Order Row Reservation FG", {"is_stock_item": 1}).name
+		rm_item = make_item("Test Sales Order Row Reservation RM", {"is_stock_item": 1}).name
+		test_stock_entry.make_stock_entry(item_code=rm_item, target=source_warehouse, qty=10, basic_rate=10)
+		make_bom(item=fg_item, raw_materials=[rm_item], source_warehouse=source_warehouse)
+
+		sales_order = make_sales_order(item_code=fg_item, qty=2, warehouse=fg_warehouse, do_not_submit=True)
+		sales_order.append(
+			"items",
+			{
+				"item_code": fg_item,
+				"qty": 3,
+				"rate": 100,
+				"warehouse": fg_warehouse,
+				"delivery_date": sales_order.delivery_date,
+			},
+		)
+		sales_order.submit()
+
+		wo = make_wo_order_test_record(
+			item=fg_item,
+			qty=3,
+			reserve_stock=1,
+			source_warehouse=source_warehouse,
+			sales_order=sales_order.name,
+			do_not_save=True,
+		)
+		wo.sales_order_item = sales_order.items[1].name
+		wo.submit()
+		frappe.get_doc(make_stock_entry(wo.name, "Material Transfer for Manufacture", 3)).submit()
+		frappe.get_doc(make_stock_entry(wo.name, "Manufacture", 3)).submit()
+
+		reserved_qty = frappe.get_all(
+			"Sales Order Item", filters={"parent": sales_order.name}, fields=["idx", "stock_reserved_qty"]
+		)
+		self.assertEqual({row.idx: row.stock_reserved_qty for row in reserved_qty}, {1: 0, 2: 3})
+
+	@ERPNextTestSuite.change_settings("Stock Settings", {"enable_stock_reservation": 1})
+	def test_finished_good_is_reserved_for_a_partly_delivered_sales_order_row(self):
+		from erpnext.selling.doctype.sales_order.mapper import make_delivery_note
+
+		source_warehouse = "Stores - _TC"
+		fg_warehouse = "_Test Warehouse 1 - _TC"
+		fg_item = make_item(
+			"Test Partly Delivered Reservation FG",
+			{"is_stock_item": 1, "uoms": [{"uom": "Box", "conversion_factor": 12}]},
+		).name
+		rm_item = make_item("Test Partly Delivered Reservation RM", {"is_stock_item": 1}).name
+		test_stock_entry.make_stock_entry(item_code=rm_item, target=source_warehouse, qty=24, basic_rate=10)
+		test_stock_entry.make_stock_entry(item_code=fg_item, target=fg_warehouse, qty=12, basic_rate=10)
+		make_bom(item=fg_item, raw_materials=[rm_item], source_warehouse=source_warehouse)
+
+		sales_order = make_sales_order(item_code=fg_item, qty=2, uom="Box", warehouse=fg_warehouse)
+		delivery_note = make_delivery_note(sales_order.name)
+		delivery_note.items[0].qty = 1
+		delivery_note.submit()
+
+		wo = make_wo_order_test_record(
+			item=fg_item,
+			qty=24,
+			reserve_stock=1,
+			source_warehouse=source_warehouse,
+			sales_order=sales_order.name,
+		)
+		frappe.get_doc(make_stock_entry(wo.name, "Material Transfer for Manufacture", 24)).submit()
+		frappe.get_doc(make_stock_entry(wo.name, "Manufacture", 24)).submit()
+
+		# 2 Box ordered and 1 Box delivered leaves 12 units to reserve
+		self.assertEqual(
+			frappe.db.get_value("Sales Order Item", sales_order.items[0].name, "stock_reserved_qty"), 12
+		)
+
+	@ERPNextTestSuite.change_settings("Stock Settings", {"enable_stock_reservation": 1})
+	@ERPNextTestSuite.change_settings("Selling Settings", {"allow_multiple_items": 1})
+	def test_finished_good_is_split_over_partly_delivered_sales_order_rows(self):
+		from erpnext.selling.doctype.sales_order.mapper import make_delivery_note
+
+		source_warehouse = "Stores - _TC"
+		fg_warehouse = "_Test Warehouse 1 - _TC"
+		fg_item = make_item(
+			"Test Split Reservation FG",
+			{"is_stock_item": 1, "has_serial_no": 1, "serial_no_series": "TSRFG-.#####"},
+		).name
+		rm_item = make_item("Test Split Reservation RM", {"is_stock_item": 1}).name
+		test_stock_entry.make_stock_entry(item_code=rm_item, target=source_warehouse, qty=4, basic_rate=10)
+		test_stock_entry.make_stock_entry(item_code=fg_item, target=fg_warehouse, qty=6, basic_rate=10)
+		make_bom(item=fg_item, raw_materials=[rm_item], source_warehouse=source_warehouse)
+
+		sales_order = make_sales_order(item_code=fg_item, qty=5, warehouse=fg_warehouse, do_not_submit=True)
+		sales_order.append(
+			"items",
+			{
+				"item_code": fg_item,
+				"qty": 5,
+				"rate": 100,
+				"warehouse": fg_warehouse,
+				"delivery_date": sales_order.delivery_date,
+			},
+		)
+		sales_order.submit()
+		delivery_note = make_delivery_note(sales_order.name)
+		for row in delivery_note.items:
+			row.qty = 3
+		delivery_note.submit()
+
+		wo = make_wo_order_test_record(
+			item=fg_item,
+			qty=4,
+			reserve_stock=1,
+			source_warehouse=source_warehouse,
+			sales_order=sales_order.name,
+		)
+		frappe.get_doc(make_stock_entry(wo.name, "Material Transfer for Manufacture", 4)).submit()
+		frappe.get_doc(make_stock_entry(wo.name, "Manufacture", 4)).submit()
+
+		# each row has 2 left to deliver, so the 4 made are split and no serial no is reserved twice
+		reserved_qty = frappe.get_all(
+			"Sales Order Item", filters={"parent": sales_order.name}, fields=["idx", "stock_reserved_qty"]
+		)
+		self.assertEqual({row.idx: row.stock_reserved_qty for row in reserved_qty}, {1: 2, 2: 2})
+		sre_names = frappe.get_all(
+			"Stock Reservation Entry", filters={"voucher_no": sales_order.name, "docstatus": 1}, pluck="name"
+		)
+		serial_nos = frappe.get_all(
+			"Serial and Batch Entry", filters={"parent": ("in", sre_names)}, pluck="serial_no"
+		)
+		self.assertEqual(len(set(serial_nos)), 4)
 
 	@ERPNextTestSuite.change_settings("Stock Settings", {"enable_stock_reservation": 1})
 	def test_stock_reservation_for_batched_raw_material(self):
@@ -6206,6 +8141,74 @@ class TestWorkOrder(ERPNextTestSuite):
 			[(reservation.sb_entries[0].batch_no, 4), (None, 6)],
 		)
 		transfer.submit()
+
+	@ERPNextTestSuite.change_settings(
+		"Manufacturing Settings", {"material_consumption": 1, "backflush_raw_materials_based_on": "BOM"}
+	)
+	def test_material_consumption_proposes_pending_qty(self):
+		consumption = "Material Consumption for Manufacture"
+		work_order = make_transferred_consumption_work_order()
+		frappe.get_doc(make_stock_entry(work_order.name, consumption, 4)).submit()
+
+		proposal = frappe.get_doc(make_stock_entry(work_order.name, consumption))
+		self.assertEqual(proposal.fg_completed_qty, 6)
+		self.assertEqual([row.qty for row in proposal.items], [12])
+
+	@ERPNextTestSuite.change_settings(
+		"Manufacturing Settings", {"material_consumption": 1, "backflush_raw_materials_based_on": "BOM"}
+	)
+	def test_material_consumption_after_manufacture_proposes_unconsumed_qty(self):
+		consumption = "Material Consumption for Manufacture"
+		work_order = make_transferred_consumption_work_order()
+		frappe.get_doc(make_stock_entry(work_order.name, "Manufacture", 4)).submit()
+		frappe.get_doc(make_stock_entry(work_order.name, consumption, 4)).submit()
+
+		proposal = frappe.get_doc(make_stock_entry(work_order.name, consumption))
+		self.assertEqual(proposal.fg_completed_qty, 2)
+		self.assertEqual([row.qty for row in proposal.items], [4])
+
+	@ERPNextTestSuite.change_settings(
+		"Manufacturing Settings", {"material_consumption": 1, "backflush_raw_materials_based_on": "BOM"}
+	)
+	def test_material_consumption_proposal_after_process_loss(self):
+		"""The Manufacture also takes the unconsumed 5 Kg, so 5 Kg is left for 2.5 FG."""
+		consumption = "Material Consumption for Manufacture"
+		work_order = make_transferred_consumption_work_order(process_loss_percentage=10)
+		frappe.get_doc(make_stock_entry(work_order.name, consumption, 5)).submit()
+		frappe.get_doc(make_stock_entry(work_order.name, "Manufacture", 5)).submit()
+
+		proposal = frappe.get_doc(make_stock_entry(work_order.name, consumption))
+		self.assertEqual(proposal.fg_completed_qty, 2.5)
+		self.assertEqual([row.qty for row in proposal.items], [5])
+
+	@ERPNextTestSuite.change_settings(
+		"Manufacturing Settings", {"material_consumption": 1, "backflush_raw_materials_based_on": "BOM"}
+	)
+	def test_material_consumption_proposal_rounds_down(self):
+		"""20 Kg left at 3 Kg per FG proposes 6.66 FG (19.98 Kg), not 6.67 (20.01 Kg)."""
+		work_order = make_transferred_consumption_work_order(rm_qty=3, transferred_rm_qty=20)
+
+		proposal = frappe.get_doc(make_stock_entry(work_order.name, "Material Consumption for Manufacture"))
+		self.assertEqual(proposal.fg_completed_qty, 6.66)
+		self.assertEqual([row.qty for row in proposal.items], [19.98])
+
+	@ERPNextTestSuite.change_settings(
+		"Manufacturing Settings",
+		{
+			"material_consumption": 1,
+			"backflush_raw_materials_based_on": "Material Transferred for Manufacture",
+		},
+	)
+	def test_transfer_based_consumption_proposal_drains_edited_consumption(self):
+		consumption = "Material Consumption for Manufacture"
+		work_order = make_transferred_consumption_work_order()
+		stock_entry = frappe.get_doc(make_stock_entry(work_order.name, consumption, 4))
+		stock_entry.items[0].qty = 12
+		stock_entry.submit()
+
+		proposal = frappe.get_doc(make_stock_entry(work_order.name, consumption))
+		self.assertEqual(proposal.fg_completed_qty, 6)
+		self.assertEqual([row.qty for row in proposal.items], [8])
 
 	@ERPNextTestSuite.change_settings(
 		"Stock Settings",
@@ -6556,7 +8559,9 @@ class TestWorkOrder(ERPNextTestSuite):
 
 		rm_item = make_item("_Test Workstation Type Cost RM", {"is_stock_item": 1}).name
 		fg_item = make_item("_Test Workstation Type Cost FG", {"is_stock_item": 1}).name
-		bom = make_bom(item=fg_item, raw_materials=[rm_item], with_operations=1, do_not_submit=True)
+		bom = make_bom(
+			item=fg_item, raw_materials=[rm_item], with_operations=1, currency="INR", do_not_submit=True
+		)
 		bom.append(
 			"operations",
 			{"operation": "_Test Costed Operation 1", "workstation": workstation, "time_in_mins": 6},
@@ -6598,6 +8603,55 @@ class TestWorkOrder(ERPNextTestSuite):
 		manufacture = frappe.get_doc(make_stock_entry(work_order.name, "Manufacture", 10))
 		self.assertEqual(sum(row.amount for row in manufacture.additional_costs), 2100)
 
+	def make_work_order_with_fractional_rm_share(self, rm_item, properties, receipts):
+		"""Work Order for 3 of a BOM that needs 5 Nos of `rm_item`, with all 5 transferred."""
+		rm_item = make_item(rm_item, {"is_stock_item": 1, "stock_uom": "Nos", **properties}).name
+		fg_item = make_item("_Test Fraction FG", {"is_stock_item": 1, "stock_uom": "Nos"}).name
+		bom = make_bom(item=fg_item, raw_materials=[rm_item], rm_qty=5, quantity=3)
+		for qty in receipts:
+			test_stock_entry.make_stock_entry(
+				item_code=rm_item, target="_Test Warehouse - _TC", qty=qty, basic_rate=100
+			)
+		work_order = make_wo_order_test_record(
+			production_item=fg_item,
+			bom_no=bom.name,
+			qty=3,
+			source_warehouse="_Test Warehouse - _TC",
+			stock_uom="Nos",
+		)
+		frappe.get_doc(make_stock_entry(work_order.name, "Material Transfer for Manufacture", 3)).submit()
+		return work_order, rm_item
+
+	@ERPNextTestSuite.change_settings(
+		"Manufacturing Settings", {"backflush_raw_materials_based_on": "Material Transferred for Manufacture"}
+	)
+	def test_backflush_takes_serial_nos_for_the_rounded_qty(self):
+		work_order, rm_item = self.make_work_order_with_fractional_rm_share(
+			"_Test Fraction Serial RM", {"has_serial_no": 1, "serial_no_series": "TFSRM-.####"}, [5]
+		)
+
+		manufacture = frappe.get_doc(make_stock_entry(work_order.name, "Manufacture", 1))
+		row = next(row for row in manufacture.items if row.item_code == rm_item)
+		self.assertEqual(row.qty, 2)
+		self.assertEqual(len(get_serial_nos(row.serial_no)), 2)
+		manufacture.submit()
+
+	@ERPNextTestSuite.change_settings(
+		"Manufacturing Settings", {"backflush_raw_materials_based_on": "Material Transferred for Manufacture"}
+	)
+	def test_backflush_splits_batches_for_the_rounded_qty(self):
+		work_order, rm_item = self.make_work_order_with_fractional_rm_share(
+			"_Test Fraction Batch RM",
+			{"has_batch_no": 1, "create_new_batch": 1, "batch_number_series": "TFBRM-.####"},
+			[1, 4],
+		)
+
+		manufacture = frappe.get_doc(make_stock_entry(work_order.name, "Manufacture", 1))
+		rows = [row for row in manufacture.items if row.item_code == rm_item]
+		self.assertEqual(len(rows), 2)
+		self.assertEqual(sum(row.qty for row in rows), 2)
+		manufacture.submit()
+
 	@ERPNextTestSuite.change_settings(
 		"Manufacturing Settings", {"backflush_raw_materials_based_on": "Material Transferred for Manufacture"}
 	)
@@ -6613,6 +8667,42 @@ class TestWorkOrder(ERPNextTestSuite):
 		transfer = frappe.get_doc(make_stock_entry(work_order.name, "Material Transfer for Manufacture", 0))
 		transfer.items[0].qty = 15
 		self.assertRaises(frappe.ValidationError, transfer.save)
+
+	@ERPNextTestSuite.change_settings(
+		"Manufacturing Settings",
+		{"backflush_raw_materials_based_on": "BOM", "validate_components_quantities_per_bom": 1},
+	)
+	def test_bom_component_check_compares_the_stock_qty(self):
+		def make_manufacture(rm_props, fg_uom, bom_qty, wo_qty):
+			rm_item = make_item(properties={"is_stock_item": 1, **rm_props}).name
+			fg_item = make_item(properties={"is_stock_item": 1, "stock_uom": fg_uom}).name
+			bom = make_bom(item=fg_item, raw_materials=[rm_item], quantity=bom_qty)
+			test_stock_entry.make_stock_entry(item_code=rm_item, target="_Test Warehouse - _TC", qty=10)
+			work_order = make_wo_order_test_record(
+				production_item=fg_item,
+				bom_no=bom.name,
+				qty=wo_qty,
+				skip_transfer=1,
+				source_warehouse="_Test Warehouse - _TC",
+				stock_uom=fg_uom,
+			)
+			manufacture = frappe.get_doc(make_stock_entry(work_order.name, "Manufacture", 1))
+			return manufacture, next(row for row in manufacture.items if row.item_code == rm_item)
+
+		manufacture, row = make_manufacture(
+			{"stock_uom": "Kg", "uoms": [{"uom": "Gram", "conversion_factor": 0.001}]}, "Kg", 1, 2
+		)
+		row.update({"uom": "Gram", "conversion_factor": 0.001, "qty": 1000})
+		manufacture.save()
+
+		# a stale conversion factor on a stock UOM row is reset to 1 before the check
+		manufacture, row = make_manufacture({"stock_uom": "Kg"}, "Kg", 1, 2)
+		row.update({"qty": 2, "conversion_factor": 0.5})
+		self.assertRaises(frappe.ValidationError, manufacture.save)
+
+		manufacture, row = make_manufacture({"stock_uom": "Nos"}, "Nos", 2, 4)
+		self.assertEqual(row.qty, 1)
+		manufacture.save()
 
 	@ERPNextTestSuite.change_settings(
 		"Stock Settings",
@@ -6779,6 +8869,26 @@ class TestWorkOrder(ERPNextTestSuite):
 		self.assertEqual(
 			frappe.db.get_value("Work Order Item", items[0]["work_order_item"], "stock_reserved_qty"), 6
 		)
+
+	@ERPNextTestSuite.change_settings("Stock Settings", {"enable_stock_reservation": 1})
+	def test_reservation_counts_qty_transferred_without_reservation(self):
+		rm_item = make_item(properties={"is_stock_item": 1, "valuation_rate": 10}).name
+		fg_item = make_item(properties={"is_stock_item": 1}).name
+		bom = make_review_bom(fg_item, [{"item_code": rm_item, "qty": 1}])
+		test_stock_entry.make_stock_entry(
+			item_code=rm_item, target="_Test Warehouse - _TC", qty=30, basic_rate=10
+		)
+		wo = make_review_work_order(fg_item, bom.name, 10, reserve_stock=0)
+		frappe.get_doc(make_stock_entry(wo.name, "Material Transfer for Manufacture", 4)).submit()
+		items = get_unreserved_items(wo)
+
+		self.assertRaises(
+			frappe.ValidationError, make_stock_reservation_entries, wo.as_dict(), items=items, is_transfer=0
+		)
+
+		make_stock_reservation_entries(wo.as_dict(), items=[{**items[0], "required_qty": 6}], is_transfer=0)
+		wo.reload()
+		self.assertEqual(wo.required_items[0].stock_reserved_qty, 6)
 
 	@ERPNextTestSuite.change_settings(
 		"Stock Settings",
@@ -7841,6 +9951,11 @@ class TestWorkOrder(ERPNextTestSuite):
 		wo.track_semi_finished_goods = 0
 		self.assertRaises(frappe.ValidationError, wo.validate_warehouse)
 
+	def test_source_warehouse_required_for_required_items_on_submit(self):
+		wo = make_wo_order_test_record(do_not_submit=True)
+		wo.required_items[0].source_warehouse = None
+		self.assertRaises(frappe.ValidationError, wo.submit)
+
 	def test_semi_fg_job_card_qty_follows_operation_output_qty(self):
 		warehouse = "Stores - _TC"
 		wo = self.make_car_with_four_wheels_work_order(warehouse)
@@ -8121,6 +10236,30 @@ class TestWorkOrder(ERPNextTestSuite):
 		self.assertRaises(frappe.ValidationError, make_fg_conversion_entry, wo_order.name, alt_item, 0)
 
 	@ERPNextTestSuite.change_settings("Manufacturing Settings", {"allow_alternative_finished_goods": 1})
+	def test_fg_conversion_and_disassembly_share_produced_qty(self):
+		from erpnext.manufacturing.doctype.work_order.mapper import (
+			get_fg_conversion_details,
+			make_fg_conversion_entry,
+		)
+
+		wo_order, alt_item, _ = prepare_data_for_fg_conversion_test()
+		frappe.get_doc(make_stock_entry(wo_order.name, "Disassemble", 6)).submit()
+		self.assertEqual(get_fg_conversion_details(wo_order.name)["available_qty"], 4)
+
+		excess_entry = frappe.get_doc(make_fg_conversion_entry(wo_order.name, alt_item, 5))
+		self.assertRaises(frappe.ValidationError, excess_entry.insert)
+		frappe.get_doc(make_fg_conversion_entry(wo_order.name, alt_item, 4)).submit()
+
+		# FG stock from elsewhere must not let this Work Order disassemble more
+		test_stock_entry.make_stock_entry(
+			item_code=wo_order.production_item, target=wo_order.fg_warehouse, qty=1, basic_rate=100
+		)
+		disassembly = frappe.get_doc(make_stock_entry(wo_order.name, "Disassemble", 1))
+		self.assertRaisesRegex(
+			frappe.ValidationError, "not converted to an alternative item", disassembly.submit
+		)
+
+	@ERPNextTestSuite.change_settings("Manufacturing Settings", {"allow_alternative_finished_goods": 1})
 	def test_last_fraction_of_produced_qty_can_be_converted(self):
 		from erpnext.manufacturing.doctype.work_order.mapper import make_fg_conversion_entry
 
@@ -8364,7 +10503,7 @@ class TestWorkOrder(ERPNextTestSuite):
 			item_code=rm_item, target="_Test Warehouse - _TC", qty=20, basic_rate=100
 		)
 		wo = make_review_work_order(fg_item, bom.name, 10)
-		frappe.get_doc(make_stock_entry(wo.name, "Material Transfer for Manufacture", 4)).submit()
+		frappe.get_doc(make_stock_entry(wo.name, "Material Transfer for Manufacture", 6)).submit()
 		frappe.get_doc(make_stock_entry(wo.name, "Manufacture", 4)).submit()
 		close_work_order(wo.name, "Closed")
 
@@ -8375,6 +10514,7 @@ class TestWorkOrder(ERPNextTestSuite):
 
 		self.assertEqual(frappe.db.get_value("Work Order", wo.name, "produced_qty"), 4)
 
+	@ERPNextTestSuite.change_settings("Manufacturing Settings", {"material_consumption": 1})
 	def test_closed_work_order_refuses_entries_marked_as_return(self):
 		rm_item = make_item(properties={"is_stock_item": 1, "valuation_rate": 100}).name
 		fg_item = make_item(properties={"is_stock_item": 1}).name
@@ -8772,6 +10912,68 @@ class TestWorkOrder(ERPNextTestSuite):
 		)
 
 	@ERPNextTestSuite.change_settings("Manufacturing Settings", {"disable_capacity_planning": 1})
+	def test_multi_level_operation_time_includes_sub_assembly_process_loss(self):
+		rm_item = make_item(properties={"is_stock_item": 1, "valuation_rate": 100}).name
+		sub_assembly = make_item(properties={"is_stock_item": 1}).name
+		fg_item = make_item(properties={"is_stock_item": 1}).name
+		operation, workstation = make_review_operation()
+		sub_assembly_bom = make_review_bom(
+			sub_assembly,
+			[{"item_code": rm_item, "qty": 4}],
+			quantity=4,
+			process_loss_percentage=25,
+			operations=[{"operation": operation, "workstation": workstation, "time_in_mins": 40}],
+		)
+		fg_bom = make_review_bom(
+			fg_item, [{"item_code": sub_assembly, "qty": 1, "bom_no": sub_assembly_bom.name}]
+		)
+
+		# 12 good sub-assemblies need 16 made, i.e. 4 batches of 40 mins
+		wo = make_review_work_order(fg_item, fg_bom.name, 12, submit=False, use_multi_level_bom=1)
+		self.assertEqual(
+			[(row.bom, row.time_in_mins) for row in wo.operations], [(sub_assembly_bom.name, 160)]
+		)
+
+	@ERPNextTestSuite.change_settings("Manufacturing Settings", {"disable_capacity_planning": 1})
+	def test_sub_assembly_batch_job_cards_split_on_sub_assembly_qty(self):
+		rm_item = make_item(properties={"is_stock_item": 1, "valuation_rate": 100}).name
+		fg_item = make_item(properties={"is_stock_item": 1}).name
+		operation, workstation = make_review_operation()
+		frappe.db.set_value("Operation", operation, "create_job_card_based_on_batch_size", 1)
+		batch_operation = [
+			{"operation": operation, "workstation": workstation, "time_in_mins": 40, "batch_size": 8}
+		]
+
+		def get_job_cards(sub_assembly_qty, process_loss_percentage, qty):
+			sub_assembly = make_item(properties={"is_stock_item": 1}).name
+			sub_assembly_bom = make_review_bom(
+				sub_assembly,
+				[{"item_code": rm_item, "qty": 8}],
+				quantity=8,
+				process_loss_percentage=process_loss_percentage,
+				operations=batch_operation,
+			)
+			fg_bom = make_review_bom(
+				fg_item,
+				[{"item_code": sub_assembly, "qty": sub_assembly_qty, "bom_no": sub_assembly_bom.name}],
+			)
+			wo = make_review_work_order(fg_item, fg_bom.name, qty, use_multi_level_bom=1)
+			return frappe.get_all(
+				"Job Card",
+				filters={"work_order": wo.name},
+				fields=["for_quantity", "time_required"],
+				order_by="name",
+			)
+
+		# 8 good sub-assemblies need 16 made: 2 batches of 8, each for 4 finished goods
+		job_cards = get_job_cards(1, 50, 8)
+		self.assertEqual([(d.for_quantity, d.time_required) for d in job_cards], [(4, 40), (4, 40)])
+
+		# a batch of 8 at 3 sub-assemblies per finished good is not whole finished goods: split as before
+		job_cards = get_job_cards(3, 0, 8)
+		self.assertEqual([(d.for_quantity, d.time_required) for d in job_cards], [(8, 120)])
+
+	@ERPNextTestSuite.change_settings("Manufacturing Settings", {"disable_capacity_planning": 1})
 	def test_multi_level_bom_fetches_sub_assembly_operations_without_fg_operations(self):
 		rm_item = make_item(properties={"is_stock_item": 1, "valuation_rate": 100}).name
 		sub_assembly = make_item(properties={"is_stock_item": 1}).name
@@ -8872,6 +11074,106 @@ class TestWorkOrder(ERPNextTestSuite):
 			"Bin", {"item_code": fg_item, "warehouse": "_Test Warehouse 2 - _TC"}, "planned_qty"
 		)
 		self.assertEqual(planned_qty, 5)
+
+	@ERPNextTestSuite.change_settings(
+		"Manufacturing Settings", {"complete_work_order_based_on": "Manufactured Qty"}
+	)
+	def test_work_order_completed_on_manufactured_qty_makes_lost_qty_again(self):
+		wo = make_work_order_with_process_loss()
+		self.assertEqual(wo.complete_work_order_based_on, "Manufactured Qty")
+		self.assertEqual((wo.produced_qty, wo.process_loss_qty, wo.status), (8, 2, "In Process"))
+		self.assertEqual(get_pending_fg_qty(wo, "Material Transfer for Manufacture"), 2)
+
+		transfer = frappe.get_doc(make_stock_entry(wo.name, "Material Transfer for Manufacture", 2))
+		self.assertEqual(transfer.items[0].qty, 2)
+		transfer.submit()
+		wo.reload()
+		self.assertEqual(get_pending_fg_qty(wo, "Manufacture"), 2)
+
+		frappe.get_doc(make_stock_entry(wo.name, "Manufacture", 2)).submit()
+		wo.reload()
+		self.assertEqual((wo.produced_qty, wo.process_loss_qty, wo.status), (10, 2, "Completed"))
+
+	@ERPNextTestSuite.change_settings(
+		"Manufacturing Settings", {"complete_work_order_based_on": "Manufactured Qty"}
+	)
+	def test_material_for_lost_qty_made_again_is_requested_and_reserved(self):
+		from erpnext.manufacturing.doctype.work_order.mapper import create_pick_list
+
+		wo = make_work_order_with_process_loss()
+		rm_item = wo.required_items[0].item_code
+
+		material_request = make_material_request(wo.name)
+		self.assertEqual([(row.item_code, row.qty) for row in material_request.items], [(rm_item, 2)])
+		pick_list = create_pick_list(wo.name, for_qty=2)
+		self.assertEqual([(row.item_code, row.qty) for row in pick_list.locations], [(rm_item, 2)])
+		self.assertEqual(get_reserved_qty_for_production(rm_item, "_Test Warehouse - _TC"), 2)
+
+	@ERPNextTestSuite.change_settings(
+		"Manufacturing Settings", {"complete_work_order_based_on": "Manufactured Qty"}
+	)
+	def test_lost_qty_made_again_rounds_up_whole_number_material(self):
+		"""1 Nos per 3 FG with 1 FG lost: making it again takes a whole Nos, not 0.333."""
+		frappe.db.set_value("UOM", "Nos", "must_be_whole_number", 1)
+		wo = make_work_order_with_process_loss(qty=3, process_loss_qty=1, bom_qty=3, rm_uom="Nos")
+		rm_item = wo.required_items[0].item_code
+
+		self.assertEqual(get_reserved_qty_for_production(rm_item, "_Test Warehouse - _TC"), 1)
+		material_request = make_material_request(wo.name)
+		self.assertEqual([(row.item_code, row.qty) for row in material_request.items], [(rm_item, 1)])
+
+		transfer = frappe.get_doc(make_stock_entry(wo.name, "Material Transfer for Manufacture", 1))
+		transfer.fg_completed_qty = 0
+		transfer.items[0].qty = 1
+		transfer.submit()
+		self.assertEqual(
+			frappe.db.get_value("Work Order Item", wo.required_items[0].name, "transferred_qty"), 2
+		)
+
+	def test_process_loss_completes_work_order_by_default(self):
+		wo = make_work_order_with_process_loss()
+		self.assertEqual(wo.complete_work_order_based_on, "Manufactured Qty + Process Loss Qty")
+		self.assertEqual((wo.produced_qty, wo.process_loss_qty, wo.status), (8, 2, "Completed"))
+		self.assertEqual(get_pending_fg_qty(wo, "Material Transfer for Manufacture"), 0)
+		self.assertEqual(get_pending_fg_qty(wo, "Manufacture"), 0)
+
+	@ERPNextTestSuite.change_settings(
+		"Manufacturing Settings", {"complete_work_order_based_on": "Manufactured Qty"}
+	)
+	def test_work_order_with_operations_completes_with_process_loss(self):
+		rm_item = make_item(properties={"is_stock_item": 1, "valuation_rate": 100}).name
+		fg_item = make_item(properties={"is_stock_item": 1}).name
+		operation, workstation = make_review_operation()
+		bom = make_review_bom(
+			fg_item,
+			[{"item_code": rm_item, "qty": 1}],
+			operations=[{"operation": operation, "workstation": workstation, "time_in_mins": 10}],
+		)
+
+		wo = make_review_work_order(fg_item, bom.name, 10, submit=False)
+
+		self.assertEqual(wo.complete_work_order_based_on, "Manufactured Qty + Process Loss Qty")
+
+	@ERPNextTestSuite.change_settings(
+		"Manufacturing Settings", {"complete_work_order_based_on": "Manufactured Qty"}
+	)
+	def test_planned_qty_keeps_loss_made_again(self):
+		rm_item = make_item(properties={"is_stock_item": 1, "valuation_rate": 100}).name
+		fg_item = make_item(properties={"is_stock_item": 1, "stock_uom": "Kg"}).name
+		bom = make_review_bom(fg_item, [{"item_code": rm_item, "qty": 1}], process_loss_percentage=20)
+		test_stock_entry.make_stock_entry(
+			item_code=rm_item, target="_Test Warehouse - _TC", qty=10, basic_rate=100
+		)
+		wo = make_review_work_order(fg_item, bom.name, 10, skip_transfer=1)
+		frappe.get_doc(make_stock_entry(wo.name, "Manufacture", 5)).submit()
+
+		wo.reload()
+		self.assertEqual((wo.produced_qty, wo.process_loss_qty, wo.status), (4, 1, "In Process"))
+		self.assertEqual(get_pending_fg_qty(wo, "Manufacture"), 6)
+		planned_qty = frappe.db.get_value(
+			"Bin", {"item_code": fg_item, "warehouse": "_Test Warehouse 2 - _TC"}, "planned_qty"
+		)
+		self.assertEqual(planned_qty, 6)
 
 	def test_lead_time_is_saved_from_stock_entries(self):
 		rm_item = make_item(properties={"is_stock_item": 1, "valuation_rate": 100}).name
@@ -9323,6 +11625,54 @@ class TestWorkOrder(ERPNextTestSuite):
 		wo.save()
 		self.assertEqual([(d.rate, d.amount) for d in wo.required_items], [(250, 1250), (40, 80)])
 
+	def test_scrap_warehouse_defaults_from_company(self):
+		frappe.db.set_value(
+			"Company", "_Test Company", "default_scrap_warehouse", "_Test Scrap Warehouse - _TC"
+		)
+		rm_item = make_item(properties={"is_stock_item": 1, "valuation_rate": 100}).name
+		fg_item = make_item(properties={"is_stock_item": 1}).name
+		bom = make_review_bom(fg_item, [{"item_code": rm_item, "qty": 1}])
+
+		wo = make_review_work_order(fg_item, bom.name, 1, submit=False)
+
+		self.assertEqual(wo.scrap_warehouse, "_Test Scrap Warehouse - _TC")
+
+	@ERPNextTestSuite.change_settings(
+		"Manufacturing Settings", {"allow_editing_of_items_and_quantities_in_work_order": 1}
+	)
+	def test_added_required_item_gets_item_details(self):
+		rm_item = make_item(properties={"is_stock_item": 1, "valuation_rate": 100}).name
+		added_item = make_item(
+			properties={"is_stock_item": 1, "valuation_rate": 40, "include_item_in_manufacturing": 1}
+		)
+		fg_item = make_item(properties={"is_stock_item": 1}).name
+		bom = make_review_bom(fg_item, [{"item_code": rm_item, "qty": 1}])
+
+		wo = make_review_work_order(fg_item, bom.name, 5, submit=False)
+		wo.append("required_items", {"item_code": added_item.name, "required_qty": 2})
+		wo.save()
+
+		row = wo.required_items[-1]
+		self.assertEqual((row.item_name, row.include_item_in_manufacturing), (added_item.item_name, 1))
+
+		# as the form adds it, with the check cleared by the user
+		wo.append(
+			"required_items",
+			{"item_code": added_item.name, "item_name": added_item.item_name, "required_qty": 1},
+		)
+		wo.save()
+		self.assertEqual(wo.required_items[-1].include_item_in_manufacturing, 0)
+
+		# item changed through the API, details follow the new item
+		changed_item = make_item(
+			properties={"is_stock_item": 1, "valuation_rate": 30, "include_item_in_manufacturing": 0}
+		)
+		wo.required_items[0].item_code = changed_item.name
+		wo.save()
+
+		row = wo.required_items[0]
+		self.assertEqual((row.item_name, row.include_item_in_manufacturing), (changed_item.item_name, 0))
+
 	@ERPNextTestSuite.change_settings(
 		"Manufacturing Settings", {"allow_editing_of_items_and_quantities_in_work_order": 1}
 	)
@@ -9382,6 +11732,9 @@ class TestWorkOrder(ERPNextTestSuite):
 		wo.required_items[0].item_code = changed_item
 		wo.insert()
 		self.assertEqual((wo.required_items[0].rate, wo.required_items[0].amount), (250, 1250))
+		self.assertEqual(
+			wo.required_items[0].item_name, frappe.db.get_value("Item", changed_item, "item_name")
+		)
 
 	def test_variant_work_order_requires_the_template_row_in_stock_uom(self):
 		from erpnext.manufacturing.doctype.bom.test_bom import make_template_bom_with_box_row
@@ -9919,41 +12272,81 @@ def allow_alternative_item(work_order, item_code, alternative_item_code):
 
 def make_sub_assembly_co_product_entry(sub_bom_qty=1, process_loss_per=0):
 	"""Submit a Manufacture entry for 1 FG made of 1 SA (1 RMA at 100, 20% co-product) and 1 RMB at 900."""
-	rm_a, rm_b, sub_assembly, fg_item, co_product = (
-		make_item(properties={"is_stock_item": 1, "stock_uom": "Nos"}).name for _ in range(5)
+	rm_a, rm_b = make_co_product_raw_materials()
+	sub_assembly, fg_item, co_product = (
+		make_item(properties={"is_stock_item": 1, "stock_uom": "Nos"}).name for _ in range(3)
 	)
+	sub_bom = make_co_product_bom(
+		sub_assembly,
+		[(rm_a, sub_bom_qty, None)],
+		co_product,
+		quantity=sub_bom_qty,
+		co_product_qty=2,
+		process_loss_per=process_loss_per,
+	)
+	bom = make_co_product_bom(fg_item, [(sub_assembly, 1, sub_bom), (rm_b, 1, None)])
+	se_doc = make_multi_level_manufacture_entry(fg_item, bom)
+
+	names = {fg_item: "fg_item", co_product: "co_product"}
+	return {names[d.item_code]: d.amount for d in se_doc.items if d.item_code in names}
+
+
+def make_co_product_raw_materials():
+	"""RMA at 100 and RMB at 900, 5 of each in _Test Warehouse - _TC."""
+	rm_a, rm_b = (make_item(properties={"is_stock_item": 1, "stock_uom": "Nos"}).name for _ in range(2))
 	for item, rate in ((rm_a, 100), (rm_b, 900)):
 		test_stock_entry.make_stock_entry(
 			item_code=item, target="_Test Warehouse - _TC", qty=5, basic_rate=rate
 		)
 
-	sub_bom = frappe.new_doc("BOM")
-	sub_bom.update(
-		{"item": sub_assembly, "quantity": sub_bom_qty, "company": "_Test Company", "currency": "INR"}
-	)
-	sub_bom.append("items", {"item_code": rm_a, "qty": sub_bom_qty})
-	sub_bom.append(
-		"secondary_items",
-		{
-			"item_code": co_product,
-			"secondary_item_type": "Co-Product",
-			"qty": 2,
-			"process_loss_per": process_loss_per,
-			"cost_allocation_per": 20,
-			"valuation_type": "% of Component Cost",
-		},
-	)
-	sub_bom.submit()
+	return rm_a, rm_b
 
+
+def make_co_product_bom(
+	item,
+	components,
+	co_product=None,
+	quantity=1,
+	co_product_qty=1,
+	process_loss_per=0,
+	process_loss_percentage=0,
+):
+	"""Submit a BOM of (item_code, qty, bom_no) components, with a 20% of Component Cost co-product."""
 	bom = frappe.new_doc("BOM")
-	bom.update({"item": fg_item, "quantity": 1, "company": "_Test Company", "currency": "INR"})
-	bom.append("items", {"item_code": sub_assembly, "qty": 1, "bom_no": sub_bom.name})
-	bom.append("items", {"item_code": rm_b, "qty": 1})
-	bom.submit()
+	bom.update(
+		{
+			"item": item,
+			"quantity": quantity,
+			"company": "_Test Company",
+			"currency": "INR",
+			"process_loss_percentage": process_loss_percentage,
+		}
+	)
+	for item_code, qty, bom_no in components:
+		bom.append("items", {"item_code": item_code, "qty": qty, "bom_no": bom_no})
 
+	if co_product:
+		bom.append(
+			"secondary_items",
+			{
+				"item_code": co_product,
+				"secondary_item_type": "Co-Product",
+				"qty": co_product_qty,
+				"process_loss_per": process_loss_per,
+				"cost_allocation_per": 20,
+				"valuation_type": "% of Component Cost",
+			},
+		)
+
+	bom.submit()
+	return bom.name
+
+
+def make_multi_level_manufacture_entry(fg_item, bom_no):
+	"""Submit a Manufacture entry for 1 FG of a multi-level Work Order."""
 	wo_order = make_wo_order_test_record(
 		production_item=fg_item,
-		bom_no=bom.name,
+		bom_no=bom_no,
 		qty=1,
 		use_multi_level_bom=1,
 		skip_transfer=1,
@@ -9962,9 +12355,70 @@ def make_sub_assembly_co_product_entry(sub_bom_qty=1, process_loss_per=0):
 	se_doc = frappe.get_doc(make_stock_entry(wo_order.name, "Manufacture", 1))
 	se_doc.insert()
 	se_doc.submit()
+	return se_doc
 
-	names = {fg_item: "fg_item", co_product: "co_product"}
-	return {names[d.item_code]: d.amount for d in se_doc.items if d.item_code in names}
+
+def make_whole_number_partial_work_order(
+	rm_qty, scrap_item=None, scrap_valuation_type="Valuation Rate", kg_rm_qty=0
+):
+	"""Work Order for 4 Nos of a finished good that needs rm_qty Nos of a whole-number raw material
+	at 100 and kg_rm_qty Kg of another at 1, and makes 1 Nos of scrap_item per finished good, valued at 10 each."""
+	frappe.db.set_value("UOM", "Nos", "must_be_whole_number", 1)
+	rm_item = make_item(properties={"is_stock_item": 1, "stock_uom": "Nos", "valuation_rate": 100}).name
+	fg_item = make_item(properties={"is_stock_item": 1, "stock_uom": "Nos"}).name
+	bom = make_bom(
+		item=fg_item, quantity=4, raw_materials=[rm_item], rm_qty=rm_qty, currency="INR", do_not_save=True
+	)
+	if kg_rm_qty:
+		kg_item = make_item(properties={"is_stock_item": 1, "stock_uom": "Kg", "valuation_rate": 1}).name
+		bom.append(
+			"items", {"item_code": kg_item, "qty": kg_rm_qty, "uom": "Kg", "stock_uom": "Kg", "rate": 1}
+		)
+		test_stock_entry.make_stock_entry(
+			item_code=kg_item, target="Stores - _TC", qty=kg_rm_qty, basic_rate=1
+		)
+	if scrap_item:
+		bom.append(
+			"secondary_items",
+			{
+				"secondary_item_type": "Scrap",
+				"item_code": scrap_item,
+				"qty": 4,
+				"uom": "Nos",
+				"valuation_type": scrap_valuation_type,
+				"cost": 40 if scrap_valuation_type == "Manual" else 0,
+			},
+		)
+	bom.insert()
+	bom.submit()
+	test_stock_entry.make_stock_entry(item_code=rm_item, target="Stores - _TC", qty=4, basic_rate=100)
+	work_order = make_wo_order_test_record(
+		production_item=fg_item, bom_no=bom.name, qty=4, skip_transfer=1, source_warehouse="Stores - _TC"
+	)
+	return work_order, rm_item
+
+
+def submit_manufacture_of_one(work_order):
+	manufacture = frappe.get_doc(make_stock_entry(work_order.name, "Manufacture", 1))
+	manufacture.submit()
+	return manufacture
+
+
+def get_partial_manufacture_scrap_rates(scrap_valuation_type, kg_rm_qty=0):
+	"""(finished good, scrap) valuation rates of four Manufactures of 1 against a Work Order that needs 1 Nos."""
+	scrap_item = make_item(properties={"is_stock_item": 1, "stock_uom": "Nos", "valuation_rate": 10}).name
+	work_order, _rm_item = make_whole_number_partial_work_order(
+		rm_qty=1, scrap_item=scrap_item, scrap_valuation_type=scrap_valuation_type, kg_rm_qty=kg_rm_qty
+	)
+
+	rates = []
+	for _ in range(4):
+		manufacture = submit_manufacture_of_one(work_order)
+		fg_row = next(row for row in manufacture.items if row.is_finished_item)
+		scrap_row = next(row for row in manufacture.items if row.item_code == scrap_item)
+		rates.append((fg_row.valuation_rate, scrap_row.valuation_rate))
+
+	return rates
 
 
 def make_whole_number_work_order(name, rm_properties=None, rm_row_uom=None):
@@ -10018,6 +12472,25 @@ def make_batch_finished_good_work_order(fg_properties=None, process_loss_percent
 	)
 
 
+def make_mixed_transfer_work_order():
+	"""Work Order for 10 with 4 transferred directly and 6 through a Pick List."""
+	from erpnext.manufacturing.doctype.work_order.mapper import create_pick_list
+	from erpnext.stock.doctype.pick_list.mapper import create_stock_entry
+
+	rm_item = make_item(properties={"is_stock_item": 1}).name
+	fg_item = make_item(properties={"is_stock_item": 1}).name
+	bom = make_bom(item=fg_item, raw_materials=[rm_item], rm_qty=2)
+	test_stock_entry.make_stock_entry(item_code=rm_item, target="Stores - _TC", qty=20, basic_rate=100)
+	work_order = make_wo_order_test_record(
+		production_item=fg_item, bom_no=bom.name, qty=10, source_warehouse="Stores - _TC"
+	)
+	frappe.get_doc(make_stock_entry(work_order.name, "Material Transfer for Manufacture", 4)).submit()
+	pick_list = create_pick_list(work_order.name, for_qty=6)
+	pick_list.submit()
+	frappe.get_doc(create_stock_entry(pick_list.as_dict())).submit()
+	return work_order.reload()
+
+
 def make_wo_order_test_record(**args):
 	args = frappe._dict(args)
 	if args.company and args.company != "_Test Company":
@@ -10052,8 +12525,9 @@ def make_wo_order_test_record(**args):
 
 	if args.source_warehouse:
 		wo_order.source_warehouse = args.source_warehouse
-		for item in wo_order.get("required_items"):
-			item.source_warehouse = args.source_warehouse
+	# every required item needs a source warehouse to submit
+	for item in wo_order.get("required_items"):
+		item.source_warehouse = args.source_warehouse or item.source_warehouse or wo_order.wip_warehouse
 
 	if not args.do_not_save:
 		wo_order.insert()
@@ -10097,6 +12571,26 @@ def make_transfer_based_work_order(components, process_loss_percentage=0):
 	)
 	frappe.get_doc(make_stock_entry(work_order.name, "Material Transfer for Manufacture", 10)).submit()
 	return work_order, raw_materials
+
+
+def make_transferred_consumption_work_order(rm_qty=2, transferred_rm_qty=None, process_loss_percentage=0):
+	"""Work Order for 10 FG with its materials transferred, or `transferred_rm_qty` of them."""
+	rm_item = make_item(properties={"is_stock_item": 1, "stock_uom": "Kg"}).name
+	fg_item = make_item(properties={"is_stock_item": 1, "stock_uom": "Kg"}).name
+	bom = make_bom(
+		item=fg_item, raw_materials=[rm_item], rm_qty=rm_qty, process_loss_percentage=process_loss_percentage
+	)
+	test_stock_entry.make_stock_entry(
+		item_code=rm_item, target="Stores - _TC", qty=rm_qty * 10, basic_rate=100
+	)
+	work_order = make_wo_order_test_record(
+		production_item=fg_item, bom_no=bom.name, qty=10, source_warehouse="Stores - _TC"
+	)
+	transfer = frappe.get_doc(make_stock_entry(work_order.name, "Material Transfer for Manufacture", 10))
+	if transferred_rm_qty:
+		transfer.items[0].qty = transferred_rm_qty
+	transfer.submit()
+	return work_order
 
 
 def make_partially_reserved_work_order(rm_item, rm_properties=None):
@@ -10183,6 +12677,26 @@ def make_review_operation(hour_rate=600):
 	return operation.name, workstation.name
 
 
+def make_work_order_with_process_loss(qty=10, process_loss_qty=2, bom_qty=1, rm_uom="_Test UOM"):
+	rm_item = make_item(properties={"is_stock_item": 1, "valuation_rate": 100, "stock_uom": rm_uom}).name
+	fg_item = make_item(properties={"is_stock_item": 1, "stock_uom": "Kg"}).name
+	bom = make_review_bom(fg_item, [{"item_code": rm_item, "qty": 1}], quantity=bom_qty)
+	test_stock_entry.make_stock_entry(
+		item_code=rm_item, target="_Test Warehouse - _TC", qty=20, basic_rate=100
+	)
+	wo = make_review_work_order(fg_item, bom.name, qty)
+	frappe.get_doc(make_stock_entry(wo.name, "Material Transfer for Manufacture", qty)).submit()
+
+	manufacture = frappe.get_doc(make_stock_entry(wo.name, "Manufacture", qty))
+	manufacture.process_loss_qty = process_loss_qty
+	for item in manufacture.items:
+		if item.is_finished_item:
+			item.qty = qty - process_loss_qty
+	manufacture.submit()
+	wo.reload()
+	return wo
+
+
 def make_review_work_order(fg_item, bom_no, qty, submit=True, **kwargs):
 	wo = frappe.get_doc(
 		{
@@ -10203,6 +12717,65 @@ def make_review_work_order(fg_item, bom_no, qty, submit=True, **kwargs):
 	if submit:
 		wo.submit()
 	return wo
+
+
+def make_bundle_fg_items(count, rm_qty=0):
+	rm_item = make_item(properties={"is_stock_item": 1, "valuation_rate": 100}).name
+	if rm_qty:
+		test_stock_entry.make_stock_entry(
+			item_code=rm_item, target="_Test Warehouse - _TC", qty=rm_qty, basic_rate=100
+		)
+
+	fg_items = [make_item(properties={"is_stock_item": 1}).name for _i in range(count)]
+	for fg_item in fg_items:
+		make_review_bom(fg_item, [{"item_code": rm_item, "qty": 1}])
+	return fg_items
+
+
+def make_bundle_sales_order(fg_items, qty, fg_item_qty=0, packed_item_warehouses=None):
+	from erpnext.selling.doctype.product_bundle.test_product_bundle import make_product_bundle
+
+	bundle_item = make_item(properties={"is_stock_item": 0}).name
+	make_product_bundle(bundle_item, fg_items)
+
+	items = [{"item_code": bundle_item, "qty": qty, "rate": 500, "warehouse": "_Test Warehouse - _TC"}]
+	if fg_item_qty:
+		items.insert(
+			0,
+			{"item_code": fg_items[0], "qty": fg_item_qty, "rate": 100, "warehouse": "_Test Warehouse - _TC"},
+		)
+
+	so = make_sales_order(item_list=items, do_not_submit=True)
+	for row in so.packed_items:
+		row.warehouse = (packed_item_warehouses or {}).get(row.item_code, row.warehouse)
+	so.save()
+	so.submit()
+	return so
+
+
+def manufacture_work_orders(work_orders):
+	for name in work_orders:
+		wo = frappe.get_doc("Work Order", name)
+		wo.reserve_stock = 1
+		wo.wip_warehouse = "_Test Warehouse 1 - _TC"
+		for row in wo.required_items:
+			row.source_warehouse = "_Test Warehouse - _TC"
+		wo.submit()
+
+		frappe.get_doc(make_stock_entry(wo.name, "Material Transfer for Manufacture", wo.qty)).submit()
+		frappe.get_doc(make_stock_entry(wo.name, "Manufacture", wo.qty)).submit()
+
+
+def get_sales_order_reservations(sales_order):
+	return [
+		tuple(row)
+		for row in frappe.get_all(
+			"Stock Reservation Entry",
+			filters={"voucher_no": sales_order, "docstatus": 1},
+			fields=["voucher_detail_no", "warehouse", "reserved_qty"],
+			as_list=True,
+		)
+	]
 
 
 def complete_review_job_card(work_order, qty, hours_ago=2):

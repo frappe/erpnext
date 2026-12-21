@@ -182,6 +182,40 @@ class TestTaxesAndTotals(ERPNextTestSuite):
 
 		self.assertIn(test_account, frappe.flags.round_off_applicable_accounts)
 
+	def test_whole_unit_tax_follows_rounding_method(self):
+		account = "_Test Account VAT - _TC"
+
+		for method, expected in (
+			("Commercial Rounding", {1125: 113, 25: 3, 1135: 114}),
+			("Banker's Rounding", {1125: 112, 25: 2, 1135: 114}),
+		):
+			for rate, tax_amount in expected.items():
+				with (
+					self.subTest(method=method, rate=rate),
+					self.change_settings("System Settings", rounding_method=method),
+					patch(
+						"erpnext.controllers.taxes_and_totals.get_regional_round_off_accounts",
+						lambda company, account_list, doc=None: [account],
+					),
+				):
+					so = make_sales_order(qty=1, rate=rate, do_not_save=True)
+					so.append(
+						"taxes",
+						{
+							"charge_type": "On Net Total",
+							"account_head": account,
+							"description": "VAT",
+							"rate": 10,
+						},
+					)
+					calculate_taxes_and_totals(so)
+
+					tax = so.taxes[0]
+					self.assertEqual(tax.tax_amount, tax_amount)
+					self.assertEqual(tax.tax_amount_after_discount_amount, tax_amount)
+					self.assertEqual(tax.base_tax_amount, tax_amount)
+					self.assertEqual(tax.base_tax_amount_after_discount_amount, tax_amount)
+
 	def test_exclusive_custom_charge_on_resolved_base(self):
 		"""Added (exclusive) custom charge_type whose base is resolved by the
 		`erpnext_taxable_base_resolvers` hook. IPI 10% on the gross product value 1000
@@ -371,6 +405,19 @@ class TestTaxesAndTotals(ERPNextTestSuite):
 		calculate_taxes_and_totals(so)
 
 		self.assertEqual(so.items[0].amount, 300)
+
+	def test_inclusive_previous_row_total_below_exclusive_row(self):
+		so = make_sales_order(qty=1, rate=1000, do_not_save=True)
+		so.set("taxes", [])
+		for tax in (
+			{"charge_type": "Actual", "tax_amount": 150},
+			{"charge_type": "On Net Total", "rate": 10, "included_in_print_rate": 1},
+			{"charge_type": "On Previous Row Total", "rate": 5, "row_id": "2", "included_in_print_rate": 1},
+		):
+			so.append("taxes", {"account_head": "_Test Account VAT - _TC", "description": "Tax", **tax})
+
+		with self.assertRaisesRegex(frappe.ValidationError, "taxes in rows 1 - 2 must also be included"):
+			calculate_taxes_and_totals(so)
 
 	def make_sales_order_with_shipping_rule(self, rate):
 		so = make_sales_order(qty=1, rate=rate, do_not_save=True)

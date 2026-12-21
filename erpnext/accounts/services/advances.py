@@ -26,17 +26,17 @@ from erpnext.setup.utils import get_exchange_rate
 
 def set_advances(doc) -> None:
 	"""Populate the advances child table from open advance entries."""
+	doc.set("advances", [])
+	if doc.get("is_return"):
+		return
+
 	res = get_advance_entries(
 		doc, include_unallocated=not frappe.utils.cint(doc.get("only_include_allocated_payments"))
 	)
 
-	doc.set("advances", [])
 	advance_allocated = 0
+	amount = get_amount_to_allocate(doc)
 	for d in res:
-		if doc.get("party_account_currency") == doc.company_currency:
-			amount = doc.get("base_rounded_total") or doc.base_grand_total
-		else:
-			amount = doc.get("rounded_total") or doc.grand_total
 		allocated_amount = min(amount - advance_allocated, d.amount)
 		advance_allocated += flt(allocated_amount)
 
@@ -59,6 +59,16 @@ def set_advances(doc) -> None:
 		doc.append("advances", advance_row)
 
 
+def get_amount_to_allocate(doc) -> float:
+	# The write-off settles part of the invoice, so advances can only cover the rest.
+	if doc.get("party_account_currency") == doc.company_currency:
+		grand_total = doc.get("base_rounded_total") or doc.base_grand_total
+		return grand_total - flt(doc.get("base_write_off_amount"))
+
+	grand_total = doc.get("rounded_total") or doc.grand_total
+	return grand_total - flt(doc.get("write_off_amount"))
+
+
 def get_advance_entries(doc, include_unallocated: bool = True) -> list:
 	"""Return advance journal and payment entries applicable to `doc`."""
 	party_account = []
@@ -70,14 +80,17 @@ def get_advance_entries(doc, include_unallocated: bool = True) -> list:
 		amount_field = "credit_in_account_currency"
 		order_field = "sales_order"
 		order_doctype = "Sales Order"
-		party_account.append(doc.debit_to)
+		party_account_field = "debit_to"
 	else:
 		party_type = "Supplier"
 		party = doc.supplier
 		amount_field = "debit_in_account_currency"
 		order_field = "purchase_order"
 		order_doctype = "Purchase Order"
-		party_account.append(doc.credit_to)
+		party_account_field = "credit_to"
+
+	validate_party_account_company(doc, party_account_field)
+	party_account.append(doc.get(party_account_field))
 
 	party_accounts = get_party_account(party_type, party=party, company=doc.company, include_advance=True)
 
@@ -529,6 +542,23 @@ def get_common_query(
 	q = q.limit(limit) if limit else q
 
 	return q
+
+
+def validate_party_account_company(doc, fieldname: str) -> None:
+	"""Advances are looked up by this account, so it must belong to the document's company."""
+	account = doc.get(fieldname)
+	if not account:
+		return
+
+	if isinstance(account, str) and frappe.get_cached_value("Account", account, "company") == doc.company:
+		return
+
+	frappe.throw(
+		_("{0} account {1} does not belong to company {2}").format(
+			frappe.bold(_(doc.meta.get_label(fieldname))), frappe.bold(account), frappe.bold(doc.company)
+		),
+		title=_("Invalid Account"),
+	)
 
 
 def _set_je_amounts(entry, amount, default_amount=None, is_credit=True):

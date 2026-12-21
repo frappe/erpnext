@@ -106,7 +106,8 @@ class MaterialRequest(BuyingController):
 				"target_parent_dt": "Sales Order",
 				"join_field": "packed_item",
 				"target_ref_field": "qty",
-				"source_field": "qty",
+				# packed item qty is in the component's stock uom
+				"source_field": "stock_qty",
 			},
 		]
 
@@ -141,26 +142,32 @@ class MaterialRequest(BuyingController):
 					else:
 						so_items[d.sales_order][d.item_code] += flt(d.qty)
 
+		if not so_items:
+			return
+
+		item_codes = list({item for items in so_items.values() for item in items})
+		indented_qty = get_qty_by_so_and_item(
+			"Material Request Item",
+			"sales_order",
+			"qty",
+			{
+				"item_code": ["in", item_codes],
+				"sales_order": ["in", list(so_items)],
+				"docstatus": 1,
+				"parent": ["!=", self.name],
+			},
+		)
+		so_qty = get_qty_by_so_and_item(
+			"Sales Order Item",
+			"parent",
+			"stock_qty",
+			{"parent": ["in", list(so_items)], "item_code": ["in", item_codes], "docstatus": 1},
+		)
+
 		for so_no in so_items.keys():
 			for item in so_items[so_no].keys():
-				already_indented = frappe.get_all(
-					"Material Request Item",
-					filters={
-						"item_code": item,
-						"sales_order": so_no,
-						"docstatus": 1,
-						"parent": ["!=", self.name],
-					},
-					fields=[{"SUM": "qty", "as": "qty"}],
-				)
-				already_indented = flt(already_indented[0].qty) if already_indented else 0
-
-				actual_so_qty = frappe.get_all(
-					"Sales Order Item",
-					filters={"parent": so_no, "item_code": item, "docstatus": 1},
-					fields=[{"SUM": "stock_qty", "as": "stock_qty"}],
-				)
-				actual_so_qty = flt(actual_so_qty[0].stock_qty) if actual_so_qty else 0
+				already_indented = flt(indented_qty.get((so_no, item)))
+				actual_so_qty = flt(so_qty.get((so_no, item)))
 
 				if actual_so_qty and (flt(so_items[so_no][item]) + already_indented > actual_so_qty):
 					frappe.throw(
@@ -169,12 +176,18 @@ class MaterialRequest(BuyingController):
 						).format(actual_so_qty - already_indented, item, so_no)
 					)
 
+	def set_item_amounts(self):
+		precision = self.precision("amount", "items")
+		for item in self.items:
+			item.amount = flt(flt(item.qty) * flt(item.rate), precision)
+
 	def validate(self):
 		self.clear_source_warehouse()
 		self.validate_material_request_type()
 		super().validate()
 
 		self.validate_schedule_date()
+		self.set_item_amounts()
 		self.check_for_on_hold_or_closed_status("Sales Order", "sales_order")
 		self.validate_with_previous_doc()
 		self.validate_uom_is_integer("uom", "qty")
@@ -239,6 +252,7 @@ class MaterialRequest(BuyingController):
 		price_not_uom_dependent = frappe.get_value(
 			"Price List", self.buying_price_list, "price_not_uom_dependent"
 		)
+		precision = self.precision("amount", "items")
 		for item in self.items:
 			rate = get_price_list_rate_for(
 				frappe._dict(
@@ -259,7 +273,7 @@ class MaterialRequest(BuyingController):
 					{
 						"price_list_rate": rate,
 						"rate": rate,
-						"amount": flt(rate * item.qty, item.precision("amount")),
+						"amount": flt(rate * item.qty, precision),
 					}
 				)
 
@@ -614,6 +628,17 @@ class MaterialRequest(BuyingController):
 		update_production_plan_status({d.production_plan for d in items_from_pp})
 
 
+def get_qty_by_so_and_item(doctype: str, so_field: str, qty_field: str, filters: dict) -> dict:
+	"""Sum of `qty_field` per (Sales Order, item) of the `doctype` rows matching `filters`."""
+	rows = frappe.get_all(
+		doctype,
+		filters=filters,
+		fields=[so_field, "item_code", {"SUM": qty_field, "as": "qty"}],
+		group_by=f"{so_field}, item_code",
+	)
+	return {(row[so_field], row.item_code): row.qty for row in rows}
+
+
 def update_production_plan_status(production_plans):
 	for production_plan in production_plans:
 		doc = frappe.get_doc("Production Plan", production_plan)
@@ -659,7 +684,6 @@ def get_list_context(context=None):
 			"show_search": True,
 			"no_breadcrumbs": True,
 			"title": _("Material Request"),
-			"list_template": "templates/includes/list/list.html",
 		}
 	)
 

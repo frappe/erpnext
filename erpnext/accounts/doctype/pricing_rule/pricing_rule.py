@@ -11,6 +11,7 @@ import frappe
 from frappe import _, throw
 from frappe.model.document import Document
 from frappe.utils import cint, flt, get_link_to_form
+from frappe.utils.nestedset import get_ancestors_of
 
 # the transactions the pricing engine is called for, from transaction.js and the POS
 PRICING_TRANSACTION_DOCTYPES = frozenset(
@@ -462,8 +463,15 @@ def update_pricing_rule_uom(pricing_rule, args):
 
 	apply_on_field = frappe.scrub(pricing_rule.apply_on)
 
+	values = {args.get(apply_on_field)}
+	if apply_on_field == "item_group":
+		values.update(get_ancestors_of("Item Group", args.item_group))
+	elif apply_on_field == "item_code":
+		values.add(args.get("variant_of") or frappe.get_cached_value("Item", args.item_code, "variant_of"))
+
+	pricing_rule.uom = None
 	for row in pricing_rule.get(child_doc):
-		if row.get(apply_on_field) == args.get(apply_on_field):
+		if row.get(apply_on_field) in values and row.uom == args.get("uom"):
 			pricing_rule.uom = row.uom
 
 
@@ -748,7 +756,10 @@ def apply_price_discount_rule(pricing_rule, item_details, args):
 				}
 			)
 			item_details.has_pricing_rule_for_rate = True
-		item_details.update({"discount_percentage": 0.0, "discount_amount": 0.0})
+		item_details.discount_percentage = 0.0
+		# keep a discount the user typed; drop only the one carried from the last purchase
+		if args.get("has_last_purchase_discount"):
+			item_details.discount_amount = 0.0
 
 	discount_rate = flt(item_details.get("price_list_rate", args.price_list_rate))
 	if item_details.get("margin_type") == "Percentage":
@@ -843,7 +854,9 @@ def reset_pricing_rule_details(pricing_rules, item_details, item_code=None, rate
 			if pricing_rule.margin_type in ["Percentage", "Amount"]:
 				item_details.margin_rate_or_amount = 0.0
 				item_details.margin_type = None
-		elif pricing_rule.get("free_item") and not pricing_rule.get("dont_enforce_free_item_qty"):
+		elif (pricing_rule.get("free_item") or pricing_rule.get("same_item")) and not pricing_rule.get(
+			"dont_enforce_free_item_qty"
+		):
 			item_details.remove_free_item = (
 				item_code if pricing_rule.get("same_item") else pricing_rule.get("free_item")
 			)

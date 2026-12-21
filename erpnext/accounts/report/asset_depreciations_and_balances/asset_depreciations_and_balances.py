@@ -7,6 +7,8 @@ from frappe import _
 from frappe.query_builder.functions import IfNull, Sum
 from frappe.utils import add_days, flt, formatdate
 
+from erpnext.accounts.default_accounts import DEPRECIATION_EXPENSE, get_default_account
+from erpnext.accounts.report.trial_balance.trial_balance import validate_company_permission
 from erpnext.accounts.report.utils import validate_date_range
 
 DISPOSAL_VALUE_FIELDS = {
@@ -17,6 +19,7 @@ DISPOSAL_VALUE_FIELDS = {
 
 
 def execute(filters=None):
+	validate_company_permission(filters.company)
 	validate_date_range(filters)
 
 	filters.day_before_from_date = add_days(filters.from_date, -1)
@@ -165,6 +168,7 @@ def get_asset_categories_for_grouped_by_category(filters):
 		.where(asset.purchase_date <= filters.to_date)
 		.where(asset.name.notin(capitalized_before_from_date))
 		.groupby(asset.asset_category)
+		.orderby(asset.asset_category.isnotnull(), asset.asset_category)
 	)
 
 	if filters.get("asset_category"):
@@ -185,7 +189,7 @@ def get_assets_for_grouped_by_category(filters):
 	asset = frappe.qb.DocType("Asset")
 	gl_entry = frappe.qb.DocType("GL Entry")
 	asset_category_account = frappe.qb.DocType("Asset Category Account")
-	company = frappe.qb.DocType("Company")
+	company_depreciation_expense_account = get_default_account(filters.company, DEPRECIATION_EXPENSE)
 	asset_depreciation_schedule = frappe.qb.DocType("Asset Depreciation Schedule")
 
 	assets_with_finance_book = None
@@ -205,8 +209,6 @@ def get_assets_for_grouped_by_category(filters):
 			(asset_category_account.parent == asset.asset_category)
 			& (asset_category_account.company_name == filters.company)
 		)
-		.join(company)
-		.on(company.name == filters.company)
 		.select(
 			asset.asset_category,
 			IfNull(
@@ -270,7 +272,7 @@ def get_assets_for_grouped_by_category(filters):
 			gl_entry.account
 			== IfNull(
 				asset_category_account.depreciation_expense_account,
-				company.depreciation_expense_account,
+				company_depreciation_expense_account,
 			)
 		)
 		.groupby(asset.asset_category)
@@ -516,6 +518,7 @@ def get_asset_details_for_grouped_by_category(filters):
 		.where(asset.name.notin(capitalized_before_from_date))
 		.where(asset.name.isin(frappe.qb.get_query("Asset", fields=["name"], ignore_permissions=False)))
 		.groupby(asset.name)
+		.orderby(asset.name)
 	)
 
 	if filters.get("asset"):
@@ -536,7 +539,7 @@ def get_assets_for_grouped_by_asset(filters):
 	asset = frappe.qb.DocType("Asset")
 	gl_entry = frappe.qb.DocType("GL Entry")
 	asset_category_account = frappe.qb.DocType("Asset Category Account")
-	company = frappe.qb.DocType("Company")
+	company_depreciation_expense_account = get_default_account(filters.company, DEPRECIATION_EXPENSE)
 	asset_depreciation_schedule = frappe.qb.DocType("Asset Depreciation Schedule")
 
 	assets_with_finance_book = None
@@ -556,8 +559,6 @@ def get_assets_for_grouped_by_asset(filters):
 			(asset_category_account.parent == asset.asset_category)
 			& (asset_category_account.company_name == filters.company)
 		)
-		.join(company)
-		.on(company.name == filters.company)
 		.select(
 			asset.name.as_("asset"),
 			IfNull(
@@ -621,7 +622,7 @@ def get_assets_for_grouped_by_asset(filters):
 			gl_entry.account
 			== IfNull(
 				asset_category_account.depreciation_expense_account,
-				company.depreciation_expense_account,
+				company_depreciation_expense_account,
 			)
 		)
 		.groupby(asset.name)

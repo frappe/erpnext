@@ -232,7 +232,7 @@ class TestSalesPartner(IntegrationTestCase):
 					self.assertEqual(get_response().status_code, status_code)
 
 	def test_website_list_hides_internal_fields(self):
-		from frappe.www.list import get_list_data
+		from frappe.website.doctype.web_form.web_form import get_list_data
 
 		published = self.make_partner(show_in_website=1)
 		hidden = self.make_partner()

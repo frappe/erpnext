@@ -36,6 +36,7 @@ from erpnext.controllers.item_variant import (
 from erpnext.setup.doctype.uom.uom import validate_uoms_are_enabled
 from erpnext.setup.utils import get_exchange_rate
 from erpnext.stock.doctype.item.item_search import queue_item
+from erpnext.stock.doctype.item.item_series import validate_item_series
 from erpnext.stock.doctype.item_default.item_default import ItemDefault
 from erpnext.stock.serial_batch_bundle import SerialBatchCreation
 from erpnext.stock.serial_batch_identity import SerialBatchIdentity
@@ -551,19 +552,19 @@ class Item(Document):
 		if self.has_serial_no == 1 and self.is_stock_item == 0 and not self.is_fixed_asset:
 			frappe.throw(_("'Has Serial No' cannot be 'Yes' for non-stock item"))
 
+		if not cint(self.is_stock_item):
+			for field in ("has_batch_no", "create_new_batch"):
+				if self.has_value_changed(field) or self.has_value_changed("is_stock_item"):
+					self.set(field, 0)
+
 		if self.has_serial_no == 0 and self.serial_no_series:
 			self.serial_no_series = None
 
 	def validate_naming_series(self):
+		validate_item_series(self)
+
 		for field in ["serial_no_series", "batch_number_series"]:
 			series = self.get(field)
-			if series and "#" in series and "." not in series:
-				frappe.throw(
-					_("Invalid naming series (. missing) for {0}").format(
-						frappe.bold(self.meta.get_field(field).label)
-					)
-				)
-
 			if self.is_new() and series:
 				obj = NamingSeries(series)
 				prefix = obj.get_prefix()
@@ -801,8 +802,6 @@ class Item(Document):
 			"is_stock_item",
 			"has_serial_no",
 			"has_batch_no",
-			"has_variants",
-			"variant_of",
 		]
 		new_properties = [cstr(d) for d in frappe.db.get_value("Item", new_name, field_list)]
 
@@ -1130,8 +1129,11 @@ class Item(Document):
 		if not self.is_new():
 			check_stock_uom_with_bin(self.name, self.stock_uom)
 		if self.has_variants and not allow_different_uom:
-			for d in frappe.db.get_all("Item", filters={"variant_of": self.name}):
-				check_stock_uom_with_bin(d.name, self.stock_uom)
+			for d in frappe.db.get_all(
+				"Item", filters={"variant_of": self.name}, fields=["name", "stock_uom"]
+			):
+				if d.stock_uom != self.stock_uom:
+					check_stock_uom_with_bin(d.name, self.stock_uom)
 		if self.variant_of:
 			if not allow_different_uom:
 				template_uom = frappe.db.get_value("Item", self.variant_of, "stock_uom")
@@ -1254,6 +1256,7 @@ class Item(Document):
 		restricted_fields = (
 			"has_serial_no",
 			"is_stock_item",
+			"is_customer_provided_item",
 			"valuation_method",
 			"has_batch_no",
 		)
@@ -1520,8 +1523,8 @@ def validate_cancelled_item(item_code, docstatus=None):
 
 
 @frappe.request_cache
-def get_last_purchase_details(item_code, doc_name=None, conversion_rate=1.0):
-	"""returns last purchase details in stock uom"""
+def get_last_purchase_details(item_code, doc_name=None, conversion_rate=1.0, conversion_factor=1.0):
+	"""returns last purchase details per stock uom, or per the uom of `conversion_factor`"""
 	# the latest by date wins, a Purchase Order before a Receipt before an Invoice on the same date
 	last_purchases = []
 	for doctype in ("Purchase Order", "Purchase Receipt", "Purchase Invoice"):
@@ -1534,12 +1537,12 @@ def get_last_purchase_details(item_code, doc_name=None, conversion_rate=1.0):
 
 	purchase_date, last_purchase = max(last_purchases, key=lambda purchase: purchase[0])
 
-	conversion_factor = flt(last_purchase.conversion_factor)
+	uom_factor = (flt(conversion_factor) or 1.0) / flt(last_purchase.conversion_factor)
 	out = frappe._dict(
 		{
-			"base_price_list_rate": flt(last_purchase.base_price_list_rate) / conversion_factor,
-			"base_rate": flt(last_purchase.base_rate) / conversion_factor,
-			"base_net_rate": flt(last_purchase.base_net_rate) / conversion_factor,
+			"base_price_list_rate": flt(last_purchase.base_price_list_rate) * uom_factor,
+			"base_rate": flt(last_purchase.base_rate) * uom_factor,
+			"base_net_rate": flt(last_purchase.base_net_rate) * uom_factor,
 			"discount_percentage": flt(last_purchase.discount_percentage),
 			"purchase_date": purchase_date,
 		}
@@ -1906,6 +1909,32 @@ def validate_item_default_company_links(item_defaults: list[ItemDefault]) -> Non
 					)
 
 		validate_default_inventory_account(item_default)
+		validate_expense_pair_account_currency(item_default)
+
+
+def validate_expense_pair_account_currency(item_default: ItemDefault) -> None:
+	"""The expense pairs post the stock value in company currency, as the Company defaults do."""
+	company_currency = frappe.get_cached_value("Company", item_default.company, "default_currency")
+	for field in (
+		"purchase_expense_account",
+		"purchase_expense_contra_account",
+		"expenses_added_to_stock_account",
+		"expenses_added_to_stock_contra_account",
+	):
+		account = item_default.get(field)
+		if not account:
+			continue
+
+		if frappe.get_cached_value("Account", account, "account_currency") != company_currency:
+			frappe.throw(
+				_("Row #{0}: {1} {2} must be in the company currency {3}.").format(
+					item_default.idx,
+					_(item_default.meta.get_label(field)),
+					frappe.bold(account),
+					frappe.bold(company_currency),
+				),
+				title=_("Invalid Item Defaults"),
+			)
 
 
 def validate_default_inventory_account(item_default) -> None:
@@ -2137,10 +2166,5 @@ def get_default_warehouse_for_opening_stock(item, company: str, warehouse: str |
 
 
 def on_doctype_update():
-	if frappe.db.db_type == "postgres":
-		# The Item link-search (erpnext.controllers.queries.item_query) filters
-		# `item_code/item_name LIKE '%txt%'` -- a leading-wildcard LIKE no btree can serve. pg_trgm
-		# GIN indexes accelerate it. Item is read-heavy/write-light master data, so GIN maintenance
-		# cost is negligible. Postgres-only (`using` is a no-op on MariaDB, which has its own FULLTEXT).
-		frappe.db.add_index("Item", ["item_code"], using="gin_trgm")
-		frappe.db.add_index("Item", ["item_name"], using="gin_trgm")
+	for field in ("name", "item_code", "item_name", "item_group", "description", "customer_code"):
+		frappe.db.add_index("Item", [field], using="gin_trgm")

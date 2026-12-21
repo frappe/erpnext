@@ -1,6 +1,7 @@
 # Copyright (c) 2015, Frappe Technologies Pvt. Ltd. and Contributors
 # License: GNU General Public License v3. See license.txt
 
+import os
 from math import isfinite
 from urllib.parse import quote
 
@@ -163,6 +164,7 @@ def get_exchange_rate(
 
 			from erpnext.accounts.doctype.currency_exchange_settings.currency_exchange_settings import (
 				get_auth_params,
+				get_result_value,
 			)
 
 			settings = frappe.get_cached_doc("Currency Exchange Settings")
@@ -190,7 +192,7 @@ def get_exchange_rate(
 			response.raise_for_status()
 			value = response.json()
 			for res_key in settings.result_key:
-				value = value[format_ces_api(str(res_key.key), req_params)]
+				value = get_result_value(value, format_ces_api(str(res_key.key), req_params))
 			if isinstance(value, bool):
 				raise ValueError("Invalid exchange rate")
 			value = float(value)
@@ -279,3 +281,15 @@ def set_root_as_default_parent(doc):
 	root = get_root_of(doc.doctype)
 	if root != doc.name:
 		doc.set(doc.nsm_parent_field, root)
+
+
+def validate_payments_compatibility():
+	if "payments" not in frappe.get_installed_apps():
+		return
+
+	# Payment Gateway Account moved to payments, so an older payments app doesn't ship it
+	doctype_json = frappe.get_app_path(
+		"payments", "payments", "doctype", "payment_gateway_account", "payment_gateway_account.json"
+	)
+	if not os.path.exists(doctype_json):
+		frappe.throw(_("Incompatible Payments app version detected. Please update the Payments app."))

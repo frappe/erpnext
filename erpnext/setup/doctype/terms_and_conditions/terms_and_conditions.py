@@ -195,6 +195,40 @@ def validate_terms_and_conditions(template_name, module=None):
 		)
 
 
+def get_default_terms(company, module):
+	"""The company's default template for the module, if it is enabled, applicable and readable."""
+	tc_name = frappe.get_cached_value("Company", company, f"default_{module}_terms")
+	if not tc_name:
+		return
+
+	disabled, applicable = frappe.get_cached_value("Terms and Conditions", tc_name, ["disabled", module])
+	if (
+		not cint(disabled)
+		and cint(applicable)
+		and frappe.has_permission("Terms and Conditions", "read", tc_name)
+	):
+		return tc_name
+
+
+def set_terms(doc, method=None):
+	"""Render the terms of the template, and of the company default on insert, as the form does."""
+	if doc.is_new() and not doc.tc_name and not doc.terms:
+		doc.tc_name = get_default_terms(doc.company, get_terms_module(doc))
+
+	# the form cannot render a template its user may not read either, and keeps the terms
+	if doc.tc_name and frappe.has_permission("Terms and Conditions", "read", doc.tc_name):
+		clear_stale_terms(doc)
+		doc.set_missing_terms()
+
+
+def clear_stale_terms(doc):
+	"""Clear terms of the previous template when only the template changed, so the new one renders."""
+	before_save = doc.get_doc_before_save()
+	if doc.get("tc_name") and before_save and before_save.tc_name != doc.tc_name:
+		if before_save.terms == doc.terms:
+			doc.terms = None
+
+
 def clear_inapplicable_terms(doc):
 	"""Clear a template mapped from the other side, and the terms rendered from it."""
 	module = get_terms_module(doc)

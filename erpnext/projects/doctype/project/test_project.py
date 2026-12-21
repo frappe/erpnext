@@ -7,11 +7,16 @@ import frappe
 from frappe.tests.classes.context_managers import freeze_time
 from frappe.utils import add_days, getdate, nowdate
 
-from erpnext.projects.doctype.project.project import create_kanban_board_if_not_exists, get_cost_center_name
+from erpnext.projects.doctype.project.project import (
+	create_kanban_board_if_not_exists,
+	get_cost_center_name,
+	get_users_for_project,
+)
 from erpnext.projects.doctype.project_template.test_project_template import make_project_template
 from erpnext.projects.doctype.task.test_task import create_task
 from erpnext.selling.doctype.sales_order.mapper import make_project as make_project_from_so
 from erpnext.selling.doctype.sales_order.test_sales_order import make_sales_order
+from erpnext.setup.doctype.holiday_list.test_holiday_list import make_holiday_list
 from erpnext.stock.doctype.item.test_item import make_item
 from erpnext.stock.doctype.stock_entry.stock_entry_utils import make_stock_entry
 from erpnext.tests.utils import ERPNextTestSuite
@@ -34,24 +39,27 @@ class TestProject(ERPNextTestSuite):
 		self.assertGreaterEqual(sum(data.values()), 1)
 
 	def test_project_total_costing_and_billing_amount(self):
-		from erpnext.projects.doctype.timesheet.test_timesheet import make_timesheet
+		from erpnext.projects.doctype.timesheet.test_timesheet import make_timesheet, patch_usd_rate
 		from erpnext.setup.doctype.employee.test_employee import make_employee
 
 		project_name = "Test Project Costing"
 		employee = make_employee("employee@frappe.io", company="_Test Company")
 		project = make_project({"project_name": project_name})
-		timesheet = make_timesheet(
-			employee=employee,
-			is_billable=1,
-			currency="USD",
-			project=project.name,
-			simulate=True,
-			exchange_rate=80,
-		)
+		with patch_usd_rate(80):
+			timesheet = make_timesheet(
+				employee=employee,
+				is_billable=1,
+				currency="USD",
+				timesheet_currency="USD",
+				project=project.name,
+				simulate=True,
+				exchange_rate=80,
+			)
 		timesheet.reload()
 		project.reload()
-		self.assertEqual(project.total_costing_amount, 3200)
-		self.assertEqual(project.total_billable_amount, 8000)
+		# 2 hours at 20 INR, logged as 0.25 USD a hour at 80
+		self.assertEqual(project.total_costing_amount, 40)
+		self.assertEqual(project.total_billable_amount, timesheet.base_total_billable_amount)
 
 	def test_project_with_template_having_no_parent_and_depend_tasks(self):
 		project_name = "Test Project with Template - No Parent and Dependend Tasks"
@@ -193,6 +201,192 @@ class TestProject(ERPNextTestSuite):
 		).insert()
 
 		self.assertEqual(frappe.db.count("Task", {"project": project.name}), len(template.tasks))
+
+	def test_template_task_copies_expected_time_and_milestone(self):
+		template_task = create_task(
+			subject="_Test Template Milestone Task", is_template=1, begin=0, duration=2, save=False
+		)
+		template_task.expected_time = 8
+		template_task.is_milestone = 1
+		template_task.save()
+		template = make_project_template("_Test Template With Milestone", [template_task])
+
+		project = get_project("_Test Project With Milestone", template)
+
+		task = frappe.get_value(
+			"Task", {"project": project.name}, ["expected_time", "is_milestone"], as_dict=True
+		)
+		self.assertEqual(task.expected_time, 8)
+		self.assertEqual(task.is_milestone, 1)
+
+	def test_holiday_under_child_task_extends_its_groups(self):
+		start_date = getdate(nowdate())
+		holiday_list = make_holiday_list(
+			"_Test Holiday Under Child Task",
+			from_date=start_date,
+			to_date=add_days(start_date, 30),
+			holiday_dates=[{"holiday_date": add_days(start_date, 2), "description": "Child start"}],
+		)
+		outer_group = create_task(
+			subject="_Test Template Outer Group", is_template=1, is_group=1, begin=0, duration=4
+		)
+		inner_group = create_task(
+			subject="_Test Template Inner Group",
+			is_template=1,
+			is_group=1,
+			begin=1,
+			duration=3,
+			parent_task=outer_group.name,
+		)
+		child = create_task(
+			subject="_Test Template Child Under Holiday",
+			is_template=1,
+			begin=2,
+			duration=2,
+			parent_task=inner_group.name,
+		)
+		template = make_project_template(
+			"_Test Template With Holiday Under Child", [child, inner_group, outer_group]
+		)
+
+		project = frappe.get_doc(
+			doctype="Project",
+			project_name=f"_Test Holiday Under Child {frappe.generate_hash(length=6)}",
+			project_template=template.name,
+			expected_start_date=start_date,
+			holiday_list=holiday_list.name,
+			company="_Test Company",
+		).insert()
+
+		end_dates = {
+			task.template_task: getdate(task.exp_end_date)
+			for task in frappe.get_all(
+				"Task", filters={"project": project.name}, fields=["template_task", "exp_end_date"]
+			)
+		}
+		self.assertEqual(end_dates[child.name], add_days(start_date, 5))
+		self.assertEqual(end_dates[inner_group.name], add_days(start_date, 5))
+		self.assertEqual(end_dates[outer_group.name], add_days(start_date, 5))
+
+	def test_holiday_on_template_task_moves_its_dependent(self):
+		start_date = getdate(nowdate())
+		holiday_list = make_holiday_list(
+			"_Test Holiday On Project Start",
+			from_date=start_date,
+			to_date=add_days(start_date, 30),
+			holiday_dates=[{"holiday_date": start_date, "description": "Project start"}],
+		)
+		task_a = create_task(
+			subject="_Test Template Task Moved By Holiday", is_template=1, begin=0, duration=2
+		)
+		task_b = create_task(
+			subject="_Test Template Task After Holiday Task",
+			depends_on=task_a.name,
+			is_template=1,
+			begin=3,
+			duration=1,
+		)
+		template = make_project_template("_Test Template With Holiday Dependency", [task_a, task_b])
+
+		project = frappe.get_doc(
+			doctype="Project",
+			project_name=f"_Test Template With Holiday Dependency {frappe.generate_hash(length=6)}",
+			project_template=template.name,
+			expected_start_date=start_date,
+			holiday_list=holiday_list.name,
+			company="_Test Company",
+		).insert()
+
+		dates = {
+			task.template_task: (getdate(task.exp_start_date), getdate(task.exp_end_date))
+			for task in frappe.get_all(
+				"Task",
+				filters={"project": project.name},
+				fields=["template_task", "exp_start_date", "exp_end_date"],
+			)
+		}
+		self.assertEqual(dates[task_a.name], (add_days(start_date, 1), add_days(start_date, 3)))
+		self.assertEqual(dates[task_b.name], (add_days(start_date, 4), add_days(start_date, 5)))
+
+	def test_child_task_dependency_does_not_move_its_group(self):
+		start_date = getdate("2027-01-04")
+		group = create_task(subject="_Test Template Section", is_template=1, is_group=1, begin=0, duration=10)
+		step_1 = create_task(
+			subject="_Test Template Section Step 1",
+			is_template=1,
+			begin=0,
+			duration=3,
+			parent_task=group.name,
+		)
+		step_2 = create_task(
+			subject="_Test Template Section Step 2",
+			is_template=1,
+			begin=4,
+			duration=3,
+			parent_task=group.name,
+			depends_on=step_1.name,
+		)
+		template = make_project_template("_Test Template Section With Steps", [group, step_1, step_2])
+
+		project = frappe.get_doc(
+			doctype="Project",
+			project_name=f"_Test Template Section With Steps {frappe.generate_hash(length=6)}",
+			project_template=template.name,
+			expected_start_date=start_date,
+			company="Wind Power LLC",
+		).insert()
+
+		group_dates = frappe.get_value(
+			"Task", {"project": project.name, "template_task": group.name}, ["exp_start_date", "exp_end_date"]
+		)
+		self.assertEqual(getdate(group_dates[0]), start_date)
+		self.assertEqual(getdate(group_dates[1]), add_days(start_date, 10))
+
+	def test_nested_group_after_its_child_keeps_its_dependency(self):
+		start_date = getdate("2027-01-04")
+		root = create_task(subject="_Test Template Root", is_template=1, is_group=1, begin=0, duration=20)
+		phase_1 = create_task(
+			subject="_Test Template Phase 1", is_template=1, begin=0, duration=3, parent_task=root.name
+		)
+		phase_2 = create_task(
+			subject="_Test Template Phase 2",
+			is_template=1,
+			is_group=1,
+			begin=4,
+			duration=10,
+			parent_task=root.name,
+			depends_on=phase_1.name,
+		)
+		work = create_task(
+			subject="_Test Template Phase 2 Work",
+			is_template=1,
+			begin=4,
+			duration=3,
+			parent_task=phase_2.name,
+		)
+		template = make_project_template("_Test Template Nested Group Last", [root, phase_1, work, phase_2])
+
+		project = frappe.get_doc(
+			doctype="Project",
+			project_name=f"_Test Template Nested Group Last {frappe.generate_hash(length=6)}",
+			project_template=template.name,
+			expected_start_date=start_date,
+			company="Wind Power LLC",
+		).insert()
+
+		tasks = {
+			task.template_task: task
+			for task in frappe.get_all(
+				"Task",
+				filters={"project": project.name},
+				fields=["name", "template_task", "exp_start_date"],
+			)
+		}
+		phase_2_depends_on = frappe.get_all(
+			"Task Depends On", {"parent": tasks[phase_2.name].name}, pluck="task"
+		)
+		self.assertIn(tasks[phase_1.name].name, phase_2_depends_on)
+		self.assertEqual(getdate(tasks[root.name].exp_start_date), start_date)
 
 	def test_deleted_template_tasks_are_not_recreated_on_save(self):
 		template = make_project_template("_Test Template Tasks Not Recreated")
@@ -446,6 +640,33 @@ class TestProject(ERPNextTestSuite):
 			project.update_percent_complete()
 			self.assertEqual(project.percent_complete, 100)
 			self.assertEqual(project.status, "Completed")
+
+	def test_unfinished_task_does_not_round_project_to_completed(self):
+		project, tasks = self._project_with_tasks("Task Progress", 3)
+		frappe.db.set_value("Task", tasks[0], "status", "Completed")
+		frappe.db.set_value("Task", tasks[1], "status", "Completed")
+		frappe.db.set_value("Task", tasks[2], {"status": "Working", "progress": 99.99})
+		project.update_percent_complete()
+		self.assertEqual(project.percent_complete, 99.99)  # 99.9967 is not rounded up to 100
+		self.assertEqual(project.status, "Open")
+
+		project, tasks = self._project_with_tasks("Task Weight", 2)
+		frappe.db.set_value("Task", tasks[0], {"status": "Completed", "task_weight": 1000})
+		frappe.db.set_value("Task", tasks[1], {"status": "Working", "progress": 50, "task_weight": 0.01})
+		project.update_percent_complete()
+		self.assertEqual(project.percent_complete, 99.99)  # 99.9995
+		self.assertEqual(project.status, "Open")
+
+		# 99.9999999 even at six decimals, but the small task is still Working
+		frappe.db.set_value("Task", tasks[1], "progress", 99.99)
+		project.update_percent_complete()
+		self.assertEqual(project.percent_complete, 99.99)
+		self.assertEqual(project.status, "Open")
+
+		frappe.db.set_value("Task", tasks[1], "status", "Completed")
+		project.update_percent_complete()
+		self.assertEqual(project.percent_complete, 100)
+		self.assertEqual(project.status, "Completed")
 
 	def test_tasks_tab_sorts_priority_and_status_by_their_options(self):
 		from erpnext.projects.doctype.project.project import get_project_tasks
@@ -1327,6 +1548,24 @@ class TestProject(ERPNextTestSuite):
 			self.assertEqual(get_cost_center_name(project.name), "_Test Cost Center - _TC")
 		with self.set_user(website_user):
 			self.assertRaises(frappe.PermissionError, get_cost_center_name, project.name)
+
+	def test_project_user_search_matches_email(self):
+		from frappe.core.doctype.user.test_user import test_user
+
+		with test_user(roles=["Projects User"], generated_id=True) as user:
+			users = get_users_for_project("User", user.email, "name", 0, 20, {})
+
+			self.assertIn(user.name, [row[0] for row in users])
+
+	def test_project_user_search_matches_ids_by_prefix(self):
+		from frappe.core.doctype.user.test_user import test_user
+
+		def found(txt):
+			return [row[0] for row in get_users_for_project("User", txt, "name", 0, 20, {})]
+
+		with test_user(roles=["Projects User"], generated_id=True) as user:
+			self.assertIn(user.name, found(user.name[:4]))
+			self.assertNotIn(user.name, found(user.name[2:8]))
 
 
 def get_project(name, template):

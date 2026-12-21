@@ -19,6 +19,16 @@ from frappe.utils import add_days, add_months, cint, cstr, flt, get_link_to_form
 
 import erpnext
 from erpnext import get_company_currency
+from erpnext.accounts.default_accounts import (
+	COST_OF_GOODS_SOLD,
+	DEFERRED_EXPENSE,
+	DEFERRED_REVENUE,
+	INCOME,
+	SERVICE_EXPENSE,
+	STOCK_DELIVERED_BUT_NOT_BILLED,
+	STOCK_RECEIVED_BUT_NOT_BILLED,
+	get_default_account,
+)
 from erpnext.accounts.doctype.pricing_rule.pricing_rule import (
 	get_pricing_rule_for_item,
 	set_transaction_type,
@@ -260,7 +270,7 @@ def get_rate_locked_source_row(ctx: ItemDetailsCtx, doc) -> frappe._dict | None:
 		doc = json.loads(doc)
 
 	source_fields = maintain_same_rate_source_fields.get(ctx.parenttype or ctx.doctype)
-	if not source_fields or not doc or ctx.get("is_return") or not maintain_same_rate_enabled(ctx):
+	if not source_fields or not doc or ctx.get("is_return") or not maintain_same_rate_enabled(ctx, doc):
 		return None
 
 	row = (
@@ -284,13 +294,14 @@ def get_rate_locked_source_row(ctx: ItemDetailsCtx, doc) -> frappe._dict | None:
 	return None
 
 
-def maintain_same_rate_enabled(ctx: ItemDetailsCtx) -> bool:
+def maintain_same_rate_enabled(ctx: ItemDetailsCtx, doc) -> bool:
+	is_internal_transfer = doc.get("represents_company") == doc.get("company")
 	if (ctx.parenttype or ctx.doctype) in purchase_doctypes:
-		if ctx.get("is_internal_supplier"):
+		if ctx.get("is_internal_supplier") and is_internal_transfer:
 			return False
 		return bool(cint(frappe.get_cached_value("Buying Settings", "Buying Settings", "maintain_same_rate")))
 
-	if ctx.get("is_internal_customer"):
+	if ctx.get("is_internal_customer") and is_internal_transfer:
 		return False
 	return bool(
 		cint(frappe.get_cached_value("Selling Settings", "Selling Settings", "maintain_same_sales_rate"))
@@ -311,19 +322,22 @@ def lock_source_rate(out: frappe._dict, source_row) -> None:
 
 
 def set_valuation_rate(out: frappe._dict, ctx: frappe._dict):
-	from erpnext.selling.doctype.product_bundle.product_bundle import get_active_product_bundle
+	from erpnext.stock.doctype.packed_item.packed_item import (
+		get_bundle_version_for_row,
+		get_component_stock_qty_per_unit,
+	)
 
-	active_bundle = get_active_product_bundle(ctx.item_code)
-	if active_bundle:
+	bundle = get_bundle_version_for_row(ctx)
+	if bundle:
 		valuation_rate = 0.0
-		bundled_items = frappe.get_doc("Product Bundle", active_bundle)
+		bundled_items = frappe.get_doc("Product Bundle", bundle)
 
 		for bundle_item in bundled_items.items:
 			valuation_rate += flt(
 				_get_valuation_rate(bundle_item.item_code, ctx.company, out.get("warehouse")).get(
 					"valuation_rate"
 				)
-				* bundle_item.qty
+				* get_component_stock_qty_per_unit(bundle_item, None)
 			)
 
 		out.update({"valuation_rate": valuation_rate})
@@ -362,6 +376,8 @@ def update_stock(ctx, out, doc=None, has_locked_rate=False):
 			kwargs["against_sales_order"] = ctx.get("against_sales_order")
 		elif ctx.get("doctype") == "Sales Invoice":
 			kwargs["against_sales_order"] = ctx.get("sales_order")
+
+		kwargs["sales_order_item"] = ctx.get("so_detail")
 
 		if ctx.get("ignore_serial_nos"):
 			kwargs["ignore_serial_nos"] = ctx.get("ignore_serial_nos")
@@ -543,11 +559,14 @@ def update_bin_details(ctx: frappe._dict, out: frappe._dict, doc):
 		out.update(_get_bin_details(ctx.item_code, ctx.from_warehouse if is_permitted else None))
 
 	elif out.get("warehouse"):
-		bin_details = _get_bin_details(
-			ctx.item_code, out.warehouse, ctx.company, include_child_warehouses=True
-		)
+		company = ctx.company if needs_company_total_stock(ctx) else None
+		bin_details = _get_bin_details(ctx.item_code, out.warehouse, company, include_child_warehouses=True)
 
 		out.update(bin_details)
+
+
+def needs_company_total_stock(ctx: frappe._dict):
+	return not ctx.child_doctype or frappe.get_meta(ctx.child_doctype).has_field("company_total_stock")
 
 
 def get_item_code(barcode=None, serial_no=None):
@@ -686,7 +705,6 @@ def get_basic_details(ctx: frappe._dict, item, overwrite_warehouse=True) -> frap
 		"Company",
 		ctx.company,
 		[
-			"stock_delivered_but_not_billed",
 			"disable_sdbnb_in_sr",
 			"enable_stock_delivered_but_not_billed",
 		],
@@ -697,13 +715,14 @@ def get_basic_details(ctx: frappe._dict, item, overwrite_warehouse=True) -> frap
 		ctx.doctype == "Delivery Note"
 		and ctx.is_stock_item
 		and company_values
-		and company_values.stock_delivered_but_not_billed
 		and company_values.enable_stock_delivered_but_not_billed
 		and not ctx.get("is_fixed_asset")
 		and not ctx.get("is_subcontracted")
 	):
 		if not (ctx.get("is_return") and company_values.disable_sdbnb_in_sr):
-			expense_account = company_values.stock_delivered_but_not_billed
+			expense_account = (
+				get_default_account(ctx.company, STOCK_DELIVERED_BUT_NOT_BILLED) or expense_account
+			)
 
 	# Set the UOM to the Default Sales UOM or Default Purchase UOM if configured in the Item Master
 	if not ctx.uom:
@@ -775,7 +794,7 @@ def get_basic_details(ctx: frappe._dict, item, overwrite_warehouse=True) -> frap
 	)
 
 	if not item.is_stock_item and not out.expense_account:
-		out.expense_account = frappe.get_cached_value("Company", ctx.company, "service_expense_account")
+		out.expense_account = get_default_account(ctx.company, SERVICE_EXPENSE)
 
 	default_supplier = get_default_supplier(ctx, item_defaults, item_group_defaults, brand_defaults)
 	if default_supplier:
@@ -808,7 +827,7 @@ def get_basic_details(ctx: frappe._dict, item, overwrite_warehouse=True) -> frap
 			ctx.name, ctx.conversion_rate, item.name, out.conversion_factor
 		)
 
-	expense_account_field = "default_expense_account"
+	expense_account_purpose = COST_OF_GOODS_SOLD
 	if (
 		item.is_stock_item
 		and erpnext.is_perpetual_inventory_enabled(ctx.company)
@@ -817,17 +836,17 @@ def get_basic_details(ctx: frappe._dict, item, overwrite_warehouse=True) -> frap
 			or (ctx.doctype == "Purchase Invoice" and ctx.get("update_stock"))
 		)
 	):
-		expense_account_field = "stock_received_but_not_billed"
+		expense_account_purpose = STOCK_RECEIVED_BUT_NOT_BILLED
 
 	# if default specified in item is for another company, fetch from company
-	for d in [
-		["Account", "income_account", "default_income_account"],
-		["Account", "expense_account", expense_account_field],
-		["Cost Center", "cost_center", "cost_center"],
-		["Warehouse", "warehouse", ""],
-	]:
-		if not out[d[1]]:
-			out[d[1]] = frappe.get_cached_value("Company", ctx.company, d[2]) if d[2] else None
+	if not out.income_account:
+		out.income_account = get_default_account(ctx.company, INCOME)
+	if not out.expense_account:
+		out.expense_account = get_default_account(ctx.company, expense_account_purpose)
+	if not out.cost_center:
+		out.cost_center = frappe.get_cached_value("Company", ctx.company, "cost_center")
+	if not out.warehouse:
+		out.warehouse = None
 
 	for fieldname in ("item_name", "item_group", "brand", "stock_uom"):
 		out[fieldname] = item.get(fieldname)
@@ -1187,7 +1206,11 @@ def calculate_service_end_date(ctx: ItemDetailsCtx, item: Document | None = None
 		account = "deferred_expense_account"
 
 	service_start_date = ctx.service_start_date if ctx.service_start_date else ctx.transaction_date
-	service_end_date = add_months(service_start_date, item.get(no_of_months))
+	months = cint(item.get(no_of_months))
+	service_end_date = add_months(service_start_date, months)
+	# The end date is inclusive, so 12 months from 1 Apr end on 31 Mar.
+	if months > 0:
+		service_end_date = add_days(service_end_date, -1)
 	deferred_detail = {"service_start_date": service_start_date, "service_end_date": service_end_date}
 	deferred_detail[enable_deferred] = item.get(enable_deferred)
 	deferred_detail[account] = get_default_deferred_account(ctx, item, fieldname=account)
@@ -1225,7 +1248,7 @@ def get_default_expense_account(ctx: frappe._dict, item, item_group, brand):
 		)
 
 		if not expense_account:
-			expense_account = frappe.get_cached_value("Company", ctx.company, "default_expense_account")
+			expense_account = get_default_account(ctx.company, COST_OF_GOODS_SOLD)
 
 		if expense_account:
 			return expense_account
@@ -1258,12 +1281,14 @@ def get_default_discount_account(ctx: frappe._dict, item, item_group, brand):
 
 def get_default_deferred_account(ctx: frappe._dict, item, fieldname=None):
 	if item.get("enable_deferred_revenue") or item.get("enable_deferred_expense"):
+		purpose = DEFERRED_REVENUE if fieldname == "deferred_revenue_account" else DEFERRED_EXPENSE
 		return (
 			get_item_defaults(ctx.item_code, ctx.company).get(fieldname)
 			or get_item_group_defaults(ctx.item_code, ctx.company).get(fieldname)
 			or get_brand_defaults(ctx.item_code, ctx.company).get(fieldname)
 			or ctx.get(fieldname)
-			or frappe.get_cached_value("Company", ctx.company, "default_" + fieldname)
+			# calculate_service_end_date gets a child row from the form, without a company
+			or (ctx.company and get_default_account(ctx.company, purpose))
 		)
 	else:
 		return None
@@ -1360,6 +1385,10 @@ def get_price_list_rate(ctx: frappe._dict, item_doc, out: frappe._dict = None):
 		if price_list_rate is None:
 			return out
 
+		# the price list exchange rate is needed only once a price comes from the list
+		if meta.get_field("currency"):
+			validate_price_list_conversion_rate(ctx, meta)
+
 		out.price_list_rate = flt(price_list_rate) * flt(ctx.plc_conversion_rate) / flt(ctx.conversion_rate)
 
 		if frappe.db.get_single_value("Buying Settings", "disable_last_purchase_rate"):
@@ -1368,7 +1397,11 @@ def get_price_list_rate(ctx: frappe._dict, item_doc, out: frappe._dict = None):
 		if not ctx.is_internal_supplier and not out.price_list_rate and ctx.transaction_type == "buying":
 			from erpnext.stock.doctype.item.item import get_last_purchase_details
 
-			out.update(get_last_purchase_details(item_doc.name, ctx.name, ctx.conversion_rate))
+			out.update(
+				get_last_purchase_details(item_doc.name, ctx.name, ctx.conversion_rate, ctx.conversion_factor)
+			)
+			# a Rate pricing rule replaces this price list rate, so it drops the discount carried with it
+			ctx.has_last_purchase_discount = bool(out.get("discount_amount"))
 
 	return out
 
@@ -1644,14 +1677,24 @@ def get_party_price_in_stock_uom(ctx, pctx, item_code):
 		return None
 
 	prices = get_item_price(frappe._dict(pctx, uom=ctx.get("stock_uom")), item_code, limit=None)
-	# apply_price_list passes the row doctype, get_item_details the parent
-	row_doctype = ctx.doctype if frappe.get_meta(ctx.doctype).istable else f"{ctx.doctype} Item"
-	stock_qty = flt(
-		flt(ctx.get("qty")) * flt(ctx.get("conversion_factor", 1)),
-		frappe.get_precision(row_doctype, "stock_qty"),
-	)
+	stock_qty = flt(flt(ctx.get("qty")) * flt(ctx.get("conversion_factor", 1)), get_stock_qty_precision(ctx))
 	prices = get_prices_fitting_packing_unit(prices, stock_qty)
 	return prices if is_party_price(prices) else None
+
+
+def get_stock_qty_precision(ctx) -> int:
+	# apply_price_list passes the row doctype, get_item_details the parent
+	doctype = ctx.get("doctype")
+	if doctype and not frappe.get_meta(doctype).istable:
+		doctype = f"{doctype} Item"
+
+	if (
+		doctype
+		and frappe.db.exists("DocType", doctype, cache=True)
+		and frappe.get_meta(doctype).has_field("stock_qty")
+	):
+		return frappe.get_precision(doctype, "stock_qty")
+	return frappe.get_precision("Item Price", "packing_unit")
 
 
 def is_party_price(item_prices):
@@ -1660,7 +1703,10 @@ def is_party_price(item_prices):
 
 def get_prices_fitting_packing_unit(item_prices, desired_qty):
 	for item_price in item_prices:
-		if not item_price.packing_unit or flt(desired_qty) % flt(item_price.packing_unit) == 0:
+		# a qty that rounds to 0 fits no packing unit
+		if not item_price.packing_unit or (
+			flt(desired_qty) and flt(desired_qty) % flt(item_price.packing_unit) == 0
+		):
 			return [item_price]
 
 	return []
@@ -1693,8 +1739,11 @@ def validate_conversion_rate(ctx: frappe._dict, meta):
 		ctx.conversion_rate = 1.0
 
 	if not ctx.ignore_conversion_rate and ctx.conversion_rate == 1 and ctx.currency != company_currency:
+		exchange_rate_side = (
+			"for_selling" if (ctx.parenttype or ctx.doctype) in sales_doctypes else "for_buying"
+		)
 		ctx.conversion_rate = (
-			get_exchange_rate(ctx.currency, company_currency, ctx.transaction_date, "for_buying") or 1.0
+			get_exchange_rate(ctx.currency, company_currency, ctx.transaction_date, exchange_rate_side) or 1.0
 		)
 
 	# validate currency conversion rate
@@ -1710,28 +1759,25 @@ def validate_conversion_rate(ctx: frappe._dict, meta):
 		get_field_precision(meta.get_field("conversion_rate"), frappe._dict({"fields": ctx})),
 	)
 
-	if ctx.price_list:
-		if not ctx.plc_conversion_rate and ctx.price_list_currency == frappe.db.get_value(
-			"Price List", ctx.price_list, "currency", cache=True
-		):
-			ctx.plc_conversion_rate = 1.0
 
-		# validate price list currency conversion rate
-		if not ctx.price_list_currency:
-			throw(_("Price List Currency not selected"))
-		else:
-			validate_conversion_rate(
-				ctx.price_list_currency,
-				ctx.plc_conversion_rate,
-				meta.get_translated_label("plc_conversion_rate"),
-				ctx.company,
-			)
+def validate_price_list_conversion_rate(ctx: frappe._dict, meta):
+	from erpnext.controllers.accounts_controller import validate_conversion_rate
 
-			if meta.get_field("plc_conversion_rate"):
-				ctx.plc_conversion_rate = flt(
-					ctx.plc_conversion_rate,
-					get_field_precision(meta.get_field("plc_conversion_rate"), frappe._dict({"fields": ctx})),
-				)
+	if not ctx.price_list_currency:
+		throw(_("Price List Currency not selected"))
+
+	validate_conversion_rate(
+		ctx.price_list_currency,
+		ctx.plc_conversion_rate,
+		meta.get_translated_label("plc_conversion_rate"),
+		ctx.company,
+	)
+
+	if meta.get_field("plc_conversion_rate"):
+		ctx.plc_conversion_rate = flt(
+			ctx.plc_conversion_rate,
+			get_field_precision(meta.get_field("plc_conversion_rate"), frappe._dict({"fields": ctx})),
+		)
 
 
 def get_party_item_code(ctx: frappe._dict, item_doc, out: frappe._dict):
@@ -1865,7 +1911,7 @@ def get_conversion_factor(item_code: str | None, uom: str, throw_if_missing: boo
 		.join(child)
 		.on(parent.name == child.parent)
 		.select(child.conversion_factor)
-		.where((parent.name.isin(item_codes)) & (child.uom == uom))
+		.where(parent.name.isin(item_codes) & (parent.stock_uom == item.stock_uom) & (child.uom == uom))
 		.orderby(parent.has_variants)
 		.limit(1)
 	)
@@ -1939,16 +1985,22 @@ def _get_bin_details(
 
 
 def get_company_total_stock(item_code, company):
+	return get_company_total_stock_of_items([item_code], company).get(item_code)
+
+
+def get_company_total_stock_of_items(item_codes, company):
 	bin = frappe.qb.DocType("Bin")
 	wh = frappe.qb.DocType("Warehouse")
 
-	return (
+	return dict(
 		frappe.qb.from_(bin)
 		.inner_join(wh)
 		.on(bin.warehouse == wh.name)
-		.select(Sum(bin.actual_qty))
-		.where((wh.company == company) & (bin.item_code == item_code))
-	).run()[0][0]
+		.select(bin.item_code, Sum(bin.actual_qty))
+		.where((wh.company == company) & (bin.item_code.isin(item_codes)))
+		.groupby(bin.item_code)
+		.run()
+	)
 
 
 @frappe.whitelist()
@@ -2073,11 +2125,15 @@ def get_price_list_currency_and_exchange_rate(ctx: frappe._dict):
 			or plc_conversion_rate
 		)
 
+	if not plc_conversion_rate and price_list_currency == ctx.currency:
+		plc_conversion_rate = ctx.conversion_rate
+
 	return frappe._dict(
 		{
 			"price_list_currency": price_list_currency,
 			"price_list_uom_dependant": price_list_uom_dependant,
-			"plc_conversion_rate": plc_conversion_rate or 1,
+			# left at 0 when no rate is found, so that validate_price_list_conversion_rate asks for it
+			"plc_conversion_rate": flt(plc_conversion_rate),
 		}
 	)
 

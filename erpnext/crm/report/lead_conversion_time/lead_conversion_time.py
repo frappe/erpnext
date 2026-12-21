@@ -4,7 +4,7 @@
 
 import frappe
 from frappe import _, msgprint
-from frappe.query_builder.functions import Count, Date
+from frappe.query_builder.functions import Count, Date, Min
 from frappe.utils import date_diff, flt, parse_addr, split_emails
 
 from erpnext.accounts.report.utils import validate_date_range
@@ -81,10 +81,15 @@ def get_columns():
 def get_communication_details(filters):
 	communication_list = []
 	converted_leads = set()
-	for opportunity in get_lead_opportunities():
-		if opportunity.party_name in converted_leads:
+	opportunities = get_lead_opportunities()
+	invoice_dates = get_first_invoice_dates(opportunities, filters)
+	for opportunity in opportunities:
+		if opportunity.party_name in converted_leads or opportunity.contact_email is None:
 			continue
-		row = get_conversion_details(opportunity, filters)
+		invoice_date = invoice_dates.get(opportunity.contact_email.lower())
+		if not invoice_date:
+			continue
+		row = get_conversion_details(opportunity, invoice_date)
 		if row:
 			converted_leads.add(opportunity.party_name)
 			communication_list.append(row)
@@ -100,27 +105,34 @@ def get_lead_opportunities() -> list[dict]:
 	)
 
 
-def get_conversion_details(d: dict, filters: dict) -> dict | None:
-	si = frappe.qb.DocType("Sales Invoice")
-	comm = frappe.qb.DocType("Communication")
+def get_first_invoice_dates(opportunities: list[dict], filters: dict) -> dict:
+	"""First submitted invoice date in the period, by lowercased contact email."""
+	emails = {d.contact_email for d in opportunities if d.contact_email is not None}
+	if not emails:
+		return {}
 
-	invoice = (
+	si = frappe.qb.DocType("Sales Invoice")
+	invoices = (
 		frappe.qb.from_(si)
-		.select(si.posting_date)
+		.select(si.contact_email, Min(si.posting_date))
 		.where(
-			(si.contact_email == d.contact_email)
+			si.contact_email.isin(list(emails))
 			& si.posting_date.between(filters.from_date, filters.to_date)
 			& (si.docstatus == 1)
 		)
-		.orderby(si.posting_date)
-		.limit(1)
+		.groupby(si.contact_email)
 		.run()
 	)
 
-	if not invoice:
-		return
+	invoice_dates = {}
+	for email, posting_date in invoices:
+		key = email.lower()
+		invoice_dates[key] = min(invoice_dates.get(key, posting_date), posting_date)
+	return invoice_dates
 
-	invoice_date = invoice[0][0]
+
+def get_conversion_details(d: dict, invoice_date) -> dict | None:
+	comm = frappe.qb.DocType("Communication")
 
 	communication_count = (
 		frappe.qb.from_(comm)

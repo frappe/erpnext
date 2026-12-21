@@ -13,6 +13,7 @@ from frappe.utils import cint, cstr, escape_html, flt, get_link_to_form, getdate
 from frappe.utils.nestedset import get_descendants_of
 
 from erpnext import _refuse
+from erpnext.accounts.default_accounts import CASH, get_default_account
 from erpnext.accounts.doctype.loyalty_program.loyalty_program import validate_loyalty_points
 from erpnext.accounts.doctype.payment_request.payment_request import make_payment_request
 from erpnext.accounts.doctype.pricing_rule.utils import validate_coupon_code
@@ -32,6 +33,7 @@ from erpnext.stock.serial_batch_bundle import get_serial_batch_list_from_item
 from erpnext.stock.serial_batch_identity import SerialBatchIdentity
 from erpnext.stock.stock_ledger import is_negative_stock_allowed
 from erpnext.stock.utils import get_bin_qty_map
+from erpnext.utilities import payment_app_import_guard
 
 
 class ProductBundleStockValidationError(frappe.ValidationError):
@@ -72,6 +74,7 @@ class POSInvoice(SalesInvoice):
 		amount_eligible_for_commission: DF.Currency
 		apply_discount_on: DF.Literal["", "Grand Total", "Net Total"]
 		auto_repeat: DF.Link | None
+		base_change_adjustment: DF.Currency
 		base_change_amount: DF.Currency
 		base_discount_amount: DF.Currency
 		base_grand_total: DF.Currency
@@ -84,6 +87,8 @@ class POSInvoice(SalesInvoice):
 		base_total_taxes_and_charges: DF.Currency
 		base_write_off_amount: DF.Currency
 		cash_bank_account: DF.Link | None
+		change_adjustment: DF.Currency
+		change_adjustment_account: DF.Link | None
 		change_amount: DF.Currency
 		commission_rate: DF.Float
 		company: DF.Link
@@ -229,9 +234,11 @@ class POSInvoice(SalesInvoice):
 		self.validate_loyalty_transaction()
 		self.set_paid_amount()
 		self.validate_change_amount()
+		self.validate_change_adjustment()
 		self.validate_change_account()
 		self.validate_item_cost_centers()
 		self.validate_warehouse()
+		self.validate_dropship_item()
 		self.validate_serialised_or_batched_item()
 		self.validate_stock_availablility()
 		self.validate_return_items_qty()
@@ -522,6 +529,14 @@ class POSInvoice(SalesInvoice):
 		if not self.get("is_return"):
 			return
 
+		original_items = {}
+		for row in frappe.get_all(
+			"POS Invoice Item",
+			filters={"parent": self.return_against},
+			fields=["item_code", "serial_no", "batch_no", "serial_and_batch_bundle"],
+		):
+			original_items.setdefault(row.item_code, []).append(row)
+
 		for d in self.get("items"):
 			if d.get("qty") > 0:
 				frappe.throw(
@@ -530,18 +545,14 @@ class POSInvoice(SalesInvoice):
 					).format(d.idx, frappe.bold(d.item_code)),
 					title=_("Invalid Item"),
 				)
-			self.validate_return_serial_nos(d)
+			self.validate_return_serial_nos(d, original_items.get(d.item_code, []))
 
-	def validate_return_serial_nos(self, item):
+	def validate_return_serial_nos(self, item, original_items):
 		serial_ids = get_serial_batch_list_from_item(item)[0]
 		if not serial_ids:
 			return
 		original_serials = set()
-		for row in frappe.get_all(
-			"POS Invoice Item",
-			filters={"parent": self.return_against, "item_code": item.item_code},
-			fields=["item_code", "serial_no", "batch_no", "serial_and_batch_bundle"],
-		):
+		for row in original_items:
 			original_serials.update(get_serial_batch_list_from_item(row)[0])
 
 		invalid_serials = [name for name in serial_ids if name not in original_serials]
@@ -577,14 +588,26 @@ class POSInvoice(SalesInvoice):
 		self.paid_amount = flt(self.paid_amount, self.precision("paid_amount"))
 		self.base_paid_amount = flt(self.base_paid_amount, self.precision("base_paid_amount"))
 
+	def get_change_before_adjustment(self) -> float:
+		# a POS Invoice gives change out of the write-off as well
+		return flt(
+			super().get_change_before_adjustment() + flt(self.write_off_amount),
+			self.precision("change_amount"),
+		)
+
 	def validate_change_amount(self):
 		grand_total = flt(self.rounded_total) or flt(self.grand_total)
 		self.change_amount = self.base_change_amount = 0
+		self.change_adjustment = flt(self.change_adjustment, self.precision("change_adjustment"))
+		self.base_change_adjustment = flt(
+			self.change_adjustment * flt(self.conversion_rate), self.precision("base_change_adjustment")
+		)
 		if grand_total < flt(
 			flt(self.paid_amount) + flt(self.write_off_amount), self.precision("grand_total")
 		):
 			self.change_amount = flt(
-				self.paid_amount - grand_total + flt(self.write_off_amount), self.precision("change_amount")
+				self.paid_amount - grand_total + flt(self.write_off_amount) - self.change_adjustment,
+				self.precision("change_amount"),
 			)
 			self.base_change_amount = flt(
 				self.change_amount * flt(self.conversion_rate), self.precision("base_change_amount")
@@ -739,6 +762,7 @@ class POSInvoice(SalesInvoice):
 				"company",
 				"select_print_heading",
 				"write_off_account",
+				"change_adjustment_account",
 				"taxes_and_charges",
 				"write_off_cost_center",
 				"apply_discount_on",
@@ -791,9 +815,7 @@ class POSInvoice(SalesInvoice):
 				TaxService(self).set_taxes()
 
 		if not self.account_for_change_amount:
-			self.account_for_change_amount = frappe.get_cached_value(
-				"Company", self.company, "default_cash_account"
-			)
+			self.account_for_change_amount = get_default_account(self.company, CASH)
 
 		return profile
 
@@ -838,7 +860,7 @@ class POSInvoice(SalesInvoice):
 			update_multi_mode_option(self, pos_profile)
 			self.paid_amount = 0
 
-	@frappe.whitelist()
+	@frappe.whitelist(methods=["POST"])
 	def create_payment_request(self):
 		for pay in self.payments:
 			if pay.type == "Phone":
@@ -848,11 +870,14 @@ class POSInvoice(SalesInvoice):
 				if not self.contact_mobile:
 					frappe.throw(_("Please enter the phone number first"))
 
-				pay_req = self.get_existing_payment_request(pay)
+				with payment_app_import_guard():
+					pay_req = self.get_existing_payment_request(pay)
+
 				if not pay_req:
 					pay_req = self.get_new_payment_request(pay)
 					pay_req.submit()
 				else:
+					pay_req.check_permission("email")
 					pay_req.request_phone_payment()
 
 				return pay_req
@@ -874,20 +899,26 @@ class POSInvoice(SalesInvoice):
 				)
 
 	def get_new_payment_request(self, mop):
-		payment_gateway_account = frappe.db.get_value(
+		payment_gateway_details = frappe.db.get_value(
 			"Payment Gateway Account",
 			{
 				"payment_account": mop.account,
 			},
-			["name"],
+			["parent", "payment_account"],
+			as_dict=1,
 		)
+
+		if not payment_gateway_details:
+			frappe.throw(_("No Payment Gateway Account is configured for account {0}").format(mop.account))
 
 		args = {
 			"dt": "POS Invoice",
 			"dn": self.name,
-			"recipient_id": self.contact_mobile,
+			"recipient_id": self.contact_email,
+			"phone_number": self.contact_mobile,
 			"mode_of_payment": mop.mode_of_payment,
-			"payment_gateway_account": payment_gateway_account,
+			"payment_gateway": payment_gateway_details.parent,
+			"payment_account": payment_gateway_details.payment_account,
 			"payment_request_type": "Inward",
 			"party_type": "Customer",
 			"party": self.customer,
@@ -896,21 +927,15 @@ class POSInvoice(SalesInvoice):
 		return make_payment_request(**args)
 
 	def get_existing_payment_request(self, pay):
-		payment_gateway_account = frappe.db.get_value(
-			"Payment Gateway Account",
-			{
-				"payment_account": pay.account,
-			},
-			["name"],
-		)
-
 		filters = {
 			"reference_doctype": "POS Invoice",
 			"reference_name": self.name,
-			"payment_gateway_account": payment_gateway_account,
-			"email_to": self.contact_mobile,
+			"payment_account": pay.account,
 		}
-		pr = frappe.db.get_value("Payment Request", filters=filters)
+		# requests made before the phone number field was used carry the number in email_to
+		pr = frappe.db.get_value(
+			"Payment Request", filters={**filters, "phone_number": self.contact_mobile}
+		) or frappe.db.get_value("Payment Request", filters={**filters, "email_to": self.contact_mobile})
 		if pr:
 			return frappe.get_doc("Payment Request", pr)
 
@@ -1170,12 +1195,19 @@ def make_merge_log(invoices: str | list):
 		if not inv["name"] or not frappe.has_permission("POS Invoice", "read", doc=inv["name"]):
 			_refuse()
 
+	invoice_data = {
+		d.name: d
+		for d in frappe.get_all(
+			"POS Invoice",
+			filters={"name": ["in", [inv["name"] for inv in invoices]]},
+			fields=["name", "customer", "posting_date", "grand_total"],
+		)
+	}
+
 	merge_log = frappe.new_doc("POS Invoice Merge Log")
 	merge_log.posting_date = getdate(nowdate())
 	for inv in invoices:
-		inv_data = frappe.db.get_values(
-			"POS Invoice", inv.get("name"), ["customer", "posting_date", "grand_total"], as_dict=1
-		)[0]
+		inv_data = invoice_data[inv.get("name")]
 		merge_log.customer = inv_data.customer
 		merge_log.append(
 			"pos_invoices",
@@ -1220,17 +1252,27 @@ def item_query(
 	filters: dict,
 	as_dict: bool = False,
 ):
-	if pos_profile := filters.get("pos_profile")[1]:
-		pos_profile = frappe.get_cached_doc("POS Profile", pos_profile)
+	if pos_profile := get_permitted_pos_profile(filters.pop("pos_profile", None)):
 		if item_groups := get_item_group(pos_profile):
 			filters["item_group"] = ["in", tuple(item_groups)]
 
-		del filters["pos_profile"]
-
-	else:
-		filters.pop("pos_profile", None)
-
 	return _item_query(doctype, txt, searchfield, start, page_len, filters, as_dict)
+
+
+def get_permitted_pos_profile(condition):
+	if not condition or not condition[1]:
+		return
+
+	pos_profile = condition[1]
+	# doctype check first, so an unentitled caller can't tell missing names from existing ones
+	if not (
+		isinstance(pos_profile, str)
+		and frappe.has_permission("POS Profile", "select")
+		and frappe.has_permission("POS Profile", "select", doc=pos_profile)
+	):
+		_refuse()
+
+	return frappe.get_cached_doc("POS Profile", pos_profile)
 
 
 def get_item_group(pos_profile):

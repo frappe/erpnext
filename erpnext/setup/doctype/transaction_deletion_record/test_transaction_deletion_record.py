@@ -797,7 +797,6 @@ class TestTransactionDeletionRecord(ERPNextTestSuite):
 			"Journal Entry Template",
 			"Dunning Type",
 			"Bank Transaction Rule",
-			"Payment Gateway Account",
 			"Email Account",
 			"Communication",
 			"Email Digest",
@@ -1063,6 +1062,14 @@ class TestTransactionDeletionRecord(ERPNextTestSuite):
 		tdr.append("doctypes_to_delete", {"doctype_name": "DocType"})  # Protected
 
 		# Should throw validation error
+		with self.assertRaises(frappe.ValidationError):
+			tdr.insert()
+
+	def test_validation_prevents_excluded_doctypes(self):
+		tdr = frappe.new_doc("Transaction Deletion Record")
+		tdr.company = "_Test Company 7"
+		tdr.append("doctypes_to_delete", {"doctype_name": "Warehouse", "company_field": "company"})
+
 		with self.assertRaises(frappe.ValidationError):
 			tdr.insert()
 

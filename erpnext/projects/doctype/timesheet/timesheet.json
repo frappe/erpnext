@@ -106,7 +106,8 @@
    "fieldtype": "Link",
    "in_standard_filter": 1,
    "label": "Employee",
-   "options": "Employee"
+   "options": "Employee",
+   "search_index": 1
   },
   {
    "depends_on": "employee",
@@ -136,7 +137,8 @@
    "in_global_search": 1,
    "label": "User",
    "options": "User",
-   "read_only": 1
+   "read_only": 1,
+   "search_index": 1
   },
   {
    "fieldname": "start_date",
@@ -282,6 +284,7 @@
    "fieldname": "base_total_costing_amount",
    "fieldtype": "Currency",
    "label": "Base Total Costing Amount",
+   "options": "Company:company:default_currency",
    "print_hide": 1,
    "read_only": 1
   },
@@ -289,6 +292,7 @@
    "fieldname": "base_total_billable_amount",
    "fieldtype": "Currency",
    "label": "Base Total Billable Amount",
+   "options": "Company:company:default_currency",
    "print_hide": 1,
    "read_only": 1
   },
@@ -296,11 +300,11 @@
    "fieldname": "base_total_billed_amount",
    "fieldtype": "Currency",
    "label": "Base Total Billed Amount",
+   "options": "Company:company:default_currency",
    "print_hide": 1,
    "read_only": 1
   },
   {
-   "default": "1",
    "fieldname": "exchange_rate",
    "fieldtype": "Float",
    "label": "Exchange Rate"
@@ -316,7 +320,7 @@
  "is_submittable": 1,
  "link_display_mode": "Search",
  "links": [],
- "modified": "2026-11-09 13:38:27.908228",
+ "modified": "2026-12-11 12:30:00.000000",
  "modified_by": "Administrator",
  "module": "Projects",
  "name": "Timesheet",

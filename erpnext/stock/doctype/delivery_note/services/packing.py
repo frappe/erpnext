@@ -17,13 +17,8 @@ class PackingService:
 		doc = self.doc
 
 		if frappe.db.exists("Packing Slip", {"docstatus": 1, "delivery_note": doc.name}):
-			product_bundle_list = self.get_product_bundle_list()
-			for item in doc.items + doc.packed_items:
-				if (
-					item.item_code not in product_bundle_list
-					and flt(item.packed_qty)
-					and flt(item.packed_qty) != flt(item.qty)
-				):
+			for item in self.get_rows_to_pack():
+				if flt(item.packed_qty) and flt(item.packed_qty) != flt(item.qty):
 					frappe.throw(
 						_("Row {0}: Packed Qty must be equal to {1} Qty.").format(
 							item.idx, frappe.bold(item.doctype)
@@ -31,22 +26,11 @@ class PackingService:
 					)
 
 	def has_unpacked_items(self) -> bool:
-		doc = self.doc
-		product_bundle_list = self.get_product_bundle_list()
+		return any(flt(item.packed_qty) < flt(item.qty) for item in self.get_rows_to_pack())
 
-		for item in doc.items + doc.packed_items:
-			if item.item_code not in product_bundle_list and flt(item.packed_qty) < flt(item.qty):
-				return True
-
-		return False
-
-	def get_product_bundle_list(self) -> list[str]:
-		items_list = [item.item_code for item in self.doc.items]
-		return frappe.db.get_all(
-			"Product Bundle",
-			filters={"new_item_code": ["in", items_list], "is_active": 1, "docstatus": 1},
-			pluck="name",
-		)
+	def get_rows_to_pack(self) -> list:
+		# a bundle row is packed through its packed items, whatever the state of its version
+		return [item for item in self.doc.items if not item.is_product_bundle] + self.doc.packed_items
 
 	def cancel_packing_slips(self) -> None:
 		"""Cancel submitted packing slips related to this delivery note"""

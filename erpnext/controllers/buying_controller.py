@@ -3,15 +3,17 @@
 
 
 import json
+from collections import defaultdict
 
 import frappe
 from frappe import ValidationError, _, msgprint
 from frappe.contacts.doctype.address.address import render_address
-from frappe.query_builder.functions import Abs, Sum
+from frappe.query_builder.functions import Abs, Coalesce, Sum
 from frappe.utils import cint, flt, format_date, get_link_to_form, getdate
 from frappe.utils.data import nowtime
 
 import erpnext
+from erpnext.accounts.default_accounts import PURCHASE_EXPENSE, PURCHASE_EXPENSE_CONTRA, get_default_account
 from erpnext.accounts.doctype.accounting_dimension.accounting_dimension import get_dimensions
 from erpnext.accounts.doctype.budget.budget import validate_expense_against_budget
 from erpnext.accounts.party import _get_party_details
@@ -30,6 +32,7 @@ from erpnext.controllers.subcontracting_controller import SubcontractingControll
 from erpnext.setup.doctype.terms_and_conditions.terms_and_conditions import validate_terms_and_conditions
 from erpnext.setup.utils import get_exchange_rate
 from erpnext.stock.doctype.item.item import validate_item_uoms
+from erpnext.stock.doctype.item_manufacturer.item_manufacturer import _get_item_manufacturer_part_no
 from erpnext.stock.doctype.serial_no.serial_no import get_serial_nos
 from erpnext.stock.get_item_details import (
 	NOT_APPLICABLE_TAX,
@@ -43,6 +46,9 @@ from erpnext.utilities.transaction_base import get_whole_number_uoms
 
 class QtyMismatchError(ValidationError):
 	pass
+
+
+PREVIOUS_ROW_CHARGE_TYPES = ("On Previous Row Amount", "On Previous Row Total")
 
 
 class BuyingController(SubcontractingController):
@@ -62,6 +68,7 @@ class BuyingController(SubcontractingController):
 			self.supplier_name = frappe.db.get_value("Supplier", self.supplier, "supplier_name")
 
 		self.validate_items()
+		self.set_manufacturer_part_no()
 		validate_item_uoms(self.get("items"))
 		self.set_received_qty()
 		self.set_qty_as_per_stock_uom()
@@ -87,9 +94,38 @@ class BuyingController(SubcontractingController):
 			set_landed_cost_voucher_amount(self)
 
 		if self.doctype in ("Purchase Receipt", "Purchase Invoice"):
+			self.set_allocate_by_item_wise_tax()
 			self.update_valuation_rate()
 			self.sync_accepted_packages()
 			self.set_serial_and_batch_bundle()
+
+	def set_manufacturer_part_no(self):
+		"""As in the form, a part number left as it was follows a changed manufacturer that has one."""
+		before_save = self.get_doc_before_save()
+		if not before_save:
+			return
+
+		saved_rows = {row.name: row for row in before_save.get("items")}
+		for row in self.get("items"):
+			saved_row = saved_rows.get(row.name)
+			if (
+				saved_row
+				and row.manufacturer
+				and row.manufacturer != saved_row.manufacturer
+				and row.manufacturer_part_no == saved_row.manufacturer_part_no
+				and not frappe.db.exists(
+					"Item Manufacturer",
+					{
+						"item_code": row.item_code,
+						"manufacturer": row.manufacturer,
+						"manufacturer_part_no": row.manufacturer_part_no,
+					},
+				)
+			):
+				row.manufacturer_part_no = (
+					_get_item_manufacturer_part_no(row.item_code, row.manufacturer)
+					or row.manufacturer_part_no
+				)
 
 	def onload(self):
 		super().onload()
@@ -153,9 +189,7 @@ class BuyingController(SubcontractingController):
 		if self.get("is_return"):
 			return
 
-		if self.is_internal_transfer() and (
-			self.doctype == "Purchase Receipt" or (self.doctype == "Purchase Invoice" and self.update_stock)
-		):
+		if self.get("is_internal_supplier") and self.is_stock_receipt():
 			field = "delivery_note_item" if self.doctype == "Purchase Receipt" else "sales_invoice_item"
 
 			doctype = "Delivery Note Item" if self.doctype == "Purchase Receipt" else "Sales Invoice Item"
@@ -173,32 +207,39 @@ class BuyingController(SubcontractingController):
 			if not bundle_ids:
 				return
 
+			received_batch_qty = self.get_received_batch_qty()
 			for item in self.get("items"):
-				reference = item.get(field) or item.get("delivery_note_packed_item")
+				reference = self.get_delivered_row(item)
 				if reference and not item.serial_and_batch_bundle and bundle_ids.get(reference):
-					item.serial_and_batch_bundle = self.make_accepted_package(item, bundle_ids.get(reference))
+					item.serial_and_batch_bundle = self.make_accepted_package(
+						item, bundle_ids.get(reference), received_batch_qty.get(reference)
+					)
 
 				elif item.serial_and_batch_bundle:
 					self.resize_package(item, "serial_and_batch_bundle", "qty")
 
-				if item.get(field) and bundle_ids.get(item.get(field)):
-					self.set_rejected_package(item, bundle_ids.get(item.get(field)))
+				if reference and bundle_ids.get(reference):
+					self.set_rejected_package(
+						item, bundle_ids.get(reference), received_batch_qty.get(reference)
+					)
 
-	def make_accepted_package(self, row, package) -> str:
+	def make_accepted_package(self, row, package, received_batch_qty=None) -> str:
 		"""Package of the material the row accepts.
 
 		A row that rejects nothing keeps the package of the in-transit warehouse it came out of. A
 		row that rejects material needs a package of the accepted warehouse instead, since that is
 		the entry it belongs to; the material leaving the in-transit warehouse gets a package of its
-		own when the receipt is submitted.
+		own when the receipt is submitted. An inter-company receipt has no in-transit warehouse, so it
+		always gets a package of the accepted warehouse.
 		"""
-		if not self.has_rejected_stock(row):
+		if self.keeps_transit_package(row):
 			return self.make_package_for_transfer(
 				package,
 				row.from_warehouse,
 				type_of_transaction="Outward",
 				do_not_submit=True,
 				qty=get_stock_qty(row, row.qty),
+				exclude_batch_qty=received_batch_qty,
 			)
 
 		if not flt(row.stock_qty):
@@ -211,7 +252,66 @@ class BuyingController(SubcontractingController):
 			do_not_submit=True,
 			qty=get_stock_qty(row, row.qty),
 			exclude_serial_nos=self.get_rejected_serial_nos(row),
+			exclude_batch_qty=received_batch_qty,
 		)
+
+	def get_delivered_row(self, row) -> str | None:
+		field = "delivery_note_item" if self.doctype == "Purchase Receipt" else "sales_invoice_item"
+		return row.get(field) or row.get("delivery_note_packed_item")
+
+	def get_received_batch_qty(self) -> dict:
+		"""Batch qty that the other receipts of each delivered row, net of their returns, took out of
+		transit, by delivered row. One query for the receipt, on the item and warehouse index."""
+		rows = [d for d in self.get("items") if d.get("from_warehouse") and self.get_delivered_row(d)]
+		if not rows:
+			return {}
+
+		if self.doctype == "Purchase Receipt":
+			reference_fields, return_field = (
+				("delivery_note_item", "delivery_note_packed_item"),
+				"purchase_receipt_item",
+			)
+		else:
+			reference_fields, return_field = ("sales_invoice_item",), "purchase_invoice_item"
+
+		received = frappe.qb.DocType(rows[0].doctype)
+		original = frappe.qb.DocType(rows[0].doctype).as_("original")
+		delivered_row = Coalesce(
+			*[original[f] for f in reference_fields], *[received[f] for f in reference_fields]
+		)
+
+		sle = frappe.qb.DocType("Stock Ledger Entry")
+		entry = frappe.qb.DocType("Serial and Batch Entry")
+		query = (
+			frappe.qb.from_(sle)
+			.inner_join(entry)
+			.on(entry.parent == sle.serial_and_batch_bundle)
+			.inner_join(received)
+			.on(received.name == sle.voucher_detail_no)
+			.left_join(original)
+			.on(original.name == received[return_field])
+			.select(delivered_row, entry.batch_no, Sum(entry.qty))
+			.where(
+				sle.item_code.isin({d.item_code for d in rows})
+				& sle.warehouse.isin({d.from_warehouse for d in rows})
+				& (sle.voucher_type == self.doctype)
+				& (sle.voucher_no != self.name)
+				& (sle.is_cancelled == 0)
+				& delivered_row.isin({self.get_delivered_row(d) for d in rows})
+				& entry.batch_no.isnotnull()
+				& entry.serial_no.isnull()
+			)
+			.groupby(delivered_row, entry.batch_no)
+		)
+		if frappe.db.db_type == "mariadb":
+			query = query.force_index("item_code_warehouse_posting_datetime_creation_index")
+
+		received_batch_qty = defaultdict(dict)
+		for reference, batch_no, qty in query.run():
+			if flt(qty) < 0:
+				received_batch_qty[reference][batch_no] = -flt(qty)
+
+		return received_batch_qty
 
 	def get_delivered_package(self, row) -> str | None:
 		"""Package of the material the delivery note put in the in-transit warehouse."""
@@ -260,33 +360,42 @@ class BuyingController(SubcontractingController):
 			)
 		)
 
-	def set_rejected_package(self, row, package) -> None:
+	def set_rejected_package(self, row, package, received_batch_qty=None) -> None:
 		"""Package of the material the row rejects.
 
-		A receipt of an internal transfer builds no package for it on its own, so rejected material
+		A receipt from an internal supplier builds no package for it on its own, so rejected material
 		of a tracked item would have nothing to say where it came from.
 		"""
-		if not self.has_rejected_stock(row):
+		if not get_stock_qty(row, row.rejected_qty):
 			self.remove_package(row, "rejected_serial_and_batch_bundle")
 			return
 
-		if row.get("rejected_serial_and_batch_bundle"):
+		rejected_package = row.get("rejected_serial_and_batch_bundle")
+		if rejected_package:
 			self.resize_package(row, "rejected_serial_and_batch_bundle", "rejected_qty")
-			return
+			if (
+				frappe.db.get_value("Serial and Batch Bundle", rejected_package, "warehouse")
+				== row.rejected_warehouse
+			):
+				return
 
-		if not row.rejected_warehouse:
-			return
+		# the rejected warehouse changed: the selected rejected batches move with it
+		new_package = None
+		if row.rejected_warehouse:
+			new_package = self.make_package_for_transfer(
+				rejected_package or package,
+				row.rejected_warehouse,
+				type_of_transaction="Inward",
+				do_not_submit=True,
+				qty=get_stock_qty(row, row.rejected_qty),
+				exclude_serial_nos=self.get_accepted_serial_nos(row),
+				exclude_batch_qty=None if rejected_package else received_batch_qty,
+				from_last_entry=True,
+			)
+			frappe.db.set_value("Serial and Batch Bundle", new_package, "is_rejected", 1)
 
-		row.rejected_serial_and_batch_bundle = self.make_package_for_transfer(
-			package,
-			row.rejected_warehouse,
-			type_of_transaction="Inward",
-			do_not_submit=True,
-			qty=get_stock_qty(row, row.rejected_qty),
-			exclude_serial_nos=self.get_accepted_serial_nos(row),
-		)
-
-		frappe.db.set_value("Serial and Batch Bundle", row.rejected_serial_and_batch_bundle, "is_rejected", 1)
+		self.remove_package(row, "rejected_serial_and_batch_bundle")
+		row.rejected_serial_and_batch_bundle = new_package
 
 	def remove_package(self, row, bundle_field) -> None:
 		"""Drop the draft package of a row that no longer moves that material."""
@@ -337,35 +446,52 @@ class BuyingController(SubcontractingController):
 
 		A row that rejects material carries the package of its accepted warehouse; a row that
 		rejects nothing carries the package of the in-transit warehouse it came out of. Editing the
-		split moves the package from one to the other.
+		split rebuilds the package from the delivered one; a change of warehouse only moves the
+		package's batches. An inter-company row always carries the package of its accepted warehouse.
 		"""
-		if not self.is_internal_receipt() or self.is_return:
+		if not (self.get("is_internal_supplier") and self.is_stock_receipt()) or self.is_return:
 			return
 
+		packages = [
+			row.serial_and_batch_bundle for row in self.get("items") if row.get("serial_and_batch_bundle")
+		]
+		if not packages:
+			return
+
+		draft_packages = {
+			d.name: d
+			for d in frappe.get_all(
+				"Serial and Batch Bundle",
+				filters={"name": ("in", packages), "docstatus": 0},
+				fields=["name", "warehouse", "type_of_transaction"],
+			)
+		}
+
+		received_batch_qty = None
 		for row in self.get("items"):
 			package = row.get("serial_and_batch_bundle")
-			if not package:
+			details = draft_packages.get(package)
+			if not details:
 				continue
 
-			details = frappe.db.get_value(
-				"Serial and Batch Bundle",
-				package,
-				["warehouse", "type_of_transaction", "docstatus"],
-				as_dict=True,
-			)
-			if not details or details.docstatus != 0:
-				continue
-
-			if self.has_rejected_stock(row):
-				wanted = (row.warehouse, "Inward")
-			else:
+			if self.keeps_transit_package(row):
 				wanted = (row.from_warehouse, "Outward")
+			else:
+				wanted = (row.warehouse, "Inward")
 
 			if (details.warehouse, details.type_of_transaction) == wanted:
 				continue
 
+			if details.type_of_transaction != wanted[1]:
+				source = self.get_delivered_package(row) or package
+			else:
+				source = package
+
+			if received_batch_qty is None:
+				received_batch_qty = self.get_received_batch_qty()
+
 			row.serial_and_batch_bundle = self.make_accepted_package(
-				row, self.get_delivered_package(row) or package
+				row, source, received_batch_qty.get(self.get_delivered_row(row))
 			)
 			frappe.delete_doc("Serial and Batch Bundle", package, force=True, ignore_permissions=True)
 
@@ -392,16 +518,21 @@ class BuyingController(SubcontractingController):
 
 	def set_rate_for_standalone_debit_note(self):
 		if self.get("is_return") and self.get("update_stock") and not self.return_against:
+			# set_missing_values sets the supplier and exchange rate only later
+			self.set_supplier_from_item_default()
+			self.set_price_list_currency("Buying")
+			exchange_rate = self.get_standalone_debit_note_exchange_rate()
 			for row in self.items:
 				if row.rate <= 0:
-					# override the rate with valuation rate
-					row.rate = _get_incoming_rate(
+					# override the rate with valuation rate, converted to the row's UOM and currency
+					conversion_factor = self.get_standalone_debit_note_conversion_factor(row)
+					valuation_rate = _get_incoming_rate(
 						{
 							"item_code": row.item_code,
 							"warehouse": row.warehouse,
 							"posting_date": self.get("posting_date"),
 							"posting_time": self.get("posting_time"),
-							"qty": row.qty,
+							"qty": flt(flt(row.qty) * conversion_factor, row.precision("stock_qty")),
 							"serial_and_batch_bundle": row.get("serial_and_batch_bundle"),
 							"company": self.company,
 							"voucher_type": self.doctype,
@@ -410,10 +541,48 @@ class BuyingController(SubcontractingController):
 						},
 						raise_error_if_no_rate=False,
 					)
+					row.rate = flt(
+						valuation_rate * conversion_factor / exchange_rate,
+						row.precision("rate"),
+					)
+					if not row.rate and flt(valuation_rate) > 0:
+						frappe.throw(
+							_(
+								"Row #{0}: The valuation rate of Item {1} rounds to 0 in the invoice currency. Increase the precision of Rate or enter the rate."
+							).format(row.idx, frappe.bold(row.item_code))
+						)
 
 					row.discount_percentage = 0.0
 					row.discount_amount = 0.0
 					row.margin_rate_or_amount = 0.0
+
+	def get_standalone_debit_note_exchange_rate(self):
+		# without a price list, a missing currency is set from the supplier only later
+		currency = self.currency or frappe.get_cached_value("Supplier", self.supplier, "default_currency")
+		if (currency or self.company_currency) == self.company_currency:
+			return 1.0
+		return flt(self.conversion_rate) or 1.0
+
+	@staticmethod
+	def get_standalone_debit_note_conversion_factor(row):
+		"""Factor of the row's UOM, as its UOM and stock UOM are set from the item only later."""
+		item = (
+			frappe.get_cached_value("Item", row.item_code, ["stock_uom", "purchase_uom"], as_dict=True)
+			or frappe._dict()
+		)
+		if not row.uom:
+			# a factor sent without a UOM is not the factor of the UOM the row gets
+			row.uom = item.purchase_uom or item.stock_uom
+			row.conversion_factor = get_conversion_factor(row.item_code, row.uom, throw_if_missing=True).get(
+				"conversion_factor"
+			)
+
+		if row.uom == item.stock_uom:
+			return 1.0
+
+		return flt(row.conversion_factor) or get_conversion_factor(row.item_code, row.uom).get(
+			"conversion_factor"
+		)
 
 	def set_missing_values(self, for_validate=False):
 		super().set_missing_values(for_validate)
@@ -429,14 +598,18 @@ class BuyingController(SubcontractingController):
 					party_type="Supplier",
 					doctype=self.doctype,
 					company=self.company,
+					posting_date=self.get("posting_date") or self.get("transaction_date"),
+					bill_date=self.get("bill_date"),
 					party_address=self.get("supplier_address"),
 					shipping_address=self.get("shipping_address"),
 					dispatch_address=self.get("dispatch_address"),
 					company_address=self.get("billing_address"),
 					fetch_payment_terms_template=not self.get("ignore_default_payment_terms_template"),
 					ignore_permissions=self.flags.ignore_permissions,
+					contact_person=self.get("contact_person"),
 				)
 			)
+			self.set_contact_details()
 
 		self.set_missing_item_details(for_validate)
 
@@ -658,9 +831,13 @@ class BuyingController(SubcontractingController):
 		fields = ("purchase_expense_account", "purchase_expense_contra_account")
 		details = get_purchase_expense_account(item_code, self.company)
 
-		for field in fields:
+		company_purposes = {
+			"purchase_expense_account": PURCHASE_EXPENSE,
+			"purchase_expense_contra_account": PURCHASE_EXPENSE_CONTRA,
+		}
+		for field, purpose in company_purposes.items():
 			if not details.get(field):
-				details[field] = frappe.get_cached_value("Company", self.company, field)
+				details[field] = get_default_account(self.company, purpose)
 
 		for field in fields:
 			if not details.get(field):
@@ -826,6 +1003,32 @@ class BuyingController(SubcontractingController):
 
 		update_regional_item_valuation_rate(self)
 
+	def set_allocate_by_item_wise_tax(self):
+		"""Previous Row charges of documents valued before this flag keep their net amount split.
+		A return keeps the split of each charge it carries over from its original."""
+		original_split = self.get_original_previous_row_split()
+		for tax in self.get("taxes"):
+			allocate = 0
+			if tax.charge_type in PREVIOUS_ROW_CHARGE_TYPES:
+				allocate = original_split.get((tax.charge_type, tax.account_head), 1)
+
+			tax.allocate_by_item_wise_tax = cint(allocate)
+
+	def get_original_previous_row_split(self) -> dict:
+		if not (self.get("is_return") and self.get("return_against")):
+			return {}
+
+		charges = frappe.get_all(
+			"Purchase Taxes and Charges",
+			filters={
+				"parenttype": self.doctype,
+				"parent": self.return_against,
+				"charge_type": ["in", PREVIOUS_ROW_CHARGE_TYPES],
+			},
+			fields=["charge_type", "account_head", "allocate_by_item_wise_tax"],
+		)
+		return {(d.charge_type, d.account_head): d.allocate_by_item_wise_tax for d in charges}
+
 	def get_rejected_valuation_rate(self, row) -> float:
 		if not is_rejected_material_valued(self.doctype, row.name):
 			return 0.0
@@ -862,7 +1065,7 @@ class BuyingController(SubcontractingController):
 			elif d.charge_type == "Actual" and d.get("allocate_full_amount_to_stock_items"):
 				# Allocate the full amount to stock/asset items only (e.g. Freight)
 				total_actual_tax_on_stock_items += amount
-			elif d.charge_type != "On Item Quantity":
+			elif not is_valued_by_item_wise_tax(d):
 				total_actual_tax_amount += amount
 
 		return tax_accounts, total_valuation_amount, total_actual_tax_amount, total_actual_tax_on_stock_items
@@ -899,12 +1102,12 @@ class BuyingController(SubcontractingController):
 		self._spread_charge_over_items(charge_per_item, total_on_all_items, all_items)
 		self._spread_charge_over_items(charge_per_item, total_on_stock_items, stock_items)
 		for tax in self.get("taxes"):
-			if tax.charge_type == "On Item Quantity" and tax.category in ("Valuation", "Valuation and Total"):
-				for item_idx, amount in self.get_quantity_based_tax_amounts(tax).items():
+			if tax.category in ("Valuation", "Valuation and Total") and is_valued_by_item_wise_tax(tax):
+				for item_idx, amount in self.get_item_wise_tax_amounts(tax).items():
 					charge_per_item[item_idx] = charge_per_item.get(item_idx, 0.0) + amount
 		return charge_per_item
 
-	def get_quantity_based_tax_amounts(self, tax):
+	def get_item_wise_tax_amounts(self, tax):
 		# Reuse the signed, rounded base amounts calculated for each item.
 		if self.get("_item_wise_tax_details"):
 			return {
@@ -992,10 +1195,10 @@ class BuyingController(SubcontractingController):
 			if not amount:
 				continue
 
-			if tax.charge_type == "On Item Quantity":
+			if is_valued_by_item_wise_tax(tax):
 				amount = sum(
 					charge
-					for item_idx, charge in self.get_quantity_based_tax_amounts(tax).items()
+					for item_idx, charge in self.get_item_wise_tax_amounts(tax).items()
 					if item_idx in stock_item_idx
 				)
 			elif tax.charge_type == "Actual" and not tax.get("allocate_full_amount_to_stock_items"):
@@ -1066,18 +1269,29 @@ class BuyingController(SubcontractingController):
 		}
 
 		ref_doctype = ref_doctype_map.get(self.doctype)
+		ref_field = frappe.scrub(ref_doctype)
 		returned_field = frappe.scrub(self.doctype) + "_item"
 		component_rates = self.get_component_incoming_rates()
+		returned_rates = (
+			get_field_by_name(
+				self.doctype + " Item", self.get_row_values(returned_field), "sales_incoming_rate"
+			)
+			if self.get("is_return")
+			else {}
+		)
+		ref_rates = get_field_by_name(
+			ref_doctype,
+			self.get_row_values(ref_field),
+			"incoming_rate" if self.get("is_internal_supplier") else "rate",
+		)
 		for d in self.get("items"):
 			if self.get("is_return") and d.get(returned_field):
-				d.sales_incoming_rate = flt(
-					frappe.db.get_value(self.doctype + " Item", d.get(returned_field), "sales_incoming_rate")
-				)
+				d.sales_incoming_rate = flt(returned_rates.get(d.get(returned_field)))
 			elif d.get("delivery_note_packed_item") in component_rates:
 				d.sales_incoming_rate = flt(
 					component_rates[d.delivery_note_packed_item] * (d.conversion_factor or 1)
 				)
-			elif not d.get(frappe.scrub(ref_doctype)):
+			elif not d.get(ref_field):
 				posting_time = self.get("posting_time")
 				if not posting_time:
 					posting_time = nowtime()
@@ -1101,11 +1315,10 @@ class BuyingController(SubcontractingController):
 
 				d.sales_incoming_rate = flt(outgoing_rate * (d.conversion_factor or 1))
 			else:
-				field = "incoming_rate" if self.get("is_internal_supplier") else "rate"
-				d.sales_incoming_rate = flt(
-					frappe.db.get_value(ref_doctype, d.get(frappe.scrub(ref_doctype)), field)
-					* (d.conversion_factor or 1)
-				)
+				d.sales_incoming_rate = flt(ref_rates.get(d.get(ref_field)) * (d.conversion_factor or 1))
+
+	def get_row_values(self, fieldname) -> list:
+		return [d.get(fieldname) for d in self.get("items") if d.get(fieldname)]
 
 	def set_qty_as_per_stock_uom(self):
 		allow_to_edit_stock_qty = frappe.get_single_value(
@@ -1181,9 +1394,22 @@ class BuyingController(SubcontractingController):
 	def is_internal_receipt(self) -> bool:
 		return self.is_internal_transfer() and self.is_stock_receipt()
 
+	def keeps_transit_package(self, row) -> bool:
+		"""An internal transfer row that rejects nothing keeps the package of the in-transit warehouse."""
+		return self.is_internal_transfer() and not self.has_rejected_stock(row)
+
 	def has_rejected_stock(self, row) -> bool:
 		"""An internal receipt row whose rejected qty doesn't round to 0 in the stock UOM."""
 		return self.is_internal_receipt() and bool(get_stock_qty(row, row.rejected_qty))
+
+	def get_accepted_stock_qty(self, row) -> float:
+		"""Accepted qty in the stock UOM. A return takes back no more than its receipt row put in the
+		warehouse, less the row's other returns, so returns of parts add up to it. A row with a package
+		is not capped, as its package holds the qty."""
+		if not self.is_return or row.get("serial_and_batch_bundle"):
+			return get_stock_qty(row, row.qty)
+
+		return self.get_return_stock_qty(row, row.qty, row.warehouse)
 
 	def get_source_warehouse_qty(self, row, accepted_qty):
 		"""Stock qty the row takes out of the source warehouse. An internal receipt takes no more than its
@@ -1401,11 +1627,16 @@ class BuyingController(SubcontractingController):
 		)
 
 	def get_returned_source_package(self, row, source_qty):
+		"""Package that puts the returned accepted and rejected stock back in transit."""
+		package, include_bundle = row.serial_and_batch_bundle, row.rejected_serial_and_batch_bundle
+		if not package:  # a return of only the rejected qty
+			package, include_bundle = include_bundle, None
+
 		return self.make_package_for_transfer(
-			row.serial_and_batch_bundle,
+			package,
 			row.from_warehouse,
 			type_of_transaction="Inward",
-			include_bundle=row.rejected_serial_and_batch_bundle,
+			include_bundle=include_bundle,
 			total_qty=source_qty,
 		)
 
@@ -1421,7 +1652,7 @@ class BuyingController(SubcontractingController):
 
 			source_reversal_sle = None
 
-			pr_qty = get_stock_qty(d, d.qty)
+			pr_qty = self.get_accepted_stock_qty(d)
 			source_qty = self.get_source_warehouse_qty(d, pr_qty)
 
 			if source_qty and (d.warehouse or not pr_qty):
@@ -1725,7 +1956,7 @@ class BuyingController(SubcontractingController):
 					alert = True
 
 		for message in messages:
-			frappe.msgprint(message, title="Success", indicator="green", alert=alert)
+			frappe.msgprint(message, title=_("Success"), indicator="green", alert=alert)
 
 	def make_asset(self, row, accounting_dimensions, is_grouped_asset=False):
 		if not row.asset_location:
@@ -1831,9 +2062,7 @@ class BuyingController(SubcontractingController):
 
 		if any(d.schedule_date for d in self.get("items")):
 			# Select earliest schedule_date.
-			self.schedule_date = min(
-				d.schedule_date for d in self.get("items") if d.schedule_date is not None
-			)
+			self.schedule_date = min(getdate(d.schedule_date) for d in self.get("items") if d.schedule_date)
 
 		if self.schedule_date:
 			for d in self.get("items"):
@@ -1961,9 +2190,36 @@ def get_purchase_expense_account(item_code, company):
 	)
 
 
+def is_valued_by_item_wise_tax(tax) -> bool:
+	"""A valuation charge whose share of each item comes from the tax calculation."""
+	if tax.charge_type == "On Item Quantity":
+		return True
+
+	# a charge that totals zero spreads nothing, so no item gets a share that has no credit
+	return (
+		tax.charge_type in PREVIOUS_ROW_CHARGE_TYPES
+		and bool(tax.get("allocate_by_item_wise_tax"))
+		and bool(flt(tax.base_tax_amount_after_discount_amount))
+	)
+
+
 def get_stock_qty(row, qty) -> float:
 	"""Qty of a row in the stock UOM, rounded as the stock ledger posts it."""
 	return flt(flt(qty) * flt(row.conversion_factor), row.precision("stock_qty"))
+
+
+def get_posted_stock_qty_by_row(row_names, warehouses) -> dict:
+	"""Stock qty each row's entries moved in the warehouses."""
+	sle = frappe.qb.DocType("Stock Ledger Entry")
+	return dict(
+		frappe.qb.from_(sle)
+		.select(sle.voucher_detail_no, Sum(sle.actual_qty))
+		.where(
+			sle.warehouse.isin(warehouses) & (sle.is_cancelled == 0) & sle.voucher_detail_no.isin(row_names)
+		)
+		.groupby(sle.voucher_detail_no)
+		.run()
+	)
 
 
 def get_transit_amount(row, qty) -> float:
@@ -1991,4 +2247,31 @@ def rounds_stock_qty(row) -> bool:
 	return bool(
 		frappe.get_single_value("Stock Settings", "allow_to_edit_stock_uom_qty_for_purchase")
 		or frappe.get_cached_value("UOM", row.stock_uom, "must_be_whole_number")
+	)
+
+
+def get_returned_stock_qty_status_args() -> dict:
+	"""Status updater args that add up the received stock qty of a receipt's returns. Add up qty * conversion
+	factor, rounded once at the total where the receipt row rounds its received stock qty, so parts add up to it."""
+	return {
+		"source_field": "-1 * received_qty * conversion_factor",
+		"round_to_target_precision": rounds_received_stock_qty,
+	}
+
+
+def rounds_received_stock_qty(row) -> bool:
+	"""Whether a receipt row stores its received stock qty rounded: a stock or asset row rounds it when valued."""
+	is_stock_item, is_fixed_asset = frappe.get_cached_value(
+		"Item", row.item_code, ["is_stock_item", "is_fixed_asset"]
+	)
+	return bool(is_stock_item or is_fixed_asset or rounds_stock_qty(row))
+
+
+def get_field_by_name(doctype, names, fieldname) -> dict:
+	"""Map each name to its value of `fieldname`."""
+	if not names:
+		return {}
+
+	return dict(
+		frappe.get_all(doctype, filters={"name": ("in", names)}, fields=["name", fieldname], as_list=True)
 	)

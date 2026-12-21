@@ -11,6 +11,16 @@ frappe.views.calendar["Task"] = {
 		progress: "progress",
 	},
 	gantt: true,
+	gantt_statuses: {
+		done: ["Completed"],
+		stopped: ["Cancelled"],
+		// ERPNext keeps one in review from being overdue until its review date
+		never_late: ["Template", "Pending Review"],
+	},
+	// as reschedule_dependent_tasks
+	gantt_moves_waiting: (task, waits_for) =>
+		["Open", "Working", "Overdue"].includes(task.status) &&
+		(task.project || null) === (waits_for.project || null),
 	filters: [
 		{
 			fieldtype: "Link",

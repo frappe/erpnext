@@ -9,7 +9,6 @@ import frappe
 from frappe import _
 from frappe.model.document import Document
 from frappe.model.mapper import get_mapped_doc
-from frappe.query_builder import Case
 from frappe.query_builder.functions import Coalesce, Sum
 from frappe.utils import ceil, cint, cstr, escape_html, flt, get_link_to_form
 
@@ -20,18 +19,15 @@ from erpnext.controllers.sales_and_purchase_return import (
 	is_rejected_subcontracting_return,
 )
 from erpnext.controllers.stock_controller import StockController
-from erpnext.stock.doctype.serial_and_batch_bundle.serial_and_batch_bundle import (
-	combine_datetime,
-	get_auto_batch_nos,
-	get_available_serial_nos,
-	get_batch_qty_for_stock,
-	get_voucher_wise_serial_batch_from_bundle,
-)
 from erpnext.stock.doctype.serial_no.serial_no import get_serial_nos
 from erpnext.stock.serial_batch_bundle import SerialBatchCreation
+from erpnext.stock.serial_batch_bundle.availability.batches import get_auto_batch_nos, get_batch_qty_for_stock
+from erpnext.stock.serial_batch_bundle.availability.serial_nos import get_available_serial_nos
+from erpnext.stock.serial_batch_bundle.bundle_entries import get_voucher_wise_serial_batch_from_bundle
 from erpnext.stock.serial_batch_identity import SerialBatchIdentity
 from erpnext.stock.utils import (
 	_get_incoming_rate,
+	get_combine_datetime,
 	get_valuation_method,
 	is_serial_no_wise_valuation_disabled,
 	validate_warehouse_company,
@@ -703,6 +699,7 @@ class SubcontractingController(StockController):
 
 	def initialized_fields(self):
 		self.available_materials = frappe._dict()
+		self.unsupplied_batch_qty = defaultdict(float)
 		self.__transferred_items = frappe._dict()
 		self.alternative_item_details = frappe._dict()
 		self.__get_backflush_based_on()
@@ -781,7 +778,7 @@ class SubcontractingController(StockController):
 					| ((se.purpose == "Material Transfer") & (se.is_return == 1))
 				)
 			)
-			.orderby(se.posting_date, se.posting_time, se.creation)
+			.orderby(se.posting_date, se.posting_time, se.creation, se_detail.idx)
 		)
 
 		if self.backflush_based_on == "BOM":
@@ -808,92 +805,137 @@ class SubcontractingController(StockController):
 		return frappe.get_all(f"{doctype}", fields=fields, filters=filters)
 
 	def __get_consumed_items(self, doctype, receipt_items):
-		fields = [
-			"serial_no",
-			"rm_item_code",
-			"reference_name",
-			"batch_no",
-			"consumed_qty",
-			"main_item_code",
-			"parent as voucher_no",
-		]
-
-		if self.subcontract_data.receipt_supplied_items_field != "Purchase Receipt Item Supplied":
-			fields.append("serial_and_batch_bundle")
-
-		return frappe.get_all(
-			self.subcontract_data.receipt_supplied_items_field,
-			fields=fields,
-			filters={"docstatus": 1, "reference_name": ("in", list(receipt_items)), "parenttype": doctype},
+		"""Supplied rows of the receipt items, in posting order."""
+		receipt = frappe.qb.DocType(doctype)
+		supplied_item = frappe.qb.DocType(self.subcontract_data.receipt_supplied_items_field)
+		query = (
+			frappe.qb.from_(supplied_item)
+			.inner_join(receipt)
+			.on(receipt.name == supplied_item.parent)
+			.select(
+				supplied_item.serial_no,
+				supplied_item.rm_item_code,
+				supplied_item.reference_name,
+				supplied_item.batch_no,
+				supplied_item.consumed_qty,
+				supplied_item.main_item_code,
+				supplied_item.serial_and_batch_bundle,
+			)
+			.where(
+				(supplied_item.docstatus == 1)
+				& supplied_item.reference_name.isin(list(receipt_items))
+				& (supplied_item.parenttype == doctype)
+			)
+			.orderby(receipt.posting_date, receipt.posting_time, receipt.creation, supplied_item.idx)
 		)
 
-	def __update_consumed_materials(self, doctype, return_consumed_items=False):
-		"""Deduct the consumed materials from the available materials."""
+		return query.run(as_dict=True)
 
+	def __update_consumed_materials(self, doctype):
+		"""Deduct the consumed materials from the transfers they were consumed from."""
 		receipt_items = self.__get_received_items(doctype)
 		if not receipt_items:
-			return ([], {}) if return_consumed_items else None
+			return
 
 		receipt_items = {item.name: item.get(self.subcontract_data.order_field) for item in receipt_items}
 		consumed_materials = self.__get_consumed_items(doctype, receipt_items.keys())
+		bundle_entries = self.get_bundle_entries(consumed_materials)
 
-		if return_consumed_items:
-			return (consumed_materials, receipt_items)
-
-		if not consumed_materials:
-			return
-
-		voucher_nos = [d.voucher_no for d in consumed_materials if d.voucher_no]
-		voucher_bundle_data = (
-			get_voucher_wise_serial_batch_from_bundle(
-				voucher_no=voucher_nos,
-				is_outward=1,
-				get_subcontracted_item=("Subcontracting Receipt Supplied Item", "main_item_code"),
-			)
-			if voucher_nos
-			else {}
-		)
-
+		consumed_qty = defaultdict(float)
 		for row in consumed_materials:
 			key = (row.rm_item_code, row.main_item_code, receipt_items.get(row.reference_name))
-			if not self.available_materials.get(key):
+			entries = bundle_entries.get(row.get("serial_and_batch_bundle")) or get_entries_from_fields(row)
+			for batch_no, qty in self.move_consumed_serial_nos(key, row.consumed_qty, entries).items():
+				consumed_qty[(key, batch_no)] += qty
+
+		self.deduct_consumed_qty(consumed_qty)
+
+	def move_consumed_serial_nos(self, key, consumed_qty, entries):
+		"""Move the consumed and returned serial nos between transfers; return the rest of the qty by batch."""
+		qty_by_batch = defaultdict(float, {None: consumed_qty})
+		for entry in entries:
+			# a consumption's entries are negative, a return's positive
+			if entry.serial_no and self.move_serial_no(key, entry):
+				qty_by_batch[None] += entry.qty
+			elif entry.batch_no:
+				qty_by_batch[entry.batch_no] -= entry.qty
+				qty_by_batch[None] += entry.qty
+
+		return qty_by_batch
+
+	def move_serial_no(self, key, entry):
+		"""Take a consumed serial no from the transfer holding it, or put a returned one back on the one that sent it."""
+		for transfer_key in self.get_transfer_keys(key):
+			serial_nos = self.available_materials[transfer_key].serial_no
+			if entry.qty < 0 and entry.serial_no in serial_nos:
+				serial_nos.remove(entry.serial_no)
+			elif (
+				entry.qty > 0
+				and entry.serial_no not in serial_nos
+				and entry.serial_no in self.__transferred_items[transfer_key].serial_no
+			):
+				serial_nos.append(entry.serial_no)
+			else:
 				continue
 
-			self.available_materials[key]["qty"] -= row.consumed_qty
+			self.deduct_from_transfer(transfer_key, entry.batch_no, -entry.qty)
+			return True
 
-			bundle_key = (row.rm_item_code, row.main_item_code, self.supplier_warehouse, row.voucher_no)
-			consumed_bundles = voucher_bundle_data.get(bundle_key, frappe._dict())
+		return False
 
-			if consumed_bundles.serial_nos:
-				self.available_materials[key]["serial_no"] = list(
-					set(self.available_materials[key]["serial_no"]) - set(consumed_bundles.serial_nos)
-				)
+	def deduct_consumed_qty(self, consumed_qty):
+		"""Take each finished good's consumption from its own transfer first, then from the order's other
+		transfers of the raw material; what none has left, and a net return, goes on its own transfer.
+		A batch's consumption none has left is kept in unsupplied_batch_qty."""
+		for own_transfer in (True, False):
+			for (key, batch_no), qty in consumed_qty.items():
+				for transfer_key in self.get_transfer_keys(key):
+					if own_transfer != (transfer_key == key):
+						continue
 
-			if consumed_bundles.batch_nos:
-				for batch_no, qty in consumed_bundles.batch_nos.items():
-					if qty:
-						# Conumed qty is negative therefore added it instead of subtracting
-						self.available_materials[key]["batch_no"][batch_no] += qty
-						consumed_bundles.batch_nos[batch_no] += abs(qty)
+					details = self.available_materials[transfer_key]
+					qty_left = details.batch_no.get(batch_no, 0) if batch_no else details.qty
+					deducted = min(qty, max(qty_left, 0))
+					if deducted > 0:
+						self.deduct_from_transfer(transfer_key, batch_no, deducted)
+						qty -= deducted
 
-			# Will be deprecated in v16
-			if row.serial_no and not consumed_bundles.serial_nos:
-				from erpnext.deprecation_dumpster import deprecation_warning
+				consumed_qty[(key, batch_no)] = qty
 
-				deprecation_warning("unknown", "v16", "No instructions.")
-				consumed_serials = SerialBatchIdentity("Serial No").resolve(
-					row.rm_item_code, get_serial_nos(row.serial_no), ignore_permissions=True
-				)
-				self.available_materials[key]["serial_no"] = list(
-					set(self.available_materials[key]["serial_no"]) - set(consumed_serials)
-				)
+		for (key, batch_no), qty in consumed_qty.items():
+			if key in self.available_materials:
+				self.deduct_from_transfer(key, batch_no, qty)
+			if batch_no and qty > 0:
+				self.unsupplied_batch_qty[(key[0], batch_no)] += qty
 
-			# Will be deprecated in v16
-			if row.batch_no and not consumed_bundles.batch_nos:
-				from erpnext.deprecation_dumpster import deprecation_warning
+	def deduct_from_transfer(self, key, batch_no, qty):
+		"""Take the qty, and the batch's if given, from the transfer."""
+		details = self.available_materials[key]
+		details.qty -= qty
+		if batch_no:
+			details.batch_no[batch_no] -= qty
 
-				deprecation_warning("unknown", "v16", "No instructions.")
-				self.available_materials[key]["batch_no"][row.batch_no] -= row.consumed_qty
+	def get_transfer_keys(self, key):
+		"""Transfers of the raw material for the order, the finished good's own first."""
+		rm_item_code, _finished_good, order = key
+		keys = [k for k in self.available_materials if (k[0], k[2]) == (rm_item_code, order) and k != key]
+		return [key, *keys] if key in self.available_materials else keys
+
+	def set_qty_left_on_order_rows(self):
+		"""Round what each transfer has left, and spread its consumption over the order rows it was sent on."""
+		precision = frappe.get_precision("Stock Entry Detail", "transfer_qty")
+		for key, details in self.available_materials.items():
+			consumed_qty = max(self.__transferred_items[key].qty - details.qty, 0)
+			qty_left = details[f"{self.subcontract_data.rm_detail_field}s"]
+			for order_row, sent_qty in qty_left.items():
+				# a return of components can take back more than was sent on its row
+				qty = min(consumed_qty, max(sent_qty, 0))
+				qty_left[order_row] = sent_qty - qty
+				consumed_qty -= qty
+
+			details.qty = flt(details.qty, precision)
+			for batch_no, qty in details.batch_no.items():
+				details.batch_no[batch_no] = flt(qty, precision)
 
 	def get_available_materials(self):
 		"""Get the available raw materials which has been transferred to the supplier.
@@ -931,16 +973,16 @@ class SubcontractingController(StockController):
 							"serial_no": [],
 							"batch_no": defaultdict(float),
 							"item_details": row,
-							f"{self.subcontract_data.rm_detail_field}s": [],
+							f"{self.subcontract_data.rm_detail_field}s": defaultdict(float),
 						}
 					),
 				)
 
 			details = self.available_materials[key]
 			details.qty += row.qty
-			details[f"{self.subcontract_data.rm_detail_field}s"].append(
+			details[f"{self.subcontract_data.rm_detail_field}s"][
 				row.get(self.subcontract_data.rm_detail_field)
-			)
+			] += row.qty
 
 			if row.serial_no:
 				serial_nos = SerialBatchIdentity("Serial No").resolve(
@@ -971,6 +1013,7 @@ class SubcontractingController(StockController):
 
 		self.__transferred_items = copy.deepcopy(self.available_materials)
 		self.__update_consumed_materials("Subcontracting Receipt")
+		self.set_qty_left_on_order_rows()
 
 	def __remove_changed_rows(self):
 		if not self.__changed_name:
@@ -995,7 +1038,7 @@ class SubcontractingController(StockController):
 		if item.get("serial_and_batch_bundle"):
 			frappe.delete_doc("Serial and Batch Bundle", item.serial_and_batch_bundle, force=True)
 
-	def _get_materials_from_bom(self, item_code, bom_no, exploded_item=0):
+	def _get_materials_from_bom(self, item_code, bom_no, exploded_item=0, job_card=None):
 		data = []
 
 		doctype = "BOM Item" if not exploded_item else "BOM Explosion Item"
@@ -1019,7 +1062,7 @@ class SubcontractingController(StockController):
 		]
 
 		if doctype == "BOM Item":
-			fields_list.extend(["is_phantom_item", "bom_no"])
+			fields_list.extend(["is_phantom_item", "bom_no", "operation", "operation_row_id"])
 			# BOM Item rate is in the BOM currency and UOM
 			fields.append(
 				{"DIV": ["`tabBOM Item`.`base_rate`", "`tabBOM Item`.`conversion_factor`"], "as": "rate"}
@@ -1038,6 +1081,9 @@ class SubcontractingController(StockController):
 		]
 
 		data = frappe.get_all("BOM", fields=fields, filters=filters, order_by=f"`tab{doctype}`.`idx`") or []
+		if job_card and doctype == "BOM Item":
+			data = self.get_job_card_materials(data, bom_no, job_card)
+
 		to_remove = []
 		for item in data:
 			if item.is_phantom_item:
@@ -1054,6 +1100,14 @@ class SubcontractingController(StockController):
 			data.remove(item)
 
 		return data
+
+	def get_job_card_materials(self, materials, bom_no, job_card):
+		"""The Work Order BOM lists the materials of every operation; a Job Card uses only its own."""
+		job_card = frappe.get_cached_doc("Job Card", job_card)
+		if bom_no != frappe.db.get_value("Work Order", job_card.work_order, "bom_no"):
+			return materials
+
+		return [row for row in materials if job_card.is_own_material(row)]
 
 	def __update_reserve_warehouse(self, row, item, job_card_warehouses):
 		if (
@@ -1100,7 +1154,7 @@ class SubcontractingController(StockController):
 					"qty": qty,
 					"serial_nos": serial_nos,
 					"batches": batches,
-					"posting_datetime": combine_datetime(self.posting_date, self.posting_time),
+					"posting_datetime": get_combine_datetime(self.posting_date, self.posting_time),
 					"voucher_type": "Subcontracting Receipt",
 					"do_not_submit": True,
 					"type_of_transaction": "Outward" if qty > 0 else "Inward",
@@ -1145,6 +1199,21 @@ class SubcontractingController(StockController):
 		bom_item.conversion_factor = item_row.conversion_factor
 		if self.subcontract_data.order_doctype == "Subcontracting Inward Order":
 			bom_item.pop("rate")
+
+		if self.doctype == "Subcontracting Inward Order" and (
+			rm_row := next(
+				(
+					d
+					for d in self.get(self.raw_material_table)
+					if d.reference_name == item_row.name and d.rm_item_code == bom_item.rm_item_code
+				),
+				None,
+			)
+		):
+			# inward orders track each material once per finished good row
+			rm_row.required_qty = flt(rm_row.required_qty + qty, rm_row.precision("required_qty"))
+			return
+
 		rm_obj = self.append(self.raw_material_table, bom_item)
 		if rm_obj.get("qty"):
 			# Qty field not exists
@@ -1432,7 +1501,7 @@ class SubcontractingController(StockController):
 				self.backflush_based_on == "BOM" or self.is_return
 			):
 				for bom_item in self._get_materials_from_bom(
-					row.item_code, row.bom, row.get("include_exploded_items")
+					row.item_code, row.bom, row.get("include_exploded_items"), row.get("job_card")
 				):
 					qty = (
 						flt(bom_item.qty_consumed_per_unit)
@@ -1560,6 +1629,12 @@ class SubcontractingController(StockController):
 
 	def __validate_serial_no(self, row, key, bundle_entries):
 		serial_nos = {entry.serial_no for entry in bundle_entries if entry.serial_no}
+		if row.get("serial_no"):
+			serial_nos.update(
+				SerialBatchIdentity("Serial No").resolve(
+					row.rm_item_code, get_serial_nos(row.serial_no), ignore_permissions=True
+				)
+			)
 		incorrect_sn = serial_nos.difference(self.__transferred_items.get(key).get("serial_no"))
 
 		if incorrect_sn:
@@ -1627,71 +1702,36 @@ class SubcontractingController(StockController):
 			for item in self.get("items"):
 				item.rm_supp_cost = 0.0
 
-	def __update_consumed_qty_in_subcontract_order(self, itemwise_consumed_qty):
-		fields = ["main_item_code", "parent", "name"]
+	def __update_consumed_qty_in_subcontract_order(self):
+		"""Set each order row's consumed qty to what was consumed of what was sent on it."""
+		rm_details = f"{self.subcontract_data.rm_detail_field}s"
+		consumed_qty = defaultdict(float)
+		for key, details in self.available_materials.items():
+			sent_qty = self.__transferred_items[key][rm_details]
+			for order_row, qty_left in details[rm_details].items():
+				consumed_qty[order_row] += sent_qty[order_row] - qty_left
+
+		field = self.subcontract_data.order_supplied_items_field
+		precision = frappe.get_precision(field, "consumed_qty")
 		filters = {"docstatus": 1, "parent": ("in", self.subcontract_orders)}
-		items_sent = self.get_items_sent_on_order_rows()
-		precision = frappe.get_precision(self.subcontract_data.order_supplied_items_field, "consumed_qty")
+		updates = {}
+		for row in frappe.get_all(field, filters=filters, fields=["name", "consumed_qty"]):
+			qty = flt(consumed_qty[row.name], precision)
+			if qty != row.consumed_qty:
+				updates[row.name] = {"consumed_qty": qty}
 
-		for row in frappe.get_all(
-			self.subcontract_data.order_supplied_items_field, fields=fields, filters=filters, order_by="idx"
-		):
-			# a row consumes the items sent on it: its raw material or an alternative
-			consumed_qty = 0
-			for item_code, sent_qty in items_sent.get(row.name, {}).items():
-				key = (item_code, row.main_item_code, row.parent)
-				# a return of components books an item's return on one of its rows, so a row can net below 0
-				qty = min(itemwise_consumed_qty.get(key, 0), max(sent_qty, 0))
-				consumed_qty += qty
-				itemwise_consumed_qty[key] -= qty
-
-			frappe.db.set_value(
-				self.subcontract_data.order_supplied_items_field,
-				row.name,
-				"consumed_qty",
-				flt(consumed_qty, precision),
-			)
-
-	def get_items_sent_on_order_rows(self):
-		"""Net qty of each item sent to the subcontractor, by the order's supplied row it was sent on."""
-		se = frappe.qb.DocType("Stock Entry")
-		se_detail = frappe.qb.DocType("Stock Entry Detail")
-		rm_detail = se_detail[self.subcontract_data.rm_detail_field]
-		qty = Case().when(se.is_return == 1, -se_detail.transfer_qty).else_(se_detail.transfer_qty)
-		rows = (
-			frappe.qb.from_(se)
-			.inner_join(se_detail)
-			.on(se.name == se_detail.parent)
-			.select(rm_detail, se_detail.item_code, Sum(qty))
-			.where(
-				(se.docstatus == 1)
-				& se[self.subcontract_data.order_field].isin(self.subcontract_orders)
-				& (Coalesce(rm_detail, "") != "")
-			)
-			.groupby(rm_detail, se_detail.item_code)
-		).run()
-
-		items_sent = defaultdict(dict)
-		for order_row, item_code, sent_qty in rows:
-			items_sent[order_row][item_code] = sent_qty
-
-		return items_sent
+		frappe.db.bulk_update(field, updates)
 
 	def set_consumed_qty_in_subcontract_order(self):
 		# Update consumed qty back in the subcontract order
 		if self.doctype in ["Subcontracting Order", "Subcontracting Receipt"]:
 			self.__get_subcontract_orders()
-			itemwise_consumed_qty = defaultdict(float)
+			if self.doctype == "Subcontracting Order":
+				self.subcontract_orders = [self.name]
 
-			consumed_items, receipt_items = self.__update_consumed_materials(
-				"Subcontracting Receipt", return_consumed_items=True
-			)
-
-			for row in consumed_items:
-				key = (row.rm_item_code, row.main_item_code, receipt_items.get(row.reference_name))
-				itemwise_consumed_qty[key] += row.consumed_qty
-
-			self.__update_consumed_qty_in_subcontract_order(itemwise_consumed_qty)
+			self.initialized_fields()
+			self.get_available_materials()
+			self.__update_consumed_qty_in_subcontract_order()
 
 	def update_ordered_and_reserved_qty(self):
 		sco_map = {}
@@ -1804,15 +1844,38 @@ class SubcontractingController(StockController):
 			for item in self.get("items")
 			if not item.get("secondary_item_type") and not item.get("valuation_type")
 		]
-		for item in fg_rows:
-			item.additional_cost_per_qty = 0
+		costs = self.get_targeted_additional_costs(fg_rows)
+		spread_cost = flt(self.total_additional_costs - sum(costs), self.precision("total_additional_costs"))
+		if spread_cost:
+			shares = self.spread_additional_cost(fg_rows, spread_cost)
+			costs = [cost + share for cost, share in zip(costs, shares, strict=True)]
 
-		if not self.total_additional_costs:
-			return
+		for item, cost in zip(fg_rows, costs, strict=True):
+			qty = self.get_qty_for_costing(item)
+			item.additional_cost_per_qty = cost / qty if qty else 0
 
+	def get_targeted_additional_costs(self, fg_rows):
+		"""Cost of each finished good row from the additional cost rows that target it."""
+		row_index = {item.name: index for index, item in enumerate(fg_rows)}
+		costs = [0.0] * len(fg_rows)
+		for row in self.get("additional_costs"):
+			if not row.item_row:
+				continue
+			if row.item_row not in row_index:
+				frappe.throw(
+					_(
+						"Row #{0}: Additional Costs row targets an item row that is not a finished good."
+					).format(row.idx)
+				)
+			costs[row_index[row.item_row]] += flt(row.amount)
+		return costs
+
+	def spread_additional_cost(self, fg_rows, cost):
+		"""Share of the cost per finished good row, by qty or amount."""
 		based_on_amount = self.distribute_additional_costs_based_on == "Amount"
 		weights = [
-			flt(item.amount) if based_on_amount else self.get_qty_for_costing(item) for item in fg_rows
+			self.get_amount_for_costing(item) if based_on_amount else self.get_qty_for_costing(item)
+			for item in fg_rows
 		]
 		total_weight = sum(weights)
 		if not total_weight:
@@ -1824,15 +1887,17 @@ class SubcontractingController(StockController):
 
 		# round the running total, so no share goes negative and the shares add up to the cost
 		precision = self.precision("total_additional_costs")
-		allocated = cumulative_weight = 0.0
-		for item, weight in zip(fg_rows, weights, strict=True):
+		shares, allocated, cumulative_weight = [], 0.0, 0.0
+		for weight in weights:
 			cumulative_weight += weight
-			cumulative_share = flt(self.total_additional_costs * cumulative_weight / total_weight, precision)
-			share = flt(cumulative_share - allocated, precision)
+			cumulative_share = flt(cost * cumulative_weight / total_weight, precision)
+			shares.append(flt(cumulative_share - allocated, precision))
 			allocated = cumulative_share
+		return shares
 
-			if qty := self.get_qty_for_costing(item):
-				item.additional_cost_per_qty = share / qty
+	def get_amount_for_costing(self, item):
+		"""Amount a row's share of the additional costs is weighted by."""
+		return flt(item.amount)
 
 	def get_qty_for_costing(self, item):
 		"""Qty a row's cost is spread over: accepted, rejected and process loss qty."""
@@ -1840,18 +1905,26 @@ class SubcontractingController(StockController):
 
 	@frappe.whitelist()
 	def get_current_stock(self):
-		if self.doctype in ["Purchase Receipt", "Subcontracting Receipt"]:
-			if self.supplier_warehouse and self.get("supplied_items"):
-				validate_warehouse_company(self.supplier_warehouse, self.company)
+		if self.doctype not in ["Purchase Receipt", "Subcontracting Receipt"]:
+			return
 
-			for item in self.get("supplied_items"):
-				if self.supplier_warehouse:
-					actual_qty = frappe.db.get_value(
-						"Bin",
-						{"item_code": item.rm_item_code, "warehouse": self.supplier_warehouse},
-						"actual_qty",
-					)
-					item.current_stock = flt(actual_qty)
+		if not (self.supplier_warehouse and self.get("supplied_items")):
+			return
+
+		validate_warehouse_company(self.supplier_warehouse, self.company)
+		actual_qty = dict(
+			frappe.get_all(
+				"Bin",
+				filters={
+					"item_code": ["in", [item.rm_item_code for item in self.supplied_items]],
+					"warehouse": self.supplier_warehouse,
+				},
+				fields=["item_code", "actual_qty"],
+				as_list=True,
+			)
+		)
+		for item in self.supplied_items:
+			item.current_stock = flt(actual_qty.get(item.rm_item_code))
 
 	@property
 	def sub_contracted_items(self):
@@ -1888,12 +1961,30 @@ class SubcontractingController(StockController):
 def update_serial_nos_at_supplier(details, serial_nos, is_return):
 	"""Add the serial nos a transfer sent to the supplier, or take out those a return brought back."""
 	if not is_return:
-		details.serial_no.extend(serial_nos)
+		# a voucher's bundles repeat the serial nos of its rows that use the Serial No field
+		details.serial_no = list(dict.fromkeys([*details.serial_no, *serial_nos]))
 		return
 
 	for serial_no in serial_nos:
 		if serial_no in details.serial_no:
 			details.serial_no.remove(serial_no)
+
+
+def get_entries_from_fields(row):
+	"""Serial and batch entries of a row's serial no and batch fields, signed as in a bundle."""
+	sign = -1 if row.consumed_qty > 0 else 1
+	if row.serial_no:
+		serial_nos = SerialBatchIdentity("Serial No").resolve(
+			row.rm_item_code, get_serial_nos(row.serial_no), ignore_permissions=True
+		)
+		return [
+			frappe._dict(serial_no=serial_no, batch_no=row.batch_no, qty=sign) for serial_no in serial_nos
+		]
+
+	if row.batch_no:
+		return [frappe._dict(serial_no=None, batch_no=row.batch_no, qty=-row.consumed_qty)]
+
+	return []
 
 
 def get_item_details(items):
@@ -2088,6 +2179,34 @@ def add_items_in_ste(ste_doc, row, qty, rm_details, rm_detail_field="sco_rm_deta
 	)
 
 
+def add_return_items(ste_doc, row, qty, rm_details, rm_detail_field, batch_no=None):
+	"""Split a return over the order rows it is made for, each up to what the row has left; the last takes the rest."""
+	qty_left = row.get(f"{rm_detail_field}s")
+	order_rows = [order_row for order_row in qty_left if order_row in rm_details]
+	if not order_rows:
+		add_items_in_ste(ste_doc, row, qty, rm_details, rm_detail_field, batch_no)
+		return
+
+	precision = frappe.get_precision("Stock Entry Detail", "qty")
+	serial_nos = row.serial_no
+	for order_row in order_rows:
+		row_qty = flt(qty if order_row == order_rows[-1] else min(qty, qty_left[order_row]), precision)
+		if row_qty <= 0:
+			continue
+
+		qty_left[order_row] -= row_qty
+		qty -= row_qty
+		row_serial_nos, serial_nos = serial_nos[: cint(row_qty)], serial_nos[cint(row_qty) :]
+		add_items_in_ste(
+			ste_doc,
+			frappe._dict(row, serial_no=row_serial_nos),
+			row_qty,
+			[order_row],
+			rm_detail_field,
+			batch_no,
+		)
+
+
 def make_return_stock_entry_for_subcontract(
 	available_materials, order_doc, rm_details, order_doctype="Subcontracting Order"
 ):
@@ -2104,7 +2223,7 @@ def make_return_stock_entry_for_subcontract(
 		target_doc.company = source_doc.company
 		target_doc.is_return = 1
 		for _key, value in available_materials.items():
-			if not value.qty:
+			if value.qty <= 0:
 				continue
 
 			if item_details := value.get("item_details"):
@@ -2113,9 +2232,9 @@ def make_return_stock_entry_for_subcontract(
 			if value.batch_no:
 				for batch_no, qty in value.batch_no.items():
 					if qty > 0:
-						add_items_in_ste(target_doc, value, qty, rm_details, rm_detail_field, batch_no)
+						add_return_items(target_doc, value, qty, rm_details, rm_detail_field, batch_no)
 			else:
-				add_items_in_ste(target_doc, value, value.qty, rm_details, rm_detail_field)
+				add_return_items(target_doc, value, value.qty, rm_details, rm_detail_field)
 
 		target_doc.set_stock_entry_type()
 

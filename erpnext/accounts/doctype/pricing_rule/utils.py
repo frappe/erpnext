@@ -36,11 +36,23 @@ CUMULATIVE_APPLICABLE_FOR_FIELDS = {
 }
 
 
+def has_enabled_pricing_rules(transaction_type):
+	if transaction_type not in ("buying", "selling"):
+		return bool(frappe.db.count("Pricing Rule", cache=True))
+
+	cache = frappe.db.value_cache["Pricing Rule"]
+	cache_key = ("has_enabled_pricing_rules", transaction_type)
+	if cache_key not in cache:
+		cache[cache_key] = bool(frappe.db.exists("Pricing Rule", {"disable": 0, transaction_type: 1}))
+
+	return cache[cache_key]
+
+
 def get_pricing_rules(args, doc=None):
 	pricing_rules = []
 	values = {}
 
-	if not frappe.db.count("Pricing Rule", cache=True):
+	if not has_enabled_pricing_rules(args.transaction_type):
 		return
 
 	coupon_pricing_rule = (

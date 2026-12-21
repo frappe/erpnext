@@ -9,10 +9,11 @@ from frappe import _
 from frappe.query_builder import DocType
 from frappe.query_builder import functions as fn
 from frappe.query_builder.custom import ConstantColumn
-from frappe.utils import flt
+from frappe.utils import flt, get_user_display_id
 
 from erpnext.accounts.doctype.pos_invoice_merge_log.pos_invoice_merge_log import (
 	consolidate_pos_invoices,
+	is_merge_job_running,
 	unconsolidate_pos_invoices,
 )
 from erpnext.controllers.status_updater import StatusUpdater
@@ -107,14 +108,14 @@ class POSClosingEntry(StatusUpdater):
 
 	def validate_pos_invoices(self):
 		invalid_rows = []
+		pos_invoices = get_invoice_details(
+			"POS Invoice",
+			[d.pos_invoice for d in self.pos_invoices],
+			["consolidated_invoice", "pos_profile", "docstatus", "owner"],
+		)
 		for d in self.pos_invoices:
 			invalid_row = {"idx": d.idx}
-			pos_invoice = frappe.db.get_values(
-				"POS Invoice",
-				d.pos_invoice,
-				["consolidated_invoice", "pos_profile", "docstatus", "owner"],
-				as_dict=1,
-			)[0]
+			pos_invoice = pos_invoices[d.pos_invoice]
 			if pos_invoice.consolidated_invoice:
 				invalid_row.setdefault("msg", []).append(_("POS Invoice is already consolidated"))
 				invalid_rows.append(invalid_row)
@@ -127,7 +128,9 @@ class POSClosingEntry(StatusUpdater):
 				invalid_row.setdefault("msg", []).append(_("POS Invoice is not submitted"))
 			if pos_invoice.owner != self.user:
 				invalid_row.setdefault("msg", []).append(
-					_("POS Invoice isn't created by user {0}").format(frappe.bold(self.owner))
+					_("POS Invoice isn't created by user {0}").format(
+						frappe.bold(get_user_display_id(self.user))
+					)
 				)
 
 			if invalid_row.get("msg"):
@@ -160,22 +163,22 @@ class POSClosingEntry(StatusUpdater):
 
 	def validate_sales_invoices(self):
 		invalid_rows = []
+		sales_invoices = get_invoice_details(
+			"Sales Invoice",
+			[d.sales_invoice for d in self.sales_invoices],
+			[
+				"pos_profile",
+				"docstatus",
+				"is_pos",
+				"owner",
+				"is_created_using_pos",
+				"is_consolidated",
+				"pos_closing_entry",
+			],
+		)
 		for d in self.sales_invoices:
 			invalid_row = {"idx": d.idx}
-			sales_invoice = frappe.db.get_values(
-				"Sales Invoice",
-				d.sales_invoice,
-				[
-					"pos_profile",
-					"docstatus",
-					"is_pos",
-					"owner",
-					"is_created_using_pos",
-					"is_consolidated",
-					"pos_closing_entry",
-				],
-				as_dict=1,
-			)[0]
+			sales_invoice = sales_invoices[d.sales_invoice]
 			if sales_invoice.pos_closing_entry:
 				invalid_row.setdefault("msg", []).append(_("Sales Invoice is already consolidated"))
 				invalid_rows.append(invalid_row)
@@ -192,7 +195,9 @@ class POSClosingEntry(StatusUpdater):
 				invalid_row.setdefault("msg", []).append(_("Sales Invoice is not submitted"))
 			if sales_invoice.owner != self.user:
 				invalid_row.setdefault("msg", []).append(
-					_("Sales Invoice isn't created by user {0}").format(frappe.bold(self.owner))
+					_("Sales Invoice isn't created by user {0}").format(
+						frappe.bold(get_user_display_id(self.user))
+					)
 				)
 
 			if invalid_row.get("msg"):
@@ -244,8 +249,11 @@ class POSClosingEntry(StatusUpdater):
 
 		self.update_sales_invoices_closing_entry()
 
+	def onload(self):
+		self.set_onload("is_stuck_in_queue", self.is_stuck_in_queue())
+
 	def before_cancel(self):
-		if self.status != "Failed":
+		if not self.can_retry():
 			self.check_pce_is_cancellable()
 
 	def on_cancel(self):
@@ -256,8 +264,10 @@ class POSClosingEntry(StatusUpdater):
 	@frappe.whitelist(methods=["POST"])
 	def retry(self):
 		self.load_from_db()
-		if self.docstatus == 0 or self.status != "Failed":
-			frappe.throw(_("Only a POS Closing Entry with status Failed can be retried"))
+		if self.docstatus == 0 or not self.can_retry():
+			frappe.throw(
+				_("Only a POS Closing Entry that is Failed, or Queued with no running job, can be retried")
+			)
 
 		if self.docstatus == 2:
 			self.check_permission("cancel")
@@ -268,6 +278,19 @@ class POSClosingEntry(StatusUpdater):
 			self.validate_session_invoices_are_included()
 			consolidate_pos_invoices(closing_entry=self)
 
+	def can_retry(self):
+		if self.status == "Failed":
+			return True
+		# Locking read: the merge job may have finished after this entry was loaded.
+		return (
+			self.is_stuck_in_queue()
+			and frappe.db.get_value("POS Closing Entry", self.name, "status", for_update=True) == "Queued"
+		)
+
+	def is_stuck_in_queue(self):
+		# A killed worker skips the job's except block, so the status stays Queued with no job behind it.
+		return self.status == "Queued" and not is_merge_job_running(self.name)
+
 	def update_opening_entry(self, for_cancel=False):
 		opening_entry = frappe.get_doc("POS Opening Entry", self.pos_opening_entry)
 		opening_entry.pos_closing_entry = self.name if not for_cancel else None
@@ -275,10 +298,15 @@ class POSClosingEntry(StatusUpdater):
 		opening_entry.save()
 
 	def update_sales_invoices_closing_entry(self, cancel=False):
-		for d in self.sales_invoices:
-			frappe.db.set_value(
-				"Sales Invoice", d.sales_invoice, "pos_closing_entry", self.name if not cancel else None
-			)
+		if not self.sales_invoices:
+			return
+
+		frappe.db.set_value(
+			"Sales Invoice",
+			{"name": ["in", [d.sales_invoice for d in self.sales_invoices]]},
+			"pos_closing_entry",
+			self.name if not cancel else None,
+		)
 
 	def check_pce_is_cancellable(self):
 		if frappe.db.exists("POS Opening Entry", {"pos_profile": self.pos_profile, "status": "Open"}):
@@ -288,6 +316,15 @@ class POSClosingEntry(StatusUpdater):
 					"POS Profile - {0} is currently open. Please close the POS or cancel the existing POS Opening Entry before cancelling this POS Closing Entry."
 				).format(frappe.bold(self.pos_profile)),
 			)
+
+
+def get_invoice_details(doctype, names, fields):
+	if not names:
+		return {}
+
+	return {
+		d.name: d for d in frappe.get_all(doctype, filters={"name": ["in", names]}, fields=["name", *fields])
+	}
 
 
 @frappe.whitelist()

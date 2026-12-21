@@ -97,10 +97,24 @@ class LandedCostVoucher(Document):
 			self.get_items_from_purchase_receipts()
 
 		self.set_applicable_charges_on_item()
+		self.set_vendor_invoice_amounts()
 		self.set_total_vendor_invoices_cost()
 		self.validate_vendor_invoice_claims()
 		# Runs last: needs the items table populated by get_items_from_purchase_receipts
 		self.validate_mandatory_dimensions()
+
+	def set_vendor_invoice_amounts(self):
+		"""Claim what is left on the invoice when the amount is blank or kept from a changed invoice."""
+		before = self.get_doc_before_save()
+		saved_rows = {row.name: row for row in before.vendor_invoices} if before else {}
+		for row in self.vendor_invoices:
+			saved = saved_rows.get(row.name)
+			is_stale = (
+				saved and saved.vendor_invoice != row.vendor_invoice and flt(saved.amount) == flt(row.amount)
+			)
+			if row.vendor_invoice and (not flt(row.amount) or is_stale):
+				frappe.has_permission("Purchase Invoice", "read", row.vendor_invoice, throw=True)
+				row.amount = get_unclaimed_amount(row.vendor_invoice, self.company)
 
 	def set_total_vendor_invoices_cost(self):
 		self.total_vendor_invoices_cost = 0.0
@@ -108,15 +122,10 @@ class LandedCostVoucher(Document):
 			self.total_vendor_invoices_cost += flt(row.amount)
 
 	def validate_line_items(self):
-		for d in self.get("items"):
-			if (
-				d.docstatus == 0
-				and d.purchase_receipt_item
-				and not frappe.db.exists(
-					d.receipt_document_type + " Item",
-					{"name": d.purchase_receipt_item, "parent": d.receipt_document},
-				)
-			):
+		rows = [d for d in self.get("items") if d.docstatus == 0 and d.purchase_receipt_item]
+		existing_rows = get_existing_receipt_rows(rows)
+		for d in rows:
+			if (d.receipt_document_type, d.purchase_receipt_item, d.receipt_document) not in existing_rows:
 				frappe.throw(
 					_("Row {0}: {2} Item {1} does not exist in {2} {3}").format(
 						d.idx,
@@ -230,7 +239,7 @@ class LandedCostVoucher(Document):
 			account_type, is_group = frappe.get_cached_value(
 				"Account", row.expense_account, ["account_type", "is_group"]
 			)
-			if account_type == "Stock" or is_group:
+			if account_type in ("Stock", "Receivable", "Payable") or is_group:
 				frappe.throw(
 					_("Row {0}: Account {1} cannot be used for landed cost charges").format(
 						row.idx, frappe.bold(row.expense_account)
@@ -523,11 +532,12 @@ class LandedCostVoucher(Document):
 				)
 
 	def update_landed_cost(self):
+		# check if there are {qty} assets created and linked to the receipt documents
+		if self.docstatus != 2 and self.get("purchase_receipts"):
+			self.validate_asset_qty_and_status()
+
 		for d in self.get("purchase_receipts"):
 			doc = frappe.get_doc(d.receipt_document_type, d.receipt_document)
-			# check if there are {qty} assets created and linked to this receipt document
-			if self.docstatus != 2:
-				self.validate_asset_qty_and_status(d.receipt_document_type, doc)
 
 			# set landed cost voucher amount in pr item
 			set_landed_cost_voucher_amount(doc)
@@ -567,7 +577,7 @@ class LandedCostVoucher(Document):
 				doc.make_gl_entries()
 			doc.repost_future_sle_and_gle(via_landed_cost_voucher=True)
 
-	def validate_asset_qty_and_status(self, receipt_document_type, receipt_document):
+	def validate_asset_qty_and_status(self):
 		for item in self.get("items"):
 			if item.is_fixed_asset:
 				receipt_document_type = (
@@ -622,21 +632,20 @@ class LandedCostVoucher(Document):
 	@frappe.whitelist()
 	def get_vendor_invoice_amount(self, vendor_invoice: str):
 		frappe.has_permission("Purchase Invoice", "read", vendor_invoice, throw=True)
-		filters = frappe._dict(
-			{
-				"name": vendor_invoice,
-				"company": self.company,
-			}
+		return {"amount": get_unclaimed_amount(vendor_invoice, self.company)}
+
+
+def get_existing_receipt_rows(rows) -> set:
+	"""(receipt doctype, item row, receipt) of the receipt rows in `rows` that exist."""
+	existing_rows = set()
+	for doctype in {d.receipt_document_type for d in rows}:
+		names = [d.purchase_receipt_item for d in rows if d.receipt_document_type == doctype]
+		found = frappe.get_all(
+			doctype + " Item", filters={"name": ("in", names)}, fields=["name", "parent"], as_list=True
 		)
+		existing_rows.update((doctype, name, parent) for name, parent in found)
 
-		query = get_vendor_invoice_query(filters)
-
-		result = query.run(as_dict=True)
-		amount = result[0].unclaimed_amount if result else 0.0
-
-		return {
-			"amount": amount,
-		}
+	return existing_rows
 
 
 def check_receipt_document_access(receipt_document_type, receipt_document):
@@ -753,6 +762,11 @@ def get_claimed_landed_cost(vendor_invoice, exclude_voucher=None, for_update=Fal
 	return sum(flt(amount) for amount in query.run(pluck=True))
 
 
+def get_unclaimed_amount(vendor_invoice, company):
+	result = get_vendor_invoice_query({"name": vendor_invoice, "company": company}).run(as_dict=True)
+	return result[0].unclaimed_amount if result else 0.0
+
+
 def get_vendor_invoice_query(filters):
 	doctype = frappe.qb.DocType("Purchase Invoice")
 	child_doctype = frappe.qb.DocType("Purchase Invoice Item")
@@ -788,24 +802,28 @@ def get_vendor_invoice_query(filters):
 
 def set_landed_cost_voucher_amount(doc):
 	"""Set landed_cost_voucher_amount on the receipt document's items from submitted LCVs."""
+	landed_costs = get_landed_cost_by_receipt_row(doc)
 	for d in doc.get("items"):
-		lcv_item = frappe.qb.DocType("Landed Cost Item")
-		query = (
-			frappe.qb.from_(lcv_item)
-			.select(Sum(lcv_item.applicable_charges), Max(lcv_item.cost_center))
-			.where((lcv_item.docstatus == 1) & (lcv_item.receipt_document == doc.name))
-		)
+		amount, cost_center = landed_costs.get(d.name, (0.0, None))
+		d.landed_cost_voucher_amount = amount
+		if not d.cost_center and cost_center:
+			d.db_set("cost_center", cost_center)
 
-		if doc.doctype == "Stock Entry":
-			query = query.where(lcv_item.stock_entry_item == d.name)
-		else:
-			query = query.where(lcv_item.purchase_receipt_item == d.name)
 
-		lc_voucher_data = query.run(as_list=True)
+def get_landed_cost_by_receipt_row(doc):
+	lcv_item = frappe.qb.DocType("Landed Cost Item")
+	receipt_row = (
+		lcv_item.stock_entry_item if doc.doctype == "Stock Entry" else lcv_item.purchase_receipt_item
+	)
 
-		d.landed_cost_voucher_amount = lc_voucher_data[0][0] if lc_voucher_data else 0.0
-		if not d.cost_center and lc_voucher_data and lc_voucher_data[0][1]:
-			d.db_set("cost_center", lc_voucher_data[0][1])
+	rows = (
+		frappe.qb.from_(lcv_item)
+		.select(receipt_row, Sum(lcv_item.applicable_charges), Max(lcv_item.cost_center))
+		.where((lcv_item.docstatus == 1) & (lcv_item.receipt_document == doc.name))
+		.groupby(receipt_row)
+	).run(as_list=True)
+
+	return {row: (amount, cost_center) for row, amount, cost_center in rows}
 
 
 def has_landed_cost_amount(doc):

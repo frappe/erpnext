@@ -28,7 +28,7 @@ frappe.listview_settings["Bank Statement Import"] = {
 		if (status == "Pending") {
 			status = "Not Started";
 		}
-		return [__(status), colors[status], "status,=," + doc.status];
+		return [__(status, null, "Bank Statement Import"), colors[status], "status,=," + doc.status];
 	},
 	hide_name_column: true,
 };

@@ -455,7 +455,7 @@
    "fieldname": "prefered_contact_email",
    "fieldtype": "Select",
    "label": "Preferred Contact Email",
-   "options": "\nCompany Email\nPersonal Email\nUser ID"
+   "options": "\nCompany Email\nPersonal Email\nUser Email"
   },
   {
    "fieldname": "prefered_email",
@@ -845,8 +845,9 @@
  "idx": 24,
  "image_field": "image",
  "is_tree": 1,
+ "link_display_mode": "Search",
  "links": [],
- "modified": "2026-09-30 23:24:44.044604",
+ "modified": "2026-12-03 20:09:37.602742",
  "modified_by": "Administrator",
  "module": "Setup",
  "name": "Employee",

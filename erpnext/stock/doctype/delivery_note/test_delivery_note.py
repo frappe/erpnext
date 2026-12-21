@@ -9,12 +9,14 @@ from unittest.mock import patch
 import frappe
 from frappe.utils import add_days, cstr, flt, getdate, nowdate, nowtime, today
 
+from erpnext.accounts.default_accounts import STOCK_DELIVERED_BUT_NOT_BILLED
 from erpnext.accounts.doctype.account.test_account import get_inventory_account
 from erpnext.accounts.doctype.cost_center.test_cost_center import create_cost_center
 from erpnext.accounts.doctype.sales_invoice.mapper import make_sales_return as make_invoice_return
 from erpnext.accounts.doctype.sales_invoice.test_sales_invoice import create_sales_invoice
 from erpnext.accounts.utils import get_balance_on
 from erpnext.controllers.accounts_controller import InvalidQtyError
+from erpnext.controllers.sales_and_purchase_return import StockOverReturnError
 from erpnext.selling.doctype.customer.customer import get_customer_outstanding
 from erpnext.selling.doctype.product_bundle.test_product_bundle import make_product_bundle
 from erpnext.selling.doctype.sales_order.test_sales_order import (
@@ -58,7 +60,7 @@ class TestDeliveryNote(ERPNextTestSuite):
 	def get_perpetual_defaults(self):
 		company = frappe.get_doc("Company", "_Test SDBNB Company")
 		self.perpetual_company = company.name
-		self.perpetual_account = company.stock_delivered_but_not_billed
+		self.perpetual_account = company.get_default_account(STOCK_DELIVERED_BUT_NOT_BILLED)
 		self.perpetual_cost_center = company.cost_center
 		self.perpetual_warehouse = f"Stores - {company.abbr}"
 		self.perpetual_expense_account = f"Cost of Goods Sold - {company.abbr}"
@@ -157,6 +159,14 @@ class TestDeliveryNote(ERPNextTestSuite):
 				get_customer_outstanding(customer, dn.company, True) - outstanding,
 				billed_amount + dn.base_grand_total * remaining_qty / 2,
 			)
+
+	def test_return_currency_must_match_original(self):
+		make_stock_entry(item_code="_Test Item", target="_Test Warehouse - _TC", qty=1, basic_rate=100)
+		dn = create_delivery_note(qty=1, rate=100)
+
+		dn_return = make_sales_return(dn.name)
+		dn_return.currency = "USD"
+		self.assertRaisesRegex(frappe.ValidationError, "Currency must be same as", dn_return.insert)
 
 	def test_customer_outstanding_excludes_returned_delivery_qty(self):
 		make_stock_entry(item_code="_Test Item", target="_Test Warehouse - _TC", qty=4, basic_rate=100)
@@ -260,6 +270,20 @@ class TestDeliveryNote(ERPNextTestSuite):
 					get_customer_outstanding("_Test Customer", dn.company, True) - outstanding,
 					400 * conversion_factor,
 				)
+
+	@ERPNextTestSuite.change_settings(
+		"Selling Settings", {"maintain_same_sales_rate": 1, "maintain_same_rate_action": "Stop"}
+	)
+	def test_maintain_same_rate_for_inter_company_customer(self):
+		from erpnext.selling.doctype.customer.test_customer import create_internal_customer
+		from erpnext.selling.doctype.sales_order.mapper import make_delivery_note as make_note_from_order
+
+		customer = create_internal_customer("_Test Sister Customer", "_Test Company 1", "_Test Company")
+		so = make_sales_order(customer=customer, rate=100)
+		dn = frappe.get_doc(make_note_from_order(so.name))
+		dn.items[0].rate = 150
+
+		self.assertRaisesRegex(frappe.ValidationError, "Rate must be same as Sales Order", dn.insert)
 
 	def test_over_billing_against_dn(self):
 		frappe.db.set_single_value("Stock Settings", "allow_negative_stock", 1)
@@ -493,6 +517,184 @@ class TestDeliveryNote(ERPNextTestSuite):
 			self.assertIn(serial_no, serial_nos)
 			self.assertNotIn(serial_no, returned_serial_nos1)
 
+	@ERPNextTestSuite.change_settings("System Settings", {"float_precision": 2})
+	def test_returns_of_parts_of_a_delivery_add_up_to_its_stock_qty(self):
+		"""Returns of parts of a row whose stock qty rounds unevenly can return all of it."""
+		dn = self.return_delivery_in_parts()
+
+		dn.reload()
+		self.assertEqual(dn.items[0].returned_qty, dn.items[0].stock_qty)
+		self.assertEqual(dn.per_returned, 100)
+
+	@ERPNextTestSuite.change_settings("System Settings", {"float_precision": 2})
+	def test_returns_of_parts_of_a_delivery_put_back_only_its_stock_qty(self):
+		"""Returns of parts of a row put back the stock it took out, whether the parts round up or down."""
+		for conversion_factor in (0.3356, 0.3344):
+			dn = self.return_delivery_in_parts(conversion_factor)
+			stock_bin = {"item_code": dn.items[0].item_code, "warehouse": dn.items[0].warehouse}
+			self.assertEqual(frappe.db.get_value("Bin", stock_bin, "actual_qty"), 10)
+
+	@ERPNextTestSuite.change_settings("System Settings", {"float_precision": 2})
+	def test_returns_of_parts_of_a_delivery_to_another_warehouse_put_back_only_its_stock_qty(self):
+		"""Returns of parts of a row to the sales return warehouse put back the stock the row took out."""
+		frappe.db.set_value("Company", "_Test Company", "default_warehouse_for_sales_return", "Stores - _TC")
+		dn = self.return_delivery_in_parts()
+		stock_bin = {"item_code": dn.items[0].item_code, "warehouse": "Stores - _TC"}
+		self.assertEqual(frappe.db.get_value("Bin", stock_bin, "actual_qty"), 2.01)
+
+	@ERPNextTestSuite.change_settings("Selling Settings", {"allow_multiple_items": 1})
+	@ERPNextTestSuite.change_settings("System Settings", {"float_precision": 2})
+	def test_rows_of_one_return_of_parts_of_a_delivery_put_back_only_its_stock_qty(self):
+		"""Rows of one return of parts of a row share what the row took out (1.01 Kg and 1.00 Kg of 2.01 Kg)."""
+		dn = self.deliver_for_returns_of_parts(0.3356)
+		dn_return = make_sales_return(dn.name)
+		dn_return.items[0].qty = -3
+		dn_return.append("items", dn_return.items[0].as_dict(no_default_fields=True))
+		dn_return.submit()
+
+		stock_bin = {"item_code": dn.items[0].item_code, "warehouse": dn.items[0].warehouse}
+		self.assertEqual(frappe.db.get_value("Bin", stock_bin, "actual_qty"), 10)
+
+	@ERPNextTestSuite.change_settings("Stock Settings", {"allow_to_edit_stock_uom_qty_for_sales": 1})
+	@ERPNextTestSuite.change_settings("Selling Settings", {"allow_multiple_items": 1})
+	@ERPNextTestSuite.change_settings("System Settings", {"float_precision": 2})
+	def test_row_of_a_return_whose_stock_qty_rounds_to_nothing_puts_back_nothing(self):
+		"""Of 505 Box at 0.004 Kg (2.02 Kg), rows of 502, 1 and 2 Box put back 2.01 Kg, nothing as the
+		1 Box row's stock qty rounds to 0, and the 0.01 Kg left."""
+		dn = self.deliver_for_returns_of_parts(0.004, 505)
+		dn_return = make_sales_return(dn.name)
+		row = dn_return.items[0].as_dict(no_default_fields=True)
+		dn_return.items = []
+		for qty in (-502, -1, -2):
+			dn_return.append("items", row | {"qty": qty})
+		dn_return.submit()
+
+		posted_qty = [
+			frappe.db.get_value("Stock Ledger Entry", {"voucher_detail_no": d.name}, "actual_qty") or 0
+			for d in dn_return.items
+		]
+		self.assertEqual(posted_qty, [2.01, 0, 0.01])
+		stock_bin = {"item_code": dn.items[0].item_code, "warehouse": dn.items[0].warehouse}
+		self.assertEqual(frappe.db.get_value("Bin", stock_bin, "actual_qty"), 10)
+
+	def return_delivery_in_parts(self, conversion_factor=0.3356):
+		"""Delivery of 6 Box out of 10 Kg in stock, returned as two parts of 3 Box, whose stock qty rounds
+		unevenly: at 0.3356 Kg the parts round up (1.01 Kg each of 2.01 Kg), at 0.3344 Kg they round down
+		(1.00 Kg each of 2.01 Kg)."""
+		dn = self.deliver_for_returns_of_parts(conversion_factor)
+		first_return = make_sales_return(dn.name)
+		first_return.items[0].qty = -3
+		first_return.submit()
+		make_sales_return(dn.name).submit()
+		return dn
+
+	def deliver_for_returns_of_parts(self, conversion_factor, qty=6):
+		"""Delivery of qty Box out of 10 Kg in stock of an item kept in Kg."""
+		item = make_item(
+			f"_Test Item For Returns Of Parts {conversion_factor}",
+			{"stock_uom": "Kg", "uoms": [{"uom": "Box", "conversion_factor": conversion_factor}]},
+		).name
+		make_stock_entry(item_code=item, target="_Test Warehouse - _TC", qty=10, basic_rate=100)
+		dn = create_delivery_note(item_code=item, qty=qty, rate=100, do_not_submit=True)
+		dn.items[0].update({"uom": "Box", "conversion_factor": conversion_factor})
+		dn.submit()
+		return dn
+
+	@ERPNextTestSuite.change_settings("Stock Settings", {"allow_to_edit_stock_uom_qty_for_sales": 1})
+	def test_returns_of_parts_of_a_delivery_add_up_to_its_rounded_stock_qty(self):
+		"""Same as above when each row rounds its stock qty."""
+		self.test_returns_of_parts_of_a_delivery_add_up_to_its_stock_qty()
+
+	@ERPNextTestSuite.change_settings("System Settings", {"float_precision": 2})
+	@ERPNextTestSuite.change_settings("Stock Settings", {"allow_to_edit_stock_uom_qty_for_sales": 1})
+	def test_last_part_of_a_delivery_returned_without_dn_detail_counts_at_its_stored_stock_qty(self):
+		"""A row without dn_detail posts its rounded stock qty, so it cannot return more than was delivered."""
+		item = make_item(
+			"_Test Item For Unlinked Return Of Parts",
+			{"stock_uom": "Kg", "uoms": [{"uom": "Box", "conversion_factor": 0.3356}]},
+		).name
+		make_stock_entry(item_code=item, target="_Test Warehouse - _TC", qty=10, basic_rate=100)
+		dn = create_delivery_note(item_code=item, qty=6, rate=100, do_not_submit=True)
+		dn.items[0].update({"uom": "Box", "conversion_factor": 0.3356})
+		dn.submit()
+
+		first_return = make_sales_return(dn.name)
+		first_return.items[0].qty = -3
+		first_return.submit()
+
+		# 1.0068 Kg returned + 1.01 Kg stored by this row is more than the 2.01 Kg delivered
+		last_return = make_sales_return(dn.name)
+		last_return.items[0].dn_detail = None
+		self.assertRaises(StockOverReturnError, last_return.submit)
+
+	@ERPNextTestSuite.change_settings("System Settings", {"float_precision": 2})
+	@ERPNextTestSuite.change_settings("Stock Settings", {"allow_to_edit_stock_uom_qty_for_sales": 1})
+	def test_full_return_without_dn_detail_counts_at_its_stored_stock_qty(self):
+		"""3 Box at 0.3356 Kg store 1.01 Kg, which an unlinked return of the 3 Box may put back."""
+		item = make_item(
+			"_Test Item For Unlinked Full Return",
+			{"stock_uom": "Kg", "uoms": [{"uom": "Box", "conversion_factor": 0.3356}]},
+		).name
+		make_stock_entry(item_code=item, target="_Test Warehouse - _TC", qty=10, basic_rate=100)
+		dn = create_delivery_note(item_code=item, qty=3, rate=100, do_not_submit=True)
+		dn.items[0].update({"uom": "Box", "conversion_factor": 0.3356})
+		dn.submit()
+
+		dn_return = make_sales_return(dn.name)
+		dn_return.items[0].dn_detail = None
+		dn_return.submit()
+
+	@ERPNextTestSuite.change_settings("System Settings", {"float_precision": 2})
+	@ERPNextTestSuite.change_settings("Stock Settings", {"allow_to_edit_stock_uom_qty_for_sales": 1})
+	def test_return_of_a_bundle_whose_stock_qty_rounds(self):
+		"""A bundle row whose stock qty rounds returns its components at the qty they were packed at."""
+		bundle = make_item(
+			"_Test Bundle For Rounded Returns",
+			{"is_stock_item": 0, "stock_uom": "Kg", "uoms": [{"uom": "Box", "conversion_factor": 0.3356}]},
+		).name
+		component = make_item("_Test Component For Rounded Returns", {"stock_uom": "Nos"}).name
+		make_product_bundle(bundle, [component], qty=100)
+		make_stock_entry(item_code=component, target="_Test Warehouse - _TC", qty=300, basic_rate=10)
+		dn = create_delivery_note(item_code=bundle, qty=6, rate=100, do_not_submit=True)
+		dn.items[0].update({"uom": "Box", "conversion_factor": 0.3356})
+		dn.submit()
+
+		make_sales_return(dn.name).submit()
+
+		dn.reload()
+		self.assertEqual(dn.per_returned, 100)
+
+	@ERPNextTestSuite.change_settings("System Settings", {"float_precision": 2})
+	@ERPNextTestSuite.change_settings("Stock Settings", {"allow_to_edit_stock_uom_qty_for_sales": 1})
+	def test_bundle_return_counts_a_direct_component_row_at_its_stored_stock_qty(self):
+		"""A component row without dn_detail counts at the rounded stock qty it posts in the bundle check."""
+		bundle = make_item(
+			"_Test Bundle For Direct Component Return", {"is_stock_item": 0, "stock_uom": "Kg"}
+		).name
+		component = make_item(
+			"_Test Component For Direct Component Return",
+			{"stock_uom": "Kg", "uoms": [{"uom": "Box", "conversion_factor": 0.3356}]},
+		).name
+		make_product_bundle(bundle, [component], qty=16.7)
+		make_stock_entry(item_code=component, target="_Test Warehouse - _TC", qty=10, basic_rate=10)
+		dn = create_delivery_note(item_code=bundle, qty=0.06, rate=100)
+
+		dn_return = make_sales_return(dn.name)
+		dn_return.items[0].qty = -0.04
+		dn_return.append(
+			"items",
+			{
+				"item_code": component,
+				"qty": -1,
+				"uom": "Box",
+				"conversion_factor": 0.3356,
+				"rate": 10,
+				"warehouse": "_Test Warehouse - _TC",
+			},
+		)
+
+		self.assertRaises(StockOverReturnError, dn_return.submit)
+
 	def test_sales_return_for_non_bundled_items_partial(self):
 		company = frappe.db.get_value("Warehouse", "Stores - TCP1", "company")
 
@@ -663,6 +865,41 @@ class TestDeliveryNote(ERPNextTestSuite):
 		return_dn.save().submit()
 
 		self.assertEqual(return_dn.items[0].incoming_rate, 150)
+
+	@ERPNextTestSuite.change_settings(
+		"Stock Settings",
+		{"use_serial_batch_fields": 1, "auto_create_serial_and_batch_bundle_for_outward": 1},
+	)
+	def test_sales_return_of_serial_batch_item_delivered_with_only_batch_no(self):
+		item = make_item(
+			properties={
+				"is_stock_item": 1,
+				"has_serial_no": 1,
+				"serial_no_series": "TRSB-.#####",
+				"has_batch_no": 1,
+				"create_new_batch": 1,
+				"batch_number_series": "TRSBB-.#####",
+			}
+		).name
+		receipt = make_stock_entry(item_code=item, target="_Test Warehouse - _TC", qty=5, basic_rate=100)
+		batch = get_batch_from_bundle(receipt.items[0].serial_and_batch_bundle)
+
+		dn = create_delivery_note(item_code=item, qty=3, batch_no=batch, use_serial_batch_fields=1)
+		delivered = get_serial_nos_from_bundle(dn.items[0].serial_and_batch_bundle)
+		self.assertFalse(dn.items[0].serial_no)
+
+		first_return = make_sales_return(dn.name)
+		first_return.items[0].qty = -1
+		first_return.submit()
+		second_return = make_sales_return(dn.name)
+		second_return.submit()
+
+		first_serial_nos = get_serial_nos_from_bundle(first_return.items[0].serial_and_batch_bundle)
+		second_serial_nos = get_serial_nos_from_bundle(second_return.items[0].serial_and_batch_bundle)
+		self.assertEqual(second_return.items[0].qty, -2)
+		self.assertEqual(sorted(first_serial_nos + second_serial_nos), sorted(delivered))
+		self.assertEqual(get_batch_from_bundle(second_return.items[0].serial_and_batch_bundle), batch)
+		self.assertEqual(frappe.db.count("Serial No", {"item_code": item}), 5)
 
 	def test_sales_return_against_serial_batch_bundle(self):
 		frappe.db.set_single_value(
@@ -1211,6 +1448,10 @@ class TestDeliveryNote(ERPNextTestSuite):
 		update_delivery_note_status(dn.name, "Closed")
 		self.assertEqual(frappe.db.get_value("Delivery Note", dn.name, "status"), "Closed")
 
+		# The original instance still has the status from before the Delivery Note was closed.
+		dn.update_billing_percentage()
+		self.assertEqual(frappe.db.get_value("Delivery Note", dn.name, "status"), "Closed")
+
 		# Check cancelling closed delivery note
 		dn.load_from_db()
 		dn.cancel()
@@ -1256,7 +1497,9 @@ class TestDeliveryNote(ERPNextTestSuite):
 		dn = create_dn_against_so(so.name, 2)
 
 		dn_return = make_sales_return(dn.name)
-		dn_return.items[0].update({"uom": item.stock_uom, "conversion_factor": 1, "qty": -4})
+		dn_return.items[0].update(
+			{"uom": item.stock_uom, "conversion_factor": 1, "qty": -4, "rate": dn_return.items[0].rate / 4}
+		)
 		dn_return.submit()
 
 		si = make_sales_invoice(dn.name)
@@ -1264,7 +1507,9 @@ class TestDeliveryNote(ERPNextTestSuite):
 		si.submit()
 
 		credit_note = make_credit_note(si.name)
-		credit_note.items[0].update({"uom": item.stock_uom, "conversion_factor": 1, "qty": -1})
+		credit_note.items[0].update(
+			{"uom": item.stock_uom, "conversion_factor": 1, "qty": -1, "rate": credit_note.items[0].rate / 4}
+		)
 		credit_note.submit()
 		self.assertEqual(make_sales_invoice(dn.name).items[0].qty, 0.25)
 
@@ -1689,6 +1934,105 @@ class TestDeliveryNote(ERPNextTestSuite):
 		self.assertEqual(dn.get("items")[0].billed_amt, 0)
 		self.assertEqual(dn.per_billed, 0)
 		self.assertEqual(dn.status, "To Bill")
+
+	def test_credit_note_against_so_bills_no_later_dn(self):
+		from erpnext.accounts.doctype.sales_invoice.mapper import make_delivery_note as make_dn_from_si
+		from erpnext.selling.doctype.sales_order.mapper import make_delivery_note as make_dn_from_so
+		from erpnext.selling.doctype.sales_order.mapper import make_sales_invoice as make_si_from_so
+
+		frappe.db.set_single_value("Stock Settings", "allow_negative_stock", 1)
+		so = make_sales_order(qty=10)
+		si = make_si_from_so(so.name)
+		si.items[0].qty = 5
+		si.submit()
+		make_dn_from_si(si.name).submit()
+
+		credit_note = make_invoice_return(si.name)
+		credit_note.items[0].qty = -2
+		credit_note.submit()
+
+		dn = make_dn_from_so(so.name)
+		dn.submit()
+		self.assertEqual(dn.items[0].billed_amt, 0)
+		self.assertEqual(dn.per_billed, 0)
+
+	def test_zero_amount_dn_is_billed_by_qty(self):
+		from erpnext.accounts.doctype.sales_invoice.mapper import make_delivery_note as make_dn_from_si
+		from erpnext.selling.doctype.sales_order.mapper import make_delivery_note as make_dn_from_so
+		from erpnext.selling.doctype.sales_order.mapper import make_sales_invoice as make_si_from_so
+
+		item = make_item(properties={"is_stock_item": 0}).name
+
+		def submit_at_zero_rate(doc):
+			doc.items[0].rate = doc.items[0].price_list_rate = 0
+			doc.submit()
+			return doc
+
+		# SO -> SI for 2 of 5 -> DN for 5
+		so = submit_at_zero_rate(make_sales_order(item_code=item, qty=5, do_not_save=True))
+		si = make_si_from_so(so.name)
+		si.items[0].qty = 2
+		si.submit()
+		dn = make_dn_from_so(so.name)
+		dn.submit()
+		self.assertEqual(dn.per_billed, 40)
+
+		# SI -> DN
+		si = submit_at_zero_rate(create_sales_invoice(item_code=item, qty=5, do_not_save=True))
+		dn = make_dn_from_si(si.name)
+		dn.submit()
+		self.assertEqual(dn.per_billed, 100)
+
+		# SO -> DN -> SI, then cancel the SI
+		so = submit_at_zero_rate(make_sales_order(item_code=item, qty=5, do_not_save=True))
+		dn = make_dn_from_so(so.name)
+		dn.submit()
+		si = make_sales_invoice(dn.name)
+		si.submit()
+		dn.reload()
+		self.assertEqual(dn.per_billed, 100)
+
+		si.cancel()
+		dn.reload()
+		self.assertEqual(dn.per_billed, 0)
+
+		# Invoiced 1 of 5 at a rate: still billed by qty
+		si = make_sales_invoice(dn.name)
+		si.items[0].qty = 1
+		si.items[0].rate = 100
+		si.submit()
+		dn.reload()
+		self.assertEqual(dn.per_billed, 20)
+
+	def test_return_in_stock_uom_is_billed_in_row_uom(self):
+		from erpnext.selling.doctype.sales_order.mapper import make_sales_invoice as make_si_from_so
+
+		# returned_qty is in stock UOM: 1 Box returned is 4 units, not 4 Boxes
+		item = make_item(
+			properties={"valuation_rate": 100}, uoms=[{"uom": "Box", "conversion_factor": 4}]
+		).name
+
+		def bill_and_return_one_of_two_boxes(rate, invoice_from_so):
+			so = make_sales_order(item_code=item, qty=2, uom="Box", do_not_save=True)
+			so.items[0].rate = so.items[0].price_list_rate = rate
+			so.submit()
+			dn = create_dn_against_so(so.name, 2)
+
+			si = make_si_from_so(so.name) if invoice_from_so else make_sales_invoice(dn.name)
+			si.items[0].qty = 1
+			si.submit()
+
+			dn_return = make_sales_return(dn.name)
+			dn_return.items[0].qty = -1
+			dn_return.submit()
+
+			dn.reload()
+			self.assertEqual(dn.items[0].returned_qty, 4)
+			self.assertEqual(dn.per_billed, 100)
+
+		bill_and_return_one_of_two_boxes(rate=100, invoice_from_so=False)
+		# Zero-amount, invoiced against the Sales Order: billed by qty
+		bill_and_return_one_of_two_boxes(rate=0, invoice_from_so=True)
 
 	def test_delivery_trip(self):
 		dn = create_delivery_note()
@@ -2495,6 +2839,28 @@ class TestDeliveryNote(ERPNextTestSuite):
 		dn = create_delivery_note(item_code=bundle, qty=1, do_not_submit=True)
 		self.assertRaises(BatchExpiredError, dn.submit)
 
+	@ERPNextTestSuite.change_settings("Stock Settings", {"use_serial_batch_fields": 1})
+	def test_packed_row_on_batch_fields_rejects_an_expired_batch(self):
+		from erpnext.exceptions import BatchExpiredError
+
+		component = make_item(
+			properties={
+				"is_stock_item": 1,
+				"has_batch_no": 1,
+				"create_new_batch": 1,
+				"batch_number_series": "TPFE-.#####",
+			}
+		).name
+		bundle = make_item(properties={"is_stock_item": 0}).name
+		make_product_bundle(bundle, [component])
+		se = make_stock_entry(item_code=component, target="_Test Warehouse - _TC", qty=10, basic_rate=100)
+		batch_no = get_batch_from_bundle(se.items[0].serial_and_batch_bundle)
+		frappe.db.set_value("Batch", batch_no, "expiry_date", add_days(today(), -1))
+
+		dn = create_delivery_note(item_code=bundle, qty=1, do_not_submit=True)
+		dn.packed_items[0].batch_no = batch_no
+		self.assertRaises(BatchExpiredError, dn.save)
+
 	@ERPNextTestSuite.change_settings(
 		"Stock Settings",
 		{"use_serial_batch_fields": 0, "auto_create_serial_and_batch_bundle_for_outward": 1},
@@ -2719,6 +3085,30 @@ class TestDeliveryNote(ERPNextTestSuite):
 
 		# the moving average, not the zero of a bundle without serial no rates
 		self.assertEqual(frappe.db.get_value("Packed Item", dn.packed_items[0].name, "incoming_rate"), 25)
+
+	def test_draft_saved_before_stock_arrives_takes_the_posted_cost_on_submit(self):
+		item = make_item(properties={"is_stock_item": 1, "valuation_rate": 300}).name
+		posting_date = add_days(nowdate(), -1)
+
+		dn = create_delivery_note(
+			item_code=item, qty=5, posting_date=posting_date, posting_time="10:00:00", do_not_submit=True
+		)
+		self.assertEqual(dn.items[0].incoming_rate, 300)
+
+		make_stock_entry(
+			item_code=item,
+			target="_Test Warehouse - _TC",
+			qty=5,
+			basic_rate=200,
+			posting_date=posting_date,
+			posting_time="11:00:00",
+		)
+
+		dn.reload()
+		dn.posting_time = "12:00:00"
+		dn.submit()
+
+		self.assertEqual(frappe.db.get_value("Delivery Note Item", dn.items[0].name, "incoming_rate"), 200)
 
 	def test_delivery_note_bundle_with_batched_item(self):
 		frappe.db.set_single_value("Stock Settings", "use_serial_batch_fields", 0)
@@ -5938,6 +6328,422 @@ class TestDeliveryNote(ERPNextTestSuite):
 		)
 		self.assertEqual(credited_qty, -5)
 
+	def assert_return_is_settled(self, sales_return):
+		sales_return.reload()
+		self.assertEqual(sales_return.per_billed, 100)
+		self.assertRaises(frappe.ValidationError, make_sales_invoice, sales_return.name)
+
+	def make_box_item(self):
+		return make_item(
+			properties={
+				"is_stock_item": 1,
+				"stock_uom": "Nos",
+				"uoms": [{"uom": "Box", "conversion_factor": 10}],
+			}
+		).name
+
+	@ERPNextTestSuite.change_settings("Stock Settings", {"allow_negative_stock": 1})
+	def test_credit_one_piece_of_returned_box(self):
+		from erpnext.stock.doctype.delivery_note.mapper import make_sales_return
+		from erpnext.stock.doctype.delivery_note.services.billing_status import get_creditable_stock_qty
+
+		item = make_item(
+			properties={
+				"is_stock_item": 1,
+				"stock_uom": "Nos",
+				"uoms": [{"uom": "Box", "conversion_factor": 3}],
+			}
+		).name
+		delivery = create_delivery_note(item_code=item, qty=9, rate=100)
+		invoice = make_sales_invoice(delivery.name)
+		invoice.items[0].qty = 1
+		invoice.submit()
+
+		sales_return = make_sales_return(delivery.name)
+		sales_return.items[0].update({"qty": -1, "uom": "Box", "conversion_factor": 3, "rate": 300})
+		sales_return.submit()
+		self.assertEqual(get_creditable_stock_qty(sales_return)[sales_return.items[0].name], 1)
+		credit = make_sales_invoice(sales_return.name)
+		credit.items[0].update({"qty": -1, "uom": "Nos", "conversion_factor": 1, "rate": 100})
+		credit.submit()
+
+	def test_credit_full_return_of_fractional_qty_billed_on_sales_order(self):
+		"""The billed amount is rounded: 1.4 Kg at 0.33 is 0.46, but all 1.4 Kg were billed."""
+		from erpnext.selling.doctype.sales_order.mapper import make_sales_invoice as make_si_from_so
+		from erpnext.stock.doctype.delivery_note.mapper import make_sales_return
+
+		item = make_item(properties={"is_stock_item": 1, "stock_uom": "Kg"}).name
+		so = make_sales_order(item_code=item, qty=1.4, rate=0.33)
+		delivery = create_dn_against_so(so.name, delivered_qty=1.4)
+		make_si_from_so(so.name).submit()
+		self.assertEqual(delivery.items[0].amount, 0.46)
+
+		sales_return = make_sales_return(delivery.name)
+		sales_return.submit()
+
+		credit = make_sales_invoice(sales_return.name)
+		self.assertEqual(credit.items[0].qty, -1.4)
+		credit.submit()
+
+	def test_credit_validation_batches_returns(self):
+		from frappe.tests import IntegrationTestCase
+
+		from erpnext.stock.doctype.delivery_note.mapper import make_sales_return
+		from erpnext.stock.doctype.delivery_note.services.billing_status import validate_credit_of_returns
+
+		make_stock_entry(item_code="_Test Item", target="_Test Warehouse - _TC", qty=10, basic_rate=100)
+		delivery = create_delivery_note(qty=10, rate=500)
+		make_sales_invoice(delivery.name).submit()
+		credit = None
+		for _ in range(4):
+			sales_return = make_sales_return(delivery.name)
+			sales_return.items[0].qty = -1
+			sales_return.submit()
+			credit = make_sales_invoice(sales_return.name, credit)
+
+		self.assertEqual(len(credit.items), 4)
+		with IntegrationTestCase.assertQueryCount(self, 12):
+			validate_credit_of_returns(credit)
+
+	def test_returns_share_invoiced_qty_on_one_credit_note(self):
+		from erpnext.stock.doctype.delivery_note.mapper import make_sales_return
+
+		make_stock_entry(item_code="_Test Item", target="_Test Warehouse - _TC", qty=10, basic_rate=100)
+		delivery = create_delivery_note(qty=10, rate=500)
+		invoice = make_sales_invoice(delivery.name)
+		invoice.items[0].qty = 2
+		invoice.submit()
+		first = make_sales_return(delivery.name)
+		first.items[0].qty = -2
+		first.submit()
+		second = make_sales_return(delivery.name)
+		second.items[0].qty = -2
+		second.submit()
+
+		credit = make_sales_invoice(first.name)
+		credit = make_sales_invoice(second.name, credit)
+		self.assertEqual([row.qty for row in credit.items], [-2])
+		credit.items[0].qty = -1
+		credit = make_sales_invoice(second.name, credit)
+		self.assertEqual([row.qty for row in credit.items], [-1, -1])
+		for row in credit.items:
+			row.qty = -2
+		with self.assertRaisesRegex(frappe.ValidationError, "can still be credited"):
+			credit.submit()
+
+	def test_draft_credit_note_is_rejected_after_invoice_deducts_the_return(self):
+		"""A draft credit note of a return cannot be submitted after a later invoice deducted the return."""
+		from erpnext.stock.doctype.delivery_note.mapper import make_sales_return
+
+		make_stock_entry(item_code="_Test Item", target="_Test Warehouse - _TC", qty=10, basic_rate=100)
+		delivery_note = create_delivery_note(qty=10, rate=500)
+		invoice = make_sales_invoice(delivery_note.name)
+		invoice.items[0].qty = 4
+		invoice.submit()
+
+		sales_return = make_sales_return(delivery_note.name)
+		sales_return.items[0].qty = -2
+		sales_return.submit()
+		credit_note = make_sales_invoice(sales_return.name)
+		self.assertEqual(credit_note.items[0].qty, -2)
+		credit_note.insert()
+
+		remaining_invoice = make_sales_invoice(delivery_note.name)
+		self.assertEqual(remaining_invoice.items[0].qty, 4)
+		remaining_invoice.submit()
+		sales_return.reload()
+		self.assertEqual(sales_return.per_billed, 100)
+
+		# The second invoice already deducted both returned units.
+		credit_note.reload()
+		self.assertRaises(frappe.ValidationError, credit_note.submit)
+
+	def test_return_after_credited_return_is_not_credited_again(self):
+		"""A later return is settled by the invoice and needs no credit after an earlier return was credited."""
+		from erpnext.stock.doctype.delivery_note.mapper import make_sales_return
+
+		make_stock_entry(item_code="_Test Item", target="_Test Warehouse - _TC", qty=10, basic_rate=100)
+		delivery_note = create_delivery_note(qty=10, rate=500)
+		invoice = make_sales_invoice(delivery_note.name)
+		invoice.items[0].qty = 8
+		invoice.submit()
+
+		credited_return = make_sales_return(delivery_note.name)
+		credited_return.items[0].qty = -1
+		credited_return.issue_credit_note = 1
+		credited_return.submit()
+		self.assertEqual(
+			frappe.db.get_value("Sales Invoice Item", {"dn_detail": credited_return.items[0].name}, "qty"), -1
+		)
+
+		# The customer keeps 7 and is billed for 7.
+		later_return = make_sales_return(delivery_note.name)
+		later_return.items[0].qty = -2
+		later_return.issue_credit_note = 1
+		later_return.submit()
+		self.assertFalse(frappe.db.exists("Sales Invoice Item", {"dn_detail": later_return.items[0].name}))
+		self.assert_return_is_settled(later_return)
+
+	def test_return_in_boxes_deducted_on_sales_order_invoice_is_settled(self):
+		"""A return in boxes is settled when the Sales Order invoice deducts it."""
+		from erpnext.selling.doctype.sales_order.mapper import make_sales_invoice as make_si_from_so
+		from erpnext.stock.doctype.delivery_note.mapper import make_sales_return
+
+		item = self.make_box_item()
+		so = make_sales_order(item_code=item, qty=5, rate=1000, uom="Box")
+		delivery_note = create_dn_against_so(so.name, delivered_qty=5)
+		sales_return = make_sales_return(delivery_note.name)
+		sales_return.items[0].qty = -1
+		sales_return.submit()
+
+		so_invoice = make_si_from_so(so.name)
+		self.assertEqual(so_invoice.items[0].qty, 4)
+		so_invoice.submit()
+
+		self.assert_return_is_settled(sales_return)
+
+	@ERPNextTestSuite.change_settings("Stock Settings", {"allow_negative_stock": 1})
+	def test_invoice_credit_in_pieces_covers_return_in_boxes(self):
+		"""An invoice credit in pieces covers a return of the same qty in boxes."""
+		from erpnext.controllers.sales_and_purchase_return import make_return_doc
+		from erpnext.stock.doctype.delivery_note.mapper import make_sales_return
+
+		item = self.make_box_item()
+		delivery_note = create_delivery_note(item_code=item, qty=10, rate=1000, do_not_submit=True)
+		delivery_note.items[0].update({"uom": "Box", "conversion_factor": 10})
+		delivery_note.submit()
+		invoice = make_sales_invoice(delivery_note.name)
+		invoice.submit()
+
+		invoice_credit = make_return_doc("Sales Invoice", invoice.name)
+		invoice_credit.items[0].update({"uom": "Nos", "conversion_factor": 1, "qty": -10, "rate": 100})
+		invoice_credit.update_billed_amount_in_delivery_note = 1
+		invoice_credit.submit()
+
+		sales_return = make_sales_return(delivery_note.name)
+		sales_return.items[0].qty = -1
+		sales_return.issue_credit_note = 1
+		sales_return.submit()
+
+		self.assertFalse(frappe.db.exists("Sales Invoice Item", {"dn_detail": sales_return.items[0].name}))
+		self.assert_return_is_settled(sales_return)
+
+	def test_return_after_sales_order_invoice_credit_is_settled(self):
+		"""A Sales Order invoice credit that updates the order billing covers a later return."""
+		from erpnext.controllers.sales_and_purchase_return import make_return_doc
+		from erpnext.selling.doctype.sales_order.mapper import make_sales_invoice as make_si_from_so
+		from erpnext.stock.doctype.delivery_note.mapper import make_sales_return
+
+		so = make_sales_order(qty=10)
+		delivery_note = create_dn_against_so(so.name, delivered_qty=10)
+		so_invoice = make_si_from_so(so.name)
+		so_invoice.items[0].qty = 8
+		so_invoice.submit()
+
+		invoice_credit = make_return_doc("Sales Invoice", so_invoice.name)
+		invoice_credit.items[0].qty = -2
+		invoice_credit.update_billed_amount_in_sales_order = 1
+		invoice_credit.update_billed_amount_in_delivery_note = 1
+		invoice_credit.submit()
+
+		# Net billing and net delivery are both 6.
+		sales_return = make_sales_return(delivery_note.name)
+		sales_return.items[0].qty = -4
+		sales_return.issue_credit_note = 1
+		sales_return.submit()
+
+		self.assertFalse(frappe.db.exists("Sales Invoice Item", {"dn_detail": sales_return.items[0].name}))
+		self.assert_return_is_settled(sales_return)
+
+	def test_invoice_credit_stays_with_its_delivery(self):
+		from erpnext.accounts.doctype.sales_invoice.mapper import make_delivery_note as make_dn_from_invoice
+		from erpnext.controllers.sales_and_purchase_return import make_return_doc
+		from erpnext.selling.doctype.sales_order.mapper import make_sales_invoice as make_si_from_so
+		from erpnext.stock.doctype.delivery_note.mapper import make_sales_return
+		from erpnext.stock.doctype.delivery_note.services.billing_status import get_invoiced_qty_based_on_so
+
+		so = make_sales_order(qty=10)
+		invoice = make_si_from_so(so.name)
+		invoice.items[0].qty = 5
+		invoice.submit()
+		first = create_dn_against_so(so.name, delivered_qty=5)
+		second = make_dn_from_invoice(invoice.name)
+		second.submit()
+		make_si_from_so(so.name).submit()
+
+		credit = make_return_doc("Sales Invoice", invoice.name)
+		credit.items[0].qty = -2
+		credit.update_billed_amount_in_sales_order = 1
+		credit.update_billed_amount_in_delivery_note = 1
+		credit.submit()
+		first.reload()
+		second.reload()
+		self.assertEqual(first.per_billed, 100)
+		self.assertEqual(second.per_billed, 60)
+		qty = get_invoiced_qty_based_on_so({so.items[0].name})
+		self.assertEqual(qty, {first.items[0].name: 5, second.items[0].name: 3})
+
+		sales_return = make_sales_return(second.name)
+		sales_return.items[0].qty = -2
+		sales_return.submit()
+		self.assert_return_is_settled(sales_return)
+
+	def test_sales_order_invoice_of_another_delivery_does_not_settle_return(self):
+		"""A Sales Order invoice that made a later delivery does not bill or settle an earlier delivery."""
+		from erpnext.accounts.doctype.sales_invoice.mapper import make_delivery_note as make_dn_from_invoice
+		from erpnext.selling.doctype.sales_order.mapper import make_sales_invoice as make_si_from_so
+		from erpnext.stock.doctype.delivery_note.mapper import make_sales_return
+
+		so = make_sales_order(qty=10)
+		so_invoice = make_si_from_so(so.name)
+		so_invoice.items[0].qty = 5
+		so_invoice.submit()
+
+		first_delivery = create_dn_against_so(so.name, delivered_qty=5)
+		second_delivery = make_dn_from_invoice(so_invoice.name)
+		second_delivery.insert()
+		second_delivery.submit()
+
+		sales_return = make_sales_return(first_delivery.name)
+		sales_return.items[0].qty = -2
+		sales_return.submit()
+
+		# The invoice belongs to the second delivery, so the first one is not billed yet.
+		sales_return.reload()
+		self.assertEqual(sales_return.per_billed, 0)
+		first_delivery.reload()
+		self.assertEqual(first_delivery.per_billed, 0)
+		self.assertEqual(make_sales_invoice(first_delivery.name).items[0].qty, 3)
+
+	def test_sales_order_invoice_covers_delivery_from_invoice_and_from_order(self):
+		"""An invoice that made a partial delivery still bills its rest for a delivery from the order."""
+		from erpnext.accounts.doctype.sales_invoice.mapper import make_delivery_note as make_dn_from_invoice
+		from erpnext.selling.doctype.sales_order.mapper import make_sales_invoice as make_si_from_so
+
+		so = make_sales_order(qty=10)
+		so_invoice = make_si_from_so(so.name)
+		so_invoice.submit()
+
+		first_delivery = make_dn_from_invoice(so_invoice.name)
+		first_delivery.items[0].qty = 5
+		first_delivery.insert()
+		first_delivery.submit()
+		second_delivery = create_dn_against_so(so.name, delivered_qty=5)
+
+		for delivery in (first_delivery, second_delivery):
+			delivery.reload()
+			self.assertEqual(delivery.per_billed, 100)
+			self.assertEqual(delivery.items[0].billed_amt, delivery.items[0].amount)
+
+	def test_return_of_delivery_from_invoice_stays_with_its_invoice(self):
+		"""An uncredited return of a delivery made from an invoice does not free billing for other deliveries."""
+		from erpnext.accounts.doctype.sales_invoice.mapper import make_delivery_note as make_dn_from_invoice
+		from erpnext.selling.doctype.sales_order.mapper import make_sales_invoice as make_si_from_so
+		from erpnext.stock.doctype.delivery_note.mapper import make_sales_return
+		from erpnext.stock.doctype.delivery_note.services.billing_status import get_invoiced_qty_based_on_so
+
+		so = make_sales_order(qty=10)
+		first_invoice = make_si_from_so(so.name)
+		first_invoice.items[0].qty = 5
+		first_invoice.submit()
+		first_delivery = make_dn_from_invoice(first_invoice.name)
+		first_delivery.insert()
+		first_delivery.submit()
+
+		second_delivery = create_dn_against_so(so.name, delivered_qty=5)
+		second_invoice = make_si_from_so(so.name)
+		second_invoice.items[0].qty = 2
+		second_invoice.submit()
+
+		first_return = make_sales_return(first_delivery.name)
+		first_return.items[0].qty = -2
+		first_return.submit()
+		second_return = make_sales_return(second_delivery.name)
+		second_return.items[0].qty = -2
+		second_return.submit()
+
+		# The first invoice billed the 2 units returned from the first delivery: credit them.
+		self.assertEqual(make_sales_invoice(first_return.name).items[0].qty, -2)
+		# The second delivery keeps 3 and is billed for 2.
+		billed_qty = get_invoiced_qty_based_on_so([so.items[0].name])
+		self.assertEqual(billed_qty[second_delivery.items[0].name], 2)
+
+	def test_settled_return_of_free_items_leaves_billing_selector(self):
+		"""A zero-value return that the invoice settled is not offered for billing."""
+		from erpnext.controllers.queries import get_delivery_notes_to_be_billed
+		from erpnext.stock.doctype.delivery_note.mapper import make_sales_return
+
+		make_stock_entry(item_code="_Test Item", target="_Test Warehouse - _TC", qty=10, basic_rate=100)
+		delivery_note = create_delivery_note(qty=10, rate=0)
+		sales_return = make_sales_return(delivery_note.name)
+		sales_return.items[0].qty = -2
+		sales_return.submit()
+
+		invoice = make_sales_invoice(delivery_note.name)
+		self.assertEqual(invoice.items[0].qty, 8)
+		invoice.submit()
+
+		self.assert_return_is_settled(sales_return)
+		to_bill = get_delivery_notes_to_be_billed(
+			"Delivery Note", sales_return.name, "name", 0, 20, {"is_return": 1}
+		)
+		self.assertFalse(to_bill)
+
+	def test_sibling_returns_share_settlement_reads(self):
+		"""Refreshing unchanged returns shares settlement queries and writes nothing."""
+		from frappe.tests import IntegrationTestCase
+
+		from erpnext.stock.doctype.delivery_note.mapper import make_sales_return
+		from erpnext.stock.doctype.delivery_note.services.billing_status import (
+			update_billing_percentage_of_returns,
+		)
+
+		so = make_sales_order(qty=50)
+		deliveries = []
+		returns = []
+		for _ in range(4):
+			delivery = create_dn_against_so(so.name, delivered_qty=5)
+			deliveries.append(delivery.name)
+			sales_return = make_sales_return(delivery.name)
+			sales_return.items[0].qty = -1
+			sales_return.submit()
+			returns.append(sales_return.name)
+
+		invoice = make_sales_invoice(deliveries[0])
+		self.assertEqual(invoice.items[0].qty, 4)
+		invoice.submit()
+
+		def return_statuses():
+			return {
+				row.name: (row.per_billed, row.status, row.modified)
+				for row in frappe.get_all(
+					"Delivery Note",
+					filters={"name": ("in", returns)},
+					fields=["name", "per_billed", "status", "modified"],
+				)
+			}
+
+		before = return_statuses()
+		self.assertEqual(before[returns[0]][:2], (100, "Completed"))
+		for name in returns[1:]:
+			self.assertEqual(before[name][:2], (0, "Return"))
+
+		# Allow shared settlement reads plus, per return, one load of the parent and its
+		# items and two billing queries. The status rules must not load other child tables.
+		with (
+			IntegrationTestCase.assertQueryCount(self, 10 + 4 * len(returns)),
+			IntegrationTestCase.assertQueryCount(self, 0, query_type=("update",)),
+		):
+			update_billing_percentage_of_returns(set(deliveries), already_updated=set())
+
+		self.assertEqual(return_statuses(), before)
+
+		invoice.reload()
+		invoice.cancel()
+		after_cancel = return_statuses()
+		for name in returns:
+			self.assertEqual(after_cancel[name][:2], (0, "Return"))
+
 	def test_inter_company_receipt_converts_returned_stock_qty(self):
 		from erpnext.stock.doctype.delivery_note.mapper import (
 			make_inter_company_purchase_receipt,
@@ -6323,6 +7129,51 @@ class TestDeliveryNote(ERPNextTestSuite):
 		finally:
 			frappe.db.set_value("Sales Person", sales_person, "enabled", 1)
 			frappe.db.set_value("Sales Person", other_sales_person, "enabled", 1)
+
+	def test_stand_alone_return_of_bundle_keeps_component_rate_on_repost(self):
+		component = make_item(properties={"is_stock_item": 1}).name
+		bundle = make_item(properties={"is_stock_item": 0}).name
+		make_product_bundle(bundle, [component])
+		make_stock_entry(item_code=component, target="_Test Warehouse - _TC", qty=5, basic_rate=55)
+
+		return_dn = create_delivery_note(item_code=bundle, qty=-2, rate=999, is_return=1)
+		repost_transaction(return_dn)
+
+		incoming_rate = frappe.db.get_value(
+			"Stock Ledger Entry",
+			{"voucher_no": return_dn.name, "item_code": component, "is_cancelled": 0},
+			"incoming_rate",
+		)
+		self.assertEqual(incoming_rate, 55)
+
+	def test_stand_alone_return_of_bundle_keeps_repeated_component_value_on_repost(self):
+		component = make_item(properties={"is_stock_item": 1}).name
+		bundle = make_item(properties={"is_stock_item": 0}).name
+		make_product_bundle(bundle, [component, component])
+
+		return_dn = create_delivery_note(item_code=bundle, qty=-1, rate=70, is_return=1, do_not_submit=True)
+		for packed_item, incoming_rate in zip(return_dn.packed_items, (40, 100), strict=True):
+			packed_item.db_set("incoming_rate", incoming_rate)
+		return_dn.reload().submit()
+		repost_transaction(return_dn)
+
+		stock_value = frappe.get_all(
+			"Stock Ledger Entry",
+			{"voucher_no": return_dn.name, "is_cancelled": 0},
+			pluck="stock_value_difference",
+		)
+		self.assertEqual(sum(stock_value), 140)
+
+
+def repost_transaction(voucher):
+	frappe.get_doc(
+		doctype="Repost Item Valuation",
+		based_on="Transaction",
+		voucher_type=voucher.doctype,
+		voucher_no=voucher.name,
+		posting_date=voucher.posting_date,
+		posting_time=voucher.posting_time,
+	).submit()
 
 
 def make_bundle_of_a_batch_item(batch_number_series):

@@ -54,13 +54,17 @@ def get_total_stock(filters):
 		if filters.get("company"):
 			query = query.where(wh.company == filters.get("company"))
 
-		query = query.select(bin.warehouse).groupby(bin.warehouse)
+		query = query.select(bin.warehouse).groupby(bin.warehouse).orderby(bin.warehouse)
 	else:
-		query = query.select(wh.company).groupby(wh.company)
+		query = query.select(wh.company).groupby(wh.company).orderby(wh.company)
 
 	# description is constant per grouped item_code -> Max() keeps the GROUP BY valid on postgres
-	query = query.select(
-		item.item_code, Max(item.description).as_("description"), Sum(bin.actual_qty).as_("actual_qty")
-	).groupby(item.item_code)
+	query = (
+		query.select(
+			item.item_code, Max(item.description).as_("description"), Sum(bin.actual_qty).as_("actual_qty")
+		)
+		.groupby(item.item_code)
+		.orderby(item.item_code)
+	)
 
 	return query.run()

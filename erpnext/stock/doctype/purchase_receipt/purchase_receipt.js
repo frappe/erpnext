@@ -120,6 +120,7 @@ frappe.ui.form.on("Purchase Receipt", {
 	make_lcv(frm) {
 		frappe.call({
 			method: "erpnext.stock.doctype.purchase_receipt.purchase_receipt.make_lcv",
+			type: "GET",
 			args: {
 				doctype: frm.doc.doctype,
 				docname: frm.doc.name,
@@ -403,6 +404,7 @@ erpnext.stock.PurchaseReceiptController = class PurchaseReceiptController extend
 					if (values.return_for_rejected_warehouse) {
 						frappe.call({
 							method: "erpnext.stock.doctype.purchase_receipt.mapper.make_purchase_return_against_rejected_warehouse",
+							type: "GET",
 							args: {
 								source_name: me.frm.doc.name,
 							},
@@ -518,6 +520,7 @@ var validate_sample_quantity = function (frm, cdt, cdn) {
 	if (d.sample_quantity && d.qty) {
 		frappe.call({
 			method: "erpnext.stock.doctype.stock_entry.services.manufacturing.validate_sample_quantity",
+			type: "GET",
 			args: {
 				batch_no: d.batch_no,
 				item_code: d.item_code,

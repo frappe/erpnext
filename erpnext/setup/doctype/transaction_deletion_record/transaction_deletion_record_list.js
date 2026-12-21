@@ -11,6 +11,6 @@ frappe.listview_settings["Transaction Deletion Record"] = {
 			Failed: "red",
 		};
 		let status = doc.status;
-		return [__(status), colors[status], "status,=," + status];
+		return [__(status, null, "Transaction Deletion Record"), colors[status], "status,=," + status];
 	},
 };

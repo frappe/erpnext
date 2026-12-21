@@ -25,7 +25,7 @@ frappe.query_reports["Cost of Poor Quality Report"] = {
 			label: __("To Date"),
 			fieldname: "to_date",
 			fieldtype: "Datetime",
-			default: frappe.datetime.now_datetime(),
+			default: frappe.datetime.system_datetime(),
 		},
 		{
 			label: __("Job Card"),

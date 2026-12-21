@@ -759,9 +759,8 @@ class ReceivablePayableReport:
 		# amounts across JE Account rows that hit the same invoice. Without this GROUP BY the implicit
 		# single-group aggregate collapsed every future JE payment into one row keyed by an arbitrary
 		# invoice, mis-allocating the whole sum.
-		query = query.groupby(
-			je.name, jea.reference_name, jea.party, jea.party_type, je.posting_date, je.cheque_no
-		)
+		group_by = (je.name, jea.reference_name, jea.party, jea.party_type, je.posting_date, je.cheque_no)
+		query = query.groupby(*group_by).orderby(*group_by)
 		# use the aggregate expression in HAVING; postgres can't reference a SELECT alias there
 		query = query.having(future_amount > 0)
 		return query.run(as_dict=True)

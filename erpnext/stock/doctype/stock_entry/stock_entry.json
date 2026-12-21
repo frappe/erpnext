@@ -621,7 +621,8 @@
    "fieldtype": "Link",
    "hidden": 1,
    "label": "Credit Note",
-   "options": "Journal Entry"
+   "options": "Journal Entry",
+   "search_index": 1
   },
   {
    "collapsible": 1,
@@ -791,7 +792,7 @@
  "index_web_pages_for_search": 1,
  "is_submittable": 1,
  "links": [],
- "modified": "2026-11-16 16:00:00.000000",
+ "modified": "2026-12-11 11:15:00.000000",
  "modified_by": "Administrator",
  "module": "Stock",
  "name": "Stock Entry",

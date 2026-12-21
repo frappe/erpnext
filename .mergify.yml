@@ -3,6 +3,10 @@ shared:
     - base~=^(develop|version-15-hotfix|version-16-hotfix)$
     - label!=dont-merge
     - check-success=linters
+    # Same types as commitlint.config.js; rechecked on every title edit
+    - or:
+        - 'title~=^(build|chore|ci|docs|feat|fix|perf|refactor|revert|style|test)(\(.+\))?!?: \S'
+        - 'title~=^[Rr]evert '
   suite_checks: &suite_checks
     - or:
         - and:
@@ -18,37 +22,15 @@ commands_restrictions:
   queue:
     conditions:
       - or:
-          - sender=@erpnext-maintainers
+          - sender=@erpnext-team
+          - sender=@framework-team
           - sender-permission=admin
           - sender=barredterra
           - sender=vorasmit
+          - sender=Sudharsanan11
+          - sender=ljain112
 
 pull_request_rules:
-  - name: Auto-close PRs on stable branch
-    conditions:
-      - and:
-          - and:
-              - author!=surajshetty3416
-              - author!=gavindsouza
-              - author!=rohitwaghchaure
-              - author!=nabinhait
-              - author!=ankush
-              - author!=deepeshgarg007
-              - author!=frappe-pr-bot
-              - author!=frappe-release-bot[bot]
-              - author!=mergify[bot]
-          - or:
-              - base=version-13
-              - base=version-12
-              - base=version-14
-              - base=version-15
-              - base=version-16
-    actions:
-      close:
-      comment:
-        message: |
-          @{{author}}, thanks for the contribution, but we do not accept pull requests on a stable branch. Please raise PR on an appropriate hotfix branch.
-          https://github.com/frappe/erpnext/wiki/Pull-Request-Checklist#which-branch
   - name: backport to develop
     conditions:
       - label="backport develop"
@@ -90,8 +72,18 @@ queue_rules:
   - name: default
     batch_size: 5
     batch_max_wait_time: 10 min
+    merge_method: squash
+    queue_conditions:
+      - and: *pr_checks
+      - label!="dont squash"
+    merge_conditions: *suite_checks
+  - name: dont-squash
+    batch_size: 5
+    batch_max_wait_time: 10 min
     merge_method: merge
-    queue_conditions: *pr_checks
+    queue_conditions:
+      - and: *pr_checks
+      - label="dont squash"
     merge_conditions: *suite_checks
 
 merge_queue:

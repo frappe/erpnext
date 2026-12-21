@@ -6,6 +6,11 @@ import frappe
 from frappe import _
 from frappe.utils import cint, flt
 
+from erpnext.accounts.default_accounts import (
+	COST_OF_GOODS_SOLD,
+	STOCK_DELIVERED_BUT_NOT_BILLED,
+	get_default_account,
+)
 from erpnext.accounts.utils import pre_submit_validation
 from erpnext.controllers.selling_controller import SellingController
 from erpnext.stock.doctype.delivery_note.services.billing_status import BillingStatusService
@@ -247,7 +252,10 @@ class DeliveryNote(SellingController):
 					"target_parent_dt": "Delivery Note",
 					"target_parent_field": "per_returned",
 					"target_ref_field": "stock_qty",
-					"source_field": "-1 * stock_qty",
+					"source_field": "-1 * qty * conversion_factor",
+					"round_to_target_precision": frappe.get_single_value(
+						"Stock Settings", "allow_to_edit_stock_uom_qty_for_sales"
+					),
 					"percent_join_field_parent": "return_against",
 				},
 			]
@@ -317,6 +325,7 @@ class DeliveryNote(SellingController):
 
 		self.validate_against_stock_reservation_entries()
 		self.reset_default_field_value("set_warehouse", "items", "warehouse")
+		self.reset_default_field_value("set_target_warehouse", "items", "target_warehouse")
 		pre_submit_validation(self, check_credit_limit=True, check_packed_qty=True)
 
 	def get_unbilled_original_rows(self) -> set:
@@ -400,7 +409,6 @@ class DeliveryNote(SellingController):
 		if (
 			cint(frappe.get_single_value("Selling Settings", "maintain_same_sales_rate"))
 			and not self.is_return
-			and not self.is_internal_customer
 		):
 			self.validate_rate_with_reference_doc(
 				[
@@ -490,18 +498,13 @@ class DeliveryNote(SellingController):
 		company_values = frappe.get_cached_value(
 			"Company",
 			self.company,
-			[
-				"stock_delivered_but_not_billed",
-				"disable_sdbnb_in_sr",
-				"default_expense_account",
-				"enable_stock_delivered_but_not_billed",
-			],
+			["disable_sdbnb_in_sr", "enable_stock_delivered_but_not_billed"],
 			as_dict=True,
 		)
 
-		sdbnb_account = company_values.stock_delivered_but_not_billed
+		sdbnb_account = get_default_account(self.company, STOCK_DELIVERED_BUT_NOT_BILLED)
 		disable_sdbnb_in_sr = company_values.disable_sdbnb_in_sr
-		default_expense_account = company_values.default_expense_account
+		default_expense_account = get_default_account(self.company, COST_OF_GOODS_SOLD)
 		is_enabled_sdbnb = company_values.enable_stock_delivered_but_not_billed
 		unbilled_rows = (
 			self.get_unbilled_original_rows()
@@ -692,7 +695,6 @@ def get_list_context(context=None):
 			"show_search": True,
 			"no_breadcrumbs": True,
 			"title": _("Shipments"),
-			"list_template": "templates/includes/list/list.html",
 		}
 	)
 	return list_context

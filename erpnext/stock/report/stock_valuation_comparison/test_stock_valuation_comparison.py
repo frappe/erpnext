@@ -25,6 +25,8 @@ from erpnext.stock.report.stock_valuation_comparison.stock_valuation_comparison 
 	SHOW_ALL_ENTRIES,
 	SHOW_FIRST_DIFFERENCE,
 	execute,
+	get_repost_preview,
+	make_repost_entries,
 )
 from erpnext.tests.utils import ERPNextTestSuite
 
@@ -255,6 +257,30 @@ class TestStockValuationComparison(ERPNextTestSuite):
 		)
 		self.assertEqual(self.run_report(item, show=SHOW_FIRST_DIFFERENCE)[0].stock_ledger_entry, count_in)
 
+	def test_specific_serial_no_reconciliation_without_serial_no_wise_valuation(self):
+		item = make_item(
+			properties={
+				"is_stock_item": 1,
+				"has_serial_no": 1,
+				"serial_no_series": "SVC-SSR-.#####",
+				"valuation_method": "FIFO",
+				"use_serial_no_wise_valuation": 0,
+			}
+		).name
+
+		receipt = make_stock_entry(item_code=item, target=WAREHOUSE, qty=2, rate=100)
+		create_stock_reconciliation(
+			item_code=item,
+			warehouse=WAREHOUSE,
+			qty=1,
+			rate=120,
+			serial_no=get_serial_nos_of_entry(receipt)[:1],
+			reconcile_all_serial_batch=0,
+		)
+
+		self.assertNoDifferences(item)
+		self.assertEqual(get_expected_valuation(item, WAREHOUSE)[-1][1].stock_value, 220)
+
 	def test_standard_cost_serial_no_reconciliation_without_serial_no_wise_valuation(self):
 		from erpnext.stock.doctype.item_standard_cost.test_item_standard_cost import (
 			create_item_standard_cost,
@@ -284,6 +310,40 @@ class TestStockValuationComparison(ERPNextTestSuite):
 		for qty, rate in ((3, 10.333), (7, 12.777), (11, 9.119), (13, 14.421)):
 			make_stock_entry(item_code=item, target=WAREHOUSE, qty=qty, rate=rate)
 			make_stock_entry(item_code=item, source=WAREHOUSE, qty=2)
+
+		rows = self.run_report(item, tolerance=0)
+		self.assertEqual(rows, [], msg=frappe.as_json(rows))
+
+	@ERPNextTestSuite.change_settings("System Settings", {"float_precision": 6, "currency_precision": 2})
+	def test_small_fifo_lifo_balance_expects_the_queue_rate(self):
+		for valuation_method in ("FIFO", "LIFO"):
+			with self.subTest(valuation_method=valuation_method):
+				item = make_item(properties={"valuation_method": valuation_method, "stock_uom": "Kg"}).name
+
+				make_stock_entry(item_code=item, target=WAREHOUSE, qty=0.003, rate=2)
+				make_stock_entry(item_code=item, target=WAREHOUSE, qty=0.005, rate=2)
+
+				self.assertNoDifferences(item)
+
+	@ERPNextTestSuite.change_settings("System Settings", {"float_precision": 3, "currency_precision": ""})
+	def test_fifo_issues_without_currency_precision_round_like_the_ledger(self):
+		item = make_item(properties={"is_stock_item": 1, "valuation_method": "FIFO", "stock_uom": "Kg"}).name
+
+		make_stock_entry(item_code=item, target=WAREHOUSE, qty=100, rate=650.3)
+		make_stock_entry(item_code=item, target=WAREHOUSE, qty=37, rate=651.117)
+		for qty in (2.214, 4.428, 2.214, 1.111, 3.337):
+			make_stock_entry(item_code=item, source=WAREHOUSE, qty=qty)
+
+		rows = self.run_report(item, tolerance=0)
+		self.assertEqual(rows, [], msg=frappe.as_json(rows))
+
+	def test_fifo_issue_at_a_half_cent_rounds_like_the_ledger(self):
+		item = make_item(properties={"is_stock_item": 1, "valuation_method": "FIFO", "stock_uom": "Kg"}).name
+
+		for qty, rate in ((4097.45, 154.1), (149.5, 107.39), (152.45, 202.85)):
+			make_stock_entry(item_code=item, target=WAREHOUSE, qty=qty, rate=rate)
+		for qty in (0.9, 0.25, 0.75, 0.25):
+			make_stock_entry(item_code=item, source=WAREHOUSE, qty=qty)
 
 		rows = self.run_report(item, tolerance=0)
 		self.assertEqual(rows, [], msg=frappe.as_json(rows))
@@ -405,6 +465,25 @@ class TestStockValuationComparison(ERPNextTestSuite):
 
 		all_entries = self.run_report(item, show=SHOW_ALL_ENTRIES)
 		self.assertEqual(len(all_entries), 2)
+
+	def test_repost_into_frozen_accounts_is_left_out(self):
+		item = make_item(properties={"is_stock_item": 1, "valuation_method": "FIFO"}).name
+
+		make_stock_entry(item_code=item, target=WAREHOUSE, qty=10, rate=100)
+		issue = make_stock_entry(item_code=item, source=WAREHOUSE, qty=4)
+		sle = frappe.db.get_value("Stock Ledger Entry", {"voucher_no": issue.name, "is_cancelled": 0}, "name")
+		frappe.db.set_value(
+			"Company",
+			"_Test Company",
+			{"accounts_frozen_till_date": issue.posting_date, "role_allowed_for_frozen_entries": None},
+		)
+
+		preview = get_repost_preview("_Test Company", [sle])
+		self.assertIn("You cannot repost item valuation before", preview[0]["blocked_reason"])
+
+		result = make_repost_entries("_Test Company", [sle])
+		self.assertFalse(result["created"])
+		self.assertEqual(result["not_created"][0]["reason"], preview[0]["blocked_reason"])
 
 
 def make_batch_without_batch_wise_valuation(item_code) -> str:

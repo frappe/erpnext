@@ -10,7 +10,6 @@ from frappe.model.document import Document
 from frappe.model.naming import append_number_if_name_exists
 from frappe.utils import add_months, formatdate, getdate, sbool, today
 from frappe.utils.password import get_decrypted_password
-from plaid.errors import ItemError
 
 from erpnext.erpnext_integrations.doctype.plaid_settings.plaid_connector import PlaidConnector
 
@@ -263,6 +262,8 @@ def sync_transactions(bank, bank_account):
 
 
 def get_transactions(bank, bank_account=None, start_date=None, end_date=None):
+	from plaid.errors import ItemError
+
 	access_token = None
 
 	if bank_account:

@@ -388,7 +388,7 @@ def get_data(
 	gl_entries_by_account = {}
 	for root in frappe.get_all(
 		"Account",
-		filters={"root_type": root_type, "parent_account": ["is", "not set"]},
+		filters={"company": company, "root_type": root_type, "parent_account": ["is", "not set"]},
 		fields=["lft", "rgt"],
 	):
 		set_gl_entries_by_account(

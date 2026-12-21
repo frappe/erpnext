@@ -440,6 +440,20 @@ class TestQuotation(ERPNextTestSuite):
 
 		frappe.db.set_single_value("Selling Settings", "maintain_same_sales_rate", maintain_rate)
 
+	@ERPNextTestSuite.change_settings(
+		"Selling Settings", {"maintain_same_sales_rate": 1, "maintain_same_rate_action": "Stop"}
+	)
+	def test_maintain_rate_from_quotation_for_internal_customer(self):
+		from erpnext.selling.doctype.customer.test_customer import create_internal_customer
+
+		customer = create_internal_customer(represents_company="_Test Company")
+		quotation = make_quotation(party_name=customer, rate=100)
+		sales_order = make_sales_order(quotation.name)
+		sales_order.delivery_date = add_days(nowdate(), 1)
+		sales_order.items[0].rate = 150
+
+		self.assertRaisesRegex(frappe.ValidationError, "Rate must be same as Quotation", sales_order.insert)
+
 	def test_make_sales_order_with_different_currency(self):
 		from erpnext.selling.doctype.quotation.mapper import make_sales_order
 
@@ -501,6 +515,36 @@ class TestQuotation(ERPNextTestSuite):
 		self.assertEqual(quotation.items[0].ordered_qty, 0)
 		self.assertEqual(quotation.items[1].ordered_qty, 0)
 		self.assertEqual(quotation.status, "Open")
+
+	@ERPNextTestSuite.change_settings("Stock Settings", {"over_delivery_receipt_allowance": 0})
+	def test_sales_order_qty_can_exceed_quotation_qty(self):
+		quotation = make_quotation(qty=10)
+		so = make_sales_order(quotation.name)
+		so.delivery_date = nowdate()
+		so.items[0].qty = 15
+		so.insert()
+		self.assertTrue(has_over_order_warning())
+
+		frappe.clear_messages()
+		so.submit()
+		self.assertFalse(has_over_order_warning())
+
+		quotation.reload()
+		self.assertEqual(quotation.items[0].ordered_qty, 15)
+		self.assertEqual(quotation.status, "Ordered")
+
+		trans_items = json.dumps(
+			[
+				{
+					"item_code": so.items[0].item_code,
+					"qty": 16,
+					"rate": so.items[0].rate,
+					"docname": so.items[0].name,
+				}
+			]
+		)
+		update_child_qty_rate("Sales Order", trans_items, so.name)
+		self.assertTrue(has_over_order_warning())
 
 	def test_get_items_rejects_quotation_with_mismatched_header(self):
 		quotation_a = make_quotation(party_name="_Test Customer", qty=1)
@@ -1712,7 +1756,8 @@ class TestQuotation(ERPNextTestSuite):
 		usd_to_inr = flt(test_exchange_values["2016-01-15"])
 		self.assertEqual(quotation.conversion_rate, usd_to_inr / 3.64)
 
-	def test_over_order_limit(self):
+	@ERPNextTestSuite.change_settings("Stock Settings", {"over_delivery_receipt_allowance": 0})
+	def test_sales_orders_together_can_exceed_quotation_qty(self):
 		quotation = make_quotation(qty=5)
 		so1 = make_sales_order(quotation.name)
 		so2 = make_sales_order(quotation.name)
@@ -1720,7 +1765,13 @@ class TestQuotation(ERPNextTestSuite):
 		so2.delivery_date = nowdate()
 
 		so1.submit()
-		self.assertRaises(frappe.ValidationError, so2.submit)
+		so2.save()
+		self.assertTrue(has_over_order_warning())
+
+		so2.submit()
+		quotation.reload()
+		self.assertEqual(quotation.items[0].ordered_qty, 10)
+		self.assertEqual(quotation.status, "Ordered")
 
 	def test_quotation_status(self):
 		quotation = make_quotation()
@@ -1890,3 +1941,7 @@ def make_quotation(**args):
 			qo.submit()
 
 	return qo
+
+
+def has_over_order_warning():
+	return any("exceeds the quantity in" in log["message"] for log in frappe.get_message_log())

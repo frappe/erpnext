@@ -40,7 +40,7 @@ class TestVideo(ERPNextTestSuite):
 		frappe.db.set_single_value("Video Settings", {"enable_youtube_tracking": 1, "api_key": "test-key"})
 		FakeYouTubeApi.views = {"dQw4w9WgXcQ": 1000, "9bZkp7q1z0E": 7}
 		FakeYouTubeApi.fail = False
-		patcher = patch("erpnext.utilities.doctype.video.video.Api", FakeYouTubeApi)
+		patcher = patch("pyyoutube.Api", FakeYouTubeApi)
 		patcher.start()
 		self.addCleanup(patcher.stop)
 

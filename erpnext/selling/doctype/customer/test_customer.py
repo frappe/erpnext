@@ -3,6 +3,7 @@
 
 
 import json
+from unittest.mock import patch
 
 import frappe
 from frappe.utils import add_days, flt, getdate, nowdate
@@ -14,6 +15,7 @@ from erpnext.selling.doctype.customer.customer import (
 	get_customer_outstanding,
 	get_customer_overdue_amount,
 	get_overdue_billing_threshold,
+	send_emails,
 )
 from erpnext.selling.doctype.customer.mapper import (
 	make_quotation,
@@ -53,6 +55,14 @@ class TestCustomer(ERPNextTestSuite):
 			self.assertEqual(flt(quotation.conversion_rate), flt(expected_rate))
 		finally:
 			frappe.defaults.set_user_default("company", original_company)
+
+	def test_primary_address_text_follows_primary_address(self):
+		address = frappe.db.get_value("Address", {"address_title": "_Test Billing Address Title"})
+		customer = frappe.get_doc("Customer", "_Test Customer 2")
+		customer.customer_primary_address = address
+		customer.save()
+
+		self.assertIn("Address line 1", customer.primary_address)
 
 	def test_get_customer_name_dedupe_handles_mixed_suffix(self):
 		# The suffix extractor must read the LEADING digits of the last whitespace-token, like MariaDB's
@@ -686,6 +696,20 @@ class TestCustomer(ERPNextTestSuite):
 
 		contact.reload()
 		self.assertTrue(contact.has_link("Customer", customer.name))
+
+	def test_credit_limit_email_is_sent_to_user_email(self):
+		from frappe.core.doctype.user.test_user import test_user
+
+		with (
+			self.change_settings("Accounts Settings", {"credit_controller": "Sales Master Manager"}),
+			test_user(roles=["Sales Master Manager"], generated_id=True) as user,
+			patch("frappe.sendmail") as sendmail,
+		):
+			send_emails("_Test Customer", "_Test Company")
+
+		recipients = sendmail.call_args.kwargs["recipients"]
+		self.assertIn(user.email, recipients)
+		self.assertNotIn(user.name, recipients)
 
 
 def get_customer_dict(customer_name):

@@ -17,6 +17,7 @@ from erpnext.manufacturing.doctype.production_plan.services.reservation import h
 from erpnext.stock.doctype.stock_reservation_entry.stock_reservation_entry import (
 	StockReservation,
 	_get_stock_reservation_entries_for_voucher,
+	cancel_stock_reservation_entries,
 	clear_reserve_stock_if_disabled,
 	get_stock_reservation_entries_for_voucher,
 	has_reserved_stock,
@@ -135,6 +136,7 @@ class SubcontractingOrder(SubcontractingController):
 		self.validate_service_items()
 		self.validate_header_with_purchase_order()
 		self.validate_rows_with_purchase_order()
+		self.validate_purchase_order_rows_are_open()
 		self.validate_supplied_items()
 		self.validate_additional_cost_accounts()
 		self.set_missing_values()
@@ -168,7 +170,7 @@ class SubcontractingOrder(SubcontractingController):
 			for d in frappe.get_all(
 				"Purchase Order Item",
 				filters={"parent": self.purchase_order},
-				fields=["name", "item_code", "rate", "qty", "fg_item", "fg_item_qty"],
+				fields=["name", "item_code", "rate", "qty", "fg_item", "fg_item_qty", "closed"],
 			)
 		}
 
@@ -272,6 +274,21 @@ class SubcontractingOrder(SubcontractingController):
 					)
 				)
 
+	def validate_purchase_order_rows_are_open(self):
+		"""A row still to be received cannot be on a closed Purchase Order row."""
+		po_items = self.get_purchase_order_items()
+		for item in self.items:
+			po_item = po_items[item.purchase_order_item]
+			if po_item.closed and flt(item.received_qty) < flt(item.qty):
+				frappe.throw(
+					_("Row #{0}: Item {1} is closed in {2} {3} and cannot be processed further").format(
+						item.idx,
+						frappe.bold(po_item.item_code),
+						_("Purchase Order"),
+						frappe.bold(self.purchase_order),
+					)
+				)
+
 	def validate_supplied_items(self):
 		if self.supplier_warehouse:
 			for item in self.supplied_items:
@@ -312,10 +329,9 @@ class SubcontractingOrder(SubcontractingController):
 			item.service_cost_per_qty = service_amount / item.qty if item.qty else 0
 
 	def calculate_supplied_items_qty_and_amount(self):
+		rm_cost_per_qty = get_rm_cost_per_bom_qty({item.bom for item in self.get("items")})
 		for item in self.get("items"):
-			bom = frappe.get_doc("BOM", item.bom)
-			rm_cost = sum(flt(rm_item.base_rate) * flt(rm_item.qty) for rm_item in bom.items)
-			item.rm_cost_per_qty = flt(rm_cost / flt(bom.quantity), item.precision("rm_cost_per_qty"))
+			item.rm_cost_per_qty = flt(rm_cost_per_qty[item.bom], item.precision("rm_cost_per_qty"))
 
 	def calculate_items_qty_and_amount(self):
 		total_qty = total = 0
@@ -359,12 +375,30 @@ class SubcontractingOrder(SubcontractingController):
 		):
 			update_subcontracted_qty(work_order)
 
+	def get_service_purchase_order_items(self):
+		po_items = frappe.get_all(
+			"Purchase Order Item",
+			filters={"name": ["in", [si.purchase_order_item for si in self.service_items if si.fg_item]]},
+			fields=[
+				"name",
+				"qty",
+				"subcontracted_qty",
+				"fg_item_qty",
+				"production_plan_sub_assembly_item",
+				"project",
+				"bom",
+			],
+			as_list=True,
+		)
+		return {name: values for name, *values in po_items}
+
 	def populate_items_table(self):
 		items = []
+		po_items = self.get_service_purchase_order_items()
 
 		for si in self.service_items:
 			if si.fg_item:
-				item = frappe.get_doc("Item", si.fg_item)
+				item = frappe.get_cached_doc("Item", si.fg_item)
 
 				(
 					qty,
@@ -373,18 +407,7 @@ class SubcontractingOrder(SubcontractingController):
 					production_plan_sub_assembly_item,
 					project,
 					bom,
-				) = frappe.db.get_value(
-					"Purchase Order Item",
-					si.purchase_order_item,
-					[
-						"qty",
-						"subcontracted_qty",
-						"fg_item_qty",
-						"production_plan_sub_assembly_item",
-						"project",
-						"bom",
-					],
-				)
+				) = po_items[si.purchase_order_item]
 				available_qty = flt(qty) - flt(subcontracted_qty)
 
 				if available_qty == 0:
@@ -638,7 +661,10 @@ class SubcontractingOrder(SubcontractingController):
 				sre_list.append(sre.name)
 
 		if sre_list:
-			self.cancel_stock_reservation_entries(sre_list, notify=False)
+			# skips the write check: closing from a Purchase Order needs no write on this order
+			cancel_stock_reservation_entries(
+				voucher_type=self.doctype, voucher_no=self.name, sre_list=sre_list, notify=False
+			)
 
 	def release_unused_reserved_qty(self, sre_name: str) -> None:
 		"""Keep only the used qty reserved and give the rest back to the reservation it was taken from."""
@@ -660,10 +686,8 @@ class SubcontractingOrder(SubcontractingController):
 
 	@frappe.whitelist()
 	def cancel_stock_reservation_entries(self, sre_list: list | None = None, notify: bool = True):
-		from erpnext.stock.doctype.stock_reservation_entry.stock_reservation_entry import (
-			cancel_stock_reservation_entries,
-		)
-
+		"""Cancel Stock Reservation Entries for Subcontracting Order raw materials."""
+		self.check_permission("write")
 		cancel_stock_reservation_entries(
 			voucher_type=self.doctype, voucher_no=self.name, sre_list=sre_list, notify=notify
 		)
@@ -708,6 +732,22 @@ def update_subcontracted_qty(work_order: str):
 		if flt(row.subcontracted_qty) != qty:
 			row.db_set("subcontracted_qty", qty)
 	doc.update_reserved_qty_for_production()
+	doc.refresh_status()
+
+
+def get_rm_cost_per_bom_qty(boms: set[str]) -> dict[str, float]:
+	"""Raw material cost of one unit of each BOM's quantity."""
+	rm_cost = dict.fromkeys(boms, 0.0)
+	for rm_item in frappe.get_all(
+		"BOM Item",
+		filters={"parent": ["in", list(boms)], "parenttype": "BOM", "parentfield": "items"},
+		fields=["parent", "base_rate", "qty"],
+		order_by="idx",
+	):
+		rm_cost[rm_item.parent] += flt(rm_item.base_rate) * flt(rm_item.qty)
+
+	bom_qty = frappe.get_all("BOM", filters={"name": ["in", list(boms)]}, fields=["name", "quantity"])
+	return {d.name: rm_cost[d.name] / flt(d.quantity) for d in bom_qty}
 
 
 def get_finished_good_bom_for_row(item: Document, purchase_order_bom: str | None) -> str | None:
@@ -778,9 +818,14 @@ def get_mapped_subcontracting_receipt(source_name, target_doc=None, items=None):
 				if not items
 				else doc.name in items,
 			},
+			"Landed Cost Taxes and Charges": {
+				"doctype": "Landed Cost Taxes and Charges",
+				"field_map": {"name": "subcontracting_order_cost"},
+			},
 		},
 		target_doc,
 	)
+	target_doc.set_additional_costs()
 
 	return target_doc
 
@@ -804,5 +849,8 @@ def update_subcontracting_order_status(sco: str | Document, status: str | None =
 	sco.check_permission("write")
 	if sco.docstatus != 1:
 		frappe.throw(_("Only a submitted Subcontracting Order can be closed or re-opened."))
+
+	if not status and sco.status == "Closed":
+		sco.validate_purchase_order_rows_are_open()
 
 	set_subcontracting_order_status(sco, status)

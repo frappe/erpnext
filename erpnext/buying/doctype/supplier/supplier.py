@@ -9,6 +9,7 @@ from frappe.contacts.address_and_contact import (
 	delete_contact_and_address,
 	load_address_and_contact,
 )
+from frappe.contacts.doctype.address.address import render_address
 from frappe.model.naming import set_name_by_naming_series, set_name_from_naming_options
 from frappe.utils import get_link_to_form, getdate, nowdate
 
@@ -147,13 +148,13 @@ class Supplier(TransactionBase):
 
 		if "System Manager" not in frappe.get_roles():
 			frappe.msgprint(
-				_("Please add 'Supplier' role to user {0}.").format(portal_user.user),
+				_("Please add 'Supplier' role to user {0}.").format(user_doc.email),
 				alert=True,
 			)
 			return
 
 		user_doc.add_roles("Supplier")
-		frappe.msgprint(_("Added Supplier Role to User {0}.").format(frappe.bold(user_doc.name)), alert=True)
+		frappe.msgprint(_("Added Supplier Role to User {0}.").format(frappe.bold(user_doc.email)), alert=True)
 
 	def validate(self):
 		self.flags.is_new_doc = self.is_new()
@@ -166,6 +167,10 @@ class Supplier(TransactionBase):
 		validate_party_accounts(self)
 		validate_default_price_list_side(self.default_price_list, "buying")
 		self.validate_supplier_group()
+		if self.has_value_changed("supplier_primary_address"):
+			self.primary_address = render_address(
+				self.supplier_primary_address, check_permissions=not self.flags.ignore_permissions
+			)
 		self.validate_internal_supplier()
 		self.validate_primary_contact_and_address()
 		self.add_role_for_user()

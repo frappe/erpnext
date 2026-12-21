@@ -9,6 +9,7 @@ from erpnext.stock.get_item_details import (
 	get_price_list_currency_and_exchange_rate,
 	get_projected_qty,
 	get_valuation_rate,
+	validate_conversion_rate,
 )
 from erpnext.stock.utils import get_latest_stock_qty
 from erpnext.tests.permission_test_utils import as_user, assert_refused, make_fenced_user
@@ -72,6 +73,23 @@ class TestGetItemDetail(ERPNextTestSuite):
 		)
 
 		self.assertEqual(details.conversion_factor, 1.0)
+
+	def test_variant_with_own_stock_uom_skips_template_uom_conversion(self):
+		from erpnext.controllers.item_variant import create_variant
+		from erpnext.stock.doctype.item.test_item import make_item
+
+		frappe.db.set_single_value("Item Variant Settings", "allow_different_uom", 1)
+		template = make_item(
+			properties={"stock_uom": "Nos", "has_variants": 1, "attributes": [{"attribute": "Test Size"}]},
+			uoms=[{"uom": "Kg", "conversion_factor": 2}],
+		)
+		variant = create_variant(template.name, {"Test Size": "Large"})
+		variant.stock_uom = "Gram"
+		variant.uoms = []
+		variant.insert()
+
+		# the template's Kg row is per Nos, so a Gram variant uses the global Kg to Gram factor
+		self.assertEqual(get_conversion_factor(variant.name, "Kg")["conversion_factor"], 1000)
 
 	def test_get_item_detail_purchase_order(self):
 		args = frappe._dict(
@@ -150,6 +168,55 @@ class TestGetItemDetail(ERPNextTestSuite):
 
 				self.assertEqual(details.get("actual_qty"), 100)
 				self.assertEqual(details.get("company_total_stock"), 150)
+
+	def test_company_total_stock_read_only_for_rows_with_the_field(self):
+		from erpnext.stock.doctype.item.test_item import make_item
+		from erpnext.stock.doctype.purchase_receipt.test_purchase_receipt import make_purchase_receipt
+
+		item_code = make_item(properties={"is_stock_item": 1}).name
+		make_purchase_receipt(item_code=item_code, warehouse="_Test Warehouse - _TC", qty=100, rate=100)
+		make_purchase_receipt(item_code=item_code, warehouse="_Test Warehouse 1 - _TC", qty=50, rate=100)
+
+		args = frappe._dict(
+			{
+				"item_code": item_code,
+				"warehouse": "_Test Warehouse - _TC",
+				"company": "_Test Company",
+				"currency": "INR",
+				"conversion_rate": 1.0,
+				"price_list_currency": "INR",
+				"plc_conversion_rate": 1.0,
+				"transaction_date": None,
+				"name": None,
+				"ignore_pricing_rule": 1,
+				"qty": 1,
+			}
+		)
+
+		receipt_row = get_item_details(
+			args.copy().update(
+				{
+					"doctype": "Purchase Receipt",
+					"child_doctype": "Purchase Receipt Item",
+					"supplier": "_Test Supplier",
+					"price_list": "_Test Buying Price List",
+				}
+			)
+		)
+		self.assertEqual(receipt_row.get("actual_qty"), 100)
+		self.assertIsNone(receipt_row.get("company_total_stock"))
+
+		order_row = get_item_details(
+			args.copy().update(
+				{
+					"doctype": "Sales Order",
+					"child_doctype": "Sales Order Item",
+					"customer": "_Test Customer",
+					"price_list": "_Test Price List",
+				}
+			)
+		)
+		self.assertEqual(order_row.get("company_total_stock"), 150)
 
 	def make_stock_item_in_two_warehouses(self):
 		"""Stock item defaulting to `_Test Warehouse - _TC` (rate 100), also stocked in `_Test Warehouse 1 - _TC` (rate 50)."""
@@ -289,7 +356,7 @@ class TestGetItemDetail(ERPNextTestSuite):
 			dict(ctx, item_code={"item_name": ["=", item.item_name]}),
 		)
 		details = calculate_service_end_date(dict(ctx, item_code=item.name))
-		self.assertEqual(str(details["service_end_date"]), "2027-01-15")
+		self.assertEqual(str(details["service_end_date"]), "2027-01-14")
 		self.assertEqual(details["enable_deferred_revenue"], 1)
 
 	# making this test in get_item_details test file as feat/fix is present in that method
@@ -747,6 +814,28 @@ class TestGetItemDetail(ERPNextTestSuite):
 			frappe.db.set_single_value("Buying Settings", "maintain_same_rate", original)
 			frappe.clear_cache(doctype="Buying Settings")
 
+	@ERPNextTestSuite.change_settings("Buying Settings", {"maintain_same_rate": 1})
+	def test_rate_lock_for_inter_company_supplier(self):
+		from erpnext.accounts.doctype.sales_invoice.test_sales_invoice import create_internal_supplier
+		from erpnext.buying.doctype.purchase_order.test_purchase_order import create_purchase_order
+		from erpnext.stock.get_item_details import get_rate_locked_source_row
+
+		supplier = create_internal_supplier("_Test Sister Supplier", "_Test Company 1", "_Test Company")
+		po = create_purchase_order(supplier=supplier, rate=90)
+		ctx = frappe._dict(
+			doctype="Purchase Receipt", is_internal_supplier=1, purchase_order_item=po.items[0].name
+		)
+		pr_doc = {
+			"doctype": "Purchase Receipt",
+			"company": po.company,
+			"represents_company": "_Test Company 1",
+		}
+
+		self.assertEqual(get_rate_locked_source_row(ctx.copy(), pr_doc).rate, 90)
+
+		pr_doc["represents_company"] = po.company
+		self.assertIsNone(get_rate_locked_source_row(ctx.copy(), pr_doc))
+
 	@ERPNextTestSuite.change_settings("Selling Settings", {"maintain_same_sales_rate": 1})
 	def test_delivery_note_to_sales_invoice_keeps_item_rates(self):
 		from erpnext.stock.doctype.delivery_note.mapper import make_sales_invoice
@@ -1188,6 +1277,35 @@ class TestGetItemDetail(ERPNextTestSuite):
 			]
 			self.assertEqual(apply_price_list(ctx)["children"][0].price_list_rate, 100)
 
+	def test_party_price_in_stock_uom_for_a_context_without_a_row_doctype(self):
+		from erpnext.stock.get_item_details import get_price_list_rate_for
+
+		item_code = self.make_multi_uom_item()
+		price_list = self.make_selling_price_list("_Test UOM Price List")
+		self.make_item_price(item_code, price_list.name, 100, uom="_Test UOM 1")
+		self.make_item_price(item_code, price_list.name, 8, uom="_Test UOM", customer="_Test Customer")
+		ctx = dict(self.get_uom_rate_context(item_code, price_list.name), stock_uom="_Test UOM")
+
+		# a plain dict without a doctype, and a doctype whose rows have no stock qty
+		for doctype in (None, "Blanket Order"):
+			with self.subTest(doctype=doctype):
+				self.assertEqual(get_price_list_rate_for(dict(ctx, doctype=doctype), item_code), 80)
+
+	def test_party_price_in_stock_uom_packing_unit_skips_a_stock_qty_rounding_to_zero(self):
+		from erpnext.stock.get_item_details import get_price_list_rate_for
+
+		item_code = self.make_multi_uom_item()
+		price_list = self.make_selling_price_list("_Test UOM Price List")
+		self.make_item_price(item_code, price_list.name, 100, uom="_Test UOM 1")
+		self.make_item_price(
+			item_code, price_list.name, 8, uom="_Test UOM", customer="_Test Customer", packing_unit=1
+		)
+		ctx = self.get_uom_rate_context(item_code, price_list.name)
+		# the stock qty rounds to 0 at any stock qty precision
+		ctx.update(stock_uom="_Test UOM", conversion_factor=1e-10)
+
+		self.assertEqual(get_price_list_rate_for(ctx, item_code), 100)
+
 	def test_fallback_price_list_uses_its_own_uom_setting(self):
 		item_code = self.make_multi_uom_item()
 		selected_list = self.make_selling_price_list("_Test UOM Price List", not_uom_dependent=1)
@@ -1202,7 +1320,68 @@ class TestGetItemDetail(ERPNextTestSuite):
 
 		self.assertEqual(details.price_list_rate, 1000)
 
-	def test_supplier_quotation_uses_buying_price_list_exchange_rate(self):
+	def test_last_purchase_rate_fallback_in_row_uom(self):
+		item_code = self.make_item_with_last_purchase_fallback()
+
+		details = get_item_details(
+			{
+				"item_code": item_code,
+				"company": "_Test Company",
+				"supplier": "_Test Supplier 1",
+				"doctype": "Purchase Order",
+				"currency": "INR",
+				"conversion_rate": 1,
+				"price_list": "Standard Buying",
+				"price_list_currency": "INR",
+				"plc_conversion_rate": 1,
+				"uom": "_Test UOM 1",
+				"conversion_factor": 10,
+				"qty": 1,
+			}
+		)
+
+		self.assertEqual(details.rate, 100)
+
+	def test_apply_price_list_fallback_without_conversion_factor(self):
+		from erpnext.stock.get_item_details import apply_price_list
+
+		item_code = self.make_item_with_last_purchase_fallback()
+
+		details = apply_price_list(
+			{
+				"doctype": "Purchase Order",
+				"company": "_Test Company",
+				"supplier": "_Test Supplier 1",
+				"currency": "INR",
+				"conversion_rate": 1,
+				"buying_price_list": "Standard Buying",
+				"price_list_currency": "INR",
+				"plc_conversion_rate": 1,
+				"items": [
+					{
+						"doctype": "Purchase Order Item",
+						"item_code": item_code,
+						"uom": "_Test UOM 1",
+						"stock_uom": "_Test UOM",
+						"qty": 1,
+					}
+				],
+			}
+		)
+
+		self.assertEqual(details["children"][0].rate, 100)
+
+	def make_item_with_last_purchase_fallback(self) -> str:
+		from erpnext.buying.doctype.purchase_order.test_purchase_order import create_purchase_order
+
+		item_code = self.make_multi_uom_item()
+		create_purchase_order(item_code=item_code, qty=10, rate=10)
+		# a zero price makes the row fall back to the last purchase rate
+		frappe.db.delete("Item Price", {"item_code": item_code})
+		self.make_item_price(item_code, "Standard Buying", 0)
+		return item_code
+
+	def test_exchange_rates_follow_the_doctype_side(self):
 		for exchange_rate, for_buying in ((90, 1), (95, 0)):
 			frappe.get_doc(
 				{
@@ -1229,6 +1408,17 @@ class TestGetItemDetail(ERPNextTestSuite):
 		)
 
 		self.assertEqual(details.plc_conversion_rate, 90)
+
+		for doctype, expected_rate in (("Supplier Quotation", 90), ("Sales Order", 95)):
+			ctx = frappe._dict(
+				doctype=doctype,
+				company="_Test Company",
+				currency="EUR",
+				conversion_rate=1,
+				transaction_date=today(),
+			)
+			validate_conversion_rate(ctx, frappe.get_meta(doctype))
+			self.assertEqual(ctx.conversion_rate, expected_rate)
 
 	def make_multi_uom_item(self) -> str:
 		from erpnext.stock.doctype.item.test_item import make_item
@@ -1279,6 +1469,34 @@ class TestGetItemDetail(ERPNextTestSuite):
 				"qty": 1,
 			}
 		)
+
+	@ERPNextTestSuite.change_settings("Currency Exchange Settings", {"disabled": 1})
+	def test_missing_price_list_exchange_rate_is_not_taken_as_1(self):
+		frappe.db.delete("Currency Exchange", {"from_currency": "EUR", "to_currency": "INR"})
+		frappe.db.delete("Currency Exchange", {"from_currency": "INR", "to_currency": "EUR"})
+		price_list = frappe.get_doc(
+			{"doctype": "Price List", "price_list_name": "_Test EUR Selling", "currency": "EUR", "selling": 1}
+		).insert()
+		self.make_item_price("_Test Item", price_list.name, 100)
+		ctx = frappe._dict(
+			item_code="_Test Item",
+			doctype="Sales Order",
+			company="_Test Company",
+			customer="_Test Customer",
+			currency="INR",
+			conversion_rate=1,
+			price_list=price_list.name,
+			transaction_date=today(),
+			qty=1,
+		)
+
+		self.assertEqual(get_price_list_currency_and_exchange_rate(ctx).plc_conversion_rate, 0)
+		with self.assertRaises(frappe.ValidationError):
+			get_item_details(ctx)
+
+		# a price list in the transaction currency takes its exchange rate
+		ctx.update(currency="EUR", conversion_rate=90)
+		self.assertEqual(get_price_list_currency_and_exchange_rate(ctx).plc_conversion_rate, 90)
 
 	def test_apply_price_list_keeps_normalised_transaction_type_for_rows(self):
 		"""A row in `items` must not replace the context's transaction type, which the

@@ -92,6 +92,7 @@ frappe.ui.form.on("Dunning", {
 		if (frm.doc.company) {
 			frappe.call({
 				method: "erpnext.setup.doctype.company.company.get_default_company_address",
+				type: "GET",
 				args: { name: frm.doc.company, existing_address: frm.doc.company_address || "" },
 				debounce: 2000,
 				callback: function (r) {
@@ -126,6 +127,7 @@ frappe.ui.form.on("Dunning", {
 		if (frm.doc.currency && frm.doc.currency !== company_currency) {
 			frappe.call({
 				method: "erpnext.setup.utils.get_exchange_rate",
+				type: "GET",
 				args: {
 					transaction_date: frm.doc.posting_date,
 					from_currency: frm.doc.currency,
@@ -236,8 +238,11 @@ frappe.ui.form.on("Dunning", {
 	calculate_interest: function (frm) {
 		frm.doc.overdue_payments.forEach((row) => {
 			const interest_per_day = frm.doc.rate_of_interest / 100 / 365;
+			const interest_days = row.interest_from
+				? Math.max(moment(frm.doc.posting_date).diff(row.interest_from, "days"), 0)
+				: row.overdue_days;
 			const interest = flt(
-				interest_per_day * row.overdue_days * row.outstanding,
+				interest_per_day * interest_days * row.outstanding,
 				precision("interest", row)
 			);
 			frappe.model.set_value(row.doctype, row.name, "interest", interest);
@@ -263,6 +268,7 @@ frappe.ui.form.on("Dunning", {
 	make_payment_entry: function (frm) {
 		return frappe.call({
 			method: "erpnext.accounts.doctype.payment_entry.payment_entry.get_payment_entry",
+			type: "GET",
 			args: {
 				dt: frm.doc.doctype,
 				dn: frm.doc.name,

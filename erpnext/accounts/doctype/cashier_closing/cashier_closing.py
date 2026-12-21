@@ -53,6 +53,7 @@ class CashierClosing(Document):
 				& (si.posting_time >= self.from_time)
 				& (si.posting_time <= self.time)
 				& (si.owner == self.user)
+				& (si.docstatus == 1)
 			)
 			.run()
 		)

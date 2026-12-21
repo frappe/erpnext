@@ -26,6 +26,7 @@ def execute(filters=None):
 
 class ConsolidatedReceivablePayable(ReceivablePayableReport):
 	def run(self, args):
+		validate_party_type(self.filters.get("party_type"), args["account_type"])
 		self.companies = get_consolidated_companies(self.filters)
 		self.args = args  # the engine's get_data() takes no arguments
 		columns, data, _message, chart, _report_summary, skip_total_row = super().run(args)
@@ -116,6 +117,17 @@ def get_consolidated_companies(filters):
 				companies.append(company)
 
 	return companies
+
+
+def validate_party_type(party_type, account_type):
+	"""Allow only the party types the Desk offers: those of the report's account type."""
+	if party_type and frappe.db.get_value("Party Type", party_type, "account_type") != account_type:
+		frappe.throw(
+			_("{0} is not a Party Type with the account type {1}").format(
+				frappe.bold(party_type), frappe.bold(_(account_type))
+			),
+			title=_("Invalid Filters"),
+		)
 
 
 def row_currencies(rows):

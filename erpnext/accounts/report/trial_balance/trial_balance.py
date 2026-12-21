@@ -55,7 +55,8 @@ def validate_company_permission(company: str | None) -> None:
 	the Company's link fields, such as its default accounts, against the user's restrictions,
 	and refuse a user who is restricted to some accounts.
 	"""
-	if not company:
+	# not `if not company`: SQL matches 0 or false against every company name
+	if company in (None, ""):
 		return
 
 	allowed_companies = get_allowed_docs_for_doctype(get_user_permissions().get("Company", []), "Company")
