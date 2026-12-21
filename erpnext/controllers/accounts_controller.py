@@ -39,6 +39,7 @@ from erpnext.accounts.doctype.accounting_dimension.accounting_dimension import (
 	get_accounting_dimensions,
 	get_dimensions,
 )
+from erpnext.accounts.doctype.pricing_rule.pricing_rule import get_rate_by_pricing_rule
 from erpnext.accounts.doctype.pricing_rule.utils import (
 	apply_pricing_rule_for_free_items,
 	apply_pricing_rule_on_transaction,
@@ -352,6 +353,8 @@ class AccountsController(TransactionBase):
 
 		if self.meta.get_field("currency"):
 			self.calculate_taxes_and_totals_with_advances()
+			if self.get("_action") in ("save", "submit"):
+				self.validate_applied_pricing_rules()
 
 			if not self.meta.get_field("is_return") or not self.is_return:
 				if not self.is_negative_grand_total_allowed():
@@ -1539,18 +1542,23 @@ class AccountsController(TransactionBase):
 			elif pricing_rule_args.get("free_item_data"):
 				apply_pricing_rule_for_free_items(self, pricing_rule_args.get("free_item_data"))
 
-		elif pricing_rule_args.get("validate_applied_rule"):
+	def validate_applied_pricing_rules(self):
+		if self.get("ignore_pricing_rule"):
+			return
+
+		for item in self.get("items"):
 			for pricing_rule in get_applied_pricing_rules(item.get("pricing_rules")):
 				pricing_rule_doc = frappe.get_cached_doc("Pricing Rule", pricing_rule)
-				for field in ["discount_percentage", "discount_amount", "rate"]:
-					if item.get(field) < pricing_rule_doc.get(field):
-						title = get_link_to_form("Pricing Rule", pricing_rule)
-
-						frappe.msgprint(
-							_("Row {0}: user has not applied the rule {1} on the item {2}").format(
-								item.idx, frappe.bold(title), frappe.bold(item.item_code)
-							)
+				if pricing_rule_doc.validate_applied_rule and not is_pricing_rule_given(
+					item, pricing_rule_doc, self.currency
+				):
+					frappe.msgprint(
+						_("Row {0}: user has not applied the rule {1} on the item {2}").format(
+							item.idx,
+							frappe.bold(get_link_to_form("Pricing Rule", pricing_rule)),
+							frappe.bold(item.item_code),
 						)
+					)
 
 	def set_pricing_rule_details(self, item_row, args):
 		pricing_rules = get_applied_pricing_rules(args.get("pricing_rules"))
@@ -4486,6 +4494,21 @@ def get_discount_date(term, posting_date=None, bill_date=None):
 	elif term.discount_validity_based_on == "Month(s) after the end of the invoice month":
 		discount_validity = get_last_day(add_months(date, cint(term.discount_validity)))
 	return discount_validity
+
+
+def is_pricing_rule_given(item, pricing_rule, currency):
+	args = frappe._dict(
+		currency=currency,
+		price_list_rate=flt(item.price_list_rate),
+		conversion_factor=flt(item.conversion_factor) or 1,
+		uom=item.get("uom"),
+		item_code=item.item_code,
+		item_group=item.get("item_group"),
+		brand=item.get("brand"),
+	)
+	rule_rate = get_rate_by_pricing_rule(pricing_rule, args)
+	# a lower rate is better for the party, so only a rate above the rule's misses it
+	return rule_rate is None or flt(item.rate) <= flt(rule_rate, item.precision("rate"))
 
 
 def get_supplier_block_status(party_name):
