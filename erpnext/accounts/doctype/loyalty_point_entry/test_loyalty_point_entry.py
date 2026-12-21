@@ -499,6 +499,16 @@ class TestLoyaltyRedemptionAndReturns(ERPNextTestSuite):
 		credit_note.cancel()
 		self.assertEqual(self.get_points(), 99)
 
+	def test_return_keeps_the_tier_of_a_customer_who_left_the_program(self):
+		invoice = self.make_redeeming_invoice()
+		frappe.db.set_value(
+			"Customer", self.customer, {"loyalty_program": None, "loyalty_program_tier": None}
+		)
+
+		self.make_return(invoice, qty=1)
+
+		self.assertFalse(frappe.db.get_value("Customer", self.customer, "loyalty_program_tier"))
+
 	def get_rows(self, invoice):
 		return sorted(
 			(row.entry_type, row.loyalty_points)

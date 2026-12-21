@@ -382,13 +382,17 @@ class LoyaltyService:
 
 	def _set_loyalty_program_tier(self) -> None:
 		doc = self.doc
+		customer = frappe.get_doc("Customer", doc.customer)
+		# a return reverses points in the sale's program, which the customer may have left
+		if customer.loyalty_program != doc.loyalty_program:
+			return
+
 		lp_details = get_loyalty_program_details_with_points(
 			doc.customer,
 			company=doc.company,
 			loyalty_program=doc.loyalty_program,
 			include_expired_entry=True,
 		)
-		customer = frappe.get_doc("Customer", doc.customer)
 		customer.db_set("loyalty_program_tier", lp_details.tier_name)
 
 	def _get_returned_amount(self) -> float:
