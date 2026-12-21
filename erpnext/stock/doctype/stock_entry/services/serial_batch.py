@@ -57,6 +57,7 @@ class StockEntrySABB(BaseStockEntry):
 					"warehouse": row.s_warehouse,
 					"serial_and_batch_bundle": row.serial_and_batch_bundle,
 					"type_of_transaction": "Outward",
+					"voucher_type": self.doc.doctype,
 					"ignore_serial_nos": already_picked_serial_nos,
 					"already_picked_batches": already_picked_batches,
 					"qty": row.transfer_qty * -1,
