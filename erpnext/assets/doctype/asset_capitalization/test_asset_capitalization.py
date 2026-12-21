@@ -438,7 +438,7 @@ class TestAssetCapitalization(ERPNextTestSuite):
 
 	def test_grouped_serial_no_rows_split_fifo_rate_without_serial_no_wise_valuation(self):
 		from erpnext.stock.doctype.warehouse.test_warehouse import create_warehouse
-		from erpnext.stock.serial_batch_bundle.bundle_entries import get_serial_nos
+		from erpnext.stock.serial_batch_bundle import get_serial_nos
 
 		company = "_Test Company"
 		warehouse = create_warehouse("_Test Warehouse for Grouped Serial FIFO Rows", company=company)
