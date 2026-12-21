@@ -1600,22 +1600,29 @@ class StockReconciliation(StockController):
 			# the background job loads the document from the database, so save the current version
 			self.check_permission("submit")
 			self.docstatus = DocStatus.draft()
-			self.keep_workflow_state_until_submitted()
+			workflow_state = self.keep_workflow_state_until_submitted()
 			self.save()
 			msgprint(
 				_(
 					"The task has been enqueued as a background job. In case there is any issue on processing in background, the system will add a comment about the error on this Stock Reconciliation and revert to the Draft stage"
 				)
 			)
-			self.queue_action("submit", timeout=4600)
+			self.queue_action("submit_in_workflow_state", timeout=4600, workflow_state=workflow_state)
 		else:
 			self._submit()
 
 	def keep_workflow_state_until_submitted(self):
-		"""The job moves the draft to the submitted state, so a failed job leaves it actionable."""
+		"""Save the draft in its current state, so a failed job leaves it actionable; return the chosen one."""
 		if workflow := get_workflow_name(self.doctype, self):
 			state_field = get_workflow_state_field(workflow)
+			chosen_state = {state_field: self.get(state_field)}
 			self.set(state_field, self.get_db_value(state_field))
+			return chosen_state
+
+	def submit_in_workflow_state(self, workflow_state=None):
+		"""Run by the queued submit, so the document moves to the state the approver chose."""
+		self.update(workflow_state or {})
+		self._submit()
 
 	def cancel(self):
 		if len(self.items) > 100:
