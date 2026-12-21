@@ -103,13 +103,14 @@ erpnext.utils.get_party_details = function (frm, method, args, callback) {
 		);
 	}
 
-	// a new party starts from its own defaults, not the previous party's currency and price list
+	// a new party starts from its own defaults, not the previous party's currency, price list and taxes
 	if (frm.doc.__details_party == args.party) {
 		args.currency = frm.doc.currency;
 	} else {
 		args.price_list = frappe.defaults.get_default(
 			args.party_type == "Supplier" ? "buying_price_list" : "selling_price_list"
 		);
+		args.fallback_tax_template = 1;
 	}
 	args.company = frm.doc.company;
 	args.doctype = frm.doc.doctype;
@@ -121,12 +122,26 @@ erpnext.utils.get_party_details = function (frm, method, args, callback) {
 			if (r.message) {
 				frm.tax_withholding_category = r.message.tax_withholding_category;
 				frm.tax_withholding_group = r.message.tax_withholding_group;
+				const taxes_and_charges = frm.doc.taxes_and_charges;
 				frm.doc.__details_party = args.party;
 				frm.updating_party_details = true;
 				frappe.run_serially([
 					() => frm.set_value(r.message),
 					() => {
 						frm.updating_party_details = false;
+						// no template for the new party, so the previous one's rows go too
+						if (
+							taxes_and_charges &&
+							!frm.doc.taxes_and_charges &&
+							frm.cscript.calculate_taxes_and_totals
+						) {
+							// the shipping rule's row is not from the template
+							frm.set_value(
+								"taxes",
+								(frm.doc.taxes || []).filter((tax) => tax.set_by_shipping_rule)
+							);
+							frm.cscript.calculate_taxes_and_totals();
+						}
 						if (callback) callback();
 						frm.refresh();
 						erpnext.utils.add_item(frm);
@@ -137,7 +152,7 @@ erpnext.utils.get_party_details = function (frm, method, args, callback) {
 	});
 };
 
-// the party whose currency and price list the doc carries
+// the party whose currency, price list and taxes the doc carries
 erpnext.utils.set_details_party = function (frm) {
 	frm.doc.__details_party = has_customer_party(frm)
 		? frm.doc.customer || frm.doc.party_name
