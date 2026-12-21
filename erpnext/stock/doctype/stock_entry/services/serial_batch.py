@@ -722,10 +722,14 @@ def get_split_parts(doc, row, splits, fg_targets, is_submitted):
 def split_bundle_entries(bundle_name, parts_by_entry):
 	"""Replace each split batch entry of the bundle with one entry per part, and save the bundle once."""
 	bundle = frappe.get_doc("Serial and Batch Bundle", bundle_name)
+	entries = []
 	for entry in list(bundle.entries):
+		entries.append(entry)
 		sign = -1 if flt(entry.qty) < 0 else 1
 		for idx, ((fg_field, fg_value), qty) in enumerate(parts_by_entry.get(entry.name, ())):
 			part = entry if idx == 0 else bundle.append("entries", {"batch_no": entry.batch_no})
+			if idx:
+				entries.append(part)
 			part.update(
 				{
 					"warehouse": entry.warehouse,
@@ -734,6 +738,11 @@ def split_bundle_entries(bundle_name, parts_by_entry):
 					"fg_batch_no": fg_value if fg_field == "fg_batch_no" else None,
 				}
 			)
+
+	# parts follow the entry they were split from: entries are valued in order
+	bundle.entries = entries
+	for idx, entry in enumerate(entries, 1):
+		entry.idx = idx
 
 	bundle.save()
 
