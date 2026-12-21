@@ -3,7 +3,7 @@ msgstr ""
 "Project-Id-Version: frappe\n"
 "Report-Msgid-Bugs-To: hello@frappe.io\n"
 "POT-Creation-Date: 2026-12-13 09:37+0000\n"
-"PO-Revision-Date: 2026-12-14 04:07\n"
+"PO-Revision-Date: 2026-12-21 04:06\n"
 "Last-Translator: hello@frappe.io\n"
 "Language-Team: Hungarian\n"
 "MIME-Version: 1.0\n"
@@ -2193,7 +2193,7 @@ msgstr "Terhelt számla"
 #. Label of the paid_to (Link) field in DocType 'Payment Entry'
 #: erpnext/accounts/doctype/payment_entry/payment_entry.json:259
 msgid "Account Paid To"
-msgstr "Jóváírt számla"
+msgstr "Kedvezményezett számla"
 
 #: erpnext/accounts/doctype/cheque_print_template/cheque_print_template.py:80
 #: erpnext/accounts/doctype/cheque_print_template/cheque_print_template.py:253
@@ -2235,11 +2235,11 @@ msgstr "Számlaérték"
 
 #: erpnext/accounts/doctype/account/account.py:378
 msgid "Account balance already in Credit, you are not allowed to set 'Balance Must Be' as 'Debit'"
-msgstr "Számlaegyenleg már tőlünk követel, akkor nem szabad beállítani \"Ennek egyenlege\"-t, \"Nekünk tartozik\"-ra"
+msgstr "Ha a számlaegyenleg már 'Követel' oldalon van, akkor 'Az egyenlegnek ilyennek kell lennie' mezőben nem állíthat be 'Tartozik' értéket"
 
 #: erpnext/accounts/doctype/account/account.py:372
 msgid "Account balance already in Debit, you are not allowed to set 'Balance Must Be' as 'Credit'"
-msgstr "Számlaegyenleg már Nekünk tartozik, akkor nem szabad beállítani \"Ennek egyenlege\", mint \"Tőlünk követel\""
+msgstr "Ha a számlaegyenleg már 'Tartozik' oldalon van, akkor 'Az egyenlegnek ilyennek kell lennie' mezőben nem állíthat be 'Követel' értéket"
 
 #: erpnext/accounts/doctype/bank_transaction_rule/bank_transaction_rule.py:150
 #: erpnext/accounts/doctype/bank_transaction_rule/bank_transaction_rule.py:156
@@ -2366,7 +2366,7 @@ msgstr "{0} számla nem tartozik a(z) {1} vállalathoz"
 #: erpnext/setup/doctype/company/company.py:405
 #, python-brace-format
 msgid "Account {0} does not belong to company: {1}"
-msgstr "{0}számlához nem tartozik ez a Vállalat: {1}"
+msgstr "{0} számla nem tartozik a következő vállalathoz: {1}"
 
 #: erpnext/accounts/doctype/account/account.py:678
 #, python-brace-format
@@ -2441,7 +2441,7 @@ msgstr "{0} számla: Szülő számla {1} nem lehet főkönyvi számla"
 #: erpnext/accounts/doctype/account/account.py:163
 #, python-brace-format
 msgid "Account {0}: Parent account {1} does not belong to company: {2}"
-msgstr "{0} számla: Szülő számla {1} nem tartozik ehhez a céghez: {2}"
+msgstr "{0} számla: Szülő számla {1} nem tartozik a következő vállalathoz: {2}"
 
 #: erpnext/accounts/doctype/account/account.py:151
 #, python-brace-format
@@ -3315,7 +3315,7 @@ msgstr "Tevékenység költsége"
 #: erpnext/projects/doctype/activity_cost/activity_cost.py:53
 #, python-brace-format
 msgid "Activity Cost exists for Employee {0} against Activity Type - {1}"
-msgstr "Tevékenység Költség létezik a(z) {0} alkalmazotthoz ehhez a tevékenység típushoz - {1}"
+msgstr "{0} alkalmazotthoz már rögzítettek tevékenységköltséget a(z) {1} tevékenységtípushoz"
 
 #: erpnext/projects/doctype/activity_type/activity_type.js:10
 msgid "Activity Cost per Employee"
@@ -3545,7 +3545,7 @@ msgstr "A ténylegesen legyártandó késztermék mennyisége."
 #: erpnext/public/js/controllers/accounts.js:193
 #, python-brace-format
 msgid "Actual type tax cannot be included in Item rate in row {0}"
-msgstr "Tényleges adó típust nem lehet hozzárendelni a Tétel értékéhez a(z) {0} sorban"
+msgstr "{0}. sorban szereplő Tényleges típusú adó nem építhető be a tétel árába"
 
 #: erpnext/manufacturing/report/material_requirements_planning_report/material_requirements_planning_report.py:1075
 msgid "Ad-hoc Qty"
@@ -3561,7 +3561,7 @@ msgstr ""
 
 #: erpnext/accounts/doctype/account/account_tree.js:273
 msgid "Add Account"
-msgstr "Fiók Hozzáadása"
+msgstr "Számla hozzáadása"
 
 #: erpnext/selling/page/point_of_sale/pos_item_details.js:215
 #: erpnext/selling/page/point_of_sale/pos_item_details.js:228
@@ -3669,7 +3669,7 @@ msgstr ""
 
 #: erpnext/projects/doctype/task/task_tree.js:42
 msgid "Add Multiple"
-msgstr "Többszörös Hozzáadás"
+msgstr "Több hozzáadása"
 
 #: erpnext/projects/doctype/task/task_tree.js:50
 msgid "Add Multiple Tasks"
@@ -3681,7 +3681,7 @@ msgstr "Nyitókészlet hozzáadása"
 
 #: erpnext/public/js/bom_creator/operations_editor.js:72
 msgid "Add Operation"
-msgstr "Művelet Hozzáadása"
+msgstr "Művelet hozzáadása"
 
 #. Label of the add_deduct_tax (Select) field in DocType 'Advance Taxes and
 #. Charges'
@@ -3713,7 +3713,7 @@ msgstr "Nyersanyagok hozzáadása"
 #: banking/src/components/features/BankReconciliation/RecordPaymentModalContent.tsx:1261
 #: banking/src/components/features/BankReconciliation/Rules/RuleForm.tsx:728
 msgid "Add Row"
-msgstr "Sor Hozzáadása"
+msgstr "Sor hozzáadása"
 
 #: banking/src/components/features/BankReconciliation/Rules/RuleForm.tsx:228
 #: banking/src/components/features/Settings/MatchingRules.tsx:30
@@ -3796,7 +3796,7 @@ msgstr "Feladat hozzáadása"
 #. Label of the add_template (Button) field in DocType 'Shipment'
 #: erpnext/stock/doctype/shipment/shipment.json:243
 msgid "Add Template"
-msgstr "Sablon Hozzáadása"
+msgstr "Sablon hozzáadása"
 
 #: erpnext/utilities/activation.py:124
 msgid "Add Timesheets"
@@ -5735,7 +5735,7 @@ msgstr "Készletmennyiség szerkesztésének engedélyezése a beszerzési dokum
 #. 'Stock Settings'
 #: erpnext/stock/doctype/stock_settings/stock_settings.json:387
 msgid "Allow to edit stock UOM qty for Sales documents"
-msgstr "Készletmennyiség szerkesztésének engedélyezése az értékesítési dokumentumokhoz"
+msgstr "A készlet-mértékegység szerinti mennyiség szerkesztésének engedélyezése az értékesítési bizonylatokon"
 
 #. Label of the allow_to_edit_stock_uom_qty_for_stock_entry (Check) field in
 #. DocType 'Stock Settings'
@@ -6388,7 +6388,7 @@ msgstr ""
 #: erpnext/stock/doctype/repost_item_valuation/repost_item_valuation.py:858
 #, python-brace-format
 msgid "An error has been appeared while reposting item valuation via {0}"
-msgstr "Hiba jelent meg a tétel értékelésének a(z) {0} keresztüli újraküldésekor"
+msgstr "Hiba történt a tételértékelés {0} útján történő újrakönyvelése közben"
 
 #: erpnext/public/js/controllers/buying.js:392
 #: erpnext/public/js/utils/sales_common.js:540
@@ -6461,7 +6461,7 @@ msgstr "{0} számla összesített éves költségvetése a(z) {1} {2} számláva
 #: erpnext/controllers/budget_controller.py:325
 #, python-brace-format
 msgid "Annual Budget for Account {0} against {1}: {2} is {3}. It will be exceeded by {4}"
-msgstr "{0} számla felhalmozott éves költségvetése a(z) {1}-hez viszonyítva: {2} jelenleg {3}. A túllépés {4} lesz"
+msgstr "{0} számla éves költségvetése {1} vonatkozásában: {2} értéke {3}. A keret túllépésre kerül {4} összeggel"
 
 #. Label of the expense_year_to_date (Check) field in DocType 'Email Digest'
 #: erpnext/setup/doctype/email_digest/email_digest.json:135
@@ -6509,7 +6509,7 @@ msgstr "Egy másik fizetési kérelem már feldolgozásra került"
 #: erpnext/setup/doctype/sales_person/sales_person.py:149
 #, python-brace-format
 msgid "Another Sales Person {0} exists with the same Employee id"
-msgstr "Egy másik Értékesítő személy {0} létezik a azonos alkalmazotti azonosító Id-vel"
+msgstr "Már létezik egy másik értékesítő ({0}) ugyanezzel az alkalmazotti azonosítóval"
 
 #: erpnext/accounts/doctype/budget/budget.py:578
 #, python-brace-format
@@ -7004,7 +7004,7 @@ msgstr "Biztosan törli az összes bemutató adatot?"
 #: erpnext/edi/doctype/code_list/code_list.js:18
 #, python-brace-format
 msgid "Are you sure you want to delete {0}?<p>This action will also delete all associated Common Code documents.</p>"
-msgstr "Biztos, hogy törölni szeretné a(z) {0} címet<p>? Ez a művelet az összes kapcsolódó közös kód dokumentumot is törli.</p>"
+msgstr "Biztosan törölni szeretné a(z) {0} elemet?<p>Ez a művelet az összes kapcsolódó Közös kód dokumentumot is törli.</p>"
 
 #: erpnext/accounts/doctype/subscription/subscription.js:75
 msgid "Are you sure you want to restart this subscription?"
@@ -7016,7 +7016,7 @@ msgstr "Biztos, hogy felül szeretné vizsgálni ezt a költségvetést? A jelen
 
 #: banking/src/components/features/ActionLog/ActionLogDialogBody.tsx:379
 msgid "Are you sure you want to unmatch the voucher from this transaction?"
-msgstr "Biztosan megszünteti az utalvány és a tranzakció párosítását?"
+msgstr "Biztosan megszünteti a bizonylat és a tranzakció párosítását?"
 
 #: banking/src/components/features/BankReconciliation/BankTransactionUnreconcileModal.tsx:41
 msgid "Are you sure you want to unreconcile this transaction?"
@@ -7048,7 +7048,7 @@ msgstr "Arsin"
 #: erpnext/stock/report/stock_ageing/stock_ageing.js:16
 #: erpnext/stock/report/stock_and_account_value_comparison/stock_and_account_value_comparison.js:35
 msgid "As On Date"
-msgstr "Mivel a dátum"
+msgstr "Dátum szerint"
 
 #: banking/src/components/features/BankReconciliation/BankBalance.tsx:206
 #, python-brace-format
@@ -7284,7 +7284,7 @@ msgstr "Eszközértékcsökkenési ütemterv"
 #: erpnext/assets/doctype/asset_shift_allocation/asset_shift_allocation.py:219
 #, python-brace-format
 msgid "Asset Depreciation Schedule for Asset {0} and Finance Book {1} is not using shift based depreciation"
-msgstr "{0} eszköz értékcsökkenési terve és a(z) {1} pénzügyi főkönyv nem alkalmaz rétegalapú elszámolást"
+msgstr "{0} eszköz értékcsökkenési ütemterve és a(z) {1} pénzügyi könyv nem műszak alapú értékcsökkenést alkalmaz"
 
 #: erpnext/assets/doctype/asset_depreciation_schedule/asset_depreciation_schedule.py:328
 #: erpnext/assets/doctype/asset_shift_allocation/asset_shift_allocation.py:224
@@ -7295,12 +7295,12 @@ msgstr "Az eszköz értékcsökkenési ütemterv nem található az eszköz {0} 
 #: erpnext/assets/doctype/asset_depreciation_schedule/asset_depreciation_schedule.py:84
 #, python-brace-format
 msgid "Asset Depreciation Schedule {0} for Asset {1} already exists."
-msgstr "Eszközök értékcsökkenési terve {0} a(z) {1} eszközhöz már létezik."
+msgstr "{0} értékcsökkenési ütemterv már létezik a(z) {1} eszközhöz."
 
 #: erpnext/assets/doctype/asset_depreciation_schedule/asset_depreciation_schedule.py:79
 #, python-brace-format
 msgid "Asset Depreciation Schedule {0} for Asset {1} and Finance Book {2} already exists."
-msgstr "{0} Eszközök értékcsökkenési terve {1} és a(z) {2} pénzügyi könyv már létezik."
+msgstr "{0} értékcsökkenési ütemterv már létezik a(z) {1} eszközhöz és a(z) {2} pénzügyi könyvhöz."
 
 #: erpnext/assets/doctype/asset/asset.py:249
 #, python-brace-format
@@ -7645,7 +7645,7 @@ msgstr "Az eszköz az eszközjavítás {0} miatt üzemképtelen"
 #: erpnext/assets/doctype/asset_movement/asset_movement.py:192
 #, python-brace-format
 msgid "Asset received at Location {0} and issued to Employee {1}"
-msgstr "Az eszköz átvétele a(z) {0} helyen, és kiadva a(z) {1} alkalmazottnak"
+msgstr "Az eszközt {0} helyen vették át, majd kiadták {1} alkalmazottnak."
 
 #: erpnext/assets/doctype/asset/depreciation.py:478
 msgid "Asset restored"
@@ -7691,7 +7691,7 @@ msgstr "Az eszköz átkerült a(z) {0} helyre"
 #: erpnext/assets/doctype/asset/asset.py:1712
 #, python-brace-format
 msgid "Asset updated after being split into Asset {0}"
-msgstr "Az eszköz frissítve a(z) {0} eszközre való felosztás után"
+msgstr "Az eszközt frissítették, miután felosztották {0} eszközre"
 
 #: erpnext/assets/doctype/asset_repair/asset_repair.py:538
 #, python-brace-format
@@ -7779,7 +7779,7 @@ msgstr ""
 #: erpnext/controllers/buying_controller.py:1959
 #, python-brace-format
 msgid "Asset {assets_link} created for {item_code}"
-msgstr "{item_code} számára létrehozott tárgyi eszköz {assets_link}"
+msgstr ""
 
 #: erpnext/assets/doctype/asset_shift_allocation/asset_shift_allocation.py:258
 #, python-brace-format
@@ -7823,7 +7823,7 @@ msgstr "Nem jöttek létre eszközök ehhez: {item_code}. Az eszközt kézzel ke
 #: erpnext/controllers/buying_controller.py:1964
 #, python-brace-format
 msgid "Assets {assets_link} created for {item_code}"
-msgstr "{item_code} számára létrehozott tárgyi eszközök {assets_link}"
+msgstr "{item_code} tételhez létrejött a(z) {assets_link} tárgyi eszközök"
 
 #. Description of the Onboarding Step 'Know what you own and owe'
 #: erpnext/accounts/onboarding_step/view_balance_sheet/view_balance_sheet.json:5
@@ -7867,12 +7867,12 @@ msgstr "Társulás"
 #: erpnext/stock/doctype/pick_list/pick_list.py:204
 #, python-brace-format
 msgid "At Row #{0}: The picked quantity {1} for the item {2} is greater than available stock {3} for the batch {4} in the warehouse {5}. Please restock the item."
-msgstr "A #{0} soron: {1} tétel {2} felvett mennyisége nagyobb, mint a(z) {3} tétel {4} raktárban rendelkezésre álló készlete {5}. Kérjük, töltse fel újra a készletet."
+msgstr "#{0}. sorban: {2} tétel komissiózott mennyisége ({1}) meghaladja a(z) {5} raktárban a(z) {4} sarzshoz rendelkezésre álló készletet ({3}). Kérjük, pótolja a készletet."
 
 #: erpnext/stock/doctype/pick_list/pick_list.py:229
 #, python-brace-format
 msgid "At Row #{0}: The picked quantity {1} for the item {2} is greater than available stock {3} in the warehouse {4}."
-msgstr "A #{0} sorban: {2} tétel {1} felvett mennyisége nagyobb, mint a mennyi a(z) {4} raktárban a(z) {3} készleten rendelkezésre álló."
+msgstr "#{0}. sorban: {2} tétel komissiózott mennyisége ({1}) meghaladja a(z) {4} raktárban rendelkezésre álló készletet ({3})."
 
 #: erpnext/stock/doctype/serial_and_batch_bundle/serial_and_batch_bundle.py:1983
 #, python-brace-format
@@ -7911,7 +7911,7 @@ msgstr "Az Eladás vagy a Vásárlás közül legalább egyet kell választani"
 #: erpnext/stock/doctype/stock_entry/stock_entry.py:629
 #, python-brace-format
 msgid "At least one raw material item must be present in the stock entry for the type {0}"
-msgstr "Legalább egy nyersanyagtételnek szerepelnie kell a készletnyilvántartásban a(z) {0} típushoz"
+msgstr "{0} típusú készletmozgásnak legalább egy nyersanyagtételt tartalmaznia kell"
 
 #: erpnext/accounts/doctype/financial_report_template/financial_report_template.js:27
 msgid "At least one row is required for a financial report template"
@@ -7939,7 +7939,7 @@ msgstr "{0}. sorban a(z) {1} sorrendazonosító nem lehet kisebb az előző sor 
 #: erpnext/stock/doctype/stock_entry/stock_entry.py:1174
 #, python-brace-format
 msgid "At row #{0}: you have selected the Difference Account {1}, which is a Cost of Goods Sold type account. Please select a different account"
-msgstr "#{0} sorban a(z) {1} különbözetszámlát választotta, amely az értékesítési költségek típusú számla. Kérjük, válasszon másik számlát"
+msgstr "#{0}. sorban: {1} különbözetszámlát választotta, amely értékesítés közvetlen költsége típusú számla. Kérjük, válasszon másik számlát"
 
 #: erpnext/stock/doctype/serial_and_batch_bundle/serial_and_batch_bundle.py:1619
 #, python-brace-format
@@ -9068,7 +9068,7 @@ msgstr "Visszatartandó nyersanyagok ez alapján"
 #. Label of the from_wip_warehouse (Check) field in DocType 'Work Order'
 #: erpnext/manufacturing/doctype/work_order/work_order.json:268
 msgid "Backflush Raw Materials From Work-in-Progress Warehouse"
-msgstr "Nyersanyagok visszajelentése a gyártásközi (WIP) raktárból"
+msgstr "Alapanyagok visszamenőleges kivezetése a félkésztermék-raktárból"
 
 #. Label of the backflush_raw_materials_of_subcontract_based_on (Select) field
 #. in DocType 'Buying Settings'
@@ -9203,7 +9203,7 @@ msgstr "Egyenleg értéke"
 #: erpnext/accounts/doctype/gl_entry/gl_entry.py:342
 #, python-brace-format
 msgid "Balance for Account {0} must always be {1}"
-msgstr "Mérlegek a(z) {0} számlákhoz legyenek mindig {1}"
+msgstr "{0} számla egyenlege legyen mindig {1}"
 
 #. Label of the balance_must_be (Select) field in DocType 'Account'
 #: erpnext/accounts/doctype/account/account.json:159
@@ -9972,7 +9972,7 @@ msgstr "{0} számú köteg nem létezik"
 #: erpnext/stock/utils.py:867
 #, python-brace-format
 msgid "Batch No {0} is linked with Item {1} which has serial no. Please scan serial no instead."
-msgstr "{0} kötegszám a(z) {1} tételhez kapcsolódik, amelynek sorszáma van. Kérjük, inkább szkennelje be a sorszámot."
+msgstr ""
 
 #: erpnext/stock/doctype/serial_and_batch_bundle/serial_and_batch_bundle.py:592
 #, python-brace-format
@@ -10112,7 +10112,7 @@ msgstr "Köteg {0} ebből a tételből: {1} lejárt."
 #: erpnext/stock/doctype/stock_entry/stock_entry.py:5766
 #, python-brace-format
 msgid "Batch {0} of Item {1} is disabled."
-msgstr "{1} tétel {0} tétele le van tiltva."
+msgstr "{1} tétel {0} kötege le van tiltva."
 
 #: erpnext/stock/page/valuation_rate_breakdown/valuation_rate_breakdown.js:849
 #, python-brace-format
@@ -10178,7 +10178,7 @@ msgstr "Az alábbi előfizetési csomagok pénzneme eltér az ügyfél alapérte
 #: banking/src/components/features/BankReconciliation/BankClearanceSummary.tsx:206
 #, python-brace-format
 msgid "Below is a list of all accounting entries posted against the bank account {0} between {1} and {2}."
-msgstr "Az alábbiakban a(z) {0} bankszámlán {1} és {2} között elhelyezett összes könyvelési tétel listája látható."
+msgstr "Az alábbiakban a(z) {0} bankszámlára {1} és {2} között könyvelt összes könyvelési tétel listája látható."
 
 #: banking/src/components/features/BankReconciliation/BankTransactionList.tsx:246
 #, python-brace-format
@@ -10447,7 +10447,7 @@ msgstr "Számlázási ár"
 #. Label of the billing_state (Data) field in DocType 'Tax Rule'
 #: erpnext/accounts/doctype/tax_rule/tax_rule.json:118
 msgid "Billing State"
-msgstr "Számlázási állam"
+msgstr "Számlázási állam / tartomány"
 
 #. Label of the billing_status (Select) field in DocType 'Sales Order'
 #: erpnext/selling/doctype/sales_order/sales_order.json:1304
@@ -14659,7 +14659,7 @@ msgstr "Számítsa be az adólevonást "
 #: erpnext/accounts/doctype/purchase_taxes_and_charges/purchase_taxes_and_charges.json:234
 #: erpnext/accounts/doctype/sales_taxes_and_charges/sales_taxes_and_charges.json:199
 msgid "Considered In Paid Amount"
-msgstr "Számítsa be a kifizetett összegbe"
+msgstr "Beleszámít a kifizetett összegbe"
 
 #. Label of the combine_items (Check) field in DocType 'Production Plan'
 #: erpnext/manufacturing/doctype/production_plan/production_plan.json:358
@@ -18469,7 +18469,7 @@ msgstr "Tartozás megterhelése szükséges"
 #: erpnext/accounts/general_ledger.py:574
 #, python-brace-format
 msgid "Debit and Credit not equal for {0} #{1}. Difference is {2}."
-msgstr "Tartozik és követel nem egyenlő a(z) {0} # {1}. Ennyi a különbség {2}."
+msgstr "A Tartozik és a Követel összege nem egyezik a(z) {0} #{1} bizonylaton. Az eltérés: {2}."
 
 #: erpnext/public/js/supplier_overview.js:101
 msgid "Debit balance, no bills to apply it to"
@@ -20238,7 +20238,7 @@ msgstr "Különbség"
 #. Label of the difference (Currency) field in DocType 'Journal Entry'
 #: erpnext/accounts/doctype/journal_entry/journal_entry.json:245
 msgid "Difference (Dr - Cr)"
-msgstr "Különbség (Dr - Cr)"
+msgstr "Különbség (T - K)"
 
 #. Label of the difference_account (Link) field in DocType 'Payment
 #. Reconciliation Allocation'
@@ -20429,7 +20429,7 @@ msgstr "Kapcsolja ki a kapacitástervezést"
 #. Withholding Category'
 #: erpnext/accounts/doctype/tax_withholding_category/tax_withholding_category.json:93
 msgid "Disable Cumulative Threshold"
-msgstr "A kumulatív küszöbérték letiltása"
+msgstr ""
 
 #. Label of the disable_in_words (Check) field in DocType 'Global Defaults'
 #: erpnext/setup/doctype/global_defaults/global_defaults.json:77
@@ -21052,7 +21052,7 @@ msgstr "További költségek elosztása a következő alapján: "
 #. Cost Voucher'
 #: erpnext/stock/doctype/landed_cost_voucher/landed_cost_voucher.json:109
 msgid "Distribute Charges Based On"
-msgstr "Forgalmazói díjak ez alapján"
+msgstr "Díjak felosztásának alapja"
 
 #. Label of the distribute_equally (Check) field in DocType 'Budget'
 #: erpnext/accounts/doctype/budget/budget.json:280
@@ -21590,7 +21590,7 @@ msgstr ""
 #: erpnext/accounts/doctype/dunning/dunning.py:436
 #, python-brace-format
 msgid "Dunning Letter for Dunning Type {0} in language '{1}' not found."
-msgstr "{0} Dunning típushoz tartozó Fizetési felszólító levél a(z) '{1}' nyelven nem található."
+msgstr "{0} felszólítástípushoz nem található {1} nyelvű fizetési felszólító levél."
 
 #: erpnext/accounts/doctype/dunning/dunning.py:440
 #, python-brace-format
@@ -23759,7 +23759,7 @@ msgstr "Költség"
 #: erpnext/controllers/stock_controller.py:1327
 #, python-brace-format
 msgid "Expense / Difference account ({0}) must be a 'Profit or Loss' account"
-msgstr "Költség / Különbség számla ({0}) ,aminek \"Nyereség és Veszteség\" számlának kell lennie"
+msgstr "Költség / Különbség számlának ({0}) Eredményszámlának kell lennie"
 
 #. Option for the 'Account Type' (Select) field in DocType 'Account'
 #. Label of the expense_account (Link) field in DocType 'Loyalty Program'
@@ -24309,7 +24309,7 @@ msgstr "Mezőnév-ütközés"
 #: erpnext/accounts/doctype/accounting_dimension/accounting_dimension.py:98
 #, python-brace-format
 msgid "Fieldname {0} already exists in the following doctypes: {1}. A separate dimension field will not be added to these doctypes. GL Entries will use the value of the existing field as the dimension value."
-msgstr "{0} mezőnév már létezik a következő dokumentumtípusokban: {1}. Ezekhez a dokumentumtípusokhoz nem kerül hozzáadásra külön dimenziómező. A főkönyvtári bejegyzések a meglévő mező értékét fogják dimenzióértékként használni."
+msgstr "{0} mezőnév már létezik a következő dokumentumtípusokban: {1}. Ezekhez a dokumentumtípusokhoz nem adunk hozzá külön dimenziómezőt. A főkönyvi tételek dimenzióértékként a meglévő mező értékét használják."
 
 #. Description of the 'Do not update variants on save' (Check) field in DocType
 #. 'Item Variant Settings'
@@ -24896,7 +24896,7 @@ msgstr ""
 #: erpnext/regional/italy/utils.py:239
 #, python-brace-format
 msgid "Fiscal Regime is mandatory, kindly set the fiscal regime in the company {0}"
-msgstr "Az adórendszer kötelező, kérjük, határozza meg a fiskális rendszert a(z) {0} vállalatnál"
+msgstr "Az adórendszer kötelező, kérjük, határozza meg az adózási rendszert {0} vállalatnál"
 
 #. Name of a DocType
 #. Label of the fiscal_year (Link) field in DocType 'GL Entry'
@@ -25843,7 +25843,7 @@ msgstr "Az Ettől hivatkozási dátum nem lehet nagyobb, mint az Ig hivatkozási
 #. Label of the from_shareholder (Link) field in DocType 'Share Transfer'
 #: erpnext/accounts/doctype/share_transfer/share_transfer.json:65
 msgid "From Shareholder"
-msgstr "Tulajdonostól"
+msgstr "Részvényestől"
 
 #. Label of the from_template (Link) field in DocType 'Journal Entry'
 #. Label of the project_template (Link) field in DocType 'Project'
@@ -28043,7 +28043,7 @@ msgstr "Ha be van jelölve, az adó összegét a rendszer úgy kezeli, mintha m�
 #: erpnext/accounts/doctype/purchase_taxes_and_charges/purchase_taxes_and_charges.json:96
 #: erpnext/accounts/doctype/sales_taxes_and_charges/sales_taxes_and_charges.json:97
 msgid "If checked, the tax amount will be considered as already included in the Print Rate / Print Amount"
-msgstr "Ha be van jelölve, az adó összegét kell úgy tekinteni, mint amelyek már bennszerepelnek a Nyomtatott Ár / Nyomtatott Összeg -ben"
+msgstr "Ha be van jelölve, a rendszer úgy tekinti, hogy az adó összege már szerepel a nyomtatási egységárban / nyomtatási összegben"
 
 #. Description of the 'Restrict to Companies' (Check) field in DocType
 #. 'Customer'
@@ -28566,7 +28566,7 @@ msgstr "Meglévő megrendelt menny. elutasítása"
 #. 'Accounts Settings'
 #: erpnext/accounts/doctype/accounts_settings/accounts_settings.json:536
 msgid "Ignore Is Opening check for reporting"
-msgstr "Nyitó tétel ellenőrzésének figyelmen kívül hagyása riportoláskor"
+msgstr "Nyitó tétel ellenőrzésének figyelmen kívül hagyása jelentéskor"
 
 #. Label of the ignore_pricing_rule (Check) field in DocType 'POS Invoice'
 #. Label of the ignore_pricing_rule (Check) field in DocType 'POS Profile'
@@ -30631,7 +30631,7 @@ msgstr "Befektetések"
 #. Title of an Onboarding Step
 #: erpnext/setup/onboarding_step/invite_users/invite_users.json:19
 msgid "Invite your team"
-msgstr "Hívd meg a csapatodat"
+msgstr "Hívja meg a csapatát"
 
 #. Option for the 'Posting Date inheritance for exchange gain / loss' (Select)
 #. field in DocType 'Accounts Settings'
@@ -30725,7 +30725,7 @@ msgstr "Számla része"
 #: erpnext/accounts/doctype/payment_term/payment_term.json:41
 #: erpnext/accounts/doctype/payment_terms_template_detail/payment_terms_template_detail.json:50
 msgid "Invoice Portion (%)"
-msgstr "Számlarész (%)"
+msgstr "Számlaösszeg aránya (%)"
 
 #: erpnext/accounts/report/payment_period_based_on_invoice_date/payment_period_based_on_invoice_date.py:128
 msgid "Invoice Posting Date"
@@ -31000,7 +31000,7 @@ msgstr "Hitelkártya"
 #: erpnext/accounts/doctype/pricing_rule/pricing_rule.json:182
 #: erpnext/accounts/doctype/promotional_scheme/promotional_scheme.json:108
 msgid "Is Cumulative"
-msgstr "Kumulatív"
+msgstr "Halmozott"
 
 #. Label of the is_customer_provided_item (Check) field in DocType 'Work Order
 #. Item'
@@ -34052,7 +34052,7 @@ msgstr "Beszerzési költséges bevételezési bizonylat"
 #: erpnext/stock/report/landed_cost_report/landed_cost_report.json:22
 #: erpnext/stock/workspace/stock/stock.json:348
 msgid "Landed Cost Report"
-msgstr "Járulékos költség riport"
+msgstr "Járulékos költség jelentés"
 
 #. Name of a DocType
 #: erpnext/stock/doctype/landed_cost_taxes_and_charges/landed_cost_taxes_and_charges.json:175
@@ -36460,7 +36460,7 @@ msgstr "Anyag igénylések, amelyekre Beszállítói árajánlatokat nem hoztak 
 #: erpnext/manufacturing/sidebar/manufacturing/manufacturing.json:220
 #: erpnext/manufacturing/workspace/manufacturing/manufacturing.json:190
 msgid "Material Requirements Planning Report"
-msgstr "Anyagszükséglet-tervezési riport"
+msgstr "Anyagszükséglet-tervezési jelentés"
 
 #: erpnext/stock/doctype/stock_entry/stock_entry_list.js:15
 msgid "Material Returned from WIP"
@@ -36666,7 +36666,7 @@ msgstr "Maximálisan gyártható tételek"
 #: erpnext/stock/doctype/stock_entry/stock_entry.py:6781
 #, python-brace-format
 msgid "Maximum Samples - {0} can be retained for Batch {1} and Item {2}."
-msgstr "Maximum minták - {0} megtartható a(z) {1} köteghez és a(z) {2} tételhez."
+msgstr "{1} köteghez és {2} tételhez legfeljebb {0} minta tartható meg."
 
 #: erpnext/stock/doctype/stock_entry/stock_entry.py:6785
 #, python-brace-format
@@ -36676,7 +36676,7 @@ msgstr "Maximum minták – {0} tartható meg a(z) {1} Tételhez."
 #: erpnext/stock/doctype/stock_entry/stock_entry.py:6773
 #, python-brace-format
 msgid "Maximum Samples - {0} have already been retained for Batch {1} and Item {2} in Batch {3}."
-msgstr "Maximum minták - {0} már tároltak a(z) {1} köteghez és {2} tételhez a {3} kötegben."
+msgstr "{3} kötegben a(z) {1} köteghez és a(z) {2} tételhez már {0} mintát megtartottak."
 
 #. Label of the maximum_use (Int) field in DocType 'Coupon Code'
 #: erpnext/accounts/doctype/coupon_code/coupon_code.json:94
@@ -36751,7 +36751,7 @@ msgstr "Adja meg az értékelési árat a tétel törzsadatainál."
 #: erpnext/setup/doctype/customer_group/customer_group.json:127
 #: erpnext/setup/doctype/supplier_group/supplier_group.json:75
 msgid "Mention if non-standard receivable account applicable"
-msgstr "Megemlít, ha nem szabványos bevételi számla alkalmazandó"
+msgstr "Jelezze, ha nem szabványos követelésszámla alkalmazandó"
 
 #: erpnext/accounts/doctype/account/account.js:168
 msgid "Merge"
@@ -41030,7 +41030,7 @@ msgstr "{0} művelet többször szerepel a(z) {1} munkarendelésben. Kérjük, v
 #: erpnext/manufacturing/doctype/workstation/workstation.py:447
 #, python-brace-format
 msgid "Operation {0} longer than any available working hours in workstation {1}, break down the operation into multiple operations"
-msgstr "Működés {0} hosszabb, mint bármely rendelkezésre álló munkaidő a munkaállomáson {1}, bontsa le a műveletet több műveletre"
+msgstr "{0} művelet hosszabb, mint a(z) {1} munkaállomáson rendelkezésre álló bármely munkaidő. Bontsa a műveletet több részre"
 
 #. Label of the operations (Table) field in DocType 'BOM'
 #. Label of the operations_section_section (Section Break) field in DocType
@@ -41282,7 +41282,7 @@ msgstr "Választható. Ezt a beállítást kell használni, a különböző tran
 
 #: erpnext/accounts/doctype/account/account_tree.js:203
 msgid "Optional. Used with Financial Report Template"
-msgstr "Opcionális. Pénzügyi riport sablonnal használatos"
+msgstr "Opcionális. Pénzügyi jelentés sablonnal használatos"
 
 #: erpnext/selling/report/territory_wise_sales/territory_wise_sales.py:50
 msgid "Order Amount"
@@ -42429,7 +42429,7 @@ msgstr "A POS lezárult ekkor: {0}. Kérjük, frissítse az oldalt."
 #: erpnext/selling/page/point_of_sale/pos_controller.js:461
 #, python-brace-format
 msgid "POS invoice {0} created successfully"
-msgstr "POS invoice {0} sikeresen létrehozva"
+msgstr "{0} POS-számla sikeresen létrehozva"
 
 #. Name of a DocType
 #: erpnext/accounts/doctype/psoa_cost_center/psoa_cost_center.json:25
@@ -42628,7 +42628,7 @@ msgstr "Belső áthelyezés esetén a Fizetés innen és a Fizetés ide számlá
 
 #: banking/src/components/features/BankReconciliation/TransferModalContent.tsx:329
 msgid "Paid To"
-msgstr "Fizetés ide"
+msgstr "Kedvezményezett"
 
 #: banking/src/components/features/BankReconciliation/RecordPaymentModalContent.tsx:608
 msgid "Paid To (GL Account)"
@@ -42646,7 +42646,7 @@ msgstr "Fizetett összeg + Leírható összeg nem lehet nagyobb, mint a Teljes �
 
 #: banking/src/components/features/BankReconciliation/RecordPaymentModalContent.tsx:404
 msgid "Paid to"
-msgstr "Fizetés ide"
+msgstr "Kedvezményezett"
 
 #: erpnext/public/js/supplier_overview.js:119
 #, python-brace-format
@@ -43490,7 +43490,7 @@ msgstr "Üzleti partner típusa és az Üzleti partner csak a Követelés / Fize
 #: erpnext/accounts/doctype/exchange_rate_revaluation/exchange_rate_revaluation.py:703
 #, python-brace-format
 msgid "Party Type and Party is mandatory for {0} account"
-msgstr "Ügyfél típus és Ügyfél kötelező a(z) {0} főkönyvi számlára"
+msgstr "{0} számlához kötelező megadni a partner típusát és a partnert"
 
 #: erpnext/accounts/doctype/bank_reconciliation_tool/bank_reconciliation_tool.py:204
 #, python-brace-format
@@ -45508,7 +45508,7 @@ msgstr "Kérjük, aktiválja ezt az eszközt a beküldés előtt."
 
 #: erpnext/accounts/doctype/journal_entry/journal_entry.py:1022
 msgid "Please check Multi Currency option to allow accounts with other currency"
-msgstr "Kérjük, ellenőrizze a Több pénznem opciót, a más pénznemű számlák engedélyezéséhez"
+msgstr "Más pénznemű számlák engedélyezéséhez jelölje be a „Több pénznem” beállítást"
 
 #: erpnext/accounts/deferred_revenue.py:665
 #, python-brace-format
@@ -46553,7 +46553,7 @@ msgstr "Kérjük, állítson be számlát a(z) {0} raktárhoz."
 
 #: erpnext/manufacturing/doctype/master_production_schedule/master_production_schedule.js:76
 msgid "Please set actual demand or sales forecast to generate Material Requirements Planning Report."
-msgstr "Az anyagszükséglet-tervezési riport generálásához állítson be tényleges keresletet vagy értékesítési előrejelzést."
+msgstr "Az anyagszükséglet-tervezési jelentés generálásához állítson be tényleges keresletet vagy értékesítési előrejelzést."
 
 #: erpnext/regional/italy/utils.py:230
 #, python-format
@@ -46750,7 +46750,7 @@ msgstr "Kérjük, adja meg a vállalkozást a folytatáshoz"
 #: erpnext/public/js/controllers/accounts.js:114
 #, python-brace-format
 msgid "Please specify a valid Row ID for row {0} in table {1}"
-msgstr "Kérjük adjon meg egy érvényes Sor ID azonosítót ehhez a sorhoz {0}, ebben a táblázatban {1}"
+msgstr "Adjon meg érvényes sorazonosítót a(z) {1} táblázat {0}. sorához"
 
 #: erpnext/public/js/queries.js:162
 #, python-brace-format
@@ -47830,7 +47830,7 @@ msgstr "Az árazási szabályok mennyiség alapján tovább szűrődnek."
 #: erpnext/buying/doctype/supplier/supplier.json:463
 #: erpnext/selling/doctype/customer/customer.json:405
 msgid "Primary Address"
-msgstr "Elsődleges Cím"
+msgstr "Elsődleges cím"
 
 #: erpnext/public/js/utils/contact_address_quick_entry.js:73
 msgid "Primary Address Details"
@@ -47856,7 +47856,7 @@ msgstr "Elsődleges cím és kapcsolattartó"
 #: erpnext/buying/doctype/supplier/supplier.json:429
 #: erpnext/crm/doctype/opportunity/opportunity.json:541
 msgid "Primary Contact"
-msgstr "Elsődleges Kapcsolattartó"
+msgstr "Elsődleges kapcsolattartó"
 
 #: erpnext/public/js/utils/contact_address_quick_entry.js:41
 msgid "Primary Contact Details"
@@ -47900,7 +47900,7 @@ msgstr "A nyomtatási formátum típusának Jinjának kell lennie."
 
 #: erpnext/accounts/doctype/process_statement_of_accounts/process_statement_of_accounts.py:148
 msgid "Print Format must be an enabled Report Print Format matching the selected Report."
-msgstr "A nyomtatási formátumnak a kiválasztott riporthoz illeszkedő, engedélyezett riportnyomtatási formátumnak kell lennie."
+msgstr "A nyomtatási formátumnak a kiválasztott jelentéshez illeszkedő, engedélyezett jelentésnyomtatási formátumnak kell lennie."
 
 #: erpnext/accounts/doctype/cheque_print_template/cheque_print_template.py:167
 #, python-brace-format
@@ -48691,7 +48691,7 @@ msgstr ""
 
 #: erpnext/projects/report/delayed_tasks_summary/delayed_tasks_summary.py:120
 msgid "Progress (%)"
-msgstr "Folyamatállapot (%)"
+msgstr "Előrehaladás (%)"
 
 #. Label of the monitor_progress_tab (Tab Break) field in DocType 'Project'
 #: erpnext/projects/doctype/project/project.json:525
@@ -51739,7 +51739,7 @@ msgstr "Újra-rendelési szint"
 #. Label of the warehouse_reorder_qty (Float) field in DocType 'Item Reorder'
 #: erpnext/stock/doctype/item_reorder/item_reorder.json:50
 msgid "Re-order Qty"
-msgstr "Újra-rendelési szint mennyiség"
+msgstr "Újrarendelési mennyiség"
 
 #: erpnext/accounts/doctype/bisect_accounting_statements/bisect_accounting_statements.py:227
 msgid "Reached Root"
@@ -52189,7 +52189,7 @@ msgstr "Javasolt művelet"
 #: erpnext/accounts/doctype/payment_reconciliation/payment_reconciliation.js:109
 #: erpnext/accounts/doctype/payment_reconciliation/payment_reconciliation.js:110
 msgid "Reconcile"
-msgstr "összeegyeztetni"
+msgstr ""
 
 #. Label of the reconcile_all_serial_batch (Check) field in DocType 'Stock
 #. Reconciliation Item'
@@ -53140,7 +53140,7 @@ msgstr "Hiba jelentése"
 #. Label of the rows (Table) field in DocType 'Financial Report Template'
 #: erpnext/accounts/doctype/financial_report_template/financial_report_template.json:57
 msgid "Report Line Items"
-msgstr "Riportsor tételei"
+msgstr "Jelentéssor tételei"
 
 #: erpnext/accounts/doctype/financial_report_template/financial_report_engine.py:231
 #: erpnext/accounts/report/balance_sheet/balance_sheet.js:20
@@ -53148,7 +53148,7 @@ msgstr "Riportsor tételei"
 #: erpnext/accounts/report/custom_financial_statement/custom_financial_statement.js:13
 #: erpnext/accounts/report/profit_and_loss_statement/profit_and_loss_statement.js:20
 msgid "Report Template"
-msgstr "Riportsablon"
+msgstr "Jelentéssablon"
 
 #: erpnext/accounts/doctype/account/account.py:512
 msgid "Report Type is mandatory"
@@ -53161,7 +53161,7 @@ msgstr "Hiba bejelentése"
 #. Label of the reporting_currency (Link) field in DocType 'Company'
 #: erpnext/setup/doctype/company/company.json:981
 msgid "Reporting Currency"
-msgstr "Riportolási pénznem"
+msgstr "Jelentések pénzneme"
 
 #: erpnext/accounts/doctype/account_closing_balance/account_closing_balance.py:201
 #: erpnext/accounts/doctype/gl_entry/gl_entry.py:309
@@ -56214,7 +56214,7 @@ msgstr "#{0}. sor: a kezdési időnek a befejezési idő előtt kell lennie"
 #: erpnext/stock/doctype/quality_inspection/quality_inspection.py:308
 #, python-brace-format
 msgid "Row #{0}: Status is mandatory"
-msgstr "#{0}. sor: Status megadása kötelező"
+msgstr "#{0}. sor: Állapot megadása kötelező"
 
 #: erpnext/accounts/doctype/journal_entry/journal_entry.py:500
 #, python-brace-format
@@ -56550,7 +56550,7 @@ msgstr "#{idx}. sor: {item_code} tételnél a beérkezett mennyiségnek meg kell
 #: erpnext/controllers/buying_controller.py:1400
 #, python-brace-format
 msgid "Row #{idx}: {field_label} can not be negative for item {item_code}."
-msgstr "#{idx}sor: {field_label} nem lehet negatív a tételre: {item_code}."
+msgstr "#{idx}. sor: {item_code} tétel esetében a(z) {field_label} nem lehet negatív."
 
 #: erpnext/controllers/buying_controller.py:1348
 #, python-brace-format
@@ -58705,7 +58705,7 @@ msgstr "Megtakarítás"
 #. Name of a UOM
 #: erpnext/setup/setup_wizard/data/uom_data.json
 msgid "Sazhen"
-msgstr "Szazseny"
+msgstr "Sazhen"
 
 #. Label of the scan_barcode (Data) field in DocType 'POS Invoice'
 #. Label of the scan_barcode (Data) field in DocType 'Purchase Invoice'
@@ -60733,7 +60733,7 @@ msgstr "Nyitókészlet beállítása"
 #. field in DocType 'Manufacturing Settings'
 #: erpnext/manufacturing/doctype/manufacturing_settings/manufacturing_settings.json:253
 msgid "Set Operating Cost / Secondary Items From Sub-assemblies"
-msgstr "Működési költség / másodlagos tételek beállítása részegységekből"
+msgstr "Műveleti költség / másodlagos tételek beállítása részegységekből"
 
 #. Label of the set_cost_based_on_bom_qty (Check) field in DocType 'BOM
 #. Operation'
@@ -61445,7 +61445,7 @@ msgstr "Szállítási szabály típus"
 #. Label of the shipping_state (Data) field in DocType 'Tax Rule'
 #: erpnext/accounts/doctype/tax_rule/tax_rule.json:176
 msgid "Shipping State"
-msgstr "Szállítási állam"
+msgstr "Szállítási állam / tartomány"
 
 #. Label of the shipping_zipcode (Data) field in DocType 'Tax Rule'
 #: erpnext/accounts/doctype/tax_rule/tax_rule.json:181
@@ -62569,7 +62569,7 @@ msgstr "A kezdő dátum nem lehet az aktuális dátum előtt"
 
 #: erpnext/accounts/doctype/bank_statement_import/bank_statement_import.js:117
 msgid "Start Import"
-msgstr "Importálás Indítása"
+msgstr "Importálás indítása"
 
 #: erpnext/manufacturing/doctype/job_card/job_card.js:313
 #: erpnext/manufacturing/doctype/job_card/job_card.js:883
@@ -63234,7 +63234,7 @@ msgstr "Készlet források (kötelezettségek)"
 #: erpnext/subcontracting/doctype/subcontracting_bom/subcontracting_bom.json:185
 #: erpnext/subcontracting/doctype/subcontracting_receipt/subcontracting_receipt.json:699
 msgid "Stock Manager"
-msgstr "Készlet menedzser"
+msgstr "Készletkezelő"
 
 #: erpnext/stock/doctype/item/item_dashboard.py:34
 msgid "Stock Movement"
@@ -63831,7 +63831,7 @@ msgstr ""
 #: erpnext/stock/doctype/stock_ledger_entry/stock_ledger_entry.py:462
 #, python-brace-format
 msgid "Stock transactions before {0} are frozen"
-msgstr "Készlet tranzakciók {0} előtt befagyasztották"
+msgstr "{0} előtti készletmozgások zárolva vannak"
 
 #: erpnext/stock/stock_ledger.py:144
 #, python-brace-format
@@ -63917,7 +63917,7 @@ msgstr "Leállítva"
 
 #: erpnext/manufacturing/doctype/work_order/work_order.py:1644
 msgid "Stopped Work Order cannot be cancelled, Unstop it first to cancel"
-msgstr "A Megszakított Munka Rendelést nem lehet törölni, először folytassa a megszüntetéshez"
+msgstr "A leállított munkarendelés nem vonható vissza. A visszavonáshoz előbb indítsa újra a munkarendelést\n"
 
 #: erpnext/projects/doctype/project/costing/budgets.py:64
 msgid "Stops on expenses"
@@ -65270,7 +65270,7 @@ msgstr "Beszállító {0} nem található itt: {1}"
 #. Description of the 'Tax ID' (Data) field in DocType 'Supplier'
 #: erpnext/buying/doctype/supplier/supplier.json:157
 msgid "Supplier's tax identification number (e.g. PAN, VAT, GST)"
-msgstr "A beszállító adóazonosító száma (pl. adószám, PAN, VAT, GST)"
+msgstr "A beszállító adószáma (pl. VAT, PAN, GST)"
 
 #: erpnext/stock/report/item_wise_consumption/item_wise_consumption.py:76
 msgid "Supplier(s)"
@@ -66204,7 +66204,7 @@ msgstr ""
 #. DocType 'Tax Withholding Category'
 #: erpnext/accounts/doctype/tax_withholding_category/tax_withholding_category.json:68
 msgid "Tax withheld only for amount exceeding cumulative threshold"
-msgstr "Adó csak a kumulatív küszöbértéket meghaladó összegből kerül levonásra"
+msgstr "Adó csak a halmozási küszöbértéket meghaladó összegből kerül levonásra"
 
 #. Description of the 'Additional Discount per Stock Unit' (Currency) field in
 #. DocType 'POS Invoice Item'
@@ -67268,11 +67268,11 @@ msgstr "A „Részvényesnek” mező nem lehet üres"
 #: erpnext/stock/doctype/delivery_note/delivery_note.py:442
 #, python-brace-format
 msgid "The field {0} in row {1} is not set"
-msgstr "{0} field nincs beállítva a(z) {1}. sorban"
+msgstr "{0} mező nincs beállítva a(z) {1}. sorban"
 
 #: erpnext/accounts/doctype/share_transfer/share_transfer.py:194
 msgid "The fields From Shareholder and To Shareholder cannot be blank"
-msgstr "A részvényes tulajdonostól és a részvényes tulajdonosig mezők nem lehetnek üresek"
+msgstr "A Részvényestől és a Részvényesnek mezők nem lehetnek üresek"
 
 #: banking/src/pages/BankStatementImporter.tsx:171
 msgid "The file should contain the following columns with a distinct header row. You can upload most bank statements as is without changing the columns."
@@ -68275,7 +68275,7 @@ msgstr "Ez egyedi tétel szintjén is engedélyezhető"
 
 #: banking/src/pages/BankStatementImporter.tsx:190
 msgid "This can contain \"CR\"/\"DR\" values or positive/negative values. You could also have a separate column for CR/DR."
-msgstr "Ez tartalmazhat \"CR\"/\"DR\" értékeket vagy pozitív/negatív értékeket. A CR/DR számára külön oszlop is használható."
+msgstr "Ez tartalmazhat \"T\"/\"K\" értékeket vagy pozitív/negatív értékeket. A T/K számára külön oszlop is használható."
 
 #: erpnext/buying/doctype/supplier_scorecard/supplier_scorecard_dashboard.py:7
 msgid "This covers all scorecards tied to this Setup"
@@ -68292,7 +68292,7 @@ msgstr ""
 #: erpnext/controllers/status_updater.py:554
 #, python-brace-format
 msgid "This document is over limit by {0} {1} for item {4}. Are you making another {3} against the same {2}?"
-msgstr "Ez a dokumentum túlcsordult ennyivel {0} {1} erre a tételre {4}. Létrehoz egy másik {3} ugyanazon {2} helyett?"
+msgstr "{4} tétel esetében {0} {1} értékkel túlcsordult ez a dokumentum. Készít egy másik {3} bizonylatot ugyanehhez: {2}?"
 
 #: erpnext/templates/emails/appointment_confirmed.html:6
 #, python-brace-format
@@ -68520,7 +68520,7 @@ msgstr "Ez az ütemterv akkor jött létre, amikor a(z) {0} eszköz a(z) {1} esz
 #: erpnext/assets/doctype/asset/depreciation.py:482
 #, python-brace-format
 msgid "This schedule was created when Asset {0} was restored."
-msgstr "Ez az ütemterv akkor jött létre, amikor a(z) {0} eszköz visszaállt."
+msgstr "Ez az ütemterv akkor jött létre, amikor a(z) {0} eszközt visszaállították."
 
 #: erpnext/accounts/doctype/sales_invoice/sales_invoice.py:1899
 #, python-brace-format
@@ -69161,7 +69161,7 @@ msgstr "Hivatkozási dátumig"
 #. Label of the to_shareholder (Link) field in DocType 'Share Transfer'
 #: erpnext/accounts/doctype/share_transfer/share_transfer.json:98
 msgid "To Shareholder"
-msgstr "A részvényesnek"
+msgstr "Részvényesnek"
 
 #. Label of the time (Time) field in DocType 'Cashier Closing'
 #. Label of the to_time (Datetime) field in DocType 'Sales Invoice Timesheet'
@@ -70300,7 +70300,7 @@ msgstr "Teljes munkaállomás-idő (órában)"
 
 #: erpnext/controllers/selling_controller.py:322
 msgid "Total allocated percentage for sales team should be 100"
-msgstr "Az értékesítési csoport teljes lefoglalt százaléka 100 kell legyen"
+msgstr "Az értékesítési csapat tagjaihoz rendelt százalékok összegének 100-nak kell lennie."
 
 #: erpnext/selling/doctype/customer/customer.py:224
 msgid "Total contribution percentage should be equal to 100"
@@ -70405,7 +70405,7 @@ msgstr "Az összes tétel összesített {0} értéke nulla. Állítsa a „Díja
 
 #: erpnext/controllers/trends.py:36 erpnext/controllers/trends.py:43
 msgid "Total(Amt)"
-msgstr "Összesen (menny)"
+msgstr "Összesen (összeg)"
 
 #: erpnext/controllers/trends.py:36 erpnext/controllers/trends.py:43
 msgid "Total(Qty)"
@@ -72415,7 +72415,7 @@ msgstr "A beszállítóhoz tartozó forrásadó-kategóriában a megfelelő kulc
 #. Description of the 'Account Category' (Link) field in DocType 'Account'
 #: erpnext/accounts/doctype/account/account.json:202
 msgid "Used with Financial Report Template"
-msgstr "Pénzügyi riport sablonnal használatos"
+msgstr "Pénzügyi jelentés sablonnal használatos"
 
 #: erpnext/setup/install.py:244
 msgid "User Forum"
@@ -72595,12 +72595,12 @@ msgstr "Értékesítés és minden egyéb output ÁFÁ-ja"
 #: erpnext/stock/doctype/item_tax/item_tax.json:38
 #: erpnext/support/doctype/service_level_agreement/service_level_agreement.json:62
 msgid "Valid From"
-msgstr "Től érvényes"
+msgstr "Érvényesség kezdete:"
 
 #: erpnext/regional/doctype/lower_deduction_certificate/lower_deduction_certificate.py:71
 #, python-brace-format
 msgid "Valid From date not in Fiscal Year {0}"
-msgstr "Érvényes a dátumtól nem a pénzügyi évben {0}"
+msgstr "Az érvényesség kezdete nem a pénzügyi évben van {0}"
 
 #: erpnext/accounts/doctype/cost_center_allocation/cost_center_allocation.py:104
 #, python-brace-format
@@ -72644,7 +72644,7 @@ msgstr "Az „Érvényes eddig” dátum nem esik a(z) {0} pénzügyi évbe"
 
 #: erpnext/stock/doctype/item/item.js:778
 msgid "Valid Upto"
-msgstr "Valid Upto"
+msgstr "Érvényesség vége:"
 
 #. Label of the countries (Table) field in DocType 'Shipping Rule'
 #: erpnext/accounts/doctype/shipping_rule/shipping_rule.json:131
@@ -72653,7 +72653,7 @@ msgstr "Érvényes ezekre az országokra"
 
 #: erpnext/accounts/doctype/pricing_rule/pricing_rule.py:378
 msgid "Valid from and valid upto fields are mandatory for the cumulative"
-msgstr "Az érvényes és érvényes upto mezők kötelezőek a kumulatív számára"
+msgstr "Az Érvényesség kezdete és Érvényesség vége mezők kitöltése kötelező halmozáshoz"
 
 #: erpnext/buying/doctype/supplier_quotation/supplier_quotation.py:181
 msgid "Valid till Date cannot be before Transaction Date"
@@ -73864,7 +73864,7 @@ msgstr ""
 #: erpnext/stock/doctype/warehouse/warehouse.py:227
 #, python-brace-format
 msgid "Warehouse {0} can not be deleted as quantity exists for Item {1}"
-msgstr "{0} Raktárat nem lehet törölni, mint a(z) {1} tételre létezik mennyiség"
+msgstr ""
 
 #: erpnext/stock/doctype/warehouse/warehouse.py:108
 #, python-brace-format
@@ -74040,7 +74040,7 @@ msgstr "Figyelem: a raktárhoz tartozó számla megváltozott"
 #: erpnext/accounts/doctype/journal_entry/journal_entry.py:1375
 #, python-brace-format
 msgid "Warning: Another {0} # {1} exists against stock entry {2}"
-msgstr "Figyelmeztetés: Egy másik {0} # {1} létezik a {2} készlet bejegyzéssel szemben"
+msgstr "Figyelmeztetés: {2} készletmozgáshoz már tartozik egy másik {0} (# {1})"
 
 #: erpnext/stock/doctype/material_request/material_request.js:728
 msgid "Warning: Material Requested Qty is less than Minimum Order Qty"
@@ -74054,7 +74054,7 @@ msgstr "Figyelmeztetés: a mennyiség meghaladja a(z) {0} beérkező alvállalko
 #: erpnext/selling/doctype/sales_order/sales_order.py:417
 #, python-brace-format
 msgid "Warning: Sales Order {0} already exists against Customer's Purchase Order {1}"
-msgstr "Figyelmeztetés: Vevői rendelés: {0} már létezik a {1} Beszerzési megrendeléssel szemben"
+msgstr "Figyelmeztetés: {1} vevői megrendeléshez már tartozik {0} vevői rendelés"
 
 #: erpnext/setup/doctype/transaction_deletion_record/transaction_deletion_record.js:77
 msgid "Warning: This action cannot be undone!"
@@ -74141,7 +74141,7 @@ msgstr "Garancia hossza (napokban)"
 
 #: erpnext/utilities/doctype/video/video.js:7
 msgid "Watch Video"
-msgstr "Videó Megnézése"
+msgstr "Videó megtekintése"
 
 #. Name of a UOM
 #: erpnext/setup/setup_wizard/data/uom_data.json
@@ -74524,7 +74524,7 @@ msgstr ""
 #. 'Tax Withholding Category'
 #: erpnext/accounts/doctype/tax_withholding_category/tax_withholding_category.json:97
 msgid "When checked, only cumulative threshold will be applied"
-msgstr "Ha be van jelölve, csak a kumulatív küszöbérték lesz alkalmazva"
+msgstr "Ha be van jelölve, csak a halmozási küszöbérték lesz alkalmazva"
 
 #. Description of the 'Disable Cumulative Threshold' (Check) field in DocType
 #. 'Tax Withholding Category'
@@ -75109,11 +75109,11 @@ msgstr "Dolgozunk rajta"
 #. Label of the wip_warehouse (Link) field in DocType 'Work Order'
 #: erpnext/manufacturing/doctype/work_order/work_order.json:281
 msgid "Work-in-Progress Warehouse"
-msgstr "Munkavégzés raktára"
+msgstr "Félkésztermék-raktár"
 
 #: erpnext/manufacturing/doctype/work_order/work_order.py:1236
 msgid "Work-in-Progress Warehouse is required before Submit"
-msgstr "Munkavégzés raktárra van szükség, beküldés előtt"
+msgstr "Félkésztermék-raktárra van szükség, beküldés előtt"
 
 #. Label of the workday (Select) field in DocType 'Service Day'
 #: erpnext/support/doctype/service_day/service_day.json:19
@@ -75563,7 +75563,7 @@ msgstr "Beállíthatja a szabályt úgy, hogy a tranzakció több számla közö
 #: erpnext/controllers/accounts_controller.py:278
 #, python-brace-format
 msgid "You can use {0} to reconcile against {1} later."
-msgstr "{0} később használható reconciliation célra ezzel szemben: {1}."
+msgstr "{0} később felhasználható egyeztetéséhez ezzel szemben: {1} ."
 
 #: erpnext/manufacturing/doctype/job_card/job_card.py:2092
 msgid "You can't make any changes to Job Card since Work Order is closed."
@@ -75677,7 +75677,7 @@ msgstr ""
 #: erpnext/controllers/accounts_controller.py:4835
 #, python-brace-format
 msgid "You do not have permissions to {} items in a {}."
-msgstr "Nincs jogosultsága a következő művelethez tételeken: {}, itt: {}."
+msgstr ""
 
 #: islands/src/project_costing/components/CostBreakdown.vue:42
 #, python-brace-format
@@ -75757,7 +75757,7 @@ msgstr "Nem mentett módosításai vannak. Szeretné menteni a számlát?"
 #: erpnext/templates/pages/projects.html:132
 #, python-brace-format
 msgid "You haven't created a {0} yet"
-msgstr "Még nem hoztál létre {0}"
+msgstr "{0} még nem lett hozva"
 
 #: erpnext/selling/page/point_of_sale/pos_controller.js:791
 msgid "You must select a customer before adding an item."
@@ -75925,7 +75925,7 @@ msgstr "`Negatív árak engedélyezése a tételeknél`"
 
 #: erpnext/stock/stock_ledger.py:3130
 msgid "after"
-msgstr "after"
+msgstr "utána"
 
 #: islands/src/project_costing/accounts.js:84
 #, python-brace-format
@@ -75963,7 +75963,7 @@ msgstr "{0} dátumtól"
 
 #: erpnext/www/book_appointment/index.html:43
 msgid "at"
-msgstr "at"
+msgstr "ekkor"
 
 #: erpnext/buying/report/purchase_analytics/purchase_analytics.js:36
 msgid "based_on"
@@ -76187,7 +76187,7 @@ msgstr "5-ből"
 
 #: erpnext/accounts/doctype/payment_entry/payment_entry.py:1462
 msgid "paid to"
-msgstr "paid to"
+msgstr "kedvezményezett:"
 
 #: erpnext/public/js/utils.js:504
 #, python-brace-format
@@ -76748,7 +76748,7 @@ msgstr "{0} létrehozva"
 #: erpnext/utilities/bulk_transaction.py:41
 #, python-brace-format
 msgid "{0} creation for the following records will be skipped."
-msgstr "{0} létrehozása az alábbi records esetén kimarad."
+msgstr "{0} létrehozása az alábbi rekordok esetében kimarad."
 
 #: erpnext/setup/doctype/company/company.py:369
 #, python-brace-format
@@ -76990,7 +76990,7 @@ msgstr "{0} többször lett hozzáadva az alábbi sorokban: {1}"
 #: erpnext/accounts/doctype/journal_entry/journal_entry.py:1854
 #, python-brace-format
 msgid "{0} is already a Reverse Journal Entry of {1}. Cancel it instead of reversing it."
-msgstr "{0} már a(z) {1} visszavezető könyvelési tétele. Ahelyett, hogy visszaforgatná, vonja vissza."
+msgstr "{0} már a(z) {1} ellentétes könyvelési tétele. Visszafordítás helyett vonja vissza."
 
 #: erpnext/setup/doctype/transaction_deletion_record/transaction_deletion_record.py:687
 #, python-brace-format
@@ -77052,7 +77052,7 @@ msgstr "{0} kötelező. Lehet, hogy nincs árfolyamrekord {1} és {2} között"
 #: erpnext/controllers/accounts_controller.py:3866
 #, python-brace-format
 msgid "{0} is mandatory. Maybe Currency Exchange record is not created for {1} to {2}."
-msgstr "{0} kötelező. Talán a Pénzváltó rekord nincs létrehozva {1} -&gt; {2}."
+msgstr "{0} megadása kötelező. Lehetséges, hogy nem hoztak létre devizaárfolyam-bejegyzést {1} és {2} pénznem között."
 
 #: erpnext/stock/doctype/item/item_series.py:86
 #, python-brace-format
@@ -77138,7 +77138,7 @@ msgstr ""
 #: erpnext/stock/utils.py:173
 #, python-brace-format
 msgid "{0} is not a valid {1} fieldname."
-msgstr "{0} nem érvényes {1} fieldname."
+msgstr "{0} nem érvényes {1} mezőnév.\n"
 
 #: erpnext/accounts/doctype/bank_reconciliation_tool/bank_reconciliation_tool.py:524
 #, python-brace-format
@@ -78239,7 +78239,7 @@ msgstr ""
 #: erpnext/controllers/accounts_controller.py:685
 #, python-brace-format
 msgid "{0}: {1} does not belong to the Company: {2}"
-msgstr "{0}: {1} nem tartozik a(z) {2} vállalathoz"
+msgstr "{0}: {1} nem a következő vállalathoz tartozik: {2}"
 
 #: erpnext/accounts/report/accounts_receivable/accounts_receivable.py:1407
 #, python-brace-format
