@@ -2096,6 +2096,17 @@ class TestSerialNoAndBatchTraceability(ERPNextTestSuite):
 		rows = self.get_traced_rows(scrap, self.get_item_batch(disassembly, scrap), "Forward")
 		self.assertEqual([(row["indent"], row["reference_name"]) for row in rows], [(0, disassembly.name)])
 
+	def test_backward_trace_of_a_disassembled_part_mapped_to_a_finished_good(self):
+		part, part_batch, fg_batches, disassembly = self.make_bom_disassembly()
+		[entry] = get_raw_material_entries(disassembly.name, is_disassembly=True)
+		set_voucher_fg_mapping("Stock Entry", disassembly.name, {entry.name: fg_batches[1]})
+
+		rows = self.get_traced_rows(part, part_batch, "Backward")
+		self.assertCountEqual(
+			[(row["indent"], row["batch_no"], row["qty"], bool(row["is_estimated"])) for row in rows],
+			[(0, part_batch, 4, False), (1, fg_batches[1], 1, False)],
+		)
+
 	def test_trace_shows_the_customer_of_a_subcontracting_inward_order(self):
 		from frappe.core.doctype.user_permission.test_user_permission import create_user
 
@@ -2135,7 +2146,7 @@ class TestSerialNoAndBatchTraceability(ERPNextTestSuite):
 			for _ in range(count)
 		]
 
-	def test_forward_trace_marks_parts_shared_by_disassembled_finished_goods(self):
+	def test_forward_trace_follows_the_parts_given_back_for_each_disassembled_finished_good(self):
 		raw, finished_good = self.make_batch_item("TRSR"), self.make_batch_item("TRSF")
 		raw_batches = self.receive_batches(raw, 2)
 		work_order = self.make_work_order(finished_good, [(raw, 1)], qty=4)
@@ -2144,11 +2155,9 @@ class TestSerialNoAndBatchTraceability(ERPNextTestSuite):
 		]
 		self.make_work_order_entry(work_order, "Disassemble", 3)
 
-		# both finished good batches were taken apart, into both raw material batches
-		self.assertEqual(
-			self.get_forward_estimates(finished_good, fg_batches[0]),
-			sorted((batch, True) for batch in raw_batches),
-		)
+		# each Manufacture entry made one finished good batch, so the part each gave back is known
+		for fg_batch, raw_batch in zip(fg_batches, raw_batches, strict=True):
+			self.assertEqual(self.get_forward_estimates(finished_good, fg_batch), [(raw_batch, False)])
 
 	def test_forward_trace_marks_parts_of_finished_goods_taken_apart_on_separate_rows(self):
 		raw, finished_good = self.make_batch_item("TRSD"), self.make_batch_item("TRSE")
