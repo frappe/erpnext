@@ -691,11 +691,7 @@ def process_deferred_accounting(posting_date=None):
 			except Exception:
 				# Booking commits per item outside tests, which releases the savepoint
 				if frappe.in_test:
-					try:
-						frappe.db.rollback(save_point="process_deferred_accounting")
-					except Exception:
-						# A failed booking has already rolled back the whole transaction
-						pass
+					frappe.db.rollback(save_point="process_deferred_accounting")
 				else:
 					frappe.db.rollback()
 
