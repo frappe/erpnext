@@ -2,7 +2,7 @@
 # See license.txt
 
 import frappe
-from frappe.utils import today
+from frappe.utils import add_days, today
 
 from erpnext.manufacturing.doctype.routing.test_routing import setup_operations
 from erpnext.manufacturing.doctype.work_order.mapper import make_stock_entry as make_work_order_entry
@@ -1048,8 +1048,9 @@ class TestSerialNoAndBatchTraceability(ERPNextTestSuite):
 			source_warehouse="Stores - _TC",
 		)
 
-	def make_work_order_entry(self, work_order, purpose, qty):
+	def make_work_order_entry(self, work_order, purpose, qty, **posting):
 		entry = frappe.get_doc(make_work_order_entry(work_order.name, purpose, qty))
+		entry.update(dict(posting, set_posting_time=bool(posting)))
 		entry.insert().submit()
 		return entry
 
@@ -1103,6 +1104,43 @@ class TestSerialNoAndBatchTraceability(ERPNextTestSuite):
 
 		rows = self.get_traced_rows(raw, raw_batch, "Forward")
 		self.assertEqual(sorted(row["batch_no"] for row in rows if row["indent"] == 0), sorted(fg_batches))
+
+	@ERPNextTestSuite.change_settings("Manufacturing Settings", {"material_consumption": 1})
+	def test_consumption_is_traced_to_the_finished_goods_made_after_it(self):
+		raw, finished_good = self.make_batch_item("TRCA"), self.make_batch_item("TRCB")
+		yesterday = add_days(today(), -1)
+		first, second = (
+			self.get_batch(
+				make_stock_entry(
+					item_code=raw,
+					to_warehouse="Stores - _TC",
+					qty=1,
+					rate=100,
+					posting_date=yesterday,
+					posting_time=posting_time,
+				),
+				0,
+			)
+			for posting_time in ("08:00:00", "08:30:00")
+		)
+		work_order = self.make_work_order(finished_good, [(raw, 1)], qty=2)
+		fg_batches = []
+		for purpose, posting_time in (
+			("Manufacture", "09:00:00"),
+			("Material Consumption for Manufacture", "10:00:00"),
+			("Manufacture", "11:00:00"),
+		):
+			entry = self.make_work_order_entry(
+				work_order, purpose, 1, posting_date=yesterday, posting_time=posting_time
+			)
+			if purpose == "Manufacture":
+				fg_batches.append(self.get_fg_batch(entry))
+
+		rows = self.get_traced_rows(raw, second, "Forward")
+		self.assertEqual([row["batch_no"] for row in rows if row["indent"] == 0], [fg_batches[1]])
+		for fg_batch, raw_batch in zip(fg_batches, (first, second), strict=True):
+			rows = self.get_traced_rows(finished_good, fg_batch, "Backward")
+			self.assertEqual([row["batch_no"] for row in rows if row["indent"] == 1], [raw_batch])
 
 	def test_backward_trace_counts_consumption_of_every_skipped_operation(self):
 		raw, paint, finished_good = (self.make_batch_item(prefix) for prefix in ("TRSA", "TRSB", "TRSC"))
