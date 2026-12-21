@@ -23,6 +23,7 @@ from erpnext.stock.doctype.serial_and_batch_bundle.test_serial_and_batch_bundle 
 from erpnext.stock.doctype.stock_entry.stock_entry_utils import make_stock_entry
 from erpnext.stock.get_item_details import get_item_details
 from erpnext.stock.serial_batch_bundle import SerialBatchCreation
+from erpnext.stock.serial_batch_bundle.availability.serial_nos import get_available_serial_nos
 from erpnext.tests.permission_test_utils import as_user, make_fenced_user
 from erpnext.tests.utils import ERPNextTestSuite
 
@@ -516,6 +517,43 @@ class TestBatch(ERPNextTestSuite):
 			use_serial_batch_fields=1,
 		)
 		self.assertEqual(len(get_serial_nos_from_bundle(delivery_note.items[0].serial_and_batch_bundle)), 2)
+
+	def test_auto_picked_serials_skip_a_batch_expired_before_the_posting_date(self):
+		from erpnext.stock.doctype.delivery_note.test_delivery_note import create_delivery_note
+
+		item = make_item(
+			properties={
+				"has_batch_no": 1,
+				"create_new_batch": 1,
+				"batch_number_series": "BEXPA-.#####",
+				"has_serial_no": 1,
+				"serial_no_series": "SEXPA-.#####",
+			}
+		).name
+		batches = []
+		# the second batch has no expiry date, which must not count as expired
+		for expiry in (-7, None):
+			receipt = make_stock_entry(
+				item_code=item,
+				target="_Test Warehouse - _TC",
+				qty=2,
+				basic_rate=10,
+				posting_date=add_to_date(getdate(), days=-10),
+			)
+			batches.append(get_batch_from_bundle(receipt.items[0].serial_and_batch_bundle))
+			if expiry:
+				frappe.db.set_value("Batch", batches[-1], "expiry_date", add_to_date(getdate(), days=expiry))
+
+		delivery_note = create_delivery_note(
+			item_code=item, qty=2, posting_date=add_to_date(getdate(), days=-5)
+		)
+		self.assertEqual(get_batch_from_bundle(delivery_note.items[0].serial_and_batch_bundle), batches[1])
+
+		# only the auto pick leaves them out: a stock reconciliation or the selector still lists them
+		serials = get_available_serial_nos(
+			frappe._dict(item_code=item, warehouse="_Test Warehouse - _TC", has_batch_no=1)
+		)
+		self.assertIn(batches[0], [row.batch_no for row in serials])
 
 	def test_disabled_batch_cannot_be_issued(self):
 		receipt = self.test_purchase_receipt(10)
