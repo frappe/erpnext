@@ -3976,6 +3976,14 @@ class TestSerialandBatchBundleLogic(ERPNextTestSuite):
 		serialized.calculate_total_qty(save=False)
 		self.assertEqual(serialized.total_qty, 1)
 
+	def test_calculate_total_qty_rounds_entry_qty(self):
+		bundle = frappe.new_doc("Serial and Batch Bundle")
+		bundle.type_of_transaction = "Outward"
+		bundle.append("entries", {"qty": 3.0000000004})
+		bundle.calculate_total_qty(save=False)
+		self.assertEqual(bundle.entries[0].qty, -3)
+		self.assertEqual(bundle.total_qty, -3)
+
 	def test_get_bundle_wise_serial_nos(self):
 		from erpnext.stock.serial_batch_bundle.availability.serial_nos import get_bundle_wise_serial_nos
 
