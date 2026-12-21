@@ -1577,7 +1577,7 @@ def give_back_row_qty(row, sre_docs, qty_docs, other_deliveries) -> None:
 def give_back_serial_batch(
 	sre_doc, serial_nos, batch_qty, qty, held_serial_nos=None, held_batch_qty=None
 ) -> float:
-	"""Give back up to `qty` of the serial / batch qty a cancelled row delivered on `sre_doc`.
+	"""Give back up to `qty` of the serial / batch qty a cancelled row delivered on `sre_doc`; return the row qty used.
 
 	The part of an entry that other deliveries still hold (`held_*`) is kept.
 	"""
@@ -1589,7 +1589,9 @@ def give_back_serial_batch(
 		qty_left = flt(qty - given_qty, precision)
 		free_qty = entry.delivered_qty - get_held_qty(entry, held_serial_nos or [], held_batch_qty or {})
 		if entry.serial_no:
-			undelivered_qty = 1 if entry.serial_no in serial_nos and free_qty and qty_left >= 1 else 0
+			qty_to_give = undelivered_qty = (
+				1 if entry.serial_no in serial_nos and free_qty and qty_left >= 1 else 0
+			)
 			if undelivered_qty:
 				serial_nos.remove(entry.serial_no)
 		else:
@@ -1597,14 +1599,15 @@ def give_back_serial_batch(
 			qty_to_give = min(free_qty, batch_qty.get(entry.batch_no, 0), qty_left)
 			undelivered_qty = get_qty_up_to_rounding(qty_to_give, free_qty) if qty_to_give > 0 else 0
 			if undelivered_qty > 0:
-				batch_qty[entry.batch_no] -= undelivered_qty
+				batch_qty[entry.batch_no] -= qty_to_give
 
 		if undelivered_qty > 0:
 			entry.delivered_qty -= undelivered_qty
 			entry.db_update()
-			given_qty += undelivered_qty
+			sre_doc.delivered_qty -= undelivered_qty
+			# less than the qty given back when a delivery short of the entry by rounding closed it
+			given_qty += qty_to_give
 
-	sre_doc.delivered_qty -= given_qty
 	return given_qty
 
 
