@@ -83,6 +83,8 @@ class TestTaxRule(unittest.TestCase):
 		)
 
 	def test_for_parent_supplier_group(self):
+		from erpnext.accounts.party import set_taxes
+
 		purchase_template = "_Test Purchase Taxes and Charges Template - _TC"
 		if not frappe.db.exists("Purchase Taxes and Charges Template", purchase_template):
 			frappe.get_doc(
@@ -103,14 +105,30 @@ class TestTaxRule(unittest.TestCase):
 				}
 			).insert()
 
-		make_tax_rule(
-			supplier_group="All Supplier Groups",
+		other_group = "_Test Tax Rule Supplier Group"
+		if not frappe.db.exists("Supplier Group", other_group):
+			supplier_group = frappe.new_doc("Supplier Group")
+			supplier_group.supplier_group_name = other_group
+			supplier_group.parent_supplier_group = "All Supplier Groups"
+			supplier_group.insert()
+
+		tax_rule = make_tax_rule(
+			supplier_group=other_group,
 			tax_type="Purchase",
 			purchase_tax_template=purchase_template,
 			priority=1,
 			use_for_shopping_cart=0,
 			from_date="2015-01-01",
 			save=1,
+		)
+
+		# no group sent, as from a Purchase Receipt: "_Test Supplier" is in "_Test Supplier Group"
+		self.assertIsNone(set_taxes("_Test Supplier", "Supplier", "2015-01-01", "_Test Company"))
+
+		tax_rule.supplier_group = "All Supplier Groups"
+		tax_rule.save()
+		self.assertEqual(
+			set_taxes("_Test Supplier", "Supplier", "2015-01-01", "_Test Company"), purchase_template
 		)
 
 		# "_Test Supplier Group" has "All Supplier Groups" as its parent — should match hierarchically
