@@ -12,6 +12,7 @@ class StockPeriodBalance(Document):
 def on_doctype_update():
 	frappe.db.add_unique(
 		"Stock Period Balance",
-		["item_code", "warehouse", "period_start"],
-		constraint_name="unique_item_warehouse_period",
+		["item_code", "warehouse", "batch_no", "inventory_dimension_key", "period_start"],
+		constraint_name="unique_period_balance",
 	)
+	frappe.db.add_index("Stock Period Balance", ["batch_no", "warehouse", "period_start"])

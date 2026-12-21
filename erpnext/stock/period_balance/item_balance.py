@@ -1,13 +1,15 @@
 import frappe
 from frappe.query_builder.functions import Coalesce
-from frappe.utils import flt, now
+from frappe.utils import flt
 
 from erpnext.stock.period_balance import (
+	PERIOD_BALANCE,
 	get_next_period_start,
 	get_period_datetime,
 	get_period_start,
+	get_total_row_condition,
+	insert_period_rows,
 )
-from erpnext.stock.utils import insert_rows_with_new_names
 
 PERIOD_FIELDS = (
 	"qty_change",
@@ -118,12 +120,16 @@ def get_first_reconciliation(item_code, warehouse, posting_datetime, fields=None
 	return rows[0] if rows else None
 
 
+def get_item_warehouse_total_condition(table, item_code, warehouse):
+	return (table.item_code == item_code) & (table.warehouse == warehouse) & get_total_row_condition(table)
+
+
 def get_stored_periods(item_code, warehouse, from_date=None, to_date=None, for_update=False):
-	table = frappe.qb.DocType("Stock Period Balance")
+	table = frappe.qb.DocType(PERIOD_BALANCE)
 	query = (
 		frappe.qb.from_(table)
 		.select(table.name, table.period_start, *PERIOD_FIELDS)
-		.where((table.item_code == item_code) & (table.warehouse == warehouse))
+		.where(get_item_warehouse_total_condition(table, item_code, warehouse))
 		.orderby(table.period_start)
 	)
 	if from_date:
@@ -139,13 +145,13 @@ def get_stored_periods(item_code, warehouse, from_date=None, to_date=None, for_u
 def rebuild_periods(item_code, warehouse, from_date=None, to_date=None):
 	periods = get_ledger_periods(item_code, warehouse, from_date, to_date)
 	delete_periods(item_code, warehouse, from_date, to_date)
-	insert_periods(item_code, warehouse, periods)
+	insert_period_rows(item_code, warehouse, periods, PERIOD_FIELDS)
 
 
 def delete_periods(item_code, warehouse, from_date=None, to_date=None):
-	table = frappe.qb.DocType("Stock Period Balance")
+	table = frappe.qb.DocType(PERIOD_BALANCE)
 	query = (
-		frappe.qb.from_(table).delete().where((table.item_code == item_code) & (table.warehouse == warehouse))
+		frappe.qb.from_(table).delete().where(get_item_warehouse_total_condition(table, item_code, warehouse))
 	)
 	if from_date:
 		query = query.where(table.period_start >= from_date)
@@ -153,30 +159,6 @@ def delete_periods(item_code, warehouse, from_date=None, to_date=None):
 		query = query.where(table.period_start < to_date)
 
 	query.run()
-
-
-def insert_periods(item_code, warehouse, periods):
-	if not periods:
-		return
-
-	company = frappe.get_cached_value("Warehouse", warehouse, "company")
-	timestamp = now()
-	insert_rows_with_new_names(
-		"Stock Period Balance",
-		["creation", "modified", "item_code", "warehouse", "company", "period_start", *PERIOD_FIELDS],
-		[
-			(
-				timestamp,
-				timestamp,
-				item_code,
-				warehouse,
-				company,
-				period.period_start,
-				*tuple(period.get(field) for field in PERIOD_FIELDS),
-			)
-			for period in periods
-		],
-	)
 
 
 def add_current_dated_entry(entry):
@@ -191,7 +173,9 @@ def add_current_dated_entry(entry):
 		"closing_stock_queue": get_queue(entry),
 	}
 	if not stored:
-		insert_periods(entry.item_code, entry.warehouse, [get_new_period(entry, period_start, closing)])
+		insert_period_rows(
+			entry.item_code, entry.warehouse, [get_new_period(entry, period_start, closing)], PERIOD_FIELDS
+		)
 		return
 
 	period = stored[0]
@@ -205,7 +189,7 @@ def add_current_dated_entry(entry):
 	elif not period.first_reconciliation_datetime:
 		values["min_qty_before_reconciliation"] = min(flt(period.min_qty_before_reconciliation), qty)
 
-	frappe.db.set_value("Stock Period Balance", period.name, values, update_modified=False)
+	frappe.db.set_value(PERIOD_BALANCE, period.name, values, update_modified=False)
 
 
 def get_new_period(entry, period_start, closing):
@@ -275,15 +259,15 @@ def shift_period(period, qty_shift, value_shift, is_queue_squashed):
 			[[closing_qty, closing_value / closing_qty]], indent=None
 		)
 
-	frappe.db.set_value("Stock Period Balance", period.name, values, update_modified=False)
+	frappe.db.set_value(PERIOD_BALANCE, period.name, values, update_modified=False)
 
 
 def get_later_periods(item_code, warehouse, period_start):
-	table = frappe.qb.DocType("Stock Period Balance")
+	table = frappe.qb.DocType(PERIOD_BALANCE)
 	return (
 		frappe.qb.from_(table)
 		.select(table.name, table.period_start, *PERIOD_FIELDS)
-		.where((table.item_code == item_code) & (table.warehouse == warehouse))
+		.where(get_item_warehouse_total_condition(table, item_code, warehouse))
 		.where(table.period_start > period_start)
 		.orderby(table.period_start)
 		.run(as_dict=True)
@@ -291,11 +275,11 @@ def get_later_periods(item_code, warehouse, period_start):
 
 
 def get_next_reconciliation_period(item_code, warehouse, period_start):
-	table = frappe.qb.DocType("Stock Period Balance")
+	table = frappe.qb.DocType(PERIOD_BALANCE)
 	rows = (
 		frappe.qb.from_(table)
 		.select(table.first_reconciliation_datetime)
-		.where((table.item_code == item_code) & (table.warehouse == warehouse))
+		.where(get_item_warehouse_total_condition(table, item_code, warehouse))
 		.where((table.period_start > period_start) & table.first_reconciliation_datetime.isnotnull())
 		.orderby(table.period_start)
 		.limit(1)

@@ -4,18 +4,19 @@ from contextlib import contextmanager
 import frappe
 from frappe.query_builder import Order
 from frappe.query_builder.functions import Max, Min, Sum
-from frappe.utils import flt, now
+from frappe.utils import flt
 from pypika import analytics
 
 from erpnext.stock.period_balance import (
+	PERIOD_BALANCE,
 	get_month_terms,
 	get_next_period_start,
 	get_period_start,
 	get_period_start_of_month,
 	get_range_condition,
+	insert_period_rows,
 	is_period_balance_used,
 )
-from erpnext.stock.utils import insert_rows_with_new_names
 
 BATCH_FIELDS = ("qty_change", "closing_qty", "min_qty", "closing_value")
 EXCLUDED_VOUCHER_TYPES = ("Pick List", "POS Invoice")
@@ -30,6 +31,12 @@ def get_batch_entry_condition(entry, item_code, warehouse, batches):
 		& (entry.is_cancelled == 0)
 		& entry.type_of_transaction.isin(["Inward", "Outward"])
 		& entry.voucher_type.notin(EXCLUDED_VOUCHER_TYPES)
+	)
+
+
+def get_batch_rows_condition(table, warehouse, batches):
+	return (
+		(table.warehouse == warehouse) & table.batch_no.isin(batches) & (table.inventory_dimension_key == "")
 	)
 
 
@@ -97,11 +104,11 @@ def get_ledger_batch_periods(item_code, warehouse, batches, from_date=None, to_d
 
 
 def get_stored_openings(warehouse, batches, period_start):
-	table = frappe.qb.DocType("Stock Batch Period Balance")
+	table = frappe.qb.DocType(PERIOD_BALANCE)
 	latest = (
 		frappe.qb.from_(table)
 		.select(table.batch_no, Max(table.period_start).as_("period_start"))
-		.where((table.warehouse == warehouse) & table.batch_no.isin(batches))
+		.where(get_batch_rows_condition(table, warehouse, batches))
 		.where(table.period_start < period_start)
 		.groupby(table.batch_no)
 	)
@@ -110,7 +117,7 @@ def get_stored_openings(warehouse, batches, period_start):
 		.inner_join(latest)
 		.on((latest.batch_no == table.batch_no) & (latest.period_start == table.period_start))
 		.select(table.batch_no, table.closing_qty, table.closing_value)
-		.where(table.warehouse == warehouse)
+		.where(get_batch_rows_condition(table, warehouse, batches))
 		.run(as_dict=True)
 	)
 	return {row.batch_no: (flt(row.closing_qty), flt(row.closing_value)) for row in rows}
@@ -124,43 +131,18 @@ def rebuild_batch_periods(item_code, warehouse, batches, from_date=None, to_date
 	openings = get_stored_openings(warehouse, batches, from_date) if from_date else {}
 	periods = get_ledger_batch_periods(item_code, warehouse, batches, from_date, to_date, openings)
 	delete_batch_periods(warehouse, batches, from_date, to_date)
-	insert_batch_periods(item_code, warehouse, periods)
+	insert_period_rows(item_code, warehouse, periods, BATCH_FIELDS)
 
 
 def delete_batch_periods(warehouse, batches, from_date=None, to_date=None):
-	table = frappe.qb.DocType("Stock Batch Period Balance")
-	query = (
-		frappe.qb.from_(table).delete().where((table.warehouse == warehouse) & table.batch_no.isin(batches))
-	)
+	table = frappe.qb.DocType(PERIOD_BALANCE)
+	query = frappe.qb.from_(table).delete().where(get_batch_rows_condition(table, warehouse, batches))
 	if from_date:
 		query = query.where(table.period_start >= from_date)
 	if to_date:
 		query = query.where(table.period_start < to_date)
 
 	query.run()
-
-
-def insert_batch_periods(item_code, warehouse, periods):
-	if not periods:
-		return
-
-	timestamp = now()
-	insert_rows_with_new_names(
-		"Stock Batch Period Balance",
-		["creation", "modified", "item_code", "warehouse", "batch_no", "period_start", *BATCH_FIELDS],
-		[
-			(
-				timestamp,
-				timestamp,
-				item_code,
-				warehouse,
-				period.batch_no,
-				period.period_start,
-				*tuple(period.get(field) for field in BATCH_FIELDS),
-			)
-			for period in periods
-		],
-	)
 
 
 def get_bundle_batch_totals(serial_and_batch_bundle):
@@ -205,13 +187,13 @@ def add_current_dated_batches(entry):
 			)
 		)
 
-	insert_batch_periods(entry.item_code, entry.warehouse, new_periods)
+	insert_period_rows(entry.item_code, entry.warehouse, new_periods, BATCH_FIELDS)
 
 
 def add_to_stored_batch_period(period, qty, value):
 	closing_qty = flt(flt(period.closing_qty) + qty, 9)
 	frappe.db.set_value(
-		"Stock Batch Period Balance",
+		PERIOD_BALANCE,
 		period.name,
 		{
 			"qty_change": flt(flt(period.qty_change) + qty, 9),
@@ -224,11 +206,11 @@ def add_to_stored_batch_period(period, qty, value):
 
 
 def get_stored_batch_periods(warehouse, batches, period_start):
-	table = frappe.qb.DocType("Stock Batch Period Balance")
+	table = frappe.qb.DocType(PERIOD_BALANCE)
 	return (
 		frappe.qb.from_(table)
 		.select(table.name, table.batch_no, *BATCH_FIELDS)
-		.where((table.warehouse == warehouse) & table.batch_no.isin(batches))
+		.where(get_batch_rows_condition(table, warehouse, batches))
 		.where(table.period_start == period_start)
 		.run(as_dict=True)
 	)

@@ -19,9 +19,11 @@ from erpnext.stock.ledger_balance import (
 	get_running_fields,
 )
 from erpnext.stock.period_balance import (
+	PERIOD_BALANCE,
 	get_next_period_start,
 	get_period_datetime,
 	get_period_start,
+	get_total_row_condition,
 	is_period_balance_used,
 )
 
@@ -116,11 +118,12 @@ def get_openings_from_periods(item_warehouses, point):
 
 
 def get_last_periods(item_warehouses, period_start):
-	table = frappe.qb.DocType("Stock Period Balance")
+	table = frappe.qb.DocType(PERIOD_BALANCE)
 	latest = (
 		frappe.qb.from_(table)
 		.select(table.item_code, table.warehouse, Max(table.period_start).as_("period_start"))
-		.where(get_item_warehouse_condition(table, item_warehouses) & (table.period_start < period_start))
+		.where(get_item_warehouse_condition(table, item_warehouses) & get_total_row_condition(table))
+		.where(table.period_start < period_start)
 		.groupby(table.item_code, table.warehouse)
 	)
 	rows = (
@@ -139,6 +142,7 @@ def get_last_periods(item_warehouses, period_start):
 			table.closing_value,
 			table.closing_stock_queue,
 		)
+		.where(get_total_row_condition(table))
 		.run(as_dict=True)
 	)
 	return {(row.item_code, row.warehouse): row for row in rows}

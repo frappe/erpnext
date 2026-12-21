@@ -15,11 +15,14 @@ from erpnext.stock.doctype.stock_reconciliation.stock_reconciliation import (
 from erpnext.stock.doctype.stock_reconciliation.test_stock_reconciliation import (
 	create_stock_reconciliation,
 )
+from erpnext.stock.ledger_balance import get_balance, get_point
+from erpnext.stock.ledger_running import get_last_periods, get_openings_from_periods
 from erpnext.stock.period_balance.fill import (
 	enqueue_period_balance_fill,
 	fill_period_balances,
 	verify_period_balances,
 )
+from erpnext.stock.period_balance.item_balance import get_stored_periods
 from erpnext.stock.stock_ledger import NegativeStockError, get_next_stock_reco
 from erpnext.stock.tests.test_utils import get_ledger_entries, get_ledger_entry
 from erpnext.tests.utils import ERPNextTestSuite
@@ -50,7 +53,13 @@ def get_date(month, day):
 def get_period(item_code, month, warehouse=WAREHOUSE):
 	return frappe.db.get_value(
 		"Stock Period Balance",
-		{"item_code": item_code, "warehouse": warehouse, "period_start": get_date(month, 1)},
+		{
+			"item_code": item_code,
+			"warehouse": warehouse,
+			"batch_no": "",
+			"inventory_dimension_key": "",
+			"period_start": get_date(month, 1),
+		},
 		["closing_qty", "min_qty", "closing_value", "closing_stock_queue", "min_qty_before_reconciliation"],
 		as_dict=True,
 	)
@@ -307,7 +316,7 @@ class TestPeriodBalance(ERPNextTestSuite):
 				.run()[0][0]
 			)
 			closing = frappe.get_all(
-				"Stock Batch Period Balance",
+				"Stock Period Balance",
 				filters={"batch_no": batch_no, "warehouse": WAREHOUSE},
 				pluck="closing_qty",
 				order_by="period_start desc",
@@ -352,13 +361,59 @@ class TestPeriodBalance(ERPNextTestSuite):
 		post(11, 10, plants[0], -3)
 		self.assertEqual(verify_period_balances(item_code), [])
 		closing = frappe.get_all(
-			"Stock Dimension Period Balance",
-			filters={"item_code": item_code, "warehouse": WAREHOUSE},
+			"Stock Period Balance",
+			filters={"item_code": item_code, "warehouse": WAREHOUSE, "inventory_dimension_key": ("!=", "")},
 			fields=["inventory_dimension_key", "closing_qty"],
 			order_by="period_start",
 		)
 		latest = {row.inventory_dimension_key: row.closing_qty for row in closing}
 		self.assertEqual(sorted(latest.values()), [0, 8])
+
+	@ERPNextTestSuite.change_settings("Stock Settings", NEGATIVE_STOCK_OFF)
+	@ERPNextTestSuite.change_settings("Stock Reposting Settings", PERIOD_ON)
+	def test_batch_and_dimension_rows_do_not_add_to_item_warehouse_balance(self):
+		fieldname = self.get_negative_stock_dimension().source_fieldname
+		item_code = make_item(
+			properties={"has_batch_no": 1, "create_new_batch": 0, "valuation_method": "FIFO"}
+		).name
+		batches = [
+			frappe.get_doc({"doctype": "Batch", "item": item_code, "batch_id": f"{item_code}-{index}"})
+			.insert()
+			.name
+			for index in range(2)
+		]
+		plant = self.make_plant(0)
+		for month, batch_no, qty, plant_of_row in ((10, 0, 10, plant), (10, 1, 5, None), (11, 0, -4, plant)):
+			kwargs = {"target": WAREHOUSE, "basic_rate": 100} if qty > 0 else {"source": WAREHOUSE}
+			entry = self.post(
+				month, 5, item_code, qty=abs(qty), batch_no=batches[batch_no], do_not_submit=True, **kwargs
+			)
+			entry.items[0].set(f"to_{fieldname}" if qty > 0 else fieldname, plant_of_row)
+			entry.submit()
+		self.post(12, 5, item_code, target=WAREHOUSE, qty=3, basic_rate=100, batch_no=batches[1])
+
+		rows = frappe.get_all(
+			"Stock Period Balance",
+			filters={"item_code": item_code, "warehouse": WAREHOUSE},
+			fields=["batch_no", "inventory_dimension_key", "period_start", "closing_qty"],
+			order_by="period_start",
+		)
+		kinds = {(row.batch_no, bool(row.inventory_dimension_key)) for row in rows}
+		self.assertEqual(kinds, {("", False), (batches[0], False), (batches[1], False), ("", True)})
+		totals = [row.closing_qty for row in rows if not row.batch_no and not row.inventory_dimension_key]
+		self.assertEqual(totals, [15, 11, 14])
+		self.assertEqual([row.closing_qty for row in get_stored_periods(item_code, WAREHOUSE)], totals)
+
+		point = get_point(get_date(12, 31))
+		self.assertEqual(get_balance(item_code, WAREHOUSE, point, from_ledger=True).qty, 14)
+		self.assertEqual(
+			get_openings_from_periods([(item_code, WAREHOUSE)], point)[(item_code, WAREHOUSE)].qty, 14
+		)
+		self.assertEqual(
+			get_last_periods([(item_code, WAREHOUSE)], get_date(12, 1))[(item_code, WAREHOUSE)].closing_qty,
+			11,
+		)
+		self.assertEqual(verify_period_balances(item_code), [])
 
 	def get_negative_stock_dimension(self):
 		dimension = frappe.get_doc("Inventory Dimension", "ID-Plant")

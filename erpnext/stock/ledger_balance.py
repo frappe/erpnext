@@ -11,11 +11,13 @@ from frappe.utils import create_batch, flt, get_datetime
 
 from erpnext.stock.doctype.inventory_dimension.inventory_dimension import get_inventory_dimensions
 from erpnext.stock.period_balance import (
+	PERIOD_BALANCE,
 	get_next_period_start,
 	get_period_datetime,
 	get_period_start,
 	is_period_balance_used,
 )
+from erpnext.stock.period_balance.item_balance import get_item_warehouse_total_condition
 from erpnext.stock.utils import (
 	get_float_precision,
 	get_valuation_method,
@@ -155,15 +157,12 @@ def get_opening(item_code, warehouse, before):
 
 
 def get_last_period_before(item_code, warehouse, period_start):
-	table = frappe.qb.DocType("Stock Period Balance")
+	table = frappe.qb.DocType(PERIOD_BALANCE)
 	rows = (
 		frappe.qb.from_(table)
 		.select(table.period_start, table.closing_qty, table.closing_value, table.closing_stock_queue)
-		.where(
-			(table.item_code == item_code)
-			& (table.warehouse == warehouse)
-			& (table.period_start < period_start)
-		)
+		.where(get_item_warehouse_total_condition(table, item_code, warehouse))
+		.where(table.period_start < period_start)
 		.orderby(table.period_start, order=Order.desc)
 		.limit(1)
 		.run(as_dict=True)

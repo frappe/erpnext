@@ -3,17 +3,18 @@ import json
 import frappe
 from frappe.query_builder import Criterion, Field
 from frappe.query_builder.functions import Coalesce, Max, Min, Sum
-from frappe.utils import flt, now
+from frappe.utils import flt
 from pypika import analytics
 
 from erpnext.stock.period_balance import (
+	PERIOD_BALANCE,
 	get_month_terms,
 	get_next_period_start,
 	get_period_start,
 	get_period_start_of_month,
 	get_range_condition,
+	insert_period_rows,
 )
-from erpnext.stock.utils import insert_rows_with_new_names
 
 DIMENSION_FIELDS = ("qty_change", "closing_qty", "min_qty")
 
@@ -53,6 +54,14 @@ def get_key_condition(sle, fieldnames, key):
 			for fieldname in fieldnames
 		]
 	)
+
+
+def get_dimension_rows_condition(table, item_code, warehouse, key=None):
+	condition = (table.item_code == item_code) & (table.warehouse == warehouse) & (table.batch_no == "")
+	if key:
+		return condition & (table.inventory_dimension_key == key)
+
+	return condition & (table.inventory_dimension_key != "")
 
 
 def get_monthly_dimension_totals(item_code, warehouse, fieldnames, key=None, from_date=None, to_date=None):
@@ -116,16 +125,14 @@ def get_ledger_dimension_periods(item_code, warehouse, key=None, from_date=None,
 
 
 def get_stored_dimension_openings(item_code, warehouse, period_start, key=None):
-	table = frappe.qb.DocType("Stock Dimension Period Balance")
+	table = frappe.qb.DocType(PERIOD_BALANCE)
 	latest = (
 		frappe.qb.from_(table)
 		.select(table.inventory_dimension_key, Max(table.period_start).as_("period_start"))
-		.where((table.item_code == item_code) & (table.warehouse == warehouse))
+		.where(get_dimension_rows_condition(table, item_code, warehouse, key))
 		.where(table.period_start < period_start)
 		.groupby(table.inventory_dimension_key)
 	)
-	if key:
-		latest = latest.where(table.inventory_dimension_key == key)
 
 	rows = (
 		frappe.qb.from_(table)
@@ -135,7 +142,7 @@ def get_stored_dimension_openings(item_code, warehouse, period_start, key=None):
 			& (latest.period_start == table.period_start)
 		)
 		.select(table.inventory_dimension_key, table.closing_qty)
-		.where((table.item_code == item_code) & (table.warehouse == warehouse))
+		.where(get_dimension_rows_condition(table, item_code, warehouse, key))
 		.run()
 	)
 	return {row_key: flt(qty) for row_key, qty in rows}
@@ -145,16 +152,14 @@ def rebuild_dimension_periods(item_code, warehouse, key=None, from_date=None, to
 	openings = get_stored_dimension_openings(item_code, warehouse, from_date, key) if from_date else {}
 	periods = get_ledger_dimension_periods(item_code, warehouse, key, from_date, to_date, openings)
 	delete_dimension_periods(item_code, warehouse, key, from_date, to_date)
-	insert_dimension_periods(item_code, warehouse, periods)
+	insert_period_rows(item_code, warehouse, periods, DIMENSION_FIELDS)
 
 
 def delete_dimension_periods(item_code, warehouse, key=None, from_date=None, to_date=None):
-	table = frappe.qb.DocType("Stock Dimension Period Balance")
+	table = frappe.qb.DocType(PERIOD_BALANCE)
 	query = (
-		frappe.qb.from_(table).delete().where((table.item_code == item_code) & (table.warehouse == warehouse))
+		frappe.qb.from_(table).delete().where(get_dimension_rows_condition(table, item_code, warehouse, key))
 	)
-	if key:
-		query = query.where(table.inventory_dimension_key == key)
 	if from_date:
 		query = query.where(table.period_start >= from_date)
 	if to_date:
@@ -163,44 +168,13 @@ def delete_dimension_periods(item_code, warehouse, key=None, from_date=None, to_
 	query.run()
 
 
-def insert_dimension_periods(item_code, warehouse, periods):
-	if not periods:
-		return
-
-	timestamp = now()
-	insert_rows_with_new_names(
-		"Stock Dimension Period Balance",
-		[
-			"creation",
-			"modified",
-			"item_code",
-			"warehouse",
-			"inventory_dimension_key",
-			"period_start",
-			*DIMENSION_FIELDS,
-		],
-		[
-			(
-				timestamp,
-				timestamp,
-				item_code,
-				warehouse,
-				period.inventory_dimension_key,
-				period.period_start,
-				*(period.get(field) for field in DIMENSION_FIELDS),
-			)
-			for period in periods
-		],
-	)
-
-
 def get_stored_dimension_period(item_code, warehouse, key, period_start):
-	table = frappe.qb.DocType("Stock Dimension Period Balance")
+	table = frappe.qb.DocType(PERIOD_BALANCE)
 	rows = (
 		frappe.qb.from_(table)
 		.select(table.name, *DIMENSION_FIELDS)
-		.where((table.item_code == item_code) & (table.warehouse == warehouse))
-		.where((table.inventory_dimension_key == key) & (table.period_start == period_start))
+		.where(get_dimension_rows_condition(table, item_code, warehouse, key))
+		.where(table.period_start == period_start)
 		.run(as_dict=True)
 	)
 	return rows[0] if rows else None
@@ -217,7 +191,7 @@ def add_current_dated_dimension(entry):
 	if not period:
 		opening = get_stored_dimension_openings(entry.item_code, entry.warehouse, period_start, key).get(key)
 		closing_qty = flt(flt(opening) + qty, 9)
-		insert_dimension_periods(
+		insert_period_rows(
 			entry.item_code,
 			entry.warehouse,
 			[
@@ -229,12 +203,13 @@ def add_current_dated_dimension(entry):
 					min_qty=closing_qty,
 				)
 			],
+			DIMENSION_FIELDS,
 		)
 		return
 
 	closing_qty = flt(flt(period.closing_qty) + qty, 9)
 	frappe.db.set_value(
-		"Stock Dimension Period Balance",
+		PERIOD_BALANCE,
 		period.name,
 		{
 			"qty_change": flt(flt(period.qty_change) + qty, 9),
@@ -253,14 +228,14 @@ def update_back_dated_dimension(entry):
 	period_start = get_period_start(entry.posting_datetime)
 	next_period = get_next_period_start(period_start)
 	rebuild_dimension_periods(entry.item_code, entry.warehouse, key, period_start, next_period)
-	table = frappe.qb.DocType("Stock Dimension Period Balance")
+	table = frappe.qb.DocType(PERIOD_BALANCE)
 	qty_shift = flt(entry.actual_qty)
 	(
 		frappe.qb.update(table)
 		.set(table.closing_qty, table.closing_qty + qty_shift)
 		.set(table.min_qty, table.min_qty + qty_shift)
-		.where((table.item_code == entry.item_code) & (table.warehouse == entry.warehouse))
-		.where((table.inventory_dimension_key == key) & (table.period_start >= next_period))
+		.where(get_dimension_rows_condition(table, entry.item_code, entry.warehouse, key))
+		.where(table.period_start >= next_period)
 		.run()
 	)
 

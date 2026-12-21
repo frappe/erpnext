@@ -3,14 +3,17 @@ import json
 import frappe
 from frappe.utils import flt, getdate, now_datetime
 
+from erpnext.stock.period_balance import PERIOD_BALANCE
 from erpnext.stock.period_balance.batch_balance import (
 	BATCH_FIELDS,
+	get_batch_rows_condition,
 	get_item_batches,
 	get_ledger_batch_periods,
 	rebuild_batch_periods,
 )
 from erpnext.stock.period_balance.dimension_balance import (
 	DIMENSION_FIELDS,
+	get_dimension_rows_condition,
 	get_ledger_dimension_periods,
 	rebuild_dimension_periods,
 )
@@ -112,20 +115,17 @@ def verify_period_balances(item_code=None, warehouse=None):
 
 
 def get_item_warehouse_differences(item_code, warehouse):
+	table = frappe.qb.DocType(PERIOD_BALANCE)
 	differences = compare_periods(
-		"Stock Period Balance",
+		"Item Warehouse",
 		{(None, row.period_start): row for row in get_stored_periods(item_code, warehouse)},
 		{(None, row.period_start): row for row in get_ledger_periods(item_code, warehouse)},
 		PERIOD_FIELDS,
 	)
 	if batches := get_batches_of_item(item_code):
 		differences += compare_periods(
-			"Stock Batch Period Balance",
-			get_stored_rows(
-				"Stock Batch Period Balance",
-				"batch_no",
-				{"warehouse": warehouse, "batch_no": ("in", batches)},
-			),
+			"Batch",
+			get_stored_rows("batch_no", get_batch_rows_condition(table, warehouse, batches)),
 			{
 				(row.batch_no, row.period_start): row
 				for row in get_ledger_batch_periods(item_code, warehouse, batches)
@@ -134,12 +134,8 @@ def get_item_warehouse_differences(item_code, warehouse):
 		)
 
 	differences += compare_periods(
-		"Stock Dimension Period Balance",
-		get_stored_rows(
-			"Stock Dimension Period Balance",
-			"inventory_dimension_key",
-			{"item_code": item_code, "warehouse": warehouse},
-		),
+		"Inventory Dimension",
+		get_stored_rows("inventory_dimension_key", get_dimension_rows_condition(table, item_code, warehouse)),
 		{
 			(row.inventory_dimension_key, row.period_start): row
 			for row in get_ledger_dimension_periods(item_code, warehouse)
@@ -152,12 +148,13 @@ def get_item_warehouse_differences(item_code, warehouse):
 	return differences
 
 
-def get_stored_rows(doctype, key_field, filters):
-	rows = frappe.get_all(doctype, filters=filters, fields=["*"])
+def get_stored_rows(key_field, condition):
+	table = frappe.qb.DocType(PERIOD_BALANCE)
+	rows = frappe.qb.from_(table).select("*").where(condition).run(as_dict=True)
 	return {(row[key_field], getdate(row.period_start)): row for row in rows}
 
 
-def compare_periods(doctype, stored, ledger, fields):
+def compare_periods(kind, stored, ledger, fields):
 	differences = []
 	for key in sorted(set(stored) | set(ledger), key=lambda key: (str(key[0]), key[1])):
 		stored_row, ledger_row = stored.get(key) or {}, ledger.get(key) or {}
@@ -166,7 +163,7 @@ def compare_periods(doctype, stored, ledger, fields):
 			if not is_same_value(field, stored_value, ledger_value):
 				differences.append(
 					frappe._dict(
-						doctype=doctype,
+						kind=kind,
 						key=key[0],
 						period_start=key[1],
 						field=field,
