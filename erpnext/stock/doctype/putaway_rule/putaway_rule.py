@@ -162,7 +162,12 @@ def get_row_conversion_factor(item):
 
 
 def _apply_putaway_rule(
-	doctype: str, items: list | str, company: str, sync: str | bool | None = None, purpose: str | None = None
+	doctype: str,
+	items: list | str,
+	company: str,
+	sync: str | bool | None = None,
+	purpose: str | None = None,
+	on_submit: bool = False,
 ):
 	"""Applies Putaway Rule on line items.
 
@@ -261,7 +266,8 @@ def _apply_putaway_rule(
 			items_not_accomodated.append([item.item_code, pending_qty])
 
 	if items_not_accomodated:
-		show_unassigned_items_message(items_not_accomodated)
+		# On submit the saved qty must not shrink, as the user never sees the rows change
+		show_unassigned_items_message(items_not_accomodated, throw=on_submit)
 
 	if updated_table and _items_changed(items, updated_table, doctype):
 		_split_bundles(updated_table, doctype, keep_original=not sync)
@@ -459,7 +465,7 @@ def _slice_entries(entries, qtys, precision):
 	return slices
 
 
-def show_unassigned_items_message(items_not_accomodated):
+def show_unassigned_items_message(items_not_accomodated, throw=False):
 	msg = _("The following Items, having Putaway Rules, could not be accommodated:") + "<br><br>"
 	formatted_item_rows = ""
 
@@ -479,6 +485,9 @@ def show_unassigned_items_message(items_not_accomodated):
 			{}
 		</table>
 	""".format(_("Item"), _("Unassigned Qty"), formatted_item_rows)
+
+	if throw:
+		frappe.throw(msg, title=_("Insufficient Capacity"), wide=True)
 
 	frappe.msgprint(msg, title=_("Insufficient Capacity"), is_minimizable=True, wide=True)
 
