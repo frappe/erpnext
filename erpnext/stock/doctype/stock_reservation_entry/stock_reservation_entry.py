@@ -1350,8 +1350,7 @@ def get_ssb_bundle_for_voucher(sre_list) -> object:
 			"Stock Reservation Entry", sre_list[0]["name"], "company"
 		)
 
-		round_to_ledger_qty(sb_entries)
-		for sb_entry in sb_entries:
+		for sb_entry in round_to_ledger_qty(sb_entries):
 			bundle.append("entries", sb_entry)
 
 		if frappe.flags.in_test:
@@ -1362,8 +1361,8 @@ def get_ssb_bundle_for_voucher(sre_list) -> object:
 		return bundle
 
 
-def round_to_ledger_qty(sb_entries: list[dict]) -> None:
-	"""Round each entry as the stock ledger posts it, keeping the rounded total.
+def round_to_ledger_qty(sb_entries: list[dict]) -> list[dict]:
+	"""Round each entry as the stock ledger posts it, keeping the rounded total, and drop the ones left at zero.
 
 	Each entry is the step between rounded running totals, so it stays within one unit of its reserved qty.
 	"""
@@ -1375,11 +1374,14 @@ def round_to_ledger_qty(sb_entries: list[dict]) -> None:
 		entry.qty = flt(rounded_qty - rounded_before, precision)
 		rounded_before = rounded_qty
 
+	return [entry for entry in sb_entries if entry.qty]
+
 
 def get_qty_up_to_rounding(qty: float, full_qty: float) -> float:
 	"""``full_qty`` when ``qty`` falls short of it by less than one unit of its precision."""
 	precision = frappe.get_precision("Serial and Batch Entry", "qty")
-	return full_qty if full_qty - qty < 10**-precision else qty
+	# rounded to the stored decimals, so float noise does not make a full unit look smaller
+	return full_qty if flt(full_qty - qty, 9) < 10**-precision else qty
 
 
 def get_whole_sales_unit_qty(item, stock_qty: float, max_qty: float | None = None) -> float:
