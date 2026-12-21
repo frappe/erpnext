@@ -536,6 +536,23 @@ class TestPutawayRule(ERPNextTestSuite):
 
 		self.assertRaises(frappe.ValidationError, stock_entry.submit)
 
+	def test_rejected_qty_is_kept_when_the_accepted_qty_rounds_to_zero(self):
+		from erpnext.stock.doctype.putaway_rule.putaway_rule import apply_putaway_rule
+
+		create_putaway_rule(item_code="_Rice", warehouse=self.warehouse_1, capacity=200, uom="Kg")
+		row = {"item_code": "_Rice", "uom": "Kg", "warehouse": "_Test Warehouse - _TC"}
+
+		rows = apply_putaway_rule(
+			"Purchase Receipt",
+			[{**row, "qty": 0.0001, "rejected_qty": 5}, {**row, "qty": 100, "rejected_qty": 0}],
+			"_Test Company",
+		)
+
+		self.assertEqual(
+			[(item.rejected_qty, item.warehouse) for item in rows],
+			[(5, "_Test Warehouse - _TC"), (0, self.warehouse_1)],
+		)
+
 	def test_warehouse_capacity_dashbord(self):
 		from erpnext.stock.dashboard.warehouse_capacity_dashboard import get_data
 
