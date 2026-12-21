@@ -9,11 +9,13 @@ from frappe.utils import add_days, cint, flt, getdate, today
 from erpnext.accounts.doctype.accounts_settings.accounts_settings import (
 	toggle_loyalty_point_program_section,
 )
+from erpnext.accounts.doctype.loyalty_point_entry.loyalty_point_entry import make_entry
 from erpnext.accounts.doctype.loyalty_program.loyalty_program import (
 	get_loyalty_details,
 	get_loyalty_program_details_with_points,
 	get_redeemption_factor,
 )
+from erpnext.accounts.doctype.payment_entry.test_payment_entry import create_payment_entry
 from erpnext.accounts.party import get_dashboard_info
 from erpnext.patches.v16_0.enable_loyalty_point_program_if_in_use import (
 	execute as enable_loyalty_point_program,
@@ -580,6 +582,50 @@ class TestLoyaltyProgram(ERPNextTestSuite):
 		si.loyalty_amount = 500
 
 		self.assertRaisesRegex(frappe.ValidationError, "must be greater than 0", si.insert)
+
+	def test_points_pay_only_what_is_left_after_advances(self):
+		si = create_sales_invoice_record()
+		frappe.db.set_value("Customer", si.customer, "loyalty_program", "Test Single Loyalty")
+		make_entry(
+			{
+				"company": si.company,
+				"customer": si.customer,
+				"loyalty_program": "Test Single Loyalty",
+				"entry_type": "Earn",
+				"loyalty_points": 6000,
+				"posting_date": today(),
+				"expiry_date": add_days(today(), 10),
+			}
+		)
+		advance = create_payment_entry(
+			payment_type="Receive",
+			party_type="Customer",
+			party=si.customer,
+			paid_from="Debtors - _TC",
+			paid_to="_Test Bank - _TC",
+			paid_amount=6000,
+			save=True,
+			submit=True,
+		)
+		si.allocate_advances_automatically = 0
+		si.append(
+			"advances",
+			{
+				"reference_type": "Payment Entry",
+				"reference_name": advance.name,
+				"advance_amount": 6000,
+				"allocated_amount": 6000,
+			},
+		)
+		si.redeem_loyalty_points = 1
+
+		# 10,000 less the 6,000 advance leaves 4,000 to pay
+		si.loyalty_points = 5000
+		self.assertRaisesRegex(frappe.ValidationError, "amount left to pay", si.insert)
+
+		si.loyalty_points = 4000
+		si.insert()
+		self.assertEqual(si.outstanding_amount, 0)
 
 	def test_dashboard_shows_points_without_sales_invoice(self):
 		customer = frappe.get_doc(

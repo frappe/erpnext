@@ -7,7 +7,7 @@ import frappe
 from frappe import _
 from frappe.model.document import Document
 from frappe.query_builder.functions import Sum
-from frappe.utils import cint, flt, get_link_to_form, getdate, today
+from frappe.utils import cint, flt, fmt_money, get_link_to_form, getdate, today
 
 from erpnext.accounts.doctype.loyalty_point_entry.loyalty_point_entry import get_open_lots
 
@@ -307,9 +307,13 @@ def validate_loyalty_points(ref_doc, points_to_redeem, ignore_permissions=False)
 
 		loyalty_amount = get_loyalty_amount(loyalty_program, points_to_redeem)
 
-		total_amount = ref_doc.grand_total if ref_doc.is_rounded_total_disabled() else ref_doc.rounded_total
-		if loyalty_amount > total_amount:
-			frappe.throw(_("You can't redeem Loyalty Points having more value than the Total Amount."))
+		payable_amount = get_amount_payable_by_points(ref_doc)
+		if loyalty_amount > payable_amount:
+			frappe.throw(
+				_("You can't redeem Loyalty Points worth more than {0}, the amount left to pay.").format(
+					fmt_money(payable_amount, currency=ref_doc.get("currency"))
+				)
+			)
 
 		ref_doc.loyalty_amount = loyalty_amount
 		ref_doc.loyalty_points = points_to_redeem
@@ -330,6 +334,12 @@ def get_loyalty_program(ref_doc):
 	return ref_doc.get("loyalty_program") or frappe.db.get_value(
 		"Customer", ref_doc.customer, "loyalty_program"
 	)
+
+
+def get_amount_payable_by_points(doc) -> float:
+	# rounded_total is 0 when rounding is off; an advance or a write-off already settles part of the total
+	total = flt(doc.get("rounded_total")) or flt(doc.get("grand_total"))
+	return total - flt(doc.get("total_advance")) - flt(doc.get("write_off_amount"))
 
 
 def get_loyalty_amount(loyalty_program, points_to_redeem):
