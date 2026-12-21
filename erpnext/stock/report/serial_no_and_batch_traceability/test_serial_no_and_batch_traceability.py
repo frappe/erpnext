@@ -2010,9 +2010,10 @@ class TestSerialNoAndBatchTraceability(ERPNextTestSuite):
 			],
 		)
 
-	def test_backward_trace_of_a_part_batch_made_by_a_disassemble(self):
+	def make_bom_disassembly(self):
+		"""A Disassemble entry from a BOM taking apart one unit of each of two finished good batches."""
 		part, finished_good = self.make_batch_item("TRDP"), self.make_batch_item("TRDG")
-		scrap = make_item(properties={"is_stock_item": 1}).name
+		scrap = self.make_batch_item("TRDS")
 		make_stock_entry(item_code=scrap, target="_Test Warehouse - _TC", qty=50, basic_rate=10)
 		fg_batches = [
 			self.get_batch(
@@ -2040,7 +2041,10 @@ class TestSerialNoAndBatchTraceability(ERPNextTestSuite):
 		)
 		disassembly.get_items()
 		disassembly.insert().submit()
-		part_batch = self.get_item_batch(disassembly, part)
+		return part, self.get_item_batch(disassembly, part), fg_batches, disassembly
+
+	def test_backward_trace_of_a_part_batch_made_by_a_disassemble(self):
+		part, part_batch, fg_batches, _disassembly = self.make_bom_disassembly()
 
 		# one unit of each finished good batch was taken apart, the scrap given up is no source
 		rows = self.get_traced_rows(part, part_batch, "Backward")
@@ -2048,3 +2052,12 @@ class TestSerialNoAndBatchTraceability(ERPNextTestSuite):
 			[(row["indent"], row["batch_no"], row["qty"], bool(row["is_estimated"])) for row in rows],
 			[(0, part_batch, 4, False), (1, fg_batches[0], 1, True), (1, fg_batches[1], 1, True)],
 		)
+
+	def test_forward_trace_ends_at_a_secondary_item_given_up_by_a_disassemble(self):
+		_part, _part_batch, _fg_batches, disassembly = self.make_bom_disassembly()
+		scrap = next(
+			row.item_code for row in disassembly.items if row.s_warehouse and not row.is_finished_item
+		)
+
+		rows = self.get_traced_rows(scrap, self.get_item_batch(disassembly, scrap), "Forward")
+		self.assertEqual([(row["indent"], row["reference_name"]) for row in rows], [(0, disassembly.name)])
