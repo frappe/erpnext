@@ -3463,6 +3463,12 @@ class TestStockReconciliation(ERPNextTestSuite, StockTestMixin):
 		from frappe.workflow.doctype.workflow.test_workflow import create_workflow_state_field
 
 		create_workflow_state_field("Stock Reconciliation")
+		frappe.get_doc({"doctype": "Workflow State", "workflow_state_name": "Final Approved"}).insert(
+			ignore_if_duplicate=True
+		)
+		frappe.get_doc({"doctype": "Workflow Action Master", "workflow_action_name": "Final Approve"}).insert(
+			ignore_if_duplicate=True
+		)
 		frappe.get_doc(
 			{
 				"doctype": "Workflow",
@@ -3474,46 +3480,48 @@ class TestStockReconciliation(ERPNextTestSuite, StockTestMixin):
 				"states": [
 					{"state": "Pending", "doc_status": "0", "allow_edit": "System Manager"},
 					{"state": "Approved", "doc_status": "1", "allow_edit": "System Manager"},
+					{"state": "Final Approved", "doc_status": "1", "allow_edit": "System Manager"},
 				],
 				"transitions": [
-					{
-						"state": "Pending",
-						"action": "Approve",
-						"next_state": "Approved",
-						"allowed": "System Manager",
-					}
+					{"state": "Pending", "action": action, "next_state": state, "allowed": "System Manager"}
+					for action, state in (("Approve", "Approved"), ("Final Approve", "Final Approved"))
 				],
 			}
 		).insert()
 
 		items = [self.make_item(properties={"is_stock_item": 1}).name for _ in range(11)]
 		warehouses = [create_warehouse(f"_Test Queued Reco Warehouse {i}") for i in range(10)]
-		sr = create_stock_reconciliation(item_code=items[0], warehouse=warehouses[0], do_not_save=True)
-		sr.set(
-			"items",
-			[
-				{"item_code": item_code, "warehouse": warehouse, "qty": 10, "valuation_rate": 100}
-				for item_code in items
-				for warehouse in warehouses
-			],
-		)
-		sr.insert()
+		for qty, (action, state) in enumerate(
+			(("Approve", "Approved"), ("Final Approve", "Final Approved")), 10
+		):
+			sr = create_stock_reconciliation(item_code=items[0], warehouse=warehouses[0], do_not_save=True)
+			sr.set(
+				"items",
+				[
+					{"item_code": item_code, "warehouse": warehouse, "qty": qty, "valuation_rate": 100}
+					for item_code in items
+					for warehouse in warehouses
+				],
+			)
+			sr.insert()
 
-		with patch.object(StockReconciliation, "queue_action"):
-			apply_workflow(sr, "Approve")
+			with patch.object(StockReconciliation, "queue_action") as queue_action:
+				apply_workflow(sr, action)
 
-		# a failed job leaves the draft where the approver can act on it again
-		self.assertEqual(
-			frappe.db.get_value("Stock Reconciliation", sr.name, ["workflow_state", "docstatus"]),
-			("Pending", 0),
-		)
+			# a failed job leaves the draft where the approver can act on it again
+			self.assertEqual(
+				frappe.db.get_value("Stock Reconciliation", sr.name, ["workflow_state", "docstatus"]),
+				("Pending", 0),
+			)
 
-		frappe.get_doc("Stock Reconciliation", sr.name)._submit()
+			queued_action, kwargs = queue_action.call_args.args[0], queue_action.call_args.kwargs
+			kwargs.pop("timeout")
+			getattr(frappe.get_doc("Stock Reconciliation", sr.name), queued_action)(**kwargs)
 
-		self.assertEqual(
-			frappe.db.get_value("Stock Reconciliation", sr.name, ["workflow_state", "docstatus"]),
-			("Approved", 1),
-		)
+			self.assertEqual(
+				frappe.db.get_value("Stock Reconciliation", sr.name, ["workflow_state", "docstatus"]),
+				(state, 1),
+			)
 
 	def test_quantity_difference_is_rounded_for_fractional_qty(self):
 		item_code = self.make_item(properties={"is_stock_item": 1, "stock_uom": "Kg"}).name
