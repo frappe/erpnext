@@ -1056,8 +1056,8 @@ class ReportData:
 			return
 
 		# a mapped material went into that finished good only, and into the row's secondary items
-		if fg_value := row.fg_serial_no or row.fg_batch_no:
-			goods = [good for good in goods if good.main_row or fg_value in (good.serial_no, good.batch_no)]
+		if is_mapped(row):
+			goods = [good for good in goods if good.main_row or is_mapped_to(row, good)]
 
 		new_goods, keys = [], set()
 		for good in goods:
@@ -1553,6 +1553,13 @@ def get_made_qty(goods):
 
 def is_mapped(material):
 	return bool(material.fg_serial_no or material.fg_batch_no)
+
+
+def is_mapped_to(material, good):
+	"""Whether the material is mapped to the good: by its serial no, or by its batch no when it has none."""
+	if material.fg_serial_no:
+		return material.fg_serial_no == good.serial_no
+	return not good.serial_no and material.fg_batch_no == good.batch_no
 
 
 def get_consumption_run_starts(consumed_on, made_on):
