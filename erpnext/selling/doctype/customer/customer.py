@@ -31,6 +31,7 @@ from frappe.utils import (
 from frappe.utils.user import get_users_with_role
 
 from erpnext import get_company_currency, get_default_company
+from erpnext.accounts.doctype.loyalty_program.loyalty_program import is_loyalty_program_enabled
 from erpnext.accounts.party import (
 	get_dashboard_info,
 	validate_party_accounts,
@@ -576,7 +577,7 @@ class Customer(TransactionBase):
 			self.db_set("customer_name", newdn)
 
 	def set_loyalty_program(self):
-		if self.loyalty_program:
+		if self.loyalty_program or not is_loyalty_program_enabled():
 			return
 
 		# the customer has no company, so offer only the programs of the user's company

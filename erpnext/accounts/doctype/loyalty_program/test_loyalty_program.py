@@ -412,6 +412,23 @@ class TestLoyaltyProgram(ERPNextTestSuite):
 		self.assertFalse(si.loyalty_program)
 		self.assertFalse(frappe.db.get_value("Customer", customer.name, "loyalty_program"))
 
+	@patch("erpnext.selling.doctype.customer.customer.get_default_company", return_value="_Test Company")
+	def test_customer_is_not_enrolled_on_save_when_program_is_disabled(self, _):
+		frappe.db.set_value("Loyalty Program", {"company": "_Test Company"}, "auto_opt_in", 0)
+		make_loyalty_program(loyalty_program_name="_Test Disabled Auto Opt In", auto_opt_in=1).insert()
+
+		with change_settings("Accounts Settings", enable_loyalty_point_program=0):
+			customer = frappe.get_doc(
+				{
+					"doctype": "Customer",
+					"customer_name": "_Test Loyalty Disabled Save Customer",
+					"customer_group": "_Test Customer Group",
+					"territory": "_Test Territory",
+				}
+			).insert()
+
+		self.assertFalse(customer.loyalty_program)
+
 	def test_invoice_of_other_company_earns_no_points(self):
 		program = make_loyalty_program(
 			loyalty_program_name="_Test Other Company Rewards",
