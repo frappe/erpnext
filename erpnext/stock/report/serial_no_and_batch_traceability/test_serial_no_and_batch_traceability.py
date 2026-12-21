@@ -2086,6 +2086,8 @@ class TestSerialNoAndBatchTraceability(ERPNextTestSuite):
 		self.assertEqual([(row["indent"], row["reference_name"]) for row in rows], [(0, disassembly.name)])
 
 	def test_trace_shows_the_customer_of_a_subcontracting_inward_order(self):
+		from frappe.core.doctype.user_permission.test_user_permission import create_user
+
 		sales_order, inward_order = create_so_scio()
 		receipt = frappe.new_doc("Stock Entry").update(inward_order.make_rm_stock_entry_inward())
 		receipt.submit()
@@ -2101,3 +2103,11 @@ class TestSerialNoAndBatchTraceability(ERPNextTestSuite):
 				[(row["reference_name"], row.get("customer")) for row in rows],
 				[(entry.name, sales_order.customer)],
 			)
+
+		# a user who cannot read the inward order does not see its customer
+		user = create_user("traceability_manufacturing_user@example.com", "Manufacturing User")
+		with self.set_user(user.name):
+			rows = self.get_traced_rows("RM with Batch", batch, "Backward")
+		self.assertEqual(
+			[(row["reference_name"], row.get("customer")) for row in rows], [(receipt.name, None)]
+		)
