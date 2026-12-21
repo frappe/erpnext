@@ -1432,3 +1432,45 @@ class TestSerialNoAndBatchTraceability(ERPNextTestSuite):
 		self.assertEqual(
 			[(row["batch_no"], row["qty"]) for row in rows if row["indent"] == 0], [(fg_batch.name, 10)]
 		)
+
+	@ERPNextTestSuite.change_settings("Buying Settings", TRANSFERRED_BACKFLUSH)
+	def test_forward_trace_counts_the_rejected_qty_of_an_untracked_finished_good(self):
+		raw = self.make_batch_item("TRUR")
+		finished_good = make_item(properties={"is_stock_item": 1, "is_sub_contracted_item": 1}).name
+		make_bom(item=finished_good, raw_materials=[raw])
+		receipt = self.make_receipt(finished_good, raw)
+		row = receipt.items[0]
+		row.qty, row.rejected_qty, row.rejected_warehouse = 8, 2, "_Test Rejected Warehouse - _TC"
+		receipt.submit()
+		raw_batch = get_batch_from_bundle(receipt.supplied_items[0].serial_and_batch_bundle)
+
+		rows = self.get_traced_rows(raw, raw_batch, "Forward")
+		self.assertEqual([row["qty"] for row in rows if row["item_code"] == finished_good], [10])
+
+	def test_backward_trace_skips_a_source_entry_of_another_company(self):
+		from frappe.core.doctype.user_permission.test_user_permission import create_user
+		from frappe.permissions import add_user_permission
+
+		raw, finished_good = self.make_batch_item("TROR"), self.make_batch_item("TROF")
+		other = make_stock_entry(
+			item_code=raw, company="_Test Company 1", to_warehouse="Stores - _TC1", qty=1, basic_rate=100
+		)
+		raw_batch = self.get_batch(other, 0)
+		receipt = make_stock_entry(
+			item_code=raw,
+			to_warehouse="Stores - _TC",
+			qty=4,
+			basic_rate=100,
+			batch_no=raw_batch,
+			use_serial_batch_fields=1,
+		)
+		repack = self.make_batch_repack((raw, raw_batch, 4), (finished_good, None, 2), 2)
+		user = create_user("traceability_company_user@example.com", "Stock User")
+		add_user_permission("Company", "_Test Company", user.name)
+
+		with self.set_user(user.name):
+			rows = self.get_traced_rows(finished_good, self.get_batch(repack, 1), "Backward")
+
+		references = {row.get("reference_name") for row in rows}
+		self.assertIn(receipt.name, references)
+		self.assertNotIn(other.name, references)
