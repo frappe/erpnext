@@ -536,6 +536,31 @@ class TestPutawayRule(ERPNextTestSuite):
 
 		self.assertRaises(frappe.ValidationError, stock_entry.submit)
 
+	def test_split_is_refused_when_its_rounded_rows_add_up_to_less(self):
+		item_code = make_item(
+			properties={
+				"is_stock_item": 1,
+				"stock_uom": "Kg",
+				"uoms": [{"uom": "_Test UOM 1", "conversion_factor": 1.2356}],
+			}
+		).name
+		create_putaway_rule(item_code=item_code, warehouse=self.warehouse_1, capacity=1.2349)
+		create_putaway_rule(item_code=item_code, warehouse=self.warehouse_2, capacity=10, priority=2)
+
+		# 1.2356 Kg is 1.24 on the row, but the Rack 1 row rounds to 1.23 and the rest to zero
+		stock_entry = make_stock_entry(
+			item_code=item_code,
+			qty=1,
+			conversion_factor=1.2356,
+			target="_Test Warehouse - _TC",
+			purpose="Material Receipt",
+			apply_putaway_rule=1,
+			do_not_save=1,
+		)
+		stock_entry.items[0].uom = "_Test UOM 1"
+
+		self.assertRaisesRegex(frappe.ValidationError, "After rounding", stock_entry.submit)
+
 	def test_rejected_qty_is_kept_when_the_accepted_qty_rounds_to_zero(self):
 		from erpnext.stock.doctype.putaway_rule.putaway_rule import apply_putaway_rule
 
