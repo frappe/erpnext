@@ -7,7 +7,9 @@ import frappe
 from frappe import _
 from frappe.model.document import Document
 from frappe.query_builder.functions import Sum
-from frappe.utils import flt, today
+from frappe.utils import cint, flt, fmt_money, get_link_to_form, getdate, today
+
+from erpnext.accounts.doctype.loyalty_point_entry.loyalty_point_entry import get_open_lots
 
 
 class LoyaltyProgram(Document):
@@ -25,7 +27,7 @@ class LoyaltyProgram(Document):
 
 		auto_opt_in: DF.Check
 		collection_rules: DF.Table[LoyaltyProgramCollection]
-		company: DF.Link | None
+		company: DF.Link
 		conversion_factor: DF.Float
 		cost_center: DF.Link | None
 		customer_group: DF.Link | None
@@ -39,7 +41,57 @@ class LoyaltyProgram(Document):
 	# end: auto-generated types
 
 	def validate(self):
+		self.validate_dates()
+		self.validate_program_type()
+		self.validate_factors()
 		self.validate_lowest_tier()
+
+	def on_update(self):
+		self.update_customer_tiers()
+
+	def update_customer_tiers(self):
+		if not self.collection_rules:
+			return
+
+		customers = frappe.get_all(
+			"Customer", filters={"loyalty_program": self.name}, fields=["name", "loyalty_program_tier"]
+		)
+		if not customers:
+			return
+
+		total_spent = get_total_spent_by_customer(self.name, self.company)
+		outdated = {}
+		for customer in customers:
+			tier = get_tier(self.collection_rules, flt(total_spent.get(customer.name))).tier_name
+			if customer.loyalty_program_tier != tier:
+				outdated.setdefault(tier, []).append(customer.name)
+
+		for tier, names in outdated.items():
+			frappe.db.set_value("Customer", {"name": ["in", names]}, "loyalty_program_tier", tier)
+
+	def validate_dates(self):
+		if self.to_date and getdate(self.to_date) < getdate(self.from_date):
+			frappe.throw(_("To Date cannot be before From Date."))
+
+		if self.expiry_duration and self.expiry_duration < 0:
+			frappe.throw(_("Expiry Duration cannot be negative. Set it to 0 for points that never expire."))
+
+	def validate_program_type(self):
+		if self.loyalty_program_type == "Single Tier Program" and len(self.collection_rules) > 1:
+			frappe.throw(_("Please select the Multiple Tier Program type for more than one collection rule."))
+
+	def validate_factors(self):
+		# 0 is allowed: points that only count towards a tier have no money value
+		if flt(self.conversion_factor) < 0:
+			frappe.throw(_("Conversion Factor cannot be negative."))
+
+		for rule in self.collection_rules:
+			if flt(rule.collection_factor) <= 0:
+				frappe.throw(
+					_("Row #{0}: Collection Factor for tier {1} must be greater than 0.").format(
+						rule.idx, frappe.bold(rule.tier_name)
+					)
+				)
 
 	def validate_lowest_tier(self):
 		tiers = sorted(self.collection_rules, key=lambda x: flt(x.min_spent))
@@ -49,6 +101,10 @@ class LoyaltyProgram(Document):
 					"The lowest tier must have a minimum spent amount of 0. Customers need to be part of a tier as soon as they are enrolled in the program."
 				)
 			)
+
+
+def is_loyalty_program_enabled() -> bool:
+	return bool(cint(frappe.db.get_single_value("Accounts Settings", "enable_loyalty_point_program")))
 
 
 def get_loyalty_details(
@@ -69,6 +125,7 @@ def get_loyalty_details(
 			(LoyaltyPointEntry.customer == customer)
 			& (LoyaltyPointEntry.loyalty_program == loyalty_program)
 			& (LoyaltyPointEntry.posting_date <= expiry_date)
+			& (LoyaltyPointEntry.is_cancelled == 0)
 		)
 		.groupby(LoyaltyPointEntry.customer)
 	)
@@ -106,18 +163,35 @@ def get_loyalty_program_details_with_points(
 	)
 	lp_details.update(loyalty_details)
 
-	tier_spent_level = sorted(
-		[d.as_dict() for d in loyalty_program.collection_rules],
-		key=lambda rule: rule.min_spent,
-	)
-	for i, d in enumerate(tier_spent_level):
-		if i == 0 or (lp_details.total_spent + current_transaction_amount) >= d.min_spent:
-			lp_details.tier_name = d.tier_name
-			lp_details.collection_factor = d.collection_factor
-		else:
-			break
+	if loyalty_program.collection_rules:
+		total_spent = flt(lp_details.total_spent) + current_transaction_amount
+		rule = get_tier(loyalty_program.collection_rules, total_spent)
+		lp_details.tier_name = rule.tier_name
+		lp_details.collection_factor = rule.collection_factor
 
 	return lp_details
+
+
+def get_tier(collection_rules: list, total_spent: float):
+	rules = sorted(collection_rules, key=lambda rule: rule.min_spent)
+	# the lowest tier holds every customer, also one with a negative spend after returns
+	return next((rule for rule in reversed(rules[1:]) if total_spent >= rule.min_spent), rules[0])
+
+
+def get_total_spent_by_customer(loyalty_program: str, company: str) -> dict:
+	entry = frappe.qb.DocType("Loyalty Point Entry")
+	return dict(
+		frappe.qb.from_(entry)
+		.select(entry.customer, Sum(entry.purchase_amount))
+		.where(
+			(entry.loyalty_program == loyalty_program)
+			& (entry.company == company)
+			& (entry.posting_date <= today())
+			& (entry.is_cancelled == 0)
+		)
+		.groupby(entry.customer)
+		.run()
+	)
 
 
 @frappe.whitelist()
@@ -189,15 +263,21 @@ def validate_desk_access(customer: str | None) -> None:
 		frappe.has_permission("Customer", doc=customer, throw=True)
 
 
-def validate_loyalty_points(ref_doc, points_to_redeem):
-	posting_date = None
+def validate_loyalty_points(ref_doc, points_to_redeem, ignore_permissions=False):
+	if points_to_redeem and not is_loyalty_program_enabled():
+		frappe.throw(
+			_(
+				"Loyalty Points cannot be redeemed because the Loyalty Point Program is disabled in {0}."
+			).format(get_link_to_form("Accounts Settings", "Accounts Settings"))
+		)
 
-	if ref_doc.doctype == "Sales Invoice":
-		posting_date = ref_doc.posting_date
-	else:
-		posting_date = today()
+	# a Sales Order has no posting date
+	posting_date = ref_doc.get("posting_date") or today()
 
 	loyalty_program = get_loyalty_program(ref_doc)
+
+	if points_to_redeem and not loyalty_program:
+		frappe.throw(_("Customer {0} is not enrolled in a Loyalty Program").format(ref_doc.customer))
 
 	if (
 		loyalty_program
@@ -209,30 +289,42 @@ def validate_loyalty_points(ref_doc, points_to_redeem):
 		if points_to_redeem < 0:
 			frappe.throw(_("Loyalty Points to redeem must be greater than 0."))
 
-		loyalty_program_details = get_loyalty_program_details_with_points(
-			ref_doc.customer, loyalty_program, posting_date, ref_doc.company
-		)
+		# a portal user has no read access on Customer; the caller has checked that the order is theirs
+		if not ignore_permissions:
+			frappe.has_permission("Customer", doc=ref_doc.customer, throw=True)
 
-		if points_to_redeem > loyalty_program_details.loyalty_points:
+		program = frappe.get_cached_doc("Loyalty Program", loyalty_program)
+		available_points = get_redeemable_points(
+			ref_doc.customer, loyalty_program, ref_doc.company, posting_date
+		)
+		if points_to_redeem > available_points:
 			frappe.throw(_("You don't have enough Loyalty Points to redeem"))
+
+		# a Payment Request checks the other orders of a Sales Order itself
+		if ref_doc.doctype != "Sales Order":
+			own_orders = {row.sales_order for row in ref_doc.get("items") if row.get("sales_order")}
+			validate_points_not_held_by_orders(ref_doc, points_to_redeem, available_points, own_orders)
 
 		loyalty_amount = get_loyalty_amount(loyalty_program, points_to_redeem)
 
-		total_amount = ref_doc.grand_total if ref_doc.is_rounded_total_disabled() else ref_doc.rounded_total
-		if loyalty_amount > total_amount:
-			frappe.throw(_("You can't redeem Loyalty Points having more value than the Total Amount."))
+		payable_amount = get_amount_payable_by_points(ref_doc)
+		if loyalty_amount > payable_amount:
+			frappe.throw(
+				_("You can't redeem Loyalty Points worth more than {0}, the amount left to pay.").format(
+					fmt_money(payable_amount, currency=ref_doc.get("currency"))
+				)
+			)
 
 		ref_doc.loyalty_amount = loyalty_amount
-		if not ref_doc.loyalty_points and ref_doc.loyalty_points != points_to_redeem:
-			ref_doc.loyalty_points = points_to_redeem
+		ref_doc.loyalty_points = points_to_redeem
 
 		if ref_doc.doctype == "Sales Invoice":
 			ref_doc.loyalty_program = loyalty_program
 			if not ref_doc.loyalty_redemption_account:
-				ref_doc.loyalty_redemption_account = loyalty_program_details.expense_account
+				ref_doc.loyalty_redemption_account = program.expense_account
 
 			if not ref_doc.loyalty_redemption_cost_center:
-				ref_doc.loyalty_redemption_cost_center = loyalty_program_details.cost_center
+				ref_doc.loyalty_redemption_cost_center = program.cost_center
 
 		elif ref_doc.doctype == "Sales Order":
 			return loyalty_amount
@@ -244,6 +336,49 @@ def get_loyalty_program(ref_doc):
 	)
 
 
+def get_amount_payable_by_points(doc) -> float:
+	# rounded_total is 0 when rounding is off; an advance or a write-off already settles part of the total
+	total = flt(doc.get("rounded_total")) or flt(doc.get("grand_total"))
+	return total - flt(doc.get("total_advance")) - flt(doc.get("write_off_amount"))
+
+
 def get_loyalty_amount(loyalty_program, points_to_redeem):
 	conversion_factor = frappe.get_cached_value("Loyalty Program", loyalty_program, "conversion_factor")
 	return flt(points_to_redeem * conversion_factor)
+
+
+def get_redeemable_points(customer, loyalty_program, company, date) -> float:
+	"""Locks the open lots until the transaction ends."""
+	balance = get_loyalty_details(customer, loyalty_program, date, company)
+	lots = get_open_lots(customer, loyalty_program, company, date)
+	# the balance of a past date can hold points that a later invoice has already spent
+	return min(flt(balance.get("loyalty_points")), sum(lot.available_points for lot in lots))
+
+
+def validate_points_not_held_by_orders(ref_doc, points_to_redeem, available_points, own_orders):
+	so = frappe.qb.DocType("Sales Order")
+	query = (
+		frappe.qb.from_(so)
+		.select(so.loyalty_points)
+		.where(
+			(so.customer == ref_doc.customer)
+			& (so.company == ref_doc.company)
+			& (so.order_type == "Shopping Cart")
+			& (so.docstatus == 1)
+			& (so.per_billed == 0)
+			& (so.status != "Closed")
+			& (so.loyalty_points > 0)
+		)
+		.for_update()
+	)
+	if own_orders:
+		query = query.where(so.name.notin(list(own_orders)))
+
+	held_points = sum(cint(row[0]) for row in query.run())
+	free_points = cint(max(available_points - held_points, 0))
+	if points_to_redeem > free_points:
+		frappe.throw(
+			_(
+				"Only {0} Loyalty Points of Customer {1} can be redeemed. Open Shopping Cart orders hold {2} points."
+			).format(free_points, ref_doc.customer, held_points)
+		)
