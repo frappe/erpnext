@@ -721,7 +721,6 @@ class ReportData:
 			return []
 
 		goods = self.get_work_order_finished_goods(work_order)
-		makes_other_goods = len({good.serial_no or good.batch_no for good in goods}) > 1
 		made = get_made_qty(goods)
 		operations = self.get_job_card_operations({row.job_card for row in materials if row.job_card})
 		starts = get_consumption_run_starts({row.entry_datetime for row in materials}, made)
@@ -729,6 +728,10 @@ class ReportData:
 			since: sum(qty for made_on, qty in made.items() if made_on >= since)
 			for since in set(starts.values())
 		}
+		makes_other_goods = {}
+		for since in produced:
+			values = {good.serial_no or good.batch_no for good in goods if good.posting_datetime >= since}
+			makes_other_goods[since] = len(values) > 1
 
 		# Count an entry once per operation and required item, even if it used several batches or alternatives.
 		covered = defaultdict(dict)
@@ -747,7 +750,7 @@ class ReportData:
 			run_qty = produced[starts[material.entry_datetime]]
 			# entries of several stages can cover the same goods, so no more than are still to be made
 			material.fg_completed_qty = max(min(covered_qty[material.run], run_qty + still_to_make), run_qty)
-			material.is_estimated = makes_other_goods
+			material.is_estimated = makes_other_goods[starts[material.entry_datetime]]
 
 		return materials
 
