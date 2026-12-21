@@ -181,9 +181,16 @@ def _apply_putaway_rule(
 	sync = bool(sync and frappe.parse_json(sync))
 
 	items_not_accomodated, updated_table = [], []
-	qty_precision = frappe.get_precision(
-		"Stock Entry Detail" if doctype == "Stock Entry" else "Purchase Receipt Item", "qty"
+	row_doctype = "Stock Entry Detail" if doctype == "Stock Entry" else "Purchase Receipt Item"
+	qty_precision = frappe.get_precision(row_doctype, "qty")
+	stock_qty_precision = frappe.get_precision(
+		row_doctype, "transfer_qty" if doctype == "Stock Entry" else "stock_qty"
 	)
+
+	def is_pending(qty, stock_qty):
+		# A float residue such as 0.8 - 0.7 - 0.1 is zero in both UOMs; real qty shows in at least one
+		return flt(qty, qty_precision) > 0 or flt(stock_qty, stock_qty_precision) > 0
+
 	item_wise_rules = get_putaway_rules(
 		{item.get("item_code") for item in items if item.get("item_code") and flt(item.get("qty"))}, company
 	)
@@ -233,7 +240,7 @@ def _apply_putaway_rule(
 
 		keep_rejected = True
 		for rule in rules:
-			if flt(pending_qty, qty_precision) > 0 and rule.free_space:
+			if is_pending(pending_qty, pending_stock_qty) and rule.free_space:
 				stock_qty_to_allocate = (
 					flt(rule.free_space) if pending_stock_qty >= flt(rule.free_space) else pending_stock_qty
 				)
@@ -261,13 +268,12 @@ def _apply_putaway_rule(
 				pending_qty -= qty_to_allocate
 				rule["free_space"] -= stock_qty_to_allocate
 
-				# Compare in the row's own UOM, so a float residue such as 0.8 - 0.7 - 0.1 is not unassigned qty
-				if flt(pending_qty, qty_precision) <= 0:
+				if not is_pending(pending_qty, pending_stock_qty):
 					break
 
 		# if pending qty after applying all rules, add row without warehouse
-		if flt(pending_qty, qty_precision) > 0:
-			items_not_accomodated.append([item.item_code, flt(pending_qty, qty_precision)])
+		if is_pending(pending_qty, pending_stock_qty):
+			items_not_accomodated.append([item.item_code, pending_qty])
 
 	if items_not_accomodated:
 		# On submit the saved qty must not shrink, as the user never sees the rows change
