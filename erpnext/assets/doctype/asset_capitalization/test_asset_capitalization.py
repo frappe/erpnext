@@ -483,6 +483,27 @@ class TestAssetCapitalization(ERPNextTestSuite):
 			[(component_cwip, 0, 10000), ("_Test Fixed Asset - _TC", 10000, 0)],
 		)
 
+	def test_composite_asset_credits_the_cwip_its_component_was_bought_into(self):
+		from erpnext.accounts.doctype.account.test_account import create_account
+
+		composite, component, component_cwip, _fixed_asset = self.make_composite_with_component()
+		# Allowed once the category's only asset is capitalized
+		category = frappe.get_doc("Asset Category", component.asset_category)
+		category.accounts[0].capital_work_in_progress_account = create_account(
+			account_name="_Test Component CWIP New",
+			parent_account=frappe.db.get_value("Account", component_cwip, "parent_account"),
+			account_type="Capital Work in Progress",
+			company="_Test Company",
+		)
+		category.save()
+
+		composite.submit()
+
+		self.assertEqual(
+			self.get_asset_gle(composite.name),
+			[(component_cwip, 0, 10000), ("_Test Fixed Asset - _TC", 10000, 0)],
+		)
+
 	def test_daily_cwip_job_leaves_composite_components(self):
 		from erpnext.assets.doctype.asset.asset import make_post_gl_entry
 
