@@ -69,7 +69,23 @@ queue_rules:
     batch_size: 5
     batch_max_wait_time: 10 min
     merge_method: merge
-    queue_conditions: *pr_checks
+    queue_conditions:
+      - and: *pr_checks
+      - label!=squash
+    merge_conditions: *suite_checks
+
+  - name: squash
+    batch_size: 5
+    batch_max_wait_time: 10 min
+    merge_method: squash
+    commit_message_format:
+      title: pr-title
+      body: empty
+      trailers:
+        - co-authored-by
+    queue_conditions:
+      - and: *pr_checks
+      - label=squash
     merge_conditions: *suite_checks
 
 merge_queue:
