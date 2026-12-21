@@ -67,6 +67,18 @@ class Timesheet(Document):
 		user: DF.Link | None
 	# end: auto-generated types
 
+	def before_insert(self) -> None:
+		# Frappe skips permlevel checks on child rows of a new document
+		if self.flags.ignore_permissions or frappe.session.user == "Administrator":
+			return
+
+		allowed_permlevels = self.get_permlevel_access("write")
+		default_time_log = frappe.new_doc("Timesheet Detail")
+		for df in frappe.get_meta("Timesheet Detail").get_high_permlevel_fields():
+			if df.permlevel not in allowed_permlevels:
+				for time_log in self.time_logs:
+					time_log.set(df.fieldname, default_time_log.get(df.fieldname))
+
 	def validate(self):
 		self.set_status()
 		self.set_user()
