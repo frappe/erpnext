@@ -861,6 +861,7 @@ def make_purchase_order(
 						"pricing_rules",
 						"margin_type",
 						"margin_rate_or_amount",
+						"product_bundle",
 					],
 					"postprocess": update_item,
 					"condition": lambda doc, s=supplier: not doc.closed and filter_items(doc, s),
