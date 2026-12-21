@@ -1397,6 +1397,73 @@ class TestStockReservationEntry(ERPNextTestSuite):
 		dn.cancel()
 		self.assertEqual(self.get_reservations(so, "delivered_qty"), [0] * 3)
 
+	@ERPNextTestSuite.change_settings(
+		"Stock Settings",
+		{
+			"allow_negative_stock": 0,
+			"enable_stock_reservation": 1,
+			"allow_partial_reservation": 1,
+			"auto_reserve_serial_and_batch": 1,
+			"pick_serial_and_batch_based_on": "FIFO",
+			"use_serial_batch_fields": 0,
+		},
+	)
+	def test_cancel_of_a_delivery_short_of_reservations_by_rounding_gives_back_all(self) -> None:
+		from erpnext.stock.doctype.serial_and_batch_bundle.test_serial_and_batch_bundle import (
+			make_serial_batch_bundle,
+		)
+
+		item = make_item(
+			properties={
+				"stock_uom": "Kg",
+				"has_batch_no": 1,
+				"create_new_batch": 1,
+				"batch_number_series": "TSRC-.#####",
+			}
+		).name
+		for _i in range(2):
+			make_stock_entry(item_code=item, target=self.warehouse, qty=0.34, basic_rate=100)
+
+		so = make_sales_order(item_code=item, warehouse=self.warehouse, qty=1)
+		for qty in (0.336, 0.336):
+			so.create_stock_reservation_entries(
+				items_details=[
+					{
+						"sales_order_item": so.items[0].name,
+						"item_code": item,
+						"warehouse": self.warehouse,
+						"qty_to_reserve": qty,
+					}
+				],
+				notify=False,
+			)
+
+		# one batch each, delivered at precision: 0.33 + 0.33
+		batches = frappe.get_all(
+			"Serial and Batch Entry",
+			{"parent": ["in", self.get_reservations(so, "name")]},
+			pluck="batch_no",
+			order_by="creation",
+		)
+		dn = make_delivery_note(so.name)
+		dn.items[0].qty = 0.66
+		dn.items[0].serial_and_batch_bundle = make_serial_batch_bundle(
+			{
+				"item_code": item,
+				"warehouse": self.warehouse,
+				"voucher_type": "Delivery Note",
+				"qty": 0.66,
+				"batches": frappe._dict({batch: 0.33 for batch in batches}),
+				"type_of_transaction": "Outward",
+				"do_not_submit": True,
+			}
+		).name
+		dn.submit()
+		self.assertEqual(self.get_reservations(so, "status"), ["Delivered"] * 2)
+
+		dn.cancel()
+		self.assertEqual(self.get_reservations(so, "delivered_qty"), [0] * 2)
+
 	def test_round_to_ledger_qty_drops_an_entry_left_at_zero(self) -> None:
 		entries = [frappe._dict(qty=qty) for qty in (0.006, 0.006, 0.988)]
 		self.assertEqual([entry.qty for entry in round_to_ledger_qty(entries)], [0.01, 0.99])
