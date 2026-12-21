@@ -1464,6 +1464,57 @@ class TestStockReservationEntry(ERPNextTestSuite):
 		dn.cancel()
 		self.assertEqual(self.get_reservations(so, "delivered_qty"), [0] * 3)
 
+	@ERPNextTestSuite.change_settings(
+		"Stock Settings",
+		{
+			"allow_negative_stock": 0,
+			"enable_stock_reservation": 1,
+			"allow_partial_reservation": 1,
+			"auto_reserve_serial_and_batch": 1,
+			"pick_serial_and_batch_based_on": "FIFO",
+			"use_serial_batch_fields": 0,
+		},
+	)
+	def test_cancel_keeps_a_reservation_another_delivery_closed_by_rounding(self) -> None:
+		item = make_item(
+			properties={
+				"stock_uom": "Kg",
+				"has_batch_no": 1,
+				"create_new_batch": 1,
+				"batch_number_series": "TSRH-.#####",
+			}
+		).name
+		make_stock_entry(item_code=item, target=self.warehouse, qty=1, basic_rate=100)
+
+		so = make_sales_order(item_code=item, warehouse=self.warehouse, qty=1)
+		for _i in range(2):
+			so.create_stock_reservation_entries(
+				items_details=[
+					{
+						"sales_order_item": so.items[0].name,
+						"item_code": item,
+						"warehouse": self.warehouse,
+						"qty_to_reserve": 0.336,
+					}
+				],
+				notify=False,
+			)
+
+		# both reservations are on the one batch, each delivered at precision
+		batch_no = frappe.get_value(
+			"Serial and Batch Entry", {"parent": self.get_reservations(so, "name")[0]}, "batch_no"
+		)
+		deliveries = []
+		for _i in range(2):
+			dn = make_delivery_note(so.name)
+			dn.items[0].update({"qty": 0.33, "use_serial_batch_fields": 1, "batch_no": batch_no})
+			dn.items[0].serial_and_batch_bundle = None
+			dn.submit()
+			deliveries.append(dn)
+
+		deliveries[1].cancel()
+		self.assertEqual(sorted(self.get_reservations(so, "delivered_qty")), [0, 0.336])
+
 	def test_round_to_ledger_qty_drops_an_entry_left_at_zero(self) -> None:
 		entries = [frappe._dict(qty=qty) for qty in (0.006, 0.006, 0.988)]
 		self.assertEqual([entry.qty for entry in round_to_ledger_qty(entries)], [0.01, 0.99])
