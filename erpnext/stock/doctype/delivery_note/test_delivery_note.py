@@ -50,7 +50,7 @@ from erpnext.stock.doctype.stock_reconciliation.test_stock_reconciliation import
 from erpnext.stock.doctype.warehouse.test_warehouse import get_warehouse
 from erpnext.stock.serial_batch_bundle import get_batches_from_bundle
 from erpnext.stock.stock_ledger import get_previous_sle
-from erpnext.stock.tests.test_utils import get_ledger_entries, get_ledger_value
+from erpnext.stock.tests.test_utils import get_ledger_entries, get_ledger_entry, get_ledger_value
 from erpnext.tests.utils import ERPNextTestSuite
 
 
@@ -1203,18 +1203,16 @@ class TestDeliveryNote(ERPNextTestSuite):
 		bundle.reload()
 		self.assertEqual(flt(bundle.avg_rate), 35)
 
-		incoming_rate, stock_value_difference = frappe.db.get_value(
-			"Stock Ledger Entry",
+		entry = get_ledger_entry(
 			{
 				"voucher_type": "Delivery Note",
 				"voucher_no": return_dn.name,
 				"item_code": packed_item,
 				"is_cancelled": 0,
-			},
-			["incoming_rate", "stock_value_difference"],
+			}
 		)
-		self.assertEqual(flt(incoming_rate), 35)
-		self.assertEqual(flt(stock_value_difference), 1400)
+		self.assertEqual(flt(entry.incoming_rate), 35)
+		self.assertEqual(flt(entry.stock_value_difference), 1400)
 
 	def test_bin_details_of_packed_item(self):
 		from erpnext.selling.doctype.product_bundle.test_product_bundle import make_product_bundle
