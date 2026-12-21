@@ -646,13 +646,8 @@ def make_gl_entries(
 	if gl_entries:
 		try:
 			make_gl_entries(gl_entries, cancel=(doc.docstatus == 2), merge_entries=True)
-<<<<<<< HEAD
 			frappe.db.commit()
-=======
-			if not frappe.in_test:
-				frappe.db.commit()
 			return True
->>>>>>> cc5cb40 (fix(accounts): stop deferred booking only for the row that failed)
 		except Exception as e:
 			if frappe.flags.in_test:
 				doc.log_error(f"Error while processing deferred accounting for Invoice {doc.name}")
@@ -735,13 +730,8 @@ def book_revenue_via_journal_entry(
 		if submit:
 			journal_entry.submit()
 
-<<<<<<< HEAD
 		frappe.db.commit()
-=======
-		if not frappe.in_test:
-			frappe.db.commit()
 		return True
->>>>>>> cc5cb40 (fix(accounts): stop deferred booking only for the row that failed)
 	except Exception:
 		frappe.db.rollback()
 		doc.log_error(f"Error while processing deferred accounting for Invoice {doc.name}")
