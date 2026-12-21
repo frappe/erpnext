@@ -1182,28 +1182,43 @@ class Asset(AccountsController):
 			self.db_set("booked_fixed_asset", 1)
 
 	def get_cwip_credits(self, cwip_account):
-		"""Credit each capitalized component's value to the CWIP account its purchase was booked to."""
+		"""Credit this asset's share of each capitalized component to the account holding its value."""
 		precision = self.precision("purchase_amount")
 		credits = {}
-		capitalizations = []
-		if self.asset_type == "Composite Asset":
-			capitalizations = frappe.get_all(
-				"Asset Capitalization", filters={"target_asset": self.name, "docstatus": 1}, pluck="name"
-			)
+		capitalizations = self.get_capitalizations_with_split_source()
+		capitalized_value = sum(flt(d.total_value) for d in capitalizations)
 
-		if capitalizations:
+		if capitalized_value:
+			# A split asset carries only part of the capitalized value
+			share = min(flt(self.purchase_amount) / capitalized_value, 1)
 			components = frappe.get_all(
 				"Asset Capitalization Asset Item",
-				filters={"parenttype": "Asset Capitalization", "parent": ["in", capitalizations]},
+				filters={
+					"parenttype": "Asset Capitalization",
+					"parent": ["in", [d.name for d in capitalizations]],
+				},
 				fields=["asset", "asset_value"],
 			)
 			for row in components:
 				component = frappe.get_doc("Asset", row.asset)
-				if component.asset_type != "Composite Component" or not component.validate_make_gl_entry():
+				if component.asset_type != "Composite Component":
 					continue
 
-				account = component.get_cwip_account()
-				credits[account] = flt(credits.get(account, 0) + flt(row.asset_value), precision)
+				# A component booked out of CWIP earlier holds its value in its fixed asset account
+				if component.booked_fixed_asset:
+					account = component.get_fixed_asset_account()
+				elif component.validate_make_gl_entry():
+					account = component.get_cwip_account()
+				else:
+					continue
+
+				credits[account] = flt(credits.get(account, 0) + flt(row.asset_value) * share, precision)
+
+		# Rounding each share can overshoot the debit by a paisa
+		excess = flt(sum(credits.values()) - flt(self.purchase_amount), precision)
+		if excess > 0:
+			largest = max(credits, key=credits.get)
+			credits[largest] = flt(credits[largest] - excess, precision)
 
 		own_amount = flt(flt(self.purchase_amount) - sum(credits.values()), precision)
 		if own_amount > 0:
@@ -1211,19 +1226,32 @@ class Asset(AccountsController):
 
 		return credits
 
+	def get_capitalizations_with_split_source(self):
+		if self.asset_type != "Composite Asset":
+			return []
+
+		targets, split_from = [self.name], self.split_from
+		while split_from and split_from not in targets:
+			targets.append(split_from)
+			split_from = frappe.db.get_value("Asset", split_from, "split_from")
+
+		return frappe.get_all(
+			"Asset Capitalization",
+			filters={"target_asset": ["in", targets], "docstatus": 1},
+			fields=["name", "total_value", "target_fixed_asset_account"],
+		)
+
 	def check_asset_capitalization_gl_entries(self):
 		if self.asset_type == "Composite Asset":
-			result = frappe.db.get_value(
-				"Asset Capitalization",
-				{"target_asset": self.name, "docstatus": 1},
-				["name", "target_fixed_asset_account"],
-			)
+			# A split asset is booked from the capitalization of the asset it was split from
+			capitalizations = self.get_capitalizations_with_split_source()
 
-			if result:
-				asset_capitalization, target_fixed_asset_account = result
+			if capitalizations:
 				# Check GL entries for the retrieved Asset Capitalization and target fixed asset account
 				return has_gl_entries(
-					"Asset Capitalization", asset_capitalization, target_fixed_asset_account
+					"Asset Capitalization",
+					capitalizations[0].name,
+					capitalizations[0].target_fixed_asset_account,
 				)
 			# return if there are no submitted capitalization for given asset
 			return True
@@ -1370,11 +1398,13 @@ def make_post_gl_entry():
 					"available_for_use_date": ("<=", nowdate()),
 					"docstatus": 1,
 				},
-				pluck="name",
+				fields=["name", "asset_type"],
 			)
 
 			for asset in assets:
-				post_cwip_gl_entry(asset)
+				# The composite asset clears the CWIP of its components when it is booked
+				if asset.asset_type != "Composite Component":
+					post_cwip_gl_entry(asset.name)
 
 
 def post_cwip_gl_entry(asset_name: str) -> None:
