@@ -24,17 +24,9 @@ from erpnext.manufacturing.doctype.blanket_order.blanket_order import (
 	clear_unticked_blanket_orders,
 	validate_against_blanket_order,
 )
-<<<<<<< HEAD
-<<<<<<< HEAD
 from erpnext.setup.doctype.item_group.item_group import get_item_group_defaults
 from erpnext.stock.doctype.item.item import get_item_defaults, get_last_purchase_details
 from erpnext.stock.get_item_details import get_default_bom
-=======
-from erpnext.manufacturing.doctype.job_card.mapper import validate_reopen_of_purchase_order_rows
-=======
->>>>>>> 1f42838 (fix(manufacturing): drop the reopen checks for job card purchase orders)
-from erpnext.stock.doctype.item.item import get_last_purchase_details
->>>>>>> 08e815c (fix(manufacturing): refuse reopening orders that would over order a job card)
 from erpnext.stock.stock_balance import get_ordered_qty, update_bin_qty
 from erpnext.stock.utils import get_bin
 from erpnext.subcontracting.doctype.subcontracting_bom.subcontracting_bom import (

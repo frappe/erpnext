@@ -6156,7 +6156,7 @@ class TestWorkOrder(ERPNextTestSuite):
 		self.assertEqual(frappe.db.get_value("Work Order", wo.name, "status"), "Stock Partially Reserved")
 
 	def test_subcontracting_po_from_job_card_leaves_out_ordered_qty(self):
-		from erpnext.manufacturing.doctype.job_card.mapper import make_subcontracting_po
+		from erpnext.manufacturing.doctype.job_card.job_card import make_subcontracting_po
 
 		wo = self.make_subcontracted_operation_work_order(skip_transfer=1)
 		self.subcontract_work_order(wo, 4)
@@ -6170,7 +6170,7 @@ class TestWorkOrder(ERPNextTestSuite):
 	def test_subcontracting_po_from_job_card_after_closing_po_short(self):
 		from erpnext.buying.doctype.purchase_order.purchase_order import update_status
 		from erpnext.controllers.subcontracting_controller import make_rm_stock_entry
-		from erpnext.manufacturing.doctype.job_card.mapper import make_subcontracting_po
+		from erpnext.manufacturing.doctype.job_card.job_card import make_subcontracting_po
 		from erpnext.subcontracting.doctype.subcontracting_order.subcontracting_order import (
 			make_subcontracting_receipt,
 		)
@@ -6192,7 +6192,7 @@ class TestWorkOrder(ERPNextTestSuite):
 
 	def test_subcontracting_po_from_job_card_for_rejected_qty(self):
 		from erpnext.controllers.subcontracting_controller import make_rm_stock_entry
-		from erpnext.manufacturing.doctype.job_card.mapper import make_subcontracting_po
+		from erpnext.manufacturing.doctype.job_card.job_card import make_subcontracting_po
 		from erpnext.subcontracting.doctype.subcontracting_order.subcontracting_order import (
 			make_subcontracting_receipt,
 		)
@@ -6213,7 +6213,7 @@ class TestWorkOrder(ERPNextTestSuite):
 
 	def test_subcontracting_po_from_job_card_after_closing_sco_short(self):
 		from erpnext.controllers.subcontracting_controller import make_rm_stock_entry
-		from erpnext.manufacturing.doctype.job_card.mapper import make_subcontracting_po
+		from erpnext.manufacturing.doctype.job_card.job_card import make_subcontracting_po
 		from erpnext.subcontracting.doctype.subcontracting_order.subcontracting_order import (
 			make_subcontracting_receipt,
 			update_subcontracting_order_status,
@@ -6231,46 +6231,6 @@ class TestWorkOrder(ERPNextTestSuite):
 		update_subcontracting_order_status(sco.name, "Closed")
 		job_card = frappe.db.get_value("Job Card", {"work_order": wo.name})
 		self.assertEqual([(d.qty, d.fg_item_qty) for d in make_subcontracting_po(job_card).items], [(6, 6)])
-
-	@ERPNextTestSuite.change_settings("Buying Settings", {"allow_multiple_items": 1})
-	def test_subcontracting_po_from_job_card_after_closing_po_row(self):
-		from erpnext.buying.doctype.purchase_order.mapper import make_subcontracting_order
-		from erpnext.controllers.item_close import update_closed_status
-		from erpnext.controllers.subcontracting_controller import make_rm_stock_entry
-		from erpnext.manufacturing.doctype.job_card.mapper import make_subcontracting_po
-		from erpnext.stock.doctype.warehouse.test_warehouse import create_warehouse
-		from erpnext.subcontracting.doctype.subcontracting_order.subcontracting_order import (
-			make_subcontracting_receipt,
-		)
-
-		cloth = make_item("Test SOI Cloth", {"is_stock_item": 1}).name
-		test_stock_entry.make_stock_entry(item_code=cloth, target="Stores - _TC", qty=10, basic_rate=100)
-		wo = self.make_subcontracted_operation_work_order(skip_transfer=1)
-		job_card = frappe.db.get_value("Job Card", {"work_order": wo.name})
-
-		supplier_warehouse = create_warehouse("Test SOI Supplier WH", company="_Test Company")
-		po = frappe.get_doc(make_subcontracting_po(job_card))
-		po.supplier = "_Test Supplier"
-		po.supplier_warehouse = supplier_warehouse
-		po.schedule_date = nowdate()
-		po.items[0].schedule_date = nowdate()
-		po.items[0].qty = po.items[0].fg_item_qty = 4
-		po.append("items", {**po.items[0].as_dict(no_default_fields=True), "qty": 6, "fg_item_qty": 6})
-		po.insert()
-		po.submit()
-
-		# the row closed with nothing received counts for nothing; the open row counts its rest once
-		update_closed_status("Purchase Order", po.name, [po.items[0].name], 1)
-		sco = make_subcontracting_order(po.name)
-		sco.supplier_warehouse = supplier_warehouse
-		sco.insert()
-		sco.submit()
-		frappe.new_doc("Stock Entry").update(make_rm_stock_entry(sco.name)).submit()
-		scr = make_subcontracting_receipt(sco.name)
-		scr.items[0].qty = 2
-		scr.submit()
-
-		self.assertEqual([(d.qty, d.fg_item_qty) for d in make_subcontracting_po(job_card).items], [(4, 4)])
 
 	def send_reserved_cloth_to_subcontractor(self, qty):
 		"""A skip-transfer Work Order that reserved its cloth and sent qty of it to a subcontractor."""
