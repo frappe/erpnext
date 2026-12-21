@@ -48,8 +48,8 @@ class TestStockReconciliation(ERPNextTestSuite, StockTestMixin):
 		super().setUpClass()
 		# Creating the dimension and the workflow state field alters tables, which commits
 		# the open transaction, so do it before setUp changes Stock Settings.
-		make_plant_dimension()
 		create_workflow_state_field("Stock Reconciliation")
+		make_plant_dimension()
 
 	def setUp(self):
 		frappe.db.set_single_value("Stock Settings", "allow_negative_stock", 1)
