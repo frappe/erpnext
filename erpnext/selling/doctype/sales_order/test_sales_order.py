@@ -7,6 +7,7 @@ from unittest.mock import patch
 import frappe
 import frappe.permissions
 from frappe.core.doctype.user_permission.test_user_permission import create_user
+from frappe.custom.doctype.custom_field.custom_field import create_custom_field
 from frappe.query_builder.functions import Sum
 from frappe.tests import change_settings
 from frappe.utils import add_days, flt, getdate, nowdate, today
@@ -46,6 +47,22 @@ from erpnext.tests.utils import ERPNextTestSuite
 
 
 class TestSalesOrder(ERPNextTestSuite):
+	@classmethod
+	def setUpClass(cls):
+		super().setUpClass()
+		create_custom_field(
+			"Sales Order",
+			{
+				"fieldname": "workflow_state",
+				"label": "Workflow State",
+				"fieldtype": "Link",
+				"options": "Workflow State",
+				"hidden": 1,
+				"allow_on_submit": 1,
+				"no_copy": 1,
+			},
+		)
+
 	@ERPNextTestSuite.change_settings(
 		"Stock Settings",
 		{
