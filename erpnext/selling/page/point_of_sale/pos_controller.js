@@ -55,17 +55,35 @@ erpnext.PointOfSale.Controller = class {
 				fieldtype: "Currency",
 				in_list_view: 1,
 				label: __("Opening Amount"),
-				options: "company:company_currency",
+				options: "currency",
+			},
+			{
+				fieldname: "currency",
+				fieldtype: "Link",
+				options: "Currency",
+				hidden: 1,
 			},
 		];
 		const fetch_pos_payment_methods = () => {
 			const pos_profile = dialog.fields_dict.pos_profile.get_value();
+			dialog.fields_dict.balance_details.df.data = [];
+			dialog.fields_dict.balance_details.grid.refresh();
 			if (!pos_profile) return;
-			frappe.db.get_doc("POS Profile", pos_profile).then(({ payments }) => {
+			frappe.db.get_doc("POS Profile", pos_profile).then(({ currency, payments }) => {
+				if (dialog.fields_dict.pos_profile.get_value() !== pos_profile) return;
 				dialog.fields_dict.balance_details.df.data = [];
+				dialog.fields_dict.balance_details.grid.update_docfield_property(
+					"currency",
+					"default",
+					currency
+				);
 				const modes_of_payment = new Set(payments.map((pay) => pay.mode_of_payment));
 				modes_of_payment.forEach((mode_of_payment) => {
-					dialog.fields_dict.balance_details.df.data.push({ mode_of_payment, opening_amount: "0" });
+					dialog.fields_dict.balance_details.df.data.push({
+						mode_of_payment,
+						opening_amount: "0",
+						currency,
+					});
 				});
 				dialog.fields_dict.balance_details.grid.refresh();
 			});
@@ -146,6 +164,7 @@ erpnext.PointOfSale.Controller = class {
 		this.company = data.company;
 		this.pos_profile = data.pos_profile;
 		this.pos_opening_time = data.period_start_date;
+		this.pos_opening_currency = data.currency;
 		this.item_stock_map = {};
 		this.settings = {};
 
@@ -332,6 +351,7 @@ erpnext.PointOfSale.Controller = class {
 		voucher.pos_profile = this.frm.doc.pos_profile;
 		voucher.user = frappe.session.user;
 		voucher.company = this.frm.doc.company;
+		voucher.currency = this.pos_opening_currency;
 		voucher.pos_opening_entry = this.pos_opening;
 		voucher.period_end_date = frappe.datetime.system_datetime();
 		voucher.posting_date = frappe.datetime.now_date();

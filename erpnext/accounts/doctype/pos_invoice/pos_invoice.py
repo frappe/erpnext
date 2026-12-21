@@ -1200,7 +1200,7 @@ def make_merge_log(invoices: str | list):
 		for d in frappe.get_all(
 			"POS Invoice",
 			filters={"name": ["in", [inv["name"] for inv in invoices]]},
-			fields=["name", "customer", "posting_date", "grand_total"],
+			fields=["name", "customer", "posting_date", "currency", "grand_total"],
 		)
 	}
 
@@ -1215,6 +1215,7 @@ def make_merge_log(invoices: str | list):
 				"pos_invoice": inv.get("name"),
 				"customer": inv_data.customer,
 				"posting_date": inv_data.posting_date,
+				"currency": inv_data.currency,
 				"grand_total": inv_data.grand_total,
 			},
 		)
