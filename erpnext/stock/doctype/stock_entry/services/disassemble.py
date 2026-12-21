@@ -815,7 +815,7 @@ class DisassembleStockEntry(BaseStockEntry):
 		for entry, entry_fg_qty in sources.items():
 			# shares of a running total, so they add up to the row
 			shared_fg_qty += entry_fg_qty
-			qty = flt(row.transfer_qty * shared_fg_qty / fg_qty - shared_qty, precision)
+			qty = flt(get_running_share(row, shared_fg_qty / fg_qty) - shared_qty, precision)
 			shared_qty = flt(shared_qty + qty, precision)
 
 			consumed = get_consumed_material(entry, row.item_code, data)
@@ -913,11 +913,20 @@ def get_empty_material(row) -> frappe._dict:
 	)
 
 
+def get_running_share(row, ratio) -> float:
+	"""The ratio of the row's qty, in whole units when its UOM takes whole numbers only."""
+	qty = flt(row.transfer_qty) * ratio
+	if whole_number_units := get_whole_number_units(row):
+		unit = whole_number_units[1]
+		return round(qty / unit) * unit
+	return qty
+
+
 def get_finished_goods_left(item_code, data) -> frappe._dict:
 	"""Batch qty and serial nos of a finished good that the work order made and has not taken apart, in
 	any warehouse."""
 	left = frappe._dict(qty=0, batch_details=defaultdict(float), serial_nos=[])
-	for row in data:
+	for row in get_rows_once(data):
 		if row.item_code != item_code:
 			continue
 		if row.purpose == "Manufacture" and not row.s_warehouse:
@@ -958,13 +967,16 @@ def get_manufacture_sources(item_code, serial_nos, batches, data) -> dict:
 		for row in data
 		if row.purpose == "Manufacture" and row.item_code == item_code and not row.s_warehouse
 	]
+	made = list(get_rows_once(made))
 	sources = defaultdict(float)
 	if serial_nos:
 		for row in made:
 			sources[row.name] += len(set(serial_nos) & set(row.serial_nos or []))
 	else:
 		for batch_no, qty in batches.items():
-			made_qty = {row.name: get_batch_qty_of_row(row, batch_no) for row in made}
+			made_qty = defaultdict(float)
+			for row in made:
+				made_qty[row.name] += get_batch_qty_of_row(row, batch_no)
 			total = sum(made_qty.values())
 			for entry, entry_qty in made_qty.items():
 				if entry_qty:
@@ -976,16 +988,28 @@ def get_manufacture_sources(item_code, serial_nos, batches, data) -> dict:
 def get_consumed_material(entry, item_code, data) -> frappe._dict:
 	"""Qty of each batch, and the serial nos, of a component that a Manufacture entry consumed."""
 	consumed = frappe._dict(batch_nos=defaultdict(float), serial_nos=[])
-	for row in data:
+	for row in get_rows_once(data):
 		if row.name == entry and row.item_code == item_code and row.s_warehouse:
 			for batch_no in row.batch_nos or ([row.batch_no] if row.batch_no else []):
 				consumed.batch_nos[batch_no] += get_batch_qty_of_row(row, batch_no)
-			# rows of an item and warehouse share the entry's bundle data
 			consumed.serial_nos += [
 				serial_no for serial_no in row.serial_nos or [] if serial_no not in consumed.serial_nos
 			]
 
 	return consumed
+
+
+def get_rows_once(data):
+	"""The rows, but one of the rows of an entry, item and warehouse with a bundle: each of them has the
+	serial and batch nos of all of them."""
+	seen = set()
+	for row in data:
+		if row.serial_and_batch_bundle:
+			key = (row.name, row.item_code, row.s_warehouse or row.warehouse)
+			if key in seen:
+				continue
+			seen.add(key)
+		yield row
 
 
 def get_batch_qty_of_row(row, batch_no) -> float:
