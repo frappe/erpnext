@@ -591,7 +591,6 @@ class ReportData:
 			key = (operations.get(row.job_card), row.item_code)
 			consumptions[key][row.reference_name] = row
 
-		makes_other_goods = len(self.get_work_order_fg_values(work_order.name)) > 1
 		for material in materials:
 			key = (operations.get(material.job_card), material.item_code)
 			eligible = [good for good in goods if good.made_on >= material.entry_datetime]
@@ -603,24 +602,9 @@ class ReportData:
 			)
 			material.fg_completed_qty = max(covered, produced)
 			material.qty = get_material_qty(material, sabb_data.qty)
-			material.is_estimated = makes_other_goods
+			material.is_estimated = len({good.serial_no or good.batch_no for good in eligible}) > 1
 
 		return materials
-
-	def get_work_order_fg_values(self, work_order):
-		"""Serial / batch nos of the finished goods the work order made."""
-		bundles = [row.serial_and_batch_bundle for row in self.get_work_order_finished_goods(work_order)]
-		if not bundles:
-			return set()
-
-		return {
-			row.serial_no or row.batch_no
-			for row in frappe.get_all(
-				"Serial and Batch Entry",
-				filters={"parent": ("in", bundles)},
-				fields=["serial_no", "batch_no"],
-			)
-		}
 
 	def get_job_card_operations(self, job_cards):
 		if not job_cards:
