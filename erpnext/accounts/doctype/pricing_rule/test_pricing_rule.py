@@ -2706,6 +2706,114 @@ class TestPricingRule(ERPNextTestSuite):
 		[removed] = remove_pricing_rules([removed_row])
 		self.assertFalse(removed.removed_free_item_rules)
 
+	def test_item_selection_refreshes_sibling_stock_uom_rate_and_gross_profit(self):
+		from frappe.handler import run_doc_method
+
+		from erpnext.selling.doctype.quotation.test_quotation import make_quotation
+
+		order = make_mixed_pricing_order("PR Mixed Sibling Rates")
+		group = order.items[0].item_group
+		for min_qty, max_qty, discount in ((3, 3, 10), (4, 0, 100)):
+			make_item_pricing_rule(
+				apply_on="Item Group",
+				item_group=group,
+				mixed_conditions=1,
+				min_qty=min_qty,
+				max_qty=max_qty,
+				discount_percentage=discount,
+			)
+		quotation = make_quotation(
+			do_not_save=True,
+			selling_price_list=order.selling_price_list,
+			item_list=[
+				{
+					field: row.get(field)
+					for field in (
+						"name",
+						"item_code",
+						"item_group",
+						"qty",
+						"uom",
+						"stock_uom",
+						"stock_qty",
+						"conversion_factor",
+						"price_list_rate",
+						"rate",
+					)
+				}
+				for row in order.items
+			],
+		)
+		quotation.conversion_rate = quotation.plc_conversion_rate = 1
+		quotation.price_list_currency = quotation.currency
+		for doc in (order, quotation):
+			selected, sibling = doc.items
+			sibling.conversion_factor = sibling.stock_qty = 2
+			sibling.valuation_rate = 20
+			sibling.stock_uom_rate = 50
+			sibling.gross_profit = 60
+			for qty, expected_rate, expected_profit in ((1, 90, 50), (2, 0, -40)):
+				with self.subTest(doctype=doc.doctype, qty=qty):
+					selected.qty = qty
+					with patch.dict(frappe.response, {"docs": []}):
+						run_doc_method(
+							"process_item_selection",
+							docs=frappe.as_json(doc),
+							args={"item_idx": selected.idx},
+						)
+						[doc] = frappe.response.docs
+					selected, sibling = doc.items
+					self.assertEqual(sibling.rate, expected_rate)
+					self.assertEqual(sibling.stock_uom_rate, expected_rate / 2)
+					self.assertEqual(sibling.gross_profit, expected_profit)
+
+	def test_item_selection_preserves_the_quantity_of_an_existing_optional_sibling_gift(self):
+		order = make_mixed_pricing_order("PR Optional Sibling Gift")
+		selected, sibling = order.items
+		gift = make_item("PR Optional Sibling Gift Free", {"is_stock_item": 0}).name
+		stack = {"apply_multiple_pricing_rules": 1, "has_priority": 1}
+		gift_rule = make_item_pricing_rule(
+			apply_on="Item Group",
+			item_group=sibling.item_group,
+			mixed_conditions=1,
+			min_qty=2,
+			price_or_product_discount="Product",
+			free_item=gift,
+			free_qty=1,
+			dont_enforce_free_item_qty=1,
+			priority="1",
+			**stack,
+		)
+		discount_rule = make_item_pricing_rule(
+			apply_on="Item Group",
+			item_group=sibling.item_group,
+			mixed_conditions=1,
+			min_qty=3,
+			discount_percentage=10,
+			priority="2",
+			**stack,
+		)
+		selected_rule = make_item_pricing_rule(selected.item_code, discount_percentage=5)
+		order.process_item_selection(selected.idx)
+		self.assertEqual(frappe.parse_json(selected.pricing_rules), [selected_rule.name])
+		self.assertEqual(frappe.parse_json(sibling.pricing_rules), [gift_rule.name])
+		[gift_row] = [row for row in order.items if row.is_free_item]
+		self.assertEqual(gift_row.qty, 1)
+
+		gift_row.qty = 3
+		selected.qty = 2
+		order.process_item_selection(selected.idx)
+		self.assertEqual(frappe.parse_json(sibling.pricing_rules), [gift_rule.name, discount_rule.name])
+		self.assertEqual(sibling.rate, 90)
+		self.assertEqual([row.qty for row in order.items if row.is_free_item], [3])
+
+		gift_rule.dont_enforce_free_item_qty = 0
+		gift_rule.save()
+		selected.qty = 1
+		order.process_item_selection(selected.idx)
+		self.assertEqual(frappe.parse_json(sibling.pricing_rules), [gift_rule.name])
+		self.assertEqual([row.qty for row in order.items if row.is_free_item], [1])
+
 	@ERPNextTestSuite.change_settings("Selling Settings", {"maintain_same_sales_rate": 1})
 	def test_mixed_pricing_does_not_change_sibling_linked_to_unreadable_source(self):
 		from erpnext.selling.doctype.quotation.test_quotation import make_quotation

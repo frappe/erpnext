@@ -1028,12 +1028,9 @@ class SellingController(StockController):
 				if d.get("po_no")
 			]
 
-	@frappe.whitelist()
-	def process_item_selection(
-		self, item_idx: int, reset_item_details: bool = False, parentfield: str = "items"
-	):
-		super().process_item_selection(item_idx, reset_item_details, parentfield)
-		if item := self.get_selected_item_row(parentfield, item_idx):
+	def set_item_selection_derived_fields(self, selected_item, repriced_siblings):
+		super().set_item_selection_derived_fields(selected_item, repriced_siblings)
+		for item in (selected_item, *repriced_siblings):
 			self.set_item_gross_profit(item)
 
 	def set_gross_profit(self):

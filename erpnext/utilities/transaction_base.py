@@ -535,6 +535,7 @@ class TransactionBase(StatusUpdater):
 		uses_valuation_rate = self.should_fetch_internal_valuation_rate()
 		self.handle_internal_parties(item_obj, item_details)
 		self.conversion_factor(item_obj, item_details)
+		repriced_siblings = []
 		if parentfield == "items":
 			previous_rules = set(get_applied_pricing_rules(previous_pricing_rules))
 			set_transaction_type(ctx)
@@ -549,11 +550,11 @@ class TransactionBase(StatusUpdater):
 				details.setdefault("price_list_rate", row.price_list_rate)
 				self.set_fetched_values(row, details)
 				self.set_item_rate_and_discounts(row, details)
-				self.add_free_item(row, details)
+				self.add_free_item(row, details, preserve_optional_qty=True)
 				if uses_valuation_rate:
 					# Repricing a sibling has no effect on its stock valuation inputs.
 					row.rate = valuation_rate
-					row.stock_uom_rate = flt(row.rate) / (flt(row.conversion_factor) or 1)
+				repriced_siblings.append(row)
 			if previous_rules:
 				previous_rules.difference_update(
 					rule
@@ -563,6 +564,11 @@ class TransactionBase(StatusUpdater):
 				)
 				self.remove_free_items_for_rules(previous_rules)
 		self.calculate_taxes_and_totals(preserve_item_rates=uses_valuation_rate)
+		self.set_item_selection_derived_fields(item_obj, repriced_siblings)
+
+	def set_item_selection_derived_fields(self, selected_item, repriced_siblings):
+		for row in repriced_siblings:
+			self.calculate_stock_uom_rate(row)
 
 	def reset_pricing_rule_values(self, item_obj: object) -> None:
 		"""Clear the margin that the previous item's pricing rules set. Item details reset the discount."""
@@ -668,7 +674,9 @@ class TransactionBase(StatusUpdater):
 			first_row = sibling_rows[0]
 			[setattr(row, k, first_row.get(k)) for k in fields if hasattr(first_row, k)]
 
-	def add_free_item(self, item_obj: object, item_details: dict) -> None:
+	def add_free_item(
+		self, item_obj: object, item_details: dict, *, preserve_optional_qty: bool = False
+	) -> None:
 		free_items = item_details.get("free_item_data")
 		if not free_items:
 			return
@@ -687,8 +695,16 @@ class TransactionBase(StatusUpdater):
 			else:
 				row_to_modify = self.append(parentfield)
 
-			for k, _v in free_item.items():
-				setattr(row_to_modify, k, free_item.get(k))
+			keep_qty = (
+				_matches
+				and preserve_optional_qty
+				and frappe.get_cached_value(
+					"Pricing Rule", free_item.get("pricing_rules"), "dont_enforce_free_item_qty"
+				)
+			)
+			for field, value in free_item.items():
+				if field != "qty" or not keep_qty:
+					setattr(row_to_modify, field, value)
 
 			self.copy_from_first_row(row_to_modify, ["expense_account", "income_account"])
 
@@ -723,8 +739,8 @@ class TransactionBase(StatusUpdater):
 			self.calculate_stock_uom_rate(item_obj)
 
 	def calculate_stock_uom_rate(self, item_obj: object) -> None:
-		if item_obj.rate:
-			item_obj.stock_uom_rate = flt(item_obj.rate) / flt(item_obj.conversion_factor)
+		if item_obj.rate is not None:
+			item_obj.stock_uom_rate = flt(item_obj.rate) / (flt(item_obj.conversion_factor) or 1)
 
 	def set_item_rate_and_discounts(self, item_obj: object, item_details: dict) -> None:
 		# Field order precedance
