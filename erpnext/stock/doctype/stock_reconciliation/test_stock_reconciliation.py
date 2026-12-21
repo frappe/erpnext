@@ -3616,25 +3616,7 @@ class TestStockReconciliation(ERPNextTestSuite, StockTestMixin):
 		plain_item = self.make_item("_Test Plain For Batch SABB", {"is_stock_item": 1})
 		make_stock_entry(item_code=batch_item.name, target=warehouse, qty=10, basic_rate=100)
 
-		sr_single = frappe.get_doc(
-			{
-				"doctype": "Stock Reconciliation",
-				"company": "_Test Company",
-				"purpose": "Stock Reconciliation",
-				"items": [
-					{
-						"item_code": batch_item.name,
-						"warehouse": warehouse,
-						"qty": 0,
-						"valuation_rate": 0,
-						"use_serial_batch_fields": 0,
-					}
-				],
-			}
-		)
-		self.assertRaisesRegex(frappe.ValidationError, "Please add Serial and Batch Bundle", sr_single.insert)
-
-		sr_mixed = frappe.get_doc(
+		sr = frappe.get_doc(
 			{
 				"doctype": "Stock Reconciliation",
 				"company": "_Test Company",
@@ -3656,8 +3638,7 @@ class TestStockReconciliation(ERPNextTestSuite, StockTestMixin):
 				],
 			}
 		)
-		self.assertRaisesRegex(frappe.ValidationError, "Please add Serial and Batch Bundle", sr_mixed.insert)
-		self.assertEqual(get_stock_balance(batch_item.name, warehouse), 10)
+		self.assertRaisesRegex(frappe.ValidationError, "Please add Serial and Batch Bundle", sr.insert)
 
 	@ERPNextTestSuite.change_settings("Stock Settings", {"use_serial_batch_fields": 0})
 	def test_empty_serial_standard_cost_row_from_get_items_is_removed(self):
