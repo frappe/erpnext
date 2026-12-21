@@ -1,22 +1,16 @@
 import frappe
 from frappe.utils import flt
 
-from erpnext.patches.v16_0.recalculate_purchase_receipt_billing_status import (
-	exclude_purchase_order_items_with_invoice_created_receipts,
-)
-from erpnext.stock.doctype.purchase_receipt.services.billing_status import (
+from erpnext.stock.doctype.purchase_receipt.purchase_receipt import (
 	get_billed_amount_against_pr,
-	get_billed_amounts_based_on_po,
 	get_percent_billed,
 	get_purchase_receipts_against_po_details,
-	get_receipt_billing_data,
-	is_billed_by_qty,
+	update_billed_amount_based_on_po,
 )
 
 
 def execute():
-	"""Receipt billing used to count debit notes with Update Billed Amount in Purchase Receipt off.
-	Writes in batches, so large sites stay within the transaction's write limit."""
+	"""Receipt billing used to count debit notes with Update Billed Amount in Purchase Receipt off."""
 	receipt_items = get_receipt_items_with_neutral_debit_notes()
 	purchase_order_items, skipped_receipts = get_repairable_purchase_order_items(receipt_items)
 	receipt_items = [
@@ -24,17 +18,18 @@ def execute():
 		for item in receipt_items
 		if (item.is_return or not item.purchase_order_item) and item.parent not in skipped_receipts
 	]
-	billed_amounts = get_billed_amount_against_pr([item.name for item in receipt_items])
+	updated_receipts = update_billed_amounts(receipt_items)
 	if purchase_order_items:
-		order_receipt_items, order_billed_amounts = get_billed_amounts_based_on_po(list(purchase_order_items))
-		receipt_items += order_receipt_items
-		billed_amounts.update(order_billed_amounts)
+		updated_receipts.update(
+			update_billed_amount_based_on_po(list(purchase_order_items), update_modified=False)
+		)
 
-	update_billing_status(update_billed_amounts(receipt_items, billed_amounts))
+	update_billing_status(updated_receipts)
 
 
-def update_billed_amounts(receipt_items: list, billed_amounts: dict) -> set[str]:
+def update_billed_amounts(receipt_items: list) -> set[str]:
 	"""Returns the receipts of the rows that moved."""
+	billed_amounts = get_billed_amount_against_pr([item.name for item in receipt_items])
 	updates = {
 		item.name: {"billed_amt": flt(billed_amounts.get(item.name))}
 		for item in receipt_items
@@ -46,17 +41,10 @@ def update_billed_amounts(receipt_items: list, billed_amounts: dict) -> set[str]
 
 def update_billing_status(purchase_receipts: set) -> None:
 	"""Same as update_billing_percentage does, without the over-billing check."""
-	pr_docs = [frappe.get_lazy_doc("Purchase Receipt", name) for name in purchase_receipts]
-	billing_data = None
-	if is_billed_by_qty():
-		billing_data = get_receipt_billing_data(
-			[item for pr_doc in pr_docs for item in pr_doc.items],
-			frappe.db.get_single_value("Buying Settings", "bill_for_rejected_quantity_in_purchase_invoice"),
-		)
-
 	updates = {}
-	for pr_doc in pr_docs:
-		pr_doc.per_billed = get_percent_billed(pr_doc, billing_data, validate_over_billing=False)
+	for name in purchase_receipts:
+		pr_doc = frappe.get_doc("Purchase Receipt", name)
+		pr_doc.per_billed = get_percent_billed(pr_doc, validate_over_billing=False)
 		pr_doc.set_status()
 		updates[pr_doc.name] = {"per_billed": pr_doc.per_billed, "status": pr_doc.status}
 
@@ -157,3 +145,18 @@ def get_neutral_debit_note_rows(reference_field: str):
 			& (purchase_invoice_item[reference_field] != "")
 		)
 	)
+
+
+def exclude_purchase_order_items_with_invoice_created_receipts(purchase_order_items: list[str]) -> list[str]:
+	invoice_created_receipt_items = set(
+		frappe.get_all(
+			"Purchase Receipt Item",
+			filters={
+				"purchase_order_item": ("in", purchase_order_items),
+				"purchase_invoice_item": ("is", "set"),
+				"docstatus": 1,
+			},
+			pluck="purchase_order_item",
+		)
+	)
+	return [item for item in purchase_order_items if item not in invoice_created_receipt_items]

@@ -1441,11 +1441,8 @@ class TestPurchaseReceipt(FrappeTestCase):
 		pr.reload()
 		self.assertEqual(pr.per_billed, 60)
 
-<<<<<<< HEAD
+	@change_settings("Accounts Settings", {"over_billing_allowance": 0})
 	@change_settings(
-=======
-	@ERPNextTestSuite.change_settings("Accounts Settings", {"over_billing_allowance": 0})
-	@ERPNextTestSuite.change_settings(
 		"Buying Settings",
 		{
 			"maintain_same_rate": 0,
@@ -1454,7 +1451,7 @@ class TestPurchaseReceipt(FrappeTestCase):
 		},
 	)
 	def test_billing_repair_patch_leaves_out_receipt_neutral_debit_notes(self):
-		from erpnext.accounts.doctype.purchase_invoice.mapper import make_debit_note
+		from erpnext.accounts.doctype.purchase_invoice.purchase_invoice import make_debit_note
 		from erpnext.patches.v16_0 import (
 			recalculate_purchase_receipt_billing_without_receipt_neutral_debit_notes as repair_patch,
 		)
@@ -1472,7 +1469,7 @@ class TestPurchaseReceipt(FrappeTestCase):
 		debit_note.submit()
 
 		# the old rule counted the debit note, so it let 2 more units through
-		with self.change_settings("Accounts Settings", {"over_billing_allowance": 20}):
+		with change_settings("Accounts Settings", {"over_billing_allowance": 20}):
 			extra_invoice.submit()
 
 		frappe.db.set_value("Purchase Receipt Item", pr.items[0].name, "billed_amt", 1000)
@@ -1483,10 +1480,7 @@ class TestPurchaseReceipt(FrappeTestCase):
 		self.assertEqual(pr.items[0].billed_amt, 1200)
 		self.assertEqual(pr.per_billed, 100)
 
-	@ERPNextTestSuite.change_settings(
-<<<<<<< HEAD
->>>>>>> 3d5c4e8 (test(buying): billing repair patch leaves out receipt-neutral debit notes)
-=======
+	@change_settings(
 		"Buying Settings",
 		{
 			"maintain_same_rate": 0,
@@ -1495,11 +1489,11 @@ class TestPurchaseReceipt(FrappeTestCase):
 		},
 	)
 	def test_billing_repair_patch_recalculates_order_billed_receipts(self):
-		from erpnext.accounts.doctype.purchase_invoice.mapper import make_debit_note
-		from erpnext.buying.doctype.purchase_order.mapper import (
+		from erpnext.accounts.doctype.purchase_invoice.purchase_invoice import make_debit_note
+		from erpnext.buying.doctype.purchase_order.purchase_order import (
 			make_purchase_invoice as make_purchase_invoice_from_po,
 		)
-		from erpnext.buying.doctype.purchase_order.mapper import (
+		from erpnext.buying.doctype.purchase_order.purchase_order import (
 			make_purchase_receipt as make_purchase_receipt_from_po,
 		)
 		from erpnext.buying.doctype.purchase_order.test_purchase_order import create_purchase_order
@@ -1534,8 +1528,7 @@ class TestPurchaseReceipt(FrappeTestCase):
 		self.assertEqual(pr.items[0].billed_amt, 800)
 		self.assertEqual(pr.per_billed, 80)
 
-	@ERPNextTestSuite.change_settings(
->>>>>>> 24ff3ca (test(buying): billing repair patch recalculates receipts billed through the order)
+	@change_settings(
 		"Buying Settings", {"maintain_same_rate": 0, "set_landed_cost_based_on_purchase_invoice_rate": 1}
 	)
 	def test_zero_rate_receipt_billed_by_qty(self):
