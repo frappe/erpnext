@@ -2559,6 +2559,77 @@ class TestPricingRule(ERPNextTestSuite):
 		self.assertEqual(frappe.parse_json(priced[1].pricing_rules), [mixed_rule])
 		self.assertEqual(priced[1].discount_percentage, 5)
 
+	def test_mixed_group_reprices_distinct_items_with_batched_rule_lookups(self):
+		from erpnext.accounts.doctype.pricing_rule.pricing_rule import apply_pricing_rule
+
+		group = "_Test Item Group Desktops"
+		item_codes = [
+			make_item(f"PR Mixed Batch {i}", {"is_stock_item": 0, "item_group": group}).name
+			for i in range(24)
+		]
+		stack = {"apply_multiple_pricing_rules": 1, "has_priority": 1}
+		mixed_rule = make_item_pricing_rule(
+			apply_on="Item Group",
+			item_group=group,
+			mixed_conditions=1,
+			min_qty=len(item_codes) + 1,
+			discount_percentage=5,
+			priority="1",
+			**stack,
+		).name
+		item_rule = make_item_pricing_rule(
+			item_codes[-1], uom="Nos", discount_percentage=5, apply_discount_on_rate=1, priority="2", **stack
+		).name
+		invoice = frappe.get_doc(
+			doctype="Sales Invoice",
+			company="_Test Company",
+			currency="INR",
+			posting_date=today(),
+			items=[
+				{
+					"name": f"row-{i}",
+					"item_code": code,
+					"item_group": group,
+					"uom": "Nos",
+					"qty": 1,
+					"stock_qty": 1,
+					"price_list_rate": 100,
+				}
+				for i, code in enumerate(item_codes)
+			],
+		)
+		edited = invoice.items[0]
+		invoice.items[-1].pricing_rules = frappe.as_json([item_rule])
+
+		def reprice():
+			args = {
+				"doctype": invoice.doctype,
+				"company": invoice.company,
+				"currency": invoice.currency,
+				"transaction_date": invoice.posting_date,
+				"items": [{**edited.as_dict(), "child_docname": edited.name}],
+			}
+			with patch.object(frappe.db, "sql", wraps=frappe.db.sql) as sql:
+				priced = apply_pricing_rule(args, doc=invoice.as_dict())
+			queries = [
+				str(call.args[0]) for call in sql.call_args_list if "order by coalesce" in str(call.args[0])
+			]
+			self.assertEqual(sum("tabPricing Rule Item Code" in query for query in queries), 2)
+			self.assertEqual(sum("tabPricing Rule Item Group" in query for query in queries), 2)
+			return priced
+
+		edited.qty = edited.stock_qty = 2
+		priced = reprice()
+		self.assertEqual([row.name for row in priced], [row.name for row in invoice.items])
+		self.assertEqual([row.discount_percentage for row in priced[:-1]], [5] * (len(item_codes) - 1))
+		self.assertAlmostEqual(priced[-1].discount_percentage, 9.75)
+		self.assertEqual(frappe.parse_json(priced[-1].pricing_rules), [mixed_rule, item_rule])
+		for row, details in zip(invoice.items, priced, strict=True):
+			row.pricing_rules = details.pricing_rules
+
+		edited.qty = edited.stock_qty = 3
+		self.assertEqual([row.name for row in reprice()], [edited.name])
+
 	def test_mixed_product_rule_does_not_copy_stacked_price_discounts(self):
 		from erpnext.accounts.doctype.pricing_rule.pricing_rule import apply_pricing_rule
 

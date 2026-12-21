@@ -458,7 +458,11 @@ def apply_pricing_rule(args: str | dict, doc: str | dict | Document | None = Non
 
 def get_mixed_rule_updates(args, items, priced, doc):
 	"""Reprice sibling rows with their own rules when a mixed rule covers them."""
-	from erpnext.accounts.doctype.pricing_rule.utils import get_applied_pricing_rules, get_pricing_rule_items
+	from erpnext.accounts.doctype.pricing_rule.utils import (
+		PricingRuleBatch,
+		get_applied_pricing_rules,
+		get_pricing_rule_items,
+	)
 	from erpnext.stock.get_item_details import get_rate_locked_source_row
 
 	doc = frappe.parse_json(doc)
@@ -500,7 +504,7 @@ def get_mixed_rule_updates(args, items, priced, doc):
 	if not coverage:
 		return []
 
-	updates = []
+	siblings = []
 	for row in rows:
 		if not row.get("item_code") or row.get("is_free_item") or row.get("name") in priced_names:
 			continue
@@ -531,7 +535,30 @@ def get_mixed_rule_updates(args, items, priced, doc):
 		row_args.update(child_docname=row.get("name"), conversion_factor=row.get("conversion_factor") or 1)
 		if get_rate_locked_source_row(row_args, doc):
 			continue
-		details = get_pricing_rule_for_item(row_args, doc=doc)
+		siblings.append(row_args)
+	if not siblings:
+		return []
+
+	item_metadata = {
+		item.name: item
+		for item in frappe.get_all(
+			"Item",
+			filters={"name": ("in", {row.item_code for row in siblings})},
+			fields=["name", "item_group", "brand", "variant_of"],
+		)
+	}
+	doc = frappe.get_doc(doc)
+	transaction_date = doc.get("transaction_date") or doc.get("posting_date")
+	for row_args in siblings:
+		row_args.transaction_date = row_args.transaction_date or row_args.posting_date or transaction_date
+		item = item_metadata.get(row_args.item_code, {})
+		row_args.variant_of = item.get("variant_of")
+		update_args_for_pricing_rule(row_args, item_metadata=item)
+
+	batch = PricingRuleBatch(doc, siblings)
+	updates = []
+	for row_args in siblings:
+		details = get_pricing_rule_for_item(row_args, doc=doc, batch=batch)
 		if details and get_applied_pricing_rules(details.pricing_rules) != get_applied_pricing_rules(
 			row_args.pricing_rules
 		):
@@ -558,7 +585,7 @@ def update_pricing_rule_uom(pricing_rule, args):
 			pricing_rule.uom = row.uom
 
 
-def get_pricing_rule_for_item(args, doc=None, for_validate=False):
+def get_pricing_rule_for_item(args, doc=None, for_validate=False, *, batch=None):
 	from erpnext.accounts.doctype.pricing_rule.utils import (
 		get_applied_pricing_rules,
 		get_pricing_rule_items,
@@ -595,7 +622,8 @@ def get_pricing_rule_for_item(args, doc=None, for_validate=False):
 			)
 		return item_details
 
-	update_args_for_pricing_rule(args)
+	if batch is None:
+		update_args_for_pricing_rule(args)
 
 	applied_rules = get_applied_pricing_rules(args.get("pricing_rules"))
 	coupon_pricing_rule = (
@@ -603,7 +631,7 @@ def get_pricing_rule_for_item(args, doc=None, for_validate=False):
 		if args.get("coupon_code")
 		else None
 	)
-	pricing_rules = select_pricing_rules(args, doc, for_validate)
+	pricing_rules = select_pricing_rules(args, doc, for_validate, batch=batch)
 
 	selected_rules = {
 		rule if isinstance(rule, str) else rule.get("name") for rule in (pricing_rules or []) if rule
@@ -741,13 +769,13 @@ def get_pricing_rule_for_item(args, doc=None, for_validate=False):
 	return item_details
 
 
-def select_pricing_rules(args, doc, for_validate):
+def select_pricing_rules(args, doc, for_validate, *, batch=None):
 	from erpnext.accounts.doctype.pricing_rule.utils import get_applied_pricing_rules, get_pricing_rules
 
 	if for_validate and args.get("pricing_rules") and is_row_unchanged_since_save(args, doc):
 		return get_applied_pricing_rules(args.get("pricing_rules"))
 
-	return get_pricing_rules(args, doc)
+	return get_pricing_rules(args, doc, batch=batch)
 
 
 def is_row_unchanged_since_save(args, doc):
@@ -774,9 +802,14 @@ def notify_removed_pricing_rules(args, removed_rules):
 		)
 
 
-def update_args_for_pricing_rule(args):
+def update_args_for_pricing_rule(args, *, item_metadata=None):
 	if not (args.item_group and args.brand):
-		item = frappe.get_cached_value("Item", args.item_code, ("item_group", "brand"))
+		if item_metadata is None:
+			item = frappe.get_cached_value("Item", args.item_code, ("item_group", "brand"))
+		elif item_metadata:
+			item = (item_metadata["item_group"], item_metadata["brand"])
+		else:
+			return
 		if not item:
 			return
 
