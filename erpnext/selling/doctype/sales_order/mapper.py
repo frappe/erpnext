@@ -915,7 +915,8 @@ def set_delivery_date(items: list, sales_order: str) -> None:
 			delivery_by_bundle[date.product_bundle] = date.delivery_date
 
 	for item in items:
-		if item.product_bundle:
+		# a plain order row whose item became a bundle later gets the active version from item details
+		if item.product_bundle and item.sales_order_packed_item:
 			item.schedule_date = max(
 				getdate(delivery_by_bundle.get(item.product_bundle) or nowdate()), getdate(nowdate())
 			)
