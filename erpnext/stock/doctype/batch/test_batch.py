@@ -597,6 +597,41 @@ class TestBatch(ERPNextTestSuite):
 					get_batch_from_bundle(delivery_note.items[0].serial_and_batch_bundle), batches[1]
 				)
 
+	def test_backdated_delivery_takes_only_what_is_left_in_a_batch_after_its_posting_date(self):
+		from erpnext.stock.doctype.delivery_note.test_delivery_note import create_delivery_note
+		from erpnext.stock.serial_batch_bundle import get_batch_nos
+
+		item = make_item(
+			properties={"has_batch_no": 1, "create_new_batch": 1, "batch_number_series": "BLEFT-.#####"}
+		).name
+		batches = []
+		for _ in range(2):
+			receipt = make_stock_entry(
+				item_code=item,
+				target="_Test Warehouse - _TC",
+				qty=5,
+				basic_rate=10,
+				posting_date=add_to_date(getdate(), days=-10),
+			)
+			batches.append(get_batch_from_bundle(receipt.items[0].serial_and_batch_bundle))
+		frappe.db.set_value("Batch", batches[0], "expiry_date", add_to_date(getdate(), days=-2))
+
+		make_stock_entry(
+			item_code=item,
+			source="_Test Warehouse - _TC",
+			qty=4,
+			batch_no=batches[0],
+			purpose="Material Issue",
+			posting_date=add_to_date(getdate(), days=-3),
+		)
+		delivery_note = create_delivery_note(
+			item_code=item, qty=2, posting_date=add_to_date(getdate(), days=-5)
+		)
+		picked = get_batch_nos(delivery_note.items[0].serial_and_batch_bundle)
+		self.assertEqual(
+			{batch_no: abs(row.qty) for batch_no, row in picked.items()}, {batches[0]: 1, batches[1]: 1}
+		)
+
 	@ERPNextTestSuite.change_settings("Stock Settings", {"use_serial_batch_fields": 0})
 	def test_resized_material_issue_keeps_serials_of_an_expired_batch(self):
 		item = make_item(
