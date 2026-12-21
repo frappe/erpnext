@@ -328,10 +328,12 @@ class ReportData:
 
 		sources = [details for node_key, details in sabb_data.raw_materials.items() if node_key[:4] == key]
 		produced_qty = sum(abs(flt(details.qty)) for details in sources)
+		precision = frappe.get_precision("Serial and Batch Entry", "qty")
+		# entries that made the same serial / batch can't be told apart, unless all of it was used
+		is_shared = len(sources) > 1 and flt(material.qty, precision) < flt(produced_qty, precision)
 		for details in sources:
 			share = abs(flt(details.qty)) / produced_qty if produced_qty else 1 / len(sources)
-			# entries that made the same serial / batch can't be told apart
-			details.is_estimated = material.is_estimated or len(sources) > 1
+			details.is_estimated = material.is_estimated or is_shared
 			self.set_backward_data(details, flt(material.qty) * share)
 
 	def get_component_sources(self, value):
