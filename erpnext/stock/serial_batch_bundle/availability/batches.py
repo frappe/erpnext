@@ -176,7 +176,10 @@ def filter_zero_near_batches(available_batches, kwargs):
 	future_qty = {
 		(d.batch_no, d.warehouse): d.qty
 		for d in get_auto_batch_nos(
-			frappe._dict(kwargs, expiry_from=expiry_from, consider_negative_batches=1, qty=0)
+			# without posting_date too, or the lookup rebuilds the posting timestamp from it
+			frappe._dict(
+				kwargs, expiry_from=expiry_from, consider_negative_batches=1, qty=0, posting_date=None
+			)
 		)
 	}
 	for batch in available_batches:
