@@ -561,7 +561,11 @@ class TestBatch(ERPNextTestSuite):
 		for expiry in (None, -2):
 			with self.subTest(expiry=expiry):
 				item = make_item(
-					properties={"has_batch_no": 1, "create_new_batch": 1, "batch_number_series": "BUSED-.#####"}
+					properties={
+						"has_batch_no": 1,
+						"create_new_batch": 1,
+						"batch_number_series": "BUSED-.#####",
+					}
 				).name
 				batches = []
 				for _ in range(2):
@@ -574,7 +578,9 @@ class TestBatch(ERPNextTestSuite):
 					)
 					batches.append(get_batch_from_bundle(receipt.items[0].serial_and_batch_bundle))
 				if expiry:
-					frappe.db.set_value("Batch", batches[0], "expiry_date", add_to_date(getdate(), days=expiry))
+					frappe.db.set_value(
+						"Batch", batches[0], "expiry_date", add_to_date(getdate(), days=expiry)
+					)
 
 				make_stock_entry(
 					item_code=item,
