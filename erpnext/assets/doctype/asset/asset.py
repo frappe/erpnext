@@ -1207,9 +1207,12 @@ class Asset(AccountsController):
 				# A component booked out of CWIP earlier holds its value in its fixed asset account
 				if component.booked_fixed_asset:
 					account = component.get_fixed_asset_account()
-				elif component.validate_make_gl_entry():
-					account = component.get_cwip_account()
 				else:
+					account = component.get_purchase_cwip_account()
+					if not account and component.validate_make_gl_entry():
+						account = component.get_cwip_account()
+
+				if not account:
 					continue
 
 				credits[account] = flt(credits.get(account, 0) + flt(row.asset_value) * share, precision)
@@ -1225,6 +1228,24 @@ class Asset(AccountsController):
 			credits[cwip_account] = flt(credits.get(cwip_account, 0) + own_amount, precision)
 
 		return credits
+
+	def get_purchase_cwip_account(self):
+		"""The CWIP account the purchase row debited, which outlives a change of the category's account."""
+		doctype, row = (
+			("Purchase Receipt Item", self.purchase_receipt_item)
+			if self.purchase_receipt_item
+			else ("Purchase Invoice Item", self.purchase_invoice_item)
+		)
+		account = row and frappe.db.get_value(doctype, row, "expense_account")
+		if (
+			account
+			and frappe.get_cached_value("Account", account, "account_type") == "Capital Work in Progress"
+			and frappe.db.exists(
+				"GL Entry",
+				{"voucher_no": self.get_purchase_document(), "account": account, "is_cancelled": 0},
+			)
+		):
+			return account
 
 	def get_capitalizations_with_split_source(self):
 		if self.asset_type != "Composite Asset":
