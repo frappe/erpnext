@@ -191,6 +191,12 @@ def _apply_putaway_rule(
 		# A float residue such as 0.8 - 0.7 - 0.1 is zero in both UOMs; real qty shows in at least one
 		return flt(qty, qty_precision) > 0 or flt(stock_qty, stock_qty_precision) > 0
 
+	def get_row_stock_qty(qty, conversion_factor):
+		# Purchase Receipt rounds the qty before it sets the stock qty, Stock Entry does not
+		if doctype != "Stock Entry":
+			qty = flt(qty, qty_precision)
+		return flt(qty * conversion_factor, stock_qty_precision)
+
 	item_wise_rules = get_putaway_rules(
 		{item.get("item_code") for item in items if item.get("item_code") and flt(item.get("qty"))}, company
 	)
@@ -228,7 +234,7 @@ def _apply_putaway_rule(
 				)
 			continue
 
-		keep_rejected = True
+		keep_rejected, allocated_stock_qty = True, 0
 		for rule in rules:
 			if is_pending(pending_qty, pending_stock_qty) and rule.free_space:
 				stock_qty_to_allocate = (
@@ -253,6 +259,7 @@ def _apply_putaway_rule(
 					keep_rejected=keep_rejected,
 				)
 				keep_rejected = False
+				allocated_stock_qty += get_row_stock_qty(qty_to_allocate, item.conversion_factor)
 
 				pending_stock_qty -= stock_qty_to_allocate
 				pending_qty -= qty_to_allocate
@@ -264,6 +271,12 @@ def _apply_putaway_rule(
 		# if pending qty after applying all rules, add row without warehouse
 		if is_pending(pending_qty, pending_stock_qty):
 			items_not_accomodated.append([item.item_code, pending_qty])
+		else:
+			validate_rounding_shortfall(
+				item,
+				get_row_stock_qty(flt(item.qty), item.conversion_factor),
+				flt(allocated_stock_qty, stock_qty_precision),
+			)
 
 	if items_not_accomodated:
 		# On submit the saved qty must not shrink, as the user never sees the rows change
@@ -276,6 +289,17 @@ def _apply_putaway_rule(
 
 	if sync:  # sync with client side
 		return items
+
+
+def validate_rounding_shortfall(item, stock_qty, allocated_stock_qty):
+	"""Split rows, each rounded, can add up to less than the row's stock qty."""
+	if allocated_stock_qty < stock_qty:
+		frappe.throw(
+			_(
+				"Row #{0}: After rounding, the Putaway Rules can put away only {1} of the {2} stock qty of Item {3}. Change the qty or untick Apply Putaway Rule."
+			).format(item.idx, allocated_stock_qty, stock_qty, frappe.bold(item.item_code)),
+			title=_("Insufficient Capacity"),
+		)
 
 
 def _items_changed(old, new, doctype: str) -> bool:
