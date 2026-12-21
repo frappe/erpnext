@@ -464,6 +464,27 @@ class TestBatch(ERPNextTestSuite):
 		sales_invoice.submit()
 		self.assertEqual(sales_invoice.items[0].batch_no, batch_no)
 
+	def test_backdated_delivery_picks_a_batch_that_expired_after_its_posting_date(self):
+		from erpnext.stock.doctype.delivery_note.test_delivery_note import create_delivery_note
+
+		item = make_item(
+			properties={"has_batch_no": 1, "create_new_batch": 1, "batch_number_series": "BEXPD-.#####"}
+		).name
+		receipt = make_stock_entry(
+			item_code=item,
+			target="_Test Warehouse - _TC",
+			qty=5,
+			basic_rate=10,
+			posting_date=add_to_date(getdate(), days=-10),
+		)
+		batch_no = get_batch_from_bundle(receipt.items[0].serial_and_batch_bundle)
+		frappe.db.set_value("Batch", batch_no, "expiry_date", add_to_date(getdate(), days=-2))
+
+		delivery_note = create_delivery_note(
+			item_code=item, qty=2, posting_date=add_to_date(getdate(), days=-5)
+		)
+		self.assertEqual(get_batch_from_bundle(delivery_note.items[0].serial_and_batch_bundle), batch_no)
+
 	def test_disabled_batch_cannot_be_issued(self):
 		receipt = self.test_purchase_receipt(10)
 		batch_no = get_batch_from_bundle(receipt.items[0].serial_and_batch_bundle)
