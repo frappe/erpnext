@@ -467,6 +467,7 @@ def apply_pricing_rule(
 def get_mixed_rule_updates(args, items, priced, doc, *, reprice_applied_mixed_rules=False):
 	"""Reprice sibling rows with their own rules when a mixed rule covers them."""
 	from erpnext.accounts.doctype.pricing_rule.utils import (
+		MultiplePricingRuleConflict,
 		PricingRuleBatch,
 		get_applied_pricing_rules,
 		get_pricing_rule_items,
@@ -578,7 +579,11 @@ def get_mixed_rule_updates(args, items, priced, doc, *, reprice_applied_mixed_ru
 	batch = PricingRuleBatch(doc, siblings)
 	updates = []
 	for row_args in siblings:
-		details = get_pricing_rule_for_item(row_args, doc=doc, batch=batch)
+		try:
+			details = get_pricing_rule_for_item(row_args, doc=doc, batch=batch)
+		except MultiplePricingRuleConflict as exc:
+			frappe.msgprint(str(exc), indicator="orange")
+			continue
 		if details and get_applied_pricing_rules(details.pricing_rules) != get_applied_pricing_rules(
 			row_args.pricing_rules
 		):

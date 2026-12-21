@@ -2032,10 +2032,32 @@ erpnext.TransactionController = class TransactionController extends erpnext.taxe
 			await pending?.catch(() => {});
 		} while (this.frm.doc === doc && pending !== this.pricing_request);
 		const item = frappe.get_doc(cdt, cdn);
-		if (this.frm.doc === doc && item) this.drop_mapped_discount(item);
+		if (this.frm.doc !== doc || !item) return;
+
+		this.removed_gift_rules?.delete(cdn);
+		const rules = item.is_free_item ? [] : this.get_applied_pricing_rules(item);
+		if (rules.length && doc.items.some((row) => row.is_free_item && rules.includes(row.pricing_rules))) {
+			// Resolve enforcement before the grid commits the deletion.
+			const { item_code, pricing_rules, parenttype, parent } = item;
+			const r = await frappe.call({
+				method: "erpnext.accounts.doctype.pricing_rule.pricing_rule.remove_pricing_rules",
+				type: "GET",
+				args: { item_list: [{ item_code, pricing_rules, parenttype, parent }] },
+				freeze: true,
+			});
+			const removed_rules = r.message?.[0]?.removed_free_item_rules;
+			if (removed_rules?.length && this.frm.doc === doc) {
+				this.removed_gift_rules ??= new Map();
+				this.removed_gift_rules.set(cdn, removed_rules);
+			}
+		}
+		if (this.frm.doc === doc) this.drop_mapped_discount(item);
 	}
 
-	process_item_removal(doc) {
+	process_item_removal(doc, cdt, cdn) {
+		const removed_rules = this.removed_gift_rules?.get(cdn);
+		this.removed_gift_rules?.delete(cdn);
+		if (removed_rules) this.remove_free_items_for_rules(new Set(removed_rules));
 		this.frm.trigger("calculate_taxes_and_totals");
 		this.frm.trigger("calculate_net_weight");
 		if (!doc.ignore_pricing_rule && doc.items.some((row) => row.item_code && !row.is_free_item)) {
@@ -2792,24 +2814,32 @@ erpnext.TransactionController = class TransactionController extends erpnext.taxe
 		}
 	}
 
+	get_applied_pricing_rules(item) {
+		if (!item.pricing_rules) return [];
+		const parsed = frappe.utils.parse_json(item.pricing_rules);
+		return Array.isArray(parsed) ? parsed : item.pricing_rules.split(",");
+	}
+
 	remove_free_items_for_rules(removed_rules, excluded_row_name) {
 		if (!removed_rules.size) return;
 		const items = this.frm.doc.items;
 		const active_rules = new Set();
 		for (const row of items) {
-			if (row.is_free_item || row.name === excluded_row_name || !row.pricing_rules) continue;
-			const parsed = frappe.utils.parse_json(row.pricing_rules);
-			for (const rule of Array.isArray(parsed) ? parsed : row.pricing_rules.split(",")) {
+			if (row.is_free_item || row.name === excluded_row_name) continue;
+			for (const rule of this.get_applied_pricing_rules(row)) {
 				active_rules.add(rule);
 			}
 		}
 
-		this.frm.doc.items = items.filter(
-			(row) =>
-				!row.is_free_item ||
-				!removed_rules.has(row.pricing_rules) ||
-				active_rules.has(row.pricing_rules)
-		);
+		for (const row of items) {
+			if (
+				row.is_free_item &&
+				removed_rules.has(row.pricing_rules) &&
+				!active_rules.has(row.pricing_rules)
+			) {
+				frappe.model.clear_doc(row.doctype, row.name);
+			}
+		}
 		refresh_field("items");
 	}
 

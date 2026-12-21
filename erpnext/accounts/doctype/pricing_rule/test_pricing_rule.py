@@ -2635,6 +2635,77 @@ class TestPricingRule(ERPNextTestSuite):
 		self.assertEqual(updates[1].price_list_rate, 100)
 		self.assertEqual(frappe.parse_json(updates[1].pricing_rules), [mixed_rule.name])
 
+	def test_sibling_rule_conflict_does_not_block_selected_row(self):
+		from erpnext.accounts.doctype.pricing_rule.utils import MultiplePricingRuleConflict
+
+		order = make_mixed_pricing_order("PR Sibling Conflict")
+		first, second = order.items
+		mixed_rule = make_item_pricing_rule(
+			apply_on="Item Group",
+			item_group=first.item_group,
+			mixed_conditions=1,
+			min_qty=2,
+			discount_percentage=5,
+		)
+		conflicting_rules = [
+			make_item_pricing_rule(second.item_code, discount_percentage=discount) for discount in (10, 15)
+		]
+		args = order.as_dict()
+		args.price_list = order.selling_price_list
+		args["items"] = [{**first.as_dict(), "child_docname": first.name}]
+		frappe.clear_messages()
+		[update] = apply_price_list(args, doc=order.as_dict())["children"]
+		self.assertEqual(update.name, first.name)
+		self.assertEqual(frappe.parse_json(update.pricing_rules), [mixed_rule.name])
+		messages = frappe.get_message_log()
+		self.assertTrue(
+			any(
+				msg.get("indicator") == "orange"
+				and all(rule.name in msg.message for rule in conflicting_rules)
+				for msg in messages
+			)
+		)
+		self.assertFalse(any(msg.get("raise_exception") for msg in messages))
+
+		args["items"] = [{**second.as_dict(), "child_docname": second.name}]
+		with self.assertRaises(MultiplePricingRuleConflict):
+			apply_price_list(args, doc=order.as_dict())
+
+	def test_deleted_mixed_gift_row_reports_only_enforced_gift_rules(self):
+		from erpnext.accounts.doctype.pricing_rule.pricing_rule import remove_pricing_rules
+
+		order = make_mixed_pricing_order("PR Delete Mixed Gift")
+		first, second = order.items
+		gift = make_item("PR Delete Mixed Gift Free", {"is_stock_item": 0}).name
+		gift_rule = make_item_pricing_rule(
+			apply_on="Item Group",
+			item_group=first.item_group,
+			mixed_conditions=1,
+			min_qty=2,
+			price_or_product_discount="Product",
+			free_item=gift,
+			free_qty=1,
+		)
+		selected_rule = make_item_pricing_rule(first.item_code, discount_percentage=5)
+		order.process_item_selection(first.idx)
+		self.assertEqual(frappe.parse_json(first.pricing_rules), [selected_rule.name])
+		self.assertEqual(frappe.parse_json(second.pricing_rules), [gift_rule.name])
+		self.assertEqual(
+			[(row.item_code, row.pricing_rules) for row in order.items if row.is_free_item],
+			[(gift, gift_rule.name)],
+		)
+
+		order.remove(second)
+		removed_row = {
+			field: second.get(field) for field in ("item_code", "pricing_rules", "parenttype", "parent")
+		}
+		[removed] = remove_pricing_rules([removed_row])
+		self.assertEqual(removed.removed_free_item_rules, [gift_rule.name])
+		gift_rule.dont_enforce_free_item_qty = 1
+		gift_rule.save()
+		[removed] = remove_pricing_rules([removed_row])
+		self.assertFalse(removed.removed_free_item_rules)
+
 	@ERPNextTestSuite.change_settings("Selling Settings", {"maintain_same_sales_rate": 1})
 	def test_mixed_pricing_does_not_change_sibling_linked_to_unreadable_source(self):
 		from erpnext.selling.doctype.quotation.test_quotation import make_quotation

@@ -475,12 +475,13 @@ def filter_pricing_rules(args, pricing_rules, doc=None, *, batch=None):
 			)
 
 	if len(pricing_rules) > 1 and not args.for_shopping_cart:
-		frappe.throw(
-			_(
-				"Multiple Price Rules exist with same criteria, please resolve conflict by assigning priority. Price Rules: {0}"
-			).format("\n".join(d.name for d in pricing_rules)),
-			MultiplePricingRuleConflict,
-		)
+		message = _(
+			"Multiple Price Rules exist with same criteria, please resolve conflict by assigning priority. Price Rules: {0}"
+		).format("\n".join(d.name for d in pricing_rules))
+		if batch is not None:
+			# The sibling repricer reports this conflict as a warning.
+			raise MultiplePricingRuleConflict(message)
+		frappe.throw(message, MultiplePricingRuleConflict)
 	elif pricing_rules:
 		return pricing_rules[0]
 
