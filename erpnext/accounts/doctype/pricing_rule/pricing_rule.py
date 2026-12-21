@@ -537,6 +537,7 @@ def get_pricing_rule_for_item(args, doc=None, for_validate=False):
 			)
 
 		price_rules = []
+		has_rule_to_apply = False
 
 		for pricing_rule in pricing_rules:
 			if not pricing_rule:
@@ -582,6 +583,7 @@ def get_pricing_rule_for_item(args, doc=None, for_validate=False):
 					)
 
 			if not pricing_rule.validate_applied_rule:
+				has_rule_to_apply = True
 				if pricing_rule.price_or_product_discount == "Price":
 					price_rules.append(pricing_rule)
 				else:
@@ -604,7 +606,8 @@ def get_pricing_rule_for_item(args, doc=None, for_validate=False):
 			if item_details.pricing_rule_for == "Discount Percentage":
 				item_details.pricing_rule_for = "Discount Amount"
 
-		if not item_details.get("has_margin"):
+		# a validate-only rule leaves the margin typed in the row alone
+		if has_rule_to_apply and not item_details.get("has_margin"):
 			item_details.margin_type = None
 			item_details.margin_rate_or_amount = 0.0
 
@@ -701,11 +704,7 @@ def apply_price_discount_rule(pricing_rule, item_details, args):
 		if args.get("has_last_purchase_discount"):
 			item_details.discount_amount = 0.0
 
-	discount_rate = flt(item_details.get("price_list_rate", args.price_list_rate))
-	if item_details.get("margin_type") == "Percentage":
-		discount_rate *= 1 + flt(item_details.margin_rate_or_amount) / 100
-	elif item_details.get("margin_type") == "Amount":
-		discount_rate += flt(item_details.margin_rate_or_amount)
+	discount_rate = get_rate_with_rule_margin(item_details, args)
 
 	for apply_on in ["Discount Amount", "Discount Percentage"]:
 		if pricing_rule.rate_or_discount != apply_on:
@@ -737,6 +736,35 @@ def apply_price_discount_rule(pricing_rule, item_details, args):
 				item_details.setdefault(field, 0)
 
 			item_details[field] += pricing_rule.get(field, 0) if pricing_rule else args.get(field, 0)
+
+
+def get_rate_with_rule_margin(item_details, args):
+	rate = flt(item_details.get("price_list_rate", args.price_list_rate))
+	if item_details.get("margin_type") == "Percentage":
+		rate *= 1 + flt(item_details.margin_rate_or_amount) / 100
+	elif item_details.get("margin_type") == "Amount":
+		rate += flt(item_details.margin_rate_or_amount)
+
+	return rate
+
+
+def get_rate_by_pricing_rule(pricing_rule, args):
+	# the rate the rule would give the row, applied in the order get_pricing_rule_for_item uses
+	update_pricing_rule_uom(pricing_rule, args)
+	item_details = frappe._dict()
+	if pricing_rule.rate_or_discount == "Rate":
+		apply_price_discount_rule(pricing_rule, item_details, args)
+
+	apply_pricing_rule_margin(pricing_rule, item_details, args)
+	if pricing_rule.rate_or_discount != "Rate":
+		apply_price_discount_rule(pricing_rule, item_details, args)
+
+	rate_with_margin = get_rate_with_rule_margin(item_details, args)
+	# without a price list rate the rule has nothing to work on
+	if not rate_with_margin:
+		return None
+
+	return rate_with_margin - flt(item_details.get("discount_amount"))
 
 
 def apply_pricing_rule_margin(pricing_rule, item_details, args):

@@ -494,6 +494,64 @@ class TestPricingRule(FrappeTestCase):
 		self.assertEqual(item.discount_amount, 110)
 		self.assertEqual(item.rate, 990)
 
+	def test_validate_applied_rule_only_checks_the_row(self):
+		frappe.delete_doc_if_exists("Pricing Rule", "_Test Pricing Rule")
+		pricing_rule = make_pricing_rule(
+			selling=1, margin_type="Percentage", margin_rate_or_amount=10, discount_percentage=5
+		)
+		pricing_rule.validate_applied_rule = 1
+		pricing_rule.save()
+
+		# the rule would price the row at 1,045, so a lower typed rate still gives it
+		si = make_invoice_with_rate(1000)
+		self.assertEqual(si.items[0].rate, 1000)
+		self.assertFalse(si.items[0].margin_rate_or_amount)
+		self.assertFalse(has_unapplied_rule_warning())
+
+		si = make_invoice_with_rate(1100)
+		self.assertTrue(has_unapplied_rule_warning())
+		# fetching the rules again, as the form does on a qty change, keeps the typed margin
+		self.assertNotIn("margin_type", get_pricing_details_for_row(si, si.items[0]))
+
+		pricing_rule.update(
+			{"rate_or_discount": "Rate", "rate": 700, "discount_percentage": 0, "margin_type": None}
+		)
+		pricing_rule.save()
+		make_invoice_with_rate(1000)
+		self.assertTrue(has_unapplied_rule_warning())
+
+		make_invoice_with_rate(600)
+		self.assertFalse(has_unapplied_rule_warning())
+
+	def test_validate_applied_rate_rule_in_rule_uom(self):
+		frappe.delete_doc_if_exists("Pricing Rule", "_Test Pricing Rule")
+		item = make_item(
+			"_Test Validate Rule Box Item",
+			{"item_group": "_Test Item Group", "uoms": [{"uom": "Box", "conversion_factor": 10}]},
+		)
+		# the rule rate is per Box, so it is not multiplied by the conversion factor
+		pricing_rule = frappe.new_doc("Pricing Rule")
+		pricing_rule.update(
+			{
+				"title": "_Test Pricing Rule",
+				"company": "_Test Company",
+				"apply_on": "Item Group",
+				"selling": 1,
+				"currency": "INR",
+				"rate_or_discount": "Rate",
+				"rate": 700,
+				"validate_applied_rule": 1,
+			}
+		)
+		pricing_rule.append("item_groups", {"item_group": "_Test Item Group", "uom": "Box"})
+		pricing_rule.insert()
+
+		make_invoice_with_rate(800, item_code=item.name, uom="Box", conversion_factor=10)
+		self.assertTrue(has_unapplied_rule_warning())
+
+		make_invoice_with_rate(700, item_code=item.name, uom="Box", conversion_factor=10)
+		self.assertFalse(has_unapplied_rule_warning())
+
 	def test_typed_rate_stays_when_no_pricing_rule_is_applied(self):
 		# A coupon based rule without its coupon is considered but not applied: the row holds "[]".
 		frappe.delete_doc_if_exists("Pricing Rule", "_Test Pricing Rule")
@@ -2034,6 +2092,38 @@ class TestPricingRule(FrappeTestCase):
 
 
 test_dependencies = ["Campaign"]
+
+
+def make_invoice_with_rate(rate, **args):
+	si = create_sales_invoice(do_not_save=True, **args)
+	si.items[0].price_list_rate = 1000
+	si.items[0].rate = rate
+	si.payment_schedule = []
+	frappe.clear_messages()
+	si.insert(ignore_permissions=True)
+	return si
+
+
+def has_unapplied_rule_warning():
+	return any("user has not applied the rule" in log["message"] for log in frappe.get_message_log())
+
+
+def get_pricing_details_for_row(doc, row):
+	from erpnext.accounts.doctype.pricing_rule.pricing_rule import apply_pricing_rule
+
+	args = {
+		"doctype": doc.doctype,
+		"name": doc.name,
+		"company": doc.company,
+		"customer": doc.customer,
+		"currency": doc.currency,
+		"conversion_rate": doc.conversion_rate,
+		"price_list": doc.selling_price_list,
+		"plc_conversion_rate": 1,
+		"transaction_date": doc.posting_date,
+		"items": [{**row.as_dict(), "child_docname": row.name}],
+	}
+	return frappe._dict(apply_pricing_rule(args, doc=doc.as_dict())[0])
 
 
 def make_pricing_rule(**args):
