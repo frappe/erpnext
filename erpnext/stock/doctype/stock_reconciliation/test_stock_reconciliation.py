@@ -3458,6 +3458,63 @@ class TestStockReconciliation(ERPNextTestSuite, StockTestMixin):
 		self.assertEqual(frappe.db.get_value("Stock Reconciliation", sr.name, "docstatus"), 0)
 		self.assertEqual(frappe.db.get_value("Stock Reconciliation Item", sr.items[0].name, "qty"), 20)
 
+	def test_queued_approval_moves_the_workflow_state_on_submit(self):
+		from frappe.model.workflow import apply_workflow
+		from frappe.workflow.doctype.workflow.test_workflow import create_workflow_state_field
+
+		create_workflow_state_field("Stock Reconciliation")
+		frappe.get_doc(
+			{
+				"doctype": "Workflow",
+				"workflow_name": "_Test Stock Reconciliation Workflow",
+				"document_type": "Stock Reconciliation",
+				"workflow_state_field": "workflow_state",
+				"is_active": 1,
+				"send_email_alert": 0,
+				"states": [
+					{"state": "Pending", "doc_status": "0", "allow_edit": "System Manager"},
+					{"state": "Approved", "doc_status": "1", "allow_edit": "System Manager"},
+				],
+				"transitions": [
+					{
+						"state": "Pending",
+						"action": "Approve",
+						"next_state": "Approved",
+						"allowed": "System Manager",
+					}
+				],
+			}
+		).insert()
+
+		items = [self.make_item(properties={"is_stock_item": 1}).name for _ in range(11)]
+		warehouses = [create_warehouse(f"_Test Queued Reco Warehouse {i}") for i in range(10)]
+		sr = create_stock_reconciliation(item_code=items[0], warehouse=warehouses[0], do_not_save=True)
+		sr.set(
+			"items",
+			[
+				{"item_code": item_code, "warehouse": warehouse, "qty": 10, "valuation_rate": 100}
+				for item_code in items
+				for warehouse in warehouses
+			],
+		)
+		sr.insert()
+
+		with patch.object(StockReconciliation, "queue_action"):
+			apply_workflow(sr, "Approve")
+
+		# a failed job leaves the draft where the approver can act on it again
+		self.assertEqual(
+			frappe.db.get_value("Stock Reconciliation", sr.name, ["workflow_state", "docstatus"]),
+			("Pending", 0),
+		)
+
+		frappe.get_doc("Stock Reconciliation", sr.name)._submit()
+
+		self.assertEqual(
+			frappe.db.get_value("Stock Reconciliation", sr.name, ["workflow_state", "docstatus"]),
+			("Approved", 1),
+		)
+
 	def test_quantity_difference_is_rounded_for_fractional_qty(self):
 		item_code = self.make_item(properties={"is_stock_item": 1, "stock_uom": "Kg"}).name
 		create_stock_reconciliation(item_code=item_code, qty=10.1, rate=100)
