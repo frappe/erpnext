@@ -405,6 +405,64 @@ class TestAssetCapitalization(ERPNextTestSuite):
 		actual_gle = get_actual_gle_dict(asset_capitalization.name)
 		self.assertEqual(actual_gle, {})
 
+	def test_composite_asset_clears_cwip_of_its_components(self):
+		from erpnext.accounts.doctype.account.test_account import create_account
+		from erpnext.assets.doctype.asset.test_asset import enable_cwip_accounting
+
+		company = "_Test Company"
+		enable_cwip_accounting("Computers")
+		component_cwip = create_account(
+			account_name="_Test Component CWIP",
+			parent_account=frappe.db.get_value("Account", "CWIP Account - _TC", "parent_account"),
+			account_type="Capital Work in Progress",
+			company=company,
+		)
+		category = frappe.get_doc(
+			doctype="Asset Category",
+			asset_category_name="_Test Component CWIP Category",
+			enable_cwip_accounting=1,
+			accounts=[
+				{
+					"company_name": company,
+					"fixed_asset_account": "_Test Fixed Asset - _TC",
+					"capital_work_in_progress_account": component_cwip,
+				}
+			],
+		).insert()
+		item = create_fixed_asset_item("_Test Composite Component Item", asset_category=category.name)
+
+		pr = make_purchase_receipt(item_code=item.item_code, qty=1, rate=10000, company=company)
+		component = frappe.get_doc("Asset", {"purchase_receipt": pr.name})
+		component.update(
+			{
+				"asset_type": "Composite Component",
+				"purchase_date": pr.posting_date,
+				"available_for_use_date": pr.posting_date,
+				"location": "Test Location",
+			}
+		)
+		component.submit()
+
+		composite = create_asset(asset_name="_Test Composite With Component", asset_type="Composite Asset")
+		create_asset_capitalization(
+			target_asset=composite.name,
+			target_asset_location="Test Location",
+			consumed_asset=component.name,
+			submit=1,
+		)
+		composite.reload()
+		composite.submit()
+
+		gle = frappe.get_all(
+			"GL Entry",
+			filters={"voucher_type": "Asset", "voucher_no": composite.name, "is_cancelled": 0},
+			fields=["account", "debit", "credit"],
+		)
+		self.assertEqual(
+			sorted((d.account, d.debit, d.credit) for d in gle),
+			[(component_cwip, 0, 10000), ("_Test Fixed Asset - _TC", 10000, 0)],
+		)
+
 	def test_grouped_stock_item_rows_split_fifo_rate(self):
 		from erpnext.stock.doctype.warehouse.test_warehouse import create_warehouse
 
