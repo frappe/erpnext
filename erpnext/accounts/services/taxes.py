@@ -236,12 +236,16 @@ def _get_default_taxes_and_charges(
 		if tax_template_company == company:
 			return
 
-	default_tax = frappe.db.get_value(master_doctype, {"is_default": 1, "company": company})
+	default_tax = get_default_tax_template(master_doctype, company)
 
 	return {
 		"taxes_and_charges": default_tax,
 		"taxes": _get_taxes_and_charges(master_doctype, default_tax),
 	}
+
+
+def get_default_tax_template(master_doctype: str, company: str) -> str | None:
+	return frappe.db.get_value(master_doctype, {"is_default": 1, "company": company})
 
 
 @frappe.whitelist()
