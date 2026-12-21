@@ -1796,3 +1796,31 @@ class TestSerialNoAndBatchTraceability(ERPNextTestSuite):
 			receipt.name,
 			{raw_entry.name: [{"target": batches[0], "qty": 1}, {"target": batches[1], "qty": 1}]},
 		)
+
+	@ERPNextTestSuite.change_settings("Buying Settings", TRANSFERRED_BACKFLUSH)
+	def test_parts_of_a_split_batch_add_up_in_the_backward_trace(self):
+		raw = self.make_batch_item("TRYR")
+		finished_good = self.make_subcontracted_batch_item("TRYF", raw)
+		receipt = self.make_receipt(finished_good, raw)
+		(batch,) = self.receive_in_batches(receipt, "TRY", (10,))
+		receipt.save()
+		self.pick_supplied_batch(receipt)
+		receipt.save()
+		raw_entry = frappe.get_all(
+			"Serial and Batch Entry",
+			filters={"parent": receipt.supplied_items[0].serial_and_batch_bundle},
+			fields=["name", "batch_no"],
+		)[0]
+		# one part is left unmapped
+		set_voucher_fg_mapping(
+			"Subcontracting Receipt",
+			receipt.name,
+			{raw_entry.name: [{"target": batch, "qty": 6}, {"target": None, "qty": 4}]},
+		)
+		receipt.reload()
+		receipt.submit()
+
+		rows = self.get_traced_rows(finished_good, batch, "Backward")
+		self.assertEqual(
+			[(row["batch_no"], row["qty"]) for row in rows if row["indent"] == 1], [(raw_entry.batch_no, 10)]
+		)
