@@ -192,9 +192,22 @@ def check_company_filter(test, doctype, name_field, execute_report):
 	holder = create_sales_target_doc(
 		doctype, name_field, frappe.generate_hash(length=10), test.fiscal_year, distribution.name
 	)
+	company_currency = frappe.get_cached_value("Company", "_Test Company 2", "default_currency")
+	price_list_name = f"_Test Target Report Price List ({company_currency})"
+	if not frappe.db.exists("Price List", price_list_name):
+		frappe.get_doc(
+			{
+				"doctype": "Price List",
+				"price_list_name": price_list_name,
+				"currency": company_currency,
+				"selling": 1,
+				"enabled": 1,
+			}
+		).insert()
 	order = make_sales_order(
 		company="_Test Company 2",
-		currency=frappe.get_cached_value("Company", "_Test Company 2", "default_currency"),
+		currency=company_currency,
+		selling_price_list=price_list_name,
 		warehouse=create_warehouse("_Test Target Report Warehouse", company="_Test Company 2"),
 		rate=800,
 		qty=1,

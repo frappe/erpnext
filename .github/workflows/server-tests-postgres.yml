@@ -49,45 +49,53 @@ jobs:
       - name: Clone
         uses: actions/checkout@v6
 
-      - name: Setup Python
-        id: setup-python
-        uses: actions/setup-python@v6
-        with:
-          python-version: ${{ env.PYTHON_VERSION }}
+      - parallel:
+          - name: Setup Python
+            id: setup-python
+            uses: actions/setup-python@v6
+            with:
+              python-version: ${{ env.PYTHON_VERSION }}
 
-      - name: Check for valid Python & Merge Conflicts
-        run: |
-          python -m compileall -fq "${GITHUB_WORKSPACE}"
-          if grep -lr --exclude-dir=node_modules "^<<<<<<< " "${GITHUB_WORKSPACE}"
-              then echo "Found merge conflicts"
-              exit 1
-          fi
+          - name: Check for valid Python & Merge Conflicts
+            run: |
+              python -m compileall -fq "${GITHUB_WORKSPACE}"
+              if grep -lr --exclude-dir=node_modules "^<<<<<<< " "${GITHUB_WORKSPACE}"
+                  then echo "Found merge conflicts"
+                  exit 1
+              fi
 
-      - name: Setup Node
-        uses: actions/setup-node@v6
-        with:
-          node-version: 24
-          check-latest: true
+          - name: Setup Node
+            uses: actions/setup-node@v6
+            with:
+              node-version: 24
+              check-latest: true
 
-      - name: Add to Hosts
-        run: echo "127.0.0.1 test_site" | sudo tee -a /etc/hosts
+          - name: Add to Hosts
+            run: echo "127.0.0.1 test_site" | sudo tee -a /etc/hosts
 
-      - name: Cache deps (uv/pip/npm/yarn)
-        uses: actions/cache@v4
-        with:
-          path: |
-            ~/.cache/uv
-            ~/.cache/pip
-            ~/.npm
-            ~/.cache/yarn
-          key: ${{ runner.os }}-deps-${{ hashFiles('**/*requirements.txt', '**/pyproject.toml', '**/yarn.lock') }}
-          restore-keys: ${{ runner.os }}-deps-
+          - name: Cache deps (uv/pip/npm/yarn)
+            uses: actions/cache@v4
+            with:
+              path: |
+                ~/.cache/uv
+                ~/.cache/pip
+                ~/.npm
+                ~/.cache/yarn
+              key: ${{ runner.os }}-deps-${{ hashFiles('**/*requirements.txt', '**/pyproject.toml', '**/yarn.lock') }}
+              restore-keys: ${{ runner.os }}-deps-
 
-      - name: Start DB
-        run: bash ${GITHUB_WORKSPACE}/.github/helper/start-db.sh
-        env:
-          DB: postgres
-          CI_DB_DATADIR: /home/runner/pgdata
+          - name: Restore test timings
+            uses: actions/cache/restore@v4
+            with:
+              path: ${{ runner.temp }}/test-timings.json
+              key: erpnext-postgres-timings-${{ github.run_id }}
+              restore-keys: erpnext-postgres-timings-
+
+          - name: Start DB
+            run: bash ${GITHUB_WORKSPACE}/.github/helper/start-db.sh
+            env:
+              DB: postgres
+              CI_DB_DATADIR: /home/runner/pgdata
 
       - name: Install
         run: bash "$GITHUB_WORKSPACE/.github/helper/setup-pilot.sh"
@@ -116,6 +124,7 @@ jobs:
         run: |
           cp "${GITHUB_WORKSPACE}/.github/helper/hydrate.sh" /home/runner/pilot/benches/frappe-bench/hydrate.sh
           cp "${GITHUB_WORKSPACE}/.github/helper/start-db.sh" /home/runner/pilot/benches/frappe-bench/start-db.sh
+          [ -f "${RUNNER_TEMP}/test-timings.json" ] && cp "${RUNNER_TEMP}/test-timings.json" /home/runner/pilot/benches/frappe-bench/test-timings.json || true
           tar -I "zstd -T0 -3" -cpf "${GITHUB_WORKSPACE}/bench.tar.zst" -C /home/runner \
             --exclude='.git' --exclude='node_modules' pilot/benches/frappe-bench
           ls -lh "${GITHUB_WORKSPACE}/bench.tar.zst"
@@ -138,21 +147,22 @@ jobs:
       matrix:
         container: [1, 2, 3, 4]
     steps:
-      - name: Download bench artifact
-        uses: actions/download-artifact@v4
-        with:
-          name: bench-pg
+      - parallel:
+          - name: Download bench artifact
+            uses: actions/download-artifact@v4
+            with:
+              name: bench-pg
 
-      - name: Setup Python
-        uses: actions/setup-python@v6
-        with:
-          python-version: ${{ needs.setup.outputs.python-version }}
+          - name: Setup Python
+            uses: actions/setup-python@v6
+            with:
+              python-version: ${{ needs.setup.outputs.python-version }}
 
-      - name: Add to Hosts
-        run: echo "127.0.0.1 test_site" | sudo tee -a /etc/hosts
+          - name: Add to Hosts
+            run: echo "127.0.0.1 test_site" | sudo tee -a /etc/hosts
 
-      - name: Install shard runtime (redis)
-        run: command -v redis-server >/dev/null || { sudo apt-get update -qq && sudo apt-get install -y -qq redis-server; }
+          - name: Install shard runtime (redis)
+            run: command -v redis-server >/dev/null || { sudo apt-get update -qq && sudo apt-get install -y -qq redis-server; }
 
       - name: Untar bench
         run: |
@@ -173,8 +183,53 @@ jobs:
           # PDF tests fetch the asset bundles from http://test_site:8000/assets/...
           ( nohup python3 -m http.server 8000 --bind 127.0.0.1 > ../web.log 2>&1 & )
           for _ in $(seq 1 15); do (exec 3<>/dev/tcp/127.0.0.1/8000) 2>/dev/null && { exec 3>&- 3<&-; break; }; sleep 1; done
-          "$HOME/pilot/benches/frappe-bench/env/bin/python" -m frappe.utils.bench_helper frappe --site test_site run-parallel-tests --lightmode --app erpnext \
-            --total-builds ${{ strategy.job-total }} --build-number ${{ matrix.container }}
+          "$HOME/pilot/benches/frappe-bench/env/bin/python" -m frappe.utils.bench_helper frappe --site test_site run-tests \
+            --lightmode \
+            --app erpnext \
+            --workers 3 \
+            --shard "${{ matrix.container }}/${{ strategy.job-total }}" \
+            --retries 1 \
+            --timings-path "$HOME/pilot/benches/frappe-bench/test-timings.json" \
+            --write-timings "$RUNNER_TEMP/test-timings-${{ matrix.container }}.json"
         env:
           TYPE: server
           FRAPPE_PRELOAD_DATABASE_DRIVERS: postgres
+
+      - name: Upload test timings
+        if: ${{ github.event_name != 'pull_request' }}
+        uses: actions/upload-artifact@v4
+        with:
+          name: timings-pg-${{ matrix.container }}
+          path: ${{ runner.temp }}/test-timings-${{ matrix.container }}.json
+          if-no-files-found: ignore
+          retention-days: 1
+
+  save-timings:
+    name: Save Test Timings
+    needs: [test]
+    if: ${{ needs.test.result == 'success' && github.event_name != 'pull_request' }}
+    runs-on: ubuntu-latest
+    steps:
+      - name: Download test timings
+        uses: actions/download-artifact@v4
+        with:
+          pattern: timings-pg-*
+
+      - name: Merge test timings
+        run: |
+          python3 -c '
+          import glob, json, os
+          merged = {}
+          for p in sorted(glob.glob("timings-pg-*/test-timings-*.json")):
+              merged.update(json.load(open(p)))
+          if merged:
+              out = os.path.join(os.environ["RUNNER_TEMP"], "test-timings.json")
+              json.dump(dict(sorted(merged.items())), open(out, "w"), indent=2)
+          '
+
+      - name: Save test timings cache
+        continue-on-error: true
+        uses: actions/cache/save@v4
+        with:
+          path: ${{ runner.temp }}/test-timings.json
+          key: erpnext-postgres-timings-${{ github.run_id }}

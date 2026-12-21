@@ -8,6 +8,10 @@ from erpnext.tests.utils import ERPNextTestSuite
 class TestReactivity(ERPNextTestSuite):
 	def test_01_basic_item_details(self):
 		# set Item Price
+		frappe.db.delete(
+			"Item Price",
+			{"item_code": "_Test Item", "price_list": "Standard Selling"},
+		)
 		frappe.get_doc(
 			{
 				"doctype": "Item Price",

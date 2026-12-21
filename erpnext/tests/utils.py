@@ -1,6 +1,7 @@
 # Copyright (c) 2021, Frappe Technologies Pvt. Ltd. and Contributors
 # License: GNU General Public License v3. See license.txt
 
+import copy
 import unittest
 from contextlib import contextmanager
 from typing import Any, NewType
@@ -3386,6 +3387,8 @@ class ERPNextTestSuite(unittest.TestCase):
 	def setUpClass(cls):
 		cls.globalTestRecords = {}
 		cls.enterClassContext(patch("requests.adapters.HTTPAdapter.send", side_effect=refuse_network_call))
+		# flags set in one class must not leak into the next
+		cls.addClassCleanup(setattr, frappe.local, "flags", copy.deepcopy(frappe.local.flags))
 
 	def tearDown(self):
 		frappe.db.rollback()
@@ -3416,8 +3419,6 @@ class ERPNextTestSuite(unittest.TestCase):
 @contextmanager
 def change_settings(doctype, settings_dict=None, /, **settings) -> None:
 	"""Temporarily: change settings in a settings doctype."""
-	import copy
-
 	if settings_dict is None:
 		settings_dict = settings
 
