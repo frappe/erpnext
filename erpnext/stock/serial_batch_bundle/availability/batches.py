@@ -446,4 +446,4 @@ def get_picked_batches(kwargs) -> dict[str, dict]:
 
 def get_expiry_from(kwargs):
 	"""A batch can be picked until its expiry date, as of the posting date (today without one)."""
-	return getdate(kwargs.get("posting_datetime"))
+	return getdate(kwargs.get("expiry_from") or kwargs.get("posting_datetime"))

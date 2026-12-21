@@ -5,8 +5,9 @@ import frappe
 import frappe.query_builder
 from frappe.query_builder import Criterion
 from frappe.query_builder.functions import Coalesce, Concat_ws
-from frappe.utils import cint, today
+from frappe.utils import cint
 
+from erpnext.stock.serial_batch_bundle.availability.batches import get_expiry_from
 from erpnext.stock.serial_batch_bundle.availability.reservations import (
 	get_other_doc_reserved_serials,
 	get_reserved_serial_nos_for_pos,
@@ -168,7 +169,7 @@ def set_batch_filter(filters, kwargs):
 		return True
 
 	if not kwargs.get("include_expired_batches"):
-		batches = get_non_expired_batches(batches)
+		batches = get_non_expired_batches(batches, get_expiry_from(kwargs))
 		if not batches:
 			return False
 
@@ -229,7 +230,7 @@ def get_serial_nos_based_on_filters(filters, fields, order_by, kwargs, start=0):
 	return query.run(as_dict=True)
 
 
-def get_non_expired_batches(batches):
+def get_non_expired_batches(batches, expiry_from):
 	filters = {}
 	if isinstance(batches, list):
 		filters["name"] = ("in", batches)
@@ -239,7 +240,7 @@ def get_non_expired_batches(batches):
 	data = frappe.get_all(
 		"Batch",
 		filters=filters,
-		or_filters=[["expiry_date", ">=", today()], ["expiry_date", "is", "not set"]],
+		or_filters=[["expiry_date", ">=", expiry_from], ["expiry_date", "is", "not set"]],
 		fields=["name"],
 	)
 

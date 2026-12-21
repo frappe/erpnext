@@ -230,6 +230,7 @@ class SerialBatchCreation:
 			kwargs["batches"] = list(self.get("batches"))
 			# a Stock Entry checks the expiry of its batches by purpose
 			kwargs["include_expired_batches"] = self.get("voucher_type") == "Stock Entry"
+			kwargs["expiry_from"] = self.get("posting_datetime")
 			self.serial_nos = get_serial_nos_for_outward(kwargs)
 		elif self.has_serial_no and not self.get("serial_nos"):
 			self.serial_nos = get_serial_nos_for_outward(kwargs)
