@@ -575,15 +575,4 @@ erpnext.patches.v16_0.drop_warehouse_serial_no_index_from_serial_and_batch_entry
 erpnext.patches.v16_0.recalculate_ordered_qty_of_material_requests_ordered_by_old_subcontracting_flow
 erpnext.patches.v16_0.add_item_code_warehouse_creation_index_to_serial_no
 erpnext.patches.v16_0.delete_orphan_mint_rule_link_fields
-<<<<<<< HEAD
-=======
-erpnext.patches.v16_0.remove_mandatory_from_inv_dimension_fields
-erpnext.patches.v16_0.set_parallel_process_operations
-erpnext.patches.v16_0.set_batch_output_quantity_of_process_operations
-erpnext.patches.v16_0.set_assembly_of_bom_creator_rows
-erpnext.patches.v17_0.clear_other_side_bank_account_from_payment_requests
-erpnext.patches.v17_0.show_how_to_pay_in_old_payment_request_messages
-erpnext.patches.v17_0.clear_standard_print_format_in_payment_requests
-erpnext.patches.v17_0.set_payment_order_status
 erpnext.patches.v16_0.recalculate_purchase_receipt_billing_without_receipt_neutral_debit_notes
->>>>>>> fd057b1 (fix(buying): recalculate receipt billing without receipt-neutral debit notes)

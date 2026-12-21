@@ -1664,7 +1664,7 @@ class TestPurchaseReceipt(ERPNextTestSuite):
 		},
 	)
 	def test_billing_repair_patch_leaves_out_receipt_neutral_debit_notes(self):
-		from erpnext.accounts.doctype.purchase_invoice.mapper import make_debit_note
+		from erpnext.accounts.doctype.purchase_invoice.purchase_invoice import make_debit_note
 		from erpnext.patches.v16_0 import (
 			recalculate_purchase_receipt_billing_without_receipt_neutral_debit_notes as repair_patch,
 		)
@@ -1702,11 +1702,11 @@ class TestPurchaseReceipt(ERPNextTestSuite):
 		},
 	)
 	def test_billing_repair_patch_recalculates_order_billed_receipts(self):
-		from erpnext.accounts.doctype.purchase_invoice.mapper import make_debit_note
-		from erpnext.buying.doctype.purchase_order.mapper import (
+		from erpnext.accounts.doctype.purchase_invoice.purchase_invoice import make_debit_note
+		from erpnext.buying.doctype.purchase_order.purchase_order import (
 			make_purchase_invoice as make_purchase_invoice_from_po,
 		)
-		from erpnext.buying.doctype.purchase_order.mapper import (
+		from erpnext.buying.doctype.purchase_order.purchase_order import (
 			make_purchase_receipt as make_purchase_receipt_from_po,
 		)
 		from erpnext.buying.doctype.purchase_order.test_purchase_order import create_purchase_order
