@@ -676,6 +676,28 @@ class SubcontractingInwardController:
 				if item.secondary_item_type or item.valuation_type:
 					secondary_qty[(item.item_code, item.t_warehouse)] += item.transfer_qty
 
+			own_rows = {
+				(row.rm_item_code, row.warehouse if row.is_additional_item else None): row
+				for row in frappe.get_all(
+					"Subcontracting Inward Order Received Item",
+					filters={
+						"docstatus": 1,
+						"parent": self.subcontracting_inward_order,
+						"reference_name": fg_item_name,
+						"is_customer_provided_item": 0,
+					},
+					fields=[
+						"rm_item_code",
+						"warehouse",
+						"is_additional_item",
+						"required_qty",
+						"consumed_qty",
+						"billed_qty",
+						"returned_qty",
+					],
+				)
+			}
+			rm_precision = frappe.get_precision("Subcontracting Inward Order Received Item", "consumed_qty")
 			consumed_by_item = defaultdict(float)
 			for item in [item for item in self.items if not item.is_finished_item]:
 				if item.secondary_item_type or item.valuation_type:
@@ -701,26 +723,18 @@ class SubcontractingInwardController:
 							).format(item.idx, get_link_to_form("Item", item.item_code))
 						)
 				else:
-					scio_rm_item = frappe.get_value(
-						"Subcontracting Inward Order Received Item",
-						{
-							"docstatus": 1,
-							"parent": self.subcontracting_inward_order,
-							"reference_name": fg_item_name,
-							"rm_item_code": item.item_code,
-							"warehouse": item.s_warehouse,
-							"is_customer_provided_item": 0,
-							"is_additional_item": 1,
-						},
-						["consumed_qty", "billed_qty", "returned_qty"],
-						as_dict=True,
-					)
 					key = (item.item_code, item.s_warehouse)
+					if key not in own_rows:
+						# a warehouse without a row of its own was consumed on the BOM row
+						key = (item.item_code, None)
 					consumed_by_item[key] += item.transfer_qty
-					precision = item.precision("transfer_qty")
+					scio_rm_item = own_rows.get(key)
 					if scio_rm_item and flt(
-						scio_rm_item.billed_qty - scio_rm_item.returned_qty, precision
-					) > flt(scio_rm_item.consumed_qty - consumed_by_item[key], precision):
+						scio_rm_item.billed_qty - scio_rm_item.returned_qty, rm_precision
+					) > flt(
+						max(scio_rm_item.required_qty, scio_rm_item.consumed_qty - consumed_by_item[key]),
+						rm_precision,
+					):
 						frappe.throw(
 							_(
 								"Row #{0}: Cannot cancel this Manufacturing Stock Entry as billed quantity of Item {1} cannot be greater than consumed quantity."
@@ -923,18 +937,23 @@ class SubcontractingInwardController:
 
 		if data := data.run(as_dict=True):
 			precision = frappe.get_precision("Subcontracting Inward Order Received Item", "consumed_qty")
-			used_item_wh = []
+			own_rows = {(d.rm_item_code, d.warehouse) for d in data if d.warehouse}
+			used_item_wh = set()
 			doc_updates = {}
 			for d in data:
-				if not d.warehouse:
-					d.warehouse = next(
-						key[1]
-						for key in item_code_wh.keys()
-						if key[0] == d.rm_item_code and key not in used_item_wh
-					)
-					used_item_wh.append((d.rm_item_code, d.warehouse))
+				if d.warehouse:
+					consumed = item_code_wh[(d.rm_item_code, d.warehouse)]
+				else:
+					# the BOM row takes its item from every warehouse that has no row of its own
+					keys = [
+						key
+						for key in item_code_wh
+						if key[0] == d.rm_item_code and key not in own_rows and key not in used_item_wh
+					]
+					used_item_wh.update(keys)
+					consumed = sum(item_code_wh[key] for key in keys)
 
-				qty = flt(d.consumed_qty + item_code_wh[(d.rm_item_code, d.warehouse)], precision)
+				qty = flt(d.consumed_qty + consumed, precision)
 				if qty or d.is_customer_provided_item or not d.is_additional_item:
 					doc_updates[d.name] = {"consumed_qty": qty}
 				else:
@@ -951,7 +970,7 @@ class SubcontractingInwardController:
 				)
 
 			main_item_code = next(fg for fg in self.items if fg.is_finished_item).item_code
-			existing_rows = [(d.rm_item_code, d.warehouse) for d in data if not d.is_customer_provided_item]
+			existing_rows = own_rows | used_item_wh
 			for (item_code, warehouse), qty in item_code_wh.items():
 				if (item_code, warehouse) in existing_rows or frappe.get_cached_value(
 					"Item", item_code, "is_customer_provided_item"

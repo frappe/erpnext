@@ -1056,6 +1056,39 @@ class IntegrationTestSubcontractingInwardOrder(ERPNextTestSuite):
 		si = make_sales_invoice(so.name)
 		self.assertEqual(len(si.items), 0)
 
+	def test_self_rm_consumed_from_two_warehouses_is_billed_once(self):
+		from erpnext.selling.doctype.sales_order.sales_order import make_sales_invoice
+
+		so, scio, manufacture = make_manufacture_with_self_rm_from_two_warehouses(2)
+
+		scio.reload()
+		self.assertEqual(
+			[
+				(row.required_qty, row.consumed_qty)
+				for row in scio.received_items
+				if row.rm_item_code == "Self RM"
+			],
+			[(5, 5)],
+		)
+		si = make_sales_invoice(so.name)
+		self.assertEqual([item.qty for item in si.items if item.item_code == "Self RM"], [5])
+
+		manufacture.cancel()
+		scio.reload()
+		self.assertEqual(
+			[row.consumed_qty for row in scio.received_items if row.rm_item_code == "Self RM"], [0]
+		)
+
+	def test_manufacture_cancel_refused_when_self_rm_billed_above_required(self):
+		from erpnext.selling.doctype.sales_order.sales_order import make_sales_invoice
+
+		so, _scio, manufacture = make_manufacture_with_self_rm_from_two_warehouses(3)
+
+		si = make_sales_invoice(so.name)
+		self.assertEqual([item.qty for item in si.items if item.item_code == "Self RM"], [6])
+		si.submit()
+		self.assertRaises(frappe.ValidationError, manufacture.cancel)
+
 	def test_own_material_on_two_manufacture_rows_is_counted_in_full(self):
 		so, scio = create_so_scio()
 		frappe.new_doc("Stock Entry").update(scio.make_rm_stock_entry_inward()).submit()
@@ -2673,6 +2706,32 @@ def receive_batch_in_two_lots(scio):
 		scio.reload()
 
 	return batches
+
+
+def make_manufacture_with_self_rm_from_two_warehouses(second_warehouse_qty):
+	"""Manufacture taking 3 Self RM from Stores and the rest from _Test Warehouse 1."""
+	make_stock_entry(
+		item_code="Self RM",
+		qty=second_warehouse_qty,
+		to_warehouse="_Test Warehouse 1 - _TC",
+		purpose="Material Receipt",
+	)
+	so, scio = create_so_scio()
+	frappe.new_doc("Stock Entry").update(scio.make_rm_stock_entry_inward()).submit()
+	scio.reload()
+	wo = frappe.get_doc("Work Order", scio.make_work_order()[0])
+	wo.skip_transfer = 1
+	wo.required_items[-1].source_warehouse = "Stores - _TC"
+	wo.submit()
+
+	manufacture = frappe.new_doc("Stock Entry").update(make_stock_entry_from_wo(wo.name, "Manufacture"))
+	self_rm = next(item for item in manufacture.items if item.item_code == "Self RM")
+	self_rm.qty = 3
+	second_warehouse = frappe.copy_doc(self_rm)
+	second_warehouse.update({"qty": second_warehouse_qty, "s_warehouse": "_Test Warehouse 1 - _TC"})
+	manufacture.append("items", second_warehouse)
+	manufacture.submit()
+	return so, scio, manufacture
 
 
 def create_so_scio(service_item="Service Item 1", fg_item="Basic FG Item"):
