@@ -261,8 +261,8 @@ erpnext.accounts.PaymentReconciliationController = class PaymentReconciliationCo
 	bind_totals_on_row_select() {
 		["invoices", "payments"].forEach((fieldname) => {
 			this.frm.fields_dict[fieldname].grid.wrapper
-				.off("click.pr_totals")
-				.on("click.pr_totals", ".grid-row-check", () => this.update_totals());
+				.off("change.pr_totals")
+				.on("change.pr_totals", () => this.update_totals());
 		});
 	}
 
