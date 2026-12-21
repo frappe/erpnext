@@ -36,8 +36,9 @@ from erpnext.utilities.regional import temporary_flag
 
 
 class calculate_taxes_and_totals:
-	def __init__(self, doc: Document):
+	def __init__(self, doc: Document, *, preserve_item_rates=False):
 		self.doc = doc
+		self.preserve_item_rates = preserve_item_rates
 		frappe.flags.round_off_applicable_accounts = (
 			get_round_off_applicable_accounts(self.doc.company, [], self.doc) or []
 		)
@@ -219,7 +220,8 @@ class calculate_taxes_and_totals:
 
 	def calculate_item_rate(self, item):
 		# An item no rule applied to may still hold "[]", which must not override the rate typed in
-		applied_rules = self.get_rules_to_apply(item)
+		preserve_rate = self.preserve_item_rates and not item.get("is_free_item")
+		applied_rules = [] if preserve_rate else self.get_rules_to_apply(item)
 		has_pricing_rules = bool(applied_rules)
 
 		# pricing rules apply on the price list rate, as on the invoices and receipts made from this order
@@ -249,7 +251,7 @@ class calculate_taxes_and_totals:
 		calculated_rate = flt(item.rate_with_margin - item.discount_amount, item.precision("rate"))
 
 		# if rate is 0 or pricing rules are applicable, calculated rate is preferred
-		if has_pricing_rules or (not item.rate and not item.flags.keep_zero_rate):
+		if has_pricing_rules or (not item.rate and not item.flags.keep_zero_rate and not preserve_rate):
 			item.rate = calculated_rate
 			return
 

@@ -2630,6 +2630,98 @@ class TestPricingRule(ERPNextTestSuite):
 		edited.qty = edited.stock_qty = 3
 		self.assertEqual([row.name for row in reprice()], [edited.name])
 
+	def test_repricing_a_mixed_group_returns_all_revoked_gift_rules(self):
+		from erpnext.accounts.doctype.pricing_rule.pricing_rule import apply_pricing_rule
+
+		group = "_Test Item Group Desktops"
+		item = make_item("PR Stacked Gift Item", {"is_stock_item": 0, "item_group": group}).name
+		rules = []
+		for i in (1, 2):
+			gift = make_item(f"PR Stacked Gift {i}", {"is_stock_item": 0}).name
+			rules.append(
+				make_item_pricing_rule(
+					apply_on="Item Group",
+					item_group=group,
+					mixed_conditions=1,
+					min_qty=3,
+					price_or_product_discount="Product",
+					free_item=gift,
+					free_qty=1,
+					apply_multiple_pricing_rules=1,
+					has_priority=1,
+					priority=str(i),
+				).name
+			)
+		invoice = frappe.get_doc(
+			doctype="Sales Invoice",
+			company="_Test Company",
+			currency="INR",
+			posting_date=today(),
+			items=[
+				{
+					"name": f"row-{i}",
+					"item_code": item,
+					"item_group": group,
+					"qty": 1,
+					"stock_qty": 1,
+					"price_list_rate": 100,
+					"pricing_rules": frappe.as_json(rules),
+				}
+				for i in range(2)
+			],
+		)
+		edited, sibling = invoice.items
+		priced = apply_pricing_rule(
+			{
+				"doctype": invoice.doctype,
+				"company": invoice.company,
+				"currency": invoice.currency,
+				"transaction_date": invoice.posting_date,
+				"items": [{**edited.as_dict(), "child_docname": edited.name}],
+			},
+			doc=invoice.as_dict(),
+		)
+		self.assertEqual([row.name for row in priced], [edited.name, sibling.name])
+		self.assertEqual(priced[1].removed_free_item_rules, rules)
+
+	@ERPNextTestSuite.change_settings(
+		"Accounts Settings", {"fetch_valuation_rate_for_internal_transaction": 1}
+	)
+	def test_item_selection_preserves_internal_valuation_when_a_mixed_rate_rule_starts_applying(self):
+		group = "_Test Item Group Desktops"
+		items = [
+			make_item(code, {"is_stock_item": 0, "item_group": group}).name
+			for code in ("PR Mixed Internal A", "PR Mixed Internal B")
+		]
+		for item in items:
+			make_item_price(item, "_Test Price List", 100)
+		mixed_rule = make_item_pricing_rule(
+			apply_on="Item Group",
+			item_group=group,
+			mixed_conditions=1,
+			min_qty=3,
+			rate_or_discount="Rate",
+			rate=70,
+		).name
+		order = make_sales_order(
+			do_not_save=True,
+			selling_price_list="_Test Price List",
+			item_list=[{"item_code": items[0], "qty": 2}],
+		)
+		order.is_internal_customer = 1
+		first = order.items[0]
+		first.name = "row-1"
+		with patch("erpnext.utilities.transaction_base._get_incoming_rate", return_value=40):
+			order.process_item_selection(first.idx)
+			self.assertFalse(frappe.parse_json(first.pricing_rules))
+			second = order.append("items", {"name": "row-2", "item_code": items[1], "qty": 1})
+			order.process_item_selection(second.idx)
+
+		self.assertEqual(frappe.parse_json(first.pricing_rules), [mixed_rule])
+		self.assertEqual(first.price_list_rate, 70)
+		self.assertEqual(first.rate, 40)
+		self.assertEqual(first.stock_uom_rate, 40)
+
 	def test_mixed_product_rule_does_not_copy_stacked_price_discounts(self):
 		from erpnext.accounts.doctype.pricing_rule.pricing_rule import apply_pricing_rule
 

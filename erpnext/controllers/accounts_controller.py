@@ -833,10 +833,10 @@ class AccountsController(TransactionBase):
 		pos_check_field = "is_pos" if self.doctype == "Sales Invoice" else "is_paid"
 		return bool(cint(self.allocate_advances_automatically) and not cint(self.get(pos_check_field)))
 
-	def calculate_taxes_and_totals(self):
+	def calculate_taxes_and_totals(self, *, preserve_item_rates=False):
 		from erpnext.controllers.taxes_and_totals import calculate_taxes_and_totals
 
-		calculate_taxes_and_totals(self)
+		calculate_taxes_and_totals(self, preserve_item_rates=preserve_item_rates)
 
 		if self.doctype in (
 			"Sales Order",

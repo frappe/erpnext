@@ -896,6 +896,7 @@ erpnext.TransactionController = class TransactionController extends erpnext.taxe
 
 					callback: function (r) {
 						if (!r.exc) {
+							let fetch_internal_valuation_rate;
 							frappe.run_serially([
 								() => {
 									if (
@@ -915,13 +916,10 @@ erpnext.TransactionController = class TransactionController extends erpnext.taxe
 									}
 								},
 								async () => {
-									// for internal customer instead of pricing rule directly apply valuation rate on item
-									if (await me.set_internal_valuation_rate(item)) return;
-									me.frm.script_manager.trigger("price_list_rate", cdt, cdn);
-								},
-								() => {
-									if (me.frm.doc.is_internal_customer || me.frm.doc.is_internal_supplier) {
-										me.calculate_taxes_and_totals();
+									fetch_internal_valuation_rate =
+										await me.should_fetch_internal_valuation_rate();
+									if (!fetch_internal_valuation_rate) {
+										return me.frm.script_manager.trigger("price_list_rate", cdt, cdn);
 									}
 								},
 								() => me.toggle_conversion_factor(item),
@@ -935,8 +933,33 @@ erpnext.TransactionController = class TransactionController extends erpnext.taxe
 									}
 								},
 								() => {
-									if (item.has_mixed_pricing_rule || previous_pricing_rules) {
-										return me.apply_pricing_rule(item, true, previous_pricing_rules);
+									if (
+										!doc.ignore_pricing_rule &&
+										item.parentfield === "items" &&
+										!item.is_free_item &&
+										(previous_pricing_rules ||
+											doc.items.some(
+												(row) =>
+													row.name !== item.name &&
+													row.item_code &&
+													!row.is_free_item
+											))
+									) {
+										return me.apply_pricing_rule(
+											item,
+											true,
+											previous_pricing_rules,
+											fetch_internal_valuation_rate
+										);
+									}
+								},
+								async () => {
+									if (fetch_internal_valuation_rate) {
+										await me.set_internal_valuation_rate(
+											item,
+											fetch_internal_valuation_rate
+										);
+										me.calculate_taxes_and_totals();
 									}
 								},
 							]);
@@ -1045,15 +1068,20 @@ erpnext.TransactionController = class TransactionController extends erpnext.taxe
 		}
 	}
 
-	async set_internal_valuation_rate(item) {
+	async should_fetch_internal_valuation_rate() {
 		if (!this.frm.doc.is_internal_customer && !this.frm.doc.is_internal_supplier) return false;
-
-		const fetch_valuation_rate = await frappe.db.get_single_value(
-			"Accounts Settings",
-			"fetch_valuation_rate_for_internal_transaction"
+		return cint(
+			await frappe.db.get_single_value(
+				"Accounts Settings",
+				"fetch_valuation_rate_for_internal_transaction"
+			)
 		);
+	}
+
+	async set_internal_valuation_rate(item, fetch_valuation_rate) {
+		fetch_valuation_rate ??= await this.should_fetch_internal_valuation_rate();
 		if (fetch_valuation_rate) {
-			this.get_incoming_rate(
+			await this.get_incoming_rate(
 				item,
 				this.frm.doc.posting_date || this.frm.doc.transaction_date,
 				this.frm.doc.posting_time || this.frm.doc.transaction_time,
@@ -1089,20 +1117,26 @@ erpnext.TransactionController = class TransactionController extends erpnext.taxe
 		const request_id = (this.incoming_rate_requests[item.name] || 0) + 1;
 		this.incoming_rate_requests[item.name] = request_id;
 
-		frappe.call({
-			method: "erpnext.stock.utils.get_incoming_rate",
-			type: "QUERY",
-			args: {
-				args: item_args,
-			},
-			callback: (r) => {
-				if (this.incoming_rate_requests[item.name] !== request_id) return;
+		return frappe
+			.call({
+				method: "erpnext.stock.utils.get_incoming_rate",
+				type: "QUERY",
+				args: {
+					args: item_args,
+				},
+			})
+			.then((r) => {
+				if (r.exc || this.incoming_rate_requests[item.name] !== request_id) return;
 				// the qty handler refetches an internal customer's rate, so skip the answer for an older qty
 				if (this.frm.doc.is_internal_customer && item.qty * item.conversion_factor !== stock_qty)
 					return;
-				frappe.model.set_value(item.doctype, item.name, "rate", r.message * item.conversion_factor);
-			},
-		});
+				return frappe.model.set_value(
+					item.doctype,
+					item.name,
+					"rate",
+					r.message * item.conversion_factor
+				);
+			});
 	}
 
 	serial_no(doc, cdt, cdn) {
@@ -2350,8 +2384,6 @@ erpnext.TransactionController = class TransactionController extends erpnext.taxe
 	}
 
 	remove_pricing_rule_for_item(item) {
-		// capture pricing rule before removing it to delete free items
-		let removed_pricing_rule = item.pricing_rules;
 		if (item.pricing_rules) {
 			let me = this;
 			return this.frm.call({
@@ -2373,7 +2405,7 @@ erpnext.TransactionController = class TransactionController extends erpnext.taxe
 				},
 				callback: function (r) {
 					if (!r.exc && r.message) {
-						me.remove_pricing_rule(r.message, removed_pricing_rule, item.name);
+						me.remove_pricing_rule(r.message, item.name);
 						me.calculate_taxes_and_totals();
 						if (me.frm.doc.apply_discount_on) me.frm.trigger("apply_discount_on");
 					}
@@ -2382,7 +2414,7 @@ erpnext.TransactionController = class TransactionController extends erpnext.taxe
 		}
 	}
 
-	apply_pricing_rule(item, calculate_taxes_and_totals, previous_pricing_rules) {
+	apply_pricing_rule(item, calculate_taxes_and_totals, previous_pricing_rules, preserve_sibling_rates) {
 		if (this.frm.doc.doctype === "Request for Quotation") {
 			return;
 		}
@@ -2402,18 +2434,19 @@ erpnext.TransactionController = class TransactionController extends erpnext.taxe
 			return;
 		}
 
-		return this.frm.call({
-			method: "erpnext.accounts.doctype.pricing_rule.pricing_rule.apply_pricing_rule",
-			type: "QUERY",
-			args: { args: args, doc: me.frm.doc },
-			callback: function (r) {
+		return this.frm
+			.call({
+				method: "erpnext.accounts.doctype.pricing_rule.pricing_rule.apply_pricing_rule",
+				type: "QUERY",
+				args: { args: args, doc: me.frm.doc },
+			})
+			.then(async (r) => {
 				if (!r.exc && r.message) {
-					me._set_values_for_item_list(r.message);
+					await me._set_values_for_item_list(r.message, preserve_sibling_rates ? item.name : null);
 					if (item) me.set_gross_profit(item);
 					if (me.frm.doc.apply_discount_on) me.frm.trigger("apply_discount_on");
 				}
-			},
-		});
+			});
 	}
 
 	_get_args(item, previous_pricing_rules) {
@@ -2492,26 +2525,35 @@ erpnext.TransactionController = class TransactionController extends erpnext.taxe
 		return item_list;
 	}
 
-	_set_values_for_item_list(children) {
+	async _set_values_for_item_list(children, selected_internal_row) {
 		const items_rule_dict = {};
-		const removed_free_items = [];
+		const removed_free_item_rules = new Set();
+		const sibling_valuations = [];
+		const pricing_updates = [];
 
 		for (const child of children) {
-			const existing_pricing_rule = frappe.model.get_value(child.doctype, child.name, "pricing_rules");
+			const row = frappe.get_doc(child.doctype, child.name);
+			const existing_pricing_rule = row?.pricing_rules;
+			if (selected_internal_row && row && row.name !== selected_internal_row) {
+				sibling_valuations.push([row, row.rate]);
+			}
+			const set_value = (field, value) => {
+				const update = frappe.model.set_value(child.doctype, child.name, field, value);
+				if (selected_internal_row) pricing_updates.push(update);
+			};
 
 			for (const [key, value] of Object.entries(child)) {
 				// The percentage handler calculates the amount; triggering both clears the discount.
 				if (key === "discount_amount" && child.discount_percentage) continue;
 
-				if (!["doctype", "name"].includes(key)) {
+				if (!["doctype", "name", "remove_free_item", "removed_free_item_rules"].includes(key)) {
 					if (key === "price_list_rate") {
-						const doc = frappe.get_doc(child.doctype, child.name);
-						if (doc) doc.price_list_rate = value; // silent update so rate trigger uses correct value
-						frappe.model.set_value(child.doctype, child.name, "rate", value);
+						if (row) row.price_list_rate = value; // silent update so rate trigger uses correct value
+						set_value("rate", value);
 					}
 
 					if (key === "pricing_rules") {
-						frappe.model.set_value(child.doctype, child.name, key, value);
+						set_value(key, value);
 					}
 
 					if (key !== "free_item_data") {
@@ -2524,7 +2566,7 @@ erpnext.TransactionController = class TransactionController extends erpnext.taxe
 							}
 						}
 
-						frappe.model.set_value(child.doctype, child.name, key, value);
+						set_value(key, value);
 					}
 				}
 			}
@@ -2544,8 +2586,8 @@ erpnext.TransactionController = class TransactionController extends erpnext.taxe
 			if (child.free_item_data && child.free_item_data.length > 0) {
 				this.apply_product_discount(child);
 			}
-			if (child.remove_free_item && existing_pricing_rule) {
-				removed_free_items.push([child, existing_pricing_rule]);
+			for (const rule of child.removed_free_item_rules || []) {
+				removed_free_item_rules.add(rule);
 			}
 
 			if (child.apply_rule_on_other_items && JSON.parse(child.apply_rule_on_other_items).length) {
@@ -2554,8 +2596,13 @@ erpnext.TransactionController = class TransactionController extends erpnext.taxe
 		}
 
 		this.apply_rule_on_other_items(items_rule_dict);
-		for (const [child, previous_rules] of removed_free_items) {
-			this.remove_pricing_rule(child, previous_rules);
+		this.remove_free_items_for_rules(removed_free_item_rules);
+		if (selected_internal_row) {
+			await Promise.all(pricing_updates);
+			// A sibling's item and stock quantity have not changed, so its valuation still applies.
+			await Promise.all(
+				sibling_valuations.map(([row, rate]) => frappe.model.set_value(row, "rate", rate))
+			);
 		}
 		this.calculate_taxes_and_totals();
 	}
@@ -2702,7 +2749,28 @@ erpnext.TransactionController = class TransactionController extends erpnext.taxe
 			});
 	}
 
-	remove_pricing_rule(item, removed_pricing_rule, row_name) {
+	remove_free_items_for_rules(removed_rules, excluded_row_name) {
+		if (!removed_rules.size) return;
+		const items = this.frm.doc.items;
+		const active_rules = new Set();
+		for (const row of items) {
+			if (row.is_free_item || row.name === excluded_row_name || !row.pricing_rules) continue;
+			const parsed = frappe.utils.parse_json(row.pricing_rules);
+			for (const rule of Array.isArray(parsed) ? parsed : row.pricing_rules.split(",")) {
+				active_rules.add(rule);
+			}
+		}
+
+		this.frm.doc.items = items.filter(
+			(row) =>
+				!row.is_free_item ||
+				!removed_rules.has(row.pricing_rules) ||
+				active_rules.has(row.pricing_rules)
+		);
+		refresh_field("items");
+	}
+
+	remove_pricing_rule(item, row_name) {
 		let me = this;
 		const fields = [
 			"discount_percentage",
@@ -2715,29 +2783,8 @@ erpnext.TransactionController = class TransactionController extends erpnext.taxe
 			return;
 		}
 
-		if (item.remove_free_item) {
-			let items = [];
-
-			me.frm.doc.items.forEach((d) => {
-				// Keep a gift while its rule still applies to another paid row.
-				if (
-					d.item_code != item.remove_free_item ||
-					!d.is_free_item ||
-					!d.pricing_rules ||
-					!removed_pricing_rule?.includes(d.pricing_rules) ||
-					me.frm.doc.items.some(
-						(row) =>
-							!row.is_free_item &&
-							row.name !== row_name &&
-							row.pricing_rules?.includes(d.pricing_rules)
-					)
-				) {
-					items.push(d);
-				}
-			});
-
-			me.frm.doc.items = items;
-			refresh_field("items");
+		if (item.removed_free_item_rules?.length) {
+			this.remove_free_items_for_rules(new Set(item.removed_free_item_rules), row_name);
 		} else if (item.applied_on_items && item.apply_on) {
 			const applied_on_items = item.applied_on_items.split(",");
 			me.frm.doc.items.forEach((row) => {

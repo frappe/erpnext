@@ -709,8 +709,6 @@ def get_pricing_rule_for_item(args, doc=None, for_validate=False, *, batch=None)
 					item_details["apply_rule_on_other_items"] = json.dumps(
 						pricing_rule.apply_rule_on_other_items
 					)
-			elif pricing_rule.mixed_conditions:
-				item_details.has_mixed_pricing_rule = True
 
 			if not pricing_rule.validate_applied_rule:
 				has_rule_to_apply = True
@@ -976,6 +974,7 @@ def reset_pricing_rule_details(pricing_rules, item_details, item_code=None, rate
 		get_pricing_rule_items,
 	)
 
+	removed_free_item_rules = []
 	for d in get_applied_pricing_rules(pricing_rules):
 		if not d or not frappe.db.exists("Pricing Rule", d):
 			continue
@@ -996,12 +995,15 @@ def reset_pricing_rule_details(pricing_rules, item_details, item_code=None, rate
 			item_details.remove_free_item = (
 				item_code if pricing_rule.get("same_item") else pricing_rule.get("free_item")
 			)
+			removed_free_item_rules.append(pricing_rule.name)
 
 		if pricing_rule.apply_rule_on_other:
 			items = get_pricing_rule_items(pricing_rule, other_items=True)
 			item_details.apply_on = frappe.scrub(pricing_rule.apply_rule_on_other)
 			item_details.applied_on_items = ",".join(items)
 
+	if removed_free_item_rules:
+		item_details.removed_free_item_rules = removed_free_item_rules
 	item_details.pricing_rules = ""
 	item_details.pricing_rule_removed = True
 

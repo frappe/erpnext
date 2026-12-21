@@ -532,6 +532,7 @@ class TransactionBase(StatusUpdater):
 		self.set_item_rate_and_discounts(item_obj, item_details)
 		self.add_taxes_from_item_template(item_obj, item_details)
 		self.add_free_item(item_obj, item_details)
+		uses_valuation_rate = self.should_fetch_internal_valuation_rate()
 		self.handle_internal_parties(item_obj, item_details)
 		self.conversion_factor(item_obj, item_details)
 		if parentfield == "items":
@@ -546,6 +547,9 @@ class TransactionBase(StatusUpdater):
 				self.set_fetched_values(row, details)
 				self.set_item_rate_and_discounts(row, details)
 				self.add_free_item(row, details)
+				if uses_valuation_rate:
+					self.handle_internal_parties(row, details)
+					self.calculate_stock_uom_rate(row)
 			if previous_rules:
 				previous_rules.difference_update(
 					rule
@@ -554,7 +558,7 @@ class TransactionBase(StatusUpdater):
 					for rule in get_applied_pricing_rules(row.get("pricing_rules"))
 				)
 				self.remove_free_items_for_rules(previous_rules)
-		self.calculate_taxes_and_totals()
+		self.calculate_taxes_and_totals(preserve_item_rates=uses_valuation_rate)
 
 	def reset_pricing_rule_values(self, item_obj: object) -> None:
 		"""Clear the margin that the previous item's pricing rules set. Item details reset the discount."""
@@ -578,13 +582,16 @@ class TransactionBase(StatusUpdater):
 			if hasattr(item_obj, k):
 				setattr(item_obj, k, v)
 
-	def handle_internal_parties(self, item_obj: object, item_details: dict) -> None:
-		fetch_valuation_rate_for_internal_transaction = cint(
-			frappe.get_single_value("Accounts Settings", "fetch_valuation_rate_for_internal_transaction")
+	def should_fetch_internal_valuation_rate(self) -> bool:
+		return bool(
+			(self.get("is_internal_customer") or self.get("is_internal_supplier"))
+			and cint(
+				frappe.get_single_value("Accounts Settings", "fetch_valuation_rate_for_internal_transaction")
+			)
 		)
-		if (
-			self.get("is_internal_customer") or self.get("is_internal_supplier")
-		) and fetch_valuation_rate_for_internal_transaction:
+
+	def handle_internal_parties(self, item_obj: object, item_details: dict) -> None:
+		if self.should_fetch_internal_valuation_rate():
 			stock_qty = item_obj.qty * item_obj.conversion_factor
 			# a delivery takes the stock out, so ask for its outgoing rate as set_incoming_rate does
 			is_outgoing = self.get("is_internal_customer") and not self.get("is_return")
