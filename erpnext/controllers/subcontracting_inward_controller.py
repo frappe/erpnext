@@ -970,18 +970,7 @@ class SubcontractingInwardController:
 				)
 
 			main_item_code = next(fg for fg in self.items if fg.is_finished_item).item_code
-<<<<<<< HEAD
-			existing_rows = [(d.rm_item_code, d.warehouse) for d in data if not d.is_customer_provided_item]
-=======
-			next_received_idx = (
-				frappe.db.count(
-					"Subcontracting Inward Order Received Item",
-					{"parent": self.subcontracting_inward_order},
-				)
-				+ 1
-			)
 			existing_rows = own_rows | used_item_wh
->>>>>>> 9ed7c32 (fix(subcontracting): bill own material once when consumed from several warehouses)
 			for (item_code, warehouse), qty in item_code_wh.items():
 				if (item_code, warehouse) in existing_rows or frappe.get_cached_value(
 					"Item", item_code, "is_customer_provided_item"

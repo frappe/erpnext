@@ -1057,7 +1057,7 @@ class IntegrationTestSubcontractingInwardOrder(ERPNextTestSuite):
 		self.assertEqual(len(si.items), 0)
 
 	def test_self_rm_consumed_from_two_warehouses_is_billed_once(self):
-		from erpnext.selling.doctype.sales_order.mapper import make_sales_invoice
+		from erpnext.selling.doctype.sales_order.sales_order import make_sales_invoice
 
 		so, scio, manufacture = make_manufacture_with_self_rm_from_two_warehouses(2)
 
@@ -1080,7 +1080,7 @@ class IntegrationTestSubcontractingInwardOrder(ERPNextTestSuite):
 		)
 
 	def test_manufacture_cancel_refused_when_self_rm_billed_above_required(self):
-		from erpnext.selling.doctype.sales_order.mapper import make_sales_invoice
+		from erpnext.selling.doctype.sales_order.sales_order import make_sales_invoice
 
 		so, _scio, manufacture = make_manufacture_with_self_rm_from_two_warehouses(3)
 
@@ -2708,25 +2708,6 @@ def receive_batch_in_two_lots(scio):
 	return batches
 
 
-<<<<<<< HEAD
-def create_so_scio(service_item="Service Item 1", fg_item="Basic FG Item"):
-=======
-def make_manufacture_with_extra_material(extra_qtys):
-	_so, scio = create_so_scio()
-	frappe.new_doc("Stock Entry").update(scio.make_rm_stock_entry_inward()).submit()
-	scio.reload()
-	wo = frappe.get_doc("Work Order", scio.make_work_order()[0])
-	wo.skip_transfer = 1
-	wo.required_items[-1].source_warehouse = "Stores - _TC"
-	wo.submit()
-
-	manufacture = frappe.new_doc("Stock Entry").update(make_stock_entry_from_wo(wo.name, "Manufacture"))
-	for qty in extra_qtys:
-		manufacture.append("items", {"item_code": "_Test Item", "qty": qty, "s_warehouse": "Stores - _TC"})
-	manufacture.submit()
-	return scio, manufacture
-
-
 def make_manufacture_with_self_rm_from_two_warehouses(second_warehouse_qty):
 	"""Manufacture taking 3 Self RM from Stores and the rest from _Test Warehouse 1."""
 	make_stock_entry(
@@ -2753,8 +2734,7 @@ def make_manufacture_with_self_rm_from_two_warehouses(second_warehouse_qty):
 	return so, scio, manufacture
 
 
-def create_so_scio(service_item="Service Item 1", fg_item="Basic FG Item", warehouse="_Test Warehouse - _TC"):
->>>>>>> b4ec95d (test(subcontracting): share setup of own material consumed from two warehouses)
+def create_so_scio(service_item="Service Item 1", fg_item="Basic FG Item"):
 	item_list = [{"item_code": service_item, "qty": 5, "fg_item": fg_item, "fg_item_qty": 5}]
 	so = make_sales_order(is_subcontracted=1, item_list=item_list)
 	scio = make_subcontracting_inward_order(so.name)
