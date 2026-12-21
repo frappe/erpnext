@@ -12,7 +12,7 @@ from typing import Any
 
 import frappe
 from frappe import _, is_whitelisted
-from frappe.database.operator_map import OPERATOR_MAP
+from frappe.database.operator_map import NESTED_SET_OPERATORS, OPERATOR_MAP
 from frappe.utils import escape_html
 from frappe.utils.safe_exec import WHITELISTED_SAFE_EVAL_GLOBALS
 
@@ -575,7 +575,7 @@ class AccountFilterValidator(Validator):
 
 			normalized_operator = operator.casefold()
 
-			if normalized_operator not in OPERATOR_MAP:
+			if normalized_operator not in OPERATOR_MAP and normalized_operator not in NESTED_SET_OPERATORS:
 				return _("Invalid operator '{0}'.").format(operator)
 
 			if normalized_operator in ["in", "not in"] and not isinstance(value, list):
