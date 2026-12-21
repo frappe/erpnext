@@ -603,20 +603,17 @@ class StockReconciliation(StockController):
 
 				current_qty = entry.qty
 			else:
-				current_qty = flt(
-					get_batch_qty_for_stock(
-						entry.batch_no,
-						row.warehouse,
-						item_code=row.item_code,
-						ignore_voucher_nos=[self.name],
-						posting_date=self.posting_date,
-						posting_time=self.posting_time,
-						for_stock_levels=True,
-						ignore_reserved_stock=True,
-						consider_negative_batches=True,
-						do_not_check_future_batches=True,
-					),
-					entry.precision("qty"),
+				current_qty = get_batch_qty_for_stock(
+					entry.batch_no,
+					row.warehouse,
+					item_code=row.item_code,
+					ignore_voucher_nos=[self.name],
+					posting_date=self.posting_date,
+					posting_time=self.posting_time,
+					for_stock_levels=True,
+					ignore_reserved_stock=True,
+					consider_negative_batches=True,
+					do_not_check_future_batches=True,
 				)
 
 				if not current_qty:
