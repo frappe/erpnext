@@ -88,7 +88,7 @@ class PutawayRule(Document):
 
 	def validate_capacity(self):
 		stock_uom = frappe.db.get_value("Item", self.item_code, "stock_uom")
-		balance_qty = _get_stock_balance(self.item_code, self.warehouse, nowdate())
+		balance_qty = 0 if self.disable else _get_stock_balance(self.item_code, self.warehouse, nowdate())
 
 		if flt(self.stock_capacity) < flt(balance_qty):
 			frappe.throw(
