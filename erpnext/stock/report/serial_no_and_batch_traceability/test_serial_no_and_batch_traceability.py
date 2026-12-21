@@ -696,6 +696,64 @@ class TestSerialNoAndBatchTraceability(ERPNextTestSuite):
 
 		self.assertEqual([row["reference_name"] for row in rows if row.get("item_code")], [issue.name])
 
+	def test_forward_trace_shows_an_issue_from_each_warehouse(self):
+		item = self.make_batch_item("TRH")
+		batch = self.get_batch(
+			make_stock_entry(item_code=item, to_warehouse="Stores - _TC", qty=4, rate=100), 0
+		)
+		make_stock_entry(
+			item_code=item,
+			from_warehouse="Stores - _TC",
+			to_warehouse="Finished Goods - _TC",
+			qty=1,
+			batch_no=batch,
+			use_serial_batch_fields=1,
+		)
+		issue = frappe.new_doc("Stock Entry")
+		issue.update(
+			{"purpose": "Material Issue", "stock_entry_type": "Material Issue", "company": "_Test Company"}
+		)
+		for warehouse, qty in (("Stores - _TC", 2), ("Finished Goods - _TC", 1)):
+			issue.append(
+				"items",
+				{
+					"item_code": item,
+					"qty": qty,
+					"s_warehouse": warehouse,
+					"batch_no": batch,
+					"use_serial_batch_fields": 1,
+				},
+			)
+		issue.submit()
+
+		rows = self.run_report(item_code=item, batches=[batch], traceability_direction="Forward")
+
+		self.assertCountEqual(
+			[(row["warehouse"], row["qty"]) for row in rows if row.get("reference_name") == issue.name],
+			[("Stores - _TC", -2), ("Finished Goods - _TC", -1)],
+		)
+
+	def test_forward_trace_shows_the_customer_only_to_users_who_can_read_the_invoice(self):
+		from frappe.core.doctype.user_permission.test_user_permission import create_user
+
+		from erpnext.accounts.doctype.sales_invoice.test_sales_invoice import create_sales_invoice
+
+		item = self.make_batch_item("TRV")
+		batch = self.get_batch(
+			make_stock_entry(item_code=item, to_warehouse="Stores - _TC", qty=4, rate=100), 0
+		)
+		invoice = create_sales_invoice(
+			item_code=item, qty=1, update_stock=1, warehouse="Stores - _TC", batch_no=batch
+		)
+
+		def get_customer():
+			rows = self.run_report(item_code=item, batches=[batch], traceability_direction="Forward")
+			return next(row.get("customer") for row in rows if row.get("reference_name") == invoice.name)
+
+		self.assertEqual(get_customer(), invoice.customer)
+		with self.set_user(create_user("traceability_stock_user@example.com", "Stock User").name):
+			self.assertIsNone(get_customer())
+
 	def test_forward_trace_shows_what_a_stock_reconciliation_wrote_off(self):
 		item = self.make_batch_item("TRW")
 		batch = self.get_batch(
