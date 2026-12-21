@@ -3,6 +3,10 @@ shared:
     - base~=^(develop|version-15-hotfix|version-16-hotfix)$
     - label!=dont-merge
     - check-success=linters
+    # Same types as commitlint.config.js; rechecked on every title edit
+    - or:
+        - 'title~=^(build|chore|ci|docs|feat|fix|perf|refactor|revert|style|test)(\(.+\))?!?: \S'
+        - 'title~=^[Rr]evert '
   suite_checks: &suite_checks
     - or:
         - and:
