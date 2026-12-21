@@ -1954,3 +1954,24 @@ class TestSerialNoAndBatchTraceability(ERPNextTestSuite):
 		repack.save()
 
 		self.assertRaises(frappe.ValidationError, repack.submit)
+
+	@ERPNextTestSuite.change_settings("Buying Settings", TRANSFERRED_BACKFLUSH)
+	def test_qty_rebuild_keeps_the_parts_of_a_split_batch(self):
+		raw = self.make_batch_item("TRKQ")
+		receipt, batches, _raw_entry = self.make_split_receipt("TRKQ", raw)
+		supplied = receipt.supplied_items[0]
+
+		# the rebuild gives the batch one entry of the same qty
+		SerialBatchCreation(
+			{
+				"item_code": supplied.rm_item_code,
+				"warehouse": receipt.supplier_warehouse,
+				"serial_and_batch_bundle": supplied.serial_and_batch_bundle,
+				"type_of_transaction": "Outward",
+				"qty": -10,
+			}
+		).update_serial_and_batch_entries()
+
+		self.assertEqual(
+			self.get_bundle_parts(supplied.serial_and_batch_bundle), [(-6, batches[0]), (-4, batches[1])]
+		)
