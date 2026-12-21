@@ -1302,14 +1302,25 @@ class calculate_taxes_and_totals:
 			self.calculate_outstanding_amount()
 
 	def get_item_base_rate(self, item):
-		applied_rules = get_applied_pricing_rules(item.pricing_rules)
-		has_pricing_rules = bool(applied_rules) and not self.doc.ignore_pricing_rule
+		applied_rules = self.get_rules_to_apply(item)
+		has_pricing_rules = bool(applied_rules)
 		base_rate = (
 			flt(item.price_list_rate)
 			if has_pricing_rules
 			else get_effective_base_rate(item, item.price_list_rate)
 		)
 		return base_rate, has_pricing_rules, applied_rules
+
+	def get_rules_to_apply(self, item):
+		if self.doc.ignore_pricing_rule:
+			return []
+
+		# a validate-only rule checks the row on save and never changes it
+		return [
+			d
+			for d in get_applied_pricing_rules(item.pricing_rules)
+			if not frappe.get_cached_value("Pricing Rule", d, "validate_applied_rule")
+		]
 
 	def calculate_margin(self, item, base_rate=None, applied_rules=None, has_pricing_rules=None):
 		rate_with_margin = 0.0
