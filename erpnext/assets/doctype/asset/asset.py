@@ -1143,26 +1143,28 @@ class Asset(AccountsController):
 		if (self.asset_type == "Composite Asset" or (purchase_document and self.purchase_amount)) and getdate(
 			self.available_for_use_date
 		) <= getdate():
-			gl_entries.append(
-				self.get_gl_dict(
-					{
-						"account": cwip_account,
-						"against": fixed_asset_account,
-						"remarks": self.get("remarks") or _("Accounting Entry for Asset"),
-						"posting_date": self.available_for_use_date,
-						"credit": self.purchase_amount,
-						"credit_in_account_currency": self.purchase_amount,
-						"cost_center": self.cost_center,
-					},
-					item=self,
+			cwip_credits = self.get_cwip_credits(cwip_account)
+			for account, amount in cwip_credits.items():
+				gl_entries.append(
+					self.get_gl_dict(
+						{
+							"account": account,
+							"against": fixed_asset_account,
+							"remarks": self.get("remarks") or _("Accounting Entry for Asset"),
+							"posting_date": self.available_for_use_date,
+							"credit": amount,
+							"credit_in_account_currency": amount,
+							"cost_center": self.cost_center,
+						},
+						item=self,
+					)
 				)
-			)
 
 			gl_entries.append(
 				self.get_gl_dict(
 					{
 						"account": fixed_asset_account,
-						"against": cwip_account,
+						"against": ", ".join(cwip_credits),
 						"remarks": self.get("remarks") or _("Accounting Entry for Asset"),
 						"posting_date": self.available_for_use_date,
 						"debit": self.purchase_amount,
@@ -1178,6 +1180,36 @@ class Asset(AccountsController):
 
 			make_gl_entries(gl_entries)
 			self.db_set("booked_fixed_asset", 1)
+
+	def get_cwip_credits(self, cwip_account):
+		"""Credit each capitalized component's value to the CWIP account its purchase was booked to."""
+		precision = self.precision("purchase_amount")
+		credits = {}
+		capitalizations = []
+		if self.asset_type == "Composite Asset":
+			capitalizations = frappe.get_all(
+				"Asset Capitalization", filters={"target_asset": self.name, "docstatus": 1}, pluck="name"
+			)
+
+		if capitalizations:
+			components = frappe.get_all(
+				"Asset Capitalization Asset Item",
+				filters={"parenttype": "Asset Capitalization", "parent": ["in", capitalizations]},
+				fields=["asset", "asset_value"],
+			)
+			for row in components:
+				component = frappe.get_doc("Asset", row.asset)
+				if component.asset_type != "Composite Component" or not component.validate_make_gl_entry():
+					continue
+
+				account = component.get_cwip_account()
+				credits[account] = flt(credits.get(account, 0) + flt(row.asset_value), precision)
+
+		own_amount = flt(flt(self.purchase_amount) - sum(credits.values()), precision)
+		if own_amount > 0:
+			credits[cwip_account] = flt(credits.get(cwip_account, 0) + own_amount, precision)
+
+		return credits
 
 	def check_asset_capitalization_gl_entries(self):
 		if self.asset_type == "Composite Asset":
