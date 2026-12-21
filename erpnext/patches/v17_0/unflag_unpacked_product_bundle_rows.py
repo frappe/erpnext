@@ -8,22 +8,23 @@ def execute():
 		rows = frappe.get_all(
 			doctype,
 			filters={"is_product_bundle": 1, "docstatus": ["!=", 0]},
-			fields=["name", "parent"],
+			fields=["name", "parent", "item_code"],
 		)
+		# by voucher and item: older versions linked a repeated bundle's components to its last row only
 		packed = set()
 		for parents in create_batch(list({row.parent for row in rows}), 1000):
 			packed.update(
-				frappe.get_all(
+				(packed_item.parent, packed_item.parent_item)
+				for packed_item in frappe.get_all(
 					"Packed Item",
 					filters={"parenttype": doctype.removesuffix(" Item"), "parent": ["in", parents]},
-					pluck="parent_detail_docname",
+					fields=["parent", "parent_item"],
 				)
 			)
 
 		unpacked = {
 			row.name: {"is_product_bundle": 0, "product_bundle": None}
 			for row in rows
-			if row.name not in packed
+			if (row.parent, row.item_code) not in packed
 		}
-		if unpacked:
-			frappe.db.bulk_update(doctype, unpacked, update_modified=False)
+		frappe.db.bulk_update(doctype, unpacked, update_modified=False)
