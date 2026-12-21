@@ -272,6 +272,23 @@ class TestPaymentEntry(ERPNextTestSuite):
 		outstanding_amount = flt(frappe.db.get_value("Sales Invoice", si.name, "outstanding_amount"))
 		self.assertEqual(outstanding_amount, 100)
 
+	@ERPNextTestSuite.change_settings("Currency Exchange Settings", {"disabled": 1})
+	def test_payment_entry_creation_without_exchange_rate(self):
+		for field in ("from_currency", "to_currency"):
+			frappe.db.delete("Currency Exchange", {field: "USD"})
+
+		si = create_sales_invoice(
+			customer="_Test Customer USD",
+			debit_to="_Test Receivable USD - _TC",
+			currency="USD",
+			conversion_rate=1.10,
+		)
+		pe = get_payment_entry("Sales Invoice", si.name, bank_account="_Test Bank USD - _TC")
+
+		self.assertEqual((pe.source_exchange_rate, pe.target_exchange_rate), (0, 0))
+		self.assertEqual(pe.unallocated_amount, 0)
+		self.assertEqual(pe.references[0].allocated_amount, 100)
+
 	def test_reference_outstanding_amount_on_advance_pull(self):
 		from erpnext.selling.doctype.sales_order.mapper import make_sales_invoice
 

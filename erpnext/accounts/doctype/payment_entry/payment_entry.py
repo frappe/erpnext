@@ -1399,12 +1399,15 @@ class PaymentEntry(AccountsController):
 		)
 
 	def set_unallocated_amount(self):
-		self.unallocated_amount = flt(
-			max(0, self.get_base_unallocated_amount()) / self.get_exchange_rate(),
-			get_field_precision(
-				self.meta.get_field("unallocated_amount"), self, currency=self.party_account_currency
-			),
-		)
+		exchange_rate = self.get_exchange_rate()
+		self.unallocated_amount = 0
+		if exchange_rate:
+			self.unallocated_amount = flt(
+				max(0, self.get_base_unallocated_amount()) / exchange_rate,
+				get_field_precision(
+					self.meta.get_field("unallocated_amount"), self, currency=self.party_account_currency
+				),
+			)
 
 	def get_base_unallocated_amount(self):
 		if not self.party or self.payment_type == "Internal Transfer":
@@ -1420,14 +1423,20 @@ class PaymentEntry(AccountsController):
 
 	def get_unallocated_amount_rounding(self):
 		base_unallocated_amount = self.get_base_unallocated_amount()
-		rounding = base_unallocated_amount - self.unallocated_amount * self.get_exchange_rate()
+		exchange_rate = self.get_exchange_rate()
+		rounding = base_unallocated_amount - self.unallocated_amount * exchange_rate
 		# A rounded-up advance can leave a negative base remainder when fully allocated.
 		# Do not write off allocations exceeding the rounded payment balance.
-		if rounding < 0 and self.total_allocated_amount > flt(
-			(self.base_total_allocated_amount + base_unallocated_amount) / self.get_exchange_rate(),
-			get_field_precision(
-				self.meta.get_field("unallocated_amount"), self, currency=self.party_account_currency
-			),
+		if (
+			rounding < 0
+			and exchange_rate
+			and self.total_allocated_amount
+			> flt(
+				(self.base_total_allocated_amount + base_unallocated_amount) / exchange_rate,
+				get_field_precision(
+					self.meta.get_field("unallocated_amount"), self, currency=self.party_account_currency
+				),
+			)
 		):
 			return 0
 
