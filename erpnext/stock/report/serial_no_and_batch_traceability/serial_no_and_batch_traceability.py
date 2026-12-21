@@ -5,6 +5,7 @@ from collections import defaultdict
 
 import frappe
 from frappe import _
+from frappe.query_builder.functions import CombineDatetime, Sum
 from frappe.utils import flt
 from pypika.terms import ExistsCriterion
 
@@ -13,6 +14,7 @@ from erpnext.stock.doctype.company_restriction.company_restriction import (
 	get_allowed_masters_condition,
 )
 from erpnext.stock.report.utils import prepare_serial_batch_report
+from erpnext.stock.utils import get_combine_datetime
 
 
 def execute(filters: dict | None = None):
@@ -444,30 +446,34 @@ class ReportData:
 		return materials + self.get_consumed_materials(sabb_data)
 
 	def get_consumed_materials(self, sabb_data):
-		"""Materials of the work order's consumption entries, shared by every finished good it made."""
+		"""Materials of the work order's consumption entries up to the Manufacture, shared by every finished
+		good made since: a consumption entry consumes for the finished goods still to be made."""
 		work_order = self.get_work_order_of_finished_good(sabb_data)
 		if not work_order:
 			return []
 
 		stock_entry = frappe.qb.DocType("Stock Entry")
 		materials = self.get_material_rows(
-			(stock_entry.purpose == CONSUMPTION) & (stock_entry.work_order == work_order.name)
+			(stock_entry.purpose == CONSUMPTION)
+			& (stock_entry.work_order == work_order.name)
+			& (CombineDatetime(stock_entry.posting_date, stock_entry.posting_time) <= work_order.made_on)
 		)
 		if not materials:
 			return []
 
-		# each operation consumes for the whole work order qty, which over-production can exceed
+		produced_qty = self.get_produced_qty(work_order.name, min(row.entry_datetime for row in materials))
+
+		# each operation consumes an item for the whole work order qty, which over-production can exceed
 		operations = self.get_job_card_operations({row.job_card for row in materials if row.job_card})
 		consumed_for_qty = defaultdict(float)
-		for _name, job_card, fg_completed_qty in {
-			(row.reference_name, row.job_card, row.fg_completed_qty) for row in materials
+		for _name, job_card, item_code, fg_completed_qty in {
+			(row.reference_name, row.job_card, row.item_code, row.fg_completed_qty) for row in materials
 		}:
-			consumed_for_qty[operations.get(job_card)] += flt(fg_completed_qty)
+			consumed_for_qty[(operations.get(job_card), item_code)] += flt(fg_completed_qty)
 
 		for material in materials:
-			material.fg_completed_qty = max(
-				consumed_for_qty[operations.get(material.job_card)], flt(work_order.produced_qty)
-			)
+			key = (operations.get(material.job_card), material.item_code)
+			material.fg_completed_qty = max(consumed_for_qty[key], produced_qty)
 			material.qty = get_material_qty(material, sabb_data.qty)
 
 		return materials
@@ -489,17 +495,36 @@ class ReportData:
 		if sabb_data.reference_doctype != "Stock Entry":
 			return
 
-		work_order = frappe.db.get_value(
-			"Stock Entry", {"name": sabb_data.reference_name, "purpose": "Manufacture"}, "work_order"
+		manufacture = frappe.db.get_value(
+			"Stock Entry",
+			{"name": sabb_data.reference_name, "purpose": "Manufacture"},
+			["work_order", "posting_date", "posting_time"],
+			as_dict=True,
 		)
-		if not work_order:
+		if not manufacture or not manufacture.work_order:
 			return
 
 		work_order = frappe.db.get_value(
-			"Work Order", work_order, ["name", "production_item", "produced_qty"], as_dict=True
+			"Work Order", manufacture.work_order, ["name", "production_item"], as_dict=True
 		)
 		if work_order.production_item == sabb_data.item_code:
+			work_order.made_on = get_combine_datetime(manufacture.posting_date, manufacture.posting_time)
 			return work_order
+
+	def get_produced_qty(self, work_order, since):
+		"""Finished good qty the work order's Manufacture entries made since the datetime."""
+		stock_entry = frappe.qb.DocType("Stock Entry")
+		return flt(
+			frappe.qb.from_(stock_entry)
+			.select(Sum(stock_entry.fg_completed_qty))
+			.where(
+				(stock_entry.docstatus == 1)
+				& (stock_entry.purpose == "Manufacture")
+				& (stock_entry.work_order == work_order)
+				& (CombineDatetime(stock_entry.posting_date, stock_entry.posting_time) >= since)
+			)
+			.run()[0][0]
+		)
 
 	def get_material_rows(self, condition):
 		stock_entry = frappe.qb.DocType("Stock Entry")
@@ -525,6 +550,7 @@ class ReportData:
 				stock_entry_detail.qty.as_("row_qty"),
 				stock_entry.fg_completed_qty,
 				stock_entry.job_card,
+				CombineDatetime(stock_entry.posting_date, stock_entry.posting_time).as_("entry_datetime"),
 				sabb_entry.batch_no,
 				sabb_entry.serial_no,
 				sabb_entry.qty.as_("quantity"),
@@ -591,8 +617,9 @@ class ReportData:
 		}
 
 	def add_consumed_material(self, row, batch_details, work_order):
-		"""Link a material consumed for a work order to every finished good the work order made."""
-		finished_goods = self.get_work_order_finished_goods(work_order)
+		"""Link a material consumed for a work order to every finished good the work order made since: a
+		consumption entry consumes for the finished goods still to be made."""
+		finished_goods = self.get_work_order_finished_goods(work_order, row.posting_datetime)
 		if not finished_goods:
 			self.add_direct_outward_entry(row, batch_details)
 			return
@@ -618,7 +645,7 @@ class ReportData:
 			if serial_no or batch_no:
 				self.set_forward_data(serial_no or batch_no, fg_item.raw_materials)
 
-	def get_work_order_finished_goods(self, work_order):
+	def get_work_order_finished_goods(self, work_order, since):
 		if not work_order:
 			return []
 
@@ -650,6 +677,7 @@ class ReportData:
 				& (stock_entry.work_order == work_order)
 				& (stock_entry_detail.is_finished_item == 1)
 				& (stock_entry_detail.item_code == production_item)
+				& (CombineDatetime(stock_entry.posting_date, stock_entry.posting_time) >= since)
 			)
 		)
 
