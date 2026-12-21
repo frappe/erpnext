@@ -1525,3 +1525,29 @@ class TestSerialNoAndBatchTraceability(ERPNextTestSuite):
 		self.assertEqual(
 			[(row["item_code"], bool(row["is_estimated"])) for row in rows], [(middle, False), (raw, False)]
 		)
+
+	def test_batch_used_up_from_several_makers_is_not_estimated(self):
+		raw, intermediate, finished_good = (self.make_batch_item(p) for p in ("TRUA", "TRUB", "TRUC"))
+		raw_batch = self.get_batch(
+			make_stock_entry(item_code=raw, to_warehouse="Stores - _TC", qty=10, rate=100), 0
+		)
+		intermediate_batch = (
+			frappe.get_doc(
+				{"doctype": "Batch", "item": intermediate, "batch_id": frappe.generate_hash(length=10)}
+			)
+			.insert()
+			.name
+		)
+		for qty in (6, 4):
+			self.make_batch_repack((raw, raw_batch, qty), (intermediate, intermediate_batch, qty), qty)
+		consumer = self.make_batch_repack(
+			(intermediate, intermediate_batch, 10), (finished_good, None, 5), 5, source="Finished Goods - _TC"
+		)
+
+		rows = self.get_traced_rows(finished_good, self.get_batch(consumer, 1), "Backward")
+		self.assertEqual(
+			sorted(
+				(row["qty"], bool(row["is_estimated"])) for row in rows if row["item_code"] == intermediate
+			),
+			[(4, False), (6, False)],
+		)
