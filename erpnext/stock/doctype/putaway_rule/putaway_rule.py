@@ -208,27 +208,17 @@ def _apply_putaway_rule(
 		pending_qty, item_code = flt(item.qty), item.item_code
 		pending_stock_qty = pending_qty * item.conversion_factor
 		uom_must_be_whole_number = frappe.get_cached_value("UOM", item.uom, "must_be_whole_number")
+		warehouse = item.get("t_warehouse") or source_warehouse or item.get("warehouse")
 
 		if not is_pending(pending_qty, pending_stock_qty) or not item_code:
 			updated_table = add_row(
-				item,
-				pending_qty,
-				source_warehouse or item.warehouse,
-				updated_table,
-				serial_nos=serial_nos,
-				keep_rejected=True,
+				item, pending_qty, warehouse, updated_table, serial_nos=serial_nos, keep_rejected=True
 			)
 			continue
 
 		at_capacity, rules = select_vacant_rules(item_wise_rules.get(item_code, []), source_warehouse)
 
 		if not rules:
-			warehouse = (
-				(source_warehouse or item.get("warehouse"))
-				if not item.get("t_warehouse")
-				else item.get("t_warehouse")
-			)
-
 			if at_capacity:
 				# rules available, but no free space
 				items_not_accomodated.append([item_code, pending_qty])
