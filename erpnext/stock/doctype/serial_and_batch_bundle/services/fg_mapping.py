@@ -51,6 +51,11 @@ def keep_batch_fg_mapping(doc, batch_no, rows, replaced):
 		parts.setdefault(get_part_qty(row), []).append(row)
 
 	if sorted(map(get_part_qty, rows)) != sorted(get_part_qty(row) for row in replaced):
+		# a rebuild gives the batch one entry: split it as before when its qty did not change
+		if len(rows) == 1 and get_total_qty(rows) == get_total_qty(replaced):
+			split_batch_row(doc, rows[0], replaced)
+			return
+
 		merge_batch_rows(doc, rows)
 		frappe.msgprint(
 			_(
@@ -71,6 +76,27 @@ def merge_batch_rows(doc, rows):
 	first.qty = flt(sign * sum(abs(flt(row.qty)) for row in rows), first.precision("qty"))
 	for row in rest:
 		doc.remove(row)
+
+
+def split_batch_row(doc, first, replaced):
+	"""Split the batch entry into the parts the batch had."""
+	sign = 1 if doc.type_of_transaction == "Inward" else -1
+	position = doc.entries.index(first)
+	for idx, part in enumerate(replaced):
+		row = first
+		if idx:
+			# parts follow the entry they were split from: entries are valued in order
+			row = doc.append("entries", first.as_dict(no_default_fields=True))
+			doc.entries.insert(position + idx, doc.entries.pop())
+		row.qty = sign * abs(get_part_qty(part))
+		copy_fg_mapping(row, part)
+
+	for idx, row in enumerate(doc.entries, 1):
+		row.idx = idx
+
+
+def get_total_qty(rows):
+	return flt(sum(abs(get_part_qty(row)) for row in rows), rows[0].precision("qty"))
 
 
 def get_part_qty(row):
