@@ -1411,16 +1411,12 @@ def get_billed_amount_against_po(po_items):
 	return {d.po_detail: {"billed_amt": flt(d.billed_amt), "billed_qty": flt(d.qty)} for d in query}
 
 
-def update_billing_percentage(pr_doc, update_modified=True, adjust_incoming_rate=False):
-	buying_settings = frappe.get_single("Buying Settings")
-	bill_for_rejected = buying_settings.bill_for_rejected_quantity_in_purchase_invoice
+def update_billing_percentage(
+	pr_doc, update_modified=True, adjust_incoming_rate=False, validate_over_billing: bool = True
+):
+	"""Repair patches turn off `validate_over_billing`, so receipts billed over their allowance do not stop them."""
 	items = pr_doc.items
-
-	if buying_settings.set_landed_cost_based_on_purchase_invoice_rate:
-		percent_billed = get_percent_billed_by_qty(pr_doc, items, bill_for_rejected)
-	else:
-		percent_billed = get_percent_billed_by_amount(pr_doc, items, bill_for_rejected)
-
+	percent_billed = get_percent_billed(pr_doc, validate_over_billing)
 	pr_doc.db_set("per_billed", percent_billed)
 
 	if update_modified:
@@ -1432,7 +1428,18 @@ def update_billing_percentage(pr_doc, update_modified=True, adjust_incoming_rate
 		adjust_incoming_rate_for_pr(pr_doc)
 
 
-def get_percent_billed_by_amount(pr_doc, items: list, bill_for_rejected: bool) -> float:
+def get_percent_billed(pr_doc, validate_over_billing: bool = True) -> float:
+	buying_settings = frappe.get_single("Buying Settings")
+	bill_for_rejected = buying_settings.bill_for_rejected_quantity_in_purchase_invoice
+	if buying_settings.set_landed_cost_based_on_purchase_invoice_rate:
+		return get_percent_billed_by_qty(pr_doc, pr_doc.items, bill_for_rejected)
+
+	return get_percent_billed_by_amount(pr_doc, pr_doc.items, bill_for_rejected, validate_over_billing)
+
+
+def get_percent_billed_by_amount(
+	pr_doc, items: list, bill_for_rejected: bool, validate_over_billing: bool
+) -> float:
 	over_billing_allowance, role_allowed_to_over_bill = frappe.get_single_value(
 		"Accounts Settings", ["over_billing_allowance", "role_allowed_to_over_bill"]
 	)
@@ -1463,7 +1470,7 @@ def get_percent_billed_by_amount(pr_doc, items: list, bill_for_rejected: bool) -
 
 		amount = flt(item.amount) + rejected_amount
 
-		if amount and item.billed_amt > amount:
+		if validate_over_billing and amount and item.billed_amt > amount:
 			per_over_billed = flt(item.billed_amt / amount * 100 - 100, 2)
 			if (
 				per_over_billed > over_billing_allowance
