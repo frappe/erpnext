@@ -37,6 +37,7 @@ erpnext.loyalty = {
 				.appendTo($wrapper)
 				.on("click", () => on_redeem_max(summary));
 		}
+		return summary;
 	},
 
 	async get_summary(doc) {

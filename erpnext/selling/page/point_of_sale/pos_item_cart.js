@@ -352,6 +352,7 @@ erpnext.PointOfSale.ItemCart = class {
 	}
 
 	fetch_customer_details(customer) {
+		const { company, posting_date } = this.events.get_frm()?.doc || {};
 		if (customer) {
 			return new Promise((resolve) => {
 				frappe.db
@@ -369,7 +370,13 @@ erpnext.PointOfSale.ItemCart = class {
 							frappe.call({
 								method: "erpnext.accounts.doctype.loyalty_program.loyalty_program.get_loyalty_program_details_with_points",
 								type: "GET",
-								args: { customer, loyalty_program, silent: true },
+								args: {
+									customer,
+									loyalty_program,
+									company,
+									expiry_date: posting_date,
+									silent: true,
+								},
 								callback: (r) => {
 									const { loyalty_points, conversion_factor } = r.message;
 									if (!r.exc) {

@@ -607,16 +607,14 @@ erpnext.PointOfSale.Payment = class {
 
 		if (!loyalty_program) return;
 
-		let description, read_only, max_redeemable_amount;
+		let description, read_only;
 		if (!loyalty_points) {
 			description = __("You don't have enough points to redeem.");
 			read_only = true;
 		} else {
-			max_redeemable_amount = flt(
-				flt(loyalty_points) * flt(conversion_factor),
-				precision("loyalty_amount", doc)
+			description = this.get_redeem_limit_description(
+				this.get_max_redeemable_amount(loyalty_points, conversion_factor)
 			);
-			description = __("You can redeem up to {0}.", [format_currency(max_redeemable_amount)]);
 			read_only = false;
 		}
 
@@ -644,6 +642,10 @@ erpnext.PointOfSale.Payment = class {
 				onchange: async function () {
 					if (!loyalty_points) return;
 
+					const max_redeemable_amount = me.get_max_redeemable_amount(
+						loyalty_points,
+						conversion_factor
+					);
 					if (this.value > max_redeemable_amount) {
 						frappe.show_alert({
 							message: __("You cannot redeem more than {0}.", [
@@ -680,11 +682,34 @@ erpnext.PointOfSale.Payment = class {
 		// this.render_add_payment_method_dom();
 	}
 
-	render_loyalty_summary() {
+	async render_loyalty_summary() {
 		const doc = this.events.get_frm().doc;
-		erpnext.loyalty.render(this.$component.find(".loyalty-summary"), doc, (summary) => {
-			this["loyalty-amount_control"]?.set_value(summary.max_amount);
-		});
+		const summary = await erpnext.loyalty.render(
+			this.$component.find(".loyalty-summary"),
+			doc,
+			(summary) => {
+				this["loyalty-amount_control"]?.set_value(summary.max_amount);
+			}
+		);
+		if (summary?.max_amount === undefined) return;
+
+		this.loyalty_limit = { customer: doc.customer, max_amount: summary.max_amount };
+		const control = this["loyalty-amount_control"];
+		if (control && !control.df.read_only) {
+			control.set_description(this.get_redeem_limit_description(summary.max_amount));
+		}
+	}
+
+	// the server limit also counts the posting date, the lots and the points that open web orders hold
+	get_max_redeemable_amount(loyalty_points, conversion_factor) {
+		const doc = this.events.get_frm().doc;
+		if (this.loyalty_limit?.customer === doc.customer) return this.loyalty_limit.max_amount;
+
+		return flt(flt(loyalty_points) * flt(conversion_factor), precision("loyalty_amount", doc));
+	}
+
+	get_redeem_limit_description(max_redeemable_amount) {
+		return __("You can redeem up to {0}.", [format_currency(max_redeemable_amount)]);
 	}
 
 	// runs when the cashier leaves the tile: the number pad builds an amount one key at a time

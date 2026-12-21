@@ -10,6 +10,7 @@ from erpnext.accounts.doctype.loyalty_point_entry.loyalty_point_entry import (
 	get_unused_lots,
 )
 from erpnext.accounts.doctype.loyalty_program.loyalty_program import (
+	get_amount_payable_by_points,
 	get_loyalty_details,
 	get_loyalty_program_details_with_points,
 	get_points_held_by_orders,
@@ -161,7 +162,7 @@ def get_max_points(doc, points: int, conversion_factor: float) -> int:
 
 	own_orders = {row.get("sales_order") for row in doc.get("items") or [] if row.get("sales_order")}
 	free_points = points - get_points_held_by_orders(doc.customer, doc.company, own_orders)
-	payable = flt(doc.rounded_total or doc.grand_total) - flt(doc.total_advance) - flt(doc.write_off_amount)
+	payable = get_amount_payable_by_points(doc)
 	# flt first: 0.30 / 0.10 is just short of 3
 	return max(min(free_points, cint(flt(payable / conversion_factor, 6))), 0)
 
