@@ -1385,14 +1385,18 @@ class TestStockReservationEntry(ERPNextTestSuite):
 				notify=False,
 			)
 
-		make_delivery_note(so.name, kwargs={"for_reserved_stock": 1}).submit()
+		dn = make_delivery_note(so.name, kwargs={"for_reserved_stock": 1})
+		dn.submit()
 
-		self.assertEqual(
-			frappe.get_all(
-				"Stock Reservation Entry", {"voucher_no": so.name, "docstatus": 1}, pluck="status"
-			),
-			["Delivered"] * 3,
-		)
+		bundle = frappe.get_doc("Serial and Batch Bundle", dn.packed_items[0].serial_and_batch_bundle)
+		self.assertEqual(sorted(abs(entry.qty) for entry in bundle.entries), [0.33, 0.33, 0.34])
+		self.assertEqual(self.get_reservations(so, "status"), ["Delivered"] * 3)
+
+		dn.cancel()
+		self.assertEqual(self.get_reservations(so, "delivered_qty"), [0] * 3)
+
+	def get_reservations(self, so, field):
+		return frappe.get_all("Stock Reservation Entry", {"voucher_no": so.name, "docstatus": 1}, pluck=field)
 
 	@ERPNextTestSuite.change_settings(
 		"Stock Settings",
