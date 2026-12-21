@@ -209,7 +209,7 @@ def _apply_putaway_rule(
 		pending_stock_qty = pending_qty * item.conversion_factor
 		uom_must_be_whole_number = frappe.get_cached_value("UOM", item.uom, "must_be_whole_number")
 
-		if not pending_qty or not item_code:
+		if not is_pending(pending_qty, pending_stock_qty) or not item_code:
 			updated_table = add_row(
 				item,
 				pending_qty,
