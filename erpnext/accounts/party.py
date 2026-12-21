@@ -32,6 +32,7 @@ from erpnext.accounts.default_accounts import (
 	RECEIVABLE,
 	get_default_account,
 )
+from erpnext.accounts.services.taxes import get_default_tax_template
 from erpnext.accounts.utils import get_fiscal_year
 from erpnext.exceptions import InvalidAccountCurrency, PartyDisabled, PartyFrozen
 from erpnext.stock.doctype.price_list.price_list import is_price_list_enabled
@@ -99,10 +100,11 @@ def get_party_details(
 	shipping_address: str | None = None,
 	dispatch_address: str | None = None,
 	pos_profile: str | None = None,
+	fallback_tax_template: bool = False,
 ):
 	if not party:
 		return frappe._dict()
-	return _get_party_details(
+	party_details = _get_party_details(
 		party,
 		account,
 		party_type,
@@ -120,6 +122,22 @@ def get_party_details(
 		dispatch_address,
 		pos_profile,
 	)
+	# on a party change, the form would otherwise keep the previous party's template
+	if cint(fallback_tax_template) and "taxes_and_charges" not in party_details:
+		party_details["taxes_and_charges"] = get_fallback_tax_template(doctype, company, pos_profile)
+
+	return party_details
+
+
+def get_fallback_tax_template(
+	doctype: str | None, company: str | None, pos_profile: str | None
+) -> str | None:
+	if pos_profile and (template := frappe.db.get_value("POS Profile", pos_profile, "taxes_and_charges")):
+		return template
+
+	if doctype in TRANSACTION_TYPES and company:
+		master_doctype = frappe.get_meta(doctype).get_field("taxes_and_charges").options
+		return get_default_tax_template(master_doctype, company)
 
 
 def _get_party_details(
