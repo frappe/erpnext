@@ -1201,6 +1201,8 @@ class TestSerialNoAndBatchTraceability(ERPNextTestSuite):
 
 		rows = self.get_traced_rows(raw, raw_batch, "Forward")
 		self.assertEqual(sorted(row["batch_no"] for row in rows if row["indent"] == 0), sorted(fg_batches))
+		# the only consumed batch went into every finished good
+		self.assertFalse(any(row["is_estimated"] for row in rows))
 
 	@ERPNextTestSuite.change_settings("Manufacturing Settings", {"material_consumption": 1})
 	def test_direct_and_separate_consumption_share_the_finished_output(self):
@@ -1332,8 +1334,9 @@ class TestSerialNoAndBatchTraceability(ERPNextTestSuite):
 		bom.submit()
 		return item
 
-	def make_receipt(self, item, raw_item, raw_batch=None, quantities=(10,)):
-		"""Draft receipt of item, a row per qty, made from raw_batch or from a newly received raw material."""
+	def make_receipt(self, item, raw_item, raw_batch=None, quantities=(10,), raw_batches=None):
+		"""Draft receipt of item, a row per qty, made from raw_batch, from raw_batches ({batch: qty})
+		or from a newly received raw material."""
 		sco = get_subcontracting_order(
 			include_exploded_items=0,
 			service_items=[
@@ -1350,9 +1353,12 @@ class TestSerialNoAndBatchTraceability(ERPNextTestSuite):
 		)
 		rm_items = get_rm_items(sco.supplied_items)
 		if raw_batch:
+			raw_batches = {raw_batch: sum(quantities)}
+
+		if raw_batches:
 			for row in rm_items:
 				row["warehouse"] = "_Test Warehouse - _TC"
-			itemwise_details = {raw_item: frappe._dict(serial_no=[], batch_no={raw_batch: sum(quantities)})}
+			itemwise_details = {raw_item: frappe._dict(serial_no=[], batch_no=raw_batches)}
 		else:
 			itemwise_details = make_stock_in_entry(rm_items=rm_items)
 
@@ -2032,6 +2038,10 @@ class TestSerialNoAndBatchTraceability(ERPNextTestSuite):
 				(1, raw_batch, issue.name, -1),
 			],
 		)
+		# a single finished good batch gave every part
+		self.assertFalse(
+			any(row["is_estimated"] for row in self.get_traced_rows(finished_good, fg_batch, "Forward"))
+		)
 
 	def make_bom_disassembly(self):
 		"""A Disassemble entry from a BOM taking apart one unit of each of two finished good batches."""
@@ -2110,4 +2120,72 @@ class TestSerialNoAndBatchTraceability(ERPNextTestSuite):
 			rows = self.get_traced_rows("RM with Batch", batch, "Backward")
 		self.assertEqual(
 			[(row["reference_name"], row.get("customer")) for row in rows], [(receipt.name, None)]
+		)
+
+	def get_forward_estimates(self, item_code, batch):
+		rows = self.get_traced_rows(item_code, batch, "Forward")
+		return sorted((row["batch_no"], bool(row["is_estimated"])) for row in rows if row["indent"] == 0)
+
+	def receive_batches(self, item_code, qty, warehouse="Stores - _TC", count=2):
+		return [
+			self.get_batch(
+				make_stock_entry(item_code=item_code, to_warehouse=warehouse, qty=qty, rate=100), 0
+			)
+			for _ in range(count)
+		]
+
+	def test_forward_trace_marks_parts_shared_by_disassembled_finished_goods(self):
+		raw, finished_good = self.make_batch_item("TRSR"), self.make_batch_item("TRSF")
+		raw_batches = self.receive_batches(raw, 2)
+		work_order = self.make_work_order(finished_good, [(raw, 1)], qty=4)
+		fg_batches = [
+			self.get_fg_batch(self.make_work_order_entry(work_order, "Manufacture", 2)) for _ in range(2)
+		]
+		self.make_work_order_entry(work_order, "Disassemble", 3)
+
+		# both finished good batches were taken apart, into both raw material batches
+		self.assertEqual(
+			self.get_forward_estimates(finished_good, fg_batches[0]),
+			sorted((batch, True) for batch in raw_batches),
+		)
+
+	@ERPNextTestSuite.change_settings("Buying Settings", TRANSFERRED_BACKFLUSH)
+	def test_forward_trace_marks_finished_goods_sharing_supplied_batches(self):
+		raw = self.make_batch_item("TRSS")
+		raw_batches = self.receive_batches(raw, 5, warehouse="_Test Warehouse - _TC")
+		item = self.make_subcontracted_batch_item("TRSG", raw)
+		receipt = self.make_receipt(item, raw, raw_batches=dict.fromkeys(raw_batches, 5))
+		fg_batches = self.receive_in_batches(receipt, "TRSG", [6, 4])
+		receipt.submit()
+
+		self.assertEqual(
+			self.get_forward_estimates(raw, raw_batches[0]), sorted((batch, True) for batch in fg_batches)
+		)
+
+	@ERPNextTestSuite.change_settings("Buying Settings", TRANSFERRED_BACKFLUSH)
+	def test_forward_trace_of_the_only_supplied_batch_is_exact(self):
+		raw = self.make_batch_item("TRSO")
+		raw_batch = self.receive_batches(raw, 10, warehouse="_Test Warehouse - _TC", count=1)[0]
+		item = self.make_subcontracted_batch_item("TRSP", raw)
+		receipt = self.make_receipt(item, raw, raw_batch=raw_batch)
+		fg_batches = self.receive_in_batches(receipt, "TRSP", [6, 4])
+		receipt.submit()
+
+		# the only supplied batch went into both finished good batches
+		self.assertEqual(
+			self.get_forward_estimates(raw, raw_batch), sorted((batch, False) for batch in fg_batches)
+		)
+
+	@ERPNextTestSuite.change_settings("Manufacturing Settings", {"material_consumption": 1})
+	def test_forward_trace_marks_finished_goods_sharing_consumed_batches(self):
+		raw, finished_good = self.make_batch_item("TRSC"), self.make_batch_item("TRSM")
+		raw_batches = self.receive_batches(raw, 4)
+		work_order = self.make_work_order(finished_good, [(raw, 2)], qty=4)
+		self.make_work_order_entry(work_order, "Material Consumption for Manufacture", 4)
+		fg_batches = [
+			self.get_fg_batch(self.make_work_order_entry(work_order, "Manufacture", 2)) for _ in range(2)
+		]
+
+		self.assertEqual(
+			self.get_forward_estimates(raw, raw_batches[0]), sorted((batch, True) for batch in fg_batches)
 		)
