@@ -173,20 +173,17 @@ def filter_zero_near_batches(available_batches, kwargs):
 
 	kwargs.do_not_check_future_batches = 1
 	# all batches, also those used up later, with their expiry as of the posting date
-	available_batches_in_future = get_auto_batch_nos(
-		frappe._dict(kwargs, expiry_from=expiry_from, consider_negative_batches=1, qty=0)
-	)
+	future_qty = {
+		(d.batch_no, d.warehouse): d.qty
+		for d in get_auto_batch_nos(
+			frappe._dict(kwargs, expiry_from=expiry_from, consider_negative_batches=1, qty=0)
+		)
+	}
 	for batch in available_batches:
-		if batch.qty <= 0:
-			continue
-
-		for future_batch in available_batches_in_future:
-			if (
-				batch.batch_no == future_batch.batch_no
-				and batch.warehouse == future_batch.warehouse
-				and future_batch.qty <= 0
-			):
-				batch.qty = 0
+		key = (batch.batch_no, batch.warehouse)
+		if batch.qty > 0 and key in future_qty:
+			# a batch can give only what is left in it after the later entries
+			batch.qty = max(min(batch.qty, future_qty[key]), 0)
 
 
 def get_qty_based_available_batches(available_batches, qty):
