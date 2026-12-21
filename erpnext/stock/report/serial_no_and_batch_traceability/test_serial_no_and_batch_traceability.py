@@ -37,6 +37,9 @@ from erpnext.stock.report.serial_no_and_batch_traceability.serial_no_and_batch_t
 	execute,
 )
 from erpnext.stock.serial_batch_bundle import SerialBatchCreation
+from erpnext.subcontracting.doctype.subcontracting_inward_order.test_subcontracting_inward_order import (
+	create_so_scio,
+)
 from erpnext.subcontracting.doctype.subcontracting_order.subcontracting_order import (
 	make_subcontracting_receipt,
 )
@@ -2081,3 +2084,20 @@ class TestSerialNoAndBatchTraceability(ERPNextTestSuite):
 
 		rows = self.get_traced_rows(scrap, self.get_item_batch(disassembly, scrap), "Forward")
 		self.assertEqual([(row["indent"], row["reference_name"]) for row in rows], [(0, disassembly.name)])
+
+	def test_trace_shows_the_customer_of_a_subcontracting_inward_order(self):
+		sales_order, inward_order = create_so_scio()
+		receipt = frappe.new_doc("Stock Entry").update(inward_order.make_rm_stock_entry_inward())
+		receipt.submit()
+		batch = self.get_item_batch(receipt, "RM with Batch")
+		inward_order.reload()
+		rm_return = frappe.new_doc("Stock Entry").update(inward_order.make_rm_return())
+		rm_return.items = [item for item in rm_return.items if item.item_code == "RM with Batch"]
+		rm_return.submit()
+
+		for direction, entry in (("Backward", receipt), ("Forward", rm_return)):
+			rows = self.get_traced_rows("RM with Batch", batch, direction)
+			self.assertEqual(
+				[(row["reference_name"], row.get("customer")) for row in rows],
+				[(entry.name, sales_order.customer)],
+			)
