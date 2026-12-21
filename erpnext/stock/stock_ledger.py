@@ -2183,6 +2183,7 @@ class update_entries_after:
 		return bool(
 			sle.voucher_type in ("Delivery Note", "Sales Invoice", "Subcontracting Receipt")
 			and flt(sle.outgoing_rate)
+			and not self.has_stale_serial_no_wise_outgoing_rate(sle)
 			and not frappe.get_cached_value(sle.voucher_type, sle.voucher_no, "is_return")
 		)
 
