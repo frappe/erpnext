@@ -53,7 +53,7 @@ def update_billing_status(purchase_receipts: set) -> None:
 
 def get_repairable_purchase_order_items(receipt_items: list) -> tuple[set[str], set[str]]:
 	"""Order lines to repair, and receipts to leave whole as they are.
-	Receipts made from an invoice and lines that have them are left out, as in the v16 billing repair,
+	Receipts made from an invoice and lines that have them are left out,
 	and so is every receipt on such a line with all its other lines, so no receipt is repaired in part."""
 	candidates = set(get_purchase_order_items_with_neutral_debit_notes())
 	candidates.update(
