@@ -14,6 +14,7 @@ from erpnext.accounts.doctype.loyalty_program.loyalty_program import get_loyalty
 from erpnext.accounts.doctype.loyalty_program.test_loyalty_program import make_loyalty_program
 from erpnext.accounts.doctype.sales_invoice.mapper import make_sales_return
 from erpnext.accounts.doctype.sales_invoice.test_sales_invoice import create_sales_invoice
+from erpnext.selling.doctype.sales_order.test_sales_order import make_sales_order
 from erpnext.tests.utils import ERPNextTestSuite
 
 PROGRAM = "_Test Adjustment Loyalty"
@@ -93,6 +94,18 @@ class TestLoyaltyPointAdjustment(ERPNextTestSuite):
 		self.assertRaisesRegex(
 			frappe.ValidationError,
 			"Only 30 points are available",
+			make_adjustment,
+			points=[{"loyalty_points": -50, "reason": "Fraud"}],
+		)
+
+	def test_points_held_by_a_web_order_cannot_be_removed(self):
+		make_lot(50, add_days(today(), 100))
+		so = make_sales_order(customer=CUSTOMER, qty=1, rate=1000)
+		so.db_set({"order_type": "Shopping Cart", "loyalty_points": 30})
+
+		self.assertRaisesRegex(
+			frappe.ValidationError,
+			"Only 20 points are available",
 			make_adjustment,
 			points=[{"loyalty_points": -50, "reason": "Fraud"}],
 		)

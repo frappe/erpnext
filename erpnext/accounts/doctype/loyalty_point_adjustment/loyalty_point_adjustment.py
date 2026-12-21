@@ -13,7 +13,10 @@ from erpnext.accounts.doctype.loyalty_point_entry.loyalty_point_entry import (
 	make_reverse_loyalty_point_entries,
 	validate_lots_not_used,
 )
-from erpnext.accounts.doctype.loyalty_program.loyalty_program import get_loyalty_details
+from erpnext.accounts.doctype.loyalty_program.loyalty_program import (
+	get_loyalty_details,
+	get_points_held_by_orders,
+)
 
 
 class LoyaltyPointAdjustment(Document):
@@ -119,10 +122,17 @@ class LoyaltyPointAdjustment(Document):
 
 	def validate_available_points(self, row, points, lots):
 		balance = get_loyalty_details(self.customer, self.loyalty_program, self.posting_date, self.company)
-		# a return can leave a debt that no lot holds
+		held_points = get_points_held_by_orders(self.customer, self.company)
+		# a return can leave a debt that no lot holds, and open web orders keep the points they will redeem
 		available = cint(min(flt(balance.get("loyalty_points")), sum(lot.available_points for lot in lots)))
-		if points > available:
-			frappe.throw(_("Row #{0}: Only {1} points are available.").format(row.idx, max(available, 0)))
+		available -= held_points
+		if points <= available:
+			return
+
+		message = _("Row #{0}: Only {1} points are available.").format(row.idx, max(available, 0))
+		if held_points:
+			message += " " + _("Open Shopping Cart orders hold {0} points.").format(held_points)
+		frappe.throw(message)
 
 	def make_point_entry(self, row, **values):
 		conversion_factor = frappe.db.get_value("Loyalty Program", self.loyalty_program, "conversion_factor")
