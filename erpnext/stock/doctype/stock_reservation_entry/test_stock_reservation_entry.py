@@ -15,8 +15,10 @@ from erpnext.stock.doctype.stock_entry.test_stock_entry import make_stock_entry
 from erpnext.stock.doctype.stock_reservation_entry.stock_reservation_entry import (
 	_get_stock_reservation_entries_for_voucher,
 	cancel_stock_reservation_entries,
+	get_qty_up_to_rounding,
 	get_sre_reserved_qty_details_for_voucher,
 	has_reserved_stock,
+	round_to_ledger_qty,
 )
 from erpnext.stock.serial_batch_identity import SerialBatchIdentity
 from erpnext.stock.utils import get_stock_balance
@@ -1394,6 +1396,14 @@ class TestStockReservationEntry(ERPNextTestSuite):
 
 		dn.cancel()
 		self.assertEqual(self.get_reservations(so, "delivered_qty"), [0] * 3)
+
+	def test_round_to_ledger_qty_drops_an_entry_left_at_zero(self) -> None:
+		entries = [frappe._dict(qty=qty) for qty in (0.006, 0.006, 0.988)]
+		self.assertEqual([entry.qty for entry in round_to_ledger_qty(entries)], [0.01, 0.99])
+
+	def test_partial_delivery_short_by_a_full_unit_keeps_the_reservation_open(self) -> None:
+		self.assertEqual(get_qty_up_to_rounding(0.02, 0.03), 0.02)
+		self.assertEqual(get_qty_up_to_rounding(0.33, 0.336), 0.336)
 
 	def get_reservations(self, so, field):
 		return frappe.get_all("Stock Reservation Entry", {"voucher_no": so.name, "docstatus": 1}, pluck=field)
