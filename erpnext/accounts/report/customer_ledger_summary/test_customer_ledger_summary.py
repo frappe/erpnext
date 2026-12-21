@@ -698,6 +698,49 @@ class TestCustomerLedgerSummary(ERPNextTestSuite, AccountsTestMixin):
 			(-400.0, 1000.0, 0.0, 600.0),
 		)
 
+	def test_tax_reversed_with_reconciled_advance_is_counted_as_paid(self):
+		from erpnext.accounts.doctype.sales_invoice.test_sales_invoice import set_advance_flag
+		from erpnext.accounts.general_ledger import make_gl_entries
+
+		advance_account = self.create_advance_account()
+		set_advance_flag(self.company, 1, advance_account)
+
+		pe = self.create_advance_payment(advance_account, 400)
+		si = self.create_sales_invoice()
+		self.reconcile_advances(si, advance_account)
+		pe.reload()
+
+		tax_reversal = {"voucher_detail_no": pe.references[0].name, "cost_center": self.cost_center}
+		make_gl_entries(
+			[
+				pe.get_gl_dict(
+					{
+						**tax_reversal,
+						"account": self.debit_to,
+						"party_type": "Customer",
+						"party": self.customer,
+						"against_voucher_type": si.doctype,
+						"against_voucher": si.name,
+						"credit": 72,
+						"credit_in_account_currency": 72,
+					}
+				),
+				pe.get_gl_dict(
+					{
+						**tax_reversal,
+						"account": "_Test Account VAT - _TC",
+						"debit": 72,
+						"debit_in_account_currency": 72,
+					}
+				),
+			]
+		)
+
+		self.assertEqual(
+			self.get_summary_amounts({"company": self.company, "from_date": today(), "to_date": today()}),
+			(0.0, 1000.0, 472.0, 528.0),
+		)
+
 	def create_advance_account(self):
 		from erpnext.accounts.doctype.account.test_account import create_account
 
