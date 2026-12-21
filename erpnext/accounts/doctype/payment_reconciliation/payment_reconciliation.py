@@ -953,6 +953,8 @@ def reconcile_dr_cr_note(dr_cr_notes, company, active_dimensions=None):
 		jv.remark = None
 		jv.flags.skip_remarks_creation = True
 		jv.is_system_generated = True
+		# system-generated entry: the user needs Payment Reconciliation access, not Journal Entry submit
+		jv.flags.ignore_permissions = True
 		jv.submit()
 
 		if inv.difference_amount != 0:

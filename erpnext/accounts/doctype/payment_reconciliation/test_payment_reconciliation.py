@@ -1312,6 +1312,31 @@ class TestPaymentReconciliation(ERPNextTestSuite):
 		self.assertEqual(si.status, "Paid")
 		self.assertEqual(si.outstanding_amount, 0)
 
+	def test_cr_note_reconciliation_without_journal_submit_permission(self):
+		si = self.create_sales_invoice(qty=1, rate=100)
+		cr_note = self.create_sales_invoice(qty=-1, rate=40, do_not_save=True, do_not_submit=True)
+		cr_note.is_return = 1
+		cr_note.save().submit()
+
+		user = make_user_restricted_to_company("pr-no-je-submit@example.com", self.company)
+		frappe.permissions.update_permission_property("Journal Entry", "Accounts User", 0, "submit", 0)
+		self.addCleanup(frappe.clear_cache, doctype="Journal Entry")
+		self.assertFalse(frappe.has_permission("Journal Entry", "submit", user=user))
+
+		pr = self.create_payment_reconciliation()
+		frappe.set_user(user)
+		try:
+			pr.get_unreconciled_entries()
+			invoices = [x.as_dict() for x in pr.get("invoices")]
+			payments = [x.as_dict() for x in pr.get("payments")]
+			pr.allocate_entries(frappe._dict({"invoices": invoices, "payments": payments}))
+			pr.reconcile()
+		finally:
+			frappe.set_user("Administrator")
+
+		si.reload()
+		self.assertEqual(si.outstanding_amount, 60)
+
 	def test_invoice_status_after_cr_note_cancellation(self):
 		# This test case is made after the 'always standalone Credit/Debit notes' feature is introduced
 		transaction_date = nowdate()
