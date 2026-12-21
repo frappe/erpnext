@@ -117,7 +117,7 @@ frappe.ui.form.on("Asset Repair", {
 
 	repair_status: (frm) => {
 		if (frm.doc.repair_status == "Completed" && !frm.doc.completion_date) {
-			frm.set_value("completion_date", frappe.datetime.now_datetime());
+			frm.set_value("completion_date", frappe.datetime.system_datetime());
 		}
 
 		frm.events.set_downtime(frm);
@@ -174,7 +174,7 @@ frappe.ui.form.on("Asset Repair", {
 
 	get_stock_posting_datetime: function (frm) {
 		// submit issues the stock at completion_date, so pick and price it at that moment
-		let posting_datetime = frm.doc.completion_date || frappe.datetime.now_datetime();
+		let posting_datetime = frm.doc.completion_date || frappe.datetime.system_datetime();
 		return posting_datetime.split(" ");
 	},
 
