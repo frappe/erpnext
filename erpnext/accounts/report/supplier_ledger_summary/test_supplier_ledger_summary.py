@@ -172,3 +172,43 @@ class TestSupplierLedgerSummary(ERPNextTestSuite, AccountsTestMixin):
 		for field in expected:
 			with self.subTest(field=field):
 				self.assertEqual(report_output[0].get(field), expected.get(field))
+
+	def test_reconciled_advance_in_separate_account_is_not_counted_twice(self):
+		from erpnext.accounts.doctype.account.test_account import create_account
+		from erpnext.accounts.doctype.payment_entry.test_payment_entry import create_payment_entry
+		from erpnext.accounts.doctype.purchase_invoice.test_purchase_invoice import set_advance_flag
+
+		advance_account = create_account(
+			account_name="Advances Paid",
+			company=self.company,
+			parent_account="Current Assets - _TC",
+			account_type="Payable",
+		)
+		set_advance_flag(self.company, 1, advance_account)
+
+		create_payment_entry(
+			company=self.company,
+			payment_type="Pay",
+			party_type="Supplier",
+			party=self.supplier,
+			paid_from="Cash - _TC",
+			paid_to=advance_account,
+			paid_amount=300,
+			save=True,
+			submit=True,
+		)
+		pi = make_purchase_invoice(
+			item=self.item, company=self.company, supplier=self.supplier, rate=300, qty=1, do_not_submit=True
+		)
+		pi.set_advances()
+		pi.save().submit()
+		self.assertEqual(pi.advances[0].allocated_amount, 300)
+		self.assertEqual(frappe.db.get_value("Purchase Invoice", pi.name, "outstanding_amount"), 0)
+
+		row = execute(
+			{"company": self.company, "party": self.supplier, "from_date": today(), "to_date": today()}
+		)[1][0]
+		self.assertEqual(
+			(row.opening_balance, row.invoiced_amount, row.paid_amount, row.closing_balance),
+			(0.0, 300.0, 300.0, 0.0),
+		)
