@@ -677,6 +677,11 @@ class ReportData:
 			for part in self.get_disassembled_parts(sabb_data.reference_name)
 			if part.item_code == sabb_data.item_code
 		]
+		value = sabb_data.serial_no or sabb_data.batch_no
+		value_parts = [part for part in parts if value in (part.serial_no, part.batch_no)]
+		if value_parts and all(is_mapped(part) for part in value_parts):
+			return get_mapped_disassembled_goods(sabb_data, goods, parts, value_parts)
+
 		# which units of the finished goods gave which part is not recorded
 		is_estimated = any(
 			len({row.serial_no or row.batch_no for row in rows}) > 1 for rows in (parts, goods)
@@ -1228,14 +1233,16 @@ class ReportData:
 		self.add_goods(row, batch_details, goods)
 
 	def add_disassembled_parts(self, row, batch_details):
-		"""Link a finished good to the parts its Disassemble entry gave back."""
-		parts = self.get_disassembled_parts(row.reference_name)
-		# which of several finished goods gave which of several parts of an item is not recorded
-		shared_parts = get_shared_goods(parts)
+		"""Link a finished good to the parts its Disassemble entry gave back: the ones mapped to it, and the
+		ones mapped to none."""
+		all_parts = self.get_disassembled_parts(row.reference_name)
+		parts = [part for part in all_parts if not is_mapped(part) or is_mapped_to(part, row)]
+		# which of several finished goods gave which of several parts of an item is not recorded, unless mapped
+		shared_items = {part.item_code for part in get_shared_goods(all_parts)}
 		goods = [good for good in self.get_voucher_materials(row) if good.is_finished_item]
-		if shared_parts and count_values(goods) > 1:
-			for part in shared_parts:
-				part.is_estimated = 1
+		if shared_items and count_values(goods) > 1:
+			for part in parts:
+				part.is_estimated = not is_mapped(part) and part.item_code in shared_items
 
 		self.add_goods(row, batch_details, parts)
 
@@ -1407,6 +1414,8 @@ class ReportData:
 				sabe.serial_no,
 				sabe.batch_no,
 				sabe.qty,
+				sabe.fg_serial_no,
+				sabe.fg_batch_no,
 				sabe.name.as_("entry"),
 				sabe.posting_datetime,
 				get_ledger_creation(sabe.parent).as_("ledger_creation"),
@@ -1857,6 +1866,29 @@ def count_values(rows):
 def get_required_item(material):
 	"""Item of the BOM the material is, or stands in for as an alternative."""
 	return material.original_item or material.item_code
+
+
+def get_mapped_disassembled_goods(sabb_data, goods, parts, value_parts):
+	"""Finished goods a part was mapped to: each gets the qty of its share of the part, by the qty of the
+	parts of the item mapped to it."""
+	value_entries = {part.entry for part in value_parts}
+	value_qty, item_qty = defaultdict(float), defaultdict(float)
+	for part in parts:
+		fg_value = part.fg_serial_no or part.fg_batch_no
+		item_qty[fg_value] += abs(flt(part.qty))
+		if part.entry in value_entries:
+			value_qty[fg_value] += abs(flt(part.qty))
+
+	total_qty = sum(value_qty.values())
+	goods = [good for good in goods if (good.serial_no or good.batch_no) in value_qty]
+	for good in goods:
+		fg_value = good.serial_no or good.batch_no
+		good.fg_completed_qty = item_qty[fg_value]
+		share = flt(sabb_data.qty) * value_qty[fg_value] / total_qty / good.fg_completed_qty
+		good.qty = abs(flt(good.quantity)) * share
+		good.is_estimated = sabb_data.get("is_estimated")
+
+	return goods
 
 
 def is_mapped(material):
