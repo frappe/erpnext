@@ -405,17 +405,24 @@ class TestAssetCapitalization(ERPNextTestSuite):
 		actual_gle = get_actual_gle_dict(asset_capitalization.name)
 		self.assertEqual(actual_gle, {})
 
-	def test_composite_asset_clears_cwip_of_its_components(self):
+	def make_composite_with_component(self, asset_quantity=1, available_for_use_date=None):
+		"""A composite asset capitalized from one 10,000 component bought into its own CWIP account"""
 		from erpnext.accounts.doctype.account.test_account import create_account
 		from erpnext.assets.doctype.asset.test_asset import enable_cwip_accounting
 
 		company = "_Test Company"
 		enable_cwip_accounting("Computers")
-		component_cwip = create_account(
-			account_name="_Test Component CWIP",
-			parent_account=frappe.db.get_value("Account", "CWIP Account - _TC", "parent_account"),
-			account_type="Capital Work in Progress",
-			company=company,
+		component_cwip, component_fixed_asset = (
+			create_account(
+				account_name=account_name,
+				parent_account=frappe.db.get_value("Account", parent, "parent_account"),
+				account_type=account_type,
+				company=company,
+			)
+			for account_name, parent, account_type in (
+				("_Test Component CWIP", "CWIP Account - _TC", "Capital Work in Progress"),
+				("_Test Component Fixed Asset", "_Test Fixed Asset - _TC", "Fixed Asset"),
+			)
 		)
 		category = frappe.get_doc(
 			doctype="Asset Category",
@@ -424,7 +431,7 @@ class TestAssetCapitalization(ERPNextTestSuite):
 			accounts=[
 				{
 					"company_name": company,
-					"fixed_asset_account": "_Test Fixed Asset - _TC",
+					"fixed_asset_account": component_fixed_asset,
 					"capital_work_in_progress_account": component_cwip,
 				}
 			],
@@ -443,7 +450,12 @@ class TestAssetCapitalization(ERPNextTestSuite):
 		)
 		component.submit()
 
-		composite = create_asset(asset_name="_Test Composite With Component", asset_type="Composite Asset")
+		composite = create_asset(
+			asset_name="_Test Composite With Component",
+			asset_type="Composite Asset",
+			asset_quantity=asset_quantity,
+			available_for_use_date=available_for_use_date,
+		)
 		create_asset_capitalization(
 			target_asset=composite.name,
 			target_asset_location="Test Location",
@@ -451,17 +463,67 @@ class TestAssetCapitalization(ERPNextTestSuite):
 			submit=1,
 		)
 		composite.reload()
-		composite.submit()
+		return composite, component, component_cwip, component_fixed_asset
 
+	def get_asset_gle(self, asset):
 		gle = frappe.get_all(
 			"GL Entry",
-			filters={"voucher_type": "Asset", "voucher_no": composite.name, "is_cancelled": 0},
+			filters={"voucher_type": "Asset", "voucher_no": asset, "is_cancelled": 0},
 			fields=["account", "debit", "credit"],
 		)
+		return sorted((d.account, d.debit, d.credit) for d in gle)
+
+	def test_composite_asset_clears_cwip_of_its_components(self):
+		composite, _component, component_cwip, _fixed_asset = self.make_composite_with_component()
+
+		composite.submit()
+
 		self.assertEqual(
-			sorted((d.account, d.debit, d.credit) for d in gle),
+			self.get_asset_gle(composite.name),
 			[(component_cwip, 0, 10000), ("_Test Fixed Asset - _TC", 10000, 0)],
 		)
+
+	def test_daily_cwip_job_leaves_composite_components(self):
+		from erpnext.assets.doctype.asset.asset import make_post_gl_entry
+
+		_composite, component, _cwip, _fixed_asset = self.make_composite_with_component()
+
+		make_post_gl_entry()
+
+		self.assertFalse(frappe.db.get_value("Asset", component.name, "booked_fixed_asset"))
+		self.assertEqual(self.get_asset_gle(component.name), [])
+
+	def test_composite_asset_credits_a_booked_component_from_its_fixed_asset(self):
+		composite, component, _cwip, component_fixed_asset = self.make_composite_with_component()
+		# Components were booked out of CWIP by the daily job before it skipped them
+		component.reload()
+		component.make_gl_entries()
+
+		composite.submit()
+
+		self.assertEqual(
+			self.get_asset_gle(composite.name),
+			[(component_fixed_asset, 0, 10000), ("_Test Fixed Asset - _TC", 10000, 0)],
+		)
+
+	def test_split_composite_asset_clears_its_share_of_component_cwip(self):
+		from erpnext.assets.doctype.asset.asset import make_post_gl_entry
+		from erpnext.assets.doctype.asset.mapper import split_asset
+
+		composite, _component, component_cwip, _fixed_asset = self.make_composite_with_component(
+			asset_quantity=2, available_for_use_date=add_days(today(), 1)
+		)
+		composite.submit()
+		splitted_asset = split_asset(composite.name, 1)
+		for asset in (composite.name, splitted_asset.name):
+			frappe.db.set_value("Asset", asset, "available_for_use_date", today())
+
+		make_post_gl_entry()
+
+		for asset in (composite.name, splitted_asset.name):
+			self.assertEqual(
+				self.get_asset_gle(asset), [(component_cwip, 0, 5000), ("_Test Fixed Asset - _TC", 5000, 0)]
+			)
 
 	def test_grouped_stock_item_rows_split_fifo_rate(self):
 		from erpnext.stock.doctype.warehouse.test_warehouse import create_warehouse
