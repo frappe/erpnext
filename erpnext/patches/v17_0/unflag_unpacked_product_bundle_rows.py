@@ -23,8 +23,6 @@ def execute():
 			)
 
 		unpacked = {
-			row.name: {"is_product_bundle": 0, "product_bundle": None}
-			for row in rows
-			if (row.parent, row.item_code) not in packed
+			row.name: {"is_product_bundle": 0} for row in rows if (row.parent, row.item_code) not in packed
 		}
 		frappe.db.bulk_update(doctype, unpacked, update_modified=False)
