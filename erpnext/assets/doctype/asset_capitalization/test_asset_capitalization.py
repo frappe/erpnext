@@ -405,13 +405,15 @@ class TestAssetCapitalization(ERPNextTestSuite):
 		actual_gle = get_actual_gle_dict(asset_capitalization.name)
 		self.assertEqual(actual_gle, {})
 
-	def make_composite_with_component(self, asset_quantity=1, available_for_use_date=None):
+	def make_composite_with_component(
+		self, asset_quantity=1, available_for_use_date=None, composite_cwip=1, service_rate=0
+	):
 		"""A composite asset capitalized from one 10,000 component bought into its own CWIP account"""
 		from erpnext.accounts.doctype.account.test_account import create_account
 		from erpnext.assets.doctype.asset.test_asset import enable_cwip_accounting
 
 		company = "_Test Company"
-		enable_cwip_accounting("Computers")
+		enable_cwip_accounting("Computers", enable=composite_cwip)
 		component_cwip, component_fixed_asset = (
 			create_account(
 				account_name=account_name,
@@ -460,6 +462,8 @@ class TestAssetCapitalization(ERPNextTestSuite):
 			target_asset=composite.name,
 			target_asset_location="Test Location",
 			consumed_asset=component.name,
+			service_rate=service_rate,
+			service_expense_account="Expenses Included In Asset Valuation - _TC",
 			submit=1,
 		)
 		composite.reload()
@@ -514,11 +518,37 @@ class TestAssetCapitalization(ERPNextTestSuite):
 		self.assertFalse(frappe.db.get_value("Asset", component.name, "booked_fixed_asset"))
 		self.assertEqual(self.get_asset_gle(component.name), [])
 
+	def test_daily_cwip_job_books_components_of_a_composite_booked_by_its_capitalization(self):
+		from erpnext.assets.doctype.asset.asset import make_post_gl_entry
+
+		# Without CWIP the capitalization books the composite, which then leaves its components alone
+		composite, component, component_cwip, component_fixed_asset = self.make_composite_with_component(
+			composite_cwip=0, service_rate=500
+		)
+		composite.submit()
+
+		make_post_gl_entry()
+
+		self.assertEqual(
+			self.get_asset_gle(component.name),
+			[(component_cwip, 0, 10000), (component_fixed_asset, 10000, 0)],
+		)
+
 	def test_composite_asset_credits_a_booked_component_from_its_fixed_asset(self):
+		from erpnext.accounts.doctype.account.test_account import create_account
+
 		composite, component, _cwip, component_fixed_asset = self.make_composite_with_component()
 		# Components were booked out of CWIP by the daily job before it skipped them
 		component.reload()
 		component.make_gl_entries()
+		category = frappe.get_doc("Asset Category", component.asset_category)
+		category.accounts[0].fixed_asset_account = create_account(
+			account_name="_Test Component Fixed Asset New",
+			parent_account=frappe.db.get_value("Account", component_fixed_asset, "parent_account"),
+			account_type="Fixed Asset",
+			company="_Test Company",
+		)
+		category.save()
 
 		composite.submit()
 
