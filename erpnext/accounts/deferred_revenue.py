@@ -4,6 +4,7 @@ import frappe
 from frappe import _
 from frappe.desk.form.linked_with import capture_pending_side_effects, discard_side_effects_since
 from frappe.email import sendmail_to_system_managers
+from frappe.model.meta import get_field_precision
 from frappe.query_builder.functions import Sum
 from frappe.utils import (
 	add_days,
@@ -20,6 +21,7 @@ from frappe.utils import (
 	today,
 )
 
+import erpnext
 from erpnext.accounts.doctype.accounting_dimension.accounting_dimension import (
 	get_accounting_dimensions,
 )
@@ -433,6 +435,9 @@ def book_deferred_income_or_expense(doc, deferred_process, posting_date=None):
 	enable_check = "enable_deferred_revenue" if doc.doctype == "Sales Invoice" else "enable_deferred_expense"
 
 	accounts_frozen_upto = frappe.db.get_value("Company", doc.company, "accounts_frozen_till_date")
+	gl_precision = get_field_precision(
+		frappe.get_meta("GL Entry").get_field("debit"), currency=erpnext.get_company_currency(doc.company)
+	)
 
 	def _book_deferred_revenue_or_expense(
 		item,
@@ -474,7 +479,8 @@ def book_deferred_income_or_expense(doc, deferred_process, posting_date=None):
 				doc, item, last_gl_entry, total_days, total_booking_days, account_currency
 			)
 
-		if not amount:
+		# A period whose base amount rounds to zero posts no GL entry, so move on to the next one
+		if not amount or not flt(base_amount, gl_precision):
 			prev_posting_date = end_date
 		else:
 			gl_posting_date = end_date
