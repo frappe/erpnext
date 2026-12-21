@@ -2024,13 +2024,23 @@ erpnext.TransactionController = class TransactionController extends erpnext.taxe
 		}
 	}
 
-	before_items_remove(doc, cdt, cdn) {
-		this.drop_mapped_discount(frappe.get_doc(cdt, cdn));
+	async before_items_remove(doc, cdt, cdn) {
+		// A pending pricing response can still update siblings or sync the entire item table.
+		let pending;
+		do {
+			pending = this.pricing_request;
+			await pending?.catch(() => {});
+		} while (this.frm.doc === doc && pending !== this.pricing_request);
+		const item = frappe.get_doc(cdt, cdn);
+		if (this.frm.doc === doc && item) this.drop_mapped_discount(item);
 	}
 
-	process_item_removal() {
+	process_item_removal(doc) {
 		this.frm.trigger("calculate_taxes_and_totals");
 		this.frm.trigger("calculate_net_weight");
+		if (!doc.ignore_pricing_rule && doc.items.some((row) => row.item_code && !row.is_free_item)) {
+			return this.apply_pricing_rule([], true, undefined, true);
+		}
 	}
 
 	calculate_net_weight() {
@@ -2452,7 +2462,7 @@ erpnext.TransactionController = class TransactionController extends erpnext.taxe
 					previous_pricing_rules,
 					reprice_applied_mixed_rules
 				),
-			item
+			Array.isArray(item) ? null : item
 		);
 	}
 
@@ -2478,7 +2488,7 @@ erpnext.TransactionController = class TransactionController extends erpnext.taxe
 		const preserve_rates = await this.should_fetch_internal_valuation_rate();
 		if (this.frm.doc !== doc) return;
 		const args = this._get_args(item, previous_pricing_rules);
-		if (!args.items.length) {
+		if (!args.items.length && !reprice_applied_mixed_rules) {
 			if (calculate_taxes_and_totals) this.calculate_taxes_and_totals();
 			return;
 		}
@@ -2489,7 +2499,7 @@ erpnext.TransactionController = class TransactionController extends erpnext.taxe
 		});
 		if (this.frm.doc === doc && !r.exc && r.message) {
 			await this._set_values_for_item_list(r.message, { preserve_rates });
-			if (item) this.set_gross_profit(item);
+			if (item && !Array.isArray(item)) this.set_gross_profit(item);
 			if (doc.apply_discount_on) this.frm.trigger("apply_discount_on");
 		}
 	}

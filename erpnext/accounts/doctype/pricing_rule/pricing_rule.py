@@ -436,6 +436,10 @@ def apply_pricing_rule(
 
 	item_list = args.get("items")
 	args.pop("items")
+	if not item_list:
+		return get_mixed_rule_updates(
+			args, [], [], doc, reprice_applied_mixed_rules=reprice_applied_mixed_rules
+		)
 
 	item_code_list = tuple(item.get("item_code") for item in item_list)
 	query_items = frappe.get_all(
@@ -467,7 +471,7 @@ def get_mixed_rule_updates(args, items, priced, doc, *, reprice_applied_mixed_ru
 		get_applied_pricing_rules,
 		get_pricing_rule_items,
 	)
-	from erpnext.stock.get_item_details import get_rate_locked_source_row
+	from erpnext.stock.get_item_details import get_rate_lock_source_fields
 
 	doc = frappe.parse_json(doc)
 	rows = doc.get("items") if doc else None
@@ -476,7 +480,9 @@ def get_mixed_rule_updates(args, items, priced, doc, *, reprice_applied_mixed_ru
 
 	priced_names = {item.get("child_docname") or item.get("name") for item in items}
 	edited_rows = [row for row in rows if not row.get("is_free_item") and row.get("name") in priced_names]
-	if not edited_rows:
+	# After deletion, there is no selected row. Recheck the surviving mixed groups.
+	check_all_mixed_groups = reprice_applied_mixed_rules and not items
+	if not edited_rows and not check_all_mixed_groups:
 		return []
 
 	known_rules = set()
@@ -508,16 +514,23 @@ def get_mixed_rule_updates(args, items, priced, doc, *, reprice_applied_mixed_ru
 		field = frappe.scrub(rule.apply_on)
 		values = get_pricing_rule_items(rule)
 		# A row can contribute to the mixed total even when a different rule wins on that row.
-		if rule.name in known_rules or any(row.get(field) in values for row in edited_rows):
+		if (
+			check_all_mixed_groups
+			or rule.name in known_rules
+			or any(row.get(field) in values for row in edited_rows)
+		):
 			coverage.append((field, values))
 	if not coverage:
 		return []
 
 	siblings = []
+	source_fields = get_rate_lock_source_fields(args, doc)
 	for row in rows:
 		if not row.get("item_code") or row.get("is_free_item") or row.get("name") in priced_names:
 			continue
 		if not any(row.get(field) in values for field, values in coverage):
+			continue
+		if any(row.get(field) for field in source_fields):
 			continue
 		row_args = frappe._dict(args)
 		for field in (
@@ -542,8 +555,6 @@ def get_mixed_rule_updates(args, items, priced, doc, *, reprice_applied_mixed_ru
 		):
 			row_args[field] = row.get(field)
 		row_args.update(child_docname=row.get("name"), conversion_factor=row.get("conversion_factor") or 1)
-		if get_rate_locked_source_row(row_args, doc):
-			continue
 		siblings.append(row_args)
 	if not siblings:
 		return []
@@ -756,11 +767,14 @@ def get_pricing_rule_for_item(args, doc=None, for_validate=False, *, batch=None)
 		if any(
 			frappe.get_cached_value("Pricing Rule", rule, "coupon_code_based") for rule in removed_rate_rules
 		):
-			frappe.throw(
-				_(
-					"Set an Item Price for item {0} before removing or replacing its Rate pricing rule."
-				).format(args.item_code)
-			)
+			message = _(
+				"Set an Item Price for item {0} before removing or replacing its Rate pricing rule."
+			).format(args.item_code)
+			if batch is not None:
+				# Leave this sibling's pricing intact so the selected item can still be priced.
+				frappe.msgprint(message, indicator="orange")
+				return None
+			frappe.throw(message)
 		# Keep the base rate available to replacement discount rules.
 		item_details.price_list_rate = args.price_list_rate
 

@@ -270,8 +270,8 @@ def get_rate_locked_source_row(ctx: ItemDetailsCtx, doc) -> frappe._dict | None:
 	if isinstance(doc, str):
 		doc = json.loads(doc)
 
-	source_fields = maintain_same_rate_source_fields.get(ctx.parenttype or ctx.doctype)
-	if not source_fields or not doc or ctx.get("is_return") or not maintain_same_rate_enabled(ctx, doc):
+	source_fields = get_rate_lock_source_fields(ctx, doc)
+	if not source_fields:
 		return None
 
 	row = (
@@ -293,6 +293,13 @@ def get_rate_locked_source_row(ctx: ItemDetailsCtx, doc) -> frappe._dict | None:
 				return source
 			return None
 	return None
+
+
+def get_rate_lock_source_fields(ctx: ItemDetailsCtx, doc) -> dict[str, str]:
+	source_fields = maintain_same_rate_source_fields.get(ctx.parenttype or ctx.doctype)
+	if not source_fields or not doc or ctx.get("is_return") or not maintain_same_rate_enabled(ctx, doc):
+		return {}
+	return source_fields
 
 
 def maintain_same_rate_enabled(ctx: ItemDetailsCtx, doc) -> bool:

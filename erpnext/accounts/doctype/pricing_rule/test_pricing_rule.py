@@ -2570,6 +2570,101 @@ class TestPricingRule(ERPNextTestSuite):
 		self.assertEqual(second.discount_percentage, 0)
 		self.assertEqual(second.rate, 109)
 
+	def test_removing_a_paid_row_reprices_the_surviving_mixed_group(self):
+		from erpnext.accounts.doctype.pricing_rule.pricing_rule import apply_pricing_rule
+
+		order = make_mixed_pricing_order("PR Remove Mixed Row")
+		first, second = order.items
+		rule = make_item_pricing_rule(
+			apply_on="Item Group",
+			item_group=first.item_group,
+			mixed_conditions=1,
+			min_qty=2,
+			discount_percentage=5,
+		)
+		order.process_item_selection(first.idx)
+		self.assertEqual(frappe.parse_json(second.pricing_rules), [rule.name])
+		self.assertEqual(second.rate, 95)
+
+		order.remove(first)
+		args = order.as_dict()
+		args["items"] = []
+		args.price_list = order.selling_price_list
+		[update] = apply_pricing_rule(args, doc=order.as_dict(), reprice_applied_mixed_rules=True)
+		self.assertEqual(update.name, second.name)
+		self.assertFalse(update.pricing_rules)
+		self.assertEqual(update.rate, 100)
+
+	@ERPNextTestSuite.change_settings("Selling Settings", {"fallback_to_default_price_list": 0})
+	@ERPNextTestSuite.change_settings("Stock Settings", {"auto_insert_price_list_rate_if_missing": 0})
+	def test_missing_coupon_replacement_price_does_not_block_selected_row(self):
+		order = make_mixed_pricing_order("PR Missing Sibling Price")
+		first, second = order.items
+		mixed_rule = make_item_pricing_rule(
+			apply_on="Item Group",
+			item_group=first.item_group,
+			mixed_conditions=1,
+			min_qty=2,
+			discount_percentage=5,
+		)
+		coupon_rule = make_item_pricing_rule(
+			second.item_code, rate_or_discount="Rate", rate=40, coupon_code_based=1
+		)
+		frappe.get_doc(
+			"Item Price", {"item_code": second.item_code, "price_list": order.selling_price_list}
+		).delete()
+		# The draft still has the fixed rate, but the coupon has been removed.
+		second.update(
+			{"price_list_rate": 40, "rate": 40, "pricing_rules": frappe.as_json([coupon_rule.name])}
+		)
+		args = order.as_dict()
+		args.price_list = order.selling_price_list
+		args["items"] = [{**first.as_dict(), "child_docname": first.name}]
+
+		[update] = apply_price_list(args, doc=order.as_dict())["children"]
+		self.assertEqual(update.name, first.name)
+		self.assertEqual(frappe.parse_json(update.pricing_rules), [mixed_rule.name])
+		self.assertTrue(any("Set an Item Price" in msg["message"] for msg in frappe.get_message_log()))
+		sibling_args = {**args, "items": [{**second.as_dict(), "child_docname": second.name}]}
+		with self.assertRaises(frappe.ValidationError):
+			apply_price_list(sibling_args, doc=order.as_dict())
+
+		make_item_price(second.item_code, order.selling_price_list, 100)
+		updates = apply_price_list(args, doc=order.as_dict())["children"]
+		self.assertEqual([row.name for row in updates], [first.name, second.name])
+		self.assertEqual(updates[1].price_list_rate, 100)
+		self.assertEqual(frappe.parse_json(updates[1].pricing_rules), [mixed_rule.name])
+
+	@ERPNextTestSuite.change_settings("Selling Settings", {"maintain_same_sales_rate": 1})
+	def test_mixed_pricing_does_not_change_sibling_linked_to_unreadable_source(self):
+		from erpnext.selling.doctype.quotation.test_quotation import make_quotation
+		from erpnext.stock.get_item_details import get_rate_locked_source_row
+
+		order = make_mixed_pricing_order("PR Locked Mixed Sibling")
+		first, second = order.items
+		rule = make_item_pricing_rule(
+			apply_on="Item Group",
+			item_group=first.item_group,
+			mixed_conditions=1,
+			min_qty=2,
+			discount_percentage=5,
+		)
+		quotation = make_quotation(item_code=second.item_code, qty=1, do_not_submit=True)
+		second.quotation_item = quotation.items[0].name
+		args = order.as_dict()
+		args.price_list = order.selling_price_list
+		args["items"] = [{**first.as_dict(), "child_docname": first.name}]
+
+		with patch(
+			"erpnext.stock.get_item_details.has_source_doc_permission", return_value=False
+		) as can_read:
+			source_ctx = frappe._dict(doctype=order.doctype, child_docname=second.name)
+			self.assertIsNone(get_rate_locked_source_row(source_ctx, order))
+			can_read.assert_called_once_with("Quotation", quotation.name, frappe.session.user)
+			[update] = apply_price_list(args, doc=order.as_dict())["children"]
+		self.assertEqual(update.name, first.name)
+		self.assertEqual(frappe.parse_json(update.pricing_rules), [rule.name])
+
 	def test_mixed_group_reprices_distinct_items_with_batched_rule_lookups(self):
 		from erpnext.accounts.doctype.pricing_rule.pricing_rule import apply_pricing_rule
 
@@ -3180,6 +3275,32 @@ def make_item_pricing_rule(item_code=None, **fields):
 		}
 	)
 	return doc.insert()
+
+
+def make_mixed_pricing_order(name):
+	group = "_Test Item Group Desktops"
+	rows = []
+	for idx in (1, 2):
+		item = make_item(f"{name} {idx}", {"is_stock_item": 0, "item_group": group})
+		make_item_price(item.name, "_Test Price List", 100)
+		rows.append(
+			{
+				"name": f"row-{idx}",
+				"item_code": item.name,
+				"item_group": group,
+				"qty": 1,
+				"stock_qty": 1,
+				"uom": item.stock_uom,
+				"stock_uom": item.stock_uom,
+				"conversion_factor": 1,
+				"price_list_rate": 100,
+				"rate": 100,
+			}
+		)
+	order = make_sales_order(do_not_save=True, selling_price_list="_Test Price List", item_list=rows)
+	order.conversion_rate = order.plc_conversion_rate = 1
+	order.price_list_currency = order.currency
+	return order
 
 
 def get_pricing_details_for_row(doc, row):
