@@ -21,6 +21,7 @@ from erpnext.maintenance.doctype.maintenance_visit.test_maintenance_visit import
 	make_maintenance_visit,
 )
 from erpnext.manufacturing.doctype.blanket_order.test_blanket_order import make_blanket_order
+from erpnext.selling.doctype.product_bundle.product_bundle import make_new_version
 from erpnext.selling.doctype.product_bundle.test_product_bundle import make_product_bundle
 from erpnext.selling.doctype.sales_order.mapper import (
 	create_pick_list,
@@ -1958,6 +1959,19 @@ class TestSalesOrder(ERPNextTestSuite):
 
 		po = make_purchase_order(so.name, [{"name": so.items[0].name, "supplier": "_Test Supplier"}])[0]
 		self.assertEqual(getdate(po.items[0].schedule_date), getdate(so.items[0].delivery_date))
+
+	def test_plain_row_stamped_with_old_bundle_version_orders_active_version(self):
+		component = make_item(properties={"is_stock_item": 1}).name
+		item = make_item(properties={"is_stock_item": 0}).name
+		so = make_sales_order(item_code=item, qty=3, warehouse="_Test Warehouse - _TC")
+		old_version = make_product_bundle(item, [component], qty=2).name
+		so.items[0].db_set("product_bundle", old_version)
+		new_version = make_new_version(old_version)
+		new_version.insert()
+		new_version.submit()
+
+		po = make_purchase_order(so.name, [{"name": so.items[0].name, "supplier": "_Test Supplier"}])[0]
+		self.assertEqual(po.items[0].product_bundle, new_version.name)
 
 	def test_bin_details_of_packed_item(self):
 		# test Update Items with product bundle
