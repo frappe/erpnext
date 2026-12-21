@@ -515,6 +515,27 @@ class TestPutawayRule(ERPNextTestSuite):
 
 		self.assertRaises(frappe.ValidationError, pr.submit)
 
+	def test_submit_is_refused_for_a_shortfall_below_row_precision(self):
+		item = frappe.get_doc("Item", "_Rice")
+		if not frappe.db.get_value("UOM Conversion Detail", {"parent": "_Rice", "uom": "Tonne"}):
+			item.append("uoms", {"uom": "Tonne", "conversion_factor": 1000})
+			item.save()
+		create_putaway_rule(item_code="_Rice", warehouse=self.warehouse_1, capacity=2999.6, uom="Kg")
+
+		# 0.4 Kg left over is 0.0004 Tonne, below the row qty precision
+		stock_entry = make_stock_entry(
+			item_code="_Rice",
+			qty=3,
+			conversion_factor=1000,
+			target="_Test Warehouse - _TC",
+			purpose="Material Receipt",
+			apply_putaway_rule=1,
+			do_not_save=1,
+		)
+		stock_entry.items[0].uom = "Tonne"
+
+		self.assertRaises(frappe.ValidationError, stock_entry.submit)
+
 	def test_warehouse_capacity_dashbord(self):
 		from erpnext.stock.dashboard.warehouse_capacity_dashboard import get_data
 
