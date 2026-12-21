@@ -314,7 +314,8 @@ erpnext.utils.set_taxes = function (frm, triggered_from_field) {
 			supplier_group: frm.doc.supplier_group,
 			tax_category: frm.doc.tax_category,
 			billing_address: party_type === "Supplier" ? frm.doc.supplier_address : frm.doc.customer_address,
-			shipping_address: frm.doc.shipping_address_name,
+			shipping_address:
+				party_type === "Supplier" ? frm.doc.dispatch_address : frm.doc.shipping_address_name,
 		},
 		callback: function (r) {
 			if (r.message) {
