@@ -172,7 +172,10 @@ def filter_zero_near_batches(available_batches, kwargs):
 	del kwargs["posting_datetime"]
 
 	kwargs.do_not_check_future_batches = 1
-	available_batches_in_future = get_auto_batch_nos(frappe._dict(kwargs, expiry_from=expiry_from))
+	# all batches, also those used up later, with their expiry as of the posting date
+	available_batches_in_future = get_auto_batch_nos(
+		frappe._dict(kwargs, expiry_from=expiry_from, consider_negative_batches=1, qty=0)
+	)
 	for batch in available_batches:
 		if batch.qty <= 0:
 			continue
