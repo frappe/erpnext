@@ -953,30 +953,23 @@ class ReportData:
 			goods = [good for good in goods if good.secondary_item_type or is_mapped_to(row, good)]
 			if not goods:
 				return
-		elif goods:
-			finished_goods = [good for good in goods if not good.secondary_item_type]
-			# which finished good got which of several supplied serial / batch nos is not recorded
-			if (
-				count_values(finished_goods) > 1
-				and count_values(self.get_supplied_entries(row, receipt_row)) > 1
-			):
-				for good in finished_goods:
-					good.is_estimated = 1
+
+		# which good got which of several supplied serial / batch nos is not recorded
+		shared_goods = get_shared_goods(goods)
+		if shared_goods and count_values(self.get_supplied_entries(row, receipt_row)) > 1:
+			for good in shared_goods:
+				good.is_estimated = 1
 
 		self.add_goods(row, batch_details, goods)
 
 	def add_disassembled_parts(self, row, batch_details):
 		"""Link a finished good to the parts its Disassemble entry gave back."""
 		parts = self.get_disassembled_parts(row.reference_name)
-		values = defaultdict(set)
-		for part in parts:
-			values[part.item_code].add(part.serial_no or part.batch_no)
-
 		# which of several finished goods gave which of several parts of an item is not recorded
-		shared_items = {item_code for item_code, item_values in values.items() if len(item_values) > 1}
-		if shared_items and count_values(self.get_bundle_entries(row.serial_and_batch_bundle)) > 1:
-			for part in parts:
-				part.is_estimated = part.item_code in shared_items
+		shared_parts = get_shared_goods(parts)
+		if shared_parts and count_values(self.get_taken_apart_entries(row.reference_name)) > 1:
+			for part in shared_parts:
+				part.is_estimated = 1
 
 		self.add_goods(row, batch_details, parts)
 
@@ -1085,6 +1078,18 @@ class ReportData:
 				{"parent": row.reference_name, "item_code": row.item_code, "is_finished_item": 1},
 			)
 		)
+
+	def get_taken_apart_entries(self, stock_entry):
+		"""Serial and batch entries of the finished goods a Disassemble entry took apart, on every row."""
+		item = frappe.qb.DocType("Stock Entry Detail")
+		sabe = frappe.qb.DocType("Serial and Batch Entry")
+		return (
+			frappe.qb.from_(item)
+			.inner_join(sabe)
+			.on(sabe.parent == item.serial_and_batch_bundle)
+			.select(sabe.serial_no, sabe.batch_no)
+			.where((item.parent == stock_entry) & (item.is_finished_item == 1))
+		).run(as_dict=True)
 
 	def get_disassembled_parts(self, stock_entry):
 		"""Serial / batch tracked parts a Disassemble entry gave back."""
@@ -1509,6 +1514,16 @@ def merge_split_parts(materials):
 		part.is_estimated = part.is_estimated or material.is_estimated
 
 	return list(merged.values())
+
+
+def get_shared_goods(goods):
+	"""Goods of an item that came in more than one serial / batch no."""
+	values = defaultdict(set)
+	for good in goods:
+		if good.serial_no or good.batch_no:
+			values[good.item_code].add(good.serial_no or good.batch_no)
+
+	return [good for good in goods if len(values[good.item_code]) > 1]
 
 
 def count_values(rows):
