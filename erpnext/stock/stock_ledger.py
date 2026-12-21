@@ -3053,37 +3053,18 @@ def get_stock_value_difference_of_cancelled_entry(args):
 
 def get_stock_reco_qty_shift(args):
 	stock_reco_qty_shift = 0
-<<<<<<< HEAD
+	if args.get("serial_and_batch_bundle"):
+		# a bundle entry moves its serial and batch nos in and out, on submit and on cancel
+		return flt(args.actual_qty)
+
 	if args.get("is_cancelled"):
 		if args.get("previous_qty_after_transaction"):
-			if args.get("serial_and_batch_bundle"):
-				return args.get("previous_qty_after_transaction")
-
-=======
-	if kwargs.get("serial_and_batch_bundle"):
-		# a bundle entry moves its serial and batch nos in and out, on submit and on cancel
-		return flt(kwargs.actual_qty)
-
-	if kwargs.get("is_adjustment_entry") and not kwargs.get("is_cancelled"):
-		# an adjustment entry moves stock rather than setting a balance, which the reset of an
-		# Adjustment Entry does in several entries of one voucher
-		return flt(kwargs.actual_qty)
-
-	if kwargs.get("is_cancelled"):
-		if kwargs.get("previous_qty_after_transaction"):
->>>>>>> 0d370cd (fix(stock): shift later quantities by the reversed movement when cancelling a bundle reconciliation)
 			# get qty (balance) that was set at submission
 			last_balance = args.get("previous_qty_after_transaction")
 			stock_reco_qty_shift = flt(args.qty_after_transaction) - flt(last_balance)
 		else:
 			stock_reco_qty_shift = flt(args.actual_qty)
 
-<<<<<<< HEAD
-	elif args.get("serial_and_batch_bundle"):
-		stock_reco_qty_shift = flt(args.actual_qty)
-
-=======
->>>>>>> 0d370cd (fix(stock): shift later quantities by the reversed movement when cancelling a bundle reconciliation)
 	else:
 		# reco is being submitted
 		last_balance = get_previous_sle_of_current_voucher(args, "<=", exclude_current_voucher=True).get(
