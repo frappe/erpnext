@@ -2150,6 +2150,24 @@ class TestSerialNoAndBatchTraceability(ERPNextTestSuite):
 			sorted((batch, True) for batch in raw_batches),
 		)
 
+	def test_forward_trace_marks_parts_of_finished_goods_taken_apart_on_separate_rows(self):
+		raw, finished_good = self.make_batch_item("TRSD"), self.make_batch_item("TRSE")
+		raw_batches = self.receive_batches(raw, 2)
+		work_order = self.make_work_order(finished_good, [(raw, 1)], qty=4)
+		fg_batches = [
+			self.get_fg_batch(self.make_work_order_entry(work_order, "Manufacture", 2)) for _ in range(2)
+		]
+		disassembly = frappe.get_doc(make_work_order_entry(work_order.name, "Disassemble", 3))
+		fg_row = next(row for row in disassembly.items if row.is_finished_item)
+		fg_row.qty = 2
+		disassembly.append("items", dict(fg_row.as_dict(no_default_fields=True), qty=1))
+		disassembly.insert().submit()
+
+		self.assertEqual(
+			self.get_forward_estimates(finished_good, fg_batches[0]),
+			sorted((batch, True) for batch in raw_batches),
+		)
+
 	@ERPNextTestSuite.change_settings("Buying Settings", TRANSFERRED_BACKFLUSH)
 	def test_forward_trace_marks_finished_goods_sharing_supplied_batches(self):
 		raw = self.make_batch_item("TRSS")

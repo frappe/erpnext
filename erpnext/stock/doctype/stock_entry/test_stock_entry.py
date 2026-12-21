@@ -5359,8 +5359,11 @@ class TestStockEntry(ERPNextTestSuite):
 			for batch_no in batches:
 				self.assertEqual(get_batch_qty(batch_no, warehouse, rm_item), 5)
 
-	def make_disassembly_work_order(self, fg_properties, qty_per_entry=(2, 2)):
-		"""Work order whose Manufacture entries each consume their own batch of the raw material."""
+	def make_disassembly_work_order(self, fg_properties, qty_per_entry=(2, 2), one_fg_batch=False):
+		"""Work order whose Manufacture entries each consume their own batch of the raw material.
+
+		one_fg_batch: every Manufacture entry makes the finished good in the first one's batch
+		"""
 		from erpnext.manufacturing.doctype.production_plan.test_production_plan import make_bom
 		from erpnext.manufacturing.doctype.work_order.mapper import make_stock_entry as make_wo_stock_entry
 		from erpnext.manufacturing.doctype.work_order.test_work_order import make_wo_order_test_record
@@ -5387,6 +5390,10 @@ class TestStockEntry(ERPNextTestSuite):
 			rm_row = next(row for row in manufacture.items if row.item_code == rm_item)
 			rm_row.use_serial_batch_fields = 1
 			rm_row.batch_no = get_batch_from_bundle(receipt.items[0].serial_and_batch_bundle)
+			if one_fg_batch and entries:
+				fg_row = next(row for row in manufacture.items if row.item_code == fg_item)
+				fg_row.use_serial_batch_fields = 1
+				fg_row.batch_no = self.get_row_bundle(entries[0], fg_item, get_batch_from_bundle)
 			manufacture.insert().submit()
 			manufacture.reload()
 			entries.append(manufacture)
@@ -5469,6 +5476,28 @@ class TestStockEntry(ERPNextTestSuite):
 		self.assertEqual(
 			self.get_row_bundle(disassembly, rm_item, get_batch_from_bundle),
 			self.get_row_bundle(entries[1], rm_item, get_batch_from_bundle),
+		)
+
+	def test_disassembly_gives_back_whole_units_of_a_whole_number_component(self):
+		from erpnext.manufacturing.doctype.work_order.mapper import make_stock_entry as make_wo_stock_entry
+
+		fg_properties = {"has_batch_no": 1, "create_new_batch": 1, "batch_number_series": "DFWU-.#####"}
+		wo, rm_item, _fg_item, entries = self.make_disassembly_work_order(
+			fg_properties, qty_per_entry=(1, 2), one_fg_batch=True
+		)
+
+		# a third of the finished good taken apart is from the first Manufacture entry
+		disassembly = frappe.get_doc(make_wo_stock_entry(wo.name, "Disassemble", 1)).insert()
+		disassembly.submit()
+
+		rm_row = next(row for row in disassembly.items if row.item_code == rm_item)
+		self.assertEqual(
+			frappe.get_all(
+				"Serial and Batch Entry",
+				filters={"parent": rm_row.serial_and_batch_bundle},
+				fields=["batch_no", "qty"],
+			),
+			[{"batch_no": self.get_row_bundle(entries[1], rm_item, get_batch_from_bundle), "qty": 1}],
 		)
 
 	def test_disassembly_from_bom_keeps_the_finished_serial_no_entered(self):
