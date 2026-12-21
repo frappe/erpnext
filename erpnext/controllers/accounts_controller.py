@@ -46,6 +46,7 @@ from erpnext.accounts.general_ledger import get_round_off_account_and_cost_cente
 from erpnext.accounts.party import (
 	PURCHASE_TRANSACTION_TYPES,
 	SALES_TRANSACTION_TYPES,
+	get_default_tax_template,
 	get_party_account,
 	get_party_account_currency,
 	get_party_gle_currency,
@@ -3782,7 +3783,7 @@ def _get_default_taxes_and_charges(master_doctype, tax_template=None, company=No
 		if tax_template_company == company:
 			return
 
-	default_tax = frappe.db.get_value(master_doctype, {"is_default": 1, "company": company})
+	default_tax = get_default_tax_template(master_doctype, company)
 
 	return {
 		"taxes_and_charges": default_tax,
