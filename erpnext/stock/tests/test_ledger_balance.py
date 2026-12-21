@@ -5,7 +5,13 @@ from frappe.model.naming import set_new_name
 from frappe.utils import add_to_date, flt, getdate, now_datetime, today
 
 from erpnext.stock.doctype.item.test_item import make_item
+from erpnext.stock.doctype.serial_and_batch_bundle.test_serial_and_batch_bundle import (
+	get_serial_nos_from_bundle,
+)
 from erpnext.stock.doctype.stock_entry.stock_entry_utils import make_stock_entry
+from erpnext.stock.doctype.stock_reconciliation.test_stock_reconciliation import (
+	create_stock_reconciliation,
+)
 from erpnext.stock.ledger_balance import (
 	LATEST_CREATION,
 	fold_corrections,
@@ -241,3 +247,35 @@ class TestLedgerBalance(ERPNextTestSuite):
 		)
 
 		self.assertEqual(balance.value, 999)
+
+	def test_partial_serial_no_reconciliation_moves_its_serial_nos(self):
+		item_code = make_item(
+			properties={
+				"has_serial_no": 1,
+				"serial_no_series": "TLB-PSR-.####",
+				"use_serial_no_wise_valuation": 0,
+				"valuation_method": "FIFO",
+			}
+		).name
+		receipt = make_stock_entry(item_code=item_code, target=WAREHOUSE, qty=3, basic_rate=100)
+		serial_nos = get_serial_nos_from_bundle(receipt.items[0].serial_and_batch_bundle)
+		create_stock_reconciliation(
+			item_code=item_code,
+			warehouse=WAREHOUSE,
+			qty=1,
+			rate=120,
+			serial_no=serial_nos[:1],
+			reconcile_all_serial_batch=0,
+		)
+		make_stock_entry(item_code=item_code, target=WAREHOUSE, qty=2, basic_rate=130)
+		make_stock_entry(item_code=item_code, source=WAREHOUSE, qty=1, serial_no=serial_nos[1:2])
+
+		with self.change_settings("Stock Reposting Settings", PERIOD_OFF):
+			replayed = get_balance(item_code, WAREHOUSE, from_ledger=True)
+			(page,) = list(get_entry_pages(item_code, WAREHOUSE))
+			*_, (_entry, last_running) = get_running_balances(page)
+
+		expected = (4, 480, 120, [[1, 100], [1, 120], [2, 130]])
+		self.assertEqual(get_looked_up(get_balance(item_code, WAREHOUSE)), expected)
+		self.assertEqual(get_looked_up(replayed), expected)
+		self.assertEqual(get_looked_up(last_running), expected)

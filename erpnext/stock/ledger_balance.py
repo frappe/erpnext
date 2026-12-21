@@ -322,7 +322,9 @@ def get_effective_values(entry):
 	return {field: flt(entry.get(field)) for field in (*CORRECTED_FIELDS, *RATE_FIELDS)}
 
 
-def is_counted_entry(entry, valuation_method, skip_serial_batch_valuation, has_dimensions):
+def is_counted_entry(
+	entry, valuation_method, skip_serial_batch_valuation, has_dimensions, reconcile_all_flags=None
+):
 	if entry.voucher_type != "Stock Reconciliation" or entry.is_adjustment_entry:
 		return False
 
@@ -332,7 +334,42 @@ def is_counted_entry(entry, valuation_method, skip_serial_batch_valuation, has_d
 	if (entry.serial_no or entry.serial_and_batch_bundle) and not skip_serial_batch_valuation:
 		return False
 
-	return not (entry.batch_no or entry.has_batch_no or has_dimensions)
+	if entry.batch_no or entry.has_batch_no or has_dimensions:
+		return False
+
+	return not is_specific_serial_batch_count(entry, reconcile_all_flags)
+
+
+def is_specific_serial_batch_count(entry, reconcile_all_flags=None):
+	"""A reconciliation row that counts only its selected serial and batch nos, so it moves them."""
+	if not entry.serial_and_batch_bundle:
+		return False
+
+	if entry.voucher_detail_no in (reconcile_all_flags or {}):
+		return not reconcile_all_flags[entry.voucher_detail_no]
+
+	return not frappe.db.get_value(
+		"Stock Reconciliation Item", entry.voucher_detail_no, "reconcile_all_serial_batch", cache=True
+	)
+
+
+def get_reconcile_all_flags(entries):
+	rows = {
+		entry.voucher_detail_no
+		for entry in entries
+		if entry.voucher_type == "Stock Reconciliation" and entry.serial_and_batch_bundle
+	}
+	if not rows:
+		return {}
+
+	return dict(
+		frappe.get_all(
+			"Stock Reconciliation Item",
+			filters={"name": ("in", list(rows))},
+			fields=["name", "reconcile_all_serial_batch"],
+			as_list=True,
+		)
+	)
 
 
 def is_count_without_qty_change(entry):
@@ -360,6 +397,7 @@ class LedgerReplay:
 		self.balance.queue = self.balance.queue or []
 		self.return_vouchers = set()
 		self.bundle_queues = {}
+		self.reconcile_all_flags = {}
 
 	def apply_all(self, entries):
 		self.prefetch(entries)
@@ -368,6 +406,7 @@ class LedgerReplay:
 
 	def prefetch(self, entries):
 		self.return_vouchers |= get_return_vouchers(entries)
+		self.reconcile_all_flags.update(get_reconcile_all_flags(entries))
 		if self.has_batch_no and self.valuation_method in QUEUE_VALUATIONS:
 			self.bundle_queues.update(get_bundle_queues(entries))
 
@@ -384,7 +423,11 @@ class LedgerReplay:
 
 	def is_counted(self, entry):
 		return is_counted_entry(
-			entry, self.valuation_method, self.skip_serial_batch_valuation, self.has_dimensions(entry)
+			entry,
+			self.valuation_method,
+			self.skip_serial_batch_valuation,
+			self.has_dimensions(entry),
+			self.reconcile_all_flags,
 		)
 
 	def is_bundle_valued(self, entry):
