@@ -1,0 +1,28 @@
+{
+ "add_total_row": 0,
+ "creation": "2026-12-08 13:46:55.322695",
+ "disabled": 0,
+ "docstatus": 0,
+ "doctype": "Report",
+ "idx": 0,
+ "is_standard": "Yes",
+ "modified": "2026-12-08 13:46:55.322695",
+ "modified_by": "Administrator",
+ "module": "Accounts",
+ "name": "Loyalty Points Statement",
+ "owner": "Administrator",
+ "ref_doctype": "Loyalty Point Entry",
+ "report_name": "Loyalty Points Statement",
+ "report_type": "Script Report",
+ "roles": [
+  {
+   "role": "Accounts Manager"
+  },
+  {
+   "role": "Accounts User"
+  },
+  {
+   "role": "Auditor"
+  }
+ ]
+}

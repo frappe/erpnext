@@ -215,14 +215,8 @@ frappe.ui.form.on("Customer", {
 				);
 			}
 
-			const loyalty = (frm.doc.__onload?.dashboard_info || []).filter((d) => d.loyalty_points);
-			loyalty.forEach((info) => {
-				const label =
-					loyalty.length > 1
-						? __("Loyalty Points ({0}): {1}", [info.company, info.loyalty_points])
-						: __("Loyalty Points: {0}", [info.loyalty_points]);
-				frm.dashboard.add_indicator(label, "blue");
-			});
+			frm.trigger("add_loyalty_points_indicators");
+			frm.trigger("show_loyalty_overview");
 
 			frm.trigger("render_items_tab");
 		} else {
@@ -253,6 +247,58 @@ frappe.ui.form.on("Customer", {
 	},
 	validate: function (frm) {
 		if (frm.doc.lead_name) frappe.model.clear_doc("Lead", frm.doc.lead_name);
+	},
+
+	async show_loyalty_overview(frm) {
+		const wrapper = frm.fields_dict.loyalty_overview_html.$wrapper;
+		wrapper.empty();
+
+		const { message } = await frappe.call({
+			method: "erpnext.accounts.doctype.loyalty_program.customer_overview.get_customer_loyalty",
+			args: { customer: frm.doc.name },
+		});
+		if (!message?.length) {
+			wrapper.html(`<p class="text-muted">${__("No loyalty program or points yet.")}</p>`);
+			return;
+		}
+
+		message.forEach((program) => {
+			$(get_loyalty_program_html(program))
+				.appendTo(wrapper)
+				.find("a.loyalty-statement")
+				.on("click", () => {
+					frappe.set_route("query-report", "Loyalty Points Statement", {
+						customer: frm.doc.name,
+						company: program.company,
+						loyalty_program: program.loyalty_program,
+					});
+				});
+		});
+	},
+
+	add_loyalty_points_indicators(frm) {
+		const rows = (frm.doc.__onload?.dashboard_info || []).flatMap((info) =>
+			(info.loyalty_programs || []).map((row) => ({ ...row, company: info.company }))
+		);
+		const show_company = new Set(rows.map((row) => row.company)).size > 1;
+
+		rows.forEach((row) => {
+			const is_current = row.loyalty_program === frm.doc.loyalty_program;
+			let label;
+			if (rows.length === 1 && is_current) {
+				label = __("Loyalty Points: {0}", [row.loyalty_points]);
+			} else if (show_company) {
+				label = __("Loyalty Points ({0}, {1}): {2}", [
+					row.loyalty_program,
+					row.company,
+					row.loyalty_points,
+				]);
+			} else {
+				label = __("Loyalty Points ({0}): {1}", [row.loyalty_program, row.loyalty_points]);
+			}
+			// points of a former program cannot be redeemed
+			frm.dashboard.add_indicator(label, is_current ? "blue" : "gray");
+		});
 	},
 
 	render_items_tab(frm) {
@@ -339,3 +385,39 @@ frappe.ui.form.on("Customer", {
 		});
 	},
 });
+
+function get_loyalty_program_html(program) {
+	const number = (value) => format_number(value, null, 0);
+	const escape = (value) => frappe.utils.escape_html(value);
+	const summary = [
+		__("{0} points ({1})", [number(program.points), format_currency(program.value, program.currency)]),
+	];
+	if (program.tier) summary.push(escape(program.tier));
+	if (program.next_tier) {
+		const amount = format_currency(program.amount_to_next_tier, program.currency);
+		summary.push(__("{0} to {1}", [amount, escape(program.next_tier)]));
+	}
+
+	const schedule = program.expiry_schedule
+		.map(
+			(row) => `<tr>
+				<td>${frappe.datetime.str_to_user(row.expiry_date)}</td>
+				<td class="text-right">${number(row.points)}</td>
+			</tr>`
+		)
+		.join("");
+
+	return `<div class="mb-4">
+		<h5>${escape(program.loyalty_program)} · ${escape(program.company)}</h5>
+		<p>${summary.join(" · ")}</p>
+		${
+			schedule
+				? `<table class="table table-bordered table-sm">
+					<thead><tr><th>${__("Expiry Date")}</th><th class="text-right">${__("Points")}</th></tr></thead>
+					<tbody>${schedule}</tbody>
+				</table>`
+				: ""
+		}
+		<a class="loyalty-statement">${__("Loyalty Points Statement")}</a>
+	</div>`;
+}

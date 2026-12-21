@@ -378,13 +378,22 @@ erpnext.selling.POSInvoiceController = class POSInvoiceController extends erpnex
 		});
 		return data;
 	}
+
+	async calculate_taxes_and_totals(update_paid_amount) {
+		await super.calculate_taxes_and_totals(update_paid_amount);
+		erpnext.loyalty.show_on_form_later(this.frm);
+	}
 };
 
 frappe.ui.form.set_controller("POS Invoice", erpnext.selling.POSInvoiceController);
 
 frappe.ui.form.on("POS Invoice", {
 	redeem_loyalty_points: function (frm) {
-		frm.events.get_loyalty_details(frm);
+		if (frm.doc.redeem_loyalty_points) {
+			frm.events.get_loyalty_details(frm);
+		} else {
+			frm.set_value({ loyalty_points: 0, loyalty_amount: 0 });
+		}
 	},
 
 	loyalty_points: function (frm) {
@@ -420,8 +429,12 @@ frappe.ui.form.on("POS Invoice", {
 				},
 				callback: function (r) {
 					if (r) {
-						frm.set_value("loyalty_redemption_account", r.message.expense_account);
-						frm.set_value("loyalty_redemption_cost_center", r.message.cost_center);
+						if (!frm.doc.loyalty_redemption_account) {
+							frm.set_value("loyalty_redemption_account", r.message.expense_account);
+						}
+						if (!frm.doc.loyalty_redemption_cost_center) {
+							frm.set_value("loyalty_redemption_cost_center", r.message.cost_center);
+						}
 						frm.redemption_conversion_factor = r.message.conversion_factor;
 					}
 				},
@@ -438,7 +451,11 @@ frappe.ui.form.on("POS Invoice", {
 			var remaining_amount =
 				flt(frm.doc.grand_total) - flt(frm.doc.total_advance) - flt(frm.doc.write_off_amount);
 			if (frm.doc.grand_total && remaining_amount < loyalty_amount) {
-				let redeemable_points = parseInt(remaining_amount / frm.redemption_conversion_factor);
+				let redeemable_points = erpnext.loyalty.get_whole_points(
+					remaining_amount,
+					frm.redemption_conversion_factor,
+					precision("loyalty_amount")
+				);
 				frappe.throw(__("You can only redeem max {0} points in this order.", [redeemable_points]));
 			}
 			frm.set_value("loyalty_amount", loyalty_amount);
@@ -504,4 +521,11 @@ frappe.ui.form.on("Sales Invoice Payment", {
 			},
 		});
 	},
+});
+
+frappe.ui.form.on("POS Invoice", {
+	refresh: (frm) => erpnext.loyalty.show_on_form_later(frm),
+	customer: (frm) => erpnext.loyalty.show_on_form_later(frm),
+	posting_date: (frm) => erpnext.loyalty.show_on_form_later(frm),
+	loyalty_amount: (frm) => erpnext.loyalty.show_on_form_later(frm),
 });

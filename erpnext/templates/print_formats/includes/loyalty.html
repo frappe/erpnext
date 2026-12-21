@@ -1,0 +1,19 @@
+{%- set loyalty = get_loyalty_print_details(doc) -%}
+{%- if loyalty -%}
+<table class="table table-condensed loyalty-details">
+	<tbody>
+		{%- for label, points in loyalty.lines %}
+		<tr>
+			<td>{{ label }}</td>
+			<td class="text-right">{{ frappe.utils.cint(points) }}</td>
+		</tr>
+		{%- endfor %}
+		{%- if loyalty.expiry_date %}
+		<tr>
+			<td>{{ _("Next Expiry Date") }}</td>
+			<td class="text-right">{{ frappe.utils.formatdate(loyalty.expiry_date) }}</td>
+		</tr>
+		{%- endif %}
+	</tbody>
+</table>
+{%- endif -%}
