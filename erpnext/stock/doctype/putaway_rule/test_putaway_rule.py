@@ -465,6 +465,25 @@ class TestPutawayRule(ERPNextTestSuite):
 		rule_1.delete()
 		rule_2.delete()
 
+	def test_submit_is_refused_when_the_saved_qty_no_longer_fits(self):
+		create_putaway_rule(item_code="_Rice", warehouse=self.warehouse_1, capacity=200, uom="Kg")
+		stock_entry = make_stock_entry(
+			item_code="_Rice",
+			qty=150,
+			target="_Test Warehouse - _TC",
+			purpose="Material Receipt",
+			apply_putaway_rule=1,
+			do_not_submit=1,
+		)
+		pr = make_purchase_receipt(item_code="_Rice", qty=150, apply_putaway_rule=1, do_not_submit=1)
+		make_stock_entry(item_code="_Rice", qty=100, target=self.warehouse_1, purpose="Material Receipt")
+
+		for doc in (stock_entry, pr):
+			doc.reload()
+			self.assertRaises(frappe.ValidationError, doc.submit)
+			doc.reload()
+			self.assertEqual(doc.items[0].qty, 150)
+
 	def test_warehouse_capacity_dashbord(self):
 		from erpnext.stock.dashboard.warehouse_capacity_dashboard import get_data
 
