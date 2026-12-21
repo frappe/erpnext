@@ -166,6 +166,9 @@ def get_reserved_serial_nos_in_stock(filters, fields, order_by, kwargs, reserved
 def set_batch_filter(filters, kwargs):
 	batches = kwargs.get("batches")
 	if not batches:
+		if kwargs.get("exclude_expired_batches"):
+			if expired := get_expired_batches(kwargs.item_code, get_expiry_from(kwargs)):
+				filters["batch_no"] = ("not in", expired)
 		return True
 
 	if not kwargs.get("include_expired_batches"):
@@ -228,6 +231,14 @@ def get_serial_nos_based_on_filters(filters, fields, order_by, kwargs, start=0):
 			query = query.select(getattr(doctype, field))
 
 	return query.run(as_dict=True)
+
+
+def get_expired_batches(item_code, expiry_from):
+	return frappe.get_all(
+		"Batch",
+		filters=[["item", "=", item_code], ["expiry_date", "is", "set"], ["expiry_date", "<", expiry_from]],
+		pluck="name",
+	)
 
 
 def get_non_expired_batches(batches, expiry_from):

@@ -233,6 +233,10 @@ class SerialBatchCreation:
 			kwargs["expiry_from"] = self.get("posting_datetime")
 			self.serial_nos = get_serial_nos_for_outward(kwargs)
 		elif self.has_serial_no and not self.get("serial_nos"):
+			if self.has_batch_no and self.get("voucher_type") != "Stock Entry":
+				# the bundle of auto picked serials is made after the batch expiry check
+				kwargs["exclude_expired_batches"] = 1
+				kwargs["expiry_from"] = self.get("posting_datetime")
 			self.serial_nos = get_serial_nos_for_outward(kwargs)
 		elif not self.has_serial_no and self.has_batch_no and not self.get("batches"):
 			if self.get("posting_datetime"):
