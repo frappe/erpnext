@@ -6,7 +6,7 @@ import frappe
 from frappe import _, qb, scrub
 from frappe.query_builder import Criterion
 from frappe.query_builder.functions import IfNull
-from frappe.utils import flt, getdate, nowdate
+from frappe.utils import getdate, nowdate
 from frappe.utils.nestedset import get_descendants_of
 from pypika.terms import Bracket, LiteralValue
 
@@ -260,8 +260,7 @@ class PartyLedgerSummaryReport:
 		invoice_dr_or_cr = "debit" if self.filters.party_type == "Customer" else "credit"
 		reverse_dr_or_cr = "credit" if self.filters.party_type == "Customer" else "debit"
 
-		advance_transfers = self.get_advance_transfers()
-
+		advance_transfers = {}
 		self.party_data = frappe._dict({})
 		for gle in self.gl_entries:
 			party_details = self.party_details.get(gle.party)
@@ -287,7 +286,10 @@ class PartyLedgerSummaryReport:
 
 			if gle.posting_date < self.filters.from_date or gle.is_opening == "Yes":
 				self.party_data[gle.party].opening_balance += amount
-			elif self.get_advance_transfer_key(gle) not in advance_transfers:
+			elif gle.voucher_type == "Payment Entry" and gle.voucher_detail_no:
+				key = (gle.party, gle.voucher_no, gle.voucher_detail_no)
+				advance_transfers[key] = advance_transfers.get(key, 0) + amount
+			else:
 				# Cache the party data reference to avoid repeated dictionary lookups
 				party_data = self.party_data[gle.party]
 
@@ -307,6 +309,12 @@ class PartyLedgerSummaryReport:
 						party_data.invoiced_amount += amount
 					else:
 						party_data.paid_amount -= amount
+
+		for (party, _voucher_no, _voucher_detail_no), net_amount in advance_transfers.items():
+			if net_amount > 0:
+				self.party_data[party].invoiced_amount += net_amount
+			else:
+				self.party_data[party].paid_amount -= net_amount
 
 		out = []
 		for party, row in self.party_data.items():
@@ -336,20 +344,6 @@ class PartyLedgerSummaryReport:
 				out.append(row)
 
 		return out
-
-	def get_advance_transfers(self):
-		net_amounts = {}
-		for gle in self.gl_entries:
-			if gle.voucher_type == "Payment Entry" and gle.voucher_detail_no:
-				key = self.get_advance_transfer_key(gle)
-				net_amounts[key] = net_amounts.get(key, 0) + gle.debit - gle.credit
-
-		precision = frappe.get_precision("GL Entry", "debit")
-		return {key for key, net_amount in net_amounts.items() if not flt(net_amount, precision)}
-
-	@staticmethod
-	def get_advance_transfer_key(gle):
-		return gle.party, gle.voucher_type, gle.voucher_no, gle.voucher_detail_no
 
 	def get_gl_entries(self):
 		gle = qb.DocType("GL Entry")
