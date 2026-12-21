@@ -48,7 +48,6 @@ def check_has_serial_no_in_data(data):
 PARTY_FIELDS = {
 	"Purchase Receipt": "supplier",
 	"Purchase Invoice": "supplier",
-	"Stock Entry": "work_order",
 	"Delivery Note": "customer",
 	"Sales Invoice": "customer",
 	"Subcontracting Receipt": "supplier",
@@ -65,7 +64,7 @@ def hide_unreadable_parties(columns, data):
 	# user permissions first: they drop a row by its party
 	data = get_filtered_data("Serial and Batch Bundle", columns, data, frappe.session.user)
 
-	for doctype, party_field in PARTY_FIELDS.items():
+	for doctype, party_field in (*PARTY_FIELDS.items(), ("Stock Entry", "work_order")):
 		rows = [row for row in data if row.get("reference_doctype") == doctype]
 		parties = {}
 		if rows and frappe.has_permission(doctype, "read"):
@@ -210,8 +209,7 @@ class ReportData:
 			if data and indent == 0:
 				data.append({})
 
-			if party_field := PARTY_FIELDS.get(sabb.reference_doctype):
-				row[party_field] = parties.get((sabb.reference_doctype, sabb.reference_name))
+			row.update(parties.get((sabb.reference_doctype, sabb.reference_name), {}))
 
 			data.append(row)
 
@@ -222,11 +220,11 @@ class ReportData:
 		return data
 
 	def get_parties(self, sabb_data_details):
-		"""Party field value of each traced voucher, keyed by (doctype, name)."""
+		"""Party fields of each traced voucher, keyed by (doctype, name)."""
 		names = defaultdict(set)
 		self.collect_references(sabb_data_details, names)
 
-		parties = {}
+		parties = self.get_stock_entry_parties(names["Stock Entry"])
 		for doctype, party_field in PARTY_FIELDS.items():
 			if not names[doctype]:
 				continue
@@ -234,9 +232,26 @@ class ReportData:
 			for d in frappe.get_all(
 				doctype, filters={"name": ("in", list(names[doctype]))}, fields=["name", party_field]
 			):
-				parties[(doctype, d.name)] = d[party_field]
+				parties[(doctype, d.name)] = {party_field: d[party_field]}
 
 		return parties
+
+	def get_stock_entry_parties(self, names):
+		"""Work order, and the customer of the Subcontracting Inward Order, of each Stock Entry."""
+		if not names:
+			return {}
+
+		stock_entry = frappe.qb.DocType("Stock Entry")
+		inward_order = frappe.qb.DocType("Subcontracting Inward Order")
+		rows = (
+			frappe.qb.from_(stock_entry)
+			.left_join(inward_order)
+			.on(inward_order.name == stock_entry.subcontracting_inward_order)
+			.select(stock_entry.name, stock_entry.work_order, inward_order.customer)
+			.where(stock_entry.name.isin(list(names)))
+		).run(as_dict=True)
+
+		return {("Stock Entry", row.pop("name")): row for row in rows}
 
 	def collect_references(self, sabb_data_details, names):
 		for sabb in sabb_data_details.values():
@@ -1650,26 +1665,25 @@ class ReportData:
 			]
 		)
 
-		if self.filters.get("traceability_direction") == "Backward":
-			columns.append(
+		# a customer also supplies material, to a Subcontracting Inward Order
+		columns.extend(
+			[
 				{
 					"fieldname": "supplier",
 					"label": _("Supplier"),
 					"fieldtype": "Link",
 					"options": "Supplier",
 					"width": 150,
-				}
-			)
-		else:
-			columns.append(
+				},
 				{
 					"fieldname": "customer",
 					"label": _("Customer"),
 					"fieldtype": "Link",
 					"options": "Customer",
 					"width": 150,
-				}
-			)
+				},
+			]
+		)
 
 		if has_serial_no:
 			columns.extend(
