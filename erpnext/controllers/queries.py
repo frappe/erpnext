@@ -19,7 +19,7 @@ from frappe.query_builder.functions import (
 	Substring,
 	Sum,
 )
-from frappe.utils import nowdate, unique
+from frappe.utils import cint, nowdate, unique
 from pypika import CustomFunction, Order
 
 import erpnext
@@ -1088,9 +1088,12 @@ def get_filtered_dimensions(
 		or_filters=or_filters,
 		as_list=1,
 		reference_doctype=reference_doctype,
+		limit_start=cint(start),
+		limit_page_length=cint(page_len),
+		order_by="name asc",
 	)
 
-	return [tuple(d) for d in set(output)]
+	return [tuple(d) for d in dict.fromkeys(output)]
 
 
 @frappe.whitelist()
