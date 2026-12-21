@@ -3,7 +3,7 @@ from collections import defaultdict
 import frappe
 import frappe.query_builder
 from frappe.query_builder.functions import Max, Sum
-from frappe.utils import flt, getdate, today
+from frappe.utils import flt, getdate
 
 from erpnext.stock.serial_batch_bundle.availability.reservations import (
 	get_batches_to_be_considered,
@@ -168,10 +168,11 @@ def get_batch_nos_from_sre(kwargs):
 def filter_zero_near_batches(available_batches, kwargs):
 	kwargs.batch_no = [d.batch_no for d in available_batches]
 
+	expiry_from = get_expiry_from(kwargs)
 	del kwargs["posting_datetime"]
 
 	kwargs.do_not_check_future_batches = 1
-	available_batches_in_future = get_auto_batch_nos(kwargs)
+	available_batches_in_future = get_auto_batch_nos(frappe._dict(kwargs, expiry_from=expiry_from))
 	for batch in available_batches:
 		if batch.qty <= 0:
 			continue
@@ -262,7 +263,8 @@ def get_available_batches(kwargs):
 
 	if not kwargs.get("for_stock_levels"):
 		query = query.where(batch_table.disabled == 0)
-		query = query.where((batch_table.expiry_date >= today()) | (batch_table.expiry_date.isnull()))
+		expiry_from = get_expiry_from(kwargs)
+		query = query.where((batch_table.expiry_date >= expiry_from) | (batch_table.expiry_date.isnull()))
 
 	if kwargs.get("posting_datetime"):
 		timestamp_condition = stock_ledger_entry.posting_datetime <= kwargs.posting_datetime
@@ -347,7 +349,8 @@ def get_stock_ledgers_batches(kwargs):
 			query = query.where(stock_ledger_entry[field] == kwargs.get(field))
 
 	if not kwargs.get("for_stock_levels"):
-		query = query.where((batch_table.expiry_date >= today()) | (batch_table.expiry_date.isnull()))
+		expiry_from = get_expiry_from(kwargs)
+		query = query.where((batch_table.expiry_date >= expiry_from) | (batch_table.expiry_date.isnull()))
 
 	if kwargs.get("posting_datetime"):
 		timestamp_condition = stock_ledger_entry.posting_datetime <= kwargs.posting_datetime
@@ -439,3 +442,8 @@ def get_picked_batches(kwargs) -> dict[str, dict]:
 			picked_batches[key].qty += row.qty
 
 	return picked_batches
+
+
+def get_expiry_from(kwargs):
+	"""A batch can be picked until its expiry date, as of the posting date (today without one)."""
+	return getdate(kwargs.get("posting_datetime"))
