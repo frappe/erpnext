@@ -484,6 +484,18 @@ class TestPutawayRule(ERPNextTestSuite):
 			doc.reload()
 			self.assertEqual(doc.items[0].qty, 150)
 
+	def test_submit_a_fractional_qty_split_across_rules(self):
+		create_putaway_rule(item_code="_Rice", warehouse=self.warehouse_1, capacity=0.7, uom="Kg")
+		create_putaway_rule(item_code="_Rice", warehouse=self.warehouse_2, capacity=0.1, uom="Kg", priority=2)
+
+		# Submitted in one step, so the first split runs on submit
+		pr = make_purchase_receipt(item_code="_Rice", qty=0.8, apply_putaway_rule=1, do_not_save=1)
+		pr.submit()
+
+		self.assertEqual(
+			[(d.qty, d.warehouse) for d in pr.items], [(0.7, self.warehouse_1), (0.1, self.warehouse_2)]
+		)
+
 	def test_warehouse_capacity_dashbord(self):
 		from erpnext.stock.dashboard.warehouse_capacity_dashboard import get_data
 
