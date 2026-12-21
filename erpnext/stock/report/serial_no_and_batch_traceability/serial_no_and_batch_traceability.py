@@ -373,7 +373,9 @@ class ReportData:
 		if name:
 			query = query.where(doctype.name == name)
 			data = query.run(as_dict=True)
-			return data[0] if data else {}
+			if not data or self.get_other_company_references(data):
+				return {}
+			return data[0]
 
 		if batches and self.doctype_name == "Serial No":
 			query = query.where(doctype.batch_no.isin(batches))
@@ -496,17 +498,19 @@ class ReportData:
 			)
 		).run(as_dict=True)
 
-		rows = {}
+		rows, counted = {}, set()
 		for entry in entries:
 			# a secondary item comes from the supplied items of its finished good row
 			main_row = entry.reference_name if entry.secondary_item_type else entry.name
 			if not main_row:
 				continue
 
-			row = rows.setdefault(
-				main_row, frappe._dict(made_qty=0, received_qty=flt(entry.qty) + flt(entry.rejected_qty))
-			)
+			row = rows.setdefault(main_row, frappe._dict(made_qty=0, received_qty=0))
 			row.made_qty += abs(flt(entry.made_qty))
+			# a receipt row comes once for each of its accepted and rejected entries
+			if entry.name not in counted:
+				counted.add(entry.name)
+				row.received_qty += flt(entry.qty) + flt(entry.rejected_qty)
 
 		return rows
 
@@ -840,7 +844,7 @@ class ReportData:
 				Coalesce(sabe.warehouse, item.warehouse).as_("warehouse"),
 				sabe.serial_no,
 				sabe.batch_no,
-				Coalesce(sabe.qty, item.qty).as_("qty"),
+				Coalesce(sabe.qty, item.qty + item.rejected_qty).as_("qty"),
 				Coalesce(sabe.name, item.name).as_("entry"),
 				sabe.posting_datetime,
 			)
