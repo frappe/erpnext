@@ -88,7 +88,13 @@ def get_auto_batch_nos(kwargs):
 	if kwargs.based_on == "Expiry":
 		available_batches = sorted(available_batches, key=lambda x: x.expiry_date or getdate("9999-12-31"))
 
-	if not kwargs.get("do_not_check_future_batches") and available_batches and kwargs.get("posting_datetime"):
+	# stock levels read the ledger as of the posting date, without the later entries
+	if (
+		not kwargs.get("do_not_check_future_batches")
+		and not kwargs.for_stock_levels
+		and available_batches
+		and kwargs.get("posting_datetime")
+	):
 		filter_zero_near_batches(available_batches, kwargs)
 
 	if not kwargs.consider_negative_batches:
