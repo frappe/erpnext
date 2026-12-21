@@ -3,7 +3,7 @@ msgstr ""
 "Project-Id-Version: frappe\n"
 "Report-Msgid-Bugs-To: hello@frappe.io\n"
 "POT-Creation-Date: 2026-12-13 09:37+0000\n"
-"PO-Revision-Date: 2026-12-14 04:07\n"
+"PO-Revision-Date: 2026-12-21 04:06\n"
 "Last-Translator: hello@frappe.io\n"
 "Language-Team: Swedish\n"
 "MIME-Version: 1.0\n"
@@ -1300,7 +1300,7 @@ msgstr "En kod som kunderna anger för att få rabatt enligt en prisregel."
 #. Description of a DocType
 #: erpnext/edi/doctype/common_code/common_code.json:5
 msgid "A code from a code list and what it maps to."
-msgstr "En kod från en kodlista och vad den mappas till."
+msgstr "En kod från en kodlista och vad den kopplas till."
 
 #. Description of a DocType
 #: erpnext/buying/doctype/supplier/supplier.json:8
@@ -4485,7 +4485,7 @@ msgstr "Justering Post"
 
 #: erpnext/stock/valuation_adjustment.py:442
 msgid "Adjustment Entry can only be used by the system from the Stock Valuation Comparison report. Users can only select the purpose Opening Stock to add opening stock, or Stock Reconciliation to update stock quantity or valuation rate."
-msgstr "Justering Post kan endast användas av system från Lager Värdering Jämförelse Rapport. Användare kan bara välja syfte Öppning Lager för att lägga till öppning lager eller Lageravstämning för att uppdatera lager kvantitet eller värdering pris."
+msgstr "Justering Post kan endast användas av system från Lager Värdering Jämförelse Rapport. Användare kan bara välja syfte Öppning Lager för att lägga till öppning lager eller Lager Avstämning för att uppdatera lager kvantitet eller värdering pris."
 
 #: erpnext/stock/report/stock_valuation_comparison/stock_valuation_comparison.js:238
 msgid "Adjustment Time"
@@ -16351,7 +16351,7 @@ msgstr "Skapa Lager Post"
 #. Label of an action in the Onboarding Step 'Enter the stock you have today'
 #: erpnext/stock/onboarding_step/create_opening_stock/create_opening_stock.json:3
 msgid "Create Stock Reconciliation"
-msgstr "Skapa Lageravstämning"
+msgstr "Skapa Lager Avstämning"
 
 #. Label of an action in the Onboarding Step 'Record a supplier's quote'
 #: erpnext/buying/doctype/request_for_quotation/request_for_quotation.js:182
@@ -20281,7 +20281,7 @@ msgstr "Differens konto måste vara konto av typ Tillgång/Skuld (Tillfällig Ö
 
 #: erpnext/stock/doctype/stock_reconciliation/stock_reconciliation.py:1300
 msgid "Difference Account must be a Asset/Liability type account, since this Stock Reconciliation is an Opening Entry"
-msgstr "Differens Konto måste vara Tillgång / Skuld Konto Typ, eftersom denna Lageravstämning är Öppning Post"
+msgstr "Differens Konto måste vara Tillgång / Skuld Konto Typ, eftersom denna Lager Avstämning är Öppning Post"
 
 #: erpnext/stock/doctype/stock_reconciliation/stock_reconciliation.py:1290
 #, python-brace-format
@@ -23971,7 +23971,7 @@ msgstr "Utgång Period (Dagar)"
 #. Label of the exploded_items (Table) field in DocType 'BOM'
 #: erpnext/manufacturing/doctype/bom/bom.json:428
 msgid "Exploded Items"
-msgstr "Utvidgade Artiklar"
+msgstr "Utfällda Artiklar"
 
 #: islands/src/bom_browser/BomView.vue:159
 msgid "Exploded Materials"
@@ -24253,7 +24253,7 @@ msgstr "Hämta Värde Från {0} är inte {1} fält i överordnad dokument"
 #: erpnext/stock/doctype/material_request/material_request.js:393
 #: erpnext/stock/doctype/stock_entry/stock_entry.js:988
 msgid "Fetch exploded BOM (including sub-assemblies)"
-msgstr "Hämta Utvidgade Stycklistor (inklusive Underenheter)"
+msgstr "Hämta Utfällda Stycklistor (inklusive underordnade stycklistor)"
 
 #. Label of the fetch_valuation_rate_for_internal_transaction (Check) field in
 #. DocType 'Accounts Settings'
@@ -25218,7 +25218,7 @@ msgstr "För Åtgärd"
 
 #: banking/src/pages/BankStatementImporter.tsx:172
 msgid "For PDF statements, we auto-detect the tables on each page. You can then confirm each detected table, map its columns, and exclude anything that is not transactions (e.g. ads or summaries). Password-protected PDFs are supported - the password is saved on the bank account and reused."
-msgstr "För PDF kontoutdrag identifierar vi automatiskt tabellerna på varje sida. Du kan sedan bekräfta varje identifierad tabell, mappa dess kolumner och exkludera allt som inte är transaktioner (t.ex. annonser eller översikter). Lösenord skyddade PDF filer stöds – lösenord sparas i bank konto och återanvänds."
+msgstr "För PDF kontoutdrag identifierar vi automatiskt tabellerna på varje sida. Du kan sedan bekräfta varje identifierad tabell, koppla dess kolumner och exkludera allt som inte är transaktioner (t.ex. annonser eller översikter). Lösenord skyddade PDF filer stöds – lösenord sparas i bank konto och återanvänds."
 
 #. Label of the for_price_list (Link) field in DocType 'Pricing Rule'
 #. Label of the for_price_list (Link) field in DocType 'Promotional Scheme
@@ -27726,7 +27726,7 @@ msgstr "Hur ofta?"
 
 #: erpnext/stock/page/valuation_rate_breakdown/valuation_rate_breakdown.js:563
 msgid "How it works:"
-msgstr "Hur det fungerar:"
+msgstr "Hur fungerar det:"
 
 #. Description of a DocType
 #: erpnext/stock/doctype/stock_settings/stock_settings.json:4
@@ -27806,7 +27806,7 @@ msgstr "Hur mycket pengar som finns på bank konton, månad för månad."
 #. Description of the Onboarding Step 'Enter the stock you have today'
 #: erpnext/stock/onboarding_step/create_opening_stock/create_opening_stock.json:5
 msgid "How much of each item is on your shelves, and what it is worth. From here, every receipt and delivery keeps it up to date. See [Stock Reconciliation](https://docs.frappe.io/erpnext/user/manual/en/stock-reconciliation)."
-msgstr "Hur mycket av varje artikel finns på dina hyllor, och vad den är värd. Härifrån uppdateras information automatiskt vid varje inköp och leverans. Se [Lageravstämning](https://docs.frappe.io/erpnext/user/manual/en/stock-reconciliation)."
+msgstr "Hur mycket av varje artikel finns på dina hyllor, och vad den är värd. Härifrån uppdateras information automatiskt vid varje inköp och leverans. Se [Lager Avstämning](https://docs.frappe.io/erpnext/user/manual/en/stock-reconciliation)."
 
 #. Description of a DocType
 #: erpnext/manufacturing/doctype/master_production_schedule/master_production_schedule.json:6
@@ -29130,7 +29130,7 @@ msgstr "Inkludera Utgångna Partier"
 #: erpnext/subcontracting/doctype/subcontracting_order_item/subcontracting_order_item.json:271
 #: erpnext/subcontracting/doctype/subcontracting_receipt_item/subcontracting_receipt_item.json:555
 msgid "Include Exploded Items"
-msgstr "Inkludera Utvidgade Artiklar"
+msgstr "Inkludera Utfällda Artiklar"
 
 #. Label of the include_item_in_manufacturing (Check) field in DocType 'BOM
 #. Explosion Item'
@@ -29258,7 +29258,7 @@ msgstr "Inkluderad i Brutto Resultat"
 #. Entry'
 #: erpnext/stock/doctype/stock_entry/stock_entry.json:302
 msgid "Including items for sub assemblies"
-msgstr "Inklusive artiklar för underenhet"
+msgstr "Inklusive artiklar för underordnade stycklistor"
 
 #. Option for the 'Root Type' (Select) field in DocType 'Account'
 #. Option for the 'Root Type' (Select) field in DocType 'Account Category'
@@ -32719,7 +32719,7 @@ msgstr "Artikel Standard Kostnad kan inte annulleras eftersom lager transaktione
 #: erpnext/stock/doctype/item_standard_cost/item_standard_cost.py:164
 #, python-brace-format
 msgid "Item Standard Cost {0} was created by Stock Reconciliation {1}. Cancel the Stock Reconciliation instead."
-msgstr "Artikel Standard Kostnad {0} skapades av lageravstämning {1}. Avbryt lageravstämning istället."
+msgstr "Artikel Standard Kostnad {0} skapades av lager avstämning {1}. Avbryt lager avstämning istället."
 
 #. Label of the supplier_items (Table) field in DocType 'Item'
 #. Name of a DocType
@@ -35977,11 +35977,11 @@ msgstr "Koppla färdig artikel till artikel."
 
 #: erpnext/subcontracting/doctype/subcontracting_inward_order/subcontracting_inward_order.js:111
 msgid "Mapping Subcontracting Inward Order ..."
-msgstr "Mappar Intern Order ..."
+msgstr "Kopplar Intern Order ..."
 
 #: erpnext/subcontracting/doctype/subcontracting_order/subcontracting_order.js:160
 msgid "Mapping Subcontracting Order ..."
-msgstr "Mappar Order ..."
+msgstr "Kopplar Order ..."
 
 #: erpnext/stock/doctype/stock_entry/stock_entry.py:7333
 msgid "Mapping must be a dictionary of raw material entries to finished goods"
@@ -35994,14 +35994,14 @@ msgstr "Koppling sparad"
 #: erpnext/public/js/utils.js:1196
 #, python-brace-format
 msgid "Mapping {0} ..."
-msgstr "Mappar {0} ..."
+msgstr "Kopplar {0} ..."
 
 #. Label of the maps_to (Select) field in DocType 'Bank Statement Import Log
 #. Column Map'
 #: banking/src/pages/BankStatementImporter.tsx:177
 #: erpnext/accounts/doctype/bank_statement_import_log_column_map/bank_statement_import_log_column_map.json:27
 msgid "Maps To"
-msgstr "Mappas Till"
+msgstr "Kopplas Till"
 
 #. Label of the margin_money (Currency) field in DocType 'Bank Guarantee'
 #: erpnext/accounts/doctype/bank_guarantee/bank_guarantee.json:198
@@ -40843,18 +40843,18 @@ msgstr "Öppning Lager kan inte skapas eftersom lager transaktioner redan finns 
 
 #: erpnext/stock/doctype/item/item.py:2009
 msgid "Opening Stock for serialised or batch items must be set via the Stock Reconciliation form."
-msgstr "Öppning Lager för artiklar med serie eller parti nummer måste anges via Lageravstämning."
+msgstr "Öppning Lager för artiklar med serie eller parti nummer måste anges via Lager Avstämning."
 
 #: erpnext/stock/doctype/item/item.py:423
 #, python-brace-format
 msgid "Opening Stock reconciliation created with zero valuation rate: {0}"
-msgstr "Öppning Lageravstämning skapades med noll Värdering Pris: {0}"
+msgstr "Öppning Lager Avstämning skapades med noll Värdering Pris: {0}"
 
 #: erpnext/stock/doctype/item/item.py:431
 #: erpnext/stock/doctype/item/item.py:2055
 #, python-brace-format
 msgid "Opening Stock reconciliation created: {0}"
-msgstr "Öppning Lageravstämning skapad: {0}"
+msgstr "Öppning Lager Avstämning skapad: {0}"
 
 #. Label of the opening_time (Time) field in DocType 'Issue'
 #: erpnext/support/doctype/issue/issue.json:286
@@ -40871,7 +40871,7 @@ msgstr "Öppning och Stängning Saldo stöds inte för dimension grupperad kassa
 
 #: erpnext/stock/doctype/item/item.py:225
 msgid "Opening stock creation has been queued and will be created in the background. Please check the Stock Reconciliation after some time."
-msgstr "Öppning lager post har placerats i kö och kommer att skapas i bakgrunden. Kontrollera Lageravstämning efter en tid."
+msgstr "Öppning lager post har placerats i kö och kommer att skapas i bakgrunden. Kontrollera Lager Avstämning efter en tid."
 
 #. Description of a DocType
 #: erpnext/accounts/doctype/pos_opening_entry/pos_opening_entry.json:5
@@ -45203,7 +45203,7 @@ msgstr "Planera underhållsbesök"
 #. Order'
 #: erpnext/manufacturing/doctype/work_order/work_order.json:187
 msgid "Plan material for sub-assemblies"
-msgstr "Planera Material för Underenheter"
+msgstr "Planera material för underordnade stycklistor"
 
 #. Description of the 'Capacity Planning For (Days)' (Int) field in DocType
 #. 'Manufacturing Settings'
@@ -46536,7 +46536,7 @@ msgstr "Ange Inköp Pris Avvikelse Konto för artikel {0} eller Standard Inköp 
 #: erpnext/stock/doctype/item/item.py:2040
 #, python-brace-format
 msgid "Please set a Temporary Opening account for company {0} to create an Opening Stock reconciliation."
-msgstr "Ange Tillfälligt Öppning konto för {0} för att skapa Öppning Lageravstämning."
+msgstr "Ange Tillfälligt Öppning konto för {0} för att skapa Öppning Lager Avstämning."
 
 #: erpnext/assets/doctype/asset_depreciation_schedule/deppreciation_schedule_controller.py:566
 msgid "Please set a default Asset Shift Factor to use shift based depreciation."
@@ -54597,7 +54597,7 @@ msgstr "Recention Datum"
 
 #: banking/src/components/features/BankStatementImporter/PDF/PDFTableEditor.tsx:176
 msgid "Review each page. In the Table view, map each column, click a row number to set/clear the header row, and exclude anything that is not transactions (ads, summaries)."
-msgstr "Granska varje sida. I tabell vyn mappa varje kolumn, klickar på radnummer för att ange/rensa rubrikrad och utesluter allt som inte är transaktioner (annonser, översikter)."
+msgstr "Granska varje sida. I tabell vyn koppla varje kolumn, klickar på radnummer för att ange/rensa rubrikrad och utesluter allt som inte är transaktioner (annonser, översikter)."
 
 #. Title of an Onboarding Step
 #: erpnext/quality_management/onboarding_step/create_quality_review/create_quality_review.json:19
@@ -56401,7 +56401,7 @@ msgstr "Rad #{0}: Arbetsorder {1} reserverad artikel {2} efter denna retur. Avbr
 #: erpnext/stock/doctype/stock_reconciliation/stock_reconciliation.py:146
 #, python-brace-format
 msgid "Row #{0}: You cannot use the inventory dimension '{1}' in Stock Reconciliation to modify the quantity or valuation rate. Stock reconciliation with inventory dimensions is intended solely for performing opening entries."
-msgstr "Rad #{0}: Kan inte använda Lager Dimension '{1}' i Lageravstämning för att ändra kvantitet eller Värdering Pris. Lager Avstämning med Lager Dimensioner är endast avsedd för att utföra öppning poster."
+msgstr "Rad #{0}: Kan inte använda Lager Dimension '{1}' i Lager Avstämning för att ändra kvantitet eller Värdering Pris. Lager Avstämning med Lager Dimensioner är endast avsedd för att utföra öppning poster."
 
 #: erpnext/accounts/doctype/sales_invoice/sales_invoice.py:511
 #, python-brace-format
@@ -58982,7 +58982,7 @@ msgstr "Sök APIs"
 
 #: erpnext/stock/report/bom_search/bom_search.js:38
 msgid "Search Sub Assemblies"
-msgstr "Sök Underenheter"
+msgstr "Sök Underordnade Stycklistor"
 
 #. Label of the search_term_param_name (Data) field in DocType 'Support Search
 #. Source'
@@ -60745,7 +60745,7 @@ msgstr "Ange Öppning Lager"
 #. field in DocType 'Manufacturing Settings'
 #: erpnext/manufacturing/doctype/manufacturing_settings/manufacturing_settings.json:253
 msgid "Set Operating Cost / Secondary Items From Sub-assemblies"
-msgstr "Ange Driftskostnad / Sekundära Artiklar från Underenheter"
+msgstr "Ange Åtgärd Kostnad / Sekundära Artiklar från Underordnade Stycklistor"
 
 #. Label of the set_cost_based_on_bom_qty (Check) field in DocType 'BOM
 #. Operation'
@@ -61738,7 +61738,7 @@ msgstr "Visa alla {0}"
 
 #: erpnext/manufacturing/report/bom_stock_analysis/bom_stock_analysis.js:27
 msgid "Show availability of exploded items"
-msgstr "Visa tillgänglighet för utvidgade artiklar"
+msgstr "Visa tillgänglighet för utfällda artiklar"
 
 #. Label of the show_balance_in_coa (Check) field in DocType 'Accounts
 #. Settings'
@@ -63331,12 +63331,12 @@ msgstr "Lager Mottagen men ej Fakturerad Konto"
 #: erpnext/stock/sidebar/stock/stock.json:114
 #: erpnext/workspace_sidebar/stock.json:110
 msgid "Stock Reconciliation"
-msgstr "Lageravstämning"
+msgstr "Lager Avstämning"
 
 #. Name of a DocType
 #: erpnext/stock/doctype/stock_reconciliation_item/stock_reconciliation_item.json:273
 msgid "Stock Reconciliation Item"
-msgstr "Lageravstämning Post"
+msgstr "Lager Avstämning Artikel"
 
 #. Description of the 'Revaluation Entry' (Link) field in DocType 'Item
 #. Standard Cost'
@@ -63346,7 +63346,7 @@ msgstr "Lager Avstämning som omvärderar lager bestånd till denna standard pri
 
 #: erpnext/stock/doctype/item/item.py:805
 msgid "Stock Reconciliations"
-msgstr "Lageravstämningar"
+msgstr "Lager Avstämningar"
 
 #. Label of a Card Break in the Stock Workspace
 #: erpnext/stock/workspace/stock/stock.json:24
@@ -63971,7 +63971,7 @@ msgstr "Struktur"
 
 #: erpnext/setup/setup_wizard/operations/install_fixtures.py:61
 msgid "Sub Assemblies"
-msgstr "Underenheter"
+msgstr "Underordnade Stycklistor"
 
 #. Label of the production_item (Link) field in DocType 'Production Plan Sub
 #. Assembly Item'
@@ -64021,7 +64021,7 @@ msgstr "Underprocedur"
 
 #: erpnext/manufacturing/doctype/production_plan/production_plan.py:868
 msgid "Sub assembly item references are missing. Please fetch the sub assemblies and raw materials again."
-msgstr "Delmontering Referenser saknas. Hämta delmontering enheter och råmaterial igen."
+msgstr "Underordnad Stycklista Referenser saknas. Hämta underordnade stycklistor och råmaterial igen."
 
 #: erpnext/public/js/bom_creator/operations_editor.js:227
 msgid "Sub-Assembly"
@@ -65381,20 +65381,20 @@ msgstr "Byt Mellan Betalning Sätt"
 
 #: banking/src/components/features/Settings/Preferences.tsx:186
 msgid "Switch between light, dark, or system theme"
-msgstr "Byt mellan ljus, mörk eller system tema"
+msgstr "Växla mellan ljus, mörk eller system tema"
 
 #: erpnext/public/js/sidebar_banners.js:14
 msgid "Switch to CRM"
-msgstr "Byt till Säljstöd"
+msgstr "Växla till Säljstöd"
 
 #: erpnext/public/js/sidebar_banners.js:16
 msgid "Switch to Frappe CRM"
-msgstr "Byt till Säljstöd"
+msgstr "Växla till Säljstöd"
 
 #: erpnext/public/js/sidebar_banners.js:30
 #: erpnext/public/js/sidebar_banners.js:32
 msgid "Switch to Helpdesk"
-msgstr "Byt till Helpdesk"
+msgstr "Växla till Helpdesk"
 
 #: erpnext/erpnext_integrations/doctype/plaid_settings/plaid_settings.js:24
 msgid "Sync Now"
@@ -67805,7 +67805,7 @@ msgstr "Lager för artikel {0} i {1} lager var negativt {2}. Skapa positiv post 
 #: erpnext/stock/doctype/stock_reconciliation/stock_reconciliation.py:983
 #, python-brace-format
 msgid "The stock has been reserved for the following Items and Warehouses, un-reserve the same to {0} the Stock Reconciliation: <br /><br /> {1}"
-msgstr "Lager är reserverad för följande Artiklar och Lager, ta bort reservation till {0} Lageravstämning : <br /><br /> {1}"
+msgstr "Lager är reserverad för följande Artiklar och Lager, ta bort reservation till {0} Lager Avstämning : <br /><br /> {1}"
 
 #: erpnext/stock/report/stock_valuation_comparison/stock_valuation_comparison.js:224
 msgid "The stock qty and value of the selected items are set right on this date, without reposting. Stock and accounting reports before it keep the old values, and no stock transaction can be posted before it for these items afterwards."
@@ -67853,11 +67853,11 @@ msgstr "Tull kod som en artikel deklareras under vid tullen."
 
 #: erpnext/stock/doctype/stock_reconciliation/stock_reconciliation.py:1546
 msgid "The task has been enqueued as a background job. In case there is any issue on processing in background, the system will add a comment about the error on this Stock Reconciliation and revert to the Draft stage"
-msgstr "Uppgift är i kö som bakgrund jobb. Om det finns problem med behandling i bakgrund kommer system att lägga till kommentar om fel i denna Lageravstämning och återgå till Utkast steg"
+msgstr "Uppgift är i kö som bakgrund jobb. Om det finns problem med behandling i bakgrund kommer system att lägga till kommentar om fel i denna Lager Avstämning och återgå till Utkast steg"
 
 #: erpnext/stock/doctype/stock_reconciliation/stock_reconciliation.py:1557
 msgid "The task has been enqueued as a background job. In case there is any issue on processing in background, the system will add a comment about the error on this Stock Reconciliation and revert to the Submitted stage"
-msgstr "Uppgift är i kö som ett bakgrund jobb. Om det finns några problem med bearbetning i bakgrund kommer system att lägga till kommentar om fel på denna Lageravstämning och återgå till Godkänd steg"
+msgstr "Uppgift är i kö som ett bakgrund jobb. Om det finns några problem med bearbetning i bakgrund kommer system att lägga till kommentar om fel på denna Lager Avstämning och återgå till Godkänd steg"
 
 #. Description of a DocType
 #: erpnext/accounts/doctype/purchase_taxes_and_charges_template/purchase_taxes_and_charges_template.json:6
@@ -68419,7 +68419,7 @@ msgstr "Detta görs för att hantera bokföring i fall där Inköp Följesedel s
 
 #: erpnext/manufacturing/doctype/work_order/work_order.js:1426
 msgid "This is enabled by default. If you want to plan materials for sub-assemblies of the Item you're manufacturing leave this enabled. If you plan and manufacture the sub-assemblies separately, you can disable this checkbox."
-msgstr "Detta är aktiverat som standard. Planeras material för underenheter för artikel som produceras, lämna detta aktiverat. Planeras och produceras underenheterna separat kan den inaktiveras."
+msgstr "Detta är aktiverat som standard. Planeras material för underordnade stycklistor för artikel som produceras, lämna detta aktiverat. Planeras och produceras underordnade stycklistor separat kan den inaktiveras."
 
 #: erpnext/stock/doctype/item/item.js:1497
 msgid "This is for raw material Items that'll be used to create finished goods. If the Item is an additional service like 'washing' that'll be used in the BOM, keep this unchecked."
@@ -69236,7 +69236,7 @@ msgstr "Att lägga till Åtgärder kryssa i rutan 'Med Åtgärder'."
 
 #: erpnext/manufacturing/doctype/production_plan/production_plan.js:773
 msgid "To add subcontracted Item's raw materials if include exploded items is disabled."
-msgstr "Att lägga till Underleverantör Artikel råmaterial om Inkludera Utvidgade Artiklar är inaktiverad."
+msgstr "Att lägga till Underleverantör Artikel råmaterial om Inkludera Utfällda Artiklar är inaktiverad."
 
 #: erpnext/controllers/status_updater.py:547
 msgid "To allow over billing, update \"Over Billing Allowance\" in Accounts Settings or the Item."
@@ -72500,12 +72500,12 @@ msgstr "Användare {0} är inte i Tillämplig för användare av Kassa Profil {1
 #: erpnext/setup/doctype/employee/employee.py:416
 #, python-brace-format
 msgid "User {0}: Removed Employee Self Service role as there is no mapped employee."
-msgstr "Användare {0}: Borttagen Personal Självbetjäning roll eftersom det inte finns någon mappad personal."
+msgstr "Användare {0}: Borttagen Personal Självbetjäning roll eftersom det inte finns någon kopplad personal."
 
 #: erpnext/setup/doctype/employee/employee.py:411
 #, python-brace-format
 msgid "User {0}: Removed Employee role as there is no mapped employee."
-msgstr "Användare {0}: Borttagen Personal roll eftersom det inte finns mappad personal."
+msgstr "Användare {0}: Borttagen Personal roll eftersom det inte finns kopplad personal."
 
 #: erpnext/accounts/doctype/pos_opening_entry/pos_opening_entry.py:63
 #, python-brace-format
@@ -75845,7 +75845,7 @@ msgstr "Din E-post är verifierad och din tid är bokad"
 #. Message shown when a Dashboard Chart has no data
 #: erpnext/accounts/dashboard_chart/profit_and_loss/profit_and_loss.json:8
 msgid "Your income and expenses over the year, and what's left as profit."
-msgstr "Intäkter och utgifter under året, och vad som blir kvar som vinst."
+msgstr "Intäkter och utgifter under året, och vad som blir kvar som resultat."
 
 #. Message shown when a Dashboard Chart has no data
 #: erpnext/manufacturing/dashboard_chart/job_card_analysis/job_card_analysis.json:9
@@ -77599,7 +77599,7 @@ msgstr "{0} under uppskattning"
 #: erpnext/stock/doctype/stock_reconciliation/stock_reconciliation.py:973
 #, python-brace-format
 msgid "{0} units are reserved for Item {1} in Warehouse {2}, please un-reserve the same to {3} the Stock Reconciliation."
-msgstr "{0} enheter är reserverade för Artikel {1} i Lager {2}, ta bort reservation för {3} Lageravstämning."
+msgstr "{0} enheter är reserverade för Artikel {1} i Lager {2}, ta bort reservation för {3} Lager Avstämning."
 
 #: erpnext/stock/doctype/pick_list/pick_list.py:1479
 #, python-brace-format

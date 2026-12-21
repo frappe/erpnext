@@ -3,7 +3,7 @@ msgstr ""
 "Project-Id-Version: frappe\n"
 "Report-Msgid-Bugs-To: hello@frappe.io\n"
 "POT-Creation-Date: 2026-12-13 09:37+0000\n"
-"PO-Revision-Date: 2026-12-14 04:07\n"
+"PO-Revision-Date: 2026-12-21 04:06\n"
 "Last-Translator: hello@frappe.io\n"
 "Language-Team: Croatian\n"
 "MIME-Version: 1.0\n"
@@ -1235,7 +1235,7 @@ msgstr "Grupa uplata za slanje u banku tvrtke."
 
 #: erpnext/stock/page/valuation_rate_breakdown/valuation_rate_breakdown.js:589
 msgid "A batch valued batch by batch keeps its own value per unit, and stock leaves it at that value."
-msgstr ""
+msgstr "Šarža koja se vrednuje šarža po šarža zadržava svoju vrijednost po jedinici, a zalihe je ostavljaju na toj vrijednosti."
 
 #. Description of a DocType
 #: erpnext/accounts/doctype/purchase_invoice/purchase_invoice.json:6
@@ -1481,7 +1481,7 @@ msgstr "Tip radne stanice, sa svojim troškovima."
 #: erpnext/stock/doctype/stock_entry/stock_entry.py:3930
 #, python-brace-format
 msgid "A later entry against {0} moved the stock this entry reserved. Cancel it first."
-msgstr ""
+msgstr "Kasniji unos naspram {0} je premjestio zalihe koju je ovaj unos rezervirao. Prvo ga otkaži."
 
 #. Description of a DocType
 #: erpnext/accounts/doctype/account/account.json:7
@@ -1631,7 +1631,7 @@ msgstr "Objavljeni popis kodova, poput jedinica ili PDV kategorija, koji se kori
 
 #: erpnext/stock/page/valuation_rate_breakdown/valuation_rate_breakdown.js:629
 msgid "A purchase return goes out at the rate on the receipt it reverses."
-msgstr ""
+msgstr "Povratna faktura se izdaje po cijeni navedenoj na računu koji poništava."
 
 #. Description of the 'Inspection Required before Delivery' (Check) field in
 #. DocType 'Item'
@@ -1647,7 +1647,7 @@ msgstr "Kontrola Kvaliteta mora biti izvršena prije izdavanja Nabavnog Računa 
 
 #: erpnext/stock/page/valuation_rate_breakdown/valuation_rate_breakdown.js:395
 msgid "A recalculation is queued for this item and warehouse. The rates below may change once it finishes."
-msgstr ""
+msgstr "Ponovni obračun je u redu za ovaj artikal i skladište. Cijene ispod se mogu promijeniti nakon što se završi."
 
 #. Description of a DocType
 #: erpnext/assets/doctype/asset_maintenance_log/asset_maintenance_log.json:5
@@ -1681,7 +1681,7 @@ msgstr "Popravak izvršen na imovini i koliko je koštao."
 
 #: erpnext/stock/page/valuation_rate_breakdown/valuation_rate_breakdown.js:247
 msgid "A repost is already queued for this item and warehouse."
-msgstr ""
+msgstr "Ponovno knjiženje je već u redu za ovaj artikal i skladište."
 
 #. Description of a DocType
 #: erpnext/stock/doctype/material_request/material_request.json:6
@@ -1691,11 +1691,11 @@ msgstr "Zahtjev za nabavu, prijenos ili izradu artikala."
 #: erpnext/stock/page/valuation_rate_breakdown/valuation_rate_breakdown.js:1245
 #, python-brace-format
 msgid "A return goes out at the rate on the document it reverses, {0}. Taking out a value different from the average changes the average of the stock left. If stock values are recalculated later, for example after a backdated entry or a Landed Cost Voucher, this return is valued at the average instead."
-msgstr ""
+msgstr "Povrat se obračunava po cijeni navedenoj na dokumentu kojim se poništava, {0}. Umanjenje vrijednosti za iznos različit od prosjeka mijenja prosjek preostalog zaliha. Ako se vrijednosti zaliha naknadno ponovo izračunaju, na primjer nakon unosa s retroaktivnim datumom ili Verifikat Obračuna Troškova isporuke, ovaj se povrat umjesto toga vrednuje po prosjeku."
 
 #: erpnext/stock/page/valuation_rate_breakdown/valuation_rate_breakdown.js:1087
 msgid "A return takes the lot that came in at the same rate"
-msgstr ""
+msgstr "Povrat uzima cjelokupnu šaržu koja je nabavljena po istoj cijeni"
 
 #: erpnext/manufacturing/doctype/bom_creator/operation_plan.py:299
 #, python-brace-format
@@ -3546,7 +3546,7 @@ msgstr "Stvarno Radno Vrijeme u satima (putem Radnog Lista)"
 #: islands/src/bom_browser/components/ExplodedTable.vue:36
 #, python-brace-format
 msgid "Actual qty in all warehouses of {0}"
-msgstr ""
+msgstr "Stvarna količina u svim skladištima od {0}"
 
 #: erpnext/manufacturing/doctype/work_order/work_order.js:1236
 msgid "Actual quantity of the finished good that will be manufactured."
@@ -5126,11 +5126,11 @@ msgstr "Sve dodjele su uspješno usaglašene"
 
 #: erpnext/stock/page/valuation_rate_breakdown/valuation_rate_breakdown.js:577
 msgid "All batches share one value per unit."
-msgstr ""
+msgstr "Sve šarže dijele jednu vrijednost po jedinici."
 
 #: erpnext/stock/page/valuation_rate_breakdown/valuation_rate_breakdown.js:1403
 msgid "All batches together"
-msgstr ""
+msgstr "Sve šarže zajedno"
 
 #: islands/src/project_overview/components/StatCards.vue:96
 msgid "All billable time invoiced"
@@ -5211,7 +5211,7 @@ msgstr "Svi potrebni artikli su već preneseni, zatraženi ili preuzeti."
 
 #: erpnext/stock/page/valuation_rate_breakdown/valuation_rate_breakdown.js:1403
 msgid "All serial numbers together"
-msgstr ""
+msgstr "Svi serijski brojevi zajedno"
 
 #: islands/src/project_overview/components/StatCards.vue:65
 msgid "All tasks completed"
@@ -5241,7 +5241,7 @@ msgstr "Svi ovi Artikli su već Fakturisani/Vraćeni"
 
 #: erpnext/stock/page/valuation_rate_breakdown/valuation_rate_breakdown.js:623
 msgid "All units share one average rate."
-msgstr ""
+msgstr "Sve jedinice dijele jednu prosječnu cijenu."
 
 #: islands/src/project_costing/accounts.js:98
 msgid "All without a budget"
@@ -5286,7 +5286,7 @@ msgstr "Dodijeli zahtjev za plaćanje"
 #. Taxes and Charges'
 #: erpnext/accounts/doctype/purchase_taxes_and_charges/purchase_taxes_and_charges.json:294
 msgid "Allocate by Item-wise Tax"
-msgstr ""
+msgstr "Dodijeli po PDV-u Artikla"
 
 #. Label of the allocated_amount (Currency) field in DocType 'Payment Entry
 #. Reference'
@@ -5834,7 +5834,7 @@ msgstr "Dopušteno je obavljati transakcije s"
 #. 'Manufacturing Settings'
 #: erpnext/manufacturing/doctype/manufacturing_settings/manufacturing_settings.json:257
 msgid "Allows operations in a BOM. Work Orders make Job Cards for these operations."
-msgstr ""
+msgstr "Omogućava radnje u Sastavnici. Radni nalozi izrađuju Radne Kartice za ove radnje."
 
 #. Description of the 'Enable stock reservation' (Check) field in DocType
 #. 'Stock Settings'
@@ -6526,7 +6526,7 @@ msgstr "Postoji još jedan Prodavač {0} sa istim Id"
 #: erpnext/accounts/doctype/budget/budget.py:578
 #, python-brace-format
 msgid "Another transaction changed the committed amount of Budget {0}. Please try again."
-msgstr ""
+msgstr "Druga transakcija je promijenula ugovoreni iznos Proračuna {0}. Pokušaj ponovo."
 
 #. Option for the 'Transaction Type' (Select) field in DocType 'Bank
 #. Transaction Rule'
@@ -7120,7 +7120,7 @@ msgstr "Pošto je {0} omogućen, ne možete omogućiti {1}."
 
 #: erpnext/stock/page/valuation_rate_breakdown/valuation_rate_breakdown.js:248
 msgid "Ask a Stock Manager to repost from this entry."
-msgstr ""
+msgstr "Zamoli Upravitelja Skladišta da ponovo knjiži ovaj unos."
 
 #. Description of a DocType
 #: erpnext/accounts/doctype/payment_request/payment_request.json:5
@@ -8692,7 +8692,7 @@ msgstr "Sastavnica 2"
 
 #: islands/src/bom_browser/BomBrowser.vue:32
 msgid "BOM Browser"
-msgstr ""
+msgstr "Preglednik Sastavnice"
 
 #. Label of a Sidebar Item
 #. Label of a Workspace Sidebar Item
@@ -9010,7 +9010,7 @@ msgstr "Sastavnica {0} se mora podnijeti"
 #: islands/src/bom_browser/BomView.vue:153
 #, python-brace-format
 msgid "BOM {0} not found"
-msgstr ""
+msgstr "Sastavnica {0} nije pronađena"
 
 #: erpnext/manufacturing/doctype/bom/bom.py:1102
 #, python-brace-format
@@ -10083,7 +10083,7 @@ msgstr "Broj šarže bit će stvoren na temelju datuma isteka. Datumi isteka mog
 
 #: erpnext/stock/page/valuation_rate_breakdown/valuation_rate_breakdown.js:526
 msgid "Batch value"
-msgstr ""
+msgstr "Vrijednost Šarže"
 
 #: erpnext/stock/doctype/stock_reservation_entry/stock_reservation_entry.py:509
 #, python-brace-format
@@ -10098,12 +10098,12 @@ msgstr "Šarža {0} ne pripada artiklu {1}"
 #: erpnext/stock/page/valuation_rate_breakdown/valuation_rate_breakdown.js:488
 #, python-brace-format
 msgid "Batch {0} has no stock left in {1}."
-msgstr ""
+msgstr "Šarža {0} nema više zaliha u {1}."
 
 #: erpnext/stock/page/valuation_rate_breakdown/valuation_rate_breakdown.js:494
 #, python-brace-format
 msgid "Batch {0} in {1} holds {2} worth {3}, so each unit is valued at {4}."
-msgstr ""
+msgstr "Šarža {0} u {1} sadrži {2} vrijednosti {3}, tako da svaka jedinica vrijedi {4}."
 
 #: erpnext/stock/doctype/serial_and_batch_bundle/serial_and_batch_bundle.py:2070
 #, python-brace-format
@@ -10129,7 +10129,7 @@ msgstr "Šarža {0} artikla {1} je onemogućena."
 #: erpnext/stock/page/valuation_rate_breakdown/valuation_rate_breakdown.js:849
 #, python-brace-format
 msgid "Batch {0} went out at {1}, not its own {2}."
-msgstr ""
+msgstr "Šarža {0} je isporučena u {1}, a ne u vlastitoj {2}."
 
 #. Name of a report
 #. Label of a Link in the Stock Workspace
@@ -10146,11 +10146,11 @@ msgstr "Šarže postoje u Budućim Transakcijama"
 
 #: erpnext/stock/page/valuation_rate_breakdown/valuation_rate_breakdown.js:592
 msgid "Batches not valued batch by batch share one value per unit, and stock leaves them at that shared value."
-msgstr ""
+msgstr "Šarže koje nisu vrednovane šarža po šarža dijele jednu vrijednost po jedinici, a zaliha ih ostavlja na toj zajedničkoj vrijednosti."
 
 #: erpnext/stock/page/valuation_rate_breakdown/valuation_rate_breakdown.js:540
 msgid "Batches share one value"
-msgstr ""
+msgstr "Šarže dijele jednu vrijednost"
 
 #: erpnext/stock/report/fifo_queue_vs_qty_after_transaction_comparison/fifo_queue_vs_qty_after_transaction_comparison.py:192
 #: erpnext/stock/report/stock_ledger_invariant_check/stock_ledger_invariant_check.py:209
@@ -10919,7 +10919,7 @@ msgstr "Pretraži Sastavnicu"
 #: islands/src/bom_browser/components/NodeDetail.vue:134
 #, python-brace-format
 msgid "Browse {0}"
-msgstr ""
+msgstr "Pregledaj {0}"
 
 #. Name of a UOM
 #: erpnext/setup/setup_wizard/data/uom_data.json
@@ -11595,22 +11595,22 @@ msgstr "Kalorija/Sekundi"
 #: erpnext/stock/page/valuation_rate_breakdown/valuation_rate_breakdown.js:1385
 #, python-brace-format
 msgid "Came back through {0} {1} on {2} at {3}"
-msgstr ""
+msgstr "Primljeno preko {0} {1} {2} u {3}"
 
 #: erpnext/stock/page/valuation_rate_breakdown/valuation_rate_breakdown.js:1381
 #, python-brace-format
 msgid "Came back through {0} {1} on {2} at {3}, but went out at {4}"
-msgstr ""
+msgstr "Primljeno preko {0} {1} {2} u {3}, ali je isporučeno u {4}"
 
 #: erpnext/stock/page/valuation_rate_breakdown/valuation_rate_breakdown.js:1386
 #, python-brace-format
 msgid "Came in through {0} {1} on {2} at {3}"
-msgstr ""
+msgstr "Primljeno preko {0} {1} {2} u {3}"
 
 #: erpnext/stock/page/valuation_rate_breakdown/valuation_rate_breakdown.js:1382
 #, python-brace-format
 msgid "Came in through {0} {1} on {2} at {3}, but went out at {4}"
-msgstr ""
+msgstr "Primljeno preko {0} {1} {2} u {3}, ali isporučeno u {4}"
 
 #. Name of a report
 #. Label of a Sidebar Item
@@ -11951,17 +11951,17 @@ msgstr "Nije moguće otkazati transakciju za Završeni Radni Nalog."
 #: erpnext/stock/doctype/stock_entry/stock_entry.py:5825
 #, python-brace-format
 msgid "Cannot cancel: receipts of {0} {1} already consumed the stock this entry reserved at the supplier. Cancel those receipts first."
-msgstr ""
+msgstr "Ne može se otkazati: računi od {0} {1} su već potrošili zalihe koje je ovaj unos rezervirao kod dobavljača. Prvo otkaži te račune."
 
 #: erpnext/stock/doctype/stock_entry/stock_entry.py:5803
 #, python-brace-format
 msgid "Cannot cancel: {0} {1} would then supply {2} less of Batch {3} of Item {4} than its receipts already consumed."
-msgstr ""
+msgstr "Ne može se otkazati: {0} {1} bi tada isporučilo {2} manje Šarže {3} Artikla {4} nego što su već potrošeni računi."
 
 #: erpnext/stock/doctype/stock_entry/stock_entry.py:5790
 #, python-brace-format
 msgid "Cannot cancel: {0} {1} would then supply {2} less of Item {3} than its receipts already consumed and its returns took back."
-msgstr ""
+msgstr "Ne može se otkazati: {0} {1} bi tada isporučio {2} manje Artikla {3} nego što su njegovi recepti već potrošeni i koliko je povrata uzeto nazad."
 
 #: erpnext/setup/doctype/party_type/party_type.py:28
 #, python-brace-format
@@ -12163,7 +12163,7 @@ msgstr "Nije moguće izbrisati {0} dok postoji {1} zapisa"
 #: erpnext/setup/doctype/transaction_deletion_record/transaction_deletion_record.py:202
 #, python-brace-format
 msgid "Cannot delete {0}, it is in the Excluded DocTypes list"
-msgstr ""
+msgstr "Ne može se izbrisati {0}, nalazi se na listi izuzetih Dokument Tipova"
 
 #: erpnext/setup/doctype/transaction_deletion_record/transaction_deletion_record.py:233
 #, python-brace-format
@@ -12191,7 +12191,7 @@ msgstr "Nije moguće onemogućiti {0} jer to može dovesti do netočne procjene 
 #: erpnext/manufacturing/doctype/manufacturing_settings/manufacturing_settings.py:60
 #, python-brace-format
 msgid "Cannot disable {0}, as there are BOMs with operations."
-msgstr ""
+msgstr "Ne može se onemogućiti {0}, jer postoje Sastavnice sa radnjama."
 
 #: erpnext/manufacturing/doctype/work_order/work_order.py:1141
 msgid "Cannot disassemble more than produced quantity."
@@ -12441,7 +12441,7 @@ msgstr "Nije moguće ažurirati cijenu jer je artikal {0} već naručen ili naba
 #: erpnext/manufacturing/doctype/bom_creator/bom_creator.py:201
 #, python-brace-format
 msgid "Cannot use {0} as {1} is disabled in {2}"
-msgstr ""
+msgstr "Ne možete koristiti {0} jer je {1} onemogućen u {2}"
 
 #: erpnext/accounts/doctype/payment_entry/payment_entry.py:2173
 #, python-brace-format
@@ -13680,7 +13680,7 @@ msgstr "Telefonski Poziv"
 #: islands/src/bom_browser/components/BomTree.vue:67
 #, python-brace-format
 msgid "Collapse {0}"
-msgstr ""
+msgstr "Sažmi {0}"
 
 #: erpnext/accounts/doctype/pos_invoice/pos_invoice.js:276
 msgid "Collect Outstanding Amount"
@@ -13801,7 +13801,7 @@ msgstr "Provizija isplaćena Prodajnom Partneru za transakcije s ovim klijentom.
 #. Label of the commitment_version (Int) field in DocType 'Budget'
 #: erpnext/accounts/doctype/budget/budget.json:272
 msgid "Commitment Version"
-msgstr ""
+msgstr "Verzija Obveze"
 
 #. Name of a DocType
 #. Label of the common_code (Data) field in DocType 'Common Code'
@@ -14267,7 +14267,7 @@ msgstr "Završi Nalog"
 #: erpnext/manufacturing/doctype/manufacturing_settings/manufacturing_settings.json:105
 #: erpnext/manufacturing/doctype/work_order/work_order.json:626
 msgid "Complete Work Order Based On"
-msgstr ""
+msgstr "Popuni Radni Nalog na Temelju"
 
 #: erpnext/manufacturing/doctype/work_order/work_order.js:1754
 msgid "Complete in Job Card"
@@ -14475,7 +14475,7 @@ msgstr "Vraćene Komponente"
 #: erpnext/stock/doctype/stock_entry/stock_entry.py:1429
 #, python-brace-format
 msgid "Components can be returned only against a draft Job Card, or after Work Order {0} is Completed or Closed"
-msgstr ""
+msgstr "Komponente se mogu vratiti samo uz nacrt Radne Kartice ili nakon što je Radni Nalog {0} Završen ili Zatvoren"
 
 #. Option for the 'Asset Type' (Select) field in DocType 'Asset'
 #: erpnext/assets/doctype/asset/asset.json:567
@@ -15147,7 +15147,7 @@ msgstr "Kontrolira koji se porezni predložak automatski primjenjuje kada se ova
 
 #: islands/src/bom_browser/components/NodeDetail.vue:59
 msgid "Conversion"
-msgstr ""
+msgstr "Pretvorba"
 
 #. Label of the conversion_factor (Float) field in DocType 'Loyalty Program'
 #. Label of the conversion_factor (Float) field in DocType 'Purchase Order Item
@@ -15706,7 +15706,7 @@ msgstr "Centar troškova koji se koristi za praćenje prihoda od prodaje za ovaj
 #: islands/src/bom_browser/BomView.vue:131
 #, python-brace-format
 msgid "Cost for {0} {1}"
-msgstr ""
+msgstr "Trošak za {0} {1}"
 
 #: islands/src/project_costing/kpis.js:42
 msgid "Cost incurred"
@@ -15862,11 +15862,11 @@ msgstr "Nije moguće dobiti upute sa Google mapa. Provjeri zapisnik pogrešaka."
 #: islands/src/bom_browser/BomView.vue:154
 #, python-brace-format
 msgid "Could not load BOM {0}"
-msgstr ""
+msgstr "Nije moguće učitati Sastavnicu {0}"
 
 #: erpnext/stock/page/valuation_rate_breakdown/valuation_rate_breakdown.js:307
 msgid "Could not load older entries"
-msgstr ""
+msgstr "Nije moguće učitati starije unose"
 
 #: erpnext/public/js/supplier_overview.js:36
 msgid "Could not load payables"
@@ -15905,7 +15905,7 @@ msgstr "Nije moguće učitati knjigovodstvo"
 
 #: erpnext/stock/page/valuation_rate_breakdown/valuation_rate_breakdown.js:331
 msgid "Could not load the breakdown"
-msgstr ""
+msgstr "Nije moguće učitati raščlambu"
 
 #: islands/src/project_costing/ProjectCosting.vue:109
 msgid "Could not load the costing"
@@ -15959,7 +15959,7 @@ msgstr "Nije moguće potvrditi {0}: {1}"
 
 #: erpnext/stock/page/valuation_rate_breakdown/valuation_rate_breakdown.js:1461
 msgid "Could not work out what the stock is made of. Reload the page to try again."
-msgstr ""
+msgstr "Nije moguće utvrditi sastav zaliha. Ponovo učitaj stranicu da pokušate ponovo."
 
 #. Name of a UOM
 #: erpnext/setup/setup_wizard/data/uom_data.json
@@ -16480,7 +16480,7 @@ msgstr "Izrađeno Migracijom"
 #. Valuation'
 #: erpnext/stock/doctype/repost_item_valuation/repost_item_valuation.json:287
 msgid "Created by Scheduler"
-msgstr ""
+msgstr "Izradio Planer"
 
 #. Label of the created_through_portal (Check) field in DocType 'Appointment'
 #: erpnext/crm/doctype/appointment/appointment.json:115
@@ -17942,7 +17942,7 @@ msgstr "Skladište Klijenta {0} ne pripada Klijentu {1}."
 #: erpnext/stock/doctype/warehouse/warehouse.py:151
 #, python-brace-format
 msgid "Customer cannot be changed for Warehouse {0} as it has stock transactions"
-msgstr ""
+msgstr "Klijent se ne može promijeniti za skladište {0} jer ima transakcije zaliha"
 
 #: erpnext/selling/page/point_of_sale/pos_item_cart.js:1009
 msgid "Customer contact updated successfully."
@@ -19532,7 +19532,7 @@ msgstr "Dostavlja Dobavljač (Drop Ship)"
 #: erpnext/stock/page/valuation_rate_breakdown/valuation_rate_breakdown.js:1066
 #, python-brace-format
 msgid "Delivered {0}"
-msgstr ""
+msgstr "Dostavljeno {0}"
 
 #: erpnext/templates/pages/material_request_info.html:66
 #, python-brace-format
@@ -19776,7 +19776,7 @@ msgstr "Datum Dostave Do"
 #. Name of a Dashboard Chart
 #: erpnext/stock/dashboard_chart/delivery_trends/delivery_trends.json:3
 msgid "Delivery Trends"
-msgstr ""
+msgstr "Trendovi Dostave"
 
 #. Label of the delivery_trip (Link) field in DocType 'Delivery Note'
 #. Name of a DocType
@@ -19865,7 +19865,7 @@ msgstr "Demo podaci su obrisani"
 #. Name of a UOM Category
 #: erpnext/setup/setup_wizard/data/uom_data.json
 msgid "Density"
-msgstr ""
+msgstr "Gustoća"
 
 #: erpnext/setup/setup_wizard/data/industry_type.txt:18
 msgid "Department Stores"
@@ -20221,7 +20221,7 @@ msgstr "Određuje koja se pravila PDV-a primjenjuju na ovog dobavljača"
 #: erpnext/stock/doctype/item/item_series.py:113
 #, python-brace-format
 msgid "Did you mean {0}?"
-msgstr ""
+msgstr "Jeste li mislili na {0}?"
 
 #. Option for the 'Fuel Type' (Select) field in DocType 'Vehicle'
 #: erpnext/setup/doctype/vehicle/vehicle.json:155
@@ -21597,7 +21597,7 @@ msgstr "Tekst Pisma Opomene"
 #: erpnext/accounts/doctype/dunning_letter_text/dunning_letter_text.py:73
 #, python-brace-format
 msgid "Dunning Letter Text of Dunning Type {0} could not be rendered: {1}"
-msgstr ""
+msgstr "Tekst Pisma Opomene za Tip Opomene {0} nije moguće prikazati: {1}"
 
 #: erpnext/accounts/doctype/dunning/dunning.py:436
 #, python-brace-format
@@ -21633,7 +21633,7 @@ msgstr "Opomena {0} je već riješena putem Opomene {1}."
 
 #: erpnext/subcontracting/doctype/subcontracting_receipt/subcontracting_receipt.py:942
 msgid "Duplicate Additional Cost"
-msgstr ""
+msgstr "Dupliciraj Dodatni Trošak"
 
 #: erpnext/accounts/doctype/pos_profile/pos_profile.py:192
 msgid "Duplicate Customer Group"
@@ -21840,11 +21840,11 @@ msgstr "Svaka Transakcija"
 
 #: erpnext/stock/page/valuation_rate_breakdown/valuation_rate_breakdown.js:457
 msgid "Each batch keeps its own value per unit, so the stock value is the sum of the batches."
-msgstr ""
+msgstr "Svaka šarža zadržava svoju vrijednost po jedinici, pa je vrijednost zaliha zbir vrijednosti šarži."
 
 #: erpnext/stock/page/valuation_rate_breakdown/valuation_rate_breakdown.js:601
 msgid "Each batch keeps its own value per unit."
-msgstr ""
+msgstr "Svaka šarža zadržava svoju vrijednost po jedinici."
 
 #. Description of the 'Produce Item per Operation' (Check) field in DocType
 #. 'BOM Creator'
@@ -21866,15 +21866,15 @@ msgstr "Svaka radnja proizvodi vlastiti proizvodni artikal i stavlja ga na zalih
 
 #: erpnext/stock/page/valuation_rate_breakdown/valuation_rate_breakdown.js:454
 msgid "Each serial number keeps the value it came in at, so the stock value is the sum of those values."
-msgstr ""
+msgstr "Svaki serijski broj zadržava vrijednost s kojom je primljen, tako da je vrijednost na zalihama zbir tih vrijednosti."
 
 #: erpnext/stock/page/valuation_rate_breakdown/valuation_rate_breakdown.js:613
 msgid "Each serial number keeps the value it came in at."
-msgstr ""
+msgstr "Svaki serijski broj zadržava vrijednost koju je imao."
 
 #: erpnext/stock/page/valuation_rate_breakdown/valuation_rate_breakdown.js:947
 msgid "Earlier lots are replaced by this one lot."
-msgstr ""
+msgstr "Ranije šarže su zamijenjene ovom jednom šaržom."
 
 #: erpnext/stock/report/stock_ageing/stock_ageing.py:227
 msgid "Earliest"
@@ -22021,7 +22021,7 @@ msgstr "Električni"
 #. Name of a UOM Category
 #: erpnext/setup/setup_wizard/data/uom_data.json
 msgid "Electric Current"
-msgstr ""
+msgstr "Električna Struja"
 
 #: erpnext/setup/setup_wizard/operations/install_fixtures.py:225
 msgid "Electrical"
@@ -22030,7 +22030,7 @@ msgstr "Električni"
 #. Name of a UOM Category
 #: erpnext/setup/setup_wizard/data/uom_data.json
 msgid "Electrical Charge"
-msgstr ""
+msgstr "Električni Naboj"
 
 #: erpnext/manufacturing/doctype/workstation/test_workstation.py:291
 #: erpnext/manufacturing/doctype/workstation/test_workstation.py:482
@@ -22541,7 +22541,7 @@ msgstr "Omogući Program Bodova Lojalnosti"
 #: erpnext/manufacturing/doctype/bom_creator/bom_creator.py:203
 #: erpnext/manufacturing/doctype/manufacturing_settings/manufacturing_settings.json:260
 msgid "Enable Operations & Job Cards"
-msgstr ""
+msgstr "Omogući Radnje & Radne Kartice"
 
 #. Label of the enable_opportunity_creation_from_contact_us (Check) field in
 #. DocType 'CRM Settings'
@@ -23030,17 +23030,17 @@ msgstr "Unesi {0} iznos."
 #: erpnext/stock/page/valuation_rate_breakdown/valuation_rate_breakdown.js:1640
 #, python-brace-format
 msgid "Entered on {0}, after {1} with a later date. {2}"
-msgstr ""
+msgstr "Uneseno {0}, nakon {1} sa kasnijim datumom. {2}"
 
 #: erpnext/stock/page/valuation_rate_breakdown/valuation_rate_breakdown.js:1655
 #, python-brace-format
 msgid "Entered on {0}. Changed later by: {1}."
-msgstr ""
+msgstr "Uneseno {0}. Kasnije izmijenjeno od: {1}."
 
 #: erpnext/stock/page/valuation_rate_breakdown/valuation_rate_breakdown.js:1666
 #, python-brace-format
 msgid "Entered on {0}. Until the recalculation runs, the figures above are not final. It will take these into account: {1}."
-msgstr ""
+msgstr "Uneseno {0}. Dok se ne izvrši ponovni izračun, gore navedene brojke nisu konačne. Uzet će se u obzir sljedeće: {1}."
 
 #: erpnext/setup/setup_wizard/data/industry_type.txt:22
 msgid "Entertainment & Leisure"
@@ -23062,7 +23062,7 @@ msgstr "Entitet"
 #: erpnext/stock/page/valuation_rate_breakdown/valuation_rate_breakdown.js:1618
 #, python-brace-format
 msgid "Entries added or cancelled with an earlier date changed {0} below."
-msgstr ""
+msgstr "Unosi dodani ili otkazani s ranijim datumom izmjene {0} ispod."
 
 #: banking/src/components/features/BankReconciliation/IncorrectlyClearedEntries.tsx:182
 #, python-brace-format
@@ -23071,7 +23071,7 @@ msgstr "Unosi ispod imaju datum knjiženja nakon {0}, ali datum odobravanja je p
 
 #: erpnext/stock/page/valuation_rate_breakdown/valuation_rate_breakdown.js:1691
 msgid "Entries with an earlier date were added later, but this rate did not change"
-msgstr ""
+msgstr "Unosi s ranijim datumom dodani su kasnije, ali se cijena nije promijenila"
 
 #. Label of the voucher_type (Select) field in DocType 'Journal Entry'
 #: erpnext/accounts/doctype/journal_entry/journal_entry.json:109
@@ -23246,7 +23246,7 @@ msgstr "Svako knjiženje, s iznosima Duguje i Potražuje."
 
 #: erpnext/stock/page/valuation_rate_breakdown/valuation_rate_breakdown.js:573
 msgid "Every receipt is kept as its own lot, with its own rate."
-msgstr ""
+msgstr "Svaki recept se čuva kao zasebna šarža, sa svojom vlastitom cijenom."
 
 #: erpnext/stock/doctype/quality_inspection/quality_inspection.py:150
 #, python-brace-format
@@ -23259,7 +23259,7 @@ msgstr "Svaki zadatak završen na vrijeme"
 
 #: erpnext/stock/page/valuation_rate_breakdown/valuation_rate_breakdown.js:649
 msgid "Every unit is valued at one fixed standard cost."
-msgstr ""
+msgstr "Svaka jedinica ima jednu fiksnu Standardnu Cijenu."
 
 #. Description of a report in the Onboarding Step 'See how production is going'
 #: erpnext/manufacturing/onboarding_step/view_work_order_summary_report/view_work_order_summary_report.json:17
@@ -23533,7 +23533,7 @@ msgstr "Izostavi iz Sastavnice"
 
 #: erpnext/setup/doctype/transaction_deletion_record/transaction_deletion_record.py:203
 msgid "Excluded DocType"
-msgstr ""
+msgstr "Izuzeti Dokument Tip"
 
 #. Label of the doctypes_to_be_ignored (Table) field in DocType 'Transaction
 #. Deletion Record'
@@ -23611,7 +23611,7 @@ msgstr "Otkazni Intervju Održan"
 #: islands/src/bom_browser/components/BomTree.vue:68
 #, python-brace-format
 msgid "Expand {0}"
-msgstr ""
+msgstr "Proširi {0}"
 
 #: erpnext/accounts/report/deferred_revenue_and_expense/deferred_revenue_and_expense.py:481
 msgid "Expected"
@@ -23672,7 +23672,7 @@ msgstr "Očekivani Krajnji Datum"
 #: erpnext/projects/doctype/task/task.py:163
 #, python-brace-format
 msgid "Expected End Date cannot be before the Expected End Date of child tasks {0}."
-msgstr ""
+msgstr "Očekivani Datum Završetka ne može biti prije Očekivanog Datuma Završetka podređenih zadataka {0}."
 
 #: erpnext/projects/doctype/task/task.py:142
 #, python-brace-format
@@ -23975,7 +23975,7 @@ msgstr "Rastavljeni Artikli"
 
 #: islands/src/bom_browser/BomView.vue:159
 msgid "Exploded Materials"
-msgstr ""
+msgstr "Razloženi Materijali"
 
 #. Name of a report
 #: erpnext/manufacturing/report/exponential_smoothing_forecasting/exponential_smoothing_forecasting.json:19
@@ -24248,7 +24248,7 @@ msgstr "Preuzmi Vrijednost od"
 #: erpnext/stock/doctype/inventory_dimension/inventory_dimension.py:79
 #, python-brace-format
 msgid "Fetch Value From {0} is not a {1} field of the parent document"
-msgstr ""
+msgstr "Preuzmi Vrijednost Iz {0} nije polje {1} nadređenog dokumenta"
 
 #: erpnext/stock/doctype/material_request/material_request.js:393
 #: erpnext/stock/doctype/stock_entry/stock_entry.js:988
@@ -24589,11 +24589,11 @@ msgstr "Finansijski izvještaji će se generirati korištenjem  doctypes Knjgovo
 
 #: islands/src/bom_browser/BomView.vue:231
 msgid "Find in tree"
-msgstr ""
+msgstr "Pronađi u stablu"
 
 #: islands/src/bom_browser/BomView.vue:230
 msgid "Find item or BOM"
-msgstr ""
+msgstr "Pronađi Artikal ili Sastavnicu"
 
 #: erpnext/manufacturing/doctype/work_order/work_order.js:955
 #: erpnext/manufacturing/doctype/work_order/work_order.js:969
@@ -24903,7 +24903,7 @@ msgstr "Početna e-pošta"
 
 #: erpnext/stock/page/valuation_rate_breakdown/valuation_rate_breakdown.js:633
 msgid "First in, first out. The oldest lot is used first."
-msgstr ""
+msgstr "Prva unutra, prva van. Najstarija šarža se prva koristi."
 
 #: erpnext/regional/italy/utils.py:239
 #, python-brace-format
@@ -25247,7 +25247,7 @@ msgstr "Za Količinu (Proizvedena Količina) je obavezna"
 #: erpnext/stock/doctype/stock_entry/stock_entry.py:1412
 #, python-brace-format
 msgid "For Quantity ({0}) cannot be more than {1}, the qty transferred to Work Order {2} that is not yet produced."
-msgstr ""
+msgstr "Za Količinu ({0}) koja ne može biti veća od {1}, količina prenesena u Radni Nalog {2} koja još nije proizvedena."
 
 #. Label of the material_request_planning (Section Break) field in DocType
 #. 'Production Plan'
@@ -25448,7 +25448,7 @@ msgstr "Za {0}, količina je obavezna za unos povrata"
 #: islands/src/bom_browser/BomView.vue:50
 #, python-brace-format
 msgid "For {0} {1}"
-msgstr ""
+msgstr "Za {0} {1}"
 
 #: banking/src/components/features/BankReconciliation/BankClearanceSummary.tsx:259
 msgid "Force Clear"
@@ -25624,7 +25624,7 @@ msgstr "Troškovi Transporta i Špedicije"
 #. Name of a UOM Category
 #: erpnext/setup/setup_wizard/data/uom_data.json
 msgid "Frequency and Wavelength"
-msgstr ""
+msgstr "Učestalost i Valna Duljina"
 
 #. Label of the frequency_of_depreciation (Int) field in DocType 'Asset'
 #. Label of the frequency_of_depreciation (Int) field in DocType 'Asset
@@ -27553,7 +27553,7 @@ msgstr "Sakrij Nedostupne Artikle"
 
 #: erpnext/stock/page/valuation_rate_breakdown/valuation_rate_breakdown.js:758
 msgid "Hide calculation"
-msgstr ""
+msgstr "Sakrij izračun"
 
 #. Description of the 'Hide Item Quantity in Print' (Check) field in DocType
 #. 'Proforma Invoice'
@@ -27712,7 +27712,7 @@ msgstr "Koliki je tim?"
 #. Message shown when a Dashboard Chart has no data
 #: erpnext/projects/dashboard_chart/project_summary/project_summary.json:9
 msgid "How far along your open projects are."
-msgstr ""
+msgstr "Koliko su daleko odmakli vaši otvoreni projekti."
 
 #. Description of a DocType
 #: erpnext/support/doctype/service_level_agreement/service_level_agreement.json:5
@@ -27726,7 +27726,7 @@ msgstr "Koliko Često?"
 
 #: erpnext/stock/page/valuation_rate_breakdown/valuation_rate_breakdown.js:563
 msgid "How it works:"
-msgstr ""
+msgstr "Kako radi:"
 
 #. Description of a DocType
 #: erpnext/stock/doctype/stock_settings/stock_settings.json:4
@@ -27746,27 +27746,27 @@ msgstr "Koliko dugo treba da se nabavi ili proizvede artikal."
 #. Message shown when a Dashboard Chart has no data
 #: erpnext/accounts/dashboard_chart/accounts_receivable_ageing/accounts_receivable_ageing.json:8
 msgid "How long your customers' unpaid invoices have been due."
-msgstr ""
+msgstr "Koliko dugo su neplaćene fakture vaših klijenata dospjele."
 
 #. Message shown when a Dashboard Chart has no data
 #: erpnext/manufacturing/dashboard_chart/pending_work_order/pending_work_order.json:9
 msgid "How long your open work orders have been waiting."
-msgstr ""
+msgstr "Koliko dugo čekaju vaši otvoreni radni nalozi."
 
 #. Message shown when a Dashboard Chart has no data
 #: erpnext/accounts/dashboard_chart/accounts_payable_ageing/accounts_payable_ageing.json:8
 msgid "How long your unpaid supplier bills have been due."
-msgstr ""
+msgstr "Koliko dugo su vaši neplaćeni računi dobavljačima dospjeli."
 
 #. Message shown when a Dashboard Chart has no data
 #: erpnext/manufacturing/dashboard_chart/last_month_downtime_analysis/last_month_downtime_analysis.json:9
 msgid "How long your workstations were down last month."
-msgstr ""
+msgstr "Koliko dugo su vaše radne stanice bile nedostupne prošlog mjeseca."
 
 #. Message shown when a Dashboard Chart has no data
 #: erpnext/quality_management/dashboard_chart/quality_inspections/quality_inspections.json:11
 msgid "How many inspections you run each month."
-msgstr ""
+msgstr "Koliko kontrola obavite svakog mjeseca."
 
 #. Description of a DocType
 #: erpnext/setup/doctype/uom_conversion_factor/uom_conversion_factor.json:5
@@ -27776,12 +27776,12 @@ msgstr "Koliko jedinica jedne jedinice čini drugu, poput 1000 g u 1 kg."
 #. Message shown when a Dashboard Chart has no data
 #: erpnext/manufacturing/dashboard_chart/quality_inspection_analysis/quality_inspection_analysis.json:25
 msgid "How many of your inspections pass or fail."
-msgstr ""
+msgstr "Koliko vaših kontrola prođe ili ne prođe."
 
 #. Message shown when a Dashboard Chart has no data
 #: erpnext/crm/dashboard_chart/territory_wise_opportunity_count/territory_wise_opportunity_count.json:10
 msgid "How many opportunities each territory brings in."
-msgstr ""
+msgstr "Koliko prilika donosi svaki distrikt."
 
 #. Description of the 'Quantity (Output Qty)' (Float) field in DocType 'BOM'
 #: erpnext/manufacturing/doctype/bom/bom.json:154
@@ -27801,7 +27801,7 @@ msgstr "Koliko brže se imovina amortizira u određenoj smjeni."
 #. Message shown when a Dashboard Chart has no data
 #: erpnext/accounts/dashboard_chart/bank_balance/bank_balance.json:8
 msgid "How much money sits in your bank accounts, month by month."
-msgstr ""
+msgstr "Koliko novca imate na bankovnim računima, mjesec po mjesec."
 
 #. Description of the Onboarding Step 'Enter the stock you have today'
 #: erpnext/stock/onboarding_step/create_opening_stock/create_opening_stock.json:5
@@ -27821,17 +27821,17 @@ msgstr "Koliko očekujete prodati, kako biste planirali proizvodnju."
 #. Message shown when a Dashboard Chart has no data
 #: erpnext/buying/dashboard_chart/purchase_order_trends/purchase_order_trends.json:9
 msgid "How much you order from suppliers each month."
-msgstr ""
+msgstr "Koliko naručujete od dobavljača svakog mjeseca."
 
 #. Message shown when a Dashboard Chart has no data
 #: erpnext/manufacturing/dashboard_chart/produced_quantity/produced_quantity.json:11
 msgid "How much you produce each month."
-msgstr ""
+msgstr "Koliko proizvodite svakog mjeseca."
 
 #. Message shown when a Dashboard Chart has no data
 #: erpnext/selling/dashboard_chart/sales_order_trends/sales_order_trends.json:9
 msgid "How much your customers order each month."
-msgstr ""
+msgstr "Koliko vaši klijenti naručuju svakog mjeseca."
 
 #. Label of the project_update_frequency (Select) field in DocType 'Buying
 #. Settings'
@@ -27869,11 +27869,11 @@ msgstr "Koliko je problem hitan."
 
 #: erpnext/stock/report/stock_ledger/stock_ledger.js:163
 msgid "How was this calculated?"
-msgstr ""
+msgstr "Kako je ovo izračunato?"
 
 #: erpnext/stock/page/valuation_rate_breakdown/valuation_rate_breakdown.js:376
 msgid "How we got here, newest first"
-msgstr ""
+msgstr "Kako smo stigli ovamo, najnovije prvo"
 
 #. Label of the hours (Float) field in DocType 'Timesheet Detail'
 #: erpnext/projects/doctype/timesheet_detail/timesheet_detail.json:68
@@ -28124,7 +28124,7 @@ msgstr "Ako je omogućeno, ispis ovog dokumenta će biti priložen uz svaku e-po
 #. (Check) field in DocType 'Stock Reposting Settings'
 #: erpnext/stock/doctype/stock_reposting_settings/stock_reposting_settings.json:127
 msgid "If enabled, a weekly job checks the stock ledger entries of the current fiscal year. For each item and warehouse with an incorrect entry, it creates a Repost Item Valuation from that entry."
-msgstr ""
+msgstr "Ako je omogućeno, tjedni zadatak provjerava unose u registar zaliha tekuće fiskalne godine. Za svaki artikal i skladište s netočnim unosom, iz tog unosa stvara se ponovno knjiženje vrijednosti artikla."
 
 #. Description of the 'Enable discount accounting for selling' (Check) field in
 #. DocType 'Selling Settings'
@@ -28784,7 +28784,7 @@ msgstr "U"
 
 #: islands/src/bom_browser/components/NodeDetail.vue:48
 msgid "In BOM"
-msgstr ""
+msgstr "U Sastavnici"
 
 #. Option for the 'Manufacturing Type' (Select) field in DocType 'Production
 #. Plan Sub Assembly Item'
@@ -29332,7 +29332,7 @@ msgstr "Prihod od ovog artikla bit će priznat tijekom razdoblja od nekoliko mje
 #. Name of a Dashboard Chart
 #: erpnext/accounts/dashboard_chart/incoming_bills_(purchase_invoice)/incoming_bills_(purchase_invoice).json:3
 msgid "Incoming Bills (Purchase Invoice)"
-msgstr ""
+msgstr "Dolazni Računi (Faktura Nabave)"
 
 #. Name of a DocType
 #: erpnext/telephony/doctype/incoming_call_handling_schedule/incoming_call_handling_schedule.json:53
@@ -29854,7 +29854,7 @@ msgstr "Referenca Naloga za Inter Tvrtku"
 
 #: erpnext/accounts/doctype/sales_invoice/sales_invoice.js:186
 msgid "Inter Company Purchase Invoice"
-msgstr ""
+msgstr "Faktura Nabave Između Tvrtki"
 
 #: erpnext/selling/doctype/sales_order/sales_order.js:1196
 msgid "Inter Company Purchase Order"
@@ -29929,7 +29929,7 @@ msgstr "Interni Klijent {0} već postoji za {1}. Onemogućite ga da biste ovog k
 
 #: erpnext/accounts/doctype/sales_invoice/sales_invoice.js:185
 msgid "Internal Purchase Invoice"
-msgstr ""
+msgstr "Interna Faktura Nabave"
 
 #: erpnext/selling/doctype/sales_order/sales_order.js:1195
 msgid "Internal Purchase Order"
@@ -30278,7 +30278,7 @@ msgstr "Nevažeći Tip Stranke"
 #: erpnext/stock/doctype/stock_entry/stock_entry.py:1951
 #: erpnext/stock/doctype/stock_entry/stock_entry.py:1975
 msgid "Invalid Posting Date and Time"
-msgstr ""
+msgstr "Nevažeći Datum i Vrijeme Knjiženja"
 
 #: erpnext/utilities/transaction_base.py:50
 msgid "Invalid Posting Time"
@@ -31526,7 +31526,7 @@ msgstr "Izdati Artikli na osnovu Radnog Naloga"
 #: erpnext/stock/page/valuation_rate_breakdown/valuation_rate_breakdown.js:1068
 #, python-brace-format
 msgid "Issued {0}"
-msgstr ""
+msgstr "Izdano {0}"
 
 #. Label of the issues_sb (Section Break) field in DocType 'Support Settings'
 #: erpnext/support/doctype/issue/issue.py:294
@@ -31565,12 +31565,12 @@ msgstr "Plaća račun dobavljača i skida novac s vašeg bankovnog ili gotovinsk
 #: erpnext/stock/doctype/item/item_series.py:51
 #, python-brace-format
 msgid "It contains {0}, which cannot be used. Use only letters, numbers, spaces and {1}."
-msgstr ""
+msgstr "Sadrži {0}, koji se ne može koristiti. Koristite samo slova, brojeve, razmake i {1}."
 
 #: erpnext/stock/doctype/item/item_series.py:69
 #, python-brace-format
 msgid "It has more than one running number ({0}), but only the first one is used. Keep only one."
-msgstr ""
+msgstr "Ima više od jednog uzastopnog broja ({0}), ali se koristi samo prvi. Zadržite samo jedan."
 
 #: erpnext/stock/report/stock_valuation_comparison/stock_valuation_comparison.py:560
 #: erpnext/stock/valuation_adjustment.py:398
@@ -31580,11 +31580,11 @@ msgstr "Do tada nema transakcija artiklima."
 #: erpnext/stock/page/valuation_rate_breakdown/valuation_rate_breakdown.js:1003
 #, python-brace-format
 msgid "It is blended with the {0} already in stock."
-msgstr ""
+msgstr "Već je pomiješano s {0} koje je već na zalihi."
 
 #: erpnext/stock/page/valuation_rate_breakdown/valuation_rate_breakdown.js:1002
 msgid "It is kept as a new lot."
-msgstr ""
+msgstr "Čuva se kao nova šarža."
 
 #: erpnext/public/js/controllers/transaction.js:2713
 msgid "It is needed to fetch Item Details."
@@ -31593,7 +31593,7 @@ msgstr "Potreban je za preuzimanje Detalja Artikla."
 #: erpnext/stock/page/valuation_rate_breakdown/valuation_rate_breakdown.js:509
 #, python-brace-format
 msgid "It left {0} of value behind, because it went out at a different value than it came in at."
-msgstr ""
+msgstr "Preostala vrijednost je {0}, jer je isporučeno po drugoj vrijednosti od one po kojoj je primljeno."
 
 #. Description of the Onboarding Step 'Enter a supplier's bill'
 #: erpnext/accounts/onboarding_step/create_accounting_purchase_invoice/create_accounting_purchase_invoice.json:5
@@ -31607,7 +31607,7 @@ msgstr "Uzima u obzir sve proknjižene transakcije i oduzima transakcije koje jo
 #: erpnext/stock/page/valuation_rate_breakdown/valuation_rate_breakdown.js:1009
 #, python-brace-format
 msgid "It went out at {0}."
-msgstr ""
+msgstr "Isporučeno {0}."
 
 #: banking/src/components/features/BankReconciliation/IncorrectlyClearedEntries.tsx:221
 msgid "It's all good!"
@@ -32704,7 +32704,7 @@ msgstr "Izvještaj o Nedostatku Artikla"
 #. Name of a Dashboard Chart
 #: erpnext/stock/dashboard_chart/item_shortage_summary/item_shortage_summary.json:2
 msgid "Item Shortage Summary"
-msgstr ""
+msgstr "Sažetak Nedostatka Artikla"
 
 #. Name of a DocType
 #: erpnext/stock/doctype/item_standard_cost/item_standard_cost.json:103
@@ -33034,7 +33034,7 @@ msgstr "Cijene artikala ažurirane su na temelju odabranog Cjenika Nabave {0}"
 #: erpnext/controllers/accounts_controller.py:4875
 #, python-brace-format
 msgid "Item row {0} does not belong to {1} {2}."
-msgstr ""
+msgstr "Artikal {0} ne pripada {1} {2}."
 
 #: erpnext/public/js/bom_creator/operations_editor.js:333
 msgid "Item this step makes"
@@ -33275,7 +33275,7 @@ msgstr "Artikal {0}: Naručena količina {1} {2} premašuje minimalnu količinu 
 #: erpnext/stock/doctype/stock_entry/stock_entry.py:1479
 #, python-brace-format
 msgid "Item {0}: cannot return {1} to the store, {2} {3} has only {4} of it left unconsumed."
-msgstr ""
+msgstr "Artikal {0}: ne može se vratiti {1} u trgovinu, {2} {3} ima samo {4} nepotrošenog."
 
 #: erpnext/manufacturing/doctype/production_plan/production_plan.js:605
 #, python-brace-format
@@ -33290,7 +33290,7 @@ msgstr "Atikal {} ne postoji."
 #. Name of a Dashboard Chart
 #: erpnext/selling/dashboard_chart/item_wise_annual_sales/item_wise_annual_sales.json:2
 msgid "Item-wise Annual Sales"
-msgstr ""
+msgstr "Godišnja Prodaja po Artiklima"
 
 #. Name of a report
 #. Label of a Link in the Stock Workspace
@@ -33467,7 +33467,7 @@ msgstr "Artikli iz ovog Skladišta biće predloćeni"
 #. Message shown when a Dashboard Chart has no data
 #: erpnext/stock/dashboard_chart/item_shortage_summary/item_shortage_summary.json:8
 msgid "Items you're about to run short of."
-msgstr ""
+msgstr "Artikli koji će vam uskoro ponestati."
 
 #: erpnext/stock/doctype/material_request/material_request.py:350
 #, python-brace-format
@@ -33495,7 +33495,7 @@ msgstr "Preporučeni Nivo Ponovne Narudžbe po Artiklu"
 
 #: erpnext/stock/page/valuation_rate_breakdown/valuation_rate_breakdown.js:463
 msgid "Its batches share one value per unit."
-msgstr ""
+msgstr "Njene šarže dijele jednu vrijednost po jedinici."
 
 #: erpnext/stock/report/stock_valuation_comparison/stock_valuation_comparison.py:541
 #, python-brace-format
@@ -33626,7 +33626,7 @@ msgstr "Radne Kartice {0} je završen"
 #: erpnext/manufacturing/doctype/job_card/job_card.py:1541
 #, python-brace-format
 msgid "Job Card {0} has more components returned than transferred. Cancel its return entries first."
-msgstr ""
+msgstr "Radna Kartica {0} ima više vraćenih komponenti nego što je preneseno. Prvo otkaži njene povratne unose."
 
 #: erpnext/manufacturing/doctype/job_card/job_card.py:248
 #, python-brace-format
@@ -33661,12 +33661,12 @@ msgstr "Kartica posla {0} nije pauzirana."
 #: erpnext/manufacturing/doctype/job_card/job_card.py:2209
 #, python-brace-format
 msgid "Job Card {0} is paused. Resume it instead."
-msgstr ""
+msgstr "Radna Kartica {0} je pauzirana. Umjesto toga, nastavite je."
 
 #: erpnext/manufacturing/doctype/job_card/job_card.py:1838
 #, python-brace-format
 msgid "Job Card {0} still has a running time log. Set its To Time, then resume."
-msgstr ""
+msgstr "Radna Kartica {0} još uvijek ima zapisnik vremena izvođenja. Postavi ga Do Vremena, a zatim nastavi."
 
 #: erpnext/manufacturing/doctype/job_card/job_card.py:2067
 #, python-brace-format
@@ -33904,7 +33904,7 @@ msgstr "Pratite svoje zalihe"
 
 #: erpnext/stock/page/valuation_rate_breakdown/valuation_rate_breakdown.js:1289
 msgid "Keeps its own value per unit"
-msgstr ""
+msgstr "Zadržava vlastitu vrijednost po jedinici"
 
 #. Name of a UOM
 #: erpnext/setup/setup_wizard/data/uom_data.json
@@ -34225,7 +34225,7 @@ msgstr "Datum posljednje kontrole Co2 ne može biti datum u budućnosti"
 
 #: erpnext/stock/page/valuation_rate_breakdown/valuation_rate_breakdown.js:641
 msgid "Last in, first out. The newest lot is used first."
-msgstr ""
+msgstr "Posljednja unutra, prva van. Najnovija šarža se prva koristi."
 
 #: erpnext/selling/page/point_of_sale/pos_item_cart.js:1041
 msgid "Last transacted"
@@ -34598,7 +34598,7 @@ msgstr "Nivo (Sastavnica)"
 
 #: islands/src/bom_browser/BomView.vue:126
 msgid "Levels"
-msgstr ""
+msgstr "Razine"
 
 #. Label of the lft (Int) field in DocType 'Account'
 #. Label of the lft (Int) field in DocType 'Company'
@@ -34834,7 +34834,7 @@ msgstr "Naziv Lokacije"
 #. Name of a Dashboard Chart
 #: erpnext/assets/dashboard_chart/location_wise_asset_value/location_wise_asset_value.json:2
 msgid "Location-wise Asset Value"
-msgstr ""
+msgstr "Vrijednost Imovine po Lokaciji"
 
 #. Label of the locked (Check) field in DocType 'Delivery Stop'
 #: erpnext/stock/doctype/delivery_stop/delivery_stop.json:56
@@ -34980,11 +34980,11 @@ msgstr "Izgubljen(a) Vrijednost %"
 
 #: erpnext/stock/page/valuation_rate_breakdown/valuation_rate_breakdown.js:1147
 msgid "Lots after"
-msgstr ""
+msgstr "Šarže poslije"
 
 #: erpnext/stock/page/valuation_rate_breakdown/valuation_rate_breakdown.js:1145
 msgid "Lots before"
-msgstr ""
+msgstr "Šarže prije"
 
 #. Label of the lower_deduction_certificate (Link) field in DocType 'Tax
 #. Withholding Entry'
@@ -35176,7 +35176,7 @@ msgstr "Izrađeno iz Usporedbe Vrijednosti Zaliha"
 #. Name of a UOM Category
 #: erpnext/setup/setup_wizard/data/uom_data.json
 msgid "Magnetic Induction"
-msgstr ""
+msgstr "Magnetska Indukcija"
 
 #: erpnext/setup/doctype/company/company.py:835
 #: erpnext/setup/doctype/company/company.py:850
@@ -35709,7 +35709,7 @@ msgstr "Proizvedena količina ({0}) ne može biti manja od Rastavljene Količine
 #: erpnext/manufacturing/doctype/manufacturing_settings/manufacturing_settings.json:106
 #: erpnext/manufacturing/doctype/work_order/work_order.json:628
 msgid "Manufactured Qty + Process Loss Qty"
-msgstr ""
+msgstr "Proizvedena Količina + Količina Gubitaka u Procesu"
 
 #. Label of the manufacturer (Link) field in DocType 'Purchase Invoice Item'
 #. Label of the manufacturer (Link) field in DocType 'Purchase Order Item'
@@ -36126,7 +36126,7 @@ msgstr "U Braku"
 #. Name of a UOM Category
 #: erpnext/setup/setup_wizard/data/uom_data.json
 msgid "Mass"
-msgstr ""
+msgstr "Masa"
 
 #: erpnext/setup/setup_wizard/data/marketing_source.txt:7
 msgid "Mass Mailing"
@@ -36327,7 +36327,7 @@ msgstr "Materijalni Nalog"
 #. Name of a Dashboard Chart
 #: erpnext/buying/dashboard_chart/material_request_analysis/material_request_analysis.json:2
 msgid "Material Request Analysis"
-msgstr ""
+msgstr "Analiza Materijnih Zahtjeva"
 
 #. Label of the material_request_date (Date) field in DocType 'Production Plan
 #. Material Request'
@@ -36864,7 +36864,7 @@ msgstr "Metar/Sekunda"
 #: erpnext/accounts/doctype/financial_report_template/financial_report_validation.py:560
 #, python-brace-format
 msgid "Method '{0}' must be registered in the {1} hook, whitelisted and permit GET requests."
-msgstr ""
+msgstr "Metoda '{0}' mora biti registrovana u {1} hook, stavljena na bijelu listu i dozvoli GET zahtjeve."
 
 #: erpnext/manufacturing/doctype/workstation/workstation.py:550
 #, python-brace-format
@@ -36874,7 +36874,7 @@ msgstr "Metodu {0} nije dopušteno pokretati na Radnom Nalogu."
 #: erpnext/accounts/doctype/financial_report_template/financial_report_validation.py:44
 #, python-brace-format
 msgid "Method {0} is not registered in the {1} hook"
-msgstr ""
+msgstr "Metoda {0} nije registrirana u {1} hook"
 
 #: erpnext/accounts/doctype/financial_report_template/financial_report_validation.py:55
 #, python-brace-format
@@ -37759,7 +37759,7 @@ msgstr "Zahtijeva pažnju"
 
 #: erpnext/stock/page/valuation_rate_breakdown/valuation_rate_breakdown.js:898
 msgid "Needs repost"
-msgstr ""
+msgstr "Treba Ponovo Knjiženje"
 
 #. Name of a report
 #. Label of a Link in the Stock Workspace
@@ -38378,12 +38378,12 @@ msgstr "Nove fakture će se generirati prema rasporedu čak i ako su trenutne fa
 #. Message shown when a Dashboard Chart has no data
 #: erpnext/crm/dashboard_chart/incoming_leads/incoming_leads.json:11
 msgid "New leads coming in each week."
-msgstr ""
+msgstr "Novi potencijalni klijenti dolaze svaki tjedan."
 
 #. Message shown when a Dashboard Chart has no data
 #: erpnext/crm/dashboard_chart/opportunity_trends/opportunity_trends.json:11
 msgid "New opportunities coming in each week."
-msgstr ""
+msgstr "Nove prilike dolaze svaki tjedan."
 
 #: erpnext/accounts/doctype/purchase_invoice/purchase_invoice.js:269
 msgid "New release date should be in the future"
@@ -38780,12 +38780,12 @@ msgstr "Nema procijenjenih troškova"
 #: erpnext/accounts/doctype/bank_reconciliation_tool/bank_reconciliation_tool.py:259
 #, python-brace-format
 msgid "No exchange rate found for {0} to {1} on {2}. Create a Currency Exchange record, or enable live rates in Currency Exchange Settings."
-msgstr ""
+msgstr "Nije pronađen tečaj za {0} do {1} na {2}. Izradite zapis mjenjačnice ili omogućite tečajeve uživo u postavkama mjenjačnice."
 
 #: erpnext/projects/doctype/timesheet/timesheet.py:111
 #, python-brace-format
 msgid "No exchange rate was found for {0} to {1} on {2}. Please set the Exchange Rate, or create a Currency Exchange record for a rate of 1."
-msgstr ""
+msgstr "Nije pronađen tečaj za {0} do {1} na {2}. Postavi tečaj ili izradi zapis o tečaju valute za tečaj od 1."
 
 #: erpnext/accounts/doctype/bank_statement_import/bank_statement_import.js:555
 msgid "No failed logs"
@@ -38963,7 +38963,7 @@ msgstr "Nema otvorenih zadataka"
 
 #: islands/src/bom_browser/components/OperationsTable.vue:21
 msgid "No operations in this BOM"
-msgstr ""
+msgstr "Nema radnji u ovoj Sastavnici"
 
 #: erpnext/accounts/doctype/exchange_rate_revaluation/exchange_rate_revaluation.py:355
 msgid "No outstanding invoices found"
@@ -39076,7 +39076,7 @@ msgstr "Nema dostupnih zaliha za ovu šaržu."
 #: erpnext/stock/page/valuation_rate_breakdown/valuation_rate_breakdown.js:1212
 #, python-brace-format
 msgid "No stock is left, so the stock value is {0}."
-msgstr ""
+msgstr "Nema preostalih zaliha, pa je vrijednost zaliha {0}."
 
 #: erpnext/stock/doctype/stock_reconciliation/stock_reconciliation.py:1079
 msgid "No stock ledger entries were created. Please set the quantity or valuation rate for the items properly and try again."
@@ -39084,7 +39084,7 @@ msgstr "Nisu izrađeni unosi u glavnu knjigu zaliha. Molimo Vas da ispravno post
 
 #: erpnext/stock/page/valuation_rate_breakdown/valuation_rate_breakdown.js:383
 msgid "No stock movements"
-msgstr ""
+msgstr "Nema promjena zaliha"
 
 #. Description of the 'Stock frozen up to' (Date) field in DocType 'Stock
 #. Settings'
@@ -39122,12 +39122,12 @@ msgstr "Nema neraspoređenih plaćanja"
 #: erpnext/stock/page/valuation_rate_breakdown/valuation_rate_breakdown.js:1209
 #, python-brace-format
 msgid "No units are left, but {0} of value stayed behind, because it went out at a different value than it came in at."
-msgstr ""
+msgstr "Nema preostalih jedinica, ali je ostala vrijednost od {0}, jer je isporuöena po drugoj vrijednosti nego što je primljena."
 
 #: erpnext/stock/page/valuation_rate_breakdown/valuation_rate_breakdown.js:952
 #, python-brace-format
 msgid "No units moved, but the stock value changed by {0}."
-msgstr ""
+msgstr "Nijedna jedinica se nije pomjerila, ali vrijednost zaliha se promijenila za {0}."
 
 #: banking/src/components/features/BankReconciliation/MatchAndReconcile.tsx:277
 msgid "No unreconciled transactions found"
@@ -39209,7 +39209,7 @@ msgstr "Neprofitna"
 
 #: erpnext/selling/page/point_of_sale/pos_item_selector.js:214
 msgid "Non stock item"
-msgstr ""
+msgstr "Artikal koji nije na zalihama"
 
 #: erpnext/manufacturing/doctype/bom/bom.py:2072
 msgid "Non stock items"
@@ -39480,7 +39480,7 @@ msgstr "Nije dopušteno upitati ova polja u Uvjetima i Odredbama"
 #: erpnext/manufacturing/page/bom_browser/bom_browser.py:77
 #, python-brace-format
 msgid "Not permitted to read BOM {0}"
-msgstr ""
+msgstr "Nije dopušteno čitanje Sastavnice {0}"
 
 #: erpnext/stock/report/stock_qty_vs_serial_no_count/stock_qty_vs_serial_no_count.py:120
 msgid "Not permitted to update Serial No"
@@ -39582,7 +39582,7 @@ msgstr "Još ništa u knjigovodstvu"
 #: islands/src/bom_browser/BomView.vue:255
 #, python-brace-format
 msgid "Nothing in this BOM matches {0}"
-msgstr ""
+msgstr "Ništa u ovoj Sastavnici ne odgovara {0}"
 
 #: erpnext/accounts/report/gross_and_net_profit_report/gross_and_net_profit_report.py:64
 #: erpnext/accounts/report/gross_and_net_profit_report/gross_and_net_profit_report.py:65
@@ -39607,7 +39607,7 @@ msgstr "Ništa odabrano na ovoj Listi Odabira nije preostalo za isporuku."
 
 #: erpnext/manufacturing/doctype/production_plan/production_plan.py:219
 msgid "Nothing to Produce"
-msgstr ""
+msgstr "Ništa za Proizvodnju"
 
 #: erpnext/public/js/customer_overview.js:316
 #: erpnext/public/js/supplier_overview.js:240
@@ -39643,7 +39643,7 @@ msgstr "Obavijest (dana)"
 
 #: erpnext/stock/page/valuation_rate_breakdown/valuation_rate_breakdown.js:191
 msgid "Notices"
-msgstr ""
+msgstr "Obavijesti"
 
 #: erpnext/stock/doctype/delivery_trip/delivery_trip.js:47
 msgid "Notify Customers via Email"
@@ -39700,7 +39700,7 @@ msgstr "Obavijesti Klijenta i Agenta putem e-pošte na dan zakazivanja."
 #: erpnext/stock/page/valuation_rate_breakdown/valuation_rate_breakdown.js:773
 #, python-brace-format
 msgid "Now {0} worth {1}"
-msgstr ""
+msgstr "Sada {0} vrijedi {1}"
 
 #. Label of the number_of_agents (Int) field in DocType 'Appointment Booking
 #. Settings'
@@ -39894,12 +39894,12 @@ msgstr "Stari Nadređeni"
 
 #: erpnext/stock/page/valuation_rate_breakdown/valuation_rate_breakdown.js:685
 msgid "Older entries are not shown. The explanation picks up from here."
-msgstr ""
+msgstr "Stariji unosi nisu prikazani. Objašnjenje se nastavlja odavde."
 
 #. Name of a Dashboard Chart
 #: erpnext/stock/dashboard_chart/oldest_items/oldest_items.json:2
 msgid "Oldest Items"
-msgstr ""
+msgstr "Najstariji Artikli"
 
 #. Option for the 'Reconciliation Takes Effect On' (Select) field in DocType
 #. 'Company'
@@ -40055,17 +40055,17 @@ msgstr "Po planu"
 #: erpnext/stock/page/valuation_rate_breakdown/valuation_rate_breakdown.js:472
 #, python-brace-format
 msgid "On {0}, {1} has {2} in stock, valued at {3}."
-msgstr ""
+msgstr "Na {0}, {1} ima {2} na zalihi, u vrijednosti od {3}."
 
 #: erpnext/stock/page/valuation_rate_breakdown/valuation_rate_breakdown.js:480
 #, python-brace-format
 msgid "On {0}, {1} holds {2} worth {3}, so each unit is valued at {4}."
-msgstr ""
+msgstr "Na {0}, {1} sadrži {2} vrijedan {3}, pa svaka jedinica vrijedi {4}."
 
 #: erpnext/stock/page/valuation_rate_breakdown/valuation_rate_breakdown.js:451
 #, python-brace-format
 msgid "On {0}, {1} holds {2} worth {3}."
-msgstr ""
+msgstr "Na {0}, {1} drži {2} vrijedno {3}."
 
 #. Option for the 'Stop Reason' (Select) field in DocType 'Downtime Entry'
 #: erpnext/manufacturing/doctype/downtime_entry/downtime_entry.json:75
@@ -40161,7 +40161,7 @@ msgstr "Jedina Vrijednost dostupna za Unos Plaćanja"
 
 #: erpnext/accounts/doctype/pos_closing_entry/pos_closing_entry.py:262
 msgid "Only a POS Closing Entry that is Failed, or Queued with no running job, can be retried"
-msgstr ""
+msgstr "Samo Unos Zatvaranja Kase koji je Neuspješan ili Stavljen u red čekanja bez pokrenutog zadatka može se ponovo pokušati"
 
 #: erpnext/stock/doctype/delivery_note/delivery_note.py:1382
 msgid "Only a submitted Delivery Note can be closed or reopened"
@@ -40365,7 +40365,7 @@ msgstr "Otvori imovinu"
 
 #: islands/src/bom_browser/BomBrowser.vue:35
 msgid "Open BOM"
-msgstr ""
+msgstr "Otvori Sastavnicu"
 
 #: erpnext/manufacturing/doctype/bom/bom_item_preview.html:24
 #, python-brace-format
@@ -41066,7 +41066,7 @@ msgstr "Operacije"
 #: erpnext/manufacturing/doctype/bom/bom.py:846
 #: erpnext/manufacturing/doctype/bom_creator/bom_creator.py:206
 msgid "Operations Not Enabled"
-msgstr ""
+msgstr "Radnje Nisu Omogućene"
 
 #: erpnext/manufacturing/doctype/bom/bom.py:1579
 msgid "Operations cannot be left blank"
@@ -41075,7 +41075,7 @@ msgstr "Operacije se ne mogu ostaviti praznim"
 #. Message shown when a Dashboard Chart has no data
 #: erpnext/manufacturing/dashboard_chart/completed_operation/completed_operation.json:9
 msgid "Operations completed on your work orders each quarter."
-msgstr ""
+msgstr "Radnje dovršene na vašim radnim nalozima svakog tromjesečja."
 
 #: erpnext/manufacturing/doctype/bom_creator/operation_plan.py:51
 #: erpnext/manufacturing/doctype/bom_creator/operation_plan.py:52
@@ -41126,7 +41126,7 @@ msgstr "Mogućnosti na osnovu Izvoru"
 #. Name of a Dashboard Chart
 #: erpnext/crm/dashboard_chart/opportunities_via_campaigns/opportunities_via_campaigns.json:2
 msgid "Opportunities via Campaigns"
-msgstr ""
+msgstr "Prilike putem Kampanja"
 
 #. Label of the opportunity (Link) field in DocType 'Request for Quotation'
 #. Label of the opportunity (Link) field in DocType 'Supplier Quotation'
@@ -41240,7 +41240,7 @@ msgstr "Sažetak Prilike prema Fazi Prodaje "
 #. Name of a Dashboard Chart
 #: erpnext/crm/dashboard_chart/opportunity_trends/opportunity_trends.json:3
 msgid "Opportunity Trends"
-msgstr ""
+msgstr "Trendovi Prilika"
 
 #. Label of the opportunity_type (Link) field in DocType 'Opportunity'
 #. Name of a DocType
@@ -41606,7 +41606,7 @@ msgstr "Ounce/Gallon (US)"
 #: erpnext/stock/page/valuation_rate_breakdown/valuation_rate_breakdown.js:1096
 msgctxt "Valuation Rate Breakdown"
 msgid "Out"
-msgstr ""
+msgstr "Van"
 
 #: erpnext/stock/report/available_serial_no/available_serial_no.py:181
 #: erpnext/stock/report/batch_wise_balance_history/batch_wise_balance_history.py:86
@@ -44887,7 +44887,7 @@ msgstr "Benzin"
 #: islands/src/bom_browser/components/BomTree.vue:114
 #: islands/src/bom_browser/components/NodeDetail.vue:22
 msgid "Phantom"
-msgstr ""
+msgstr "Fiktivna"
 
 #: erpnext/manufacturing/doctype/bom_creator/bom_creator.py:172
 #, python-brace-format
@@ -45593,7 +45593,7 @@ msgstr "Pretvori nadređeni račun u odgovarajućoj podređenoj tvrtki u grupni 
 #: erpnext/stock/doctype/item/item_series.py:154
 #, python-brace-format
 msgid "Please correct {0} in the {1} section of the {2} tab. {3} has these problems:"
-msgstr ""
+msgstr "Ispravi {0} u odjeljku {1} na kartici {2}. {3} ima sljedeće probleme:"
 
 #: erpnext/selling/doctype/quotation/quotation.py:733
 #, python-brace-format
@@ -46258,7 +46258,7 @@ msgstr "Prvo odaberi skladište."
 
 #: erpnext/accounts/doctype/bank_reconciliation_tool/bank_reconciliation_tool.py:198
 msgid "Please select an Account"
-msgstr ""
+msgstr "Odaberi Račun"
 
 #: erpnext/assets/doctype/asset_repair/asset_repair.js:269
 msgid "Please select an item code before setting the warehouse."
@@ -46715,7 +46715,7 @@ msgstr "Postavi {0} za adresu {1}"
 #: erpnext/accounts/doctype/payment_entry/payment_entry.py:3724
 #, python-brace-format
 msgid "Please set {0} in Company {1}"
-msgstr ""
+msgstr "Postavi {0} u {1}"
 
 #: erpnext/controllers/buying_controller.py:820
 #: erpnext/controllers/stock_controller.py:1172
@@ -47017,17 +47017,17 @@ msgstr "Datuma Knjiženja"
 #: erpnext/stock/doctype/stock_entry/stock_entry.py:1969
 #, python-brace-format
 msgid "Posting Date and Time {0} cannot be before {1}, when Stock Entry {2} manufactured this finished good."
-msgstr ""
+msgstr "Datum i Vrijeme Knjiženja {0} ne može biti prije {1}, kada je Unos Zaliha {2} proizveo ovaj gotov proizvod."
 
 #: erpnext/stock/doctype/stock_entry/stock_entry.py:1945
 #, python-brace-format
 msgid "Posting Date and Time {0} cannot be before {1}, when Stock Entry {2} sent this material."
-msgstr ""
+msgstr "Datum i Vrijeme Knjiženja {0} ne može biti prije {1}, kada je Unos Zaliha {2} poslao ovaj materijal."
 
 #: erpnext/controllers/stock_controller.py:2188
 #, python-brace-format
 msgid "Posting Date and Time {0} cannot be before {1}, when {2} {3} sent this material."
-msgstr ""
+msgstr "Datum i Vrijeme Knjiženja {0} ne može biti prije {1}, kada je {2} {3} poslan ovaj materijal."
 
 #: erpnext/stock/doctype/purchase_receipt/purchase_receipt.py:306
 #: erpnext/subcontracting/doctype/subcontracting_receipt/subcontracting_receipt.py:195
@@ -47173,7 +47173,7 @@ msgstr "Poundal"
 #. Name of a UOM Category
 #: erpnext/setup/setup_wizard/data/uom_data.json
 msgid "Power"
-msgstr ""
+msgstr "Snaga"
 
 #: erpnext/templates/includes/footer/footer_powered.html:1
 #, python-brace-format
@@ -47223,7 +47223,7 @@ msgstr "Predsjednik"
 #. Name of a UOM Category
 #: erpnext/setup/setup_wizard/data/uom_data.json
 msgid "Pressure"
-msgstr ""
+msgstr "Pritisak"
 
 #. Label of the prevdoc_doctype (Data) field in DocType 'Packed Item'
 #: erpnext/stock/doctype/packed_item/packed_item.json:197
@@ -50659,7 +50659,7 @@ msgstr "Cilj Revizije Kvaliteta"
 
 #: islands/src/bom_browser/BomView.vue:260
 msgid "Quantities are in the BOM row's UOM. The stock UOM equivalent is shown below when it differs."
-msgstr ""
+msgstr "Količine su navedene u jedinici Sastavnice. Zamjenska jedinice na zalihama prikazana je ispod kada se razlikuje."
 
 #: erpnext/buying/doctype/purchase_order/purchase_order.js:827
 msgid "Quantities updated successfully."
@@ -51900,7 +51900,7 @@ msgstr "Preračunaj Vrijednosti"
 
 #: erpnext/stock/page/valuation_rate_breakdown/valuation_rate_breakdown.js:907
 msgid "Recalculated"
-msgstr ""
+msgstr "Preračunato"
 
 #. Description of a DocType
 #: erpnext/stock/doctype/repost_item_valuation/repost_item_valuation.json:7
@@ -51909,7 +51909,7 @@ msgstr "Ponovo izračunava vrijednosti zaliha nakon retroaktivne izmjene."
 
 #: erpnext/stock/page/valuation_rate_breakdown/valuation_rate_breakdown.js:1636
 msgid "Recalculating those entries failed."
-msgstr ""
+msgstr "Preračunavanje tih unosa nije uspjelo."
 
 #. Option for the 'Status' (Select) field in DocType 'Asset'
 #. Option for the 'Purpose' (Select) field in DocType 'Asset Movement'
@@ -52140,22 +52140,22 @@ msgstr "Kasno Primljeno"
 #: erpnext/stock/page/valuation_rate_breakdown/valuation_rate_breakdown.js:973
 #, python-brace-format
 msgid "Received {0}"
-msgstr ""
+msgstr "Primljeno {0}"
 
 #: erpnext/stock/page/valuation_rate_breakdown/valuation_rate_breakdown.js:962
 #, python-brace-format
 msgid "Received {0} at {1}."
-msgstr ""
+msgstr "Primljeno {0} u {1}."
 
 #: erpnext/stock/page/valuation_rate_breakdown/valuation_rate_breakdown.js:972
 #, python-brace-format
 msgid "Received {0} back against {1}"
-msgstr ""
+msgstr "Primljeno {0} natrag protiv {1}"
 
 #: erpnext/stock/page/valuation_rate_breakdown/valuation_rate_breakdown.js:961
 #, python-brace-format
 msgid "Received {0} back against {1} at {2}."
-msgstr ""
+msgstr "Primljeno {0} natrag protiv {1} u {2}."
 
 #. Label of the receiver_list (Code) field in DocType 'SMS Center'
 #: erpnext/selling/doctype/sms_center/sms_center.json:77
@@ -53194,11 +53194,11 @@ msgstr "Izvještava"
 
 #: erpnext/stock/page/valuation_rate_breakdown/valuation_rate_breakdown.js:1523
 msgid "Reports such as Stock Balance show this average, but a delivery or issue uses the value of the serial number it takes."
-msgstr ""
+msgstr "Izvješća poput Stanja zaliha pokazuju ovaj prosjek, ali isporuka ili izdavanje koristi vrijednost serijskog broja koji je potreban."
 
 #: erpnext/stock/page/valuation_rate_breakdown/valuation_rate_breakdown.js:1526
 msgid "Reports such as Stock Balance show this average, but a delivery or issue uses the value per unit of the batch it takes from."
-msgstr ""
+msgstr "Izvješća poput Stanja zaliha pokazuju ovaj prosjek, ali isporuka ili izdavanje koristi vrijednost po jedinici šarže iz koje uzima."
 
 #. Label of the reports_to (Link) field in DocType 'Employee'
 #: erpnext/setup/doctype/employee/employee.json:382
@@ -53292,13 +53292,13 @@ msgstr "Ponovo knjiži zalihe i knjiženja glavne knjige"
 
 #: erpnext/stock/page/valuation_rate_breakdown/valuation_rate_breakdown.js:255
 msgid "Repost from this entry"
-msgstr ""
+msgstr "Ponovo knjiži iz ovog unosa"
 
 #: erpnext/stock/page/valuation_rate_breakdown/valuation_rate_breakdown.js:212
 #: erpnext/stock/page/valuation_rate_breakdown/valuation_rate_breakdown.js:256
 #, python-brace-format
 msgid "Repost from {0}"
-msgstr ""
+msgstr "Ponovo knjiži od {0}"
 
 #: erpnext/accounts/doctype/repost_accounting_ledger/repost_accounting_ledger.py:239
 msgid "Repost has started in the background"
@@ -53320,7 +53320,7 @@ msgstr "Ponovno Knjiženje {0} je već u procesu."
 #: erpnext/stock/page/valuation_rate_breakdown/valuation_rate_breakdown.js:282
 #, python-brace-format
 msgid "Repost {0} queued"
-msgstr ""
+msgstr "Ponovno knjiženje {0} u redu čekanja"
 
 #. Option for the 'Status' (Select) field in DocType 'Repost Accounting Ledger
 #. Items'
@@ -53402,7 +53402,7 @@ msgstr "Ponovno Knjiženje Vaučera Završeno {0}%"
 #: erpnext/stock/page/valuation_rate_breakdown/valuation_rate_breakdown.js:206
 #, python-brace-format
 msgid "Reposting from {0} recalculates it and every entry after it."
-msgstr ""
+msgstr "Ponovno knjiženje {0} preračunava taj unos i svaki unos nakon njega."
 
 #: erpnext/stock/report/stock_valuation_comparison/stock_valuation_comparison.js:195
 msgid "Reposting has been queued for:"
@@ -54373,7 +54373,7 @@ msgstr "Vrati Sirovinu Klijentu"
 
 #: erpnext/controllers/sales_and_purchase_return.py:84
 msgid "Return Warehouse"
-msgstr ""
+msgstr "Povratno Skladište"
 
 #: erpnext/accounts/doctype/sales_invoice/sales_invoice.py:1925
 msgid "Return invoice of asset cancelled"
@@ -54395,7 +54395,7 @@ msgstr "Omjer Povrata na Kapital"
 #: erpnext/stock/doctype/stock_entry/stock_entry.py:1498
 #, python-brace-format
 msgid "Return quantity {0} is more than the quantity {1} transferred against Job Card {2}."
-msgstr ""
+msgstr "Povratna količina {0} je veća od količine {1} prenesene na Radnu Karticu {2}."
 
 #. Option for the 'Tracking Status' (Select) field in DocType 'Shipment'
 #. Option for the 'Status' (Select) field in DocType 'Subcontracting Inward
@@ -54477,7 +54477,7 @@ msgstr "Vraćeno Klijentu"
 #: erpnext/stock/page/valuation_rate_breakdown/valuation_rate_breakdown.js:1064
 #, python-brace-format
 msgid "Returned {0} against {1}"
-msgstr ""
+msgstr "Vraćeno {0} naspram {1}"
 
 #. Label of the returns (Float) field in DocType 'Cashier Closing'
 #. Name of a list layout for Delivery Note
@@ -55138,7 +55138,7 @@ msgstr "Red #{0}: Račun Dodatnih Troškova {1} nije u valuti {2}. Odaberi raču
 #: erpnext/controllers/subcontracting_controller.py:1875
 #, python-brace-format
 msgid "Row #{0}: Additional Costs row targets an item row that is not a finished good."
-msgstr ""
+msgstr "Red #{0}: Red Dodatnih Troškova cilja red artikla koji nije gotov proizvod."
 
 #: erpnext/accounts/doctype/payment_entry/payment_entry.py:476
 #, python-brace-format
@@ -55186,7 +55186,7 @@ msgstr "Red #{0}: Imovina {1} je već prodana"
 #: erpnext/accounts/doctype/sales_invoice/sales_invoice.py:489
 #, python-brace-format
 msgid "Row #{0}: Asset {1} is not an asset of Item {2} in Company {3}"
-msgstr ""
+msgstr "Red #{0}: Imovina {1} nije imovina artikla {2} u {3}"
 
 #: erpnext/accounts/doctype/sales_invoice/sales_invoice.py:494
 #, python-brace-format
@@ -55246,7 +55246,7 @@ msgstr "Red #{0}: Ne može se promijeniti mjerna jedinica ili faktor pretvorbe a
 #: erpnext/controllers/accounts_controller.py:4887
 #, python-brace-format
 msgid "Row #{0}: Cannot change the item of an existing row from {1} to {2}. Remove the row and add a new one instead."
-msgstr ""
+msgstr "Red #{0}: Nije moguće promijeniti artikal postojećeg reda iz {1} u {2}. Uklonite red i umjesto njega dodaj novi."
 
 #: erpnext/accounts/doctype/tax_withholding_entry/tax_withholding_entry.py:79
 #, python-brace-format
@@ -55677,7 +55677,7 @@ msgstr "Red #{0}: Artikal {1} ne odgovara artiklu rasporeda"
 #: erpnext/controllers/status_updater.py:604
 #, python-brace-format
 msgid "Row #{0}: Item {1} exceeds the quantity in {2} {3} by {4} {5}, counting all documents made against it."
-msgstr ""
+msgstr "Red #{0}: Artikal {1} premašuje količinu u {2} {3} za {4} {5}, računajući sve dokumente napravljene na temelju artikla."
 
 #: erpnext/manufacturing/doctype/bom_creator/bom_creator.py:186
 #, python-brace-format
@@ -55759,7 +55759,7 @@ msgstr "Red #{0}: Artikal {1} nije artikal {2} odabran u {3}."
 #: erpnext/stock/doctype/stock_entry/stock_entry.py:5740
 #, python-brace-format
 msgid "Row #{0}: Item {1} is transferred more than the {2} allowed in {3}."
-msgstr ""
+msgstr "Red #{0}: Artikal {1} je prenesen više od {2} koje je dozvoljeno u {3}."
 
 #: erpnext/controllers/subcontracting_inward_controller.py:100
 #, python-brace-format
@@ -56190,7 +56190,7 @@ msgstr "Red #{0}: Pošto je omogućena opcija 'Proizvedi Artikal po Radnji', Sas
 #: erpnext/manufacturing/doctype/work_order/work_order.py:1242
 #, python-brace-format
 msgid "Row #{0}: Source Warehouse is required for item {1} before Submit"
-msgstr ""
+msgstr "Red #{0}: Izvorno skladište je obavezno za artikal {1} prije Podnošenja"
 
 #: erpnext/controllers/subcontracting_inward_controller.py:425
 #, python-brace-format
@@ -56321,7 +56321,7 @@ msgstr "Red #{0}: Isti red Prodajnog Naloga se već nalazi u redu #{1}"
 #: erpnext/controllers/buying_controller.py:532
 #, python-brace-format
 msgid "Row #{0}: The valuation rate of Item {1} rounds to 0 in the invoice currency. Increase the precision of Rate or enter the rate."
-msgstr ""
+msgstr "Red #{0}: Stopa vrednovanja Artikla {1} zaokružuje se na 0 u valuti fakture. Povećajte preciznost stope ili unesi stopu."
 
 #: erpnext/stock/doctype/item/item.py:704
 #, python-brace-format
@@ -56331,7 +56331,7 @@ msgstr "Red #{0}: Skladište {1} nije podređeno skladište grupnog skladišta {
 #: erpnext/subcontracting/doctype/subcontracting_receipt/subcontracting_receipt.py:940
 #, python-brace-format
 msgid "Row #{0}: This Additional Costs row repeats a cost of the Subcontracting Order. Remove it."
-msgstr ""
+msgstr "Red #{0}: Ovaj red Dodatnih Troškova ponavlja trošak Podizvođačkog Naloga. Ukloni ga."
 
 #: erpnext/manufacturing/doctype/workstation/workstation.py:174
 #, python-brace-format
@@ -56456,7 +56456,7 @@ msgstr "Red #{0}: {1} ne može biti negativan za artikal {2}"
 #: erpnext/controllers/sales_and_purchase_return.py:75
 #, python-brace-format
 msgid "Row #{0}: {1} does not hold enough of item {2} at the rate of {3}, at which {4} received it. Move the goods back to {5} and return them from there."
-msgstr ""
+msgstr "Red #{0}: {1} ne sadrži dovoljno artikla {2} po stopi od {3}, po kojoj ga je {4} primio/la. Vrati u {5} i vrati ga odatle."
 
 #: erpnext/assets/doctype/asset_maintenance_team/asset_maintenance_team.py:39
 #, python-brace-format
@@ -56521,7 +56521,7 @@ msgstr "Red #{0}: {1} {2} je već plaćen"
 #: erpnext/accounts/doctype/unreconcile_payment/unreconcile_payment.py:70
 #, python-brace-format
 msgid "Row #{0}: {1} {2} is not allocated against {3} {4}"
-msgstr ""
+msgstr "Red #{0}: {1} {2} nije dodijeljen protiv {3} {4}"
 
 #: erpnext/accounts/doctype/payment_order/payment_order.py:81
 #, python-brace-format
@@ -57226,7 +57226,7 @@ msgstr "Red {0}: {3} Račun {1} ne pripada tvrtki {2}"
 #: erpnext/accounts/doctype/sales_invoice/sales_invoice.py:1080
 #, python-brace-format
 msgid "Row {0}: Timesheet {1} belongs to Customer {2}"
-msgstr ""
+msgstr "Red {0}: Radni list {1} pripada klijentu {2}"
 
 #: erpnext/accounts/doctype/sales_invoice/sales_invoice.py:1662
 #, python-brace-format
@@ -57308,7 +57308,7 @@ msgstr "Red {0}: {1} ne može biti {2} kada je {3} {4}"
 #: erpnext/controllers/accounts_controller.py:3921
 #, python-brace-format
 msgid "Row {0}: {1} is a {2} account and cannot be used as {3} Account. Please select a different account."
-msgstr ""
+msgstr "Red {0}: {1} je {2} račun i ne može se koristiti kao {3} račun. Odaberi drugi račun."
 
 #: erpnext/accounts/doctype/journal_entry/journal_entry.py:639
 #, python-brace-format
@@ -58561,7 +58561,7 @@ msgstr "Prodajni Nalozi nisu dostupni za proizvodnju"
 #. Message shown when a Dashboard Chart has no data
 #: erpnext/selling/dashboard_chart/sales_order_analysis/sales_order_analysis.json:9
 msgid "Sales orders still waiting to be delivered or billed."
-msgstr ""
+msgstr "Prodajni Nalozi koji još uvijek čekaju na isporuku ili fakturisanje."
 
 #: islands/src/project_costing/components/BillingCard.vue:99
 #, python-brace-format
@@ -59129,7 +59129,7 @@ msgstr "Pogledajte kako napreduje proizvodnja"
 
 #: erpnext/stock/page/valuation_rate_breakdown/valuation_rate_breakdown.js:343
 msgid "See how the stock value and the value per unit were worked out, one entry at a time."
-msgstr ""
+msgstr "Pogledaj kako su izračunate vrijednost zaliha i vrijednost po jedinici, unos po unos."
 
 #: banking/src/components/common/AccountsDropdown.tsx:137
 #: banking/src/components/common/AccountsDropdown.tsx:153
@@ -59356,7 +59356,7 @@ msgstr "Odaberi Skladišta ta preuzimanje Zalihe za Planiranje Materijala"
 
 #: islands/src/bom_browser/BomBrowser.vue:59
 msgid "Select a BOM to see every level of it"
-msgstr ""
+msgstr "Odaberi Sastavnicu da biste vidjeli sve njene razine"
 
 #: erpnext/public/js/communication.js:83
 msgid "Select a Company"
@@ -60398,7 +60398,7 @@ msgstr "Serijska i Šaržna Rezervacija"
 
 #: erpnext/stock/doctype/stock_reservation_entry/stock_reservation_entry.py:682
 msgid "Serial and Batch Reservation cannot be updated as the Stock Reservation Entry has already been delivered, consumed or transferred."
-msgstr ""
+msgstr "Serijske i Šaržne Rezervacije ne mogu se ažurirati jer je unos rezervacije zaliha već isporučen, potrošen ili prenesen."
 
 #. Name of a report
 #. Label of a Link in the Stock Workspace
@@ -60415,12 +60415,12 @@ msgstr "Serijski broj {0} unesen više puta"
 #: erpnext/stock/page/valuation_rate_breakdown/valuation_rate_breakdown.js:502
 #, python-brace-format
 msgid "Serial number {0} is in {1}, valued at {2}. It keeps this value until it goes out."
-msgstr ""
+msgstr "Serijski broj {0} je u {1}, a vrijednost mu je {2}. Zadržava ovu vrijednost dok se ne isporuči."
 
 #: erpnext/stock/page/valuation_rate_breakdown/valuation_rate_breakdown.js:505
 #, python-brace-format
 msgid "Serial number {0} is no longer in {1}."
-msgstr ""
+msgstr "Serijski broj {0} više nije u {1}."
 
 #: erpnext/selling/page/point_of_sale/pos_item_details.js:486
 #, python-brace-format
@@ -61175,7 +61175,7 @@ msgstr "Dioničar"
 
 #: erpnext/stock/page/valuation_rate_breakdown/valuation_rate_breakdown.js:1290
 msgid "Shares one value with other batches"
-msgstr ""
+msgstr "Dijeli jednu vrijednost s drugim šaržama"
 
 #. Label of the shelf_life_in_days (Int) field in DocType 'Item'
 #: erpnext/stock/doctype/item/item.json:373
@@ -61511,7 +61511,7 @@ msgstr "Kratka biografija za web stranicu i druge publikacije."
 
 #: islands/src/bom_browser/BomView.vue:129
 msgid "Short for This Run"
-msgstr ""
+msgstr "Nedostaje za ovo Izvršenje"
 
 #: erpnext/accounts/doctype/account/chart_of_accounts/verified/standard_chart_of_accounts.py:35
 #: erpnext/accounts/doctype/account/chart_of_accounts/verified/standard_chart_of_accounts_with_account_number.py:55
@@ -61526,7 +61526,7 @@ msgstr "Kratkoročne Rezerve"
 #: islands/src/bom_browser/components/ExplodedTable.vue:43
 #: islands/src/bom_browser/components/NodeDetail.vue:113
 msgid "Shortage"
-msgstr ""
+msgstr "Nedostatak"
 
 #: erpnext/stock/report/stock_projected_qty/stock_projected_qty.py:224
 msgid "Shortage Qty"
@@ -61733,7 +61733,7 @@ msgstr "Prikaži Zalihe po Skladištu"
 #: erpnext/stock/page/valuation_rate_breakdown/valuation_rate_breakdown.js:1493
 #, python-brace-format
 msgid "Show all {0}"
-msgstr ""
+msgstr "Prikaži sve {0}"
 
 #: erpnext/manufacturing/report/bom_stock_analysis/bom_stock_analysis.js:27
 msgid "Show availability of exploded items"
@@ -61752,11 +61752,11 @@ msgstr "Prikaži polje barkoda u transakcijama zaliha"
 
 #: erpnext/stock/page/valuation_rate_breakdown/valuation_rate_breakdown.js:757
 msgid "Show calculation"
-msgstr ""
+msgstr "Prikaži izračun"
 
 #: erpnext/stock/page/valuation_rate_breakdown/valuation_rate_breakdown.js:1494
 msgid "Show fewer"
-msgstr ""
+msgstr "Prikaži manje"
 
 #: erpnext/manufacturing/report/material_requirements_planning_report/material_requirements_planning_report.js:89
 msgid "Show in Bucket View"
@@ -61786,7 +61786,7 @@ msgstr "Prikaži neto vrijednosti u kolonama za otvaranje i zatvaranje"
 
 #: erpnext/stock/page/valuation_rate_breakdown/valuation_rate_breakdown.js:704
 msgid "Show older entries"
-msgstr ""
+msgstr "Prikaži starije unose"
 
 #: erpnext/accounts/report/sales_payment_summary/sales_payment_summary.js:36
 msgid "Show only POS"
@@ -62054,15 +62054,15 @@ msgstr "Omjer Solventnosti"
 
 #: erpnext/stock/page/valuation_rate_breakdown/valuation_rate_breakdown.js:460
 msgid "Some batches keep their own value per unit and the rest share one, so the stock value is the sum of both."
-msgstr ""
+msgstr "Neke šarže zadržavaju vlastitu vrijednost po jedinici, a ostale je dijele, tako da je vrijednost zaliha zbir obje."
 
 #: erpnext/stock/page/valuation_rate_breakdown/valuation_rate_breakdown.js:587
 msgid "Some batches keep their own value per unit, the rest share one."
-msgstr ""
+msgstr "Neke šarže zadržavaju vlastitu vrijednost po jedinici, ostale je dijele."
 
 #: erpnext/stock/page/valuation_rate_breakdown/valuation_rate_breakdown.js:1626
 msgid "Some entries were recalculated"
-msgstr ""
+msgstr "Neki unosi su preračunati"
 
 #: erpnext/stock/valuation_adjustment.py:138
 msgid "Some of its serial nos or batches should be short of stock on this date."
@@ -62107,7 +62107,7 @@ msgstr "Nešto nije u redu, pokušajte ponovo"
 
 #: erpnext/stock/page/valuation_rate_breakdown/valuation_rate_breakdown.js:332
 msgid "Something went wrong while working out the rates."
-msgstr ""
+msgstr "Došlo je do pogreške prilikom izračunavanja cijena."
 
 #. Description of the Onboarding Step 'Record an asset you already own'
 #: erpnext/assets/onboarding_step/create_existing_asset/create_existing_asset.json:5
@@ -62644,17 +62644,17 @@ msgstr "Datum početka bi trebao biti prije od datuma završetka za zadatak {0}"
 
 #: erpnext/stock/page/valuation_rate_breakdown/valuation_rate_breakdown.js:675
 msgid "Start: no stock in this warehouse"
-msgstr ""
+msgstr "Početak: nema zaliha u ovom skladištu"
 
 #: erpnext/stock/page/valuation_rate_breakdown/valuation_rate_breakdown.js:674
 #, python-brace-format
 msgid "Start: {0} had nothing in this warehouse"
-msgstr ""
+msgstr "Početak: {0} nije bilo ništa u ovom skladištu"
 
 #: erpnext/stock/page/valuation_rate_breakdown/valuation_rate_breakdown.js:677
 #, python-brace-format
 msgid "Start: {0} worth {1}"
-msgstr ""
+msgstr "Početak: {0} vrijednost {1}"
 
 #: erpnext/utilities/bulk_transaction.py:54
 #, python-brace-format
@@ -63133,12 +63133,12 @@ msgstr "Unos Registra Zaliha"
 #: erpnext/stock/page/valuation_rate_breakdown/valuation_rate_breakdown.py:244
 #, python-brace-format
 msgid "Stock Ledger Entry {0} does not belong to this item and warehouse"
-msgstr ""
+msgstr "Unos Registra Zaliha {0} ne pripada ovom artiklu i skladištu"
 
 #: erpnext/stock/page/valuation_rate_breakdown/valuation_rate_breakdown.py:69
 #, python-brace-format
 msgid "Stock Ledger Entry {0} does not exist"
-msgstr ""
+msgstr "Unos Registra Zaliha {0} ne postoji"
 
 #: erpnext/stock/report/incorrect_stock_value_report/incorrect_stock_value_report.py:146
 #: erpnext/stock/report/stock_and_account_value_comparison/stock_and_account_value_comparison.py:153
@@ -63783,7 +63783,7 @@ msgstr "Zaliha ne može postojati za artikal {0} jer ima varijante"
 
 #: erpnext/stock/page/valuation_rate_breakdown/valuation_rate_breakdown.js:923
 msgid "Stock count"
-msgstr ""
+msgstr "Broj Zaliha"
 
 #: erpnext/stock/doctype/warehouse/warehouse.py:271
 msgid "Stock entries exist with the old account. Changing the account may lead to a mismatch between the warehouse closing balance and the account closing balance. The overall closing balance will still match, but not for the specific account."
@@ -63812,12 +63812,12 @@ msgstr "Rezervisana Zaliha je poništena za Radni Nalog {0}."
 #: erpnext/stock/page/valuation_rate_breakdown/valuation_rate_breakdown.js:994
 #, python-brace-format
 msgid "Stock is kept at the standard cost, {0} per unit."
-msgstr ""
+msgstr "Zalihe se vode po standardnoj cijeni, {0} po jedinici."
 
 #: erpnext/stock/page/valuation_rate_breakdown/valuation_rate_breakdown.js:1203
 #, python-brace-format
 msgid "Stock is now below zero. It is valued at {0} per unit until new stock comes in."
-msgstr ""
+msgstr "Zalihe su sada ispod nule. Vrijednost im se procjenjuje na {0} po jedinici dok ne stignu nove zalihe."
 
 #: erpnext/stock/doctype/stock_reservation_entry/stock_reservation_entry.py:484
 #, python-brace-format
@@ -63862,33 +63862,33 @@ msgstr "Transakcije zaliha su izrađene ili izmijenjene nakon što je izrađen u
 
 #: erpnext/stock/page/valuation_rate_breakdown/valuation_rate_breakdown.js:526
 msgid "Stock value"
-msgstr ""
+msgstr "Vrijednost Zaliha"
 
 #: erpnext/stock/page/valuation_rate_breakdown/valuation_rate_breakdown.js:394
 msgid "Stock values are being recalculated"
-msgstr ""
+msgstr "Vrijednosti zaliha se preračunavaju"
 
 #: erpnext/stock/page/valuation_rate_breakdown/valuation_rate_breakdown.js:403
 msgid "Stock values could not be recalculated"
-msgstr ""
+msgstr "Vrijednosti zaliha nije bilo moguće preračunati"
 
 #: erpnext/stock/page/valuation_rate_breakdown/valuation_rate_breakdown.js:272
 #, python-brace-format
 msgid "Stock values for {0} in {1} will be recalculated from {2} onward. Later entries and their accounting entries may change. The repost runs in the background."
-msgstr ""
+msgstr "Vrijednosti zaliha za {0} u {1} bit će preračunate od {2} nadalje. Kasniji unosi i njihovi knjigovodstveni unosi mogu se promijeniti. Ponovno knjiženje se izvršava u pozadini."
 
 #: erpnext/stock/page/valuation_rate_breakdown/valuation_rate_breakdown.js:1260
 msgid "Stock values were recalculated after this return, so it now goes out at the average. All units here share one average, so the stock left keeps the same average."
-msgstr ""
+msgstr "Vrijednosti zaliha su preračunate nakon ovog povrata, tako da se sada isporučuje po prosjeku. Sve jedinice ovdje dijele jedan prosjek, tako da preostale zalihe zadržavaju isti prosjek."
 
 #: erpnext/stock/page/valuation_rate_breakdown/valuation_rate_breakdown.js:996
 msgid "Stock was below zero, so this first covers the shortage."
-msgstr ""
+msgstr "Zalihe su bile ispod nule, tako da ovo prvo pokriva manjak."
 
 #: erpnext/stock/page/valuation_rate_breakdown/valuation_rate_breakdown.js:945
 #, python-brace-format
 msgid "Stock was counted and set to {0} at {1} each."
-msgstr ""
+msgstr "Zaliha je prebrojana i postavljena na {0} pri {1} svaka."
 
 #. Description of the 'Auto reserve Stock for Sales Order on Purchase' (Check)
 #. field in DocType 'Stock Settings'
@@ -64032,11 +64032,11 @@ msgstr "Sastavnica Podsklopa"
 
 #: islands/src/bom_browser/BomView.vue:127
 msgid "Sub-assemblies"
-msgstr ""
+msgstr "Podsklopovi"
 
 #: islands/src/bom_browser/components/NodeDetail.vue:21
 msgid "Sub-assembly"
-msgstr ""
+msgstr "Podsklop"
 
 #: erpnext/manufacturing/report/bom_operations_time/bom_operations_time.py:137
 msgid "Sub-assembly BOM Count"
@@ -64268,7 +64268,7 @@ msgstr "Podizvođački Nalog (nacrt) će biti automatski izrađen nakon podnoše
 #. Taxes and Charges'
 #: erpnext/stock/doctype/landed_cost_taxes_and_charges/landed_cost_taxes_and_charges.json:142
 msgid "Subcontracting Order Cost"
-msgstr ""
+msgstr "Trošak Podizvođačkog Naloga"
 
 #. Name of a DocType
 #. Label of the subcontracting_order_item (Data) field in DocType
@@ -65357,7 +65357,7 @@ msgstr "Slučajevi Podrške"
 #. Message shown when a Dashboard Chart has no data
 #: erpnext/support/dashboard_chart/issues_opened/issues_opened.json:11
 msgid "Support issues opened each month."
-msgstr ""
+msgstr "Slučajevi Podrške koji su otvoreni svakog mjeseca."
 
 #: erpnext/public/js/sidebar_banners.js:33
 msgid "Support without complexity, lock-in and per-user costs. Try it for free!"
@@ -66468,7 +66468,7 @@ msgstr "Televizija"
 #. Name of a UOM Category
 #: erpnext/setup/setup_wizard/data/uom_data.json
 msgid "Temperature"
-msgstr ""
+msgstr "Temperatura"
 
 #: erpnext/manufacturing/doctype/bom/bom_list.js:5
 msgctxt "BOM"
@@ -66825,7 +66825,7 @@ msgstr "Distrikt Ciljevi"
 #. Name of a Dashboard Chart
 #: erpnext/crm/dashboard_chart/territory_wise_opportunity_count/territory_wise_opportunity_count.json:2
 msgid "Territory Wise Opportunity Count"
-msgstr ""
+msgstr "Broj Prilika po Distriktu"
 
 #. Name of a Dashboard Chart
 #: erpnext/crm/dashboard_chart/territory_wise_sales/territory_wise_sales.json:3
@@ -66852,7 +66852,7 @@ msgstr "Tekst prikazan u financijskom izvješću (npr. 'Ukupni Prihod', 'Gotovin
 
 #: erpnext/stock/page/valuation_rate_breakdown/valuation_rate_breakdown.js:1008
 msgid "That is the same rate it went out at."
-msgstr ""
+msgstr "To je ista cijena kojom je i izašlo."
 
 #: erpnext/stock/doctype/packing_slip/packing_slip.py:101
 msgid "The 'From Package No.' field must neither be empty nor it's value less than 1."
@@ -67050,7 +67050,7 @@ msgstr "Unos Zaliha tipa 'Proizvodnja' poznat je kao povrat. Sirovine koje se tr
 #. 'Landed Cost Taxes and Charges'
 #: erpnext/stock/doctype/landed_cost_taxes_and_charges/landed_cost_taxes_and_charges.json:138
 msgid "The Subcontracting Order additional cost row this cost is a share of"
-msgstr ""
+msgstr "Dodatni red Podizvođačkog Naloga čiji je ovaj trošak udio"
 
 #: erpnext/buying/doctype/supplier_scorecard/supplier_scorecard.py:82
 #, python-brace-format
@@ -67107,19 +67107,19 @@ msgstr "Priložena PDF datoteka nije pronađena."
 
 #: erpnext/stock/page/valuation_rate_breakdown/valuation_rate_breakdown.js:595
 msgid "The average per unit is the value of all batches divided by all units. Reports show this average, but stock goes out at a batch's own value or at the shared value."
-msgstr ""
+msgstr "Prosjek po jedinici je vrijednost svih šarži podijeljena sa svim jedinicama. Izvješća pokazuju ovaj prosjek, ali zalihe se prodaju po vlastitoj vrijednosti šarže ili po zajedničkoj vrijednosti."
 
 #: erpnext/stock/page/valuation_rate_breakdown/valuation_rate_breakdown.js:607
 msgid "The average per unit is the value of all batches divided by all units. Reports show this average, but stock never goes out at it."
-msgstr ""
+msgstr "Prosjek po jedinici je vrijednost svih šarži podijeljena sa svim jedinicama. Izvješća pokazuju ovaj prosjek, ali zalihe se nikada ne prodaju po toj vrijednosti."
 
 #: erpnext/stock/page/valuation_rate_breakdown/valuation_rate_breakdown.js:617
 msgid "The average per unit is the value of all serial numbers in stock divided by their count. Reports show this average, but stock never goes out at it."
-msgstr ""
+msgstr "Prosjek po jedinici je vrijednost svih serijskih brojeva na zalihama podijeljena s njihovim brojem. Izvješća pokazuju ovaj prosjek, ali zalihe se nikada ne prodaju prema toj vrijednosti."
 
 #: erpnext/accounts/doctype/pos_closing_entry/pos_closing_entry.js:41
 msgid "The background process for this POS Closing Entry stopped before it finished. You can retry the process again."
-msgstr ""
+msgstr "Pozadinski proces za ovaj Unos Zatvaranja Kase je zaustavljen prije završetka. Možete ponovo pokušati proces."
 
 #: erpnext/accounts/doctype/bank_statement_import_log/bank_statement_import_log.py:97
 #: erpnext/accounts/doctype/bank_statement_import_log/bank_statement_import_log.py:504
@@ -67133,7 +67133,7 @@ msgstr "Bankovni račun nije račun tvrtke. Molimo odaberite račun tvrtke"
 
 #: erpnext/stock/page/valuation_rate_breakdown/valuation_rate_breakdown.js:1549
 msgid "The batch values recorded on each entry add up to a different total than the stock ledger."
-msgstr ""
+msgstr "Vrijednosti šarže zabilježene na svakom unosu daju ukupan iznos koji se razlikuje od onog u registru zaliha."
 
 #: erpnext/controllers/stock_controller.py:1894
 #, python-brace-format
@@ -67241,7 +67241,7 @@ msgstr "Razlika između odvremena i do vremena mora biti višestruki broj Termin
 
 #: erpnext/stock/page/valuation_rate_breakdown/valuation_rate_breakdown.js:655
 msgid "The difference from the purchase rate is booked to the Purchase Price Variance account."
-msgstr ""
+msgstr "Razlika od nabavne cijene knjiži se na račun Odstupanja Nabavne Cijene."
 
 #: banking/src/components/common/FileUploadBanner.tsx:11
 msgid "The document has been created and reconciled. Uploading attachments..."
@@ -67257,7 +67257,7 @@ msgstr "Vozačka dozvola mora biti važeća na dan polaska."
 
 #: erpnext/stock/page/valuation_rate_breakdown/valuation_rate_breakdown.js:679
 msgid "The explanation starts from the last time stock was zero or was counted."
-msgstr ""
+msgstr "Objašnjenje počinje od posljednjeg puta kada je zaliha bila nula ili je bila prebrojana."
 
 #: erpnext/accounts/doctype/share_transfer/share_transfer.py:183
 #: erpnext/accounts/doctype/share_transfer/share_transfer.py:191
@@ -67298,7 +67298,7 @@ msgstr "Konačni artikal koja će se proizvesti pomoću ove Sastavnice."
 #. Charges'
 #: erpnext/stock/doctype/landed_cost_taxes_and_charges/landed_cost_taxes_and_charges.json:120
 msgid "The finished good row that takes all of this cost"
-msgstr ""
+msgstr "Red gotovog proizvoda koji preuzima sve ove troškove"
 
 #: erpnext/stock/doctype/stock_entry/stock_entry.py:1115
 #, python-brace-format
@@ -67462,7 +67462,7 @@ msgstr "Posljednji red računa ne smije imati postavljene iznose zaduženja ili 
 
 #: erpnext/stock/page/valuation_rate_breakdown/valuation_rate_breakdown.js:404
 msgid "The last recalculation for this item and warehouse failed, so the rates below may be out of date."
-msgstr ""
+msgstr "Posljednji ponovni izračun za ovaj artikal i skladište nije uspio, tako da su cijene u nastavku možda zastarjele."
 
 #: erpnext/public/js/utils/barcode_scanner.js:548
 msgid "The last scanned warehouse has been cleared and won't be set in the subsequently scanned items"
@@ -67475,7 +67475,7 @@ msgstr "Datum isteka licence ne može biti prije datuma njezina izdavanja."
 #: erpnext/stock/page/valuation_rate_breakdown/valuation_rate_breakdown.js:820
 #, python-brace-format
 msgid "The lots add up to {0} worth {1}, not {2} worth {3}."
-msgstr ""
+msgstr "Zbir šarži iznosi {0} vrijedan {1}, a ne {2} vrijedan {3}."
 
 #: erpnext/accounts/doctype/loyalty_program/loyalty_program.py:48
 msgid "The lowest tier must have a minimum spent amount of 0. Customers need to be part of a tier as soon as they are enrolled in the program."
@@ -67527,7 +67527,7 @@ msgstr "Operacija {0} ne može biti podoperacija"
 #. Message shown when a Dashboard Chart has no data
 #: erpnext/crm/dashboard_chart/won_opportunities/won_opportunities.json:10
 msgid "The opportunities you win each month."
-msgstr ""
+msgstr "Prilike koje osvajate svakog mjeseca."
 
 #. Description of a DocType
 #: erpnext/manufacturing/doctype/routing/routing.json:5
@@ -67541,7 +67541,7 @@ msgstr "Originalnu fakturu treba objediniti prije ili zajedno sa povratnom faktu
 #: erpnext/stock/page/valuation_rate_breakdown/valuation_rate_breakdown.js:1564
 #, python-brace-format
 msgid "The other {0} comes from older entries this page cannot trace."
-msgstr ""
+msgstr "Drugi {0} potiče iz starijih unosa koje ova stranica ne može pratiti."
 
 #: erpnext/controllers/accounts_controller.py:270
 #, python-brace-format
@@ -67635,11 +67635,11 @@ msgstr "Projekt traje i nakon isteka posljednje fiskalne godine."
 #. Message shown when a Dashboard Chart has no data
 #: erpnext/projects/dashboard_chart/completed_projects/completed_projects.json:11
 msgid "The projects you finish each month."
-msgstr ""
+msgstr "Projekti koje završavate svaki mjesec."
 
 #: erpnext/stock/page/valuation_rate_breakdown/valuation_rate_breakdown.js:651
 msgid "The purchase rate does not change the stock value. Each unit is kept at the standard cost."
-msgstr ""
+msgstr "Nabavna cijena ne mijenja vrijednost zaliha. Svaka jedinica se vodi po standardnoj cijeni."
 
 #. Description of a DocType
 #: erpnext/quality_management/doctype/quality_feedback_template/quality_feedback_template.json:5
@@ -67718,7 +67718,7 @@ msgstr "Redovi Artikla {0} u Skladištu {1} ne predstavljaju zalihe koje bi treb
 #: erpnext/stock/doctype/item/item_series.py:62
 #, python-brace-format
 msgid "The running number {0} must be separated from the text next to it by a dot (.). Write it as {1}."
-msgstr ""
+msgstr "Redni broj {0} mora biti odvojen od teksta pored njega tačkom (.). Napiši ga kao {1}."
 
 #: erpnext/public/js/supplier_overview.js:259
 msgid "The same order can appear under Pending Receipt, Pending Billing and Overdue Deliveries."
@@ -67813,17 +67813,17 @@ msgstr "Količina i vrijednost zaliha odabranih artikala postavljaju se točno n
 #. Message shown when a Dashboard Chart has no data
 #: erpnext/stock/dashboard_chart/oldest_items/oldest_items.json:8
 msgid "The stock that has sat longest in your warehouses."
-msgstr ""
+msgstr "Artikal zaliha koji je najduže stajao u vašim skladištima."
 
 #: erpnext/stock/page/valuation_rate_breakdown/valuation_rate_breakdown.js:1543
 #, python-brace-format
 msgid "The stock value is {0} less than its {1} add up to"
-msgstr ""
+msgstr "Vrijednost zaliha je {0}, manja od zbroja njenih {1}"
 
 #: erpnext/stock/page/valuation_rate_breakdown/valuation_rate_breakdown.js:1541
 #, python-brace-format
 msgid "The stock value is {0} more than its {1} add up to"
-msgstr ""
+msgstr "Vrijednost zaliha je {0} veća od njenog zbirnog iznosa {1}"
 
 #: erpnext/erpnext_integrations/doctype/plaid_settings/plaid_settings.js:39
 #, python-brace-format
@@ -67939,7 +67939,7 @@ msgstr "Korisnicima sa ovom ulogom je dozvoljeno da kreiraju/modifikuju transakc
 #. Message shown when a Dashboard Chart has no data
 #: erpnext/crm/dashboard_chart/territory_wise_sales/territory_wise_sales.json:11
 msgid "The value of opportunities you win in each territory."
-msgstr ""
+msgstr "Vrijednost prilika koje osvojite u svakom distriktu."
 
 #: erpnext/stock/doctype/item_alternative/item_alternative.py:60
 #, python-brace-format
@@ -67948,7 +67948,7 @@ msgstr "Vrijednost {0} se razlikuje između artikala {1} i {2}"
 
 #: erpnext/stock/page/valuation_rate_breakdown/valuation_rate_breakdown.js:574
 msgid "The value per unit is the value of the lots left, divided by the units left."
-msgstr ""
+msgstr "Vrijednost po jedinici je vrijednost preostalih šarži, podijeljena s preostalim jedinicama."
 
 #: erpnext/controllers/item_variant.py:306
 #, python-brace-format
@@ -68067,7 +68067,7 @@ msgstr "Nema varijanti artikala za odabrane filtere"
 #: erpnext/stock/doctype/item/item_series.py:134
 #, python-brace-format
 msgid "There are no letters or numbers before the running number, so every {0} would look like {1} for every item. Add a prefix before it, for example {2}."
-msgstr ""
+msgstr "Nema slova ili brojeva prije tekućeg broja, tako da bi svaki {0} izgledao kao {1} za svaki artikal. Dodaj prefiks prije njega, na primjer {2}."
 
 #: erpnext/accounts/doctype/sales_invoice/sales_invoice.py:3769
 msgid "There are no overdue payments to include in this Dunning."
@@ -68084,7 +68084,7 @@ msgstr "Za ovaj datum nema slobodnih termina"
 #: erpnext/stock/page/valuation_rate_breakdown/valuation_rate_breakdown.js:384
 #, python-brace-format
 msgid "There are no stock entries for {0} in {1}."
-msgstr ""
+msgstr "Nema unosa zaliha za {0} u {1}."
 
 #: banking/src/components/features/BankReconciliation/BankTransactionList.tsx:290
 msgid "There are no transactions in the system for the selected bank account and dates that match the filters."
@@ -68170,12 +68170,12 @@ msgstr "Došlo je do problema pri povezivanju s Plaidovim serverom za autentifik
 #: erpnext/stock/page/valuation_rate_breakdown/valuation_rate_breakdown.js:999
 #, python-brace-format
 msgid "There was no stock before, so the value per unit is simply {0}."
-msgstr ""
+msgstr "Prije nije bilo zaliha, tako da je vrijednost po jedinici jednostavno {0}."
 
 #: erpnext/stock/page/valuation_rate_breakdown/valuation_rate_breakdown.js:1075
 #, python-brace-format
 msgid "There was no stock left to take from, so it goes out at {0}."
-msgstr ""
+msgstr "Nije bilo više zaliha za preuzeti, tako da se prodaje za {0}."
 
 #: erpnext/accounts/utils.py:1223
 #, python-brace-format
@@ -68188,11 +68188,11 @@ msgstr "Ovi već imaju čekajuće ponovno knjiženje i izostavljeni su:"
 
 #: erpnext/stock/page/valuation_rate_breakdown/valuation_rate_breakdown.js:579
 msgid "These batches are not valued batch by batch, so they share one value per unit."
-msgstr ""
+msgstr "Ove šarža se ne vrednuju šarža po šarži, tako da dijele jednu vrijednost po jedinici."
 
 #: erpnext/stock/report/stock_valuation_comparison/stock_valuation_comparison.js:154
 msgid "These cannot be reposted and are left out:"
-msgstr ""
+msgstr "Ovo se ne može ponovo knjižiti i izostavljeno je:"
 
 #: erpnext/stock/report/stock_valuation_comparison/stock_valuation_comparison.js:269
 msgid "These cannot be settled by an Adjustment Entry and need a repost:"
@@ -68322,7 +68322,7 @@ msgstr "Ovaj filter će se primijeniti na Nalog Knjiženja."
 
 #: erpnext/stock/page/valuation_rate_breakdown/valuation_rate_breakdown.js:1557
 msgid "This happens when stock goes out at a different value than it came in at."
-msgstr ""
+msgstr "To se događa kada se artikal isporuči po drugoj vrijednosti od one po kojem je primljen."
 
 #: erpnext/accounts/doctype/pos_invoice/pos_invoice.py:930
 msgid "This invoice has already been paid."
@@ -68454,7 +68454,7 @@ msgstr "Ovo je red za bankovni račun. Bit će automatski popunjen na temelju ba
 #: erpnext/stock/page/valuation_rate_breakdown/valuation_rate_breakdown.js:682
 #, python-brace-format
 msgid "This is the whole history of {0} in this warehouse."
-msgstr ""
+msgstr "Ovo je cijela povijest {0} u ovom skladištu."
 
 #: banking/src/components/features/BankReconciliation/BankBalance.tsx:136
 msgid "This is what the system expects the closing balance to be in your bank statement."
@@ -68492,7 +68492,7 @@ msgstr "Ova je opcija korisna ako želite osigurati stalnu opskrbu sirovinama/pr
 
 #: erpnext/stock/page/valuation_rate_breakdown/valuation_rate_breakdown.js:964
 msgid "This receipt has a zero rate, so it adds no value."
-msgstr ""
+msgstr "Ovaj račun ima nultu vrijednost, tako da ne dodaje nikakvu vrijednost."
 
 #: banking/src/components/features/BankReconciliation/IncorrectlyClearedEntries.tsx:180
 msgid "This report shows all entries in the system where the <strong>clearance date is before the posting date</strong> which is incorrect."
@@ -68581,7 +68581,7 @@ msgstr "Ova sekcija omogućava korisniku da postavi sadržaj i završni tekst op
 #: erpnext/stock/page/valuation_rate_breakdown/valuation_rate_breakdown.js:238
 #, python-brace-format
 msgid "This started earlier, on {0}. Reposting starts there."
-msgstr ""
+msgstr "Ovo je počelo ranije, {0}. Ponovno knjiženje počinje odatle."
 
 #: erpnext/accounts/doctype/bank_statement_import_log/bank_statement_import_log.py:1266
 #: erpnext/accounts/doctype/bank_statement_import_log/bank_statement_import_log.py:1287
@@ -68615,7 +68615,7 @@ msgstr "Ova poveznica za verifikaciju je nevažeća. Ponovo zakaži termin."
 
 #: erpnext/stock/page/valuation_rate_breakdown/valuation_rate_breakdown.js:1677
 msgid "This was recalculated after earlier-dated entries changed"
-msgstr ""
+msgstr "Ovo je preračunato nakon promjene ranije datiranih unosa"
 
 #: banking/src/components/features/Settings/Preferences.tsx:86
 msgid "This will automatically run transaction matching rules on unreconciled transactions every hour."
@@ -68659,11 +68659,11 @@ msgstr "Ovaj {} će se tretirati kao prijenos materijala."
 
 #: erpnext/stock/page/valuation_rate_breakdown/valuation_rate_breakdown.js:1635
 msgid "Those entries are waiting to be recalculated."
-msgstr ""
+msgstr "Ti unosi čekaju da budu ponovo preračunati."
 
 #: erpnext/stock/page/valuation_rate_breakdown/valuation_rate_breakdown.js:1641
 msgid "Those entries were recalculated."
-msgstr ""
+msgstr "Ti unosi su preračunati."
 
 #. Option for the 'Under Withheld Reason' (Select) field in DocType 'Tax
 #. Withholding Entry'
@@ -69073,7 +69073,7 @@ msgstr "Do Datuma Fakture"
 
 #: islands/src/bom_browser/components/NodeDetail.vue:113
 msgid "To Make"
-msgstr ""
+msgstr "Za Proizvesti"
 
 #. Option for the 'Status' (Select) field in DocType 'Job Card'
 #: erpnext/manufacturing/doctype/job_card/job_card.json:274
@@ -69350,7 +69350,7 @@ msgstr "Da biste koristili drugi Finansijski Registar, poništite oznaku 'Obuhva
 #: erpnext/manufacturing/doctype/bom_creator/bom_creator.js:60
 #, python-brace-format
 msgid "To use operations, enable {0} in {1}."
-msgstr ""
+msgstr "Da biste koristili radnje, omogućite {0} u {1}."
 
 #. Name of a UOM
 #: erpnext/setup/setup_wizard/data/uom_data.json
@@ -69400,7 +69400,7 @@ msgstr "Najbolji Klijenti"
 #. Name of a Dashboard Chart
 #: erpnext/buying/dashboard_chart/top_suppliers/top_suppliers.json:2
 msgid "Top Suppliers"
-msgstr ""
+msgstr "Vrhunski Dobavljači"
 
 #: islands/src/project_costing/components/CostDrivers.vue:66
 msgid "Top cost drivers"
@@ -71481,7 +71481,7 @@ msgstr "Nije moguće pročitati datoteku {0}"
 #: erpnext/stock/stock_ledger_audit.py:164
 #, python-brace-format
 msgid "Unable to repost incorrect Stock Ledger Entry {0}"
-msgstr ""
+msgstr "Nije moguće ponovo knjižiti netočan Unos Registra Zaliha {0}"
 
 #. Name of a list layout for Payment Entry
 #: banking/src/components/features/BankReconciliation/BankTransactionList.tsx:102
@@ -71552,7 +71552,7 @@ msgstr "Pod Servisnim Ugovorom"
 
 #: erpnext/stock/page/valuation_rate_breakdown/valuation_rate_breakdown.js:1090
 msgid "Under FIFO the oldest lot goes out first"
-msgstr ""
+msgstr "Prema FIFO, najstarija šarža izlazi prva."
 
 #. Option for the 'Level' (Select) field in DocType 'Employee Education'
 #: erpnext/setup/doctype/employee_education/employee_education.json:41
@@ -71561,7 +71561,7 @@ msgstr "Dodiplomski"
 
 #: erpnext/stock/page/valuation_rate_breakdown/valuation_rate_breakdown.js:1089
 msgid "Under LIFO the newest lot goes out first"
-msgstr ""
+msgstr "Prema LIFO, najnovija šarža izlazi prva."
 
 #. Option for the 'Maintenance Status' (Select) field in DocType 'Serial No'
 #. Option for the 'Warranty / AMC Status' (Select) field in DocType 'Warranty
@@ -71643,15 +71643,15 @@ msgstr "Mjerna Jedinica {0} je onemogućena."
 #: erpnext/stock/page/valuation_rate_breakdown/valuation_rate_breakdown.js:803
 #, python-brace-format
 msgid "Units don't add up: should be {0}, the ledger says {1}."
-msgstr ""
+msgstr "Jedinice se ne slažu: trebale bi biti {0}, u registru piše {1}."
 
 #: erpnext/stock/page/valuation_rate_breakdown/valuation_rate_breakdown.js:525
 msgid "Units in batch"
-msgstr ""
+msgstr "Jedinice po Šarži"
 
 #: erpnext/stock/page/valuation_rate_breakdown/valuation_rate_breakdown.js:525
 msgid "Units in stock"
-msgstr ""
+msgstr "Jedinice po Zalihi"
 
 #: erpnext/buying/doctype/supplier_scorecard/supplier_scorecard_list.js:14
 msgctxt "Supplier Scorecard"
@@ -72842,7 +72842,7 @@ msgstr "Stopa Vrednovnja (Ulaz / Izlaz)"
 
 #: erpnext/stock/page/valuation_rate_breakdown/valuation_rate_breakdown.js:4
 msgid "Valuation Rate Breakdown"
-msgstr ""
+msgstr "Raspodjela Stope Vrednovanja"
 
 #: erpnext/stock/stock_ledger.py:3145
 msgid "Valuation Rate Missing"
@@ -72980,12 +72980,12 @@ msgstr "Vrijednost kao na"
 
 #: erpnext/stock/page/valuation_rate_breakdown/valuation_rate_breakdown.js:924
 msgid "Value change"
-msgstr ""
+msgstr "Promjena vrijednosti"
 
 #: erpnext/stock/page/valuation_rate_breakdown/valuation_rate_breakdown.js:808
 #, python-brace-format
 msgid "Value doesn't add up: should be {0}, the ledger says {1}."
-msgstr ""
+msgstr "Vrijednost ne odgovara: trebalo bi biti {0}, a u registru stoji {1}."
 
 #. Description of the 'Use Serial No Wise Valuation' (Check) field in DocType
 #. 'Item'
@@ -73033,12 +73033,12 @@ msgstr "Vrijednost ili Količina"
 
 #: erpnext/stock/page/valuation_rate_breakdown/valuation_rate_breakdown.js:528
 msgid "Value per unit"
-msgstr ""
+msgstr "Vrijednost po jedinici"
 
 #: erpnext/stock/page/valuation_rate_breakdown/valuation_rate_breakdown.js:813
 #, python-brace-format
 msgid "Value per unit × units gives {0}, but the ledger says {1}."
-msgstr ""
+msgstr "Vrijednost po jedinici × jedinice daje {0}, ali po registru je {1}."
 
 #: erpnext/controllers/item_variant.py:149
 #, python-brace-format
@@ -73048,16 +73048,16 @@ msgstr "Vrijednost {0} za atribut {1} mora biti broj za artikal {2}"
 #: erpnext/stock/page/valuation_rate_breakdown/valuation_rate_breakdown.js:538
 #: erpnext/stock/page/valuation_rate_breakdown/valuation_rate_breakdown.js:539
 msgid "Valued batch by batch"
-msgstr ""
+msgstr "Vrijednovano šarža po šarža"
 
 #: erpnext/stock/page/valuation_rate_breakdown/valuation_rate_breakdown.js:543
 #, python-brace-format
 msgid "Valued by {0}"
-msgstr ""
+msgstr "Vrednovano od {0}"
 
 #: erpnext/stock/page/valuation_rate_breakdown/valuation_rate_breakdown.js:541
 msgid "Valued per serial number"
-msgstr ""
+msgstr "Vrednovano po serijskom broju"
 
 #. Name of a UOM
 #: erpnext/setup/setup_wizard/data/uom_data.json
@@ -73317,7 +73317,7 @@ msgstr "Prikaži PDF"
 
 #: erpnext/stock/page/valuation_rate_breakdown/valuation_rate_breakdown.js:409
 msgid "View Repost Item Valuation"
-msgstr ""
+msgstr "Prikaži Ponovo Knjiži Vrednovanje Artikla"
 
 #: erpnext/stock/report/stock_ledger/stock_ledger.js:146
 msgid "View Stock Balance"
@@ -73439,7 +73439,7 @@ msgstr "Volt-Ampere"
 #. Name of a UOM Category
 #: erpnext/setup/setup_wizard/data/uom_data.json
 msgid "Volume"
-msgstr ""
+msgstr "Jačina"
 
 #: erpnext/accounts/report/purchase_register/purchase_register.py:218
 #: erpnext/accounts/report/sales_register/sales_register.py:224
@@ -73712,11 +73712,11 @@ msgstr "Čeka se uplata..."
 
 #: erpnext/stock/page/valuation_rate_breakdown/valuation_rate_breakdown.js:1663
 msgid "Waiting for recalculation after an earlier-dated entry"
-msgstr ""
+msgstr "Čeka se na preračun nakon ranijeg unosa"
 
 #: erpnext/stock/page/valuation_rate_breakdown/valuation_rate_breakdown.js:789
 msgid "Waiting for recalculation. These figures are not final yet."
-msgstr ""
+msgstr "Čeka se preračun. Ove brojke još nisu konačne."
 
 #. Name of a list layout for Issue
 #: erpnext/support/doctype/issue/list_filter/issue_waiting_on_customer.json:6
@@ -74374,12 +74374,12 @@ msgstr "Funkcija Težine"
 #: erpnext/stock/page/valuation_rate_breakdown/valuation_rate_breakdown.js:825
 #, python-brace-format
 msgid "Went out at {0} each, not the average {1}."
-msgstr ""
+msgstr "Isporučeno po iznosu od {0} po komadu, a ne prosječnih {1}."
 
 #: erpnext/stock/page/valuation_rate_breakdown/valuation_rate_breakdown.js:1323
 #, python-brace-format
 msgid "Went out at {0}, not the batch's own {1}."
-msgstr ""
+msgstr "Isporučeno po iznosu od {0}, a ne u iznosu šarže {1}."
 
 #. Description of a DocType
 #: erpnext/accounts/doctype/subscription_plan/subscription_plan.json:6
@@ -74410,7 +74410,7 @@ msgstr "Kojim se poslom bavite?"
 
 #: erpnext/stock/page/valuation_rate_breakdown/valuation_rate_breakdown.js:1448
 msgid "What the stock is made of"
-msgstr ""
+msgstr "Od čega se sastoji zaliha"
 
 #: erpnext/setup/doctype/transaction_deletion_record/transaction_deletion_record.js:84
 msgid "What will be deleted:"
@@ -74419,12 +74419,12 @@ msgstr "Što će biti izbrisano:"
 #. Message shown when a Dashboard Chart has no data
 #: erpnext/accounts/dashboard_chart/outgoing_bills_(sales_invoice)/outgoing_bills_(sales_invoice).json:9
 msgid "What you bill your customers each month."
-msgstr ""
+msgstr "Šta naplaćujete klijentima svakog mjeseca."
 
 #. Message shown when a Dashboard Chart has no data
 #: erpnext/stock/dashboard_chart/delivery_trends/delivery_trends.json:9
 msgid "What you deliver to your customers each month."
-msgstr ""
+msgstr "Šta isporučujete klijentima svakog mjeseca."
 
 #. Description of a DocType
 #: erpnext/quality_management/doctype/quality_action/quality_action.json:5
@@ -74458,47 +74458,47 @@ msgstr "Što posjedujete, gdje se nalazi i koliko danas vrijedi."
 #. Message shown when a Dashboard Chart has no data
 #: erpnext/stock/dashboard_chart/purchase_receipt_trends/purchase_receipt_trends.json:9
 msgid "What you receive from suppliers each month."
-msgstr ""
+msgstr "Šta primate od dobavljača svakog mjeseca."
 
 #. Message shown when a Dashboard Chart has no data
 #: erpnext/subcontracting/dashboard_chart/subcontracting_order/subcontracting_order.json:11
 msgid "What you send out for subcontracting each month."
-msgstr ""
+msgstr "Šta šaljete podizvođačima svakog mjeseca."
 
 #. Message shown when a Dashboard Chart has no data
 #: erpnext/assets/dashboard_chart/category_wise_asset_value/category_wise_asset_value.json:9
 msgid "What your assets are worth, by category."
-msgstr ""
+msgstr "Koliko vrijedi vaša imovina, po kategorijama."
 
 #. Message shown when a Dashboard Chart has no data
 #: erpnext/assets/dashboard_chart/location_wise_asset_value/location_wise_asset_value.json:9
 msgid "What your assets are worth, by location."
-msgstr ""
+msgstr "Koliko vrijedi vaša imovina, po lokaciji."
 
 #. Message shown when a Dashboard Chart has no data
 #: erpnext/assets/dashboard_chart/asset_value_analytics/asset_value_analytics.json:9
 msgid "What your assets are worth, year by year."
-msgstr ""
+msgstr "Koliko vrijedi vaša imovina, iz godine u godinu."
 
 #. Message shown when a Dashboard Chart has no data
 #: erpnext/stock/dashboard_chart/warehouse_wise_stock_value/warehouse_wise_stock_value.json:8
 msgid "What your stock is worth in each warehouse."
-msgstr ""
+msgstr "Koliko vrijede vaše zalihe u svakom skladištu."
 
 #. Message shown when a Dashboard Chart has no data
 #: erpnext/stock/dashboard_chart/stock_value_by_item_group/stock_value_by_item_group.json:11
 msgid "What your stock is worth, by item group."
-msgstr ""
+msgstr "Koliko vrijede vaše zalihe, po grupi artikala."
 
 #. Message shown when a Dashboard Chart has no data
 #: erpnext/accounts/dashboard_chart/incoming_bills_(purchase_invoice)/incoming_bills_(purchase_invoice).json:10
 msgid "What your suppliers bill you each month."
-msgstr ""
+msgstr "Šta vam dobavljači naplaćuju svakog mjeseca."
 
 #. Message shown when a Dashboard Chart has no data
 #: erpnext/manufacturing/dashboard_chart/work_order_qty_analysis/work_order_qty_analysis.json:9
 msgid "What your work orders planned against what they produced."
-msgstr ""
+msgstr "Šta su vaši radni nalozi planirali u odnosu na ono što su proizveli."
 
 #. Label of the whatsapp_no (Data) field in DocType 'Lead'
 #. Label of the whatsapp (Data) field in DocType 'Opportunity'
@@ -74520,7 +74520,7 @@ msgstr "Kada se odabere matično skladište, sustav provodi provjere količine p
 
 #: erpnext/stock/page/valuation_rate_breakdown/valuation_rate_breakdown.js:615
 msgid "When a serial number comes in, it keeps the value it came in at."
-msgstr ""
+msgstr "Kada serijski broj primi, on zadržava vrijednost s kojom je primljen."
 
 #. Description of a DocType
 #: erpnext/assets/doctype/asset_depreciation_schedule/asset_depreciation_schedule.json:6
@@ -74566,7 +74566,7 @@ msgstr "Kada je omogućeno, transakcije s ovim dobavljačem bit će blokirane na
 
 #: erpnext/stock/page/valuation_rate_breakdown/valuation_rate_breakdown.js:616
 msgid "When it goes out, it leaves at that same value, whatever the average is."
-msgstr ""
+msgstr "Kada se isporuči, isporuči se sa istom vrijednošću, kakav god prosjek bio."
 
 #: erpnext/projects/doctype/project/project.js:703
 msgid "When over"
@@ -74593,39 +74593,39 @@ msgstr "Kada potrošnja premaši"
 
 #: erpnext/stock/page/valuation_rate_breakdown/valuation_rate_breakdown.js:625
 msgid "When stock comes in, its value is added to what you already have, and the total is divided by the new quantity."
-msgstr ""
+msgstr "Kada se zalihe prime, njihova vrijednost se dodaje onome što već imate, a ukupan iznos se dijeli s novom količinom."
 
 #: erpnext/stock/page/valuation_rate_breakdown/valuation_rate_breakdown.js:603
 msgid "When stock comes into a batch, its value is added to that batch only."
-msgstr ""
+msgstr "Kada se zaliha primi u šaržu, njena vrijednost se dodaje samo toj šarži."
 
 #: erpnext/stock/page/valuation_rate_breakdown/valuation_rate_breakdown.js:580
 msgid "When stock comes into any batch, its value is added to the shared value."
-msgstr ""
+msgstr "Kada se zaliha primi u bilo koju šaržu, njena vrijednost se dodaje zajedničkoj vrijednosti."
 
 #: erpnext/stock/page/valuation_rate_breakdown/valuation_rate_breakdown.js:604
 msgid "When stock goes out of a batch, it leaves at that batch's value per unit: the batch's value divided by its units."
-msgstr ""
+msgstr "Kada se zalihe isporuče iz šarže, one se isoruče po vrijednosti te šarže po jedinici: vrijednost šarže podijeljena s njenim jedinicama."
 
 #: erpnext/stock/page/valuation_rate_breakdown/valuation_rate_breakdown.js:581
 msgid "When stock goes out of any batch, it leaves at the shared value per unit, not at the rate that batch was bought at."
-msgstr ""
+msgstr "Kada se zaliha isporuči iz bilo koje šarže, ona se isoručuje po zajedničkoj vrijednosti po jedinici, a ne po cijeni po kojoj je ta šarža kupljena."
 
 #: erpnext/stock/page/valuation_rate_breakdown/valuation_rate_breakdown.js:654
 msgid "When stock goes out, it also leaves at the standard cost."
-msgstr ""
+msgstr "Kada se zalihe isporuče, one se također isporučuju po standard cijeni."
 
 #: erpnext/stock/page/valuation_rate_breakdown/valuation_rate_breakdown.js:628
 msgid "When stock goes out, it leaves at that average, so the average does not move."
-msgstr ""
+msgstr "Kada se zaliha isporučuje, ona se isporučuje po tom prosjeku, tako da se prosjek ne mijenja."
 
 #: erpnext/stock/page/valuation_rate_breakdown/valuation_rate_breakdown.js:644
 msgid "When stock goes out, units are taken from the newest lot first."
-msgstr ""
+msgstr "Kada zaliha ponestane, jedinice se prvo uzimaju iz najnovije šarže."
 
 #: erpnext/stock/page/valuation_rate_breakdown/valuation_rate_breakdown.js:636
 msgid "When stock goes out, units are taken from the oldest lot first."
-msgstr ""
+msgstr "Kada zaliha ponestane, jedinice se prvo uzimaju iz najstarije šarže."
 
 #: erpnext/stock/doctype/stock_entry/stock_entry.py:609
 #, python-brace-format
@@ -74635,12 +74635,12 @@ msgstr "Kada u unosu zaliha za ponovno pakiranje postoji više gotovih proizvoda
 #: erpnext/stock/page/valuation_rate_breakdown/valuation_rate_breakdown.js:1682
 #, python-brace-format
 msgid "When this was entered it went out at {0}. It is {1} now."
-msgstr ""
+msgstr "Kada je ovo uneseno, isporučeno je {0}. Sada je {1}."
 
 #: erpnext/stock/page/valuation_rate_breakdown/valuation_rate_breakdown.js:1688
 #, python-brace-format
 msgid "When this was entered the value per unit after it was {0}. It is {1} now."
-msgstr ""
+msgstr "Kada je ovo uneseno, vrijednost po jedinici nakon toga je bila {0}. Sada je {1}."
 
 #. Description of the 'Deferred Expense Account' (Link) field in DocType 'Item
 #. Default'
@@ -74661,17 +74661,17 @@ msgstr "Kamo ide svaki detalj kada ga ispisujete na bankovnom čeku."
 #. Message shown when a Dashboard Chart has no data
 #: erpnext/crm/dashboard_chart/lead_source/lead_source.json:10
 msgid "Where your leads come from."
-msgstr ""
+msgstr "Odakle dolaze vaši potencijalni klijenti."
 
 #. Message shown when a Dashboard Chart has no data
 #: erpnext/buying/dashboard_chart/purchase_order_analysis/purchase_order_analysis.json:9
 msgid "Where your purchase orders stand: to receive, to bill, or done."
-msgstr ""
+msgstr "Status vaših naloga nabave: za primanje, za fakturiranje ili završenih."
 
 #. Message shown when a Dashboard Chart has no data
 #: erpnext/crm/dashboard_chart/opportunities_via_campaigns/opportunities_via_campaigns.json:10
 msgid "Which campaigns bring in your opportunities."
-msgstr ""
+msgstr "Koje kampanje vam donose prilike."
 
 #. Description of a DocType
 #: erpnext/stock/doctype/putaway_rule/putaway_rule.json:5
@@ -74736,12 +74736,12 @@ msgstr "Kome dugujete, koliko i kada dospijeva."
 #: erpnext/stock/page/valuation_rate_breakdown/valuation_rate_breakdown.js:1243
 #, python-brace-format
 msgid "Why {0} and not the average of {1}?"
-msgstr ""
+msgstr "Zašto {0}, a ne prosjek od {1}?"
 
 #: erpnext/stock/page/valuation_rate_breakdown/valuation_rate_breakdown.js:1257
 #, python-brace-format
 msgid "Why {0} and not the {1} on {2}?"
-msgstr ""
+msgstr "Zašto {0}, a ne {1} {2}?"
 
 #. Option for the 'Marital Status' (Select) field in DocType 'Employee'
 #: erpnext/setup/doctype/employee/employee.json:560
@@ -75678,12 +75678,12 @@ msgstr "Nemate dopuštenje za uvoz bankovnih transakcija"
 #: islands/src/bom_browser/BomView.vue:152
 #, python-brace-format
 msgid "You do not have permission to read BOM {0}"
-msgstr ""
+msgstr "Nemate dopuštenje za čitanje Sastavnice {0}"
 
 #: erpnext/accounts/doctype/sales_invoice/sales_invoice.py:2946
 #, python-brace-format
 msgid "You do not have permission to select Mode of Payment {0}"
-msgstr ""
+msgstr "Nemate dopuštenje za odabir načina plaćanja {0}"
 
 #: erpnext/controllers/accounts_controller.py:4835
 #, python-brace-format
@@ -75777,7 +75777,7 @@ msgstr "Morate odabrati Klijenta prije dodavanja Artikla."
 #: erpnext/controllers/accounts_controller.py:1855
 #, python-brace-format
 msgid "You need read permission on {0} and {1} to get advances."
-msgstr ""
+msgstr "Potrebno vam je dopuštenje za čitanje {0} i {1} kako biste dobili napredak."
 
 #: erpnext/accounts/doctype/pos_invoice/pos_invoice.py:290
 #, python-brace-format
@@ -75791,7 +75791,7 @@ msgstr "Morate otkazati Prodajnu Fakturu {0} da biste mogli otkazati ovaj dokume
 
 #: erpnext/stock/page/valuation_rate_breakdown/valuation_rate_breakdown.js:862
 msgid "You opened this entry from the Stock Ledger"
-msgstr ""
+msgstr "Otvorili ste ovaj unos iz Registra Zaliha"
 
 #: erpnext/controllers/accounts_controller.py:3910
 #, python-brace-format
@@ -75815,12 +75815,12 @@ msgstr "Vaše Ime (obavezno)"
 #. Message shown when a Dashboard Chart has no data
 #: erpnext/selling/dashboard_chart/item_wise_annual_sales/item_wise_annual_sales.json:9
 msgid "Your best-selling items over the year."
-msgstr ""
+msgstr "Vaši najprodavaniji artikli tijekom godine."
 
 #. Message shown when a Dashboard Chart has no data
 #: erpnext/accounts/dashboard_chart/budget_variance/budget_variance.json:8
 msgid "Your budgets against what you actually spent."
-msgstr ""
+msgstr "Vaši proračuni u odnosu na ono što ste stvarno potrošili."
 
 #. Description of a DocType
 #: erpnext/telephony/doctype/voice_call_settings/voice_call_settings.json:5
@@ -75830,7 +75830,7 @@ msgstr "Vaše postavke poziva, na primjer kada primate pozive."
 #. Message shown when a Dashboard Chart has no data
 #: erpnext/selling/dashboard_chart/top_customers/top_customers.json:9
 msgid "Your customers, ranked by what you deliver to them."
-msgstr ""
+msgstr "Vaši klijenti, rangirani po onome što im isporučujete."
 
 #: erpnext/templates/emails/appointment_confirmed.html:2
 #, python-brace-format
@@ -75844,17 +75844,17 @@ msgstr "Vaša e-pošta je verificirana i vaš termin je zakazan"
 #. Message shown when a Dashboard Chart has no data
 #: erpnext/accounts/dashboard_chart/profit_and_loss/profit_and_loss.json:8
 msgid "Your income and expenses over the year, and what's left as profit."
-msgstr ""
+msgstr "Vaši prihodi i rashodi tokom godine, i ono što ostane kao dobit."
 
 #. Message shown when a Dashboard Chart has no data
 #: erpnext/manufacturing/dashboard_chart/job_card_analysis/job_card_analysis.json:9
 msgid "Your job cards each month, by status."
-msgstr ""
+msgstr "Radne Kartice svakog mjeseca, po statusu."
 
 #. Message shown when a Dashboard Chart has no data
 #: erpnext/buying/dashboard_chart/material_request_analysis/material_request_analysis.json:10
 msgid "Your material requests by status, from pending to ordered."
-msgstr ""
+msgstr "Vaši materijalni zahtjevi po statusu, od onih na čekanju do onih naručenih."
 
 #: erpnext/patches/v11_0/add_default_dispatch_notification_template.py:22
 #: erpnext/setup/setup_wizard/operations/install_fixtures.py:345
@@ -75864,7 +75864,7 @@ msgstr "Vaš Nalog je spreman za dostavu!"
 #. Message shown when a Dashboard Chart has no data
 #: erpnext/buying/dashboard_chart/top_suppliers/top_suppliers.json:8
 msgid "Your suppliers, ranked by what they deliver to you."
-msgstr ""
+msgstr "Vaši dobavljači, rangirani prema onome što vam isporučuju."
 
 #: erpnext/templates/pages/help.html:52
 msgid "Your tickets"
@@ -75873,7 +75873,7 @@ msgstr "Vaše Karte"
 #. Message shown when a Dashboard Chart has no data
 #: erpnext/manufacturing/dashboard_chart/work_order_analysis/work_order_analysis.json:9
 msgid "Your work orders by status, from planned to completed."
-msgstr ""
+msgstr "Vaši radni nalozi po statusu, od planiranih do završenih."
 
 #. Label of the youtube_video_id (Data) field in DocType 'Video'
 #: erpnext/utilities/doctype/video/video.json:128
@@ -76320,7 +76320,7 @@ msgstr "Pješčanik"
 
 #: erpnext/stock/page/valuation_rate_breakdown/valuation_rate_breakdown.js:1538
 msgid "serial numbers"
-msgstr ""
+msgstr "serijski brojevi"
 
 #: erpnext/accounts/doctype/sales_invoice/sales_invoice.py:1876
 msgid "sold"
@@ -76459,7 +76459,7 @@ msgstr "{0} <b>{1}</b> je podnijeo Imovinu. Ukloni Artikal <b>{2}</b> iz tabele 
 #: erpnext/controllers/accounts_controller.py:3923
 #, python-brace-format
 msgid "{0} Account Not Allowed"
-msgstr ""
+msgstr "{0} Račun nije dopušten"
 
 #: erpnext/controllers/accounts_controller.py:2798
 #, python-brace-format
@@ -76555,7 +76555,7 @@ msgstr "{0} račun nije pronađen prilikom podnošenja Nabavnog Računa"
 #: erpnext/controllers/accounts_controller.py:1963
 #, python-brace-format
 msgid "{0} account {1} does not belong to company {2}"
-msgstr ""
+msgstr "{0} račun {1} ne pripada tvrtki {2}"
 
 #: erpnext/accounts/doctype/journal_entry/journal_entry.py:1115
 #, python-brace-format
@@ -76607,48 +76607,48 @@ msgstr "{0} su obavezni u Postavkama Kase"
 #: erpnext/stock/page/valuation_rate_breakdown/valuation_rate_breakdown.js:1021
 #, python-brace-format
 msgid "{0} at the current value per unit, {1}."
-msgstr ""
+msgstr "{0} po trenutnoj vrijednosti po jedinici, {1}."
 
 #: erpnext/stock/page/valuation_rate_breakdown/valuation_rate_breakdown.js:1018
 #, python-brace-format
 msgid "{0} at the standard cost, {1}."
-msgstr ""
+msgstr "{0} po standard cijeni, {1}."
 
 #: erpnext/stock/page/valuation_rate_breakdown/valuation_rate_breakdown.js:1038
 #, python-brace-format
 msgid "{0} at the value each serial number came in at, {1} in total."
-msgstr ""
+msgstr "{0} po vrijednosti koju je svaki serijski broj primljen, ukupno {1}."
 
 #: erpnext/stock/page/valuation_rate_breakdown/valuation_rate_breakdown.js:1078
 #, python-brace-format
 msgid "{0} at {1}"
-msgstr ""
+msgstr "{0} na {1}"
 
 #: erpnext/stock/page/valuation_rate_breakdown/valuation_rate_breakdown.js:1035
 #, python-brace-format
 msgid "{0} at {1} each, the value the serial number came in at."
-msgstr ""
+msgstr "{0} na {1} za svaki, vrijednost na kojoj je serijski broj primljen."
 
 #: erpnext/stock/page/valuation_rate_breakdown/valuation_rate_breakdown.js:978
 #, python-brace-format
 msgid "{0} at {1} each."
-msgstr ""
+msgstr "{0} na {1} svaki."
 
 #: erpnext/stock/page/valuation_rate_breakdown/valuation_rate_breakdown.js:1020
 #, python-brace-format
 msgid "{0} at {1}, the rate it came in at."
-msgstr ""
+msgstr "{0} na {1}, po cijeni po kojoj je stiglo."
 
 #: erpnext/stock/page/valuation_rate_breakdown/valuation_rate_breakdown.js:1214
 #: erpnext/stock/page/valuation_rate_breakdown/valuation_rate_breakdown.js:1520
 #, python-brace-format
 msgid "{0} average per unit"
-msgstr ""
+msgstr "{0} prosječno po jedinici"
 
 #: erpnext/stock/page/valuation_rate_breakdown/valuation_rate_breakdown.js:1503
 #, python-brace-format
 msgid "{0} batches that share one value"
-msgstr ""
+msgstr "{0} šarži koje dijele jednu vrijednost"
 
 #: islands/src/project_costing/components/BillingCard.vue:115
 #: islands/src/project_costing/components/BillingCard.vue:276
@@ -76724,7 +76724,7 @@ msgstr "{0} se ne može koristiti kao knjigovodstvena dimenzija jer nije samosta
 #: erpnext/accounts/doctype/dunning_letter_text/dunning_letter_text.py:84
 #, python-brace-format
 msgid "{0} cannot be used in Dunning Letter Text"
-msgstr ""
+msgstr "{0} se ne može koristiti za Tekst Pisma Opomene"
 
 #: erpnext/setup/doctype/terms_and_conditions/terms_and_conditions.py:115
 #, python-brace-format
@@ -76852,22 +76852,22 @@ msgstr "{0} uneseno dvaput {1} u PDV Artikla"
 #: erpnext/stock/page/valuation_rate_breakdown/valuation_rate_breakdown.js:1672
 #, python-brace-format
 msgid "{0} entries"
-msgstr ""
+msgstr "{0} unosa"
 
 #: erpnext/stock/page/valuation_rate_breakdown/valuation_rate_breakdown.js:1613
 #, python-brace-format
 msgid "{0} entries below were recalculated because of it."
-msgstr ""
+msgstr "{0} unosa u nastavku je zbog toga preračunato."
 
 #: erpnext/stock/page/valuation_rate_breakdown/valuation_rate_breakdown.js:204
 #, python-brace-format
 msgid "{0} entries have figures that don't add up"
-msgstr ""
+msgstr "{0} unosi imaju brojke koje se ne slažu"
 
 #: erpnext/stock/page/valuation_rate_breakdown/valuation_rate_breakdown.js:1625
 #, python-brace-format
 msgid "{0} entries were posted with an earlier date"
-msgstr ""
+msgstr "{0} unosa je knjiženo s ranijim datumom"
 
 #: erpnext/public/js/supplier_overview.js:208
 #, python-brace-format
@@ -76883,22 +76883,22 @@ msgstr "{0} za {1}"
 #: erpnext/stock/page/valuation_rate_breakdown/valuation_rate_breakdown.js:1030
 #, python-brace-format
 msgid "{0} for {1} in total."
-msgstr ""
+msgstr "{0} za {1} ukupno."
 
 #: erpnext/stock/page/valuation_rate_breakdown/valuation_rate_breakdown.js:1052
 #, python-brace-format
 msgid "{0} from batch {1} at {2} each, the batch's own value per unit."
-msgstr ""
+msgstr "{0} iz šarže {1} na {2} po komadu, vlastita vrijednost šarže po jedinici."
 
 #: erpnext/stock/page/valuation_rate_breakdown/valuation_rate_breakdown.js:1057
 #, python-brace-format
 msgid "{0} from batch {1} at {2} each, the value it shares with other batches."
-msgstr ""
+msgstr "{0} iz šarže {1} na {2} po komadu, vrijednost koju dijeli s drugim šaržama."
 
 #: erpnext/stock/page/valuation_rate_breakdown/valuation_rate_breakdown.js:1041
 #, python-brace-format
 msgid "{0} from {1} batches, each at its own value per unit: {2} in total."
-msgstr ""
+msgstr "{0} iz {1} šarži, svaka sa svojom vrijednošću po jedinici: {2} ukupno."
 
 #: islands/src/project_costing/kpis.js:73
 #, python-brace-format
@@ -76959,12 +76959,12 @@ msgstr "{0} u {1}"
 #: erpnext/stock/page/valuation_rate_breakdown/valuation_rate_breakdown.js:986
 #, python-brace-format
 msgid "{0} into batch {1} at {2} each."
-msgstr ""
+msgstr "{0} u šaržu {1} {2} po komadu."
 
 #: erpnext/stock/page/valuation_rate_breakdown/valuation_rate_breakdown.js:989
 #, python-brace-format
 msgid "{0} into {1} batches, worth {2}."
-msgstr ""
+msgstr "{0} u {1} šarže, u vrijednosti od {2}."
 
 #: erpnext/public/js/customer_overview.js:3
 #, python-brace-format
@@ -77068,7 +77068,7 @@ msgstr "{0} je obavezan. Možda zapis o razmjeni valuta nije izrađen za {1} do 
 #: erpnext/stock/doctype/item/item_series.py:86
 #, python-brace-format
 msgid "{0} is missing an opening {{ or a closing }}."
-msgstr ""
+msgstr "{0} nedostaje početno {{ or a closing }}."
 
 #: erpnext/public/js/customer_overview.js:122
 #, python-brace-format
@@ -77098,7 +77098,7 @@ msgstr "{0} nije bankovni račun tvrtke"
 #: erpnext/stock/doctype/item/item_series.py:109
 #, python-brace-format
 msgid "{0} is not a field of {1}, so it would be left blank."
-msgstr ""
+msgstr "{0} nije polje od {1}, tako da bi ostalo prazno."
 
 #: erpnext/stock/doctype/stock_entry/stock_entry.py:7476
 #, python-brace-format
@@ -77311,7 +77311,7 @@ msgstr "{0} minuta"
 #: erpnext/stock/page/valuation_rate_breakdown/valuation_rate_breakdown.js:1559
 #, python-brace-format
 msgid "{0} more did the same."
-msgstr ""
+msgstr "{0} više ih je učinilo isto."
 
 #: erpnext/setup/doctype/company/company.py:289
 #, python-brace-format
@@ -77388,7 +77388,7 @@ msgstr "{0} nije pronađeno za artikal {1}"
 #: erpnext/stock/page/valuation_rate_breakdown/valuation_rate_breakdown.js:181
 #, python-brace-format
 msgid "{0} notices"
-msgstr ""
+msgstr "{0} obavijesti"
 
 #: islands/src/project_overview/components/StatCards.vue:101
 #, python-brace-format
@@ -77501,7 +77501,7 @@ msgstr "{0} unose plaćanja ne može filtrirati {1}"
 #: erpnext/stock/page/valuation_rate_breakdown/valuation_rate_breakdown.js:1215
 #, python-brace-format
 msgid "{0} per unit"
-msgstr ""
+msgstr "{0} po jedinici"
 
 #: islands/src/bom_browser/BomView.vue:134
 #, python-brace-format
@@ -77542,7 +77542,7 @@ msgstr "{0} uklonjeno iz Sastavnice"
 #: erpnext/stock/page/valuation_rate_breakdown/valuation_rate_breakdown.js:1510
 #, python-brace-format
 msgid "{0} serial numbers"
-msgstr ""
+msgstr "{0} serijskih brojeva"
 
 #: islands/src/bom_browser/components/ExplodedTable.vue:97
 #, python-brace-format
@@ -77567,7 +77567,7 @@ msgstr "{0} još uvijek otvoreno"
 #: erpnext/stock/page/valuation_rate_breakdown/valuation_rate_breakdown.js:1615
 #, python-brace-format
 msgid "{0} still waiting, so their figures are not final yet."
-msgstr ""
+msgstr "{0} još uvijek čekaju, tako da njihove brojke još nisu konačne."
 
 #: islands/src/project_overview/components/StatCards.vue:73
 #, python-brace-format
@@ -77691,7 +77691,7 @@ msgstr "{0} bez proračuna"
 #: erpnext/stock/page/valuation_rate_breakdown/valuation_rate_breakdown.js:980
 #, python-brace-format
 msgid "{0} worth {1}."
-msgstr ""
+msgstr "{0} vrijedi {1}."
 
 #: erpnext/public/js/utils/serial_no_batch_selector.js:276
 #, python-brace-format
@@ -77721,12 +77721,12 @@ msgstr "{0} {1} izrađen"
 #: erpnext/stock/page/valuation_rate_breakdown/valuation_rate_breakdown.js:1699
 #, python-brace-format
 msgid "{0} {1} dated {2}, cancelled on {3}"
-msgstr ""
+msgstr "{0} {1} od {2}, otkazano {3}"
 
 #: erpnext/stock/page/valuation_rate_breakdown/valuation_rate_breakdown.js:1705
 #, python-brace-format
 msgid "{0} {1} dated {2}, entered on {3}"
-msgstr ""
+msgstr "{0} {1} od {2}, uneseno {3}"
 
 #: erpnext/stock/doctype/stock_entry/stock_entry.py:464
 #, python-brace-format
@@ -77741,7 +77741,7 @@ msgstr "{0} {1} ne pripada {2}"
 #: erpnext/stock/page/valuation_rate_breakdown/valuation_rate_breakdown.py:134
 #, python-brace-format
 msgid "{0} {1} does not belong to item {2}"
-msgstr ""
+msgstr "{0} {1} ne pripada artiklu {2}"
 
 #: erpnext/stock/doctype/stock_entry/stock_entry.py:485
 #, python-brace-format
@@ -77935,7 +77935,7 @@ msgstr "{0} {1} nije dopušteno ponovno knjiženje. Možete to omogućiti dodava
 #: erpnext/stock/page/valuation_rate_breakdown/valuation_rate_breakdown.js:1578
 #, python-brace-format
 msgid "{0} {1} on {2} sent out {3} at {4} each instead of {5}."
-msgstr ""
+msgstr "{0} {1} na {2} poslano {3} u {4} svaki umjesto {5}."
 
 #: erpnext/buying/utils.py:132
 #, python-brace-format
@@ -78024,7 +78024,7 @@ msgstr "{0} · oko {1} radnog vremena nije uračunato"
 #: erpnext/stock/page/valuation_rate_breakdown/valuation_rate_breakdown.js:1520
 #, python-brace-format
 msgid "{0} ÷ {1} = {2}"
-msgstr ""
+msgstr "{0} ÷ {1} = {2}"
 
 #: erpnext/projects/doctype/project/project_list.js:6
 #, python-brace-format
@@ -78075,22 +78075,22 @@ msgstr "{0}, završi operaciju {1} prije operacije {2}."
 #: erpnext/stock/page/valuation_rate_breakdown/valuation_rate_breakdown.js:777
 #, python-brace-format
 msgid "{0}, so {1} per unit, was {2}."
-msgstr ""
+msgstr "{0}, dakle {1} po jedinici, bilo je {2}."
 
 #: erpnext/stock/page/valuation_rate_breakdown/valuation_rate_breakdown.js:779
 #, python-brace-format
 msgid "{0}, so {1} per unit."
-msgstr ""
+msgstr "{0}, dakle {1} po jedinici."
 
 #: erpnext/stock/page/valuation_rate_breakdown/valuation_rate_breakdown.js:1224
 #, python-brace-format
 msgid "{0}, was {1}."
-msgstr ""
+msgstr "{0}, bilo je {1}."
 
 #: erpnext/stock/page/valuation_rate_breakdown/valuation_rate_breakdown.js:1027
 #, python-brace-format
 msgid "{0}, {1} in total."
-msgstr ""
+msgstr "{0}, {1} ukupno."
 
 #: erpnext/selling/report/sales_person_wise_transaction_summary/sales_person_wise_transaction_summary.py:65
 #, python-brace-format
@@ -78100,7 +78100,7 @@ msgstr "{0}, {1} ili {2} su jedine dopuštene opcije."
 #: erpnext/stock/page/valuation_rate_breakdown/valuation_rate_breakdown.js:1222
 #, python-brace-format
 msgid "{0}. The value per unit did not change."
-msgstr ""
+msgstr "{0}. Vrijednost po jedinici se nije promijenila."
 
 #: islands/src/project_costing/kpis.js:133
 #, python-brace-format
