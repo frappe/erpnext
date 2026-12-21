@@ -171,20 +171,35 @@ class ReportData:
 
 	def get_stock_entry_parties(self, names):
 		"""Work order, and the customer of the Subcontracting Inward Order, of each Stock Entry."""
-		if not names:
+		if not names or not frappe.has_permission("Stock Entry", "read"):
 			return {}
 
-		stock_entry = frappe.qb.DocType("Stock Entry")
-		inward_order = frappe.qb.DocType("Subcontracting Inward Order")
-		rows = (
-			frappe.qb.from_(stock_entry)
-			.left_join(inward_order)
-			.on(inward_order.name == stock_entry.subcontracting_inward_order)
-			.select(stock_entry.name, stock_entry.work_order, inward_order.customer)
-			.where(stock_entry.name.isin(list(names)))
-		).run(as_dict=True)
+		stock_entries = frappe.get_list(
+			"Stock Entry",
+			filters={"name": ("in", list(names))},
+			fields=["name", "work_order", "subcontracting_inward_order"],
+		)
+		inward_orders = {
+			d.subcontracting_inward_order for d in stock_entries if d.subcontracting_inward_order
+		}
+		customers = {}
+		if inward_orders and frappe.has_permission("Subcontracting Inward Order", "read"):
+			customers = dict(
+				frappe.get_list(
+					"Subcontracting Inward Order",
+					filters={"name": ("in", list(inward_orders))},
+					fields=["name", "customer"],
+					as_list=True,
+				)
+			)
 
-		return {("Stock Entry", row.pop("name")): row for row in rows}
+		return {
+			("Stock Entry", d.name): {
+				"work_order": d.work_order,
+				"customer": customers.get(d.subcontracting_inward_order),
+			}
+			for d in stock_entries
+		}
 
 	def collect_references(self, sabb_data_details, names):
 		for sabb in sabb_data_details.values():
