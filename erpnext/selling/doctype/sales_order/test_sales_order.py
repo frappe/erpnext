@@ -1950,6 +1950,15 @@ class TestSalesOrder(ERPNextTestSuite):
 		po = make_purchase_order(so.name, [{"name": so.items[0].name, "supplier": "_Test Supplier"}])[0]
 		self.assertEqual([(row.item_code, row.qty) for row in po.items], [(component, 6)])
 
+	def test_item_made_bundle_after_order_keeps_order_date(self):
+		component = make_item(properties={"is_stock_item": 1}).name
+		item = make_item(properties={"is_stock_item": 0}).name
+		so = make_sales_order(item_code=item, qty=3, warehouse="_Test Warehouse - _TC")
+		make_product_bundle(item, [component], qty=2)
+
+		po = make_purchase_order(so.name, [{"name": so.items[0].name, "supplier": "_Test Supplier"}])[0]
+		self.assertEqual(getdate(po.items[0].schedule_date), getdate(so.items[0].delivery_date))
+
 	def test_bin_details_of_packed_item(self):
 		# test Update Items with product bundle
 		if not frappe.db.exists("Item", "_Test Product Bundle Item New"):
