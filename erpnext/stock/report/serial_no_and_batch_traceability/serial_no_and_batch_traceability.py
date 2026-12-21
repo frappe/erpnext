@@ -1542,7 +1542,7 @@ def count_values(rows):
 
 def get_mapped_disassembled_goods(sabb_data, goods, parts, value_parts):
 	"""Finished goods a part was mapped to: each gets the qty of its share of the part, by the qty of the
-	parts of the item mapped to it."""
+	parts of the item that came out of it, mapped to it or not."""
 	value_entries = {part.entry for part in value_parts}
 	value_qty, item_qty = defaultdict(float), defaultdict(float)
 	for part in parts:
@@ -1552,10 +1552,13 @@ def get_mapped_disassembled_goods(sabb_data, goods, parts, value_parts):
 			value_qty[fg_value] += abs(flt(part.qty))
 
 	total_qty = sum(value_qty.values())
+	part_qty = sum(abs(flt(part.qty)) for part in parts)
+	fg_qty = sum(abs(flt(good.quantity)) for good in goods)
 	goods = [good for good in goods if (good.serial_no or good.batch_no) in value_qty]
 	for good in goods:
 		fg_value = good.serial_no or good.batch_no
-		good.fg_completed_qty = item_qty[fg_value]
+		# its share of every part of the item, unless more were mapped to it
+		good.fg_completed_qty = max(item_qty[fg_value], part_qty * abs(flt(good.quantity)) / fg_qty)
 		good.qty = get_material_qty(good, flt(sabb_data.qty) * value_qty[fg_value] / total_qty)
 		good.is_estimated = sabb_data.get("is_estimated")
 
