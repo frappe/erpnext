@@ -934,10 +934,10 @@ class ReportData:
 					self.add_finished_goods(row, sabb_data, goods)
 				elif ste.purpose in ("Manufacture", "Repack"):
 					self.process_manufacture_or_repack_entry(row, sabb_data, ste)
-				elif ste.purpose == "Disassemble":
+				elif ste.purpose == "Disassemble" and self.is_taken_apart(row):
 					self.add_goods(row, sabb_data, self.get_disassembled_parts(row.reference_name))
 				elif ste.purpose not in TRANSFER_PURPOSES or row.voucher_detail_no in untargeted_rows:
-					# issued, sent to a customer or moved to no warehouse
+					# issued, sent to a customer, a secondary item given up by a Disassemble or moved to no warehouse
 					self.add_direct_outward_entry(row, sabb_data)
 		finally:
 			self.forward_trace_path.discard(path_key)
@@ -1191,6 +1191,15 @@ class ReportData:
 
 		for good in goods:
 			self.receipt_goods[good.main_row or good.name].append(good)
+
+	def is_taken_apart(self, row):
+		"""Whether the outward row is a finished good its Disassemble entry took apart."""
+		return bool(
+			frappe.db.exists(
+				"Stock Entry Detail",
+				{"parent": row.reference_name, "item_code": row.item_code, "is_finished_item": 1},
+			)
+		)
 
 	def get_disassembled_parts(self, stock_entry):
 		"""Serial / batch tracked parts a Disassemble entry gave back."""
