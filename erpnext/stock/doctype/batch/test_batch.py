@@ -635,6 +635,17 @@ class TestBatch(ERPNextTestSuite):
 			)
 		)
 		self.assertEqual({row.batch_no: row.qty for row in auto_picked}, {batches[0]: 1, batches[1]: 5})
+		# stock levels are not capped by the later entries
+		self.assertEqual(
+			get_batch_qty(
+				batches[0],
+				"_Test Warehouse - _TC",
+				posting_date=posting_date,
+				posting_time=nowtime(),
+				for_stock_levels=True,
+			),
+			5,
+		)
 
 		delivery_note = create_delivery_note(item_code=item, qty=2, posting_date=posting_date)
 		picked = get_batch_nos(delivery_note.items[0].serial_and_batch_bundle)
