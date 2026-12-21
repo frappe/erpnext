@@ -209,6 +209,39 @@ class TestPaymentPeriodBasedOnInvoiceDate(ERPNextTestSuite):
 		invoice_col = next(c for c in columns if c["fieldname"] == "invoice")
 		self.assertEqual(invoice_col["options"], "Sales Invoice")
 
+	def test_report_runs_with_a_translated_payment_type_label(self):
+		# The saved filter value is `Incoming`; a background job resolves the site
+		# language, where the label is translated (`Entrant`).
+		invoice = create_sales_invoice(customer="_Test Customer", rate=1000, posting_date="2026-06-01")
+		payment = self.pay_invoice(invoice, "2026-06-20")
+
+		lang = frappe.local.lang
+		frappe.local.lang = "fr"
+		try:
+			columns, data = self.run_report()
+		finally:
+			frappe.local.lang = lang
+
+		row = self.find_payment_row(data, payment.name)
+		self.assertIsNotNone(row, "Payment row not found in report output")
+		self.assertEqual(len(row), len(columns))
+		self.assertEqual(row["invoice"], invoice.name)
+		self.assertEqual(row["invoice_posting_date"], getdate("2026-06-01"))
+		self.assertEqual(row["due_date"], invoice.due_date)
+		self.assertEqual(row["delay_in_payment"], 19)
+
+	def test_payment_row_keeps_the_delay_cell_without_a_due_date(self):
+		invoice = create_sales_invoice(customer="_Test Customer", rate=1000, posting_date="2026-06-01")
+		payment = self.pay_invoice(invoice, "2026-06-20")
+		frappe.db.set_value("Sales Invoice", invoice.name, "due_date", None)
+
+		columns, data = self.run_report()
+
+		row = self.find_payment_row(data, payment.name)
+		self.assertIsNotNone(row, "Payment row not found in report output")
+		self.assertEqual(len(row), len(columns))
+		self.assertIsNone(row["delay_in_payment"])
+
 	def test_invalid_payment_type_party_type_combo_throws(self):
 		# Incoming + Supplier is invalid.
 		self.assertRaises(

@@ -21,6 +21,9 @@ def execute(filters=None):
 	if not filters:
 		filters = {}
 
+	filters = frappe._dict(filters)
+	filters.payment_type = get_payment_type(filters)
+
 	validate_filters(filters)
 
 	columns = get_columns(filters)
@@ -46,6 +49,10 @@ def execute(filters=None):
 			report.age_as_on = getdate(d.posting_date)
 			report.get_ageing_data(invoice.posting_date, d)
 
+		delay_in_payment = None
+		if invoice.due_date:
+			delay_in_payment = (getdate(d.posting_date) - getdate(invoice.due_date)).days or 0
+
 		row = [
 			d.voucher_type,
 			d.voucher_no,
@@ -62,19 +69,30 @@ def execute(filters=None):
 			d.range2,
 			d.range3,
 			d.range4,
+			delay_in_payment,
 		]
-
-		if invoice.due_date:
-			row.append((getdate(d.posting_date) - getdate(invoice.due_date)).days or 0)
 
 		data.append(row)
 
 	return columns, data
 
 
+def get_payment_type(filters) -> str:
+	"""Return the canonical payment type the filters are based on: `Incoming` or `Outgoing`.
+
+	The select options used to be translated, so a saved filter can still carry the
+	translated label instead of the value.
+	"""
+	payment_type = filters.get("payment_type")
+	if payment_type in ("Outgoing", _("Outgoing")):
+		return "Outgoing"
+
+	return "Incoming"
+
+
 def validate_filters(filters):
-	if (filters.get("payment_type") == _("Incoming") and filters.get("party_type") == "Supplier") or (
-		filters.get("payment_type") == _("Outgoing") and filters.get("party_type") == "Customer"
+	if (filters.get("payment_type") == "Incoming" and filters.get("party_type") == "Supplier") or (
+		filters.get("payment_type") == "Outgoing" and filters.get("party_type") == "Customer"
 	):
 		frappe.throw(
 			_("{0} payment entries can not be filtered by {1}").format(
@@ -119,7 +137,7 @@ def get_columns(filters):
 			"label": _("Invoice"),
 			"fieldtype": "Link",
 			"options": "Purchase Invoice"
-			if filters.get("payment_type") == _("Outgoing")
+			if filters.get("payment_type") == "Outgoing"
 			else "Sales Invoice",
 			"width": 160,
 		},
@@ -152,7 +170,7 @@ def get_conditions(filters):
 
 	conditions.append(ple.delinked.eq(0))
 	conditions.append(ple.voucher_type.isin(["Payment Entry", "Journal Entry"]))
-	if filters.payment_type == _("Outgoing"):
+	if filters.payment_type == "Outgoing":
 		party_type = "Supplier"
 		conditions.append(ple.against_voucher_type.eq("Purchase Invoice"))
 	else:
@@ -209,7 +227,7 @@ def get_entries(filters):
 
 def get_paid_invoice_entries(filters) -> list[dict]:
 	"""Payments recorded on the invoice itself: POS sales invoices and paid purchase invoices."""
-	if filters.payment_type == _("Outgoing"):
+	if filters.payment_type == "Outgoing":
 		doctype, party_type = "Purchase Invoice", "Supplier"
 		invoice = qb.DocType(doctype)
 		party, paid_amount = invoice.supplier, invoice.base_paid_amount
@@ -259,7 +277,7 @@ def get_invoice_posting_date_map(filters):
 	invoice_details = {}
 	dt = (
 		qb.DocType("Sales Invoice")
-		if filters.get("payment_type") == _("Incoming")
+		if filters.get("payment_type") == "Incoming"
 		else qb.DocType("Purchase Invoice")
 	)
 	res = (
