@@ -1197,6 +1197,7 @@ class SellingController(StockController):
 		so_details = {item.so_detail for item in items if item.get(so_field) and item.so_detail}
 		if self._action == "submit":
 			open_reservations = get_open_reservations(so_details)
+			precision = frappe.get_precision("Stock Reservation Entry", "delivered_qty")
 			for item in items:
 				# Skip if `Sales Order` or `Sales Order Item` reference is not set.
 				if not item.get(so_field) or not item.so_detail:
@@ -1212,7 +1213,8 @@ class SellingController(StockController):
 				# shared by the row's reservations, so none counts a serial / batch qty twice
 				delivered_serial_nos, delivered_batch_qty = get_delivered_serial_batch_for_reservation(item)
 				for sre in sre_list:
-					if qty_to_deliver <= 0:
+					# a remainder that rounds to zero is the row's rounding, not stock to deliver
+					if flt(qty_to_deliver, precision) <= 0:
 						break
 
 					sre_doc = frappe.get_doc("Stock Reservation Entry", sre)
@@ -1614,8 +1616,13 @@ def give_back_serial_batch(
 
 def give_back_qty(sre_docs, qty: float) -> float:
 	"""Give back up to `qty` from these Qty reservations, oldest first, and return the qty left."""
+	precision = frappe.get_precision("Stock Reservation Entry", "delivered_qty")
 	for sre_doc in sre_docs:
-		undelivered_qty = min(sre_doc.delivered_qty, max(qty, 0))
+		# as on delivery, a remainder that rounds to zero is not given back
+		if flt(qty, precision) <= 0:
+			break
+
+		undelivered_qty = min(sre_doc.delivered_qty, qty)
 		sre_doc.delivered_qty -= undelivered_qty
 		qty -= undelivered_qty
 	return qty
