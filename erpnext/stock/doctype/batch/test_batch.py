@@ -6,7 +6,7 @@ from unittest.mock import patch
 
 import frappe
 from frappe.exceptions import ValidationError
-from frappe.utils import cint, flt
+from frappe.utils import cint, flt, nowtime
 from frappe.utils.data import add_to_date, getdate
 
 from erpnext.accounts.doctype.purchase_invoice.test_purchase_invoice import make_purchase_invoice
@@ -600,6 +600,7 @@ class TestBatch(ERPNextTestSuite):
 	def test_backdated_delivery_takes_only_what_is_left_in_a_batch_after_its_posting_date(self):
 		from erpnext.stock.doctype.delivery_note.test_delivery_note import create_delivery_note
 		from erpnext.stock.serial_batch_bundle import get_batch_nos
+		from erpnext.stock.serial_batch_bundle.availability.batches import get_auto_batch_nos
 
 		item = make_item(
 			properties={"has_batch_no": 1, "create_new_batch": 1, "batch_number_series": "BLEFT-.#####"}
@@ -624,9 +625,18 @@ class TestBatch(ERPNextTestSuite):
 			purpose="Material Issue",
 			posting_date=add_to_date(getdate(), days=-3),
 		)
-		delivery_note = create_delivery_note(
-			item_code=item, qty=2, posting_date=add_to_date(getdate(), days=-5)
+		posting_date = add_to_date(getdate(), days=-5)
+		auto_picked = get_auto_batch_nos(
+			frappe._dict(
+				item_code=item,
+				warehouse="_Test Warehouse - _TC",
+				posting_date=posting_date,
+				posting_time=nowtime(),
+			)
 		)
+		self.assertEqual({row.batch_no: row.qty for row in auto_picked}, {batches[0]: 1, batches[1]: 5})
+
+		delivery_note = create_delivery_note(item_code=item, qty=2, posting_date=posting_date)
 		picked = get_batch_nos(delivery_note.items[0].serial_and_batch_bundle)
 		self.assertEqual(
 			{batch_no: abs(row.qty) for batch_no, row in picked.items()}, {batches[0]: 1, batches[1]: 1}
