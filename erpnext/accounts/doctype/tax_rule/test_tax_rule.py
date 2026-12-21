@@ -97,14 +97,28 @@ class TestTaxRule(ERPNextTestSuite):
 				}
 			).insert()
 
-		make_tax_rule(
-			supplier_group="All Supplier Groups",
+		other_group = frappe.new_doc("Supplier Group")
+		other_group.supplier_group_name = "_Test Tax Rule Supplier Group"
+		other_group.parent_supplier_group = "All Supplier Groups"
+		other_group.insert()
+
+		tax_rule = make_tax_rule(
+			supplier_group=other_group.name,
 			tax_type="Purchase",
 			purchase_tax_template=purchase_template,
 			priority=1,
 			use_for_shopping_cart=0,
 			from_date="2015-01-01",
 			save=1,
+		)
+
+		# no group sent, as from a Purchase Receipt: "_Test Supplier" is in "_Test Supplier Group"
+		self.assertIsNone(set_taxes("_Test Supplier", "Supplier", "2015-01-01", "_Test Company"))
+
+		tax_rule.supplier_group = "All Supplier Groups"
+		tax_rule.save()
+		self.assertEqual(
+			set_taxes("_Test Supplier", "Supplier", "2015-01-01", "_Test Company"), purchase_template
 		)
 
 		# "_Test Supplier Group" has "All Supplier Groups" as its parent — should match hierarchically
