@@ -1581,7 +1581,7 @@ def give_back_serial_batch(
 
 	The part of an entry that other deliveries still hold (`held_*`) is kept.
 	"""
-	from erpnext.stock.doctype.stock_reservation_entry.stock_reservation_entry import get_qty_to_undeliver
+	from erpnext.stock.doctype.stock_reservation_entry.stock_reservation_entry import get_qty_up_to_rounding
 
 	precision = frappe.get_precision("Serial and Batch Entry", "qty")
 	given_qty = 0
@@ -1595,7 +1595,7 @@ def give_back_serial_batch(
 		else:
 			# an entry with nothing to give back keeps its delivered qty as stored
 			qty_to_give = min(free_qty, batch_qty.get(entry.batch_no, 0), qty_left)
-			undelivered_qty = get_qty_to_undeliver(entry.delivered_qty, qty_to_give) if qty_to_give > 0 else 0
+			undelivered_qty = get_qty_up_to_rounding(qty_to_give, free_qty) if qty_to_give > 0 else 0
 			if undelivered_qty > 0:
 				batch_qty[entry.batch_no] -= undelivered_qty
 

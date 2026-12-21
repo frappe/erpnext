@@ -1363,27 +1363,23 @@ def get_ssb_bundle_for_voucher(sre_list) -> object:
 
 
 def round_to_ledger_qty(sb_entries: list[dict]) -> None:
-	"""Round the reserved total as the stock ledger posts it, on the last entry.
+	"""Round each entry as the stock ledger posts it, keeping the rounded total.
 
-	The other entries keep their reserved qty, so each reservation still matches what it delivers.
+	Each entry is the step between rounded running totals, so it stays within one unit of its reserved qty.
 	"""
-	qty_before_last = sum(flt(entry.qty) for entry in sb_entries[:-1])
-	total = flt(
-		qty_before_last + flt(sb_entries[-1].qty), frappe.get_precision("Serial and Batch Entry", "qty")
-	)
-	sb_entries[-1].qty = total - qty_before_last
+	precision = frappe.get_precision("Serial and Batch Entry", "qty")
+	running_qty = rounded_before = 0
+	for entry in sb_entries:
+		running_qty += flt(entry.qty)
+		rounded_qty = flt(running_qty, precision)
+		entry.qty = flt(rounded_qty - rounded_before, precision)
+		rounded_before = rounded_qty
 
 
 def get_qty_up_to_rounding(qty: float, full_qty: float) -> float:
-	"""``full_qty`` when ``qty`` falls short of it only by rounding."""
+	"""``full_qty`` when ``qty`` falls short of it by less than one unit of its precision."""
 	precision = frappe.get_precision("Serial and Batch Entry", "qty")
-	return full_qty if flt(full_qty - qty, precision) == 0 else qty
-
-
-def get_qty_to_undeliver(delivered_qty: float, qty: float) -> float:
-	"""Undeliver ``qty`` and leave the delivered qty as the stock ledger posts it, with no rounding residue."""
-	precision = frappe.get_precision("Serial and Batch Entry", "qty")
-	return delivered_qty - flt(delivered_qty - min(delivered_qty, qty), precision)
+	return full_qty if full_qty - qty < 10**-precision else qty
 
 
 def get_whole_sales_unit_qty(item, stock_qty: float, max_qty: float | None = None) -> float:
