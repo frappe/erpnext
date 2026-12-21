@@ -60,9 +60,15 @@ erpnext.stock.map_raw_materials_to_finished_goods = async (frm) => {
 		fields: [
 			{
 				fieldtype: "HTML",
-				options: `<p class="text-muted">${__(
-					"Pick the finished good serial / batch each raw material went into. The Serial No and Batch Traceability report uses this mapping."
-				)}</p>`,
+				options: `<p class="text-muted">${
+					frm.doc.purpose === "Disassemble"
+						? __(
+								"Pick the finished good serial / batch each part came out of. The Serial No and Batch Traceability report uses this mapping."
+						  )
+						: __(
+								"Pick the finished good serial / batch each raw material went into. The Serial No and Batch Traceability report uses this mapping."
+						  )
+				}</p>`,
 			},
 			{
 				fieldtype: "Table",
