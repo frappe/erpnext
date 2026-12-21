@@ -347,6 +347,8 @@ def _make_job_card_with_raw_materials(rm_code, fg_code, rm_props, receipt_qtys, 
 		source_warehouse="Stores - _TC",
 		wip_warehouse="_Test Warehouse - _TC",
 		fg_warehouse="_Test Warehouse 1 - _TC",
+		# schedule job cards tomorrow so they never overlap the time logs posted today
+		planned_start_date=frappe.utils.add_days(frappe.utils.now_datetime(), 1),
 	)
 
 	return frappe.get_doc(
