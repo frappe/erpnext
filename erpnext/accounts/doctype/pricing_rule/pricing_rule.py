@@ -453,7 +453,90 @@ def apply_pricing_rule(args: str | dict, doc: str | dict | Document | None = Non
 		data = get_pricing_rule_for_item(args_copy, doc=doc)
 		out.append(data)
 
-	return out
+	return out + get_mixed_rule_updates(args, item_list, out, doc)
+
+
+def get_mixed_rule_updates(args, items, priced, doc):
+	"""Reprice sibling rows with their own rules when a mixed rule covers them."""
+	from erpnext.accounts.doctype.pricing_rule.utils import get_applied_pricing_rules, get_pricing_rule_items
+	from erpnext.stock.get_item_details import get_rate_locked_source_row
+
+	doc = frappe.parse_json(doc)
+	rows = doc.get("items") if doc else None
+	if args.get("ignore_pricing_rule") or not rows or len(rows) <= len(items):
+		return []
+
+	priced_names = {item.get("child_docname") or item.get("name") for item in items}
+	edited_rows = [row for row in rows if not row.get("is_free_item") and row.get("name") in priced_names]
+	if not edited_rows:
+		return []
+
+	known_rules = set()
+	for item, details in zip(items, priced, strict=True):
+		if not item.get("is_free_item"):
+			previous_rules = item.get("previous_pricing_rules", item.get("pricing_rules"))
+			known_rules.update(get_applied_pricing_rules(previous_rules))
+			known_rules.update(get_applied_pricing_rules(details.get("pricing_rules")))
+	active_rules = frappe.get_all(
+		"Pricing Rule",
+		filters={"disable": 0, "mixed_conditions": 1, args.transaction_type: 1},
+		or_filters=[["company", "is", "not set"], ["company", "=", args.get("company") or ""]],
+		pluck="name",
+	)
+	if not active_rules and not known_rules:
+		return []
+
+	coverage = []
+	for rule in frappe.get_docs(
+		"Pricing Rule", filters={"name": ("in", known_rules.union(active_rules)), "mixed_conditions": 1}
+	):
+		if rule.apply_rule_on_other or rule.apply_on not in apply_on_dict:
+			continue
+		field = frappe.scrub(rule.apply_on)
+		values = get_pricing_rule_items(rule)
+		# A row can contribute to the mixed total even when a different rule wins on that row.
+		if rule.name in known_rules or any(row.get(field) in values for row in edited_rows):
+			coverage.append((field, values))
+	if not coverage:
+		return []
+
+	updates = []
+	for row in rows:
+		if not row.get("item_code") or row.get("is_free_item") or row.get("name") in priced_names:
+			continue
+		if not any(row.get(field) in values for field, values in coverage):
+			continue
+		row_args = frappe._dict(args)
+		for field in (
+			"doctype",
+			"name",
+			"parenttype",
+			"parent",
+			"item_code",
+			"item_group",
+			"brand",
+			"qty",
+			"stock_qty",
+			"uom",
+			"stock_uom",
+			"price_list_rate",
+			"discount_percentage",
+			"discount_amount",
+			"pricing_rules",
+			"warehouse",
+			"serial_no",
+			"batch_no",
+		):
+			row_args[field] = row.get(field)
+		row_args.update(child_docname=row.get("name"), conversion_factor=row.get("conversion_factor") or 1)
+		if get_rate_locked_source_row(row_args, doc):
+			continue
+		details = get_pricing_rule_for_item(row_args, doc=doc)
+		if details and get_applied_pricing_rules(details.pricing_rules) != get_applied_pricing_rules(
+			row_args.pricing_rules
+		):
+			updates.append(details)
+	return updates
 
 
 def update_pricing_rule_uom(pricing_rule, args):
@@ -592,22 +675,14 @@ def get_pricing_rule_for_item(args, doc=None, for_validate=False):
 
 			rules.append(get_pricing_rule_details(args, pricing_rule))
 
-			if pricing_rule.mixed_conditions or pricing_rule.apply_rule_on_other:
-				item_details.update(
-					{
-						"price_or_product_discount": pricing_rule.price_or_product_discount,
-						"apply_rule_on": (
-							frappe.scrub(pricing_rule.apply_rule_on_other)
-							if pricing_rule.apply_rule_on_other
-							else frappe.scrub(pricing_rule.get("apply_on"))
-						),
-					}
-				)
-
+			if pricing_rule.apply_rule_on_other:
+				item_details.apply_rule_on = frappe.scrub(pricing_rule.apply_rule_on_other)
 				if pricing_rule.apply_rule_on_other_items:
 					item_details["apply_rule_on_other_items"] = json.dumps(
 						pricing_rule.apply_rule_on_other_items
 					)
+			elif pricing_rule.mixed_conditions:
+				item_details.has_mixed_pricing_rule = True
 
 			if not pricing_rule.validate_applied_rule:
 				has_rule_to_apply = True
@@ -889,13 +964,9 @@ def reset_pricing_rule_details(pricing_rules, item_details, item_code=None, rate
 				item_code if pricing_rule.get("same_item") else pricing_rule.get("free_item")
 			)
 
-		if pricing_rule.get("mixed_conditions") or pricing_rule.get("apply_rule_on_other"):
+		if pricing_rule.apply_rule_on_other:
 			items = get_pricing_rule_items(pricing_rule, other_items=True)
-			item_details.apply_on = (
-				frappe.scrub(pricing_rule.apply_rule_on_other)
-				if pricing_rule.apply_rule_on_other
-				else frappe.scrub(pricing_rule.get("apply_on"))
-			)
+			item_details.apply_on = frappe.scrub(pricing_rule.apply_rule_on_other)
 			item_details.applied_on_items = ",".join(items)
 
 	item_details.pricing_rules = ""

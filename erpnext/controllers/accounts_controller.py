@@ -1122,15 +1122,7 @@ class AccountsController(TransactionBase):
 			if removed_pricing_rules:
 				# Keep free items when the same rule still applies to another row.
 				removed_pricing_rules.difference_update(row.pricing_rule for row in self.pricing_rules)
-				for item in self.items[:]:
-					if (
-						item.get("is_free_item")
-						and item.get("pricing_rules") in removed_pricing_rules
-						and not frappe.get_cached_value(
-							"Pricing Rule", item.pricing_rules, "dont_enforce_free_item_qty"
-						)
-					):
-						self.remove(item)
+				self.remove_free_items_for_rules(removed_pricing_rules)
 
 			if self.doctype == "Purchase Invoice":
 				self.set_expense_account(for_validate)

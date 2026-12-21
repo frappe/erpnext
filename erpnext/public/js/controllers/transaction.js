@@ -815,6 +815,7 @@ erpnext.TransactionController = class TransactionController extends erpnext.taxe
 
 	process_item_selection(doc, cdt, cdn) {
 		var item = frappe.get_doc(cdt, cdn);
+		const previous_pricing_rules = item.pricing_rules || "";
 		let update_stock = ["Sales Invoice", "Purchase Invoice"].includes(doc.doctype) ? doc.update_stock : 0;
 		var me = this;
 
@@ -931,6 +932,11 @@ erpnext.TransactionController = class TransactionController extends erpnext.taxe
 									if (item.apply_rule_on_other_items) {
 										let key = item.name;
 										me.apply_rule_on_other_items({ key: item });
+									}
+								},
+								() => {
+									if (item.has_mixed_pricing_rule || previous_pricing_rules) {
+										return me.apply_pricing_rule(item, true, previous_pricing_rules);
 									}
 								},
 							]);
@@ -1903,11 +1909,11 @@ erpnext.TransactionController = class TransactionController extends erpnext.taxe
 	qty(doc, cdt, cdn) {
 		let item = frappe.get_doc(cdt, cdn);
 		if (!this.is_a_mapped_document(item)) {
-			// item.pricing_rules = ''
+			const previous_pricing_rules = item.pricing_rules;
 			frappe.run_serially([
 				() => this.remove_pricing_rule_for_item(item),
 				() => this.conversion_factor(doc, cdt, cdn, true),
-				() => this.apply_price_list(item, true), //reapply price list before applying pricing rule
+				() => this.apply_price_list(item, true, previous_pricing_rules),
 				() => this.calculate_stock_uom_rate(doc, cdt, cdn),
 				() => this.apply_pricing_rule(item, true),
 				// the outgoing rate of an internal delivery depends on the qty
@@ -2376,13 +2382,13 @@ erpnext.TransactionController = class TransactionController extends erpnext.taxe
 		}
 	}
 
-	apply_pricing_rule(item, calculate_taxes_and_totals) {
+	apply_pricing_rule(item, calculate_taxes_and_totals, previous_pricing_rules) {
 		if (this.frm.doc.doctype === "Request for Quotation") {
 			return;
 		}
 
 		var me = this;
-		var args = this._get_args(item);
+		var args = this._get_args(item, previous_pricing_rules);
 		if (!(args.items && args.items.length)) {
 			if (calculate_taxes_and_totals) me.calculate_taxes_and_totals();
 			return;
@@ -2410,10 +2416,10 @@ erpnext.TransactionController = class TransactionController extends erpnext.taxe
 		});
 	}
 
-	_get_args(item) {
+	_get_args(item, previous_pricing_rules) {
 		var me = this;
 		return {
-			items: this._get_item_list(item),
+			items: this._get_item_list(item, previous_pricing_rules),
 			customer: me.frm.doc.customer || me.frm.doc.party_name,
 			quotation_to: me.frm.doc.quotation_to,
 			customer_group: me.frm.doc.customer_group,
@@ -2445,7 +2451,7 @@ erpnext.TransactionController = class TransactionController extends erpnext.taxe
 		};
 	}
 
-	_get_item_list(item) {
+	_get_item_list(item, previous_pricing_rules) {
 		var item_list = [];
 		var append_item = function (d) {
 			if (d.item_code) {
@@ -2463,6 +2469,7 @@ erpnext.TransactionController = class TransactionController extends erpnext.taxe
 					parenttype: d.parenttype,
 					parent: d.parent,
 					pricing_rules: d.pricing_rules,
+					previous_pricing_rules,
 					is_free_item: d.is_free_item,
 					warehouse: d.warehouse,
 					serial_no: d.serial_no,
@@ -2487,6 +2494,7 @@ erpnext.TransactionController = class TransactionController extends erpnext.taxe
 
 	_set_values_for_item_list(children) {
 		const items_rule_dict = {};
+		const removed_free_items = [];
 
 		for (const child of children) {
 			const existing_pricing_rule = frappe.model.get_value(child.doctype, child.name, "pricing_rules");
@@ -2536,6 +2544,9 @@ erpnext.TransactionController = class TransactionController extends erpnext.taxe
 			if (child.free_item_data && child.free_item_data.length > 0) {
 				this.apply_product_discount(child);
 			}
+			if (child.remove_free_item && existing_pricing_rule) {
+				removed_free_items.push([child, existing_pricing_rule]);
+			}
 
 			if (child.apply_rule_on_other_items && JSON.parse(child.apply_rule_on_other_items).length) {
 				items_rule_dict[child.name] = child;
@@ -2543,6 +2554,9 @@ erpnext.TransactionController = class TransactionController extends erpnext.taxe
 		}
 
 		this.apply_rule_on_other_items(items_rule_dict);
+		for (const [child, previous_rules] of removed_free_items) {
+			this.remove_pricing_rule(child, previous_rules);
+		}
 		this.calculate_taxes_and_totals();
 	}
 
@@ -2618,7 +2632,7 @@ erpnext.TransactionController = class TransactionController extends erpnext.taxe
 		refresh_field("items");
 	}
 
-	apply_price_list(item, reset_plc_conversion) {
+	apply_price_list(item, reset_plc_conversion, previous_pricing_rules) {
 		// We need to reset plc_conversion_rate sometimes because the call to
 		// `erpnext.stock.get_item_details.apply_price_list` is sensitive to its value
 
@@ -2631,7 +2645,7 @@ erpnext.TransactionController = class TransactionController extends erpnext.taxe
 		}
 
 		let me = this;
-		let args = this._get_args(item);
+		let args = this._get_args(item, previous_pricing_rules);
 		if (!((args.items && args.items.length) || args.price_list)) {
 			return;
 		}
@@ -2705,11 +2719,18 @@ erpnext.TransactionController = class TransactionController extends erpnext.taxe
 			let items = [];
 
 			me.frm.doc.items.forEach((d) => {
-				// if same item was added as free item through a different pricing rule, keep it
+				// Keep a gift while its rule still applies to another paid row.
 				if (
 					d.item_code != item.remove_free_item ||
 					!d.is_free_item ||
-					!removed_pricing_rule?.includes(d.pricing_rules)
+					!d.pricing_rules ||
+					!removed_pricing_rule?.includes(d.pricing_rules) ||
+					me.frm.doc.items.some(
+						(row) =>
+							!row.is_free_item &&
+							row.name !== row_name &&
+							row.pricing_rules?.includes(d.pricing_rules)
+					)
 				) {
 					items.push(d);
 				}

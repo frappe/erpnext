@@ -30,6 +30,7 @@ from erpnext.accounts.default_accounts import (
 	get_default_account,
 )
 from erpnext.accounts.doctype.pricing_rule.pricing_rule import (
+	get_mixed_rule_updates,
 	get_pricing_rule_for_item,
 	set_transaction_type,
 	validate_pricing_context,
@@ -2076,6 +2077,8 @@ def _apply_price_list(ctx: ItemDetailsCtx, as_doc: bool = False, doc: Document |
 						item[fieldname] = children[i][fieldname]
 		return ctx
 	else:
+		if ctx.get("items"):
+			children.extend(get_mixed_rule_updates(ctx, item_list, children, doc))
 		return {"parent": parent, "children": children}
 
 

@@ -7,7 +7,10 @@ from unittest.mock import patch
 import frappe
 from frappe.utils import add_days, today
 
-from erpnext.accounts.doctype.pricing_rule.pricing_rule import reset_pricing_rule_details
+from erpnext.accounts.doctype.pricing_rule.pricing_rule import (
+	remove_pricing_rule_for_item,
+	reset_pricing_rule_details,
+)
 from erpnext.accounts.doctype.purchase_invoice.test_purchase_invoice import make_purchase_invoice
 from erpnext.accounts.doctype.sales_invoice.test_sales_invoice import create_sales_invoice
 from erpnext.controllers.sales_and_purchase_return import make_return_doc
@@ -2456,6 +2459,188 @@ class TestPricingRule(ERPNextTestSuite):
 		args = frappe._dict(item_code="A", item_group=item_group, qty=1, stock_qty=1, price_list_rate=100)
 
 		self.assertEqual(get_qty_and_rate_for_mixed_conditions(doc, rule, args)[:2], (11, 600))
+
+	def test_mixed_group_discount_keeps_each_sales_order_rows_own_rules(self):
+		group = "_Test Item Group Desktops"
+		items = [
+			make_item(code, {"is_stock_item": 0, "item_group": group}).name
+			for code in ("PR Mixed Stack A", "PR Mixed Stack B")
+		]
+		for item in items:
+			make_item_price(item, "_Test Price List", 109)
+		shared_fields = {
+			"apply_multiple_pricing_rules": 1,
+			"has_priority": 1,
+			"discount_percentage": 5,
+		}
+		mixed_rule = make_item_pricing_rule(
+			apply_on="Item Group",
+			item_group=group,
+			mixed_conditions=1,
+			min_amt=1000,
+			max_amt=8500,
+			priority="1",
+			**shared_fields,
+		).name
+		item_rule = make_item_pricing_rule(
+			items[0], min_qty=10, max_qty=20, apply_discount_on_rate=1, priority="2", **shared_fields
+		).name
+		order = make_sales_order(
+			do_not_save=True,
+			selling_price_list="_Test Price List",
+			item_list=[{"item_code": item, "qty": qty} for item, qty in zip(items, (10, 1), strict=True)],
+		)
+		first, second = order.items
+		first.name, second.name = "row-1", "row-2"
+		order.process_item_selection(first.idx)
+		order.process_item_selection(second.idx)
+		self.assertEqual(first.discount_percentage, 9.75)
+		self.assertEqual(second.discount_percentage, 5)
+		self.assertEqual(frappe.parse_json(second.pricing_rules), [mixed_rule])
+
+		first.qty = first.stock_qty = 11
+		args = {
+			"doctype": order.doctype,
+			"company": order.company,
+			"customer": order.customer,
+			"currency": order.currency,
+			"price_list": order.selling_price_list,
+			"price_list_currency": order.currency,
+			"plc_conversion_rate": 1,
+			"conversion_rate": 1,
+			"transaction_date": order.transaction_date,
+			"items": [{**first.as_dict(), "child_docname": first.name}],
+		}
+		priced = apply_price_list(args, doc=order.as_dict())["children"]
+		self.assertFalse(priced[0].get("apply_rule_on_other_items"))
+		self.assertAlmostEqual(priced[0].discount_percentage, 9.75)
+		self.assertEqual(frappe.parse_json(priced[0].pricing_rules), [mixed_rule, item_rule])
+
+		order.insert()
+		self.assertEqual(first.discount_percentage, 9.75)
+		self.assertEqual(first.rate, 98.37)
+		self.assertEqual(second.discount_percentage, 5)
+		self.assertEqual(second.rate, 103.55)
+		self.assertEqual(frappe.parse_json(second.pricing_rules), [mixed_rule])
+
+		first.qty = first.stock_qty = 8
+		previous_rules = first.pricing_rules
+		reset = remove_pricing_rule_for_item(
+			previous_rules, first.as_dict(), first.item_code, first.price_list_rate
+		)
+		self.assertFalse(reset.get("applied_on_items"))
+		first.update(reset)
+		args["items"] = [
+			{**first.as_dict(), "child_docname": first.name, "previous_pricing_rules": previous_rules}
+		]
+		priced = apply_price_list(args, doc=order.as_dict())["children"]
+		self.assertEqual([row.name for row in priced], [first.name, second.name])
+		self.assertEqual(priced[1].discount_percentage, 0)
+		self.assertEqual(priced[1].rate, 109)
+		self.assertTrue(priced[1].pricing_rule_removed)
+
+		# A contributes to the mixed total even when only its exclusive rule wins.
+		second.update(priced[1])
+		exclusive = frappe.get_doc("Pricing Rule", item_rule)
+		exclusive.update(
+			{
+				"apply_multiple_pricing_rules": 0,
+				"apply_discount_on_rate": 0,
+				"has_priority": 0,
+				"priority": None,
+			}
+		)
+		exclusive.save()
+		first.qty = first.stock_qty = 10
+		args["items"] = [{**first.as_dict(), "child_docname": first.name}]
+		priced = apply_price_list(args, doc=order.as_dict())["children"]
+		self.assertEqual([row.name for row in priced], [first.name, second.name])
+		self.assertEqual(frappe.parse_json(priced[0].pricing_rules), [item_rule])
+		self.assertEqual(frappe.parse_json(priced[1].pricing_rules), [mixed_rule])
+		self.assertEqual(priced[1].discount_percentage, 5)
+
+	def test_mixed_product_rule_does_not_copy_stacked_price_discounts(self):
+		from erpnext.accounts.doctype.pricing_rule.pricing_rule import apply_pricing_rule
+
+		group = "_Test Item Group Desktops"
+		first, second, gift = (
+			make_item(code, {"is_stock_item": 0, "item_group": group}).name
+			for code in ("PR Mixed Product A", "PR Mixed Product B", "PR Mixed Product Gift")
+		)
+		for item in (first, second):
+			make_item_price(item, "_Test Price List", 109)
+		stack = {"apply_multiple_pricing_rules": 1, "has_priority": 1, "discount_percentage": 5}
+		product = make_item_pricing_rule(
+			apply_on="Item Group",
+			item_group=group,
+			mixed_conditions=1,
+			min_qty=2,
+			price_or_product_discount="Product",
+			free_item=gift,
+			free_qty=1,
+			priority="1",
+			**stack,
+		).name
+		shared = make_item_pricing_rule(
+			apply_on="Item Group",
+			item_group=group,
+			mixed_conditions=1,
+			min_amt=1000,
+			priority="2",
+			**stack,
+		).name
+		specific = make_item_pricing_rule(
+			first,
+			min_qty=10,
+			apply_discount_on_rate=1,
+			priority="3",
+			**stack,
+		).name
+		order = make_sales_order(
+			do_not_save=True,
+			selling_price_list="_Test Price List",
+			item_list=[
+				{"item_code": code, "item_group": group, "qty": qty, "stock_qty": qty, "price_list_rate": 109}
+				for code, qty in ((first, 11), (second, 1))
+			],
+		)
+		row_a, row_b = order.items
+		row_a.name, row_b.name = "row-1", "row-2"
+		args = dict(
+			doctype=order.doctype,
+			company=order.company,
+			customer=order.customer,
+			currency=order.currency,
+			price_list=order.selling_price_list,
+			transaction_date=order.transaction_date,
+			items=[{**row_a.as_dict(), "child_docname": row_a.name}],
+		)
+		priced_a, priced_b = apply_pricing_rule(args, doc=order.as_dict())
+		self.assertFalse(priced_a.get("apply_rule_on_other_items"))
+		self.assertFalse(priced_b.get("apply_rule_on_other_items"))
+		self.assertAlmostEqual(priced_a.discount_percentage, 9.75)
+		self.assertEqual(priced_b.discount_percentage, 5)
+		self.assertEqual(frappe.parse_json(priced_a.pricing_rules), [product, shared, specific])
+		self.assertEqual(frappe.parse_json(priced_b.pricing_rules), [product, shared])
+		self.assertEqual(priced_b.free_item_data[0]["item_code"], gift)
+
+		replacement = make_item("PR Mixed Product Replacement", {"is_stock_item": 0}).name
+		make_item_price(replacement, "_Test Price List", 109)
+		order.process_item_selection(row_a.idx)
+		order.process_item_selection(row_b.idx)
+		self.assertEqual([row.item_code for row in order.items if row.is_free_item], [gift])
+
+		row_b.item_code = replacement
+		order.process_item_selection(row_b.idx, reset_item_details=True)
+		self.assertEqual([row.item_code for row in order.items if row.is_free_item], [gift])
+		row_b.item_code = second
+		order.process_item_selection(row_b.idx, reset_item_details=True)
+
+		row_a.item_code = replacement
+		order.process_item_selection(row_a.idx, reset_item_details=True)
+		self.assertFalse(any(row.is_free_item for row in order.items))
+		order.insert()
+		self.assertFalse(any(row.is_free_item for row in order.reload().items))
 
 	def test_recursive_product_rule_on_transaction_is_not_allowed(self):
 		free_item = make_item("PR Recheck Free Item", {"is_stock_item": 0}).name

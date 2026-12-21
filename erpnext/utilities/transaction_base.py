@@ -10,9 +10,12 @@ from frappe.utils import cint, flt, get_time, now_datetime
 
 from erpnext.accounts.doctype.accounting_dimension.accounting_dimension import get_dimensions
 from erpnext.accounts.doctype.pricing_rule.pricing_rule import (
+	get_mixed_rule_updates,
 	reset_pricing_rule_details,
+	set_transaction_type,
 	validate_pricing_context,
 )
+from erpnext.accounts.doctype.pricing_rule.utils import get_applied_pricing_rules
 from erpnext.accounts.party import complete_contact_details, get_default_contact, render_address
 from erpnext.controllers.status_updater import StatusUpdater
 from erpnext.manufacturing.doctype.blanket_order.blanket_order_pricing import get_effective_base_rate
@@ -428,6 +431,9 @@ class TransactionBase(StatusUpdater):
 					)
 
 	def fetch_item_details(self, item: dict) -> dict:
+		return _get_item_details(self.get_item_details_context(item), self)
+
+	def get_item_details_context(self, item: dict) -> frappe._dict:
 		ctx = frappe._dict(
 			{
 				"item_code": item.get("item_code"),
@@ -485,7 +491,7 @@ class TransactionBase(StatusUpdater):
 		)
 		# the doc may be client-built, so check the parties and price list it names
 		validate_pricing_context(ctx)
-		return _get_item_details(ctx, self)
+		return ctx
 
 	@frappe.whitelist()
 	def process_item_selection(
@@ -497,6 +503,7 @@ class TransactionBase(StatusUpdater):
 		if not item_obj or not item_obj.item_code:
 			return
 
+		previous_pricing_rules = item_obj.get("pricing_rules")
 		if cint(reset_item_details):
 			self.reset_pricing_rule_values(item_obj)
 			# Do not carry item-specific values from the previously selected item.
@@ -514,7 +521,8 @@ class TransactionBase(StatusUpdater):
 				self.drop_mapped_discount(item_obj)
 
 		# 'item_details' has latest item related values
-		item_details = self.fetch_item_details(item_obj)
+		ctx = self.get_item_details_context(item_obj)
+		item_details = _get_item_details(ctx, self)
 
 		self.set_fetched_values(item_obj, item_details)
 
@@ -526,6 +534,26 @@ class TransactionBase(StatusUpdater):
 		self.add_free_item(item_obj, item_details)
 		self.handle_internal_parties(item_obj, item_details)
 		self.conversion_factor(item_obj, item_details)
+		if parentfield == "items":
+			previous_rules = set(get_applied_pricing_rules(previous_pricing_rules))
+			set_transaction_type(ctx)
+			ctx.transaction_date = self.get("transaction_date") or self.get("posting_date")
+			selected = {"name": item_obj.name, "previous_pricing_rules": previous_pricing_rules}
+			for details in get_mixed_rule_updates(ctx, [selected], [item_details], self):
+				row = self.get("items", {"name": details.name})[0]
+				previous_rules.update(get_applied_pricing_rules(row.get("pricing_rules")))
+				details.setdefault("price_list_rate", row.price_list_rate)
+				self.set_fetched_values(row, details)
+				self.set_item_rate_and_discounts(row, details)
+				self.add_free_item(row, details)
+			if previous_rules:
+				previous_rules.difference_update(
+					rule
+					for row in self.items
+					if not row.get("is_free_item")
+					for rule in get_applied_pricing_rules(row.get("pricing_rules"))
+				)
+				self.remove_free_items_for_rules(previous_rules)
 		self.calculate_taxes_and_totals()
 
 	def reset_pricing_rule_values(self, item_obj: object) -> None:
@@ -652,6 +680,20 @@ class TransactionBase(StatusUpdater):
 				setattr(row_to_modify, k, free_item.get(k))
 
 			self.copy_from_first_row(row_to_modify, ["expense_account", "income_account"])
+
+	def remove_free_items_for_rules(self, rules: set[str]) -> None:
+		if not rules:
+			return
+
+		for row in self.items[:]:
+			if (
+				row.get("is_free_item")
+				and row.pricing_rules in rules
+				and not frappe.get_cached_value(
+					"Pricing Rule", row.pricing_rules, "dont_enforce_free_item_qty"
+				)
+			):
+				self.remove(row)
 
 	def conversion_factor(self, item_obj: object, item_details: dict) -> None:
 		if frappe.get_meta(item_obj.doctype).has_field("stock_qty"):
