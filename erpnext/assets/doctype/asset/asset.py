@@ -1206,7 +1206,7 @@ class Asset(AccountsController):
 
 				# A component booked out of CWIP earlier holds its value in its fixed asset account
 				if component.booked_fixed_asset:
-					account = component.get_fixed_asset_account()
+					account = component.get_booked_fixed_asset_account()
 				else:
 					account = component.get_purchase_cwip_account()
 					if not account and component.validate_make_gl_entry():
@@ -1228,6 +1228,17 @@ class Asset(AccountsController):
 			credits[cwip_account] = flt(credits.get(cwip_account, 0) + own_amount, precision)
 
 		return credits
+
+	def get_booked_fixed_asset_account(self):
+		"""The account this asset was booked into, which outlives a change of the category's account."""
+		return (
+			frappe.db.get_value(
+				"GL Entry",
+				{"voucher_type": "Asset", "voucher_no": self.name, "is_cancelled": 0, "debit": (">", 0)},
+				"account",
+			)
+			or self.get_fixed_asset_account()
+		)
 
 	def get_purchase_cwip_account(self):
 		"""The CWIP account the purchase row debited, which outlives a change of the category's account."""
@@ -1423,9 +1434,24 @@ def make_post_gl_entry():
 			)
 
 			for asset in assets:
-				# The composite asset clears the CWIP of its components when it is booked
-				if asset.asset_type != "Composite Component":
+				if asset.asset_type != "Composite Component" or not is_cleared_by_composite(asset.name):
 					post_cwip_gl_entry(asset.name)
+
+
+def is_cleared_by_composite(asset_name: str) -> bool:
+	"""A composite clears its components' CWIP, unless its capitalization booked it instead."""
+	capitalization = frappe.db.get_value(
+		"Asset Capitalization Asset Item",
+		{"asset": asset_name, "parenttype": "Asset Capitalization", "docstatus": 1},
+		"parent",
+	)
+	target_asset = capitalization and frappe.db.get_value(
+		"Asset Capitalization", capitalization, "target_asset"
+	)
+	return (
+		bool(target_asset)
+		and not frappe.get_doc("Asset", target_asset).check_asset_capitalization_gl_entries()
+	)
 
 
 def post_cwip_gl_entry(asset_name: str) -> None:
