@@ -1629,9 +1629,13 @@ def get_held_qty(entry, held_serial_nos: list, held_batch_qty: dict) -> float:
 			return entry.delivered_qty
 		return 0
 
+	from erpnext.stock.doctype.stock_reservation_entry.stock_reservation_entry import get_qty_up_to_rounding
+
 	held_qty = min(entry.delivered_qty, held_batch_qty.get(entry.batch_no, 0))
 	if held_qty > 0:
 		held_batch_qty[entry.batch_no] -= held_qty
+		# a delivery short of the entry by rounding holds all of it
+		held_qty = get_qty_up_to_rounding(held_qty, entry.delivered_qty)
 	return held_qty
 
 
