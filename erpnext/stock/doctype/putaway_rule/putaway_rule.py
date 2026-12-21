@@ -181,10 +181,8 @@ def _apply_putaway_rule(
 	sync = bool(sync and frappe.parse_json(sync))
 
 	items_not_accomodated, updated_table = [], []
-	row_doctype = "Stock Entry Detail" if doctype == "Stock Entry" else "Purchase Receipt Item"
-	qty_precision = frappe.get_precision(row_doctype, "qty")
-	stock_qty_precision = frappe.get_precision(
-		row_doctype, "transfer_qty" if doctype == "Stock Entry" else "stock_qty"
+	qty_precision = frappe.get_precision(
+		"Stock Entry Detail" if doctype == "Stock Entry" else "Purchase Receipt Item", "qty"
 	)
 	item_wise_rules = get_putaway_rules(
 		{item.get("item_code") for item in items if item.get("item_code") and flt(item.get("qty"))}, company
@@ -235,7 +233,7 @@ def _apply_putaway_rule(
 
 		keep_rejected = True
 		for rule in rules:
-			if pending_stock_qty > 0 and rule.free_space:
+			if flt(pending_qty, qty_precision) > 0 and rule.free_space:
 				stock_qty_to_allocate = (
 					flt(rule.free_space) if pending_stock_qty >= flt(rule.free_space) else pending_stock_qty
 				)
@@ -259,17 +257,17 @@ def _apply_putaway_rule(
 				)
 				keep_rejected = False
 
-				# Unrounded remainders such as 0.8 - 0.7 - 0.1 would count as unassigned qty
-				pending_stock_qty = flt(pending_stock_qty - stock_qty_to_allocate, stock_qty_precision)
-				pending_qty = flt(pending_qty - qty_to_allocate, qty_precision)
+				pending_stock_qty -= stock_qty_to_allocate
+				pending_qty -= qty_to_allocate
 				rule["free_space"] -= stock_qty_to_allocate
 
-				if pending_stock_qty <= 0:
+				# Compare in the row's own UOM, so a float residue such as 0.8 - 0.7 - 0.1 is not unassigned qty
+				if flt(pending_qty, qty_precision) <= 0:
 					break
 
 		# if pending qty after applying all rules, add row without warehouse
-		if pending_stock_qty > 0:
-			items_not_accomodated.append([item.item_code, pending_qty])
+		if flt(pending_qty, qty_precision) > 0:
+			items_not_accomodated.append([item.item_code, flt(pending_qty, qty_precision)])
 
 	if items_not_accomodated:
 		# On submit the saved qty must not shrink, as the user never sees the rows change
