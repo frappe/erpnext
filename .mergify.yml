@@ -72,8 +72,18 @@ queue_rules:
   - name: default
     batch_size: 5
     batch_max_wait_time: 10 min
+    merge_method: squash
+    queue_conditions:
+      - and: *pr_checks
+      - label!="dont squash"
+    merge_conditions: *suite_checks
+  - name: dont-squash
+    batch_size: 5
+    batch_max_wait_time: 10 min
     merge_method: merge
-    queue_conditions: *pr_checks
+    queue_conditions:
+      - and: *pr_checks
+      - label="dont squash"
     merge_conditions: *suite_checks
 
 merge_queue:
