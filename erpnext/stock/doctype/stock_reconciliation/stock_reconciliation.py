@@ -8,6 +8,7 @@ from datetime import timedelta
 import frappe
 from frappe import _, bold, json, msgprint
 from frappe.model.docstatus import DocStatus
+from frappe.model.workflow import get_workflow_name, get_workflow_state_field
 from frappe.permissions import get_allowed_docs_for_doctype, get_user_permissions
 from frappe.query_builder import Criterion
 from frappe.query_builder.functions import IfNull, Sum
@@ -1599,6 +1600,7 @@ class StockReconciliation(StockController):
 			# the background job loads the document from the database, so save the current version
 			self.check_permission("submit")
 			self.docstatus = DocStatus.draft()
+			self.keep_workflow_state_until_submitted()
 			self.save()
 			msgprint(
 				_(
@@ -1608,6 +1610,12 @@ class StockReconciliation(StockController):
 			self.queue_action("submit", timeout=4600)
 		else:
 			self._submit()
+
+	def keep_workflow_state_until_submitted(self):
+		"""The job moves the draft to the submitted state, so a failed job leaves it actionable."""
+		if workflow := get_workflow_name(self.doctype, self):
+			state_field = get_workflow_state_field(workflow)
+			self.set(state_field, self.get_db_value(state_field))
 
 	def cancel(self):
 		if len(self.items) > 100:
