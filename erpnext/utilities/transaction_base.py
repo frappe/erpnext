@@ -540,16 +540,20 @@ class TransactionBase(StatusUpdater):
 			set_transaction_type(ctx)
 			ctx.transaction_date = self.get("transaction_date") or self.get("posting_date")
 			selected = {"name": item_obj.name, "previous_pricing_rules": previous_pricing_rules}
-			for details in get_mixed_rule_updates(ctx, [selected], [item_details], self):
+			for details in get_mixed_rule_updates(
+				ctx, [selected], [item_details], self, reprice_applied_mixed_rules=cint(reset_item_details)
+			):
 				row = self.get("items", {"name": details.name})[0]
 				previous_rules.update(get_applied_pricing_rules(row.get("pricing_rules")))
+				valuation_rate = row.rate
 				details.setdefault("price_list_rate", row.price_list_rate)
 				self.set_fetched_values(row, details)
 				self.set_item_rate_and_discounts(row, details)
 				self.add_free_item(row, details)
 				if uses_valuation_rate:
-					self.handle_internal_parties(row, details)
-					self.calculate_stock_uom_rate(row)
+					# Repricing a sibling has no effect on its stock valuation inputs.
+					row.rate = valuation_rate
+					row.stock_uom_rate = flt(row.rate) / (flt(row.conversion_factor) or 1)
 			if previous_rules:
 				previous_rules.difference_update(
 					rule

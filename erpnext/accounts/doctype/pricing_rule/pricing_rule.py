@@ -400,7 +400,9 @@ class PricingRule(Document):
 
 
 @frappe.whitelist()
-def apply_pricing_rule(args: str | dict, doc: str | dict | Document | None = None):
+def apply_pricing_rule(
+	args: str | dict, doc: str | dict | Document | None = None, reprice_applied_mixed_rules: bool = False
+):
 	"""
 	args = {
 	        "items": [{"doctype": "", "name": "", "item_code": "", "brand": "", "item_group": ""}, ...],
@@ -453,10 +455,12 @@ def apply_pricing_rule(args: str | dict, doc: str | dict | Document | None = Non
 		data = get_pricing_rule_for_item(args_copy, doc=doc)
 		out.append(data)
 
-	return out + get_mixed_rule_updates(args, item_list, out, doc)
+	return out + get_mixed_rule_updates(
+		args, item_list, out, doc, reprice_applied_mixed_rules=reprice_applied_mixed_rules
+	)
 
 
-def get_mixed_rule_updates(args, items, priced, doc):
+def get_mixed_rule_updates(args, items, priced, doc, *, reprice_applied_mixed_rules=False):
 	"""Reprice sibling rows with their own rules when a mixed rule covers them."""
 	from erpnext.accounts.doctype.pricing_rule.utils import (
 		PricingRuleBatch,
@@ -481,6 +485,11 @@ def get_mixed_rule_updates(args, items, priced, doc):
 			previous_rules = item.get("previous_pricing_rules", item.get("pricing_rules"))
 			known_rules.update(get_applied_pricing_rules(previous_rules))
 			known_rules.update(get_applied_pricing_rules(details.get("pricing_rules")))
+	if reprice_applied_mixed_rules:
+		# Replacing an item can remove a contribution even when only a sibling had the mixed rule.
+		for row in rows:
+			if not row.get("is_free_item"):
+				known_rules.update(get_applied_pricing_rules(row.get("pricing_rules")))
 	active_rules = frappe.get_all(
 		"Pricing Rule",
 		filters={"disable": 0, "mixed_conditions": 1, args.transaction_type: 1},

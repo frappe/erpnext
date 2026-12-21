@@ -2559,6 +2559,17 @@ class TestPricingRule(ERPNextTestSuite):
 		self.assertEqual(frappe.parse_json(priced[1].pricing_rules), [mixed_rule])
 		self.assertEqual(priced[1].discount_percentage, 5)
 
+		# Replacing A removes its contribution even though only B had the mixed rule.
+		first.update(priced[0])
+		second.update(priced[1])
+		replacement = make_item("PR Mixed Stack Replacement", {"is_stock_item": 0}).name
+		make_item_price(replacement, "_Test Price List", 109)
+		first.item_code = replacement
+		order.process_item_selection(first.idx, reset_item_details=True)
+		self.assertFalse(frappe.parse_json(second.pricing_rules or "[]"))
+		self.assertEqual(second.discount_percentage, 0)
+		self.assertEqual(second.rate, 109)
+
 	def test_mixed_group_reprices_distinct_items_with_batched_rule_lookups(self):
 		from erpnext.accounts.doctype.pricing_rule.pricing_rule import apply_pricing_rule
 
@@ -2711,16 +2722,20 @@ class TestPricingRule(ERPNextTestSuite):
 		order.is_internal_customer = 1
 		first = order.items[0]
 		first.name = "row-1"
-		with patch("erpnext.utilities.transaction_base._get_incoming_rate", return_value=40):
+		with patch("erpnext.utilities.transaction_base._get_incoming_rate", return_value=40) as get_rate:
 			order.process_item_selection(first.idx)
 			self.assertFalse(frappe.parse_json(first.pricing_rules))
+			first.rate = 0
+			get_rate.reset_mock()
 			second = order.append("items", {"name": "row-2", "item_code": items[1], "qty": 1})
 			order.process_item_selection(second.idx)
+			self.assertEqual([call.kwargs["args"].item_code for call in get_rate.call_args_list], [items[1]])
 
 		self.assertEqual(frappe.parse_json(first.pricing_rules), [mixed_rule])
 		self.assertEqual(first.price_list_rate, 70)
-		self.assertEqual(first.rate, 40)
-		self.assertEqual(first.stock_uom_rate, 40)
+		self.assertEqual(first.rate, 0)
+		self.assertEqual(first.stock_uom_rate, 0)
+		self.assertEqual(second.rate, 40)
 
 	def test_mixed_product_rule_does_not_copy_stacked_price_discounts(self):
 		from erpnext.accounts.doctype.pricing_rule.pricing_rule import apply_pricing_rule
