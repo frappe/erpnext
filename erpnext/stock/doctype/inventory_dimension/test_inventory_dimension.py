@@ -1155,6 +1155,36 @@ class TestInventoryDimension(FrappeTestCase):
 		dn_doc.save()
 		self.assertRaises(InventoryDimensionNegativeStockError, dn_doc.submit)
 
+	def test_internal_transfer_receipt_takes_transit_dimension_of_delivery_note(self):
+		from erpnext.stock.doctype.delivery_note.delivery_note import make_inter_company_purchase_receipt
+
+		data = prepare_data_for_internal_transfer()
+		dn_doc = create_delivery_note(
+			customer=data.customer,
+			company=data.company,
+			warehouse=data.from_warehouse,
+			target_warehouse=data.to_warehouse,
+			qty=5,
+			cost_center=data.cost_center,
+			expense_account=data.expense_account,
+			do_not_submit=True,
+		)
+		dn_doc.items[0].store = "Inter Transfer Store 1"
+		dn_doc.items[0].to_store = "Inter Transfer Store 2"
+		dn_doc.submit()
+
+		pr_doc = make_inter_company_purchase_receipt(dn_doc.name)
+		self.assertEqual(pr_doc.items[0].from_store, "Inter Transfer Store 2")
+
+		pr_doc.items[0].warehouse = data.store_warehouse
+		pr_doc.items[0].store = "Inter Transfer Store 3"
+		pr_doc.submit()
+
+		transit_entry = [
+			d for d in get_voucher_sl_entries(pr_doc.name, ["store", "actual_qty"]) if d.actual_qty < 0
+		]
+		self.assertEqual(transit_entry[0].store, "Inter Transfer Store 2")
+
 
 def get_voucher_sl_entries(voucher_no, fields):
 	return frappe.get_all(
