@@ -120,7 +120,7 @@ class RepostItemValuation(Document):
 		self.set_status(write=False)
 		self.reset_field_values()
 		self.validate_accounts_freeze()
-		check_stock_frozen_date(self.posting_date)
+		self.validate_stock_freeze()
 		self.reset_recreate_stock_ledgers()
 		self.validate_recreate_stock_ledgers()
 
@@ -357,6 +357,9 @@ class RepostItemValuation(Document):
 				),
 				title=_("Accounts Frozen"),
 			)
+
+	def validate_stock_freeze(self):
+		check_stock_frozen_date(self.posting_date)
 
 	def reset_field_values(self):
 		if self.based_on == "Transaction":
