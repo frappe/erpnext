@@ -13,11 +13,8 @@ import mt940
 from frappe import _
 from frappe.core.doctype.data_import.data_import import DataImport
 from frappe.core.doctype.data_import.importer import Importer, ImportFile
-<<<<<<< HEAD
-from frappe.query_builder.functions import Count
-=======
 from frappe.core.doctype.file.utils import find_file_by_url
->>>>>>> d97a5c0 (fix(bank-statement-import): check access to the import file before reading it (#72475))
+from frappe.query_builder.functions import Count
 from frappe.utils.background_jobs import enqueue
 from frappe.utils.file_manager import save_file
 from frappe.utils.xlsxutils import ILLEGAL_CHARACTERS_RE, handle_html
