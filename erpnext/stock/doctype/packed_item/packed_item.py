@@ -12,6 +12,7 @@ import frappe.defaults
 from frappe.model.document import Document
 from frappe.utils import cint, flt
 
+from erpnext.stock.doctype.inventory_dimension.inventory_dimension import get_inventory_dimensions
 from erpnext.stock.get_item_details import get_conversion_factor, get_item_details, get_price_list_rate
 
 
@@ -399,10 +400,37 @@ def update_packed_item_stock_data(main_item_row, pi_row, packing_item, item_data
 	if not pi_row.target_warehouse:
 		pi_row.target_warehouse = main_item_row.get("target_warehouse")
 
+	update_packed_item_dimensions(doc, main_item_row, pi_row)
+
 	bin = get_packed_item_bin_qty(packing_item.item_code, pi_row.warehouse)
 	pi_row.actual_qty = flt(bin.get("actual_qty"))
 	pi_row.projected_qty = flt(bin.get("projected_qty"))
 	pi_row.use_serial_batch_fields = frappe.db.get_single_value("Stock Settings", "use_serial_batch_fields")
+
+
+def update_packed_item_dimensions(doc, main_item_row, pi_row):
+	"""Packed rows move the stock of the bundle row, so they take its inventory dimensions
+	unless the user set another value on the packed row."""
+	saved_row = get_saved_bundle_row(doc, main_item_row)
+	for dimension in get_inventory_dimensions():
+		fieldname = dimension.source_fieldname
+		if not (pi_row.meta.has_field(fieldname) and main_item_row.meta.has_field(fieldname)):
+			continue
+
+		value = main_item_row.get(fieldname)
+		old_value = saved_row.get(fieldname) if saved_row else None
+		if not pi_row.get(fieldname) or (old_value != value and pi_row.get(fieldname) == old_value):
+			pi_row.set(fieldname, value)
+
+
+def get_saved_bundle_row(doc, main_item_row):
+	if not (saved_doc := doc.get_doc_before_save()):
+		return None
+
+	if "items_by_name" not in saved_doc.flags:
+		saved_doc.flags.items_by_name = {row.name: row for row in saved_doc.get("items")}
+
+	return saved_doc.flags.items_by_name.get(main_item_row.name)
 
 
 def is_on_old_row_warehouse(doc, main_item_row, pi_row) -> bool:

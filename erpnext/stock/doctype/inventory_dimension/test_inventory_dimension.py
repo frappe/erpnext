@@ -1155,6 +1155,62 @@ class TestInventoryDimension(FrappeTestCase):
 		dn_doc.save()
 		self.assertRaises(InventoryDimensionNegativeStockError, dn_doc.submit)
 
+	def test_packed_items_take_inventory_dimension_of_bundle_row(self):
+		from erpnext.stock.doctype.packed_item.test_packed_item import create_product_bundle
+
+		dimension = create_inventory_dimension(
+			apply_to_all_doctypes=1,
+			dimension_name="Inv Site",
+			reference_document="Inv Site",
+			document_type="Inv Site",
+		)
+		dimension.db_set("validate_negative_stock", 1)
+		frappe.clear_cache(doctype="Inventory Dimension")
+
+		warehouse = create_warehouse("Bundle Dimension Warehouse")
+		bundle, components = create_product_bundle(quantities=[2])
+		for site, qty in (("Site 1", 4), ("Site 2", 10)):
+			receipt = make_stock_entry(item_code=components[0], target=warehouse, qty=qty, do_not_submit=True)
+			receipt.items[0].to_inv_site = site
+			receipt.submit()
+
+		delivery = create_delivery_note(item_code=bundle, qty=1, warehouse=warehouse, do_not_save=True)
+		delivery.items[0].inv_site = "Site 2"
+		delivery.save()
+		self.assertEqual(delivery.packed_items[0].inv_site, "Site 2")
+
+		delivery.items[0].inv_site = "Site 1"
+		delivery.save()
+		self.assertEqual(delivery.packed_items[0].inv_site, "Site 1")
+
+		delivery.submit()
+		self.assertEqual(get_voucher_sl_entries(delivery.name, ["inv_site"])[0].inv_site, "Site 1")
+
+		# Site 1 has 2 left, the bundle needs 4
+		delivery = create_delivery_note(item_code=bundle, qty=2, warehouse=warehouse, do_not_save=True)
+		delivery.items[0].inv_site = "Site 1"
+		self.assertRaises(InventoryDimensionNegativeStockError, delivery.submit)
+
+	def test_packed_item_keeps_its_own_inventory_dimension(self):
+		from erpnext.stock.doctype.packed_item.test_packed_item import create_product_bundle
+
+		create_inventory_dimension(
+			apply_to_all_doctypes=1,
+			dimension_name="Inv Site",
+			reference_document="Inv Site",
+			document_type="Inv Site",
+		)
+		warehouse = create_warehouse("Bundle Dimension Warehouse")
+		bundle, components = create_product_bundle(quantities=[2], warehouse=warehouse)
+
+		delivery = create_delivery_note(item_code=bundle, qty=1, warehouse=warehouse, do_not_save=True)
+		delivery.items[0].inv_site = "Site 1"
+		delivery.save()
+		delivery.packed_items[0].inv_site = "Site 2"
+		delivery.save()
+
+		self.assertEqual(delivery.packed_items[0].inv_site, "Site 2")
+
 
 def get_voucher_sl_entries(voucher_no, fields):
 	return frappe.get_all(
