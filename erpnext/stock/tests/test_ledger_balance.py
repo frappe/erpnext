@@ -1,4 +1,5 @@
 import json
+from unittest.mock import patch
 
 import frappe
 from frappe.model.naming import set_new_name
@@ -14,6 +15,7 @@ from erpnext.stock.doctype.stock_reconciliation.test_stock_reconciliation import
 )
 from erpnext.stock.ledger_balance import (
 	LATEST_CREATION,
+	LedgerReplay,
 	fold_corrections,
 	get_balance,
 	get_entry_pages,
@@ -111,6 +113,10 @@ def get_stored(entry):
 
 def get_looked_up(balance):
 	return get_comparable(balance.qty, balance.value, balance.rate, balance.queue)
+
+
+def count_replayed_entries():
+	return patch.object(LedgerReplay, "apply", autospec=True, side_effect=LedgerReplay.apply)
 
 
 class TestLedgerBalance(ERPNextTestSuite):
@@ -279,3 +285,76 @@ class TestLedgerBalance(ERPNextTestSuite):
 		self.assertEqual(get_looked_up(get_balance(item_code, WAREHOUSE)), expected)
 		self.assertEqual(get_looked_up(replayed), expected)
 		self.assertEqual(get_looked_up(last_running), expected)
+
+	def test_current_dated_issue_reads_the_bin_without_replaying_the_month(self):
+		items = (
+			{"valuation_method": "FIFO"},
+			{"has_batch_no": 1, "create_new_batch": 1, "batch_number_series": "TLB-CDB-.####"},
+			{"has_serial_no": 1, "serial_no_series": "TLB-CDS-.####"},
+		)
+		for properties in items:
+			item_code = make_item(properties=properties).name
+			for _index in range(3):
+				make_stock_entry(item_code=item_code, target=WAREHOUSE, qty=2, basic_rate=100)
+
+			with count_replayed_entries() as replayed:
+				make_stock_entry(item_code=item_code, source=WAREHOUSE, qty=1)
+
+			self.assertEqual(replayed.call_count, 0, properties)
+			self.assertEqual(
+				get_looked_up(get_balance(item_code, WAREHOUSE))[:2],
+				get_looked_up(get_balance(item_code, WAREHOUSE, from_ledger=True))[:2],
+			)
+
+	def test_point_before_a_later_entry_at_the_last_posting_time_replays_the_ledger(self):
+		item_code = make_item(properties={"valuation_method": "FIFO"}).name
+		posting = {"posting_date": add_to_date(today(), days=-1), "posting_time": "10:00:00"}
+		first = make_stock_entry(item_code=item_code, target=WAREHOUSE, qty=10, basic_rate=100, **posting)
+		make_stock_entry(item_code=item_code, target=WAREHOUSE, qty=5, basic_rate=120, **posting)
+		entry = frappe.get_all(
+			"Stock Ledger Entry",
+			filters={"voucher_no": first.name},
+			fields=["name", "posting_datetime", "creation"],
+		)[0]
+
+		balance = get_balance(item_code, WAREHOUSE, get_point_after(entry))
+
+		self.assertEqual(get_looked_up(balance), (10, 1000, 100, [[10, 100]]))
+
+	def test_back_dated_issue_replays_its_point_once(self):
+		item_code = make_item(properties={"valuation_method": "FIFO"}).name
+		for day in (1, 2, 3):
+			make_stock_entry(
+				item_code=item_code,
+				target=WAREHOUSE,
+				qty=10,
+				basic_rate=100 + day,
+				posting_date=add_to_date(today(), days=day - 10),
+				posting_time="10:00:00",
+			)
+
+		with (
+			self.change_settings("Stock Reposting Settings", PERIOD_OFF),
+			patch.dict(frappe.flags, {"dont_execute_stock_reposts": True}),
+			count_replayed_entries() as replayed,
+		):
+			make_stock_entry(
+				item_code=item_code,
+				source=WAREHOUSE,
+				qty=4,
+				posting_date=add_to_date(today(), days=-8),
+				posting_time="12:00:00",
+			)
+
+		self.assertEqual(replayed.call_count, 4)
+		self.assertEqual(get_balance(item_code, WAREHOUSE, from_ledger=True).qty, 26)
+
+	def test_kept_replay_is_dropped_when_an_earlier_entry_is_inserted(self):
+		item_code, entries = build_old_ledger("FIFO", FIFO_LEDGER[:3])
+		with self.change_settings("Stock Reposting Settings", PERIOD_OFF):
+			before = get_balance(item_code, WAREHOUSE, get_point_after(entries[2]))
+			insert_entry(item_code, ("Stock Entry", (10, 1), 4, 90, 360, 0, 0, 0, []), 9)
+			after = get_balance(item_code, WAREHOUSE, get_point_after(entries[2]))
+
+		self.assertEqual(get_looked_up(before), (3, 360, 120, [[3, 120]]))
+		self.assertEqual((after.qty, after.value, after.queue), (7, 720, [[2, 90], [5, 120]]))

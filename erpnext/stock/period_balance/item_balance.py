@@ -52,7 +52,9 @@ def get_ledger_periods(item_code, warehouse, from_date=None, to_date=None):
 	from erpnext.stock.ledger_balance import LedgerReplay, get_balance, get_entry_pages, get_point
 
 	opening = (
-		get_balance(item_code, warehouse, get_point(get_period_datetime(from_date))) if from_date else None
+		get_balance(item_code, warehouse, get_point(get_period_datetime(from_date)), from_ledger=True)
+		if from_date
+		else None
 	)
 	replay = LedgerReplay(item_code, warehouse, opening)
 	before = get_point(get_period_datetime(to_date)) if to_date else None

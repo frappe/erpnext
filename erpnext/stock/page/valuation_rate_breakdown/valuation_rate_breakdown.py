@@ -263,7 +263,7 @@ def get_anchor(entry, item_code, warehouse):
 		)
 
 	anchor.stock_value = get_held_value(
-		ledger_balance.get_balance(item_code, warehouse, get_point_after(anchor))
+		ledger_balance.get_balance(item_code, warehouse, get_point_after(anchor), from_ledger=True)
 	)
 	return anchor
 

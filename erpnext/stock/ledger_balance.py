@@ -10,6 +10,7 @@ from frappe.query_builder.functions import Sum
 from frappe.utils import create_batch, flt, get_datetime
 
 from erpnext.stock.doctype.inventory_dimension.inventory_dimension import get_inventory_dimensions
+from erpnext.stock.ledger_replay_cache import CachedReplay, ReplayCache
 from erpnext.stock.period_balance import (
 	PERIOD_BALANCE,
 	get_next_period_start,
@@ -31,6 +32,7 @@ LEDGER_INDEX = "item_code_warehouse_posting_datetime_creation_index"
 CORRECTION_INDEX = "correction_of_index"
 LATEST_CREATION = datetime.datetime(9999, 12, 31, 23, 59, 59)
 QUEUE_VALUATIONS = {"FIFO": FIFOValuation, "LIFO": LIFOValuation}
+REPLAY_CACHE = ReplayCache()
 RETURN_VOUCHER_TYPES = ("Purchase Receipt", "Purchase Invoice", "Subcontracting Receipt")
 ENTRY_FIELDS = (
 	"name",
@@ -84,12 +86,25 @@ def get_balance(item_code, warehouse, before=None, valuation_method=None, from_l
 	if not before:
 		return get_empty_balance()
 
-	opening, from_datetime = get_opening(item_code, warehouse, before)
-	replay = LedgerReplay(item_code, warehouse, opening, valuation_method, company)
-	for page in get_entry_pages(item_code, warehouse, from_datetime, before):
-		replay.apply_all(page)
+	return get_replayed_balance(item_code, warehouse, before, valuation_method, company)
 
-	return replay.balance
+
+def get_replayed_balance(item_code, warehouse, before, valuation_method, company):
+	opening, from_datetime = get_opening(item_code, warehouse, before)
+	key = (item_code, warehouse, valuation_method, from_datetime)
+	cached = REPLAY_CACHE.get(key, opening, before)
+	if cached and cached.point == before:
+		return copy.deepcopy(cached.replay.balance)
+
+	if not cached:
+		replay = LedgerReplay(item_code, warehouse, opening, valuation_method, company)
+		cached = CachedReplay(replay, opening)
+
+	for page in get_entry_pages(item_code, warehouse, from_datetime, before, cached.last):
+		cached.apply_all(page)
+
+	REPLAY_CACHE.put(key, before, cached)
+	return copy.deepcopy(cached.replay.balance)
 
 
 def get_running_balances(entries, opening=None, valuation_method=None):
@@ -119,14 +134,36 @@ def get_bin_balance(state):
 
 
 def get_valid_bin_state(item_code, warehouse, company, before):
-	from erpnext.stock.bin_state import get_current_dated_states
-
-	if before and before.creation != LATEST_CREATION:
-		return None
+	from erpnext.stock.bin_state import get_valid_states
 
 	posting_datetime = before.posting_datetime if before else datetime.datetime.max
-	states = get_current_dated_states({(item_code, warehouse)}, posting_datetime, company, for_update=False)
-	return states.get((item_code, warehouse))
+	states = get_valid_states({(item_code, warehouse)}, posting_datetime, company, for_update=False)
+	state = states.get((item_code, warehouse))
+	if state and before and has_entry_from(item_code, warehouse, state, before):
+		return None
+
+	return state
+
+
+def has_entry_from(item_code, warehouse, state, point):
+	"""Whether an entry sorts at or after `point`. A valid Bin state has no entry after its
+	`last_posting_datetime`, so only a point at that time needs the ledger."""
+	if (
+		point.creation == LATEST_CREATION
+		or get_datetime(state.last_posting_datetime) < point.posting_datetime
+	):
+		return False
+
+	sle, query = get_ledger_query(item_code, warehouse)
+	rows = (
+		query.select(sle.name)
+		.where(sle.posting_datetime >= point.posting_datetime)
+		.where(sle.correction_of.isnull())
+		.where(get_before_condition(sle, point).negate())
+		.limit(1)
+		.run()
+	)
+	return bool(rows)
 
 
 def get_end_point(item_code, warehouse):
@@ -321,6 +358,7 @@ def get_correction_rows(names):
 
 def apply_corrections(entry, corrections):
 	entry.stored_values = {field: flt(entry.get(field)) for field in (*CORRECTED_FIELDS, *RATE_FIELDS)}
+	entry.correction_count = len(corrections)
 	for correction in corrections:
 		for field in CORRECTED_FIELDS:
 			entry[field] = flt(flt(entry.get(field)) + flt(correction.get(field)), RATE_PRECISION)
@@ -568,7 +606,7 @@ def get_bundle_queues(entries):
 
 def get_entries_with_balance(entries):
 	for entry in fold_corrections(entries):
-		balance = get_balance(entry.item_code, entry.warehouse, get_point_after(entry))
+		balance = get_balance(entry.item_code, entry.warehouse, get_point_after(entry), from_ledger=True)
 		entry.update(get_running_fields(balance))
 
 	return entries

@@ -94,7 +94,7 @@ def get_posting_datetime(doc):
 
 
 def ledger_path():
-	return patch.object(bin_state, "get_current_dated_states", return_value={})
+	return patch.object(bin_state, "get_valid_states", return_value={})
 
 
 def post_current_dated(item_code):

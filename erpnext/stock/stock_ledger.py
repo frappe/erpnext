@@ -549,7 +549,8 @@ def repost_current_voucher(args, entries=None, allow_negative_stock=False, via_l
 	if bin_state and bin_state.is_used_for(args.item_code, args.warehouse):
 		validate_negative_qty_in_future_sle(args, allow_negative_stock, negative_sle=[])
 	else:
-		shift = update_qty_in_future_sle(args, allow_negative_stock)
+		posted_entry = entries.prev_sle_dict.get((args.item_code, args.warehouse)) if entries else None
+		shift = update_qty_in_future_sle(args, allow_negative_stock, posted_entry)
 
 	update_current_voucher_periods(args, entries, shift, via_landed_cost_voucher)
 
@@ -3584,7 +3585,9 @@ def get_buying_price_per_stock_uom(item_code, currency):
 	return flt(price.price_list_rate) / get_conversion_factor(item_code, price.uom)["conversion_factor"]
 
 
-def update_qty_in_future_sle(args, allow_negative_stock=False):
+def update_qty_in_future_sle(args, allow_negative_stock=False, posted_entry=None):
+	"""Check the entries after the one in `args` for negative stock. `posted_entry` is that entry
+	with its running qty, so the walk starts after it instead of replaying the balance before it."""
 	qty_shift = args.actual_qty
 
 	posting_datetime = get_combine_datetime(args["posting_date"], args["posting_time"])
@@ -3595,6 +3598,9 @@ def update_qty_in_future_sle(args, allow_negative_stock=False):
 		qty_shift = get_stock_reco_qty_shift(args)
 
 	shift = get_qty_shift(args, qty_shift)
+	if posted_entry:
+		shift.start_after(args, posted_entry.qty_after_transaction)
+
 	shift.run()
 
 	validate_negative_qty_in_future_sle(args, allow_negative_stock, negative_sle=shift.first_negative)
@@ -3626,6 +3632,11 @@ class FutureQtyShift:
 		self.has_later_entries = False
 		self.start_qty_shift = 0.0
 		self.running_qty = None
+		self.start_entry = None
+
+	def start_after(self, entry, qty):
+		self.start_entry = entry
+		self.running_qty = flt(qty, 9)
 
 	def run(self):
 		for page in self.get_pages():
@@ -3633,7 +3644,7 @@ class FutureQtyShift:
 				return
 
 	def get_pages(self):
-		last = None
+		last = self.start_entry
 		while True:
 			page = self.get_page(last)
 			if not page:

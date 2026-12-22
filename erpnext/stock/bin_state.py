@@ -47,13 +47,18 @@ class BinStatePosting:
 
 
 def get_current_dated_states(item_warehouses, posting_datetime, company, for_update=True):
+	states = get_valid_states(item_warehouses, posting_datetime, company, for_update)
+	return {key: state for key, state in states.items() if not has_serial_or_batch_no(key[0])}
+
+
+def get_valid_states(item_warehouses, posting_datetime, company, for_update=True):
+	"""Bin states that hold the balance after every entry posted up to `posting_datetime`."""
 	states = {
 		(row.item_code, row.warehouse): row
 		for row in get_bin_states(item_warehouses, for_update)
 		if row.last_posting_datetime
 		and get_datetime(row.last_posting_datetime) <= get_datetime(posting_datetime)
 		and get_valuation_method(row.item_code, company) != "Standard Cost"
-		and not has_serial_or_batch_no(row.item_code)
 	}
 	for item_warehouse in get_item_warehouses_with_open_repost(set(states)):
 		states.pop(item_warehouse)

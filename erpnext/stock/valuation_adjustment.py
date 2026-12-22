@@ -57,7 +57,7 @@ from erpnext.stock.stock_ledger import make_sl_entries
 from erpnext.stock.utils import get_combine_datetime
 
 QTY_NOISE = 1e-9
-CANCEL_SKIPPED_FIELDS = ("name", "stock_value_difference", "stored_values")
+CANCEL_SKIPPED_FIELDS = ("name", "stock_value_difference", "stored_values", "correction_count")
 
 
 class BackdatedEntryBeforeAdjustmentError(frappe.ValidationError):
@@ -123,7 +123,7 @@ def get_adjustment_plans(
 	for item_code, warehouse, stock, last_entry, details in iterate_expected_stock_at(
 		item_warehouses, posting_datetime, exclude_voucher_no
 	):
-		balance = get_balance(item_code, warehouse, get_point_after(last_entry))
+		balance = get_balance(item_code, warehouse, get_point_after(last_entry), from_ledger=True)
 		plan = AdjustmentPlan(
 			item_code=item_code,
 			warehouse=warehouse,
@@ -488,7 +488,9 @@ class AdjustmentEntry:
 	def reset(self, item_code: str, warehouse: str, rows) -> None:
 		lots = get_ledger_lots(item_code, warehouse, self.posting_datetime, self.doc.name)
 		item = frappe.get_cached_value("Item", item_code, ["has_serial_no", "has_batch_no"], as_dict=True)
-		ledger_qty = get_balance(item_code, warehouse, get_point(self.posting_datetime, inclusive=True)).qty
+		ledger_qty = get_balance(
+			item_code, warehouse, get_point(self.posting_datetime, inclusive=True), from_ledger=True
+		).qty
 		first_row = rows[0]
 
 		# 1. primed, so that every serial no and batch can be counted out
@@ -645,7 +647,9 @@ class AdjustmentEntry:
 			as_dict=True,
 		)
 		balance = (
-			get_running_entry(get_balance(item_code, warehouse, get_point_after(last_entry)))
+			get_running_entry(
+				get_balance(item_code, warehouse, get_point_after(last_entry), from_ledger=True)
+			)
 			if last_entry
 			else frappe._dict()
 		)
