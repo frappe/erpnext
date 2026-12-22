@@ -1143,6 +1143,48 @@ class TestInventoryDimension(ERPNextTestSuite):
 		delivery.items[0].inv_site = "Site 1"
 		self.assertRaises(InventoryDimensionNegativeStockError, delivery.submit)
 
+	def test_packed_items_of_internal_transfer_take_target_dimension_of_bundle_row(self):
+		from erpnext.stock.doctype.packed_item.test_packed_item import create_product_bundle
+
+		create_inventory_dimension(
+			apply_to_all_doctypes=1,
+			dimension_name="Inv Site",
+			reference_document="Inv Site",
+			document_type="Inv Site",
+		)
+		data = prepare_data_for_internal_transfer()
+		bundle, components = create_product_bundle(quantities=[2])
+		receipt = make_purchase_receipt(
+			company=data.company,
+			item_code=components[0],
+			warehouse=data.from_warehouse,
+			qty=10,
+			rate=100,
+			do_not_submit=True,
+		)
+		receipt.items[0].inv_site = "Site 1"
+		receipt.submit()
+
+		delivery = create_delivery_note(
+			customer=data.customer,
+			company=data.company,
+			warehouse=data.from_warehouse,
+			target_warehouse=data.to_warehouse,
+			item_code=bundle,
+			qty=1,
+			cost_center=data.cost_center,
+			expense_account=data.expense_account,
+			do_not_save=True,
+		)
+		delivery.items[0].inv_site = "Site 1"
+		delivery.items[0].to_inv_site = "Site 2"
+		delivery.submit()
+
+		entries = get_voucher_sl_entries(delivery.name, ["inv_site", "actual_qty"])
+		self.assertEqual(
+			{(d.actual_qty > 0, d.inv_site) for d in entries}, {(False, "Site 1"), (True, "Site 2")}
+		)
+
 	def test_packed_item_keeps_its_own_inventory_dimension(self):
 		from erpnext.stock.doctype.packed_item.test_packed_item import create_product_bundle
 
