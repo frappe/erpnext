@@ -2701,10 +2701,18 @@ class TestPricingRule(ERPNextTestSuite):
 		}
 		[removed] = remove_pricing_rules([removed_row])
 		self.assertEqual(removed.removed_free_item_rules, [gift_rule.name])
+		self.assertFalse(removed.removed_same_item_gift_rules)
 		gift_rule.dont_enforce_free_item_qty = 1
 		gift_rule.save()
 		[removed] = remove_pricing_rules([removed_row])
 		self.assertFalse(removed.removed_free_item_rules)
+		same_item_gift = make_item_pricing_rule(
+			second.item_code, price_or_product_discount="Product", same_item=1, free_qty=1
+		)
+		removed_row["pricing_rules"] = frappe.as_json([gift_rule.name, same_item_gift.name])
+		[removed] = remove_pricing_rules([removed_row])
+		self.assertEqual(removed.removed_free_item_rules, [same_item_gift.name])
+		self.assertEqual(removed.removed_same_item_gift_rules, [same_item_gift.name])
 
 	def test_item_selection_refreshes_sibling_stock_uom_rate_and_gross_profit(self):
 		from frappe.handler import run_doc_method
@@ -2771,6 +2779,8 @@ class TestPricingRule(ERPNextTestSuite):
 		from frappe.handler import run_doc_method
 		from frappe.share import add as share_document
 
+		from erpnext.accounts.doctype.pricing_rule.pricing_rule import apply_pricing_rule
+
 		order = make_mixed_pricing_order("PR Sibling Item Permission")
 		selected, sibling = order.items
 		gift = make_item("PR Sibling Item Permission Gift", {"is_stock_item": 0}).name
@@ -2819,6 +2829,22 @@ class TestPricingRule(ERPNextTestSuite):
 				self.assertEqual(
 					[row.item_code for row in updated.items if row.is_free_item], [gift] if can_read else []
 				)
+
+				legacy_args = order.as_dict()
+				legacy_args.price_list = order.selling_price_list
+				legacy_args["items"] = [{**selected.as_dict(), "child_docname": selected.name}]
+				legacy_updates = apply_pricing_rule(
+					legacy_args, doc=order.as_dict(), reprice_applied_mixed_rules=True
+				)
+				price_list_updates = apply_price_list(legacy_args, doc=order.as_dict())["children"]
+				for updates in (legacy_updates, price_list_updates):
+					self.assertEqual(
+						[row.name for row in updates],
+						[selected.name, sibling.name] if can_read else [selected.name],
+					)
+					if can_read:
+						self.assertEqual(updates[1].discount_percentage, 10)
+						self.assertEqual([row["item_code"] for row in updates[1].free_item_data], [gift])
 
 	def test_item_selection_preserves_the_quantity_of_an_existing_optional_sibling_gift(self):
 		order = make_mixed_pricing_order("PR Optional Sibling Gift")
@@ -2914,10 +2940,18 @@ class TestPricingRule(ERPNextTestSuite):
 		self.assertEqual(update.retained_optional_gift_rules, [rule.name])
 		self.assertEqual(update.free_item_data[0]["qty"], 1)
 
-	def test_optional_same_item_gift_follows_a_replacement_item(self):
-		for existing_gift, shared_gift in ((True, False), (False, False), (True, True)):
-			with self.subTest(existing_gift=existing_gift, shared_gift=shared_gift):
-				order = make_mixed_pricing_order(f"PR Same Item Gift {existing_gift} {shared_gift}")
+	def test_same_item_gift_follows_a_replacement_item(self):
+		for optional, existing_gift, shared_gift in (
+			(True, True, False),
+			(True, False, False),
+			(True, True, True),
+			(False, True, False),
+			(False, True, True),
+		):
+			with self.subTest(optional=optional, existing_gift=existing_gift, shared_gift=shared_gift):
+				order = make_mixed_pricing_order(
+					f"PR Same Item Gift {optional} {existing_gift} {shared_gift}"
+				)
 				selected, replacement = order.items
 				old_item, new_item = selected.item_code, replacement.item_code
 				order.remove(replacement)
@@ -2926,7 +2960,7 @@ class TestPricingRule(ERPNextTestSuite):
 					price_or_product_discount="Product",
 					same_item=1,
 					free_qty=1,
-					dont_enforce_free_item_qty=1,
+					dont_enforce_free_item_qty=optional,
 				)
 				rule.append("items", {"item_code": new_item})
 				rule.save()
@@ -2944,7 +2978,7 @@ class TestPricingRule(ERPNextTestSuite):
 					gift.qty = 3
 
 				selected.item_code = new_item
-				previous_item_code = old_item if not existing_gift or shared_gift else None
+				previous_item_code = old_item if not existing_gift or shared_gift or not optional else None
 				order.process_item_selection(
 					selected.idx, reset_item_details=True, previous_item_code=previous_item_code
 				)

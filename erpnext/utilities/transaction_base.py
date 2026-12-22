@@ -554,7 +554,6 @@ class TransactionBase(StatusUpdater):
 				[item_details],
 				self,
 				reprice_applied_mixed_rules=cint(reset_item_details),
-				check_item_permissions=True,
 			):
 				row = self.get("items", {"name": details.name})[0]
 				previous_rules.update(get_applied_pricing_rules(row.get("pricing_rules")))
@@ -692,7 +691,7 @@ class TransactionBase(StatusUpdater):
 			return
 
 		parentfield = item_obj.parentfield
-		obsolete_gifts = item_details.get("obsolete_optional_gifts", {})
+		obsolete_gifts = item_details.get("obsolete_gifts", {})
 		existing_free_items = []
 		for row in [row for row in self.get(parentfield) if row.is_free_item]:
 			if row.item_code in obsolete_gifts.get(row.pricing_rules, ()):
