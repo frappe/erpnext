@@ -6,7 +6,6 @@ from frappe import _, bold, scrub
 from frappe.custom.doctype.property_setter.property_setter import delete_property_setter
 from frappe.model.base_document import BaseDocument
 from frappe.model.document import Document
-from frappe.utils import validate_python_code
 from frappe.utils.caching import request_cache
 
 # Invoices move stock only when Update Stock is checked
@@ -67,8 +66,18 @@ class InventoryDimension(Document):
 		self.validate_condition()
 
 	def validate_condition(self):
+		"""The condition runs through `frappe.safe_eval`, so it must compile as one complete expression."""
 		condition = (self.condition or "").strip()
-		validate_python_code(condition, fieldname=_(self.meta.get_label("condition")))
+		if not condition:
+			return
+
+		try:
+			compile(condition, "condition", "eval")
+		except SyntaxError as error:
+			frappe.throw(
+				_("{0}: Invalid python code. {1}").format(_(self.meta.get_label("condition")), error.msg),
+				title=_("Syntax Error"),
+			)
 
 	def validate_fetch_from_parent(self):
 		if not self.fetch_from_parent:
