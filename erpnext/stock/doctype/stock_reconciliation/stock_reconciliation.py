@@ -390,7 +390,14 @@ class StockReconciliation(StockController):
 			):
 				if item.batch_no or item.serial_no:
 					item.use_serial_batch_fields = 1
-				elif flt(item.qty):
+				elif flt(item.qty) or (
+					# without a batch, remove_items_with_no_change reads the row as zero stock
+					item_details.has_batch_no
+					and (
+						not item.warehouse
+						or flt(self.get_balance_before_reconciliation(item).get("qty_after_transaction"))
+					)
+				):
 					self.throw_missing_serial_and_batch_bundle(item)
 				else:
 					# validate_serial_and_batch_bundle checks it once unchanged rows are removed
