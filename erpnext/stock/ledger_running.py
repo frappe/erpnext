@@ -11,6 +11,7 @@ from erpnext.stock.ledger_balance import (
 	fold_corrections,
 	get_balance,
 	get_before_condition,
+	get_correction_query,
 	get_empty_balance,
 	get_entry_fields,
 	get_period_balance,
@@ -178,11 +179,9 @@ def get_entries_between(starts, point):
 def get_effective_term(sle, field):
 	"""`field` of the base entry `sle` with its correction rows added, for a query that reads base
 	entries only."""
-	correction = frappe.qb.DocType("Stock Ledger Entry").as_("correction")
-	corrected = (
-		frappe.qb.from_(correction)
-		.select(Sum(correction[field]))
-		.where((correction.correction_of == sle.name) & (correction.is_cancelled == 0))
+	correction, query = get_correction_query("correction")
+	corrected = query.select(Sum(correction[field])).where(
+		(correction.correction_of == sle.name) & (correction.is_cancelled == 0)
 	)
 	return (sle[field] + Coalesce(corrected, 0)).as_(field)
 

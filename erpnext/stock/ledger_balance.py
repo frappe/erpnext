@@ -28,6 +28,7 @@ from erpnext.stock.valuation import FIFOValuation, LIFOValuation, round_off_if_n
 PAGE_SIZE = 1000
 RATE_PRECISION = 9
 LEDGER_INDEX = "item_code_warehouse_posting_datetime_creation_index"
+CORRECTION_INDEX = "correction_of_index"
 LATEST_CREATION = datetime.datetime(9999, 12, 31, 23, 59, 59)
 QUEUE_VALUATIONS = {"FIFO": FIFOValuation, "LIFO": LIFOValuation}
 RETURN_VOUCHER_TYPES = ("Purchase Receipt", "Purchase Invoice", "Subcontracting Receipt")
@@ -279,9 +280,23 @@ def get_effective_entries(filters, limit=None, fields=()):
 
 
 def get_correction_value(name):
-	sle = frappe.qb.DocType("Stock Ledger Entry")
-	rows = frappe.qb.from_(sle).select(Sum(sle.stock_value_difference)).where(sle.correction_of == name).run()
+	sle, query = get_correction_query()
+	rows = query.select(Sum(sle.stock_value_difference)).where(sle.correction_of == name).run()
 	return flt(rows[0][0]) if rows else 0.0
+
+
+def get_correction_query(alias=None):
+	"""Correction rows by `correction_of`. MariaDB keeps the index statistics it took while every
+	`correction_of` was NULL until enough rows change, and then picks a full table scan."""
+	sle = frappe.qb.DocType("Stock Ledger Entry")
+	if alias:
+		sle = sle.as_(alias)
+
+	query = frappe.qb.from_(sle)
+	if frappe.db.db_type == "mariadb":
+		query = query.force_index(CORRECTION_INDEX)
+
+	return sle, query
 
 
 def get_corrections(names):
@@ -294,10 +309,9 @@ def get_corrections(names):
 
 
 def get_correction_rows(names):
-	sle = frappe.qb.DocType("Stock Ledger Entry")
+	sle, query = get_correction_query()
 	return (
-		frappe.qb.from_(sle)
-		.select(sle.correction_of, sle.modified, *CORRECTED_FIELDS, *RATE_FIELDS)
+		query.select(sle.correction_of, sle.modified, *CORRECTED_FIELDS, *RATE_FIELDS)
 		.where(sle.correction_of.isin(names) & (sle.is_cancelled == 0))
 		.orderby(sle.modified)
 		.orderby(sle.name)

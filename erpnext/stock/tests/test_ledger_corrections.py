@@ -1,3 +1,5 @@
+from unittest.mock import patch
+
 import frappe
 from frappe.utils import add_days, flt, today
 
@@ -11,9 +13,9 @@ from erpnext.stock.doctype.stock_entry.stock_entry_utils import make_stock_entry
 from erpnext.stock.doctype.stock_reconciliation.test_stock_reconciliation import (
 	create_stock_reconciliation,
 )
-from erpnext.stock.ledger_balance import get_balance
+from erpnext.stock.ledger_balance import fold_corrections, get_balance, get_correction_value
 from erpnext.stock.stock_ledger import get_valuation_rate
-from erpnext.tests.utils import ERPNextTestSuite
+from erpnext.tests.utils import ERPNextTestSuite, get_query_texts
 
 WAREHOUSE = "_Test Warehouse - _TC"
 CANCEL_FIELDS = ("is_cancelled", "modified", "modified_by")
@@ -95,6 +97,19 @@ class TestLedgerCorrections(ERPNextTestSuite):
 			get_state(get_balance(item_code, WAREHOUSE)),
 			get_state(get_balance(item_code, WAREHOUSE, from_ledger=True)),
 		)
+
+	def test_correction_lookups_force_the_correction_index(self):
+		if frappe.db.db_type != "mariadb":
+			return
+
+		with patch.object(frappe.db, "sql", wraps=frappe.db.sql) as queries:
+			fold_corrections([frappe._dict(name="SLE-NONE")])
+			get_correction_value("SLE-NONE")
+
+		lookups = [q for q in get_query_texts(queries) if "`correction_of`" in q]
+		self.assertEqual(len(lookups), 2)
+		for query in lookups:
+			self.assertIn("FORCE INDEX (`correction_of_index`)", query)
 
 	def test_back_dated_fifo_receipt_appends_corrections_and_changes_no_entry(self):
 		item_code = make_item(properties={"valuation_method": "FIFO"}).name
