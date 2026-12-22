@@ -35,3 +35,24 @@ class TestLoyaltyPointsStatement(ERPNextTestSuite):
 			[("Adjustment", 50, 50), ("Earn", 9, 59), ("Redeem", -20, 39)],
 		)
 		self.assertEqual(rows[-1].balance, get_balance())
+
+	def test_period_starts_with_the_balance_before_it_and_counts_expired_points(self):
+		make_lot(50, add_days(today(), -2), posting_date=add_days(today(), -30))
+		make_lot(20, add_days(today(), 100), posting_date=add_days(today(), -20))
+
+		# the daily job has not written the Expiry row yet
+		rows = execute(
+			{
+				"company": "_Test Company",
+				"customer": CUSTOMER,
+				"loyalty_program": PROGRAM,
+				"from_date": add_days(today(), -10),
+				"to_date": today(),
+			}
+		)[1]
+
+		self.assertEqual(
+			[(d.entry_type, d.loyalty_points, d.balance) for d in rows],
+			[("Opening Balance", None, 70), ("Expiry", -50, 20)],
+		)
+		self.assertEqual(rows[-1].balance, get_balance())

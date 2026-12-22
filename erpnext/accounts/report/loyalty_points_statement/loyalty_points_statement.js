@@ -24,5 +24,17 @@ frappe.query_reports["Loyalty Points Statement"] = {
 			fieldtype: "Link",
 			options: "Loyalty Program",
 		},
+		{
+			fieldname: "from_date",
+			label: __("From Date"),
+			fieldtype: "Date",
+		},
+		{
+			fieldname: "to_date",
+			label: __("To Date"),
+			fieldtype: "Date",
+			default: frappe.datetime.get_today(),
+			reqd: 1,
+		},
 	],
 };
