@@ -1158,6 +1158,12 @@ class TestInventoryDimension(FrappeTestCase):
 	def test_internal_transfer_receipt_takes_transit_dimension_of_delivery_note(self):
 		from erpnext.stock.doctype.delivery_note.delivery_note import make_inter_company_purchase_receipt
 
+		create_inventory_dimension(
+			reference_document="Store",
+			type_of_transaction="Outward",
+			dimension_name="Store",
+			apply_to_all_doctypes=1,
+		)
 		data = prepare_data_for_internal_transfer()
 		dn_doc = create_delivery_note(
 			customer=data.customer,
