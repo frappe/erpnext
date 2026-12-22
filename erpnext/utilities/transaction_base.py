@@ -554,6 +554,7 @@ class TransactionBase(StatusUpdater):
 				[item_details],
 				self,
 				reprice_applied_mixed_rules=cint(reset_item_details),
+				check_item_permissions=True,
 			):
 				row = self.get("items", {"name": details.name})[0]
 				previous_rules.update(get_applied_pricing_rules(row.get("pricing_rules")))

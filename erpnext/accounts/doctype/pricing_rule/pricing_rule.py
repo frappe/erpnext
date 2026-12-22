@@ -10,6 +10,7 @@ import re
 import frappe
 from frappe import _, throw
 from frappe.model.document import Document
+from frappe.share import get_shared
 from frappe.utils import cint, flt, get_link_to_form
 from frappe.utils.nestedset import get_ancestors_of
 
@@ -464,7 +465,9 @@ def apply_pricing_rule(
 	)
 
 
-def get_mixed_rule_updates(args, items, priced, doc, *, reprice_applied_mixed_rules=False):
+def get_mixed_rule_updates(
+	args, items, priced, doc, *, reprice_applied_mixed_rules=False, check_item_permissions=False
+):
 	"""Reprice sibling rows with their own rules when a mixed rule covers them."""
 	from erpnext.accounts.doctype.pricing_rule.utils import (
 		MultiplePricingRuleConflict,
@@ -562,14 +565,19 @@ def get_mixed_rule_updates(args, items, priced, doc, *, reprice_applied_mixed_ru
 	if not siblings:
 		return []
 
-	item_metadata = {
-		item.name: item
-		for item in frappe.get_all(
-			"Item",
-			filters={"name": ("in", {row.item_code for row in siblings})},
-			fields=["name", "item_group", "brand", "variant_of"],
-		)
-	}
+	item_filters = {"name": ("in", {row.item_code for row in siblings})}
+	if check_item_permissions and frappe.session.user != "Administrator":
+		item_metadata = get_readable_items_for_pricing(item_filters)
+		siblings = [row for row in siblings if row.item_code in item_metadata]
+		if not siblings:
+			return []
+	else:
+		item_metadata = {
+			item.name: item
+			for item in frappe.get_all(
+				"Item", filters=item_filters, fields=["name", "item_group", "brand", "variant_of"]
+			)
+		}
 	doc = frappe.get_doc(doc)
 	transaction_date = doc.get("transaction_date") or doc.get("posting_date")
 	for row_args in siblings:
@@ -591,6 +599,21 @@ def get_mixed_rule_updates(args, items, priced, doc, *, reprice_applied_mixed_ru
 		):
 			updates.append(details)
 	return updates
+
+
+def get_readable_items_for_pricing(filters):
+	items = {item.name: item for item in frappe.get_docs("Item", filters=filters)}
+	readable_items = {
+		name: item
+		for name, item in items.items()
+		if frappe.has_permission("Item", doc=item, ignore_share_permissions=True)
+	}
+	# Check shares for all remaining items together, as the document check falls back to sharing.
+	if denied_items := items.keys() - readable_items.keys():
+		readable_items.update(
+			(name, items[name]) for name in get_shared("Item", filters=[["share_name", "in", denied_items]])
+		)
+	return readable_items
 
 
 def update_pricing_rule_uom(pricing_rule, args):
@@ -879,7 +902,7 @@ def update_args_for_pricing_rule(args, *, item_metadata=None):
 		if item_metadata is None:
 			item = frappe.get_cached_value("Item", args.item_code, ("item_group", "brand"))
 		elif item_metadata:
-			item = (item_metadata["item_group"], item_metadata["brand"])
+			item = (item_metadata.get("item_group"), item_metadata.get("brand"))
 		else:
 			return
 		if not item:

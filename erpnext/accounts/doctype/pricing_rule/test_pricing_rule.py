@@ -2767,6 +2767,59 @@ class TestPricingRule(ERPNextTestSuite):
 					self.assertEqual(sibling.stock_uom_rate, expected_rate / 2)
 					self.assertEqual(sibling.gross_profit, expected_profit)
 
+	def test_item_selection_requires_read_access_to_reprice_a_sibling(self):
+		from frappe.handler import run_doc_method
+		from frappe.share import add as share_document
+
+		order = make_mixed_pricing_order("PR Sibling Item Permission")
+		selected, sibling = order.items
+		gift = make_item("PR Sibling Item Permission Gift", {"is_stock_item": 0}).name
+		selected_rule = make_item_pricing_rule(selected.item_code, discount_percentage=5)
+		mixed_fields = {
+			"apply_on": "Item Group",
+			"item_group": sibling.item_group,
+			"mixed_conditions": 1,
+			"min_qty": 2,
+			"apply_multiple_pricing_rules": 1,
+			"has_priority": 1,
+		}
+		make_item_pricing_rule(discount_percentage=10, priority="1", **mixed_fields)
+		make_item_pricing_rule(
+			price_or_product_discount="Product", free_item=gift, free_qty=1, priority="2", **mixed_fields
+		)
+		user = frappe.get_doc(
+			doctype="User",
+			email="pr-sibling-item-permission@example.com",
+			first_name="Sales User",
+			send_welcome_email=0,
+			roles=[{"role": "Sales User"}],
+		).insert()
+		frappe.get_doc(
+			doctype="User Permission",
+			user=user.name,
+			allow="Item",
+			for_value=selected.item_code,
+			applicable_for="Item",
+		).insert()
+
+		for can_read in (False, True):
+			if can_read:
+				share_document("Item", sibling.item_code, user=user.name, read=1)
+			with self.subTest(can_read=can_read), self.set_user(user.name):
+				self.assertEqual(frappe.has_permission("Item", doc=sibling.item_code), can_read)
+				with patch.dict(frappe.response, {"docs": []}):
+					run_doc_method(
+						"process_item_selection",
+						docs=frappe.as_json(order),
+						args={"item_idx": selected.idx},
+					)
+					[updated] = frappe.response.docs
+				self.assertEqual(frappe.parse_json(updated.items[0].pricing_rules), [selected_rule.name])
+				self.assertEqual(updated.items[1].rate, 90 if can_read else 100)
+				self.assertEqual(
+					[row.item_code for row in updated.items if row.is_free_item], [gift] if can_read else []
+				)
+
 	def test_item_selection_preserves_the_quantity_of_an_existing_optional_sibling_gift(self):
 		order = make_mixed_pricing_order("PR Optional Sibling Gift")
 		selected, sibling = order.items
