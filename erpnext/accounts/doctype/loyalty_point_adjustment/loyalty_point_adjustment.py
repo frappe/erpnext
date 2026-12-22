@@ -4,18 +4,21 @@
 import frappe
 from frappe import _
 from frappe.model.document import Document
-from frappe.utils import add_days, cint, flt, getdate
+from frappe.utils import cint, flt, getdate
 
 from erpnext.accounts.doctype.loyalty_point_entry.loyalty_point_entry import (
-	NO_EXPIRY_DATE,
+	delete_loyalty_point_entries,
+	get_expiry_date,
 	get_open_lots,
 	make_entry,
 	make_reverse_loyalty_point_entries,
+	settle_points_debt,
 	validate_lots_not_used,
 )
 from erpnext.accounts.doctype.loyalty_program.loyalty_program import (
 	get_loyalty_details,
 	get_points_held_by_orders,
+	set_customer_tier,
 )
 
 
@@ -44,7 +47,9 @@ class LoyaltyPointAdjustment(Document):
 
 	def validate(self):
 		self.validate_program_company()
+		self.validate_program_of_customer()
 		self.validate_points()
+		self.validate_against_vouchers()
 		self.set_expiry_dates()
 
 	def on_submit(self):
@@ -54,6 +59,7 @@ class LoyaltyPointAdjustment(Document):
 			else:
 				self.remove_points(row)
 
+		settle_points_debt(self.customer, self.loyalty_program, self.company)
 		self.enrol_customer()
 
 	def on_cancel(self):
@@ -61,9 +67,27 @@ class LoyaltyPointAdjustment(Document):
 		validate_lots_not_used(self.doctype, self.name)
 		make_reverse_loyalty_point_entries(self.doctype, self.name)
 
+	def on_trash(self):
+		if frappe.get_single_value("Accounts Settings", "delete_linked_ledger_entries"):
+			delete_loyalty_point_entries(self.doctype, self.name)
+
 	def validate_program_company(self):
 		if frappe.db.get_value("Loyalty Program", self.loyalty_program, "company") != self.company:
 			frappe.throw(_("The Loyalty Program isn't valid for the selected company"))
+
+	def validate_program_of_customer(self):
+		# points can leave a program that the customer has left, but nobody could redeem new ones there
+		customer_program = frappe.db.get_value("Customer", self.customer, "loyalty_program")
+		if (
+			customer_program
+			and customer_program != self.loyalty_program
+			and any(row.loyalty_points > 0 for row in self.points)
+		):
+			frappe.throw(
+				_(
+					"Points can be added only to Loyalty Program {0}, the current program of Customer {1}."
+				).format(frappe.bold(customer_program), frappe.bold(self.customer))
+			)
 
 	def validate_points(self):
 		for row in self.points:
@@ -80,6 +104,26 @@ class LoyaltyPointAdjustment(Document):
 					)
 				)
 
+	def validate_against_vouchers(self):
+		for row in self.points:
+			if not row.against_voucher:
+				continue
+
+			if row.against_voucher_type not in ("Sales Invoice", "POS Invoice"):
+				frappe.throw(
+					_("Row #{0}: Against Voucher must be a Sales Invoice or a POS Invoice.").format(row.idx)
+				)
+
+			voucher = frappe.db.get_value(
+				row.against_voucher_type, row.against_voucher, ["customer", "company"], as_dict=True
+			)
+			if voucher and (voucher.customer, voucher.company) != (self.customer, self.company):
+				frappe.throw(
+					_("Row #{0}: {1} is not an invoice of Customer {2} and Company {3}.").format(
+						row.idx, frappe.bold(row.against_voucher), self.customer, self.company
+					)
+				)
+
 	def set_expiry_dates(self):
 		expiry_duration = frappe.db.get_value("Loyalty Program", self.loyalty_program, "expiry_duration")
 		for row in self.points:
@@ -87,9 +131,7 @@ class LoyaltyPointAdjustment(Document):
 			if row.loyalty_points < 0:
 				row.expiry_date = None
 			elif not row.expiry_date:
-				row.expiry_date = (
-					add_days(self.posting_date, expiry_duration) if expiry_duration else NO_EXPIRY_DATE
-				)
+				row.expiry_date = get_expiry_date(self.posting_date, expiry_duration)
 			elif getdate(row.expiry_date) < getdate(self.posting_date):
 				frappe.throw(_("Row #{0}: Expiry Date cannot be before the Posting Date.").format(row.idx))
 
@@ -154,3 +196,4 @@ class LoyaltyPointAdjustment(Document):
 		# a customer can only redeem the points of their own program
 		if not frappe.db.get_value("Customer", self.customer, "loyalty_program"):
 			frappe.db.set_value("Customer", self.customer, "loyalty_program", self.loyalty_program)
+			set_customer_tier(self.customer, self.loyalty_program, self.company)

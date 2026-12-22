@@ -65,7 +65,10 @@ class TestLoyaltyPointAdjustment(ERPNextTestSuite):
 	def test_customer_without_a_program_is_enrolled(self):
 		frappe.db.set_value("Customer", CUSTOMER, "loyalty_program", None)
 		make_adjustment(points=[{"loyalty_points": 10, "reason": "Goodwill"}])
-		self.assertEqual(frappe.db.get_value("Customer", CUSTOMER, "loyalty_program"), PROGRAM)
+		self.assertEqual(
+			frappe.db.get_value("Customer", CUSTOMER, ["loyalty_program", "loyalty_program_tier"]),
+			(PROGRAM, "Bronze"),
+		)
 
 	def test_cancel_is_refused_after_the_points_are_redeemed(self):
 		adjustment = make_adjustment(is_opening=1, points=[{"loyalty_points": 100, "reason": "Migration"}])
@@ -108,6 +111,36 @@ class TestLoyaltyPointAdjustment(ERPNextTestSuite):
 			"Only 20 points are available",
 			make_adjustment,
 			points=[{"loyalty_points": -50, "reason": "Fraud"}],
+		)
+
+	def test_points_can_leave_but_not_enter_a_program_the_customer_has_left(self):
+		make_lot(50, add_days(today(), 100))
+		frappe.db.set_value("Customer", CUSTOMER, "loyalty_program", "Test Single Loyalty")
+
+		self.assertRaisesRegex(
+			frappe.ValidationError,
+			"Points can be added only to",
+			make_adjustment,
+			points=[{"loyalty_points": 10, "reason": "Goodwill"}],
+		)
+		make_adjustment(points=[{"loyalty_points": -50, "reason": "Moved"}])
+		self.assertEqual(get_balance(), 0)
+
+	def test_row_against_the_invoice_of_another_customer_is_refused(self):
+		invoice = create_sales_invoice(customer="_Test Customer")
+
+		self.assertRaisesRegex(
+			frappe.ValidationError,
+			"is not an invoice of Customer",
+			make_adjustment,
+			points=[
+				{
+					"loyalty_points": 10,
+					"reason": "Correction",
+					"against_voucher_type": "Sales Invoice",
+					"against_voucher": invoice.name,
+				}
+			],
 		)
 
 	def test_opening_points_cannot_be_negative(self):

@@ -13,6 +13,8 @@ class LoyaltyPointAdjustmentItem(Document):
 	if TYPE_CHECKING:
 		from frappe.types import DF
 
+		against_voucher: DF.DynamicLink | None
+		against_voucher_type: DF.Link | None
 		expiry_date: DF.Date | None
 		loyalty_points: DF.Int
 		parent: DF.Data

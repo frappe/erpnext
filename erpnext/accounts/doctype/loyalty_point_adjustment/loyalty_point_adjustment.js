@@ -4,6 +4,12 @@
 frappe.ui.form.on("Loyalty Point Adjustment", {
 	setup(frm) {
 		frm.set_query("loyalty_program", () => ({ filters: { company: frm.doc.company } }));
+		frm.set_query("against_voucher_type", "points", () => ({
+			filters: { name: ["in", ["Sales Invoice", "POS Invoice"]] },
+		}));
+		frm.set_query("against_voucher", "points", () => ({
+			filters: { company: frm.doc.company, customer: frm.doc.customer, docstatus: 1 },
+		}));
 	},
 
 	onload(frm) {

@@ -7,7 +7,9 @@
  "field_order": [
   "loyalty_points",
   "expiry_date",
-  "reason"
+  "reason",
+  "against_voucher_type",
+  "against_voucher"
  ],
  "fields": [
   {
@@ -33,11 +35,26 @@
    "in_list_view": 1,
    "label": "Reason",
    "reqd": 1
+  },
+  {
+   "description": "The invoice whose points this row corrects",
+   "fieldname": "against_voucher_type",
+   "fieldtype": "Link",
+   "label": "Against Voucher Type",
+   "no_copy": 1,
+   "options": "DocType"
+  },
+  {
+   "fieldname": "against_voucher",
+   "fieldtype": "Dynamic Link",
+   "label": "Against Voucher",
+   "no_copy": 1,
+   "options": "against_voucher_type"
   }
  ],
  "istable": 1,
  "links": [],
- "modified": "2026-12-08 13:39:58.069292",
+ "modified": "2026-12-22 23:58:40.153326",
  "modified_by": "Administrator",
  "module": "Accounts",
  "name": "Loyalty Point Adjustment Item",
