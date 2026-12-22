@@ -560,6 +560,7 @@ frappe.ui.form.on("Asset", {
 				item_code: item_code,
 				asset_category: frm.doc.asset_category,
 				net_purchase_amount: net_purchase_amount,
+				available_for_use_date: frm.doc.available_for_use_date,
 			},
 			callback: function (r, rt) {
 				if (
