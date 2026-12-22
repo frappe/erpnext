@@ -316,7 +316,11 @@ class StockEntry(StockController, SubcontractingInwardController):
 
 		if self.get("items") and apply_rule:
 			if items := _apply_putaway_rule(
-				self.doctype, self.get("items"), self.company, purpose=self.purpose
+				self.doctype,
+				self.get("items"),
+				self.company,
+				purpose=self.purpose,
+				on_submit=self._action == "submit",
 			):
 				self.items = items
 
