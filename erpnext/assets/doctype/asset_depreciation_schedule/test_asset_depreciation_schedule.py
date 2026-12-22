@@ -80,7 +80,6 @@ class TestAssetDepreciationSchedule(FrappeTestCase):
 
 		india_fiscal_year.disabled = 1
 		india_fiscal_year.save()
-		asset.finance_books[0].depreciation_start_date = "2092-12-31"
 		with self.assertRaises(FiscalYearError):
 			asset.save()
 
