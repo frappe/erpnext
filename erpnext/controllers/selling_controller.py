@@ -882,6 +882,16 @@ class SellingController(StockController):
 					self.doctype, self.name, d.item_code, self.return_against, item_row=d
 				)
 
+	def get_stock_movements(self) -> list[tuple]:
+		"""(item, warehouse, stock qty) of each move the rows make, negative when stock goes out."""
+		movements = []
+		for row in self.get_item_list():
+			movements.append((row.item_code, row.warehouse, -flt(row.qty)))
+			if row.target_warehouse:
+				movements.append((row.item_code, row.target_warehouse, flt(row.qty)))
+
+		return movements
+
 	def update_stock_ledger(self, allow_negative_stock=False):
 		self.update_reserved_qty()
 		self.make_packed_item_bundles()

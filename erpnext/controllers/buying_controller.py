@@ -60,6 +60,7 @@ class BuyingController(SubcontractingController):
 		from erpnext.stock.doctype.landed_cost_voucher.landed_cost_voucher import (
 			set_landed_cost_voucher_amount,
 		)
+		from erpnext.stock.doctype.putaway_rule.putaway_rule import validate_putaway_capacity
 
 		self.set_rate_for_standalone_debit_note()
 
@@ -91,6 +92,7 @@ class BuyingController(SubcontractingController):
 			self.validate_rejected_warehouse()
 			self.validate_accepted_rejected_qty()
 			validate_for_items(self)
+			validate_putaway_capacity(self)
 			set_landed_cost_voucher_amount(self)
 
 		if self.doctype in ("Purchase Receipt", "Purchase Invoice"):
@@ -1639,6 +1641,22 @@ class BuyingController(SubcontractingController):
 			include_bundle=include_bundle,
 			total_qty=source_qty,
 		)
+
+	def get_stock_movements(self) -> list[tuple]:
+		"""(item, warehouse, stock qty) of each move the rows make, negative when stock goes out."""
+		movements = []
+		for row in self.items:
+			accepted_qty = get_stock_qty(row, row.qty)
+			movements.append((row.item_code, row.warehouse, accepted_qty))
+			if row.rejected_qty:
+				movements.append(
+					(row.item_code, row.rejected_warehouse, get_stock_qty(row, row.rejected_qty))
+				)
+			if row.from_warehouse:
+				received_qty = self.get_received_stock_qty(row, accepted_qty)
+				movements.append((row.item_code, row.from_warehouse, -received_qty))
+
+		return movements
 
 	def update_stock_ledger(self, allow_negative_stock=False, via_landed_cost_voucher=False):
 		self.update_ordered_and_reserved_qty()
