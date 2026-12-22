@@ -14,7 +14,7 @@ EDITABLE_FIELDS = ("first_name", "last_name", "phone", "mobile_no")
 NAME_LENGTH = 140
 
 
-@frappe.whitelist()
+@frappe.whitelist(allow_website_user=True)
 def get_account() -> dict:
 	"""The signed-in user's own name, email and phone numbers."""
 	user = _signed_in_user()
@@ -22,7 +22,7 @@ def get_account() -> dict:
 	return {**values, "user": user}
 
 
-@frappe.whitelist(methods=["POST"])
+@frappe.whitelist(methods=["POST"], allow_website_user=True)
 @rate_limit(limit=30, seconds=60 * 60, user_based=True, ip_based=False)
 def update_account(
 	first_name: str, last_name: str | None = None, phone: str | None = None, mobile_no: str | None = None
@@ -50,7 +50,7 @@ def update_account(
 	return get_account()
 
 
-@frappe.whitelist(methods=["POST"])
+@frappe.whitelist(methods=["POST"], allow_website_user=True)
 @rate_limit(limit=10, seconds=60 * 60, user_based=True, ip_based=False)
 def change_password(old_password: str, new_password: str, logout_other_sessions: int = 0) -> None:
 	"""Change the signed-in user's password; Frappe checks the current one and the password policy."""

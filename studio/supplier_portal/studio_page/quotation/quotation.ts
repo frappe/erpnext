@@ -27,6 +27,7 @@ import {
 	orderedOfQuoted,
 	type OrderedElsewhere,
 	statusText,
+	rfqRoute,
 	statusTheme,
 	totalRows,
 } from "@app/lib/documents"
@@ -54,7 +55,7 @@ export default function setup(context) {
 	// the form for a revision is the RFQ's, filled in with this quote
 	const canAct = computed(() => Boolean(doc.value.rfq) && quoteCanBeRevised(doc.value, orderedElsewhere.value))
 	function revise() {
-		context.router.push({ path: "/rfqs/" + encodeURIComponent(doc.value.rfq), query: { revise: "1" } })
+		context.router.push({ path: "/rfqs/" + encodeURIComponent(doc.value.rfq), query: { supplier: doc.value.supplier, revise: "1" } })
 	}
 
 	// ---------------------------------------------------------------- header
@@ -78,7 +79,7 @@ export default function setup(context) {
 		]
 		if (doc.value.quotation_number) rows.push(line(__("Your ref."), doc.value.quotation_number))
 		if (doc.value.rfq) {
-			rows.push({ ...line(__("RFQ"), doc.value.rfq, INK8), route: "/rfqs/" + encodeURIComponent(doc.value.rfq) })
+			rows.push({ ...line(__("RFQ"), doc.value.rfq, INK8), route: rfqRoute(doc.value.rfq, doc.value.supplier) })
 		}
 		const orders: string[] = doc.value.orders ?? []
 		orders.forEach((order, i) => {

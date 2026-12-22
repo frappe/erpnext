@@ -166,8 +166,8 @@ export function routeOpener(context: any) {
 
 /** The document's own print format in a new tab with the print dialog open, as Desk's Print does. */
 export function printDocument(doctype: string, name: string) {
-	const query = new URLSearchParams({ doctype, name, trigger_print: "1" })
-	window.open(`/printview?${query}`, "_blank", "noopener")
+	const query = new URLSearchParams({ doctype, name })
+	window.open(`/api/method/erpnext.portal.supplier_portal.print_document?${query}`, "_blank", "noopener")
 }
 
 /**

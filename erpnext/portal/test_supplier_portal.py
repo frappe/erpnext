@@ -1,6 +1,8 @@
 # Copyright (c) 2026, Frappe Technologies Pvt. Ltd. and Contributors
 # License: GNU General Public License v3. See license.txt
 
+import inspect
+
 import frappe
 from frappe.desk.notifications import extract_mentions
 from frappe.utils import add_days, today
@@ -11,7 +13,7 @@ from erpnext.buying.doctype.request_for_quotation.test_request_for_quotation imp
 	make_request_for_quotation,
 )
 from erpnext.exceptions import PartyDisabled, PartyFrozen
-from erpnext.portal import supplier_portal
+from erpnext.portal import portal_account, supplier_portal
 from erpnext.tests.utils import ERPNextTestSuite
 
 SUPPLIER = "_Test Supplier"
@@ -126,6 +128,86 @@ class TestSupplierPortal(ERPNextTestSuite):
 			self.assertRaises(frappe.DoesNotExistError, supplier_portal.get_quotation, quotation.name)
 			self.assertEqual(supplier_portal.get_portal_context()["suppliers"], [])
 
+	def test_a_supplier_may_call_every_portal_endpoint(self):
+		# calling the functions directly, as the other tests do, skips the check the API makes
+		endpoints = [
+			function
+			for module in (supplier_portal, portal_account)
+			for _name, function in inspect.getmembers(module, inspect.isfunction)
+			if function in frappe.whitelisted and function.__module__ == module.__name__
+		]
+		self.assertIn(supplier_portal.get_portal_context, endpoints)
+		self.assertIn(portal_account.get_account, endpoints)
+
+		with self.set_user(USER):
+			for endpoint in endpoints:
+				with self.subTest(endpoint=endpoint.__name__):
+					frappe.is_whitelisted(endpoint)
+
+	def test_prints_only_the_suppliers_own_submitted_documents(self):
+		order = create_purchase_order(supplier=SUPPLIER)
+		draft = create_purchase_order(supplier=SUPPLIER, do_not_submit=True)
+		other = create_purchase_order(supplier=OTHER_SUPPLIER)
+
+		with self.set_user(USER):
+			page = supplier_portal.print_document("Purchase Order", order.name)
+			self.assertIn(order.name, page.get_data(as_text=True))
+			for name in (draft.name, other.name):
+				self.assertRaises(
+					frappe.DoesNotExistError, supplier_portal.print_document, "Purchase Order", name
+				)
+			self.assertRaises(frappe.DoesNotExistError, supplier_portal.print_document, "User", USER)
+
+		self.assertFalse(frappe.flags.ignore_print_permissions)
+
+	def test_print_ignores_options_in_the_request(self):
+		order = create_purchase_order(supplier=SUPPLIER)
+		self.addCleanup(setattr, frappe.local, "form_dict", frappe.local.form_dict)
+
+		with self.set_user(USER):
+			frappe.local.form_dict = frappe._dict()
+			expected = supplier_portal.print_document("Purchase Order", order.name).get_data()
+			request = frappe._dict(format="Standard", settings='{"compact_item_print": 1}', style="Modern")
+			frappe.local.form_dict = request
+			printed = supplier_portal.print_document("Purchase Order", order.name).get_data()
+			self.assertIs(frappe.local.form_dict, request)
+
+		self.assertEqual(printed, expected)
+
+	def test_user_with_two_suppliers_chooses_whom_to_quote_for(self):
+		add_portal_user(USER, OTHER_SUPPLIER)
+		rfq = make_request_for_quotation()
+
+		with self.set_user(USER):
+			self.assertRaises(frappe.ValidationError, send_quote, rfq)
+			first = send_quote(rfq, supplier=SUPPLIER)
+			# the other supplier has still to quote, but this is a revision of the first one's
+			revision = send_quote(rfq, rate=90, supplier=SUPPLIER)
+			other = send_quote(rfq, supplier=OTHER_SUPPLIER)
+			other_revision = send_quote(rfq, rate=80, supplier=OTHER_SUPPLIER)
+
+			page = supplier_portal.get_rfq(rfq.name, OTHER_SUPPLIER)
+			self.assertEqual(page["supplier"], OTHER_SUPPLIER)
+			self.assertEqual(page["quotation"]["name"], other_revision)
+			self.assertEqual({row["name"] for row in page["suppliers"]}, {SUPPLIER, OTHER_SUPPLIER})
+
+		fields = ["supplier", "amended_from"]
+		self.assertEqual(frappe.db.get_value("Supplier Quotation", revision, fields), (SUPPLIER, first))
+		self.assertEqual(
+			frappe.db.get_value("Supplier Quotation", other_revision, fields), (OTHER_SUPPLIER, other)
+		)
+
+	def test_cannot_quote_for_a_supplier_the_user_does_not_act_for(self):
+		rfq = make_request_for_quotation()
+
+		with self.set_user(USER):
+			self.assertRaises(frappe.DoesNotExistError, send_quote, rfq, supplier=OTHER_SUPPLIER)
+			self.assertRaises(frappe.DoesNotExistError, supplier_portal.get_rfq, rfq.name, OTHER_SUPPLIER)
+			# the other invited suppliers are never named
+			self.assertEqual(
+				[row["name"] for row in supplier_portal.get_rfq(rfq.name)["suppliers"]], [SUPPLIER]
+			)
+
 
 def make_portal_user(email: str, supplier: str) -> None:
 	frappe.get_doc(
@@ -138,6 +220,10 @@ def make_portal_user(email: str, supplier: str) -> None:
 			"roles": [{"role": "Supplier"}],
 		}
 	).insert(ignore_permissions=True)
+	add_portal_user(email, supplier)
+
+
+def add_portal_user(email: str, supplier: str) -> None:
 	frappe.new_doc(
 		"Portal User", user=email, parent=supplier, parentfield="portal_users", parenttype="Supplier"
 	).insert()
@@ -149,9 +235,11 @@ def make_quotation(rfq, supplier: str):
 	return quotation
 
 
-def send_quote(rfq, rate: float = 100) -> str:
+def send_quote(rfq, rate: float = 100, supplier: str | None = None) -> str:
 	items = [{"name": row.name, "qty": row.qty, "rate": rate} for row in rfq.items]
-	return supplier_portal.submit_rfq_quotation(rfq.name, items, valid_till=add_days(today(), 10))
+	return supplier_portal.submit_rfq_quotation(
+		rfq.name, items, valid_till=add_days(today(), 10), supplier=supplier
+	)
 
 
 def set_supplier(**values) -> None:

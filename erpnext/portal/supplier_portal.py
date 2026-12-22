@@ -15,6 +15,7 @@ from frappe.rate_limiter import rate_limit
 from frappe.translate import get_translation_version
 from frappe.utils import add_days, cint, date_diff, escape_html, flt, getdate, today
 from frappe.utils.html_utils import sanitize_html
+from werkzeug.wrappers import Response
 
 from erpnext.accounts.doctype.sales_invoice.services.status import get_total_in_party_account_currency
 from erpnext.buying.doctype.request_for_quotation.mapper import (
@@ -320,7 +321,7 @@ LIST_PAGES = {
 }
 
 
-@frappe.whitelist()
+@frappe.whitelist(allow_website_user=True)
 def get_list_page(
 	kind: str, tab: str = "All", search: str = "", start: int = 0, page_length: int = 0
 ) -> dict:
@@ -749,10 +750,11 @@ def _list_rows(config: dict, names: list[str], extra) -> list[dict]:
 	return rows
 
 
-@frappe.whitelist()
-def get_rfq(name: str) -> dict:
-	"""One RFQ the supplier is invited to, with their own quotation for it once they have sent one."""
-	supplier, quote_status = _invited_supplier(name)
+@frappe.whitelist(allow_website_user=True)
+def get_rfq(name: str, supplier: str | None = None) -> dict:
+	"""One RFQ the supplier is invited to, with their own quotation for it once they have sent one.
+	A user who acts for several of the invited suppliers picks one with `supplier`."""
+	supplier, quote_status = _invited_supplier(name, supplier)
 	rfq = frappe.get_doc("Request for Quotation", name)
 	part_nos = _supplier_part_nos(supplier, [row.item_code for row in rfq.items])
 	quotation = _supplier_quotation(supplier, name)
@@ -764,6 +766,9 @@ def get_rfq(name: str) -> dict:
 			for row in _item_rows(rfq, RFQ_ITEM_FIELDS)
 		],
 		"quote_status": quote_status,
+		# whom this page quotes for, and the others the user could quote for instead
+		"supplier": supplier,
+		"suppliers": _supplier_names(_invited_suppliers(name)),
 		"currency": _quote_currency(supplier, rfq.company),
 		"quotation": quotation,
 		"ordered_elsewhere": _ordered_elsewhere(supplier, name, (quotation or {}).get("status")),
@@ -772,7 +777,7 @@ def get_rfq(name: str) -> dict:
 	}
 
 
-@frappe.whitelist(methods=["POST"])
+@frappe.whitelist(methods=["POST"], allow_website_user=True)
 @rate_limit(limit=10, seconds=60 * 60, user_based=True, ip_based=False)
 def submit_rfq_quotation(
 	name: str,
@@ -780,11 +785,12 @@ def submit_rfq_quotation(
 	valid_till: str | None = None,
 	quotation_number: str | None = None,
 	notes: str | None = None,
+	supplier: str | None = None,
 ) -> str:
 	"""Send the supplier's quote for an RFQ, submitted at once: it is their offer, and the buyer
 	accepts it by ordering from it. Sent again before anything is ordered, it replaces the quote
 	with a revision, the way ERPNext amends a document."""
-	supplier, _quote_status = _invited_supplier(name)
+	supplier = _quoting_supplier(name, supplier)
 	rfq = get_quotable_rfq(name, supplier)
 	# ERPNext allows one live quotation per supplier and RFQ, so a revision takes the place of the old one
 	previous = _revisable_quotation(supplier, rfq.name)
@@ -835,12 +841,12 @@ def submit_rfq_quotation(
 	return quotation.name
 
 
-@frappe.whitelist(methods=["POST"])
+@frappe.whitelist(methods=["POST"], allow_website_user=True)
 @rate_limit(limit=600, seconds=60 * 60, user_based=True, ip_based=False)
-def preview_rfq_quotation(name: str, items: list | str) -> dict:
+def preview_rfq_quotation(name: str, items: list | str, supplier: str | None = None) -> dict:
 	"""What the quote being typed comes to, worked out as sending it would: the buyer's tax rule or
 	default taxes, discount and rounding included. Nothing is saved."""
-	supplier, _quote_status = _invited_supplier(name)
+	supplier = _quoting_supplier(name, supplier)
 	quotation = _build_quotation(get_quotable_rfq(name, supplier), supplier, frappe.parse_json(items))
 	return {**_pick(quotation, PREVIEW_FIELDS), "taxes": _taxes(quotation)}
 
@@ -899,18 +905,46 @@ def _apply_supplier_terms(quotation, rows: dict[str, dict]) -> None:
 		item.lead_time_days = date_diff(row["delivery_date"], today()) if row["delivery_date"] else None
 
 
-def _invited_supplier(rfq: str) -> tuple[str, str]:
-	"""Which of the user's suppliers is invited to this submitted RFQ, with its quote status.
-	One still to quote comes first. Anything else is not found, as if the RFQ did not exist."""
+def _invited_suppliers(rfq: str) -> list[str]:
+	"""The user's suppliers invited to this submitted RFQ."""
 	suppliers = _user_suppliers()
-	invited = []
-	if suppliers and frappe.db.get_value("Request for Quotation", rfq, "docstatus") == 1:
-		invited = frappe.get_all(
-			"Request for Quotation Supplier",
-			filters={"parenttype": "Request for Quotation", "parent": rfq, "supplier": ["in", suppliers]},
-			pluck="supplier",
-			order_by="idx",
+	if not suppliers or frappe.db.get_value("Request for Quotation", rfq, "docstatus") != 1:
+		return []
+	return frappe.get_all(
+		"Request for Quotation Supplier",
+		filters={"parenttype": "Request for Quotation", "parent": rfq, "supplier": ["in", suppliers]},
+		pluck="supplier",
+		order_by="idx",
+	)
+
+
+def _supplier_names(suppliers: list[str]) -> list[dict]:
+	"""These suppliers with the names people know them by, in the order given."""
+	names = dict(
+		frappe.get_all(
+			"Supplier",
+			filters={"name": ["in", suppliers or [""]]},
+			fields=["name", "supplier_name"],
+			as_list=True,
 		)
+	)
+	return [{"name": name, "supplier_name": names.get(name) or name} for name in suppliers]
+
+
+def _quoting_supplier(rfq: str, supplier: str | None) -> str:
+	"""The supplier a quote is for. Never guessed: a user who acts for several invited suppliers has
+	to say which, or the quote could go out in the wrong one's name."""
+	if not supplier and len(_invited_suppliers(rfq)) > 1:
+		frappe.throw(_("Choose which supplier you are quoting for."))
+	return _invited_supplier(rfq, supplier)[0]
+
+
+def _invited_supplier(rfq: str, chosen: str | None = None) -> tuple[str, str]:
+	"""Which of the user's suppliers is invited to this submitted RFQ, with its quote status: the
+	one chosen, else one still to quote. Anything else is not found, as if the RFQ did not exist."""
+	invited = _invited_suppliers(rfq)
+	if chosen:
+		invited = [supplier for supplier in invited if supplier == chosen]
 	if not invited:
 		raise frappe.DoesNotExistError(_("Request for Quotation {0} not found").format(rfq))
 
@@ -1056,7 +1090,7 @@ def _quote_currency(supplier: str, company: str) -> str:
 	)
 
 
-@frappe.whitelist()
+@frappe.whitelist(allow_website_user=True)
 def get_quotation(name: str) -> dict:
 	"""One of the user's suppliers' sent quotations: its lines, the RFQ it answers, and the orders
 	placed from it."""
@@ -1075,6 +1109,7 @@ def get_quotation(name: str) -> dict:
 			photos_as="Request for Quotation" if rfq else None,
 		),
 		"taxes": _taxes(quotation),
+		"supplier": quotation.supplier,
 		"rfq": rfq,
 		"orders": sorted(
 			set(
@@ -1106,7 +1141,7 @@ def _quotation_rfqs(quotations: list[str]) -> dict[str, str]:
 	return found
 
 
-@frappe.whitelist()
+@frappe.whitelist(allow_website_user=True)
 def get_order(name: str) -> dict:
 	"""One of the supplier's purchase orders, with only what its page shows, and the receipts and
 	invoices booked against it."""
@@ -1155,7 +1190,7 @@ def _quotation_numbers(order) -> dict[str, str]:
 	)
 
 
-@frappe.whitelist()
+@frappe.whitelist(allow_website_user=True)
 def get_receipt(name: str) -> dict:
 	"""One of the supplier's purchase receipts, with the order lines it receives against."""
 	if replaced := _replaced_by("Purchase Receipt", name):
@@ -1168,7 +1203,7 @@ def get_receipt(name: str) -> dict:
 	}
 
 
-@frappe.whitelist()
+@frappe.whitelist(allow_website_user=True)
 def get_invoice(name: str) -> dict:
 	"""One of the supplier's purchase invoices, with only what its page shows, and its payments."""
 	if replaced := _replaced_by("Purchase Invoice", name):
@@ -1188,6 +1223,32 @@ def _reply(doc, fields: tuple[str, ...], item_fields: tuple[str, ...]) -> dict:
 		"items": _item_rows(doc, item_fields),
 		"taxes": _taxes(doc),
 	}
+
+
+# the documents a supplier can print in the buyer's own print format
+PRINT_DOCTYPES = ("Supplier Quotation", "Purchase Order", "Purchase Invoice")
+
+
+@frappe.whitelist(methods=["GET"], allow_website_user=True)
+@rate_limit(limit=30, seconds=60, user_based=True, ip_based=False)
+def print_document(doctype: str, name: str) -> Response:
+	"""One of the user's suppliers' submitted documents as a print page, always in the doctype's
+	default print format."""
+	if doctype not in PRINT_DOCTYPES:
+		raise frappe.DoesNotExistError
+	doc = _supplier_doc(doctype, name)
+
+	form_dict, ignored = frappe.local.form_dict, frappe.local.flags.ignore_print_permissions
+	# the print page reads its options from the request: only these reach it, whatever else was sent
+	frappe.local.form_dict = frappe._dict(trigger_print=1)
+	# _supplier_doc is the check that applies
+	frappe.local.flags.ignore_print_permissions = True
+	try:
+		html = frappe.get_print(doctype, name, doc=doc, no_letterhead=None)
+	finally:
+		frappe.local.form_dict = form_dict
+		frappe.local.flags.ignore_print_permissions = ignored
+	return Response(html, mimetype="text/html")
 
 
 def _print_shows_item_images(doctype: str) -> bool:
@@ -1331,7 +1392,7 @@ def _debited(invoice: str) -> float:
 COMMENT_DOCTYPES = ("Supplier Quotation", "Purchase Order", "Purchase Receipt", "Purchase Invoice")
 
 
-@frappe.whitelist()
+@frappe.whitelist(allow_website_user=True)
 def get_portal_comments(doctype: str, name: str) -> list[dict]:
 	"""The conversation the supplier can see on one of their documents: published comments, newest
 	first, as Desk's timeline lists them."""
@@ -1373,7 +1434,7 @@ def _earlier_revisions(doctype: str, name: str) -> list[str]:
 	return earlier
 
 
-@frappe.whitelist(methods=["POST"])
+@frappe.whitelist(methods=["POST"], allow_website_user=True)
 @rate_limit(limit=30, seconds=60 * 60, user_based=True, ip_based=False)
 def add_portal_comment(doctype: str, name: str, content: str) -> dict:
 	"""Post a published comment as the signed-in supplier, which the buyer sees on the document's timeline."""
@@ -1527,7 +1588,7 @@ def _commentable(doctype: str, name: str) -> None:
 HOME_ROWS = 3
 
 
-@frappe.whitelist()
+@frappe.whitelist(allow_website_user=True)
 def get_home() -> dict:
 	"""What needs the supplier, and the first rows of each list as the list itself orders them:
 	urgent first, then newest."""
@@ -1638,7 +1699,7 @@ def get_portal_boot() -> dict:
 	}
 
 
-@frappe.whitelist()
+@frappe.whitelist(allow_website_user=True)
 def get_portal_context() -> dict:
 	"""Who the signed-in portal user is, and which suppliers they may see."""
 	user = frappe.session.user

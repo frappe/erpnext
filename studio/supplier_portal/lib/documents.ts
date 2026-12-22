@@ -321,3 +321,8 @@ export function previewNames(names: string[] | undefined, limit = 3): string {
 	if (list.length <= limit) return list.join(", ")
 	return __("{0} +{1} more", [list.slice(0, limit).join(", "), list.length - limit])
 }
+
+/** An RFQ's page as one of the invited suppliers: a user can act for several of them. */
+export function rfqRoute(rfq: string, supplier: string): string {
+	return `/rfqs/${encodeURIComponent(rfq)}?supplier=${encodeURIComponent(supplier)}`
+}

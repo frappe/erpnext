@@ -32,6 +32,7 @@ import {
 	type OrderedElsewhere,
 	quoteStatus,
 	rfqIsUrgent,
+	rfqRoute,
 	rfqStatus,
 	statusText,
 	statusTheme,
@@ -88,8 +89,25 @@ export default function setup(context) {
 		return dates.size === 1 ? [...dates][0] : null
 	})
 
+	/** For a user who acts for several invited suppliers: whom this page is for, and links to the others. */
+	const suppliers = computed<any[]>(() => doc.value.suppliers ?? [])
+	const quotingFor = computed(() => {
+		if (suppliers.value.length < 2) return []
+		const others = suppliers.value.filter((s) => s.name !== doc.value.supplier)
+		const current = suppliers.value.find((s) => s.name === doc.value.supplier)
+		return [
+			line(__("Quoting for"), current?.supplier_name ?? doc.value.supplier, INK8, "500"),
+			...others.map((s, i) => ({
+				...line(i ? "" : __("Switch to"), s.supplier_name),
+				key: "supplier:" + s.name,
+				route: rfqRoute(docId.value, s.name),
+			})),
+		]
+	})
+
 	const salesInfo = computed(() => {
 		const rows: any[] = [
+			...quotingFor.value,
 			line(__("Requested on"), formatDate(doc.value.transaction_date)),
 		]
 		// when the buyer needs the goods: the RFQ's own date, or the one date all its lines share
@@ -155,7 +173,15 @@ export default function setup(context) {
 		reference.value = revising.value ? quotation.value?.quotation_number ?? "" : ""
 		notes.value = revising.value ? plainText(quotation.value?.terms) : ""
 	}
-	watch(() => doc.value.name, fillForm, { immediate: true })
+	watch(
+		() => [doc.value.name, doc.value.supplier],
+		() => {
+			// another supplier's form: a revision under way was for the one before
+			revising.value = false
+			fillForm()
+		},
+		{ immediate: true },
+	)
 
 	function startRevising() {
 		revising.value = true
@@ -164,12 +190,18 @@ export default function setup(context) {
 
 	// "Revise" on the quotation page lands here with ?revise=1
 	watch(
-		() => [doc.value.name, canRevise.value],
+		() => [doc.value.name, doc.value.supplier, canRevise.value],
 		() => {
-			if (!context.route?.query?.revise || !canRevise.value || revising.value) return
-			startRevising()
-			// once only: a reload after sending or cancelling shows the quote, not the form again
-			context.router.replace({ query: {} })
+			if (!loaded.value) return
+			const query = { ...context.route?.query }
+			// the server picked one of several: keep to it, so a reload after sending cannot pick another
+			if (!query.supplier && suppliers.value.length > 1) query.supplier = doc.value.supplier
+			if (query.revise && canRevise.value && !revising.value) {
+				startRevising()
+				// once only: a reload after sending or cancelling shows the quote, not the form again
+				delete query.revise
+			}
+			if (JSON.stringify(query) !== JSON.stringify(context.route?.query ?? {})) context.router.replace({ query })
 		},
 		{ immediate: true },
 	)
@@ -288,6 +320,7 @@ export default function setup(context) {
 		try {
 			const result = await call("erpnext.portal.supplier_portal.preview_rfq_quotation", {
 				name: docId.value,
+				supplier: doc.value.supplier,
 				items: JSON.parse(lines),
 			})
 			if (request !== previewRequest) return
@@ -399,6 +432,7 @@ export default function setup(context) {
 		try {
 			await call("erpnext.portal.supplier_portal.submit_rfq_quotation", {
 				name: docId.value,
+				supplier: doc.value.supplier,
 				items: linesToSend(),
 				valid_till: validTill.value || null,
 				quotation_number: reference.value,

@@ -2404,7 +2404,7 @@
    "fetch_document_using_filters": 0,
    "limit": 0,
    "method": "GET",
-   "params": "{\"name\": \"{{ route.params.rfq }}\"}",
+   "params": "{\"name\": \"{{ route.params.rfq }}\", \"supplier\": \"{{ route.query.supplier || '' }}\"}",
    "resource_name": "rfq",
    "resource_type": "API Resource",
    "url": "erpnext.portal.supplier_portal.get_rfq"
