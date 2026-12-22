@@ -1869,8 +1869,6 @@ class update_entries_after:
 		additional_cost = frappe.db.get_value("Stock Entry Detail", sle.voucher_detail_no, "additional_cost")
 		return abs(flt(outward_value)) + flt(additional_cost)
 
-<<<<<<< HEAD
-=======
 	def has_stale_outgoing_rate(self, sle):
 		"""An outward row whose voucher sets no outgoing rate; only a return does."""
 		if flt(sle.actual_qty) >= 0:
@@ -1882,19 +1880,9 @@ class update_entries_after:
 		return bool(
 			sle.voucher_type in ("Delivery Note", "Sales Invoice", "Subcontracting Receipt")
 			and flt(sle.outgoing_rate)
-			and not self.has_stale_serial_no_wise_outgoing_rate(sle)
 			and not frappe.get_cached_value(sle.voucher_type, sle.voucher_no, "is_return")
 		)
 
-	def has_stale_serial_no_wise_outgoing_rate(self, sle):
-		return bool(
-			self.skip_serial_batch_valuation
-			and self.valuation_method == "Moving Average"
-			and flt(sle.actual_qty) < 0
-			and flt(sle.outgoing_rate)
-		)
-
->>>>>>> 483b7c0 (fix(stock): clear stale outgoing rate of sales and subcontracting outward rows on repost (#72377))
 	def recalculates_voucher(self, sle):
 		return bool(
 			self.repost_doc
