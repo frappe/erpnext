@@ -573,16 +573,11 @@ class TestPutawayRule(ERPNextTestSuite):
 		self.assertEqual((rule.conversion_factor, rule.stock_capacity), (10, 30))
 
 	def test_putaway_rule_can_be_disabled_when_stock_exceeds_its_capacity(self):
-		from erpnext.controllers.sales_and_purchase_return import make_return_doc
-		from erpnext.stock.doctype.delivery_note.test_delivery_note import create_delivery_note
-
 		item = make_item(properties={"is_stock_item": 1}).name
 		make_stock_entry(item_code=item, target=self.warehouse_1, qty=10, basic_rate=100)
-		delivery_note = create_delivery_note(item_code=item, warehouse=self.warehouse_1, qty=5)
-		rule = create_putaway_rule(item_code=item, warehouse=self.warehouse_1, capacity=6)
-
-		# a sales return brings the stock back without a capacity check
-		make_return_doc("Delivery Note", delivery_note.name).submit()
+		rule = create_putaway_rule(item_code=item, warehouse=self.warehouse_1, capacity=10)
+		frappe.db.set_value("Putaway Rule", rule.name, {"capacity": 6, "stock_capacity": 6})
+		rule.reload()
 
 		rule.disable = 1
 		rule.save()
