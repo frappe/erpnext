@@ -77,4 +77,5 @@ jobs:
 
       - name: Run pip-audit
         if: ${{ !cancelled() }}
-        run: uvx pip-audit --desc on .
+        # CVE-2026-137940: Pillow has no fixed release yet, tracked in issue 72473; drop once one ships
+        run: uvx pip-audit --desc on . --ignore-vuln CVE-2026-137940
