@@ -1,4 +1,5 @@
-// The Project form's Tasks tab: a desk toolbar over the list (a Vue island) or the project's Kanban board.
+// The Project form's Tasks tab: a desk toolbar over the list (a Vue island), the project's Kanban board
+// or its Gantt chart.
 
 const TASK_LIST = "erpnext.projects.doctype.project.project_tasks.get_project_task_list";
 const PROJECT_BOARD = "erpnext.projects.doctype.project.project.create_kanban_board_if_not_exists";
@@ -31,11 +32,13 @@ erpnext.ProjectTasksTab = class ProjectTasksTab {
 		// the board's swimlane field, or null
 		this.lanes = null;
 		this.board = null;
+		this.gantt = null;
 		// drops late replies for an earlier load or project
 		this.load_seq = 0;
 		// the last load whose reply has come back
 		this.loaded_seq = 0;
 		this.board_seq = 0;
+		this.gantt_seq = 0;
 		// events from the island's shadow root
 		$(frm.wrapper).on("tasks-clear-search", () => this.set_search(""));
 		// a row edit: its new values, or none when the list must reload
@@ -62,12 +65,14 @@ erpnext.ProjectTasksTab = class ProjectTasksTab {
 			this.search = "";
 			this.lanes = null;
 			this.destroy_board();
+			this.destroy_gantt();
 		}
 
 		frm.toggle_display("tasks_toolbar", shown);
 		// a new project shows the list's "save first" message
 		frm.toggle_display("tasks_list", can_read && this.view === "list");
 		frm.toggle_display("tasks_board", shown && this.view === "board");
+		frm.toggle_display("tasks_gantt", shown && this.view === "gantt");
 		if (!shown) return;
 
 		this.render_toolbar();
@@ -83,12 +88,14 @@ erpnext.ProjectTasksTab = class ProjectTasksTab {
 	show() {
 		if (!this.is_active) return;
 		if (this.view === "board") this.show_board();
+		else if (this.view === "gantt") this.show_gantt();
 		else this.load();
 	}
 
 	// after a change made outside the tab, such as in its dialog
 	reload() {
 		if (this.view === "board") this.board?.refresh();
+		else if (this.view === "gantt") this.gantt?.refresh();
 		else this.load();
 	}
 
@@ -97,6 +104,7 @@ erpnext.ProjectTasksTab = class ProjectTasksTab {
 		this.view = view;
 		this.frm.toggle_display("tasks_list", view === "list");
 		this.frm.toggle_display("tasks_board", view === "board");
+		this.frm.toggle_display("tasks_gantt", view === "gantt");
 		this.render_toolbar();
 		this.show();
 	}
@@ -229,6 +237,95 @@ erpnext.ProjectTasksTab = class ProjectTasksTab {
 		this.render_group_menu();
 	}
 
+	// --- gantt ---
+
+	async show_gantt() {
+		if (this.gantt) {
+			this.gantt.refresh();
+			return;
+		}
+		const project = this.project;
+		const seq = ++this.gantt_seq;
+		const $wrapper = this.frm.get_field("tasks_gantt").$wrapper;
+		try {
+			await Promise.all([
+				// its calendar settings: the date fields and what each status means
+				frappe.model.with_doctype("Task"),
+				frappe.require([
+					"gantt.bundle.js",
+					frappe.utils.is_rtl() ? "rtl_gantt.bundle.css" : "gantt.bundle.css",
+				]),
+			]);
+		} catch (error) {
+			if (seq === this.gantt_seq) {
+				$wrapper.empty().append(
+					frappe.ui.empty_state({
+						icon: "circle-alert",
+						title: __("Could not load the Gantt chart"),
+					})
+				);
+			}
+			return;
+		}
+		// another project, or another view, opened meanwhile
+		if (seq !== this.gantt_seq || project !== this.project || this.view !== "gantt") return;
+
+		$wrapper.empty();
+		const $container = $(`<div class="project-tasks-gantt"></div>`).appendTo($wrapper);
+		// a task opens in the tab's dialog, so the Project stays open
+		this.gantt = new frappe.views.GanttEmbed({
+			container: $container[0],
+			doctype: "Task",
+			filters: [["Task", "project", "=", project]],
+			on_open: (name) => this.frm.events.open_task(this.frm, name),
+			// a day picked on the chart; the dialog shows dates as a range, so it ends that day
+			on_add: (values) =>
+				this.frm.events.new_task(this.frm, {
+					...values,
+					exp_end_date: values.exp_end_date || values.exp_start_date,
+				}),
+			on_filter: () => this.search_box?.$input.trigger("focus"),
+		});
+		this.gantt_filters();
+		await this.gantt.ready;
+		// it keeps the grouping picked last time
+		if (seq === this.gantt_seq) this.render_group_menu();
+	}
+
+	destroy_gantt() {
+		this.gantt_seq++;
+		this.gantt?.destroy();
+		this.gantt = null;
+		this.frm.get_field("tasks_gantt")?.$wrapper.empty();
+	}
+
+	gantt_filters() {
+		const text = this.search.trim();
+		this.gantt?.set_filters(text ? [["Task", "subject", "like", `%${text}%`]] : []);
+	}
+
+	gantt_dropdown() {
+		const current = this.gantt?.group_field || null;
+		// the fields a Gantt suggests first, as its own Group button does; all tasks here share a project
+		const fields = (frappe.views.GanttView.get_groupable_fields?.("Task") || []).filter(
+			(field) => field.suggested && field.fieldname !== "project"
+		);
+		const label = fields.find((field) => field.fieldname === current)?.label;
+		const set = (fieldname) => this.gantt?.set_group_by(fieldname).then(() => this.render_group_menu());
+		return new frappe.ui.Dropdown({
+			button: { label: __("Group: {0}", [label || __("None")]), icon: "rows-3" },
+			options: [
+				{ label: __("No grouping"), icon: "list-tree", selected: !current, onclick: () => set(null) },
+				...fields.map((field) => ({
+					label: field.label,
+					icon: field.icon,
+					selected: field.fieldname === current,
+					onclick: () => set(field.fieldname),
+				})),
+			],
+		});
+	}
+
 	// --- toolbar ---
 
 	set_search(text) {
@@ -238,13 +335,16 @@ erpnext.ProjectTasksTab = class ProjectTasksTab {
 		if (this.search_box && this.search_box.get_input_value() !== text) this.search_box.set_input(text);
 		this.push();
 		this.board_filters();
+		this.gantt_filters();
 	}
 
-	// list: grouping; board: swimlanes
+	// list and gantt: grouping; board: swimlanes
 	render_group_menu() {
 		const dropdown =
 			this.view === "board"
 				? this.lanes_dropdown()
+				: this.view === "gantt"
+				? this.gantt_dropdown()
 				: new frappe.ui.Dropdown({
 						button: {
 							label: __("Group: {0}", [GROUPS[this.group_by].label()]),
@@ -304,7 +404,9 @@ erpnext.ProjectTasksTab = class ProjectTasksTab {
 			this.search_box.$wrapper.addClass("mb-0");
 			this.search_box.$input.attr("aria-label", __("Search tasks"));
 			this.$group = $(`<div></div>`).appendTo(this.$toolbar);
-			this.$actions = $(`<div class="flex items-center gap-2 ms-auto"></div>`).appendTo(this.$toolbar);
+			this.$actions = $(
+				`<div class="flex flex-wrap items-center justify-end gap-2 ms-auto"></div>`
+			).appendTo(this.$toolbar);
 		}
 		this.search_box.set_input(this.search);
 		this.render_group_menu();
@@ -319,6 +421,19 @@ erpnext.ProjectTasksTab = class ProjectTasksTab {
 					onclick: () => this.board?.open_settings(),
 				})
 				.appendTo(this.$actions);
+		} else if (this.view === "gantt") {
+			const $settings = frappe.ui
+				.button({
+					icon: "settings-2",
+					variant: "ghost",
+					tooltip: __("Gantt settings"),
+				})
+				.appendTo(this.$actions);
+			new frappe.ui.Popover({
+				trigger: $settings,
+				align: "end",
+				content: () => this.gantt?.footer_settings() || "",
+			});
 		}
 		new frappe.ui.TabButtons({
 			label: __("View"),
@@ -326,6 +441,7 @@ erpnext.ProjectTasksTab = class ProjectTasksTab {
 			options: [
 				{ label: __("List"), value: "list", icon_left: "list" },
 				{ label: __("Board"), value: "board", icon_left: "square-kanban" },
+				{ label: __("Gantt"), value: "gantt", icon_left: "chart-gantt" },
 			],
 			on_change: (view) => this.set_view(view),
 		}).$el.appendTo(this.$actions);

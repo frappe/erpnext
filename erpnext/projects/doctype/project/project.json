@@ -40,6 +40,7 @@
   "tasks_toolbar",
   "tasks_list",
   "tasks_board",
+  "tasks_gantt",
   "more_info_tab",
   "customer_details",
   "customer",
@@ -575,13 +576,18 @@
   {
    "fieldname": "section_break_sjmx",
    "fieldtype": "Section Break"
+  },
+  {
+   "fieldname": "tasks_gantt",
+   "fieldtype": "HTML",
+   "label": "Tasks Gantt"
   }
  ],
  "icon": "folder-kanban",
  "idx": 29,
  "links": [],
  "max_attachments": 4,
- "modified": "2026-12-17 12:00:00.000000",
+ "modified": "2026-12-21 16:02:44.441504",
  "modified_by": "Administrator",
  "module": "Projects",
  "name": "Project",

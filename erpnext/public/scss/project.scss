@@ -31,8 +31,9 @@
 	max-width: calc(var(--spacing) * 48);
 }
 
-// the Tasks tab's board: its columns scroll inside, as on the Kanban page
-.project-tasks-board {
+// the Tasks tab's board and Gantt chart: they scroll inside, as on their own pages
+.project-tasks-board,
+.project-tasks-gantt {
 	height: calc(100vh - var(--spacing) * 56);
 	min-height: calc(var(--spacing) * 104);
 }

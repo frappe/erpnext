@@ -205,7 +205,8 @@
    "fieldname": "progress",
    "fieldtype": "Percent",
    "label": "% Progress",
-   "no_copy": 1
+   "no_copy": 1,
+   "read_only_depends_on": "eval:doc.status==\"Completed\""
   },
   {
    "default": "0",
@@ -436,7 +437,7 @@
  "link_display_mode": "Search",
  "links": [],
  "max_attachments": 5,
- "modified": "2026-11-02 16:48:25.316976",
+ "modified": "2026-12-22 12:42:41.026454",
  "modified_by": "Administrator",
  "module": "Projects",
  "name": "Task",
