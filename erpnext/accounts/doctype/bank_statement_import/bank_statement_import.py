@@ -13,6 +13,7 @@ import mt940
 from frappe import _
 from frappe.core.doctype.data_import.data_import import DataImport
 from frappe.core.doctype.data_import.importer import Importer, ImportFile
+from frappe.core.doctype.file.utils import find_file_by_url
 from frappe.utils.background_jobs import enqueue
 from frappe.utils.file_manager import get_file, save_file
 from frappe.utils.xlsxutils import ILLEGAL_CHARACTERS_RE, handle_html
@@ -168,6 +169,8 @@ def get_transaction_reference(txn_data: dict) -> str:
 def convert_mt940_to_csv(data_import: str, mt940_file_path: str):
 	doc = frappe.get_doc("Bank Statement Import", data_import)
 	doc.check_permission("write")
+	if not find_file_by_url(mt940_file_path):
+		frappe.throw(_("You are not permitted to access this file."), frappe.PermissionError)
 
 	_file_doc, content = get_file(mt940_file_path)
 
