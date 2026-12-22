@@ -237,6 +237,16 @@
   {
    "hidden": 0,
    "is_query_report": 1,
+   "label": "Loyalty Ledger Variance",
+   "link_count": 0,
+   "link_to": "Loyalty Ledger Variance",
+   "link_type": "Report",
+   "onboard": 0,
+   "type": "Link"
+  },
+  {
+   "hidden": 0,
+   "is_query_report": 1,
    "label": "Payment Terms Status for Sales Order",
    "link_count": 0,
    "link_to": "Payment Terms Status for Sales Order",
@@ -487,7 +497,7 @@
    "type": "Link"
   }
  ],
- "modified": "2026-12-08 13:49:18.351924",
+ "modified": "2026-12-23 00:00:33.099588",
  "modified_by": "Administrator",
  "module": "Selling",
  "module_onboarding": "Selling Onboarding",
