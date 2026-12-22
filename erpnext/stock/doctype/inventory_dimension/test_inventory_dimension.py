@@ -384,20 +384,24 @@ class TestInventoryDimension(ERPNextTestSuite):
 		self.assertEqual(get_voucher_sl_entries(receipt.name, ["project"])[0].project, project)
 
 	def test_project_dimension_reads_project_of_stock_entry_row(self):
-		create_inventory_dimension(
+		dimension = create_inventory_dimension(
 			reference_document="Project",
 			dimension_name="Stock Entry Project",
 			source_fieldname="project",
 			target_fieldname="project",
 			apply_to_all_doctypes=0,
 			document_type="Stock Entry Detail",
+			istable=1,
 		)
+		dimension.db_set("fetch_from_parent", "project")
 		project = create_project("Inventory Dimension Stock Entry Project")
+		header_project = create_project("Inventory Dimension Stock Entry Header Project")
 		warehouse = create_warehouse("Project Dimension Warehouse")
 
 		entry = make_stock_entry(
 			item_code="_Test Item", target=warehouse, qty=5, rate=100, do_not_submit=True
 		)
+		entry.project = header_project
 		entry.items[0].project = project
 		entry.submit()
 
