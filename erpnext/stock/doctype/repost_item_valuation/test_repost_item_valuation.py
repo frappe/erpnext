@@ -297,15 +297,25 @@ class TestRepostItemValuation(ERPNextTestSuite, StockTestMixin):
 		self.assertEqual(frappe.db.get_value("Repost Item Valuation", repost_doc.name, "status"), "Completed")
 
 	def test_repost_refused_inside_stock_freeze(self):
-		fields = ["stock_frozen_upto", "stock_auth_role"]
+		fields = ["stock_frozen_upto", "stock_frozen_upto_days", "stock_auth_role"]
 		original = {field: frappe.db.get_single_value("Stock Settings", field) for field in fields}
 		self.addCleanup(frappe.db.set_single_value, "Stock Settings", original)
 		frappe.db.set_single_value(
 			"Stock Settings", {"stock_frozen_upto": add_days(today(), -12), "stock_auth_role": ""}
 		)
 
-		self.assertRaises(
-			StockFreezeError, self.make_queued_item_repost, "_Test Item", add_days(today(), -20)
+		posting_date = add_days(today(), -20)
+		self.assertRaisesRegex(
+			StockFreezeError, "Stock Settings", self.make_queued_item_repost, "_Test Item", posting_date
+		)
+
+		frappe.db.set_single_value("Stock Settings", {"stock_frozen_upto": None, "stock_frozen_upto_days": 7})
+		self.assertRaisesRegex(
+			StockFreezeError,
+			"or more days old",
+			self.make_queued_item_repost,
+			"_Test Item",
+			posting_date,
 		)
 
 	@patch.dict(frappe.flags, {"dont_execute_stock_reposts": True})
@@ -700,7 +710,7 @@ class TestRepostItemValuation(ERPNextTestSuite, StockTestMixin):
 		company.role_allowed_for_frozen_entries = ""
 		company.save()
 
-		self.assertRaises(frappe.ValidationError, riv.save)
+		self.assertRaisesRegex(frappe.ValidationError, "Accounts Frozen Till Date", riv.save)
 
 		company.accounts_frozen_till_date = ""
 		company.save()
