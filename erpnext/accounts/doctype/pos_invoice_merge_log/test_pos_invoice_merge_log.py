@@ -941,6 +941,31 @@ class TestPOSInvoiceMergeLog(ERPNextTestSuite):
 			0,
 		)
 
+	def test_consolidation_splits_loyalty_redemption_accounts(self):
+		customer = "Test Loyalty Customer"
+		frappe.db.set_value("Customer", customer, "loyalty_program", "Test Single Loyalty")
+		sales = [create_pos_invoice(customer=customer, rate=10000, do_not_save=1)]
+		for account in ("Loyalty - _TC", "Write Off - _TC"):
+			sale = create_pos_invoice(customer=customer, rate=100, do_not_save=1)
+			sale.update(
+				{"redeem_loyalty_points": 1, "loyalty_points": 5, "loyalty_redemption_account": account}
+			)
+			sales.append(sale)
+		for sale, amount in zip(sales, (10000, 95, 95), strict=True):
+			sale.append("payments", {"mode_of_payment": "Cash", "account": "Cash - _TC", "amount": amount})
+			sale.insert().submit()
+
+		self.make_closing_entry()
+
+		consolidated = [frappe.db.get_value("POS Invoice", d.name, "consolidated_invoice") for d in sales]
+		# only the second account needs an invoice of its own
+		self.assertEqual(consolidated[0], consolidated[1])
+		self.assertNotEqual(consolidated[1], consolidated[2])
+		for invoice, account in zip(consolidated[1:], ("Loyalty - _TC", "Write Off - _TC"), strict=True):
+			self.assertEqual(
+				frappe.get_all("GL Entry", {"voucher_no": invoice, "account": account}, pluck="debit"), [5]
+			)
+
 	def test_consolidated_invoice_keeps_loyalty_amount_that_has_no_points(self):
 		customer = "Test Loyalty Customer"
 		frappe.db.set_value("Customer", customer, "loyalty_program", "Test Single Loyalty")

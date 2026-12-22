@@ -50,6 +50,7 @@ class POSInvoiceMergeLog(Document):
 		self.validate_pos_invoice_status()
 		self.validate_duplicate_pos_invoices()
 		self.validate_change_adjustment_account()
+		self.validate_loyalty_redemption_accounts()
 
 	def validate_change_adjustment_account(self):
 		"""The consolidated invoice posts all change adjustments to a single account."""
@@ -60,6 +61,16 @@ class POSInvoiceMergeLog(Document):
 						"POS Invoices with Change Adjustments posted to different accounts ({0}) cannot be merged together."
 					).format(", ".join(frappe.bold(account) for account in accounts))
 				)
+
+	def validate_loyalty_redemption_accounts(self):
+		"""The consolidated invoice posts all loyalty redemptions to a single account and cost center."""
+		redemption_accounts = get_loyalty_redemption_accounts([d.pos_invoice for d in self.pos_invoices])
+		if len(set(redemption_accounts.values())) > 1:
+			frappe.throw(
+				_(
+					"POS Invoices with Loyalty Points redeemed to different accounts or cost centers cannot be merged together: {0}."
+				).format(", ".join(frappe.bold(name) for name in redemption_accounts))
+			)
 
 	def validate_duplicate_pos_invoices(self):
 		pos_occurences = {}
@@ -520,6 +531,20 @@ def get_change_adjustment_accounts(pos_invoices: list[str]) -> list[str]:
 	return sorted(accounts, key=str.casefold)
 
 
+def get_loyalty_redemption_accounts(pos_invoices: list[str]) -> dict[str, tuple]:
+	"""Return (account, cost center) of each POS Invoice that redeems points."""
+	if not pos_invoices:
+		return {}
+
+	invoices = frappe.get_all(
+		"POS Invoice",
+		filters={"name": ["in", pos_invoices], "redeem_loyalty_points": 1, "loyalty_amount": ["!=", 0]},
+		fields=["name", "loyalty_redemption_account", "loyalty_redemption_cost_center"],
+		order_by="name",
+	)
+	return {d.name: (d.loyalty_redemption_account, d.loyalty_redemption_cost_center) for d in invoices}
+
+
 def set_summed_amounts(invoice, data, fieldnames):
 	for fieldname in fieldnames:
 		invoice.set(fieldname, sum(flt(doc.get(fieldname)) for doc in data))
@@ -602,10 +627,17 @@ def split_invoices_by_accounting_dimension(pos_invoices):
 	dimension_fields = [d.fieldname for d in get_checks_for_pl_and_bs_accounts()]
 	# invoices posting change adjustments to different accounts are consolidated separately
 	dimension_fields += ["cost_center", "project", "change_adjustment_account"]
-	invoice_dimensions = get_pos_invoice_values([d.pos_invoice for d in pos_invoices], dimension_fields)
+	names = [d.pos_invoice for d in pos_invoices]
+	invoice_dimensions = get_pos_invoice_values(names, dimension_fields)
+	redemption_accounts = get_loyalty_redemption_accounts(names)
+	# invoices without a redemption go with the first account, so that one account causes no split
+	default_redemption_account = next(iter(redemption_accounts.values()), None)
 	for invoice in pos_invoices:
 		dimensions = invoice_dimensions[invoice.pos_invoice]
 		accounting_dimensions = {field: dimensions[field] for field in dimension_fields}
+		accounting_dimensions["loyalty_redemption"] = redemption_accounts.get(
+			invoice.pos_invoice, default_redemption_account
+		)
 
 		accounting_dimensions_dic_hash = hashlib.sha256(
 			json.dumps(accounting_dimensions).encode()
