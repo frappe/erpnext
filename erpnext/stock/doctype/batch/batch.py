@@ -163,6 +163,7 @@ class Batch(Document):
 	def validate(self):
 		self.item_has_batch_enabled()
 		self.set_batchwise_valuation()
+		self.set_manufacturing_date()
 		self.validate_from_to_dates("manufacturing_date", "expiry_date")
 
 	def item_has_batch_enabled(self):
@@ -222,7 +223,6 @@ class Batch(Document):
 			self.use_batchwise_valuation = 1
 
 	def before_save(self):
-		self.set_manufacturing_date()
 		self.set_expiry_date()
 
 	def set_manufacturing_date(self):
