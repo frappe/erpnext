@@ -452,6 +452,22 @@ class TestInventoryDimension(ERPNextTestSuite):
 			capitalization.stock_items[0].store = "Store 1"
 			capitalization.validate_inventory_dimension_mandatory()
 
+	def test_mandatory_dimension_on_draft_saved_with_ignore_mandatory(self):
+		create_inventory_dimension(
+			reference_document="Store", dimension_name="Store", apply_to_all_doctypes=1
+		)
+		draft = create_delivery_note(qty=5, do_not_save=True)
+		draft.flags.ignore_mandatory = True
+		with patch_mandatory_store_dimension():
+			draft.validate_inventory_dimension_mandatory()
+
+			draft.docstatus = 1
+			self.assertRaisesRegex(
+				frappe.ValidationError,
+				"is mandatory for the Inventory Dimension",
+				draft.validate_inventory_dimension_mandatory,
+			)
+
 	def test_dimension_condition_limits_rows(self):
 		dimension = frappe._dict(name="Pallet", condition="doc.qty > 100", type_of_transaction="Both")
 		module = "erpnext.stock.doctype.inventory_dimension.inventory_dimension"
