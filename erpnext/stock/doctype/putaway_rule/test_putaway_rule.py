@@ -580,6 +580,20 @@ class TestPutawayRule(ERPNextTestSuite):
 		rule.save()
 		self.assertEqual((rule.conversion_factor, rule.stock_capacity), (10, 30))
 
+	def test_putaway_rule_can_be_disabled_when_stock_exceeds_its_capacity(self):
+		item = make_item(properties={"is_stock_item": 1}).name
+		make_stock_entry(item_code=item, target=self.warehouse_1, qty=10, basic_rate=100)
+		rule = create_putaway_rule(item_code=item, warehouse=self.warehouse_1, capacity=10)
+		frappe.db.set_value("Putaway Rule", rule.name, {"capacity": 6, "stock_capacity": 6})
+		rule.reload()
+
+		rule.disable = 1
+		rule.save()
+		self.assertEqual(frappe.db.get_value("Putaway Rule", rule.name, "disable"), 1)
+
+		rule.disable = 0
+		self.assertRaises(frappe.ValidationError, rule.save)
+
 	def test_putaway_rule_needs_an_enabled_ledger_warehouse_and_a_stock_item(self):
 		stock_item = make_item(properties={"is_stock_item": 1}).name
 		non_stock_item = make_item(properties={"is_stock_item": 0}).name
