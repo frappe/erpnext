@@ -234,7 +234,18 @@ class StockEntry(StockController):
 		apply_rule = self.apply_putaway_rule and (self.purpose in ["Material Transfer", "Material Receipt"])
 
 		if self.get("items") and apply_rule:
+<<<<<<< HEAD
 			_apply_putaway_rule(self.doctype, self.get("items"), self.company, purpose=self.purpose)
+=======
+			if items := _apply_putaway_rule(
+				self.doctype,
+				self.get("items"),
+				self.company,
+				purpose=self.purpose,
+				on_submit=self._action == "submit",
+			):
+				self.items = items
+>>>>>>> f80c4f8 (fix: refuse submit when putaway rules no longer fit the saved qty (#72408))
 
 		if self.cost_center:
 			for item in self.items:
