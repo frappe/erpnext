@@ -941,12 +941,7 @@ frappe.ui.form.on("Stock Entry", {
 				},
 				callback: function (r) {
 					if (!r.exc) {
-						let fields = ["actual_qty", "basic_rate"];
-						if (frm.doc.purpose == "Material Receipt") {
-							fields = ["actual_qty"];
-						}
-
-						fields.forEach((field) => {
+						["actual_qty", "basic_rate"].forEach((field) => {
 							frappe.model.set_value(cdt, cdn, field, r.message[field] || 0.0);
 						});
 						frm.events.calculate_basic_amount(frm, child);
