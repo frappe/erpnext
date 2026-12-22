@@ -3926,6 +3926,58 @@ class TestDeliveryNote(ERPNextTestSuite):
 		make_batch_return(3).submit()
 		self.assertRaises(frappe.ValidationError, make_batch_return(2).submit)
 
+	def test_sales_return_rate_of_a_batch_held_in_two_bundle_entries(self):
+		from erpnext.stock.doctype.delivery_note.mapper import make_sales_return
+
+		item = make_item(properties={"has_batch_no": 1, "is_stock_item": 1, "valuation_method": "FIFO"}).name
+		batch = frappe.get_doc(
+			{"doctype": "Batch", "item": item, "batch_id": frappe.generate_hash()}
+		).insert()
+		batch.db_set("use_batchwise_valuation", 0)
+		for qty, rate in ((2, 100), (3, 200)):
+			make_stock_entry(
+				item_code=item,
+				target="_Test Warehouse - _TC",
+				qty=qty,
+				basic_rate=rate,
+				batch_no=batch.name,
+				use_serial_batch_fields=1,
+			)
+		dn = create_delivery_note(
+			item_code=item, qty=5, rate=500, batch_no=batch.name, use_serial_batch_fields=1
+		)
+
+		# the bundle validation refuses a repeated batch, so split the entry in the database
+		entry = frappe.get_doc("Serial and Batch Bundle", dn.items[0].serial_and_batch_bundle).entries[0]
+		entry.db_set({"qty": -2, "incoming_rate": 100, "stock_value_difference": -200})
+		frappe.get_doc(
+			{
+				**entry.as_dict(),
+				"name": None,
+				"qty": -3,
+				"incoming_rate": 200,
+				"stock_value_difference": -600,
+				"idx": 2,
+			}
+		).db_insert()
+
+		sales_return = make_sales_return(dn.name)
+		sales_return.items[0].qty = -3
+		sales_return.items[0].serial_and_batch_bundle = None
+		sales_return.items[0].use_serial_batch_fields = 1
+		sales_return.items[0].batch_no = batch.name
+		sales_return.save().submit()
+
+		# the batch delivered 800 for 5, so 3 come back at 160 each
+		self.assertEqual(
+			frappe.db.get_value(
+				"Stock Ledger Entry",
+				{"voucher_no": sales_return.name, "is_cancelled": 0},
+				"stock_value_difference",
+			),
+			480,
+		)
+
 	def test_partial_sales_return_batch_no_for_batched_item_in_dn(self):
 		from erpnext.stock.doctype.delivery_note.delivery_note import make_sales_return
 
