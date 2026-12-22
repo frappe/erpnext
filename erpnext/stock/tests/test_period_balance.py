@@ -6,8 +6,12 @@ import frappe
 from frappe.query_builder.functions import Sum
 from frappe.utils import add_days, getdate, now_datetime, today
 
+from erpnext.stock import stock_ledger
 from erpnext.stock.doctype.item.test_item import make_item
 from erpnext.stock.doctype.repost_item_valuation.repost_item_valuation import repost
+from erpnext.stock.doctype.serial_and_batch_bundle.services.future_transactions import (
+	BundleFutureTransactions,
+)
 from erpnext.stock.doctype.stock_entry.stock_entry_utils import make_stock_entry
 from erpnext.stock.doctype.stock_reconciliation.stock_reconciliation import (
 	EmptyStockReconciliationItemsError,
@@ -23,7 +27,8 @@ from erpnext.stock.period_balance.fill import (
 	verify_period_balances,
 )
 from erpnext.stock.period_balance.item_balance import get_stored_periods
-from erpnext.stock.stock_ledger import NegativeStockError, get_next_stock_reco
+from erpnext.stock.period_balance.qty_shift import PeriodQtyShift
+from erpnext.stock.stock_ledger import FutureQtyShift, NegativeStockError, get_next_stock_reco
 from erpnext.stock.tests.test_utils import get_ledger_entries, get_ledger_entry
 from erpnext.tests.utils import ERPNextTestSuite
 
@@ -105,6 +110,41 @@ def post_op(op, item_code, docs, warehouse=WAREHOUSE, company=None):
 	if active:
 		rng = random.Random(index)
 		rng.choice(active).cancel()
+
+
+def make_batch_item():
+	item_code = make_item(
+		properties={"has_batch_no": 1, "create_new_batch": 0, "valuation_method": "FIFO"}
+	).name
+	batches = [
+		frappe.get_doc({"doctype": "Batch", "item": item_code, "batch_id": f"{item_code}-{index}"})
+		.insert()
+		.name
+		for index in range(2)
+	]
+	return item_code, batches
+
+
+def post_batch_op(op, item_code, batches, docs):
+	kind, qty, rate, index, day = op
+	common = {
+		"item_code": item_code,
+		"batch_no": batches[index % 2],
+		"posting_date": add_days(get_date(10, 1), day),
+		"posting_time": "10:00:00",
+	}
+	if kind == "SR":
+		return create_stock_reconciliation(
+			warehouse=WAREHOUSE, qty=qty, rate=rate, reconcile_all_serial_batch=index % 3 == 0, **common
+		)
+	if kind in ("I", "T"):
+		return make_stock_entry(source=WAREHOUSE, qty=qty, **common)
+
+	return (
+		post_op(op, item_code, docs)
+		if kind == "C"
+		else make_stock_entry(target=WAREHOUSE, qty=qty, rate=rate, **common)
+	)
 
 
 class TestPeriodBalance(ERPNextTestSuite):
@@ -291,15 +331,7 @@ class TestPeriodBalance(ERPNextTestSuite):
 	@ERPNextTestSuite.change_settings("Stock Settings", {"allow_negative_stock": 1})
 	@ERPNextTestSuite.change_settings("Stock Reposting Settings", PERIOD_ON)
 	def test_batch_period_balances_match_bundle_totals(self):
-		item_code = make_item(
-			properties={"has_batch_no": 1, "create_new_batch": 0, "valuation_method": "FIFO"}
-		).name
-		batches = [
-			frappe.get_doc({"doctype": "Batch", "item": item_code, "batch_id": f"{item_code}-{index}"})
-			.insert()
-			.name
-			for index in range(2)
-		]
+		item_code, batches = make_batch_item()
 		for month, day, batch_no, qty in ((11, 3, 0, 10), (12, 1, 1, 6), (10, 5, 1, 4), (11, 20, 0, -3)):
 			kwargs = {"target": WAREHOUSE, "basic_rate": 50 + day} if qty > 0 else {"source": WAREHOUSE}
 			self.post(month, day, item_code, qty=abs(qty), batch_no=batches[batch_no], **kwargs)
@@ -323,6 +355,81 @@ class TestPeriodBalance(ERPNextTestSuite):
 				limit=1,
 			)[0]
 			self.assertEqual(closing, total)
+
+	@ERPNextTestSuite.change_settings("Stock Reposting Settings", PERIOD_ON)
+	def test_back_dated_batch_receipt_shift_stops_at_a_later_reconciliation_of_its_batch(self):
+		item_code, (batch_a, batch_b) = make_batch_item()
+		for batch_no in (batch_a, batch_b):
+			self.post(10, 10, item_code, target=WAREHOUSE, qty=10, basic_rate=100, batch_no=batch_no)
+		self.reconcile(11, 5, item_code, batch_b, 4)
+		self.post(11, 15, item_code, source=WAREHOUSE, qty=4, batch_no=batch_b)
+		self.post(11, 25, item_code, source=WAREHOUSE, qty=1, batch_no=batch_a)
+		reconciliation = self.reconcile(12, 5, item_code, batch_a, 3)
+		self.post(12, 20, item_code, target=WAREHOUSE, qty=1, basic_rate=100, batch_no=batch_b)
+
+		shifts = []
+		with (
+			patch.dict(frappe.flags, {"dont_execute_stock_reposts": True}),
+			patch.object(stock_ledger, "get_qty_shift", side_effect=get_shift_with_ledger_walk(shifts)),
+			patch.object(FutureQtyShift, "PAGE_SIZE", 2),
+			patch.object(BundleFutureTransactions, "check_future_entries_exists"),
+		):
+			self.post(10, 15, item_code, target=WAREHOUSE, qty=5, basic_rate=90, batch_no=batch_a)
+
+		(walk, shift), *_ = shifts
+		self.assertIsInstance(shift, PeriodQtyShift)
+		self.assertEqual(get_shift_result(shift), get_shift_result(walk))
+		self.assertEqual(get_shift_result(shift), (reconciliation.name, None, True))
+		self.assertEqual(verify_period_balances(item_code), [])
+
+	def test_batch_negative_stock_check_matches_ledger_check_for_fuzz_scenarios(self):
+		for seed in range(3):
+			outcomes = []
+			for settings in (PERIOD_OFF, PERIOD_ON):
+				rng = random.Random(seed)
+				ops = make_random_ops(rng, 14)
+				rng.shuffle(ops)
+				ops[:0] = [("R", 20, 100, -2, 0), ("R", 20, 100, -1, 0)]
+				item_code, batches = make_batch_item()
+				with (
+					self.change_settings("Stock Settings", NEGATIVE_STOCK_OFF),
+					self.change_settings("Stock Reposting Settings", settings),
+				):
+					outcomes.append(self.post_and_collect_batch_outcomes(ops, item_code, batches))
+					outcomes[-1].append(get_ledger(item_code))
+
+				if settings == PERIOD_ON:
+					self.assertEqual(verify_period_balances(item_code), [], f"seed {seed}")
+
+			self.assertEqual(outcomes[0], outcomes[1], f"seed {seed}")
+
+	def post_and_collect_batch_outcomes(self, ops, item_code, batches):
+		docs, outcomes = {}, []
+		for op in ops:
+			frappe.db.savepoint("batch_period_fuzz")
+			try:
+				docs[op[3]] = post_batch_op(op, item_code, batches, docs)
+				outcomes.append("ok")
+			except frappe.ValidationError as error:
+				frappe.db.rollback(save_point="batch_period_fuzz")
+				frappe.local.message_log = []
+				message = str(error).replace(batches[0], "BATCH-0").replace(batches[1], "BATCH-1")
+				message = message.replace(item_code, "ITEM")
+				outcomes.append(f"{type(error).__name__}: {message.split(' for ')[0]}")
+
+		return outcomes
+
+	def reconcile(self, month, day, item_code, batch_no, qty):
+		return create_stock_reconciliation(
+			item_code=item_code,
+			warehouse=WAREHOUSE,
+			batch_no=batch_no,
+			qty=qty,
+			rate=100,
+			reconcile_all_serial_batch=0,
+			posting_date=get_date(month, day),
+			posting_time="10:00:00",
+		)
 
 	@ERPNextTestSuite.change_settings("Stock Reposting Settings", PERIOD_ON)
 	def test_batch_min_qty_counts_a_serial_receipt_once_per_bundle(self):
@@ -468,3 +575,20 @@ class TestPeriodBalance(ERPNextTestSuite):
 			with patch.object(frappe, "enqueue") as enqueue:
 				enqueue_period_balance_fill()
 			self.assertFalse(enqueue.called)
+
+
+def get_shift_with_ledger_walk(shifts):
+	original = stock_ledger.get_qty_shift
+
+	def get_shift(args, qty_shift):
+		walk = FutureQtyShift(frappe._dict(args), qty_shift)
+		walk.run()
+		shifts.append((walk, original(args, qty_shift)))
+		return shifts[-1][1]
+
+	return get_shift
+
+
+def get_shift_result(shift):
+	first_negative = shift.first_negative[0].voucher_no if shift.first_negative else None
+	return (shift.reco.voucher_no if shift.reco else None, first_negative, shift.has_later_entries)

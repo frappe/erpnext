@@ -1,10 +1,12 @@
 import frappe
-from frappe.utils import flt
+from frappe.query_builder.functions import Coalesce
+from frappe.utils import flt, get_datetime
 
 from erpnext.stock.period_balance import (
 	get_next_period_start,
 	get_period_datetime,
 	get_period_start,
+	is_before,
 	is_period_balance_used,
 )
 from erpnext.stock.period_balance.item_balance import (
@@ -24,8 +26,7 @@ def is_period_shift_used(args):
 	return (
 		not args.get("is_cancelled")
 		and args.get("voucher_type") != "Stock Reconciliation"
-		and not (args.get("has_batch_no") or args.get("batch_no"))
-		and is_period_lookup_used(args.get("item_code"))
+		and is_period_balance_used()
 	)
 
 
@@ -43,6 +44,7 @@ class PeriodQtyShift(FutureQtyShift):
 	def check_later_periods(self):
 		item_code, warehouse = self.args.get("item_code"), self.args.get("warehouse")
 		periods = get_later_periods(item_code, warehouse, self.period_start)
+		batch_reco = self.get_next_batch_reco() if periods else None
 		for period in periods:
 			self.has_later_entries = True
 			min_qty = period.min_qty
@@ -51,6 +53,9 @@ class PeriodQtyShift(FutureQtyShift):
 				self.reco = get_first_reconciliation(
 					item_code, warehouse, period.first_reconciliation_datetime, FUTURE_SHIFT_FIELDS
 				)
+
+			if is_in_period(batch_reco, period) and not (self.reco and is_before(self.reco, batch_reco)):
+				self.reco = batch_reco
 
 			if not self.first_negative and flt(flt(min_qty) + self.qty_shift, 9) < 0:
 				self.first_negative = self.find_negative_in_period(period.period_start)
@@ -71,6 +76,76 @@ class PeriodQtyShift(FutureQtyShift):
 				break
 
 		return scan.first_negative
+
+	def get_next_batch_reco(self):
+		"""The first later Stock Reconciliation that sets the balance of this entry's batches. Period
+		balances record only reconciliations without batches."""
+		batches = self.get_batches()
+		if not batches:
+			return None
+
+		sle = frappe.qb.DocType("Stock Ledger Entry")
+		query = get_batch_reco_query(sle, self.args, self.to_datetime)
+		bundles = get_batch_reco_bundles(self.args.get("warehouse"), batches, self.to_datetime)
+		recos = run_forcing_index(query.where(sle.batch_no.isin(batches)), "batch_no")
+		if bundles:
+			recos += run_forcing_index(
+				query.where(sle.serial_and_batch_bundle.isin(bundles)), "serial_and_batch_bundle"
+			)
+
+		return min(recos, key=get_sort_key) if recos else None
+
+
+def is_in_period(entry, period):
+	return bool(entry) and get_period_start(entry.posting_datetime) == period.period_start
+
+
+def get_sort_key(entry):
+	return get_datetime(entry.posting_datetime), get_datetime(entry.creation), entry.name
+
+
+def get_batch_reco_query(sle, args, from_datetime):
+	return (
+		frappe.qb.from_(sle)
+		.select(*FUTURE_SHIFT_FIELDS)
+		.where(
+			(sle.item_code == args.get("item_code"))
+			& (sle.warehouse == args.get("warehouse"))
+			& (sle.voucher_type == "Stock Reconciliation")
+			& (sle.voucher_no != args.get("voucher_no"))
+			& (sle.is_cancelled == 0)
+			& sle.correction_of.isnull()
+			& (sle.posting_datetime >= from_datetime)
+			& ((sle.has_batch_no == 1) | (Coalesce(sle.batch_no, "") != ""))
+		)
+		.orderby(sle.posting_datetime)
+		.orderby(sle.creation)
+		.orderby(sle.name)
+		.limit(1)
+	)
+
+
+def get_batch_reco_bundles(warehouse, batches, from_datetime):
+	entry = frappe.qb.DocType("Serial and Batch Entry")
+	return (
+		frappe.qb.from_(entry)
+		.select(entry.parent)
+		.distinct()
+		.where(
+			(entry.warehouse == warehouse)
+			& entry.batch_no.isin(batches)
+			& (entry.voucher_type == "Stock Reconciliation")
+			& (entry.posting_datetime >= from_datetime)
+		)
+		.run(pluck=True)
+	)
+
+
+def run_forcing_index(query, index):
+	if frappe.db.db_type == "mariadb":
+		query = query.force_index(index)
+
+	return query.run(as_dict=True)
 
 
 def get_next_stock_reco_from_periods(query, sle, kwargs):
