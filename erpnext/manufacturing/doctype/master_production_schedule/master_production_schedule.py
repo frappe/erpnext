@@ -550,7 +550,7 @@ def get_own_lead_time(lead_time, qty, is_manufactured):
 		return 0
 
 	if is_manufactured:
-		days = get_days_needed(lead_time, qty, 0)
+		days = max(get_days_needed(lead_time, qty, 0), 0)
 	else:
 		days = flt(lead_time.purchase_time)
 

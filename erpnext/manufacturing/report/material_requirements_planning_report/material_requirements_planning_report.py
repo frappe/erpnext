@@ -22,6 +22,9 @@ from frappe.utils import (
 from frappe.utils.nestedset import get_descendants_of
 
 from erpnext.accounts.report.utils import validate_date_range
+from erpnext.manufacturing.doctype.master_production_schedule.master_production_schedule import (
+	get_own_lead_time,
+)
 from erpnext.manufacturing.doctype.sales_forecast.sales_forecast import get_forecast_period
 from erpnext.stock.get_item_details import get_conversion_factor
 
@@ -1406,10 +1409,7 @@ def get_item_lead_time(item_code, type_of_material, qty=1):
 	"""Return calendar days, scaling only manufacturing time by the required quantity."""
 	details = get_item_lead_time_details(item_code)
 	if type_of_material == "Manufacture":
-		if qty <= 0:
-			return 0
-		# Keep MRP's 24-hour planning day; buffer days do not increase production capacity.
-		time_in_days = max(flt(details.manufacturing_time_in_mins), 0) * qty / 1440.0
+		return get_own_lead_time(details, qty, True) if qty > 0 else 0
 	else:
 		if details.purchase_time is None:
 			return 0
@@ -1424,7 +1424,15 @@ def get_item_lead_time_details(item_code):
 		frappe.db.get_value(
 			"Item Lead Time",
 			{"item_code": item_code},
-			["manufacturing_time_in_mins", "purchase_time", "buffer_time"],
+			[
+				"capacity_per_day",
+				"manufacturing_time_in_mins",
+				"no_of_shift",
+				"shift_time_in_hours",
+				"no_of_workstations",
+				"purchase_time",
+				"buffer_time",
+			],
 			as_dict=True,
 		)
 		or frappe._dict()
