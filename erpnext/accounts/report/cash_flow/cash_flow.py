@@ -122,6 +122,8 @@ def execute(filters=None):
 					"accounts": accounts,
 					"parent_section": cash_flow_section["section_header"],
 					"currency": currency,
+					"year_start_date": period_list[0]["year_start_date"],
+					"year_end_date": period_list[-1]["year_end_date"],
 				}
 			)
 			data.append(row_data)
