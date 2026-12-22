@@ -1380,6 +1380,9 @@ class Item(Document):
 				"BOM",
 			]
 
+		# A receipt against an invoice booked as non-stock would book the cost twice
+		is_stock_turned_on = "is_stock_item" in changed_fields and cint(self.is_stock_item)
+
 		for doctype in linked_doctypes:
 			filters = {"item_code": self.name, "docstatus": 1}
 
@@ -1400,7 +1403,7 @@ class Item(Document):
 					"Purchase Invoice Item",
 					"Sales Invoice Item",
 				)
-				and "is_stock_item" not in changed_fields
+				and not is_stock_turned_on
 			):
 				# If Invoice has Stock impact, only then consider it.
 				if linked_doc := frappe.db.get_value(
