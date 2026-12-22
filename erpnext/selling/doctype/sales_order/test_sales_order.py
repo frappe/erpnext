@@ -22,6 +22,7 @@ from erpnext.maintenance.doctype.maintenance_visit.test_maintenance_visit import
 	make_maintenance_visit,
 )
 from erpnext.manufacturing.doctype.blanket_order.test_blanket_order import make_blanket_order
+from erpnext.selling.doctype.product_bundle.product_bundle import make_new_version
 from erpnext.selling.doctype.product_bundle.test_product_bundle import make_product_bundle
 from erpnext.selling.doctype.sales_order.mapper import (
 	create_pick_list,
@@ -1936,6 +1937,58 @@ class TestSalesOrder(ERPNextTestSuite):
 
 		mr = make_material_request(so.name)
 		self.assertEqual(mr.items[0].item_code, "_Packed Item New 2")
+
+	def test_inactive_bundle_version_requests_only_components(self):
+		component = make_item(properties={"is_stock_item": 1}).name
+		bundle = make_item(properties={"is_stock_item": 0}).name
+		product_bundle = make_product_bundle(bundle, [component], qty=2)
+		so = make_sales_order(item_code=bundle, qty=3, warehouse="_Test Warehouse - _TC")
+
+		product_bundle.is_active = 0
+		product_bundle.save()
+
+		mr = make_material_request(so.name)
+		self.assertEqual([(row.item_code, row.qty) for row in mr.items], [(component, 6)])
+		mr.items[0].qty = 2
+		mr.schedule_date = mr.items[0].schedule_date = so.delivery_date
+		mr.submit()
+
+		mr = make_material_request(so.name)
+		self.assertEqual([(row.item_code, row.qty) for row in mr.items], [(component, 4)])
+
+	def test_inactive_bundle_version_orders_only_components(self):
+		component = make_item(properties={"is_stock_item": 1}).name
+		bundle = make_item(properties={"is_stock_item": 0}).name
+		product_bundle = make_product_bundle(bundle, [component], qty=2)
+		so = make_sales_order(item_code=bundle, qty=3, warehouse="_Test Warehouse - _TC")
+
+		product_bundle.is_active = 0
+		product_bundle.save()
+
+		po = make_purchase_order(so.name, [{"name": so.items[0].name, "supplier": "_Test Supplier"}])[0]
+		self.assertEqual([(row.item_code, row.qty) for row in po.items], [(component, 6)])
+
+	def test_item_made_bundle_after_order_keeps_order_date(self):
+		component = make_item(properties={"is_stock_item": 1}).name
+		item = make_item(properties={"is_stock_item": 0}).name
+		so = make_sales_order(item_code=item, qty=3, warehouse="_Test Warehouse - _TC")
+		make_product_bundle(item, [component], qty=2)
+
+		po = make_purchase_order(so.name, [{"name": so.items[0].name, "supplier": "_Test Supplier"}])[0]
+		self.assertEqual(getdate(po.items[0].schedule_date), getdate(so.items[0].delivery_date))
+
+	def test_plain_row_stamped_with_old_bundle_version_orders_active_version(self):
+		component = make_item(properties={"is_stock_item": 1}).name
+		item = make_item(properties={"is_stock_item": 0}).name
+		so = make_sales_order(item_code=item, qty=3, warehouse="_Test Warehouse - _TC")
+		old_version = make_product_bundle(item, [component], qty=2).name
+		so.items[0].db_set("product_bundle", old_version)
+		new_version = make_new_version(old_version)
+		new_version.insert()
+		new_version.submit()
+
+		po = make_purchase_order(so.name, [{"name": so.items[0].name, "supplier": "_Test Supplier"}])[0]
+		self.assertEqual(po.items[0].product_bundle, new_version.name)
 
 	def test_bin_details_of_packed_item(self):
 		# test Update Items with product bundle
