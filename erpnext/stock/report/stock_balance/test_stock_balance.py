@@ -129,6 +129,29 @@ class TestStockBalance(ERPNextTestSuite):
 			{plant_a: (5, 500), plant_b: (3, 300)},
 		)
 
+	def test_dimension_filter_given_as_a_single_value(self):
+		from erpnext.stock.doctype.stock_reconciliation.test_stock_reconciliation import make_plant_dimension
+
+		plant_a, plant_b = make_plant_dimension()
+		sr = frappe.new_doc("Stock Reconciliation")
+		sr.update({"purpose": "Opening Stock", "company": "_Test Company"})
+		for plant, qty in ((plant_a, 5), (plant_b, 3)):
+			sr.append(
+				"items",
+				{
+					"item_code": self.item.name,
+					"warehouse": "_Test Warehouse - _TC",
+					"qty": qty,
+					"valuation_rate": 100,
+					"id_plant": plant,
+				},
+			)
+		sr.submit()
+
+		for plant_filter in (plant_a, [plant_a]):
+			rows = stock_balance(_dict(self.filters, id_plant=plant_filter))
+			self.assertEqual([(row.bal_qty, row.bal_val) for row in rows], [(5, 500)])
+
 	def test_reconciliation_without_dimension_in_dimension_wise_stock(self):
 		from erpnext.stock.doctype.stock_reconciliation.test_stock_reconciliation import (
 			create_stock_reconciliation,
