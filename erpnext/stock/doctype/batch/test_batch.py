@@ -1335,6 +1335,19 @@ class TestBatch(ERPNextTestSuite):
 		self.assertEqual(batch.manufacturing_date, posting_date)
 		self.assertEqual(batch.expiry_date, add_to_date(posting_date, days=10))
 
+	def test_batch_with_only_expiry_date_cannot_expire_before_manufacturing(self):
+		item_code = make_item(properties={"has_batch_no": 1, "has_expiry_date": 1}).name
+		batch = frappe.get_doc(
+			{
+				"doctype": "Batch",
+				"batch_id": frappe.generate_hash(length=10),
+				"item": item_code,
+				"expiry_date": add_to_date(getdate(), days=-10),
+			}
+		)
+
+		self.assertRaises(frappe.exceptions.InvalidDates, batch.insert)
+
 	def test_autocreation_of_batches(self):
 		"""
 		Test if auto created Serial No excludes existing serial numbers
@@ -1496,6 +1509,7 @@ def make_new_batch(**args):
 				"doctype": "Batch",
 				"batch_id": args.batch_id,
 				"item": args.item_code,
+				"manufacturing_date": args.manufacturing_date,
 				"expiry_date": args.expiry_date,
 			}
 		)
