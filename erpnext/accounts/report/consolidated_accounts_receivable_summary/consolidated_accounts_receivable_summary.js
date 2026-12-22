@@ -83,7 +83,7 @@ frappe.query_reports["Consolidated Accounts Receivable Summary"] = {
 		},
 		{
 			fieldname: "show_future_payments",
-			label: __("Show Future Payments"),
+			label: __("Show Future and Draft Payments"),
 			fieldtype: "Check",
 		},
 		{
