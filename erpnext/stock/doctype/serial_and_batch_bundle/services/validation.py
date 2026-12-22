@@ -301,6 +301,8 @@ class BundleValidation:
 				"posting_datetime": self.doc.posting_datetime,
 				"serial_nos": serial_nos,
 				"check_serial_nos": True,
+				"for_stock_levels": True,
+				"ignore_reserved_stock": True,
 			}
 		)
 
