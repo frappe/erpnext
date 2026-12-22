@@ -432,7 +432,7 @@ class TestStockValuationComparison(ERPNextTestSuite):
 		)
 
 		preview = get_repost_preview("_Test Company", [sle])
-		self.assertIn("You cannot repost item valuation before", preview[0]["blocked_reason"])
+		self.assertIn("Accounts Frozen Till Date", preview[0]["blocked_reason"])
 
 		result = make_repost_entries("_Test Company", [sle])
 		self.assertFalse(result["created"])
