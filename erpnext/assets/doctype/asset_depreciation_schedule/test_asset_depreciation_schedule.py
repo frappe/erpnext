@@ -226,6 +226,29 @@ class TestAssetDepreciationSchedule(ERPNextTestSuite):
 		]
 		self.assertEqual(schedules, expected_schedules)
 
+	def test_existing_asset_partial_first_period_with_month_end_posting_date(self):
+		cases = (
+			("2024-04-15", "2026-04-30", 1, 60, 24, 46000, 2029.25, "2029-04-15"),
+			("2025-05-16", "2026-06-30", 3, 8, 4, 55000, 14462.1, "2027-05-16"),
+		)
+		for available, start, frequency, total, opening, opening_depr, amount, last_date in cases:
+			with self.subTest(frequency=frequency):
+				asset = create_asset(
+					calculate_depreciation=1,
+					available_for_use_date=available,
+					depreciation_start_date=start,
+					frequency_of_depreciation=frequency,
+					total_number_of_depreciations=total,
+					net_purchase_amount=120000,
+					opening_number_of_booked_depreciations=opening,
+					opening_accumulated_depreciation=opening_depr,
+				)
+				schedule = get_depr_schedule(asset.name, "Draft")
+				self.assertEqual(flt(schedule[0].depreciation_amount, 2), amount)
+				self.assertEqual(flt(schedule[1].depreciation_amount, 2), amount)
+				self.assertEqual(getdate(schedule[-1].schedule_date), getdate(last_date))
+				self.assertEqual(schedule[-1].accumulated_depreciation_amount, 120000)
+
 	def test_schedule_sl_method_for_existing_asset_with_frequency_of_3_months(self):
 		asset = create_asset(
 			calculate_depreciation=1,
