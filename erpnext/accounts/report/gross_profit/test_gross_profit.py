@@ -1142,6 +1142,43 @@ class TestGrossProfit(ERPNextTestSuite):
 		self.assertEqual((first_row.qty, second_row.qty), (0, 0))
 
 	@ERPNextTestSuite.change_settings("Selling Settings", {"allow_multiple_items": True})
+	def test_return_without_restock_keeps_buying_amount(self):
+		"""A credit note that does not put the stock back must not reverse the cost of goods sold."""
+		for return_updates_stock, expected_buying_amount in ((0, 190.0), (1, 0.0)):
+			with self.subTest(return_updates_stock=return_updates_stock):
+				item = create_item(
+					f"_Test Gross Profit Return Restock {return_updates_stock}",
+					warehouse=self.warehouse,
+					company=self.company,
+				)
+				make_stock_entry(
+					company=self.company, item_code=item.name, target=self.warehouse, qty=1, basic_rate=190
+				)
+				sales_invoice = self.create_sales_invoice(qty=1, rate=460, do_not_submit=True)
+				sales_invoice.items[0].item_code = item.name
+				sales_invoice.items[0].item_name = item.name
+				sales_invoice.update_stock = 1
+				sales_invoice.save().submit()
+
+				sales_return = make_sales_return(sales_invoice.name)
+				sales_return.update_stock = return_updates_stock
+				sales_return.save().submit()
+
+				filters = frappe._dict(
+					company=self.company,
+					from_date=sales_invoice.posting_date,
+					to_date=sales_invoice.posting_date,
+					group_by="Item Code",
+					item_code=item.name,
+				)
+				_, data = execute(filters=filters)
+				item_row = next(row for row in data if row.item_code == item.name)
+
+				self.assertEqual(item_row.qty, 0)
+				self.assertEqual(item_row.selling_amount, 0)
+				self.assertEqual(item_row.buying_amount, expected_buying_amount)
+				self.assertEqual(item_row.gross_profit, -expected_buying_amount)
+
 	def test_return_keeps_buying_amount_of_unreturned_row(self):
 		unreturned_item = create_item(
 			"_Test Gross Profit Unreturned Item", warehouse=self.warehouse, company=self.company

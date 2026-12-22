@@ -658,27 +658,37 @@ class GrossProfitGenerator:
 		if not returned_item_rows:
 			return
 
+		# Qty returned without coming back into stock. The invoice moved it out of stock and the
+		# return did not bring it back, so its cost stays booked, as in the General Ledger.
+		not_restocked_qty = 0
 		for returned_item_row in returned_item_rows:
 			# returned_items 'qty' should be stateful
 			if returned_item_row.qty != 0:
 				if row.qty >= abs(returned_item_row.qty):
+					returned_qty = abs(returned_item_row.qty)
 					row.qty += returned_item_row.qty
 					row.base_amount += flt(returned_item_row.base_amount, self.currency_precision)
 					returned_item_row.qty = 0
 					returned_item_row.base_amount = 0
 
 				else:
+					returned_qty = row.qty
 					returned_item_row.qty += row.qty
 					returned_item_row.base_amount += row.base_amount
 					row.qty = 0
 					row.base_amount = 0
+
+				if row.update_stock and not returned_item_row.update_stock:
+					not_restocked_qty += returned_qty
 
 		if row.delivered_by_supplier:
 			buying_amount = self.get_drop_ship_buying_amount(row)
 			if buying_amount is not None:
 				row.buying_amount = flt(buying_amount, self.currency_precision)
 		else:
-			row.buying_amount = flt(flt(row.qty) * flt(row.buying_rate), self.currency_precision)
+			row.buying_amount = flt(
+				(flt(row.qty) + not_restocked_qty) * flt(row.buying_rate), self.currency_precision
+			)
 
 	def get_average_rate_based_on_group_by(self):
 		for key in list(self.grouped):
@@ -769,6 +779,7 @@ class GrossProfitGenerator:
 				si_item.stock_qty.as_("qty"),
 				si_item.base_net_amount.as_("base_amount"),
 				si.return_against,
+				si.update_stock,
 			)
 			.where(
 				(si.docstatus == 1)
