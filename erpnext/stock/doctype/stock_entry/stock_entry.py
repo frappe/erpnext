@@ -2807,6 +2807,15 @@ class StockEntry(StockController):
 					)
 				)
 
+	def get_stock_movements(self) -> list[tuple]:
+		"""(item, warehouse, stock qty) of each move the rows make, negative when stock goes out."""
+		movements = []
+		for row in self.items:
+			movements.append((row.item_code, row.s_warehouse, -flt(row.transfer_qty)))
+			movements.append((row.item_code, row.t_warehouse, flt(row.transfer_qty)))
+
+		return movements
+
 	def update_stock_ledger(self, allow_negative_stock=False):
 		"""On submit, post the source legs, recalculate once for bundles picked while posting them,
 		then post the target legs. Only the second call updates batch qty, for the whole voucher."""
