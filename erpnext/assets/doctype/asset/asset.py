@@ -144,6 +144,7 @@ class Asset(AccountsController):
 		self.validate_gross_and_purchase_amount()
 		self.validate_finance_books()
 		self.sync_salvage_values()
+		self.set_depr_rate_and_value_after_depreciation()
 
 		if self.calculate_depreciation:
 			# Is Fully Depreciated is only applicable to manually entered existing assets
@@ -154,16 +155,11 @@ class Asset(AccountsController):
 		self.status = self.get_status()
 
 	def create_asset_depreciation_schedule(self):
-		self.set_depr_rate_and_value_after_depreciation()
-
 		if self.split_from or not self.calculate_depreciation:
 			return
 
 		created_schedules = []
 		for fb_row in self.get("finance_books"):
-			if not fb_row.rate_of_depreciation:
-				fb_row.rate_of_depreciation = self.get_depreciation_rate(fb_row, on_validate=True)
-
 			existing_schedule = get_asset_depr_schedule_doc(self.name, "Draft", fb_row.finance_book)
 
 			if not existing_schedule:
@@ -233,17 +229,15 @@ class Asset(AccountsController):
 		if self.split_from:
 			return
 
-		self.db_set(
-			"value_after_depreciation",
+		self.value_after_depreciation = (
 			flt(self.net_purchase_amount)
 			- flt(self.opening_accumulated_depreciation)
-			+ flt(self.additional_asset_cost),
-			update_modified=False,
+			+ flt(self.additional_asset_cost)
 		)
 		if self.calculate_depreciation:
 			self.set_depreciation_rate()
 			for d in self.finance_books:
-				d.db_set("value_after_depreciation", self.value_after_depreciation)
+				d.value_after_depreciation = self.value_after_depreciation
 		else:
 			self.finance_books = []
 
@@ -711,13 +705,9 @@ class Asset(AccountsController):
 			self.validate_asset_finance_books(d)
 			if self.is_derived_rate_unchanged(d):
 				# the stored rate came from the old values, so derive it again from the new ones
-				d.db_set("rate_of_depreciation", self.get_initial_depreciation_rate(d), update_modified=False)
+				d.rate_of_depreciation = self.get_initial_depreciation_rate(d)
 
-			d.db_set(
-				"is_rate_of_depreciation_entered",
-				self.is_entered_depreciation_rate(d),
-				update_modified=False,
-			)
+			d.is_rate_of_depreciation_entered = self.is_entered_depreciation_rate(d)
 			d.rate_of_depreciation = self.get_depreciation_rate(d, on_validate=True)
 
 	def validate_asset_finance_books(self, row):
