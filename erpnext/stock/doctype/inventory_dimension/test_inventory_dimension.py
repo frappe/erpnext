@@ -421,6 +421,25 @@ class TestInventoryDimension(ERPNextTestSuite):
 		)
 		self.assertEqual(entry.items[0].get(f"to_{dimension.source_fieldname}"), "Fetched Store 1")
 
+	def test_mandatory_dimension_takes_value_from_parent(self):
+		dimension = create_store_dimension_fetched_from_stock_entry()
+		warehouse = create_warehouse("Fetched Store Warehouse")
+		dimension.db_set("reqd", 1)
+
+		entry = make_stock_entry(item_code="_Test Item", target=warehouse, qty=5, rate=100, do_not_save=True)
+		self.assertRaisesRegex(frappe.ValidationError, "is mandatory for the Inventory Dimension", entry.save)
+
+		entry.dimension_store = "Fetched Store 1"
+		entry.save()
+		entry.submit()
+
+		self.assertEqual(
+			get_voucher_sl_entries(entry.name, [dimension.target_fieldname])[0].get(
+				dimension.target_fieldname
+			),
+			"Fetched Store 1",
+		)
+
 	def test_mandatory_dimension_skipped_on_invoice_without_update_stock(self):
 		from erpnext.accounts.doctype.sales_invoice.test_sales_invoice import create_sales_invoice
 
