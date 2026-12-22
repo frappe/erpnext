@@ -11,6 +11,7 @@ import openpyxl
 from frappe import _
 from frappe.core.doctype.data_import.data_import import DataImport
 from frappe.core.doctype.data_import.importer import Importer, ImportFile
+from frappe.core.doctype.file.utils import find_file_by_url
 from frappe.utils.background_jobs import enqueue
 from frappe.utils.xlsxutils import ILLEGAL_CHARACTERS_RE, handle_html
 from openpyxl.styles import Font
@@ -69,6 +70,10 @@ class BankStatementImport(DataImport):
 		self.validate_google_sheets_url()
 
 	def start_import(self):
+		# the job reads import_file even when a Google Sheets URL is set
+		if self.import_file:
+			get_accessible_file(self.import_file)
+
 		preview = frappe.get_doc("Bank Statement Import", self.name).get_preview_from_template(
 			self.import_file, self.google_sheets_url
 		)
@@ -316,3 +321,10 @@ def upload_bank_statement(**args):
 		bsi.update({"bank_account": args.bank_account})
 
 	return bsi
+
+
+def get_accessible_file(file_url: str):
+	if file := find_file_by_url(file_url):
+		return file
+
+	frappe.throw(_("You are not permitted to access this file."), frappe.PermissionError)
