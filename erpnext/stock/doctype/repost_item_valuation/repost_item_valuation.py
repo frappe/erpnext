@@ -13,6 +13,7 @@ from frappe.query_builder.functions import CombineDatetime, IfNull, Max, Now
 from frappe.utils import (
 	add_days,
 	cint,
+	formatdate,
 	get_datetime,
 	get_link_to_form,
 	get_weekday,
@@ -343,7 +344,17 @@ class RepostItemValuation(Document):
 			):
 				frappe.msgprint(_("Caution: This might alter frozen accounts."))
 				return
-			frappe.throw(_("You cannot repost item valuation before {}").format(acc_frozen_till_date))
+			frappe.throw(
+				_(
+					"You cannot repost item valuation on or before {0} because {1} in Company {2} is set to this date. Change the date, or ask a user with the role set in {3} to repost."
+				).format(
+					frappe.bold(formatdate(acc_frozen_till_date)),
+					frappe.bold(_("Accounts Frozen Till Date")),
+					get_link_to_form("Company", self.company),
+					frappe.bold(_("Roles Allowed to Set and Edit Frozen Account Entries")),
+				),
+				title=_("Accounts Frozen"),
+			)
 
 	def reset_field_values(self):
 		if self.based_on == "Transaction":

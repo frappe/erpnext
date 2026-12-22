@@ -611,7 +611,7 @@ class TestRepostItemValuation(ERPNextTestSuite, StockTestMixin):
 		company.role_allowed_for_frozen_entries = ""
 		company.save()
 
-		self.assertRaises(frappe.ValidationError, riv.save)
+		self.assertRaisesRegex(frappe.ValidationError, "Accounts Frozen Till Date", riv.save)
 
 		company.accounts_frozen_till_date = ""
 		company.save()
