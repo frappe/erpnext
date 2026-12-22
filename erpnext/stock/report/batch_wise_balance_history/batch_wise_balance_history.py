@@ -169,7 +169,7 @@ def get_stock_closing_balance(stk_cl_obj, filters):
 		# closing balances are kept per leaf warehouse
 		query_filters["warehouse"] = get_child_warehouses(filters.warehouse)
 
-	if filters.warehouse_type:
+	if filters.warehouse_type and not filters.warehouse:
 		warehouses = frappe.get_all(
 			"Warehouse",
 			filters={"warehouse_type": filters.warehouse_type, "is_group": 0},
