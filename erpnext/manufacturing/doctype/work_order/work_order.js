@@ -213,23 +213,6 @@ frappe.ui.form.on("Work Order", {
 			}
 		}
 
-		let pending_ops = frm.doc?.operations?.filter(
-			(op) =>
-				flt(flt(op.completed_qty) + flt(op.process_loss_qty), precision("completed_qty", op)) <
-				erpnext.work_order.get_operation_target_qty(frm, op)
-		);
-		// Jump to the operator Shop Floor view, pre-filtered to this work order.
-		if (
-			frm.doc.docstatus === 1 &&
-			frm.doc.status !== "Closed" &&
-			!frm.doc.track_semi_finished_goods &&
-			pending_ops?.length
-		) {
-			frm.add_custom_button(__("Operator Dashboard"), () => {
-				frappe.route_options = { work_order: frm.doc.name };
-				frappe.set_route("shop-floor");
-			});
-		}
 		erpnext.work_order.add_start_button(frm);
 
 		if (
