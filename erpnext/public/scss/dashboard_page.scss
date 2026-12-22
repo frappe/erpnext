@@ -1,0 +1,149 @@
+.erpnext-dashboard {
+	padding-bottom: var(--margin-xl);
+
+	.ed-cards {
+		margin-bottom: var(--margin-lg);
+
+		&:has(+ .ed-cards) {
+			margin-bottom: calc(var(--spacing) * 4);
+		}
+	}
+
+	.ed-grid {
+		display: grid;
+		grid-template-columns: repeat(3, minmax(0, 1fr));
+		gap: 16px;
+		align-items: stretch;
+	}
+
+	.ed-panel {
+		display: flex;
+		flex-direction: column;
+		min-width: 0;
+		padding: calc(var(--spacing) * 3) calc(var(--spacing) * 4);
+		border: 1px solid var(--outline-gray-1);
+		border-radius: var(--radius-lg);
+		background: var(--surface-base);
+	}
+
+	.ed-wide {
+		grid-column: span 2;
+	}
+
+	.ed-full {
+		grid-column: 1 / -1;
+	}
+
+	.ed-head {
+		display: flex;
+		justify-content: space-between;
+		align-items: flex-start;
+		gap: var(--margin-sm);
+		margin-bottom: var(--margin-md);
+	}
+
+	.ed-title {
+		font-size: var(--text-base);
+		font-weight: var(--weight-semibold);
+		color: var(--ink-gray-8);
+	}
+
+	.ed-subtitle {
+		margin-top: 2px;
+		font-size: var(--text-sm);
+		color: var(--ink-gray-5);
+	}
+
+	.ed-action {
+		display: flex;
+		flex-shrink: 0;
+		align-items: center;
+	}
+
+	.ed-chart {
+		margin-top: auto;
+	}
+
+	.ed-empty {
+		flex: 1;
+		display: flex;
+		align-items: center;
+		justify-content: center;
+	}
+
+	.ed-list .embedded-list-table {
+		table-layout: auto;
+	}
+
+	.ed-list .embedded-list-table td:not(:first-child, .text-right) {
+		white-space: normal;
+	}
+
+	.ed-detail {
+		font-size: var(--text-sm);
+		color: var(--ink-gray-5);
+		white-space: normal;
+	}
+
+	.ed-date {
+		white-space: nowrap;
+	}
+
+	.ed-health-row {
+		display: flex;
+		align-items: center;
+		gap: var(--margin-sm);
+		padding: var(--padding-sm) 0;
+		border-bottom: 1px solid var(--outline-gray-1);
+
+		&:last-child {
+			border-bottom: none;
+		}
+	}
+
+	.ed-clickable {
+		cursor: pointer;
+
+		&:hover .ed-health-label {
+			text-decoration: underline;
+		}
+	}
+
+	.ed-health-text {
+		flex: 1;
+		min-width: 0;
+	}
+
+	.ed-health-label {
+		font-size: var(--text-base);
+		color: var(--ink-gray-8);
+	}
+
+	.ed-health-detail {
+		font-size: var(--text-sm);
+		color: var(--ink-gray-5);
+	}
+
+	.ed-health-action {
+		display: flex;
+		flex-shrink: 0;
+		align-items: center;
+		gap: var(--margin-xs);
+	}
+
+	&.ed-loading .ed-grid,
+	&.ed-loading .ed-cards {
+		opacity: 0.5;
+		transition: opacity 150ms ease-in-out;
+	}
+}
+
+@media (max-width: 991px) {
+	.erpnext-dashboard .ed-grid {
+		grid-template-columns: minmax(0, 1fr);
+	}
+
+	.erpnext-dashboard .ed-wide {
+		grid-column: auto;
+	}
+}

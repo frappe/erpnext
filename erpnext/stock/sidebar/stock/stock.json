@@ -32,8 +32,8 @@
    "is_default_module": 0,
    "keep_closed": 0,
    "label": "Dashboard",
-   "link_to": "Stock",
-   "link_type": "Dashboard",
+   "link_to": "stock-dashboard",
+   "link_type": "Page",
    "open_in_new_tab": 0,
    "show_arrow": 0,
    "type": "Link"
@@ -526,7 +526,7 @@
    "type": "Link"
   }
  ],
- "modified": "2026-11-15 11:00:00.000000",
+ "modified": "2026-12-11 08:15:57.868779",
  "modified_by": "Administrator",
  "module": "Stock",
  "name": "Stock",

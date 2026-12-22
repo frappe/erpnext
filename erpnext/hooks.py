@@ -88,7 +88,12 @@ doctype_list_js = {
 	],
 }
 
-page_js = {"print": "public/js/print.js"}
+page_js = {
+	"print": "public/js/print.js",
+	"stock-dashboard": "public/js/dashboard_page.js",
+	"manufacturing-dashboard": "public/js/dashboard_page.js",
+	"production-planning-dashboard": "public/js/dashboard_page.js",
+}
 
 extend_doctype_class = {"Address": "erpnext.accounts.custom.address.ERPNextAddress"}
 
