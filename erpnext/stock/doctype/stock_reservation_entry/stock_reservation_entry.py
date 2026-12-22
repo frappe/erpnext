@@ -1349,7 +1349,7 @@ def get_ssb_bundle_for_voucher(sre_list) -> object:
 			"Stock Reservation Entry", sre_list[0]["name"], "company"
 		)
 
-		for sb_entry in round_to_ledger_qty(sb_entries):
+		for sb_entry in merge_batch_entries(round_to_ledger_qty(sb_entries)):
 			bundle.append("entries", sb_entry)
 
 		if frappe.flags.in_test:
@@ -1358,6 +1358,20 @@ def get_ssb_bundle_for_voucher(sre_list) -> object:
 		bundle.save()
 
 		return bundle
+
+
+def merge_batch_entries(sb_entries: list[dict]) -> list[dict]:
+	"""One entry per batch, as a bundle holds a batch once; several reservations can hold the same batch."""
+	precision = frappe.get_precision("Serial and Batch Entry", "qty")
+	merged = {}
+	for entry in sb_entries:
+		key = (entry.serial_no or None, entry.batch_no)
+		if key in merged:
+			merged[key].qty = flt(merged[key].qty + entry.qty, precision)
+		else:
+			merged[key] = entry
+
+	return list(merged.values())
 
 
 def round_to_ledger_qty(sb_entries: list[dict]) -> list[dict]:
