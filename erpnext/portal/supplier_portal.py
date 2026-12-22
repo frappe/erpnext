@@ -17,7 +17,6 @@ from frappe.rate_limiter import rate_limit
 from frappe.translate import get_translation_version
 from frappe.utils import add_days, cint, date_diff, escape_html, flt, getdate, today
 from frappe.utils.html_utils import sanitize_html
-from werkzeug.wrappers import Response
 
 from erpnext.accounts.doctype.sales_invoice.services.status import get_total_in_party_account_currency
 from erpnext.buying.doctype.request_for_quotation.mapper import (
@@ -1228,32 +1227,6 @@ def _reply(doc, fields: tuple[str, ...], item_fields: tuple[str, ...]) -> dict:
 		"items": _item_rows(doc, item_fields),
 		"taxes": _taxes(doc),
 	}
-
-
-# the documents a supplier can print in the buyer's own print format
-PRINT_DOCTYPES = ("Supplier Quotation", "Purchase Order", "Purchase Invoice")
-
-
-@frappe.whitelist(methods=["GET"], allow_website_user=True)
-@rate_limit(limit=30, seconds=60, user_based=True, ip_based=False)
-def print_document(doctype: str, name: str) -> Response:
-	"""One of the user's suppliers' submitted documents as a print page, always in the doctype's
-	default print format."""
-	if doctype not in PRINT_DOCTYPES:
-		raise frappe.DoesNotExistError
-	doc = _supplier_doc(doctype, name)
-
-	form_dict, ignored = frappe.local.form_dict, frappe.local.flags.ignore_print_permissions
-	# the print page reads its options from the request: only these reach it, whatever else was sent
-	frappe.local.form_dict = frappe._dict(trigger_print=1)
-	# _supplier_doc is the check that applies
-	frappe.local.flags.ignore_print_permissions = True
-	try:
-		html = frappe.get_print(doctype, name, doc=doc, no_letterhead=None)
-	finally:
-		frappe.local.form_dict = form_dict
-		frappe.local.flags.ignore_print_permissions = ignored
-	return Response(html, mimetype="text/html")
 
 
 def _print_shows_item_images(doctype: str) -> bool:

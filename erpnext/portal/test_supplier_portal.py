@@ -162,36 +162,6 @@ class TestSupplierPortal(ERPNextTestSuite):
 				with self.subTest(endpoint=endpoint.__name__):
 					frappe.is_whitelisted(endpoint)
 
-	def test_prints_only_the_suppliers_own_submitted_documents(self):
-		order = create_purchase_order(supplier=SUPPLIER)
-		draft = create_purchase_order(supplier=SUPPLIER, do_not_submit=True)
-		other = create_purchase_order(supplier=OTHER_SUPPLIER)
-
-		with self.set_user(USER):
-			page = supplier_portal.print_document("Purchase Order", order.name)
-			self.assertIn(order.name, page.get_data(as_text=True))
-			for name in (draft.name, other.name):
-				self.assertRaises(
-					frappe.DoesNotExistError, supplier_portal.print_document, "Purchase Order", name
-				)
-			self.assertRaises(frappe.DoesNotExistError, supplier_portal.print_document, "User", USER)
-
-		self.assertFalse(frappe.flags.ignore_print_permissions)
-
-	def test_print_ignores_options_in_the_request(self):
-		order = create_purchase_order(supplier=SUPPLIER)
-		self.addCleanup(setattr, frappe.local, "form_dict", frappe.local.form_dict)
-
-		with self.set_user(USER):
-			frappe.local.form_dict = frappe._dict()
-			expected = supplier_portal.print_document("Purchase Order", order.name).get_data()
-			request = frappe._dict(format="Standard", settings='{"compact_item_print": 1}', style="Modern")
-			frappe.local.form_dict = request
-			printed = supplier_portal.print_document("Purchase Order", order.name).get_data()
-			self.assertIs(frappe.local.form_dict, request)
-
-		self.assertEqual(printed, expected)
-
 	def test_user_with_two_suppliers_chooses_whom_to_quote_for(self):
 		add_portal_user(USER, OTHER_SUPPLIER)
 		rfq = make_request_for_quotation()
