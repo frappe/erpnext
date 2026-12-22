@@ -68,7 +68,7 @@ def get_pricing_rules(args, doc=None, *, batch=None):
 			else batch.candidates[args.child_docname].get(apply_on, ())
 		)
 		if batch is not None:
-			matches = (rule for rule in matches if can_price_sibling(rule, args))
+			matches = (rule for rule in matches if can_price_sibling(rule, args, batch))
 		candidates = [
 			copy.copy(rule) if batch is not None else rule
 			for rule in matches
@@ -101,7 +101,11 @@ def get_pricing_rules(args, doc=None, *, batch=None):
 	return rules
 
 
-def can_price_sibling(rule, args):
+def can_price_sibling(rule, args, batch):
+	if rule.price_or_product_discount == "Product":
+		return (
+			rule.same_item or rule.validate_applied_rule or rule.free_item not in batch.unreadable_gift_items
+		)
 	if rule.price_or_product_discount != "Price" or not rule.apply_rule_on_other:
 		return True
 	target = args.get(frappe.scrub(rule.apply_rule_on_other))
@@ -153,6 +157,7 @@ def filter_pricing_rule_based_on_condition(pricing_rules, doc=None):
 class PricingRuleBatch:
 	def __init__(self, doc, items):
 		self.candidates = get_pricing_rule_candidates_for_items(items)
+		self.unreadable_gift_items = set()
 		self.mixed_totals = {}
 		self.shared_total_fields = set()
 		paid_rows = [row for row in doc.items if not row.is_free_item]

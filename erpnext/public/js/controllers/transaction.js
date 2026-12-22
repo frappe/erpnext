@@ -944,6 +944,15 @@ erpnext.TransactionController = class TransactionController extends erpnext.taxe
 										me.apply_rule_on_other_items({ key: item });
 									}
 								},
+								async () => {
+									if (fetch_internal_valuation_rate) {
+										await me.set_internal_valuation_rate(
+											item,
+											fetch_internal_valuation_rate
+										);
+										me.calculate_taxes_and_totals();
+									}
+								},
 								() => {
 									if (
 										!doc.ignore_pricing_rule &&
@@ -963,15 +972,6 @@ erpnext.TransactionController = class TransactionController extends erpnext.taxe
 											previous_pricing_rules,
 											true
 										);
-									}
-								},
-								async () => {
-									if (fetch_internal_valuation_rate) {
-										await me.set_internal_valuation_rate(
-											item,
-											fetch_internal_valuation_rate
-										);
-										me.calculate_taxes_and_totals();
 									}
 								},
 							]);
@@ -2065,13 +2065,7 @@ erpnext.TransactionController = class TransactionController extends erpnext.taxe
 	process_item_removal(doc, cdt, cdn) {
 		const removed_item = this.removed_gift_rules?.get(cdn);
 		this.removed_gift_rules?.delete(cdn);
-		if (removed_item) {
-			this.remove_free_items_for_rules(
-				new Set(removed_item.removed_free_item_rules),
-				undefined,
-				removed_item
-			);
-		}
+		if (removed_item) this.remove_free_items_for_rules([removed_item]);
 		this.frm.trigger("calculate_taxes_and_totals");
 		this.frm.trigger("calculate_net_weight");
 		if (!doc.ignore_pricing_rule && doc.items.some((row) => row.item_code && !row.is_free_item)) {
@@ -2629,7 +2623,7 @@ erpnext.TransactionController = class TransactionController extends erpnext.taxe
 
 	async _set_values_for_item_list(children, { preserve_rates, from_price_list } = {}) {
 		const items_rule_dict = {};
-		const removed_free_item_rules = new Set();
+		const gift_removals = [];
 		const valuations = [];
 		const pricing_updates = [];
 		const price_list_rows = [];
@@ -2702,8 +2696,12 @@ erpnext.TransactionController = class TransactionController extends erpnext.taxe
 			if (child.free_item_data && child.free_item_data.length > 0) {
 				this.apply_product_discount(child);
 			}
-			for (const rule of child.removed_free_item_rules || []) {
-				removed_free_item_rules.add(rule);
+			if (child.removed_free_item_rules?.length) {
+				gift_removals.push({
+					item_code: row.item_code,
+					removed_free_item_rules: child.removed_free_item_rules,
+					removed_same_item_gift_rules: child.removed_same_item_gift_rules,
+				});
 			}
 
 			if (child.apply_rule_on_other_items && JSON.parse(child.apply_rule_on_other_items).length) {
@@ -2712,7 +2710,7 @@ erpnext.TransactionController = class TransactionController extends erpnext.taxe
 		}
 
 		this.apply_rule_on_other_items(items_rule_dict);
-		this.remove_free_items_for_rules(removed_free_item_rules);
+		this.remove_free_items_for_rules(gift_removals);
 		if (preserve_rates) {
 			await Promise.all(pricing_updates);
 			await Promise.all(
@@ -2850,26 +2848,34 @@ erpnext.TransactionController = class TransactionController extends erpnext.taxe
 		return Array.isArray(parsed) ? parsed : item.pricing_rules.split(",");
 	}
 
-	remove_free_items_for_rules(removed_rules, excluded_row_name, removed_item) {
-		if (!removed_rules.size) return;
+	remove_free_items_for_rules(gift_removals, excluded_row_name) {
+		if (!gift_removals.length) return;
 		const items = this.frm.doc.items;
-		const matches_item = (rule, row) =>
-			!removed_item?.removed_same_item_gift_rules?.includes(rule) ||
-			row.item_code === removed_item.item_code;
-		const active_rules = new Set();
+		const removed_rules = new Set();
+		const removed_items_by_rule = new Map();
+		for (const removal of gift_removals) {
+			for (const rule of removal.removed_free_item_rules) {
+				if (removal.removed_same_item_gift_rules?.includes(rule)) {
+					if (!removed_items_by_rule.has(rule)) removed_items_by_rule.set(rule, new Set());
+					removed_items_by_rule.get(rule).add(removal.item_code);
+				} else {
+					removed_rules.add(rule);
+				}
+			}
+		}
 		for (const row of items) {
 			if (row.is_free_item || row.name === excluded_row_name) continue;
 			for (const rule of this.get_applied_pricing_rules(row)) {
-				if (matches_item(rule, row)) active_rules.add(rule);
+				removed_rules.delete(rule);
+				removed_items_by_rule.get(rule)?.delete(row.item_code);
 			}
 		}
 
 		for (const row of items) {
 			if (
 				row.is_free_item &&
-				removed_rules.has(row.pricing_rules) &&
-				matches_item(row.pricing_rules, row) &&
-				!active_rules.has(row.pricing_rules)
+				(removed_rules.has(row.pricing_rules) ||
+					removed_items_by_rule.get(row.pricing_rules)?.has(row.item_code))
 			) {
 				frappe.model.clear_doc(row.doctype, row.name);
 			}
@@ -2891,7 +2897,7 @@ erpnext.TransactionController = class TransactionController extends erpnext.taxe
 		}
 
 		if (item.removed_free_item_rules?.length) {
-			this.remove_free_items_for_rules(new Set(item.removed_free_item_rules), row_name);
+			this.remove_free_items_for_rules([item], row_name);
 		} else if (item.applied_on_items && item.apply_on) {
 			const applied_on_items = item.applied_on_items.split(",");
 			me.frm.doc.items.forEach((row) => {

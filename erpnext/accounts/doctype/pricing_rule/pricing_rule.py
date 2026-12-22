@@ -585,6 +585,20 @@ def get_mixed_rule_updates(args, items, priced, doc, *, reprice_applied_mixed_ru
 		update_args_for_pricing_rule(row_args, item_metadata=item)
 
 	batch = PricingRuleBatch(doc, siblings)
+	if frappe.session.user != "Administrator":
+		gift_items = {
+			rule.free_item
+			for candidates in batch.candidates.values()
+			for rules in candidates.values()
+			for rule in rules
+			if rule.price_or_product_discount == "Product"
+			and not rule.same_item
+			and not rule.validate_applied_rule
+			and rule.free_item
+		} - item_metadata.keys()
+		if gift_items:
+			readable_gifts = get_readable_items_for_pricing({"name": ("in", gift_items)})
+			batch.unreadable_gift_items = gift_items - readable_gifts.keys()
 	updates = []
 	for row_args in siblings:
 		try:
