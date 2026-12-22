@@ -585,7 +585,7 @@ class BOM(WebsiteGenerator):
 
 		frappe.msgprint(
 			_(
-				"This BOM has an operating cost, but Company {0} has no Default Operating Cost Account. Set it before finishing Work Orders, or each Manufacture entry will need an Expense Account on its operating cost row."
+				"This BOM has an operating cost, but Company {0} has no Default Operating Cost Account. Set it before finishing Work Orders, or their Manufacture entries may need an Expense Account on the operating cost rows."
 			).format(bold(self.company)),
 			title=_("Missing Default Operating Cost Account"),
 			indicator="orange",
