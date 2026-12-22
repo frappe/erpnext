@@ -368,6 +368,23 @@ class TestInventoryDimension(ERPNextTestSuite):
 			dimension.reqd = 0
 			dimension.save()
 
+	def test_mandatory_dimension_skipped_on_pos_invoice_without_update_stock(self):
+		create_inventory_dimension(
+			reference_document="Store", dimension_name="Store", apply_to_all_doctypes=1
+		)
+		pos_invoice = frappe.get_doc(
+			{"doctype": "POS Invoice", "update_stock": 0, "items": [{"item_code": "_Test Item", "qty": 1}]}
+		)
+		with patch_mandatory_store_dimension():
+			pos_invoice.validate_inventory_dimension_mandatory()
+
+			pos_invoice.update_stock = 1
+			self.assertRaisesRegex(
+				frappe.ValidationError,
+				"is mandatory for the Inventory Dimension",
+				pos_invoice.validate_inventory_dimension_mandatory,
+			)
+
 	def test_dimension_condition_limits_rows(self):
 		dimension = frappe._dict(name="Pallet", condition="doc.qty > 100", type_of_transaction="Both")
 		module = "erpnext.stock.doctype.inventory_dimension.inventory_dimension"
@@ -1203,6 +1220,15 @@ def create_inventory_dimension(**args):
 		doc.insert(ignore_permissions=True)
 
 	return doc
+
+
+def patch_mandatory_store_dimension():
+	dimension = frappe._dict(
+		name="Store", source_fieldname="store", reqd=1, mandatory_depends_on_backend=None
+	)
+	return patch(
+		"erpnext.controllers.stock_controller.get_mandatory_inventory_dimensions", return_value=[dimension]
+	)
 
 
 def prepare_data_for_internal_transfer():
