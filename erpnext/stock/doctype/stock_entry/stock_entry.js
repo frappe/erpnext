@@ -911,6 +911,13 @@ frappe.ui.form.on("Stock Entry", {
 					args: args,
 				},
 				callback: function (r) {
+					// skip a reply for an item or warehouse the row no longer has
+					if (
+						item.item_code !== args.item_code ||
+						(cstr(item.s_warehouse) || cstr(item.t_warehouse)) !== args.warehouse
+					)
+						return;
+
 					item.__fetched_basic_rate = flt(r.message);
 					frappe.model.set_value(cdt, cdn, "basic_rate", r.message || 0.0);
 					frm.events.calculate_basic_amount(frm, item);
@@ -922,13 +929,14 @@ frappe.ui.form.on("Stock Entry", {
 	get_warehouse_details: function (frm, cdt, cdn) {
 		var child = locals[cdt][cdn];
 		if (!child.bom_no) {
+			const item_code = child.item_code;
 			const warehouse = cstr(child.s_warehouse) || cstr(child.t_warehouse);
 			frappe.call({
 				method: "erpnext.stock.doctype.stock_entry.stock_entry.get_warehouse_details",
 				type: "QUERY",
 				args: {
 					args: {
-						item_code: child.item_code,
+						item_code: item_code,
 						warehouse: warehouse,
 						transfer_qty: child.transfer_qty,
 						serial_and_batch_bundle: child.serial_and_batch_bundle,
@@ -942,8 +950,12 @@ frappe.ui.form.on("Stock Entry", {
 					},
 				},
 				callback: function (r) {
-					// skip a reply for a warehouse the row no longer has
-					if ((cstr(child.s_warehouse) || cstr(child.t_warehouse)) !== warehouse) return;
+					// skip a reply for an item or warehouse the row no longer has
+					if (
+						child.item_code !== item_code ||
+						(cstr(child.s_warehouse) || cstr(child.t_warehouse)) !== warehouse
+					)
+						return;
 
 					if (!r.exc) {
 						let fields = ["actual_qty", "basic_rate"];
@@ -1295,7 +1307,10 @@ frappe.ui.form.on("Stock Entry Detail", {
 				callback: function (r) {
 					if (r.message) {
 						var d = locals[cdt][cdn];
-						d.__fetched_basic_rate = flt(r.message.basic_rate);
+						// the loop below skips a zero rate, so only a rate it sets is marked as fetched
+						if (flt(r.message.basic_rate)) {
+							d.__fetched_basic_rate = flt(r.message.basic_rate);
+						}
 						$.each(r.message, function (k, v) {
 							if (v) {
 								// set_value trigger barcode function and barcode set qty to 1 in stock_controller.js, to avoid this set value manually instead of set value.
