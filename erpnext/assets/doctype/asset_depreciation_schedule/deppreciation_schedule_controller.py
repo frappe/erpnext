@@ -205,7 +205,8 @@ class DepreciationScheduleController(StraightLineMethod, WDVMethod):
 				(self.fb_row.frequency_of_depreciation * -1)
 				* self.asset_doc.opening_number_of_booked_depreciations,
 			)
-			if is_last_day_of_the_month(self.fb_row.depreciation_start_date):
+			# booked periods are counted as months of use, so keep the month end for existing assets
+			if self.asset_doc.opening_number_of_booked_depreciations:
 				prev_depreciation_start_date = get_last_day(prev_depreciation_start_date)
 			from_date = self.asset_doc.available_for_use_date
 			days = date_diff(prev_depreciation_start_date, from_date) + 1
