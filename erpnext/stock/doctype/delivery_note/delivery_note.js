@@ -352,7 +352,7 @@ erpnext.stock.DeliveryNoteController = class DeliveryNoteController extends (
 		}
 
 		// after every Create button, as the group is hidden if it is still empty here
-		if (!doc.is_return && doc.status != "Closed" && !doc.__islocal && doc.docstatus == 1) {
+		if (doc.docstatus == 1 && !doc.is_return && doc.status != "Closed") {
 			this.frm.page.set_inner_btn_group_as_primary(__("Create"));
 		}
 
