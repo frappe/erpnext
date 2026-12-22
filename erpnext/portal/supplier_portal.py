@@ -5,6 +5,8 @@
 endpoint chooses its own fields, so a supplier receives what their page shows and nothing else --
 above all, never the other suppliers invited to the same request for quotation, nor their quotes."""
 
+import math
+
 import frappe
 from bs4 import BeautifulSoup
 from frappe import _
@@ -962,6 +964,9 @@ def _quoted_rows(rfq, items: list) -> list[dict]:
 		if not row:
 			frappe.throw(_("This item is not on Request for Quotation {0}.").format(rfq.name))
 		rate, qty, discount = flt(item.get("rate")), flt(item.get("qty")), flt(item.get("discount"))
+		# "nan" and "inf" read as numbers, pass the checks below, and total to 0
+		if not all(math.isfinite(value) for value in (rate, qty, discount)):
+			frappe.throw(_("Row {0}: enter valid numbers for {1}.").format(row.idx, row.item_name))
 		if rate <= 0:
 			continue
 		if qty <= 0:

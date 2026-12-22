@@ -101,6 +101,24 @@ class TestSupplierPortal(ERPNextTestSuite):
 			(1, USER, first),
 		)
 
+	def test_quote_needs_real_numbers(self):
+		rfq = make_request_for_quotation()
+		line = {"name": rfq.items[0].name, "qty": 1, "rate": 100, "discount": 0}
+
+		with self.set_user(USER):
+			for field in ("rate", "qty", "discount"):
+				for value in ("nan", "inf", "-inf", float("nan")):
+					items = [{**line, field: value}]
+					with self.subTest(field=field, value=value):
+						with self.assertRaisesRegex(frappe.ValidationError, "enter valid numbers"):
+							supplier_portal.submit_rfq_quotation(
+								rfq.name, items, valid_till=add_days(today(), 10)
+							)
+						with self.assertRaisesRegex(frappe.ValidationError, "enter valid numbers"):
+							supplier_portal.preview_rfq_quotation(rfq.name, items)
+
+			self.assertIsNone(supplier_portal.get_rfq(rfq.name)["quotation"])
+
 	def test_frozen_supplier_cannot_quote(self):
 		rfq = make_request_for_quotation()
 		# a role allowed to post for frozen parties, which the supplier does not have
