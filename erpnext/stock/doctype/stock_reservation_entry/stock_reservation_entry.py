@@ -1366,7 +1366,7 @@ def merge_batch_entries(sb_entries: list[dict]) -> list[dict]:
 	precision = frappe.get_precision("Serial and Batch Entry", "qty")
 	merged = {}
 	for entry in sb_entries:
-		key = (entry.serial_no, entry.batch_no)
+		key = (entry.serial_no or None, entry.batch_no)
 		if key in merged:
 			merged[key].qty = flt(merged[key].qty + entry.qty, precision)
 		else:
