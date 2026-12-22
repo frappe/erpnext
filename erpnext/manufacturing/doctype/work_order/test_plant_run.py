@@ -193,6 +193,25 @@ class TestPlantRun(ERPNextTestSuite):
 			1251,
 		)
 
+	def test_produce_with_readings_submits_the_quality_inspection(self):
+		stock_ketchup_materials()
+		work_order = make_ketchup_work_order()
+		with minutes_ago(60):
+			run = PlantRun(work_order.name)
+			run.start()
+			job_card = run.get_open_job_card(1)
+			run.consume(job_card.name, get_quantities(run, job_card, {}))
+		job_card.db_set("quality_inspection_template", "_Test Quality Inspection Template")
+
+		readings = [{"specification": "_Test Param", "status": "Rejected"}]
+		PlantRun(work_order.name).produce(job_card.name, 1250, readings=readings)
+
+		inspection = frappe.get_doc(
+			"Quality Inspection", frappe.db.get_value("Job Card", job_card.name, "quality_inspection")
+		)
+		self.assertEqual((inspection.docstatus, inspection.status), (1, "Rejected"))
+		self.assertEqual((inspection.reference_type, inspection.reference_name), ("Job Card", job_card.name))
+
 	def test_transfer_posts_today_when_the_job_card_is_older_than_its_input(self):
 		stock_ketchup_materials()
 		work_order = make_ketchup_work_order()

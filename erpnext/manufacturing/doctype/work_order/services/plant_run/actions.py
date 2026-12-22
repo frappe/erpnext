@@ -13,12 +13,12 @@ from erpnext.manufacturing.doctype.work_order.services.plant_run.flow import (
 	PlantFlow,
 	takes_from_source,
 )
+from erpnext.manufacturing.doctype.work_order.services.plant_run.inspection import submit_quality_inspection
 from erpnext.manufacturing.doctype.work_order.services.plant_run.lot import Lot
 from erpnext.manufacturing.doctype.work_order.services.plant_run.picks import (
 	PickedSerialBatch,
 	get_pick_options,
 )
-from erpnext.manufacturing.page.shop_floor.shop_floor import submit_quality_inspection
 
 
 class MachineBusyError(frappe.ValidationError):
@@ -189,7 +189,7 @@ class PlantRun:
 
 		if readings and job_card.quality_inspection_template:
 			readings = [{**row, "reading_value": str(row.get("reading_value") or "")} for row in readings]
-			submit_quality_inspection(job_card.name, frappe.as_json(readings))
+			submit_quality_inspection(job_card.name, readings)
 			job_card.reload()
 
 		output_qty, pending_qty = flt(output_qty), flt(pending_qty)

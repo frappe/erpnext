@@ -385,7 +385,7 @@
    "type": "Link"
   }
  ],
- "modified": "2026-10-30 12:33:46.909819",
+ "modified": "2026-12-22 07:01:21.000000",
  "modified_by": "Administrator",
  "module": "Manufacturing",
  "module_onboarding": "Manufacturing Onboarding",
@@ -494,19 +494,6 @@
    "link_to": "Stock Entry",
    "link_type": "DocType",
    "open_in_new_tab": 0,
-   "show_arrow": 0,
-   "type": "Link"
-  },
-  {
-   "child": 0,
-   "collapsible": 1,
-   "default_workspace": 0,
-   "indent": 0,
-   "keep_closed": 0,
-   "label": "Shop Floor",
-   "link_to": "shop-floor",
-   "link_type": "Page",
-   "open_in_new_tab": 1,
    "show_arrow": 0,
    "type": "Link"
   },
