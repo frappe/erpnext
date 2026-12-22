@@ -139,6 +139,14 @@ class StockController(AccountsController):
 	book_expenses_added_to_stock = False
 
 	def validate(self):
+<<<<<<< HEAD
+=======
+		from erpnext.stock.services.serial_batch_bundle_service import SerialBatchBundleService
+		from erpnext.stock.services.serial_batch_validation_service import SerialBatchValidationService
+
+		validation = SerialBatchValidationService(self)
+
+>>>>>>> 4ce10f2 (fix(stock): check putaway capacity on every voucher that receives stock (#72546))
 		super().validate()
 
 		if self.docstatus == 0:
@@ -155,8 +163,12 @@ class StockController(AccountsController):
 		# before the stock UOM rate, which divides by the factor
 		self.reset_conversion_factor()
 		self.set_rate_of_stock_uom()
+<<<<<<< HEAD
 		self.validate_internal_transfer()
 		self.validate_putaway_capacity()
+=======
+		StockInternalTransferService(self).validate_internal_transfer()
+>>>>>>> 4ce10f2 (fix(stock): check putaway capacity on every voucher that receives stock (#72546))
 		self.validate_inventory_dimension_mandatory()
 
 	def on_update(self):

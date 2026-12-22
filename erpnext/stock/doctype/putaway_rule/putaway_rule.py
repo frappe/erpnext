@@ -496,3 +496,54 @@ def get_serial_nos_to_allocate(serial_nos, to_allocate):
 		return "\n".join(allocated_serial_nos) if allocated_serial_nos else ""
 	else:
 		return ""
+<<<<<<< HEAD
+=======
+
+
+def validate_putaway_capacity(doc):
+	"""Refuse a voucher that brings more stock into a warehouse than its Putaway Rule has space for."""
+	if not frappe.get_all("Putaway Rule", filters={"disable": 0}, limit=1):
+		return
+
+	# net, so stock that leaves and enters the same warehouse takes no space
+	net_qty = defaultdict(float)
+	for item_code, warehouse, qty in doc.get_stock_movements():
+		if warehouse:
+			net_qty[(item_code, warehouse)] += flt(qty)
+
+	precision = frappe.get_precision("Putaway Rule", "stock_capacity")
+	received_qty = {key: flt(qty, precision) for key, qty in net_qty.items() if flt(qty, precision) > 0}
+
+	for rule in get_enabled_putaway_rules(received_qty):
+		qty = received_qty[(rule.item_code, rule.warehouse)]
+		free_space = flt(_get_available_putaway_capacity(rule.name), precision)
+		if qty > free_space:
+			frappe.throw(_prepare_over_receipt_message(rule, qty, free_space), title=_("Over Receipt"))
+
+
+def get_enabled_putaway_rules(item_warehouses):
+	"""Enabled Putaway Rules of the (item, warehouse) pairs."""
+	if not item_warehouses:
+		return []
+
+	item_codes, warehouses = zip(*item_warehouses, strict=True)
+	rules = frappe.get_all(
+		"Putaway Rule",
+		filters={"item_code": ("in", item_codes), "warehouse": ("in", warehouses), "disable": 0},
+		fields=["name", "item_code", "warehouse"],
+	)
+	return [rule for rule in rules if (rule.item_code, rule.warehouse) in item_warehouses]
+
+
+def _prepare_over_receipt_message(rule, qty, free_space):
+	message = _("{0} qty of Item {1} is being received into Warehouse {2} with capacity {3}.").format(
+		frappe.bold(qty),
+		frappe.bold(rule.item_code),
+		frappe.bold(rule.warehouse),
+		frappe.bold(free_space),
+	)
+	message += "<br><br>"
+	rule_link = frappe.utils.get_link_to_form("Putaway Rule", rule.name)
+	message += _("Please adjust the qty or edit {0} to proceed.").format(rule_link)
+	return message
+>>>>>>> 4ce10f2 (fix(stock): check putaway capacity on every voucher that receives stock (#72546))
