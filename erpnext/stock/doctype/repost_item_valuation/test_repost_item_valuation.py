@@ -881,6 +881,79 @@ class TestRepostItemValuation(FrappeTestCase, StockTestMixin):
 				)
 				self.assertEqual(frappe.db.get_value("Stock Ledger Entry", outward, "outgoing_rate"), 0)
 
+	def test_repost_clears_stale_outgoing_rate_on_sales_rows(self):
+		from erpnext.stock.doctype.delivery_note.test_delivery_note import create_delivery_note
+
+		makers = {
+			"Delivery Note": create_delivery_note,
+			"Sales Invoice": lambda **args: create_sales_invoice(update_stock=1, **args),
+		}
+		for doctype, make_voucher in makers.items():
+			for valuation_method, outflow_value in (("Moving Average", 800), ("FIFO", 1200)):
+				with self.subTest(doctype=doctype, valuation_method=valuation_method):
+					item = self.make_item(properties={"valuation_method": valuation_method}).name
+					make_stock_entry(
+						item_code=item,
+						target="_Test Warehouse - _TC",
+						qty=10,
+						rate=100,
+						posting_date=add_days(today(), -3),
+					)
+					voucher = make_voucher(
+						item_code=item,
+						qty=4,
+						warehouse="_Test Warehouse - _TC",
+						posting_date=add_days(today(), -1),
+					)
+					outward = {"voucher_no": voucher.name, "is_cancelled": 0}
+					frappe.db.set_value("Stock Ledger Entry", outward, "outgoing_rate", 100)
+
+					make_stock_entry(
+						item_code=item,
+						target="_Test Warehouse - _TC",
+						qty=10,
+						rate=300,
+						posting_date=add_days(today(), -4),
+					)
+
+					self.assertEqual(
+						frappe.db.get_value(
+							"Stock Ledger Entry", outward, ["outgoing_rate", "stock_value_difference"]
+						),
+						(0, -outflow_value),
+					)
+
+	def test_repost_clears_stale_outgoing_rate_on_subcontracting_receipt(self):
+		from erpnext.subcontracting.doctype.subcontracting_receipt.test_subcontracting_receipt import (
+			make_fg_receipt,
+			make_subcontracted_fg_item,
+		)
+
+		receipt = make_fg_receipt(make_subcontracted_fg_item("FIFO"), rm_rate=100)
+		consumed = {
+			"voucher_no": receipt.name,
+			"item_code": receipt.supplied_items[0].rm_item_code,
+			"is_cancelled": 0,
+		}
+		frappe.db.set_value("Stock Ledger Entry", consumed, "outgoing_rate", 100)
+
+		make_stock_entry(
+			item_code=consumed["item_code"],
+			target=receipt.supplier_warehouse,
+			qty=5,
+			rate=300,
+			posting_date=add_days(today(), -1),
+		)
+
+		self.assertEqual(
+			frappe.db.get_value("Stock Ledger Entry", consumed, ["outgoing_rate", "stock_value_difference"]),
+			(0, -1500),
+		)
+		# 5 at 300 consumed plus service rate 30
+		self.assertEqual(
+			frappe.db.get_value("Subcontracting Receipt Item", receipt.items[0].name, "rate"), 330
+		)
+
 	def test_recalculate_stock_entry_additional_cost_updates_all_incoming_rows(self):
 		from erpnext.stock.stock_ledger import update_entries_after
 
