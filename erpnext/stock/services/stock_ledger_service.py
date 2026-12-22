@@ -15,6 +15,15 @@ from frappe.utils import flt
 from erpnext.accounts.utils import get_fiscal_year
 from erpnext.stock.doctype.inventory_dimension.inventory_dimension import (
 	get_evaluated_inventory_dimension,
+	get_parent_dimension_value,
+)
+
+INTERNAL_TRANSFER_DOCTYPES = (
+	"Purchase Invoice",
+	"Purchase Receipt",
+	"Sales Invoice",
+	"Delivery Note",
+	"Stock Entry",
 )
 
 
@@ -124,82 +133,53 @@ class StockLedgerService:
 			if not dimension:
 				continue
 
+			fieldnames = self.get_dimension_fieldnames(row, sl_dict, dimension)
+			value = next((row.get(fieldname) for fieldname in fieldnames if row.get(fieldname)), None)
+			if not value:
+				value = get_parent_dimension_value(self.doc, dimension.fetch_from_parent)
+				if value and self.doc.docstatus == 1:
+					row.db_set(fieldnames[0], value)
+
+			# an empty dimension keeps the value already set, such as the project of the document
+			if value:
+				sl_dict[dimension.target_fieldname] = value
+
+	def get_dimension_fieldnames(self, row, sl_dict, dimension) -> tuple:
+		"""Row fields to read the dimension of this ledger entry from, in order of preference."""
+		source = dimension.source_fieldname
+		if (
+			self.doc.doctype in ["Purchase Invoice", "Purchase Receipt"]
+			and row.get("rejected_warehouse")
+			and sl_dict.get("warehouse") == row.get("rejected_warehouse")
+		):
+			return (f"rejected_{source}",)
+
+		if self.doc.doctype not in INTERNAL_TRANSFER_DOCTYPES:
+			return (source,)
+
+		if self.is_own_side_of_transfer(sl_dict):
 			if (
-				self.doc.doctype in ["Purchase Invoice", "Purchase Receipt"]
-				and row.get("rejected_warehouse")
-				and sl_dict.get("warehouse") == row.get("rejected_warehouse")
+				self.doc.doctype == "Stock Entry"
+				and row.get("t_warehouse") == sl_dict.warehouse
+				and sl_dict.get("actual_qty") > 0
+				and not source.startswith("to_")
 			):
-				fieldname = f"rejected_{dimension.source_fieldname}"
-				sl_dict[dimension.target_fieldname] = row.get(fieldname)
-				continue
+				return (f"to_{source}",)
 
-			if self.doc.doctype in [
-				"Purchase Invoice",
-				"Purchase Receipt",
-				"Sales Invoice",
-				"Delivery Note",
-				"Stock Entry",
-			]:
-				if (
-					(
-						sl_dict.actual_qty > 0
-						and not self.doc.get("is_return")
-						or sl_dict.actual_qty < 0
-						and self.doc.get("is_return")
-					)
-					and self.doc.doctype in ["Purchase Invoice", "Purchase Receipt", "Stock Entry"]
-				) or (
-					(
-						sl_dict.actual_qty < 0
-						and not self.doc.get("is_return")
-						or sl_dict.actual_qty > 0
-						and self.doc.get("is_return")
-					)
-					and self.doc.doctype in ["Sales Invoice", "Delivery Note", "Stock Entry"]
-				):
-					if self.doc.doctype == "Stock Entry":
-						if row.get("t_warehouse") == sl_dict.warehouse and sl_dict.get("actual_qty") > 0:
-							fieldname = f"to_{dimension.source_fieldname}"
-							if dimension.source_fieldname.startswith("to_"):
-								fieldname = f"{dimension.source_fieldname}"
+			return (source,)
 
-							sl_dict[dimension.target_fieldname] = row.get(fieldname)
-							continue
+		prefix = "from" if self.doc.doctype in ["Purchase Invoice", "Purchase Receipt"] else "to"
+		return (f"{prefix}_{source}", source)
 
-					sl_dict[dimension.target_fieldname] = row.get(dimension.source_fieldname)
-				else:
-					fieldname_start_with = "to"
-					if self.doc.doctype in ["Purchase Invoice", "Purchase Receipt"]:
-						fieldname_start_with = "from"
+	def is_own_side_of_transfer(self, sl_dict) -> bool:
+		"""False for the ledger entry of the other warehouse of an internal transfer."""
+		is_return = self.doc.get("is_return")
+		inward = sl_dict.actual_qty > 0 and not is_return or sl_dict.actual_qty < 0 and is_return
+		outward = sl_dict.actual_qty < 0 and not is_return or sl_dict.actual_qty > 0 and is_return
+		if inward and self.doc.doctype in ["Purchase Invoice", "Purchase Receipt", "Stock Entry"]:
+			return True
 
-					fieldname = f"{fieldname_start_with}_{dimension.source_fieldname}"
-					sl_dict[dimension.target_fieldname] = row.get(fieldname)
-
-					if not sl_dict.get(dimension.target_fieldname):
-						sl_dict[dimension.target_fieldname] = row.get(dimension.source_fieldname)
-
-			elif row.get(dimension.source_fieldname):
-				sl_dict[dimension.target_fieldname] = row.get(dimension.source_fieldname)
-
-			if not sl_dict.get(dimension.target_fieldname) and dimension.fetch_from_parent:
-				sl_dict[dimension.target_fieldname] = self.doc.get(dimension.fetch_from_parent)
-
-				# Get value based on doctype name
-				if not sl_dict.get(dimension.target_fieldname):
-					fieldname = next(
-						(
-							field.fieldname
-							for field in frappe.get_meta(self.doc.doctype).fields
-							if field.options == dimension.fetch_from_parent
-						),
-						None,
-					)
-
-					if fieldname and self.doc.get(fieldname):
-						sl_dict[dimension.target_fieldname] = self.doc.get(fieldname)
-
-				if sl_dict[dimension.target_fieldname] and self.doc.docstatus == 1:
-					row.db_set(dimension.source_fieldname, sl_dict[dimension.target_fieldname])
+		return bool(outward and self.doc.doctype in ["Sales Invoice", "Delivery Note", "Stock Entry"])
 
 	def make_sl_entries(self, sl_entries, allow_negative_stock=False, via_landed_cost_voucher=False):
 		from erpnext.stock.serial_batch_bundle import update_batch_qty
