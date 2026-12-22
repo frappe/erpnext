@@ -69,16 +69,17 @@ class TestInventoryDimension(ERPNextTestSuite):
 
 	def test_condition_with_invalid_syntax_is_not_saved(self):
 		for fieldname in ("condition", "mandatory_depends_on_backend"):
-			doc = frappe.get_doc(
-				{
-					"doctype": "Inventory Dimension",
-					"dimension_name": "_Test Invalid Condition",
-					"reference_document": "Store",
-					"apply_to_all_doctypes": 1,
-					fieldname: "doc.qty > > 0",
-				}
-			)
-			self.assertRaisesRegex(frappe.ValidationError, "Invalid python code", doc.insert)
+			for condition in ("doc.qty > > 0", "(doc.qty > 0"):
+				doc = frappe.get_doc(
+					{
+						"doctype": "Inventory Dimension",
+						"dimension_name": "_Test Invalid Condition",
+						"reference_document": "Store",
+						"apply_to_all_doctypes": 1,
+						fieldname: condition,
+					}
+				)
+				self.assertRaisesRegex(frappe.ValidationError, "Invalid python code", doc.insert)
 
 			doc.set(fieldname, "doc.qty > 0")
 			doc.validate_conditions()
