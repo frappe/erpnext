@@ -22,9 +22,8 @@ from erpnext.patches.v16_0.align_loyalty_point_entry_with_ledgers import (
 	set_company_in_programs,
 	submit_entries,
 )
-from erpnext.selling.doctype.sales_order.mapper import make_delivery_note, make_sales_invoice
 from erpnext.selling.doctype.sales_order.test_sales_order import make_sales_order
-from erpnext.tests.utils import ERPNextTestSuite
+from erpnext.tests.utils import ERPNextTestSuite, change_settings
 
 
 class TestLoyaltyPointEntry(ERPNextTestSuite):
@@ -534,6 +533,41 @@ class TestLoyaltyRedemptionAndReturns(ERPNextTestSuite):
 		self.make_return(invoice, qty=1)
 
 		self.assertFalse(frappe.db.get_value("Customer", self.customer, "loyalty_program_tier"))
+
+	@change_settings("Accounts Settings", allow_multi_currency_invoices_against_single_party_account=1)
+	def test_invoice_in_foreign_currency_uses_points_in_company_currency(self):
+		self.add_points(100)
+		invoice = self.make_invoice(
+			qty=1, rate=100, currency="USD", conversion_rate=80, redeem=80, do_not_submit=True
+		)
+		# 100 USD is 8,000, and 80 points pay 1 USD
+		self.assertEqual((invoice.loyalty_amount, invoice.outstanding_amount), (80, 7920))
+		invoice.submit()
+
+		self.assertEqual(self.get_rows(invoice), [("Earn", 79), ("Redeem", -80)])
+		self.assertEqual(
+			frappe.db.get_value(
+				"GL Entry",
+				{"voucher_no": invoice.name, "account": "Loyalty - _TC"},
+				["debit", "debit_in_transaction_currency"],
+			),
+			(80, 1),
+		)
+
+		invoice = self.make_invoice(
+			qty=1, rate=1, currency="USD", conversion_rate=80, redeem=20, do_not_submit=True
+		)
+		invoice.loyalty_points = 81
+		self.assertRaises(frappe.ValidationError, invoice.save)
+
+	def test_deleted_invoice_deletes_its_points_rows(self):
+		invoice = self.make_invoice(qty=1)
+		invoice.cancel()
+
+		with change_settings("Accounts Settings", delete_linked_ledger_entries=1):
+			frappe.delete_doc("Sales Invoice", invoice.name)
+
+		self.assertFalse(frappe.db.exists("Loyalty Point Entry", {"voucher_no": invoice.name}))
 
 	def get_rows(self, invoice):
 		return sorted(

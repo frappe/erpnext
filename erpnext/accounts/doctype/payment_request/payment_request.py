@@ -1217,7 +1217,9 @@ def make_payment_request(**args):
 
 	loyalty_points = cint(args.loyalty_points) if ref_doc.doctype == "Sales Order" else 0
 	if loyalty_points:
-		grand_total -= apply_loyalty_points(ref_doc, loyalty_points, ignore_permissions=is_portal_payment)
+		loyalty_amount = apply_loyalty_points(ref_doc, loyalty_points, ignore_permissions=is_portal_payment)
+		# points are valued in company currency, the request is in the currency of the order
+		grand_total -= flt(loyalty_amount / flt(ref_doc.conversion_rate or 1), get_currency_precision())
 	# fetches existing payment request `grand_total` amount
 	existing_payment_request_amount = get_existing_payment_request_amount(ref_doc)
 

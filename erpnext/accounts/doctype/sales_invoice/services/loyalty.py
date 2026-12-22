@@ -19,26 +19,34 @@ from erpnext.accounts.doctype.loyalty_point_entry.loyalty_point_entry import (
 )
 from erpnext.accounts.doctype.loyalty_program.loyalty_program import (
 	get_loyalty_program_details_with_points,
+	get_whole_points,
 	is_loyalty_program_enabled,
 )
+from erpnext.accounts.utils import get_currency_precision
 
 
 class LoyaltyService:
 	def __init__(self, doc):
 		self.doc = doc
 
+	def earns_points(self) -> bool:
+		doc = self.doc
+		return bool(
+			doc.loyalty_program
+			and not cint(doc.is_return)
+			and not cint(doc.get("dont_create_loyalty_points"))
+			and is_loyalty_program_enabled()
+		)
+
 	def make_loyalty_point_entry(self) -> None:
 		doc = self.doc
-		returned_amount = self._get_returned_amount()
-		redeemed_amount = cint(doc.loyalty_amount) if doc.redeem_loyalty_points else 0
-		current_amount = flt(doc.grand_total) - redeemed_amount
-		eligible_amount = current_amount - returned_amount
+		spend = get_spend(doc)
 		lp_details = get_earning_program(
-			doc.customer, doc.company, doc.loyalty_program, doc.posting_date, current_amount
+			doc.customer, doc.company, doc.loyalty_program, doc.posting_date, spend
 		)
 		if lp_details:
 			collection_factor = lp_details.collection_factor or 1.0
-			points_earned = cint(eligible_amount / collection_factor)
+			points_earned = get_whole_points(spend, collection_factor)
 
 			make_entry(
 				{
@@ -50,7 +58,7 @@ class LoyaltyService:
 					"voucher_type": doc.doctype,
 					"voucher_no": doc.name,
 					"loyalty_points": points_earned,
-					"purchase_amount": eligible_amount,
+					"purchase_amount": spend,
 					"amount": flt(points_earned * lp_details.conversion_factor),
 					"earn_rate": collection_factor,
 					"expiry_date": add_days(doc.posting_date, lp_details.expiry_duration)
@@ -163,7 +171,7 @@ class LoyaltyService:
 
 		points = self._get_points_to_reverse(earned.loyalty_points, "Earn Reversal")
 		rate = flt(earned.amount) / earned.loyalty_points if earned.loyalty_points else 0
-		spend = flt(doc.grand_total) - flt(doc.loyalty_amount)
+		spend = get_spend(doc)
 		for lot, expiry_date, share in self._split_over_lots(earned, points):
 			self._make_return_entry(
 				earned,
@@ -396,17 +404,11 @@ class LoyaltyService:
 		)
 		customer.db_set("loyalty_program_tier", lp_details.tier_name)
 
-	def _get_returned_amount(self) -> float:
-		from frappe.query_builder.functions import Sum
 
-		doc = frappe.qb.DocType(self.doc.doctype)
-		returned_amount = (
-			frappe.qb.from_(doc)
-			.select(Sum(doc.grand_total))
-			.where((doc.docstatus == 1) & (doc.is_return == 1) & (doc.return_against == self.doc.name))
-		).run()
-
-		return abs(returned_amount[0][0]) if returned_amount[0][0] else 0
+def get_spend(doc) -> float:
+	"""Return the total in company currency, less the part paid with points."""
+	redeemed_amount = flt(doc.loyalty_amount) if cint(doc.redeem_loyalty_points) else 0
+	return flt(flt(doc.base_grand_total) - redeemed_amount, get_currency_precision())
 
 
 def get_earning_program(customer, company, loyalty_program, posting_date, amount):

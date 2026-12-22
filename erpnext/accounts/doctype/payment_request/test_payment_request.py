@@ -2230,6 +2230,20 @@ class TestPaymentRequest(ERPNextTestSuite):
 		self.assertEqual(order_loyalty(), (0, 0))
 		self.assertFalse(make_sales_invoice(so.name).redeem_loyalty_points)
 
+	def test_points_on_an_order_in_foreign_currency_are_taken_off_in_its_currency(self):
+		customer = make_customer_with_loyalty_points()
+		so = make_sales_order(customer=customer, qty=1, rate=100, currency="USD", do_not_save=True)
+		so.conversion_rate = 50
+		so.order_type = "Shopping Cart"
+		so.insert().submit()
+
+		pr = make_payment_request(
+			dt="Sales Order", dn=so.name, loyalty_points=50, mute_email=1, submit_doc=1, return_doc=1
+		)
+
+		# 50 points are worth 50 INR, which is 1 USD
+		self.assertEqual((pr.currency, pr.grand_total), ("USD", 99))
+
 	def test_portal_customer_redeems_points_on_own_order(self):
 		customer = make_customer_with_loyalty_points()
 		so = make_shopping_cart_order(customer, 1000)

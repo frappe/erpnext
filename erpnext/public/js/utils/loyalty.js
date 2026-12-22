@@ -8,8 +8,12 @@ const SUMMARY_FIELDS = [
 	"company",
 	"posting_date",
 	"loyalty_program",
+	"conversion_rate",
+	"party_account_currency",
 	"grand_total",
+	"base_grand_total",
 	"rounded_total",
+	"base_rounded_total",
 	"total_advance",
 	"write_off_amount",
 	"redeem_loyalty_points",
@@ -65,7 +69,7 @@ erpnext.loyalty = {
 		}
 		if (summary.points === undefined) return [];
 
-		const company_currency = frappe.get_doc(":Company", doc.company)?.default_currency;
+		const company_currency = this.get_company_currency(doc);
 		const balance = [
 			__("{0} points ({1})", [
 				number(summary.points),
@@ -107,6 +111,24 @@ erpnext.loyalty = {
 				);
 			});
 		this.render($wrapper, frm.doc, redeem_max);
+	},
+
+	get_company_currency(doc) {
+		return frappe.get_doc(":Company", doc.company)?.default_currency;
+	},
+
+	// in company currency, the currency that points are valued in
+	get_amount_payable_by_points(doc) {
+		const conversion_rate = flt(doc.conversion_rate) || 1;
+		const total = flt(doc.base_rounded_total) || flt(doc.base_grand_total);
+		const advance_rate =
+			doc.party_account_currency && doc.party_account_currency !== this.get_company_currency(doc)
+				? conversion_rate
+				: 1;
+		return flt(
+			total - flt(doc.total_advance) * advance_rate - flt(doc.write_off_amount) * conversion_rate,
+			precision("base_grand_total", doc)
+		);
 	},
 
 	get_whole_points(amount, conversion_factor, amount_precision) {

@@ -20,7 +20,6 @@ from erpnext.accounts.deferred_revenue import (
 from erpnext.accounts.doctype.loyalty_program.loyalty_program import (
 	get_loyalty_amount,
 	get_loyalty_program,
-	is_loyalty_program_enabled,
 	validate_loyalty_points,
 )
 from erpnext.accounts.doctype.pricing_rule.utils import (
@@ -562,13 +561,7 @@ class SalesInvoice(SellingController):
 		if self.coupon_code and self.counts_coupon_use():
 			update_coupon_code_count(self.coupon_code, "used")
 
-		if (
-			not self.is_return
-			and not self.is_consolidated
-			and self.loyalty_program
-			and not self.dont_create_loyalty_points
-			and is_loyalty_program_enabled()
-		):
+		if not self.is_consolidated and LoyaltyService(self).earns_points():
 			LoyaltyService(self).make_loyalty_point_entry()
 		elif self.is_return and self.return_against and not self.is_consolidated and self.loyalty_program:
 			LoyaltyService(self).make_return_entries()

@@ -366,7 +366,10 @@ erpnext.PointOfSale.Payment = class {
 	}
 
 	bind_loyalty_amount_event(frm) {
-		const formatted_currency = format_currency(frm.doc.loyalty_amount, frm.doc.currency);
+		const formatted_currency = format_currency(
+			frm.doc.loyalty_amount,
+			erpnext.loyalty.get_company_currency(frm.doc)
+		);
 		this.$payment_modes.find(`.loyalty-amount-amount`).html(formatted_currency);
 		if (this.$component.is(":visible")) this.render_loyalty_summary();
 	}
@@ -619,7 +622,10 @@ erpnext.PointOfSale.Payment = class {
 		}
 
 		const margin = this.$payment_modes.children().length % 2 === 0 ? "pr-2" : "pl-2";
-		const amount = doc.loyalty_amount > 0 ? format_currency(doc.loyalty_amount, doc.currency) : "";
+		const amount =
+			doc.loyalty_amount > 0
+				? format_currency(doc.loyalty_amount, erpnext.loyalty.get_company_currency(doc))
+				: "";
 		this.$payment_modes.append(
 			`<div class="payment-mode-wrapper">
 				<div class="mode-of-payment loyalty-card" data-mode="loyalty-amount" data-payment-type="loyalty-amount">
@@ -727,7 +733,7 @@ erpnext.PointOfSale.Payment = class {
 
 		frappe.show_alert({
 			message: __("Only whole points can be redeemed. The amount is set to {0}.", [
-				format_currency(amount, doc.currency),
+				format_currency(amount, erpnext.loyalty.get_company_currency(doc)),
 			]),
 			indicator: "orange",
 		});

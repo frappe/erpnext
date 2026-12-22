@@ -9,7 +9,9 @@ from frappe.model.document import Document
 from frappe.query_builder.functions import Sum
 from frappe.utils import cint, flt, fmt_money, get_link_to_form, getdate, today
 
+from erpnext import get_company_currency
 from erpnext.accounts.doctype.loyalty_point_entry.loyalty_point_entry import get_open_lots
+from erpnext.accounts.utils import get_currency_precision
 
 
 class LoyaltyProgram(Document):
@@ -311,7 +313,7 @@ def validate_loyalty_points(ref_doc, points_to_redeem, ignore_permissions=False)
 		if loyalty_amount > payable_amount:
 			frappe.throw(
 				_("You can't redeem Loyalty Points worth more than {0}, the amount left to pay.").format(
-					fmt_money(payable_amount, currency=ref_doc.get("currency"))
+					fmt_money(payable_amount, currency=get_company_currency(ref_doc.company))
 				)
 			)
 
@@ -337,9 +339,23 @@ def get_loyalty_program(ref_doc):
 
 
 def get_amount_payable_by_points(doc) -> float:
+	"""Return what is left to pay in company currency, the currency that points are valued in."""
+	conversion_rate = flt(doc.get("conversion_rate")) or 1
 	# rounded_total is 0 when rounding is off; an advance or a write-off already settles part of the total
-	total = flt(doc.get("rounded_total")) or flt(doc.get("grand_total"))
-	return total - flt(doc.get("total_advance")) - flt(doc.get("write_off_amount"))
+	total = flt(doc.get("base_rounded_total")) or flt(doc.get("base_grand_total"))
+
+	total_advance = flt(doc.get("total_advance"))
+	party_account_currency = doc.get("party_account_currency")
+	if party_account_currency and party_account_currency != get_company_currency(doc.company):
+		total_advance *= conversion_rate
+
+	write_off_amount = flt(doc.get("write_off_amount")) * conversion_rate
+	return flt(total - total_advance - write_off_amount, get_currency_precision())
+
+
+def get_whole_points(amount: float, amount_per_point: float) -> int:
+	# flt first: 0.30 / 0.10 is just short of 3
+	return cint(flt(flt(amount) / flt(amount_per_point), 6)) if flt(amount_per_point) else 0
 
 
 def get_loyalty_amount(loyalty_program, points_to_redeem):

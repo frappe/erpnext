@@ -14,12 +14,14 @@ from erpnext.accounts.doctype.loyalty_program.loyalty_program import (
 	get_loyalty_details,
 	get_loyalty_program_details_with_points,
 	get_points_held_by_orders,
+	get_whole_points,
 	is_loyalty_program_enabled,
 )
 from erpnext.accounts.doctype.sales_invoice.services.loyalty import (
 	LoyaltyService,
 	get_earning_program,
 	get_loyalty_programs,
+	get_spend,
 )
 
 
@@ -56,6 +58,8 @@ def get_return_summary(doc) -> dict:
 		return {}
 
 	taken_back, restored, restored_amount = points
+	# the refund is in the currency of the invoice, points are valued in company currency
+	restored_amount = flt(restored_amount) / flt(doc.conversion_rate or 1)
 	return {
 		"taken_back": taken_back,
 		"restored": restored,
@@ -163,18 +167,17 @@ def get_max_points(doc, points: int, conversion_factor: float) -> int:
 	own_orders = {row.get("sales_order") for row in doc.get("items") or [] if row.get("sales_order")}
 	free_points = points - get_points_held_by_orders(doc.customer, doc.company, own_orders)
 	payable = get_amount_payable_by_points(doc)
-	# flt first: 0.30 / 0.10 is just short of 3
-	return max(min(free_points, cint(flt(payable / conversion_factor, 6))), 0)
+	return max(min(free_points, get_whole_points(payable, conversion_factor)), 0)
 
 
 def get_points_to_earn(doc, loyalty_program: str, posting_date) -> int:
-	if cint(doc.dont_create_loyalty_points):
+	# a new sale gets its program only when it is saved
+	if not LoyaltyService(frappe._dict(doc, loyalty_program=loyalty_program)).earns_points():
 		return 0
 
-	redeemed_amount = cint(doc.loyalty_amount) if cint(doc.redeem_loyalty_points) else 0
-	amount = flt(doc.grand_total) - redeemed_amount
-	lp_details = get_earning_program(doc.customer, doc.company, loyalty_program, posting_date, amount)
+	spend = get_spend(doc)
+	lp_details = get_earning_program(doc.customer, doc.company, loyalty_program, posting_date, spend)
 	if not lp_details:
 		return 0
 
-	return max(cint(amount / (lp_details.collection_factor or 1.0)), 0)
+	return max(get_whole_points(spend, lp_details.collection_factor or 1.0), 0)

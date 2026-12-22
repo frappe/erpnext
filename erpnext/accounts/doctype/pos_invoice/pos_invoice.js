@@ -448,8 +448,7 @@ frappe.ui.form.on("POS Invoice", {
 				frm.redemption_conversion_factor * flt(frm.doc.loyalty_points),
 				precision("loyalty_amount")
 			);
-			var remaining_amount =
-				flt(frm.doc.grand_total) - flt(frm.doc.total_advance) - flt(frm.doc.write_off_amount);
+			const remaining_amount = erpnext.loyalty.get_amount_payable_by_points(frm.doc);
 			if (frm.doc.grand_total && remaining_amount < loyalty_amount) {
 				let redeemable_points = erpnext.loyalty.get_whole_points(
 					remaining_amount,

@@ -463,7 +463,7 @@ erpnext.PointOfSale.PastOrderSummary = class {
 		if (doc.redeem_loyalty_points && doc.loyalty_amount) {
 			const payment_dom = this.get_payment_html(doc, {
 				mode_of_payment: "Loyalty Points",
-				amount: doc.loyalty_amount,
+				amount: doc.loyalty_amount / (flt(doc.conversion_rate) || 1),
 			});
 			this.$payment_container.append(payment_dom);
 		}
