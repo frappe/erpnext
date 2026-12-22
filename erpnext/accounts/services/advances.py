@@ -13,7 +13,7 @@ from frappe import _
 from frappe.query_builder import Criterion
 from frappe.query_builder.custom import ConstantColumn
 from frappe.query_builder.functions import Abs, IfNull, Max, Sum
-from frappe.utils import flt
+from frappe.utils import cint, flt
 
 import erpnext
 from erpnext.accounts.doctype.accounting_dimension.accounting_dimension import (
@@ -60,13 +60,23 @@ def set_advances(doc) -> None:
 
 
 def get_amount_to_allocate(doc) -> float:
-	# The write-off settles part of the invoice, so advances can only cover the rest.
+	# The write-off and the redeemed points settle part of the invoice, so advances can only cover the rest.
+	base_loyalty_amount, loyalty_amount = get_redeemed_amount(doc)
 	if doc.get("party_account_currency") == doc.company_currency:
 		grand_total = doc.get("base_rounded_total") or doc.base_grand_total
-		return grand_total - flt(doc.get("base_write_off_amount"))
+		return grand_total - flt(doc.get("base_write_off_amount")) - base_loyalty_amount
 
 	grand_total = doc.get("rounded_total") or doc.grand_total
-	return grand_total - flt(doc.get("write_off_amount"))
+	return grand_total - flt(doc.get("write_off_amount")) - loyalty_amount
+
+
+def get_redeemed_amount(doc) -> tuple[float, float]:
+	"""Return the amount paid with loyalty points, in company currency and in invoice currency."""
+	if not cint(doc.get("redeem_loyalty_points")):
+		return 0, 0
+
+	loyalty_amount = flt(doc.get("loyalty_amount"))
+	return loyalty_amount, flt(loyalty_amount / flt(doc.conversion_rate or 1), doc.precision("grand_total"))
 
 
 def get_advance_entries(doc, include_unallocated: bool = True) -> list:

@@ -9,6 +9,7 @@ from frappe.utils import DateTimeLikeObject, add_days, add_months, cint, cstr, f
 
 from erpnext import _refuse
 from erpnext.accounts.party import get_party_account_currency
+from erpnext.accounts.services.advances import get_redeemed_amount
 
 
 class PaymentScheduleService:
@@ -30,8 +31,7 @@ class PaymentScheduleService:
 		posting_date = doc.get("bill_date") or doc.get("posting_date") or doc.get("transaction_date")
 		due_date = doc.get("due_date") or posting_date
 
-		base_grand_total = flt(doc.get("base_rounded_total") or doc.base_grand_total)
-		grand_total = flt(doc.get("rounded_total") or doc.grand_total)
+		grand_total, base_grand_total = self.get_amount_to_schedule(party_account_currency)
 		automatically_fetch_payment_terms = 0
 
 		if doc.doctype in ("Sales Invoice", "Purchase Invoice", "Sales Order"):
@@ -39,19 +39,6 @@ class PaymentScheduleService:
 			automatically_fetch_payment_terms = cint(
 				frappe.get_single_value("Accounts Settings", "automatically_fetch_payment_terms")
 			)
-			if doc.doctype != "Sales Order":
-				base_grand_total = base_grand_total - flt(doc.base_write_off_amount)
-				grand_total = grand_total - flt(doc.write_off_amount)
-
-		if doc.get("total_advance"):
-			if party_account_currency == doc.company_currency:
-				base_grand_total -= doc.get("total_advance")
-				grand_total = flt(base_grand_total / doc.get("conversion_rate"), doc.precision("grand_total"))
-			else:
-				grand_total -= doc.get("total_advance")
-				base_grand_total = flt(
-					grand_total * doc.get("conversion_rate"), doc.precision("base_grand_total")
-				)
 
 		if not doc.get("payment_schedule"):
 			if (
@@ -111,6 +98,28 @@ class PaymentScheduleService:
 				po_or_so, doctype, grand_total, base_grand_total, automatically_fetch_payment_terms
 			)
 			doc.ignore_default_payment_terms_template = 1
+
+	def get_amount_to_schedule(self, party_account_currency) -> tuple[float, float]:
+		doc = self.doc
+		base_grand_total = flt(doc.get("base_rounded_total") or doc.base_grand_total)
+		grand_total = flt(doc.get("rounded_total") or doc.grand_total)
+
+		if doc.doctype in ("Sales Invoice", "Purchase Invoice"):
+			base_loyalty_amount, loyalty_amount = get_redeemed_amount(doc)
+			base_grand_total -= flt(doc.base_write_off_amount) + base_loyalty_amount
+			grand_total -= flt(doc.write_off_amount) + loyalty_amount
+
+		if doc.get("total_advance"):
+			if party_account_currency == doc.company_currency:
+				base_grand_total -= doc.get("total_advance")
+				grand_total = flt(base_grand_total / doc.get("conversion_rate"), doc.precision("grand_total"))
+			else:
+				grand_total -= doc.get("total_advance")
+				base_grand_total = flt(
+					grand_total * doc.get("conversion_rate"), doc.precision("base_grand_total")
+				)
+
+		return grand_total, base_grand_total
 
 	def set_term_outstanding(self, term, keep_settled: bool) -> None:
 		settled = base_settled = 0
@@ -290,24 +299,7 @@ class PaymentScheduleService:
 				total += flt(d.payment_amount, d.precision("payment_amount"))
 				base_total += flt(d.base_payment_amount, d.precision("base_payment_amount"))
 
-			base_grand_total = flt(doc.get("base_rounded_total") or doc.base_grand_total)
-			grand_total = flt(doc.get("rounded_total") or doc.grand_total)
-
-			if doc.doctype in ("Sales Invoice", "Purchase Invoice"):
-				base_grand_total = base_grand_total - flt(doc.base_write_off_amount)
-				grand_total = grand_total - flt(doc.write_off_amount)
-
-			if doc.get("total_advance"):
-				if party_account_currency == doc.company_currency:
-					base_grand_total -= doc.get("total_advance")
-					grand_total = flt(
-						base_grand_total / doc.get("conversion_rate"), doc.precision("grand_total")
-					)
-				else:
-					grand_total -= doc.get("total_advance")
-					base_grand_total = flt(
-						grand_total * doc.get("conversion_rate"), doc.precision("base_grand_total")
-					)
+			grand_total, base_grand_total = self.get_amount_to_schedule(party_account_currency)
 
 			if (
 				abs(flt(total, doc.precision("grand_total")) - flt(grand_total, doc.precision("grand_total")))
