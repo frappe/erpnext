@@ -43,6 +43,7 @@ from erpnext.selling.doctype.customer.customer import (
 )
 from erpnext.setup.doctype.item_group.item_group import get_item_group_defaults
 from erpnext.stock.doctype.item.item import get_item_defaults
+from erpnext.stock.doctype.item_lead_time.item_lead_time import get_purchase_lead_days
 from erpnext.stock.doctype.packed_item.packed_item import get_order_packed_item_pairs, make_packing_list
 from erpnext.stock.doctype.stock_reservation_entry.stock_reservation_entry import (
 	clear_reserve_stock_if_disabled,
@@ -2303,10 +2304,11 @@ def make_raw_material_request(items, company, sales_order, project=None):
 			material_request_type="Purchase",
 		)
 	)
+	lead_days = get_purchase_lead_days(item.get("item_code") for item in raw_materials)
 	for item in raw_materials:
 		item_doc = frappe.get_cached_doc("Item", item.get("item_code"))
 
-		schedule_date = add_days(nowdate(), cint(item_doc.lead_time_days))
+		schedule_date = add_days(nowdate(), lead_days[item.get("item_code")])
 		row = material_request.append(
 			"items",
 			{

@@ -1,6 +1,7 @@
 # Copyright (c) 2025, Frappe Technologies Pvt. Ltd. and contributors
 # For license information, please see license.txt
 
+import frappe
 from frappe.model.document import Document
 from frappe.utils import ceil, cint, flt
 
@@ -57,3 +58,22 @@ class ItemLeadTime(Document):
 		return not self.is_new() and any(
 			self.has_value_changed(fieldname) for fieldname in MANUFACTURING_INPUT_FIELDS
 		)
+
+
+def get_purchase_lead_days(item_codes):
+	item_codes = list(set(item_codes))
+	if not item_codes:
+		return {}
+
+	lead_days = dict.fromkeys(item_codes, 0)
+	for row in frappe.get_all(
+		"Item Lead Time",
+		filters={"item_code": ("in", item_codes)},
+		fields=["item_code", "purchase_time", "buffer_time"],
+	):
+		lead_days[row.item_code] = cint(row.purchase_time) + cint(row.buffer_time)
+	return lead_days
+
+
+def get_item_purchase_lead_days(item_code):
+	return get_purchase_lead_days([item_code])[item_code]
