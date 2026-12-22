@@ -25,6 +25,7 @@ from erpnext.manufacturing.doctype.production_plan.production_plan import (
 from erpnext.selling.doctype.sales_order.sales_order import get_credit_note_return_criterion
 from erpnext.setup.doctype.item_group.item_group import get_item_group_defaults
 from erpnext.stock.doctype.item.item import get_item_defaults
+from erpnext.stock.doctype.item_lead_time.item_lead_time import get_purchase_lead_days
 from erpnext.stock.doctype.packed_item.packed_item import (
 	get_order_packed_item_pairs,
 	is_product_bundle,
@@ -1025,10 +1026,11 @@ def make_raw_material_request(
 			material_request_type="Purchase",
 		)
 	)
+	lead_days = get_purchase_lead_days((item.get("item_code"), None) for item in raw_materials)
 	for item in raw_materials:
 		item_doc = frappe.get_cached_doc("Item", item.get("item_code"))
 
-		schedule_date = add_days(nowdate(), cint(item_doc.lead_time_days))
+		schedule_date = add_days(nowdate(), lead_days[(item.get("item_code"), None)])
 		row = material_request.append(
 			"items",
 			{

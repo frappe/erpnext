@@ -229,6 +229,10 @@ frappe.ui.form.on("Item", {
 			}
 		}
 
+		if (!frm.doc.has_variants && frappe.model.can_read("Item Lead Time")) {
+			frm.add_custom_button(__("Lead Time"), () => erpnext.item.open_lead_time(frm), __("View"));
+		}
+
 		if (frm.doc.is_fixed_asset) {
 			frm.trigger("is_fixed_asset");
 			frm.trigger("auto_create_assets");
@@ -956,6 +960,17 @@ $.extend(erpnext.item, {
 		frappe.new_doc("Item Price", { item_code: frm.doc.name, uom: frm.doc.stock_uom }, (dialog) => {
 			if (Object.keys(filters).length) {
 				dialog.fields_dict.price_list.get_query = () => ({ filters });
+			}
+		});
+	},
+
+	open_lead_time: function (frm) {
+		frappe.db.get_value("Item Lead Time", { item_code: frm.doc.name }, "name").then((r) => {
+			const name = r.message && r.message.name;
+			if (name) {
+				frappe.set_route("Form", "Item Lead Time", name);
+			} else {
+				frappe.new_doc("Item Lead Time", { item_code: frm.doc.name });
 			}
 		});
 	},

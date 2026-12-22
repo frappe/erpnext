@@ -109,7 +109,6 @@
   "min_order_qty",
   "safety_stock",
   "purchase_details_cb",
-  "lead_time_days",
   "last_purchase_rate",
   "supplier_details",
   "delivered_by_supplier",
@@ -633,15 +632,6 @@
    "fieldtype": "Column Break"
   },
   {
-   "description": "Average time taken by the supplier to deliver",
-   "fieldname": "lead_time_days",
-   "fieldtype": "Int",
-   "label": "Lead Time in days",
-   "non_negative": 1,
-   "oldfieldname": "lead_time_days",
-   "oldfieldtype": "Int"
-  },
-  {
    "description": "The rate at which this item was last purchased via a Purchase Invoice. Auto-updated by the system.",
    "fieldname": "last_purchase_rate",
    "fieldtype": "Float",
@@ -1140,7 +1130,7 @@
  "image_field": "image",
  "links": [],
  "make_attachments_public": 1,
- "modified": "2026-12-11 19:50:00.000000",
+ "modified": "2026-12-22 07:26:25.669968",
  "modified_by": "Administrator",
  "module": "Stock",
  "name": "Item",

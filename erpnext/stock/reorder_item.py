@@ -10,6 +10,7 @@ from frappe.utils import add_days, cint, escape_html, flt, nowdate
 from frappe.utils.nestedset import get_ancestors_of
 
 import erpnext
+from erpnext.stock.doctype.item_lead_time.item_lead_time import get_purchase_lead_days
 
 ITEM_FIELDS = (
 	"name",
@@ -21,7 +22,6 @@ ITEM_FIELDS = (
 	"brand",
 	"variant_of",
 	"has_variants",
-	"lead_time_days",
 )
 
 
@@ -109,7 +109,6 @@ def _reorder_item():
 						"description": d.description,
 						"stock_uom": d.stock_uom,
 						"purchase_uom": d.purchase_uom,
-						"lead_time_days": d.lead_time_days,
 					}
 				),
 			)
@@ -265,6 +264,7 @@ def create_material_request(material_requests):
 				conversion_factors = (
 					get_purchase_conversion_factors(items) if request_type == "Purchase" else {}
 				)
+				lead_days = get_purchase_lead_days((d["item_code"], None) for d in items)
 				for d in items:
 					d = frappe._dict(d)
 					item = d.get("item_details")
@@ -286,7 +286,7 @@ def create_material_request(material_requests):
 						{
 							"doctype": "Material Request Item",
 							"item_code": d.item_code,
-							"schedule_date": add_days(nowdate(), cint(item.lead_time_days)),
+							"schedule_date": add_days(nowdate(), lead_days[(d.item_code, None)]),
 							"qty": qty,
 							"conversion_factor": conversion_factor,
 							"uom": uom,
