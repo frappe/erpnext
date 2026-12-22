@@ -312,8 +312,6 @@ class DeliveryNote(SellingController):
 			self.delivery_trip = None
 
 	def validate(self):
-		from erpnext.stock.doctype.putaway_rule.putaway_rule import validate_putaway_capacity
-
 		self.validate_posting_time()
 		self.set_internal_return_target_warehouse()
 		super().validate()
@@ -329,7 +327,7 @@ class DeliveryNote(SellingController):
 		self.validate_against_pick_list_items()
 		self.set_serial_and_batch_bundle_from_pick_list()
 		make_packing_list(self)
-		validate_putaway_capacity(self)
+		self.validate_putaway_capacity()
 		self.update_current_stock()
 
 		if not self.installation_status:

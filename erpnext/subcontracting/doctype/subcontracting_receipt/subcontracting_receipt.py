@@ -182,8 +182,6 @@ class SubcontractingReceipt(SubcontractingController):
 			self.set_expense_account_for_subcontracted_items(default_expense_account)
 
 	def validate(self):
-		from erpnext.stock.doctype.putaway_rule.putaway_rule import validate_putaway_capacity
-
 		self.reset_supplied_items()
 		self.validate_posting_time()
 
@@ -238,7 +236,7 @@ class SubcontractingReceipt(SubcontractingController):
 		# last so auto-populated supplied-item dimensions (set_supplied_items_inventory_dimensions)
 		# are already in place.
 		self.validate_inventory_dimension_mandatory()
-		validate_putaway_capacity(self)
+		self.validate_putaway_capacity()
 
 	def get_stock_movements(self) -> list[tuple]:
 		"""(item, warehouse, stock qty) of each move the rows make, negative when stock goes out."""

@@ -55,14 +55,6 @@ class BuyingController(SubcontractingController):
 
 	def validate(self):
 		validate_terms_and_conditions(self.get("tc_name"), "buying")
-<<<<<<< HEAD
-=======
-		from erpnext.stock.doctype.landed_cost_voucher.landed_cost_voucher import (
-			set_landed_cost_voucher_amount,
-		)
-		from erpnext.stock.doctype.putaway_rule.putaway_rule import validate_putaway_capacity
-
->>>>>>> 4ce10f2 (fix(stock): check putaway capacity on every voucher that receives stock (#72546))
 		self.set_rate_for_standalone_debit_note()
 
 		super().validate()
@@ -93,17 +85,13 @@ class BuyingController(SubcontractingController):
 			self.validate_rejected_warehouse()
 			self.validate_accepted_rejected_qty()
 			validate_for_items(self)
-<<<<<<< HEAD
+			self.validate_putaway_capacity()
 
 			# sub-contracting
 			self.validate_for_subcontracting()
 			if self.get("is_old_subcontracting_flow"):
 				self.create_raw_materials_supplied_or_received()
 			self.set_landed_cost_voucher_amount()
-=======
-			validate_putaway_capacity(self)
-			set_landed_cost_voucher_amount(self)
->>>>>>> 4ce10f2 (fix(stock): check putaway capacity on every voucher that receives stock (#72546))
 
 		if self.doctype in ("Purchase Receipt", "Purchase Invoice"):
 			self.set_allocate_by_item_wise_tax()
