@@ -1045,6 +1045,10 @@ class StockReconciliation(StockController):
 
 		return [key for key, change in qty_change.items() if abs(change) > 1e-9]
 
+	def get_stock_movements(self) -> list[tuple]:
+		"""(item, warehouse, stock qty) each row adds, negative when it lowers the stock."""
+		return [(row.item_code, row.warehouse, flt(row.qty) - flt(row.current_qty)) for row in self.items]
+
 	def update_stock_ledger(self, allow_negative_stock=False):
 		"""find difference between current and expected entries
 		and create stock ledger entries based on the difference"""
