@@ -319,6 +319,8 @@ class SalesInvoice(SellingController):
 			self.set_onload("apply_tds", tax_withholding_category or tax_withholding_group)
 
 	def validate(self):
+		from erpnext.stock.doctype.putaway_rule.putaway_rule import validate_putaway_capacity
+
 		# Only POS consolidation may mark an invoice as consolidated.
 		if not self.flags.is_consolidated:
 			self.is_consolidated = 0
@@ -405,6 +407,9 @@ class SalesInvoice(SellingController):
 		self.validate_against_pick_list_items()
 		self.set_serial_and_batch_bundle_from_pick_list()
 		self.update_packing_list()
+		# a consolidated invoice posts returns the POS already took back
+		if self.update_stock and not self.is_consolidated:
+			validate_putaway_capacity(self)
 		TimesheetBillingService(self).set_billing_hours_and_amount()
 		TimesheetBillingService(self).update_timesheet_billing_for_project()
 		self.set_status()

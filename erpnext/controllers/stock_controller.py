@@ -68,7 +68,6 @@ PARENT_WAREHOUSE_FIELDS = (
 
 class StockController(AccountsController):
 	def validate(self):
-		from erpnext.stock.doctype.putaway_rule.putaway_rule import validate_putaway_capacity
 		from erpnext.stock.services.serial_batch_bundle_service import SerialBatchBundleService
 		from erpnext.stock.services.serial_batch_validation_service import SerialBatchValidationService
 
@@ -91,7 +90,6 @@ class StockController(AccountsController):
 		self.reset_conversion_factor()
 		self.set_rate_of_stock_uom()
 		StockInternalTransferService(self).validate_internal_transfer()
-		validate_putaway_capacity(self)
 		self.validate_inventory_dimension_mandatory()
 
 	def validate_inventory_dimension_mandatory(self):
