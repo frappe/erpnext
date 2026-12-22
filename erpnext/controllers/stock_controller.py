@@ -98,7 +98,7 @@ class StockController(AccountsController):
 		# Done here instead of field-level `reqd`, to skip service rows and never block a cancel.
 		# An invoice without Update Stock moves no stock, so dimensions do not apply to it.
 		if self.docstatus >= 2 or (
-			self.doctype in ("Sales Invoice", "Purchase Invoice") and not self.update_stock
+			self.doctype in ("Sales Invoice", "Purchase Invoice", "POS Invoice") and not self.update_stock
 		):
 			return
 
