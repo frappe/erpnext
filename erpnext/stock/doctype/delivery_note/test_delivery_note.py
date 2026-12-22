@@ -3927,7 +3927,7 @@ class TestDeliveryNote(ERPNextTestSuite):
 		self.assertRaises(frappe.ValidationError, make_batch_return(2).submit)
 
 	def test_sales_return_rate_of_a_batch_held_in_two_bundle_entries(self):
-		from erpnext.stock.doctype.delivery_note.mapper import make_sales_return
+		from erpnext.stock.doctype.delivery_note.delivery_note import make_sales_return
 
 		item = make_item(properties={"has_batch_no": 1, "is_stock_item": 1, "valuation_method": "FIFO"}).name
 		batch = frappe.get_doc(
