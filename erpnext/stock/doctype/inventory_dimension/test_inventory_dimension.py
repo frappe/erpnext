@@ -58,6 +58,22 @@ class TestInventoryDimension(FrappeTestCase):
 
 		self.assertRaises(CanNotBeDefaultDimension, inv_dim1.insert)
 
+	def test_condition_with_invalid_syntax_is_not_saved(self):
+		doc = frappe.get_doc(
+			{
+				"doctype": "Inventory Dimension",
+				"dimension_name": "_Test Invalid Condition",
+				"reference_document": "Store",
+				"apply_to_all_doctypes": 0,
+				"document_type": "Stock Entry Detail",
+				"condition": "doc.qty > > 0",
+			}
+		)
+		self.assertRaisesRegex(frappe.ValidationError, "Invalid python code", doc.insert)
+
+		doc.condition = "doc.qty > 0"
+		doc.validate_condition()
+
 	def test_fetch_from_parent_must_be_a_parent_field(self):
 		doc = frappe.get_doc(
 			{

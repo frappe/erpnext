@@ -6,6 +6,7 @@ from frappe import _, bold, scrub
 from frappe.custom.doctype.property_setter.property_setter import delete_property_setter
 from frappe.model.base_document import BaseDocument
 from frappe.model.document import Document
+from frappe.utils import validate_python_code
 from frappe.utils.caching import request_cache
 
 # Invoices move stock only when Update Stock is checked
@@ -63,6 +64,11 @@ class InventoryDimension(Document):
 	def validate(self):
 		self.validate_reference_document()
 		self.validate_fetch_from_parent()
+		self.validate_condition()
+
+	def validate_condition(self):
+		condition = (self.condition or "").strip()
+		validate_python_code(condition, fieldname=_(self.meta.get_label("condition")))
 
 	def validate_fetch_from_parent(self):
 		if not self.fetch_from_parent:
