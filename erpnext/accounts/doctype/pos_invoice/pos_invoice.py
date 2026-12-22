@@ -16,6 +16,7 @@ from erpnext import _refuse
 from erpnext.accounts.default_accounts import CASH, get_default_account
 from erpnext.accounts.doctype.loyalty_program.loyalty_program import (
 	validate_loyalty_points,
+	validate_redemption_account_is_set,
 )
 from erpnext.accounts.doctype.payment_request.payment_request import make_payment_request
 from erpnext.accounts.doctype.pricing_rule.utils import validate_coupon_code
@@ -675,6 +676,8 @@ class POSInvoice(SalesInvoice):
 				self.loyalty_redemption_account = expense_account
 			if not self.loyalty_redemption_cost_center:
 				self.loyalty_redemption_cost_center = cost_center
+
+			validate_redemption_account_is_set(self)
 
 	def set_status(self, update=False, status=None, update_modified=True):
 		if self.is_new():

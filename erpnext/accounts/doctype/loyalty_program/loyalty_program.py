@@ -42,7 +42,12 @@ class LoyaltyProgram(Document):
 		to_date: DF.Date | None
 	# end: auto-generated types
 
+	def onload(self):
+		self.set_onload("is_loyalty_program_enabled", is_loyalty_program_enabled())
+
 	def validate(self):
+		self.validate_company_change()
+		self.validate_redemption_accounts()
 		self.validate_dates()
 		self.validate_program_type()
 		self.validate_factors()
@@ -70,6 +75,38 @@ class LoyaltyProgram(Document):
 
 		for tier, names in outdated.items():
 			frappe.db.set_value("Customer", {"name": ["in", names]}, "loyalty_program_tier", tier)
+
+	def validate_company_change(self):
+		if self.is_new() or not self.has_value_changed("company"):
+			return
+
+		if frappe.db.exists("Loyalty Point Entry", {"loyalty_program": self.name}):
+			frappe.throw(
+				_("Company cannot be changed because customers already have points in this Loyalty Program.")
+			)
+
+	def validate_redemption_accounts(self):
+		if self.expense_account and (self.has_value_changed("expense_account") or self.is_new()):
+			account = frappe.get_cached_value(
+				"Account", self.expense_account, ["company", "is_group", "root_type"], as_dict=True
+			)
+			if account.company != self.company or account.is_group or account.root_type != "Expense":
+				frappe.throw(
+					_("Expense Account {0} must be an expense ledger of Company {1}.").format(
+						frappe.bold(self.expense_account), frappe.bold(self.company)
+					)
+				)
+
+		if self.cost_center and (self.has_value_changed("cost_center") or self.is_new()):
+			cost_center = frappe.get_cached_value(
+				"Cost Center", self.cost_center, ["company", "is_group"], as_dict=True
+			)
+			if cost_center.company != self.company or cost_center.is_group:
+				frappe.throw(
+					_("Cost Center {0} must be a non-group cost center of Company {1}.").format(
+						frappe.bold(self.cost_center), frappe.bold(self.company)
+					)
+				)
 
 	def validate_dates(self):
 		if self.to_date and getdate(self.to_date) < getdate(self.from_date):
@@ -319,6 +356,12 @@ def validate_loyalty_points(ref_doc, points_to_redeem, ignore_permissions=False)
 			validate_points_not_held_by_orders(ref_doc, points_to_redeem, available_points, own_orders)
 
 		loyalty_amount = get_loyalty_amount(loyalty_program, points_to_redeem)
+		if loyalty_amount <= 0:
+			frappe.throw(
+				_(
+					"Points of Loyalty Program {0} cannot be redeemed because its Conversion Factor is 0."
+				).format(frappe.bold(loyalty_program))
+			)
 
 		payable_amount = get_amount_payable_by_points(ref_doc)
 		if loyalty_amount > payable_amount:
@@ -336,11 +379,22 @@ def validate_loyalty_points(ref_doc, points_to_redeem, ignore_permissions=False)
 			if not ref_doc.loyalty_redemption_account:
 				ref_doc.loyalty_redemption_account = program.expense_account
 
+			validate_redemption_account_is_set(ref_doc)
+
 			if not ref_doc.loyalty_redemption_cost_center:
 				ref_doc.loyalty_redemption_cost_center = program.cost_center
 
 		elif ref_doc.doctype == "Sales Order":
 			return loyalty_amount
+
+
+def validate_redemption_account_is_set(invoice):
+	if not invoice.loyalty_redemption_account:
+		frappe.throw(
+			_("Please set an Expense Account in Loyalty Program {0} to redeem points.").format(
+				get_link_to_form("Loyalty Program", invoice.loyalty_program)
+			)
+		)
 
 
 def get_loyalty_program(ref_doc):

@@ -391,6 +391,8 @@ class TestLoyaltyProgram(ERPNextTestSuite):
 			"Expiry Duration": {"expiry_duration": -30},
 			"To Date": {"from_date": today(), "to_date": add_days(today(), -1)},
 			"Company": {"company": None},
+			"must be an expense ledger": {"expense_account": "Cash - _TC"},
+			"must be a non-group cost center": {"cost_center": "_Test Company - _TC"},
 			"Multiple Tier Program": {
 				"collection_rules": [
 					{"tier_name": "Bronze", "collection_factor": 1000, "min_spent": 0},
@@ -574,6 +576,31 @@ class TestLoyaltyProgram(ERPNextTestSuite):
 		si.loyalty_points = 10
 
 		self.assertRaisesRegex(frappe.ValidationError, "not enrolled in a Loyalty Program", si.insert)
+
+	def test_company_cannot_change_after_customers_have_points(self):
+		program = make_loyalty_program().insert()
+		make_points_entry("Test Loyalty Customer", program.name, 10)
+
+		program.update({"company": "_Test Company 1", "expense_account": None, "cost_center": None})
+
+		self.assertRaisesRegex(frappe.ValidationError, "Company cannot be changed", program.save)
+
+	def test_redemption_that_cannot_be_booked_is_refused(self):
+		cases = {
+			"Conversion Factor is 0": {"conversion_factor": 0},
+			"Expense Account": {"expense_account": None},
+		}
+		for message, values in cases.items():
+			with self.subTest(values=values):
+				frappe.delete_doc_if_exists("Loyalty Program", "_Test Validation Loyalty", force=True)
+				program = make_loyalty_program(**values).insert()
+				frappe.db.set_value("Customer", "Test Loyalty Customer", "loyalty_program", program.name)
+				make_points_entry("Test Loyalty Customer", program.name, 10)
+
+				si = create_sales_invoice_record()
+				si.redeem_loyalty_points = 1
+				si.loyalty_points = 10
+				self.assertRaisesRegex(frappe.ValidationError, message, si.insert)
 
 	def test_loyalty_amount_without_points_is_refused(self):
 		si = create_sales_invoice_record()

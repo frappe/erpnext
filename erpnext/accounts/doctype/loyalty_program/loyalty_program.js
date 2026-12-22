@@ -61,6 +61,17 @@ frappe.ui.form.on("Loyalty Program", {
 		erpnext.accounts.dimensions.setup_dimension_filters(frm, frm.doctype);
 	},
 
+	refresh: function (frm) {
+		if (!frm.is_new() && !frm.doc.__onload?.is_loyalty_program_enabled) {
+			frm.set_intro(
+				__(
+					"Invoices do not earn or redeem points because Enable Loyalty Point Program is off in Accounts Settings."
+				),
+				"orange"
+			);
+		}
+	},
+
 	company: function (frm) {
 		erpnext.accounts.dimensions.update_dimension(frm, frm.doctype);
 	},
