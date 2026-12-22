@@ -200,13 +200,13 @@ class DepreciationScheduleController(StraightLineMethod, WDVMethod):
 		# otherwise, if opening_number_of_booked_depreciations = 2, available_for_use_date = 01/01/2020 and frequency_of_depreciation = 12
 		# from_date = 01/01/2022
 		if self.fb_row.depreciation_method in ("Straight Line", "Manual"):
-			prev_depreciation_start_date = get_last_day(
-				add_months(
-					self.fb_row.depreciation_start_date,
-					(self.fb_row.frequency_of_depreciation * -1)
-					* self.asset_doc.opening_number_of_booked_depreciations,
-				)
+			prev_depreciation_start_date = add_months(
+				self.fb_row.depreciation_start_date,
+				(self.fb_row.frequency_of_depreciation * -1)
+				* self.asset_doc.opening_number_of_booked_depreciations,
 			)
+			if is_last_day_of_the_month(self.fb_row.depreciation_start_date):
+				prev_depreciation_start_date = get_last_day(prev_depreciation_start_date)
 			from_date = self.asset_doc.available_for_use_date
 			days = date_diff(prev_depreciation_start_date, from_date) + 1
 			total_days = self.get_total_days(prev_depreciation_start_date)
