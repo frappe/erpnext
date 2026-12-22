@@ -9,6 +9,7 @@ from erpnext.stock.utils import get_combine_datetime, get_float_precision, get_v
 from erpnext.stock.valuation import FIFOValuation, LIFOValuation
 
 OPEN_REPOST_STATUSES = ("Queued", "In Progress", "Failed")
+REPOST_BASES = ("Item and Warehouse", "Transaction")
 QUEUE_VALUATIONS = {"FIFO": FIFOValuation, "LIFO": LIFOValuation}
 FILL_BATCH_SIZE = 100
 
@@ -107,10 +108,14 @@ def get_item_warehouses_with_open_repost(item_warehouses):
 	riv = frappe.qb.DocType("Repost Item Valuation")
 	sle = frappe.qb.DocType("Stock Ledger Entry")
 	is_open = (
-		(riv.docstatus == 1)
+		riv.based_on.isin(REPOST_BASES)
 		& riv.status.isin(OPEN_REPOST_STATUSES)
+		& (riv.docstatus == 1)
 		& (riv.repost_only_accounting_ledgers == 0)
 	)
+	if not frappe.qb.from_(riv).select(riv.name).where(is_open).limit(1).run():
+		return set()
+
 	item_reposts = (
 		frappe.qb.from_(riv)
 		.select(riv.item_code, riv.warehouse)

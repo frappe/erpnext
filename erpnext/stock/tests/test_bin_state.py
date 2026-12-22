@@ -152,6 +152,35 @@ class TestBinState(ERPNextTestSuite):
 			bin_state.get_item_warehouses_with_open_repost({(item_code, WAREHOUSE)}), {(item_code, WAREHOUSE)}
 		)
 
+	def test_open_repost_check_runs_one_query_when_no_repost_is_open(self):
+		item_code = self.make_fifo_item()
+		riv = frappe.qb.DocType("Repost Item Valuation")
+		frappe.qb.update(riv).set(riv.status, "Completed").where(
+			riv.status.isin(bin_state.OPEN_REPOST_STATUSES)
+		).run()
+
+		with patch.object(frappe.db, "sql", wraps=frappe.db.sql) as queries:
+			open_reposts = bin_state.get_item_warehouses_with_open_repost({(item_code, WAREHOUSE)})
+
+		self.assertEqual(open_reposts, set())
+		self.assertEqual(len(get_query_texts(queries)), 1)
+
+		with patch.dict(frappe.flags, {"dont_execute_stock_reposts": True}):
+			make_stock_entry(
+				item_code=item_code,
+				target=WAREHOUSE,
+				qty=1,
+				basic_rate=60,
+				posting_date=add_days(today(), -12),
+			)
+
+		self.assertEqual(
+			bin_state.get_item_warehouses_with_open_repost(
+				{(item_code, WAREHOUSE), (item_code, OTHER_WAREHOUSE)}
+			),
+			{(item_code, WAREHOUSE)},
+		)
+
 	def test_bin_state_after_repost_equals_last_entry(self):
 		item_code = self.make_fifo_item()
 		create_delivery_note(item_code=item_code, warehouse=WAREHOUSE, qty=3, rate=500)
